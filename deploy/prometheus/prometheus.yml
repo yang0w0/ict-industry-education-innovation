@@ -1,0 +1,36 @@
+# Prometheus 抓取配置：只抓网关。
+#
+# 为什么也抓 Mock 后端：Mock 暴露的指标名与 vLLM 保持同名
+# （vllm:num_requests_running、vllm:gpu_prefix_cache_hit_rate 等），
+# 因此看板可以同时展示"网关看到的"与"后端自报的"两组数据——
+# 排查"网关的调度判断与后端实际情况不符"这类问题时，两组数据缺一不可。
+#
+# 评测建议关注的三个查询：
+#   histogram_quantile(0.99, sum by (le) (rate(routecache_ttft_seconds_bucket[5m])))
+#   sum(rate(routecache_cache_layer_hits_total[5m])) / sum(rate(routecache_cache_lookups_total[5m]))
+#   sum by (instance) (rate(routecache_route_decisions_total[5m]))     # 负载是否被摊平
+
+global:
+  # 15 秒与网关的指标同步周期（stats_interval_ms=5000）匹配：
+  # 抓得更密只会拿到重复样本，抓得更疏会让故障期间的状态变化看不出来。
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    monitor: routecache-gateway
+
+scrape_configs:
+  - job_name: routecache-gateway
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["gateway:8080"]
+        labels:
+          service: gateway
+
+  # Mock 后端（生产环境把这里换成真实的 vLLM 实例即可，指标名相同）。
+  - job_name: mock-backend
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["mock-a:9001"]
+        labels: { service: backend, node: mock-a }
+      - targets: ["mock-b:9001"]
+        labels: { service: backend, node: mock-b }

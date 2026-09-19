@@ -1,0 +1,19 @@
+# Grafana 看板自动装载配置。
+#
+# 挂载方式见 docker-compose.yml：仓库里的 grafana-dashboard.json 被直接挂到
+# /var/lib/grafana/dashboards/routecache.json。这样只有**一份**看板定义，
+# 不会出现"仓库里一份、容器里一份、各自演化"的问题。
+apiVersion: 1
+
+providers:
+  - name: routecache
+    orgId: 1
+    folder: RouteCache
+    type: file
+    disableDeletion: false
+    # 允许 Grafana 定期重新扫描目录：改了 JSON 之后不必重启容器。
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

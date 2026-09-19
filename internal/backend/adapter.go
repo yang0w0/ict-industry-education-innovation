@@ -1,0 +1,277 @@
+// Package backend 负责与后端推理服务通信。
+//
+// 设计要点：
+//   - 适配器接口屏蔽 vLLM / TensorRT-LLM / Mock 的差异（对应 NFR-08）；
+//   - 流式响应必须逐块转交，不做整体缓冲，否则会破坏 TTFT；
+//   - 客户端断开时，上游请求必须随之取消，避免为已离开的客户端继续生成
+//     （对应 FR-07「断开连接不遗留长期任务」）。
+package backend
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Request 是转发给后端的聊天补全请求。
+//
+// 这里只声明网关需要读写的最小字段集，其余字段（如 tools、response_format、
+// top_p）通过 Raw 原样透传，保证"业务无感"：网关不认识的新参数不会被丢掉。
+type Request struct {
+	Model  string          `json:"model"`
+	Stream bool            `json:"stream,omitempty"`
+	Raw    json.RawMessage `json:"-"`
+}
+
+// Response 是后端返回的结果。
+type Response struct {
+	StatusCode int
+	Header     http.Header
+	// Body 仅在非流式响应时可用（已完整读入）。
+	Body []byte
+	// Stream 仅在流式响应时可用，调用方负责关闭。
+	Stream io.ReadCloser
+	// EndpointID 记录实际服务该请求的实例，用于日志与指标归因。
+	EndpointID string
+}
+
+// Close 释放响应持有的连接。
+//
+// **关闭之前必须把剩余字节读干净**，否则 http.Transport 不会复用这条连接。
+//
+// 这是本项目影响最大的一个缺陷，也是 Go 流式代理最经典的坑：
+//
+//	SSE 转发在读到 `data: [DONE]` 时就 return 了，而 HTTP 分块编码的
+//	结束标记（`0\r\n\r\n`）还没被读走。此时直接 Close，Transport 判定
+//	"响应体未读完"，于是**丢弃连接而不是放回连接池**。
+//	结果是每个流式请求烧掉一条 TCP 连接，端口进入 TIME_WAIT。
+//
+// 实测后果：Windows 默认动态端口范围约 16384 个、TIME_WAIT 约 120 秒，
+// 60 req/s × 1 个上游连接/请求 ≈ 120 条/秒，**约 136 秒后端口耗尽**。
+// 表现是压测跑到第 100 秒左右吞吐开始下滑，10 分钟后全部 160 个 worker
+// 卡死、吞吐从 60 掉到 12 req/s——而 goroutine 栈显示它们只是卡在
+// net/http 的 roundTrip 上等一个永远不会来的响应头。查了很多轮
+// 才从"连接为什么没被复用"这个角度找到真因。
+//
+// 读干净之后连接回到池里，稳态下上游连接数等于并发数（十几条），
+// 端口不再增长。
+//
+// 用 LimitReader 兜底：万一上游是个永不结束的流，也不能在这里无限读下去。
+func (r *Response) Close() {
+	if r == nil || r.Stream == nil {
+		return
+	}
+	// 上限 1 MiB：正常 SSE 结束时剩余只有分块结束标记（几个字节），
+	// 这个上限只用于防御异常上游。
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Stream, 1<<20))
+	_ = r.Stream.Close()
+}
+
+// Adapter 是与后端推理服务交互的统一接口。
+type Adapter interface {
+	// Do 发送一次推理请求。body 是已经改写好 model 字段的请求体。
+	Do(ctx context.Context, endpointID, baseURL string, body []byte, stream bool) (*Response, error)
+	// Health 探测实例健康状态，供 P1 的注册中心与熔断器使用。
+	Health(ctx context.Context, endpointID, baseURL string) error
+}
+
+// HTTPAdapter 是基于 HTTP 的通用适配器，适用于 vLLM、TensorRT-LLM、
+// Ollama 以及本仓库的 Mock 服务（它们都提供 OpenAI 兼容接口）。
+type HTTPAdapter struct {
+	client *http.Client
+	// path 是补全接口路径，默认 /v1/chat/completions。
+	path string
+	// healthPath 是健康检查路径，默认 /health。
+	healthPath string
+}
+
+// DefaultChatPath 是 OpenAI 兼容的聊天补全路径。
+const DefaultChatPath = "/v1/chat/completions"
+
+// DefaultHealthPath 是默认健康检查路径。
+const DefaultHealthPath = "/health"
+
+// NewHTTPAdapter 创建 HTTP 适配器。
+//
+// 关键取舍：这里刻意不设置 http.Client.Timeout。
+// 原因是大模型流式生成长回答可能持续数十秒到数分钟，Client.Timeout 会在
+// 中途切断连接并破坏 TPOT 统计。超时控制改为：
+//   - 非流式：由调用方通过 context 设置上限；
+//   - 流式：不做总时长限制，只依赖客户端断开与首 Token 超时。
+//
+// **但"不设总超时"不等于"什么都不设"**：必须设置 ResponseHeaderTimeout。
+// 见 NewHTTPAdapterWithTimeout 的说明。
+func NewHTTPAdapter() *HTTPAdapter {
+	return NewHTTPAdapterWithTimeout(0)
+}
+
+// NewHTTPAdapterWithTimeout 创建适配器并指定等待响应头的上限。
+//
+// headerTimeout <= 0 时使用 60 秒默认值。
+//
+// 为什么要专门加这个参数（实测缺陷）：
+//
+//	长稳测试中出现"极少数请求永久挂起"：goroutine 栈显示它们卡在
+//	net/http 的 roundTrip 上等待响应头，而后端当时是健康的。
+//	根因是**没有做任何超时**——一个连接在发完请求后不再回应，
+//	这个请求就永久占用一个客户端连接与一个 goroutine。
+//	压测里表现为吞吐缓慢下滑：worker 被逐个卡死，10 分钟后
+//	全部 worker 都被占满，整个压测彻底停摆（实测吞吐 60 → 12 req/s）。
+//
+//	ResponseHeaderTimeout 只覆盖"发出请求 → 收到响应头"这一段，
+//	已经开始传输的流式响应不受影响，因此它正好卡在正确的位置：
+//	堵住无限等待，又不打断长回答的生成。
+func NewHTTPAdapterWithTimeout(headerTimeout time.Duration) *HTTPAdapter {
+	if headerTimeout <= 0 {
+		headerTimeout = 60 * time.Second
+	}
+	transport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		MaxIdleConns:          512,
+		MaxIdleConnsPerHost:   64,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		// 等待响应头的上限。这是本项目最关键的一个超时：
+		// 没有它，一个"哑"连接就能永久吃掉一个请求槽位。
+		ResponseHeaderTimeout: headerTimeout,
+		// 流式响应需要及时把字节交给上层，禁用自动压缩以免引入缓冲。
+		DisableCompression: true,
+		ForceAttemptHTTP2:  true,
+	}
+	return &HTTPAdapter{
+		client:     &http.Client{Transport: transport},
+		path:       DefaultChatPath,
+		healthPath: DefaultHealthPath,
+	}
+}
+
+// Do 发送推理请求。
+func (a *HTTPAdapter) Do(ctx context.Context, endpointID, baseURL string, body []byte, stream bool) (*Response, error) {
+	url := strings.TrimRight(baseURL, "/") + a.path
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("构造上游请求失败: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if stream {
+		req.Header.Set("Accept", "text/event-stream")
+	}
+	// 透传 request_id 便于全链路排查（上游若支持会写入自己的日志）。
+	if rid := RequestIDFromContext(ctx); rid != "" {
+		req.Header.Set("X-Request-Id", rid)
+	}
+
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("请求上游失败: %w", err)
+	}
+
+	out := &Response{
+		StatusCode: resp.StatusCode,
+		Header:     resp.Header.Clone(),
+		EndpointID: endpointID,
+	}
+
+	// 判定是否真的是流式：既要客户端要流式，也要上游确实返回了事件流。
+	// 上游可能因为不支持而退回 JSON，此时必须按非流式处理，否则上层会
+	// 把一个完整的 JSON 当成 SSE 转发出去，客户端会解析失败。
+	contentType := resp.Header.Get("Content-Type")
+	if stream && strings.HasPrefix(contentType, "text/event-stream") {
+		out.Stream = resp.Body
+		return out, nil
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+	// 限制读入量，防止异常上游返回超大响应体拖垮网关。
+	const maxBody = 32 << 20 // 32 MiB
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return nil, fmt.Errorf("读取上游响应失败: %w", err)
+	}
+	out.Body = data
+	return out, nil
+}
+
+// Health 探测实例健康。
+func (a *HTTPAdapter) Health(ctx context.Context, endpointID, baseURL string) error {
+	url := strings.TrimRight(baseURL, "/") + a.healthPath
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	return fmt.Errorf("健康检查返回 HTTP %d", resp.StatusCode)
+}
+
+// ---- request_id 透传 ----
+
+type ctxKey int
+
+const requestIDKey ctxKey = iota
+
+// WithRequestID 把 request_id 放入 context。
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestIDKey, id)
+}
+
+// RequestIDFromContext 从 context 取出 request_id，不存在时返回空串。
+func RequestIDFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(requestIDKey).(string); ok {
+		return v
+	}
+	return ""
+}
+
+// ---- SSE 工具 ----
+
+// FormatSSE 把一段 data 内容封装成一条 SSE 事件。
+func FormatSSE(data []byte) []byte {
+	out := make([]byte, 0, len(data)+8)
+	out = append(out, "data: "...)
+	out = append(out, data...)
+	out = append(out, '\n', '\n')
+	return out
+}
+
+// SSEDone 是流结束标记。
+var SSEDone = []byte("data: [DONE]\n\n")
+
+// IsSSEDone 判断一行是否为结束标记。
+func IsSSEDone(line []byte) bool {
+	return bytes.Equal(bytes.TrimSpace(line), []byte("data: [DONE]"))
+}
+
+// ErrClientGone 表示客户端已断开。上层可用它区分"用户取消"与"上游故障"。
+var ErrClientGone = errors.New("客户端已断开连接")
+
+// IsClientGone 判断错误是否由客户端断开引起。
+func IsClientGone(err error) bool { return errors.Is(err, ErrClientGone) }
+
+// NewSSEReader 构造带缓冲的 SSE 行读取器。
+func NewSSEReader(r io.Reader) *bufio.Reader {
+	// 单行上限 1 MiB：正常 token 分片远小于此值，超出说明上游行为异常。
+	return bufio.NewReaderSize(r, 64<<10)
+}

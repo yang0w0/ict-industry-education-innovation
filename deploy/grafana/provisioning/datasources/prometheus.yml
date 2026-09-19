@@ -1,0 +1,19 @@
+# Grafana 数据源自动配置。
+#
+# uid 显式固定为 routecache-prom：看板里所有面板都直接引用这个 uid，
+# 而不是用 ${DS_PROMETHEUS} 变量。这样做的原因是**一键启动必须零手工步骤**——
+# 若用变量，导入看板时 Grafana 会要求人工选择数据源，
+# 而 provisioned（自动装载）的看板没有交互式导入流程，面板会直接显示 "No data"。
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: routecache-prom
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s
+      # 与 prometheus.yml 的 scrape_interval 一致，避免 Grafana 自动猜错。

@@ -1,0 +1,552 @@
+// Package config 负责加载与校验网关的外置配置。
+//
+// 设计约束（对应赛题"配置文件需脱敏、权重可调整、支持热更新"的要求）：
+//   - 所有可调策略（权重、TTL、超时、限流）都必须外置，不写死在代码里；
+//   - 密钥不进入仓库：配置里只放占位符，真实值通过环境变量注入；
+//   - 校验失败必须在启动时立即失败，不允许带病运行。
+package config
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// envRefPattern 匹配 ${VAR} 与 ${VAR:-default} 形式的环境变量占位符。
+var envRefPattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
+
+// Config 是网关的完整配置树。
+type Config struct {
+	Server    ServerConfig  `yaml:"server"`
+	Auth      AuthConfig    `yaml:"auth"`
+	Models    []ModelConfig `yaml:"models"`
+	Logging   LoggingConfig `yaml:"logging"`
+	Cache     CacheConfig   `yaml:"cache"`
+	Routing   RoutingConfig `yaml:"routing"`
+	Breaker   BreakerConf   `yaml:"breaker"`
+	Collector CollectorConf `yaml:"collector"`
+	Prefix    PrefixConf    `yaml:"prefix"`
+	Metrics   MetricsConf   `yaml:"metrics"`
+	RateLimit RateLimitConf `yaml:"rate_limit"`
+	Upstream  UpstreamConf  `yaml:"upstream"`
+}
+
+// UpstreamConf 是与后端推理服务通信的参数。
+//
+// 为什么必须有超时（这是实测暴露出来的）：
+//
+//	长稳测试中出现"极少数请求永久挂起"——goroutine 栈显示它们卡在
+//	net/http 的 roundTrip 上等待响应头，而对应的后端当时是健康的。
+//	上游客户端刻意不设 Client.Timeout（长回答的流式响应不能被总时长掐断），
+//	于是**只要有一个连接在发完请求后再也没有回应，这个请求就会永久占用
+//	一个客户端连接与一个 goroutine**。压测里表现为吞吐缓慢下滑：
+//	worker 被一个个卡死，10 分钟后全部 160 个 worker 都被占满、彻底停摆。
+//
+//	ResponseHeaderTimeout 只限制"发出请求到收到响应头"这一段，
+//	**不影响已经开始的流式响应**——首 Token 之后生成多久都不受它约束。
+//	因此它是这类网关的正确超时位置：既堵住了无限等待，又不打断长回答。
+type UpstreamConf struct {
+	// ResponseHeaderTimeoutMS 是等待后端响应头的上限（毫秒）。0 表示使用默认值。
+	ResponseHeaderTimeoutMS int `yaml:"response_header_timeout_ms"`
+}
+
+// DefaultUpstreamResponseHeaderTimeout 是等待响应头的默认上限。
+//
+// 取 60 秒：真实推理引擎在排队很深时，首 Token 延迟达到几十秒是可能的
+// （赛题的 32K 上下文场景尤其如此），因此不能取太短；
+// 但它必须存在——"无上限"会让一个坏连接永久吃掉一个请求槽位。
+const DefaultUpstreamResponseHeaderTimeout = 60 * time.Second
+
+// MetricsConf 是可观测配置。
+type MetricsConf struct {
+	// Enabled 控制是否暴露 /metrics。
+	Enabled bool `yaml:"enabled"`
+	// StatsIntervalMS 是运行时状态（实例健康、熔断、缓存条目数）
+	// 同步为指标的周期。
+	//
+	// 取值理由：这些是 Gauge 型状态量，更新频率只需足以让看板不显示
+	// 停滞数据即可。5 秒是经验值——太频繁会让 Prometheus 产生大量
+	// 重复样本，太慢则故障时的状态变化看不出来。
+	StatsIntervalMS int `yaml:"stats_interval_ms"`
+}
+
+// RateLimitConf 是限流配置。
+type RateLimitConf struct {
+	// Enabled 总开关。默认关闭。
+	//
+	// 默认关闭的理由：限流阈值必须由业务方根据真实容量确定。
+	// 给一个"看起来合理"的默认值（例如 100 QPS）在生产上可能
+	// 过于宽松或过于严格，两种都会造成问题。
+	Enabled bool `yaml:"enabled"`
+	// DefaultQPS 是租户默认的每秒请求上限。0 表示不限制。
+	DefaultQPS int `yaml:"default_qps"`
+	// DefaultBurst 是租户默认的并发上限。0 表示不限制。
+	//
+	// 对大模型网关来说，并发上限往往比 QPS 更关键：
+	// 单次请求可能持续数十秒，QPS 低但并发高同样会打满后端。
+	DefaultBurst int `yaml:"default_burst"`
+	// GlobalQPS 是全局每秒请求上限。
+	GlobalQPS int `yaml:"global_qps"`
+	// GlobalBurst 是全局并发上限。
+	GlobalBurst int `yaml:"global_burst"`
+	// IdleTTLSeconds 是租户计数的空闲回收时间。
+	//
+	// 必须回收：租户 ID 来自请求头，攻击者可以用随机租户 ID
+	// 制造无限多的计数条目，把限流器本身变成内存耗尽攻击面。
+	IdleTTLSeconds int `yaml:"idle_ttl_seconds"`
+	// Tenants 是租户级覆盖。
+	Tenants map[string]TenantQuotaConf `yaml:"tenants"`
+}
+
+// TenantQuotaConf 是单个租户的配额。
+type TenantQuotaConf struct {
+	QPS   int `yaml:"qps"`
+	Burst int `yaml:"burst"`
+}
+
+// PrefixConf 是前缀亲和目录配置。
+//
+// 对应赛题原文点名的机制："针对重复的系统提示词（System Prompt）或高频问答，
+// 设计一套应用层或推理层的前缀缓存（Prefix Cache）机制，以减少重复计算。"
+// 推理层的 KV 复用由 vLLM 等引擎完成；网关这一侧负责**把请求送回已经
+// 缓存了该前缀的实例**，让引擎的缓存真正被命中。
+type PrefixConf struct {
+	// Enabled 控制是否启用前缀亲和。
+	Enabled bool `yaml:"enabled"`
+	// TTLSeconds 是亲和记录的有效期。
+	//
+	// 默认 300 秒（5 分钟）：vLLM 的 KV 会在显存压力下被换出，换出后
+	// 亲和记录就失效了。宁可多失效几次（损失少量亲和收益），也不要把
+	// 请求送到一个早已没有该前缀缓存的实例上——那比不做亲和更慢。
+	TTLSeconds int `yaml:"ttl_seconds"`
+	// MaxInstancesPerPrefix 限制单个前缀保留的实例记录数。
+	MaxInstancesPerPrefix int `yaml:"max_instances_per_prefix"`
+}
+
+// RoutingConfig 是调度器的可调参数。
+//
+// 全部外置的理由：权重必须能在压测中现场调整以观察效果，
+// 若写死在代码里，"调整算法权重"这一演示动作就需要重新编译，无法现场演示。
+type RoutingConfig struct {
+	// Weights 是成本函数各项权重。
+	Weights RoutingWeights `yaml:"weights"`
+	// EWMAAlpha 是 EWMA 平滑系数，取值 (0,1)，越大越贴近瞬时值。
+	EWMAAlpha float64 `yaml:"ewma_alpha"`
+	// MaxConcurrencyPerInstance 是单实例并发上限，超过则从候选剔除。
+	MaxConcurrencyPerInstance int64 `yaml:"max_concurrency_per_instance"`
+	// TTFTNormalizeMS 是 EWMA TTFT 的归一化上界（毫秒）。
+	TTFTNormalizeMS float64 `yaml:"ttft_normalize_ms"`
+	// QueueNormalize 是队列深度的归一化上界。
+	QueueNormalize float64 `yaml:"queue_normalize"`
+	// TieEpsilon 是判定分差极小的阈值，在此区间内用加权随机打散。
+	TieEpsilon float64 `yaml:"tie_epsilon"`
+	// HysteresisBonus 是给已承载流量节点的迟滞奖励，减少决策抖动。
+	HysteresisBonus float64 `yaml:"hysteresis_bonus"`
+	// CumulativeShareMargin 是"派发份额门控"的余量，0 表示关闭该门控。
+	//
+	// 用指针而不是普通 float64：YAML 里没写这一项时指针为 nil，
+	// 程序回落到默认值（0.5）；若用普通 float64，未配置与
+	// "显式配置为 0（关闭）"无法区分，会导致默认关闭——
+	// 这类"配置项看起来生效、实际被零值吃掉"的问题极难排查。
+	CumulativeShareMargin *float64 `yaml:"cumulative_share_margin"`
+	// LogDecisions 控制是否在访问日志中记录完整决策明细。
+	LogDecisions *bool `yaml:"log_decisions"`
+}
+
+// RoutingWeights 对应成本函数 Cost(i) 的各项权重。
+type RoutingWeights struct {
+	GPU             float64 `yaml:"gpu"`
+	Concurrency     float64 `yaml:"concurrency"`
+	EWMATTFT        float64 `yaml:"ewma_ttft"`
+	Queue           float64 `yaml:"queue"`
+	ContextMismatch float64 `yaml:"context_mismatch"`
+	PrefixAffinity  float64 `yaml:"prefix_affinity"`
+}
+
+// BreakerConf 是熔断器阈值。
+type BreakerConf struct {
+	FailureThreshold int `yaml:"failure_threshold"`
+	SuccessThreshold int `yaml:"success_threshold"`
+	CooldownMS       int `yaml:"cooldown_ms"`
+}
+
+// CollectorConf 是健康探测与指标采集周期。
+type CollectorConf struct {
+	HealthIntervalMS  int `yaml:"health_interval_ms"`
+	MetricsIntervalMS int `yaml:"metrics_interval_ms"`
+}
+
+// ServerConfig 是接入层的监听与超时配置。
+type ServerConfig struct {
+	Listen              string `yaml:"listen"`
+	ReadHeaderTimeoutMS int    `yaml:"read_header_timeout_ms"`
+}
+
+// AuthConfig 控制 API Key 校验行为。
+type AuthConfig struct {
+	APIKeys        []string `yaml:"api_keys"`
+	AllowAnonymous bool     `yaml:"allow_anonymous"`
+
+	// AdminAPIKeys 是管理接口（/admin/*）专用的密钥集合。
+	//
+	// 为什么必须与业务密钥分开：/admin/models 能摘除模型、/admin/reload 能改
+	// 后端地址。若它们与业务密钥共用同一份白名单，那么**任何一个能调推理接口的
+	// 业务方都能改路由拓扑**——这是权限提升，不是便利性问题。
+	//
+	// 未配置时的行为由 AllowAdminWithAPIKey 决定，见下。
+	AdminAPIKeys []string `yaml:"admin_api_keys"`
+
+	// AllowAdminWithAPIKey 允许在日常演示中用业务密钥调用管理接口。
+	//
+	// 默认 false（安全优先）：未配置 admin_api_keys 时，管理接口直接返回 403
+	// 并说明原因，而不是悄悄放行业务密钥。
+	// 演示环境若确实想省事，显式打开它即可——**显式**是这里的关键：
+	// 一个默认放行的权限开关，在评审或生产里没有人会记得它开着。
+	AllowAdminWithAPIKey bool `yaml:"allow_admin_with_api_key"`
+}
+
+// AdminKeySet 返回管理密钥集合。
+func (c *Config) AdminKeySet() map[string]struct{} {
+	set := make(map[string]struct{}, len(c.Auth.AdminAPIKeys))
+	for _, k := range c.Auth.AdminAPIKeys {
+		if k != "" {
+			set[k] = struct{}{}
+		}
+	}
+	return set
+}
+
+// ModelConfig 描述一个对外模型名及其全部后端实例。
+type ModelConfig struct {
+	Name         string           `yaml:"name"`
+	BackendModel string           `yaml:"backend_model"`
+	MaxContext   int              `yaml:"max_context"`
+	Endpoints    []EndpointConfig `yaml:"endpoints"`
+}
+
+// EndpointConfig 描述一个后端推理实例。
+type EndpointConfig struct {
+	ID     string `yaml:"id"`
+	URL    string `yaml:"url"`
+	Weight int    `yaml:"weight"`
+}
+
+// LoggingConfig 控制日志级别与访问日志。
+type LoggingConfig struct {
+	Level     string `yaml:"level"`
+	AccessLog bool   `yaml:"access_log"`
+}
+
+// CacheConfig 是多级缓存配置。
+type CacheConfig struct {
+	Enabled bool     `yaml:"enabled"`
+	L1      L1Config `yaml:"l1"`
+	L2      L2Config `yaml:"l2"`
+	// Policy 是可缓存性门控覆盖项。留空则使用代码中的保守默认值
+	// （temperature>0 与带工具调用的请求不缓存）。
+	Policy *CachePolicyConfig `yaml:"policy"`
+}
+
+// CachePolicyConfig 是可缓存性门控的可调项。
+type CachePolicyConfig struct {
+	// AllowNonZeroTemperature 允许缓存 temperature>0 的请求。
+	// 默认 false：temperature>0 意味着调用方期望随机性，
+	// 返回缓存结果是语义错误，不只是性能取舍。
+	AllowNonZeroTemperature bool `yaml:"allow_non_zero_temperature"`
+	// TemperatureThreshold 是允许缓存的最大 temperature（含）。
+	TemperatureThreshold float64 `yaml:"temperature_threshold"`
+	// DenyTools 禁止缓存带工具调用的请求。
+	DenyTools bool `yaml:"deny_tools"`
+	// DenyStream 禁止缓存流式请求。
+	DenyStream bool `yaml:"deny_stream"`
+	// SensitiveBypassOnly 让命中敏感规则的请求"只读不写"，
+	// 而不是完全拒绝缓存。
+	SensitiveBypassOnly bool `yaml:"sensitive_bypass_only"`
+	// MaxCacheableTokens 是允许缓存的上下文长度上限，0 表示不限制。
+	MaxCacheableTokens int `yaml:"max_cacheable_tokens"`
+}
+
+// L1Config 是进程内热缓存配置。
+type L1Config struct {
+	MaxEntries int `yaml:"max_entries"`
+	TTLSeconds int `yaml:"ttl_seconds"`
+}
+
+// L2Config 是分布式缓存配置。
+type L2Config struct {
+	Driver     string `yaml:"driver"`
+	TTLSeconds int    `yaml:"ttl_seconds"`
+	RedisAddr  string `yaml:"redis_addr"`
+	// RedisPassword 是 Redis 认证密码。生产实例通常开启 requirepass，
+	// 因此必须有这个字段；建议通过环境变量注入而不是写在文件里。
+	RedisPassword string `yaml:"redis_password"`
+	// RedisDB 是 Redis 逻辑库编号，默认 0。
+	//
+	// 用它做隔离不如用 key_prefix 稳妥：SELECT 是连接级的，
+	// 连接池复用连接时容易混淆。保留该字段主要是为了兼容既有部署。
+	RedisDB int `yaml:"redis_db"`
+	// LockTTLSeconds 是跨副本领导者锁的租约时长（秒），默认 60。
+	//
+	// 含义：持有者崩溃后，该键最多被阻塞这么久就能被其他副本接手。
+	// 太小会让慢推理被误判为崩溃（两个副本同时算，白费算力）；
+	// 太大则崩溃后的恢复变慢。
+	LockTTLSeconds int `yaml:"lock_ttl_seconds"`
+}
+
+// Load 读取配置文件，展开环境变量占位符，并完成校验。
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("读取配置文件失败: %w", err)
+	}
+
+	expanded, err := expandEnv(string(raw))
+	if err != nil {
+		return nil, err
+	}
+
+	var cfg Config
+	dec := yaml.NewDecoder(strings.NewReader(expanded))
+	dec.KnownFields(true) // 拼错的配置项必须报错，而不是被静默忽略
+	if err := dec.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("解析配置文件失败: %w", err)
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// expandEnv 展开 ${VAR} 与 ${VAR:-default}。
+// 未设置且无默认值的占位符会返回错误，避免把字面量 "${X}" 当成密钥使用。
+func expandEnv(s string) (string, error) {
+	var missing []string
+	out := envRefPattern.ReplaceAllStringFunc(s, func(m string) string {
+		groups := envRefPattern.FindStringSubmatch(m)
+		name := groups[1]
+		if v, ok := os.LookupEnv(name); ok {
+			return v
+		}
+		if groups[2] != "" {
+			return groups[2]
+		}
+		missing = append(missing, name)
+		return ""
+	})
+	if len(missing) > 0 {
+		return "", fmt.Errorf("配置引用了未设置的环境变量: %s", strings.Join(missing, ", "))
+	}
+	return out, nil
+}
+
+// Validate 校验配置的完整性。
+func (c *Config) Validate() error {
+	var errs []error
+
+	if strings.TrimSpace(c.Server.Listen) == "" {
+		errs = append(errs, errors.New("server.listen 不能为空"))
+	}
+	if len(c.Models) == 0 {
+		errs = append(errs, errors.New("至少需要配置一个模型（models）"))
+	}
+	if !c.Auth.AllowAnonymous && len(c.Auth.APIKeys) == 0 {
+		errs = append(errs, errors.New("auth.api_keys 为空时必须显式设置 auth.allow_anonymous 才能启动"))
+	}
+
+	seenModel := make(map[string]bool, len(c.Models))
+	for i, m := range c.Models {
+		where := fmt.Sprintf("models[%d]", i)
+		if strings.TrimSpace(m.Name) == "" {
+			errs = append(errs, fmt.Errorf("%s.name 不能为空", where))
+			continue
+		}
+		if seenModel[m.Name] {
+			errs = append(errs, fmt.Errorf("%s.name 重复: %s", where, m.Name))
+		}
+		seenModel[m.Name] = true
+
+		if m.BackendModel == "" {
+			// 未显式指定时沿用对外模型名，保持"业务无感"。
+			c.Models[i].BackendModel = m.Name
+		}
+		if len(m.Endpoints) == 0 {
+			errs = append(errs, fmt.Errorf("%s 未配置任何后端实例（endpoints）", where))
+		}
+		if m.MaxContext < 0 {
+			errs = append(errs, fmt.Errorf("%s.max_context 不能为负数", where))
+		}
+
+		seenEndpoint := make(map[string]bool, len(m.Endpoints))
+		for j, e := range m.Endpoints {
+			ewhere := fmt.Sprintf("%s.endpoints[%d]", where, j)
+			if strings.TrimSpace(e.ID) == "" {
+				errs = append(errs, fmt.Errorf("%s.id 不能为空", ewhere))
+			}
+			if seenEndpoint[e.ID] {
+				errs = append(errs, fmt.Errorf("%s.id 在同一模型内重复: %s", ewhere, e.ID))
+			}
+			seenEndpoint[e.ID] = true
+
+			if !strings.HasPrefix(e.URL, "http://") && !strings.HasPrefix(e.URL, "https://") {
+				errs = append(errs, fmt.Errorf("%s.url 必须是 http/https 地址: %q", ewhere, e.URL))
+			}
+			if c.Models[i].Endpoints[j].Weight <= 0 {
+				// 缺省权重为 1，表示与其他实例等价。
+				c.Models[i].Endpoints[j].Weight = 1
+			}
+		}
+	}
+
+	switch c.Logging.Level {
+	case "", "debug", "info", "warn", "error":
+	default:
+		errs = append(errs, fmt.Errorf("logging.level 取值非法: %q", c.Logging.Level))
+	}
+
+	switch c.Cache.L2.Driver {
+	case "", "memory", "redis":
+	default:
+		errs = append(errs, fmt.Errorf("cache.l2.driver 取值非法: %q（可选 memory / redis）", c.Cache.L2.Driver))
+	}
+	if c.Cache.L2.Driver == "redis" && strings.TrimSpace(c.Cache.L2.RedisAddr) == "" {
+		errs = append(errs, errors.New("cache.l2.driver=redis 时必须配置 cache.l2.redis_addr"))
+	}
+
+	// 路由权重必须非负：负权重会让某个因子变成"越大越好"，
+	// 语义与成本函数相反，几乎必然是配置笔误，应当直接拒绝而不是默默生效。
+	for _, w := range []struct {
+		name string
+		val  float64
+	}{
+		{"routing.weights.gpu", c.Routing.Weights.GPU},
+		{"routing.weights.concurrency", c.Routing.Weights.Concurrency},
+		{"routing.weights.ewma_ttft", c.Routing.Weights.EWMATTFT},
+		{"routing.weights.queue", c.Routing.Weights.Queue},
+		{"routing.weights.context_mismatch", c.Routing.Weights.ContextMismatch},
+		{"routing.weights.prefix_affinity", c.Routing.Weights.PrefixAffinity},
+		{"routing.hysteresis_bonus", c.Routing.HysteresisBonus},
+	} {
+		if w.val < 0 || math.IsNaN(w.val) || math.IsInf(w.val, 0) {
+			errs = append(errs, fmt.Errorf("%s 取值非法: %v（必须为非负数）", w.name, w.val))
+		}
+	}
+	if c.Routing.EWMAAlpha != 0 && (c.Routing.EWMAAlpha <= 0 || c.Routing.EWMAAlpha >= 1) {
+		errs = append(errs, fmt.Errorf("routing.ewma_alpha 必须在 (0,1) 之间，实际 %v", c.Routing.EWMAAlpha))
+	}
+	if c.Breaker.FailureThreshold < 0 {
+		errs = append(errs, errors.New("breaker.failure_threshold 不能为负数"))
+	}
+	if c.Breaker.CooldownMS < 0 {
+		errs = append(errs, errors.New("breaker.cooldown_ms 不能为负数"))
+	}
+	if c.Collector.HealthIntervalMS < 0 || c.Collector.MetricsIntervalMS < 0 {
+		errs = append(errs, errors.New("collector 的采集周期不能为负数"))
+	}
+	if c.Prefix.TTLSeconds < 0 {
+		errs = append(errs, errors.New("prefix.ttl_seconds 不能为负数"))
+	}
+	if c.Prefix.MaxInstancesPerPrefix < 0 {
+		errs = append(errs, errors.New("prefix.max_instances_per_prefix 不能为负数"))
+	}
+	if c.Metrics.StatsIntervalMS < 0 {
+		errs = append(errs, errors.New("metrics.stats_interval_ms 不能为负数"))
+	}
+	for _, q := range c.RateLimit.Tenants {
+		if q.QPS < 0 || q.Burst < 0 {
+			errs = append(errs, errors.New("rate_limit 的租户配额不能为负数"))
+			break
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// MetricsInterval 返回状态同步周期。
+func (c *Config) MetricsInterval() time.Duration {
+	d := time.Duration(c.Metrics.StatsIntervalMS) * time.Millisecond
+	if d <= 0 {
+		return 5 * time.Second
+	}
+	return d
+}
+
+// RateLimitSettings 返回限流参数。
+func (c *Config) RateLimitSettings() (enabled bool, ttl time.Duration, overrides map[string]TenantQuotaConf) {
+	enabled = c.RateLimit.Enabled
+	ttl = time.Duration(c.RateLimit.IdleTTLSeconds) * time.Second
+	if ttl <= 0 {
+		ttl = 10 * time.Minute
+	}
+	return enabled, ttl, c.RateLimit.Tenants
+}
+
+// PrefixOptions 返回前缀亲和目录参数，缺省项使用经过斟酌的默认值。
+func (c *Config) PrefixOptions() (enabled bool, ttl time.Duration, maxInstances int) {
+	enabled = c.Prefix.Enabled
+	ttl = time.Duration(c.Prefix.TTLSeconds) * time.Second
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	maxInstances = c.Prefix.MaxInstancesPerPrefix
+	if maxInstances <= 0 {
+		maxInstances = 8
+	}
+	return
+}
+
+// BreakerSettings 返回熔断器配置，缺省项使用保守默认值。
+func (c *Config) BreakerSettings() (failure, success int, cooldown time.Duration) {
+	failure, success = c.Breaker.FailureThreshold, c.Breaker.SuccessThreshold
+	if failure <= 0 {
+		failure = 3
+	}
+	if success <= 0 {
+		success = 2
+	}
+	cooldown = time.Duration(c.Breaker.CooldownMS) * time.Millisecond
+	if cooldown <= 0 {
+		cooldown = 10 * time.Second
+	}
+	return
+}
+
+// CollectorIntervals 返回采集周期，缺省项使用默认值。
+func (c *Config) CollectorIntervals() (health, metrics time.Duration) {
+	health = time.Duration(c.Collector.HealthIntervalMS) * time.Millisecond
+	if health <= 0 {
+		health = 3 * time.Second
+	}
+	metrics = time.Duration(c.Collector.MetricsIntervalMS) * time.Millisecond
+	if metrics <= 0 {
+		metrics = 5 * time.Second
+	}
+	return
+}
+
+// Model 按对外模型名查找模型配置。
+func (c *Config) Model(name string) (*ModelConfig, bool) {
+	for i := range c.Models {
+		if c.Models[i].Name == name {
+			return &c.Models[i], true
+		}
+	}
+	return nil, false
+}
+
+// APIKeySet 返回密钥集合，便于 O(1) 校验。
+func (c *Config) APIKeySet() map[string]struct{} {
+	set := make(map[string]struct{}, len(c.Auth.APIKeys))
+	for _, k := range c.Auth.APIKeys {
+		if k != "" {
+			set[k] = struct{}{}
+		}
+	}
+	return set
+}

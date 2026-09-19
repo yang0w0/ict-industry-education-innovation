@@ -1,0 +1,770 @@
+package cache
+
+import (
+	"context"
+	"sort"
+	"sync/atomic"
+	"time"
+)
+
+// Orchestrator 编排多级缓存的查询、合并与回写。
+//
+// 请求路径中的位置：
+//
+//	接入/鉴权 → [缓存查询] → 未命中 → 调度选点 → 推理 → [缓存回写] → 返回
+//
+// 一个刻意的顺序决定：**先查缓存，后选点**。
+// 缓存命中时完全不需要调度器介入，也就不会消耗任何后端信号；
+// 反之若先选点，缓存命中就白白做了一次无用的调度计算，还会因为
+// 在途计数的增减污染调度器看到的负载信号。
+type Orchestrator struct {
+	store  *MultiStore
+	policy Policy
+	flight *singleflight
+
+	// l1 与 l2 单独持有，便于分层统计与分层 TTL 控制。
+	l1 Store
+	l2 Store
+
+	// 统计
+	lookups        atomic.Int64
+	hits           atomic.Int64
+	misses         atomic.Int64
+	bypassed       atomic.Int64
+	stores         atomic.Int64
+	storeErrors    atomic.Int64
+	singleflightOK atomic.Int64
+	layerHits      [2]atomic.Int64 // 0=L1, 1=L2
+
+	// ---- 跨副本协作（仅当 L2 为 Redis 时启用）----
+	//
+	// lock 负责跨副本的领导者选举；crossReplica 为 false 时走纯本地合并，
+	// 逻辑与单机完全一致。
+	lock         distLock
+	crossReplica bool
+
+	crossReplicaMerged   atomic.Int64
+	crossReplicaTimeouts atomic.Int64
+	lockErrors           atomic.Int64
+}
+
+// 跨副本等待参数。
+//
+// remotePollInterval 取 25ms：比一次 Redis GET 的往返（亚毫秒级）大得多，
+// 又远小于一次推理（几百毫秒），因此既不会打满 Redis，也不会多等太久。
+//
+// remoteWaitTimeout 取 30 秒：必须**显著小于**典型推理时长加上租约，
+// 否则等待者会在leader明显已经失败的情况下还继续等。超时后自行执行，
+// 因此这个值偏大只是浪费一点等待，偏小则会降低合并率——取 30 秒是折中。
+const (
+	remotePollInterval = 25 * time.Millisecond
+	remoteWaitTimeout  = 30 * time.Second
+)
+
+// Options 是编排器的构造参数。
+type Options struct {
+	// L1Capacity 是 L1 条目上限。
+	L1Capacity int
+	// L1TTL 是 L1 生存时间。
+	L1TTL time.Duration
+	// L2Driver 取值 memory 或 redis。
+	L2Driver string
+	// L2Addr 是 Redis 地址（driver=redis 时必填）。
+	L2Addr string
+	// L2Password 是 Redis 认证密码（可选，生产实例通常需要）。
+	L2Password string
+	// L2DB 是 Redis 逻辑库编号，默认 0。
+	L2DB int
+	// L2Capacity 是 L2 条目上限。
+	L2Capacity int
+	// L2TTL 是 L2 生存时间。
+	L2TTL time.Duration
+	// LockTTL 是跨副本领导者锁的租约时长（仅 L2=redis 时生效）。
+	//
+	// 取值的含义：持有者崩溃后，该键最多被阻塞这么久就能被其他副本接手。
+	// 太小会让慢推理被误判为崩溃（两个副本同时算，白费算力）；
+	// 太大则崩溃后的恢复变慢。60 秒是「远大于典型推理时长」与
+	// 「故障后能较快恢复」之间的折中。
+	LockTTL time.Duration
+	// Policy 是可缓存性门控。
+	Policy Policy
+}
+
+// DefaultOptions 返回默认参数。
+//
+// TTL 取值的理由：
+//   - L1 30 秒：进程内缓存的价值在于吸收瞬时热点（同一批压测流量内），
+//     过长会让多副本之间的数据新鲜度差异变大。
+//   - L2 30 分钟：跨副本共享层应当覆盖更长的时间窗，否则缓存收益
+//     主要来自 L1，L2 的意义就消失了。
+func DefaultOptions() Options {
+	return Options{
+		L1Capacity: 10000,
+		L1TTL:      30 * time.Second,
+		L2Driver:   "memory",
+		L2Capacity: 50000,
+		L2TTL:      30 * time.Minute,
+		Policy:     DefaultPolicy(),
+	}
+}
+
+// New 创建缓存编排器。
+func New(opts Options) (*Orchestrator, error) {
+	l1 := NewLRUStore(opts.L1Capacity, opts.L1TTL)
+
+	// L2 的构造分两条路：Redis 需要密码/库号等完整参数，
+	// 而 NewL2Store 是给"简单工厂"场景（测试、内存驱动）用的便捷入口。
+	var (
+		l2  Store
+		err error
+	)
+	if opts.L2Driver == "redis" {
+		l2, err = NewRedisStore(RedisStoreOptions{
+			Addr:     opts.L2Addr,
+			Password: opts.L2Password,
+			DB:       opts.L2DB,
+			TTL:      opts.L2TTL,
+		})
+	} else {
+		l2, err = NewL2Store(opts.L2Driver, opts.L2Addr, opts.L2Capacity, opts.L2TTL)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	o := &Orchestrator{
+		store:  NewMultiStore(l1, l2),
+		policy: opts.Policy,
+		flight: newSingleflight(),
+		l1:     l1,
+		l2:     l2,
+	}
+
+	// 跨副本协作只在 L2 真正共享时才有意义。
+	//
+	// 内存驱动的 L2 每个副本各存各的，"分布式锁"放上去也不会被别的副本看到，
+	// 启用它只会白白增加一次无意义的本地锁操作。因此这里按驱动自动判定，
+	// 不额外暴露一个"要不要跨副本"的开关——多一个开关就多一种配错的方式。
+	if rs, ok := l2.(*redisStore); ok {
+		o.crossReplica = true
+		o.lock = newRedisLock(rs.Client(), DefaultRedisKeyPrefix, opts.LockTTL)
+	}
+
+	return o, nil
+}
+
+// Enabled 返回缓存是否启用。
+func (o *Orchestrator) Enabled() bool {
+	return o != nil && o.policy.Enabled
+}
+
+// Policy 返回当前策略。
+func (o *Orchestrator) Policy() Policy { return o.policy }
+
+// Stats 是编排器的对外统计。
+type Stats struct {
+	Enabled        bool             `json:"enabled"`
+	Lookups        int64            `json:"lookups"`
+	Hits           int64            `json:"hits"`
+	Misses         int64            `json:"misses"`
+	Bypassed       int64            `json:"bypassed"`
+	Stores         int64            `json:"stores"`
+	StoreErrors    int64            `json:"store_errors"`
+	SingleflightOK int64            `json:"singleflight_merged"`
+	HitRate        float64          `json:"hit_rate"`
+	LayerHits      map[string]int64 `json:"layer_hits"`
+	L1             StoreStats       `json:"l1"`
+	L2             StoreStats       `json:"l2"`
+	InFlight       int              `json:"in_flight"`
+}
+
+// Stats 返回运行统计。
+func (o *Orchestrator) Stats() Stats {
+	if o == nil {
+		return Stats{Enabled: false}
+	}
+	lookups := o.lookups.Load()
+	hits := o.hits.Load()
+	rate := 0.0
+	if lookups > 0 {
+		rate = float64(hits) / float64(lookups)
+	}
+	return Stats{
+		Enabled:        o.policy.Enabled,
+		Lookups:        lookups,
+		Hits:           hits,
+		Misses:         o.misses.Load(),
+		Bypassed:       o.bypassed.Load(),
+		Stores:         o.stores.Load(),
+		StoreErrors:    o.storeErrors.Load(),
+		SingleflightOK: o.singleflightOK.Load(),
+		HitRate:        rate,
+		LayerHits: map[string]int64{
+			"L1": o.layerHits[0].Load(),
+			"L2": o.layerHits[1].Load(),
+		},
+		L1:       o.l1.Stats(),
+		L2:       o.l2.Stats(),
+		InFlight: o.flight.inFlight(),
+	}
+}
+
+// LookupResult 是一次缓存查询的结果。
+type LookupResult struct {
+	// Hit 表示命中。
+	Hit bool
+	// Entry 是命中的条目。
+	Entry *Entry
+	// Layer 是命中所在层，未命中时为空。
+	Layer string
+	// Key 是本次使用的缓存键。
+	Key Key
+	// Cacheable 表示该请求是否允许写入缓存。
+	Cacheable bool
+	// Decision 是门控判定详情，写入日志用。
+	Decision Decision
+}
+
+// Lookup 查询缓存。
+//
+// 无论命中与否都会返回 Key、Cacheable 与 Decision，
+// 让调用方在未命中路径上能直接复用这些信息去写缓存与记日志，
+// 避免重复计算键与重复做门控判定。
+func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, error) {
+	if o == nil || !o.policy.Enabled {
+		return LookupResult{Cacheable: false, Decision: Decision{Reason: "缓存未启用"}}, nil
+	}
+
+	key, err := BuildKey(in)
+	if err != nil {
+		return LookupResult{}, err
+	}
+
+	decision := o.policy.Check(check)
+
+	o.lookups.Add(1)
+
+	if !decision.Allowed {
+		o.bypassed.Add(1)
+		return LookupResult{
+			Hit:       false,
+			Key:       key,
+			Cacheable: false,
+			Decision:  decision,
+		}, nil
+	}
+
+	// 逐层查找，记录命中层。
+	storeKey := key.String()
+	for i, layer := range []Store{o.l1, o.l2} {
+		if e, ok := layer.Get(storeKey); ok {
+			if i > 0 {
+				// L2 命中：回填 L1，让同副本的后续请求走进程内缓存。
+				//
+				// **必须用副本并把 ExpiresAt 清零**，让 L1 按自己的 TTL 决定生存时间。
+				// 直接复用 L2 的条目会把 L2 的长 TTL（默认 30 分钟）带进 L1，
+				// 使进程内缓存整层失去意义——它的设计目的正是"短 TTL、快速吸收瞬时热点"。
+				// 这个坑与 MultiStore.Set 里的是同一个：Entry 是指针，
+				// 谁先写入谁就替所有层定了过期时间。
+				cp := *e
+				cp.ExpiresAt = time.Time{}
+				_ = o.l1.Set(storeKey, &cp)
+			}
+			o.hits.Add(1)
+			o.layerHits[i].Add(1)
+			return LookupResult{
+				Hit:       true,
+				Entry:     e,
+				Layer:     layer.Name(),
+				Key:       key,
+				Cacheable: true,
+				Decision:  decision,
+			}, nil
+		}
+	}
+
+	o.misses.Add(1)
+	return LookupResult{
+		Hit:       false,
+		Key:       key,
+		Cacheable: true,
+		Decision:  decision,
+	}, nil
+}
+
+// Store 把一次推理的结果写入缓存。
+//
+// bypassOnly 为 true 时只跳过写入（用于时效性内容：可以读旧缓存，
+// 但不把新结果固化下来）。
+func (o *Orchestrator) Store(key Key, value []byte, contentType string, bypassOnly bool) error {
+	if o == nil || !o.policy.Enabled || bypassOnly || len(value) == 0 {
+		return nil
+	}
+
+	now := time.Now()
+	entry := &Entry{
+		Value:       value,
+		ContentType: contentType,
+		StoredAt:    now,
+	}
+
+	if err := o.store.Set(key.String(), entry); err != nil {
+		o.storeErrors.Add(1)
+		return err
+	}
+	o.stores.Add(1)
+	return nil
+}
+
+// JoinStatus 表示一次合并加入的结果。
+type JoinStatus int
+
+// 合并加入的结果类型。
+const (
+	// JoinLeader 表示本请求成为 leader，需要自己执行后端调用，
+	// 并在完成后调用 JoinHandle 的 Complete/Fail 通知等待者。
+	JoinLeader JoinStatus = iota
+	// JoinWaiter 表示本请求加入了已有调用，result 中已带结果。
+	JoinWaiter
+	// JoinNotApplicable 表示该请求不参与合并（不可缓存或缓存已命中），
+	// 调用方应按普通的未命中路径自行处理。
+	JoinNotApplicable
+)
+
+// JoinResult 是一次合并加入的结果。
+type JoinResult struct {
+	Status JoinStatus
+	// Entry 仅在 JoinWaiter 时有值。
+	Entry *Entry
+	// Handle 仅在 JoinLeader 时非 nil。
+	Handle *JoinHandle
+	// Err 在合并过程中出错时非 nil。
+	Err error
+}
+
+// JoinHandle 是 leader 用于通知等待者的句柄。
+type JoinHandle struct {
+	orchestrator *Orchestrator
+	key          Key
+	storeKey     string
+	done         chan struct{}
+	finished     bool
+
+	// lockKey / lockToken 用于跨副本模式：leader 结束时必须释放分布式锁。
+	//
+	// 不释放的后果很具体：该 key 在租约到期前（默认 60 秒）无人能再成为
+	// leader，如果 leader 是在 Complete 之后忘记释放，那么**同一个键在
+	// 整整一个租约期内都无法被重新计算**——缓存淘汰后重新计算会被卡住。
+	lockKey   string
+	lockToken string
+}
+
+// Join 尝试把一个缓存未命中的请求并入已有调用。
+//
+// 这是防击穿（FR-09）在真实请求路径上的接入点。它与 GetOrCompute 的区别：
+// GetOrCompute 要求 compute 是一个纯函数并自己完成写缓存；而真实请求路径上，
+// "计算"意味着走完整个调度 + 转发 + 流式回放流程，无法塞进一个闭包。
+// 因此这里把合并拆成两步：Join 决定角色，leader 事后通过句柄提交结果。
+//
+// 调用方（leader）必须保证 Complete 或 Fail 恰好被调用一次，
+// 否则等待者会一直阻塞。Stop 兜底可以在业务路径遗漏时释放等待者。
+func (o *Orchestrator) Join(
+	ctx context.Context,
+	key Key,
+	cacheable bool,
+) (JoinResult, error) {
+	if o == nil || !o.policy.Enabled || !cacheable {
+		return JoinResult{Status: JoinNotApplicable}, nil
+	}
+
+	storeKey := key.String()
+
+	o.flight.mu.Lock()
+	if c, ok := o.flight.calls[storeKey]; ok {
+		c.waiters++
+		o.flight.mu.Unlock()
+
+		select {
+		case <-c.done:
+			if c.err != nil {
+				// leader 失败：本请求不跟随它的错误，交由上层自行处理，
+				// 避免"一个请求失败拖垮一整批等待者"。
+				return JoinResult{Status: JoinNotApplicable, Err: c.err}, nil
+			}
+			if c.result != nil {
+				o.hits.Add(1)
+				o.layerHits[1].Add(1) // 计入"合并命中"
+				o.singleflightOK.Add(1)
+				return JoinResult{Status: JoinWaiter, Entry: c.result}, nil
+			}
+			return JoinResult{Status: JoinNotApplicable}, nil
+		case <-ctx.Done():
+			o.flight.mu.Lock()
+			c.waiters--
+			o.flight.mu.Unlock()
+			return JoinResult{Status: JoinNotApplicable, Err: ctx.Err()}, nil
+		}
+	}
+	// **必须先解锁再去做跨副本操作。**
+	//
+	// 这里踩过一个严重的坑：跨副等待最长 30 秒，而它一度是在持有
+	// o.flight.mu 的情况下执行的——于是任何一个键的等待都会把整个
+	// flight 表锁住，所有其它请求的 Join 全部阻塞。测试里表现为
+	// 整个测试挂死，生产上则是网关整体停摆。
+	// 锁的粒度必须只覆盖"读写 flight 表"这一小段。
+	o.flight.mu.Unlock()
+
+	// 本地没有进行中的调用。先尝试获取**跨副本**的领导权。
+	//
+	// 为什么需要这一步：进程内合并只能管住本副本。N 个副本同时收到同一个
+	// 热点请求时，各自都会推理一次，合并收益随副本数线性衰减。
+	// 把领导权放到共享存储上，"同一份答案只算一次"才能跨副本成立。
+	//
+	// 拿不到领导权时**不是失败，而是等待**：另一个副本正在算，等它把结果
+	// 写进 L2 即可，这比自己再算一遍便宜得多。
+	if o.lock != nil && o.crossReplica {
+		token := newLockToken()
+		lockCtx, cancelLock := context.WithTimeout(context.Background(), 800*time.Millisecond)
+		acquired, lerr := o.lock.Acquire(lockCtx, storeKey, token)
+		cancelLock()
+		if lerr != nil {
+			// 失败开放：锁服务有问题时退化成本地合并，绝不让加锁本身成为故障点。
+			o.lockErrors.Add(1)
+		}
+		if !acquired {
+			// 别的副本在算 —— 等它把结果写进 L2。
+			if e, ok := o.waitForRemote(ctx, storeKey); ok {
+				o.hits.Add(1)
+				o.layerHits[1].Add(1)
+				o.singleflightOK.Add(1)
+				o.crossReplicaMerged.Add(1)
+				return JoinResult{Status: JoinWaiter, Entry: e}, nil
+			}
+			// 等待超时：可能对方失败或崩了（租约会自动过期）。
+			// 此时按"无锁"继续，自己算一遍——宁可重复一次算力，
+			// 也不能让请求因为别人出事而失败。
+			o.crossReplicaTimeouts.Add(1)
+		}
+
+		// 成为 leader。释放锁的责任交给 JoinHandle。
+		o.flight.mu.Lock()
+		if _, exists := o.flight.calls[storeKey]; exists {
+			// 极小概率的本地竞态：等待期间本副本已有同 key 的 leader。
+			o.flight.mu.Unlock()
+			_ = o.lock.Release(context.Background(), storeKey, token)
+			return JoinResult{Status: JoinNotApplicable}, nil
+		}
+		c := &call{done: make(chan struct{}), startedAt: time.Now()}
+		o.flight.calls[storeKey] = c
+		o.flight.mu.Unlock()
+
+		return JoinResult{
+			Status: JoinLeader,
+			Handle: &JoinHandle{
+				orchestrator: o,
+				key:          key,
+				storeKey:     storeKey,
+				done:         c.done,
+				lockKey:      storeKey,
+				lockToken:    token,
+			},
+		}, nil
+	}
+
+	// 成为 leader（单机模式，或跨副本协作未启用）。
+	// leader 的推理使用独立的 context：结果要能被复用，就不该由调用方的
+	// 超时来决定它是否继续。详见 singleflight 的说明。
+	//
+	// 注意这里要**重新加锁**：进入本函数时拿的锁已经在上面为了做跨副本
+	// 判断而释放了。曾经漏掉这一步，直接 Unlock 一个未持有的互斥量，
+	// 触发 "sync: unlock of unlocked mutex" 致命错误——这类错误会直接
+	// 终止进程，而不是返回一个可以处理的 error。
+	o.flight.mu.Lock()
+	c := &call{done: make(chan struct{}), startedAt: time.Now()}
+	o.flight.calls[storeKey] = c
+	o.flight.mu.Unlock()
+
+	return JoinResult{
+		Status: JoinLeader,
+		Handle: &JoinHandle{
+			orchestrator: o,
+			key:          key,
+			storeKey:     storeKey,
+			done:         c.done,
+		},
+	}, nil
+}
+
+// waitForRemote 轮询 L2，等待另一个副本把结果写进来。
+//
+// 轮询而不是订阅（Pub/Sub）的理由：
+//
+//	Pub/Sub 需要额外的连接与订阅管理，且在"结果其实已经写好、只是通知丢了"
+//	的情况下会白白多等一个超时。而 L2 本身就是结果的权威位置——
+//	直接轮询它，语义最简单、不会漏、也不会重复。
+//	代价是几次 Redis GET，相对于一次几百毫秒的推理可以忽略。
+//
+// 用 getQuiet 读取：轮询未命中不是"缓存没命中"这个业务事实，
+// 把它计入 miss 会系统性拉低命中率指标。
+func (o *Orchestrator) waitForRemote(ctx context.Context, storeKey string) (*Entry, bool) {
+	deadline := time.Now().Add(remoteWaitTimeout)
+	// 首次立即查一次：另一个副本可能已经写完了，不必白等一个间隔。
+	ticker := time.NewTicker(remotePollInterval)
+	defer ticker.Stop()
+
+	lookup := func() (*Entry, bool) {
+		if q, ok := o.l2.(rawGetter); ok {
+			return q.getQuiet(storeKey)
+		}
+		return o.l2.Get(storeKey)
+	}
+
+	for {
+		if e, ok := lookup(); ok {
+			return e, true
+		}
+		select {
+		case <-ticker.C:
+			if time.Now().After(deadline) {
+				return nil, false
+			}
+		case <-ctx.Done():
+			return nil, false
+		}
+	}
+}
+
+// Complete 由 leader 在成功拿到完整结果后调用：写入缓存并唤醒等待者。
+func (h *JoinHandle) Complete(value []byte, contentType string, bypassOnly bool) {
+	if h == nil || h.finished {
+		return
+	}
+	h.finished = true
+
+	o := h.orchestrator
+
+	// 写入缓存。写失败不影响等待者拿到结果。
+	if !bypassOnly && len(value) > 0 {
+		if err := o.Store(h.key, value, contentType, false); err != nil {
+			o.storeErrors.Add(1)
+		}
+	}
+
+	now := time.Now()
+	entry := &Entry{
+		Value:       value,
+		ContentType: contentType,
+		StoredAt:    now,
+	}
+
+	o.flight.mu.Lock()
+	if c, ok := o.flight.calls[h.storeKey]; ok {
+		c.result = entry
+		delete(o.flight.calls, h.storeKey)
+		close(c.done)
+	}
+	o.flight.mu.Unlock()
+
+	h.releaseLock()
+}
+
+// Fail 由 leader 在失败时调用：不写缓存，但必须唤醒等待者。
+//
+// 关键：失败结果**不**广播给等待者。若广播，一个偶发失败会让所有
+// 合并进来的请求一起失败，放大故障影响面。等待者收到失败后走
+// JoinNotApplicable 路径自行重试。
+func (h *JoinHandle) Fail(err error) {
+	if h == nil || h.finished {
+		return
+	}
+	h.finished = true
+
+	o := h.orchestrator
+	o.flight.mu.Lock()
+	if c, ok := o.flight.calls[h.storeKey]; ok {
+		c.err = err
+		delete(o.flight.calls, h.storeKey)
+		close(c.done)
+	}
+	o.flight.mu.Unlock()
+
+	if err != nil {
+		tracef("join: leader 失败 key=%s err=%v", h.storeKey, err)
+	}
+	h.releaseLock()
+}
+
+// releaseLock 释放跨副本领导权。
+//
+// 无论成功还是失败都必须释放：失败时若不释放，其他副本只能等租约自然过期，
+// 这段时间里同一个键会被**反复重复计算**（每个副本都等不到结果又拿不到锁）。
+func (h *JoinHandle) releaseLock() {
+	if h == nil || h.lockKey == "" || h.orchestrator == nil || h.orchestrator.lock == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+	defer cancel()
+	if err := h.orchestrator.lock.Release(ctx, h.lockKey, h.lockToken); err != nil {
+		h.orchestrator.lockErrors.Add(1)
+	}
+}
+
+// InFlight 返回当前进行中的合并调用数，供调试接口使用。
+func (o *Orchestrator) InFlight() int {
+	if o == nil {
+		return 0
+	}
+	return o.flight.inFlight()
+}
+
+// GetOrCompute 是缓存查询 + 合并计算的组合入口。
+//
+// compute 只在缓存未命中时被调用，且同一 key 的并发未命中会被合并为一次。
+// 适用于"计算是一个纯函数"的场景（例如单元测试与离线预热）。
+// 真实请求路径请使用 Join，因为那里的"计算"横跨调度与流式转发。
+//
+// ctx 只控制"本次调用愿意等多久"：它到期时本次调用立即返回错误，
+// 但已经开始的推理会继续跑完并把结果写入缓存，供后续请求复用。
+func (o *Orchestrator) GetOrCompute(
+	ctx context.Context,
+	in KeyInput,
+	check CheckInput,
+	compute func(ctx context.Context) ([]byte, string, error),
+) (result LookupResult, shared bool, err error) {
+	lookup, err := o.Lookup(in, check)
+	if err != nil {
+		return LookupResult{}, false, err
+	}
+	if lookup.Hit || !lookup.Cacheable {
+		return lookup, false, nil
+	}
+
+	joined, jerr := o.Join(ctx, lookup.Key, lookup.Cacheable)
+	if jerr != nil {
+		return lookup, false, jerr
+	}
+	switch joined.Status {
+	case JoinWaiter:
+		lookup.Hit = true
+		lookup.Entry = joined.Entry
+		lookup.Layer = "merged"
+		return lookup, true, nil
+	case JoinNotApplicable:
+		// 并入失败（例如 leader 出错）：本次自行计算。
+		value, contentType, cerr := compute(ctx)
+		if cerr != nil {
+			return lookup, false, cerr
+		}
+		_ = o.Store(lookup.Key, value, contentType, lookup.Decision.BypassOnly)
+		now := time.Now()
+		lookup.Hit = true
+		lookup.Entry = &Entry{Value: value, ContentType: contentType, StoredAt: now}
+		lookup.Layer = "computed"
+		return lookup, false, nil
+	}
+
+	// leader：执行计算并公布结果。
+	value, contentType, cerr := compute(context.Background())
+	if cerr != nil {
+		joined.Handle.Fail(cerr)
+		return lookup, false, cerr
+	}
+	joined.Handle.Complete(value, contentType, lookup.Decision.BypassOnly)
+
+	now := time.Now()
+	lookup.Hit = true
+	lookup.Entry = &Entry{Value: value, ContentType: contentType, StoredAt: now}
+	lookup.Layer = "computed"
+	return lookup, false, nil
+}
+
+// PurgeExpired 清理过期条目，返回清理总数。
+func (o *Orchestrator) PurgeExpired() int {
+	if o == nil {
+		return 0
+	}
+	return o.store.PurgeExpired()
+}
+
+// Reset 清空所有层的缓存内容，并重置统计。
+//
+// 为什么需要这个能力：对照实验要求每一轮从同一状态开始。
+// 若第一轮的 Gateway 命中了第二轮遗留的条目，两轮就不可比。
+// 仅靠等待自然过期是不够的——L2 的 TTL 是 30 分钟，等不起。
+//
+// 它同时是演示时的实用功能："清空缓存后重新压测"能让评委直观看到
+// 冷启动与热缓存的差异。
+func (o *Orchestrator) Reset() {
+	if o == nil {
+		return
+	}
+	o.store.PurgeAll()
+	o.lookups.Store(0)
+	o.hits.Store(0)
+	o.misses.Store(0)
+	o.bypassed.Store(0)
+	o.stores.Store(0)
+	o.storeErrors.Store(0)
+	o.singleflightOK.Store(0)
+	for i := range o.layerHits {
+		o.layerHits[i].Store(0)
+	}
+}
+
+// RunJanitor 定期清理过期条目，直到 ctx 结束。
+//
+// 为什么需要它：L1/L2 都采用惰性删除，过期条目在被访问前一直占着容量。
+// 未命中率高的场景下，过期条目会挤占有效条目的空间，实际可用容量缩水。
+func (o *Orchestrator) RunJanitor(ctx context.Context, interval time.Duration) {
+	if o == nil {
+		return
+	}
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			o.PurgeExpired()
+		}
+	}
+}
+
+// WarmupKeys 返回当前缓存中命中最多的若干键，供预热与调试使用。
+//
+// 实现放在 L1 上：L1 是本进程的热点视图，预热也应当针对本进程。
+func (o *Orchestrator) WarmupKeys(limit int) []string {
+	if o == nil {
+		return nil
+	}
+	lru, ok := o.l1.(*lruStore)
+	if !ok {
+		return nil
+	}
+
+	lru.mu.Lock()
+	type pair struct {
+		key  string
+		hits int64
+	}
+	all := make([]pair, 0, len(lru.items))
+	for _, el := range lru.items {
+		item := el.Value.(*listItem)
+		all = append(all, pair{key: item.key, hits: item.entry.Hits})
+	}
+	lru.mu.Unlock()
+
+	sort.Slice(all, func(i, j int) bool { return all[i].hits > all[j].hits })
+	if limit > len(all) {
+		limit = len(all)
+	}
+	out := make([]string, 0, limit)
+	for i := 0; i < limit; i++ {
+		out = append(out, all[i].key)
+	}
+	return out
+}

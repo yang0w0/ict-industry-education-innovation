@@ -1,0 +1,61 @@
+# RouteCache Gateway 配置示例（脱敏版）
+# 本文件可安全提交：不包含真实密钥、真实主机名、真实内网地址。
+
+server:
+  listen: "127.0.0.1:8080"
+  # 网关自身超时（毫秒）。0 表示不限制，交由上游与客户端控制。
+  # 注意：流式请求不要设置过短的 write_timeout，否则长回答会被截断。
+  read_header_timeout_ms: 10000
+
+# 接入鉴权：留空表示不校验（仅本地开发使用）。
+# 正式提交材料中必须使用占位符，真实密钥通过环境变量注入。
+auth:
+  api_keys:
+    - "sk-demo-replace-me"
+  # 是否允许未携带 Key 的请求（仅用于本地调试，交付版本必须为 false）
+  allow_anonymous: false
+
+  # 管理接口专用密钥：与业务密钥分离。/admin/* 能改模型拓扑，
+  # 若与业务密钥共用白名单，任何能调推理接口的业务方都能改路由。
+  admin_api_keys:
+    - "sk-admin-local-only"
+  # 演示环境若想用业务密钥调管理接口，显式设为 true（默认 false）。
+  allow_admin_with_api_key: false
+# 模型路由表：对外模型名 -> 后端模型名 + 实例列表
+# 一个对外模型名可以配置多个副本，P0 阶段为轮询选点，P1 阶段替换为动态评分调度。
+models:
+  - name: "qwen2.5-14b-instruct"          # 客户端请求使用的模型名
+    backend_model: "qwen2.5-14b-instruct" # 实际转发给后端推理服务的模型名
+    max_context: 32768
+    endpoints:
+      - id: "mock-a"
+        url: "http://127.0.0.1:9001"
+        weight: 1
+      - id: "mock-b"
+        url: "http://127.0.0.1:9002"
+        weight: 1
+
+  - name: "deepseek-v3-33b"
+    backend_model: "deepseek-v3-33b"
+    max_context: 32768
+    endpoints:
+      - id: "mock-a"
+        url: "http://127.0.0.1:9001"
+        weight: 1
+
+logging:
+  level: "info"          # debug | info | warn | error
+  # 请求级结构化日志；压测时建议保持 true 但降低 level
+  access_log: true
+
+# P2 阶段启用：多级缓存参数（P0 阶段读取但不生效）
+cache:
+  enabled: false
+  l1:
+    max_entries: 10000
+    ttl_seconds: 30
+  l2:
+    driver: "memory"     # memory | redis
+    ttl_seconds: 1800
+    redis_addr: ""       # 例：127.0.0.1:6379（留空则使用内存实现）
+

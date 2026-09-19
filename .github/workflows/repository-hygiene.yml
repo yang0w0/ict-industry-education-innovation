@@ -1,0 +1,49 @@
+name: Repository hygiene
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify-repository-baseline:
+    runs-on: ubuntu-latest
+    env:
+      MAAS_GATEWAY_PROJECT_ROOT: ${{ github.workspace }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Validate required governance files and Python syntax
+        shell: pwsh
+        run: |
+          $projectRoot = [System.IO.Path]::GetFullPath($env:MAAS_GATEWAY_PROJECT_ROOT)
+          if (-not [System.IO.Path]::IsPathRooted($projectRoot)) { throw 'MAAS_GATEWAY_PROJECT_ROOT must be absolute.' }
+          $requiredPaths = @(
+            'AGENTS.md',
+            'README.md',
+            'CONTRIBUTING.md',
+            'SECURITY.md',
+            'CODEOWNERS',
+            '.env.example',
+            'config/config.example.yaml',
+            'docs/governance/project-standards.md',
+            'docs/governance/path-and-naming-standard.md',
+            'tools/documents/requirements.txt'
+          )
+          foreach ($requiredPath in $requiredPaths) {
+            $absoluteRequiredPath = Join-Path -Path $projectRoot -ChildPath $requiredPath
+            if (-not (Test-Path -LiteralPath $absoluteRequiredPath -PathType Leaf)) {
+              throw "Missing required repository file: $absoluteRequiredPath"
+            }
+          }
+          $documentToolPaths = @(
+            (Join-Path -Path $projectRoot -ChildPath 'tools/documents/build_project_plan.py'),
+            (Join-Path -Path $projectRoot -ChildPath 'tools/documents/make_contact_sheets.py')
+          )
+          python -m py_compile $documentToolPaths

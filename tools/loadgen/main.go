@@ -127,6 +127,22 @@ type Config struct {
 	CSVPath string
 	// Label 是本次运行的标签（例如 baseline / gateway），写入 CSV 便于对比。
 	Label string
+
+	// TracePath 非空时进入**固定轨迹回放**模式（见 trace.go）：
+	// 请求内容、顺序、计划派发时刻全部来自这份 JSONL，与墙钟无关。
+	TracePath string
+	// TraceCount 是轨迹里计量段的请求条数（不含预热）。
+	TraceCount int
+	// TraceSeed 是轨迹生成的固定随机种子。它把"输入"变成常量：
+	// 同样的参数在任何时刻生成逐字节相同的轨迹。
+	TraceSeed int64
+	// TraceTimeout 是回放的兜底超时。轨迹模式不设窗口截断，
+	// 因此需要一个上限防止单个挂死请求让整轮永不结束。
+	TraceTimeout time.Duration
+	// TraceMode 标记本次运行是否为轨迹回放（影响汇总里的口径说明）。
+	TraceMode bool
+	// PlannedSpan 是轨迹的计划跨度（最后一条的计划时刻）。
+	PlannedSpan time.Duration
 }
 
 // Sample 是一次请求的测量结果。
@@ -155,6 +171,21 @@ type Sample struct {
 	// 而且这个比例随并发升高而增大，会误导"高并发下网关不稳定"的结论。
 	InFlight  bool
 	StartedAt time.Time
+
+	// TraceIndex 是这条样本对应的轨迹序号（非轨迹模式恒为 0）。
+	// 它是两面配对的键：只有把"基线的第 i 条"和"网关的第 i 条"
+	// 放在一起比，延迟差异才排除了输入差异。
+	TraceIndex int
+	// Warmup 表示该样本来自预热段：写入 CSV 以保持原始数据完整，
+	// 但不参与统计。
+	Warmup bool
+	// DispatchLagMS 是"实际派发时刻 − 计划派发时刻"（毫秒）。
+	//
+	// 它回答一个容易被忽略的问题：这一面到底撑住了额定供给速率吗？
+	// 持续为正且量级接近请求耗时，说明这个面已经饱和、开始积压——
+	// 此时"请求数相同"仍然成立（轨迹保证），但"负载相同"已经不成立，
+	// 因为积压本身就是排队延迟的来源。
+	DispatchLagMS float64
 }
 
 // Result 是一次压测的汇总。
@@ -219,6 +250,47 @@ type Result struct {
 	RateDeficitPct float64
 	// RateOK 表示实际派发速率是否达到目标的 95%。
 	RateOK bool
+
+	// WarmupSamples 是被排除在统计之外的预热样本数。
+	WarmupSamples int
+
+	// ByCache 按缓存状态拆分延迟。
+	//
+	// 为什么必须有这个拆分：网关面约一半请求命中缓存（一次性回放整段回答），
+	// 这些请求的 TTFT 只有几毫秒，会把"整体 TTFT"整体拉低；
+	// 而它们**没有逐 Token 时间序列**，所以也不进 TPOT。
+	// 于是"网关 TPOT"实际只是"未命中那部分请求的 TPOT"，
+	// 与基线的全体请求 TPOT 不是同一批样本。
+	// 把整体与未命中分开报，是这两个指标能被正确解读的前提。
+	ByCache map[string]CacheStat
+
+	// 派发迟到量的分布（轨迹模式）。
+	LagP50 float64
+	LagP95 float64
+	LagP99 float64
+	LagMax float64
+
+	// TracePath / TraceMode / PlannedSpan 说明本次是否轨迹回放。
+	TracePath   string
+	TraceMode   bool
+	PlannedSpan time.Duration
+}
+
+// CacheStat 是某一缓存状态下的延迟统计。
+type CacheStat struct {
+	Count    int
+	TTFTP50  float64
+	TTFTP95  float64
+	TTFTP99  float64
+	TTFTMean float64
+	TPOTMean float64
+	TPOTP99  float64
+}
+
+// cacheAcc 是 summarize 内部按缓存状态分桶的累加器。
+type cacheAcc struct {
+	ttft []float64
+	tpot []float64
 }
 
 func main() {
@@ -249,6 +321,12 @@ func run() error {
 		csvPath    = flag.String("csv", "", "原始数据输出路径（CSV）")
 		label      = flag.String("label", "run", "本次运行标签，写入 CSV")
 		quiet      = flag.Bool("quiet", false, "减少输出")
+
+		tracePath    = flag.String("trace", "", "【固定轨迹】回放这份 JSONL 轨迹（与 -rps/-duration 的随机流量互斥）。生成见 -trace-out")
+		traceOut     = flag.String("trace-out", "", "【固定轨迹】只生成轨迹文件到该路径，不发压")
+		traceCount   = flag.Int("trace-count", 0, "轨迹里计量段请求条数（0 = 按 -rps × -duration 推导）")
+		traceSeed    = flag.Int64("trace-seed", 20260919, "轨迹生成的固定随机种子（与墙钟无关，保证可复现）")
+		traceTimeout = flag.Duration("trace-timeout", 30*time.Minute, "轨迹回放的兜底超时（轨迹模式不设窗口截断，仅防单个请求挂死）")
 	)
 	flag.Parse()
 
@@ -278,9 +356,42 @@ func run() error {
 		TenantHeader:        *tenant,
 		CSVPath:             *csvPath,
 		Label:               *label,
+		TracePath:           *tracePath,
+		TraceCount:          *traceCount,
+		TraceSeed:           *traceSeed,
+		TraceTimeout:        *traceTimeout,
+	}
+	if cfg.TraceCount <= 0 && cfg.TargetRPS > 0 {
+		cfg.TraceCount = int(cfg.TargetRPS * cfg.Duration.Seconds())
 	}
 
-	res, err := Run(context.Background(), cfg, *quiet)
+	// --- 轨迹生成：只把"输入"固化成工件，不发压 ---
+	//
+	// 生成与回放分开，是为了让"我们测的是什么"成为一份可以被评审直接查看、
+	// 逐行 diff 的文件，而不是压测工具内部的随机数状态。
+	if *traceOut != "" {
+		recs := buildTrace(cfg)
+		if err := writeTrace(recs, *traceOut); err != nil {
+			return fmt.Errorf("写轨迹失败: %w", err)
+		}
+		warm := warmupRecordCount(cfg)
+		fmt.Printf("轨迹已生成: %s\n", *traceOut)
+		fmt.Printf("  总条数=%d（预热 %d + 计量 %d）  计划速率=%.2f req/s  间隔=%.0fms\n",
+			len(recs), warm, len(recs)-warm, cfg.TargetRPS, traceIntervalMS(cfg))
+		fmt.Printf("  重复请求占比=%.0f%%  重复集合=%d  前缀池=%d  max_tokens=%d  种子=%d\n",
+			cfg.RepeatRatio*100, cfg.DatasetSize, cfg.PrefixPool, cfg.MaxTokens, cfg.TraceSeed)
+		return nil
+	}
+
+	var (
+		res *Result
+		err error
+	)
+	if cfg.TracePath != "" {
+		res, err = RunTrace(context.Background(), cfg, *quiet)
+	} else {
+		res, err = Run(context.Background(), cfg, *quiet)
+	}
 	if err != nil {
 		return err
 	}
@@ -606,7 +717,28 @@ func newHTTPClient() *http.Client {
 	}
 }
 
-// doRequest 执行一次请求并测量指标。
+// reqSpec 描述"要发哪一条请求"。
+//
+// 抽出来的原因：轨迹回放需要逐条指定 Prompt / System / max_tokens / stream，
+// 而开环与闭环模式这些字段来自 Config。若给两条路径各写一份 HTTP 逻辑，
+// 两面（以及两种模式）的测量口径迟早会漂移——那正是对照实验最怕的事。
+type reqSpec struct {
+	Index      int
+	TraceIndex int
+	Warmup     bool
+	Kind       string
+	System     string
+	Prompt     string
+	MaxTokens  int
+	Stream     bool
+	// CacheCtl 是 Cache-Control 请求头，用于显式要求绕过缓存（BYPASS 对照）。
+	CacheCtl string
+	// ScheduledAt / DispatchLag 记录"计划派发时刻"与迟到量。
+	ScheduledAt time.Time
+	DispatchLag float64
+}
+
+// doRequest 执行一次请求并测量指标（由当前负载模式推导请求参数）。
 func doRequest(
 	ctx context.Context,
 	client *http.Client,
@@ -614,20 +746,44 @@ func doRequest(
 	systemPrompt, prompt, kind string,
 	idx int,
 ) Sample {
-	s := Sample{Index: idx, Kind: kind, StartedAt: time.Now()}
+	return doRequestWith(ctx, client, cfg, reqSpec{
+		Index:     idx,
+		Kind:      kind,
+		System:    systemPrompt,
+		Prompt:    prompt,
+		MaxTokens: cfg.MaxTokens,
+		Stream:    cfg.Stream,
+	})
+}
+
+// doRequestWith 执行一次请求并测量指标。
+func doRequestWith(
+	ctx context.Context,
+	client *http.Client,
+	cfg Config,
+	spec reqSpec,
+) Sample {
+	s := Sample{
+		Index:         spec.Index,
+		TraceIndex:    spec.TraceIndex,
+		Warmup:        spec.Warmup,
+		Kind:          spec.Kind,
+		StartedAt:     time.Now(),
+		DispatchLagMS: spec.DispatchLag,
+	}
 
 	messages := make([]map[string]string, 0, 2)
-	if systemPrompt != "" {
-		messages = append(messages, map[string]string{"role": "system", "content": systemPrompt})
+	if spec.System != "" {
+		messages = append(messages, map[string]string{"role": "system", "content": spec.System})
 	}
-	messages = append(messages, map[string]string{"role": "user", "content": prompt})
+	messages = append(messages, map[string]string{"role": "user", "content": spec.Prompt})
 
 	payload := map[string]any{
 		"model":       cfg.Model,
 		"messages":    messages,
 		"temperature": 0, // temperature>0 会被缓存门控拒绝，压测必须用 0 才测得到缓存
-		"max_tokens":  cfg.MaxTokens,
-		"stream":      cfg.Stream,
+		"max_tokens":  spec.MaxTokens,
+		"stream":      spec.Stream,
 	}
 
 	// 流式请求必须显式要求返回 usage。
@@ -642,7 +798,7 @@ func doRequest(
 	// 实测踩过：接真机（llama.cpp）后 TPOT 与 tokens/s 全为 0，
 	// 而接自研 Mock 时正常——因为 Mock 无条件附带 usage，
 	// 把"客户端没要"这个差异掩盖掉了。**只有换成真机才会暴露**。
-	if cfg.Stream {
+	if spec.Stream {
 		payload["stream_options"] = map[string]any{"include_usage": true}
 	}
 	body, err := json.Marshal(payload)
@@ -665,8 +821,11 @@ func doRequest(
 	if cfg.TenantHeader != "" {
 		req.Header.Set("X-Tenant-Id", cfg.TenantHeader)
 	}
-	if cfg.Stream {
+	if spec.Stream {
 		req.Header.Set("Accept", "text/event-stream")
+	}
+	if spec.CacheCtl != "" {
+		req.Header.Set("Cache-Control", spec.CacheCtl)
 	}
 
 	resp, err := client.Do(req)
@@ -694,7 +853,7 @@ func doRequest(
 	s.BackendID = resp.Header.Get("X-Backend-Id")
 	s.CacheState = resp.Header.Get("X-Cache-Status")
 
-	if cfg.Stream {
+	if spec.Stream {
 		measureStream(resp.Body, &s, start)
 	} else {
 		measureWhole(resp.Body, &s, start)
@@ -829,6 +988,9 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 		Duration:    cfg.Duration,
 		Samples:     samples,
 		Total:       len(samples),
+		TracePath:   cfg.TracePath,
+		TraceMode:   cfg.TraceMode,
+		PlannedSpan: cfg.PlannedSpan,
 	}
 
 	var (
@@ -837,13 +999,24 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 		totals   []float64
 		repTTFT  []float64
 		newTTFT  []float64
+		lags     []float64
 		allToken int
 	)
+	// 按缓存状态分桶：整体延迟与"未命中延迟"必须能分开报告。
+	byCache := map[string]*cacheAcc{}
 
 	for _, s := range samples {
+		if s.Warmup {
+			// 预热样本写入 CSV（原始数据要完整、可审计），但不进统计。
+			res.WarmupSamples++
+			continue
+		}
 		if s.InFlight {
 			// 压测窗口边界上仍在飞行的请求：单独计数，不计入失败率，
 			// 也不参与延迟统计（它们的耗时被窗口截断，不代表真实延迟）。
+			//
+			// 轨迹模式下不应出现：轨迹是有限集合，跑完为止。
+			// 若这里非零，说明触发了 -trace-timeout 兜底，本轮数据不可用。
 			res.InFlight++
 			continue
 		}
@@ -854,10 +1027,26 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 		res.Success++
 		ttfts = append(ttfts, s.TTFTMS)
 		totals = append(totals, s.TotalMS)
+		lags = append(lags, s.DispatchLagMS)
 		if s.TPOTMS > 0 {
 			tpots = append(tpots, s.TPOTMS)
 		}
 		allToken += s.PromptTokens + s.CompletionTokens
+
+		key := s.CacheState
+		if key == "" {
+			// 直连后端不会返回 X-Cache-Status：这些请求等价于"全部未命中"。
+			key = "NONE"
+		}
+		acc := byCache[key]
+		if acc == nil {
+			acc = &cacheAcc{}
+			byCache[key] = acc
+		}
+		acc.ttft = append(acc.ttft, s.TTFTMS)
+		if s.TPOTMS > 0 {
+			acc.tpot = append(acc.tpot, s.TPOTMS)
+		}
 
 		switch s.CacheState {
 		case "HIT":
@@ -878,6 +1067,27 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 			res.NewCount++
 		}
 	}
+
+	// 总数只算参与统计的样本：预热被排除在外，否则 offered rate 会被稀释。
+	res.Total = res.Success + res.Failed + res.InFlight
+
+	res.ByCache = make(map[string]CacheStat, len(byCache))
+	for k, acc := range byCache {
+		res.ByCache[k] = CacheStat{
+			Count:    len(acc.ttft),
+			TTFTMean: mean(acc.ttft),
+			TTFTP50:  percentile(acc.ttft, 50),
+			TTFTP95:  percentile(acc.ttft, 95),
+			TTFTP99:  percentile(acc.ttft, 99),
+			TPOTMean: mean(acc.tpot),
+			TPOTP99:  percentile(acc.tpot, 99),
+		}
+	}
+
+	res.LagP50 = percentile(lags, 50)
+	res.LagP95 = percentile(lags, 95)
+	res.LagP99 = percentile(lags, 99)
+	res.LagMax = percentile(lags, 100)
 
 	res.TTFTMean = mean(ttfts)
 	res.TTFTP50 = percentile(ttfts, 50)
@@ -914,7 +1124,15 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 	// 会伪装成"被测系统很慢"，而且两个面被截断的程度不同，
 	// 对照实验的比较前提已经在无声中失效——这是最难察觉的一类测量错误。
 	if cfg.TargetRPS > 0 {
-		res.OfferedRate = float64(res.Total) / cfg.Duration.Seconds()
+		if cfg.TraceMode && cfg.Duration > 0 && res.Total > 1 {
+			// 轨迹模式：供给速率 = 相邻派发间隔的倒数 = (n-1)/计划跨度。
+			// 用 n/跨度会低估（第一条在 t=0，不占用它前面的间隔），
+			// 40 条 0.5s 间隔的轨迹会被算成 1.54 req/s 而不是 2.00，
+			// 并让 rate_ok 假报警。
+			res.OfferedRate = float64(res.Total-1) / cfg.Duration.Seconds()
+		} else {
+			res.OfferedRate = float64(res.Total) / cfg.Duration.Seconds()
+		}
 		res.RateDeficitPct = (cfg.TargetRPS - res.OfferedRate) / cfg.TargetRPS * 100
 		res.RateOK = res.OfferedRate >= cfg.TargetRPS*0.95
 		if !res.RateOK {
@@ -1011,9 +1229,10 @@ func writeCSV(res *Result, path string) error {
 	defer w.Flush()
 
 	header := []string{
-		"label", "index", "kind", "request_id", "backend_id", "cache_status",
+		"label", "index", "trace_index", "kind", "request_id", "backend_id", "cache_status",
 		"status_code", "ttft_ms", "tpot_ms", "total_ms",
 		"prompt_tokens", "completion_tokens", "error", "in_flight", "started_at",
+		"warmup", "dispatch_lag_ms",
 	}
 	if err := w.Write(header); err != nil {
 		return err
@@ -1023,6 +1242,7 @@ func writeCSV(res *Result, path string) error {
 		row := []string{
 			res.Label,
 			strconv.Itoa(s.Index),
+			strconv.Itoa(s.TraceIndex),
 			s.Kind,
 			s.RequestID,
 			s.BackendID,
@@ -1036,6 +1256,8 @@ func writeCSV(res *Result, path string) error {
 			s.Error,
 			strconv.FormatBool(s.InFlight),
 			s.StartedAt.Format(time.RFC3339Nano),
+			strconv.FormatBool(s.Warmup),
+			formatFloat(s.DispatchLagMS),
 		}
 		if err := w.Write(row); err != nil {
 			return err
@@ -1088,6 +1310,20 @@ func writeSummary(res *Result, path string) error {
 			"repeat_ttft_p99": res.RepeatTTFTP99,
 			"new_ttft_p99":    res.NewTTFTP99,
 		},
+		// 缓存状态拆分：整体 TTFT 与"未命中 TTFT"分开报的依据。
+		// NONE 表示直连后端（没有 X-Cache-Status 头）。
+		"by_cache": cacheStatJSON(res.ByCache),
+		"trace": map[string]any{
+			"mode":             res.TraceMode,
+			"path":             res.TracePath,
+			"planned_span_ms":  res.PlannedSpan.Milliseconds(),
+			"warmup_excluded":  res.WarmupSamples,
+			"dispatch_lag_p50": res.LagP50,
+			"dispatch_lag_p95": res.LagP95,
+			"dispatch_lag_p99": res.LagP99,
+			"dispatch_lag_max": res.LagMax,
+			"runnable_samples": res.Success + res.Failed + res.InFlight,
+		},
 		"version": version,
 	}
 
@@ -1102,11 +1338,35 @@ func formatFloat(v float64) string {
 	return strconv.FormatFloat(v, 'f', 3, 64)
 }
 
+// cacheStatJSON 把按缓存状态拆分的统计转成可序列化形式。
+func cacheStatJSON(m map[string]CacheStat) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = map[string]any{
+			"count": v.Count,
+			"ttft_ms": map[string]any{
+				"mean": v.TTFTMean,
+				"p50":  v.TTFTP50,
+				"p95":  v.TTFTP95,
+				"p99":  v.TTFTP99,
+			},
+			"tpot_ms": map[string]any{
+				"mean": v.TPOTMean,
+				"p99":  v.TPOTP99,
+			},
+		}
+	}
+	return out
+}
+
 // PrintResult 输出人类可读的汇总。
 func PrintResult(res *Result, quiet bool) {
 	fmt.Printf("\n================ 压测结果 [%s] ================\n", res.Label)
 	fmt.Printf("目标: %s\n", res.BaseURL)
-	if res.Mode == "open" {
+	if res.TraceMode {
+		fmt.Printf("模式: 固定轨迹回放（计划速率 %.2f req/s，%d workers，跑完为止）\n",
+			res.TargetRPS, res.Concurrency)
+	} else if res.Mode == "open" {
 		fmt.Printf("模式: 开环（总速率 %.2f req/s，%d workers）\n", res.TargetRPS, res.Concurrency)
 	} else {
 		fmt.Printf("模式: 闭环（固定并发 %d）\n", res.Concurrency)
@@ -1131,6 +1391,31 @@ func PrintResult(res *Result, quiet bool) {
 	if denom := res.CacheHits + res.CacheMerged + res.CacheMiss; denom > 0 {
 		fmt.Printf("  命中率（(命中+合并)/可缓存请求）= %.1f%%\n",
 			100*float64(res.CacheHits+res.CacheMerged)/float64(denom))
+	}
+
+	// 按缓存状态拆分：这是"整体 TTFT"与"未命中 TTFT"能被分开解读的依据。
+	// 命中请求一次性回放整段回答，TTFT 只有几毫秒，且**没有逐 Token 时间序列**
+	// （因此不进 TPOT）。不拆分就会误读成"网关把 TPOT 也降低了"。
+	if len(res.ByCache) > 0 {
+		keys := make([]string, 0, len(res.ByCache))
+		for k := range res.ByCache {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		fmt.Printf("\n--- 按缓存状态拆分（NONE=直连后端，无缓存头）---\n")
+		for _, k := range keys {
+			c := res.ByCache[k]
+			fmt.Printf("  %-7s n=%-4d  TTFT mean=%8.1f  P50=%8.1f  P99=%9.1f   TPOT mean=%6.2f\n",
+				k, c.Count, c.TTFTMean, c.TTFTP50, c.TTFTP99, c.TPOTMean)
+		}
+	}
+
+	if res.TraceMode {
+		fmt.Printf("\n--- 轨迹回放 ---\n")
+		fmt.Printf("  预热样本（不计入统计）: %d\n", res.WarmupSamples)
+		fmt.Printf("  派发迟到量: P50=%.1fms  P95=%.1fms  P99=%.1fms  max=%.1fms\n",
+			res.LagP50, res.LagP95, res.LagP99, res.LagMax)
+		fmt.Printf("  迟到量持续接近单请求耗时 = 该面已跟不上额定供给速率（积压）\n")
 	}
 
 	fmt.Printf("\n--- 按请求类型拆分（防止缓存命中掩盖网关开销）---\n")

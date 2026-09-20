@@ -44,6 +44,71 @@ func (s BreakerState) String() string {
 	}
 }
 
+// Optional 表示一个"可能未知"的指标值。
+//
+// 为什么不用零值兼作未知：0% GPU 与"采不到 GPU"在调度上是相反的结论——
+// 前者说"这节点很空，多给它流量"，后者说"我们不知道，别赌"。
+// 用一个显式的有效位把两者分开，是"真实指标 → 路由决策"这条链路的前提。
+type Optional[T any] struct {
+	Value T
+	Valid bool
+}
+
+// Some 构造一个已知值。
+func Some[T any](v T) Optional[T] { return Optional[T]{Value: v, Valid: true} }
+
+// None 构造一个未知值。
+func None[T any]() Optional[T] { return Optional[T]{} }
+
+// BackendMetrics 是一次后端指标采集的结果。
+//
+// 所有字段都是 Optional：任何一种后端的指标集都不完整，
+// 例如 llama.cpp 提供了运行数/排队数/吞吐，却**不提供 GPU 利用率**
+// （需要 NVML sidecar 补齐）。字段级的有效位让"部分可用"成为一等公民，
+// 而不是逼着调用方在"全有"与"全无"之间二选一。
+type BackendMetrics struct {
+	// GPUUsage 是显存/计算占用率，0~1。
+	GPUUsage Optional[float64]
+	// Running 是后端自报的正在处理请求数。
+	Running Optional[int64]
+	// Waiting 是后端自报的排队请求数。
+	Waiting Optional[int64]
+	// PromptTokensPS 是 prefill 吞吐（tokens/s）。
+	PromptTokensPS Optional[float64]
+	// DecodeTokensPS 是 decode 吞吐（tokens/s）。
+	DecodeTokensPS Optional[float64]
+	// PrefixCachedTokens 是累计的"前缀缓存命中 token 数"（计数器语义）。
+	PrefixCachedTokens Optional[int64]
+
+	// Source 记录这批数据由哪个 adapter 产出，便于诊断"为什么这个实例
+	// 永远没有 GPU 信号"这类问题。
+	Source string
+}
+
+// BackendMetricsFieldCount 是 BackendMetrics 中参与"有效率"统计的字段数。
+const BackendMetricsFieldCount = 6
+
+// ValidFields 返回（有效字段数, 总字段数）。
+//
+// 存在的意义是让"指标有效率 > 99%"这条验收标准可以被直接计算，
+// 而不是靠人工判断。
+func (m BackendMetrics) ValidFields() (valid, total int) {
+	total = BackendMetricsFieldCount
+	for _, ok := range []bool{
+		m.GPUUsage.Valid,
+		m.Running.Valid,
+		m.Waiting.Valid,
+		m.PromptTokensPS.Valid,
+		m.DecodeTokensPS.Valid,
+		m.PrefixCachedTokens.Valid,
+	} {
+		if ok {
+			valid++
+		}
+	}
+	return valid, total
+}
+
 // Signals 是一个实例的实时负载信号。
 //
 // 每一项都记录"是否有效"，而不是用 0 兼作"未知"。
@@ -65,6 +130,40 @@ type Signals struct {
 	// QueueDepth 是后端排队请求数。来源：vllm:num_requests_waiting。
 	QueueDepth    int64
 	QueueDepthVal bool
+
+	// BackendPromptTokensPS / BackendDecodeTokensPS 是后端自报的吞吐
+	// （prompt tokens/s 与 decode tokens/s）。
+	//
+	// 它们的用途不是展示，而是**校准**：调度器要预测"这个请求在这个实例上
+	// 大概等多久"，就必须知道该实例实际的 prefill 与 decode 速率，
+	// 而不是拿一个全局常量去猜。
+	BackendPromptTokensPS    float64
+	BackendPromptTokensPSVal bool
+	BackendDecodeTokensPS    float64
+	BackendDecodeTokensPSVal bool
+
+	// BackendPrefixCachedTokens 是后端自报的"前缀缓存命中的 token 累计数"。
+	//
+	// 这是前缀亲和唯一**可验证**的反馈信号：网关此前只能推测
+	// "这个实例大概还记得这个前缀"，而 KV 可能早已被显存淘汰。
+	// llama.cpp 的 llamacpp:prompt_tokens_cached_total 给出了真实值，
+	// 用它可以把"推测"校准成"事实"。
+	BackendPrefixCachedTokens    int64
+	BackendPrefixCachedTokensVal bool
+	// BackendPrefixCachedAt 是上一次读到该计数器值的时刻，
+	// 用于把累计量换算成速率（累计值本身没有时间维度）。
+	BackendPrefixCachedAt time.Time
+
+	// MetricsConfidence 是负载信号的可信度，取值 0~1。
+	//
+	// 与"有效位"的分工：有效位是二值的（这次采到了没有），
+	// 置信度是连续的（这份数据还值多少信任）。采集失败时值**不清零**、
+	// 有效位转 false、置信度减半；恢复采集后逐步回升。
+	// 调度器据此把"陈旧但真实"与"刚刚采到"区分开。
+	MetricsConfidence float64
+
+	// MetricsStaleReason 记录最近一次采集失败的原因，供诊断接口展示。
+	MetricsStaleReason string
 
 	// EWMAAvg are 指数加权移动平均，用于平滑瞬时抖动。
 	// EWMATTFTMS 为平均首 Token 延迟（毫秒）。
@@ -187,19 +286,14 @@ func New(cfg *config.Config, opts Options) *Registry {
 	for _, m := range cfg.Models {
 		r.modelCfg[m.Name] = m
 		for _, e := range m.Endpoints {
-			inst := &Instance{
-				ID:     e.ID,
-				Model:  m.Name,
-				URL:    e.URL,
-				Weight: e.Weight,
-				MaxCtx: m.MaxContext,
-				// 初始视为健康：避免网关注入后因为还没来得及探测就把
-				// 所有节点判为不可用，导致请求全部快速失败。
-				// 真正的健康状态由首轮探测结果修正。
-				healthy: true,
-				breaker: BreakerClosed,
-				signals: Signals{UpdatedAt: time.Now()},
-			}
+			// 走与运行时新增相同的构造路径。
+			//
+			// 这里原本有一份重复的构造代码，直接写 MaxCtx: m.MaxContext。
+			// 重复的代价是两条路径会悄悄分叉：给 EndpointConfig 加上
+			// 实例级 max_context 之后，**运行时新增**的实例会用实例级容量，
+			// 而**启动时加载**的实例仍用模型级容量——同一个配置项在两条
+			// 路径上行为不同，属于最难排查的一类不一致。
+			inst := r.newInstance(e, m)
 			r.byModel[m.Name] = append(r.byModel[m.Name], inst)
 			r.byID[e.ID] = inst
 		}
@@ -371,6 +465,15 @@ func (in *Instance) ResetForTest() {
 // 正常情况下，一个长时间没有新请求的实例，其在途计数应当回到 0。
 // 若长时间保持非 0，说明有 OnRequestEnd 没有被调用。
 func (in *Instance) InFlightLeakCheck() int64 {
+	return in.InFlight()
+}
+
+// InFlight 返回**实时**的在途请求数。
+//
+// 与 Snapshot().Signals.Concurrency 的区别：后者是快照值，可能已经过期。
+// 准入控制（并发上限判断）必须用实时值——一批并发决策若都基于同一份
+// 过期快照，会一起选中同一个实例，把该实例瞬间压到上限之上。
+func (in *Instance) InFlight() int64 {
 	in.mu.RLock()
 	defer in.mu.RUnlock()
 	return in.signals.Concurrency
@@ -385,29 +488,118 @@ func (in *Instance) SetLastSampleAtForTest(at time.Time) {
 }
 
 // UpdateMetrics 写入从后端 /metrics 采集到的信号。
-func (in *Instance) UpdateMetrics(gpu float64, gpuValid bool, running int64, queue int64) {
+//
+// 两条关键语义：
+//
+//  1. **只覆盖这一次真的采到的字段**。修复的缺陷：旧实现无条件把
+//     BackendRunningVal 与 QueueDepthVal 置为 true，哪怕这两个指标一个都没
+//     解析出来——即把"未知"当成"0 且有效"。后果是调度器会把一个指标端点
+//     坏掉的忙碌节点看成完全空闲，然后把流量灌进去。GPU 一路本来就有有效位，
+//     另外两路漏了，属于同一类错误的漏网之鱼。
+//
+//  2. **这一次没采到的字段，有效位转 false，但值保留**。
+//     有效位描述的是"现在知不知道"，不是"曾经知不知道"。若只在采到时才置 true、
+//     从不清零，那么一个指标被后端改名/移除之后，调度器会永远拿着一个陈旧值
+//     当作新鲜数据——这正是本函数要消灭的那类错误，只是延后发生。
+//     保留值是为了让"未知"仍有一个可参考的上下文（诊断接口会展示它），
+//     但调度器不会把它当成已知量使用。
+func (in *Instance) UpdateMetrics(m BackendMetrics) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	in.signals.GPUUsage = gpu
-	in.signals.GPUValid = gpuValid
-	in.signals.BackendRunning = running
-	in.signals.BackendRunningVal = true
-	in.signals.QueueDepth = queue
-	in.signals.QueueDepthVal = true
-	in.signals.UpdatedAt = time.Now()
+
+	s := &in.signals
+	valid := 0
+
+	if m.GPUUsage.Valid {
+		s.GPUUsage = m.GPUUsage.Value
+		s.GPUValid = true
+		valid++
+	} else {
+		s.GPUValid = false
+	}
+
+	if m.Running.Valid {
+		s.BackendRunning = m.Running.Value
+		s.BackendRunningVal = true
+		valid++
+	} else {
+		s.BackendRunningVal = false
+	}
+
+	if m.Waiting.Valid {
+		s.QueueDepth = m.Waiting.Value
+		s.QueueDepthVal = true
+		valid++
+	} else {
+		s.QueueDepthVal = false
+	}
+
+	if m.PromptTokensPS.Valid {
+		s.BackendPromptTokensPS = m.PromptTokensPS.Value
+		s.BackendPromptTokensPSVal = true
+		valid++
+	} else {
+		s.BackendPromptTokensPSVal = false
+	}
+
+	if m.DecodeTokensPS.Valid {
+		s.BackendDecodeTokensPS = m.DecodeTokensPS.Value
+		s.BackendDecodeTokensPSVal = true
+		valid++
+	} else {
+		s.BackendDecodeTokensPSVal = false
+	}
+
+	if m.PrefixCachedTokens.Valid {
+		s.BackendPrefixCachedTokens = m.PrefixCachedTokens.Value
+		s.BackendPrefixCachedTokensVal = true
+		s.BackendPrefixCachedAt = time.Now()
+		valid++
+	} else {
+		s.BackendPrefixCachedTokensVal = false
+	}
+
+	// 一个字段都没采到时不算"成功采集"：置信度不回升，
+	// 否则一个永远返回空指标的后端会因为"HTTP 200"而维持高可信度。
+	if valid > 0 {
+		s.MetricsConfidence = clampUnit(s.MetricsConfidence + 0.25)
+		s.MetricsStaleReason = ""
+		s.UpdatedAt = time.Now()
+	}
+}
+
+// clampUnit 把值夹到 [0,1]。
+func clampUnit(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 // MarkMetricsStale 在采集失败时调用。
 //
 // 关键取舍：采集失败**不**把数值清零。清零会让一个健康的忙碌节点看起来
 // 完全空闲，从而被灌入大量流量，属于典型的"监控断链导致雪崩"。
-// 正确做法是保留最近有效值，同时把有效位标记为 false，由调度器降低其可信度。
-func (in *Instance) MarkMetricsStale() {
+// 正确做法是保留最近有效值，把有效位标记为 false，并**下调置信度**——
+// 值还在，但它值多少信任要打折扣，由调度器决定怎么用。
+func (in *Instance) MarkMetricsStale(reason ...string) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	in.signals.GPUValid = false
 	in.signals.BackendRunningVal = false
 	in.signals.QueueDepthVal = false
+	in.signals.BackendPromptTokensPSVal = false
+	in.signals.BackendDecodeTokensPSVal = false
+	in.signals.BackendPrefixCachedTokensVal = false
+	// 置信度减半而不是归零：一次抓取失败不足以保证整份数据不可用，
+	// 但连续失败会迅速衰减到接近 0。
+	in.signals.MetricsConfidence = clampUnit(in.signals.MetricsConfidence * 0.5)
+	if len(reason) > 0 && reason[0] != "" {
+		in.signals.MetricsStaleReason = reason[0]
+	}
 }
 
 // ---- 健康与熔断 ----

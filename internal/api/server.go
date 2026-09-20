@@ -16,6 +16,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,13 @@ const maxRequestBody = 8 << 20
 // 真正的服务端错误中区分出来，避免污染错误率指标。
 const statusClientClosedRequest = 499
 
+// errJoinAborted 表示缓存 leader 在拿到结果之前就离开了请求路径
+// （选点失败、请求体改写失败、上游 4xx、客户端取消等）。
+//
+// 它只用于唤醒等待者，不会写进缓存，也不会广播给等待者作为结果——
+// 等待者收到它之后会走 JoinNotApplicable 路径自行请求后端。
+var errJoinAborted = errors.New("缓存 leader 提前终止（未取得结果）")
+
 // Server 承载网关的 HTTP 接入层。
 type Server struct {
 	cfg    atomic.Pointer[config.Config]
@@ -50,11 +58,22 @@ type Server struct {
 	// 默认 false：管理接口能改路由拓扑，默认放行等于把权限提升藏进默认值里。
 	adminKeys            map[string]struct{}
 	allowAdminWithAPIKey bool
-	log                  *accesslog.Logger
-	adapter              backend.Adapter
-	selector             routing.Selector
-	cands                atomic.Pointer[map[string][]routing.Candidate]
-	started              time.Time
+
+	// keyTenants 把 API Key 映射到租户标识；trustedProxies 是可信代理地址。
+	//
+	// 两者共同决定"租户标识从哪来"（见 principalFromRequest）：
+	// 显式映射优先，其次只在来自可信代理时才采信请求头，
+	// 否则由密钥哈希派生。调用方**不能**自行声明租户。
+	keyTenants     map[string]string
+	trustedProxies []string
+	// identityMu 保护上面两个字段的热更新（/admin/reload 会重写它们）。
+	identityMu sync.RWMutex
+
+	log      *accesslog.Logger
+	adapter  backend.Adapter
+	selector routing.Selector
+	cands    atomic.Pointer[map[string][]routing.Candidate]
+	started  time.Time
 
 	// P1：治理层与调度层。selector 为 nil 时回退到 candidates + selector 的
 	// P0 路径，使得接入层可以独立测试，也便于做调度策略的 A/B 对照。
@@ -71,6 +90,9 @@ type Server struct {
 	// P4：可观测与限流。
 	metrics *metrics.Metrics
 	limiter *ratelimit.Limiter
+
+	// 跨节点重试预算。为 nil 表示重试未启用。
+	retryBudget *retryBudget
 
 	// 累计请求数，供 /metrics 的 gauge 与自检使用。
 	requests atomic.Int64
@@ -94,6 +116,11 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 	s.anonOK = cfg.Auth.AllowAnonymous
 	s.adminKeys = cfg.AdminKeySet()
 	s.allowAdminWithAPIKey = cfg.Auth.AllowAdminWithAPIKey
+	s.keyTenants = cfg.KeyTenantMap()
+	s.trustedProxies = append([]string(nil), cfg.Auth.TrustedProxies...)
+	if retryEnabled, ratio, burst := cfg.RetrySettings(); retryEnabled {
+		s.retryBudget = newRetryBudget(ratio, burst)
+	}
 	s.cfg.Store(cfg)
 	s.rebuildCandidates(cfg)
 	return s
@@ -343,7 +370,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	//
 	// 若放在鉴权之前，攻击者可以用无效密钥刷满配额，把合法租户挡在门外——
 	// 限流器反而成了拒绝服务的放大器。
-	tenant := tenantFromRequest(r)
+	principal := s.principalFromRequest(r)
+	tenant := principal.TenantID
 	if s.limiter != nil && s.limiter.Enabled() {
 		verdict := s.limiter.Acquire(tenant)
 		if !verdict.Allowed {
@@ -490,6 +518,22 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 					case cache.JoinLeader:
 						joinHandle = joined.Handle
 						fields["cache_role"] = "leader"
+
+						// 兜底：成为 leader 之后，这条请求路径上还有若干条
+						// **提前返回**的分支——选点失败、请求体改写失败、
+						// 上游返回 4xx、客户端取消等。
+						//
+						// 没有这个兜底时，这些分支直接 return，joinHandle
+						// 永远不会被 Complete 或 Fail，于是所有合并进来的
+						// 等待者只能一直阻塞到超时。表现是"偶发的一批请求
+						// 集体变慢"，而且只在并发相同请求时才复现。
+						//
+						// Complete / Fail 是原子互斥的（见 claimFinish），
+						// 因此正常路径上先 Complete、再执行这个 defer 也不会
+						// 重复通知或重复写缓存。
+						defer func() {
+							joinHandle.Fail(errJoinAborted)
+						}()
 					default:
 						fields["cache_role"] = "solo"
 					}
@@ -516,10 +560,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		endpointURL string
 		decision    *routing.Decision
 		inst        *registry.Instance
+		lease       *routing.Lease
 	)
 
 	if s.sched != nil && s.reg != nil {
-		view, dec, err := s.sched.Pick(req.Model, body)
+		view, dec, l, err := s.sched.Pick(req.Model, body)
 		if err != nil {
 			if dec != nil {
 				fields["route_reject"] = summarizeRejections(dec)
@@ -549,7 +594,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		endpointID, endpointURL = view.ID, view.URL
 		decision = dec
+		lease = l
 		inst = s.reg.Get(view.ID)
+
+		// 兜底释放见下方"发送"段开头的闭包版本——它读到的是**最新**的
+		// lease，因此重试换租约后依然有效；这里不再单独注册。
 	} else {
 		candidates := s.candidatesFor(req.Model)
 		if len(candidates) == 0 {
@@ -594,27 +643,123 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 请求开始：增加该实例的在途计数。
 	// 这一步必须在真正发出请求之前完成，否则并发信号会滞后一整轮请求，
 	// 调度器就会基于过期数据做决策。
-	if inst != nil {
-		inst.OnRequestStart()
-	}
-
-	// 释放调度器在 Pick 时预留的名额。
 	//
-	// 预留与真实在途计数是两套账：预留用于闭合"决策 → 计数 → 下一次决策"
-	// 的环路（解决同批次并发请求一起涌向同一实例的问题），
-	// 真实在途用于负载信号与 EWMA 统计。
-	// 两者都必须释放，否则会各自累积出错误的状态。
-	if s.sched != nil {
-		defer s.sched.Release(endpointID)
-	}
-	// 响应头里回传后端的实例，便于客户端与评审复现定位。
-	w.Header().Set("X-Backend-Id", endpointID)
-	if decision != nil {
-		w.Header().Set("X-Route-Strategy", decision.Strategy)
+	// 注意 lease 的托管方式：这里注册的是**闭包**而不是当前值的拷贝。
+	// 重试会换实例、换租约，闭包读到的始终是最新的那个；
+	// 而 Commit 之后的 Cancel 是空操作，所以多注册一次也没有副作用。
+	if lease != nil {
+		defer func() { lease.Cancel() }()
 	}
 
-	resp, err := s.adapter.Do(ctx, endpointID, endpointURL, upstreamBody, req.Stream)
-	if err != nil {
+	// ---------- 发送（含一次跨节点重试） ----------
+	//
+	// 重试的边界刻意划在"发出请求 → 收到响应头/状态码"这一段：
+	// 此时还**没有任何字节写给客户端**，换实例重放不会造成内容重复。
+	// 一旦进入 pipeStream（流式）或开始写响应体，就不允许再重试了——
+	// 那属于"客户端已经看到了一部分内容"，重发比失败更糟。
+	//
+	// 未在流式/非流式之间区分：无论哪种，这里的重试都发生在写首字节之前。
+	attempted := make(map[string]bool, 2)
+	var (
+		resp         *backend.Response
+		sendErr      error
+		retryReason  string
+		retriedCount int
+	)
+	if s.retryBudget != nil {
+		s.retryBudget.onRequest()
+	}
+
+	for attempt := 0; ; attempt++ {
+		attempted[endpointID] = true
+
+		if inst != nil {
+			inst.OnRequestStart()
+		}
+		// 预留移交：真实在途计数已经加上，预留的使命到此结束。
+		//
+		// 这里修的是一个"双计数"缺陷。原实现让预留一直持有到请求结束
+		// （defer s.sched.Release），于是整个请求期间
+		// effectiveInflight = 真实在途 + 预留 = 2：
+		// 并发上限为 N 的实例实际只能容纳 N/2 个请求。
+		//
+		// 顺序不可颠倒：必须先 OnRequestStart 再 Commit。
+		// 反过来会留下一个空窗——预留已释放而真实计数还没加上，
+		// 同批次的并发决策看到"这个实例很空"后会一起涌进来。
+		if lease != nil {
+			lease.Commit()
+		}
+
+		// 响应头里回传后端的实例，便于客户端与评审复现定位。
+		// 重试时会覆盖为最终生效的实例。
+		w.Header().Set("X-Backend-Id", endpointID)
+		if decision != nil {
+			w.Header().Set("X-Route-Strategy", decision.Strategy)
+		}
+
+		resp, sendErr = s.adapter.Do(ctx, endpointID, endpointURL, upstreamBody, req.Stream)
+
+		// 成功且状态码不需要重试：跳出。
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		if sendErr == nil && !retryableStatus(status) {
+			break
+		}
+
+		// 客户端已经离开时不重试，也不再做任何收尾之外的事。
+		if r.Context().Err() != nil {
+			break
+		}
+
+		remaining := s.instancesRemaining(req.Model, attempted)
+		if rerr := s.shouldRetry(attempt, r, attempted, remaining, sendErr, status); rerr != nil {
+			retryReason = rerr.Error()
+			break
+		}
+
+		// ---- 收尾这次失败的尝试 ----
+		//
+		// 必须在这里就释放在途计数并投出熔断票，而不是等重试结束后一并处理：
+		// 失败的那次尝试确实发生过了，它的耗时与失败都应当计入该实例的
+		// EWMA 与错误率；否则一个持续失败的节点会因为在"重试成功"的
+		// 请求里从不被记账而长期保持健康假象。
+		s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
+		if resp != nil {
+			resp.Close()
+			resp = nil
+		}
+		if s.metrics != nil {
+			s.metrics.RecordRetry(req.Model, "attempted")
+		}
+		retriedCount++
+
+		// ---- 换一个实例再试 ----
+		nextID, nextURL, nextInst, nextDecision, nextLease, perr := s.pickForRetry(req.Model, body, attempted)
+		if perr != nil {
+			retryReason = "重新选点失败: " + perr.Error()
+			break
+		}
+		endpointID, endpointURL = nextID, nextURL
+		inst, decision, lease = nextInst, nextDecision, nextLease
+		fields["retried_to"] = nextID
+	}
+
+	if retriedCount > 0 {
+		fields["retries"] = retriedCount
+		fields["retry_final_backend"] = endpointID
+	}
+	if retryReason != "" {
+		fields["retry_skipped_reason"] = retryReason
+	}
+	// 重试成功：把这次"救回来的失败"记进指标。
+	// 它衡量的是重试的真实价值，而不是重试发生了多少次。
+	if retriedCount > 0 && sendErr == nil && resp != nil && !retryableStatus(resp.StatusCode) && s.metrics != nil {
+		s.metrics.RecordRetry(req.Model, "recovered")
+	}
+
+	if sendErr != nil {
 		// 关键分支：先区分"客户端离开"与"后端真的坏了"。
 		//
 		// ctx 直接派生自 r.Context()（见上方 ctx 的构造），中间没有
@@ -636,11 +781,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			if joinHandle != nil {
 				// 等待者必须被释放，否则它们会一直挂着。
 				// 传错误让它们自行重试，而不是共享一个失败结果。
-				joinHandle.Fail(err)
+				joinHandle.Fail(sendErr)
 			}
 			fields["status"] = statusClientClosedRequest
 			fields["terminal"] = "client_canceled"
-			fields["error"] = err.Error()
+			fields["error"] = sendErr.Error()
 			if decision != nil {
 				fields["route_explain"] = decision.Explain()
 			}
@@ -652,14 +797,14 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		if joinHandle != nil {
 			// 告知等待者本次失败，让它们自行重试；
 			// 不把错误广播出去，避免一个偶发失败拖垮一整批请求。
-			joinHandle.Fail(err)
+			joinHandle.Fail(sendErr)
 		}
 		fields["status"] = http.StatusBadGateway
-		fields["error"] = err.Error()
+		fields["error"] = sendErr.Error()
 		if decision != nil {
 			fields["route_explain"] = decision.Explain()
 		}
-		s.writeErr(w, requestID, s.classifyUpstreamError(endpointURL, err))
+		s.writeErr(w, requestID, s.classifyUpstreamError(endpointURL, sendErr))
 		s.logAccess(fields, start)
 		return
 	}
@@ -1245,15 +1390,36 @@ func (s *Server) handleDebugInstances(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type signalView struct {
-		GPUPerc        float64 `json:"gpu_perc"`
-		GPUValid       bool    `json:"gpu_valid"`
-		Inflight       int64   `json:"inflight"`
-		BackendRunning int64   `json:"backend_running,omitempty"`
-		QueueDepth     int64   `json:"queue_depth,omitempty"`
-		EWMATTFTMS     float64 `json:"ewma_ttft_ms"`
-		EWMAErrorRate  float64 `json:"ewma_error_rate"`
-		Samples        int64   `json:"samples"`
-		SignalAgeMS    int64   `json:"signal_age_ms"`
+		GPUPerc  float64 `json:"gpu_perc"`
+		GPUValid bool    `json:"gpu_valid"`
+		Inflight int64   `json:"inflight"`
+		// Backend*Valid 是各自的有效位。
+		//
+		// 必须逐字段暴露：一次采集可能只解析到部分指标（不同引擎暴露的
+		// 指标集本就不同），把"没采到"显示成 0 会让排查者以为后端真的空闲。
+		// 曾经的真机问题就是这样被掩盖的——/metrics 返回 501，
+		// 而运行数/队列显示为 0 且看起来"有效"。
+		BackendRunning    int64 `json:"backend_running,omitempty"`
+		BackendRunningVal bool  `json:"backend_running_valid"`
+		QueueDepth        int64 `json:"queue_depth,omitempty"`
+		QueueDepthVal     bool  `json:"queue_depth_valid"`
+		// MetricsConfidence 是这份负载信号的可信度（0~1）：
+		// 采集成功回升、失败减半。用它区分"刚采到的真实值"与"陈旧值"。
+		MetricsConfidence float64 `json:"metrics_confidence"`
+		MetricsStale      string  `json:"metrics_stale_reason,omitempty"`
+		// 后端自报的吞吐与前缀缓存命中计数，用于校准"预计等待时间"
+		// 与验证前缀亲和是否真的命中。
+		PromptTokensPS     float64 `json:"backend_prompt_tokens_ps,omitempty"`
+		PromptTokensPSVal  bool    `json:"backend_prompt_tokens_ps_valid"`
+		DecodeTokensPS     float64 `json:"backend_decode_tokens_ps,omitempty"`
+		DecodeTokensPSVal  bool    `json:"backend_decode_tokens_ps_valid"`
+		PrefixCachedTokens int64   `json:"backend_prefix_cached_tokens,omitempty"`
+		PrefixCachedVal    bool    `json:"backend_prefix_cached_valid"`
+
+		EWMATTFTMS    float64 `json:"ewma_ttft_ms"`
+		EWMAErrorRate float64 `json:"ewma_error_rate"`
+		Samples       int64   `json:"samples"`
+		SignalAgeMS   int64   `json:"signal_age_ms"`
 	}
 	type instanceView struct {
 		ID      string `json:"id"`
@@ -1290,15 +1456,25 @@ func (s *Server) handleDebugInstances(w http.ResponseWriter, r *http.Request) {
 			MaxCtx:   v.MaxCtx,
 			Reserved: reserved[v.ID],
 			Signals: signalView{
-				GPUPerc:        v.Signals.GPUUsage,
-				GPUValid:       v.Signals.GPUValid,
-				Inflight:       v.Signals.Concurrency,
-				BackendRunning: v.Signals.BackendRunning,
-				QueueDepth:     v.Signals.QueueDepth,
-				EWMATTFTMS:     v.Signals.EWMATTFTMS,
-				EWMAErrorRate:  v.Signals.EWMAErrorRate,
-				Samples:        v.Signals.EWMASamples,
-				SignalAgeMS:    v.Signals.WithElapsed().Milliseconds(),
+				GPUPerc:            v.Signals.GPUUsage,
+				GPUValid:           v.Signals.GPUValid,
+				Inflight:           v.Signals.Concurrency,
+				BackendRunning:     v.Signals.BackendRunning,
+				BackendRunningVal:  v.Signals.BackendRunningVal,
+				QueueDepth:         v.Signals.QueueDepth,
+				QueueDepthVal:      v.Signals.QueueDepthVal,
+				MetricsConfidence:  v.Signals.MetricsConfidence,
+				MetricsStale:       v.Signals.MetricsStaleReason,
+				PromptTokensPS:     v.Signals.BackendPromptTokensPS,
+				PromptTokensPSVal:  v.Signals.BackendPromptTokensPSVal,
+				DecodeTokensPS:     v.Signals.BackendDecodeTokensPS,
+				DecodeTokensPSVal:  v.Signals.BackendDecodeTokensPSVal,
+				PrefixCachedTokens: v.Signals.BackendPrefixCachedTokens,
+				PrefixCachedVal:    v.Signals.BackendPrefixCachedTokensVal,
+				EWMATTFTMS:         v.Signals.EWMATTFTMS,
+				EWMAErrorRate:      v.Signals.EWMAErrorRate,
+				Samples:            v.Signals.EWMASamples,
+				SignalAgeMS:        v.Signals.WithElapsed().Milliseconds(),
 			},
 			LastErr:  v.LastErr,
 			Total:    v.Total,

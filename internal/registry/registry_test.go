@@ -161,8 +161,12 @@ func TestMarkMetricsStaleKeepsLastValue(t *testing.T) {
 	reg := testRegistry()
 	inst := reg.Get("e1")
 
-	inst.UpdateMetrics(0.85, true, 12, 3)
-	inst.MarkMetricsStale()
+	inst.UpdateMetrics(BackendMetrics{
+		GPUUsage: Some(0.85),
+		Running:  Some(int64(12)),
+		Waiting:  Some(int64(3)),
+	})
+	inst.MarkMetricsStale("test: 模拟采集失败")
 
 	s := inst.Snapshot().Signals
 	if s.GPUUsage != 0.85 {
@@ -246,11 +250,11 @@ vllm:gpu_cache_usage_perc 0.42
 plain_metric 123
 `
 	cases := []struct {
-		name    string
-		metric  string
-		labels  map[string]string
-		want    float64
-		wantOK  bool
+		name   string
+		metric string
+		labels map[string]string
+		want   float64
+		wantOK bool
 	}{
 		{"带标签精确匹配", "vllm:num_requests_running", map[string]string{"model_name": "qwen"}, 7, true},
 		{"带标签但值不匹配", "vllm:num_requests_running", map[string]string{"model_name": "other"}, 0, false},

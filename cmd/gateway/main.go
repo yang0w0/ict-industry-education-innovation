@@ -112,10 +112,21 @@ func run() error {
 			Cooldown:         cooldown,
 		})
 
-		// 注册后端模型名，供指标采集按 model_name 标签过滤。
+		// 注册后端模型名，供指标采集按 model_name 标签过滤；
+		// 同时登记每个实例的指标 adapter 与 NVML sidecar 地址。
+		//
+		// 真机踩到的坑：采集器只认 vLLM 的指标名，而 llama.cpp 的
+		// /metrics 在未加 --metrics 时返回 501，导致 GPU/运行数/队列
+		// 三路信号全部不可用，智能路由退化成盲选。按实例登记 adapter
+		// 之后，异构集群（vLLM + llama.cpp 同时在线）可以共存。
 		for _, m := range cfg.Models {
 			for _, e := range m.Endpoints {
 				col.SetModelName(e.ID, m.BackendModel)
+				adapter := e.MetricsAdapter
+				if adapter == "" {
+					adapter = collector.AdapterAuto
+				}
+				col.SetMetricsSource(e.ID, adapter, e.MetricsSidecarURL)
 			}
 		}
 

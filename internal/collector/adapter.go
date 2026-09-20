@@ -1,0 +1,362 @@
+package collector
+
+// 后端指标 adapter：把"某一种推理引擎暴露的指标格式"翻译成统一的 BackendMetrics。
+//
+// 为什么必须抽象这一层（实测缺陷）：
+//
+//	网关原来的采集器只认 vLLM 的指标名（vllm:num_requests_running 等）。
+//	真机换成 llama.cpp 之后，/metrics 直接返回 501（因为 llama-server 默认
+//	**不启用**指标端点，需要显式加 --metrics），于是 GPU 利用率、运行数、
+//	队列深度三路信号全部不可用。调度器此时只能按"不确定"处理，
+//	等于把智能路由退化成了盲选——而这条日志只在采集失败时打印一次，
+//	不主动排查根本发现不了。
+//
+//	抽象之后，新增一种引擎只需要加一个 adapter，而不是改采集器主干。
+//
+// 各后端的指标可得性（实测，非推测）：
+//
+//	vLLM      : 运行数 / 排队数 / KV 缓存占用（可当 GPU 水位用）
+//	llama.cpp : 运行数 / 排队数 / prefill 与 decode 吞吐 / 前缀缓存命中 token 数
+//	            —— **不提供 GPU 利用率**
+//	GPU 利用率 : llama.cpp 不提供，vLLM 只给 KV 占用（近似），
+//	            真实利用率需要 NVML sidecar（DCGM exporter 或自建小服务）。
+//
+// 因此 GPUUsage 在 llama.cpp 上是 Unknown，由 NVMLSidecarAdapter 补齐；
+// 补不上就是"未知"，绝不用 0 冒充。
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"routecache/internal/registry"
+)
+
+// MetricsAdapter 把一次采集到的指标文本翻译成 BackendMetrics。
+//
+// body 是实例 URL + metrics 路径的响应体。需要额外数据源（如 NVML sidecar）
+// 的 adapter 自行抓取，因此 Scrape 接收 ctx 与 InstanceView。
+type MetricsAdapter interface {
+	// Name 返回 adapter 名称，用于配置选择与日志。
+	Name() string
+	// Scrape 解析指标。返回的 BackendMetrics 允许字段部分有效。
+	// 只有在"完全无法解析"时才返回 error（例如文本根本不是 Prometheus 格式）。
+	Scrape(ctx context.Context, inst registry.InstanceView, body string) (registry.BackendMetrics, error)
+}
+
+// ------------------------------------------------------------------ vLLM
+
+// VLLMAdapter 解析 vLLM 的 Prometheus 指标。
+type VLLMAdapter struct {
+	// ModelName 用于带 model_name 标签的过滤。
+	// 一台 vLLM 进程可承载多个模型，不过滤会把别的模型的负载算到本实例头上。
+	ModelName func(inst registry.InstanceView) string
+}
+
+func (VLLMAdapter) Name() string { return "vllm" }
+
+func (a VLLMAdapter) Scrape(_ context.Context, inst registry.InstanceView, body string) (registry.BackendMetrics, error) {
+	out := registry.BackendMetrics{Source: a.Name()}
+
+	// 显存/计算水位。不同版本的 vLLM 与不同 exporter 用的名字不一样，
+	// 因此按优先级依次尝试，取第一个能解析到的值。
+	for _, name := range []string{
+		"vllm:gpu_cache_usage_perc",
+		"vllm:gpu_cache_usage_perc_avg",
+		"vllm:kv_cache_usage_perc",
+	} {
+		if v, ok := registry.ParsePrometheusMetric(body, name, nil); ok {
+			out.GPUUsage = registry.Some(v)
+			break
+		}
+	}
+	// 兼容带 model_name 标签的情况：无标签解析失败时再试带标签匹配。
+	if !out.GPUUsage.Valid && a.ModelName != nil {
+		if modelName := a.ModelName(inst); modelName != "" {
+			for _, name := range []string{"vllm:gpu_cache_usage_perc", "vllm:kv_cache_usage_perc"} {
+				if v, ok := registry.ParsePrometheusMetric(body, name,
+					map[string]string{"model_name": modelName}); ok {
+					out.GPUUsage = registry.Some(v)
+					break
+				}
+			}
+		}
+	}
+
+	if v, ok := registry.ParsePrometheusMetric(body, "vllm:num_requests_running", nil); ok {
+		out.Running = registry.Some(int64(v))
+	}
+	if v, ok := registry.ParsePrometheusMetric(body, "vllm:num_requests_waiting", nil); ok {
+		out.Waiting = registry.Some(int64(v))
+	}
+	// 前缀缓存命中的 token 累计数（计数器）。
+	//
+	// 与 llama.cpp 的 llamacpp:prompt_tokens_cached_total 是同一个信号：
+	// 它是前缀亲和唯一**可验证**的反馈——没有它，网关只能推测
+	// "这个实例大概还记得这个前缀"，而 KV 可能早已被显存淘汰。
+	// 各版本 vLLM 的命名不一致，因此按优先级依次尝试。
+	for _, name := range []string{
+		"vllm:prefix_cache_hits_total",
+		"vllm:prefix_cache_hit_tokens_total",
+		"vllm:gpu_prefix_cache_hit_rate_total",
+	} {
+		if v, ok := registry.ParsePrometheusMetric(body, name, nil); ok {
+			out.PrefixCachedTokens = registry.Some(int64(v))
+			break
+		}
+	}
+
+	if !hasAnyField(out) {
+		return out, fmt.Errorf("未解析到任何 vLLM 指标（检查后端是否暴露 vllm:* 指标）")
+	}
+	return out, nil
+}
+
+// ------------------------------------------------------------- llama.cpp
+
+// llama.cpp 的指标名（实测自 llama-server --metrics）。
+//
+// 注意前缀是 llamacpp: 而不是 llama_: 名字写错不会有任何报错，
+// 只会让所有字段静默变成"未知"，因此这里逐个列出并注明含义。
+const (
+	llamaMetricRequestsProcessing = "llamacpp:requests_processing"        // gauge，正在处理的请求数
+	llamaMetricRequestsDeferred   = "llamacpp:requests_deferred"          // gauge，排队等待的请求数
+	llamaMetricPromptTokensPerSec = "llamacpp:prompt_tokens_seconds"      // gauge，prefill 吞吐 tokens/s
+	llamaMetricPredictedTokPerSec = "llamacpp:predicted_tokens_seconds"   // gauge，decode 吞吐 tokens/s
+	llamaMetricPromptCachedTotal  = "llamacpp:prompt_tokens_cached_total" // counter，前缀缓存命中的 token 累计数
+)
+
+// LlamaCppAdapter 解析 llama.cpp llama-server 的 Prometheus 指标。
+type LlamaCppAdapter struct{}
+
+func (LlamaCppAdapter) Name() string { return "llamacpp" }
+
+func (a LlamaCppAdapter) Scrape(_ context.Context, _ registry.InstanceView, body string) (registry.BackendMetrics, error) {
+	out := registry.BackendMetrics{Source: a.Name()}
+
+	if v, ok := registry.ParsePrometheusMetric(body, llamaMetricRequestsProcessing, nil); ok {
+		out.Running = registry.Some(int64(v))
+	}
+	if v, ok := registry.ParsePrometheusMetric(body, llamaMetricRequestsDeferred, nil); ok {
+		out.Waiting = registry.Some(int64(v))
+	}
+	if v, ok := registry.ParsePrometheusMetric(body, llamaMetricPromptTokensPerSec, nil); ok {
+		out.PromptTokensPS = registry.Some(v)
+	}
+	if v, ok := registry.ParsePrometheusMetric(body, llamaMetricPredictedTokPerSec, nil); ok {
+		out.DecodeTokensPS = registry.Some(v)
+	}
+	if v, ok := registry.ParsePrometheusMetric(body, llamaMetricPromptCachedTotal, nil); ok {
+		out.PrefixCachedTokens = registry.Some(int64(v))
+	}
+
+	// GPUUsage 刻意留空：llama.cpp 不暴露 GPU 利用率。
+	// 用 0 冒充会让调度器认为它完全空闲，这正是要避免的错误。
+	if !hasAnyField(out) {
+		return out, fmt.Errorf(
+			"未解析到任何 llama.cpp 指标（llama-server 需以 --metrics 启动，否则 /metrics 返回 501）")
+	}
+	return out, nil
+}
+
+// ------------------------------------------------------------ NVML sidecar
+
+// NVMLSidecarAdapter 在基础 adapter 之上补齐 GPU 利用率。
+//
+// 为什么需要 sidecar 而不是在网关进程里直接调 NVML/nvidia-smi：
+//   - 网关可能跑在容器里，看不到宿主机的 GPU 设备；
+//   - 直接 exec 外部进程会把采集协程阻塞在进程启动上，且引入注入面；
+//   - 一台机器上的多个实例共享同一块 GPU，sidecar 天然是"按机器"聚合点。
+//
+// 支持的 sidecar 响应格式（按顺序尝试，覆盖常见做法）：
+//
+//  1. Prometheus：DCGM_FI_DEV_GPU_UTIL（DCGM exporter）、nvidia_gpu_utilization
+//  2. JSON：{"gpu_usage": 0.25} 或 {"utilization_gpu": 25}
+//  3. 纯文本：nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader 的输出
+//     （例如 "25 %" 或 "25"）
+type NVMLSidecarAdapter struct {
+	// Base 是负责解析主指标端点的 adapter。其 GPUUsage 若已有效则优先保留。
+	Base MetricsAdapter
+	// URLFor 返回某实例对应的 sidecar 地址；返回空串表示该实例没有 sidecar。
+	URLFor func(inst registry.InstanceView) string
+	// Client 用于抓取 sidecar；超时由调用方（采集器）通过 ctx 控制。
+	Client *http.Client
+	// MaxBytes 限制 sidecar 响应体大小。
+	MaxBytes int64
+}
+
+func (NVMLSidecarAdapter) Name() string { return "nvml-sidecar" }
+
+func (a NVMLSidecarAdapter) Scrape(ctx context.Context, inst registry.InstanceView, body string) (registry.BackendMetrics, error) {
+	var out registry.BackendMetrics
+	var baseErr error
+	if a.Base != nil {
+		out, baseErr = a.Base.Scrape(ctx, inst, body)
+	} else {
+		out = registry.BackendMetrics{}
+	}
+	out.Source = a.Name()
+
+	if a.URLFor == nil || a.Client == nil {
+		return out, baseErr
+	}
+	url := strings.TrimSpace(a.URLFor(inst))
+	if url == "" {
+		return out, baseErr
+	}
+
+	gpu, err := a.scrapeGPU(ctx, url)
+	if err != nil {
+		// sidecar 失败不应让整个采集失败：基础字段仍然可用。
+		// 返回 baseErr（可能为 nil），GPU 保持"未知"。
+		if baseErr != nil {
+			return out, baseErr
+		}
+		return out, nil
+	}
+	// sidecar 的 GPU 读数覆盖基础 adapter 的近似值（KV 占用率）——
+	// 真实利用率比"KV 占用"更直接地回答"这块卡还有多少余量"。
+	out.GPUUsage = registry.Some(gpu)
+	if !hasAnyField(out) {
+		return out, fmt.Errorf("sidecar 与基础指标均无有效字段")
+	}
+	return out, nil
+}
+
+// scrapeGPU 从 sidecar 抓取并解析 GPU 利用率，返回 0~1。
+func (a NVMLSidecarAdapter) scrapeGPU(ctx context.Context, url string) (float64, error) {
+	limit := a.MaxBytes
+	if limit <= 0 {
+		limit = 1 << 16
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := a.Client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return 0, fmt.Errorf("sidecar 返回 HTTP %d", resp.StatusCode)
+	}
+	buf := make([]byte, 0, 512)
+	tmp := make([]byte, 512)
+	for {
+		n, rerr := resp.Body.Read(tmp)
+		if n > 0 {
+			buf = append(buf, tmp[:n]...)
+			if int64(len(buf)) > limit {
+				return 0, fmt.Errorf("sidecar 响应超过 %d 字节", limit)
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	return ParseGPUUsage(string(buf))
+}
+
+// ParseGPUUsage 从 sidecar 响应文本中解析 GPU 利用率，返回 0~1。
+//
+// 单独导出是为了能被单元测试直接覆盖——三种格式的容错逻辑是这一层
+// 最容易出错、也最难在真机上复现的部分。
+func ParseGPUUsage(body string) (float64, error) {
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		return 0, fmt.Errorf("sidecar 响应为空")
+	}
+
+	// 1) Prometheus（DCGM exporter 等）
+	for _, name := range []string{
+		"DCGM_FI_DEV_GPU_UTIL",
+		"nvidia_gpu_utilization",
+		"nvidia_smi_utilization_gpu_ratio",
+	} {
+		if v, ok := registry.ParsePrometheusMetric(trimmed, name, nil); ok {
+			return normalizeGPU(v), nil
+		}
+	}
+
+	// 2) JSON
+	if strings.HasPrefix(trimmed, "{") {
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &doc); err == nil {
+			for _, k := range []string{"gpu_usage", "gpu_utilization", "utilization_gpu", "gpu_util"} {
+				raw, ok := doc[k]
+				if !ok {
+					continue
+				}
+				switch v := raw.(type) {
+				case float64:
+					return normalizeGPU(v), nil
+				case string:
+					if f, err := parseLooseNumber(v); err == nil {
+						return normalizeGPU(f), nil
+					}
+				}
+			}
+		}
+	}
+
+	// 3) 纯文本（nvidia-smi csv/noheader 输出，例如 "25 %" / "25"）
+	if f, err := parseLooseNumber(trimmed); err == nil {
+		return normalizeGPU(f), nil
+	}
+	return 0, fmt.Errorf("无法从 sidecar 响应解析 GPU 利用率: %.80s", trimmed)
+}
+
+// parseLooseNumber 解析 "25"、"25 %"、"25.0 %" 这类宽松数字写法。
+func parseLooseNumber(s string) (float64, error) {
+	fields := strings.Fields(strings.TrimSpace(s))
+	if len(fields) == 0 {
+		return 0, fmt.Errorf("空字符串")
+	}
+	return strconv.ParseFloat(strings.TrimSuffix(fields[0], "%"), 64)
+}
+
+// normalizeGPU 把各种量纲统一到 0~1。
+//
+// 为什么需要它：同一个物理量在不同来源里的量纲不同——
+// DCGM_FI_DEV_GPU_UTIL 是 0~100，nvidia_smi_utilization_gpu_ratio 是 0~1，
+// nvidia-smi 文本是 0~100。量纲混用会让"25"被当成 2500% 或 0.25%，
+// 后者会让调度器认为满载节点完全空闲——静默且危险。
+func normalizeGPU(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		v /= 100
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+// ------------------------------------------------------------------ 自动识别
+
+// DetectAdapterName 依据指标文本内容判断后端类型。
+//
+// 用于 metrics_adapter=auto（默认）：真实部署里同一份配置可能先接 Mock、
+// 再接 vLLM、最后接 llama.cpp，要求每次都改配置是没必要的摩擦。
+func DetectAdapterName(body string) string {
+	switch {
+	case strings.Contains(body, "llamacpp:"):
+		return "llamacpp"
+	case strings.Contains(body, "vllm:"):
+		return "vllm"
+	default:
+		return ""
+	}
+}
+
+// hasAnyField 判断一次解析是否至少产出了一个有效字段。
+func hasAnyField(m registry.BackendMetrics) bool {
+	v, _ := m.ValidFields()
+	return v > 0
+}

@@ -1,0 +1,95 @@
+# 初赛一键验收专用配置。
+# 使用独立端口，避免与日常开发环境（8080/9001/9002）互相干扰。
+
+server:
+  listen: "127.0.0.1:8180"
+  read_header_timeout_ms: 10000
+
+auth:
+  api_keys:
+    - "sk-preliminary-demo"
+  allow_anonymous: false
+  admin_api_keys:
+    - "sk-preliminary-admin"
+  allow_admin_with_api_key: true
+
+models:
+  - name: "qwen2.5-14b-instruct"
+    backend_model: "qwen2.5-14b-instruct"
+    max_context: 32768
+    endpoints:
+      - id: "preliminary-a"
+        url: "http://127.0.0.1:9101"
+        weight: 1
+      - id: "preliminary-b"
+        url: "http://127.0.0.1:9102"
+        weight: 1
+
+logging:
+  level: "warn"
+  access_log: false
+
+routing:
+  weights:
+    gpu: 0.25
+    concurrency: 0.25
+    ewma_ttft: 0.20
+    queue: 0.15
+    context_mismatch: 0.15
+    prefix_affinity: 0.20
+  ewma_alpha: 0.2
+  max_concurrency_per_instance: 64
+  ttft_normalize_ms: 3000
+  queue_normalize: 16
+  tie_epsilon: 0.02
+  hysteresis_bonus: 0.0
+  cumulative_share_margin: 0
+  log_decisions: false
+
+retry:
+  enabled: true
+  budget_ratio: 0.05
+  budget_burst: 5
+
+breaker:
+  failure_threshold: 3
+  success_threshold: 2
+  cooldown_ms: 10000
+
+collector:
+  health_interval_ms: 1000
+  metrics_interval_ms: 1000
+
+prefix:
+  enabled: true
+  ttl_seconds: 300
+  max_instances_per_prefix: 8
+
+metrics:
+  enabled: true
+  stats_interval_ms: 1000
+
+rate_limit:
+  enabled: false
+  default_qps: 0
+  default_burst: 0
+  global_qps: 0
+  global_burst: 0
+  idle_ttl_seconds: 600
+
+cache:
+  enabled: true
+  l1:
+    max_entries: 10000
+    ttl_seconds: 30
+  l2:
+    driver: "memory"
+    ttl_seconds: 1800
+    redis_addr: ""
+  policy:
+    allow_non_zero_temperature: false
+    temperature_threshold: 0
+    deny_tools: true
+    deny_stream: false
+    sensitive_bypass_only: false
+    max_cacheable_tokens: 0

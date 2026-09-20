@@ -133,7 +133,7 @@ func New() *Metrics {
 			Namespace: Namespace,
 			Name:      "request_body_bytes",
 			Help:      "请求体大小分布。长上下文场景的重要观测项。",
-			Buckets: prometheus.ExponentialBuckets(256, 4, 10),
+			Buckets:   prometheus.ExponentialBuckets(256, 4, 10),
 		}, []string{"model"}),
 
 		CacheLookups: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -346,12 +346,12 @@ type CacheResult string
 
 // 缓存查询结果的标签取值。
 const (
-	CacheResultHit       CacheResult = "hit"
-	CacheResultMiss      CacheResult = "miss"
-	CacheResultMerged    CacheResult = "merged"
-	CacheResultBypass    CacheResult = "bypass"
-	CacheResultError     CacheResult = "error"
-	CacheResultDisabled  CacheResult = "disabled"
+	CacheResultHit      CacheResult = "hit"
+	CacheResultMiss     CacheResult = "miss"
+	CacheResultMerged   CacheResult = "merged"
+	CacheResultBypass   CacheResult = "bypass"
+	CacheResultError    CacheResult = "error"
+	CacheResultDisabled CacheResult = "disabled"
 )
 
 // RecordCacheLookup 记录一次缓存查询。

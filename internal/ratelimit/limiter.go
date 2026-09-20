@@ -60,8 +60,8 @@ type TenantLimit struct {
 // 或过于严格，两种都会造成问题。宁可默认不限制，让使用者显式配置。
 func DefaultConfig() Config {
 	return Config{
-		Enabled:   false,
-		IdleTTL:   10 * time.Minute,
+		Enabled: false,
+		IdleTTL: 10 * time.Minute,
 	}
 }
 

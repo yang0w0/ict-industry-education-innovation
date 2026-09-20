@@ -210,10 +210,10 @@ func TestGlobalQPSLimit(t *testing.T) {
 // 最终导致所有租户都无法通过——限流器把自己锁死。
 func TestQueuedRequestOnTenantRejectionRollsBackGlobal(t *testing.T) {
 	l := New(Config{
-		Enabled:     true,
-		GlobalBurst: 100,
+		Enabled:      true,
+		GlobalBurst:  100,
 		DefaultBurst: 1,
-		IdleTTL:     time.Minute,
+		IdleTTL:      time.Minute,
 	})
 
 	// 占满租户级并发。

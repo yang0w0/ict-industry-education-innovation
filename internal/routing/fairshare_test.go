@@ -128,7 +128,7 @@ func TestAffinityCannotMonopolizeSingleInstance(t *testing.T) {
 	counts := map[string]int{}
 	const batchSize = 4
 	for i := 0; i < 200; i++ {
-		view, _, err := sc.Pick("m1", nil)
+		view, _, _, err := sc.Pick("m1", nil)
 		if err != nil {
 			t.Fatalf("调度失败: %v", err)
 		}

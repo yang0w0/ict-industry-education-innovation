@@ -39,6 +39,18 @@ models:
       - id: "llama-gpu"
         url: "http://127.0.0.1:8000"
         weight: 1
+        # llama.cpp 的指标名是 llamacpp:*，与 vLLM 完全不同，因此显式声明。
+        #
+        # 前置条件：llama-server 必须**以 --metrics 启动**。
+        # 默认它是关闭的，此时 /metrics 返回 501——本项目真机上真实踩到过：
+        # 采集器只认 vllm:* 指标名，加上端点 501，GPU/运行数/队列三路信号
+        # 全部不可用，智能路由退化成盲选。
+        metrics_adapter: "llamacpp"
+        # llama.cpp 不暴露 GPU 利用率（实测其 /metrics 只有请求数、
+        # 吞吐与前缀缓存计数）。要用上 GPU 水位，需要在本机跑一个 NVML
+        # sidecar 并填在这里；留空时 GPU 字段保持"未知"，
+        # 调度器按不确定处理，而不是当成 0（当成 0 会被读作"完全空闲"）。
+        # metrics_sidecar_url: "http://127.0.0.1:9101/gpu"
 
 logging:
   level: "info"

@@ -64,7 +64,7 @@ func TestBalanceUnderLoadResponsiveLatency(t *testing.T) {
 		// 并行派发 concurrency 个请求。
 		chosenThisRound := make([]string, 0, concurrency)
 		for i := 0; i < concurrency; i++ {
-			view, _, err := sc.Pick("m1", nil)
+			view, _, _, err := sc.Pick("m1", nil)
 			if err != nil {
 				t.Fatalf("调度失败: %v", err)
 			}
@@ -122,7 +122,7 @@ func TestBalanceWithExploration(t *testing.T) {
 
 	counts := map[string]int{}
 	for i := 0; i < 2000; i++ {
-		view, _, err := sc.Pick("m1", nil)
+		view, _, _, err := sc.Pick("m1", nil)
 		if err != nil {
 			t.Fatalf("调度失败: %v", err)
 		}
@@ -163,7 +163,7 @@ func TestReservationPreventsBurstToSingleInstance(t *testing.T) {
 	// 连续 16 次决策，期间不释放（模拟全部在途）。
 	counts := map[string]int{}
 	for i := 0; i < 16; i++ {
-		view, _, err := sc.Pick("m1", nil)
+		view, _, _, err := sc.Pick("m1", nil)
 		if err != nil {
 			t.Fatalf("调度失败: %v", err)
 		}

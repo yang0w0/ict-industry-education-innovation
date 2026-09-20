@@ -53,7 +53,11 @@ func buildRegistryWithSignals(t *testing.T, specs map[string]signalSpec, ids ...
 		if inst == nil {
 			t.Fatalf("实例 %s 不存在", id)
 		}
-		inst.UpdateMetrics(spec.gpu, spec.gpuValid, spec.running, spec.queue)
+		inst.UpdateMetrics(registry.BackendMetrics{
+			GPUUsage: registry.Optional[float64]{Value: spec.gpu, Valid: spec.gpuValid},
+			Running:  registry.Some(spec.running),
+			Waiting:  registry.Some(spec.queue),
+		})
 	}
 	return reg
 }
@@ -120,11 +124,11 @@ func TestLoadGateSaturatedByQueue(t *testing.T) {
 // 实际把请求送过去只会继续排队。
 func TestLoadGateTakesMinimumAcrossDimensions(t *testing.T) {
 	gate := testLoadGate(registry.Signals{
-		GPUUsage:          0.0,  // 完全空闲
+		GPUUsage:          0.0, // 完全空闲
 		GPUValid:          true,
 		QueueDepth:        0,
 		QueueDepthVal:     true,
-		BackendRunning:    32,   // 并发饱和
+		BackendRunning:    32, // 并发饱和
 		BackendRunningVal: true,
 	})
 	if gate != 0 {
@@ -258,7 +262,7 @@ func TestAffinityDoesNotOverrideLoadProtection(t *testing.T) {
 
 	counts := map[string]int{}
 	for i := 0; i < 100; i++ {
-		view, _, err := sc.Pick("m1", nil)
+		view, _, _, err := sc.Pick("m1", nil)
 		if err != nil {
 			t.Fatalf("调度失败: %v", err)
 		}
@@ -297,11 +301,16 @@ func TestAffinityWinsWhenLoadComparable(t *testing.T) {
 
 	counts := map[string]int{}
 	for i := 0; i < 200; i++ {
-		view, _, err := sc.Pick("m1", nil)
+		view, _, lease, err := sc.Pick("m1", nil)
 		if err != nil {
 			t.Fatalf("调度失败: %v", err)
 		}
 		counts[view.ID]++
+		// 走完整的生产生命周期，避免预留泄漏污染后续决策。
+		inst := sc.reg.Get(view.ID)
+		inst.OnRequestStart()
+		lease.Commit()
+		inst.OnRequestEnd(0.5, 0, false)
 	}
 
 	if counts["cached"] <= counts["other"] {
@@ -325,7 +334,7 @@ func TestNoAffinityProviderIsSafe(t *testing.T) {
 	}
 
 	for i := 0; i < 20; i++ {
-		if _, _, err := sc.Pick("m1", nil); err != nil {
+		if _, _, _, err := sc.Pick("m1", nil); err != nil {
 			t.Fatalf("无亲和提供者时调度失败: %v", err)
 		}
 	}
@@ -346,7 +355,7 @@ func TestAffinityQueriedOncePerCandidate(t *testing.T) {
 	aff := &fakeAffinity{weights: map[string]float64{}}
 	sc.SetAffinityProvider(aff)
 
-	if _, _, err := sc.Pick("m1", nil); err != nil {
+	if _, _, _, err := sc.Pick("m1", nil); err != nil {
 		t.Fatalf("调度失败: %v", err)
 	}
 	if aff.calls != 3 {

@@ -348,7 +348,16 @@ type JoinHandle struct {
 	key          Key
 	storeKey     string
 	done         chan struct{}
-	finished     bool
+
+	// finished 用原子操作读写，保证 Complete 与 Fail 只有一个能生效。
+	//
+	// 为什么必须是原子的：原实现是普通 bool 的"检查后置位"，两个调用方
+	// （例如流式回放协程里的 Complete，与请求路径上的兜底 Fail）可能
+	// 同时通过检查，然后**都去 close 同一个 channel**——Go 会直接 panic
+	// （close of closed channel），整个网关进程退出。
+	// 这不是理论问题：一旦给请求路径加上兜底 Fail，正常的 Complete
+	// 与兜底 Fail 就会天然地并发出现。
+	finished atomic.Bool
 
 	// lockKey / lockToken 用于跨副本模式：leader 结束时必须释放分布式锁。
 	//
@@ -357,6 +366,14 @@ type JoinHandle struct {
 	// 整整一个租约期内都无法被重新计算**——缓存淘汰后重新计算会被卡住。
 	lockKey   string
 	lockToken string
+}
+
+// claimFinish 原子地声明"本次调用负责收尾"。
+//
+// 返回 true 表示调用方赢得了收尾权，必须完成 notification；false 表示
+// 已经有人收尾过了，本次调用应当直接返回。
+func (h *JoinHandle) claimFinish() bool {
+	return h.finished.CompareAndSwap(false, true)
 }
 
 // Join 尝试把一个缓存未命中的请求并入已有调用。
@@ -535,11 +552,13 @@ func (o *Orchestrator) waitForRemote(ctx context.Context, storeKey string) (*Ent
 }
 
 // Complete 由 leader 在成功拿到完整结果后调用：写入缓存并唤醒等待者。
+//
+// 与 Fail 幂等互斥：两者只有一个生效（见 claimFinish）。这一点是必需的——
+// 请求路径上会同时存在"正常完成"与"提前返回兜底"两条收尾路径。
 func (h *JoinHandle) Complete(value []byte, contentType string, bypassOnly bool) {
-	if h == nil || h.finished {
+	if h == nil || !h.claimFinish() {
 		return
 	}
-	h.finished = true
 
 	o := h.orchestrator
 
@@ -574,10 +593,9 @@ func (h *JoinHandle) Complete(value []byte, contentType string, bypassOnly bool)
 // 合并进来的请求一起失败，放大故障影响面。等待者收到失败后走
 // JoinNotApplicable 路径自行重试。
 func (h *JoinHandle) Fail(err error) {
-	if h == nil || h.finished {
+	if h == nil || !h.claimFinish() {
 		return
 	}
-	h.finished = true
 
 	o := h.orchestrator
 	o.flight.mu.Lock()

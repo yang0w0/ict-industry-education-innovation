@@ -1,3 +1,12 @@
+// --- 模块边界声明 ---
+// 模块: M10 限流 (internal/ratelimit/)
+// 职责: 租户级与全局的 QPS / 并发限额，令牌桶 + 背压 + 优先级老化。
+// 允许修改: 本文件、internal/ratelimit/ 下的文件、config/*.yaml 中的 ratelimit 段。
+// 禁止修改: 其他模块不得绕过本包自行限流；超额判定（429）的权威在本包。
+// 接口文档: docs/interfaces/ratelimit.md
+// 改接口时必须同步: docs/interfaces/ratelimit.md「对外接口」与「变更记录」
+// ---
+
 // Package ratelimit 实现租户级限流与并发控制。
 //
 // 对应 FR-02（租户级 QPS/并发限额、返回明确的 401/429）与 FR-12（背压、
@@ -60,8 +69,8 @@ type TenantLimit struct {
 // 或过于严格，两种都会造成问题。宁可默认不限制，让使用者显式配置。
 func DefaultConfig() Config {
 	return Config{
-		Enabled:   false,
-		IdleTTL:   10 * time.Minute,
+		Enabled: false,
+		IdleTTL: 10 * time.Minute,
 	}
 }
 

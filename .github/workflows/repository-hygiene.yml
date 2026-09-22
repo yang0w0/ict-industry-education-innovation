@@ -19,11 +19,16 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          # 版本由 go.mod 的 go 指令决定，避免 CI 与开发者本机两套版本各行其是。
+          go-version-file: go.mod
       - name: Validate required governance files and Python syntax
         shell: pwsh
         run: |
+          if (-not [System.IO.Path]::IsPathRooted($env:MAAS_GATEWAY_PROJECT_ROOT)) { throw 'MAAS_GATEWAY_PROJECT_ROOT must be absolute.' }
           $projectRoot = [System.IO.Path]::GetFullPath($env:MAAS_GATEWAY_PROJECT_ROOT)
-          if (-not [System.IO.Path]::IsPathRooted($projectRoot)) { throw 'MAAS_GATEWAY_PROJECT_ROOT must be absolute.' }
           $requiredPaths = @(
             'AGENTS.md',
             'README.md',
@@ -31,10 +36,21 @@ jobs:
             'SECURITY.md',
             'CODEOWNERS',
             '.env.example',
+            'docs/INTERFACES.md',
+            'cmd/gateway/main.go',
+            'services/mock-backend/main.go',
             'config/config.example.yaml',
+            'config/config.dev.yaml',
+            'config/config.docker.yaml',
+            'deploy/Dockerfile',
+            'deploy/docker-compose.yml',
             'docs/governance/project-standards.md',
             'docs/governance/path-and-naming-standard.md',
-            'tools/documents/requirements.txt'
+            'tests/run-all.ps1',
+            'tests/structure-gate.ps1',
+            'tools/structurecheck/main.go',
+            'tools/documents/requirements.txt',
+            'tools/documents/templates/preliminary-report-template.html'
           )
           foreach ($requiredPath in $requiredPaths) {
             $absoluteRequiredPath = Join-Path -Path $projectRoot -ChildPath $requiredPath
@@ -47,3 +63,50 @@ jobs:
             (Join-Path -Path $projectRoot -ChildPath 'tools/documents/make_contact_sheets.py')
           )
           python -m py_compile $documentToolPaths
+      - name: Reject machine-specific absolute paths in executable assets
+        shell: pwsh
+        run: |
+          # 跨设备规则的可执行守卫：源码、脚本、编排与运行配置中不得出现
+          # 本机盘符绝对路径、macOS/Linux 家目录或个人目录。
+          # 示例文档（.env.example、docs/**、config.*.example.*）与 Docker/Go 语言
+          # 自身强制的相对写法不在扫描范围内。
+          if (-not [System.IO.Path]::IsPathRooted($env:MAAS_GATEWAY_PROJECT_ROOT)) { throw 'MAAS_GATEWAY_PROJECT_ROOT must be absolute.' }
+          $projectRoot = [System.IO.Path]::GetFullPath($env:MAAS_GATEWAY_PROJECT_ROOT)
+          $includeExtensions = @('.go', '.py', '.ps1', '.sh', '.yml', '.yaml', '.json')
+          $scannedRoots = @('cmd', 'internal', 'services', 'tools', 'tests', 'deploy', 'config')
+          $patterns = @(
+            @{ name = 'Windows drive absolute path'; regex = '[A-Za-z]:\\' },
+            @{ name = 'User home directory'; regex = '(/Users/|/home/[A-Za-z0-9_.-]+/)' }
+          )
+          $offenders = @()
+          foreach ($root in $scannedRoots) {
+            $absoluteRoot = Join-Path -Path $projectRoot -ChildPath $root
+            if (-not (Test-Path -LiteralPath $absoluteRoot)) { continue }
+            $files = Get-ChildItem -LiteralPath $absoluteRoot -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $includeExtensions -contains $_.Extension }
+            foreach ($file in $files) {
+              if ($file.Name -like '*.example.*') { continue }
+              $relative = $file.FullName.Substring($projectRoot.Length).TrimStart('/', '\')
+              $lines = Get-Content -LiteralPath $file.FullName -ErrorAction SilentlyContinue
+              foreach ($pattern in $patterns) {
+                $hit = $lines | Select-String -Pattern $pattern.regex -List
+                if ($hit) {
+                  $offenders += ("{0}: {1} -> {2}" -f $pattern.name, $relative, $hit.Line.Trim())
+                }
+              }
+            }
+          }
+          if ($offenders.Count -gt 0) {
+            $offenders | ForEach-Object { Write-Host "::error::$_" }
+            throw "Found $($offenders.Count) machine-specific path(s). Paths must come from validated absolute environment variables."
+          }
+          Write-Host 'No machine-specific absolute paths found.'
+      - name: Validate module boundary and interface documentation structure
+        shell: pwsh
+        run: |
+          # 结构门禁：总纲与模块接口文档的必需章节、源码边界声明头、agent 薄壳、
+          # Markdown 链接与锚点。工具只从 -root 取路径，不依赖当前工作目录，
+          # 所以可以从任意目录调用（这里的 -File 用的是绝对路径）。
+          $gate = Join-Path $env:MAAS_GATEWAY_PROJECT_ROOT 'tests/structure-gate.ps1'
+          pwsh -NoProfile -File $gate
+          if ($LASTEXITCODE -ne 0) { throw "Structure gate failed with exit code $LASTEXITCODE." }

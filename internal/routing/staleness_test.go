@@ -158,7 +158,7 @@ func TestStaleNodeDoesNotLookFaster(t *testing.T) {
 
 	counts := map[string]int{}
 	for i := 0; i < 200; i++ {
-		view, _, err := sc.Pick("m1", nil)
+		view, _, _, err := sc.Pick("m1", nil)
 		if err != nil {
 			t.Fatalf("调度失败: %v", err)
 		}
@@ -221,10 +221,14 @@ func TestExplorationPreventsStarvation(t *testing.T) {
 	// 用一个虚拟时钟推进，使"时间流逝"在测试中可控。
 	virtualNow := time.Now()
 	for i := 0; i < 500; i++ {
-		view, _, err := sc.Pick("m1", nil)
+		view, _, lease, err := sc.Pick("m1", nil)
 		if err != nil {
 			t.Fatalf("调度失败: %v", err)
 		}
+		// 完整生命周期：Pick → OnRequestStart → Commit → OnRequestEnd。
+		// 缺少 Commit 会让预留累积到并发上限，500 次之后整轮调度直接失败。
+		reg.Get(view.ID).OnRequestStart()
+		lease.Commit()
 		virtualNow = virtualNow.Add(20 * time.Millisecond)
 
 		if view.ID == "favored" {

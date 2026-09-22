@@ -1,3 +1,13 @@
+// --- 模块边界声明 ---
+// 模块: M8 多级缓存 (internal/cache/)
+// 职责: 缓存键构造、可缓存性门控、L1 内存 / L2 Redis 读写、SingleFlight 合并。
+// 允许修改: 本文件、internal/cache/ 下的文件、config/*.yaml 中的 cache 段。
+// 禁止修改: 键格式（命名空间 + 摘要算法）是对外契约——跨副本共享 L2 依赖它；
+//           其他模块不得自行拼接缓存键，必须调用本包的键构造函数。
+// 接口文档: docs/interfaces/cache.md
+// 改接口时必须同步: docs/interfaces/cache.md 与 docs/interfaces/prefix.md（共享键前缀）
+// ---
+
 // Package cache 实现多级缓存。
 //
 // 赛题要求"针对重复的系统提示词（System Prompt）或高频问答，设计一套应用层

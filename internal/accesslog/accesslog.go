@@ -1,3 +1,13 @@
+// --- 模块边界声明 ---
+// 模块: M1 结构化日志 (internal/accesslog/)
+// 职责: 把一条结构化记录按 JSON 单行写出，并按级别过滤。
+//       刻意不定义「有哪些日志字段」——字段的命名与组装归调用方。
+// 允许修改: 本文件、internal/accesslog/ 下的文件。
+// 禁止修改: 调用方（internal/api、internal/collector、cmd/gateway）；不得加缓冲或异步队列、不得做脱敏。
+// 接口文档: docs/interfaces/accesslog.md
+// 改接口时必须同步: docs/interfaces/accesslog.md 的「对外接口」与「变更记录」
+// ---
+
 // Package accesslog 提供请求级结构化日志。
 //
 // 网关的可观测性底线是"单请求可从入口追到后端"，因此每条请求日志都带

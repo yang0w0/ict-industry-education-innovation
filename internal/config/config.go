@@ -1,3 +1,13 @@
+// --- 模块边界声明 ---
+// 模块: M0 配置契约 (internal/config/)
+// 职责: 加载 YAML 为强类型结构、严格校验、环境变量展开、收敛默认值语义。
+//       本模块只描述数据，不含任何运行时行为（无网络、无 goroutine、无业务判断）。
+// 允许修改: 本文件、internal/config/ 下的文件、config/*.yaml、.env.example。
+// 禁止修改: 其他模块只允许读 config.Config 的取值，不得修改本模块。
+// 接口文档: docs/interfaces/config.md
+// 改接口时必须同步: docs/interfaces/config.md 的「对外接口」与「变更记录」
+// ---
+
 // Package config 负责加载与校验网关的外置配置。
 //
 // 设计约束（对应赛题"配置文件需脱敏、权重可调整、支持热更新"的要求）：
@@ -35,6 +45,47 @@ type Config struct {
 	Metrics   MetricsConf   `yaml:"metrics"`
 	RateLimit RateLimitConf `yaml:"rate_limit"`
 	Upstream  UpstreamConf  `yaml:"upstream"`
+	Retry     RetryConf     `yaml:"retry"`
+}
+
+// RetryConf 控制跨节点重试。
+//
+// 重试是**放大器**：它能救回偶发失败，也能把局部故障放大成全局故障。
+// 因此默认只开一次、只覆盖"后端明确表示自己不可用"的失败，
+// 并且整体受预算约束。
+type RetryConf struct {
+	// Enabled 关闭后所有失败直接返回，不做跨节点重试。
+	Enabled *bool `yaml:"enabled"`
+
+	// BudgetRatio 是重试量相对请求量的上限（令牌桶的补充速率）。
+	// 默认 0.05，即"重试不超过正常请求的 5%"。
+	//
+	// 为什么必须有预算：故障期失败请求会集中出现，若不加限制，
+	// 重试会让发往后端的请求量翻倍，把"一个实例坏了"升级成"整集群过载"。
+	BudgetRatio float64 `yaml:"budget_ratio"`
+
+	// BudgetBurst 是允许的突发重试数（桶容量）。
+	//
+	// 不能设为 0：低流量下 5% 的预算长期不足 1 个令牌，
+	// 会让重试等于完全关闭——而恰恰是低流量时重试的收益最确定。
+	BudgetBurst float64 `yaml:"budget_burst"`
+}
+
+// RetrySettings 返回重试配置的最终取值。
+func (c *Config) RetrySettings() (enabled bool, ratio, burst float64) {
+	enabled = true
+	if c.Retry.Enabled != nil {
+		enabled = *c.Retry.Enabled
+	}
+	ratio = c.Retry.BudgetRatio
+	if ratio <= 0 {
+		ratio = 0.05
+	}
+	burst = c.Retry.BudgetBurst
+	if burst <= 0 {
+		burst = 5
+	}
+	return enabled, ratio, burst
 }
 
 // UpstreamConf 是与后端推理服务通信的参数。
@@ -209,6 +260,35 @@ type AuthConfig struct {
 	// 演示环境若确实想省事，显式打开它即可——**显式**是这里的关键：
 	// 一个默认放行的权限开关，在评审或生产里没有人会记得它开着。
 	AllowAdminWithAPIKey bool `yaml:"allow_admin_with_api_key"`
+
+	// KeyTenants 把 API Key 映射到租户标识。
+	//
+	// 为什么需要显式映射：租户是缓存键的第一个维度，也是限流的计价单位。
+	// 若租户标识可以由调用方自行声明（例如任取一个 X-Tenant-Id），
+	// 那么任何持有合法密钥的调用方都能读写**别人的缓存命名空间**、
+	// 并消耗别人的配额——这属于越权，不是配置灵活性问题。
+	//
+	// 未在此表中的密钥退回到"key:<密钥哈希>"这一稳定标识：
+	// 仍然是不可伪造的（由密钥派生），只是不与业务租户名对齐。
+	KeyTenants map[string]string `yaml:"key_tenants"`
+
+	// TrustedProxies 是可信反向代理的地址（IP 或 CIDR）。
+	//
+	// 只有当请求来自这些地址时，才接受调用方自带的 X-Tenant-Id 头。
+	// 语义是"代理已经完成了鉴权与租户判定，并把结论放在头里"。
+	// 直接暴露给客户端的部署**不应**配置它——否则该头就变成了可伪造的输入。
+	TrustedProxies []string `yaml:"trusted_proxies"`
+}
+
+// KeyTenantMap 返回密钥到租户的映射副本。
+func (c *Config) KeyTenantMap() map[string]string {
+	out := make(map[string]string, len(c.Auth.KeyTenants))
+	for k, v := range c.Auth.KeyTenants {
+		if k != "" && v != "" {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // AdminKeySet 返回管理密钥集合。
@@ -235,6 +315,31 @@ type EndpointConfig struct {
 	ID     string `yaml:"id"`
 	URL    string `yaml:"url"`
 	Weight int    `yaml:"weight"`
+
+	// MetricsAdapter 指定该实例的指标解析方式：
+	// "auto"（空值时的默认）| "vllm" | "llamacpp" | "nvml-sidecar"。
+	//
+	// 为什么需要显式配置而不是全靠自动识别：
+	// 自动识别依赖指标文本里的前缀（vllm: / llamacpp:），一旦后端换了引擎
+	// 或者 /metrics 被代理到别处，识别会静默失败、所有信号变成"未知"。
+	// 显式配置让这类偏差在启动时就暴露，而不是等到调度变差才被发现。
+	MetricsAdapter string `yaml:"metrics_adapter,omitempty"`
+
+	// MetricsSidecarURL 是该实例所在机器上 NVML sidecar 的指标地址。
+	//
+	// 只有 llama.cpp 这类**不暴露 GPU 利用率**的引擎才需要它；
+	// 缺省时 GPU 字段保持"未知"，绝不用 0 冒充（0 会被调度器读成"完全空闲"）。
+	MetricsSidecarURL string `yaml:"metrics_sidecar_url,omitempty"`
+
+	// MaxContext 是该实例实际可用的上下文长度；0 表示沿用模型级配置。
+	//
+	// 为什么必须能按实例指定：容量是**实例属性**而不是模型属性。
+	// 同一个模型可以有一台 `-c 4096` 的小卡和一台 `-c 32768` 的大卡，
+	// 两者能接的请求完全不同。若强制所有实例共用一个 MaxContext，
+	// 调度器的"最佳适配"就失去了可比较的对象——
+	// waste/risk 两项对所有候选都是同一个常数，等于没做适配。
+	// 更糟的是硬过滤会用一个错误的容量去判断，把小实例放行到装不下的请求。
+	MaxContext int `yaml:"max_context,omitempty"`
 }
 
 // LoggingConfig 控制日志级别与访问日志。

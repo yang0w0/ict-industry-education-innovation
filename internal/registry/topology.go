@@ -49,10 +49,14 @@ func (r *Registry) UpsertModel(mc config.ModelConfig) (added, updated int) {
 		if in, ok := existing[e.ID]; ok {
 			// 已存在：就地更新可变字段，保留运行期状态。
 			in.mu.Lock()
-			changed := in.URL != e.URL || in.Weight != e.Weight || in.MaxCtx != mc.MaxContext
+			maxCtx := mc.MaxContext
+			if e.MaxContext > 0 {
+				maxCtx = e.MaxContext
+			}
+			changed := in.URL != e.URL || in.Weight != e.Weight || in.MaxCtx != maxCtx
 			in.URL = e.URL
 			in.Weight = e.Weight
-			in.MaxCtx = mc.MaxContext
+			in.MaxCtx = maxCtx
 			in.mu.Unlock()
 			// 全局 ID 索引也要跟着走（实例可能被改到另一个模型名下）。
 			r.byID[e.ID] = in
@@ -99,13 +103,19 @@ func (r *Registry) newInstance(e config.EndpointConfig, mc config.ModelConfig) *
 	if weight <= 0 {
 		weight = 1
 	}
+	// 容量优先取实例级配置：同一个模型可以有不同上下文长度的实例
+	// （例如 `-c 4096` 的小卡与 `-c 32768` 的大卡），
+	// 用模型级容量统一覆盖会让调度器的容量适配失去意义。
+	maxCtx := mc.MaxContext
+	if e.MaxContext > 0 {
+		maxCtx = e.MaxContext
+	}
 	return &Instance{
-		ID:     e.ID,
-		Model:  mc.Name,
-		URL:    e.URL,
-		Weight: weight,
-		MaxCtx: mc.MaxContext,
-		// 初始视为健康：见文件头注释。
+		ID:      e.ID,
+		Model:   mc.Name,
+		URL:     e.URL,
+		Weight:  weight,
+		MaxCtx:  maxCtx,
 		healthy: true,
 		breaker: BreakerClosed,
 		signals: Signals{UpdatedAt: time.Now()},

@@ -8,11 +8,14 @@
 #   prometheus  抓取网关指标
 #   grafana     预装看板，开箱即可看到 QPS / P99 / 命中率
 #
-# 用法：
-#   docker compose -f deploy/docker-compose.yml up --build          # 起全部服务
-#   docker compose -f deploy/docker-compose.yml --profile demo up   # 额外跑一轮对照压测
-#   docker compose -f deploy/docker-compose.yml --profile routing up # 额外加一个慢节点
+# 用法（从仓库根执行，仓库内路径均保持相对）：
+#   docker compose -f deploy/docker-compose.yml up --build
+#   docker compose -f deploy/docker-compose.yml --profile demo up
+#   docker compose -f deploy/docker-compose.yml --profile routing up
 #   docker compose -f deploy/docker-compose.yml down -v
+#
+# 跨设备规则：构建上下文与挂载源相对本 Compose 文件所在目录解析，
+# 不含盘符、用户名或某台设备的克隆位置。
 #
 # 起好之后：
 #   网关      http://127.0.0.1:8080/healthz
@@ -71,7 +74,7 @@ services:
     container_name: routecache-gateway
     command:
       - "-config"
-      - "/app/configs/config.docker.yaml"
+      - "/app/config/config.docker.yaml"
       - "-listen"
       - "0.0.0.0:8080"
     environment:
@@ -198,7 +201,7 @@ services:
     image: prom/prometheus:latest
     container_name: routecache-prometheus
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - "./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"
       - prometheus-data:/prometheus
     ports:
       - "9090:9090"
@@ -216,9 +219,9 @@ services:
       GF_AUTH_DISABLE_LOGIN_FORM: "true"
       GF_USERS_DEFAULT_THEME: "light"
     volumes:
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - "./grafana/provisioning:/etc/grafana/provisioning:ro"
       # 直接挂载仓库里那份看板 JSON，避免出现"两份看板各自演化"的问题。
-      - ./grafana-dashboard.json:/var/lib/grafana/dashboards/routecache.json:ro
+      - "./grafana/dashboards/routecache-dashboard.json:/var/lib/grafana/dashboards/routecache.json:ro"
       - grafana-data:/var/lib/grafana
     ports:
       - "3000:3000"

@@ -47,7 +47,7 @@ func TestHardFilterUnhealthy(t *testing.T) {
 	reg.Get("e1").MarkProbeFailure(bc, "宕机")
 
 	s := newTestScheduler(t, reg, 100)
-	view, dec, err := s.Pick("m1", nil)
+	view, dec, _, err := s.Pick("m1", nil)
 	if err != nil {
 		t.Fatalf("应能选中 e2，实际报错: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestHardFilterBreakerOpen(t *testing.T) {
 	reg.Get("e1").ForceOpen()
 
 	s := newTestScheduler(t, reg, 100)
-	view, _, err := s.Pick("m1", nil)
+	view, _, _, err := s.Pick("m1", nil)
 	if err != nil {
 		t.Fatalf("应能选中 e2: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestHardFilterContextOverflow(t *testing.T) {
 	reg := buildRegistry(t, 8192, "small")
 	s := newTestScheduler(t, reg, 20000) // 请求需要 20K，实例只有 8K
 
-	_, dec, err := s.Pick("m1", nil)
+	_, dec, _, err := s.Pick("m1", nil)
 	if err == nil {
 		t.Fatal("上下文超限时应返回无可用实例")
 	}
@@ -104,7 +104,7 @@ func TestHardFilterConcurrencyLimit(t *testing.T) {
 	}
 
 	s := newTestScheduler(t, reg, 100)
-	view, _, err := s.Pick("m1", nil)
+	view, _, _, err := s.Pick("m1", nil)
 	if err != nil {
 		t.Fatalf("应能选中 e2: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestAllRejectedReturnsError(t *testing.T) {
 	reg.Get("e2").ForceOpen()
 
 	s := newTestScheduler(t, reg, 100)
-	_, dec, err := s.Pick("m1", nil)
+	_, dec, _, err := s.Pick("m1", nil)
 	if err == nil {
 		t.Fatal("全部不可用时应返回错误")
 	}
@@ -144,13 +144,22 @@ func TestSlowNodeGetsLowerPriority(t *testing.T) {
 
 	// 取多次决策，统计流量分布。由于存在 tie-break 随机化，
 	// 单次决策不足以说明问题，必须看分布。
+	//
+	// 每次决策都按生产路径走完整生命周期（Pick → OnRequestStart → Commit →
+	// OnRequestEnd）：只 Pick 不提交会让预留一直挂着，
+	// 200 次之后两个实例都会被判成"已达并发上限"，
+	// 于是测出来的分布反映的是预留泄漏，而不是调度倾向。
 	counts := map[string]int{}
 	for i := 0; i < 200; i++ {
-		view, _, err := s.Pick("m1", nil)
+		view, _, lease, err := s.Pick("m1", nil)
 		if err != nil {
 			t.Fatalf("调度失败: %v", err)
 		}
 		counts[view.ID]++
+		inst := reg.Get(view.ID)
+		inst.OnRequestStart()
+		lease.Commit()
+		inst.OnRequestEnd(0.5, 0, false) // 0 = 只释放在途、不计延迟样本；false = 不算失败（算失败会把错误率惩罚拉满，反而压掉亲和）
 	}
 
 	// 期望 fast 占绝大多数。留出余量是因为 tie_epsilon 会造成少量随机分配，
@@ -180,7 +189,7 @@ func TestErrorRatePenaltyIsMultiplicative(t *testing.T) {
 
 	counts := map[string]int{}
 	for i := 0; i < 100; i++ {
-		view, _, err := s.Pick("m1", nil)
+		view, _, _, err := s.Pick("m1", nil)
 		if err != nil {
 			t.Fatalf("调度失败: %v", err)
 		}
@@ -233,8 +242,12 @@ func TestColdStartUsesClusterMedian(t *testing.T) {
 func TestGPUInvalidUsesNeutralValue(t *testing.T) {
 	reg := buildRegistry(t, 32768, "e1")
 	inst := reg.Get("e1")
-	inst.UpdateMetrics(0.9, true, 5, 0)
-	inst.MarkMetricsStale() // 模拟采集失败
+	inst.UpdateMetrics(registry.BackendMetrics{
+		GPUUsage: registry.Some(0.9),
+		Running:  registry.Some(int64(5)),
+		Waiting:  registry.Some(int64(0)),
+	})
+	inst.MarkMetricsStale("test: 模拟采集失败")
 
 	s := newTestScheduler(t, reg, 100)
 	stats := reg.Stats("m1")
@@ -340,7 +353,7 @@ func TestDecisionExplainability(t *testing.T) {
 	reg.Get("e2").ForceOpen()
 
 	s := newTestScheduler(t, reg, 100)
-	view, dec, err := s.Pick("m1", nil)
+	view, dec, _, err := s.Pick("m1", nil)
 	if err != nil {
 		t.Fatalf("调度失败: %v", err)
 	}
@@ -379,7 +392,7 @@ func TestSingleInstanceAlwaysChosen(t *testing.T) {
 	s := newTestScheduler(t, reg, 100)
 
 	for i := 0; i < 20; i++ {
-		view, _, err := s.Pick("m1", nil)
+		view, _, _, err := s.Pick("m1", nil)
 		if err != nil {
 			t.Fatalf("调度失败: %v", err)
 		}
@@ -394,7 +407,7 @@ func TestUnknownModelReturnsNoEndpoint(t *testing.T) {
 	reg := buildRegistry(t, 32768, "e1")
 	s := newTestScheduler(t, reg, 100)
 
-	if _, _, err := s.Pick("does-not-exist", nil); err != ErrNoEndpoint {
+	if _, _, _, err := s.Pick("does-not-exist", nil); err != ErrNoEndpoint {
 		t.Errorf("期望 ErrNoEndpoint，实际 %v", err)
 	}
 }

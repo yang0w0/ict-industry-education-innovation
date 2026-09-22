@@ -1,3 +1,13 @@
+// --- 模块边界声明 ---
+// 模块: M6 上下文估算 (internal/estimate/)
+// 职责: 用启发式方法估算请求上下文长度（token 量级）与文本字节数，
+//       为容量门控与资源计量提供输入。不做真实分词。
+// 允许修改: 本文件、internal/estimate/ 下的文件。
+// 禁止修改: 其他模块不得自行实现第二套估算逻辑，必须复用本包。
+// 接口文档: docs/interfaces/estimate.md
+// 改接口时必须同步: docs/interfaces/estimate.md；总纲 D8 条目（预算单位混用）
+// ---
+
 // Package estimate 估算请求所需的上下文长度。
 //
 // 为什么需要估算而不是真实分词：

@@ -1,3 +1,13 @@
+// --- 模块边界声明 ---
+// 模块: M5 负载采集 (internal/collector/)
+// 职责: 周期性探测后端健康（GET /health）与抓取后端指标（GET /metrics），
+//       解析后写入 registry。只负责"把外部事实搬进来"，不做调度判断。
+// 允许修改: 本文件、internal/collector/ 下的文件。
+// 禁止修改: 其他模块不得绕过 collector 直接写入 registry 的观测字段。
+// 接口文档: docs/interfaces/collector.md
+// 改接口时必须同步: docs/interfaces/collector.md「对外接口」与「变更记录」
+// ---
+
 // Package collector 周期性采集后端实例的健康状态与负载信号。
 //
 // 两类采集分开进行，因为它们的开销和时效性要求完全不同：
@@ -39,7 +49,21 @@ type Config struct {
 	HealthPath string
 	// MaxMetricsBytes 限制单次指标响应体大小，防止异常后端拖垮网关。
 	MaxMetricsBytes int64
+	// MetricsAdapter 选择指标解析 adapter：
+	// "auto"（默认，按指标内容识别）| "vllm" | "llamacpp" | "nvml-sidecar"。
+	//
+	// 单实例可用 SetMetricsSource 覆盖。之所以要能按实例配置：
+	// 异构集群里 vLLM 与 llama.cpp 可能同时在线，一份配置要同时描述两者。
+	MetricsAdapter string
 }
+
+// 指标 adapter 名称常量。
+const (
+	AdapterAuto        = "auto"
+	AdapterVLLM        = "vllm"
+	AdapterLlamaCpp    = "llamacpp"
+	AdapterNVMLSidecar = "nvml-sidecar"
+)
 
 // DefaultConfig 返回默认采集配置。
 //
@@ -72,10 +96,21 @@ type Collector struct {
 	// 不过滤会把别的模型的负载算到当前实例头上。
 	modelNameByInstance map[string]string
 
+	// adapterByInstance / sidecarByInstance 是按实例覆盖的指标来源配置。
+	adapterByInstance map[string]string
+	sidecarByInstance map[string]string
+
 	mu       sync.Mutex
 	lastErr  map[string]string
 	probes   int64
 	failures int64
+	// 指标字段有效率统计：验收标准"预热后真实后端指标有效率 > 99%"
+	// 必须能被直接计算出来，而不是靠人工判断。
+	fieldsValid int64
+	fieldsTotal int64
+	// adapterUses 记录各 adapter 实际被使用的次数，用于诊断
+	// "配置写的是 vllm，实际一直在按 auto 跑"这类静默偏差。
+	adapterUses map[string]int64
 }
 
 // New 创建采集器。
@@ -114,7 +149,10 @@ func New(cfg Config, reg *registry.Registry, breakers registry.BreakerConfig, lo
 		client:              client,
 		log:                 log,
 		modelNameByInstance: make(map[string]string),
+		adapterByInstance:   make(map[string]string),
+		sidecarByInstance:   make(map[string]string),
 		lastErr:             make(map[string]string),
+		adapterUses:         make(map[string]int64),
 	}
 }
 
@@ -279,32 +317,39 @@ func (c *Collector) scrapeOne(ctx context.Context, v registry.InstanceView, inst
 	url := strings.TrimRight(v.URL, "/") + c.cfg.MetricsPath
 	req, err := http.NewRequestWithContext(scrapeCtx, http.MethodGet, url, nil)
 	if err != nil {
-		inst.MarkMetricsStale()
+		inst.MarkMetricsStale("构造指标请求失败: " + err.Error())
 		return
 	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		inst.MarkMetricsStale()
+		inst.MarkMetricsStale("指标采集失败: " + err.Error())
 		c.logOnce(v.ID, "指标采集失败: "+err.Error())
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		inst.MarkMetricsStale()
-		c.logOnce(v.ID, "指标端点返回 HTTP "+strconv.Itoa(resp.StatusCode))
+		reason := "指标端点返回 HTTP " + strconv.Itoa(resp.StatusCode)
+		// 501 值得单独点名：这是 llama.cpp 未启用 --metrics 时的固定返回，
+		// 也是本项目真机上真实踩到的坑。只说"HTTP 501"，排查者很难联想到
+		// "需要在 llama-server 启动参数里加 --metrics"。
+		if resp.StatusCode == http.StatusNotImplemented {
+			reason += "（llama.cpp 需以 --metrics 启动才有 /metrics 端点）"
+		}
+		inst.MarkMetricsStale(reason)
+		c.logOnce(v.ID, reason)
 		return
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, c.cfg.MaxMetricsBytes))
 	if err != nil {
-		inst.MarkMetricsStale()
+		inst.MarkMetricsStale("读取指标失败: " + err.Error())
 		c.logOnce(v.ID, "读取指标失败: "+err.Error())
 		return
 	}
 
-	c.applyMetrics(inst, string(body))
+	c.applyMetrics(v, inst, string(body))
 
 	// 采集成功，清除上次的错误记录，允许下次失败重新告警。
 	c.mu.Lock()
@@ -312,56 +357,104 @@ func (c *Collector) scrapeOne(ctx context.Context, v registry.InstanceView, inst
 	c.mu.Unlock()
 }
 
-// applyMetrics 从指标文本中提取需要的信号。
+// applyMetrics 用适配的 adapter 解析指标文本并写入实例信号。
 //
-// 指标名与 vLLM 保持一致，因此 Mock 与真机走同一条代码路径。
-func (c *Collector) applyMetrics(inst *registry.Instance, body string) {
-	var (
-		gpu     float64
-		gpuOK   bool
-		running int64
-		queue   int64
-	)
+// 与旧实现的差别：解析逻辑按后端类型分派（见 adapter.go），
+// 且**只覆盖真的采到的字段**。旧实现把没解析到的运行数/队列深度
+// 当成 0 并标记为有效，等于把"未知"伪造成"空闲"。
+func (c *Collector) applyMetrics(v registry.InstanceView, inst *registry.Instance, body string) {
+	name := c.adapterNameFor(v.ID)
+	if name == "" || name == AdapterAuto {
+		name = DetectAdapterName(body)
+	}
+	if name == "" {
+		// 指标端点返回了 200 但内容不认识：典型原因是端点被反向代理到了
+		// 别的服务，或者后端换引擎但没改配置。必须显式告警——
+		// 否则表现只是"所有信号一直是未知"，静默且极难定位。
+		inst.MarkMetricsStale("无法识别的指标格式")
+		c.logOnce(v.ID, "指标格式无法识别（既不含 vllm: 也不含 llamacpp:），"+
+			"请在配置中显式指定 metrics_adapter，并确认 /metrics 指向正确的服务")
+		return
+	}
 
-	// 显存/计算水位。不同版本的 vLLM 与不同 exporter 用的名字不一样，
-	// 因此按优先级依次尝试，取第一个能解析到的值。
-	for _, name := range []string{
-		"vllm:gpu_cache_usage_perc",
-		"vllm:gpu_cache_usage_perc_avg",
-		"vllm:kv_cache_usage_perc",
-	} {
-		if v, ok := registry.ParsePrometheusMetric(body, name, nil); ok {
-			gpu, gpuOK = v, true
-			break
+	adapter := c.buildAdapter(name, v)
+	metrics, err := adapter.Scrape(context.Background(), v, body)
+
+	valid, total := metrics.ValidFields()
+	c.mu.Lock()
+	c.fieldsValid += int64(valid)
+	c.fieldsTotal += int64(total)
+	c.adapterUses[name]++
+	c.mu.Unlock()
+
+	if err != nil {
+		// adapter 明确报告"一个字段都没解析到"：保留旧值、降置信度、
+		// 并把 adapter 自己给出的原因（例如"llama-server 需要 --metrics
+		// 才有 /metrics 端点"）透传到日志，而不是只说一句"采集失败"。
+		inst.MarkMetricsStale(err.Error())
+		c.logOnce(v.ID, err.Error())
+		return
+	}
+	inst.UpdateMetrics(metrics)
+}
+
+// buildAdapter 按名称构造 adapter。
+func (c *Collector) buildAdapter(name string, v registry.InstanceView) MetricsAdapter {
+	modelName := func(inst registry.InstanceView) string { return c.modelNameFor(inst) }
+	switch name {
+	case AdapterVLLM:
+		return VLLMAdapter{ModelName: modelName}
+	case AdapterNVMLSidecar:
+		// 主指标端点仍要解析：sidecar 只补 GPU 利用率，
+		// 运行数/排队数/吞吐依然来自后端自己的 /metrics。
+		return NVMLSidecarAdapter{
+			Base:     VLLMAdapter{ModelName: modelName},
+			URLFor:   func(inst registry.InstanceView) string { return c.sidecarFor(inst.ID) },
+			Client:   c.client,
+			MaxBytes: 1 << 16,
 		}
+	default: // AdapterLlamaCpp
+		return LlamaCppAdapter{}
 	}
-	// 兼容带 model_name 标签的情况：无标签解析失败时再试带标签匹配。
-	if !gpuOK {
-		modelName := c.modelNameFor(inst)
-		if modelName != "" {
-			for _, name := range []string{"vllm:gpu_cache_usage_perc", "vllm:kv_cache_usage_perc"} {
-				if v, ok := registry.ParsePrometheusMetric(body, name,
-					map[string]string{"model_name": modelName}); ok {
-					gpu, gpuOK = v, true
-					break
-				}
-			}
-		}
-	}
+}
 
-	if v, ok := registry.ParsePrometheusMetric(body, "vllm:num_requests_running", nil); ok {
-		running = int64(v)
+// SetMetricsSource 登记实例的指标 adapter 与 NVML sidecar 地址。
+//
+// adapterName 为空或 "auto" 表示按指标内容自动识别。
+func (c *Collector) SetMetricsSource(instanceID, adapterName, sidecarURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if adapterName != "" {
+		c.adapterByInstance[instanceID] = adapterName
 	}
-	if v, ok := registry.ParsePrometheusMetric(body, "vllm:num_requests_waiting", nil); ok {
-		queue = int64(v)
+	if sidecarURL != "" {
+		c.sidecarByInstance[instanceID] = sidecarURL
 	}
+}
 
-	inst.UpdateMetrics(gpu, gpuOK, running, queue)
+// adapterNameFor 返回实例配置的 adapter 名（可能为空或 auto）。
+func (c *Collector) adapterNameFor(instanceID string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n, ok := c.adapterByInstance[instanceID]; ok {
+		return n
+	}
+	return c.cfg.MetricsAdapter
+}
+
+// sidecarFor 返回实例配置的 sidecar 地址。
+func (c *Collector) sidecarFor(instanceID string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sidecarByInstance[instanceID]
 }
 
 // modelNameFor 返回实例对应的后端模型名，用于带标签的指标过滤。
-func (c *Collector) modelNameFor(inst *registry.Instance) string {
-	if inst == nil {
+//
+// 接收 InstanceView 而不是 *Instance：adapter 拿到的是快照，
+// 让它反向持有实例指针会破坏"采集只读快照"的一致性约定。
+func (c *Collector) modelNameFor(inst registry.InstanceView) string {
+	if inst.ID == "" {
 		return ""
 	}
 	// 以注册中心为准：它是模型拓扑的唯一权威（运行时增删都经过它）。
@@ -418,4 +511,29 @@ func (c *Collector) Stats() (probes, failures int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.probes, c.failures
+}
+
+// MetricsFieldStats 返回指标字段的有效率统计。
+//
+// valid/total 是所有实例、所有采集轮次累计的字段级计数。
+// 它是"预热后真实后端指标有效率 > 99%"这条验收标准的直接依据：
+// 有效率 = valid / total，低于阈值说明某个 adapter 与后端实际暴露的
+// 指标集不匹配（典型例子：llama.cpp 没有 GPU 指标，服务端不补 sidecar
+// 时 GPU 字段永远无效——这是**预期**的，应当在报告里单列，
+// 而不是笼统地说"指标不可用"）。
+func (c *Collector) MetricsFieldStats() (valid, total int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.fieldsValid, c.fieldsTotal
+}
+
+// AdapterUsage 返回各 adapter 被实际使用的次数。
+func (c *Collector) AdapterUsage() map[string]int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[string]int64, len(c.adapterUses))
+	for k, v := range c.adapterUses {
+		out[k] = v
+	}
+	return out
 }

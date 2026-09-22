@@ -1,0 +1,205 @@
+# 接口文档 · M14 压测与材料工具
+
+## 职责与边界
+
+保存**不影响生产运行**的开发与交付辅助工具：压测器、对照基线、材料生成器、结构校验器。
+
+它们不参与网关运行时，只被人工或脚本调用。但**它们产出的数据是报告结论的唯一来源**，因此其输出格式与参数口径是**契约级**的。
+
+| 路径 | 允许读写 |
+| --- | --- |
+| `tools/loadgen/main.go`、`tools/loadgen/trace.go` | ✅ 本模块 |
+| `tools/baseline/main.go` | ✅ 本模块 |
+| `tools/documents/`（含 `templates/`、`requirements.txt`） | ✅ 本模块 |
+| `tools/structurecheck/`（含 `main_test.go`） | ✅ 本模块（治理工具，不是压测工具） |
+| `tools/README.md` | ✅ 本模块（模块说明与边界声明） |
+| `internal/*` | ❌ 工具**不 import 任何内部包**（保持独立，避免与网关实现耦合） |
+| `tests/` | ❌ 调用方（脚本调用这些工具） |
+| `deploy/` | ❌ 部署侧会构建这些工具，但不由本模块维护 |
+| `docs/deliverables/` | ⚠️ `tools/documents/` 的输出目标；产物本身属交付物，不属本模块源码 |
+| 其他一切路径 | ❌ 越界 |
+
+## 对外接口
+
+### `loadgen` — 主压测器
+
+**为什么自己写而不用 wrk2 / Locust**：
+
+1. **需要逐请求的 TTFT 与 TPOT**。wrk2 只能给整体延迟分位数，拿不到「首 Token 到达时刻」；而 TTFT 正是决赛核心指标。
+2. **需要混合确定性流量**。赛题规定「50% 重复请求（考察缓存）+ 50% 随机新请求，持续 10 分钟」。重复请求必须来自**固定集合**（否则无法复现），新请求必须**每次不同**（否则污染缓存考察）。通用工具很难表达这个约束。
+3. **需要产出可复算的原始数据**。报告里每个百分比都必须能由 CSV 重算。
+
+同时提供 `tools/locustfile.py`（Locust 脚本）满足交付要求；`loadgen` 用于产出报告里的精确数据。
+
+#### 参数
+
+| 参数 | 默认值 | 语义 |
+| --- | --- | --- |
+| `-url` | `http://127.0.0.1:8080` | 目标地址（网关或直连后端） |
+| `-key` | `sk-dev-local-only` | API Key |
+| `-model` | `qwen2.5-14b-instruct` | 模型名 |
+| `-concurrency` | 8 | 并发数（worker 数） |
+| `-rps` | 0 | **【开环】**总请求速率，由所有 worker 共同分摊。**0 表示闭环模式**（由并发决定负载） |
+| `-no-jitter` | false | 关闭开环模式下的派发抖动（抖动用于消除 worker 同步造成的周期性突发） |
+| `-duration` | 60s | 压测持续时长 |
+| `-warmup` | 10s | 预热时长（数据不计入统计，但仍落盘并标记） |
+| `-drain` | 5s | 阶段结束时等待在途请求跑完的宽限时长。**避免取消请求被网关误判为后端故障** |
+| `-dataset-size` | 200 | 重复请求集合大小 |
+| `-max-tokens` | 64 | 单请求最大输出 Token 数 |
+| `-stream` | true | 是否流式（**TPOT 需流式**） |
+| `-system-prompt-repeats` | 40 | System Prompt 重复段数（模拟长前缀） |
+| `-prefix-pool` | 1 | 不同 System Prompt 的数量。**>1 才能有效评估前缀亲和的价值** |
+| `-tenant` | `loadtest` | 租户头，避免被限流 |
+| `-csv` | 空 | 原始数据输出路径；相对路径会相对 `-out-dir` 解析 |
+| `-label` | `run` | 本次运行标签，写入 CSV |
+| `-quiet` | false | 减少输出 |
+| `-out-dir` | 空 | 产物目录（**必须是绝对路径**）。留空时依次取 `MAAS_GATEWAY_ARTIFACTS_ROOT`、可执行文件同级的 `artifacts` 目录 |
+
+#### 固定轨迹模式（推荐用于对照实验）
+
+| 参数 | 语义 |
+| --- | --- |
+| `-trace` | 回放这份 JSONL 轨迹（**与 `-rps`/`-duration` 的随机流量互斥**） |
+| `-trace-out` | **只生成**轨迹文件到该路径，不发压 |
+| `-trace-count` | 轨迹里计量段的请求条数（0 = 按 `-rps × -duration` 推导） |
+| `-trace-timeout` | 轨迹回放的兜底超时（默认 30min）。轨迹模式**不设窗口截断**，仅防单个请求挂死 |
+
+**为什么必须有轨迹模式**（它解决的是对照实验的合法性，不是性能）：
+
+| 问题 | 轨迹模式的解法 |
+| --- | --- |
+| 原先开环压测每次用 `time.Now().UnixNano()` 播种随机源，「新请求」提示词里还嵌了墙钟时间戳 → 基线与网关两面拿到的**不是同一批请求**，差异里混进了输入差异 | **输入固定**：两面逐条使用同一份 Prompt / System / 顺序 / `max_tokens`，生成过程与墙钟无关（固定种子） |
+| 固定窗口（`-duration`）结束时在途请求被截断，跑得慢的一面丢样本更多 → 「未完成」与「失败」的出现概率与被测系统快慢相关，是对慢的一面的二次惩罚 | **计划时刻固定**：派发时刻由轨迹给出，与被测系统快慢无关（真开环）。跟不上计划时 worker 会「迟到」，迟到量逐条记入 `dispatch_lag_ms` |
+| 窗口截断导致 `in_flight` 残留 | **跑完为止**：轨迹是有限集合，不设窗口截断，`in_flight` **在结构上不可能出现**。「零未完成」是设计保证，不是运气 |
+
+实测记录（写在 `tools/loadgen/trace.go`）：第 2 轮基线出现 3 个未完成、5 次失败，P99 从 1085ms 跳到 6839ms——这类数据不能作为成绩。
+
+轨迹文件的用法：
+
+```text
+loadgen -trace-out <artifacts>/trace.jsonl -rps 2 -duration 5m -warmup 30s ...
+loadgen -trace <artifacts>/trace.jsonl -url http://127.0.0.1:8090 -label baseline_r1
+```
+
+#### CSV 输出契约
+
+**列名与顺序是契约**，报告里的每个数字都由它重算：
+
+| 列 | 说明 |
+| --- | --- |
+| `label` | 运行标签（来自 `-label`） |
+| `index` | 本次运行的样本序号 |
+| `trace_index` | 轨迹中的序号 |
+| `kind` | 请求类型（重复 / 随机新） |
+| `request_id` | 与网关响应头 `X-Request-Id` 对应 |
+| `backend_id` | 实际服务的实例（来自 `X-Backend-Id`） |
+| `cache_status` | 来自 `X-Cache-Status`（**大写**，见偏差 D10） |
+| `status_code` | HTTP 状态码 |
+| `ttft_ms` | 首 Token 延迟（**毫秒**） |
+| `tpot_ms` | 每输出 Token 耗时（**毫秒**） |
+| `total_ms` | 总耗时（**毫秒**） |
+| `prompt_tokens` / `completion_tokens` | Token 数 |
+| `error` | 错误文本 |
+| `in_flight` | 样本时刻的在途数 |
+| `started_at` | 开始时刻 |
+| `warmup` | 是否为预热段样本 |
+| `dispatch_lag_ms` | **迟到量**：实际派发时刻相对计划时刻的偏差。轨迹模式下「这个面撑不住该速率」的直接证据 |
+
+`dispatch_lag_ms` 是本工具最有价值的一列：它把「跟不上」变成可度量的量，而不是靠事后猜。
+
+### `baseline` — 轮询基线网关
+
+一个**极简的加权轮询网关**，用于「网关优化 vs 直连后端」之外的另一个对照面（P0 基线）。
+
+| 参数 | 默认值 | 语义 |
+| --- | --- | --- |
+| `-addr` | `127.0.0.1:8090` | 监听地址 |
+| `-backends` | `http://127.0.0.1:9001,http://127.0.0.1:9002` | 后端实例地址，逗号分隔 |
+
+**它是「笨」的**，只有轮询，没有健康探测、没有负载感知、没有缓存。这是它作为对照组的全部价值——**任何让它变聪明的改动都会摧毁它的用途**。
+
+### `structurecheck` — 结构校验器
+
+**它是整套「模块边界 + 接口文档」体系的守门人**，与压测工具性质不同：它不产出数据，只判断结构是否完整。
+
+```text
+go run ./tools/structurecheck
+go run ./tools/structurecheck -root <绝对路径>
+```
+
+| 参数 | 语义 |
+| --- | --- |
+| `-root` | 仓库绝对根目录。留空时取环境变量 `MAAS_GATEWAY_PROJECT_ROOT`。**两者都没有时直接报错退出（exit 2）**——刻意不提供「从当前工作目录往上找」的兜底 |
+
+**它守的四件事**：
+
+| # | 守什么 | 缺失的后果 |
+| --- | --- | --- |
+| 1 | 总纲 `docs/INTERFACES.md` 含 8 个必需章节 | 后来的 agent 找不到规则入口 |
+| 2 | 每份模块接口文档含 4 个固定章节（职责与边界 / 对外接口 / 禁止事项 / 变更记录） | 按名检索的交叉引用全部失效 |
+| 3 | 每个模块的代表性源码文件保留「模块边界声明」头，且写明接口文档路径 | 直接打开源码的人不知道该去哪查契约 |
+| 4 | agent 薄壳（`CLAUDE.md`、`.github/copilot-instructions.md`、`.cursor/rules/module-boundaries.mdc`、`.clinerules`、`.windsurfrules`）存在且都指向 `AGENTS.md` | 各家 agent 各自分叉出一套规则 |
+
+另外校验 Markdown 链接指向的文件与锚点可达（从 `docs/interfaces/x.md` 引用仓库根文件要 `../../` 而不是 `../`，这是高频写错点）。
+
+**退出码**：0 = 通过；1 = 发现结构问题；2 = 根目录参数有问题。
+
+**刻意宽松的两处**（误报会让人开始忽略这个工具，比没有工具更糟）：
+
+| 宽松点 | 为什么 |
+| --- | --- |
+| 章节名允许带序号 | 总纲用 `## 1. 为什么这样做`，检索用 `为什么这样做`，归一化时抹平序号 |
+| 扫描链接与标题前先剔除围栏代码块与行内代码 | Go 泛型写法 `func Some[T any](v T) Optional[T]` 会被链接正则读成 `[T any](v T)`，不剔除会报出指向 `docs/interfaces/v T` 的假链接 |
+
+这两条宽松边界由 `tools/structurecheck/main_test.go` 的单元测试守着。**改宽松规则必须同时改测试。**
+
+**登记表**：模块与边界声明文件的对应关系写在 `main.go` 的 `modules` 表里。**新增模块时必须在此登记**，否则校验不会覆盖它。
+
+**调用方**：`tests/structure-gate.ps1`（先编译再以绝对 `-root` 执行，故不依赖当前工作目录）与 CI 的第 5 步。
+
+### `tools/documents/` — 材料生成
+
+| 工具 | 输入 | 输出 | 依赖 |
+| --- | --- | --- | --- |
+| `build_project_plan.py` | 脚本内嵌的结构化数据 | `docs/deliverables/competition-plan-v1.2.docx` | `python-docx` |
+| `make_contact_sheets.py` | `<绝对路径>/page-*.png`（默认取 `MAAS_GATEWAY_ARTIFACTS_ROOT`，可用第 1 个位置参数覆盖） | 校样拼版图 | `Pillow` |
+| `templates/preliminary-report-template.html` | — | 供 `tests/preliminary-benchmark.ps1` 生成初赛报告 | — |
+
+**路径规则**：两个脚本都从 `MAAS_GATEWAY_PROJECT_ROOT` 解析绝对根目录（未设置时从 `__file__` 推导），**并校验结果为绝对路径**，否则抛错。这是铁律 7 在 Python 侧的落实。
+
+**依赖固定**：`requirements.txt` 钉死了 `Pillow==10.4.0` 与 `python-docx==1.1.2`，注释要求装在隔离的 Python 3.11 环境里。
+
+⚠️ **`build_project_plan.py` 的内容是脚本内的结构化数据**——它不是「从文档生成的」，而是「生成文档的唯一来源」。改交付材料要改这个脚本，不要手工改 `.docx`（下次生成会覆盖）。
+
+### 环境变量
+
+| 变量 | 用途 |
+| --- | --- |
+| `MAAS_GATEWAY_PROJECT_ROOT` | 仓库根目录（可选覆盖；未设置时文档工具从 `__file__` 推导，设置时必须为绝对路径） |
+| `MAAS_GATEWAY_ARTIFACTS_ROOT` | 压测产物与中间图的绝对根目录（仓库外优先） |
+
+## 禁止事项
+
+1. **不得让工具 import `internal/*`。** 工具必须能独立构建运行（`deploy/Dockerfile` 也按独立二进制构建它们）。需要共享逻辑时复制少量纯函数，不要引入依赖。
+2. **不得改 CSV 的列名或顺序。** 报告与校验脚本按列解析。
+3. **不得让 `baseline` 变聪明。** 见上文。
+4. **不得在工具里硬编码本机路径。** 产物目录必须来自 `-out-dir` 或环境变量（CI 会扫描 `.py`/`.go` 里的盘符路径）。
+5. **不得手工编辑 `docs/deliverables/*.docx`。** 它是生成物，下次运行会覆盖。
+6. **不得加入新的 Python 依赖而不更新 `requirements.txt` 并钉死版本。**
+7. **不得在对照实验里使用非轨迹模式来比较两个面。** 见上文「为什么必须有轨迹模式」。
+8. **不得改 `loadgen` 的 `-rps` 语义。** `0` = 闭环是既有契约，脚本依赖它。
+9. **不得给 `structurecheck` 加「从当前工作目录往上找根目录」的兜底。** 仓库禁止依赖当前工作目录（`AGENTS.md`）；有兜底就等于把这个禁令变成建议。
+10. **不得为了让它变绿而放宽 `structurecheck` 的必需清单。** 报错时补文档、补声明头、修链接；只有规则本身需要演进时才改 `main.go`，并同步总纲、`docs/interfaces/tests.md` 与 `main_test.go`。
+11. **不得让 `structurecheck` 写任何文件。** 它是只读的：CI 会跑它，一个会改仓库的校验工具是危险的。
+
+越界时应怎么办：需要新的压测场景 → 优先用现有参数组合表达（`-prefix-pool`、`-system-prompt-repeats`、`-dataset-size`）；确实需要新能力时在本文档「变更记录」登记。**若新能力会改变 CSV 列**，必须同步更新 `tests/` 里所有解析 CSV 的脚本。需要给结构校验加新检查项 → 在 `main.go` 里加，并同步本文件、总纲与 `main_test.go`。
+
+## 变更记录
+
+| 日期 | 变更 |
+| --- | --- |
+| 2026-09-22 | 交付方案的“最短使用路径”改为仓库相对命令优先：脚本自行定位项目根，Compose 与测试入口不再要求用户填写仓库绝对路径；项目外制品目录仍可用绝对环境变量覆盖。 |
+| 2026-09-20 | 首次编写。冻结契约：`loadgen` 的 20 个参数及默认值；`-rps = 0` 表示闭环；轨迹模式与随机流量互斥、不设窗口截断、`in_flight` 结构上不可能出现；CSV 的 17 列名与顺序；`baseline` 的两个参数且必须保持「笨」；`tools/documents/` 两个脚本从 `MAAS_GATEWAY_PROJECT_ROOT` 解析绝对路径并校验；`requirements.txt` 钉死 `Pillow==10.4.0` / `python-docx==1.1.2`；工具不 import `internal/*`。⚠️ 本模块涉及偏差 D11：`tests/preliminary-benchmark.ps1` 使用 `queue-threshold=6` / `max-inflight=96`，与 README 的 16 / 200 不同，其产出的曲线与 README 口径不可比。 |
+| 2026-09-20 | 登记 `tools/structurecheck`（新增，首次编写时尚未存在）：`-root` / `MAAS_GATEWAY_PROJECT_ROOT` 二选一且必须是绝对路径、无兜底、退出码 0/1/2；它守的四件事与 Markdown 链接锚点校验；两条刻意宽松边界（章节序号、围栏代码块）及其理由；`main.go` 的 `modules` 登记表要求新增模块时必须登记；只读，不写任何文件。新增禁止事项 9–11。 |
+| 2026-09-22 | `build_project_plan.py` 输出升级为 `competition-plan-v1.1.docx`。方案将 L3 语义缓存、Qdrant、Kafka、Web 管理控制台和额外独立策略明确为后续可选项，校赛主线冻结为已实现的调度、L1/L2 精确缓存、前缀亲和、可观测性与固定轨迹验证；相关差异见 `docs/architecture/2026-09-22-competition-plan-alignment.md`。 |
+| 2026-09-22 | 输出升级为 `competition-plan-v1.2.docx`。按赛题评分项重组重要内容预览，补充实际请求数据流、默认成本模型、结果缓存与 Prefix Cache 的边界、最短使用路径、学生团队范围控制及论文方法映射；删除 Gin/Fiber、分布式限流、渐进引流、四种策略和不存在目录等超出现状的表述。 |

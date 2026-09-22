@@ -6,48 +6,80 @@
 #   pwsh -File deploy/start.ps1 -GatewayPort 8080 -SkipBuild
 #
 # 按 Ctrl+C 停止全部进程。
+#
+# 跨设备规则：仓库内路径相对项目根解析；不得写入本机盘符或用户名。
+# 仓库根目录只从 MAAS_GATEWAY_PROJECT_ROOT（绝对路径）或脚本自身位置推导，
+# 因此在任意机器、任意盘符下行为一致。
 
 [CmdletBinding()]
 param(
     [int]$GatewayPort = 8080,
     [int]$MockAPort = 9001,
     [int]$MockBPort = 9002,
-    [string]$Config = 'configs/config.dev.yaml',
+    [string]$Config = '',
     [switch]$SkipBuild
 )
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+
+# --- 0. 解析绝对根目录（拒绝相对值）---
+if ($env:MAAS_GATEWAY_PROJECT_ROOT -and -not [System.IO.Path]::IsPathRooted($env:MAAS_GATEWAY_PROJECT_ROOT)) {
+    throw "MAAS_GATEWAY_PROJECT_ROOT 必须是绝对路径，实际为: $env:MAAS_GATEWAY_PROJECT_ROOT"
+}
+$root = if ($env:MAAS_GATEWAY_PROJECT_ROOT) {
+    [System.IO.Path]::GetFullPath($env:MAAS_GATEWAY_PROJECT_ROOT)
+} else {
+    Split-Path -Parent $PSScriptRoot
+}
+if (-not [System.IO.Path]::IsPathRooted($root)) {
+    throw "仓库根目录必须是绝对路径，实际为: $root"
+}
 Set-Location $root
+
+$binDir = Join-Path $root 'bin'
+if (-not $Config) { $Config = Join-Path $root 'config/config.dev.yaml' }
+$configWasRelative = -not [System.IO.Path]::IsPathRooted($Config)
+if ($configWasRelative) { $Config = Join-Path $root $Config }
+$Config = [System.IO.Path]::GetFullPath($Config)
+if ($configWasRelative) {
+    $relativeConfig = [System.IO.Path]::GetRelativePath($root, $Config)
+    if ($relativeConfig -eq '..' -or $relativeConfig.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)")) {
+        throw "仓库相对的 Config 不得越出项目根目录: $relativeConfig"
+    }
+}
 
 Write-Host "=== RouteCache Gateway 一键启动 ===" -ForegroundColor Cyan
 Write-Host "仓库根目录: $root"
+Write-Host "配置文件:   $Config"
 
 # --- 1. 检查 Go 工具链 ---
 $goExe = Get-Command go -ErrorAction SilentlyContinue
-if (-not $goExe) {
-    $candidate = 'F:\赛道7\.tools\go\go\bin\go.exe'
+if (-not $goExe -and $env:MAAS_GATEWAY_GO_BIN) {
+    # 可选的显式 Go 路径：只允许由环境变量提供，仓库内不写入任何本机绝对路径。
+    if (-not [System.IO.Path]::IsPathRooted($env:MAAS_GATEWAY_GO_BIN)) { throw "MAAS_GATEWAY_GO_BIN 必须是绝对路径: $env:MAAS_GATEWAY_GO_BIN" }
+    $candidate = [System.IO.Path]::GetFullPath($env:MAAS_GATEWAY_GO_BIN)
     if (Test-Path $candidate) {
         $env:Path = (Split-Path $candidate) + ';' + $env:Path
         $goExe = Get-Command go
         Write-Host "已临时加入 PATH: $(Split-Path $candidate)" -ForegroundColor Yellow
-    } else {
-        throw "未找到 go 命令。请安装 Go 1.24+ 或把 go.exe 所在目录加入 PATH。"
     }
+}
+if (-not $goExe) {
+    throw "未找到 go 命令。请安装 Go 1.24+，或设置环境变量 MAAS_GATEWAY_GO_BIN 指向 go.exe 的绝对路径。"
 }
 Write-Host "Go: $(& go version)"
 
 # --- 2. 构建 ---
-$binDir = Join-Path $root 'bin'
 New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 
 if (-not $SkipBuild) {
     # 国内网络访问 proxy.golang.org 会超时，默认走镜像；已设置则不覆盖。
     if (-not $env:GOPROXY) { $env:GOPROXY = 'https://goproxy.cn,direct' }
     Write-Host "`n[构建] 编译 gateway 与 mock-backend ..." -ForegroundColor Yellow
-    & go build -o (Join-Path $binDir 'gateway.exe') ./cmd/gateway
+    # 使用 Go 模块导入路径而不是依赖当前目录的文件系统相对路径。
+    & go build -o (Join-Path $binDir 'gateway.exe') routecache/cmd/gateway
     if ($LASTEXITCODE -ne 0) { throw "gateway 构建失败" }
-    & go build -o (Join-Path $binDir 'mock-backend.exe') ./cmd/mock-backend
+    & go build -o (Join-Path $binDir 'mock-backend.exe') routecache/services/mock-backend
     if ($LASTEXITCODE -ne 0) { throw "mock-backend 构建失败" }
     Write-Host "构建完成" -ForegroundColor Green
 } else {
@@ -63,7 +95,14 @@ $procs = @()
 
 function Start-Node([string]$name, [string]$exe, [string[]]$arguments) {
     Write-Host "  启动 $name ..." -ForegroundColor DarkGray
-    $p = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -NoNewWindow
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $exe
+    $startInfo.WorkingDirectory = $root
+    $startInfo.UseShellExecute = $false
+    foreach ($argument in $arguments) {
+        [void]$startInfo.ArgumentList.Add($argument)
+    }
+    $p = [System.Diagnostics.Process]::Start($startInfo)
     $script:procs += $p
     return $p
 }
@@ -112,8 +151,10 @@ if (-not $ok) {
     Write-Host "`n部分服务未就绪，请检查上方日志。" -ForegroundColor Red
 } else {
     Write-Host "`n全部就绪。验证命令：" -ForegroundColor Cyan
-    Write-Host "  pwsh -File tests\smoke_p0.ps1" -ForegroundColor White
-    Write-Host "  python tests\contract_openai_sdk.py" -ForegroundColor White
+    $smokeScript = Join-Path $root 'tests/smoke-p0.ps1'
+    $contractScript = Join-Path $root 'tests/contract_openai_sdk.py'
+    Write-Host "  pwsh -File `"$smokeScript`"" -ForegroundColor White
+    Write-Host "  python `"$contractScript`"" -ForegroundColor White
 }
 
 Write-Host "`n按 Ctrl+C 停止全部服务 ..." -ForegroundColor Yellow

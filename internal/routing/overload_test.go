@@ -97,7 +97,7 @@ func TestPickReturnsCapacityErrorWhenAllBusy(t *testing.T) {
 		t.Fatalf("前置条件不成立：在途应为 2，实际 %d", stats.TotalConcurrency)
 	}
 
-	_, dec, err := sc.Pick("m1", nil)
+	_, dec, _, err := sc.Pick("m1", nil)
 	if !errors.Is(err, ErrAllAtCapacity) {
 		t.Fatalf("全部实例并发打满时应返回 ErrAllAtCapacity，实际 %v", err)
 	}
@@ -131,7 +131,7 @@ func TestPickStillReturnsNoEndpointWhenUnhealthy(t *testing.T) {
 		reg.Get(id).ForceOpen()
 	}
 
-	_, _, err = sc.Pick("m1", nil)
+	_, _, _, err = sc.Pick("m1", nil)
 	if errors.Is(err, ErrAllAtCapacity) {
 		t.Error("实例不健康时不应报成过载，否则真实故障会被过载掩盖")
 	}

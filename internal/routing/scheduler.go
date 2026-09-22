@@ -1,3 +1,13 @@
+// --- 模块边界声明 ---
+// 模块: M7 调度 (internal/routing/)
+// 职责: 两阶段调度——硬过滤剔除不可用实例，多因子成本评分选出目标，并发放准入租约。
+//       本模块是"选哪个实例"这一决策的唯一权威。
+// 允许修改: 本文件、internal/routing/ 下的文件、config/*.yaml 中的 routing 段。
+// 禁止修改: 其他模块不得复制过滤或评分规则；权重与门控默认值变更必须走接口文档。
+// 接口文档: docs/interfaces/routing.md
+// 改接口时必须同步: docs/interfaces/routing.md；总纲 D9 条目（cumulative_share_margin 默认值）
+// ---
+
 // Package routing 实现两阶段调度：硬过滤 + 多因子成本评分。
 //
 // 设计依据（任务书 8.1）：
@@ -135,6 +145,22 @@ type Config struct {
 	// 保留代码与配置项的理由：实例数较多（≥4）时它可能重新有价值，
 	// 届时可用 cumulative_share_margin 开启而无需改代码。
 	CumulativeShareMargin float64
+
+	// ContextSafetyMarginTokens 是上下文容量判断的安全余量（token）。
+	//
+	// 为什么需要它：请求实际占用的上下文 = 输入 + **输出** + 模板开销。
+	// 只按输入长度判断容量，会在"输入刚好放得下、但输出放不下"时把请求
+	// 送进一个它装不下的实例，表现为后端报错或输出被截断——
+	// 这类失败在压测里会被记成后端故障，掩盖了它其实是调度错误。
+	// 默认 128：覆盖 chat 模板与少量输出，又不至于让容量判断过于保守。
+	ContextSafetyMarginTokens int
+
+	// ContextHardRatio 是上下文硬过滤阈值（相对 max_context 的比例）。
+	//
+	// ratio = required / max_context，超过该值即从候选中剔除。
+	// 取 0.90 而不是 1.0：容量留下 10% 余量，避免把请求塞到容量边缘——
+	// 边缘状态下 KV cache 几乎没有腾挪空间，后端更容易出现长尾延迟甚至失败。
+	ContextHardRatio float64
 }
 
 // DefaultConfig 返回默认调度配置。
@@ -149,6 +175,8 @@ func DefaultConfig() Config {
 		HysteresisBonus:           0.0,
 		ExplorationBonus:          0.02,
 		CumulativeShareMargin:     0, // 默认关闭，理由见 Config.CumulativeShareMargin
+		ContextSafetyMarginTokens: 128,
+		ContextHardRatio:          0.90,
 	}
 }
 
@@ -182,6 +210,16 @@ type ScoreBreakdown struct {
 	QueueNorm       float64
 	ContextNorm     float64
 	AffinityNorm    float64
+
+	// ContextRatio 是"请求需要的上下文 / 实例上限"，用于解释 ContextNorm
+	// 为什么高：是"容量浪费"（ratio 很小）还是"逼近上限"（ratio 接近 0.9）。
+	// 只看 ContextNorm 无法区分这两种完全相反的成因。
+	ContextRatio float64
+
+	// EffectiveInflight 是"真实在途 + 未提交预留"，即硬过滤与并发归一化
+	// 实际使用的口径。RawInflight 是注册中心侧的真实在途计数。
+	// 两者分开暴露，是为了让"为什么这个实例被判定为繁忙"可直接核对。
+	EffectiveInflight int64
 
 	// AffinityRaw 是未经过负载门控的原始亲和度。
 	AffinityRaw float64
@@ -388,30 +426,65 @@ func (s *Scheduler) Stats() (decisions, filteredOut int64) {
 	return s.totalDecisions, s.filteredOut
 }
 
-// Pick 执行一次调度决策。
+// Pick 执行一次调度决策，并返回一个准入租约。
 // needContextTokens 为请求预估的上下文长度，用于容量与不匹配度计算。
-func (s *Scheduler) Pick(model string, body []byte) (registry.InstanceView, *Decision, error) {
+//
+// 返回值中的 *Lease 是本轮修复的核心（见 Lease 的说明）：
+// 调用方必须么 Commit（正常路径）要么 Cancel（提前返回），否则预留会一直挂着。
+// 惯用法：
+//
+//	view, dec, lease, err := sched.Pick(model, body)
+//	if err != nil { return err }
+//	defer lease.Cancel()   // 任何提前返回都自动释放预留
+//	inst.OnRequestStart()
+//	lease.Commit()         // 预留立刻移交，此后只算一份
+func (s *Scheduler) Pick(model string, body []byte) (registry.InstanceView, *Decision, *Lease, error) {
+	return s.PickExcluding(model, body, nil)
+}
+
+// PickExcluding 与 Pick 相同，但把 exclude 中的实例排除在候选之外。
+//
+// 用途是跨节点重试：第一次失败的实例不应被再次选中——
+// 在同一个坏节点上重试只会把延迟翻倍，还多烧一次后端资源。
+//
+// 全部候选都被排除时返回 ErrNoEndpoint 而不是 ErrAllAtCapacity：
+// "没有别的节点可试了"与"大家都忙"是两件事，前者说明重试没有意义，
+// 后者说明应当退避后再试。
+func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]bool) (registry.InstanceView, *Decision, *Lease, error) {
 	s.mu.Lock()
 	weights := s.cfg.Weights
 	cfg := s.cfg
 	s.mu.Unlock()
 
 	views := s.reg.Instances(model)
+	if len(exclude) > 0 {
+		kept := make([]registry.InstanceView, 0, len(views))
+		for _, v := range views {
+			if exclude[v.ID] {
+				continue
+			}
+			kept = append(kept, v)
+		}
+		views = kept
+	}
 	if len(views) == 0 {
-		return registry.InstanceView{}, nil, ErrNoEndpoint
+		return registry.InstanceView{}, nil, nil, ErrNoEndpoint
 	}
 
 	needTokens := 0
 	if s.est != nil {
 		needTokens = s.est.EstimateContextTokens(model, body)
 	}
+	// 实际占用 = 输入 + 输出 + 模板开销。只按输入判断容量会在
+	// "输入放得下、输出放不下"时把请求送进装不下它的实例。
+	requiredTokens := needTokens + cfg.ContextSafetyMarginTokens
 
 	decision := &Decision{Model: model, Candidates: []ScoreBreakdown{}, Rejected: []Rejected{}}
 
 	// ---------- 第一阶段：硬过滤 ----------
 	candidates := make([]registry.InstanceView, 0, len(views))
 	for _, v := range views {
-		if reason, detail, drop := s.hardFilter(v, needTokens); drop {
+		if reason, detail, drop := s.hardFilter(v, requiredTokens, cfg.ContextHardRatio); drop {
 			decision.Rejected = append(decision.Rejected, Rejected{
 				InstanceID: v.ID, Reason: reason, Detail: detail,
 			})
@@ -430,9 +503,9 @@ func (s *Scheduler) Pick(model string, body []byte) (registry.InstanceView, *Dec
 		// 应当返回可重试的错误（503 + Retry-After）而不是 502。
 		// 详见 ErrAllAtCapacity 的说明。
 		if allAtCapacity(decision.Rejected) {
-			return registry.InstanceView{}, decision, ErrAllAtCapacity
+			return registry.InstanceView{}, decision, nil, ErrAllAtCapacity
 		}
-		return registry.InstanceView{}, decision, ErrNoEndpoint
+		return registry.InstanceView{}, decision, nil, ErrNoEndpoint
 	}
 
 	// ---------- 第二阶段：成本评分 ----------
@@ -446,7 +519,7 @@ func (s *Scheduler) Pick(model string, body []byte) (registry.InstanceView, *Dec
 
 	scored := make([]ScoreBreakdown, 0, len(candidates))
 	for _, v := range candidates {
-		b := s.score(v, needTokens, stats, weights, body)
+		b := s.score(v, requiredTokens, stats, weights, body)
 		scored = append(scored, b)
 	}
 	decision.Candidates = scored
@@ -458,54 +531,98 @@ func (s *Scheduler) Pick(model string, body []byte) (registry.InstanceView, *Dec
 	// 分差极小时用加权随机打散，避免所有请求同时涌向同一个节点。
 	// 这是"抖动"与"稳定"之间的关键平衡点：完全按最低分会在
 	// 两个几乎等价的节点间产生确定性偏好，失去负载均衡意义。
-	chosen := best
+	preferred := best
 	strategy := "lowest_cost"
 	if len(scored) > 1 && (scored[1].Cost-best.Cost) <= cfg.TieEpsilon {
-		chosen = s.pickRandomAmongTies(scored, best.Cost, cfg.TieEpsilon, weights)
+		preferred = s.pickRandomAmongTies(scored, best.Cost, cfg.TieEpsilon, weights)
 		strategy = "tie_break_weighted_random"
 	}
 
-	decision.Chosen = chosen.InstanceID
-	decision.Cost = chosen.Cost
-	decision.Strategy = strategy
-
-	// 回查选中实例的完整信息。
-	for _, v := range candidates {
-		if v.ID == chosen.InstanceID {
-			s.mu.Lock()
-			s.totalDecisions++
-			s.mu.Unlock()
-			// 预留名额：让同一批次内后续的决策能看到"这个实例刚被派发了一个请求"。
-			// 详见 reserve 的说明。
-			s.reserve(v.ID)
-			return v, decision, nil
+	// ---------- 第三阶段：原子准入 ----------
+	//
+	// 为什么必须把"检查并发上限"和"占住名额"合成一个原子步骤：
+	//
+	//	硬过滤里的并发检查是**读**，reserve 是**写**。两者之间隔着打分与
+	//	排序，中间有可观的时间窗。一批并发决策会在这个窗口里
+	//	**同时读到同一个旧值、同时通过检查**，然后一起 reserve——
+	//	于是全部被接纳，实例并发冲到上限之上。
+	//
+	//	实测证据：3 个实例、上限 8、100 个并发 goroutine，
+	//	仅靠"先检查后预留"时并发峰值达到 10~13（上限的 1.25~1.6 倍）。
+	//	这不是理论问题：超卖直接变成后端的排队深度，而排队正是 P99 的主要来源。
+	//
+	// 现在的顺序：按成本从低到高**依次尝试原子预留**，第一个成功的就是选中者。
+	// 首选仍是原来的最低成本（或 tie-break 结果），它失败时自然退到次优——
+	// 这比"直接拒绝"更好：容量还在别的实例上，没必要让请求失败。
+	maxConc := s.maxConcPerInstance()
+	order := make([]ScoreBreakdown, 0, len(scored))
+	order = append(order, preferred)
+	for _, c := range scored {
+		if c.InstanceID != preferred.InstanceID {
+			order = append(order, c)
 		}
 	}
 
-	// 理论上不可达：chosen 必然来自 candidates。
-	s.reserve(candidates[0].ID)
-	return candidates[0], decision, nil
+	for _, c := range order {
+		if s.tryReserve(c.InstanceID, maxConc) {
+			decision.Chosen = c.InstanceID
+			decision.Cost = c.Cost
+			decision.Strategy = strategy
+			s.mu.Lock()
+			s.totalDecisions++
+			s.mu.Unlock()
+			// 回查选中实例的完整信息。
+			for _, v := range candidates {
+				if v.ID == c.InstanceID {
+					return v, decision, s.newLease(v.ID), nil
+				}
+			}
+			break
+		}
+		decision.Rejected = append(decision.Rejected, Rejected{
+			InstanceID: c.InstanceID,
+			Reason:     ReasonConcurrency,
+			Detail:     fmt.Sprintf("原子预留失败：实时在途 + 预留已达上限 %d", maxConc),
+		})
+	}
+
+	// 全部候选都在准入这一步被拒：系统健康但过载，调用方应收到 503 + Retry-After。
+	s.mu.Lock()
+	s.filteredOut++
+	s.mu.Unlock()
+	return registry.InstanceView{}, decision, nil, ErrAllAtCapacity
 }
 
-// reserve 为实例预留一个名额，并登记更新时间。
-//
-// 这是修复"派发滞后"的关键。问题是这样产生的：
-//
-//  1. 16 个 worker 在高负载下几乎同时调用 Pick；
-//  2. 每个 Pick 读到的 Concurrency 都是**同一份旧快照**——
-//     因为真正的 OnRequestStart 是在 Pick 返回之后才调用的；
-//  3. 于是每个决策都认为"这个实例还没超额"，一起选了同一个实例；
-//  4. 该实例瞬间收到十几个并发，触发排队惩罚，EWMA 飙升，
-//     进而熔断，流量又压向剩余实例，形成连锁失效。
-//
-// 实测证据：12 req/s 下单实例 inflight 冲到 14（排队延迟 660ms），
-// 而 Baseline 的轮询把 16 并发均分成 8/8（排队延迟 300ms）。
-//
-// 预留把"决策 → 计数 → 下一次决策"这个环路在**决策时刻**就闭合，
-// 不再依赖稍后才发生的 OnRequestStart。
-func (s *Scheduler) reserve(instanceID string) {
+// maxConcPerInstance 读取单实例并发上限。
+func (s *Scheduler) maxConcPerInstance() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.cfg.MaxConcurrencyPerInstance
+}
+
+// tryReserve 原子地尝试为实例预留一个名额。
+//
+// 返回 false 表示"实时在途 + 已有预留"已达上限，调用方应退到下一个候选。
+//
+// 锁的顺序：先拿调度器锁，再读注册中心（读锁）。注册中心不认识调度器，
+// 因此不存在反向的锁依赖，不会构成环。
+//
+// 读的顺序（先预留、后实时在途）见 effectiveInflight 的说明：
+// 反过来会出现"漏算一个正在占用的名额"的情况，方向是危险的。
+func (s *Scheduler) tryReserve(instanceID string, maxConc int64) bool {
+	if instanceID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var live int64
+	if s.reg != nil {
+		if inst := s.reg.Get(instanceID); inst != nil {
+			live = inst.InFlight()
+		}
+	}
+
 	if s.reserved == nil {
 		s.reserved = make(map[string]*reservation)
 	}
@@ -513,12 +630,23 @@ func (s *Scheduler) reserve(instanceID string) {
 	if !ok {
 		r = &reservation{}
 		s.reserved[instanceID] = r
+	} else if r.count > 0 && time.Since(r.updatedAt) > reservationTTL {
+		// 超时自愈：泄漏的预留不应永久占着名额。
+		r.count = 0
 	}
+
+	if maxConc > 0 && live+int64(r.count) >= maxConc {
+		return false
+	}
+
 	r.count++
 	r.updatedAt = time.Now()
 
 	// 累加派发计数：公平份额门控需要一个**稳定**的份额度量，
 	// 见 dispatchShare 的说明。
+	//
+	// 只有真正被接纳的请求才计入派发份额——被拒绝的尝试若也计数，
+	// 会让"份额"反映的是尝试次数而不是实际流量，门控据此做出的判断没有意义。
 	//
 	// 用指数衰减而不是固定窗口：固定窗口在每个窗口边界都要清零，
 	// 清零后份额在重新积累到足够样本之前不可用，形成周期性盲区；
@@ -532,21 +660,109 @@ func (s *Scheduler) reserve(instanceID string) {
 	s.dispatchTotal *= dispatchDecay
 	s.dispatches[instanceID]++
 	s.dispatchTotal++
+	return true
 }
 
-// dispatchDecay 是指数衰减派发计数的每步保留系数。
+// Lease 是一次调度决策的准入租约。
 //
-// 取 0.995 意味着有效样本量约为 1/(1-0.995) = 200 次派发，
-// 半衰期约 138 次。在 23 req/s 的实测负载下，这相当于
-// "约 8.7 秒前的流量权重减半"。
+// 它修复的是一个"双计数"缺陷。原实现的生命周期是：
 //
-// 为什么不取更短的窗口（例如 0.99，有效样本约 100）：
-// 窗口越短，占比的统计噪声越大。100 次派发分摊到两个实例上，
-// 每个实例约 50 个样本，二项噪声标准差约 7%——即使真实流量是均衡的，
-// 占比也会常在 0.57 附近晃动。而门控从 0.5 就开始线性削减，
-// 这种噪声会被误判成真实倾斜，令门控无谓抖动。
-// 200 次派发把噪声压到约 5%，8.7 秒的响应速度对几十秒量级的
-// 压测仍然足够快。
+//	Pick          → reserve(id)          预留 +1
+//	OnRequestStart→ Concurrency +1       真实在途 +1
+//	请求结束       → defer Release(id)    预留 -1
+//
+// 于是**整个请求期间**该实例的 effectiveInflight = 真实在途 + 预留 = 2。
+// 在并发上限为 4 的实例上，只要 2 个请求在飞，硬过滤与评分就会认为它已经满了——
+// 把一个半空的实例判成满载，把流量赶向其它实例，甚至在全部实例都"看起来满"
+// 时返回 503。并发越高，这个偏差越大（上限 N 的实例实际只能容纳 N/2）。
+//
+// 正确的生命周期是让预留的使命在**真实在途生效那一刻**就结束：
+//
+//	view, dec, lease, err := Pick(...)
+//	defer lease.Cancel()    // 任何提前返回都自动释放预留
+//	inst.OnRequestStart()   // 真实在途 +1
+//	lease.Commit()          // 预留移交：此后该请求只被计一次
+//
+// Commit 与 Cancel 都幂等，且都只释放一次预留；
+// 先 Commit 后 Cancel（defer 的常规顺序）不会重复扣减。
+type Lease struct {
+	s          *Scheduler
+	instanceID string
+
+	mu        sync.Mutex
+	done      bool
+	committed bool
+}
+
+// newLease 构造一个已持有预留的租约。
+func (s *Scheduler) newLease(instanceID string) *Lease {
+	return &Lease{s: s, instanceID: instanceID}
+}
+
+// InstanceID 返回租约对应的实例。
+func (l *Lease) InstanceID() string {
+	if l == nil {
+		return ""
+	}
+	return l.instanceID
+}
+
+// Commit 把预留移交给真实在途计数。
+//
+// 调用时机：必须在 inst.OnRequestStart() **之后**。
+// 提前调用会让"决策 → 计数"的环路出现一个空窗：预留已释放而真实计数还没加上，
+// 同批次的其它决策就会重复选中同一个实例——那正是预留要解决的问题。
+func (l *Lease) Commit() {
+	if l == nil || l.s == nil {
+		return
+	}
+	l.mu.Lock()
+	if l.done {
+		l.mu.Unlock()
+		return
+	}
+	l.done, l.committed = true, true
+	l.mu.Unlock()
+	l.s.releaseReservation(l.instanceID)
+}
+
+// Cancel 释放预留而不提交。
+//
+// 用于所有"选点之后、发出请求之前"的提前返回路径（选点失败、请求体改写失败等）。
+// 没有它，这些路径上的预留只能等 30 秒 TTL 自愈——
+// 期间该实例会被持续低估，属于"一个错误分支导致的长期调度偏差"。
+func (l *Lease) Cancel() {
+	if l == nil || l.s == nil {
+		return
+	}
+	l.mu.Lock()
+	if l.done {
+		l.mu.Unlock()
+		return
+	}
+	l.done = true
+	l.mu.Unlock()
+	l.s.releaseReservation(l.instanceID)
+}
+
+// Committed 报告租约是否已提交，供测试与诊断使用。
+func (l *Lease) Committed() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.committed
+}
+
+// reserve 为实例预留一个名额（不检查并发上限）。
+//
+// 绝大多数调用方应该走 Pick 的原子准入路径（tryReserve）。
+// 这个不带上限检查的版本只用于测试与诊断脚本中手工构造"已有预留"的场景。
+func (s *Scheduler) reserve(instanceID string) {
+	s.tryReserve(instanceID, 0)
+}
+
 const dispatchDecay = 0.995
 
 // dispatchShare 返回某实例在近期派发中的占比。
@@ -586,11 +802,12 @@ func (s *Scheduler) dispatchShare(instanceID string) (float64, bool) {
 // 足够亲和把倾斜建立起来。
 const dispatchMinSamples = 30.0
 
-// Release 释放之前为实例预留的名额。请求结束后必须调用。
+// releaseReservation 释放一次预留。
 //
-// 与 reserve 配对使用。若某条路径漏掉调用，预留计数会偏高，
-// 使该实例被公平份额门控低估——因此额外加了超时自愈（见 reservedFor）。
-func (s *Scheduler) Release(instanceID string) {
+// 由 Lease.Commit（预留移交给真实在途）与 Lease.Cancel（提前返回）调用。
+// 手工调用它只应该出现在"确实需要绕过租约"的场景；正常请求路径一律走租约，
+// 否则又会回到"某条分支漏掉释放、预留长期偏高"的老问题上。
+func (s *Scheduler) releaseReservation(instanceID string) {
 	if s == nil || instanceID == "" {
 		return
 	}
@@ -604,6 +821,14 @@ func (s *Scheduler) Release(instanceID string) {
 	if r.count == 0 {
 		delete(s.reserved, instanceID)
 	}
+}
+
+// Release 释放之前为实例预留的名额。
+//
+// 保留它是为了兼容"先 reserve 再手工配对"的调用方（主要是测试）。
+// 生产请求路径应该用 Pick 返回的 Lease。
+func (s *Scheduler) Release(instanceID string) {
+	s.releaseReservation(instanceID)
 }
 
 // reservation 是一个实例的预留记录。
@@ -639,12 +864,36 @@ func (s *Scheduler) reservedFor(instanceID string) int {
 // reservationTTL 是预留记录的最长存活时间，用于自愈泄漏。
 const reservationTTL = 30 * time.Second
 
-// effectiveInflight 返回"真实在途 + 未释放的预留"，作为公平份额判断的输入。
+// effectiveInflight 返回"真实在途 + 未提交的预留"，作为准入与公平份额判断的输入。
 //
 // 必须把两者相加，而不是只用真实在途：
 // 真实在途滞后于决策，而预留正是为了补上这段滞后。
+//
+// **读取顺序是关键，不能颠倒。** 必须"先读预留，再读真实在途"：
+//
+//	提交路径是 OnRequestStart()（真实 +1）→ Commit()（预留 -1），
+//	两步之间必然存在一个窗口。若先读真实在途、后读预留，
+//	就可能读到"真实 +1 之前"的值与"预留 -1 之后"的值，
+//	两者相加为 0 —— 一个正在被占用的名额被完全漏掉，准入就会超卖。
+//	反过来（先预留后真实）最坏情况是短暂多算一个（读到了 -1 之前的预留
+//	与 +1 之后的真实），方向是**保守**的：宁可少放一个，也不超卖。
+//
+// 另外这里刻意不使用调用方传入的 InstanceView.Signals.Concurrency：
+// 快照是 Pick 开始时取的，几十个并发决策之间它已经过期，
+// 用它做准入判断会让同一批请求一起挤进同一个实例——
+// 实测中并发峰值冲到上限的 1.5 倍（上限 8 实测峰值 12）。
 func (s *Scheduler) effectiveInflight(v registry.InstanceView) int64 {
-	return v.Signals.Concurrency + int64(s.reservedFor(v.ID))
+	// 1) 先读预留。
+	reserved := int64(s.reservedFor(v.ID))
+
+	// 2) 再读注册中心里的**实时**在途计数。
+	live := v.Signals.Concurrency
+	if s.reg != nil {
+		if inst := s.reg.Get(v.ID); inst != nil {
+			live = inst.InFlight()
+		}
+	}
+	return live + reserved
 }
 
 // Explain 返回一次"只打分不决策"的诊断结果，用于排查调度倾斜。
@@ -755,38 +1004,63 @@ func allAtCapacity(rejected []Rejected) bool {
 }
 
 // hardFilter 判定一个实例是否应被剔除。
-func (s *Scheduler) hardFilter(v registry.InstanceView, needTokens int) (FilterReason, string, bool) {
+//
+// requiredTokens 是"输入 + 输出 + 安全余量"，hardRatio 是容量硬上限比例。
+func (s *Scheduler) hardFilter(v registry.InstanceView, requiredTokens int, hardRatio float64) (FilterReason, string, bool) {
 	if !v.Healthy {
 		return ReasonNotHealthy, v.LastErr, true
 	}
 	if v.Breaker == registry.BreakerOpen {
 		return ReasonBreakerOpen, "熔断冷却中", true
 	}
-	if v.MaxCtx > 0 && needTokens > v.MaxCtx {
-		return ReasonContextFull,
-			fmt.Sprintf("需要 %d tokens 超过实例上限 %d", needTokens, v.MaxCtx), true
+
+	// 上下文容量：按比例留余量，而不是"刚好放得下就放行"。
+	//
+	// 旧判定是 requiredTokens > MaxCtx，即允许请求把上下文用到 100%。
+	// 边缘状态下 KV cache 没有腾挪空间，后端更容易出现长尾甚至失败；
+	// 而且 chat 模板本身也要占 token，实际可用量比 MaxCtx 更小。
+	if v.MaxCtx > 0 && requiredTokens > 0 {
+		if hardRatio <= 0 {
+			hardRatio = 0.90
+		}
+		ratio := float64(requiredTokens) / float64(v.MaxCtx)
+		if ratio > hardRatio {
+			return ReasonContextFull,
+				fmt.Sprintf("需要 %d tokens 占实例上限 %d 的 %.0f%%（硬上限 %.0f%%）",
+					requiredTokens, v.MaxCtx, ratio*100, hardRatio*100), true
+		}
 	}
 
 	s.mu.Lock()
 	maxConc := s.cfg.MaxConcurrencyPerInstance
 	s.mu.Unlock()
 
-	if maxConc > 0 && v.Signals.Concurrency >= maxConc {
+	// 用 effectiveInflight（真实在途 + 未提交的预留）而不是裸的在途计数：
+	// 决策发生在 OnRequestStart 之前，裸计数看不到"刚被派发出去但还没开始"的请求，
+	// 同批次的并发决策会一起涌向同一个实例。
+	inflight := s.effectiveInflight(v)
+	if maxConc > 0 && inflight >= maxConc {
 		return ReasonConcurrency,
-			fmt.Sprintf("在途 %d 已达上限 %d", v.Signals.Concurrency, maxConc), true
+			fmt.Sprintf("在途 %d（含未提交预留）已达上限 %d", inflight, maxConc), true
 	}
 	return "", "", false
 }
 
 // score 计算单个实例的成本分。
-func (s *Scheduler) score(v registry.InstanceView, needTokens int, stats registry.ClusterStats, w Weights, body []byte) ScoreBreakdown {
+func (s *Scheduler) score(v registry.InstanceView, requiredTokens int, stats registry.ClusterStats, w Weights, body []byte) ScoreBreakdown {
+	// 有效的在途负载：真实在途 + 尚未提交的预留。
+	// 评分必须看到与硬过滤同一份口径，否则会出现
+	// "过滤时说它满了、评分时又说它很空"的自相矛盾。
+	inflight := s.effectiveInflight(v)
+
 	b := ScoreBreakdown{
-		InstanceID:   v.ID,
-		Contribution: map[string]float64{},
-		RawInflight:  v.Signals.Concurrency,
-		RawQueue:     v.Signals.QueueDepth,
-		RawGPU:       v.Signals.GPUUsage,
-		GPUDataValid: v.Signals.GPUValid,
+		InstanceID:        v.ID,
+		Contribution:      map[string]float64{},
+		RawInflight:       v.Signals.Concurrency,
+		EffectiveInflight: inflight,
+		RawQueue:          v.Signals.QueueDepth,
+		RawGPU:            v.Signals.GPUUsage,
+		GPUDataValid:      v.Signals.GPUValid,
 	}
 
 	// --- 显存/计算水位 ---
@@ -811,7 +1085,7 @@ func (s *Scheduler) score(v registry.InstanceView, needTokens int, stats registr
 	if denom <= 0 {
 		denom = 1
 	}
-	b.ConcurrencyNorm = clamp01(float64(v.Signals.Concurrency) / denom)
+	b.ConcurrencyNorm = clamp01(float64(inflight) / denom)
 
 	// --- EWMA TTFT ---
 	// 冷启动偏置处理：没有样本的节点用集群中位数作为初值，
@@ -848,15 +1122,44 @@ func (s *Scheduler) score(v registry.InstanceView, needTokens int, stats registr
 		b.QueueNorm = 0.5
 	}
 
-	// --- 上下文不匹配度 ---
-	// 含义：实例的剩余容量与请求需求之间的错配程度。
-	// 用"小模型接大请求"会失败（已由硬过滤拦截），而"大容量实例接小请求"
-	// 则浪费了稀缺的长上下文资源，因此也给一定惩罚，避免长上下文实例被小请求占满。
-	if v.MaxCtx > 0 && needTokens > 0 {
-		ratio := float64(needTokens) / float64(v.MaxCtx)
-		b.ContextNorm = clamp01(ratio)
+	// --- 上下文适配度 ---
+	//
+	// 目标有两层，且它们方向相反，必须同时表达：
+	//
+	//	1. **别浪费稀缺的长上下文**：4K 请求占满一个 32K 实例是浪费，
+	//	   因为长上下文实例是少数。所以容量越富余，成本越高（waste 项）。
+	//	2. **别把请求塞到容量边缘**：占用率接近上限时，KV cache 没有腾挪
+	//	   空间，长尾延迟与失败概率都会上升。所以越接近上限，成本越高（risk 项）。
+	//
+	// 旧实现只有 `ratio := need / MaxCtx` 且直接当作成本，方向与注释所述**相反**：
+	// ratio 越小成本越低，于是 4K 请求会优先选 32K 实例而不是 8K 实例——
+	// 恰好是注释里说要避免的那件事。实测影响：长上下文节点被小请求占满，
+	// 真正需要它的长请求只能去小节点，然后被硬过滤剔除。
+	//
+	// 现在的形态是"带安全余量的最佳适配"（best fit）：
+	//
+	//	waste = 1 - ratio                 容量富余带来的浪费
+	//	risk  = clamp01((ratio-0.8)/0.1)^2 逼近上限带来的风险（0.9 以上由硬过滤拦截）
+	//	cost  = 0.7*waste + 0.3*risk
+	//
+	// 取 0.7/0.3 的理由：浪费是"长期的资源错配"，风险是"这一次可能变慢"，
+	// 前者在容量分层明显的集群里更常见也更贵，因此权重更高；
+	// 但 risk 不能省——省掉它会让 90% 占用的实例看起来和 20% 占用一样好。
+	if v.MaxCtx > 0 && requiredTokens > 0 {
+		ratio := clamp01(float64(requiredTokens) / float64(v.MaxCtx))
+		waste := 1 - ratio
+		const riskStart, riskFull = 0.80, 0.90
+		risk := 0.0
+		if ratio > riskStart {
+			risk = (ratio - riskStart) / (riskFull - riskStart)
+			risk = clamp01(risk)
+			risk *= risk // 平方：靠近上限时惩罚急剧上升，远离时几乎无感
+		}
+		b.ContextNorm = clamp01(0.7*waste + 0.3*risk)
+		b.ContextRatio = ratio
 	} else {
 		b.ContextNorm = 0
+		b.ContextRatio = 0
 	}
 
 	// --- 前缀亲和度（奖励项）---

@@ -1,3 +1,13 @@
+// --- 模块边界声明 ---
+// 模块: M0 配置契约 (internal/config/)
+// 职责: 加载 YAML 为强类型结构、严格校验、环境变量展开、收敛默认值语义。
+//       本模块只描述数据，不含任何运行时行为（无网络、无 goroutine、无业务判断）。
+// 允许修改: 本文件、internal/config/ 下的文件、config/*.yaml、.env.example。
+// 禁止修改: 其他模块只允许读 config.Config 的取值，不得修改本模块。
+// 接口文档: docs/interfaces/config.md
+// 改接口时必须同步: docs/interfaces/config.md 的「对外接口」与「变更记录」
+// ---
+
 // Package config 负责加载与校验网关的外置配置。
 //
 // 设计约束（对应赛题"配置文件需脱敏、权重可调整、支持热更新"的要求）：

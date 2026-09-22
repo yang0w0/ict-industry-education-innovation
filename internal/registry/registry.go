@@ -1,3 +1,14 @@
+// --- 模块边界声明 ---
+// 模块: M4 实例注册与熔断 (internal/registry/)
+// 职责: 保存实例的静态配置与动态状态（健康、三态熔断、EWMA 延迟、负载信号），
+//       并向调度器提供一致快照。只提供事实，不替调度器做决策。
+// 允许修改: 本文件、internal/registry/ 下的文件。
+// 禁止修改: 其他模块只读 Signals / InstanceView / ClusterStats 快照；
+//           写入口只有本包记录方法（OnRequestEnd 等），不得直接改写实例状态。
+// 接口文档: docs/interfaces/registry.md
+// 改接口时必须同步: docs/interfaces/registry.md 与 docs/interfaces/metrics.md（GPUUsage 量纲）
+// ---
+
 // Package registry 维护后端模型实例的注册信息与运行状态。
 //
 // 职责边界（对应任务书 7.1 的"治理层"）：

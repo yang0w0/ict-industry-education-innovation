@@ -1,3 +1,12 @@
+// --- 模块边界声明 ---
+// 模块: M9 前缀亲和 (internal/prefix/)
+// 职责: 提取提示词前缀、维护"前缀 → 实例"的亲和目录，并在多副本之间共享。
+// 允许修改: 本文件、internal/prefix/ 下的文件、config/*.yaml 中的 prefix 段。
+// 禁止修改: 共享键前缀是跨副本契约，与 M8 的 L2 键空间相邻，改动需同时确认 cache.md。
+// 接口文档: docs/interfaces/prefix.md
+// 改接口时必须同步: docs/interfaces/prefix.md 与 docs/interfaces/cache.md
+// ---
+
 // Package prefix 维护"提示词前缀 → 后端实例"的亲和目录。
 //
 // 赛题原文点名："针对重复的系统提示词（System Prompt）或高频问答，设计一套

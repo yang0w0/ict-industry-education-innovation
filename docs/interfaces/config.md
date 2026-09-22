@@ -1,0 +1,173 @@
+# 接口文档 · M0 配置契约
+
+## 职责与边界
+
+负责把 YAML 配置文件加载成强类型结构，做严格校验与环境变量展开，并把「配置项 → 运行参数」的默认值语义收敛在这里。**M0 只描述数据，不实现任何运行时行为**——它不知道自己被谁用、用来做什么。
+
+这是全仓最上游模块：M0 的字段是其他所有模块的输入。改动 M0 的字段会影响全部模块，因此 M0 的变更必须最谨慎。
+
+| 路径 | 允许读写 |
+| --- | --- |
+| `internal/config/config.go` | ✅ 本模块 |
+| `internal/config/*_test.go` | ✅ 本模块 |
+| `config/*.yaml` | ✅ 本模块（配置样例与各场景配置） |
+| `.env.example` | ✅ 本模块 |
+| `internal/registry/` | ❌ 消费方，只通过 `config.Config` 读取 |
+| `internal/routing/` | ❌ 消费方 |
+| `internal/api/` | ❌ 消费方 |
+| `cmd/gateway/` | ❌ 消费方（装配时读配置） |
+| `deploy/` | ❌ 容器内挂载配置，但不改 schema |
+| 其他一切路径 | ❌ 越界 |
+
+## 对外接口
+
+### `Load(path string) (*Config, error)`
+
+唯一的加载入口。
+
+| 入参 | 说明 |
+| --- | --- |
+| `path` | **必须是绝对路径**。M0 内部不做相对路径补全，也不依赖当前工作目录 |
+
+| 返回 | 说明 |
+| --- | --- |
+| `*Config` | 已校验通过的配置 |
+| `error` | 任何失败都返回错误，**绝不返回「部分可用」的配置** |
+
+**失败场景**（调用方只需知道「会失败」，不需要自己预检）：
+
+- 文件不存在或不可读；
+- YAML 语法错误；
+- **出现未知字段**（严格模式：`yaml.UnmarshalStrict` 语义，拼错的键会直接报错而不是被静默忽略）；
+- 模型重复、实例 ID 重复、实例 URL 非法（非 `http`/`https`）；
+- 缺少鉴权配置（既没有 `api_keys` 也没有开 `allow_anonymous`）；
+- 环境变量占位符缺少值且没有默认值。
+
+**副作用**：只读磁盘，不写任何文件，不起 goroutine。
+
+### 环境变量展开
+
+配置值中支持两种占位符：
+
+| 写法 | 语义 |
+| --- | --- |
+| `${VAR}` | 从环境变量读；**未设置则加载失败** |
+| `${VAR:-fallback}` | 从环境变量读；未设置时用 `fallback` |
+
+```yaml
+auth:
+  api_keys:
+    - "${ROUTCACHE_API_KEY}"
+    - "${FALLBACK_KEY:-sk-default}"
+```
+
+语义坑：展开发生在校验**之前**，所以「环境变量没设」的错误信息指的是占位符所在位置，而不是环境变量本身。
+
+### 顶层结构
+
+`Config` 的字段与 YAML 顶层键一一对应。**未出现的段一律回落到模块自己的默认值**（这是「最小配置也能跑」的实现方式），因此除 `models` 与 `auth` 外全部可选。
+
+| YAML 键 | 类型 | 作用 | 归属的消费模块 |
+| --- | --- | --- | --- |
+| `server` | `ServerConfig` | 监听地址、请求头读取超时 | M11 / M12 |
+| `auth` | `AuthConfig` | 业务密钥、匿名开关、管理密钥、租户映射、可信代理 | M11 |
+| `models` | `[]ModelConfig` | 对外模型名 → 后端模型名 + 实例列表 | M4 / M7 / M11 |
+| `logging` | `LoggingConfig` | 日志级别、是否记访问日志 | M1 / M11 |
+| `cache` | `CacheConfig` | 多级缓存开关、L1/L2 参数、可缓存性策略 | M8 |
+| `routing` | `RoutingConfig` | 调度权重与成本函数归一化参数 | M7 |
+| `breaker` | `BreakerConf` | 熔断阈值 | M4 |
+| `collector` | `CollectorConf` | 健康探测与指标采集间隔 | M5 |
+| `prefix` | `PrefixConf` | 前缀亲和开关、TTL、每前缀最大实例数 | M9 |
+| `metrics` | `MetricsConf` | Prometheus 开关与快照间隔 | M2 / M11 |
+| `rate_limit` | `RateLimitConf` | 租户/全局 QPS 与并发配额 | M10 |
+| `upstream` | `UpstreamConf` | 等待上游响应头的超时 | M3 |
+| `retry` | `RetryConf` | 跨节点重试开关与预算 | M11 |
+
+### 关键子结构字段表
+
+`ServerConfig`：
+
+| 字段 | 单位 | 说明 |
+| --- | --- | --- |
+| `listen` | `host:port` | HTTP 监听地址 |
+| `read_header_timeout_ms` | 毫秒 | 只限制请求头读取。**刻意不设 write timeout**，否则流式长回答会被中途掐断 |
+
+`AuthConfig`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `api_keys` | 业务密钥白名单（`/v1/*`） |
+| `allow_anonymous` | 是否允许不带密钥。**交付版本必须为 false** |
+| `admin_api_keys` | 管理密钥（`/admin/*`）。与业务密钥分离，因为 `/admin/*` 能改模型拓扑 |
+| `allow_admin_with_api_key` | 是否允许用业务密钥调管理接口。默认 false，开启后要显式声明 |
+| `key_tenants` | 密钥 → 租户名映射，用于跨租户统计 |
+| `trusted_proxies` | 可信代理地址列表；**只有在列表内的来源才允许通过 `X-Tenant-Id` 指定租户** |
+
+`ModelConfig` / `EndpointConfig`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `models[].name` | 对外模型名（客户端请求用的名字） |
+| `models[].backend_model` | 实际转发给推理服务的模型名 |
+| `models[].max_context` | 该模型上下文上限（token）。M6 的估算值会与它比较 |
+| `endpoints[].id` | 实例唯一标识。全局唯一，重复会在加载时失败 |
+| `endpoints[].url` | 实例 base URL，**不含** `/v1/chat/completions` 路径 |
+| `endpoints[].weight` | 轮询基线（M7 `round_robin`）的权重。`<=0` 视为 1 |
+| `endpoints[].metrics_adapter` | 指标解析 adapter 名：`vllm` / `llamacpp` / `nvml-sidecar` / 空（自动探测） |
+| `endpoints[].metrics_sidecar_url` | NVML sidecar 的地址，仅 `nvml-sidecar` adapter 使用 |
+| `endpoints[].max_context` | 实例级覆盖，优先于模型级 |
+
+`CumulativeShareMargin` 与 `LogDecisions` 是**指针类型**，语义必须区分：
+
+| 值 | `cumulative_share_margin` | `log_decisions` |
+| --- | --- | --- |
+| YAML 中缺失（`nil`） | 保留 M7 `DefaultConfig()` 的取值，实际是 **0（关闭）** | 视为开启 |
+| 显式写 `0` | **关闭**这道门控（消融实验用） | 关闭决策日志 |
+
+这是 M0 的「零值有意义」设计，调用方必须用指针判空而不是比较数值。
+
+⚠️ **注意**：`internal/config/config.go` 与 `cmd/gateway/main.go` 的注释都称「YAML 没写时回落默认值 **0.5**」，但 `routing.DefaultConfig()` 实际设为 **0**。因此当前「缺省」与「显式写 0」**得到相同结果**，指针类型在功能上没有产生区分。这是**已登记的偏差 D9**（见 `../INTERFACES.md`），行为本身由 `internal/routing/dispatchshare_test.go` 的断言锁定，**未修**。以本文档的 0 为准。
+
+
+### 默认值收敛方法
+
+配置到运行参数的转换统一由这些方法完成。**调用方必须用它们，不要自己读字段再补默认值**——否则默认值会散落多处并漂移。
+
+| 方法 | 返回 | 默认值语义 |
+| --- | --- | --- |
+| `Validate() error` | 校验错误 | 由 `Load` 内部调用 |
+| `RetrySettings()` | `(enabled, ratio, burst)` | enabled 默认 true，ratio 0.05，burst 非零（见下方语义坑） |
+| `RateLimitSettings()` | `(enabled, idleTTL, overrides)` | enabled 默认 **false**；idleTTL 默认 10 分钟 |
+| `PrefixOptions()` | `(enabled, ttl, maxInstances)` | `prefix.enabled` 缺省为 false；ttl 默认 5 分钟 |
+| `BreakerSettings()` | `(failure, success, cooldown)` | 3 / 2 / 10s，与 `registry.DefaultBreakerConfig()` 一致 |
+| `CollectorIntervals()` | `(health, metrics)` | 5s / 5s |
+| `MetricsInterval()` | `time.Duration` | 5s |
+| `Model(name)` | `(*ModelConfig, bool)` | 按对外模型名查找 |
+| `APIKeySet()` | `map[string]struct{}` | 业务密钥集合 |
+| `AdminKeySet()` | `map[string]struct{}` | 管理密钥集合 |
+| `KeyTenantMap()` | `map[string]string` | 密钥 → 租户 |
+
+`retry.budget_burst` 的语义坑：**不能为 0**。低流量下 5% 的预算长期不足 1 个令牌，会让重试等于完全关闭——而恰恰是低流量时重试收益最确定。因此 `RetrySettings()` 对 0 值做了非零兜底。
+
+### 常量
+
+| 常量 | 值 | 用途 |
+| --- | --- | --- |
+| `DefaultUpstreamResponseHeaderTimeout` | 60s | M3 等待上游响应头的默认上限 |
+
+## 禁止事项
+
+1. **不得在 M0 里实现任何运行时行为。** 不调用网络、不起 goroutine、不做 I/O 之外的事情。判断标准：这个函数是否能在纯单元测试里同步返回？不能就说明放错了模块。
+2. **不得返回部分可用的配置。** 任何一项校验失败就整体失败。带病运行比启动失败更难排查。
+3. **不得关闭未知字段校验。** 拼错的配置键静默失效是本项目最危险的一类问题（例如把 `routing` 写成 `routeing`，调度参数全用默认值，压测结果无法解释）。
+4. **不得在 config 包内写业务默认值之外的魔法数字。** 业务默认值属于各模块自己的 `Default*()` 构造器，M0 只负责把「配置里没写」翻译成「用默认值」。
+5. **不得把相对路径补全逻辑放进 `Load`。** 路径解析是调用方（M12）的职责，规则见 `../governance/path-and-naming-standard.md`。
+
+越界时应怎么办：如果发现需要一个 M0 没有的配置项，走铁律 4——在本文档「变更记录」登记需求，由 M0 增字段；不要在业务模块里硬编码，也不要新建一个旁路配置文件。
+
+## 变更记录
+
+| 日期 | 变更 |
+| --- | --- |
+| 2026-09-22 | 将不兼容当前 `Config` 的历史 schema 从运行配置目录移至 `docs/architecture/config-schema-planned-v0.yaml`，并标记为不可加载的架构参考。未修改当前配置解析行为。 |
+| 2026-09-20 | 首次编写。冻结契约：`Load` 为唯一入口且要求绝对路径；顶层 13 个 YAML 段；未知字段严格拒绝；`${VAR}` / `${VAR:-default}` 两种占位符；`cumulative_share_margin` 与 `log_decisions` 采用「缺失 ≠ 零值」的指针语义；10 个默认值收敛方法。已登记偏差 D1（`config.example.yaml` 只覆盖 5 段）、D2（`config.example.planned-v0.yaml` 描述已不支持的 schema）、D3（module 名与仓库名不一致）。 |

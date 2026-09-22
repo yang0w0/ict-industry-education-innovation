@@ -1,0 +1,163 @@
+# 接口文档 · M3 上游适配
+
+## 职责与边界
+
+负责**与推理服务通信的传输细节**：发请求、收响应、探测健康、流式逐块转交、连接复用。
+
+本模块屏蔽 vLLM / TensorRT-LLM / Ollama / 本项目 Mock 服务的差异——它们都提供 OpenAI 兼容接口，因此本模块对它们一视同仁。
+
+**本模块不含任何调度、缓存、限流逻辑**，也不知道「该选哪个实例」——实例地址是调用方传进来的。
+
+| 路径 | 允许读写 |
+| --- | --- |
+| `internal/backend/adapter.go` | ✅ 本模块 |
+| `internal/backend/*_test.go` | ✅ 本模块 |
+| `internal/api/` | ❌ 调用方 |
+| `internal/config/` | ❌ 只读 `UpstreamConf`，不改 |
+| `services/mock-backend/` | ❌ 上游对端（契约对端，不是本模块的一部分） |
+| 其他一切路径 | ❌ 越界 |
+
+## 对外接口
+
+### `Adapter` 接口
+
+调用方依赖的是接口，不是 `HTTPAdapter`。这样接非 HTTP 协议的上游（gRPC、Triton 等）时只需换实现。
+
+```go
+type Adapter interface {
+    Do(ctx context.Context, endpointID, baseURL string, body []byte, stream bool) (*Response, error)
+    Health(ctx context.Context, endpointID, baseURL string) error
+}
+```
+
+| 方法 | 入参 | 语义 |
+| --- | --- | --- |
+| `Do` | `body` 是**已经改写好 `model` 字段**的完整请求体；`baseURL` 不含路径 | 发一次推理请求 |
+| `Health` | — | 探测实例健康。返回 `nil` 表示 2xx |
+
+**`endpointID` 的作用**：仅用于把「谁服务的这个请求」写回 `Response.EndpointID`，供日志与指标归因。M3 不用它做任何决策。
+
+### 构造函数
+
+| 接口 | 语义 |
+| --- | --- |
+| `NewHTTPAdapter() *HTTPAdapter` | 等价于 `NewHTTPAdapterWithTimeout(0)` |
+| `NewHTTPAdapterWithTimeout(headerTimeout time.Duration) *HTTPAdapter` | `headerTimeout <= 0` 时用 **60 秒** |
+
+### 连接池与超时的关键取舍
+
+| 参数 | 值 | 为什么 |
+| --- | --- | --- |
+| `http.Client.Timeout` | **刻意不设** | 流式生成长回答可持续数分钟。总超时会中途掐断连接并污染 TPOT 统计。超时改由 `ctx` 分级控制 |
+| `ResponseHeaderTimeout` | 由入参决定（默认 60s） | **本项目最关键的超时**。没有它，一个「发出请求后不再回应的哑连接」会永久占住一个请求槽位。实测后果：吞吐从 60 掉到 12 req/s，10 分钟后全部 worker 卡死 |
+| `DialContext.Timeout` | 5s | 连接建立上限 |
+| `KeepAlive` | 30s | TCP keepalive |
+| `MaxIdleConns` / `MaxIdleConnsPerHost` | 512 / 64 | 空闲连接池 |
+| `IdleConnTimeout` | 90s | 空闲回收 |
+| `TLSHandshakeTimeout` | 10s | — |
+| `ExpectContinueTimeout` | 1s | — |
+| `DisableCompression` | `true` | 流式响应需要及时把字节交给上层，自动压缩会引入缓冲 |
+| `ForceAttemptHTTP2` | `true` | — |
+| `Proxy` | `http.ProxyFromEnvironment` | 尊重 `HTTP_PROXY` 等环境变量 |
+
+`ResponseHeaderTimeout` 的位置是刻意的：它只覆盖「发出请求 → 收到响应头」这一段，**已经开始传输的流式响应不受影响**。因此它既堵住了无限等待，又不会打断长回答的生成。
+
+### `Request` / `Response`
+
+```go
+type Request struct {
+    Model  string          `json:"model"`
+    Stream bool            `json:"stream,omitempty"`
+    Raw    json.RawMessage `json:"-"`
+}
+
+type Response struct {
+    StatusCode int
+    Header     http.Header
+    Body       []byte        // 仅非流式可用（已完整读入）
+    Stream     io.ReadCloser // 仅流式可用，调用方负责关闭
+    EndpointID string        // 实际服务该请求的实例
+}
+```
+
+| 字段 | 语义坑 |
+| --- | --- |
+| `Response.Stream` | **`Body` 与 `Stream` 互斥**，只会有一个非 nil。判定依据见下 |
+| `Response.Body` | 上限 **32 MiB**，超出部分被截断（防御异常上游返回超大响应体） |
+| `Response.Header` | 已 `Clone()`，调用方可安全读写 |
+
+**流式判定逻辑**（这是调用方必须知道的语义）：只有「调用方要求流式」**且**「上游响应的 `Content-Type` 以 `text/event-stream` 开头」时，才走流式。任一条件不满足都按非流式处理。
+
+为什么：上游可能不支持流式而退回 JSON。若不加这层判定，上层会把一个完整的 JSON 当 SSE 转发出去，客户端解析必然失败。
+
+### `Response.Close()` — 必须调用
+
+```go
+func (r *Response) Close()
+```
+
+**`Close` 之前会把剩余字节读干净**（用 `io.LimitReader` 兜底，上限 1 MiB）。这不是可选的清理动作，而是本项目影响最大的一个缺陷的修复：
+
+> SSE 转发在读到 `data: [DONE]` 时就 return 了，而 HTTP 分块编码的结束标记（`0\r\n\r\n`）还没被读走。此时直接 `Close()`，`http.Transport` 判定「响应体未读完」，于是**丢弃连接而不是放回连接池**。
+>
+> 后果：每个流式请求烧掉一条 TCP 连接进入 TIME_WAIT。60 req/s × 1 连接/请求 ≈ 120 条/秒，Windows 默认动态端口约 16384 个、TIME_WAIT 约 120 秒，**约 136 秒后端口耗尽**，压测吞吐从 60 掉到 12 req/s。
+
+| 语义 | 说明 |
+| --- | --- |
+| nil 安全 | ✅ `r == nil` 或 `r.Stream == nil` 时直接返回 |
+| 幂等 | 不保证。**只调用一次** |
+| 副作用 | 会读上游连接（最多多读 1 MiB）、关闭连接、可能把连接归还池 |
+
+### request_id 透传
+
+| 接口 | 语义 |
+| --- | --- |
+| `WithRequestID(ctx, id) context.Context` | 把 id 放进 ctx |
+| `RequestIDFromContext(ctx) string` | 取出；**不存在时返回空串**（不报错） |
+
+`Do` 会把 ctx 里的 request_id 写成上游请求头 `X-Request-Id`，便于全链路排查（上游若支持会写入自己的日志）。**ctx 里没有 request_id 时不设该头**。
+
+### SSE 工具
+
+| 接口 | 语义 |
+| --- | --- |
+| `FormatSSE(data []byte) []byte` | 封装成一条 SSE 事件：`data: <data>\n\n` |
+| `SSEDone` | `[]byte("data: [DONE]\n\n")` |
+| `IsSSEDone(line []byte) bool` | 判断一行是否为结束标记。**会 TrimSpace 后比较** |
+| `NewSSEReader(r io.Reader) *bufio.Reader` | 构造 SSE 行读取器，**缓冲区 64 KiB**（单行上限 1 MiB 由读入方控制） |
+
+### 客户端断开
+
+| 接口 | 语义 |
+| --- | --- |
+| `ErrClientGone` | 哨兵错误：客户端已断开 |
+| `IsClientGone(err) bool` | `errors.Is` 包装 |
+
+**这是本项目的一条硬契约**：客户端取消**不是**服务端故障。调用方必须用 `IsClientGone` 把两者分开，否则会把一次并发倾斜误记成节点故障，进而误熔断一个健康实例（历史上踩过）。
+
+### 常量
+
+| 常量 | 值 |
+| --- | --- |
+| `DefaultChatPath` | `/v1/chat/completions` |
+| `DefaultHealthPath` | `/health` |
+
+`Do` / `Health` 内部对 `baseURL` 做 `strings.TrimRight(baseURL, "/")` 后拼路径，因此 **baseURL 末尾有没有 `/` 都可以**。
+
+## 禁止事项
+
+1. **不得设置 `http.Client.Timeout`。** 见上文取舍表。需要限制总时长请在调用方用 `context`。
+2. **不得去掉 `ResponseHeaderTimeout`。** 去掉它等于把「哑连接永久占槽位」这个已修复的缺陷重新引入。
+3. **不得在 `Do` 里做重试。** 重试是 M11 的职责（它知道还有哪些候选实例）。M3 只发一次。
+4. **不得在 `Do` 里选实例或读配置。** 地址由调用方给。也不要 import M4 / M7 / M8。
+5. **不得整体缓冲流式响应。** 逐块转交是 TTFT 指标成立的前提。任何「先收完再发」的改动都会让首 Token 延迟指标失去意义。
+6. **不得让 `Close` 变回「直接关」。** 见上面的端口耗尽事故。
+7. **不得把客户端断开归类为上游故障。** 保持 `ErrClientGone` 与 `IsClientGone` 的语义。
+
+越界时应怎么办：需要新的协议适配 → 在 `internal/backend/` 内新增一个 `Adapter` 实现（同模块，可以直接做），并在「变更记录」登记；需要重试/熔断/选点 → 那是 M11 / M7 的职责，不要在 M3 里实现。
+
+## 变更记录
+
+| 日期 | 变更 |
+| --- | --- |
+| 2026-09-20 | 首次编写。冻结契约：`Adapter` 两个方法；`body` 必须是已改写 `model` 的完整请求体；`baseURL` 不含路径；`Response.Body`（32 MiB 上限）与 `Response.Stream` 互斥且以 `Content-Type` 判定流式；`Close()` 必须读干净剩余字节（端口耗尽事故的修复）；不设 `http.Client.Timeout` 但必须设 `ResponseHeaderTimeout`；`ErrClientGone` / `IsClientGone` 区分客户端取消与上游故障；`Do` 不做重试、不选实例。 |

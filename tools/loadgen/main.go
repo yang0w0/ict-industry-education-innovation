@@ -31,6 +31,7 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -318,9 +319,10 @@ func run() error {
 		sysRepeat  = flag.Int("system-prompt-repeats", 40, "System Prompt 重复段数（模拟长前缀）")
 		prefixPool = flag.Int("prefix-pool", 1, "不同 System Prompt（前缀）的数量。>1 才能有效评估前缀亲和的价值")
 		tenant     = flag.String("tenant", "loadtest", "租户头，避免被限流")
-		csvPath    = flag.String("csv", "", "原始数据输出路径（CSV）")
+		csvPath    = flag.String("csv", "", "原始数据输出路径（CSV）；相对路径会相对 -out-dir 解析，留空则落在 -out-dir 下")
 		label      = flag.String("label", "run", "本次运行标签，写入 CSV")
 		quiet      = flag.Bool("quiet", false, "减少输出")
+		outDir     = flag.String("out-dir", "", "产物目录（必须是绝对路径）。留空时依次取 MAAS_GATEWAY_ARTIFACTS_ROOT、可执行文件同级的 artifacts 目录")
 
 		tracePath    = flag.String("trace", "", "【固定轨迹】回放这份 JSONL 轨迹（与 -rps/-duration 的随机流量互斥）。生成见 -trace-out")
 		traceOut     = flag.String("trace-out", "", "【固定轨迹】只生成轨迹文件到该路径，不发压")
@@ -330,11 +332,28 @@ func run() error {
 	)
 	flag.Parse()
 
-	if err := os.MkdirAll("artifacts", 0o755); err != nil {
+	// 产物目录必须是绝对路径：压测可能从任意工作目录启动，
+	// 用相对路径会让 CSV/轨迹散落在不可预期的地方（对应 path-and-naming-standard 的绝对路径政策）。
+	artifactsDir, err := resolveArtifactsDir(*outDir)
+	if err != nil {
 		return err
 	}
+	fmt.Fprintf(os.Stderr, "[loadgen] 产物目录（绝对路径）: %s\n", artifactsDir)
+	if err := os.MkdirAll(artifactsDir, 0o755); err != nil {
+		return err
+	}
+
 	if *csvPath == "" {
-		*csvPath = fmt.Sprintf("artifacts/load_%s.csv", *label)
+		*csvPath = filepath.Join(artifactsDir, fmt.Sprintf("load_%s.csv", *label))
+	} else if !filepath.IsAbs(*csvPath) {
+		*csvPath = filepath.Join(artifactsDir, *csvPath)
+	}
+	// 轨迹文件的相对路径同样相对产物目录解析，绝不落到当前工作目录。
+	if *traceOut != "" && !filepath.IsAbs(*traceOut) {
+		*traceOut = filepath.Join(artifactsDir, *traceOut)
+	}
+	if *tracePath != "" && !filepath.IsAbs(*tracePath) {
+		*tracePath = filepath.Join(artifactsDir, *tracePath)
 	}
 
 	cfg := Config{
@@ -383,10 +402,8 @@ func run() error {
 		return nil
 	}
 
-	var (
-		res *Result
-		err error
-	)
+	var res *Result
+	// err 已在上方解析产物目录时声明，这里直接复用。
 	if cfg.TracePath != "" {
 		res, err = RunTrace(context.Background(), cfg, *quiet)
 	} else {
@@ -1422,4 +1439,30 @@ func PrintResult(res *Result, quiet bool) {
 	fmt.Printf("  重复请求: %d 条  TTFT P99=%.1fms\n", res.RepeatCount, res.RepeatTTFTP99)
 	fmt.Printf("  新请求  : %d 条  TTFT P99=%.1fms\n", res.NewCount, res.NewTTFTP99)
 	fmt.Printf("==============================================\n")
+}
+
+// resolveArtifactsDir 解析产物目录，保证结果落在绝对路径上。
+//
+// 优先级：-out-dir（必须绝对）> MAAS_GATEWAY_ARTIFACTS_ROOT（必须绝对）> 可执行文件同级的 artifacts。
+//
+// 刻意不使用当前工作目录：压测既可能从仓库根调用，也可能由测试脚本从别处拉起，
+// 用 CWD 相对路径会让 CSV 与轨迹落到不可预期的位置，事后无法保证"报告能由原始数据重算"。
+func resolveArtifactsDir(explicit string) (string, error) {
+	if v := strings.TrimSpace(explicit); v != "" {
+		if !filepath.IsAbs(v) {
+			return "", fmt.Errorf("-out-dir 必须是绝对路径，实际为 %q", v)
+		}
+		return filepath.Clean(v), nil
+	}
+	if v := strings.TrimSpace(os.Getenv("MAAS_GATEWAY_ARTIFACTS_ROOT")); v != "" {
+		if !filepath.IsAbs(v) {
+			return "", fmt.Errorf("环境变量 MAAS_GATEWAY_ARTIFACTS_ROOT 必须是绝对路径，实际为 %q", v)
+		}
+		return filepath.Clean(v), nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("无法通过可执行文件定位默认产物目录，请显式传入 -out-dir: %w", err)
+	}
+	return filepath.Join(filepath.Dir(exe), "artifacts"), nil
 }

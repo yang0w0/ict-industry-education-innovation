@@ -1,6 +1,9 @@
 module routecache
 
-go 1.27.1
+// 只钉到次版本（1.27），不钉补丁版本（1.27.1）：
+// 补丁版本不引入语言特性，钉死补丁会让"装了 1.27.0 的机器"直接拒绝编译，
+// 属于跨设备可移植性损失。依赖固定在下方 require 块中。
+go 1.27
 
 require (
 	github.com/prometheus/client_golang v1.24.1

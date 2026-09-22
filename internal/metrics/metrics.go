@@ -1,3 +1,14 @@
+// --- 模块边界声明 ---
+// 模块: M2 指标口径 (internal/metrics/)
+// 职责: 定义并注册全部 Prometheus 指标（名字、标签集、直方图分桶），并提供唯一写入入口。
+//       本模块只回答"数字写到哪个指标上"，不决定采集时机、不读取业务状态。
+// 允许修改: 本文件、internal/metrics/ 下的文件。
+// 禁止修改: 其他模块不得自行注册指标；指标名、标签集、分桶属对外契约，
+//           变更会波及 deploy/grafana/dashboards/ 的看板与告警。
+// 接口文档: docs/interfaces/metrics.md
+// 改接口时必须同步: docs/interfaces/metrics.md「对外接口」与「变更记录」；总纲 D7 条目
+// ---
+
 // Package metrics 暴露 Prometheus 指标。
 //
 // 对应任务书 FR-13（可观测）与 NFR-07（指标命名稳定、原始数据可导出），

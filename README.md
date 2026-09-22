@@ -40,7 +40,7 @@ RouteCache Gateway 位于业务调用方与大模型推理服务（vLLM / Tensor
 | **Prometheus 指标** | ✅ P4 | 24 个指标家族，含 TTFT/TPOT 直方图可直接算 P99 |
 | **租户级限流** | ✅ P4 | QPS + 并发双维度，429 带 Retry-After，租户隔离 |
 | **对照压测** | ✅ P5 | 开环 60 req/s 下 P99 TTFT 降低 87.5%、P99 TPOT 降低 63.6%（多轮交替复现，零失败） |
-| **Grafana 看板** | ✅ P4 | `deploy/grafana-dashboard.json`（23 面板），compose 一键预装，无需手工导入 |
+| **Grafana 看板** | ✅ P4 | `deploy/grafana/dashboards/routecache-dashboard.json`（23 面板），compose 一键预装，无需手工导入 |
 | 语义缓存（L3） | ❌ | 可选能力，默认关闭，尚未实现（理由见设计报告 §5.5） |
 
 ### 关键修复：客户端取消不再被当成后端故障
@@ -251,7 +251,7 @@ route_explain: "选中 mock-b (cost=0.0001, 策略=lowest_cost); 剔除 mock-a(�
 **标签基数控制**是一条硬约束：`requests_total` 的标签只有
 `model / status / cache_status / stream` 四个低基数维度。若把 `request_id`、
 提示词内容之类的值放进标签，时间序列数量会随请求数无限增长，几小时内
-就能把 Prometheus 打爆。`tests/p4_reliability.ps1` 里有一条断言守着这个上界。
+就能把 Prometheus 打爆。`tests/p4-reliability.ps1` 里有一条断言守着这个上界。
 
 **指标口径与内部状态的一致性**：缓存命中路径必须把 `cache_status` 写进
 日志字段，否则 `requests_total` 会把命中记成 `disabled`，而 `/debug/cache`
@@ -261,10 +261,9 @@ route_explain: "选中 mock-b (cost=0.0001, 策略=lowest_cost); 剔除 mock-a(�
 ## 目录结构
 
 ```
-RouteCache-Gateway/
+maas-smart-gateway/
 ├── cmd/
-│   ├── gateway/          网关入口（装配依赖、切换调度策略）
-│   └── mock-backend/     模拟 vLLM 后端（仿真测试的基础设施）
+│   └── gateway/          网关入口（装配依赖、切换调度策略）
 ├── internal/
 │   ├── accesslog/        结构化 JSON 日志
 │   ├── api/              接入层：路由、鉴权、错误码、流式转发、缓存编排
@@ -273,13 +272,44 @@ RouteCache-Gateway/
 │   ├── collector/        健康探测与负载指标采集（两类采集分开进行）
 │   ├── config/           配置加载、环境变量展开与校验
 │   ├── estimate/         上下文长度估算（不做真实分词，见设计取舍）
+│   ├── metrics/          Prometheus 指标口径：名字、标签集、直方图分桶
 │   ├── prefix/           前缀亲和目录：前缀提取、衰减权重、过期与下线清理
+│   ├── ratelimit/        租户级与全局 QPS / 并发限额、背压与优先级老化
 │   ├── registry/         实例注册中心、三态熔断、EWMA 信号
 │   └── routing/          两阶段调度：硬过滤 + 成本评分 + 负载门控的亲和
-├── configs/              配置样例（脱敏）、容器配置、本地开发配置
-├── deploy/               Dockerfile / compose / 一键启动脚本
+├── services/
+│   └── mock-backend/     模拟 vLLM 后端（仿真测试的基础设施）
+├── config/               配置样例（脱敏）、容器配置、本地开发配置
+├── deploy/               Dockerfile / compose / 监控模板 / 一键启动脚本
+├── tools/                loadgen 压测器、轮询基线、文档与报告生成工具
 └── tests/                冒烟、P1 调度、P2 缓存、并发防击穿、SDK 契约测试
 ```
+
+## 跨设备路径规则
+
+本仓库禁止把个人用户名、本机盘符、临时目录或某次克隆位置写入源码、脚本、配置和自动化定义。仓库内资源用可移植的仓库相对路径表示，运行时再基于已确定的项目根解析为绝对路径。换机器、换盘符后必须表现一致。
+
+脚本优先从自身位置推导项目根；需要显式覆盖或传入项目外资源时，使用下列环境变量：
+
+| 变量 | 用途 | 要求 |
+| --- | --- | --- |
+| `MAAS_GATEWAY_PROJECT_ROOT` | 仓库根目录 | 脚本可选；一旦设置必须绝对、可访问 |
+| `MAAS_GATEWAY_ARTIFACTS_ROOT` | 日志、报告与压测产物根目录 | 可选、绝对、仓库外优先 |
+| `MAAS_GATEWAY_CONFIG_PATH` | 本机私有配置 | 可选；可为绝对路径或基于项目根的相对路径 |
+| `MAAS_GATEWAY_GO_BIN` | Go 不在 PATH 时指向 `go.exe` | 可选、绝对 |
+| `MAAS_GATEWAY_LLAMA_EXE` / `MAAS_GATEWAY_LLAMA_MODEL` | 真机相位的引擎与模型 | 可选、绝对 |
+
+未设置时，脚本一律从**自身位置**推导绝对根目录（`$PSScriptRoot` / `BASH_SOURCE` / 源文件路径），
+不依赖调用者的当前工作目录；网关启动时会把最终解析出的配置绝对路径打印到日志。
+完整规则见 `docs/governance/path-and-naming-standard.md`。
+
+```powershell
+# PowerShell：只有需要覆盖脚本自推导的根目录时才设置
+$env:MAAS_GATEWAY_PROJECT_ROOT = (Resolve-Path '<project-root>').Path
+```
+
+配置样例（`config/config.example.yaml`）只放占位符，
+真实密钥与本机路径通过上面这些环境变量注入，绝不提交。
 
 ## 本地快速验证（无需 Docker、无需 Redis）
 
@@ -291,10 +321,12 @@ Redis 与向量库都是可选加速项，接口隔离，装了才生效。
 
 ```powershell
 # Windows PowerShell
-$env:Path = "F:\赛道7\.tools\go\go\bin;" + $env:Path   # 若 Go 未加入 PATH
+# 若 Go 未加入 PATH：用环境变量提供它的绝对路径，仓库内不记录任何本机路径
+#   $env:MAAS_GATEWAY_GO_BIN = "<absolute-path-to-go>\bin\go.exe"
+#   $env:Path = (Split-Path $env:MAAS_GATEWAY_GO_BIN) + ";" + $env:Path
 $env:GOPROXY = "https://goproxy.cn,direct"              # 国内网络需要镜像
-go build -o bin/gateway.exe      ./cmd/gateway
-go build -o bin/mock-backend.exe ./cmd/mock-backend
+go build -o bin/gateway.exe      routecache/cmd/gateway
+go build -o bin/mock-backend.exe routecache/services/mock-backend
 ```
 
 ### 2. 启动两个 Mock 后端（参数一致，用于缓存对照实验）
@@ -321,21 +353,21 @@ $common = @('-base-latency-ms','120','-tpot-ms','8','-queue-threshold','16',
 ### 3. 启动网关
 
 ```powershell
-.\bin\gateway.exe -config configs/config.dev.yaml
+.\bin\gateway.exe -config config\config.dev.yaml
 ```
 
 ### 4. 验证
 
 ```powershell
 # 一条命令跑全部 9 个功能套件（约 1 分钟）
-pwsh -File tests\run_all.ps1
+pwsh -File tests\run-all.ps1
 
 # 或分别运行
-pwsh -File tests\smoke_p0.ps1          # 13 条：接入、鉴权、流式、选点
-pwsh -File tests\p1_routing.ps1        # 慢节点降权 / 宕机摘除 / 恢复回切（约 60 秒）
-pwsh -File tests\p2_cache.ps1          # 15 条：命中、参数隔离、租户隔离、安全门控
-pwsh -File tests\p3_prefix.ps1         # 前缀亲和目录与衰减
-pwsh -File tests\p4_reliability.ps1    # 熔断、限流、故障演练
+pwsh -File tests\smoke-p0.ps1          # 13 条：接入、鉴权、流式、选点
+pwsh -File tests\p1-routing.ps1        # 慢节点降权 / 宕机摘除 / 恢复回切（约 60 秒）
+pwsh -File tests\p2-cache.ps1          # 15 条：命中、参数隔离、租户隔离、安全门控
+pwsh -File tests\p3-prefix.ps1         # 前缀亲和目录与衰减
+pwsh -File tests\p4-reliability.ps1    # 熔断、限流、故障演练
 python tests\p2_singleflight.py        # 防击穿 + 跨传输格式回放（并发）
 python tests\contract_openai_sdk.py    # 13 条：官方 SDK 契约兼容
 ```
@@ -347,10 +379,10 @@ Mock、普通轮询基线和完整网关，使用固定轨迹完成未饱和／�
 三档 A/B 测试，并自动生成可打印的 HTML 图表：
 
 ```powershell
-pwsh -File tests\preliminary_benchmark.ps1
+pwsh -File tests\preliminary-benchmark.ps1
 
 # 现场先做快速链路检查（约 40 秒）
-pwsh -File tests\preliminary_benchmark.ps1 -Quick
+pwsh -File tests\preliminary-benchmark.ps1 -Quick
 ```
 
 报告输出到 `artifacts/preliminary/preliminary_report.html`，原始汇总同时保存为
@@ -367,34 +399,34 @@ pwsh -File tests\preliminary_benchmark.ps1 -Quick
 
 ```powershell
 # 负载扫描：找出后端饱和拐点（图 4-1 的数据来源）
-pwsh -File tests\p5_loadcurve.ps1 -Rates "30,40,50,60,70" -Repeats 2 -Concurrency 160
+pwsh -File tests\p5-loadcurve.ps1 -Rates "30,40,50,60,70" -Repeats 2 -Concurrency 160
 
 # 主对照：在饱和区做多轮交替 A/B（报告的 87.5% / 63.6% 来自这里）
-pwsh -File tests\p5_benchmark.ps1 -Rate 60 -Rounds 3 -Concurrency 160
+pwsh -File tests\p5-benchmark.ps1 -Rate 60 -Rounds 3 -Concurrency 160
 
 # 归因消融：缓存 / 亲和各自贡献多少
-pwsh -File tests\ablation_attribution.ps1 -Rate 50 -Rounds 2 -Concurrency 128
+pwsh -File tests\ablation-attribution.ps1 -Rate 50 -Rounds 2 -Concurrency 128
 
 # 前缀亲和专项：必须用多前缀负载，单前缀下测不出差异
-pwsh -File tests\p5_affinity.ps1 -Rate 30 -Rounds 3 -PrefixPool 16
+pwsh -File tests\p5-affinity.ps1 -Rate 30 -Rounds 3 -PrefixPool 16
 
 # 调度分布稳定性：每秒采样后端计数，直接看有没有倾斜
-pwsh -File tests\p5_distribution.ps1 -Rate 23 -Rounds 5
+pwsh -File tests\p5-distribution.ps1 -Rate 23 -Rounds 5
 
 # 故障时序诊断：把一次压测拆成每秒一格，用于定位暂态问题
-pwsh -File tests\diag_timeseries.ps1 -Rate 23 -Duration 30s
+pwsh -File tests\diag-timeseries.ps1 -Rate 23 -Duration 30s
 
 # 长稳测试（题面规定 10 分钟）
-pwsh -File tests\p5_longrun.ps1 -Rate 60 -Minutes 10
+pwsh -File tests\p5-longrun.ps1 -Rate 60 -Minutes 10
 
 # 真机严格复测（固定轨迹 + 每面重启 llama.cpp + 交替 A/B + 零失败门控）
 # 需要 llama.cpp(:8000) 与真机配置；会重启网关/基线，结束后默认停在真机环境
-pwsh -File tests\p5_strict_campaign.ps1 -Quick        # 约 2 分钟，先验证链路
-pwsh -File tests\p5_strict_campaign.ps1               # 完整计划：多速率 + 长输出 TPOT 相位
+pwsh -File tests\p5-strict-campaign.ps1 -Quick        # 约 2 分钟，先验证链路
+pwsh -File tests\p5-strict-campaign.ps1               # 完整计划：多速率 + 长输出 TPOT 相位
 
 # 配对分析：固定轨迹让两面收到同一条请求，因此可做逐请求配对 + 符号检验，
 # 比单看 P99 更稳（P99 只反映尾部 1%，旧数据两轮 65.8%/93.8% 的差异正说明这点）
-pwsh -File tests\p5_strict_pairs.ps1
+pwsh -File tests\p5-strict-pairs.ps1
 
 # Locust（独立实现，用于交叉验证；TTFT 单独打点）
 python -m locust -f tools\locustfile.py --host http://127.0.0.1:8080 `
@@ -408,7 +440,7 @@ pwsh -File ..\tools\convert_to_pdf.ps1
 python ..\tools\verify_deliverables.py    # 校验 docx/PDF/关键数字
 ```
 
-> **关于 `-race`**：`tests/run_all.ps1` 会先探测竞态检测器是否可用。
+> **关于 `-race`**：`tests/run-all.ps1` 会先探测竞态检测器是否可用。
 > Windows 上若 mingw 版本过旧（例如 8.1），Go 自带的 race 运行时会在加载时
 > 因 DLL 入口点缺失而崩溃（`exit code 0xc0000139`）——这是本机 CGO 工具链限制，
 > 不是代码缺陷。脚本检测到后会**自动降级**并在汇总里注明，避免把环境问题误报成测试失败。
@@ -494,8 +526,8 @@ curl.exe -X POST http://127.0.0.1:9001/admin/up                           # 恢�
 
 配置项全部外置，不写死在代码里（对应赛题"权重可调整、配置需脱敏"的要求）。
 
-- `configs/config.example.yaml`：**提交用**样例，密钥为占位符
-- `configs/config.dev.yaml`：本地联调用，含固定开发密钥，**不用于提交**
+- `config/config.example.yaml`：**提交用**样例，密钥为占位符
+- `config/config.dev.yaml`：本地联调用，含固定开发密钥，**不用于提交**
 
 密钥支持环境变量注入，避免进入仓库：
 
@@ -509,7 +541,7 @@ auth:
 配置写错会在启动时立即失败并给出精确位置，不会带病运行：
 
 ```powershell
-.\bin\gateway.exe -config configs/config.example.yaml -check-config
+.\bin\gateway.exe -config config\config.example.yaml -check-config
 ```
 
 ## 接口
@@ -622,7 +654,7 @@ auth:
    （压测工具按当前时间重置种子）、每面开始前不重启引擎、基线出现 5 次失败与
    3 个未完成、只测单一速率、两面 TPOT 样本不可比（网关侧 285/599 有 TPOT，
    基线 598/599）。它只作为历史记录，不再作为依据。
-   已用 `tests/p5_strict_campaign.ps1` 重做，结论见下一条。
+   已用 `tests/p5-strict-campaign.ps1` 重做，结论见下一条。
 
 6. **严格复测结论：旧数字在饱和区被复现，但它不是网关的普遍能力。**
 
@@ -632,7 +664,7 @@ auth:
    门控（不达标轮次作废）／TTFT 分「整体」与「同批未命中请求」两个口径／
    TPOT 只比较两面都拿到逐 Token 时序的**同一批索引**。轨迹模式见
    `tools/loadgen/trace.go`（`-trace-out` 生成、`-trace` 回放），
-   逐请求配对与符号检验见 `tests/p5_strict_pairs.ps1`。
+   逐请求配对与符号检验见 `tests/p5-strict-pairs.ps1`。
 
    | 相位 | 计划速率 | 输出上限 | 有效轮次 | 整体 TTFT P99 降幅（中位） | 同批未命中请求 P99 降幅（中位） | TPOT 降幅（中位） |
    |---|---|---|---|---|---|---|
@@ -665,7 +697,7 @@ auth:
 
    门控作废了 2 个轮次（一个因重复请求命中率 93.7%、一个因基线失败 1 次），
    均未计入上表。**遗留问题**：前者的缓存状态异常尚未定根因——4 分钟 TTL 实测
-   探针（`tests/p5_cache_ttl_probe.ps1`）显示 L1 有效期 ≥240s（配置 300s），
+   探针（`tests/p5-cache-ttl-probe.ps1`）显示 L1 有效期 ≥240s（配置 300s），
    因此不是"实际 TTL 比配置短"；新版脚本已加入 L1/L2 分层统计，可在复现时自动定位。
 
    真机只有一个推理实例，因此**动态路由与前缀亲和的收益在真机上仍未被验证**——
@@ -806,7 +838,7 @@ llama.cpp 的指标名（实测自 `--metrics`）：`llamacpp:requests_processin
   也投出熔断票——否则一个持续失败的节点会因为在"重试成功"的请求里
   从不被记账而长期保持健康假象。
 
-**验收实测**（`tests/p5_retry_acceptance.ps1`，两个 Mock 后端，
+**验收实测**（`tests/p5-retry-acceptance.ps1`，两个 Mock 后端，
 只用 `errorStatus=503` 给 mock-a 注入 10% 失败，两面共用同一份固定轨迹）：
 
 | 面 | 总请求 | 成功 | 失败 | 成功率 | P99 |
@@ -836,7 +868,7 @@ llama.cpp 的指标名（实测自 `--metrics`）：`llamacpp:requests_processin
 | 1 真实指标 | adapter 抽象 + Optional 有效位，未知不再当 0 | `adapter_test.go`、`metrics_optional_test.go` |
 | 2 预留租约 | Lease 生命周期 + 原子准入（`tryReserve`） | `lease_context_test.go`（含 100 并发不超限） |
 | 3 上下文评分 | 带安全余量的最佳适配 + 实例级 `max_context` | `lease_context_test.go` |
-| 4 跨节点重试 | 六条规则 + 令牌桶预算；实测 94.58% → 100% | `retry_test.go` + `p5_retry_acceptance.ps1` |
+| 4 跨节点重试 | 六条规则 + 令牌桶预算；实测 94.58% → 100% | `retry_test.go` + `p5-retry-acceptance.ps1` |
 | 5 leader 兜底 | `defer joinHandle.Fail` + CAS 幂等 | `join_lifecycle_test.go`（四类提前返回） |
 | 6 租户身份 | `Principal` 由鉴权结果派生 | `principal_test.go` |
 
@@ -850,6 +882,7 @@ llama.cpp 的指标名（实测自 `--metrics`）：`llamacpp:requests_processin
 
 ## 环境要求
 
-- **Go 1.24+**（开发使用 1.27.1）
+- **Go 1.27+**（`go.mod` 只钉到次版本 `1.27`，任意 1.27.x 都可编译）
 - 无其他强制依赖：不需要 Docker、不需要 Redis、不需要向量数据库
 - 可选：Redis（P2 起的分布式缓存）、Python 3.10+（压测与契约测试）
+- 路径：脚本默认从自身位置推导项目根；需要覆盖时再设置绝对的 `MAAS_GATEWAY_PROJECT_ROOT`，详见上文「跨设备路径规则」

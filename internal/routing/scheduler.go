@@ -1,3 +1,13 @@
+// --- 模块边界声明 ---
+// 模块: M7 调度 (internal/routing/)
+// 职责: 两阶段调度——硬过滤剔除不可用实例，多因子成本评分选出目标，并发放准入租约。
+//       本模块是"选哪个实例"这一决策的唯一权威。
+// 允许修改: 本文件、internal/routing/ 下的文件、config/*.yaml 中的 routing 段。
+// 禁止修改: 其他模块不得复制过滤或评分规则；权重与门控默认值变更必须走接口文档。
+// 接口文档: docs/interfaces/routing.md
+// 改接口时必须同步: docs/interfaces/routing.md；总纲 D9 条目（cumulative_share_margin 默认值）
+// ---
+
 // Package routing 实现两阶段调度：硬过滤 + 多因子成本评分。
 //
 // 设计依据（任务书 8.1）：

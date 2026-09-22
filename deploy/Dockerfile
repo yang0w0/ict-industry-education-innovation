@@ -1,10 +1,10 @@
 # 多阶段构建：产物为静态二进制，运行镜像不含 Go 工具链。
 #
-# 构建：
+# 构建（从仓库根执行，仓库内路径使用相对写法）：
 #   docker build -f deploy/Dockerfile -t routecache-gateway:latest .
-# 运行：
-#   docker run --rm -p 8080:8080 -v "$PWD/configs:/app/configs:ro" \
-#     routecache-gateway:latest -config /app/configs/config.dev.yaml
+# 运行（Docker bind mount 在调用时解析宿主路径；不把解析结果写回仓库）：
+#   docker run --rm -p 8080:8080 -v "${PWD}/config:/app/config:ro" \
+#     routecache-gateway:latest -config /app/config/config.dev.yaml
 
 # ---------- 构建阶段 ----------
 FROM golang:1.27-alpine AS builder
@@ -16,6 +16,8 @@ ENV GOPROXY=${GOPROXY} CGO_ENABLED=0 GOOS=linux
 WORKDIR /src
 
 # 先只拷贝依赖描述文件，让依赖层可以被缓存。
+# 说明：COPY 的源路径由 Docker 规范强制为构建上下文相对路径，无法写成绝对路径；
+# 构建上下文本身通过上面的绝对路径给出，因此整体行为与磁盘位置无关。
 COPY go.mod go.sum ./
 RUN go mod download
 
@@ -27,10 +29,12 @@ COPY . .
 # 同时构建压测工具与轮询基线：把它们放进同一个镜像，评审才能用
 # **一条 compose 命令**既起服务、又跑出对照数据（见 compose 的 demo profile）。
 # 若只打网关，评审还得自己准备压测工具，"一键演示"就无从谈起。
-RUN go build -trimpath -ldflags "-s -w" -o /out/gateway      ./cmd/gateway && \
-    go build -trimpath -ldflags "-s -w" -o /out/mock-backend ./cmd/mock-backend && \
-    go build -trimpath -ldflags "-s -w" -o /out/loadgen      ./tools/loadgen && \
-    go build -trimpath -ldflags "-s -w" -o /out/baseline     ./tools/baseline
+#
+# 目标使用 Go 模块导入路径（routecache/...）；这不是宿主文件系统绝对路径。
+RUN go build -trimpath -ldflags "-s -w" -o /out/gateway      routecache/cmd/gateway && \
+    go build -trimpath -ldflags "-s -w" -o /out/mock-backend routecache/services/mock-backend && \
+    go build -trimpath -ldflags "-s -w" -o /out/loadgen      routecache/tools/loadgen && \
+    go build -trimpath -ldflags "-s -w" -o /out/baseline     routecache/tools/baseline
 
 # ---------- 运行阶段 ----------
 FROM alpine:3.20
@@ -49,7 +53,7 @@ COPY --from=builder /out/baseline     /app/baseline
 # 只拷贝脱敏后的配置样例与容器配置，绝不把开发配置或密钥打进镜像。
 # 注意：config.docker.yaml 含 ${VAR:-default} 占位符，由程序在启动时展开，
 # 因此它本身不含任何真实密钥，可以安全入镜像。
-COPY configs/config.example.yaml configs/config.docker.yaml /app/configs/
+COPY config/config.example.yaml config/config.docker.yaml /app/config/
 
 USER gateway
 
@@ -61,4 +65,4 @@ HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
     CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 
 ENTRYPOINT ["/app/gateway"]
-CMD ["-config", "/app/configs/config.example.yaml", "-listen", "0.0.0.0:8080"]
+CMD ["-config", "/app/config/config.example.yaml", "-listen", "0.0.0.0:8080"]

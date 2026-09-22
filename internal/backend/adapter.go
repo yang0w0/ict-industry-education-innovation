@@ -1,3 +1,12 @@
+// --- 模块边界声明 ---
+// 模块: M3 上游适配 (internal/backend/)
+// 职责: 屏蔽 vLLM / TensorRT-LLM / Mock 的差异，向上提供统一的推理调用与流式透传。
+// 允许修改: 本文件、internal/backend/ 下的文件。新增后端类型时只在本包内实现 Adapter。
+// 禁止修改: 其他模块只通过 Adapter 接口调用上游，不得自行向推理服务发 HTTP 请求。
+// 接口文档: docs/interfaces/backend.md
+// 改接口时必须同步: docs/interfaces/backend.md「对外接口」与「变更记录」
+// ---
+
 // Package backend 负责与后端推理服务通信。
 //
 // 设计要点：

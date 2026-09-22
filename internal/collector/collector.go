@@ -1,3 +1,13 @@
+// --- 模块边界声明 ---
+// 模块: M5 负载采集 (internal/collector/)
+// 职责: 周期性探测后端健康（GET /health）与抓取后端指标（GET /metrics），
+//       解析后写入 registry。只负责"把外部事实搬进来"，不做调度判断。
+// 允许修改: 本文件、internal/collector/ 下的文件。
+// 禁止修改: 其他模块不得绕过 collector 直接写入 registry 的观测字段。
+// 接口文档: docs/interfaces/collector.md
+// 改接口时必须同步: docs/interfaces/collector.md「对外接口」与「变更记录」
+// ---
+
 // Package collector 周期性采集后端实例的健康状态与负载信号。
 //
 // 两类采集分开进行，因为它们的开销和时效性要求完全不同：

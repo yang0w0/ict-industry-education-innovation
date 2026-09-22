@@ -1,3 +1,13 @@
+// --- 模块边界声明 ---
+// 模块: M11 接入层 (internal/api/)
+// 职责: HTTP 路由注册、鉴权、请求解析、上下游转发编排、流式透传、重试与缓存编排。
+//       本模块是唯一对外暴露 HTTP 面的地方。
+// 允许修改: 本文件、internal/api/ 下的文件。
+// 禁止修改: 其他模块不得注册路由；错误码、响应头、缓存状态语义属对外契约。
+// 接口文档: docs/interfaces/api.md
+// 改接口时必须同步: docs/interfaces/api.md；总纲 D10 条目（cache_status 大小写不一致）
+// ---
+
 // Package api 实现接入层：路由注册、鉴权、请求解析与转发编排。
 package api
 

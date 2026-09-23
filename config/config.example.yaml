@@ -68,6 +68,27 @@ cache:
     driver: "memory"     # memory | redis
     ttl_seconds: 1800
     redis_addr: ""       # 例：127.0.0.1:6379（留空则使用内存实现）
+  # ECHO-32（L3）为后续阶段；参数已冻结，默认关闭且不产生 shadow 记录。
+  l3:
+    enabled: false
+    mode: "shadow"
+    knowledge_revision: ""
+    context_window_tokens: 32768
+    chunk_tokens: 2048
+    chunk_overlap_tokens: 256
+    dense_candidates: 20
+    sparse_candidates: 20
+    fused_candidates: 10
+    rerank_candidates: 5
+    query_budget_ms: 80
+    profile_queue_capacity: 1024
+    max_entries: 10000
+    ttl_seconds: 86400
+    shadow_sample_ratio: 1.0
+    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
+    embedding: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
+    vector_store: {driver: "memory", address: "", collection: "", api_key: ""}
+    reranker: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
 
 # 动态调度。以下为可解释的默认权重；所有正向成本先归一化为 0~1，
 # prefix_affinity 是奖励项，实际在成本函数中相减。

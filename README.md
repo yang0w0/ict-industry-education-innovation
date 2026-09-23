@@ -43,6 +43,12 @@ RouteCache Gateway 位于业务调用方与大模型推理服务（vLLM / Tensor
 | **Grafana 看板** | ✅ P4 | `deploy/grafana/dashboards/routecache-dashboard.json`（23 面板），compose 一键预装，无需手工导入 |
 | 语义缓存（L3 / ECHO-32） | ❌ | 决赛主线的下一阶段实现，当前尚未交付；面向 32K 长上下文先影子验证，达标后正式命中 |
 
+### 决赛证据口径
+
+决赛性能结论只采用同一固定轨迹下的交替 A/B 数据：50% 重复请求、50% 随机新请求、每面连续 10 分钟，并保存真实后端参数、脱敏配置快照和原始 CSV。P99 TTFT 与 P99 TPOT 必须分开报告；前缀亲和的收益须使用多前缀负载并同时检查 TPOT，不能只展示 prefill 改善。
+
+缓存的 `HIT`（精确响应回放）与 `MERGED`（SingleFlight 合并）分开统计。精确响应缓存命中率是 `HIT / (HIT + MERGED + MISS)`，`MERGED / (...)` 是合并比例，`(HIT + MERGED) / (...)` 才是免后端推理比例；三者不得混成一个“命中率”。引擎侧 Prefix Cache 的 token 命中率另列，且在完成 shadow 校准前不参与亲和权重计算。
+
 ### 关键修复：客户端取消不再被当成后端故障
 
 这是本项目最重要的一次排障，现象与根因相距极远：
@@ -438,12 +444,13 @@ pwsh -File tests\p5-strict-pairs.ps1
 python -m locust -f tools\locustfile.py --host http://127.0.0.1:8080 `
        --headless -u 40 -r 5 -t 3m --csv artifacts\locust_gateway
 
-# 上述脚本跑完后，重新生成报告图表与两份文档
-python ..\tools\make_figures.py
-python ..\tools\build_design_report.py
-python ..\tools\build_test_report.py
-pwsh -File ..\tools\convert_to_pdf.ps1
-python ..\tools\verify_deliverables.py    # 校验 docx/PDF/关键数字
+# 上述脚本跑完后，按 tools/documents/README.md 的「方案同步工作流」更新交付材料
+$env:MAAS_GATEWAY_PROJECT_ROOT = (Resolve-Path '.').Path
+python tools/documents/build_project_plan.py        # 生成 docs/deliverables/competition-plan-v1.3.docx 与同名同步清单
+python tools/documents/verify_project_plan_sync.py  # 校验来源指纹、DOCX 正文指纹与缓存语义断言
+# 说明：正式《设计报告》《测试与性能分析报告》的 Word/PDF、图表生成与 PDF 转换脚本
+# 目前仓库内并不存在（对应 ADR「题面交付要求复核」的“另行制作”“尚缺正式独立报告”），
+# 因此此处不再列出；补齐时新增到 tools/documents/ 并同步 docs/interfaces/tooling.md。
 ```
 
 > **关于 `-race`**：`tests/run-all.ps1` 会先探测竞态检测器是否可用。

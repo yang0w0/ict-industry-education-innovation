@@ -123,3 +123,24 @@ cache:
     deny_stream: false                  # 流式可缓存（收集完整内容后回放）
     sensitive_bypass_only: false        # 命中敏感规则直接不缓存
     max_cacheable_tokens: 0             # 0 表示不限制
+  # ECHO-32 参数已冻结，当前功能尚未实现，因此所有现有场景保持关闭。
+  l3:
+    enabled: false
+    mode: "shadow"
+    knowledge_revision: ""
+    context_window_tokens: 32768
+    chunk_tokens: 2048
+    chunk_overlap_tokens: 256
+    dense_candidates: 20
+    sparse_candidates: 20
+    fused_candidates: 10
+    rerank_candidates: 5
+    query_budget_ms: 80
+    profile_queue_capacity: 1024
+    max_entries: 10000
+    ttl_seconds: 86400
+    shadow_sample_ratio: 1.0
+    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
+    embedding: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
+    vector_store: {driver: "memory", address: "", collection: "", api_key: ""}
+    reranker: {endpoint: "", model: "", api_key: "", timeout_ms: 50}

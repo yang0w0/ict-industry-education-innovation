@@ -12,8 +12,10 @@
 #     nocache  缓存关、亲和开   → 只有调度与亲和
 #     noaff    缓存开、亲和关   → 只有缓存与调度
 #
-#   三者的差值就是把收益归因到各组件。Baseline 的数值由
-#   tests/p5-benchmark.ps1 提供（同一个速率、同一套复位流程）。
+#   三者的差值就是把收益归因到各组件。每一面同时报告 TTFT 与 TPOT：
+#   亲和可能减少 prefill，却因热点收敛恶化 decode；只看 TTFT 会漏掉
+#   与决赛 TPOT 指标相反的副作用。前缀池必须大于 1，否则所有实例都能
+#   预热同一个前缀，亲和 ON/OFF 没有可归因的差异。
 #
 # 用法：
 #   pwsh -File tests/ablation-attribution.ps1 -Rate 50 -Rounds 2
@@ -28,6 +30,7 @@ param(
     [int]$DatasetSize = 100,
     [int]$MaxTokens = 48,
     [int]$SystemPromptRepeats = 30,
+    [int]$PrefixPool = 4,
     # 只跑指定配置（逗号分隔），便于分批执行。默认全跑。
     [string[]]$Only = @()
 )
@@ -72,7 +75,8 @@ if ($Only.Count -gt 0) {
 }
 
 Write-Host "`n########## 归因消融 ##########" -ForegroundColor Cyan
-Write-Host "速率=$Rate req/s  单轮=$Duration  轮数=$Rounds  并发=$Concurrency（worker 数）"
+if ($PrefixPool -lt 2) { throw "归因消融的 PrefixPool 必须 >= 2；单前缀无法验证亲和收益。" }
+Write-Host "速率=$Rate req/s  单轮=$Duration  轮数=$Rounds  并发=$Concurrency（worker 数） 前缀池=$PrefixPool"
 Write-Host "注：并发数必须远大于 速率×单请求耗时，否则开环速率会被 worker 数截断。`n"
 
 function Restart-Gateway {
@@ -131,26 +135,33 @@ foreach ($p in $Profiles) {
         & $LoadGen -url $GatewayURL -key $Key -label "ablate_$($p.Name)_r$round" `
             -concurrency $Concurrency -duration $Duration -warmup $Warmup `
             -repeat-ratio 0.5 -dataset-size $DatasetSize -max-tokens $MaxTokens `
-            -system-prompt-repeats $SystemPromptRepeats -tenant $Tenant `
+            -system-prompt-repeats $SystemPromptRepeats -prefix-pool $PrefixPool -tenant $Tenant `
             -rps $Rate -csv $csv -quiet 2>&1 | Out-Null
         $j = Get-Content ($csv -replace '\.csv$', '_summary.json') -Raw | ConvertFrom-Json
         $cacheable = [int]$j.cache.hit + [int]$j.cache.merged + [int]$j.cache.miss
-        $hitRate = if ($cacheable -gt 0) { ([int]$j.cache.hit + [int]$j.cache.merged) / $cacheable } else { 0 }
+        # HIT 是精确响应缓存回放；MERGED 是同键并发合并，两者不得在报告中混称为“命中”。
+        $exactHitRate = if ($cacheable -gt 0) { [int]$j.cache.hit / $cacheable } else { 0 }
+        $mergedRate = if ($cacheable -gt 0) { [int]$j.cache.merged / $cacheable } else { 0 }
+        $backendAvoidanceRate = $exactHitRate + $mergedRate
         $row = [pscustomobject]@{
             profile = $p.Name
             round   = $round
-            p50     = [math]::Round([double]$j.ttft_ms.p50, 1)
-            p99     = [math]::Round([double]$j.ttft_ms.p99, 1)
-            mean    = [math]::Round([double]$j.ttft_ms.mean, 1)
+            ttft_p50 = [math]::Round([double]$j.ttft_ms.p50, 1)
+            ttft_p99 = [math]::Round([double]$j.ttft_ms.p99, 1)
+            ttft_mean = [math]::Round([double]$j.ttft_ms.mean, 1)
+            tpot_p50 = [math]::Round([double]$j.tpot_ms.p50, 2)
+            tpot_p99 = [math]::Round([double]$j.tpot_ms.p99, 2)
+            tpot_mean = [math]::Round([double]$j.tpot_ms.mean, 2)
             qps     = [math]::Round([double]$j.qps, 2)
             rate_ok = $j.rate_ok
-            hit     = [int]$j.cache.hit
-            hitrate = [math]::Round($hitRate, 4)
+            exact_hit_rate = [math]::Round($exactHitRate, 4)
+            merged_rate = [math]::Round($mergedRate, 4)
+            backend_avoidance_rate = [math]::Round($backendAvoidanceRate, 4)
             failed  = [int]$j.failed
         }
         $rows += $row
-        Write-Host ("  r{0}: P50={1,7:N1}  P99={2,7:N1}  mean={3,6:N1}  {4,6:N2} req/s  命中率={5,5:P1}  失败={6}  rate_ok={7}" -f `
-            $round, $row.p50, $row.p99, $row.mean, $row.qps, $row.hitrate, $row.failed, $row.rate_ok)
+        Write-Host ("  r{0}: TTFT P99={1,7:N1}ms  TPOT P99={2,6:N2}ms  {3,6:N2} req/s  精确命中={4,5:P1}  合并={5,5:P1}  免推理={6,5:P1}  失败={7}  rate_ok={8}" -f `
+            $round, $row.ttft_p99, $row.tpot_p99, $row.qps, $row.exact_hit_rate, $row.merged_rate, $row.backend_avoidance_rate, $row.failed, $row.rate_ok)
     }
 }
 
@@ -160,11 +171,16 @@ $summary = $rows | Group-Object profile | ForEach-Object {
     [pscustomobject]@{
         profile = $_.Name
         rounds  = $g.Count
-        p50     = [math]::Round(($g | Measure-Object -Property p50 -Average).Average, 1)
-        p99     = [math]::Round(($g | Measure-Object -Property p99 -Average).Average, 1)
-        mean    = [math]::Round(($g | Measure-Object -Property mean -Average).Average, 1)
+        ttft_p50 = [math]::Round(($g | Measure-Object -Property ttft_p50 -Average).Average, 1)
+        ttft_p99 = [math]::Round(($g | Measure-Object -Property ttft_p99 -Average).Average, 1)
+        ttft_mean = [math]::Round(($g | Measure-Object -Property ttft_mean -Average).Average, 1)
+        tpot_p50 = [math]::Round(($g | Measure-Object -Property tpot_p50 -Average).Average, 2)
+        tpot_p99 = [math]::Round(($g | Measure-Object -Property tpot_p99 -Average).Average, 2)
+        tpot_mean = [math]::Round(($g | Measure-Object -Property tpot_mean -Average).Average, 2)
         qps     = [math]::Round(($g | Measure-Object -Property qps -Average).Average, 2)
-        hitrate = [math]::Round(($g | Measure-Object -Property hitrate -Average).Average, 4)
+        exact_hit_rate = [math]::Round(($g | Measure-Object -Property exact_hit_rate -Average).Average, 4)
+        merged_rate = [math]::Round(($g | Measure-Object -Property merged_rate -Average).Average, 4)
+        backend_avoidance_rate = [math]::Round(($g | Measure-Object -Property backend_avoidance_rate -Average).Average, 4)
         failed  = ($g | Measure-Object -Property failed -Sum).Sum
     }
 }
@@ -173,15 +189,16 @@ $summary | Format-Table -AutoSize
 # 归因：以 full 为基准，看关掉每个组件会损失多少。
 $full = $summary | Where-Object { $_.profile -eq 'full' }
 if ($full) {
-    Write-Host "--- 归因（相对完整配置的 P99 变化）---" -ForegroundColor Yellow
+    Write-Host "--- 归因（相对完整配置的 P99 变化；正值表示完整配置更低）---" -ForegroundColor Yellow
     foreach ($s in $summary) {
         if ($s.profile -eq 'full') { continue }
-        $delta = ($s.p99 - $full.p99) / $full.p99 * 100
+        $ttftDelta = ($s.ttft_p99 - $full.ttft_p99) / $full.ttft_p99 * 100
+        $tpotDelta = ($s.tpot_p99 - $full.tpot_p99) / $full.tpot_p99 * 100
         # 格式串里不能用 {2,+6:N1}：.NET 的自定义数字格式不认这种写法，
         # 会抛 "Input string was not in a correct format"。
         # 正负号用 "+0.0;-0.0" 这类分段格式表达。
-        Write-Host ("  关闭后 {0,-8}：P99 {1,7:N1} ms（{2:+0.0;-0.0}%）  说明该组件在该负载下{3}" -f `
-            $s.profile, $s.p99, $delta, $(if ($delta -gt 3) { '有实质贡献' } else { '贡献不显著' }))
+        Write-Host ("  关闭后 {0,-8}：TTFT P99 {1,7:N1}ms（{2:+0.0;-0.0}%） TPOT P99 {3,6:N2}ms（{4:+0.0;-0.0}%）" -f `
+            $s.profile, $s.ttft_p99, $ttftDelta, $s.tpot_p99, $tpotDelta)
     }
 }
 
@@ -192,6 +209,8 @@ $outPath = "$ArtifactsDir/ablation_attribution.json"
     duration     = $Duration
     rounds       = $Rounds
     concurrency  = $Concurrency
+    prefix_pool  = $PrefixPool
+    cache_terms  = @{ exact_response_hit = 'HIT / (HIT + MERGED + MISS)'; singleflight_merged = 'MERGED / (HIT + MERGED + MISS)'; backend_avoidance = '(HIT + MERGED) / (HIT + MERGED + MISS)' }
     per_round    = $rows
     summary      = $summary
 } | ConvertTo-Json -Depth 8 | Set-Content -Path $outPath -Encoding UTF8

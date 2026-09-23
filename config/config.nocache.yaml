@@ -105,8 +105,8 @@ cache:
       counters: 16384
       reset_after: 100000
   l2:
-    driver: "memory"       # memory（内嵌，零依赖）| redis（尚未接入）
-    ttl_seconds: 1800      # 跨副本共享层：覆盖更长的时间窗
+    driver: "memory"       # 缓存关闭时的单机消融基线；redis 已接入，真实多副本决赛使用 config.real.replica.yaml
+    ttl_seconds: 1800      # 缓存关闭时不参与业务；保留完整配置骨架供对照
     redis_addr: ""
   # 可缓存性门控。默认值已经很保守，这里显式写出来是为了让评审
   # 一眼看到"哪些请求不被缓存"是经过配置的设计决策，而不是遗漏。
@@ -117,3 +117,23 @@ cache:
     deny_stream: false                  # 流式可缓存（收集完整内容后回放）
     sensitive_bypass_only: false        # 命中敏感规则直接不缓存
     max_cacheable_tokens: 0             # 0 表示不限制
+  l3:
+    enabled: false
+    mode: "shadow"
+    knowledge_revision: ""
+    context_window_tokens: 32768
+    chunk_tokens: 2048
+    chunk_overlap_tokens: 256
+    dense_candidates: 20
+    sparse_candidates: 20
+    fused_candidates: 10
+    rerank_candidates: 5
+    query_budget_ms: 80
+    profile_queue_capacity: 1024
+    max_entries: 10000
+    ttl_seconds: 86400
+    shadow_sample_ratio: 1.0
+    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
+    embedding: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
+    vector_store: {driver: "memory", address: "", collection: "", api_key: ""}
+    reranker: {endpoint: "", model: "", api_key: "", timeout_ms: 50}

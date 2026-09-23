@@ -32,6 +32,9 @@ REQUIRED_TERMS = {
         "Redis Pub/Sub",
         "ECHO-32 长上下文语义缓存",
         "50% 语义复述",
+        "决赛证据链修订",
+        "SingleFlight 合并比例",
+        "shadow 校准",
     ),
     "docs/interfaces/cache.md": (
         "缓存结果始终先写入 L2",
@@ -47,6 +50,7 @@ REQUIRED_TERMS = {
         "Redis Pub/Sub",
         "ECHO-32（Evidence-Constrained Hybrid Optimization）",
         "上线先 shadow",
+        "精确 HIT、MERGED 和免后端推理比例不混称为命中",
     ),
 }
 DOCUMENT_REQUIRED_TERMS = (
@@ -57,6 +61,7 @@ DOCUMENT_REQUIRED_TERMS = (
     "Redis Pub/Sub",
     "ECHO-32（Evidence-Constrained Hybrid Optimization）",
     "上线先 shadow",
+    "精确 HIT、MERGED 和免后端推理比例不混称为命中",
 )
 FORBIDDEN_TERMS = ("L2 命中会回填 L1",)
 

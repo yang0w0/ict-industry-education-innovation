@@ -52,7 +52,7 @@
 | 写法 | 语义 |
 | --- | --- |
 | `${VAR}` | 从环境变量读；**未设置则加载失败** |
-| `${VAR:-fallback}` | 从环境变量读；未设置时用 `fallback` |
+| `${VAR:-fallback}` | 从环境变量读；未设置时用 `fallback`（`fallback` 可以为空，`${VAR:-}` 合法展开为空字符串） |
 
 ```yaml
 auth:
@@ -76,7 +76,7 @@ auth:
 | `auth` | `AuthConfig` | 业务密钥、匿名开关、管理密钥、租户映射、可信代理 | M11 |
 | `models` | `[]ModelConfig` | 对外模型名 → 后端模型名 + 实例列表 | M4 / M7 / M11 |
 | `logging` | `LoggingConfig` | 日志级别、是否记访问日志 | M1 / M11 |
-| `cache` | `CacheConfig` | 多级缓存开关、L1/L2 参数、可缓存性策略 | M8 |
+| `cache` | `CacheConfig` | 多级缓存开关、L1/L2/L3 参数、可缓存性策略 | M8 |
 | `routing` | `RoutingConfig` | 调度权重与成本函数归一化参数 | M7 |
 | `breaker` | `BreakerConf` | 熔断阈值 | M4 |
 | `collector` | `CollectorConf` | 健康探测与指标采集间隔 | M5 |
@@ -132,6 +132,30 @@ auth:
 
 `enabled` 是指针语义：缺失表示“采用 M8 的默认策略”，显式 `false` 表示“关闭准入，恢复无条件写 L1”。这保证了默认升级与消融基线可以区分。
 
+`cache.l3`（ECHO-32 长上下文语义缓存）：
+
+L3 目前尚未实现；本节先冻结它的配置契约，供 M8、M2、M11 与 M12 按同一组参数并行实现。**L3 缺失或 `enabled: false` 时不得创建影子任务、外部连接或返回语义命中**。配置存在不等于功能已交付。
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | 缺省 `false` | L3 总开关；启用时必须同时 `cache.enabled: true`。 |
+| `mode` | `shadow` / `enforce`；启用时必填 | `shadow` 只记录候选、分数与评估，**绝不返回缓存答案**；`enforce` 才允许经全部安全门控后返回答案。 |
+| `knowledge_revision` | 启用时必填，非空字符串 | 检索语料、系统提示词或知识快照的版本边界；变更时必须更新，避免跨版本命中。 |
+| `context_window_tokens` | 启用时正整数；样例 32768 | 标定上下文窗口，单位 token；不应由实现写死。 |
+| `chunk_tokens` / `chunk_overlap_tokens` | 正整数 / 非负整数，且 overlap < chunk；样例 2048 / 256 | Context Profile 的分块长度与重叠量，单位 token。 |
+| `dense_candidates` / `sparse_candidates` / `fused_candidates` / `rerank_candidates` | 正整数；样例 20 / 20 / 10 / 5 | Dense、BM25、RRF 融合和交叉重排的候选上限；必须满足 `fused <= dense + sparse` 且 `rerank <= fused`。 |
+| `query_budget_ms` | 启用时正整数；样例 80 | 查询侧检索、融合与重排共享的延迟预算，超时必须 failure-open 回源。 |
+| `profile_queue_capacity` | 启用时正整数；样例 1024 | 异步 Context Profile 队列容量；满时丢弃本次 profile，而不是阻塞请求主链路。 |
+| `max_entries` / `ttl_seconds` | 启用时正整数；样例 10000 / 86400 | L3 元数据条目上限与保留时长（秒）。实际索引驱动的淘汰细节由 M8 实现，但不得忽略这两个上界。 |
+| `shadow_sample_ratio` | `[0,1]`；样例 1 | 符合资格的请求进入 shadow 评估的抽样比例；只影响观测成本，不影响语义正确性。 |
+| `score.question` / `evidence` / `session` / `slots` | 非负有限数；启用时四项之和必须为 1；样例 0.35 / 0.35 / 0.15 / 0.15 | 四项证据约束分数的权重。 |
+| `score.threshold` / `margin` | `(0,1]`；样例 0.92 / 0.08 | Top-1 总分阈值与 Top-1 对 Top-2 的最小安全间隔；任一不足都必须回源。 |
+| `embedding.endpoint` / `model` / `timeout_ms` | 启用时 endpoint（`http`/`https`）、model 非空，timeout 正整数；样例 50ms | 查询与异步 profile 的向量服务。`api_key` 必须用环境变量注入。 |
+| `vector_store.driver` | `memory` / `qdrant` | `memory` 只允许 `shadow` 开发与单测；`enforce` 必须为 `qdrant`，并提供 `address`、`collection`。`api_key` 必须用环境变量注入。 |
+| `reranker.endpoint` / `model` / `timeout_ms` | 启用时 endpoint（`http`/`https`）、model 非空，timeout 正整数；样例 50ms | Top-N 交叉重排服务；`api_key` 必须用环境变量注入。 |
+
+启用 L3 时，`embedding`、`reranker` 的 endpoint 与 model 必填，且 `vector_store.driver` 只能为 `memory` 或 `qdrant`。M0 只校验配置完整性，**不探测网络、模型或索引**；连接失败、超时和 failure-open 语义属于 M8 的实现职责。
+
 `CumulativeShareMargin` 与 `LogDecisions` 是**指针类型**，语义必须区分：
 
 | 值 | `cumulative_share_margin` | `log_decisions` |
@@ -184,6 +208,7 @@ auth:
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-23 | 冻结 `cache.l3`（ECHO-32）的开关、shadow/enforce 模式、知识版本边界、32K 分块、Dense/BM25/RRF/重排候选数、预算与容量、四项证据分数、Embedding/Qdrant/重排服务配置及严格校验。默认关闭；L3 实现、指标、接入与装配由相应模块依据此契约并行完成。环境变量展开支持 `${VAR:-}` 的安全空默认值，供默认关闭的可选凭据使用。 |
 | 2026-09-23 | 真机样例中的模型路径占位符改用 YAML 单引号，保证 Windows 绝对路径的反斜杠在展开后不会触发 YAML 转义错误；新增回归测试。 |
 | 2026-09-23 | 配置冻结前补齐 `endpoints[].id` 的全局唯一性校验，并新增跨模型重复 ID 的回归测试；当前字段、默认值、严格校验语义与全部 YAML 样例据此冻结。 |
 | 2026-09-23 | `ModelConfig` 新增 `cache_revision` 作为缓存版本的单一配置来源；缺失时 `Validate` 回填 `backend_model` 以兼容旧配置，正式样例均显式填写。 |

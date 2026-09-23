@@ -44,6 +44,7 @@
 | `-duration` | 60s | 压测持续时长 |
 | `-warmup` | 10s | 预热时长（数据不计入统计，但仍落盘并标记） |
 | `-drain` | 5s | 阶段结束时等待在途请求跑完的宽限时长。**避免取消请求被网关误判为后端故障** |
+| `-repeat-ratio` | 0.5 | **重复请求占比**（赛题规定 `0.5`）。「50% 重复 + 50% 随机新」这一考察口径由它唯一决定；开环与轨迹两条路径都读它（`pickPrompt` / `pickTracePrompt`）。`deploy/docker-compose.yml` 的 demo profile 显式传值 |
 | `-dataset-size` | 200 | 重复请求集合大小 |
 | `-max-tokens` | 64 | 单请求最大输出 Token 数 |
 | `-stream` | true | 是否流式（**TPOT 需流式**） |
@@ -57,12 +58,13 @@
 
 #### 固定轨迹模式（推荐用于对照实验）
 
-| 参数 | 语义 |
-| --- | --- |
-| `-trace` | 回放这份 JSONL 轨迹（**与 `-rps`/`-duration` 的随机流量互斥**） |
-| `-trace-out` | **只生成**轨迹文件到该路径，不发压 |
-| `-trace-count` | 轨迹里计量段的请求条数（0 = 按 `-rps × -duration` 推导） |
-| `-trace-timeout` | 轨迹回放的兜底超时（默认 30min）。轨迹模式**不设窗口截断**，仅防单个请求挂死 |
+| 参数 | 默认值 | 语义 |
+| --- | --- | --- |
+| `-trace` | 空 | 回放这份 JSONL 轨迹（**与 `-rps`/`-duration` 的随机流量互斥**） |
+| `-trace-out` | 空 | **只生成**轨迹文件到该路径，不发压 |
+| `-trace-count` | 0 | 轨迹里计量段的请求条数（`0` = 按 `-rps × -duration` 推导） |
+| `-trace-seed` | 20260919 | 轨迹生成的**固定随机种子**（与墙钟无关）。它是「两面拿到逐字节相同的请求序列」得以成立的前提：换种子即换一批输入，对照实验两面必须用**同一个**种子 |
+| `-trace-timeout` | 30min | 轨迹回放的兜底超时。轨迹模式**不设窗口截断**，仅防单个请求挂死 |
 
 **为什么必须有轨迹模式**（它解决的是对照实验的合法性，不是性能）：
 
@@ -106,6 +108,18 @@ loadgen -trace <artifacts>/trace.jsonl -url http://127.0.0.1:8090 -label baselin
 | `dispatch_lag_ms` | **迟到量**：实际派发时刻相对计划时刻的偏差。轨迹模式下「这个面撑不住该速率」的直接证据 |
 
 `dispatch_lag_ms` 是本工具最有价值的一列：它把「跟不上」变成可度量的量，而不是靠事后猜。
+
+#### 决赛缓存与延迟报告口径
+
+`HIT` 与 `MERGED` 是两种不同收益，**不得相加后再称为“缓存命中率”**。最终报告和消融 JSON 必须以同一个可缓存请求分母 `HIT + MERGED + MISS` 同时列出：
+
+| 指标 | 公式 | 解释 |
+| --- | --- | --- |
+| 精确响应缓存命中率 | `HIT / (HIT + MERGED + MISS)` | 已有完整响应条目并直接回放 |
+| SingleFlight 合并比例 | `MERGED / (HIT + MERGED + MISS)` | 同键并发请求等待领导者结果，不是一次缓存读取 |
+| 免后端推理比例 | `(HIT + MERGED) / (HIT + MERGED + MISS)` | 对后端工作量的合并收益，可用于容量解释 |
+
+TTFT 与 TPOT 必须独立报告。前缀亲和的实证至少使用 `-prefix-pool 2` 或更大值；单前缀下每个实例都可能预热相同前缀，无法归因亲和效果。任何“亲和提升 TTFT”的结论，都须在同一轨迹上同时报告 TPOT，避免遗漏热点收敛造成的 decode 退化。
 
 ### `baseline` — 轮询基线网关
 
@@ -201,6 +215,8 @@ go run ./tools/structurecheck -root <绝对路径>
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-23 | 决赛证据链口径冻结：新增精确响应 `HIT`、SingleFlight `MERGED` 与免后端推理三项定义；明确 TTFT/TPOT 独立归因和亲和消融必须多前缀。既有 CSV 列与 JSON 计数不变，避免破坏已有数据解析；解释层不得再把 `HIT + MERGED` 命名为缓存命中率。 |
+| 2026-09-23 | 同步 `loadgen` 参数文档与实现（铁律 3）：主表补 `-repeat-ratio`（默认 `0.5`，开环与轨迹两条路径共用，`deploy/docker-compose.yml` 的 demo profile 正在传它）；轨迹表补 `-trace-seed`（默认 `20260919`）并把轨迹表由两列升为三列（参数 / 默认值 / 语义），使 `loadgen` 全部 **25** 个参数（主表 20 + 轨迹 5）的默认值都进入契约（首次编写时只写了 23 个，`-repeat-ratio` 与 `-trace-seed` 漏登记）。同时核对 `-key`：默认值与实现一致（`sk-dev-local-only`，逐字节相同，git 历史中从未变更），本次**未**改动；仅记录一个易混点——`deploy/docker-compose.yml` 的 demo profile 会用 `${ROUTECACHE_API_KEY:-sk-docker-demo}` 覆盖它，故容器演示里的有效 Key 与默认值不同。 |
 | 2026-09-23 | 方案同步门禁新增 ECHO-32 的“决赛主线、当前未实现”状态断言，避免材料把实施计划写成已交付能力。 |
 | 2026-09-23 | 新增竞赛方案同步门禁：生成器写 `competition-plan-v1.3.sync.json` 记录来源与 Word 正文指纹；`verify_project_plan_sync.py` 校验缓存契约、生成源、DOCX 和旧表述，并由 CI 执行。 |
 | 2026-09-22 | 修复 D11：初赛压测 Mock 参数与统一实验基准 16 / 200 对齐；材料生成器同步改用「参数已统一、需留存快照」的表述。 |

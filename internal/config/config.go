@@ -358,6 +358,9 @@ type CacheConfig struct {
 	Enabled bool     `yaml:"enabled"`
 	L1      L1Config `yaml:"l1"`
 	L2      L2Config `yaml:"l2"`
+	// L3 是 ECHO-32 长上下文语义缓存的配置。nil 表示本轮不装配 L3；
+	// 即使填了完整块，Enabled=false 也只冻结参数，不允许产生影子记录或命中。
+	L3 *SemanticCacheConfig `yaml:"l3"`
 	// Policy 是可缓存性门控覆盖项。留空则使用代码中的保守默认值
 	// （temperature>0 与带工具调用的请求不缓存）。
 	Policy *CachePolicyConfig `yaml:"policy"`
@@ -421,6 +424,73 @@ type L2Config struct {
 	LockTTLSeconds int `yaml:"lock_ttl_seconds"`
 }
 
+// SemanticCacheConfig 是 ECHO-32 语义缓存的跨模块配置契约。
+//
+// 它只描述参数，不选择或初始化任何外部服务。M8 消费它实现检索与缓存，
+// M12 负责装配；M0 不进行网络访问。enabled 缺省为 false，避免未完成的
+// 语义检索在升级配置后意外进入请求路径。
+type SemanticCacheConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Mode 只能是 shadow 或 enforce。shadow 只记录候选与评估，不返回语义缓存答案。
+	Mode string `yaml:"mode"`
+	// KnowledgeRevision 是检索语料、系统提示词或知识快照的版本边界；启用时必填。
+	KnowledgeRevision string `yaml:"knowledge_revision"`
+
+	ContextWindowTokens  int                       `yaml:"context_window_tokens"`
+	ChunkTokens          int                       `yaml:"chunk_tokens"`
+	ChunkOverlapTokens   int                       `yaml:"chunk_overlap_tokens"`
+	DenseCandidates      int                       `yaml:"dense_candidates"`
+	SparseCandidates     int                       `yaml:"sparse_candidates"`
+	FusedCandidates      int                       `yaml:"fused_candidates"`
+	RerankCandidates     int                       `yaml:"rerank_candidates"`
+	QueryBudgetMS        int                       `yaml:"query_budget_ms"`
+	ProfileQueueCapacity int                       `yaml:"profile_queue_capacity"`
+	MaxEntries           int                       `yaml:"max_entries"`
+	TTLSeconds           int                       `yaml:"ttl_seconds"`
+	ShadowSampleRatio    float64                   `yaml:"shadow_sample_ratio"`
+	Score                SemanticScoreConfig       `yaml:"score"`
+	Embedding            SemanticEmbeddingConfig   `yaml:"embedding"`
+	VectorStore          SemanticVectorStoreConfig `yaml:"vector_store"`
+	Reranker             SemanticRerankerConfig    `yaml:"reranker"`
+}
+
+// SemanticScoreConfig 是证据约束判定的四项分数与安全阈值。
+// 四个权重在启用 L3 时必须全部非负且和为 1。
+type SemanticScoreConfig struct {
+	Question  float64 `yaml:"question"`
+	Evidence  float64 `yaml:"evidence"`
+	Session   float64 `yaml:"session"`
+	Slots     float64 `yaml:"slots"`
+	Threshold float64 `yaml:"threshold"`
+	Margin    float64 `yaml:"margin"`
+}
+
+// SemanticEmbeddingConfig 描述查询和异步 Context Profile 使用的向量服务。
+// API key 必须由环境变量展开，不能直接写入仓库配置。
+type SemanticEmbeddingConfig struct {
+	Endpoint  string `yaml:"endpoint"`
+	Model     string `yaml:"model"`
+	APIKey    string `yaml:"api_key"`
+	TimeoutMS int    `yaml:"timeout_ms"`
+}
+
+// SemanticVectorStoreConfig 描述语义索引。driver=memory 仅允许 shadow 开发与单元测试；
+// enforce 必须使用 qdrant，以保证重启后索引与版本边界可追溯。
+type SemanticVectorStoreConfig struct {
+	Driver     string `yaml:"driver"`
+	Address    string `yaml:"address"`
+	Collection string `yaml:"collection"`
+	APIKey     string `yaml:"api_key"`
+}
+
+// SemanticRerankerConfig 描述 Top-N 候选的交叉重排服务。
+type SemanticRerankerConfig struct {
+	Endpoint  string `yaml:"endpoint"`
+	Model     string `yaml:"model"`
+	APIKey    string `yaml:"api_key"`
+	TimeoutMS int    `yaml:"timeout_ms"`
+}
+
 // Load 读取配置文件，展开环境变量占位符，并完成校验。
 func Load(path string) (*Config, error) {
 	raw, err := os.ReadFile(path)
@@ -456,7 +526,10 @@ func expandEnv(s string) (string, error) {
 		if v, ok := os.LookupEnv(name); ok {
 			return v
 		}
-		if groups[2] != "" {
+		// `:-` 后可以合法地为空（例如功能默认关闭时的可选凭据）。
+		// 不能只判断 groups[2] 是否非空，否则 `${OPTIONAL:-}` 会被误报为
+		// 缺失环境变量，无法表达“缺失时安全地使用空字符串”。
+		if strings.Contains(m, ":-") {
 			return groups[2]
 		}
 		missing = append(missing, name)
@@ -554,6 +627,107 @@ func (c *Config) Validate() error {
 		}
 		if a.ResetAfter < 0 {
 			errs = append(errs, errors.New("cache.l1.admission.reset_after 不能为负数"))
+		}
+	}
+	if l3 := c.Cache.L3; l3 != nil {
+		switch l3.Mode {
+		case "", "shadow", "enforce":
+		default:
+			errs = append(errs, fmt.Errorf("cache.l3.mode 取值非法: %q（可选 shadow / enforce）", l3.Mode))
+		}
+		if l3.Enabled && !c.Cache.Enabled {
+			errs = append(errs, errors.New("cache.l3.enabled=true 时必须同时启用 cache.enabled"))
+		}
+		for _, item := range []struct {
+			name string
+			val  int
+		}{
+			{"cache.l3.context_window_tokens", l3.ContextWindowTokens},
+			{"cache.l3.chunk_tokens", l3.ChunkTokens},
+			{"cache.l3.chunk_overlap_tokens", l3.ChunkOverlapTokens},
+			{"cache.l3.dense_candidates", l3.DenseCandidates},
+			{"cache.l3.sparse_candidates", l3.SparseCandidates},
+			{"cache.l3.fused_candidates", l3.FusedCandidates},
+			{"cache.l3.rerank_candidates", l3.RerankCandidates},
+			{"cache.l3.query_budget_ms", l3.QueryBudgetMS},
+			{"cache.l3.profile_queue_capacity", l3.ProfileQueueCapacity},
+			{"cache.l3.max_entries", l3.MaxEntries},
+			{"cache.l3.ttl_seconds", l3.TTLSeconds},
+			{"cache.l3.embedding.timeout_ms", l3.Embedding.TimeoutMS},
+			{"cache.l3.reranker.timeout_ms", l3.Reranker.TimeoutMS},
+		} {
+			if item.val < 0 {
+				errs = append(errs, fmt.Errorf("%s 不能为负数", item.name))
+			}
+		}
+		if l3.ShadowSampleRatio < 0 || l3.ShadowSampleRatio > 1 || math.IsNaN(l3.ShadowSampleRatio) || math.IsInf(l3.ShadowSampleRatio, 0) {
+			errs = append(errs, fmt.Errorf("cache.l3.shadow_sample_ratio 必须在 [0,1] 之间，实际 %v", l3.ShadowSampleRatio))
+		}
+		for _, item := range []struct {
+			name string
+			val  float64
+		}{
+			{"cache.l3.score.question", l3.Score.Question},
+			{"cache.l3.score.evidence", l3.Score.Evidence},
+			{"cache.l3.score.session", l3.Score.Session},
+			{"cache.l3.score.slots", l3.Score.Slots},
+			{"cache.l3.score.threshold", l3.Score.Threshold},
+			{"cache.l3.score.margin", l3.Score.Margin},
+		} {
+			if item.val < 0 || math.IsNaN(item.val) || math.IsInf(item.val, 0) {
+				errs = append(errs, fmt.Errorf("%s 必须为非负有限数，实际 %v", item.name, item.val))
+			}
+		}
+		if l3.Enabled {
+			if strings.TrimSpace(l3.KnowledgeRevision) == "" {
+				errs = append(errs, errors.New("cache.l3.enabled=true 时必须配置 cache.l3.knowledge_revision"))
+			}
+			if l3.Mode != "shadow" && l3.Mode != "enforce" {
+				errs = append(errs, errors.New("cache.l3.enabled=true 时必须显式配置 cache.l3.mode"))
+			}
+			if l3.ContextWindowTokens <= 0 || l3.ChunkTokens <= 0 || l3.ChunkOverlapTokens >= l3.ChunkTokens ||
+				l3.DenseCandidates <= 0 || l3.SparseCandidates <= 0 || l3.FusedCandidates <= 0 || l3.RerankCandidates <= 0 ||
+				l3.QueryBudgetMS <= 0 || l3.ProfileQueueCapacity <= 0 || l3.MaxEntries <= 0 || l3.TTLSeconds <= 0 ||
+				l3.Embedding.TimeoutMS <= 0 || l3.Reranker.TimeoutMS <= 0 {
+				errs = append(errs, errors.New("cache.l3.enabled=true 时所有容量、候选数、预算和超时必须为正数，且 chunk_overlap_tokens 必须小于 chunk_tokens"))
+			}
+			if l3.FusedCandidates > l3.DenseCandidates+l3.SparseCandidates || l3.RerankCandidates > l3.FusedCandidates {
+				errs = append(errs, errors.New("cache.l3 候选数必须满足 fused_candidates <= dense_candidates + sparse_candidates 且 rerank_candidates <= fused_candidates"))
+			}
+			if l3.Score.Threshold <= 0 || l3.Score.Threshold > 1 || l3.Score.Margin <= 0 || l3.Score.Margin > 1 {
+				errs = append(errs, errors.New("cache.l3.score.threshold 与 margin 必须在 (0,1] 之间"))
+			}
+			weights := l3.Score.Question + l3.Score.Evidence + l3.Score.Session + l3.Score.Slots
+			if math.Abs(weights-1) > 1e-9 {
+				errs = append(errs, fmt.Errorf("cache.l3.score 四项权重之和必须为 1，实际 %v", weights))
+			}
+			if strings.TrimSpace(l3.Embedding.Endpoint) == "" || strings.TrimSpace(l3.Embedding.Model) == "" ||
+				strings.TrimSpace(l3.Reranker.Endpoint) == "" || strings.TrimSpace(l3.Reranker.Model) == "" {
+				errs = append(errs, errors.New("cache.l3.enabled=true 时必须配置 embedding 与 reranker 的 endpoint 和 model"))
+			}
+			for _, item := range []struct {
+				name string
+				url  string
+			}{
+				{"cache.l3.embedding.endpoint", l3.Embedding.Endpoint},
+				{"cache.l3.reranker.endpoint", l3.Reranker.Endpoint},
+			} {
+				if item.url != "" && !strings.HasPrefix(item.url, "http://") && !strings.HasPrefix(item.url, "https://") {
+					errs = append(errs, fmt.Errorf("%s 必须是 http/https 地址: %q", item.name, item.url))
+				}
+			}
+			switch l3.VectorStore.Driver {
+			case "memory":
+				if l3.Mode == "enforce" {
+					errs = append(errs, errors.New("cache.l3.mode=enforce 不允许使用 memory vector_store"))
+				}
+			case "qdrant":
+				if strings.TrimSpace(l3.VectorStore.Address) == "" || strings.TrimSpace(l3.VectorStore.Collection) == "" {
+					errs = append(errs, errors.New("cache.l3.vector_store.driver=qdrant 时必须配置 address 和 collection"))
+				}
+			default:
+				errs = append(errs, fmt.Errorf("cache.l3.vector_store.driver 取值非法: %q（可选 memory / qdrant）", l3.VectorStore.Driver))
+			}
 		}
 	}
 

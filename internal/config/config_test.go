@@ -104,6 +104,123 @@ cache:
 	}
 }
 
+func TestLoadSemanticCacheConfig(t *testing.T) {
+	cfg, err := Load(writeTemp(t, validConfig+`
+cache:
+  enabled: true
+  l3:
+    enabled: true
+    mode: "shadow"
+    knowledge_revision: "kb-2026-09-23-r1"
+    context_window_tokens: 32768
+    chunk_tokens: 2048
+    chunk_overlap_tokens: 256
+    dense_candidates: 20
+    sparse_candidates: 20
+    fused_candidates: 10
+    rerank_candidates: 5
+    query_budget_ms: 80
+    profile_queue_capacity: 1024
+    max_entries: 10000
+    ttl_seconds: 86400
+    shadow_sample_ratio: 1
+    score:
+      question: 0.35
+      evidence: 0.35
+      session: 0.15
+      slots: 0.15
+      threshold: 0.92
+      margin: 0.08
+    embedding:
+      endpoint: "http://127.0.0.1:8100"
+      model: "bge-m3"
+      timeout_ms: 50
+    vector_store:
+      driver: "memory"
+    reranker:
+      endpoint: "http://127.0.0.1:8101"
+      model: "bge-reranker-v2-m3"
+      timeout_ms: 50
+`))
+	if err != nil {
+		t.Fatalf("加载 L3 语义缓存配置失败: %v", err)
+	}
+	if cfg.Cache.L3 == nil || !cfg.Cache.L3.Enabled || cfg.Cache.L3.Mode != "shadow" || cfg.Cache.L3.RerankCandidates != 5 {
+		t.Fatalf("L3 语义缓存配置未按预期加载: %+v", cfg.Cache.L3)
+	}
+}
+
+func TestRejectsUnsafeSemanticCacheConfig(t *testing.T) {
+	_, err := Load(writeTemp(t, validConfig+`
+cache:
+  enabled: true
+  l3:
+    enabled: true
+    mode: "enforce"
+    knowledge_revision: "kb-r1"
+    context_window_tokens: 32768
+    chunk_tokens: 2048
+    chunk_overlap_tokens: 256
+    dense_candidates: 20
+    sparse_candidates: 20
+    fused_candidates: 10
+    rerank_candidates: 5
+    query_budget_ms: 80
+    profile_queue_capacity: 1024
+    max_entries: 10000
+    ttl_seconds: 86400
+    score:
+      question: 0.35
+      evidence: 0.35
+      session: 0.15
+      slots: 0.15
+      threshold: 0.92
+      margin: 0.08
+    embedding:
+      endpoint: "http://127.0.0.1:8100"
+      model: "bge-m3"
+      timeout_ms: 50
+    vector_store:
+      driver: "memory"
+    reranker:
+      endpoint: "http://127.0.0.1:8101"
+      model: "bge-reranker-v2-m3"
+      timeout_ms: 50
+`))
+	if err == nil || !strings.Contains(err.Error(), "memory vector_store") {
+		t.Fatalf("enforce + memory vector store 应被拒绝，实际错误: %v", err)
+	}
+}
+
+func TestRejectsInvalidSemanticServiceEndpoint(t *testing.T) {
+	_, err := Load(writeTemp(t, validConfig+`
+cache:
+  enabled: true
+  l3:
+    enabled: true
+    mode: "shadow"
+    knowledge_revision: "kb-r1"
+    context_window_tokens: 32768
+    chunk_tokens: 2048
+    chunk_overlap_tokens: 256
+    dense_candidates: 20
+    sparse_candidates: 20
+    fused_candidates: 10
+    rerank_candidates: 5
+    query_budget_ms: 80
+    profile_queue_capacity: 1024
+    max_entries: 10000
+    ttl_seconds: 86400
+    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
+    embedding: {endpoint: "localhost:8100", model: "bge-m3", timeout_ms: 50}
+    vector_store: {driver: "memory"}
+    reranker: {endpoint: "http://127.0.0.1:8101", model: "bge-reranker-v2-m3", timeout_ms: 50}
+`))
+	if err == nil || !strings.Contains(err.Error(), "embedding.endpoint") {
+		t.Fatalf("非法 L3 服务地址应被拒绝，实际错误: %v", err)
+	}
+}
+
 // TestUnknownFieldRejected 保证拼错的配置项会立即报错。
 // 静默忽略拼写错误是运维事故的常见来源：配置看起来改了，实际没生效。
 func TestUnknownFieldRejected(t *testing.T) {
@@ -243,6 +360,28 @@ models:
 	}
 	if got := cfg.Auth.APIKeys[0]; got != "sk-fallback" {
 		t.Errorf("应使用默认值 sk-fallback，实际 %q", got)
+	}
+}
+
+func TestEnvExpansionEmptyDefault(t *testing.T) {
+	os.Unsetenv("ROUTECACHE_ABSENT_OPTIONAL")
+	cfg, err := Load(writeTemp(t, `
+server:
+  listen: "127.0.0.1:8080"
+auth:
+  api_keys: ["${ROUTECACHE_ABSENT_OPTIONAL:-}"]
+  allow_anonymous: true
+models:
+  - name: "m1"
+    endpoints:
+      - id: "a"
+        url: "http://127.0.0.1:9001"
+`))
+	if err != nil {
+		t.Fatalf("空默认值应允许加载，实际失败: %v", err)
+	}
+	if got := cfg.Auth.APIKeys[0]; got != "" {
+		t.Errorf("空默认值应展开为空字符串，实际 %q", got)
 	}
 }
 

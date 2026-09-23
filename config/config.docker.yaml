@@ -35,6 +35,7 @@ models:
   # 与赛题点名的模型保持一致；backend_model 相同，因为 Mock 会原样回显。
   - name: "qwen2.5-14b-instruct"
     backend_model: "qwen2.5-14b-instruct"
+    cache_revision: "qwen2.5-14b-instruct-r1"
     max_context: 32768
     endpoints:
       # 两个实例**参数完全一致**：这样对照实验里缓存的收益才干净。
@@ -124,6 +125,12 @@ cache:
     # 进程内热缓存：吸收瞬时热点与同一批并发请求的重复。
     max_entries: 10000
     ttl_seconds: 30
+    # 只把已证明会复用的 L2 条目提升到 L1，避免随机请求挤掉本机热点。
+    admission:
+      enabled: true
+      min_frequency: 2
+      counters: 16384
+      reset_after: 100000
   l2:
     # 容器编排里挂了一个真实 Redis，因此这里用 redis 驱动，
     # 使"多级缓存"名副其实：L1 在进程内、L2 跨进程/跨副本共享。
@@ -144,4 +151,3 @@ cache:
     deny_stream: false                   # 流式可缓存（收集完整内容后回放）
     sensitive_bypass_only: false         # 命中敏感规则直接不缓存
     max_cacheable_tokens: 0              # 0 表示不限制
-

@@ -29,7 +29,7 @@ RouteCache Gateway 位于业务调用方与大模型推理服务（vLLM / Tensor
 | 两阶段动态调度 | ✅ P1 | 硬过滤 + 多因子成本评分 + 分差随机打散 |
 | 可解释决策日志 | ✅ P1 | 每次决策记录选中项、成本、剔除原因 |
 | 过载语义区分 | ✅ P5 | 全实例并发打满 → 503 + Retry-After；实例故障 → 502 |
-| **L1 进程内缓存** | ✅ P2 | LRU + TTL，命中约 2ms（对比未命中 317ms） |
+| **L1 进程内缓存** | ✅ P2 | LRU + TTL + 有界 TinyLFU 条件准入；过滤一次性扫描请求，保护本机热点 |
 | **L2 分布式缓存** | ✅ P2 | **真实 Redis 驱动**（跨副本共享 + 跨副本 SingleFlight + 分布式锁）；无 Redis 时可用 memory 驱动 |
 | **缓存键设计** | ✅ P2 | 租户/模型/版本/提示词/全部生成参数参与哈希 |
 | **SingleFlight 防击穿** | ✅ P2 | 50 并发相同请求 → 1 次后端推理 |
@@ -41,7 +41,7 @@ RouteCache Gateway 位于业务调用方与大模型推理服务（vLLM / Tensor
 | **租户级限流** | ✅ P4 | QPS + 并发双维度，429 带 Retry-After，租户隔离 |
 | **对照压测** | ✅ P5 | 开环 60 req/s 下 P99 TTFT 降低 87.5%、P99 TPOT 降低 63.6%（多轮交替复现，零失败） |
 | **Grafana 看板** | ✅ P4 | `deploy/grafana/dashboards/routecache-dashboard.json`（23 面板），compose 一键预装，无需手工导入 |
-| 语义缓存（L3） | ❌ | 可选能力，默认关闭，尚未实现（理由见设计报告 §5.5） |
+| 语义缓存（L3 / ECHO-32） | ❌ | 决赛主线的下一阶段实现，当前尚未交付；面向 32K 长上下文先影子验证，达标后正式命中 |
 
 ### 关键修复：客户端取消不再被当成后端故障
 
@@ -57,6 +57,12 @@ RouteCache Gateway 位于业务调用方与大模型推理服务（vLLM / Tensor
 - **效果**：倾斜 70/30 → 50.6/49.4，P99 925.9ms → 452.0ms，失败 6 → 0。
 
 回归测试见 `internal/registry/cancel_test.go`（3 个用例）。
+
+### L1 不是无条件回填：以有界频率保护本机热点
+
+L2 的价值是保存可复用结果，L1 的价值是服务**本机近期热点**；两者不能混为一谈。当前请求先写入 L2，每次可缓存访问由固定大小的 Count-Min Sketch 记录近期频率。L2 命中只有在频率达到默认两次、且不低于 L1 最旧候选的频率时才提升到 L1；首次或一次性请求停留在 L2，不会挤掉热点。
+
+这套准入策略使用固定内存并会周期性将计数减半，因此既不会因长尾 Key 无限增长，也不会让很久以前的热点永久占优。`cache.l1.admission.enabled: false` 可恢复旧的无条件写 L1 行为，用于与优化策略做同轨迹消融；`/debug/cache` 会输出 `l1_admissions` 与 `l1_rejected`，便于判断是否存在缓存污染。
 
 ### 多级缓存是真的多级：L2 走 Redis，跨副本共享
 
@@ -245,7 +251,7 @@ route_explain: "选中 mock-b (cost=0.0001, 策略=lowest_cost); 剔除 mock-a(�
 | 接入 | `requests_total`、`request_duration_seconds`、`ttft_seconds`、`tpot_seconds`、`tokens_total`、`inflight_requests`、`request_body_bytes` |
 | 缓存 | `cache_lookups_total`、`cache_layer_hits_total`、`cache_stores_total`、`cache_store_errors_total`、`cache_singleflight_merged_total`、`cache_entries`、`cache_evictions_total` |
 | 路由 | `route_decisions_total`、`route_cost`、`affinity_raw`、`affinity_gate` |
-| 治理 | `backend_rejected_total`、`instance_healthy`、`breaker_state`、`instance_inflight`、`instance_ewma_ttft_seconds`、`instance_gpu_usage_perc`、`instance_errors_total` |
+| 治理 | `backend_rejected_total`、`instance_healthy`、`breaker_state`、`instance_inflight`、`instance_ewma_ttft_seconds`、`instance_gpu_usage_ratio`、`instance_errors_total` |
 | 可靠性 | `rate_limited_total`、`retries_total`、`upstream_failures_total` |
 
 **标签基数控制**是一条硬约束：`requests_total` 的标签只有
@@ -325,8 +331,8 @@ Redis 与向量库都是可选加速项，接口隔离，装了才生效。
 #   $env:MAAS_GATEWAY_GO_BIN = "<absolute-path-to-go>\bin\go.exe"
 #   $env:Path = (Split-Path $env:MAAS_GATEWAY_GO_BIN) + ";" + $env:Path
 $env:GOPROXY = "https://goproxy.cn,direct"              # 国内网络需要镜像
-go build -o bin/gateway.exe      routecache/cmd/gateway
-go build -o bin/mock-backend.exe routecache/services/mock-backend
+go build -o bin/gateway.exe      maas-smart-gateway/cmd/gateway
+go build -o bin/mock-backend.exe maas-smart-gateway/services/mock-backend
 ```
 
 ### 2. 启动两个 Mock 后端（参数一致，用于缓存对照实验）
@@ -626,7 +632,7 @@ auth:
 | **P0** | OpenAI 兼容接入、SSE 透传、鉴权、错误码、结构化日志 | FR-01、FR-02、FR-07 | ✅ 已完成 |
 | **P1** | 注册中心、健康探测、熔断状态机、负载采集、两阶段成本评分、决策日志 | FR-04~FR-06、FR-12 | ✅ 已完成 |
 | **P2** | L1/L2 缓存、缓存键设计、SingleFlight、可缓存性门控、跨格式回放 | FR-08、FR-09 | ✅ 已完成 |
-| **P3** | 前缀亲和目录、负载门控的亲和奖励、过期与下线清理 | FR-10 | ✅ 已完成（语义缓存 L3 待做） |
+| **P3** | 前缀亲和目录、负载门控的亲和奖励、过期与下线清理 | FR-10 | ✅ 已完成；ECHO-32 语义缓存为决赛下一阶段实现 |
 | **P4** | Prometheus 指标、租户级限流、空闲租户回收、Grafana 看板 | FR-02、FR-13、NFR-07 | ✅ 已完成 |
 | **P5** | 负载扫描 + Baseline 对照 + 归因消融 + 亲和专项 + 长稳测试 + Locust 资产 | 测试与性能报告 | ✅ 已完成 |
 | **P6** | Docker 交付（含 Redis/Prometheus/Grafana + demo profile）、脱敏配置（D-05） | D-05 | ✅ 已完成 |
@@ -644,9 +650,7 @@ auth:
 2. **真机验证只到 1.5B 规模**。已在 llama.cpp + Qwen2.5-1.5B + RTX 4060 上跑通真机对照
    （同负载下 P99 TTFT 降低 39.6%），但赛题点名的 Qwen2.5-14B / DeepSeek-V3-33B
    需要更大显存，绝对数值必须重新标定。
-3. **语义缓存（L3）未实现**。它是 P3 的剩余部分：用向量相似度命中"措辞不同
-   但含义接近"的问题。默认必须是关闭的——误命中会直接返回错误答案，
-   属于一票否决级问题，启用前需要在独立问答集上验证精确率。
+3. **语义缓存（L3 / ECHO-32）未实现**。它是决赛主线的下一阶段：在 32K 长上下文中以证据约束判定“措辞不同但含义接近”的问题，不把相似直接当成相同。初次接入采用影子验证，达到独立问答集的精度门槛后再正式命中；运行时配置也尚未加入。
 4. **`-race` 在本机不可用**（mingw 8.1 过旧），单元测试的实际并发覆盖依赖
    Linux CI 补跑一次。
 5. **真机数据只有 1.5B 规模**。旧的一轮对照（每面约 600 请求、两轮）曾报出
@@ -877,7 +881,7 @@ llama.cpp 的指标名（实测自 `--metrics`）：`llamacpp:requests_processin
 多节点选路能力需要至少两个真实实例才能论证。
 
 **P1 / P2 未开始**：预计等待时间调度、缓存按字节限容、Redis 快速失败与熔断、
-前缀命中的真实校准、自适应 TTL、RuntimeSnapshot 原子热更新、语义缓存。
+前缀命中的真实校准、自适应 TTL、RuntimeSnapshot 原子热更新、ECHO-32 语义缓存。
 
 
 ## 环境要求

@@ -3,7 +3,7 @@ package routing
 import (
 	"testing"
 
-	"routecache/internal/registry"
+	"maas-smart-gateway/internal/registry"
 )
 
 // dispatchN 模拟 n 次派发到同一个实例，只走调度器的预留路径。

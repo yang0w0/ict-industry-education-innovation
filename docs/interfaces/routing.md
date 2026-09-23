@@ -46,7 +46,7 @@
 | `TieEpsilon` | 0.02 | 「分差极小」的判定阈值，区间内加权随机打散 |
 | `HysteresisBonus` | 0.0 | 给当前承载较多流量的节点的迟滞奖励，减少决策抖动 |
 | `ExplorationBonus` | 0.02 | 给长时间未被选中实例的探索奖励（约正常成本的 2%） |
-| `CumulativeShareMargin` | **0（关闭）** | 派发份额门控余量。⚠️ 见偏差 D9 |
+| `CumulativeShareMargin` | **0（关闭）** | 派发份额门控余量；显式配置正数才开启。 |
 | `ContextSafetyMarginTokens` | 128 | 上下文容量的安全余量 |
 | `ContextHardRatio` | 0.90 | 上下文硬过滤比例：请求需求 / 实例上限超过它即剔除 |
 
@@ -227,4 +227,5 @@ type AffinityProvider interface {
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-09-20 | 首次编写。冻结契约：两阶段调度（硬过滤 → 成本评分）；`DefaultWeights()` 前五项和为 1.0、`PrefixAffinity` 为减号奖励项；`DefaultConfig()` 的 11 项默认值（含 `CumulativeShareMargin = 0`、`ContextHardRatio = 0.90`、`ExplorationBonus = 0.02`）；`ErrNoEndpoint`（502）与 `ErrAllAtCapacity`（503/429）语义分离；`Lease` 必须配对释放且 `Commit`/`Cancel` 幂等、`Commit` 后 `Cancel` 不减计数；`Pick` 只读（除 `TryHalfOpen` 与预留）；`Decision.Candidates`/`Rejected` 不得删除；五个 `FilterReason` 字符串值为 M2 标签口径；`AffinityProvider` 返回值 0~1 且必须经负载门控缩放；`round_robin` 为不读信号的对照基线。已登记偏差 D9（`cumulative_share_margin` 默认 0，但 M0/M12 注释称 0.5）。 |
+| 2026-09-22 | 修复 D9：M0、M12 的 `cumulative_share_margin` 注释与本模块默认值统一为 0（关闭）。 |
+| 2026-09-20 | 首次编写。冻结契约：两阶段调度（硬过滤 → 成本评分）；`DefaultWeights()` 前五项和为 1.0、`PrefixAffinity` 为减号奖励项；`DefaultConfig()` 的 11 项默认值（含 `CumulativeShareMargin = 0`、`ContextHardRatio = 0.90`、`ExplorationBonus = 0.02`）；`ErrNoEndpoint`（502）与 `ErrAllAtCapacity`（503/429）语义分离；`Lease` 必须配对释放且 `Commit`/`Cancel` 幂等、`Commit` 后 `Cancel` 不减计数；`Pick` 只读（除 `TryHalfOpen` 与预留）；`Decision.Candidates`/`Rejected` 不得删除；五个 `FilterReason` 字符串值为 M2 标签口径；`AffinityProvider` 返回值 0~1 且必须经负载门控缩放；`round_robin` 为不读信号的对照基线。 |

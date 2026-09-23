@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -26,6 +27,12 @@ type Orchestrator struct {
 	l1 Store
 	l2 Store
 
+	// admission is the bounded frequency estimator used only for L2 → L1
+	// promotion. It never participates in cache-key construction or response
+	// selection, so an approximate estimate cannot affect correctness.
+	admission     *tinyLFU
+	admissionOpts L1AdmissionOptions
+
 	// 统计
 	lookups        atomic.Int64
 	hits           atomic.Int64
@@ -35,6 +42,15 @@ type Orchestrator struct {
 	storeErrors    atomic.Int64
 	singleflightOK atomic.Int64
 	layerHits      [2]atomic.Int64 // 0=L1, 1=L2
+	l1Admissions   atomic.Int64
+	l1Rejected     atomic.Int64
+
+	// activeVersions 是按模型生效的版本围栏。版本切换后，旧请求即使
+	// 晚于新版本完成，也只能写它自己的旧命名空间，且会被此围栏拒绝
+	// 回填 L1/L2，绝不能污染当前版本。
+	activeVersions sync.Map // map[Key.ModelScope]Key.VersionScope
+	invalidations  atomic.Int64
+	staleStores    atomic.Int64
 
 	// ---- 跨副本协作（仅当 L2 为 Redis 时启用）----
 	//
@@ -67,6 +83,8 @@ type Options struct {
 	L1Capacity int
 	// L1TTL 是 L1 生存时间。
 	L1TTL time.Duration
+	// L1Admission controls bounded TinyLFU-style L2 → L1 admission.
+	L1Admission L1AdmissionOptions
 	// L2Driver 取值 memory 或 redis。
 	L2Driver string
 	// L2Addr 是 Redis 地址（driver=redis 时必填）。
@@ -99,12 +117,13 @@ type Options struct {
 //     主要来自 L1，L2 的意义就消失了。
 func DefaultOptions() Options {
 	return Options{
-		L1Capacity: 10000,
-		L1TTL:      30 * time.Second,
-		L2Driver:   "memory",
-		L2Capacity: 50000,
-		L2TTL:      30 * time.Minute,
-		Policy:     DefaultPolicy(),
+		L1Capacity:  10000,
+		L1TTL:       30 * time.Second,
+		L1Admission: DefaultL1AdmissionOptions(),
+		L2Driver:    "memory",
+		L2Capacity:  50000,
+		L2TTL:       30 * time.Minute,
+		Policy:      DefaultPolicy(),
 	}
 }
 
@@ -132,12 +151,15 @@ func New(opts Options) (*Orchestrator, error) {
 		return nil, err
 	}
 
+	admissionOpts := normalizeL1AdmissionOptions(opts.L1Admission)
 	o := &Orchestrator{
-		store:  NewMultiStore(l1, l2),
-		policy: opts.Policy,
-		flight: newSingleflight(),
-		l1:     l1,
-		l2:     l2,
+		store:         NewMultiStore(l1, l2),
+		policy:        opts.Policy,
+		flight:        newSingleflight(),
+		l1:            l1,
+		l2:            l2,
+		admission:     newTinyLFU(admissionOpts),
+		admissionOpts: admissionOpts,
 	}
 
 	// 跨副本协作只在 L2 真正共享时才有意义。
@@ -171,11 +193,15 @@ type Stats struct {
 	Stores         int64            `json:"stores"`
 	StoreErrors    int64            `json:"store_errors"`
 	SingleflightOK int64            `json:"singleflight_merged"`
+	L1Admissions   int64            `json:"l1_admissions"`
+	L1Rejected     int64            `json:"l1_rejected"`
 	HitRate        float64          `json:"hit_rate"`
 	LayerHits      map[string]int64 `json:"layer_hits"`
 	L1             StoreStats       `json:"l1"`
 	L2             StoreStats       `json:"l2"`
 	InFlight       int              `json:"in_flight"`
+	Invalidations  int64            `json:"l1_invalidations"`
+	StaleStores    int64            `json:"stale_store_rejected"`
 }
 
 // Stats 返回运行统计。
@@ -198,14 +224,18 @@ func (o *Orchestrator) Stats() Stats {
 		Stores:         o.stores.Load(),
 		StoreErrors:    o.storeErrors.Load(),
 		SingleflightOK: o.singleflightOK.Load(),
+		L1Admissions:   o.l1Admissions.Load(),
+		L1Rejected:     o.l1Rejected.Load(),
 		HitRate:        rate,
 		LayerHits: map[string]int64{
 			"L1": o.layerHits[0].Load(),
 			"L2": o.layerHits[1].Load(),
 		},
-		L1:       o.l1.Stats(),
-		L2:       o.l2.Stats(),
-		InFlight: o.flight.inFlight(),
+		L1:            o.l1.Stats(),
+		L2:            o.l2.Stats(),
+		InFlight:      o.flight.inFlight(),
+		Invalidations: o.invalidations.Load(),
+		StaleStores:   o.staleStores.Load(),
 	}
 }
 
@@ -243,6 +273,14 @@ func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, erro
 	decision := o.policy.Check(check)
 
 	o.lookups.Add(1)
+	if !o.isCurrentVersion(key) {
+		o.bypassed.Add(1)
+		return LookupResult{
+			Key:       key,
+			Cacheable: false,
+			Decision:  Decision{Reason: "缓存版本已失效"},
+		}, nil
+	}
 
 	if !decision.Allowed {
 		o.bypassed.Add(1)
@@ -256,19 +294,16 @@ func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, erro
 
 	// 逐层查找，记录命中层。
 	storeKey := key.String()
+	if o.admission != nil {
+		o.admission.Increment(storeKey)
+	}
 	for i, layer := range []Store{o.l1, o.l2} {
 		if e, ok := layer.Get(storeKey); ok {
 			if i > 0 {
-				// L2 命中：回填 L1，让同副本的后续请求走进程内缓存。
-				//
-				// **必须用副本并把 ExpiresAt 清零**，让 L1 按自己的 TTL 决定生存时间。
-				// 直接复用 L2 的条目会把 L2 的长 TTL（默认 30 分钟）带进 L1，
-				// 使进程内缓存整层失去意义——它的设计目的正是"短 TTL、快速吸收瞬时热点"。
-				// 这个坑与 MultiStore.Set 里的是同一个：Entry 是指针，
-				// 谁先写入谁就替所有层定了过期时间。
-				cp := *e
-				cp.ExpiresAt = time.Time{}
-				_ = o.l1.Set(storeKey, &cp)
+				// L2 命中不会无条件回填。一次性扫描流量也会命中 L2，
+				// 若立刻把它挤进 L1，会淘汰真正的本机热点。准入器要求
+				// 候选已达到最低频率，且不低于当前 LRU 尾部候选。
+				_ = o.admitL1(key, e)
 			}
 			o.hits.Add(1)
 			o.layerHits[i].Add(1)
@@ -300,6 +335,10 @@ func (o *Orchestrator) Store(key Key, value []byte, contentType string, bypassOn
 	if o == nil || !o.policy.Enabled || bypassOnly || len(value) == 0 {
 		return nil
 	}
+	if !o.isCurrentVersion(key) {
+		o.staleStores.Add(1)
+		return nil
+	}
 
 	now := time.Now()
 	entry := &Entry{
@@ -308,12 +347,71 @@ func (o *Orchestrator) Store(key Key, value []byte, contentType string, bypassOn
 		StoredAt:    now,
 	}
 
-	if err := o.store.Set(key.String(), entry); err != nil {
+	// L2 是共享结果层，任何首次推理成功的结果都先写这里。L1 只接收
+	// 通过 TinyLFU 准入的热点；这样首次或一次性请求不会污染本机热缓存。
+	l2Entry := *entry
+	if err := o.l2.Set(key.String(), &l2Entry); err != nil {
+		o.storeErrors.Add(1)
+		return err
+	}
+	if err := o.admitL1(key, entry); err != nil {
 		o.storeErrors.Add(1)
 		return err
 	}
 	o.stores.Add(1)
 	return nil
+}
+
+// admitL1 conditionally copies an entry into the local hot cache. The caller
+// already owns the response bytes; this method only makes an admission choice
+// and deliberately returns no cache hit/miss information.
+func (o *Orchestrator) admitL1(key Key, entry *Entry) error {
+	if o == nil || entry == nil {
+		return nil
+	}
+	storeKey := key.String()
+	if o.admission == nil {
+		// Disabled is the explicit ablation baseline: retain the former
+		// write-through behaviour for an apples-to-apples experiment.
+		cp := *entry
+		cp.ExpiresAt = time.Time{}
+		cp.modelScope = key.ModelScope
+		cp.versionScope = key.VersionScope
+		return o.l1.Set(storeKey, &cp)
+	}
+
+	candidateFreq := o.admission.Estimate(storeKey)
+	if candidateFreq < o.admissionOpts.MinFrequency {
+		o.l1Rejected.Add(1)
+		return nil
+	}
+	if lru, ok := o.l1.(*lruStore); ok {
+		if victimKey, full := lru.admissionVictim(); full && candidateFreq < o.admission.Estimate(victimKey) {
+			o.l1Rejected.Add(1)
+			return nil
+		}
+	}
+
+	// L1 must use its own short TTL. Never carry the L2 expiry into this copy.
+	cp := *entry
+	cp.ExpiresAt = time.Time{}
+	cp.modelScope = key.ModelScope
+	cp.versionScope = key.VersionScope
+	if err := o.l1.Set(storeKey, &cp); err != nil {
+		return err
+	}
+	o.l1Admissions.Add(1)
+	return nil
+}
+
+// isCurrentVersion 判断 key 是否仍属于该模型当前激活的版本。未激活模型
+// 保持兼容语义：缓存可独立用于单元测试或离线预热；网关启动时会显式激活。
+func (o *Orchestrator) isCurrentVersion(key Key) bool {
+	if o == nil || key.ModelScope == "" || key.VersionScope == "" {
+		return true
+	}
+	active, ok := o.activeVersions.Load(key.ModelScope)
+	return !ok || active == key.VersionScope
 }
 
 // JoinStatus 表示一次合并加入的结果。
@@ -724,6 +822,13 @@ func (o *Orchestrator) Reset() {
 	o.stores.Store(0)
 	o.storeErrors.Store(0)
 	o.singleflightOK.Store(0)
+	o.l1Admissions.Store(0)
+	o.l1Rejected.Store(0)
+	o.invalidations.Store(0)
+	o.staleStores.Store(0)
+	if o.admission != nil {
+		o.admission.Reset()
+	}
 	for i := range o.layerHits {
 		o.layerHits[i].Store(0)
 	}

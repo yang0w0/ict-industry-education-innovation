@@ -159,7 +159,7 @@ $required = @{
     '实例健康'      = 'routecache_instance_healthy'
     '熔断状态'      = 'routecache_breaker_state'
     '实例 TTFT'     = 'routecache_instance_ewma_ttft_seconds'
-    '实例显存'      = 'routecache_instance_gpu_usage_perc'
+    '实例显存'      = 'routecache_instance_gpu_usage_ratio'
     'Go 运行时'     = 'go_goroutines'
 }
 $missing = @()

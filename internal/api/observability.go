@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"time"
 
-	"routecache/internal/metrics"
-	"routecache/internal/registry"
-	"routecache/internal/routing"
+	"maas-smart-gateway/internal/metrics"
+	"maas-smart-gateway/internal/registry"
+	"maas-smart-gateway/internal/routing"
 )
 
 // metricsCacheResult 把内部缓存状态常量映射为指标标签值。

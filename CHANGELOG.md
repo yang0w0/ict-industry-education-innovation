@@ -6,6 +6,10 @@
 
 ### Added
 
+- 完成缓存一致性闭环：`models[].cache_revision` 成为版本权威来源；版本切换先安装缓存围栏，拒绝旧在途请求回写；Redis L2 通过 Pub/Sub 定向失效各副本 L1。恢复目标 revision 后 reload 即可安全回滚，并补齐单元与可选真实 Redis 跨副本测试。
+
+- L1 新增有界 TinyLFU 条件准入：推理结果先写 L2，L2 → L1 必须满足近期频率门槛并与 LRU 尾部候选比较；新增可配置开关、最小频率、计数器宽度和老化周期，以及准入/拒绝统计与单元测试。无条件写 L1 保留为显式消融基线。
+
 - 建立 GitHub 仓库基线、工程目录、AI 协作规则、跨设备路径规范、配置模板与交付材料归档。
 - 添加代码所有者、Issue 表单、仓库卫生 CI、相对路径优先的本地开发说明和文档工具固定依赖清单。
 - 合入 RouteCache Gateway 实现（提交 `cd78c7b` + `1837d9b`）：网关入口、Mock 后端、多级缓存、动态路由、前缀亲和、可观测性、限流与重试，以及压测工具和三套验证脚本。
@@ -15,7 +19,7 @@
 - 新增零依赖结构校验工具 `tools/structurecheck`（含 7 个单元测试 `main_test.go`）：校验总纲与各模块接口文档的必需章节、源码边界声明头、agent 薄壳，以及 Markdown 链接与锚点可达；根目录只从 `-root` 或 `MAAS_GATEWAY_PROJECT_ROOT` 取并校验为绝对路径，刻意不提供「从当前目录往上找」的兜底。
 - 新增 `tests/structure-gate.ps1`，把结构校验挂进 `tests/run-all.ps1` 的第 1 项（纯静态检查，排在所有需要服务的套件之前）。
 - 新增 `tools/README.md` 工具模块说明，并在 `tools/structurecheck`、`deploy/README.md`、`tests/README.md` 顶部补「模块边界声明」头。
-- 登记 11 条已知契约偏差到 `docs/INTERFACES.md`（D1–D11），只登记不顺手改。其中 **D11 为高危**：Mock 后端的 `-queue-threshold` / `-max-inflight` 在代码默认值、README、启动脚本、测试脚本四处取值不同（4/24、16/200、4/默认、6/96），会让速率—延迟曲线的拐点位置失真。
+- 建立 D1–D11 契约偏差审计记录，后续修复状态与处置依据统一维护在 `docs/INTERFACES.md`。
 
 ### Changed
 
@@ -24,7 +28,7 @@
 - 历史且不兼容当前网关的配置 schema 移至 `docs/architecture/config-schema-planned-v0.yaml`；架构决策记录统一为 `docs/architecture/2026-09-22-competition-plan-alignment.md`。
 - 用户面向的文档命令与仓库内引用改为相对项目根的可移植路径；项目外工具、模型和制品根才要求环境变量提供绝对路径。
 - 压测工具 `-out-dir` / `-csv` / `-trace` / `-trace-out` 统一落到 `MAAS_GATEWAY_ARTIFACTS_ROOT` 或可执行文件同级的 `artifacts` 绝对目录，不再写入当前工作目录。
-- `deploy/docker-compose.yml` 的构建上下文与仓库内挂载源改为相对 Compose 文件位置解析，不再要求每台设备填写仓库绝对路径；`Dockerfile` 与启动脚本的构建目标改用 Go 模块路径 `routecache/...`。
+- `deploy/docker-compose.yml` 的构建上下文与仓库内挂载源改为相对 Compose 文件位置解析，不再要求每台设备填写仓库绝对路径；`Dockerfile` 与启动脚本的构建目标改用 Go 模块路径 `maas-smart-gateway/...`。
 - `go.mod` 的 `go` 指令由 `1.27.1` 放宽为 `1.27`：补丁版本不引入语言特性，钉死补丁会让装有 1.27.0 的机器直接拒绝编译。
 - 仓库卫生 CI 增加必需文件清单校验，并新增一条检查：源码、脚本、编排与运行配置中出现本机盘符绝对路径或用户家目录时直接失败。
 - 14 个代表性源码文件顶部加入「模块边界声明」头注释（模块 ID / 职责 / 允许与禁止的改动范围 / 接口文档路径 / 改接口需同步哪份文档），让直接打开源码的人也能看到边界与契约入口。
@@ -34,6 +38,7 @@
 
 ### Fixed
 
+- 完成 D1–D11 契约偏差修复：补齐配置样例、统一 Go module 命名、记录实例错误、规范 GPU 比例指标与缓存状态枚举、修正上下文预算单位和默认值说明，并统一 Mock 容量参数为 `queue-threshold=16` / `max-inflight=200`；相关看板、脚本、测试和接口文档同步更新。
 - 修正文档联系表工具在归档后的默认制品目录，并拒绝相对输入路径。
 - 移除 `tests/`、`deploy/` 与 `config/config.real*.yaml` 中写死的本机路径（共 11 个文件、约 30 处），仓库内路径改为从脚本自身推导的项目根解析，换机器、换盘符后行为一致。
 - 移除 `tests/` 下对当前工作目录的隐式依赖（`.\bin\...`、`artifacts/...`、`(Get-Location).Path`），改为相对已确定的项目根解析。

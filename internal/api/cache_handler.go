@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"routecache/internal/cache"
-	"routecache/internal/config"
+	"maas-smart-gateway/internal/cache"
+	"maas-smart-gateway/internal/config"
 )
 
 // 缓存状态取值。会写入响应头 X-Cache-Status 与访问日志的 cache_status 字段。
@@ -270,12 +270,14 @@ func (s *Server) fromTrustedProxy(r *http.Request) bool {
 
 // modelRevision 返回参与缓存键的模型版本标识。
 //
-// 当前取自配置中的后端模型名：它随模型部署变化而变化，
-// 恰好表达了"权重/服务版本"这一语义。将来若配置中显式提供 revision 字段，
-// 应当优先使用它。
+// 权威来源是配置中的 cache_revision。旧配置没有该字段时，M0 会在加载时
+// 兼容性回填 backend_model；接入层不再自行猜测版本语义。
 func modelRevision(m *config.ModelConfig) string {
 	if m == nil {
 		return ""
+	}
+	if m.CacheRevision != "" {
+		return m.CacheRevision
 	}
 	if m.BackendModel != "" {
 		return m.BackendModel

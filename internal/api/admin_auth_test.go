@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"routecache/internal/config"
+	"maas-smart-gateway/internal/config"
 )
 
 // 管理接口的鉴权测试。

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"routecache/internal/config"
-	"routecache/internal/registry"
+	"maas-smart-gateway/internal/config"
+	"maas-smart-gateway/internal/registry"
 )
 
 // buildHeteroRegistry 构造一个**容量异构**的注册中心。

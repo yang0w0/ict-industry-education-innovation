@@ -29,8 +29,8 @@ import (
 	"sync"
 	"time"
 
-	"routecache/internal/accesslog"
-	"routecache/internal/registry"
+	"maas-smart-gateway/internal/accesslog"
+	"maas-smart-gateway/internal/registry"
 )
 
 // Config 是采集器配置。

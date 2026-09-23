@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"routecache/internal/config"
-	"routecache/internal/registry"
+	"maas-smart-gateway/internal/config"
+	"maas-smart-gateway/internal/registry"
 )
 
 // fakeEstimator 返回固定的上下文长度估计，便于精确控制测试条件。

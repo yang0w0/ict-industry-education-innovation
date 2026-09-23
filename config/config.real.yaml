@@ -32,11 +32,13 @@ auth:
   allow_admin_with_api_key: false
 models:
   - name: "qwen2.5-1.5b-instruct"
+    cache_revision: "qwen2.5-1.5b-instruct-r1"
     # llama.cpp 的 server 用文件路径作为模型 id（见 GET /v1/models）。
     # 该路径由环境变量提供，且必须是绝对路径——仓库内不得出现任何本机盘符或用户目录：
     #   MAAS_GATEWAY_LLAMA_MODEL=<absolute-project-root>/../models/qwen2.5-1.5b-q4km.gguf
     # 未设置时程序会在启动阶段直接报错，而不是带着一个失效路径跑起来。
-    backend_model: "${MAAS_GATEWAY_LLAMA_MODEL}"
+    # 单引号让 Windows 路径中的反斜杠在环境变量展开后保持原样。
+    backend_model: '${MAAS_GATEWAY_LLAMA_MODEL}'
     max_context: 4096
     endpoints:
       - id: "llama-gpu"
@@ -113,6 +115,11 @@ cache:
   l1:
     max_entries: 10000
     ttl_seconds: 300
+    admission:
+      enabled: true
+      min_frequency: 2
+      counters: 16384
+      reset_after: 100000
   l2:
     # 真机验证用内嵌实现：少一个外部依赖，结论更容易归因。
     # Redis 驱动已在真实 Redis 上单独验证过（见 README）。
@@ -126,6 +133,3 @@ cache:
     deny_stream: false
     sensitive_bypass_only: false
     max_cacheable_tokens: 0
-
-
-

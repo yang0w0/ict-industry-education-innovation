@@ -17,7 +17,7 @@ import (
 	"sort"
 	"sync"
 
-	"routecache/internal/config"
+	"maas-smart-gateway/internal/config"
 )
 
 // ErrNoEndpoint 表示候选实例集为空。

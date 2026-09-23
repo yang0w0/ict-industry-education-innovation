@@ -1,5 +1,9 @@
 from pathlib import Path
+import hashlib
+import json
 import os
+import zipfile
+import xml.etree.ElementTree as ET
 from docx import Document
 from docx.enum.section import WD_SECTION
 from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
@@ -17,6 +21,20 @@ if not ROOT.is_absolute():
 OUT = ROOT / "docs" / "deliverables"
 OUT.mkdir(parents=True, exist_ok=True)
 OUT_FILE = OUT / "competition-plan-v1.3.docx"
+SYNC_MANIFEST = OUT / "competition-plan-v1.3.sync.json"
+
+# 这些文件共同描述方案中已实现的缓存行为。变更其中任一文件后，必须重新
+# 生成 DOCX 和同步清单；CI 用该清单阻止只更新其中一处的提交。
+SYNC_INPUTS = (
+    Path("README.md"),
+    Path("docs/architecture/2026-09-22-competition-plan-alignment.md"),
+    Path("docs/interfaces/cache.md"),
+    Path("docs/interfaces/config.md"),
+    Path("docs/interfaces/gateway.md"),
+    Path("docs/interfaces/api.md"),
+    Path("docs/interfaces/tooling.md"),
+    Path("tools/documents/build_project_plan.py"),
+)
 
 NAVY = "17365D"
 BLUE = "2F5F98"
@@ -27,6 +45,50 @@ LIGHT_GRAY = "F3F4F6"
 BORDER = "D9D9D9"
 WHITE = "FFFFFF"
 BLACK = "000000"
+
+
+def sha256_file(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def document_text_sha256(path):
+    """Hash visible Word text, including tables, headers, and footers."""
+    namespace = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    with zipfile.ZipFile(path) as archive:
+        parts = ["word/document.xml"] + sorted(
+            name
+            for name in archive.namelist()
+            if name.startswith(("word/header", "word/footer", "word/footnotes", "word/endnotes"))
+            and name.endswith(".xml")
+        )
+        documents = [ET.fromstring(archive.read(part)) for part in parts]
+    paragraphs = []
+    for document in documents:
+        for paragraph in document.findall(".//w:p", namespace):
+            text = "".join(node.text or "" for node in paragraph.findall(".//w:t", namespace))
+            paragraphs.append(" ".join(text.split()))
+    return hashlib.sha256("\n".join(paragraphs).encode("utf-8")).hexdigest()
+
+
+def write_sync_manifest():
+    tracked_sources = {}
+    for relative_path in SYNC_INPUTS:
+        absolute_path = ROOT / relative_path
+        if not absolute_path.is_file():
+            raise FileNotFoundError(f"同步输入不存在: {relative_path}")
+        tracked_sources[relative_path.as_posix()] = sha256_file(absolute_path)
+
+    payload = {
+        "schema_version": 1,
+        "generator": "tools/documents/build_project_plan.py",
+        "document": "docs/deliverables/competition-plan-v1.3.docx",
+        "document_text_sha256": document_text_sha256(OUT_FILE),
+        "tracked_sources": tracked_sources,
+    }
+    SYNC_MANIFEST.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
 
 
 def set_cell_shading(cell, fill):
@@ -333,7 +395,7 @@ doc.add_page_break()
 add_heading("项目结论与阅读说明", 1)
 add_p("RouteCache Gateway 是部署在业务调用方与大模型推理服务之间的独立网关。调用方只需把 OpenAI SDK 的 base_url 指向网关，即可获得多实例健康管理、负载感知调度、L1/L2 精确结果缓存、前缀亲和、限流熔断和可观测能力，无需修改业务请求格式。")
 add_p("本项目已经形成可运行闭环：OpenAI 兼容接入、运行时模型拓扑管理、两阶段动态调度、精确缓存、跨副本防击穿、前缀亲和、Prometheus/Grafana 和固定轨迹压测均有实现与测试。校赛使用 Mock 后端验证慢节点、故障、缓存和亲和的因果关系；决赛接入组委会指定的 Qwen 或 DeepSeek 多副本后重新标定权重并生成正式性能数据。")
-add_p("本方案把内容分为四种状态：已实现且可答辩、校赛前必须补齐的证据、决赛环境才能完成的验证、非必要扩展。缓存一致性被列为校赛前必须补齐的设计与验证项；当前只有版本化缓存键、TTL、Redis 共享和防击穿等基础，不能把跨副本失效表述为已完成。L3 语义缓存、Kafka、Kubernetes、请求迁移和独立 Web 管理台不属于校赛主线。")
+add_p("本方案把内容分为四种状态：已实现且可答辩、交付前必须留存的实测证据、决赛环境才能完成的验证、非必要扩展。缓存一致性已实现版本化命名空间、cache_revision 版本源、跨副本 L1 失效、旧请求写回拦截和显式回滚；真实 Redis 双副本专项测试须在可用环境执行并留存输出。L3 语义缓存、Kafka、Kubernetes、请求迁移和独立 Web 管理台不属于校赛主线。")
 
 add_heading("重要内容预览", 1)
 add_table(
@@ -342,7 +404,7 @@ add_table(
         ["解决什么问题", "传统轮询不了解实例负载、上下文容量和重复前缀，容易造成排队和重复 prefill", "同轨迹轮询与动态调度对照"],
         ["核心方法", "硬过滤后按 GPU、并发、TTFT、队列、上下文和负载门控亲和计算成本", "路由候选分数、剔除原因和响应头"],
         ["缓存如何正确", "L1/L2 只缓存确定性精确结果；前缀 KV 由推理引擎管理，网关只保持实例亲和", "HIT、MISS、BYPASS、MERGED 与层级指标"],
-        ["缓存如何一致", "采用版本化命名空间与 TTL 的有界最终一致性；校赛前补齐版本来源、跨副本 L1 失效和旧请求写回防护", "版本切换、跨副本失效、并发更新与回滚测试"],
+        ["缓存如何一致", "采用版本化命名空间、cache_revision、TTL、Redis Pub/Sub 与版本围栏的有界最终一致性", "版本切换、跨副本失效、并发旧写回和回滚测试"],
         ["学生如何完成", "Go 网关加 Mock、Redis、Prometheus 和 Grafana；Docker Compose 一键启动", "README、配置、脚本和演示录像"],
     ],
     [4.1, 8.8, 4.9],
@@ -350,8 +412,8 @@ add_table(
 add_table(
     ["评委首先需要知道", "本项目的回答", "可核验证据"],
     [
-        ["当前最大风险", "Mock 容量参数 D11 尚未统一，相关曲线不能作为正式比赛成绩", "统一参数后的配置快照与原始 CSV"],
-        ["一致性缺口", "缓存接口预留版本维度，但配置、热更新和跨副本 L1 失效尚未形成完整闭环", "一致性设计、实现状态表和专项测试"],
+        ["当前最大风险", "Mock 容量参数已统一，但仿真曲线不能替代决赛真机成绩", "保存参数快照与原始 CSV"],
+        ["一致性证据", "配置、热更新、跨副本 L1 失效和旧写回拦截已形成闭环；真实 Redis 双副本输出待留存", "一致性实现状态表、专项测试与运行输出"],
         ["决赛如何迁移", "保留网关、测试轨迹和指标口径，只替换真实后端并重新标定", "Qwen 或 DeepSeek 多副本现场数据"],
     ],
     [4.1, 8.8, 4.9],
@@ -383,7 +445,7 @@ add_table(
     [
         ["Go 标准 HTTP 栈", "网关 API、SSE 转发、限流、路由与管理接口", "已实现", "原样使用并调优"],
         ["Redis", "L2 精确缓存、跨副本防击穿和亲和目录共享", "已实现且可选启用", "多副本时使用"],
-        ["Qdrant", "语义缓存候选依赖", "未纳入校赛主链路", "仅在封闭场景准确率验证通过后评估"],
+        ["Qdrant 或等价向量索引", "ECHO-32 的候选检索层", "决赛主线下一阶段，当前未实现", "完成专项精度与延迟验收后接入；实现保留可替换接口"],
         ["Kafka", "异步事件候选依赖", "未纳入校赛主链路", "仅在不影响主链路时评估"],
         ["Prometheus", "抓取 QPS、TTFT、TPOT、命中率和节点指标", "完整使用", "原样使用"],
         ["Grafana", "性能监控大盘和答辩展示", "完整使用", "补充 GPU 与真实模型面板"],
@@ -427,7 +489,7 @@ add_table(
     [
         ["根据显存水位和当前并发动态分配请求", "实现节点指标采集与多指标评分调度", "接入真实 GPU 或 PPU 指标并重标定权重"],
         ["重复 System Prompt 或高频问答缓存", "L1/L2 精确结果缓存与前缀亲和路由；不安全或非确定性请求绕过", "联动真实 Prefix Cache 并量化 TTFT 收益"],
-        ["设计多级缓存一致性机制", "采用版本化命名空间、TTL、共享 L2 和有界陈旧窗口；当前跨副本 L1 失效与旧请求写回防护仍需补齐", "在真实多副本网关上验证版本切换、失效传播和回滚"],
+        ["设计多级缓存一致性机制", "采用版本化命名空间、cache_revision、TTL、共享 L2、Redis Pub/Sub 和版本围栏；旧请求写回被拒绝", "在真实多副本网关上留存版本切换、失效传播和回滚输出"],
         ["支持多模型动态接入", "运行时注册、更新、摘除与声明式热加载；健康检查和能力边界完整", "更换配置接入 Qwen 或 DeepSeek 多副本"],
         ["基于语义的智能流量分发", "使用模型名、上下文长度、能力边界和规范化消息前缀等 AI 请求特征参与选点，不擅自替换调用方指定模型", "在真实 workload 上校准权重；跨强弱模型的质量路由另行评测"],
         ["独立部署的网关代码", "Docker Compose 一键启动、完整 README 和配置样例", "生成现场部署覆盖配置"],
@@ -458,13 +520,13 @@ add_table(
     ["状态", "内容", "比赛处理"],
     [
         ["已实现可演示", "OpenAI 接入、动态拓扑、两阶段调度、L1/L2、SingleFlight、前缀亲和、熔断限流、指标看板", "直接进入设计报告、视频和现场演示"],
-        ["已实现但数据需重跑", "Mock 路由、缓存、亲和与 P99 对照", "先统一 D11 容量参数，再用固定轨迹重跑并保存配置快照"],
-        ["缓存一致性缺口", "缓存键接口预留模型版本，已有 TTL、Redis L2 和分布式锁；尚缺配置版本源、跨副本 L1 失效、旧版本写回拦截和专项测试", "设计报告明确采用有界最终一致性；实现前不得宣称完整一致性闭环"],
+        ["已实现但数据需重跑", "Mock 路由、缓存、亲和与 P99 对照", "使用固定轨迹重跑并保存统一参数的配置快照"],
+        ["缓存一致性实现", "cache_revision、版本命名空间、L1 定向失效、Redis Pub/Sub、旧写回拦截和回滚单元测试已完成", "在可用 Redis 环境执行双副本专项并留存输出；不把未执行实测写成已验证"],
         ["语义分发口径风险", "当前使用模型、上下文、能力边界和前缀等 AI 特征，不等同于 Embedding 语义路由", "材料中标为部分覆盖；如评审明确要求向量语义，再单独立项"],
         ["校赛材料缺口", "独立设计报告 PDF、独立测试报告 Word/PDF、最终图表、3 至 5 分钟视频", "按题面清单逐项制作，不以本实施方案代替正式报告"],
         ["兼容性缺口", "真实 Qwen 或其他 OpenAI 兼容模型后端冒烟", "条件允许时短租或使用校内设备完成一次，不承诺性能成绩"],
         ["决赛现场完成", "指定 PPU 或 GPU、32K 上下文、指定模型、多副本 10 分钟压测", "仅引用现场同口径数据"],
-        ["明确不做", "Kubernetes、Kafka、Qdrant、请求迁移、自研推理内核、独立管理台", "除非组委会新增硬性要求，否则不占校赛工期"],
+        ["校赛明确不做", "Kubernetes、Kafka、请求迁移、自研推理内核、独立管理台", "不占校赛工期；ECHO-32 另列为决赛下一阶段实现"],
     ],
     [3.0, 9.0, 4.7],
 )
@@ -543,28 +605,43 @@ add_heading("5.4 多级缓存与前缀优化", 2)
 add_table(
     ["层级", "技术", "键与策略", "目标"],
     [
-        ["L1", "进程内 LRU", "规范化请求哈希，短 TTL，容量上限", "微秒级热点命中"],
+        ["L1", "进程内 LRU + TinyLFU 准入", "规范化请求哈希，短 TTL、容量上限；首次进入 L2，达到频率门槛后提升", "微秒级热点命中，隔离扫描流量"],
         ["L2", "Redis", "跨网关共享精确结果，TTL 与版本号", "减少重复模型调用"],
-        ["L3（可选）", "Embedding 与向量检索", "必须建立封闭场景白名单、准确率门槛和回滚开关", "仅在不改变答案正确性的前提下评估"],
+        ["L3（ECHO-32，待实现）", "Embedding、稀疏检索与重排", "证据约束、多信号判定、影子验证后正式命中", "服务语义复述，降低回源 PPU/GPU 成本"],
         ["推理层", "Prefix Cache 与亲和路由", "System Prompt 和消息前缀指纹", "减少真实模型 prefill 与 TTFT"],
     ],
     [2.2, 3.8, 6.2, 4.0],
 )
-add_p("缓存正确性必须优先于命中率。当前精确缓存键包含租户、模型、规范化消息和全部生成参数，缓存接口还预留了模型版本维度；但配置和动态模型管理尚未提供稳定的版本来源，因此不能把版本切换失效表述为已完成。temperature 非确定性请求、工具调用和敏感内容默认绕过。L3 语义缓存尚未实现，不能把“相似”当作“相同”写进任何校赛性能结论。")
+add_p("缓存正确性必须优先于命中率。当前精确缓存键包含租户、模型、规范化消息和全部生成参数，缓存接口还预留了模型版本维度；但配置和动态模型管理尚未提供稳定的版本来源，因此不能把版本切换失效表述为已完成。temperature 非确定性请求、工具调用和敏感内容默认绕过。ECHO-32 是决赛主线的下一阶段实现，当前尚未交付，不能把“相似”当作“相同”写进任何校赛性能结论。")
 add_p("结果缓存与 Prefix Cache 是两套机制。L1/L2 保存最终回答，适合完全相同且确定性的请求；推理引擎的 Prefix Cache 保存 KV 状态，适合共享长 System Prompt 但问题不同的请求。网关不复制 KV，而是用前缀指纹把请求尽量送回可能持有 KV 的实例。答辩中必须明确区分，否则评委会认为把普通响应缓存误写成前缀缓存。")
-add_p("并发相同请求由进程内 SingleFlight 合并；Redis 模式再用带租约的分布式锁避免多个网关副本重复推理。L2 命中会回填 L1。Redis 运行期故障按缓存未命中处理，不阻断主调用；但配置明确选择 Redis 而启动时无法连接，则快速失败，防止多副本语义被静默破坏。")
+add_p("并发相同请求由进程内 SingleFlight 合并；Redis 模式再用带租约的分布式锁避免多个网关副本重复推理。推理结果先写 L2；L2 命中只有在近期频率达到门槛、且不弱于 L1 的 LRU 尾部候选时，才提升到 L1。频率由有界 Count-Min Sketch 估计并周期性衰减，因此一次性扫描流量停留在 L2，不挤掉本机热点。将 cache.l1.admission.enabled 设为 false 可保留无条件写 L1 的消融基线。Redis 运行期故障按缓存未命中处理，不阻断主调用；但配置明确选择 Redis 而启动时无法连接，则快速失败，防止多副本语义被静默破坏。")
+
+add_heading("5.4.1 ECHO-32：32K 长上下文语义缓存（决赛下一阶段）", 3)
+add_p("ECHO-32（Evidence-Constrained Hybrid Optimization）面向决赛 32K 长上下文和“50% 重复主要是语义复述、字节完全相同极少”的流量，不依赖 L1/L2 精确键来决定命中。32K 是现场标定长度而非算法上限：首次回源完成后，异步把历史上下文分为受控 token 窗口，生成 Context Profile，包括块向量、稀疏词项、会话状态、日期/实体/金额/版本/否定等关键槽位，以及租户、模型、输出约束和知识修订摘要。这样不在每个请求上重嵌入完整 32K，也不把首请求变慢。")
+add_table(
+    ["阶段", "算法", "长上下文与正确性控制"],
+    [
+        ["候选检索", "只嵌入当前问题；Dense Top-20 + BM25 Top-20，以 RRF 融合为 Top-10", "问题语义负责召回，Context Profile 的证据块负责确认；向量索引可由 Qdrant 或等价实现替换"],
+        ["精排判定", "对 Top-5 做交叉重排；S = wq·问题语义 + we·证据覆盖 + ws·会话状态 + wk·关键槽位", "租户、模型、输出约束、知识修订必须一致；关键槽位冲突、分数不足或 Top-1/Top-2 margin 不足即回源"],
+        ["时延保护", "Embedding、检索与重排设总预算", "排队、超时、依赖异常时 failure-open 回源，不让语义检索本身拉高 P99"],
+        ["成本淘汰", "语义簇价值 = 衰减命中频率 × 预计节省 PPU/GPU 时间 × 答案质量 − Embedding/存储成本", "小比例探索保留不确定高价值簇；不用单纯 LRU 把高收益长上下文条目淘汰"],
+    ],
+    [2.4, 7.2, 7.0],
+    font_size=8.5,
+)
+add_p("上线先 shadow：记录“本会命中的候选”、证据、分数、回源答案与离线标签，但不返回语义缓存答案；达到精度、误命中、查询 P95 和净收益门槛后才进入 enforce。专项轨迹固定为 50% 语义复述与 50% 新问题，禁止字节相同 prompt，并加入同主题但日期、实体、金额或否定词不同的 hard negative。报告同时给出总体与仅回源请求的 P99 TTFT、TPOT、吞吐、语义命中精度、误命中率、查询 P95、节省 PPU/GPU 时间、Embedding/索引成本和净收益；缓存回放的低 TPOT 不能解释为模型 decode 加速。所有阈值、容量、预算和版本边界仅在实际实现时由配置模块提供，本版本不伪造运行时配置。")
 
 add_heading("5.5 缓存一致性模型与失效机制", 2)
 add_p("一致性目标：结果缓存不追求跨副本强一致事务，而采用可说明、可测量的有界最终一致性。新版本流量不得读取旧版本结果；运行中的旧请求不得把结果写入新版本命名空间；共享存储故障不能阻断正常推理。", bold_lead="一致性目标：")
 add_table(
-    ["一致性对象", "当前基础", "校赛前必须补齐"],
+    ["一致性对象", "当前实现", "交付前证据"],
     [
-        ["缓存身份", "租户、模型、规范化消息和生成参数参与确定性键；接口预留 ModelRevision", "增加可审计的模型、知识库和提示模板修订号，并由配置与热更新流程统一提供"],
-        ["L1 进程缓存", "短 TTL、容量淘汰", "收到版本变更后主动失效旧命名空间；通知失败时以 L1 TTL 作为最大陈旧窗口"],
-        ["L2 Redis", "跨副本共享、服务端 TTL、命名空间隔离", "版本切换后新请求只访问新命名空间；旧空间后台过期或按命名空间清理"],
-        ["并发写回", "进程内 SingleFlight 与跨副本租约锁", "写回前复核版本 epoch；旧版本推理完成时丢弃缓存写入，只把结果返回原请求"],
-        ["运维与回滚", "提供测试和排障用全量清理能力", "提供受鉴权的版本切换、按命名空间失效和审计记录；回滚也使用新的单调修订号，避免复活旧缓存"],
-        ["可观测与验证", "命中层级、缓存状态和淘汰指标", "记录失效原因、修订号摘要和陈旧窗口；增加多副本一致性专项测试"],
+        ["缓存身份", "租户、模型、规范化消息、生成参数和 cache_revision 参与确定性键；配置与热更新统一提供 revision", "保存版本切换配置与请求结果"],
+        ["L1 进程缓存", "版本切换定向失效本副本 L1；通知丢失时短 TTL 限制最大陈旧窗口", "两个副本预热后观察失效传播"],
+        ["L2 Redis", "跨副本共享、服务端 TTL、命名空间隔离；新版本只访问新命名空间，旧空间按 TTL 保留", "保存 Redis 双副本运行输出"],
+        ["并发写回", "进程内 SingleFlight 与跨副本租约锁；Store 在写回前复核版本围栏，旧结果只返回原请求", "慢请求跨越版本切换的专项结果"],
+        ["运维与回滚", "受鉴权的模型更新或 reload 会先激活版本围栏；重新激活目标 revision 即可回滚", "升级 r1 到 r2 再回到 r1 的专项结果"],
+        ["可观测与验证", "l1_invalidations 与 stale_store_rejected 提供诊断；单元和全仓测试已通过", "真实 Redis 双副本专项测试输出"],
     ],
     [3.4, 6.3, 7.8],
     font_size=8.6,
@@ -609,7 +686,7 @@ add_table(
 add_p("Mock 处理时间应与输入长度、输出长度和当前并发相关，并在前缀命中时降低 prefill 延迟。这样仿真数据具有因果结构，可以支撑理论分析，而不是简单随机 sleep。")
 
 add_heading("8 校赛测试方案", 1)
-add_p("实验口径前置条件：Mock 后端的 queue-threshold 与 max-inflight 必须在代码默认值、启动脚本、Compose、压测脚本和报告中统一，并将本次取值写入配置快照。该项对应已登记的 D11 高风险偏差；在完成统一前，Mock 曲线只能证明功能因果，不能作为决赛成绩或跨批次横向比较依据。", bold_lead="实验口径前置条件：")
+add_p("实验口径前置条件：Mock 后端的 queue-threshold 与 max-inflight 已在代码默认值、启动脚本、Compose 和压测脚本中统一为 16 / 200；每次运行仍须把实际取值写入配置快照。Mock 曲线用于证明功能因果，不能替代决赛真机成绩或跨批次横向比较。", bold_lead="实验口径前置条件：")
 add_heading("8.1 必须保留的对照组", 2)
 add_table(
     ["组别", "配置", "目的"],
@@ -636,7 +713,7 @@ add_numbered([
     "两个网关副本分别预热 L1 后切换修订号，验证失效传播和最大陈旧窗口。",
     "旧版本推理与修订号切换并发发生时，旧结果不得写入新命名空间。",
     "失效通知丢失或 Redis 中断时，验证严格新鲜度请求绕过缓存且主调用不中断。",
-    "执行回滚时使用新的单调修订号，验证不会复活更早版本的缓存。",
+    "执行回滚时重新激活目标修订号，验证晚到的被回滚版本结果不能覆盖目标版本缓存。",
 ])
 
 add_heading("8.3 缓存一致性验收", 2)
@@ -647,7 +724,7 @@ add_table(
         ["跨副本 L1", "在两个网关副本预热后发布失效", "所有副本停止返回旧条目；通知失败时不超过声明的 L1 TTL"],
         ["并发旧写回", "让旧版本慢请求跨越版本切换后完成", "客户端可收到原请求结果，但缓存存储拒绝旧版本写入"],
         ["Redis 故障", "切换版本期间中断 Redis", "主调用回源成功，不读取旧命名空间，不静默退化为错误的共享语义"],
-        ["回滚", "从修订号 r1 升级 r2 后回滚", "回滚生成 r3，不重新启用 r1 的旧缓存"],
+        ["回滚", "从修订号 r1 升级 r2 后重新激活 r1", "r2 的晚到结果被拒绝；r1 命名空间可在 TTL 内安全复用"],
     ],
     [3.2, 7.2, 7.1],
     font_size=8.7,
@@ -707,7 +784,7 @@ add_table(
         ["代码规范 5 分", "Go 模块化、单测和结构门禁已有", "冻结提交后跑 go vet、go test 和结构校验"],
         ["功能完整性 10 分", "调度与缓存接口完整，流式与非流式均可用", "按验收清单录屏，不能用未实现功能填空"],
         ["配置部署 10 分", "Dockerfile、Compose、脚本与脱敏配置已有", "在未参与开发的电脑上从零复现一次"],
-        ["仿真测试 10 分", "慢节点、故障、熔断、缓存和亲和场景已有", "先解决 D11，再保存配置、轨迹、CSV 和截图"],
+        ["仿真测试 10 分", "慢节点、故障、熔断、缓存和亲和场景已有", "保存统一参数的配置、轨迹、CSV 和截图"],
         ["理论分析 10 分", "第 8.5 节给出排队、prefill、缓存和击穿分析", "把每条理论预期与一张实验图对应"],
     ],
     [3.4, 7.1, 6.6],
@@ -732,7 +809,7 @@ add_table(
     [
         ["网关主链路", "完整", "性能参数和连接池调优"],
         ["动态调度", "在 Mock 指标上完整验证", "接真实 GPU 或 PPU 指标、重新标定权重"],
-        ["多级缓存", "L1/L2 精确缓存已实现；完整一致性闭环待补齐", "完成修订号、跨副本 L1 失效和旧写回防护，再按真实流量调整容量与 TTL"],
+        ["多级缓存", "L1/L2 精确缓存与版本一致性闭环已实现", "在真实 Redis 双副本环境执行专项测试，再按真实流量调整容量与 TTL"],
         ["前缀亲和", "指纹和路由完成", "绑定真实 Prefix Cache 行为并测 TTFT"],
         ["监控压测", "完整", "添加真实推理和硬件指标"],
         ["后端模型", "Mock 加小模型兼容测试", "替换为指定 Qwen 或 DeepSeek 多副本"],
@@ -780,7 +857,7 @@ add_heading("13 分阶段开发计划", 1)
 add_table(
     ["阶段", "主要结果", "完成判据"],
     [
-        ["校赛证据收口", "补齐缓存一致性方案与专项测试；冻结 Mock 容量参数、固定轨迹、配置快照与原始 CSV", "每条正确性和性能结论均可由同一口径复核"],
+        ["校赛证据收口", "执行真实 Redis 双副本一致性专项；冻结 Mock 容量参数、固定轨迹、配置快照与原始 CSV", "每条正确性和性能结论均可由同一口径复核"],
         ["校赛答辩打磨", "路由解释、缓存状态、慢节点、熔断和限流场景录屏", "可在无 GPU 环境稳定复现"],
         ["真实模型冒烟", "接一次真实 OpenAI 兼容后端，验证流式、TTFT/TPOT 与 Prefix Cache 指标链路", "不把单实例结果写成集群调度结论"],
         ["决赛环境接入", "指定 Qwen 或 DeepSeek 多副本、32K 上下文、真实硬件信号", "配置替换而非重写网关"],
@@ -807,7 +884,7 @@ add_table(
     ["风险", "表现", "控制措施"],
     [
         ["技术栈堆叠", "组件多但主链路不稳定", "校赛主链路只使用已验证的 Go 网关、Mock、Redis、Prometheus 与 Grafana；扩展组件独立立项"],
-        ["缓存答错", "相似问题误命中", "校赛只启用精确缓存；语义缓存必须先完成封闭场景准确率验证与回滚设计"],
+        ["语义缓存答错", "语义相近但证据、会话或关键槽位不同", "ECHO-32 先 shadow，采用证据约束、关键槽位冲突拒绝、margin 与 failure-open；达标后才 enforce"],
         ["缓存陈旧或复活", "模型或知识更新后仍读到旧答案，或旧请求晚到写回", "版本化命名空间、跨副本 L1 失效、写回前 epoch 复核和单调修订号回滚"],
         ["仿真不可信", "随机延迟无法解释", "延迟由输入长度、输出长度、并发和前缀命中共同决定"],
         ["指标口径错误", "TTFT 与 TPOT 混淆", "统一在网关和压测端实现口径校验"],
@@ -825,7 +902,7 @@ add_bullets([
     "round_robin 与 lowest_cost 可切换；lowest_cost 的每个因子和硬过滤原因可解释。",
     "结果缓存与前缀亲和可分别开关；L1/L2 层级参数、命中与门控指标可观测，不虚构未提供的独立层级开关。",
     "设计报告明确缓存一致性模型、陈旧窗口、失效顺序和故障语义。",
-    "版本切换、跨副本 L1 失效、旧写回拦截、Redis 故障和回滚测试均通过。",
+    "版本切换、旧写回拦截和回滚单元测试已通过；交付前保存跨副本 L1、Redis 故障与回滚的真实 Redis 专项输出。",
     "慢节点、故障、熔断、半开恢复和限流均有可重复演示。",
     "Grafana 大盘、管理 JSON 接口和原始日志的数据一致。",
     "固定轨迹的 50% 重复加 50% 随机十分钟压测可一键运行；Locust 配置与截图作为题面所列工具的证明材料。",
@@ -838,11 +915,11 @@ add_bullets([
 add_heading("17 学生团队范围控制", 1)
 add_numbered([
     "保留 Go 网关、Mock、Redis、Prometheus、Grafana、固定轨迹 loadgen 和 Locust 这条比赛主线。",
-    "校赛不引入 Kubernetes、Kafka、Qdrant、服务网格、请求实时迁移、PD 分离或自研 GPU 内核。",
+    "校赛不引入 Kubernetes、Kafka、服务网格、请求实时迁移、PD 分离或自研 GPU 内核；Qdrant 或等价向量索引仅服务 ECHO-32 的决赛下一阶段实现。",
     "不为了“技术栈丰富”重复实现 JMeter、wrk2 和多个管理界面；题面示例工具任选可证明的一种即可。",
-    "不实现会改变回答语义的开放域语义缓存。若以后尝试，只能在封闭问答集上设置准确率门槛、租户隔离和一键回滚。",
+    "不实现开放域、无证据约束的语义缓存。决赛下一阶段只实现 ECHO-32：在封闭评测集上先 shadow，再以准确率门槛、租户隔离、关键槽位和一键回源保护正式命中。",
     "不把 RouteLLM 式强弱模型选择混入当前同模型实例调度。调用方指定的 model 默认保持不变。",
-    "校赛前追加的工程工作严格限定为题面缺口：缓存一致性闭环、统一 D11、真实后端冒烟、正式报告、图表和视频。",
+    "校赛前追加的工程工作严格限定为题面缺口：真实 Redis 一致性实测、真实后端冒烟、正式报告、图表和视频。",
     "若时间不足，优先保证从零部署、慢节点转移、缓存正确性与一致性、同轨迹对照四项，管理台和额外策略全部后移。",
 ])
 
@@ -863,7 +940,9 @@ add_table(
     [
         ["Llumnix OSDI 2024", "说明异构且不可预测的请求会造成排队和尾延迟，并使用运行时重调度", "采用可观测负载和 P99 目标；不实现需要 GPU 状态迁移的企业级请求迁移"],
         ["RouteLLM ICLR 2025", "解决强弱模型之间的质量成本路由，不是同模型多实例负载均衡", "只作为未来多模型能力路由参考，当前不静默替换用户指定模型"],
-        ["GPT Semantic Cache 2024", "说明向量相似缓存可能减少重复调用，但正确性依赖数据集和阈值", "校赛只用精确缓存；语义缓存必须先通过封闭场景准确率评测"],
+        ["GPT Semantic Cache 2024", "说明向量相似缓存可能减少重复调用，但正确性依赖数据集和阈值", "借鉴向量召回；ECHO-32 额外要求上下文证据、关键槽位与影子验收"],
+        ["ContextCache PVLDB 2025", "先检索当前问题，再做多轮上下文匹配", "借鉴两阶段检索与上下文确认；以轻量 Context Profile 适配 32K 网关预算"],
+        ["SmartCache NeurIPS 2025", "以语义与会话上下文共同决定复用，并结合 KV 管理", "借鉴“语义 + 上下文”而不复制推理层 KV；网关只缓存响应并保持与 Prefix Cache 的边界"],
     ],
     [4.0, 7.2, 6.5],
 )
@@ -874,7 +953,7 @@ add_p("本节按题面原文区分硬性提交要求、明确系统目标和举�
 add_table(
     ["题面要求", "当前状态", "方案处理"],
     [
-        ["缓存一致性机制", "部分具备：版本化键接口、TTL、Redis L2 和分布式锁；缺完整失效闭环", "列为 P0，按第 5.5 节补设计、实现和专项测试"],
+        ["缓存一致性机制", "已实现：cache_revision、版本化键、L1 定向失效、Redis Pub/Sub、旧写回拦截和回滚单元测试", "交付前在真实 Redis 双副本环境执行并保存专项输出"],
         ["基于语义的智能流量分发", "部分覆盖：上下文、能力边界和前缀特征参与选点；没有 Embedding 语义路由", "材料明确边界；若评审要求向量语义则单独立项，不冒充已实现"],
         ["设计报告 Word 与 PDF", "当前实施方案不能替代正式设计报告", "另行生成正式设计报告，封面或目录后设置 1 至 2 页重要内容预览"],
         ["测试报告 Word 与 PDF", "尚缺正式独立报告", "包含硬件软件环境、固定模型 Baseline、原始数据、TTFT、吞吐、命中率、截图和图表"],
@@ -918,6 +997,8 @@ add_bullets([
     "Zheng 等，Fast and Expressive LLM Inference with RadixAttention and SGLang，2024，https://arxiv.org/abs/2312.07104",
     "Ong 等，RouteLLM Learning to Route LLMs with Preference Data，ICLR 2025，https://proceedings.iclr.cc/paper_files/paper/2025/file/5503a7c69d48a2f86fc00b3dc09de686-Paper-Conference.pdf",
     "Regmi 与 Pun，GPT Semantic Cache Reducing LLM Costs and Latency via Semantic Embedding Caching，2024，https://arxiv.org/abs/2411.05276",
+    "Yan 等，ContextCache: Context-Aware Semantic Cache for Multi-Turn Queries in Large Language Models，PVLDB 18，2025，https://www.vldb.org/pvldb/vol18/p5391-yan.pdf",
+    "Yu 等，SmartCache: Context-aware Semantic Cache for Efficient Multi-turn LLM Inference，NeurIPS 2025，https://proceedings.neurips.cc/paper_files/paper/2025/file/fb74b63d225f846e6032bf3e3ab0f4ec-Paper-Conference.pdf",
 ])
 add_p("注：决赛实际模型、硬件、基线口径和现场工具以组委会最终通知为准。当前架构通过配置与适配器隔离这些变化。")
 
@@ -935,4 +1016,5 @@ doc.core_properties.author = "项目团队"
 doc.core_properties.keywords = "MaaS, 智能网关, 动态路由, 多级缓存, 校赛, 决赛"
 
 doc.save(OUT_FILE)
+write_sync_manifest()
 print(OUT_FILE)

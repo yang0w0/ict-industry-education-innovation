@@ -36,10 +36,10 @@
 | `-error-rate` | 0 | 返回错误状态码的概率（0~1） |
 | `-error-status` | 500 | `error-rate` 命中时返回的状态码。**503 用于验证跨节点重试，500 用于验证熔断与错误率** |
 | `-overload-rate` | 0 | 返回 429 的概率（0~1） |
-| `-queue-threshold` | **4** | 并发超过该值后开始出现排队延迟 |
+| `-queue-threshold` | **16** | 并发超过该值后开始出现排队延迟 |
 | `-queue-slope-ms` | 40 | 每超出一个并发增加的排队延迟 |
 | `-max-queue-delay-ms` | 1500 | 排队延迟上限。真实引擎不会无界排队 |
-| `-max-inflight` | **24** | 并发硬上限，超过返回 503（模拟 KV 缓存耗尽后的拒绝） |
+| `-max-inflight` | **200** | 并发硬上限，超过返回 503（模拟 KV 缓存耗尽后的拒绝） |
 | `-tpot-batch-threshold` | 6 | 在途超过该值后 TPOT 随批大小上升（0 关闭该效应） |
 | `-tpot-batch-slope` | 0.08 | 每超出一个在途，TPOT 相对增加的比例 |
 | `-tpot-max-multiple` | 4.0 | TPOT 最大放大倍数 |
@@ -47,19 +47,17 @@
 | `-prefix-cache-hit-factor` | 0.25 | 命中前缀缓存后 prefill 延迟的保留比例 |
 | `-down` | false | 启动时即处于下线状态（用于故障演练） |
 
-⚠️ **`-queue-threshold` 与 `-max-inflight` 是两个决定「速率—延迟」曲线拐点的参数，而它们的取值在仓库内不统一**。这是**高严重度偏差 D11**（见 `../INTERFACES.md`）：
+`-queue-threshold` 与 `-max-inflight` 是决定「速率—延迟」曲线拐点的参数；仓库统一采用 **16 / 200**：
 
 | 位置 | `queue-threshold` | `max-inflight` | 与 README 是否一致 |
 | --- | --- | --- | --- |
-| **代码默认值**（本模块） | 4 | 24 | ❌ |
+| **代码默认值**（本模块） | 16 | 200 | ✅ |
 | `README.md` 推荐启动命令 | 16 | 200 | — （基准） |
 | `deploy/docker-compose.yml`（mock-a / mock-b / mock-slow） | 16 | 200 | ✅ |
-| `deploy/start.ps1` / `start.sh` | 4 | 24（未指定） | ❌ |
-| `tests/preliminary-benchmark.ps1` | 6 | 96 | ❌ |
+| `deploy/start.ps1` / `start.sh` | 16 | 200 | ✅ |
+| `tests/preliminary-benchmark.ps1` | 16 | 200 | ✅ |
 
-**结论：Docker 路径与 README 一致，但本地一键脚本路径与 README 不一致。用 `deploy/start.ps1` 做实验与用 `docker compose` 做实验会得到不可比的曲线。**
-
-**在 D11 修复前，任何基于 Mock 的负载曲线结论都必须注明所用参数，且不同来源的曲线不可比。** 本模块源码里有对该现象的直接记录（实测「30 req/s 有失败、70 req/s 反而没有」，以及同一次对照实验的 P99 在 724ms / 1270ms 之间翻转）。
+不同入口仍须在同一实验中使用相同的其余曲线参数，并在报告中记录实际启动参数。
 
 ### HTTP 接口
 
@@ -100,7 +98,7 @@
 
 **返回值包含全部与曲线形状相关的参数**（`queue_threshold`、`max_inflight`、`queue_slope_ms`、`tpot_batch_*`、`prefix_cache_*`、`tokens_*` 等），而不只是可在线修改的那几个。
 
-为什么必须全暴露：**负载扫描的每一点都必须来自同一套后端参数**，否则「速率—延迟」曲线上的各个点根本不可比。而决定拐点位置的 `queue_threshold` / `max_inflight` / `queue_slope` 恰恰是**启动参数而不是在线可改项**——一旦某个实例是「不带参数直接启动」的（用代码默认值），曲线就会**静默地变成两套配置拼接出来的假曲线**。这正是 D11 的成因。
+为什么必须全暴露：**负载扫描的每一点都必须来自同一套后端参数**，否则「速率—延迟」曲线上的各个点根本不可比。决定拐点位置的 `queue_threshold` / `max_inflight` / `queue_slope` 都是启动参数，报告必须一并记录。
 
 ### `/admin/reset` 的语义与安全约束
 
@@ -137,4 +135,5 @@
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-09-20 | 首次编写。冻结契约：18 个命令行参数及其默认值；4 条 HTTP 接口 + 5 个 `/admin` 操作；暴露的 5 个 `vllm:*` 指标名（M5 的 `VLLMAdapter` 直接依赖）；`/admin/config` 必须在返回值里暴露全部曲线相关参数；`/admin/reset` 必须同时清统计与前缀缓存，且在有在途请求时返回 409；网关侧不得为 Mock 写特例分支。已登记偏差 D11（`-queue-threshold` / `-max-inflight` 在代码、README、deploy、tests 四处取值不同，会静默伪造压测曲线，**高严重度**）。 |
+| 2026-09-22 | 修复 D11：容量默认值与代码、README、部署启动器和初赛压测统一为 `queue-threshold=16` / `max-inflight=200`。 |
+| 2026-09-20 | 首次编写。冻结契约：18 个命令行参数及其默认值；4 条 HTTP 接口 + 5 个 `/admin` 操作；暴露的 5 个 `vllm:*` 指标名（M5 的 `VLLMAdapter` 直接依赖）；`/admin/config` 必须在返回值里暴露全部曲线相关参数；`/admin/reset` 必须同时清统计与前缀缓存，且在有在途请求时返回 409；网关侧不得为 Mock 写特例分支。 |

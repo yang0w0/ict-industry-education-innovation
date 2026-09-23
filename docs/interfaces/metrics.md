@@ -11,7 +11,7 @@
 | `internal/metrics/metrics.go` | ✅ 本模块 |
 | `internal/metrics/*_test.go` | ✅ 本模块 |
 | `deploy/grafana/dashboards/`、`deploy/prometheus/` | ⚠️ 指标口径变更时**必须同步改**（看板 JSON 与抓取配置直接引用指标名） |
-| `internal/api/observability.go` | ❌ 调用方（唯一的写入点） |
+| `internal/api/observability.go` | ❌ 调用方（请求完成、缓存与延迟指标写入） |
 | `internal/api/server.go` | ❌ 调用方（挂 `/metrics` 路由） |
 | `cmd/gateway/main.go` | ❌ 调用方（构造 `New()`） |
 | `internal/registry/` | ❌ 数据来源（M11 把 M4 的信号转成快照后喂进来） |
@@ -46,6 +46,7 @@
 | `RecordAffinity(model string, raw, gate float64)` | 亲和度与其门控系数 | **均为 0~1** |
 | `RecordRejection(instance, reason string)` | 候选被硬过滤剔除 | `reason` 取 M7 的 `FilterReason` |
 | `UpdateInstances(items []InstanceSnapshot)` | 刷新实例级快照（Gauge） | — |
+| `RecordInstanceError(instance, model string)` | 一次实例失败尝试 | 客户端取消不得调用 |
 | `RecordRateLimited(tenant, dimension string)` | 一次限流拒绝 | `dimension` 取 M10 的 `Result.Dimension` |
 | `RecordRetry(model, result string)` | 一次跨节点重试 | — |
 | `RecordUpstreamFailure(instance, kind string)` | 一次上游失败 | `kind` 为失败分类 |
@@ -96,8 +97,8 @@
 | `breaker_state` | Gauge | `instance`, `model` | **枚举数值**：0 closed / 1 half_open / 2 open |
 | `instance_inflight` | Gauge | `instance`, `model` | 网关侧统计的在途数 |
 | `instance_ewma_ttft_seconds` | Gauge | `instance`, `model` | **秒**。M4 内部以毫秒存储，M11 转换后传入 |
-| `instance_gpu_usage_perc` | Gauge | `instance`, `model` | ⚠️ **单位与名字不符，见偏差 D7**：实际取值 **0~1**，不是 0~100 |
-| `instance_errors_total` | Counter | `instance`, `model` | ⚠️ **死指标，见偏差 D6**：无任何调用点，恒为 0 |
+| `instance_gpu_usage_ratio` | Gauge | `instance`, `model` | 显存/计算水位，值域 **0~1** |
+| `instance_errors_total` | Counter | `instance`, `model` | 实例失败尝试累计数；客户端取消不计入 |
 
 **限流与重试**
 
@@ -119,12 +120,12 @@
 
 | 常量 | 值 | 何时用 |
 | --- | --- | --- |
-| `CacheResultHit` | `hit` | 命中并回放 |
-| `CacheResultMiss` | `miss` | 未命中且允许写入 |
-| `CacheResultMerged` | `merged` | 由 SingleFlight 合并 |
-| `CacheResultBypass` | `bypass` | 门控拒绝，绕过缓存 |
-| `CacheResultError` | `error` | 缓存本身出错 |
-| `CacheResultDisabled` | `disabled` | 缓存未启用 |
+| `CacheResultHit` | `HIT` | 命中并回放 |
+| `CacheResultMiss` | `MISS` | 未命中且允许写入 |
+| `CacheResultMerged` | `MERGED` | 由 SingleFlight 合并 |
+| `CacheResultBypass` | `BYPASS` | 门控拒绝，绕过缓存 |
+| `CacheResultError` | `ERROR` | 缓存本身出错 |
+| `CacheResultDisabled` | `DISABLED` | 缓存未启用 |
 
 `InstanceSnapshot` 的三个语义坑：
 
@@ -133,7 +134,7 @@
 | `Breaker` | `int`，取 M4 的 `BreakerState` 转 int | 是 **0-based 枚举**，不是布尔 |
 | `EWMATTFT` | **秒**（`float64`） | M4 的 `Signals.EWMATTFTMS` 是毫秒，传进来之前要 `/1000.0` |
 | `GPU` / `GPUValid` | 0~1 / 布尔 | `GPUValid == false` 时**不写入指标**（保留上次的值），而不是写 0。因为「显存真的是 0」与「采集不到」是两件事 |
-| `Failures` | `int64` | **当前不被使用**（`instance_errors_total` 是死指标，见 D6）。改这里不会影响任何输出 |
+| `Failures` | `int64` | 注册中心累计失败数；M11 同时在每次失败尝试时增量记录 `instance_errors_total` |
 
 ### 副作用
 
@@ -148,7 +149,7 @@
 3. **不得把 `Metrics` 注册进全局 `DefaultRegisterer`。** 会让并行单元测试 panic，也会让宿主程序无法控制暴露面。
 4. **不得在 M2 里做鉴权。** `/metrics` 不做业务鉴权是刻意选择（标准实践是网络层隔离），安全边界由 M11 的反代与部署拓扑保证。
 5. **不得在写入方法里做单位换算的业务判断。** 单位换算由调用方（M11）完成，M2 只负责「写入给定值」。唯一例外是直方图的秒制约定，那是 M2 自己声明的口径。
-6. **不得让 `UpdateInstances` 写 Counter。** Counter 只能 `Inc`/`Add`，不能 `Set`。历史上这里留了注释，说明失败计数改由请求路径维护——这就是 D6 死指标的成因，处理时不要重蹈覆辙。
+6. **不得让 `UpdateInstances` 写 Counter。** Counter 只能 `Inc`/`Add`，不能 `Set`；实例错误必须由 M11 的失败路径调用 `RecordInstanceError` 增量记录。
 
 越界时应怎么办：需要新指标 → 先确认它属于哪个语义域，读本文档看是否已有可复用的指标；确实需要新增 → 在「变更记录」登记后由 M2 加字段与写入方法，同时通知 M11 补调用点、M15 补看板面板。
 
@@ -156,4 +157,5 @@
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-09-20 | 首次编写。冻结契约：`Namespace = "routecache"`；30 个指标名与各自的标签集合；`Metrics` 使用独立 registry；所有写入方法对 nil 接收者安全；`CacheResult` 六个常量取值；`InstanceSnapshot.Breaker` 为 0-based 枚举、`EWMATTFT` 为秒、`GPU` 为 0~1。已登记偏差 D6（`instance_errors_total` 无调用点，恒为 0）、D7（`instance_gpu_usage_perc` 实际值为 0~1 与名字不符）。 |
+| 2026-09-22 | 修复 D6、D7、D10：新增 `RecordInstanceError` 并由 M11 调用；GPU 指标更名为 `instance_gpu_usage_ratio`；所有 `cache_status` 标签值统一为大写枚举。 |
+| 2026-09-20 | 首次编写。冻结契约：`Namespace = "routecache"`；30 个指标名与各自的标签集合；`Metrics` 使用独立 registry；所有写入方法对 nil 接收者安全；`CacheResult` 六个常量取值；`InstanceSnapshot.Breaker` 为 0-based 枚举、`EWMATTFT` 为秒、`GPU` 为 0~1。 |

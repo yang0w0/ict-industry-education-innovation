@@ -5,7 +5,7 @@
 // 禁止修改: 容量参数（-queue-threshold / -max-inflight）是三处启动路径共享的契约，
 //           改动必须同步 README.md、deploy/start.ps1、deploy/start.sh、docker-compose.yml。
 // 接口文档: docs/interfaces/mock-backend.md
-// 改接口时必须同步: docs/interfaces/mock-backend.md；总纲 D11 条目（参数不一致，高危）
+// 改接口时必须同步: docs/interfaces/mock-backend.md
 // ---
 
 // Command mock-backend 模拟一个 vLLM 风格的后端推理实例。
@@ -821,10 +821,10 @@ func main() {
 		tokensMax       = flag.Int("tokens-max", 80, "每次生成的最大 Token 数")
 		errorRate       = flag.Float64("error-rate", 0, "返回 500 的概率（0~1）")
 		overloadRate    = flag.Float64("overload-rate", 0, "返回 429 的概率（0~1）")
-		queueThreshold  = flag.Int("queue-threshold", 4, "并发超过该值后开始出现排队延迟")
+		queueThreshold  = flag.Int("queue-threshold", 16, "并发超过该值后开始出现排队延迟")
 		queueSlopeMs    = flag.Int("queue-slope-ms", 40, "每超出一个并发增加的排队延迟（毫秒）")
 		maxQueueDelayMs = flag.Int("max-queue-delay-ms", 1500, "排队延迟上限（毫秒）。真实引擎不会无界排队")
-		maxInflight     = flag.Int("max-inflight", 24, "并发硬上限，超过返回 503（模拟 KV 缓存耗尽后的拒绝）")
+		maxInflight     = flag.Int("max-inflight", 200, "并发硬上限，超过返回 503（模拟 KV 缓存耗尽后的拒绝）")
 		// 批处理对 TPOT 的影响。默认开启，使 TPOT 能真实反映后端负载：
 		// 在途 ≤ 6 时 TPOT 恒为 -tpot-ms；之后每多一个在途增加 8%，
 		// 上限 4 倍。这两个数与真实 vLLM 在饱和区的量级同阶，

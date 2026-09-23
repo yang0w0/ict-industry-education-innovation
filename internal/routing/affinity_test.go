@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"routecache/internal/config"
-	"routecache/internal/registry"
+	"maas-smart-gateway/internal/config"
+	"maas-smart-gateway/internal/registry"
 )
 
 // testLoadGate 是 loadGate 的测试包装：只验证**绝对负载**门控，

@@ -91,7 +91,7 @@ foreach ($pair in @(@('网关', $GatewayURL), @('Baseline', $BaselineURL))) {
     }
 }
 if (-not (Test-Path $LoadGen)) {
-    Write-Host "缺少 $LoadGen，请先执行 go build -o $BinDir/loadgen.exe routecache/tools/loadgen" -ForegroundColor Red
+    Write-Host "缺少 $LoadGen，请先执行 go build -o $BinDir/loadgen.exe maas-smart-gateway/tools/loadgen" -ForegroundColor Red
     exit 1
 }
 

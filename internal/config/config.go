@@ -202,7 +202,7 @@ type RoutingConfig struct {
 	// CumulativeShareMargin 是"派发份额门控"的余量，0 表示关闭该门控。
 	//
 	// 用指针而不是普通 float64：YAML 里没写这一项时指针为 nil，
-	// 程序回落到默认值（0.5）；若用普通 float64，未配置与
+	// 程序回落到 M7 的默认值（当前为 0，即关闭）；若用普通 float64，未配置与
 	// "显式配置为 0（关闭）"无法区分，会导致默认关闭——
 	// 这类"配置项看起来生效、实际被零值吃掉"的问题极难排查。
 	CumulativeShareMargin *float64 `yaml:"cumulative_share_margin"`
@@ -304,10 +304,15 @@ func (c *Config) AdminKeySet() map[string]struct{} {
 
 // ModelConfig 描述一个对外模型名及其全部后端实例。
 type ModelConfig struct {
-	Name         string           `yaml:"name"`
-	BackendModel string           `yaml:"backend_model"`
-	MaxContext   int              `yaml:"max_context"`
-	Endpoints    []EndpointConfig `yaml:"endpoints"`
+	Name         string `yaml:"name"`
+	BackendModel string `yaml:"backend_model"`
+	// CacheRevision 是缓存一致性的权威版本来源。模型权重、检索语料、
+	// 系统提示词或会改变输出的服务端策略变更时必须递增/替换该值；网关
+	// 会据此切换命名空间并向其它副本传播 L1 失效。为空时兼容性回落到
+	// backend_model，但生产配置应显式填写，避免把部署名误当版本号。
+	CacheRevision string           `yaml:"cache_revision"`
+	MaxContext    int              `yaml:"max_context"`
+	Endpoints     []EndpointConfig `yaml:"endpoints"`
 }
 
 // EndpointConfig 描述一个后端推理实例。
@@ -379,8 +384,20 @@ type CachePolicyConfig struct {
 
 // L1Config 是进程内热缓存配置。
 type L1Config struct {
-	MaxEntries int `yaml:"max_entries"`
-	TTLSeconds int `yaml:"ttl_seconds"`
+	MaxEntries int                `yaml:"max_entries"`
+	TTLSeconds int                `yaml:"ttl_seconds"`
+	Admission  *L1AdmissionConfig `yaml:"admission"`
+}
+
+// L1AdmissionConfig controls conditional L2 → L1 promotion. A nil block
+// leaves the cache module's conservative defaults intact. Enabled is a pointer
+// so a missing value and an explicit false (baseline write-through mode) are
+// distinguishable.
+type L1AdmissionConfig struct {
+	Enabled      *bool `yaml:"enabled"`
+	MinFrequency int   `yaml:"min_frequency"`
+	Counters     int   `yaml:"counters"`
+	ResetAfter   int   `yaml:"reset_after"`
 }
 
 // L2Config 是分布式缓存配置。
@@ -466,6 +483,7 @@ func (c *Config) Validate() error {
 	}
 
 	seenModel := make(map[string]bool, len(c.Models))
+	seenEndpoint := make(map[string]bool)
 	for i, m := range c.Models {
 		where := fmt.Sprintf("models[%d]", i)
 		if strings.TrimSpace(m.Name) == "" {
@@ -481,6 +499,11 @@ func (c *Config) Validate() error {
 			// 未显式指定时沿用对外模型名，保持"业务无感"。
 			c.Models[i].BackendModel = m.Name
 		}
+		if strings.TrimSpace(m.CacheRevision) == "" {
+			// 保留旧配置的行为，但将有效值写回强类型配置，后续调用方只从
+			// CacheRevision 读取，版本来源不会散落在接入层的推断逻辑里。
+			c.Models[i].CacheRevision = c.Models[i].BackendModel
+		}
 		if len(m.Endpoints) == 0 {
 			errs = append(errs, fmt.Errorf("%s 未配置任何后端实例（endpoints）", where))
 		}
@@ -488,14 +511,13 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s.max_context 不能为负数", where))
 		}
 
-		seenEndpoint := make(map[string]bool, len(m.Endpoints))
 		for j, e := range m.Endpoints {
 			ewhere := fmt.Sprintf("%s.endpoints[%d]", where, j)
 			if strings.TrimSpace(e.ID) == "" {
 				errs = append(errs, fmt.Errorf("%s.id 不能为空", ewhere))
 			}
 			if seenEndpoint[e.ID] {
-				errs = append(errs, fmt.Errorf("%s.id 在同一模型内重复: %s", ewhere, e.ID))
+				errs = append(errs, fmt.Errorf("%s.id 全局重复: %s", ewhere, e.ID))
 			}
 			seenEndpoint[e.ID] = true
 
@@ -522,6 +544,17 @@ func (c *Config) Validate() error {
 	}
 	if c.Cache.L2.Driver == "redis" && strings.TrimSpace(c.Cache.L2.RedisAddr) == "" {
 		errs = append(errs, errors.New("cache.l2.driver=redis 时必须配置 cache.l2.redis_addr"))
+	}
+	if a := c.Cache.L1.Admission; a != nil {
+		if a.MinFrequency < 0 {
+			errs = append(errs, errors.New("cache.l1.admission.min_frequency 不能为负数"))
+		}
+		if a.Counters < 0 {
+			errs = append(errs, errors.New("cache.l1.admission.counters 不能为负数"))
+		}
+		if a.ResetAfter < 0 {
+			errs = append(errs, errors.New("cache.l1.admission.reset_after 不能为负数"))
+		}
 	}
 
 	// 路由权重必须非负：负权重会让某个因子变成"越大越好"，

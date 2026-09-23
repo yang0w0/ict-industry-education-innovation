@@ -193,17 +193,13 @@ func (m *MultiStore) Name() string { return "multi" }
 // Layers 返回各层，供调试接口与指标分别暴露。
 func (m *MultiStore) Layers() []Store { return m.layers }
 
-// Get 按层顺序查找，命中后回填更靠前的层（读时回填）。
+// Get 按层顺序查找，但不做回填。
 //
-// 读时回填的价值：L2 命中的条目说明它是热点，把它提升到 L1 可以让
-// 后续同副本请求直接在进程内命中，省掉一次 L2 访问。
+// L2 → L1 的提升需要 TinyLFU 准入比较，属于 Orchestrator 的策略职责；
+// MultiStore 只保留无策略的存储聚合语义，避免旁路调用绕开准入门槛。
 func (m *MultiStore) Get(key string) (*Entry, bool) {
-	for i, layer := range m.layers {
+	for _, layer := range m.layers {
 		if e, ok := layer.Get(key); ok {
-			if i > 0 {
-				// 回填到前面的层。失败不影响本次命中。
-				_ = m.layers[0].Set(key, e)
-			}
 			return e, true
 		}
 	}

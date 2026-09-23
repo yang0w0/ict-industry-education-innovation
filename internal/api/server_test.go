@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"routecache/internal/accesslog"
-	"routecache/internal/config"
+	"maas-smart-gateway/internal/accesslog"
+	"maas-smart-gateway/internal/config"
 )
 
 // testConfig 构造一份用于接入层测试的最小配置。

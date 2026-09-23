@@ -5,7 +5,7 @@
 // 允许修改: 本文件、internal/routing/ 下的文件、config/*.yaml 中的 routing 段。
 // 禁止修改: 其他模块不得复制过滤或评分规则；权重与门控默认值变更必须走接口文档。
 // 接口文档: docs/interfaces/routing.md
-// 改接口时必须同步: docs/interfaces/routing.md；总纲 D9 条目（cumulative_share_margin 默认值）
+// 改接口时必须同步: docs/interfaces/routing.md
 // ---
 
 // Package routing 实现两阶段调度：硬过滤 + 多因子成本评分。
@@ -32,7 +32,7 @@ import (
 	"sync"
 	"time"
 
-	"routecache/internal/registry"
+	"maas-smart-gateway/internal/registry"
 )
 
 // Weights 是成本函数的权重配置。

@@ -4,7 +4,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"routecache/internal/config"
+	"maas-smart-gateway/internal/config"
 )
 
 // newIdentityServer 构造一个只用于身份推导测试的接入层。

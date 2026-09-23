@@ -103,7 +103,7 @@ pwsh -File tests/structure-gate.ps1
 | --- | --- |
 | 1. Check out source | — |
 | 2. Set up Go | 按 `go.mod` 的 `go` 指令装 Go（`go-version-file: go.mod`），避免 CI 与开发者本机两套版本各行其是。**只用于第 5 步编译结构校验工具** |
-| 3. 校验必需治理文件 + Python 语法 | 检查 21 个必需文件存在（`AGENTS.md`、`docs/INTERFACES.md`、`docs/governance/*.md`、`cmd/gateway/main.go`、`services/mock-backend/main.go`、`config/config.example.yaml`、`deploy/Dockerfile`、`tools/structurecheck/main.go`、`tests/structure-gate.ps1` 等），并对 `tools/documents/*.py` 跑 `py_compile` |
+| 3. 校验必需治理文件 + Python 语法 + 方案同步 | 检查必需治理与正式方案文件存在，对 `tools/documents/*.py` 跑 `py_compile`，并运行 `verify_project_plan_sync.py`；缓存契约文档、方案生成源、同步清单和 DOCX 任一不同步都会失败 |
 | 4. 拒绝机器特有绝对路径 | 扫描 `cmd`、`internal`、`services`、`tools`、`tests`、`deploy`、`config` 下扩展名为 `.go` / `.py` / `.ps1` / `.sh` / `.yml` / `.yaml` / `.json` 的文件，命中以下模式即失败：Windows 盘符绝对路径、`/Users/`、`/home/<用户>/`。**`*.example.*` 文件跳过** |
 | 5. 结构校验（模块边界） | 调用 `tests/structure-gate.ps1`（内部编译并运行 `tools/structurecheck`），校验总纲与各模块接口文档的必需章节、源码边界声明头、agent 薄壳文件、Markdown 链接与锚点 |
 
@@ -134,7 +134,7 @@ pwsh -File tests/structure-gate.ps1
 2. **不得让功能验证脚依赖真实密钥或不可公开数据。** 用 Mock 与绝对路径环境变量实现可重复运行。
 3. **不得在脚本里硬编码盘符或用户目录。** CI 会拦，本地换机器会挂。
 4. **不得改 `run-all.ps1` 的退出码语义。** 0 / 1 是唯一的成功/失败信号，被外部自动化依赖。
-5. **不得在同一个实验里混用不同的后端容量参数。** 见偏差 **D11**——`tests/preliminary-benchmark.ps1` 用 `queue-threshold=6` / `max-inflight=96`，而 README 与 compose 用 `16 / 200`。**两者产出的曲线不可比**。
+5. **不得在同一个实验里混用不同的后端容量参数。** 当前代码默认值、README、Compose、本地启动器和 `tests/preliminary-benchmark.ps1` 已统一为 `queue-threshold=16` / `max-inflight=200`；每次实验仍须将实际参数写入配置快照。
 6. **不得用「单前缀负载」验证前缀亲和。** 单前缀下 `-prefix-pool` 为 1，所有请求共享同一前缀，测不出亲和带来的差异。
 7. **不得在未重启后端、未清缓存的情况下做 A/B 对照。** 前一面会留下预热状态（前缀缓存、饱和计数），使两面不再是独立样本。用 `/admin/reset` 或重启节点。
 8. **不得让 CI 尝试构建或运行网关与 Mock 服务。** 它只做静态治理校验，构建验证需要完整运行环境，不属于这个工作流的职责。唯一的例外是结构校验工具 `tools/structurecheck`——它不 import 任何 `internal/*`、不触网，编译它是安全的。要往 CI 加需要起服务的步骤，先想清楚它凭什么能在无服务环境下跑。
@@ -147,6 +147,8 @@ pwsh -File tests/structure-gate.ps1
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-23 | CI 的第 3 步新增 `verify_project_plan_sync.py`：校验 L1/L2 缓存策略的契约文档、方案生成源、同步清单与正式 DOCX 属于同一次生成，阻止材料口径漂移。 |
+| 2026-09-22 | 修复 D11：`preliminary-benchmark.ps1` 的 Mock 容量参数与代码、README、Compose 和本地启动器统一为 16 / 200。 |
 | 2026-09-22 | 修正跨设备路径校验：`MAAS_GATEWAY_PROJECT_ROOT`、`MAAS_GATEWAY_ARTIFACTS_ROOT` 与 `MAAS_GATEWAY_GO_BIN` 的原始值必须为绝对路径，不再接受经 `GetFullPath` 暗中展开的相对值；修正子进程参数在含空格路径下的传递；同步 kebab-case 脚本引用与二进制名称。 |
-| 2026-09-20 | 首次编写。冻结契约：`run-all.ps1` 的两个参数与退出码语义；8 个功能回归套件与 3 个 `-IncludeBenchmark` 资产的划分理由；14 个需手工调用的专项脚本清单；CI 的 4 个步骤（必需文件 18 项、Python 语法、机器特有路径扫描、结构校验）及其扫描范围与 `*.example.*` 跳过规则；`tests/` 只放跨模块端到端脚本、单测归属各模块；跨设备路径的来源与校验方式。⚠️ 已登记偏差 D11（`preliminary-benchmark.ps1` 的容量参数与 README/compose 不一致，曲线不可比）。 |
+| 2026-09-20 | 首次编写。冻结契约：`run-all.ps1` 的两个参数与退出码语义；8 个功能回归套件与 3 个 `-IncludeBenchmark` 资产的划分理由；14 个需手工调用的专项脚本清单；CI 的 4 个步骤（必需文件 18 项、Python 语法、机器特有路径扫描、结构校验）及其扫描范围与 `*.example.*` 跳过规则；`tests/` 只放跨模块端到端脚本、单测归属各模块；跨设备路径的来源与校验方式。 |
 | 2026-09-20 | 结构门禁落地。新增 `tests/structure-gate.ps1`（编译 `tools/structurecheck` 后以绝对 `-root` 执行；Go 位置优先 `MAAS_GATEWAY_GO_BIN`），并挂进 `run-all.ps1` 的第 1 项——它是纯静态检查，因此排在所有需要服务的套件之前。`tools/structurecheck` 补了自身单元测试 `main_test.go`（7 个测试，守着章节序号归一化与围栏代码块剔除两条宽松边界）。CI 从 4 步变 5 步（新增 `Set up Go`，按 `go.mod` 装版本），必需文件从 18 项增至 21 项（加 `docs/INTERFACES.md`、`tests/structure-gate.ps1`、`tools/structurecheck/main.go`），并新增禁止事项 10：不得为了变绿而削弱门禁。 |

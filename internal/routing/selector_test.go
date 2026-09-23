@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"routecache/internal/config"
+	"maas-smart-gateway/internal/config"
 )
 
 func TestPickEmptyCandidates(t *testing.T) {

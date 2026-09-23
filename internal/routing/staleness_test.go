@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"routecache/internal/registry"
+	"maas-smart-gateway/internal/registry"
 )
 
 // TestStalenessDecayFreshSignalUnchanged 验证新鲜信号不被修改。

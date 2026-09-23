@@ -9,7 +9,7 @@
 <!--           改 deploy/Dockerfile 与 docker-compose.yml，不要改业务代码 -->
 <!-- 注意: Mock 后端的容量参数（-queue-threshold / -max-inflight）在此目录内 -->
 <!--       被 start.ps1 / start.sh / docker-compose.yml 三处引用，修改必须三处同步， -->
-<!--       并与 services/mock-backend/ 的默认值对齐（见总纲 D11，高危） -->
+<!--       并与 services/mock-backend/ 的默认值保持一致（统一实验基准为 16 / 200） -->
 <!-- 改接口时必须同步: docs/interfaces/deploy.md 的「对外接口」与「变更记录」 -->
 <!-- --- -->
 

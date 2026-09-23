@@ -93,7 +93,7 @@ loadgen -trace <artifacts>/trace.jsonl -url http://127.0.0.1:8090 -label baselin
 | `kind` | 请求类型（重复 / 随机新） |
 | `request_id` | 与网关响应头 `X-Request-Id` 对应 |
 | `backend_id` | 实际服务的实例（来自 `X-Backend-Id`） |
-| `cache_status` | 来自 `X-Cache-Status`（**大写**，见偏差 D10） |
+| `cache_status` | 来自 `X-Cache-Status`（**大写枚举**） |
 | `status_code` | HTTP 状态码 |
 | `ttft_ms` | 首 Token 延迟（**毫秒**） |
 | `tpot_ms` | 每输出 Token 耗时（**毫秒**） |
@@ -161,7 +161,8 @@ go run ./tools/structurecheck -root <绝对路径>
 
 | 工具 | 输入 | 输出 | 依赖 |
 | --- | --- | --- | --- |
-| `build_project_plan.py` | 脚本内嵌的结构化数据 | `docs/deliverables/competition-plan-v1.2.docx` | `python-docx` |
+| `build_project_plan.py` | 脚本内嵌的结构化数据 | `docs/deliverables/competition-plan-v1.3.docx` | `python-docx` |
+| `verify_project_plan_sync.py` | 方案同步清单、缓存接口文档、生成源与 DOCX | 退出码 0 / 1 的同步校验结果 | Python 标准库 |
 | `make_contact_sheets.py` | `<绝对路径>/page-*.png`（默认取 `MAAS_GATEWAY_ARTIFACTS_ROOT`，可用第 1 个位置参数覆盖） | 校样拼版图 | `Pillow` |
 | `templates/preliminary-report-template.html` | — | 供 `tests/preliminary-benchmark.ps1` 生成初赛报告 | — |
 
@@ -170,6 +171,8 @@ go run ./tools/structurecheck -root <绝对路径>
 **依赖固定**：`requirements.txt` 钉死了 `Pillow==10.4.0` 与 `python-docx==1.1.2`，注释要求装在隔离的 Python 3.11 环境里。
 
 ⚠️ **`build_project_plan.py` 的内容是脚本内的结构化数据**——它不是「从文档生成的」，而是「生成文档的唯一来源」。改交付材料要改这个脚本，不要手工改 `.docx`（下次生成会覆盖）。
+
+**方案同步门禁**：`build_project_plan.py` 在生成 DOCX 的同时写入 `docs/deliverables/competition-plan-v1.3.sync.json`，记录生成器与缓存相关契约文档的 SHA-256、以及 DOCX 可见正文摘要。`verify_project_plan_sync.py` 必须在提交前和 CI 中运行：来源改了但没重建、DOCX 被手工改动、L1/L2 条件准入或 ECHO-32“决赛主线、当前未实现”的必要表述缺失，都会失败。后续改变该策略时，必须同一次更新实现、相关接口文档、生成源、该校验器的语义断言、DOCX 和清单；不得删断言绕过校验。
 
 ### 环境变量
 
@@ -198,8 +201,11 @@ go run ./tools/structurecheck -root <绝对路径>
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-23 | 方案同步门禁新增 ECHO-32 的“决赛主线、当前未实现”状态断言，避免材料把实施计划写成已交付能力。 |
+| 2026-09-23 | 新增竞赛方案同步门禁：生成器写 `competition-plan-v1.3.sync.json` 记录来源与 Word 正文指纹；`verify_project_plan_sync.py` 校验缓存契约、生成源、DOCX 和旧表述，并由 CI 执行。 |
+| 2026-09-22 | 修复 D11：初赛压测 Mock 参数与统一实验基准 16 / 200 对齐；材料生成器同步改用「参数已统一、需留存快照」的表述。 |
 | 2026-09-22 | 交付方案的“最短使用路径”改为仓库相对命令优先：脚本自行定位项目根，Compose 与测试入口不再要求用户填写仓库绝对路径；项目外制品目录仍可用绝对环境变量覆盖。 |
-| 2026-09-20 | 首次编写。冻结契约：`loadgen` 的 20 个参数及默认值；`-rps = 0` 表示闭环；轨迹模式与随机流量互斥、不设窗口截断、`in_flight` 结构上不可能出现；CSV 的 17 列名与顺序；`baseline` 的两个参数且必须保持「笨」；`tools/documents/` 两个脚本从 `MAAS_GATEWAY_PROJECT_ROOT` 解析绝对路径并校验；`requirements.txt` 钉死 `Pillow==10.4.0` / `python-docx==1.1.2`；工具不 import `internal/*`。⚠️ 本模块涉及偏差 D11：`tests/preliminary-benchmark.ps1` 使用 `queue-threshold=6` / `max-inflight=96`，与 README 的 16 / 200 不同，其产出的曲线与 README 口径不可比。 |
+| 2026-09-20 | 首次编写。冻结契约：`loadgen` 的 20 个参数及默认值；`-rps = 0` 表示闭环；轨迹模式与随机流量互斥、不设窗口截断、`in_flight` 结构上不可能出现；CSV 的 17 列名与顺序；`baseline` 的两个参数且必须保持「笨」；`tools/documents/` 两个脚本从 `MAAS_GATEWAY_PROJECT_ROOT` 解析绝对路径并校验；`requirements.txt` 钉死 `Pillow==10.4.0` / `python-docx==1.1.2`；工具不 import `internal/*`。 |
 | 2026-09-20 | 登记 `tools/structurecheck`（新增，首次编写时尚未存在）：`-root` / `MAAS_GATEWAY_PROJECT_ROOT` 二选一且必须是绝对路径、无兜底、退出码 0/1/2；它守的四件事与 Markdown 链接锚点校验；两条刻意宽松边界（章节序号、围栏代码块）及其理由；`main.go` 的 `modules` 登记表要求新增模块时必须登记；只读，不写任何文件。新增禁止事项 9–11。 |
 | 2026-09-22 | `build_project_plan.py` 输出升级为 `competition-plan-v1.1.docx`。方案将 L3 语义缓存、Qdrant、Kafka、Web 管理控制台和额外独立策略明确为后续可选项，校赛主线冻结为已实现的调度、L1/L2 精确缓存、前缀亲和、可观测性与固定轨迹验证；相关差异见 `docs/architecture/2026-09-22-competition-plan-alignment.md`。 |
 | 2026-09-22 | 输出升级为 `competition-plan-v1.2.docx`。按赛题评分项重组重要内容预览，补充实际请求数据流、默认成本模型、结果缓存与 Prefix Cache 的边界、最短使用路径、学生团队范围控制及论文方法映射；删除 Gin/Fiber、分布式限流、渐进引流、四种策略和不存在目录等超出现状的表述。 |

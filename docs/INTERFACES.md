@@ -85,6 +85,19 @@
 
 `M12 gateway`（`cmd/gateway`）是唯一允许 import 所有内部包的模块——它的职责就是装配。其他模块之间只允许按上表箭头方向依赖。
 
+### 并行开发前置门禁与收口职责
+
+多人并行开发前，必须先由 **M0 配置契约负责人**完成并冻结本轮所需的配置字段、默认值、校验语义及对应 YAML 样例；冻结的依据是 `docs/interfaces/config.md`、M0 单元测试和配置样例一致。未冻结的字段不得由消费模块自行增加旁路配置或硬编码替代。
+
+M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定如下：
+
+| 收口角色 | 固定职责 | 接收条件 |
+| --- | --- | --- |
+| M11 接入收口负责人 | 只在 `internal/api/` 收口 HTTP 接口、鉴权、请求编排和对外错误语义 | 上游模块已在各自 `docs/interfaces/` 公开所需接口；不读取或修改其实现以解决集成问题 |
+| M12 装配收口负责人 | 只在 `cmd/gateway/` 读取已校验的 M0 配置、创建依赖、注入 M11 并负责进程启停 | M11 已确认接口组合；所有可调运行参数均能从 `config.Config` 取得 |
+
+这里的“固定负责人”是角色锁定：同一轮集成中，M11 与 M12 分别只能由一名指定负责人收口，避免多人同时改动公共入口。若接口尚未写进对方契约，先按铁律 4 登记需求；不得直接改对方目录来消除集成阻塞。
+
 ---
 
 ## 3. 铁律
@@ -254,39 +267,37 @@
 
 以下是首次建立本体系、逐模块核对实现时**发现的既有偏差**。
 
-按铁律 5，这些偏差**没有被顺手修掉**——修它们属于跨模块改动或接口破坏性变更，需要单独决定。它们被记录在这里，供后续排期。
+按铁律 5，跨模块或接口破坏性修复必须先单独决定；本表保留当时的发现与已完成修复，供后续审计和回归核对。
 
 | # | 偏差 | 涉及模块 | 严重度 | 状态 |
 | --- | --- | --- | --- | --- |
-| D1 | `config/config.example.yaml` 是 CI 要求的「提交用权威样例」，但只覆盖 `server` / `auth` / `models` / `logging` / `cache` 五段；`routing` / `breaker` / `collector` / `prefix` / `metrics` / `rate_limit` / `retry` / `upstream` 八段完全没有出现。使用者无法从样例得知这些可配项存在。 | M0 | 中 | 未修，见下方说明 |
+| D1 | `config/config.example.yaml` 曾遗漏 8 个可配置顶层段。现已补齐 `routing` / `breaker` / `collector` / `prefix` / `metrics` / `rate_limit` / `upstream` / `retry` 的默认值骨架。 | M0 | 中 | **已修** |
 | D2 | 旧文件描述的是一个**当前不被支持的 schema**（顶层键为 `project` / `gateway` / `backends` / `cache` / `observability`），与 `internal/config` 的 `Config` 结构不兼容。已移至 `docs/architecture/config-schema-planned-v0.yaml` 作为历史架构资料，不再与可运行配置混放。 | M0 | 中 | **已修**（仅调整摆放与标识，未增加旧 schema 兼容逻辑） |
-| D3 | 命名口径不一致：`go.mod` 的 module 名为 `routecache`，可执行文件与部署名称为 `gateway`，指标 namespace 为 `routecache`，仓库规范（`docs/governance/project-standards.md`）要求仓库名为 `maas-smart-gateway`，而评审文档中项目名为 RouteCache Gateway。四个名字指向同一个东西。 | M0 / M2 / M12 / M15 | 低 | 未修（改 module 名会波及全部导入路径） |
+| D3 | Go module 已统一为 `maas-smart-gateway`，与仓库规范一致；`RouteCache Gateway` 是产品展示名，`gateway` 是网关可执行组件名，`routecache` 仅保留为 Prometheus/Redis 的稳定技术命名空间。 | M0 / M2 / M12 / M15 | 低 | **已修** |
 | D4 | `README.md` 的「接口」表未列出 `/admin/models`、`/admin/reload`、`/debug/pprof/*`。前两者在 README 正文另有示例，pprof 仅 debug 构建存在。对外契约表不完整。 | M11 | 低 | 已补 |
 | D5 | `README.md` 的「目录结构」块缺 `internal/metrics/` 与 `internal/ratelimit/` 两个包。 | M2 / M10 | 低 | 已修 |
-| D6 | `routecache_instance_errors_total` 是**死指标**：`prometheus.CounterVec` 已声明并注册，但全仓没有任何 `Inc` / `Add` 调用点。`UpdateInstances` 里明确注释「这里不重复设置」，而请求路径也没有为它累加。它对外永远输出 0，但看起来像是「实例没有错误」。 | M2 / M11 | 中 | 未修 |
-| D7 | `routecache_instance_gpu_usage_perc` 的单位与名字不符。指标名后缀 `_perc` 暗示取值 0~100，但写入的是 `registry.Signals.GPUUsage`，其契约是 **0~1**（`internal/registry/registry.go`）。`UpdateInstances` 直接 `Set(it.GPU)` 不做换算，Grafana 看板查询该指标也没有 `*100`。后果：真实占用 50% 时面板显示 0.5，跨模块读代码的人会按 0~100 理解。 | M2 / M4 / M15 | 中 | 未修 |
-| D8 | `estimate.Estimator.MaxTextBytes` 是导出字段，注释称「单个请求体文本部分的大小上限」（字节），但 `compute()` 用它做**跨消息累计预算**并执行 `budget -= t`，其中 `t` 是**token 数**而不是字节数（`estimateContent` 内部又把同一个 `budget` 当字节用于 `s[:budget]` 截断）。两种单位混用导致总预算的消耗速度慢于实际文本消耗，8 MiB 的防护上限实际比声明值宽松。仅影响 M6 内部，不构成跨模块契约问题。 | M6 | 低 | 未修 |
-| D9 | `routing.cumulative_share_margin` 的默认值在三处说法不一致。`internal/config/config.go` 的注释与 `cmd/gateway/main.go` 的注释都称「YAML 没写时回落默认值 **0.5**」，但 `routing.DefaultConfig()` 实际把它设为 **0（关闭）**，并被 `internal/routing/dispatchshare_test.go` 的断言锁定。后果：指针类型的设计目的（区分「未配置」与「显式配置为 0」）**在功能上没有产生任何区分**——两条路径都得到 0。行为本身正确（有消融数据支撑），但注释会让人误判「不配即 0.5 生效」。 | M0 / M7 / M12 | 中 | 未修 |
-| D10 | 同名语义维度 `cache_status` 在两处出口使用了**不同的大小写**：HTTP 响应头 `X-Cache-Status` 与访问日志字段 `cache_status` 取**大写**（`HIT` / `MERGED` / `MISS` / `BYPASS` / `DISABLED` / `ERROR`，见 `internal/api/cache_handler.go`），而 Prometheus 标签 `cache_status` 取**小写**（`hit` / `merged` / …，经 `metricsCacheResult` 映射，见 `internal/api/observability.go`）。映射本身是刻意解耦（内部常量改名不应静默破坏已上线的看板），但「同一个名字两种写法」会让同时用日志与时序数据做关联查询的人踩坑（例如按 `cache_status="hit"` 写日志查询会匹配不到）。 | M2 / M11 | 低 | 未修 |
-| **D11** | **Mock 后端的容量参数在四处取值不同，会静默伪造压测曲线。** `-queue-threshold` / `-max-inflight` 的代码默认值是 **4 / 24**（`services/mock-backend/main.go`），`README.md` 与 `deploy/docker-compose.yml`（mock-a / mock-b / mock-slow 三个服务）用 **16 / 200**，`deploy/start.ps1` / `start.sh` 用 **4 / 24**（只写了 `queue-threshold=4`，`max-inflight` 走默认），`tests/preliminary-benchmark.ps1` 用 **6 / 96**。这两个参数决定「速率—延迟」曲线的拐点位置。后果：曲线上不同数据点来自容量不同的实例，曲线自相矛盾——`services/mock-backend/main.go` 的注释里明确记录了实测现象「30 req/s 有失败、70 req/s 反而没有」，以及同一次对照实验的 P99 在 724ms / 1270ms 之间翻转。**任何以 Mock 为后端得出的负载相关结论都可能被这套不一致污染。** 注意 Docker 路径（compose）反而与 README 一致，本地脚本路径（start.ps1/sh）不一致——**用一键脚本做实验与用 Docker 做实验会得到不可比的曲线**。 | M13 / M14 / M15 / M16 | **高** | 未修 |
+| D6 | `routecache_instance_errors_total` 曾无写入点。现由 M11 在实例失败收尾时增量记录；客户端取消仍不计为实例错误。 | M2 / M11 | 中 | **已修** |
+| D7 | 实例 GPU 水位指标已更名为 `routecache_instance_gpu_usage_ratio`，明确值域为 0~1；Grafana 与测试同步更新。 | M2 / M4 / M15 | 中 | **已修** |
+| D8 | `MaxTextBytes` 的跨消息预算已按 `estimateContent` 返回的实际字节数扣减，不再混用 token 与字节。 | M6 | 低 | **已修** |
+| D9 | `cumulative_share_margin` 的 M0/M12 注释已改为与 M7 一致：缺省回落当前默认值 0（关闭）。 | M0 / M7 / M12 | 中 | **已修** |
+| D10 | HTTP 响应头、访问日志与 Prometheus 的 `cache_status` 标签现统一使用大写枚举值。 | M2 / M11 | 低 | **已修** |
+| **D11** | Mock 的代码默认值、本地启动脚本、Compose 与初赛压测已统一使用 `queue-threshold=16` / `max-inflight=200`。 | M13 / M14 / M15 / M16 | **高** | **已修** |
 
-> 说明：**已修**的条目（D2、D4、D5）都是纯文档或文件归位，不涉及任何模块的实现或接口。**未修**的条目要么是接口破坏性变更（D3、D7 改指标语义会打断已有看板与历史数据），要么会改变「零配置即可运行」的设计取舍（D1），要么需要先决定口径（D6、D8、D9、D10），要么需要先确定实验基准再统一四处取值（D11），均需单独决定。
-
-> **特别提醒**：D8 与 D9 都属于「看起来只是小事」的类型，但都不要顺手改。D8 会影响容量保护门控的触发时机；D9 的注释改动虽小，但它牵涉消融实验的结论表述，改之前要确认「关闭这道门控」的结论在报告中的写法是否需要同步。
->
-> **D11 是本清单里唯一的高严重度项，且它直接污染实验结论（不是代码正确性问题）。** 它之所以危险，是因为症状表现为「曲线看起来合理但自相矛盾」，而不是报错。任何引用 Mock 压测数据的报告在此之前都应先核对后端参数。
+> 本表保留已修项作为可追溯审计记录。后续改动仍须同步对应模块契约、部署资产与验证脚本。
 
 
 
-### 关于 D1 与 D2 的处置建议
+### 偏差处置记录
 
-- D1：给 `config/config.example.yaml` 补齐缺的八段注释骨架（全部为默认值，不改变行为），或明确在 README 里指向 `config/config.dev.yaml` 作为完整字段参考。**属于 M0 单模块改动**，可独立排期。
+- D1：已给 `config/config.example.yaml` 补齐缺的八段默认值骨架，不改变运行行为。
 - D2：已按建议移至 `docs/architecture/config-schema-planned-v0.yaml`，并明确标注为不可加载的历史 schema；当前网关仍不兼容该 schema。
-- D6：二选一。① 在 M11 的失败路径上补 `InstanceErrors.Inc()`（需要 M11 改代码，M2 加一个导出方法）；② 删除这个指标与它的注册（纯 M2 改动，但会让 Grafana 上引用它的面板失效）。**倾向前者**——实例级错误数在故障归因时确实有用，而 `InstanceSnapshot.Failures` 已经在传这个数据了。需要跨 M2/M11 两个模块，请先确认。
-- D7：二选一。① 保持值域 0~1，把指标名改成 `routecache_instance_gpu_usage_ratio`（破坏性：看板与历史时间线都要改）；② 在 `UpdateInstances` 里 `Set(it.GPU * 100)`，让名实相符（破坏性：看板数值会跳变 100 倍，历史曲线与当前数据不可比）。**倾向 ①**，因为 `ratio` 的 0~1 语义与本仓其他比例量（亲和度、门控系数、成本归一化值）一致。需要 M2 + M15 同步改。
-- D8：把 `compute` 的预算记账统一成字节（`budget -= used` 而不是 `budget -= t`），`estimateContent` 的第二个返回值已经是字节数，改动很小。**属于 M6 单模块改动**，可独立排期。注意它会让防护更早触发，可能影响超长请求的容量判定，改后需要跑一次容量相关的压测确认没有回归。
-- D9：二选一。① 改注释（成本最低）：把 `internal/config/config.go` 与 `cmd/gateway/main.go` 里「回落到默认值 0.5」改成「回落到 `routing.DefaultConfig()` 的取值，当前为 0（关闭）」。② 让 `routing.DefaultConfig()` 真的设 0.5，恢复指针类型的区分能力（需要重跑消融实验，因为既有结论是「关闭更好」）。**强烈倾向 ①**——行为是经过实测选定的，不该为了迁就注释而改行为。
-- D11（**优先级最高**）：先确定「哪个取值才是实验基准」，然后统一四处。**建议**：① 以 `README.md` 的 `16 / 200` 为基准（它是给人看得最清楚的文档），把 `services/mock-backend/main.go` 的**代码默认值**改成一致；② 把 `deploy/start.ps1` / `start.sh` 显式补上 `-max-inflight 200`；③ 检查 `tests/preliminary-benchmark.ps1` 用 `6 / 96` 是否是有意为之（它可能是另一个独立实验口径，若是则需要在该脚本里注明「本脚本的曲线不与 README 曲线可比」）。**在统一之前，不要信任任何基于 Mock 的负载曲线结论**，并在报告里注明所用参数。这需要 M13 + M14 + M15 + M16 协同改动，属跨模块改动。
+- D3：已将 Go module 改为 `maas-smart-gateway`，并明确产品名、组件名与技术命名空间的不同职责。
+- D6：保留实例错误指标，并在 M11 的实例失败路径调用 M2 的增量记录接口。
+- D7：采用 0~1 比例语义，重命名指标并同步看板与测试。
+- D8：已按字节扣减预算，并增加跨消息边界的单元测试。
+- D9：已修正误导性的默认值注释，保留经过消融确认的默认关闭行为。
+- D10：已统一 `cache_status` 的大小写口径为大写枚举。
+- D11：以 README/Compose 的 `16 / 200` 为唯一实验基准，同步代码默认值、本地启动器与初赛压测。
 
 ---
 

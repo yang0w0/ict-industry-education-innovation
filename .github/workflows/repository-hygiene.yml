@@ -50,6 +50,9 @@ jobs:
             'tests/structure-gate.ps1',
             'tools/structurecheck/main.go',
             'tools/documents/requirements.txt',
+            'tools/documents/verify_project_plan_sync.py',
+            'docs/deliverables/competition-plan-v1.3.docx',
+            'docs/deliverables/competition-plan-v1.3.sync.json',
             'tools/documents/templates/preliminary-report-template.html'
           )
           foreach ($requiredPath in $requiredPaths) {
@@ -60,9 +63,11 @@ jobs:
           }
           $documentToolPaths = @(
             (Join-Path -Path $projectRoot -ChildPath 'tools/documents/build_project_plan.py'),
-            (Join-Path -Path $projectRoot -ChildPath 'tools/documents/make_contact_sheets.py')
+            (Join-Path -Path $projectRoot -ChildPath 'tools/documents/make_contact_sheets.py'),
+            (Join-Path -Path $projectRoot -ChildPath 'tools/documents/verify_project_plan_sync.py')
           )
           python -m py_compile $documentToolPaths
+          python (Join-Path -Path $projectRoot -ChildPath 'tools/documents/verify_project_plan_sync.py')
       - name: Reject machine-specific absolute paths in executable assets
         shell: pwsh
         run: |

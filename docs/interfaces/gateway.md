@@ -66,8 +66,9 @@
      round_robin  → 记录一条 warn 日志（明示「未启用动态调度」）
 10. 若 metrics.enabled：metrics.New + EnableMetrics + go StatsCollector.Run(ctx)
 11. 若限流启用：ratelimit.New + EnableRateLimit + go RunJanitor + ctx 桥接
-12. 若 cache.enabled：填 cache.Options（含 policy 覆盖）+ cache.New
-                     + EnableCache + go orch.RunJanitor(ctx)
+12. 若 cache.enabled：填 cache.Options（含 L1 条件准入与 policy 覆盖）+ cache.New
+                     + EnableCache + 激活配置内各模型 cache_revision
+                     + go orch.RunInvalidationSubscriber(ctx) + go orch.RunJanitor(ctx)
 13. 构造 http.Server（Handler: handler.Handler()）
 14. PrintStartupBanner + 日志
 15. go srv.ListenAndServe()
@@ -87,10 +88,11 @@
 | 模型名/adapter 登记 | 遍历 `cfg.Models[].Endpoints[]`，调 `col.SetModelName` 与 `col.SetMetricsSource`；`metrics_adapter` 为空时回落 `collector.AdapterAuto` |
 | 决策日志 | `cfg.Routing.LogDecisions == nil \|\| *cfg.Routing.LogDecisions`（**nil 视为开启**） |
 | 亲和共享 | **只在 `cache.enabled && cache.l2.driver == redis` 时**创建共享后端 |
+| L1 条件准入 | `cache.l1.admission` 逐字段覆盖 `cache.DefaultL1AdmissionOptions()`；未配置保留保守默认值，显式 `enabled:false` 用作无条件写 L1 的消融基线 |
 | 缓存 policy 覆盖 | `cfg.Cache.Policy != nil` 时逐字段覆盖 `cache.DefaultPolicy()` |
 | 熔断阈值 | 经 `registry.BreakerConfig{...}` 传入，值来自 `cfg.BreakerSettings()` |
 | 调度权重 | 从 `cfg.Routing.Weights` 填入 `routing.Weights`；**权重全为 0 说明 YAML 没写 routing 段**，此时用 `routing.DefaultWeights()` |
-| `CumulativeShareMargin` | 用指针判空：`!= nil` 才覆盖。⚠️ 见偏差 D9 |
+| `CumulativeShareMargin` | 用指针判空：`!= nil` 才覆盖；缺失时沿用 M7 的默认值 0（关闭）。 |
 | `round_robin` | 只记一条 warn 日志，**不构造**注册中心/调度器/采集器 |
 
 ### 为什么亲和共享跟随 L2 驱动
@@ -106,6 +108,7 @@
 | `col.Run(ctx)` | `ctx.Done()` |
 | `StatsCollector.Run(ctx)` | `ctx.Done()` |
 | `orch.RunJanitor(ctx, 1min)` | `ctx.Done()` |
+| `orch.RunInvalidationSubscriber(ctx)` | `ctx.Done()`（内存 L2 时立即返回） |
 | `Directory.RunSharedSync(ctx, 3s)` | `ctx.Done()`（未启用共享时立即返回，不起协程） |
 | 亲和 `Prune` 定时器 | `ctx.Done()` |
 | `Limiter.RunJanitor(stopJanitor, 1min)` | `close(stopJanitor)`；由一个派生协程在 `ctx.Done()` 时关闭它 |
@@ -138,7 +141,7 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 | `prefix_affinity_enabled` | info | 亲和已启用（含 TTL 与上限） |
 | `metrics_enabled` | info | 指标已启用 |
 | `rate_limit_enabled` | info | 限流已启用 |
-| `cache_enabled` | info | 缓存已启用（含 L1/L2 参数） |
+| `cache_enabled` | info | 缓存已启用（含 L1/L2 与 L1 准入参数） |
 | `gateway_started` | info | 服务即将监听 |
 | `gateway_stopping` / `gateway_stopped` | info | 退出流程 |
 
@@ -162,5 +165,8 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-23 | 缓存装配后激活所有配置模型的 `cache_revision`，并启动 M8 跨副本 L1 失效订阅协程；全部仍由根 `ctx` 管理。 |
+| 2026-09-22 | 修复 D9：`CumulativeShareMargin` 的缺省语义明确为沿用 M7 默认值 0（关闭）。 |
+| 2026-09-22 | 装配 `cache.l1.admission` 到 M8 的 `L1AdmissionOptions`，并将其有效开关与最小频率写入既有 `cache_enabled` 结构化日志。 |
 | 2026-09-22 | `-config` 改为仓库相对路径优先：未设置 `MAAS_GATEWAY_PROJECT_ROOT` 时，可从可执行文件所在目录或其父目录识别项目根；运行时再正规化为绝对路径，并拒绝相对路径越界。 |
-| 2026-09-20 | 首次编写。冻结契约：5 个命令行参数；`resolveAbsolutePath` 的四条规则（不用 `filepath.Abs`、相对路径必须给定绝对根、空值回落、结果必须绝对且可访问）；17 步启动顺序中「HTTP 服务必须最后构造」是硬约束；「未装配即降级」的装配方式；亲和共享只在 `cache.l2.driver == redis` 时启用；权重全 0 时回落 `DefaultWeights()`；`LogDecisions` 的 nil 视为开启；所有后台协程由根 ctx 派生、限流用 `stop` channel 桥接；退出码语义（启动失败 1、优雅退出 0）；9 个结构性日志事件名为运维检索锚点。已登记偏差 D9（`CumulativeShareMargin` 注释称默认 0.5 而实现为 0）。 |
+| 2026-09-20 | 首次编写。冻结契约：5 个命令行参数；`resolveAbsolutePath` 的四条规则（不用 `filepath.Abs`、相对路径必须给定绝对根、空值回落、结果必须绝对且可访问）；17 步启动顺序中「HTTP 服务必须最后构造」是硬约束；「未装配即降级」的装配方式；亲和共享只在 `cache.l2.driver == redis` 时启用；权重全 0 时回落 `DefaultWeights()`；`LogDecisions` 的 nil 视为开启；所有后台协程由根 ctx 派生、限流用 `stop` channel 桥接；退出码语义（启动失败 1、优雅退出 0）；9 个结构性日志事件名为运维检索锚点。 |

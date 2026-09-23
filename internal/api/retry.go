@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"sync"
 
-	"routecache/internal/registry"
-	"routecache/internal/routing"
+	"maas-smart-gateway/internal/registry"
+	"maas-smart-gateway/internal/routing"
 )
 
 // 跨节点重试：一次请求在某个实例上失败后，换一个实例再试一次。

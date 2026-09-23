@@ -8,9 +8,9 @@
 
 | 层 | 位置 | 说明 |
 | --- | --- | --- |
-| L1 | 进程内 LRU + TTL | 纳秒到微秒级，保护 L2 |
+| L1 | 进程内 LRU + TTL + 有界 TinyLFU 准入 | 纳秒到微秒级；只提升已证明会复用的 L2 条目，保护 L2 与本机热点 |
 | L2 | 跨网关副本共享 | 默认内嵌内存实现；配了 Redis 则切换 |
-| L3 | 语义缓存（向量相似度） | **默认关闭，未实现**（`README.md` 路线图中的 P3 项） |
+| L3 | ECHO-32 语义缓存（向量、稀疏检索与重排） | **未实现**；作为决赛主线下一阶段，实际接入按 shadow → enforce 验收步骤推进，而非长期“默认关闭”策略 |
 
 推理层的 Prefix Cache（由 vLLM 管理 KV 状态）**不属于本模块**——网关侧对应的机制是 M9 前缀亲和路由。
 
@@ -18,7 +18,7 @@
 
 | 路径 | 允许读写 |
 | --- | --- |
-| `internal/cache/key.go`、`policy.go`、`orchestrator.go`、`store_*.go`、`singleflight.go`、`distlock.go` | ✅ 本模块 |
+| `internal/cache/key.go`、`policy.go`、`admission.go`、`orchestrator.go`、`store_*.go`、`singleflight.go`、`distlock.go` | ✅ 本模块 |
 | `internal/cache/*_test.go` | ✅ 本模块 |
 | `internal/config/` | ❌ 只读 `CacheConfig` 取值 |
 | `internal/api/` | ❌ 调用方（缓存编排唯一发生在这里） |
@@ -40,6 +40,10 @@
 | --- | --- | --- |
 | `L1Capacity` | 10000 | L1 条目上限 |
 | `L1TTL` | 30s | L1 生存时间 |
+| `L1Admission.Enabled` | true | 是否启用 TinyLFU 条件准入；false 是无条件写 L1 的消融基线 |
+| `L1Admission.MinFrequency` | 2 | 近期估计频率达到该值，L2 条目才有资格提升到 L1 |
+| `L1Admission.Counters` | 16384 | Count-Min Sketch 每行计数器数；共四行，内存固定且不随 Key 数增长 |
+| `L1Admission.ResetAfter` | 100000 | 观察到该数量的可缓存访问后，全部计数减半，过期热点逐步失去优先级 |
 | `L2Driver` | `memory` | `memory` 或 `redis` |
 | `L2Addr` | — | Redis 地址（driver=redis 时必填） |
 | `L2Password` | — | Redis 认证密码（可选） |
@@ -52,6 +56,15 @@
 **TTL 取值的理由**：L1 30 秒——进程内缓存的价值在于吸收瞬时热点，过长会让多副本之间的数据新鲜度差异变大。L2 30 分钟——跨副本共享层应覆盖更长的时间窗，否则缓存收益主要来自 L1，L2 的意义就消失了。
 
 **`LockTTL` 的语义**：持有者崩溃后，该键最多被阻塞这么久就能被其他副本接手。太小会让慢推理被误判为崩溃（两个副本同时算，白费算力）；太大则崩溃后恢复变慢。60 秒是「远大于典型推理时长」与「故障后能较快恢复」之间的折中。
+
+### L1 条件准入
+
+缓存结果始终先写入 L2。每个通过可缓存性门控的查询都会更新有界 Count-Min Sketch；L2 命中时，只有同时满足下列条件才复制到 L1：
+
+1. 候选的近期估计频率不低于 `MinFrequency`；
+2. L1 未满，或候选频率不低于当前 LRU 尾部条目的估计频率。
+
+因此一次性扫描请求会停留在 L2，持续热点才进入 L1。`Enabled=false` 明确恢复旧的无条件写 L1 行为，用于压测消融。频率估计只决定是否保留副本，**不会参与键构造或改变返回答案**；Count-Min 的近似误差至多影响性能，绝不影响正确性。
 
 ### 缓存键
 
@@ -83,6 +96,8 @@ type Key struct {
     Hash       string // 完整键的 SHA-256 十六进制
     Namespace  string // 版本化命名空间
     PromptHash string // 仅基于规范化提示词，供前缀亲和目录复用
+    ModelScope string // 稳定哈希，仅供版本围栏的定向 L1 失效
+    VersionScope string // 稳定哈希，仅供版本围栏拒绝旧请求回写
 }
 ```
 
@@ -101,6 +116,18 @@ type Key struct {
 `Namespace` 的实际格式：`rc:<tenant|model|revision 的前 8 位哈希>:<三者的 8 位哈希>`，例如 `rc:3f9a1c02:8b7e4d11`。
 
 命名空间的作用：**模型版本、知识库版本变化时只需切换命名空间即可让旧缓存整体失效**，无需全量扫描删除。
+
+### 版本一致性闭环
+
+`ModelRevision` 的权威来源是 M0 `models[].cache_revision`。每个模型版本有一个不含原文的稳定 `ModelScope` / `VersionScope`，仅用于本地围栏和 Redis 消息；最终 L2 存储键仍严格是 `Namespace + ":" + Hash`。
+
+| 接口 | 语义 |
+| --- | --- |
+| `(Orchestrator) ActivateModelVersion(model, revision)` | 将模型激活到该版本，定向删除本副本该模型的 L1 条目、安装写入围栏；Redis L2 时发布同一失效消息给其它副本。回滚就是以目标旧 `revision` 再激活。 |
+| `(Orchestrator) RetireModel(model)` | 模型下线时移除其 L1 并拒绝已在途旧请求的缓存回写。 |
+| `(Orchestrator) RunInvalidationSubscriber(ctx)` | **阻塞**接收 Redis Pub/Sub 的版本围栏；内存 L2 下立即返回。由 M12 以根 `ctx` 启动。 |
+
+切换顺序是「先激活围栏，再发布新的 M11 配置视图」。因此旧请求保存的是旧 `Key`，不会写到新命名空间；即使它在切换后才完成，`Store` 也会因版本围栏安全忽略，`Lookup` 对旧版本返回 `Cacheable:false` 和原因 `缓存版本已失效`。旧 L2 命名空间可保留到 TTL，以支持显式回滚；回滚后的旧在途请求同样受新围栏约束，不能覆盖回滚目标版本。
 
 **键构造的两条实现约定**（调用方需要知道，因为它们影响键的稳定性）：
 
@@ -177,6 +204,9 @@ type Decision struct {
 | `(Orchestrator) PurgeExpired() int` | 清理过期条目，返回清理数 |
 | `(Orchestrator) Reset()` | 清空全部缓存与统计（**有副作用，仅供测试与手动排障**） |
 | `(Orchestrator) RunJanitor(ctx context.Context, interval time.Duration)` | **阻塞**运行清理循环 |
+| `(Orchestrator) ActivateModelVersion(model, revision)` | 激活模型版本并传播 L1 定向失效 |
+| `(Orchestrator) RetireModel(model)` | 下线模型并禁止旧在途请求回填 |
+| `(Orchestrator) RunInvalidationSubscriber(ctx)` | **阻塞**同步 Redis 跨副本版本围栏；内存 L2 下立即返回 |
 | `(Orchestrator) WarmupKeys(limit int) []string` | 返回热键，用于预热 |
 
 ```go
@@ -277,7 +307,7 @@ type StoreStats struct {
 
 **Redis 键空间**：L2 的键前缀默认 `routecache:l2:`（`DefaultRedisKeyPrefix`），可用 `RedisStoreOptions.KeyPrefix` 覆盖。这与 M9 的 `routecache:affinity:` **不冲突**。
 
-**MultiStore 的回填行为**：L2 命中后会回填到 L1（`TestMultiStoreBackfill` 守着）。所以命中 L2 的请求，下一次同键请求会命中 L1。
+**提升职责边界**：`MultiStore` 只做无策略的逐层读写聚合，L2 命中时**不**自行回填 L1（`TestMultiStoreDoesNotBackfill` 守着）。条件提升只能经 `Orchestrator`，从而不会绕过频率门槛和 LRU 候选比较。
 
 **分层命中的 `Layer` 取值**：`LookupResult.Layer` 在命中时取该层的 `Name()`，即 `L1` / `L2`。这个值会进 M2 的 `cache_layer_hits_total{layer}`——**区分 L1 与 L2 是判断「该不该上 Redis」的依据**。
 
@@ -309,23 +339,32 @@ type Stats struct {
     Stores         int64            `json:"stores"`
     StoreErrors    int64            `json:"store_errors"`
     SingleflightOK int64            `json:"singleflight_merged"`
+    L1Admissions   int64            `json:"l1_admissions"`
+    L1Rejected     int64            `json:"l1_rejected"`
     HitRate        float64          `json:"hit_rate"`
     LayerHits      map[string]int64 `json:"layer_hits"`
     L1             StoreStats       `json:"l1"`
     L2             StoreStats       `json:"l2"`
     InFlight       int              `json:"in_flight"`
+    Invalidations  int64            `json:"l1_invalidations"`
+    StaleStores    int64            `json:"stale_store_rejected"`
 }
 ```
 
 **语义坑**：`Bypassed`（门控拒绝）**不计入 Hits**。`TestOrchestratorBypassNotCountedAsHit` 守着这条——把绕过算成命中会让命中率虚高，掩盖缓存实际无效的事实。
+
+`Invalidations` 是本副本按模型定向删除的 L1 条目数；`StaleStores` 是被版本围栏安全拒绝的旧请求回写数。两者均只用于 `/debug/cache` 的诊断，不新增 M2 指标，也不含提示词、租户或版本原文。
+
+`L1Admissions` 与 `L1Rejected` 是自启动或上次 `Reset` 后的累计准入决策数；它们用于判断扫描污染：若拒绝很多、L1 淘汰很多但 L1 命中仍低，应继续调小 L1 或提高门槛；若拒绝很多且 L2 命中高，可降低门槛后复测。
 
 ### 副作用
 
 | 行为 | 说明 |
 | --- | --- |
 | `RunJanitor` | 阻塞运行，由 `ctx` 控制退出。内部起 ticker，不额外派生 goroutine |
-| 网络 | 仅 `L2Driver == "redis"` 时连 Redis |
-| 状态 | `Lookup` 累加计数；`Store` 写 L1/L2；`Reset` 清空全部 |
+| `RunInvalidationSubscriber` | Redis L2 下阻塞订阅版本失效消息，`ctx` 结束时退出；内存 L2 下立即返回 |
+| 网络 | 仅 `L2Driver == "redis"` 时连 Redis；版本切换会发布只含哈希作用域的 Pub/Sub 消息 |
+| 状态 | `Lookup` 累加计数并更新有界频率估计；`Store` 先检查版本围栏，再写 L2、条件写 L1；`Reset` 清空数据与统计，但保留生效版本围栏 |
 | 磁盘 | ❌ 不写磁盘 |
 
 ## 禁止事项
@@ -339,6 +378,7 @@ type Stats struct {
 7. **不得让 `Lookup` 返回错误来表达「缓存未启用」。** 未启用是正常状态，用 `Cacheable: false` + `Reason` 表达。
 8. **不得在 M8 里做租户配额或限流。** 租户隔离在键里（`TenantID` 参与键），配额是 M10 的职责。
 9. **不得在 M8 里决定「缓存对性能有多少收益」。** 指标由 M11 记录，M8 只暴露自己的 `Stats()`。
+10. **不得在版本切换后让旧 `Key` 回写。** 必须经 `Store` 的版本围栏；不能由调用方靠「先读后判断」实现，因为在途请求会产生竞态。
 
 越界时应怎么办：需要接入语义缓存（L3）或向量库 → 在本文档「变更记录」登记，由 M8 新增一个 `Store` 实现或新的查找层；这属于 M8 单模块改动（外加 M0 加配置、M12 加装配）。需要改变「哪些请求可缓存」的策略 → 改 `policy.go`，属于 M8 单模块改动，但**必须同步更新本文档的门控表格**。
 
@@ -346,4 +386,7 @@ type Stats struct {
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-09-20 | 首次编写。冻结契约：`Options` 默认值（L1 10000/30s、L2 memory/50000/30min）；`Key.String()` 为 `Namespace:Hash`；`Namespace` 格式 `rc:<8位>:<8位>`；键构造走确定性 JSON 且空切片与 nil 等价；`Model` 用对外模型名；`DefaultPolicy` 的保守取值与内置敏感规则；`Decision.BypassOnly` 为「只读不写」；`Lookup` 同时返回 `Key`/`Cacheable`/`Decision` 供未命中路径复用、未启用时返回 `Cacheable:false` 而不返回错误、会累加计数；`JoinHandle.Complete`/`Fail` 原子互斥（防重复 close panic）；leader 失败不传播给等待者；`Bypassed` 不计入 `Hits`；L2 Redis 键前缀 `routecache:l2:`；`memory` 驱动的锁为 noop；`MultiStore` 命中 L2 后回填 L1。 |
+| 2026-09-23 | 登记决赛主线下一阶段的 ECHO-32 长上下文语义缓存方案：证据约束多信号判定、影子验证后正式命中、failure-open 和成本收益淘汰。该条仅为实施计划；现有 L3 仍未实现，新增接口须按本模块边界同步 M0/M12。 |
+| 2026-09-23 | 补齐版本一致性闭环：`ModelRevision` 对应 M0 的 `cache_revision`；新增模型版本围栏、定向 L1 清理及 Redis Pub/Sub 跨副本同步；旧在途请求回写被安全拒绝，显式重新激活旧 revision 支持回滚。新增 `l1_invalidations` / `stale_store_rejected` 调试统计。 |
+| 2026-09-22 | L1 改为有界 TinyLFU 条件准入：首次结果先写 L2；L2 → L1 需满足最小近期频率并与 LRU 尾部候选比较；新增 `L1Admission` 配置、准入统计与老化语义；`MultiStore` 不再绕过编排器自动回填。L3 仍未实现。 |
+| 2026-09-20 | 首次编写。冻结契约：`Options` 默认值（L1 10000/30s、L2 memory/50000/30min）；`Key.String()` 为 `Namespace:Hash`；`Namespace` 格式 `rc:<8位>:<8位>`；键构造走确定性 JSON 且空切片与 nil 等价；`Model` 用对外模型名；`DefaultPolicy` 的保守取值与内置敏感规则；`Decision.BypassOnly` 为「只读不写」；`Lookup` 同时返回 `Key`/`Cacheable`/`Decision` 供未命中路径复用、未启用时返回 `Cacheable:false` 而不返回错误、会累加计数；`JoinHandle.Complete`/`Fail` 原子互斥（防重复 close panic）；leader 失败不传播给等待者；`Bypassed` 不计入 `Hits`；L2 Redis 键前缀 `routecache:l2:`；`memory` 驱动的锁为 noop。 |

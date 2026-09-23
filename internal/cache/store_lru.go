@@ -19,6 +19,11 @@ type Entry struct {
 	ExpiresAt time.Time
 	// Hits 是该条目的命中次数，用于统计"热点内容"。
 	Hits int64
+
+	// modelScope / versionScope 是 L1 内部元数据，用于版本切换时精确
+	// 清理一个模型的本地热点。它们不序列化到 L2，也不会影响响应内容。
+	modelScope   string
+	versionScope string
 }
 
 // Expired 判断条目是否已过期。
@@ -178,6 +183,32 @@ func (s *lruStore) Set(key string, entry *Entry) error {
 	return nil
 }
 
+// admissionVictim returns the current LRU victim only while the store is full.
+// Expired tail entries are removed first, so an admission decision never
+// compares a live L2 candidate with data that is already unusable.
+func (s *lruStore) admissionVictim() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now()
+	for {
+		oldest := s.order.Back()
+		if oldest == nil {
+			return "", false
+		}
+		item := oldest.Value.(*listItem)
+		if !item.entry.Expired(now) {
+			if s.order.Len() < s.capacity {
+				return "", false
+			}
+			return item.key, true
+		}
+		s.order.Remove(oldest)
+		delete(s.items, item.key)
+		s.expired++
+	}
+}
+
 // Delete 删除条目。
 func (s *lruStore) Delete(key string) error {
 	s.mu.Lock()
@@ -187,6 +218,28 @@ func (s *lruStore) Delete(key string) error {
 		delete(s.items, key)
 	}
 	return nil
+}
+
+// invalidateModelScope 删除属于一个对外模型的本地热点。版本切换时不能
+// 简单清空整个 L1：那会让一个模型的发布把其它模型的热点一起冲掉。
+func (s *lruStore) invalidateModelScope(scope string) int {
+	if scope == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	for el := s.order.Back(); el != nil; {
+		prev := el.Prev()
+		item := el.Value.(*listItem)
+		if item.entry.modelScope == scope {
+			s.order.Remove(el)
+			delete(s.items, item.key)
+			removed++
+		}
+		el = prev
+	}
+	return removed
 }
 
 // Stats 返回统计。

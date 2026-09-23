@@ -5,7 +5,7 @@
 // 允许修改: 本文件、internal/estimate/ 下的文件。
 // 禁止修改: 其他模块不得自行实现第二套估算逻辑，必须复用本包。
 // 接口文档: docs/interfaces/estimate.md
-// 改接口时必须同步: docs/interfaces/estimate.md；总纲 D8 条目（预算单位混用）
+// 改接口时必须同步: docs/interfaces/estimate.md
 // ---
 
 // Package estimate 估算请求所需的上下文长度。
@@ -124,9 +124,9 @@ func (e *Estimator) compute(body []byte) int {
 
 	for _, m := range req.Messages {
 		total += e.PerMessageOverhead
-		t, _ := e.estimateContent(m.Content, budget)
+		t, used := e.estimateContent(m.Content, budget)
 		total += t
-		budget -= t
+		budget -= used
 		if budget <= 0 {
 			// 已经足够大，足以触发容量保护。
 			return total
@@ -173,9 +173,14 @@ func (e *Estimator) estimateContent(raw json.RawMessage, budget int) (int, int) 
 	total := 0
 	used := 0
 	for _, p := range parts {
-		if p.Text != "" {
-			total += estimateText(p.Text)
-			used += len(p.Text)
+		if p.Text != "" && used < budget {
+			text := p.Text
+			remaining := budget - used
+			if len(text) > remaining {
+				text = text[:remaining]
+			}
+			total += estimateText(text)
+			used += len(text)
 		}
 		if p.ImageURL != nil {
 			// 图像按固定开销计入。真实开销取决于分辨率与视觉编码器，

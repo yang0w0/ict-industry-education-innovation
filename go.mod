@@ -1,4 +1,4 @@
-module routecache
+module maas-smart-gateway
 
 // 只钉到次版本（1.27），不钉补丁版本（1.27.1）：
 // 补丁版本不引入语言特性，钉死补丁会让"装了 1.27.0 的机器"直接拒绝编译，

@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"routecache/internal/config"
+	"maas-smart-gateway/internal/config"
 )
 
 // 本文件实现模型拓扑的**运行时**管理接口。
@@ -72,6 +72,15 @@ func (s *Server) handleAdminModels(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		// 版本围栏必须先于配置视图切换：这样旧视图下已经在途的请求即使
+		// 晚完成，也会被 M8 拒绝回填到当前版本的缓存。
+		if oldCfg := s.cfg.Load(); oldCfg != nil {
+			if old, ok := oldCfg.Model(mc.Name); !ok || modelRevision(old) != modelRevision(&mc) {
+				if s.cache != nil {
+					s.cache.ActivateModelVersion(mc.Name, modelRevision(&mc))
+				}
+			}
+		}
 
 		added, updated := s.reg.UpsertModel(mc)
 		// 同步内存中的配置视图，使 /v1/models 与后续请求能立刻看到它。
@@ -105,6 +114,10 @@ func (s *Server) handleAdminModels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		removed := s.reg.RemoveModel(name)
+		if s.cache != nil {
+			// 下线模型也要加围栏，防止已发出的旧请求在完成时把 L1 又填回来。
+			s.cache.RetireModel(name)
+		}
 		s.mutateConfig(func(c *config.Config) {
 			kept := c.Models[:0]
 			for _, m := range c.Models {
@@ -178,6 +191,12 @@ func (s *Server) handleAdminReload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 在原子替换配置视图前先激活所有变更后的版本。这个顺序保证旧请求
+	// 绝不会把结果写进新版本；配置回滚时把 cache_revision 改回目标版本
+	// 并 reload 即可切回对应命名空间。
+	if current := s.cfg.Load(); current != nil {
+		s.activateCacheTopologyVersions(current.Models, fresh.Models)
+	}
 	diff := s.reg.ApplyTopology(fresh.Models)
 	s.mutateConfig(func(c *config.Config) { c.Models = fresh.Models })
 	s.rebuildCandidates(s.cfg.Load())
@@ -189,6 +208,32 @@ func (s *Server) handleAdminReload(w http.ResponseWriter, r *http.Request) {
 		"note": "本次热加载仅应用「模型拓扑」（models 段）。鉴权、限流、缓存策略" +
 			"不参与热加载——它们涉及安全与配额，应当走完整发布流程而不是静默生效。",
 	})
+}
+
+// activateCacheTopologyVersions 将模型增删与版本变更转化为 M8 的版本围栏。
+// 它不修改配置；调用方负责在它返回后用 mutateConfig 原子发布新视图。
+func (s *Server) activateCacheTopologyVersions(before, after []config.ModelConfig) {
+	if s.cache == nil {
+		return
+	}
+	old := make(map[string]config.ModelConfig, len(before))
+	for i := range before {
+		old[before[i].Name] = before[i]
+	}
+	seen := make(map[string]struct{}, len(after))
+	for i := range after {
+		next := after[i]
+		seen[next.Name] = struct{}{}
+		previous, exists := old[next.Name]
+		if !exists || modelRevision(&previous) != modelRevision(&next) {
+			s.cache.ActivateModelVersion(next.Name, modelRevision(&next))
+		}
+	}
+	for name := range old {
+		if _, exists := seen[name]; !exists {
+			s.cache.RetireModel(name)
+		}
+	}
 }
 
 // mutateConfig 以"复制-修改-原子替换"的方式更新配置视图。

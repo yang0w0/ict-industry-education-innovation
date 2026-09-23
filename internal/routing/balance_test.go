@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"routecache/internal/registry"
+	"maas-smart-gateway/internal/registry"
 )
 
 // fakeAffinityForBalance 让两个实例都拥有相同亲和度，用于隔离变量。

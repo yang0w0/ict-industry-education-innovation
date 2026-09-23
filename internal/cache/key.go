@@ -14,9 +14,9 @@
 // 或推理层的前缀缓存（Prefix Cache）机制，以减少重复计算"。本包负责应用层
 // 部分，按离请求的距离分三层：
 //
-//	L1 本机热缓存  : 进程内 LRU + TTL，纳秒到微秒级，保护 L2
+//	L1 本机热缓存  : 进程内 LRU + TTL + TinyLFU 准入，保护 L2
 //	L2 分布式缓存  : 跨网关副本共享，默认内嵌实现，装了 Redis 可切换
-//	L3 语义缓存    : 向量相似度匹配，默认关闭（P3 接入）
+//	L3 语义缓存    : 向量相似度匹配，可选能力，当前未实现
 //	推理层 Prefix  : 由 vLLM 管理 KV 状态，网关负责亲和路由（P3 接入）
 //
 // 一个贯穿全包的设计原则：**缓存必须默认保守**。
@@ -89,6 +89,12 @@ type Key struct {
 	Namespace string
 	// PromptHash 仅基于规范化提示词，供前缀亲和目录复用。
 	PromptHash string
+	// ModelScope 标识一个对外模型，用于版本围栏的定向 L1 失效。
+	// 它不参与最终存储键，也不暴露租户或模型原文。
+	ModelScope string
+	// VersionScope 标识 ModelRevision 对应的版本围栏。
+	// Store 与 Lookup 会用它拒绝已被切换掉的旧版本请求。
+	VersionScope string
 }
 
 // String 返回可直接用作缓存键的字符串。
@@ -181,10 +187,22 @@ func BuildKey(in KeyInput) (Key, error) {
 	promptSum := sha256.Sum256(doc.Messages)
 
 	return Key{
-		Hash:       hex.EncodeToString(sum[:]),
-		Namespace:  buildNamespace(in.TenantID, in.Model, in.ModelRevision),
-		PromptHash: hex.EncodeToString(promptSum[:]),
+		Hash:         hex.EncodeToString(sum[:]),
+		Namespace:    buildNamespace(in.TenantID, in.Model, in.ModelRevision),
+		PromptHash:   hex.EncodeToString(promptSum[:]),
+		ModelScope:   modelScope(in.Model),
+		VersionScope: versionScope(in.Model, in.ModelRevision),
 	}, nil
+}
+
+// modelScope 与 versionScope 仅用于进程内版本围栏和跨副本失效消息。
+// 两者使用稳定哈希，避免把模型名或版本原文带入 Redis Pub/Sub 通道。
+func modelScope(model string) string {
+	return "m:" + shortHash(model, 32)
+}
+
+func versionScope(model, revision string) string {
+	return "v:" + shortHash(model+"\x00"+revision, 32)
 }
 
 // buildNamespace 构造版本化命名空间。

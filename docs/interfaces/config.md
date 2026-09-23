@@ -63,6 +63,9 @@ auth:
 
 语义坑：展开发生在校验**之前**，所以「环境变量没设」的错误信息指的是占位符所在位置，而不是环境变量本身。
 
+当占位符会展开为 Windows 路径时，使用 YAML **单引号**，例如
+`backend_model: '${MAAS_GATEWAY_LLAMA_MODEL}'`；双引号会把路径中的反斜杠按 YAML 转义符解释。
+
 ### 顶层结构
 
 `Config` 的字段与 YAML 顶层键一一对应。**未出现的段一律回落到模块自己的默认值**（这是「最小配置也能跑」的实现方式），因此除 `models` 与 `auth` 外全部可选。
@@ -109,6 +112,7 @@ auth:
 | --- | --- |
 | `models[].name` | 对外模型名（客户端请求用的名字） |
 | `models[].backend_model` | 实际转发给推理服务的模型名 |
+| `models[].cache_revision` | **缓存版本的权威来源**。模型权重、检索语料、系统提示词或会改变输出的服务端策略变更时必须更新；M8 据此切换命名空间并建立跨副本 L1 失效围栏。缺省兼容性回落到 `backend_model`，生产配置应显式填写。 |
 | `models[].max_context` | 该模型上下文上限（token）。M6 的估算值会与它比较 |
 | `endpoints[].id` | 实例唯一标识。全局唯一，重复会在加载时失败 |
 | `endpoints[].url` | 实例 base URL，**不含** `/v1/chat/completions` 路径 |
@@ -116,6 +120,17 @@ auth:
 | `endpoints[].metrics_adapter` | 指标解析 adapter 名：`vllm` / `llamacpp` / `nvml-sidecar` / 空（自动探测） |
 | `endpoints[].metrics_sidecar_url` | NVML sidecar 的地址，仅 `nvml-sidecar` adapter 使用 |
 | `endpoints[].max_context` | 实例级覆盖，优先于模型级 |
+
+`cache.l1.admission`：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | 缺省使用 M8 默认 `true`；显式 `false` | 是否启用 L2 → L1 的有界 TinyLFU 条件准入；关闭用于无条件回填的消融基线 |
+| `min_frequency` | 缺省 2；必须非负 | 最近访问频率达到该值才可进入 L1；0 表示交给 M8 默认值 |
+| `counters` | 缺省 16384；必须非负 | Count-Min Sketch 每行计数器数；0 表示 M8 默认值，内存不随 Key 数增长 |
+| `reset_after` | 缺省 100000；必须非负 | 累计多少次可缓存访问后将频率减半；0 表示 M8 默认值 |
+
+`enabled` 是指针语义：缺失表示“采用 M8 的默认策略”，显式 `false` 表示“关闭准入，恢复无条件写 L1”。这保证了默认升级与消融基线可以区分。
 
 `CumulativeShareMargin` 与 `LogDecisions` 是**指针类型**，语义必须区分：
 
@@ -126,7 +141,7 @@ auth:
 
 这是 M0 的「零值有意义」设计，调用方必须用指针判空而不是比较数值。
 
-⚠️ **注意**：`internal/config/config.go` 与 `cmd/gateway/main.go` 的注释都称「YAML 没写时回落默认值 **0.5**」，但 `routing.DefaultConfig()` 实际设为 **0**。因此当前「缺省」与「显式写 0」**得到相同结果**，指针类型在功能上没有产生区分。这是**已登记的偏差 D9**（见 `../INTERFACES.md`），行为本身由 `internal/routing/dispatchshare_test.go` 的断言锁定，**未修**。以本文档的 0 为准。
+`cumulative_share_margin` 缺失时保留 M7 的当前默认值 **0（关闭）**；显式写 `0` 也表示关闭。指针语义仍保留，以便将来默认值演进时能区分「未配置」与「显式关闭」。
 
 
 ### 默认值收敛方法
@@ -169,5 +184,10 @@ auth:
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-23 | 真机样例中的模型路径占位符改用 YAML 单引号，保证 Windows 绝对路径的反斜杠在展开后不会触发 YAML 转义错误；新增回归测试。 |
+| 2026-09-23 | 配置冻结前补齐 `endpoints[].id` 的全局唯一性校验，并新增跨模型重复 ID 的回归测试；当前字段、默认值、严格校验语义与全部 YAML 样例据此冻结。 |
+| 2026-09-23 | `ModelConfig` 新增 `cache_revision` 作为缓存版本的单一配置来源；缺失时 `Validate` 回填 `backend_model` 以兼容旧配置，正式样例均显式填写。 |
+| 2026-09-22 | 修复 D1、D3、D9：完整样例补齐 8 个顶层段；Go module 统一为 `maas-smart-gateway`；`cumulative_share_margin` 的 M0 注释改为与 M7 默认值 0（关闭）一致。 |
+| 2026-09-22 | 新增 `cache.l1.admission`（启用开关、最小频率、计数器宽度、老化周期）并校验非负数；配置默认值仍由 M8 的 `DefaultL1AdmissionOptions()` 收敛。 |
 | 2026-09-22 | 将不兼容当前 `Config` 的历史 schema 从运行配置目录移至 `docs/architecture/config-schema-planned-v0.yaml`，并标记为不可加载的架构参考。未修改当前配置解析行为。 |
-| 2026-09-20 | 首次编写。冻结契约：`Load` 为唯一入口且要求绝对路径；顶层 13 个 YAML 段；未知字段严格拒绝；`${VAR}` / `${VAR:-default}` 两种占位符；`cumulative_share_margin` 与 `log_decisions` 采用「缺失 ≠ 零值」的指针语义；10 个默认值收敛方法。已登记偏差 D1（`config.example.yaml` 只覆盖 5 段）、D2（`config.example.planned-v0.yaml` 描述已不支持的 schema）、D3（module 名与仓库名不一致）。 |
+| 2026-09-20 | 首次编写。冻结契约：`Load` 为唯一入口且要求绝对路径；顶层 13 个 YAML 段；未知字段严格拒绝；`${VAR}` / `${VAR:-default}` 两种占位符；`cumulative_share_margin` 与 `log_decisions` 采用「缺失 ≠ 零值」的指针语义；10 个默认值收敛方法。 |

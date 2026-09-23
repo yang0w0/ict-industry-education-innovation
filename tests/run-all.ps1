@@ -55,14 +55,14 @@ if (-not (Get-Command go -ErrorAction SilentlyContinue) -and $env:MAAS_GATEWAY_G
 }
 if (-not $env:GOPROXY) { $env:GOPROXY = 'https://goproxy.cn,direct' }
 
-# Go 的包模式一律用模块路径（routecache/...）而不是 "./..."：
+# Go 的包模式一律用模块路径（maas-smart-gateway/...）而不是 "./..."：
 # 使用 Go 模块导入路径，不把调用者的当前目录当作路径基准。
 Write-Host "`n--- 结构校验（模块边界与接口文档）---" -ForegroundColor Yellow
 # 纯静态检查，不需要服务在跑，所以放在最前面：结构坏了就不必再谈功能验证。
 $summary += [pscustomobject]@{ suite = 'structure-gate.ps1'; ok = (Invoke-TestScript 'structure-gate.ps1') }
 
 Write-Host "`n--- go vet ---" -ForegroundColor Yellow
-go vet routecache/...
+go vet maas-smart-gateway/...
 $vetOk = ($LASTEXITCODE -eq 0)
 $summary += [pscustomobject]@{ suite = 'go vet'; ok = $vetOk }
 
@@ -72,7 +72,7 @@ $summary += [pscustomobject]@{ suite = 'go vet'; ok = $vetOk }
 # 避免把环境限制误报成测试失败。Linux/CI 上通常可以直接跑 -race。
 Write-Host "`n--- 探测 -race 可用性 ---" -ForegroundColor Yellow
 $raceFlag = @('-race')
-go test -race -count=1 -run TestNothingMatchesThisPattern routecache/internal/routing *> $null
+go test -race -count=1 -run TestNothingMatchesThisPattern maas-smart-gateway/internal/routing *> $null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "  本机 -race 不可用（通常是 CGO 工具链版本过旧），已降级为不带竞态检测运行。" -ForegroundColor Yellow
     $raceFlag = @()
@@ -81,7 +81,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "`n--- go test ---" -ForegroundColor Yellow
-$testArgs = @('test', '-count=1') + $raceFlag + @('routecache/...')
+$testArgs = @('test', '-count=1') + $raceFlag + @('maas-smart-gateway/...')
 go @testArgs
 $testOk = ($LASTEXITCODE -eq 0)
 $label = if ($raceFlag.Count -gt 0) { 'go test -race' } else { 'go test（本机不支持 -race）' }

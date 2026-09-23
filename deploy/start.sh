@@ -78,8 +78,8 @@ echo
 echo "[构建] 编译 gateway 与 mock-backend ..."
 # CGO_ENABLED=0 产出静态二进制，便于直接塞进 scratch/alpine 镜像。
 # 使用 Go 模块导入路径而不是依赖当前目录的文件系统相对路径。
-CGO_ENABLED=0 go build -o "$BIN_DIR/gateway" routecache/cmd/gateway
-CGO_ENABLED=0 go build -o "$BIN_DIR/mock-backend" routecache/services/mock-backend
+CGO_ENABLED=0 go build -o "$BIN_DIR/gateway" maas-smart-gateway/cmd/gateway
+CGO_ENABLED=0 go build -o "$BIN_DIR/mock-backend" maas-smart-gateway/services/mock-backend
 echo "构建完成"
 
 if [ ! -f "$CONFIG" ]; then
@@ -118,11 +118,11 @@ trap cleanup EXIT INT TERM
 echo
 echo "[启动] Mock 后端 ×2 ..."
 "$BIN_DIR/mock-backend" -addr "127.0.0.1:${MOCK_A_PORT}" -node-id mock-a \
-  -base-latency-ms 120 -tpot-ms 8 -queue-threshold 4 -queue-slope-ms 40 &
+  -base-latency-ms 120 -tpot-ms 8 -queue-threshold 16 -queue-slope-ms 40 -max-inflight 200 &
 PIDS+=($!)
 
 "$BIN_DIR/mock-backend" -addr "127.0.0.1:${MOCK_B_PORT}" -node-id mock-b \
-  -base-latency-ms 260 -tpot-ms 14 -queue-threshold 4 -queue-slope-ms 40 &
+  -base-latency-ms 260 -tpot-ms 14 -queue-threshold 16 -queue-slope-ms 40 -max-inflight 200 &
 PIDS+=($!)
 
 sleep 0.8

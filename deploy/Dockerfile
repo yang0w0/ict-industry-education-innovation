@@ -30,11 +30,11 @@ COPY . .
 # **一条 compose 命令**既起服务、又跑出对照数据（见 compose 的 demo profile）。
 # 若只打网关，评审还得自己准备压测工具，"一键演示"就无从谈起。
 #
-# 目标使用 Go 模块导入路径（routecache/...）；这不是宿主文件系统绝对路径。
-RUN go build -trimpath -ldflags "-s -w" -o /out/gateway      routecache/cmd/gateway && \
-    go build -trimpath -ldflags "-s -w" -o /out/mock-backend routecache/services/mock-backend && \
-    go build -trimpath -ldflags "-s -w" -o /out/loadgen      routecache/tools/loadgen && \
-    go build -trimpath -ldflags "-s -w" -o /out/baseline     routecache/tools/baseline
+# 目标使用 Go 模块导入路径（maas-smart-gateway/...）；这不是宿主文件系统绝对路径。
+RUN go build -trimpath -ldflags "-s -w" -o /out/gateway      maas-smart-gateway/cmd/gateway && \
+    go build -trimpath -ldflags "-s -w" -o /out/mock-backend maas-smart-gateway/services/mock-backend && \
+    go build -trimpath -ldflags "-s -w" -o /out/loadgen      maas-smart-gateway/tools/loadgen && \
+    go build -trimpath -ldflags "-s -w" -o /out/baseline     maas-smart-gateway/tools/baseline
 
 # ---------- 运行阶段 ----------
 FROM alpine:3.20

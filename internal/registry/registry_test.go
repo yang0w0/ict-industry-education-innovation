@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"routecache/internal/config"
+	"maas-smart-gateway/internal/config"
 )
 
 func testRegistry() *Registry {

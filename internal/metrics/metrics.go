@@ -6,7 +6,7 @@
 // 禁止修改: 其他模块不得自行注册指标；指标名、标签集、分桶属对外契约，
 //           变更会波及 deploy/grafana/dashboards/ 的看板与告警。
 // 接口文档: docs/interfaces/metrics.md
-// 改接口时必须同步: docs/interfaces/metrics.md「对外接口」与「变更记录」；总纲 D7 条目
+// 改接口时必须同步: docs/interfaces/metrics.md「对外接口」与「变更记录」
 // ---
 
 // Package metrics 暴露 Prometheus 指标。
@@ -248,7 +248,7 @@ func New() *Metrics {
 
 		InstanceGPU: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: Namespace,
-			Name:      "instance_gpu_usage_perc",
+			Name:      "instance_gpu_usage_ratio",
 			Help:      "实例的显存/计算水位（0~1）。仅当采集到有效信号时才更新。",
 		}, []string{"instance", "model"}),
 
@@ -357,12 +357,12 @@ type CacheResult string
 
 // 缓存查询结果的标签取值。
 const (
-	CacheResultHit      CacheResult = "hit"
-	CacheResultMiss     CacheResult = "miss"
-	CacheResultMerged   CacheResult = "merged"
-	CacheResultBypass   CacheResult = "bypass"
-	CacheResultError    CacheResult = "error"
-	CacheResultDisabled CacheResult = "disabled"
+	CacheResultHit      CacheResult = "HIT"
+	CacheResultMiss     CacheResult = "MISS"
+	CacheResultMerged   CacheResult = "MERGED"
+	CacheResultBypass   CacheResult = "BYPASS"
+	CacheResultError    CacheResult = "ERROR"
+	CacheResultDisabled CacheResult = "DISABLED"
 )
 
 // RecordCacheLookup 记录一次缓存查询。
@@ -460,10 +460,17 @@ func (m *Metrics) UpdateInstances(items []InstanceSnapshot) {
 		if it.GPUValid {
 			m.InstanceGPU.WithLabelValues(it.ID, it.Model).Set(it.GPU)
 		}
-		// 失败计数用 Counter 表达增量：这里只反映当前累计值的变化。
-		// Prometheus 客户端不提供"设置 Counter"的语义，因此改由
-		// 请求路径上的 Inc 维护，这里不重复设置。
 	}
+}
+
+// RecordInstanceError records one failed backend attempt for an instance.
+// Client cancellation must not call this method: cancellation is neutral and
+// does not represent an instance error.
+func (m *Metrics) RecordInstanceError(instance, model string) {
+	if m == nil {
+		return
+	}
+	m.InstanceErrors.WithLabelValues(instance, model).Inc()
 }
 
 // RecordRateLimited 记录一次限流。

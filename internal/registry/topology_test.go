@@ -3,7 +3,7 @@ package registry
 import (
 	"testing"
 
-	"routecache/internal/config"
+	"maas-smart-gateway/internal/config"
 )
 
 // mkModel 构造一个测试用模型声明。

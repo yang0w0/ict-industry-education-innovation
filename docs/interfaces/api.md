@@ -109,7 +109,7 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 | `DISABLED` | 缓存未启用 |
 | `ERROR` | 缓存本身出错 |
 
-**M2 的 Prometheus 标签值是小写**（`hit` / `merged` / …），经 `metricsCacheResult` 映射。同一语义维度在两处出口使用不同大小写是**刻意解耦**，但也是**已登记的偏差 D10**，做日志与指标关联查询时注意。
+Prometheus 的 `cache_status` 标签值与 HTTP 响应头、访问日志保持一致，均为上述大写枚举；`metricsCacheResult` 只负责把内部状态映射到 M2 的受控常量。
 
 ### 请求头契约
 
@@ -263,6 +263,8 @@ const maxRetries = 1  // 最多重试 1 次（即总共 2 次尝试）
 | `principalFromRequest(r) Principal` | 见上文租户身份 |
 | `fromTrustedProxy(r) bool` | 来源是否在 `trusted_proxies` 里 |
 
+`GET /debug/cache` 透传 M8 的 `Stats`。除分层命中、条目数和淘汰数外，响应中的 `l1_admissions` 与 `l1_rejected` 分别表示自启动或上次 reset 后进入 L1 与被条件准入拒绝的累计次数；它们只用于诊断缓存污染，不影响业务响应头或 OpenAI 兼容响应体。
+
 **缓存流式响应**的处理在 `pipeStream` 内：命中的流式请求会按 SSE 逐条回放缓存内容；未命中时边转发边累积，完成后写入。
 
 ### 亲和观察的时机
@@ -301,6 +303,8 @@ const maxRetries = 1  // 最多重试 1 次（即总共 2 次尝试）
 **关键语义：POST 与 DELETE 只在当前进程内生效（`"persisted": false`）。** 重启后丢失。需要持久化请写入配置文件后调用 `/admin/reload`。
 
 这是刻意的设计：内核与配置分离，声明式 reload 是权威来源。**声明式 reload 会移除配置文件里没有的模型与实例**——这样「回滚一次错误变更」只需恢复文件再 reload，不需要精确记住改过什么。
+
+缓存版本切换是模型拓扑的一部分：`POST /admin/models` 更新某模型的 `cache_revision`，或 `/admin/reload` 发现其变化时，M11 必须先调用 M8 激活新版本围栏，再原子替换配置视图；模型删除时调用 `RetireModel`。这保证旧请求晚完成不会回填新版本缓存。回滚时把 `cache_revision` 恢复为目标版本再 reload；旧 L2 命名空间仍在 TTL 内时可直接复用，且新旧在途请求均受围栏约束。
 
 **在途请求不受影响**：摘除实例只是让它不再被新调度选中，已发出的请求继续跑完。
 
@@ -347,4 +351,7 @@ const maxRetries = 1  // 最多重试 1 次（即总共 2 次尝试）
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-09-20 | 首次编写。冻结契约：`New` + 5 个 `Enable*` 的注入式装配且「未装配即降级」；`Handler()` 必须在全部装配后调用；13 条路由及其鉴权与允许方法；响应头 `X-Request-Id`/`X-Backend-Id`/`X-Route-Strategy`/`X-Cache-Status`/`Retry-After` 与命中时的 `X-Cache-Layer`/`Age`/原样 `Content-Type`；`X-Cache-Status` 六个大写取值；租户身份四级优先级且不可伪造；管理密钥与业务密钥分离、`allow_admin_with_api_key` 默认 false；9 类 `APIError.type` 到 HTTP 状态码的映射与 14 个错误构造器的 `code`；`maxRetries = 1`、仅 502/503/504 可重试、不含 500、判定顺序不可颠倒、流式开始后不重试；499 表示客户端取消且不计失败；`/admin/models` 仅进程内生效（`persisted: false`）、`/admin/reload` 为声明式；亲和观察必须在推理成功后；`affinityProvider` 按请求体缓存前缀哈希且空 body 不写缓存。已登记偏差 D10（同名 `cache_status` 在响应头/日志为大写、在指标标签为小写）。 |
+| 2026-09-23 | 运行时模型变更接入 M8 版本围栏：`cache_revision` 变化先激活后发布配置，删除模型会退休其缓存版本；回滚通过恢复 revision 后 reload 完成，旧在途请求不得回填。 |
+| 2026-09-22 | 修复 D6、D10：失败收尾调用 M2 的实例错误计数接口；响应头、日志与 Prometheus 的 `cache_status` 统一为大写枚举。 |
+| 2026-09-22 | `/debug/cache` 的透传统计新增 `l1_admissions` / `l1_rejected`，用于观察 M8 的条件准入，不改变业务 HTTP 接口与响应头。 |
+| 2026-09-20 | 首次编写。冻结契约：`New` + 5 个 `Enable*` 的注入式装配且「未装配即降级」；`Handler()` 必须在全部装配后调用；13 条路由及其鉴权与允许方法；响应头 `X-Request-Id`/`X-Backend-Id`/`X-Route-Strategy`/`X-Cache-Status`/`Retry-After` 与命中时的 `X-Cache-Layer`/`Age`/原样 `Content-Type`；`X-Cache-Status` 六个大写取值；租户身份四级优先级且不可伪造；管理密钥与业务密钥分离、`allow_admin_with_api_key` 默认 false；9 类 `APIError.type` 到 HTTP 状态码的映射与 14 个错误构造器的 `code`；`maxRetries = 1`、仅 502/503/504 可重试、不含 500、判定顺序不可颠倒、流式开始后不重试；499 表示客户端取消且不计失败；`/admin/models` 仅进程内生效（`persisted: false`）、`/admin/reload` 为声明式；亲和观察必须在推理成功后；`affinityProvider` 按请求体缓存前缀哈希且空 body 不写缓存。 |

@@ -19,6 +19,7 @@ auth:
 models:
   - name: "qwen2.5-14b-instruct"
     backend_model: "qwen2.5-14b-instruct"
+    cache_revision: "qwen2.5-14b-instruct-r1"
     max_context: 32768
     endpoints:
       - id: "mock-a"
@@ -30,6 +31,7 @@ models:
 
   - name: "mock-small"
     backend_model: "mock-small"
+    cache_revision: "mock-small-r1"
     max_context: 8192
     endpoints:
       - id: "mock-c"
@@ -103,8 +105,13 @@ cache:
   l1:
     max_entries: 10000
     ttl_seconds: 30        # 进程内热缓存：吸收瞬时热点
+    admission:
+      enabled: true
+      min_frequency: 2
+      counters: 16384
+      reset_after: 100000
   l2:
-    driver: "memory"       # memory（内嵌，零依赖）| redis（尚未接入）
+    driver: "memory"       # memory（内嵌，零依赖）| redis（跨副本共享）
     ttl_seconds: 1800      # 跨副本共享层：覆盖更长的时间窗
     redis_addr: ""
   # 可缓存性门控。默认值已经很保守，这里显式写出来是为了让评审
@@ -116,4 +123,3 @@ cache:
     deny_stream: false                  # 流式可缓存（收集完整内容后回放）
     sensitive_bypass_only: false        # 命中敏感规则直接不缓存
     max_cacheable_tokens: 0             # 0 表示不限制
-

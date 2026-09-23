@@ -47,7 +47,7 @@
 
 **网关在 compose 中的启动参数**：`-config /app/config/config.docker.yaml -listen 0.0.0.0:8080`。
 
-**三个 Mock 服务的容量参数都是 `queue-threshold=16` / `max-inflight=200`**，与 `README.md` 一致，但与 `deploy/start.ps1` / `start.sh` 用的 `4 / 24` 不一致——见偏差 **D11**（**高严重度**）。
+**三个 Mock 服务的容量参数统一为 `queue-threshold=16` / `max-inflight=200`**；代码默认值、本地启动器与初赛压测使用相同口径，保证曲线可比较。
 
 ### 监控配置
 
@@ -60,7 +60,7 @@
 
 ⚠️ **看板 JSON 直接引用 M2 的指标名**。改动 M2 的指标名或标签必须同步改这里，否则看板会静默变空（Prometheus 不会报错，面板只是没有数据）。
 
-`deploy/grafana/dashboards/routecache-dashboard.json` 引用了 `routecache_instance_gpu_usage_perc` 且**没有做 `*100` 换算**——这与偏差 **D7**（该指标实际取值 0~1）相关，面板显示的数值比直觉小 100 倍。
+`deploy/grafana/dashboards/routecache-dashboard.json` 引用 `routecache_instance_gpu_usage_ratio`，名称与 0~1 的比例值域一致。
 
 ### 一键启动脚本
 
@@ -75,10 +75,10 @@
 
 | 节点 | 参数 |
 | --- | --- |
-| `mock-a`（快） | `-base-latency-ms 120 -tpot-ms 8 -queue-threshold 4 -queue-slope-ms 40` |
-| `mock-b`（慢） | `-base-latency-ms 260 -tpot-ms 14 -queue-threshold 4 -queue-slope-ms 40` |
+| `mock-a`（快） | `-base-latency-ms 120 -tpot-ms 8 -queue-threshold 16 -queue-slope-ms 40 -max-inflight 200` |
+| `mock-b`（慢） | `-base-latency-ms 260 -tpot-ms 14 -queue-threshold 16 -queue-slope-ms 40 -max-inflight 200` |
 
-⚠️ 这两个脚本的 `queue-threshold=4` 且未指定 `max-inflight`（走代码默认 24），与 `README.md` 和 compose 的 `16 / 200` 不同 —— 见 **D11**。
+本地脚本显式传入这两个容量参数，不依赖代码默认值。
 
 **端口变量**：脚本用变量（`$MockAPort` / `$MockBPort` / `$GatewayPort`，`MOCK_A_PORT` / `MOCK_B_PORT` / `GATEWAY_PORT`）定义端口，避免硬编码散落。
 
@@ -119,7 +119,7 @@ docker compose -f deploy/docker-compose.yml up --build
 4. **不得删掉 Grafana 看板的自动装载配置。** 没有它看板不会出现在 Grafana 里，而症状只是「面板是空的」。
 5. **不得在 `Dockerfile` 里把 `COPY` 源路径改成绝对路径。** Docker 规范不允许，且 `deploy/README.md` 已说明这是唯一合理的例外。
 6. **不得让 `start.ps1` 与 `start.sh` 的参数口径不一致。** 两者存在的意义就是「同一实验跨平台可比」。
-7. **不得只改 `docker-compose.yml` 的 Mock 容量参数而不改 `start.ps1` / `start.sh`。** 这正是 D11 的成因。
+7. **不得只改一处 Mock 容量参数。** 代码默认值、Compose、本地启动器和压测脚本必须同次更新。
 8. **不得把构建产物（`bin/`、`output/`）提交进仓库。**
 
 越界时应怎么办：需要新增一个服务（例如向量库）→ 这是 M15 单模块改动，在本文档「变更记录」登记并更新服务/端口表。**若新增服务需要新的配置项**，那是 M0 的改动，走铁律 4。
@@ -128,6 +128,7 @@ docker compose -f deploy/docker-compose.yml up --build
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-22 | 修复 D7、D11：GPU 看板改用 `instance_gpu_usage_ratio`；Mock 容量参数在代码、Compose、两套本地启动器与初赛压测统一为 16 / 200。 |
 | 2026-09-22 | Compose 的构建上下文和只读配置挂载改为相对 Compose 文件位置的仓库路径，取消 `MAAS_GATEWAY_PROJECT_ROOT` 的必填要求，换盘符或换克隆位置时无需修改环境变量。 |
 | 2026-09-22 | 一键启动脚本先验证项目外环境变量的原始值为绝对路径；配置文件参数允许基于项目根的仓库相对路径；`start.ps1` 改用 `ProcessStartInfo.ArgumentList` 传递参数，修复中文、空格及不同盘符项目路径下 `-config` 被拆分的问题；提示的验证命令改为绝对路径。 |
-| 2026-09-20 | 首次编写。冻结契约：`Dockerfile` 的两阶段构建、四种二进制产出与默认入口/CMD；compose 的 8 个服务与端口（网关 8080 / Prometheus 9090 / Grafana 3000 / Redis 6379 / Mock 9001）；prometheus 与 grafana 的自动装载路径、看板 JSON 为唯一一份；`start.ps1` / `start.sh` 的节点参数口径（快 120/8、慢 260/14）；6 个 `MAAS_GATEWAY_*` 环境变量；产物落点与「原始大文件不入 Git」。⚠️ 已登记偏差 D7（看板引用 `routecache_instance_gpu_usage_perc` 且无 `*100`，该指标实际为 0~1）与 D11（本地启动脚本用 4/24、compose 与 README 用 16/200）。 |
+| 2026-09-20 | 首次编写。冻结契约：`Dockerfile` 的两阶段构建、四种二进制产出与默认入口/CMD；compose 的 8 个服务与端口（网关 8080 / Prometheus 9090 / Grafana 3000 / Redis 6379 / Mock 9001）；prometheus 与 grafana 的自动装载路径、看板 JSON 为唯一一份；`start.ps1` / `start.sh` 的节点参数口径（快 120/8、慢 260/14）；6 个 `MAAS_GATEWAY_*` 环境变量；产物落点与「原始大文件不入 Git」。 |

@@ -105,6 +105,23 @@ func TestEstimateMultipleMessagesAccumulate(t *testing.T) {
 	}
 }
 
+// TestMaxTextBytesIsAccountedInBytes guards the byte/token unit boundary.
+// ASCII text estimates at roughly four bytes per token, so consuming the
+// token count from a byte budget would silently permit far more than the
+// configured text volume across multiple messages.
+func TestMaxTextBytesIsAccountedInBytes(t *testing.T) {
+	e := New()
+	e.MaxTextBytes = 8
+	body := []byte(`{"messages":[{"role":"system","content":"abcdefgh"},{"role":"user","content":"ijklmnop"}]}`)
+
+	got := e.EstimateContextTokens("m1", body)
+	// System overhead 3 + first message overhead 4 + 8 ASCII bytes ≈ 2 tokens.
+	// The second message is not inspected after the byte budget is exhausted.
+	if got != 9 {
+		t.Fatalf("8 字节预算应只估算首条消息，实际 %d", got)
+	}
+}
+
 // TestEstimateToolsCounted 验证 tools 定义被计入上下文。
 //
 // 工具定义（JSON Schema）通常很长，若不计入会低估上下文占用，

@@ -85,11 +85,7 @@ type Estimator struct {
 
 ### ⚠️ `MaxTextBytes` 的单位说明
 
-`MaxTextBytes` 的注释称它是「单个请求体文本部分的大小上限」（字节），实际用法是**跨消息累计预算**：`compute()` 对每条消息执行 `budget -= t`，其中 `t` 是 **token 数**而不是字节数；而 `estimateContent` 内部把同一个 `budget` 当作**字节**用于 `s[:budget]` 截断。
-
-两种单位混用使总预算的消耗速度慢于实际文本消耗，因此 8 MiB 的防护上限**实际比声明值宽松**。
-
-这是**已登记的偏差 D8**（见 `../INTERFACES.md`），影响范围仅限 M6 内部，**未修**。调用方不要依赖 `MaxTextBytes` 的精确语义。
+`MaxTextBytes` 是跨消息累计的**字节**预算。`estimateContent` 同时返回 token 估算和实际使用字节数，`compute()` 只用后者扣减预算；达到上限后不再扫描后续文本。
 
 ### 结果缓存
 
@@ -128,4 +124,5 @@ type Estimator struct {
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-09-20 | 首次编写。冻结契约：`EstimateContextTokens(model, body) int` 恒非负、`body` 为空返回 0、JSON 解析失败返回 `len/2+1`；中日韩 1:1、其他 4:1、每消息 +4、整体 +3 的估算口径；`model` 参数当前不被使用；三个导出字段（4 / 3 / 8 MiB）由调用方设置且构造后不应并发修改；估算缓存 512 条、写满整体清空、碰撞只影响精度不影响正确性；无 I/O、无 goroutine、并发安全。已登记偏差 D8（`MaxTextBytes` 被当作字节上限声明、实际按 token 记账，防护比声明值宽松）。 |
+| 2026-09-22 | 修复 D8：跨消息 `MaxTextBytes` 预算改为按实际文本字节数扣减，并增加单位边界单元测试。 |
+| 2026-09-20 | 首次编写。冻结契约：`EstimateContextTokens(model, body) int` 恒非负、`body` 为空返回 0、JSON 解析失败返回 `len/2+1`；中日韩 1:1、其他 4:1、每消息 +4、整体 +3 的估算口径；`model` 参数当前不被使用；三个导出字段（4 / 3 / 8 MiB）由调用方设置且构造后不应并发修改；估算缓存 512 条、写满整体清空、碰撞只影响精度不影响正确性；无 I/O、无 goroutine、并发安全。 |

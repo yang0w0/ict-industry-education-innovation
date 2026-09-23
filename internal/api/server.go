@@ -5,7 +5,7 @@
 // 允许修改: 本文件、internal/api/ 下的文件。
 // 禁止修改: 其他模块不得注册路由；错误码、响应头、缓存状态语义属对外契约。
 // 接口文档: docs/interfaces/api.md
-// 改接口时必须同步: docs/interfaces/api.md；总纲 D10 条目（cache_status 大小写不一致）
+// 改接口时必须同步: docs/interfaces/api.md
 // ---
 
 // Package api 实现接入层：路由注册、鉴权、请求解析与转发编排。
@@ -30,15 +30,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"routecache/internal/accesslog"
-	"routecache/internal/backend"
-	"routecache/internal/cache"
-	"routecache/internal/config"
-	"routecache/internal/metrics"
-	"routecache/internal/prefix"
-	"routecache/internal/ratelimit"
-	"routecache/internal/registry"
-	"routecache/internal/routing"
+	"maas-smart-gateway/internal/accesslog"
+	"maas-smart-gateway/internal/backend"
+	"maas-smart-gateway/internal/cache"
+	"maas-smart-gateway/internal/config"
+	"maas-smart-gateway/internal/metrics"
+	"maas-smart-gateway/internal/prefix"
+	"maas-smart-gateway/internal/ratelimit"
+	"maas-smart-gateway/internal/registry"
+	"maas-smart-gateway/internal/routing"
 )
 
 // maxRequestBody 是允许的最大请求体（8 MiB）。
@@ -925,6 +925,10 @@ func (s *Server) finishRequest(inst *registry.Instance, ttftMS float64, failed b
 		// 但仍会更新错误率与在途计数。
 		inst.OnRequestEnd(alpha, 0, true)
 		inst.MarkRequestFailure(s.breakers)
+		if s.metrics != nil {
+			view := inst.Snapshot()
+			s.metrics.RecordInstanceError(view.ID, view.Model)
+		}
 		return
 	}
 

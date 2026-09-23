@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"routecache/internal/config"
+	"maas-smart-gateway/internal/config"
 )
 
 // 本文件实现模型的**运行时**增删改。

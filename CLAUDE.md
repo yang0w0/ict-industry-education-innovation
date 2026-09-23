@@ -18,4 +18,4 @@
 - 改文档或结构 → `go run ./tools/structurecheck`
 - 改代码 → `go test ./internal/<模块>/...`；跨模块改动用 `go build ./...` + `go test ./...`
 
-`docs/INTERFACES.md` 的「已知契约偏差」列了 11 项已记录但**未修**的历史偏差（含 1 项高严重度）。**不要顺手修**，按铁律 5 报告。
+`docs/INTERFACES.md` 的「已知契约偏差」保留 D1–D11 的修复审计记录。后续跨模块改动仍须按铁律 5 先报告并取得决定。

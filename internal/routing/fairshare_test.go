@@ -3,7 +3,7 @@ package routing
 import (
 	"testing"
 
-	"routecache/internal/registry"
+	"maas-smart-gateway/internal/registry"
 )
 
 // TestFairShareGateAllowsWithinFairShare 验证占比在公平份额内时不打折。

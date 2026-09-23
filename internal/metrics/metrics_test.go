@@ -24,15 +24,15 @@ func TestRegistryIsolated(t *testing.T) {
 
 func TestRecordRequest(t *testing.T) {
 	m := New()
-	m.RecordRequest("qwen", 200, "hit", false, 120*time.Millisecond)
-	m.RecordRequest("qwen", 200, "miss", true, 500*time.Millisecond)
-	m.RecordRequest("qwen", 500, "disabled", false, 30*time.Millisecond)
+	m.RecordRequest("qwen", 200, "HIT", false, 120*time.Millisecond)
+	m.RecordRequest("qwen", 200, "MISS", true, 500*time.Millisecond)
+	m.RecordRequest("qwen", 500, "DISABLED", false, 30*time.Millisecond)
 
-	got := testutil.ToFloat64(m.RequestsTotal.WithLabelValues("qwen", "200", "hit", "false"))
+	got := testutil.ToFloat64(m.RequestsTotal.WithLabelValues("qwen", "200", "HIT", "false"))
 	if got != 1 {
 		t.Errorf("hit 请求数应为 1，实际 %v", got)
 	}
-	got = testutil.ToFloat64(m.RequestsTotal.WithLabelValues("qwen", "500", "disabled", "false"))
+	got = testutil.ToFloat64(m.RequestsTotal.WithLabelValues("qwen", "500", "DISABLED", "false"))
 	if got != 1 {
 		t.Errorf("500 请求数应为 1，实际 %v", got)
 	}
@@ -53,10 +53,10 @@ func TestCacheStatusLabelReflectsHit(t *testing.T) {
 	m := New()
 
 	// 模拟命中路径的记录。
-	m.RecordRequest("qwen", 200, "hit", false, time.Millisecond)
+	m.RecordRequest("qwen", 200, "HIT", false, time.Millisecond)
 
-	hitCount := testutil.ToFloat64(m.RequestsTotal.WithLabelValues("qwen", "200", "hit", "false"))
-	disabledCount := testutil.ToFloat64(m.RequestsTotal.WithLabelValues("qwen", "200", "disabled", "false"))
+	hitCount := testutil.ToFloat64(m.RequestsTotal.WithLabelValues("qwen", "200", "HIT", "false"))
+	disabledCount := testutil.ToFloat64(m.RequestsTotal.WithLabelValues("qwen", "200", "DISABLED", "false"))
 
 	if hitCount != 1 {
 		t.Errorf("命中应记为 hit，实际 %v", hitCount)
@@ -72,14 +72,14 @@ func TestObserveTTFT(t *testing.T) {
 
 	// 零值与负值不应被记录：它们代表"没测到"，而不是"延迟为零"。
 	// 把没测到当成 0 会把 P50 拉低，让报告失真。
-	m.ObserveTTFT("qwen", "inst-a", "miss", 0)
-	m.ObserveTTFT("qwen", "inst-a", "miss", -1*time.Millisecond)
+	m.ObserveTTFT("qwen", "inst-a", "MISS", 0)
+	m.ObserveTTFT("qwen", "inst-a", "MISS", -1*time.Millisecond)
 
 	if n := testutil.CollectAndCount(m.TTFTHistogram); n != 0 {
 		t.Errorf("零值与负值不应产生直方图数据，实际有 %d 个序列", n)
 	}
 
-	m.ObserveTTFT("qwen", "inst-a", "miss", 250*time.Millisecond)
+	m.ObserveTTFT("qwen", "inst-a", "MISS", 250*time.Millisecond)
 	if n := testutil.CollectAndCount(m.TTFTHistogram); n == 0 {
 		t.Error("有效值应产生直方图数据")
 	}
@@ -123,7 +123,7 @@ func TestCacheMetrics(t *testing.T) {
 	m.RecordCacheLayerHit("L2")
 	m.CacheStores.Inc()
 
-	if got := testutil.ToFloat64(m.CacheLookups.WithLabelValues("hit")); got != 2 {
+	if got := testutil.ToFloat64(m.CacheLookups.WithLabelValues("HIT")); got != 2 {
 		t.Errorf("命中数应为 2，实际 %v", got)
 	}
 	if got := testutil.ToFloat64(m.CacheLayerHits.WithLabelValues("L1")); got != 1 {
@@ -204,6 +204,10 @@ func TestInstanceMetrics(t *testing.T) {
 	if n := testutil.CollectAndCount(m.InstanceGPU); n != 1 {
 		t.Errorf("只有 1 个实例的 GPU 信号有效，实际有 %d 个序列", n)
 	}
+	m.RecordInstanceError("a", "qwen")
+	if got := testutil.ToFloat64(m.InstanceErrors.WithLabelValues("a", "qwen")); got != 1 {
+		t.Errorf("实例失败数应为 1，实际 %v", got)
+	}
 }
 
 func TestRateLimitAndRetryMetrics(t *testing.T) {
@@ -229,8 +233,8 @@ func TestRateLimitAndRetryMetrics(t *testing.T) {
 // 这些记录方法——若没有 nil 检查，未启用指标就等于网关崩溃。
 func TestNilMetricsSafe(t *testing.T) {
 	var m *Metrics
-	m.RecordRequest("qwen", 200, "hit", false, time.Millisecond)
-	m.ObserveTTFT("qwen", "a", "hit", time.Second)
+	m.RecordRequest("qwen", 200, "HIT", false, time.Millisecond)
+	m.ObserveTTFT("qwen", "a", "HIT", time.Second)
 	m.ObserveTPOT("qwen", "a", time.Millisecond)
 	m.RecordTokens("qwen", 1, 1)
 	m.RecordCacheLookup(CacheResultHit)
@@ -240,6 +244,7 @@ func TestNilMetricsSafe(t *testing.T) {
 	m.RecordAffinity("qwen", 1, 1)
 	m.RecordRejection("a", "r")
 	m.UpdateInstances(nil)
+	m.RecordInstanceError("a", "q")
 	m.RecordRateLimited("t", "d")
 	m.RecordRetry("q", "r")
 	m.RecordUpstreamFailure("a", "k")
@@ -248,7 +253,7 @@ func TestNilMetricsSafe(t *testing.T) {
 // TestHandlerExposesTextFormat 验证 /metrics 输出为标准文本格式。
 func TestHandlerExposesTextFormat(t *testing.T) {
 	m := New()
-	m.RecordRequest("qwen", 200, "miss", false, 10*time.Millisecond)
+	m.RecordRequest("qwen", 200, "MISS", false, 10*time.Millisecond)
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/metrics", nil)

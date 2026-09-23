@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"routecache/internal/backend"
-	"routecache/internal/config"
-	"routecache/internal/registry"
-	"routecache/internal/routing"
+	"maas-smart-gateway/internal/backend"
+	"maas-smart-gateway/internal/config"
+	"maas-smart-gateway/internal/registry"
+	"maas-smart-gateway/internal/routing"
 )
 
 // ---------------------------------------------------------------- 单元规则

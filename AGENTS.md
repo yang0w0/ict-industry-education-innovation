@@ -67,6 +67,8 @@ M12 gateway  → 全部（唯一允许 import 所有内部包的模块，它是�
 
 **单元测试的归属跟随被测模块**：`internal/cache/*_test.go` 属 M8，不属 M16。改某模块的单测只需读该模块的接口文档。`tests/` 只放**跨模块端到端脚本**（通过 HTTP 调网关，不 import 内部包）。
 
+**并行开工门禁**：先由 M0 负责人冻结本轮配置字段、默认值、校验语义与 YAML 样例；其余模块只能依据 `docs/interfaces/` 并行协作。M11（接入）与 M12（装配）在同一轮各指定一名固定负责人收口，分别不得越界修改其他模块实现。完整收口条件见 `docs/INTERFACES.md` 的「并行开发前置门禁与收口职责」。
+
 ---
 
 ## 开工流程
@@ -84,7 +86,7 @@ M12 gateway  → 全部（唯一允许 import 所有内部包的模块，它是�
 6. **交付说明**：列出修改范围、验证方式、未完成项或风险。**不能运行的检查要说明原因，不得伪称成功。**
 
 > 上面用的是 `./...` 形式（须在仓库根目录执行，与 `README.md`、`docs/governance/` 一致）。
-> 仓库里的**脚本**改用的是模块路径形式（`go test routecache/...`、`go vet routecache/...`），因为脚本要能从任意当前目录运行。两种写法等价，只是对当前目录的要求不同。
+> 仓库里的**脚本**改用的是模块路径形式（`go test maas-smart-gateway/...`、`go vet maas-smart-gateway/...`），因为脚本要能从任意当前目录运行。两种写法等价，只是对当前目录的要求不同。
 
 ---
 
@@ -94,22 +96,22 @@ M12 gateway  → 全部（唯一允许 import 所有内部包的模块，它是�
 
 | 红线 | 为什么 |
 | --- | --- |
-| 改 `go.mod` 的 module 名 | 波及全仓导入路径（见 `docs/INTERFACES.md` 偏差 D3） |
-| 改 M2 的指标名或标签 | 会打断 `deploy/grafana/dashboards/` 的看板与时序数据（与偏差 D7、D11 相关） |
+| 改 `go.mod` 的 module 名 | 波及全仓导入路径，须同步所有 Go import、构建目标与文档 |
+| 改 M2 的指标名或标签 | 会打断 `deploy/grafana/dashboards/` 的看板与时序数据，须同步全部消费者 |
 | 改 M11 的 HTTP 路由、响应头名、错误码 `code` 值 | 对外契约，`tests/contract_openai_sdk.py` 与下游脚本依赖 |
 | 改 M7 的 `FilterReason` 字符串 | 是 M2 的指标标签值口径 |
-| 改 M11 的 `X-Cache-Status` 取值 | 与 M2 标签值的映射已定为契约（大小写不同，见偏差 D10） |
+| 改 M11 的 `X-Cache-Status` 取值 | 与 M2 的大写枚举标签值已定为契约 |
 | 改 M9 的 `ExtractPrefix` 提取规则 | 会改变亲和命中率，牵动 `README.md` 的 P3 实测数据 |
 | 改 `internal/cache/key.go` 的 `NormalizeMessages` | 会破坏 M9 的前缀哈希稳定性（**唯一的跨模块隐式字节契约**，症状是「亲和开了但零收益」） |
 | 改 M3 的 `http.Client.Timeout` / 去掉 `ResponseHeaderTimeout` | 会重新引入已修复的端口耗尽与「哑连接永久占槽」缺陷 |
 | 把 M7 的 `ErrNoEndpoint` 与 `ErrAllAtCapacity` 合并 | 会把「过载（503）」误报成「故障（502）」，污染错误率指标 |
 | 把客户端取消（499）记成服务端失败 | 会误熔断健康实例，形成自我维持的降级 |
-| 改 M13 的 `-queue-threshold` / `-max-inflight` 默认值 | **偏差 D11（高严重度）**：会让压测曲线静默失配 |
+| 改 M13 的 `-queue-threshold` / `-max-inflight` 默认值 | 会改变实验曲线拐点；须同步 README、Compose、本地启动器、压测脚本与配置快照 |
 | 手工编辑 `docs/deliverables/*.docx` | 它是 `tools/documents/` 的生成物，下次运行会覆盖 |
 | 提交 `bin/`、`output/`、`tmp/`、`artifacts/` | 构建产物与实验原始数据不入 Git |
 | 在源码/脚本/配置里写盘符或个人目录 | CI 的路径扫描会拦，且换机器即失效 |
 
-**已知契约偏差**（11 项，**已记录但未修，不要顺手修**）：完整表格与处置建议见 `docs/INTERFACES.md` 的「已知契约偏差」。其中 **D11 是高严重度**——Mock 后端的容量参数在代码默认值 / README / `deploy/start.ps1` / `tests/preliminary-benchmark.ps1` 四处取值不同，会静默伪造压测曲线。**引用 Mock 压测数据前先核对后端参数。**
+**历史契约偏差**：D1–D11 的修复记录见 `docs/INTERFACES.md` 的「已知契约偏差」。该表保留作审计追溯；后续改动仍须遵守上述跨模块同步要求。**引用 Mock 压测数据时必须记录实际后端参数。**
 
 ---
 

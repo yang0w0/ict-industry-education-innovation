@@ -123,10 +123,10 @@ $LoadgenExe = Join-Path $BinDir 'loadgen.exe'
 if (-not $SkipBuild) {
     Write-Step "`n[1/5] 编译测试组件" 'Cyan'
     $targets = @(
-        @($GatewayExe, 'routecache/cmd/gateway'),
-        @($MockExe, 'routecache/services/mock-backend'),
-        @($BaselineExe, 'routecache/tools/baseline'),
-        @($LoadgenExe, 'routecache/tools/loadgen')
+        @($GatewayExe, 'maas-smart-gateway/cmd/gateway'),
+        @($MockExe, 'maas-smart-gateway/services/mock-backend'),
+        @($BaselineExe, 'maas-smart-gateway/tools/baseline'),
+        @($LoadgenExe, 'maas-smart-gateway/tools/loadgen')
     )
     foreach ($target in $targets) {
         & $GoExe build -o $target[0] $target[1]
@@ -409,12 +409,12 @@ try {
     Start-TestProcess 'mock-a' $MockExe @(
         '-addr', "127.0.0.1:$MockAPort", '-node-id', 'preliminary-a',
         '-base-latency-ms', '120', '-tpot-ms', '8', '-tokens-min', '24', '-tokens-max', '48',
-        '-queue-threshold', '6', '-queue-slope-ms', '40', '-max-queue-delay-ms', '800', '-max-inflight', '96'
+        '-queue-threshold', '16', '-queue-slope-ms', '40', '-max-queue-delay-ms', '800', '-max-inflight', '200'
     ) | Out-Null
     Start-TestProcess 'mock-b' $MockExe @(
         '-addr', "127.0.0.1:$MockBPort", '-node-id', 'preliminary-b',
         '-base-latency-ms', '120', '-tpot-ms', '8', '-tokens-min', '24', '-tokens-max', '48',
-        '-queue-threshold', '6', '-queue-slope-ms', '40', '-max-queue-delay-ms', '800', '-max-inflight', '96'
+        '-queue-threshold', '16', '-queue-slope-ms', '40', '-max-queue-delay-ms', '800', '-max-inflight', '200'
     ) | Out-Null
     Start-TestProcess 'gateway' $GatewayExe @('-config', $ConfigPath) | Out-Null
     Start-TestProcess 'baseline' $BaselineExe @(

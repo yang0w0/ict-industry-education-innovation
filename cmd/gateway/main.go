@@ -4,7 +4,7 @@
 // 允许修改: 本文件、cmd/gateway/ 下的文件。
 // 禁止修改: 不得在装配层实现业务规则；默认值必须来自各模块的 DefaultConfig / DefaultOptions。
 // 接口文档: docs/interfaces/gateway.md
-// 改接口时必须同步: docs/interfaces/gateway.md；总纲 D9 条目（注释里的默认值说法）
+// 改接口时必须同步: docs/interfaces/gateway.md
 // ---
 
 // Command gateway 是 RouteCache Gateway 的入口。
@@ -35,18 +35,18 @@ import (
 	"syscall"
 	"time"
 
-	"routecache/internal/accesslog"
-	"routecache/internal/api"
-	"routecache/internal/backend"
-	"routecache/internal/cache"
-	"routecache/internal/collector"
-	"routecache/internal/config"
-	"routecache/internal/estimate"
-	"routecache/internal/metrics"
-	"routecache/internal/prefix"
-	"routecache/internal/ratelimit"
-	"routecache/internal/registry"
-	"routecache/internal/routing"
+	"maas-smart-gateway/internal/accesslog"
+	"maas-smart-gateway/internal/api"
+	"maas-smart-gateway/internal/backend"
+	"maas-smart-gateway/internal/cache"
+	"maas-smart-gateway/internal/collector"
+	"maas-smart-gateway/internal/config"
+	"maas-smart-gateway/internal/estimate"
+	"maas-smart-gateway/internal/metrics"
+	"maas-smart-gateway/internal/prefix"
+	"maas-smart-gateway/internal/ratelimit"
+	"maas-smart-gateway/internal/registry"
+	"maas-smart-gateway/internal/routing"
 )
 
 // version 由构建时注入：go build -ldflags "-X main.version=..."
@@ -282,6 +282,20 @@ func run() error {
 		if cfg.Cache.L1.TTLSeconds > 0 {
 			cacheOpts.L1TTL = time.Duration(cfg.Cache.L1.TTLSeconds) * time.Second
 		}
+		if a := cfg.Cache.L1.Admission; a != nil {
+			if a.Enabled != nil {
+				cacheOpts.L1Admission.Enabled = *a.Enabled
+			}
+			if a.MinFrequency > 0 {
+				cacheOpts.L1Admission.MinFrequency = a.MinFrequency
+			}
+			if a.Counters > 0 {
+				cacheOpts.L1Admission.Counters = a.Counters
+			}
+			if a.ResetAfter > 0 {
+				cacheOpts.L1Admission.ResetAfter = a.ResetAfter
+			}
+		}
 		cacheOpts.L2Driver = cfg.Cache.L2.Driver
 		cacheOpts.L2Addr = cfg.Cache.L2.RedisAddr
 		cacheOpts.L2Password = cfg.Cache.L2.RedisPassword
@@ -313,17 +327,25 @@ func run() error {
 			return fmt.Errorf("初始化缓存失败: %w", cerr)
 		}
 		handler.EnableCache(orch)
+		// 将启动配置的版本作为缓存围栏发布。Redis 模式下这会让旧副本
+		// 定向失效该模型的 L1；新副本扩容时也不会复用未知版本的本地热点。
+		for _, m := range cfg.Models {
+			orch.ActivateModelVersion(m.Name, m.CacheRevision)
+		}
+		go orch.RunInvalidationSubscriber(ctx)
 
 		// 后台定期清理过期条目。L1/L2 都是惰性删除，没有这个清理器时，
 		// 过期条目会一直占着容量，未命中率高的场景下实际可用容量会明显缩水。
 		go orch.RunJanitor(ctx, time.Minute)
 
 		logger.Info("cache_enabled", map[string]any{
-			"l1_capacity": cacheOpts.L1Capacity,
-			"l1_ttl":      cacheOpts.L1TTL.String(),
-			"l2_driver":   cacheOpts.L2Driver,
-			"l2_ttl":      cacheOpts.L2TTL.String(),
-			"policy_note": "temperature>0 与带工具调用的请求默认不缓存",
+			"l1_capacity":                cacheOpts.L1Capacity,
+			"l1_ttl":                     cacheOpts.L1TTL.String(),
+			"l1_admission_enabled":       cacheOpts.L1Admission.Enabled,
+			"l1_admission_min_frequency": cacheOpts.L1Admission.MinFrequency,
+			"l2_driver":                  cacheOpts.L2Driver,
+			"l2_ttl":                     cacheOpts.L2TTL.String(),
+			"policy_note":                "temperature>0 与带工具调用的请求默认不缓存",
 		})
 	}
 
@@ -413,8 +435,8 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 		sc.TieEpsilon = cfg.Routing.TieEpsilon
 	}
 	sc.HysteresisBonus = cfg.Routing.HysteresisBonus
-	// 指针语义：nil = 配置里没写 → 保留 DefaultConfig 的 0.5；
-	// 显式写 0 才是关闭这道门控（用于消融实验）。
+	// 指针语义：nil = 配置里没写 → 保留 DefaultConfig 的当前值 0（关闭）；
+	// 显式写 0 同样关闭这道门控（用于消融实验）。
 	if cfg.Routing.CumulativeShareMargin != nil {
 		sc.CumulativeShareMargin = *cfg.Routing.CumulativeShareMargin
 	}

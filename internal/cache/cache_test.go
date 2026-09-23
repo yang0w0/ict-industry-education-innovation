@@ -346,11 +346,9 @@ func TestNewL2StoreDriverSelection(t *testing.T) {
 	}
 }
 
-// TestMultiStoreBackfill 验证 L2 命中后回填 L1。
-//
-// 回填的意义：L2 命中说明这是热点内容，提升到 L1 后同副本的后续请求
-// 可直接在进程内命中，省掉一次 L2 访问。
-func TestMultiStoreBackfill(t *testing.T) {
+// TestMultiStoreDoesNotBypassAdmission verifies that the storage aggregate is
+// not an alternate path around Orchestrator's L2 → L1 admission policy.
+func TestMultiStoreDoesNotBackfill(t *testing.T) {
 	l1 := NewLRUStore(10, time.Minute)
 	l2 := NewMemoryStore(10, time.Minute)
 	m := NewMultiStore(l1, l2)
@@ -360,8 +358,8 @@ func TestMultiStoreBackfill(t *testing.T) {
 	if _, ok := m.Get("k"); !ok {
 		t.Fatal("应从 L2 命中")
 	}
-	if _, ok := l1.Get("k"); !ok {
-		t.Error("L2 命中后应回填到 L1")
+	if _, ok := l1.Get("k"); ok {
+		t.Error("MultiStore 不应绕过编排器直接回填 L1")
 	}
 }
 
@@ -591,7 +589,7 @@ func newTestOrchestrator(t *testing.T, policy Policy) *Orchestrator {
 	return o
 }
 
-func TestOrchestratorMissThenHit(t *testing.T) {
+func TestOrchestratorDefersFirstL2Promotion(t *testing.T) {
 	o := newTestOrchestrator(t, DefaultPolicy())
 	in := baseKeyInput()
 
@@ -617,11 +615,20 @@ func TestOrchestratorMissThenHit(t *testing.T) {
 	if !res2.Hit {
 		t.Fatal("写入后应命中")
 	}
-	if res2.Layer != "L1" {
-		t.Errorf("应命中 L1，实际 %s", res2.Layer)
+	if res2.Layer != "L2" {
+		t.Errorf("首次回读应命中 L2，实际 %s", res2.Layer)
 	}
 	if string(res2.Entry.Value) != `{"ok":true}` {
 		t.Errorf("命中内容不匹配: %s", res2.Entry.Value)
+	}
+
+	// 第二次观察达到默认门槛后，L2 结果才被提升进 L1。
+	res3, err := o.Lookup(in, CheckInput{})
+	if err != nil {
+		t.Fatalf("第三次查询失败: %v", err)
+	}
+	if !res3.Hit || res3.Layer != "L1" {
+		t.Errorf("达到门槛后的下一次请求应命中 L1，实际 hit=%v layer=%s", res3.Hit, res3.Layer)
 	}
 }
 

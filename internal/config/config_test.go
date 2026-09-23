@@ -42,9 +42,65 @@ func TestLoadValid(t *testing.T) {
 	if cfg.Models[0].BackendModel != "m1" {
 		t.Errorf("backend_model 应默认为 m1，实际 %q", cfg.Models[0].BackendModel)
 	}
+	if cfg.Models[0].CacheRevision != "m1" {
+		t.Errorf("未配置 cache_revision 时应兼容性回落 backend_model，实际 %q", cfg.Models[0].CacheRevision)
+	}
 	// 实例权重缺省应为 1。
 	if cfg.Models[0].Endpoints[0].Weight != 1 {
 		t.Errorf("权重应默认为 1，实际 %d", cfg.Models[0].Endpoints[0].Weight)
+	}
+}
+
+func TestLoadExplicitCacheRevision(t *testing.T) {
+	cfg, err := Load(writeTemp(t, `
+server:
+  listen: "127.0.0.1:8080"
+auth:
+  api_keys: ["sk-test"]
+models:
+  - name: "m1"
+    backend_model: "deployment-name"
+    cache_revision: "weights-2026-09-23"
+    endpoints:
+      - id: "a"
+        url: "http://127.0.0.1:9001"
+`))
+	if err != nil {
+		t.Fatalf("加载显式缓存版本失败: %v", err)
+	}
+	if got := cfg.Models[0].CacheRevision; got != "weights-2026-09-23" {
+		t.Errorf("cache_revision 应保持配置原值，实际 %q", got)
+	}
+}
+
+func TestLoadL1AdmissionConfig(t *testing.T) {
+	cfg, err := Load(writeTemp(t, validConfig+`
+cache:
+  l1:
+    admission:
+      enabled: false
+      min_frequency: 3
+      counters: 2048
+      reset_after: 50000
+`))
+	if err != nil {
+		t.Fatalf("加载 L1 准入配置失败: %v", err)
+	}
+	a := cfg.Cache.L1.Admission
+	if a == nil || a.Enabled == nil || *a.Enabled || a.MinFrequency != 3 || a.Counters != 2048 || a.ResetAfter != 50000 {
+		t.Fatalf("L1 准入配置未按预期加载: %+v", a)
+	}
+}
+
+func TestRejectsNegativeL1AdmissionConfig(t *testing.T) {
+	_, err := Load(writeTemp(t, validConfig+`
+cache:
+  l1:
+    admission:
+      min_frequency: -1
+`))
+	if err == nil || !strings.Contains(err.Error(), "min_frequency") {
+		t.Fatalf("负准入频率应被拒绝，实际错误: %v", err)
 	}
 }
 
@@ -110,6 +166,27 @@ models:
 	}
 }
 
+func TestRejectsDuplicateEndpointIDAcrossModels(t *testing.T) {
+	_, err := Load(writeTemp(t, `
+server:
+  listen: "127.0.0.1:8080"
+auth:
+  allow_anonymous: true
+models:
+  - name: "m1"
+    endpoints:
+      - id: "shared"
+        url: "http://127.0.0.1:9001"
+  - name: "m2"
+    endpoints:
+      - id: "shared"
+        url: "http://127.0.0.1:9002"
+`))
+	if err == nil || !strings.Contains(err.Error(), "全局重复") {
+		t.Fatalf("跨模型重复实例 ID 应被拒绝，实际错误: %v", err)
+	}
+}
+
 // TestRequiresAuthConfiguration 保证"既没配密钥又没显式允许匿名"不会静默放行。
 // 这是安全底线：配置遗漏不应导致网关变成无鉴权的公开代理。
 func TestRequiresAuthConfiguration(t *testing.T) {
@@ -166,6 +243,28 @@ models:
 	}
 	if got := cfg.Auth.APIKeys[0]; got != "sk-fallback" {
 		t.Errorf("应使用默认值 sk-fallback，实际 %q", got)
+	}
+}
+
+func TestEnvExpansionWindowsPathInSingleQuotedScalar(t *testing.T) {
+	t.Setenv("ROUTECACHE_TEST_MODEL_PATH", `C:\models\qwen.gguf`)
+	cfg, err := Load(writeTemp(t, `
+server:
+  listen: "127.0.0.1:8080"
+auth:
+  api_keys: ["sk-test"]
+models:
+  - name: "m1"
+    backend_model: '${ROUTECACHE_TEST_MODEL_PATH}'
+    endpoints:
+      - id: "a"
+        url: "http://127.0.0.1:9001"
+`))
+	if err != nil {
+		t.Fatalf("带 Windows 路径的环境变量展开后应能加载: %v", err)
+	}
+	if got := cfg.Models[0].BackendModel; got != `C:\models\qwen.gguf` {
+		t.Errorf("Windows 路径应原样保留，实际 %q", got)
 	}
 }
 

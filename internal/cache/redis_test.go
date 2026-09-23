@@ -86,6 +86,67 @@ func TestRedisStoreRoundTrip(t *testing.T) {
 	}
 }
 
+// TestRedisVersionInvalidationAcrossReplicas 验证版本围栏会通过 Redis
+// Pub/Sub 抵达另一个副本：其旧 L1 被定向清理，且旧版本请求不再可命中。
+func TestRedisVersionInvalidationAcrossReplicas(t *testing.T) {
+	addr := testRedisAddr(t)
+	newOrchestrator := func() *Orchestrator {
+		o, err := New(Options{
+			L1Capacity:  100,
+			L1TTL:       time.Minute,
+			L1Admission: L1AdmissionOptions{Enabled: false},
+			L2Driver:    "redis",
+			L2Addr:      addr,
+			L2TTL:       time.Minute,
+			Policy:      DefaultPolicy(),
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		t.Cleanup(func() {
+			o.Reset()
+			if rs, ok := o.l2.(*redisStore); ok {
+				_ = rs.Close()
+			}
+		})
+		return o
+	}
+
+	a := newOrchestrator()
+	b := newOrchestrator()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go b.RunInvalidationSubscriber(ctx)
+	// Subscription establishment is asynchronous; publish an initial state and
+	// give Redis one scheduling turn before filling B's L1.
+	a.ActivateModelVersion("model-a", "r1")
+	time.Sleep(50 * time.Millisecond)
+	b.ActivateModelVersion("model-a", "r1")
+	key := versionedTestKey(t, "r1")
+	if err := b.Store(key, []byte("old"), "text/plain", false); err != nil {
+		t.Fatalf("Store: %v", err)
+	}
+	if got := b.Stats().L1.Entries; got != 1 {
+		t.Fatalf("准备阶段 B L1 应有一条旧数据，实际 %d", got)
+	}
+
+	a.ActivateModelVersion("model-a", "r2")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		lookup, err := b.Lookup(KeyInput{
+			TenantID:           "tenant-a",
+			Model:              "model-a",
+			ModelRevision:      "r1",
+			NormalizedMessages: []byte(`[{"role":"user","content":"hello"}]`),
+		}, CheckInput{})
+		if err == nil && !lookup.Hit && !lookup.Cacheable && b.Stats().L1.Entries == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("跨副本版本失效未在期限内生效")
+}
+
 // TestRedisStoreTTLIsEnforcedByServer 验证过期由 Redis 自己执行。
 //
 // 这条很重要：实现里刻意不自己判断过期时间，而是交给 Redis 的 PX。

@@ -77,9 +77,9 @@ if (-not $SkipBuild) {
     if (-not $env:GOPROXY) { $env:GOPROXY = 'https://goproxy.cn,direct' }
     Write-Host "`n[构建] 编译 gateway 与 mock-backend ..." -ForegroundColor Yellow
     # 使用 Go 模块导入路径而不是依赖当前目录的文件系统相对路径。
-    & go build -o (Join-Path $binDir 'gateway.exe') routecache/cmd/gateway
+    & go build -o (Join-Path $binDir 'gateway.exe') maas-smart-gateway/cmd/gateway
     if ($LASTEXITCODE -ne 0) { throw "gateway 构建失败" }
-    & go build -o (Join-Path $binDir 'mock-backend.exe') routecache/services/mock-backend
+    & go build -o (Join-Path $binDir 'mock-backend.exe') maas-smart-gateway/services/mock-backend
     if ($LASTEXITCODE -ne 0) { throw "mock-backend 构建失败" }
     Write-Host "构建完成" -ForegroundColor Green
 } else {
@@ -111,13 +111,13 @@ Write-Host "`n[启动] Mock 后端 ×2 ..." -ForegroundColor Yellow
 Start-Node 'mock-a(快节点)' (Join-Path $binDir 'mock-backend.exe') @(
     '-addr', "127.0.0.1:$MockAPort", '-node-id', 'mock-a',
     '-base-latency-ms', '120', '-tpot-ms', '8',
-    '-queue-threshold', '4', '-queue-slope-ms', '40'
+    '-queue-threshold', '16', '-queue-slope-ms', '40', '-max-inflight', '200'
 ) | Out-Null
 
 Start-Node 'mock-b(慢节点)' (Join-Path $binDir 'mock-backend.exe') @(
     '-addr', "127.0.0.1:$MockBPort", '-node-id', 'mock-b',
     '-base-latency-ms', '260', '-tpot-ms', '14',
-    '-queue-threshold', '4', '-queue-slope-ms', '40'
+    '-queue-threshold', '16', '-queue-slope-ms', '40', '-max-inflight', '200'
 ) | Out-Null
 
 Start-Sleep -Milliseconds 800

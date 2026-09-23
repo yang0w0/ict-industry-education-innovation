@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"routecache/internal/registry"
+	"maas-smart-gateway/internal/registry"
 )
 
 // llamaMetricsBody 是 llama-server --metrics 的真实输出样本。

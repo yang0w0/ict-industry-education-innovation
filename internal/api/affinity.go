@@ -3,8 +3,8 @@ package api
 import (
 	"sync"
 
-	"routecache/internal/prefix"
-	"routecache/internal/routing"
+	"maas-smart-gateway/internal/prefix"
+	"maas-smart-gateway/internal/routing"
 )
 
 // affinityProvider 把前缀亲和目录适配成调度器需要的接口。

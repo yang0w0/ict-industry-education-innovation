@@ -32,7 +32,7 @@ import (
 	"strconv"
 	"strings"
 
-	"routecache/internal/registry"
+	"maas-smart-gateway/internal/registry"
 )
 
 // MetricsAdapter 把一次采集到的指标文本翻译成 BackendMetrics。

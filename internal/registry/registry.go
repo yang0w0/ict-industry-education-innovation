@@ -90,6 +90,10 @@ type BackendMetrics struct {
 	DecodeTokensPS Optional[float64]
 	// PrefixCachedTokens 是累计的"前缀缓存命中 token 数"（计数器语义）。
 	PrefixCachedTokens Optional[int64]
+	// PrefixCacheQueries 是累计的"前缀缓存查询 token 数"（计数器语义）。
+	// 它必须与 PrefixCachedTokens 来自同一引擎、同一标签序列，才能用于
+	// 计算真实的前缀缓存命中率。
+	PrefixCacheQueries Optional[int64]
 
 	// Source 记录这批数据由哪个 adapter 产出，便于诊断"为什么这个实例
 	// 永远没有 GPU 信号"这类问题。
@@ -97,7 +101,7 @@ type BackendMetrics struct {
 }
 
 // BackendMetricsFieldCount 是 BackendMetrics 中参与"有效率"统计的字段数。
-const BackendMetricsFieldCount = 6
+const BackendMetricsFieldCount = 7
 
 // ValidFields 返回（有效字段数, 总字段数）。
 //
@@ -112,6 +116,7 @@ func (m BackendMetrics) ValidFields() (valid, total int) {
 		m.PromptTokensPS.Valid,
 		m.DecodeTokensPS.Valid,
 		m.PrefixCachedTokens.Valid,
+		m.PrefixCacheQueries.Valid,
 	} {
 		if ok {
 			valid++
@@ -161,6 +166,13 @@ type Signals struct {
 	// 用它可以把"推测"校准成"事实"。
 	BackendPrefixCachedTokens    int64
 	BackendPrefixCachedTokensVal bool
+	// BackendPrefixCacheQueries 是与命中 token 同源的前缀查询 token 累计数。
+	BackendPrefixCacheQueries    int64
+	BackendPrefixCacheQueriesVal bool
+	// BackendPrefixCacheHitRate 是两次有效、未重置的同源计数器差值之比，
+	// 值域为 0~1。首次采样、查询增量为 0 或引擎计数器重置时无效。
+	BackendPrefixCacheHitRate    float64
+	BackendPrefixCacheHitRateVal bool
 	// BackendPrefixCachedAt 是上一次读到该计数器值的时刻，
 	// 用于把累计量换算成速率（累计值本身没有时间维度）。
 	BackendPrefixCachedAt time.Time
@@ -561,6 +573,9 @@ func (in *Instance) UpdateMetrics(m BackendMetrics) {
 		s.BackendDecodeTokensPSVal = false
 	}
 
+	previousHits := s.BackendPrefixCachedTokens
+	previousQueries := s.BackendPrefixCacheQueries
+	previousPairValid := s.BackendPrefixCachedTokensVal && s.BackendPrefixCacheQueriesVal
 	if m.PrefixCachedTokens.Valid {
 		s.BackendPrefixCachedTokens = m.PrefixCachedTokens.Value
 		s.BackendPrefixCachedTokensVal = true
@@ -568,6 +583,27 @@ func (in *Instance) UpdateMetrics(m BackendMetrics) {
 		valid++
 	} else {
 		s.BackendPrefixCachedTokensVal = false
+	}
+	if m.PrefixCacheQueries.Valid {
+		s.BackendPrefixCacheQueries = m.PrefixCacheQueries.Value
+		s.BackendPrefixCacheQueriesVal = true
+	} else {
+		s.BackendPrefixCacheQueriesVal = false
+	}
+	// Prometheus Counter 会在引擎重启时归零。此时不能把负增量拿来
+	// 计算命中率；把当前样本作为下一轮的基线，避免产生负值或虚高值。
+	if m.PrefixCachedTokens.Valid && m.PrefixCacheQueries.Valid && previousPairValid &&
+		m.PrefixCachedTokens.Value >= previousHits && m.PrefixCacheQueries.Value >= previousQueries {
+		deltaQueries := m.PrefixCacheQueries.Value - previousQueries
+		if deltaQueries > 0 {
+			deltaHits := m.PrefixCachedTokens.Value - previousHits
+			s.BackendPrefixCacheHitRate = clampUnit(float64(deltaHits) / float64(deltaQueries))
+			s.BackendPrefixCacheHitRateVal = true
+		} else {
+			s.BackendPrefixCacheHitRateVal = false
+		}
+	} else {
+		s.BackendPrefixCacheHitRateVal = false
 	}
 
 	// 一个字段都没采到时不算"成功采集"：置信度不回升，
@@ -605,6 +641,8 @@ func (in *Instance) MarkMetricsStale(reason ...string) {
 	in.signals.BackendPromptTokensPSVal = false
 	in.signals.BackendDecodeTokensPSVal = false
 	in.signals.BackendPrefixCachedTokensVal = false
+	in.signals.BackendPrefixCacheQueriesVal = false
+	in.signals.BackendPrefixCacheHitRateVal = false
 	// 置信度减半而不是归零：一次抓取失败不足以保证整份数据不可用，
 	// 但连续失败会迅速衰减到接近 0。
 	in.signals.MetricsConfidence = clampUnit(in.signals.MetricsConfidence * 0.5)

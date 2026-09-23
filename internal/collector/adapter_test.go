@@ -34,13 +34,24 @@ llamacpp:requests_deferred 5
 
 const vllmMetricsBody = `# HELP vllm:num_requests_running Number of requests currently running
 # TYPE vllm:num_requests_running gauge
+vllm:num_requests_running{model_name="b2"} 99
 vllm:num_requests_running{model_name="b1"} 7
 # HELP vllm:num_requests_waiting Number of requests waiting
 # TYPE vllm:num_requests_waiting gauge
+vllm:num_requests_waiting{model_name="b2"} 88
 vllm:num_requests_waiting{model_name="b1"} 2
 # HELP vllm:gpu_cache_usage_perc GPU cache usage
 # TYPE vllm:gpu_cache_usage_perc gauge
+vllm:gpu_cache_usage_perc{model_name="b2"} 0.99
 vllm:gpu_cache_usage_perc{model_name="b1"} 0.66
+# HELP vllm:prefix_cache_hits Number of prefix cache hits in cached tokens
+# TYPE vllm:prefix_cache_hits counter
+vllm:prefix_cache_hits{model_name="b2"} 9999
+vllm:prefix_cache_hits{model_name="b1"} 400
+# HELP vllm:prefix_cache_queries Number of prefix cache queries in tokens
+# TYPE vllm:prefix_cache_queries counter
+vllm:prefix_cache_queries{model_name="b2"} 10000
+vllm:prefix_cache_queries{model_name="b1"} 500
 `
 
 func testView() registry.InstanceView {
@@ -81,8 +92,8 @@ func TestLlamaCppAdapterParsesRealBody(t *testing.T) {
 		t.Errorf("Source 应标注来源，实际 %q", m.Source)
 	}
 	valid, total := m.ValidFields()
-	if valid != 5 || total != 6 {
-		t.Errorf("有效字段数应为 5/6（GPU 未知），实际 %d/%d", valid, total)
+	if valid != 5 || total != 7 {
+		t.Errorf("有效字段数应为 5/7（GPU 与前缀查询计数未知），实际 %d/%d", valid, total)
 	}
 }
 
@@ -117,6 +128,12 @@ func TestVLLMAdapterParsesLabeledBody(t *testing.T) {
 	}
 	if !m.GPUUsage.Valid || m.GPUUsage.Value != 0.66 {
 		t.Errorf("GPU 解析错误: %+v", m.GPUUsage)
+	}
+	if !m.PrefixCachedTokens.Valid || m.PrefixCachedTokens.Value != 400 {
+		t.Errorf("前缀命中计数解析错误: %+v", m.PrefixCachedTokens)
+	}
+	if !m.PrefixCacheQueries.Valid || m.PrefixCacheQueries.Value != 500 {
+		t.Errorf("前缀查询计数解析错误: %+v", m.PrefixCacheQueries)
 	}
 }
 

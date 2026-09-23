@@ -39,7 +39,7 @@
 | `ObserveTPOT(model, backendID string, d time.Duration)` | 每输出 Token 耗时 | 秒（直方图）。**仅对流式有意义** |
 | `RecordTokens(model string, prompt, completion int)` | 累计 token | 个 |
 | `RecordCacheLookup(result CacheResult)` | 一次缓存查询 | `result` 必须取 `CacheResult*` 常量 |
-| `RecordCacheLayerHit(layer string)` | 某层命中 | `layer` 为 `L1` / `L2` |
+| `RecordCacheLayerHit(layer string)` | 某层命中 | `layer` 为 `L1` / `L2` / `L3`；L3 仍使用既有 `HIT` 查询结果口径 |
 | `UpdateCacheLayers(layers ...CacheLayerSnapshot)` | 刷新各层容量（Gauge） | — |
 | `RecordEviction(layer, reason string)` | 淘汰条目 | — |
 | `RecordRouteDecision(model, backendID, strategy string, cost float64)` | 一次调度决策 | `cost` 为成本函数得分 |
@@ -72,7 +72,7 @@
 | 指标名 | 类型 | 标签 | 说明 |
 | --- | --- | --- | --- |
 | `cache_lookups_total` | Counter | `result` | 命中率由 `cache_layer_hits_total / cache_lookups_total` 算 |
-| `cache_layer_hits_total` | Counter | `layer` | 区分 L1 / L2 是判断「该不该上 Redis」的依据 |
+| `cache_layer_hits_total` | Counter | `layer` | `L1` / `L2` 用于判断 Redis 收益；`L3` 表示 enforce 语义回放，不与精确缓存命中率混算 |
 | `cache_stores_total` | Counter | 无 | 写入条目数 |
 | `cache_store_errors_total` | Counter | 无 | 写入失败次数 |
 | `cache_singleflight_merged_total` | Counter | 无 | 被合并的请求数 = 未产生额外推理的请求数 |
@@ -157,5 +157,6 @@
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-23 | 扩充既有 `cache_layer_hits_total{layer}` 的受控枚举为 `L3`，不新增指标名或标签；M11 仅在 enforce 语义回放时写入。 |
 | 2026-09-22 | 修复 D6、D7、D10：新增 `RecordInstanceError` 并由 M11 调用；GPU 指标更名为 `instance_gpu_usage_ratio`；所有 `cache_status` 标签值统一为大写枚举。 |
 | 2026-09-20 | 首次编写。冻结契约：`Namespace = "routecache"`；30 个指标名与各自的标签集合；`Metrics` 使用独立 registry；所有写入方法对 nil 接收者安全；`CacheResult` 六个常量取值；`InstanceSnapshot.Breaker` 为 0-based 枚举、`EWMATTFT` 为秒、`GPU` 为 0~1。 |

@@ -68,7 +68,7 @@
 11. 若限流启用：ratelimit.New + EnableRateLimit + go RunJanitor + ctx 桥接
 12. 若 cache.enabled：填 cache.Options（含 L1 条件准入与 policy 覆盖）+ cache.New
                      + EnableCache + 激活配置内各模型 cache_revision
-                     + go orch.RunInvalidationSubscriber(ctx) + go orch.RunJanitor(ctx)
+                     + go orch.RunInvalidationSubscriber(ctx) + go orch.RunJanitor(ctx) + go orch.RunSemantic(ctx)
 13. 构造 http.Server（Handler: handler.Handler()）
 14. PrintStartupBanner + 日志
 15. go srv.ListenAndServe()
@@ -109,6 +109,7 @@
 | `StatsCollector.Run(ctx)` | `ctx.Done()` |
 | `orch.RunJanitor(ctx, 1min)` | `ctx.Done()` |
 | `orch.RunInvalidationSubscriber(ctx)` | `ctx.Done()`（内存 L2 时立即返回） |
+| `orch.RunSemantic(ctx)` | `ctx.Done()`（L3 未启用时立即返回） |
 | `Directory.RunSharedSync(ctx, 3s)` | `ctx.Done()`（未启用共享时立即返回，不起协程） |
 | 亲和 `Prune` 定时器 | `ctx.Done()` |
 | `Limiter.RunJanitor(stopJanitor, 1min)` | `close(stopJanitor)`；由一个派生协程在 `ctx.Done()` 时关闭它 |
@@ -141,7 +142,7 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 | `prefix_affinity_enabled` | info | 亲和已启用（含 TTL 与上限） |
 | `metrics_enabled` | info | 指标已启用 |
 | `rate_limit_enabled` | info | 限流已启用 |
-| `cache_enabled` | info | 缓存已启用（含 L1/L2 与 L1 准入参数） |
+| `cache_enabled` | info | 缓存已启用（含 L1/L2、L1 准入与 L3 启用/模式） |
 | `gateway_started` | info | 服务即将监听 |
 | `gateway_stopping` / `gateway_stopped` | info | 退出流程 |
 
@@ -165,6 +166,9 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-23 | L3 生产装配在 HTTP 服务构造前调用 M8 `ProbeSemantic`，以固定无业务数据探针校验 Embedding、Qdrant collection 和重排 API；检查失败退出码 1，绝不监听后再依赖 failure-open 掩盖部署故障。 |
+| 2026-09-23 | L3 生产配置默认启用 `enforce`：M12 仅在 M0 已完整校验的依赖配置下装配；缺失依赖使启动失败，不允许将 failure-open 误作部署成功。`config.dev.yaml` 的离线关闭仅限本机无语义基础设施的开发用途。 |
+| 2026-09-23 | 将 M0 的 `cache.l3` 映射为 M8 `SemanticOptions`，并用根 `ctx` 启动 profile worker；启动日志记录是否启用及 shadow/enforce 模式。 |
 | 2026-09-23 | 缓存装配后激活所有配置模型的 `cache_revision`，并启动 M8 跨副本 L1 失效订阅协程；全部仍由根 `ctx` 管理。 |
 | 2026-09-22 | 修复 D9：`CumulativeShareMargin` 的缺省语义明确为沿用 M7 默认值 0（关闭）。 |
 | 2026-09-22 | 装配 `cache.l1.admission` 到 M8 的 `L1AdmissionOptions`，并将其有效开关与最小频率写入既有 `cache_enabled` 结构化日志。 |

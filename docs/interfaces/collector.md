@@ -117,6 +117,12 @@ type MetricsAdapter interface {
 
 `ParseGPUUsage` 会裁剪越界值这一条很重要：后端偶尔会报 `0~100` 或超过 100 的瞬时值，不裁剪会让调度器的 0~1 归一化假设失效。
 
+### vLLM 前缀缓存真实信号
+
+vLLM adapter 只接受成对的 `prefix_cache_hits` / `prefix_cache_queries`（兼容带 `_total` 与旧 `gpu_` 前缀的同名成对指标）。两者都是累计 token counter，且必须使用同一 `model_name` 标签过滤；不得用孤立的 hits 或其他模型的查询数当分母。M4 在连续两次有效样本间计算 `Δhits / Δqueries`；引擎重启导致任一计数器回退时，该轮命中率无效，下一轮重新建立基线。
+
+vLLM 已知实例的后端模型名时，GPU、运行数、队列及全部前缀计数器都必须带 `model_name` 过滤；不得在过滤失败后回退到无标签读数，否则多模型同进程部署会把其他模型的负载混入当前实例。
+
 ### 副作用
 
 | 行为 | 说明 |
@@ -143,3 +149,4 @@ type MetricsAdapter interface {
 | 日期 | 变更 |
 | --- | --- |
 | 2026-09-20 | 首次编写。冻结契约：健康探测与负载采集为两条独立循环且失败后果不同；`Run` 阻塞且立即先跑一轮；`Run` 前必须用 `SetModelName` / `SetMetricsSource` 登记；adapter 解析顺序为实例级 → 全局 → auto 探测；解析不出的字段不得写成 0 而必须用 `registry.None[T]()` 的无效位；采集失败保留旧值并降置信度、按实例去重告警一次；`MetricsFieldStats` 为字段级累计计数且部分字段永久无效属预期；`DefaultConfig` 的 3s/5s/2s/2s/1MiB 取值。 |
+| 2026-09-23 | 校准 vLLM 前缀缓存真实信号：成对采集同源 hits / queries counter，已知模型时所有 vLLM 指标严格按 `model_name` 过滤；计数器重置由 M4 的增量命中率语义处理。 |

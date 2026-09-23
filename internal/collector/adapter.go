@@ -60,6 +60,7 @@ func (VLLMAdapter) Name() string { return "vllm" }
 
 func (a VLLMAdapter) Scrape(_ context.Context, inst registry.InstanceView, body string) (registry.BackendMetrics, error) {
 	out := registry.BackendMetrics{Source: a.Name()}
+	filters := a.labelFilters(inst)
 
 	// 显存/计算水位。不同版本的 vLLM 与不同 exporter 用的名字不一样，
 	// 因此按优先级依次尝试，取第一个能解析到的值。
@@ -68,43 +69,35 @@ func (a VLLMAdapter) Scrape(_ context.Context, inst registry.InstanceView, body 
 		"vllm:gpu_cache_usage_perc_avg",
 		"vllm:kv_cache_usage_perc",
 	} {
-		if v, ok := registry.ParsePrometheusMetric(body, name, nil); ok {
+		if v, ok := registry.ParsePrometheusMetric(body, name, filters); ok {
 			out.GPUUsage = registry.Some(v)
 			break
 		}
 	}
-	// 兼容带 model_name 标签的情况：无标签解析失败时再试带标签匹配。
-	if !out.GPUUsage.Valid && a.ModelName != nil {
-		if modelName := a.ModelName(inst); modelName != "" {
-			for _, name := range []string{"vllm:gpu_cache_usage_perc", "vllm:kv_cache_usage_perc"} {
-				if v, ok := registry.ParsePrometheusMetric(body, name,
-					map[string]string{"model_name": modelName}); ok {
-					out.GPUUsage = registry.Some(v)
-					break
-				}
-			}
-		}
-	}
 
-	if v, ok := registry.ParsePrometheusMetric(body, "vllm:num_requests_running", nil); ok {
+	if v, ok := registry.ParsePrometheusMetric(body, "vllm:num_requests_running", filters); ok {
 		out.Running = registry.Some(int64(v))
 	}
-	if v, ok := registry.ParsePrometheusMetric(body, "vllm:num_requests_waiting", nil); ok {
+	if v, ok := registry.ParsePrometheusMetric(body, "vllm:num_requests_waiting", filters); ok {
 		out.Waiting = registry.Some(int64(v))
 	}
-	// 前缀缓存命中的 token 累计数（计数器）。
+	// 前缀缓存命中与查询 token 的累计数（同源计数器）。
 	//
 	// 与 llama.cpp 的 llamacpp:prompt_tokens_cached_total 是同一个信号：
 	// 它是前缀亲和唯一**可验证**的反馈——没有它，网关只能推测
 	// "这个实例大概还记得这个前缀"，而 KV 可能早已被显存淘汰。
-	// 各版本 vLLM 的命名不一致，因此按优先级依次尝试。
-	for _, name := range []string{
-		"vllm:prefix_cache_hits_total",
-		"vllm:prefix_cache_hit_tokens_total",
-		"vllm:gpu_prefix_cache_hit_rate_total",
+	// 不接受孤立的 hits：没有同源 queries 作为分母时，累计命中数不能
+	// 校准为真实命中率。新旧 vLLM 分别使用标准与已弃用的成对指标名。
+	for _, pair := range []struct{ hits, queries string }{
+		{"vllm:prefix_cache_hits", "vllm:prefix_cache_queries"},
+		{"vllm:prefix_cache_hits_total", "vllm:prefix_cache_queries_total"},
+		{"vllm:gpu_prefix_cache_hits", "vllm:gpu_prefix_cache_queries"},
 	} {
-		if v, ok := registry.ParsePrometheusMetric(body, name, nil); ok {
-			out.PrefixCachedTokens = registry.Some(int64(v))
+		hits, hitsOK := registry.ParsePrometheusMetric(body, pair.hits, filters)
+		queries, queriesOK := registry.ParsePrometheusMetric(body, pair.queries, filters)
+		if hitsOK && queriesOK {
+			out.PrefixCachedTokens = registry.Some(int64(hits))
+			out.PrefixCacheQueries = registry.Some(int64(queries))
 			break
 		}
 	}
@@ -113,6 +106,19 @@ func (a VLLMAdapter) Scrape(_ context.Context, inst registry.InstanceView, body 
 		return out, fmt.Errorf("未解析到任何 vLLM 指标（检查后端是否暴露 vllm:* 指标）")
 	}
 	return out, nil
+}
+
+// labelFilters 返回 vLLM 指标的安全筛选条件。vLLM 为每项指标附加
+// model_name；一旦知道实例的后端模型名，就绝不能退回无标签读取，
+// 否则同一进程承载多个模型时会把其他模型的负载混进当前实例。
+func (a VLLMAdapter) labelFilters(inst registry.InstanceView) map[string]string {
+	if a.ModelName == nil {
+		return nil
+	}
+	if modelName := strings.TrimSpace(a.ModelName(inst)); modelName != "" {
+		return map[string]string{"model_name": modelName}
+	}
+	return nil
 }
 
 // ------------------------------------------------------------- llama.cpp

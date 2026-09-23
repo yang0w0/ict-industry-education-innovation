@@ -94,7 +94,8 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 
 | 响应头 | 语义 |
 | --- | --- |
-| `X-Cache-Layer` | 命中所在层（`L1` / `L2`） |
+| `X-Cache-Layer` | 命中所在层（`L1` / `L2` / `L3`；`L3` 仅在 enforce 语义命中） |
+| `X-Semantic-Query-Ms` | 仅在本次执行 L3 查询时返回的整毫秒耗时；不含提示词、候选或分数，供独立验收器计算查询 P95 |
 | `Age` | 该条目的年龄（秒），便于调用方判断新鲜度 |
 | `Content-Type` | **原样回放**缓存条目里存的 `Content-Type` |
 
@@ -260,6 +261,7 @@ const maxRetries = 1  // 最多重试 1 次（即总共 2 次尝试）
 | `buildLookup(...)` | 组装 M8 的 `KeyInput` 与 `CheckInput` |
 | `recordCacheHit(...)` | 回放缓存条目，设置 `X-Cache-Status` / `X-Cache-Layer` / `Age` |
 | `storeCacheEntry(...)` | 请求成功后写缓存 |
+| `LookupSemantic` / `StoreSemantic` 编排 | 精确未命中后查询 M8 L3；成功回源后异步建立 profile。shadow 绝不回放，失败与预算耗尽一律继续回源 |
 | `principalFromRequest(r) Principal` | 见上文租户身份 |
 | `fromTrustedProxy(r) bool` | 来源是否在 `trusted_proxies` 里 |
 
@@ -351,6 +353,8 @@ const maxRetries = 1  // 最多重试 1 次（即总共 2 次尝试）
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-23 | 在既有精确缓存未命中分支接入 M8 ECHO-32：L3 命中仍使用既定 `HIT` 状态与 `X-Cache-Layer: L3`，shadow 只写脱敏分数诊断，依赖异常 failure-open。 |
+| 2026-09-23 | L3 查询后返回 `X-Semantic-Query-Ms`，并写同名脱敏访问日志字段，供黑盒验收测量查询 P95；不影响 OpenAI 响应体。 |
 | 2026-09-23 | 运行时模型变更接入 M8 版本围栏：`cache_revision` 变化先激活后发布配置，删除模型会退休其缓存版本；回滚通过恢复 revision 后 reload 完成，旧在途请求不得回填。 |
 | 2026-09-22 | 修复 D6、D10：失败收尾调用 M2 的实例错误计数接口；响应头、日志与 Prometheus 的 `cache_status` 统一为大写枚举。 |
 | 2026-09-22 | `/debug/cache` 的透传统计新增 `l1_admissions` / `l1_rejected`，用于观察 M8 的条件准入，不改变业务 HTTP 接口与响应头。 |

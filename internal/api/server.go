@@ -491,12 +491,14 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		cacheState = cacheStatusDisabled
 		bypassOnly bool
 		joinHandle *cache.JoinHandle
+		semanticIn cache.SemanticInput
 	)
 	if s.cache != nil && s.cache.Enabled() {
 		lookup, lerr := s.buildLookup(req.Model, modelCfg, body, req, r)
 		if lerr == nil {
 			cacheKey = lookup.Key
 			bypassOnly = lookup.Decision.BypassOnly
+			semanticIn = cache.SemanticInputFromKeyInput(lookup.Input)
 			switch {
 			case lookup.Hit:
 				cacheState = cacheStatusHit
@@ -507,6 +509,26 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				fields["cache_reason"] = lookup.Decision.Reason
 			default:
 				cacheState = cacheStatusMiss
+				// L3 is intentionally evaluated only after an exact miss. A
+				// semantic dependency failure is failure-open and does not alter
+				// the ordinary L1/L2 miss path.
+				semanticStarted := time.Now()
+				semantic := s.cache.LookupSemantic(ctx, semanticIn)
+				semanticElapsed := time.Since(semanticStarted)
+				fields["semantic_query_ms"] = semanticElapsed.Milliseconds()
+				w.Header().Set(headerSemanticQueryMS, itoa64(semanticElapsed.Milliseconds()))
+				if semantic.Hit {
+					s.recordCacheHit(fields, cache.LookupResult{Hit: true, Entry: semantic.Entry, Layer: semantic.Layer, Key: cacheKey, Decision: lookup.Decision}, start, w, requestID, req.Stream)
+					return
+				}
+				if semantic.Shadow {
+					fields["semantic_shadow"] = true
+					fields["semantic_score"] = semantic.Score
+					fields["semantic_margin"] = semantic.Margin
+				}
+				if semantic.Failed {
+					fields["semantic_failure_open"] = true
+				}
 				// 未命中且可缓存：尝试并入已有调用。
 				//
 				// 这一步是防击穿的关键。若不做合并，N 个并发相同请求会各自
@@ -829,6 +851,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			state:      cacheState,
 			bypassOnly: bypassOnly,
 			joinHandle: joinHandle,
+			semanticIn: semanticIn,
 		})
 		return
 	}
@@ -877,6 +900,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			fields["cache_stored"] = !bypassOnly
 		} else if cacheState == cacheStatusMiss {
 			s.storeCacheEntry(cacheKey, resp.Body, resp.Header.Get("Content-Type"), bypassOnly, fields)
+		}
+		if cacheState == cacheStatusMiss && !bypassOnly {
+			s.cache.StoreSemantic(semanticIn, resp.Body, resp.Header.Get("Content-Type"))
 		}
 		// 推理成功：登记前缀亲和，让后续同前缀请求优先回到这个实例。
 		s.observeAffinity(body, endpointID, fields)
@@ -999,6 +1025,7 @@ type streamCacheCtx struct {
 	state      string
 	bypassOnly bool
 	joinHandle *cache.JoinHandle
+	semanticIn cache.SemanticInput
 }
 
 func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backend.Response, fields map[string]any, start time.Time, requestID string, endpointID string, inst *registry.Instance, decision *routing.Decision, upstreamFailed bool, reqBody []byte, streamCache streamCacheCtx) {
@@ -1071,10 +1098,13 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			// leader：写缓存并唤醒等待者。
 			streamCache.joinHandle.Complete(payload, "application/json; charset=utf-8", streamCache.bypassOnly)
 			fields["cache_stored"] = !streamCache.bypassOnly
-			return
+		} else {
+			s.storeCacheEntry(streamCache.key, payload, "application/json; charset=utf-8",
+				streamCache.bypassOnly, fields)
 		}
-		s.storeCacheEntry(streamCache.key, payload, "application/json; charset=utf-8",
-			streamCache.bypassOnly, fields)
+		if !streamCache.bypassOnly {
+			s.cache.StoreSemantic(streamCache.semanticIn, payload, "application/json; charset=utf-8")
+		}
 	}
 
 	// recordStreamMetrics 记录流式请求的 TPOT 与 Token 用量。

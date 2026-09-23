@@ -32,6 +32,11 @@ const (
 // 典型用途：前端的"重新生成"按钮，或压测脚本构造的对照流量。
 const headerCacheControl = "X-Cache-Control"
 
+// headerSemanticQueryMS is emitted only after an L3 lookup. It carries a
+// rounded duration, no prompt/candidate data, and lets the independent
+// acceptance runner calculate semantic-query P95 without parsing logs.
+const headerSemanticQueryMS = "X-Semantic-Query-Ms"
+
 // normalizeMessages 从请求体中取出 messages 并规范化。
 //
 // 单独抽出这个函数是为了让"构造缓存键"与"提取前缀亲和"共用同一份

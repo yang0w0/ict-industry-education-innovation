@@ -173,3 +173,39 @@ func TestUpdateMetricsBackendThroughput(t *testing.T) {
 		t.Error("未采集到的吞吐字段必须保持无效")
 	}
 }
+
+func TestUpdateMetricsPrefixCacheRateHandlesCounterReset(t *testing.T) {
+	inst := &Instance{}
+	inst.UpdateMetrics(BackendMetrics{
+		PrefixCachedTokens: Some(int64(100)),
+		PrefixCacheQueries: Some(int64(200)),
+	})
+	if got := inst.Snapshot().Signals; got.BackendPrefixCacheHitRateVal {
+		t.Fatalf("首次采样只应建立基线，实际命中率有效: %+v", got)
+	}
+
+	inst.UpdateMetrics(BackendMetrics{
+		PrefixCachedTokens: Some(int64(140)),
+		PrefixCacheQueries: Some(int64(250)),
+	})
+	if got := inst.Snapshot().Signals; !got.BackendPrefixCacheHitRateVal || got.BackendPrefixCacheHitRate != 0.8 {
+		t.Fatalf("增量命中率应为 0.8，实际 %+v", got)
+	}
+
+	// 引擎重启后 Prometheus counter 从零重新开始；本轮不得计算负增量。
+	inst.UpdateMetrics(BackendMetrics{
+		PrefixCachedTokens: Some(int64(4)),
+		PrefixCacheQueries: Some(int64(10)),
+	})
+	if got := inst.Snapshot().Signals; got.BackendPrefixCacheHitRateVal {
+		t.Fatalf("计数器重置轮必须无效，实际 %+v", got)
+	}
+
+	inst.UpdateMetrics(BackendMetrics{
+		PrefixCachedTokens: Some(int64(12)),
+		PrefixCacheQueries: Some(int64(20)),
+	})
+	if got := inst.Snapshot().Signals; !got.BackendPrefixCacheHitRateVal || got.BackendPrefixCacheHitRate != 0.8 {
+		t.Fatalf("重置后的下一轮应恢复为 0.8，实际 %+v", got)
+	}
+}

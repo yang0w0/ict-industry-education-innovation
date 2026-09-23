@@ -176,7 +176,9 @@ type TopologyDiff struct {
 | `BackendPromptTokensPS` + `...Val` | tokens/s | prefill 吞吐。用途是**校准**而不是展示 |
 | `BackendDecodeTokensPS` + `...Val` | tokens/s | decode 吞吐 |
 | `BackendPrefixCachedTokens` + `...Val` | 累计 token 数 | 前缀缓存命中的真实值（计数器语义） |
-| `BackendPrefixCachedAt` | 时刻 | 用于把累计量换算成速率（累计值本身无时间维度） |
+| `BackendPrefixCacheQueries` + `...Val` | 累计 token 数 | 与命中计数**同引擎、同标签序列**的前缀查询值；缺任一方时不产生真实命中率 |
+| `BackendPrefixCacheHitRate` + `...Val` | 0~1 | 两次有效采集间的 `Δhits / Δqueries`；首次、`Δqueries == 0` 或任一计数器重置时无效，下一轮重新建立基线 |
+| `BackendPrefixCachedAt` | 时刻 | 最近一次读到前缀计数器的时刻 |
 | `MetricsConfidence` | 0~1 | 负载信号可信度 |
 | `MetricsStaleReason` | 字符串 | 最近一次采集失败原因 |
 | `EWMATTFTMS` | **毫秒** | 平均首 Token 延迟。⚠️ M11 传给 M2 前要 `/1000` |
@@ -226,3 +228,4 @@ type TopologyDiff struct {
 | 日期 | 变更 |
 | --- | --- |
 | 2026-09-20 | 首次编写。冻结契约：`New` 后实例初始不健康；`Options.EWMAAlpha` 非法值回落 0.2；`Get` 返回活指针、其余读接口返回快照；`OnRequestEnd` 中 `failed` 时**永不**贡献延迟样本但更新错误率；`BackendMetrics` 全字段 `Optional[T]`、未知 ≠ 0；`MarkMetricsStale` 保留值并降置信度；熔断阈值经 `BreakerConfig` 由调用方传入而非存在 `Registry` 内；`ApplyTopology` 为声明式全量语义；`Signals.EWMATTFTMS` 单位为毫秒、`EWMASamples == 0` 时必须用集群中位数；`Concurrency` 为始终有效的权威值。 |
+| 2026-09-23 | 前缀缓存真实信号校准：新增同源 `PrefixCacheQueries` 与增量命中率字段；两项计数器任一回退视为引擎重置，当轮命中率无效、下一轮重新建立基线，避免负增量污染。 |

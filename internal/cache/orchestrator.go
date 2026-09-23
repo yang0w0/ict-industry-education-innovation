@@ -62,6 +62,11 @@ type Orchestrator struct {
 	crossReplicaMerged   atomic.Int64
 	crossReplicaTimeouts atomic.Int64
 	lockErrors           atomic.Int64
+
+	// semantic is the optional L3 ECHO-32 cache.  It is deliberately separate
+	// from MultiStore: L1/L2 remain exact-byte caches and cannot accidentally
+	// return a semantic candidate.
+	semantic *semanticCache
 }
 
 // 跨副本等待参数。
@@ -106,6 +111,9 @@ type Options struct {
 	LockTTL time.Duration
 	// Policy 是可缓存性门控。
 	Policy Policy
+	// Semantic configures the optional ECHO-32 L3 semantic cache.
+	// nil (the default) leaves the request path identical to L1/L2-only mode.
+	Semantic *SemanticOptions
 }
 
 // DefaultOptions 返回默认参数。
@@ -161,6 +169,13 @@ func New(opts Options) (*Orchestrator, error) {
 		admission:     newTinyLFU(admissionOpts),
 		admissionOpts: admissionOpts,
 	}
+	if opts.Semantic != nil && opts.Semantic.Enabled {
+		semantic, serr := newSemanticCache(*opts.Semantic)
+		if serr != nil {
+			return nil, serr
+		}
+		o.semantic = semantic
+	}
 
 	// 跨副本协作只在 L2 真正共享时才有意义。
 	//
@@ -202,6 +217,22 @@ type Stats struct {
 	InFlight       int              `json:"in_flight"`
 	Invalidations  int64            `json:"l1_invalidations"`
 	StaleStores    int64            `json:"stale_store_rejected"`
+	Semantic       SemanticStats    `json:"semantic_l3"`
+}
+
+// SemanticStats contains only counters and never prompts, answers, tenant
+// identifiers, API keys, or external service URLs.
+type SemanticStats struct {
+	Enabled          bool  `json:"enabled"`
+	Shadow           bool  `json:"shadow"`
+	Lookups          int64 `json:"lookups"`
+	Hits             int64 `json:"hits"`
+	ShadowCandidates int64 `json:"shadow_candidates"`
+	Stores           int64 `json:"stores"`
+	DroppedProfiles  int64 `json:"dropped_profiles"`
+	Failures         int64 `json:"failures"`
+	Timeouts         int64 `json:"timeouts"`
+	QueryP95MS       int64 `json:"query_p95_ms"`
 }
 
 // Stats 返回运行统计。
@@ -236,7 +267,16 @@ func (o *Orchestrator) Stats() Stats {
 		InFlight:      o.flight.inFlight(),
 		Invalidations: o.invalidations.Load(),
 		StaleStores:   o.staleStores.Load(),
+		Semantic:      o.semanticStats(),
 	}
+}
+
+func (o *Orchestrator) semanticStats() SemanticStats {
+	if o == nil || o.semantic == nil {
+		return SemanticStats{}
+	}
+	s := o.semantic
+	return SemanticStats{Enabled: true, Shadow: s.opts.Mode == "shadow", Lookups: s.lookups.Load(), Hits: s.hits.Load(), ShadowCandidates: s.shadows.Load(), Stores: s.stores.Load(), DroppedProfiles: s.dropped.Load(), Failures: s.failures.Load(), Timeouts: s.timeouts.Load(), QueryP95MS: s.latencyP95MS()}
 }
 
 // LookupResult 是一次缓存查询的结果。
@@ -253,6 +293,9 @@ type LookupResult struct {
 	Cacheable bool
 	// Decision 是门控判定详情，写入日志用。
 	Decision Decision
+	// Input is retained for the optional L3 lookup/profile path. It is not
+	// serialized or logged and keeps callers from re-parsing request messages.
+	Input KeyInput
 }
 
 // Lookup 查询缓存。
@@ -262,7 +305,7 @@ type LookupResult struct {
 // 避免重复计算键与重复做门控判定。
 func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, error) {
 	if o == nil || !o.policy.Enabled {
-		return LookupResult{Cacheable: false, Decision: Decision{Reason: "缓存未启用"}}, nil
+		return LookupResult{Cacheable: false, Decision: Decision{Reason: "缓存未启用"}, Input: in}, nil
 	}
 
 	key, err := BuildKey(in)
@@ -278,7 +321,7 @@ func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, erro
 		return LookupResult{
 			Key:       key,
 			Cacheable: false,
-			Decision:  Decision{Reason: "缓存版本已失效"},
+			Decision:  Decision{Reason: "缓存版本已失效"}, Input: in,
 		}, nil
 	}
 
@@ -288,7 +331,7 @@ func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, erro
 			Hit:       false,
 			Key:       key,
 			Cacheable: false,
-			Decision:  decision,
+			Decision:  decision, Input: in,
 		}, nil
 	}
 
@@ -313,7 +356,7 @@ func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, erro
 				Layer:     layer.Name(),
 				Key:       key,
 				Cacheable: true,
-				Decision:  decision,
+				Decision:  decision, Input: in,
 			}, nil
 		}
 	}
@@ -323,8 +366,44 @@ func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, erro
 		Hit:       false,
 		Key:       key,
 		Cacheable: true,
-		Decision:  decision,
+		Decision:  decision, Input: in,
 	}, nil
+}
+
+// LookupSemantic checks L3 after an exact miss. Dependency errors and budget
+// exhaustion are represented in the result and must be treated as a miss.
+func (o *Orchestrator) LookupSemantic(ctx context.Context, in SemanticInput) SemanticLookupResult {
+	if o == nil || o.semantic == nil {
+		return SemanticLookupResult{}
+	}
+	return o.semantic.lookup(ctx, in)
+}
+
+// StoreSemantic queues Context Profile construction after a successful origin
+// response. Queue saturation is intentionally non-blocking: L3 must never add
+// backpressure to a model response.
+func (o *Orchestrator) StoreSemantic(in SemanticInput, value []byte, contentType string) {
+	if o == nil || o.semantic == nil {
+		return
+	}
+	o.semantic.enqueue(in, value, contentType)
+}
+
+// RunSemantic runs L3's bounded profile worker and exits with ctx.
+func (o *Orchestrator) RunSemantic(ctx context.Context) {
+	if o != nil && o.semantic != nil {
+		o.semantic.run(ctx)
+	}
+}
+
+// ProbeSemantic verifies that the configured L3 embedding, vector-store and
+// reranker contracts are reachable before this gateway starts serving traffic.
+// It performs no cache write and does not include tenant data or user prompts.
+func (o *Orchestrator) ProbeSemantic(ctx context.Context) error {
+	if o == nil || o.semantic == nil {
+		return nil
+	}
+	return o.semantic.probe(ctx)
 }
 
 // Store 把一次推理的结果写入缓存。
@@ -828,6 +907,9 @@ func (o *Orchestrator) Reset() {
 	o.staleStores.Store(0)
 	if o.admission != nil {
 		o.admission.Reset()
+	}
+	if o.semantic != nil {
+		o.semantic.reset()
 	}
 	for i := range o.layerHits {
 		o.layerHits[i].Store(0)

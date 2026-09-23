@@ -132,6 +132,16 @@ TTFT 与 TPOT 必须独立报告。前缀亲和的实证至少使用 `-prefix-po
 
 **它是「笨」的**，只有轮询，没有健康探测、没有负载感知、没有缓存。这是它作为对照组的全部价值——**任何让它变聪明的改动都会摧毁它的用途**。
 
+### `semantic-eval` — ECHO-32 独立验收器
+
+`tools/semantic-eval` 仅经 HTTP 调用已启动网关，不 import `internal/*`。它按 `data/semantic-cache/echo32-acceptance.jsonl` 的 `seed`/`query` 顺序回放数据：seed 建 profile，query 标签定义该请求是否**允许** L3 命中；数字、版本、否定和缓存层差异样本是 hard negative。
+
+```text
+go run ./tools/semantic-eval -url <启用-L3-网关>/v1/chat/completions -baseline-url <关闭-L3-网关>/v1/chat/completions -key <key> -model <model> -dataset <绝对数据集路径> -out-dir <绝对产物目录>
+```
+
+它输出 `echo32-acceptance-report.json` 与逐请求 CSV。默认门槛为 precision ≥ 0.99、错误 L3 命中率为 0、查询 P95 ≤ 80ms，且相对冷态 baseline 的总净收益为正。未传 `-baseline-url` 时净收益不可用，正式验收不得通过；原始产物必须写入仓库外的绝对目录。
+
 ### `structurecheck` — 结构校验器
 
 **它是整套「模块边界 + 接口文档」体系的守门人**，与压测工具性质不同：它不产出数据，只判断结构是否完整。
@@ -215,6 +225,7 @@ go run ./tools/structurecheck -root <绝对路径>
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-23 | 新增 `semantic-eval` 与脱敏 holdout：利用 `X-Cache-Layer: L3`、`X-Semantic-Query-Ms` 计算 precision、误命中率、查询 P95 与冷态基线净收益；无真实双面服务结果不得标记通过。 |
 | 2026-09-23 | 决赛证据链口径冻结：新增精确响应 `HIT`、SingleFlight `MERGED` 与免后端推理三项定义；明确 TTFT/TPOT 独立归因和亲和消融必须多前缀。既有 CSV 列与 JSON 计数不变，避免破坏已有数据解析；解释层不得再把 `HIT + MERGED` 命名为缓存命中率。 |
 | 2026-09-23 | 同步 `loadgen` 参数文档与实现（铁律 3）：主表补 `-repeat-ratio`（默认 `0.5`，开环与轨迹两条路径共用，`deploy/docker-compose.yml` 的 demo profile 正在传它）；轨迹表补 `-trace-seed`（默认 `20260919`）并把轨迹表由两列升为三列（参数 / 默认值 / 语义），使 `loadgen` 全部 **25** 个参数（主表 20 + 轨迹 5）的默认值都进入契约（首次编写时只写了 23 个，`-repeat-ratio` 与 `-trace-seed` 漏登记）。同时核对 `-key`：默认值与实现一致（`sk-dev-local-only`，逐字节相同，git 历史中从未变更），本次**未**改动；仅记录一个易混点——`deploy/docker-compose.yml` 的 demo profile 会用 `${ROUTECACHE_API_KEY:-sk-docker-demo}` 覆盖它，故容器演示里的有效 Key 与默认值不同。 |
 | 2026-09-23 | 方案同步门禁新增 ECHO-32 的“决赛主线、当前未实现”状态断言，避免材料把实施计划写成已交付能力。 |

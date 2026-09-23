@@ -103,11 +103,11 @@ cache:
     deny_stream: false
     sensitive_bypass_only: false
     max_cacheable_tokens: 0
-  # 现场在 shadow 专项验收通过前不得开启；真实值仅通过环境变量注入。
+  # 正式样例默认以 enforce 启用；依赖仅通过环境变量注入，缺失即拒绝启动。
   l3:
-    enabled: false
-    mode: "shadow"
-    knowledge_revision: '${MAAS_GATEWAY_FINAL_SEMANTIC_KNOWLEDGE_REVISION:-}'
+    enabled: true
+    mode: "enforce"
+    knowledge_revision: '${MAAS_GATEWAY_FINAL_SEMANTIC_KNOWLEDGE_REVISION}'
     context_window_tokens: 32768
     chunk_tokens: 2048
     chunk_overlap_tokens: 256
@@ -121,6 +121,6 @@ cache:
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
     score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
-    embedding: {endpoint: '${MAAS_GATEWAY_FINAL_EMBEDDING_ENDPOINT:-}', model: '${MAAS_GATEWAY_FINAL_EMBEDDING_MODEL:-}', api_key: '${MAAS_GATEWAY_FINAL_EMBEDDING_API_KEY:-}', timeout_ms: 50}
-    vector_store: {driver: "qdrant", address: '${MAAS_GATEWAY_FINAL_QDRANT_ADDR:-}', collection: '${MAAS_GATEWAY_FINAL_QDRANT_COLLECTION:-}', api_key: '${MAAS_GATEWAY_FINAL_QDRANT_API_KEY:-}'}
-    reranker: {endpoint: '${MAAS_GATEWAY_FINAL_RERANKER_ENDPOINT:-}', model: '${MAAS_GATEWAY_FINAL_RERANKER_MODEL:-}', api_key: '${MAAS_GATEWAY_FINAL_RERANKER_API_KEY:-}', timeout_ms: 50}
+    embedding: {endpoint: '${MAAS_GATEWAY_FINAL_EMBEDDING_ENDPOINT}', model: '${MAAS_GATEWAY_FINAL_EMBEDDING_MODEL}', api_key: '${MAAS_GATEWAY_FINAL_EMBEDDING_API_KEY}', timeout_ms: 50}
+    vector_store: {driver: "qdrant", address: '${MAAS_GATEWAY_FINAL_QDRANT_ADDR}', collection: '${MAAS_GATEWAY_FINAL_QDRANT_COLLECTION}', api_key: '${MAAS_GATEWAY_FINAL_QDRANT_API_KEY}'}
+    reranker: {endpoint: '${MAAS_GATEWAY_FINAL_RERANKER_ENDPOINT}', model: '${MAAS_GATEWAY_FINAL_RERANKER_MODEL}', api_key: '${MAAS_GATEWAY_FINAL_RERANKER_API_KEY}', timeout_ms: 50}

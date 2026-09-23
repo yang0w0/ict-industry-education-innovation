@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | L1 | 进程内 LRU + TTL + 有界 TinyLFU 准入 | 纳秒到微秒级；只提升已证明会复用的 L2 条目，保护 L2 与本机热点 |
 | L2 | 跨网关副本共享 | 默认内嵌内存实现；配了 Redis 则切换 |
-| L3 | ECHO-32 语义缓存（向量、稀疏检索与重排） | **未实现**；作为决赛主线下一阶段，实际接入按 shadow → enforce 验收步骤推进，而非长期“默认关闭”策略 |
+| L3 | ECHO-32 语义缓存（向量、词法候选融合与重排） | 可选层；精确 L1/L2 未命中后才查询，先 shadow 验收，达到门槛后才可 enforce 回放 |
 
 推理层的 Prefix Cache（由 vLLM 管理 KV 状态）**不属于本模块**——网关侧对应的机制是 M9 前缀亲和路由。
 
@@ -52,6 +52,7 @@
 | `L2TTL` | 30min | L2 生存时间 |
 | `LockTTL` | — | 跨副本领导者锁租约（仅 redis 生效）。**0 时走 Redis 实现的默认值** |
 | `Policy` | `DefaultPolicy()` | 可缓存性门控 |
+| `Semantic` | `nil` | 可选 ECHO-32 L3 参数；nil/`Enabled=false` 时不建外部连接、不起 profile worker，L1/L2 行为不变 |
 
 **TTL 取值的理由**：L1 30 秒——进程内缓存的价值在于吸收瞬时热点，过长会让多副本之间的数据新鲜度差异变大。L2 30 分钟——跨副本共享层应覆盖更长的时间窗，否则缓存收益主要来自 L1，L2 的意义就消失了。
 
@@ -100,6 +101,8 @@ type Key struct {
     VersionScope string // 稳定哈希，仅供版本围栏拒绝旧请求回写
 }
 ```
+
+`SemanticInput` 必须完整继承 `KeyInput` 的租户、模型、模型版本、生成参数及 `Extra` 命名空间维度；L3 额外增加 `knowledge_revision` 围栏。**不能因为 L3 不构造精确键就漏掉 `Extra`**，否则同一模型在上下文规格等额外维度变化时会跨围栏回放答案。
 
 | 接口 | 语义 |
 | --- | --- |
@@ -202,12 +205,16 @@ type Decision struct {
 | `(Orchestrator) Stats() Stats` | 统计 |
 | `(Orchestrator) InFlight() int` | 当前合并中的调用数 |
 | `(Orchestrator) PurgeExpired() int` | 清理过期条目，返回清理数 |
-| `(Orchestrator) Reset()` | 清空全部缓存与统计（**有副作用，仅供测试与手动排障**） |
+| `(Orchestrator) Reset()` | 清空 L1/L2/L3 的全部缓存与统计（**有副作用，仅供测试与手动排障**）。Qdrant 只删除带 `entry_kind=routecache_semantic` 标记的点，不触碰同 collection 的其他数据。 |
 | `(Orchestrator) RunJanitor(ctx context.Context, interval time.Duration)` | **阻塞**运行清理循环 |
 | `(Orchestrator) ActivateModelVersion(model, revision)` | 激活模型版本并传播 L1 定向失效 |
 | `(Orchestrator) RetireModel(model)` | 下线模型并禁止旧在途请求回填 |
 | `(Orchestrator) RunInvalidationSubscriber(ctx)` | **阻塞**同步 Redis 跨副本版本围栏；内存 L2 下立即返回 |
 | `(Orchestrator) WarmupKeys(limit int) []string` | 返回热键，用于预热 |
+| `(Orchestrator) LookupSemantic(ctx, in)` | 精确未命中后的可选 L3 查询；租户、模型、模型/知识版本和生成参数必须同围栏；依赖异常、超时、槽位冲突或分数不足一律回源 |
+| `(Orchestrator) StoreSemantic(in, value, contentType)` | 非阻塞入队，异步生成 profile；队列满时丢弃，不阻塞推理响应 |
+| `(Orchestrator) RunSemantic(ctx)` | 阻塞消费 L3 profile 队列；未启用时立即返回，由 M12 用根 `ctx` 启动 |
+| `(Orchestrator) ProbeSemantic(ctx)` | 启动前以无租户、无用户提示词的固定探针依次校验 Embedding、向量库 collection（**含向量维度**）与重排服务；不写入索引。失败必须阻止服务监听，运行期依赖异常仍按既定 failure-open 回源。 |
 
 ```go
 type LookupResult struct {
@@ -225,6 +232,12 @@ type LookupResult struct {
 **nil / 未启用行为**：`o == nil` 或 `!policy.Enabled` 时返回 `LookupResult{Cacheable: false, Decision: {Reason: "缓存未启用"}}`，**不返回错误**。这样调用方不需要在业务路径上判空。
 
 `Lookup` 的**副作用**：会累加 `lookups` 统计计数。因此不要在探测/预热路径上无意义地调用它。
+
+### L3 ECHO-32 语义缓存
+
+L3 只在 L1/L2 精确未命中后调用。它从规范化消息中取最后一个用户问题作为查询，以向量库原生的 dense score 与候选集合内的词法相似度做 RRF 融合，再重排 Top-N；最终按配置权重综合问题语义、证据覆盖、会话相似度与关键槽位。日期、金额、版本、否定等槽位只要**不同或一侧缺失**即拒绝。`shadow` 只记录候选，`enforce` 才可回放 `Layer: "L3"`；Embedding、重排、Qdrant 或预算失败均 failure-open 回源。
+
+异步 Context Profile 会将证据文本按 `chunk_tokens` 和 `chunk_overlap_tokens`（按四个 rune 近似一个 token）切成重叠片段；每片段独立写入受 `max_entries` 与 TTL 限制的索引，但共享同一原始响应。`stores` 统计的是**已写入的 profile 片段数**，不是请求数。Qdrant 返回的候选即使服务端已按过滤器筛过，本地也会再校验五重围栏和 `Extra` 围栏，不能把外部存储的过滤当作唯一安全防线。
 
 `GetOrCompute` 的第二个返回值 `shared bool` 表示「本次结果来自合并（即自己不是 leader，没有真的发起后端调用）」。这个标记用于算「SingleFlight 省下了多少次推理」。
 
@@ -348,6 +361,7 @@ type Stats struct {
     InFlight       int              `json:"in_flight"`
     Invalidations  int64            `json:"l1_invalidations"`
     StaleStores    int64            `json:"stale_store_rejected"`
+    Semantic       SemanticStats    `json:"semantic_l3"`
 }
 ```
 
@@ -357,12 +371,16 @@ type Stats struct {
 
 `L1Admissions` 与 `L1Rejected` 是自启动或上次 `Reset` 后的累计准入决策数；它们用于判断扫描污染：若拒绝很多、L1 淘汰很多但 L1 命中仍低，应继续调小 L1 或提高门槛；若拒绝很多且 L2 命中高，可降低门槛后复测。
 
+`Semantic` 不含提示词、答案、租户原文、服务地址或凭据。除累计查询/命中/失败计数外，它的 `query_p95_ms` 来自最近最多 2048 次 L3 查询，用于验收诊断；不得把它替代端到端请求延迟。
+
 ### 副作用
 
 | 行为 | 说明 |
 | --- | --- |
 | `RunJanitor` | 阻塞运行，由 `ctx` 控制退出。内部起 ticker，不额外派生 goroutine |
 | `RunInvalidationSubscriber` | Redis L2 下阻塞订阅版本失效消息，`ctx` 结束时退出；内存 L2 下立即返回 |
+| `RunSemantic` | 启用 L3 时消费有界 profile 队列；服务错误只累加诊断计数，不影响请求路径 |
+| `ProbeSemantic` | 启动时仅进行依赖契约校验；不会写入缓存、不会使用业务请求数据。探针要求 Qdrant 默认向量维度等于 Embedding 返回维度，防止 collection 可访问但 profile 永久写入失败。超时预算为 `embedding.timeout + reranker.timeout + query_budget`，从配置推导。 |
 | 网络 | 仅 `L2Driver == "redis"` 时连 Redis；版本切换会发布只含哈希作用域的 Pub/Sub 消息 |
 | 状态 | `Lookup` 累加计数并更新有界频率估计；`Store` 先检查版本围栏，再写 L2、条件写 L1；`Reset` 清空数据与统计，但保留生效版本围栏 |
 | 磁盘 | ❌ 不写磁盘 |
@@ -386,6 +404,11 @@ type Stats struct {
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-23 | 实现 ECHO-32 L3：精确未命中后的 dense/稀疏 RRF、重排、证据分数与关键槽位拒绝；五重版本/隔离围栏、shadow/enforce、异步 profile、memory/Qdrant 与 failure-open。 |
+| 2026-09-23 | L3 生产化修正：修复查询 P95 defer 计时；Qdrant 候选使用服务端实际 dense score 并本地复核完整围栏；`Extra` 维度加入 L3 隔离；一侧缺失关键槽位按不兼容处理；`chunk_tokens` / `chunk_overlap_tokens` 真正驱动 Context Profile 分块。M8 的直接构造也拒绝非法评分与 `enforce + memory`。 |
+| 2026-09-23 | 新增无业务数据的 `ProbeSemantic`：生产 enforce 在开始监听前验证 Embedding、Qdrant collection 与重排 API，失败即启动失败；运行期故障仍 failure-open，避免缓存依赖扩大为请求可用性故障。 |
+| 2026-09-23 | 修复 `Reset` 的 L3 遗留：现在同时清空 profile、L3 计数与查询 P95 样本；Qdrant 删除仅按 `entry_kind=routecache_semantic` 过滤，避免管理操作误删共用 collection 的其他数据。 |
+| 2026-09-23 | `ProbeSemantic` 增加 Embedding 输出维度与 Qdrant collection 默认向量维度的强校验，阻止“依赖可达但首次 profile 永久写入失败”的伪上线。 |
 | 2026-09-23 | 登记决赛主线下一阶段的 ECHO-32 长上下文语义缓存方案：证据约束多信号判定、影子验证后正式命中、failure-open 和成本收益淘汰。该条仅为实施计划；现有 L3 仍未实现，新增接口须按本模块边界同步 M0/M12。 |
 | 2026-09-23 | 补齐版本一致性闭环：`ModelRevision` 对应 M0 的 `cache_revision`；新增模型版本围栏、定向 L1 清理及 Redis Pub/Sub 跨副本同步；旧在途请求回写被安全拒绝，显式重新激活旧 revision 支持回滚。新增 `l1_invalidations` / `stale_store_rejected` 调试统计。 |
 | 2026-09-22 | L1 改为有界 TinyLFU 条件准入：首次结果先写 L2；L2 → L1 需满足最小近期频率并与 LRU 尾部候选比较；新增 `L1Admission` 配置、准入统计与老化语义；`MultiStore` 不再绕过编排器自动回填。L3 仍未实现。 |

@@ -17,6 +17,7 @@
 | --- | --- |
 | `loadgen/` | 主压测器。逐请求记录 TTFT / TPOT / 路由实例 / 缓存状态，支持开环速率模式与固定轨迹回放 |
 | `baseline/` | 加权轮询基线网关，用于消融对照。**必须保持「笨」**——任何让它变聪明的改动都会摧毁它的用途 |
+| `semantic-eval/` | ECHO-32 黑盒验收器：对独立 holdout 计算 precision、误命中率、查询 P95 与净收益 |
 | `documents/` | 交付材料与报告生成 |
 | `structurecheck/` | 结构校验：总纲与模块接口文档的必需章节、源码边界声明头、agent 薄壳、Markdown 链接与锚点 |
 

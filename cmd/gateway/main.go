@@ -321,10 +321,41 @@ func run() error {
 			p.MaxCacheableTokens = cfg.Cache.Policy.MaxCacheableTokens
 			cacheOpts.Policy = p
 		}
+		if l3 := cfg.Cache.L3; l3 != nil && l3.Enabled {
+			cacheOpts.Semantic = &cache.SemanticOptions{
+				Enabled:              true,
+				Mode:                 l3.Mode,
+				KnowledgeRevision:    l3.KnowledgeRevision,
+				ContextWindowTokens:  l3.ContextWindowTokens,
+				ChunkTokens:          l3.ChunkTokens,
+				ChunkOverlapTokens:   l3.ChunkOverlapTokens,
+				DenseCandidates:      l3.DenseCandidates,
+				SparseCandidates:     l3.SparseCandidates,
+				FusedCandidates:      l3.FusedCandidates,
+				RerankCandidates:     l3.RerankCandidates,
+				QueryBudget:          time.Duration(l3.QueryBudgetMS) * time.Millisecond,
+				ProfileQueueCapacity: l3.ProfileQueueCapacity,
+				MaxEntries:           l3.MaxEntries,
+				TTL:                  time.Duration(l3.TTLSeconds) * time.Second,
+				ShadowSampleRatio:    l3.ShadowSampleRatio,
+				Score: cache.SemanticScoreOptions{
+					Question: l3.Score.Question, Evidence: l3.Score.Evidence, Session: l3.Score.Session, Slots: l3.Score.Slots,
+					Threshold: l3.Score.Threshold, Margin: l3.Score.Margin,
+				},
+				Embedding:   cache.SemanticServiceOptions{Endpoint: l3.Embedding.Endpoint, Model: l3.Embedding.Model, APIKey: l3.Embedding.APIKey, Timeout: time.Duration(l3.Embedding.TimeoutMS) * time.Millisecond},
+				Reranker:    cache.SemanticServiceOptions{Endpoint: l3.Reranker.Endpoint, Model: l3.Reranker.Model, APIKey: l3.Reranker.APIKey, Timeout: time.Duration(l3.Reranker.TimeoutMS) * time.Millisecond},
+				VectorStore: cache.SemanticVectorStoreOptions{Driver: l3.VectorStore.Driver, Address: l3.VectorStore.Address, Collection: l3.VectorStore.Collection, APIKey: l3.VectorStore.APIKey},
+			}
+		}
 
 		orch, cerr := cache.New(cacheOpts)
 		if cerr != nil {
 			return fmt.Errorf("初始化缓存失败: %w", cerr)
+		}
+		if cacheOpts.Semantic != nil && cacheOpts.Semantic.Enabled {
+			if err := orch.ProbeSemantic(ctx); err != nil {
+				return fmt.Errorf("L3 依赖就绪检查失败: %w", err)
+			}
 		}
 		handler.EnableCache(orch)
 		// 将启动配置的版本作为缓存围栏发布。Redis 模式下这会让旧副本
@@ -333,6 +364,7 @@ func run() error {
 			orch.ActivateModelVersion(m.Name, m.CacheRevision)
 		}
 		go orch.RunInvalidationSubscriber(ctx)
+		go orch.RunSemantic(ctx)
 
 		// 后台定期清理过期条目。L1/L2 都是惰性删除，没有这个清理器时，
 		// 过期条目会一直占着容量，未命中率高的场景下实际可用容量会明显缩水。
@@ -346,6 +378,13 @@ func run() error {
 			"l2_driver":                  cacheOpts.L2Driver,
 			"l2_ttl":                     cacheOpts.L2TTL.String(),
 			"policy_note":                "temperature>0 与带工具调用的请求默认不缓存",
+			"l3_enabled":                 cacheOpts.Semantic != nil && cacheOpts.Semantic.Enabled,
+			"l3_mode": func() string {
+				if cacheOpts.Semantic == nil {
+					return "disabled"
+				}
+				return cacheOpts.Semantic.Mode
+			}(),
 		})
 	}
 

@@ -404,6 +404,7 @@ type Stats struct {
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-24 | L3 Reranker 客户端同时发送等值的 `documents` 与 `texts` 字符串数组，并兼容 Cohere 对象响应与 Hugging Face TEI 的数组响应，以支持本地 TEI 与既有兼容服务互换。 |
 | 2026-09-23 | 实现 ECHO-32 L3：精确未命中后的 dense/稀疏 RRF、重排、证据分数与关键槽位拒绝；五重版本/隔离围栏、shadow/enforce、异步 profile、memory/Qdrant 与 failure-open。 |
 | 2026-09-23 | L3 生产化修正：修复查询 P95 defer 计时；Qdrant 候选使用服务端实际 dense score 并本地复核完整围栏；`Extra` 维度加入 L3 隔离；一侧缺失关键槽位按不兼容处理；`chunk_tokens` / `chunk_overlap_tokens` 真正驱动 Context Profile 分块。M8 的直接构造也拒绝非法评分与 `enforce + memory`。 |
 | 2026-09-23 | 新增无业务数据的 `ProbeSemantic`：生产 enforce 在开始监听前验证 Embedding、Qdrant collection 与重排 API，失败即启动失败；运行期故障仍 failure-open，避免缓存依赖扩大为请求可用性故障。 |

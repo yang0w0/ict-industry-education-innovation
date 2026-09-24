@@ -123,11 +123,12 @@ cache:
     deny_stream: false                  # 流式可缓存（收集完整内容后回放）
     sensitive_bypass_only: false        # 命中敏感规则直接不缓存
     max_cacheable_tokens: 0             # 0 表示不限制
-  # ECHO-32 默认关闭；本机填入 Embedding/重排服务后先用 shadow，验收达标再切 enforce。
+  # ECHO-32 本地验证默认启用。先执行 deploy/docker-compose.yml 的 l3 profile
+  # 启动 Qdrant、Embedding 与 Reranker；缺少任一依赖时，网关会在监听前拒绝启动。
   l3:
-    enabled: false
-    mode: "shadow"
-    knowledge_revision: ""
+    enabled: true
+    mode: "enforce"
+    knowledge_revision: "local-dev-l3-v1"
     context_window_tokens: 32768
     chunk_tokens: 2048
     chunk_overlap_tokens: 256
@@ -135,12 +136,14 @@ cache:
     sparse_candidates: 20
     fused_candidates: 10
     rerank_candidates: 5
-    query_budget_ms: 80
+    # CPU 本地服务的验证预算；正式生产环境应按实测收紧。
+    query_budget_ms: 3000
     profile_queue_capacity: 1024
     max_entries: 10000
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
-    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
-    embedding: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
-    vector_store: {driver: "memory", address: "", collection: "", api_key: ""}
-    reranker: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
+    # 本地 CPU 模型的重排分值明显低于真机基线；该开发阈值只用于演示 L3 命中。
+    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.55, margin: 0.05}
+    embedding: {endpoint: "http://127.0.0.1:18081/v1/embeddings", model: "BAAI/bge-small-zh-v1.5", api_key: "", timeout_ms: 3000}
+    vector_store: {driver: "qdrant", address: "http://127.0.0.1:6333", collection: "routecache-l3-dev", api_key: ""}
+    reranker: {endpoint: "http://127.0.0.1:18082/rerank", model: "BAAI/bge-reranker-base", api_key: "", timeout_ms: 3000}

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"regexp"
@@ -500,18 +501,21 @@ func hybridCandidates(q semanticEntry, vector []float64, items []semanticEntry, 
 	return out
 }
 
-// rerank accepts the commonly used {results:[{index,relevance_score}]} and
-// {data:[{index,score}]} contracts.  A malformed response is a dependency
-// failure, never a reason to guess an answer.
+// rerank accepts the commonly used {results:[{index,relevance_score}]},
+// {data:[{index,score}]} and TEI's bare [{index,score}] contracts. A malformed
+// response is a dependency failure, never a reason to guess an answer.
 func rerank(ctx context.Context, service SemanticServiceOptions, query string, candidates []semanticCandidate) error {
 	if len(candidates) == 0 {
 		return nil
 	}
-	docs := make([]map[string]string, len(candidates))
+	docs := make([]string, len(candidates))
 	for i, c := range candidates {
-		docs[i] = map[string]string{"text": c.entry.Question + "\n" + c.entry.Evidence}
+		docs[i] = c.entry.Question + "\n" + c.entry.Evidence
 	}
-	body, _ := json.Marshal(map[string]any{"model": service.Model, "query": query, "documents": docs})
+	// Cohere-compatible rerankers use documents, while TEI uses texts. Sending
+	// both equivalent string lists keeps the configured service interchangeable;
+	// compliant servers ignore the field they do not consume.
+	body, _ := json.Marshal(map[string]any{"model": service.Model, "query": query, "documents": docs, "texts": docs})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, service.Endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -539,7 +543,19 @@ func rerank(ctx context.Context, service SemanticServiceOptions, query string, c
 			Score float64 `json:"score"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	var tei []struct {
+		Index int     `json:"index"`
+		Score float64 `json:"score"`
+	}
+	if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("[")) {
+		if err := json.Unmarshal(raw, &tei); err != nil {
+			return err
+		}
+	} else if err := json.Unmarshal(raw, &decoded); err != nil {
 		return err
 	}
 	seen := 0
@@ -550,6 +566,12 @@ func rerank(ctx context.Context, service SemanticServiceOptions, query string, c
 		}
 	}
 	for _, r := range decoded.Data {
+		if r.Index >= 0 && r.Index < len(candidates) {
+			candidates[r.Index].score = (candidates[r.Index].score + clamp01(r.Score)) / 2
+			seen++
+		}
+	}
+	for _, r := range tei {
 		if r.Index >= 0 && r.Index < len(candidates) {
 			candidates[r.Index].score = (candidates[r.Index].score + clamp01(r.Score)) / 2
 			seen++

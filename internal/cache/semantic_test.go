@@ -84,6 +84,42 @@ func TestSemanticCacheFailureOpen(t *testing.T) {
 	}
 }
 
+func TestRerankSendsCohereAndTEICompatibleDocumentLists(t *testing.T) {
+	var got struct {
+		Documents []string `json:"documents"`
+		Texts     []string `json:"texts"`
+	}
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"index":0,"relevance_score":0.99}]}`))
+	}))
+	defer service.Close()
+
+	candidates := []semanticCandidate{{entry: semanticEntry{Question: "What is semantic caching?", Evidence: "It reuses verified answers."}}}
+	err := rerank(context.Background(), SemanticServiceOptions{Endpoint: service.URL, Model: "test-reranker", Timeout: time.Second}, "Explain semantic caching", candidates)
+	if err != nil {
+		t.Fatalf("rerank: %v", err)
+	}
+	if len(got.Documents) != 1 || len(got.Texts) != 1 || got.Documents[0] != got.Texts[0] {
+		t.Fatalf("rerank request must carry equivalent documents and texts: %+v", got)
+	}
+}
+
+func TestRerankAcceptsTEIBareArrayResponse(t *testing.T) {
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"index":0,"score":0.99}]`))
+	}))
+	defer service.Close()
+
+	candidates := []semanticCandidate{{entry: semanticEntry{Question: "What is semantic caching?", Evidence: "It reuses verified answers."}}}
+	if err := rerank(context.Background(), SemanticServiceOptions{Endpoint: service.URL, Model: "test-reranker", Timeout: time.Second}, "Explain semantic caching", candidates); err != nil {
+		t.Fatalf("rerank must accept TEI response: %v", err)
+	}
+}
+
 func TestSemanticCacheRejectsUnsafeDirectOptions(t *testing.T) {
 	opts := DefaultOptions()
 	opts.Semantic = &SemanticOptions{

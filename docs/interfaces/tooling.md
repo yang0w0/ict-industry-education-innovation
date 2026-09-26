@@ -29,6 +29,8 @@
 2. **需要混合确定性流量**。赛题规定「50% 重复请求（考察缓存）+ 50% 随机新请求，持续 10 分钟」。重复请求必须来自**固定集合**（否则无法复现），新请求必须**每次不同**（否则污染缓存考察）。通用工具很难表达这个约束。
 3. **需要产出可复算的原始数据**。报告里每个百分比都必须能由 CSV 重算。
 
+`loadgen` 的“重复请求”是来自固定集合的**逐字节相同请求**，只用于隔离和验收 L1/L2 精确响应缓存；它不是 L3 的语义重复率，也不得据此推断真实业务中语义相近请求的占比。L3 必须使用下文 `semantic-eval` 的独立 seed/query/hard-negative 数据集验收：生产工作负载可且通常应以语义相近的改写、指代与上下文变体为主，但任何 L3 命中都必须满足证据门槛，不能用降低阈值换取命中率。
+
 同时提供 `tools/locustfile.py`（Locust 脚本）满足交付要求；`loadgen` 用于产出报告里的精确数据。
 
 #### 参数
@@ -225,6 +227,7 @@ go run ./tools/structurecheck -root <绝对路径>
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-24 | 明确精确重复与语义重复的边界：`loadgen` 的固定集合只验收 L1/L2；L3 的唯一验收口径是 `semantic-eval` 的独立语义 holdout 与 hard negative，不能把精确命中率当作语义缓存收益。 |
 | 2026-09-23 | 新增 `semantic-eval` 与脱敏 holdout：利用 `X-Cache-Layer: L3`、`X-Semantic-Query-Ms` 计算 precision、误命中率、查询 P95 与冷态基线净收益；无真实双面服务结果不得标记通过。 |
 | 2026-09-23 | 决赛证据链口径冻结：新增精确响应 `HIT`、SingleFlight `MERGED` 与免后端推理三项定义；明确 TTFT/TPOT 独立归因和亲和消融必须多前缀。既有 CSV 列与 JSON 计数不变，避免破坏已有数据解析；解释层不得再把 `HIT + MERGED` 命名为缓存命中率。 |
 | 2026-09-23 | 同步 `loadgen` 参数文档与实现（铁律 3）：主表补 `-repeat-ratio`（默认 `0.5`，开环与轨迹两条路径共用，`deploy/docker-compose.yml` 的 demo profile 正在传它）；轨迹表补 `-trace-seed`（默认 `20260919`）并把轨迹表由两列升为三列（参数 / 默认值 / 语义），使 `loadgen` 全部 **25** 个参数（主表 20 + 轨迹 5）的默认值都进入契约（首次编写时只写了 23 个，`-repeat-ratio` 与 `-trace-seed` 漏登记）。同时核对 `-key`：默认值与实现一致（`sk-dev-local-only`，逐字节相同，git 历史中从未变更），本次**未**改动；仅记录一个易混点——`deploy/docker-compose.yml` 的 demo profile 会用 `${ROUTECACHE_API_KEY:-sk-docker-demo}` 覆盖它，故容器演示里的有效 Key 与默认值不同。 |

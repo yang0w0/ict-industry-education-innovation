@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -98,13 +99,58 @@ func TestRerankSendsCohereAndTEICompatibleDocumentLists(t *testing.T) {
 	}))
 	defer service.Close()
 
-	candidates := []semanticCandidate{{entry: semanticEntry{Question: "What is semantic caching?", Evidence: "It reuses verified answers."}}}
+	candidates := []semanticCandidate{{entry: semanticEntry{Question: "What is semantic caching?", Evidence: "It reuses verified answers."}, score: .84}}
 	err := rerank(context.Background(), SemanticServiceOptions{Endpoint: service.URL, Model: "test-reranker", Timeout: time.Second}, "Explain semantic caching", candidates)
 	if err != nil {
 		t.Fatalf("rerank: %v", err)
 	}
 	if len(got.Documents) != 1 || len(got.Texts) != 1 || got.Documents[0] != got.Texts[0] {
 		t.Fatalf("rerank request must carry equivalent documents and texts: %+v", got)
+	}
+	if candidates[0].score != .84 || candidates[0].rerank != .99 {
+		t.Fatalf("重排只能排序，不能覆盖四项证据总分: %+v", candidates[0])
+	}
+}
+
+func TestRerankOrdersCandidatesWithoutChangingTrustScore(t *testing.T) {
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"index":0,"score":0.1},{"index":1,"score":0.9}]`))
+	}))
+	defer service.Close()
+	candidates := []semanticCandidate{
+		{entry: semanticEntry{Question: "first"}, score: .91},
+		{entry: semanticEntry{Question: "second"}, score: .83},
+	}
+	if err := rerank(context.Background(), SemanticServiceOptions{Endpoint: service.URL, Timeout: time.Second}, "query", candidates); err != nil {
+		t.Fatal(err)
+	}
+	if candidates[0].entry.Question != "second" || candidates[0].score != .83 || candidates[1].score != .91 {
+		t.Fatalf("重排应只改变候选顺序，不能篡改信任总分: %+v", candidates)
+	}
+}
+
+func TestSemanticSlotsRejectDifferentCacheLayersAndNegatedIntent(t *testing.T) {
+	if !slotConflict(extractSlots("What is the L1 cache TTL?"), extractSlots("What is the Layer 2 cache TTL?")) {
+		t.Fatal("不同缓存层是答案语义的一部分，必须拒绝 L3 回放")
+	}
+	if !slotConflict(extractSlots("Should affinity ignore busy instances?"), extractSlots("Why is affinity load-gated?")) {
+		t.Fatal("否定/绕过负载保护的意图必须拒绝 L3 回放")
+	}
+	if !slotConflict(extractSlots("What changed in version 2?"), extractSlots("What changed?")) {
+		t.Fatal("显式版本与无版本请求必须拒绝 L3 回放")
+	}
+}
+
+func TestSemanticDecisionFastPathRequiresScoreMarginAndCompatibleSlots(t *testing.T) {
+	q := semanticEntry{Slots: extractSlots("What is the L2 TTL?")}
+	opts := SemanticOptions{Score: SemanticScoreOptions{Threshold: .8, Margin: .05}}
+	best, margin, ok := semanticDecision(q, []semanticCandidate{{entry: semanticEntry{Slots: extractSlots("What is the Layer 2 TTL?")}, score: .9}, {entry: semanticEntry{Slots: extractSlots("What is the Layer 2 TTL?")}, score: .7}}, opts)
+	if !ok || best.score != .9 || math.Abs(margin-.2) > 1e-9 {
+		t.Fatalf("满足四项证据与间隔的候选应走快速安全路径: best=%+v margin=%v ok=%v", best, margin, ok)
+	}
+	_, _, ok = semanticDecision(q, []semanticCandidate{{entry: semanticEntry{Slots: extractSlots("What is the L1 TTL?")}, score: .99}}, opts)
+	if ok {
+		t.Fatal("关键槽位冲突时不得走快速路径")
 	}
 }
 

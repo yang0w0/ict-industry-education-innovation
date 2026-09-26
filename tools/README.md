@@ -21,6 +21,8 @@
 | `documents/` | 交付材料与报告生成 |
 | `structurecheck/` | 结构校验：总纲与模块接口文档的必需章节、源码边界声明头、agent 薄壳、Markdown 链接与锚点 |
 
+`loadgen` 的固定“重复请求”只服务于 L1/L2 精确缓存的可重复对照；L3 的语义相近请求、改写与硬负例必须使用 `semantic-eval/` 的独立数据集验证，不能混用两种命中率。
+
 ## 结构校验
 
 ```powershell

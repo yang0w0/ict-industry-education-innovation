@@ -342,23 +342,50 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
 	if len(candidates) == 0 {
 		return SemanticLookupResult{Shadow: s.opts.Mode == "shadow"}
 	}
+	// The four configured evidence signals are the safety decision. When the
+	// hybrid leader already clears both gates, a reranker can only change its
+	// ordering, not make the answer safer; avoid another remote round trip on
+	// this high-confidence path. Ambiguous candidates still use it below.
+	if best, margin, allowed := semanticDecision(q, candidates, s.opts); allowed {
+		return s.semanticResult(best, margin)
+	}
 	if len(candidates) > s.opts.RerankCandidates {
 		candidates = candidates[:s.opts.RerankCandidates]
 	}
 	if err := rerank(ctx, s.opts.Reranker, q.Question, candidates); err != nil {
 		return s.lookupFailure(ctx, err)
 	}
-	best := candidates[0]
-	margin := best.score
-	if len(candidates) > 1 {
-		margin -= candidates[1].score
-	}
-	allowed := best.score >= s.opts.Score.Threshold && margin >= s.opts.Score.Margin && !slotConflict(q.Slots, best.entry.Slots)
+	best, margin, allowed := semanticDecision(q, candidates, s.opts)
 	if s.opts.Mode == "shadow" {
 		s.shadows.Add(1)
 		return SemanticLookupResult{Shadow: true, Score: best.score, Margin: margin}
 	}
 	if !allowed {
+		return SemanticLookupResult{Score: best.score, Margin: margin}
+	}
+	s.hits.Add(1)
+	return SemanticLookupResult{Hit: true, Entry: &Entry{Value: append([]byte(nil), best.entry.Value...), ContentType: best.entry.ContentType, StoredAt: best.entry.StoredAt, ExpiresAt: best.entry.ExpiresAt}, Layer: "L3", Score: best.score, Margin: margin}
+}
+
+func semanticDecision(q semanticEntry, candidates []semanticCandidate, opts SemanticOptions) (semanticCandidate, float64, bool) {
+	if len(candidates) == 0 {
+		return semanticCandidate{}, 0, false
+	}
+	best := candidates[0]
+	margin := best.score
+	if len(candidates) > 1 {
+		margin -= candidates[1].score
+	}
+	allowed := best.score >= opts.Score.Threshold && margin >= opts.Score.Margin && !slotConflict(q.Slots, best.entry.Slots)
+	return best, margin, allowed
+}
+
+func (s *semanticCache) semanticResult(best semanticCandidate, margin float64) SemanticLookupResult {
+	if s.opts.Mode == "shadow" {
+		s.shadows.Add(1)
+		return SemanticLookupResult{Shadow: true, Score: best.score, Margin: margin}
+	}
+	if best.score < s.opts.Score.Threshold || margin < s.opts.Score.Margin {
 		return SemanticLookupResult{Score: best.score, Margin: margin}
 	}
 	s.hits.Add(1)
@@ -444,8 +471,11 @@ func (s *semanticCache) lookupFailure(ctx context.Context, _ error) SemanticLook
 }
 
 type semanticCandidate struct {
-	entry                              semanticEntry
-	score, question, evidence, session float64
+	entry semanticEntry
+	// score is the configured four-evidence trust score.  rerank is deliberately
+	// kept separate: a cross-encoder decides which candidate is examined first,
+	// but it must not overwrite the calibrated, explainable safety score.
+	score, rerank, question, evidence, session float64
 }
 
 func hybridCandidates(q semanticEntry, vector []float64, items []semanticEntry, opts SemanticOptions) []semanticCandidate {
@@ -561,26 +591,31 @@ func rerank(ctx context.Context, service SemanticServiceOptions, query string, c
 	seen := 0
 	for _, r := range decoded.Results {
 		if r.Index >= 0 && r.Index < len(candidates) {
-			candidates[r.Index].score = (candidates[r.Index].score + clamp01(r.Score)) / 2
+			candidates[r.Index].rerank = clamp01(r.Score)
 			seen++
 		}
 	}
 	for _, r := range decoded.Data {
 		if r.Index >= 0 && r.Index < len(candidates) {
-			candidates[r.Index].score = (candidates[r.Index].score + clamp01(r.Score)) / 2
+			candidates[r.Index].rerank = clamp01(r.Score)
 			seen++
 		}
 	}
 	for _, r := range tei {
 		if r.Index >= 0 && r.Index < len(candidates) {
-			candidates[r.Index].score = (candidates[r.Index].score + clamp01(r.Score)) / 2
+			candidates[r.Index].rerank = clamp01(r.Score)
 			seen++
 		}
 	}
 	if seen == 0 {
 		return errors.New("reranker 未返回候选分数")
 	}
-	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].score > candidates[j].score })
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].rerank != candidates[j].rerank {
+			return candidates[i].rerank > candidates[j].rerank
+		}
+		return candidates[i].score > candidates[j].score
+	})
 	return nil
 }
 
@@ -775,11 +810,17 @@ func messageText(raw json.RawMessage) string {
 	return b.String()
 }
 
-var slotRE = regexp.MustCompile(`(?i)(?:\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b|\b\d{4}\b|\b\d+(?:\.\d+)?(?:元|%|ms|gb|mb|k|万|亿)\b|\bv?\d+(?:\.\d+){1,3}\b|\b(?:not|no|never|without)\b|[不无未非否])`)
+var (
+	slotRE         = regexp.MustCompile(`(?i)(?:\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b|\b\d{4}\b|\b\d+(?:\.\d+)?(?:元|%|ms|gb|mb|k|万|亿)\b|\bv?\d+(?:\.\d+){1,3}\b|\bv\d+\b|\bl[1-3]\b|\b(?:not|no|never|without|ignore|avoid|skip|disable|bypass)\b|[不无未非否])`)
+	layerAliasRE   = regexp.MustCompile(`(?i)\blayer\s*([1-3])\b`)
+	versionAliasRE = regexp.MustCompile(`(?i)\bversion\s*(\d+)\b`)
+)
 
 func extractSlots(text string) map[string]string {
 	slots := map[string]string{}
-	for _, v := range slotRE.FindAllString(strings.ToLower(text), -1) {
+	text = layerAliasRE.ReplaceAllString(strings.ToLower(text), "l$1")
+	text = versionAliasRE.ReplaceAllString(text, "v$1")
+	for _, v := range slotRE.FindAllString(text, -1) {
 		slots[v] = v
 	}
 	return slots

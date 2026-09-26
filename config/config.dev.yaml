@@ -142,8 +142,8 @@ cache:
     max_entries: 10000
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
-    # 本地 CPU 模型的重排分值明显低于真机基线；该开发阈值只用于演示 L3 命中。
-    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.55, margin: 0.05}
+    # 本机 holdout 校准值：总分来自四项证据，重排只决定候选次序；关键槽位冲突一律回源。
+    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.75, margin: 0.02}
     embedding: {endpoint: "http://127.0.0.1:18081/v1/embeddings", model: "BAAI/bge-small-zh-v1.5", api_key: "", timeout_ms: 3000}
     vector_store: {driver: "qdrant", address: "http://127.0.0.1:6333", collection: "routecache-l3-dev", api_key: ""}
     reranker: {endpoint: "http://127.0.0.1:18082/rerank", model: "BAAI/bge-reranker-base", api_key: "", timeout_ms: 3000}

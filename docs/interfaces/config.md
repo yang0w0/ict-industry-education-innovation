@@ -149,7 +149,7 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 | `max_entries` / `ttl_seconds` | 启用时正整数；样例 10000 / 86400 | L3 元数据条目上限与保留时长（秒）。实际索引驱动的淘汰细节由 M8 实现，但不得忽略这两个上界。 |
 | `shadow_sample_ratio` | `[0,1]`；样例 1 | 符合资格的请求进入 shadow 评估的抽样比例；只影响观测成本，不影响语义正确性。 |
 | `score.question` / `evidence` / `session` / `slots` | 非负有限数；启用时四项之和必须为 1；样例 0.35 / 0.35 / 0.15 / 0.15 | 四项证据约束分数的权重。 |
-| `score.threshold` / `margin` | `(0,1]`；样例 0.92 / 0.08 | Top-1 总分阈值与 Top-1 对 Top-2 的最小安全间隔；任一不足都必须回源。 |
+| `score.threshold` / `margin` | `(0,1]`；样例 0.92 / 0.08 | Top-1 四项证据总分阈值与 Top-1 对 Top-2 的最小安全间隔；重排只决定候选次序，不得覆盖总分；任一不足都必须回源。 |
 | `embedding.endpoint` / `model` / `timeout_ms` | 启用时 endpoint（`http`/`https`）、model 非空，timeout 正整数；样例 50ms | 查询与异步 profile 的向量服务。`api_key` 必须用环境变量注入。 |
 | `vector_store.driver` | `memory` / `qdrant` | `memory` 只允许 `shadow` 开发与单测；`enforce` 必须为 `qdrant`，并提供 `address`、`collection`。`api_key` 必须用环境变量注入。 |
 | `reranker.endpoint` / `model` / `timeout_ms` | 启用时 endpoint（`http`/`https`）、model 非空，timeout 正整数；样例 50ms | Top-N 交叉重排服务；`api_key` 必须用环境变量注入。 |
@@ -208,7 +208,7 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-09-24 | `config.dev.yaml` 的 L3 改为本机 Enforce 默认开启，固定指向本机 Qdrant、Embedding 与 Reranker；开发 CPU 模型采用 `threshold=0.55` / `margin=0.05` 便于验证命中。依赖由 `deploy/docker-compose.yml` 的 `l3` profile 提供，缺少时网关仍在监听前严格失败。CPU 本机配置仅用于正确性验证，不作为性能成绩环境。 |
+| 2026-09-24 | `config.dev.yaml` 的 L3 改为本机 Enforce 默认开启，固定指向本机 Qdrant、Embedding 与 Reranker；本机 ECHO-32 holdout 在修复“重排覆盖四项证据分”并加入缓存层、版本、否定意图硬槽位后，采用校准值 `threshold=0.75` / `margin=0.02`。关键槽位不兼容时仍无条件回源；该本机校准值必须与独立 holdout 一起使用，不能在缺少 hard negative 的情况下单独复制到生产。依赖由 `deploy/docker-compose.yml` 的 `l3` profile 提供，缺少时网关仍在监听前严格失败。CPU 本机配置仅用于正确性验证，不作为性能成绩环境。 |
 | 2026-09-23 | 正式配置样例改为默认启用 L3 enforce，并以无默认值环境变量强制提供知识版本、Embedding、Qdrant、重排依赖；Docker Compose 在启动前校验这些变量。离线开发配置可显式关闭，避免没有语义基础设施的本地单测环境伪装成上线环境。 |
 | 2026-09-23 | M8 已接入既有 `cache.l3` 契约；本模块字段、默认关闭与严格校验语义不变。 |
 | 2026-09-23 | 冻结 `cache.l3`（ECHO-32）的开关、shadow/enforce 模式、知识版本边界、32K 分块、Dense/BM25/RRF/重排候选数、预算与容量、四项证据分数、Embedding/Qdrant/重排服务配置及严格校验。默认关闭；L3 实现、指标、接入与装配由相应模块依据此契约并行完成。环境变量展开支持 `${VAR:-}` 的安全空默认值，供默认关闭的可选凭据使用。 |

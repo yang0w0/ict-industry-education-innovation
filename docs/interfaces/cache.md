@@ -235,7 +235,7 @@ type LookupResult struct {
 
 ### L3 ECHO-32 语义缓存
 
-L3 只在 L1/L2 精确未命中后调用。它从规范化消息中取最后一个用户问题作为查询，以向量库原生的 dense score 与候选集合内的词法相似度做 RRF 融合，再重排 Top-N；最终按配置权重综合问题语义、证据覆盖、会话相似度与关键槽位。日期、金额、版本、否定等槽位只要**不同或一侧缺失**即拒绝。`shadow` 只记录候选，`enforce` 才可回放 `Layer: "L3"`；Embedding、重排、Qdrant 或预算失败均 failure-open 回源。
+L3 只在 L1/L2 精确未命中后调用。它从规范化消息中取最后一个用户问题作为查询，以向量库原生的 dense score 与候选集合内的词法相似度做 RRF 融合，再重排 Top-N；重排分数只决定候选次序，**不得覆盖**按配置权重计算的问题语义、证据覆盖、会话相似度与关键槽位总分。若融合首选已经满足总分、间隔和槽位兼容三道门，则直接安全回放，不额外等待仅用于排序的重排服务；其他候选仍走完整重排。日期、金额、版本、缓存层（L1/L2/L3）、否定/绕过意图等槽位只要**不同或一侧缺失**即拒绝。`shadow` 只记录候选，`enforce` 才可回放 `Layer: "L3"`；Embedding、重排、Qdrant 或预算失败均 failure-open 回源。
 
 异步 Context Profile 会将证据文本按 `chunk_tokens` 和 `chunk_overlap_tokens`（按四个 rune 近似一个 token）切成重叠片段；每片段独立写入受 `max_entries` 与 TTL 限制的索引，但共享同一原始响应。`stores` 统计的是**已写入的 profile 片段数**，不是请求数。Qdrant 返回的候选即使服务端已按过滤器筛过，本地也会再校验五重围栏和 `Extra` 围栏，不能把外部存储的过滤当作唯一安全防线。
 
@@ -404,6 +404,8 @@ type Stats struct {
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-24 | 新增高置信 L3 快速路径：仅当已配置的四项证据总分、候选间隔和关键槽位均已通过时跳过“只排序、不改变安全总分”的远程重排；歧义候选仍执行完整重排。 |
+| 2026-09-24 | 修复 L3 重排对安全总分的错误覆盖：交叉重排现在仅重排候选，四项证据总分仍由已配置的权重计算。新增缓存层与“忽略/绕过”等否定意图槽位，避免 L1/L2 混淆及负载保护相反意图回放。 |
 | 2026-09-24 | L3 Reranker 客户端同时发送等值的 `documents` 与 `texts` 字符串数组，并兼容 Cohere 对象响应与 Hugging Face TEI 的数组响应，以支持本地 TEI 与既有兼容服务互换。 |
 | 2026-09-23 | 实现 ECHO-32 L3：精确未命中后的 dense/稀疏 RRF、重排、证据分数与关键槽位拒绝；五重版本/隔离围栏、shadow/enforce、异步 profile、memory/Qdrant 与 failure-open。 |
 | 2026-09-23 | L3 生产化修正：修复查询 P95 defer 计时；Qdrant 候选使用服务端实际 dense score 并本地复核完整围栏；`Extra` 维度加入 L3 隔离；一侧缺失关键槽位按不兼容处理；`chunk_tokens` / `chunk_overlap_tokens` 真正驱动 Context Profile 分块。M8 的直接构造也拒绝非法评分与 `enforce + memory`。 |

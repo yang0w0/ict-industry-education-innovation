@@ -4,7 +4,14 @@
 server:
   listen: "127.0.0.1:8080"
   # 网关自身超时（毫秒）。0 表示不限制，交由上游与客户端控制。
-  # 注意：流式请求不要设置过短的 write_timeout，否则长回答会被截断。
+  # 本网关刻意不设置写超时 / 读超时 / 空闲超时：SSE 长回答需要长时间保持连接。
+  # 注意 Go 的语义——一旦设置 http.Server.WriteTimeout，标准库会在读完请求头后
+  # 一次性固定整条连接的写截止时间（不是每次 Write 续期），长回答会被中途掐断。
+  # 因此本文件没有 write_timeout / read_timeout / idle_timeout 这三个键：
+  # ServerConfig 只有 listen 与 read_header_timeout_ms（见 internal/config/config.go），
+  # 写入未知键会因解码器的 KnownFields(true) 直接报错，而不是被静默忽略。
+  # 上游侧唯一的超时保护是 upstream.response_header_timeout_ms，
+  # 它只覆盖“发出请求 → 收到响应头”，不限制已经开始传输的流。
   read_header_timeout_ms: 10000
 
 # 接入鉴权：留空表示不校验（仅本地开发使用）。

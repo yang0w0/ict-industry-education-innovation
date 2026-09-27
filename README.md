@@ -39,9 +39,20 @@ RouteCache Gateway 位于业务调用方与大模型推理服务（vLLM / Tensor
 | **负载门控的亲和** | ✅ P3 | 亲和奖励被剩余容量缩放，不压倒负载保护 |
 | **Prometheus 指标** | ✅ P4 | 24 个指标家族，含 TTFT/TPOT 直方图可直接算 P99 |
 | **租户级限流** | ✅ P4 | QPS + 并发双维度，429 带 Retry-After，租户隔离 |
-| **对照压测** | ✅ P5 | 开环 60 req/s 下 P99 TTFT 降低 87.5%、P99 TPOT 降低 63.6%（多轮交替复现，零失败） |
+| **对照压测** | ✅ P5 | 开环 60 req/s 下多轮交替 A/B：零失败、零未完成、请求构成逐轮一致；**该轮次的收益数字已作废**（见下方「本表性能数字的时效性」） |
 | **Grafana 看板** | ✅ P4 | `deploy/grafana/dashboards/routecache-dashboard.json`（23 面板），compose 一键预装，无需手工导入 |
 | 语义缓存（L3 / ECHO-32） | ✅ | 精确未命中后执行证据约束检索；默认关闭，先 shadow 记录候选，验收后以 enforce 正式命中 |
+
+### 本表性能数字的时效性
+
+> 本表 `对照压测` 一行原先写的「P99 TTFT 降低 87.5% / P99 TPOT 降低 63.6%」
+> 取自**更早轮次**（开环 60 req/s、Mock 环境），**所用二进制与配置与本次交付版本不一致，
+> 已不可复现**，因此**已作废，不再是任何主张**，也不得用于赛题评分口径的对照。
+> 该轮次真正被验证的是「零失败、零未完成、请求构成逐轮一致」这一条流程结论。
+>
+> 本次交付版本的评分口径结论以交付包根目录的 `EVIDENCE-INDEX.md` 与 `DELIVERY-README.md`
+> 为准（直连 Baseline vs 网关优化，六面消融、三轮交替复现、比值分母取同轮同轨迹）。
+> 本文件其余章节的性能数字若与该口径冲突，**以交付包文档为准**。
 
 ### 决赛证据口径
 
@@ -297,6 +308,29 @@ maas-smart-gateway/
 └── tests/                冒烟、P1 调度、P2 缓存、并发防击穿、SDK 契约测试
 ```
 
+## 本仓库与交付材料仓库的关系
+
+本仓库**只是代码载体**。同一台机器上还有两个容易混淆的目录，关系如下：
+
+| 目录 | 是什么 | git | `.go` 源码 |
+|---|---|---|---|
+| `ict-industry-education-innovation-develop`（**本仓库**） | 赛题七的 Go 实现 | 是，分支 `ll` | 有 |
+| `ict-industry-education-innovation-tjs` | 交付材料仓库（报告、图表、实验记录、录屏脚本） | **不是** | **0 个** |
+| `maas-gateway` | 早期另一份实现，**不在交付包内** | — | 有 |
+
+- `tjs` 仓库的 `cmd/`、`internal/`、`services/` 只有 `.gitkeep` 占位目录，没有代码。
+  正式《性能分析报告》《答辩实验表》《实施方案》只存在于该仓库的 `docs/deliverables/`，
+  本仓库内不存在（见下文「已知限制」中对 `tools/documents/` 的说明）。
+- 两个仓库唯一的代码级交集是**单向移植**：本仓库的 `tools/documents/make_report_figures.py`
+  与 `make_result_figures.py` 由 `tjs` 仓库 `tools/documents/` 的同名脚本移植而来，
+  保留其美术层，数据源与图内容已按本仓库重写（见 `docs/interfaces/tooling.md` 的变更记录）。
+  除此之外本仓库不引用 `tjs` 的路径，`tjs` 也不引用本仓库的路径，两者没有构建依赖、不共享配置。
+- 交付包 `交付物/源码与部署.zip` 打包的是**本仓库**（289 个条目）加仓库外实验工具链
+  `tools/l3/`（2156 个条目），**不含** `maas-gateway`，也不含任何报告、PPT 或讲稿。
+- 引用 `tjs/docs/deliverables/requirements-coverage-v1.0.md` 时须注意：该文档的代码引用
+  按其 2026-09-23 的快照解析，约 77% 指向 `maas-gateway` 而不是本仓库。引用其结论前
+  先确认它说的是哪一份实现。
+
 ## 跨设备路径规则
 
 本仓库禁止把个人用户名、本机盘符、临时目录或某次克隆位置写入源码、脚本、配置和自动化定义。仓库内资源用可移植的仓库相对路径表示，运行时再基于已确定的项目根解析为绝对路径。换机器、换盘符后必须表现一致。
@@ -413,7 +447,7 @@ pwsh -File tests\preliminary-benchmark.ps1 -Quick
 # 负载扫描：找出后端饱和拐点（图 4-1 的数据来源）
 pwsh -File tests\p5-loadcurve.ps1 -Rates "30,40,50,60,70" -Repeats 2 -Concurrency 160
 
-# 主对照：在饱和区做多轮交替 A/B（报告的 87.5% / 63.6% 来自这里）
+# 主对照：在饱和区做多轮交替 A/B（该轮次流程受控；收益数字已作废，见文件开头「本表性能数字的时效性」）
 pwsh -File tests\p5-benchmark.ps1 -Rate 60 -Rounds 3 -Concurrency 160
 
 # 归因消融：缓存 / 亲和各自贡献多少

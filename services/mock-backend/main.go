@@ -48,6 +48,28 @@ import (
 type Engine struct {
 	nodeID string
 
+	// modelName 是 vllm:* 指标上 model_name 标签的取值。
+	//
+	// 为什么必须可配置（实测缺陷）：网关 M5 采集的默认口径是按
+	// model_name = endpoints[].backend_model 精确过滤样本；两者对不上时
+	// **每一条样本都会被筛掉**。表现是访问日志里 metrics_scrape_failed
+	// 每轮刷屏（实测 87 次/轮）而成功记录为 0，/metrics 上四个实例 gauge
+	// （gpu / kv / decode_queue / decoding_tokens）一个都不出现，
+	// 调度器只能把 gpu 与队列两项按"不确定"（0.5）处理。
+	//
+	// 默认值 "mock" 与历史行为**逐字节一致**；只有显式传 -model-name
+	// 才会改变标签，因此不影响任何既有实验的可比性。
+	modelName string
+
+	// kvPoolTokens / kvTokensPerRequest 是 KV Cache 使用率的建模参数。
+	//
+	// 与 gpu_cache_usage_perc（并发/32 的水位代理）不同，KV 使用率按
+	// **token 容量**计算，回答"还能装多少上下文"。这两个参数只影响
+	// /metrics 上 vllm:kv_cache_usage_perc 的读数，**不参与任何延迟计算**：
+	// 改动它们不会改变 Mock 的速率—延迟特性。
+	kvPoolTokens       int64
+	kvTokensPerRequest int64
+
 	// 基础时延配置
 	baseLatency time.Duration // 首 Token 之前的固定开销（模拟 prefill + 调度）
 	tpot        time.Duration // 每个输出 Token 的耗时
@@ -107,6 +129,18 @@ type Engine struct {
 	failed    atomic.Int64 // 累计失败请求数
 	rejected  atomic.Int64 // 累计因过载被拒数
 	cacheHits atomic.Int64 // 累计 prefix cache 命中数
+	// queued 是"此刻正处在排队等待阶段"的请求数：并发超过 queueThreshold 的
+	// 那些请求，在它们被加上的排队延迟期间计入一次。
+	//
+	// 它是 vllm:num_requests_waiting 的**唯一来源**。该 gauge 以前被硬编码
+	// 为 0，后果不是"少一个数字"：网关的 QueueDepth 与 DecodeQueue 两路信号
+	// 都会拿到一个**已知的 0**，于是最拥堵的节点在调度器眼里队列最短
+	// ——比"未知"更危险，因为未知至少会被按 0.5 处理。
+	queued atomic.Int64
+	// pendingDecodeTokens 是当前在途请求**尚未产出**的输出 Token 总数，
+	// 即 vllm:num_decoding_tokens 的来源：它代表 decode 批次上还压着的
+	// 工作量（不是累计值，也不是每秒值）。同样只进指标，不参与延迟计算。
+	pendingDecodeTokens atomic.Int64
 	// prefixQueries 是前缀查询总数（每次请求算一次），
 	// 与 cacheHits 一起给出前缀缓存命中率。
 	prefixQueries atomic.Int64
@@ -426,11 +460,26 @@ func (e *Engine) handleChat(w http.ResponseWriter, r *http.Request) {
 		completionTokens = *req.MaxTokens
 	}
 
-	// 首 Token 之前的等待：prefill + 排队。
-	ttft := prefillDelay + queueDelay
-	if ttft > 0 {
-		time.Sleep(ttft)
+	// 首 Token 之前的等待：排队 + prefill。
+	//
+	// 拆成两段 Sleep 而不是一次 Sleep(prefillDelay+queueDelay)：总时长
+	// **完全不变**（同两个 Duration 之和，只是分两次睡），唯一目的是在
+	// "排队等待"这段时间里把请求计入 num_requests_waiting，
+	// 让该 gauge 反映真实排队数。延迟特性不受影响。
+	if queueDelay > 0 {
+		e.queued.Add(1)
+		time.Sleep(queueDelay)
+		e.queued.Add(-1)
 	}
+	if prefillDelay > 0 {
+		time.Sleep(prefillDelay)
+	}
+
+	// 进入 decode 阶段：本请求尚未产出的输出 Token 计入 decode 批次工作量，
+	// 请求返回时释放（defer 保证异常路径也会释放，不会把计数漏成永久占用）。
+	// 与延迟无关，只影响 /metrics 的 vllm:num_decoding_tokens。
+	e.pendingDecodeTokens.Add(int64(completionTokens))
+	defer e.pendingDecodeTokens.Add(-int64(completionTokens))
 
 	if req.Stream {
 		e.streamResponse(w, r, &req, promptTokens, completionTokens)
@@ -607,8 +656,19 @@ func (e *Engine) handleHealth(w http.ResponseWriter, r *http.Request) {
 //
 // 指标名刻意与 vLLM 保持同名（vllm:num_requests_running 等），
 // 这样网关的负载采集代码在 Mock 与真机之间不需要任何分支。
+//
+// 三个必须"如实反映"的量（历史缺陷）：
+//
+//  1. model_name 标签值必须能被网关的过滤口径命中。网关默认按
+//     model_name = backend_model 过滤；对不上就一条样本都采不到，
+//     而且是**静默**的——只看 /metrics 有内容，看不出网关侧一无所获。
+//  2. num_requests_waiting 必须反映真实排队数，不能恒为 0。
+//  3. KV 使用率必须随负载变化，否则"KV 还有多少上下文余量"这一路
+//     信号在 Mock 上永远无法被验证。
 func (e *Engine) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	inflight := e.inflight.Load()
+	waiting := e.queued.Load()
+	decodingTokens := e.pendingDecodeTokens.Load()
 	down := 0.0
 	if e.down.Load() {
 		down = 1
@@ -619,15 +679,37 @@ func (e *Engine) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if usagePerc > 0.95 {
 		usagePerc = 0.95
 	}
+	kvUsage := e.kvCacheUsage()
+	model := e.metricsModelName()
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	fmt.Fprintf(w, "# HELP vllm:num_requests_running Number of requests currently running.\n")
 	fmt.Fprintf(w, "# TYPE vllm:num_requests_running gauge\n")
-	fmt.Fprintf(w, "vllm:num_requests_running{model_name=\"mock\",node=\"%s\"} %d\n", e.nodeID, inflight)
+	fmt.Fprintf(w, "vllm:num_requests_running{model_name=\"%s\",node=\"%s\"} %d\n", model, e.nodeID, inflight)
+	// 排队数：并发超过 queueThreshold 的请求在排队期间计入。
+	// 语义注意：排队中的请求**同时也计入 running**（running 是"在途总数"），
+	// 两者不是互斥集合，网关侧不要把二者相加当成总负载。
+	fmt.Fprintf(w, "# HELP vllm:num_requests_waiting Number of requests waiting to be scheduled.\n")
 	fmt.Fprintf(w, "# TYPE vllm:num_requests_waiting gauge\n")
-	fmt.Fprintf(w, "vllm:num_requests_waiting{model_name=\"mock\",node=\"%s\"} 0\n", e.nodeID)
+	fmt.Fprintf(w, "vllm:num_requests_waiting{model_name=\"%s\",node=\"%s\"} %d\n", model, e.nodeID, waiting)
 	fmt.Fprintf(w, "# TYPE vllm:gpu_cache_usage_perc gauge\n")
-	fmt.Fprintf(w, "vllm:gpu_cache_usage_perc{model_name=\"mock\",node=\"%s\"} %.4f\n", e.nodeID, usagePerc)
+	fmt.Fprintf(w, "vllm:gpu_cache_usage_perc{model_name=\"%s\",node=\"%s\"} %.4f\n", model, e.nodeID, usagePerc)
+	// KV Cache 使用率：按 token 容量计算，随在途请求数上升。
+	// 与 gpu_cache_usage_perc 量纲相同（0~1）但语义不同：它回答
+	// "KV 还能装多少上下文"，是 prefill 是否会被抢占的前置信号。
+	fmt.Fprintf(w, "# HELP vllm:kv_cache_usage_perc Fraction of the KV cache in use.\n")
+	fmt.Fprintf(w, "# TYPE vllm:kv_cache_usage_perc gauge\n")
+	fmt.Fprintf(w, "vllm:kv_cache_usage_perc{model_name=\"%s\",node=\"%s\"} %.4f\n", model, e.nodeID, kvUsage)
+	// 当前 decode 批次的待产出 Token 总数。
+	//
+	// 命名说明（不得含糊）：这不是官方 vLLM 的既有指标，真实 vLLM 实测
+	// 不暴露"当前正在生成的 Token 总数"（见 docs/interfaces/collector.md
+	// 的 decode 字段表）。Mock 暴露它是为了让 M5 → M4 → M7 的
+	// decode_tokens 管道**在本地可被端到端验证**；真实后端上该字段
+	// 仍然是无效位，调度按"不确定"处理，不会被 0 冒充。
+	fmt.Fprintf(w, "# HELP vllm:num_decoding_tokens Output tokens still to be generated by in-flight requests.\n")
+	fmt.Fprintf(w, "# TYPE vllm:num_decoding_tokens gauge\n")
+	fmt.Fprintf(w, "vllm:num_decoding_tokens{model_name=\"%s\",node=\"%s\"} %d\n", model, e.nodeID, decodingTokens)
 	fmt.Fprintf(w, "# TYPE mock:requests_completed_total counter\n")
 	fmt.Fprintf(w, "mock:requests_completed_total{node=\"%s\"} %d\n", e.nodeID, e.completed.Load())
 	fmt.Fprintf(w, "# TYPE mock:requests_failed_total counter\n")
@@ -651,11 +733,48 @@ func (e *Engine) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		hitRate = float64(hits) / float64(queries)
 	}
 	fmt.Fprintf(w, "# TYPE vllm:prefix_cache_hits_total counter\n")
-	fmt.Fprintf(w, "vllm:prefix_cache_hits_total{model_name=\"mock\",node=\"%s\"} %d\n", e.nodeID, hits)
+	fmt.Fprintf(w, "vllm:prefix_cache_hits_total{model_name=\"%s\",node=\"%s\"} %d\n", model, e.nodeID, hits)
 	fmt.Fprintf(w, "# TYPE vllm:prefix_cache_queries_total counter\n")
-	fmt.Fprintf(w, "vllm:prefix_cache_queries_total{model_name=\"mock\",node=\"%s\"} %d\n", e.nodeID, queries)
+	fmt.Fprintf(w, "vllm:prefix_cache_queries_total{model_name=\"%s\",node=\"%s\"} %d\n", model, e.nodeID, queries)
 	fmt.Fprintf(w, "# TYPE vllm:gpu_prefix_cache_hit_rate gauge\n")
-	fmt.Fprintf(w, "vllm:gpu_prefix_cache_hit_rate{model_name=\"mock\",node=\"%s\"} %.4f\n", e.nodeID, hitRate)
+	fmt.Fprintf(w, "vllm:gpu_prefix_cache_hit_rate{model_name=\"%s\",node=\"%s\"} %.4f\n", model, e.nodeID, hitRate)
+}
+
+// metricsModelName 返回指标标签里使用的模型名。
+//
+// 未配置时回落到 "mock"：这是历史标签值，保证默认行为与改动前逐字节一致。
+func (e *Engine) metricsModelName() string {
+	if name := strings.TrimSpace(e.modelName); name != "" {
+		return name
+	}
+	return "mock"
+}
+
+// kvCacheUsage 估算 KV Cache 使用率（0~1）。
+//
+// 模型：KV 显存被"在途请求的上下文"占用，池子容量固定。
+//
+//	usage = 在途请求数 × 每请求上下文 Token 估算 / KV 池容量（Token）
+//
+// 上限取 0.99：真实引擎在耗尽前会抢占/拒绝，不会报出 100% 以上。
+// 与 gpu_cache_usage_perc 的区别是刻意的——后者是"算力水位"的粗代理，
+// 前者是"KV 容量水位"，两者数值不同才有独立信息量。
+//
+// **它只影响指标读数，不参与任何延迟计算。**
+func (e *Engine) kvCacheUsage() float64 {
+	if e.kvPoolTokens <= 0 || e.kvTokensPerRequest <= 0 {
+		// 参数非法时返回 0 而不是 panic：Mock 是压测工具，
+		// 不应该因为一个指标参数把实验打断。
+		return 0
+	}
+	usage := float64(e.inflight.Load()*e.kvTokensPerRequest) / float64(e.kvPoolTokens)
+	if usage > 0.99 {
+		return 0.99
+	}
+	if usage < 0 {
+		return 0
+	}
+	return usage
 }
 
 // handleAdmin 支持运行时切换故障注入状态，供故障演练脚本调用。
@@ -672,9 +791,16 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	case "status":
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"node_id":            e.nodeID,
-			"down":               e.down.Load(),
-			"inflight":           e.inflight.Load(),
+			"node_id":    e.nodeID,
+			"model_name": e.metricsModelName(),
+			"down":       e.down.Load(),
+			"inflight":   e.inflight.Load(),
+			// 排队数与 decode 批次待产出 Token：与 /metrics 上的
+			// vllm:num_requests_waiting / vllm:num_decoding_tokens 同源，
+			// 便于把"网关采到的值"与"后端真实状态"直接对照。
+			"waiting":            e.queued.Load(),
+			"decoding_tokens":    e.pendingDecodeTokens.Load(),
+			"kv_cache_usage":     e.kvCacheUsage(),
 			"completed":          e.completed.Load(),
 			"failed":             e.failed.Load(),
 			"rejected":           e.rejected.Load(),
@@ -685,6 +811,8 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 			"queue_slope_ms":     e.queueSlope.Milliseconds(),
 			"max_queue_delay_ms": e.maxQueueDelay.Milliseconds(),
 			"max_inflight":       e.maxInflight,
+			"kv_pool_tokens":     e.kvPoolTokens,
+			"kv_tokens_per_req":  e.kvTokensPerRequest,
 			"tokens_range":       []int{e.tokensMin, e.tokensMax},
 			// 批处理效应：把当前生效的 TPOT 也报出来，
 			// 便于验证"负载升高 → TPOT 变长"这条因果链确实在工作。
@@ -783,6 +911,7 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":                      true,
 			"node_id":                 e.nodeID,
+			"model_name":              e.metricsModelName(),
 			"base_latency_ms":         e.baseLatency.Milliseconds(),
 			"tpot_ms":                 e.tpot.Milliseconds(),
 			"error_rate":              e.errorRate,
@@ -791,6 +920,8 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 			"queue_slope_ms":          e.queueSlope.Milliseconds(),
 			"max_queue_delay_ms":      e.maxQueueDelay.Milliseconds(),
 			"max_inflight":            e.maxInflight,
+			"kv_pool_tokens":          e.kvPoolTokens,
+			"kv_tokens_per_req":       e.kvTokensPerRequest,
 			"tpot_batch_threshold":    e.tpotBatchThreshold,
 			"tpot_batch_slope":        e.tpotBatchSlope,
 			"prefix_cache_capacity":   e.prefixCapacity,
@@ -813,8 +944,18 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 
 func main() {
 	var (
-		addr            = flag.String("addr", "127.0.0.1:9001", "监听地址")
-		nodeID          = flag.String("node-id", "mock-1", "节点标识，会写入日志与指标标签")
+		addr   = flag.String("addr", "127.0.0.1:9001", "监听地址")
+		nodeID = flag.String("node-id", "mock-1", "节点标识，会写入日志与指标标签")
+		// model-name 决定 vllm:* 指标上 model_name 标签的值。
+		//
+		// 默认 "mock" 与历史标签值一致（不加参数就是原行为）。它的用途是
+		// 让本地 Mock 的标签能对上网关配置里的 endpoints[].backend_model：
+		// 默认采集口径是按 model_name 精确过滤，对不上就会**一条样本都采不到**
+		// （症状：日志里 metrics_scrape_failed 刷屏、/metrics 上一个实例
+		// gauge 都没有）。有了这个参数，本地联调可以两个方向任选——
+		// 要么让 Mock 报配置里的模型名，要么用
+		// collector.metrics_label_filters 覆盖采集侧的过滤口径。
+		modelName       = flag.String("model-name", "mock", "写入 vllm:* 指标 model_name 标签的模型名（需与配置里的 backend_model 对齐才能被默认口径采到）")
 		baseLatencyMs   = flag.Int("base-latency-ms", 120, "首 Token 前的固定时延（毫秒），模拟 prefill 开销")
 		tpotMs          = flag.Int("tpot-ms", 8, "每个输出 Token 的耗时（毫秒）")
 		tokensMin       = flag.Int("tokens-min", 20, "每次生成的最小 Token 数")
@@ -836,12 +977,19 @@ func main() {
 		// （enable_prefix_caching），也是网关侧"前缀亲和"优化的作用对象。
 		prefixCapacity  = flag.Int("prefix-cache-capacity", 64, "单实例可记住的前缀数量（0 关闭前缀缓存，用于消融）")
 		prefixHitFactor = flag.Float64("prefix-cache-hit-factor", 0.25, "命中前缀缓存后 prefill 延迟的保留比例")
-		errorStatus     = flag.Int("error-status", 500, "error-rate 注入时返回的状态码（503 可验证跨节点重试）")
-		down            = flag.Bool("down", false, "启动时即处于下线状态（用于故障演练）")
+		// KV Cache 使用率的建模参数。**只影响 /metrics 读数，不影响延迟**：
+		// 默认值让标准实验负载（并发 8~64）落在 0.06~0.5 的可见区间。
+		kvPoolTokens       = flag.Int64("kv-pool-tokens", 65536, "KV 池容量（token），用于 vllm:kv_cache_usage_perc 的分母")
+		kvTokensPerRequest = flag.Int64("kv-tokens-per-req", 512, "每个在途请求占用的上下文 token 估算值，用于 vllm:kv_cache_usage_perc 的分子")
+		errorStatus        = flag.Int("error-status", 500, "error-rate 注入时返回的状态码（503 可验证跨节点重试）")
+		down               = flag.Bool("down", false, "启动时即处于下线状态（用于故障演练）")
 	)
 	flag.Parse()
 
 	e := newEngine(*nodeID)
+	e.modelName = *modelName
+	e.kvPoolTokens = *kvPoolTokens
+	e.kvTokensPerRequest = *kvTokensPerRequest
 	e.baseLatency = time.Duration(*baseLatencyMs) * time.Millisecond
 	e.tpot = time.Duration(*tpotMs) * time.Millisecond
 	e.tokensMin = *tokensMin
@@ -873,8 +1021,8 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	log.Printf("mock backend 启动 node=%s addr=%s base_latency=%dms tpot=%dms queue_threshold=%d error_rate=%.2f tpot_batch_threshold=%d slope=%.2f",
-		*nodeID, *addr, *baseLatencyMs, *tpotMs, *queueThreshold, *errorRate, *tpotBatchThreshold, *tpotBatchSlope)
+	log.Printf("mock backend 启动 node=%s addr=%s model_name=%s base_latency=%dms tpot=%dms queue_threshold=%d error_rate=%.2f tpot_batch_threshold=%d slope=%.2f",
+		*nodeID, *addr, e.metricsModelName(), *baseLatencyMs, *tpotMs, *queueThreshold, *errorRate, *tpotBatchThreshold, *tpotBatchSlope)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

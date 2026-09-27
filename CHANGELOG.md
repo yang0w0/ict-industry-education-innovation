@@ -6,11 +6,99 @@
 
 ### Added
 
+- **P99 导向的归因面：20 个独立指标的缺口补齐 + 「是谁把并发压下来的」归因打点**（跨 M0/M2/M4/M7/M11/M12）。任务是回答一个具体问题而不是"多打几个点"：**`mock-a` 的 P99 不降，到底是谁把它的并发压住的**——准入门、AIMD、尾保护、放大守卫还是 DRR？四个控制器共用同一份生效预算，而此前的 `/metrics` 上**没有任何一条读数**能归因到其中任何一层。
+  - **新增 18 个 Prometheus 家族**（只新增，不改任何既有指标的名字或标签集）：`prefill_seconds{model,backend_id,class}`、`decode_tpot_p95_seconds{model,class}`、`decode_tpot_p99_seconds{model,class}`、`instance_output_tokens_per_second{instance,model}`、`instance_inflight_samples{instance,model}`、`instance_inflight_above_knee_ratio{instance,model}`、`client_cancelled_total{model,stage}`、`predicted_backend_total{model,predicted}`、`decision_redirect_total{model,reason}`、`predicted_eta_seconds{model,strategy}`、`predicted_wait_seconds{model,class}`、`instance_adaptive_slots{instance,model}`、`instance_tail_guard_state{instance,model}`、`instance_amplification_guard_state{instance,model}`、`guard_transitions_total{instance,model,guard,event}`、`scheduler_fallback_total{model,reason}`、`kv_capacity_rejected_total{instance}`、`instance_capacity_source{instance,model,source}`。
+  - **`instance_inflight_samples` 是这一组里最关键的一条**：既有的 `instance_inflight` 是 **Gauge（瞬时值）、没有分布** ⇒ **p50 / p90 / p99 与"并发 > 拐点的占比"都无法从它得到**，而"mock-a 的生命周期并发到底分布在哪"正是必须回答的问题。它由采集器周期采样（不在请求路径上），分桶在拐点 6 处**必须有边界**——否则"conc>6 占比"只能靠插值估算，而归因结论不能建立在一个估出来的数上；`instance_inflight_above_knee_ratio` 给出一句话可引用的占比，且与放大守卫**共用同一个拐点**（`routing.amplification_guard.knee_inflight`，一个键两处消费是刻意的）。
+  - **控制器与守卫打点**：槽位、两个守卫的状态与进出/调整次数全部进指标；规范要求的"记录进入、退出与触发原因"里，**次数**在 `guard_transitions_total`，**原因**在决策日志与 `/debug/instances`（原因是一段自由文本，不做标签值——那会带来无界基数）。
+  - **三道门的分项拒绝与可区分的实例并发剔除**：`admission_gate_total{gate,dimension}` 补齐打点；按实例并发上限（`max_inflight_requests`）的剔除记 `gate=capacity` + `dimension=inflight_requests`，与全局 `max_concurrency_per_instance` 的剔除（同 reason、**不带** gate/dimension）在 M2 侧可分开数。
+  - **`kv_capacity_rejected_total` 采用双写**（同时保留 `backend_rejected_total{reason=KV 压力已达临界值}`）：既有家族的**取值集合不变**、看板不断，同时给出一条独立可查的时间序列——与 `admission_gate_total` 的处理方式同构。
+  - **接线 4 个"已定义但生产零调用者"的指标**：`upstream_failures_total`（发送段失败收尾与重试收尾；**客户端取消不计入**，`kind` ∈ `status_5xx`/`status_4xx`/`timeout`/`transport`）、`cache_stores_total` / `cache_store_errors_total` / `cache_evictions_total`（M8 累计量差分，接线点在采集侧以覆盖三条缓存写入路径）。它们此前**只出现在测试里**，`/metrics` 上恒为空——一个"看起来零失败、实际什么都没测到"的读数。
+  - **`client_cancelled_total{model,stage}`**：取消此前只写进访问日志的 `terminal` 字段。压测要求"零客户端取消"，那必须是一条**能被指标直接证伪**的守卫；而把取消记成服务端失败会误熔断健康实例（`AGENTS.md` 红线）。阶段分为 `queued` / `sending` / `streaming`。
+  - **已识别的改进建议（本轮明确不实施；上级已裁决"不批"）**：给 `decode_tpot_seconds` 加 `instance` 标签以直接算**每实例纯解码 P99** —— 它是那条路的最短路径（既有 `tpot_seconds` 有 `backend_id` 但**含网关排队**，而三个与 TPOT 相关的 Gauge 都是单值、算不出分位数）。不做有两条理由：① 它碰 **M2 高危红线**（改既有指标的标签集会打断看板与**跨运行可比性**），而实验正在跑；② **它不会改善判定**——全部验收口径都从 loadgen 的原始 CSV 离线计算，**不经过这个指标** ⇒ 只增加风险、不改变任何结论。若将来要做，应**新增**一个家族而**不是**改既有标签集，且应在实验窗口之外做。本轮改用"每实例在途分布 + 每实例吞吐 + 控制器槽位/守卫状态"三条新增读数回答同一个问题。
+
+- **放大守卫（`routing.amplification_guard`）**（跨 M0/M7）：尾保护看"尾延迟有没有相对基线恶化"（结果信号），放大守卫看"在途并发是不是已经越过放大拐点"（状态信号）。本机 Mock 的 `tpotForCurrentLoad()` 在 `inflight ≤ 6` 时精确返回 tpot、从 7 起按 `0.08/条` 放大——于是"并发越过拐点"与"尾延迟上升"是同一件事的两种表述，而尾保护只看到后者，**无法区分"后端真的变慢了"（该换实例）与"并发被我们推过了拐点"（该降放行速率）**。守卫要求**两个条件同时成立**才把槽位**钉到拐点**（两个方向都钉，受配置硬上限钳制），**一个已有请求都不丢弃**。默认关闭。
+
+- **长请求预留解码槽位（`routing.admission.*.reserved_decode_slots_long`）与队列 aging（`routing.queue.aging_ms`）**（跨 M0/M7）：前者让 long/xlong 档用满解码槽位、short/medium 先让出若干（一条长请求一旦开始 decode 就占位很久，不预留会让被短请求填满的实例把长请求全部挡在门外——症状是"长请求 P99 高一个数量级而实例看起来并不满"）；后者让长队列队首年龄到阈值即越过保底额度放行一次并把额度归零（保底份额按**次数**分配、不看时长，持续有短请求到达时长请求会被一次次排在后面）。两者默认关闭。
+
+- **瞬时 TPOT 的单位修正（M6）**（跨 M0/M4/M7/M11/M12）：`Signals.InstantTPOTMS` 的单位是**毫秒/输出块**，而块大小逐档相差约 10 倍 ⇒ 同一个实例、同一时刻的瞬时 TPOT 取决于在跑哪一档请求，而 `estimated_completion` 把它当**首选**信号。**既有三个字段的语义一字未改**（改了会破坏跨二进制可比性），改为**新增一份单位正确的信号** `Signals.InstantTPOTToken*`（由流末 usage 的真实"块/Token"比值折算；拿不到 usage 时按 `routing.progress.fallback_tokens_per_chunk` 折算并**标记为折算值**；两者都没有时不写新信号）。`pickInstantTPOT` 优先读新信号、读不到时回退到块口径原值。
+
+- **M10 评分扩展项接线**（跨 M0/M12）：`β·p95_tpot + γ·预测排队 + uncertainty_weight·(1−confidence)` 的五个配置键。**本轮之前它们在 M0 与 M12 完全缺失**——M7 的 `CapacityConfig` 有字段、`capacityScoreOf` 也读了它们，但**没有任何配置路径能设置**，因此从配置**不可达**。默认值全 0 ⇒ 不配时公式退化成纯 `work/capacity × kv_penalty`。
+
+### Fixed
+
+- **`OnRequestStart()` 无配对 defer ⇒ panic 会永久泄漏实例在途槽位**（M11）：在途 +1 与它的配对面分散在六条返回路径上，而**全包 0 处 `recover()`** —— panic 路径没有任何东西接管。后果不是"这一次请求错了"，而是"这个健康的实例从此被调度器与准入门无理由跳过"。修法：`inflightTicket`（配对且幂等）+ 全包唯一的 `recover()`（计一次 500，不重抛）。
+- **客户端断开被记成 5xx**（M11）：发送段 `if r.Context().Err() != nil { break }` 只 break、不设 status，于是"上游回可重试状态码 + 客户端同时断开"时它掉进成功分支、把 5xx 写成最终状态码。这是唯一一处把取消记成服务端失败的地方。现按 **499** 收尾。
+- **`tryReserve` 临界区内的 6 处 `fmt.Sprintf`**（M7）：拒绝在过载时是**主流路径**，每次拒绝都在锁内分配一份字符串。改为"判定在锁内、描述在锁外"（`reserveFailure`），`Detail` 内容逐字不变。
+- **`Pick` 每次请求分配 5 个用不到的容器**（M7）：`overloadEval` / `overloadState` / `gateOnly` / `controlByInstance` / `budgetByInstance` 改为惰性分配——契约说"关闭时一次都不读"，读确实不发生，但**分配发生了**，而它发生在每一次请求上。
+- **`scoreWith` 的 3 处无锁读 `s.cfg`**（M7）：写侧 `SetWeights` 持锁写同一个结构体，而 `scoreWith` **每候选调用一次** ⇒ 真实的读写并发，而本机 `-race` 不可用（cgo 缺失），靠工具发现不了。改为 `scoreConfigSnapshot()` 一次性取出（同时把 4 次加锁合并成 1 次）。
+- **两个既有守卫测试是概率性通过的**（M16）：`TestQueueOffKeepsPickBitIdentical` 与 `TestNewMechanismsOffKeepPickBitIdentical` 比较的两个候选，成本分差**落在 tie 阈值之内** ⇒ 走的是加权随机抽签，而用例断言"两次选点必须一致" —— **实测 12/40 概率失败**。改为固定随机源（**未放宽任何判据**：仍要求选点与成本分 `math.Float64bits` 相等）。⇒ 此前任何一次"这两个用例通过"都不能当作证据。
+
+- **容量感知评分（第 7 项）、真正的网关准入（第 8 项）、按「后端 × 输出档位」公平调度（第 9 项）**（跨 M0/M2/M7/M11/M12）：三项一起上，因为它们补的是调度链上三个不同的盲区——"这个实例吃得下多少"（用容量而不是当前分数衡量）、"这一台自己还剩多少额度"（每个后端独立预算，而不是一个全局口径）、"长短请求的构成有没有被调度改变"（按档公平，而不是只看总量均衡）。三项默认全关、互不替代，可以分别消融。
+  - **容量感知评分**（`routing.strategy: capacity_aware`）：选点准则从加权成本换成 `work / capacity × kv_pressure_penalty`，其中 `work = running + queue_weight × waiting + token_weight × inflight_tokens / target_tokens`、`capacity` 是该实例的实时输出吞吐（`1000 / tpot`）。判据从"谁的分低"变成"谁先做完"：同样 6 条流，8ms/Token 的实例剩余时间只有 14ms/Token 的 **57%**，压进一个标量时看不出区别。吞吐来源按「新鲜观测 → **上一次有效值** → 集群中位数 → 配置下界」四级回退，**无新样本时保留上一次有效值**（`throughput_ttl_ms` 保鲜期，默认 10 秒），不立刻回退集群平均值——立刻回退会让同一批决策内部的排序基准不一致。KV 压力做成**软惩罚 + 硬过滤**两条：软惩罚 `1 + slope × min(1, kv_usage / threshold)`，到阈值即移出候选集（进入/恢复阈值成对给出，默认 0.90 / 0.80），无 KV 信号时软惩罚**精确等于 1.0**、硬过滤整条跳过。**本段没有 `enabled` 键**：开关就是 `routing.strategy`，不选它时 `routing.capacity` 一次都不会被读到。
+  - **真正的网关准入**（`routing.admission`）：每个后端独立维护三项预算——`max_waiting_requests`（**queue gate**）、`max_inflight_tokens` 与 `max_decode_streams`（**capacity gate**）。两道门分开判定、**分开计量**：前者该削峰或换后端，后者该扩容，合并成一个数字就回答不了这个选择。预算在 `tryReserve` 里**原子预留**——只做读检查会让一批并发决策同时读到"还没到预算"然后一起涌进去；按实例的 `overrides` 是**逐字段**覆盖 `default`，只写一项不会把另外两项的限制静默取消。全部候选都被门挡住时可以回退（`fallback`：默认 `off`，可选 `p2c` / `least_pressure`），后两者**绕过准入门、允许预算被超出**——正因为如此默认关闭，是否付这个代价必须显式声明。
+  - **按档公平调度**（`routing.fair_share`）：为 `{实例} × {short, medium, long, xlong}` 的每个组合维护赤字计数，用 DRR 分配**放行机会**。它治的是"只在总量上做均衡"掩盖的那类失真：一个把长输出请求系统性挪给快节点、把短请求挪给慢节点的策略，总量口径看起来有收益，而按输出长度分层的口径仍然失败。`instance_weights` 只提供**按实例**的权重并对所有档位一致地缩放，因此"快节点多拿一些"与"各实例的档位构成与整体到达构成一致"可以同时成立；**刻意不提供按档位的权重**（单独缩放某一档正是本机制要消除的失真），权重必须为正——0 或负数在加载时即失败，因为权重 0 会让该实例永远拿不到放行机会，而配置看上去只是"权重小一点"。
+  - **新增 5 个 Prometheus 指标**：`routecache_admission_gate_total{instance, gate, dimension}`（`gate` ∈ `queue` / `capacity`，`dimension` ∈ `waiting_requests` / `inflight_tokens` / `decode_streams`）、`routecache_admission_reserve_rejected_total{instance, reason}`、`routecache_gateway_gate_rejected_total{model, reason}`、`routecache_decode_seconds{model, class}`、`routecache_decode_tpot_seconds{model, class}`，**只新增，未重命名或修改任何既有指标的名字与标签集**。
+  - **修掉两个计量缺陷**：① 网关级拒绝此前被写进 `backend_rejected_total` 的 `instance` 标签、传的却是**模型名**（同一个标签里混装"实例 ID"与"模型名"两种语义，按 `instance` 聚合时会把一个模型名当成一个后端实例），现改走独立的 `routecache_gateway_gate_rejected_total{model, reason}`，`instance` 标签**只放真实实例 ID**。② `Pick` 失败与重试路径上的剔除**此前一条指标都不记**——包括 `tryReserve` 的三类预留失败（并发满 / Token 预算满 / Token 速率满），整类拒绝在 `/metrics` 上不可见、只能去访问日志里读一段中文文本；现在失败路径也记录剔除，`pickForRetry` 在错误时同时带出 `Decision`（**返回签名不变**）。
+  - **让"TPOT 变化里有多少是排队造成的"变得可回答**：既有的 `routecache_tpot_seconds` 分子里混着网关排队时间，高负载下这段等待可以与被测的 decode 时间同量级。**`tpot_seconds` 的名字、标签与数值语义一字未改**，新增的 `decode_seconds`（纯解码墙钟时长，首 Token → 末 Token）与 `decode_tpot_seconds`（纯解码 TPOT）与它并存，`decode_seconds` 与既有的 `queue_wait_seconds` 相加即这段请求在网关侧的总停留时间。访问日志同步新增 `decode_ms` 与 `tpot_pure_ms`，**只在算得出来时写入**（输出 Token 数 > 1 且剥离排队后仍为正），算不出来时字段不存在而不是写 0——写 0 会把"测不出来"混进"解码耗时为零"。
+  - **诊断与启动日志**：`/debug/instances?explain=<model>` 的每个候选新增 11 个容量打分字段，顶层新增 `capacity` / `admission` / `fair_share` 三个对象（**纯新增字段**；未启用时给 `{"enabled": false}` 而不是一组空表——空表会让人以为"机制开着但还没有样本"）。启动日志事件 `routing_strategy_mode` 新增 `capacity` / `admission` / `fair_share` 三个字段（各自的 `*Description()`；策略不是 `capacity_aware` 时 `capacity` 打印 `off(strategy=...)`，这同时证明"这一轮没有读这段配置"），**事件名与既有字段名一字未改**。
+  - **向后兼容**：`routing.admission.enabled` 与 `routing.fair_share.enabled` 默认 `false`；`routing.capacity` 段没有开关，但只在 `strategy: capacity_aware` 时被读到，其余策略下选点、成本分与候选集与改动前**逐位一致**。**未改动任何 HTTP 路由、响应头名或错误码 `code` 值。**
+- **动态覆盖前缀亲和（用户 8 项 TPOT 方案的第 5 项）**（跨 M0/M2/M7/M11/M12）：前缀亲和能改善 TTFT，但会把大量相同前缀的请求**持续引向同一个实例**，把那个实例的 decode 压力推高——省下的 prefill 时间被它自己造成的排队吃回去。本项按「实例 decode 压力相对**集群中位数**的倍数」缩放亲和奖励。
+  - 判据：`decode_pressure = effective_tokens_inflight × TPOT`（TPOT 优先取流式进行中的瞬时值、回退 EWMA，与 M11 推给 M2 的 `instance_decode_pressure_seconds` 同口径；工作量含未提交的预留，与 Token 预算判定同一口径）。取**相对倍数**而不是绝对值：集群规模、实例规格、模型大小都会改变绝对量级，只有「比同集群其它实例慢多少」才可跨环境迁移。集群中位数只统计**算得出来的**实例（与 `freshMedianTTFT` / `freshMedianTPOT` 同理：算不出的不等于压力为 0，算进去会把基准压低、让正常实例被误判为超阈值）。
+  - 三条规则 + 一条协同：倍数 `≤ 1.2` 保留亲和；`1.2~1.5` 线性降权（从 1.0 降到 `floor_factor`，默认 0.2）；`≥ 1.5` **打破亲和（系数 0）**；过载门判定该实例过载时**直接打破**（模式记 `overload`，与按倍数判定的 `break` 分开计数，因为两者处置方式不同）。**压力或基准算不出来时系数为 1.0（`no_signal`、不干预）**——冷启动必然走这条路径，把未知当成「压力很高」会无理由地关掉亲和。
+  - **报告里能把「前缀命中收益」与「TPOT 过载保护」分开呈现**：最终生效值 `AffinityNorm = AffinityRaw × AffinityGate × AffinityOverrideFactor`，三层**分开记录**（`ScoreBreakdown` 新增 6 个字段、访问日志新增 7 个字段、M2 新增 2 个指标）。只记录最终值会让两种机制互相抵消且无法归因——亲和收益下降时看不出该扩容（整体忙）还是该削峰（decode 压力相对高）。
+  - **与既有机制协同而不是重复实现**：过载门负责「该不该剔除」（硬过滤），本项只负责「亲和奖励系数」；它只读 M7 自己的状态机，不重复实现任何剔除判定。
+  - 新增 2 个 Prometheus 指标 `routecache_affinity_override_total{model, mode}`（`mode` ∈ `off` / `keep` / `reduce` / `break` / `overload` / `no_signal`）与 `routecache_affinity_override_factor{model}`，**只新增，未重命名或修改任何既有指标的名字与标签集**。
+  - **向后兼容**：`routing.affinity_override.enabled` 默认 `false`。关闭时集群压力中位数**一次都不算**、覆盖系数精确为 `1.0`、`AffinityNorm` 仍是 `raw × gate`，选点与成本分与改动前**逐位一致**（`TestAffinityOverrideOffKeepsCostBitIdentical` 断言 `math.Float64bits` 相等，并故意塞入「阈值 1.0/1.01 + 1000 倍压力差」这类一旦被读到就必然改变结果的配置）。
+  - 冒烟（本机 Mock：mock-a 120ms/8ms、mock-b 260ms/14ms；`/debug/instances?explain=` 采样）：关闭时每个候选恒为 `mode=off / factor=1 / pressure_ms=0 / cluster_ms=0`；开启后**单实例压力**下该实例 `mode=break / factor=0 / pressure=15268.8ms / 中位数=7634.4ms / ratio=2.00`，**双实例压力**下较慢的那个 `mode=reduce / factor=0.893 / pressure=13904.2ms / 中位数=11211.7ms / ratio=1.240`、较快的那个 `keep / ratio=0.760`。`/metrics` 两轮对照：`affinity_raw` 的 sum 与 count **几乎完全相同**（21.926 vs 21.925，n=22），而 `affinity_override_factor` 从恒 1.0 变成均值 0.739、`affinity_override_total` 出现 `break=4 / reduce=6 / keep=12`——前缀命中收益本身没变，被削掉的量可以单独读出。访问日志里三层恒等式 `raw × gate × factor == effective` 22/22 一致，最小 factor = 0。⚠️ 这是**机制验证**，短时长数据不作为性能结论。
+
+- **网关排队与背压（用户 8 项 TPOT 方案的第 6 项）**（跨 M0/M2/M7/M11/M12）：高负载下不再无条件把请求继续推给后端——后端没坏、只是此刻满了，而这恰恰是最不该继续灌流量的时刻。网关侧加一层**有界等待队列**后，选点因「全候选都忙」失败时不再立刻回 503。
+  - 请求路径：`Pick` 成功 → 直接发送（**完全不进队列**，与改动前逐位一致）；`Pick` 返回 `ErrAllAtCapacity` → 入队等一次重新派发的机会；队列满 → **429**；等待超过上限 → **503**；被放行但仍失败 → 重新入队直到超时；其它错误 → 交给既有映射（队列不介入，坏了不是容量问题）。
+  - 短/长两个队列（`short` = 输出档位 short/medium，`long` = long/xlong），默认容量 256 / 64。长队列单独设容量：一条 1024 Token 的请求在队列里占用的时间与资源都远大于一条 32 Token 的请求，共用一个计数会让长请求把等待位占满、把短请求挡在门外。
+  - **短请求可优先，但给长请求保留最低份额**（默认 0.2）：每次放行给额度加该份额、放行长请求时减 1（上限 1），长期份额收敛到配置值；无这条约束时，持续有短请求到达会让长请求永远排不到队。放行之间按 `retry_interval_ms`（默认 50ms）节流——一次容量释放若唤醒全部等待者，它们会同时重新选点、同时失败，等于把后端的瞬时竞争原样搬进调度器。
+  - **每实例 Token 速率限制**（按 Token 而不是请求数计的惰性补充令牌桶）：一条 1024 Token 的请求与一条 32 Token 的请求对 decode 的占用差一个数量级，只按请求数限速挡不住它们。判定与扣减发生在 `tryReserve` 里，与并发名额、Token 预算在**同一个原子步骤**内完成；单次需求超过桶容量时按桶容量消耗而不是永久拒绝（否则大请求永远失败）。整条规则跟随 `routing.queue.enabled`——合成一个开关之后「这轮实验开没开背压」在配置里一眼可见。
+  - **429 与 503 的语义划分**（不是措辞问题，而是「已经发生了什么」）：队列满 → 429（请求**根本没进队列**，网关侧等待位不够，退避后重试即可恢复）；排队超时 → 503（请求**排了队但等不到容量**，后端确实过载，要扩容或降载）。**未新增任何 `code` 取值**：两个新构造器复用既有的 `rate_limit_exceeded` 与 `backend_overloaded`（错误码集合是对外契约，`tests/contract_openai_sdk.py` 与下游脚本依赖它）。
+  - 新增 3 个 Prometheus 指标 `routecache_queue_wait_seconds{model, class}` / `routecache_queue_rejected_total{model, class, reason}` / `routecache_queue_depth{class}`，**只新增，未重命名或修改任何既有指标的名字或标签集**。新增 `FilterReason` 取值 `实例 Token 速率已达上限`（既有九个字符串一字未改）并计入 `allAtCapacity` 的「忙」族 → **503 而不是 502**。
+  - **不在已经输出首 Token 后重试**：核实结论是**既已满足**。重试的边界划在「发出请求 → 收到响应头」这一段（`shouldRetry` 的判定顺序里第 6 条即「流式已开始」。实际实现上重试只发生在 `adapter.Do` 返回之后、`pipeStream`/写响应体之前），队列内的重新选点同样发生在任何字节发给后端之前。`TestNoRetryAfterFirstToken` 守住这条。
+  - **不使用 hedging**：核实结论是**未使用**（全仓 `grep -i hedg` 无任何匹配，网关根本没有对多个后端同时发送的实现）。`TestNoHedgingSingleUpstreamCall` 守住它的外部可观测后果——断言的不是调用次数而是**两次上游调用的时间区间不重叠**：只看次数无法区分「先失败再重试」与「同时打两份」，而后者正是会加重 decode 竞争的那个。
+  - **与既有机制协同**：SingleFlight（M8）在 `Pick` 之前、队列在其后，互不影响；M10 限流在鉴权之后、队列之前，两者互不感知，访问日志用 `rate_limit_dimension=gateway_queue` 与 `queue_reject=queue_full` 把「租户限流」与「网关队列满」分开；跨节点重试（M11）发生在「上游失败之后」，与队列等待时段不重叠。
+  - **向后兼容**：`routing.queue.enabled` 默认 `false`。关闭时**不构造队列、不起任何 goroutine**、`tryReserve` 里速率那一整条跳过、`Pick` 失败仍然**立刻**返回 503（`TestQueueDisabledKeepsImmediate503` 断言耗时 < 500ms）。`TestQueueOffKeepsPickBitIdentical` 断言关闭时 `math.Float64bits(cost)` 逐位相等，并故意塞入「速率 1 Token/s、突发 1 Token」这类一旦被读到就必然改变结果的配置。
+  - 冒烟（本机 Mock，实例并发上限压到 1、两个实例共 2 个名额、`max_wait_ms=300`、队列容量 1/1）：**排队开启** → `{429:3, 503:1, 200:2}`，错误码 `{rate_limit_exceeded:3, backend_overloaded:1}`，`Retry-After` 4/4 齐全；`/metrics` 出现 `queue_rejected_total{class="xlong",reason="queue_full"} 3` 与 `{reason="wait_timeout"} 1`、`queue_wait_seconds_count=1 / sum=0.3004`；访问日志 `queue_reject={queue_full:3, wait_timeout:1}`、`queue_lane=long`。**排队关闭**（同并发上限）→ `{503:4, 200:2}`，**没有任何 429**、没有 `queue_*` 字段。全部四组 `rows_with_retries = 0`。⚠️ 这是**机制验证**，短时长数据不作为性能结论。
+
+- **长短请求分池（用户 8 项 TPOT 方案的第 4 项）**（跨 M0/M2/M7/M11/M12）：按**预计输出长度**把请求分成四档，让不同长度的请求不再共用同一套调度逻辑。
+  - 档位口径：`short <128`（TTFT、队列长度）、`medium 128~255`（TTFT 与 TPOT 平衡）、`long 256~1023`（TPOT、剩余 Token、decode 容量）、`xlong ≥1024`（独立实例池或严格 Token 配额）。**档位名与 M14 `loadgen -length-mix` 的档位表逐值对齐**（其内置 `max_tokens` 为 96/192/384/1024），因此按档统计时压测 CSV 的 `length_tier` 与网关侧档位同名同义，不需要任何映射表。
+  - 预计输出长度沿用既有口径（`max_tokens` 优先，缺失/畸形时用 `default_output_tokens`）：**无法准确预测时用 `max_tokens` 作为保守估计**，方向偏大是安全方向——高估让调度更早避开积压节点，低估会让一条 1024 Token 的请求以「短请求」身份进入短档池、把那个池的 TTFT 一起拖垮。后续按模型与历史完成长度修正时只改这一处的输入，档位分类本身不动。
+  - 每档有自己的权重（默认各档正向权重之和仍为 1.0，因此各档成本分可直接比较）：短档把预算全给 `ewma_ttft` 与 `queue`，长档把 `tpot` / `decode_queue` / `decode_tokens` 加到 0.40，超长档进一步把 TTFT 压到 0.05、TPOT 提到 0.25。
+  - 超长档两条规则（各自可选）：`xlong.endpoints` 指定**专属实例池**（池外实例硬过滤剔除，原因是拓扑约束而不是实例故障）；`xlong.token_budget_per_instance` 给**严格 Token 配额**，与并发名额一起在 `tryReserve` 里原子预留——只在硬过滤里做读检查，一批并发超长请求会同时读到「额度还剩一点」然后一起涌入。
+  - **与既有机制协同而不是重复实现**：拥塞态「只接短请求」仍然只由三级过载门的 `CongestedMaxOutputTokens`（默认 256，与分池的中/长档边界同口径）负责；分池不判断「实例忙不忙」。每档权重里保留 `prefix_affinity`，亲和继续生效，而池约束是硬过滤、发生在亲和打分之前，因此不会被亲和破坏。硬过滤顺序固定为「基础硬过滤 → 分池 → 过载门」。新增的 `不在超长档实例池` / `超长档 Token 配额已满` 两个剔除原因计入「忙」族，映射 **503** 而不是 502。
+  - 新增 1 个 Prometheus 指标 `routecache_output_class_decisions_total{model, backend_id, class}`（**只新增，未重命名或修改任何既有指标的名字与标签集**）：`route_decisions_total` 只能回答「总共去了哪几台」，回答不了「**长请求**去了哪几台」，而分池的全部命题都在后半句上。分池关闭时同样记录——档位分类是一次纯分类，两轮对照实验的按档分布必须来自同一个口径。
+  - **向后兼容**：`routing.output_pools.enabled` 默认 `false`。关闭时权重取 `Config.Weights` 原值、候选集合不变、Token 预算不变，选点与成本分与改动前**逐位一致**（`TestOutputPoolsOffKeepsCostBitIdentical` 断言 `math.Float64bits(cost)` 相等，并在关闭状态下故意塞入「若被读到就一定会改变结果」的池与配额）。
+  - 冒烟（本机 Mock：mock-a 120ms/8ms、mock-b 260ms/14ms，两者均 `-tokens-min 1024 -tokens-max 1024`；回放混合长度轨迹子集 400 条 = 预热 40 + 计量 360，四档占比 30/20/40/10）：**分池关闭**时超长档按成本自由分摊 `mock-a 19 (52.8%) / mock-b 17 (47.2%)`；**分池开启**（超长档实例池 `["mock-b"]`）后 `mock-a 0 (0.0%) / mock-b 36 (100.0%)`，且 `/metrics` 出现 `backend_rejected_total{instance="mock-a", reason="不在超长档实例池"} 39`。四档实测输出长度两轮都**逐条钉住** 96/192/384/1024（`completion_tokens` 的 min=p50=p95=max），各档实测占比与计划一致（30.00% / 20.00% / 40.00% / 10.00%），360/360 成功、0 失败。⚠️ 这是**机制验证**，短时长数据不作为性能结论。
+
+- **TPOT 感知路由与 decode 负载采集**（跨 M0/M2/M4/M5/M7/M11/M12）：每个实例新增五个 decode 负载信号——EWMA TPOT、decode 队列长度、当前生成 Token 数、长请求占比、KV Cache 使用率；M7 成本函数在既有五项之上新增 `TPOT` / `DecodeQueue` / `DecodeTokens` / `LongRequest` 四项权重，使「长输出请求优先发给 TPOT 低、decode 队列短的实例」成为可配置的调度行为。新增五个 Prometheus 指标（`instance_ewma_tpot_seconds` / `instance_decode_queue_depth` / `instance_decoding_tokens` / `instance_long_request_ratio` / `instance_kv_cache_usage_ratio`），**只新增，未重命名或修改任何既有指标的名字与标签集**，因此既有 Grafana 看板与历史时序数据不受影响。
+  - 平滑口径与既有 EWMA-TTFT **完全一致**：同一 `alpha`（`routing.ewma_alpha`）、首个样本直接作为初值、失败与取消的请求永不贡献样本。
+  - TPOT 的唯一普适来源是**网关请求路径**（M11 本已算出该值用于 `tpot_seconds` 直方图），不依赖后端是否暴露指标；M5 另外采集后端 TPOT（vLLM 直方图 / llama.cpp 累计计数）作为兜底。
+  - **信号不可得时一律标记为无效并按「不确定」（归一化 0.5）参与打分，绝不清零**——清零会把忙碌实例误判成「decode 最空闲」从而吸走全部流量。
+  - 四项权重默认 **0（关闭）**，此时成本分与选点与改动前逐位一致（三个回归测试守着）。
+  - 实测：本机 Mock 暴露不到 TPOT 指标，llama.cpp b11050 不暴露 KV Cache 使用率与当前生成 Token 数；这两类「引擎不提供」按预期单列，不计入既有「指标有效率 > 99%」口径（decode 字段单独统计）。
+
+### Changed
+
+- **修好「本地 Mock 环境下整条 /metrics 采集链完全失效」**（M0/M5/M12/M13）：默认采集口径把「标签必须与 `backend_model` 完全相等」写死在代码里，而本机 Mock 暴露的是 `model_name="mock"`、配置里写的是 `qwen2.5-14b-instruct`，于是**每一条样本都被筛掉**——`metrics_scrape_failed` 每轮刷屏、成功记录 0 次，`routecache_instance_{gpu_usage_ratio,kv_cache_usage_ratio,decode_queue_depth,decoding_tokens}` 四个 gauge 一个都不出现，路由成本模型里权重最大的 gpu 项与 queue / decode_queue 全部退化成「不确定」（归一化 0.5）。修法分两侧，默认行为均保持不变：
+  - M0 新增 `collector.metrics_label_filters`（**留空即沿用历史口径**；条目形如 `model_name=mock`，`*` 表示不加过滤；`Validate` 拒绝空条目与格式非法条目），M5 的 `VLLMAdapter` 据此覆盖标签过滤口径，新增 `(Collector) LabelFilters()` 供诊断。「未配置」与「配置为不过滤」严格区分：默认口径是安全口径（多模型同进程不串负载），不能被一次空配置悄悄关掉；一个合法条目都解析不出来时回落默认口径。
+  - M13 Mock 新增 `-model-name`（默认 `mock`，与历史标签值一致），可把标签对齐配置里的 `backend_model`；`vllm:num_requests_waiting` 由**恒为 0** 改为真实排队数，新增 `vllm:kv_cache_usage_perc`（按 token 容量建模）与 `vllm:num_decoding_tokens`（在途请求待产出的输出 Token 总数，**非官方 vLLM 指标名**，仅用于让 decode_tokens 管道在本地可端到端验证），新增 `-kv-pool-tokens` / `-kv-tokens-per-req` 两个只影响指标读数的参数。**`-base-latency-ms` / `-tpot-ms` / `-queue-threshold` / `-queue-slope-ms` / `-max-queue-delay-ms` / `-max-inflight` 的默认值与语义一字未改**；请求路径唯一改动是把 `Sleep(prefill+queue)` 拆成 `Sleep(queue)`+`Sleep(prefill)`（总时长不变）。
+  - 「未解析到任何 vLLM 指标」的告警文本改为**带上生效的标签过滤口径**——旧文本让排查者只会去查后端暴露了什么，而不会想到是过滤口径把样本筛掉了。
+  - 实测（本机 Mock 120ms/8ms 与 260ms/14ms，`queue-threshold=16`，网关并发 4/20/48）：四个 gauge 全部出现且随负载变化（mock-a 的 `gpu_usage_ratio` 0 → 0.0625 → 0.3125 → 0.8438，`kv_cache_usage` 0 → 0.0156 → 0.0781 → 0.2109，`decode_queue_depth` 0 → 0 → 0 → 9，`decoding_tokens` 0 → 103 → 193 → 875）；打分明细里 `gpu_norm` 由恒 0.5 变为 0.375/0.8438、`queue_norm` 变为 0.4375/0.5625、`contrib_decode_queue` 变为 0.0219/0.0281；**`metrics_scrape_failed` 从每轮刷屏降为 0**。同时保留对照：不配置该字段且标签不一致时仍是 `gpu_norm = queue_norm = 0.5` 且四个 gauge 不出现——证明修正是这次改动带来的。
+
+- 语义缓存验收数据集新增**槽位签名碰撞自检**（`tools/semantic-dataset/validate_dataset.py`）：用与引擎同源的槽位提取器（M8 `extractSlots` 的只读移植）把每句提问归一化成签名，把「签名相同但 `expected_answer_id` 不同」的**跨 pair** 条目判为无效。移植保真度以 `internal/cache/semantic_corpus_audit_test.go` 的 Go 审计为基准（29 组、逐组成员完全一致）。
 - 完成缓存一致性闭环：`models[].cache_revision` 成为版本权威来源；版本切换先安装缓存围栏，拒绝旧在途请求回写；Redis L2 通过 Pub/Sub 定向失效各副本 L1。恢复目标 revision 后 reload 即可安全回滚，并补齐单元与可选真实 Redis 跨副本测试。
 
 - L1 新增有界 TinyLFU 条件准入：推理结果先写 L2，L2 → L1 必须满足近期频率门槛并与 LRU 尾部候选比较；新增可配置开关、最小频率、计数器宽度和老化周期，以及准入/拒绝统计与单元测试。无条件写 L1 保留为显式消融基线。
 
 - 建立 GitHub 仓库基线、工程目录、AI 协作规则、跨设备路径规范、配置模板与交付材料归档。
+
+### Fixed
+
+- **采集失败告警的去重被成功路径清空**（M5）：旧行为是「HTTP 200 就清除去重状态」，于是「取到响应但一个字段都没解析出来」这类失败**每轮都重新告警**（实测 5 秒一条），与接口文档「禁止每次失败都打、用去重后的 `logOnce`」直接冲突。现在只有真正解析出字段并写入信号才清除去重状态。告警语义未变，变的是频次。
 - 添加代码所有者、Issue 表单、仓库卫生 CI、相对路径优先的本地开发说明和文档工具固定依赖清单。
 - 合入 RouteCache Gateway 实现（提交 `cd78c7b` + `1837d9b`）：网关入口、Mock 后端、多级缓存、动态路由、前缀亲和、可观测性、限流与重试，以及压测工具和三套验证脚本。
 - 新增 `MAAS_GATEWAY_GO_BIN`、`MAAS_GATEWAY_LLAMA_EXE`、`MAAS_GATEWAY_LLAMA_MODEL` 三个可选绝对路径环境变量，供脚本与真机相位使用。
@@ -38,6 +126,7 @@
 
 ### Fixed
 
+- 修正语义缓存验收语料的一处**内部矛盾**：`unit` 类别锚点 `unit-l1-ttl` 的 hard negative「L1 的 TTL 是 30 分钟」被折算成 1800 秒，与 `cache-layer` 类别锚点 `cl-l2-ttl` 的 hard negative「L1 缓存 TTL 是 1800 秒」归一化后槽位签名逐字相同，门禁按顺序回放时后者命中前者，产生 1 个假阳性并同时打掉 FPR / Precision / hard-negative / 内容层错答四项门槛；该条改为量级变异「L1 的 TTL 是 300 秒」（改内容源后重新生成，不手工改 JSONL），unit 轴 18 条 hard negative 全部复查无撞车。修正前的 576 行语料保留为 `data/semantic-cache/echo32-acceptance-before-unitfix-20260924.jsonl` 作审计追溯。复验后门禁六项全过。
 - 完成 D1–D11 契约偏差修复：补齐配置样例、统一 Go module 命名、记录实例错误、规范 GPU 比例指标与缓存状态枚举、修正上下文预算单位和默认值说明，并统一 Mock 容量参数为 `queue-threshold=16` / `max-inflight=200`；相关看板、脚本、测试和接口文档同步更新。
 - 修正文档联系表工具在归档后的默认制品目录，并拒绝相对输入路径。
 - 移除 `tests/`、`deploy/` 与 `config/config.real*.yaml` 中写死的本机路径（共 11 个文件、约 30 处），仓库内路径改为从脚本自身推导的项目根解析，换机器、换盘符后行为一致。

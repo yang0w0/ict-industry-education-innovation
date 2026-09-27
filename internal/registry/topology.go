@@ -118,7 +118,18 @@ func (r *Registry) newInstance(e config.EndpointConfig, mc config.ModelConfig) *
 		MaxCtx:  maxCtx,
 		healthy: true,
 		breaker: BreakerClosed,
-		signals: Signals{UpdatedAt: time.Now()},
+		// 长请求阈值随实例走：它与 ewmaAlpha 一样是"信号口径"参数，
+		// 必须在启动与运行时新增两条构造路径上取得同一个值，
+		// 否则同一个信号在不同实例上含义不同。
+		longOutputTokens: r.longOutputTokens,
+		// 瞬时 TPOT 的采样与窗口口径同样随实例走：它与 ewmaAlpha 一样是
+		// "信号口径"参数，必须在启动与运行时新增两条构造路径上取同一个值。
+		instantTPOTAlpha: r.instantTPOTAlpha,
+		tpotWindow:       r.tpotWindow,
+		// "块 → Token"的兜底折算系数同样随实例走（理由与上面两项相同：
+		// 它改变的是信号口径）。0 表示不做折算。
+		fallbackChunkTokens: r.fallbackChunkTokens,
+		signals:             Signals{UpdatedAt: time.Now()},
 	}
 }
 

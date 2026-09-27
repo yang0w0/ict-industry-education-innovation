@@ -149,6 +149,7 @@ pwsh -File tests/structure-gate.ps1
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-24 | **需求登记（由 M14 提出，按铁律 4，M14 未改动本工作流）**：`repository-hygiene.yml` 第 2 步的 Python 语法检查清单（`$documentToolPaths`）目前只含 `build_project_plan.py` / `make_contact_sheets.py` / `verify_project_plan_sync.py`，需要补上 M14 新增的 `tools/documents/make_report_figures.py` 与 `tools/documents/make_result_figures.py`。**为什么**：两者是新增的可执行出图工具，语法错误会让整个出图步骤失败；当前它们只被第 3 步的机器特有路径扫描覆盖（`tools` 在 `scannedRoots` 内、`.py` 在 `includeExtensions` 内，已确认无盘符命中），语法本身无人校验。**期望语义**：把这两个路径加入 `$documentToolPaths` 数组即可，不新增步骤；两个脚本不 import `internal/*`、不触网、不依赖服务，符合 CI 的静态校验约束（禁止事项 8）。在补上之前，`python -m py_compile` 需由提交者手工执行。 |
 | 2026-09-23 | 新增决赛现场预检与 A/C 对照脚本：计分 Baseline 直接指向 OpenAI 兼容后端，不使用仓库的轮询转发器；默认每面 10 分钟、50/50 固定轨迹、交替顺序，并保存配置、后端参数和轨迹 hash。没有外部后端冷态重置证据时结果明确标记为不可计分。 |
 | 2026-09-23 | 决赛证据链收口：`ablation-attribution.ps1` 默认使用 4 个前缀且拒绝单前缀，逐轮和汇总同时记录 TTFT/TPOT 的 P50、P99、均值；缓存口径改为精确响应 `HIT`、SingleFlight `MERGED`、免后端推理三项，禁止把前两者混称为命中。该脚本仍属有副作用的手工专项，不加入默认回归。 |
 | 2026-09-23 | CI 的第 3 步新增 `verify_project_plan_sync.py`：校验 L1/L2 缓存策略的契约文档、方案生成源、同步清单与正式 DOCX 属于同一次生成，阻止材料口径漂移。 |

@@ -37,6 +37,20 @@ const headerCacheControl = "X-Cache-Control"
 // acceptance runner calculate semantic-query P95 without parsing logs.
 const headerSemanticQueryMS = "X-Semantic-Query-Ms"
 
+// l3LatencyMS 是 L3 查询耗时在三个对外面上的**唯一取值点**。
+//
+// 三个面（访问日志字段 `semantic_query_ms`、响应头
+// `X-Semantic-Query-Ms`、Prometheus 的 `routecache_l3_query_latency_ms`）
+// 都必须取这一个函数的返回值。分别写 `elapsed.Seconds()*1000` /
+// `elapsed.Milliseconds()` / `elapsed.Microseconds()/1000` 会让三者在
+// 取整上各差一毫秒，而"响应头说 12ms、指标里最近的样本是 11.7ms"
+// 这种不一致在排查时无法归因到任何一处。
+//
+// 取整口径固定为**毫秒截断**（`Milliseconds()`），与既有响应头一致。
+func l3LatencyMS(elapsed time.Duration) float64 {
+	return float64(elapsed.Milliseconds())
+}
+
 // normalizeMessages 从请求体中取出 messages 并规范化。
 //
 // 单独抽出这个函数是为了让"构造缓存键"与"提取前缀亲和"共用同一份
@@ -443,6 +457,17 @@ type streamCollector struct {
 	promptTokens int
 	// usageSeen 表示是否成功解析到 usage。
 	usageSeen bool
+
+	// timingsChunk 是流里**最后一个**带 `timings` 块的 data 行载荷原文
+	// （不含 `data: ` 前缀，不含行尾换行）。
+	//
+	// 为什么保留"最后一个"而不是第一个：实测 llama.cpp `:9101` 的 15 个 chunk 里
+	// **只有末块**（带 finish_reason 的那一个）携带 `timings`，中间块一个都没有。
+	// 取最后一次见到的，对"只在末块出现"与"每块都带且为累计值"两种后端都成立。
+	//
+	// 为什么不在热路径上直接解析：见 scanTimings 的说明——中间块不需要解析，
+	// 末块必须解析。
+	timingsChunk []byte
 }
 
 // newStreamCollector 创建收集器。
@@ -464,6 +489,35 @@ func (c *streamCollector) Write(p []byte) {
 	}
 	c.buf.Write(p)
 	c.scanUsage(p)
+	c.scanTimings(p)
+}
+
+// scanTimings 记录流里最后一个携带 `timings` 块的 chunk。
+//
+// ⚠️ **"末块必须被解析、中间块不需要"是刻意分开的两件事**，后来者不要为了
+// 省一次 `bytes.Contains` 把这里也短路掉：
+//
+//	中间块：`timings` 整块不存在（9101 实测 13/14 个内容块都没有），
+//	        一次 `bytes.Contains` 就返回，**不做 JSON 解析**；
+//	末块  ：`timings.predicted_n` 是 llama.cpp 上**唯一**可得的输出 Token 数
+//	        （它默认不发 `usage`），少了它整条纯解码 TPOT 链路就没有样本。
+//
+// 因此这里只做两件事：廉价预筛 + 保存原文。真正的解析发生在流式收尾
+// （`recordStreamMetrics`），每次请求**恰好一次**，而不是每块一次。
+func (c *streamCollector) scanTimings(p []byte) {
+	if !bytes.Contains(p, []byte(`"timings"`)) {
+		return
+	}
+	line := bytes.TrimSpace(p)
+	if !bytes.HasPrefix(line, []byte("data: ")) {
+		return
+	}
+	payload := bytes.TrimPrefix(line, []byte("data: "))
+	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
+		return
+	}
+	// 存副本：调用方给的切片在其下一次读取后不再保证有效。
+	c.timingsChunk = append(c.timingsChunk[:0], payload...)
 }
 
 // scanUsage 从单个分片里提取 usage。

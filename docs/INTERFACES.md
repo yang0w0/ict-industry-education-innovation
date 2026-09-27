@@ -282,6 +282,7 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | D9 | `cumulative_share_margin` 的 M0/M12 注释已改为与 M7 一致：缺省回落当前默认值 0（关闭）。 | M0 / M7 / M12 | 中 | **已修** |
 | D10 | HTTP 响应头、访问日志与 Prometheus 的 `cache_status` 标签现统一使用大写枚举值。 | M2 / M11 | 低 | **已修** |
 | **D11** | Mock 的代码默认值、本地启动脚本、Compose 与初赛压测已统一使用 `queue-threshold=16` / `max-inflight=200`。 | M13 / M14 / M15 / M16 | **高** | **已修** |
+| **D12** | 纯解码 TPOT 的窗口（M11，`internal/api/decode_observation.go`）曾被**双扣排队**：`decodeMS = GenMS − QueueWaitMS`，而 `GenMS`（末 Token 时刻 − 首 Token 时刻）本身就不含网关排队（后端自报窗口与 `GenMS` 吻合 0.02%）。两个后果都指向同一方向：① **分母系统性偏低**——一条实测样本的 TPOT 被低报 **3.04×**；② **"排队时长 ≥ 解码时长"的请求落进 `reason=gen_ms_le_0` 而整条退出卡尺**，于是**负载越高、被剔除的越多、剩下的 P95/P99 越"好看"**，这是一条与结论同向的幸存者偏差。修法是**结构上取消那次减法**（现为 `decodeMS := in.GenMS`，而 `GenMS` 本来就由首/末 Token 两个时刻**直接相减**得到），`QueueWaitMS` 字段与那次减法一并删除（`DecodeObservation` 的输入结构里已无排队字段）；于是偏差方向由"看不见的卡尺剔除"变成"看得见的计数"：退出卡尺的样本计入 `routecache_decode_observation_total{reason="gen_ms_le_0"}` 与 `{reason="completion_tokens_le_1"}`，且 `Valid=false` 的观测**也必须计数**。**由此对指标消费者产生一条报告义务（契约条款，不只是实现说明）**：任何引用 TPOT 分位的报告，都必须同时给出该面的**"剔除条数 / 总条数"**，而不是只给存活样本的分位数——被剔掉的是哪一类样本决定了 P99 的偏差方向，而幸存样本每一个都算得"对"，只看分位数无法判定。 | M11 / M2 | **高** | **已修** |
 
 > 本表保留已修项作为可追溯审计记录。后续改动仍须同步对应模块契约、部署资产与验证脚本。
 
@@ -298,6 +299,7 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 - D9：已修正误导性的默认值注释，保留经过消融确认的默认关闭行为。
 - D10：已统一 `cache_status` 的大小写口径为大写枚举。
 - D11：以 README/Compose 的 `16 / 200` 为唯一实验基准，同步代码默认值、本地启动器与初赛压测。
+- D12：`GenMS` 改为首/末 Token 时刻直接相减，删除 `QueueWaitMS` 与 `decodeMS = GenMS − QueueWaitMS`；回归由 `internal/api/projection_test.go` 的 `TestDecodeWindowDoesNotSubtractQueueWait`、`TestDecodeObservationInputHasNoQueueField`、`TestDecodeObservationIsTheOnlyTPOTSource`、`TestSingleTPOTComputationSite` 四项锁定（第 4 项机械扫描全仓生产源码，断言 TPOT 除法只剩一处）。判据是"同一条请求的 `tpot_pure_ms` 不再随 `queue_wait_ms` 变化"，而不是"分位数变大了"。
 
 ---
 

@@ -81,6 +81,22 @@ func (p *affinityProvider) prefixHash(body []byte) string {
 	return p.hash
 }
 
+// PrefixKey 实现 routing.PrefixKeyProvider（**M7 第 8 项方案的可选扩展**）。
+//
+// 调度器的"热点前缀份额上限 / 软归属"需要按**前缀**分组统计派发份额，
+// 而前缀哈希的定义在 M9（`ExtractPrefix`）、其入参规范化契约在 M8
+// （`NormalizeMessages`）。把哈希算在 M7 会与 M9 的定义漂移，因此由本适配器
+// ——唯一同时握有 M8 与 M9 的地方——把它暴露出去。
+//
+// 它**不改变** `Affinity` 的任何行为：同一个 `prefixHash` 缓存被两者共用，
+// 因此每个请求仍然只算一次规范化 + 哈希。
+func (p *affinityProvider) PrefixKey(body []byte) string {
+	if p == nil || p.dir == nil {
+		return ""
+	}
+	return p.prefixHash(body)
+}
+
 // Observe 在推理成功后记录亲和。
 //
 // 必须在**成功后**调用。若在请求发出时就记录，一次失败的推理也会留下
@@ -131,3 +147,7 @@ func (p *affinityProvider) Stats() prefix.Stats {
 
 // 编译期断言：适配器必须满足调度器的接口。
 var _ routing.AffinityProvider = (*affinityProvider)(nil)
+
+// 编译期断言：适配器必须满足调度器**可选**的前缀标识扩展（第 8 项方案的
+// 热点前缀治理依赖它；不实现时该层整体退化为不生效，而不是编译失败）。
+var _ routing.PrefixKeyProvider = (*affinityProvider)(nil)

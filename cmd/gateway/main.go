@@ -31,6 +31,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -154,6 +155,12 @@ func run() error {
 		// 决策日志开关：压测时关闭全量明细可降低日志开销。
 		sched.SetLogDecisions(cfg.Routing.LogDecisions == nil || *cfg.Routing.LogDecisions)
 
+		// 退出时释放调度器持有的后台资源：第 6 项的排队放行调度循环是
+		// 本进程里唯一由调度器起的 goroutine。未启用队列时是空操作，
+		// 但仍要调用——否则"优雅退出后 goroutine 数归零"这条检查
+		// 会因为一个没关的循环而失效。
+		defer sched.Close()
+
 		// 前缀亲和：把"哪些实例缓存了哪个前缀"的记忆注入调度器。
 		// 它只在动态调度下有意义——轮询基线不看成本函数，亲和无处生效。
 		if enabled, ttl, maxInst := cfg.PrefixOptions(); enabled {
@@ -276,6 +283,8 @@ func run() error {
 	// 装配多级缓存。
 	if cfg.Cache.Enabled {
 		cacheOpts := cache.DefaultOptions()
+		// L3 准入参数的装配结果，仅用于启动日志；L3 未启用时保持"没装配"这一事实。
+		l3AdmissionSummary := "off(l3_disabled)"
 		if cfg.Cache.L1.MaxEntries > 0 {
 			cacheOpts.L1Capacity = cfg.Cache.L1.MaxEntries
 		}
@@ -322,6 +331,14 @@ func run() error {
 			cacheOpts.Policy = p
 		}
 		if l3 := cfg.Cache.L3; l3 != nil && l3.Enabled {
+			// L3 的 13 个准入键（`stage1` 7 个 + `max_concurrent_queries` /
+			// `acquire_timeout_ms` / `min_stage2_budget_ms` / `fp_sample_capacity`
+			// + `breaker` 2 个）此前**一个字段都没有出现在这个字面量里**，
+			// 装配逻辑见 l3Stage1AndTuning 的注释。
+			l3Stage1Opts, l3TuningOpts := l3Stage1AndTuning(l3)
+			// 装配结果留一行给启动日志：这 13 个键此前是"校验通过但从不生效"的
+			// 状态，唯一能发现它的办法就是让生效值可见（同 routing_strategy_mode）。
+			l3AdmissionSummary = l3AdmissionDescription(l3Stage1Opts, l3TuningOpts)
 			cacheOpts.Semantic = &cache.SemanticOptions{
 				Enabled:              true,
 				Mode:                 l3.Mode,
@@ -345,6 +362,8 @@ func run() error {
 				Embedding:   cache.SemanticServiceOptions{Endpoint: l3.Embedding.Endpoint, Model: l3.Embedding.Model, APIKey: l3.Embedding.APIKey, Timeout: time.Duration(l3.Embedding.TimeoutMS) * time.Millisecond},
 				Reranker:    cache.SemanticServiceOptions{Endpoint: l3.Reranker.Endpoint, Model: l3.Reranker.Model, APIKey: l3.Reranker.APIKey, Timeout: time.Duration(l3.Reranker.TimeoutMS) * time.Millisecond},
 				VectorStore: cache.SemanticVectorStoreOptions{Driver: l3.VectorStore.Driver, Address: l3.VectorStore.Address, Collection: l3.VectorStore.Collection, APIKey: l3.VectorStore.APIKey},
+				Stage1:      l3Stage1Opts,
+				Tuning:      l3TuningOpts,
 			}
 		}
 
@@ -379,6 +398,18 @@ func run() error {
 			"l2_ttl":                     cacheOpts.L2TTL.String(),
 			"policy_note":                "temperature>0 与带工具调用的请求默认不缓存",
 			"l3_enabled":                 cacheOpts.Semantic != nil && cacheOpts.Semantic.Enabled,
+			// L3 准入参数的**装配结果**（归一化之前）。0 一律表示"配置里没写"。
+			//
+			// 这一行是被一次真实缺陷逼出来的：`cache.l3.stage1.*`、
+			// `max_concurrent_queries`、`acquire_timeout_ms`、
+			// `min_stage2_budget_ms`、`fp_sample_capacity`、`breaker.*` 这 13 个键
+			// 曾经"M0 解析 + Validate 校验 + example 文档齐全"却**从不生效**——
+			// 把 13 个键全部改成非默认值，运行时的生效参数逐字节不变，而配置
+			// 校验依然通过。压测报告里任何"按配置调优"的结论在那段时间都是
+			// 不可信的，因为没有任何一处能让"配了没生效"暴露出来。
+			//
+			// 只打印数值，不打印 endpoint / model / API Key（铁律 8）。
+			"l3_admission": l3AdmissionSummary,
 			"l3_mode": func() string {
 				if cacheOpts.Semantic == nil {
 					return "disabled"
@@ -447,7 +478,20 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 		alpha = 0.2
 	}
 
-	reg := registry.New(cfg, registry.Options{EWMAAlpha: alpha})
+	reg := registry.New(cfg, registry.Options{
+		EWMAAlpha: alpha,
+		// 长输出请求的判定阈值：与熔断阈值一样由调用方从 M0 读出后传入，
+		// 0 表示未配置，由 M4 用自己的默认值（256）接管。
+		LongOutputTokens: cfg.Collector.LongOutputTokens,
+		// 瞬时 TPOT 的平滑系数与观测窗口：它们决定"实时"到底有多实时，
+		// 属于信号口径，同样由调用方从 M0 读出后传入。
+		InstantTPOTAlpha: cfg.Routing.Progress.InstantAlpha,
+		TPOTWindow:       cfg.Routing.Progress.TPOTWindow,
+		// "块 → Token"的兜底折算系数（M6 单位修正）。0 = 不做折算，
+		// 此时不写单位正确的那一份瞬时 TPOT，`estimated_completion`
+		// 继续用块口径的值 —— 与引入本次修正之前逐位一致。
+		FallbackTokensPerChunk: cfg.Routing.Progress.FallbackTokensPerChunk,
+	})
 
 	// 调度配置：未在 YAML 中出现的项一律回落到经过斟酌的默认值，
 	// 使得最小配置也能得到合理行为。
@@ -460,6 +504,12 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 		Queue:           cfg.Routing.Weights.Queue,
 		ContextMismatch: cfg.Routing.Weights.ContextMismatch,
 		PrefixAffinity:  cfg.Routing.Weights.PrefixAffinity,
+		// decode 负载感知四项。配置里没写时它们是 0（关闭），
+		// 此时调度行为与引入这四项之前逐位一致。
+		TPOT:         cfg.Routing.Weights.TPOT,
+		DecodeQueue:  cfg.Routing.Weights.DecodeQueue,
+		DecodeTokens: cfg.Routing.Weights.DecodeTokens,
+		LongRequest:  cfg.Routing.Weights.LongRequest,
 	}
 	if cfg.Routing.MaxConcurrencyPerInstance > 0 {
 		sc.MaxConcurrencyPerInstance = cfg.Routing.MaxConcurrencyPerInstance
@@ -469,6 +519,18 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 	}
 	if cfg.Routing.QueueNormalize > 0 {
 		sc.QueueNormalize = cfg.Routing.QueueNormalize
+	}
+	// decode 负载的归一化上界同样只在配置给出正数时才覆盖默认值。
+	// 特别提醒 tpot_normalize_ms：它的默认值 50 是按 TPOT 的量级定的，
+	// 若误用 TTFT 的量级（数千毫秒），这一项会失去区分能力。
+	if cfg.Routing.TPOTNormalizeMS > 0 {
+		sc.TPOTNormalizeMS = cfg.Routing.TPOTNormalizeMS
+	}
+	if cfg.Routing.DecodeQueueNormalize > 0 {
+		sc.DecodeQueueNormalize = cfg.Routing.DecodeQueueNormalize
+	}
+	if cfg.Routing.DecodeTokensNormalize > 0 {
+		sc.DecodeTokensNormalize = cfg.Routing.DecodeTokensNormalize
 	}
 	if cfg.Routing.TieEpsilon > 0 {
 		sc.TieEpsilon = cfg.Routing.TieEpsilon
@@ -485,19 +547,685 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 		sc.Weights = routing.DefaultWeights()
 	}
 
+	// ---- 预计完成时间调度与三级过载门 ----
+	//
+	// 装配规则与上面几项完全一致：**配置没写就保留 M7 的默认值**，
+	// 只有显式给出正数才覆盖。策略名走 M0 的收敛方法，
+	// 因此"配置里没写"等价于 weighted_cost（既有的加权评分）。
+	sc.Strategy = cfg.RoutingStrategy()
+	if cfg.Routing.Estimate.DecodeCapacity > 0 {
+		sc.DecodeCapacity = cfg.Routing.Estimate.DecodeCapacity
+	}
+	if cfg.Routing.Estimate.DefaultOutputTokens > 0 {
+		sc.DefaultOutputTokens = cfg.Routing.Estimate.DefaultOutputTokens
+	}
+	if cfg.Routing.Estimate.MaxTokensScanBytes > 0 {
+		sc.MaxTokensScanBytes = cfg.Routing.Estimate.MaxTokensScanBytes
+	}
+
+	// 过载门从 M7 的默认阈值出发，逐字段用配置覆盖。
+	//
+	// **不整体替换**：只配了 token_budget_per_instance 的部署不应该因此
+	// 丢掉其余阈值的默认值——那会让迟滞的进入/恢复比例变成 0，
+	// 进而让状态机在阈值附近反复切换。
+	oc := routing.DefaultOverloadConfig()
+	oc.Enabled = cfg.Routing.Overload.Enabled
+	if v := cfg.Routing.Overload.TokenBudgetPerInstance; v > 0 {
+		oc.TokenBudgetPerInstance = v
+	}
+	if v := cfg.Routing.Overload.EnterRatio; v > 0 {
+		oc.EnterRatio = v
+	}
+	if v := cfg.Routing.Overload.ExitRatio; v > 0 {
+		oc.ExitRatio = v
+	}
+	if v := cfg.Routing.Overload.CongestEnterRatio; v > 0 {
+		oc.CongestEnterRatio = v
+	}
+	if v := cfg.Routing.Overload.CongestExitRatio; v > 0 {
+		oc.CongestExitRatio = v
+	}
+	if v := cfg.Routing.Overload.CongestedMaxOutputTokens; v > 0 {
+		oc.CongestedMaxOutputTokens = v
+	}
+	if v := cfg.Routing.Overload.DecodeQueueThreshold; v > 0 {
+		oc.DecodeQueueThreshold = v
+	}
+	if v := cfg.Routing.Overload.TPOTMedianRatio; v > 0 {
+		oc.TPOTMedianRatio = v
+	}
+	if v := cfg.Routing.Overload.TPOTMedianExitRatio; v > 0 {
+		oc.TPOTMedianExitRatio = v
+	}
+	if v := cfg.Routing.Overload.TPOTWorsenWindows; v > 0 {
+		oc.TPOTWorsenWindows = v
+	}
+	if v := cfg.Routing.Overload.KVCacheThreshold; v > 0 {
+		oc.KVCacheThreshold = v
+	}
+	if v := cfg.Routing.Overload.KVCacheExitRatio; v > 0 {
+		oc.KVCacheExitRatio = v
+	}
+	sc.Overload = oc
+
+	// 长短请求分池：从 M7 的建议默认值出发，逐字段用配置覆盖。
+	//
+	// 权重指针的语义在这里落地：配置里**没写**某一档（nil）时填 M7 的
+	// 建议权重。理由是分池一旦打开，"这一档用什么权重"必须有一个明确的
+	// 答案，而 nil 会让该档悄悄退回基础权重——那等于只开了一个没有作用的
+	// 开关。想让某一档沿用基础权重，显式把该档写成与 routing.weights
+	// 相同的值即可，这件事在配置里是可见的。
+	//
+	// 阈值与配额的覆盖规则与上面几段一致：0 表示"配置里没写"。
+	pool := routing.DefaultOutputPoolConfig()
+	pool.Enabled = cfg.Routing.OutputPools.Enabled
+	if v := cfg.Routing.OutputPools.ShortMaxTokens; v > 0 {
+		pool.ShortMaxTokens = v
+	}
+	if v := cfg.Routing.OutputPools.MediumMaxTokens; v > 0 {
+		pool.MediumMaxTokens = v
+	}
+	if v := cfg.Routing.OutputPools.XLongMinTokens; v > 0 {
+		pool.XLongMinTokens = v
+	}
+	if w := cfg.Routing.OutputPools.Weights.Short; w != nil {
+		converted := toRoutingWeights(*w)
+		pool.ShortWeights = &converted
+	}
+	if w := cfg.Routing.OutputPools.Weights.Medium; w != nil {
+		converted := toRoutingWeights(*w)
+		pool.MediumWeights = &converted
+	}
+	if w := cfg.Routing.OutputPools.Weights.Long; w != nil {
+		converted := toRoutingWeights(*w)
+		pool.LongWeights = &converted
+	}
+	if w := cfg.Routing.OutputPools.Weights.XLong; w != nil {
+		converted := toRoutingWeights(*w)
+		pool.XLongWeights = &converted
+	}
+	pool.XLongEndpoints = cfg.Routing.OutputPools.XLong.Endpoints
+	if v := cfg.Routing.OutputPools.XLong.TokenBudgetPerInstance; v > 0 {
+		pool.XLongTokenBudgetPerInstance = v
+	}
+	sc.OutputPools = pool
+
+	// 动态覆盖前缀亲和（第 5 项方案）。
+	//
+	// 从 M7 的默认值出发逐字段覆盖，与上面几段同一约定：0 表示"配置里没写"。
+	// `break_on_overload` 用指针表达"未写"：缺省为 **true**（第 5 项方案明确
+	// 要求"若实例过载则直接打破亲和"），显式写 false 才关闭那一条。
+	ao := routing.DefaultAffinityOverrideConfig()
+	ao.Enabled = cfg.Routing.AffinityOverride.Enabled
+	if v := cfg.Routing.AffinityOverride.ReduceRatio; v > 0 {
+		ao.ReduceRatio = v
+	}
+	if v := cfg.Routing.AffinityOverride.BreakRatio; v > 0 {
+		ao.BreakRatio = v
+	}
+	if v := cfg.Routing.AffinityOverride.FloorFactor; v > 0 {
+		ao.FloorFactor = v
+	}
+	if v := cfg.Routing.AffinityOverride.BreakOnOverload; v != nil {
+		ao.BreakOnOverload = *v
+	}
+	sc.AffinityOverride = ao
+
+	// 网关排队与背压（第 6 项方案）。
+	qc := routing.DefaultQueueConfig()
+	qc.Enabled = cfg.Routing.Queue.Enabled
+	if v := cfg.Routing.Queue.ShortCapacity; v > 0 {
+		qc.ShortCapacity = v
+	}
+	if v := cfg.Routing.Queue.LongCapacity; v > 0 {
+		qc.LongCapacity = v
+	}
+	if v := cfg.Routing.Queue.LongReservedShare; v > 0 {
+		qc.LongReservedShare = v
+	}
+	if v := cfg.Routing.Queue.MaxWaitMS; v > 0 {
+		qc.MaxWaitMS = v
+	}
+	if v := cfg.Routing.Queue.RetryIntervalMS; v > 0 {
+		qc.RetryIntervalMS = v
+	}
+	qc.TokenRatePerInstance = cfg.Routing.Queue.TokenRatePerInstance
+	qc.TokenBurstPerInstance = cfg.Routing.Queue.TokenBurstPerInstance
+	// 长请求老化阈值（M9）：0（默认）= 不启用，放行顺序与引入它之前一致。
+	qc.AgingMS = cfg.Routing.Queue.AgingMS
+	// 复检次数上限（缺陷 D2 —— 有效等待上限）：M0 只负责解析与校验，
+	// **装配在 M12**（`EffectiveQueueMaxRedispatchAttempts()` 是唯一权威）。
+	//
+	// 不接这一行，`routing.queue.max_redispatch_attempts` 永远不可达，
+	// 症状是"声明的等待上限（例如 2000ms）实际在 ~100ms 就被复检用尽拒掉"
+	// ——"配置被接受但从不生效"的又一实例，而且它会污染 TTFT 与 503 率。
+	if v := cfg.Routing.Queue.MaxRedispatchAttempts; v > 0 {
+		qc.MaxRedispatchAttempts = v
+	}
+	sc.Queue = qc
+
+	// 前缀收益单价的「可估计性下限」（M0 键 `routing.timing.min_prompt_tokens_for_unit_rate`）。
+	//
+	// 同一类接线：M0 只解析与校验，装配在 M12。0 = 未配置 ⇒ 保留 M7 的
+	// `DefaultMinPromptTokensForUnitRate`（16），因此不写这个键的行为与
+	// 引入它之前逐位一致；写了才生效。
+	// 它是缺陷 A4 的输入：`prompt_n` 很小时 `prompt_ms / prompt_n` 不是边际
+	// 单价（`prompt_n=1` 时是"每请求固定开销除以 1"），拿它计价会量纲错到
+	// 支配整条收益判据。判定本身在 M7 的 `TimingPolicy`，M12 只传值。
+	if v := cfg.Routing.Timing.MinPromptTokensForUnitRate; v > 0 {
+		sc.Timing.MinPromptTokensForUnitRate = v
+	}
+
+	// 容量感知评分（第 7 项）。
+	//
+	// 与上面几段同一约定：从 M7 的默认值出发逐字段用配置覆盖，0 表示
+	// "配置里没写"。本段**没有 Enabled**——开关是 sc.Strategy 是否为
+	// `capacity_aware`（第 526 行已装配），因此 OFF 面一次都不会读到这里。
+	//
+	// 例外是 `kv_pressure_threshold` 与 `tie_epsilon`：它们用**指针**表达三态
+	// （nil = 未配置 → 用 M7 默认；显式 0 = 关闭硬过滤 / 沿用基础 tie 值）。
+	// 若像其它键那样无条件赋值，`nil` 会被写成 0，于是"不写这一项"变成
+	// "显式关闭"——M7 的默认值 0.90 与 0.002 永远不可达，而且
+	// "这个部署到底开没开 KV 硬过滤"变成无法回答的问题。
+	cc := routing.DefaultCapacityConfig()
+	if v := cfg.Routing.Capacity.QueueWeight; v > 0 {
+		cc.QueueWeight = v
+	}
+	if v := cfg.Routing.Capacity.TokenWeight; v > 0 {
+		cc.TokenWeight = v
+	}
+	if v := cfg.Routing.Capacity.TargetTokens; v > 0 {
+		cc.TargetTokens = v
+	}
+	if v := cfg.Routing.Capacity.KVPenaltySlope; v > 0 {
+		cc.KVPenaltySlope = v
+	}
+	if v := cfg.Routing.Capacity.KVPressureThreshold; v != nil {
+		cc.KVPressureThreshold = *v
+	}
+	if v := cfg.Routing.Capacity.KVPressureExitThreshold; v > 0 {
+		cc.KVPressureExitThreshold = v
+	}
+	if v := cfg.Routing.Capacity.ThroughputAlpha; v > 0 {
+		cc.ThroughputAlpha = v
+	}
+	if v := cfg.Routing.Capacity.ThroughputTTLMS; v > 0 {
+		cc.ThroughputTTLMS = v
+	}
+	if v := cfg.Routing.Capacity.MinThroughput; v > 0 {
+		cc.MinThroughput = v
+	}
+	if v := cfg.Routing.Capacity.TieEpsilon; v != nil {
+		cc.TieEpsilon = *v
+	}
+	// 评分的扩展项（M10）：
+	//
+	//	score = work/capacity × kv_penalty
+	//	      + beta  × p95_tpot / p95_tpot_normalize_ms
+	//	      + gamma × predicted_wait_ms / queue_wait_normalize_ms
+	//	      + uncertainty_weight × (1 − confidence)
+	//
+	// **四个权重默认 0（关闭）**：M7 的 capacityScoreOf 里，权重为 0 时
+	// 每一项的贡献是**精确的 0**（不是"很小"），因此不配置时公式退化成
+	// 纯 `work/capacity × kv_penalty`，与引入扩展项之前逐位一致。
+	// 归一化参考与权重分开处理：参考值取 0 表示"用默认"，用它做分母
+	// 之前 M7 会兜底（见 normalizeCapacityConfig）。
+	if v := cfg.Routing.Capacity.BetaP95TPOT; v > 0 {
+		cc.BetaP95TPOT = v
+	}
+	if v := cfg.Routing.Capacity.P95TPOTNormalizeMS; v > 0 {
+		cc.P95TPOTNormalizeMS = v
+	}
+	if v := cfg.Routing.Capacity.GammaQueueWait; v > 0 {
+		cc.GammaQueueWait = v
+	}
+	if v := cfg.Routing.Capacity.QueueWaitNormalizeMS; v > 0 {
+		cc.QueueWaitNormalizeMS = v
+	}
+	if v := cfg.Routing.Capacity.UncertaintyWeight; v > 0 {
+		cc.UncertaintyWeight = v
+	}
+	sc.Capacity = cc
+
+	// 网关准入（第 8 项）。
+	//
+	// 三项预算**逐字段**覆盖 Default：只写了 max_decode_streams 的实例
+	// 不应该因此丢掉 Default 里的 Token 预算——那会让"我只改了一项"变成
+	// "另外两项被静默取消限制"。修正动作与 M7 的 BudgetFor 完全一致，
+	// 两处必须同口径，否则配置里看到的与生效的不是同一份。
+	adm := routing.DefaultAdmissionConfig()
+	adm.Enabled = cfg.Routing.Admission.Enabled
+	adm.Default = routing.AdmissionBudget{
+		MaxInflightRequests:       cfg.Routing.Admission.Default.MaxInflightRequests,
+		MaxWaitingRequests:        cfg.Routing.Admission.Default.MaxWaitingRequests,
+		MaxInflightTokens:         cfg.Routing.Admission.Default.MaxInflightTokens,
+		MaxDecodeStreams:          cfg.Routing.Admission.Default.MaxDecodeStreams,
+		ReservedDecodeStreamsLong: cfg.Routing.Admission.Default.ReservedDecodeStreamsLong,
+	}
+	if len(cfg.Routing.Admission.Overrides) > 0 {
+		overrides := make(map[string]routing.AdmissionBudget, len(cfg.Routing.Admission.Overrides))
+		for id, b := range cfg.Routing.Admission.Overrides {
+			overrides[id] = routing.AdmissionBudget{
+				MaxInflightRequests:       b.MaxInflightRequests,
+				MaxWaitingRequests:        b.MaxWaitingRequests,
+				MaxInflightTokens:         b.MaxInflightTokens,
+				MaxDecodeStreams:          b.MaxDecodeStreams,
+				ReservedDecodeStreamsLong: b.ReservedDecodeStreamsLong,
+			}
+		}
+		adm.Overrides = overrides
+	}
+	if cfg.Routing.Admission.Fallback != "" {
+		adm.Fallback = cfg.Routing.Admission.Fallback
+	}
+	sc.Admission = adm
+
+	// 按后端 × 输出档位公平调度（第 9 项）。
+	fs := routing.DefaultFairShareConfig()
+	fs.Enabled = cfg.Routing.FairShare.Enabled
+	if v := cfg.Routing.FairShare.Quantum; v > 0 {
+		fs.Quantum = v
+	}
+	if len(cfg.Routing.FairShare.InstanceWeights) > 0 {
+		w := make(map[string]float64, len(cfg.Routing.FairShare.InstanceWeights))
+		for id, v := range cfg.Routing.FairShare.InstanceWeights {
+			w[id] = v
+		}
+		fs.InstanceWeights = w
+	}
+	sc.FairShare = fs
+
+	// 每后端动态并发控制（AIMD）与尾延迟保护。
+	//
+	// 与上面几段同一约定：从 M7 的默认值出发逐字段覆盖，0 表示"配置里没写"。
+	// `baseline_p99_ms` 是例外：**0 是有意义的取值**（"用该实例自己的 EWMA
+	// 作基线，即自相对判据"），因此无条件传递——规范要求把 OFF 面实测的
+	// P99 写在配置里，那正是"基线不自我引用"的表达方式。
+	ac := routing.DefaultAdaptiveConcurrencyConfig()
+	ac.Enabled = cfg.Routing.Adaptive.Enabled
+	if v := cfg.Routing.Adaptive.MinSlots; v > 0 {
+		ac.MinSlots = v
+	}
+	if v := cfg.Routing.Adaptive.MaxSlots; v > 0 {
+		ac.MaxSlots = v
+	}
+	if v := cfg.Routing.Adaptive.InitialSlots; v > 0 {
+		ac.InitialSlots = v
+	}
+	if v := cfg.Routing.Adaptive.DecreaseFactor; v > 0 {
+		ac.DecreaseFactor = v
+	}
+	if v := cfg.Routing.Adaptive.IncreaseStep; v > 0 {
+		ac.IncreaseStep = v
+	}
+	if v := cfg.Routing.Adaptive.CooldownMS; v > 0 {
+		ac.CooldownMS = v
+	}
+	if v := cfg.Routing.Adaptive.WorsenWindows; v > 0 {
+		ac.WorsenWindows = v
+	}
+	ac.BaselineTailMS = cfg.Routing.Adaptive.BaselineTailMS
+	if len(cfg.Routing.Adaptive.BaselineTailByInstance) > 0 {
+		byInst := make(map[string]float64, len(cfg.Routing.Adaptive.BaselineTailByInstance))
+		for id, v := range cfg.Routing.Adaptive.BaselineTailByInstance {
+			byInst[id] = v
+		}
+		ac.BaselineTailByInstance = byInst
+	}
+	if v := cfg.Routing.Adaptive.TargetUtilization; v > 0 {
+		ac.TargetUtilization = v
+	}
+	if v := cfg.Routing.Adaptive.TailAlpha; v > 0 {
+		ac.TailAlpha = v
+	}
+	sc.Adaptive = ac
+
+	tg := routing.DefaultTailGuardConfig()
+	tg.Enabled = cfg.Routing.TailGuard.Enabled
+	if v := cfg.Routing.TailGuard.TriggerRatio; v > 0 {
+		tg.TriggerRatio = v
+	}
+	if v := cfg.Routing.TailGuard.RecoveryRatio; v > 0 {
+		tg.RecoveryRatio = v
+	}
+	if v := cfg.Routing.TailGuard.WorsenWindows; v > 0 {
+		tg.WorsenWindows = v
+	}
+	if v := cfg.Routing.TailGuard.HoldMS; v > 0 {
+		tg.HoldMS = v
+	}
+	sc.TailGuard = tg
+
+	// 放大守卫：与尾保护互补的一层（看"在途是不是越过了放大拐点"，
+	// 而不是"尾延迟有没有恶化"）。默认关闭。
+	ag := routing.DefaultAmplificationGuardConfig()
+	ag.Enabled = cfg.Routing.AmplificationGuard.Enabled
+	if v := cfg.Routing.AmplificationGuard.KneeInflight; v > 0 {
+		ag.KneeInflight = v
+	}
+	if v := cfg.Routing.AmplificationGuard.TriggerRatio; v > 0 {
+		ag.TriggerRatio = v
+	}
+	if v := cfg.Routing.AmplificationGuard.RecoveryRatio; v > 0 {
+		ag.RecoveryRatio = v
+	}
+	if v := cfg.Routing.AmplificationGuard.WorsenWindows; v > 0 {
+		ag.WorsenWindows = v
+	}
+	if v := cfg.Routing.AmplificationGuard.HoldMS; v > 0 {
+		ag.HoldMS = v
+	}
+	sc.AmplificationGuard = ag
+
+	// 服务曲线 + 双预算 slack（`strategy: service_curve`）。
+	//
+	// 与上面几段同一约定：从 M7 的默认值出发逐字段用配置覆盖，0 表示
+	// "配置里没写"。本段**没有 Enabled**——开关是 sc.Strategy 是否为
+	// `service_curve`（前面已装配），因此 OFF 面一次都不会读到这里。
+	//
+	// 这一段此前不可达：`routing.strategy: service_curve` 会被 Validate
+	// 拒绝，而 M7 那些参数没有 YAML 标签。结果是服务曲线子系统在生产里
+	// **测量但不决策**——`weighted_cost` 下照常采集单元格样本并写进
+	// `?explain=`，而"按预测耗时与按档预算选点"的那半段永远跑不到。
+	applyServiceCurveConfig(&sc, cfg.Routing.ServiceCurve)
+
 	estimator := estimate.New()
 	sched, err := routing.NewScheduler(sc, reg, estimator)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("调度器配置非法: %w", err)
 	}
 
+	// 调度策略与三级过载门的生效状态。
+	//
+	// 单独记一条结构化日志，是因为这两个开关直接决定"这轮压测用的是哪套
+	// 调度"，而它们在 YAML 里是分散的（strategy、overload.enabled）。
+	// 事后翻日志时必须能一眼确认，而不是回去逐字读配置文件。
+	logger.Info("routing_strategy_mode", map[string]any{
+		"strategy":         sc.Strategy,
+		"overload_enabled": sc.Overload.Enabled,
+		"token_budget":     sc.Overload.TokenBudgetPerInstance,
+		"decode_capacity":  sc.DecodeCapacity,
+		"enter_ratio":      sc.Overload.EnterRatio,
+		"exit_ratio":       sc.Overload.ExitRatio,
+		// 长短请求分池的生效形态。它是四个分散字段（开关、三个阈值、
+		// 超长档池与配额）的组合结果，事后翻日志时必须能一眼确认
+		// "这轮实验到底开没开分池、超长档限制在哪些实例上"。
+		"output_pools": sc.OutputPools.PoolDescription(),
+		// 第 5 项：动态覆盖前缀亲和的生效形态（两个倍数阈值 + 降权幅度）。
+		// 与分池同理——三个阈值分散在配置里，"这轮到底按什么阈值削亲和"
+		// 必须能一眼确认，否则压测结果无法解释。
+		"affinity_override": sc.AffinityOverride.AffinityOverrideDescription(),
+		// 第 6 项：网关排队与背压的生效形态（队列容量、保留份额、
+		// 等待上限、每实例 Token 速率）。
+		"queue": sc.Queue.QueueDescription(),
+		// 第 7 项：容量感知评分的生效形态（work 的三个权重、KV 软/硬阈值、
+		// 吞吐估计的平滑与保鲜期、收窄后的 tie 阈值）。未选 capacity_aware
+		// 策略时打印 `off(...)`——它同时证明"这一轮没有读这段配置"。
+		"capacity": sc.Capacity.CapacityDescription(sc.Strategy),
+		// 第 8 项：网关准入的生效形态（三项预算 + 按实例覆盖 + 回退策略）。
+		"admission": sc.Admission.AdmissionDescription(),
+		// 第 9 项：按后端 × 输出档位公平调度的生效形态。
+		"fair_share": sc.FairShare.FairShareDescription(),
+		// 每后端动态并发（AIMD）与尾延迟保护的生效形态。
+		// 它们的槽位上下界、冷却、连续窗口数与基线都直接影响"这轮实验把
+		// 并发压到了多少"，因此和排队/分池一样必须能一眼确认。
+		"adaptive":   sc.Adaptive.AdaptiveDescription(),
+		"tail_guard": sc.TailGuard.TailGuardDescription(),
+		// 放大守卫：它回答的是"在途并发有没有越过后端的放大拐点，
+		// 而且尾延迟确实随之上升"。未启用时打印 off，同样是
+		// "这一轮没有读这段配置"的证据。
+		"amplification_guard": sc.AmplificationGuard.AmplificationGuardDescription(),
+		// 第 10 项：服务曲线 + 双预算 slack 的生效形态（窗口、拐点判据、
+		// 两个预算比例、派发开销、按档基线来源）。未选 service_curve 策略时
+		// 打印 `off(strategy=...)`——它同时证明"这一轮没有读这段配置"。
+		//
+		// 这一行是本次把该策略接上 YAML 的必要配套：M7 的
+		// `normalizeServiceCurveConfig` 会把 0 补成默认值，
+		// 因此"配了 0.70 结果生效 0.80"这类事只有读生效值才能发现。
+		"service_curve": sc.ServiceCurve.ServiceCurveDescription(sc.Strategy),
+	})
+
 	colCfg := collector.DefaultConfig()
 	healthInterval, metricsInterval := cfg.CollectorIntervals()
 	colCfg.HealthInterval = healthInterval
 	colCfg.MetricsInterval = metricsInterval
+	// 指标标签过滤口径透传：为空时采集器沿用默认口径
+	// （model_name = 实例的 backend_model），行为与改动前一致。
+	//
+	// 需要它才能修好"后端标签值与 backend_model 不一致 → 每一条样本都被
+	// 静默筛掉"这类环境问题，而不用改代码或改后端。
+	colCfg.MetricsLabelFilters = cfg.Collector.MetricsLabelFilters
 	col := collector.New(colCfg, reg, breakerCfg, logger)
 
 	return reg, sched, col, nil
+}
+
+// l3Stage1AndTuning 把 `cache.l3` 下那 13 个准入键装配成 M8 的第一阶段参数
+// （`Stage1Options`）与第二阶段准入参数（`SemanticTuningOptions`）。
+//
+// # 为什么需要这个函数
+//
+// 这 13 个键 = `stage1.enabled` / `local_budget_us` / `index_refresh_ms` /
+// `index_max_entries` / `posting_fanout` / `repeat_miss_ttl_ms` /
+// `repeat_miss_capacity`（7 个）+ `max_concurrent_queries` / `acquire_timeout_ms` /
+// `min_stage2_budget_ms` / `fp_sample_capacity`（4 个）+ `breaker.failure_threshold` /
+// `breaker.open_ms`（2 个）。它们此前**一个字段都没有被装配**：M0 解析它们、
+// `Validate` 对它们做非负与跨字段校验、`config.example.yaml` 也为它们写了文档，
+// 而组合根从不拷贝。结果是"配置校验通过"与"配置生效"完全无关——实测把 13 个键
+// 全部设成非默认值后，运行时的生效参数逐字节不变（只有启动横幅里的配置路径不同）。
+//
+// # 逐字段用"配置里写了没有"覆盖，而不是从 M8 的 Default*() 出发
+//
+// M0 的约定是"数值键 0 = 未配置"（负数是非法值，加载即失败），因此未配置必须
+// **保持 0**、由 M8 的 normalizeSemanticTuning 决定兜底结果，这样装配后的行为
+// 与本次装配之前逐位一致。特别地 `stage1.index_max_entries` 的兜底是
+// **上下文相关**的（0 → `opts.MaxEntries`，不是常量 10000）：预先写 10000 会把
+// 既有部署的本地索引容量从 `max_entries` 悄悄改成 10000，而既有部署从未表示过
+// 这个意思。同理 `stage1.enabled` 必须保留 nil 指针（nil = 交给 M8 取默认开启，
+// 显式 false = 单阶段消融基线），折叠成 bool 会让这两者不可区分。
+//
+// 只有两处例外，都在下面单独注明：
+//
+//	`repeat_miss_ttl_ms`：0 是**合法取值**（关闭负缓存），因此无条件写入。
+//	`min_stage2_budget_ms`：0 在 M0 里是"未配置"、`config.example.yaml` 写明
+//	  "由 M8 默认值接管（20ms）"，但 M8 的判据是 `MinStage2Budget < 0`，
+//	  **放过 0**，兜底因此失效；而预算门自己的判据是 `> 0`，于是生效值 0
+//	  让"剩余 deadline 够不够"这道门永远处在关闭状态。所以这一项在未配置时
+//	  必须显式写入 M8 的默认值（取自 DefaultSemanticTuning，不硬编码），
+//	  否则"文档写 20ms、生效 0s、门从来没检查过预算"会一直成立。
+func l3Stage1AndTuning(l3 *config.SemanticCacheConfig) (cache.Stage1Options, cache.SemanticTuningOptions) {
+	var s1 cache.Stage1Options
+	var tuning cache.SemanticTuningOptions
+
+	// —— 第一阶段：本地候选规划（7 个键）——
+	if v := l3.Stage1.Enabled; v != nil {
+		s1.Enabled = v
+	}
+	if v := l3.Stage1.LocalBudgetUS; v > 0 {
+		s1.LocalBudget = time.Duration(v) * time.Microsecond
+	}
+	if v := l3.Stage1.IndexRefreshMS; v > 0 {
+		s1.IndexRefresh = time.Duration(v) * time.Millisecond
+	}
+	if v := l3.Stage1.IndexMaxEntries; v > 0 {
+		s1.IndexMaxEntries = v
+	}
+	if v := l3.Stage1.PostingFanout; v > 0 {
+		s1.PostingFanout = v
+	}
+	// 0 在这里是有意义的运营取值（关闭负缓存），且 M8 对它没有兜底，
+	// 因此无条件写入：用 `> 0` 守卫会把它写成"永远不赋值"，两者当前恰好等价，
+	// 但那样代码就不再表达"0 是运营值"这件事，下一个人会把它当成缺省。
+	s1.RepeatMissTTL = time.Duration(l3.Stage1.RepeatMissTTLMS) * time.Millisecond
+	if v := l3.Stage1.RepeatMissCapacity; v > 0 {
+		s1.RepeatMissCapacity = v
+	}
+
+	// —— 第二阶段准入：有界并发、预算门、诊断容量（4 个键）——
+	if v := l3.MaxConcurrentQueries; v > 0 {
+		tuning.MaxConcurrentQueries = v
+	}
+	if v := l3.AcquireTimeoutMS; v > 0 {
+		tuning.AcquireTimeout = time.Duration(v) * time.Millisecond
+	}
+	// 预算门：**这是本段唯一"0 是合法运营取值"的键**，因此 M0 用指针表达
+	// 三态，而这里**不能用 `> 0` 守卫**：
+	//
+	//	nil  = 配置里没写 → 写 M8 的默认值（`DefaultSemanticTuning()`，20ms）
+	//	&0   = 显式关闭预算门（`admitStage2` 的判据正是 `> 0`）
+	//	&n>0 = 显式门槛
+	//
+	// 修前这里只写默认值、再按 `> 0` 覆盖，于是 `min_stage2_budget_ms: 0`
+	// 与"不写"装配出**同一个值** ⇒ "关掉预算门"这个合法运行点无法从 YAML
+	// 表达。M8 的归一化**特意用 `< 0` 而不是 `<= 0`**（其余准入键是 `<= 0`）
+	// 就是为了保住 0 这个语义，所以"0 被吞"的根因在 M0 分不出"没写"与
+	// "写了 0"，不在 M8。
+	//
+	// 另注：**先写默认值再按需覆盖**是必需的——M8 的 `< 0` 判据不会替 0
+	// 兜底，不补默认值就等于把门永久关着。
+	tuning.MinStage2Budget = cache.DefaultSemanticTuning().MinStage2Budget
+	if v := l3.MinStage2BudgetMS; v != nil {
+		tuning.MinStage2Budget = time.Duration(*v) * time.Millisecond
+	}
+	if v := l3.FPSampleCapacity; v > 0 {
+		tuning.FPSampleCapacity = v
+	}
+
+	// —— L3 三个外部依赖的熔断（2 个键）——
+	// `Tuning.AnswerDriftCapacity` 刻意不在这里赋值：它至今**没有 M0 键**，
+	// 因此"配不上"不是缺陷；要不要给它一个键是另一个决定，不在本次范围内。
+	if v := l3.Breaker.FailureThreshold; v > 0 {
+		tuning.Breaker.FailureThreshold = v
+	}
+	if v := l3.Breaker.OpenMS; v > 0 {
+		tuning.Breaker.Open = time.Duration(v) * time.Millisecond
+	}
+
+	return s1, tuning
+}
+
+// l3AdmissionDescription 把装配出来的 L3 准入参数拼成一行，供启动日志确认。
+//
+// 存在的理由与 `routing_strategy_mode` 里那一串 `*Description()` 相同，但这一处
+// 更硬：这 13 个键此前从未被装配，而 M0 的校验与 `config.example.yaml` 的文档
+// 都写着它们，"配置里写了"与"运行时长这样"在那段时间里是两件无关的事。
+// 一行生效值让"配了没生效"第一次成为可观测事实，而不是要读源码才能发现。
+//
+// 只打印数值：endpoint / model / API Key 一概不进日志（铁律 8）。
+func l3AdmissionDescription(s1 cache.Stage1Options, t cache.SemanticTuningOptions) string {
+	// nil 必须与 false 分开打印：前者是"配置里没写"（M8 取默认开启），
+	// 后者是显式的单阶段消融基线，把两者印成同一个字会让日志失去意义。
+	enabled := "unset"
+	if s1.Enabled != nil {
+		enabled = strconv.FormatBool(*s1.Enabled)
+	}
+	return fmt.Sprintf(
+		"stage1.enabled=%s stage1.local_budget=%s stage1.index_refresh=%s stage1.index_max_entries=%d stage1.posting_fanout=%d stage1.repeat_miss_ttl=%s stage1.repeat_miss_capacity=%d | max_concurrent_queries=%d acquire_timeout=%s min_stage2_budget=%s fp_sample_capacity=%d breaker.failure_threshold=%d breaker.open=%s",
+		enabled, s1.LocalBudget, s1.IndexRefresh, s1.IndexMaxEntries, s1.PostingFanout,
+		s1.RepeatMissTTL, s1.RepeatMissCapacity,
+		t.MaxConcurrentQueries, t.AcquireTimeout, t.MinStage2Budget, t.FPSampleCapacity,
+		t.Breaker.FailureThreshold, t.Breaker.Open)
+}
+
+// applyServiceCurveConfig 把 `routing.service_curve` 的运营取值叠加到 M7 的
+// 调度配置上。
+//
+// # 为什么只覆盖"配置里写了的项"
+//
+// 起点是 `routing.DefaultConfig()`（`ServiceCurve` 是零值），而 M7 的
+// `NewScheduler` 随后会调 `normalizeServiceCurveConfig` 逐字段补齐默认值。
+// 因此"没写"必须**保持 0**、让 M7 去填——这样缺省配置的路由行为与引入本段
+// 之前逐位一致，而 M7 的默认值仍然只有一个真相来源（铁律 6）。
+//
+// # 为什么有三个指针键
+//
+// `window_ttl_ms` / `knee_slope_default` / `tie_epsilon` 的 0 是**合法且与
+// "没写"不同**的运营取值（不过期 / 不建模放大 / 沿用 `routing.tie_epsilon`）。
+// 它们一旦用普通数值，`nil` 与"显式 0"就会被折成同一个值：
+//
+//	用 `> 0` 守卫 ⇒ 显式 0 到不了运行时，"0 = 不过期"永远配不出来；
+//	无条件赋值   ⇒ "没写"被写成 0，M7 的 60000ms / 0.08 / 0.02 永远不可达。
+//
+// 两种写法都制造"配置项看起来生效、实际被零值吃掉"，因此这一处必须用指针
+// 表达三态——与 `CumulativeShareMargin`、`capacity.kv_pressure_threshold`
+// 是同一处置方式。
+//
+// # 为什么单独一个函数
+//
+// M0 与 M7 各有一份结构（M0 是纯数据模块，按依赖方向不能 import M7）。
+// 这份字段对应关系只在这里出现一次，并且能被 cmd/gateway 的单测直接调用验证
+// "运营值确实到了运行时的那个字段"，而不是靠读这两份结构去猜。
+func applyServiceCurveConfig(sc *routing.Config, c config.RoutingServiceCurveConf) {
+	if sc == nil {
+		return
+	}
+	if c.WindowSamples > 0 {
+		sc.ServiceCurve.WindowSamples = c.WindowSamples
+	}
+	if c.WindowTTLMS != nil {
+		sc.ServiceCurve.WindowTTLMS = *c.WindowTTLMS
+	}
+	if c.MinSamples > 0 {
+		sc.ServiceCurve.MinSamples = c.MinSamples
+	}
+	if c.KneeTolerance > 0 {
+		sc.ServiceCurve.KneeTolerance = c.KneeTolerance
+	}
+	if c.KneeSlopeDefault != nil {
+		sc.ServiceCurve.KneeSlopeDefault = *c.KneeSlopeDefault
+	}
+	// 0 = 复用 amplification_guard.knee_inflight，与"没写"同值，故用普通数值。
+	if c.KneeFallbackStreams > 0 {
+		sc.ServiceCurve.KneeFallbackStreams = c.KneeFallbackStreams
+	}
+	// 0 = 不建模派发开销，同样与"没写"同值。它必须由实测定标给出，
+	// 没标定就不该凭空填数。
+	if c.MaxAmplification > 0 {
+		sc.ServiceCurve.MaxAmplification = c.MaxAmplification
+	}
+	if c.TTFTBudgetRatio > 0 {
+		sc.ServiceCurve.TTFTBudgetRatio = c.TTFTBudgetRatio
+	}
+	if c.TPOTBudgetRatio > 0 {
+		sc.ServiceCurve.TPOTBudgetRatio = c.TPOTBudgetRatio
+	}
+	if c.GatewayDispatchOverheadMS > 0 {
+		sc.ServiceCurve.GatewayDispatchOverheadMS = c.GatewayDispatchOverheadMS
+	}
+	// 空/缺省表示"没有任何按档基线"，此时 M7 按「冻结 → 窗口临时值 →
+	// 候选参考量」三级回退并把来源记进 budget_source。因此只有非空才覆盖。
+	if len(c.BaselineTTFTP99MS) > 0 {
+		sc.ServiceCurve.BaselineTTFTP99MS = c.BaselineTTFTP99MS
+	}
+	if len(c.BaselinePureTPOTP99MS) > 0 {
+		sc.ServiceCurve.BaselinePureTPOTP99MS = c.BaselinePureTPOTP99MS
+	}
+	if c.BaselineWarmupSamples > 0 {
+		sc.ServiceCurve.BaselineWarmupSamples = c.BaselineWarmupSamples
+	}
+	if c.TieEpsilon != nil {
+		sc.ServiceCurve.TieEpsilon = *c.TieEpsilon
+	}
+}
+
+// toRoutingWeights 把 M0 的权重结构转成 M7 的权重结构。
+//
+// 两个结构字段一一对应但类型不同（M0 是纯数据结构、不依赖任何业务模块，
+// M7 自己定义成本函数的权重）。把转换点集中在装配层是刻意的：
+// 跨模块的字段对应关系只在这里出现一次，不会散落到业务模块里。
+func toRoutingWeights(w config.RoutingWeights) routing.Weights {
+	return routing.Weights{
+		GPU:             w.GPU,
+		Concurrency:     w.Concurrency,
+		EWMATTFT:        w.EWMATTFT,
+		Queue:           w.Queue,
+		ContextMismatch: w.ContextMismatch,
+		PrefixAffinity:  w.PrefixAffinity,
+		TPOT:            w.TPOT,
+		DecodeQueue:     w.DecodeQueue,
+		DecodeTokens:    w.DecodeTokens,
+		LongRequest:     w.LongRequest,
+	}
 }
 
 // resolveAbsolutePath 把外部传入的路径解析为已校验的绝对路径。

@@ -144,15 +144,52 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 | `context_window_tokens` | 启用时正整数；样例 32768 | 标定上下文窗口，单位 token；不应由实现写死。 |
 | `chunk_tokens` / `chunk_overlap_tokens` | 正整数 / 非负整数，且 overlap < chunk；样例 2048 / 256 | Context Profile 的分块长度与重叠量，单位 token。 |
 | `dense_candidates` / `sparse_candidates` / `fused_candidates` / `rerank_candidates` | 正整数；样例 20 / 20 / 10 / 5 | Dense、BM25、RRF 融合和交叉重排的候选上限；必须满足 `fused <= dense + sparse` 且 `rerank <= fused`。 |
-| `query_budget_ms` | 启用时正整数；样例 80 | 查询侧检索、融合与重排共享的延迟预算，超时必须 failure-open 回源。 |
+| `query_budget_ms` | 启用时正整数；样例 **45**（本契约改动前为 80；`config.dev.yaml` 由 3000 收紧） | 查询侧检索、融合与重排共享的延迟预算，超时必须 failure-open 回源。**它必须小于安全门禁的硬门槛「L3 查询 P95 ≤ 50 ms」**（该 P95 取自 `X-Semantic-Query-Ms`），否则预算内的慢查询会被门禁直接判 FAIL；45 留 5ms 给计数、时钟与 JSON 抖动。 |
 | `profile_queue_capacity` | 启用时正整数；样例 1024 | 异步 Context Profile 队列容量；满时丢弃本次 profile，而不是阻塞请求主链路。 |
 | `max_entries` / `ttl_seconds` | 启用时正整数；样例 10000 / 86400 | L3 元数据条目上限与保留时长（秒）。实际索引驱动的淘汰细节由 M8 实现，但不得忽略这两个上界。 |
 | `shadow_sample_ratio` | `[0,1]`；样例 1 | 符合资格的请求进入 shadow 评估的抽样比例；只影响观测成本，不影响语义正确性。 |
 | `score.question` / `evidence` / `session` / `slots` | 非负有限数；启用时四项之和必须为 1；样例 0.35 / 0.35 / 0.15 / 0.15 | 四项证据约束分数的权重。 |
 | `score.threshold` / `margin` | `(0,1]`；样例 0.92 / 0.08 | Top-1 总分阈值与 Top-1 对 Top-2 的最小安全间隔；任一不足都必须回源。 |
-| `embedding.endpoint` / `model` / `timeout_ms` | 启用时 endpoint（`http`/`https`）、model 非空，timeout 正整数；样例 50ms | 查询与异步 profile 的向量服务。`api_key` 必须用环境变量注入。 |
+| `embedding.endpoint` / `model` / `timeout_ms` | 启用时 endpoint（`http`/`https`）、model 非空，timeout 正整数；样例 **15ms**（改动前 50；`config.dev.yaml` 由 3000 收紧） | 查询与异步 profile 的向量服务。`api_key` 必须用环境变量注入。15ms ≈ 4× 本机复用连接后的 embedding p95（3.8ms）：吸收抖动，又不吃掉 45ms 预算。 |
 | `vector_store.driver` | `memory` / `qdrant` | `memory` 只允许 `shadow` 开发与单测；`enforce` 必须为 `qdrant`，并提供 `address`、`collection`。`api_key` 必须用环境变量注入。 |
-| `reranker.endpoint` / `model` / `timeout_ms` | 启用时 endpoint（`http`/`https`）、model 非空，timeout 正整数；样例 50ms | Top-N 交叉重排服务；`api_key` 必须用环境变量注入。 |
+| `reranker.endpoint` / `model` / `timeout_ms` | 启用时 endpoint（`http`/`https`）、model 非空，timeout 正整数；样例 **25ms**（改动前 50；`config.dev.yaml` 由 3000 收紧） | Top-N 交叉重排服务；`api_key` 必须用环境变量注入。⚠️ 本机 2 docs 重排 p50 为 34.2ms，**大于** 25ms —— 本地 CPU 重排服务在该超时下会失败并 failure-open 回源（只损失命中，不影响正确性）。25ms 是为了把「embedding + 重排」压进 45ms 预算而取的上界。 |
+| `stage1.enabled` | **指针语义**：缺失 = 采用 M8 默认策略（**开启**）；显式 `false` = 关闭第一阶段 | L3 第一阶段（纯本地候选规划，零网络）的开关。显式关闭 = 改造前的**单阶段消融基线**，A/B 验收靠它证明「两阶段没有偷走召回」。 |
+| `stage1.local_budget_us` | 非负整数；0 → M8 默认 2000（2ms） | 第一阶段本地计算的硬上界（微秒）。超预算即升级到第二阶段——本地阶段**不许**变成新的瓶颈。 |
+| `stage1.index_refresh_ms` | 非负整数；0 → M8 默认 30000 | 本地索引的新鲜度窗口（毫秒），同时是多副本写入可见性的上界。超过它未刷新即不再允许「确定无候选」的判定（改为升级）。**显式配置时必须小于 `ttl_seconds` 折算出的毫秒数**。 |
+| `stage1.index_max_entries` | 非负整数；0 → 沿用 `max_entries` | 本地索引的条目上限。索引只保存键、关键词、槽位与 metadata，**不保存向量与答案**。 |
+| `stage1.posting_fanout` | 非负整数；0 → M8 默认 64 | 关键词候选集的上限。超过它说明索引粒度不足（本地剪枝会退化成另一份近似检索），升级到第二阶段。 |
+| `stage1.repeat_miss_ttl_ms` | 非负整数；**0 = 关闭（默认）** | 「同一围栏 + 同一问题刚判过不命中」的负缓存时长（毫秒）。**0 是有意义的取值**：它天然是漏召回的来源（期间新写入的条目本可命中），只有在 A/B 逐条蕴含验收通过后才允许打开。 |
+| `stage1.repeat_miss_capacity` | 非负整数；0 → M8 默认 4096 | 负缓存容量，只在 `repeat_miss_ttl_ms > 0` 时被用到。 |
+| `max_concurrent_queries` | 非负整数；0 → M8 默认 16 | L3 查询（第二阶段）的并发上限。防止一次压测把 embedding / 重排服务打爆，反过来拖长所有未命中请求。 |
+| `acquire_timeout_ms` | 非负整数；0 → M8 默认 2 | 等一个并发槽位的上限（毫秒）。拿不到槽位**立即回源，绝不排队**。显式配置时必须小于 `query_budget_ms`。 |
+| `min_stage2_budget_ms` | 非负整数；**⚠️ 0 在当前 M8 实现里等于「关闭这道门」，不是 20ms** —— 见下方「零值语义」的**例外**说明 | 进入第二阶段前要求的**客户端剩余 deadline**（毫秒）。小于它意味着这次查询几乎必然超时，此时回源优于等一个注定超时的查询。显式配置时必须小于 `query_budget_ms`。 |
+| `fp_sample_capacity` | 非负整数；0 → M8 默认 64 | false positive 脱敏样本环的容量。样本**只含哈希与分数**，绝不含提示词或答案原文（铁律 8）。 |
+| `breaker.failure_threshold` | 非负整数；0 → M8 默认 5 | L3 依赖（embedding / 向量库 / 重排）连续失败多少次打开熔断。它守的是 M8 自己的依赖，**不是** M4 的实例熔断。 |
+| `breaker.open_ms` | 非负整数；0 → M8 默认 3000 | 熔断打开时长（毫秒），到期放一条探测（半开）。打开期间 `skips.breaker_open` 必须可见——故障期的命中损失必须能被看见。 |
+
+**`cache.l3` 新增键的零值语义**：上表中 `stage1.*`、`max_concurrent_queries`、`acquire_timeout_ms`、`fp_sample_capacity`、`breaker.*` 一律以 **0 表示「未配置」**，由 M8 的 `DefaultStage1Options()` / `DefaultSemanticTuning()` / `DefaultSemanticBreakerOptions()` 接管（与 `cache.l1.admission` 同一处置方式）。**负数是非法值，加载即失败**：允许负数只会把「配错了」变成「静默按默认值跑」。
+
+> ⚠️ **零值语义的例外（唯一一个）：`min_stage2_budget_ms`。** 实测（`internal/cache` 的零值归一化探针，见 `tools/l3/_work/_m8_probe.log`）：`Tuning` 留零值时，`MaxConcurrentQueries` / `AcquireTimeout` / `Breaker.FailureThreshold` / `Breaker.Open` / `FPSampleCapacity` **都被补齐成默认值**（16 / 2ms / 5 / 3s / 64），但 **`MinStage2Budget` 保持 0**——因为 `normalizeSemanticTuning` 对它用的是 `< 0` 而不是 `<= 0`，而 `admitStage2` 判的是 `> 0`。**因此「0 = 未配置 → 20ms」这条对这一个键不成立：0 的实际含义是「关闭这道门」。**
+>
+> 这条偏差的处置（**已上报，等裁决，本轮不改行为**）：
+> 1. **M12 若希望这道门真的按 20ms 生效**，必须显式给值（例如先 `Tuning = cache.DefaultSemanticTuning()` 再按非零配置键覆盖，或在 `min_stage2_budget_ms` 为 0 时填入 `cache.DefaultSemanticTuning().MinStage2Budget`）；
+> 2. 或者把 M8 的 `normalizeSemanticTuning` 改成 `<= 0`（一行）。**这会改变默认行为**（门默认从「开」变成……准确地说从「关」变成「开」），意味着客户端剩余 deadline < 20ms 的查询会被跳过、**可能少一次命中**，属可测量的策略变更 ⇒ **不由本轮擅自决定**。
+> 3. 本轮已把 `config.md` 与 `cache.md` 的措辞改成与实现一致，**不让文档继续声称一个实现做不到的默认值**。
+
+`stage1.enabled` 是**指针**（`*bool`），与 `cache.l1_admission.enabled` 同一约定：缺失表示「采用 M8 的默认策略」，显式 `false` 表示「关闭第一阶段、退化成单阶段消融基线」。用普通 `bool` 会让这两种正确行为相反的情况无法区分。
+
+**`cache.l3` 新增的跨字段校验（`Load` 阶段拒绝，绝不静默回落）**——三条都只在「显式配置了该键（> 0）」时生效，因此既有配置（`config.capacity*.yaml` 等）一律不受影响：
+
+- `min_stage2_budget_ms` **必须严格小于** `query_budget_ms`（相等也不行）。配反或配成相等时第二阶段会被预算门**永远跳过**：L3 一次都不执行，而「没有执行 L3」与「判定为不命中」在统计上无法区分，会被误读成「缓存没有收益」；
+- `acquire_timeout_ms` **必须严格小于** `query_budget_ms`：等待一个并发槽位的时间不能超过整个查询预算；
+- `stage1.index_refresh_ms` **必须严格小于** `ttl_seconds × 1000`：否则会用可能已过期的索引去判「确定无候选」，把过期条目的缺席当成「语料里没有」。
+
+校验与 `cache.l3.enabled` 开关**无关**（配错的准入参数不该等到启用 L3 时才暴露），与本文件对 `routing` 各段的既有处置一致。
+
+**刻意没有做的跨字段校验**（如实登记，不要读成「已校验」）：`stage1.local_budget_us` 与 `query_budget_ms` 之间**没有**约束关系。两者是**先后相继**的两个阶段（本地规划先完成，然后才创建共享 `query_budget_ms` 的上下文），不是嵌套预算，因此不存在「local budget 必须小于 query budget」这条语义。
+
+**M0 侧的调用方约定**：以上 13 个新键的**逐键映射到 M8 运行参数**（含 `stage1.enabled` 的 `*bool` 直传）是 M12 的装配职责（`docs/interfaces/gateway.md`），不属于 M0。M12 未映射时这 13 个键不被读取，M8 使用自己的 `Default*()` 缺省值——功能可用，但**不可由部署方调参**。
+
 
 启用 L3 时，`embedding`、`reranker` 的 endpoint 与 model 必填，且 `vector_store.driver` 只能为 `memory` 或 `qdrant`。M0 只校验配置完整性，**不探测网络、模型或索引**；连接失败、超时和 failure-open 语义属于 M8 的实现职责。
 
@@ -167,6 +204,333 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 
 `cumulative_share_margin` 缺失时保留 M7 的当前默认值 **0（关闭）**；显式写 `0` 也表示关闭。指针语义仍保留，以便将来默认值演进时能区分「未配置」与「显式关闭」。
 
+### decode 负载感知（TPOT 感知路由）的配置字段
+
+`routing.weights` 新增四项，对应 M7 成本函数的 decode 负载因子：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `tpot` | 非负有限数；**0（关闭）** | decode 阶段每输出 Token 耗时（EWMA TPOT）的权重 |
+| `decode_queue` | 非负有限数；**0（关闭）** | 等待被调度进 decode 的请求数权重 |
+| `decode_tokens` | 非负有限数；**0（关闭）** | 当前正在生成的 Token 总数权重 |
+| `long_request` | 非负有限数；**0（关闭）** | 长输出请求占比权重 |
+
+**默认 0 是刻意的向后兼容语义**：四项为 0 时它们对成本分的贡献精确为 0、M7 的 `Weights.Sum()` 仍为 1.0，因此调度行为与引入这四项之前逐位一致。要启用 TPOT 感知必须显式配置非 0 值。
+
+`routing` 新增三项归一化上界：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `tpot_normalize_ms` | 非负有限数；0 表示回落到 M7 默认值 50 | EWMA TPOT 的归一化上界（毫秒）。**必须按实测 TPOT 量级设置**：取值远大于实际 TPOT 会让所有实例都贴近 0，这一项失去区分能力 |
+| `decode_queue_normalize` | 非负有限数；0 → M7 默认 16 | decode 队列深度归一化上界 |
+| `decode_tokens_normalize` | 非负有限数；0 → M7 默认 2048 | 当前生成 Token 数归一化上界 |
+
+`collector` 新增两项：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `long_output_tokens` | 非负整数；0 → M4 默认 `DefaultLongOutputTokens`（256） | 「长输出请求」的判定阈值（输出 Token 数）。它定义的是**信号口径**而不是实现细节：M4 用它维护「长请求占比」，改动会改变该信号的含义，因此必须显式配置并记录在实验条件里。256 与长输出压测的目标长度一致，便于自检（压测把输出拉到 256 时该占比应接近 1） |
+| `metrics_label_filters` | 字符串列表；**空（默认）→ 沿用 M5 历史口径**（`model_name = 实例的 backend_model`）。条目形如 `标签名=值`，特殊条目 `*` 表示不加任何标签过滤 | 覆盖 M5 解析 `vllm:*` 指标时的标签过滤口径。**默认行为与改动前逐字节一致**（有回归测试守着）。需要它的原因是实测缺陷：把"标签必须与 `backend_model` 完全相等"写死在代码里时，标签值对不上的后端（本地 Mock 暴露 `model_name="mock"`，配置里写 `qwen2.5-14b-instruct`）**每一条样本都被静默筛掉**——日志里 `metrics_scrape_failed` 每轮刷屏、成功记录 0 次，`/metrics` 上一个实例 gauge 都没有，而配置里没有任何地方能纠正它。它只影响采集侧的样本筛选，不改变任何指标名或标签名（M2 不受影响） |
+
+非法取值的处置：负权重、负的归一化上界、负的 `long_output_tokens` 一律在 `Load` 阶段被 `Validate` 拒绝；`NaN` 与 `Inf` 同样被拒。0 不表示"关闭该项"以外的新语义——权重 0 = 关闭，归一化上界 0 = 未配置（由消费模块的 `Default*()` 接管）。`metrics_label_filters` 的条目必须是 `标签名=值`（两侧非空）或 `*`，**空条目与格式非法的条目在 `Load` 阶段被拒绝**——过滤口径写错时的症状是"所有实例信号长期为未知"，静默且极难定位，必须在启动时就拦住。
+
+
+### 剩余 Token 工作量、预计完成时间与三级过载门的配置字段
+
+`routing` 新增策略开关与三个子结构：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `strategy` | `"weighted_cost"` / `"estimated_completion"` / `"capacity_aware"`；**缺省或空串等价于 `weighted_cost`** | 调度策略。缺省是既有的加权成本评分；`estimated_completion` 是"预计完成时间最短优先"；`capacity_aware` 是"容量感知评分"（`work / capacity × kv_pressure_penalty`，参数见下文 `routing.capacity`）。**拼错的策略名在 `Load` 阶段被拒绝**，不会静默回落默认值——一个被静默忽略的策略名会让"这轮压测到底用了哪种调度"无法回答 |
+| `estimate.decode_capacity` | 非负有限数；**0 → M7 默认 4** | 单实例可并行高效 decode 的流数。预计排队时间公式 `tokens_inflight × TPOT / decode_capacity` 的分母 |
+| `estimate.default_output_tokens` | 非负整数；**0 → M7 默认 256** | 请求未给出 `max_tokens` 时的保守输出长度估计 |
+| `estimate.max_tokens_scan_bytes` | 非负整数；**0 → M7 默认 262144** | 解析请求体 `max_tokens` 的体积上限（字节）。超过则不再解析，直接用默认输出长度 |
+| `overload.enabled` | 布尔；**缺省 false** | 三级过载门总开关。**默认关闭**：开启它会改变路由行为，必须显式配置 |
+| `overload.token_budget_per_instance` | 非负整数；**0 → M7 默认 16384** | 单实例 `tokens_inflight` 预算（Token 数） |
+| `overload.enter_ratio` / `exit_ratio` | 非负有限数；**0 → 0.80 / 0.60** | "过载"级的进入 / 恢复比例（相对预算）。**迟滞**：进入 80%、回落到 60% 以下才离开 |
+| `overload.congest_enter_ratio` / `congest_exit_ratio` | 非负有限数；**0 → 0.50 / 0.35** | "拥塞"级的进入 / 恢复比例 |
+| `overload.congested_max_output_tokens` | 非负整数；**0 → M7 默认 256** | 拥塞态允许接入的最大预计输出长度 |
+| `overload.decode_queue_threshold` | 非负整数；**0 → M7 默认 16** | decode 队列深度的过载阈值（后端自报信号；**信号缺失时整条跳过判定**） |
+| `overload.tpot_median_ratio` / `tpot_median_exit_ratio` | 非负有限数；**0 → 1.5 / 1.2** | 瞬时 TPOT 相对集群中位数的进入 / 恢复倍数 |
+| `overload.tpot_worsen_windows` | 非负整数；**0 → M7 默认 3** | "连续多个窗口 TPOT 恶化"判定的窗口数 |
+| `overload.kv_cache_threshold` / `kv_cache_exit_ratio` | 非负有限数；**0 → 0.90 / 0.70** | KV Cache 使用率的进入 / 恢复阈值（后端自报信号；**缺失时跳过判定**） |
+| `progress.chunk_interval` | 非负整数；**0 → M11 默认 16** | 每多少个输出增量块更新一次实时进度（与 `interval_ms` 取先到者） |
+| `progress.interval_ms` | 非负整数；**0 → M11 默认 500** | 进度更新的最长间隔（毫秒） |
+| `progress.instant_alpha` | `(0,1)`；**0 → M4 默认 0.3** | 瞬时 TPOT 的 EWMA 平滑系数 |
+| `progress.tpot_window` | 非负整数；**0 → M4 默认 8** | TPOT 观测窗口长度（"连续多个窗口恶化"判据用） |
+
+**迟滞的进入/恢复阈值必须满足「进入 > 恢复」，否则 `Load` 直接失败。** 若配反了（进入 0.6、恢复 0.8），实例一旦进入过载就再也回不到正常——因为"回落到 0.8 以下"这个条件在"超过 0.6"时已经成立，状态机会在每次判定里翻转，等价于没有迟滞。这类配置错误必须加载即失败，不能留到运行时表现为"实例状态反复横跳"。
+
+**默认值收敛方法**：`(Config) RoutingStrategy()` 返回生效的策略名，缺省（未配置或空串）返回 `config.RoutingStrategyWeightedCost`。消费模块（M12）必须用它，不要自己判空串。
+
+三个策略名常量：`config.RoutingStrategyWeightedCost = "weighted_cost"`、`config.RoutingStrategyEstimatedCompletion = "estimated_completion"`、`config.RoutingStrategyCapacityAware = "capacity_aware"`。它们的取值与 M7 的 `routing.StrategyWeightedCost` / `routing.StrategyEstimatedCompletion` / `routing.StrategyCapacityAware` **必须一致**（由两份接口文档共同冻结；M7 不 import 配置包，以便独立测试）。
+
+
+### 长短请求分池的配置字段（`routing.output_pools`）
+
+对应 M7 的"长短请求分池"（用户 8 项方案的第 4 项）：按**预计输出长度**把请求分成四档，让每档有自己的权重，并让超长档能限定实例池与 Token 配额。
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | 布尔；**缺省 false** | 总开关。**关闭时路由行为与引入分池之前逐位一致**（权重、候选集合、Token 预算都不变，选点与成本分逐位相同，有回归测试守着） |
+| `short_max_tokens` | 非负整数；0 → M7 默认 128 | 短档上界（不含） |
+| `medium_max_tokens` | 非负整数；0 → M7 默认 256 | 中档上界（不含）。与 `collector.long_output_tokens`、`overload.congested_max_output_tokens` 同口径——同一个系统里不该有两个互相矛盾的"长回答"定义 |
+| `xlong_min_tokens` | 非负整数；0 → M7 默认 1024 | 超长档下界（含） |
+| `weights.short` / `weights.medium` / `weights.long` / `weights.xlong` | 每个是一个权重结构（字段与 `routing.weights` 相同）；**缺失（nil）= 该档沿用 `routing.weights`** | 各档权重覆盖。**必须可空**：值类型的零值无法与"显式把 `tpot` 配成 0"区分，而后者正是短档的合理配置——用值类型会让"只配了短档"变成"其余三档被静默清空" |
+| `xlong.endpoints` | 字符串列表；**空 = 不限制** | 超长档专属实例池（实例 ID）。非空时超长档只落在列表内的实例上，池外实例被硬过滤剔除（原因 `不在超长档实例池`），全部候选都被剔除时返回 **503** 而不是 502。用途是**隔离**：一条超长请求会长期占住 decode 批次，把同批次短请求的 TTFT 一起拖慢 |
+| `xlong.token_budget_per_instance` | 非负整数；0 → 沿用 `overload.token_budget_per_instance` | 超长档在单实例上的**严格 Token 工作量配额**。配置为正数时**覆盖**通用预算，而不是取两者的较小值——它是超长档的专属额度声明 |
+
+**校验规则（`Load` 阶段拒绝，绝不静默回落）**：
+
+- 三个阈值按**生效值**（0 由 M7 的默认值补齐）必须**严格递增**：`short < medium < xlong`。配反或配成相等会让某个档位的区间为空，该档永远取不到请求——症状却只是"这一档没有流量"，从指标上完全看不出是配置问题。
+- 每一档权重覆盖的 10 个字段都必须是**非负有限数**（负数、`NaN`、`Inf` 一律拒绝），口径与 `routing.weights` 完全一致。
+- `xlong.endpoints` 不得包含**空条目**：空条目不匹配任何实例，配了它等于把超长档在所有实例上剔除，而配置看上去是"我配了一个池"。
+- 未配置 `routing.output_pools` 时 `enabled` 为 false、三个阈值为 0（由 M7 的 `DefaultOutputPoolConfig()` 接管）。
+
+**与压测口径的关系（实验前提，不是校验项）**：档位名 `short` / `medium` / `long` / `xlong` 与 M14 的 `loadgen -length-mix` 档位表**同名同义**（其内置 `max_tokens` 为 96/192/384/1024，分别落在四档）。要让四档在实测中真的可区分，Mock 的 `-tokens-min` 必须 ≥ 最大档上限——Mock 的实际输出是 `min(randInt(tokensMin,tokensMax), max_tokens)`，`tokens-min` 偏小会让所有档位退化成同一个长度分布，此时按档统计出来的差异**不能**解释为长短档差异。
+
+
+### 动态覆盖前缀亲和的配置字段（`routing.affinity_override`）
+
+对应 M7 的「动态覆盖前缀亲和」（用户 8 项方案的第 5 项）：按**实例 decode 压力相对集群中位数的倍数**缩放前缀亲和奖励，避免亲和把流量压垮同一个实例、反而让 TPOT 恶化。
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | 布尔；**缺省 false** | 总开关。**关闭时亲和打分与引入本项之前逐位一致**（集群压力中位数一次都不算，覆盖系数精确为 1.0，选点与成本分逐位相同，有回归测试守着） |
+| `reduce_ratio` | 非负有限数；0 → M7 默认 1.2 | 开始**降低**亲和奖励的倍数阈值（相对集群中位数）。留 20% 余量是为了避免在临界点上反复抖动 |
+| `break_ratio` | 非负有限数；0 → M7 默认 1.5 | **打破**亲和（系数归零）的倍数阈值。取值与过载门的 `tpot_median_ratio` 默认值一致并非巧合——两者回答的是同一个问题，只是处置方式不同 |
+| `floor_factor` | 非负有限数且 ≤ 1；0 → M7 默认 0.2 | 降权区间下端的系数。要表达"降到 0"请用 `break_ratio`，而不是把降权幅度压到 0（那会让两档阈值失去意义） |
+| `break_on_overload` | 布尔**指针**；**缺省 true** | 实例被三级过载门判定为「过载」时直接打破亲和。第 5 项方案明确要求这一条，因此缺省是 true；显式写 `false` 才关闭 |
+
+**校验规则（`Load` 阶段拒绝，绝不静默回落）**：
+
+- 两个倍数阈值按**生效值**（0 由 M7 的默认值补齐）必须满足 **`break_ratio > reduce_ratio`**。配反或配成相等会让降权区间为空，亲和系数只会是 1 或 0——配置看上去是"渐进降权"、实际退化成布尔开关。
+- `floor_factor` 必须非负有限且不大于 1。
+- `reduce_ratio` / `break_ratio` / `floor_factor` 一律拒绝负数、`NaN`、`Inf`。
+
+`break_on_overload` 是**指针语义**：缺失（`nil`）表示"采用 M7 的默认 true"，显式写 `false` 才关闭那一条规则。与 `cumulative_share_margin` / `log_decisions` 的"缺失 ≠ 零值"设计同源——用普通 `bool` 会让"没写"与"显式关闭"无法区分，而本字段的默认值是 `true`，静默变成 `false` 就等于把方案里的一条规则悄悄丢掉。
+
+
+### 网关排队与背压的配置字段（`routing.queue`）
+
+对应 M7 的「网关排队与背压」（用户 8 项方案的第 6 项）：高负载下不再无条件把请求推给后端，而是在网关侧的有界队列里等一小段；等不到才按语义拒绝。
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | 布尔；**缺省 false** | 总开关。**关闭时不构造队列、不起任何 goroutine**，过载请求仍然立刻返回 503，行为与引入本项之前完全一致。**每实例 Token 速率限制也跟随本开关**——合成一个开关之后，"这轮实验开没开背压"在配置里一眼可见 |
+| `short_capacity` | 非负整数；0 → M7 默认 256 | 短请求（输出档位 `short` / `medium`）的等待队列容量（等待中的请求数）。入队时已满 → **429** |
+| `long_capacity` | 非负整数；0 → M7 默认 64 | 长请求（`long` / `xlong`）的等待队列容量。单独设容量而不与短请求共用：一条 1024 Token 的请求占用的时间与资源远大于一条 32 Token 的请求 |
+| `long_reserved_share` | `[0,1)`；0 → M7 默认 0.2 | 长请求的**最低出队份额**。约每 `1/份额` 次放行留一次给长请求，防止"短请求优先"把长请求饿死 |
+| `max_wait_ms` | 非负整数；0 → M7 默认 2000 | 排队等待上限。直接叠加在 TTFT 上，因此不能大；太小则队列几乎不起作用。超时 → **503** |
+| `retry_interval_ms` | 非负整数；0 → M7 默认 50 | 放行节流间隔。一次容量释放若唤醒全部等待者，它们会同时重新选点、同时失败——等于把后端的瞬时竞争搬进调度器 |
+| `token_rate_per_instance` | 非负有限数；**0 表示不限制** | 每实例的 **Token 工作量**速率上限（Token/秒）。按 Token 而不是请求数计：一条 1024 Token 的请求与一条 32 Token 的请求对 decode 的占用差一个数量级 |
+| `token_burst_per_instance` | 非负整数；0 → 按 `速率 × 1 秒` 推导 | Token 速率桶的容量（突发额度）。单次需求超过桶容量时按桶容量消耗，而不是永久拒绝 |
+
+**校验规则（`Load` 阶段拒绝）**：容量、等待上限、放行间隔、突发额度一律拒绝负数；`long_reserved_share` 必须非负有限且 **< 1**（等于 1 会让长请求完全独占放行，与"短请求优先"的初衷正好相反）；`token_rate_per_instance` 必须非负有限。
+
+**429 与 503 的分工（不是措辞问题，而是"已经发生了什么"）**：
+
+| 情形 | 状态码 | 语义与处置 |
+| --- | --- | --- |
+| 等待队列已满 | **429** | 请求**根本没进队列**（网关侧等待位不够）→ 客户端退避后重试即可恢复 |
+| 排队超过 `max_wait_ms` | **503** | 请求**排了队但等不到容量**（后端确实过载）→ 要扩容或降载 |
+
+
+### 容量感知、网关准入与按档公平调度的配置字段（`routing.capacity` / `routing.admission` / `routing.fair_share`）
+
+三段是 `routing` 下的三个新子结构，对应 M7 的三项改造：**容量感知评分**（第 7 项）、**真正的网关准入**（第 8 项）、**按「后端 × 输出长度档位」公平调度**（第 9 项）。机制、判据与算法见 `docs/interfaces/routing.md`，本文档只冻结字段、默认值与校验语义。
+
+`routing.capacity`（消费模块 M7）：
+
+**本段没有 `enabled` 键**——开关就是 `routing.strategy: capacity_aware` 本身。选 `weighted_cost` 或 `estimated_completion` 时，本段的参数**一次都不会被读到**（选点、成本分与候选集与改动前逐位一致）。
+
+| 字段 | 取值与默认 | 0 的含义 |
+| --- | --- | --- |
+| `queue_weight` | 非负有限数 | 0 → M7 默认 1.0 |
+| `token_weight` | 非负有限数 | 0 → M7 默认 1.0 |
+| `target_tokens` | 非负有限数 | 0 → M7 默认 2048 |
+| `kv_penalty_slope` | 非负有限数 | 0 → M7 默认 1.0。想表达"不惩罚"时请把 `kv_pressure_threshold` 也留 0（那时整条 KV 逻辑都不启用） |
+| `kv_pressure_threshold` | 非负有限数（KV 使用率 0~1） | **0 = 不启用 KV 硬过滤**。这是**有意义的取值**，不是"未配置"：装配方对它**无条件原样传递**，因此不写这一项等于关闭硬过滤，而不是回落到 M7 的默认阈值 |
+| `kv_pressure_exit_threshold` | 非负有限数（KV 使用率 0~1） | 0 → M7 默认 0.80。两个阈值**都 > 0** 时必须满足「恢复 < 进入」，否则迟滞失效 |
+| `throughput_alpha` | 非负有限数且 **≤ 1** | 0 → M7 默认 0.2 |
+| `throughput_ttl_ms` | 非负整数 | 0 → M7 默认 10000（"上一次有效吞吐"的保鲜期，无新样本时保留上一次有效值） |
+| `min_throughput` | 非负有限数（Token/秒） | 0 → M7 默认 1.0（防止除零的物理下界） |
+| `tie_epsilon` | 非负有限数 | **0 = 沿用 `routing.tie_epsilon`**（默认 0.02）；建议填 **0.002**（比基础阈值窄一个数量级，`work/capacity` 的量纲与归一化成本分不同） |
+
+`kv_pressure_threshold` 与 `tie_epsilon` 的 0 都是**有意义的取值**，装配方必须原样传递，不能按"0 = 未配置"的惯例回落到默认值——那会把"显式关闭 KV 硬过滤"变成"用默认阈值"，把"沿用基础 tie 阈值"变成"用 0.002"。
+
+`routing.admission`（消费模块 M7）：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | 布尔；**缺省 false** | 总开关。关闭时三项预算一次都不读，选点与错误码与引入本项之前逐位一致 |
+| `default.max_inflight_requests` / `default.max_waiting_requests` / `default.max_inflight_tokens` / `default.max_decode_streams` | `int64`；必须非负 | 全部实例共用的**四项**预算（**在途请求数** / 等待中请求数 / 在途 Token 工作量 / 解码流槽位）。**单键为 0 = 该项不限制**，四项全 0 等于"开着但什么都不限"。① `max_inflight_requests` 与 `routing.max_concurrency_per_instance` 是同一个量（请求数），区别只在**作用域**：后者对全部实例生效且只有一个值，前者**按实例**声明。**为什么必须有按实例的版本**：两个后端能承受的并发差一个数量级是常态（本机 Mock 的 `tpotForCurrentLoad()` 在 `inflight ≤ 6` 时精确返回 tpot、从 7 起按 0.08/条放大 ⇒ "无放大"要求每台 ≤ 6，而全局上限 32 把放大区间 `[7,32]` 整个放开）。② 它的剔除记 `admission_gate_total{gate="capacity",dimension="inflight_requests"}`（M2 侧），与**全局** `max_concurrency_per_instance` 的剔除（同 `reason`、**不带** gate/dimension）**可分开数**——这是回答"是按实例的 6 条挡住了它还是全局的 32 条"的唯一依据 |
+| `overrides` | `map[实例 ID]RoutingAdmissionBudget`（**四个键**同上，另加 `reserved_decode_slots_long`） | 按实例覆盖预算，**逐字段**覆盖 `default`：只写了 `max_decode_streams` 的实例不会因此丢掉 `default` 里的 Token 预算——那会让"我只改了一项"变成"另外两项被静默取消限制"。未列出的字段沿用 `default`。⚠️ **覆盖只在取值 > 0 时生效**：`overrides.<id>` 里写 0 表示"这一项沿用 `default`"，**不是**"这一项不限制"（"不限制"只在 `default` 上表达）——两者混淆会让一处笔误静默变成"限制照旧" |
+| `fallback` | 字符串；缺省 `"off"`；取值 `off` / `p2c` / `least_pressure` | **全部候选都被准入门挡住**时的处置：`off` 不做回退（返回 M7 的 `ErrAllAtCapacity`，由网关等待队列接管：队列满 → 429 / 等待超时 → 503）；`p2c` 随机取两个被挡住的候选、放行压力较小者；`least_pressure` 放行压力最小者。后两者**绕过**准入门，也就是说**允许预算被超出**——是否付这个代价必须显式声明 |
+
+`routing.fair_share`（消费模块 M7）：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | 布尔；**缺省 false** | 总开关。关闭时赤字计数一次都不读 |
+| `quantum` | 非负有限数 | 每轮为每个候选桶补充的赤字额度基准。0 → M7 默认 1.0 |
+| `instance_weights` | `map[实例 ID]float64`；缺省全 1.0（等分） | **按实例**的份额权重。权重对**所有档位一致地**缩放，因此"快节点多拿一些"与"各实例的档位构成一致"可以同时成立（例：`{mock-a: 1.75}` 表示 mock-a 在每个档位上拿 1.75/2.75 ≈ 64%）。**必须为正**：0 或负数在 `Load` 阶段即失败——权重 0 会让该实例永远拿不到放行机会，症状是"这台完全没有流量"，而配置看上去只是"权重小一点" |
+
+**刻意没有按档位的权重**（`short_weight` 之类的键不存在）：单独缩放某一档会让该实例的档位构成偏离整体到达构成，而那正是本机制要消除的失真。按档权重属于 `routing.output_pools.weights`（它对每一档各自设权重），两者不是一回事。
+
+**校验规则（`Load` 阶段拒绝，绝不静默回落）**：
+
+- `routing.capacity` 的每个数值键必须**非负**（负数、`NaN`、`Inf` 一律拒绝），`throughput_ttl_ms` 不得为负，`throughput_alpha` 必须 **≤ 1**；
+- KV 硬过滤的两个阈值**都 > 0** 时必须满足「恢复阈值 < 进入阈值」。配反了实例一旦被剔除就再也回不来（"回落到恢复阈值以下"在超过进入阈值时已经成立），等价于没有迟滞；
+- `routing.admission` 的 `default` 与**每一条** `overrides` 的三项预算都不得为负；`overrides` 不得包含**空实例 ID**（空 ID 不匹配任何实例，等于把这段配置静默丢掉）；`fallback` 只能取 `""` / `off` / `p2c` / `least_pressure`；
+- `routing.fair_share.quantum` 必须非负；`instance_weights` 的取值**必须 > 0**（0 与负数一律拒绝）、不得包含**空实例 ID**；
+- `routing.strategy` 的白名单现在是 `""` / `weighted_cost` / `estimated_completion` / `capacity_aware`。
+
+**校验与开关无关**：这三段的参数只在各自的开关打开时才被 M7 读到，但**无论开关是什么都做同一套校验**——一个配错的 KV 迟滞、一条负预算或一个非正的实例权重，不该等到切换策略时才暴露。
+
+### 评分扩展项、动态并发、尾保护与放大守卫的配置字段（`routing.capacity` 扩展项 / `routing.adaptive` / `routing.tail_guard` / `routing.amplification_guard`）
+
+**`routing.capacity` 的评分扩展项（M10）**——公式的完整形态见 `docs/interfaces/routing.md`：
+
+```text
+score = work / capacity × kv_pressure_penalty
+      + beta  × p95_tpot_ms  / p95_tpot_normalize_ms
+      + gamma × predicted_wait_ms / queue_wait_normalize_ms
+      + uncertainty_weight × (1 − confidence)
+```
+
+| 字段 | 取值与默认 | 0 的含义 |
+| --- | --- | --- |
+| `beta_p95_tpot` | 非负有限数 | **0 = 关闭该项**（默认）。权重为 0 时该项贡献是**精确的 0** |
+| `p95_tpot_normalize_ms` | 非负有限数 | 0 → M7 默认 50（与 `routing.tpot_normalize_ms` 同值） |
+| `gamma_queue_wait` | 非负有限数 | **0 = 关闭该项**（默认） |
+| `queue_wait_normalize_ms` | 非负有限数 | 0 → M7 默认 1000 |
+| `uncertainty_weight` | 非负有限数 | **0 = 关闭该项**（默认）。它惩罚"我们不了解这个实例"（吞吐来源为 `last`/`cluster`/`min` 时） |
+
+四项权重默认全为 0 ⇒ 不配置时公式退化成纯 `work/capacity × kv_penalty`，与引入扩展项之前逐位一致。
+
+> ⚠️ **本轮之前这五个键在 M0 与 M12 完全缺失**（M7 的 `CapacityConfig` 有字段、`capacityScoreOf` 也读了它们，但**没有任何配置路径能设置**）⇒ 从配置**不可达**。本次补齐后它们才真正可配。默认值 0 保证了"不配 = 不影响 OFF 面"。
+
+**`routing.adaptive`（AIMD 动态并发，消费模块 M7）**：
+
+| 字段 | 取值与默认 | 0 的含义 |
+| --- | --- | --- |
+| `enabled` | 布尔；**缺省 false** | 总开关。关闭时槽位恒等于配置预算 |
+| `min_slots` / `max_slots` | 非负整数 | 0 → M7 默认 1 / 64。两者都 > 0 时上界不得小于下界（否则控制器无解，加载失败） |
+| `initial_slots` | 非负整数 | 0 → 取 `min_slots` |
+| `decrease_factor` | 非负有限数且 **< 1** | 0 → M7 默认 0.5。**等于 1 会在加载时失败**（"降"这一步不降） |
+| `increase_step` | 非负整数 | 0 → M7 默认 1 |
+| `cooldown_ms` | 非负整数 | 0 → M7 默认 5000 |
+| `worsen_windows` | 非负整数 | 0 → M7 默认 3 |
+| `baseline_tail_ms` | 非负有限数 | **0 = 未配置 → 用该实例自己的 `EWMATPOTMS`（自相对判据）**。这是**有意义的取值**，装配方无条件原样传递 |
+| `baseline_tail_by_instance` | `map[实例 ID]float64` | 按实例的基线，优先级高于全局值。**必须逐后端给**（本机 Mock 的 OFF 面 P99 差 63%） |
+| `target_utilization` | 非负有限数且 **≤ 1** | 0 → M7 默认 0.80。**仅诊断，不参与控制律**（见下） |
+| `tail_alpha` | 非负有限数且 **≤ 1** | 0 → M7 默认 0.3 |
+
+> ⚠️ **`target_utilization` 未闭环**：规范 §四 的"后端利用率约 75%~85%"**没有**被反向控制——控制器优化的是尾延迟、"利用率"是它的结果。这条如实登记为未闭环项，不得读作"该目标已实现"。
+
+**`routing.tail_guard`（尾延迟保护，消费模块 M7）**：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | 布尔；**缺省 false** | 总开关 |
+| `trigger_ratio` | 非负有限数 | 0 → M7 默认 0.85。**小于 1 是刻意的**（基线本身已是达标线） |
+| `recovery_ratio` | 非负有限数 | 0 → M7 默认 0.70。**必须严格小于进入阈值的生效值**，否则加载失败（迟滞失效，进入后出不来） |
+| `worsen_windows` | 非负整数 | 0 → M7 默认 3 |
+| `hold_ms` | 非负整数 | 0 → M7 默认 10000 |
+
+**`routing.amplification_guard`（放大守卫，消费模块 M7）**：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | 布尔；**缺省 false** | 总开关 |
+| `knee_inflight` | 非负整数 | 0 → M7 默认 **6**（本机 Mock 的放大拐点：`inflight ≤ 6` 精确返回 tpot、从 7 起放大）。**同一个值还被 M2 的 `instance_inflight_above_knee_ratio` 使用**（一个键两处消费是刻意的：两处各有一个数字会让报告里的占比无法解释守卫为什么触发） |
+| `trigger_ratio` | 非负有限数 | 0 → M7 默认 0.85（与尾保护同值） |
+| `recovery_ratio` | 非负有限数 | 0 → M7 默认 0.70。同样必须严格小于进入阈值的生效值 |
+| `worsen_windows` | 非负整数 | 0 → M7 默认 3 |
+| `hold_ms` | 非负整数 | 0 → M7 默认 10000 |
+
+**`routing.admission` 新增的第 4 个预算维度（长请求预留解码槽位）**：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `default.reserved_decode_slots_long` / `overrides.<实例 ID>.reserved_decode_slots_long` | `int64`；必须非负 | 为 **long / xlong 档预留的解码槽位数**。> 0 且 `max_decode_streams` > 0 时：long/xlong 用满上限，**short/medium 的生效槽位 = 上限 − 本值**。**必须严格小于生效的 `max_decode_streams`**（否则短档额度变成 0 或负数 = 把短请求完全关掉），按**生效值**校验（覆盖表只写上限、保留数沿用 `default` 的组合也算） |
+
+**`routing.queue` 新增键（长请求老化）**：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `aging_ms` | 非负整数 | **0 = 不启用**（默认）。长队列队首年龄达到该值即越过保底额度放行一次，并把 `longCredit` 归零。**必须小于 `max_wait_ms` 的生效值**（未写时生效值 2000），否则长请求在老化生效前先被等待超时拒绝，aging 静默失效 |
+| `max_redispatch_attempts` | 非负整数 | 一次入队内最多执行多少次"原子复检 + 选点 + 租约"。**0 = 未配置**（不是"0 次"）：生效值由 `ceil(max_wait_ms / retry_interval_ms) + 1` 推导（下限 3），因此复检额度**不会在声明窗口用完之前耗尽**。显式写下的值原样生效 ⇒ 写 3 逐位恢复"有效等待 ≈ 3 × retry_interval`"的旧行为。修复 D2 前该额度是**硬编码常数 3 且无配置键**（铁律 6 违规），实测 `max_wait_ms=4000` / `retry_interval_ms=50` 时请求在 **51–102 ms** 就被 503 |
+
+**`routing.timing` 新增键（前缀收益单价的可估计性）**：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `min_prompt_tokens_for_unit_rate` | 非负整数 | 逐请求 prefill 单价可估计所需的**最小未命中 prefill token 数**（`timings.prompt_n`）。**0 = 未配置**，由 M7 的 `DefaultMinPromptTokensForUnitRate`（**16**）接管。低于它时该样本的单价**不可用**（退化为聚合边际单价，再退化为"拒绝读数"）。依据是量纲而非调优：实测同机同模型 `prompt_n=1137` 时 0.5187 ms/token、`prompt_n=1` 时 22.956 ms/token，**相差 44 倍**——后者乘上命中量得到 `1139 × 22.956 = 26,147 ms`（诚实值 ≈ 590 ms），会让 `ratio ≥ 1` 几乎恒成立、撤销每一次前缀亲和打破 |
+
+**`routing.progress` 新增键（M6 单位修正的兜底折算）**：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `fallback_tokens_per_chunk` | 非负有限数 | **0 = 不做折算**（默认，与引入 M6 修正之前一致）。它是"输出块 → 输出 Token"的兜底系数，**只在拿不到流末 usage 时**用于把块口径的瞬时 TPOT 折算成 Token 口径；折算出来的值会被标记为折算值（见 `docs/interfaces/registry.md` 的 `InstantTPOTTokenDerived`）。负值在加载时失败 |
+
+**校验规则（`Load` 阶段拒绝，绝不静默回落）**——本组新增的条目：
+
+- `routing.amplification_guard` 的 `knee_inflight` / `worsen_windows` / `hold_ms` 不得为负，两个比例不得为负；进入与恢复阈值同时 > 0 时必须满足「恢复 < 进入」，只写了恢复阈值时按**生效值 0.85** 比较；
+- `routing.adaptive` 与 `routing.tail_guard` 同样按生效值比较恢复/退出阈值；
+- `routing.admission.*.reserved_decode_slots_long` 非负，且按生效值必须**小于**生效的 `max_decode_streams`；空实例 ID 仍然被拒绝；
+- `routing.queue.aging_ms` 非负，且必须小于 `max_wait_ms` 的**生效值**（未写时 2000）；
+- `routing.queue.max_redispatch_attempts` 非负（0 合法 = 未配置，生效值按 `max_wait_ms` / `retry_interval_ms` 的**生效值**推导）；
+- `routing.timing.min_prompt_tokens_for_unit_rate` 非负（0 合法 = 未配置，由 M7 默认值 16 接管）；
+- `routing.capacity` 的五个扩展项键全部非负（权重为负会把"尾延迟高"变成**奖励**，归一化参考为负会让整个加数项翻符号）；
+- `routing.progress.fallback_tokens_per_chunk` 非负（0 合法）。
+
+### 服务曲线与双预算的配置字段（`routing.service_curve`）
+
+**本段没有 `enabled` 键**：总开关是 `routing.strategy`（新增取值 `service_curve`）。选
+`weighted_cost` / `estimated_completion` / `capacity_aware` 时本段**一次都不会被读到**，
+因此缺省配置的路由行为与引入它之前逐位一致。新增类型 `RoutingServiceCurveConf`。
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `window_samples` | 非负整数 | 每个 {后端 × 输出档位} 单元格保留的最近样本数。**0 = 未配置**，由 M7 `DefaultServiceCurveConfig()` 接管（64） |
+| `window_ttl_ms` | **整数指针** | 样本保鲜期（毫秒）。**0 是合法取值：不过期**。用指针表达三态：不写这一项（`nil`）与显式 `0` 语义不同，用普通数值 + `> 0` 守卫会让"显式 0"永远到不了运行时 |
+| `min_samples` | 非负整数 | 置信度门槛：低于它 ⇒ `ConfidenceLow`，为 0 ⇒ `ConfidenceInvalid`。0 = 未配置（8） |
+| `knee_tolerance` | 非负有限数 | 拐点判据：TPOT 比该实例观测到的最低上界高出这个比例即越过拐点。0 = 未配置（0.10） |
+| `knee_slope_default` | **浮点指针** | 样本不足时的放大斜率（每多一条流）。**0 是合法取值：不建模放大**。用指针表达三态，理由同 `window_ttl_ms` |
+| `knee_fallback_streams` | 非负有限数 | 在线估计不可用时沿用的拐点并发。**0（缺省）= 复用 `routing.amplification_guard.knee_inflight`**（刻意复用：同一个系统里两个描述"从第几条流开始放大"的数会让占比无法解释） |
+| `max_amplification` | 非负有限数 | 放大系数上限，**必须 ≥ 1**。0 = 未配置（4.0） |
+| `ttft_budget_ratio` | 非负有限数 | TTFT 预算 = 该比例 × 按档 TTFT P99 基线，**必须 ≤ 1**。0 = 未配置（0.70） |
+| `tpot_budget_ratio` | 非负有限数 | TPOT 预算 = 该比例 × 按档纯解码 TPOT P99 基线，**必须 ≤ 1**。0 = 未配置（0.80） |
+| `gateway_dispatch_overhead_ms` | 非负有限数 | 网关派发固定开销（毫秒），计入 `predicted_ttft`。**0 = 不建模**（须由实测定标给出，没有实测就不该凭空填数） |
+| `baseline_warmup_samples` | 非负整数 | 冻结按档基线所需的窗口样本数。0 = 未配置（32） |
+| `tie_epsilon` | **浮点指针** | 比值量纲的 tie 阈值。**0（缺省）= 沿用 `routing.tie_epsilon`**。用指针表达三态，理由同 `window_ttl_ms` |
+| `baseline_ttft_p99_ms` | `map[档位名]float64` | 按输出档位的 TTFT P99 基线（毫秒）。档位名只能取 `short` / `medium` / `long` / `xlong` |
+| `baseline_pure_tpot_p99_ms` | `map[档位名]float64` | 按输出档位的纯 decode TPOT P99 基线（毫秒）。口径与访问日志 `tpot_pure_ms`、M2 `decode_tpot_p99_seconds` 一致 |
+
+**新增常量与包级变量**：
+
+| 名称 | 值 | 用途 |
+| --- | --- | --- |
+| `RoutingStrategyServiceCurve` | `"service_curve"` | `routing.strategy` 的第四个受控取值。**必须与 M7 的 `routing.StrategyServiceCurve` 逐字相同**（M0 按依赖方向不能 import M7），由 `cmd/gateway` 的装配单测守住 |
+| `RoutingServiceCurveTierNames` | `["short","medium","long","xlong"]` | `baseline_*` 两个映射允许的档位名。**写错的档位名不会被任何候选读到**（M7 按档位名查表，查不到就退化成"这一档没有基线"，报告里只看到预算来源变化），因此加载即失败。与 M7 的 `OutputClass.String()` 的一致性同样由 `cmd/gateway` 的装配单测守住 |
+
+**校验规则（`Load` 阶段拒绝，绝不静默回落）**——本组新增的条目：
+
+- `knee_tolerance` / `gateway_dispatch_overhead_ms` / `max_amplification` / `ttft_budget_ratio` /
+  `tpot_budget_ratio` / `knee_fallback_streams` 一律**非负有限**（拒绝负数、`NaN`、`Inf`）；
+- `window_samples` / `min_samples` / `baseline_warmup_samples` 非负；
+- 两个指针键（`window_ttl_ms` / `knee_slope_default` / `tie_epsilon`）只拒负数——**显式 0 合法**，
+  与"没写"语义不同但都允许；
+- `max_amplification` 配置时必须 **≥ 1**（小于 1 的"上限"会把放大变成缩小，方向反了）；
+- 两个预算比例必须 **≤ 1**（超过 1 意味着允许比按档基线更慢，双预算会退化成"全部达标"）；
+- `baseline_ttft_p99_ms` / `baseline_pure_tpot_p99_ms` 的**档位名必须在白名单内**，取值非负有限。
+  档位名写错是**静默失效**（"这一档没有基线"与"没配这一档"不可区分），因此加载即失败；
+- `routing.strategy` 白名单新增 `service_curve`。
+
+**校验与策略选择无关**：一个坏值不该因为"这一轮没选这个策略"就被放过去，否则它会在某次
+实验里突然生效，而那时没人还记得它是错的（与 `routing.capacity` 段同一条口径）。
 
 ### 默认值收敛方法
 
@@ -185,6 +549,7 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 | `APIKeySet()` | `map[string]struct{}` | 业务密钥集合 |
 | `AdminKeySet()` | `map[string]struct{}` | 管理密钥集合 |
 | `KeyTenantMap()` | `map[string]string` | 密钥 → 租户 |
+| `RoutingStrategy()` | `string` | 生效的调度策略名。缺省/空串 → `RoutingStrategyWeightedCost` |
 
 `retry.budget_burst` 的语义坑：**不能为 0**。低流量下 5% 的预算长期不足 1 个令牌，会让重试等于完全关闭——而恰恰是低流量时重试收益最确定。因此 `RetrySettings()` 对 0 值做了非零兜底。
 
@@ -208,14 +573,23 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-27 | **需求登记（低优先级，按铁律 4 由 M11 提出，M0 未改任何字段）：聚合边际 prefill 单价需要 M0 键 + M12 装配；但它在当前负载上仍会是空的。** ① **要什么**：M7 的 `routing.TimingPolicy` 有 `AggregateUnitMS` / `AggregateSamples` 两个字段（**M0 目前没有任何键对应它们**，见 `docs/interfaces/routing.md` 的「待办」第 1 条），其用途是：当逐请求边际单价不可估计（`prompt_n` 低于 `routing.timing.min_prompt_tokens_for_unit_rate`，默认 16）时，回落到一个**聚合**边际单价。② **触发条件（不满足就别加）**：需要它的场景是 **prefill 未命中的负载**、或需要对真机 prefill 定价；在"前缀缓存已热"的负载上它**注定为空**——实测（llama.cpp `127.0.0.1:9101`，命中率 ~99.95%）稳态下每个请求都是 `prompt_n=1`，而聚合单价同样要求存在 `prompt_n ≥ 下限` 的样本 ⇒ **补上键与装配线之后读数依然是 `unavailable`**。因此**不得**把它当成"缺一个配置键"来补：为一个注定为空的量新增字段属于"只增加字段"。③ **量纲理由（这条比"取不到值"重要）**：`saved_prefill_ms = cache_n × prompt_ms / prompt_n`，在 `prompt_n → 1` 时 `prompt_ms` 几乎全是每请求固定开销，该乘式失去意义——实测给出 `26,147 ms` / `56,761 ms` 的"省下的 prefill"，而诚实值只有 `prompt_ms`（23–30 ms），放大约**三个数量级**。因此下限不是保守取值，而是唯一正确取值；**宁可让读数缺席，也不得让它带着放大三个数量级的数生效**。④ **现状（已声明，不是待办）**：`prefix_saving_ms` / `prefix_saving_ratio_valid` 在当前负载上恒为 `unavailable`，打破行为只由 `affinity_override.break_ratio` 等层决定；**任何"亲和收益"结论都不得引用 `prefix_saving_ms`**。详见 `docs/interfaces/api.md` 的「前缀命中收益」小节与 `tools/l3/_b14/FIXES-M11.md` §8.3。⑤ **M0 侧本次一字未改**（`routing.timing.min_prompt_tokens_for_unit_rate` 已由 M0 提供并由 M12 装配，本登记**不**要求新增键）。 |
+| 2026-09-27 | **`cache.l3.min_stage2_budget_ms` 由 `int` 改为 `*int`（缺陷 C-1：0 被静默吞掉）。** ① **问题**：该键的 **0 是合法且有明确语义的运行取值**——M8 的 `normalizeSemanticTuning` **特意用 `< 0` 而不是 `<= 0`** 收敛它（其余准入键一律 `<= 0`），`admitStage2` 也正用 `> 0` 判断 ⇒ **0 = 不做预算门**。但用普通 `int` 时"不写"与"写了 0"都是 `0`，M12 装配后两者都变成 M8 默认的 20ms ⇒ **"关掉预算门"这个合法运行点无法从 YAML 表达**。② **处置**：字段改为 `*int`，三态语义写进字段注释——`nil` = 未配置（M12 写 M8 默认 20ms，门开着）、`&0` = 显式关闭预算门、`&n>0` = 门槛 n 毫秒。`Validate` 相应调整：该键**从非负表移出**单独校验（只拒负数，显式 0 合法），跨字段约束"必须小于 `query_budget_ms`"改为**只在显式配置且为正时**生效（`&0` 是"关掉这道门"，与"门槛 ≥ 预算"不是一回事）。③ **范围**：**只改这一个键**。其余 12 个准入键的 0 在各自语义里就是"未配置"，改成指针会改掉既有语义，因此不动（单测 `TestOnlyMinStage2BudgetUsesPointerPresence` 钉住）。④ **未修复项（登记）**：没有办法表达"未配置 = 关闭"——那需要另立一个显式开关键，属独立决定。⑤ `config/config.example.yaml` 在该键上方补了三态说明。⑥ **测试**：`internal/config` 新增 `TestSemanticMinStage2BudgetExplicitZeroIsLegal`，`cmd/gateway` 新增 `TestMinStage2BudgetDistinguishesAbsentFromExplicitZero`（**回归判据本体**：不写 20ms 与显式 0 **必须不同**）。**未改动其余任何字段名、默认值或校验语义**。 |
+| 2026-09-27 | **M0 字段冻结：`cache.l3` 新增 13 个键（L3 两阶段与准入），并调整 3 个既有键的值 —— 本次冻结先于 M8 使用（`docs/INTERFACES.md`「并行开发前置门禁」）。** ① 新增 `cache.l3.stage1`（第一阶段，纯本地候选规划，消费模块 M8）：`enabled`（**布尔指针，缺省 = 采用 M8 默认的开启**，显式 `false` = 单阶段消融基线）、`local_budget_us`（0 → 2000）、`index_refresh_ms`（0 → 30000）、`index_max_entries`（0 → 沿用 `max_entries`）、`posting_fanout`（0 → 64）、`repeat_miss_ttl_ms`（**0 = 关闭，默认**）、`repeat_miss_capacity`（0 → 4096）。新增类型 `SemanticStage1Config`。② 新增 `cache.l3` 的四个准入键：`max_concurrent_queries`（0 → 16）、`acquire_timeout_ms`（0 → 2）、`min_stage2_budget_ms`（0 → 20）、`fp_sample_capacity`（0 → 64）。③ 新增 `cache.l3.breaker`：`failure_threshold`（0 → 5）、`open_ms`（0 → 3000）。新增类型 `SemanticBreakerConfig`。④ **三个既有键改值（依据：安全门禁的硬门槛是「L3 查询 P95 ≤ 50 ms」，预算必须小于它）**：`cache.l3.query_budget_ms` **3000 → 45**（`config.dev.yaml`）、`cache.l3.embedding.timeout_ms` **3000 → 15** 与 `cache.l3.reranker.timeout_ms` **3000 → 25**（同上）；`config.example.yaml` 生产样例同步由 80 / 50 / 50 收紧为 45 / 15 / 25（同一依据：80 > 50 会让预算内的慢查询直接被门禁判 FAIL）。**未改动任何既有字段名、既有默认值或既有校验语义**；13 个新键全部以 0 表示「未配置」，由 M8 的 `Default*()` 接管，因此未被 M12 映射前它们不被读取。⑤ **`Validate` 新增校验**：12 个数值键一律非负（拒绝负值）；三条**跨字段**约束（全部只在显式配置该键时生效）——`min_stage2_budget_ms` 必须严格小于 `query_budget_ms`（配反会让第二阶段被预算门永远跳过，L3 一次都不执行，而统计上与「判定为不命中」无法区分）、`acquire_timeout_ms` 必须严格小于 `query_budget_ms`、`index_refresh_ms` 必须严格小于 `ttl_seconds × 1000`（否则用可能已过期的索引判「确定无候选」）。校验与 `cache.l3.enabled` 开关无关。⑥ `config/config.example.yaml` 补齐 13 个键的默认值骨架并附语义说明。⑦ **新增单测** `internal/config/semantic_stage1_config_test.go`（缺省零值 / 指针语义两端 / 13 键逐字段解析 / 12 键负数拒绝 / 三条跨字段约束拒绝 / 边界值接受）。**需要 M12 配合**：把上述键映射到 `cache.SemanticOptions.Stage1` / `.Tuning`（含 `*bool` 直传）是装配职责，见 `docs/interfaces/gateway.md`。 |
+| 2026-09-27 | **新增调度策略 `service_curve` 与其参数段 `routing.service_curve`（消费模块 M7）。** ① 新增策略常量 `RoutingStrategyServiceCurve = "service_curve"`（**必须与 M7 的 `routing.StrategyServiceCurve` 逐字相同**；M0 按依赖方向不能 import M7，一致性由 `cmd/gateway` 的装配单测守住），并加入 `Validate` 的 `switch c.Routing.Strategy` 白名单与错误消息的可选值列表。**此前该取值被加载即拒绝**（`启动失败: routing.strategy 取值非法`），于是 M7 的服务曲线子系统在生产里**测量但不决策**：`weighted_cost` 下流式收尾照常上报观测、`?explain=` 的 `service_curve.cells` 是真实数据，而"按预测耗时与按档预算选点"的那半段（`serviceCurveChoose` / 双预算推导）**完全不可达**——属于"实现了但配不上"的一类缺陷。② 新增类型 `RoutingServiceCurveConf` 与 `RoutingConfig.ServiceCurve`，**本段没有 `enabled` 键**：总开关是 `routing.strategy` 本身（与 `routing.capacity` 同一约定）。14 个字段：`window_samples`（0 → 64）、`window_ttl_ms`（**整数指针，0 = 不过期**）、`min_samples`（0 → 8）、`knee_tolerance`（0 → 0.10）、`knee_slope_default`（**浮点指针，0 = 不建模放大**）、`knee_fallback_streams`（0 = 复用 `routing.amplification_guard.knee_inflight`）、`max_amplification`（0 → 4.0）、`ttft_budget_ratio`（0 → 0.70）、`tpot_budget_ratio`（0 → 0.80）、`gateway_dispatch_overhead_ms`（**0 = 不建模**）、`baseline_warmup_samples`（0 → 32）、`tie_epsilon`（**浮点指针，0 = 沿用 `routing.tie_epsilon`**）、`baseline_ttft_p99_ms` / `baseline_pure_tpot_p99_ms`（`map[档位名]float64`）。**三个指针键的理由**：M7 的 `normalizeServiceCurveConfig` 对这三个字段用 `< 0` 判据（即**它自己声明 0 是合法取值**），而其余字段用 `<= 0`。若这里用普通数值 + `> 0` 守卫，"显式 0"永远到不了运行时；若无条件赋值，"没写"会被写成 0 而 M7 声明的默认值不可达——两种写法都制造"配置项看起来生效、实际被零值吃掉"。③ 新增包级变量 `RoutingServiceCurveTierNames = ["short","medium","long","xlong"]`：两个 `baseline_*` 映射按档位名查表，**写错的档位名不会被任何候选读到**（静默退化成"这一档没有基线"），因此用白名单加载即失败；与 M7 `OutputClass.String()` 的一致性由 M12 装配单测守住（跨模块常量对应关系集中在组合根）。④ **`Validate` 新增校验**：六个比例/斜率/开销量非负有限（拒绝 `NaN`/`Inf`）、三个样本数门槛非负、三个指针键只拒负数（显式 0 合法）、`max_amplification ≥ 1`、两个预算比例 `≤ 1`、两个基线映射的档位名必须在白名单内且取值非负有限。**校验与策略选择无关**。⑤ `config/config.example.yaml` 新增 `routing.service_curve` 段（14 个键的默认值骨架 + 三个指针键的语义说明 + 档位名白名单），并在 `routing.strategy` 的取值清单里补上 `service_curve`。**需要 M12 配合**：把本段映射到 `routing.Config.ServiceCurve` 是装配职责，见 `docs/interfaces/gateway.md`。**未改动任何既有字段名、既有默认值或既有校验语义**；本段缺省时一次都不会被读到，因此既有配置的路由行为逐位不变。 |
+| 2026-09-26 | **`routing` 新增 `capacity`（容量感知评分，消费模块 M7）/ `admission`（真正的网关准入，消费模块 M7）/ `fair_share`（按后端 × 输出档位公平调度，消费模块 M7）三个子结构，并新增策略常量 `RoutingStrategyCapacityAware = "capacity_aware"`**。① `routing.capacity`：`queue_weight` / `token_weight` / `target_tokens` / `kv_penalty_slope` / `kv_pressure_exit_threshold` / `throughput_alpha` / `throughput_ttl_ms` / `min_throughput`（0 → M7 默认 1.0 / 1.0 / 2048 / 1.0 / 0.80 / 0.2 / 10000 / 1.0），外加两个 0 有意义的键——`kv_pressure_threshold`（**0 = 不启用 KV 硬过滤**）与 `tie_epsilon`（**0 = 沿用 `routing.tie_epsilon`**，建议 0.002）。**本段刻意没有 `enabled`**：开关就是 `routing.strategy`，不选 `capacity_aware` 时本段一次都不会被读到。新增类型 `RoutingCapacityConf`。② `routing.admission`：`enabled`（**缺省 false**）、`default`（`RoutingAdmissionBudget` 三项预算，单键 0 = 该项不限制）、`overrides`（`map[实例 ID]RoutingAdmissionBudget`，**逐字段**覆盖 `default`——只写一项的实例不会因此丢掉另外两项的限制）、`fallback`（缺省 `off`，可选 `p2c` / `least_pressure`，后两者**绕过**准入门、允许预算被超出）。新增类型 `RoutingAdmissionConf` / `RoutingAdmissionBudget`。③ `routing.fair_share`：`enabled`（**缺省 false**）、`quantum`（0 → M7 默认 1.0）、`instance_weights`（**按实例**的份额权重，缺省全 1.0 = 等分，对**所有档位一致地**缩放，因此"快节点多拿一些"与"各实例档位构成一致"可同时成立）。新增类型 `RoutingFairShareConf`。**刻意没有按档位的权重**（`short_weight` 等键不存在）：按档加权会让该实例的档位构成偏离整体到达构成，而那正是本机制要消除的失真。④ **`Validate` 新增校验（全部为加载即失败）**：`routing.capacity` 每个数值键非负（拒绝负数 / `NaN` / `Inf`）、`throughput_ttl_ms` 非负、`throughput_alpha ≤ 1`、KV 两个阈值都 > 0 时「恢复 < 进入」；`routing.admission` 的 `default` 与每一条 `overrides` 三项预算非负、`overrides` 不含空实例 ID、`fallback` ∈ `""` / `off` / `p2c` / `least_pressure`；`routing.fair_share.quantum` 非负、`instance_weights` 取值必须 **> 0**（0 与负数拒绝）且不含空实例 ID；`routing.strategy` 白名单新增 `capacity_aware`。**校验与开关无关**（配错的 KV 迟滞或负预算不该等到切换策略时才暴露）。**未改动任何既有字段、默认值或校验语义**；三段缺省关闭（`capacity` 段缺省不会被读到），路由行为与引入它们之前逐位一致（M7 有回归测试守着）。 |
+| 2026-09-25 | **`routing` 新增 `affinity_override`（动态覆盖前缀亲和，消费模块 M7）与 `queue`（网关排队与背压，消费模块 M7）**。① `affinity_override`：`enabled`（**缺省 false**）、`reduce_ratio` / `break_ratio`（0 → M7 默认 1.2 / 1.5）、`floor_factor`（0 → M7 默认 0.2）、`break_on_overload`（**布尔指针，缺省 true**）。新增类型 `RoutingAffinityOverrideConf` 与两个默认常量 `DefaultAffinityReduceRatio` / `DefaultAffinityBreakRatio`。**`Validate` 新增三项校验**：两个倍数阈值按生效值必须满足 `break > reduce`（配反会让降权区间为空、亲和系数退化成布尔值）、`floor_factor ≤ 1`、三项一律拒绝负数 / `NaN` / `Inf`。`break_on_overload` 采用指针语义：缺失表示"采用 M7 的默认 true"，显式 `false` 才关闭——用普通 `bool` 会让"没写"与"显式关闭"无法区分，而本字段默认值是 true。② `queue`：`enabled`（**缺省 false**）、`short_capacity` / `long_capacity`（0 → M7 默认 256 / 64）、`long_reserved_share`（0 → 0.2，必须 < 1）、`max_wait_ms`（0 → 2000）、`retry_interval_ms`（0 → 50）、`token_rate_per_instance`（**0 = 不限制**）、`token_burst_per_instance`（0 → 按速率 × 1 秒推导）。新增类型 `RoutingQueueConf`。**`Validate` 新增三项校验**：容量 / 等待上限 / 放行间隔 / 突发额度拒绝负数、`long_reserved_share` 必须 < 1、`token_rate_per_instance` 必须非负有限。**未改动任何既有字段、默认值或校验语义**；两段都缺省关闭，路由行为与引入它们之前逐位一致（M7 有 `math.Float64bits` 回归测试守着）。`config/config.example.yaml` 已补齐两段的默认值骨架（开关写 false，并附开启后的语义说明）。 |
+| 2026-09-25 | **`routing` 新增 `output_pools`（长短请求分池，消费模块 M7）**：`enabled`（**缺省 false**）、`short_max_tokens` / `medium_max_tokens` / `xlong_min_tokens`（0 → M7 默认 128 / 256 / 1024）、`weights.short` / `weights.medium` / `weights.long` / `weights.xlong`（**可空指针**，nil = 该档沿用 `routing.weights`；用值类型会让"只配了短档"变成"其余三档被静默清空"）、`xlong.endpoints`（超长档专属实例池，空 = 不限制）、`xlong.token_budget_per_instance`（超长档严格 Token 配额，0 = 沿用 `overload.token_budget_per_instance`）。新增类型 `RoutingOutputPoolConf` / `RoutingOutputPoolWeights` / `RoutingXLongConf` 与三个阈值默认常量（`DefaultOutputPoolShortMaxTokens` / `DefaultOutputPoolMediumMaxTokens` / `DefaultOutputPoolXLongMinTokens`）。**`Validate` 新增四项校验**：三个阈值按生效值必须**严格递增**（配反或配成相等会让某档区间为空、该档永远取不到请求）、四档权重各字段非负有限（NaN/Inf/负数拒绝）、超长档配额非负、`xlong.endpoints` 不含空条目（空条目不匹配任何实例，等于把超长档全部剔除）。**未改动任何既有字段、默认值或校验语义**；未配置时 `enabled` 为 false，路由行为与引入分池之前逐位一致（M7 有回归测试守着）。档位名 `short`/`medium`/`long`/`xlong` 与 M14 `loadgen -length-mix` 的档位表同名同义（96/192/384/1024）。 |
+| 2026-09-25 | **新增「剩余 Token 工作量 / 预计完成时间 / 三级过载门」的配置字段**：`routing.strategy`（缺省 `weighted_cost`，新增 `estimated_completion`，非法值加载即失败）；`routing.estimate`（`decode_capacity` / `default_output_tokens` / `max_tokens_scan_bytes`，0 = 未配置由 M7 `DefaultConfig()` 接管，默认 4 / 256 / 262144）；`routing.overload`（`enabled` **缺省 false**、`token_budget_per_instance`、`enter_ratio`/`exit_ratio`、`congest_enter_ratio`/`congest_exit_ratio`、`congested_max_output_tokens`、`decode_queue_threshold`、`tpot_median_ratio`/`tpot_median_exit_ratio`、`tpot_worsen_windows`、`kv_cache_threshold`/`kv_cache_exit_ratio`，0 = 未配置由 `routing.DefaultOverloadConfig()` 接管）；`routing.progress`（`chunk_interval` / `interval_ms` / `instant_alpha` / `tpot_window`，0 = 未配置由 M11 / M4 的默认值接管）；新增常量 `RoutingStrategyWeightedCost` / `RoutingStrategyEstimatedCompletion` 与默认值收敛方法 `RoutingStrategy()`。`Validate` 同步拒绝负值、NaN/Inf、非法策略名，并**拒绝"恢复阈值 ≥ 进入阈值"的迟滞配置**（配反会让状态机每次判定都翻转，等价于没有迟滞）。**未改动任何既有字段、默认值或严格校验语义**。 |
+| 2026-09-25 | **新增 decode 负载感知（TPOT 感知路由）字段**：`routing.weights` 增加 `tpot` / `decode_queue` / `decode_tokens` / `long_request`（默认全 0 = 关闭，消费模块 M7）；`routing` 增加 `tpot_normalize_ms` / `decode_queue_normalize` / `decode_tokens_normalize`（0 = 未配置，由 M7 `DefaultConfig()` 接管，默认 50 / 16 / 2048）；`collector` 增加 `long_output_tokens`（0 = 未配置，由 M4 `DefaultLongOutputTokens` 接管，默认 256）。`Validate` 同步拒绝负值与 NaN/Inf。**未改动任何既有字段、默认值或严格校验语义**；`config/config.example.yaml` 保持与代码默认值一致（新增四项权重写 0），`config/config.dev.yaml` 显式开启并给出建议权重。 |
+| 2026-09-25 | **`collector` 新增 `metrics_label_filters`**（消费模块 M5）：覆盖 `vllm:*` 指标的标签过滤口径，条目形如 `model_name=mock`，特殊条目 `*` 表示不过滤；**空（默认）时行为与改动前逐字节一致**（`model_name = backend_model`）。`Validate` 拒绝空条目与格式非法条目。用途是修「后端标签值与 `backend_model` 不一致 → 每一条样本被静默筛掉 → 四个实例 gauge 全不出现」这类环境问题，而无需改代码或改后端。**未改动任何既有字段、默认值或校验语义。** |
 | 2026-09-24 | `config.dev.yaml` 的 L3 改为本机 Enforce 默认开启，固定指向本机 Qdrant、Embedding 与 Reranker；开发 CPU 模型采用 `threshold=0.55` / `margin=0.05` 便于验证命中。依赖由 `deploy/docker-compose.yml` 的 `l3` profile 提供，缺少时网关仍在监听前严格失败。CPU 本机配置仅用于正确性验证，不作为性能成绩环境。 |
 | 2026-09-23 | 正式配置样例改为默认启用 L3 enforce，并以无默认值环境变量强制提供知识版本、Embedding、Qdrant、重排依赖；Docker Compose 在启动前校验这些变量。离线开发配置可显式关闭，避免没有语义基础设施的本地单测环境伪装成上线环境。 |
 | 2026-09-23 | M8 已接入既有 `cache.l3` 契约；本模块字段、默认关闭与严格校验语义不变。 |
 | 2026-09-23 | 冻结 `cache.l3`（ECHO-32）的开关、shadow/enforce 模式、知识版本边界、32K 分块、Dense/BM25/RRF/重排候选数、预算与容量、四项证据分数、Embedding/Qdrant/重排服务配置及严格校验。默认关闭；L3 实现、指标、接入与装配由相应模块依据此契约并行完成。环境变量展开支持 `${VAR:-}` 的安全空默认值，供默认关闭的可选凭据使用。 |
 | 2026-09-23 | 真机样例中的模型路径占位符改用 YAML 单引号，保证 Windows 绝对路径的反斜杠在展开后不会触发 YAML 转义错误；新增回归测试。 |
-| 2026-09-23 | 配置冻结前补齐 `endpoints[].id` 的全局唯一性校验，并新增跨模型重复 ID 的回归测试；当前字段、默认值、严格校验语义与全部 YAML 样例据此冻结。 |
-| 2026-09-23 | `ModelConfig` 新增 `cache_revision` 作为缓存版本的单一配置来源；缺失时 `Validate` 回填 `backend_model` 以兼容旧配置，正式样例均显式填写。 |
+| 2026-09-23 | 配置冻结前补齐 `endpoints[].id` 的全局唯一性校验，并新增跨模型重复 ID 的回归测试；当前字段、默认值、严格校验语义与全部 YAML 样例据此冻结。 || 2026-09-23 | `ModelConfig` 新增 `cache_revision` 作为缓存版本的单一配置来源；缺失时 `Validate` 回填 `backend_model` 以兼容旧配置，正式样例均显式填写。 |
 | 2026-09-22 | 修复 D1、D3、D9：完整样例补齐 8 个顶层段；Go module 统一为 `maas-smart-gateway`；`cumulative_share_margin` 的 M0 注释改为与 M7 默认值 0（关闭）一致。 |
-| 2026-09-22 | 新增 `cache.l1.admission`（启用开关、最小频率、计数器宽度、老化周期）并校验非负数；配置默认值仍由 M8 的 `DefaultL1AdmissionOptions()` 收敛。 |
-| 2026-09-22 | 将不兼容当前 `Config` 的历史 schema 从运行配置目录移至 `docs/architecture/config-schema-planned-v0.yaml`，并标记为不可加载的架构参考。未修改当前配置解析行为。 |
+| 2026-09-27 | **新增 `routing.queue.max_redispatch_attempts` 与 `routing.timing.min_prompt_tokens_for_unit_rate` 两键**（修复 D2 / A4 前置）。① `max_redispatch_attempts`（非负整数，**0 = 未配置**）：修复前复检额度是**硬编码常数 3 且无配置键**（铁律 6 违规），而触发复检的兜底节拍每 `retry_interval_ms` 一次 ⇒ 一次入队的**有效等待上限是"额度 × 节拍"而不是 `max_wait_ms`**。实测 `max_wait_ms=4000` / `retry_interval_ms=50` 时 6/6 请求在 **51–102 ms** 就被 503（`queue_reject=wait_timeout`），ON 配置 `max_wait_ms=2000` 下 174 个样本的 `queue_redispatch_attempts=3`、最短等待 **75 ms**。未配置时生效值 = `max(ceil(max_wait_ms / retry_interval_ms) + 1, 3)`（唯一入口 `Config.EffectiveQueueMaxRedispatchAttempts()`，与 M7 `derivedRedispatchAttempts` 逐字一致）；显式写 3 逐位恢复旧行为。新增常量 `DefaultQueueRetryIntervalMSForConfig`(50) / `DefaultQueueMaxRedispatchAttemptsForConfig`(3，**下限**语义)。② `min_prompt_tokens_for_unit_rate`（非负整数，**0 = 未配置**，M7 默认 16）：逐请求 prefill 单价的**可估计下限**。`saved_prefill_ms = cache_n × prompt_ms / prompt_n` 在 `prompt_n = 1`（本负载的**常态**：4 个 ~1890 token 的 system 提示词常驻 `--cache-ram`，命中率 ~99.9%）时把"一次请求的固定开销"当边际价格，实测 `1889 × 30.048 = 56,761 ms`、另一组 `1139 × 22.956 = 26,147 ms`（诚实值 ≈ 590 ms），**夸大 44 倍** ⇒ `ratio = saving / decode_pressure ≥ 1` 几乎恒成立 ⇒ 收益闸撤销每一次前缀亲和打破。**两键都只解析 + 校验，装配在 M12（`cmd/gateway`）**——本模块不改装配层代码（铁律 1/5），已在 `docs/interfaces/routing.md` 的需求登记里列出。 |
+| 2026-09-22 | 新增 `cache.l1.admission`（启用开关、最小频率、计数器宽度、老化周期）并校验非负数；配置默认值仍由 M8 的 `DefaultL1AdmissionOptions()` 收敛。 || 2026-09-22 | 将不兼容当前 `Config` 的历史 schema 从运行配置目录移至 `docs/architecture/config-schema-planned-v0.yaml`，并标记为不可加载的架构参考。未修改当前配置解析行为。 |
 | 2026-09-20 | 首次编写。冻结契约：`Load` 为唯一入口且要求绝对路径；顶层 13 个 YAML 段；未知字段严格拒绝；`${VAR}` / `${VAR:-default}` 两种占位符；`cumulative_share_margin` 与 `log_decisions` 采用「缺失 ≠ 零值」的指针语义；10 个默认值收敛方法。 |

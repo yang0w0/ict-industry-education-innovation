@@ -91,7 +91,16 @@
 | L1 条件准入 | `cache.l1.admission` 逐字段覆盖 `cache.DefaultL1AdmissionOptions()`；未配置保留保守默认值，显式 `enabled:false` 用作无条件写 L1 的消融基线 |
 | 缓存 policy 覆盖 | `cfg.Cache.Policy != nil` 时逐字段覆盖 `cache.DefaultPolicy()` |
 | 熔断阈值 | 经 `registry.BreakerConfig{...}` 传入，值来自 `cfg.BreakerSettings()` |
-| 调度权重 | 从 `cfg.Routing.Weights` 填入 `routing.Weights`；**权重全为 0 说明 YAML 没写 routing 段**，此时用 `routing.DefaultWeights()` |
+| 调度权重 | 从 `cfg.Routing.Weights` 填入 `routing.Weights`（含 decode 负载四项 `TPOT` / `DecodeQueue` / `DecodeTokens` / `LongRequest`）；**权重全为 0 说明 YAML 没写 routing 段**，此时用 `routing.DefaultWeights()` |
+| decode 归一化上界 | `tpot_normalize_ms` / `decode_queue_normalize` / `decode_tokens_normalize` 只在 `> 0` 时覆盖 `routing.DefaultConfig()`（50 / 16 / 2048）；0 表示未配置 |
+| 调度策略 | `cfg.RoutingStrategy()` → `sc.Strategy`；缺省（未配置或空串）等价于 `weighted_cost` |
+| 预计完成时间参数 | `routing.estimate.decode_capacity` / `default_output_tokens` / `max_tokens_scan_bytes` 只在 `> 0` 时覆盖 M7 默认值（4 / 256 / 262144） |
+| 三级过载门 | 从 `routing.DefaultOverloadConfig()` 出发**逐字段**用 `routing.overload.*` 覆盖（只有 `> 0` 才覆盖）；`enabled` 直接取配置的布尔值，**缺省 false**。不整体替换是为了让"只配了预算"的部署不丢掉其余阈值的默认值——那会让迟滞的进入/恢复比例变成 0，状态机在阈值附近反复切换 |
+| decode 进度口径 | `routing.progress.instant_alpha` / `tpot_window` 经 `registry.Options` 传入 M4（0 = 未配置，由 M4 默认值接管）；`chunk_interval` / `interval_ms` 由 M11 直接从 `config.Config` 读（它自己就是编排层） |
+| 长请求阈值 | `cfg.Collector.LongOutputTokens` 经 `registry.Options` 传入；0 表示未配置，由 M4 的 `DefaultLongOutputTokens`（256）接管 |
+| 容量感知评分 | `sc.Capacity` 从 `routing.DefaultCapacityConfig()` 出发**逐字段**用 `routing.capacity.*` 覆盖（只有 `> 0` 才覆盖，0 表示"配置里没写"）。**两个例外无条件原样传递**：`kv_pressure_threshold`（0 表示"不启用 KV 硬过滤"）与 `tie_epsilon`（0 表示"沿用 `routing.tie_epsilon`"）——按 `> 0` 条件覆盖会把"显式关闭"变成"用默认值"。本段**没有 `Enabled`**：开关就是 `sc.Strategy` 是否为 `capacity_aware`，不选它时本段一次都不会被读到 |
+| 网关准入 | `sc.Admission` 从 `routing.DefaultAdmissionConfig()` 出发：`Enabled` 直接取 `routing.admission.enabled`（**无条件**）；`Default` 三项预算与每一条 `Overrides` **逐字段**映射；`fallback` **只在非空时**覆盖（缺省 `off` 由 M7 的默认值给出）。逐字段映射与 M7 的 `BudgetFor` 完全一致——只写了 `max_decode_streams` 的实例不该因此丢掉 `default` 里的 Token 预算 |
+| 按档公平调度 | `sc.FairShare` 从 `routing.DefaultFairShareConfig()` 出发：`Enabled` **无条件**取 `routing.fair_share.enabled`；`quantum` 只在 `> 0` 时覆盖；`instance_weights` 非空时整表映射 |
 | `CumulativeShareMargin` | 用指针判空：`!= nil` 才覆盖；缺失时沿用 M7 的默认值 0（关闭）。 |
 | `round_robin` | 只记一条 warn 日志，**不构造**注册中心/调度器/采集器 |
 
@@ -113,6 +122,7 @@
 | `Directory.RunSharedSync(ctx, 3s)` | `ctx.Done()`（未启用共享时立即返回，不起协程） |
 | 亲和 `Prune` 定时器 | `ctx.Done()` |
 | `Limiter.RunJanitor(stopJanitor, 1min)` | `close(stopJanitor)`；由一个派生协程在 `ctx.Done()` 时关闭它 |
+| 队列放行调度循环（`routing.Queue.loop`） | **不派生自 ctx**：由 `Scheduler.Close()` 关闭，`cmd/gateway` 在 dynamic 分支上 `defer sched.Close()`。未启用 `routing.queue.enabled` 时 `NewQueue` **不起任何协程** |
 | `srv.ListenAndServe()` | 服务关闭 |
 
 **限流的退出方式与其他模块不同**：M10 的 `RunJanitor` 接收 `stop <-chan struct{}` 而不是 `context.Context`，因此这里做了一次桥接：
@@ -122,6 +132,8 @@ stopJanitor := make(chan struct{})
 go limiter.RunJanitor(stopJanitor, time.Minute)
 go func() { <-ctx.Done(); close(stopJanitor) }()
 ```
+
+**队列的退出方式与两者都不同**：它的生命周期绑在 `Scheduler` 上而不是根 `ctx` 上——调度器可能被嵌入式使用（测试、诊断工具），由它自己拥有和释放自己的后台资源是更清晰的归属。`Scheduler.Close()` 幂等，且会**唤醒全部等待者**（它们收到 `ErrQueueClosed` 后走各自的失败路径），否则残留的等待者会让"优雅退出后 goroutine 数归零"这条检查失效。
 
 ### 退出契约
 
@@ -138,11 +150,12 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 | 事件名 | 级别 | 触发 |
 | --- | --- | --- |
 | `routing_strategy` | warn | 选择 `round_robin` 基线时（明示未启用动态调度） |
+| `routing_strategy_mode` | info | **动态调度装配完成后记录生效的调度策略与过载门参数**（`strategy` / `overload_enabled` / `token_budget` / `decode_capacity` / `enter_ratio` / `exit_ratio` / `output_pools` / `affinity_override` / `queue` / `capacity` / `admission` / `fair_share` / `service_curve`）。单独记一条的理由：这些开关直接决定"这轮压测用的是哪套调度"，而它们在 YAML 里是分散的（`strategy`、`overload.enabled`、`output_pools.*`、`affinity_override.*`、`queue.*`、`capacity.*`、`admission.*`、`fair_share.*`、`service_curve.*`），事后翻日志时必须能一眼确认。`output_pools` / `affinity_override` / `queue` / `capacity` / `admission` / `fair_share` / `service_curve` 各取一句 `*Description()` 的描述：前三个关闭时为 `off`；**`capacity` 取 `CapacityConfig.CapacityDescription(sc.Strategy)`、`service_curve` 取 `ServiceCurveConfig.ServiceCurveDescription(sc.Strategy)`，策略不是对应的那个时打印 `off(strategy=...)`**（这同时证明"这一轮没有读这段配置"）；`admission` / `fair_share` 未启用时为 `off` |
 | `prefix_affinity_shared` | info | 共享亲和已启用 |
 | `prefix_affinity_enabled` | info | 亲和已启用（含 TTL 与上限） |
 | `metrics_enabled` | info | 指标已启用 |
 | `rate_limit_enabled` | info | 限流已启用 |
-| `cache_enabled` | info | 缓存已启用（含 L1/L2、L1 准入与 L3 启用/模式） |
+| `cache_enabled` | info | 缓存已启用（含 L1/L2、L1 准入与 L3 启用/模式）。**`l3_admission` 字段记录 L3 准入参数的装配结果**（归一化之前；`0` 一律表示"配置里没写"，由 M8 的 `normalizeSemanticTuning` 兜底）：`stage1.enabled`（`unset` = 指针为 `nil`，与显式 `false` 分开打印）/ `stage1.local_budget` / `stage1.index_refresh` / `stage1.index_max_entries` / `stage1.posting_fanout` / `stage1.repeat_miss_ttl` / `stage1.repeat_miss_capacity` / `max_concurrent_queries` / `acquire_timeout` / `min_stage2_budget` / `fp_sample_capacity` / `breaker.failure_threshold` / `breaker.open`。只打印数值：endpoint / model / API Key 一概不进日志（铁律 8）。L3 未启用时该字段为 `off(l3_disabled)` |
 | `gateway_started` | info | 服务即将监听 |
 | `gateway_stopping` / `gateway_stopped` | info | 退出流程 |
 
@@ -166,6 +179,13 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-27 | **缺陷 C-1 修复（本行）：`cache.l3.min_stage2_budget_ms` 的显式 0 不再被静默吞掉。** ① **问题**：该键的 0 是**合法运行取值**（关闭预算门——M8 特意用 `< 0` 而不是 `<= 0` 收敛它，`admitStage2` 也正用 `> 0` 判断），但 M12 原来的写法是"先写默认值、再按 `> 0` 覆盖" ⇒ `0` 与"不写"装配出**同一个值**（20ms）⇒ **"关掉预算门"无法从 YAML 表达**。② **处置**：M0 的字段改为 `*int`（三态），`l3Stage1AndTuning` 据此赋值并**去掉 `> 0` 守卫**——`nil` ⇒ 写 `cache.DefaultSemanticTuning().MinStage2Budget`（不硬编码 20ms）；`&0` ⇒ 写 0（门关着）；`&n>0` ⇒ 写 n。"先写默认值再按需覆盖"这一步必须保留：M8 的归一化用 `< 0` 判据，不会替 0 兜底。③ **范围**：只改这一个键；其余 12 个准入键的 0 语义是"未配置"，不动。④ **实测**（`cache_enabled.l3_admission`）：不写 ⇒ `min_stage2_budget=20ms`；显式写 `0` ⇒ `min_stage2_budget=0s`——两者现在可区分。⑤ **测试**：`TestMinStage2BudgetDistinguishesAbsentFromExplicitZero`（**回归判据本体**）、`TestOnlyMinStage2BudgetUsesPointerPresence`（范围约束）。⑥ **与同日上一行的关系**：那一行记录的"未配置时 `0s → 20ms`"仍然成立（修的是"文档写 20ms 而生效一直是 0s"）；本次修的是**另一个方向**——"显式写 0 也从 20ms 变成 0s"，即把一个此前**关不掉**的合法运行点接通。 |
+| 2026-09-27 | **接线两处此前从未被装配的配置段（都不新增 M12 能力，只把运营值送进已存在的运行时字段）。** ① **L3 的 13 个准入键**（`cache.l3.stage1.*` 7 个 + `max_concurrent_queries` / `acquire_timeout_ms` / `min_stage2_budget_ms` / `fp_sample_capacity` + `cache.l3.breaker.*` 2 个）：新增内部函数 `l3Stage1AndTuning(cfg.Cache.L3) (cache.Stage1Options, cache.SemanticTuningOptions)`，并在 `cacheOpts.Semantic` 字面量里补上 `Stage1` / `Tuning` 两个字段。**逐字段用"配置里写了没有"覆盖，不从 M8 的 `Default*()` 出发**：未配置的键必须**保持零值**，由 M8 的 `normalizeSemanticTuning` 兜底——特别是 `stage1.index_max_entries` 的兜底是**上下文相关**的（`0 → opts.MaxEntries`），预填 10000 会把既有部署的本地索引容量从 `max_entries` 悄悄改成 10000。两个例外：`stage1.repeat_miss_ttl_ms` 的 **0 是合法运营取值**（关闭负缓存）故无条件写入；`min_stage2_budget_ms` 在未配置时**必须显式写入 M8 的默认值**（取自 `DefaultSemanticTuning()`，不硬编码）——M8 的判据是 `MinStage2Budget < 0`，**放过 0**，而预算门自己的判据是 `> 0`，两者叠加会让"剩余 deadline 够不够"这道门**永远关着**（生效 0s，而 `config.example.yaml` 写的默认是 20ms）。**这是本项唯一的行为变化：未配置该键的部署，生效值由 `0s` 变为 `20ms`，即预算门从"从未检查过"变为"按文档的默认门槛检查"**。② **调度策略 `service_curve`**：`sc.Strategy` 由 `cfg.RoutingStrategy()` 得来，M0 的 `Validate` 此前拒绝该取值，因此 M7 的服务曲线子系统在生产里**测量但不决策**（`weighted_cost` 下流式收尾照常上报观测、`?explain=` 的 `service_curve.cells` 是真实数据，而 `serviceCurveChoose` / 双预算推导完全不可达）。新增内部函数 `applyServiceCurveConfig(sc *routing.Config, c config.RoutingServiceCurveConf)`，**只覆盖配置里写了的项**，让 M7 的 `NewScheduler` → `normalizeServiceCurveConfig` 继续做默认值收敛（默认值只有一个真相来源，铁律 6）。三个键（`window_ttl_ms` / `knee_slope_default` / `tie_epsilon`）用**指针**表达三态：M7 对这三个字段用 `< 0` 判据（即它自己声明 0 合法），用普通数值 + `> 0` 守卫会让"显式 0"永远到不了运行时。③ **可观测性**：`cache_enabled` 新增 `l3_admission` 字段（装配结果，`0` = 未配置），`routing_strategy_mode` 新增 `service_curve` 字段（`ServiceCurveDescription(sc.Strategy)`，未选该策略时 `off(strategy=...)`）。这两个字段是**被逼出来的**：那 13 个键曾经处于"M0 解析 + `Validate` 校验 + example 文档齐全却从不生效"的状态，而没有任何一处能让"配了没生效"暴露出来；没有生效值可见性，任何"按配置调优"的压测结论都不可信。**事件名与既有字段名一字未改**；**未新增任何后台协程**，因此 goroutine 生命周期契约与退出契约不变；`round_robin` 分支不受影响。④ 新增装配单测 `cmd/gateway/wiring_test.go`：13 键"配了就到达"与"没配就保持零值 / 指针为 nil"两端、`repeat_miss_ttl_ms` 的合法 0、`min_stage2_budget_ms` 未配置时等于文档默认 20ms（**冻结字面量**，不引用实现常量）、M8 默认值与示例配置声明的字面量一致、`RoutingStrategyServiceCurve` 与 M7 `StrategyServiceCurve` 逐字相同、`RoutingServiceCurveTierNames` 与 M7 `OutputClass.String()` 一致、`applyServiceCurveConfig` 的三态与逐字段到达。 |
+| 2026-09-26 | **装配「容量感知评分」（第 7 项）／「真正的网关准入」（第 8 项）／「按后端 × 输出档位公平调度」（第 9 项）**（组合根半边）：`buildDynamicRouting` 新增三段装配。① `sc.Capacity` 从 `routing.DefaultCapacityConfig()` 出发**逐字段**用 `routing.capacity.*` 覆盖（只有 `> 0` 才覆盖），**但 `kv_pressure_threshold` 与 `tie_epsilon` 无条件原样传递**——它们的 0 是有意义的取值（"不启用 KV 硬过滤"、"沿用 `routing.tie_epsilon`"），用 `> 0` 的条件覆盖会把"显式关闭"悄悄变成"用默认值"。本段**没有 `Enabled`**：开关是 `sc.Strategy` 是否为 `capacity_aware`，因此 OFF 面一次都不会读到这里。② `sc.Admission` 从 `routing.DefaultAdmissionConfig()` 出发：`Enabled` 无条件取配置布尔值；`Default` 三项预算与每一条 `Overrides` **逐字段**映射（与 M7 的 `BudgetFor` 同一套修正动作，两处必须同口径，否则"配置里看到的"与"生效的"不是同一份）；`fallback` 只在非空时覆盖。③ `sc.FairShare` 从 `routing.DefaultFairShareConfig()` 出发：`Enabled` 无条件取配置布尔值；`quantum` 只在 `> 0` 时覆盖；`instance_weights` 非空时整表映射。④ 启动日志事件 `routing_strategy_mode` 新增三个字段：`capacity`（`CapacityConfig.CapacityDescription(sc.Strategy)`，策略不是 `capacity_aware` 时打印 `off(strategy=...)`，这同时证明"这一轮没有读这段配置"）、`admission`（`AdmissionDescription()`）、`fair_share`（`FairShareDescription()`）；字段总表为 `strategy` / `overload_enabled` / `token_budget` / `decode_capacity` / `enter_ratio` / `exit_ratio` / `output_pools` / `affinity_override` / `queue` / `capacity` / `admission` / `fair_share`。**事件名与既有字段名一字未改**（事件名是运维与测试脚本的检索锚点），新增只发生在字段集合上。**装配语义未变**：仍遵守"配置没写就保留模块默认值"；`round_robin` 分支不受影响（它本来就不构造调度器）。**未新增任何后台协程**，因此 goroutine 生命周期契约与退出契约不变。 |
+| 2026-09-25 | **装配「动态覆盖前缀亲和」（第 5 项）与「网关排队与背压」（第 6 项）**（组合根半边）：`routing.Config` 增加 `AffinityOverride` 与 `Queue`，均从 M7 的 `Default*()` 出发**逐字段**用 `routing.affinity_override.*` / `routing.queue.*` 覆盖（`enabled` 直接取布尔值；阈值与容量只在 `> 0` 时覆盖；`break_on_overload` 用指针表达"未写"——缺省为 **true**，因为第 5 项方案明确要求"若实例过载则直接打破亲和"，用普通 `bool` 会让"没写"静默变成"关闭那一条"）。`routing_strategy_mode` 日志新增 `affinity_override` 与 `queue` 两个字段（各自的 `*Description()`）。**新增退出契约**：dynamic 分支上 `defer sched.Close()` —— 第 6 项的队列放行循环是调度器拥有的唯一后台协程，未启用队列时是空操作，但必须调用，否则"优雅退出后 goroutine 数归零"这条检查会因一个没关的循环而失效。**装配语义未变**：仍遵守"配置没写就保留模块默认值"；`round_robin` 分支不受影响。 |
+| 2026-09-25 | **装配「长短请求分池」**（组合根半边）：`routing.Config` 增加 `OutputPools`，从 `routing.DefaultOutputPoolConfig()` 出发**逐字段**用 `routing.output_pools.*` 覆盖（`enabled` 直接取布尔值；三个阈值与超长档配额只在 `> 0` 时覆盖；四档权重只在配置给了该档时覆盖——**未配置的档位保留 M7 的建议权重**，理由是分池一旦打开"这一档用什么权重"必须有一个明确答案，nil 会让该档悄悄退回基础权重、等于只开了一个没有作用的开关）。新增内部辅助 `toRoutingWeights(config.RoutingWeights) routing.Weights`，把 M0 与 M7 两个权重结构的对应关系集中在一处。`routing_strategy_mode` 日志新增 `output_pools` 字段（`PoolDescription()`）。**装配语义未变**：仍遵守"配置没写就保留模块默认值"。 |
+| 2026-09-25 | **装配「剩余 Token 工作量 / 预计完成时间 / 三级过载门」**（调度对象升级的组合根半边）：`registry.Options` 增加 `InstantTPOTAlpha` / `TPOTWindow`（来自 `routing.progress.instant_alpha` / `tpot_window`）；`routing.Config` 增加 `Strategy`（来自 `cfg.RoutingStrategy()`）、`DecodeCapacity` / `DefaultOutputTokens` / `MaxTokensScanBytes`（来自 `routing.estimate.*`，只在 `> 0` 时覆盖）与 `Overload`（从 `routing.DefaultOverloadConfig()` 出发**逐字段**用 `routing.overload.*` 覆盖，`enabled` 直接取布尔值）；**新增结构性日志事件 `routing_strategy_mode`**（info），记录生效的策略与过载门参数。**装配语义未变**：仍遵守"配置没写就保留模块默认值"这条既有规则。**`round_robin` 分支不受影响**（它本来就不构造注册中心与调度器）。 |
+| 2026-09-25 | 装配 decode 负载感知（TPOT 感知路由）：`registry.Options` 增加 `LongOutputTokens`（来自 `collector.long_output_tokens`）；`routing.Weights` 增加 `TPOT` / `DecodeQueue` / `DecodeTokens` / `LongRequest` 四项（来自 `routing.weights`）；新增三项归一化上界的 `> 0` 才覆盖逻辑。**装配语义未变**：仍遵守「配置未写就保留模块默认值」与「权重全 0 回落 `DefaultWeights()`」两条既有规则。 |
 | 2026-09-23 | L3 生产装配在 HTTP 服务构造前调用 M8 `ProbeSemantic`，以固定无业务数据探针校验 Embedding、Qdrant collection 和重排 API；检查失败退出码 1，绝不监听后再依赖 failure-open 掩盖部署故障。 |
 | 2026-09-23 | L3 生产配置默认启用 `enforce`：M12 仅在 M0 已完整校验的依赖配置下装配；缺失依赖使启动失败，不允许将 failure-open 误作部署成功。`config.dev.yaml` 的离线关闭仅限本机无语义基础设施的开发用途。 |
 | 2026-09-23 | 将 M0 的 `cache.l3` 映射为 M8 `SemanticOptions`，并用根 `ctx` 启动 profile worker；启动日志记录是否启用及 shadow/enforce 模式。 |

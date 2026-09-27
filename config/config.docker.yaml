@@ -87,6 +87,13 @@ breaker:
 collector:
   health_interval_ms: 3000  # 健康探测周期
   metrics_interval_ms: 5000 # 负载指标采集周期
+  # 标签过滤口径：compose 里的 mock 服务没有传 -model-name，因此它暴露的
+  # 标签是默认的 model_name="mock"，与本文件的 backend_model
+  # （qwen2.5-14b-instruct）不一致。M5 的默认口径按 model_name = backend_model
+  # 精确过滤，不一致时**每一条样本都被静默筛掉**——容器里表现为
+  # metrics_scrape_failed 刷屏、看板上的实例 gauge 全空。
+  # 覆盖采集口径而不是改 backend_model：后者是真正转发给后端的模型名。
+  metrics_label_filters: ["model_name=mock"]
 
 # ---- 前缀亲和（Prefix Cache 协同）----
 # 对应赛题点名的机制：推理层负责 KV 复用，网关负责把同前缀请求送回同一实例。

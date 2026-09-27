@@ -18,6 +18,7 @@
 | 路径 | 允许读写 |
 | --- | --- |
 | `services/mock-backend/main.go` | ✅ 本模块 |
+| `services/mock-backend/*_test.go` | ✅ 本模块（单测跟随被测模块） |
 | `internal/collector/adapter.go` | ❌ **契约对端**：Mock 产出的指标格式必须能被 M5 的 adapter 解析 |
 | `tests/`、`deploy/`、`README.md` | ❌ 调用方（启动参数与口径在这里，但不由本模块维护） |
 | 其他一切路径 | ❌ 越界 |
@@ -30,6 +31,7 @@
 | --- | --- | --- |
 | `-addr` | `127.0.0.1:9001` | 监听地址 |
 | `-node-id` | `mock-1` | 节点标识，写入日志与指标标签 |
+| `-model-name` | `mock` | **写入 `vllm:*` 指标 `model_name` 标签的模型名**。默认值与历史标签值一致；需与配置里的 `backend_model` 对齐才能被 M5 的默认过滤口径采到（见下文「标签对齐」） |
 | `-base-latency-ms` | 120 | 首 Token 前的固定时延（prefill 开销） |
 | `-tpot-ms` | 8 | 每个输出 Token 的耗时 |
 | `-tokens-min` / `-tokens-max` | 20 / 80 | 每次生成的 Token 数范围 |
@@ -45,6 +47,8 @@
 | `-tpot-max-multiple` | 4.0 | TPOT 最大放大倍数 |
 | `-prefix-cache-capacity` | 64 | 单实例可记住的前缀数量（**0 关闭前缀缓存，用于消融**） |
 | `-prefix-cache-hit-factor` | 0.25 | 命中前缀缓存后 prefill 延迟的保留比例 |
+| `-kv-pool-tokens` | 65536 | KV 池容量（token），`vllm:kv_cache_usage_perc` 的分母。**只影响指标读数，不影响延迟** |
+| `-kv-tokens-per-req` | 512 | 每个在途请求占用的上下文 token 估算值，`vllm:kv_cache_usage_perc` 的分子。**只影响指标读数，不影响延迟** |
 | `-down` | false | 启动时即处于下线状态（用于故障演练） |
 
 `-queue-threshold` 与 `-max-inflight` 是决定「速率—延迟」曲线拐点的参数；仓库统一采用 **16 / 200**：
@@ -78,13 +82,65 @@
 
 | 指标名 | 类型 | 被 M5 映射为 |
 | --- | --- | --- |
-| `vllm:num_requests_running{model_name=...}` | gauge | `BackendMetrics.Running` |
-| `vllm:num_requests_waiting{model_name=...}` | gauge | `BackendMetrics.Waiting` |
+| `vllm:num_requests_running{model_name=...}` | gauge | `BackendMetrics.Running`（= 当前在途总数，**含正在排队的请求**） |
+| `vllm:num_requests_waiting{model_name=...}` | gauge | `BackendMetrics.Waiting` + `BackendMetrics.DecodeQueue`（**真实排队数**，见下） |
 | `vllm:gpu_cache_usage_perc{model_name=...}` | gauge | `BackendMetrics.GPUUsage`（**0~1**，注意与 D7 的指标名语义区分） |
+| `vllm:kv_cache_usage_perc{model_name=...}` | gauge | `BackendMetrics.KVCacheUsage`（**0~1**，随在途请求数上升） |
+| `vllm:num_decoding_tokens{model_name=...}` | gauge | `BackendMetrics.DecodingTokens`（见下方命名说明） |
 | `vllm:prefix_cache_hits_total` / `vllm:prefix_cache_queries_total` | counter | `BackendMetrics.PrefixCachedTokens` 系列 |
 | `vllm:gpu_prefix_cache_hit_rate` | gauge | — |
 
 **契约约束**：改动这些指标名会打断 M5 的解析（`VLLMAdapter` 只认 `vllm:` 前缀的指标名）。若后端换引擎（例如 llama.cpp），M5 会自动或按配置切到 `LlamaCppAdapter`（认 `llamacpp:` 前缀）。
+
+### 标签对齐：`model_name` 必须能被采集侧命中
+
+M5 的**默认口径**是按 `model_name = 实例的 backend_model` 精确过滤样本。
+Mock 的默认标签值是 `mock`，而 `config/config.dev.yaml` 里那个模型配的是
+`backend_model: qwen2.5-14b-instruct` —— **两者对不上时每一条样本都会被筛掉**，
+且是完全静默的：`/metrics` 有内容，看不出网关侧一无所获。
+
+实测后果（改动前）：访问日志 `metrics_scrape_failed` 87 次/轮、成功记录 0 次；
+`/metrics` 上 `routecache_instance_{gpu_usage,kv_cache_usage,decode_queue_depth,decoding_tokens}`
+四个 gauge 一个都不出现；路由成本模型里 gpu（权重最大的一项）、queue、decode_queue
+全部退化成"不确定"（0.5）——**等于第一大权重项从未生效**。
+
+两条修法（任选其一，都被回归测试锁住）：
+
+| 做法 | 适用 |
+| --- | --- |
+| 启动 Mock 时加 `-model-name qwen2.5-14b-instruct`（与配置里的 `backend_model` 对齐） | 希望保持采集侧默认口径、不动配置 |
+| 在配置里写 `collector.metrics_label_filters: ["model_name=mock"]` | 后端标签无法改动（真机第三方引擎）时的通用做法 |
+
+### `num_requests_waiting` 的语义（真实排队数，不是常量 0）
+
+该 gauge 以前被硬编码为 `0`。后果不是"少一个数字"：网关的 `QueueDepth` 与
+`DecodeQueue` 两路信号都会拿到一个**已知的 0**，最拥堵的节点在调度器眼里队列最短
+——比"未知"更危险，因为未知至少会被按不确定（0.5）处理。
+
+现在它等于**此刻正处在排队等待阶段的请求数**：并发超过 `-queue-threshold` 的请求，
+在被加上排队延迟的那段时间里计入一次。请求路径的改动只是把
+`time.Sleep(prefill+queue)` 拆成 `time.Sleep(queue)` + `time.Sleep(prefill)`——
+**总时长不变**（同两个 Duration 之和），延迟特性不受影响。
+
+⚠️ 语义注意：排队中的请求**同时也计入 `num_requests_running`**（running 是"在途总数"），
+两者不是互斥集合，网关侧不要把二者相加当成总负载。
+
+### `kv_cache_usage_perc` 与 `num_decoding_tokens` 的建模
+
+| 指标 | 计算 | 说明 |
+| --- | --- | --- |
+| `vllm:kv_cache_usage_perc` | `在途请求数 × -kv-tokens-per-req ÷ -kv-pool-tokens`，上限 0.99 | 按 **token 容量**算，回答"KV 还能装多少上下文"；与 `gpu_cache_usage_perc`（并发/32 的算力水位代理）数值不同，才有独立信息量 |
+| `vllm:num_decoding_tokens` | 在途请求**尚未产出**的输出 Token 总数（进入 decode 阶段时累加、返回时释放） | 代表 decode 批次上还压着的工作量，不是累计值也不是每秒值 |
+
+**命名说明（不得含糊）**：`vllm:num_decoding_tokens` **不是官方 vLLM 的既有指标**
+（真实 vLLM 与 llama.cpp b11050 都不暴露"当前正在生成的 Token 总数"，
+见 `collector.md` 的 decode 字段表）。Mock 暴露它，是为了让 M5 → M4 → M7 的
+`decode_tokens` 管道**在本地能被端到端验证**；真机上该字段仍是无效位，调度按
+"不确定"处理，绝不会被 0 冒充成"没有在生成的 Token"。
+
+上述新增量**都不参与任何延迟计算**：改 `-kv-pool-tokens` / `-kv-tokens-per-req`
+不会改变 Mock 的速率—延迟特性，`-base-latency-ms` / `-tpot-ms` /
+`-queue-threshold` / `-queue-slope-ms` / `-max-inflight` 的语义与默认值一律未动。
 
 ### `/admin/config` 支持在线修改的参数
 
@@ -136,4 +192,5 @@
 | 日期 | 变更 |
 | --- | --- |
 | 2026-09-22 | 修复 D11：容量默认值与代码、README、部署启动器和初赛压测统一为 `queue-threshold=16` / `max-inflight=200`。 |
+| 2026-09-25 | **让 `vllm:*` 指标真正可被采集到、且有区分度**（修「整条 `/metrics` 采集链在本地 Mock 上完全失效」）：新增 `-model-name`（默认 `mock`，与历史标签值一致）用于把 `model_name` 标签对齐配置里的 `backend_model`；`vllm:num_requests_waiting` 由**恒为 0** 改为真实排队数（并发越过 `-queue-threshold` 的请求在排队延迟期间计入）；新增 `vllm:kv_cache_usage_perc`（按 token 容量建模，随负载变化）与 `vllm:num_decoding_tokens`（在途请求待产出的输出 Token 总数，**非官方 vLLM 指标名**，仅用于打通本地管道），新增 `-kv-pool-tokens` / `-kv-tokens-per-req` 两个**只影响指标读数**的参数；`/admin/status` 与 `/admin/config` 增加同源的 `waiting` / `decoding_tokens` / `kv_cache_usage` / `model_name` 字段；新增 `main_test.go` 锁住上述行为。**延迟与容量参数（`-base-latency-ms` / `-tpot-ms` / `-queue-threshold` / `-queue-slope-ms` / `-max-queue-delay-ms` / `-max-inflight`）的默认值与语义一字未改**；请求路径唯一改动是把 `Sleep(prefill+queue)` 拆成 `Sleep(queue)`+`Sleep(prefill)`（总时长不变）。 |
 | 2026-09-20 | 首次编写。冻结契约：18 个命令行参数及其默认值；4 条 HTTP 接口 + 5 个 `/admin` 操作；暴露的 5 个 `vllm:*` 指标名（M5 的 `VLLMAdapter` 直接依赖）；`/admin/config` 必须在返回值里暴露全部曲线相关参数；`/admin/reset` 必须同时清统计与前缀缓存，且在有在途请求时返回 409；网关侧不得为 Mock 写特例分支。 |

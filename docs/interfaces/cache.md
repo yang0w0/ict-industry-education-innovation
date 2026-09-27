@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | L1 | 进程内 LRU + TTL + 有界 TinyLFU 准入 | 纳秒到微秒级；只提升已证明会复用的 L2 条目，保护 L2 与本机热点 |
 | L2 | 跨网关副本共享 | 默认内嵌内存实现；配了 Redis 则切换 |
-| L3 | ECHO-32 语义缓存（向量、词法候选融合与重排） | 可选层；精确 L1/L2 未命中后才查询，先 shadow 验收，达到门槛后才可 enforce 回放 |
+| L3 | ECHO-32 语义缓存（**两阶段**：第一阶段本地候选规划零网络，第二阶段向量检索与重排） | 可选层；精确 L1/L2 未命中后才查询，先 shadow 验收，达到门槛后才可 enforce 回放。`stage1.enabled=false` 是**单阶段消融基线**（行为与引入两阶段之前一致） |
 
 推理层的 Prefix Cache（由 vLLM 管理 KV 状态）**不属于本模块**——网关侧对应的机制是 M9 前缀亲和路由。
 
@@ -53,6 +53,27 @@
 | `LockTTL` | — | 跨副本领导者锁租约（仅 redis 生效）。**0 时走 Redis 实现的默认值** |
 | `Policy` | `DefaultPolicy()` | 可缓存性门控 |
 | `Semantic` | `nil` | 可选 ECHO-32 L3 参数；nil/`Enabled=false` 时不建外部连接、不起 profile worker，L1/L2 行为不变 |
+
+`SemanticOptions` 字段表（`Options.Semantic` 内层；来源一列给出 M0 的配置键，见 `docs/interfaces/config.md`）：
+
+| 字段 | 默认值 | 来源（M0 配置键） | 说明 |
+| --- | --- | --- | --- |
+| `Stage1` | `DefaultStage1Options()` | `cache.l3.stage1.*` | 第一阶段（本地候选规划）参数。零值字段由 `DefaultStage1Options()` 补齐；`Enabled` 是 `*bool`，**nil = 采用默认（开启）**，`&false` = 单阶段消融基线 |
+| `Tuning` | `DefaultSemanticTuning()` | `cache.l3.max_concurrent_queries` / `acquire_timeout_ms` / `min_stage2_budget_ms` / `fp_sample_capacity` / `breaker.*` | 第二阶段准入参数（有界并发、预算门、熔断）与诊断留档容量。**除 `MinStage2Budget` 之外的零值字段**由 `DefaultSemanticTuning()` 补齐（见下方「零值归一的唯一例外」） |
+
+**负数是非法值**：`normalizeSemanticTuning` 把零值/负值翻译成默认值，负数一律按非法处理（由装载方 M12 在配置层拒绝，见 `config.md` 的同名校验）。允许负数只会把「配错了」变成「静默按默认值跑」。
+
+**零值归一的唯一例外 —— `Tuning.MinStage2Budget`**（实测，`tools/l3/_work/_m8_probe.log`）：
+
+| `Tuning` 构造方式 | `MaxConcurrentQueries` | `AcquireTimeout` | `Breaker.FailureThreshold` | `Breaker.Open` | `FPSampleCapacity` | **`MinStage2Budget`** |
+| --- | --- | --- | --- | --- | --- | --- |
+| 全留零值 | 16 ✅ | 2ms ✅ | 5 ✅ | 3s ✅ | 64 ✅ | **0（门被关闭）** |
+| 显式 0 | — | — | — | — | — | **0（门被关闭）** |
+| 显式 −1 | — | — | — | — | — | 20ms（回落默认） |
+
+原因：`normalizeSemanticTuning` 对 `MinStage2Budget` 用的是 `< 0`，而 `admitStage2` 判的是 `> 0` ⇒ **0 生效为「这道门不存在」**，与 `DefaultSemanticTuning()` 声称的 20ms 不一致。
+
+**这属已登记的契约偏差，处置未定**（见「变更记录」同日条目与「待决项」）。对调用方（M12）的**硬要求**：若希望这道门真的按 20ms 生效，**必须显式给值**（先 `Tuning = cache.DefaultSemanticTuning()` 再按非零配置键覆盖，或在 `min_stage2_budget_ms` 为 0 时填入 `cache.DefaultSemanticTuning().MinStage2Budget`）；只把配置值原样传入会静默地不设门。**不得**据此认为「预算门默认已开启」。
 
 **TTL 取值的理由**：L1 30 秒——进程内缓存的价值在于吸收瞬时热点，过长会让多副本之间的数据新鲜度差异变大。L2 30 分钟——跨副本共享层应覆盖更长的时间窗，否则缓存收益主要来自 L1，L2 的意义就消失了。
 
@@ -211,7 +232,7 @@ type Decision struct {
 | `(Orchestrator) RetireModel(model)` | 下线模型并禁止旧在途请求回填 |
 | `(Orchestrator) RunInvalidationSubscriber(ctx)` | **阻塞**同步 Redis 跨副本版本围栏；内存 L2 下立即返回 |
 | `(Orchestrator) WarmupKeys(limit int) []string` | 返回热键，用于预热 |
-| `(Orchestrator) LookupSemantic(ctx, in)` | 精确未命中后的可选 L3 查询；租户、模型、模型/知识版本和生成参数必须同围栏；依赖异常、超时、槽位冲突或分数不足一律回源 |
+| `(Orchestrator) LookupSemantic(ctx, in)` | 精确未命中后的可选 L3 查询；租户、模型、模型/知识版本、生成参数、`Extra` 与 **System Prompt 作用域**必须同围栏；类型化槽位冲突、**命中后的目标一致性不一致**、绝对相关度不足、间隔不足、依赖异常或超时一律回源 |
 | `(Orchestrator) StoreSemantic(in, value, contentType)` | 非阻塞入队，异步生成 profile；队列满时丢弃，不阻塞推理响应 |
 | `(Orchestrator) RunSemantic(ctx)` | 阻塞消费 L3 profile 队列；未启用时立即返回，由 M12 用根 `ctx` 启动 |
 | `(Orchestrator) ProbeSemantic(ctx)` | 启动前以无租户、无用户提示词的固定探针依次校验 Embedding、向量库 collection（**含向量维度**）与重排服务；不写入索引。失败必须阻止服务监听，运行期依赖异常仍按既定 failure-open 回源。 |
@@ -235,7 +256,196 @@ type LookupResult struct {
 
 ### L3 ECHO-32 语义缓存
 
-L3 只在 L1/L2 精确未命中后调用。它从规范化消息中取最后一个用户问题作为查询，以向量库原生的 dense score 与候选集合内的词法相似度做 RRF 融合，再重排 Top-N；最终按配置权重综合问题语义、证据覆盖、会话相似度与关键槽位。日期、金额、版本、否定等槽位只要**不同或一侧缺失**即拒绝。`shadow` 只记录候选，`enforce` 才可回放 `Layer: "L3"`；Embedding、重排、Qdrant 或预算失败均 failure-open 回源。
+L3 只在 L1/L2 精确未命中后调用。它从规范化消息中取**最后一条 user 消息**作为唯一检索查询，以向量库原生的 dense score 与候选集合内的词法相似度做 RRF 融合，应用**类型化关键槽位硬门**，再重排 Top-N，最后按「绝对相关度 + Top-1/Top-2 间隔」判定。`shadow` 只记录候选与判定，`enforce` 才可回放 `Layer: "L3"`；Embedding、重排、Qdrant 或预算失败均 failure-open 回源。
+
+#### L3 两阶段与准入
+
+L3 的判定分成两个**代价完全不同**的阶段。判定规则（四道门）一个字都没有改，改的只是**判定时机与代价**：注定被拒的候选不再先付三次网络往返。
+
+```text
+L3 查询
+  │
+  ├─ 第一阶段（纯本地，零网络）         ← 这一段内不得出现任何网络调用
+  │   围栏分桶 → 槽位取交集 → 关键词并集 → 既有槽位硬门
+  │   三态结论：
+  │     definite_miss  确定无兼容候选  → 回源（零网络），reason = stage1_no_fence_entries
+  │                                                          / stage1_no_key_overlap
+  │     candidates     有候选          → 收窄后的候选 id 集交给第二阶段
+  │     escalate       本地判不了      → 退回单阶段行为（index_cold / too_broad / local_budget）
+  │
+  └─ 第二阶段（准入 → 网络）            ← 原「四道门」原样在这里
+      熔断关闭？ 剩余 deadline ≥ min_stage2_budget_ms？ 拿到并发槽位（≤ acquire_timeout_ms）？
+      任一不满足 ⇒ 回源，并各自记入 skips（**不计入 lookups**）
+      然后：embedding → 向量检索（带 has_id 收窄）→ 重排 → 围栏复核 → 槽位硬门
+            → 绝对门 → 目标一致性 → 间隔门
+```
+
+**第一阶段的三条硬性质**：
+
+1. **零网络**。第一阶段的判定路径上不允许有任何网络调用（含 embedding）。这不是优化承诺而是正确性承诺：一旦本地阶段能联网，它就不再是「廉价阶段」，两阶段结构失去意义。单测 `TestStage1HardRejectsSlotsWithoutNetwork` / `TestStage1DefiniteMissCostsNoNetwork` 用**可数的依赖服务**守着它（断言 embed / rerank / 向量库调用次数为 0）。
+2. **判不了必须升级，不许猜**。索引未就绪、索引过期、候选过宽、本地超预算，四种情况一律 `escalate` 到第二阶段。`definite_miss` 只在「围栏桶为空」「关键词零重叠」「槽位交集为空」这三种**可由索引完整证明**的情形下给出。索引不完整时永远不判 `definite_miss`（`TestStage1DefiniteMissNeverHappensWhenIndexNotReady`）。
+3. **本地预算是硬上界**。超过 `stage1.local_budget_us` 即升级，绝不让本地阶段变成新的瓶颈。
+
+**第一阶段的索引来源与边界**：索引只保存键、关键词、槽位与 metadata，**不保存向量、不保存答案**。本进程写入的条目在 `Put` 成功后同步进索引；跨副本与历史条目由启动时及每 `index_refresh_ms` 一次向量库**元数据**载入补齐（只取 payload，`with_vector:false`）。载入失败**不**把索引标为就绪——宁可让第一阶段持续升级，也不能用一份不完整的索引去判「确定无候选」。
+
+**第二阶段准入的语义**（三条拒绝路径都是「没有执行 L3」，**不计入 `Lookups`**，各自进 `Skips`）：
+
+| 触发 | 计数 | 行为 |
+| --- | --- | --- |
+| 依赖熔断打开 | `skips.breaker_open` | 打开期间不发起第二阶段。**这是潜在漏召回，必须可见** |
+| 剩余 deadline < `min_stage2_budget_ms` | `skips.budget` | 回源。等一个注定超时的查询不如直接回源 |
+| `acquire_timeout_ms` 内拿不到并发槽位 | `skips.busy` | 回源，**绝不排队** |
+| shadow 抽样之外 | `skips.shadow_unsampled` | 「没测」的规模必须可见 |
+| 负缓存命中（默认关闭） | `skips.repeat_miss` | 回源 |
+
+**L1/L2 前置由 M8 自己保证**：`LookupSemantic(ctx, in, exact ...LookupResult)` 的 `exact` 是**可变参数**。省略它时 M8 由 `SemanticInput` 精确重建同一个键，再复检 L1、L2 与版本围栏；命中则直接按精确层返回并置 `Promoted=true`。因此「先查便宜的精确层」这个保证**不依赖任何调用方配合**，既有调用点一行都不用改（传了 `exact` 的调用方只是省掉一次 SHA-256）。代价是参数可选——但可选的只是「省一次哈希」，不是「省一次校验」。
+
+**判定口径未变**：四道门、槽位规则、阈值、围栏维度全部逐字未改。语料审计（`internal/cache/semantic_corpus_audit_test.go` + `tools/l3/_b14/l3/audit-*.json`）在改造前后**逐项相同**：`recall_blocked_n 38→38`、`negative_unenforceable_n 16→16`、`slot_identical_n 28→28`、`target_blocked_n 2→2`，`rule_impact` 完全相同。
+
+#### 消息的四种角色（互不混用）
+
+| 部分 | 来源 | 参与方式 |
+| --- | --- | --- |
+| `Question` | 最后一条 `user` 消息 | 唯一的检索查询与 embedding 输入 |
+| `Prompt` | 全部 `system` / `developer` 消息 | **只做作用域隔离**（`prompt_scope` 围栏），不参与任何加分 |
+| `Evidence` | `tool` / `function` 消息（独立检索出的知识） | 仅当问答两侧都有独立证据时才计 evidence 分 |
+| `Session` | 最后一条 user **之前**的 user/assistant 轮次 | 仅当问答两侧都有前序对话时才计 session 分；**不含当前问题** |
+
+单轮请求没有独立证据、也没有前序对话，因此 `Evidence` 与 `Session` 两侧权重同时归零，软分被重归一化为**问题余弦本身**。`Prompts` 相同不代表语义相同，它只保证「不同指令下产生的答案不会互相回放」。没有 user 消息的请求（例如只有 system 的探活请求）不检索。
+
+#### 判定顺序
+
+1. **围栏**：租户 / 模型 / 模型版本 / 知识版本 / 生成参数 / `Extra` / **System Prompt 作用域**，由存储过滤器与服务端返回后的本地复核双重保证；
+2. **类型化关键槽位硬门**（见下）：任一冲突直接回源，**先于 embedding 相似度与重排**；
+3. **软分绝对门**：语义概率与重排概率**各自**不低于 `score.threshold`；
+4. **命中后的目标一致性校验**（见下）：Top-1 条目的**主张范围**必须与当前提问一致，否则回源；
+5. **间隔门**：Top-1 与「最高分的**不同答案**候选」之差不低于 `score.margin`。同一个 Context Profile 的重叠分片共享同一份答案字节，不算竞争候选；没有竞争答案时间隔取 Top-1 自身。
+
+任一门不通过即回源。`SemanticLookupResult.Score` 是融合置信度（语义概率 × 重排概率，`shadow` 下也照算），`Margin` 是上述间隔；两者都不含提示词或答案原文。
+
+#### 命中后的目标一致性校验
+
+**分数够高只说明两句话「像」，不说明条目答的就是这个问题。** 因此 Top-1 通过绝对门之后，还要用**对称**口径复核它的**主张范围**（`quantifier`）：任一侧写了量词强度而另一侧没写、或两侧写得不一样，都不许回放。不通过时记 `target_mismatch` 并回源。
+
+| 口径 | 命中前候选筛选 | 命中后回放 |
+| --- | --- | --- |
+| `quantifier`（主张范围） | 方向性：只有**查询侧**出现而条目侧缺失才冲突 | **对称**：任一侧缺失或取值不同都拒绝 |
+| `target`（名词性目标词） | **不参与**（见下） | **对称**：任一侧缺失或取值不同都拒绝 |
+| `cache_layer` | 方向性（同上） | 方向性（不变） |
+| 关键取值 / 语境修饰 | 见表 | 同命中前，不再额外收紧 |
+
+`target` 是 2026-09-25 加入的第二项，只落在这一层。它由**两种窄形态**触发——修饰词直接前置（`主要` / `核心` / `关键` / `重要` / `常见` / `典型` + 目标词）或目标词后紧跟疑问列举尾（`…要点是什么` / `…步骤有哪些` / `…容量是多少`）——主题词单独出现**不**产出。窄口径是零召回代价的前提：真改写里主题词只出现在一侧是常态，宽口径会把它打成冲突。
+
+**实测（2026-09-25）**：40 条「只差一个名词性目标词」的硬负样本（「这个主题的主要**步骤**有哪些」对「这个主题的主要**风险**有哪些」），在改动前硬门里**没有任何冲突**，有效泄漏 `20/21 = 95.2%`；接入本层后 **40/40 全部被拦**，而 42 条真改写正样本**零新增回源**。echo32 留出集 96 条真改写上，`target` 造成的回源 **0 条**（「主要」在该语料里出现 0 次，命中这两种形态的全部是普通负样本）。
+
+命中后比较的是**被主张的部分**的量词，不是整句的量词：条件从句里的量词不是主张。「**所有**实例都不可用**时**允许降级到轮询」主张的是「允许降级」，`所有` 只描述条件的范围；把它算进主张范围，会让「降级机制允许回落到轮询吗？」「没有可用实例时会不会退化成简单轮询？」这类真改写被误拦（实测各损失 1 条召回）。因此这一层复用 `negationAssertion` 先截出断言部分再取量词——存储里的 `Slots` 不做这个截断，它同时服务命中前的硬门，改它会改变候选集合并需要重建索引。
+
+`cache_layer` 刻意**不**进对称列：真改写经常整词省略层级（「跨副本那一层…」），对称比较会把它们全部打回源；它的方向性规则已经覆盖了错答风险。`entity` / `magnitude` / `rate` 同理。**加宽这张表必须先量化代价**：`tools/l3` 的语料审计（`internal/cache/semantic_corpus_audit_test.go`）会把「命中后复核拦下的期望命中」逐条列出来——那正是「把它上移到命中前硬门」的召回代价（两层用同一套对称口径）。2026-09-24 逐项测过：`cache_layer` / `entity` / `magnitude` / `rate` 上移都只损失召回、不拦下任何一条硬负样本；`quantifier` 与 `target` 是仅有的两项有实测依据的例外。
+
+实测依据（2026-09-24 门禁）：`tst-neg-halfopen-limited-traffic-p2`（「半开阶段不会把流量全放过吧？」）的槽位是 `negation=true`，它自己的种子「半开状态下只放行少量探测流量，对吗？」是 `negation=false quantifier=only\|some`——极性不同先被判冲突，于是 Top-1 落到一条**主题完全无关**的条目「流式响应不会被完整缓存下来，对吗？」（`negation=true quantifier=complete`）上；两者语义余弦 `0.6388`、重排 sigmoid `0.6243`，双双越过 `score.threshold`，于是把一个否定问题的答案回放给了另一个否定问题。加上本校验后该候选被拒（`target_mismatch`）。
+
+代价是刻意接受的、也是必须写明的：同形状的**真改写**同样会回源——`tst-neg-halfopen-limited-traffic-p1`（「熔断半开时会限制试探请求的数量吗？」）对同一条 `only|some` 种子就被这条对称口径拦下。查询侧与条目侧在槽位层面无法区分（两者都是「无极性 + 无自身量词」），真正的区分信号在**重排通道**（正确对 sigmoid `0.884`、错答对 `0.624`），而重排独立阈值需要 M0 新增字段（见变更记录的待决项）。按「错答一票否决、少一次命中只损失性能」的口径，这里选择保守方向。
+
+#### 类型化关键槽位
+
+槽位是一张「类型 → 归一化值」的表（同名多值按排序去重后用 `|` 连接）。`negation` 永远存在（`true`/`false`，缺席视为肯定极性）。
+
+| 类型 | 例子 | 归一化 |
+| --- | --- | --- |
+| `amount` | `100 元` / `$30` | `<数值><币种>`，`100cny` |
+| `percent` | `50%` / `99.99%` | `50%` |
+| `duration` | `30 秒` / `5 分钟` / `200ms` / `15 微秒` / `三分钟` / `七天` | 折算成秒，`300s` / `0.015s` / `180s` / `604800s` |
+| `quantity` | `1000` / `三个` / `五百一十二` / `一万` / `三十分钟` | 去零规范化并与阿拉伯写法同值，`1000` / `3` / `512` / `10000` |
+| `unit` | `token` / `字符` / `字节` / `请求` | 计量单位词表归一，`token` / `字符` |
+| `magnitude` | `百万` / `千` / `十亿` / `一万` / `三万` | 数量级，`1000000` / `1000` / `30000`（**带上前面的数字**） |
+| `rate` | `每秒` / `每分钟` / `每小时` | `秒` / `分` / `时` |
+| `polarity` | ~~`只` / `少量` 对 `全部` / `任何`~~ → 见 `quantifier` | — |
+| `quantifier` | `只` / `少量` / `首块` 对 `全部` / `完整` / `任何` / `一次` / `一大批` | 强度值集合，`only\|some` / `all` / `complete` / `once` / `many` |
+| `cache_layer` | `L1` / `L2` / `第二级` / `进程内` / `跨副本` | 小写，`l1` |
+| `layer_order` | `先 L1 再 L2` | 出现顺序，`l1>l2` |
+| `version` | `v2` / `version 2` / `2.1.4` / `1.27` | 去尾零并加 `v`，`v2` / `v2.1.4` |
+| `date` | `2025-01-01` / `2025年1月1日` | `2025-01-01` |
+| `clock` | `10:30` / `上午 9 点` | `10:30` / `09:00` |
+| `endpoint` | `/admin/models` / `/healthz` / `/debug/pprof/` | 小写路径（去尾点） |
+| `model` | `qwen2.5-14b-instruct` / `NVMe` / `A100` / `10Gbps` / `x86_64` | 小写；`万兆`→`10gbps`、`机械硬盘`→`hdd` |
+| `product` | `routecache_` / `MAAS_GATEWAY_` / `gateway` | **保留大小写**（`ROUTECACHE_` 与 `routecache_` 是两个前缀） |
+| `tier` | `P0` / `info` / `二级` / `金牌` | 小写；`两道`→`二级` |
+| `entity` | `Qdrant` / `华东` / `英伟达` / `张伟` | 知识库实体词表归并到唯一 id |
+| `target` | `这个主题的主要**风险**有哪些` / `…的三个**要点**是什么` | 目标词本身（`风险` / `要点`），**只服务命中后复核** |
+| `negation` | `不支持` / `不会` / `ignore` / `not` | `true` / `false` |
+
+**三种冲突口径**（`semanticSlotRules`，这是 L3 最容易调错的地方）：
+
+| 口径 | 语义 | 适用类型 |
+| --- | --- | --- |
+| 关键取值（任一侧缺失即冲突） | 「没提」不等于「一样」 | `amount` `percent` `duration` `quantity` `unit` `version` `date` `clock` `endpoint` `model` `product` `tier` `layer_order` |
+| 方向性关键取值（**查询侧**出现而条目侧缺失即冲突） | 查询提出的更窄主张必须被条目覆盖 | `quantifier` `cache_layer` |
+| 语境修饰（仅两侧都出现且不一致才冲突） | 真改写经常省略它，按缺失即拒绝会打死真改写 | `magnitude` `rate` `entity` |
+| **只走命中后复核**（不进命中前硬门） | 主题词只出现在一侧是改写的常态 | `target` |
+
+**中文数词与阿拉伯数字等价**：`extractSlots` 会把中文数词（含组合写法）归一成与阿拉伯写法**同一个**槽位取值——`三个` = `3 个`、`三分钟` = `180 秒`、`一万` = `10000`（`magnitude` 同样带上前面的数字，所以「一万条」与「三万条」不再都取 `10000`）、`1 万` 也归到 `10000`。归一口径与既有槽位完全一致（数值走 `canonicalNumber`、时长走 `canonicalDuration`、单位走同一个 `unitAfter` 词表）。**不表数量的数词一个槽位都不产出**：序数（`第一级` / `第二版`）、`二进制`、单字 `一`（`一个` / `一次` / `一样`）、短语的一部分（`万兆网卡` 里的 `万` / `千字节` 里的 `千`）。这条等价性是必须的：少了它，中文数词分支虽然能拦住变异句，却会把「三个周期」与「3 个周期」判成不同的关键取值，把真改写打成回源。
+
+三种口径缺一不可，判别依据全部来自实测：
+
+- `cache_layer` 是**方向性语境修饰**：条目写了 `L2` 而查询省略层级（「跨副本那一层的存活时间是 1800 秒吗？」）必须放行，这是真改写；反过来查询写明了 `L2` 而条目只写了「超时时间是 30 秒」必须拒绝——实测曾把后者回放成前者的答案，属错答级缺陷。
+- `unit` 必须是关键取值——条目「200 请求每秒」与查询「QPS 上限 200」不能因为都写了 `200` 就被当成同一个问题（实测确实会把「网关吞吐」的答案回放给「租户 QPS」）。代价是「每秒最多发 100 次请求」这类补上单位的问法会回源，属于保守方向的代价。
+- `entity` 是语境修饰——条目「Qdrant 集合名是 routecache-l3-dev」的真改写会说「开发环境的向量集合叫 routecache-l3-dev 吗？」，主题词被省略但型号槽位仍把两者锁住；取值不同（`Qdrant` 对 `Redis`）照样拦。
+- `quantifier` 必须是**带程度的**方向性槽位，不能压成二值极性：「只允许降级**一次**」(`once|only`) 对「只放行**少量**探测流量」(`some|only`)、「放行**全部**流量」(`all`) 对「会被**完整**缓存下来」(`complete`) 都是强度不同的主张，二值化会把这三类硬负样本全部放行（实测各贡献 1 条误命中）。
+- `layer_order` 只在出现「先 / 再 / 然后 / 顺序」这类顺序提示词时才产出——否则「L1 是跨副本共享的」会因为 `跨副本 → L2` 的别名被误判成一个顺序主张。
+- `model` / `product` / `tier` / `endpoint` 必须是关键取值——576 条验收集里有 4 类（型号 / 等级 / 产品 / 接口）差异**完全落在硬门视野之外**，实测贡献了 33.3% 的误命中。
+
+**否定只统计「被主张的部分」**：`negationAssertion` 把条件从句（`…时` / `…的话` / `…的情况下`）截掉，只在断言部分判定极性。「所有实例都不可用**时**允许降级」主张的是「允许」，「不可用」只是条件；而「所有实例都不可用**时不允许**降级」的否定落在断言里。没有这一步，两者会得到同一个布尔值。同时 `是不是…` / `会不会…` 这类 A-不-A 疑问句式不算否定。
+
+**不含否定语义的否定字**由 `slotNegationCNSkip` 排除（`非常` / `不但` / `不仅` / `是否` / `未来` / `未免`…）。该表按**两个方向**的窗口查（`否定字+后一字` 与 `前一字+否定字`）：`是否` 以「是」开头而扫描命中的是「否」，只查一个方向时这条规则永远命不中——曾经就是死代码，把「检查网关是否健康用 /healthz 吗？」判成了否定，与它自己的肯定式种子产生假冲突。改这张表时两个方向都要照顾到。
+
+**普通英文主题词不参与硬门**：`Embedding` / `Prometheus` / `GPU` / `SSE` / `TTL` 这类词在同义改写里经常只出现在一侧（「Embedding 模型是 X 吗？」对「向量化用的是 X 吗？」），把它们当成取值会造成假冲突。`semanticTechStopwords` 列出这些词；型号判据本身也刻意保守——只有「含数字 + 字母」「词中出现大写」「含分隔符」的词元才算型号 / 接口标识。
+
+**为什么这一步优先于相似度与重排**：本机实测（`bge-small-zh-v1.5` 余弦、`bge-reranker-base` logit）两个区间都是重叠的——真改写余弦 `0.819–0.914`、错答对 `0.873–0.980`；重排 logit 真改写 `+6.10/+6.62`、只差一个数字/单位/层级的错答对 `+1.04…+7.86`。576 条验收集的余弦分析同样显示：hard negative 与锚点的余弦中位 `0.9474`，**反而高于**真改写与锚点的 `0.7920`。也就是说**不存在任何阈值能把二者分开**，只有「数值 / 单位 / 层级 / 极性 / 型号 / 等级 / 产品 / 接口必须完全兼容」这条硬门能挡住错答。
+
+`unit` 只识别词表内的计量单位，词表外的词不算单位——否则「5 次后打开」的「后打开」会被当成单位，把真改写误判成冲突。实体词表是**唯一依赖领域知识的地方**：它按知识库生成、随知识库演进，未登记的实体不会被误判成槽位（宁可不拦，也不拦错真改写）；生产环境应把它改成随知识库下发的配置（需要 M0 新增字段，见变更记录）。
+
+#### 软分与重排归一化
+
+软分只对**实际存在的信号**按配置权重复归一化：
+
+```text
+语义概率 = (w_question·余弦 + w_evidence·证据相似 + w_session·会话相似) / (可用权重之和)
+重排概率 = sigmoid(重排原始 logit)
+融合置信度 = 语义概率 × 重排概率
+```
+
+`score.slots` 是**保留位**：关键槽位只做硬门，不再给任何软分（旧实现无条件白送 `Slots·1.0`）。
+
+**依赖连接复用**：Embedding 与重排各有一份按「endpoint + timeout」缓存的 `http.Client`（keep-alive、`MaxIdleConnsPerHost=16`）。旧实现每次调用新建一个 `http.Client`，等于每个查询都重新做一次 TCP 握手并把旧连接推进 `TIME_WAIT`；复用不改变任何分数、阈值或判定，只去掉这层开销。两份 client 按超时值分开，profile worker 与请求路径不会串用对方的预算。
+
+**不重复 embedding 同一句话**：请求路径为检索已经把问题 embed 过一次，异步 profile 紧接着又要为**同一句话**再算一次——输入逐字相同、模型相同，结果必然相同。现在请求路径把刚算出的向量记进一个有界 memo（容量取 `ProfileQueueCapacity`，不引入新的可调参数），profile 优先复用它。**请求路径本身不读这个 memo**：`X-Semantic-Query-Ms` 是验收口径，必须如实包含一次真实的 embedding 调用，被省掉的只有 profile 那次重复调用。`Reset` 会清空它。
+
+**重排分是 logit，不是概率**：本机 `bge-reranker-base`（llama.cpp `/rerank`）返回原始 logit，实测取值 `+10.00 / +7.86 / +6.62 / +2.99 / +1.04 / -0.38 / -10.19`。旧的 `clamp01` 会把所有正数压成 `1.0`、负数压成 `0.0`，彻底破坏区分度。现在原始 logit 原样保留（`rerank` 内部字段，不落库），映射用连续且严格单调的 sigmoid，**不做任何截断**；服务未给分的候选按 `rerank = 0` 处理（排到最后且过不了绝对门），局部缺失不会把未评分候选推上去。
+
+> ⚠️ 契约：配置的 `reranker` 服务必须返回 logit 语义的分值。若换成返回 `[0,1]` 相关度的实现（例如 Cohere 风格），sigmoid 会把它压到 `0.5~0.73` 区间，必须重新校准后才能使用。
+
+#### 拒绝原因统计
+
+`SemanticStats.rejections` 是**每次 L3 查询恰好一个**的终结原因计数，用于把「没有 L3 命中」拆成可执行的问题：
+
+| 键 | 含义 |
+| --- | --- |
+| `no_candidates` | 向量库未返回候选，或候选在本地复核后被全部剔除 |
+| `fence_conflict` | 本地复核时围栏维度不一致（服务端过滤之外的兜底） |
+| `slot_conflict` | 类型化关键槽位**取值不同**（两侧都写了、但写得不一样） |
+| `missing_slot` | 类型化关键槽位**一侧缺失**（关键取值只在一边出现；方向性槽位只在查询侧出现才算） |
+| `negation_conflict` | 否定极性相反 |
+| `target_mismatch` | 命中后的目标一致性校验拒绝（主张范围不一致，见上） |
+| `low_score` | 语义概率或重排概率低于 `score.threshold` |
+| `low_margin` | Top-1 与最高分不同答案的间隔低于 `score.margin` |
+| `timeout` | L3 查询预算耗尽 |
+| `dependency_error` | Embedding / 向量库 / 重排服务异常 |
+
+`slot_conflict` / `missing_slot` / `negation_conflict` **必须分开**：它们指向三种完全不同的处置（改语料 / 调口径 / 改否定识别）。合成一个计数就看不出「召回是被口径吃掉的」还是「被真差异拦下的」。三个都发生时按**移除候选数最多**的那个记一次。
+
+`shadow_would_hit` 是 `shadow` 模式下**通过全部门**（含目标一致性校验）的查询次数。`shadow` 不回放答案，所以这是唯一能在不切 `enforce` 的情况下度量「如果开启会命中多少」的口径，也是对照验收集测误命中/召回的入口。
+
+这些计数**留在 M8 自己的 `Stats()` 里**：Prometheus 的指标名与标签属于 M2，新增指标名或标签值是跨模块改动，不在 M8 内决定。计数本身不含提示词、答案、租户原文、服务地址或凭据。
 
 异步 Context Profile 会将证据文本按 `chunk_tokens` 和 `chunk_overlap_tokens`（按四个 rune 近似一个 token）切成重叠片段；每片段独立写入受 `max_entries` 与 TTL 限制的索引，但共享同一原始响应。`stores` 统计的是**已写入的 profile 片段数**，不是请求数。Qdrant 返回的候选即使服务端已按过滤器筛过，本地也会再校验五重围栏和 `Extra` 围栏，不能把外部存储的过滤当作唯一安全防线。
 
@@ -271,6 +481,16 @@ type JoinResult struct {
 **leader 失败不拖垮等待者**：leader 失败时，等待者收到 `JoinNotApplicable` + `Err`，**不跟随 leader 的错误**，而是回到普通未命中路径自行处理。否则「一个请求失败会拖垮一整批等待者」。
 
 **调用方断开不影响 leader**：等待者超时离开不影响其他等待者，leader 仍跑到底（`op_*` 系列测试守着）。
+
+**口径修正（2026-09-27）：合并命中不再冒充 L2 命中。** 等待者复用的是 leader 的结果，它**没有读 L2**；改造前 waiter 分支同时累加 `hits` 与 `layerHits[1]`（L2），于是 `/debug/cache` 的 L2 命中数被合并数污染——而「该不该上 Redis」正是看这个数。现在：
+
+| 计数 | 含义 |
+| --- | --- |
+| `layer_hits.L1` / `layer_hits.L2` | 真的从该层读到条目 |
+| `layer_hits.MERGED` | SingleFlight 合并复用（**新增的第三个槽**） |
+| `hits` | 对客户端确实是一次命中，**合并仍然计入**（因此 `hit_rate` 不变） |
+
+> ⚠️ **会影响历史数字**：合并量大的工作负载下 `layer_hits.L2` 会**下降**（这是修正，不是回归）。`hit_rate`、`requests_total` 与 README 的实测数据不受影响。
 
 ### 存储层
 
@@ -362,8 +582,44 @@ type Stats struct {
     Invalidations  int64            `json:"l1_invalidations"`
     StaleStores    int64            `json:"stale_store_rejected"`
     Semantic       SemanticStats    `json:"semantic_l3"`
+    Outcomes       CacheOutcomes    `json:"outcomes"`   // 新增（2026-09-27）
 }
 ```
+
+#### `Outcomes` 与 `SemanticStats`（2026-09-27 新增）
+
+需求 5 要求把 **hit / miss / merged / false positive / false negative / query latency** 分开统计。`Outcomes` 给的是**互斥的七个结局**，其存在意义是：任何一个请求都恰好落进其中一个，「没测到」不会再被当成「没命中」。
+
+```go
+type CacheOutcomes struct {
+    ExactL1       int64 `json:"exact_hit_l1"`
+    ExactL2       int64 `json:"exact_hit_l2"`
+    SemanticL3    int64 `json:"semantic_hit_l3"`     // 仅 enforce
+    Merged        int64 `json:"singleflight_merged"`
+    ExactBackfill int64 `json:"exact_backfill"`      // L3 查询前由 M8 复检发现的精确命中（含在 ExactL1/L2 里）
+    SearchMiss    int64 `json:"search_miss"`         // 真的走完判定链路、结论是未命中
+    Bypassed      int64 `json:"bypassed"`            // 门控或版本围栏拒绝
+    NotExecuted   int64 `json:"l3_not_executed"`     // **「没测到」的总入口**
+}
+```
+
+`SemanticStats` 在同一轮追加下列字段（全部只增不改，既有字段名与含义不变）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `skips` | 五条「没有执行 L3」的路径各自计数：`budget`（剩余 deadline 不足，**100% 是潜在漏召回**）、`busy`（并发槽位拿不到，负载相关的系统性漏召回）、`breaker_open`（依赖熔断打开，故障期的系统性漏召回）、`shadow_unsampled`（shadow 抽样之外，「没测」的规模）、`repeat_miss`（负缓存命中）。**跳过不是判定结论**，因此它们不计入 `lookups` |
+| `stage` | 分阶段计数与有界延迟：`stage1_definite_miss` / `stage1_index_cold` / `stage1_too_broad` / `stage1_local_budget` / `stage2_runs` / `stage2_narrowed` / `stage2_unnarrowed`，以及 `stage1_p95_us` / `embed_p95_ms` / `vector_p95_ms` / `rerank_p95_ms` **和与它们一一对应的样本数** `stage1_samples` / `embed_samples` / `vector_samples` / `rerank_samples` |
+| `stage1_index` | 第一阶段本地索引的状态：`ready` / `entries` / `keys` / `age_ms` |
+| `breaker_state` | 0 = 闭，1 = 开（半开在实现上是「打开到点后的第一次放行」） |
+| `false_positives` | 可自证的误命中次数（见下） |
+| `false_positive_samples` | **脱敏**留档：只含 `fence_scope` / `question_scope` / `replay_digest` / `origin_digest` / `score` / `margin` / `at_unix_ms`。**绝不含提示词原文、答案原文、租户标识或服务地址**（铁律 8） |
+| `false_negative_sources` | 潜在漏召回的五种来源逐一列出、**不做合并**：`stage1_definite_miss` / `stage1_local_budget` / `skip_budget` / `skip_busy` / `skip_breaker_open`。漏召回只能被「知道从哪里漏」修掉 |
+
+⚠️ **`stage*_p95_*` 必须与对应的 `*_samples` 一起读。** 样本环为空时 P95 返回 0，而 0ms 是一个「看起来最好」的值——只看 P95 会把「这一段从来没有执行过」读成「这一段快到 0ms」。`stage1_samples == 0` ⇒ `stage1_p95_us` 无意义。单测 `TestStageLatencyIsNeverMeasuredByAccident` / `TestStageLatencySamplesAccompanyRealStage2Run` 双向守着（跳过路径样本数必须为 0；真的跑完时四个样本数必须都大于 0）。
+
+**`false_positives` 的来源与局限**（M8 侧唯一可自证的「答案正确性」信号）：同一围栏、同一问题上，若先回放过答案 D1、随后回源得到 D2 ≠ D1，则两份答案至少有一份是错的。**它发现不了「一直稳定地返回同一个错误答案」**——那只能由离线验收集（内容层复核）承担，本条不得被读成「误命中已被完全度量」。
+
+**新增指标仍不做**：以上计数全部留在 M8 自己的 `Stats()` 里，由 `/debug/cache` 透传。**本模块未注册任何 Prometheus 指标名或标签值**（M2 边界不变，见「拒绝原因统计」一节的既有处置）。分阶段延迟若要做成指标，须由 M11 按 `FROZEN-INTERFACES.md` §7 的 `routecache_l3_query_latency_ms`（标签 `stage ∈ {stage1, embed, vector, rerank, total}`）统一登记，M8 只负责把 `stage` 的四个阶段口径与样本数暴露在 `Stats()` 里。
 
 **语义坑**：`Bypassed`（门控拒绝）**不计入 Hits**。`TestOrchestratorBypassNotCountedAsHit` 守着这条——把绕过算成命中会让命中率虚高，掩盖缓存实际无效的事实。
 
@@ -371,7 +627,7 @@ type Stats struct {
 
 `L1Admissions` 与 `L1Rejected` 是自启动或上次 `Reset` 后的累计准入决策数；它们用于判断扫描污染：若拒绝很多、L1 淘汰很多但 L1 命中仍低，应继续调小 L1 或提高门槛；若拒绝很多且 L2 命中高，可降低门槛后复测。
 
-`Semantic` 不含提示词、答案、租户原文、服务地址或凭据。除累计查询/命中/失败计数外，它的 `query_p95_ms` 来自最近最多 2048 次 L3 查询，用于验收诊断；不得把它替代端到端请求延迟。
+`Semantic` 不含提示词、答案、租户原文、服务地址或凭据。除累计查询/命中/失败计数外，它的 `query_p95_ms` 来自最近最多 2048 次 L3 查询，用于验收诊断；不得把它替代端到端请求延迟。`semantic_l3.shadow_would_hit` 与 `semantic_l3.rejections` 见「L3 ECHO-32 语义缓存」的「拒绝原因统计」，两者都只用于诊断，不改变任何对外响应头或响应体。
 
 ### 副作用
 
@@ -379,8 +635,10 @@ type Stats struct {
 | --- | --- |
 | `RunJanitor` | 阻塞运行，由 `ctx` 控制退出。内部起 ticker，不额外派生 goroutine |
 | `RunInvalidationSubscriber` | Redis L2 下阻塞订阅版本失效消息，`ctx` 结束时退出；内存 L2 下立即返回 |
-| `RunSemantic` | 启用 L3 时消费有界 profile 队列；服务错误只累加诊断计数，不影响请求路径 |
+| `RunSemantic` | 启用 L3 时消费有界 profile 队列；服务错误只累加诊断计数，不影响请求路径。**启动时与每 `stage1.index_refresh_ms` 一次**做一次向量库**元数据**载入（Qdrant `points/scroll`，只取 payload、`with_vector:false`，**不取答案**）以补齐第一阶段本地索引；载入失败不把索引标为就绪。刷新复用 `RunSemantic` 自己的 ticker，**不额外派生 goroutine** |
 | `ProbeSemantic` | 启动时仅进行依赖契约校验；不会写入缓存、不会使用业务请求数据。探针要求 Qdrant 默认向量维度等于 Embedding 返回维度，防止 collection 可访问但 profile 永久写入失败。超时预算为 `embedding.timeout + reranker.timeout + query_budget`，从配置推导。 |
+| `LookupSemantic` | 累加决策计数（`lookups` 只在**真的发起第二阶段**时累加；三条跳过路径各自进 `skips`），并可能触发一次本地索引读锁。它**不会**改变 L1/L2 的读写行为 |
+| `Reset` | 同时清空第一阶段本地索引、负缓存与全部新增计数 |
 | 网络 | 仅 `L2Driver == "redis"` 时连 Redis；版本切换会发布只含哈希作用域的 Pub/Sub 消息 |
 | 状态 | `Lookup` 累加计数并更新有界频率估计；`Store` 先检查版本围栏，再写 L2、条件写 L1；`Reset` 清空数据与统计，但保留生效版本围栏 |
 | 磁盘 | ❌ 不写磁盘 |
@@ -397,6 +655,9 @@ type Stats struct {
 8. **不得在 M8 里做租户配额或限流。** 租户隔离在键里（`TenantID` 参与键），配额是 M10 的职责。
 9. **不得在 M8 里决定「缓存对性能有多少收益」。** 指标由 M11 记录，M8 只暴露自己的 `Stats()`。
 10. **不得在版本切换后让旧 `Key` 回写。** 必须经 `Store` 的版本围栏；不能由调用方靠「先读后判断」实现，因为在途请求会产生竞态。
+11. **不得让 L3 第一阶段发起任何网络调用。** 含 embedding、向量库与重排。第一阶段一旦联网就不再是「廉价阶段」，两阶段结构失去意义——这是正确性约束，不是性能约束。
+12. **不得把「没有执行 L3」计成「判定为未命中」。** 熔断打开、剩余预算不足、并发槽位拿不到、shadow 抽样之外、负缓存命中，五条路径各自进 `Skips`，并在 `Outcomes.NotExecuted` 汇总。把跳过并入 miss 会让「跳过」与「结论」无法区分——历史上最贵的一类事故就是「没测到」被当成了「通过」。
+13. **不得把 `stage*_p95_*` 与它的样本数分开读。** 样本数为 0 时 P95 = 0，那是「没测」而不是「很快」。
 
 越界时应怎么办：需要接入语义缓存（L3）或向量库 → 在本文档「变更记录」登记，由 M8 新增一个 `Store` 实现或新的查找层；这属于 M8 单模块改动（外加 M0 加配置、M12 加装配）。需要改变「哪些请求可缓存」的策略 → 改 `policy.go`，属于 M8 单模块改动，但**必须同步更新本文档的门控表格**。
 
@@ -404,6 +665,19 @@ type Stats struct {
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-27 | **L3 改为两阶段（S0 精确层前置 → S1 纯本地候选规划 → S2 准入 → S3 原有四道门 → S4 分阶段延迟与答案漂移自证），并修正合并命中的统计口径。判定口径未变，仅改判定时机与代价。** ① **两阶段**：`lookup` 拆成「本地 `plan`」与「第二阶段」两段。第一阶段做围栏分桶 → 槽位取交集 → 关键词并集（CJK 用二元字符组）→ **既有的** `semanticSlotMismatch` 硬门，结论三态：`definite_miss`（确定无兼容候选，零网络回源，原因 `stage1_no_fence_entries` / `stage1_no_key_overlap`）/ `candidates`（有候选，把候选 id 集交给第二阶段）/ `escalate`（索引冷、索引过期、候选过宽、本地超预算四种情况退回单阶段行为）。**`escalate` 的存在是这套设计能保住召回的原因**：本地判不了的时候必须退回，而不是猜一个「不命中」。② **第一阶段零网络**：新增的 `semantic_stage1.go` 里不出现任何网络调用，单测用可数的依赖服务断言 embed / rerank / 向量库调用次数为 0。本地索引只保存键、关键词、槽位与 metadata，**不保存向量与答案**；跨副本条目由启动期与每 `index_refresh_ms` 一次 Qdrant `scroll`（`with_vector:false`）载入补齐，**载入失败不标就绪**。③ **第二阶段准入**：依赖熔断（连续 `breaker.failure_threshold` 次失败打开 `breaker.open_ms`，三态闭/开/半开）+ 剩余 deadline 门（`min_stage2_budget_ms`）+ 有界并发（`max_concurrent_queries`，`acquire_timeout_ms` 内拿不到槽位即回源，**绝不排队**）。三条拒绝路径各自进 `SemanticSkips`，**不计入 `lookups`**。④ **候选收窄**：第二阶段检索在既有 8 条 `must` 之后追加 `has_id` 收窄（向量库不支持时退回全量检索 + 本地后置收窄，等价于改造前，指标不会变差）；两条路径分别计 `stage2_narrowed` / `stage2_unnarrowed`。⑤ **S0 精确层前置**：`LookupSemantic(ctx, in, exact ...LookupResult)` 用**可变参数**接精确层结果，省略时 M8 由 `SemanticInput` 精确重建同一个键并复检 L1/L2 与版本围栏（`Promoted: true`，计 `exact_backfill`）。因此「L1/L2 先查」不依赖调用方配合，**M11 与既有 15 处测试调用点一行未改**。⑥ **口径修正（会影响历史数字）**：SingleFlight 等待者分支原先同时加 `hits` 与 `layerHits[1]`（L2），把「合并命中」记成了「L2 命中」。现改为记入新增的第三个槽 `layer_hits.MERGED`。`hits` 不变（合并对客户端确实是一次命中），因此 `hit_rate` 不变；但**合并量大的工作负载下 `layer_hits.L2` 会下降**——那是修正，不是回归。⑦ **统计**：`Stats` 新增 `outcomes`（七个互斥结局 + `l3_not_executed`）；`SemanticStats` 新增 `skips` / `stage` / `stage1_index` / `breaker_state` / `false_positives` / `false_positive_samples`（**只含哈希与分数**，铁律 8）/ `false_negative_sources`；`stage` 的四个 P95 **各配一个样本数**（`stage1_samples` 等）——样本为 0 时 P95 = 0 是「没测」而不是「很快」，单测双向守着。⑧ **答案漂移自证**：同一围栏、同一问题上「先回放 D1、随后回源得 D2 ≠ D1」即记一次 `false_positives` 并落一条只含哈希的样本。**局限已写进代码与文档：它发现不了「一直稳定地返回同一个错误答案」**，那只能由离线验收集承担。⑨ **failure-open 语义分级不变**：单次失败回源（L1）、连续失败熔断（L2）、到期放一条探测（L3）。**failure-open 只允许「少命一次」，永远不允许「返回一个不确定的答案」**——这条与既有契约一致，本轮未改。⑩ **新增 M0 配置键 13 个**（`cache.l3.stage1.*` × 7、`cache.l3` 准入 × 4、`cache.l3.breaker.*` × 2）并把 3 个既有键改值，见 `config.md` 的同日记录。⑪ **本模块未注册任何 Prometheus 指标名或标签值**（M2 边界不变）；分阶段延迟若要做成指标，由 M11 按 `FROZEN-INTERFACES.md` §7 的 `routecache_l3_query_latency_ms` 统一登记。⑫ **升级后需重建第一阶段索引**（本地索引为空时会持续 `escalate` 到第二阶段，行为保守、不会产生错答；warm-up 会自动补齐）。⑬ **判定口径回归证据**：同一份 576 行语料在改造前后逐项相同——`recall_blocked_n 38→38`、`negative_unenforceable_n 16→16`、`slot_identical_n 28→28`、`target_blocked_n 2→2`，`rule_impact` 完全相同。 |
+| 2026-09-27 | **登记四项「待上级裁决」的判定口径冲突（本轮一律按现状实现，未改任何口径）**：① `cache_layer` 是否改为**对称**口径——需求字面要求「任一不一致直接判不命中」，而实测（本轮 576 行语料）对称化 `newly_blocked_expected_hits=2` / `newly_blocked_hard_negatives=0`，即**只损失召回、拦不下任何一条硬负样本**，且 `cache.md` 记录了方向性口径修掉的一个真实错答（条目写 L2、查询省略层级必须放行）。本轮保持方向性。② `entity` / `magnitude` / `rate` 的「一侧缺失」是否也算冲突——实测对称化分别为 `+2 阻断命中 / 0 硬负样本`、`+1 / 0`、`0 / 0`，本轮保持「仅两侧都出现且不一致才冲突」。③ 「输出约束」是否要新增**类型化槽位**（如 `output_format`）——现状只有 `ConstraintScope` 哈希围栏覆盖生成参数，无法区分「同一参数、不同输出形态」；新增槽位属判定口径变更并需要重建索引，本轮**不加**，建议先量化「同一参数、不同输出形态」的泄漏（`L3-EVAL.md` §5 对抗子集），若 ≥1 条错答再立项。④ 「不许降级成低置信命中」——现状**已经满足**：`score.slots` 是保留位、槽位只做硬门，不存在低置信命中。另需裁决：**L3 依赖（embedding / 向量库 / 重排）的熔断是否应由 M4 提供**（本轮实现的是 M8 自己的最小三态门；若判定应归 M4，须按铁律 4 在 `registry.md` 登记需求）。 |
+| 2026-09-27 | **上级裁决登记（四裁 + 一条精度修正）**。① **对称口径：维持现状不改。** 裁决采纳本模块的实测量化作为不改的依据——**对称化只损失召回**（`cache_layer` +2、`entity` +2、`magnitude` +1、`rate` 0 条阻断命中），**拦下的硬负样本为 0 条**。上面第 ①②条待决项据此**关闭**。② **L3 熔断归属：本轮保留 M8 的最小三态门**，裁决理由：M4 管的是**注册后端实例**，L3 的三个依赖（embedding / 向量库 / 重排）不是后端实例，硬塞进 M4 会改变 M4 的语义边界。本条**登记为已知偏差**，并按铁律 4 在 `docs/interfaces/registry.md` 的「变更记录」登记一条**给未来轮次的需求**（「L3 依赖的就绪/熔断是否收口 M4」）；**本轮不动 M4 的实现**。③ **`BreakerState` 保持 0/1 整数，不做三态枚举**：若 M11 要把 `SemanticStats.BreakerState` 暴露成指标，用 **Gauge + 整数**，**不加枚举标签**——避免为一个内部状态新增标签基数。要改枚举须留给后续轮次并先派单。④ **`semantic HIT 的 TTFT` 不新增 M11 字段**：判定路径走 CSV，`tools/loadgen` 的 CSV 已有 `cache_layer` 列，按它分段即可；新增字段属「为了好看而扩接口」，若后续确需指标再走 `FROZEN-INTERFACES.md` §7。⑤ **精度修正（对上级口径）**：命中路径 `internal/api/server.go:553-556` 走 `recordCacheHit` 后**提前 return**，不进入 `recordStreamMetrics`（`server.go:1714`），因此命中行访问日志里的 `tpot_ms` 是**「字段不存在」而不是字面 0**；分析侧必须排除的含义不变（命中行不得进 TPOT 分位），但「字面 0.000」的说法应更正为「字段缺失」。⑥ **新增登记一条契约偏差**：`Tuning.MinStage2Budget` 的零值归一化例外——`normalizeSemanticTuning` 对它用 `< 0` 而 `admitStage2` 判 `> 0`，于是「0 = 未配置」在该键上生效为**「这道门被关闭」**，与 `DefaultSemanticTuning()` 声称的 20ms 不一致（实测见「对外接口 · 构造」的例外表）。**本轮不擅自改行为**（改为 `<= 0` 会让门默认从关变开，是可测量的策略变更），已同步修正 `config.md` 与本文档措辞，并在 `REPORT.md` 上报待裁决。 |
+| 2026-09-25 | **中文数词与名词性目标词的槽位硬门泄漏修复（判定层语义变更，升级需重建索引）**。**(1) 缺陷（已复现）**：`slotAtomRE` 的 12 个分支全部基于 `\d`，中文扫描只覆盖 `第[一二三四]级` / `千万\|百万\|亿\|万`（**不含前面的数字**）/ `一次\|少量\|全部`，因此「三个 / 五次 / 两秒 / 七天 / 五百一十二」**没有任何提取路径**。运行时铁证（直读 Qdrant 的 `slots`）：锚点句「网关连续失败三个周期后熔断」落库的槽位只有 `{"negation":"false"}`，对照「限流窗口是 60 秒」是 `{"duration":"60s"}`、「密钥长度是 32 字节」是 `{"quantity":"32","unit":"字节"}`。探针集 308 行（154 pair，`tools/l3/probe-20260925/probe-set.jsonl`）实测有效误命中：轴 A 中文数词 **32/33 = 97.0%**（其中 32 条命中**本 pair 锚点**）、轴 B 名词性目标词 **20/21 = 95.2%**；阳控 P1（只差阿拉伯数字）`0/10`、阳控 P2（否定）`0/5` 全部通过 ⇒ **测量方法有效，是真缺陷不是误报**。**(2) 第 1 层 `extractSlots`**：新增中文数词扫描（`[零一二两三四五六七八九十百千万亿]+`）并归一，**复用既有槽位类型**（`quantity` / `unit` / `duration` / `magnitude`）——因为 `quantity`/`unit` 已是 `oneSided` 口径，只改提取层就能把轴 A 的泄漏挡在既有硬门内。归一口径与阿拉伯写法逐字一致：`三个` = `3 个`、`三分钟` = `180 秒`、`七天` = `604800s`、`五百一十二` = `512`、`一百零三` = `103`。`slotCNDurationRE` 让「数词 + 时间单位」走 `canonicalDuration` 且**不再产出 quantity**（否则「三分钟」会被拆成 `quantity=3`，与「180 秒」判成冲突）。`magnitude` 修掉「只匹配量级字」：`parseCNNumber` 给出组合值（`一万`→`10000`、`三万`→`30000`），并屏蔽被组合消费掉的量级字匹配；阿拉伯写法 `1 万` 也归到 `10000`。**不表数量的数词一个槽位都不产出**：序数（`第` + 数词：`第一级` / `第二版`）、`二进制`、单字 `一`（`一个` / `一次` / `一样` / `一个月`）、以及作单位成分的单字量级词（`万兆网卡` 的 `万`、`千字节` 的 `千`）。`quantifier` 补 `小批`→`some` / `大批`→`many`：「先预热一小批请求」对「先预热一大批请求」是中文数词轴上唯一不含数字的泄漏。**(3) 第 2 层命中后复核**：新增 `slotTarget`（名词性目标词，词表覆盖要点 / 风险 / 步骤 / 前提 / 优势 / 限制 / 原因 / 后果 / 输入 / 输出 / 层级 / 失效等），**只接入 `semanticTargetConsistencyRules`，刻意不进 `semanticSlotRules`**——普通名词在同义改写里经常只出现在一侧，进命中前硬门会打死召回。触发形态刻意很窄：修饰词直接前置（`主要` / `核心` / `关键` / `重要` / `常见` / `典型` + 目标词）或目标词后紧跟疑问列举尾（`…是什么` / `…有哪些` / `…是多少`），主题词单独出现**不**产出。**(4) 实测（同一探针集、同一依赖 build b11050、每轮先清空 Qdrant、只换网关二进制）**：轴 A 名义误命中 `40/42 → 3/42`、有效 `32/33 = 97.0% → 2/40 = 5.0%`、**命中本 pair 锚点 `32/33 → 0/40`**；轴 B 名义 `30/40 → 0/40`、有效 `20/21 = 95.2% → 0/38 = 0%`、命中本 pair 锚点 `19/21 → 0/38`；轴 C 名义 `8/10 → 4/10`、命中本 pair 锚点 `0/3 → 0/10`；阳控 P1 `0/10 → 0/10`、阳控 P2 有效 `0/5 → 0/5`（不变）。剩余误命中经逐条归因**不是槽位层缺陷**：轴 A 的 3 条是同数量、不同主题的**跨 pair** 命中（「连续失败五次」命中「连续失败五个周期」——槽位取值完全相同，硬门放行是正确的）；轴 C 的 4 条是**语义等价命中**（「主要风险是什么」命中「主要风险有哪些」，两者是同一意图，只是探针集把它们分在不同 pair，而后者是**改后被拦下才落库**的）。**(5) 召回代价（如实）**：仓库验收集 `echo32-acceptance` 留出集 252 条 —— **Recall `83/96 = 86.5% → 83/96 = 86.5%`（13 条 FN 逐条完全相同，实测零代价）**、FPR `0% → 0%`、Precision `100% → 100%`、hard-negative 误命中 `0/96 → 0/96`、内容层错答 `0 → 0`、L3 查询 P95 `50.4 → 46.6 ms`（改前那轮唯一 FAIL 项是 P95 的宿主争用，本轮六项全过）。探针集真改写（42 条）的 gate.py Recall 口径 `81.0% → 78.6%`（−1 条），但**严格召回（命中自己的锚点）`28/42 = 66.7% → 29/42 = 69.0%`（+1 条）**：−2 是 P18 与 P28 由命中变 MISS、+1 是 P37 由 MISS 变命中，而 P28 的锚点**从未落库**（本来就不存在本 pair 召回），严格口径下另有 +5/−4 的跨 pair 偶然命中互换。P18 变 MISS 的直接原因已被 dry-run 排除（该 pair 的硬门与 target 复核两层都放行），指向库内条目由 140 增至 242 之后的候选竞争（绝对门或间隔门），**具体哪一门未进一步归因，如实登记为未完全归因项**。**(6) 槽位层 dry-run**（`internal/cache/semantic_corpus_audit_test.go`，本次新增「命中后复核拦下的期望命中」与「两层都放过的变异负样本」两段点名清单，即上移到命中前硬门的召回代价）：echo32 硬门召回阻断 `39 → 38`（**新增 0 条**）、不可执行硬负样本 `16 → 16`、跨意图槽位签名相同组 `29 → 28`；probe 集上 `target` 把轴 B 的 40 条变异全部拦下（`40/40`），且**期望命中的真改写被 target 拦下 0 条**。**(7) 升级提示（必须执行）**：本轮改变了槽位格式（中文数词会产出新的 `quantity` / `duration` / `magnitude` 取值，并新增 `target`），升级后**必须清空或重建 L3 索引**（`Orchestrator.Reset`，或等待 TTL 自然过期）。旧点缺少这些槽位，会被 `oneSided` 口径判成冲突——表现为「索引里有数据但真改写全部回源」，不报错，容易误判成模型问题。**(8) 对外接口本身未变**：没有函数签名、结构体字段、错误码或副作用变化，`SemanticLookupResult` 与落库的 `Slots` 形态不变（只是取值集合扩大）。 |
+| 2026-09-24 | **L3 延迟收口：`cache.l3.rerank_candidates` 由 3 收紧到 2，三轮门禁全 PASS**（本模块 M8；**未改动 `internal/cache/` 的任何判定逻辑**，只改 M0 配置值与其注释）。**问题**：同一宿主机上连续三轮门禁（`tools/l3/run_gate_enforce.ps1`，test 留出集 252 条）**全部**因 L3 查询 P95 超门槛 FAIL（57.2 / 66.0 / 58.0 ms），而 FPR 0%、Precision 100%、hard-negative 0/96、内容层错答 0、Recall 86.46% **五项同时全过**——失败只来自延迟。**根因（探针实测，不经网关，只打 18082）**：本地 CPU 上重排这一步就吃掉整个预算——1 doc p50 17.9–27.7 ms、2 doc p50 34.2 ms、3 doc p50 49.2–49.4 ms / p95 63.8 ms；而 L3 命中的 p50 只有 26–27 ms，说明**多数命中只送 1 个 doc，P95 完全由「送 3 个 doc」的那一档决定**，该档天然逼近 50 ms，宿主任何抖动都会越界。**改动**：`rerank_candidates: 3 → 2`。**改前改后对照**（同宿主机、同一冻结配置，唯一差异是该字段；每轮各自先清空 Qdrant 再重启网关与 Mock 后端）：`=3` → P95 57.2 / 66.0 / 58.0 ms、三轮全 FAIL；`=2` → P95 **44.80 / 40.00 / 40.00 ms**、**六项全过、三轮全 PASS**。**召回代价实测为 0**：两组各 13 条 FN **逐条完全相同**，TP 恒为 83/96、Recall 恒为 86.46%（不是「约 −1 个百分点」）。原始 JSON：`tools/l3/evidence/snapshot-20260924-205255/` 下的 `gate-round{1,2,3}.json`（=3）与 `r2cand-round{1,2,3}.json`（=2）。**同时更正**：`=3` 时第 2 轮 Recall 掉到 60.42% 是宿主争用导致**异步 profile 落库不足**（Qdrant chunk 数 169 → 71，而第 1、3 轮均为 169 且两轮 FN 集合逐条相同），**不是判定逻辑退化**；改为 `=2` 后三轮落库稳定在 168。**⚠️ 稳定性结论（如实，勿据单轮数字下判断）**：用**同一份冻结配置**（SHA256 `215BFE9B…`，跑前跑后逐字节一致）追加第 4 轮时 P95 = **70.00 ms** → FAIL（其余五项仍全过）。即约 30 分钟内连续 4 轮的 P95 是 **44.80 / 40.00 / 40.00 / 70.00 ms**，p50 由 26.0 漂到 29.0 ms、超 50 ms 样本占比由 0% 跳到 11%。根因是重排/嵌入服务排队与宿主争用，**不在候选数**（`=2` 的重排开销上限仅约 34 ms，而第 4 轮慢行达 69–82 ms）。因此**本地 CPU 上 P95 ≤ 50 ms 无法稳定保证**，已停止调参、不再压低候选数（那只会牺牲召回而换不来尾部稳定）；真机或独占 CPU 上应重测。原始 JSON 见 `tools/l3/evidence/snapshot-20260924-205255/` 的 `frozen-verify.json`。**接口无变化**：没有函数签名 / 结构体字段 / 错误码 / 副作用 / 语义改动，故「对外接口」章节无需修改。 |
+| 2026-09-24 | **L3 验收口径收口：六项门禁连续两次 PASS，并更正两条过时结论**（本模块 M8；**本次未改动 `internal/cache/` 的任何判定逻辑**，改动只在 `config/config.dev.yaml` 的注释与本文档）。**(1) 最终门禁实测**（`tools/l3/gate.py`，`--split test` 留出集 252 条，每轮先清空 Qdrant 再重启网关与 Mock 后端，配置全程冻结）：Recall **86.46%**（83/96）、FPR **0%**（0/108）、Precision **100%**、hard-negative 误命中 **0/96**、内容层错答 **0**、L3 查询 P95（取自响应头 `X-Semantic-Query-Ms`）**44.80 / 49.40 ms**。证据：`tools/l3/gate-test-after-corpusfix-r3-run1.json`、`gate-test-after-corpusfix-r3-run2.json`。对照语料修正前（`gate-test-before-corpusfix-r3.json`）：FPR 0.93%、Precision 98.81%、hard-negative 1/96、内容层错答 1、P95 49.25 ms——那一条假阳性与错答来自 2026-09-24「判定为数据集侧问题」那条登记的语料矛盾，**已由 M14 修正语料消掉，M8 未改任何判定逻辑**。**(2) 更正上一条（「残余 hard negative 收口 + 延迟归因」）的结论**：该条写「因此**没有改这个默认值**——降它换不来门禁通过，却要付出 1 个召回点的代价」。最终 `cache.l3.rerank_candidates` **已由 5 改为 3**（M0 配置项，本轮只改其注释、未再改值）。实测观测值与当时预期相反：`rerank=5` 时 Recall **85.42%**、P95 **65.7 ms**（`gate-test-run5-r5.json`）；`rerank=3` 时 Recall **86.46%**、P95 **44.80 / 49.40 ms**。⚠️ 两次之间同时改了判定逻辑与语料，**不能**把差值单独归因给 `rerank_candidates`；此处只如实记录观测值，「召回 −1 个百分点」的代价**实测未复现**，已按实测改写 `config/config.dev.yaml` 的注释。**(3) 更正上上条（「命中后的目标一致性校验 + 延迟归因（第二轮）」）的结论**：该条写 `X-Semantic-Query-Ms` 的 P95 三轮为 `45.9 / 52.2 / 53.5 ms`「仍受重排文档数与宿主 CPU 争用支配」。降到 3 后该项进入预算内（44.80 / 49.40 ms），但**余量只有 0.6 ms**——宿主 CPU 争用仍是支配因素，`rerank_candidates` 只是把基准压下来，**不构成「P95 已稳定」的结论**；真机（阿里 PPU）上应先重测重排服务吞吐再定值。**(4) 语料侧闭环登记**：M14 已按第 545 条的建议②（unit 变异轴由「等价单位换写」改为**量级变异** `30 秒 → 300 秒`，`mutation` 登记为新档位 `magnitude`）完成语料修正，并按建议③加上了跨 pair 槽位签名碰撞自检（后继演进为「主题同一 ∧ 答案不同」的两级判据，见 `tooling.md`）。M8 侧**无需任何改动**，第 545 条的判断（「是标注缺陷，不是判定缺陷」）被实测证实。**(5) 未变更的接口**：本次没有任何函数签名、结构体字段、错误码、副作用或语义变化，`internal/cache/` 未被改动，故「对外接口」章节无需修改。 |
+| 2026-09-24 | **命中后的目标一致性校验 + 延迟归因（第二轮）**。(1) **新增命中后校验**：Top-1 通过绝对门后，再按**对称**口径复核它的**主张范围**（`quantifier`，取**断言部分**的量词，条件从句里的量词不算），任一侧写了量词而另一侧没写、或两侧不同，一律回源并记 `target_mismatch`。命中前的候选筛选保持原方向性口径不变。修掉的是门禁唯一一条真实内容层错答 `tst-neg-halfopen-limited-traffic-p2`（详见「命中后的目标一致性校验」）。(2) **拒绝原因拆成 10 类**：`slot_conflict` 只表示两侧取值不同，新增 `missing_slot`（一侧缺失）、`negation_conflict`（极性相反）、`target_mismatch`（目标一致性）。三者分开才能看出召回是被「口径」吃掉的还是被「真差异」拦下的；同时出现时按移除候选数最多的一项记一次。**仍未注册任何 Prometheus 指标**（属 M2）。(3) **修掉 `slotNegationCNSkip` 的 `是否` 死表项**：该表原来只按「否定字+后一字」查，而「是否」以「是」开头、扫描命中的是「否」，规则永远命不中；现在两个方向都查。受影响的是 `tst-api-healthz-p2`——一条被误判成否定的真改写。(4) **依赖连接复用**：Embedding / 重排各自复用按 `endpoint + timeout` 缓存的 `http.Client`；实测 embedding 单次往返从 `p50 14.6ms` 降到 `p50 3.6ms`（本机 loopback，`p95 20.4 → 3.8ms`）。(5) **候选排序不再重算余弦**：`hybridCandidates` 原先在比较器里反复计算 512 维点积（每次查询 O(n log n) 次），现改为每项算一次。(6) **异步 profile 不再重复 embedding 同一句话**。(7) **新增语料自检**：`internal/cache/semantic_corpus_audit_test.go`（`MAAS_GATEWAY_L3_DATASET` 存在时才跑）把语料与槽位口径的 39 条召回阻断、16 条不可执行硬负样本、29 组「跨意图槽位签名相同」条目，以及「收紧某一条口径会新增多少召回损失」的矩阵打印出来。实测：`quantifier` 之外每收紧一条方向性口径（`cache_layer` / `entity` / `magnitude` / `rate`）都只新增召回阻断、拦不下任何一条硬负样本，因此本轮**只**加了 `quantifier` 一项对称校验。(8) 门禁实测（`--split test`，252 条）：内容层错答 `2 → 1`、Recall `87.5% → 86.5%`、Precision `98.82% → 98.81%`、hard-negative 误命中 `1/96` 不变；`X-Semantic-Query-Ms` 的 P95 三轮分别 `45.9 / 52.2 / 53.5 ms`（门槛 50ms），仍受重排文档数与宿主 CPU 争用支配。**残余的四项失败（FPR / Precision / hard-negative / 内容层）全部来自同一行语料矛盾**，见 2026-09-24 的下一条记录，按铁律不在 M8 内用代码消掉。 |
+| 2026-09-24 | **残余 hard negative 收口 + 延迟归因**。(1) **否定改为「只看被主张的部分」**：`negationAssertion` 先截掉条件从句（`…时` / `…的话` / `…的情况下`，并排除 `小时` / `超时` / `时间` 这类词里的「时」），只在断言部分判定极性；`是不是…` / `会不会…` 这类 A-不-A 疑问句式不算否定。没有这一步，「所有实例都不可用**时**允许降级」与「所有实例都不可用**时不允许**降级」会得到同一个布尔值。(2) **`polarity` 升级为带程度的 `quantifier`**（`only` / `some` / `first` / `once` / `all` / `any` / `complete` / `always` / `never` 的**集合**，方向性比较）：二值极性把「只允许降级**一次**」(`once\|only`)、「只放行**少量**探测流量」(`some\|only`)、「放行**全部**流量」(`all`)、「**完整**缓存下来」(`complete`) 压成了同一个值，实测各放行 1 条误命中。(3) 效果：`--split test`（252 条）hard-negative 误命中 `4/96 → 1/96`，Recall `85.4% → 87.5%`，Precision `95.35% → 98.82%`；`tools/l3/safety.py` 安全组保持 0/6 误命中。**唯一残余**是数据集侧的语义等价冲突，见下一条。(4) **延迟归因**：门禁的 `L3 查询 P95` 量的是**客户端墙钟**（每次请求新建 TCP 连接 + 脚本开销，实测多出 `14–21ms`）。把 `cache.l3.rerank_candidates` 从 5 降到 3 → 2 时，网关侧 `X-Semantic-Query-Ms`（为此专门提供的响应头，见 M11 契约）的 P95 从 `53ms → 42ms`，而门禁墙钟 P95 仍是 `64–74ms` 且随机器负载波动 `±10ms`；因此**没有改这个默认值**——降它换不来门禁通过，却要付出 1 个召回点的代价。 |
+| 2026-09-24 | **判定为数据集侧问题、不用代码修的 1 条误命中**。`tst-cl-l2-ttl-n-l1`（「L1 缓存 TTL 是 **1800 秒**，对吗？」）命中了 `tst-unit-l1-ttl-n-unit-minute`（「L1 的 TTL 是 **30 分钟**，对吗？」）——**两条句子语义完全等价**（同层级、同 1800 秒），归一化后槽位逐字相同。后者本身是相对自己种子（「L1 的 TTL 是 30 秒」）的硬负样本，即一条「未命中因而被写进索引」的条目。这是语料内部矛盾（同一个事实的两种单位写法被当成两个不同的负样本），不是判定缺陷，**按铁律不在 M8 内用代码消掉**。给 `tools/semantic-dataset/` 的建议：① 跨 category 的负样本取值必须全局唯一——不允许两个 intent 共享同一个 `(槽位, 归一化值)`；② 或把 unit 变异轴改成量级变异（`30 秒 → 3000 秒`）而不是等价单位换写（`30 秒 → 30 分钟`）；③ 或者加一条语料自检，把「归一化后槽位完全相同」的跨 category 句子对直接判为无效样本。 |
+| 2026-09-24 | **部署提示（升级时必须执行）**：本轮改动了槽位格式（类型化 + 归一化）并新增 `prompt_scope` 围栏，升级后必须清空或重建 L3 索引（`Orchestrator.Reset`，或等待 TTL 自然过期）。旧点缺少 `prompt_scope` 字段，会被 Qdrant 过滤器整体排除——表现为「索引里有数据但 L3 永远不命中」，不报错，容易误判成模型问题。 |
+| 2026-09-24 | **槽位类型补齐（承接上一条判定逻辑重构）**。按 576 条验收集（12 类 hard negative × 48 条）实测，硬门原先只有 11 种类型，`model` / `tier` / `product` / `api` 四类差异**完全落在硬门视野之外**（占 hard negative 的 33.3%）。本轮新增 `endpoint`（接口路径 / 响应头）、`model`（型号与规格标识符）、`product`（命名空间前缀与组件专名，**保留大小写**）、`tier`（P0–P3 / 日志级别 / 审批等级）、`magnitude`（百万 / 千 / 十亿）、`rate`（每秒 / 每分钟）、`polarity`（只/少量 vs 全部/任何，后续升级为带程度的 `quantifier`）、`layer_order`（先 L1 再 L2）；`identifier` 更名为 `model` 并放宽到「含数字+字母 / 词中出现大写 / 含分隔符」。`entity` 词表改为知识库实体（向量库 / 地域 / 厂商 / 联系人），不再收录 `gateway` / `ttl` / `breaker` 这类**主题词**——它们在真改写里经常只出现在一侧，会造成假冲突。同时把冲突口径拆成三种：关键取值（任一侧缺失即冲突）、方向性关键取值（仅查询侧出现而条目侧缺失即冲突）、语境修饰（仅两侧都出现且不一致才冲突）。本轮实测（`--split test`，252 条）：hard-negative 误命中 `38.5% → 4.2%`，真改写 Recall `68.8% → 85.4%`，Precision `64.1% → 95.4%`；`tools/l3/safety.py` 的成对安全组从**误命中 4/6 降到 1/6**（随后进一步降到 0/6，见更新的条目）。 |
+| 2026-09-24 | **L3 判定逻辑重构（判定层语义变更，调用方需知）**。(1) 消息被拆成四部分并互不混用：`Question`（最后一条 user）、`Prompt`（system/developer，**新增 `prompt_scope` 围栏**，不再参与加分）、`Evidence`（`tool`/`function` 内容，即独立检索知识）、`Session`（最后一条 user **之前**的轮次，不含当前问题）；无独立证据或无前序对话时对应权重归零并对其余权重重归一化。(2) **`score.slots` 成为保留位**：关键槽位只做硬门，不再贡献软分（旧实现无条件 `slots := 1.0`）。(3) 关键槽位改为**类型化结构**，归一化后比较：同类型值不同、单位不同、否定极性不同、实体/产品/缓存层级不同、或一侧有关键槽位另一侧没有 → 直接回源，**该硬门优先于 embedding 与重排**。(4) **Reranker 分按 logit 处理**：本机实测 `/rerank` 返回原始 logit（`+10.00 … -10.19`），`clamp01` 会把正负全部压成 `1.0`/`0.0`；现改为连续严格单调的 sigmoid，原始 logit 原样保留、不做截断，局部未给分的候选按 `rerank = 0` 处理。(5) 命中需同时满足：语义概率 ≥ `score.threshold`、重排概率 ≥ `score.threshold`、Top-1 与最高分**不同答案**候选的间隔 ≥ `score.margin`（同一 Context Profile 的重叠分片不算竞争候选）。(6) `SemanticStats` 新增 `shadow_would_hit` 与 `rejections`（`no_candidates` / `fence_conflict` / `slot_conflict` / `low_score` / `low_margin` / `timeout` / `dependency_error`），仅用于诊断；**指标名与标签仍属 M2，本模块不注册新指标**。 |
+| 2026-09-24 | **待 M0 决定的后续项（本轮未改 M0/M12，仅在此登记）**：① `cache.l3.score.slots` 已不参与软分，建议在 M0 契约里改为保留位或移除；② 语义绝对门与重排绝对门目前**共用** `score.threshold`，若要像「重排必须比语义更严」那样分别设阈，需要 M0 新增 `cache.l3.score.reranker_threshold` 并由 M12 映射；③ `entity` 词表现在是按知识库生成的编译期表，若要让部署方随知识库定制，需要 M0 新增一个词表配置项。 |
 | 2026-09-24 | L3 Reranker 客户端同时发送等值的 `documents` 与 `texts` 字符串数组，并兼容 Cohere 对象响应与 Hugging Face TEI 的数组响应，以支持本地 TEI 与既有兼容服务互换。 |
 | 2026-09-23 | 实现 ECHO-32 L3：精确未命中后的 dense/稀疏 RRF、重排、证据分数与关键槽位拒绝；五重版本/隔离围栏、shadow/enforce、异步 profile、memory/Qdrant 与 failure-open。 |
 | 2026-09-23 | L3 生产化修正：修复查询 P95 defer 计时；Qdrant 候选使用服务端实际 dense score 并本地复核完整围栏；`Extra` 维度加入 L3 隔离；一侧缺失关键槽位按不兼容处理；`chunk_tokens` / `chunk_overlap_tokens` 真正驱动 Context Profile 分块。M8 的直接构造也拒绝非法评分与 `enforce + memory`。 |

@@ -114,6 +114,126 @@ type UpstreamConf struct {
 // 但它必须存在——"无上限"会让一个坏连接永久吃掉一个请求槽位。
 const DefaultUpstreamResponseHeaderTimeout = 60 * time.Second
 
+// 调度策略名的受控枚举（`routing.strategy`）。//
+// 四者都必须保留：`weighted_cost` 是既有的加权成本评分，
+// `estimated_completion` 是「预计完成时间最短优先」，
+// `capacity_aware` 是「容量感知评分」（work / capacity），
+// `service_curve` 是「服务曲线 + 双预算 slack」。
+// 删除任何一个都会让历次压测的对照基线不复存在。
+const (
+	// RoutingStrategyWeightedCost 是两阶段加权成本评分（缺省行为）。
+	RoutingStrategyWeightedCost = "weighted_cost"
+	// RoutingStrategyEstimatedCompletion 是预计完成时间最短优先。
+	RoutingStrategyEstimatedCompletion = "estimated_completion"
+	// RoutingStrategyCapacityAware 是容量感知评分：以
+	// `work / capacity × kv_pressure_penalty` 取代加权成本作为选点准则，
+	// 并把 KV 压力到临界值的实例硬过滤剔除。
+	//
+	// 它同时是 `routing.capacity` 那一段的总开关：不选它时那一段的
+	// 参数**一次都不会被读到**，因此缺省配置下的路由行为与引入它之前
+	// 逐位一致。
+	RoutingStrategyCapacityAware = "capacity_aware"
+	// RoutingStrategyServiceCurve 是服务曲线 + 双预算 slack：用 M7 在线估计的
+	// 服务曲线预测每个候选的 TTFT / TPOT，与**按输出档位**的预算比较，取
+	// `max(predicted_ttft/ttft_budget, predicted_tpot/tpot_budget)` 最小者
+	// （冻结的 §2 选择顺序：先双达标、再最小比值、最后平局）。
+	//
+	// 它同时是 `routing.service_curve` 那一段的总开关：不选它时那一段的
+	// 参数**一次都不会被读到**，因此缺省配置下的路由行为与引入它之前
+	// 逐位一致。
+	//
+	// 取值必须与 M7 的 `routing.StrategyServiceCurve` 逐字相同——M0 是纯数据
+	// 模块，按依赖方向不能 import M7，所以这份对应关系由 M12 的一条单测
+	// 守住（见 cmd/gateway 的装配单测）。
+	RoutingStrategyServiceCurve = "service_curve"
+)
+
+// DefaultCapacityKVPressureThresholdForConfig 是 `routing.capacity.kv_pressure_threshold`
+// **未配置（nil）**时的生效值，用于按生效值做迟滞校验。
+//
+// 它必须与 M7 的 `DefaultCapacityKVPressureThreshold` 相同：M0 与 M7 各有一份
+// "生效值"的定义，靠这一处显式对齐 + 各自的单测守住（与
+// `DefaultOutputPoolShortMaxTokens` 等常量的处理同一约定）。
+const DefaultCapacityKVPressureThresholdForConfig = 0.90
+
+// DefaultQueueMaxWaitMSForConfig 是 `routing.queue.max_wait_ms` 的生效默认值
+// （毫秒），与 M7 `DefaultQueueMaxWaitMS` 保持一致。
+//
+// 它只用于**校验时按生效值比较**（例如 `routing.queue.aging_ms` 必须小于
+// 等待上限）；M7 仍然从 `Config` 取值，不从本常量取值。
+// 与 `DefaultCapacityKVPressureThresholdForConfig` 同一处理：一个未写的键
+// 不应当让一条本该被拦下的组合悄悄通过校验。
+const DefaultQueueMaxWaitMSForConfig = 2000
+
+// DefaultQueueRetryIntervalMSForConfig 是 `routing.queue.retry_interval_ms` 的
+// 生效默认值（毫秒），与 M7 `DefaultQueueRetryIntervalMS` 保持一致。
+//
+// 与 `DefaultQueueMaxWaitMSForConfig` 同一用途：未写这两个键时
+// `max_redispatch_attempts` 的**推导式生效值**仍然要能算出来并参与校验。
+const DefaultQueueRetryIntervalMSForConfig = 50
+
+// DefaultQueueMaxRedispatchAttemptsForConfig 是
+// `routing.queue.max_redispatch_attempts` 的**下限**（与 M7
+// `DefaultQueueMaxRedispatchAttempts` 相同）。
+//
+// ⚠️ 它**不是**未配置时的生效值：未配置时生效值由
+// `ceil(max_wait_ms / retry_interval_ms) + 1` 推导（见
+// `EffectiveQueueMaxRedispatchAttempts`），因为一个固定的小额度会让
+// "有效等待上限"由**复检次数**而不是 `max_wait_ms` 决定——那正是缺陷 D2。
+const DefaultQueueMaxRedispatchAttemptsForConfig = 3
+
+// EffectiveQueueMaxRedispatchAttempts 返回 `routing.queue.max_redispatch_attempts`
+// 的**生效值**（0 与未配置同义）。
+//
+// 推导规则（与 M7 `normalizeQueueConfig` 的推导**必须逐字一致**）：
+//
+//	未配置（<= 0） ⇒ max(ceil(生效 max_wait_ms / 生效 retry_interval_ms) + 1, 下限 3)
+//	已配置        ⇒ 该值本身（>= 1）
+//
+// 为什么未配置时不是常数 3：复检额度是**按次计费**的，而触发复检的兜底节拍
+// 每 `retry_interval_ms` 一次。额度取常数 3 时，一次入队的有效等待上限是
+// "3 × 50ms ≈ 150ms"，与 `max_wait_ms` 声明的窗口（例如 4000ms）相差 20 倍
+// 以上——请求会在声明窗口远未到点时被 503（实测：`max_wait_ms=4000` 下
+// 6/6 在 51–102ms 被拒；ON 配置 `max_wait_ms=2000` 下 174 个样本的
+// `queue_redispatch_attempts=3`，最短等待 75ms）。额度必须随窗口缩放，
+// "等待上限"才是 `max_wait_ms` 说的那个数。
+//
+// 已配置时**不做**派生：显式写下的值就是生效值，这既是回退口（写 3 即恢复
+// 旧行为），也让"复检次数上界"仍然是一个可以被压低的、有意的资源约束。
+func (c *Config) EffectiveQueueMaxRedispatchAttempts() int {
+	if c == nil {
+		return DefaultQueueMaxRedispatchAttemptsForConfig
+	}
+	q := c.Routing.Queue
+	if q.MaxRedispatchAttempts > 0 {
+		return q.MaxRedispatchAttempts
+	}
+	maxWait := q.MaxWaitMS
+	if maxWait <= 0 {
+		maxWait = DefaultQueueMaxWaitMSForConfig
+	}
+	retry := q.RetryIntervalMS
+	if retry <= 0 {
+		retry = DefaultQueueRetryIntervalMSForConfig
+	}
+	n := (maxWait+retry-1)/retry + 1
+	if n < DefaultQueueMaxRedispatchAttemptsForConfig {
+		n = DefaultQueueMaxRedispatchAttemptsForConfig
+	}
+	return n
+}
+
+// RoutingStrategy 返回生效的调度策略名。
+//
+// 缺省（配置里没写）等价于 RoutingStrategyWeightedCost，
+// 因此不配置这一项的运行行为与引入它之前完全一致。
+func (c *Config) RoutingStrategy() string {
+	if c == nil || c.Routing.Strategy == "" {
+		return RoutingStrategyWeightedCost
+	}
+	return c.Routing.Strategy
+}
+
 // MetricsConf 是可观测配置。
 type MetricsConf struct {
 	// Enabled 控制是否暴露 /metrics。
@@ -195,6 +315,15 @@ type RoutingConfig struct {
 	TTFTNormalizeMS float64 `yaml:"ttft_normalize_ms"`
 	// QueueNormalize 是队列深度的归一化上界。
 	QueueNormalize float64 `yaml:"queue_normalize"`
+	// TPOTNormalizeMS 是 EWMA TPOT（每输出 Token 耗时）的归一化上界（毫秒）。
+	//
+	// 与 TTFTNormalizeMS 同构：超过该值一律记为 1.0。取值必须贴近实际 TPOT
+	// 量级，否则 TPOT 项会被压成一个几乎恒定的常数而起不到区分作用。
+	TPOTNormalizeMS float64 `yaml:"tpot_normalize_ms"`
+	// DecodeQueueNormalize 是 decode 队列深度的归一化上界。
+	DecodeQueueNormalize float64 `yaml:"decode_queue_normalize"`
+	// DecodeTokensNormalize 是「当前生成 Token 数」的归一化上界。
+	DecodeTokensNormalize float64 `yaml:"decode_tokens_normalize"`
 	// TieEpsilon 是判定分差极小的阈值，在此区间内用加权随机打散。
 	TieEpsilon float64 `yaml:"tie_epsilon"`
 	// HysteresisBonus 是给已承载流量节点的迟滞奖励，减少决策抖动。
@@ -208,9 +337,952 @@ type RoutingConfig struct {
 	CumulativeShareMargin *float64 `yaml:"cumulative_share_margin"`
 	// LogDecisions 控制是否在访问日志中记录完整决策明细。
 	LogDecisions *bool `yaml:"log_decisions"`
+
+	// Strategy 是调度策略名。
+	//
+	//	""（缺省）/ "weighted_cost"    两阶段加权成本评分（既有行为）
+	//	"estimated_completion"         预计完成时间最短优先
+	//
+	// 缺省值与 "weighted_cost" 等价，因此**不写这一项时路由行为与引入
+	// 该开关之前逐位一致**（有回归测试守着）。要启用预计完成时间调度
+	// 必须显式配置——"用哪种策略"应该在配置里可见。
+	//
+	// 非法取值在 Load 阶段被 Validate 拒绝，不会静默回落到默认值：
+	// 一个拼错的策略名若被静默忽略，压测结果就无法解释了。
+	Strategy string `yaml:"strategy"`
+
+	// Estimate 是「预计完成时间」所需的参数。
+	Estimate RoutingEstimateConf `yaml:"estimate"`
+
+	// Overload 是三级过载门（正常 / 拥塞 / 过载）的参数。
+	Overload RoutingOverloadConf `yaml:"overload"`
+
+	// OutputPools 是长短请求分池的参数：档位阈值、各档权重覆盖、
+	// 超长档的独立实例池与严格 Token 配额。
+	OutputPools RoutingOutputPoolConf `yaml:"output_pools"`
+
+	// AffinityOverride 是「动态覆盖前缀亲和」的参数：按实例的 decode 压力
+	// 相对集群中位数的倍数，决定保留 / 降低 / 打破亲和奖励。
+	AffinityOverride RoutingAffinityOverrideConf `yaml:"affinity_override"`
+
+	// Queue 是网关排队与背压的参数（短/长队列、等待上限、
+	// 每实例 Token 速率限制）。
+	Queue RoutingQueueConf `yaml:"queue"`
+
+	// Timing 是「前缀收益单价」的可估计性策略（M7 `routing.TimingPolicy`）。
+	//
+	// 未写本段时 M7 用 `DefaultTimingPolicy()`（下限 16），行为与引入本键
+	// 之前不同：修复前 M7 的单价来源是 M4 的 `EWMAPrefillMSPerToken`
+	// （TTFT / 全量 prompt token），在几乎全命中的负载上把命中 token 也
+	// 计进分母 ⇒ 系统性低估；而 44 倍**高估**的那一条（逐请求
+	// `prompt_ms / prompt_n`）此前根本没有调用点。本键与 M7 的单价取值
+	// 规则一起把"单价从哪来"收敛成一个可判定的来源，见 `RoutingTimingConf`。
+	Timing RoutingTimingConf `yaml:"timing"`
+
+	// Progress 是流式实时进度上报的口径（M11 使用）。
+	Progress DecodeProgressConf `yaml:"progress"`
+
+	// Capacity 是「容量感知评分」的参数（`strategy: capacity_aware`）。
+	//
+	// **本段没有 enabled 开关**：开关就是 `routing.strategy` 本身。
+	// 选 weighted_cost 或 estimated_completion 时本段一次都不会被读到。
+	Capacity RoutingCapacityConf `yaml:"capacity"`
+
+	// Admission 是「网关准入」的参数：每个后端独立维护等待队列长度、
+	// 在途 Token 预算、解码流槽位三项预算，queue gate 与 capacity gate
+	// 分开判定、分开计量。
+	Admission RoutingAdmissionConf `yaml:"admission"`
+
+	// FairShare 是「按后端 × 输出长度档位公平调度」的参数：用 DRR 在
+	// {实例 × short/medium/long/xlong} 的组合之间分配放行机会。
+	FairShare RoutingFairShareConf `yaml:"fair_share"`
+
+	// Adaptive 是每后端动态并发控制（AIMD）的参数。
+	Adaptive RoutingAdaptiveConf `yaml:"adaptive"`
+
+	// TailGuard 是尾延迟保护的参数。
+	TailGuard RoutingTailGuardConf `yaml:"tail_guard"`
+
+	// AmplificationGuard 是**放大守卫**的参数（`routing.amplification_guard`）。
+	//
+	// 它与 TailGuard 互补而不是重复：
+	//
+	//	TailGuard          回答"尾延迟有没有相对基线恶化"
+	//	AmplificationGuard 回答"我们现在是不是已经站在后端的放大区里"
+	//
+	// 后者的必要性来自本机 Mock 的实测：`tpotForCurrentLoad()` 在
+	// `inflight ≤ 6` 时精确返回 tpot、从 7 起按 `0.08/条` 放大（封顶 4×）。
+	// 也就是说**只要并发越过拐点，尾延迟就一定会涨**，此时只看"尾延迟涨了
+	// 没有"会把一个必然发生的结果当成异常；而"并发是否越过拐点"是一个
+	// 更早、更确定的信号。两个信号同时成立才收紧，可以把误触发压下去。
+	//
+	// **`Enabled` 缺省 false**。
+	AmplificationGuard RoutingAmplificationGuardConf `yaml:"amplification_guard"`
+
+	// ServiceCurve 是「服务曲线 + 双预算 slack」的参数
+	// （`strategy: service_curve`）。
+	//
+	// **本段没有 enabled 开关**：开关就是 `routing.strategy` 本身，与
+	// Capacity 段同一条约定。选 weighted_cost / estimated_completion /
+	// capacity_aware 时本段一次都不会被读到。
+	//
+	// 为什么需要它：M7 的服务曲线子系统一直**在生产里测量**（默认
+	// `weighted_cost` 下流式收尾照样上报观测，`/debug/instances?explain=`
+	// 里的 `service_curve.cells` 是真实数据），但它的**选点**半段
+	// （`serviceCurveChoose` / 双预算推导）在此前完全不可达——因为
+	// `routing.strategy: service_curve` 会被 Validate 拒绝，而 M7 那些参数
+	// 生活在它自己的结构上、没有 YAML 标签，运营方既选不了策略也调不了参数。
+	// 本段就是那半段的可达入口。
+	ServiceCurve RoutingServiceCurveConf `yaml:"service_curve"`
+}
+
+// RoutingServiceCurveConf 是服务曲线与双预算的参数（`routing.service_curve`）。
+//
+// # 与 `amplification_guard` / `tail_guard` 的分工
+//
+//	AmplificationGuard  回答"我们现在是不是已经站在后端的放大区里"
+//	TailGuard           回答"尾延迟有没有相对基线恶化"
+//	ServiceCurve        回答"按预测的 TTFT/TPOT 与按档预算比，哪个候选最该被选中"
+//
+// 前两者是**降放行速率**的守卫，本段是**选点准则**本身，因此它不是"又一道
+// 门"而是另一种调度策略：不选 `service_curve` 时它一次都不会被读到。
+//
+// # 零值语义
+//
+// 与 M0 其它路段一致：0 表示"配置里没写"，由 M7 的 `normalizeServiceCurveConfig`
+// 兜底（缺省配置下的路由行为与文档记录的默认值一致）。**例外**是三个键，
+// 它们的 0 是合法且与"没写"不同的运营取值，因此用指针表达三态：
+// `window_ttl_ms`（0 = 样本不过期）、`knee_slope_default`（0 = 不建模放大）、
+// `tie_epsilon`（0 = 沿用 `routing.tie_epsilon`）。用普通数值会把"没写"
+// 折成 0，于是这三项永远只能取到 0——那正是本项目反复踩过的
+// "配置项看起来生效、实际被零值吃掉"。
+type RoutingServiceCurveConf struct {
+	// WindowSamples 是每个 {后端 × 输出档位} 单元格保留的最近样本数。
+	// 0 = 用 M7 默认 64。
+	//
+	// 拐点估计需要**同一并发档位上的重复观测**才能判断"过没过拐点"，
+	// 样本太少会把一次抖动当成拐点。
+	WindowSamples int `yaml:"window_samples"`
+
+	// WindowTTLMS 是样本保鲜期（毫秒）。超期样本不参与聚合但保留在环形
+	// 缓冲里等被覆盖。**0 是有意义的取值：不过期**（因此用指针区分"没写"）。
+	WindowTTLMS *int `yaml:"window_ttl_ms"`
+
+	// MinSamples 是置信度门槛：单元格有效样本数低于它 ⇒ `ConfidenceLow`，
+	// 为 0 ⇒ `ConfidenceInvalid`。0 = 用 M7 默认 8。
+	MinSamples int `yaml:"min_samples"`
+
+	// KneeTolerance 是拐点判据：某并发档位的 TPOT 相对该实例观测到的
+	// 最低上界高出超过这个比例即视为越过拐点。0 = 用 M7 默认 0.10。
+	KneeTolerance float64 `yaml:"knee_tolerance"`
+
+	// KneeSlopeDefault 是样本不足以估计斜率时使用的放大斜率（每多一条流）。
+	// **0 是有意义的取值：不建模放大**。没写时由 M7 取默认 0.08。
+	KneeSlopeDefault *float64 `yaml:"knee_slope_default"`
+
+	// KneeFallbackStreams 是在线估计不可用时沿用的拐点并发。
+	// **0（缺省）= 复用 `routing.amplification_guard.knee_inflight`**。
+	//
+	// 刻意复用而不是自带一个数：同一个系统里出现两个描述"后端从第几条流
+	// 开始放大"的值，只会让报告里的占比无法解释（与 M2 的
+	// `instance_inflight_above_knee_ratio` 共用同一个拐点是同一条理由）。
+	KneeFallbackStreams float64 `yaml:"knee_fallback_streams"`
+
+	// MaxAmplification 是放大系数的上限，必须 ≥ 1（小于 1 会变成"缩小"，
+	// 方向反了）。0 = 用 M7 默认 4.0。
+	MaxAmplification float64 `yaml:"max_amplification"`
+
+	// TTFTBudgetRatio 是 TTFT 预算相对**按档**基线的比例。0 = 用 M7 默认 0.70
+	// （要求预测值比基线 P99 好 30%）。取值必须在 (0, 1]。
+	TTFTBudgetRatio float64 `yaml:"ttft_budget_ratio"`
+
+	// TPOTBudgetRatio 是 TPOT 预算相对按档基线的比例。0 = 用 M7 默认 0.80。
+	// 刻意比 TTFT 松：TPOT 的按档基线来自纯解码口径，噪声更小、更接近物理
+	// 上限，卡得太紧会让全部候选一起"违约"，双预算退化成单预算。
+	TPOTBudgetRatio float64 `yaml:"tpot_budget_ratio"`
+
+	// GatewayDispatchOverheadMS 是网关派发的固定开销（毫秒），计入
+	// `predicted_ttft`。**0 表示不建模**——它必须由实测定标给出，
+	// 没有实测就不该凭空填一个数。
+	GatewayDispatchOverheadMS float64 `yaml:"gateway_dispatch_overhead_ms"`
+
+	// BaselineTTFTP99MS 是**按输出档位**的 TTFT P99 基线（档位名 → 毫秒）。
+	//
+	// 档位名是 M7 的受控枚举 `short` / `medium` / `long` / `xlong`
+	// （`OutputClass.String()`）；写错档位名的键**不会被任何候选读到**，
+	// 因此它加载即失败，而不是静默变成"这一档没有基线"。
+	//
+	// 缺一档或值为 0 = 该档没有配置基线，此时按「冻结 → 窗口临时值 →
+	// 候选参考量」三级回退，并把来源记进 `budget_source`。
+	BaselineTTFTP99MS map[string]float64 `yaml:"baseline_ttft_p99_ms"`
+
+	// BaselinePureTPOTP99MS 是按输出档位的纯 decode TPOT P99 基线
+	// （档位名 → 毫秒）。口径与访问日志 `tpot_pure_ms`、
+	// M2 `decode_tpot_p99_seconds` 完全一致（同一份 decodeMS 派生）。
+	BaselinePureTPOTP99MS map[string]float64 `yaml:"baseline_pure_tpot_p99_ms"`
+
+	// BaselineWarmupSamples 是**冻结**按档基线所需的窗口样本数：达到它之后
+	// 该档的 P99 被记下并不再改动。0 = 用 M7 默认 32。
+	//
+	// 不冻结的话基线会随负载一起漂移，双预算就变成了"相对自己"的自证。
+	BaselineWarmupSamples int `yaml:"baseline_warmup_samples"`
+
+	// TieEpsilon 是 `service_curve` 模式下的 tie 阈值（比值量纲，无量纲）。
+	// **0（缺省）= 沿用 `routing.tie_epsilon`**（因此用指针区分"没写"）。
+	//
+	// 比值量纲与归一化成本分不同量级，这里给出的是**比值差**：
+	// 0.02 表示"预测耗时在两成以内视为等价"。
+	TieEpsilon *float64 `yaml:"tie_epsilon"`
+}
+
+// RoutingServiceCurveTierNames 是 `routing.service_curve.baseline_*` 两个映射
+// 允许的档位名（M7 的 `OutputClass.String()` 取值）。
+//
+// 为什么要在这里再写一份：M0 是纯数据模块，按依赖方向不能 import M7，
+// 而"档位名写错 ⇒ 这个键谁都读不到"正是本项目反复出现的静默失效类缺陷
+// （与本次 13 个 `cache.l3.*` 键同一个类）。因此这里用白名单**加载即失败**，
+// 由 M12 的装配单测守住它与 M7 枚举逐字一致。
+var RoutingServiceCurveTierNames = []string{"short", "medium", "long", "xlong"}
+
+// RoutingAmplificationGuardConf 是放大守卫的参数（`routing.amplification_guard`）。
+//
+// 触发条件是**两个条件同时成立**：
+//
+//	① 该实例的在途请求数 > knee_inflight（"已经站在放大区里"）
+//	② 尾延迟代理信号连续 worsen_windows 个窗口高于基线 × trigger_ratio
+//	   （"放大确实发生了"，判据与尾保护同一口径、同一信号）
+//
+// 触发后的动作是**降放行速率**：把该实例生效的解码流槽位压到
+// `knee_inflight`（= 放大区下边界），**已有请求一个都不丢弃**；
+// 恢复到 `recovery_ratio` 以下且并发回落到拐点以内后逐步开放。
+type RoutingAmplificationGuardConf struct {
+	// Enabled 是总开关。缺省 false。
+	Enabled bool `yaml:"enabled"`
+
+	// KneeInflight 是后端的放大拐点（在途请求数）。0 = 用 M7 默认 6。
+	//
+	// 默认 6 来自本机 Mock 的 `tpotForCurrentLoad()` 实测（`inflight ≤ 6`
+	// 不放大）；接真机时应按后端自己的批处理拐点重设。
+	//
+	// **同一个值还被 M2 的 `instance_inflight_above_knee_ratio` 使用**
+	// （"有多长时间的比例处在放大区里"）。一个键两处消费是刻意的：
+	// 若两处各有一个数字，"守卫在 6、指标按 8 算"，报告里的占比就无法
+	// 解释守卫为什么触发。
+	KneeInflight int64 `yaml:"knee_inflight"`
+
+	// TriggerRatio 是进入守卫的倍数阈值（相对基线）。0 = 用 M7 默认 0.85。
+	//
+	// 与 `routing.tail_guard.trigger_ratio` **默认同值**：两者看的是同一个
+	// 尾延迟代理信号，用不同的数只会让"到底哪个先触发"变成偶然。
+	TriggerRatio float64 `yaml:"trigger_ratio"`
+
+	// RecoveryRatio 是退出守卫的倍数阈值。必须严格小于 TriggerRatio。0 = 0.70。
+	RecoveryRatio float64 `yaml:"recovery_ratio"`
+
+	// WorsenWindows 是进入守卫所需的连续恶化窗口数。0 = 用 M7 默认 3。
+	WorsenWindows int `yaml:"worsen_windows"`
+
+	// HoldMS 是守卫态的最短保持时间（毫秒）。0 = 用 M7 默认 10000。
+	HoldMS int `yaml:"hold_ms"`
+}
+
+// RoutingAdaptiveConf 是每后端动态并发控制（AIMD）的参数（`routing.adaptive`）。
+//
+// **`Enabled` 缺省 false**：关闭时槽位恒等于配置预算。
+//
+// 控制目标（规范原文）：后端利用率约 75%~85%、TPOT P99 不超过基线的 80%、
+// queue wait 不得无限增长。控制器实际优化的是尾延迟，"利用率"是它的结果，
+// 因此 `target_utilization` 只用于诊断与报告，不参与控制律。
+type RoutingAdaptiveConf struct {
+	// Enabled 是总开关。缺省 false。
+	Enabled bool `yaml:"enabled"`
+
+	// MinSlots / MaxSlots 是槽位上下界。0 = 用 M7 默认（1 / 64）。
+	MinSlots int64 `yaml:"min_slots"`
+	MaxSlots int64 `yaml:"max_slots"`
+
+	// InitialSlots 是首次见到该实例时的槽位数。0 = 取 MinSlots。
+	InitialSlots int64 `yaml:"initial_slots"`
+
+	// DecreaseFactor 是乘性降的系数（0~1，必须严格在开区间内）。
+	// 0 = 用 M7 默认 0.5。降要快（恶化形成排队要靠进度回调慢慢消化）。
+	DecreaseFactor float64 `yaml:"decrease_factor"`
+
+	// IncreaseStep 是加性升的步长（槽）。0 = 用 M7 默认 1。升要慢。
+	IncreaseStep int64 `yaml:"increase_step"`
+
+	// CooldownMS 是两次调整之间的最小间隔（毫秒）。0 = 用 M7 默认 5000。
+	// **它是防震荡的关键**：没有它，阈值附近的抖动会让槽位以每个决策为
+	// 周期跳动，而平均并发看不出问题。
+	CooldownMS int `yaml:"cooldown_ms"`
+
+	// WorsenWindows 是"连续多少个观测窗口恶化"才触发一次降。0 = 用 M7 默认 3。
+	WorsenWindows int `yaml:"worsen_windows"`
+
+	// BaselineP99MS 是尾延迟基线（毫秒）。
+	//
+	// **0 = 未配置 → 用该实例自己的 `EWMATPOTMS`**（自相对判据）。
+	// 规范要求基线来自 **OFF 面实测**而不是自我引用，因此要表达
+	// "P99 ≤ 基线 × 0.80"这条目标时必须把 OFF 面的 P99 显式写在这里。
+	BaselineTailMS float64 `yaml:"baseline_tail_ms"`
+
+	// BaselineByInstance 是**按实例**的尾延迟基线（实例 ID → 毫秒），
+	// 优先级高于 `baseline_p99_ms`。
+	//
+	// **为什么必须有它**：两个后端的规格本来就不同（本机 Mock 的 OFF 面实测
+	// 是 mock-a P99 = 11.172 ms、mock-b P99 = 18.250 ms，差 63%）。用一个
+	// 全局基线会得出荒谬结论——按 mock-b 的基线看，mock-a 永远"没恶化"；
+	// 按 mock-a 的基线看，mock-b 永远"在恶化"，控制器会把慢节点无理由压死。
+	//
+	// 规范要求基线**来自 OFF 面实测**，因此正确取值方式是把 OFF 面
+	// `stats-report.md` 的 `<backend>/p99_linear` 逐后端填进来。
+	BaselineTailByInstance map[string]float64 `yaml:"baseline_tail_by_instance"`
+
+	// TargetUtilization 是期望利用率（仅诊断与报告，不参与控制律）。
+	// 0 = 用 M7 默认 0.80。
+	TargetUtilization float64 `yaml:"target_utilization"`
+
+	// TailAlpha 是尾延迟**代理信号**的 EWMA 系数（0~1）。0 = 用 M7 默认 0.3。
+	//
+	// 为什么必须平滑：窗口长度由 `routing.progress.tpot_window` 给出（默认
+	// 只有 8 个样本），不做平滑时单次抖动直接成为判定输入，与"不能因短时
+	// 噪声频繁震荡"那条禁令冲突。
+	TailAlpha float64 `yaml:"tail_alpha"`
+}
+
+// RoutingTailGuardConf 是尾延迟保护的参数（`routing.tail_guard`）。
+//
+// **`Enabled` 缺省 false**。
+type RoutingTailGuardConf struct {
+	// Enabled 是总开关。缺省 false。
+	Enabled bool `yaml:"enabled"`
+
+	// TriggerRatio 是进入保护的倍数阈值（相对基线）。0 = 用 M7 默认 0.85。
+	TriggerRatio float64 `yaml:"trigger_ratio"`
+
+	// RecoveryRatio 是退出保护的倍数阈值。必须**严格小于** TriggerRatio
+	// （迟滞），否则加载即失败。0 = 用 M7 默认 0.70。
+	RecoveryRatio float64 `yaml:"recovery_ratio"`
+
+	// WorsenWindows 是进入保护所需的连续恶化窗口数。0 = 用 M7 默认 3。
+	WorsenWindows int `yaml:"worsen_windows"`
+
+	// HoldMS 是保护态的最短保持时间（毫秒）。0 = 用 M7 默认 10000。
+	// 没有它，一次瞬时抖动会在下一个窗口就退出保护，"静默排空"来不及发生。
+	HoldMS int `yaml:"hold_ms"`
+}
+
+// RoutingCapacityConf 是容量感知评分的参数（`routing.capacity`）。
+//
+// 评分公式（与 AIBrix 的 least-busy 同构）：
+//
+//	work     = running_requests + queue_weight × waiting_requests
+//	         + token_weight × inflight_tokens / target_tokens
+//	capacity = 该实例的实时输出 Token 吞吐（Token/秒）
+//	score    = work / capacity × kv_pressure_penalty
+//
+// 全部取 0（未配置）时由 M7 的 `DefaultCapacityConfig()` 接管。
+type RoutingCapacityConf struct {
+	// QueueWeight 是等待中请求数在 work 里的权重。0 = 用 M7 默认 1.0。
+	QueueWeight float64 `yaml:"queue_weight"`
+
+	// TokenWeight 是在途 Token 折算成"等价请求数"的系数。
+	// 0 = 用 M7 默认 1.0。
+	TokenWeight float64 `yaml:"token_weight"`
+
+	// TargetTokens 是 Token 折算的归一化基准（Token 数）。
+	// 0 = 用 M7 默认 2048。
+	TargetTokens float64 `yaml:"target_tokens"`
+
+	// KVPenaltySlope 是 KV 压力的**软**惩罚斜率（分数最高放大到 1+slope 倍）。
+	// 0 = 用 M7 默认 1.0；配成 0 想要表达"不惩罚"时请把
+	// `kv_pressure_threshold` 也留 0（那时整条 KV 逻辑都不启用）。
+	KVPenaltySlope float64 `yaml:"kv_penalty_slope"`
+
+	// KVPressureThreshold 是 KV Cache 使用率的**硬过滤**阈值（0~1）。
+	//
+	// 到该值即把实例移出候选集（原因 `KV 压力已达临界值`），不是在混合
+	// 评分里轻微扣分。
+	//
+	// 用**指针**表达三态，与 `routing.cumulative_share_margin` 同一处理：
+	//
+	//	不写这一项（nil）  → 用 M7 默认 0.90
+	//	显式写 0           → **关闭**这条硬过滤（有意义的取值）
+	//	显式写正数          → 用它
+	//
+	// 为什么不能用普通 float64：那样"未配置"与"显式关闭"都是 0，无法区分，
+	// 结果是"这个部署到底开没开 KV 硬过滤"变成无法回答的问题——而本机 Mock
+	// 不暴露 KV 信号，实测中两者行为完全一样，问题会被长期掩盖。
+	KVPressureThreshold *float64 `yaml:"kv_pressure_threshold"`
+
+	// KVPressureExitThreshold 是硬过滤的**恢复**阈值，必须小于进入阈值。
+	//
+	// 成对给出是迟滞的硬要求：KV 使用率天然在阈值附近抖动，单阈值会让
+	// 实例在"剔除↔放行"之间反复翻转。0 = 用 M7 默认 0.80。
+	KVPressureExitThreshold float64 `yaml:"kv_pressure_exit_threshold"`
+
+	// ThroughputAlpha 是实时吞吐估计的 EWMA 系数（0~1）。0 = 用 M7 默认 0.2。
+	ThroughputAlpha float64 `yaml:"throughput_alpha"`
+
+	// ThroughputTTLMS 是"上一次有效吞吐"的保鲜期（毫秒）。
+	//
+	// **无新样本时保留上一次有效值**，只有超过本期限才允许回退到集群
+	// 中位数——立刻回退会让选点在样本稀疏时抖动。0 = 用 M7 默认 10000；
+	// 配成负数（无效）同样回落默认值，"永不过期"请用一个很大的正数表达。
+	ThroughputTTLMS int `yaml:"throughput_ttl_ms"`
+
+	// MinThroughput 是吞吐的物理下界（Token/秒），防止除零。
+	// 0 = 用 M7 默认 1.0。
+	MinThroughput float64 `yaml:"min_throughput"`
+
+	// TieEpsilon 是容量感知模式下对 `routing.tie_epsilon` 的覆盖值。
+	//
+	// 同样用**指针**表达三态：
+	//
+	//	不写这一项（nil）  → 用 M7 默认 **0.002**（比基础值 0.02 窄一个数量级）
+	//	显式写 0           → 沿用 `routing.tie_epsilon`
+	//	显式写正数          → 用它
+	//
+	// 收窄的理由：work/capacity 的量纲与归一化成本分不同，0.02 在该量纲上
+	// 足以把一个明显更忙的实例拉进抽签池。
+	TieEpsilon *float64 `yaml:"tie_epsilon"`
+
+	// ---- 评分的扩展项（规范 §一 的完整公式）----
+	//
+	//	score = work / capacity × kv_pressure_penalty
+	//	      + beta  × (p95_tpot_ms / p95_tpot_normalize_ms)
+	//	      + gamma × (predicted_wait_ms / queue_wait_normalize_ms)
+	//	      + uncertainty_weight × (1 − confidence)
+	//
+	// **四项权重默认全为 0（关闭）**：不配置时评分退化成
+	// `work/capacity × kv_penalty`，与引入扩展项之前**逐位一致**。
+	//
+	// 为什么后两项必须**归一化**再加：`work/capacity` 是无量纲比值（量级 0~几），
+	// 而 p95 TPOT 是毫秒（量级 10）、预测排队是毫秒（量级 10^3）。直接相加
+	// 等于"用排队等待的绝对量级压死其余全部因子"，权重失去可调性。
+
+	// BetaP95TPOT 是尾 TPOT 项的权重 β。0 = 关闭（默认）。
+	BetaP95TPOT float64 `yaml:"beta_p95_tpot"`
+
+	// P95TPOTNormalizeMS 是尾 TPOT 项的归一化参考（毫秒）。0 = 用 M7 默认 50。
+	P95TPOTNormalizeMS float64 `yaml:"p95_tpot_normalize_ms"`
+
+	// GammaQueueWait 是预测排队等待项的权重 γ。0 = 关闭（默认）。
+	GammaQueueWait float64 `yaml:"gamma_queue_wait"`
+
+	// QueueWaitNormalizeMS 是排队等待项的归一化参考（毫秒）。0 = 用 M7 默认 1000。
+	QueueWaitNormalizeMS float64 `yaml:"queue_wait_normalize_ms"`
+
+	// UncertaintyWeight 是**不确定度惩罚**的权重。0 = 关闭（默认）。
+	//
+	// 它惩罚"我们不了解这个实例"：吞吐来源为 `last` / `cluster` / `min`
+	// （本次没有它自己的新样本）时给一点额外成本。默认量级只够打破
+	// "两台都用兜底值、分数完全相同"的等价，不参与正常负载权衡。
+	UncertaintyWeight float64 `yaml:"uncertainty_weight"`
+}
+
+// RoutingAdmissionBudget 是单个后端独立维护的三项准入预算。
+//
+// 三项都为 0 表示该项不限制。
+type RoutingAdmissionBudget struct {
+	// MaxInflightRequests 是该实例允许的**在途请求数**上限（0 = 不限制）。
+	//
+	// 它与 `routing.max_concurrency_per_instance` 是同一个量（请求数），
+	// 区别只在**作用域**：后者对所有实例生效且只有一个值，前者**按实例**
+	// 声明。**为什么必须有按实例的版本**：两个后端能承受的并发差一个数量级
+	// 是常态。本机 Mock 的 `tpotForCurrentLoad()` 在 `inflight ≤ 6` 时精确
+	// 返回 tpot、从 7 起按 0.08/条放大（封顶 4×），因此"无放大"要求
+	// 每台 ≤ 6；而两台的负载分布完全不同（快节点吸走大部分长请求），
+	// 用一个全局 32 等于把放大区间 [7, 32] 整个放开。
+	MaxInflightRequests int64 `yaml:"max_inflight_requests"`
+
+	// MaxWaitingRequests 是该实例允许的等待中请求数上限（0 = 不限制）。
+	// "等待中"优先用后端自报队列深度，拿不到时用
+	// 「网关侧在途数 − 正在解码的流数」。
+	MaxWaitingRequests int64 `yaml:"max_waiting_requests"`
+
+	// MaxInflightTokens 是该实例在途 Token 工作量的上限（0 = 不限制）。
+	MaxInflightTokens int64 `yaml:"max_inflight_tokens"`
+
+	// MaxDecodeStreams 是该实例允许的解码流数上限（0 = 不限制）。
+	// 数的是已进入 decode 阶段的流（首 Token 之后）加上未移交的预留。
+	MaxDecodeStreams int64 `yaml:"max_decode_streams"`
+
+	// ReservedDecodeStreamsLong 是为 **long / xlong 档预留的解码槽位数**。
+	//
+	// 语义：当它 > 0 且 `max_decode_streams` > 0 时，short / medium 档的
+	// 生效槽位是 `max_decode_streams − reserved_decode_slots_long`，
+	// 而 long / xlong 档仍可用满 `max_decode_streams`。
+	//
+	// **为什么需要它**：一条长请求一旦开始 decode 就会占用槽位很久，而短请求
+	// 到达更频繁；不加保留时，被长请求占满的实例会把后续长请求全部挡在门外
+	// （短请求不断插入、长请求永远排在后面），表现为
+	// "长请求的 P99 与短请求的 P99 差一个数量级，而实例看起来并不满"。
+	//
+	// 取值必须**严格小于** `max_decode_streams`，否则 short / medium 档的
+	// 生效槽位会变成 0 或负数——那等于把短请求完全关掉，加载即失败。
+	ReservedDecodeStreamsLong int64 `yaml:"reserved_decode_slots_long"`
+}
+
+// RoutingAdmissionConf 是网关准入的参数（`routing.admission`）。
+//
+// **`Enabled` 缺省 false**：关闭时三项预算一次都不读，选点与错误码与
+// 引入它之前逐位一致。
+type RoutingAdmissionConf struct {
+	// Enabled 是总开关。缺省 false。
+	Enabled bool `yaml:"enabled"`
+
+	// Default 是全部实例共用的三项预算。
+	Default RoutingAdmissionBudget `yaml:"default"`
+
+	// Overrides 是按实例 ID 覆盖的三项预算（未列出的字段沿用 Default）。
+	//
+	// 为什么必须支持按实例覆盖：三项预算是"这个后端能吃多少"的声明，
+	// 而两个后端的规格本来就可以不同（本机 Mock 的 mock-a 是 8ms/Token、
+	// mock-b 是 14ms/Token，能同时承受的并发流数差一倍以上）。只给一个
+	// 全局数字，要么掐死快节点、要么压垮慢节点。
+	Overrides map[string]RoutingAdmissionBudget `yaml:"overrides"`
+
+	// Fallback 是"全部候选都被准入门挡住"时的处置：
+	//
+	//	off（缺省）     不做回退：返回 ErrAllAtCapacity，由网关等待队列
+	//	                接管（队列满 → 429 / 等待超时 → 503）
+	//	p2c             随机取两个被挡住的候选，放行压力（work/capacity）较小者
+	//	least_pressure  放行压力最小的那个
+	//
+	// p2c / least_pressure 都会**绕过**准入门（否则回退没有意义），
+	// 也就是说它们允许预算被超出——是否要付这个代价必须显式声明。
+	Fallback string `yaml:"fallback"`
+}
+
+// RoutingFairShareConf 是按「后端 × 输出长度档位」公平调度的参数
+// （`routing.fair_share`）。
+//
+// **`Enabled` 缺省 false**：关闭时赤字计数一次都不读。
+type RoutingFairShareConf struct {
+	// Enabled 是总开关。缺省 false。
+	Enabled bool `yaml:"enabled"`
+
+	// Quantum 是每轮为每个候选桶补充赤字额度的基准。0 = 用 M7 默认 1.0。
+	Quantum float64 `yaml:"quantum"`
+
+	// InstanceWeights 是**按实例**的份额权重（实例 ID → 权重，缺省 1.0）。
+	//
+	// 它让"快节点多拿一些"与"各实例的档位构成一致"同时成立：权重对
+	// **所有档位一致地**缩放，因此各实例内部的档位构成不变。
+	// 例：`{mock-a: 1.75}` 表示 mock-a 在每个档位上拿 1.75/2.75 ≈ 64%。
+	//
+	// **刻意不提供按档位的权重**：单独缩放某一档会让该实例的档位构成
+	// 偏离整体到达构成，而那正是本机制要消除的失真。
+	//
+	// 权重必须为正；0 或负数会在加载时被拒绝（权重 0 会让该实例永远拿不到
+	// 放行机会，症状是"这台完全没有流量"，而配置看上去只是"权重小一点"）。
+	InstanceWeights map[string]float64 `yaml:"instance_weights"`
+}
+
+// RoutingAffinityOverrideConf 是「动态覆盖前缀亲和」的参数（第 5 项方案）。
+//
+// 它解决的问题：前缀亲和能改善 TTFT，但会把大量相同前缀的请求集中到同一个
+// 实例上，**把那个实例的 decode 压力推高**，最终让 TPOT 恶化——也就是说
+// 亲和带来的收益可能被它自己造成的排队吃回去。
+//
+// 判据是**实例的 decode 压力相对集群中位数的倍数**：
+//
+//	decode_pressure = effective_tokens_inflight × TPOT
+//
+// 取相对倍数而不是绝对值：集群规模、实例规格、模型大小都会改变绝对量级，
+// 只有"比同集群其它实例慢多少"才是可跨环境迁移的口径。
+//
+// **enabled 缺省 false**：不配置时 M7 的亲和打分与引入本项之前逐位一致
+// （有回归测试守着 `math.Float64bits` 相等）。会改变路由行为的机制必须显式开启。
+type RoutingAffinityOverrideConf struct {
+	// Enabled 是总开关。缺省 false。
+	Enabled bool `yaml:"enabled"`
+
+	// ReduceRatio 是开始**降低**亲和奖励的倍数阈值（相对集群中位数）。
+	//
+	// 0 表示未配置，由 M7 的默认值（1.2）接管。
+	ReduceRatio float64 `yaml:"reduce_ratio"`
+
+	// BreakRatio 是**打破**亲和（系数归零）的倍数阈值。
+	//
+	// 必须大于 ReduceRatio：配反或配成相等会让"降权区间"为空，
+	// 亲和只会非 0 即 1，配置看上去生效、实际退化成布尔开关。
+	// 0 表示未配置，由 M7 的默认值（1.5）接管。
+	BreakRatio float64 `yaml:"break_ratio"`
+
+	// FloorFactor 是降权区间下端的系数（0~1）。倍数从 ReduceRatio 升到
+	// BreakRatio 的过程中，亲和系数从 1.0 线性降到它。
+	//
+	// 0 表示未配置，由 M7 的默认值（0.2）接管。**要表达"降到 0"请用
+	// BreakRatio**——倍数一旦达到它，亲和系数就是 0，那是"打破"这一档
+	// 的职责，而不是把降权幅度压到 0（那会让两档阈值失去意义）。
+	FloorFactor float64 `yaml:"floor_factor"`
+
+	// BreakOnOverload 表示实例被三级过载门判定为「过载」时直接打破亲和。
+	//
+	// 缺省（未写）为 **true**：这是第 5 项方案里"若实例过载则直接打破亲和"
+	// 那一条。它与过载门**协同而不重复**——过载门负责把实例从候选里剔除，
+	// 本项只负责亲和奖励的缩放，不重复实现任何剔除判定。
+	BreakOnOverload *bool `yaml:"break_on_overload"`
+}
+
+// RoutingTimingConf 是「前缀收益单价」的可估计性策略（M7 `routing.TimingPolicy`）。
+//
+// # 为什么需要一个配置键
+//
+// `prefix_saving_ms = 命中 token × 单价`，而这个量要与**毫秒级**的 decode
+// 压力相比（`ratio = saving / pressure`，`ratio ≥ 1` 时收益闸会撤销一次
+// 亲和打破）。后端的 `timings.prompt_per_token_ms = prompt_ms / prompt_n`
+// **不是**边际单价，它是"本区间批次规模"的函数：实测同机同模型
+// （llama.cpp b11201，同一条 ~1140 token 提示词）
+//
+//	未命中：cache_n=3     prompt_n=1137  prompt_ms=589.809  ⇒ 0.5187 ms/token
+//	命中  ：cache_n=1139  prompt_n=1     prompt_ms=22.956   ⇒ 22.956 ms/token
+//
+// 相差 **44 倍**。`1139 × 22.956 = 26,147 ms`（诚实值 ≈ 590 ms）会让
+// `ratio ≥ 1` 几乎恒成立，于是**每一次**亲和打破都被撤销——
+// 前缀亲和覆盖机制（`routing.affinity_override`）在几乎全命中的负载上
+// 形同不存在，而本赛题的负载正是 ~99.9% 命中。
+type RoutingTimingConf struct {
+	// MinPromptTokensForUnitRate 是逐请求单价可估计所需的**最小未命中
+	// prefill token 数**（`timings.prompt_n`）。低于它时逐请求单价不可用。
+	//
+	// 语义：单价必须由足够多的 token 分摊每请求固定开销才有边际意义。
+	// `prompt_n = 1` 时 `prompt_ms`（22.956 ms）几乎全部是固定开销。
+	//
+	// 0（默认）表示未配置，由 M7 的 `DefaultMinPromptTokensForUnitRate`（16）
+	// 接管。取 16 的依据是量纲而不是调优：实测 `prompt_n = 22` 时单价
+	// 2.673 ms/token 与 `prompt_ms / prompt_n` 自洽，而 `prompt_n = 1` 时
+	// 22.956 ms/token 荒谬；16 落在两个观测之间。
+	//
+	// 校验：负数加载失败。
+	MinPromptTokensForUnitRate int `yaml:"min_prompt_tokens_for_unit_rate"`
+}
+
+// RoutingQueueConf 是网关排队与背压的参数（第 6 项方案）。
+//
+// 它解决的问题：高负载下无条件把请求继续推给后端，会让每个实例的 decode
+// 队列持续加深，TPOT 的 P99 明显恶化。网关侧加一层有界的等待队列之后，
+// 请求在**发出之前**多等一小段，换到的是后端 decode 竞争不再被进一步加剧。
+//
+// 三个约束一起生效：
+//
+//	队列容量   入队时若该档位的等待队列已满 → 立即拒绝（429）
+//	等待上限   排队超过该时长仍未获得派发机会 → 拒绝（503）
+//	Token 速率 每实例的 Token 工作量速率上限（令牌桶），超出即不再往该实例派发
+//
+// **enabled 缺省 false**：不配置时网关在过载时立刻返回 503，行为与引入
+// 本项之前完全一致。
+type RoutingQueueConf struct {
+	// Enabled 是总开关。缺省 false。
+	Enabled bool `yaml:"enabled"`
+
+	// ShortCapacity 是短请求等待队列的容量（等待中的请求数）。
+	//
+	// "短"取输出档位 short / medium，与 `routing.output_pools` 的档位口径
+	// 同源（档位分类是纯函数，分池开关不影响它）。
+	//
+	// 0 表示未配置，由 M7 的默认值（256）接管。
+	ShortCapacity int `yaml:"short_capacity"`
+
+	// LongCapacity 是长请求等待队列的容量（等待中的请求数）。
+	//
+	// "长"取输出档位 long / xlong。它单独设容量而不是与短请求共用：
+	// 一条 1024 Token 的请求在队列里占用的时间与资源都远大于一条 32 Token
+	// 的请求，共用一个计数会让长请求把等待位全部占满。
+	//
+	// 0 表示未配置，由 M7 的默认值（64）接管。
+	LongCapacity int `yaml:"long_capacity"`
+
+	// LongReservedShare 是长请求的最低出队份额（0~1）。
+	//
+	// "短请求优先"若无约束，会让长请求在持续有短请求到达时永远排不到队——
+	// 而长请求恰恰是高负载下最容易被饿死、也是 TPOT 恶化的主要来源。
+	// 该份额保证每 1/份额 次放行中至少有一次留给长请求。
+	//
+	// 0 表示未配置，由 M7 的默认值（0.2）接管；必须小于 1，等于 1 会让
+	// 长请求完全独占放行（与"短请求优先"的初衷正好相反），加载即失败。
+	LongReservedShare float64 `yaml:"long_reserved_share"`
+
+	// MaxWaitMS 是排队等待的上限（毫秒）。超时返回 503。
+	//
+	// 取值的取舍：它直接叠加在 TTFT 上，因此不能大；但太小时队列几乎
+	// 不起作用（后端还没来得及腾出容量）。0 表示未配置，由 M7 的默认值
+	// （2000）接管。
+	MaxWaitMS int `yaml:"max_wait_ms"`
+
+	// RetryIntervalMS 是队列放行的节流间隔（毫秒）。
+	//
+	// 队列一次只放行一个等待者，放行之间至少间隔这么久。没有节流时，
+	// 一次容量释放会把所有等待者同时唤醒，它们同时重新选点、同时失败——
+	// 也就是把后端的瞬时竞争原样搬到调度器里。0 表示未配置，由 M7 的
+	// 默认值（50）接管。
+	RetryIntervalMS int `yaml:"retry_interval_ms"`
+
+	// TokenRatePerInstance 是每个实例的 Token 工作量速率上限（Token/秒）。
+	//
+	// 它限制的是"网关往这个实例灌 Token 的速度"，而不是请求数：
+	// 一条 1024 Token 的请求与一条 32 Token 的请求对 decode 的占用差
+	// 一个数量级，只按请求数限速挡不住它们。0 表示不限制。
+	TokenRatePerInstance float64 `yaml:"token_rate_per_instance"`
+
+	// TokenBurstPerInstance 是每实例 Token 速率桶的容量（Token 数）。
+	//
+	// 0 表示未配置，由 M7 按 `rate × 1 秒` 推导——突发额度默认等于
+	// 一秒的持续额度，既允许正常的批处理突发，又不至于让速率限制形同虚设。
+	TokenBurstPerInstance int64 `yaml:"token_burst_per_instance"`
+
+	// AgingMS 是长请求在等待队列里的**老化阈值**（毫秒）。
+	//
+	// 队列的放行顺序是"短请求优先 + 长请求保底份额"（`long_reserved_share`），
+	// 保底份额按**次数**分配，不看等待时长。在"短请求持续到达"的负载下，
+	// 长请求可以一次次被保底额度排在后面而长期拿不到放行机会——
+	// 这正是规范 §三 点名的"长请求不能永久饿死"。
+	//
+	// 年龄一旦达到本阈值，该长请求**越过保底额度**直接放行一次。
+	// 0（默认）表示不启用 aging，放行顺序与引入它之前逐位一致。
+	AgingMS int `yaml:"aging_ms"`
+
+	// MaxRedispatchAttempts 是一次入队内**最多**执行多少次
+	// "原子复检 + 选点 + 租约"。
+	//
+	// **为什么必须有这个键**：复检额度是**按次计费**的，而触发复检的兜底
+	// 节拍每 `retry_interval_ms` 一次。额度固定为 3 时，一次入队的有效等待
+	// 上限由"3 × 节拍"决定，而不是由 `max_wait_ms` 决定（实测：
+	// `max_wait_ms=4000` 下 6/6 请求在 51–102ms 就被 503；ON 配置
+	// `max_wait_ms=2000` 下 174 个样本的 `queue_redispatch_attempts=3`，
+	// 最短等待 75ms）。那会让"等待上限"这个契约名不副实，也把 503 率
+	// 抬高到与真实容量无关的水平。
+	//
+	// 0（默认）表示未配置，生效值由
+	// `ceil(max_wait_ms / retry_interval_ms) + 1` 推导（下限 3），
+	// 即"额度不会在声明窗口用完之前耗尽"。显式写下的值原样生效，
+	// 因此写 3 就逐位恢复引入本键之前的行为。
+	//
+	// 校验：负数加载失败（`EffectiveQueueMaxRedispatchAttempts` 是唯一
+	// 生效值入口，M7 从它取值）。
+	MaxRedispatchAttempts int `yaml:"max_redispatch_attempts"`
+}
+
+// RoutingEstimateConf 是「预计完成时间」调度的参数。
+//
+// 预计完成时间 = 预计排队时间 + 预计 prefill 时间 + 预计 decode 时间：
+//
+//	queue_ms   = tokens_inflight × EWMA_TPOT / decode_capacity
+//	prefill_ms = prompt_tokens × EWMA_prefill_ms_per_token
+//	decode_ms  = expected_output_tokens × EWMA_TPOT
+//
+// 它把"实例剩余 Token 工作量"换算成时间，从而不需要为"长请求该避开谁"
+// 不断猜权重。
+type RoutingEstimateConf struct {
+	// DecodeCapacity 是单个实例可并行高效 decode 的流数。
+	//
+	// 它是上式里唯一无法从请求路径直接观测的量：tokens_inflight × TPOT
+	// 得到的是"把当前积压串行处理完"的毫秒数，除以并行度才是真实排队时间。
+	//
+	// 0 表示未配置，由 M7 的默认值接管。后端自报吞吐（
+	// BackendDecodeTokensPS）有效时，M7 会用它校准出一个不小于该基准的
+	// 观测并行度，取两者中的较大值。
+	DecodeCapacity float64 `yaml:"decode_capacity"`
+
+	// DefaultOutputTokens 是请求未给出 max_tokens 时的保守输出长度估计。
+	//
+	// 「保守」的方向是**偏大**：高估输出会让预计完成时间偏长，
+	// 调度更早地避开积压节点，属于安全方向；低估则会让长请求
+	// 误判为很便宜，从而扎进最拥堵的实例。
+	//
+	// 0 表示未配置，由 M7 的默认值接管。
+	DefaultOutputTokens int `yaml:"default_output_tokens"`
+
+	// MaxTokensScanBytes 是解析请求体 max_tokens 的体积上限（字节）。
+	//
+	// 超过该体积的请求体不再做 JSON 解析，直接用 DefaultOutputTokens：
+	// 在 8 MiB 的请求体上做一次完整 JSON 解析会给网关自身叠加毫秒级开销，
+	// 直接冲击「未命中网关开销 P50 ≤10ms」。0 表示未配置，由 M7 默认值接管。
+	MaxTokensScanBytes int `yaml:"max_tokens_scan_bytes"`
+}
+
+// RoutingOverloadConf 是三级过载门的参数。
+//
+// 三级状态：
+//
+//	正常    正常参与路由
+//	拥塞    只接短请求（预计输出 ≤ CongestedMaxOutputTokens）
+//	过载    暂时不接收新的生成请求
+//
+// **每一级都成对给出进入阈值与恢复阈值**（迟滞），例如 token 工作量的
+// 进入阈值 EnterRatio=0.8、恢复阈值 ExitRatio=0.6：只有回落到 60% 以下
+// 才离开过载状态。少了一半会让实例在阈值附近反复切换，
+// 表现为流量在实例之间来回抖动、P99 反而变差。
+type RoutingOverloadConf struct {
+	// Enabled 是总开关。缺省 false：默认不改变既有路由行为。
+	Enabled bool `yaml:"enabled"`
+	// TokenBudgetPerInstance 是单实例 tokens_inflight 预算（Token 数）。
+	// 0 表示未配置，由 M7 的默认值接管。
+	TokenBudgetPerInstance int64 `yaml:"token_budget_per_instance"`
+	// EnterRatio / ExitRatio 是"过载"级的进入 / 恢复比例（相对预算）。
+	EnterRatio float64 `yaml:"enter_ratio"`
+	ExitRatio  float64 `yaml:"exit_ratio"`
+	// CongestEnterRatio / CongestExitRatio 是"拥塞"级的进入 / 恢复比例。
+	CongestEnterRatio float64 `yaml:"congest_enter_ratio"`
+	CongestExitRatio  float64 `yaml:"congest_exit_ratio"`
+	// CongestedMaxOutputTokens 是拥塞态允许接入的最大预计输出长度。
+	CongestedMaxOutputTokens int `yaml:"congested_max_output_tokens"`
+	// DecodeQueueThreshold 是 decode 队列深度的过载阈值（后端自报）。
+	DecodeQueueThreshold int64 `yaml:"decode_queue_threshold"`
+	// TPOTMedianRatio / TPOTMedianExitRatio 是瞬时 TPOT 相对集群中位数的
+	// 进入 / 恢复倍数。
+	TPOTMedianRatio     float64 `yaml:"tpot_median_ratio"`
+	TPOTMedianExitRatio float64 `yaml:"tpot_median_exit_ratio"`
+	// TPOTWorsenWindows 是"连续多个窗口 TPOT 恶化"的窗口数。
+	TPOTWorsenWindows int `yaml:"tpot_worsen_windows"`
+	// KVCacheThreshold / KVCacheExitRatio 是 KV Cache 使用率的进入 / 恢复阈值。
+	KVCacheThreshold float64 `yaml:"kv_cache_threshold"`
+	KVCacheExitRatio float64 `yaml:"kv_cache_exit_ratio"`
+}
+
+// RoutingOutputPoolConf 是长短请求分池的参数。
+//
+// 它解决的是「32 Token 与 1024 Token 的请求走同一套调度逻辑」：前者的体验
+// 由 TTFT 与队列长度决定，后者由 TPOT、剩余 Token 与 decode 容量决定，
+// 两者对"哪台实例更合适"的回答本来就不同。把输出长度分成四档，让每档有
+// 自己的权重、并让超长档能限定实例池与 Token 配额，就把这件事变成显式配置。
+//
+// **enabled 缺省 false**：不配置时网关的路由行为与引入分池之前完全一致
+// （选点与成本分逐位相同，有回归测试守着）。会改变路由行为的机制必须显式开启。
+//
+// 档位口径与 M14 压测工具的档位表逐值对齐（其内置 max_tokens 为
+// 96/192/384/1024）：96 → short、192 → medium、384 → long、1024 → xlong。
+// 这样按档统计时两侧用的是同一套名字，不需要任何映射表。
+type RoutingOutputPoolConf struct {
+	// Enabled 是总开关。缺省 false。
+	Enabled bool `yaml:"enabled"`
+
+	// 档位阈值（**预计输出 Token 数**），语义左闭右开：
+	//
+	//	short   [0, short_max_tokens)
+	//	medium  [short_max_tokens, medium_max_tokens)
+	//	long    [medium_max_tokens, xlong_min_tokens)
+	//	xlong   [xlong_min_tokens, +∞)
+	//
+	// "预计输出"取请求里的 max_tokens（缺失时用 routing.estimate.default_output_tokens）：
+	// 无法准确预测时用 max_tokens 作为**保守估计**，方向偏大是安全的——
+	// 它保证长请求不会被误判成短请求，反过来会把短档池的 TTFT 拖垮。
+	//
+	// 0 表示未配置，由 M7 的默认值（128 / 256 / 1024）接管。
+	ShortMaxTokens  int `yaml:"short_max_tokens"`
+	MediumMaxTokens int `yaml:"medium_max_tokens"`
+	XLongMinTokens  int `yaml:"xlong_min_tokens"`
+
+	// Weights 是各档的权重覆盖。
+	Weights RoutingOutputPoolWeights `yaml:"weights"`
+
+	// XLong 是超长档的池与配额规则。
+	XLong RoutingXLongConf `yaml:"xlong"`
+}
+
+// RoutingOutputPoolWeights 是四档各自的权重覆盖。
+//
+// 用指针而不是值：某一档不写（nil）表示**沿用 routing.weights**，而
+// "显式把某一项配成 0"是短档的合理配置——值类型的零值无法区分这两者，
+// 结果是"只改了一档、其余三档被静默清空"。
+type RoutingOutputPoolWeights struct {
+	Short  *RoutingWeights `yaml:"short"`
+	Medium *RoutingWeights `yaml:"medium"`
+	Long   *RoutingWeights `yaml:"long"`
+	XLong  *RoutingWeights `yaml:"xlong"`
+}
+
+// RoutingXLongConf 是超长档的「独立实例池」与「严格 Token 配额」规则。
+//
+// 两条规则各自可选，都为空时超长档与其它档共用实例，但保留自己的权重。
+type RoutingXLongConf struct {
+	// Endpoints 是超长档专属实例池（实例 ID 列表）。
+	//
+	// 空（缺省）= 不限制。非空时超长档只会落在列表内的实例上，
+	// 其余实例会被硬过滤剔除（原因 `不在超长档实例池`）。
+	//
+	// 为什么需要它：一条超长请求会长期占住 decode 批次——它把同批次里
+	// 所有短请求的 TTFT 一起拖慢，而短请求的持续涌入也会不断打断它的
+	// decode 连续性。物理上这是"两种工作负载不应混跑"，配置上就是一个列表。
+	Endpoints []string `yaml:"endpoints"`
+
+	// TokenBudgetPerInstance 是超长档在单实例上的严格 Token 工作量配额。
+	//
+	// 0（缺省）= 沿用 routing.overload.token_budget_per_instance；
+	// 配置为正数时**覆盖**通用预算（它是超长档的专属额度声明，不是对通用预算
+	// 的微调，因此不取两者的较小值）。
+	TokenBudgetPerInstance int64 `yaml:"token_budget_per_instance"`
+}
+
+// 长短请求分池的档位阈值默认值。
+//
+// 与 M7 的 DefaultOutputPoolConfig 保持一致：M0 是纯数据模块（不 import
+// 任何业务模块），所以这里只能各写一份常量。两份的一致性由配置校验与
+// M7 的单元测试共同守着——它们不一致时症状是"配置里写的阈值与生效值不同"。
+const (
+	// DefaultOutputPoolShortMaxTokens 是短档上界（不含）。
+	DefaultOutputPoolShortMaxTokens = 128
+	// DefaultOutputPoolMediumMaxTokens 是中档上界（不含）。
+	DefaultOutputPoolMediumMaxTokens = 256
+	// DefaultOutputPoolXLongMinTokens 是超长档下界（含）。
+	DefaultOutputPoolXLongMinTokens = 1024
+)
+
+// 动态覆盖前缀亲和的倍数阈值默认值。
+//
+// 与上面的分池阈值同一约定：M0 是纯数据模块（不 import 任何业务模块），
+// 这里只为 `Validate` 计算"生效值"用；真正的默认值由 M7 的
+// `DefaultAffinityOverrideConfig()` 给出，两处的一致性由配置校验与
+// M7 单元测试共同守着。
+const (
+	// DefaultAffinityReduceRatio 是开始降低亲和奖励的倍数阈值（1.2 倍中位数）。
+	DefaultAffinityReduceRatio = 1.2
+	// DefaultAffinityBreakRatio 是打破亲和（系数归零）的倍数阈值（1.5 倍中位数）。
+	DefaultAffinityBreakRatio = 1.5
+)
+
+// DecodeProgressConf 是流式实时进度上报口径。
+//
+// 它同时决定两件事：M11 多久更新一次瞬时 TPOT，以及 M4 的瞬时 TPOT
+// 用多强的平滑。两者必须一起配置，否则"更新频率很快但平滑很重"
+// 这种自相矛盾的组合会让瞬时 TPOT 既不快也不稳。
+type DecodeProgressConf struct {
+	// ChunkInterval 是每多少个输出增量块更新一次进度（取先到者）。
+	ChunkInterval int `yaml:"chunk_interval"`
+	// IntervalMS 是进度更新的最长间隔（毫秒）。
+	IntervalMS int `yaml:"interval_ms"`
+	// InstantAlpha 是瞬时 TPOT 的 EWMA 平滑系数，取值 (0,1)。
+	InstantAlpha float64 `yaml:"instant_alpha"`
+	// TPOTWindow 是"连续多个窗口 TPOT 恶化"判定所用的观测窗口数。
+	TPOTWindow int `yaml:"tpot_window"`
+
+	// FallbackTokensPerChunk 是"输出块 → 输出 Token"的**兜底折算系数**，
+	// 只在拿不到流末 usage 时使用。
+	//
+	// **为什么需要它**：M4 的瞬时 TPOT 是按**输出块**计的，而块大小随档位
+	// 变化约 10 倍（`step = len(runes)/completionTokens + 1`），于是同一个
+	// 实例的瞬时 TPOT 取决于在跑哪一档请求。单位正确的口径必须用本次请求
+	// **真实**的"块/Token"比值来折算——那个比值只有流末 usage 能给。
+	// 拿不到 usage 时（非流式、后端不回 usage、输出只有 1 个 Token）
+	// 只能用一个常数近似，而**近似值必须被标记为折算值**
+	// （见 registry.Signals.InstantTPOTTokenDerived）。
+	//
+	// 0（默认）= **不做折算**：此时不写单位正确的那一份信号，
+	// `estimated_completion` 继续用块口径的瞬时值——即与引入 M6 修正之前一致。
+	// 取 1.0 表示"假定一个块就是一个 Token"（本机 Mock 在 short 档近似成立，
+	// 但在 xlong 档会低估约 10 倍的块数）。
+	FallbackTokensPerChunk float64 `yaml:"fallback_tokens_per_chunk"`
 }
 
 // RoutingWeights 对应成本函数 Cost(i) 的各项权重。
+//
+// TPOT / DecodeQueue / DecodeTokens / LongRequest 是 decode 负载感知新增的
+// 四项，**默认全为 0（关闭）**：这样"未配置 decode 感知"的运行行为与新增
+// 之前逐位一致（M7 有回归测试守着这条）。要启用 TPOT 感知路由，必须显式
+// 在配置里给非 0 值——默认关闭而不是默认开启，是为了让"是否启用"这件事
+// 在配置里可见，而不是藏在代码默认值里。
 type RoutingWeights struct {
 	GPU             float64 `yaml:"gpu"`
 	Concurrency     float64 `yaml:"concurrency"`
@@ -218,6 +1290,15 @@ type RoutingWeights struct {
 	Queue           float64 `yaml:"queue"`
 	ContextMismatch float64 `yaml:"context_mismatch"`
 	PrefixAffinity  float64 `yaml:"prefix_affinity"`
+
+	// TPOT 是 decode 阶段「每输出 Token 耗时」（EWMA TPOT）的权重。
+	TPOT float64 `yaml:"tpot"`
+	// DecodeQueue 是「等待 decode 调度的请求数」的权重。
+	DecodeQueue float64 `yaml:"decode_queue"`
+	// DecodeTokens 是「当前正在生成的 Token 总数」的权重。
+	DecodeTokens float64 `yaml:"decode_tokens"`
+	// LongRequest 是「长输出请求占比」的权重。
+	LongRequest float64 `yaml:"long_request"`
 }
 
 // BreakerConf 是熔断器阈值。
@@ -231,6 +1312,30 @@ type BreakerConf struct {
 type CollectorConf struct {
 	HealthIntervalMS  int `yaml:"health_interval_ms"`
 	MetricsIntervalMS int `yaml:"metrics_interval_ms"`
+	// LongOutputTokens 是「长输出请求」的判定阈值（输出 Token 数）。
+	//
+	// 它定义的是**信号口径**而不是实现细节：同一个阈值同时决定
+	// M11 在请求路径上如何判定一个请求算不算长请求、以及 M4 如何维护
+	// 「长请求占比」这个 EWMA。阈值改动会改变该信号的含义，
+	// 因此必须显式配置并记录在实验条件里。
+	//
+	// 0 表示未配置，由 M4 的默认值（256）接管。
+	LongOutputTokens int `yaml:"long_output_tokens"`
+
+	// MetricsLabelFilters 覆盖 /metrics 解析时的标签过滤口径，
+	// 条目形如 `model_name=mock`；特殊条目 `*` 表示不加任何标签过滤。
+	//
+	// **为空（默认）时行为与改动前完全一致**：已知实例的 backend_model 时
+	// 按 `model_name = backend_model` 精确过滤。非空时完全按这些条目过滤。
+	//
+	// 为什么需要它（实测缺陷）：把"标签必须与 backend_model 完全相等"
+	// 写死在代码里，会让标签值对不上的后端——本地 Mock 暴露的是
+	// `model_name="mock"`，而配置里写的是 `qwen2.5-14b-instruct`——
+	// **每一条样本都被静默筛掉**：日志里 metrics_scrape_failed 每轮刷屏、
+	// /metrics 上一个实例 gauge 都没有，而配置里没有任何地方能纠正它。
+	//
+	// 它只影响采集侧的样本筛选，不改变任何既有指标名或标签名（M2 不受影响）。
+	MetricsLabelFilters []string `yaml:"metrics_label_filters,omitempty"`
 }
 
 // ServerConfig 是接入层的监听与超时配置。
@@ -452,6 +1557,96 @@ type SemanticCacheConfig struct {
 	Embedding            SemanticEmbeddingConfig   `yaml:"embedding"`
 	VectorStore          SemanticVectorStoreConfig `yaml:"vector_store"`
 	Reranker             SemanticRerankerConfig    `yaml:"reranker"`
+	// Stage1 是 L3 第一阶段（纯本地候选规划，零网络）的参数。整段缺失时
+	// M8 的 Stage1Options 默认值接管；本段任何一个键都不改变判定口径，
+	// 只改变「先付网络还是先做本地判定」。
+	Stage1 SemanticStage1Config `yaml:"stage1"`
+	// MaxConcurrentQueries 是 L3 查询（第二阶段）的并发上限。0 表示未配置，
+	// 由 M8 的 DefaultSemanticTuning() 接管（16）。
+	//
+	// 为什么必须有它：L3 的 embedding / 重排是**外部服务**。没有并发上限时，
+	// 一次压测会把重排服务打爆，反过来把每一条未命中请求（包括不做 L3 的那些）
+	// 一起拖长——缓存查询从"省时间"变成"加时间"。
+	MaxConcurrentQueries int `yaml:"max_concurrent_queries"`
+	// AcquireTimeoutMS 是「等一个 L3 查询并发槽位」的上限（毫秒）。
+	// 0 表示未配置，由 M8 默认值接管（2ms）。拿不到槽位立即回源，**不排队**。
+	AcquireTimeoutMS int `yaml:"acquire_timeout_ms"`
+	// MinStage2BudgetMS 是进入第二阶段前要求的**客户端剩余 deadline**（毫秒）。
+	//
+	// ⚠️ **它是本段唯一用指针表达的准入键，而 0 在这里是合法且有明确语义的
+	// 运行取值**：M8 的 `normalizeSemanticTuning` **特意用 `< 0` 而不是
+	// `<= 0`** 收敛它（其余准入键一律 `<= 0`），`admitStage2` 也正用
+	// `> 0` 判断 ⇒ **0 = 不做预算门（闸门关闭）**是设计意图。
+	//
+	// 用普通 int 会把这个合法运行点变成**无法从 YAML 表达**：
+	//
+	//	不写           → 0 → M12 补 M8 默认值 → 生效 20ms（有门）
+	//	显式写 0       → 0 → 同一个值          → 生效 20ms（有门）← 想关关不掉
+	//
+	// 因此这里必须有"是否配置"这一位。**不要**把它改回 int，也不要因此把
+	// 其余 12 个准入键也改成指针：那 12 个的 0 在各自语义里就是"未配置"，
+	// 改动它们会改掉既有语义（见 docs/interfaces/config.md 的 13 键表）。
+	//
+	//	nil  = 未配置 → M12 写 M8 的默认值（`DefaultSemanticTuning()`，20ms）
+	//	&0   = 显式关闭预算门
+	//	&n>0 = 显式门槛
+	MinStage2BudgetMS *int `yaml:"min_stage2_budget_ms"`
+	// FPSampleCapacity 是 false positive 脱敏样本环的容量（只存哈希与分数）。
+	// 0 表示未配置，由 M8 默认值接管（64）。
+	FPSampleCapacity int `yaml:"fp_sample_capacity"`
+	// Breaker 是 L3 三个外部依赖（embedding / 向量库 / 重排）的熔断参数。
+	// 它守的是 M8 自己的依赖，**不是** M4 的实例熔断。
+	Breaker SemanticBreakerConfig `yaml:"breaker"`
+}
+
+// SemanticStage1Config 是 L3 第一阶段（本地候选规划）的配置契约。
+//
+// 第一阶段只做本地判定：围栏分桶 → 槽位取交集 → 关键词倒排 → 既有的槽位硬门。
+// 它与第二阶段的区别不是"更宽松"，而是**更便宜**：判定的规则一字未改，只是把
+// 「已经注定被拒的候选」在联网之前丢掉。
+//
+// 零值语义统一为「未配置」：本段任何数值键为 0 时由 M8 的 DefaultStage1Options()
+// 接管；负数是非法值，加载即失败（允许负数只会把"配错了"变成"静默按默认跑"）。
+type SemanticStage1Config struct {
+	// Enabled 是指针语义（与 cache.l1_admission.enabled 同一约定）：
+	// 缺失（nil）= 采用 M8 的默认策略（开启）；显式 false = 关闭第一阶段，
+	// 退化成改造前的单阶段行为，用于 A/B 消融对照。
+	//
+	// 用普通 bool 会让"配置里没写"与"显式关闭消融基线"都变成 false，
+	// 第一阶段静默失效——而这两者的正确行为恰好相反。
+	Enabled *bool `yaml:"enabled"`
+	// LocalBudgetUS 是本地计算预算（微秒）。0 → M8 默认 2000（2ms）。
+	// 超预算即升级到第二阶段，**绝不让本地阶段变成新的瓶颈**。
+	LocalBudgetUS int `yaml:"local_budget_us"`
+	// IndexRefreshMS 是本地索引的新鲜度窗口（毫秒），同时是多副本写入可见性的
+	// 上界。0 → M8 默认 30000。超过它未刷新即不再允许"确定无候选"的判定。
+	// 显式配置时必须小于 ttl_seconds 折算出的毫秒数。
+	IndexRefreshMS int `yaml:"index_refresh_ms"`
+	// IndexMaxEntries 是本地索引的条目上限。0 → 沿用 max_entries。
+	IndexMaxEntries int `yaml:"index_max_entries"`
+	// PostingFanout 是关键词候选集的上限。0 → M8 默认 64。
+	// 超过它说明索引粒度不足（本地剪枝会退化成另一份近似检索），升级到第二阶段。
+	PostingFanout int `yaml:"posting_fanout"`
+	// RepeatMissTTLMS 是"同一围栏 + 同一问题刚判过不命中"的负缓存时长（毫秒）。
+	//
+	// **0 是有意义的取值：默认关闭。** 它天然是漏召回的来源（期间新写入的条目
+	// 本可命中），只有在 A/B 逐条蕴含验收通过后才允许打开。
+	RepeatMissTTLMS int `yaml:"repeat_miss_ttl_ms"`
+	// RepeatMissCapacity 是负缓存容量。0 → M8 默认 4096。
+	// 只在 repeat_miss_ttl_ms > 0 时才会被用到。
+	RepeatMissCapacity int `yaml:"repeat_miss_capacity"`
+}
+
+// SemanticBreakerConfig 是 L3 依赖（embedding / 向量库 / 重排）的熔断参数。
+//
+// 为什么 L3 需要自己的熔断：L3 是 failure-open 的，依赖挂掉**不影响正确性**，
+// 但每一条未命中请求都会去付满一次 timeout。「不影响正确性」不等于
+// 「不影响性能」——故障期必须能快速止损，并留下可见的跳过计数。
+type SemanticBreakerConfig struct {
+	// FailureThreshold 是连续失败多少次打开熔断。0 → M8 默认 5。
+	FailureThreshold int `yaml:"failure_threshold"`
+	// OpenMS 是熔断打开时长（毫秒）。0 → M8 默认 3000。到期后放一条探测（半开）。
+	OpenMS int `yaml:"open_ms"`
 }
 
 // SemanticScoreConfig 是证据约束判定的四项分数与安全阈值。
@@ -655,9 +1850,54 @@ func (c *Config) Validate() error {
 			{"cache.l3.ttl_seconds", l3.TTLSeconds},
 			{"cache.l3.embedding.timeout_ms", l3.Embedding.TimeoutMS},
 			{"cache.l3.reranker.timeout_ms", l3.Reranker.TimeoutMS},
+			{"cache.l3.stage1.local_budget_us", l3.Stage1.LocalBudgetUS},
+			{"cache.l3.stage1.index_refresh_ms", l3.Stage1.IndexRefreshMS},
+			{"cache.l3.stage1.index_max_entries", l3.Stage1.IndexMaxEntries},
+			{"cache.l3.stage1.posting_fanout", l3.Stage1.PostingFanout},
+			{"cache.l3.stage1.repeat_miss_ttl_ms", l3.Stage1.RepeatMissTTLMS},
+			{"cache.l3.stage1.repeat_miss_capacity", l3.Stage1.RepeatMissCapacity},
+			{"cache.l3.max_concurrent_queries", l3.MaxConcurrentQueries},
+			{"cache.l3.acquire_timeout_ms", l3.AcquireTimeoutMS},
+			{"cache.l3.fp_sample_capacity", l3.FPSampleCapacity},
+			{"cache.l3.breaker.failure_threshold", l3.Breaker.FailureThreshold},
+			{"cache.l3.breaker.open_ms", l3.Breaker.OpenMS},
 		} {
 			if item.val < 0 {
 				errs = append(errs, fmt.Errorf("%s 不能为负数", item.name))
+			}
+		}
+		// 新增准入键之间的**跨字段**校验。三条都只在「显式配置了该键」时生效
+		// （0 = 未配置，由 M8 的 Default*() 接管），因此不会让既有配置失效。
+		//
+		// 为什么必须在这里拦住：这三条配错之后 L3 不是"变慢"，而是
+		// **一次都不会执行**——而"没有执行 L3"与"判定为不命中"在统计上
+		// 无法区分，会被误读成"缓存没有收益"。这类静默失效必须在启动时失败。
+		// `min_stage2_budget_ms` 单独校验：它是本段唯一用指针表达的准入键，
+		// 且 **0 是合法取值**（= 关闭预算门），因此它**不进**上面那张非负表
+		// 的"0 = 未配置"语义，只拒负数。
+		if l3.MinStage2BudgetMS != nil && *l3.MinStage2BudgetMS < 0 {
+			errs = append(errs, fmt.Errorf(
+				"cache.l3.min_stage2_budget_ms 不能为负数，实际 %d（0 是合法取值：显式关闭预算门）",
+				*l3.MinStage2BudgetMS))
+		}
+		if l3.QueryBudgetMS > 0 {
+			// 只在**显式配置且为正**时比较：`&0` 表示关闭这道门，
+			// 与"门槛 >= 预算"不是同一件事，不该被这条跨字段约束拦下。
+			if v := l3.MinStage2BudgetMS; v != nil && *v > 0 && *v >= l3.QueryBudgetMS {
+				errs = append(errs, fmt.Errorf("cache.l3.min_stage2_budget_ms (%d) 必须小于 cache.l3.query_budget_ms (%d)，否则第二阶段永远不会执行",
+					*v, l3.QueryBudgetMS))
+			}
+			if l3.AcquireTimeoutMS > 0 && l3.AcquireTimeoutMS >= l3.QueryBudgetMS {
+				errs = append(errs, fmt.Errorf("cache.l3.acquire_timeout_ms (%d) 必须小于 cache.l3.query_budget_ms (%d)，等待并发槽位的时间不能超过整个查询预算",
+					l3.AcquireTimeoutMS, l3.QueryBudgetMS))
+			}
+		}
+		// 索引刷新窗口必须短于条目保留时长：否则条目已过期而索引仍以它为依据
+		// 判「确定无候选」，把过期条目的缺席当成"语料里没有"。
+		if l3.Stage1.IndexRefreshMS > 0 && l3.TTLSeconds > 0 {
+			if int64(l3.Stage1.IndexRefreshMS) >= int64(l3.TTLSeconds)*1000 {
+				errs = append(errs, fmt.Errorf("cache.l3.stage1.index_refresh_ms (%d) 必须小于 cache.l3.ttl_seconds 折算出的毫秒数 (%d)",
+					l3.Stage1.IndexRefreshMS, int64(l3.TTLSeconds)*1000))
 			}
 		}
 		if l3.ShadowSampleRatio < 0 || l3.ShadowSampleRatio > 1 || math.IsNaN(l3.ShadowSampleRatio) || math.IsInf(l3.ShadowSampleRatio, 0) {
@@ -743,14 +1983,487 @@ func (c *Config) Validate() error {
 		{"routing.weights.queue", c.Routing.Weights.Queue},
 		{"routing.weights.context_mismatch", c.Routing.Weights.ContextMismatch},
 		{"routing.weights.prefix_affinity", c.Routing.Weights.PrefixAffinity},
+		{"routing.weights.tpot", c.Routing.Weights.TPOT},
+		{"routing.weights.decode_queue", c.Routing.Weights.DecodeQueue},
+		{"routing.weights.decode_tokens", c.Routing.Weights.DecodeTokens},
+		{"routing.weights.long_request", c.Routing.Weights.LongRequest},
+		{"routing.tpot_normalize_ms", c.Routing.TPOTNormalizeMS},
+		{"routing.decode_queue_normalize", c.Routing.DecodeQueueNormalize},
+		{"routing.decode_tokens_normalize", c.Routing.DecodeTokensNormalize},
 		{"routing.hysteresis_bonus", c.Routing.HysteresisBonus},
+		{"routing.estimate.decode_capacity", c.Routing.Estimate.DecodeCapacity},
+		{"routing.overload.enter_ratio", c.Routing.Overload.EnterRatio},
+		{"routing.overload.exit_ratio", c.Routing.Overload.ExitRatio},
+		{"routing.overload.congest_enter_ratio", c.Routing.Overload.CongestEnterRatio},
+		{"routing.overload.congest_exit_ratio", c.Routing.Overload.CongestExitRatio},
+		{"routing.overload.tpot_median_ratio", c.Routing.Overload.TPOTMedianRatio},
+		{"routing.overload.tpot_median_exit_ratio", c.Routing.Overload.TPOTMedianExitRatio},
+		{"routing.overload.kv_cache_threshold", c.Routing.Overload.KVCacheThreshold},
+		{"routing.overload.kv_cache_exit_ratio", c.Routing.Overload.KVCacheExitRatio},
 	} {
 		if w.val < 0 || math.IsNaN(w.val) || math.IsInf(w.val, 0) {
 			errs = append(errs, fmt.Errorf("%s 取值非法: %v（必须为非负数）", w.name, w.val))
 		}
 	}
+	// 调度策略名必须显式匹配，不允许拼错后静默回落默认值：
+	// 一个被静默忽略的策略名会让"这轮压测到底用了哪种调度"无法回答。
+	switch c.Routing.Strategy {
+	case "", RoutingStrategyWeightedCost, RoutingStrategyEstimatedCompletion,
+		RoutingStrategyCapacityAware, RoutingStrategyServiceCurve:
+	default:
+		errs = append(errs, fmt.Errorf(
+			"routing.strategy 取值非法: %q（可选 %q / %q / %q / %q）",
+			c.Routing.Strategy, RoutingStrategyWeightedCost,
+			RoutingStrategyEstimatedCompletion, RoutingStrategyCapacityAware,
+			RoutingStrategyServiceCurve))
+	}
+	if c.Routing.Estimate.DefaultOutputTokens < 0 {
+		errs = append(errs, errors.New("routing.estimate.default_output_tokens 不能为负数"))
+	}
+	if c.Routing.Estimate.MaxTokensScanBytes < 0 {
+		errs = append(errs, errors.New("routing.estimate.max_tokens_scan_bytes 不能为负数"))
+	}
+	if c.Routing.Overload.TokenBudgetPerInstance < 0 {
+		errs = append(errs, errors.New("routing.overload.token_budget_per_instance 不能为负数"))
+	}
+	if c.Routing.Overload.CongestedMaxOutputTokens < 0 {
+		errs = append(errs, errors.New("routing.overload.congested_max_output_tokens 不能为负数"))
+	}
+	if c.Routing.Overload.DecodeQueueThreshold < 0 {
+		errs = append(errs, errors.New("routing.overload.decode_queue_threshold 不能为负数"))
+	}
+	if c.Routing.Overload.TPOTWorsenWindows < 0 {
+		errs = append(errs, errors.New("routing.overload.tpot_worsen_windows 不能为负数"))
+	}
+	// 迟滞的两个阈值必须满足「进入阈值 > 恢复阈值」。
+	// 若配反了（进入 0.6、恢复 0.8），实例一旦进入过载就再也回不到正常，
+	// 因为"回落到 0.8 以下"这个条件在"超过 0.6"时已经成立——
+	// 状态机会在每次判定里翻转，等价于没有迟滞。这类配置错误必须加载即失败。
+	for _, h := range []struct {
+		name        string
+		enter, exit float64
+	}{
+		{"routing.overload", c.Routing.Overload.EnterRatio, c.Routing.Overload.ExitRatio},
+		{"routing.overload.congest", c.Routing.Overload.CongestEnterRatio, c.Routing.Overload.CongestExitRatio},
+		{"routing.overload.tpot_median", c.Routing.Overload.TPOTMedianRatio, c.Routing.Overload.TPOTMedianExitRatio},
+		{"routing.overload.kv_cache", c.Routing.Overload.KVCacheThreshold, c.Routing.Overload.KVCacheExitRatio},
+	} {
+		if h.enter > 0 && h.exit > 0 && h.exit >= h.enter {
+			errs = append(errs, fmt.Errorf(
+				"%s 的恢复阈值(%v)必须小于进入阈值(%v)，否则迟滞失效", h.name, h.exit, h.enter))
+		}
+	}
+	// ---- 长短请求分池 ----
+	//
+	// 阈值必须**严格递增**：配反或配成相等会让某个档位的区间为空，
+	// 该档永远取不到请求——静默失效，从指标上看只是"这一档没有流量"，
+	// 而真正的原因是配置。未给出的项由 M7 的默认值接管，因此按"生效值"校验。
+	op := c.Routing.OutputPools
+	if op.ShortMaxTokens < 0 || op.MediumMaxTokens < 0 || op.XLongMinTokens < 0 {
+		errs = append(errs, errors.New("routing.output_pools 的档位阈值不能为负数"))
+	}
+	effShort, effMedium, effXLong := op.ShortMaxTokens, op.MediumMaxTokens, op.XLongMinTokens
+	if effShort <= 0 {
+		effShort = DefaultOutputPoolShortMaxTokens
+	}
+	if effMedium <= 0 {
+		effMedium = DefaultOutputPoolMediumMaxTokens
+	}
+	if effXLong <= 0 {
+		effXLong = DefaultOutputPoolXLongMinTokens
+	}
+	if effShort >= effMedium || effMedium >= effXLong {
+		errs = append(errs, fmt.Errorf(
+			"routing.output_pools 的档位阈值必须严格递增（short=%d < medium=%d < xlong=%d），"+
+				"否则会有档位区间为空、该档永远取不到请求", effShort, effMedium, effXLong))
+	}
+	// 四档权重覆盖的非负性：NaN/Inf/负数会让成本分失去可比性
+	// （与 routing.weights 同一套校验口径）。
+	errs = append(errs, validateOutputPoolWeights("routing.output_pools.weights.short", op.Weights.Short)...)
+	errs = append(errs, validateOutputPoolWeights("routing.output_pools.weights.medium", op.Weights.Medium)...)
+	errs = append(errs, validateOutputPoolWeights("routing.output_pools.weights.long", op.Weights.Long)...)
+	errs = append(errs, validateOutputPoolWeights("routing.output_pools.weights.xlong", op.Weights.XLong)...)
+	if op.XLong.TokenBudgetPerInstance < 0 {
+		errs = append(errs, errors.New("routing.output_pools.xlong.token_budget_per_instance 不能为负数"))
+	}
+	// 实例池里的空条目不匹配任何实例：配了它等于把超长档在所有实例上剔除，
+	// 症状是"超长请求全部 503"，而配置看上去是"我配了一个池"。
+	for _, id := range op.XLong.Endpoints {
+		if strings.TrimSpace(id) == "" {
+			errs = append(errs, errors.New(
+				"routing.output_pools.xlong.endpoints 不能包含空条目（空条目不匹配任何实例，等同于把超长档全部剔除）"))
+			break
+		}
+	}
+	// ---- 动态覆盖前缀亲和 ----
+	//
+	// 两个倍数阈值必须满足「打破阈值 > 降低阈值」，理由与过载门的迟滞相同：
+	// 配反或配成相等会让降权区间为空，亲和系数只会是 1 或 0，
+	// 配置看上去是"渐进降权"、实际退化成布尔开关。
+	// 未给出的项由 M7 的默认值接管，因此按**生效值**校验。
+	ao := c.Routing.AffinityOverride
+	errs = append(errs, validateNonNegative("routing.affinity_override.reduce_ratio", ao.ReduceRatio)...)
+	errs = append(errs, validateNonNegative("routing.affinity_override.break_ratio", ao.BreakRatio)...)
+	errs = append(errs, validateNonNegative("routing.affinity_override.floor_factor", ao.FloorFactor)...)
+	effReduce, effBreak := ao.ReduceRatio, ao.BreakRatio
+	if effReduce <= 0 {
+		effReduce = DefaultAffinityReduceRatio
+	}
+	if effBreak <= 0 {
+		effBreak = DefaultAffinityBreakRatio
+	}
+	if effBreak <= effReduce {
+		errs = append(errs, fmt.Errorf(
+			"routing.affinity_override 的打破阈值(%v)必须大于降低阈值(%v)，"+
+				"否则降权区间为空、亲和系数退化成布尔值", effBreak, effReduce))
+	}
+	if ao.FloorFactor > 1 {
+		errs = append(errs, fmt.Errorf(
+			"routing.affinity_override.floor_factor 必须不大于 1，实际 %v", ao.FloorFactor))
+	}
+
+	// ---- 网关排队与背压 ----
+	q := c.Routing.Queue
+	if q.ShortCapacity < 0 || q.LongCapacity < 0 {
+		errs = append(errs, errors.New("routing.queue 的队列容量不能为负数"))
+	}
+	if q.MaxWaitMS < 0 || q.RetryIntervalMS < 0 {
+		errs = append(errs, errors.New("routing.queue 的等待上限与放行间隔不能为负数"))
+	}
+	if q.AgingMS < 0 {
+		errs = append(errs, errors.New("routing.queue.aging_ms 不能为负数"))
+	}
+	if q.MaxRedispatchAttempts < 0 {
+		errs = append(errs, errors.New("routing.queue.max_redispatch_attempts 不能为负数"))
+	}
+	if c.Routing.Timing.MinPromptTokensForUnitRate < 0 {
+		errs = append(errs, errors.New("routing.timing.min_prompt_tokens_for_unit_rate 不能为负数"))
+	}
+	// 老化阈值必须小于等待上限，否则长请求在被放行之前就已经超时——
+	// 那会让 aging 看上去开着、实际永远不会生效（超时先到）。
+	// 按**生效值**校验：MaxWaitMS 未写时生效值是 M7 的默认 2000
+	// （与 KV 硬过滤阈值用 `DefaultCapacityKVPressureThresholdForConfig`
+	// 按生效值校验同一处理）。
+	if q.AgingMS > 0 {
+		effMaxWait := q.MaxWaitMS
+		if effMaxWait <= 0 {
+			effMaxWait = DefaultQueueMaxWaitMSForConfig
+		}
+		if q.AgingMS >= effMaxWait {
+			errs = append(errs, fmt.Errorf(
+				"routing.queue.aging_ms(%d) 必须小于 max_wait_ms 的生效值(%d)，否则长请求在老化生效前就已被等待超时拒绝",
+				q.AgingMS, effMaxWait))
+		}
+	}
+	errs = append(errs, validateNonNegative("routing.queue.long_reserved_share", q.LongReservedShare)...)
+	errs = append(errs, validateNonNegative("routing.queue.token_rate_per_instance", q.TokenRatePerInstance)...)
+	if q.LongReservedShare >= 1 {
+		errs = append(errs, fmt.Errorf(
+			"routing.queue.long_reserved_share 必须小于 1，实际 %v（等于 1 会让长请求完全独占放行）",
+			q.LongReservedShare))
+	}
+	if q.TokenBurstPerInstance < 0 {
+		errs = append(errs, errors.New("routing.queue.token_burst_per_instance 不能为负数"))
+	}
+
+	if c.Routing.Progress.ChunkInterval < 0 || c.Routing.Progress.IntervalMS < 0 ||
+		c.Routing.Progress.TPOTWindow < 0 {
+		errs = append(errs, errors.New("routing.progress 的间隔与窗口不能为负数"))
+	}
+	// "块 → Token"的兜底折算系数：负值没有物理含义。
+	// **0 是有意义的取值**（不做折算，与引入 M6 修正之前一致），必须放行。
+	if c.Routing.Progress.FallbackTokensPerChunk < 0 {
+		errs = append(errs, errors.New(
+			"routing.progress.fallback_tokens_per_chunk 不能为负数（0 = 不做折算）"))
+	}
+	if c.Routing.Progress.InstantAlpha != 0 &&
+		(c.Routing.Progress.InstantAlpha <= 0 || c.Routing.Progress.InstantAlpha >= 1) {
+		errs = append(errs, fmt.Errorf("routing.progress.instant_alpha 必须在 (0,1) 之间，实际 %v",
+			c.Routing.Progress.InstantAlpha))
+	}
 	if c.Routing.EWMAAlpha != 0 && (c.Routing.EWMAAlpha <= 0 || c.Routing.EWMAAlpha >= 1) {
 		errs = append(errs, fmt.Errorf("routing.ewma_alpha 必须在 (0,1) 之间，实际 %v", c.Routing.EWMAAlpha))
+	}
+
+	// ---- 容量感知评分（strategy: capacity_aware）----
+	//
+	// 本段的参数只在 strategy 为 capacity_aware 时被 M7 读到，但无论策略
+	// 是什么都做同一套校验：一个配错的 KV 迟滞不该等到切换策略时才暴露。
+	cap := c.Routing.Capacity
+	errs = append(errs, validateNonNegative("routing.capacity.queue_weight", cap.QueueWeight)...)
+	errs = append(errs, validateNonNegative("routing.capacity.token_weight", cap.TokenWeight)...)
+	errs = append(errs, validateNonNegative("routing.capacity.target_tokens", cap.TargetTokens)...)
+	errs = append(errs, validateNonNegative("routing.capacity.kv_penalty_slope", cap.KVPenaltySlope)...)
+	if cap.KVPressureThreshold != nil {
+		errs = append(errs, validateNonNegative("routing.capacity.kv_pressure_threshold", *cap.KVPressureThreshold)...)
+	}
+	errs = append(errs, validateNonNegative("routing.capacity.kv_pressure_exit_threshold", cap.KVPressureExitThreshold)...)
+	errs = append(errs, validateNonNegative("routing.capacity.throughput_alpha", cap.ThroughputAlpha)...)
+	errs = append(errs, validateNonNegative("routing.capacity.min_throughput", cap.MinThroughput)...)
+	if cap.TieEpsilon != nil {
+		errs = append(errs, validateNonNegative("routing.capacity.tie_epsilon", *cap.TieEpsilon)...)
+	}
+	// 扩展项（M10）：权重与归一化参考都必须非负；权重为负会把"尾延迟高"
+	// 变成奖励（方向完全反了），归一化参考为负会让整个加数项翻符号。
+	errs = append(errs, validateNonNegative("routing.capacity.beta_p95_tpot", cap.BetaP95TPOT)...)
+	errs = append(errs, validateNonNegative("routing.capacity.p95_tpot_normalize_ms", cap.P95TPOTNormalizeMS)...)
+	errs = append(errs, validateNonNegative("routing.capacity.gamma_queue_wait", cap.GammaQueueWait)...)
+	errs = append(errs, validateNonNegative("routing.capacity.queue_wait_normalize_ms", cap.QueueWaitNormalizeMS)...)
+	errs = append(errs, validateNonNegative("routing.capacity.uncertainty_weight", cap.UncertaintyWeight)...)
+	if cap.ThroughputTTLMS < 0 {
+		errs = append(errs, errors.New("routing.capacity.throughput_ttl_ms 不能为负数"))
+	}
+	if cap.ThroughputAlpha > 1 {
+		errs = append(errs, fmt.Errorf(
+			"routing.capacity.throughput_alpha 必须不大于 1，实际 %v", cap.ThroughputAlpha))
+	}
+	// KV 硬过滤的两个阈值必须满足「进入 > 恢复」，理由与过载门的迟滞相同：
+	// 配反了实例一旦被剔除就再也回不来（"回落到恢复阈值以下"在超过进入阈值
+	// 时已经成立），等价于没有迟滞。
+	//
+	// 按**生效值**校验，与 output_pools / affinity_override 同一口径：
+	// 进入阈值未写（nil）时生效值是 M7 的默认 0.90。
+	if cap.KVPressureThreshold == nil || *cap.KVPressureThreshold > 0 {
+		effEnter := DefaultCapacityKVPressureThresholdForConfig
+		if cap.KVPressureThreshold != nil {
+			effEnter = *cap.KVPressureThreshold
+		}
+		if cap.KVPressureExitThreshold > 0 && cap.KVPressureExitThreshold >= effEnter {
+			errs = append(errs, fmt.Errorf(
+				"routing.capacity 的 KV 恢复阈值(%v)必须小于进入阈值(%v)，否则迟滞失效",
+				cap.KVPressureExitThreshold, effEnter))
+		}
+	}
+
+	// ---- 网关准入（第 8 项）----
+	adm := c.Routing.Admission
+	if adm.Default.MaxInflightRequests < 0 || adm.Default.MaxWaitingRequests < 0 ||
+		adm.Default.MaxInflightTokens < 0 || adm.Default.MaxDecodeStreams < 0 {
+		errs = append(errs, errors.New("routing.admission.default 的三项预算不能为负数"))
+	}
+	// 长请求保留槽位是**第四项**预算维度，单独报一次：把它并进上面那条
+	// "三项预算"的文案会让报错说的和配的不是一回事（第一版就是这么改的，
+	// 被既有测试的精确文案断言抓到，已改回逐项分列）。
+	if adm.Default.ReservedDecodeStreamsLong < 0 {
+		errs = append(errs, errors.New(
+			"routing.admission.default.reserved_decode_slots_long 不能为负数"))
+	}
+	// 长请求保留槽位必须**严格小于**解码流上限：等于或超过它会让
+	// short / medium 档的生效槽位变成 0 或负数，等价于把短请求全部关掉，
+	// 而配置看上去只是"给长请求留一点余量"。
+	if adm.Default.MaxDecodeStreams > 0 && adm.Default.ReservedDecodeStreamsLong >= adm.Default.MaxDecodeStreams {
+		errs = append(errs, fmt.Errorf(
+			"routing.admission.default.reserved_decode_slots_long(%d) 必须小于 max_decode_streams(%d)，否则短请求档位无槽位可用",
+			adm.Default.ReservedDecodeStreamsLong, adm.Default.MaxDecodeStreams))
+	}
+	for id, b := range adm.Overrides {
+		if strings.TrimSpace(id) == "" {
+			errs = append(errs, errors.New(
+				"routing.admission.overrides 不能包含空实例 ID（空 ID 不匹配任何实例，等于把这段配置静默丢掉）"))
+			break
+		}
+		if b.MaxInflightRequests < 0 || b.MaxWaitingRequests < 0 ||
+			b.MaxInflightTokens < 0 || b.MaxDecodeStreams < 0 {
+			errs = append(errs, fmt.Errorf("routing.admission.overrides[%s] 的三项预算不能为负数", id))
+			break
+		}
+		if b.ReservedDecodeStreamsLong < 0 {
+			errs = append(errs, fmt.Errorf(
+				"routing.admission.overrides[%s].reserved_decode_slots_long 不能为负数", id))
+			break
+		}
+		// 按**覆盖后的生效值**校验：覆盖表里只写了 max_decode_streams 时，
+		// 保留槽位沿用 Default，两者的组合仍必须满足严格小于。
+		effStreams := b.MaxDecodeStreams
+		if effStreams <= 0 {
+			effStreams = adm.Default.MaxDecodeStreams
+		}
+		effReserved := b.ReservedDecodeStreamsLong
+		if effReserved <= 0 {
+			effReserved = adm.Default.ReservedDecodeStreamsLong
+		}
+		if effStreams > 0 && effReserved >= effStreams {
+			errs = append(errs, fmt.Errorf(
+				"routing.admission.overrides[%s] 的生效保留槽位(%d) 必须小于生效的 max_decode_streams(%d)",
+				id, effReserved, effStreams))
+			break
+		}
+	}
+	switch adm.Fallback {
+	case "", "off", "p2c", "least_pressure":
+	default:
+		errs = append(errs, fmt.Errorf(
+			"routing.admission.fallback 取值非法: %q（可选 off / p2c / least_pressure）", adm.Fallback))
+	}
+
+	// ---- 动态并发与尾延迟保护 ----
+	ad := c.Routing.Adaptive
+	errs = append(errs, validateNonNegative("routing.adaptive.decrease_factor", ad.DecreaseFactor)...)
+	errs = append(errs, validateNonNegative("routing.adaptive.baseline_tail_ms", ad.BaselineTailMS)...)
+	errs = append(errs, validateNonNegative("routing.adaptive.target_utilization", ad.TargetUtilization)...)
+	errs = append(errs, validateNonNegative("routing.adaptive.tail_alpha", ad.TailAlpha)...)
+	if ad.TailAlpha > 1 {
+		errs = append(errs, fmt.Errorf("routing.adaptive.tail_alpha 必须不大于 1，实际 %v", ad.TailAlpha))
+	}
+	if ad.MinSlots < 0 || ad.MaxSlots < 0 || ad.InitialSlots < 0 || ad.IncreaseStep < 0 {
+		errs = append(errs, errors.New("routing.adaptive 的槽位与步长不能为负数"))
+	}
+	if ad.CooldownMS < 0 || ad.WorsenWindows < 0 {
+		errs = append(errs, errors.New("routing.adaptive 的冷却与窗口数不能为负数"))
+	}
+	if ad.DecreaseFactor >= 1 {
+		errs = append(errs, fmt.Errorf(
+			"routing.adaptive.decrease_factor 必须小于 1，实际 %v（等于 1 表示「降」这一步不降）",
+			ad.DecreaseFactor))
+	}
+	if ad.MaxSlots > 0 && ad.MinSlots > 0 && ad.MaxSlots < ad.MinSlots {
+		errs = append(errs, fmt.Errorf(
+			"routing.adaptive 的槽位上界(%d)不能小于下界(%d)，否则控制器无解",
+			ad.MaxSlots, ad.MinSlots))
+	}
+	if ad.TargetUtilization > 1 {
+		errs = append(errs, fmt.Errorf(
+			"routing.adaptive.target_utilization 必须不大于 1，实际 %v", ad.TargetUtilization))
+	}
+
+	tg := c.Routing.TailGuard
+	errs = append(errs, validateNonNegative("routing.tail_guard.trigger_ratio", tg.TriggerRatio)...)
+	errs = append(errs, validateNonNegative("routing.tail_guard.recovery_ratio", tg.RecoveryRatio)...)
+	if tg.WorsenWindows < 0 || tg.HoldMS < 0 {
+		errs = append(errs, errors.New("routing.tail_guard 的窗口数与保持时间不能为负数"))
+	}
+	// 退出阈值必须**严格小于**进入阈值，理由与过载门、KV 硬过滤的迟滞相同：
+	// 配反了实例一旦进入保护就再也出不来（"回落到恢复阈值以下"在超过进入
+	// 阈值时已经成立），等价于没有迟滞。按生效值校验（0 → M7 默认 0.85）。
+	if tg.TriggerRatio > 0 && tg.RecoveryRatio > 0 && tg.RecoveryRatio >= tg.TriggerRatio {
+		errs = append(errs, fmt.Errorf(
+			"routing.tail_guard 的恢复阈值(%v)必须小于进入阈值(%v)，否则迟滞失效",
+			tg.RecoveryRatio, tg.TriggerRatio))
+	}
+	if tg.RecoveryRatio > 0 && tg.TriggerRatio == 0 && tg.RecoveryRatio >= 0.85 {
+		errs = append(errs, fmt.Errorf(
+			"routing.tail_guard 的恢复阈值(%v)必须小于进入阈值的生效值 0.85，否则迟滞失效",
+			tg.RecoveryRatio))
+	}
+
+	// ---- 放大守卫 ----
+	ag := c.Routing.AmplificationGuard
+	errs = append(errs, validateNonNegative("routing.amplification_guard.trigger_ratio", ag.TriggerRatio)...)
+	errs = append(errs, validateNonNegative("routing.amplification_guard.recovery_ratio", ag.RecoveryRatio)...)
+	if ag.KneeInflight < 0 {
+		errs = append(errs, errors.New("routing.amplification_guard.knee_inflight 不能为负数"))
+	}
+	if ag.WorsenWindows < 0 || ag.HoldMS < 0 {
+		errs = append(errs, errors.New("routing.amplification_guard 的窗口数与保持时间不能为负数"))
+	}
+	// 与尾保护同一条迟滞要求：退出阈值必须严格小于进入阈值。
+	if ag.TriggerRatio > 0 && ag.RecoveryRatio > 0 && ag.RecoveryRatio >= ag.TriggerRatio {
+		errs = append(errs, fmt.Errorf(
+			"routing.amplification_guard 的恢复阈值(%v)必须小于进入阈值(%v)，否则迟滞失效",
+			ag.RecoveryRatio, ag.TriggerRatio))
+	}
+	if ag.RecoveryRatio > 0 && ag.TriggerRatio == 0 && ag.RecoveryRatio >= 0.85 {
+		errs = append(errs, fmt.Errorf(
+			"routing.amplification_guard 的恢复阈值(%v)必须小于进入阈值的生效值 0.85，否则迟滞失效",
+			ag.RecoveryRatio))
+	}
+
+	// ---- 服务曲线 + 双预算 slack ----
+	//
+	// 本段的参数只在 `strategy` 为 `service_curve` 时被 M7 读到，但校验与
+	// 策略选择**无关**：一个坏值不应该因为"这一轮没选这个策略"就被放过去，
+	// 否则它会在某次实验里突然生效，而那时没人还记得它是错的。
+	scv := c.Routing.ServiceCurve
+	errs = append(errs, validateNonNegative("routing.service_curve.knee_tolerance", scv.KneeTolerance)...)
+	errs = append(errs, validateNonNegative("routing.service_curve.gateway_dispatch_overhead_ms", scv.GatewayDispatchOverheadMS)...)
+	errs = append(errs, validateNonNegative("routing.service_curve.max_amplification", scv.MaxAmplification)...)
+	errs = append(errs, validateNonNegative("routing.service_curve.ttft_budget_ratio", scv.TTFTBudgetRatio)...)
+	errs = append(errs, validateNonNegative("routing.service_curve.tpot_budget_ratio", scv.TPOTBudgetRatio)...)
+	if scv.WindowSamples < 0 || scv.MinSamples < 0 || scv.BaselineWarmupSamples < 0 {
+		errs = append(errs, errors.New(
+			"routing.service_curve 的样本数门槛不能为负数（window_samples / min_samples / baseline_warmup_samples）"))
+	}
+	// 三个"0 是合法运营取值"的键用指针表达，因此这里只拒负数：
+	// 显式 0 与"没写"语义不同，但都合法。
+	if scv.WindowTTLMS != nil {
+		errs = append(errs, validateNonNegative("routing.service_curve.window_ttl_ms", float64(*scv.WindowTTLMS))...)
+	}
+	if scv.KneeSlopeDefault != nil {
+		errs = append(errs, validateNonNegative("routing.service_curve.knee_slope_default", *scv.KneeSlopeDefault)...)
+	} else {
+		errs = append(errs, validateNonNegative("routing.service_curve.knee_slope_default", 0)...)
+	}
+	errs = append(errs, validateNonNegative("routing.service_curve.knee_fallback_streams", scv.KneeFallbackStreams)...)
+	if scv.TieEpsilon != nil {
+		errs = append(errs, validateNonNegative("routing.service_curve.tie_epsilon", *scv.TieEpsilon)...)
+	}
+	// 放大上限必须 ≥ 1：小于 1 的"上限"会把放大变成缩小，方向反了。
+	// 按生效值校验（0 → M7 默认 4.0），与 tail_guard / amplification_guard
+	// 的迟滞校验同一处理。
+	if scv.MaxAmplification > 0 && scv.MaxAmplification < 1 {
+		errs = append(errs, fmt.Errorf(
+			"routing.service_curve.max_amplification (%v) 必须 ≥ 1（小于 1 会把放大变成缩小，方向反了）",
+			scv.MaxAmplification))
+	}
+	// 两个预算比例是"相对按档基线的倍数"，超过 1 意味着允许比基线更慢，
+	// 双预算就失去了意义（全部候选都达标）。
+	for _, r := range []struct {
+		name string
+		val  float64
+	}{
+		{"routing.service_curve.ttft_budget_ratio", scv.TTFTBudgetRatio},
+		{"routing.service_curve.tpot_budget_ratio", scv.TPOTBudgetRatio},
+	} {
+		if r.val > 1 {
+			errs = append(errs, fmt.Errorf(
+				"%s (%v) 必须 ≤ 1（超过 1 意味着允许比按档基线更慢，双预算会退化成「全部达标」）",
+				r.name, r.val))
+		}
+	}
+	// 按档基线：档位名必须在 M7 的受控枚举内，值必须是非负有限数。
+	//
+	// 档位名写错是**静默失效**：M7 按档位名查表，查不到就退化成"这一档没有
+	// 基线"，报告里只会看到预算来源变成 provisional/candidates，没有任何
+	// 一处报错。这正是本次要消灭的缺陷类，因此这里加载即失败。
+	knownTier := make(map[string]bool, len(RoutingServiceCurveTierNames))
+	for _, name := range RoutingServiceCurveTierNames {
+		knownTier[name] = true
+	}
+	for _, m := range []struct {
+		name   string
+		values map[string]float64
+	}{
+		{"routing.service_curve.baseline_ttft_p99_ms", scv.BaselineTTFTP99MS},
+		{"routing.service_curve.baseline_pure_tpot_p99_ms", scv.BaselinePureTPOTP99MS},
+	} {
+		for tier, v := range m.values {
+			if !knownTier[tier] {
+				errs = append(errs, fmt.Errorf(
+					"%s 的档位名 %q 非法（可选 %s）——写错的档位名不会被任何候选读到，等于静默丢掉这条基线",
+					m.name, tier, strings.Join(RoutingServiceCurveTierNames, " / ")))
+				break
+			}
+			errs = append(errs, validateNonNegative(m.name+"["+tier+"]", v)...)
+		}
+	}
+
+	// ---- 按后端 × 输出档位公平调度 ----
+	fs := c.Routing.FairShare
+	errs = append(errs, validateNonNegative("routing.fair_share.quantum", fs.Quantum)...)
+	for id, w := range fs.InstanceWeights {
+		if strings.TrimSpace(id) == "" {
+			errs = append(errs, errors.New(
+				"routing.fair_share.instance_weights 不能包含空实例 ID（空 ID 不匹配任何实例，等于把这条权重静默丢掉）"))
+			break
+		}
+		// 权重必须为正：0 会让该实例永远拿不到放行机会（"这台完全没有流量"），
+		// 负数更是无意义。这类配置错误必须加载即失败，而不是静默生效。
+		if w <= 0 || math.IsNaN(w) || math.IsInf(w, 0) {
+			errs = append(errs, fmt.Errorf(
+				"routing.fair_share.instance_weights[%s] 必须为正数，实际 %v"+
+					"（0 会让该实例永远拿不到放行机会）", id, w))
+			break
+		}
 	}
 	if c.Breaker.FailureThreshold < 0 {
 		errs = append(errs, errors.New("breaker.failure_threshold 不能为负数"))
@@ -760,6 +2473,28 @@ func (c *Config) Validate() error {
 	}
 	if c.Collector.HealthIntervalMS < 0 || c.Collector.MetricsIntervalMS < 0 {
 		errs = append(errs, errors.New("collector 的采集周期不能为负数"))
+	}
+	if c.Collector.LongOutputTokens < 0 {
+		errs = append(errs, errors.New("collector.long_output_tokens 不能为负数"))
+	}
+	// 标签过滤口径：格式错误必须在启动阶段拦下，而不是让采集器静默地
+	// "什么都没过滤到"。实测教训正是——过滤口径对不上时，表现只是
+	// 所有实例信号长期为"未知"，没有任何一处报错。
+	for _, spec := range c.Collector.MetricsLabelFilters {
+		trimmed := strings.TrimSpace(spec)
+		if trimmed == "" {
+			errs = append(errs, errors.New(
+				"collector.metrics_label_filters 不能包含空条目（条目形如 model_name=mock，或用 * 表示不加过滤）"))
+			continue
+		}
+		if trimmed == "*" {
+			continue
+		}
+		key, value, ok := strings.Cut(trimmed, "=")
+		if !ok || strings.TrimSpace(key) == "" || strings.TrimSpace(value) == "" {
+			errs = append(errs, fmt.Errorf(
+				"collector.metrics_label_filters 条目 %q 格式非法（应为 标签名=值，或用 * 表示不加过滤）", spec))
+		}
 	}
 	if c.Prefix.TTLSeconds < 0 {
 		errs = append(errs, errors.New("prefix.ttl_seconds 不能为负数"))
@@ -778,6 +2513,49 @@ func (c *Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// validateOutputPoolWeights 校验一档权重覆盖的取值合法性。
+//
+// nil（该档未配置）直接放行：它表示"沿用 routing.weights"，
+// 而 routing.weights 自己已经被上面的权重循环校验过。
+func validateOutputPoolWeights(prefix string, w *RoutingWeights) []error {
+	if w == nil {
+		return nil
+	}
+	var errs []error
+	for _, f := range []struct {
+		name string
+		val  float64
+	}{
+		{"gpu", w.GPU},
+		{"concurrency", w.Concurrency},
+		{"ewma_ttft", w.EWMATTFT},
+		{"queue", w.Queue},
+		{"context_mismatch", w.ContextMismatch},
+		{"prefix_affinity", w.PrefixAffinity},
+		{"tpot", w.TPOT},
+		{"decode_queue", w.DecodeQueue},
+		{"decode_tokens", w.DecodeTokens},
+		{"long_request", w.LongRequest},
+	} {
+		if f.val < 0 || math.IsNaN(f.val) || math.IsInf(f.val, 0) {
+			errs = append(errs, fmt.Errorf("%s.%s 取值非法: %v（必须为非负数）", prefix, f.name, f.val))
+		}
+	}
+	return errs
+}
+
+// validateNonNegative 校验一个取值必须是有限非负数。
+//
+// NaN 与 Inf 必须与负数一起被拒：它们会让下游的比较与插值全部失效，
+// 且症状是"这一项静默不起作用"而不是报错——与本仓库在权重上已经
+// 采用的校验口径完全一致。
+func validateNonNegative(name string, val float64) []error {
+	if val < 0 || math.IsNaN(val) || math.IsInf(val, 0) {
+		return []error{fmt.Errorf("%s 取值非法: %v（必须为非负数）", name, val)}
+	}
+	return nil
 }
 
 // MetricsInterval 返回状态同步周期。

@@ -30,7 +30,7 @@ func TestTieBreakDistributionMatchesCost(t *testing.T) {
 	counts := map[string]int{}
 	const n = 20000
 	for i := 0; i < n; i++ {
-		got := sc.pickRandomAmongTies(equal, 0.10, epsilon, cfg.Weights)
+		got := sc.pickRandomAmongTies(equal, 0.10, epsilon)
 		counts[got.InstanceID]++
 	}
 	shareA := float64(counts["a"]) / n
@@ -50,7 +50,7 @@ func TestTieBreakDistributionMatchesCost(t *testing.T) {
 	}
 	counts2 := map[string]int{}
 	for i := 0; i < n; i++ {
-		got := sc.pickRandomAmongTies(skewed, 0.10, epsilon, cfg.Weights)
+		got := sc.pickRandomAmongTies(skewed, 0.10, epsilon)
 		counts2[got.InstanceID]++
 	}
 	shareA2 := float64(counts2["a"]) / n
@@ -74,7 +74,7 @@ func TestTieBreakBoundedWindow(t *testing.T) {
 	}
 
 	for i := 0; i < 5000; i++ {
-		got := sc.pickRandomAmongTies(scored, 0.10, epsilon, cfg.Weights)
+		got := sc.pickRandomAmongTies(scored, 0.10, epsilon)
 		if got.InstanceID != "best" {
 			t.Fatalf("窗口外的候选不应被选中，实际选中 %s（cost=%v）",
 				got.InstanceID, got.Cost)
@@ -88,7 +88,7 @@ func TestTieBreakSingleCandidate(t *testing.T) {
 	sc, _ := NewScheduler(cfg, nil, nil)
 
 	scored := []ScoreBreakdown{{InstanceID: "only", Cost: 0.2}}
-	got := sc.pickRandomAmongTies(scored, 0.2, cfg.TieEpsilon, cfg.Weights)
+	got := sc.pickRandomAmongTies(scored, 0.2, cfg.TieEpsilon)
 	if got.InstanceID != "only" {
 		t.Errorf("应返回唯一候选，实际 %s", got.InstanceID)
 	}
@@ -113,7 +113,7 @@ func TestTieBreakNoBiasAcrossManyRounds(t *testing.T) {
 	for b := 0; b < batches; b++ {
 		count := 0
 		for i := 0; i < perBatch; i++ {
-			if sc.pickRandomAmongTies(equal, 0.15, cfg.TieEpsilon, cfg.Weights).InstanceID == "a" {
+			if sc.pickRandomAmongTies(equal, 0.15, cfg.TieEpsilon).InstanceID == "a" {
 				count++
 			}
 		}

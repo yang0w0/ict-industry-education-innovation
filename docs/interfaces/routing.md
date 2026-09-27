@@ -1636,8 +1636,12 @@ amp_load       = 1 + slope × max(0, (projected_decode_load − knee_load) / tok
 base           = 该实例该档窗口内**拐点以内**观测到的最好一次纯 decode TPOT
 
 predicted_tpot = base × amplification
-predicted_ttft = predicted_queue_wait + prompt_tokens / prefill_rate + gateway_dispatch_overhead
-predicted_queue_wait = backlog_tokens × predicted_tpot / parallelism
+predicted_ttft = prefill_queue_wait + prompt_tokens / prefill_rate + gateway_dispatch_overhead
+prefill_queue_wait = max(0, projected_active_streams − knee) × predicted_tpot
+
+# "积压 Token × TPOT ÷ 并行度"算出的是**解码完成**，不是**首字拿到**；
+# 它属于下面这一行，不属于上一行（见变更记录 2026-09-27 缺陷 F1）。
+predicted_decode_finish = (decode_backlog + expected_output_tokens) × predicted_tpot / parallelism
 ```
 
 四条不能改的语义：
@@ -1647,8 +1651,12 @@ predicted_queue_wait = backlog_tokens × predicted_tpot / parallelism
 2. **基准取"拐点以内的最好观测"，不取窗口均值**：均值里已经含了高并发样本
    自带的放大，再乘一次放大系数同样是把负载计两次。均值保留在
    `ServiceCell.PureDecodeTPOTMS` 上供报告阅读。
-3. **排队项用 `predicted_tpot` 而不是 EWMA TPOT**：排队时间是把积压消化掉的
-   时间，而消化速度本身随负载变化。
+3. **排队项用 `predicted_tpot` 而不是 EWMA TPOT**：等待时间随负载变化，单价
+   必须取放大后的 TPOT。**但"首字等待"与"解码完成"是两个不同的量，不得混用**：
+   前者只由**超出拐点的流数**决定（连续批处理下，新请求等的是"被排进批次"，
+   不是"前面所有在途解码全部做完"），后者才是 `积压 Token × TPOT ÷ 并行度`。
+   拿后者当首字等待会把首字预测放大一个量级——这是本项目实际踩过的坑
+   （见变更记录 2026-09-27 缺陷 F1：首字预测 ≈25 s 而实测 ≈0.2 s，放大 ~120 倍）。
 4. **任何回退都不许用 0 顶替**：没有窗口样本时回退到实例信号链
    （`pickInstantTPOT`）并把 `signal_confidence` 记为 `medium`；连信号链都没有
    时记为 `invalid`、`predicted_*` 保持 0（表示"算不出来"）。
@@ -1681,18 +1689,26 @@ tpot_budget = 0.80 × baseline_pure_tpot_p99(tier)
 
 ```text
 ① 硬过滤（健康 / 熔断 / 模型 / 上下文 / 分池 / 过载门 / 硬准入）
-② 优先**同时**满足双预算者
-③ 否则取 max(predicted_ttft/ttft_budget, predicted_tpot/tpot_budget) 最小者
+①.5 **TTFT 预算硬过滤**：只保留 predicted_ttft ≤ ttft_budget 且 signal_confidence ≠ invalid 者；
+     若一个都不剩，**退化为全部候选**（绝不返回空集 ⇒ 不会把本该被接住的负载变成新的 503）
+② 在①.5 的存活集里，优先**同时**满足双预算者
+③ 否则仍在①.5 的存活集里取 max(predicted_ttft/ttft_budget, predicted_tpot/tpot_budget) 最小者
 ④ 平局（比值差 ≤ tie_epsilon）再用：prefix saving 降序 → 预计排队等待升序
    → DRR 赤字降序 → 派发份额升序 → 实例 ID 升序（保证可复现）
 ⑤ prefix affinity **只能软奖励，不得覆盖明显的 TPOT/TTFT 违约**
 ```
 
+**①.5 为什么必须存在**：没有它时，只要快实例在某档只差 TPOT 一维，
+第 ② 步就一个候选都选不出来（实测两个实例上几乎每次决策都 `both_over_budget`），
+决策退化到第 ③ 步的**弱相对判据**——于是 TTFT 这一维彻底退出决策，
+慢实例只要"相对没更差"就能继续接活。①.5 把 TTFT 变成**参与决策的门**，
+而不是被 TPOT 一维掩盖的软偏好。
+
 第 ⑤ 条由第 ② 步的**分组**结构性保证：达标集合与违约集合分开，而
 prefix saving 只在第 ④ 步（同一集合内部）参与定序。
-**`signal_confidence = invalid` 的候选不得进入第 ② 步的达标集合**——无法证明
-它达标，就不能说它达标；但它仍可在第 ③ 步参与比较（**样本不足时不做负面
-推断**：不惩罚、不降槽位）。
+**`signal_confidence = invalid` 的候选不得进入第 ①.5 / ② 步的达标集合**——无法证明
+它达标，就不能说它达标。**样本不足时不做负面推断**：不惩罚、不降槽位——
+它仍在候选集里，并且当①.5 一个候选都留不下（退化为全部候选）时照常进入第 ③ 步比较。
 
 #### 排序键与量纲
 
@@ -1984,6 +2000,7 @@ m7-control 把尾保护的 `hold_ms` 语义收窄为"**有负载时**的最短�
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-27 | **缺陷 F1 修复（`serviceProjection` 三个量混用）+ 缺陷 F2 修复（`service_curve` 选择顺序插入 ①.5「TTFT 预算硬过滤」）。两者都由本机 10 分钟六面实测定位，并**改写了 §2 冻结表的两行**（`PredictedTTFTMS` 公式、选择顺序），是本表唯一一次顺序变更。**<br>① **F1 现象（实测遥测）**：`routecache_sched_prediction_error_ms` 均值按档为 ttft `long +24 925.4 ms` / `short +22 378.0` / `medium +21 268.1` / `xlong +13 646.4`，而 tpot 只有 `+8 ~ +22.7 ms` —— **预测的首字时间约 25 秒，实测约 0.2 秒，放大 ~120 倍**。数量核对：在途 ≈14 条 × ≈2065 token ≈ 28 906 × TPOT 8 ÷ 并行度 9.2 ≈ **25 135 ms**，与实测 `+24 925` 吻合到 **1%**。<br>② **F1 根因（三个语义错误叠在同一行）**：`servicecurve.go:1376` `floor := float64(s.effectiveTokensInflight(v))` → `:1377` `out.BacklogTokens = int64(floor)` → `:1531` `out.QueueWaitMS = float64(out.BacklogTokens) * out.PredictedTPOTMS / parallelism`。**(a) 口径错**：`effectiveTokensInflight` 是 M4 的**在途记账量**（prompt 估算 + 预留输出），其中 **prompt 分量全程计着**（`Advance` 只扣已生成输出），不是"排在本请求首字前面的积压"；**(b) 公式错**：`在途 token × TPOT ÷ 并行度` 算的是"**排空整条解码队列**"，即解码**完成**时刻，早已越过首字；**(c) 量混用**：同一个 `BacklogTokens` 既当首字等待、又供工作量维放大。该字段有 **9 个生产读取点**（`servicecurve.go:1531`、`eta.go:446/468`、`affinity_override.go:222/230`、`capacity.go:726`、`admission.go:478`、`scheduler.go:1678`），因此修复必须拆量而不是改数。<br>③ **F1 修法（拆成六个独立量）**：`TotalInflightTokens` = 原记账总量（**只**做账本与工作量维放大）；`BacklogTokens` 重新定义为在途**输出侧**（`cell.InflightOutputTokens`）；新增 `PrefillQueueWaitMS = max(0, 预计在途流数 − 拐点并发) × 预计 TPOT`；`PredictedTTFTMS = PrefillQueueWaitMS + PrefillMS + 开销`；新增 `PredictedDecodeFinishMS = (decode 积压 + 本请求输出) × TPOT ÷ 并行度`（把被删掉的那个量**放到它真正的语义位置上**）；`ProjectedLoad` 改用 decode 侧 + 本请求输出。<br>④ **F1 效果**：TTFT 预测误差 `long +24 925 → +262.9 ms`、`short +22 378 → +266.0 ms`；慢副本 **token 份额 17.38% → 4.77%**；池化 **TPOT P99 14.666 → 12.949 ms（比值 0.8414）**；池化 **TTFT P99 297.362 → 297.374 ms（未动——预测准确并不自动改善选择）**。<br>⑤ **F2 现象与根因**：`violation_total{reason="both_over_budget"}` 在**两个实例上几乎每次决策都成立**（mock-a 340/241/339/77、mock-b 152/41/54/66）⇒ 第 ② 步"优先同时满足双预算者"**恒选不出人**，决策退化到第 ③ 步 `max(两维比值)`；决策日志证实 `strategy="lowest_service_curve_slack"` 出现 1 337 次而 `tie_break_stable` 仅 6 次。后果是**只要快实例在某档只差 TPOT 一维**（实测 mock-a 616 次 `tpot_over_budget`），TTFT 这一维就在 ② 落空后**彻底退出决策**（③ 允许用一维已经很差的比值去换另一维略好的比值）。<br>⑥ **F2 修法**：在 ① 与 ② 之间插入 **①.5 `predicted_ttft_ms ≤ ttft_budget_ms` 硬过滤**；候选被全部滤掉时**退化为全部候选**（绝不返回空集，因此不会把本该 503 的负载变成新的 503 来源）；②③ 的评分与选择改在 `survivors` 上进行。<br>⑦ **F2 效果（同一 10 分钟、并发 48、精确重复轨迹）**：慢副本 **请求份额 0.25% / token 份额 0.79%**；池化 **TTFT P99 297.374 → 141.595 ms（比值 1.0015 → 0.4769）**、**TPOT P99 12.949 → 12.938 ms（0.8408）**；**0 失败 / 0 非200 / 0 零 token**；四档构成 Δpp **全为 0.0000**；精确缓存命中 1097/2400 = **45.7083%**；缓存正确性 **1097/1097 指纹一致、0 不一致**；TTFT 预测误差最终收敛到 **+4.1 ~ +34.9 ms**。<br>⑧ **配套文档**：`docs/final-phase/FROZEN-INTERFACES.md` §2 的两行（`PredictedTTFTMS` 公式与选择顺序）已在**同一次改动**里更新并附理由；两处均标注这是该表的**唯一一次顺序变更**。守卫与回归：`go vet ./internal/routing/...` 与 `go test ./internal/routing/... ./internal/api/... ./internal/registry/... ./internal/cache/... ./internal/config/...` 全部通过。 |
 | 2026-09-27 | **新增「后端能力适配层」（`capability.go` / `capability_adapters.go` / `capability_timings.go` + `capability_test.go`）。本层只做一件事：让「后端没有这个量」与「这个量恰好是 0」在类型上无法混淆。** ① **12 个通用能力信号**（`SignalID`）与其单位/`Kind`/方向/本机实测可达性见上文「后端能力适配层」小节；`AllSignalIDs` 顺序冻结，`ParseSignalID` 对拼错的名字返回 false 而不是静默接受。② **三态**：`SignalUnavailable`（**零值**；结构上就没有）/ `SignalInvalid`（本该有但本次读数不能用：采集失败、计数器回退、时间窗为零）/ `SignalAvailable`（**值为 0 时就是真零**）。③ **「缺席 ≠ 0」由类型强制**：`SignalValue` 字段全不导出、无裸 `float64` 访问器（`Float()` 返回两值 ⇒ `if sv.Float() < x` 编译不过）、结构体不可比较、`FloatOr(0)` 在生产代码里被源码扫描守卫禁止、`SignalValue{...}` 字面量只允许出现在 `capability.go`。④ **适配器缝**：`CapabilityAdapter`（`Kind` / `Profile` / `RateSpecs` / `Adapt`，`Adapt` 是纯函数）+ `RawBackendReport` + `RateDeriver`（累计计数器的区间增量，首次只建基线、回退与零时间窗判 `invalid`、**绝不产生负速率**）+ `CapabilityCollector`。已登记 `mock`（实测）/ `llamacpp`（实测）/ `vllm` / `sglang` / `deepseek`（后三者**只有声明**，`Verified=false`，`Adapt` 返回 `ErrCapabilityAdapterNotImplemented`）。⑤ **实测边界**：Mock 的 `vllm:kv_cache_usage_perc` 是**真零**（未跑请求时 `0.0000`）；llama.cpp `:9101` 的 `/props` 无 KV 句柄、`/metrics` 的 15 个系列里**零个 KV 量** ⇒ `kv_pressure` / `kv_bytes` / `kv_blocks` / `expert_pressure` 在 llama.cpp 上必须是 `unavailable`。⑥ **注入点**：`SetCapabilityProvider` / `CapabilitiesFor` / `ProjectRegistrySignals`（M4 既有 `Signals` 的只读投影）；`Scheduler.capProvider` 字段由本次新增。**唯一进入决策路径的一点**是 `Scheduler.kvUsageFor`——`kvPressureVerdict` 与 `kvPressurePenalty` 改走它（`capacity.go` 内两处、调用点一处）。**未注入提供者时逐字返回 M4 的原表达式**，因此全信号缺席时决策逐位不变（`TestAllSignalsAbsentKeepsDecisionsBitIdentical` 用 `math.Float64bits` 指纹在 A/B 两面比对 Pick 与 Explain；`TestCapabilityProviderMatchingM4KeepsDecisionsBitIdentical` 是加强版）。⑦ **逐请求计时**：`ParsePerRequestTimings` / `PerRequestTimings.Signals` / `SavedPrefillMS` / `PromptMSPerTokenWith` / `PureTPOTCrossCheck`；来源分列为 `response.timings` 与 `/metrics`（后者是进程级累计，只能取增量）。`PureTPOTCrossCheck` **只做交叉校验**，`DecodeObservation` 仍是唯一权威。⑧ **修一个量纲缺陷（负向用例已加）**：`prompt_n = 1` 时 `prompt_per_token_ms` 是**每请求固定开销**而不是边际单价，实测会产出 `1889 × 30.048 = 56,761 ms` 的「省下的 prefill」，而该请求 wall time 只有 251 ms；该负载下 `prompt_n=1` 是常态（前缀缓存常驻，命中率 99.95%）⇒ 新增 `TimingPolicy.MinPromptTokensForUnitRate`（默认 16）与可选的聚合边际单价兜底，**单价不可估计时返回 `unavailable` 而不是一个算出来的数**。⑨ **未改动**任何既有 `FilterReason` 字符串、`Strategy` 取值、指标名/标签、HTTP 契约、配置默认值与决策准则；`capacity.go` 的两处改动是**等价改写**（无提供者时表达式逐字相同）。⑩ 新增 `capability_test.go`（30 条）。**待办（跨模块，未自行处理）见上文「待办」四项**：`TimingPolicy` 的 M0 配置键、`CapabilityProvider` 的生产实现、`PerRequestTimings` 在 M11 流式收尾处的调用点、以及 `llamacpp:n_tokens_max` 的口径说明。 |
 | 2026-09-27 | **登记（非修复）：`clampEta` 的 `+Inf` 分支"会进遥测，但自身路径不可达"⇒ 登记 + 不改，并把可达性前提写成残留风险（依据上级裁决"两种结论都要给判据"）。** ① **会进遥测（判据：代码链 + 实测）**：`eta.go` 的 `clampEta` 对 `+Inf` 返回 `math.MaxFloat64 / 4`；`scheduler.go` 的 `b.EtaMS = clampEta(eta.EtaMS)`（Pick 与 Explain 两处）之后，Pick 路径 `scored[i].Cost = scored[i].EtaMS`、Explain 路径 `b.Cost = b.EtaMS` ⇒ 经 `internal/api/server.go` 候选行的 `Cost float64 \`json:"cost"\`` 出现在 **`?explain=` 的 `cost`** 字段（实测：`estimated_completion` 模式下 `cost == eta_ms`，两次请求 1600.50 / 1964.94，均为有限值）。`cost` **不在**访问日志的 `projectionKeys`（§2 十个键）里 ⇒ 只影响诊断接口，不影响访问日志与指标。② **但该分支不可达（判据：输入侧）**：`estimateEta` 在**缺信号**时返回 `res.EtaMS = 0`（零值，`Valid=false`）而**不是** `+Inf`（`eta.go`：`if !tpotValid || !prefillValid { res.Source = "none"; return res }`）；有效路径 `EtaMS = QueueMS + PrefillMS + DecodeMS` 三个分量均为有限量与有限样本的乘除，且 `capacity` 有 **≥ 1 的物理下界** ⇒ **估算器本身不产生非有限输入**。③ **结论：不修**（与 `servicecurve.go` 的 `out.MaxRatio = math.Inf(1)` 同一处置）。④ **残留风险（登记）**：若**上游样本**出现非有限值（`tpot` / `prefill` 来自 M4 的观测，M7 不复核其有限性），`clampEta` 会把 `MaxFloat64/4` 写进 `cost` 与 `eta_ms`；且 `clampEta` 在 `etaValid` 闸门**之前**执行，因此"该实例 ETA 无效"挡不住这个值。**若将来要修**：**不得照搬 A-1** 的 `costNoBudget = 1.0`——`clampEta` 是**逐候选**的，"无 ETA"折成小数会**排在真有 ETA 的候选之前**，改变选点方向；正确形态是"显式哨兵且**排序在后**"（保留一个大而有限的上界，或把"无 ETA"单列为一条排序规则 + 有效位）。**本轮不改。** ⑤ `servicecurve.go` 的 `out.MaxRatio = math.Inf(1)`（`projectService` 无效预测分支）**只写不读**（全仓另一处只是测试名），不污染遥测 ⇒ **登记 + 建议清理，本轮不改**。 |
 | 2026-09-27 | **缺陷 A-1 修复：`service_curve` 模式首请求的 `cost` 溢出（每个新进程的第一次请求必然出现）。** ① **现象（实测，全新进程第 1 次请求）**：候选行 `cost = 4.4942328371557893e+307`（即 `math.MaxFloat64 / 4`），而同一次请求的 `ttft_budget_ms` 与 `tpot_budget_ms` **都是 0** —— 按档基线还没预热完，没有任何一维可比。② **根因**：`applyBudgets` 在"两维预算都算不出来"时把 `max(Inf, Inf)` 换成 `math.MaxFloat64 / 4`（`+Inf` 的替身）当作排序键，而这个值**就是 `cost`**（`b.Cost = b.MaxSlackRatio`）。③ **处置**：新增具名常量 `costNoBudget = 1.0` 取代该哨兵——**有限、有界**，且这一格里**全部候选同值**（`ttftBudget`/`tpotBudget` 是每次 `applyBudgets` 对整个候选集算一次）⇒ 第 ③ 步 `max(比值) 最小者` 必然平局 ⇒ 由第 ④ 步的稳定次序决出，**选点结果与修前逐位一致**；变的只有遥测，不再吐出一个既不可比又不像错的数。"这次没有预算"由 `BudgetSource = none`（投影成 `budget_source="unavailable"`）与 `SignalConfidence = invalid` **显式**承载。④ **未改动**：比值计算本身、`ViolationReason` 的判定分支、选择顺序（冻结 §2 的四级顺序）一字未改；`CostUnit` 仍是 `ratio`。⑤ **同族发现（未修，仅报告）**：`internal/routing/eta.go` 的 `clampEta` 对 `+Inf` 仍返回 `math.MaxFloat64 / 4`，同一个 `cost` 遥测通道在 `estimated_completion` 模式下会看到同样的荒谬数；**不能**照搬本次的小值修法——`clampEta` 是**逐候选**的，"没有 ETA"的候选若被折算成一个很小的数会**排在真有 ETA 的候选之前**，改变选点方向。正确修法需要独立裁决（例如为"ETA 不可用"单独开一条排序规则）。⑥ **测试**：`servicecurve_test.go` 新增 `TestServiceCurveFirstRequestHasNoAbsurdCost`（全新调度器 + 空窗口 + 永不冻结基线 ⇒ 每个候选的 `cost` 必须有限且 ≥ −1e6/≤ 1e6）与 `TestServiceCurveNoBudgetKeepsSelectionOrderStable`（同输入两次运行选点与候选次序一致）。 |

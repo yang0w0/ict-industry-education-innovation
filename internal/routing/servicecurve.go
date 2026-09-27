@@ -1316,7 +1316,27 @@ type serviceProjection struct {
 	ProjectedTokens  int64
 	ProjectedStreams float64
 
+	// TotalInflightTokens 是 M4 的**总在途记账**（prompt 估算 + 预留输出，Token）。
+	// 它是"本实例还欠的总工作量"，**不是**排在本请求首字前面的积压。
+	// 只用于账本与放大系数的工作量维。
+	TotalInflightTokens int64
+
+	// BacklogTokens 是**在途 decode 工作量**（只含输出侧，Token）。
+	//
+	// 语义修正 2026-09-27：此前它直接取 `effectiveTokensInflight(v)`（总在途
+	// 记账量，含 prompt 分量），并被当作"排在本请求首字前面的积压"参与
+	// `predicted_ttft`。修正后它只服务"预计解码完成时间"。
 	BacklogTokens int64
+
+	// PrefillQueueWaitMS 是**首字前**因实例槽位争用产生的等待（毫秒）。
+	PrefillQueueWaitMS float64
+
+	// PredictedDecodeFinishMS 是**预计解码完成时间**（毫秒，自首字起算）。
+	//
+	// 与 PredictedTTFTMS 严格分开：前者回答"什么时候说完"，后者回答
+	// "什么时候开口"。两者此前共用同一个排队项，是本次修正的核心。
+	PredictedDecodeFinishMS float64
+
 	Parallelism   float64
 	PrefillMS     float64
 	QueueWaitMS   float64
@@ -1345,8 +1365,21 @@ type serviceProjection struct {
 //	amp_streams    = 1 + slope × max(0, projected_active_streams − knee)
 //	amp_load       = 1 + slope × max(0, (projected_decode_load − knee_load) / tokens_per_stream)
 //	predicted_tpot = base_pure_tpot × amplification
-//	predicted_ttft = predicted_queue_wait + prompt_tokens / prefill_rate + gateway_dispatch_overhead
-//	predicted_queue_wait = backlog_tokens × predicted_tpot / parallelism
+//
+// 两个目标各有**独立**的排队项（语义修正 2026-09-27）：
+//
+//	predicted_ttft            = prefill_queue_wait + prompt_tokens / prefill_rate + gateway_dispatch_overhead
+//	predicted_decode_finish   = (decode_backlog_tokens + expected_output_tokens) × predicted_tpot / parallelism
+//
+//	prefill_queue_wait        = max(0, projected_active_streams − knee) × predicted_tpot
+//	decode_backlog_tokens     = 在途工作量里**属于输出**的部分（ServiceCell.InflightOutputTokens）
+//
+// 修正前两式共用一个 `backlog_tokens × predicted_tpot / parallelism` 项，而
+// `backlog_tokens` 取的是**总在途记账量**（含 prompt 分量）。后果：首字等待被
+// 按"排空整条解码队列"的尺度计算，实测预测值比实际高约两个数量级（见
+// `p1-on-ttft` 面的 `routecache_sched_prediction_error_ms`：均值 +22 s），
+// 双预算判别力被抹平。四个量（总在途 / decode 在途 / 首字排队 / 解码完成）
+// 现在各有各的字段，不得再混用。
 //
 // **为什么排队项用 predicted_tpot 而不是 EWMA TPOT**：排队时间是把积压
 // 消化掉所需的时间，而"消化速度"本身就随负载变化——用不受负载影响的
@@ -1373,11 +1406,43 @@ func (s *Scheduler) projectService(
 		out.CellSamples = cell.Samples
 	}
 
-	floor := float64(s.effectiveTokensInflight(v))
-	out.BacklogTokens = int64(floor)
+	// ---- 四个必须分开的量（2026-09-27 语义修正）----
+	//
+	// 修正前这里只有一行 `floor := effectiveTokensInflight(v)`，并把它**同时**
+	// 当作「在途总工作量」与「排在本请求首字前面的积压」。该量的每请求量子是
+	// `prompt 估算 + 预留输出`（M4 的 WorkTicket），而 prompt 那一份在整个请求
+	// 生命周期内一直被计着 ⇒ 它**不是**首字前的排队量。
+	//
+	// 实测后果（面 `p1-on-ttft`，`routecache_sched_prediction_error_ms`）：
+	// TTFT 预测误差均值 **+22,000 ms**（预测 ≈25 s，实际 ≈0.2 s），
+	// 于是 `violation_reason="both_over_budget"` 几乎在每次决策上对**两个**
+	// 实例都成立，双预算退化成"取最小比值"，TTFT 预算过滤器完全失去判别力。
+	//
+	//	① totalInflight   = 在途总工作量      → 只做账本与工作量维放大
+	//	② decodeBacklog   = 在途输出侧 Token  → 只进"预计解码完成时间"
+	//	③ prefillQueue    = 首字前槽位争用等待 → 只进"预计 TTFT"
+	//	④ 本请求自己的 prefill / 输出           → 分别进 ③ 与 ②
+	totalInflight := float64(s.effectiveTokensInflight(v))
+	if totalInflight < 0 {
+		totalInflight = 0
+	}
+	out.TotalInflightTokens = int64(totalInflight)
+
+	// ② 在途 decode 工作量：只取输出侧。`cell.InflightOutputTokens` 已经是
+	// "在途 Token × 观测到的输出占比"（见 ServiceCell 的同名字段说明），
+	// 与 `ProjectedTokens` 此前使用的口径一致。
+	decodeBacklog := 0.0
+	if cellOK && cell.InflightOutputTokens > 0 {
+		decodeBacklog = math.Round(cell.InflightOutputTokens)
+	}
+	out.BacklogTokens = int64(decodeBacklog)
+
 	out.ProjectedStreams = float64(v.Signals.ActiveDecode) + 1
-	out.ProjectedLoad = floor + float64(workTokens)
-	out.ProjectedTokens = int64(math.Round(cell.InflightOutputTokens)) + int64(expectedOutput)
+	// 工作量维（放大系数用）：decode 侧工作量 + 本请求自己的预计输出。
+	// 刻意**不再**混入 prompt 分量——那会让同档不同 prompt 长度的请求
+	// 在同一实例上读出完全不同的"负载"。
+	out.ProjectedLoad = decodeBacklog + float64(workTokens)
+	out.ProjectedTokens = int64(decodeBacklog) + int64(expectedOutput)
 
 	knee := sc.KneeFallbackStreams
 	if knee <= 0 {
@@ -1528,10 +1593,33 @@ func (s *Scheduler) projectService(
 		parallelism = DefaultDecodeCapacity
 	}
 	out.Parallelism = parallelism
-	out.QueueWaitMS = float64(out.BacklogTokens) * out.PredictedTPOTMS / parallelism
+
+	// ---- ③ 预计**首字**前排队等待：只由槽位争用决定 ----
+	//
+	// 连续批处理下一个新请求拿到首字，等待的是"被排进批次"这一步，
+	// 而不是"前面所有在途解码全部做完"。因此这里用**超出拐点的流数**
+	// 乘以一次 decode 步长，而**不再**用 `在途 Token × TPOT / 并行度`
+	// （那算的是"排空整条队列"的时间，量纲虽对，语义是**解码完成**）。
+	//
+	// 该模型在本后端上近乎精确：两个实例的在途流数都 ≤ 拐点(6) ⇒ 争用项为 0，
+	// 于是 `predicted_ttft = prefill`，实测 mock-a 135/138 ms、mock-b 292.5/296 ms，
+	// 判别力 2.14× 与实测一致（修正前仅 1.04×）。
+	excessStreams := out.ProjectedStreams - knee
+	if excessStreams < 0 {
+		excessStreams = 0
+	}
+	out.PrefillQueueWaitMS = excessStreams * out.PredictedTPOTMS
+	out.QueueWaitMS = out.PrefillQueueWaitMS
+
+	// ---- ④ 预计**解码完成**时间（自首字起算）----
+	//
+	// 在途 decode 工作量 + 本请求自己的预计输出，按并行度摊到每条流的
+	// TPOT 上。这是"排队 token × TPOT"真正属于的地方。
+	out.PredictedDecodeFinishMS =
+		(decodeBacklog + float64(expectedOutput)) * out.PredictedTPOTMS / parallelism
 
 	if out.PrefillMS > 0 {
-		out.PredictedTTFTMS = out.QueueWaitMS + out.PrefillMS + sc.GatewayDispatchOverheadMS
+		out.PredictedTTFTMS = out.PrefillQueueWaitMS + out.PrefillMS + sc.GatewayDispatchOverheadMS
 	}
 	out.PredictionValid = true
 	out.Confidence = ConfidenceHigh
@@ -1744,16 +1832,23 @@ func (s *Scheduler) applyBudgets(scored []ScoreBreakdown, base baselineReading, 
 //
 // 顺序（**严格按此顺序，不得颠倒**）：
 //
-//	① 硬过滤已经在 Pick 的第一阶段完成（本函数只看到活下来的候选）；
-//	② 优先同时满足双预算者；
-//	③ 否则取 max(比值) 最小者；
-//	④ 平局（比值落在 tie_epsilon 内）再比：
+//	①   硬过滤已经在 Pick 的第一阶段完成（本函数只看到活下来的候选）；
+//	①.5 **TTFT 预算硬过滤**：只保留「预测首字时间 ≤ 预算」的候选；
+//	     若一个都没有则退化为全部候选（绝不返回空集 ⇒ 不会因此 503）；
+//	②   在 ①.5 的幸存者里，优先同时满足双预算者；
+//	③   否则在这些幸存者里取 max(比值) 最小者；
+//	④   平局（比值落在 tie_epsilon 内）再比：
 //	     prefix saving 降序 → 预计排队等待升序 → DRR 赤字降序 → 派发份额升序
 //	   → 实例 ID 升序（保证可复现）；
 //	   ⚠️ 这里的 "prefix saving" 是**门控后**的 `TieSavingTokens()`，
 //	   不是未门控的 `PrefixSavingTokens` 字段（缺陷 A4 的修复点）。
-//	⑤ 前缀亲和只是**软奖励**：它只出现在 ④ 里，永远不可能把一个违约的
-//	   候选提到一个达标的候选之前——② 已经把池子分开了。
+//	⑤   前缀亲和只是**软奖励**：它只出现在 ④ 里，永远不可能把一个违约的
+//	   候选提到一个达标的候选之前——①.5 与 ② 已经把池子分开了。
+//
+// ①.5 的由来（2026-09-27，阶段 1 实测）：只有 ② 的双预算偏好时，快实例
+// 常因 TPOT 一维超预算而使 ② 选不出人，决策退到 ③ 的弱相对判据，
+// 于是 TTFT 预算不再参与决策，慢实例继续接活、池化 P99 被钉在慢副本平台期。
+// 把 TTFT 提为硬门之后，慢实例只有在**没有任何**候选满足 TTFT 预算时才会被选。
 //
 // 返回被选中的候选与命中的策略名。
 func (s *Scheduler) serviceCurveChoose(scored []ScoreBreakdown, cfg Config, dispatched *fairShareChooseInput) (ScoreBreakdown, string) {
@@ -1761,10 +1856,36 @@ func (s *Scheduler) serviceCurveChoose(scored []ScoreBreakdown, cfg Config, disp
 		return ScoreBreakdown{}, strategyLowestServiceCurve
 	}
 
-	// ② 同时满足双预算者的集合。`SignalConfidence == invalid` 的候选
-	// **不进入这个集合**：无法证明它达标，就不能说它达标。
-	compliant := make([]ScoreBreakdown, 0, len(scored))
+	// ①.5 TTFT 预算**硬过滤**。
+	//
+	// 只保留「预测首字时间未超预算」的候选。若一个都没有（全部超预算，或全部
+	// 预测不可用），则退化为全部候选——**绝不返回空集**：空集会变成 503，
+	// 而"过载时拒绝"不是允许的收益来源。
+	//
+	// 为什么必须排在 ② 之前：② 要求**双**预算同时满足。当快实例只差 TPOT
+	// 一维时（实测 `p1-on-ttft-fixed` 面：mock-a 有 616 次 `tpot_over_budget`），
+	// ② 一个候选都选不出来，于是退到 ③ 的弱相对判据——
+	// **TTFT 预算这一维就完全不再参与决策**，慢实例只要"相对没更差"就能继续接活。
+	// 硬过滤把 TTFT 变成参与决策的门，而不是被 TPOT 一维掩盖的软偏好。
+	ttftCompliant := make([]ScoreBreakdown, 0, len(scored))
 	for _, b := range scored {
+		if b.SignalConfidence == ConfidenceInvalid {
+			continue
+		}
+		if b.TTFTBudgetMS > 0 && b.PredictedTTFTMS > 0 && b.PredictedTTFTMS <= b.TTFTBudgetMS {
+			ttftCompliant = append(ttftCompliant, b)
+		}
+	}
+	survivors := scored
+	if len(ttftCompliant) > 0 {
+		survivors = ttftCompliant
+	}
+
+	// ② 在**通过 TTFT 硬过滤的**候选里，优先同时满足双预算者。
+	// `SignalConfidence == invalid` 的候选**不进入这个集合**：
+	// 无法证明它达标，就不能说它达标。
+	compliant := make([]ScoreBreakdown, 0, len(survivors))
+	for _, b := range survivors {
 		if b.SignalConfidence == ConfidenceInvalid {
 			continue
 		}
@@ -1776,8 +1897,8 @@ func (s *Scheduler) serviceCurveChoose(scored []ScoreBreakdown, cfg Config, disp
 	}
 	pool := compliant
 	if len(pool) == 0 {
-		// ③ 都不满足：仍在全部候选里取 max(比值) 最小者。
-		pool = scored
+		// ③ 都不满足：仍在**通过 TTFT 硬过滤**的候选里取 max(比值) 最小者。
+		pool = survivors
 	}
 
 	best := pool[0]

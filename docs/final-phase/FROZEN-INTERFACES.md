@@ -67,7 +67,7 @@ type DecodeObservation struct {
 
 | 字段 | 类型 | 语义 |
 |---|---|---|
-| `PredictedTTFTMS` / `predicted_ttft_ms` | float64 | `queue_wait + prompt_tokens/prefill_rate + dispatch_overhead` |
+| `PredictedTTFTMS` / `predicted_ttft_ms` | float64 | `prefill_queue_wait + prompt_tokens/prefill_rate + dispatch_overhead`。**2026-09-27 修正（缺陷 F1）**：`prefill_queue_wait = max(0, 预计在途流数 − 拐点并发) × 预计 TPOT`；**不是** `在途 token × TPOT ÷ 并行度`——后者算的是「排空整条解码队列」（即解码**完成**时刻，已越过首字），且分子用的是**含 prompt 分量**的记账量。配套把三个量拆开：`BacklogTokens` = 在途**输出侧** token（`cell.InflightOutputTokens`）、`TotalInflightTokens` = 原记账总量 `effectiveTokensInflight`（只供账本与工作量维放大）、新增 `PrefillQueueWaitMS` 与 `PredictedDecodeFinishMS`。实测：修正前 TTFT 预测误差 **+24 925 ms**（预测 ≈25 s、实测 ≈0.2 s，放大 **~120 倍**），修正后 **+4.1 ~ +34.9 ms** |
 | `PredictedTPOTMS` / `predicted_tpot_ms` | float64 | 来自 `service_curve` |
 | `TTFTBudgetMS` / `ttft_budget_ms` | float64 | `0.70 × baseline_ttft_p99(tier)` |
 | `TPOTBudgetMS` / `tpot_budget_ms` | float64 | `0.80 × baseline_pure_tpot_p99(tier)` |
@@ -79,6 +79,8 @@ type DecodeObservation struct {
 | `ProjectedDecodeLoad` / `projected_decode_load` | float64 | 供 `service_curve` 与服务曲线同量纲 |
 
 **选择顺序（冻结，不得改）**：① 硬过滤（健康/模型/上下文/硬准入）→ ② 优先**同时**满足双预算者 → ③ 否则取 `max(predicted_ttft/ttft_budget, predicted_tpot/tpot_budget)` **最小**者 → ④ 平局再用 prefix saving / queue wait / fair-share / aging → ⑤ **prefix affinity 只能软奖励，不得覆盖明显的 TPOT/TTFT 违约**。
+
+> **2026-09-27 修正（缺陷 F2，本表唯一一次顺序变更）**：在 ① 与 ② 之间插入 **①.5「`predicted_ttft_ms ≤ ttft_budget_ms` 硬过滤」**（候选被全部滤掉时**退化为全部候选**，因此绝不产生空集、不会因此 503）。理由是实测出来的：② 要求**同时**满足双预算，而快实例常常**只差 TPOT 一维**越界，于是 ② **恒选不出人**（实测 `violation_total{reason="both_over_budget"}` 在每次决策上都成立），决策退化到 ③，而 ③ 的 `max(两维比值)` 允许「用一维已经很差的比值去换另一维略好的比值」⇒ **TTFT 这一维在 ② 落空之后彻底退出决策**。修正后同一面的慢副本 **token 份额 17.38% → 0.79%**、池化 **TTFT P99 297.4 ms → 141.6 ms（比值 1.0015 → 0.4769）**，零失败零取消。**② ③ 从此只在 `survivors`（①.5 的产出）上评分**，因此这条插入项是**语义变更**，不是实现细节。
 
 ---
 

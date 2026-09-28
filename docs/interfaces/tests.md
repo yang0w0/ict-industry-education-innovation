@@ -32,7 +32,7 @@ pwsh -File tests/run-all.ps1                   # 功能回归（约 1 分钟）
 pwsh -File tests/run-all.ps1 -IncludeBenchmark  # 外加压测资产（约 10 分钟）
 ```
 
-**前提**：`deploy/start.ps1` 已在另一个终端启动服务（或手动启动 mock + gateway）。
+**前提**：`deploy/start.ps1` 已在另一个终端启动服务（或手动启动 mock + gateway）。默认 `config.dev.yaml` 以 L3 `enforce` 启动，须先按 M15 的本地 L3 profile 准备 Qdrant、Embedding 和 Reranker；命名消融配置才可关闭 L3。
 
 **为什么压测资产默认不跑**：它们会重启网关、改后端参数、清空缓存，属于「有副作用的实验」而不是「功能回归」。混在一起会让「跑一遍确认没坏」变得又慢又不可预期。
 
@@ -149,6 +149,7 @@ pwsh -File tests/structure-gate.ps1
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-27 | 默认 `config.dev.yaml` 的 E2E 回归前置条件改为 L3 依赖已就绪；不再把关闭 L3 的运行当作常规回归环境。 |
 | 2026-09-23 | 新增决赛现场预检与 A/C 对照脚本：计分 Baseline 直接指向 OpenAI 兼容后端，不使用仓库的轮询转发器；默认每面 10 分钟、50/50 固定轨迹、交替顺序，并保存配置、后端参数和轨迹 hash。没有外部后端冷态重置证据时结果明确标记为不可计分。 |
 | 2026-09-23 | 决赛证据链收口：`ablation-attribution.ps1` 默认使用 4 个前缀且拒绝单前缀，逐轮和汇总同时记录 TTFT/TPOT 的 P50、P99、均值；缓存口径改为精确响应 `HIT`、SingleFlight `MERGED`、免后端推理三项，禁止把前两者混称为命中。该脚本仍属有副作用的手工专项，不加入默认回归。 |
 | 2026-09-23 | CI 的第 3 步新增 `verify_project_plan_sync.py`：校验 L1/L2 缓存策略的契约文档、方案生成源、同步清单与正式 DOCX 属于同一次生成，阻止材料口径漂移。 |

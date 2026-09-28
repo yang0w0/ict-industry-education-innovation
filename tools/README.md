@@ -18,10 +18,13 @@
 | `loadgen/` | 主压测器。逐请求记录 TTFT / TPOT / 路由实例 / 缓存状态，支持开环速率模式与固定轨迹回放 |
 | `baseline/` | 加权轮询基线网关，用于消融对照。**必须保持「笨」**——任何让它变聪明的改动都会摧毁它的用途 |
 | `semantic-eval/` | ECHO-32 黑盒验收器：对独立 holdout 计算 precision、误命中率、查询 P95 与净收益 |
+| `semantic-dataset/` | ECHO-32 主数据集的内容源、生成器、只读校验器与槽位黄金锚点 |
 | `documents/` | 交付材料与报告生成 |
 | `structurecheck/` | 结构校验：总纲与模块接口文档的必需章节、源码边界声明头、agent 薄壳、Markdown 链接与锚点 |
 
 `loadgen` 的固定“重复请求”只服务于 L1/L2 精确缓存的可重复对照；L3 的语义相近请求、改写与硬负例必须使用 `semantic-eval/` 的独立数据集验证，不能混用两种命中率。
+
+`data/semantic-cache/echo32-acceptance.jsonl` 是由 `semantic-dataset/` 生成的 576 行主验收集。提交涉及 L3 槽位或语料的变动前，运行 `python -X utf8 tools/semantic-dataset/build_dataset.py --check`、`python -X utf8 tools/semantic-dataset/validate_dataset.py` 与 `go test ./tools/semantic-eval/...`；完整口径见 `docs/interfaces/tooling.md`。
 
 ## 结构校验
 

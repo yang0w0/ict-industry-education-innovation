@@ -85,13 +85,13 @@
 | 位置 | 细节 |
 | --- | --- |
 | 上游超时 | `cfg.Upstream.ResponseHeaderTimeoutMS > 0` 时用配置值，否则用 `config.DefaultUpstreamResponseHeaderTimeout`（60s） |
-| 模型名/adapter 登记 | 遍历 `cfg.Models[].Endpoints[]`，调 `col.SetModelName` 与 `col.SetMetricsSource`；`metrics_adapter` 为空时回落 `collector.AdapterAuto` |
+| 模型名/adapter/标签过滤登记 | 遍历 `cfg.Models[].Endpoints[]`，调 `col.SetModelName` 与 `col.SetMetricsSource`；`metrics_adapter` 为空时回落 `collector.AdapterAuto`。同时将 M0 的 `collector.metrics_label_filters` 原样注入 M5；M12 不解释其标签语义。 |
 | 决策日志 | `cfg.Routing.LogDecisions == nil \|\| *cfg.Routing.LogDecisions`（**nil 视为开启**） |
 | 亲和共享 | **只在 `cache.enabled && cache.l2.driver == redis` 时**创建共享后端 |
 | L1 条件准入 | `cache.l1.admission` 逐字段覆盖 `cache.DefaultL1AdmissionOptions()`；未配置保留保守默认值，显式 `enabled:false` 用作无条件写 L1 的消融基线 |
 | 缓存 policy 覆盖 | `cfg.Cache.Policy != nil` 时逐字段覆盖 `cache.DefaultPolicy()` |
 | 熔断阈值 | 经 `registry.BreakerConfig{...}` 传入，值来自 `cfg.BreakerSettings()` |
-| 调度权重 | 从 `cfg.Routing.Weights` 填入 `routing.Weights`；**权重全为 0 说明 YAML 没写 routing 段**，此时用 `routing.DefaultWeights()` |
+| 调度权重 | 从 `cfg.Routing.Weights` 填入 `routing.Weights`；`tpot_normalize_ms` 同步填入 M7；**权重全为 0 说明 YAML 没写 routing 段**，此时用 `routing.DefaultWeights()` |
 | `CumulativeShareMargin` | 用指针判空：`!= nil` 才覆盖；缺失时沿用 M7 的默认值 0（关闭）。 |
 | `round_robin` | 只记一条 warn 日志，**不构造**注册中心/调度器/采集器 |
 
@@ -166,8 +166,11 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-27 | 装配 M0 的 `routing.weights.tpot` 和 `routing.tpot_normalize_ms` 到 M7；样例默认权重为 0，不改变现有基线路由。 |
+| 2026-09-27 | 同步常规运行配置默认启用 ECHO-32 enforce：M12 继续仅在 M0 的完整依赖校验后装配；真机与初赛配置缺少依赖时同样在监听前失败。 |
 | 2026-09-23 | L3 生产装配在 HTTP 服务构造前调用 M8 `ProbeSemantic`，以固定无业务数据探针校验 Embedding、Qdrant collection 和重排 API；检查失败退出码 1，绝不监听后再依赖 failure-open 掩盖部署故障。 |
-| 2026-09-23 | L3 生产配置默认启用 `enforce`：M12 仅在 M0 已完整校验的依赖配置下装配；缺失依赖使启动失败，不允许将 failure-open 误作部署成功。`config.dev.yaml` 的离线关闭仅限本机无语义基础设施的开发用途。 |
+| 2026-09-26 | 装配 M0 的 `collector.metrics_label_filters` 到 M5；仅搬运配置，不引入 Mock 特例或指标解析逻辑。 |
+| 2026-09-23 | L3 生产配置默认启用 `enforce`：M12 仅在 M0 已完整校验的依赖配置下装配；缺失依赖使启动失败，不允许将 failure-open 误作部署成功。开发配置的历史离线关闭定位已由 2026-09-27 的默认启用规则取代。 |
 | 2026-09-23 | 将 M0 的 `cache.l3` 映射为 M8 `SemanticOptions`，并用根 `ctx` 启动 profile worker；启动日志记录是否启用及 shadow/enforce 模式。 |
 | 2026-09-23 | 缓存装配后激活所有配置模型的 `cache_revision`，并启动 M8 跨副本 L1 失效订阅协程；全部仍由根 `ctx` 管理。 |
 | 2026-09-22 | 修复 D9：`CumulativeShareMargin` 的缺省语义明确为沿用 M7 默认值 0（关闭）。 |

@@ -141,6 +141,115 @@ func TestSemanticSlotsRejectDifferentCacheLayersAndNegatedIntent(t *testing.T) {
 	}
 }
 
+func TestSemanticAnchorsKeepParaphrasesButRejectDifferentSubjects(t *testing.T) {
+	if !semanticAnchorCompatible("失败的请求最多重试 2 次，对吗？", "重试次数上限是 2 次吗？") {
+		t.Fatal("同一重试意图的改写必须保留为候选")
+	}
+	if !semanticAnchorCompatible("这个字段在 v3 中被改名了，对吗？", "从 v3 开始字段名就不一样了吗？") {
+		t.Fatal("同一字段改名意图的中文改写必须保留为候选")
+	}
+	if semanticAnchorCompatible("失败的请求最多重试 3 次，对吗？", "熔断器连续失败 3 次后就会打开，对吗？") {
+		t.Fatal("不同业务对象不能只因向量和数字相近就共享语义答案")
+	}
+	if semanticAnchorCompatible("开通企业账号要缴 200 元押金，对吗？", "退款金额上限是 100 元，对吗？") {
+		t.Fatal("不同金额业务对象必须拒绝回放")
+	}
+	if semanticAnchorOverlap("缓存穿透和缓存雪崩有什么区别？", "L2 缓存的 TTL 是多少？") >= 2 {
+		t.Fatal("泛化缓存主题不能以一个词面重合通过主题身份围栏")
+	}
+}
+
+func TestSemanticSlotsUseTypedValuesForECHO32HardNegatives(t *testing.T) {
+	cases := []struct {
+		name, seed, negative string
+	}{
+		{"amount", "退款最多能退 100 元吗？", "退款金额上限是 100 美元，对吗？"},
+		{"amount-context", "企业账号押金是 200 元吗？", "SLA 违约每天赔 200 元吗？"},
+		{"date", "v1 的停用时间是 2026 年 3 月 31 日吗？", "v1 接口在 2026 年 6 月 30 日下线，对吗？"},
+		{"unit", "一次请求的 token 上限是 1000 吗？", "单次请求最多 1000 个字符，对吗？"},
+		{"endpoint", "缓存状态接口是 /debug/cache 吗？", "缓存管理接口是 /debug/l3，对吗？"},
+		{"model", "该节点的 GPU 是 A100 吗？", "这个实例用的是 H100 显卡，对吗？"},
+		{"tier", "该客户的售后等级是金牌吗？", "这个租户享受银牌支持，对吗？"},
+		{"entity", "该模块的归属团队是调度组吗？", "这个模块由缓存组负责，对吗？"},
+		{"product", "产品名是 RouteCache Gateway 吗？", "产品名是 SmartRoute Gateway，对吗？"},
+		{"duration-unit", "L2 缓存容量上限是 512 兆字节，对吗？", "L2 缓存容量上限是 512 吉字节，对吗？"},
+		{"named-model", "重排用的是 bge-reranker-base，对吗？", "重排用的是 bge-reranker-large，对吗？"},
+		{"named-entity", "这个网关的上游是 vllm-server，对吗？", "这个网关的上游是 mock-backend，对吗？"},
+		{"rate-window", "网关吞吐上限是 200 请求每秒，对吗？", "网关吞吐上限是 200 请求每分钟，对吗？"},
+		{"billing-denominator", "计费单价是 0.5 元每百万 token，对吗？", "计费单价是 0.5 元每千 token，对吗？"},
+		{"bare-version", "这个缺陷在 2.1.4 修复了吗？", "这个缺陷在 2.1.5 修复了吗？"},
+		{"field", "这个字段在 v3 中被改名了吗？", "这个接口在 v3 中被改名了吗？"},
+		{"header", "响应头 X-Cache-Layer 会返回缓存层吗？", "响应头 X-Cache-Status 会返回缓存层吗？"},
+		{"cache-order", "缓存读取顺序是先 L1 再 L2 吗？", "缓存读取顺序是先 L2 再 L3 吗？"},
+		{"storage-model", "这个实例使用 NVMe 存储吗？", "这个实例使用 SATA 存储吗？"},
+		{"priority", "该请求优先级是 P0 吗？", "该请求优先级是 P1 吗？"},
+		{"vendor", "向量数据存储在 Qdrant 吗？", "向量数据存储在 Redis 吗？"},
+		{"namespace", "Prometheus 指标前缀是 routecache_ 吗？", "Prometheus 指标前缀是 maas_ 吗？"},
+		{"env-prefix", "环境变量前缀是 MAAS_GATEWAY_ 吗？", "环境变量前缀是 GATEWAY_ 吗？"},
+		{"method", "模型管理接口用 POST 方法，对吗？", "模型管理接口用 PUT 方法，对吗？"},
+		{"miss-is-not-polarity", "未命中的请求会被写进知识库，对吗？", "未命中的请求不会被写进知识库，对吗？"},
+		{"reply-scope", "shadow 模式不会改变返回给用户的结果吗？", "shadow 模式不会改变后端的队列深度吗？"},
+		{"reply-action", "shadow 模式会改变返回给用户的结果吗？", "shadow 模式会直接回放给用户吗？"},
+		{"quantifier", "重试只对幂等请求生效，对吗？", "重试不只对幂等请求生效，对吗？"},
+		{"dashboard-name", "Grafana 看板名是 routecache-dashboard，对吗？", "Grafana 看板名是 routecache-detail，对吗？"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !slotConflict(extractSlots(tc.seed), extractSlots(tc.negative)) {
+				t.Fatalf("ECHO-32 hard negative must be rejected: seed=%#v negative=%#v", extractSlots(tc.seed), extractSlots(tc.negative))
+			}
+		})
+	}
+	if got := extractSlots("检查网关是否健康用 /healthz 吗？")["negation"]; got != "false" {
+		t.Fatalf("question word 是否 must not become a negation: %q", got)
+	}
+	if got := extractSlots("影子模式只记录、不影响真实响应吗？")["negation"]; got != "true" {
+		t.Fatalf("不影响必须表达否定断言: %q", got)
+	}
+	if got := extractSlots("在 shadow 下用户拿到的还是原来的答案吧？")["negation"]; got != "true" {
+		t.Fatalf("还是原来的答案必须表达不改变的否定断言: %q", got)
+	}
+}
+
+func TestMatchingSpecificSlotsContributesOnlyTypedEvidence(t *testing.T) {
+	if !matchingSpecificSlots(extractSlots("v3 的字段名变了吗？"), extractSlots("字段在 v3 被重命名了吗？")) {
+		t.Fatal("一致的版本/字段槽位必须成为正向证据")
+	}
+	if matchingSpecificSlots(extractSlots("失败后重试 3 次吗？"), extractSlots("熔断器失败 3 次打开吗？")) {
+		t.Fatal("裸数量不能作为跨主题语义回放的正向证据")
+	}
+}
+
+func TestSemanticPromptScopeAndSignalSeparation(t *testing.T) {
+	makeInput := func(prompt string) SemanticInput {
+		raw, _ := json.Marshal([]map[string]string{
+			{"role": "system", "content": prompt},
+			{"role": "user", "content": "Explain the RouteCache plan."},
+		})
+		return SemanticInput{TenantID: "tenant-a", Model: "demo", ModelRevision: "r1", NormalizedMessages: raw}
+	}
+	a := semanticEntryFrom(makeInput("Use approved knowledge base."), "kb-r1", 128)
+	b := semanticEntryFrom(makeInput("Answer only in JSON."), "kb-r1", 128)
+	if sameSemanticFence(a, b) {
+		t.Fatal("different system/developer prompts must not share L3 entries")
+	}
+	if a.Evidence != "" || a.Session != "" || a.Question == "" {
+		t.Fatalf("system prompt must be scope only, not evidence/session: %+v", a)
+	}
+}
+
+func TestSemanticHTTPClientIsReusedPerEndpointAndTimeout(t *testing.T) {
+	service := SemanticServiceOptions{Endpoint: "http://semantic-client-test", Timeout: time.Second}
+	first := semanticHTTPClient(service)
+	if second := semanticHTTPClient(service); second != first {
+		t.Fatal("the same L3 dependency must reuse its keep-alive HTTP client")
+	}
+	service.Timeout = 2 * time.Second
+	if changed := semanticHTTPClient(service); changed == first {
+		t.Fatal("a different timeout must not inherit another dependency budget")
+	}
+}
+
 func TestSemanticDecisionFastPathRequiresScoreMarginAndCompatibleSlots(t *testing.T) {
 	q := semanticEntry{Slots: extractSlots("What is the L2 TTL?")}
 	opts := SemanticOptions{Score: SemanticScoreOptions{Threshold: .8, Margin: .05}}
@@ -151,6 +260,28 @@ func TestSemanticDecisionFastPathRequiresScoreMarginAndCompatibleSlots(t *testin
 	_, _, ok = semanticDecision(q, []semanticCandidate{{entry: semanticEntry{Slots: extractSlots("What is the L1 TTL?")}, score: .99}}, opts)
 	if ok {
 		t.Fatal("关键槽位冲突时不得走快速路径")
+	}
+}
+
+func TestSemanticEnforceSkipsRerankForBelowThresholdCandidate(t *testing.T) {
+	service := semanticTestService(t)
+	defer service.Close()
+	o := newSemanticTestOrchestrator(t, service.URL, "enforce")
+	o.semantic.opts.Score.Threshold = .999999
+	o.semantic.opts.Score.Margin = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go o.RunSemantic(ctx)
+
+	in := semanticTestInput("tenant-a", "Explain RouteCache Gateway.")
+	o.StoreSemantic(in, []byte(`{"answer":"cached"}`), "application/json")
+	waitForSemanticStore(t, o)
+	got := o.LookupSemantic(context.Background(), semanticTestInput("tenant-a", "What is RouteCache Gateway?"))
+	if got.Hit {
+		t.Fatalf("below-threshold candidate must not be replayed: %+v", got)
+	}
+	if got.Failed || got.TimedOut {
+		t.Fatalf("weak candidate should short-circuit without a dependency failure: %+v", got)
 	}
 }
 

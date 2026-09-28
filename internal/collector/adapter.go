@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -54,6 +55,10 @@ type VLLMAdapter struct {
 	// ModelName 用于带 model_name 标签的过滤。
 	// 一台 vLLM 进程可承载多个模型，不过滤会把别的模型的负载算到本实例头上。
 	ModelName func(inst registry.InstanceView) string
+
+	// LabelFilters overrides the default model_name filter. nil preserves the
+	// default; a non-nil empty map explicitly reads all label variants.
+	LabelFilters map[string]string
 }
 
 func (VLLMAdapter) Name() string { return "vllm" }
@@ -103,7 +108,7 @@ func (a VLLMAdapter) Scrape(_ context.Context, inst registry.InstanceView, body 
 	}
 
 	if !hasAnyField(out) {
-		return out, fmt.Errorf("未解析到任何 vLLM 指标（检查后端是否暴露 vllm:* 指标）")
+		return out, fmt.Errorf("未解析到任何 vLLM 指标（检查后端是否暴露 vllm:* 指标；%s）", describeLabelFilters(filters))
 	}
 	return out, nil
 }
@@ -112,6 +117,16 @@ func (a VLLMAdapter) Scrape(_ context.Context, inst registry.InstanceView, body 
 // model_name；一旦知道实例的后端模型名，就绝不能退回无标签读取，
 // 否则同一进程承载多个模型时会把其他模型的负载混进当前实例。
 func (a VLLMAdapter) labelFilters(inst registry.InstanceView) map[string]string {
+	if a.LabelFilters != nil {
+		if len(a.LabelFilters) == 0 {
+			return nil
+		}
+		filters := make(map[string]string, len(a.LabelFilters))
+		for key, value := range a.LabelFilters {
+			filters[key] = value
+		}
+		return filters
+	}
 	if a.ModelName == nil {
 		return nil
 	}
@@ -119,6 +134,22 @@ func (a VLLMAdapter) labelFilters(inst registry.InstanceView) map[string]string 
 		return map[string]string{"model_name": modelName}
 	}
 	return nil
+}
+
+func describeLabelFilters(filters map[string]string) string {
+	if len(filters) == 0 {
+		return "未启用标签过滤"
+	}
+	keys := make([]string, 0, len(filters))
+	for key := range filters {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, key+"="+filters[key])
+	}
+	return "标签过滤 " + strings.Join(parts, ",")
 }
 
 // ------------------------------------------------------------- llama.cpp

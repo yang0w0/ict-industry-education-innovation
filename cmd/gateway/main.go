@@ -457,6 +457,7 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 		GPU:             cfg.Routing.Weights.GPU,
 		Concurrency:     cfg.Routing.Weights.Concurrency,
 		EWMATTFT:        cfg.Routing.Weights.EWMATTFT,
+		TPOT:            cfg.Routing.Weights.TPOT,
 		Queue:           cfg.Routing.Weights.Queue,
 		ContextMismatch: cfg.Routing.Weights.ContextMismatch,
 		PrefixAffinity:  cfg.Routing.Weights.PrefixAffinity,
@@ -466,6 +467,9 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 	}
 	if cfg.Routing.TTFTNormalizeMS > 0 {
 		sc.TTFTNormalizeMS = cfg.Routing.TTFTNormalizeMS
+	}
+	if cfg.Routing.TPOTNormalizeMS > 0 {
+		sc.TPOTNormalizeMS = cfg.Routing.TPOTNormalizeMS
 	}
 	if cfg.Routing.QueueNormalize > 0 {
 		sc.QueueNormalize = cfg.Routing.QueueNormalize
@@ -495,6 +499,7 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 	healthInterval, metricsInterval := cfg.CollectorIntervals()
 	colCfg.HealthInterval = healthInterval
 	colCfg.MetricsInterval = metricsInterval
+	colCfg.MetricsLabelFilters = append([]string(nil), cfg.Collector.MetricsLabelFilters...)
 	col := collector.New(colCfg, reg, breakerCfg, logger)
 
 	return reg, sched, col, nil

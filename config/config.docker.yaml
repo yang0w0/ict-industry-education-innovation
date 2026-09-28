@@ -59,12 +59,14 @@ routing:
     gpu: 0.25               # 显存/计算水位
     concurrency: 0.25       # 当前并发占比
     ewma_ttft: 0.20         # 近期首 Token 延迟（EWMA 平滑）
+    tpot: 0.00              # TPOT 感知实验项；默认关闭
     queue: 0.15             # 后端排队深度
     context_mismatch: 0.15  # 上下文长度不匹配度
     prefix_affinity: 0.20   # 前缀亲和奖励（成本函数中为减项）
   ewma_alpha: 0.2
   max_concurrency_per_instance: 32
   ttft_normalize_ms: 3000
+  tpot_normalize_ms: 50
   queue_normalize: 16
   tie_epsilon: 0.02
   hysteresis_bonus: 0.0
@@ -87,6 +89,7 @@ breaker:
 collector:
   health_interval_ms: 3000  # 健康探测周期
   metrics_interval_ms: 5000 # 负载指标采集周期
+  metrics_label_filters: ["model_name=mock"] # compose Mock 的 vllm:* 标签值
 
 # ---- 前缀亲和（Prefix Cache 协同）----
 # 对应赛题点名的机制：推理层负责 KV 复用，网关负责把同前缀请求送回同一实例。

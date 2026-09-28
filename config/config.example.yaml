@@ -98,12 +98,14 @@ routing:
     gpu: 0.25
     concurrency: 0.25
     ewma_ttft: 0.20
+    tpot: 0.00 # TPOT 感知实验项；默认关闭
     queue: 0.15
     context_mismatch: 0.15
     prefix_affinity: 0.20
   ewma_alpha: 0.2
   max_concurrency_per_instance: 64
   ttft_normalize_ms: 3000
+  tpot_normalize_ms: 50
   queue_normalize: 16
   tie_epsilon: 0.02
   hysteresis_bonus: 0.0
@@ -118,6 +120,9 @@ breaker:
 collector:
   health_interval_ms: 3000
   metrics_interval_ms: 5000
+  # 本样例的端点是 Mock；真 vLLM 通常应删除此项，使用默认的
+  # model_name=backend_model 精确过滤，避免多模型进程的负载串扰。
+  metrics_label_filters: ["model_name=mock"]
 
 # 前缀亲和只是一项受负载门控的软奖励，不保证粘连到同一实例。
 prefix:

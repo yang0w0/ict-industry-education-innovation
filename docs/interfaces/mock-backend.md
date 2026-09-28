@@ -30,6 +30,7 @@
 | --- | --- | --- |
 | `-addr` | `127.0.0.1:9001` | 监听地址 |
 | `-node-id` | `mock-1` | 节点标识，写入日志与指标标签 |
+| `-model-name` | `mock` | 写入全部 `vllm:*` 指标的 `model_name` 标签；可设为网关 `backend_model`，默认保留历史 `mock` 值。 |
 | `-base-latency-ms` | 120 | 首 Token 前的固定时延（prefill 开销） |
 | `-tpot-ms` | 8 | 每个输出 Token 的耗时 |
 | `-tokens-min` / `-tokens-max` | 20 / 80 | 每次生成的 Token 数范围 |
@@ -74,7 +75,7 @@
 
 ### 暴露的 Prometheus 指标
 
-指标名与 vLLM 保持一致，M5 的 `VLLMAdapter` 直接解析它们（`model_name` 标签参与过滤）：
+指标名与 vLLM 保持一致，M5 的 `VLLMAdapter` 直接解析它们（`model_name` 标签参与过滤）。`-model-name` 只改变标签值，不改变指标名或 Mock 的时延模型；本地样例也可以通过 `collector.metrics_label_filters: ["model_name=mock"]` 与历史默认值对齐。
 
 | 指标名 | 类型 | 被 M5 映射为 |
 | --- | --- | --- |
@@ -136,4 +137,5 @@
 | 日期 | 变更 |
 | --- | --- |
 | 2026-09-22 | 修复 D11：容量默认值与代码、README、部署启动器和初赛压测统一为 `queue-threshold=16` / `max-inflight=200`。 |
+| 2026-09-26 | 新增 `-model-name`，让 Mock 的 `vllm:*` 标签可与网关 `backend_model` 对齐；默认 `mock` 保持既有实验输出不变。 |
 | 2026-09-20 | 首次编写。冻结契约：18 个命令行参数及其默认值；4 条 HTTP 接口 + 5 个 `/admin` 操作；暴露的 5 个 `vllm:*` 指标名（M5 的 `VLLMAdapter` 直接依赖）；`/admin/config` 必须在返回值里暴露全部曲线相关参数；`/admin/reset` 必须同时清统计与前缀缓存，且在有在途请求时返回 409；网关侧不得为 Mock 写特例分支。 |

@@ -57,10 +57,12 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 | `GET /v1/models` | 业务密钥 | 模型列表，兼容 `client.models.list()` |
 | `GET /healthz` | **无** | 进程存活。只检查网关自身 |
 | `GET /readyz` | **无** | 就绪检查。至少一个模型有候选实例 |
-| `GET /debug/instances` | 管理密钥 | 实例实时信号与熔断状态 |
-| `GET /debug/cache` | 管理密钥 | 缓存分层统计 |
-| `GET /debug/affinity` | 管理密钥 | 亲和目录统计 |
-| `GET /debug/ratelimit` | 管理密钥 | 限流统计 |
+| `GET /debug/instances` | 业务密钥 | 实例实时信号与熔断状态 |
+| `POST /debug/instances?action=reset` | 管理密钥 | 清空实例、熔断、EWMA 与调度派发历史；这是全局状态变更 |
+| `GET /debug/cache` | 业务密钥 | 缓存分层统计 |
+| `POST /debug/cache?action=reset` | 管理密钥 | 清空缓存、亲和目录与统计；这是全局状态变更 |
+| `GET /debug/affinity` | 业务密钥 | 亲和目录统计 |
+| `GET /debug/ratelimit` | 业务密钥 | 限流统计 |
 | `GET /metrics` | **无**（标准实践是网络层隔离） | Prometheus 抓取。**仅 `EnableMetrics` 后注册** |
 | `GET/POST/DELETE /admin/models` | 管理密钥 | 运行时模型管理 |
 | `POST /admin/reload` | 管理密钥 | 从配置文件声明式热加载拓扑 |
@@ -72,8 +74,8 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 | --- | --- | --- |
 | `GET /v1/models` | GET | 405 |
 | `GET /healthz`、`GET /readyz` | GET | 405 |
-| `GET /debug/instances` | GET | — |
-| `GET /debug/cache`、`/debug/affinity`、`/debug/ratelimit` | GET | — |
+| `/debug/instances`、`/debug/cache` | GET；另支持 `POST?action=reset` | 其它方法 405；reset 必须管理密钥 |
+| `/debug/affinity`、`/debug/ratelimit` | GET | 其它方法 405 |
 | `/v1/chat/completions` | POST | 405 |
 | `/admin/models` | GET / POST / DELETE | 405 |
 | `/admin/reload` | POST | 405 |
@@ -323,6 +325,8 @@ const maxRetries = 1  // 最多重试 1 次（即总共 2 次尝试）
 
 `recordRequestMetrics(fields, start)` 由 `defer` 在处理器返回时调用，**保证无论是正常返回、错误返回还是 panic 恢复后，指标都被记录一次**。漏记会让 QPS 与错误率长期偏低，而监控数据偏低比偏高更危险——它会掩盖真实故障。
 
+流式请求完整收到 `[DONE]` 后，M11 只在末尾 `usage` 可用、输出 Token 数大于 1 时，将实测 TPOT（不含首 Token）随请求收尾写入 M4；它不改变 HTTP 响应、不会以 SSE 分片数代替 Token 数，也不会把失败或取消请求作为 TPOT 样本。
+
 ### 请求体处理的两条约定
 
 | 约定 | 原因 |
@@ -353,9 +357,11 @@ const maxRetries = 1  // 最多重试 1 次（即总共 2 次尝试）
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-27 | 完整流式响应在有效 `usage` 下将实测 TPOT 传给 M4 的 `OnRequestEndWithTiming`；仍沿用既有 M2 TPOT 观测，缺失样本不估算、不影响响应契约。 |
 | 2026-09-23 | 在既有精确缓存未命中分支接入 M8 ECHO-32：L3 命中仍使用既定 `HIT` 状态与 `X-Cache-Layer: L3`，shadow 只写脱敏分数诊断，依赖异常 failure-open。 |
 | 2026-09-23 | L3 查询后返回 `X-Semantic-Query-Ms`，并写同名脱敏访问日志字段，供黑盒验收测量查询 P95；不影响 OpenAI 响应体。 |
 | 2026-09-23 | 运行时模型变更接入 M8 版本围栏：`cache_revision` 变化先激活后发布配置，删除模型会退休其缓存版本；回滚通过恢复 revision 后 reload 完成，旧在途请求不得回填。 |
+| 2026-09-26 | `/debug/cache?action=reset` 与 `/debug/instances?action=reset` 改为管理密钥鉴权；读取诊断继续使用业务密钥。reset 会改变全局缓存、熔断、EWMA 与派发状态，不能由任意业务调用方触发。 |
 | 2026-09-22 | 修复 D6、D10：失败收尾调用 M2 的实例错误计数接口；响应头、日志与 Prometheus 的 `cache_status` 统一为大写枚举。 |
 | 2026-09-22 | `/debug/cache` 的透传统计新增 `l1_admissions` / `l1_rejected`，用于观察 M8 的条件准入，不改变业务 HTTP 接口与响应头。 |
 | 2026-09-20 | 首次编写。冻结契约：`New` + 5 个 `Enable*` 的注入式装配且「未装配即降级」；`Handler()` 必须在全部装配后调用；13 条路由及其鉴权与允许方法；响应头 `X-Request-Id`/`X-Backend-Id`/`X-Route-Strategy`/`X-Cache-Status`/`Retry-After` 与命中时的 `X-Cache-Layer`/`Age`/原样 `Content-Type`；`X-Cache-Status` 六个大写取值；租户身份四级优先级且不可伪造；管理密钥与业务密钥分离、`allow_admin_with_api_key` 默认 false；9 类 `APIError.type` 到 HTTP 状态码的映射与 14 个错误构造器的 `code`；`maxRetries = 1`、仅 502/503/504 可重试、不含 500、判定顺序不可颠倒、流式开始后不重试；499 表示客户端取消且不计失败；`/admin/models` 仅进程内生效（`persisted: false`）、`/admin/reload` 为声明式；亲和观察必须在推理成功后；`affinityProvider` 按请求体缓存前缀哈希且空 body 不写缓存。 |

@@ -49,12 +49,14 @@ routing:
     gpu: 0.25               # 显存/计算水位
     concurrency: 0.25       # 当前并发占比
     ewma_ttft: 0.20         # 近期首 Token 延迟（EWMA 平滑）
+    tpot: 0.00              # TPOT 感知实验项；默认关闭，先以固定轨迹验证
     queue: 0.15             # 后端排队深度
     context_mismatch: 0.15  # 上下文长度不匹配度
     prefix_affinity: 0.20   # 前缀亲和奖励（成本函数中为减项）
   ewma_alpha: 0.2           # EWMA 平滑系数，越大越贴近瞬时值
   max_concurrency_per_instance: 32
   ttft_normalize_ms: 3000   # TTFT 归一化上界
+  tpot_normalize_ms: 50     # TPOT 归一化上界（毫秒/token）
   queue_normalize: 16       # 队列深度归一化上界
   tie_epsilon: 0.02         # 分差在此区间内用加权随机打散
   hysteresis_bonus: 0.0     # 迟滞奖励，>0 可减少决策抖动
@@ -68,6 +70,7 @@ breaker:
 collector:
   health_interval_ms: 3000  # 健康探测周期
   metrics_interval_ms: 5000 # 负载指标采集周期
+  metrics_label_filters: ["model_name=mock"] # 本地 Mock 的 vllm:* 标签值
 
 # ---- P3 前缀亲和（Prefix Cache 协同）----
 # 对应赛题原文点名的机制。推理层的 KV 复用由 vLLM 完成（需开启
@@ -143,7 +146,8 @@ cache:
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
     # 本机 holdout 校准值：总分来自四项证据，重排只决定候选次序；关键槽位冲突一律回源。
-    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.75, margin: 0.02}
+    # 0.65 仅在类型化槽位既参与拒绝又参与正向证据，并以独立 test 集复验后启用。
+    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.65, margin: 0.02}
     embedding: {endpoint: "http://127.0.0.1:18081/v1/embeddings", model: "BAAI/bge-small-zh-v1.5", api_key: "", timeout_ms: 3000}
     vector_store: {driver: "qdrant", address: "http://127.0.0.1:6333", collection: "routecache-l3-dev", api_key: ""}
     reranker: {endpoint: "http://127.0.0.1:18082/rerank", model: "BAAI/bge-reranker-base", api_key: "", timeout_ms: 3000}

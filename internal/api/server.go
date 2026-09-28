@@ -299,7 +299,7 @@ func (s *Server) handleDebugAffinity(w http.ResponseWriter, r *http.Request) {
 // 这是对照实验的基础设施：每一轮压测必须从同一状态开始，
 // 否则前一轮遗留的条目会让后一轮的命中率虚高、两轮不可比。
 func (s *Server) handleDebugCache(w http.ResponseWriter, r *http.Request) {
-	if err := s.authorize(r); err != nil {
+	if err := s.authorizeDebugRequest(r); err != nil {
 		WriteError(w, err)
 		return
 	}
@@ -937,6 +937,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 //
 // 失败只影响错误率（用于熔断判定），不影响延迟估值。
 func (s *Server) finishRequest(inst *registry.Instance, ttftMS float64, failed bool) {
+	s.finishRequestWithTiming(inst, ttftMS, 0, failed)
+}
+
+// finishRequestWithTiming 在已有 TTFT 收尾语义上附带成功流式请求的 TPOT 样本。
+// TPOT 仅由流末 usage 推导；缺失或失败时必须传 0，不能用分片数猜测。
+func (s *Server) finishRequestWithTiming(inst *registry.Instance, ttftMS, tpotMS float64, failed bool) {
 	if inst == nil {
 		return
 	}
@@ -949,7 +955,7 @@ func (s *Server) finishRequest(inst *registry.Instance, ttftMS float64, failed b
 		// 只记失败，不喂延迟样本。
 		// 传入 ttftMS=0 会被 OnRequestEnd 理解为"没有有效延迟样本"，
 		// 但仍会更新错误率与在途计数。
-		inst.OnRequestEnd(alpha, 0, true)
+		inst.OnRequestEndWithTiming(alpha, 0, 0, true)
 		inst.MarkRequestFailure(s.breakers)
 		if s.metrics != nil {
 			view := inst.Snapshot()
@@ -958,7 +964,7 @@ func (s *Server) finishRequest(inst *registry.Instance, ttftMS float64, failed b
 		return
 	}
 
-	inst.OnRequestEnd(alpha, ttftMS, false)
+	inst.OnRequestEndWithTiming(alpha, ttftMS, tpotMS, false)
 	inst.MarkRequestSuccess(s.breakers)
 }
 
@@ -1068,8 +1074,8 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 
 	// finish 统一收尾，保证每条返回路径都更新实例信号。
 	// 漏掉任何一条都会让 EWMA 与在途计数永久漂移，属于最难排查的一类 bug。
-	finish := func(ttft float64, failed bool) {
-		s.finishRequest(inst, ttft, failed)
+	finish := func(ttft, tpotMS float64, failed bool) {
+		s.finishRequestWithTiming(inst, ttft, tpotMS, failed)
 		if decision != nil {
 			fields["route_explain"] = decision.Explain()
 			fields["route_strategy"] = decision.Strategy
@@ -1116,20 +1122,20 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 	// 输出 Token 数取自流末尾的 usage 分片。拿不到 usage 时**不记录** TPOT，
 	// 而不是用分片数近似：分片边界是实现细节，用它算出的 TPOT 不具备
 	// 跨引擎可比性，写进报告会误导结论。
-	recordStreamMetrics := func(ttft float64) {
+	recordStreamMetrics := func(ttft float64) float64 {
 		if !collector.usageSeen {
-			return
+			return 0
 		}
 		if s.metrics != nil {
 			model, _ := fields["model"].(string)
 			s.metrics.RecordTokens(model, collector.promptTokens, collector.completionTokens)
 		}
 		if collector.completionTokens <= 1 || ttft <= 0 {
-			return
+			return 0
 		}
 		genMS := float64(time.Since(start).Milliseconds()) - ttft
 		if genMS <= 0 {
-			return
+			return 0
 		}
 		tpotMS := genMS / float64(collector.completionTokens-1)
 		fields["tpot_ms"] = tpotMS
@@ -1138,6 +1144,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			backendID, _ := fields["backend_id"].(string)
 			s.metrics.ObserveTPOT(model, backendID, time.Duration(tpotMS*float64(time.Millisecond)))
 		}
+		return tpotMS
 	}
 
 	// releaseJoin 确保 leader 在任何异常退出路径上都唤醒等待者。
@@ -1166,19 +1173,19 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				fields["status"] = statusClientClosedRequest
 				fields["terminal"] = "client_canceled"
 				releaseJoin(errors.New("leader 的客户端已断开"))
-				finish(firstTokenMS, false)
+				finish(firstTokenMS, 0, false)
 				return
 			}
 			flusher.Flush()
 			if backend.IsSSEDone(line) {
 				fields["status"] = http.StatusOK
 				flushCache()
-				recordStreamMetrics(firstTokenMS)
+				tpotMS := recordStreamMetrics(firstTokenMS)
 				// 流式响应完整结束：登记前缀亲和。
 				if !upstreamFailed {
 					s.observeAffinity(reqBody, endpointID, fields)
 				}
-				finish(firstTokenMS, upstreamFailed)
+				finish(firstTokenMS, tpotMS, upstreamFailed)
 				return
 			}
 			if len(strings.TrimSpace(string(line))) > 0 {
@@ -1197,7 +1204,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				fields["status"] = statusClientClosedRequest
 				fields["terminal"] = "client_canceled"
 				releaseJoin(errors.New("上游请求被取消"))
-				finish(firstTokenMS, false)
+				finish(firstTokenMS, 0, false)
 				return
 			}
 			if errors.Is(err, io.EOF) {
@@ -1211,7 +1218,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				fields["status"] = http.StatusOK
 				fields["warning"] = "上游未发送 [DONE] 标记"
 				releaseJoin(errors.New("上游未发送 [DONE] 标记"))
-				finish(firstTokenMS, true)
+				finish(firstTokenMS, 0, true)
 				return
 			}
 			// 上游读取出错：补发错误事件。此时状态码已无法更改。
@@ -1226,7 +1233,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			fields["status"] = http.StatusBadGateway
 			fields["error"] = err.Error()
 			releaseJoin(err)
-			finish(firstTokenMS, true)
+			finish(firstTokenMS, 0, true)
 			return
 		}
 	}
@@ -1376,7 +1383,7 @@ func (s *Server) explainRouting(w http.ResponseWriter, model string) {
 //
 // 需要鉴权：实例地址属于内部拓扑信息，不应匿名暴露。
 func (s *Server) handleDebugInstances(w http.ResponseWriter, r *http.Request) {
-	if err := s.authorize(r); err != nil {
+	if err := s.authorizeDebugRequest(r); err != nil {
 		WriteError(w, err)
 		return
 	}
@@ -1555,6 +1562,17 @@ func (s *Server) authorize(r *http.Request) *APIError {
 		return ErrInvalidAPIKey()
 	}
 	return nil
+}
+
+// authorizeDebugRequest keeps read-only diagnostics available to the business
+// key, but treats reset as an administrative state mutation. A reset clears
+// cache, breaker, EWMA, and dispatch history, so accepting an ordinary tenant
+// key would let a caller perturb all other tenants' experiments and routing.
+func (s *Server) authorizeDebugRequest(r *http.Request) *APIError {
+	if r.Method == http.MethodPost && r.URL.Query().Get("action") == "reset" {
+		return s.authorizeAdmin(r)
+	}
+	return s.authorize(r)
 }
 
 // authorizeAdmin 校验管理接口（/admin/*）的调用者。

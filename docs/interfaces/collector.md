@@ -40,6 +40,7 @@
 | `HealthPath` | `/health` | 健康端点路径 |
 | `MaxMetricsBytes` | 1 MiB | 限制单次指标响应体大小，防止异常后端拖垮网关 |
 | `MetricsAdapter` | 空（等价 `auto`） | 全局默认 adapter；单实例可用 `SetMetricsSource` 覆盖 |
+| `MetricsLabelFilters` | 空 | 覆盖 vLLM 的标签筛选：空时已知实例按 `model_name=backend_model` 过滤；`标签=值` 用显式口径；`*` 显式不过滤。 |
 
 **默认值一致性**：`cmd/gateway` 用 `cfg.CollectorIntervals()` 覆盖前两项，其默认值（3s / 5s）与 `DefaultConfig()` 一致，不构成漂移。
 
@@ -62,6 +63,7 @@
 | `(Collector) Stats() (probes, failures int64)` | 累计探测次数与失败次数 |
 | `(Collector) MetricsFieldStats() (valid, total int64)` | **字段级**有效率统计 |
 | `(Collector) AdapterUsage() map[string]int64` | 各 adapter 实际被使用的次数（返回副本） |
+| `(Collector) LabelFilters() (map[string]string, bool)` | 返回标签过滤覆盖的副本；第二个返回值 false 表示未配置覆盖、正在使用默认 `backend_model` 口径。 |
 
 **`Run` 的前置条件**：必须在调用前用 `SetModelName` / `SetMetricsSource` 登记每个实例。未登记时 vLLM 的 `model_name` 标签过滤会失效——一台机器承载多个模型时会把别的模型的负载算到当前实例头上。
 
@@ -123,6 +125,8 @@ vLLM adapter 只接受成对的 `prefix_cache_hits` / `prefix_cache_queries`（�
 
 vLLM 已知实例的后端模型名时，GPU、运行数、队列及全部前缀计数器都必须带 `model_name` 过滤；不得在过滤失败后回退到无标签读数，否则多模型同进程部署会把其他模型的负载混入当前实例。
 
+当后端的标签值与 `backend_model` 不一致时，M0 的 `collector.metrics_label_filters` 可显式覆盖该口径；例如本地 Mock 默认发布 `model_name="mock"`。覆盖仍是同一条 vLLM 解析路径，不得在网关中加入任何 Mock 特例。`*` 只能显式关闭过滤，未配置绝不等价于不过滤。
+
 ### 副作用
 
 | 行为 | 说明 |
@@ -150,3 +154,4 @@ vLLM 已知实例的后端模型名时，GPU、运行数、队列及全部前缀
 | --- | --- |
 | 2026-09-20 | 首次编写。冻结契约：健康探测与负载采集为两条独立循环且失败后果不同；`Run` 阻塞且立即先跑一轮；`Run` 前必须用 `SetModelName` / `SetMetricsSource` 登记；adapter 解析顺序为实例级 → 全局 → auto 探测；解析不出的字段不得写成 0 而必须用 `registry.None[T]()` 的无效位；采集失败保留旧值并降置信度、按实例去重告警一次；`MetricsFieldStats` 为字段级累计计数且部分字段永久无效属预期；`DefaultConfig` 的 3s/5s/2s/2s/1MiB 取值。 |
 | 2026-09-23 | 校准 vLLM 前缀缓存真实信号：成对采集同源 hits / queries counter，已知模型时所有 vLLM 指标严格按 `model_name` 过滤；计数器重置由 M4 的增量命中率语义处理。 |
+| 2026-09-26 | 支持 M0 注入的显式 vLLM 标签过滤覆盖与 `LabelFilters` 诊断接口；默认严格 `backend_model` 过滤不变，`*` 是唯一关闭过滤的显式写法。 |

@@ -1,10 +1,16 @@
 # Changelog
 
+- 常规运行配置统一默认启用 ECHO-32（L3）`enforce`：真机单/双副本与初赛配置改用必填环境变量提供知识版本、Embedding、Qdrant 和 Reranker，查询预算保持 80ms；只有明确命名的 L1/L2 消融基线仍关闭 L3。
+
 本文件遵循 Keep a Changelog 的结构，并采用语义化版本管理。
 
 ## [Unreleased]
 
 ### Added
+
+- 新增默认关闭的 TPOT 感知路由实验项：网关仅从成功流式响应的真实 usage 计算并平滑每 Token 时延；配置 `routing.weights.tpot: 0` 保持原调度基线，正权重须先经固定轨迹 A/B 验证。
+
+- 新增 ECHO-32 的受控 576 行验收语料、生成器、结构/槽位自检和支持 calibration/test 分区的 HTTP 黑盒验收器；正式门禁同时检查 recall、precision、错误命中率、查询 P95 与冷态净收益。
 
 - 完成缓存一致性闭环：`models[].cache_revision` 成为版本权威来源；版本切换先安装缓存围栏，拒绝旧在途请求回写；Redis L2 通过 Pub/Sub 定向失效各副本 L1。恢复目标 revision 后 reload 即可安全回滚，并补齐单元与可选真实 Redis 跨副本测试。
 
@@ -37,6 +43,9 @@
 - `tests/README.md`、`deploy/README.md`、`tools/README.md` 顶部补模块边界声明；`tools/README.md` 增补结构校验的用法。
 
 ### Fixed
+
+- L3 语义缓存新增 system/developer `prompt_scope` 双重围栏，并以类型化关键槽位比较金额、日期、单位、版本、层级、接口、型号、产品、等级、实体、专有值和否定；避免将提示词误作证据，或跨关键取值回放答案。
+- 调试缓存/实例 reset 改为必须使用管理密钥；Mock 指标标签可由 `collector.metrics_label_filters` 显式对齐，避免默认示例因 `model_name` 不一致而丢弃所有 vLLM 指标。
 
 - 完成 D1–D11 契约偏差修复：补齐配置样例、统一 Go module 命名、记录实例错误、规范 GPU 比例指标与缓存状态枚举、修正上下文预算单位和默认值说明，并统一 Mock 容量参数为 `queue-threshold=16` / `max-inflight=200`；相关看板、脚本、测试和接口文档同步更新。
 - 修正文档联系表工具在归档后的默认制品目录，并拒绝相对输入路径。

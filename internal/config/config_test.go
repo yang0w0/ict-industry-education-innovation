@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -70,6 +71,50 @@ models:
 	}
 	if got := cfg.Models[0].CacheRevision; got != "weights-2026-09-23" {
 		t.Errorf("cache_revision 应保持配置原值，实际 %q", got)
+	}
+}
+
+func TestCollectorMetricsLabelFilters(t *testing.T) {
+	cfg, err := Load(writeTemp(t, validConfig+`
+collector:
+  metrics_label_filters: ["model_name=mock", "node=mock-a"]
+`))
+	if err != nil {
+		t.Fatalf("加载标签过滤配置失败: %v", err)
+	}
+	if got := cfg.Collector.MetricsLabelFilters; len(got) != 2 || got[0] != "model_name=mock" {
+		t.Fatalf("标签过滤配置未保留: %#v", got)
+	}
+
+	_, err = Load(writeTemp(t, validConfig+`
+collector:
+  metrics_label_filters: ["not-a-filter"]
+`))
+	if err == nil || !strings.Contains(err.Error(), "metrics_label_filters") {
+		t.Fatalf("非法标签过滤应被拒绝，实际错误: %v", err)
+	}
+}
+
+func TestRoutingTPOTSettings(t *testing.T) {
+	cfg, err := Load(writeTemp(t, validConfig+`
+routing:
+  weights:
+    tpot: 0.35
+  tpot_normalize_ms: 40
+`))
+	if err != nil {
+		t.Fatalf("加载 TPOT 路由配置失败: %v", err)
+	}
+	if cfg.Routing.Weights.TPOT != 0.35 || cfg.Routing.TPOTNormalizeMS != 40 {
+		t.Fatalf("TPOT 路由配置未按预期加载: %+v", cfg.Routing)
+	}
+
+	_, err = Load(writeTemp(t, validConfig+`
+routing:
+  tpot_normalize_ms: -1
+`))
+	if err == nil || !strings.Contains(err.Error(), "tpot_normalize_ms") {
+		t.Fatalf("负 TPOT 归一化上界应被拒绝，实际错误: %v", err)
 	}
 }
 
@@ -147,6 +192,63 @@ cache:
 	}
 	if cfg.Cache.L3 == nil || !cfg.Cache.L3.Enabled || cfg.Cache.L3.Mode != "shadow" || cfg.Cache.L3.RerankCandidates != 5 {
 		t.Fatalf("L3 语义缓存配置未按预期加载: %+v", cfg.Cache.L3)
+	}
+}
+
+func TestOperationalConfigsDefaultToL3Enforce(t *testing.T) {
+	for key, value := range map[string]string{
+		"ROUTCACHE_L3_KNOWLEDGE_REVISION":                "kb-r1",
+		"ROUTCACHE_L3_EMBEDDING_ENDPOINT":                "http://127.0.0.1:8100",
+		"ROUTCACHE_L3_EMBEDDING_MODEL":                   "bge-m3",
+		"ROUTCACHE_L3_QDRANT_ADDRESS":                    "http://127.0.0.1:6333",
+		"ROUTCACHE_L3_QDRANT_COLLECTION":                 "routecache-l3",
+		"ROUTCACHE_L3_RERANKER_ENDPOINT":                 "http://127.0.0.1:8101",
+		"ROUTCACHE_L3_RERANKER_MODEL":                    "bge-reranker-v2-m3",
+		"MAAS_GATEWAY_FINAL_SEMANTIC_KNOWLEDGE_REVISION": "kb-r1",
+		"MAAS_GATEWAY_FINAL_EMBEDDING_ENDPOINT":          "http://127.0.0.1:8100",
+		"MAAS_GATEWAY_FINAL_EMBEDDING_MODEL":             "bge-m3",
+		"MAAS_GATEWAY_FINAL_EMBEDDING_API_KEY":           "",
+		"MAAS_GATEWAY_FINAL_QDRANT_ADDR":                 "http://127.0.0.1:6333",
+		"MAAS_GATEWAY_FINAL_QDRANT_COLLECTION":           "routecache-l3",
+		"MAAS_GATEWAY_FINAL_QDRANT_API_KEY":              "",
+		"MAAS_GATEWAY_FINAL_RERANKER_ENDPOINT":           "http://127.0.0.1:8101",
+		"MAAS_GATEWAY_FINAL_RERANKER_MODEL":              "bge-reranker-v2-m3",
+		"MAAS_GATEWAY_FINAL_RERANKER_API_KEY":            "",
+		"MAAS_GATEWAY_LLAMA_MODEL":                       "llama-model.gguf",
+	} {
+		t.Setenv(key, value)
+	}
+
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("无法定位配置测试文件")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	cases := []struct {
+		name   string
+		budget int
+	}{
+		{name: "config.dev.yaml", budget: 3000},
+		{name: "config.example.yaml", budget: 80},
+		{name: "config.docker.yaml", budget: 80},
+		{name: "config.preliminary.yaml", budget: 80},
+		{name: "config.real.yaml", budget: 80},
+		{name: "config.real.replica.yaml", budget: 80},
+		{name: "final.example.yaml", budget: 80},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load(filepath.Join(root, "config", tc.name))
+			if err != nil {
+				t.Fatalf("加载常规配置失败: %v", err)
+			}
+			if cfg.Cache.L3 == nil || !cfg.Cache.L3.Enabled || cfg.Cache.L3.Mode != "enforce" {
+				t.Fatalf("常规配置必须默认启用 L3 enforce，实际: %+v", cfg.Cache.L3)
+			}
+			if cfg.Cache.L3.QueryBudgetMS != tc.budget {
+				t.Fatalf("L3 查询预算应为 %dms，实际 %dms", tc.budget, cfg.Cache.L3.QueryBudgetMS)
+			}
+		})
 	}
 }
 

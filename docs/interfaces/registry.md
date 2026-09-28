@@ -51,6 +51,7 @@
 | --- | --- | --- |
 | `OnRequestStart()` | M11 | 在途数 +1，总请求数 +1 |
 | `OnRequestEnd(alpha float64, ttftMS float64, failed bool)` | M11 | 在途数 −1，更新 EWMA |
+| `OnRequestEndWithTiming(alpha, ttftMS, tpotMS float64, failed bool)` | M11 | 在途数 −1，更新 TTFT 与 TPOT EWMA；`tpotMS=0` 表示无可比流式样本 |
 | `OnRequestEndCanceled()` | M11 | 在途数 −1，**不计失败、不动 EWMA**。用于客户端主动断开 |
 | `MarkProbeSuccess(cfg BreakerConfig)` | M5 | 主动探测成功 → 可能关闭熔断 |
 | `MarkProbeFailure(cfg BreakerConfig, reason string)` | M5 | 主动探测失败 → 可能打开熔断 |
@@ -182,6 +183,7 @@ type TopologyDiff struct {
 | `MetricsConfidence` | 0~1 | 负载信号可信度 |
 | `MetricsStaleReason` | 字符串 | 最近一次采集失败原因 |
 | `EWMATTFTMS` | **毫秒** | 平均首 Token 延迟。⚠️ M11 传给 M2 前要 `/1000` |
+| `EWMATPOTMS` / `EWMATPOTSamples` | **毫秒/token** / 个 | 成功流式请求、且上游提供 usage 时才更新的 decode 时延 EWMA；无样本必须回退集群中位数，不能将 0 当空闲。 |
 | `EWMAErrorRate` | 0~1 | 错误率 |
 | `EWMASamples` | 个 | **为 0 时上层必须用集群中位数，不能用 0 当延迟** |
 | `LastSampleAt` | 时刻 | 用于识别「信号饥饿」：长时间没收到请求的实例，EWMA 停留在很久前的观测上 |
@@ -227,5 +229,6 @@ type TopologyDiff struct {
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-27 | 新增 `OnRequestEndWithTiming`、TPOT EWMA 与集群 TPOT 中位数。只有成功流式请求且有 usage 时写入；失败、取消和未知样本都不污染延迟信号。 |
 | 2026-09-20 | 首次编写。冻结契约：`New` 后实例初始不健康；`Options.EWMAAlpha` 非法值回落 0.2；`Get` 返回活指针、其余读接口返回快照；`OnRequestEnd` 中 `failed` 时**永不**贡献延迟样本但更新错误率；`BackendMetrics` 全字段 `Optional[T]`、未知 ≠ 0；`MarkMetricsStale` 保留值并降置信度；熔断阈值经 `BreakerConfig` 由调用方传入而非存在 `Registry` 内；`ApplyTopology` 为声明式全量语义；`Signals.EWMATTFTMS` 单位为毫秒、`EWMASamples == 0` 时必须用集群中位数；`Concurrency` 为始终有效的权威值。 |
 | 2026-09-23 | 前缀缓存真实信号校准：新增同源 `PrefixCacheQueries` 与增量命中率字段；两项计数器任一回退视为引擎重置，当轮命中率无效、下一轮重新建立基线，避免负增量污染。 |

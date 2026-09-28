@@ -191,16 +191,25 @@ type Signals struct {
 	// EWMAAvg are 指数加权移动平均，用于平滑瞬时抖动。
 	// EWMATTFTMS 为平均首 Token 延迟（毫秒）。
 	EWMATTFTMS float64
+	// EWMATPOTMS 为平均每输出 Token 时延（毫秒/token）。仅由成功的
+	// 流式请求且拿到 usage 时更新；0 与 EWMATPOTSamples==0 一起表示未知。
+	EWMATPOTMS float64
 	// EWMAErrorRate 为错误率（0~1）。
 	EWMAErrorRate float64
 	// EWMASamples 为已积累的样本数，为 0 时上层应使用集群中位数而非 0。
 	EWMASamples int64
+	// EWMATPOTSamples 是有效 TPOT 样本数，独立于 TTFT 样本数。
+	// 非流式请求可以贡献保守 TTFT，却没有可比 TPOT，不能共用一个计数。
+	EWMATPOTSamples int64
 	// LastSampleAt 是最近一次收到业务请求样本的时刻。
 	//
 	// 这个字段用于识别"信号饥饿"：一个实例如果长时间没收到请求，
 	// 它的 EWMA 会停留在最后一次观测上，而那次观测可能来自很久以前、
 	// 甚至来自故障前的正常时期。把它当作当前速度会导致误判。
 	LastSampleAt time.Time
+	// LastTPOTSampleAt 是最近一次有效 TPOT 样本的时刻，用于防止旧的
+	// decode 速度在流量形态已经改变后仍参与选点。
+	LastTPOTSampleAt time.Time
 
 	// UpdatedAt 是信号最后更新时间，用于判断数据是否过期。
 	UpdatedAt time.Time
@@ -391,7 +400,7 @@ func (in *Instance) OnRequestStart() {
 	in.mu.Unlock()
 }
 
-// OnRequestEnd 在请求结束后调用，减少在途计数并更新 EWMA。
+// OnRequestEnd 在请求结束后调用，减少在途计数并更新 TTFT EWMA。
 //
 // ttftMS 为 0 表示"本次没有有效的延迟样本"（例如失败请求），
 // 此时只更新错误率与在途计数，**不更新延迟 EWMA**。
@@ -404,6 +413,15 @@ func (in *Instance) OnRequestStart() {
 // 这里同时承担"被动健康判定"的职责：即使主动探测还没发现问题，
 // 连续的错误响应也应当让节点降级——真实故障往往先体现在错误率上。
 func (in *Instance) OnRequestEnd(alpha float64, ttftMS float64, failed bool) {
+	in.OnRequestEndWithTiming(alpha, ttftMS, 0, failed)
+}
+
+// OnRequestEndWithTiming 在请求结束后更新 TTFT 与 TPOT EWMA。
+//
+// tpotMS 是成功流式请求由网关依据首/末 Token 与 usage 计算出的毫秒/token；
+// 0 表示没有可比样本。失败、取消和没有 usage 的请求绝不写入任一延迟 EWMA。
+// 保留 OnRequestEnd 是为了让不产生 TPOT 的既有调用保持原有语义。
+func (in *Instance) OnRequestEndWithTiming(alpha, ttftMS, tpotMS float64, failed bool) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 
@@ -423,15 +441,17 @@ func (in *Instance) OnRequestEnd(alpha float64, ttftMS float64, failed bool) {
 	// 进而让该实例被调度器长期排除、被熔断反复摘除，形成自我维持的降级。
 	//
 	// 这类"调用方一不小心就触发"的陷阱应当由被调用方封死。
-	hasLatencySample := ttftMS > 0 && !failed
+	hasTTFTSample := ttftMS > 0 && !failed
+	hasTPOTSample := tpotMS > 0 && !failed
+	now := time.Now()
 
 	// EWMA 更新：样本数从 0 开始时，第一个样本直接作为初值，
 	// 避免因为初值为 0 需要很久才能收敛到真实水平。
 	if in.signals.EWMASamples == 0 {
-		if hasLatencySample {
+		if hasTTFTSample {
 			in.signals.EWMATTFTMS = ttftMS
 			in.signals.EWMASamples = 1
-			in.signals.LastSampleAt = time.Now()
+			in.signals.LastSampleAt = now
 		}
 		if failed {
 			in.signals.EWMAErrorRate = 1
@@ -439,10 +459,10 @@ func (in *Instance) OnRequestEnd(alpha float64, ttftMS float64, failed bool) {
 			in.signals.EWMAErrorRate = 0
 		}
 	} else {
-		if hasLatencySample {
+		if hasTTFTSample {
 			in.signals.EWMATTFTMS = alpha*ttftMS + (1-alpha)*in.signals.EWMATTFTMS
 			in.signals.EWMASamples++
-			in.signals.LastSampleAt = time.Now()
+			in.signals.LastSampleAt = now
 		}
 		var errSample float64
 		if failed {
@@ -451,7 +471,17 @@ func (in *Instance) OnRequestEnd(alpha float64, ttftMS float64, failed bool) {
 		in.signals.EWMAErrorRate = alpha*errSample + (1-alpha)*in.signals.EWMAErrorRate
 	}
 
-	in.signals.UpdatedAt = time.Now()
+	if hasTPOTSample {
+		if in.signals.EWMATPOTSamples == 0 {
+			in.signals.EWMATPOTMS = tpotMS
+		} else {
+			in.signals.EWMATPOTMS = alpha*tpotMS + (1-alpha)*in.signals.EWMATPOTMS
+		}
+		in.signals.EWMATPOTSamples++
+		in.signals.LastTPOTSampleAt = now
+	}
+
+	in.signals.UpdatedAt = now
 }
 
 // ResetForTest 复位实例的全部运行状态：在途计数、EWMA、熔断、统计。
@@ -830,6 +860,8 @@ func (in *Instance) ForceHealthy() {
 type ClusterStats struct {
 	// MedianTTFTMS 是各实例 EWMA TTFT 的中位数。
 	MedianTTFTMS float64
+	// MedianTPOTMS 是各实例有效 EWMA TPOT 的中位数，用于 TPOT 冷启动回退。
+	MedianTPOTMS float64
 	// MaxConcurrency 是各实例当前并发的最大值，用于归一化。
 	MaxConcurrency int64
 	// TotalConcurrency 是集群当前在途请求总数。
@@ -853,13 +885,16 @@ func (r *Registry) Stats(model string) ClusterStats {
 	views := r.Instances(model)
 
 	stats := ClusterStats{InstanceCount: len(views)}
-	var ttfts []float64
+	var ttfts, tpots []float64
 	for _, v := range views {
 		if v.Healthy && v.Breaker != BreakerOpen {
 			stats.HealthyCount++
 		}
 		if v.Signals.EWMASamples > 0 {
 			ttfts = append(ttfts, v.Signals.EWMATTFTMS)
+		}
+		if v.Signals.EWMATPOTSamples > 0 {
+			tpots = append(tpots, v.Signals.EWMATPOTMS)
 		}
 		if v.Signals.Concurrency > stats.MaxConcurrency {
 			stats.MaxConcurrency = v.Signals.Concurrency
@@ -874,6 +909,9 @@ func (r *Registry) Stats(model string) ClusterStats {
 
 	if len(ttfts) > 0 {
 		stats.MedianTTFTMS = median(ttfts)
+	}
+	if len(tpots) > 0 {
+		stats.MedianTPOTMS = median(tpots)
 	}
 	return stats
 }

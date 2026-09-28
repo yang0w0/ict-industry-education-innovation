@@ -144,7 +144,7 @@ docker compose -f deploy/docker-compose.yml up --build
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-09-24 | 新增可选 `l3` profile：固定 Qdrant `v1.15.1`、Hugging Face TEI `cpu-1.9` 的 Embedding/Reranker，以及专用 collection 初始化任务。用于本机 L3 Enforce 正确性验证，不进入默认性能演示。 |
+| 2026-09-24 | 新增本机可选 `l3` profile：固定 Qdrant `v1.15.1`、Hugging Face TEI `cpu-1.9` 的 Embedding/Reranker，以及专用 collection 初始化任务。profile 只是本机运行方式可选；ECHO-32 本身为最终必选能力。用于本机 L3 Enforce 正确性验证，不进入默认性能演示。 |
 | 2026-09-22 | 修复 D7、D11：GPU 看板改用 `instance_gpu_usage_ratio`；Mock 容量参数在代码、Compose、两套本地启动器与初赛压测统一为 16 / 200。 |
 | 2026-09-22 | Compose 的构建上下文和只读配置挂载改为相对 Compose 文件位置的仓库路径，取消 `MAAS_GATEWAY_PROJECT_ROOT` 的必填要求，换盘符或换克隆位置时无需修改环境变量。 |
 | 2026-09-22 | 一键启动脚本先验证项目外环境变量的原始值为绝对路径；配置文件参数允许基于项目根的仓库相对路径；`start.ps1` 改用 `ProcessStartInfo.ArgumentList` 传递参数，修复中文、空格及不同盘符项目路径下 `-config` 被拆分的问题；提示的验证命令改为绝对路径。 |

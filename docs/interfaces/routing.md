@@ -42,6 +42,7 @@
 | `EWMAAlpha` | 0.2 | 传给 M4 用于更新平滑值 |
 | `MaxConcurrencyPerInstance` | 64 | 单实例并发上限，超过则剔除。**0 表示不限制** |
 | `TTFTNormalizeMS` | 3000 | EWMA TTFT 的归一化上界，超过记为 1.0 |
+| `TPOTNormalizeMS` | 50 | EWMA TPOT 的归一化上界（毫秒/token）；仅在 `Weights.TPOT > 0` 时参与评分 |
 | `QueueNormalize` | 16 | 队列深度归一化上界 |
 | `TieEpsilon` | 0.02 | 「分差极小」的判定阈值，区间内加权随机打散 |
 | `HysteresisBonus` | 0.0 | 给当前承载较多流量的节点的迟滞奖励，减少决策抖动 |
@@ -57,11 +58,12 @@
 | `GPU` | 0.25 | 正向（越高越差） |
 | `Concurrency` | 0.25 | 正向 |
 | `EWMATTFT` | 0.20 | 正向 |
+| `TPOT` | **0（关闭）** | 正向；显式开启后偏好解码更快的实例 |
 | `Queue` | 0.15 | 正向 |
 | `ContextMismatch` | 0.15 | 正向 |
 | `PrefixAffinity` | 0.20 | ⚠️ **奖励项** |
 
-`Weights.Sum()` 返回**正向权重之和**（不含 `PrefixAffinity`），用于把成本归一化到 0~1。默认权重的前五项之和恰好为 1.0。
+`Weights.Sum()` 返回**正向权重之和**（不含 `PrefixAffinity`），用于把成本归一化到 0~1。默认非 TPOT 项之和恰好为 1.0；TPOT 默认 0，因此不改变既有基线。
 
 `PrefixAffinity` 的符号语义坑：它在成本函数里是**减号**项，但 `DefaultWeights()` 存的是**正值**。打分时做减法。如果你按直觉把它也当成正向成本，就会得到「亲和度越高越不选」的相反行为。
 
@@ -153,7 +155,7 @@ type Decision struct {
 
 | 字段 | 含义 |
 | --- | --- |
-| `GPUNorm` / `ConcurrencyNorm` / `TTFTNorm` / `QueueNorm` / `ContextNorm` | 归一化因子取值（越高越差） |
+| `GPUNorm` / `ConcurrencyNorm` / `TTFTNorm` / `TPOTNorm` / `QueueNorm` / `ContextNorm` | 归一化因子取值（越高越差） |
 | `AffinityNorm` | 归一化亲和度（0~1 的**奖励**） |
 | `ContextRatio` | 请求需求 / 实例上限。**区分「容量浪费」与「逼近上限」**——只看 `ContextNorm` 无法区分这两种完全相反的成因 |
 | `TopFactors(n int) []string` | 取贡献最大的 n 个因子，用于日志摘要 |
@@ -227,5 +229,6 @@ type AffinityProvider interface {
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-27 | 新增可关闭的 TPOT 感知评分：M4 的成功流式样本提供 EWMA TPOT，`Weights.TPOT = 0` 保持既有基线；缺失样本回退集群中位数或中性值，不伪造解码延迟。 |
 | 2026-09-22 | 修复 D9：M0、M12 的 `cumulative_share_margin` 注释与本模块默认值统一为 0（关闭）。 |
 | 2026-09-20 | 首次编写。冻结契约：两阶段调度（硬过滤 → 成本评分）；`DefaultWeights()` 前五项和为 1.0、`PrefixAffinity` 为减号奖励项；`DefaultConfig()` 的 11 项默认值（含 `CumulativeShareMargin = 0`、`ContextHardRatio = 0.90`、`ExplorationBonus = 0.02`）；`ErrNoEndpoint`（502）与 `ErrAllAtCapacity`（503/429）语义分离；`Lease` 必须配对释放且 `Commit`/`Cancel` 幂等、`Commit` 后 `Cancel` 不减计数；`Pick` 只读（除 `TryHalfOpen` 与预留）；`Decision.Candidates`/`Rejected` 不得删除；五个 `FilterReason` 字符串值为 M2 标签口径；`AffinityProvider` 返回值 0~1 且必须经负载门控缩放；`round_robin` 为不读信号的对照基线。 |

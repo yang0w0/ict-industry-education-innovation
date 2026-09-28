@@ -47,6 +47,9 @@ import (
 // Engine 是 Mock 推理引擎的状态与配置。
 type Engine struct {
 	nodeID string
+	// modelName is written to the model_name label of vllm:* metrics. It is
+	// configurable so Mock uses the same collector path as a real backend.
+	modelName string
 
 	// 基础时延配置
 	baseLatency time.Duration // 首 Token 之前的固定开销（模拟 prefill + 调度）
@@ -623,11 +626,12 @@ func (e *Engine) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	fmt.Fprintf(w, "# HELP vllm:num_requests_running Number of requests currently running.\n")
 	fmt.Fprintf(w, "# TYPE vllm:num_requests_running gauge\n")
-	fmt.Fprintf(w, "vllm:num_requests_running{model_name=\"mock\",node=\"%s\"} %d\n", e.nodeID, inflight)
+	model := e.metricsModelName()
+	fmt.Fprintf(w, "vllm:num_requests_running{model_name=\"%s\",node=\"%s\"} %d\n", model, e.nodeID, inflight)
 	fmt.Fprintf(w, "# TYPE vllm:num_requests_waiting gauge\n")
-	fmt.Fprintf(w, "vllm:num_requests_waiting{model_name=\"mock\",node=\"%s\"} 0\n", e.nodeID)
+	fmt.Fprintf(w, "vllm:num_requests_waiting{model_name=\"%s\",node=\"%s\"} 0\n", model, e.nodeID)
 	fmt.Fprintf(w, "# TYPE vllm:gpu_cache_usage_perc gauge\n")
-	fmt.Fprintf(w, "vllm:gpu_cache_usage_perc{model_name=\"mock\",node=\"%s\"} %.4f\n", e.nodeID, usagePerc)
+	fmt.Fprintf(w, "vllm:gpu_cache_usage_perc{model_name=\"%s\",node=\"%s\"} %.4f\n", model, e.nodeID, usagePerc)
 	fmt.Fprintf(w, "# TYPE mock:requests_completed_total counter\n")
 	fmt.Fprintf(w, "mock:requests_completed_total{node=\"%s\"} %d\n", e.nodeID, e.completed.Load())
 	fmt.Fprintf(w, "# TYPE mock:requests_failed_total counter\n")
@@ -651,11 +655,18 @@ func (e *Engine) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		hitRate = float64(hits) / float64(queries)
 	}
 	fmt.Fprintf(w, "# TYPE vllm:prefix_cache_hits_total counter\n")
-	fmt.Fprintf(w, "vllm:prefix_cache_hits_total{model_name=\"mock\",node=\"%s\"} %d\n", e.nodeID, hits)
+	fmt.Fprintf(w, "vllm:prefix_cache_hits_total{model_name=\"%s\",node=\"%s\"} %d\n", model, e.nodeID, hits)
 	fmt.Fprintf(w, "# TYPE vllm:prefix_cache_queries_total counter\n")
-	fmt.Fprintf(w, "vllm:prefix_cache_queries_total{model_name=\"mock\",node=\"%s\"} %d\n", e.nodeID, queries)
+	fmt.Fprintf(w, "vllm:prefix_cache_queries_total{model_name=\"%s\",node=\"%s\"} %d\n", model, e.nodeID, queries)
 	fmt.Fprintf(w, "# TYPE vllm:gpu_prefix_cache_hit_rate gauge\n")
-	fmt.Fprintf(w, "vllm:gpu_prefix_cache_hit_rate{model_name=\"mock\",node=\"%s\"} %.4f\n", e.nodeID, hitRate)
+	fmt.Fprintf(w, "vllm:gpu_prefix_cache_hit_rate{model_name=\"%s\",node=\"%s\"} %.4f\n", model, e.nodeID, hitRate)
+}
+
+func (e *Engine) metricsModelName() string {
+	if name := strings.TrimSpace(e.modelName); name != "" {
+		return name
+	}
+	return "mock"
 }
 
 // handleAdmin 支持运行时切换故障注入状态，供故障演练脚本调用。
@@ -815,6 +826,7 @@ func main() {
 	var (
 		addr            = flag.String("addr", "127.0.0.1:9001", "监听地址")
 		nodeID          = flag.String("node-id", "mock-1", "节点标识，会写入日志与指标标签")
+		modelName       = flag.String("model-name", "mock", "写入 vllm:* 指标 model_name 标签的模型名")
 		baseLatencyMs   = flag.Int("base-latency-ms", 120, "首 Token 前的固定时延（毫秒），模拟 prefill 开销")
 		tpotMs          = flag.Int("tpot-ms", 8, "每个输出 Token 的耗时（毫秒）")
 		tokensMin       = flag.Int("tokens-min", 20, "每次生成的最小 Token 数")
@@ -842,6 +854,7 @@ func main() {
 	flag.Parse()
 
 	e := newEngine(*nodeID)
+	e.modelName = *modelName
 	e.baseLatency = time.Duration(*baseLatencyMs) * time.Millisecond
 	e.tpot = time.Duration(*tpotMs) * time.Millisecond
 	e.tokensMin = *tokensMin

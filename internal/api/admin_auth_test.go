@@ -103,3 +103,47 @@ func TestBusinessEndpointsStillUseBusinessKey(t *testing.T) {
 		t.Log("提示：管理密钥同时也在业务白名单里（当前测试配置如此）")
 	}
 }
+
+func TestDebugResetRequiresAdminKey(t *testing.T) {
+	s := adminTestServer(t, []string{"sk-admin"}, false)
+	h := s.Handler()
+
+	for _, path := range []string{"/debug/cache?action=reset", "/debug/instances?action=reset"} {
+		t.Run(path, func(t *testing.T) {
+			for _, tc := range []struct {
+				name string
+				key  string
+				want int
+			}{
+				{name: "business key rejected", key: "sk-biz", want: http.StatusForbidden},
+				{name: "admin key accepted", key: "sk-admin", want: http.StatusOK},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					req := httptest.NewRequest(http.MethodPost, path, nil)
+					req.Header.Set("Authorization", "Bearer "+tc.key)
+					rr := httptest.NewRecorder()
+					h.ServeHTTP(rr, req)
+					if rr.Code != tc.want {
+						t.Fatalf("status=%d, want %d, body=%s", rr.Code, tc.want, rr.Body.String())
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestDebugReadStillAcceptsBusinessKey(t *testing.T) {
+	s := adminTestServer(t, []string{"sk-admin"}, false)
+	h := s.Handler()
+	for _, path := range []string{"/debug/cache", "/debug/instances"} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer sk-biz")
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, req)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status=%d, want %d, body=%s", rr.Code, http.StatusOK, rr.Body.String())
+			}
+		})
+	}
+}

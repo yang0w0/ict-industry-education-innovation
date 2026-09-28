@@ -307,6 +307,30 @@ func TestWeightChangeTakesEffect(t *testing.T) {
 	}
 }
 
+func TestTPOTWeightPrefersFasterDecodeAndDefaultsOff(t *testing.T) {
+	reg := buildRegistry(t, 32768, "fast", "slow")
+	reg.Get("fast").OnRequestEndWithTiming(0.5, 200, 5, false)
+	reg.Get("slow").OnRequestEndWithTiming(0.5, 200, 40, false)
+	s := newTestScheduler(t, reg, 100)
+	stats := reg.Stats("m1")
+
+	// 默认 TPOT 权重为 0：同样的其他信号下，TPOT 不能改变成本。
+	baseFast := s.score(reg.Get("fast").Snapshot(), 100, stats, s.Weights(), nil)
+	baseSlow := s.score(reg.Get("slow").Snapshot(), 100, stats, s.Weights(), nil)
+	if math.Float64bits(baseFast.Cost) != math.Float64bits(baseSlow.Cost) {
+		t.Fatalf("TPOT 默认关闭时成本应逐位一致: fast=%v slow=%v", baseFast.Cost, baseSlow.Cost)
+	}
+
+	if err := s.SetWeights(Weights{TPOT: 1}); err != nil {
+		t.Fatalf("设置 TPOT 权重失败: %v", err)
+	}
+	fast := s.score(reg.Get("fast").Snapshot(), 100, stats, s.Weights(), nil)
+	slow := s.score(reg.Get("slow").Snapshot(), 100, stats, s.Weights(), nil)
+	if fast.TPOTNorm >= slow.TPOTNorm || fast.Cost >= slow.Cost {
+		t.Fatalf("较快 decode 实例必须成本更低: fast=%+v slow=%+v", fast, slow)
+	}
+}
+
 // TestWeightsValidation 验证非法权重被拒绝。
 //
 // 负权重会让某个因子变成"越大越好"，与成本函数语义相反，

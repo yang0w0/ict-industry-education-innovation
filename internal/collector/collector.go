@@ -55,7 +55,15 @@ type Config struct {
 	// 单实例可用 SetMetricsSource 覆盖。之所以要能按实例配置：
 	// 异构集群里 vLLM 与 llama.cpp 可能同时在线，一份配置要同时描述两者。
 	MetricsAdapter string
+
+	// MetricsLabelFilters 覆盖 vLLM 指标的标签过滤口径。空列表沿用默认
+	// model_name=backend_model 过滤；特殊值 * 表示显式不过滤。
+	MetricsLabelFilters []string
 }
+
+// LabelFilterAll 显式关闭标签过滤。它与未配置不同：未配置仍沿用安全的
+// backend_model 精确过滤，避免多模型后端的负载信号串扰。
+const LabelFilterAll = "*"
 
 // 指标 adapter 名称常量。
 const (
@@ -99,6 +107,8 @@ type Collector struct {
 	// adapterByInstance / sidecarByInstance 是按实例覆盖的指标来源配置。
 	adapterByInstance map[string]string
 	sidecarByInstance map[string]string
+	// nil 表示使用历史默认过滤；非 nil 表示使用显式配置，空 map 即不过滤。
+	metricsLabelFilters map[string]string
 
 	mu       sync.Mutex
 	lastErr  map[string]string
@@ -151,9 +161,48 @@ func New(cfg Config, reg *registry.Registry, breakers registry.BreakerConfig, lo
 		modelNameByInstance: make(map[string]string),
 		adapterByInstance:   make(map[string]string),
 		sidecarByInstance:   make(map[string]string),
+		metricsLabelFilters: parseLabelFilterSpecs(cfg.MetricsLabelFilters),
 		lastErr:             make(map[string]string),
 		adapterUses:         make(map[string]int64),
 	}
+}
+
+func parseLabelFilterSpecs(specs []string) map[string]string {
+	if len(specs) == 0 {
+		return nil
+	}
+	filters := make(map[string]string, len(specs))
+	for _, raw := range specs {
+		spec := strings.TrimSpace(raw)
+		if spec == "" {
+			continue
+		}
+		if spec == LabelFilterAll {
+			return map[string]string{}
+		}
+		key, value, ok := strings.Cut(spec, "=")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if ok && key != "" && value != "" {
+			filters[key] = value
+		}
+	}
+	if len(filters) == 0 {
+		return nil
+	}
+	return filters
+}
+
+// LabelFilters returns the configured override as a copy. configured=false
+// means the collector still filters known instances by backend_model.
+func (c *Collector) LabelFilters() (filters map[string]string, configured bool) {
+	if c.metricsLabelFilters == nil {
+		return nil, false
+	}
+	filters = make(map[string]string, len(c.metricsLabelFilters))
+	for key, value := range c.metricsLabelFilters {
+		filters[key] = value
+	}
+	return filters, true
 }
 
 // Run 启动采集循环，直到 ctx 结束。
@@ -403,12 +452,12 @@ func (c *Collector) buildAdapter(name string, v registry.InstanceView) MetricsAd
 	modelName := func(inst registry.InstanceView) string { return c.modelNameFor(inst) }
 	switch name {
 	case AdapterVLLM:
-		return VLLMAdapter{ModelName: modelName}
+		return VLLMAdapter{ModelName: modelName, LabelFilters: c.metricsLabelFilters}
 	case AdapterNVMLSidecar:
 		// 主指标端点仍要解析：sidecar 只补 GPU 利用率，
 		// 运行数/排队数/吞吐依然来自后端自己的 /metrics。
 		return NVMLSidecarAdapter{
-			Base:     VLLMAdapter{ModelName: modelName},
+			Base:     VLLMAdapter{ModelName: modelName, LabelFilters: c.metricsLabelFilters},
 			URLFor:   func(inst registry.InstanceView) string { return c.sidecarFor(inst.ID) },
 			Client:   c.client,
 			MaxBytes: 1 << 16,

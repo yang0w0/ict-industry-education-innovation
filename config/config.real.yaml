@@ -66,6 +66,7 @@ routing:
     gpu: 0.25
     concurrency: 0.25
     ewma_ttft: 0.20
+    tpot: 0.00
     queue: 0.15
     context_mismatch: 0.15
     prefix_affinity: 0.20
@@ -78,6 +79,7 @@ routing:
   # 因此设成与压测并发同量级，让两边都排队，差别只剩缓存。
   max_concurrency_per_instance: 16
   ttft_normalize_ms: 1000
+  tpot_normalize_ms: 50
   queue_normalize: 8
   tie_epsilon: 0.02
   hysteresis_bonus: 0.0
@@ -133,11 +135,12 @@ cache:
     deny_stream: false
     sensitive_bypass_only: false
     max_cacheable_tokens: 0
-  # L3 的决赛参数先冻结；在专项 shadow 验收前必须保持关闭。
+  # 真机默认走 ECHO-32 enforce。依赖与知识版本必须由环境变量提供；
+  # 缺失时在监听前失败，不能把未启用 L3 的运行误作真机结果。
   l3:
-    enabled: false
-    mode: "shadow"
-    knowledge_revision: ""
+    enabled: true
+    mode: "enforce"
+    knowledge_revision: '${MAAS_GATEWAY_FINAL_SEMANTIC_KNOWLEDGE_REVISION}'
     context_window_tokens: 32768
     chunk_tokens: 2048
     chunk_overlap_tokens: 256
@@ -151,6 +154,6 @@ cache:
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
     score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
-    embedding: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
-    vector_store: {driver: "qdrant", address: "", collection: "", api_key: ""}
-    reranker: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
+    embedding: {endpoint: '${MAAS_GATEWAY_FINAL_EMBEDDING_ENDPOINT}', model: '${MAAS_GATEWAY_FINAL_EMBEDDING_MODEL}', api_key: '${MAAS_GATEWAY_FINAL_EMBEDDING_API_KEY:-}', timeout_ms: 50}
+    vector_store: {driver: "qdrant", address: '${MAAS_GATEWAY_FINAL_QDRANT_ADDR}', collection: '${MAAS_GATEWAY_FINAL_QDRANT_COLLECTION}', api_key: '${MAAS_GATEWAY_FINAL_QDRANT_API_KEY:-}'}
+    reranker: {endpoint: '${MAAS_GATEWAY_FINAL_RERANKER_ENDPOINT}', model: '${MAAS_GATEWAY_FINAL_RERANKER_MODEL}', api_key: '${MAAS_GATEWAY_FINAL_RERANKER_API_KEY:-}', timeout_ms: 50}

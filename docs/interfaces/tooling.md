@@ -10,6 +10,8 @@
 | --- | --- |
 | `tools/loadgen/main.go`、`tools/loadgen/trace.go` | ✅ 本模块 |
 | `tools/baseline/main.go` | ✅ 本模块 |
+| `tools/semantic-eval/`、`tools/semantic-dataset/` | ✅ 本模块（黑盒验收器、语料生成与只读校验） |
+| `data/semantic-cache/` | ✅ M14 的受版本控制验收输入；只允许通过生成器更新主数据集 |
 | `tools/documents/`（含 `templates/`、`requirements.txt`） | ✅ 本模块 |
 | `tools/structurecheck/`（含 `main_test.go`） | ✅ 本模块（治理工具，不是压测工具） |
 | `tools/README.md` | ✅ 本模块（模块说明与边界声明） |
@@ -26,10 +28,10 @@
 **为什么自己写而不用 wrk2 / Locust**：
 
 1. **需要逐请求的 TTFT 与 TPOT**。wrk2 只能给整体延迟分位数，拿不到「首 Token 到达时刻」；而 TTFT 正是决赛核心指标。
-2. **需要混合确定性流量**。赛题规定「50% 重复请求（考察缓存）+ 50% 随机新请求，持续 10 分钟」。重复请求必须来自**固定集合**（否则无法复现），新请求必须**每次不同**（否则污染缓存考察）。通用工具很难表达这个约束。
+2. **需要混合确定性流量**。最终 L3 验收固定为「50% 语义可复用请求 + 50% 语义新请求，持续 10 分钟」；前者以语义等价的改写、指代和上下文变体为主，后者必须每次不同。两类请求均来自固定、可复现的数据集，且语义可复用侧不得以逐字节相同 prompt 冒充。通用工具很难表达这个约束。
 3. **需要产出可复算的原始数据**。报告里每个百分比都必须能由 CSV 重算。
 
-`loadgen` 的“重复请求”是来自固定集合的**逐字节相同请求**，只用于隔离和验收 L1/L2 精确响应缓存；它不是 L3 的语义重复率，也不得据此推断真实业务中语义相近请求的占比。L3 必须使用下文 `semantic-eval` 的独立 seed/query/hard-negative 数据集验收：生产工作负载可且通常应以语义相近的改写、指代与上下文变体为主，但任何 L3 命中都必须满足证据门槛，不能用降低阈值换取命中率。
+`loadgen` 的“重复请求”是来自固定集合的**逐字节相同请求**，只用于隔离和验收 L1/L2 精确响应缓存；它不是 L3 的语义重复率，也不得据此推断真实业务中语义相近请求的占比。L3 是最终交付必选能力，必须使用下文 `semantic-eval` 的独立 seed/query/hard-negative 数据集验收：最终轨迹的 50% 可复用请求以语义等价改写、指代与上下文变体为主，另 50% 为语义新请求；任何 L3 命中都必须满足证据门槛，不能用降低阈值换取命中率。
 
 同时提供 `tools/locustfile.py`（Locust 脚本）满足交付要求；`loadgen` 用于产出报告里的精确数据。
 
@@ -46,7 +48,7 @@
 | `-duration` | 60s | 压测持续时长 |
 | `-warmup` | 10s | 预热时长（数据不计入统计，但仍落盘并标记） |
 | `-drain` | 5s | 阶段结束时等待在途请求跑完的宽限时长。**避免取消请求被网关误判为后端故障** |
-| `-repeat-ratio` | 0.5 | **重复请求占比**（赛题规定 `0.5`）。「50% 重复 + 50% 随机新」这一考察口径由它唯一决定；开环与轨迹两条路径都读它（`pickPrompt` / `pickTracePrompt`）。`deploy/docker-compose.yml` 的 demo profile 显式传值 |
+| `-repeat-ratio` | 0.5 | **逐字节重复请求占比**。它仅定义 L1/L2 精确缓存基线的「50% 精确重复 + 50% 新请求」；L3 最终验收改由 `semantic-eval` 的 50% 语义可复用 / 50% 语义新请求数据集定义。开环与轨迹两条精确基线路径都读它（`pickPrompt` / `pickTracePrompt`）。`deploy/docker-compose.yml` 的 demo profile 显式传值 |
 | `-dataset-size` | 200 | 重复请求集合大小 |
 | `-max-tokens` | 64 | 单请求最大输出 Token 数 |
 | `-stream` | true | 是否流式（**TPOT 需流式**） |
@@ -136,13 +138,27 @@ TTFT 与 TPOT 必须独立报告。前缀亲和的实证至少使用 `-prefix-po
 
 ### `semantic-eval` — ECHO-32 独立验收器
 
-`tools/semantic-eval` 仅经 HTTP 调用已启动网关，不 import `internal/*`。它按 `data/semantic-cache/echo32-acceptance.jsonl` 的 `seed`/`query` 顺序回放数据：seed 建 profile，query 标签定义该请求是否**允许** L3 命中；数字、版本、否定和缓存层差异样本是 hard negative。
+`tools/semantic-eval` 仅经 HTTP 调用已启动网关，不 import `internal/*`。它按 `data/semantic-cache/echo32-acceptance.jsonl` 的 `seed`/`query` 顺序回放数据：seed 建 profile，query 标签定义该请求是否**允许** L3 命中；数字、金额、日期、单位、版本、型号、层级、实体、接口、否定和缓存层差异样本是 hard negative。
 
 ```text
-go run ./tools/semantic-eval -url <启用-L3-网关>/v1/chat/completions -baseline-url <关闭-L3-网关>/v1/chat/completions -key <key> -model <model> -dataset <绝对数据集路径> -out-dir <绝对产物目录>
+go run ./tools/semantic-eval -url <启用-L3-网关>/v1/chat/completions -baseline-url <关闭-L3-网关>/v1/chat/completions -key <key> -model <model> -dataset <绝对数据集路径> -split <calibration|test> -out-dir <绝对产物目录>
 ```
 
-它输出 `echo32-acceptance-report.json` 与逐请求 CSV。默认门槛为 precision ≥ 0.99、错误 L3 命中率为 0、查询 P95 ≤ 80ms，且相对冷态 baseline 的总净收益为正。未传 `-baseline-url` 时净收益不可用，正式验收不得通过；原始产物必须写入仓库外的绝对目录。
+它输出 `echo32-acceptance-report.json` 与逐请求 CSV。`-validate-only` 可只读解析数据集；`-split calibration|test` 分别回放两个锚点隔离的分区。每轮开始前必须清空 L3 索引，先仅用 calibration 调阈值，再在阈值冻结后只跑一次 test；禁止把两侧混进同一个索引。默认门槛为 recall ≥ 0.75、precision ≥ 0.99、错误 L3 命中率为 0、查询 P95 ≤ 80ms，且相对冷态 baseline 的总净收益为正。未传 `-baseline-url` 时净收益不可用，正式验收不得通过；原始产物必须写入仓库外的绝对目录。
+
+### `semantic-dataset` — ECHO-32 受控验收语料
+
+`data/semantic-cache/echo32-acceptance.jsonl` 是主数据集，共 576 行：108 seed、216 条应命中改写、216 条 hard negative 和 36 条普通负样本，覆盖 number、amount、date、unit、negation、version、model、tier、entity、cache-layer、product、api 共 12 类。它按锚点隔离为 calibration（324 行）与 test（252 行）；测试集不得用于调阈值。
+
+主数据集是 `tools/semantic-dataset/dataset_source_*.py` 的生成物，禁止手改 JSONL。提交前必须执行：
+
+```text
+python -X utf8 tools/semantic-dataset/build_dataset.py --check
+python -X utf8 tools/semantic-dataset/validate_dataset.py
+go run ./tools/semantic-eval -dataset <绝对数据集路径> -validate-only
+```
+
+校验器默认只读，除显式 `--write-golden` 外不写文件；它同时检查字段、样本配对、划分、关键槽位签名冲突和黄金锚点。其槽位提取逻辑是独立、保守的 M8 参考实现：它服务于语料矛盾检测，不能取代网关的黑盒验收。M8 更改槽位类别或归一化语义时，必须在同一次改动审查并按需同步 `validate_dataset.py` 与 `slot_signature_golden.json`；M14 不得 import `internal/*` 来规避独立性。
 
 ### `structurecheck` — 结构校验器
 
@@ -198,7 +214,7 @@ go run ./tools/structurecheck -root <绝对路径>
 
 ⚠️ **`build_project_plan.py` 的内容是脚本内的结构化数据**——它不是「从文档生成的」，而是「生成文档的唯一来源」。改交付材料要改这个脚本，不要手工改 `.docx`（下次生成会覆盖）。
 
-**方案同步门禁**：`build_project_plan.py` 在生成 DOCX 的同时写入 `docs/deliverables/competition-plan-v1.3.sync.json`，记录生成器与缓存相关契约文档的 SHA-256、以及 DOCX 可见正文摘要。`verify_project_plan_sync.py` 必须在提交前和 CI 中运行：来源改了但没重建、DOCX 被手工改动、L1/L2 条件准入或 ECHO-32“决赛主线、当前未实现”的必要表述缺失，都会失败。后续改变该策略时，必须同一次更新实现、相关接口文档、生成源、该校验器的语义断言、DOCX 和清单；不得删断言绕过校验。
+**方案同步门禁**：`build_project_plan.py` 在生成 DOCX 的同时写入 `docs/deliverables/competition-plan-v1.3.sync.json`，记录生成器与缓存相关契约文档的 SHA-256、以及 DOCX 可见正文摘要。`verify_project_plan_sync.py` 必须在提交前和 CI 中运行：来源改了但没重建、DOCX 被手工改动、L1/L2 条件准入或 ECHO-32“最终必选、待真实服务验收”的必要表述缺失，都会失败。后续改变该策略时，必须同一次更新实现、相关接口文档、生成源、该校验器的语义断言、DOCX 和清单；不得删断言绕过校验。
 
 ### 环境变量
 
@@ -227,15 +243,18 @@ go run ./tools/structurecheck -root <绝对路径>
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-27 | 方案同步校验改为断言 ECHO-32 的常规交付配置默认 `enforce` 运行；`shadow` 仅保留为显式验收标定，防止正式 Word 与生成源重新出现“默认 shadow”的漂移。 |
+| 2026-09-26 | 引入受控 ECHO-32 验收语料与生成/校验工具：主集为 576 行，按锚点分成 calibration/test；`semantic-eval` 支持分区回放与只读解析。正式验收要求先清空索引、仅用 calibration 调参、阈值冻结后独立跑 test；语料生成器、校验器和槽位黄金锚点共同防止数据漂移与硬负例自相矛盾。 |
+| 2026-09-26 | 冻结最终 L3 验收口径：ECHO-32 为必选交付；其 50% 可复用请求以语义等价改写、指代和上下文变体为主，另 50% 为语义新请求。`loadgen -repeat-ratio` 保持仅验证 L1/L2 的精确重复基线，不能再被表述为 L3 流量。 |
 | 2026-09-24 | 明确精确重复与语义重复的边界：`loadgen` 的固定集合只验收 L1/L2；L3 的唯一验收口径是 `semantic-eval` 的独立语义 holdout 与 hard negative，不能把精确命中率当作语义缓存收益。 |
 | 2026-09-23 | 新增 `semantic-eval` 与脱敏 holdout：利用 `X-Cache-Layer: L3`、`X-Semantic-Query-Ms` 计算 precision、误命中率、查询 P95 与冷态基线净收益；无真实双面服务结果不得标记通过。 |
 | 2026-09-23 | 决赛证据链口径冻结：新增精确响应 `HIT`、SingleFlight `MERGED` 与免后端推理三项定义；明确 TTFT/TPOT 独立归因和亲和消融必须多前缀。既有 CSV 列与 JSON 计数不变，避免破坏已有数据解析；解释层不得再把 `HIT + MERGED` 命名为缓存命中率。 |
 | 2026-09-23 | 同步 `loadgen` 参数文档与实现（铁律 3）：主表补 `-repeat-ratio`（默认 `0.5`，开环与轨迹两条路径共用，`deploy/docker-compose.yml` 的 demo profile 正在传它）；轨迹表补 `-trace-seed`（默认 `20260919`）并把轨迹表由两列升为三列（参数 / 默认值 / 语义），使 `loadgen` 全部 **25** 个参数（主表 20 + 轨迹 5）的默认值都进入契约（首次编写时只写了 23 个，`-repeat-ratio` 与 `-trace-seed` 漏登记）。同时核对 `-key`：默认值与实现一致（`sk-dev-local-only`，逐字节相同，git 历史中从未变更），本次**未**改动；仅记录一个易混点——`deploy/docker-compose.yml` 的 demo profile 会用 `${ROUTECACHE_API_KEY:-sk-docker-demo}` 覆盖它，故容器演示里的有效 Key 与默认值不同。 |
-| 2026-09-23 | 方案同步门禁新增 ECHO-32 的“决赛主线、当前未实现”状态断言，避免材料把实施计划写成已交付能力。 |
+| 2026-09-23 | 方案同步门禁曾新增 ECHO-32 的“决赛主线、当前未实现”状态断言，避免材料把实施计划写成已交付能力；该措辞已由 2026-09-26 的“最终必选、待真实服务验收”冻结取代。 |
 | 2026-09-23 | 新增竞赛方案同步门禁：生成器写 `competition-plan-v1.3.sync.json` 记录来源与 Word 正文指纹；`verify_project_plan_sync.py` 校验缓存契约、生成源、DOCX 和旧表述，并由 CI 执行。 |
 | 2026-09-22 | 修复 D11：初赛压测 Mock 参数与统一实验基准 16 / 200 对齐；材料生成器同步改用「参数已统一、需留存快照」的表述。 |
 | 2026-09-22 | 交付方案的“最短使用路径”改为仓库相对命令优先：脚本自行定位项目根，Compose 与测试入口不再要求用户填写仓库绝对路径；项目外制品目录仍可用绝对环境变量覆盖。 |
 | 2026-09-20 | 首次编写。冻结契约：`loadgen` 的 20 个参数及默认值；`-rps = 0` 表示闭环；轨迹模式与随机流量互斥、不设窗口截断、`in_flight` 结构上不可能出现；CSV 的 17 列名与顺序；`baseline` 的两个参数且必须保持「笨」；`tools/documents/` 两个脚本从 `MAAS_GATEWAY_PROJECT_ROOT` 解析绝对路径并校验；`requirements.txt` 钉死 `Pillow==10.4.0` / `python-docx==1.1.2`；工具不 import `internal/*`。 |
 | 2026-09-20 | 登记 `tools/structurecheck`（新增，首次编写时尚未存在）：`-root` / `MAAS_GATEWAY_PROJECT_ROOT` 二选一且必须是绝对路径、无兜底、退出码 0/1/2；它守的四件事与 Markdown 链接锚点校验；两条刻意宽松边界（章节序号、围栏代码块）及其理由；`main.go` 的 `modules` 登记表要求新增模块时必须登记；只读，不写任何文件。新增禁止事项 9–11。 |
-| 2026-09-22 | `build_project_plan.py` 输出升级为 `competition-plan-v1.1.docx`。方案将 L3 语义缓存、Qdrant、Kafka、Web 管理控制台和额外独立策略明确为后续可选项，校赛主线冻结为已实现的调度、L1/L2 精确缓存、前缀亲和、可观测性与固定轨迹验证；相关差异见 `docs/architecture/2026-09-22-competition-plan-alignment.md`。 |
+| 2026-09-22 | `build_project_plan.py` 输出升级为 `competition-plan-v1.1.docx`。当时方案将 L3 语义缓存、Qdrant、Kafka、Web 管理控制台和额外独立策略置于后续范围，校赛主线冻结为已实现的调度、L1/L2 精确缓存、前缀亲和、可观测性与固定轨迹验证；其中 L3/Qdrant 的历史定位已由 2026-09-26 的最终交付冻结取代，相关差异见 `docs/architecture/2026-09-22-competition-plan-alignment.md`。 |
 | 2026-09-22 | 输出升级为 `competition-plan-v1.2.docx`。按赛题评分项重组重要内容预览，补充实际请求数据流、默认成本模型、结果缓存与 Prefix Cache 的边界、最短使用路径、学生团队范围控制及论文方法映射；删除 Gin/Fiber、分布式限流、渐进引流、四种策略和不存在目录等超出现状的表述。 |

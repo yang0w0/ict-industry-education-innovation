@@ -137,6 +137,34 @@ func TestVLLMAdapterParsesLabeledBody(t *testing.T) {
 	}
 }
 
+func TestVLLMAdapterUsesConfiguredLabelOverride(t *testing.T) {
+	a := VLLMAdapter{
+		ModelName:    func(registry.InstanceView) string { return "b1" },
+		LabelFilters: map[string]string{"model_name": "b2"},
+	}
+	m, err := a.Scrape(context.Background(), testView(), vllmMetricsBody)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if !m.Running.Valid || m.Running.Value != 99 {
+		t.Fatalf("显式标签覆盖未生效: %+v", m.Running)
+	}
+}
+
+func TestCollectorLabelFilterConfiguration(t *testing.T) {
+	c := New(Config{MetricsLabelFilters: []string{" model_name = mock "}}, nil, registry.BreakerConfig{}, nil)
+	filters, configured := c.LabelFilters()
+	if !configured || filters["model_name"] != "mock" {
+		t.Fatalf("标签过滤配置未正确解析: configured=%v filters=%v", configured, filters)
+	}
+
+	c = New(Config{MetricsLabelFilters: []string{LabelFilterAll}}, nil, registry.BreakerConfig{}, nil)
+	filters, configured = c.LabelFilters()
+	if !configured || len(filters) != 0 {
+		t.Fatalf("* 应显式关闭标签过滤: configured=%v filters=%v", configured, filters)
+	}
+}
+
 // TestDetectAdapterName 验证自动识别。
 func TestDetectAdapterName(t *testing.T) {
 	cases := []struct {

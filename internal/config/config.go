@@ -193,6 +193,9 @@ type RoutingConfig struct {
 	MaxConcurrencyPerInstance int64 `yaml:"max_concurrency_per_instance"`
 	// TTFTNormalizeMS 是 EWMA TTFT 的归一化上界（毫秒）。
 	TTFTNormalizeMS float64 `yaml:"ttft_normalize_ms"`
+	// TPOTNormalizeMS 是 EWMA TPOT 的归一化上界（毫秒/token）。
+	// 仅当 routing.weights.tpot 大于 0 时参与选点；0 时由 M7 的默认值兜底。
+	TPOTNormalizeMS float64 `yaml:"tpot_normalize_ms"`
 	// QueueNormalize 是队列深度的归一化上界。
 	QueueNormalize float64 `yaml:"queue_normalize"`
 	// TieEpsilon 是判定分差极小的阈值，在此区间内用加权随机打散。
@@ -215,6 +218,7 @@ type RoutingWeights struct {
 	GPU             float64 `yaml:"gpu"`
 	Concurrency     float64 `yaml:"concurrency"`
 	EWMATTFT        float64 `yaml:"ewma_ttft"`
+	TPOT            float64 `yaml:"tpot"`
 	Queue           float64 `yaml:"queue"`
 	ContextMismatch float64 `yaml:"context_mismatch"`
 	PrefixAffinity  float64 `yaml:"prefix_affinity"`
@@ -231,6 +235,10 @@ type BreakerConf struct {
 type CollectorConf struct {
 	HealthIntervalMS  int `yaml:"health_interval_ms"`
 	MetricsIntervalMS int `yaml:"metrics_interval_ms"`
+	// MetricsLabelFilters 覆盖 vLLM /metrics 的标签过滤口径。条目形如
+	// `model_name=mock`；特殊条目 `*` 表示显式不按标签过滤。
+	// 留空时保持安全默认：已知 backend_model 时按 model_name 精确过滤。
+	MetricsLabelFilters []string `yaml:"metrics_label_filters"`
 }
 
 // ServerConfig 是接入层的监听与超时配置。
@@ -740,6 +748,7 @@ func (c *Config) Validate() error {
 		{"routing.weights.gpu", c.Routing.Weights.GPU},
 		{"routing.weights.concurrency", c.Routing.Weights.Concurrency},
 		{"routing.weights.ewma_ttft", c.Routing.Weights.EWMATTFT},
+		{"routing.weights.tpot", c.Routing.Weights.TPOT},
 		{"routing.weights.queue", c.Routing.Weights.Queue},
 		{"routing.weights.context_mismatch", c.Routing.Weights.ContextMismatch},
 		{"routing.weights.prefix_affinity", c.Routing.Weights.PrefixAffinity},
@@ -752,6 +761,9 @@ func (c *Config) Validate() error {
 	if c.Routing.EWMAAlpha != 0 && (c.Routing.EWMAAlpha <= 0 || c.Routing.EWMAAlpha >= 1) {
 		errs = append(errs, fmt.Errorf("routing.ewma_alpha 必须在 (0,1) 之间，实际 %v", c.Routing.EWMAAlpha))
 	}
+	if c.Routing.TPOTNormalizeMS < 0 || math.IsNaN(c.Routing.TPOTNormalizeMS) || math.IsInf(c.Routing.TPOTNormalizeMS, 0) {
+		errs = append(errs, fmt.Errorf("routing.tpot_normalize_ms 取值非法: %v（必须为非负有限数）", c.Routing.TPOTNormalizeMS))
+	}
 	if c.Breaker.FailureThreshold < 0 {
 		errs = append(errs, errors.New("breaker.failure_threshold 不能为负数"))
 	}
@@ -760,6 +772,16 @@ func (c *Config) Validate() error {
 	}
 	if c.Collector.HealthIntervalMS < 0 || c.Collector.MetricsIntervalMS < 0 {
 		errs = append(errs, errors.New("collector 的采集周期不能为负数"))
+	}
+	for _, spec := range c.Collector.MetricsLabelFilters {
+		trimmed := strings.TrimSpace(spec)
+		if trimmed == "" || trimmed == "*" {
+			continue
+		}
+		key, value, ok := strings.Cut(trimmed, "=")
+		if !ok || strings.TrimSpace(key) == "" || strings.TrimSpace(value) == "" {
+			errs = append(errs, fmt.Errorf("collector.metrics_label_filters 条目 %q 必须为 标签=值 或 *", spec))
+		}
 	}
 	if c.Prefix.TTLSeconds < 0 {
 		errs = append(errs, errors.New("prefix.ttl_seconds 不能为负数"))

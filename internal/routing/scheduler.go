@@ -40,11 +40,13 @@ import (
 // 命名对应任务书 8.1 的成本函数：
 //
 //	Cost(i) = w1·GPU(i) + w2·Concurrency(i) + w3·EWMA_TTFT(i)
-//	        + w4·Queue(i) + w5·ContextMismatch(i) − w6·PrefixAffinity(i)
+//	        + w4·EWMA_TPOT(i) + w5·Queue(i) + w6·ContextMismatch(i)
+//	        − w7·PrefixAffinity(i)
 type Weights struct {
 	GPU             float64 `yaml:"gpu"`
 	Concurrency     float64 `yaml:"concurrency"`
 	EWMATTFT        float64 `yaml:"ewma_ttft"`
+	TPOT            float64 `yaml:"tpot"`
 	Queue           float64 `yaml:"queue"`
 	ContextMismatch float64 `yaml:"context_mismatch"`
 	PrefixAffinity  float64 `yaml:"prefix_affinity"`
@@ -59,6 +61,7 @@ func DefaultWeights() Weights {
 		GPU:             0.25,
 		Concurrency:     0.25,
 		EWMATTFT:        0.20,
+		TPOT:            0, // 默认关闭，必须先完成固定轨迹验证。
 		Queue:           0.15,
 		ContextMismatch: 0.15,
 		PrefixAffinity:  0.20,
@@ -75,6 +78,7 @@ func (w Weights) Validate() error {
 		{"gpu", w.GPU},
 		{"concurrency", w.Concurrency},
 		{"ewma_ttft", w.EWMATTFT},
+		{"tpot", w.TPOT},
 		{"queue", w.Queue},
 		{"context_mismatch", w.ContextMismatch},
 		{"prefix_affinity", w.PrefixAffinity},
@@ -88,7 +92,7 @@ func (w Weights) Validate() error {
 
 // Sum 返回正向权重之和，用于归一化成本分到 0~1 区间。
 func (w Weights) Sum() float64 {
-	return w.GPU + w.Concurrency + w.EWMATTFT + w.Queue + w.ContextMismatch
+	return w.GPU + w.Concurrency + w.EWMATTFT + w.TPOT + w.Queue + w.ContextMismatch
 }
 
 // Config 是调度器配置。
@@ -102,6 +106,9 @@ type Config struct {
 	// TTFTNormalizeMS 是 EWMA TTFT 的归一化上界。
 	// 超过该值一律记为 1.0。
 	TTFTNormalizeMS float64
+	// TPOTNormalizeMS 是 EWMA TPOT 的归一化上界（毫秒/token）。
+	// TPOT 权重为 0 时该字段不影响成本。
+	TPOTNormalizeMS float64
 	// QueueNormalize 是队列深度的归一化上界。
 	QueueNormalize float64
 	// TieEpsilon 是判定"分差极小"的阈值，在此区间内用加权随机打散。
@@ -170,6 +177,7 @@ func DefaultConfig() Config {
 		EWMAAlpha:                 0.2,
 		MaxConcurrencyPerInstance: 64,
 		TTFTNormalizeMS:           3000,
+		TPOTNormalizeMS:           50,
 		QueueNormalize:            16,
 		TieEpsilon:                0.02,
 		HysteresisBonus:           0.0,
@@ -207,6 +215,7 @@ type ScoreBreakdown struct {
 	GPUNorm         float64
 	ConcurrencyNorm float64
 	TTFTNorm        float64
+	TPOTNorm        float64
 	QueueNorm       float64
 	ContextNorm     float64
 	AffinityNorm    float64
@@ -247,6 +256,8 @@ type ScoreBreakdown struct {
 	// TTFTStale 表示该实例的 EWMA 因信号陈旧而未被直接采用，
 	// 而是向集群中位数回退。详见 applyStalenessDecay。
 	TTFTStale bool
+	// TPOTStale 表示 decode 时延样本过期，已向集群中位数回退。
+	TPOTStale bool
 
 	// ExplorationBonus 是本次打分中"探索奖励"实际扣减的成本。
 	// 大于 0 说明该实例因长时间未被选中而获得了额外机会。
@@ -256,6 +267,7 @@ type ScoreBreakdown struct {
 	Cost float64
 	// Raw 是归一化前的主要原始值，便于人工核对。
 	RawTTFTMS    float64
+	RawTPOTMS    float64
 	RawInflight  int64
 	RawQueue     int64
 	RawGPU       float64
@@ -277,6 +289,8 @@ type Decision struct {
 	// ClusterMedianTTFTMS 记录本次决策使用的集群中位数，
 	// 用于说明新节点的 EWMA 初值来源。
 	ClusterMedianTTFTMS float64
+	// ClusterMedianTPOTMS 是 TPOT 冷启动与陈旧回退使用的集群中位数。
+	ClusterMedianTPOTMS float64
 }
 
 // Explain 生成决策的可读说明，写入访问日志。
@@ -373,6 +387,9 @@ func NewScheduler(cfg Config, reg *registry.Registry, est Estimator) (*Scheduler
 	}
 	if cfg.TTFTNormalizeMS <= 0 {
 		cfg.TTFTNormalizeMS = 3000
+	}
+	if cfg.TPOTNormalizeMS <= 0 {
+		cfg.TPOTNormalizeMS = 50
 	}
 	if cfg.QueueNormalize <= 0 {
 		cfg.QueueNormalize = 16
@@ -515,7 +532,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	// 参与估计会把基准本身带偏（详见 freshMedianTTFT 的说明）。
 	stats := s.reg.Stats(model)
 	stats.MedianTTFTMS = freshMedianTTFT(views, stats.MedianTTFTMS)
+	stats.MedianTPOTMS = freshMedianTPOT(views, stats.MedianTPOTMS)
 	decision.ClusterMedianTTFTMS = stats.MedianTTFTMS
+	decision.ClusterMedianTPOTMS = stats.MedianTPOTMS
 
 	scored := make([]ScoreBreakdown, 0, len(candidates))
 	for _, v := range candidates {
@@ -920,6 +939,7 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 
 	stats := s.reg.Stats(model)
 	stats.MedianTTFTMS = freshMedianTTFT(views, stats.MedianTTFTMS)
+	stats.MedianTPOTMS = freshMedianTPOT(views, stats.MedianTPOTMS)
 
 	needTokens := 0
 	if s.est != nil {
@@ -1109,6 +1129,31 @@ func (s *Scheduler) score(v registry.InstanceView, requiredTokens int, stats reg
 	}
 	b.TTFTNorm = clamp01(ttft / ttftNorm)
 
+	// --- EWMA TPOT ---
+	//
+	// TPOT 只有成功流式请求在拿到 usage 后才可计算，因此它的样本数与
+	// TTFT 独立。缺样本或已陈旧时均回退到集群中位数；若整个集群还没有
+	// TPOT 观测，则取 0.5 中性值，避免将未知 decode 速度误判为最快。
+	tpot := v.Signals.EWMATPOTMS
+	if v.Signals.EWMATPOTSamples == 0 {
+		tpot = stats.MedianTPOTMS
+	} else {
+		tpot = s.applyTPOTStalenessDecay(tpot, stats.MedianTPOTMS, v.Signals)
+	}
+	b.RawTPOTMS = tpot
+	b.TPOTStale = v.Signals.EWMATPOTSamples > 0 && tpot != v.Signals.EWMATPOTMS
+	s.mu.Lock()
+	tpotNorm := s.cfg.TPOTNormalizeMS
+	s.mu.Unlock()
+	if tpotNorm <= 0 {
+		tpotNorm = 50
+	}
+	if tpot <= 0 {
+		b.TPOTNorm = 0.5
+	} else {
+		b.TPOTNorm = clamp01(tpot / tpotNorm)
+	}
+
 	// --- 队列深度 ---
 	if v.Signals.QueueDepthVal {
 		s.mu.Lock()
@@ -1191,6 +1236,7 @@ func (s *Scheduler) score(v registry.InstanceView, requiredTokens int, stats reg
 	b.Contribution["gpu"] = w.GPU * b.GPUNorm
 	b.Contribution["concurrency"] = w.Concurrency * b.ConcurrencyNorm
 	b.Contribution["ewma_ttft"] = w.EWMATTFT * b.TTFTNorm
+	b.Contribution["tpot"] = w.TPOT * b.TPOTNorm
 	b.Contribution["queue"] = w.Queue * b.QueueNorm
 	b.Contribution["context"] = w.ContextMismatch * b.ContextNorm
 	b.Contribution["affinity"] = -(w.PrefixAffinity * b.AffinityNorm)
@@ -1203,7 +1249,7 @@ func (s *Scheduler) score(v registry.InstanceView, requiredTokens int, stats reg
 	errPenalty := 1.0 + 2.0*clamp01(v.Signals.EWMAErrorRate)
 
 	base := b.Contribution["gpu"] + b.Contribution["concurrency"] +
-		b.Contribution["ewma_ttft"] + b.Contribution["queue"] +
+		b.Contribution["ewma_ttft"] + b.Contribution["tpot"] + b.Contribution["queue"] +
 		b.Contribution["context"] + b.Contribution["affinity"]
 
 	// 归一化到 0~1 便于跨配置比较（权重和可能不为 1）。
@@ -1357,6 +1403,24 @@ func (s *Scheduler) applyStalenessDecay(current, baseline float64, sig registry.
 	return current*(1-ratio) + baseline*ratio
 }
 
+// applyTPOTStalenessDecay 对 decode 时延使用与 TTFT 相同的安全回退。
+// TPOT 的流量形态会随着输出长度和连续批大小变化；陈旧样本不能继续当作
+// 当前实例的性能承诺，否则恢复节点会因旧的低 TPOT 获得不应有的偏好。
+func (s *Scheduler) applyTPOTStalenessDecay(current, baseline float64, sig registry.Signals) float64 {
+	if sig.LastTPOTSampleAt.IsZero() {
+		return current
+	}
+	stale := time.Since(sig.LastTPOTSampleAt)
+	if stale <= stalenessGrace {
+		return current
+	}
+	if stale >= stalenessFull {
+		return baseline
+	}
+	ratio := float64(stale-stalenessGrace) / float64(stalenessFull-stalenessGrace)
+	return current*(1-ratio) + baseline*ratio
+}
+
 // freshMedianTTFT 计算**仅基于新鲜样本**的 TTFT 中位数。
 //
 // 为什么不能直接用全体样本的中位数作为回退基准：
@@ -1380,6 +1444,24 @@ func freshMedianTTFT(views []registry.InstanceView, fallback float64) float64 {
 			continue
 		}
 		fresh = append(fresh, v.Signals.EWMATTFTMS)
+	}
+	if len(fresh) == 0 {
+		return fallback
+	}
+	return medianOf(fresh)
+}
+
+// freshMedianTPOT 仅用仍新鲜的 decode 时延样本构造冷启动基准。
+func freshMedianTPOT(views []registry.InstanceView, fallback float64) float64 {
+	fresh := make([]float64, 0, len(views))
+	for _, v := range views {
+		if v.Signals.EWMATPOTSamples == 0 {
+			continue
+		}
+		if !v.Signals.LastTPOTSampleAt.IsZero() && time.Since(v.Signals.LastTPOTSampleAt) > stalenessFull {
+			continue
+		}
+		fresh = append(fresh, v.Signals.EWMATPOTMS)
 	}
 	if len(fresh) == 0 {
 		return fallback

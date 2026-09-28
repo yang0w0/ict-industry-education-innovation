@@ -20,6 +20,7 @@ Never commit machine-specific values.
 | `MAAS_GATEWAY_GO_BIN` | Go toolchain executable when it is not on `PATH` | Existing absolute file path |
 | `MAAS_GATEWAY_LLAMA_EXE` | llama.cpp `llama-server` binary for the real-engine phase | Existing absolute file path |
 | `MAAS_GATEWAY_LLAMA_MODEL` | gguf model file used by `config/config.real*.yaml` | Existing absolute file path |
+| `MAAS_GATEWAY_FINAL_SEMANTIC_KNOWLEDGE_REVISION` and `MAAS_GATEWAY_FINAL_*` | L3 knowledge revision, Embedding, Qdrant, and Reranker used by `config.preliminary.yaml`, `config.real*.yaml`, and `config/final.example.yaml` | Required non-empty values except optional API keys |
 
 PowerShell setup:
 
@@ -48,6 +49,8 @@ bash deploy/start.sh
 # Validate a configuration file without starting the server.
 bin/gateway -config config/config.dev.yaml -check-config
 ```
+
+`config/config.dev.yaml` defaults to local L3 `enforce`; start the M15 `l3` Docker Compose profile before launching it. `config.preliminary.yaml`, `config.real*.yaml`, and `config/final.example.yaml` instead require the `MAAS_GATEWAY_FINAL_*` variables above and refuse to listen when their L3 dependencies are unavailable.
 
 The gateway logs the resolved absolute configuration path on startup, so any path mistake is
 visible in the first lines of output instead of surfacing as a later runtime failure.

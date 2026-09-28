@@ -121,6 +121,15 @@ auth:
 | `endpoints[].metrics_sidecar_url` | NVML sidecar 的地址，仅 `nvml-sidecar` adapter 使用 |
 | `endpoints[].max_context` | 实例级覆盖，优先于模型级 |
 
+`routing`（TPOT 感知评分）：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `weights.tpot` | 非负有限数；正式样例为 `0` | M7 的 EWMA TPOT 成本权重。`0` 表示**完全关闭**该实验项，保持既有选点行为；正值才使已观测到的每 Token 时延参与评分。 |
+| `tpot_normalize_ms` | 非负有限数；样例 `50` | TPOT 归一化上界，单位毫秒/token。`0` 或缺失时由 M7 的 `DefaultConfig()` 提供保守默认值。 |
+
+TPOT 是请求完成后由 M11 写入 M4 的**观测信号**；不存在有效样本的实例必须由 M7 按集群中位数回退，绝不能按 0ms 当作空闲。该项默认关闭，只有通过固定轨迹的独立 A/B 验证后才可配置正权重。
+
 `cache.l1.admission`：
 
 | 字段 | 取值与默认 | 说明 |
@@ -134,11 +143,11 @@ auth:
 
 `cache.l3`（ECHO-32 长上下文语义缓存）：
 
-L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创建影子任务、外部连接或返回语义命中**；`shadow` 只记录候选，只有 `enforce` 可返回语义命中。正式 `config.example.yaml` 与 `config.docker.yaml` 均默认 `enabled: true` / `mode: enforce`，Embedding、重排、Qdrant 与知识版本使用无默认值的环境变量：缺失即加载失败，不能把运行期 failure-open 当作正常上线状态。
+L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创建影子任务、外部连接或返回语义命中**；`shadow` 只记录候选，只有 `enforce` 可返回语义命中。所有常规运行配置（`config.dev.yaml`、`config.example.yaml`、`config.docker.yaml`、`config.preliminary.yaml`、`config.real.yaml`、`config.real.replica.yaml`、`final.example.yaml`）均默认 `enabled: true` / `mode: enforce`。本地开发使用固定本机依赖；其余配置的 Embedding、重排、Qdrant 与知识版本使用无默认值的环境变量：缺失即加载失败，不能把运行期 failure-open 当作正常上线状态。`nocache`、`routingonly`、`noaffinity`、`nogate` 与 `final.noaffinity` / `final.nocache` 是显式命名的消融基线，不属于默认运行路径。
 
 | 字段 | 取值与默认 | 说明 |
 | --- | --- | --- |
-| `enabled` | 配置缺失时 `false`；正式样例为 `true` | L3 总开关；启用时必须同时 `cache.enabled: true`。离线开发样例可显式关闭，生产样例不得关闭。 |
+| `enabled` | 配置缺失时 `false`；所有常规样例为 `true` | L3 总开关；启用时必须同时 `cache.enabled: true`。只有显式命名的 L1/L2 消融基线可关闭。 |
 | `mode` | `shadow` / `enforce`；启用时必填 | `shadow` 只记录候选、分数与评估，**绝不返回缓存答案**；`enforce` 才允许经全部安全门控后返回答案。 |
 | `knowledge_revision` | 启用时必填，非空字符串 | 检索语料、系统提示词或知识快照的版本边界；变更时必须更新，避免跨版本命中。 |
 | `context_window_tokens` | 启用时正整数；样例 32768 | 标定上下文窗口，单位 token；不应由实现写死。 |
@@ -167,6 +176,16 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 
 `cumulative_share_margin` 缺失时保留 M7 的当前默认值 **0（关闭）**；显式写 `0` 也表示关闭。指针语义仍保留，以便将来默认值演进时能区分「未配置」与「显式关闭」。
 
+
+`collector.metrics_label_filters`：
+
+| 字段 | 取值 | 说明 |
+| --- | --- | --- |
+| `metrics_label_filters` | 空（默认） | 已知 `backend_model` 时，M5 严格按 `model_name=backend_model` 过滤 vLLM 指标，避免多模型进程的信号串扰。 |
+| `metrics_label_filters` | `标签=值` 列表 | 覆盖默认过滤口径，例如本地 Mock 的 `model_name=mock`。仅影响 M5 采集样本筛选，不改 Prometheus 指标名或标签。 |
+| `metrics_label_filters` | `['*']` | 显式不按标签过滤；仅用于确认单模型后端确实无法提供稳定标签时，不能作为默认配置。 |
+
+条目必须为非空 `标签=值` 或特殊值 `*`，否则配置加载失败。真实多模型 vLLM 通常不应配置此字段，应保留默认的 `backend_model` 精确过滤。
 
 ### 默认值收敛方法
 
@@ -208,10 +227,14 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-27 | 本机 ECHO-32 校准阈值由 `0.75` 调整为 `0.65`：M8 将版本、接口、实体、完整环境变量前缀等一致的类型化槽位作为配置化 `score.slots` 的正向证据，同时仍对值不同或单侧缺失无条件回源；计费分母、限流时间窗、裸版本、响应头、缓存顺序、实体和命名空间均纳入 hard-negative 槽位。该值仅适用于 `config.dev.yaml` 的 CPU 正确性环境；正式样例仍保持独立部署的保守阈值与 80ms 预算。 |
+| 2026-09-27 | 冻结“常规运行配置默认启用 ECHO-32 enforce”：`config.preliminary.yaml`、`config.real.yaml` 与 `config.real.replica.yaml` 改为和正式样例相同的必填环境变量依赖与 80ms 查询预算；仅保留命名消融配置的显式关闭语义。 |
+| 2026-09-27 | 新增 `routing.weights.tpot` 与 `routing.tpot_normalize_ms`，用于 M7 的可关闭 TPOT 感知评分；所有样例权重为 0，默认行为不变。 |
 | 2026-09-24 | `config.dev.yaml` 的 L3 改为本机 Enforce 默认开启，固定指向本机 Qdrant、Embedding 与 Reranker；本机 ECHO-32 holdout 在修复“重排覆盖四项证据分”并加入缓存层、版本、否定意图硬槽位后，采用校准值 `threshold=0.75` / `margin=0.02`。关键槽位不兼容时仍无条件回源；该本机校准值必须与独立 holdout 一起使用，不能在缺少 hard negative 的情况下单独复制到生产。依赖由 `deploy/docker-compose.yml` 的 `l3` profile 提供，缺少时网关仍在监听前严格失败。CPU 本机配置仅用于正确性验证，不作为性能成绩环境。 |
-| 2026-09-23 | 正式配置样例改为默认启用 L3 enforce，并以无默认值环境变量强制提供知识版本、Embedding、Qdrant、重排依赖；Docker Compose 在启动前校验这些变量。离线开发配置可显式关闭，避免没有语义基础设施的本地单测环境伪装成上线环境。 |
-| 2026-09-23 | M8 已接入既有 `cache.l3` 契约；本模块字段、默认关闭与严格校验语义不变。 |
-| 2026-09-23 | 冻结 `cache.l3`（ECHO-32）的开关、shadow/enforce 模式、知识版本边界、32K 分块、Dense/BM25/RRF/重排候选数、预算与容量、四项证据分数、Embedding/Qdrant/重排服务配置及严格校验。默认关闭；L3 实现、指标、接入与装配由相应模块依据此契约并行完成。环境变量展开支持 `${VAR:-}` 的安全空默认值，供默认关闭的可选凭据使用。 |
+| 2026-09-26 | 新增 `collector.metrics_label_filters`：默认继续按 `model_name=backend_model` 严格过滤；可显式覆盖后端标签不匹配（如 Mock 的 `model_name=mock`），`*` 表示显式不过滤。 |
+| 2026-09-23 | 正式配置样例改为默认启用 L3 enforce，并以无默认值环境变量强制提供知识版本、Embedding、Qdrant、重排依赖；Docker Compose 在启动前校验这些变量。此历史范围已由 2026-09-27 的所有常规运行配置默认启用规则取代。 |
+| 2026-09-23 | M8 已接入既有 `cache.l3` 契约；本模块字段与严格校验语义不变；当时的默认关闭定位已由 2026-09-27 冻结取代。 |
+| 2026-09-23 | 冻结 `cache.l3`（ECHO-32）的开关、shadow/enforce 模式、知识版本边界、32K 分块、Dense/BM25/RRF/重排候选数、预算与容量、四项证据分数、Embedding/Qdrant/重排服务配置及严格校验。环境变量展开支持 `${VAR:-}` 的安全空默认值，供可选凭据使用；默认关闭的历史定位已由 2026-09-27 冻结取代。 |
 | 2026-09-23 | 真机样例中的模型路径占位符改用 YAML 单引号，保证 Windows 绝对路径的反斜杠在展开后不会触发 YAML 转义错误；新增回归测试。 |
 | 2026-09-23 | 配置冻结前补齐 `endpoints[].id` 的全局唯一性校验，并新增跨模型重复 ID 的回归测试；当前字段、默认值、严格校验语义与全部 YAML 样例据此冻结。 |
 | 2026-09-23 | `ModelConfig` 新增 `cache_revision` 作为缓存版本的单一配置来源；缺失时 `Validate` 回填 `backend_model` 以兼容旧配置，正式样例均显式填写。 |

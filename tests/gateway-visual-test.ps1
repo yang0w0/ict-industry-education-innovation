@@ -678,19 +678,59 @@ $MockExe = Join-Path $RepoRoot 'bin/mock-backend.exe'
 
 if (-not $Attach) {
     if (-not $SkipBuild) {
-        Write-Host "`n[编译] go build ./cmd/gateway ./services/mock-backend" -ForegroundColor Yellow
-        $goBin = if ($env:GO_BIN) { $env:GO_BIN } else { 'go' }
-        Push-Location $RepoRoot
-        try {
-            $bo1 = & $goBin build -o $GatewayExe ./cmd/gateway 2>&1; $bc1 = $LASTEXITCODE
-            $bo2 = & $goBin build -o $MockExe ./services/mock-backend 2>&1; $bc2 = $LASTEXITCODE
-        } finally { Pop-Location }
-        if ($bc1 -ne 0 -or $bc2 -ne 0) {
-            Write-Host "  编译失败（exit $bc1/$bc2），回退到 bin/ 下的既有可执行文件" -ForegroundColor Yellow
-            ($bo1 + $bo2) | Select-Object -First 20 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
-            Add-Note "go build 未成功（exit $bc1/$bc2），本次使用的是 bin/ 下的既有可执行文件。"
+        # 工具链解析：优先项目约定的 MAAS_GATEWAY_GO_BIN，其次 PATH 上的 go。
+        # 找不到就跳过编译、回退到 bin/ 下的既有文件 —— 跑验收的机器上没装 Go 是
+        # "没有编译器"，不是"网关坏了"，不该让整轮验收以红色报错收场。同理，裸写
+        # 'go' 在 $ErrorActionPreference='Stop' 下会让 CommandNotFound 变成终止错误，
+        # 连后面的回退分支都走不到，所以这里先解析出可执行文件再调用。
+        $goBin = $null
+        if ($env:MAAS_GATEWAY_GO_BIN) {
+            if (Test-Path -LiteralPath $env:MAAS_GATEWAY_GO_BIN) { $goBin = $env:MAAS_GATEWAY_GO_BIN }
+            else { Write-Host "  [警告] MAAS_GATEWAY_GO_BIN 指向的文件不存在: $env:MAAS_GATEWAY_GO_BIN" -ForegroundColor Yellow }
+        }
+        if (-not $goBin) {
+            $goCmd = Get-Command go -ErrorAction SilentlyContinue
+            if ($goCmd) { $goBin = $goCmd.Source }
+        }
+
+        if (-not $goBin) {
+            Write-Host "`n[编译] 未找到 Go 工具链，跳过编译" -ForegroundColor Yellow
+            Write-Host "       改用 bin/ 下既有可执行文件；要重新编译请把 go 加入 PATH，" -ForegroundColor DarkGray
+            Write-Host "       或设置环境变量 MAAS_GATEWAY_GO_BIN 指向 go.exe。" -ForegroundColor DarkGray
+            Add-Note "未找到 Go 工具链（PATH 与 MAAS_GATEWAY_GO_BIN 都没有），跳过 go build，本次使用的是 bin/ 下的既有可执行文件。"
         } else {
-            Write-Host "  编译完成" -ForegroundColor Green
+            Write-Host "`n[编译] $goBin build ./cmd/gateway ./services/mock-backend" -ForegroundColor Yellow
+            Push-Location $RepoRoot
+            try {
+                $bo1 = & $goBin build -o $GatewayExe ./cmd/gateway 2>&1; $bc1 = $LASTEXITCODE
+                $bo2 = & $goBin build -o $MockExe ./services/mock-backend 2>&1; $bc2 = $LASTEXITCODE
+            } catch {
+                $bo1 = @("$($_.Exception.Message)"); $bo2 = @(); $bc1 = -1; $bc2 = -1
+            } finally { Pop-Location }
+            if ($bc1 -ne 0 -or $bc2 -ne 0) {
+                Write-Host "  编译失败（exit $bc1/$bc2），回退到 bin/ 下的既有可执行文件" -ForegroundColor Yellow
+                ($bo1 + $bo2) | Select-Object -First 20 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+                Add-Note "go build 未成功（exit $bc1/$bc2），本次使用的是 bin/ 下的既有可执行文件。"
+            } else {
+                Write-Host "  编译完成" -ForegroundColor Green
+            }
+        }
+
+        # 回退到既有文件时，若它早于源码，这轮结论描述的就是另一个版本 —— 必须说出来，
+        # 否则报告看起来一切正常，实际量的是旧二进制。仅告警，不改判定。
+        if (Test-Path -LiteralPath $GatewayExe) {
+            $srcDirs = @('cmd', 'internal', 'services') |
+                ForEach-Object { Join-Path $RepoRoot $_ } | Where-Object { Test-Path -LiteralPath $_ }
+            $newestGo = $srcDirs |
+                ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -Filter '*.go' -ErrorAction SilentlyContinue } |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            $exeTime = (Get-Item -LiteralPath $GatewayExe).LastWriteTime
+            if ($newestGo -and ($newestGo.LastWriteTime - $exeTime).TotalSeconds -gt 60) {
+                Write-Host ("  [警告] bin/gateway.exe（{0:yyyy-MM-dd HH:mm}）早于最新源码 {1}（{2:yyyy-MM-dd HH:mm}）" -f `
+                            $exeTime, $newestGo.Name, $newestGo.LastWriteTime) -ForegroundColor Yellow
+                Add-Note ("bin/gateway.exe 的构建时间（{0:yyyy-MM-dd HH:mm}）早于最新源码 {1}（{2:yyyy-MM-dd HH:mm}），本次结论描述的是该二进制而非当前源码。" -f `
+                          $exeTime, $newestGo.Name, $newestGo.LastWriteTime)
+            }
         }
     }
     if (-not (Test-Path -LiteralPath $GatewayExe)) { Stop-WithMessage "找不到网关可执行文件: $GatewayExe（可先编译生成，或加 -Attach 复用已在跑的服务）" }

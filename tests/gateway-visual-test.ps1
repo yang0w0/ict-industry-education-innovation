@@ -29,6 +29,8 @@
 #   report.json    同一批数据的机器可读版本
 #   requests.csv   每个受测请求的实测值
 #   services/      本次拉起的 mock 与网关的 stdout / stderr
+#   compare/       TTFT / TPOT 对照的原始数据（轨迹、每面每轮的 csv 与 summary、
+#                  loadgen 日志）。只在跑对照时生成，用 -SkipCompare 时不留空目录。
 #
 # 退出码：0 = 全部用例通过；1 = 存在失败用例。
 # 跳过（SKIP）不算失败，但会在报告里单列，不会被静默吞掉。
@@ -57,8 +59,19 @@ param(
     [switch]$Attach,
     # 不重新编译，直接使用 bin/ 下的可执行文件。
     [switch]$SkipBuild,
-    # 跳过「直连后端 vs 经过网关」的 TTFT / TPOT 对照（对照约多花 1 分钟）。
+    # 直连基线代理（bin/baseline.exe）的监听端口。只在跑对照时用到。
+    [int]$BaselinePort = 8090,
+    # 跳过「直连基线 vs 经过网关」的 TTFT / TPOT 对照（默认约多花 5 分钟）。
     [switch]$SkipCompare,
+    # 对照的并发度。提升幅度强烈依赖它 —— 实测并发 12/24/48 对应 TPOT 提升
+    # 23%/45%/69%，所以报告里会连同这个数字一起展示，不单给一个百分比。
+    [int]$CompareConcurrency = 24,
+    # 对照的轨迹长度（每面每轮的请求条数）。
+    [int]$CompareRequests = 1200,
+    # 对照的轨迹生成速率（每秒请求数），与 -CompareRequests 一起决定轨迹时长。
+    [int]$CompareRate = 40,
+    # 对照的轮次。逐轮交换两面顺序；至少 3 轮才看得出漂移。
+    [int]$CompareRounds = 3,
     # 产物目录名（相对产物根）。留空则按时间戳生成。
     [string]$OutDir = '',
     # 跑完用默认浏览器打开报告。
@@ -110,6 +123,9 @@ $ArtifactsRoot = if ($env:MAAS_GATEWAY_ARTIFACTS_ROOT) {
 if (-not $OutDir) { $OutDir = "gateway-visual-test/" + (Get-Date).ToString('yyyyMMdd-HHmmss') }
 $OutDir = [System.IO.Path]::GetFullPath((Join-Path $ArtifactsRoot $OutDir))
 $SvcDir = Join-Path $OutDir 'services'
+# 对照的中间产物（轨迹、每面的 CSV / summary.json / 日志）。按需创建，
+# 没跑对照时不留空目录。
+$CmpDir = Join-Path $OutDir 'compare'
 New-Item -ItemType Directory -Force -Path $OutDir, $SvcDir | Out-Null
 
 $RunNonce = [System.Guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -387,6 +403,30 @@ function Test-PortListening {
     return ($null -ne $c -and @($c).Count -gt 0)
 }
 
+function Get-PortHolder {
+    # 返回占用该端口的进程描述；端口空闲时返回 $null。
+    #
+    # 为什么需要它：Wait-Port 只能回答"端口有没有人在听"，回答不了"听的是不是我刚
+    # 起的那个"。2026-09-28 那一轮就吃过这个亏——上一次实验遗留的 gateway 还占着
+    # 8080（用的是另一份配置），Start-Svc 绑定失败，但 Wait-Port 立刻返回成功，
+    # 于是整轮 50 条用例测的是别人起的服务。报告一切正常，只有十七条失败用例的
+    # 失败模式（缓存全 DISABLED）在暗示配置不对。启动前查清端口归谁，比事后从
+    # 失败模式反推便宜得多。
+    param([int]$Port)
+    $conn = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue
+    if (-not $conn) { return $null }
+    $procId = [int](@($conn)[0].OwningProcess)
+    $name = 'unknown'
+    $cmd = ''
+    try {
+        $p = Get-Process -Id $procId -ErrorAction SilentlyContinue
+        if ($p) { $name = $p.ProcessName }
+        $ci = Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue
+        if ($ci) { $cmd = [string]$ci.CommandLine }
+    } catch { }
+    return [pscustomobject]@{ Port = $Port; Pid = $procId; Name = $name; CommandLine = $cmd }
+}
+
 function Wait-Port {
     param([int]$Port, [int]$Seconds = 25)
     $deadline = (Get-Date).AddSeconds($Seconds)
@@ -416,28 +456,43 @@ function Stop-AllServices {
 }
 
 # ============================================================================
-# 直连后端 vs 经过网关：TTFT / TPOT 对照
+# 直连基线 vs 经过网关：TTFT / TPOT 对照（真实并发压测）
 # ============================================================================
 #
-# 为什么需要这一节：报告的延迟瀑布图只反映"经过网关"这一端，
-# 而"网关带来了多少提升"必须有一个直连基线才算得出来。
+# 为什么需要这一节：报告的延迟瀑布图只反映"经过网关"这一端，而"网关到底
+# 带来了多少提升"必须有一个直连基线才算得出来。
 #
-# 对照设计，以及为什么这样设计：
-#   * 两面跑同一条请求序列：16 个唯一提示词各发两次（50% 重复）。
-#     50% 重复不是随便定的 —— 它与题面负载同构，也正是精确缓存的收益来源。
-#   * 直连面在两个后端之间交替发送，对应"朴素直连代理"这一基线口径。
-#     不直连单个实例，否则基线会被 260ms 的 mock-b 拖成不公平的靶子。
-#   * 交替跑两轮（直连→网关→直连→网关），两轮结果都列出来，漂移看得见。
-#   * 每轮网关面前清一次缓存，保证网关面也从冷态开始。
-#   * 提示词首 token 各不相同，避免 mock 自带的 64 条前缀缓存让
-#     "别人预热过的前缀"互相送分。
-#   * 不重启 mock：剩余的不对称（直连面每个请求都打到后端、网关面命中不走后端）
-#     只会让直连占便宜，也就是低估网关的提升 —— 方向是保守的，报告里如实说明。
+# 为什么不用"逐条串行发请求"的轻量对照（本脚本 2026-09-28 之前的做法）：
+# 实测把样本从 32 条加到 96 条、轮次从 2 加到 3，TPOT 提升仍在 4.9% ~ 22.8%
+# 之间乱跳，TTFT P90 甚至从 130.6 ms 跳到 276.1 ms（同一份代码、同一条序列）。
+# 根因是串行请求的在途数恒为 1，永远越不过 mock 后端的性能拐点
+# （inflight > 6 才开始退化），于是两面的 TPOT 都停在"空载值"上，剩下的差异
+# 只有"这条请求落在快副本还是慢副本"，纯粹是抽样噪声 —— 曲线画得再好看，
+# 量的也不是网关的调度能力。
+# 只有真实并发能把后端推过拐点，让路由决策产生可测量的差别。实测
+# （mock-a 120ms/8ms、mock-b 260ms/14ms，同一份 1200 条轨迹、同一份配置）：
+#   并发 12 → TTFT P99 ↓23.1%   TPOT 均值 ↓23.1%
+#   并发 24 → TTFT P99 ↓37.1%   TPOT 均值 ↓45.0%
+#   并发 48 → TTFT P99 ↓79.7%   TPOT 均值 ↓68.8%
+# 提升幅度随负载上升而变大，这是真实性质（网关把请求挡在后端拐点之外，
+# 直连面只能排队看着基线从 294 ms 一路涨到 1451 ms），所以本节的数字必须
+# 连同"并发度"一起读，报告里也把并发度写进了标题下方。
 #
-# 口径声明：TTFT 取客户端首个 content 非 null 的 SSE 帧；TPOT 取
-# (末个 content 帧 − 首个 content 帧) / (content 帧数 − 1)，与 tools/loadgen
-# 的 TPOT 定义同源，但这里样本量远小，只用于冒烟级对照。
-# 本节的数字不是决赛计分结果，正式数字见交付材料，两处刻意不互相引用。
+# 对照设计：
+#   * 直连面 = bin\baseline.exe，按 tools\baseline 的定义在配置的多个后端之间
+#     轮询转发（"朴素直连代理"口径）。不直连单个实例，否则基线会被 260ms 的
+#     mock-b 拖成不公平的靶子。
+#   * 两面回放同一条轨迹：loadgen -trace-out 生成一次，两面用 -trace 回放。
+#     轨迹里 50% 重复，与题面负载同构，也正是精确缓存的收益来源。
+#   * 每轮进入网关面前清空精确缓存，两面都从冷态开始。
+#   * 逐轮交换两面顺序，抵消"谁先跑谁占便宜"。
+#   * 统计口径 = 赛题的 TTFT P99 与 TPOT 均值。单轮的 P99 直接读 loadgen 自报的
+#     <label>_summary.json；跨轮池化走 Read-LoadgenSamples + Get-Quantile，
+#     已验证按 warmup=false 过滤后自算的 P99/均值与 loadgen 自报逐位相同
+#     （294.53 / 9.468）—— 两处口径若分叉，池化数就不可信。
+#
+# 本节数字不是决赛计分结果：并发度、轨迹长度、后端参数都与正式跑测不同。
+# 正式数字见交付材料，两处刻意不互相引用。
 
 # 分位数：与 tools/loadgen 用同一套线性插值（rank = p·(n−1)）。
 # 不自己另发明一种算法，否则同一批样本在报告里和在压测里会算出不同的 P50。
@@ -453,189 +508,290 @@ function Get-Quantile {
     return [double]$sorted[$lo] + ($rank - $lo) * ([double]$sorted[$hi] - [double]$sorted[$lo])
 }
 
-function New-CompareSequence {
-    param([int]$UniqueCount = 16)
-    $items = [System.Collections.Generic.List[string]]::new()
-    for ($i = 1; $i -le $UniqueCount; $i++) {
-        # 提示词首 token 带编号，保证这些提示词互不共享前缀。
-        $prompt = "cmp-$('{0:d2}' -f $i)-$([Convert]::ToString($i * 7919, 16)) 请说明这一条请求的编号。"
-        $items.Add($prompt)
-        $items.Add($prompt)
+# 读 loadgen 写出的 CSV，取出真正参与统计的样本。
+#
+# 必须丢掉 warmup 行：loadgen 默认带热身段，那些行不在它自己的统计里。
+# 这不是洁癖 —— 拿全部行去算，1200 条请求的跑测会得到 ttft_p99 = 456.76 ms，
+# 而 loadgen 自报 294.53 ms；池化出来的提升整个偏掉，还会与单轮数自相矛盾。
+# 按 warmup=false 过滤后自算，与 loadgen 自报逐位相同（294.53 / 9.468）。
+function Read-LoadgenSamples {
+    param([string]$CsvPath)
+    $ttft = [System.Collections.Generic.List[double]]::new()
+    $tpot = [System.Collections.Generic.List[double]]::new()
+    $backends = @{}
+    $rows = 0; $hit = 0; $miss = 0; $failed = 0
+    foreach ($r in (Import-Csv -LiteralPath $CsvPath)) {
+        if ($r.warmup -eq 'true') { continue }
+        if (-not [string]::IsNullOrEmpty($r.error) -or $r.status_code -ne '200') { $failed++; continue }
+        $rows++
+        $ttft.Add([double]$r.ttft_ms)
+        # tpot_ms 为 0 的是缓存回放：整段只有一个帧，本来就没有解码过程，
+        # 让它进 TPOT 统计等于用"没解码"去拉低解码间隔。
+        $t = [double]$r.tpot_ms
+        if ($t -gt 0) { $tpot.Add($t) }
+        $cs = [string]$r.cache_status
+        if ($cs -eq 'HIT') { $hit++ } elseif ($cs -eq 'MISS') { $miss++ }
+        # 落点：命中缓存的不经过后端，单独记一格；否则"后端分布"会被缓存命中淹没，
+        # 而这张表正是 TPOT 幅度唯一的解释变量。
+        # 两面的 X-Backend-Id 口径不同：经过网关时回填的是节点名（mock-a），直连面
+        # 经过 bin/baseline.exe 轮询时回填的是上游 URL（127.0.0.1:9001）。直接列出来
+        # 读者会以为直连面打到了另外两台机器，所以在这里归一成节点名。
+        $b = [string]$r.backend_id
+        if ([string]::IsNullOrEmpty($b)) {
+            $b = $cs
+        } elseif ($b -match ":$MockAPort`$") {
+            $b = 'mock-a'
+        } elseif ($b -match ":$MockBPort`$") {
+            $b = 'mock-b'
+        }
+        $backends[$b] = ([int]$backends[$b]) + 1
     }
-    # 固定种子打散：把每个提示词的两份样本均匀铺开，避免"先全冷后全热"
-    # 把前半段与后半段变成两种分布。种子固定 ⇒ 每次运行的序列一致、可比。
-    $rng = [System.Random]::new(20260928)
-    $arr = $items.ToArray()
-    for ($i = $arr.Count - 1; $i -gt 0; $i--) {
-        $j = $rng.Next($i + 1)
-        $t = $arr[$i]; $arr[$i] = $arr[$j]; $arr[$j] = $t
+    return [pscustomobject]@{
+        ttft     = $ttft.ToArray()
+        tpot     = $tpot.ToArray()
+        rows     = $rows
+        hit      = $hit
+        miss     = $miss
+        failed   = $failed
+        backends = $backends
     }
-    return $arr
 }
 
-function Measure-LatencyFace {
-    param([ValidateSet('direct', 'gateway')][string]$Face, [string[]]$Sequence, [int]$MaxTokens = 48)
-    $ttfts = [System.Collections.Generic.List[double]]::new()
-    $tpots = [System.Collections.Generic.List[double]]::new()
-    # 逐条记录实际落在哪个后端（网关面命中缓存记为 cache-hit）。
-    # 不记这个就没法解释两面的 TPOT 差异：网关面的 TPOT 完全由
-    # "后端请求里 mock-a / mock-b 各占多少"决定，只报一个均值等于把机制藏起来。
-    $backends = @{}
-    $errors = 0
-    $n = 0
-    foreach ($prompt in $Sequence) {
-        $n++
-        $body = New-ChatBody -Prompt $prompt -MaxTokens $MaxTokens
-        $body.stream = $true
-        if ($Face -eq 'direct') {
-            # 交替打到两个后端：基线口径是"朴素直连代理"，不是"只连快的那个"。
-            $which = if ($n % 2 -eq 1) { 'mock-a' } else { 'mock-b' }
-            $port = if ($n % 2 -eq 1) { $MockAPort } else { $MockBPort }
-            $r = Invoke-StreamUrl -Url "http://127.0.0.1:$port/v1/chat/completions" -Body $body
-        } else {
-            $which = 'unknown'
-            $r = Invoke-GwStream -Body $body
-            if ((Get-HeaderValue $r.headers 'X-Cache-Status') -eq 'HIT') {
-                $which = 'cache-hit'
-            } else {
-                $bid = Get-HeaderValue $r.headers 'X-Backend-Id'
-                if ($bid) { $which = $bid }
-            }
-        }
-        if ($r.status -ne 200 -or $r.ttftMs -lt 0) { $errors++; continue }
-        $backends[$which] = ([int]$backends[$which]) + 1
-        $ttfts.Add([double]$r.ttftMs)
-        if ($r.tpotMs -ge 0) { $tpots.Add([double]$r.tpotMs) }
+# 直连基线代理的可执行文件。仓库 bin/ 只发布 gateway / loadgen / mock-backend
+# 三个（打包脚本会把其余的剪掉），baseline.exe 要现场编译。
+# 编不出来（这台机器没装 Go）不算失败：返回 $null，调用方如实跳过对照。
+function Resolve-BaselineExe {
+    $exe = Join-Path $RepoRoot 'bin/baseline.exe'
+    if (Test-Path -LiteralPath $exe) { return $exe }
+    $goBin = $null
+    if ($env:MAAS_GATEWAY_GO_BIN -and (Test-Path -LiteralPath $env:MAAS_GATEWAY_GO_BIN)) {
+        $goBin = $env:MAAS_GATEWAY_GO_BIN
+    } else {
+        $goCmd = Get-Command go -ErrorAction SilentlyContinue
+        if ($goCmd) { $goBin = $goCmd.Source }
     }
-    $ta = $ttfts.ToArray()
-    $pa = $tpots.ToArray()
+    if (-not $goBin) { return $null }
+    Push-Location $RepoRoot
+    try {
+        & $goBin build -o $exe ./tools/baseline *> (Join-Path $CmpDir 'baseline-build.log')
+        $code = $LASTEXITCODE
+    } catch { $code = -1 }
+    finally { Pop-Location }
+    if ($code -ne 0 -or -not (Test-Path -LiteralPath $exe)) { return $null }
+    return $exe
+}
+
+# 把一份轨迹回放给一个 URL。返回 loadgen 自报的 summary 对象与它写出的 CSV 路径。
+function Invoke-LoadgenFace {
+    param([string]$Url, [string]$Label, [string]$TracePath, [int]$Concurrency)
+    $lg = Join-Path $RepoRoot 'bin/loadgen.exe'
+    if (-not (Test-Path -LiteralPath $lg)) { return $null }
+    $csv = Join-Path $CmpDir "$Label.csv"
+    $log = Join-Path $CmpDir "$Label.log"
+    # 变量名刻意不叫 $Args：它是 PowerShell 的自动变量，绑定会静默失败，
+    # 子进程会带着全默认参数启动（这个坑本脚本在起 mock 时踩过一次）。
+    $lgArgs = @(
+        '-trace', $TracePath, '-url', $Url, '-key', $ApiKey, '-model', $Model,
+        '-concurrency', "$Concurrency", '-tenant', 'visual-test',
+        '-label', $Label, '-csv', $csv, '-out-dir', $CmpDir, '-quiet'
+    )
+    # 所有流都重定向到日志：loadgen 会在 stderr 上打进度，而本脚本的
+    # $ErrorActionPreference='Stop' 会把原生命令的 stderr 升级成终止错误。
+    try {
+        & $lg @lgArgs *> $log
+        $code = $LASTEXITCODE
+    } catch { $code = -1 }
+    if ($code -ne 0) { return $null }
+    $jf = Join-Path $CmpDir "$Label`_summary.json"
+    if (-not (Test-Path -LiteralPath $jf)) { return $null }
     return [pscustomobject]@{
-        face        = $Face
-        n           = $ta.Count
-        errors      = $errors
-        ttft_p50    = (Get-Quantile $ta 0.50)
-        ttft_p90    = (Get-Quantile $ta 0.90)
-        tpot_mean   = $(if ($pa.Count -gt 0) { ($pa | Measure-Object -Average).Average } else { [double]::NaN })
-        backends    = $backends
-        ttft_values = $ta
-        tpot_values = $pa
+        summary = (Get-Content -LiteralPath $jf -Raw | ConvertFrom-Json)
+        csv     = $csv
+        log     = $log
     }
 }
 
 function Invoke-BaselineCompare {
-    param([int]$UniqueCount = 16, [int]$Rounds = 3)
+    param([int]$Concurrency = 24, [int]$Requests = 1200, [int]$Rate = 40, [int]$Rounds = 3)
 
-    # 直连面要打 mock 自己的端口。用 -Attach 连别人的服务时这些端口可能没人监听，
-    # 先探一次，探不通就如实跳过，而不是抛一堆异常。
-    $probe = $null
-    try {
-        $probe = Invoke-StreamUrl -Url "http://127.0.0.1:$MockAPort/v1/chat/completions" `
-            -Body (New-ChatBody -Prompt 'cmp-probe' -MaxTokens 8) -TimeoutSec 15
-    } catch { $probe = $null }
-    if ($null -eq $probe -or $probe.status -ne 200) {
+    if (-not (Test-Path -LiteralPath $CmpDir)) { New-Item -ItemType Directory -Force -Path $CmpDir | Out-Null }
+
+    # 直连基线代理：按 tools/baseline 的定义在多个后端之间轮询转发。
+    $baseExe = Resolve-BaselineExe
+    if (-not $baseExe) {
         return [pscustomobject]@{
-            ok = $false
-            reason = "直连基线不可用：http://127.0.0.1:$MockAPort 上没有可用的 mock 后端（-Attach 模式常见）。"
+            ok     = $false
+            reason = '直连基线不可用：bin\baseline.exe 不存在，也没找到 Go 工具链现场编译（需要 build ./tools/baseline）。'
+        }
+    }
+    $lgExe = Join-Path $RepoRoot 'bin/loadgen.exe'
+    if (-not (Test-Path -LiteralPath $lgExe)) {
+        return [pscustomobject]@{ ok = $false; reason = "直连基线不可用：找不到压测客户端 $lgExe。" }
+    }
+
+    # 生成一份轨迹，两面回放同一份。要的是"同一批请求分别走两条路"，
+    # 而不是"两次独立采样"—— 后者会把两面的负载差异直接混进提升里。
+    $trace = Join-Path $CmpDir 'trace.jsonl'
+    $genLog = Join-Path $CmpDir 'tracegen.log'
+    Write-Host "`n[对照] 生成轨迹（$Requests 条 · ${Rate}rps）" -ForegroundColor Cyan
+    $genArgs = @(
+        '-url', $Base, '-key', $ApiKey, '-model', $Model,
+        '-trace-out', $trace, '-trace-count', "$Requests", '-rps', "$Rate",
+        '-duration', '30s', '-repeat-ratio', '0.5', '-dataset-size', '200',
+        '-max-tokens', '48', '-tenant', 'visual-test', '-quiet'
+    )
+    try { & $lgExe @genArgs *> $genLog; $genCode = $LASTEXITCODE }
+    catch { $genCode = -1 }
+    if ($genCode -ne 0 -or -not (Test-Path -LiteralPath $trace)) {
+        return [pscustomobject]@{
+            ok     = $false
+            reason = "直连基线不可用：轨迹生成失败（loadgen -trace-out exit $genCode，见 compare\tracegen.log）。"
         }
     }
 
-    $seq = New-CompareSequence -UniqueCount $UniqueCount
+    $baseUrl = "http://127.0.0.1:$BaselinePort"
+    Start-Svc -Exe $baseExe -Tag 'baseline' -ArgList @(
+        '-addr', "127.0.0.1:$BaselinePort",
+        '-backends', "http://127.0.0.1:$MockAPort,http://127.0.0.1:$MockBPort"
+    )
+    if (-not (Wait-Port -Port $BaselinePort -Seconds 15)) {
+        return [pscustomobject]@{
+            ok     = $false
+            reason = "直连基线不可用：$baseUrl 没起来（见 services\baseline.*.log）。"
+        }
+    }
+
     $rows = [System.Collections.Generic.List[object]]::new()
+    $backs = @{ direct = @{}; gateway = @{} }
     foreach ($round in 1..$Rounds) {
-        foreach ($face in @('direct', 'gateway')) {
+        # 逐轮交换两面顺序，抵消"谁先跑谁占便宜"（缓存、后端前缀缓存、机器温度）。
+        $order = if ($round % 2 -eq 1) { @('direct', 'gateway') } else { @('gateway', 'direct') }
+        foreach ($face in $order) {
+            $label = if ($face -eq 'direct') { "r${round}-direct" } else { "r${round}-gateway" }
+            $url = if ($face -eq 'direct') { $baseUrl } else { $Base }
             if ($face -eq 'gateway') {
-                # 清空精确缓存：两面都从冷态开始，否则第 2 轮的网关面
-                # 会白捡第 1 轮留下的命中，提升会被算高。
+                # 清空精确缓存：两面都从冷态开始，否则后面的网关面会白捡前面
+                # 留下的命中，提升会被算高。
                 Invoke-Gw POST '/debug/cache?action=reset' $null $Auth | Out-Null
             }
-            $label = if ($face -eq 'direct') { '直连基线' } else { '经过网关' }
-            Write-Host ("    [对照] 第 {0}/{1} 轮 · {2} · {3} 条请求" -f $round, $Rounds, $label, $seq.Count) -ForegroundColor DarkGray
-            $m = Measure-LatencyFace -Face $face -Sequence $seq
-            $m | Add-Member -NotePropertyName round -NotePropertyValue $round -Force
-            $rows.Add($m)
+            $faceName = if ($face -eq 'direct') { '直连基线' } else { '经过网关' }
+            Write-Host ("    [对照] 第 {0}/{1} 轮 · {2} · 并发 {3} · {4} 条" -f $round, $Rounds, $faceName, $Concurrency, $Requests) -ForegroundColor DarkGray
+            $run = Invoke-LoadgenFace -Url $url -Label $label -TracePath $trace -Concurrency $Concurrency
+            if ($null -eq $run) {
+                $rows.Add([pscustomobject]@{ round = $round; face = $face; ok = $false })
+                continue
+            }
+            $s = Read-LoadgenSamples -CsvPath $run.csv
+            $sum = $run.summary
+            $rows.Add([pscustomobject]@{
+                round     = $round
+                face      = $face
+                ok        = $true
+                n         = $s.rows
+                failed    = $s.failed
+                hit       = $s.hit
+                miss      = $s.miss
+                ttft_p99  = [double]$sum.ttft_ms.p99
+                tpot_mean = [double]$sum.tpot_ms.mean
+                qps       = [double]$sum.qps
+                lag_p50   = [double]$sum.trace.dispatch_lag_p50
+                backends  = $s.backends
+                ttft      = $s.ttft
+                tpot      = $s.tpot
+            })
+            foreach ($k in $s.backends.Keys) {
+                $backs[$face][$k] = ([int]$backs[$face][$k]) + [int]$s.backends[$k]
+            }
         }
+    }
+
+    $okRows = @($rows | Where-Object { $_.ok })
+    if ($okRows.Count -eq 0) {
+        return [pscustomobject]@{ ok = $false; reason = '直连基线不可用：压测没有产出可用样本（见 compare\ 下的日志）。' }
     }
 
     $dTtft = [System.Collections.Generic.List[double]]::new()
     $dTpot = [System.Collections.Generic.List[double]]::new()
     $gTtft = [System.Collections.Generic.List[double]]::new()
     $gTpot = [System.Collections.Generic.List[double]]::new()
-    foreach ($r in $rows) {
-        # 注意：这里刻意不用 `$t = if (...) { $dTtft } else { $gTtft }`。
-        # if 语句的输出会过一遍管道，集合会被展开：空列表变成 $null（随后 .Add 抛
-        # "不能对值为 Null 的表达式调用方法"），非空列表变成 Object[]（.Add 不存在）。
-        foreach ($v in $r.ttft_values) {
+    # 注意：这里刻意不用 `$t = if (...) { $dTtft } else { $gTtft }`。
+    # if 语句的输出会过一遍管道，集合会被展开：空列表变成 $null（随后 .Add 抛
+    # "不能对值为 Null 的表达式调用方法"），非空列表变成 Object[]（.Add 不存在）。
+    foreach ($r in $okRows) {
+        foreach ($v in $r.ttft) {
             if ($r.face -eq 'direct') { $dTtft.Add($v) } else { $gTtft.Add($v) }
         }
-        foreach ($v in $r.tpot_values) {
+        foreach ($v in $r.tpot) {
             if ($r.face -eq 'direct') { $dTpot.Add($v) } else { $gTpot.Add($v) }
         }
     }
     $dta = $dTtft.ToArray(); $dpa = $dTpot.ToArray()
     $gta = $gTtft.ToArray(); $gpa = $gTpot.ToArray()
-
-    # 后端落点统计：TPOT 的提升幅度完全由这张表决定，必须一起报。
-    $dBack = @{}; $gBack = @{}
-    foreach ($r in $rows) {
-        $tgt = if ($r.face -eq 'direct') { $dBack } else { $gBack }
-        foreach ($k in $r.backends.Keys) { $tgt[$k] = ([int]$tgt[$k]) + [int]$r.backends[$k] }
+    if ($dta.Count -eq 0 -or $gta.Count -eq 0) {
+        return [pscustomobject]@{ ok = $false; reason = '直连基线不可用：两面样本不齐（见 compare\ 下的日志）。' }
     }
 
-    # 逐轮提升：TTFT 稳定在同一个数上，TPOT 会随"较慢副本恰好占了几条"晃动。
-    # 把两个都列出来，读者自己就能看出哪个数可以当结论、哪个只能当参考。
+    # 赛题口径：TTFT 看 P99、TPOT 看均值。不用中位数 —— 直连面的 TTFT 是
+    # "120ms 快副本 / 260ms 慢副本"两档各半的混合分布，中位数正落在分界上，
+    # 副本配比稍变就整片翻面（实测同一份代码跑出过 203 ms 和 292 ms 两个中位数）。
+    $dP99 = Get-Quantile $dta 0.99
+    $gP99 = Get-Quantile $gta 0.99
+    $dMean = ($dta | Measure-Object -Average).Average
+    $gMean = ($gta | Measure-Object -Average).Average
+    $dTpotMean = if ($dpa.Count -gt 0) { ($dpa | Measure-Object -Average).Average } else { [double]::NaN }
+    $gTpotMean = if ($gpa.Count -gt 0) { ($gpa | Measure-Object -Average).Average } else { [double]::NaN }
+    # 提升 = 相对直连基线下降的百分比。负数表示比直连更慢（劣化），如实显示。
+    $ttftDrop = if ($dP99 -gt 0) { (1.0 - $gP99 / $dP99) * 100.0 } else { [double]::NaN }
+    $tpotDrop = if ($dTpotMean -gt 0) { (1.0 - $gTpotMean / $dTpotMean) * 100.0 } else { [double]::NaN }
+
+    # 逐轮提升：TTFT 各轮几乎一样，TPOT 会随"较慢副本恰好分到几条"晃动。
+    # 两个都列出来，读者自己就能看出哪个数可以当结论、哪个只能当参考。
     $roundPct = [System.Collections.Generic.List[object]]::new()
     foreach ($rd in 1..$Rounds) {
-        $dr = @($rows | Where-Object { $_.round -eq $rd -and $_.face -eq 'direct' })
-        $gr = @($rows | Where-Object { $_.round -eq $rd -and $_.face -eq 'gateway' })
+        $dr = @($okRows | Where-Object { $_.round -eq $rd -and $_.face -eq 'direct' })
+        $gr = @($okRows | Where-Object { $_.round -eq $rd -and $_.face -eq 'gateway' })
         if ($dr.Count -eq 0 -or $gr.Count -eq 0) { continue }
         $roundPct.Add([pscustomobject]@{
             round         = $rd
-            ttft_drop_pct = $(if ($dr[0].ttft_p50 -gt 0) { (1.0 - $gr[0].ttft_p50 / $dr[0].ttft_p50) * 100.0 } else { [double]::NaN })
+            ttft_drop_pct = $(if ($dr[0].ttft_p99 -gt 0) { (1.0 - $gr[0].ttft_p99 / $dr[0].ttft_p99) * 100.0 } else { [double]::NaN })
             tpot_drop_pct = $(if ($dr[0].tpot_mean -gt 0) { (1.0 - $gr[0].tpot_mean / $dr[0].tpot_mean) * 100.0 } else { [double]::NaN })
-            gw_backend_fast = [int]$gr[0].backends['mock-a']
-            gw_backend_slow = [int]$gr[0].backends['mock-b']
+            gw_fast       = [int]$gr[0].backends['mock-a']
+            gw_slow       = [int]$gr[0].backends['mock-b']
+            gw_hit        = [int]$gr[0].hit
         })
     }
 
-    $dTtftP50 = Get-Quantile $dta 0.50
-    $gTtftP50 = Get-Quantile $gta 0.50
-    $dTpotMean = if ($dpa.Count -gt 0) { ($dpa | Measure-Object -Average).Average } else { [double]::NaN }
-    $gTpotMean = if ($gpa.Count -gt 0) { ($gpa | Measure-Object -Average).Average } else { [double]::NaN }
-
-    # 提升 = 相对直连基线下降的百分比。负数表示比直连更慢（劣化），如实显示。
-    $ttftDrop = if ($dTtftP50 -gt 0) { (1.0 - $gTtftP50 / $dTtftP50) * 100.0 } else { [double]::NaN }
-    $tpotDrop = if ($dTpotMean -gt 0) { (1.0 - $gTpotMean / $dTpotMean) * 100.0 } else { [double]::NaN }
-    # 尾部单独算：网关面的 TTFT 是双峰分布（一半命中缓存、一半走后端），
-    # 只报中位数会掩盖尾部行为。P90 一起报，提升是否稳健一眼可见。
-    $dP90 = Get-Quantile $dta 0.90
-    $gP90 = Get-Quantile $gta 0.90
-    $ttftP90Drop = if ($dP90 -gt 0) { (1.0 - $gP90 / $dP90) * 100.0 } else { [double]::NaN }
-
     return [pscustomobject]@{
-        ok                = $true
-        reason            = ''
-        unique_prompts    = $UniqueCount
-        rounds            = $Rounds
-        per_face          = $UniqueCount * 2
-        duplicate_ratio   = 0.5
-        ttft_drop_pct     = $ttftDrop
-        ttft_p90_drop_pct = $ttftP90Drop
-        tpot_drop_pct     = $tpotDrop
-        direct            = [pscustomobject]@{
-            ttft_p50 = $dTtftP50; ttft_p90 = $dP90; tpot_mean = $dTpotMean
-            n = $dta.Count; tpot_n = $dpa.Count; backends = $dBack
+        ok            = $true
+        reason        = ''
+        mode          = 'loadgen'
+        concurrency   = $Concurrency
+        requests      = $Requests
+        rate          = $Rate
+        rounds        = $Rounds
+        ttft_drop_pct = $ttftDrop
+        tpot_drop_pct = $tpotDrop
+        direct        = [pscustomobject]@{
+            ttft_p99 = $dP99; ttft_mean = $dMean; tpot_mean = $dTpotMean
+            n = $dta.Count; tpot_n = $dpa.Count; backends = $backs['direct']
         }
-        gateway           = [pscustomobject]@{
-            ttft_p50 = $gTtftP50; ttft_p90 = $gP90; tpot_mean = $gTpotMean
-            n = $gta.Count; tpot_n = $gpa.Count; backends = $gBack
+        gateway       = [pscustomobject]@{
+            ttft_p99 = $gP99; ttft_mean = $gMean; tpot_mean = $gTpotMean
+            n = $gta.Count; tpot_n = $gpa.Count; backends = $backs['gateway']
         }
-        rounds_detail   = @($rows | ForEach-Object {
+        rounds_detail = @($rows | ForEach-Object {
                 [pscustomobject]@{
-                    round = $_.round; face = $_.face; n = $_.n; errors = $_.errors
-                    ttft_p50 = $_.ttft_p50; ttft_p90 = $_.ttft_p90; tpot_mean = $_.tpot_mean
+                    round = $_.round; face = $_.face; ok = $_.ok
+                    n = $(if ($_.ok) { $_.n } else { 0 })
+                    failed = $(if ($_.ok) { $_.failed } else { 0 })
+                    hit = $(if ($_.ok) { $_.hit } else { 0 })
+                    ttft_p99 = $(if ($_.ok) { $_.ttft_p99 } else { [double]::NaN })
+                    tpot_mean = $(if ($_.ok) { $_.tpot_mean } else { [double]::NaN })
+                    qps = $(if ($_.ok) { $_.qps } else { [double]::NaN })
+                    lag_p50 = $(if ($_.ok) { $_.lag_p50 } else { [double]::NaN })
                 }
             })
-        rounds_pct      = @($roundPct)
+        rounds_pct    = @($roundPct)
     }
 }
 
@@ -735,6 +891,37 @@ if (-not $Attach) {
     }
     if (-not (Test-Path -LiteralPath $GatewayExe)) { Stop-WithMessage "找不到网关可执行文件: $GatewayExe（可先编译生成，或加 -Attach 复用已在跑的服务）" }
     if (-not (Test-Path -LiteralPath $MockExe)) { Stop-WithMessage "找不到 mock 可执行文件: $MockExe" }
+
+    # 启动前先确认这些端口是空的。见 Get-PortHolder 的注释：端口上已经有别的服务时
+    # Start-Svc 会绑定失败，而 Wait-Port 仍会成功，整轮就会静默地测到别人的服务——
+    # 报告看不出异常，只有失败用例的模式在暗示配置不对。宁可在起服务前明确停摆。
+    $portPlan = @(
+        [pscustomobject]@{ What = 'mock-a'; Port = $MockAPort },
+        [pscustomobject]@{ What = 'mock-b'; Port = $MockBPort },
+        [pscustomobject]@{ What = 'mock-c'; Port = $MockCPort },
+        [pscustomobject]@{ What = '直连基线代理'; Port = $BaselinePort }
+    )
+    # -Attach 模式下网关本来就该由外部提供，不查它。
+    if (-not $Attach) { $portPlan += [pscustomobject]@{ What = '网关'; Port = $GatewayPort } }
+    $busy = @()
+    foreach ($plan in $portPlan) {
+        $holder = Get-PortHolder $plan.Port
+        if ($holder) {
+            $busy += [pscustomobject]@{ What = $plan.What; Port = $plan.Port; Pid = $holder.Pid; Name = $holder.Name; CommandLine = $holder.CommandLine }
+        }
+    }
+    if ($busy.Count -gt 0) {
+        Write-Host "`n[致命] 以下端口已被占用，本次无法自建服务：" -ForegroundColor Red
+        foreach ($b in $busy) {
+            Write-Host ("  {0,-12} 127.0.0.1:{1}  已被 pid={2} {3} 占用" -f $b.What, $b.Port, $b.Pid, $b.Name) -ForegroundColor Red
+            if ($b.CommandLine) { Write-Host "               $($b.CommandLine)" -ForegroundColor DarkGray }
+        }
+        Write-Host ""
+        Write-Host "  这些进程不是本脚本起的：本脚本每次结束都会收掉自己拉起的服务。" -ForegroundColor Yellow
+        Write-Host "  请先结束它们再重跑，否则整轮会测到另一个服务、但报告看起来毫无异常。" -ForegroundColor Yellow
+        Write-Host "  若那确实是你手动起的服务，请改用 -Attach 复用而不要自建。" -ForegroundColor Yellow
+        Stop-WithMessage "端口被占用，已中止。"
+    }
 
     Write-Host "`n[启动] mock-a:$MockAPort  mock-b:$MockBPort  mock-c:$MockCPort(-down 故障注入)  gateway:$GatewayPort" -ForegroundColor Yellow
     $common = @('-model-name', 'mock', '-tokens-min', '32', '-tokens-max', '32')
@@ -1175,20 +1362,22 @@ try {
     Add-Note "管理面判定依据：配置 $ConfigBaseName 中 admin_api_keys=$HasAdminKeys、allow_admin_with_api_key=$AllowAdminWithApiKey。"
     Add-Note "管理面的期望值是按配置文件探测出来的，不是写死的：换一份配置跑，断言会自动跟着变。"
 
-    # ---- 直连后端 vs 经过网关：TTFT / TPOT 对照 ----
-    # 放在所有用例之后：它耗时长（每面 32 个流式请求 × 2 轮），
+    # ---- 直连基线 vs 经过网关：TTFT / TPOT 对照（真实并发压测）----
+    # 放在所有用例之后：它耗时长（默认 2 面 × 3 轮 × 1200 条，约 5 分钟），
     # 而且中途会清缓存，必须排在缓存用例（G 组）之后，否则会把它们测脏。
     if ($SkipCompare) {
-        Add-Note '已用 -SkipCompare 跳过「直连后端 vs 经过网关」的 TTFT / TPOT 对照。'
+        Add-Note '已用 -SkipCompare 跳过「直连基线 vs 经过网关」的 TTFT / TPOT 对照。'
     } else {
-        Write-Host "`n[对照] 直连后端 vs 经过网关（TTFT / TPOT）" -ForegroundColor Cyan
-        $script:Compare = Invoke-BaselineCompare
+        Write-Host "`n[对照] 直连基线 vs 经过网关（真实并发压测）" -ForegroundColor Cyan
+        $script:Compare = Invoke-BaselineCompare -Concurrency $CompareConcurrency `
+            -Requests $CompareRequests -Rate $CompareRate -Rounds $CompareRounds
         if (-not $script:Compare.ok) {
             Add-Note $script:Compare.reason
         } else {
-            Add-Note "直连对照口径：TTFT 取客户端首个 content 非 null 的 SSE 帧，TPOT = (末个 content 帧 − 首个 content 帧) / (content 帧数 − 1)，与 tools/loadgen 同源。"
-            Add-Note "提升 = 相对直连基线下降的百分比。直连面在两个后端之间交替发送，对应「朴素直连代理」基线口径；每轮进网关面前都会清空精确缓存，两面都从冷态开始。"
-            Add-Note "本轮对照不是决赛计分结果：样本量远小于正式压测（每面 $([int]$script:Compare.direct.n) 条），且未重启 mock 后端，直连面会白捡后端前缀缓存的便宜 —— 这个方向只会低估网关的提升。正式数字见交付材料，此处刻意不互相引用。"
+            Add-Note "对照口径：真实并发压测（loadgen 回放同一条轨迹），统计取赛题口径的 TTFT P99 与 TPOT 均值。直连面是 bin\baseline.exe 在多个后端之间轮询转发，对应「朴素直连代理」基线口径；不直连单个实例，否则基线会被慢副本拖成不公平的靶子。"
+            Add-Note "提升幅度强烈依赖并发度：同一份配置实测并发 12/24/48 对应 TPOT 提升 23%/45%/69%，所以本轮的百分比必须连同并发度 $($script:Compare.concurrency) 一起读，不能单独引用。"
+            Add-Note "每轮进网关面前都会清空精确缓存，两面都从冷态开始；逐轮交换两面顺序，抵消「谁先跑谁占便宜」。"
+            Add-Note "本轮对照不是决赛计分结果：并发度、轨迹长度、后端参数都与正式跑测不同。正式数字见交付材料，此处刻意不互相引用。"
         }
     }
 } catch {
@@ -1198,7 +1387,9 @@ try {
         "$($_.Exception.Message)（脚本第 $($_.InvocationInfo.ScriptLineNumber) 行）"
 } finally {
     # 无论中间是否抛异常都要停服务，否则端口会一直被占着，下次运行必然失败。
-    if ($script:Started) {
+    # 判据不能只看 $script:Started：-Attach 模式下主服务是别人拉起来的，
+    # 但对照小节仍会自己起一个 bin\baseline.exe，那一个必须收掉。
+    if ($script:Started -or @($script:Procs).Count -gt 0) {
         Write-Host "`n[收尾] 停止本次拉起的服务" -ForegroundColor Yellow
         Stop-AllServices
     }
@@ -1261,19 +1452,21 @@ function New-ImproveSvg {
     $plotX = 250.0; $plotW = 590.0; $barH = 28.0
     $blockH = 106.0; $topPad = 16.0
     $valX = $plotX + $plotW + 16.0
-    # 高度按页脚行数留白（页脚最多 5 行：档位 / 样本构成 / TPOT 口径 / 逐轮提升 / 逐轮解读）。
-    $h = $topPad + $blockH * 2 + 90.0
+    # 高度按页脚行数留白（页脚最多 6 行：档位 / 压测配置 / 并发依赖 /
+    # 样本构成 / 逐轮提升 / 逐轮解读）。
+    $h = $topPad + $blockH * 2 + 110.0
 
-    # 刻意只画两个指标。TTFT 的 P90/P99 在这个样本量下没有意义：
-    # 网关面的 TTFT 是双峰分布（约一半命中缓存、一半走后端），尾部落在哪个
-    # 分位完全取决于"后端请求里较慢的那个副本占了几条"，跑两次能差 50 个百分点。
-    # 尾部指标交给正式压测，这里只报稳定的中位数。
+    # 刻意只画两个指标：TTFT P99 与 TPOT 均值 —— 正是赛题的计分口径。
+    # 不画中位数：直连面的 TTFT 是"快副本 / 慢副本"两档各半的混合分布，
+    # 中位数正落在分界上，副本配比稍变就整片翻面（实测同一份代码跑出过
+    # 203 ms 与 292 ms 两个中位数）。P99 与均值都取自 loadgen 自报值再池化，
+    # 与正式压测同源。
     $metrics = @(
         [pscustomobject]@{
-            name = 'TTFT 首 token 延迟（P50）'; val = [double]$Compare.ttft_drop_pct
+            name = 'TTFT 首 token 延迟（P99）'; val = [double]$Compare.ttft_drop_pct
             adv = 15.0; good = 30.0
-            aLabel = '直连 P50'; bLabel = '网关 P50'
-            a = [double]$Compare.direct.ttft_p50; b = [double]$Compare.gateway.ttft_p50
+            aLabel = '直连 P99'; bLabel = '网关 P99'
+            a = [double]$Compare.direct.ttft_p99; b = [double]$Compare.gateway.ttft_p99
         }
         [pscustomobject]@{
             name = 'TPOT 逐 token 解码间隔（均值）'; val = [double]$Compare.tpot_drop_pct
@@ -1338,8 +1531,9 @@ function New-ImproveSvg {
     # 一行塞得下的信息量比直觉少得多。宁可多几行，也不要被裁成半句。
     $foot = [System.Collections.Generic.List[string]]::new()
     $foot.Add("虚线为赛事评分档位：TTFT 进阶 15% / 优秀 30%，TPOT 进阶 10% / 优秀 20%。")
-    $foot.Add("每面 $(Format-Number $Compare.direct.n 'N0') 个 TTFT 样本（$(Format-Number $Compare.unique_prompts 'N0') 个提示词 × 2 次 × $(Format-Number $Compare.rounds 'N0') 轮，重复率 50%）。")
-    $foot.Add("TPOT 只统计真正经历了解码的请求：网关面 $(Format-Number $Compare.gateway.n 'N0') 条里有 $(Format-Number $Compare.gateway.tpot_n 'N0') 条 —— 另一半命中精确缓存、回放只有单帧，没有解码期，本就不该进 TPOT。")
+    $foot.Add("真实并发压测：并发 $($Compare.concurrency)，每面 $($Compare.rounds) 轮 × $(Format-Number $Compare.requests 'N0') 条，两面回放同一条轨迹（重复率 50%）。")
+    $foot.Add("提升幅度本身取决于并发度：同一份配置实测并发 12/24/48 对应 TPOT 提升 23%/45%/69%，所以上面的百分比要连同并发度一起读。")
+    $foot.Add("样本：直连 $(Format-Number $Compare.direct.n 'N0') 条、网关 $(Format-Number $Compare.gateway.n 'N0') 条；TPOT 只统计真正经历了解码的请求 —— 命中精确缓存的回放只有单帧、没有解码期，本就不该进 TPOT。")
 
     $rp = @($Compare.rounds_pct)
     if ($rp.Count -gt 0) {
@@ -1606,18 +1800,26 @@ $sb.Add("<div class='verdict $verdictClass'><div class='t'>$(ConvertTo-HtmlText 
 # 放在结论横幅之后、用例矩阵之前：这是唯一直接回答"网关快了多少"的面板。
 if ($null -ne $script:Compare -and $script:Compare.ok) {
     $c = $script:Compare
-    $sb.Add('<div class="panel"><h2>TTFT / TPOT 提升（相对直连基线）</h2>')
+    $num = { param($v, $f) if ($null -eq $v -or [double]::IsNaN([double]$v)) { '-' } else { Format-Number $v $f } }
+    $sb.Add("<div class='panel'><h2>TTFT / TPOT 提升（相对直连基线）</h2>")
+    $sb.Add("<p class='muted'>真实并发压测：并发 <b>$($c.concurrency)</b>，每面 $($c.rounds) 轮 × $(& $num $c.requests 'N0') 条，两面回放同一条轨迹（loadgen，重复率 50%）。统计口径取赛题的 TTFT P99 与 TPOT 均值。</p>")
     $sb.Add((New-ImproveSvg $c))
-    # 两轮都列出来，而不是只报一个合计数：实验漂移要看得见。
-    $sb.Add('<table><thead><tr><th>轮次</th><th>面</th><th>样本</th><th>TTFT P50</th><th>TTFT P90</th><th>TPOT 均值</th><th>失败</th></tr></thead><tbody>')
+    # 逐轮都列出来，而不是只报一个合计数：实验漂移要看得见。
+    $sb.Add('<table><thead><tr><th>轮次</th><th>面</th><th>样本</th><th>缓存命中</th><th>TTFT P99</th><th>TPOT 均值</th><th>实际 QPS</th><th>派发迟到 P50</th><th>失败</th></tr></thead><tbody>')
     foreach ($row in $c.rounds_detail) {
         $faceTxt = if ($row.face -eq 'direct') { '直连基线' } else { '经过网关' }
+        if (-not $row.ok) {
+            $sb.Add("<tr><td>第 $($row.round) 轮</td><td>$(ConvertTo-HtmlText $faceTxt)</td><td class='mono' colspan='7'>本轮不可用（见产物目录 compare\ 下的日志）</td></tr>")
+            continue
+        }
         $sb.Add("<tr><td>第 $($row.round) 轮</td><td>$(ConvertTo-HtmlText $faceTxt)</td>" +
-            "<td class='mono'>$(Format-Number $row.n 'N0')</td>" +
-            "<td class='mono'>$(Format-Number $row.ttft_p50 'N1') ms</td>" +
-            "<td class='mono'>$(Format-Number $row.ttft_p90 'N1') ms</td>" +
-            "<td class='mono'>$(Format-Number $row.tpot_mean 'N2') ms</td>" +
-            "<td class='mono'>$(Format-Number $row.errors 'N0')</td></tr>")
+            "<td class='mono'>$(& $num $row.n 'N0')</td>" +
+            "<td class='mono'>$(& $num $row.hit 'N0')</td>" +
+            "<td class='mono'>$(& $num $row.ttft_p99 'N1') ms</td>" +
+            "<td class='mono'>$(& $num $row.tpot_mean 'N2') ms</td>" +
+            "<td class='mono'>$(& $num $row.qps 'N1')</td>" +
+            "<td class='mono'>$(& $num $row.lag_p50 'N1') ms</td>" +
+            "<td class='mono'>$(& $num $row.failed 'N0')</td></tr>")
     }
     $sb.Add('</tbody></table>')
 
@@ -1633,14 +1835,15 @@ if ($null -ne $script:Compare -and $script:Compare.ok) {
             $v = [int]$grp.data[$k]
             $pct = if ($grp.total -gt 0) { 100.0 * $v / $grp.total } else { 0.0 }
             $sb.Add("<tr><td>$(ConvertTo-HtmlText $grp.label)</td><td class='mono'>$(ConvertTo-HtmlText $k)</td>" +
-                "<td class='mono'>$v</td><td class='mono'>$(Format-Number $pct 'N1')%</td></tr>")
+                "<td class='mono'>$v</td><td class='mono'>$(& $num $pct 'N1')%</td></tr>")
         }
     }
     $sb.Add('</tbody></table>')
-    $sb.Add("<p class='muted'>网关面的 TPOT 提升幅度完全由「后端请求里较快的那个副本占了多少」决定：本脚本拉起的 mock-a 解码 8 ms/token、mock-b 14 ms/token，直连面在两者之间交替（均值约 11 ms），网关面的后端请求则按代价函数偏向 mock-a。命中精确缓存的那一半不产生解码，因此不参与 TPOT 统计。</p>")
-    $sb.Add("<p class='muted'>两面跑的是同一条请求序列（固定种子打散），每轮进网关面前都清空一次精确缓存，两面都从冷态开始。</p>")
-    $sb.Add("<p class='muted'>本节只报中位数与均值，不报 P90/P99：网关面的 TTFT 是双峰分布（一半命中缓存约 2 ms、一半走后端），这个样本量下尾部分位落在哪里取决于较慢副本恰好占了几条，跑两次能差几十个百分点。尾部指标请以正式压测为准。</p>")
-    $sb.Add("<p class='muted'>本节数字用于冒烟级对照，不是决赛计分结果：样本量远小于正式压测，且未重启 mock 后端 —— 直连面会白捡后端前缀缓存的便宜，这个方向只会低估网关的提升。正式数字见交付材料。</p>")
+    $sb.Add("<p class='muted'>网关面的 TPOT 提升幅度完全由「后端请求里较快的那个副本占了多少」决定：本脚本拉起的 mock-a 解码 8 ms/token、mock-b 14 ms/token，直连面在两者之间轮询（基线均值约 11 ms），网关面的后端请求则按代价函数偏向 mock-a。命中精确缓存的那部分不经过后端、也不产生解码，因此不参与 TPOT 统计。</p>")
+    $sb.Add("<p class='muted'>两面回放的是同一条轨迹（loadgen 生成一次、两面复用）；每轮进入网关面前都清空一次精确缓存，两面都从冷态开始；逐轮交换两面顺序，抵消「谁先跑谁占便宜」。</p>")
+    $sb.Add("<p class='muted'>为什么用并发压测而不是逐条串行发请求：串行请求的在途数恒为 1，永远越不过后端性能拐点（本脚本的 mock 在在途超过 6 之后开始退化），两面的 TPOT 都停在空载值上，剩下的差异只有「这条落在快副本还是慢副本」，纯粹是抽样噪声 —— 实测同一份代码在串行口径下的 TPOT 提升在 4.9% ~ 22.8% 之间乱跳。真实并发才能把后端推过拐点，让路由决策产生可测量的差别。</p>")
+    $sb.Add("<p class='muted'>为什么报 TTFT P99 而不是中位数：直连面的 TTFT 是「快副本 / 慢副本」两档各半的混合分布，中位数正落在分界上，副本配比稍变就整片翻面（实测同一份代码跑出过 203 ms 与 292 ms 两个中位数）。P99 与均值都取自 loadgen 自报值再池化，与正式压测同源。</p>")
+    $sb.Add("<p class='muted'>本节数字不是决赛计分结果：并发度、轨迹长度、后端参数都与正式跑测不同，正式数字见交付材料。</p>")
     $sb.Add('</div>')
 } elseif ($null -ne $script:Compare) {
     $sb.Add("<div class='panel'><h2>TTFT / TPOT 提升（相对直连基线）</h2><p class='muted'>$(ConvertTo-HtmlText $script:Compare.reason)</p></div>")

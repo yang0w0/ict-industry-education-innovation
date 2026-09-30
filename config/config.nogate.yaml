@@ -1,3 +1,4 @@
+# L1 准入门控消融配置：只关闭精确缓存准入门控，不关闭 ECHO-32；它仍须以 enforce 运行。
 # 本地开发配置：仅供本机联调与压测使用，不用于正式评审提交。
 # 与 config.example.yaml 的差异：密钥使用固定开发值，方便直接用 curl / SDK 调用。
 
@@ -123,9 +124,9 @@ cache:
     sensitive_bypass_only: false        # 命中敏感规则直接不缓存
     max_cacheable_tokens: 0             # 0 表示不限制
   l3:
-    enabled: false
-    mode: "shadow"
-    knowledge_revision: ""
+    enabled: true
+    mode: "enforce"
+    knowledge_revision: '${MAAS_GATEWAY_FINAL_SEMANTIC_KNOWLEDGE_REVISION}'
     context_window_tokens: 32768
     chunk_tokens: 2048
     chunk_overlap_tokens: 256
@@ -139,6 +140,6 @@ cache:
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
     score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
-    embedding: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
-    vector_store: {driver: "memory", address: "", collection: "", api_key: ""}
-    reranker: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
+    embedding: {endpoint: '${MAAS_GATEWAY_FINAL_EMBEDDING_ENDPOINT}', model: '${MAAS_GATEWAY_FINAL_EMBEDDING_MODEL}', api_key: '${MAAS_GATEWAY_FINAL_EMBEDDING_API_KEY:-}', timeout_ms: 50}
+    vector_store: {driver: "qdrant", address: '${MAAS_GATEWAY_FINAL_QDRANT_ADDR}', collection: '${MAAS_GATEWAY_FINAL_QDRANT_COLLECTION}', api_key: '${MAAS_GATEWAY_FINAL_QDRANT_API_KEY:-}'}
+    reranker: {endpoint: '${MAAS_GATEWAY_FINAL_RERANKER_ENDPOINT}', model: '${MAAS_GATEWAY_FINAL_RERANKER_MODEL}', api_key: '${MAAS_GATEWAY_FINAL_RERANKER_API_KEY:-}', timeout_ms: 50}

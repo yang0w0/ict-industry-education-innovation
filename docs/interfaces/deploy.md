@@ -109,9 +109,10 @@ Compose 内的构建上下文和挂载源使用相对 Compose 文件位置的仓
 | `MAAS_GATEWAY_CONFIG_PATH` | 本机私有配置（可选） |
 | `MAAS_GATEWAY_GO_BIN` | Go 不在 PATH 时指向 `go.exe`（可选） |
 | `MAAS_GATEWAY_LLAMA_EXE` / `MAAS_GATEWAY_LLAMA_MODEL` | 真机相位的引擎与模型（可选） |
+| `ROUTECACHE_L3_*` | Docker L3 的知识版本、Embedding、Qdrant 与 Reranker 参数；使用 `deploy/l3-dev.env` 提供本地开发值 |
 
 ```powershell
-docker compose -f deploy/docker-compose.yml up --build
+docker compose --env-file deploy/l3-dev.env -f deploy/docker-compose.yml --profile l3 up --build
 ```
 
 仓库内不会记录盘符、用户名或某次克隆位置。若从仓库根以外调用，可为 `-f` 传入当前设备上的 Compose 文件位置；文件内部仍保持可移植相对路径。
@@ -144,7 +145,8 @@ docker compose -f deploy/docker-compose.yml up --build
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-09-24 | 新增可选 `l3` profile：固定 Qdrant `v1.15.1`、Hugging Face TEI `cpu-1.9` 的 Embedding/Reranker，以及专用 collection 初始化任务。用于本机 L3 Enforce 正确性验证，不进入默认性能演示。 |
+| 2026-09-28 | 修复 Docker L3 环境变量拼写漂移：Compose、L3 环境模板和容器配置统一使用 `ROUTECACHE_L3_*`。完整 Compose 启动命令现在显式携带 `deploy/l3-dev.env` 与 `l3` profile，避免网关因必填 L3 参数缺失而循环重启。 |
+| 2026-09-28 | 明确 `l3` profile 只是本机启动方式可选；ECHO-32 本身是最终必选能力。profile 用于本机 L3 Enforce 正确性验证，不进入默认性能演示。 |
 | 2026-09-22 | 修复 D7、D11：GPU 看板改用 `instance_gpu_usage_ratio`；Mock 容量参数在代码、Compose、两套本地启动器与初赛压测统一为 16 / 200。 |
 | 2026-09-22 | Compose 的构建上下文和只读配置挂载改为相对 Compose 文件位置的仓库路径，取消 `MAAS_GATEWAY_PROJECT_ROOT` 的必填要求，换盘符或换克隆位置时无需修改环境变量。 |
 | 2026-09-22 | 一键启动脚本先验证项目外环境变量的原始值为绝对路径；配置文件参数允许基于项目根的仓库相对路径；`start.ps1` 改用 `ProcessStartInfo.ArgumentList` 传递参数，修复中文、空格及不同盘符项目路径下 `-config` 被拆分的问题；提示的验证命令改为绝对路径。 |

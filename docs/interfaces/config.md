@@ -57,7 +57,7 @@
 ```yaml
 auth:
   api_keys:
-    - "${ROUTCACHE_API_KEY}"
+    - "${ROUTECACHE_API_KEY}"
     - "${FALLBACK_KEY:-sk-default}"
 ```
 
@@ -134,11 +134,11 @@ auth:
 
 `cache.l3`（ECHO-32 长上下文语义缓存）：
 
-L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创建影子任务、外部连接或返回语义命中**；`shadow` 只记录候选，只有 `enforce` 可返回语义命中。正式 `config.example.yaml` 与 `config.docker.yaml` 均默认 `enabled: true` / `mode: enforce`，Embedding、重排、Qdrant 与知识版本使用无默认值的环境变量：缺失即加载失败，不能把运行期 failure-open 当作正常上线状态。
+L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创建影子任务、外部连接或返回语义命中**；`shadow` 只记录候选，只有 `enforce` 可返回语义命中。ECHO-32 是最终交付必选能力：所有常规运行配置（包括开发、预赛/真机和最终样例）默认 `enabled: true` / `mode: enforce`。只有名称明确的 L1/L2 精确缓存消融基线可关闭 L3；保留 `shadow` 的容量配置只用于历史复现实验，不能当作常规启动配置。Embedding、重排、Qdrant 与知识版本使用无默认值的环境变量：缺失即加载失败，不能把运行期 failure-open 当作正常上线状态。
 
 | 字段 | 取值与默认 | 说明 |
 | --- | --- | --- |
-| `enabled` | 配置缺失时 `false`；正式样例为 `true` | L3 总开关；启用时必须同时 `cache.enabled: true`。离线开发样例可显式关闭，生产样例不得关闭。 |
+| `enabled` | 配置缺失时 `false`；常规样例为 `true` | L3 总开关；启用时必须同时 `cache.enabled: true`。仅名称明确的 L1/L2 精确缓存消融基线可显式关闭；其他常规样例不得关闭。 |
 | `mode` | `shadow` / `enforce`；启用时必填 | `shadow` 只记录候选、分数与评估，**绝不返回缓存答案**；`enforce` 才允许经全部安全门控后返回答案。 |
 | `knowledge_revision` | 启用时必填，非空字符串 | 检索语料、系统提示词或知识快照的版本边界；变更时必须更新，避免跨版本命中。 |
 | `context_window_tokens` | 启用时正整数；样例 32768 | 标定上下文窗口，单位 token；不应由实现写死。 |
@@ -573,6 +573,8 @@ score = work / capacity × kv_pressure_penalty
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-28 | 统一 Docker L3 环境变量命名为 `ROUTECACHE_L3_*`，与已有 `ROUTECACHE_API_KEY` 保持同一产品命名空间。修复 `config.docker.yaml` / `config.example.yaml` 对误拼写 `ROUTCACHE_L3_*` 的读取；此前 Compose 已注入 `ROUTECACHE_L3_*`，导致容器网关加载配置时把必填 L3 参数误判为缺失。字段、默认值和校验语义不变。 |
+| 2026-09-28 | **最终交付范围同步**：ECHO-32（L3）由“可选 / 影子优先”收口为最终必选能力；所有常规运行配置默认 `enabled: true` / `mode: enforce`，仅名称明确的 L1/L2 精确缓存消融基线可关闭。容量 `shadow` 配置被明确标注为历史复现实验，不能作为当前启动策略。正式验收仍须通过独立 hard-negative、precision、误命中率、查询 P95 与冷态净收益门槛；当前校准未通过时不得宣称已验收，见 `../architecture/2026-09-27-echo32-calibration.md`。本行优先于 2026-09-23 的“默认关闭/离线可关闭”历史记录。 |
 | 2026-09-27 | **需求登记（低优先级，按铁律 4 由 M11 提出，M0 未改任何字段）：聚合边际 prefill 单价需要 M0 键 + M12 装配；但它在当前负载上仍会是空的。** ① **要什么**：M7 的 `routing.TimingPolicy` 有 `AggregateUnitMS` / `AggregateSamples` 两个字段（**M0 目前没有任何键对应它们**，见 `docs/interfaces/routing.md` 的「待办」第 1 条），其用途是：当逐请求边际单价不可估计（`prompt_n` 低于 `routing.timing.min_prompt_tokens_for_unit_rate`，默认 16）时，回落到一个**聚合**边际单价。② **触发条件（不满足就别加）**：需要它的场景是 **prefill 未命中的负载**、或需要对真机 prefill 定价；在"前缀缓存已热"的负载上它**注定为空**——实测（llama.cpp `127.0.0.1:9101`，命中率 ~99.95%）稳态下每个请求都是 `prompt_n=1`，而聚合单价同样要求存在 `prompt_n ≥ 下限` 的样本 ⇒ **补上键与装配线之后读数依然是 `unavailable`**。因此**不得**把它当成"缺一个配置键"来补：为一个注定为空的量新增字段属于"只增加字段"。③ **量纲理由（这条比"取不到值"重要）**：`saved_prefill_ms = cache_n × prompt_ms / prompt_n`，在 `prompt_n → 1` 时 `prompt_ms` 几乎全是每请求固定开销，该乘式失去意义——实测给出 `26,147 ms` / `56,761 ms` 的"省下的 prefill"，而诚实值只有 `prompt_ms`（23–30 ms），放大约**三个数量级**。因此下限不是保守取值，而是唯一正确取值；**宁可让读数缺席，也不得让它带着放大三个数量级的数生效**。④ **现状（已声明，不是待办）**：`prefix_saving_ms` / `prefix_saving_ratio_valid` 在当前负载上恒为 `unavailable`，打破行为只由 `affinity_override.break_ratio` 等层决定；**任何"亲和收益"结论都不得引用 `prefix_saving_ms`**。详见 `docs/interfaces/api.md` 的「前缀命中收益」小节与 `tools/l3/_b14/FIXES-M11.md` §8.3。⑤ **M0 侧本次一字未改**（`routing.timing.min_prompt_tokens_for_unit_rate` 已由 M0 提供并由 M12 装配，本登记**不**要求新增键）。 |
 | 2026-09-27 | **`cache.l3.min_stage2_budget_ms` 由 `int` 改为 `*int`（缺陷 C-1：0 被静默吞掉）。** ① **问题**：该键的 **0 是合法且有明确语义的运行取值**——M8 的 `normalizeSemanticTuning` **特意用 `< 0` 而不是 `<= 0`** 收敛它（其余准入键一律 `<= 0`），`admitStage2` 也正用 `> 0` 判断 ⇒ **0 = 不做预算门**。但用普通 `int` 时"不写"与"写了 0"都是 `0`，M12 装配后两者都变成 M8 默认的 20ms ⇒ **"关掉预算门"这个合法运行点无法从 YAML 表达**。② **处置**：字段改为 `*int`，三态语义写进字段注释——`nil` = 未配置（M12 写 M8 默认 20ms，门开着）、`&0` = 显式关闭预算门、`&n>0` = 门槛 n 毫秒。`Validate` 相应调整：该键**从非负表移出**单独校验（只拒负数，显式 0 合法），跨字段约束"必须小于 `query_budget_ms`"改为**只在显式配置且为正时**生效（`&0` 是"关掉这道门"，与"门槛 ≥ 预算"不是一回事）。③ **范围**：**只改这一个键**。其余 12 个准入键的 0 在各自语义里就是"未配置"，改成指针会改掉既有语义，因此不动（单测 `TestOnlyMinStage2BudgetUsesPointerPresence` 钉住）。④ **未修复项（登记）**：没有办法表达"未配置 = 关闭"——那需要另立一个显式开关键，属独立决定。⑤ `config/config.example.yaml` 在该键上方补了三态说明。⑥ **测试**：`internal/config` 新增 `TestSemanticMinStage2BudgetExplicitZeroIsLegal`，`cmd/gateway` 新增 `TestMinStage2BudgetDistinguishesAbsentFromExplicitZero`（**回归判据本体**：不写 20ms 与显式 0 **必须不同**）。**未改动其余任何字段名、默认值或校验语义**。 |
 | 2026-09-27 | **M0 字段冻结：`cache.l3` 新增 13 个键（L3 两阶段与准入），并调整 3 个既有键的值 —— 本次冻结先于 M8 使用（`docs/INTERFACES.md`「并行开发前置门禁」）。** ① 新增 `cache.l3.stage1`（第一阶段，纯本地候选规划，消费模块 M8）：`enabled`（**布尔指针，缺省 = 采用 M8 默认的开启**，显式 `false` = 单阶段消融基线）、`local_budget_us`（0 → 2000）、`index_refresh_ms`（0 → 30000）、`index_max_entries`（0 → 沿用 `max_entries`）、`posting_fanout`（0 → 64）、`repeat_miss_ttl_ms`（**0 = 关闭，默认**）、`repeat_miss_capacity`（0 → 4096）。新增类型 `SemanticStage1Config`。② 新增 `cache.l3` 的四个准入键：`max_concurrent_queries`（0 → 16）、`acquire_timeout_ms`（0 → 2）、`min_stage2_budget_ms`（0 → 20）、`fp_sample_capacity`（0 → 64）。③ 新增 `cache.l3.breaker`：`failure_threshold`（0 → 5）、`open_ms`（0 → 3000）。新增类型 `SemanticBreakerConfig`。④ **三个既有键改值（依据：安全门禁的硬门槛是「L3 查询 P95 ≤ 50 ms」，预算必须小于它）**：`cache.l3.query_budget_ms` **3000 → 45**（`config.dev.yaml`）、`cache.l3.embedding.timeout_ms` **3000 → 15** 与 `cache.l3.reranker.timeout_ms` **3000 → 25**（同上）；`config.example.yaml` 生产样例同步由 80 / 50 / 50 收紧为 45 / 15 / 25（同一依据：80 > 50 会让预算内的慢查询直接被门禁判 FAIL）。**未改动任何既有字段名、既有默认值或既有校验语义**；13 个新键全部以 0 表示「未配置」，由 M8 的 `Default*()` 接管，因此未被 M12 映射前它们不被读取。⑤ **`Validate` 新增校验**：12 个数值键一律非负（拒绝负值）；三条**跨字段**约束（全部只在显式配置该键时生效）——`min_stage2_budget_ms` 必须严格小于 `query_budget_ms`（配反会让第二阶段被预算门永远跳过，L3 一次都不执行，而统计上与「判定为不命中」无法区分）、`acquire_timeout_ms` 必须严格小于 `query_budget_ms`、`index_refresh_ms` 必须严格小于 `ttl_seconds × 1000`（否则用可能已过期的索引判「确定无候选」）。校验与 `cache.l3.enabled` 开关无关。⑥ `config/config.example.yaml` 补齐 13 个键的默认值骨架并附语义说明。⑦ **新增单测** `internal/config/semantic_stage1_config_test.go`（缺省零值 / 指针语义两端 / 13 键逐字段解析 / 12 键负数拒绝 / 三条跨字段约束拒绝 / 边界值接受）。**需要 M12 配合**：把上述键映射到 `cache.SemanticOptions.Stage1` / `.Tuning`（含 `*bool` 直传）是装配职责，见 `docs/interfaces/gateway.md`。 |

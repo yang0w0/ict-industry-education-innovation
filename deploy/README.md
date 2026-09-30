@@ -29,7 +29,7 @@
 Compose 内的构建上下文和挂载源都相对 `deploy/docker-compose.yml` 所在目录解析，仓库换盘符或换克隆位置时无需修改变量：
 
 ```powershell
-docker compose -f deploy/docker-compose.yml up --build
+docker compose --env-file deploy/l3-dev.env -f deploy/docker-compose.yml --profile l3 up --build
 ```
 
 `Dockerfile` 内的 `COPY` 源路径也是构建上下文相对路径。上述写法不包含设备专属绝对路径；若从仓库根以外的位置调用，只需把 `-f` 后的文件位置传对，无需改 Compose 文件。

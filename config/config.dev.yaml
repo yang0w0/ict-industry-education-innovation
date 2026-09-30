@@ -237,10 +237,11 @@ cache:
   # 历史（已被上述结果取代，保留作审计）：更早一版的判定逻辑实测「Recall 0/4、FPR 0/3」，
   # 且 bge-small-zh-v1.5 的真实改写余弦区间 0.819–0.914 与错答对区间 0.873–0.980 重叠，
   # 扫阈值 0.55→0.66→0.72→0.85 无法把二者分开。那套逻辑已被替换，上述结论**不再适用于**
-  # 当前实现，仅说明当时为什么不敢开 enforce。
+  # 下方历史门禁数字仅作审计追溯，不能替代 2026-09-27 的冻结校准。
+  # 本开发配置属于常规运行路径：L3 必须启用 enforce；未通过验收时仍不得宣称其已验收。
   l3:
     enabled: true
-    mode: "shadow"
+    mode: "enforce"
     knowledge_revision: "local-dev-l3-v1"
     context_window_tokens: 32768
     chunk_tokens: 2048

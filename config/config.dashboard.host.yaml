@@ -1,0 +1,145 @@
+# 可视化演示专用配置 · 主机进程档（host profile）。
+#
+# 与 config.docker.yaml 的**唯一目的差别**：让网关以**主机进程**跑起来，好让容器里的
+# Prometheus（deploy/prometheus/prometheus.host.yml 抓 host.docker.internal:8280）
+# 和 Grafana 看板看到真实数据，而不必先把 L3 依赖（embedding / reranker / Qdrant）
+# 在 Docker 里拉起来——那三个容器在本机（Docker Desktop / WSL2）内存吃紧时会把
+# 引擎拖垮（实测：起 l3-embedding 与 l3-reranker 后 `docker ps` 直接报
+# "Docker Desktop is unable to start"）。
+#
+# 与 config.docker.yaml 的逐项差异及原因：
+#   - server.listen 用 8280（避开主机上可能被占用的 8080），
+#     与 tools/deliverables/gateway-ab-test.ps1 的默认端口一致。
+#   - 后端地址用 127.0.0.1:9201 / 9202：主机上的两个仿真后端。
+#     若改用 `docker run -p 9001:9001 -p 9002:9001` 暴露容器 mock，改这两个 URL 即可。
+#   - cache.l2.driver 用 memory：容器里的 Redis 没映射到主机端口，
+#     而 driver=redis 连不上时网关会**启动失败**（这是刻意设计，不静默降级）。
+#     本档只用于看板演示，不用于声明"跨副本共享 L2"。
+#   - cache.l3.enabled=false：本档的定位是**无 L3 依赖的可视化演示**，
+#     不是常规交付口径。交付口径下 L3 一律 enabled: true / mode: enforce。
+#   - metrics 与 prefix 与 docker 档保持一致：看板正是靠它们出图。
+
+server:
+  listen: "127.0.0.1:8280"
+  read_header_timeout_ms: 10000
+
+auth:
+  api_keys:
+    - "sk-docker-demo"
+  allow_anonymous: false
+  admin_api_keys:
+    - "sk-admin-local-only"
+  allow_admin_with_api_key: true
+
+models:
+  - name: "qwen2.5-14b-instruct"
+    backend_model: "qwen2.5-14b-instruct"
+    cache_revision: "qwen2.5-14b-instruct-r1"
+    max_context: 32768
+    endpoints:
+      - id: "mock-a"
+        url: "http://127.0.0.1:9201"
+        weight: 1
+      - id: "mock-b"
+        url: "http://127.0.0.1:9202"
+        weight: 1
+
+logging:
+  level: "info"
+  access_log: false
+
+routing:
+  weights:
+    gpu: 0.25
+    concurrency: 0.25
+    ewma_ttft: 0.20
+    queue: 0.15
+    context_mismatch: 0.15
+    prefix_affinity: 0.20
+  ewma_alpha: 0.2
+  max_concurrency_per_instance: 32
+  ttft_normalize_ms: 3000
+  queue_normalize: 16
+  tie_epsilon: 0.02
+  hysteresis_bonus: 0.0
+  cumulative_share_margin: 0
+  log_decisions: true
+
+upstream:
+  response_header_timeout_ms: 60000
+
+breaker:
+  failure_threshold: 3
+  success_threshold: 2
+  cooldown_ms: 10000
+
+collector:
+  health_interval_ms: 3000
+  metrics_interval_ms: 5000
+  # 与 docker 档同一条口径：仿真后端暴露的标签是 model_name="mock"，
+  # 不写这一行会把每一条样本静默筛掉，看板上的实例 gauge 会全空。
+  metrics_label_filters: ["model_name=mock"]
+
+prefix:
+  enabled: true
+  ttl_seconds: 300
+  max_instances_per_prefix: 8
+
+metrics:
+  enabled: true
+  stats_interval_ms: 5000
+
+rate_limit:
+  enabled: true
+  default_qps: 0
+  default_burst: 0
+  global_qps: 0
+  global_burst: 0
+  idle_ttl_seconds: 600
+  tenants:
+    limit-demo:
+      qps: 3
+      burst: 2
+
+cache:
+  enabled: true
+  l1:
+    max_entries: 10000
+    ttl_seconds: 30
+    admission:
+      enabled: true
+      min_frequency: 2
+      counters: 16384
+      reset_after: 100000
+  l2:
+    driver: "memory"
+    ttl_seconds: 1800
+    redis_addr: ""
+  policy:
+    allow_non_zero_temperature: false
+    temperature_threshold: 0
+    deny_tools: true
+    deny_stream: false
+    sensitive_bypass_only: false
+    max_cacheable_tokens: 0
+  l3:
+    # 本档显式关闭：它演示的是"看板能看到真实数据"，不是 L3 能力。
+    enabled: false
+    mode: "shadow"
+    knowledge_revision: ""
+    context_window_tokens: 32768
+    chunk_tokens: 2048
+    chunk_overlap_tokens: 256
+    dense_candidates: 20
+    sparse_candidates: 20
+    fused_candidates: 10
+    rerank_candidates: 5
+    query_budget_ms: 80
+    profile_queue_capacity: 1024
+    max_entries: 10000
+    ttl_seconds: 86400
+    shadow_sample_ratio: 1.0
+    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
+    embedding: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
+    vector_store: {driver: "memory", address: "", collection: "", api_key: ""}
+    reranker: {endpoint: "", model: "", api_key: "", timeout_ms: 50}

@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | L1 | 进程内 LRU + TTL + 有界 TinyLFU 准入 | 纳秒到微秒级；只提升已证明会复用的 L2 条目，保护 L2 与本机热点 |
 | L2 | 跨网关副本共享 | 默认内嵌内存实现；配了 Redis 则切换 |
-| L3 | ECHO-32 语义缓存（**两阶段**：第一阶段本地候选规划零网络，第二阶段向量检索与重排） | 可选层；精确 L1/L2 未命中后才查询，先 shadow 验收，达到门槛后才可 enforce 回放。`stage1.enabled=false` 是**单阶段消融基线**（行为与引入两阶段之前一致） |
+| L3 | ECHO-32 语义缓存（**两阶段**：第一阶段本地候选规划零网络，第二阶段向量检索与重排） | 最终必选能力；精确 L1/L2 未命中后才查询。常规配置以 `enforce` 运行，`shadow` 仅用于显式验收标定；未通过独立门槛不得宣称已验收。`stage1.enabled=false` 是**单阶段消融基线**（行为与引入两阶段之前一致） |
 
 推理层的 Prefix Cache（由 vLLM 管理 KV 状态）**不属于本模块**——网关侧对应的机制是 M9 前缀亲和路由。
 
@@ -52,7 +52,7 @@
 | `L2TTL` | 30min | L2 生存时间 |
 | `LockTTL` | — | 跨副本领导者锁租约（仅 redis 生效）。**0 时走 Redis 实现的默认值** |
 | `Policy` | `DefaultPolicy()` | 可缓存性门控 |
-| `Semantic` | `nil` | 可选 ECHO-32 L3 参数；nil/`Enabled=false` 时不建外部连接、不起 profile worker，L1/L2 行为不变 |
+| `Semantic` | `nil` | ECHO-32 L3 参数；仅明确命名的 L1/L2 消融基线可令其为 nil/`Enabled=false`，此时不建外部连接、不起 profile worker，L1/L2 行为不变 |
 
 `SemanticOptions` 字段表（`Options.Semantic` 内层；来源一列给出 M0 的配置键，见 `docs/interfaces/config.md`）：
 
@@ -257,6 +257,8 @@ type LookupResult struct {
 ### L3 ECHO-32 语义缓存
 
 L3 只在 L1/L2 精确未命中后调用。它从规范化消息中取**最后一条 user 消息**作为唯一检索查询，以向量库原生的 dense score 与候选集合内的词法相似度做 RRF 融合，应用**类型化关键槽位硬门**，再重排 Top-N，最后按「绝对相关度 + Top-1/Top-2 间隔」判定。`shadow` 只记录候选与判定，`enforce` 才可回放 `Layer: "L3"`；Embedding、重排、Qdrant 或预算失败均 failure-open 回源。
+
+**最终交付口径**：L3 是必选能力，但“必选”不替代安全验收。最终专项流量必须是 50% 语义等价改写、指代和上下文变体与 50% 语义新请求；逐字节相同请求只属于 L1/L2 基线。仅当独立 hard-negative、precision、误命中率、查询 P95 与冷态净收益门槛均通过，才可对外宣称 L3 已验收；当前冻结校准状态见 `docs/architecture/2026-09-27-echo32-calibration.md`。
 
 #### L3 两阶段与准入
 

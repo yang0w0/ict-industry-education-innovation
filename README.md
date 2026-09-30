@@ -41,7 +41,7 @@ RouteCache Gateway 位于业务调用方与大模型推理服务（vLLM / Tensor
 | **租户级限流** | ✅ P4 | QPS + 并发双维度，429 带 Retry-After，租户隔离 |
 | **对照压测** | ✅ P5 | 开环 60 req/s 下多轮交替 A/B：零失败、零未完成、请求构成逐轮一致；**该轮次的收益数字已作废**（见下方「本表性能数字的时效性」） |
 | **Grafana 看板** | ✅ P4 | `deploy/grafana/dashboards/routecache-dashboard.json`（23 面板），compose 一键预装，无需手工导入 |
-| 语义缓存（L3 / ECHO-32） | ✅ | 精确未命中后执行证据约束检索；默认关闭，先 shadow 记录候选，验收后以 enforce 正式命中 |
+| 语义缓存（L3 / ECHO-32） | 必选，未验收 | 精确未命中后执行证据约束检索；常规配置默认 `enforce`，但当前校准未通过正式门槛，不能宣称已验收 |
 
 ### 本表性能数字的时效性
 
@@ -56,7 +56,7 @@ RouteCache Gateway 位于业务调用方与大模型推理服务（vLLM / Tensor
 
 ### 决赛证据口径
 
-决赛性能结论只采用同一固定轨迹下的交替 A/B 数据：50% 重复请求、50% 随机新请求、每面连续 10 分钟，并保存真实后端参数、脱敏配置快照和原始 CSV。P99 TTFT 与 P99 TPOT 必须分开报告；前缀亲和的收益须使用多前缀负载并同时检查 TPOT，不能只展示 prefill 改善。
+决赛性能结论只采用同一固定轨迹下的交替 A/B 数据：L3 专项为 50% 语义可复用请求（以改写、指代和上下文变体为主）与 50% 语义新请求、每面连续 10 分钟，并保存真实后端参数、脱敏配置快照和原始 CSV。逐字节重复仅保留给 L1/L2 精确缓存基线，不能当作 L3 复用。P99 TTFT 与 P99 TPOT 必须分开报告；前缀亲和的收益须使用多前缀负载并同时检查 TPOT，不能只展示 prefill 改善。
 
 缓存的 `HIT`（精确响应回放）与 `MERGED`（SingleFlight 合并）分开统计。精确响应缓存命中率是 `HIT / (HIT + MERGED + MISS)`，`MERGED / (...)` 是合并比例，`(HIT + MERGED) / (...)` 才是免后端推理比例；三者不得混成一个“命中率”。引擎侧 Prefix Cache 的 token 命中率另列，且在完成 shadow 校准前不参与亲和权重计算。
 
@@ -344,6 +344,7 @@ maas-smart-gateway/
 | `MAAS_GATEWAY_CONFIG_PATH` | 本机私有配置 | 可选；可为绝对路径或基于项目根的相对路径 |
 | `MAAS_GATEWAY_GO_BIN` | Go 不在 PATH 时指向 `go.exe` | 可选、绝对 |
 | `MAAS_GATEWAY_LLAMA_EXE` / `MAAS_GATEWAY_LLAMA_MODEL` | 真机相位的引擎与模型 | 可选、绝对 |
+| `MAAS_GATEWAY_FINAL_SEMANTIC_*` | ECHO-32 的知识版本、Embedding、Qdrant、重排服务 | 常规 L3 配置必填；地址、模型、集合和版本均在仓库外注入，密钥不得提交 |
 
 未设置时，脚本一律从**自身位置**推导绝对根目录（`$PSScriptRoot` / `BASH_SOURCE` / 源文件路径），
 不依赖调用者的当前工作目录；网关启动时会把最终解析出的配置绝对路径打印到日志。
@@ -357,11 +358,13 @@ $env:MAAS_GATEWAY_PROJECT_ROOT = (Resolve-Path '<project-root>').Path
 配置样例（`config/config.example.yaml`）只放占位符，
 真实密钥与本机路径通过上面这些环境变量注入，绝不提交。
 
-## 本地快速验证（无需 Docker、无需 Redis）
+## 本地快速验证（默认启用 L3）
 
-这是本项目刻意的设计取舍：**网关默认零外部依赖即可完整运行**。
-Redis 与向量库都是可选加速项，接口隔离，装了才生效。
-这样"评审环境按 README 一次成功启动"不会因为缺少中间件而失败。
+常规启动使用 `config/config.dev.yaml` 的 L3 `enforce`，因此需先准备 Qdrant、Embedding 与 Reranker；缺失任一依赖时网关会在监听前失败。可先启动本机 L3 profile；L1/L2 仍可用 memory L2，不要求 Redis。
+
+```powershell
+docker compose --env-file deploy/l3-dev.env -f deploy/docker-compose.yml --profile l3 up -d qdrant l3-embedding l3-reranker l3-init
+```
 
 ### 1. 构建
 
@@ -673,7 +676,7 @@ auth:
 | **P0** | OpenAI 兼容接入、SSE 透传、鉴权、错误码、结构化日志 | FR-01、FR-02、FR-07 | ✅ 已完成 |
 | **P1** | 注册中心、健康探测、熔断状态机、负载采集、两阶段成本评分、决策日志 | FR-04~FR-06、FR-12 | ✅ 已完成 |
 | **P2** | L1/L2 缓存、缓存键设计、SingleFlight、可缓存性门控、跨格式回放 | FR-08、FR-09 | ✅ 已完成 |
-| **P3** | 前缀亲和目录、负载门控的亲和奖励、过期与下线清理 | FR-10 | ✅ 已完成；ECHO-32 语义缓存以可选 L3 接入，默认 shadow/关闭 |
+| **P3** | 前缀亲和目录、负载门控的亲和奖励、过期与下线清理 | FR-10 | ✅ 已完成；ECHO-32（L3）是最终交付必选能力，验收标定可用 shadow，常规配置以 enforce 运行 |
 | **P4** | Prometheus 指标、租户级限流、空闲租户回收、Grafana 看板 | FR-02、FR-13、NFR-07 | ✅ 已完成 |
 | **P5** | 负载扫描 + Baseline 对照 + 归因消融 + 亲和专项 + 长稳测试 + Locust 资产 | 测试与性能报告 | ✅ 已完成 |
 | **P6** | Docker 交付（含 Redis/Prometheus/Grafana + demo profile）、脱敏配置（D-05） | D-05 | ✅ 已完成 |
@@ -691,7 +694,7 @@ auth:
 2. **真机验证只到 1.5B 规模**。已在 llama.cpp + Qwen2.5-1.5B + RTX 4060 上跑通真机对照
    （同负载下 P99 TTFT 降低 39.6%），但赛题点名的 Qwen2.5-14B / DeepSeek-V3-33B
    需要更大显存，绝对数值必须重新标定。
-3. **语义缓存（L3 / ECHO-32）已作为可选层接入，尚未形成赛场验收结论**。它仅在 L1/L2 精确未命中后运行，以模型/知识版本、租户、生成参数、证据与关键槽位约束“措辞不同但含义接近”的候选。默认关闭；先用 `shadow` 记录候选，达到独立问答集的精度门槛后才以 `enforce` 正式命中。Embedding、重排或向量库异常会直接回源。
+3. **语义缓存（L3 / ECHO-32）是最终交付必选能力，但尚未形成赛场验收结论**。它仅在 L1/L2 精确未命中后运行，以模型/知识版本、租户、生成参数、证据与关键槽位约束“措辞不同但含义接近”的候选。常规配置默认 `enforce`，显式 `shadow` 只用于验收标定；独立 hard-negative、precision、误命中率、查询 P95 与冷态净收益全部通过前，不得称为已验收能力。当前冻结校准的 Recall 0.475、查询 P95 117ms 未达门槛，详见 `docs/architecture/2026-09-27-echo32-calibration.md`。Embedding、重排或向量库异常会直接回源。
 4. **`-race` 在本机不可用**（mingw 8.1 过旧），单元测试的实际并发覆盖依赖
    Linux CI 补跑一次。
 5. **真机数据只有 1.5B 规模**。旧的一轮对照（每面约 600 请求、两轮）曾报出

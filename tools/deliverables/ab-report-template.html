@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RouteCache 网关 TTFT / TPOT 对照测试（Mock 演示口径）</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #eef1f5;
+    --surface: #ffffff;
+    --surface-2: #f7f9fb;
+    --ink: #16202b;
+    --muted: #5f6d7c;
+    --line: #dde3e9;
+    --base: #c2410c;
+    --gateway: #0f766e;
+    --accent: #2f5fd0;
+    --bad: #b42318;
+    --warn: #b45309;
+    --radius: 10px;
+    --mono: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  a { color: var(--accent); }
+  header {
+    background: linear-gradient(135deg, #16202b 0%, #223140 60%, #2c4a52 100%);
+    color: #fff;
+    padding: 30px max(22px, calc((100% - 1220px) / 2)) 26px;
+  }
+  header h1 { margin: 0 0 6px; font-size: 26px; font-weight: 600; letter-spacing: .2px; }
+  header .sub { color: #c5d0da; font-size: 13.5px; margin: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .chip {
+    background: rgba(255,255,255,.1);
+    border: 1px solid rgba(255,255,255,.18);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 12.5px;
+    color: #e8eef3;
+  }
+  .chip b { font-weight: 600; }
+  .chip.warn { background: rgba(180,83,9,.32); border-color: rgba(253,186,116,.5); color: #ffe6cc; }
+  main { width: min(1220px, calc(100% - 32px)); margin: 20px auto 56px; }
+  .banner {
+    border-radius: var(--radius);
+    border: 1px solid #f0c48a;
+    background: #fff8ec;
+    color: #6b4413;
+    padding: 14px 18px;
+    margin-bottom: 18px;
+    font-size: 13.5px;
+  }
+  .banner strong { color: #8a4b0a; }
+  .gate-strip {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 12px 16px; margin-bottom: 18px;
+  }
+  .gate-strip .gate-title { font-weight: 600; margin-right: 4px; }
+  .pill { border-radius: 999px; padding: 3px 11px; font-size: 12.5px; border: 1px solid transparent; }
+  .pill.ok { background: #e7f5f1; color: #0b5a52; border-color: #bfe3da; }
+  .pill.no { background: #fdeceb; color: var(--bad); border-color: #f6c9c5; }
+  .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+  .toolbar .generated { color: var(--muted); font-size: 12.5px; }
+  .btn {
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    border-radius: 7px; padding: 7px 14px; font: inherit; cursor: pointer;
+  }
+  .btn:hover { border-color: #b9c4cf; }
+  .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 22px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 15px 16px; }
+  .card .label { color: var(--muted); font-size: 12.5px; }
+  .card .value { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .card .note { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .value.good { color: var(--gateway); }
+  .value.bad { color: var(--bad); }
+  .value.flat { color: var(--muted); }
+  section { margin-top: 26px; }
+  h2 { font-size: 17.5px; font-weight: 600; margin: 0 0 12px; }
+  h2 .hint { font-weight: 400; color: var(--muted); font-size: 12.5px; margin-left: 8px; }
+  h3 { font-size: 15px; font-weight: 600; margin: 18px 0 8px; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+  .legend { display: flex; gap: 20px; flex-wrap: wrap; margin: 0 0 6px 4px; font-size: 12.5px; color: var(--muted); }
+  .legend i { display: inline-block; width: 13px; height: 3px; margin-right: 6px; vertical-align: middle; background: currentColor; }
+  .chart-wrap svg { display: block; width: 100%; height: auto; min-height: 300px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 9px 12px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { background: var(--surface-2); color: var(--muted); font-weight: 500; }
+  th:first-child, td:first-child { text-align: left; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tr.round-sep td { border-top: 2px solid var(--line); }
+  td.num { font-variant-numeric: tabular-nums; }
+  .tag { display: inline-block; border-radius: 5px; padding: 1px 7px; font-size: 12px; }
+  .tag.baseline { background: #fdeee5; color: var(--base); }
+  .tag.gateway { background: #e7f5f1; color: var(--gateway); }
+  .good-text { color: var(--gateway); font-weight: 600; }
+  .bad-text { color: var(--bad); font-weight: 600; }
+  .muted { color: var(--muted); }
+  .kv { display: grid; grid-template-columns: 240px 1fr; gap: 2px 16px; font-size: 13px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  code, .mono { font-family: var(--mono); font-size: 12.5px; }
+  ul.limits { margin: 6px 0 0 18px; padding: 0; color: var(--muted); }
+  ul.limits li { margin-bottom: 5px; }
+  details summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
+  footer { color: var(--muted); font-size: 12px; margin-top: 34px; border-top: 1px solid var(--line); padding-top: 14px; }
+  @media (max-width: 980px) {
+    .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-2 { grid-template-columns: 1fr; }
+    .kv { grid-template-columns: 150px 1fr; }
+    header h1 { font-size: 21px; }
+  }
+  @media print {
+    body { background: #fff; }
+    .toolbar .btn { display: none; }
+    main { width: 100%; margin: 12px 0; }
+    .card, .panel, .table-wrap { break-inside: avoid; }
+    details { display: block; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>RouteCache 网关 TTFT / TPOT 对照测试</h1>
+  <p class="sub">同后端 · 同模型 · 同固定轨迹 · 同负载：<b>Direct Baseline</b>（直连后端） vs <b>Gateway</b>（经智能网关）</p>
+  <div class="chips" id="chips"></div>
+</header>
+
+<main>
+  <div class="banner">
+    <strong>口径声明：</strong>本次测试的后端是仓库自带的<strong>仿真后端（mock-backend）</strong>，不是真实模型。
+    因此下列所有 TTFT / TPOT 数字<strong>只能标注为「Mock 演示」，不得当作 DeepSeek 或任何真实推理引擎的实测结论</strong>。
+    真实模型结论必须换用指向真实 endpoint 的配置重跑，并在环境清单中记录真实模型名、引擎版本、硬件、并行度与上下文长度。
+    本次测试<strong>未对任何真实 DeepSeek / 生产推理服务发起请求</strong>。
+  </div>
+
+  <div class="gate-strip" id="gate-strip"></div>
+
+  <div class="toolbar">
+    <span class="generated" id="generated"></span>
+    <button type="button" class="btn" onclick="window.print()">打印 / 导出 PDF</button>
+  </div>
+
+  <div class="cards" id="cards"></div>
+
+  <section>
+    <h2>1. TTFT：全部请求 vs 未命中请求<span class="hint">缓存命中的近零 TTFT 不得当作后端推理 TTFT，两种口径分开画</span></h2>
+    <div class="grid-2">
+      <div class="panel chart-wrap">
+        <h3>全部成功请求 TTFT 分位（P50 / P95 / P99）</h3>
+        <div class="legend"><span style="color:var(--base)"><i></i>Baseline（直连后端）</span><span style="color:var(--gateway)"><i></i>Gateway（经网关）</span></div>
+        <svg id="chart-ttft-all" viewBox="0 0 620 360" role="img" aria-label="全部请求 TTFT 分位对比"></svg>
+      </div>
+      <div class="panel chart-wrap">
+        <h3>Gateway 未命中请求 TTFT 分位（P50 / P95 / P99）</h3>
+        <div class="legend"><span style="color:var(--base)"><i></i>Baseline 同 trace_index</span><span style="color:var(--gateway)"><i></i>Gateway 未命中</span></div>
+        <svg id="chart-ttft-miss" viewBox="0 0 620 360" role="img" aria-label="未命中请求 TTFT 分位对比"></svg>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. TPOT：仅使用真实解码多个 Token 的请求<span class="hint">缓存命中无逐 Token 时间序列 ⇒ 样本被排除，绝不记 0</span></h2>
+    <div class="grid-2">
+      <div class="panel chart-wrap">
+        <h3>TPOT 分位（P50 / P95 / P99，ms/token）</h3>
+        <div class="legend"><span style="color:var(--base)"><i></i>Baseline</span><span style="color:var(--gateway)"><i></i>Gateway</span></div>
+        <svg id="chart-tpot" viewBox="0 0 620 360" role="img" aria-label="TPOT 分位对比"></svg>
+      </div>
+      <div class="panel chart-wrap">
+        <h3>同 trace_index 配对后的降幅（%）<span class="muted" style="font-size:12px">正值 = 网关更低</span></h3>
+        <div class="legend"><span style="color:var(--accent)"><i></i>配对降幅</span></div>
+        <svg id="chart-paired" viewBox="0 0 620 360" role="img" aria-label="配对降幅对比"></svg>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. 逐轮实测明细<span class="hint">不得只报告最好的轮次，因此列出全部轮次</span></h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>轮次 / 顺序</th><th>面</th><th>样本数</th>
+            <th>TTFT P50</th><th>TTFT P95</th><th>TTFT P99</th>
+            <th>TPOT 均值</th><th>TPOT P95</th><th>TPOT P99</th><th>TPOT 样本</th>
+            <th>缓存命中率</th><th>失败</th><th>未完成</th><th>实际 QPS</th><th>派发延迟 P99</th>
+          </tr>
+        </thead>
+        <tbody id="rounds-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>4. 配对比较（同一 trace_index，同轮同轨迹同速率）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>轮次</th><th>口径</th><th>配对样本</th>
+            <th>Baseline P50</th><th>Gateway P50</th><th>P50 降幅</th>
+            <th>Baseline 分位</th><th>Gateway 分位</th><th>分位降幅</th>
+          </tr>
+        </thead>
+        <tbody id="paired-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>5. 缓存与后端分布<span class="hint">命中率按有效成功请求计算；MERGED 计为命中</span></h2>
+    <div class="grid-2">
+      <div class="panel">
+        <h3>Gateway 缓存状态分布</h3>
+        <div class="table-wrap" style="border:0">
+          <table><thead><tr><th>状态</th><th>请求数</th></tr></thead><tbody id="cache-body"></tbody></table>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>后端实例流量分布</h3>
+        <div class="table-wrap" style="border:0">
+          <table><thead><tr><th>实例</th><th>请求数（Baseline）</th><th>请求数（Gateway）</th></tr></thead><tbody id="backend-body"></tbody></table>
+        </div>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h3>按输出长度档位拆分（实测）</h3>
+      <div class="table-wrap" style="border:0">
+        <table>
+          <thead><tr><th>档位</th><th>Baseline 样本</th><th>Gateway 样本</th><th>Baseline TTFT P99</th><th>Gateway TTFT P99</th><th>Baseline TPOT 均值</th><th>Gateway TPOT 均值</th></tr></thead>
+          <tbody id="tier-body"></tbody>
+        </table>
+      </div>
+      <p class="muted" style="font-size:12.5px;margin:10px 0 0">
+        注意：仿真后端的输出 Token 区间固定为 24~48，不随 max_tokens 档位变化，因此四档在实测 completion_tokens 上区间重叠，
+        按档差异在此环境下不可解释（loadgen 汇总中的 tiers_distinct 为 false）。真实模型上该限制通常不存在。
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <h2>6. 有效性门禁逐项</h2>
+    <div id="gate-detail"></div>
+  </section>
+
+  <section>
+    <h2>7. 环境清单与已知限制</h2>
+    <div class="panel">
+      <dl class="kv" id="manifest"></dl>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h3>已知限制（必须与数字一起引用）</h3>
+      <ul class="limits" id="limits"></ul>
+    </div>
+    <details class="panel" style="margin-top:16px">
+      <summary>原始数据与产物路径</summary>
+      <div class="table-wrap" style="border:0">
+        <table><thead><tr><th>文件</th><th>路径</th></tr></thead><tbody id="artifacts-body"></tbody></table>
+      </div>
+    </details>
+  </section>
+
+  <footer id="footer"></footer>
+</main>
+
+<script>
+const REPORT = __REPORT_DATA__;
+
+/* ---------------- 小工具 ---------------- */
+const esc = (s) => String(s === null || s === undefined ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const num = (v, d) => (v === null || v === undefined || Number.isNaN(Number(v))) ? '—' : Number(v).toFixed(d === undefined ? 1 : d);
+const int = (v) => (v === null || v === undefined) ? '—' : String(Math.round(Number(v)));
+const pct = (v, d) => (v === null || v === undefined) ? '—' : (Number(v) >= 0 ? '↓ ' : '↑ ') + Math.abs(Number(v)).toFixed(d === undefined ? 1 : d) + '%';
+const cls = (v) => (v === null || v === undefined) ? 'flat' : (Number(v) >= 0 ? 'good' : 'bad');
+
+/* ---------------- 分组柱状图（纯 SVG） ---------------- */
+function groupedBar(svg, groups, series, opts) {
+  opts = opts || {};
+  const W = 620, H = 360, L = 64, R = 18, T = 22, B = 56;
+  if (!groups.length) { svg.innerHTML = '<text x="20" y="40" fill="#5f6d7c" font-size="13">无可用数据</text>'; return; }
+  const maxY = Math.max(1e-9, ...series.flatMap(s => groups.map(g => Number(g[s.key]) || 0))) * 1.14;
+  const plotW = W - L - R, plotH = H - T - B;
+  const bandW = plotW / groups.length;
+  const barW = Math.min(30, (bandW - 18) / series.length);
+  const y = (v) => H - B - (Number(v) || 0) / maxY * plotH;
+  let out = '';
+  for (let i = 0; i <= 4; i++) {
+    const val = maxY * i / 4, py = y(val);
+    out += '<line x1="' + L + '" y1="' + py + '" x2="' + (W - R) + '" y2="' + py + '" stroke="#e4e9ee"/>'
+        +  '<text x="' + (L - 9) + '" y="' + (py + 4) + '" text-anchor="end" fill="#5f6d7c" font-size="11">' + num(val, opts.decimals === undefined ? 0 : opts.decimals) + '</text>';
+  }
+  out += '<line x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (H - B) + '" stroke="#b6c0ca"/>'
+      +  '<line x1="' + L + '" y1="' + (H - B) + '" x2="' + (W - R) + '" y2="' + (H - B) + '" stroke="#b6c0ca"/>';
+  groups.forEach((g, gi) => {
+    const cx = L + bandW * gi + bandW / 2;
+    out += '<text x="' + cx + '" y="' + (H - B + 22) + '" text-anchor="middle" fill="#5f6d7c" font-size="11.5">' + esc(g.label) + '</text>';
+    const totalW = barW * series.length;
+    series.forEach((s, si) => {
+      const v = Number(g[s.key]) || 0;
+      const x = cx - totalW / 2 + si * barW;
+      const top = y(v);
+      out += '<rect x="' + (x + 2) + '" y="' + top + '" width="' + (barW - 4) + '" height="' + Math.max(1, H - B - top) + '" fill="' + s.color + '" rx="2">'
+          +  '<title>' + esc(g.label + ' · ' + s.label + '：' + num(v, opts.decimals === undefined ? 1 : opts.decimals)) + '</title></rect>';
+      out += '<text x="' + (x + barW / 2) + '" y="' + (top - 5) + '" text-anchor="middle" fill="#3b4754" font-size="10.5">' + num(v, opts.decimals === undefined ? 0 : opts.decimals) + '</text>';
+    });
+  });
+  if (opts.yLabel) out += '<text x="14" y="' + (T + plotH / 2) + '" transform="rotate(-90 14 ' + (T + plotH / 2) + ')" text-anchor="middle" fill="#5f6d7c" font-size="11.5">' + esc(opts.yLabel) + '</text>';
+  if (opts.xLabel) out += '<text x="' + ((L + W - R) / 2) + '" y="' + (H - 10) + '" text-anchor="middle" fill="#5f6d7c" font-size="11.5">' + esc(opts.xLabel) + '</text>';
+  svg.innerHTML = out;
+}
+
+/* ---------------- 头部与卡片 ---------------- */
+function renderHeader() {
+  const chips = [
+    ['运行 ID', REPORT.run_id],
+    ['模型', REPORT.model],
+    ['速率', num(REPORT.rate_qps, 0) + ' req/s'],
+    ['并发上限', int(REPORT.concurrency)],
+    ['轮数', int(REPORT.rounds_count)],
+    ['轨迹', int(REPORT.trace_total) + ' 行（预热 ' + int(REPORT.trace_warmup) + '）'],
+    ['重复占比', num(REPORT.repeat_ratio * 100, 0) + '%']
+  ];
+  document.getElementById('chips').innerHTML =
+    '<span class="chip warn"><b>Mock 演示口径</b>：后端为仿真后端，非真实模型</span>' +
+    chips.map(c => '<span class="chip">' + esc(c[0]) + '：<b>' + esc(c[1]) + '</b></span>').join('');
+
+  const gate = document.getElementById('gate-strip');
+  const failed = REPORT.gate_failed || [];
+  gate.innerHTML = '<span class="gate-title">有效性门禁：</span>' +
+    (REPORT.gate_all_passed
+      ? '<span class="pill ok">全部轮次通过</span>'
+      : '<span class="pill no">存在未通过项</span>' + failed.map(f => '<span class="pill no">' + esc(f) + '</span>').join(''));
+
+  document.getElementById('generated').textContent = '生成时间：' + new Date(REPORT.generated_at).toLocaleString('zh-CN')
+    + '　·　产物目录：' + REPORT.artifacts_dir;
+
+  const agg = {};
+  (REPORT.aggregate || []).forEach(a => { agg[a.face] = a; });
+  const b = agg.baseline || {}, g = agg.gateway || {};
+  const ttftRed = (b.ttft_p99 > 0 && b.ttft_p99 !== null) ? 100 * (b.ttft_p99 - g.ttft_p99) / b.ttft_p99 : null;
+  const ttftMissRed = (b.ttft_miss_p99 > 0 && b.ttft_miss_p99 !== null) ? 100 * (b.ttft_miss_p99 - g.ttft_miss_p99) / b.ttft_miss_p99 : null;
+  const tpotRed = (b.tpot_mean > 0 && b.tpot_mean !== null) ? 100 * (b.tpot_mean - g.tpot_mean) / b.tpot_mean : null;
+  const failSum = (b.failures || 0) + (g.failures || 0);
+  const inflightSum = (b.in_flight || 0) + (g.in_flight || 0);
+
+  document.getElementById('cards').innerHTML = [
+    ['TTFT P99 降幅（全部请求）', pct(ttftRed), cls(ttftRed),
+      num(b.ttft_p99, 1) + ' ms → ' + num(g.ttft_p99, 1) + ' ms（轮次中位数）'],
+    ['TTFT P99 降幅（网关未命中）', pct(ttftMissRed), cls(ttftMissRed),
+      num(b.ttft_miss_p99, 1) + ' ms → ' + num(g.ttft_miss_p99, 1) + ' ms（剔除缓存命中）'],
+    ['TPOT 均值降幅（真实解码样本）', pct(tpotRed), cls(tpotRed),
+      num(b.tpot_mean, 3) + ' → ' + num(g.tpot_mean, 3) + ' ms/token'],
+    ['缓存命中率 / 失败与未完成', num(g.cache_hit_rate, 1) + '%',
+      (failSum === 0 && inflightSum === 0) ? 'good' : 'bad',
+      '失败 ' + int(failSum) + ' · 未完成 ' + int(inflightSum) + '（两面合计）']
+  ].map(c => '<div class="card"><div class="label">' + esc(c[0]) + '</div><div class="value ' + c[2] + '">' + esc(c[1]) + '</div><div class="note">' + esc(c[3]) + '</div></div>').join('');
+}
+
+/* ---------------- 图表 ---------------- */
+function renderCharts() {
+  const agg = {};
+  (REPORT.aggregate || []).forEach(a => { agg[a.face] = a; });
+  const b = agg.baseline || {}, g = agg.gateway || {};
+  groupedBar(document.getElementById('chart-ttft-all'),
+    [{ label: 'P50', b: b.ttft_p50, g: g.ttft_p50 }, { label: 'P95', b: b.ttft_p95, g: g.ttft_p95 }, { label: 'P99', b: b.ttft_p99, g: g.ttft_p99 }],
+    [{ key: 'b', label: 'Baseline', color: '#c2410c' }, { key: 'g', label: 'Gateway', color: '#0f766e' }],
+    { yLabel: 'TTFT (ms)', decimals: 0 });
+  groupedBar(document.getElementById('chart-ttft-miss'),
+    [{ label: 'P50', b: b.ttft_miss_p50, g: g.ttft_miss_p50 }, { label: 'P95', b: b.ttft_p95, g: g.ttft_miss_p95 }, { label: 'P99', b: b.ttft_miss_p99, g: g.ttft_miss_p99 }],
+    [{ key: 'b', label: 'Baseline', color: '#c2410c' }, { key: 'g', label: 'Gateway 未命中', color: '#0f766e' }],
+    { yLabel: 'TTFT (ms)', decimals: 0 });
+  groupedBar(document.getElementById('chart-tpot'),
+    [{ label: 'P50', b: b.tpot_p50, g: g.tpot_p50 }, { label: 'P95', b: b.tpot_p95, g: g.tpot_p95 }, { label: 'P99', b: b.tpot_p99, g: g.tpot_p99 }],
+    [{ key: 'b', label: 'Baseline', color: '#c2410c' }, { key: 'g', label: 'Gateway', color: '#0f766e' }],
+    { yLabel: 'TPOT (ms/token)', decimals: 2 });
+
+  // 配对降幅：逐轮条带（正值=网关更低）
+  const roundRows = REPORT.rounds || [];
+  const groups = [];
+  roundRows.forEach(r => {
+    groups.push({ label: 'R' + r.round + ' 全部', v: r.paired_ttft.all_p99.reduction_pct });
+    groups.push({ label: 'R' + r.round + ' 未命中', v: r.paired_ttft.miss_only_p99.reduction_pct });
+    groups.push({ label: 'R' + r.round + ' TPOT', v: r.paired_tpot.all_p50.reduction_pct });
+  });
+  const svg = document.getElementById('chart-paired');
+  const W = 620, H = 360, L = 64, R = 18, T = 22, B = 56;
+  const plotW = W - L - R, plotH = H - T - B;
+  if (!groups.length) { svg.innerHTML = '<text x="20" y="40" fill="#5f6d7c">无数据</text>'; return; }
+  const vals = groups.map(x => Number(x.v) || 0);
+  const maxAbs = Math.max(5, ...vals.map(Math.abs)) * 1.2;
+  const y0 = T + plotH / 2;
+  const yOf = (v) => y0 - (v / maxAbs) * (plotH / 2);
+  const bandW = plotW / groups.length;
+  const barW = Math.min(38, bandW * 0.62);
+  let out = '';
+  for (let i = -2; i <= 2; i++) {
+    const v = maxAbs * i / 2, py = yOf(v);
+    out += '<line x1="' + L + '" y1="' + py + '" x2="' + (W - R) + '" y2="' + py + '" stroke="' + (i === 0 ? '#b6c0ca' : '#e4e9ee') + '"/>'
+        +  '<text x="' + (L - 9) + '" y="' + (py + 4) + '" text-anchor="end" fill="#5f6d7c" font-size="11">' + num(v, 0) + '%</text>';
+  }
+  groups.forEach((gr, i) => {
+    const cx = L + bandW * i + bandW / 2;
+    const v = Number(gr.v) || 0;
+    const top = Math.min(y0, yOf(v)), h = Math.max(1, Math.abs(yOf(v) - y0));
+    out += '<rect x="' + (cx - barW / 2) + '" y="' + top + '" width="' + barW + '" height="' + h + '" fill="' + (v >= 0 ? '#2f5fd0' : '#b42318') + '" rx="2"><title>'
+        + esc(gr.label + '：' + num(v, 2) + '%') + '</title></rect>';
+    out += '<text x="' + cx + '" y="' + (v >= 0 ? top - 5 : top + h + 13) + '" text-anchor="middle" fill="#3b4754" font-size="10.5">' + num(v, 1) + '</text>';
+    out += '<text x="' + cx + '" y="' + (H - B + 20) + '" text-anchor="middle" fill="#5f6d7c" font-size="10.5">' + esc(gr.label) + '</text>';
+  });
+  out += '<text x="14" y="' + (T + plotH / 2) + '" transform="rotate(-90 14 ' + (T + plotH / 2) + ')" text-anchor="middle" fill="#5f6d7c" font-size="11.5">降幅（%，正值=网关更低）</text>';
+  svg.innerHTML = out;
+}
+
+/* ---------------- 表格 ---------------- */
+function renderRounds() {
+  const rows = [];
+  (REPORT.rounds || []).forEach(r => {
+    ['baseline', 'gateway'].forEach((face, idx) => {
+      const s = r[face];
+      rows.push('<tr' + (idx === 0 && rows.length ? ' class="round-sep"' : '') + '>'
+        + '<td>' + (idx === 0 ? '第 ' + r.round + ' 轮 · ' + esc(r.order) : '') + '</td>'
+        + '<td><span class="tag ' + face + '">' + face + '</span></td>'
+        + '<td class="num">' + int(s.ttft_n) + '</td>'
+        + '<td class="num">' + num(s.ttft_p50, 2) + '</td>'
+        + '<td class="num">' + num(s.ttft_p95, 2) + '</td>'
+        + '<td class="num">' + num(s.ttft_p99, 2) + '</td>'
+        + '<td class="num">' + num(s.tpot_mean, 3) + '</td>'
+        + '<td class="num">' + num(s.tpot_p95, 3) + '</td>'
+        + '<td class="num">' + num(s.tpot_p99, 3) + '</td>'
+        + '<td class="num">' + int(s.tpot_n) + '</td>'
+        + '<td class="num">' + num(s.cache_hit_rate_pct, 2) + '%</td>'
+        + '<td class="num">' + int(s.failures) + '</td>'
+        + '<td class="num">' + int(s.in_flight_rows) + '</td>'
+        + '<td class="num">' + num(s.actual_rate, 2) + '</td>'
+        + '<td class="num">' + num(s.dispatch_lag_p99, 2) + '</td>'
+        + '</tr>');
+    });
+  });
+  document.getElementById('rounds-body').innerHTML = rows.join('');
+}
+
+function renderPaired() {
+  const rows = [];
+  (REPORT.rounds || []).forEach(r => {
+    ['all_p50', 'all_p99', 'miss_only_p50', 'miss_only_p99'].forEach((key, idx) => {
+      const p = r.paired_ttft[key];
+      const label = { all_p50: 'TTFT 全部 · P50', all_p99: 'TTFT 全部 · P99', miss_only_p50: 'TTFT 未命中 · P50', miss_only_p99: 'TTFT 未命中 · P99' }[key];
+      rows.push('<tr>'
+        + '<td>' + (idx === 0 ? '第 ' + r.round + ' 轮' : '') + '</td>'
+        + '<td>' + esc(label) + '</td>'
+        + '<td class="num">' + int(p.n) + '</td>'
+        + '<td class="num">' + num(p.baseline_p50, 2) + '</td>'
+        + '<td class="num">' + num(p.gateway_p50, 2) + '</td>'
+        + '<td class="num">—</td>'
+        + '<td class="num">' + num(p.baseline_ms, 2) + '</td>'
+        + '<td class="num">' + num(p.gateway_ms, 2) + '</td>'
+        + '<td class="num ' + (p.reduction_pct >= 0 ? 'good-text' : 'bad-text') + '">' + num(p.reduction_pct, 2) + '%</td>'
+        + '</tr>');
+    });
+    const t = r.paired_tpot.all_p50;
+    rows.push('<tr>'
+      + '<td></td><td>TPOT 全部 · P50</td>'
+      + '<td class="num">' + int(t.n) + '</td>'
+      + '<td class="num">' + num(t.baseline_ms, 3) + '</td>'
+      + '<td class="num">' + num(t.gateway_ms, 3) + '</td>'
+      + '<td class="num">—</td>'
+      + '<td class="num">' + num(t.baseline_ms, 3) + '</td>'
+      + '<td class="num">' + num(t.gateway_ms, 3) + '</td>'
+      + '<td class="num ' + (t.reduction_pct >= 0 ? 'good-text' : 'bad-text') + '">' + num(t.reduction_pct, 2) + '%</td>'
+      + '</tr>');
+  });
+  document.getElementById('paired-body').innerHTML = rows.join('');
+}
+
+function renderDistributions() {
+  const agg = {};
+  (REPORT.rounds || []).forEach(r => { agg[r.round] = r; });
+  const cacheCounts = {}, backendB = {}, backendG = {};
+  (REPORT.rounds || []).forEach(r => {
+    Object.keys(r.gateway.cache_status_counts || {}).forEach(k => { cacheCounts[k] = (cacheCounts[k] || 0) + r.gateway.cache_status_counts[k]; });
+    Object.keys(r.baseline.backend_counts || {}).forEach(k => { backendB[k] = (backendB[k] || 0) + r.baseline.backend_counts[k]; });
+    Object.keys(r.gateway.backend_counts || {}).forEach(k => { backendG[k] = (backendG[k] || 0) + r.gateway.backend_counts[k]; });
+  });
+  document.getElementById('cache-body').innerHTML = Object.keys(cacheCounts).sort().map(k =>
+    '<tr><td>' + esc(k) + '</td><td class="num">' + int(cacheCounts[k]) + '</td></tr>').join('') ||
+    '<tr><td colspan="2" class="muted">无数据</td></tr>';
+
+  const keys = Array.from(new Set(Object.keys(backendB).concat(Object.keys(backendG)))).sort();
+  document.getElementById('backend-body').innerHTML = keys.map(k =>
+    '<tr><td>' + esc(k) + '</td><td class="num">' + int(backendB[k] || 0) + '</td><td class="num">' + int(backendG[k] || 0) + '</td></tr>').join('') ||
+    '<tr><td colspan="3" class="muted">无数据</td></tr>';
+
+  // 按档：取第一轮的按档拆分（多轮时结构相同，仅数值不同）
+  const tierMap = {};
+  (REPORT.rounds || []).forEach(r => {
+    (r.baseline.tier_breakdown || []).forEach(t => {
+      tierMap[t.tier] = tierMap[t.tier] || { tier: t.tier };
+      tierMap[t.tier].b_n = (tierMap[t.tier].b_n || 0) + t.count;
+      tierMap[t.tier].b_ttft = t.ttft_p99;
+      tierMap[t.tier].b_tpot = t.tpot_mean;
+    });
+    (r.gateway.tier_breakdown || []).forEach(t => {
+      tierMap[t.tier] = tierMap[t.tier] || { tier: t.tier };
+      tierMap[t.tier].g_n = (tierMap[t.tier].g_n || 0) + t.count;
+      tierMap[t.tier].g_ttft = t.ttft_p99;
+      tierMap[t.tier].g_tpot = t.tpot_mean;
+    });
+  });
+  document.getElementById('tier-body').innerHTML = Object.keys(tierMap).sort().map(k => {
+    const t = tierMap[k];
+    return '<tr><td>' + esc(t.tier) + '</td><td class="num">' + int(t.b_n) + '</td><td class="num">' + int(t.g_n) + '</td>'
+      + '<td class="num">' + num(t.b_ttft, 2) + '</td><td class="num">' + num(t.g_ttft, 2) + '</td>'
+      + '<td class="num">' + num(t.b_tpot, 3) + '</td><td class="num">' + num(t.g_tpot, 3) + '</td></tr>';
+  }).join('') || '<tr><td colspan="7" class="muted">无数据</td></tr>';
+}
+
+function renderGate() {
+  document.getElementById('gate-detail').innerHTML = (REPORT.rounds || []).map(r =>
+    '<div class="panel" style="margin-bottom:12px">'
+    + '<h3>第 ' + r.round + ' 轮（' + esc(r.order) + '）—— ' + (r.gate.all_passed ? '<span class="good-text">门禁通过</span>' : '<span class="bad-text">门禁未通过</span>') + '</h3>'
+    + '<div class="table-wrap" style="border:0"><table><thead><tr><th>门禁项</th><th>结果</th><th>实测</th></tr></thead><tbody>'
+    + r.gate.checks.map(c => '<tr><td>' + esc(c.name) + '</td><td>' + (c.ok ? '<span class="pill ok">通过</span>' : '<span class="pill no">未通过</span>') + '</td><td class="num">' + esc(c.detail) + '</td></tr>').join('')
+    + '</tbody></table></div></div>').join('');
+}
+
+function renderManifest() {
+  const m = REPORT.manifest || {};
+  const rows = [
+    ['运行 ID', m.run_id], ['测试时间（本地）', m.test_time_local], ['结论口径', m.disposition],
+    ['模型名（/v1/models 实测）', m.model_name], ['模型身份来源', m.model_identity_source],
+    ['后端类型', m.backend_kind], ['后端引擎版本', m.backend_engine_version],
+    ['GPU / PPU 配置', m.gpu_or_ppu_configuration], ['并行度', m.backend_parallelism],
+    ['上下文长度', m.backend_context_length], ['最大并发', m.backend_max_concurrency],
+    ['后端实例', (m.backend_instances || []).map(i => i.id + ' @ ' + i.url).join('　')],
+    ['网关版本', m.gateway_version], ['网关二进制 SHA256', m.gateway_binary_sha256],
+    ['配置文件', m.gateway_config], ['配置 SHA256', m.gateway_config_sha256],
+    ['启动参数', m.gateway_start_arguments], ['脚本 SHA256', m.gateway_script_sha256],
+    ['轨迹文件', m.trace_file], ['轨迹 SHA256', m.trace_sha256],
+    ['轨迹记录', int(m.trace_total_records) + ' 行 = 预热 ' + int(m.trace_warmup_records) + ' + 计量 ' + int(m.trace_metered_records)],
+    ['速率 / 并发', num(m.rate_qps, 0) + ' req/s / ' + int(m.concurrency)],
+    ['预热时长 / 计量时长', m.warmup_duration_s + ' s / ' + m.measurement_duration_s + ' s'],
+    ['轮次执行顺序', (m.round_execution_order || []).join('；')],
+    ['复位协议', m.reset_protocol], ['后端重启策略', m.backend_restart_policy],
+    ['缓存状态', m.cache_state], ['产物目录', m.artifacts_dir]
+  ];
+  document.getElementById('manifest').innerHTML = rows.map(r =>
+    '<dt>' + esc(r[0]) + '</dt><dd>' + (String(r[0]).indexOf('SHA256') >= 0 ? '<code>' + esc(r[1]) + '</code>' : esc(r[1])) + '</dd>').join('');
+
+  document.getElementById('limits').innerHTML = (m.known_limitations || []).map(x => '<li>' + esc(x) + '</li>').join('');
+
+  const dir = REPORT.artifacts_dir;
+  const names = ['trace.jsonl', 'baseline.csv', 'gateway.csv', 'baseline_summary.json', 'gateway_summary.json',
+    'paired_comparison.json', 'environment_manifest.json', 'final_report.md', 'ab_report.html'];
+  document.getElementById('artifacts-body').innerHTML = names.map(n =>
+    '<tr><td><code>' + esc(n) + '</code></td><td class="mono">' + esc(dir + '\\' + n) + '</td></tr>').join('');
+
+  document.getElementById('footer').textContent =
+    '本页由 tools/deliverables/gateway-ab-test.ps1 生成。数据源：loadgen 逐请求原始 CSV（未删除任何慢请求）。'
+    + '结论纪律：只报告实际测得的数据；不把 Mock 结果写成真实模型结果；不把低负载结果外推为高负载结果；'
+    + '不把缓存命中的近零 TTFT 当作后端推理 TTFT；不把 TPOT 缺失样本当作 0。';
+}
+
+renderHeader();
+renderCharts();
+renderRounds();
+renderPaired();
+renderDistributions();
+renderGate();
+renderManifest();
+</script>
+</body>
+</html>

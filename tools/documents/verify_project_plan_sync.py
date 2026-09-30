@@ -49,7 +49,7 @@ REQUIRED_TERMS = {
         "cache_revision",
         "Redis Pub/Sub",
         "ECHO-32（Evidence-Constrained Hybrid Optimization）",
-        "上线先 shadow",
+        "常规交付配置默认以 enforce 运行",
         "精确 HIT、MERGED 和免后端推理比例不混称为命中",
     ),
 }
@@ -60,10 +60,14 @@ DOCUMENT_REQUIRED_TERMS = (
     "cache_revision",
     "Redis Pub/Sub",
     "ECHO-32（Evidence-Constrained Hybrid Optimization）",
-    "上线先 shadow",
+    "常规交付配置默认以 enforce 运行",
     "精确 HIT、MERGED 和免后端推理比例不混称为命中",
 )
-FORBIDDEN_TERMS = ("L2 命中会回填 L1",)
+FORBIDDEN_TERMS = (
+    "L2 命中会回填 L1",
+    "L3（ECHO-32，可选）",
+    "ECHO-32 已作为可选 L3 接入",
+)
 
 
 def sha256_file(path: Path) -> str:

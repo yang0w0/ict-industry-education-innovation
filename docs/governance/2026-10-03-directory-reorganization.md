@@ -109,7 +109,7 @@
 ## G. 口径更正
 
 1. **前文「M 59 → 60，唯一新增为 `.gitignore`」低估了改动面。** 按 `git diff --stat` 对本轮触达的跟踪文件逐一核对，本轮实际改动 5 个跟踪文件：`.gitignore`（+6 行）、`docs/README.md`（+3 行）、`docs/governance/path-and-naming-standard.md`（+1 行）、`docs/deliverables/competition-plan-v1.3.docx`（二进制，75274 → 73831 字节）、`docs/deliverables/competition-plan-v1.3.sync.json`（12 行）。全仓 `git status --porcelain -uno` 现为 **63 项 M**，其中 `docs/INTERFACES.md`、`docs/interfaces/*.md` 等属并行任务的既有未提交改动，不由本轮产生。
-2. **`?? 52001 → 约 52012` 必须注明口径**：该计数用 `git status --porcelain -uall`（逐文件展开）。不加 `-uall` 时 Git 折叠未跟踪目录，同一状态只显示 44 项。两个数字都来自 `git status`，**不是文件变化**。
+2. **`?? 52001 → 约 52012` 必须注明口径**：该计数用 `git status --porcelain -uall`（逐文件展开）。不加 `-uall` 时 Git 折叠未跟踪目录，同一状态的条目数会少一两个数量级（本清单该口径下的测量值为 44 项；此数字随未跟踪目录增减而变，仅示意口径差异，不能当基线引用）。两个数字都来自 `git status`，**不是文件变化**。
 3. **行尾自我修正**：`docs/deliverables/competition-plan-v1.3.sync.json` 由生成器写出的**工作区**副本为 CRLF（16 处）。根因是 `tools/documents/build_project_plan.py:88` 的 `SYNC_MANIFEST.write_text(...)` 在 Windows 下按 `os.linesep` 写出；仓库 `.gitattributes` 的 `* text=auto eol=lf` 会在提交时归一为 LF（HEAD blob 实测 1100 字节、CRLF=0）。处置：把工作区该文件归一为 LF（CRLF 16 → 0，字节 1116 → 1100），归一前后 `verify_project_plan_sync.py` 均 exit=0。**未改生成器**——它属冻结的交付工具链，改动超出本轮治理范围，此处只登记根因。
 
 ## H. 收口轮新增材料
@@ -145,4 +145,4 @@
 
 按显式路径 `git add`（**不用** `git add -A`），提交 11 项：6 份新增说明/索引（`docs/PROJECT_STRUCTURE.md`、`docs/archive/README.md`、`docs/deliverables/README.md`、`experiments/README.md`、`experiments/evidence-index.md`、本清单）+ 5 个跟踪文件（`.gitignore`、`docs/README.md`、`docs/governance/path-and-naming-standard.md`、`docs/deliverables/competition-plan-v1.3.docx`、`...sync.json`）。
 
-排除项：其它任务的 58 项既有 M、`experiments/` 下实验材料（含正在写入的 `ROUTECACHE-CAMPAIGN-20261003/`）、`artifacts/`、`bin/`、以及 15 份「未跟踪但必须保留」的归档材料（其跟踪状态不变）。本次提交即包含本文件的该次提交，哈希见 `git log` 首条。
+排除项：其它任务的 58 项既有 M、`experiments/` 下实验材料（含正在写入的 `ROUTECACHE-CAMPAIGN-20261003/`）、`artifacts/`、`bin/`、以及 15 份「未跟踪但必须保留」的归档材料（其跟踪状态不变）。本次提交即包含本文件（提交哈希 `c67dd49ca62ff28fdc40428e85656e3e3155a28c`，`11 files changed, 619 insertions(+), 6 deletions(-)`）。

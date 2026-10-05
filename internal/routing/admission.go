@@ -172,8 +172,8 @@ const (
 
 // 回退路径写入 Decision.Strategy 的标签值。
 const (
-	strategyFallbackP2C            = "fallback_p2c"
-	strategyFallbackLeastPressure  = "fallback_least_pressure"
+	strategyFallbackP2C           = "fallback_p2c"
+	strategyFallbackLeastPressure = "fallback_least_pressure"
 )
 
 // ---------------------------------------------------------------- 配置
@@ -446,8 +446,8 @@ type admissionObservation struct {
 	// InflightRequests 是全部在途请求数（含未提交预留、含首 Token 之前）。
 	InflightRequests int64
 	WaitingRequests  int64
-	InflightTokens  int64
-	DecodeStreams   int64
+	InflightTokens   int64
+	DecodeStreams    int64
 }
 
 // observeAdmission 读某实例的三个准入量。
@@ -513,20 +513,20 @@ func (s *Scheduler) admissionVerdict(
 	// 而且计数口径（全部在途请求）与实验里关心的 c_life 完全对应。
 	if budget.MaxInflightRequests > 0 && obs.InflightRequests >= budget.MaxInflightRequests {
 		return ReasonConcurrency, fmt.Sprintf(
-			"capacity gate：在途请求 %d 已达该实例并发上限 %d",
-			obs.InflightRequests, budget.MaxInflightRequests),
+				"capacity gate：在途请求 %d 已达该实例并发上限 %d",
+				obs.InflightRequests, budget.MaxInflightRequests),
 			GateCapacity, DimensionInflightRequests, true
 	}
 	if budget.MaxWaitingRequests > 0 && obs.WaitingRequests >= budget.MaxWaitingRequests {
 		return ReasonQueueGate, fmt.Sprintf(
-			"queue gate：等待中请求 %d 已达该实例上限 %d（后端队列已排满）",
-			obs.WaitingRequests, budget.MaxWaitingRequests),
+				"queue gate：等待中请求 %d 已达该实例上限 %d（后端队列已排满）",
+				obs.WaitingRequests, budget.MaxWaitingRequests),
 			GateQueue, DimensionWaitingRequests, true
 	}
 	if budget.MaxInflightTokens > 0 && obs.InflightTokens >= budget.MaxInflightTokens {
 		return ReasonCapacityGate, fmt.Sprintf(
-			"capacity gate：在途 Token 工作量 %d 已达该实例预算 %d",
-			obs.InflightTokens, budget.MaxInflightTokens),
+				"capacity gate：在途 Token 工作量 %d 已达该实例预算 %d",
+				obs.InflightTokens, budget.MaxInflightTokens),
 			GateCapacity, DimensionInflightTokens, true
 	}
 	if limit := effectiveDecodeStreamLimit(budget, class); limit > 0 && obs.DecodeStreams >= limit {
@@ -664,8 +664,8 @@ func (s *Scheduler) admissionFallback(
 	}
 
 	type item struct {
-		view  registry.InstanceView
-		work  capacityWork
+		view registry.InstanceView
+		work capacityWork
 	}
 	items := make([]item, 0, len(views))
 	for _, v := range views {

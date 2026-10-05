@@ -46,7 +46,9 @@ import (
 
 // Engine 是 Mock 推理引擎的状态与配置。
 type Engine struct {
-	nodeID string
+	nodeID            string
+	diagnosticTimings bool
+	stageTimingHeader bool
 
 	// modelName 是 vllm:* 指标上 model_name 标签的取值。
 	//
@@ -114,14 +116,12 @@ type Engine struct {
 	// 0.25 表示只需算新增部分的 KV，prefill 降到四分之一。
 	prefixHitFactor float64
 
-	// 批处理对每 Token 耗时的影响（见 tpotForCurrentLoad）。
-	//
-	// 这三项建模的是"连续批处理下批越大、单 Token 越慢"的物理行为。
-	// 缺了它，TPOT 就成了一个无论后端多忙都恒定的常量，
-	// 任何调度或缓存优化都不可能改善它——那会让 TPOT 维度的对比失去意义。
+	// Mock-only sensitivity parameters. The inflight input spans the full request
+	// lifecycle; these values do not claim to represent real decode batch size.
 	tpotBatchThreshold int     // 在途超过该值后 TPOT 开始变长
 	tpotBatchSlope     float64 // 每超出一个在途，TPOT 相对增加的比例
 	tpotMaxMultiple    float64 // TPOT 最大放大倍数（上限）
+	tpotBatchProfile   string  // 显式选择的敏感性 profile；不是后端校准结论
 
 	// 运行状态
 	inflight  atomic.Int64 // 当前并发
@@ -152,12 +152,57 @@ type Engine struct {
 
 func newEngine(nodeID string) *Engine {
 	return &Engine{
-		nodeID:    nodeID,
-		started:   time.Now(),
-		rnd:       rand.New(rand.NewSource(time.Now().UnixNano())),
-		tokensMin: 20,
-		tokensMax: 80,
+		nodeID:             nodeID,
+		started:            time.Now(),
+		rnd:                rand.New(rand.NewSource(time.Now().UnixNano())),
+		tokensMin:          20,
+		tokensMax:          80,
+		tpotBatchProfile:   "legacy",
+		tpotBatchThreshold: 6,
+		tpotBatchSlope:     0.08,
+		tpotMaxMultiple:    4.0,
 	}
+}
+
+type batchSensitivity struct {
+	Name        string
+	Threshold   int
+	Slope       float64
+	MaxMultiple float64
+}
+
+// batchSensitivityProfiles are controlled model variations, not calibrated
+// claims about vLLM or any target inference engine. The legacy profile retains
+// the historical default exactly; other profiles exist for sensitivity runs.
+var batchSensitivityProfiles = map[string]batchSensitivity{
+	"none":             {Name: "none", Threshold: 0, Slope: 0, MaxMultiple: 0},
+	"weak":             {Name: "weak", Threshold: 6, Slope: 0.02, MaxMultiple: 2.0},
+	"legacy":           {Name: "legacy", Threshold: 6, Slope: 0.08, MaxMultiple: 4.0},
+	"alternative-knee": {Name: "alternative-knee", Threshold: 12, Slope: 0.04, MaxMultiple: 2.5},
+}
+
+func selectBatchSensitivity(name string, threshold int, thresholdSet bool, slope float64, slopeSet bool, maxMultiple float64, maxMultipleSet bool) (batchSensitivity, error) {
+	profile, ok := batchSensitivityProfiles[name]
+	if !ok {
+		return batchSensitivity{}, fmt.Errorf("未知 tpot-batch-profile %q（可选：none、weak、legacy、alternative-knee）", name)
+	}
+	if thresholdSet {
+		profile.Threshold = threshold
+	}
+	if slopeSet {
+		profile.Slope = slope
+	}
+	if maxMultipleSet {
+		profile.MaxMultiple = maxMultiple
+	}
+	for _, candidate := range batchSensitivityProfiles {
+		if profile.Threshold == candidate.Threshold && profile.Slope == candidate.Slope && profile.MaxMultiple == candidate.MaxMultiple {
+			profile.Name = candidate.Name
+			return profile, nil
+		}
+	}
+	profile.Name = "custom"
+	return profile, nil
 }
 
 // randInt 在 [min,max] 内取随机整数（并发安全）。
@@ -208,12 +253,66 @@ type choice struct {
 }
 
 type chatResponse struct {
-	ID      string   `json:"id"`
-	Object  string   `json:"object"`
-	Created int64    `json:"created"`
-	Model   string   `json:"model"`
-	Choices []choice `json:"choices"`
-	Usage   *usage   `json:"usage,omitempty"`
+	ID             string                `json:"id"`
+	Object         string                `json:"object"`
+	Created        int64                 `json:"created"`
+	Model          string                `json:"model"`
+	Choices        []choice              `json:"choices"`
+	Usage          *usage                `json:"usage,omitempty"`
+	MockDiagnostic *mockDecodeDiagnostic `json:"mock_diagnostic,omitempty"`
+}
+
+// mockDecodeDiagnostic is an opt-in Mock-only measurement. Its unit is
+// intentionally named so it cannot be mistaken for tokenizer output.
+type mockDecodeDiagnostic struct {
+	Contract           string  `json:"contract"`
+	GenerationComplete bool    `json:"generation_complete"`
+	DecodeWallMS       float64 `json:"decode_wall_ms"`
+	OutputWorkUnits    int     `json:"output_work_units"`
+	OutputWorkUnit     string  `json:"output_work_unit"`
+}
+
+// requestStageLog uses durations relative to Mock receipt so its values share
+// one process-local monotonic clock. It intentionally contains no request body.
+type requestStageLog struct {
+	Event                   string  `json:"event"`
+	RequestID               string  `json:"request_id,omitempty"`
+	BackendID               string  `json:"backend_id"`
+	Stream                  bool    `json:"stream"`
+	Status                  string  `json:"status"`
+	QueueRuleMS             float64 `json:"queue_rule_ms"`
+	QueueWallMS             float64 `json:"queue_wall_ms"`
+	PrefillRuleMS           float64 `json:"prefill_rule_ms"`
+	PrefillWallMS           float64 `json:"prefill_wall_ms"`
+	QueueStartElapsedMS     float64 `json:"queue_start_elapsed_ms"`
+	QueueEndElapsedMS       float64 `json:"queue_end_elapsed_ms"`
+	PrefillStartElapsedMS   float64 `json:"prefill_start_elapsed_ms"`
+	PrefillEndElapsedMS     float64 `json:"prefill_end_elapsed_ms"`
+	FirstContentElapsedMS   float64 `json:"first_content_elapsed_ms"`
+	DecodeStartElapsedMS    float64 `json:"decode_start_elapsed_ms"`
+	GenerationDoneElapsedMS float64 `json:"generation_done_elapsed_ms"`
+	DecodeWallMS            float64 `json:"decode_wall_ms"`
+	DecodeSleepSumMS        float64 `json:"decode_sleep_sum_ms"`
+	OutputWorkUnits         int     `json:"output_work_units"`
+	OutputUnit              string  `json:"output_unit"`
+	QueueThreshold          int     `json:"queue_threshold"`
+	QueueSlopeMS            float64 `json:"queue_slope_ms"`
+	MaxQueueDelayMS         float64 `json:"max_queue_delay_ms"`
+	BatchProfile            string  `json:"batch_profile"`
+	BatchThreshold          int     `json:"batch_threshold"`
+	BatchSlope              float64 `json:"batch_slope"`
+	BatchMaxMultiple        float64 `json:"batch_max_multiple"`
+}
+
+func elapsedMS(since time.Time) float64 { return float64(time.Since(since).Microseconds()) / 1000 }
+
+func logRequestStages(st requestStageLog) {
+	st.Event = "mock_request_stages"
+	st.OutputUnit = "mock_output_work_unit"
+	b, err := json.Marshal(st)
+	if err == nil {
+		log.Print(string(b))
+	}
 }
 
 func (e *Engine) newID() string {
@@ -279,26 +378,13 @@ func (e *Engine) prefixOf(msgs []chatMessage) (string, bool) {
 
 // tpotForCurrentLoad 返回当前应使用的每 Token 耗时。
 //
-// 物理依据：真实推理引擎（vLLM 等）用连续批处理把并发请求合并进同一步，
-// 每一步的耗时随批内序列数增长——显存带宽是共享的，批越大，
-// 每个 Token 分到的时间片越少。因此**在途请求越多，TPOT 越长**。
+// This applies the selected Mock sensitivity curve to whole-request inflight.
+// The count includes queue, prefill, and decode; it is not a decode-only batch
+// size measurement. The curve is an experimental assumption, not a calibrated
+// model of a real inference engine.
 //
-//	在途 ≤ tpotBatchThreshold      → TPOT = tpot（未饱和，批很小）
-//	在途 >  tpotBatchThreshold      → TPOT 按 tpotBatchSlope 线性增长
-//	TPOT >  tpot × tpotMaxMultiple  → 封顶（引擎会先拒绝请求，而不是无限变慢）
-//
-// 为什么必须建这个模型（实测教训）：
-//
-//	早期版本让 TPOT 恒等于 -tpot-ms，结果是**任何优化都不可能影响 TPOT**：
-//	后端排多深的队，TPOT 都稳定在 8ms。实测出来的是
-//	"网关 P99 TPOT 8.77ms vs 直连 8.76ms，持平"——
-//	但这个持平没有信息量，它测的是一个物理上不可能有差异的指标。
-//	而赛题要求 TPOT 降低 20%，因此在补上这个模型之前，
-//	该维度的全部数据都是无效的，而不是"待优化"。
-//
-// 注意：这个模型对两个对照面**对称生效**，不会偏袒任何一方。
-// 网关一侧因为缓存卸载了约一半流量，后端在途数更低，因此 TPOT 更低——
-// 这是真实的因果链，而不是被 mock 造出来的假象。
+//	inflight ≤ threshold → TPOT = base TPOT
+//	inflight > threshold → TPOT grows linearly, up to the configured multiplier
 func (e *Engine) tpotForCurrentLoad() time.Duration {
 	if e.tpot <= 0 {
 		return 0
@@ -362,6 +448,7 @@ func estimatePromptTokens(msgs []chatMessage) int {
 // ---- 请求处理 ----
 
 func (e *Engine) handleChat(w http.ResponseWriter, r *http.Request) {
+	requestStarted := time.Now()
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "仅支持 POST")
 		return
@@ -388,6 +475,21 @@ func (e *Engine) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	stage := requestStageLog{
+		RequestID: r.Header.Get("X-Request-Id"), BackendID: e.nodeID,
+		Stream: req.Stream, Status: "in_progress", FirstContentElapsedMS: -1,
+		QueueThreshold: e.queueThreshold, QueueSlopeMS: float64(e.queueSlope.Microseconds()) / 1000,
+		MaxQueueDelayMS: float64(e.maxQueueDelay.Microseconds()) / 1000,
+		BatchProfile:    e.tpotBatchProfile, BatchThreshold: e.tpotBatchThreshold,
+		BatchSlope: e.tpotBatchSlope, BatchMaxMultiple: e.tpotMaxMultiple,
+	}
+	defer func() {
+		if stage.Status == "in_progress" {
+			stage.Status = "cancelled_or_incomplete"
+		}
+		logRequestStages(stage)
+	}()
+
 	// 概率性故障注入。
 	//
 	// 注入的状态码可配（默认 500）。这个区分很重要：
@@ -395,11 +497,13 @@ func (e *Engine) handleChat(w http.ResponseWriter, r *http.Request) {
 	// 网关的跨节点重试**只对后者生效**（前者重放可能产生副作用），
 	// 因此验证重试必须能注入 503，验证熔断/错误率才用 500。
 	if e.errorRate > 0 && e.randFloat() < e.errorRate {
+		stage.Status = "injected_error"
 		e.failed.Add(1)
 		writeJSONError(w, e.errorStatus, "mock 随机故障（error-rate 注入）")
 		return
 	}
 	if e.overloadErr > 0 && e.randFloat() < e.overloadErr {
+		stage.Status = "injected_overload"
 		e.failed.Add(1)
 		writeJSONError(w, http.StatusTooManyRequests, "mock 过载（overload 注入）")
 		return
@@ -423,6 +527,7 @@ func (e *Engine) handleChat(w http.ResponseWriter, r *http.Request) {
 	defer e.inflight.Add(-1)
 
 	if e.maxInflight > 0 && inflight > int64(e.maxInflight) {
+		stage.Status = "capacity_rejected"
 		e.rejected.Add(1)
 		e.failed.Add(1)
 		w.Header().Set("Retry-After", "1")
@@ -441,6 +546,7 @@ func (e *Engine) handleChat(w http.ResponseWriter, r *http.Request) {
 			queueDelay = e.maxQueueDelay
 		}
 	}
+	stage.QueueRuleMS = float64(queueDelay.Microseconds()) / 1000
 
 	promptTokens := estimatePromptTokens(req.Messages)
 	// 输入越长，prefill 越久：按每 100 token 增加一次基础时延的比例估算。
@@ -460,6 +566,8 @@ func (e *Engine) handleChat(w http.ResponseWriter, r *http.Request) {
 		completionTokens = *req.MaxTokens
 	}
 
+	stage.QueueStartElapsedMS = elapsedMS(requestStarted)
+
 	// 首 Token 之前的等待：排队 + prefill。
 	//
 	// 拆成两段 Sleep 而不是一次 Sleep(prefillDelay+queueDelay)：总时长
@@ -468,12 +576,20 @@ func (e *Engine) handleChat(w http.ResponseWriter, r *http.Request) {
 	// 让该 gauge 反映真实排队数。延迟特性不受影响。
 	if queueDelay > 0 {
 		e.queued.Add(1)
+		waitStarted := time.Now()
 		time.Sleep(queueDelay)
+		stage.QueueWallMS = float64(time.Since(waitStarted).Microseconds()) / 1000
 		e.queued.Add(-1)
 	}
+	stage.QueueEndElapsedMS = elapsedMS(requestStarted)
+	stage.PrefillStartElapsedMS = stage.QueueEndElapsedMS
 	if prefillDelay > 0 {
+		waitStarted := time.Now()
 		time.Sleep(prefillDelay)
+		stage.PrefillWallMS = float64(time.Since(waitStarted).Microseconds()) / 1000
 	}
+	stage.PrefillRuleMS = float64(prefillDelay.Microseconds()) / 1000
+	stage.PrefillEndElapsedMS = elapsedMS(requestStarted)
 
 	// 进入 decode 阶段：本请求尚未产出的输出 Token 计入 decode 批次工作量，
 	// 请求返回时释放（defer 保证异常路径也会释放，不会把计数漏成永久占用）。
@@ -482,16 +598,23 @@ func (e *Engine) handleChat(w http.ResponseWriter, r *http.Request) {
 	defer e.pendingDecodeTokens.Add(-int64(completionTokens))
 
 	if req.Stream {
-		e.streamResponse(w, r, &req, promptTokens, completionTokens)
+		e.streamResponse(w, r, &req, promptTokens, completionTokens, requestStarted, &stage)
 		return
 	}
-	e.fullResponse(w, &req, promptTokens, completionTokens)
+	e.fullResponse(w, &req, promptTokens, completionTokens, &stage)
+	stage.Status = "completed"
+	stage.DecodeStartElapsedMS = stage.PrefillEndElapsedMS
+	stage.DecodeWallMS = float64((time.Duration(completionTokens) * e.tpot).Microseconds()) / 1000
+	stage.DecodeSleepSumMS = stage.DecodeWallMS
+	stage.GenerationDoneElapsedMS = elapsedMS(requestStarted)
 }
 
 // fullResponse 返回非流式响应。
-func (e *Engine) fullResponse(w http.ResponseWriter, req *chatRequest, promptTokens, completionTokens int) {
+func (e *Engine) fullResponse(w http.ResponseWriter, req *chatRequest, promptTokens, completionTokens int, stage *requestStageLog) {
 	// 生成阶段耗时。
+	decodeStarted := time.Now()
 	time.Sleep(time.Duration(completionTokens) * e.tpot)
+	decodeWallMS := float64(time.Since(decodeStarted).Microseconds()) / 1000
 
 	finish := "stop"
 	resp := chatResponse{
@@ -501,7 +624,7 @@ func (e *Engine) fullResponse(w http.ResponseWriter, req *chatRequest, promptTok
 		Model:   req.Model,
 		Choices: []choice{{
 			Index:        0,
-			Message:      &chatMessage{Role: "assistant", Content: e.makeAnswer(req, completionTokens)},
+			Message:      &chatMessage{Role: "assistant", Content: strings.Join(e.makeOutputTokens(req, completionTokens), "")},
 			FinishReason: &finish,
 		}},
 		Usage: &usage{
@@ -510,18 +633,37 @@ func (e *Engine) fullResponse(w http.ResponseWriter, req *chatRequest, promptTok
 			TotalTokens:      promptTokens + completionTokens,
 		},
 	}
+	if e.diagnosticTimings {
+		resp.MockDiagnostic = &mockDecodeDiagnostic{Contract: "mock_decode_v1", GenerationComplete: true,
+			DecodeWallMS: decodeWallMS, OutputWorkUnits: completionTokens, OutputWorkUnit: "mock_output_work_unit"}
+	}
+	stage.Status = "completed"
+	stage.DecodeStartElapsedMS = stage.PrefillEndElapsedMS
+	stage.DecodeWallMS = decodeWallMS
+	stage.DecodeSleepSumMS = decodeWallMS
+	stage.OutputWorkUnits = completionTokens
 	e.completed.Add(1)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Mock-Node", e.nodeID)
+	e.setStageTimingHeader(w, promptTokens, stage)
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (e *Engine) setStageTimingHeader(w http.ResponseWriter, promptTokens int, stage *requestStageLog) {
+	if !e.stageTimingHeader || stage == nil || promptTokens <= 0 {
+		return
+	}
+	w.Header().Set("X-Mock-Stage-Timing", fmt.Sprintf("contract=mock_stage_v1;queue_ms=%s;prefill_ms=%s",
+		strconv.FormatFloat(stage.QueueWallMS, 'f', 3, 64),
+		strconv.FormatFloat(stage.PrefillWallMS, 'f', 3, 64)))
 }
 
 // streamResponse 返回 SSE 流式响应。
 //
 // 关键点：每个 chunk 写完后必须 Flush，否则网关测到的 TTFT 会是整个
 // 生成过程的时长，压测数据会完全失真。
-func (e *Engine) streamResponse(w http.ResponseWriter, r *http.Request, req *chatRequest, promptTokens, completionTokens int) {
+func (e *Engine) streamResponse(w http.ResponseWriter, r *http.Request, req *chatRequest, promptTokens, completionTokens int, requestStarted time.Time, stage *requestStageLog) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeJSONError(w, http.StatusInternalServerError, "服务器不支持流式")
@@ -532,6 +674,7 @@ func (e *Engine) streamResponse(w http.ResponseWriter, r *http.Request, req *cha
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Mock-Node", e.nodeID)
 	w.Header().Set("X-Accel-Buffering", "no")
+	e.setStageTimingHeader(w, promptTokens, stage)
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
@@ -558,49 +701,48 @@ func (e *Engine) streamResponse(w http.ResponseWriter, r *http.Request, req *cha
 		return
 	}
 
-	// 逐 token 输出。
-	answer := e.makeAnswer(req, completionTokens)
-	runes := []rune(answer)
-	step := len(runes)/completionTokens + 1
-	if step < 1 {
-		step = 1
-	}
-	for i := 0; i < len(runes); i += step {
-		end := i + step
-		if end > len(runes) {
-			end = len(runes)
-		}
+	// completionTokens is the Mock's declared modeled-token count. One modeled
+	// token invokes one decode step; SSE events may aggregate several tokens.
+	tokens := e.makeOutputTokens(req, completionTokens)
+	const sseTokensPerChunk = 8
+	generated := streamMockTokens(tokens, sseTokensPerChunk, func() bool {
 		select {
 		case <-r.Context().Done():
-			// 客户端（网关侧）已断开：立即停止生成，不浪费算力。
-			// 这正是网关需要向真机传递取消信号的原因。
-			return
+			// Stop generation promptly when the client disconnects.
+			return false
 		default:
 		}
-		// 每个 Token 的耗时随批大小上升，而不是恒定。
-		//
-		// 这是真实推理引擎的核心行为：vLLM 用连续批处理提升吞吐，
-		// 每一步要处理的序列数越多，单步耗时越长（显存带宽受限），
-		// 于是每个 Token 的间隔随在途请求数增加而变长。
-		//
-		// 为什么必须建模：早期版本让 TPOT 恒等于 -tpot-ms，
-		// 结果是**任何优化都不可能影响 TPOT**——后端排多深的队，
-		// TPOT 都稳定在 8ms。实测表现为"网关 P99 TPOT 与直连完全持平"，
-		// 但这个持平没有信息量：它测的是一个物理上不可能有差异的指标。
-		// 缺少这一项会让整个 TPOT 维度的对比失效。
+		stage.OutputWorkUnits++
+		if stage.DecodeStartElapsedMS == 0 {
+			stage.DecodeStartElapsedMS = elapsedMS(requestStarted)
+		}
 		if d := e.tpotForCurrentLoad(); d > 0 {
+			stepStarted := time.Now()
 			time.Sleep(d)
+			stage.DecodeSleepSumMS += float64(time.Since(stepStarted).Microseconds()) / 1000
 		}
-		if !send(choice{Index: 0, Delta: &chatMessage{Content: string(runes[i:end])}}) {
-			return
+		return true
+	}, func(content string) bool {
+		if stage.FirstContentElapsedMS < 0 {
+			stage.FirstContentElapsedMS = elapsedMS(requestStarted)
 		}
+		return send(choice{Index: 0, Delta: &chatMessage{Content: content}})
+	})
+	stage.DecodeWallMS = elapsedMS(requestStarted) - stage.DecodeStartElapsedMS
+	if !generated {
+		// A canceled or failed generation is not a completed response. In
+		// particular, do not append usage/[DONE] that could make the gateway
+		// treat a partial generation as a training sample.
+		stage.Status = "cancelled_or_incomplete"
+		stage.GenerationDoneElapsedMS = elapsedMS(requestStarted)
+		return
 	}
 
 	finish := "stop"
 	_ = send(choice{Index: 0, Delta: &chatMessage{}, FinishReason: &finish})
 
 	// usage 与结束标记。
-	final, _ := json.Marshal(chatResponse{
+	finalResponse := chatResponse{
 		ID: id, Object: "chat.completion.chunk",
 		Created: time.Now().Unix(), Model: req.Model,
 		Choices: []choice{},
@@ -609,18 +751,39 @@ func (e *Engine) streamResponse(w http.ResponseWriter, r *http.Request, req *cha
 			CompletionTokens: completionTokens,
 			TotalTokens:      promptTokens + completionTokens,
 		},
-	})
+	}
+	if generated && e.diagnosticTimings {
+		// This is emitted only after the modeled decode loop completed. It is a
+		// Mock-owned field with an explicit work-unit name, never llama.cpp's
+		// `timings` object and never a copy of the configured TPOT.
+		finalResponse.MockDiagnostic = &mockDecodeDiagnostic{
+			Contract: "mock_decode_v1", GenerationComplete: true,
+			DecodeWallMS: stage.DecodeWallMS, OutputWorkUnits: stage.OutputWorkUnits,
+			OutputWorkUnit: "mock_output_work_unit",
+		}
+	}
+	final, _ := json.Marshal(finalResponse)
 	_, _ = fmt.Fprintf(w, "data: %s\n\n", final)
 	flusher.Flush()
 	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	flusher.Flush()
 
-	e.completed.Add(1)
+	if generated {
+		e.completed.Add(1)
+		stage.Status = "completed"
+	} else {
+		stage.Status = "cancelled_or_incomplete"
+	}
+	stage.GenerationDoneElapsedMS = elapsedMS(requestStarted)
 }
 
-// makeAnswer 依据输入内容生成一段确定性的假回答。
-// 确定性很重要：同一请求多次调用应返回相同内容，便于验证缓存正确性。
-func (e *Engine) makeAnswer(req *chatRequest, completionTokens int) string {
+// makeOutputTokens returns exactly completionTokens deterministic Mock token
+// units. These units are not tokenizer output and must not be presented as
+// real model tokens. They define this Mock's usage and decode-step semantics.
+func (e *Engine) makeOutputTokens(req *chatRequest, completionTokens int) []string {
+	if completionTokens <= 0 {
+		return nil
+	}
 	last := ""
 	for i := len(req.Messages) - 1; i >= 0; i-- {
 		if s, ok := req.Messages[i].Content.(string); ok {
@@ -631,9 +794,41 @@ func (e *Engine) makeAnswer(req *chatRequest, completionTokens int) string {
 	if len([]rune(last)) > 40 {
 		last = string([]rune(last)[:40])
 	}
-	base := fmt.Sprintf("[mock:%s] 针对「%s」的回答：", e.nodeID, last)
-	filler := strings.Repeat("这是用于压测的模拟输出内容。", completionTokens/8+1)
-	return base + filler
+	tokens := make([]string, completionTokens)
+	tokens[0] = fmt.Sprintf("[mock:%s] 针对「%s」的回答：", e.nodeID, last)
+	// A stable vocabulary keeps output deterministic while separating modeled
+	// token units from the number and boundaries of SSE events.
+	vocabulary := [...]string{"这是", "用于", "压测", "的", "模拟", "输出", "内容。"}
+	for i := 1; i < completionTokens; i++ {
+		tokens[i] = vocabulary[(i-1)%len(vocabulary)]
+	}
+	return tokens
+}
+
+// streamMockTokens calls beforeStep once per modeled output token, then emits
+// chunks containing up to unitsPerSSEEvent units. SSE chunking is transport
+// framing; it does not define token or decode-step counts.
+func streamMockTokens(tokens []string, unitsPerSSEEvent int, beforeStep func() bool, emit func(string) bool) bool {
+	if unitsPerSSEEvent < 1 {
+		unitsPerSSEEvent = 1
+	}
+	var chunk strings.Builder
+	chunkUnits := 0
+	for i, token := range tokens {
+		if beforeStep != nil && !beforeStep() {
+			return false
+		}
+		chunk.WriteString(token)
+		chunkUnits++
+		if chunkUnits == unitsPerSSEEvent || i+1 == len(tokens) {
+			if emit != nil && !emit(chunk.String()) {
+				return false
+			}
+			chunk.Reset()
+			chunkUnits = 0
+		}
+	}
+	return true
 }
 
 // ---- 健康与指标 ----
@@ -814,11 +1009,11 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 			"kv_pool_tokens":     e.kvPoolTokens,
 			"kv_tokens_per_req":  e.kvTokensPerRequest,
 			"tokens_range":       []int{e.tokensMin, e.tokensMax},
-			// 批处理效应：把当前生效的 TPOT 也报出来，
-			// 便于验证"负载升高 → TPOT 变长"这条因果链确实在工作。
+			// 当前曲线参数和计算出的 TPOT 用于复现实验假设。
 			"tpot_batch_threshold": e.tpotBatchThreshold,
 			"tpot_batch_slope":     e.tpotBatchSlope,
 			"tpot_max_multiple":    e.tpotMaxMultiple,
+			"tpot_batch_profile":   e.tpotBatchProfile,
 			"tpot_effective_ms":    e.tpotForCurrentLoad().Milliseconds(),
 		})
 	case "down":
@@ -924,6 +1119,8 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 			"kv_tokens_per_req":       e.kvTokensPerRequest,
 			"tpot_batch_threshold":    e.tpotBatchThreshold,
 			"tpot_batch_slope":        e.tpotBatchSlope,
+			"tpot_max_multiple":       e.tpotMaxMultiple,
+			"tpot_batch_profile":      e.tpotBatchProfile,
 			"prefix_cache_capacity":   e.prefixCapacity,
 			"prefix_cache_hit_factor": e.prefixHitFactor,
 			"tokens_min":              e.tokensMin,
@@ -966,10 +1163,9 @@ func main() {
 		queueSlopeMs    = flag.Int("queue-slope-ms", 40, "每超出一个并发增加的排队延迟（毫秒）")
 		maxQueueDelayMs = flag.Int("max-queue-delay-ms", 1500, "排队延迟上限（毫秒）。真实引擎不会无界排队")
 		maxInflight     = flag.Int("max-inflight", 200, "并发硬上限，超过返回 503（模拟 KV 缓存耗尽后的拒绝）")
-		// 批处理对 TPOT 的影响。默认开启，使 TPOT 能真实反映后端负载：
-		// 在途 ≤ 6 时 TPOT 恒为 -tpot-ms；之后每多一个在途增加 8%，
-		// 上限 4 倍。这两个数与真实 vLLM 在饱和区的量级同阶，
-		// 目的是让"后端排队变深 → 每个 Token 变慢"这条因果链可被观测。
+		// Named curves are controlled sensitivity assumptions, not backend calibration.
+		tpotBatchProfile = flag.String("tpot-batch-profile", "legacy", "Mock sensitivity profile: none, weak, legacy, or alternative-knee")
+		// Numeric values override the named profile only when explicitly passed.
 		tpotBatchThreshold = flag.Int("tpot-batch-threshold", 6, "在途超过该值后 TPOT 开始随批大小上升（0 表示关闭该效应）")
 		tpotBatchSlope     = flag.Float64("tpot-batch-slope", 0.08, "每超出一个在途，TPOT 相对增加的比例")
 		tpotMaxMultiple    = flag.Float64("tpot-max-multiple", 4.0, "TPOT 最大放大倍数（上限）")
@@ -983,11 +1179,26 @@ func main() {
 		kvTokensPerRequest = flag.Int64("kv-tokens-per-req", 512, "每个在途请求占用的上下文 token 估算值，用于 vllm:kv_cache_usage_perc 的分子")
 		errorStatus        = flag.Int("error-status", 500, "error-rate 注入时返回的状态码（503 可验证跨节点重试）")
 		down               = flag.Bool("down", false, "启动时即处于下线状态（用于故障演练）")
+		diagnosticTimings  = flag.Bool("diagnostic-timings", false, "仅在请求完成后附带 Mock 专用实测 decode 诊断字段（默认关闭）")
+		stageTimingHeader  = flag.Bool("stage-timing-header", false, "在响应头提供 queue/prefill 实测阶段耗时，用于后续路由校准（默认关闭）")
 	)
 	flag.Parse()
+	explicitBatchArgs := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { explicitBatchArgs[f.Name] = true })
+	batchProfile, err := selectBatchSensitivity(
+		*tpotBatchProfile,
+		*tpotBatchThreshold, explicitBatchArgs["tpot-batch-threshold"],
+		*tpotBatchSlope, explicitBatchArgs["tpot-batch-slope"],
+		*tpotMaxMultiple, explicitBatchArgs["tpot-max-multiple"],
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	e := newEngine(*nodeID)
 	e.modelName = *modelName
+	e.diagnosticTimings = *diagnosticTimings
+	e.stageTimingHeader = *stageTimingHeader
 	e.kvPoolTokens = *kvPoolTokens
 	e.kvTokensPerRequest = *kvTokensPerRequest
 	e.baseLatency = time.Duration(*baseLatencyMs) * time.Millisecond
@@ -1001,9 +1212,10 @@ func main() {
 	e.queueSlope = time.Duration(*queueSlopeMs) * time.Millisecond
 	e.maxQueueDelay = time.Duration(*maxQueueDelayMs) * time.Millisecond
 	e.maxInflight = *maxInflight
-	e.tpotBatchThreshold = *tpotBatchThreshold
-	e.tpotBatchSlope = *tpotBatchSlope
-	e.tpotMaxMultiple = *tpotMaxMultiple
+	e.tpotBatchProfile = batchProfile.Name
+	e.tpotBatchThreshold = batchProfile.Threshold
+	e.tpotBatchSlope = batchProfile.Slope
+	e.tpotMaxMultiple = batchProfile.MaxMultiple
 	e.prefixCapacity = *prefixCapacity
 	e.prefixHitFactor = *prefixHitFactor
 	e.down.Store(*down)
@@ -1021,8 +1233,8 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	log.Printf("mock backend 启动 node=%s addr=%s model_name=%s base_latency=%dms tpot=%dms queue_threshold=%d error_rate=%.2f tpot_batch_threshold=%d slope=%.2f",
-		*nodeID, *addr, e.metricsModelName(), *baseLatencyMs, *tpotMs, *queueThreshold, *errorRate, *tpotBatchThreshold, *tpotBatchSlope)
+	log.Printf("mock backend 启动 node=%s addr=%s model_name=%s base_latency=%dms tpot=%dms queue_threshold=%d error_rate=%.2f tpot_batch_profile=%s threshold=%d slope=%.4f max_multiple=%.2f",
+		*nodeID, *addr, e.metricsModelName(), *baseLatencyMs, *tpotMs, *queueThreshold, *errorRate, e.tpotBatchProfile, e.tpotBatchThreshold, e.tpotBatchSlope, e.tpotMaxMultiple)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

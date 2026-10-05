@@ -126,8 +126,8 @@ func TestB14TieEpsilonComesFromConfig(t *testing.T) {
 		// `PrefixSavingTokens` 是输出而不是排序键的输入）：单位亲和度 +
 		// `PromptTokens = prefixSecond` ⇒ `TieSavingTokens()` 恰为该值。
 		b := ScoreBreakdown{InstanceID: "b", SignalConfidence: ConfidenceHigh,
-			PredictedTTFTMS:     70 * second, PredictedTPOTMS: 80 * second,
-			AffinityRaw:         1, AffinityNorm: 1,
+			PredictedTTFTMS: 70 * second, PredictedTPOTMS: 80 * second,
+			AffinityRaw: 1, AffinityNorm: 1,
 			PromptTokens: int(prefixSecond), PrefixSavingTokens: prefixSecond}
 		out := b14Budgets(t, a, b)
 		for i := range out {

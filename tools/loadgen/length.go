@@ -734,6 +734,7 @@ func summarizeLengthTiers(mix *lengthMix, accs map[string]*lengthAcc) map[string
 		st.TTFTP50 = percentile(acc.ttft, 50)
 		st.TTFTP99 = percentile(acc.ttft, 99)
 		st.TPOTMean = mean(acc.tpot)
+		st.TPOTCount = len(acc.tpot)
 		out[t.Name] = st
 	}
 	return out

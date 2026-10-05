@@ -434,6 +434,24 @@ type RoutingConfig struct {
 	// 生活在它自己的结构上、没有 YAML 标签，运营方既选不了策略也调不了参数。
 	// 本段就是那半段的可达入口。
 	ServiceCurve RoutingServiceCurveConf `yaml:"service_curve"`
+
+	// PredictionGuard calibrates TTFT predictions from completed backend requests.
+	// This rollout currently supports shadow mode only; it never changes selection.
+	PredictionGuard RoutingPredictionGuardConf `yaml:"prediction_guard"`
+}
+
+// RoutingPredictionGuardConf controls the opt-in conservative TTFT shadow estimate.
+type RoutingPredictionGuardConf struct {
+	Enabled                 bool    `yaml:"enabled"`
+	Mode                    string  `yaml:"mode"`
+	WindowSamples           int     `yaml:"window_samples"`
+	WindowTTLMS             int     `yaml:"window_ttl_ms"`
+	MinSamples              int     `yaml:"min_samples"`
+	UnderestimateQuantile   float64 `yaml:"underestimate_quantile"`
+	FallbackUnderestimateMS float64 `yaml:"fallback_underestimate_ms"`
+	StaleAfterMS            int     `yaml:"stale_after_ms"`
+	StalePenaltyMS          float64 `yaml:"stale_penalty_ms"`
+	UncertaintyMS           float64 `yaml:"uncertainty_ms"`
 }
 
 // RoutingServiceCurveConf 是服务曲线与双预算的参数（`routing.service_curve`）。
@@ -457,6 +475,12 @@ type RoutingConfig struct {
 // 折成 0，于是这三项永远只能取到 0——那正是本项目反复踩过的
 // "配置项看起来生效、实际被零值吃掉"。
 type RoutingServiceCurveConf struct {
+	// DecodeLoadMode selects legacy scoring, read-only shadow comparison, or
+	// output-only decode load. Empty is legacy; production defaults stay unchanged.
+	DecodeLoadMode         string `yaml:"decode_load_mode"`
+	DecodeExposureTraining bool   `yaml:"decode_exposure_training"`
+	// TTFTQueueMode selects legacy, observed, or observed_shadow TTFT queue prediction.
+	TTFTQueueMode string `yaml:"ttft_queue_mode"`
 	// WindowSamples 是每个 {后端 × 输出档位} 单元格保留的最近样本数。
 	// 0 = 用 M7 默认 64。
 	//
@@ -1342,6 +1366,12 @@ type CollectorConf struct {
 type ServerConfig struct {
 	Listen              string `yaml:"listen"`
 	ReadHeaderTimeoutMS int    `yaml:"read_header_timeout_ms"`
+
+	// MaxRequestBodyBytes 是接入层允许的最大请求体字节数（消费模块 M11）。
+	//
+	// 语义与其余可选键一致：0 = 未配置，由 M11 回落默认 8 MiB；
+	// 负数是非法值，Validate 直接报错——把负数当"未配置"会掩盖配置错误。
+	MaxRequestBodyBytes int `yaml:"max_request_body_bytes"`
 }
 
 // AuthConfig 控制 API Key 校验行为。
@@ -1460,15 +1490,57 @@ type LoggingConfig struct {
 
 // CacheConfig 是多级缓存配置。
 type CacheConfig struct {
-	Enabled bool     `yaml:"enabled"`
-	L1      L1Config `yaml:"l1"`
-	L2      L2Config `yaml:"l2"`
+	Enabled      bool               `yaml:"enabled"`
+	Singleflight SingleflightConfig `yaml:"singleflight"`
+	L1           L1Config           `yaml:"l1"`
+	L2           L2Config           `yaml:"l2"`
 	// L3 是 ECHO-32 长上下文语义缓存的配置。nil 表示本轮不装配 L3；
 	// 即使填了完整块，Enabled=false 也只冻结参数，不允许产生影子记录或命中。
 	L3 *SemanticCacheConfig `yaml:"l3"`
 	// Policy 是可缓存性门控覆盖项。留空则使用代码中的保守默认值
 	// （temperature>0 与带工具调用的请求不缓存）。
 	Policy *CachePolicyConfig `yaml:"policy"`
+}
+
+// SingleflightConfig freezes delivery mode and bounded live-fanout resources.
+type SingleflightConfig struct {
+	DeliveryMode             string `yaml:"delivery_mode"`
+	MaxJournalBytes          int    `yaml:"max_journal_bytes"`
+	MaxSubscribers           int    `yaml:"max_subscribers"`
+	MaxSubscriberQueueBytes  int    `yaml:"max_subscriber_queue_bytes"`
+	MaxTotalQueueBytes       int    `yaml:"max_total_queue_bytes"`
+	MaxActiveFlights         int    `yaml:"max_active_flights"`
+	SubscriberWriteTimeoutMS int    `yaml:"subscriber_write_timeout_ms"`
+}
+
+// SingleflightSettings returns explicit defaults for the optional live fanout.
+func (c *CacheConfig) SingleflightSettings() SingleflightConfig {
+	if c == nil {
+		return SingleflightConfig{DeliveryMode: "complete_replay"}
+	}
+	s := c.Singleflight
+	if s.DeliveryMode == "" {
+		s.DeliveryMode = "complete_replay"
+	}
+	if s.MaxJournalBytes == 0 {
+		s.MaxJournalBytes = 1 << 20
+	}
+	if s.MaxSubscribers == 0 {
+		s.MaxSubscribers = 64
+	}
+	if s.MaxSubscriberQueueBytes == 0 {
+		s.MaxSubscriberQueueBytes = 64 << 10
+	}
+	if s.MaxTotalQueueBytes == 0 {
+		s.MaxTotalQueueBytes = 64 << 20
+	}
+	if s.MaxActiveFlights == 0 {
+		s.MaxActiveFlights = 64
+	}
+	if s.SubscriberWriteTimeoutMS == 0 {
+		s.SubscriberWriteTimeoutMS = 5000
+	}
+	return s
 }
 
 // CachePolicyConfig 是可缓存性门控的可调项。
@@ -1521,6 +1593,23 @@ type L2Config struct {
 	// 用它做隔离不如用 key_prefix 稳妥：SELECT 是连接级的，
 	// 连接池复用连接时容易混淆。保留该字段主要是为了兼容既有部署。
 	RedisDB int `yaml:"redis_db"`
+	// RedisPoolSize 是 Redis 连接池的最大连接数。
+	//
+	// 0 = 未配置，由 M8 的兜底默认值 64 接管（与网关自身并发量匹配即可，
+	// 开太大只是浪费 Redis 的 fd）。负数是非法值，加载即失败。
+	RedisPoolSize int `yaml:"redis_pool_size"`
+	// RedisMinIdleConns 是连接池保有的最小空闲连接数。
+	//
+	// 0 = 未配置，由 M8 的兜底默认值 2 接管。负数是非法值，加载即失败。
+	RedisMinIdleConns int `yaml:"redis_min_idle_conns"`
+	// RedisDialTimeoutMS 是建立 Redis 连接的超时（毫秒）。
+	//
+	// 0 = 未配置，由 M8 的兜底默认值 2000 接管。负数是非法值，加载即失败。
+	RedisDialTimeoutMS int `yaml:"redis_dial_timeout_ms"`
+	// RedisReadTimeoutMS 是单次 Redis 读的超时（毫秒）；写超时与之同值。
+	//
+	// 0 = 未配置，由 M8 的兜底默认值 500 接管。负数是非法值，加载即失败。
+	RedisReadTimeoutMS int `yaml:"redis_read_timeout_ms"`
 	// LockTTLSeconds 是跨副本领导者锁的租约时长（秒），默认 60。
 	//
 	// 含义：持有者崩溃后，该键最多被阻塞这么久就能被其他副本接手。
@@ -1743,6 +1832,9 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.Server.Listen) == "" {
 		errs = append(errs, errors.New("server.listen 不能为空"))
 	}
+	if c.Server.MaxRequestBodyBytes < 0 {
+		errs = append(errs, errors.New("server.max_request_body_bytes 不能为负数（0 = 未配置，由 M11 回落 8 MiB）"))
+	}
 	if len(c.Models) == 0 {
 		errs = append(errs, errors.New("至少需要配置一个模型（models）"))
 	}
@@ -1810,8 +1902,43 @@ func (c *Config) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("cache.l2.driver 取值非法: %q（可选 memory / redis）", c.Cache.L2.Driver))
 	}
+	if s := c.Cache.Singleflight; true {
+		if s.DeliveryMode != "" && s.DeliveryMode != "complete_replay" && s.DeliveryMode != "live_fanout" {
+			errs = append(errs, fmt.Errorf("cache.singleflight.delivery_mode 取值非法: %q（可选 complete_replay / live_fanout）", s.DeliveryMode))
+		}
+		for _, item := range []struct {
+			name  string
+			value int
+		}{
+			{"cache.singleflight.max_journal_bytes", s.MaxJournalBytes},
+			{"cache.singleflight.max_subscribers", s.MaxSubscribers},
+			{"cache.singleflight.max_subscriber_queue_bytes", s.MaxSubscriberQueueBytes},
+			{"cache.singleflight.max_total_queue_bytes", s.MaxTotalQueueBytes},
+			{"cache.singleflight.max_active_flights", s.MaxActiveFlights},
+			{"cache.singleflight.subscriber_write_timeout_ms", s.SubscriberWriteTimeoutMS},
+		} {
+			if item.value < 0 {
+				errs = append(errs, fmt.Errorf("%s 不能为负数", item.name))
+			}
+		}
+	}
 	if c.Cache.L2.Driver == "redis" && strings.TrimSpace(c.Cache.L2.RedisAddr) == "" {
 		errs = append(errs, errors.New("cache.l2.driver=redis 时必须配置 cache.l2.redis_addr"))
+	}
+	// L2 的 Redis 连接池与超时：0 = 未配置（由 M8 的兜底默认值接管），
+	// 负数是非法值——允许负数只会把「配错了」变成「静默按默认值跑」。
+	for _, item := range []struct {
+		name  string
+		value int
+	}{
+		{"cache.l2.redis_pool_size", c.Cache.L2.RedisPoolSize},
+		{"cache.l2.redis_min_idle_conns", c.Cache.L2.RedisMinIdleConns},
+		{"cache.l2.redis_dial_timeout_ms", c.Cache.L2.RedisDialTimeoutMS},
+		{"cache.l2.redis_read_timeout_ms", c.Cache.L2.RedisReadTimeoutMS},
+	} {
+		if item.value < 0 {
+			errs = append(errs, fmt.Errorf("%s 不能为负数", item.name))
+		}
 	}
 	if a := c.Cache.L1.Admission; a != nil {
 		if a.MinFrequency < 0 {
@@ -2374,6 +2501,23 @@ func (c *Config) Validate() error {
 	// 策略选择**无关**：一个坏值不应该因为"这一轮没选这个策略"就被放过去，
 	// 否则它会在某次实验里突然生效，而那时没人还记得它是错的。
 	scv := c.Routing.ServiceCurve
+	switch scv.DecodeLoadMode {
+	case "", "legacy", "shadow", "output_only":
+	default:
+		errs = append(errs, errors.New("routing.service_curve.decode_load_mode 必须为 legacy / shadow / output_only"))
+	}
+	if scv.DecodeExposureTraining && c.RoutingStrategy() != RoutingStrategyServiceCurve {
+		errs = append(errs, errors.New("routing.service_curve.decode_exposure_training=true 要求 routing.strategy=service_curve"))
+	}
+	if scv.TTFTQueueMode != "" && scv.TTFTQueueMode != "legacy" && scv.TTFTQueueMode != "observed" && scv.TTFTQueueMode != "observed_shadow" {
+		errs = append(errs, errors.New("routing.service_curve.ttft_queue_mode 必须为 legacy / observed / observed_shadow"))
+	}
+	if (scv.TTFTQueueMode == "observed" || scv.TTFTQueueMode == "observed_shadow") && c.RoutingStrategy() != RoutingStrategyServiceCurve {
+		errs = append(errs, errors.New("routing.service_curve.ttft_queue_mode=observed/observed_shadow 要求 routing.strategy=service_curve"))
+	}
+	if scv.DecodeLoadMode != "" && scv.DecodeLoadMode != "legacy" && c.RoutingStrategy() != RoutingStrategyServiceCurve {
+		errs = append(errs, errors.New("routing.service_curve.decode_load_mode 的 shadow/output_only 要求 routing.strategy=service_curve"))
+	}
 	errs = append(errs, validateNonNegative("routing.service_curve.knee_tolerance", scv.KneeTolerance)...)
 	errs = append(errs, validateNonNegative("routing.service_curve.gateway_dispatch_overhead_ms", scv.GatewayDispatchOverheadMS)...)
 	errs = append(errs, validateNonNegative("routing.service_curve.max_amplification", scv.MaxAmplification)...)
@@ -2446,6 +2590,39 @@ func (c *Config) Validate() error {
 			errs = append(errs, validateNonNegative(m.name+"["+tier+"]", v)...)
 		}
 	}
+
+	// ---- 完成请求校准的 TTFT shadow 保护 ----
+	pg := c.Routing.PredictionGuard
+	if pg.Enabled && c.Routing.Strategy != RoutingStrategyServiceCurve {
+		errs = append(errs, errors.New("routing.prediction_guard.enabled 要求 routing.strategy=service_curve，因其输入来自 service_curve 的 predicted_ttft_ms"))
+	}
+	if pg.Mode != "" && pg.Mode != "shadow" && pg.Mode != "enforce" {
+		errs = append(errs, errors.New("routing.prediction_guard.mode 只能是 shadow 或 enforce"))
+	}
+	if pg.WindowSamples < 0 || pg.WindowTTLMS < 0 || pg.MinSamples < 0 || pg.StaleAfterMS < 0 {
+		errs = append(errs, errors.New("routing.prediction_guard 的样本数与时间参数不能为负数"))
+	}
+	if pg.WindowSamples > 4096 {
+		errs = append(errs, errors.New("routing.prediction_guard.window_samples 不能超过 4096"))
+	}
+	effectiveWindow, effectiveMinSamples := pg.WindowSamples, pg.MinSamples
+	if effectiveWindow == 0 {
+		effectiveWindow = 256
+	}
+	if effectiveMinSamples == 0 {
+		effectiveMinSamples = 30
+	}
+	if effectiveMinSamples > effectiveWindow {
+		errs = append(errs, errors.New("routing.prediction_guard.min_samples 不能大于 window_samples"))
+	}
+	if pg.UnderestimateQuantile < 0 || pg.UnderestimateQuantile >= 1 || math.IsNaN(pg.UnderestimateQuantile) || math.IsInf(pg.UnderestimateQuantile, 0) {
+		if pg.UnderestimateQuantile != 0 {
+			errs = append(errs, errors.New("routing.prediction_guard.underestimate_quantile 必须为 0 或 (0,1) 内的有限数"))
+		}
+	}
+	errs = append(errs, validateNonNegative("routing.prediction_guard.fallback_underestimate_ms", pg.FallbackUnderestimateMS)...)
+	errs = append(errs, validateNonNegative("routing.prediction_guard.stale_penalty_ms", pg.StalePenaltyMS)...)
+	errs = append(errs, validateNonNegative("routing.prediction_guard.uncertainty_ms", pg.UncertaintyMS)...)
 
 	// ---- 按后端 × 输出档位公平调度 ----
 	fs := c.Routing.FairShare

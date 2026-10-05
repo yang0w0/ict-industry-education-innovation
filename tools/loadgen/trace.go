@@ -36,12 +36,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand"
 	"net/http"
 	"os"
 	"sort"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -153,6 +153,8 @@ func buildTrace(cfg Config) []TraceRecord {
 	if total <= warm {
 		total = warm + 1
 	}
+	warmTiers := makeLengthSchedule(cfg.LengthMix, warm, 0, cfg.LengthOrder, rnd)
+	measuredTiers := makeLengthSchedule(cfg.LengthMix, total-warm, warm, cfg.LengthOrder, rnd)
 
 	probeAt := map[int]bool{}
 	if safeCount > 0 {
@@ -213,8 +215,11 @@ func buildTrace(cfg Config) []TraceRecord {
 	// 长度档位在这里按**记录序号 i** 取（与开环路径同一个 requestLength）：
 	// 挑档是纯函数、不消耗随机数，因此打开/关闭长度混合**不改变**任何一条
 	// 请求的内容与顺序——两份轨迹可以逐条对照，差异只有 max_tokens 与档位标记。
-	record := func(i int, pick promptPick, sys string, warmup bool) TraceRecord {
+	record := func(i int, pick promptPick, sys string, warmup bool, planned lengthTier) TraceRecord {
 		tierName, maxTokens := cfg.requestLength(i)
+		if planned.Name != "" {
+			tierName, maxTokens = planned.Name, planned.MaxTokens
+		}
 		return TraceRecord{
 			I:                i,
 			AtMS:             int64(interval * float64(i)),
@@ -261,7 +266,7 @@ func buildTrace(cfg Config) []TraceRecord {
 			if len(systemPrompts) > 0 {
 				sys = systemPrompts[(i/n)%len(systemPrompts)]
 			}
-			out = append(out, record(i, pick, sys, true))
+			out = append(out, record(i, pick, sys, true, tierAt(warmTiers, i, cfg, i)))
 			continue
 		}
 
@@ -280,12 +285,134 @@ func buildTrace(cfg Config) []TraceRecord {
 			// 使"前缀亲和"有可优化的对象（多前缀才有分散问题）。
 			sys = systemPrompts[rnd.Intn(len(systemPrompts))]
 		}
-		out = append(out, record(i, pick, sys, false))
+		out = append(out, record(i, pick, sys, false, tierAt(measuredTiers, i-warm, cfg, i)))
 	}
 	audited := auditSemanticTrace(cfg, dataset, out)
 	// 长度档位的自查与"按档统计的分母"打印（未启用 -length-mix 时直接返回）。
 	auditLengthMix(cfg, audited)
 	return audited
+}
+
+func tierAt(schedule []lengthTier, position int, cfg Config, legacyIndex int) lengthTier {
+	if position >= 0 && position < len(schedule) {
+		return schedule[position]
+	}
+	if cfg.LengthOrder == "legacy" || cfg.LengthOrder == "" {
+		name, maxTokens := cfg.requestLength(legacyIndex)
+		return lengthTier{Name: name, MaxTokens: maxTokens}
+	}
+	return lengthTier{}
+}
+
+// makeLengthSchedule creates a fixed-composition tier sequence. balanced mode
+// spreads each tier across the two parity classes consumed by round-robin; it
+// minimizes request-count imbalance first, then max-token-work imbalance.
+func makeLengthSchedule(mix *lengthMix, n, absoluteStart int, mode string, rnd *rand.Rand) []lengthTier {
+	if mix == nil || n <= 0 || (mode != "shuffled" && mode != "balanced") {
+		return nil
+	}
+	counts := make([]int, len(mix.Tiers))
+	fractions := make([]float64, len(mix.Tiers))
+	used := 0
+	for i, tier := range mix.Tiers {
+		exact := tier.Share * float64(n)
+		counts[i] = int(math.Floor(exact))
+		fractions[i] = exact - float64(counts[i])
+		used += counts[i]
+	}
+	for used < n {
+		best := 0
+		for i := 1; i < len(fractions); i++ {
+			if fractions[i] > fractions[best] {
+				best = i
+			}
+		}
+		counts[best]++
+		fractions[best] = -1
+		used++
+	}
+
+	if mode == "shuffled" {
+		out := make([]lengthTier, 0, n)
+		for i, count := range counts {
+			for j := 0; j < count; j++ {
+				out = append(out, mix.Tiers[i])
+			}
+		}
+		rnd.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+		return out
+	}
+
+	positions := [2][]int{}
+	for i := 0; i < n; i++ {
+		positions[(absoluteStart+i)&1] = append(positions[(absoluteStart+i)&1], i)
+	}
+	odd := []int{}
+	for i, count := range counts {
+		if count%2 != 0 {
+			odd = append(odd, i)
+		}
+	}
+	bestMask, bestScore := 0, math.MaxFloat64
+	for mask := 0; mask < 1<<len(odd); mask++ {
+		parityCounts := [2]int{}
+		work := [2]int64{}
+		for i, count := range counts {
+			base := count / 2
+			for parity := 0; parity < 2; parity++ {
+				parityCounts[parity] += base
+				work[parity] += int64(base) * int64(mix.Tiers[i].MaxTokens)
+			}
+		}
+		for j, i := range odd {
+			parity := (mask >> j) & 1
+			parityCounts[parity]++
+			work[parity] += int64(mix.Tiers[i].MaxTokens)
+		}
+		countDiff := absInt(parityCounts[0]-parityCounts[1]) - absInt(len(positions[0])-len(positions[1]))
+		if countDiff < 0 {
+			countDiff = -countDiff
+		}
+		workDiff := work[0] - work[1]
+		if workDiff < 0 {
+			workDiff = -workDiff
+		}
+		score := float64(countDiff)*1e12 + float64(workDiff)
+		if score < bestScore || (score == bestScore && rnd.Intn(2) == 0) {
+			bestScore, bestMask = score, mask
+		}
+	}
+	byParity := [2][]lengthTier{}
+	for i, count := range counts {
+		base := count / 2
+		for parity := 0; parity < 2; parity++ {
+			for j := 0; j < base; j++ {
+				byParity[parity] = append(byParity[parity], mix.Tiers[i])
+			}
+		}
+	}
+	for j, i := range odd {
+		parity := (bestMask >> j) & 1
+		byParity[parity] = append(byParity[parity], mix.Tiers[i])
+	}
+	for parity := 0; parity < 2; parity++ {
+		rnd.Shuffle(len(byParity[parity]), func(i, j int) { byParity[parity][i], byParity[parity][j] = byParity[parity][j], byParity[parity][i] })
+	}
+	out := make([]lengthTier, n)
+	seen := [2]int{}
+	for i := range out {
+		parity := (absoluteStart + i) & 1
+		out[i] = byParity[parity][seen[parity]]
+		seen[parity]++
+	}
+	return out
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // auditSemanticTrace 自查这份轨迹是否"问的是我们以为的问题"。
@@ -522,6 +649,17 @@ func warmupRecordCount(cfg Config) int {
 	return n
 }
 
+func plannedTraceRPS(recs []TraceRecord) float64 {
+	if len(recs) < 2 {
+		return 0
+	}
+	spanMS := recs[len(recs)-1].AtMS - recs[0].AtMS
+	if spanMS <= 0 {
+		return 0
+	}
+	return float64(len(recs)-1) * 1000 / float64(spanMS)
+}
+
 // pickTracePrompt 按比例挑选重复请求或新请求（轨迹版本）。
 //
 // 与 pickPrompt 的差别有两点：
@@ -613,6 +751,9 @@ func readTrace(path string) ([]TraceRecord, error) {
 	if len(out) == 0 {
 		return nil, fmt.Errorf("轨迹为空: %s", path)
 	}
+	if err := validateTraceIdentity(out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -622,89 +763,81 @@ func readTrace(path string) ([]TraceRecord, error) {
 // 请求的**实际开始时刻 − 计划时刻**。它把"这个面跟不上供给速率"
 // 从一句猜测变成一条可复算的数据。
 //
-// 分工：
-//   - atomic 计数器把轨迹序号分给 worker，保证"第 i 条只被发出一次"；
-//   - 每个 worker 在派发前等到该条的计划时刻，因此实际供给速率由轨迹
-//     决定，而不是由 worker 抢步的快慢决定。这一点是"真开环"的核心：
-//     跑得快的一面不会因此发出更多请求，两面收到的请求数严格相同。
+// 每条记录独立等待计划时刻，再取得并发额度；目标选择只由轨迹身份决定。
+// 计划等待、并发等待及取消均保留审计行，不根据 goroutine 执行顺序分配目标。
 func runTraceReplay(ctx context.Context, cfg Config, client *http.Client, recs []TraceRecord) []Sample {
-	workers := cfg.Concurrency
-	if workers < 1 {
-		workers = 1
+	limit := cfg.Concurrency
+	if limit < 1 {
+		limit = 1
 	}
-	if workers > len(recs) {
-		workers = len(recs)
+	if limit > len(recs) {
+		limit = len(recs)
 	}
 
 	start := time.Now()
 	var (
-		counter atomic.Int64
 		mu      sync.Mutex
 		samples []Sample
 		wg      sync.WaitGroup
 	)
-
-	for w := 0; w < workers; w++ {
+	// One timer per planned request keeps a slow request from delaying later
+	// records assigned to the same worker. The semaphore still caps actual HTTP
+	// concurrency, and any capacity-induced delay remains visible as dispatch lag.
+	semaphore := make(chan struct{}, limit)
+	for _, rec := range recs {
 		wg.Add(1)
-		go func() {
+		go func(rec TraceRecord) {
 			defer wg.Done()
-			local := make([]Sample, 0, 64)
-			for {
-				i := int(counter.Add(1)) - 1
-				if i >= len(recs) || ctx.Err() != nil {
-					break
-				}
-				rec := recs[i]
-
-				// 等到该条的计划时刻。计划时刻已过则立即派发——
-				// 这正是"这一个面已经落后于供给计划"的状态，
-				// 迟到量会被记下来。
-				due := start.Add(time.Duration(rec.AtMS) * time.Millisecond)
-				if wait := time.Until(due); wait > 0 {
-					t := time.NewTimer(wait)
-					select {
-					case <-ctx.Done():
-					case <-t.C:
-					}
-					t.Stop()
-				}
-				// 按**实际**派发时刻算迟到量：请求真正发出的时间
-				// 减去计划时间，正值表示这个面没跟上。
-				lag := time.Since(due)
-				if ctx.Err() != nil {
-					break
-				}
-
-				s := doRequestWith(ctx, client, cfg, reqSpec{
-					Index:       rec.I,
-					TraceIndex:  rec.I,
-					Warmup:      rec.Warmup,
-					Kind:        rec.Kind,
-					System:      rec.System,
-					Prompt:      rec.Prompt,
-					MaxTokens:   rec.MaxTokens,
-					LengthTier:  rec.LengthTier,
-					Stream:      rec.Stream,
-					ScheduledAt: due,
-					DispatchLag: float64(lag.Microseconds()) / 1000.0,
-					// 逐请求正确性标记随轨迹一起进入样本与 CSV：
-					// 这是"这条请求应当得到什么"的唯一来源。
-					Pick: promptPick{
-						Prompt:           rec.Prompt,
-						IntentID:         rec.IntentID,
-						ExpectedL3Hit:    rec.ExpectedL3Hit,
-						ExpectedAnswerID: rec.ExpectedAnswerID,
-						RewriteKind:      rec.RewriteKind,
-						Mutation:         rec.Mutation,
-						ChangedSlots:     rec.ChangedSlots,
-					},
-				})
-				local = append(local, s)
+			due := start.Add(time.Duration(rec.AtMS) * time.Millisecond)
+			spec := reqSpec{
+				Index:       rec.I,
+				TraceIndex:  rec.I,
+				Warmup:      rec.Warmup,
+				Kind:        rec.Kind,
+				System:      rec.System,
+				Prompt:      rec.Prompt,
+				MaxTokens:   rec.MaxTokens,
+				LengthTier:  rec.LengthTier,
+				Stream:      rec.Stream,
+				ScheduledAt: due,
+				DispatchLag: 0,
+				// 逐请求正确性标记随轨迹一起进入样本与 CSV：
+				// 这是"这条请求应当得到什么"的唯一来源。
+				Pick: promptPick{
+					Prompt:           rec.Prompt,
+					IntentID:         rec.IntentID,
+					ExpectedL3Hit:    rec.ExpectedL3Hit,
+					ExpectedAnswerID: rec.ExpectedAnswerID,
+					RewriteKind:      rec.RewriteKind,
+					Mutation:         rec.Mutation,
+					ChangedSlots:     rec.ChangedSlots,
+				},
 			}
-			mu.Lock()
-			samples = append(samples, local...)
-			mu.Unlock()
-		}()
+			s := cancelledTraceSample(cfg, spec)
+			defer func() { mu.Lock(); samples = append(samples, s); mu.Unlock() }()
+			if ctx.Err() != nil {
+				return
+			}
+			if wait := time.Until(due); wait > 0 {
+				t := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return
+				case <-t.C:
+				}
+			}
+			select {
+			case semaphore <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-semaphore }()
+			if ctx.Err() != nil {
+				return
+			}
+			s = doRequestWith(ctx, client, cfg, spec)
+		}(rec)
 	}
 	wg.Wait()
 
@@ -768,16 +901,20 @@ func RunTrace(ctx context.Context, cfg Config, quiet bool) (*Result, error) {
 	if planned > 0 {
 		runCfg.Duration = planned
 	}
-	// 轨迹自带速率：从相邻两条记录的计划间隔反推。
+	// 轨迹自带速率：从完整计划跨度反推平均间隔。
 	//
 	// 免得"忘了传 -rps"就让 rate_ok 与模式标签失真——轨迹本身就是供给计划，
 	// 速率应当从计划里读出来，而不是再从命令行重复声明一次。
-	if len(recs) > 1 {
-		if iv := recs[1].AtMS - recs[0].AtMS; iv > 0 {
-			runCfg.TargetRPS = 1000.0 / float64(iv)
-		}
+	if rate := plannedTraceRPS(recs); rate > 0 {
+		runCfg.TargetRPS = rate
 	}
 	runCfg.TraceMode = true
+	if runCfg.TraceTimeout <= 0 {
+		runCfg.TraceTimeout = 30 * time.Minute
+	}
+	if err := prepareProtocol(&runCfg, recs); err != nil {
+		return nil, err
+	}
 
 	timeout := cfg.TraceTimeout
 	if timeout <= 0 {

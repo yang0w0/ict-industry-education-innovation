@@ -333,6 +333,9 @@ type Config struct {
 	// 来自同一个口径才可比。它与 M2 的 `output_class_decisions_total`
 	// 在分池关闭时同样记录是同一条理由。
 	ServiceCurve ServiceCurveConfig
+	// PredictionGuard adds a completed-request-calibrated TTFT estimate.
+	// The initial rollout is shadow-only and never changes candidate ranking.
+	PredictionGuard PredictionGuardConfig
 
 	// Timing 是「前缀收益单价」的可估计性策略（逐请求 prefill 边际单价）。
 	//
@@ -542,6 +545,11 @@ func (r Rejected) StageOrDefault() RejectStage {
 // ScoreBreakdown 是一次打分的完整明细，用于决策日志与消融实验。
 type ScoreBreakdown struct {
 	InstanceID string
+	// BackendIdentityGeneration is assigned by M4 and changes when a backend
+	// endpoint, backend model/revision, or registration incarnation changes.
+	// M7 uses it to keep completed-request residuals isolated across reloads.
+	BackendIdentityGeneration uint64                  `json:"backend_identity_generation,omitempty"`
+	DecisionInputs            []DecisionInputEvidence `json:"decision_inputs,omitempty"`
 
 	// 各归一化后的因子取值（0~1，亲和度为 0~1 的奖励）
 	GPUNorm         float64
@@ -814,15 +822,15 @@ type ScoreBreakdown struct {
 	// 为什么松弛量要**同时**给预算与预测：只看违约的布尔位无法区分
 	// "刚好踩线"与"超出一倍"，而这两者对下一步动作的指示完全不同
 	// （前者调参、后者换实例或扩容）。
-	PredictedTTFTMS        float64
-	PredictedTPOTMS        float64
-	TTFTBudgetMS           float64
-	TPOTBudgetMS           float64
-	TTFTSlackMS            float64
-	TPOTSlackMS            float64
-	MaxSlackRatio          float64
-	ViolationReason        string
-	SignalConfidence       string
+	PredictedTTFTMS  float64
+	PredictedTPOTMS  float64
+	TTFTBudgetMS     float64
+	TPOTBudgetMS     float64
+	TTFTSlackMS      float64
+	TPOTSlackMS      float64
+	MaxSlackRatio    float64
+	ViolationReason  string
+	SignalConfidence string
 	// PrefixSavingTokens 是 **tie 次序所用的**前缀节省 Token 数（门控后口径），
 	// 由 `TieSavingTokens()` 现算后填入（`Pick` 与 `Explain` 两个填充点同口径）。
 	//
@@ -833,6 +841,7 @@ type ScoreBreakdown struct {
 	// **当场现算**、不经过本字段：`ServiceCurveConfig.TieSavingUsesRawAffinity`。
 	PrefixSavingTokens     int64
 	ProjectedDecodeLoad    float64
+	DecodeLoadComparison   *DecodeLoadComparison
 	ProjectedDecodeTokens  int64
 	ProjectedActiveStreams float64
 
@@ -840,10 +849,17 @@ type ScoreBreakdown struct {
 	// 上面三个预测值的分量。分开暴露的理由与 EtaQueueMS/EtaPrefillMS 相同：
 	// 只看最终值无法区分"积压太多"、"prefill 慢"还是"已经越过拐点"，
 	// 三者的处置方式不同。
-	PredictedQueueWaitMS float64
-	PredictedPrefillMS   float64
-	ServiceAmplification float64
-	KneeConcurrency      float64
+	PredictedQueueWaitMS         float64
+	PredictedPrefillMS           float64
+	ShadowPredictedQueueWaitMS   float64 `json:"shadow_predicted_queue_wait_ms,omitempty"`
+	QueuePredictionSource        string  `json:"queue_prediction_source,omitempty"`
+	QueueModelConfidence         string  `json:"queue_model_confidence,omitempty"`
+	QueueModelKneePressure       float64 `json:"queue_model_knee_pressure,omitempty"`
+	QueueModelSlopeMSPerPressure float64 `json:"queue_model_slope_ms_per_pressure,omitempty"`
+	QueueModelSamples            int     `json:"queue_model_samples,omitempty"`
+	QueueModelValid              bool    `json:"queue_model_valid,omitempty"`
+	ServiceAmplification         float64
+	KneeConcurrency              float64
 
 	// BudgetSource 说明预算来自哪一档（config / frozen / provisional /
 	// candidates / none）。**candidates 表示预算退化成"候选自身的中位数"**：
@@ -868,6 +884,21 @@ type ScoreBreakdown struct {
 	// `InstantTPOTMS`，也**不读** M4 的第二处折算点 `InstantTPOTTokenMS`：
 	// 三者混用会让"这个预测值用的是哪把尺子"无法回答。
 	TPOTCaliber string
+	// PredictionGuard fields are emitted only while the opt-in shadow is enabled.
+	ConservativeTTFTMS              float64 `json:"conservative_ttft_ms,omitempty"`
+	TTFTUnderestimateQMS            float64 `json:"ttft_underestimate_q_ms,omitempty"`
+	TTFTResidualSamples             int     `json:"ttft_residual_samples,omitempty"`
+	TTFTResidualSource              string  `json:"ttft_residual_source,omitempty"`
+	TTFTSignalAgeMS                 float64 `json:"ttft_signal_age_ms,omitempty"`
+	TTFTSignalValid                 bool    `json:"ttft_signal_valid,omitempty"`
+	TTFTStalePenaltyMS              float64 `json:"ttft_stale_penalty_ms,omitempty"`
+	TTFTUncertaintyMS               float64 `json:"ttft_uncertainty_ms,omitempty"`
+	TTFTNearBest                    bool    `json:"ttft_near_best,omitempty"`
+	PredictionGuardCapacityTokensPS float64 `json:"prediction_guard_capacity_tokens_per_second,omitempty"`
+	PredictionGuardCapacitySource   string  `json:"prediction_guard_capacity_source,omitempty"`
+	PredictionGuardCapacityValid    bool    `json:"prediction_guard_capacity_valid,omitempty"`
+	PredictionGuardMode             string  `json:"prediction_guard_mode,omitempty"`
+	PredictionGuardReason           string  `json:"prediction_guard_reason,omitempty"`
 
 	// ---- guard 四元组（共享接口冻结表 §5）----
 	//
@@ -895,12 +926,26 @@ type ScoreBreakdown struct {
 	PrefixBenefitSoftened bool
 }
 
+// DecisionInputEvidence records the immutable candidate values visible to the
+// scorer. It is diagnostic metadata; the scoring path never reads this slice.
+type DecisionInputEvidence struct {
+	Field          string    `json:"field"`
+	Value          any       `json:"value"`
+	Valid          bool      `json:"valid"`
+	Participated   bool      `json:"participated"`
+	Source         string    `json:"source"`
+	SourceSampleAt time.Time `json:"source_sample_timestamp"`
+	FallbackUsed   bool      `json:"fallback_used"`
+	FallbackReason string    `json:"fallback_reason,omitempty"`
+}
+
 // Decision 是一次调度决策的完整记录。
 type Decision struct {
-	Model    string
-	Chosen   string
-	Cost     float64
-	Strategy string
+	Model     string
+	Chosen    string
+	Cost      float64
+	Strategy  string
+	DecidedAt time.Time `json:"decision_timestamp"`
 
 	// 关键：记录为什么没选别人。这是"决策日志可解释"的核心证据，
 	// 也是消融实验（逐个关闭特征看收益变化）的数据基础。
@@ -1026,8 +1071,19 @@ type Decision struct {
 	// candidates / none），与每个候选上的同名读数一致。
 	BudgetSource string
 	// ServiceCurveSource 是选中候选基准 TPOT 的来源，TPOTCaliber 是它的口径。
-	ServiceCurveSource string
-	TPOTCaliber        string
+	ServiceCurveSource    string
+	TPOTCaliber           string
+	ConservativeTTFTMS    float64
+	TTFTUnderestimateQMS  float64
+	TTFTResidualSamples   int
+	TTFTResidualSource    string
+	TTFTSignalAgeMS       float64
+	TTFTSignalValid       bool
+	TTFTStalePenaltyMS    float64
+	TTFTUncertaintyMS     float64
+	TTFTNearBest          bool
+	PredictionGuardMode   string
+	PredictionGuardReason string
 }
 
 // Explain 生成决策的可读说明，写入访问日志。
@@ -1056,7 +1112,7 @@ func (d *Decision) Explain() string {
 
 // TieSavingTokens 返回 **tie 次序**所用的前缀节省 Token 数（**门控后**口径）。
 //
-//	 tie_saving_tokens = AffinityNorm × PromptTokens
+//	tie_saving_tokens = AffinityNorm × PromptTokens
 //
 // **为什么是方法而不是字段**（这是本次修复的核心）：`PrefixSavingTokens`
 // 是一个可被任何调用方赋值的字段，历史上它由**未门控**的 `AffinityRaw`
@@ -1193,6 +1249,10 @@ type Scheduler struct {
 	// 未启用 service_curve 策略时也会被填充——窗口是观测面，
 	// 不是开关的一部分（理由见 Config.ServiceCurve 的说明）。
 	serviceWin *serviceWindow
+	// predictionResidual contains bounded completed-request TTFT residual windows.
+	predictionMu       sync.Mutex
+	predictionResidual map[predictionResidualKey]*ttftResidualWindow
+	predictionIdentity map[string]uint64
 
 	// kneeSource 是 M7 信号层提供的"纯 TPOT 随负载曲线"拐点读取口
 	// （见 knee.go）。默认 nil —— 此时 knee 路径不生效，
@@ -1316,6 +1376,7 @@ func NewScheduler(cfg Config, reg *registry.Registry, est Estimator) (*Scheduler
 	// 占比无法解释——这与 M2 的 `instance_inflight_above_knee_ratio` 必须与
 	// 放大守卫共用同一个拐点是同一条理由。只有连它也不可用时才用包内默认值。
 	cfg.ServiceCurve = normalizeServiceCurveConfig(cfg.ServiceCurve)
+	cfg.PredictionGuard = normalizePredictionGuardConfig(cfg.PredictionGuard)
 	if cfg.ServiceCurve.KneeFallbackStreams <= 0 {
 		if cfg.AmplificationGuard.KneeInflight > 0 {
 			cfg.ServiceCurve.KneeFallbackStreams = float64(cfg.AmplificationGuard.KneeInflight)
@@ -1334,8 +1395,10 @@ func NewScheduler(cfg Config, reg *registry.Registry, est Estimator) (*Scheduler
 		queue: NewQueue(cfg.Queue),
 		// 固定种子不可取：那会让所有网关副本做出完全相同的选择，
 		// 在压测里表现为"打散失效"。这里用时间种子。
-		rnd:          rand.New(rand.NewSource(time.Now().UnixNano())),
-		logDecisions: true,
+		rnd:                rand.New(rand.NewSource(time.Now().UnixNano())),
+		logDecisions:       true,
+		predictionResidual: make(map[predictionResidualKey]*ttftResidualWindow),
+		predictionIdentity: make(map[string]uint64),
 	}
 	// knee 信号源的**自动接管**（第 5 步）。
 	//
@@ -1790,12 +1853,21 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 					}
 					decision.FallbackBypassedGates = true
 					decision.OutputPoolBudget = req.TokenBudget
+					for _, candidateView := range gateOnly {
+						candidateCost := s.capacityScoreOf(candidateView, stats, cfg.Capacity, false).Score
+						if candidateView.ID == view.ID {
+							candidateCost = work.Score
+						}
+						decision.Candidates = append(decision.Candidates, ScoreBreakdown{InstanceID: candidateView.ID, BackendIdentityGeneration: candidateView.IdentityGeneration, Cost: candidateCost, CostUnit: "capacity"})
+					}
+					attachDecisionInputs(decision, gateOnly)
 					s.mu.Lock()
 					s.totalDecisions++
 					s.mu.Unlock()
 					if cfg.FairShare.Enabled {
 						s.fairShareCommit(view.ID, class)
 					}
+					decision.DecidedAt = time.Now()
 					return view, decision, s.newLeaseForClass(view.ID, req.RequiredTokens, class), nil
 				}
 				decision.Rejected = append(decision.Rejected, Rejected{
@@ -1946,7 +2018,15 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			b.PredictedTPOTMS = proj.PredictedTPOTMS
 			b.PredictedQueueWaitMS = proj.QueueWaitMS
 			b.PredictedPrefillMS = proj.PrefillMS
+			b.ShadowPredictedQueueWaitMS = proj.ShadowPredictedQueueWaitMS
+			b.QueuePredictionSource = proj.QueuePredictionSource
+			b.QueueModelConfidence = proj.QueueModelConfidence
+			b.QueueModelKneePressure = proj.QueueModelKneePressure
+			b.QueueModelSlopeMSPerPressure = proj.QueueModelSlopeMSPerPressure
+			b.QueueModelSamples = proj.QueueModelSamples
+			b.QueueModelValid = proj.QueueModelValid
 			b.ProjectedDecodeLoad = proj.ProjectedLoad
+			b.DecodeLoadComparison = proj.DecodeLoadComparison
 			b.ProjectedDecodeTokens = proj.ProjectedTokens
 			b.ProjectedActiveStreams = proj.ProjectedStreams
 			b.KneeConcurrency = proj.Knee
@@ -1955,6 +2035,17 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			b.ServiceCurveSource = proj.TPOTSource
 			b.TPOTCaliber = proj.TPOTCaliber
 			b.ServiceCellSamples = proj.CellSamples
+			s.applyPredictionGuard(&b, class, cfg.PredictionGuard, pickNow, cell, cellOK)
+			if cfg.PredictionGuard.Enabled && cfg.PredictionGuard.Mode == PredictionGuardEnforce {
+				capacity := s.capacityOf(v, stats, cfg.Capacity, pickNow, true)
+				b.PredictionGuardCapacityTokensPS = capacity.TokensPerSecond
+				b.PredictionGuardCapacitySource = capacity.Source
+				b.PredictionGuardCapacityValid = capacity.TokensPerSecond > 0 && !capacity.Stale &&
+					(capacity.Source == "fresh" || capacity.Source == "last")
+				if !b.PredictionGuardCapacityValid && b.PredictionGuardReason != "" {
+					b.PredictionGuardReason = "conservative_ttft_enforced_capacity_unavailable"
+				}
+			}
 			// 前缀节省 Token：**门控后**口径（缺陷 A4 的修复）。
 			//
 			// 口径说明：M9 的 AffinityProvider 只给 0~1 的亲和度，不给
@@ -1970,6 +2061,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			b.PrefixSavingTokens = b.TieSavingTokens()
 		}
 		scored = append(scored, b)
+	}
+	if serviceMode && cfg.PredictionGuard.Enabled {
+		markPredictionGuardNearBest(scored, cfg.PredictionGuard.UncertaintyMS)
 	}
 	decision.Candidates = scored
 
@@ -1994,6 +2088,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			decision.BudgetSource = scored[0].BudgetSource
 		} else {
 			decision.BudgetSource = base.Source
+		}
+		if cfg.PredictionGuard.Enabled && cfg.PredictionGuard.Mode == PredictionGuardEnforce {
+			applyConservativeTTFTBudgets(scored)
 		}
 	}
 	etaMode := cfg.Strategy == StrategyEstimatedCompletion
@@ -2232,6 +2329,17 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 				decision.ProjectedActiveStreams = c.ProjectedActiveStreams
 				decision.ServiceCurveSource = c.ServiceCurveSource
 				decision.TPOTCaliber = c.TPOTCaliber
+				decision.ConservativeTTFTMS = c.ConservativeTTFTMS
+				decision.TTFTUnderestimateQMS = c.TTFTUnderestimateQMS
+				decision.TTFTResidualSamples = c.TTFTResidualSamples
+				decision.TTFTResidualSource = c.TTFTResidualSource
+				decision.TTFTSignalAgeMS = c.TTFTSignalAgeMS
+				decision.TTFTSignalValid = c.TTFTSignalValid
+				decision.TTFTStalePenaltyMS = c.TTFTStalePenaltyMS
+				decision.TTFTUncertaintyMS = c.TTFTUncertaintyMS
+				decision.TTFTNearBest = c.TTFTNearBest
+				decision.PredictionGuardMode = c.PredictionGuardMode
+				decision.PredictionGuardReason = c.PredictionGuardReason
 			}
 			s.mu.Lock()
 			s.totalDecisions++
@@ -2244,6 +2352,8 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			// 回查选中实例的完整信息。
 			for _, v := range candidates {
 				if v.ID == c.InstanceID {
+					decision.DecidedAt = time.Now()
+					attachDecisionInputs(decision, candidates)
 					return v, decision, s.newLeaseForClass(v.ID, requiredWork, class), nil
 				}
 			}
@@ -3204,7 +3314,15 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 			b.PredictedTPOTMS = proj.PredictedTPOTMS
 			b.PredictedQueueWaitMS = proj.QueueWaitMS
 			b.PredictedPrefillMS = proj.PrefillMS
+			b.ShadowPredictedQueueWaitMS = proj.ShadowPredictedQueueWaitMS
+			b.QueuePredictionSource = proj.QueuePredictionSource
+			b.QueueModelConfidence = proj.QueueModelConfidence
+			b.QueueModelKneePressure = proj.QueueModelKneePressure
+			b.QueueModelSlopeMSPerPressure = proj.QueueModelSlopeMSPerPressure
+			b.QueueModelSamples = proj.QueueModelSamples
+			b.QueueModelValid = proj.QueueModelValid
 			b.ProjectedDecodeLoad = proj.ProjectedLoad
+			b.DecodeLoadComparison = proj.DecodeLoadComparison
 			b.ProjectedDecodeTokens = proj.ProjectedTokens
 			b.ProjectedActiveStreams = proj.ProjectedStreams
 			b.KneeConcurrency = proj.Knee
@@ -3476,13 +3594,14 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 	inflight := s.effectiveInflight(v)
 
 	b := ScoreBreakdown{
-		InstanceID:        v.ID,
-		Contribution:      map[string]float64{},
-		RawInflight:       v.Signals.Concurrency,
-		EffectiveInflight: inflight,
-		RawQueue:          v.Signals.QueueDepth,
-		RawGPU:            v.Signals.GPUUsage,
-		GPUDataValid:      v.Signals.GPUValid,
+		InstanceID:                v.ID,
+		BackendIdentityGeneration: v.IdentityGeneration,
+		Contribution:              map[string]float64{},
+		RawInflight:               v.Signals.Concurrency,
+		EffectiveInflight:         inflight,
+		RawQueue:                  v.Signals.QueueDepth,
+		RawGPU:                    v.Signals.GPUUsage,
+		GPUDataValid:              v.Signals.GPUValid,
 	}
 
 	// --- 显存/计算水位 ---
@@ -3818,6 +3937,137 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 
 	b.Cost = cost
 	return b
+}
+
+// attachDecisionInputs runs only after a selected backend has been fixed. It
+// adds provenance to already-computed scores and cannot affect ranking.
+func attachDecisionInputs(dec *Decision, views []registry.InstanceView) {
+	byID := make(map[string]registry.InstanceView, len(views))
+	var latestTTFTSample, latestTPOTSample time.Time
+	for _, v := range views {
+		byID[v.ID] = v
+		if v.Signals.EWMASamples > 0 && (v.Signals.LastSampleAt.IsZero() || time.Since(v.Signals.LastSampleAt) <= stalenessFull) && v.Signals.LastSampleAt.After(latestTTFTSample) {
+			latestTTFTSample = v.Signals.LastSampleAt
+		}
+		if v.Signals.EWMATPOTSamples > 0 && (v.Signals.LastDecodeSampleAt.IsZero() || time.Since(v.Signals.LastDecodeSampleAt) <= stalenessFull) && v.Signals.LastDecodeSampleAt.After(latestTPOTSample) {
+			latestTPOTSample = v.Signals.LastDecodeSampleAt
+		}
+	}
+	for i := range dec.Candidates {
+		if v, ok := byID[dec.Candidates[i].InstanceID]; ok {
+			dec.Candidates[i].DecisionInputs = decisionInputsFor(v, dec.Candidates[i])
+			for j := range dec.Candidates[i].DecisionInputs {
+				e := &dec.Candidates[i].DecisionInputs[j]
+				if e.Source == "cluster_aggregate" {
+					switch e.Field {
+					case "ewma_ttft_ms":
+						e.SourceSampleAt = latestTTFTSample
+					case "effective_tpot_ms":
+						e.SourceSampleAt = latestTPOTSample
+					}
+				}
+			}
+		}
+	}
+}
+
+// decisionInputsFor snapshots the exact per-candidate inputs that can feed
+// routing. Values come only from InstanceView captured before selection;
+// unavailable values retain their explicit fallback provenance.
+func decisionInputsFor(v registry.InstanceView, b ScoreBreakdown) []DecisionInputEvidence {
+	s := v.Signals
+	localAt := v.CapturedAt
+	if localAt.IsZero() {
+		localAt = s.UpdatedAt
+	}
+	backendAt := s.MetricsScrapedAt
+	items := []DecisionInputEvidence{}
+	add := func(name string, value any, valid bool, participated bool, source string, at time.Time, fallback string) {
+		items = append(items, DecisionInputEvidence{Field: name, Value: value, Valid: valid, Participated: participated, Source: source, SourceSampleAt: at, FallbackUsed: fallback != "", FallbackReason: fallback})
+	}
+	backend := func(name string, value any, valid, participated bool) {
+		reason := ""
+		if participated && !valid {
+			reason = "field unavailable; neutral/unknown value used by routing"
+		}
+		add(name, value, valid, participated, "backend_scrape", backendAt, reason)
+	}
+	backend("gpu_usage", s.GPUUsage, s.GPUValid, true)
+	backend("backend_running", s.BackendRunning, s.BackendRunningVal, true)
+	backend("queue_depth", s.QueueDepth, s.QueueDepthVal, true)
+	backend("decode_queue_depth", s.DecodeQueueDepth, s.DecodeQueueDepthVal, b.DecodeQueueValid || b.Contribution["decode_queue"] != 0)
+	backend("decoding_tokens", s.DecodingTokens, s.DecodingTokensVal, b.DecodeTokensValid || b.Contribution["decode_tokens"] != 0)
+	backend("kv_cache_usage", s.KVCacheUsage, s.KVCacheUsageVal, b.KVPressureValid)
+	backend("backend_tpot_ms", s.BackendTPOTMS, s.BackendTPOTMSVal, b.TPOTSource == "backend")
+	backend("backend_decode_tokens_ps", s.BackendDecodeTokensPS, s.BackendDecodeTokensPSVal, b.ServiceCurveSource == "backend_metrics")
+	backend("backend_prompt_tokens_ps", s.BackendPromptTokensPS, s.BackendPromptTokensPSVal, false)
+	backend("backend_prefix_cached_tokens", s.BackendPrefixCachedTokens, s.BackendPrefixCachedTokensVal, b.AffinityRaw > 0)
+	backend("backend_prefix_cache_queries", s.BackendPrefixCacheQueries, s.BackendPrefixCacheQueriesVal, b.AffinityRaw > 0)
+	backend("backend_prefix_hit_rate", s.BackendPrefixCacheHitRate, s.BackendPrefixCacheHitRateVal, false)
+	add("gateway_concurrency", s.Concurrency, true, true, "local_ledger", localAt, "")
+	add("effective_inflight", b.EffectiveInflight, true, true, "local_ledger", localAt, "")
+	add("tokens_inflight", s.TokensInflight, true, true, "local_ledger", localAt, "")
+	add("active_decode", s.ActiveDecode, true, true, "local_ledger", localAt, "")
+	ttftSource, ttftAt, ttftFallback := "request_path_ewma", s.LastSampleAt, ""
+	if s.EWMASamples == 0 {
+		ttftSource = "cluster_aggregate"
+		ttftAt = time.Time{}
+		ttftFallback = "candidate has no request-path TTFT sample; cluster median aggregate used"
+	} else if b.TTFTStale {
+		ttftFallback = "request-path TTFT sample stale; decayed toward cluster median"
+	}
+	add("ewma_ttft_ms", b.RawTTFTMS, s.EWMASamples > 0, true, ttftSource, ttftAt, ttftFallback)
+	tpotSource, tpotAt, tpotFallback := "request_path_ewma", s.LastDecodeSampleAt, ""
+	switch b.TPOTSource {
+	case "backend":
+		tpotSource = "backend_scrape"
+		tpotAt = backendAt
+		tpotFallback = "request-path EWMA unavailable; backend TPOT used"
+	case "cluster":
+		tpotSource = "cluster_aggregate"
+		tpotAt = time.Time{}
+		tpotFallback = "request-path EWMA and backend TPOT unavailable; cluster median aggregate used"
+	case "none":
+		tpotSource = "fallback"
+		tpotAt = time.Time{}
+		tpotFallback = "no TPOT source available"
+	}
+	add("effective_tpot_ms", b.RawTPOTMS, b.TPOTSource != "none", true, tpotSource, tpotAt, tpotFallback)
+	longUsed := b.LongRequestValid || b.Contribution["long_request"] != 0
+	longFallback := ""
+	if longUsed && !b.LongRequestValid {
+		longFallback = "no request-path length samples; neutral prior used"
+	}
+	add("long_request_ratio", s.LongRequestRatio, s.LongRequestSamples > 0, longUsed, "request_path_ewma", s.LastDecodeSampleAt, longFallback)
+	add("prefill_ms_per_token", s.EWMAPrefillMSPerToken, s.PrefillSamples > 0, b.ServiceCurveSource == "request_path_ewma", "request_path_ewma", s.LastPrefillSampleAt, "")
+	add("instant_tpot_token_ms", s.InstantTPOTTokenMS, s.InstantTPOTTokenSamples > 0, b.ServiceCurveSource == "request_path_ewma", "request_path_ewma", s.InstantTPOTTokenAt, "")
+	curveSource := "fallback"
+	curveAt := time.Time{}
+	curveFallback := "service-curve source is recorded on the candidate score; no underlying sample timestamp is exposed by this source"
+	if strings.HasPrefix(b.ServiceCurveSource, "fallback_") {
+		curveFallback = "service-curve calibration unavailable; fallback source is " + strings.TrimPrefix(b.ServiceCurveSource, "fallback_")
+	}
+	if strings.Contains(b.ServiceCurveSource, "ewma") {
+		curveSource = "request_path_ewma"
+		curveAt = s.LastDecodeSampleAt
+		if !strings.HasPrefix(b.ServiceCurveSource, "fallback_") {
+			curveFallback = ""
+		}
+	}
+	if strings.Contains(b.ServiceCurveSource, "backend") {
+		curveSource = "backend_scrape"
+		curveAt = backendAt
+		if !strings.HasPrefix(b.ServiceCurveSource, "fallback_") {
+			curveFallback = ""
+		}
+	}
+	curveUsed := b.ServiceCurveSource != "" || b.PredictedTPOTMS != 0
+	curveValid := b.SignalConfidence != "invalid" && b.PredictedTPOTMS > 0
+	if curveValid && !strings.HasPrefix(b.ServiceCurveSource, "fallback_") && curveSource != "fallback" {
+		curveFallback = ""
+	}
+	add("service_curve_predicted_tpot_ms", b.PredictedTPOTMS, curveValid, curveUsed, curveSource, curveAt, curveFallback)
+	return items
 }
 
 // explorationWindow 是探索奖励达到满额所需的时间。

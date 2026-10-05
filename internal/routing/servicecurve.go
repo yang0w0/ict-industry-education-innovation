@@ -201,6 +201,12 @@ func ViolationReasonForFilter(r FilterReason) string {
 // 本身。理由与 capacity_aware 一致——"用哪套准则选点"必须在配置里可见，
 // 且只有一个真相来源。
 type ServiceCurveConfig struct {
+	// TTFTQueueMode selects legacy, observed, or non-controlling observed-shadow queue prediction.
+	TTFTQueueMode string
+	// DecodeLoadMode is legacy (default), shadow (comparison only), or output_only.
+	// It does not change admission, prefill, KV accounting, or training.
+	DecodeLoadMode         string
+	DecodeExposureTraining bool
 	// WindowSamples 是每个 {后端 × 输出档位} 单元格保留的最近样本数。
 	//
 	// 取 64：拐点估计需要**同一并发档位上的重复观测**才能判断"过没过拐点"，
@@ -464,6 +470,11 @@ type ServiceObservation struct {
 	TTFTMS float64
 	// QueueWaitMS 是本次在网关等待队列里的停留时长（毫秒）。
 	QueueWaitMS float64
+	// Stage values are actual backend measurements returned after this request was routed.
+	StageQueueWaitMS        float64
+	StagePrefillMS          float64
+	QueuePressureAtDecision float64
+	StageTimingValid        bool
 	// PromptTokens 是 M6 的输入估算（Token 数）。
 	PromptTokens int
 	// ExpectedOutput 是本次预计输出长度（Token 数）。
@@ -485,6 +496,44 @@ type ServiceObservation struct {
 	// completion_tokens_le_1 / gen_ms_le_0）。M7 只用它做诊断透传，
 	// **不据它做任何判定**——判定只看 `TPOTValid`。
 	TPOTReason string
+	// DecodeExposure 是 M11 在实际可见输出期间采集的有界负载直方图。
+	// 缺失或覆盖率不足时不参与拐点/斜率拟合。
+	DecodeExposure DecodeLoadExposure
+}
+
+// serviceObservationOutputShare converts the completed request's measured
+// output into the same reservation unit used by TokensInflight:
+// prompt estimate + expected output + context safety margin. It is the
+// corrected output-only view; legacy scoring keeps the frozen historical view.
+func serviceObservationOutputShare(obs ServiceObservation, safetyMargin int) float64 {
+	if obs.ExpectedOutput <= 0 || obs.CompletionTokens <= 0 {
+		return 0
+	}
+	prompt := max(obs.PromptTokens, 0)
+	safety := max(safetyMargin, 0)
+	reserved := float64(prompt) + float64(obs.ExpectedOutput) + float64(safety)
+	if reserved <= 0 || math.IsNaN(reserved) || math.IsInf(reserved, 0) {
+		return 0
+	}
+	output := min(float64(obs.CompletionTokens), float64(obs.ExpectedOutput))
+	share := output / reserved
+	if share <= 0 || math.IsNaN(share) || math.IsInf(share, 0) {
+		return 0
+	}
+	if share > 1 {
+		return 1
+	}
+	return share
+}
+
+// serviceObservationLegacyOutputShare preserves the historical window formula
+// from the frozen source at HEAD: completion / (prompt + completion).
+func serviceObservationLegacyOutputShare(obs ServiceObservation) float64 {
+	total := int64(obs.PromptTokens) + obs.CompletionTokens
+	if total <= 0 || obs.CompletionTokens <= 0 {
+		return 0
+	}
+	return float64(obs.CompletionTokens) / float64(total)
 }
 
 // ---------------------------------------------------------------- 单元格
@@ -501,7 +550,12 @@ type ServiceCell struct {
 	// TTFTMS 含网关排队的首 Token 延迟（窗口均值，毫秒）。
 	TTFTMS float64 `json:"ttft_ms"`
 	// PurePrefillMSPerToken 是**已扣网关排队**的纯 prefill（毫秒/输入 Token）。
-	PurePrefillMSPerToken float64 `json:"pure_prefill_ms_per_token"`
+	PurePrefillMSPerToken   float64 `json:"pure_prefill_ms_per_token"`
+	QueueRateMSPerPressure  float64 `json:"queue_rate_ms_per_pressure"`
+	QueueModelSamples       int     `json:"queue_model_samples"`
+	QueueKneePressure       float64 `json:"queue_knee_pressure"`
+	QueueSlopeMSPerPressure float64 `json:"queue_slope_ms_per_pressure"`
+	QueueHingeValid         bool    `json:"queue_hinge_valid"`
 	// PureDecodeTPOTMS 是**已扣网关排队**的纯 decode TPOT（毫秒/输出 Token），
 	// 窗口**均值**。与访问日志 `tpot_pure_ms` 同一口径。
 	PureDecodeTPOTMS float64 `json:"pure_decode_tpot_ms"`
@@ -523,7 +577,8 @@ type ServiceCell struct {
 	InflightRequests float64 `json:"inflight_requests"`
 	// InflightOutputTokens 是在途工作量里**属于输出**的部分（窗口均值，Token）。
 	// 由 `tokens_inflight × 观测到的输出占比` 估算——M4 没有单独的
-	// "在途输出 Token"读数，这一点在路由契约里如实登记。
+	// "在途输出 Token"读数。口径由 decode_load_mode 决定：legacy/shadow
+	// 使用历史分摊；output_only 使用修正后的 WorkTicket 预留单位分摊。
 	InflightOutputTokens float64 `json:"inflight_output_tokens"`
 	// DecodeTokensPerSec 是**每流**输出吞吐（Token/秒）= 1000 / 纯 TPOT。
 	//
@@ -561,33 +616,47 @@ type ServiceCell struct {
 	PureDecodeTPOTp99MS float64 `json:"pure_decode_tpot_p99_ms"`
 
 	// OutputShare 是在途工作量里输出所占比例的窗口均值（0~1）。
-	OutputShare float64 `json:"output_share"`
+	OutputShare                    float64 `json:"output_share"`
+	LegacyOutputShare              float64 `json:"legacy_output_share"`
+	OutputOnlyOutputShare          float64 `json:"output_only_output_share"`
+	legacyInflightOutputTokens     float64
+	outputOnlyInflightOutputTokens float64
 }
 
 // serviceSample 是一次请求收尾的原始观测（窗口元素）。
 type serviceSample struct {
-	at          time.Time
-	ttftMS      float64
-	tpotMS      float64
-	prefillMS   float64
-	queueWaitMS float64
-	streams     float64
-	reqs        float64
-	tokens      float64
-	outputShare float64
+	at                    time.Time
+	ttftMS                float64
+	tpotMS                float64
+	prefillMS             float64
+	stageQueueWaitMS      float64
+	queuePressure         float64
+	queueWaitMS           float64
+	streams               float64
+	reqs                  float64
+	tokens                float64
+	legacyOutputShare     float64
+	outputOnlyOutputShare float64
+	decodeExposure        DecodeLoadExposure
 }
 
 // serviceCellAgg 是一个单元格窗口内的聚合读数（懒计算、缓存）。
 type serviceCellAgg struct {
-	ttftMS      float64
-	tpotMS      float64
-	prefillMS   float64
-	queueWaitMS float64
-	streams     float64
-	reqs        float64
-	tokens      float64
-	outputShare float64
-	throughput  float64
+	ttftMS                  float64
+	tpotMS                  float64
+	prefillMS               float64
+	queueRateMSPerPressure  float64
+	queueModelSamples       int
+	queueKneePressure       float64
+	queueSlopeMSPerPressure float64
+	queueHingeValid         bool
+	queueWaitMS             float64
+	streams                 float64
+	reqs                    float64
+	tokens                  float64
+	legacyOutputShare       float64
+	outputOnlyOutputShare   float64
+	throughput              float64
 
 	ttftP99MS float64
 	tpotP99MS float64
@@ -655,6 +724,74 @@ func (st *serviceCellState) put(s serviceSample, window int) {
 // 超期样本不参与聚合（保鲜期语义），但保留在环形缓冲里等被覆盖。
 // 没有任何有效样本时返回 ok=false —— 调用方据此把该格标记为
 // ConfidenceInvalid，**绝不允许**把返回值 0 当成"这台很快"。
+func fitObservedQueueHinge(samples []serviceSample) (float64, float64, bool) {
+	if len(samples) < 2 {
+		return 0, 0, false
+	}
+	pressures := make([]float64, 0, len(samples))
+	hasZeroWait := false
+	hasPositiveWait := false
+	for _, sample := range samples {
+		if sample.queuePressure <= 0 || math.IsNaN(sample.queuePressure) || math.IsInf(sample.queuePressure, 0) ||
+			sample.stageQueueWaitMS < 0 || math.IsNaN(sample.stageQueueWaitMS) || math.IsInf(sample.stageQueueWaitMS, 0) {
+			continue
+		}
+		pressures = append(pressures, sample.queuePressure)
+		if sample.stageQueueWaitMS == 0 {
+			hasZeroWait = true
+		}
+		if sample.stageQueueWaitMS > 0 {
+			hasPositiveWait = true
+		}
+	}
+	if !hasZeroWait || !hasPositiveWait || len(pressures) < 2 {
+		return 0, 0, false
+	}
+	sort.Float64s(pressures)
+	bestKnee, bestSlope, bestSSE := 0.0, 0.0, math.Inf(1)
+	for i, knee := range pressures {
+		if i > 0 && knee == pressures[i-1] {
+			continue
+		}
+		var numerator, denominator float64
+		zeroSide, positiveSide := false, false
+		for _, sample := range samples {
+			if sample.queuePressure <= knee && sample.stageQueueWaitMS == 0 {
+				zeroSide = true
+			}
+			delta := sample.queuePressure - knee
+			if delta <= 0 {
+				continue
+			}
+			if sample.stageQueueWaitMS > 0 {
+				positiveSide = true
+			}
+			numerator += delta * sample.stageQueueWaitMS
+			denominator += delta * delta
+		}
+		if !zeroSide || !positiveSide || denominator == 0 {
+			continue
+		}
+		slope := numerator / denominator
+		if slope <= 0 || math.IsNaN(slope) || math.IsInf(slope, 0) {
+			continue
+		}
+		var sse float64
+		for _, sample := range samples {
+			predicted := slope * math.Max(0, sample.queuePressure-knee)
+			delta := sample.stageQueueWaitMS - predicted
+			sse += delta * delta
+		}
+		if sse < bestSSE-1e-9 || (math.Abs(sse-bestSSE) <= 1e-9 && knee < bestKnee) {
+			bestKnee, bestSlope, bestSSE = knee, slope, sse
+		}
+	}
+	if math.IsInf(bestSSE, 1) {
+		return 0, 0, false
+	}
+	return bestKnee, bestSlope, true
+}
+
 func (st *serviceCellState) read(now time.Time, cfg ServiceCurveConfig) (serviceCellAgg, bool) {
 	window := cfg.WindowSamples
 	if window <= 0 {
@@ -671,10 +808,14 @@ func (st *serviceCellState) read(now time.Time, cfg ServiceCurveConfig) (service
 			prefixHitValid:  st.lastPrefixHitValid,
 		}
 		var (
-			sumTTFT, sumTPOT, sumPrefill, sumQueue   float64
-			sumStreams, sumReqs, sumTokens, sumShare float64
-			nTTFT, nTPOT, nPrefill                   int
-			ttfts, tpots                             []float64
+			sumTTFT, sumTPOT, sumPrefill, sumQueue float64
+			sumStreams, sumReqs, sumTokens         float64
+			sumLegacyShare, sumOutputOnlyShare     float64
+			nTTFT, nTPOT, nPrefill                 int
+			sumQueueWait, sumQueuePressureSquared  float64
+			nQueueModel                            int
+			queueSamples                           []serviceSample
+			ttfts, tpots                           []float64
 		)
 		for i := 0; i < st.count; i++ {
 			s := st.ring[(st.head-st.count+i+len(st.ring))%len(st.ring)]
@@ -685,7 +826,8 @@ func (st *serviceCellState) read(now time.Time, cfg ServiceCurveConfig) (service
 			sumStreams += s.streams
 			sumReqs += s.reqs
 			sumTokens += s.tokens
-			sumShare += s.outputShare
+			sumLegacyShare += s.legacyOutputShare
+			sumOutputOnlyShare += s.outputOnlyOutputShare
 			if s.ttftMS > 0 {
 				sumTTFT += s.ttftMS
 				nTTFT++
@@ -695,13 +837,25 @@ func (st *serviceCellState) read(now time.Time, cfg ServiceCurveConfig) (service
 				sumPrefill += s.prefillMS
 				nPrefill++
 			}
+			if s.queuePressure > 0 && s.stageQueueWaitMS >= 0 {
+				sumQueueWait += s.stageQueueWaitMS * s.queuePressure
+				sumQueuePressureSquared += s.queuePressure * s.queuePressure
+				nQueueModel++
+				queueSamples = append(queueSamples, s)
+			}
 			if s.queueWaitMS >= 0 {
 				sumQueue += s.queueWaitMS
 			}
 			if s.tpotMS > 0 {
-				sumTPOT += s.tpotMS
-				nTPOT++
-				tpots = append(tpots, s.tpotMS)
+				exposureValid := true
+				if cfg.DecodeExposureTraining {
+					_, exposureValid = s.decodeExposure.DecodeLoadP95()
+				}
+				if exposureValid {
+					sumTPOT += s.tpotMS
+					nTPOT++
+					tpots = append(tpots, s.tpotMS)
+				}
 			}
 			if s.at.After(agg.updatedAt) {
 				agg.updatedAt = s.at
@@ -711,7 +865,8 @@ func (st *serviceCellState) read(now time.Time, cfg ServiceCurveConfig) (service
 			agg.streams = sumStreams / float64(agg.samples)
 			agg.reqs = sumReqs / float64(agg.samples)
 			agg.tokens = sumTokens / float64(agg.samples)
-			agg.outputShare = sumShare / float64(agg.samples)
+			agg.legacyOutputShare = sumLegacyShare / float64(agg.samples)
+			agg.outputOnlyOutputShare = sumOutputOnlyShare / float64(agg.samples)
 			agg.queueWaitMS = sumQueue / float64(agg.samples)
 		}
 		if nTTFT > 0 {
@@ -720,6 +875,11 @@ func (st *serviceCellState) read(now time.Time, cfg ServiceCurveConfig) (service
 		}
 		if nPrefill > 0 {
 			agg.prefillMS = sumPrefill / float64(nPrefill)
+		}
+		if nQueueModel > 0 && sumQueuePressureSquared > 0 {
+			agg.queueRateMSPerPressure = sumQueueWait / sumQueuePressureSquared
+			agg.queueModelSamples = nQueueModel
+			agg.queueKneePressure, agg.queueSlopeMSPerPressure, agg.queueHingeValid = fitObservedQueueHinge(queueSamples)
 		}
 		if nTPOT > 0 {
 			agg.tpotMS = sumTPOT / float64(nTPOT)
@@ -776,6 +936,9 @@ func (st *serviceCellState) read(now time.Time, cfg ServiceCurveConfig) (service
 // 兜底拐点与兜底斜率——绝不用 0 或 1 顶替（那会让"还不了解这台实例"
 // 看起来"它没有拐点、怎么压都不会慢"）。
 func estimateKnee(st *serviceCellState, now time.Time, ttl time.Duration, cfg ServiceCurveConfig) (knee float64, slope float64, estimated bool, baseTPOTMS float64) {
+	if cfg.DecodeExposureTraining {
+		return estimateExposureKnee(st, now, ttl)
+	}
 	best := map[int]float64{}
 	for i := 0; i < st.count; i++ {
 		s := st.ring[(st.head-st.count+i+len(st.ring))%len(st.ring)]
@@ -786,6 +949,13 @@ func estimateKnee(st *serviceCellState, now time.Time, ttl time.Duration, cfg Se
 			continue
 		}
 		conc := int(math.Round(s.streams))
+		if cfg.DecodeExposureTraining {
+			var ok bool
+			conc, ok = s.decodeExposure.DecodeLoadP95()
+			if !ok {
+				continue
+			}
+		}
 		if conc < 1 {
 			conc = 1
 		}
@@ -872,6 +1042,91 @@ func estimateKnee(st *serviceCellState, now time.Time, ttl time.Duration, cfg Se
 		base = minTPOT
 	}
 	return knee, slope, true, base
+}
+
+// estimateExposureKnee fits each request's TPOT against its complete
+// duration-weighted decode-load distribution. A scalar P95 would pair a
+// whole-request TPOT with only the tail of its load trajectory.
+func estimateExposureKnee(st *serviceCellState, now time.Time, ttl time.Duration) (float64, float64, bool, float64) {
+	type point struct {
+		tpot, mean float64
+		bins       [decodeExposureBuckets]uint32
+		duration   uint64
+	}
+	points := make([]point, 0, st.count)
+	var globalBase float64
+	for i := 0; i < st.count; i++ {
+		s := st.ring[(st.head-st.count+i+len(st.ring))%len(st.ring)]
+		if (!s.at.IsZero() && ttl > 0 && now.Sub(s.at) > ttl) || s.tpotMS <= 0 || s.decodeExposure.DurationMS == 0 || s.decodeExposure.AllValidMS*5 < s.decodeExposure.DurationMS*4 {
+			continue
+		}
+		p := point{tpot: s.tpotMS, bins: s.decodeExposure.AllInflightMS, duration: s.decodeExposure.AllValidMS}
+		for n, ms := range p.bins {
+			p.mean += float64(n) * float64(ms)
+		}
+		p.mean /= float64(p.duration)
+		points = append(points, p)
+		if globalBase == 0 || p.tpot < globalBase {
+			globalBase = p.tpot
+		}
+	}
+	if len(points) < 2 {
+		return 0, 0, false, globalBase
+	}
+	bestErr := math.Inf(1)
+	bestKnee, bestSlope, bestBase := 0.0, 0.0, globalBase
+	for candidate := 1; candidate < decodeExposureBuckets-1; candidate++ {
+		base := math.Inf(1)
+		for _, p := range points {
+			var atOrBelow uint64
+			for n := 0; n <= candidate; n++ {
+				atOrBelow += uint64(p.bins[n])
+			}
+			if atOrBelow*20 >= p.duration*19 && p.tpot < base {
+				base = p.tpot
+			}
+		}
+		if math.IsInf(base, 0) || base <= 0 {
+			continue
+		}
+		xs, ys := make([]float64, 0, len(points)), make([]float64, 0, len(points))
+		for _, p := range points {
+			var excess float64
+			for n, ms := range p.bins {
+				if n > candidate {
+					excess += float64(n-candidate) * float64(ms)
+				}
+			}
+			x := excess / float64(p.duration)
+			xs = append(xs, x)
+			ys = append(ys, p.tpot/base-1)
+		}
+		ratios := make([]float64, 0, len(xs))
+		for i, x := range xs {
+			if x > 0 && ys[i] > 0 {
+				ratios = append(ratios, ys[i]/x)
+			}
+		}
+		if len(ratios) == 0 {
+			continue
+		}
+		candidateSlope := medianOf(ratios)
+		if candidateSlope < 0 || math.IsNaN(candidateSlope) || math.IsInf(candidateSlope, 0) {
+			continue
+		}
+		residuals := make([]float64, len(xs))
+		for i := range xs {
+			residuals[i] = math.Abs(ys[i] - candidateSlope*xs[i])
+		}
+		err := medianOf(residuals)
+		if err < bestErr {
+			bestErr, bestKnee, bestSlope, bestBase = err, float64(candidate), candidateSlope, base
+		}
+	}
+	if bestKnee == 0 {
+		return 0, 0, false, globalBase
+	}
+	return bestKnee, bestSlope, true, bestBase
 }
 
 // ---------------------------------------------------------------- 窗口容器
@@ -1057,6 +1312,10 @@ func (s *Scheduler) ObserveDecode(obs ServiceObservation) {
 		return
 	}
 	now := time.Now()
+	s.mu.Lock()
+	safetyMargin := s.cfg.ContextSafetyMarginTokens
+	ttftQueueMode := s.cfg.ServiceCurve.TTFTQueueMode
+	s.mu.Unlock()
 
 	// 在途读数从 M4 读**快照**：它是那一刻的事实，不需要实时值
 	// （实时值用于准入判定，这里是观测归档）。M7 只读不写。
@@ -1078,31 +1337,41 @@ func (s *Scheduler) ObserveDecode(obs ServiceObservation) {
 		}
 	}
 
-	// 输出占比：在途工作量里有多少属于输出。分母用本次请求自己的
-	// 输入 + 输出估算，分子用真实输出长度；两者都拿不到时记 0，
-	// 由窗口均值承担"没有观测"的语义（而不是假定一个比例）。
-	share := 0.0
-	if total := int64(obs.PromptTokens) + obs.CompletionTokens; total > 0 && obs.CompletionTokens > 0 {
-		share = float64(obs.CompletionTokens) / float64(total)
-	}
+	// Output share must use the same reserved-work denominator as M4's
+	// TokensInflight. Omitting expected-output reservation or context safety
+	// margin would reclassify part of prompt/safety work as decode backlog.
+	legacyShare := serviceObservationLegacyOutputShare(obs)
+	outputOnlyShare := serviceObservationOutputShare(obs, safetyMargin)
 
 	sample := serviceSample{
-		at:          now,
-		ttftMS:      obs.TTFTMS,
-		queueWaitMS: obs.QueueWaitMS,
-		streams:     streams,
-		reqs:        reqs,
-		tokens:      tokens,
-		outputShare: share,
+		at:                    now,
+		ttftMS:                obs.TTFTMS,
+		queueWaitMS:           obs.QueueWaitMS,
+		streams:               streams,
+		reqs:                  reqs,
+		tokens:                tokens,
+		legacyOutputShare:     legacyShare,
+		outputOnlyOutputShare: outputOnlyShare,
+		decodeExposure:        obs.DecodeExposure,
 	}
 	if obs.TPOTValid && obs.TPOTPureMS > 0 {
 		sample.tpotMS = obs.TPOTPureMS
 	}
-	if obs.TTFTMS > 0 && obs.PromptTokens > 0 {
+	if obs.StageTimingValid && obs.StagePrefillMS >= 0 && obs.PromptTokens > 0 &&
+		!math.IsNaN(obs.StagePrefillMS) && !math.IsInf(obs.StagePrefillMS, 0) {
+		sample.prefillMS = obs.StagePrefillMS / float64(obs.PromptTokens)
+	} else if ttftQueueMode != "observed" && ttftQueueMode != "observed_shadow" && obs.TTFTMS > 0 && obs.PromptTokens > 0 {
+		// Preserve the frozen legacy path only. The observed model never treats
+		// end-to-first-content as a pure Prefill sample.
 		prefill := obs.TTFTMS - obs.QueueWaitMS
 		if prefill > 0 {
 			sample.prefillMS = prefill / float64(obs.PromptTokens)
 		}
+	}
+	if obs.StageTimingValid && obs.QueuePressureAtDecision > 0 && obs.StageQueueWaitMS >= 0 &&
+		!math.IsNaN(obs.StageQueueWaitMS) && !math.IsInf(obs.StageQueueWaitMS, 0) {
+		sample.stageQueueWaitMS = obs.StageQueueWaitMS
+		sample.queuePressure = obs.QueuePressureAtDecision
 	}
 
 	s.mu.Lock()
@@ -1219,31 +1488,46 @@ func cellView(instanceID, className string, agg serviceCellAgg, cfg ServiceCurve
 			slope = DefaultServiceCurveKneeSlope
 		}
 	}
+	legacyInflightOutputTokens := agg.tokens * agg.legacyOutputShare
+	outputOnlyInflightOutputTokens := agg.tokens * agg.outputOnlyOutputShare
+	inflightOutputTokens, outputShare := legacyInflightOutputTokens, agg.legacyOutputShare
+	if cfg.DecodeLoadMode == DecodeLoadOutputOnly {
+		inflightOutputTokens, outputShare = outputOnlyInflightOutputTokens, agg.outputOnlyOutputShare
+	}
 	return ServiceCell{
-		BackendID:                instanceID,
-		Class:                    className,
-		TTFTMS:                   agg.ttftMS,
-		PurePrefillMSPerToken:    agg.prefillMS,
-		PureDecodeTPOTMS:         agg.tpotMS,
-		BaselinePureDecodeTPOTMS: agg.baseTPOTMS,
-		QueueWaitMS:              agg.queueWaitMS,
-		ActiveDecodeStreams:      agg.streams,
-		InflightRequests:         agg.reqs,
-		InflightOutputTokens:     agg.tokens * agg.outputShare,
-		DecodeTokensPerSec:       agg.throughput,
-		PrefixHitTokens:          agg.prefixHitTokens,
-		PrefixHitValid:           agg.prefixHitValid,
-		SignalAt:                 agg.updatedAt,
-		Samples:                  agg.samples,
-		TPOTSamples:              agg.tpotSamples,
-		Confidence:               confidenceOf(agg, cfg),
-		KneeConcurrency:          knee,
-		KneeSource:               kneeSource,
-		AmplificationSlope:       slope,
-		Amplification:            amplificationAt(agg.streams, knee, slope, cfg),
-		TTFTp99MS:                agg.ttftP99MS,
-		PureDecodeTPOTp99MS:      agg.tpotP99MS,
-		OutputShare:              agg.outputShare,
+		BackendID:                      instanceID,
+		Class:                          className,
+		TTFTMS:                         agg.ttftMS,
+		PurePrefillMSPerToken:          agg.prefillMS,
+		QueueRateMSPerPressure:         agg.queueRateMSPerPressure,
+		QueueModelSamples:              agg.queueModelSamples,
+		QueueKneePressure:              agg.queueKneePressure,
+		QueueSlopeMSPerPressure:        agg.queueSlopeMSPerPressure,
+		QueueHingeValid:                agg.queueHingeValid,
+		PureDecodeTPOTMS:               agg.tpotMS,
+		BaselinePureDecodeTPOTMS:       agg.baseTPOTMS,
+		QueueWaitMS:                    agg.queueWaitMS,
+		ActiveDecodeStreams:            agg.streams,
+		InflightRequests:               agg.reqs,
+		InflightOutputTokens:           inflightOutputTokens,
+		DecodeTokensPerSec:             agg.throughput,
+		PrefixHitTokens:                agg.prefixHitTokens,
+		PrefixHitValid:                 agg.prefixHitValid,
+		SignalAt:                       agg.updatedAt,
+		Samples:                        agg.samples,
+		TPOTSamples:                    agg.tpotSamples,
+		Confidence:                     confidenceOf(agg, cfg),
+		KneeConcurrency:                knee,
+		KneeSource:                     kneeSource,
+		AmplificationSlope:             slope,
+		Amplification:                  amplificationAt(agg.streams, knee, slope, cfg),
+		TTFTp99MS:                      agg.ttftP99MS,
+		PureDecodeTPOTp99MS:            agg.tpotP99MS,
+		OutputShare:                    outputShare,
+		LegacyOutputShare:              agg.legacyOutputShare,
+		OutputOnlyOutputShare:          agg.outputOnlyOutputShare,
+		legacyInflightOutputTokens:     legacyInflightOutputTokens,
+		outputOnlyInflightOutputTokens: outputOnlyInflightOutputTokens,
 	}
 }
 
@@ -1302,15 +1586,23 @@ func amplificationAt(streams, knee, slope float64, cfg ServiceCurveConfig) float
 // 与"决策口径"走**同一个函数**（Explain 与 Pick 共用），
 // 否则诊断看到的比例与真正决定选点的比例不是同一个数。
 type serviceProjection struct {
-	PredictedTTFTMS float64
-	PredictedTPOTMS float64
-	TTFTBudgetMS    float64
-	TPOTBudgetMS    float64
-	TTFTSlackMS     float64
-	TPOTSlackMS     float64
-	TTFTRatio       float64
-	TPOTRatio       float64
-	MaxRatio        float64
+	DecodeLoadComparison         *DecodeLoadComparison
+	PredictedTTFTMS              float64
+	ShadowPredictedQueueWaitMS   float64
+	QueuePredictionSource        string
+	QueueModelConfidence         string
+	QueueModelKneePressure       float64
+	QueueModelSlopeMSPerPressure float64
+	QueueModelSamples            int
+	QueueModelValid              bool
+	PredictedTPOTMS              float64
+	TTFTBudgetMS                 float64
+	TPOTBudgetMS                 float64
+	TTFTSlackMS                  float64
+	TPOTSlackMS                  float64
+	TTFTRatio                    float64
+	TPOTRatio                    float64
+	MaxRatio                     float64
 
 	ProjectedLoad    float64
 	ProjectedTokens  int64
@@ -1318,7 +1610,7 @@ type serviceProjection struct {
 
 	// TotalInflightTokens 是 M4 的**总在途记账**（prompt 估算 + 预留输出，Token）。
 	// 它是"本实例还欠的总工作量"，**不是**排在本请求首字前面的积压。
-	// 只用于账本与放大系数的工作量维。
+	// 只用于账本；output_only 模式不把总账本送入解码放大器。
 	TotalInflightTokens int64
 
 	// BacklogTokens 是**在途 decode 工作量**（只含输出侧，Token）。
@@ -1418,7 +1710,7 @@ func (s *Scheduler) projectService(
 	// 于是 `violation_reason="both_over_budget"` 几乎在每次决策上对**两个**
 	// 实例都成立，双预算退化成"取最小比值"，TTFT 预算过滤器完全失去判别力。
 	//
-	//	① totalInflight   = 在途总工作量      → 只做账本与工作量维放大
+	//	① totalInflight   = 在途总工作量      → 只做账本
 	//	② decodeBacklog   = 在途输出侧 Token  → 只进"预计解码完成时间"
 	//	③ prefillQueue    = 首字前槽位争用等待 → 只进"预计 TTFT"
 	//	④ 本请求自己的 prefill / 输出           → 分别进 ③ 与 ②
@@ -1428,28 +1720,57 @@ func (s *Scheduler) projectService(
 	}
 	out.TotalInflightTokens = int64(totalInflight)
 
-	// ② 在途 decode 工作量：只取输出侧。`cell.InflightOutputTokens` 已经是
-	// "在途 Token × 观测到的输出占比"（见 ServiceCell 的同名字段说明），
-	// 与 `ProjectedTokens` 此前使用的口径一致。
-	decodeBacklog := 0.0
-	if cellOK && cell.InflightOutputTokens > 0 {
-		decodeBacklog = math.Round(cell.InflightOutputTokens)
+	// ② 在途 decode 工作量：完成样本校准输出占比，实时网关账本提供
+	// 当前总工作量（包含未提交预留），避免使用已过时的窗口积压快照。
+	legacyDecodeBacklog, liveLegacyDecodeBacklog, outputOnlyDecodeBacklog := 0.0, 0.0, 0.0
+	if cellOK {
+		liveWork := finitePositive(float64(s.effectiveTokensInflight(v)))
+		legacyDecodeBacklog = math.Round(finitePositive(cell.legacyInflightOutputTokens))
+		liveLegacyDecodeBacklog = math.Round(liveWork * finitePositive(cell.LegacyOutputShare))
+		outputOnlyDecodeBacklog = math.Round(liveWork * finitePositive(cell.OutputOnlyOutputShare))
+	}
+	decodeBacklog := legacyDecodeBacklog
+	if sc.DecodeLoadMode == DecodeLoadOutputOnly {
+		decodeBacklog = outputOnlyDecodeBacklog
 	}
 	out.BacklogTokens = int64(decodeBacklog)
 
-	out.ProjectedStreams = float64(v.Signals.ActiveDecode) + 1
-	// 工作量维（放大系数用）：decode 侧工作量 + 本请求自己的预计输出。
-	// 刻意**不再**混入 prompt 分量——那会让同档不同 prompt 长度的请求
-	// 在同一实例上读出完全不同的"负载"。
-	out.ProjectedLoad = decodeBacklog + float64(workTokens)
+	activeDecode := max(v.Signals.ActiveDecode, 0)
+	pending := max(s.effectiveInflight(v)-activeDecode, 0)
+	if v.Signals.QueueDepthVal && v.Signals.MetricsStaleReason == "" &&
+		!v.Signals.MetricsScrapedAt.IsZero() && time.Since(v.Signals.MetricsScrapedAt) <= stalenessFull {
+		// Backend queue depth overlaps the gateway's in-flight ledger. Use the
+		// larger view; summing them would count the same waiting requests twice.
+		pending = max(pending, v.Signals.QueueDepth)
+	}
+	legacyProjectedStreams := float64(activeDecode) + 1
+	outputOnlyProjectedStreams := float64(activeDecode+pending) + 1
+	out.ProjectedStreams = legacyProjectedStreams
+	if sc.DecodeLoadMode == DecodeLoadOutputOnly {
+		out.ProjectedStreams = outputOnlyProjectedStreams
+	}
+	if sc.DecodeExposureTraining {
+		// The fitted signal is all backend requests present during decode. Keep
+		// inference in the same unit and do not mix the prompt/safety reservation.
+		out.ProjectedStreams = outputOnlyProjectedStreams
+		out.ProjectedLoad = 0
+	}
+	// legacy/shadow 保留历史在途分摊和含 prompt/safety 的请求工作量。
+	// output_only 采用修正后的在途分摊，只加当前预计输出；当前请求尚未
+	// 进入历史窗口，不重复计入 workTokens。
+	out.ProjectedLoad = finitePositive(legacyDecodeBacklog) + float64(max(workTokens, 0))
 	out.ProjectedTokens = int64(decodeBacklog) + int64(expectedOutput)
+	comparisonOn := sc.DecodeLoadMode == DecodeLoadShadow || sc.DecodeLoadMode == DecodeLoadOutputOnly
+	if sc.DecodeLoadMode == DecodeLoadOutputOnly {
+		out.ProjectedLoad = finitePositive(outputOnlyDecodeBacklog) + float64(max(expectedOutput, 0))
+	}
 
 	knee := sc.KneeFallbackStreams
-	if knee <= 0 {
+	if knee <= 0 || math.IsNaN(knee) || math.IsInf(knee, 0) {
 		knee = DefaultServiceCurveKneeFallbackStreams
 	}
 	slope := sc.KneeSlopeDefault
-	if slope <= 0 {
+	if slope <= 0 || math.IsNaN(slope) || math.IsInf(slope, 0) {
 		slope = DefaultServiceCurveKneeSlope
 	}
 
@@ -1464,10 +1785,10 @@ func (s *Scheduler) projectService(
 		base = cell.BaselinePureDecodeTPOTMS
 		source = "service_cell"
 		caliber = "token" // 窗口里存的永远是纯 decode（Token 口径）
-		if cell.KneeConcurrency > 0 {
+		if cell.KneeConcurrency > 0 && !math.IsNaN(cell.KneeConcurrency) && !math.IsInf(cell.KneeConcurrency, 0) {
 			knee = cell.KneeConcurrency
 		}
-		if cell.AmplificationSlope > 0 {
+		if cell.AmplificationSlope > 0 && !math.IsNaN(cell.AmplificationSlope) && !math.IsInf(cell.AmplificationSlope, 0) {
 			slope = cell.AmplificationSlope
 		}
 	} else if cellOK && cell.PureDecodeTPOTMS > 0 {
@@ -1476,10 +1797,10 @@ func (s *Scheduler) projectService(
 		base = cell.PureDecodeTPOTMS
 		source = "service_cell_mean"
 		caliber = "token"
-		if cell.KneeConcurrency > 0 {
+		if cell.KneeConcurrency > 0 && !math.IsNaN(cell.KneeConcurrency) && !math.IsInf(cell.KneeConcurrency, 0) {
 			knee = cell.KneeConcurrency
 		}
-		if cell.AmplificationSlope > 0 {
+		if cell.AmplificationSlope > 0 && !math.IsNaN(cell.AmplificationSlope) && !math.IsInf(cell.AmplificationSlope, 0) {
 			slope = cell.AmplificationSlope
 		}
 	} else {
@@ -1528,37 +1849,62 @@ func (s *Scheduler) projectService(
 	}
 
 	// ---- 放大系数：流量维与工作量维取较大者 ----
-	tokensPerStream := 0.0
-	if cellOK && cell.ActiveDecodeStreams > 0 && cell.InflightOutputTokens > 0 {
-		tokensPerStream = cell.InflightOutputTokens / cell.ActiveDecodeStreams
+	legacyTokensPerStream := 0.0
+	outputOnlyTokensPerStream := 0.0
+	if cellOK && cell.ActiveDecodeStreams > 0 && !math.IsNaN(cell.ActiveDecodeStreams) && !math.IsInf(cell.ActiveDecodeStreams, 0) {
+		legacyTokensPerStream = legacyDecodeBacklog / cell.ActiveDecodeStreams
+		outputOnlyTokensPerStream = outputOnlyDecodeBacklog / cell.ActiveDecodeStreams
 	}
-	if tokensPerStream <= 0 {
+	if legacyTokensPerStream <= 0 {
 		// 窗口没有可用的"每条流的输出工作量"：用本次请求自己的预计输出
 		// 作为该实例每流工作量的代理。方向偏保守（长请求会看到更大的
 		// 工作量放大），符合"宁可高估自己的代价"。
-		tokensPerStream = float64(expectedOutput)
+		legacyTokensPerStream = float64(max(expectedOutput, 0))
 	}
-	kneeLoad := knee * tokensPerStream
-	ampStreams := 1.0
-	if excess := out.ProjectedStreams - knee; excess > 0 {
-		ampStreams = 1 + slope*excess
+	if outputOnlyTokensPerStream <= 0 {
+		outputOnlyTokensPerStream = float64(max(expectedOutput, 0))
 	}
-	ampLoad := 1.0
-	if tokensPerStream > 0 {
-		if excess := (out.ProjectedLoad - kneeLoad) / tokensPerStream; excess > 0 {
-			ampLoad = 1 + slope*excess
-		}
+	tokensPerStream := legacyTokensPerStream
+	if sc.DecodeLoadMode == DecodeLoadOutputOnly {
+		tokensPerStream = outputOnlyTokensPerStream
 	}
-	amp := math.Max(ampStreams, ampLoad)
 	maxAmp := sc.MaxAmplification
-	if maxAmp < 1 {
+	if maxAmp < 1 || math.IsNaN(maxAmp) || math.IsInf(maxAmp, 0) {
 		maxAmp = DefaultServiceCurveMaxAmplification
 	}
-	if amp > maxAmp {
-		amp = maxAmp
-	}
-	if amp < 1 {
-		amp = 1
+	amp := decodeLoadAmplification(out.ProjectedLoad, out.ProjectedStreams, tokensPerStream, knee, slope, maxAmp)
+	if comparisonOn {
+		legacyBacklog := legacyDecodeBacklog
+		if sc.DecodeLoadMode == DecodeLoadOutputOnly {
+			legacyBacklog = liveLegacyDecodeBacklog
+		}
+		legacyLoad := finitePositive(legacyBacklog) + float64(max(workTokens, 0))
+		outputLoad := finitePositive(outputOnlyDecodeBacklog) + float64(max(expectedOutput, 0))
+		legacyStreams, outputStreams := legacyProjectedStreams, outputOnlyProjectedStreams
+		if sc.DecodeLoadMode == DecodeLoadOutputOnly {
+			legacyStreams, outputStreams = outputOnlyProjectedStreams, outputOnlyProjectedStreams
+		}
+		legacyAmp := decodeLoadAmplification(legacyLoad, legacyStreams, legacyTokensPerStream, knee, slope, maxAmp)
+		outputAmp := decodeLoadAmplification(outputLoad, outputStreams, outputOnlyTokensPerStream, knee, slope, maxAmp)
+		backlogSource, kneeSource := "unavailable", "config"
+		if cellOK {
+			backlogSource = "m7_service_cell_output_share_estimate"
+		}
+		if cellOK && cell.KneeConcurrency > 0 {
+			kneeSource = cell.KneeSource
+		}
+		out.DecodeLoadComparison = &DecodeLoadComparison{
+			Mode: sc.DecodeLoadMode, BacklogSource: backlogSource,
+			BacklogOutputUnits: decodeBacklog, LegacyBacklogOutputUnits: legacyDecodeBacklog,
+			OutputOnlyBacklogOutputUnits: outputOnlyDecodeBacklog,
+			PromptUnits:                  promptTokens, ExpectedOutputUnits: expectedOutput,
+			SafetyMarginUnits: workTokens - promptTokens - expectedOutput,
+			LegacyLoad:        legacyLoad, OutputOnlyLoad: outputLoad,
+			LegacyAmplification: legacyAmp, OutputOnlyAmplification: outputAmp,
+			LegacyTPOTMS: base * legacyAmp, OutputOnlyTPOTMS: base * outputAmp,
+			Knee: knee, KneeSource: kneeSource, Slope: slope, TokensPerStream: tokensPerStream,
+			LegacyTokensPerStream: legacyTokensPerStream, OutputOnlyTokensPerStream: outputOnlyTokensPerStream,
+		}
 	}
 	out.Amplification = amp
 	out.Knee, out.Slope = knee, slope
@@ -1567,12 +1913,21 @@ func (s *Scheduler) projectService(
 	out.TPOTCaliber = caliber
 	out.PredictedTPOTMS = base * amp
 
-	// ---- prefill 速率（毫秒/输入 Token）----
+	// ---- prefill 速率（毫秒/M6 估算输入 Token）----
 	prefill := 0.0
-	if cellOK && cell.PurePrefillMSPerToken > 0 {
-		prefill = cell.PurePrefillMSPerToken
-	} else if p, ok, _ := s.pickPrefillPerToken(v, clusterPrefill); ok && p > 0 {
+	prefillLowConfidence := false
+	if p, ok, source := s.pickPrefillPerToken(v, clusterPrefill); ok && p > 0 {
+		// M11 feeds this per-instance signal from real stage timings only.
+		// Both legacy and observed queue modes therefore share the same Prefill model.
 		prefill = p
+		observedQueueMode := sc.TTFTQueueMode == "observed" || sc.TTFTQueueMode == "observed_shadow"
+		prefillLowConfidence = source != "ewma" || (observedQueueMode && int(v.Signals.PrefillSamples) < sc.MinSamples)
+	} else if cellOK && cell.PurePrefillMSPerToken > 0 {
+		prefill = cell.PurePrefillMSPerToken
+	} else {
+		if p, ok, _ := s.pickPrefillPerToken(v, clusterPrefill); ok && p > 0 {
+			prefill = p
+		}
 	}
 	if prefill <= 0 {
 		// prefill 一项都没有：无法给出可信的 TTFT，但 TPOT 仍然可用。
@@ -1597,18 +1952,58 @@ func (s *Scheduler) projectService(
 	// ---- ③ 预计**首字**前排队等待：只由槽位争用决定 ----
 	//
 	// 连续批处理下一个新请求拿到首字，等待的是"被排进批次"这一步，
-	// 而不是"前面所有在途解码全部做完"。因此这里用**超出拐点的流数**
-	// 乘以一次 decode 步长，而**不再**用 `在途 Token × TPOT / 并行度`
-	// （那算的是"排空整条队列"的时间，量纲虽对，语义是**解码完成**）。
+	// 而不是"前面所有在途解码全部做完"。TTFT 槽位投影必须把已开始
+	// decode 的流和仍在 gateway/backend pending 的请求都计入；pending 已按
+	// gateway ledger 与新鲜 backend queue 的较大值计算，避免重复计数。
+	// `out.ProjectedStreams` 仍只按 decode mode 用于解码放大；这里单独使用
+	// TTFT 槽位数，避免 legacy 的历史 decode 投影漏掉排队/prefill 请求。
+	// legacy 仍按超出 knee 的 TTFT 槽位乘 decode 步长；observed 模式用独立
+	// queue wait / pressure 回归系数，来源仅为先前已完成请求的阶段观测。
 	//
-	// 该模型在本后端上近乎精确：两个实例的在途流数都 ≤ 拐点(6) ⇒ 争用项为 0，
-	// 于是 `predicted_ttft = prefill`，实测 mock-a 135/138 ms、mock-b 292.5/296 ms，
-	// 判别力 2.14× 与实测一致（修正前仅 1.04×）。
-	excessStreams := out.ProjectedStreams - knee
+	ttftProjectedStreams := float64(activeDecode+pending) + 1
+	excessStreams := ttftProjectedStreams - knee
 	if excessStreams < 0 {
 		excessStreams = 0
 	}
-	out.PrefillQueueWaitMS = excessStreams * out.PredictedTPOTMS
+	observedQueueMode := sc.TTFTQueueMode == "observed" || sc.TTFTQueueMode == "observed_shadow"
+	queueModelActive := cellOK && cell.QueueModelSamples >= sc.MinSamples && cell.QueueHingeValid
+	queueModelFallback := observedQueueMode && !queueModelActive
+	out.QueuePredictionSource = "legacy_knee_tpot"
+	if observedQueueMode {
+		out.QueueModelConfidence = "low"
+		out.QueuePredictionSource = "legacy_knee_tpot_fallback"
+		if sc.TTFTQueueMode == "observed_shadow" {
+			out.QueuePredictionSource = "legacy_knee_tpot_shadow"
+		}
+		if queueModelActive {
+			out.QueueModelConfidence = "high"
+			out.QueuePredictionSource = "observed_hinge"
+			if sc.TTFTQueueMode == "observed_shadow" {
+				out.QueuePredictionSource = "observed_hinge_shadow"
+			}
+		}
+	}
+	out.QueueModelSamples = 0
+	if cellOK {
+		out.QueueModelSamples = cell.QueueModelSamples
+		out.QueueModelKneePressure = cell.QueueKneePressure
+		out.QueueModelSlopeMSPerPressure = cell.QueueSlopeMSPerPressure
+		out.QueueModelValid = queueModelActive
+	}
+	legacyQueueWait := excessStreams * out.PredictedTPOTMS
+	if queueModelActive {
+		shadowQueueWait := cell.QueueSlopeMSPerPressure * math.Max(0, ttftProjectedStreams-cell.QueueKneePressure)
+		if sc.TTFTQueueMode == "observed" {
+			out.PrefillQueueWaitMS = shadowQueueWait
+		} else {
+			out.PrefillQueueWaitMS = legacyQueueWait
+			if sc.TTFTQueueMode == "observed_shadow" {
+				out.ShadowPredictedQueueWaitMS = shadowQueueWait
+			}
+		}
+	} else {
+		out.PrefillQueueWaitMS = legacyQueueWait
+	}
 	out.QueueWaitMS = out.PrefillQueueWaitMS
 
 	// ---- ④ 预计**解码完成**时间（自首字起算）----
@@ -1620,6 +2015,15 @@ func (s *Scheduler) projectService(
 
 	if out.PrefillMS > 0 {
 		out.PredictedTTFTMS = out.PrefillQueueWaitMS + out.PrefillMS + sc.GatewayDispatchOverheadMS
+	} else if observedQueueMode {
+		// No stage sample and no valid fallback: an unknown prefill must not
+		// become zero-cost and attract traffic.
+		out.PredictionValid = false
+		out.Confidence = ConfidenceInvalid
+		out.TPOTSource = source
+		out.TPOTCaliber = caliber
+		out.MaxRatio = math.Inf(1)
+		return out
 	}
 	out.PredictionValid = true
 	out.Confidence = ConfidenceHigh
@@ -1634,6 +2038,9 @@ func (s *Scheduler) projectService(
 		// 冻结枚举 §4 把 stale 归到 invalid。
 		out.Confidence = ConfidenceInvalid
 	case cell.Confidence == ConfidenceLow:
+		out.Confidence = ConfidenceLow
+	}
+	if queueModelFallback || prefillLowConfidence {
 		out.Confidence = ConfidenceLow
 	}
 	if caliber == "chunk" || caliber == "chunk_derived" {
@@ -1833,7 +2240,8 @@ func (s *Scheduler) applyBudgets(scored []ScoreBreakdown, base baselineReading, 
 // 顺序（**严格按此顺序，不得颠倒**）：
 //
 //	①   硬过滤已经在 Pick 的第一阶段完成（本函数只看到活下来的候选）；
-//	①.5 **TTFT 预算硬过滤**：只保留「预测首字时间 ≤ 预算」的候选；
+//	①.5 **TTFT 预算硬过滤**：shadow/off 用原预测，enforce 用 conservative TTFT；
+//	     只保留「生效首字估计 ≤ 预算」的候选；
 //	     若一个都没有则退化为全部候选（绝不返回空集 ⇒ 不会因此 503）；
 //	②   在 ①.5 的幸存者里，优先同时满足双预算者；
 //	③   否则在这些幸存者里取 max(比值) 最小者；
@@ -1858,7 +2266,8 @@ func (s *Scheduler) serviceCurveChoose(scored []ScoreBreakdown, cfg Config, disp
 
 	// ①.5 TTFT 预算**硬过滤**。
 	//
-	// 只保留「预测首字时间未超预算」的候选。若一个都没有（全部超预算，或全部
+	// 只保留「生效首字估计未超预算」的候选。shadow/off 用 predicted TTFT，
+	// enforce 用 conservative TTFT。若一个都没有（全部超预算，或全部
 	// 预测不可用），则退化为全部候选——**绝不返回空集**：空集会变成 503，
 	// 而"过载时拒绝"不是允许的收益来源。
 	//
@@ -1869,10 +2278,11 @@ func (s *Scheduler) serviceCurveChoose(scored []ScoreBreakdown, cfg Config, disp
 	// 硬过滤把 TTFT 变成参与决策的门，而不是被 TPOT 一维掩盖的软偏好。
 	ttftCompliant := make([]ScoreBreakdown, 0, len(scored))
 	for _, b := range scored {
+		ttftMS := serviceCurveTTFTForSelection(b, cfg.PredictionGuard)
 		if b.SignalConfidence == ConfidenceInvalid {
 			continue
 		}
-		if b.TTFTBudgetMS > 0 && b.PredictedTTFTMS > 0 && b.PredictedTTFTMS <= b.TTFTBudgetMS {
+		if b.TTFTBudgetMS > 0 && ttftMS > 0 && ttftMS <= b.TTFTBudgetMS {
 			ttftCompliant = append(ttftCompliant, b)
 		}
 	}
@@ -1886,12 +2296,13 @@ func (s *Scheduler) serviceCurveChoose(scored []ScoreBreakdown, cfg Config, disp
 	// 无法证明它达标，就不能说它达标。
 	compliant := make([]ScoreBreakdown, 0, len(survivors))
 	for _, b := range survivors {
+		ttftMS := serviceCurveTTFTForSelection(b, cfg.PredictionGuard)
 		if b.SignalConfidence == ConfidenceInvalid {
 			continue
 		}
 		if b.TTFTBudgetMS > 0 && b.TPOTBudgetMS > 0 &&
-			b.PredictedTTFTMS > 0 && b.PredictedTPOTMS > 0 &&
-			b.PredictedTTFTMS <= b.TTFTBudgetMS && b.PredictedTPOTMS <= b.TPOTBudgetMS {
+			ttftMS > 0 && b.PredictedTPOTMS > 0 &&
+			ttftMS <= b.TTFTBudgetMS && b.PredictedTPOTMS <= b.TPOTBudgetMS {
 			compliant = append(compliant, b)
 		}
 	}
@@ -1921,6 +2332,11 @@ func (s *Scheduler) serviceCurveChoose(scored []ScoreBreakdown, cfg Config, disp
 	for _, b := range pool {
 		if b.MaxSlackRatio-best.MaxSlackRatio <= epsilon {
 			ties = append(ties, b)
+		}
+	}
+	if cfg.PredictionGuard.Enabled && cfg.PredictionGuard.Mode == PredictionGuardEnforce {
+		if chosen, ok := s.pickCapacityWeightedPredictionGuardTie(ties, cfg.PredictionGuard.UncertaintyMS); ok {
+			return chosen, "prediction_guard_capacity_share"
 		}
 	}
 	if len(ties) <= 1 {
@@ -1977,6 +2393,13 @@ func (s *Scheduler) serviceCurveChoose(scored []ScoreBreakdown, cfg Config, disp
 		return a.InstanceID < b.InstanceID
 	})
 	return ties[0], strategyServiceCurveTie
+}
+
+func serviceCurveTTFTForSelection(b ScoreBreakdown, guard PredictionGuardConfig) float64 {
+	if guard.Enabled && guard.Mode == PredictionGuardEnforce && b.ConservativeTTFTMS > 0 {
+		return b.ConservativeTTFTMS
+	}
+	return b.PredictedTTFTMS
 }
 
 // fairShareChooseInput 是 serviceCurveChoose 需要的 DRR 赤字读数。

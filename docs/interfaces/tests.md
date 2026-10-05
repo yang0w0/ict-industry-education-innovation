@@ -160,7 +160,7 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 
 ### 需要手工调用的专项脚本
 
-以下 **16 个**脚本**不被 `run-all.ps1` 引用**，需要按需手工执行（`README.md` 有各自的用法说明）：
+以下 **17 个**脚本**不被 `run-all.ps1` 引用**，需要按需手工执行（`README.md` 有各自的用法说明）：
 
 | 脚本 | 用途 |
 | --- | --- |
@@ -177,6 +177,7 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 | `p5-strict-campaign.ps1` | 真机严格复测：固定轨迹 + 每面重启 llama.cpp + 交替 A/B + 零失败门控 |
 | `p5-strict-pairs.ps1` | 配对分析：固定轨迹让两面收到同一条请求，可做逐请求配对 + 符号检验 |
 | `p5-tpot-sweep.ps1` | TPOT 参数扫描 |
+| `live-fanout-http.ps1` | 编译当前源码并启动本地 Mock 与网关，验证真实 HTTP/SSE 路径的 live fanout、回退和可选 shadow 残差证据；占用本机 18080/19001 端口，不属于默认回归 |
 | `final-preflight.ps1` | 决赛现场只读预检：校验最终配置、网关/直连后端可达性、模型身份和可选指标能力 |
 | `final-benchmark.ps1` | 决赛计分对照：直连后端 A 面与优化网关 C 面的固定轨迹、10 分钟、交替运行实验；要求外部后端重置脚本或明确标记为不可计分 |
 | `preliminary-benchmark.ps1` | 初赛基准压测，并用 `tools/documents/templates/preliminary-report-template.html` 生成初赛报告 |
@@ -237,6 +238,7 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-09-30 | 新增手工进程级 `tests/live-fanout-http.ps1`；支持传入最小 L3-disabled config 或 prediction-guard shadow 候选 config。检查 late join/prefix SSE、stored hit、leader disconnect、subscriber/flight cap bypass 及回退完成耗时；shadow config 还要求真实决策证据中的完成请求残差窗口样本增长，并记录决策日志行大小、总输出字节数及合成提示词/测试密钥缺席断言。该脚本自建服务并占用端口，故不加入 `run-all.ps1`。 |
 | 2026-09-28 | `tests/gateway-visual-test.ps1` 的直连基线对照**从串行请求序列换成 `bin/loadgen.exe` 真实并发压测**，并修掉两处会静默测错对象的问题。**为什么换**：串行发请求时在途数恒为 1，越不过 mock 后端的拐点（`-queue-threshold 16`），网关的调度能力没有发挥余地——实测串行口径下 TPOT 提升在 4.9% ~ 22.8% 之间乱跳，每轮幅度完全由「较慢的 mock-b 恰好占了几条」决定，量的不是网关而是抽样运气；换成并发 24 后逐轮收敛到 TTFT 38.0/37.3/36.8%、TPOT 46.0/45.3/47.0%，其 46% 与正式 F5 的 43% 吻合。**口径**：用 `-trace-out` 只生成一份轨迹、两面用 `-trace` 回放同一份；直连面是 `bin/baseline.exe`（轮询转发，对应赛题「不经过智能网关」的基线定义）；3 轮逐轮交换两面顺序；每轮进网关面前 reset 缓存；TTFT 取 loadgen 的 `ttft_ms` **P99**、TPOT 取 `tpot_ms` **均值**（与赛题计分口径一致）。**必须排除 `warmup=true` 的行**——1200 条的跑测会写出 1600 行，不排除的话 P99 算成 456.8 而 loadgen 自报 294.5。提升幅度本身依赖并发度（同一配置实测 12/24/48 → TPOT 23%/45%/69%），报告因此把并发度、样本数、实际 QPS、派发迟到一并列出，让「负载超出后端承载能力」这个前提可复核。新增参数 `-BaselinePort`（8090）、`-CompareConcurrency`（24）、`-CompareRequests`（1200）、`-CompareRate`（40）、`-CompareRounds`（3）；`-SkipCompare` 的代价从约 70 秒变为约 5 分钟；产物新增 `compare/`。**修掉的两处**：① 直连面经 `baseline.exe` 时 `X-Backend-Id` 是上游 URL（`127.0.0.1:9001`）、经网关时是节点名（`mock-a`），落点表现在归一成节点名，否则看起来像打到了四台不同的机器；② 新增启动前**端口占用检查**——`Wait-Port` 只能回答「端口有没有人在听」，回答不了「听的是不是我刚起的那个」，端口上已有别的服务时 `Start-Svc` 绑定失败而 `Wait-Port` 仍立即成功，整轮会静默地测到别人用另一份配置起的服务（实测那一轮 50 条里挂了 17 条，全部报 `X-Cache-Status: DISABLED`，因为占着 8080 的进程用的是 `cache.enabled: false` 的配置，而报告本身看不出任何异常）。现在会列出占用端口的 pid 与完整命令行并直接中止；`-Attach` 模式不查网关端口。用例数仍为 50，退出码语义不变。 |
 | 2026-09-28 | 修复 `tests/gateway-visual-test.ps1` 的**编译步骤**：它在没有 Go 的机器上会以红色报错整轮退出（实测双击启动器时报 `术语 'go' 不会被识别为 cmdlet、函数、脚本文件或可执行程序的名称`）。**两个缺陷叠加**：① 查的环境变量名写成 `$env:GO_BIN`，而项目约定是 `MAAS_GATEWAY_GO_BIN`（`structure-gate.ps1`、CI 与跨设备路径校验都用后者）；② 回退分支里直接调用裸 `go`，在 `$ErrorActionPreference = 'Stop'` 下命令找不到会升级成**终止错误**，后面的「编译失败就用既有二进制」根本走不到。现在先按 `MAAS_GATEWAY_GO_BIN` → `PATH` 的顺序**解析出可执行文件再调用**，解析不到就跳过 `go build`、改用随包提供的 `bin/` 二进制并在报告里记一条说明——交付包本就带预编译二进制，接收方不装 Go 是预期情形，不该因此判失败。另加一道陈旧检查：回退时若 `bin/gateway.exe` 早于 `cmd/` `internal/` `services/` 下的最新 `.go` 超过 60 秒，告警并写入报告，避免报告看起来正常、实际量的是旧二进制。**为什么此前没暴露**：交付前的所有验证运行都带了 `-SkipBuild`，恰好绕开了这条分支。 |
 | 2026-09-28 | `tests/gateway-visual-test.ps1` 新增**直连基线对照**：`report.html` 在结论横幅之下多一张「TTFT / TPOT 提升（相对直连基线）」图，带赛事评分档位刻度线（TTFT 进阶 15% / 优秀 30%，TPOT 进阶 10% / 优秀 20%），并附轮次明细表与**请求落点表**；新增参数 `-SkipCompare`。用例数 49 → **50**（I 组重划：I1 改为「落点合法」、新增 I2「16 路并发分散到 2 个实例」、原 route_explain 断言顺延为 I3）。**为什么要新增直连面**：报告此前只测网关自己，没有对照就算不出「提升」。**为什么 I1 不再断言分散**：串行 12 条请求全落较快的 mock-a 是代价函数的正确行为，原断言实测约三成概率误判为失败；分散只在实例变忙时才该发生，故改用 16 路并发验（实测三轮均为 `mock-a=9, mock-b=7`，确定性）。**为什么只画 TTFT P50 与 TPOT 均值**：网关面 TTFT 是双峰分布（一半命中缓存约 2 ms、一半走后端），该样本量下 P90 实测出现过 `0.03%` 与 `67%` 两种结果，是噪声不是信号。**为什么必须附落点表**：TTFT 提升跨运行稳定（203.x → 65.x ms），TPOT 提升幅度完全由「较慢副本占了几条」决定，逐轮值列在页脚供读者自行判断。对照小节为信息性面板，不参与退出码判定，且报告内已声明它不是决赛计分结果。 |

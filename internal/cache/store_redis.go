@@ -76,6 +76,11 @@ type RedisStoreOptions struct {
 	// 慢一点的缓存还不如没有缓存（后端推理是几百毫秒，缓存查询不能占到这个量级）。
 	DialTimeout time.Duration
 	ReadTimeout time.Duration
+	// PoolSize / MinIdleConns 控制连接池规模。
+	//
+	// 0 表示未配置，取下面的兜底默认值（64 / 2）。
+	PoolSize     int
+	MinIdleConns int
 }
 
 // NewRedisStore 创建 Redis L2 并做一次连通性检查。
@@ -95,19 +100,7 @@ func NewRedisStore(opts RedisStoreOptions) (Store, error) {
 	if prefix == "" {
 		prefix = DefaultRedisKeyPrefix
 	}
-	dialTimeout := opts.DialTimeout
-	if dialTimeout <= 0 {
-		dialTimeout = 2 * time.Second
-	}
-	readTimeout := opts.ReadTimeout
-	if readTimeout <= 0 {
-		// 500ms：缓存查询在请求关键路径上，必须比后端推理快一个数量级。
-		readTimeout = 500 * time.Millisecond
-	}
-	ttl := opts.TTL
-	if ttl <= 0 {
-		ttl = 30 * time.Minute
-	}
+	dialTimeout, readTimeout, ttl, poolSize, minIdleConns := resolveRedisOptions(opts)
 
 	client := redis.NewClient(&redis.Options{
 		Addr:         opts.Addr,
@@ -117,8 +110,8 @@ func NewRedisStore(opts RedisStoreOptions) (Store, error) {
 		ReadTimeout:  readTimeout,
 		WriteTimeout: readTimeout,
 		// 连接池：与网关自身的并发量匹配即可，开太大只是浪费 Redis 的 fd。
-		PoolSize:     64,
-		MinIdleConns: 2,
+		PoolSize:     poolSize,
+		MinIdleConns: minIdleConns,
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout+2*time.Second)
@@ -132,6 +125,43 @@ func NewRedisStore(opts RedisStoreOptions) (Store, error) {
 	}
 
 	return &redisStore{client: client, prefix: prefix, ttl: ttl}, nil
+}
+
+// Redis 连接池规模的兜底默认值。
+//
+// 与网关自身的并发量匹配即可，开太大只是浪费 Redis 的 fd。
+const (
+	DefaultRedisPoolSize     = 64
+	DefaultRedisMinIdleConns = 2
+)
+
+// resolveRedisOptions 把「未配置」（零值或负值）换算成兜底默认值。
+//
+// 单独成函数是为了能离线验证兜底口径：NewRedisStore 启动时要 PING，
+// 没有真实 Redis 的机器上没法验证「不写新键时到底取到什么值」。
+func resolveRedisOptions(opts RedisStoreOptions) (dialTimeout, readTimeout, ttl time.Duration, poolSize, minIdleConns int) {
+	dialTimeout = opts.DialTimeout
+	if dialTimeout <= 0 {
+		dialTimeout = 2 * time.Second
+	}
+	readTimeout = opts.ReadTimeout
+	if readTimeout <= 0 {
+		// 500ms：缓存查询在请求关键路径上，必须比后端推理快一个数量级。
+		readTimeout = 500 * time.Millisecond
+	}
+	ttl = opts.TTL
+	if ttl <= 0 {
+		ttl = 30 * time.Minute
+	}
+	poolSize = opts.PoolSize
+	if poolSize <= 0 {
+		poolSize = DefaultRedisPoolSize
+	}
+	minIdleConns = opts.MinIdleConns
+	if minIdleConns <= 0 {
+		minIdleConns = DefaultRedisMinIdleConns
+	}
+	return
 }
 
 // Name 返回层名。

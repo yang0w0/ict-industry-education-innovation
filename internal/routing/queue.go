@@ -525,9 +525,9 @@ type QueueStats struct {
 	ShortDepth int
 	LongDepth  int
 	// granted 是累计放行次数，ShortGranted / LongGranted 是其中各档的次数。
-	Granted       int64
-	ShortGranted  int64
-	LongGranted   int64
+	Granted      int64
+	ShortGranted int64
+	LongGranted  int64
 	// AgedGrants 是其中**因老化**（等待超过 aging_ms）被放行的次数。
 	//
 	// 单列它的理由与"两道准入门的剔除分开计量"完全相同：只看 LongGranted
@@ -662,12 +662,12 @@ type Queue struct {
 
 	// 容量释放唤醒计数，键为"档位|是否合并"。用固定字段而不是 map：
 	// 发布路径在热路径上（每次预留释放都会走），不能顺手分配一个 map。
-	wakeShortDirect     int64
-	wakeShortCoalesced  int64
-	wakeLongDirect      int64
-	wakeLongCoalesced   int64
-	wakeAnyDirect       int64
-	wakeAnyCoalesced    int64
+	wakeShortDirect    int64
+	wakeShortCoalesced int64
+	wakeLongDirect     int64
+	wakeLongCoalesced  int64
+	wakeAnyDirect      int64
+	wakeAnyCoalesced   int64
 
 	// lastGranted 记录最近一次放行的档位，供诊断与测试核对
 	// "短优先 + 长保底"这条顺序是否真的被遵守。

@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -99,6 +100,130 @@ type SemanticInput struct {
 	// match must never cross a dimension that makes an exact-cache answer
 	// incompatible (for example a model-context capability change).
 	Extra map[string]string
+	// Diagnostic is populated only by the explicitly enabled loopback test observer.
+	// A nil value keeps the production request path free of per-request trace work.
+	Diagnostic *SemanticTrace
+}
+
+// SemanticTrace is a request-local, opt-in L3 decision record. Values are
+// restricted to test namespaces by the M11 observer and never include vectors.
+type SemanticTrace struct {
+	Stages []map[string]any `json:"stages"`
+}
+
+func (t *SemanticTrace) Add(stage string, fields map[string]any) {
+	if t == nil {
+		return
+	}
+	event := map[string]any{"stage": stage}
+	for k, v := range fields {
+		event[k] = v
+	}
+	t.Stages = append(t.Stages, event)
+}
+
+func stage1VerdictName(v stage1Verdict) string {
+	switch v {
+	case stage1DefiniteMiss:
+		return "reject"
+	case stage1Candidates:
+		return "candidates"
+	default:
+		return "escalate"
+	}
+}
+
+func remainingContext(ctx context.Context) time.Duration {
+	if d, ok := ctx.Deadline(); ok {
+		return time.Until(d)
+	}
+	return 0
+}
+
+func safeSemanticError(err error) string {
+	if isSemanticTimeout(err) {
+		return "deadline_exceeded"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	return "dependency_error"
+}
+
+func isSemanticTimeout(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var timeout interface{ Timeout() bool }
+	return errors.As(err, &timeout) && timeout.Timeout()
+}
+
+func vectorDigest(v []float64) string {
+	h := sha256.New()
+	var b [8]byte
+	for _, f := range v {
+		binary.LittleEndian.PutUint64(b[:], math.Float64bits(f))
+		_, _ = h.Write(b[:])
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func semanticCandidateTrace(q semanticEntry, items []semanticEntry) []map[string]any {
+	out := make([]map[string]any, 0, len(items))
+	for _, e := range items {
+		out = append(out, map[string]any{"id": e.ID, "dense_score": e.DenseScore, "expires_at": e.ExpiresAt.UTC().Format(time.RFC3339Nano), "scope": map[string]any{"tenant": map[string]any{"query": q.TenantScope, "profile": e.TenantScope, "match": q.TenantScope == e.TenantScope}, "model": map[string]any{"query": q.ModelScope, "profile": e.ModelScope, "match": q.ModelScope == e.ModelScope}, "revision": map[string]any{"query": q.RevisionScope, "profile": e.RevisionScope, "match": q.RevisionScope == e.RevisionScope}, "knowledge": map[string]any{"query": q.KnowledgeScope, "profile": e.KnowledgeScope, "match": q.KnowledgeScope == e.KnowledgeScope}, "constraint": map[string]any{"query": q.ConstraintScope, "profile": e.ConstraintScope, "match": q.ConstraintScope == e.ConstraintScope}, "extra": map[string]any{"query": q.ExtraScope, "profile": e.ExtraScope, "match": q.ExtraScope == e.ExtraScope}, "system_prompt": map[string]any{"query": q.PromptScope, "profile": e.PromptScope, "match": q.PromptScope == e.PromptScope}}, "slots": e.Slots})
+	}
+	return out
+}
+
+func semanticScoreTrace(c []semanticCandidate) []map[string]any {
+	out := make([]map[string]any, 0, len(c))
+	for _, x := range c {
+		out = append(out, map[string]any{"id": x.entry.ID, "semantic": x.semantic, "rerank": x.rerank, "fused": x.score, "rerank_raw": x.logit})
+	}
+	return out
+}
+
+func semanticSlotTrace(q semanticEntry, c []semanticCandidate) []map[string]any {
+	out := make([]map[string]any, 0, len(c))
+	for _, x := range c {
+		mismatch := semanticSlotMismatch(q.Slots, x.entry.Slots)
+		reason := "match"
+		switch mismatch {
+		case semanticSlotValueConflict:
+			reason = "value_conflict"
+		case semanticSlotMissing:
+			reason = "one_sided_missing"
+		case semanticSlotNegationConflict:
+			reason = "negation_conflict"
+		}
+		out = append(out, map[string]any{"id": x.entry.ID, "profile_slots": x.entry.Slots, "match": mismatch == semanticSlotMatch, "reason": reason})
+	}
+	return out
+}
+
+func semanticSecondID(c []semanticCandidate) string {
+	if len(c) < 2 {
+		return ""
+	}
+	return c[1].entry.ID
+}
+
+func semanticDecisionReason(best semanticCandidate, margin float64, opts SemanticScoreOptions, targetMismatch bool) string {
+	if targetMismatch {
+		return "target_mismatch"
+	}
+	// Negated `>=` rather than `<`, so a non-finite score resolves to
+	// low_score.  With `<`, NaN fails both sides of a healthy comparison and
+	// control falls through to "accepted" — reporting the exact opposite of
+	// what the caller's acceptance gate (best.semantic >= Threshold) decided.
+	if !(best.semantic >= opts.Threshold) || !(best.rerank >= opts.Threshold) {
+		return "low_score"
+	}
+	if margin < opts.Margin {
+		return "low_margin"
+	}
+	return "accepted"
 }
 
 // SemanticInputFromKeyInput preserves the exact cache's tenant/model/version
@@ -131,6 +256,7 @@ type SemanticLookupResult struct {
 	Promoted bool
 	// Stage1 记录本次 L3 决策是否经过第一阶段（仅诊断用，不含任何原文）。
 	Stage1 string
+	Reason string
 }
 
 type semanticEntry struct {
@@ -731,10 +857,18 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
 		return SemanticLookupResult{}
 	}
 	shadow := s.opts.Mode == "shadow"
+	trace := in.Diagnostic
+	remaining := time.Duration(0)
+	if d, ok := parent.Deadline(); ok {
+		remaining = time.Until(d)
+	}
+	trace.Add("entry", map[string]any{"l3_executed": true, "mode": s.opts.Mode, "tenant": in.TenantID, "model": in.Model, "model_revision": in.ModelRevision, "knowledge_revision": s.opts.KnowledgeRevision, "remaining_budget_ms": float64(remaining.Microseconds()) / 1000, "query_budget_ms": float64(s.opts.QueryBudget.Microseconds()) / 1000, "stage1_enabled": s.opts.Stage1.stage1Enabled(), "score_threshold": s.opts.Score.Threshold, "margin_threshold": s.opts.Score.Margin, "threshold_unit": "probability", "dense_candidates": s.opts.DenseCandidates, "sparse_candidates": s.opts.SparseCandidates, "rerank_candidates": s.opts.RerankCandidates, "collection": s.opts.VectorStore.Collection, "embedding_model": s.opts.Embedding.Model})
 	if shadow && !sampleSemantic(in, s.opts.ShadowSampleRatio) {
 		// 抽样之外同样是「没测」，必须留下计数：shadow 命中率只有在
 		// 「分母 = 真正评估过的条数」时才可解释。
 		s.skips.shadowUnsampled.Add(1)
+		trace.Add("stage1", map[string]any{"status": "skipped", "reason": "shadow_unsampled"})
+		trace.Add("final", map[string]any{"outcome": "MISS", "reason": "shadow_unsampled"})
 		return SemanticLookupResult{}
 	}
 	started := time.Now()
@@ -743,17 +877,25 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
 	q := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens)
 	if q.Question == "" {
 		s.rejections.add(semanticReasonNoCandidates)
-		return SemanticLookupResult{Shadow: shadow}
+		trace.Add("stage1", map[string]any{"status": "not_executed", "reason": "empty_question"})
+		trace.Add("final", map[string]any{"outcome": "MISS", "reason": "empty_question"})
+		return SemanticLookupResult{Shadow: shadow, Reason: "empty_question"}
 	}
 
 	// ---- 第一阶段：纯本地候选规划（本段内不得有任何网络调用）----
 	plan := s.index.plan(q)
 	s.observeStage1(plan.Elapsed)
+	stage1Status := "executed"
+	if !s.opts.Stage1.stage1Enabled() {
+		stage1Status = "disabled"
+	}
+	trace.Add("stage1", map[string]any{"status": stage1Status, "verdict": stage1VerdictName(plan.Verdict), "reason": plan.Reason, "candidate_count": len(plan.CandidateIDs), "elapsed_ms": float64(plan.Elapsed.Microseconds()) / 1000})
 	switch plan.Verdict {
 	case stage1DefiniteMiss:
 		s.stage.definiteMiss.Add(1)
 		s.rejections.add(plan.ReasonCode)
-		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason}
+		trace.Add("final", map[string]any{"outcome": "MISS", "reason": plan.Reason})
+		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason, Reason: plan.Reason}
 	case stage1Escalate:
 		switch plan.Reason {
 		case "index_cold":
@@ -766,13 +908,17 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
 	}
 	if s.repeatMissHit(q) {
 		s.skips.repeatMiss.Add(1)
-		return SemanticLookupResult{Shadow: shadow, Stage1: "repeat_miss"}
+		trace.Add("final", map[string]any{"outcome": "MISS", "reason": "repeat_miss"})
+		return SemanticLookupResult{Shadow: shadow, Stage1: "repeat_miss", Reason: "repeat_miss"}
 	}
 
 	// ---- 第二阶段准入：熔断 / 剩余预算 / 有界并发 ----
 	release, ok := s.admitStage2(parent)
 	if !ok {
-		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason}
+		reason := "stage2_admission_rejected"
+		trace.Add("stage2_admission", map[string]any{"status": "rejected", "reason": reason, "remaining_budget_ms": float64(remainingContext(parent).Microseconds()) / 1000})
+		trace.Add("final", map[string]any{"outcome": "MISS", "reason": reason})
+		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason, Reason: reason}
 	}
 	defer release()
 	s.stage.stage2Runs.Add(1)
@@ -780,34 +926,64 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
 	ctx, cancel := context.WithTimeout(parent, s.opts.QueryBudget)
 	defer cancel()
 
+	embedStarted := time.Now()
 	v, err := s.timedEmbed(ctx, q.Question)
 	if err != nil {
-		return s.lookupFailure(ctx, err, plan.Reason)
+		trace.Add("embedding", map[string]any{"status": "failed", "elapsed_ms": float64(time.Since(embedStarted).Microseconds()) / 1000, "error": safeSemanticError(err), "dimension": 0})
+		result := s.lookupFailure(ctx, err, plan.Reason)
+		trace.Add("final", map[string]any{"outcome": "failure_open", "reason": result.Reason})
+		return result
 	}
+	trace.Add("embedding", map[string]any{"status": "completed", "elapsed_ms": float64(time.Since(embedStarted).Microseconds()) / 1000, "model": s.opts.Embedding.Model, "dimension": len(v), "vector_sha256": vectorDigest(v)})
 	s.rememberEmbedding(q.Question, v)
+	searchStarted := time.Now()
 	found, err := s.search(ctx, q, v, maxInt(s.opts.DenseCandidates, s.opts.SparseCandidates), plan.CandidateIDs)
 	if err != nil {
-		return s.lookupFailure(ctx, err, plan.Reason)
+		trace.Add("qdrant", map[string]any{"status": "failed", "collection": s.opts.VectorStore.Collection, "elapsed_ms": float64(time.Since(searchStarted).Microseconds()) / 1000, "error": safeSemanticError(err)})
+		result := s.lookupFailure(ctx, err, plan.Reason)
+		trace.Add("final", map[string]any{"outcome": "failure_open", "reason": result.Reason})
+		return result
 	}
+	searchStatus := "completed"
+	if len(found.Items) == 0 {
+		searchStatus = "empty_result"
+	}
+	trace.Add("qdrant", map[string]any{"status": searchStatus, "collection": s.opts.VectorStore.Collection, "elapsed_ms": float64(time.Since(searchStarted).Microseconds()) / 1000, "filter": map[string]any{"entry_kind": "routecache_semantic", "tenant_scope": q.TenantScope, "model_scope": q.ModelScope, "revision_scope": q.RevisionScope, "knowledge_scope": q.KnowledgeScope, "constraint_scope": q.ConstraintScope, "extra_scope": q.ExtraScope, "prompt_scope": q.PromptScope, "stage1_has_id": plan.CandidateIDs}, "limit": maxInt(s.opts.DenseCandidates, s.opts.SparseCandidates), "returned_count": len(found.Items), "rejected_expired": found.ExpiredRejected, "rejected_fence": found.FenceRejected, "candidates": semanticCandidateTrace(q, found.Items)})
 	if len(found.Items) == 0 {
 		s.breaker.succeed()
 		s.rememberRepeatMiss(q)
 		s.rejections.add(semanticReasonForEmptySearch(found))
-		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason}
+		reason := semanticReasonNames[semanticReasonForEmptySearch(found)]
+		trace.Add("final", map[string]any{"outcome": "MISS", "reason": reason})
+		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason, Reason: reason}
 	}
 	candidates, slotTally := hybridCandidates(q, v, found.Items, s.opts)
 	if len(candidates) == 0 {
 		s.breaker.succeed()
 		s.rememberRepeatMiss(q)
 		s.rejections.add(dominantRejectReason(slotTally))
-		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason}
+		reason := semanticReasonNames[dominantRejectReason(slotTally)]
+		trace.Add("candidate_validation", map[string]any{"status": "rejected", "reason": reason, "slot_rejections": slotTally})
+		trace.Add("final", map[string]any{"outcome": "MISS", "reason": reason})
+		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason, Reason: reason}
 	}
 	if len(candidates) > s.opts.RerankCandidates {
-		candidates = candidates[:s.opts.RerankCandidates]
+		candidates = shortlistForRerank(candidates, s.opts.RerankCandidates)
 	}
+	rerankStarted := time.Now()
+	trace.Add("candidate_validation", map[string]any{"status": "passed", "query_slots": q.Slots, "profiles": semanticSlotTrace(q, candidates)})
 	if err := s.timedRerank(ctx, q.Question, candidates); err != nil {
-		return s.lookupFailure(ctx, err, plan.Reason)
+		errKind := safeSemanticError(err)
+		trace.Add("rerank", map[string]any{"status": "failed", "elapsed_ms": float64(time.Since(rerankStarted).Microseconds()) / 1000, "timeout_ms": s.opts.Reranker.Timeout.Milliseconds(), "error": errKind, "candidates": semanticScoreTrace(candidates)})
+		result := s.lookupFailure(ctx, err, plan.Reason)
+		finalReason := "dependency_error"
+		if isSemanticTimeout(err) {
+			finalReason = "reranker_timeout"
+		}
+		trace.Add("final", map[string]any{"outcome": "failure_open", "reason": finalReason})
+		return result
 	}
+	trace.Add("rerank", map[string]any{"status": "completed", "elapsed_ms": float64(time.Since(rerankStarted).Microseconds()) / 1000, "candidates": semanticScoreTrace(candidates)})
 	s.breaker.succeed()
 	finalizeCandidates(candidates)
 	best := candidates[0]
@@ -824,6 +1000,7 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
 	} else if allowed {
 		allowed = margin >= s.opts.Score.Margin
 	}
+	trace.Add("scoring", map[string]any{"candidates": semanticScoreTrace(candidates), "top1_id": best.entry.ID, "top2_id": semanticSecondID(candidates), "top1_fused": best.score, "top1_semantic": best.semantic, "top1_rerank": best.rerank, "margin": margin, "threshold": s.opts.Score.Threshold, "margin_threshold": s.opts.Score.Margin, "threshold_unit": "probability", "target_mismatch": targetMismatch, "accepted": allowed})
 	if shadow {
 		s.shadows.Add(1)
 		if allowed {
@@ -836,7 +1013,12 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
 				s.rejections.add(semanticRejectReason(best, margin, s.opts.Score))
 			}
 		}
-		return SemanticLookupResult{Shadow: true, Score: best.score, Margin: margin, Stage1: plan.Reason}
+		reason := "shadow_observed"
+		if !allowed {
+			reason = semanticDecisionReason(best, margin, s.opts.Score, targetMismatch)
+		}
+		trace.Add("final", map[string]any{"outcome": "MISS", "reason": reason})
+		return SemanticLookupResult{Shadow: true, Score: best.score, Margin: margin, Stage1: plan.Reason, Reason: reason}
 	}
 	if !allowed {
 		s.rememberRepeatMiss(q)
@@ -845,13 +1027,16 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
 		} else {
 			s.rejections.add(semanticRejectReason(best, margin, s.opts.Score))
 		}
-		return SemanticLookupResult{Score: best.score, Margin: margin, Stage1: plan.Reason}
+		reason := semanticDecisionReason(best, margin, s.opts.Score, targetMismatch)
+		trace.Add("final", map[string]any{"outcome": "MISS", "reason": reason})
+		return SemanticLookupResult{Score: best.score, Margin: margin, Stage1: plan.Reason, Reason: reason}
 	}
 	s.hits.Add(1)
 	// 记下这次回放给出的答案摘要：若同一问题稍后回源得到不同答案，
 	// 那是一次可自证的 false positive（见 checkAnswerDrift）。
 	s.rememberReplay(q, best.entry.Value)
-	return SemanticLookupResult{Hit: true, Entry: &Entry{Value: append([]byte(nil), best.entry.Value...), ContentType: best.entry.ContentType, StoredAt: best.entry.StoredAt, ExpiresAt: best.entry.ExpiresAt}, Layer: "L3", Score: best.score, Margin: margin, Stage1: plan.Reason}
+	trace.Add("final", map[string]any{"outcome": "HIT", "reason": "accepted", "profile_id": best.entry.ID})
+	return SemanticLookupResult{Hit: true, Entry: &Entry{Value: append([]byte(nil), best.entry.Value...), ContentType: best.entry.ContentType, StoredAt: best.entry.StoredAt, ExpiresAt: best.entry.ExpiresAt}, Layer: "L3", Score: best.score, Margin: margin, Stage1: plan.Reason, Reason: "accepted"}
 }
 
 // ---------------------------------------------------------------------------
@@ -1006,7 +1191,11 @@ func semanticReasonForEmptySearch(found semanticSearchOutcome) int {
 // different answers are equally relevant".  The first is a threshold problem,
 // the second is a knowledge-base duplication problem; they need different fixes.
 func semanticRejectReason(best semanticCandidate, margin float64, score SemanticScoreOptions) int {
-	if best.semantic < score.Threshold || best.rerank < score.Threshold {
+	// Same negated-`>=` form as the acceptance gate in the hit path.  With
+	// `<`, NaN passes this branch and the rejection is mislabelled as
+	// low_margin — sending diagnosis after a knowledge-base duplicate that
+	// does not exist instead of after a score that never became a number.
+	if !(best.semantic >= score.Threshold) || !(best.rerank >= score.Threshold) {
 		return semanticReasonLowScore
 	}
 	return semanticReasonLowMargin
@@ -1120,17 +1309,17 @@ func (s *semanticCache) latencyP95MS() int64 {
 	return values[(len(values)*95+99)/100-1]
 }
 
-func (s *semanticCache) lookupFailure(ctx context.Context, _ error, stage1 string) SemanticLookupResult {
+func (s *semanticCache) lookupFailure(ctx context.Context, err error, stage1 string) SemanticLookupResult {
 	s.failures.Add(1)
 	// 喂熔断器：依赖连续失败时，后续请求不再逐个付满 timeout。
 	s.breaker.fail(time.Now(), s.opts.Tuning.Breaker)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || isSemanticTimeout(err) {
 		s.timeouts.Add(1)
 		s.rejections.add(semanticReasonTimeout)
-		return SemanticLookupResult{TimedOut: true, Failed: true, Stage1: stage1}
+		return SemanticLookupResult{TimedOut: true, Failed: true, Stage1: stage1, Reason: "timeout"}
 	}
 	s.rejections.add(semanticReasonDependency)
-	return SemanticLookupResult{Failed: true, Stage1: stage1}
+	return SemanticLookupResult{Failed: true, Stage1: stage1, Reason: "dependency_error"}
 }
 
 type semanticCandidate struct {
@@ -1260,6 +1449,35 @@ func dominantRejectReason(tally [semanticReasonCount]int) int {
 		}
 	}
 	return best
+}
+
+// shortlistForRerank selects the candidates handed to the cross-encoder within
+// the configured rerank budget. Candidates arrive sorted by descending semantic
+// probability (the trailing sort in hybridCandidates), so this returns the first
+// k of them — the semantic top-k.
+//
+// 为什么只能是 top-k：最终融合分是 semantic × rerank（finalizeCandidates），
+// 而 rerank = rerankProbability(logit) 是 sigmoid，取值落在 [0,1]，所以
+// 融合分上界就是候选自己的 semantic。要在 k 个名额里保证「重排融合后的 top-1
+// 与全量池一致」是不可实现的：池子有 n > k 个候选时，任取一个 k 元子集 S，
+// 总能构造出让某个被丢弃候选的 semantic × rerank 超过 S 内所有候选的 rerank 组合，
+// 于是 shortBest ≠ fullBest。没有任何**只依赖 semantic**的选择规则能对全部
+// rerank 赋值保住 top-1（保持语义降序前缀还有一个额外好处：入参已经排好序，
+// 不必再算 rerank 也无法算——rerank 在 timedRerank 之后才被写入）。
+//
+// 已知代价：语义分不在前 k 的候选一次都不会被交叉编码器看到。缓解办法只有
+// 调大 rerank_candidates，而那是已被实测权衡掉的延迟取舍（见 config 注释里
+// r=2/3/5 的 Recall 与 P95 观测值），不在本函数内解决。
+//
+// 入参保持只读；返回的切片与入参共享底层数组，调用方不得再修改。
+func shortlistForRerank(candidates []semanticCandidate, k int) []semanticCandidate {
+	if k <= 0 {
+		return nil
+	}
+	if len(candidates) <= k {
+		return candidates
+	}
+	return candidates[:k]
 }
 
 // finalizeCandidates fuses the semantic probability with the reranker
@@ -2798,7 +3016,20 @@ func semanticDenseScore(query []float64, entry semanticEntry) float64 {
 	}
 	return clamp01(entry.DenseScore)
 }
+// clamp01 bounds a score to [0,1].  Any non-finite input (NaN, +Inf, -Inf)
+// maps to 0, i.e. "no evidence", matching rerankProbability's NaN handling.
+//
+// The explicit non-finite branch is load-bearing, not defensive padding: for
+// NaN both `v < 0` and `v > 1` are false, so the two range comparisons below
+// would return NaN unchanged and silently break the [0,1] invariant that
+// every caller's threshold comparison and sort relies on.
+//
+// +Inf deliberately maps to 0 rather than being clamped to 1: a score that is
+// not a real number must never be allowed to look like a perfect match.
 func clamp01(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
 	if v < 0 {
 		return 0
 	}
@@ -2903,6 +3134,7 @@ func (s *qdrantSemanticStore) search(ctx context.Context, q semanticEntry, vecto
 	var out struct {
 		Result struct {
 			Points []struct {
+				ID      string         `json:"id"`
 				Payload map[string]any `json:"payload"`
 				Score   float64        `json:"score"`
 			} `json:"points"`
@@ -2928,6 +3160,7 @@ func (s *qdrantSemanticStore) search(ctx context.Context, q semanticEntry, vecto
 			result.FenceRejected++
 			continue
 		}
+		e.ID = p.ID
 		e.DenseScore = p.Score
 		result.Items = append(result.Items, e)
 	}

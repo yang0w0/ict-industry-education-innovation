@@ -14,6 +14,178 @@ import (
 	"maas-smart-gateway/internal/config"
 )
 
+// serveLiveSubscriber streams one subscriber's independent view of a flight.
+// Writes happen only in this goroutine; the upstream producer only publishes
+// complete frames into the bounded cache journal.
+func (s *Server) serveLiveSubscriber(w http.ResponseWriter, r *http.Request, sub *cache.LiveSubscription, fields map[string]any, start time.Time, outcome string, headersPrepared bool) {
+	defer sub.Close()
+	if outcome == "MERGE_WAITER" {
+		fields["cache_status"] = cacheStatusMerged
+		s.recordHitMetrics(cacheStatusMerged, "merge")
+	} else {
+		fields["cache_status"] = cacheStatusMiss
+	}
+	fields["cache_outcome"] = outcome
+	if outcome == "MERGE_WAITER" {
+		fields["cache_layer"] = "merge"
+	}
+	fields["cache_delivery_mode"] = "live_fanout"
+	fields["delivery_mode"] = "live_fanout"
+	if !headersPrepared {
+		w.Header().Set("X-Cache-Status", fields["cache_status"].(string))
+		w.Header().Set(headerCacheOutcome, outcome)
+		w.Header().Set("X-Singleflight-Delivery-Mode", "live_fanout")
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache, no-store")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		fields["status"] = http.StatusInternalServerError
+		fields["error"] = "live fanout requires a flushing ResponseWriter"
+		s.logAccess(fields, start)
+		return
+	}
+	timeoutMS := s.cfg.Load().Cache.SingleflightSettings().SubscriberWriteTimeoutMS
+	controller := http.NewResponseController(w)
+	started := false
+	complete := false
+	frameCount := int64(0)
+	writeFrame := func(frame []byte) error {
+		if err := controller.SetWriteDeadline(time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)); err != nil {
+			return err
+		}
+		if !started {
+			w.WriteHeader(http.StatusOK)
+			started = true
+		}
+		n, err := w.Write(frame)
+		if err == nil && n != len(frame) {
+			err = io.ErrShortWrite
+		}
+		if err == nil {
+			flusher.Flush()
+		}
+		return err
+	}
+
+	for {
+		frame, ok, err := sub.Next(r.Context())
+		if err != nil {
+			if r.Context().Err() != nil {
+				fields["status"] = statusClientClosedRequest
+				fields["terminal"] = "client_canceled"
+				fields["delivery_complete"] = false
+			} else {
+				fields["error"] = err.Error()
+				fields["delivery_complete"] = false
+				if started {
+					// 错误帧构造失败时不写畸形帧（`data: ` 后跟空载荷会让 SDK 二次报错），
+					// 但这次失败不能没有遥测：原因并进既有 error 字段，状态码照下面口径记。
+					payload, marshalErr := json.Marshal(ErrorResponse{Error: APIError{Message: "上游流式响应不完整: " + err.Error(), Type: ErrTypeUpstream, Code: "upstream_stream_broken"}})
+					if marshalErr != nil {
+						fields["error"] = "上游流式响应不完整: " + err.Error() + "；构造错误帧失败: " + marshalErr.Error()
+					} else {
+						_ = writeFrame(append(append([]byte("data: "), payload...), '\n', '\n'))
+					}
+					// HTTP 头已随首帧提交（见上面的 writeFrame），线上的状态码改不动、只能是
+					// 200。访问日志的 status 与 requests_total 不跟着说谎：交付不完整一律记
+					// 502，与「响应头尚未提交」的分支同码，也与 delivery_complete=false 同口径。
+					fields["status"] = http.StatusBadGateway
+				} else {
+					WriteError(w, ErrGatewayInternal("流式响应未能完成"))
+					fields["status"] = http.StatusBadGateway
+				}
+			}
+			break
+		}
+		if !ok {
+			complete = true
+			fields["status"] = http.StatusOK
+			break
+		}
+		if err := writeFrame(frame); err != nil {
+			fields["error"] = "写 live fanout 响应失败: " + err.Error()
+			fields["delivery_complete"] = false
+			if r.Context().Err() != nil {
+				fields["status"] = statusClientClosedRequest
+				fields["terminal"] = "client_canceled"
+			} else {
+				// 同上：响应已开始而交付不完整（写超时/短写），不得记 200。
+				fields["status"] = http.StatusBadGateway
+			}
+			break
+		}
+		frameCount++
+		if frameCount == 1 {
+			at := time.Now()
+			fields["cache_first_frame_unix_ns"] = at.UnixNano()
+			fields["ttft_ns"] = at.Sub(start).Nanoseconds()
+			// 只有"本次请求自己没有跑后端"的交付才允许把样本归入 cache 后端：合并等待者
+			// 回放的是另一次生成的 prefix/tail，而 leader 的直播交付（outcome=MISS）背后
+			// 是真实后端实例，写 cache 会把后端样本记进缓存组（见 docs/interfaces/api.md
+			// 的「TTFT 残差反馈 M7」：不得把样本归入 cache 后端）。
+			if outcome == "MERGE_WAITER" {
+				fields["ttft_metric_backend_id"] = "cache"
+			}
+		}
+		if !fieldsBool(fields, "cache_first_visible_seen") && sseFrameHasVisibleContent(frame) {
+			at := time.Now()
+			fields["cache_first_visible_seen"] = true
+			fields["cache_first_visible_unix_ns"] = at.UnixNano()
+			fields["first_visible_ttft_ns"] = at.Sub(start).Nanoseconds()
+		}
+	}
+	fields["sse_frame_count"] = frameCount
+	if complete {
+		fields["delivery_complete"] = true
+	}
+}
+
+func fieldsBool(fields map[string]any, key string) bool {
+	v, _ := fields[key].(bool)
+	return v
+}
+
+func sseFrameHasVisibleContent(frame []byte) bool {
+	var data []byte
+	for _, line := range bytes.Split(frame, []byte("\n")) {
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if bytes.HasPrefix(line, []byte("data:")) {
+			value := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
+			if len(data) > 0 {
+				data = append(data, '\n')
+			}
+			data = append(data, value...)
+		}
+	}
+	if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
+		return false
+	}
+	var payload struct {
+		Choices []struct {
+			Delta struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"delta"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return false
+	}
+	for _, choice := range payload.Choices {
+		var text string
+		if json.Unmarshal(choice.Delta.Content, &text) == nil && text != "" {
+			return true
+		}
+		var parts []json.RawMessage
+		if json.Unmarshal(choice.Delta.Content, &parts) == nil && len(parts) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // 缓存状态取值。会写入响应头 X-Cache-Status 与访问日志的 cache_status 字段。
 //
 // 之所以要区分这么多种"未命中"：压测报告需要解释"缓存为什么没起作用"。
@@ -31,6 +203,10 @@ const (
 // 允许调用方显式绕过缓存的请求头。
 // 典型用途：前端的"重新生成"按钮，或压测脚本构造的对照流量。
 const headerCacheControl = "X-Cache-Control"
+
+// headerCacheOutcome separates stored reads from singleflight waiters while
+// preserving the established X-Cache-Status values.
+const headerCacheOutcome = "X-Cache-Outcome"
 
 // headerSemanticQueryMS is emitted only after an L3 lookup. It carries a
 // rounded duration, no prompt/candidate data, and lets the independent
@@ -121,6 +297,7 @@ func (s *Server) recordCacheHit(
 	w http.ResponseWriter,
 	requestID string,
 	wantStream bool,
+	outcome string,
 ) {
 	// cache_status 必须在**任何提前返回之前**写入 fields。
 	//
@@ -129,19 +306,35 @@ func (s *Server) recordCacheHit(
 	// cache_status="disabled"，而 /debug/cache 统计的命中数却正常。
 	// 结果是"缓存统计说有命中，但指标里看不到命中"——
 	// 对账不上，排查方向会被完全带偏。这类不一致必须在源头消除。
-	fields["cache_status"] = cacheStatusHit
+	status := cacheStatusHit
+	if outcome == "MERGE_WAITER" {
+		status = cacheStatusMerged
+	}
+	fields["cache_status"] = status
+	fields["cache_outcome"] = outcome
 	fields["cache_layer"] = lookup.Layer
 	fields["cache_age_ms"] = time.Since(lookup.Entry.StoredAt).Milliseconds()
 
 	// 命中路径与合并路径都走这里，统一记录指标。
-	s.recordHitMetrics(cacheStatusHit, lookup.Layer)
+	s.recordHitMetrics(status, lookup.Layer)
 
 	contentType := lookup.Entry.ContentType
 	if contentType == "" {
 		contentType = "application/json; charset=utf-8"
 	}
 
-	w.Header().Set("X-Cache-Status", cacheStatusHit)
+	w.Header().Set("X-Cache-Status", status)
+	w.Header().Set(headerCacheOutcome, outcome)
+	mode, _ := fields["cache_delivery_mode"].(string)
+	if mode == "" {
+		mode = "complete_replay"
+	}
+	fields["cache_delivery_mode"] = mode
+	fields["delivery_mode"] = mode
+	w.Header().Set("X-Singleflight-Delivery-Mode", mode)
+	setUnixTimeHeader(w.Header(), "X-Cache-Join-Enter-Unix-Ns", fields["cache_join_enter_unix_ns"])
+	setUnixTimeHeader(w.Header(), "X-Cache-Join-Wake-Unix-Ns", fields["cache_join_wake_unix_ns"])
+	setUnixTimeHeader(w.Header(), "X-Cache-Leader-Complete-Unix-Ns", fields["cache_leader_complete_unix_ns"])
 	w.Header().Set("X-Cache-Layer", lookup.Layer) // 命中即代表"零后端开销"，把缓存年龄一并回传，便于调用方判断新鲜度。
 	w.Header().Set("Age", itoa64(int64(time.Since(lookup.Entry.StoredAt).Seconds())))
 
@@ -154,17 +347,61 @@ func (s *Server) recordCacheHit(
 	// 一个 stream=true 的客户端会收到 Content-Type: application/json 的
 	// 完整对象，SDK 按 SSE 解析时直接报错。
 	if wantStream {
-		replayAsStream(w, contentType, lookup.Entry.Value)
+		firstWriteAt := time.Time{}
+		err := replayAsStream(w, contentType, lookup.Entry.Value, func() {
+			if firstWriteAt.IsZero() {
+				firstWriteAt = time.Now()
+			}
+		})
+		if !firstWriteAt.IsZero() {
+			s.recordCacheTTFT(fields, start, firstWriteAt)
+			fields["cache_first_write_unix_ns"] = firstWriteAt.UnixNano()
+		}
+		if err != nil {
+			fields["error"] = "写缓存流响应失败: " + err.Error()
+			fields["delivery_complete"] = false
+		}
 	} else {
 		w.Header().Set("Content-Type", contentType)
 		w.WriteHeader(http.StatusOK)
-		if _, err := w.Write(lookup.Entry.Value); err != nil {
+		err := writeCacheBody(w, lookup.Entry.Value, func() {
+			firstWriteAt := time.Now()
+			s.recordCacheTTFT(fields, start, firstWriteAt)
+			fields["cache_first_write_unix_ns"] = firstWriteAt.UnixNano()
+		})
+		if err != nil {
 			fields["error"] = "写缓存响应失败: " + err.Error()
+			fields["delivery_complete"] = false
 		}
 	}
 
 	fields["status"] = http.StatusOK
 	s.logAccess(fields, start)
+}
+
+func setUnixTimeHeader(h http.Header, name string, value any) {
+	if at, ok := value.(int64); ok && at > 0 {
+		h.Set(name, strconv.FormatInt(at, 10))
+	}
+}
+
+func (s *Server) recordCacheTTFT(fields map[string]any, start, firstWriteAt time.Time) {
+	fields["ttft_metric_backend_id"] = "cache"
+	fields["ttft_ns"] = firstWriteAt.Sub(start).Nanoseconds()
+}
+
+func writeCacheBody(w http.ResponseWriter, payload []byte, onFirstWrite func()) error {
+	n, err := w.Write(payload)
+	if n > 0 && onFirstWrite != nil {
+		onFirstWrite()
+	}
+	if err != nil {
+		return err
+	}
+	if n < len(payload) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 // recordHitMetrics 记录一次缓存命中的指标。
@@ -272,7 +509,14 @@ func (s *Server) fromTrustedProxy(r *http.Request) bool {
 		return false
 	}
 
-	host := clientIP(r)
+	// 只认 TCP 对端地址，绝不能用 clientIP(r)：
+	// clientIP 在没有 XFF 时才回落到 RemoteAddr，而 X-Forwarded-For 是
+	// 调用方可以任意伪造的头。拿它判断"是否来自可信代理"，等于让任何
+	// 持合法业务密钥的人自封为可信代理，再用 X-Tenant-Id 冒充任意租户。
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
 	for _, p := range proxies {
 		if p == host {
 			return true
@@ -343,13 +587,12 @@ func wantsBypass(r *http.Request) bool {
 // 这个取舍的代价是"命中缓存时没有逐 token 的流式体验"，收益是
 // 省掉一次完整推理。对一个以降低 TTFT 为目标的网关来说，
 // 一次性拿到全部内容在延迟上严格优于逐步生成，因此是划算的。
-func replayAsStream(w http.ResponseWriter, contentType string, payload []byte) {
+func replayAsStream(w http.ResponseWriter, contentType string, payload []byte, onFirstWrite func()) error {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		w.Header().Set("Content-Type", contentType)
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(payload)
-		return
+		return writeCacheBody(w, payload, onFirstWrite)
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -360,9 +603,27 @@ func replayAsStream(w http.ResponseWriter, contentType string, payload []byte) {
 	// 缓存中存的是完整的 OpenAI chat.completion 对象；
 	// 这里包成 chat.completion.chunk 形状，保持与真实流式一致的结构。
 	wrapped := wrapAsChunk(payload)
-	_, _ = w.Write(backendFormatSSE(wrapped))
-	_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	first := backendFormatSSE(wrapped)
+	n, err := w.Write(first)
+	if n > 0 && onFirstWrite != nil {
+		onFirstWrite()
+	}
+	if err != nil {
+		return err
+	}
+	if n < len(first) {
+		return io.ErrShortWrite
+	}
+	done := []byte("data: [DONE]\n\n")
+	n, err = w.Write(done)
+	if err != nil {
+		return err
+	}
+	if n < len(done) {
+		return io.ErrShortWrite
+	}
 	flusher.Flush()
+	return nil
 }
 
 // wrapAsChunk 把完整响应包装成单个流式分片。
@@ -458,16 +719,19 @@ type streamCollector struct {
 	// usageSeen 表示是否成功解析到 usage。
 	usageSeen bool
 
-	// timingsChunk 是流里**最后一个**带 `timings` 块的 data 行载荷原文
-	// （不含 `data: ` 前缀，不含行尾换行）。
+	// timingsChunk 是流里**最后一个**含 `timings` 的完整 SSE 事件 data 载荷。
 	//
 	// 为什么保留"最后一个"而不是第一个：实测 llama.cpp `:9101` 的 15 个 chunk 里
 	// **只有末块**（带 finish_reason 的那一个）携带 `timings`，中间块一个都没有。
 	// 取最后一次见到的，对"只在末块出现"与"每块都带且为累计值"两种后端都成立。
 	//
-	// 为什么不在热路径上直接解析：见 scanTimings 的说明——中间块不需要解析，
-	// 末块必须解析。
+	// 为什么不在热路径上直接解析：中间事件不需要解析，收尾时只解析一次。
 	timingsChunk []byte
+	// mockDiagnosticChunk preserves the distinct, explicitly Mock-only timing
+	// envelope. It must never be parsed as llama.cpp `timings`.
+	mockDiagnosticChunk []byte
+	sseLine             []byte
+	sseEventData        []byte
 }
 
 // newStreamCollector 创建收集器。
@@ -488,11 +752,52 @@ func (c *streamCollector) Write(p []byte) {
 		return
 	}
 	c.buf.Write(p)
-	c.scanUsage(p)
-	c.scanTimings(p)
+	c.sseLine = append(c.sseLine, p...)
+	for {
+		nl := bytes.IndexByte(c.sseLine, '\n')
+		if nl < 0 {
+			break
+		}
+		line := bytes.TrimSuffix(c.sseLine[:nl], []byte{'\r'})
+		line = append([]byte(nil), line...)
+		c.sseLine = append(c.sseLine[:0], c.sseLine[nl+1:]...)
+		if len(line) == 0 {
+			c.scanEventData(c.sseEventData)
+			c.sseEventData = c.sseEventData[:0]
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("data:")) {
+			value := line[len("data:"):]
+			if len(value) > 0 && value[0] == ' ' {
+				value = value[1:]
+			}
+			if len(c.sseEventData) > 0 {
+				c.sseEventData = append(c.sseEventData, '\n')
+			}
+			c.sseEventData = append(c.sseEventData, value...)
+		}
+	}
 }
 
-// scanTimings 记录流里最后一个携带 `timings` 块的 chunk。
+func (c *streamCollector) scanEventData(payload []byte) {
+	if len(payload) == 0 || bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
+		return
+	}
+	if !c.usageSeen && bytes.Contains(payload, []byte(`"usage"`)) {
+		prompt, completion, ok := parseUsage(payload)
+		if ok {
+			c.promptTokens, c.completionTokens, c.usageSeen = prompt, completion, true
+		}
+	}
+	if bytes.Contains(payload, []byte(`"timings"`)) {
+		c.timingsChunk = append(c.timingsChunk[:0], payload...)
+	}
+	if bytes.Contains(payload, []byte(`"mock_diagnostic"`)) {
+		c.mockDiagnosticChunk = append(c.mockDiagnosticChunk[:0], payload...)
+	}
+}
+
+// 完整 SSE 事件收齐后只保留最后一个携带 `timings` 的 data payload。
 //
 // ⚠️ **"末块必须被解析、中间块不需要"是刻意分开的两件事**，后来者不要为了
 // 省一次 `bytes.Contains` 把这里也短路掉：
@@ -502,52 +807,10 @@ func (c *streamCollector) Write(p []byte) {
 //	末块  ：`timings.predicted_n` 是 llama.cpp 上**唯一**可得的输出 Token 数
 //	        （它默认不发 `usage`），少了它整条纯解码 TPOT 链路就没有样本。
 //
-// 因此这里只做两件事：廉价预筛 + 保存原文。真正的解析发生在流式收尾
-// （`recordStreamMetrics`），每次请求**恰好一次**，而不是每块一次。
-func (c *streamCollector) scanTimings(p []byte) {
-	if !bytes.Contains(p, []byte(`"timings"`)) {
-		return
-	}
-	line := bytes.TrimSpace(p)
-	if !bytes.HasPrefix(line, []byte("data: ")) {
-		return
-	}
-	payload := bytes.TrimPrefix(line, []byte("data: "))
-	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
-		return
-	}
-	// 存副本：调用方给的切片在其下一次读取后不再保证有效。
-	c.timingsChunk = append(c.timingsChunk[:0], payload...)
-}
-
-// scanUsage 从单个分片里提取 usage。
-//
-// 只在尚未拿到 usage 时才解析：usage 通常只在最后一个分片出现，
-// 逐片做完整 JSON 解析会给流式路径增加不必要的开销。
-func (c *streamCollector) scanUsage(p []byte) {
-	if c.usageSeen {
-		return
-	}
-	// 快速预筛：包含 "usage" 才值得解析。
-	if !bytes.Contains(p, []byte(`"usage"`)) {
-		return
-	}
-	line := bytes.TrimSpace(p)
-	if !bytes.HasPrefix(line, []byte("data: ")) {
-		return
-	}
-	payload := bytes.TrimPrefix(line, []byte("data: "))
-	if bytes.Equal(payload, []byte("[DONE]")) {
-		return
-	}
-	prompt, completion, ok := parseUsage(payload)
-	if !ok {
-		return
-	}
-	c.promptTokens = prompt
-	c.completionTokens = completion
-	c.usageSeen = true
-}
+// 因此这里只做两件事：廉价预筛 + 保存原文。真正的解析发生在流式收尾，
+// 每次请求**恰好一次**，而不是每个事件解析一次。
+// Event data is joined with the SSE-required newline before JSON parsing so
+// valid payloads split across multiple data lines remain recognizable.
 
 // ExtractChatCompletion 从收集到的 SSE 文本中还原完整响应体。
 // 若无法还原（例如没有 content），返回 nil。

@@ -146,9 +146,9 @@ func TestReservedDecodeSlotsGiveLongClassesMoreRoom(t *testing.T) {
 // 这是"OFF 面行为不变"在这一维上的形式。
 func TestReservedDecodeSlotsDisabledWhenZero(t *testing.T) {
 	for _, b := range []AdmissionBudget{
-		{MaxDecodeStreams: 4},                  // 没配预留
-		{ReservedDecodeStreamsLong: 2},         // 没配上限（= 不限制）
-		{},                                     // 都没配
+		{MaxDecodeStreams: 4},          // 没配预留
+		{ReservedDecodeStreamsLong: 2}, // 没配上限（= 不限制）
+		{},                             // 都没配
 	} {
 		for _, c := range []OutputClass{OutputClassShort, OutputClassMedium, OutputClassLong, OutputClassXLong} {
 			if got := effectiveDecodeStreamLimit(b, c); got != b.MaxDecodeStreams {

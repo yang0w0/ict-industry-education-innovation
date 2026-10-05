@@ -11,6 +11,7 @@ package main
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -269,6 +270,22 @@ func TestServiceCurveStrategyNameMatchesRoutingEnum(t *testing.T) {
 	}
 }
 
+func TestApplyPredictionGuardConfigWiring(t *testing.T) {
+	sc := routing.DefaultConfig()
+	applyPredictionGuardConfig(&sc, config.RoutingPredictionGuardConf{
+		Enabled: true, Mode: "enforce", WindowSamples: 128, WindowTTLMS: 600000,
+		MinSamples: 24, UnderestimateQuantile: 0.95, FallbackUnderestimateMS: 80,
+		StaleAfterMS: 3000, StalePenaltyMS: 40, UncertaintyMS: 18,
+	})
+	pg := sc.PredictionGuard
+	if !pg.Enabled || pg.Mode != "enforce" || pg.WindowSamples != 128 || pg.WindowTTLMS != 600000 || pg.MinSamples != 24 || pg.UnderestimateQuantile != 0.95 || pg.FallbackUnderestimateMS != 80 || pg.StaleAfterMS != 3000 || pg.StalePenaltyMS != 40 || pg.UncertaintyMS != 18 {
+		t.Fatalf("M0 enforce parameters did not reach M7: %+v", pg)
+	}
+	if got := predictionGuardDescription(pg); got == "off" || !strings.Contains(got, "mode=enforce") {
+		t.Fatalf("enabled guard must be visible in startup description: %q", got)
+	}
+}
+
 // TestServiceCurveTierNamesMatchRoutingEnum 守住按档基线的档位名白名单。
 //
 // `routing.service_curve.baseline_*` 是按档位名查表的映射。档位名写错的后果是
@@ -311,6 +328,7 @@ func TestApplyServiceCurveConfigWiring(t *testing.T) {
 	slope := 0.0
 	tie := 0.0
 	applyServiceCurveConfig(&sc, config.RoutingServiceCurveConf{
+		DecodeExposureTraining:    true,
 		WindowSamples:             128,
 		WindowTTLMS:               &ttl,
 		MinSamples:                12,
@@ -327,6 +345,7 @@ func TestApplyServiceCurveConfigWiring(t *testing.T) {
 		BaselinePureTPOTP99MS:     map[string]float64{"short": 9, "long": 21},
 	})
 	if sc.ServiceCurve.WindowSamples != 128 || sc.ServiceCurve.MinSamples != 12 ||
+		!sc.ServiceCurve.DecodeExposureTraining ||
 		sc.ServiceCurve.KneeTolerance != 0.25 || sc.ServiceCurve.KneeFallbackStreams != 9 ||
 		sc.ServiceCurve.MaxAmplification != 2.5 || sc.ServiceCurve.TTFTBudgetRatio != 0.60 ||
 		sc.ServiceCurve.TPOTBudgetRatio != 0.75 || sc.ServiceCurve.GatewayDispatchOverheadMS != 3.5 ||

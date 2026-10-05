@@ -53,17 +53,19 @@ import (
 // TestTailGuardBoundedHoldEscapesPinnedFloor 是本次修复的**唯一主判据**。
 //
 // 场景完全按 F2 的实测指纹构造（见 _FINAL-REPORT.md §O.5 与 _b11_ratio_stats.py）：
-//   · 基线 = 11.172 ms（与配置里 `baseline_tail_by_instance.mock-a` 逐字同源）
-//   · 进入时的比值 0.9398（> trigger 0.85）⇒ 进入保护
-//   · 进入后比值保持在 **0.8324**，它落在实测 `slots==1` 那 897 行的
-//     [min 0.7496, max 0.8433] 区间内，且 **> recovery_ratio(0.70)**
-//   · 进入瞬间 inflight = 0（本用例不启动任何请求）⇒ 落点 = max(0, MinSlots) = 1
+//
+//	· 基线 = 11.172 ms（与配置里 `baseline_tail_by_instance.mock-a` 逐字同源）
+//	· 进入时的比值 0.9398（> trigger 0.85）⇒ 进入保护
+//	· 进入后比值保持在 **0.8324**，它落在实测 `slots==1` 那 897 行的
+//	  [min 0.7496, max 0.8433] 区间内，且 **> recovery_ratio(0.70)**
+//	· 进入瞬间 inflight = 0（本用例不启动任何请求）⇒ 落点 = max(0, MinSlots) = 1
 //
 // 断言链（每一环都可单独证伪）：
-//   (a) 进入保护，且落点恰为 MinSlots（**既有语义，不得改变**）
-//   (b) 最短保持时间内不得退出、槽位不得变化
-//   (c) **有界最长保持之内**（比值仍 > RecoveryRatio）不得提前放开
-//   (d) **超过有界最长保持必须退出，且槽位离开地板** ← 这一条在旧代码上**必然失败**
+//
+//	(a) 进入保护，且落点恰为 MinSlots（**既有语义，不得改变**）
+//	(b) 最短保持时间内不得退出、槽位不得变化
+//	(c) **有界最长保持之内**（比值仍 > RecoveryRatio）不得提前放开
+//	(d) **超过有界最长保持必须退出，且槽位离开地板** ← 这一条在旧代码上**必然失败**
 //
 // 旧代码为什么必然失败：退出条件只有 `ratio <= tg.RecoveryRatio`，
 // 而本用例全程 0.8324 > 0.70 ⇒ `GuardExits` 恒为 0、`Slots` 恒为 1（吸收态）。

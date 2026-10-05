@@ -237,6 +237,15 @@ type Decision struct {
 | `(Orchestrator) RunSemantic(ctx)` | 阻塞消费 L3 profile 队列；未启用时立即返回，由 M12 用根 `ctx` 启动 |
 | `(Orchestrator) ProbeSemantic(ctx)` | 启动前以无租户、无用户提示词的固定探针依次校验 Embedding、向量库 collection（**含向量维度**）与重排服务；不写入索引。失败必须阻止服务监听，运行期依赖异常仍按既定 failure-open 回源。 |
 
+`SemanticInput.Diagnostic` 是可选的请求级诊断接收器，默认 `nil`。非 nil 时，M8 追加入口、Stage 1、embedding、Qdrant、候选校验、rerank、判分和终结阶段；记录执行/跳过/失败状态与明确拒绝原因，向量只记维度和 SHA-256 摘要。诊断本身不触发额外网络调用，不改变排序、阈值、预算、回退或返回值。调用方必须将它限制在显式启用的 loopback `test-*` tenant/model 请求，不得记录凭据或非测试数据。`Stage1.enabled=false` 的事件状态必须是 `disabled`。
+
+```go
+type SemanticTrace struct { Stages []map[string]any }
+func (t *SemanticTrace) Add(stage string, fields map[string]any)
+```
+
+`Add` 只向当前调用的 trace 追加结构化阶段事件；nil receiver 不执行任何动作。该类型仅作请求内观察数据，不持久化、不共享跨请求。
+
 ```go
 type LookupResult struct {
     Hit       bool
@@ -459,20 +468,29 @@ const (
     JoinLeader        JoinStatus = iota // 本请求成为 leader，需自己执行后端调用，完成后调 Handle 的 Complete/Fail
     JoinWaiter                          // 加入已有调用，result 中已带结果
     JoinNotApplicable                   // 不参与合并，按普通未命中路径处理
+    JoinStoredHit                       // 初始 lookup miss 后、leader 创建前发现精确条目已提交
 )
 
 type JoinResult struct {
-    Status JoinStatus
-    Entry  *Entry       // 仅 JoinWaiter 时有值
-    Handle *JoinHandle  // 仅 JoinLeader 时非 nil
-    Err    error
+	Status       JoinStatus
+	Layer        string
+	DeliveryMode string // complete_replay / live_fanout / fanout_bypassed
+	Entry        *Entry
+	Handle       *JoinHandle
+	Subscription *LiveSubscription // 仅 JoinLive 的 live leader/waiter 有值
+	Err          error
 }
 ```
 
 | 接口 | 语义 |
 | --- | --- |
 | `(JoinHandle) Complete(value []byte, contentType string, bypassOnly bool)` | leader 成功后调用：写缓存并唤醒等待者 |
+| `(JoinHandle) CompleteUncacheable(err error)` | 上游完整但响应不能重建/超出 cache collector 上限时：不写缓存，live subscribers 正常结束，complete-replay waiters 重新处理 |
 | `(JoinHandle) Fail(err error)` | leader 失败后调用：唤醒等待者 |
+
+`JoinLive(ctx, key, cacheable, FanoutOptions)` 是显式 SSE 扩展：只在 M0 `cache.singleflight.delivery_mode=live_fanout`、请求可 flush 且请求为流式时调用。它返回 leader/waiter 的 `LiveSubscription`；`JoinHandle.Context()` 是 producer 所有的 context，最后一个 subscriber 离开或网关 shutdown 时取消。leader 通过 `PublishSSE(frame)` 发布**完整 SSE event frame**。subscriber 从 sequence 1 回放完整 prefix，再按顺序读取 live tail。达到 per-flight/global journal、queue、subscriber 或 active-flight 上限时，新请求退回 complete replay；已在流中的慢 subscriber 单独得到 resource-limit error 并摘除。订阅者网络写不得由 M8 执行。
+
+`Complete` 必须只在完整响应验证之后调用。M8 在 per-key lock 下执行 cache store 与 flight 删除；`Join` 在创建新 leader 前以同一 per-key lock 复检精确缓存，避免请求先 miss、后于前一 flight commit 才 Join 时再次生成。锁不跨 key 共用，外部 Store I/O 不持有 flight-map 全局锁。`Fail` / incomplete stream 不写入 Entry。
 
 **`Complete` 与 `Fail` 幂等互斥**，两者只有一个生效。这一点是必需的——请求路径上会同时存在「正常完成」与「提前返回兜底」两条收尾路径。
 
@@ -539,6 +557,23 @@ type StoreStats struct {
 | `MultiStore` | `multi` | 多层组合，额外提供 `Layers() []Store` |
 
 **Redis 键空间**：L2 的键前缀默认 `routecache:l2:`（`DefaultRedisKeyPrefix`），可用 `RedisStoreOptions.KeyPrefix` 覆盖。这与 M9 的 `routecache:affinity:` **不冲突**。
+
+**`RedisStoreOptions` 的连接参数**（2026-10-02 新增，配套 M0 新增的四个 `cache.l2` 配置键）：
+
+| 字段 | 对应 M0 配置键 | 兜底默认（`0` = 未配置） |
+| --- | --- | --- |
+| `DialTimeout` | `cache.l2.redis_dial_timeout_ms` | 2s |
+| `ReadTimeout` | `cache.l2.redis_read_timeout_ms` | 500ms |
+| `PoolSize` | `cache.l2.redis_pool_size` | 64（`DefaultRedisPoolSize`） |
+| `MinIdleConns` | `cache.l2.redis_min_idle_conns` | 2（`DefaultRedisMinIdleConns`） |
+
+**零值语义**：`<= 0` 一律按「未配置」走上面的兜底，因此**不写这些新键的旧配置，行为与改动前一致**（默认仍是 64 / 2 / 2s / 500ms；TTL 仍是 30min，既有 `ttl_seconds` 键未动）。负值由 M0 在加载阶段拒绝，装配层不会看到负值；`store_redis.go` 内部再兜一层，使直接构造 `RedisStoreOptions` 的调用方也拿不到负的超时或池大小。
+
+写超时 `WriteTimeout` 与 `ReadTimeout` **同值**（`redis.Options.WriteTimeout = readTimeout`），目前**不可单独配置**——若将来需要分开，须由 M0 新增键并在本表登记。
+
+**两个构造入口的差别（2026-10-02 登记）**：`NewL2Store(driver, addr, capacity, ttl)` 是「简单工厂」入口，签名里**没有**连接池与超时参数，因此走它的 `redis` 分支永远拿到上表的兜底值；要定制这四个参数只能经 `NewRedisStore(RedisStoreOptions)`。生产路径（M12 → `cache.New(Options{...})`）在 `driver=redis` 时直接调 `NewRedisStore` 并转交四个字段（`orchestrator.go:174-184`），所以四个新键在装配链上确实生效；`NewL2Store` 的 `redis` 分支目前只被测试覆盖（`cache_test.go` 的驱动选择用例）。
+
+兜底口径由 `resolveRedisOptions` 承担，并由 `internal/cache/store_redis_options_test.go` 的三条测试离线守着（不连 Redis）：`TestResolveRedisOptionsDefaults`（不写新键 == 旧默认）、`TestResolveRedisOptionsConfigured`（写了新键 == 配置值）、`TestResolveRedisOptionsNegativeFallsBack`（负值回落兜底）。**为什么把它抽成独立函数**：`NewRedisStore` 启动时必须 `PING`（连不上就失败），没有真实 Redis 的机器上无法验证「不写新键时取到什么值」。
 
 **提升职责边界**：`MultiStore` 只做无策略的逐层读写聚合，L2 命中时**不**自行回填 L1（`TestMultiStoreDoesNotBackfill` 守着）。条件提升只能经 `Orchestrator`，从而不会绕过频率门槛和 LRU 候选比较。
 
@@ -665,6 +700,9 @@ type CacheOutcomes struct {
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-02 | **L2 Redis 连接池与超时接入配置（修复铁律 6 违规；不改判定与路由口径）**。**(1) 缺陷**：`internal/cache/store_redis.go` 里 `dialTimeout = 2s` / `readTimeout = 500ms` / `TTL = 30min` / `PoolSize = 64` / `MinIdleConns = 2` 全是硬编码兜底，而 M0 的 `cache.l2` 只有 `redis_addr` / `redis_password` / `redis_db` **三个键**，这些值**没有任何配置入口**（违反 `AGENTS.md` 铁律 6：可调参数必须从 `config.Config` 读）。**(2) 改动**：`RedisStoreOptions` 新增 `PoolSize` / `MinIdleConns` 两个字段，并把原本写死在函数体里的 `DialTimeout` / `ReadTimeout` 兜底抽到 `resolveRedisOptions`；M0 新增 `cache.l2.redis_pool_size` / `redis_min_idle_conns` / `redis_dial_timeout_ms` / `redis_read_timeout_ms` 四键；M12 在 `cmd/gateway/main.go` 的装配点透传（`redis_*_timeout_ms` 按毫秒转 `time.Duration`）。**(3) 关键不可回退项（已守住）**：`<= 0` 一律按「未配置」走原兜底，因此**不写新键的旧配置行为与改动前逐位一致**（默认仍是 64 / 2 / 2s / 500ms；TTL 仍 30min，既有 `ttl_seconds` 未动）；负值由 M0 在加载阶段拒绝。**(4) 对外接口**：`Store` 接口签名未动（`Get` / `Set` / `Delete` 不加 ctx——那是 T3 的独立任务）；`DefaultRedisKeyPrefix` 与 TTL 语义未动；`redis_addr` / `redis_password` / `redis_db` 语义未动。新增字段见上文「对外接口 · 内置实现」的连接参数表（含写超时与读超时同值、不可单独配置的说明）。**(5) 验证**：`go build ./...` 退出 0；`go vet ./internal/config/ ./internal/cache/ ./cmd/gateway/` 退出 0；`go test -count=1 ./internal/config/ ./internal/cache/` 两个包均 `ok`、退出码 0——复核当次用时为 `ok maas-smart-gateway/internal/config 1.607s` 与 `ok maas-smart-gateway/internal/cache 26.445s`（单测耗时随机器负载波动，仅作复核凭据，不作性能指标）。新增两条回归测试：`internal/cache/store_redis_options_test.go`（3 条，**离线不连 Redis**——`NewRedisStore` 启动要 `PING`，无 Redis 的机器上根本测不到兜底口径，故把换算抽成无副作用的 `resolveRedisOptions` 再断言）与 `internal/config/l2_redis_tuning_test.go`（1 条，覆盖「不写新键 == 0」「写了新键 == 配置值」「负值加载失败」）。**(6) 未量化项**：新键的**取值是否合适**（64 连接 / 500ms 读超时在目标部署的并发量下是否够用）未做压测，本轮只解决「有配置入口」与「旧配置行为不变」。 |
+| 2026-10-02 | **L3 分数归一化的非有限数漏洞修复（判定层加固；不改阈值 / 权重 / 预算 / 默认值）**。**(1) 缺陷**：`clamp01`（`semantic.go:3029`）是分数归一化的唯一出口（`cosine` 的返回值与无向量时对 `DenseScore` 的兜底都经过它），但改动前它只有 `v < 0` 与 `v > 1` 两条判断——NaN 对两者都是 false，于是**被原样返回**，「分数已归一到 [0,1]」的声明在 NaN 上并不成立。**触发路径**：embedding 服务返回 NaN，或向量库里已存进 NaN / Inf（`Inf × 0` 同样得 NaN）。**(2) 修复**：`clamp01` 入口拦非有限数，`math.IsNaN(v) \|\| math.IsInf(v, 0)` 一律返回 0。选 0 而非夹取，是与 `rerankProbability`（`semantic.go:1605-1606`）的 NaN 处理保持一致——非有限数表示「没有证据」，**绝不能让 `+Inf` 看起来像完美匹配**，故 `+Inf` 归 0 而不是归 1。**(3) 原因函数对齐闸门**：`semanticDecisionReason`（`semantic.go:212`）与 `semanticRejectReason`（`semantic.go:1193`）原先用 `<`，与接受闸门（`semantic.go:991`，用 `>=`，NaN 天然 fail-closed）**不互补**：NaN 时两侧皆假，整数版把「分数没算成数」误报成 `low_margin`（按上表定义该值意为「间隔不足」，会把排查引向并不存在的知识库重复），字符串版更一路落到 `"accepted"`——**诊断记录说「接受」而实际决策是不命中**。现改为取反形式 `!(x >= T)`，两函数的判分边界与闸门严格互补。**(4) 对外接口无变化**：无签名 / 字段 / 错误码 / 副作用改动，上述三个函数均不导出。**语义上唯一可观测的差异**：非有限分数此前可能被记成 `low_margin` / `accepted`，现在一律记成 `low_score`——这是向本表 `low_score` 的定义收敛，不是口径变更。**(5) 验证**：`go vet ./internal/cache/` 退出 0；`go build ./...` 退出 0；`go test -count=1 ./internal/cache/...` 得 `ok maas-smart-gateway/internal/cache 26.486s`；新增 `internal/cache/semantic_numeric_guard_test.go`（7 条，含 64 组穷举断言「原因函数判低分 ⟺ 闸门拒绝」——用改动前的 `<` 实现跑会在 NaN 坐标上失败）。**(6) 未量化项**：真实 embedding 服务是否会产生非有限分数未做线上测量，本改动只保证「产生了也不会污染判定」。 |
+| 2026-09-30 | 新增有界 SSE `JoinLive` 协议；保留 `Join` / complete-replay 基线，明确 producer context、ordered prefix/tail、subscriber cancellation、active-flight/queue limits 与 commit/Join per-key serialization。 |
 | 2026-09-27 | **L3 改为两阶段（S0 精确层前置 → S1 纯本地候选规划 → S2 准入 → S3 原有四道门 → S4 分阶段延迟与答案漂移自证），并修正合并命中的统计口径。判定口径未变，仅改判定时机与代价。** ① **两阶段**：`lookup` 拆成「本地 `plan`」与「第二阶段」两段。第一阶段做围栏分桶 → 槽位取交集 → 关键词并集（CJK 用二元字符组）→ **既有的** `semanticSlotMismatch` 硬门，结论三态：`definite_miss`（确定无兼容候选，零网络回源，原因 `stage1_no_fence_entries` / `stage1_no_key_overlap`）/ `candidates`（有候选，把候选 id 集交给第二阶段）/ `escalate`（索引冷、索引过期、候选过宽、本地超预算四种情况退回单阶段行为）。**`escalate` 的存在是这套设计能保住召回的原因**：本地判不了的时候必须退回，而不是猜一个「不命中」。② **第一阶段零网络**：新增的 `semantic_stage1.go` 里不出现任何网络调用，单测用可数的依赖服务断言 embed / rerank / 向量库调用次数为 0。本地索引只保存键、关键词、槽位与 metadata，**不保存向量与答案**；跨副本条目由启动期与每 `index_refresh_ms` 一次 Qdrant `scroll`（`with_vector:false`）载入补齐，**载入失败不标就绪**。③ **第二阶段准入**：依赖熔断（连续 `breaker.failure_threshold` 次失败打开 `breaker.open_ms`，三态闭/开/半开）+ 剩余 deadline 门（`min_stage2_budget_ms`）+ 有界并发（`max_concurrent_queries`，`acquire_timeout_ms` 内拿不到槽位即回源，**绝不排队**）。三条拒绝路径各自进 `SemanticSkips`，**不计入 `lookups`**。④ **候选收窄**：第二阶段检索在既有 8 条 `must` 之后追加 `has_id` 收窄（向量库不支持时退回全量检索 + 本地后置收窄，等价于改造前，指标不会变差）；两条路径分别计 `stage2_narrowed` / `stage2_unnarrowed`。⑤ **S0 精确层前置**：`LookupSemantic(ctx, in, exact ...LookupResult)` 用**可变参数**接精确层结果，省略时 M8 由 `SemanticInput` 精确重建同一个键并复检 L1/L2 与版本围栏（`Promoted: true`，计 `exact_backfill`）。因此「L1/L2 先查」不依赖调用方配合，**M11 与既有 15 处测试调用点一行未改**。⑥ **口径修正（会影响历史数字）**：SingleFlight 等待者分支原先同时加 `hits` 与 `layerHits[1]`（L2），把「合并命中」记成了「L2 命中」。现改为记入新增的第三个槽 `layer_hits.MERGED`。`hits` 不变（合并对客户端确实是一次命中），因此 `hit_rate` 不变；但**合并量大的工作负载下 `layer_hits.L2` 会下降**——那是修正，不是回归。⑦ **统计**：`Stats` 新增 `outcomes`（七个互斥结局 + `l3_not_executed`）；`SemanticStats` 新增 `skips` / `stage` / `stage1_index` / `breaker_state` / `false_positives` / `false_positive_samples`（**只含哈希与分数**，铁律 8）/ `false_negative_sources`；`stage` 的四个 P95 **各配一个样本数**（`stage1_samples` 等）——样本为 0 时 P95 = 0 是「没测」而不是「很快」，单测双向守着。⑧ **答案漂移自证**：同一围栏、同一问题上「先回放 D1、随后回源得 D2 ≠ D1」即记一次 `false_positives` 并落一条只含哈希的样本。**局限已写进代码与文档：它发现不了「一直稳定地返回同一个错误答案」**，那只能由离线验收集承担。⑨ **failure-open 语义分级不变**：单次失败回源（L1）、连续失败熔断（L2）、到期放一条探测（L3）。**failure-open 只允许「少命一次」，永远不允许「返回一个不确定的答案」**——这条与既有契约一致，本轮未改。⑩ **新增 M0 配置键 13 个**（`cache.l3.stage1.*` × 7、`cache.l3` 准入 × 4、`cache.l3.breaker.*` × 2）并把 3 个既有键改值，见 `config.md` 的同日记录。⑪ **本模块未注册任何 Prometheus 指标名或标签值**（M2 边界不变）；分阶段延迟若要做成指标，由 M11 按 `FROZEN-INTERFACES.md` §7 的 `routecache_l3_query_latency_ms` 统一登记。⑫ **升级后需重建第一阶段索引**（本地索引为空时会持续 `escalate` 到第二阶段，行为保守、不会产生错答；warm-up 会自动补齐）。⑬ **判定口径回归证据**：同一份 576 行语料在改造前后逐项相同——`recall_blocked_n 38→38`、`negative_unenforceable_n 16→16`、`slot_identical_n 28→28`、`target_blocked_n 2→2`，`rule_impact` 完全相同。 |
 | 2026-09-27 | **登记四项「待上级裁决」的判定口径冲突（本轮一律按现状实现，未改任何口径）**：① `cache_layer` 是否改为**对称**口径——需求字面要求「任一不一致直接判不命中」，而实测（本轮 576 行语料）对称化 `newly_blocked_expected_hits=2` / `newly_blocked_hard_negatives=0`，即**只损失召回、拦不下任何一条硬负样本**，且 `cache.md` 记录了方向性口径修掉的一个真实错答（条目写 L2、查询省略层级必须放行）。本轮保持方向性。② `entity` / `magnitude` / `rate` 的「一侧缺失」是否也算冲突——实测对称化分别为 `+2 阻断命中 / 0 硬负样本`、`+1 / 0`、`0 / 0`，本轮保持「仅两侧都出现且不一致才冲突」。③ 「输出约束」是否要新增**类型化槽位**（如 `output_format`）——现状只有 `ConstraintScope` 哈希围栏覆盖生成参数，无法区分「同一参数、不同输出形态」；新增槽位属判定口径变更并需要重建索引，本轮**不加**，建议先量化「同一参数、不同输出形态」的泄漏（`L3-EVAL.md` §5 对抗子集），若 ≥1 条错答再立项。④ 「不许降级成低置信命中」——现状**已经满足**：`score.slots` 是保留位、槽位只做硬门，不存在低置信命中。另需裁决：**L3 依赖（embedding / 向量库 / 重排）的熔断是否应由 M4 提供**（本轮实现的是 M8 自己的最小三态门；若判定应归 M4，须按铁律 4 在 `registry.md` 登记需求）。 |
 | 2026-09-27 | **上级裁决登记（四裁 + 一条精度修正）**。① **对称口径：维持现状不改。** 裁决采纳本模块的实测量化作为不改的依据——**对称化只损失召回**（`cache_layer` +2、`entity` +2、`magnitude` +1、`rate` 0 条阻断命中），**拦下的硬负样本为 0 条**。上面第 ①②条待决项据此**关闭**。② **L3 熔断归属：本轮保留 M8 的最小三态门**，裁决理由：M4 管的是**注册后端实例**，L3 的三个依赖（embedding / 向量库 / 重排）不是后端实例，硬塞进 M4 会改变 M4 的语义边界。本条**登记为已知偏差**，并按铁律 4 在 `docs/interfaces/registry.md` 的「变更记录」登记一条**给未来轮次的需求**（「L3 依赖的就绪/熔断是否收口 M4」）；**本轮不动 M4 的实现**。③ **`BreakerState` 保持 0/1 整数，不做三态枚举**：若 M11 要把 `SemanticStats.BreakerState` 暴露成指标，用 **Gauge + 整数**，**不加枚举标签**——避免为一个内部状态新增标签基数。要改枚举须留给后续轮次并先派单。④ **`semantic HIT 的 TTFT` 不新增 M11 字段**：判定路径走 CSV，`tools/loadgen` 的 CSV 已有 `cache_layer` 列，按它分段即可；新增字段属「为了好看而扩接口」，若后续确需指标再走 `FROZEN-INTERFACES.md` §7。⑤ **精度修正（对上级口径）**：命中路径 `internal/api/server.go:553-556` 走 `recordCacheHit` 后**提前 return**，不进入 `recordStreamMetrics`（`server.go:1714`），因此命中行访问日志里的 `tpot_ms` 是**「字段不存在」而不是字面 0**；分析侧必须排除的含义不变（命中行不得进 TPOT 分位），但「字面 0.000」的说法应更正为「字段缺失」。⑥ **新增登记一条契约偏差**：`Tuning.MinStage2Budget` 的零值归一化例外——`normalizeSemanticTuning` 对它用 `< 0` 而 `admitStage2` 判 `> 0`，于是「0 = 未配置」在该键上生效为**「这道门被关闭」**，与 `DefaultSemanticTuning()` 声称的 20ms 不一致（实测见「对外接口 · 构造」的例外表）。**本轮不擅自改行为**（改为 `<= 0` 会让门默认从关变开，是可测量的策略变更），已同步修正 `config.md` 与本文档措辞，并在 `REPORT.md` 上报待裁决。 |

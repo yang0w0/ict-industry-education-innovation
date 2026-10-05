@@ -34,6 +34,10 @@ func TestUpdateMetricsTreatsMissingFieldAsUnknown(t *testing.T) {
 	if s.BackendRunning != 7 || s.QueueDepth != 3 || s.GPUUsage != 0.42 {
 		t.Fatalf("值写入错误: %+v", s)
 	}
+	firstScrapeAt := s.MetricsScrapedAt
+	if firstScrapeAt.IsZero() {
+		t.Fatal("successful backend metrics update must record a scrape timestamp")
+	}
 
 	// 第二次采集：只有 GPU 解析出来（模拟指标名变了 / 部分端点异常）。
 	inst.UpdateMetrics(BackendMetrics{GPUUsage: Some(0.51)})
@@ -50,6 +54,9 @@ func TestUpdateMetricsTreatsMissingFieldAsUnknown(t *testing.T) {
 	// ...而且旧值不能被清零（清零会让忙碌节点看起来空闲）。
 	if s.BackendRunning != 7 || s.QueueDepth != 3 {
 		t.Errorf("未采集到的字段应保留旧值，实际 running=%d queue=%d", s.BackendRunning, s.QueueDepth)
+	}
+	if s.MetricsScrapedAt.Before(firstScrapeAt) || s.MetricsScrapedAt.IsZero() {
+		t.Errorf("successful partial scrape should advance backend scrape timestamp: first=%s next=%s", firstScrapeAt, s.MetricsScrapedAt)
 	}
 }
 
@@ -69,6 +76,9 @@ func TestUpdateMetricsPartialFieldsDoNotRaiseConfidenceWhenEmpty(t *testing.T) {
 	after := inst.Snapshot().Signals.MetricsConfidence
 	if after > before {
 		t.Errorf("空采集不应提升置信度：before=%v after=%v", before, after)
+	}
+	if got := inst.Snapshot().Signals.MetricsScrapedAt; got.IsZero() {
+		t.Error("an empty parse must not fabricate a successful scrape timestamp")
 	}
 }
 

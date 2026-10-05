@@ -14,8 +14,12 @@ package api
 // ---
 
 import (
+	"encoding/json"
+	"math"
+
 	"maas-smart-gateway/internal/metrics"
 	"maas-smart-gateway/internal/registry"
+	"maas-smart-gateway/internal/routing"
 )
 
 // DecodeObservation 是冻结 §1 定义的**唯一 TPOT 源**。
@@ -218,6 +222,118 @@ const (
 	decodeAnchorNone    = "none"
 )
 
+// serviceCurveTPOTSample 是 M7 服务曲线专用训练样本。它与兼容保留的
+// delivery-window TPOT 分开：只有后端明确给出的生成 TPOT 与输出量同时
+// 存在且一致时才有效。SSE 内容聚合方式不参与其计算。
+type serviceCurveTPOTSample struct {
+	DecodeMS float64
+	Output   int64
+	TPOTMS   float64
+	Source   string
+	Unit     string
+	Valid    bool
+	Reason   string
+}
+
+const serviceCurveTPOTContract = "completed_generation_v2"
+
+func newServiceCurveTPOTSample(t routing.PerRequestTimings, timingsKnown, usageSeen bool, usageOutput int) serviceCurveTPOTSample {
+	s := serviceCurveTPOTSample{
+		Source: "none",
+		Unit:   "ms/backend_output_token",
+		Reason: "backend_timing_unavailable",
+	}
+	if !timingsKnown {
+		return s
+	}
+	s.Source = "response.timings.predicted_per_token_ms"
+	if !t.PredictedNOk || !t.PredictedPerTokenMSOk {
+		s.Reason = "backend_timing_or_output_missing"
+		return s
+	}
+	s.Output = t.PredictedN
+	if t.PredictedN <= 1 {
+		s.Reason = "output_units_le_1"
+		return s
+	}
+	if t.PredictedPerTokenMS <= 0 || math.IsNaN(t.PredictedPerTokenMS) || math.IsInf(t.PredictedPerTokenMS, 0) {
+		s.Reason = "backend_timing_invalid"
+		return s
+	}
+	if t.PredictedMSOk {
+		windowFromPerToken := t.PredictedPerTokenMS * float64(t.PredictedN-1)
+		if t.PredictedMS <= 0 || math.IsNaN(t.PredictedMS) || math.IsInf(t.PredictedMS, 0) ||
+			math.Abs(t.PredictedMS-windowFromPerToken)/windowFromPerToken > 0.05 {
+			s.Reason = "backend_timing_window_mismatch"
+			return s
+		}
+	}
+	if usageSeen && int64(usageOutput) != t.PredictedN {
+		s.Reason = "output_units_mismatch"
+		return s
+	}
+	s.TPOTMS = t.PredictedPerTokenMS
+	s.DecodeMS = t.PredictedPerTokenMS * float64(t.PredictedN-1)
+	s.Valid = true
+	s.Reason = "ok"
+	return s
+}
+
+type mockDiagnosticTiming struct {
+	Contract           string  `json:"contract"`
+	GenerationComplete bool    `json:"generation_complete"`
+	DecodeWallMS       float64 `json:"decode_wall_ms"`
+	OutputWorkUnits    int64   `json:"output_work_units"`
+	OutputWorkUnit     string  `json:"output_work_unit"`
+}
+
+func newMockDiagnosticTPOTSample(payload []byte, usageSeen bool, usageOutput int) serviceCurveTPOTSample {
+	s := serviceCurveTPOTSample{Source: "none", Unit: "ms/mock_output_work_unit", Reason: "mock_diagnostic_unavailable"}
+	var env struct {
+		MockDiagnostic *mockDiagnosticTiming `json:"mock_diagnostic"`
+	}
+	if len(payload) == 0 || json.Unmarshal(payload, &env) != nil || env.MockDiagnostic == nil {
+		return s
+	}
+	m := *env.MockDiagnostic
+	s.Source = "response.mock_diagnostic.decode_wall_ms"
+	if m.Contract != "mock_decode_v1" || m.OutputWorkUnit != "mock_output_work_unit" || !m.GenerationComplete {
+		s.Reason = "mock_diagnostic_contract_mismatch"
+		return s
+	}
+	if m.OutputWorkUnits <= 1 || m.DecodeWallMS <= 0 || math.IsNaN(m.DecodeWallMS) || math.IsInf(m.DecodeWallMS, 0) {
+		s.Reason = "backend_timing_invalid"
+		return s
+	}
+	if usageSeen && int64(usageOutput) != m.OutputWorkUnits {
+		s.Reason = "output_units_mismatch"
+		return s
+	}
+	s.Output = m.OutputWorkUnits
+	s.DecodeMS = m.DecodeWallMS
+	// Mock's own contract times every modeled work unit, including the first;
+	// unlike llama.cpp, its measured window therefore contains N units.
+	s.TPOTMS = m.DecodeWallMS / float64(m.OutputWorkUnits)
+	s.Valid = true
+	s.Reason = "ok"
+	return s
+}
+
+func serviceCurveTPOTUnavailableReason(stream, complete, canceled, cacheReplay bool) string {
+	switch {
+	case cacheReplay:
+		return "cache_replay"
+	case canceled:
+		return "client_canceled"
+	case !stream:
+		return "not_streaming"
+	case !complete:
+		return "incomplete_stream"
+	default:
+		return "backend_timing_unavailable"
+	}
+}
+
 // publishDecodeObservation 把**同一个** DecodeObservation 分发到五个投影面。
 //
 // 这是冻结 §1"五处写入必须来自同一个不可变值"的唯一实现点。
@@ -254,11 +370,21 @@ func (s *Server) publishDecodeObservation(
 	fields["decode_observation_reason"] = obs.Reason
 	fields["tpot_caliber"] = caliberPureDecode
 	fields["tpot_pure_valid"] = obs.Valid
+	fields["visible_delivery_tpot_source"] = "gateway.first_visible_content_to_stream_end"
+	fields["visible_delivery_tpot_unit"] = "ms/output_unit_total_minus_one"
+	fields["visible_delivery_tpot_valid"] = obs.Valid
+	if obs.Valid {
+		fields["visible_delivery_tpot_ms"] = obs.TPOTPureMS
+		fields["visible_delivery_tpot_exclusion_reason"] = "not_used_for_service_curve_training_window_mismatch"
+	} else {
+		fields["visible_delivery_tpot_exclusion_reason"] = obs.Reason
+	}
 	if obs.DecodeMS > 0 {
 		fields["decode_ms"] = int64(obs.DecodeMS)
 	}
 	if obs.Valid {
 		fields["tpot_pure_ms"] = obs.TPOTPureMS
+		addTPOTPredictionResidual(fields, obs)
 	}
 
 	// ② Prometheus。
@@ -282,6 +408,22 @@ func (s *Server) publishDecodeObservation(
 	}
 }
 
+func addTPOTPredictionResidual(fields map[string]any, obs DecodeObservation) {
+	if fields == nil || !obs.Valid || obs.TPOTPureMS <= 0 {
+		return
+	}
+	cacheStatus, _ := fields["cache_status"].(string)
+	if cacheStatus == "HIT" || cacheStatus == "MERGED" || cacheStatus == "STORED_HIT" || cacheStatus == "MERGE_WAITER" {
+		return
+	}
+	predicted, ok := fields["predicted_tpot_ms"].(float64)
+	if !ok || predicted <= 0 {
+		return
+	}
+	fields["tpot_prediction_residual_valid"] = true
+	fields["tpot_prediction_residual_ms"] = obs.TPOTPureMS - predicted
+}
+
 // finalizeDecodeCaliber 保证**每一条**请求都带可判定口径的字段。
 //
 // 由 `logAccess` 在写出日志前调用一次（幂等：`fields["decode_observation"]`
@@ -297,6 +439,7 @@ func (s *Server) finalizeDecodeCaliber(fields map[string]any) {
 	if fields == nil {
 		return
 	}
+	s.finalizeServiceCurveTPOT(fields)
 	if _, ok := fields["decode_observation"]; ok {
 		return
 	}
@@ -314,6 +457,26 @@ func (s *Server) finalizeDecodeCaliber(fields map[string]any) {
 		// 只计数、不写两个耗时直方图：这里没有 DecodeMS。
 		s.metrics.RecordDecodeObservation(obs.Reason, backendID)
 	}
+}
+
+func (s *Server) finalizeServiceCurveTPOT(fields map[string]any) {
+	if _, ok := fields["service_curve_tpot_contract"]; ok {
+		return
+	}
+	stream, _ := fields["stream"].(bool)
+	cacheStatus, _ := fields["cache_status"].(string)
+	terminal, _ := fields["terminal"].(string)
+	status, _ := fields["status"].(int)
+	fields["service_curve_tpot_contract"] = serviceCurveTPOTContract
+	fields["service_curve_tpot_source"] = "none"
+	fields["service_curve_tpot_unit"] = "ms/backend_output_token"
+	fields["service_curve_tpot_valid"] = false
+	reason := serviceCurveTPOTUnavailableReason(
+		stream, false, terminal == "client_canceled" || status == statusClientClosedRequest,
+		cacheStatus == cacheStatusHit || cacheStatus == cacheStatusMerged || cacheStatus == "STORED_HIT" || cacheStatus == "MERGE_WAITER",
+	)
+	fields["service_curve_tpot_reason"] = reason
+	fields["service_curve_tpot_exclusion_reason"] = reason
 }
 
 // ------------------------------------------------------------------ 被冻结 §1 取代的旧计算点

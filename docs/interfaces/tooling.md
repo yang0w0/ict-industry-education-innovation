@@ -13,6 +13,8 @@
 | `tools/documents/`（含 `templates/`、`requirements.txt`） | ✅ 本模块 |
 | `tools/semantic-dataset/` | ✅ 本模块（语义缓存验收数据集的生成、校验与余弦分析；不参与网关运行时） |
 | `tools/semantic-eval/`（含 `main_test.go`） | ✅ 本模块（ECHO-32 黑盒验收器）。**补登记于 2026-09-25**：首次编写时漏列，它自 2026-09-23 起就属本模块 |
+| `tools/prediction-diagnostic/` | ✅ 本模块（固定后端服务曲线校准诊断；只调用 loadgen 与本地 Gateway/Mock，不 import `internal/*`） |
+| `experiments/` | ⚠️ 仅存放冻结输入、原始诊断日志和派生报告；工具写入自己的 run 子目录，不覆盖其他轮次或失败结果 |
 | `tools/structurecheck/`（含 `main_test.go`） | ✅ 本模块（治理工具，不是压测工具） |
 | `tools/README.md` | ✅ 本模块（模块说明与边界声明） |
 | `data/semantic-cache/` | ⚠️ 本模块工具的**输入数据集**。该目录本身属总纲列出的「非模块资源目录」（`data/` 无实现逻辑、不放接口文档）；数据集的生成源在 `tools/semantic-dataset/`，不要手工编辑 JSONL |
@@ -25,6 +27,51 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+### M14 审计准备（2026-10-04）
+
+新增 `tools/loadgen/protocol.go`、`protocol_test.go` 属本模块允许读写范围。接口测试只能认证映射、期限、取消、drain 和记录语义；扰动、基线资格与收益空间分别待运行裁定。
+
+| 参数 | 默认值 | 契约 |
+| --- | --- | --- |
+| `-direct-targets` | 空 | 逗号分隔的有序 HTTP(S) 后端 URL，仅用于固定轨迹；为空时仍调用 `-url`，不得自动将该入口认定为 D0 或 G0 |
+| `-direct-phase` | 0 | 计量段初相位，范围 `[0,n)` |
+| `-direct-warmup-phase` | 0 | 预热段初相位，范围 `[0,n)` |
+| `-request-timeout` | 2m | 每个逻辑请求的有限 context 期限，从实际开始执行算起；2m 只是工具保护默认值，正式 Mock 工况需预登记明确值 |
+
+目标映射为 `targets[((TraceRecord.I-1)%n+phase)%n]`。`I` 是原始轨迹的正整数唯一全局身份，允许不连续、不按编号排序；计划时刻必须非负且按文件顺序不递减。预热和计量均不重置 `I`，分别使用登记的初相位；manifest 保存两段实际编号列表。映射不读取执行顺序、响应速度、缓存结果或输出长度。单目标保持原地址选择，但新增期限、计时和 schema 已改变工具身份，历史成绩不自动继承。
+
+计时使用 Go 单调时钟差：`StartedAt` 在实际执行入口、构造请求体和获取连接之前；计划派发 `ScheduledAt` 不作为服务延迟起点。`dispatch_lag_ns` 是两者之差；`connection_wait_ns` 是 GetConn/GotConn 区间之和，包含连接获取、可能的建连/TLS 等开销，不能直接当作纯连接池排队。墙钟日期仅供审计，不跨进程相减归因。原始纳秒字段与事件观察标记分别保存，发生于同一计时刻的事件允许有效零值；旧首内容上界字段继续保留，不用上界冒充原始零时刻。
+
+客户端没有应用层重试，`client_attempts` 仅统计 `http.Client.Do` 调用，不能证明 transport 的实际线上发送次数，更不能证明网关后端调用次数。所有新行 `backend_attempts_known=false`，`backend_attempts` 为空；JSON 为 `null`。上游重试、回退、并行分发仍需 M11/M13 的可关联日志，不由 M14 推断。`run_id + trace_index` 为关联身份，请求头新增 `X-Loadgen-Run-Id`，沿用 `X-Trace-Index`；不改变 body、缓存键或路由输入，不声称当前网关已保存/转发新增头。
+
+Keep-alive、512/256 idle 连接、90s idle timeout 和禁用压缩保持不变；显式连接建立期限 5s，`MaxConnsPerHost=0`（无新增限制）。禁止自动重定向，3xx 原样作为失败响应审计；逐请求 deadline 同样覆盖响应体读取。请求超时为 `request_timeout` 且计失败，父运行取消为 `run_cancelled`，派发前取消为 `not_dispatched_cancelled` 且尝试为 0。每条计划轨迹保留一行，包括未派发任务；未派发 `started_at` 为空。轨迹末次输入后继续等待全部任务完成或有限期限触发，不在输入窗口末端截断在途请求。整体 `-trace-timeout` 是额外兜底，触发时仍保留全部审计行，不能用这种轮次认证完整基线。
+
+正式运行前写 `<csv>.manifest.json`（已有 CSV、summary 或身份文件拒绝覆盖）：包含 schema、随机 run ID、运行二进制 SHA256、构建信息、实际回放记录摘要、轨迹文件 SHA256、目标有序列表、两段编号/初相位、模型、期限与传输参数。原始文件 hash 与实际解析记录 hash 分开，运行身份不从历史标签推断。该 manifest 不自动冻结网关、后端、环境或官方工具；这些身份仍由实验协议补齐。直接调用 `Run/RunTrace` 且未给 CSVPath 时，身份仍在 Result 中，未写外部 manifest，不作为正式落盘准备完成的依据。manifest 不导出 API Key。
+
+`response_complete` 对流式要求完整读取、恰好一个有空行分隔的 DONE、DONE 后无数据事件、JSON 数据事件可解析；对非流式要求完整读取有效 JSON 且不超过 32MiB。它不保证答案正确或符合 OpenAI 全部 schema。`usage_observed` 与 `output_units_valid` 分开，后者要求显式非负整数 prompt/completion 字段；观察到的 0 不等于缺失。`client_tpot_state` / `generation_state` 使用 `valid`、`missing`、`not_applicable`；状态只是测量资格的一部分，正式统计还须检查 HTTP、成功、内容/输出与正确性门。HIT/MERGED 自身生成指标不适用，可空列不写 0。旧数值列保留兼容，不能脱离新增状态平均旧整列。
+
+Summary 新增 `protocol` 和 `protocol_audit`。审计分别报告全部/计量逻辑请求行、实际开始数、客户端 Do 次数、完整响应数、缺内容与缺/非法单位数、各终止状态，以及未知后端尝试数；不得用旧成功延迟分母替代完整审计分母。正确性仍需轨迹黄金标准或外部校验，不由该计数段认证。
+
+共同不确定性的判定对象为 `H=abs(L_on-L_off)-max(r*L_off,a)`，目标 `H<=0`；每次区间估计需联合处理 on/off 并重新计算预算，不能固定 off 点估计。这里不认证 bootstrap 或其他估计方法；轮次层次、时间相关、尾部分位样本精度、方法和水平需运行前登记。预先固定且全部必须通过的门禁与仅作诊断的指标分别列出，不能机械要求统一多重比较校正；允许挑选指标或重复择优报告会产生额外选择问题。接口测试通过、经验重复未超预算、等效性支持、基线合格与收益空间裁定分别登记，互不替代。
+
+
+
+### `prediction-diagnostic` — 有界服务曲线校准诊断
+
+该工具执行冻结的固定后端诊断矩阵，最多 2 个后端 × 3 个预先声明负载档位 × 2 次重复，共 12 runs；每 run 最多 300 条 measured requests。它必须在服务启动前冻结并哈希配置、轨迹、负载档位、预热、顺序、重复次数、有效性门和源码身份。快/慢节点分开运行；结论只适用于该固定后端与负载，不反推原多后端请求的反事实延迟。
+
+报告只对实际派发到目标后端的请求计算误差。CSV 的 client elapsed、Gateway access log 的 gateway elapsed、Mock `mock_request_stages` 的 backend elapsed 以同一 `request_id` 关联，但来自不同进程计时器，不能直接互减。Mock 输出量按 `mock_output_work_unit` 报告，不称 tokenizer token。无效、失败、取消、未完成和派发到其他节点的请求保留并单独计数；P99 只作最多 300 样本的诊断统计，不得声明稳定尾分位。
+
+#### Decode-load 单位对照与路由 A/B
+
+`run-decode-load-unit.ps1` / `analyze_decode_load_unit.py` 是独立实验入口，不改写既有轮次。`Prepare` 按各后端冻结到达率分别生成固定轨迹（含 16/64 输出分层与显式 warmup 边界），生成 shadow 与路由两档配置，并冻结源码/二进制哈希、独立 seed、运行顺序、负载、派发门及误差门槛；`Prediction` 先用同一请求的只读 shadow 读数比较旧/新预测与完成后的 Mock stage 真值。只有固定预测门通过，`RouteAB` 才允许按冻结的交错顺序运行最多 8 次双后端路由对照。所有 run、失败原因、逐请求输入日志、有效性与哈希证据都保存在新实验目录。Trace 模式下汇总的 `offered_rate` 与 `qps` 使用非 warmup 请求的客户端 `StartedAt` 间隔；`planned_trace_rps` 使用完整 trace 首末计划时间差。跨重复汇总 actual arrival rate 时，先分别计算各 run 的 measured 开始跨度，再合并有效请求数与跨度，不计 run 间空档。warmup 仍保存在 CSV，但不进 measured 吞吐或延迟分位数。预测误差改善不自动表示路由收益，Mock 结果也不表示真实模型达标。
+
+#### 未见 Mock 数据路由泛化
+
+`generate-routing-scenarios.py` 生成固定风险覆盖目录；`run-routing-generalization.ps1 -Stage Prepare` 生成独立 seed 的 trace、轮询/legacy/output_only 配置，构建并冻结源码、二进制、配置与轨迹哈希。`-Stage Run` 按预登记顺序运行两个拥塞代表场景 × 三种策略 × 两次重复；每 run 300+ measured 请求，缓存关闭，三方 request ID 与实际 Mock 输出对账，dispatch lag 与实际到达率作为有效性门。过门失败的 run 保留为 INVALID，不重跑。输出使用 Mock 专属 work unit；预测误差与实际路由结果分开分析。低负载 batching=none 检查使用独立有界验证，不混入正式 12-run 主矩阵。场景参数、允许退化范围和选择规则见实验目录 `FROZEN-DESIGN.md`。
+
+`run-routing-diagnostic-v3.ps1` 的 `Prepare` / `Smoke` / `Run` 执行 v8 修复诊断；同一入口逻辑的 `run-routing-diagnostic-v4.ps1` 执行 v9 P99 扩样。两者均直接按已分配端口生成四策略配置，检查源码、二进制、配置、轨迹及冻结设计哈希；四策略都须通过 16-work-unit HTTP Mock 生成 Smoke；Run 按计划到达时间派发 trace，客户端并发为 256。v8 为 2 场景 × 4 策略 × 2 重复（16 次）；v9 扩为 knee 每 run 3000、burst 每 run 2880 条测量请求，并各跑 3 次（24 次）；每次均有 200 条预热，遇首个 INVALID 停止、不补跑。端口占用检查基于 TCP listener 列表；readiness 核验后端模型身份与网关 readyz。正式路由对照关闭缓存和前缀复用。`analyze-routing-diagnostic-v3.py` 按 request ID 关联客户端、网关与 Mock 日志；TTFT 用首个可见内容，实际 MISS TPOT 用 completed Mock decode_wall_ms/output_work_units，预测误差只和已选后端的实测配对；另按后端、输出档、负载阶段生成预测误差和实际分布 CSV，并分别评估 v8 修复假设和 v9 稳定性门槛。v7、v8、v9 原始矩阵位于各自独立目录，不覆盖旧记录。v8 假设见 `experiments/MOCK-ROUTING-REPAIR-HYPOTHESIS-20261002.md`；v9 扩样规模、seed、运行次序与验收规则见 `experiments/MOCK-ROUTING-SAMPLE-EXPANSION-DESIGN-20261002.md`。
 
 ### `loadgen` — 主压测器
 
@@ -67,6 +114,10 @@
 | `-quiet` | false | 减少输出 |
 | `-out-dir` | 空 | 产物目录（**必须是绝对路径**）。留空时依次取 `MAAS_GATEWAY_ARTIFACTS_ROOT`、可执行文件同级的 `artifacts` 目录 |
 
+#### 缓存分类与 TPOT 分母
+
+`loadgen` 将 `STORED_HIT`、`MERGE_WAITER` 与后端生成请求分开。TTFT 按请求分类统计；TPOT 只对确实执行了本请求后端生成工作的 `MISS`、`BYPASS`、`DISABLED` 和无缓存头的直连 `NONE` 样本计算。缓存回放与合并等待者没有自己的模型解码阶段，必须从总体及分档 TPOT 分布中排除，不能以 0 代入。汇总 JSON 的缓存分桶、长度档和总体 TPOT 同时输出各自的 `n`；空分母输出 `n=0` 且统计值为 `null`，读取方不得把缺失观测当作零。未知缓存结果也不推断为模型解码。新增 `backend_generation_work` 汇总只统计这些后端生成类的完成请求数与实际 `completion_tokens`；旧 `tokens_per_sec` 保持其包含客户端收到的回放 token 量的响应吞吐口径。流式评测还要求恰好一个 `[DONE]`，且终止事件有空行分隔符、终止后没有数据帧；不满足时样本记为失败。
+
 #### 固定轨迹模式（推荐用于对照实验）
 
 | 参数 | 默认值 | 语义 |
@@ -75,7 +126,10 @@
 | `-trace-out` | 空 | **只生成**轨迹文件到该路径，不发压 |
 | `-trace-count` | 0 | 轨迹里计量段的请求条数（`0` = 按 `-rps × -duration` 推导） |
 | `-trace-seed` | 20260919 | 轨迹生成的**固定随机种子**（与墙钟无关）。它是「两面拿到逐字节相同的请求序列」得以成立的前提：换种子即换一批输入，对照实验两面必须用**同一个**种子 |
-| `-trace-timeout` | 30min | 轨迹回放的兜底超时。轨迹模式**不设窗口截断**，仅防单个请求挂死 |
+| `-length-order` | `legacy` | 固定轨迹长度档位顺序：`legacy` 保留原分配；`shuffled` 用固定 seed 打乱；`balanced` 尽量让每个长度档均匀落在 round-robin 的两类位置，并平衡计划 `max_tokens` 工作量 |
+| `-trace-timeout` | 30min | 轨迹回放的兜底超时。轨迹模式**不设窗口截断**，仅防单个请求挂死；汇总 OfferedRate/QPS 按非 warmup 样本实际 StartedAt 时间跨度计算，避免 warmup 与 drain 时间稀释 measured rate |
+
+轨迹回放为每条记录独立等待计划时刻，再进入 `-concurrency` 限定的 HTTP 并发槽。某条请求尚未完成时，不会阻止其他已到计划时刻的记录派发；并发槽不足造成的延迟仍记入 `dispatch_lag_ms`。请求数、计划时刻与最大 HTTP 并发语义不变。
 
 **为什么必须有轨迹模式**（它解决的是对照实验的合法性，不是性能）：
 
@@ -282,8 +336,8 @@ loadgen -trace-out <artifacts>/trace-mixlen-formal-r1.jsonl \
 | `backend_id` | 实际服务的实例（来自 `X-Backend-Id`） |
 | `cache_status` | 来自 `X-Cache-Status`（**大写枚举**） |
 | `status_code` | HTTP 状态码 |
-| `ttft_ms` | 首 Token 延迟（**毫秒**） |
-| `tpot_ms` | 每输出 Token 耗时（**毫秒**） |
+| `ttft_ms` | 首个非 `[DONE]` SSE 数据帧延迟（**毫秒**）。可能是仅含 role 的帧；非流式请求用总耗时 |
+| `tpot_ms` | 历史兼容的客户端正文帧间隔估算（**毫秒**），不能充当实际生成 TPOT |
 | `total_ms` | 总耗时（**毫秒**） |
 | `prompt_tokens` / `completion_tokens` | Token 数 |
 | `error` | 错误文本 |
@@ -305,7 +359,7 @@ loadgen -trace-out <artifacts>/trace-mixlen-formal-r1.jsonl \
 | `changed_slots` | 改动槽位清单（分号分隔） |
 | `answer_fingerprint` | **响应字节**的散列（非内容本身，脱敏），用于核对"命中的是不是同一份答案" |
 
-**追加列（2026-09-26，2 列，位置固定在上述 26 列之后，当前共 28 列）**：
+**追加列（2026-09-26，2 列，位置固定在上述 26 列之后，当时共 28 列）**：
 
 | 列 | 说明 |
 | --- | --- |
@@ -314,7 +368,42 @@ loadgen -trace-out <artifacts>/trace-mixlen-formal-r1.jsonl \
 
 **为什么这两列必须同行**：只记 `completion_tokens` 分不出"这条请求被允许输出多长"；只记 `max_tokens` 分不出"后端实际输出了多长"。而"长短请求分池"的每一句结论都要建立在这两个量的关系上（上限生效 = 分池的前提成立）。
 
-**当前按列名解析这份 CSV 的脚本**（都在 `tests/`，全部按列名取值、不按列位置，因此追加列不影响它们）：`preliminary-benchmark.ps1`（`warmup` / `in_flight` / `error` / `cache_status` / `trace_index`）、`p5-strict-pairs.ps1`（`cache_status` / `trace_index` / `ttft_ms` / `tpot_ms`）、`p5-strict-campaign.ps1`（同上加 `kind` / `dispatch_lag_ms`）。出图脚本 `tools/documents/make_result_figures.py` 用 `REQUIRED_COLUMNS` 校验必需列、把其余当可选列，因此同样兼容。**本轮追加的 2 列不需要改 `tests/` 下任何脚本**（`tests/` 属 M16，本轮未改动）。
+**追加列（2026-09-29，1 列，追加在全部既有列之后；当时共 29 列）**：
+
+| 列 | 说明 |
+| --- | --- |
+| `first_visible_content_ttft_ms` | 首个含非空 assistant `delta.content` / `message.content` 的帧相对请求开始时刻（毫秒）。role、响应头及空内容帧不算；非流式响应以正文完整可见时刻记录。与 `ttft_ms` 首数据帧口径分别统计。 |
+
+**追加列（2026-09-29，4 列，追加在当时既有列之后；当时共 33 列，M14 当前共 60 列）**：
+
+| 列 | 说明 |
+| --- | --- |
+| `cache_outcome` | 精确分类：`MISS`、`STORED_HIT`、`MERGE_WAITER`、`BYPASS`、`DISABLED`。与兼容字段 `cache_status`（`HIT` / `MERGED` 等）并列保留，禁止把 merge waiter 计作已存储命中 |
+| `cache_join_enter_unix_ns` | SingleFlight waiter 加入时刻，Unix 纳秒；仅 merge waiter 有值 |
+| `cache_join_wake_unix_ns` | waiter 被 leader 完成唤醒时刻，Unix 纳秒；仅 merge waiter 有值 |
+| `cache_leader_complete_unix_ns` | leader 完成并发布结果时刻，Unix 纳秒；merge waiter 与 leader 访问日志可用 |
+| `mock_decode_tpot_ms` | 实际 Mock TPOT：完整 `mock_decode_v1` 的 `decode_wall_ms / output_work_units`，单位 `ms/mock_output_work_unit`；不成立或缺诊断时不进入分布 |
+| `mock_decode_diagnostic_present` | 是否有和 usage 输出工作量相符的完整 Mock decode 诊断 |
+| `first_visible_ttft_upper_bound` | 同计时刻可见事件的旧保守上界标记；新增原始事件字段保留实际零值 |
+| `tool_schema`、`run_id`、`target_url` | `loadgen_m14_v1`、运行关联身份、逐请求静态目标 |
+| `scheduled_at`、`client_attempts` | 计划墙钟审计时间、客户端 Do 调用次数 |
+| `backend_attempts_known`、`backend_attempts` | 固定 false 与空值；不是一次后端调用 |
+| `request_state` | completed / failed / request_timeout / run_cancelled / not_dispatched_cancelled |
+| `first_frame_observed`、`first_content_observed` | 是否实际观察到首协议数据帧/首非空正文，与值是否为 0 独立 |
+| `usage_observed`、`output_units_valid`、`response_complete` | usage 事件、输出单位资格、响应读取/终止完整性 |
+| `first_frame_elapsed_ns`、`first_content_elapsed_ns` | 单调时钟原始事件耗时；未观察为空，观察到零写 0 |
+| `connection_wait_observed`、`connection_wait_ns` | 客户端 GetConn/GotConn 区间是否可测及纳秒累计值 |
+| `client_tpot_state`、`generation_state` | valid / missing / not_applicable，不代替正确性和完成门禁 |
+| `client_tpot_valid_ms`、`mock_decode_valid_ms_per_work_unit` | 有效值保留精度；missing/不适用留空，单位分别为 usage 单位与 Mock work unit |
+| `last_content_elapsed_ns`、`total_elapsed_ns`、`dispatch_lag_ns` | 最末正文、客户端总耗时、计划到实际执行差值的原始纳秒；不适用/未派发为空 |
+
+首次成功写出缓存响应 body 的时刻以 `cache_first_write_unix_ns` 写入网关访问日志；该时刻不重复写入 CSV，以避免把响应内发生的测量事件误认为客户端可见响应头。
+
+`-length-order balanced` 在 trace 中把每个长度档尽量均匀分配到 round-robin 的两类位置，并在满足档位数量约束下减小两边 `max_tokens` 工作量差；`shuffled` 则仅固定 seed 随机打乱。trace validator 会核对档位×RR 位置的计数与计划 token 工作量。CSV 新增列只追加在历史列之后，旧实验原始 CSV 不会被重写。
+
+汇总 JSON 中的 `tpot_ms` 仅使用有效 Mock decode 诊断，按 `decode_wall_ms / output_work_units` 计算；HIT 与 MERGE_WAITER 不参与。空分母为 `n=0`、值 `null`。`cache_delivery` 将 STORED_HIT 与 MERGE_WAITER 分开报告首可见内容交付时延，并单独报告可关联时的 SingleFlight 等待时长。`request_audit` 保留失败、在途、首可见内容缺失和诊断覆盖计数，`cache_outcome_counts` 统计所有非预热请求。轮次必须分别报告；有效性检查通过不等于性能达标。跨客户端、网关和 Mock 记录只按 request ID 关联。
+
+**当前按列名解析这份 CSV 的脚本**（都在 `tests/`，全部按列名取值、不按列位置，因此追加列不影响它们）：`preliminary-benchmark.ps1`（`warmup` / `in_flight` / `error` / `cache_status` / `trace_index`）、`p5-strict-pairs.ps1`（`cache_status` / `trace_index` / `ttft_ms` / `tpot_ms`）、`p5-strict-campaign.ps1`（同上加 `kind` / `dispatch_lag_ms`）。出图脚本 `tools/documents/make_result_figures.py` 用 `REQUIRED_COLUMNS` 校验必需列、把其余当可选列，因此同样兼容。追加列不改变既有列名与顺序。
 
 `dispatch_lag_ms` 是本工具最有价值的一列：它把「跟不上」变成可度量的量，而不是靠事后猜。
 
@@ -613,10 +702,16 @@ go run ./tools/structurecheck -root <绝对路径>
 | `MAAS_GATEWAY_CONFIG_PATH` | 结构示意图读取权重与阈值的 YAML（绝对路径；默认 `<项目根>/config/config.dev.yaml`） |
 | `MAAS_GATEWAY_CJK_FONT` | 出图中文字体文件（绝对路径；默认系统字体目录下的 `msyh.ttc` / `simhei.ttf`） |
 
+### Mock 缓存与流式回放诊断（2026-10-02）
+
+`experiments/MOCK-CACHE-STREAM-DIAGNOSTIC-20261002-v1/` 是独立的本地 Mock 诊断工具与证据目录。`run-path.py --prepare-only` 生成每个路径/重复项的隔离配置；冻结完成后以 `run-path.py --path <A-F> --repeat <n>` 执行单路径 HTTP 负载。工具仅调用本地 Gateway 与 Mock，不 import `internal/*`，每次使用独立端口、进程内 memory L2 和独立数据目录，不接触生产缓存。`freeze.py` 记录源码、二进制、配置与输入 SHA-256；`analyze-smoke.py` 校验响应层级与 request ID；`index-raw.py` 建立原始文件哈希索引。v1 的后续真实本地 L3 依赖启动尝试及其边界记录于 `experiments/MOCK-CACHE-STREAM-DIAGNOSTIC-20261002-v2-local-l3/`；只有 Qdrant 专属 collection 成功建立后才允许启动 D/E。
+
+六条路径和判据见该目录 `frozen-plan.json`。HTTP 必须由 `X-Cache-Layer` 区分 L1/L2/L3；普通 `HIT` 不足以判定层级。Mock 生成 TPOT 只能从完成的 `mock_request_stages.decode_wall_ms / output_work_units` 计算；缓存回放速率不得计作生成 TPOT。L3 启用时必须使用真实本地 embedding、reranker 与向量服务，或清楚标记成 Mock 依赖；依赖就绪失败的 D/E 不得产生性能结论。该工具没有路由、缓存策略或 Mock 参数调优能力。
+
 ## 禁止事项
 
 1. **不得让工具 import `internal/*`。** 工具必须能独立构建运行（`deploy/Dockerfile` 也按独立二进制构建它们）。需要共享逻辑时复制少量纯函数，不要引入依赖。
-2. **不得改 CSV 既有列的名与序。** 报告与校验脚本按列解析。新增信息**只能追加在最后**（与 `semantic-eval` 的逐请求 CSV 同一约定），且必须在同一次改动里更新本文档的「CSV 输出契约」表与「变更记录」，并核对 `tests/` 下解析它的脚本是否按列名取值（当前 3 个脚本与出图工具都是按列名，因此追加列安全）。当前列数：**28**（18 历史 + 8 于 2026-09-25 + 2 于 2026-09-26）。
+2. **不得改 CSV 既有列的名与序。** 报告与校验脚本按列解析。新增信息**只能追加在最后**（与 `semantic-eval` 的逐请求 CSV 同一约定），且必须在同一次改动里更新本文档的「CSV 输出契约」表与「变更记录」，并核对 `tests/` 下解析它的脚本是否按列名取值。当前列数：**60**（36 既有列 + 24 M14 追加审计列）。
 3. **不得让 `baseline` 变聪明。** 见上文。
 4. **不得在工具里硬编码本机路径。** 产物目录必须来自 `-out-dir` 或环境变量（CI 会扫描 `.py`/`.go` 里的盘符路径）。
 5. **不得手工编辑 `docs/deliverables/*.docx`。** 它是生成物，下次运行会覆盖。
@@ -635,8 +730,17 @@ go run ./tools/structurecheck -root <绝对路径>
 
 ## 变更记录
 
+2026-10-04：M14 接口准备新增稳定多目标直连、分段初相位、有限请求期限、禁止重定向、运行前工具 manifest、完整取消审计、独立事件有效性与可空指标。旧 36 列保持位置，新审计列追加。客户端尝试与后端尝试分层，后端次数未知；工具验证不认证扰动/基线/收益。补入 H 联合不确定性及固定全过门禁与选择偏差的边界。
+
+| 2026-10-03 | 验收指标口径：TTFT 主值用首个非空 `choices[].delta.content` 时间，role/响应头/空内容不计；`tpot_ms` 客户端帧间隔只保留为旧 CSV 兼容估算。实际 Mock TPOT 使用完整 `mock_decode_v1` 的 `decode_wall_ms / output_work_units`，单位 `ms/mock_output_work_unit`，HIT 与 MERGE_WAITER 不进 decode 分布；JSON 空分母为 `null`。新增 CSV `mock_decode_tpot_ms`、`mock_decode_diagnostic_present` 列，汇总保留失败、在途、缺可见内容、诊断覆盖及缓存结果分桶；每轮独立判读、有效性不代表性能达标。客户端/网关/Mock 联表只按 request ID。 |
+
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-01 | 修复固定轨迹派发的 worker 领取队头阻塞：每条记录按原计划时刻独立就绪，再受原 `-concurrency` HTTP 并发上限约束；端口占用和端点可达性由路由泛化 M14 runner 在启动前检查，启动后以 HTTP Mock 生成请求确认配置有效。 |
+| 2026-10-01 | 新增 `tools/prediction-diagnostic/` 固定后端校准工具及契约：Prepare 冻结来源/配置/轨迹/负载计划哈希；Smoke 先验证 request ID、SSE、阶段日志和模拟输出工作量；Run 上限为 2 后端 × 3 负载 × 2 重复，每 run 最多 300 measured requests；分析仅对实际派发的后端请求配对预测与实测。不同进程计时不可直接相减，Mock 工作单位不称真实 tokenizer token，失败和无效数据保留。 |
+| 2026-09-30 | **修复 loadgen 评测闭环**：总体、缓存分桶与长度档 TPOT 只收录实际执行后端生成的 `MISS` / `BYPASS` / `DISABLED` / `NONE`；`STORED_HIT`、`MERGE_WAITER` 与未知结果不参与。新增各级 TPOT 样本数、零样本 `null` 和 `backend_generation_work` 工作量汇总；流式自检要求恰好一个且有完整空行分隔的 `[DONE]`。确定性测试覆盖 cache on/off、MISS、存储命中、合并等待、SSE 终止和请求分类。既有 CSV 列名与顺序不变。 |
+| 2026-09-29 | **固定 RR 长度分档并记录缓存合并生命周期**：新增 `-length-order` 的固定 shuffled/balanced trace；校验各档在 RR 两类位置的 request count、`max_tokens` 与观测 `completion_tokens` 工作量。CSV 末尾追加 `cache_outcome`（区分 `STORED_HIT` / `MERGE_WAITER`）及 Join enter/wake/leader complete Unix ns；首次成功写响应体时间进入访问日志。新增按 `trace_index` 配对 TPOT 汇总工具并按档分层。 |
+| 2026-09-29 | **区分首个 SSE 数据帧与首个可见 assistant 正文**：保留 `ttft_ms` 的首个非 `[DONE]` 数据帧语义，新增末尾列 `first_visible_content_ttft_ms` 记录首个非空 `delta.content` / `message.content` 的时延；TPOT 区间终点取最后一个可见正文帧，finish/usage-only 帧不延长 decode 区间。新增确定性时钟测试，既有 CSV 列名与顺序保持不变。 |
 | 2026-09-26 | **混合输出长度负载与轨迹（本模块 M14；未触碰 `internal/`、`services/mock-backend/`、`config/config.dev.yaml`、`bin/gateway.exe` 与 `tests/`）**。**动机**：上一轮压测的全部请求是**同一个长度**（客户端 `-max-tokens 256`，Mock `tokens_range=256,256`），而分池调度的命题恰恰是「长短请求互相干扰」——单一长度的负载里不存在"长请求"与"短请求"这两类对象，任何分池策略与不分池都测不出差别。**(1) 先对 `services/mock-backend` 只读侦察并实测**（未改动它）：其长度生成是**先随机后截断**——`completionTokens = randInt(tokensMin, tokensMax)`，再 `if max_tokens < completionTokens { completionTokens = max_tokens }`，即 `实际输出 = min(随机, max_tokens)`。实测（每组 20 条，直连 Mock、不经网关）：`-tokens-min 20 -tokens-max 80` 下 `max_tokens=16 → 恒为 16`（20/20）、`32 → [23,32]`、`64 → [25,64]`、`96/192/384/1536 → 一律 [20,80]`（**上限完全不生效**，与不传同分布）；`-tokens-min 512 -tokens-max 1024` 下 `96/192/384/512` **逐条**等于上限。**结论：客户端 `-max-tokens` 只能向下截断，各档能被区分的前提是后端 `-tokens-min` ≥ 最大档上限**；截断减少的是真实 decode 工作量（`-tpot-ms 1` 时单请求总耗时 96→100ms、512→515ms 线性对应），不是只改标签。**(2) 新增三个参数**（参数总数 28 → **31**，主表 23 → 26）：`-length-mix`（各档占比，如 `short:0.3,medium:0.2,long:0.4,xlong:0.1`，每档可内联上限 `name:share:max_tokens`）、`-length-config`（档位表 JSON，给各档 `max_tokens`）、`-mock-status-url`（可选：发压前 GET 后端 `/admin/status`，用**实际** `tokens_range` 判定各档行为与两两重叠，并给出建议的 Mock 参数；只读一个 GET，不发推理请求）。**默认值保持历史行为**：`-length-mix` 默认空串 → 全部请求仍用 `-max-tokens`，轨迹里连 `length_tier` 字段都不出现；实测同一批参数在改造前后生成的轨迹 SHA-256 **逐字节相同**（2680 条、`0d83accf…`）。**(3) 档位上限不硬编码**：解析顺序为「`-length-mix` 内联 > `-length-config` 文件 > `DefaultLengthTiers()`」，默认值只由模块自己的 `Default*()` 构造器给出（铁律 6）；内置表 `short=96 / medium=192 / long=384 / xlong=1024` 与赛题分档口径（`<128` / `128~255` / `≥256` / 超长）对齐，落区间外时打印自查告警。**(4) 选档是纯函数**（`tierForIndex`，van der Corput 低差异序列按**请求序号**挑档，不消耗随机数、无状态、并发安全）：于是 ① 同种子两次生成逐字节相同；② **打开/关闭混合长度时 Prompt、System、顺序、`at_ms` 逐条完全不变**，差异只有 `max_tokens` 与 `length_tier`（实测 2680/2680 条 prompt 逐字节相同，差异字段仅这两个）——两份轨迹可逐条对照；③ 2400 条规模每档偏差 ≤ 2 条（实测计量段 30.04% / 19.96% / 40.04% / 9.96%）。闭环、开环、固定轨迹三条路径共用唯一的 `requestLength()`。**(5) 标记与产物**：`TraceRecord` 追加 `length_tier`（`omitempty`，故旧参数生成的轨迹文件逐字节不变、旧轨迹仍可回放）；CSV **追加 2 列** `length_tier` / `max_tokens`（18 + 8 + 2 = **28** 列，既有列名序未动，`tests/` 下 3 个脚本与出图工具都按列名取值，**无需改动**）；`*_summary.json` 新增 `length_mix` 段（每档 计划占比 / 上限 / 条数 / `pinned` / 实测 `completion_tokens` 的 min-p50-p95-max-mean / TTFT / TPOT，以及 `tiers_distinct` 与重叠档位对）；终端新增「按输出长度档位拆分」表与轨迹生成时的档位自查（含 `max_tokens` 与档位表逐条一致性核对）。**(6) 交付一份固定混合长度轨迹**（`-rps 4 -duration 10m -repeat-ratio 0.5 -dataset-size 10 -prefix-pool 4 -repeat-mode semantic -negative-share 0.1 -trace-seed 20260919 -length-mix short:0.3,medium:0.2,long:0.4,xlong:0.1`；产物在仓库外）：2680 条（预热 40 + 计量 2640），各档 806/534/1074/266 条（计量段 30.04% / 19.96% / 40.04% / 9.96%），每档 `max_tokens` 唯一取值 96/192/384/1024 且逐条与档位表一致，**prompt 字节重复 0**（唯一 2680/2680），两次生成 SHA-256 相同（`55f3d810…`）。**(7) 新增单测** `tools/loadgen/length_test.go`（22 个用例：默认禁用返回 nil、占比和/重复名/未知档位/上限相同等必须报错、占比精度 ≤ 2 条、`classifyLengthTier` 按实测口径锁定 pinned/capped/inert、按档汇总与"区间重叠即不可区分"判定、档位表 JSON 解析）。**(8) 发现的既有偏差（未改，按铁律 5 报告）**：上一条 2026-09-26 变更记录写「参数总数由 26 升为 27（主表 22 + 轨迹 5）」，但本文档两张参数表当时**实际列出 23 + 5 = 28 个**（与代码 `flag` 一致）；本条按代码与表格重新点数为 **28 → 31**，并在此如实更正上一行的计数。**(9) 实验前提（交给后续任务，本轮不跑压测）**：当前正在运行的两个 Mock 实例经 `/admin/status` 读到的真实参数是 **`tokens_range=256,256`**，在该参数下预检实测报出 `long↔xlong` 实际长度区间重叠（二者都是 `inert`、区间均为 `[256,256]`）→ **分池实验前必须把 Mock 换成 `-tokens-min 1024 -tokens-max 1024`**（与上一轮 `min=max=256` 同形态）；换成该参数后预检四档全部 `pinned`，并在独立探测实例上逐条实测 96/192/384/1024 恒等于上限。 |
 | 2026-09-26 | **重做 repeat 语料（锚点必须是真实不同的问题）+ 负载构成拆出「独立安全集」（本模块 M14；未触碰 `internal/`、`config/` 配置值与 `tests/`）**。**动机（上一轮正式重跑暴露的语料缺陷）**：旧锚点原句是 `高频问答第 %d 题：请简要说明该主题的三个要点。`——**只有题号不同**，"该主题"是个没有内容的占位符。`-dataset-size 10` 造出来的"10 个不同主题"其实是同一句话换编号，`expected_answer_id` 声称有 10 个不同答案而语料里没有 10 个不同的问题。**余弦实测对照**（bge-small-zh-v1.5，512 维，`127.0.0.1:18081`，10 个锚点两两 45 对）：**旧**锚点中位 **0.9641**（min 0.9440、max 0.9848、42/45 对 ≥0.95）；**新**锚点中位 **0.6268**（min 0.5232、max 0.7213、≥0.90 **0 对**）。旧语料里"**不同题**"的相似度甚至**高于**"同一题的改写"（同名对照实测 0.9405）——所以那轮报告里的"跨意图命中"里混着的是"同一问题换编号"，把它当成产品缺陷是过度声称。**(1) 锚点语料重做**：新增 `anchorSubjects`（16 类 × 16 条 = **256 个真实主题**：出行 / 医疗 / 报销 / 人事 / 办公 / 教育 / 居住 / 餐饮 / 购物 / 银行 / 保险 / 政务 / 通信 / 汽车 / 婚育 / 宠物休闲），主题文本直接进入锚点原句与全部三档改写模板（新增 `%s` 槽位），因此"锚点不同 ⇒ 问题不同 ⇒ 答案不同"。抽取按**跨领域散布**（先走类别、再走类内序号），`-dataset-size 10` 得到 10 个**不同领域**的主题而不是同一类里的 10 条。**主题长度上限 21 rune**（`anchorSubjectMaxRunes`）——Mock 的 `makeAnswer` 只取 user 消息前 40 个 rune 区分回答，锚点前缀占 19，越界会让两个不同主题得到逐字节相同的答案。**模板占位符校验**（`renderRewriteTemplate`）：渲染后反查文本是否含该题主题，不含则退回带主题的锚点核心句（漏 `%s` 不会报错，只会静默把所有题渲染成同一个问题，这正是旧缺陷的形态）。`rewrite_light` 池由 95 条改回 **96 条**（旧版剔除"引导语与收尾语都为空"那一条是因为它与旧锚点逐字节相同；新锚点带前缀，那一条反而是最该保留的样本）。**选材与 `newIntentSubjects` 分属不同领域族**（锚点取生活办事类、新请求取分布式系统机制），两池语义距离因而较大；**代价已写进文档**：本语料不能用来证明"跨领域的近似主题不会误命中"。**(2) 负载构成拆出独立安全集（新参数 `-negative-share`，默认 `-1` = 未启用、历史行为逐字节不变）**：历史口径下 `-repeat-ratio 0.5 -negative-ratio 0.2` 意味着真正语义改写只占总请求 `0.5 × 0.8 = 40%`（上一轮实测标称 repeat 50.6%、真正语义改写 40.6%，两个数谁做分母都能自圆其说）。新口径下硬负样本按 `-negative-share` **额外追加**、不占 `-repeat-ratio` 的份额，于是 `-repeat-ratio 0.5` 就是"真正语义改写占总请求 50%"；安全集条数 = `round(计量条数 × share)`，按 Bresenham 式**均匀插入**主序列（不是堆在尾部，否则"索引已被填满"这一状态只出现在后半段），计划间隔不变、总跨度按 `(N+M)/rps` 变长。参数总数由 26（主表 21 + 轨迹 5）升为 **27**（主表 22 + 轨迹 5）。**(3) 硬负样本的标注修正与新自查**：探针由 4 条扩到 **8 条**（新增 `slot_example` / `slot_order` / `slot_cost` / `slot_boundary`）；`slot_count_arabic` 与 `slot_count` **共享 `intent_id` 与 `expected_answer_id`**（两者问的是同一个问题——M8 的中文数词归一已把"五个要点"与"5 个要点"映射到同一槽位，互相命中是正确行为；旧版把它们当成两个 intent_id，于是 2026-09-25 那轮 51 条"跨意图"里 **50 条**是这个假阳性）；**每个（锚点题 × 探针）只发一次**（`negativeLayout` 先遍历探针再遍历题，任意长度的前缀都尽量铺满探针维度），安全集里不存在两条"问同一件事"的请求——上一轮 86 条"同意图复用"全部来自"同一探针的 8 × 8 个礼貌变体互相命中"，那些请求本就该互相命中，标成 `expected_l3_hit=false` 才是错的。`auditSemanticTrace` 新增**锚点语料自查**（主题去重数 / 超长主题数）与**安全集自查**（"只问一次"容量与实际重复数）。**(4) 新增计数 `unexpected_l3_on_anchor_answer`**（`semantics` 段，追加字段）：`unexpected_l3_cross_intent` 里**指纹属于 `anchor-*`（正常问题）**的子集，把"拿到了另一条同样不该命中的负样本的答案"（语料自污染）与"拿到了正常用户的答案"（真张冠李戴）分开——上一轮 137 条负样本命中里，这两类的实际数量是 136 与 **1**。**(5) 文档**：四象限表补 2a′ 行、写出 `unexpected_l3_cross_intent` 的三步确切定义与可逐行复算的口径、补**指纹分辨率边界**（Mock 只看前 40 rune，"指纹相同"≠"整段回答逐字节相同"）、补短回放自查清单、正式重跑建议参数改为新口径并保留历史口径示例。**CSV 列未变更**（仍是 18 历史列 + 8 追加列），`tests/` 下按列名取值的脚本无需改动。 |
 | 2026-09-25 | **压测轨迹的语义多样性与逐请求正确性标记改造（本模块 M14；未触碰 `internal/` 与 `tests/`）**。正式实验（10 分钟 × 3 轮、50% 语义改写 + 50% 新请求、2400 计量样本/面）跑完后暴露出三个轨迹/标记层面的缺陷，本轮一次修完。**(1) P0 · `new` 请求只有一个模板（最严重）**：旧文本是 `请分析下面这个新问题并给出结论。任务号 qXXXXXXX。`，1182 条全部相同、30 个字符里 21 个是公共前缀；语义模型看它们几乎是同一句话，**L3 消融实验里因此出现 1182 条 new 请求被命中**，污染了命中率与误命中率的解释——`kind` 因此不能当正确性黄金标准。现在改为**主题 × 分析任务**的组合式语料：16 个技术领域 × 16 个主题 = 256 个真实主题 × 12 种分析任务 = **3072 个语义不同的意图**，抽取按"主题慢轮转、任务分层"（连续两条主题必然不同，同一组合要过 3072 条才会重复）。**每次唯一**这一既有特性保持不变（固定种子的 8 位十六进制任务号，与轨迹序号双射，不触发任何敏感规则；刻意不用时间戳——19 位数字会命中银行卡号规则让新请求全部 BYPASS）。**余弦实测**（bge-small-zh-v1.5，512 维，`127.0.0.1:18081`）：`new × new` 702705 对，中位 **0.5780**、p95 **0.7469**、max **0.9462**，≥0.90 仅 **32 对**、≥0.95 **0 对**；最近邻中位 **0.8571**、≥0.95 **0 条**。对照旧模板（同一批 1186 条请求只把文本换回旧口径）：中位 **0.9275**、max **0.9990**、≥0.90 **604798 对（86%）**、最近邻 ≥0.95 **1183/1183 条**、≥0.99 30 条——缺陷被量化，改造把"近乎重复"从普遍现象压到零。同一锚点的改写成对余弦中位 0.8507（≥0.95 有 2485 对），**new 内部明显低于改写对**（0.5780 vs 0.8507）；三档改写的同档中位按幅度单调排序：light 0.8968 > medium 0.8444 > heavy 0.7715。**(2) P1 · 轨迹与 CSV 增加逐请求标记**：新增 `intent_id` / `expected_l3_hit` / `expected_answer_id` / `rewrite_kind` / `mutation` / `changed_slots` 六个 `TraceRecord` 字段，CSV 同步**追加 8 列**（`cache_layer` / `intent_id` / `expected_l3_hit` / `expected_answer_id` / `rewrite_kind` / `mutation` / `changed_slots` / `answer_fingerprint`）。**前 18 列的名与序未动**（2026-09-24 冻结列），`kind` 仍是 repeat/new 两值（硬负样本记 `repeat`，"该不该命中"由 `expected_l3_hit` 与 `rewrite_kind` 表达）。`answer_fingerprint` 是**助手回答内容**的散列（流式 = 逐片 `choices[].delta.content` 拼接、非流式 = `choices[].message.content`，SHA-256 前 16 位十六进制），只存散列不存正文，用于核对"命中的是不是同一份答案"。**刻意不散列原始响应载荷**：实测 Mock 的 SSE 信封带一个每次请求都不同的 `id`，按载荷散列时 88 条命中没有一条能与生成行对上（第一版的真实缺陷，已按内容改写）。**(3) P2 · 命中可归因**：只凭 `X-Cache-Layer: L3` 分不出"合理命中"与"误命中"；现在 loadgen 自己按 `expected_l3_hit × cache_layer × 指纹归属` 算出四象限并在结果与 `*_summary.json` 的 `semantics` 段报出：语义重复正确命中 / **不该命中却命中**（`unexpected_l3_hits`，按 `distinct` 与 `negative` 拆分，并再拆**跨意图误命中** `unexpected_l3_cross_intent` 与**同意图复用** `unexpected_l3_same_intent`）/ **命中后答案不一致**（`l3_hit_inconsistent`，指纹不在该 `intent_id` 真实生成过的集合里）/ 未命中正确回源（`expected_hit_no_cache`），并另给 `by_rewrite_kind` 的逐档命中分布。**(4) P2 · 对照样本**：新增 `-negative-ratio`（默认 0，仅在 `-repeat-mode semantic` 下生效），按比例生成**硬负样本**——同主题但改一个关键槽位（`slot_count` 中文数词 `三个→五个` / `slot_count_arabic` 阿拉伯数字 `三个→5 个` / `slot_target` `要点→主要风险` / `slot_polarity` 否定），与**新请求**一起构成"不该命中"的对照组；改写档位由 1 档扩为 3 档（`rewrite_light` 95 条/题、`rewrite_medium` 672 条/题、`rewrite_heavy` 480 条/题，逐条轮转），用于按**改写幅度**定位"哪些改写过不去"（正式实验实测 repeat 的 `semantic_margin` 中位仅 0.0172，门槛 0.05）。**(5) 轨迹自查加严**：字节唯一性覆盖整份轨迹；池子容量按**单题**抽取次数判定；新请求意图数必须等于新请求条数。实测抓到并修掉两处真缺陷：`rewrite_medium` 池里有一条问法与锚点原句逐字相同，与 `rewrite_light` 撞出 **70 组重复文本**（已把该问法移出 medium 池，池子由 768 改 672）；硬负样本原为 3 条固定文本，重复 **210 行**（已改为组合式）。修正后 2440 条正式轨迹（`-rps 4 -duration 10m -dataset-size 10 -prefix-pool 4 -negative-ratio 0.2`）**重复文本 0、池子无一绕回、1186 条新请求对应 1186 个唯一意图**，两次生成的 SHA-256 逐字节相同（`b9f94d2c…`）。**(6) 轨迹级 L3 实测（1 分钟门禁轨迹，enforce 期间回放，跑完已强制还原 shadow）**：`distinct`（新请求）**122 条 0 次 L3 命中**，四象限口径下"不该命中却命中"的 12 条**全部来自硬负样本**（`negative` 23 条命中 12 条），且 12 条全部是**跨意图**命中（返回的是对应锚点的答案）。按变异轴拆开看，根因被精确隔离：`slot_target`（`要点→主要风险`）**4/4 命中**、`slot_count`（中文数词 `三个→五个`）**7/10 命中**、`slot_count_arabic`（阿拉伯数字 `三个→5 个`）**1/7 命中**、`slot_polarity`（否定）**0/2 命中**——即**中文数词与通用名词的变异没被槽位硬门拦住，阿拉伯数字与否定被拦住了**。同一轮里还有 5 条改写命中返回了**硬负样本族的答案**（这些负样本自己成了索引里的竞争条目），22/95 条改写未命中（按幅度分：light 1/28、medium 5/35、heavy 16/32）。⚠️ **这一项是"未通过"的实测结果，不是成功**：新请求侧的误命中为 0，但**硬负样本对照没被拦住**，且该现象在本机 CPU 依赖服务（Qdrant + llama.cpp 版 embedding/reranker，非正式实验用的 TEI 镜像）上、单轮 n=23 的样本量下测到，**M8 复现前不得当作结论**。**(7) 未改的东西**：`internal/` 与 `tests/` 一行未动；`kind` 取值、既有 18 列、`-rps` 语义、开环路径的新请求唯一性口径（仍用墙钟后缀，保持被测试脚本依赖的 BYPASS 形态）全部保持不变。 |
@@ -649,6 +753,8 @@ go run ./tools/structurecheck -root <绝对路径>
 | 2026-09-23 | 新增 `semantic-eval` 与脱敏 holdout：利用 `X-Cache-Layer: L3`、`X-Semantic-Query-Ms` 计算 precision、误命中率、查询 P95 与冷态基线净收益；无真实双面服务结果不得标记通过。 |
 | 2026-09-23 | 决赛证据链口径冻结：新增精确响应 `HIT`、SingleFlight `MERGED` 与免后端推理三项定义；明确 TTFT/TPOT 独立归因和亲和消融必须多前缀。既有 CSV 列与 JSON 计数不变，避免破坏已有数据解析；解释层不得再把 `HIT + MERGED` 命名为缓存命中率。 |
 | 2026-09-23 | 同步 `loadgen` 参数文档与实现（铁律 3）：主表补 `-repeat-ratio`（默认 `0.5`，开环与轨迹两条路径共用，`deploy/docker-compose.yml` 的 demo profile 正在传它）；轨迹表补 `-trace-seed`（默认 `20260919`）并把轨迹表由两列升为三列（参数 / 默认值 / 语义），使 `loadgen` 全部 **25** 个参数（主表 20 + 轨迹 5）的默认值都进入契约（首次编写时只写了 23 个，`-repeat-ratio` 与 `-trace-seed` 漏登记）。同时核对 `-key`：默认值与实现一致（`sk-dev-local-only`，逐字节相同，git 历史中从未变更），本次**未**改动；仅记录一个易混点——`deploy/docker-compose.yml` 的 demo profile 会用 `${ROUTECACHE_API_KEY:-sk-docker-demo}` 覆盖它，故容器演示里的有效 Key 与默认值不同。 |
+| 2026-10-02 | 登记 `experiments/MOCK-CACHE-STREAM-DIAGNOSTIC-20261002-v1/` 隔离 Mock HTTP 诊断入口、六路径层级判据、源/配置/二进制冻结与原始哈希索引。L3 依赖就绪失败的路径必须保留为无性能结果；回放吞吐不可记作生成 TPOT。 |
+| 2026-10-02 | 补充 v2 本地真实 L3 依赖启动记录：embedding/reranker 实测就绪，隔离 Qdrant collection 建立失败；D/E 与性能矩阵仍不得启动，直到路径错误解决并重新冻结。 |
 | 2026-09-23 | 方案同步门禁新增 ECHO-32 的“决赛主线、当前未实现”状态断言，避免材料把实施计划写成已交付能力。 |
 | 2026-09-23 | 新增竞赛方案同步门禁：生成器写 `competition-plan-v1.3.sync.json` 记录来源与 Word 正文指纹；`verify_project_plan_sync.py` 校验缓存契约、生成源、DOCX 和旧表述，并由 CI 执行。 |
 | 2026-09-22 | 修复 D11：初赛压测 Mock 参数与统一实验基准 16 / 200 对齐；材料生成器同步改用「参数已统一、需留存快照」的表述。 |

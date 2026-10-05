@@ -740,6 +740,7 @@ func TestAdmissionPerInstanceInflightCapIsAtomic(t *testing.T) {
 		t.Fatalf("应为 并发上限/%s，实际 %s/%s", DimensionInflightRequests, out.Reason, out.Dimension)
 	}
 }
+
 // TestAdmissionTokenBudgetAllowsExactFit 验证 Token 维度的**边界口径**：
 // 「恰好用满」是允许的，只有**超出**才拒绝。
 //

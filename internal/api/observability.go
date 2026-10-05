@@ -41,6 +41,23 @@ func metricsCacheResult(state string) metrics.CacheResult {
 // panic 恢复后，指标都被记录一次。漏记会让 QPS 与错误率长期偏低，
 // 而监控数据偏低比偏高更危险——它会掩盖真实故障。
 func (s *Server) recordRequestMetrics(fields map[string]any, start time.Time) {
+	addTTFTPredictionResidual(fields)
+	if s.sched != nil && fields["ttft_prediction_residual_valid"] == true {
+		// Calibration must be keyed by the backend that generated the request.
+		// `ttft_metric_backend_id=cache` is the cache-write clock and must not
+		// turn a backend MISS into a synthetic "cache" residual bucket.
+		backend, _ := fields["backend_id"].(string)
+		if backend == "" {
+			backend, _ = fields["ttft_metric_backend_id"].(string)
+		}
+		class, _ := fields["output_class"].(string)
+		identityGeneration, _ := fields["backend_identity_generation"].(uint64)
+		if parsed, ok := routing.ParseOutputClass(class); ok {
+			if residual, ok := fields["ttft_prediction_residual_ms"].(float64); ok && backend != "" {
+				s.sched.ObserveTTFTResidual(backend, identityGeneration, parsed, residual)
+			}
+		}
+	}
 	if s.metrics == nil {
 		return
 	}
@@ -55,10 +72,19 @@ func (s *Server) recordRequestMetrics(fields map[string]any, start time.Time) {
 
 	s.metrics.RecordRequest(model, status, string(metricsCacheResult(cacheStatus)), stream, time.Since(start))
 
-	if backendID, ok := fields["backend_id"].(string); ok && backendID != "" {
-		if ttft, ok := fields["ttft_ms"].(int64); ok && ttft > 0 {
-			s.metrics.ObserveTTFT(model, backendID, string(metricsCacheResult(cacheStatus)),
-				time.Duration(ttft)*time.Millisecond)
+	backendID, _ := fields["backend_id"].(string)
+	if metricBackendID, ok := fields["ttft_metric_backend_id"].(string); ok && metricBackendID != "" {
+		backendID = metricBackendID
+	}
+	if backendID != "" {
+		ttftDuration := time.Duration(0)
+		if ttftNS, ok := fields["ttft_ns"].(int64); ok && ttftNS > 0 {
+			ttftDuration = time.Duration(ttftNS)
+		} else if ttft, ok := fields["ttft_ms"].(int64); ok && ttft > 0 {
+			ttftDuration = time.Duration(ttft) * time.Millisecond
+		}
+		if ttftDuration > 0 {
+			s.metrics.ObserveTTFT(model, backendID, string(metricsCacheResult(cacheStatus)), ttftDuration)
 
 			// ---- 冻结 §7：TTFT 维度的预测偏差 ----
 			//
@@ -68,11 +94,46 @@ func (s *Server) recordRequestMetrics(fields map[string]any, start time.Time) {
 			// 而那正是"预测很准"的图形特征——一个会导致错误结论的假象。
 			if tier, ok := metrics.NormalizeTier(decisionTier(fields)); ok {
 				if predicted, ok := fields["predicted_ttft_ms"].(float64); ok {
-					observePredictionError(s.metrics, metrics.KindTTFT, tier, predicted, float64(ttft), true)
+					observePredictionError(s.metrics, metrics.KindTTFT, tier, predicted, float64(ttftDuration.Milliseconds()), true)
 				}
 			}
 		}
 	}
+}
+
+// addTTFTPredictionResidual pairs the decision-time prediction with the
+// completed request's actual first-token time. Positive values mean the
+// predictor underestimated latency. Cache replay and merge waiters are
+// excluded because they did not execute this request on a backend.
+func addTTFTPredictionResidual(fields map[string]any) {
+	if fields == nil {
+		return
+	}
+	cacheStatus, _ := fields["cache_status"].(string)
+	if cacheStatus == "HIT" || cacheStatus == "MERGED" || cacheStatus == "STORED_HIT" || cacheStatus == "MERGE_WAITER" {
+		return
+	}
+	predicted, predictedOK := fields["predicted_ttft_ms"].(float64)
+	if !predictedOK || predicted <= 0 {
+		return
+	}
+	actual := 0.0
+	// Streaming backend requests expose first_visible_ttft_ns. `ttft_ns` on
+	// the cache tee is the first cache write, which may precede visible text.
+	if ns, ok := fields["first_visible_ttft_ns"].(int64); ok && ns > 0 {
+		actual = float64(ns) / float64(time.Millisecond)
+	} else if metricBackend, _ := fields["ttft_metric_backend_id"].(string); metricBackend != "cache" {
+		if ns, ok := fields["ttft_ns"].(int64); ok && ns > 0 {
+			actual = float64(ns) / float64(time.Millisecond)
+		} else if ms, ok := fields["ttft_ms"].(int64); ok && ms > 0 {
+			actual = float64(ms)
+		}
+	}
+	if actual <= 0 {
+		return
+	}
+	fields["ttft_prediction_residual_valid"] = true
+	fields["ttft_prediction_residual_ms"] = actual - predicted
 }
 
 // decisionTier 从请求级字段里取本次的输出长度档位。

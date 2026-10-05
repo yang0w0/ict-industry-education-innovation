@@ -78,6 +78,8 @@ param(
     [switch]$Open
 )
 
+. (Join-Path $PSScriptRoot 'compare-validity.ps1')
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -519,12 +521,14 @@ function Read-LoadgenSamples {
     $ttft = [System.Collections.Generic.List[double]]::new()
     $tpot = [System.Collections.Generic.List[double]]::new()
     $backends = @{}
-    $rows = 0; $hit = 0; $miss = 0; $failed = 0
+    $rows = 0; $hit = 0; $miss = 0; $failed = 0; $incomplete = 0; $dispatchLag = [System.Collections.Generic.List[double]]::new()
     foreach ($r in (Import-Csv -LiteralPath $CsvPath)) {
         if ($r.warmup -eq 'true') { continue }
         if (-not [string]::IsNullOrEmpty($r.error) -or $r.status_code -ne '200') { $failed++; continue }
+        if ([int]$r.completion_tokens -le 0 -or $r.in_flight -eq 'true' -or [double]$r.total_ms -le 0) { $incomplete++; continue }
         $rows++
         $ttft.Add([double]$r.ttft_ms)
+        if ($r.dispatch_lag_ms -ne '') { $dispatchLag.Add([double]$r.dispatch_lag_ms) }
         # tpot_ms 为 0 的是缓存回放：整段只有一个帧，本来就没有解码过程，
         # 让它进 TPOT 统计等于用"没解码"去拉低解码间隔。
         $t = [double]$r.tpot_ms
@@ -553,6 +557,8 @@ function Read-LoadgenSamples {
         hit      = $hit
         miss     = $miss
         failed   = $failed
+        incomplete = $incomplete
+        dispatch_lag_p95 = $(if ($dispatchLag.Count -gt 0) { Get-Quantile $dispatchLag.ToArray() 0.95 } else { [double]::NaN })
         backends = $backends
     }
 }
@@ -689,12 +695,14 @@ function Invoke-BaselineCompare {
                 ok        = $true
                 n         = $s.rows
                 failed    = $s.failed
+                incomplete = $s.incomplete
+                dispatch_lag_p95 = [double]$sum.trace.dispatch_lag_p95
                 hit       = $s.hit
                 miss      = $s.miss
                 ttft_p99  = [double]$sum.ttft_ms.p99
                 tpot_mean = [double]$sum.tpot_ms.mean
                 qps       = [double]$sum.qps
-                lag_p50   = [double]$sum.trace.dispatch_lag_p50
+                lag_p95   = [double]$sum.trace.dispatch_lag_p95
                 backends  = $s.backends
                 ttft      = $s.ttft
                 tpot      = $s.tpot
@@ -706,6 +714,14 @@ function Invoke-BaselineCompare {
     }
 
     $okRows = @($rows | Where-Object { $_.ok })
+    $validity = Test-CompareRoundSet -Rows $rows.ToArray() -Rounds $Rounds -Requests $Requests
+    if (-not $validity.valid -or $rows.Count -ne (2 * $Rounds)) {
+        return [pscustomobject]@{
+            ok = $false
+            reason = "比较无效：每个 face/round 必须恰好有 $Requests 个成功样本、零失败，且 dispatch-lag P95 ≤ 100ms；missing=$($validity.missing -join ','); invalid=$($validity.invalid -join ';')。原始 CSV/log 保留在 compare\\ 下。"
+            rounds_detail = @($rows)
+        }
+    }
     if ($okRows.Count -eq 0) {
         return [pscustomobject]@{ ok = $false; reason = '直连基线不可用：压测没有产出可用样本（见 compare\ 下的日志）。' }
     }
@@ -788,7 +804,7 @@ function Invoke-BaselineCompare {
                     ttft_p99 = $(if ($_.ok) { $_.ttft_p99 } else { [double]::NaN })
                     tpot_mean = $(if ($_.ok) { $_.tpot_mean } else { [double]::NaN })
                     qps = $(if ($_.ok) { $_.qps } else { [double]::NaN })
-                    lag_p50 = $(if ($_.ok) { $_.lag_p50 } else { [double]::NaN })
+                    dispatch_lag_p95 = $(if ($_.ok) { $_.dispatch_lag_p95 } else { [double]::NaN })
                 }
             })
         rounds_pct    = @($roundPct)

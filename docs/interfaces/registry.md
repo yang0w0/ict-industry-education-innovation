@@ -20,6 +20,10 @@
 
 ## 对外接口
 
+### 纯 Prefill 样本来源变更需求（登记，2026-10-02）
+
+M11 现有 `OnPrefillSample(alpha, ttftMS, promptTokens)` 接口签名保持不变，但调用方只有在获得有效的后端阶段观测时才调用；`ttftMS` 入参语义调整为**已单独观测的纯 Prefill 墙钟毫秒**，不再是首 Token 总耗时。任何无法区分后端 queue 与 prefill 的请求不产生该样本，保留未知状态，不推定为零。单位、EWMA 更新方式与有效性沿用现有定义。该信号只校准后续请求。
+
 ### 构造
 
 | 接口 | 语义 |
@@ -55,8 +59,8 @@
 | --- | --- | --- |
 | `OnRequestStart()` | M11 | 在途数 +1，总请求数 +1 |
 | `OnRequestEnd(alpha float64, ttftMS float64, failed bool)` | M11 | 在途数 −1，更新 EWMA |
-| `OnRequestDecode(alpha float64, tpotMS float64, completionTokens int)` | M11 | 记录一次成功请求的 **decode 阶段**观测：TPOT 与输出长度，更新 `EWMATPOTMS` 与 `LongRequestRatio`。**失败与取消的请求不得调用** |
-| `OnRequestDecodeUnit(alpha float64, tpotMS float64, completionTokens int, generatedChunks int64, fallbackTokensPerChunk float64)` | M11 | **`OnRequestDecode` 的单位修正版**（本次新增）：先跑一遍上面那两项观测（口径不变），再把块口径的瞬时 TPOT 折算成 **Token 口径**写入 `InstantTPOTToken*`。`generatedChunks > 0 && completionTokens > 1` 时用**实测**比值 `generatedChunks / (completionTokens − 1)`；否则若 `fallbackTokensPerChunk > 0` 按 1/该值折算并置 `InstantTPOTTokenDerived = true`；两者都不成立时**不写新信号**（既有块口径信号原样保留）。**它不改动任何既有字段的数值** |
+| `OnRequestDecode(alpha float64, tpotMS float64, completionTokens int)` | M11 | 记录一次成功请求的 **decode 阶段**观测：TPOT 与输出长度，更新 `EWMATPOTMS` 与 `LongRequestRatio`。M11 的 TPOT 只传经验证的 backend timings；缺少该来源时传 0，只更新输出长度。**失败与取消的请求不得调用** |
+| `OnRequestDecodeUnit(alpha float64, tpotMS float64, completionTokens int, generatedChunks int64, fallbackTokensPerChunk float64)` | M11 | 在上面两项观测之外，把块口径瞬时 TPOT 折算成 **Token 口径**写入 `InstantTPOTToken*`。`generatedChunks > 0 && completionTokens > 1` 时用比值 `generatedChunks / (completionTokens − 1)`；否则若 `fallbackTokensPerChunk > 0` 按 1/该值折算并置 `InstantTPOTTokenDerived = true`；两者都不成立时不写该新信号。服务曲线和 EWMA TPOT 不使用该块数估算 |
 | `OnRequestEndCanceled()` | M11 | 在途数 −1，**不计失败、不动 EWMA**。用于客户端主动断开 |
 | `MarkProbeSuccess(cfg BreakerConfig)` | M5 | 主动探测成功 → 可能关闭熔断 |
 | `MarkProbeFailure(cfg BreakerConfig, reason string)` | M5 | 主动探测失败 → 可能打开熔断 |
@@ -103,9 +107,9 @@ ticket.Advance(generatedTokens)            // 扣减剩余 + 更新瞬时 TPOT
 
 | 方法 | 谁调用 | 语义 |
 | --- | --- | --- |
-| `OnPrefillSample(alpha float64, ttftMS float64, promptTokens int)` | M11（**仅流式路径**） | 记录一次 prefill 观测，更新 `EWMAPrefillMSPerToken = EWMA(TTFT / promptTokens)`。任一入参 <= 0 表示本次无样本，不产生观测 |
+| `OnPrefillSample(alpha float64, ttftMS float64, promptTokens int)` | M11（仅有效阶段遥测） | 记录一次纯 prefill 观测，更新 `EWMAPrefillMSPerToken = EWMA(PurePrefillMS / M6估算promptTokens)`。无有效阶段数据不调用 |
 
-`OnPrefillSample` **只在流式路径上调用**：非流式请求拿不到真实的首 Token 时刻，传进来的"TTFT"其实是整段耗时，把它当 prefill 会系统性高估。
+`OnPrefillSample` 只接受明确分阶段的纯 Prefill ms；客户端首字总耗时不得直接当成纯 Prefill 样本。
 
 平滑口径与 `OnRequestEnd` / `OnRequestDecode` **逐一对应**：同一个 alpha（非法值兜底 0.2）、首个样本直接作为初值、样本数为 0 时上层不得把值当成 0 使用。
 
@@ -293,7 +297,7 @@ type TopologyDiff struct {
 | `DecodingTokens` + `DecodingTokensVal` | 个 | 当前正在生成的 Token 总数（后端采集）。三种后端实测都不暴露，通常为无效 |
 | `KVCacheUsage` + `KVCacheUsageVal` | 0~1 | KV Cache 使用率（后端采集） |
 | `BackendTPOTMS` + `BackendTPOTMSVal` | **毫秒** | **后端自报**的每输出 Token 耗时，由两次有效采集的区间增量得到 |
-| `EWMATPOTMS` | **毫秒** | **请求路径**观测的每输出 Token 耗时 EWMA。⚠️ M11 传给 M2 前要 `/1000` |
+| `EWMATPOTMS` | **毫秒/backend output token** | 请求完成后由 M11 使用有效的 `response.timings.predicted_per_token_ms` 更新；缺少明确后端计时不更新。⚠️ M11 传给 M2 前要 `/1000`。它不等同于首可见内容到流末的兼容交付窗口值 |
 | `EWMATPOTSamples` | 个 | **为 0 时上层不得把 `EWMATPOTMS` 当成 0 用**——那等于「每 Token 零耗时」= 无限快 |
 | `LastDecodeSampleAt` | 时刻 | 最近一次收到 **decode 阶段样本**的时刻。与 `LastSampleAt` 分开，理由见上文 |
 | `LongRequestRatio` | 0~1 | 长输出请求占比（EWMA）。阈值来自 `longOutputTokens` |
@@ -339,6 +343,8 @@ type TopologyDiff struct {
 | 字段 | 说明 |
 | --- | --- |
 | `ID` / `Model` / `URL` / `Weight` / `MaxCtx` | 静态拓扑信息 |
+| `BackendModel` / `Revision` | 对外模型当前映射的后端模型名与版本；空 `CacheRevision` 沿用 `BackendModel` |
+| `IdentityGeneration` | 注册中心为后端身份签发的单调代次。同 ID 的 URL、模型归属、`BackendModel` 或有效 `Revision` 改变，以及删除后重注册时递增；相同身份的 reload 保留。只用于隔离按后端训练的短期状态，不是对外模型版本号 |
 | `Healthy` | 主动探测结论 |
 | `Breaker` | `BreakerState` 枚举 |
 | `Signals` | 上表 |
@@ -416,6 +422,10 @@ func PureDecodeTPOTMS(pureTPOTMS float64, valid bool) (float64, bool)
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-02 | M11 纯 Prefill 样本改为来自有效阶段遥测，并以 M6 输入估算 token 数归一；总首字 TTFT 不再直接记为 Prefill 样本。 |
+| 2026-10-02 | 登记 M11 的纯 Prefill 样本输入约定：方法签名不变；样本须来自有效后端阶段遥测，入参为纯 Prefill ms，不再从首字总 TTFT 估算；无阶段信息不更新。 |
+| 2026-10-01 | 为避免不匹配的交付窗口样本经 M4 EWMA 再次进入 M7 冷启动回退，M11 现在仅用有效 `timings.predicted_per_token_ms` 更新 `EWMATPOTMS`；缺失时只保留输出长度更新、不写 TPOT。M4 方法签名与窗口实现未改；`InstantTPOT*` 的块口径行为不变。 |
+| 2026-10-01 | `InstanceView` 新增 `BackendModel`、有效 `Revision` 与 `IdentityGeneration`。注册中心保留身份不变的 reload 代次；URL / 模型映射 / revision 变更和删除再注册签发新代次，原有 EWMA、熔断状态继续按既有拓扑规则保留。该代次供 M7 隔离完成请求预测残差，M4 不持有调度器窗口或实现失效算法。 |
 | 2026-09-27 | **`PureDecodeTPOTMS` 降级为 M4 侧的消费/访问器：纯 decode TPOT 的唯一构造点归一到 M11 的 `DecodeObservation`（上级裁决 B-b，跨模块改动已授权）。** ① **契约更正**：`PureDecodeTPOTMS(decodeMS float64, completionTokens int)` → `PureDecodeTPOTMS(pureTPOTMS float64, valid bool)`，本模块**不再做 `decodeMS / max(completionTokens−1, 1)` 那次除法、也不再形成分母**。原实现使全仓出现**两个**分母形成点（本文件 + `internal/api/decode_observation.go`），而合并审查的判据正是"是否存在第二处 `/ (输出 Token 数 − 1)`"。② **唯一构造点**：M11 流式收尾的 `newDecodeObservation`（`internal/api/decode_observation.go`），分母由该文件的 `decodeMSFloor` 形成一次；五处投影面全部消费同一个不可变值。**M4 只读消费**。③ **有效性口径不变**：`valid && pureTPOTMS > 0`，否则返回 false（调用方不产生样本，而不是用 0 顶替——"未知 ≠ 0"）。④ **机械判据**：`internal/api` 的 `TestSingleTPOTComputationSite` 扫描全仓生产源码，断言 `(输出 Token 数 − 1)` 形成点恰有 2 处（唯一构造点 1 + 白名单 `registry.go` 的块/Token 比值 1），且**白名单每条都必须写明理由**（理由为空即违规）。该守卫的检测正则此前只认"分母紧跟 `/`"的写法，带括号的写法会逃逸，已修复并四注入复测。⑤ **本模块未新增/删除任何字段、类型或指标**；`InstantTPOTMS` 的块口径语义一字未动。 |
 | 2026-09-27 | **新增纯 decode TPOT 的唯一口径实现 `PureDecodeTPOTMS(decodeMS, completionTokens) (float64, bool)`（用户 11 步实施顺序的第 1 步：Token 级计量统一）。** ① **口径**：`decodeMS / max(completionTokens − 1, 1)`；有效条件 `decodeMS > 0 && completionTokens ≥ 2`（单 Token 响应无可测 decode 间隔 ⇒ 返回 false，调用方**不写样本**，而不是用 0 或含排队的值顶替——"未知 ≠ 0"）。② **它是唯一实现**：由 M11 在流式收尾调用一次，同一结果落到访问日志 `tpot_pure_ms`、M2 `decode_tpot_seconds` 与 `decode_tpot_p95|p99`、本模块 `EWMATPOTMS`、M7 服务曲线窗口；仓库里**不得存在第二处** `DecodeMS /` 或 `/ (completion_tokens-1)`（唯一例外是访问日志 `tpot_ms` 那条**已发布**的含排队口径）。③ **统一了一处既有语义差异**：`OnRequestDecode` / `OnRequestDecodeUnit` 的 `tpotMS` 入参此前拿的是 M11 的**含网关排队**值，而 M2 与访问日志的 `tpot_pure_ms` 拿的是纯 decode 值 ⇒ 同名的 TPOT 在高负载下相差一个量级，M7 的预测值与报告里的实测值不可比。现在 M11 传入 `PureDecodeTPOTMS` 的结果，并在拿不到纯 decode 时传 0（既不贡献 TPOT 样本，也不动输出长度样本）。**含排队的那个数仍然存在**：访问日志 `tpot_ms` 与 M2 的 `tpot_seconds` 一字未改。④ **未改动任何既有字段、方法签名、有效位语义或指标名/标签**；`InstantTPOTMS` 的块口径语义一字未动。 |
 | 2026-09-27 | **需求登记（铁律 4，只登记不改实现；来源：M8/L3 两阶段改造流的上级裁决）。** 事项：**「L3 依赖（embedding / 向量库 / 重排）的就绪与熔断是否应收口到 M4？」** 现状：M8 的 L3 为自己的三个外部依赖实现了一个**最小三态门**（连续 `failure_threshold` 次失败打开 `open_ms`，到期放一条探测；状态经 `SemanticStats.BreakerState` 暴露为 0/1 整数），并在 `docs/interfaces/cache.md` 里明确注释「它守的是 M8 自己的三个外部依赖，**不是** M4 的实例熔断」。**本轮上级裁决：保留在 M8**，理由是本模块管的是**注册后端实例**（模型实例的健康、负载信号、EWMA 与实例级熔断），而 embedding / 向量库 / 重排**不是后端实例**——为它们在本模块建一套拓扑会改变本模块「实例注册表」的语义边界（`ApplyTopology` 的声明式全量语义、`Instances(model)` 的候选集合、实例级 `BreakerState` 的口径都会被污染）。**因此本模块本轮不新增任何字段、类型或方法，也不接 L3 依赖。** 留待未来轮次决定的需求内容（若届时判定应收口）：① 一个与实例无关的「依赖健康/熔断」注册面（依赖名 → 三态 + 连续失败计数 + 打开时刻）；② 与实例级熔断**分开命名**、不得复用实例级字段（否则「实例熔断」与「依赖熔断」在指标与日志上无法区分）；③ `Optional[T]` 的「未知 ≠ 0」口径必须延续（依赖不可观测时不得被读成「健康」）。**本条的登记不构成对本模块的任何契约变更。** |

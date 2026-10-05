@@ -576,7 +576,7 @@ not merely an optimisation — above that limit the call *cannot* succeed.
    timeout** — so on the slow branch the client abandons before the server's error arrives. Failing
    costs about as much as succeeding, and strictly more than skipping (0 ms).
 5. **`model` is silently ignored** by both `/v1/embeddings` and `/v1/rerank`. A misconfigured
-   `ROUTCACHE_L3_RERANKER_MODEL` / `..._EMBEDDING_MODEL` produces **HTTP 200 with plausible scores**,
+   `ROUTECACHE_L3_RERANKER_MODEL` / `..._EMBEDDING_MODEL` produces **HTTP 200 with plausible scores**,
    so a model-name typo is undetectable at runtime. Any startup self-check that relies on the service
    rejecting a bad model name **will pass while misconfigured**.
 6. **Batching trades tail for throughput.** Batch-4 embedding p99 = 33.46 ms (repeated) vs single

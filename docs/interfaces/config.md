@@ -57,7 +57,7 @@
 ```yaml
 auth:
   api_keys:
-    - "${ROUTCACHE_API_KEY}"
+    - "${ROUTECACHE_API_KEY}"
     - "${FALLBACK_KEY:-sk-default}"
 ```
 
@@ -86,6 +86,11 @@ auth:
 | `upstream` | `UpstreamConf` | 等待上游响应头的超时 | M3 |
 | `retry` | `RetryConf` | 跨节点重试开关与预算 | M11 |
 
+`cache.singleflight` 配置用于确定精确缓存 miss 合并的交付方式和有界资源。`delivery_mode` 缺省为 `complete_replay`，可选 `live_fanout`；仅配置 `live_fanout` 才启用同进程 SSE fan-out。资源项零值采用下列 M0 默认值，负值启动失败：`max_journal_bytes=1048576`、`max_subscribers=64`、`max_subscriber_queue_bytes=65536`、`max_total_queue_bytes=67108864`、`max_active_flights=64`、`subscriber_write_timeout_ms=5000`。全局 fan-out 预算首次启用时冻结；运行时不可变更。配置样例显式保留 `complete_replay` 默认基线。
+
+`config/config.live-fanout-candidate.yaml` 是显式候选样例，只把 `delivery_mode` 改为 `live_fanout`，沿用有界资源默认值；启用前仍须在目标环境按 M8/M11 契约完成 HTTP/SSE 与资源回退验证。回滚只需改回 `complete_replay` 或继续使用 `config.example.yaml`。
+`config/config.live-fanout-minimal.yaml` 是无 L3 外部依赖的本地正确性配置；`config/config.prediction-guard-shadow-candidate.yaml` 在相同单 Mock / live_fanout 条件上显式打开 service curve 与 shadow 观测。两者只供受控候选验证，不改全局默认，也不代表目标后端性能结果。
+
 ### 关键子结构字段表
 
 `ServerConfig`：
@@ -94,6 +99,7 @@ auth:
 | --- | --- | --- |
 | `listen` | `host:port` | HTTP 监听地址 |
 | `read_header_timeout_ms` | 毫秒 | 只限制请求头读取。**刻意不设 write timeout**，否则流式长回答会被中途掐断 |
+| `max_request_body_bytes` | 字节 | **2026-10-02 新增**。请求体上限，消费模块 M11。**0 / 缺省 = 未配置** → M11 回落 8 MiB（`8 << 20`）；负数加载即失败。超限请求在读取阶段即被拒（错误码 `request_too_large`，HTTP 400），不会先把整份请求体读进内存 |
 
 `AuthConfig`：
 
@@ -120,6 +126,24 @@ auth:
 | `endpoints[].metrics_adapter` | 指标解析 adapter 名：`vllm` / `llamacpp` / `nvml-sidecar` / 空（自动探测） |
 | `endpoints[].metrics_sidecar_url` | NVML sidecar 的地址，仅 `nvml-sidecar` adapter 使用 |
 | `endpoints[].max_context` | 实例级覆盖，优先于模型级 |
+
+`cache.l2`（跨副本共享层，消费模块 M8）：
+
+| 字段 | 取值与默认 | 说明 |
+| --- | --- | --- |
+| `driver` | 空 / `memory`（缺省走内存分支）/ `redis` | L2 实现选择。只有 `redis` 走 Redis 分支，其余（含空）走 `NewL2Store` 内存便捷入口；`redis` 时必须配 `redis_addr`（既有键，语义未改动） |
+| `ttl_seconds` | **0 = 未配置** → 生效 1800s（M8 兜底 30min） | L2 生存时间（既有键，语义未改动）；M12 只在 `> 0` 时覆盖，因此显式 0 等于不写 |
+| `redis_addr` | 缺省空 | Redis 地址，例 `127.0.0.1:6379`；`driver=redis` 时必填（既有键，语义未改动） |
+| `redis_password` | 缺省空 | Redis 口令（既有键，语义未改动） |
+| `redis_db` | 缺省 0 | Redis 逻辑库编号（既有键，语义未改动） |
+| `redis_pool_size` | **0 = 未配置** → 64；负数加载即失败 | **2026-10-02 新增**。go-redis 连接池上限（`redis.Options.PoolSize`） |
+| `redis_min_idle_conns` | **0 = 未配置** → 2；负数加载即失败 | **2026-10-02 新增**。连接池保有的最小空闲连接数（`redis.Options.MinIdleConns`） |
+| `redis_dial_timeout_ms` | **0 = 未配置** → 2000；负数加载即失败 | **2026-10-02 新增**。建立连接超时，毫秒（`redis.Options.DialTimeout`） |
+| `redis_read_timeout_ms` | **0 = 未配置** → 500；负数加载即失败 | **2026-10-02 新增**。单次读超时，毫秒（`redis.Options.ReadTimeout`）；**写超时与它同值**，目前不可单独配置 |
+
+**为什么这次只加四个键**：`dial = 2s` / `read = 500ms` / `TTL = 30min` / `PoolSize = 64` / `MinIdleConns = 2` 原先是 M8 `store_redis.go` 里的硬编码兜底，**没有任何配置入口**（违反铁律 6）。TTL 已有 `ttl_seconds` 覆盖，故不重复加键；超时用毫秒后缀是因为 YAML 无法直接表达 `time.Duration`，与仓库既有约定一致。
+
+**零值语义与 `cache.l1.admission` / `cache.l3` 一致**：四个键一律 **0 / 缺省 = 未配置**，由 M8 的兜底接管；**负数是非法值，加载即失败**——允许负数只会把「配错了」变成「静默按默认值跑」。**关键不可回退项**：不写这四个键的旧配置，行为与本次改动前一致（默认仍是 64 / 2 / 2s / 500ms）。**需要 M12 配合**：把这四个键映射到 `cache.RedisStoreOptions`（毫秒转 `time.Duration`）是装配职责，见 `docs/interfaces/gateway.md`。
 
 `cache.l1.admission`：
 
@@ -494,6 +518,9 @@ score = work / capacity × kv_pressure_penalty
 
 | 字段 | 取值与默认 | 说明 |
 | --- | --- | --- |
+| `decode_load_mode` | `legacy`（缺省）/ `shadow` / `output_only` | 解码放大器的独立实验开关。缺省及 `legacy` 保留冻结历史输出占比 `completion/(prompt+completion)`、tokens-per-stream 与评分；`shadow` 对同一窗口观测一次写入历史/修正两份占比，只读记录新旧 backlog、tokens-per-stream、负载、放大系数和 TPOT 预测，不影响评分或训练；`output_only` 才选择修正占比和 `decode_backlog + expected_output`。后两者只允许在 `routing.strategy: service_curve` 下配置。输入仍用于 prefill、上下文容量、KV 与准入保护。 |
+| `decode_exposure_training` | `false`（默认）/ `true` | 独立校准开关。`true` 时仅使用请求解码期间、至少覆盖 80% 的毫秒加权全部在途负载直方图拟合 TPOT 拐点与斜率，预测也使用同单位的预计在途请求数；缺失或过期样本不退回完成时快照。只允许配合 `routing.strategy: service_curve`，不影响 `weighted_cost`。 |
+| `ttft_queue_mode` | `legacy`（缺省）/ `observed_shadow` / `observed` | `observed_shadow` 计算并记录在线观测 queue 曲线，但选路继续使用 legacy queue；`observed` 才把该曲线用于选路。两者的曲线只从已完成、有效、未过期的阶段 queue 样本按压力拟合；尚未同时观测到零等待和正等待区间时保留原 queue 回退并标低置信度。两者均使用阶段实测 Prefill，stage Prefill 未知时不记零成本。依赖 M13 可选阶段头，必须配合 `routing.strategy: service_curve`，不改解码负载公式。 |
 | `window_samples` | 非负整数 | 每个 {后端 × 输出档位} 单元格保留的最近样本数。**0 = 未配置**，由 M7 `DefaultServiceCurveConfig()` 接管（64） |
 | `window_ttl_ms` | **整数指针** | 样本保鲜期（毫秒）。**0 是合法取值：不过期**。用指针表达三态：不写这一项（`nil`）与显式 `0` 语义不同，用普通数值 + `> 0` 守卫会让"显式 0"永远到不了运行时 |
 | `min_samples` | 非负整数 | 置信度门槛：低于它 ⇒ `ConfidenceLow`，为 0 ⇒ `ConfidenceInvalid`。0 = 未配置（8） |
@@ -528,9 +555,35 @@ score = work / capacity × kv_pressure_penalty
 - `baseline_ttft_p99_ms` / `baseline_pure_tpot_p99_ms` 的**档位名必须在白名单内**，取值非负有限。
   档位名写错是**静默失效**（"这一档没有基线"与"没配这一档"不可区分），因此加载即失败；
 - `routing.strategy` 白名单新增 `service_curve`。
+- `decode_load_mode` 仅接受 `legacy` / `shadow` / `output_only`，非 `legacy` 模式要求 `routing.strategy: service_curve`。
+- `ttft_queue_mode` 仅接受 `legacy` / `observed`，`observed` 要求 `routing.strategy: service_curve`。
+- `decode_exposure_training: true` 要求 `routing.strategy: service_curve`；缺省关闭。
 
 **校验与策略选择无关**：一个坏值不该因为"这一轮没选这个策略"就被放过去，否则它会在某次
 实验里突然生效，而那时没人还记得它是错的（与 `routing.capacity` 段同一条口径）。
+
+### 完成请求校准的 TTFT 尾保护（`routing.prediction_guard`）
+
+该段默认关闭，要求 `routing.strategy: service_curve`。`mode: shadow` 只记录估计、不改变选点；显式 `mode: enforce` 才把保守 TTFT 纳入现有服务曲线预算与比值排序。
+enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 tie 集合中的保守 TTFT 差在 `uncertainty_ms` 内，只有当这些候选都有有效的 per-backend `fresh`/`last` 吞吐能力时，才按实测 Token/s 比例抽取；容量缺失/陈旧时保留确定性服务曲线选择。
+
+| 字段 | 默认 | 含义 |
+| --- | --- | --- |
+| `enabled` | `false` | 独立总开关；关闭时不计算尾保护估计 |
+| `mode` | `shadow` | `shadow` 或显式 `enforce` |
+| `window_samples` | 0 → 256 | 每个 backend × 输出档位保留的残差样本上限（最大 4096） |
+| `window_ttl_ms` | 0 → 900000 | 残差窗口的过期时间 |
+| `min_samples` | 0 → 30 | 低于门槛时使用配置的保守回退误差 |
+| `underestimate_quantile` | 0 → 0.90 | `actual TTFT - predicted TTFT` 的低估误差分位数；负残差在估计中按 0 处理 |
+| `fallback_underestimate_ms` | 0 → 100 ms | 样本不足时加入的误差回退 |
+| `stale_after_ms` | 0 → 5000 | 后端服务曲线信号超过该年龄视为陈旧 |
+| `stale_penalty_ms` | 0 → 50 ms | 陈旧或无效信号的附加惩罚 |
+| `uncertainty_ms` | 0 → 25 ms | 判断服务曲线 tie 中保守 TTFT 是否接近；shadow 打标，enforce 在容量信号有效时按测量吞吐分配 |
+
+估计为 `predicted TTFT + 历史低估误差分位数 + 陈旧信号惩罚`。它是选点估计，不能解释成系统 P99。
+实际残差只由已经完成且有有效实测 TTFT 与正预测值的后端请求写入；缓存回放/合并等待、缺失实际值或缺失预测都不补零。
+参数校验使用零值默认收敛后的窗口与最小样本数，避免配置一个小窗口却隐式使用更大的默认样本门槛。当前这些非指针数值的零值表示“沿用默认值”；若后续需要显式关闭某项惩罚，应先增加可表达三态的配置，不把 0 偷换成第二套语义。
+`config/config.prediction-guard-shadow-candidate.yaml` 是安全观测候选；`config/config.prediction-guard-enforce-candidate.yaml` 是显式受控路由候选样例，L3 关闭并列出两个本地 Mock endpoint。生产启用前须用目标容量信号做正确性/性能验收；回滚到 `mode: shadow` 或 `enabled: false`。
 
 ### 默认值收敛方法
 
@@ -571,8 +624,15 @@ score = work / capacity × kv_pressure_penalty
 
 ## 变更记录
 
+| 2026-10-01 | `routing.service_curve.decode_load_mode` 新增独立解码负载实验开关：空 / `legacy` 使用冻结历史占比与评分；`shadow` 单次写入观测并只读对照历史与修正口径；`output_only` 由 M7 在显式启用后选择修正占比与输出负载公式。`shadow` / `output_only` 要求 service_curve 策略。默认未配置即关闭。 |
+| 2026-10-02 | 新增 `routing.service_curve.ttft_queue_mode`（缺省 `legacy`，可选 `observed`）。Observed 以完成请求阶段头训练独立 queue/Prefill 模型；要求 `strategy=service_curve`；不改解码预测公式和生产默认。 |
+| 2026-10-01 | 保持 `legacy` 兼容冻结源码：新增窗口样本同时存储历史与修正输出占比；通过 `decode_load_mode` 决定有效 `InflightOutputTokens` 与 tokens-per-stream。配置样例默认值不变。 |
+
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-02 | **`cache.l2` 新增四个 Redis 连接参数键（消费模块 M8），修复铁律 6 违规。** ① **缺陷**：`internal/cache/store_redis.go` 里 `dialTimeout = 2s` / `readTimeout = 500ms` / `TTL = 30min` / `PoolSize = 64` / `MinIdleConns = 2` 全是硬编码兜底，而 `cache.l2` 只有 `redis_addr` / `redis_password` / `redis_db` 三个键 ⇒ **这些值没有任何配置入口**。② **新增四键**：`redis_pool_size`（0 → 64）、`redis_min_idle_conns`（0 → 2）、`redis_dial_timeout_ms`（0 → 2000）、`redis_read_timeout_ms`（0 → 500，**写超时与之同值，不可单独配置**）。**TTL 不重复加键**——既有 `ttl_seconds` 已覆盖。③ **零值语义与既有约定一致**：四键一律 **0 / 缺省 = 未配置**，由 M8 的兜底接管；**负数是非法值，加载即失败**。④ **关键不可回退项**：不写这四个键的旧配置，行为与改动前逐位一致（默认仍是 64 / 2 / 2s / 500ms / 30min）。⑤ **`Validate`**：在既有「`driver=redis` 必须配 `redis_addr`」校验**之后**追加四项负数检查，**既有校验一字未改**；`redis_addr` / `redis_password` / `redis_db` 三个既有键的名字与语义均未动。⑥ **本文档补记**：`cache.l2` 此前在本文档**没有任何小节**（连既有的三个键也未登记），本次一并补齐「对外接口」小节，其中既有键逐条标注「既有键，语义未改动」以便与新增键区分。⑦ `config/config.example.yaml` 的 `cache.l2` 段补齐四键的注释骨架（默认按注释保留，显式写出值才生效）。⑧ **新增单测** `internal/config/l2_redis_tuning_test.go`（不写新键 == 0 / 写了新键 == 配置值 / 四个键负数各自加载失败）。**需要 M12 配合**：把四键映射到 `cache.RedisStoreOptions` 是装配职责，见 `docs/interfaces/gateway.md`。**验证（2026-10-02 复核）**：`go build ./...` 退出 0；`go vet ./internal/config/ ./internal/cache/ ./cmd/gateway/` 退出 0；`go test -count=1 ./internal/config/ ./internal/cache/` 两个包均 `ok`、退出码 0——复核当次输出的用时为 `ok maas-smart-gateway/internal/config 1.607s` 与 `ok maas-smart-gateway/internal/cache 26.445s`（单测耗时随机器负载波动，仅作复核凭据，不作性能指标）。 |
+| 2026-10-02 | **`server` 新增 `max_request_body_bytes`（消费模块 M11），修复铁律 6 违规。** ① **缺陷**：M11 的请求体上限写死 8 MiB（`defaultMaxRequestBody`），没有任何配置入口。② **新增一键**：**0 / 缺省 = 未配置** → M11 回落 8 MiB（`8 << 20`）；**负数是非法值，加载即失败**（`Validate` 在既有 `listen` 检查之后追加一项负数检查，**既有校验一字未改**）。③ **不改默认行为**：不写该键的旧配置上限仍是 8 MiB，对外错误码 `request_too_large` 与 HTTP 400 未动。④ **`config/config.example.yaml`** 的 `server` 段补齐注释骨架（默认按注释保留，显式写出值才生效），并同步修正该段「ServerConfig 只有 listen 与 read_header_timeout_ms」的旧表述。⑤ **新增单测** `internal/config/server_body_limit_test.go`（不写 == 0 / 写了 == 配置值 / 负数加载失败且错误文案含键名）。**验证（2026-10-02 复核）**：`go test -count=1 ./internal/config/ ./internal/api/` 两包均 `ok`、退出码 0；`go build ./...` 退出 0。 |
+| 2026-09-30 | 新增 `cache.singleflight` delivery/resource 配置，默认 `complete_replay`；显式 `live_fanout` 时使用固定的 journal、subscriber、queue、flight 和 write-timeout 上限。 |
 | 2026-09-27 | **需求登记（低优先级，按铁律 4 由 M11 提出，M0 未改任何字段）：聚合边际 prefill 单价需要 M0 键 + M12 装配；但它在当前负载上仍会是空的。** ① **要什么**：M7 的 `routing.TimingPolicy` 有 `AggregateUnitMS` / `AggregateSamples` 两个字段（**M0 目前没有任何键对应它们**，见 `docs/interfaces/routing.md` 的「待办」第 1 条），其用途是：当逐请求边际单价不可估计（`prompt_n` 低于 `routing.timing.min_prompt_tokens_for_unit_rate`，默认 16）时，回落到一个**聚合**边际单价。② **触发条件（不满足就别加）**：需要它的场景是 **prefill 未命中的负载**、或需要对真机 prefill 定价；在"前缀缓存已热"的负载上它**注定为空**——实测（llama.cpp `127.0.0.1:9101`，命中率 ~99.95%）稳态下每个请求都是 `prompt_n=1`，而聚合单价同样要求存在 `prompt_n ≥ 下限` 的样本 ⇒ **补上键与装配线之后读数依然是 `unavailable`**。因此**不得**把它当成"缺一个配置键"来补：为一个注定为空的量新增字段属于"只增加字段"。③ **量纲理由（这条比"取不到值"重要）**：`saved_prefill_ms = cache_n × prompt_ms / prompt_n`，在 `prompt_n → 1` 时 `prompt_ms` 几乎全是每请求固定开销，该乘式失去意义——实测给出 `26,147 ms` / `56,761 ms` 的"省下的 prefill"，而诚实值只有 `prompt_ms`（23–30 ms），放大约**三个数量级**。因此下限不是保守取值，而是唯一正确取值；**宁可让读数缺席，也不得让它带着放大三个数量级的数生效**。④ **现状（已声明，不是待办）**：`prefix_saving_ms` / `prefix_saving_ratio_valid` 在当前负载上恒为 `unavailable`，打破行为只由 `affinity_override.break_ratio` 等层决定；**任何"亲和收益"结论都不得引用 `prefix_saving_ms`**。详见 `docs/interfaces/api.md` 的「前缀命中收益」小节与 `tools/l3/_b14/FIXES-M11.md` §8.3。⑤ **M0 侧本次一字未改**（`routing.timing.min_prompt_tokens_for_unit_rate` 已由 M0 提供并由 M12 装配，本登记**不**要求新增键）。 |
 | 2026-09-27 | **`cache.l3.min_stage2_budget_ms` 由 `int` 改为 `*int`（缺陷 C-1：0 被静默吞掉）。** ① **问题**：该键的 **0 是合法且有明确语义的运行取值**——M8 的 `normalizeSemanticTuning` **特意用 `< 0` 而不是 `<= 0`** 收敛它（其余准入键一律 `<= 0`），`admitStage2` 也正用 `> 0` 判断 ⇒ **0 = 不做预算门**。但用普通 `int` 时"不写"与"写了 0"都是 `0`，M12 装配后两者都变成 M8 默认的 20ms ⇒ **"关掉预算门"这个合法运行点无法从 YAML 表达**。② **处置**：字段改为 `*int`，三态语义写进字段注释——`nil` = 未配置（M12 写 M8 默认 20ms，门开着）、`&0` = 显式关闭预算门、`&n>0` = 门槛 n 毫秒。`Validate` 相应调整：该键**从非负表移出**单独校验（只拒负数，显式 0 合法），跨字段约束"必须小于 `query_budget_ms`"改为**只在显式配置且为正时**生效（`&0` 是"关掉这道门"，与"门槛 ≥ 预算"不是一回事）。③ **范围**：**只改这一个键**。其余 12 个准入键的 0 在各自语义里就是"未配置"，改成指针会改掉既有语义，因此不动（单测 `TestOnlyMinStage2BudgetUsesPointerPresence` 钉住）。④ **未修复项（登记）**：没有办法表达"未配置 = 关闭"——那需要另立一个显式开关键，属独立决定。⑤ `config/config.example.yaml` 在该键上方补了三态说明。⑥ **测试**：`internal/config` 新增 `TestSemanticMinStage2BudgetExplicitZeroIsLegal`，`cmd/gateway` 新增 `TestMinStage2BudgetDistinguishesAbsentFromExplicitZero`（**回归判据本体**：不写 20ms 与显式 0 **必须不同**）。**未改动其余任何字段名、默认值或校验语义**。 |
 | 2026-09-27 | **M0 字段冻结：`cache.l3` 新增 13 个键（L3 两阶段与准入），并调整 3 个既有键的值 —— 本次冻结先于 M8 使用（`docs/INTERFACES.md`「并行开发前置门禁」）。** ① 新增 `cache.l3.stage1`（第一阶段，纯本地候选规划，消费模块 M8）：`enabled`（**布尔指针，缺省 = 采用 M8 默认的开启**，显式 `false` = 单阶段消融基线）、`local_budget_us`（0 → 2000）、`index_refresh_ms`（0 → 30000）、`index_max_entries`（0 → 沿用 `max_entries`）、`posting_fanout`（0 → 64）、`repeat_miss_ttl_ms`（**0 = 关闭，默认**）、`repeat_miss_capacity`（0 → 4096）。新增类型 `SemanticStage1Config`。② 新增 `cache.l3` 的四个准入键：`max_concurrent_queries`（0 → 16）、`acquire_timeout_ms`（0 → 2）、`min_stage2_budget_ms`（0 → 20）、`fp_sample_capacity`（0 → 64）。③ 新增 `cache.l3.breaker`：`failure_threshold`（0 → 5）、`open_ms`（0 → 3000）。新增类型 `SemanticBreakerConfig`。④ **三个既有键改值（依据：安全门禁的硬门槛是「L3 查询 P95 ≤ 50 ms」，预算必须小于它）**：`cache.l3.query_budget_ms` **3000 → 45**（`config.dev.yaml`）、`cache.l3.embedding.timeout_ms` **3000 → 15** 与 `cache.l3.reranker.timeout_ms` **3000 → 25**（同上）；`config.example.yaml` 生产样例同步由 80 / 50 / 50 收紧为 45 / 15 / 25（同一依据：80 > 50 会让预算内的慢查询直接被门禁判 FAIL）。**未改动任何既有字段名、既有默认值或既有校验语义**；13 个新键全部以 0 表示「未配置」，由 M8 的 `Default*()` 接管，因此未被 M12 映射前它们不被读取。⑤ **`Validate` 新增校验**：12 个数值键一律非负（拒绝负值）；三条**跨字段**约束（全部只在显式配置该键时生效）——`min_stage2_budget_ms` 必须严格小于 `query_budget_ms`（配反会让第二阶段被预算门永远跳过，L3 一次都不执行，而统计上与「判定为不命中」无法区分）、`acquire_timeout_ms` 必须严格小于 `query_budget_ms`、`index_refresh_ms` 必须严格小于 `ttl_seconds × 1000`（否则用可能已过期的索引判「确定无候选」）。校验与 `cache.l3.enabled` 开关无关。⑥ `config/config.example.yaml` 补齐 13 个键的默认值骨架并附语义说明。⑦ **新增单测** `internal/config/semantic_stage1_config_test.go`（缺省零值 / 指针语义两端 / 13 键逐字段解析 / 12 键负数拒绝 / 三条跨字段约束拒绝 / 边界值接受）。**需要 M12 配合**：把上述键映射到 `cache.SemanticOptions.Stage1` / `.Tuning`（含 `*bool` 直传）是装配职责，见 `docs/interfaces/gateway.md`。 |
@@ -593,3 +653,4 @@ score = work / capacity × kv_pressure_penalty
 | 2026-09-27 | **新增 `routing.queue.max_redispatch_attempts` 与 `routing.timing.min_prompt_tokens_for_unit_rate` 两键**（修复 D2 / A4 前置）。① `max_redispatch_attempts`（非负整数，**0 = 未配置**）：修复前复检额度是**硬编码常数 3 且无配置键**（铁律 6 违规），而触发复检的兜底节拍每 `retry_interval_ms` 一次 ⇒ 一次入队的**有效等待上限是"额度 × 节拍"而不是 `max_wait_ms`**。实测 `max_wait_ms=4000` / `retry_interval_ms=50` 时 6/6 请求在 **51–102 ms** 就被 503（`queue_reject=wait_timeout`），ON 配置 `max_wait_ms=2000` 下 174 个样本的 `queue_redispatch_attempts=3`、最短等待 **75 ms**。未配置时生效值 = `max(ceil(max_wait_ms / retry_interval_ms) + 1, 3)`（唯一入口 `Config.EffectiveQueueMaxRedispatchAttempts()`，与 M7 `derivedRedispatchAttempts` 逐字一致）；显式写 3 逐位恢复旧行为。新增常量 `DefaultQueueRetryIntervalMSForConfig`(50) / `DefaultQueueMaxRedispatchAttemptsForConfig`(3，**下限**语义)。② `min_prompt_tokens_for_unit_rate`（非负整数，**0 = 未配置**，M7 默认 16）：逐请求 prefill 单价的**可估计下限**。`saved_prefill_ms = cache_n × prompt_ms / prompt_n` 在 `prompt_n = 1`（本负载的**常态**：4 个 ~1890 token 的 system 提示词常驻 `--cache-ram`，命中率 ~99.9%）时把"一次请求的固定开销"当边际价格，实测 `1889 × 30.048 = 56,761 ms`、另一组 `1139 × 22.956 = 26,147 ms`（诚实值 ≈ 590 ms），**夸大 44 倍** ⇒ `ratio = saving / decode_pressure ≥ 1` 几乎恒成立 ⇒ 收益闸撤销每一次前缀亲和打破。**两键都只解析 + 校验，装配在 M12（`cmd/gateway`）**——本模块不改装配层代码（铁律 1/5），已在 `docs/interfaces/routing.md` 的需求登记里列出。 |
 | 2026-09-22 | 新增 `cache.l1.admission`（启用开关、最小频率、计数器宽度、老化周期）并校验非负数；配置默认值仍由 M8 的 `DefaultL1AdmissionOptions()` 收敛。 || 2026-09-22 | 将不兼容当前 `Config` 的历史 schema 从运行配置目录移至 `docs/architecture/config-schema-planned-v0.yaml`，并标记为不可加载的架构参考。未修改当前配置解析行为。 |
 | 2026-09-20 | 首次编写。冻结契约：`Load` 为唯一入口且要求绝对路径；顶层 13 个 YAML 段；未知字段严格拒绝；`${VAR}` / `${VAR:-default}` 两种占位符；`cumulative_share_margin` 与 `log_decisions` 采用「缺失 ≠ 零值」的指针语义；10 个默认值收敛方法。 |
+| 2026-10-03 | 新增缺省关闭的 `routing.service_curve.decode_exposure_training`，以解码期间毫秒加权负载分布独立校准 TPOT；需 service_curve 策略，未改变 `weighted_cost` 默认。 |

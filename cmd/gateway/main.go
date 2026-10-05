@@ -31,6 +31,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -62,11 +63,13 @@ func main() {
 
 func run() error {
 	var (
-		configPath  = flag.String("config", "", "配置文件路径（推荐使用仓库相对路径；以项目根为基准解析）")
-		listenAddr  = flag.String("listen", "", "覆盖配置中的监听地址，例如 127.0.0.1:8080")
-		strategy    = flag.String("routing", "dynamic", "选点策略：dynamic（两阶段动态调度）或 round_robin（P0 加权轮询基线）")
-		showVersion = flag.Bool("version", false, "打印版本号后退出")
-		showConfig  = flag.Bool("check-config", false, "仅校验配置文件后退出")
+		configPath           = flag.String("config", "", "配置文件路径（推荐使用仓库相对路径；以项目根为基准解析）")
+		listenAddr           = flag.String("listen", "", "覆盖配置中的监听地址，例如 127.0.0.1:8080")
+		strategy             = flag.String("routing", "dynamic", "选点策略：dynamic（两阶段动态调度）或 round_robin（P0 加权轮询基线）")
+		showVersion          = flag.Bool("version", false, "打印版本号后退出")
+		showConfig           = flag.Bool("check-config", false, "仅校验配置文件后退出")
+		mutexProfileFraction = flag.Int("mutex-profile-fraction", 0, "互斥锁 profile 采样比例（0=关闭；诊断时通常设为 1）")
+		blockProfileRate     = flag.Int("block-profile-rate", 0, "阻塞 profile 采样率（纳秒，0=关闭；诊断时通常设为 1）")
 	)
 	flag.Parse()
 
@@ -91,6 +94,15 @@ func run() error {
 	if *showConfig {
 		fmt.Printf("配置校验通过: %s（模型数 %d）\n", *configPath, len(cfg.Models))
 		return nil
+	}
+	if *mutexProfileFraction < 0 || *blockProfileRate < 0 {
+		return errors.New("profile sampling rates must be non-negative")
+	}
+	if *mutexProfileFraction > 0 {
+		runtime.SetMutexProfileFraction(*mutexProfileFraction)
+	}
+	if *blockProfileRate > 0 {
+		runtime.SetBlockProfileRate(*blockProfileRate)
 	}
 
 	if *listenAddr != "" {
@@ -309,6 +321,12 @@ func run() error {
 		cacheOpts.L2Addr = cfg.Cache.L2.RedisAddr
 		cacheOpts.L2Password = cfg.Cache.L2.RedisPassword
 		cacheOpts.L2DB = cfg.Cache.L2.RedisDB
+		// 连接池与超时：0 原样传下去，由 M8 的兜底默认值接管
+		// （这样"不写新键的旧配置"与改动前的行为完全一致）。
+		cacheOpts.L2PoolSize = cfg.Cache.L2.RedisPoolSize
+		cacheOpts.L2MinIdleConns = cfg.Cache.L2.RedisMinIdleConns
+		cacheOpts.L2DialTimeout = time.Duration(cfg.Cache.L2.RedisDialTimeoutMS) * time.Millisecond
+		cacheOpts.L2ReadTimeout = time.Duration(cfg.Cache.L2.RedisReadTimeoutMS) * time.Millisecond
 		if cfg.Cache.L2.LockTTLSeconds > 0 {
 			// 跨副本领导者锁的租约：持有者崩溃后，该键最多被阻塞这么久
 			// 就能被其他副本接手。
@@ -453,6 +471,11 @@ func run() error {
 		return fmt.Errorf("HTTP 服务异常退出: %w", err)
 	case <-ctx.Done():
 		logger.Info("gateway_stopping", map[string]any{"reason": "收到退出信号"})
+	}
+	if handler.Cache() != nil {
+		// Live fanout producers have flight-owned contexts; stop them explicitly
+		// before HTTP shutdown waits for their subscriber handlers.
+		handler.Cache().CancelFlights()
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -928,6 +951,7 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 	// **测量但不决策**——`weighted_cost` 下照常采集单元格样本并写进
 	// `?explain=`，而"按预测耗时与按档预算选点"的那半段永远跑不到。
 	applyServiceCurveConfig(&sc, cfg.Routing.ServiceCurve)
+	applyPredictionGuardConfig(&sc, cfg.Routing.PredictionGuard)
 
 	estimator := estimate.New()
 	sched, err := routing.NewScheduler(sc, reg, estimator)
@@ -982,7 +1006,8 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 		// 这一行是本次把该策略接上 YAML 的必要配套：M7 的
 		// `normalizeServiceCurveConfig` 会把 0 补成默认值，
 		// 因此"配了 0.70 结果生效 0.80"这类事只有读生效值才能发现。
-		"service_curve": sc.ServiceCurve.ServiceCurveDescription(sc.Strategy),
+		"service_curve":    sc.ServiceCurve.ServiceCurveDescription(sc.Strategy),
+		"prediction_guard": predictionGuardDescription(sc.PredictionGuard),
 	})
 
 	colCfg := collector.DefaultConfig()
@@ -1159,6 +1184,9 @@ func applyServiceCurveConfig(sc *routing.Config, c config.RoutingServiceCurveCon
 	if sc == nil {
 		return
 	}
+	sc.ServiceCurve.DecodeLoadMode = c.DecodeLoadMode
+	sc.ServiceCurve.DecodeExposureTraining = c.DecodeExposureTraining
+	sc.ServiceCurve.TTFTQueueMode = c.TTFTQueueMode
 	if c.WindowSamples > 0 {
 		sc.ServiceCurve.WindowSamples = c.WindowSamples
 	}
@@ -1206,6 +1234,50 @@ func applyServiceCurveConfig(sc *routing.Config, c config.RoutingServiceCurveCon
 	if c.TieEpsilon != nil {
 		sc.ServiceCurve.TieEpsilon = *c.TieEpsilon
 	}
+}
+
+// applyPredictionGuardConfig copies M0's frozen shadow parameters into M7.
+func applyPredictionGuardConfig(sc *routing.Config, c config.RoutingPredictionGuardConf) {
+	if sc == nil {
+		return
+	}
+	pg := routing.DefaultPredictionGuardConfig()
+	pg.Enabled = c.Enabled
+	if c.Mode != "" {
+		pg.Mode = c.Mode
+	}
+	if c.WindowSamples > 0 {
+		pg.WindowSamples = c.WindowSamples
+	}
+	if c.WindowTTLMS > 0 {
+		pg.WindowTTLMS = c.WindowTTLMS
+	}
+	if c.MinSamples > 0 {
+		pg.MinSamples = c.MinSamples
+	}
+	if c.UnderestimateQuantile > 0 {
+		pg.UnderestimateQuantile = c.UnderestimateQuantile
+	}
+	if c.FallbackUnderestimateMS > 0 {
+		pg.FallbackUnderestimateMS = c.FallbackUnderestimateMS
+	}
+	if c.StaleAfterMS > 0 {
+		pg.StaleAfterMS = c.StaleAfterMS
+	}
+	if c.StalePenaltyMS > 0 {
+		pg.StalePenaltyMS = c.StalePenaltyMS
+	}
+	if c.UncertaintyMS > 0 {
+		pg.UncertaintyMS = c.UncertaintyMS
+	}
+	sc.PredictionGuard = pg
+}
+
+func predictionGuardDescription(c routing.PredictionGuardConfig) string {
+	if !c.Enabled {
+		return "off"
+	}
+	return fmt.Sprintf("enabled(mode=%s,window=%d,ttl=%dms,min_samples=%d,q=%.2f,fallback=%.1fms,stale_after=%dms,stale_penalty=%.1fms,uncertainty=%.1fms)", c.Mode, c.WindowSamples, c.WindowTTLMS, c.MinSamples, c.UnderestimateQuantile, c.FallbackUnderestimateMS, c.StaleAfterMS, c.StalePenaltyMS, c.UncertaintyMS)
 }
 
 // toRoutingWeights 把 M0 的权重结构转成 M7 的权重结构。

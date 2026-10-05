@@ -82,7 +82,7 @@
 | --- | --- | --- | --- |
 | `requests_total` | Counter | `model`, `status`, `cache_status`, `stream` | 四标签组合。`cache_status` 必须与「缓存查询结果」常量一致，否则会与 `/debug/cache` 对不上账（历史上踩过，见 `../../README.md`） |
 | `request_duration_seconds` | Histogram | `model`, `stream` | 含流式整体时长 |
-| `ttft_seconds` | Histogram | `model`, `backend_id`, `cache_status` | 决赛核心指标，看 P99 |
+| `ttft_seconds` | Histogram | `model`, `backend_id`, `cache_status` | 决赛核心指标，看 P99。缓存命中以 `backend_id="cache"`、`cache_status="HIT"` 记录；后端实例标签仍为实例 ID |
 | `tpot_seconds` | Histogram | `model`, `backend_id` | 仅流式 |
 | `tokens_total` | Counter | `model`, `direction`（`prompt` / `completion`） | 用于算吞吐与成本 |
 | `inflight_requests` | Gauge | 无 | 网关自身在途数 |
@@ -128,7 +128,7 @@
 
 | 指标名 | 类型 | 标签 | 说明 |
 | --- | --- | --- | --- |
-| `instance_ewma_tpot_seconds` | Gauge | `instance`, `model` | **秒**。每输出 Token 耗时的 EWMA，来自**网关请求路径**的 decode 观测（M11 → M4）。⚠️ **口径是纯 decode（不含网关排队）**：与 `decode_tpot_seconds` / 访问日志 `tpot_pure_ms` 同源（同一次 `registry.PureDecodeTPOTMS`）。含排队的那个口径仍在 `tpot_seconds` 上，两者刻意并存。TPOT 感知路由的主要输入，长输出场景的决赛观测项 |
+| `instance_ewma_tpot_seconds` | Gauge | `instance`, `model` | **秒/backend output token**。每输出 Token 耗时 EWMA，M11 仅在请求完成后以有效 backend `timings.predicted_per_token_ms` 更新；缺少该字段时跳过 TPOT 更新。它与兼容交付观测 `decode_tpot_seconds` / `tpot_pure_ms` 来源不同，不能互相替代。TPOT 感知路由的主要输入，长输出场景的决赛观测项 |
 | `instance_decode_queue_depth` | Gauge | `instance`, `model` | 个。等待被调度进 decode 的请求数（后端自报，M5 采集） |
 | `instance_decoding_tokens` | Gauge | `instance`, `model` | 个。当前正在生成的 Token 总数（后端自报）。⚠️ vLLM 与 llama.cpp b11050 **实测都不暴露**该指标，因此常见后端上它不会出现 |
 | `instance_long_request_ratio` | Gauge | `instance`, `model` | 0~1。长输出请求占比，来自**网关请求路径**的输出长度观测。阈值由 `collector.long_output_tokens` 配置 |
@@ -385,6 +385,8 @@
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-01 | 明确 `instance_ewma_tpot_seconds` 只接收有明确 backend generation timing 的完成请求；既有指标名、标签、单位换算与 `decode_tpot_seconds` 写入口径保持不变。它和交付窗口估计来源不同，TPOT 比较须按来源筛样。 |
+| 2026-09-29 | **记录 cache-hit TTFT**：缓存命中首次成功写入响应体时写入既有 `ttft_seconds`，标签 `backend_id="cache"`、`cache_status="HIT"`；不设置 `X-Backend-Id`，因此缓存时延不会伪装为后端实例 TTFT。指标名与标签集合未变。 |
 | 2026-09-27 | **修正 `capacity_release_wakeups_total` 的 HELP / 文档真伪（D8 接线后遗留的过期文案），并写明其口径是下界**。① **原文案已作废**：`metrics.go` 与 `sched_projection.go` 里写着"接线前本家族无序列"——D8 之后 M11 的 `syncCapacityReleaseWakeups` 每个抓取周期都在把 M7 的 `QueueStats.ReleaseWakeups` 透传进来，实测已产出 `{coalesced="false",lane="short"}` / `{coalesced="true",lane="short"}` 真实序列。**一条与事实相反的 HELP 会把人引向"指标没接线"这条错路**，而真正的故障（合并没有生效）恰好表现为"序列存在但 `coalesced="false"` 的速率与请求速率同阶"——两者处置方向完全相反。② **口径写明为下界**：写入方法 `RecordCapacityReleaseWakeup` 的 `inEnum(lane, ReleaseLanes)` 会丢弃归不进 `{short, long}` 的唤醒（只带实例 ID 的 `unspecified\|*` 键），该读数仍在 M7 的 `QueueStats.ReleaseWakeups` 里可读。判读后果必须写进 HELP：**本计数为 0 只能证明"没有带档位的唤醒"，不能证明"没有唤醒"**；判读合并效果须与队列侧的 redispatch 读数交叉核对。③ ⚠️ 本次**只改 HELP 文本与文档注释**，未触碰任何指标的 `Name`、`[]string` 标签集合、枚举值、写入方法签名或数值语义 ⇒ Grafana 看板与既有历史时序数据不受影响。`go test -count=1 ./internal/metrics/...` 通过。 |
 | 2026-09-27 | **`instance_ewma_tpot_seconds` 的口径写明为纯 decode（第 1 步 · Token 级计量统一）；`ObserveDecode` 的第二处 TPOT 除法由 m11-project 的补丁删除（上级裁决）。** ① **本补丁不改 `internal/metrics/` 的任何代码**（按上级裁决"取 m11-project 的删除"，我已放弃对 `metrics.go` 的 hunk，也不自行删除别人模块的方法）。② **口径说明（本补丁的实质贡献）**：`instance_ewma_tpot_seconds` 的输入从"含网关排队"变成**纯 decode**——M11 现在把 `registry.PureDecodeTPOTMS` 的结果喂进 M4 的 `OnRequestDecodeUnit`，与访问日志 `tpot_pure_ms`、`decode_tpot_seconds`、`decode_tpot_p95\|p99` 同源。**含排队的口径仍在 `tpot_seconds` 上，一字未改**（已发布口径，两把尺子刻意并存）。`ObserveTPOT` 那一行也补了"口径含网关排队"的说明。③ **第二处除法的处置**：`ObserveDecode` 内部的 `decodeMS / 1000 / (completionTokens − 1)` 是仓库里第二处 TPOT 除法。我在补丁里**删掉了它在 `internal/api/server.go` 的生产调用点**（按裁决第 ④ 步），**方法本身由 m11-project 的补丁删除**，两个直方图改由 M11 的 `DecodeObservation` 写入。**合并后全仓只剩 `registry.PureDecodeTPOTMS` 一处 TPOT 除法**（`server.go` 的 `tpotMS` 是已发布的含排队口径、`registry.go` 的 `generatedChunks/(completionTokens-1)` 是块/Token 比值，两者都在白名单里）。④ **未重命名、未改动任何既有指标的名字、标签集合或既有标签取值**，**未新增任何指标**（无基数变化），因此 `deploy/grafana/dashboards/` 与既有历史时序数据不受影响。 |
 | 2026-09-27 | **禁止事项新增第 9 / 10 条（契约补强，无代码改动）**。① **第 9 条：把"唯一 TPOT 源"从注释变成机械守卫**。`internal/api/projection_test.go` 的 `TestSingleTPOTComputationSite` 剥离注释后扫描**全仓全部生产 `.go` 源码**，断言"耗时 ÷ (输出 Token 数 − 1)"只出现在 `internal/api/decode_observation.go`、分母形成点恰好 `1 + 白名单条目数` 个、无人引用分母助手 `decodeMSFloor`。**后续任何流加一处除法都会被测试挡住**，不必依赖人工审查。② **第 10 条：把"块/Token 比值 ≠ TPOT 分母"写成判据并给出白名单**。判据是**分子的种类**——分子是时间量（`...MS` / `...seconds` / `...duration` / `tpot`）⇒ 属于 TPOT，只允许唯一计算点；分子是计数 ⇒ 属于无量纲比值，登记 `nonTPOTDenominatorAllowed` 白名单并写明理由。当前白名单仅一条：`internal/registry/registry.go` 的 M4 单位折算（块/Token，**M11/M2 无权修改，只登记**）。**为什么必须区分**：混为一谈的后果要么是把正当比值判成违规（守卫变噪声、最终被关掉），要么是把真正的重算放过去（`decode_tpot_seconds` / `decode_tpot_p95_p99` / 日志 `tpot_pure_ms` / 调度器预测值悄悄分叉，且分叉后没有任何一个面能看出是谁错了）。③ **越界提示同步补强**：要加"除以输出 Token 数"的地方必须先按上述两行判据分类；属于 TPOT 的那些必须改成消费 `DecodeObservation`。④ ⚠️ 本次**未新增或修改任何指标名、标签集、枚举值或写入方法**，也未改动任何数值语义。 |

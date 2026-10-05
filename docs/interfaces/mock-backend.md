@@ -2,9 +2,9 @@
 
 ## 职责与边界
 
-一个**可参数化的 vLLM 风格后端推理服务**，用于在没有大规模真机的情况下验证网关的调度与保护逻辑。
+一个**可参数化的 vLLM 风格仿真服务**，用于在没有大规模真机的情况下检查网关的协议处理、调度与保护逻辑。其延迟曲线和容量模型是显式实验假设，未经目标引擎实测标定前，不代表真实推理后端行为。
 
-它的作用**不是「假装有模型」**，而是精确复现真机会出现的四类问题：
+它不运行真实模型，也不声称精确复现任一真实引擎。当前实现可按参数构造以下受控情形：
 
 | 模拟的能力 | 对应参数 |
 | --- | --- |
@@ -13,7 +13,7 @@
 | 节点随机报错 / 过载 | `-error-rate`、`-error-status`、`-overload-rate` |
 | 节点宕机与恢复 | `-down` 启动参数，或运行时 `/admin/down`、`/admin/up` |
 
-**关键设计**：它同时暴露 `/health` 与 `/metrics`，**指标名与 vLLM 保持一致**。因此网关的健康探测、负载采集与熔断逻辑**无需为 Mock 写特例代码**——换成真 vLLM 时走的是同一条代码路径。这是「仿真报告可迁移到真机」的前提，也是 `README.md` 里「为 Mock 写特例会让仿真结论失去意义」这条取舍的实现。
+**关键设计**：它同时暴露 `/health` 与 `/metrics`，部分指标名与 vLLM 保持一致，便于检查网关协议和采集链路。指标名称相同不意味着延迟模型已被校准，也不能单独证明仿真结论可迁移到真机。
 
 | 路径 | 允许读写 |
 | --- | --- |
@@ -24,6 +24,10 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+### 可选在线阶段遥测（登记需求，2026-10-02）
+
+新增 `-stage-timing-header`（默认 `false`）研究开关。打开后，在已完成 queue 与 prefill、尚未写出首个 SSE/JSON 响应字节时，附加 `X-Mock-Stage-Timing: contract=mock_stage_v1;queue_ms=<实际墙钟毫秒>;prefill_ms=<实际墙钟毫秒>`。queue/prefill 为各自阶段实际 `time.Since` 墙钟测量值，基于 Mock 请求内的单调时钟。完整生成成功才可用于调度校准；异常/取消/不完整请求即使曾发送头也不得训练。头不含场景名、seed、profile、阈值或未来 trace；默认关闭，不改延迟公式、资源参数或响应 body。M11 收到头后只以 M6 输入估算 token 数归一 Prefill，校准后续请求。
 
 ### 命令行参数
 
@@ -45,11 +49,31 @@
 | `-tpot-batch-threshold` | 6 | 在途超过该值后 TPOT 随批大小上升（0 关闭该效应） |
 | `-tpot-batch-slope` | 0.08 | 每超出一个在途，TPOT 相对增加的比例 |
 | `-tpot-max-multiple` | 4.0 | TPOT 最大放大倍数 |
+| `-tpot-batch-profile` | `legacy` | 选用具名敏感性曲线；支持 `none`、`weak`、`legacy`、`alternative-knee` |
 | `-prefix-cache-capacity` | 64 | 单实例可记住的前缀数量（**0 关闭前缀缓存，用于消融**） |
 | `-prefix-cache-hit-factor` | 0.25 | 命中前缀缓存后 prefill 延迟的保留比例 |
 | `-kv-pool-tokens` | 65536 | KV 池容量（token），`vllm:kv_cache_usage_perc` 的分母。**只影响指标读数，不影响延迟** |
 | `-kv-tokens-per-req` | 512 | 每个在途请求占用的上下文 token 估算值，`vllm:kv_cache_usage_perc` 的分子。**只影响指标读数，不影响延迟** |
 | `-down` | false | 启动时即处于下线状态（用于故障演练） |
+| `-diagnostic-timings` | false | 请求完整生成后，在最终响应事件增加 Mock 专用实测字段 `mock_diagnostic`；字段单位固定为 `mock_output_work_unit`，默认不改变响应契约 |
+| `-stage-timing-header` | false | 可选响应头 `X-Mock-Stage-Timing` 回传 queue/prefill 实测墙钟毫秒；不写入 body，不改变延迟与资源参数 |
+
+**Mock 输出长度语义**：`completion_tokens` 是 Mock 声明的模拟输出 Token 单位数，不是真实 tokenizer 计数。流式响应对每个模拟输出 Token 执行一次模拟 decode step；每个 SSE content event 可以汇总多个 decode step，事件数不代表 token 数。usage 中的 `completion_tokens` 等于本次模拟输出 Token 数。非流式响应同样以该数量生成模拟输出单位并报告 usage。
+
+**诊断请求阶段记录**：每个已解析且通过基础请求校验的推理请求会向标准输出写一个 `mock_request_stages` JSON 记录，使用上游传入的 `X-Request-Id` 关联网关日志和 loadgen CSV。字段记录 Mock 收到请求后的排队规则值、实际排队墙钟时间、prefill 规则值与墙钟时间、首个可见内容写出、decode 起止与墙钟时间、decode sleep 累计、完成状态、实际执行的 `mock_output_work_unit` 数，以及当时生效的 queue/batching profile 参数。所有 elapsed 值以 Mock 接收时刻为同一进程内单调计时起点；不得与网关或客户端绝对时钟相减。日志不含请求正文。它是诊断日志，不改变 HTTP 响应或延迟模型。错误、取消和不完整响应以不同 `status` 留痕；只有已执行的模拟 decode step 计入 `output_work_units`。
+
+启用 `-diagnostic-timings` 时，完整响应额外包含 `mock_diagnostic: {contract:"mock_decode_v1", generation_complete:true, decode_wall_ms, output_work_units, output_work_unit:"mock_output_work_unit"}`。`decode_wall_ms` 是本次请求完成后的实际墙钟测量（Mock decode 循环起至生成阶段完成），不是 `-tpot-ms` 配置值；它只在完整生成成功时出现。该独立字段绝不借用 llama.cpp 的 `timings` / `predicted_*` 字段名。Mock 循环对 N 个工作单位执行 N 个生成步骤，测量窗口包含首个步骤，因此 Mock TPOT 使用 `decode_wall_ms/N`；llama.cpp 的输出 Token 与 decode step 定义不同，仍按官方 N−1 分母处理。输出单位数来自已完成的模拟生成工作单位，必须与 Mock usage 中的 `completion_tokens` 一致。诊断字段不进入默认 Mock HTTP 响应，也不改变排队、prefill、batching、SSE 聚合或输出规律。
+
+**批量敏感性 profile**（这些数字是明确的实验条件，不是对真实推理后端的测量或校准）：
+
+| Profile | Knee / threshold | 每超一并发的相对 slope | 最大倍率 | 备注 |
+|---|---:|---:|---:|---|
+| `none` | 0 | 0 | 0 | 关闭批量惩罚 |
+| `weak` | 6 | 0.02 | 2.0 | 较弱惩罚条件 |
+| `legacy` | 6 | 0.08 | 4.0 | 保留旧默认值 |
+| `alternative-knee` | 12 | 0.04 | 2.5 | 更晚 knee 与较低饱和倍率 |
+
+profile 数值可由 `-tpot-batch-threshold`、`-tpot-batch-slope`、`-tpot-max-multiple` 显式覆盖；实际生效 profile 与全部数值会出现在启动日志、`/admin/status`、`/admin/config`。只要值组合不等于预设之一，profile 标记为 `custom`。模型使用全请求 inflight，覆盖 admission、queue、prefill 和 response/decode；它不是 decode-only batch size。正式敏感性实验必须完整记录实际生效值。
 
 `-queue-threshold` 与 `-max-inflight` 是决定「速率—延迟」曲线拐点的参数；仓库统一采用 **16 / 200**：
 
@@ -191,6 +215,10 @@ Mock 的默认标签值是 `mock`，而 `config/config.dev.yaml` 里那个模型
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-02 | 登记可选 `-stage-timing-header`：以响应头回传真实 queue/prefill 墙钟 ms 与输入工作单位数，默认关闭，保持仿真物理参数和响应 body 不变，供 M11 在请求完成后校准后续请求。 |
+| 2026-10-01 | 新增默认关闭的 `-diagnostic-timings`：成功完成后在独立 `mock_diagnostic` 对象返回实测 decode 墙钟时间和 `mock_output_work_unit` 数；绝不复用 llama.cpp `timings` 字段或配置 TPOT，也不改变仿真时延与 SSE 聚合规律。 |
+| 2026-10-01 | 新增脱敏 `mock_request_stages` 请求级诊断 JSON 记录：用既有 `X-Request-Id` 关联，分别保留排队规则等待与实测墙钟等待、prefill、首可见内容、decode 和完成状态；elapsed 都以 Mock 接收为单调时钟起点。`output_work_units` 明确为模拟工作单位而非 tokenizer token，不改变原延迟、队列、batching 或输出规律。 |
 | 2026-09-22 | 修复 D11：容量默认值与代码、README、部署启动器和初赛压测统一为 `queue-threshold=16` / `max-inflight=200`。 |
+| 2026-09-29 | 明确 Mock 的输出 Token、流式 decode step、SSE chunk 与 `usage.completion_tokens` 语义；声明 Mock 延迟/容量曲线为实验假设；增加 none/weak/legacy/alternative-knee 批量敏感性 profile，并报告实际参数。 |
 | 2026-09-25 | **让 `vllm:*` 指标真正可被采集到、且有区分度**（修「整条 `/metrics` 采集链在本地 Mock 上完全失效」）：新增 `-model-name`（默认 `mock`，与历史标签值一致）用于把 `model_name` 标签对齐配置里的 `backend_model`；`vllm:num_requests_waiting` 由**恒为 0** 改为真实排队数（并发越过 `-queue-threshold` 的请求在排队延迟期间计入）；新增 `vllm:kv_cache_usage_perc`（按 token 容量建模，随负载变化）与 `vllm:num_decoding_tokens`（在途请求待产出的输出 Token 总数，**非官方 vLLM 指标名**，仅用于打通本地管道），新增 `-kv-pool-tokens` / `-kv-tokens-per-req` 两个**只影响指标读数**的参数；`/admin/status` 与 `/admin/config` 增加同源的 `waiting` / `decoding_tokens` / `kv_cache_usage` / `model_name` 字段；新增 `main_test.go` 锁住上述行为。**延迟与容量参数（`-base-latency-ms` / `-tpot-ms` / `-queue-threshold` / `-queue-slope-ms` / `-max-queue-delay-ms` / `-max-inflight`）的默认值与语义一字未改**；请求路径唯一改动是把 `Sleep(prefill+queue)` 拆成 `Sleep(queue)`+`Sleep(prefill)`（总时长不变）。 |
 | 2026-09-20 | 首次编写。冻结契约：18 个命令行参数及其默认值；4 条 HTTP 接口 + 5 个 `/admin` 操作；暴露的 5 个 `vllm:*` 指标名（M5 的 `VLLMAdapter` 直接依赖）；`/admin/config` 必须在返回值里暴露全部曲线相关参数；`/admin/reset` 必须同时清统计与前缀缓存，且在有在途请求时返回 409；网关侧不得为 Mock 写特例分支。 |

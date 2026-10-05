@@ -51,6 +51,20 @@ func TestLoadValid(t *testing.T) {
 	}
 }
 
+func TestSingleflightDefaultsAndValidation(t *testing.T) {
+	cfg, err := Load(writeTemp(t, validConfig+"\ncache:\n  enabled: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.Cache.SingleflightSettings()
+	if got.DeliveryMode != "complete_replay" || got.MaxJournalBytes != 1<<20 || got.MaxSubscribers != 64 || got.MaxSubscriberQueueBytes != 64<<10 || got.MaxTotalQueueBytes != 64<<20 || got.MaxActiveFlights != 64 || got.SubscriberWriteTimeoutMS != 5000 {
+		t.Fatalf("unexpected singleflight defaults: %+v", got)
+	}
+	if _, err := Load(writeTemp(t, validConfig+"\ncache:\n  singleflight:\n    delivery_mode: surprise\n")); err == nil {
+		t.Fatal("invalid singleflight delivery mode must fail config validation")
+	}
+}
+
 func TestLoadExplicitCacheRevision(t *testing.T) {
 	cfg, err := Load(writeTemp(t, `
 server:
@@ -536,5 +550,39 @@ func TestAPIKeySet(t *testing.T) {
 	}
 	if _, ok := set["a"]; !ok {
 		t.Error("缺少密钥 a")
+	}
+}
+
+func TestPredictionGuardShadowConfigValidation(t *testing.T) {
+	base := validConfig + "\nrouting:\n  strategy: service_curve\n  prediction_guard:\n    enabled: true\n    mode: shadow\n    window_samples: 64\n    window_ttl_ms: 900000\n    min_samples: 8\n    underestimate_quantile: 0.9\n    fallback_underestimate_ms: 100\n    stale_after_ms: 5000\n    stale_penalty_ms: 50\n    uncertainty_ms: 25\n"
+	if _, err := Load(writeTemp(t, base)); err != nil {
+		t.Fatalf("valid shadow config rejected: %v", err)
+	}
+	cases := []struct {
+		name, old, replacement string
+	}{
+		{"requires service_curve", "  strategy: service_curve", "  strategy: weighted_cost"},
+		{"unknown mode", "    mode: shadow", "    mode: reject"},
+		{"quantile bounded", "    underestimate_quantile: 0.9", "    underestimate_quantile: 1"},
+		{"minimum within window", "    min_samples: 8", "    min_samples: 65"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := strings.Replace(base, tc.old, tc.replacement, 1)
+			if _, err := Load(writeTemp(t, input)); err == nil {
+				t.Fatal("expected config validation failure")
+			}
+		})
+	}
+}
+
+func TestPredictionGuardEnforceConfigIsExplicitAndRequiresServiceCurve(t *testing.T) {
+	valid := strings.Replace(validConfig+"\nrouting:\n  strategy: service_curve\n  prediction_guard:\n    enabled: true\n    mode: shadow\n", "    mode: shadow", "    mode: enforce", 1)
+	if _, err := Load(writeTemp(t, valid)); err != nil {
+		t.Fatalf("explicit service_curve enforce config rejected: %v", err)
+	}
+	invalid := strings.Replace(valid, "  strategy: service_curve", "  strategy: weighted_cost", 1)
+	if _, err := Load(writeTemp(t, invalid)); err == nil {
+		t.Fatal("enforce must require the service_curve predictor")
 	}
 }

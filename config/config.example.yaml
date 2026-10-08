@@ -475,6 +475,9 @@ rate_limit:
 # 等待上游首个响应头的上限。流式响应开始后不受此项限制。
 upstream:
   response_header_timeout_ms: 60000
+  # 0 使用默认 512 / 64；高并发部署按全局和单节点并发设置空闲连接预算。
+  max_idle_conns: 0
+  max_idle_conns_per_host: 0
 
 # 失败时最多跨节点重试一次，并由令牌桶限制总重试量。
 retry:

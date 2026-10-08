@@ -105,6 +105,9 @@ func (c *Config) RetrySettings() (enabled bool, ratio, burst float64) {
 type UpstreamConf struct {
 	// ResponseHeaderTimeoutMS 是等待后端响应头的上限（毫秒）。0 表示使用默认值。
 	ResponseHeaderTimeoutMS int `yaml:"response_header_timeout_ms"`
+	// 0 使用 M3 默认空闲连接池容量；正数用于高并发上游连接复用。
+	MaxIdleConns        int `yaml:"max_idle_conns"`
+	MaxIdleConnsPerHost int `yaml:"max_idle_conns_per_host"`
 }
 
 // DefaultUpstreamResponseHeaderTimeout 是等待响应头的默认上限。
@@ -1828,6 +1831,12 @@ func expandEnv(s string) (string, error) {
 // Validate 校验配置的完整性。
 func (c *Config) Validate() error {
 	var errs []error
+	if c.Upstream.MaxIdleConns < 0 {
+		errs = append(errs, errors.New("upstream.max_idle_conns 不能为负数"))
+	}
+	if c.Upstream.MaxIdleConnsPerHost < 0 {
+		errs = append(errs, errors.New("upstream.max_idle_conns_per_host 不能为负数"))
+	}
 
 	if strings.TrimSpace(c.Server.Listen) == "" {
 		errs = append(errs, errors.New("server.listen 不能为空"))

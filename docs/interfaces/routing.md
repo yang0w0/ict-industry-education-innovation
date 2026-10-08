@@ -217,9 +217,13 @@ decode 项的冷启动偏置已由 `TPOTSource = cluster` 这一档处理：没�
 | `SetAffinityProvider(p AffinityProvider)` | 注入前缀亲和（M9） |
 | `SetWeights(w Weights) error` | 热改权重 |
 | `Weights() Weights` | 读当前权重 |
-| `SetLogDecisions(on bool)` | 决策日志开关 |
+| `SetLogDecisions(on bool)` | 决策日志开关，默认开启；关闭时 `Pick` / `PickExcluding` 省略各候选的 `DecisionInputs` 来源证据，保留完整 Contribution、评分/选点/预测标量、保护、拒绝和指标。`Explain` 保持既有完整诊断，不受此开关影响 |
 
 `Pick` 的返回值：
+
+每次 `Pick` / `Explain` 的各候选共用调用开始时已取得的配置快照，避免逐候选重复获取打分配置锁；完整评分分项、选点、保护和指标字段保留。原子准入仍在预留锁内读取实时计数，改为调用 M4 `LiveWorkSnapshot()` 一次读取在途请求、Token 工作量与活跃解码数；不使用早先的实例快照放宽准入。
+
+`routing.log_decisions: false` 经 M12 映射到 `SetLogDecisions(false)` 时，仅 `Pick` 的候选 `DecisionInputs` 为 nil；正常选点与准入回退两条成功路径都跳过该纯诊断链。开关在本次 Pick 起始的配置锁内读取，之后切换不会让同一次决策产生半份证据。默认/true 保留来源证据；Cost 的算术、舍入、Contribution 和全部业务指标均不改变。
 
 | 返回值 | 说明 |
 | --- | --- |
@@ -2076,6 +2080,10 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
 越界时应怎么办：需要一个新的打分因子 → 这是天然跨模块改动（M4 可能要提供新信号、M2 可能要加指标、M0 可能加权重字段）。在本文档「变更记录」登记后，按铁律 5 先向用户报告改动范围，不要单方面添加。
 
 ## 变更记录
+
+2026-10-08：`SetLogDecisions(false)` 在 `Pick` / `PickExcluding` 中生效，跳过选点后的 `DecisionInputs` 来源证据分配；默认/true、`Explain`、完整 Contribution、成本计算、选点、保护、校准预测和指标保持。未新增配置或改变 TPOT 计量。
+
+2026-10-08：`Pick` / `Explain` 共用本次配置快照的打分标量；原子预留通过 M4 `LiveWorkSnapshot()` 一次锁读取三项实时计数。完整 Contribution、保护与指标契约保持，未新增配置、未改变输出或 TPOT 计量。
 
 | 2026-10-03 | TPOT 曲线新增可选 `decode_exposure_training`；训练使用解码期在途暴露 P95，窗口样本缺少可信暴露时排除，不回退到请求完成快照。新增固定容量的阶段分布记录。 |
 

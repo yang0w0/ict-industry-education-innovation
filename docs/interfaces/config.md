@@ -83,7 +83,7 @@ auth:
 | `prefix` | `PrefixConf` | 前缀亲和开关、TTL、每前缀最大实例数 | M9 |
 | `metrics` | `MetricsConf` | Prometheus 开关与快照间隔 | M2 / M11 |
 | `rate_limit` | `RateLimitConf` | 租户/全局 QPS 与并发配额 | M10 |
-| `upstream` | `UpstreamConf` | 等待上游响应头的超时 | M3 |
+| `upstream` | `UpstreamConf` | 等待上游响应头的超时与空闲连接池 | M3 |
 | `retry` | `RetryConf` | 跨节点重试开关与预算 | M11 |
 
 `cache.singleflight` 配置用于确定精确缓存 miss 合并的交付方式和有界资源。`delivery_mode` 缺省为 `complete_replay`，可选 `live_fanout`；仅配置 `live_fanout` 才启用同进程 SSE fan-out。资源项零值采用下列 M0 默认值，负值启动失败：`max_journal_bytes=1048576`、`max_subscribers=64`、`max_subscriber_queue_bytes=65536`、`max_total_queue_bytes=67108864`、`max_active_flights=64`、`subscriber_write_timeout_ms=5000`。全局 fan-out 预算首次启用时冻结；运行时不可变更。配置样例显式保留 `complete_replay` 默认基线。
@@ -92,6 +92,8 @@ auth:
 `config/config.live-fanout-minimal.yaml` 是无 L3 外部依赖的本地正确性配置；`config/config.prediction-guard-shadow-candidate.yaml` 在相同单 Mock / live_fanout 条件上显式打开 service curve 与 shadow 观测。两者只供受控候选验证，不改全局默认，也不代表目标后端性能结果。
 
 ### 关键子结构字段表
+
+`UpstreamConf`：`response_header_timeout_ms` 保留既有响应头等待上限；`max_idle_conns` / `max_idle_conns_per_host` 为全局/单主机空闲连接预算。两项 0/缺省使用 M3 默认 512/64，正数指定容量，负数加载失败。活动连接不由它们限流。
 
 `ServerConfig`：
 
@@ -623,6 +625,8 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
 越界时应怎么办：如果发现需要一个 M0 没有的配置项，走铁律 4——在本文档「变更记录」登记需求，由 M0 增字段；不要在业务模块里硬编码，也不要新建一个旁路配置文件。
 
 ## 变更记录
+
+| 2026-10-08 | 冻结 `upstream.max_idle_conns` / `max_idle_conns_per_host`（整数）：0/缺省沿用 M3 的 512/64，正数指定全局/单主机空闲连接预算，负数加载失败。不限制活动连接；M12 传给 `NewHTTPAdapterWithPool`。不改变响应头超时和流式总时长。 |
 
 | 2026-10-01 | `routing.service_curve.decode_load_mode` 新增独立解码负载实验开关：空 / `legacy` 使用冻结历史占比与评分；`shadow` 单次写入观测并只读对照历史与修正口径；`output_only` 由 M7 在显式启用后选择修正占比与输出负载公式。`shadow` / `output_only` 要求 service_curve 策略。默认未配置即关闭。 |
 | 2026-10-02 | 新增 `routing.service_curve.ttft_queue_mode`（缺省 `legacy`，可选 `observed`）。Observed 以完成请求阶段头训练独立 queue/Prefill 模型；要求 `strategy=service_curve`；不改解码预测公式和生产默认。 |

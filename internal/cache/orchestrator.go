@@ -347,17 +347,20 @@ type SemanticSkips struct {
 // 读成「这一段快到 0ms」。这是本项目反复踩过的同一类缺陷（"没测到"被当成
 // "通过"），所以样本数在这里是 P95 的**必需附注**而不是可选诊断。
 type SemanticStageStats struct {
-	Stage1DefiniteMiss int64 `json:"stage1_definite_miss"`
-	Stage1IndexCold    int64 `json:"stage1_index_cold"`
-	Stage1TooBroad     int64 `json:"stage1_too_broad"`
-	Stage1LocalBudget  int64 `json:"stage1_local_budget"`
-	Stage2Runs         int64 `json:"stage2_runs"`
-	Stage2Narrowed     int64 `json:"stage2_narrowed"`
-	Stage2Unnarrowed   int64 `json:"stage2_unnarrowed"`
-	Stage1P95US        int64 `json:"stage1_p95_us"`
-	EmbedP95MS         int64 `json:"embed_p95_ms"`
-	VectorP95MS        int64 `json:"vector_p95_ms"`
-	RerankP95MS        int64 `json:"rerank_p95_ms"`
+	Stage1DefiniteMiss   int64 `json:"stage1_definite_miss"`
+	Stage1IndexCold      int64 `json:"stage1_index_cold"`
+	Stage1TooBroad       int64 `json:"stage1_too_broad"`
+	Stage1LocalBudget    int64 `json:"stage1_local_budget"`
+	Stage2Runs           int64 `json:"stage2_runs"`
+	Stage2Narrowed       int64 `json:"stage2_narrowed"`
+	Stage2Unnarrowed     int64 `json:"stage2_unnarrowed"`
+	SpeculationStarted   int64 `json:"speculation_started"`
+	SpeculationReused    int64 `json:"speculation_reused"`
+	SpeculationDiscarded int64 `json:"speculation_discarded"`
+	Stage1P95US          int64 `json:"stage1_p95_us"`
+	EmbedP95MS           int64 `json:"embed_p95_ms"`
+	VectorP95MS          int64 `json:"vector_p95_ms"`
+	RerankP95MS          int64 `json:"rerank_p95_ms"`
 	// 以下四个是对应 P95 的样本数。为 0 时该 P95 无意义（= 该阶段一次都没跑）。
 	Stage1Samples int64 `json:"stage1_samples"`
 	EmbedSamples  int64 `json:"embed_samples"`
@@ -436,21 +439,24 @@ func (o *Orchestrator) semanticStats() SemanticStats {
 	s := o.semantic
 	s.stage.mu.Lock()
 	stage := SemanticStageStats{
-		Stage1DefiniteMiss: s.stage.definiteMiss.Load(),
-		Stage1IndexCold:    s.stage.indexCold.Load(),
-		Stage1TooBroad:     s.stage.tooBroad.Load(),
-		Stage1LocalBudget:  s.stage.localBudget.Load(),
-		Stage2Runs:         s.stage.stage2Runs.Load(),
-		Stage2Narrowed:     s.stage.narrowed.Load(),
-		Stage2Unnarrowed:   s.stage.unnarrowed.Load(),
-		Stage1P95US:        p95Of(s.stage.stage1US),
-		EmbedP95MS:         p95Of(s.stage.embedMS),
-		VectorP95MS:        p95Of(s.stage.vectorMS),
-		RerankP95MS:        p95Of(s.stage.rerankMS),
-		Stage1Samples:      int64(len(s.stage.stage1US)),
-		EmbedSamples:       int64(len(s.stage.embedMS)),
-		VectorSamples:      int64(len(s.stage.vectorMS)),
-		RerankSamples:      int64(len(s.stage.rerankMS)),
+		Stage1DefiniteMiss:   s.stage.definiteMiss.Load(),
+		Stage1IndexCold:      s.stage.indexCold.Load(),
+		Stage1TooBroad:       s.stage.tooBroad.Load(),
+		Stage1LocalBudget:    s.stage.localBudget.Load(),
+		Stage2Runs:           s.stage.stage2Runs.Load(),
+		Stage2Narrowed:       s.stage.narrowed.Load(),
+		Stage2Unnarrowed:     s.stage.unnarrowed.Load(),
+		SpeculationStarted:   s.stage.speculationStarted.Load(),
+		SpeculationReused:    s.stage.speculationReused.Load(),
+		SpeculationDiscarded: s.stage.speculationDiscarded.Load(),
+		Stage1P95US:          p95Of(s.stage.stage1US),
+		EmbedP95MS:           p95Of(s.stage.embedMS),
+		VectorP95MS:          p95Of(s.stage.vectorMS),
+		RerankP95MS:          p95Of(s.stage.rerankMS),
+		Stage1Samples:        int64(len(s.stage.stage1US)),
+		EmbedSamples:         int64(len(s.stage.embedMS)),
+		VectorSamples:        int64(len(s.stage.vectorMS)),
+		RerankSamples:        int64(len(s.stage.rerankMS)),
 	}
 	s.stage.mu.Unlock()
 	idx := s.index.stats()

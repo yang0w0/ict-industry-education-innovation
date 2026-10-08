@@ -1174,8 +1174,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		// 失败的那次尝试确实发生过了，它的耗时与失败都应当计入该实例的
 		// EWMA 与错误率；否则一个持续失败的节点会因为在"重试成功"的
 		// 请求里从不被记账而长期保持健康假象。
-		s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
-		guard.doneMark()
+		if backend.IsLocalResourceError(sendErr) {
+			fields["upstream_failure_scope"] = "gateway_local"
+			guard.release()
+		} else {
+			s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
+			guard.doneMark()
+		}
 		// 上游失败计数（`upstream_failures_total`）：**此前已定义但生产
 		// 零调用者**，于是"上游到底失败了多少、是哪一类"在指标上恒为空。
 		// 这里是"尝试过但失败了"这一事实的归属点。
@@ -1251,8 +1256,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
-		guard.doneMark()
+		if backend.IsLocalResourceError(sendErr) {
+			fields["upstream_failure_scope"] = "gateway_local"
+			guard.release()
+		} else {
+			s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
+			guard.doneMark()
+		}
 		// 真实的上游失败（不是客户端取消）：这里才是 `upstream_failures_total`
 		// 该被写入的地方——取消走上面那条分支，**不得**记成上游失败。
 		if s.metrics != nil && inst != nil {
@@ -4293,6 +4303,11 @@ func (s *Server) recordDecisionEvidence(fields map[string]any, dec *routing.Deci
 			fields["backend_identity_generation"] = candidate.BackendIdentityGeneration
 			break
 		}
+	}
+	// Selected prediction/identity fields above also serve calibration and metrics.
+	// Full candidate evidence is optional and can dominate high-RPS allocations.
+	if cfg := s.cfg.Load(); cfg != nil && cfg.Routing.LogDecisions != nil && !*cfg.Routing.LogDecisions {
+		return
 	}
 	inputs := make([]map[string]any, 0)
 	candidateIDs := make([]string, 0, len(dec.Candidates))

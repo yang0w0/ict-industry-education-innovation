@@ -11,6 +11,7 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -203,6 +204,12 @@ func stage1Seed(t *testing.T, o *Orchestrator, question, answer string) semantic
 	e.ExpiresAt = e.StoredAt.Add(time.Hour)
 	if st, ok := o.semantic.store.(*stage1FakeStore); ok {
 		st.put(e)
+		entries, err := st.Load(context.Background(), o.semantic.opts.Stage1.IndexMaxEntries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.semantic.index.load(entries)
+		return e
 	}
 	o.semantic.index.add(e)
 	return e
@@ -626,4 +633,121 @@ func TestWarmIndexFailureKeepsStage1Cold(t *testing.T) {
 	if o.Stats().Semantic.Index.Ready {
 		t.Fatal("载入失败时索引绝不能标成就绪")
 	}
+}
+
+func TestStage1DisabledSkipsIndexMaintenance(t *testing.T) {
+	svc := newStage1CountingService(t)
+	defer svc.Close()
+	store := newStage1FakeStore()
+	o := newStage1TestCache(t, svc, store, func(opts *SemanticOptions) {
+		disabled := false
+		opts.Stage1.Enabled = &disabled
+	})
+	o.semantic.warmIndex(context.Background())
+	in := stage1TestInput("tenant-a", "如何配置日志级别？")
+	o.semantic.profile(semanticTask{in: in, value: []byte("answer"), contentType: "application/json"})
+	if _, _, calls := store.counts(); calls != 0 {
+		t.Fatalf("disabled stage1 made %d index loads", calls)
+	}
+	if got := o.Stats().Semantic.Stores; got != 1 {
+		t.Fatalf("disabled index must still persist semantic profiles: stores=%d", got)
+	}
+	if got := o.Stats().Semantic.Index; got.Ready || got.Entries != 0 {
+		t.Fatalf("disabled stage1 maintained an unused index: %+v", got)
+	}
+	plan := o.semantic.index.plan(semanticEntryFrom(in, "kb-r1", 128))
+	if plan.Verdict != stage1Escalate || plan.Reason != "stage1_disabled" {
+		t.Fatalf("disabled index must preserve stage2 escalation: %+v", plan)
+	}
+}
+
+func stage1IndexEntry(id, tenant string) semanticEntry {
+	e := semanticEntryFrom(stage1TestInput(tenant, "如何配置日志级别？"), "kb-r1", 128)
+	e.ID = id
+	return e
+}
+
+func TestStage1CompleteEmptySnapshotAndLocalWrites(t *testing.T) {
+	idx := newSemanticIndex(DefaultStage1Options())
+	e := stage1IndexEntry("local", "tenant-a")
+	idx.add(e)
+	if got := idx.plan(e); got.Verdict != stage1Escalate {
+		t.Fatalf("local write must not complete a cold index: %+v", got)
+	}
+	idx.load(nil)
+	if got := idx.plan(e); got.Verdict != stage1DefiniteMiss {
+		t.Fatalf("complete empty snapshot must prove an empty fence: %+v", got)
+	}
+	idx.add(e)
+	if got := idx.plan(e); got.Verdict != stage1Candidates {
+		t.Fatalf("local write must retain a complete snapshot: %+v", got)
+	}
+}
+
+func TestStage1TruncatedSnapshotAndEvictionEscalate(t *testing.T) {
+	opts := DefaultStage1Options()
+	opts.IndexMaxEntries = 2
+	idx := newSemanticIndex(opts)
+	e := stage1IndexEntry("one", "tenant-a")
+	two := stage1IndexEntry("two", "tenant-b")
+	three := stage1IndexEntry("three", "tenant-c")
+	idx.load([]semanticEntry{e, two})
+	if got := idx.plan(three); got.Verdict != stage1Escalate {
+		t.Fatalf("a full, possibly truncated page must escalate: %+v", got)
+	}
+	idx.add(three)
+	if idx.stats().Ready {
+		t.Fatal("local writes must not complete a truncated snapshot")
+	}
+	idx.load([]semanticEntry{e})
+	idx.add(two)
+	if !idx.stats().Ready {
+		t.Fatal("a write without eviction must preserve completeness")
+	}
+	idx.add(three)
+	if got := idx.plan(e); got.Verdict != stage1Escalate {
+		t.Fatalf("eviction must not hide a candidate still in the store: %+v", got)
+	}
+}
+
+func TestStage1LocalWriteDoesNotRefreshGlobalSnapshot(t *testing.T) {
+	idx := newSemanticIndex(DefaultStage1Options())
+	idx.load(nil)
+	old := time.Now().Add(-2 * idx.opts.IndexRefresh)
+	idx.mu.Lock()
+	idx.refreshedAt = old
+	idx.mu.Unlock()
+	e := stage1IndexEntry("local", "tenant-a")
+	idx.add(e)
+	if got := idx.plan(e); got.Verdict != stage1Escalate || got.Reason != "index_cold" {
+		t.Fatalf("local writes must not extend cross-replica freshness: %+v", got)
+	}
+}
+
+func TestStage1RefreshPublishesCompleteSnapshotAtomically(t *testing.T) {
+	opts := DefaultStage1Options()
+	opts.IndexMaxEntries = 512
+	opts.LocalBudget = time.Second
+	idx := newSemanticIndex(opts)
+	query := stage1IndexEntry("needle", "tenant-a")
+	entries := make([]semanticEntry, 0, 256)
+	for i := 0; i < 255; i++ {
+		entries = append(entries, stage1IndexEntry(fmt.Sprint(i), "tenant-b"))
+	}
+	entries = append(entries, query)
+	idx.load(entries)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 100; i++ {
+			idx.load(entries)
+		}
+	}()
+	for i := 0; i < 2000; i++ {
+		if got := idx.plan(query); got.Verdict != stage1Candidates {
+			<-done
+			t.Fatalf("refresh exposed a partial snapshot: %+v", got)
+		}
+	}
+	<-done
 }

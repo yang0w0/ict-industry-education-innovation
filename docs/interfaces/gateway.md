@@ -183,6 +183,7 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-08 | 将 `upstream.max_idle_conns` / `max_idle_conns_per_host` 传给 M3 `NewHTTPAdapterWithPool`，响应头超时仍沿用既有解析；旧配置使用相同默认值。 |
 | 2026-10-02 | **装配 `cache.l2` 新增的四个 Redis 连接参数键到 M8**（配套 M0 同日新增 `redis_pool_size` / `redis_min_idle_conns` / `redis_dial_timeout_ms` / `redis_read_timeout_ms`）。① **映射**：`cacheOpts.L2PoolSize = cfg.Cache.L2.RedisPoolSize`、`L2MinIdleConns = cfg.Cache.L2.RedisMinIdleConns`、`L2DialTimeout = time.Duration(cfg.Cache.L2.RedisDialTimeoutMS) * time.Millisecond`、`L2ReadTimeout = time.Duration(cfg.Cache.L2.RedisReadTimeoutMS) * time.Millisecond`。② **零值原样传递**：四键一律 **0 = 未配置**，**不在这里预填 64 / 2 / 2s / 500ms**，由 M8 的 `resolveRedisOptions` 兜底（「默认值只有一个真相来源」，铁律 6）——这样"没写新键的旧配置"装配结果与改动前一致。③ **范围**：只在既有 `cacheOpts` 构造处补四个字段；M8 侧的 `Options` 相应新增 `L2PoolSize` / `L2MinIdleConns` / `L2DialTimeout` / `L2ReadTimeout` 并转交 `NewRedisStore`（`store_redis.go` 的 `RedisStoreOptions` 同步新增同名字段，`ResolveRedisOptions` 之外的判定逻辑未动）。**未新增开关、未新增日志事件字段、未新增后台协程**，启动日志字段集合与退出契约不变；`round_robin` 分支与 `-check-config` 路径不受影响。④ `lock_ttl_seconds` / `ttl_seconds` 两个既有键的 `> 0` 覆盖写法未动。⑤ 契约位置：M0 侧见 `docs/interfaces/config.md` 的 `cache.l2` 小节，M8 侧见 `docs/interfaces/cache.md`。 |
 | 2026-10-02 | 装配 `routing.service_curve.ttft_queue_mode` 到 M7 的 `ServiceCurveConfig.TTFTQueueMode`；缺省 legacy 保持原路由行为。 |
 | 2026-09-30 | 网关 shutdown 时取消进行中的 live singleflight producer；complete-replay 默认路径保持现有行为。 |

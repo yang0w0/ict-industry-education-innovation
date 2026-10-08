@@ -4,8 +4,53 @@ import (
 	"testing"
 	"time"
 
+	"maas-smart-gateway/internal/config"
 	"maas-smart-gateway/internal/routing"
 )
+
+func TestDecisionEvidenceDisabledPreservesCalibration(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		cfg := &config.Config{}
+		cfg.Routing.LogDecisions = &enabled
+		dec := &routing.Decision{Chosen: "a", DecidedAt: time.Now(), OutputClass: "short",
+			Candidates: []routing.ScoreBreakdown{{InstanceID: "a", BackendIdentityGeneration: 7,
+				PredictedTTFTMS: 120, PredictedQueueWaitMS: 20, PredictedPrefillMS: 100,
+				ServiceAmplification: 2, PredictedTPOTMS: 16}},
+		}
+		fields := map[string]any{}
+		s := &Server{}
+		s.cfg.Store(cfg)
+		s.recordDecisionEvidence(fields, dec, "a")
+		_, present := fields["route_decision_evidence"]
+		if present != enabled {
+			t.Fatalf("log_decisions=%v, evidence present=%v", enabled, present)
+		}
+		if fields["backend_identity_generation"] != uint64(7) || fields["predicted_ttft_ms"] != float64(120) ||
+			fields["predicted_queue_wait_ms"] != float64(20) || fields["service_curve_base_tpot_ms"] != float64(8) || fields["output_class"] != "short" {
+			t.Fatalf("calibration lost when log_decisions=%v: %#v", enabled, fields)
+		}
+	}
+}
+
+func BenchmarkDecisionEvidence(b *testing.B) {
+	for _, enabled := range []bool{false, true} {
+		name := "disabled"
+		if enabled {
+			name = "enabled"
+		}
+		b.Run(name, func(b *testing.B) {
+			cfg := &config.Config{}
+			cfg.Routing.LogDecisions = &enabled
+			s := &Server{}
+			s.cfg.Store(cfg)
+			dec := &routing.Decision{Chosen: "a", DecidedAt: time.Now(), Candidates: []routing.ScoreBreakdown{{InstanceID: "a"}, {InstanceID: "b"}}}
+			b.ReportAllocs()
+			for b.Loop() {
+				s.recordDecisionEvidence(make(map[string]any), dec, "a")
+			}
+		})
+	}
+}
 
 func TestDecisionEvidenceIsReadOnlyAndCarriesSourceAge(t *testing.T) {
 	now := time.Now().UTC()

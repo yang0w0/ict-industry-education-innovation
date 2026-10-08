@@ -120,7 +120,7 @@ func run() error {
 	if cfg.Upstream.ResponseHeaderTimeoutMS > 0 {
 		upstreamHeaderTimeout = time.Duration(cfg.Upstream.ResponseHeaderTimeoutMS) * time.Millisecond
 	}
-	adapter := backend.NewHTTPAdapterWithTimeout(upstreamHeaderTimeout)
+	adapter := backend.NewHTTPAdapterWithPool(upstreamHeaderTimeout, cfg.Upstream.MaxIdleConns, cfg.Upstream.MaxIdleConnsPerHost)
 	handler := api.New(cfg, logger, adapter, routing.NewWeightedRoundRobin())
 	// 记录配置文件路径，使 /admin/reload 能热加载模型拓扑。
 	// 未传 -config 时为空，热加载接口会明确说明不可用，而不是悄悄失败。

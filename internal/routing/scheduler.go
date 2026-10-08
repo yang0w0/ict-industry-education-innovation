@@ -1615,6 +1615,7 @@ func (s *Scheduler) Pick(model string, body []byte) (registry.InstanceView, *Dec
 func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]bool) (registry.InstanceView, *Decision, *Lease, error) {
 	s.mu.Lock()
 	cfg := s.cfg
+	logDecisions := s.logDecisions
 	s.mu.Unlock()
 
 	views := s.reg.Instances(model)
@@ -1860,7 +1861,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 						}
 						decision.Candidates = append(decision.Candidates, ScoreBreakdown{InstanceID: candidateView.ID, BackendIdentityGeneration: candidateView.IdentityGeneration, Cost: candidateCost, CostUnit: "capacity"})
 					}
-					attachDecisionInputs(decision, gateOnly)
+					if logDecisions {
+						attachDecisionInputs(decision, gateOnly)
+					}
 					s.mu.Lock()
 					s.totalDecisions++
 					s.mu.Unlock()
@@ -1912,7 +1915,7 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	//
 	// 未启用时**一次都不算**（Enabled 为 false 时连中位数都不需要）：
 	// 这既是性能考虑，也让"关闭时不做任何多余计算"成为可复核的事实。
-	ovrCtx := scoreContext{OverloadStates: overloadState}
+	ovrCtx := scoreContext{Config: scoreConfigFrom(cfg), ConfigSet: true, OverloadStates: overloadState}
 	if cfg.AffinityOverride.Enabled {
 		ovrCtx.AffinityOverride.Enabled = true
 		ovrCtx.AffinityOverride.MedianPressure, ovrCtx.AffinityOverride.MedianValid =
@@ -2353,7 +2356,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			for _, v := range candidates {
 				if v.ID == c.InstanceID {
 					decision.DecidedAt = time.Now()
-					attachDecisionInputs(decision, candidates)
+					if logDecisions {
+						attachDecisionInputs(decision, candidates)
+					}
 					return v, decision, s.newLeaseForClass(v.ID, requiredWork, class), nil
 				}
 			}
@@ -2589,13 +2594,14 @@ func (s *Scheduler) tryReserveLocked(req reserveRequest, requiredTokens int64) *
 	var liveActiveDecode int64
 	if s.reg != nil {
 		if inst := s.reg.Get(instanceID); inst != nil {
-			live = inst.InFlight()
+			counters := inst.LiveWorkSnapshot()
+			live = counters.Concurrency
 			// 实时值而不是快照：一批并发决策若都基于同一份过期快照，
 			// 会一起通过预算检查，然后一起把工作量灌进去。
-			liveTokens = inst.TokensInflight()
+			liveTokens = counters.TokensInflight
 			// 解码流数同样取实时值：硬过滤读到的是快照，
 			// 而一批并发决策会同时读到"槽位还没满"然后一起涌进去。
-			liveActiveDecode = inst.ActiveDecode()
+			liveActiveDecode = counters.ActiveDecode
 		}
 	}
 
@@ -3221,7 +3227,7 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 	// 诊断口径与决策口径保持一致：亲和覆盖的集群中位数用同一批实例、
 	// 同一套 TPOT 取值规则算出来，否则"看一眼"得到的覆盖系数与线上
 	// 真正生效的不是同一个数。
-	ovrCtx := scoreContext{}
+	ovrCtx := scoreContext{Config: scoreConfigFrom(cfg), ConfigSet: true}
 	if cfg.AffinityOverride.Enabled {
 		ovrCtx.AffinityOverride.Enabled = true
 		ovrCtx.AffinityOverride.MedianPressure, ovrCtx.AffinityOverride.MedianValid =
@@ -3503,6 +3509,10 @@ func (s *Scheduler) hardFilter(v registry.InstanceView, requiredTokens int, hard
 // 若在每个候选内部重新计算，同一批候选可能用了不同的基准——
 // 那正是"同一时刻两个实例各自算出不同中位数"这类无法解释的偏差的来源。
 type scoreContext struct {
+	// Config shares this Pick/Explain call's already locked configuration copy.
+	// ConfigSet preserves standalone scoring helpers without a shared snapshot.
+	Config           scoreConfig
+	ConfigSet        bool
 	AffinityOverride affinityOverrideInput
 	// OverloadStates 是各实例当前的三级过载状态（未启用过载门时为 nil）。
 	OverloadStates map[string]OverloadState
@@ -3559,7 +3569,10 @@ type scoreConfig struct {
 func (s *Scheduler) scoreConfigSnapshot() scoreConfig {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c := s.cfg
+	return scoreConfigFrom(s.cfg)
+}
+
+func scoreConfigFrom(c Config) scoreConfig {
 	return scoreConfig{
 		MaxConcurrencyPerInstance: c.MaxConcurrencyPerInstance,
 		TTFTNormalizeMS:           c.TTFTNormalizeMS,
@@ -3584,9 +3597,14 @@ func (s *Scheduler) score(v registry.InstanceView, requiredTokens int, stats reg
 
 // scoreWith 是 score 的完整形态，额外接收跨候选共享的打分上下文。
 func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats registry.ClusterStats, w Weights, body []byte, sc scoreContext) ScoreBreakdown {
-	// 配置标量一次取出（单次加锁）。在此之前这里是 4 次独立加锁 + 3 处
-	// 不加锁的 `s.cfg` 读，而本函数每候选调用一次。
-	scfg := s.scoreConfigSnapshot()
+	// Pick/Explain already acquired the config once. All their candidates use
+	// that same copy; standalone score calls still acquire their own snapshot.
+	var scfg scoreConfig
+	if sc.ConfigSet {
+		scfg = sc.Config
+	} else {
+		scfg = s.scoreConfigSnapshot()
+	}
 
 	// 有效的在途负载：真实在途 + 尚未提交的预留。
 	// 评分必须看到与硬过滤同一份口径，否则会出现

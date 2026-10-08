@@ -142,6 +142,10 @@ Prometheus 的 `cache_status` 标签值与 HTTP 响应头、访问日志保持�
 
 ### 请求阶段计时访问日志
 
+M3 精确识别的本机 dial 端口/缓冲/句柄耗尽仍返回既有 HTTP 502 并进入请求与尝试失败统计；`upstream_failure_scope=gateway_local` 标明归属。只中立释放在途与租约，不给后端错误率、延迟或熔断投票，也不消耗重试预算跨节点重复 dial。超时、连接拒绝、DNS 和上游 5xx 仍沿用原失败路径。
+
+`routing.log_decisions: false` 不构造完整 `route_decision_evidence` 候选明细；未配置或 true 保留。选中节点的 identity、输出档位与完成校准所需预测标量始终保留，调度、指标及完成观测照常执行。
+
 业务请求访问日志保留同一个 `request_id`，并可附带 `gateway_decision_started_elapsed_ms`、`gateway_decision_completed_elapsed_ms`、`gateway_dispatch_started_elapsed_ms` 与 `gateway_dispatch_attempts_elapsed_ms`。服务曲线候选诊断还可记录每个候选的 `predicted_queue_wait_ms`、`predicted_prefill_ms`、`ttft_budget_ms`、`tpot_budget_ms`、`ttft_slack_ms`、`tpot_slack_ms`、`max_slack_ratio`、`violation_reason`、`service_curve_base_tpot_ms`、`service_curve_amplification`；queue 曲线字段 `queue_prediction_source`、`queue_model_confidence`、`queue_model_samples`、`queue_model_knee_pressure`、`queue_model_slope_ms_per_pressure`、`queue_model_valid` 与可选 `shadow_predicted_queue_wait_ms` 只读复制自 M7。同一响应阶段样本只进入后续决策的窗口，不回写当前请求。`observed_shadow` 的 `predicted_queue_wait_ms` 仍是控制选路的 legacy 预测，`shadow_predicted_queue_wait_ms` 只供对照。其他候选预测值也只读复制自 M7，预测 TPOT = 基准 TPOT × amplification。候选也可包含 `decode_load_comparison`：同一观测快照中的 `backlog_source`、有效模式下的 `backlog_output_units` / `tokens_per_stream`，历史与修正口径各自的 backlog、tokens-per-stream、load、amplification 与 `*_tpot_ms`，以及当前 prompt、预计输出、安全余量、knee 与 slope。默认/`legacy` 的选点仍使用冻结历史占比；`shadow` 只读计算两套值；仅 `output_only` 选择修正口径。它们均为网关本地从请求接收起算的单调 elapsed 毫秒或无单位比率；既有 `first_visible_content_ttft_ms` 也属于网关本地计时。字段只用于访问日志诊断，不加入业务 HTTP 响应。后端阶段由 M13 使用同一 request ID 写入 Mock 日志，客户端阶段由 loadgen 自己计时；报告须分别呈现三套计时，不能跨进程直接相减。
 
 ### 服务曲线 TPOT 训练契约
@@ -1002,6 +1006,9 @@ tpot_crosscheck_consistent=true
 
 | 日期 | 变更 |
 |---|---|
+| 2026-10-08 | 精确本机 dial 资源耗尽中立释放并停止跨节点重试，保留 502/失败统计，避免本机端口问题扩散为健康后端熔断；其它上游故障照常投票。 |
+
+| 2026-10-08 | `routing.log_decisions: false` 跳过访问日志完整候选证据构造；保留选中节点 identity、预测 TTFT/queue/prefill、输出档位与服务曲线标量供完成校准和指标使用。未配置/true 保留完整证据；不影响调度与观测。 |
 | 2026-10-01 | TPOT 服务曲线训练契约更新为 `completed_generation_v2`：SSE 解析按完整事件组装 data 行，支持 JSON 跨 SSE 行及任意 HTTP 分块；增加独立的 `mock_diagnostic` 样本来源与 `mock_output_work_unit` 单位，和真实 llama.cpp `timings` 分开校验；旧窗口不持久化，契约变更需重启以清空内存窗口。 |
 
 | 日期 | 变更 |

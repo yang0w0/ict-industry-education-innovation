@@ -115,6 +115,8 @@ ticket.Advance(generatedTokens)            // 扣减剩余 + 更新瞬时 TPOT
 
 实时读接口（并发安全，供 M7 与诊断接口使用）：`TokensInflight() int64`、`ActiveDecode() int64`、`InstantTPOTMS() (float64, bool)`。
 
+`LiveWorkSnapshot() LiveWorkCounters` 在**一次实例读锁**内读取 `Concurrency`、`TokensInflight`、`ActiveDecode`（均为 `int64`）。M7 在持有准入预留锁时调用它，取得同一时刻的实时计数；不复制观测窗口、不跨决策缓存、不修改任何计数。既有三个单项读接口保留。
+
 **为什么需要实时读接口而不是只用快照**：Token 预算的准入判断必须用当下这一刻的值。快照是 `Pick` 开始时取的，一批并发决策若都基于同一份过期快照，会一起通过预算检查然后一起涌进同一个实例。
 
 #### 测试辅助（**不得在请求路径上调用**）
@@ -422,6 +424,7 @@ func PureDecodeTPOTMS(pureTPOTMS float64, valid bool) (float64, bool)
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-08 | 新增 `LiveWorkCounters` / `Instance.LiveWorkSnapshot()`：一次锁读取三个实时准入计数，供 M7 原子预留复用；计数、生命周期、保护阈值与既有单项接口不变。 |
 | 2026-10-02 | M11 纯 Prefill 样本改为来自有效阶段遥测，并以 M6 输入估算 token 数归一；总首字 TTFT 不再直接记为 Prefill 样本。 |
 | 2026-10-02 | 登记 M11 的纯 Prefill 样本输入约定：方法签名不变；样本须来自有效后端阶段遥测，入参为纯 Prefill ms，不再从首字总 TTFT 估算；无阶段信息不更新。 |
 | 2026-10-01 | 为避免不匹配的交付窗口样本经 M4 EWMA 再次进入 M7 冷启动回退，M11 现在仅用有效 `timings.predicted_per_token_ms` 更新 `EWMATPOTMS`；缺失时只保留输出长度更新、不写 TPOT。M4 方法签名与窗口实现未改；`InstantTPOT*` 的块口径行为不变。 |

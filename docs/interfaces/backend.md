@@ -43,6 +43,7 @@ type Adapter interface {
 | --- | --- |
 | `NewHTTPAdapter() *HTTPAdapter` | 等价于 `NewHTTPAdapterWithTimeout(0)` |
 | `NewHTTPAdapterWithTimeout(headerTimeout time.Duration) *HTTPAdapter` | `headerTimeout <= 0` 时用 **60 秒** |
+| `NewHTTPAdapterWithPool(headerTimeout time.Duration, maxIdleConns, maxIdleConnsPerHost int) *HTTPAdapter` | 指定全局/每主机空闲连接池上限；容量 `<= 0` 沿用 512 / 64 默认。原两种构造函数保持原行为。生产容量由 M0 配置经 M12 装配传入 |
 
 ### 连接池与超时的关键取舍
 
@@ -52,7 +53,7 @@ type Adapter interface {
 | `ResponseHeaderTimeout` | 由入参决定（默认 60s） | **本项目最关键的超时**。没有它，一个「发出请求后不再回应的哑连接」会永久占住一个请求槽位。实测后果：吞吐从 60 掉到 12 req/s，10 分钟后全部 worker 卡死 |
 | `DialContext.Timeout` | 5s | 连接建立上限 |
 | `KeepAlive` | 30s | TCP keepalive |
-| `MaxIdleConns` / `MaxIdleConnsPerHost` | 512 / 64 | 空闲连接池 |
+| `MaxIdleConns` / `MaxIdleConnsPerHost` | 默认 512 / 64；可由构造参数指定 | 空闲连接池；全局上限仍约束各主机合计空闲连接 |
 | `IdleConnTimeout` | 90s | 空闲回收 |
 | `TLSHandshakeTimeout` | 10s | — |
 | `ExpectContinueTimeout` | 1s | — |
@@ -61,6 +62,8 @@ type Adapter interface {
 | `Proxy` | `http.ProxyFromEnvironment` | 尊重 `HTTP_PROXY` 等环境变量 |
 
 `ResponseHeaderTimeout` 的位置是刻意的：它只覆盖「发出请求 → 收到响应头」这一段，**已经开始传输的流式响应不受影响**。因此它既堵住了无限等待，又不会打断长回答的生成。
+
+连接池容量只控制请求完成后保留的空闲连接，不限制活动连接、不引入排队、不替代 M7 准入。HTTP/1 并发超过每主机空闲上限时，多余连接在完成后被关闭，下一波需重新拨号；因此生产容量应依据实际并发由 M0 配置。两波各 80 条完整 SSE 的回归中，64 上限接受 96 条 TCP，512 上限接受 80 条 TCP；后者第二波全部复用，不代表 2000 RPS 已达标。
 
 ### `Request` / `Response`
 
@@ -96,7 +99,7 @@ type Response struct {
 func (r *Response) Close()
 ```
 
-**`Close` 之前会把剩余字节读干净**（用 `io.LimitReader` 兜底，上限 1 MiB）。这不是可选的清理动作，而是本项目影响最大的一个缺陷的修复：
+**`Close` 会尝试把剩余字节读干净**（字节上限 1 MiB，时间上限继承构造时的 `headerTimeout`；手工构造 `Response` 默认 60s）。计时器仅在进入 `Close` 时启动，不限制已开始的流式生成；正常 EOF 会及时停止计时器并归还连接池，异常上游在 `[DONE]` 后不发送 HTTP EOF 时，时间上限会关闭底层响应体以解除读取阻塞。字节上限本身不能限制无数据流的等待时间。这不是可选的清理动作，而是本项目影响最大的一个缺陷的修复：
 
 > SSE 转发在读到 `data: [DONE]` 时就 return 了，而 HTTP 分块编码的结束标记（`0\r\n\r\n`）还没被读走。此时直接 `Close()`，`http.Transport` 判定「响应体未读完」，于是**丢弃连接而不是放回连接池**。
 >
@@ -105,8 +108,8 @@ func (r *Response) Close()
 | 语义 | 说明 |
 | --- | --- |
 | nil 安全 | ✅ `r == nil` 或 `r.Stream == nil` 时直接返回 |
-| 幂等 | 不保证。**只调用一次** |
-| 副作用 | 会读上游连接（最多多读 1 MiB）、关闭连接、可能把连接归还池 |
+| 幂等 | 同一 `Response` 只执行一次收尾；计时器与正常结束只关闭底层流一次 |
+| 副作用 | 尝试读上游连接（最多 1 MiB，最多继承的收尾预算）、关闭连接；正常 EOF 可归还连接池，收尾超时会丢弃该连接 |
 
 ### request_id 透传
 
@@ -135,6 +138,12 @@ func (r *Response) Close()
 
 **这是本项目的一条硬契约**：客户端取消**不是**服务端故障。调用方必须用 `IsClientGone` 把两者分开，否则会把一次并发倾斜误记成节点故障，进而误熔断一个健康实例（历史上踩过）。
 
+### 本机拨号资源失败
+
+`IsLocalResourceError(err error) bool` 仅识别包装链中的 `net.OpError.Op == "dial"` 且该拨号错误内部是精确资源 errno：`EADDRINUSE`、`EADDRNOTAVAIL`、`ENOBUFS`、`EMFILE`、`ENFILE`；Windows 另识别原始 Winsock `10048`、`10049`、`10055`、`10024` 和 Win32 打开句柄耗尽 `4`。不匹配错误文本；非拨号 errno、DNS（包括其内部 errno）、超时、连接拒绝、HTTP 503 均返回 false。
+
+本机端口/缓冲/句柄耗尽仍是一次真实请求失败，调用方保留失败响应与失败统计；分类只用于避免把本机资源故障记成远端实例故障、触发远端熔断或施加实例惩罚。M3 不重试、不修改状态码、不修改指标，也不执行熔断决策。
+
 ### 常量
 
 | 常量 | 值 |
@@ -161,3 +170,6 @@ func (r *Response) Close()
 | 日期 | 变更 |
 | --- | --- |
 | 2026-09-20 | 首次编写。冻结契约：`Adapter` 两个方法；`body` 必须是已改写 `model` 的完整请求体；`baseURL` 不含路径；`Response.Body`（32 MiB 上限）与 `Response.Stream` 互斥且以 `Content-Type` 判定流式；`Close()` 必须读干净剩余字节（端口耗尽事故的修复）；不设 `http.Client.Timeout` 但必须设 `ResponseHeaderTimeout`；`ErrClientGone` / `IsClientGone` 区分客户端取消与上游故障；`Do` 不做重试、不选实例。 |
+| 2026-10-08 | 新增 `NewHTTPAdapterWithPool`，将既有空闲池容量交由调用方配置；旧构造函数/default、响应头超时、SSE EOF drain、取消及活动连接准入语义保持。增加两波真实 SSE 连接复用、响应头超时与取消回归。 |
+| 2026-10-08 | `Response.Close` 增加仅收尾阶段生效的时间上限，复用现有 `headerTimeout`，不增加配置项、不限制生成；正常 EOF 停止计时器，超时关闭底层流，关闭动作保证只执行一次。增加真实 `[DONE]` 后不发 EOF、超时前正常长生成及幂等回归。 |
+| 2026-10-08 | 增加 `IsLocalResourceError`，精确分类本机 dial 端口/缓冲/句柄耗尽，避免调用方把此类真实请求失败误归因到远端；保留错误、失败统计和客户端取消语义。增加包装链、DNS、拒绝、超时、同文本及 Windows 原始 errno 回归。 |

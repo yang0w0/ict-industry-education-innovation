@@ -27,6 +27,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -49,7 +50,9 @@ type Response struct {
 	// Stream 仅在流式响应时可用，调用方负责关闭。
 	Stream io.ReadCloser
 	// EndpointID 记录实际服务该请求的实例，用于日志与指标归因。
-	EndpointID string
+	EndpointID     string
+	cleanupTimeout time.Duration
+	closeOnce      sync.Once
 }
 
 // Close 释放响应持有的连接。
@@ -73,15 +76,25 @@ type Response struct {
 // 读干净之后连接回到池里，稳态下上游连接数等于并发数（十几条），
 // 端口不再增长。
 //
-// 用 LimitReader 兜底：万一上游是个永不结束的流，也不能在这里无限读下去。
+// 字节上限与仅在 Close 阶段启动的时间上限共同限制异常上游收尾。
 func (r *Response) Close() {
 	if r == nil || r.Stream == nil {
 		return
 	}
-	// 上限 1 MiB：正常 SSE 结束时剩余只有分块结束标记（几个字节），
-	// 这个上限只用于防御异常上游。
-	_, _ = io.Copy(io.Discard, io.LimitReader(r.Stream, 1<<20))
-	_ = r.Stream.Close()
+	r.closeOnce.Do(func() {
+		stream := r.Stream
+		budget := r.cleanupTimeout
+		if budget <= 0 {
+			budget = defaultResponseHeaderTimeout
+		}
+		var closeBodyOnce sync.Once
+		closeBody := func() { closeBodyOnce.Do(func() { _ = stream.Close() }) }
+		timer := time.AfterFunc(budget, closeBody)
+		defer func() { timer.Stop(); closeBody() }()
+		// Normal EOF returns the connection to the pool. A stalled trailer is
+		// interrupted by closing the HTTP body, without timing the generation.
+		_, _ = io.Copy(io.Discard, io.LimitReader(stream, 1<<20))
+	})
 }
 
 // Adapter 是与后端推理服务交互的统一接口。
@@ -99,7 +112,8 @@ type HTTPAdapter struct {
 	// path 是补全接口路径，默认 /v1/chat/completions。
 	path string
 	// healthPath 是健康检查路径，默认 /health。
-	healthPath string
+	healthPath     string
+	cleanupTimeout time.Duration
 }
 
 // DefaultChatPath 是 OpenAI 兼容的聊天补全路径。
@@ -107,6 +121,8 @@ const DefaultChatPath = "/v1/chat/completions"
 
 // DefaultHealthPath 是默认健康检查路径。
 const DefaultHealthPath = "/health"
+
+const defaultResponseHeaderTimeout = 60 * time.Second
 
 // NewHTTPAdapter 创建 HTTP 适配器。
 //
@@ -139,8 +155,21 @@ func NewHTTPAdapter() *HTTPAdapter {
 //	已经开始传输的流式响应不受影响，因此它正好卡在正确的位置：
 //	堵住无限等待，又不打断长回答的生成。
 func NewHTTPAdapterWithTimeout(headerTimeout time.Duration) *HTTPAdapter {
+	return NewHTTPAdapterWithPool(headerTimeout, 0, 0)
+}
+
+// NewHTTPAdapterWithPool configures bounded idle connection reuse. Zero or
+// negative pool sizes retain the existing 512 global / 64 per-host defaults.
+// Pool sizes do not cap active requests; admission remains the caller's job.
+func NewHTTPAdapterWithPool(headerTimeout time.Duration, maxIdleConns, maxIdleConnsPerHost int) *HTTPAdapter {
 	if headerTimeout <= 0 {
-		headerTimeout = 60 * time.Second
+		headerTimeout = defaultResponseHeaderTimeout
+	}
+	if maxIdleConns <= 0 {
+		maxIdleConns = 512
+	}
+	if maxIdleConnsPerHost <= 0 {
+		maxIdleConnsPerHost = 64
 	}
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
@@ -148,8 +177,8 @@ func NewHTTPAdapterWithTimeout(headerTimeout time.Duration) *HTTPAdapter {
 			Timeout:   5 * time.Second,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
-		MaxIdleConns:          512,
-		MaxIdleConnsPerHost:   64,
+		MaxIdleConns:          maxIdleConns,
+		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
@@ -161,9 +190,10 @@ func NewHTTPAdapterWithTimeout(headerTimeout time.Duration) *HTTPAdapter {
 		ForceAttemptHTTP2:  true,
 	}
 	return &HTTPAdapter{
-		client:     &http.Client{Transport: transport},
-		path:       DefaultChatPath,
-		healthPath: DefaultHealthPath,
+		client:         &http.Client{Transport: transport},
+		path:           DefaultChatPath,
+		healthPath:     DefaultHealthPath,
+		cleanupTimeout: headerTimeout,
 	}
 }
 
@@ -191,9 +221,10 @@ func (a *HTTPAdapter) Do(ctx context.Context, endpointID, baseURL string, body [
 	}
 
 	out := &Response{
-		StatusCode: resp.StatusCode,
-		Header:     resp.Header.Clone(),
-		EndpointID: endpointID,
+		StatusCode:     resp.StatusCode,
+		Header:         resp.Header.Clone(),
+		EndpointID:     endpointID,
+		cleanupTimeout: a.cleanupTimeout,
 	}
 
 	// 判定是否真的是流式：既要客户端要流式，也要上游确实返回了事件流。

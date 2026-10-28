@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -117,6 +118,50 @@ func TestPolicyCleanTextAllowed(t *testing.T) {
 		if d := p.Check(CheckInput{Text: text}); !d.Allowed {
 			t.Errorf("正常文本应可缓存，实际被拒: %q 原因: %s", text, d.Reason)
 		}
+	}
+}
+
+// TestSensitivePrefilterAgrees 确认预筛没有放行默认规则能命中的文本，
+// 也没有让自定义规则被跳过。
+func TestSensitivePrefilterAgrees(t *testing.T) {
+	p := DefaultPolicy()
+	if !defaultSensitiveSet(p.SensitivePatterns) {
+		t.Fatal("默认规则应启用预筛")
+	}
+	prefix := strings.Repeat("规范要求：回答需结构清晰、先给结论再展开、避免冗余表述。\n", 40)
+	texts := []string{
+		prefix,
+		prefix + "请解释一下什么是 MaaS 网关",
+		prefix + "任务号 q1a2b3c4。",
+		prefix + "联系电话 13812345678",
+		prefix + "卡号 6222021234567890123",
+		prefix + "身份证 11010119900307123X",
+		prefix + "发到 zhangsan@example.com",
+		prefix + "password: hunter2hunter2",
+		prefix + "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+		"TOKEN = abcdefghijklmnop",
+		"请使用 api_key=sk-abcdefghijklmnop 调用",
+		"这段话里有 token 这个词，但没有赋值",
+		"ask me about the task",
+	}
+	for _, text := range texts {
+		got := p.Check(CheckInput{Text: text})
+		wantSensitive := false
+		for _, re := range p.SensitivePatterns {
+			if re.MatchString(text) {
+				wantSensitive = true
+				break
+			}
+		}
+		if got.Sensitive != wantSensitive || got.Allowed == wantSensitive {
+			t.Fatalf("text %q sensitive=%v allowed=%v wantSensitive=%v", text[:min(40, len(text))], got.Sensitive, got.Allowed, wantSensitive)
+		}
+	}
+
+	custom := DefaultPolicy()
+	custom.SensitivePatterns = []*regexp.Regexp{regexp.MustCompile(`hello`)}
+	if d := custom.Check(CheckInput{Text: "say hello"}); d.Allowed || !d.Sensitive {
+		t.Fatalf("自定义规则应仍命中: %+v", d)
 	}
 }
 

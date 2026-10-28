@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the measured-result charts for the RouteCache Gateway report.
 
-Ported from the `tjs` repository's `tools/documents/make_result_figures.py`.
+Ported from the `materials` repository's `tools/documents/make_result_figures.py`.
 The art layer (``configure_font`` / ``style_axes`` / ``audit_figure`` / ``finish``)
 is kept verbatim in spirit: every chart states its test conditions, sample size
 and units, because the competition requires 图表中标明测试条件、样本与指标单位.

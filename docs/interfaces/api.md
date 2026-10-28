@@ -17,7 +17,7 @@
 
 | 路径 | 允许读写 |
 | --- | --- |
-| `internal/api/server.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go` | ✅ 本模块 |
+| `internal/api/server.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go` | ✅ 本模块 |
 | `internal/api/*_test.go` | ✅ 本模块 |
 | `internal/backend/`、`internal/cache/`、`internal/registry/`、`internal/routing/`、`internal/prefix/`、`internal/ratelimit/`、`internal/metrics/`、`internal/accesslog/`、`internal/estimate/` | ❌ 只通过各自接口文档描述的接口调用，**不修改** |
 | `internal/config/` | ❌ 只读 |
@@ -25,6 +25,20 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+2026-10-13 当前 L3 预算从语义查询入口 `semanticStarted` 起算，包含该次LookupSemantic的本地规划、依赖等待和检索/评分；请求体读取及精确L1/L2查询不消耗这份预算。子上下文仍继承更早的调用方deadline/取消，查询返回即取消；回源和生成使用原请求上下文。此项替代历史2026-09-27以整个请求起点计时的做法，修复高负载下尚未进入L3便已超时的漏命中，保留M8剩余预算门。
+
+M8 `SemanticEnabled` 为 false 时不构造语义输入，保留精确层与策略门控；开启和 shadow 模式仍传完整原输入。
+
+缓存与前缀亲和共享的规范化消息临时表按请求体SHA256区分，同时复用该请求的M9前缀哈希（包括空结果）。业务handler在结束（含精确命中、错误、取消与panic展开）时删除消息及哈希。容量达到4096时只跳过新条目的保留，不清空在途条目；释放后可重新接纳。已返回的只读切片继续有效；相同请求并发时，某个handler删除共享项后，其他reader可重新构造相同规范化字节及前缀哈希。该表只复用计算，不保存答案，不改变M8规范化或M9前缀哈希规则。辅助/诊断调用同样受4096项容量上界约束。
+
+流式转发在识别上游 `[DONE]` 后、写出结束标记前调用 M3 `Response.MarkStreamComplete`，让完成后的 HTTP 尾部由既有有界清理负责。生成中客户端取消仍中止回源；SSE 字节、usage、可见首字和 TPOT 口径不变。
+
+### 后端阶段观测校准链路（登记需求，2026-10-02）
+
+M11 可从 `backend.Response.Header` 读取可选的 `X-Mock-Stage-Timing` 阶段信息。该头仅是 Mock 后端的研究性遥测，格式为 `contract=mock_stage_v1;queue_ms=<float>;prefill_ms=<float>`，两个数值单位均为毫秒；不得写入客户端响应。只接受有限、非负的阶段值。M11 在本请求完整收尾之后调用 M7 的观测接口，校准后续请求；严禁用于当前请求选路。Prefill 毫秒除以同一请求的 M6 输入估算 token 数，得到毫秒/估算输入 token。响应头缺失或校验失败时不训练、不填零。现有非 Mock 后端不支持该头时按未知阶段处理。
+
+M11 自身测得的首可见内容总耗时只用于整体 TTFT 观测，禁止将其当作纯 Prefill 训练样本。Mock stage 标准输出诊断日志仅供离线审计，永远不得由路由器或此链路读取。
 
 ### 构造与装配
 
@@ -59,6 +73,7 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 | `GET /readyz` | **无** | 就绪检查。至少一个模型有候选实例 |
 | `GET /debug/instances` | 管理密钥 | 实例实时信号与熔断状态 |
 | `GET /debug/cache` | 管理密钥 | 缓存分层统计 |
+| `POST /__test/cache/seed` | 业务密钥；仅显式测试开关启用且 loopback | 预置单条隔离诊断缓存项；仅接受 `test-*` 租户与已配置的 `test-*` 模型 |
 | `GET /debug/affinity` | 管理密钥 | 亲和目录统计 |
 | `GET /debug/ratelimit` | 管理密钥 | 限流统计 |
 | `GET /metrics` | **无**（标准实践是网络层隔离） | Prometheus 抓取。**仅 `EnableMetrics` 后注册** |
@@ -77,6 +92,15 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 | `/v1/chat/completions` | POST | 405 |
 | `/admin/models` | GET / POST / DELETE | 405 |
 | `/admin/reload` | POST | 405 |
+| `/__test/cache/seed` | POST | 405；默认未启用时返回 404 |
+
+#### 隔离缓存预置入口
+
+`MAAS_GATEWAY_ENABLE_TEST_CACHE_FIXTURE=1` 是唯一启用开关，默认未设置；此入口不由正式 YAML 配置控制。请求必须来自 loopback，并通过业务密钥鉴权。鉴权后的租户必须以 `test-` 开头，请求模型也必须以 `test-` 开头且已配置。入口读取 `{ "request": <OpenAI 请求体>, "response": <完整 JSON 响应>, "content_type": "application/json", "store_semantic": false }`，按请求自身的租户、模型版本、消息及生成参数构造正常缓存键，再调用 M8 `Store`；因此它遵守现有可缓存性策略、版本围栏、L1 admission、L1/L2 TTL 与存储语义，不提供覆盖这些策略的旁路。隔离L3测试实例可显式将 `store_semantic` 设为 true；该项必须在L3启用时使用，并调用既有 M8 `StoreSemantic` 入队，不绕过语义过滤或改变索引规则。它只用于在计时前预置明确的 test namespace。请求与响应正文上限为 4 MiB；响应必须是有效 JSON。未启用时路由不注册。不得在非隔离测试实例或非 `test-*` 命名空间使用。
+
+#### 默认关闭的 L3 请求轨迹
+
+`MAAS_GATEWAY_ENABLE_L3_DIAGNOSTICS=1` 显式启用逐请求轨迹；未设置/其它值时不创建轨迹对象、不写轨迹字段。即使启用，也仅当连接对端地址为 loopback 且鉴权后的租户和对外模型都以 `test-` 开头时生效。轨迹随该请求访问日志写入 `l3_diagnostic`，含 `request_id` 与有序 `stages`，不进入客户端 HTTP/SSE 响应。字段不得包含鉴权凭据或完整向量；向量只留维度与摘要。M11 只负责受限启用和关联，判定阶段由 M8 提供；不额外调用 embedding、reranker 或 Qdrant。
 
 ### 响应头契约
 
@@ -88,6 +112,8 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 | `X-Backend-Id` | 实例 ID | 实际服务该请求的实例。仅在上游被调用时设置 |
 | `X-Route-Strategy` | 策略名 | 例如 `dynamic` / `weighted_round_robin`。**仅在启用调度器时设置** |
 | `X-Cache-Status` | 见下 | 缓存结论 |
+| `X-Cache-Outcome` | `STORED_HIT` / `MERGE_WAITER` / `MISS` 等 | 明确区分已有条目回放与等待同键 leader；旧 `X-Cache-Status` 仍保留契约值 `HIT` / `MERGED` |
+| `X-Singleflight-Delivery-Mode` | `complete_replay` / `live_fanout` / `fanout_bypassed` | 标记本次缓存/合并响应的交付路径；`complete_replay` 为默认，资源上限导致无法订阅时记录 `fanout_bypassed` |
 | `Retry-After` | 秒数（字符串） | 仅在限流拒绝时设置。**取值为 `int(retryAfter.Seconds()) + 1`** |
 
 缓存命中时额外带：
@@ -112,6 +138,8 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 
 Prometheus 的 `cache_status` 标签值与 HTTP 响应头、访问日志保持一致，均为上述大写枚举；`metricsCacheResult` 只负责把内部状态映射到 M2 的受控常量。
 
+`/debug/instances` 每个实例的 `signals.metrics_scrape_success` 是只读派生证据：至少一个后端字段有效、存在成功采样时间、指标可信度大于 0 且没有 stale reason 才为 true。`metrics_scraped_at_unix_ms` 与 `metrics_scrape_age_ms` 专指最近一次至少解析到一个 backend field 的 scrape；它们不共用可能由请求路径刷新的一般 `signal_age_ms`。freshness 的最大年龄门限由实验协议声明。它不把 gateway-local concurrency / request-path TPOT 当作 backend scrape 成功证据。
+
 ### 请求头契约
 
 | 请求头 | 作用 |
@@ -119,6 +147,20 @@ Prometheus 的 `cache_status` 标签值与 HTTP 响应头、访问日志保持�
 | `Authorization: Bearer <key>`（或 `X-Api-Key`） | 业务密钥 / 管理密钥 |
 | `X-Tenant-Id` | 指定租户。**仅当请求来自 `trusted_proxies` 中的地址时才被采信** |
 | `X-Cache-Control: no-cache` | 显式绕过缓存（用于「重新生成」） |
+
+### 请求阶段计时访问日志
+
+M3 精确识别的本机 dial 端口/缓冲/句柄耗尽仍返回既有 HTTP 502 并进入请求与尝试失败统计；`upstream_failure_scope=gateway_local` 标明归属。只中立释放在途与租约，不给后端错误率、延迟或熔断投票，也不消耗重试预算跨节点重复 dial。超时、连接拒绝、DNS 和上游 5xx 仍沿用原失败路径。
+
+`routing.log_decisions: false` 不构造完整 `route_decision_evidence` 候选明细；未配置或 true 保留。选中节点的 identity、输出档位与完成校准所需预测标量始终保留，调度、指标及完成观测照常执行。
+
+业务请求访问日志保留同一个 `request_id`，并可附带 `gateway_decision_started_elapsed_ms`、`gateway_decision_completed_elapsed_ms`、`gateway_dispatch_started_elapsed_ms` 与 `gateway_dispatch_attempts_elapsed_ms`。服务曲线候选诊断还可记录每个候选的 `predicted_queue_wait_ms`、`predicted_prefill_ms`、`ttft_budget_ms`、`tpot_budget_ms`、`ttft_slack_ms`、`tpot_slack_ms`、`max_slack_ratio`、`violation_reason`、`service_curve_base_tpot_ms`、`service_curve_amplification`；queue 曲线字段 `queue_prediction_source`、`queue_model_confidence`、`queue_model_samples`、`queue_model_knee_pressure`、`queue_model_slope_ms_per_pressure`、`queue_model_valid` 与可选 `shadow_predicted_queue_wait_ms` 只读复制自 M7。同一响应阶段样本只进入后续决策的窗口，不回写当前请求。`observed_shadow` 的 `predicted_queue_wait_ms` 仍是控制选路的 legacy 预测，`shadow_predicted_queue_wait_ms` 只供对照。其他候选预测值也只读复制自 M7，预测 TPOT = 基准 TPOT × amplification。候选也可包含 `decode_load_comparison`：同一观测快照中的 `backlog_source`、有效模式下的 `backlog_output_units` / `tokens_per_stream`，历史与修正口径各自的 backlog、tokens-per-stream、load、amplification 与 `*_tpot_ms`，以及当前 prompt、预计输出、安全余量、knee 与 slope。默认/`legacy` 的选点仍使用冻结历史占比；`shadow` 只读计算两套值；仅 `output_only` 选择修正口径。它们均为网关本地从请求接收起算的单调 elapsed 毫秒或无单位比率；既有 `first_visible_content_ttft_ms` 也属于网关本地计时。字段只用于访问日志诊断，不加入业务 HTTP 响应。后端阶段由 M13 使用同一 request ID 写入 Mock 日志，客户端阶段由 loadgen 自己计时；报告须分别呈现三套计时，不能跨进程直接相减。
+
+### 服务曲线 TPOT 训练契约
+
+训练契约标识为 `completed_generation_v2`。只有完整结束的流式请求（读到上游 `[DONE]`）可以训练；缓存回放/合并、取消、不完整流和非流式响应均不可用，不写入服务曲线窗口。训练输出计量保留来源与单位：真实后端 llama.cpp 使用 `response.timings.predicted_n`（输出 Token 数）与 `predicted_per_token_ms`（实测毫秒/解码 step），按官方 N−1 decode step 定义；只有 `timings` 缺失时仍不可训练，除非该适配器另有明确计时契约。Mock 可选的 `response.mock_diagnostic` 是独立格式，必须满足 `contract=mock_decode_v1`、`generation_complete=true`、`output_work_unit=mock_output_work_unit`，且其实际工作单位数须与 `usage.completion_tokens` 一致；Mock 实测窗口含首个模拟工作步骤，按 N 个 Mock 工作单位折算。该样本单位为 `mock_output_work_unit`，不得称为模型 Token 或跨 Mock/真实后端合并比较。
+
+llama.cpp 官方源码把 `predicted_ms` 映射到 `t_gen_ms`：起点是 prompt 处理结束、终点是生成结束，单位毫秒；注释明确首个输出 Token 来自 prompt 最后一次 logits，不计作 decode step，因此 `predicted_n=N` 的 `predicted_per_token_ms` 使用 `N−1` 个解码 step。字段序列化来自同一 `server_slot_stats::to_json()`，流式会在终止结果事件出现、非流式会在完整 JSON 响应出现；物理计量定义相同。网关此版本只从完整 SSE 完成路径训练，非流式仍不可用。参考：[llama.cpp 官方 timing 定义](https://raw.githubusercontent.com/ggml-org/llama.cpp/master/tools/server/server-common.h)、[官方响应字段序列化](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/server-common.cpp) 与 [官方 `timings_per_token` 选项说明](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)。网关只对这组字段做一致性校验，不从字段名推断未知后端。`usage` 缺失时，llama.cpp `predicted_n` 可作为输出计数；两者都缺失、计数不符或字段无效均不可用。格式识别按 SSE 完整事件聚合，支持多行 data、LF/CRLF 与任意传输分块。契约变更时旧窗口须随进程重启清空；服务曲线窗口不持久化。
 
 ### 租户身份的取值优先级
 
@@ -339,6 +381,9 @@ M11 在这一轮里只做三件事：把 M7 的三个新配置段交给调度器
 | --- | --- |
 | `decode_ms` | **纯解码**时长（毫秒，首 Token → 末 Token）。⚠️ **它就是这个窗口本身，内部再无任何排队扣除**——`GenMS` 由首/末 Token 两个时刻直接相减得到，而排队发生在首 Token **之前**，从来不在它里面；曾有的 `decodeMS = GenMS − QueueWaitMS` 是把排队扣了两次（缺陷 **D12**，见总纲「已知契约偏差」） |
 | `tpot_pure_ms` | **纯解码** TPOT（毫秒/输出 Token） |
+| `delivery_complete` | 缓存回放时若响应体写入失败或短写，记为 `false` 并同时保留 `error`；HTTP 头已提交时 `status` 仍表示已发送的状态码。**例外（live fanout 不完整交付）**：响应头已提交后上游流断裂或写帧失败一律记 `status=502`（线上码仍是已提交的 200）——`status` 是「语义状态码」，`/metrics` 的 `routecache_requests_total{status}` 据此才能把不完整交付与成功区分开；客户端取消（499）不受影响 |
+
+缓存命中的首次成功响应体写入时延记录到既有 `ttft_seconds`：标签为 `backend_id="cache"`、`cache_status="HIT"`。它描述缓存回放首字节时延，不表示后端实例 TTFT；网关 cache-hit 路径不设置响应头 `X-Backend-Id`。
 
 **只在算得出来时写入**：输出 Token 数 > 1 且纯解码窗口为正（`GenMS > 0`，即"末 Token 时刻 − 首 Token 时刻"）。算不出来时**字段不存在**，而不是写 0——写 0 会把"测不出来"混进"解码耗时为零"，与 `parseUsage` 拒绝把解析失败当成 0 是同一条约定。**既有字段一字未改**：`tpot_ms`、`queue_wait_ms` 的名字与数值语义不变（见下面「两个口径的关系」——`QueueWaitMS` **不再**参与 `tpot_pure_ms` 的运算，它是独立的事实字段）。
 
@@ -421,6 +466,7 @@ const maxRetries = 1  // 最多重试 1 次（即总共 2 次尝试）
 | --- | --- |
 | 数据行 | 读到就立即 `Write` + `Flush`：首 Token 的发出时刻**不受任何合并影响** |
 | 结束空行 | 仅当它**已经在读缓冲里**（`reader.Buffered() > 0` 且下一个字节确为空行）时，与数据行合并到**同一次** `Flush`；否则留给下一轮走原本路径 |
+| 终止事件 | 非 live-fanout 转发路径在返回前完整结束 `[DONE]` 事件：LF 输入输出 `data: [DONE]\n\n`，CRLF 输入输出 `data: [DONE]\r\n\r\n`；终止标记只输出一次 |
 | 绝不为了合并而等待 | 合并判据只用**已到达**的字节。任何"等下一个 chunk 再发"的写法都会把首 Token 推迟一个 TPOT 区间 |
 | 绝不把空行推迟到下一次 | 按 SSE 规范，事件在**空行**处才被派发（`openai-python` 的 `SSEDecoder` 即如此）。把空行留到下一次 `Flush` 会让客户端的首 Token 回调延后一个分量，**TTFT 反而变差** |
 
@@ -433,6 +479,10 @@ const maxRetries = 1  // 最多重试 1 次（即总共 2 次尝试）
 2. ⚠️ **`bufio.Peek(n)` 在缓冲里少于 `n` 字节时会阻塞读一次上游。** 用 `Peek(2)` 判断空行会制造一个"等下一个 chunk 到达"的阻塞点：实测（Mock `-tpot-ms 4`）TTFT 被推迟**整整一个 TPOT 区间**（+4.4ms），而 E2E 与吞吐**完全不变**——延迟被下一个 chunk 的到达吸收掉了，只看总时长根本看不出来。因此 `Peek` 的 `n` 必须限制在调用前的 `reader.Buffered()` 以内（本仓库用 `min(reader.Buffered(), 2)`）。
 
 本改动**不改变**任何字节序列、事件顺序、响应头或状态码：同一份请求在改动前后的完整 SSE 正文逐字节相同（归一化每请求随机的 `id` / `created` 后比对）。
+
+首可见内容观测按完整 SSE 事件判定：物理行仍立即写出和 Flush，只有收到真正 LF/CRLF 结束空行后，才把该事件的全部 `data:` 按 SSE 规则交给 `sseFrameHasVisibleContent`。普通完整行借用 `ReadBytes` 返回的独立行数据，多数据行再按既有规则拼接。拼接上限沿用 `streamCollector.limit`（当前 1MiB），超限事件保持未知并在下一结束空行重置，后续合法事件仍可观测。主循环读到的空行、已缓冲而合并写出的空行和 DONE 的人工结束空行都进入同一观测器。
+
+`first_visible_ttft_ns/ms`、首 decode 起点取完成可见事件的空行收到时刻，角色帧、注释、空内容及整体无效 JSON 不算可见内容；decode load 快照仍在对应 Flush 后采样。完整事件首行即使是合法 JSON，也不得在后续 `data:` 使整个事件无效时提前记首 Token。此观测不会改变原输出字节、Flush/进度块计数或等待下一 chunk；`ttft_ms` 保留原首 SSE 物理帧兼容口径。
 
 #### 这一节改的是 **TCP 写出粒度**，不是 **chunk 粒度**（两层必须分清）
 
@@ -563,14 +613,14 @@ lease.Commit()                                 // 预留移交
 
 **进度单位是「输出增量块」**（SSE 的 `data:` 行，排除空行与 `[DONE]`）。OpenAI 兼容实现每个 chunk 携带一个 token 的增量文本，因此块数与 token 数在量级上一致，但网关**不做流式分词**——那会给每个请求叠加毫秒级开销，直接冲击 KPI-04。这个口径把 role 首块与 finish_reason 尾块也计入了，因此是**略微偏大的上界**；它用于区间 TPOT（比值）与进度扣减，对常数偏移不敏感。**不得把它对外宣称成精确 token 数。**
 
-**prefill 样本**：流式请求收尾时（`finish` 闭包内）调用 `inst.OnPrefillSample(alpha, ttft, decision.PromptTokens)`。
+**prefill 样本**：本轮阶段遥测合同下，M11 仅在流式请求完整成功、Mock 阶段头有效且 M6 `Decision.PromptTokens > 0` 时，于收尾调用 `inst.OnPrefillSample(alpha, stagePrefillMS, decision.PromptTokens)`。入参是响应头中单独测得的纯 Prefill 墙钟毫秒；客户端首字总耗时、减法推算值和非流式总耗时都不得训练 Prefill。阶段头缺失、失败、取消、不完整或输入估算为零时不调用，不填零；请求结束后的样本只用于后续选路。
 
 | 规则 | 说明 |
 | --- | --- |
-| **仅流式路径** | 非流式请求的"TTFT"其实是整段耗时，把它当 prefill 会系统性高估 |
-| **仅在未失败且 TTFT > 0 时** | 失败请求不贡献任何延迟样本（与既有规则同源） |
-| **prompt tokens 统一用 M6 的估算值** | 即 `Decision.PromptTokens`，而**不是**流式末尾 usage 分片里的真实值。真实值只在流正常结束时才有，混用会让同一个信号一部分来自真实值、一部分来自估算值，两条来源悄悄漂移（这正是本仓库在 TPOT 上避免过的问题） |
-| **客户端断开的分支也调用** | 首 Token 已产出，TTFT 有效；与既有 `finishRequest(ttft, false)` 的处理一致 |
+| **仅流式完整成功且阶段头有效** | 只接受 M13 独立提供的实际纯 Prefill wall ms；总 TTFT 不可拆分为 Prefill |
+| **M6 估算输入 token 大于 0** | `Decision.PromptTokens` 是归一分母；未知或零分母不生成样本 |
+| **取消、失败、不完整不调用** | 已读阶段头也不能证明生成完成；只以完整成功样本训练后续请求 |
+| **请求结束后更新** | 阶段样本不可用于产生它的请求选路 |
 
 ### `StatsCollector` 与新增的实例指标
 
@@ -705,7 +755,7 @@ inst.OnRequestDecode(alpha, tpotMS, collector.completionTokens)
 | 约定 | 原因 |
 | --- | --- |
 | `model` 字段**逐字段改写**，不整体解码成 map 再编码 | 后者会丢失字段顺序、大整数精度和未知字段，破坏「业务无感」 |
-| 请求体大小有上限（`ErrBodyTooLarge`） | 防止超大请求耗尽内存 |
+| 请求体大小有上限（`ErrBodyTooLarge`，错误码 `request_too_large`，HTTP 400） | 防止超大请求耗尽内存。上限取自 M0 `server.max_request_body_bytes`，**0 / 缺省 = 未配置** → M11 回落 8 MiB（`defaultMaxRequestBody = 8 << 20`）；每次请求读当前配置快照，`/admin/reload` 换入新值后对后续请求立即生效 |
 
 网关不认识的新参数（`tools`、`response_format`、`top_p` 等）**原样透传**，不会被丢掉。
 
@@ -725,15 +775,19 @@ type DecodeObservation struct {
 }
 ```
 
-在 M11 的**流式收尾阶段构造一次、不可变**（`internal/api/decode_observation.go` 的 `newDecodeObservation`），**同一个对象**写入五处：
+在 M11 的**流式收尾阶段构造一次、不可变**（`internal/api/decode_observation.go` 的 `newDecodeObservation`），**同一个对象**写入兼容观测面：
 
 | # | 投影面 | 落点 |
 | --- | --- | --- |
 | ① | 访问日志 | `decode_observation`（结构化同一对象）+ 扁平字段 `decode_ms` / `tpot_pure_ms` |
 | ② | Prometheus | `ObserveDecodeObservation`（`decode_seconds` + `decode_tpot_seconds`）与 `RecordDecodeObservation`（`decode_observation_total{reason}`） |
-| ③ | Registry（→ 调度器 EWMA） | `inst.OnRequestDecodeUnit(alpha, obs.TPOTPureMS, …)`。M4 不得依赖 M2，因此这里传**从同一个对象上取的标量** |
+| ③ | Registry（→ 调度器 EWMA） | `inst.OnRequestDecodeUnit(alpha, …)`。TPOT EWMA 使用独立 `backend_timing_v1` 样本；无有效 backend timing 时跳过 TPOT 更新，长度/块计数仍照常处理 |
 | ④ | `?explain=` 近期信号 | 候选行的 `decode_observation` / `decode_observation_age_ms` |
-| ⑤ | 调度器预测输入 | 与 ③ 同一路（M7 从 M4 的 EWMA 读，不自己算） |
+| ⑤ | 基于 M4 EWMA 的其他调度信号 | 与 ③ 同一路；该链路不作为 M7 服务曲线 TPOT 样本 |
+
+服务曲线 TPOT 是独立训练契约 `backend_timing_v1`：M11 只把有效的后端 timings 样本传给 `Scheduler.ObserveDecode`，也用同一来源更新 M4 的 TPOT EWMA（它是 M7 服务曲线冷启动回退来源）。因此 M7 服务曲线与 EWMA 都不再消费上表的 `DecodeObservation` 交付窗口值。
+
+流式 MISS/BYPASS 的服务曲线观测还携带有界 `DecodeLoadExposure`：可见内容到达时读取网关实时在途/Decode 计数，并在后续可见内容间按毫秒分段；等待与 Prefill 单独使用不超过 5 秒的新鲜 backend metrics，否则保留为无效。记录不含正文。命中与合并回放不采样。
 
 **唯一计算点**：全仓只有一个函数形成分母 `max(CompletionTokens-1, 1)`（`decodeMSFloor`），由 `TestSingleTPOTComputationSite` 机械守卫——它扫描全部生产源码（剥离注释）并在发现第二处除法时失败。
 
@@ -752,6 +806,7 @@ type DecodeObservation struct {
 | `tpot_pure_valid` | 本次是否算得出纯解码 TPOT。**每一条请求都有这个字段** |
 | `tpot_caliber` | 恒为 `pure_decode`：声明 `tpot_pure_ms` 的口径 |
 | `predicted_ttft_ms` / `predicted_tpot_ms` | M7 的预测耗时（冻结 §2） |
+| `ttft_prediction_residual_ms` / `tpot_prediction_residual_ms` | 仅完整后端生成请求在完成后记录 `实测 − 选中后端预测`，正值表示低估；同时写有效位。流式请求另记录 `first_visible_ttft_ms` 作为首个可见内容的同口径实测；既有 `ttft_ms` 保持首个 SSE 数据帧口径。缓存回放、合并等待、预测/实际缺失不造零值。日志自带 `backend_id` 与 `output_class`，可按后端 × 长度档聚合 |
 | `ttft_budget_ms` / `tpot_budget_ms` | 双预算（冻结 §2） |
 | `ttft_slack_ms` / `tpot_slack_ms` | 预算余量（正=有余量） |
 | `violation_reason` | 冻结 §3 的 12 项枚举 |
@@ -798,6 +853,14 @@ type DecodeObservation struct {
 | `tpot_crosscheck_consistent` | 相对偏差 ≤ 5%（`DefaultPureTPOTCrossCheckTol`，显示口径，可由调用方覆盖） |
 
 两侧的分母**同为 `predicted_n − 1`**，但分子是**两个不同的测量窗口**（后端内部 decode 时长 vs 网关的首 Token→末 Token 窗口），因此期望是"高度接近"而不是逐位相等。两者不一致时按**缺陷**上报，**不做任何调和**（取平均、择一、四舍五入对齐都属于把偏差藏起来）。
+
+#### 服务曲线训练 TPOT（`backend_timing_v1`）
+
+M7 服务曲线只接受语义明确的后端生成速度：末块 `timings.predicted_per_token_ms` 与 `timings.predicted_n` 必须同时存在、速度为正且有限、输出量大于 1；若 usage 存在，其 `completion_tokens` 必须与 `predicted_n` 相等（包括 usage 给出 0 时）。若 `timings.predicted_ms` 同时存在，它必须为正有限，且与 `predicted_per_token_ms × (predicted_n − 1)` 相差不超过 5%。训练单位为 `ms/backend_output_token`，对应生成窗口为 `predicted_per_token_ms × (predicted_n − 1)`。缺 usage 本身不排除样本，因为 `timings` 可以独立提供输出量；缺 timings、缺字段、输出量不匹配、时间窗口不一致、非正/非有限速度则明确排除。
+
+访问日志新增 `service_curve_tpot_contract`、`service_curve_tpot_source`、`service_curve_tpot_unit`、`service_curve_tpot_valid`、`service_curve_tpot_reason`，有效样本另含 `service_curve_tpot_ms`、`service_curve_decode_ms` 与 `service_curve_output_units`；无效样本含 `service_curve_tpot_exclusion_reason`。未完成流、客户端取消、非流式及缓存回放分别标记为 `incomplete_stream`、`client_canceled`、`not_streaming`、`cache_replay`。旧 `tpot_pure_ms` 与相应既有指标继续兼容，另以 `visible_delivery_tpot_*` 明确标成网关首可见内容到流末窗口除以总输出量减一的交付观测；该窗口和输出分母不匹配时不能训练服务速度。它没有被重命名或删除。
+
+Mock 的 request-stage 阶段日志只用于请求完成后的离线校准真值；Mock 参数与未来完成的阶段值不进入在线选点或训练。服务曲线窗口是进程内状态，切换 `backend_timing_v1` 后必须重启网关清除旧口径窗口，禁止把旧窗口与新样本合并。
 
 **实测（本机 llama.cpp 127.0.0.1:9101，客户端不发 `stream_options`）**：
 
@@ -914,6 +977,20 @@ tpot_crosscheck_consistent=true
 
 取整口径固定为**毫秒截断**（`time.Duration.Milliseconds()`），因此三个面逐位相同。
 
+### TTFT 残差反馈 M7
+
+启用预测保护时，`/debug/instances?explain=<model>` 的候选增加 `prediction_guard` 只读对象，包含 mode、输出档位、保守 TTFT、完成残差样本数/来源、信号有效性/年龄、near-best 与原因；关闭时不新增该对象。
+
+仅逻辑状态为 2xx 且没有终止原因的请求可反馈；流式请求还要求 `backend_generation_complete=true`（只在收到正常 `[DONE]` 后置位）。取消、上游错误、EOF 截断，即使已输出首正文，也不训练 TTFT 残差；预测值必须有限且为正。
+
+请求完成时，M11 对有效后端生成请求使用预测时记录的 `predicted_ttft_ms` 配对实际 TTFT，并以
+`actual - predicted` 的符号调用 M7 残差窗口。流式 MISS 优先使用 `first_visible_ttft_ns`（首个可见后端内容）；
+缓存写入时刻 `ttft_ns` / `ttft_metric_backend_id=cache` 不得冒充后端 TTFT 或把样本归入 `cache` 后端。
+非流式路径仅在 TTFT 明确来自后端时使用后端 TTFT 字段。缓存命中、合并等待、缺失预测/实际值均不加入窗口，缺失值不当成零。
+这条反馈不记录请求正文；预测与残差仅以数值随请求日志输出，并按 backend × 输出档位维护有界窗口。
+
+**直播交付（`cache.singleflight.delivery_mode=live_fanout`）的归属**：订阅者把首个帧写出与首个可见内容帧分别记在 `ttft_ns` / `first_visible_ttft_ns`，但两条交付路径的归属不同——**合并等待者**（`outcome=MERGE_WAITER`，本次请求自己没有跑后端）写 `ttft_metric_backend_id=cache`；**leader 的直播 MISS**（`outcome=MISS`）背后是真实后端实例，**不写该键** ⇒ `routecache_ttft_seconds` 的 `backend_id` 回落为真实实例 ID（与 `metrics.md`「后端实例标签仍为实例 ID」一致）。该路径的 `ttft_ns` 锚点是「订阅者把首帧写客户端」，与 `ttft_ms`（首个 SSE 数据帧到达）**不同源**，引用时不得把两者当成同一时刻。
+
 ## 禁止事项
 
 1. **不得在 `Enable*` 之前调用 `Handler()`。** 会导致「配置开了但接口 404」。
@@ -933,7 +1010,7 @@ tpot_crosscheck_consistent=true
 15. **不得把 M7 的自由文本原因（`guard_reason_text` 等）写进 Prometheus 标签。** 标签只接受冻结 §3 / §4 / §5 的封闭枚举；枚举外的值**跳过**而不是折叠成 `other`（折叠会突破基数上界）。
 16. **不得让命中/回放请求进入 TPOT 统计。** `cache_status ∈ {HIT, MERGED}`、L3 语义命中的请求不产生可用 `DecodeObservation`。
 17. **不得把 `streamCollector.scanTimings` 的末块解析短路掉。** 中间块只做一次 `bytes.Contains` 预筛是允许的（那是热路径优化），但**末块必须被解析**：它是 llama.cpp 上唯一可得的输出 Token 数。为省一次 `Contains` 把它一起短路，会原样重建"真机 `reason=no_last_token` 恒成立 ⇒ TPOT 卡尺零样本"的缺陷。
-18. **不得用 `timings.predicted_per_token_ms` 形成第二处除法，也不得用它"调和" `tpot_pure_ms`。** 它只作交叉校验（写 `backend_tpot_pure_ms` / `tpot_crosscheck_*`）。两者不一致时按缺陷上报；取平均、择一或对齐误差都属于把偏差藏起来。
+18. **不得用 `timings.predicted_per_token_ms` 重算或"调和"兼容字段 `tpot_pure_ms`。** 它同时可作为独立的 `backend_timing_v1` 服务曲线训练来源；该来源使用 `predicted_n` 校验输出量，并与交付窗口字段分开记录。交叉校验仍写 `backend_tpot_pure_ms` / `tpot_crosscheck_*`；取平均或对齐误差属于把偏差藏起来。
 19. **不得在 `observeDecode` 里分开"取窗口"与"写样本"。** 两者必须在**同一次** `tpotMu` 加锁内完成；任何绕过 `tpotMu` 访问 `tpotWindow` 或 `tpotSamples` 的代码都会重新引入 `fatal error: concurrent map writes`（不可 `recover`，整进程退出 ⇒ 整轮实验作废）。
 20. **不得在 `syncCapacityReleaseWakeups` 之外另数一遍容量释放唤醒。** 它只透传 M7 的 `QueueStats.ReleaseWakeups`；队列未启用时**一条序列都不写**（写 0 会被读成"队列开着且零唤醒"）。也不得把 `unspecified` 档塞进 M2 的 `lane` 标签（标签枚举是 Grafana 红线）——该指标是**下界**，缺口由 `/debug/queue` 的 `release_wakeups_unspecified_total` 表达。
 21. **不得把"排队扣除"加回 `newDecodeObservation`（或给 `decodeObservationInput` 加回任何排队字段）。** `GenMS` **就是**首 Token → 末 Token 窗口，排队在它之外；再减一次就是已修的"双减法"，症状是**卡尺内部的幸存者偏差**（排队过的请求偏低、排队超长者整条退出卡尺 ⇒ 过载时 P99 偏快）。两道防线：`TestDecodeObservationInputHasNoQueueField`（反射守字段）与 `TestDecodeWindowDoesNotSubtractQueueWait`（用实测数字守数值）。
@@ -941,10 +1018,50 @@ tpot_crosscheck_consistent=true
 
 越界时应怎么办：需要一个新的 HTTP 接口或响应头 → 这是 M11 单模块改动，直接做并更新本文档的接口表。需要某个下游模块提供新能力 → 走铁律 4，在对方文档登记需求。**特别注意**：如果发现「要实现这个接口必须改 M7/M8 的算法」，立即停手报告（铁律 5）。
 
+常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
 ## 变更记录
+
+2026-10-15：CPU诊断后，接入层复用请求内前缀哈希，随handler一并释放；规范化临时表满时保留已有在途条目，只跳过新条目保留，避免整体清空导致重复规范化。规范化字节、前缀键、选点与缓存质量规则不变。
+
+- 2026-10-12：TTFT 残差增加成功完成门控；流式 EOF 截断、取消和错误样本不再写入 M7 校准窗口。启用预测保护时，Explain 候选增加只读 `prediction_guard` 对象，显露输出档位、保守 TTFT、残差样本/来源、信号年龄与选择原因。
+
+2026-10-12：业务请求结束时释放规范化消息临时项，减少已完成唯一请求的内存保留；关闭L3时依据M8只读`SemanticEnabled`跳过语义输入拷贝，开启/shadow路径不变。
+
+2026-10-09：仅在 L3 已构造时执行语义输入转换，移除关闭缓存对照中的重复 JSON/围栏分配，不改变开启路径。
+
+2026-10-09：转发上游 `[DONE]` 前调用 M3 `MarkStreamComplete`，完成后的客户端取消不抢断有界连接收尾；SSE 内容、可见首字、usage、TPOT 和生成期间取消归因保持。
+
+2026-10-09：complete_replay 在首个可见输出 Flush 后，合并已经缓冲的后续行的 Flush；下一行不完整或 DONE 时立即 Flush，不等待额外上游输入，字节顺序、SSE 边界与首输出即时性不变。live_fanout 沿用原路径。
+
+2026-10-09：流式终止时在缓存写回、统计和日志之前一起释放并发与 decode/token 工作量；复用 handler 的一次性释放闭包，异常路径与 defer 仍兜底且不会重复发布容量释放。
+
+| 日期 | 变更 |
+|---|---|
+| 2026-10-09 | DONE 后以同步 CloseWithReader 清理相同 SSE reader，复用 M3 收尾超时后才还池，避免无 EOF 永久占槽。逐块解码暴露观测改用一次锁阶段快照，保留未知有效位、新鲜度和同一观测时刻，不复制完整窗口。 |
+| 2026-10-09 | 修复 SSE 可见正文判定：校验完整 JSON，仅接受 `choices[].delta.content` 的非空字符串/数组，遍历所有 choice；支持多行 data，不修改原始帧。保留逐块立即 Flush，不以元数据或不完整 JSON 计入可见 TTFT。 |
+| 2026-10-09 | 常规 SSE 可见正文判定增加完整 JSON 校验后的零拷贝快速路径，复杂键回退原解码器；以原解码器对照随机结构、重复/转义/大小写键与错误类型，保证可见性和输出契约不变。 |
+| 2026-10-09 | 撤回 v9 的借用读缓冲与解码观测字段复用，恢复 v8 实现；5000 RPS、30 秒、50/50 的 ABBA 复测未证明新增改动具有稳定收益。v9 代码与全部失败样本保留在实验目录，未修改输入、后端曲线或验收口径。 |
+| 2026-10-08 | SSE 可见正文判定改为就地扫描，不再对每个输出块做 JSON 反序列化。role-only、空 content、空数组和 `[DONE]` 仍不算可见正文；非空字符串与非空 content 数组仍算。实例快照改到该块 Flush 之后，首 Token 时刻仍取收到该块的时间。精确未命中把已有 LookupResult 传给 L3，避免再哈希一次请求体。 |
+| 2026-10-08 | 精确本机 dial 资源耗尽中立释放并停止跨节点重试，保留 502/失败统计，避免本机端口问题扩散为健康后端熔断；其它上游故障照常投票。 |
+
+| 2026-10-08 | `routing.log_decisions: false` 跳过访问日志完整候选证据构造；保留选中节点 identity、预测 TTFT/queue/prefill、输出档位与服务曲线标量供完成校准和指标使用。未配置/true 保留完整证据；不影响调度与观测。 |
+| 2026-10-01 | TPOT 服务曲线训练契约更新为 `completed_generation_v2`：SSE 解析按完整事件组装 data 行，支持 JSON 跨 SSE 行及任意 HTTP 分块；增加独立的 `mock_diagnostic` 样本来源与 `mock_output_work_unit` 单位，和真实 llama.cpp `timings` 分开校验；旧窗口不持久化，契约变更需重启以清空内存窗口。 |
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-02 | **请求体上限改由配置决定（消费 M0 新增 `server.max_request_body_bytes`）**：此前上限写死 8 MiB，违反铁律 6。现由 `maxRequestBody` 每次请求读当前配置快照作为读取上限；**0 / 缺省 = 未配置** → 回落 8 MiB（`defaultMaxRequestBody = 8 << 20`），`/admin/reload` 换入新值后对后续请求立即生效；负值由 M0 `Validate` 拒绝。**未改动任何 HTTP 路由、响应头名或错误码 `code` 值**：超限仍在读取阶段被拒，仍映射为 `ErrBodyTooLarge` → `invalid_request_error` / `request_too_large` / HTTP 400（既有 `code` 值一字未改）。新增 `internal/api/request_body_limit_test.go`：超限被拒（400 且 `request_too_large`）、未超限继续进入解析（报 `invalid_json`）、不写该键时仍按 8 MiB 判定。 |
+| 2026-10-02 | **修正 live fanout 的缓存后端归属（纯标签修正，`ttft_ns` 数值口径未变）**：`serveLiveSubscriber` 此前对订阅者的首个帧写出无条件写 `ttft_metric_backend_id="cache"`，而 `finish` 会把订阅者字段覆盖回 leader 的 `fields` ⇒ 一条**真跑过后端的**流式 MISS（`outcome=MISS`）会以 `routecache_ttft_seconds{backend_id="cache", cache_status="MISS"}` 进入 `/metrics`，违反本文件「不得把样本归入 cache 后端」与 `metrics.md` 的标签契约。现只在 `outcome=MERGE_WAITER` 时写该键；**M2 的指标名与标签集合未动，可调参数未新增，HTTP 路由、响应头名与错误码 `code` 值一字未改**。新增 `internal/api/live_stream_test.go` 的 `TestServeLiveSubscriberLeaderMissKeepsBackendAttribution`。**残留（本轮不修，属口径变更，需单独裁决）**：该路径 `first_visible_ttft_ns` 被订阅者时钟覆盖，而 `first_visible_ttft_ms` 仍是 leader 时钟，成对字段不同源。 |
+| 2026-10-02 | 增加默认关闭的 L3 逐请求轨迹契约：需显式环境变量、loopback、`test-*` tenant/model；访问日志按 request ID 关联，M8 记录决策阶段，业务响应不增加诊断内容。 |
+| 2026-10-02 | 增加默认关闭的 `/__test/cache/seed` 隔离测试入口：仅环境开关显式启用、loopback、业务鉴权、`test-*` 租户及配置模型下可写；通过 M8 正常键构造与 `Store` 预置，不改变缓存策略。 |
+| 2026-10-02 | 登记可选 Mock 阶段响应头消费与完成后校准链路：来源、单位、有效性检查及仅影响后续请求的生命周期；不将客户端总 TTFT 作为 Prefill 样本，不读取离线日志。 |
+| 2026-10-01 | 在访问日志中新增决策开始/结束、首次派发与派发尝试 elapsed 毫秒字段，并只读记录 M7 的预测 queue/prefill、TPOT 基准及 service amplification；elapsed 由网关本地单调时钟从请求接收起算。它与 Mock 的 request-stage 日志使用既有 `X-Request-Id` 配对，跨进程只关联请求，不相减时间值；不改变业务响应字段。 |
+| 2026-10-01 | 后端请求的访问日志与完成校准增加 `backend_identity_generation`：由所选 M7 决策候选复制 M4 的身份代次，并在完成时原样传回 M7。它不暴露 URL、backend model 或提示词；M11 不自行比较拓扑或管理残差生命周期。缓存回放、合并等待仍不形成残差样本。 |
+| 2026-09-30 | 新增可显式启用的 live singleflight SSE fan-out，响应头与访问日志记录 `delivery_mode`；`complete_replay` 仍为默认。生产者使用 flight-owned context，leader 与 waiter 独立写出；仅完整 SSE event 被转发，partial stream 不写缓存。 |
+| 2026-09-30 | **记录完成请求预测残差**：访问日志新增 TTFT/TPOT `实测 − 选中后端预测` 残差与有效位，正值代表预测低估；请求本身携带 `backend_id` 与 `output_class`，供离线按后端 × 档位聚合。回放/合并等待者、缺失预测或缺失实测不记为零。字段只在完成/收尾时追加，不读取未来信息、不改变决策。 |
+| 2026-10-01 | **对齐 first-visible TTFT 预测反馈阶段**：真实流式路径仅在首个可见内容帧到达时更新 M7 TTFT/纯 decode 观测并记录 `first_visible_ttft_ms`；role-only SSE 帧不作为首内容。兼容 `ttft_ms` 继续记录首 SSE 数据帧。残差使用 `first_visible_ttft_ns − predicted_ttft_ms`。 |
+| 2026-09-29 | 增补缓存结果细分：请求日志和新响应头 `X-Cache-Outcome` 显示 `STORED_HIT` / `MERGE_WAITER`；`X-Cache-Status` 保持既有 `HIT` / `MERGED` 枚举。缓存回放日志追加 Join enter/wake、leader complete、首次成功写入 Unix 纳秒时间戳。`/debug/instances` 增加 `signals.metrics_scrape_success`、`metrics_scraped_at_unix_ms` 与 `metrics_scrape_age_ms`，并暴露各 backend field 有效位。 |
+| 2026-09-29 | **缓存回放可观测性**：首次成功写入缓存回放响应体时记录既有 TTFT 指标（指标 backend 标签为 `cache`）；流式与非流式缓存写入错误/短写传播至 access log 的 `error` 与 `delivery_complete=false`。已提交的 HTTP 状态仍记录实际发送状态。新增接口回归测试。 |
 | 2026-09-27 | **流式转发的写出粒度：按 SSE 事件一次 `Flush`（M11 传输路径，纯内部改动，对外字节序列不变）。** —— 本行（b14/M11 重建件）已由原作者核对：**内容与原意一致**，但重建时遗漏了两项限定，现以原件替换。原件见本表下方同题的一行（标注「已由原作者核对并复原」）。 |
 | 2026-09-27 | **裁决 1~4 的落地：解码窗口双减法结构性修复 + 前缀命中逐请求上报（A4 接线）+ D8 下界与缺口暴露 + M12 两行装配（M11 侧）。** ① **裁决 1（解码窗口）**：`GenMS` 改为**两个时刻相减**（新增 `firstTokenAt`，`firstTokenMS` 由它派生 ⇒ TTFT 数值语义不变），**删除** `decodeObservationInput.QueueWaitMS` 与 `decodeMS = GenMS − QueueWaitMS`——结构上不存在可减错的东西。新增两道防线：`TestDecodeObservationInputHasNoQueueField`（反射守字段，防止有人把排队字段加回来）与 `TestDecodeWindowDoesNotSubtractQueueWait`（用实测数字 2223/1492/109 与后端 20.5787 守数值）；既有 `TestInclusiveAndPureTPOTShareTheSameInputs` 与 `TestDecodeObservationReasonOrder` 按新语义改写（旧断言依赖缺陷本身）。**实测复核**（llama.cpp，24 条并发流式）：12 条有效样本全部 `consistent=true`、比值 ∈ [0.99910, 1.00060]，其中**4 条是排队后被放行的请求**（`queue_wait_ms` 711/763/821/836ms）——修复前被压低的正是这一批。**卡尺退出账（义务）**：12/24 退出，全部是 `no_last_token`（排队超时 503、从未接触后端），`gen_ms_le_0` = **0**；并记明"该比值只能在访问日志面统计"（派发前被拒的请求没有 `backend_id`，M2 拒写空标签 ⇒ `/metrics` 只含已派发请求）。② **前缀命中收益（A4 的 M11 半边）**：`timings` 解析改为**每请求一次、两处使用**（末 Token 锚点 + `Scheduler.ObservePrefixHit`），并新增三个访问日志字段 `prefix_unit_valid` / `prefix_unit_ms` / `prefix_unit_reason` 把这一口的返回值暴露出来。**实测的诚实结论**：接线已生效且每请求都有具名原因，但 llama.cpp 在前缀缓存热起来后**每个请求都是 `prompt_n=1`**（实测 `cache_n=237, prompt_n=1`）⇒ 逐请求单价**在稳态下永远不可估计**（A4 下限按设计拒绝它），而聚合兜底 `TimingPolicy.AggregateUnitMS` **既无 M0 键也无 M12 接线** ⇒ `prefix_saving_ms` 仍为 `unavailable`。**这是 M0/M7 的缺口，不是 M11 的接线缺陷**；收口方案见上文小节（M0 新增聚合键 + M12 装配 / M7 改为保留上次聚合理 / 或接受不可得并如实声明）。③ **裁决 2（D8 下界）**：明确 `routecache_capacity_release_wakeups_total` 是唤醒数的**下界**（丢弃 `unspecified` 档）；为让"丢弃量"在运行时可见，`queueSnapshot`（`?explain=` 的 `queue` 对象）新增 `release_events` / `release_coalesced` / **原始六键 `release_wakeups`** / **`release_wakeups_unspecified_total`**（纯新增键）。**实测**（llama.cpp 压测）：`short|false = 5`，其余五键 0，`release_wakeups_unspecified_total = 0`，与同一时刻 `/metrics` 的 `{coalesced="false",lane="short"} 5` **逐位相等** ⇒ 透传 1:1、该流量形态下下界等于总数。④ **M12 两行装配（授权代改，已说明）**：`qc.MaxRedispatchAttempts`（缺陷 D2）与 `sc.Timing.MinPromptTokensForUnitRate`（A4 的单价下限）从 M0 装配进 M7——此前两键都是"配置被接受但从不生效"。**未改动任何 HTTP 路由、响应头名、错误码 `code` 值、既有字段名或含义。** |
 | 2026-09-27 | **流式转发的写出粒度：按 SSE 事件一次 `Flush`（M11 传输路径，纯内部改动，对外字节序列不变）。** ✅ **本行已由原作者（b14 执行方）核对并复原**：原始行文本在 2026-09-27 的一次编辑中被误替换（残片一度粘在本表上一条变更行的末尾），b14/M11 曾按同文件小节「流式转发的写出粒度」重建；现按原作者原文覆盖，并**补写判据措辞与一条独立佐证**。⚠️ **判据措辞（不得省略）**：该收益只在"后端不出力"的对照臂上出现；**真实节奏臂（Mock `-base-latency-ms 120 -tpot-ms 4`）上 TTFT/TPOT/E2E 三项全部无可分辨变化 ⇒ 不作为 TTFT P99 / TPOT P99 判据的贡献**。独立佐证：由正式面日志重建的 mock-a 纯解码 TPOT 与并发的关系显示，真实臂的 per-token 代价由**后端放大**决定（斜率 0.03~0.34 ms/并发），**网关侧写出粒度不在这条链的瓶颈上**。原文如下。① 转发循环此前**逐行** `Flush`，而一个输出增量是"数据行 + 结束空行"两行 ⇒ 每个增量烧两次 `write` 系统调用与两个 TCP 段（`TCP_NODELAY` 下每次 `Write` 立刻出段）。现在：读到数据行立即写；若它的结束空行**已经在读缓冲里**，与数据行合并到**同一次** `Flush`（判据只用已到达的字节，绝不为了合并而等待；也绝不把空行推迟到下一次——事件在空行处才被派发，推迟会让客户端首 Token 回调延后一个分量）。② **实测（同一请求集、同一后端参数、零失败/零截断，N=2000×3 轮）**：Mock `-tpot-ms 0` 高速臂上纯解码 TPOT P50 `0.118~0.134ms → 0.076~0.080ms`（**−35%**）、decode 窗口 P50 `30.7~32.3ms → 19.7~20.5ms`、E2E P50 `32.4~39.6ms → 21.8~22.9ms`（**−31%**）、吞吐 `214~245 → 337~362 req/s`；Mock `-tpot-ms 4` 真实节奏臂上 TTFT/TPOT/E2E **全部无可分辨变化**（TTFT P50 151.0 vs 150.9~151.1ms）。两臂 TTFT 均无可分辨变化。③ **同时登记一条实测坑**：`bufio.Peek(n)` 在缓冲里少于 `n` 字节时会**阻塞读一次上游**——用 `Peek(2)` 判断空行会把 TTFT 推迟**整整一个 TPOT 区间**（实测 +4.4ms），而 E2E 与吞吐完全不变（延迟被下一个 chunk 的到达吸收）。因此 `Peek` 的 `n` 必须限制在 `reader.Buffered()` 以内。④ **顺带修掉一次每行的字符串分配**：`strings.TrimSpace(string(line))` 改为 `bytes.TrimSpace(line)`（判定等价，不再为每行分配一个 `string`）。⑤ **对外契约不变**：同一请求在改动前后的完整 SSE 正文逐字节相同（归一化随请求变化的 `id` / `created` 后比对），`[DONE]` 与数据行数量一致。 |
@@ -973,3 +1090,8 @@ tpot_crosscheck_consistent=true
 | 2026-09-22 | 修复 D6、D10：失败收尾调用 M2 的实例错误计数接口；响应头、日志与 Prometheus 的 `cache_status` 统一为大写枚举。 |
 | 2026-09-22 | `/debug/cache` 的透传统计新增 `l1_admissions` / `l1_rejected`，用于观察 M8 的条件准入，不改变业务 HTTP 接口与响应头。 |
 | 2026-09-20 | 首次编写。冻结契约：`New` + 5 个 `Enable*` 的注入式装配且「未装配即降级」；`Handler()` 必须在全部装配后调用；13 条路由及其鉴权与允许方法；响应头 `X-Request-Id`/`X-Backend-Id`/`X-Route-Strategy`/`X-Cache-Status`/`Retry-After` 与命中时的 `X-Cache-Layer`/`Age`/原样 `Content-Type`；`X-Cache-Status` 六个大写取值；租户身份四级优先级且不可伪造；管理密钥与业务密钥分离、`allow_admin_with_api_key` 默认 false；9 类 `APIError.type` 到 HTTP 状态码的映射与 14 个错误构造器的 `code`；`maxRetries = 1`、仅 502/503/504 可重试、不含 500、判定顺序不可颠倒、流式开始后不重试；499 表示客户端取消且不计失败；`/admin/models` 仅进程内生效（`persisted: false`）、`/admin/reload` 为声明式；亲和观察必须在推理成功后；`affinityProvider` 按请求体缓存前缀哈希且空 body 不写缓存。 |
+| 2026-10-03 | 流式服务曲线观测新增固定容量 `DecodeLoadExposure` 请求级记录：用可见内容事件时间段记录网关在途数；等待、Prefill、Decode 独立来源与有效时长，缺失阶段保持无效。 |
+
+2026-10-13：上游终止标记路径实际调用既有 M3 `MarkStreamComplete`，在向客户端补全事件/Flush 前交接收尾；同步 drain 与原有工作释放、缓存写入顺序保持。
+
+2026-10-13：生产L3路径使用 `l3CallContext`；延迟预处理不会预先耗尽查询预算，查询超时不取消回源/生成，调用方更短deadline仍优先。作用域回归改为调用生产helper验证。

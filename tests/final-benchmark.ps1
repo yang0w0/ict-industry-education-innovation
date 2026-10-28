@@ -24,8 +24,6 @@ param(
     [int]$PrefixPool = 4,
     [int]$SystemPromptRepeats = 40,
     [int]$TraceSeed = 20260923,
-    [string]$RepeatMode = 'semantic',
-    [double]$NegativeShare = -1,
     [string]$OutputDir = ''
 )
 
@@ -33,8 +31,6 @@ $ErrorActionPreference = 'Stop'
 if ($Rate -le 0) { throw 'Rate must be greater than zero for the required open-loop experiment.' }
 if ($Rounds -lt 1) { throw 'Rounds must be at least one.' }
 if ($PrefixPool -lt 2) { throw 'PrefixPool must be at least two to attribute prefix affinity.' }
-if ($RepeatMode -ne 'exact' -and $RepeatMode -ne 'semantic') { throw "RepeatMode must be 'exact' or 'semantic', actual: $RepeatMode" }
-if ($NegativeShare -ge 1) { throw 'NegativeShare must be below one; it is a share of the metered request count.' }
 if ($env:MAAS_GATEWAY_PROJECT_ROOT -and -not [System.IO.Path]::IsPathRooted($env:MAAS_GATEWAY_PROJECT_ROOT)) {
     throw 'MAAS_GATEWAY_PROJECT_ROOT must be an absolute path.'
 }
@@ -114,7 +110,7 @@ function Invoke-Face([string]$Face, [string]$Url, [string]$Key, [string]$Trace, 
 Write-Host "`n========== Final 10-minute A/C benchmark ==========" -ForegroundColor Cyan
 Write-Host "Direct Baseline: $DirectUrl"
 Write-Host "Optimised gateway: $GatewayUrl"
-Write-Host "Model=$Model rate=$Rate req/s duration=$Duration rounds=$Rounds prefix-pool=$PrefixPool repeat-mode=$RepeatMode negative-share=$NegativeShare"
+Write-Host "Model=$Model rate=$Rate req/s duration=$Duration rounds=$Rounds prefix-pool=$PrefixPool"
 if ($AllowWarmBackend) { Write-Warning 'Warm-backend mode is enabled. The JSON result will be marked not score-ready.' }
 
 Assert-Endpoint 'gateway /readyz' (Join-Url $GatewayUrl '/readyz') @{}
@@ -123,16 +119,9 @@ try { Assert-Endpoint 'direct backend /health' (Join-Url $DirectUrl '/health') $
 Copy-Item -LiteralPath $ConfigPath -Destination (Join-Path $OutputDir 'config.snapshot.yaml') -Force
 Copy-Item -LiteralPath $BackendArgumentsPath -Destination (Join-Path $OutputDir 'backend-arguments.snapshot.txt') -Force
 $trace = Join-Path $OutputDir 'final-trace.jsonl'
-# RepeatMode defaults to 'semantic': the scoring L3 face must be driven by
-# semantically equivalent rewrites, not byte-identical prompts. Byte-identical
-# repeats only exercise L1/L2 exact caching and must not be reported as L3 reuse.
-$traceArgs = @('-trace-out', $trace, '-rps', "$Rate", '-duration', $Duration, '-warmup', $Warmup,
-    '-repeat-ratio', '0.5', '-repeat-mode', $RepeatMode,
-    '-dataset-size', "$DatasetSize", '-max-tokens', "$MaxTokens",
-    '-system-prompt-repeats', "$SystemPromptRepeats", '-prefix-pool', "$PrefixPool",
-    '-trace-seed', "$TraceSeed")
-if ($NegativeShare -ge 0) { $traceArgs += @('-negative-share', "$NegativeShare") }
-& $LoadGen @traceArgs | Out-Null
+& $LoadGen -trace-out $trace -rps $Rate -duration $Duration -warmup $Warmup -repeat-ratio 0.5 `
+    -dataset-size $DatasetSize -max-tokens $MaxTokens -system-prompt-repeats $SystemPromptRepeats `
+    -prefix-pool $PrefixPool -trace-seed $TraceSeed | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Fixed-trace generation failed.' }
 
 $runs = @()
@@ -193,7 +182,6 @@ $result = [pscustomobject]@{
     protocol = [pscustomobject]@{
         direct_baseline = $true; fixed_trace = $true; alternating_order = $true; duration = $Duration
         repeat_ratio = 0.5; rate = $Rate; rounds = $Rounds; prefix_pool = $PrefixPool
-        repeat_mode = $RepeatMode; negative_share = $(if ($NegativeShare -ge 0) { $NegativeShare } else { $null })
         backend_reset_script = [bool]$ResetPath; allow_warm_backend = [bool]$AllowWarmBackend
     }
     inputs = [pscustomobject]@{

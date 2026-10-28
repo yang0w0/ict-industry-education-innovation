@@ -48,12 +48,22 @@ var version = "0.1.0"
 
 // Config 是压测参数。
 type Config struct {
-	BaseURL string
-	APIKey  string
-	Model   string
+	BaseURL           string
+	DirectTargets     []string
+	DirectPhase       int
+	DirectWarmupPhase int
+	RequestTimeout    time.Duration
+	RunID             string
+	Protocol          map[string]any
+	APIKey            string
+	Model             string
 
 	// Concurrency 是并发请求数。仅在未启用速率控制时决定实际负载。
-	Concurrency int
+	Concurrency     int
+	ConnectionWarm  int
+	DialConcurrency int
+	HTTP2           bool
+	HTTP2Shards     int
 	// TargetRPS 是**总**请求速率（req/s），由所有 worker 共同分摊。
 	//
 	// 为什么需要速率控制（开环压测）：
@@ -89,7 +99,7 @@ type Config struct {
 	//	把一个完全健康的后端摘除 10 秒——测出来的 P99 与流量分布
 	//	反映的是压测工具的行为，而不是被测系统。
 	//
-	// 宽限期必须有界：请求本身没有任何客户端超时（见 newHTTPClient），
+	// 宽限期必须有界：逐请求期限之外，阶段 drain 还限制整个阶段收尾，
 	// 若某个请求永久挂起，无界等待会让压测永不结束。
 	Drain time.Duration
 
@@ -158,6 +168,11 @@ type Config struct {
 	// LengthMixSpec 是 -length-mix 的原始文本（写进汇总 JSON，使这批数据
 	// "是什么负载构成"自解释）。
 	LengthMixSpec string
+	// LengthOrder controls how mixed output tiers are assigned in generated traces.
+	// legacy preserves index-locked low-discrepancy order; shuffled randomizes a
+	// fixed-composition tier list; balanced additionally balances each tier across
+	// alternating round-robin positions.
+	LengthOrder string
 	// LengthConfigPath 是 -length-config 给出的档位表文件（可为空）。
 	LengthConfigPath string
 	// MockStatusURL 非空时，启动阶段探测该地址的 /admin/status，
@@ -189,7 +204,8 @@ type Config struct {
 	TenantHeader string
 
 	// CSVPath 是原始数据落盘路径。
-	CSVPath string
+	CSVPath  string
+	LiveSink *liveSampleWriter `json:"-"`
 	// Label 是本次运行的标签（例如 baseline / gateway），写入 CSV 便于对比。
 	Label string
 
@@ -212,16 +228,50 @@ type Config struct {
 
 // Sample 是一次请求的测量结果。
 type Sample struct {
-	Index      int
-	RequestID  string
-	Kind       string // "repeat" 或 "new"
-	BackendID  string
-	CacheState string
-	StatusCode int
+	TargetURL                 string
+	RunID                     string
+	ScheduledAt               time.Time
+	ClientAttempts            int
+	RequestState              string
+	FirstFrameObserved        bool
+	FirstContentObserved      bool
+	UsageObserved             bool
+	OutputUnitsValid          bool
+	ResponseComplete          bool
+	FirstFrameElapsedNS       int64
+	FirstContentElapsedNS     int64
+	LastContentElapsedNS      int64
+	TotalElapsedNS            int64
+	DispatchLagNS             int64
+	ConnectionWaitObserved    bool
+	ConnectionWaitNS          int64
+	ClientTPOTState           string
+	GenerationState           string
+	Index                     int
+	RequestID                 string
+	Kind                      string // "repeat" 或 "new"
+	BackendID                 string
+	CacheState                string
+	CacheOutcome              string
+	CacheJoinEnterUnixNS      int64
+	CacheJoinWakeUnixNS       int64
+	CacheLeaderCompleteUnixNS int64
+	StatusCode                int
 	// TTFTMS 是首 Token 延迟（毫秒）。非流式请求为总耗时。
 	TTFTMS float64
+	// FirstVisibleTTFTMS is time to the first nonempty assistant content delta.
+	// It is zero when the stream contains no visible content or is non-streaming.
+	FirstVisibleTTFTMS float64
+	// FirstVisibleTTFTUpperBound marks events sharing the start clock tick;
+	// TotalMS is retained as a conservative upper bound instead of recording zero.
+	FirstVisibleTTFTUpperBound bool
 	// TPOTMS 是每输出 Token 耗时（毫秒）。无法测得时为 0。
 	TPOTMS float64
+	// MockDecodeTPOTMS is the Mock's measured decode wall time divided by its
+	// completed output work units. It is deliberately separate from TPOTMS,
+	// which remains the client frame-interval estimate for historical CSVs.
+	MockDecodeTPOTMS     float64
+	MockDecodeDiagnostic bool
 	// TotalMS 是请求总耗时。
 	TotalMS float64
 	// PromptTokens / CompletionTokens 来自 usage。
@@ -236,6 +286,12 @@ type Sample struct {
 	// 而且这个比例随并发升高而增大，会误导"高并发下网关不稳定"的结论。
 	InFlight  bool
 	StartedAt time.Time
+	// PrepNS 是 StartedAt 到即将调用 client.Do 的耗时，含 JSON 编码。
+	PrepNS int64
+	// WroteRequestNS / FirstResponseHeaderNS 从 StartedAt 起算。
+	// 它们把“请求还没进网关”和“网关已经回了响应头”分开。
+	WroteRequestNS        int64
+	FirstResponseHeaderNS int64
 
 	// TraceIndex 是这条样本对应的轨迹序号（非轨迹模式恒为 0）。
 	// 它是两面配对的键：只有把"基线的第 i 条"和"网关的第 i 条"
@@ -299,10 +355,11 @@ type Sample struct {
 
 // Result 是一次压测的汇总。
 type Result struct {
+	Protocol    map[string]any
 	Label       string
 	BaseURL     string
 	Concurrency int
-	// TargetRPS 是每个 worker 的目标速率（0 表示闭环模式）。
+	// TargetRPS 是所有 worker 共同分摊的总目标速率（0 表示闭环模式）。
 	TargetRPS float64
 	// Mode 是负载模式：open（开环，固定速率）或 closed（闭环，固定并发）。
 	Mode     string
@@ -311,24 +368,40 @@ type Result struct {
 	Samples []Sample
 
 	// 成功与失败
-	Total    int
-	Success  int
-	Failed   int
-	InFlight int
+	Total                           int
+	Success                         int
+	Failed                          int
+	InFlight                        int
+	MissingVisibleContent           int
+	FirstVisibleTTFTUpperBoundCount int
+	ExpectedMockDecode              int
+	ObservedMockDecode              int
+	CacheOutcomeCounts              map[string]int
 
 	// 延迟分位数（毫秒）
-	TTFTMean float64
-	TTFTP50  float64
-	TTFTP95  float64
-	TTFTP99  float64
-	TPOTMean float64
-	TPOTP50  float64
-	TPOTP99  float64
-	TotalP99 float64
+	TTFTMean             float64
+	TTFTP50              float64
+	TTFTP95              float64
+	TTFTP99              float64
+	FirstVisibleTTFTMean float64
+	FirstVisibleTTFTP50  float64
+	FirstVisibleTTFTP95  float64
+	FirstVisibleTTFTP99  float64
+	TPOTMean             float64
+	TPOTCount            int
+	TPOTP50              float64
+	TPOTP99              float64
+	MockDecodeTPOTMean   float64
+	MockDecodeTPOTCount  int
+	MockDecodeTPOTP99    float64
+	TotalP99             float64
 
 	// 吞吐
 	QPS          float64
 	TokensPerSec float64
+	// BackendGenerations / BackendOutputTokens exclude stored hits and merge waiters.
+	BackendGenerations  int
+	BackendOutputTokens int
 
 	// 缓存
 	CacheHits   int
@@ -444,6 +517,8 @@ type LengthStat struct {
 	TTFTP50  float64
 	TTFTP99  float64
 	TPOTMean float64
+	// TPOTCount 是有自身后端解码工作的样本数；回放与合并等待者不计入。
+	TPOTCount int
 }
 
 // SemanticStat 是语义缓存的逐请求正确性统计。
@@ -516,13 +591,15 @@ type KindStat struct {
 
 // CacheStat 是某一缓存状态下的延迟统计。
 type CacheStat struct {
-	Count    int
-	TTFTP50  float64
-	TTFTP95  float64
-	TTFTP99  float64
-	TTFTMean float64
-	TPOTMean float64
-	TPOTP99  float64
+	Count int
+	// TPOTCount 与 Count 不同：缓存回放和合并等待没有自己的解码阶段。
+	TPOTCount int
+	TTFTP50   float64
+	TTFTP95   float64
+	TTFTP99   float64
+	TTFTMean  float64
+	TPOTMean  float64
+	TPOTP99   float64
 }
 
 // cacheAcc 是 summarize 内部按缓存状态分桶的累加器。
@@ -540,22 +617,30 @@ func main() {
 
 func run() error {
 	var (
-		baseURL    = flag.String("url", "http://127.0.0.1:8080", "目标地址（网关或直连后端）")
-		apiKey     = flag.String("key", "sk-dev-local-only", "API Key")
-		model      = flag.String("model", "qwen2.5-14b-instruct", "模型名")
-		conc       = flag.Int("concurrency", 8, "并发数（worker 数）")
-		rps        = flag.Float64("rps", 0, "【开环】总请求速率（req/s），由所有 worker 共同分摊。0 表示闭环模式（由并发决定负载）")
-		noJitter   = flag.Bool("no-jitter", false, "关闭开环模式下的派发抖动（抖动用于消除 worker 同步造成的周期性突发）")
-		duration   = flag.Duration("duration", 60*time.Second, "压测持续时长")
-		warmup     = flag.Duration("warmup", 10*time.Second, "预热时长（数据不计入统计）")
-		drain      = flag.Duration("drain", 5*time.Second, "阶段结束时等待在途请求跑完的宽限时长（避免取消请求被网关误判为后端故障）")
-		repeat     = flag.Float64("repeat-ratio", 0.5, "重复请求占比（赛题规定 0.5）")
-		dataset    = flag.Int("dataset-size", 200, "重复请求集合大小")
-		repeatMode = flag.String("repeat-mode", "exact", "重复请求形态：exact（逐字节相同）| semantic（同一题换说法，精确匹配必 MISS）")
-		negRatio   = flag.Float64("negative-ratio", 0, "【semantic】重复请求里硬负样本的占比：同主题但改了关键槽位、应当**不**命中语义缓存的请求（默认 0 = 不构造误命中对照）")
-		negShare   = flag.Float64("negative-share", -1, "【semantic】**独立安全集**占总请求的比例：硬负样本按该比例额外追加，不占 -repeat-ratio 的份额（此时 repeat 面 100% 是真正的语义改写）。负值 = 未启用，走 -negative-ratio 的历史口径")
-		maxTokens  = flag.Int("max-tokens", 64, "单请求最大输出 Token 数（启用 -length-mix 后由各档位上限取代）")
-		lengthMix  = flag.String("length-mix", "", "【混合输出长度】各档占比，如 short:0.3,medium:0.2,long:0.4,xlong:0.1；"+
+		directTargets     = flag.String("direct-targets", "", "fixed trace direct targets, ordered comma-separated URLs")
+		directPhase       = flag.Int("direct-phase", 0, "measured static RR phase, global trace i-1")
+		directWarmupPhase = flag.Int("direct-warmup-phase", 0, "warmup static RR phase, no index reset")
+		requestTimeout    = flag.Duration("request-timeout", 2*time.Minute, "finite per-request deadline; explicitly freeze for formal runs")
+		baseURL           = flag.String("url", "http://127.0.0.1:8080", "目标地址（网关或直连后端）")
+		apiKey            = flag.String("key", "sk-dev-local-only", "API Key")
+		model             = flag.String("model", "qwen2.5-14b-instruct", "模型名")
+		conc              = flag.Int("concurrency", 8, "并发数（worker 数）")
+		connectionWarm    = flag.Int("connection-warm", 0, "trace-only health connections before the replay clock, 0..4096")
+		dialConcurrency   = flag.Int("dial-concurrency", 128, "simultaneous TCP dials, 0 uses 128; connection reuse bypasses this limit")
+		http2Transport    = flag.Bool("http2", false, "use unencrypted HTTP/2; the target must support it")
+		http2Shards       = flag.Int("http2-shards", 1, "independent HTTP/2 pools sharing the existing total connection and dial limits")
+		rps               = flag.Float64("rps", 0, "【开环】总请求速率（req/s），由所有 worker 共同分摊。0 表示闭环模式（由并发决定负载）")
+		noJitter          = flag.Bool("no-jitter", false, "关闭开环模式下的派发抖动（抖动用于消除 worker 同步造成的周期性突发）")
+		duration          = flag.Duration("duration", 60*time.Second, "压测持续时长")
+		warmup            = flag.Duration("warmup", 10*time.Second, "预热时长（数据不计入统计）")
+		drain             = flag.Duration("drain", 5*time.Second, "阶段结束时等待在途请求跑完的宽限时长（避免取消请求被网关误判为后端故障）")
+		repeat            = flag.Float64("repeat-ratio", 0.5, "重复请求占比（赛题规定 0.5）")
+		dataset           = flag.Int("dataset-size", 200, "重复请求集合大小")
+		repeatMode        = flag.String("repeat-mode", "exact", "重复请求形态：exact（逐字节相同）| semantic（同一题换说法，精确匹配必 MISS）")
+		negRatio          = flag.Float64("negative-ratio", 0, "【semantic】重复请求里硬负样本的占比：同主题但改了关键槽位、应当**不**命中语义缓存的请求（默认 0 = 不构造误命中对照）")
+		negShare          = flag.Float64("negative-share", -1, "【semantic】**独立安全集**占总请求的比例：硬负样本按该比例额外追加，不占 -repeat-ratio 的份额（此时 repeat 面 100% 是真正的语义改写）。负值 = 未启用，走 -negative-ratio 的历史口径")
+		maxTokens         = flag.Int("max-tokens", 64, "单请求最大输出 Token 数（启用 -length-mix 后由各档位上限取代）")
+		lengthMix         = flag.String("length-mix", "", "【混合输出长度】各档占比，如 short:0.3,medium:0.2,long:0.4,xlong:0.1；"+
 			"每档可内联上限 name:share:max_tokens。留空 = 未启用（单一长度，历史行为逐字节不变）")
 		lengthCfg = flag.String("length-config", "", "【混合输出长度】档位表 JSON（{\"tiers\":[{\"name\":\"short\",\"max_tokens\":96}]}）；"+
 			"相对路径相对 -out-dir 解析。留空时用内置档位表（见 docs/interfaces/tooling.md）")
@@ -566,6 +651,7 @@ func run() error {
 		prefixPool = flag.Int("prefix-pool", 1, "不同 System Prompt（前缀）的数量。>1 才能有效评估前缀亲和的价值")
 		tenant     = flag.String("tenant", "loadtest", "租户头，避免被限流")
 		csvPath    = flag.String("csv", "", "原始数据输出路径（CSV）；相对路径会相对 -out-dir 解析，留空则落在 -out-dir 下")
+		livePath   = flag.String("live-jsonl", "", "可选实时脱敏样本JSONL；仅供演示，默认关闭")
 		label      = flag.String("label", "run", "本次运行标签，写入 CSV")
 		quiet      = flag.Bool("quiet", false, "减少输出")
 		outDir     = flag.String("out-dir", "", "产物目录（必须是绝对路径）。留空时依次取 MAAS_GATEWAY_ARTIFACTS_ROOT、可执行文件同级的 artifacts 目录")
@@ -574,9 +660,13 @@ func run() error {
 		traceOut     = flag.String("trace-out", "", "【固定轨迹】只生成轨迹文件到该路径，不发压")
 		traceCount   = flag.Int("trace-count", 0, "轨迹里计量段请求条数（0 = 按 -rps × -duration 推导）")
 		traceSeed    = flag.Int64("trace-seed", 20260919, "轨迹生成的固定随机种子（与墙钟无关，保证可复现）")
+		lengthOrder  = flag.String("length-order", "legacy", "轨迹长度档位顺序：legacy / shuffled / balanced（balanced 将每档尽量均匀分配到 RR 奇偶位置）")
 		traceTimeout = flag.Duration("trace-timeout", 30*time.Minute, "轨迹回放的兜底超时（轨迹模式不设窗口截断，仅防单个请求挂死）")
 	)
 	flag.Parse()
+	if *requestTimeout <= 0 {
+		return fmt.Errorf("request-timeout must be positive")
+	}
 
 	// 参数校验：硬负样本的比例必须落在 [0,1)，否则"重复面"的构成无法解释。
 	if *negRatio < 0 || *negRatio >= 1 {
@@ -598,6 +688,9 @@ func run() error {
 	if *negShare >= 0 && *repeatMode != "semantic" {
 		fmt.Fprintf(os.Stderr, "[loadgen] 提示：-negative-share=%.2f 仅在 -repeat-mode semantic 下生效，"+
 			"当前 -repeat-mode=%s 会忽略它。\n", *negShare, *repeatMode)
+	}
+	if *lengthOrder != "legacy" && *lengthOrder != "shuffled" && *lengthOrder != "balanced" {
+		return fmt.Errorf("-length-order 必须是 legacy、shuffled 或 balanced，实际为 %q", *lengthOrder)
 	}
 
 	// 产物目录必须是绝对路径：压测可能从任意工作目录启动，
@@ -654,10 +747,16 @@ func run() error {
 	}
 
 	cfg := Config{
+		DirectTargets: parseDirectTargets(*directTargets), DirectPhase: *directPhase,
+		DirectWarmupPhase: *directWarmupPhase, RequestTimeout: *requestTimeout,
 		BaseURL:             strings.TrimRight(*baseURL, "/"),
 		APIKey:              *apiKey,
 		Model:               *model,
 		Concurrency:         *conc,
+		ConnectionWarm:      *connectionWarm,
+		DialConcurrency:     *dialConcurrency,
+		HTTP2:               *http2Transport,
+		HTTP2Shards:         *http2Shards,
 		TargetRPS:           *rps,
 		DisableJitter:       *noJitter,
 		Duration:            *duration,
@@ -682,6 +781,7 @@ func run() error {
 
 		LengthMix:        mix,
 		LengthMixSpec:    strings.TrimSpace(*lengthMix),
+		LengthOrder:      *lengthOrder,
 		LengthConfigPath: lengthConfigPath,
 		MockStatusURL:    strings.TrimSpace(*mockStatusURL),
 	}
@@ -733,6 +833,17 @@ func run() error {
 	}
 
 	var res *Result
+	if *livePath != "" {
+		path := *livePath
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(artifactsDir, path)
+		}
+		cfg.LiveSink, err = newLiveSampleWriter(path)
+		if err != nil {
+			return err
+		}
+		defer cfg.LiveSink.close()
+	}
 	// err 已在上方解析产物目录时声明，这里直接复用。
 	if cfg.TracePath != "" {
 		res, err = RunTrace(context.Background(), cfg, *quiet)
@@ -744,6 +855,9 @@ func run() error {
 	}
 
 	PrintResult(res, *quiet)
+	if err := cfg.LiveSink.failure(); err != nil {
+		return fmt.Errorf("实时样本写入失败: %w", err)
+	}
 
 	if err := writeCSV(res, cfg.CSVPath); err != nil {
 		return fmt.Errorf("写 CSV 失败: %w", err)
@@ -781,7 +895,10 @@ func Run(ctx context.Context, cfg Config, quiet bool) (*Result, error) {
 	dataset := buildDataset(cfg)
 	systemPrompts := buildSystemPrompts(cfg)
 
-	client := newHTTPClient()
+	if err := prepareProtocol(&cfg, nil); err != nil {
+		return nil, err
+	}
+	client := newProtocolHTTPClient(cfg)
 
 	// 预热：让连接池建立、实例信号收敛、缓存填充。
 	// 预热数据全部丢弃。
@@ -828,6 +945,39 @@ func Run(ctx context.Context, cfg Config, quiet bool) (*Result, error) {
 	return summarize(cfg, samples, deadline), nil
 }
 
+// paceOpenLoop 的计时器只负责唤醒，累计名额按单调时钟的真实经过时间
+// 计算。漏拍不丢额度；有界 credits 队列满时阻塞，派发窗口结束即停止。
+func paceOpenLoop(ctx context.Context, credits chan<- struct{}, targetRPS float64) {
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	paceOpenLoopWithClock(ctx, credits, targetRPS, ticker.C, time.Now)
+}
+
+func paceOpenLoopWithClock(ctx context.Context, credits chan<- struct{}, targetRPS float64, ticks <-chan time.Time, now func() time.Time) {
+	start := now()
+	var issued int64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks:
+			// 不使用 ticker 携带的时间戳：队列阻塞后该时间戳可能已过期。
+			due := int64(now().Sub(start).Seconds() * targetRPS)
+			for issued < due {
+				if ctx.Err() != nil {
+					return
+				}
+				select {
+				case credits <- struct{}{}:
+					issued++
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}
+}
+
 // runPhase 执行一个阶段的并发请求。
 //
 // 两个 context 参数的分工：
@@ -866,37 +1016,33 @@ func runPhase(
 
 	// 构造统一节拍器。
 	//
-	// 关键实现细节：节拍器是**全局**的——一个 ticker，一个 channel，
-	// 所有 worker 从同一个 channel 里抢节拍。因此 ticker 的周期就是
-	// **整体**请求间隔，总速率恰好等于 1/interval。
+	// 名额是全局的：所有 worker 从同一个 channel 取。1ms 唤醒后补齐
+	// 真实经过时间内的计划名额，总速率不依赖计时器的实际唤醒次数。
 	//
 	// 曾经写成"每个 worker 一个 ticker"的等价形式（共享 channel 但按
 	// per-worker 速率计算周期），结果是所有 worker 抢同一个 channel，
 	// 每个节拍只有一个 worker 拿到 → 实际速率只有设定的 1/N。
-	// 这类错误在压测工具里很隐蔽：数据看起来正常，只是量级不对。
 	//
-	// 加入抖动（jitter）的原因：不加抖动时所有 worker 会被 ticker 同步，
-	// 每次节拍同时释放 N 个请求，形成周期性突发。
-	// 在 16 并发 + 14 req/s 下这会造成后端瞬时并发尖峰，
-	// 把 P99 抬高到不反映真实负载的水平——实测中出现过 1200ms 的尖峰，
-	// 而稳态只有约 670ms。
-	//
-	// 真实流量不会是完美同步的。抖动把派发时刻均匀化，
-	// 既保留总速率不变（抖动是对称的），又消除人为突发。
-	var tick <-chan time.Time
+	// 抖动把同一毫秒放行的那一批摊开。真实流量不是同时起步的。
+	var pace <-chan struct{}
 	var jitterMax time.Duration
 	if cfg.TargetRPS > 0 {
 		interval := time.Duration(float64(time.Second) / cfg.TargetRPS)
 		if interval < time.Microsecond {
 			interval = time.Microsecond
 		}
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		tick = ticker.C
+		credits := make(chan struct{}, cfg.Concurrency)
+		pace = credits
+		go paceOpenLoop(dispatchCtx, credits, cfg.TargetRPS)
 
-		// 抖动幅度 = 一个节拍间隔，可配置为 0 以关闭（便于复现问题）。
+		// 抖动幅度至少 20ms。5000 req/s 时一个节拍只有 0.2ms，
+		// 赶拍放行的一批请求会在同一毫秒撞上每实例并发上限。
+		// 抖动在计时开始之前，不进入 TTFT。
 		if !cfg.DisableJitter {
 			jitterMax = interval
+			if jitterMax < 20*time.Millisecond {
+				jitterMax = 20 * time.Millisecond
+			}
 		}
 	}
 
@@ -920,14 +1066,13 @@ func runPhase(
 				// 与真实流量一致。不加抖动时 ticker 会把所有 worker 同步，
 				// 形成周期性突发——那是压测工具的人为产物，不是真实形态。
 				//
-				// 抖动的期望为 interval/2，因此平均派发间隔仍然是 interval；
-				// 虽然会引入极小的速率偏差（因为间隙与延迟无关），
-				// 但它消除突发的收益远大于这点偏差。
-				if tick != nil {
+				// 高速率下抖动有 20ms 下限，期望约 10ms，用来拆开赶拍形成的突发。
+				// 它发生在请求计时之前，不计入 TTFT。
+				if pace != nil {
 					select {
 					case <-dispatchCtx.Done():
 						break
-					case <-tick:
+					case <-pace:
 					}
 					if dispatchCtx.Err() != nil {
 						break
@@ -943,7 +1088,6 @@ func runPhase(
 						}
 					}
 				}
-
 				idx := int(counter.Add(1))
 				pick := pickPrompt(cfg, dataset, rnd)
 
@@ -967,6 +1111,8 @@ func runPhase(
 				// 得到的档位构成会不同，按档统计的分母就不再可比。
 				tierName, maxTok := cfg.requestLength(idx)
 				s := doRequest(reqCtx, client, cfg, sysPrompt, pick, pick.Kind, idx, tierName, maxTok)
+				s.Warmup = discard
+				cfg.LiveSink.write(s)
 				local = append(local, s)
 			}
 
@@ -1161,11 +1307,18 @@ func pickPrompt(cfg Config, dataset []string, rnd *rand.Rand) promptPick {
 		i := rnd.Intn(len(dataset))
 		return pickRepeat(cfg, i, len(dataset), rnd.Float64())
 	}
-	// 新请求：与轨迹路径共用同一份多主题语料，但唯一性仍由墙钟纳秒后缀保证
-	// （19 位数字会命中缓存策略的银行卡号规则，因此这类请求走 BYPASS 而
-	// 不写入缓存——那正是开环路径既有的、被测试脚本依赖的形态）。
+	// 新请求与轨迹路径共用同一份多主题语料。
+	// exact 模式仍用墙钟纳秒后缀：19 位数字命中银行卡号规则，请求走 BYPASS，
+	// 这是既有开环口径，测试脚本依赖它。
+	// semantic 模式测的是 L3，新请求必须是可缓存的一般问题，不能被敏感规则
+	// 拦成 BYPASS。唯一性用与轨迹相同的 8 位十六进制标签。
 	n := int(newIntentSeq.Add(1)) - 1
 	pick := pickDistinctNew(n)
+	if cfg.RepeatMode == "semantic" {
+		tag := uint32(n+1) * traceTagMultiplier
+		pick.Prompt = fmt.Sprintf("%s 任务号 q%08x。", pick.Prompt, tag)
+		return pick
+	}
 	pick.Prompt += fmt.Sprintf(" 任务号 %d-%d-%d。", time.Now().UnixNano(), rnd.Int63(), rnd.Intn(1_000_000))
 	return pick
 }
@@ -1920,20 +2073,49 @@ func buildSystemPrompt(cfg Config) string {
 	return prompts[0]
 }
 
+const maxHTTPConnectionsPerHost = 4096
+
 // newHTTPClient 创建压测用的 HTTP 客户端。
 //
-// 关键取舍：不设置 Client.Timeout。大模型流式生成可能持续数十秒，
-// 客户端总超时会切断连接并污染 TPOT 统计。超时由 context 控制。
-func newHTTPClient() *http.Client {
+// Client.Timeout 保持为 0；每个逻辑请求由有限 context deadline 保护。
+// 连接建立另有 5s 期限，重定向被禁用。
+func newHTTPClient(dialConcurrency ...int) *http.Client {
+	capacity := defaultDialConcurrency
+	if len(dialConcurrency) > 0 && dialConcurrency[0] > 0 {
+		capacity = dialConcurrency[0]
+	}
 	return &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
-			MaxIdleConns:        512,
-			MaxIdleConnsPerHost: 256,
-			IdleConnTimeout:     90 * time.Second,
+			DialContext: limitConcurrentDials(protocolDialContext, capacity),
+			// One gateway host. Concurrency is the number of in-flight
+			// connections; an idle cap below that closes the extras and
+			// their TIME_WAIT entries share the ephemeral port range with
+			// the gateway's own upstream dials.
+			MaxIdleConns:        8192,
+			MaxIdleConnsPerHost: 4096,
+			// Also bound pending dials: Windows socket close can block, so
+			// an unlimited dial fanout can exhaust OS threads.
+			MaxConnsPerHost: maxHTTPConnectionsPerHost,
+			IdleConnTimeout: 90 * time.Second,
 			// 关闭压缩：避免解压开销混入延迟测量。
 			DisableCompression: true,
 		},
 	}
+}
+
+func newProtocolHTTPClient(cfg Config) *http.Client {
+	client := newHTTPClient(cfg.DialConcurrency)
+	if cfg.HTTP2 {
+		protocols := new(http.Protocols)
+		protocols.SetHTTP2(true)
+		protocols.SetUnencryptedHTTP2(true)
+		client.Transport.(*http.Transport).Protocols = protocols
+		if cfg.HTTP2Shards > 1 {
+			client.Transport = newShardedTransport(client.Transport.(*http.Transport), cfg.HTTP2Shards)
+		}
+	}
+	return client
 }
 
 // reqSpec 描述"要发哪一条请求"。
@@ -1994,8 +2176,8 @@ func doRequestWith(
 	client *http.Client,
 	cfg Config,
 	spec reqSpec,
-) Sample {
-	s := Sample{
+) (s Sample) {
+	s = Sample{
 		Index:         spec.Index,
 		TraceIndex:    spec.TraceIndex,
 		Warmup:        spec.Warmup,
@@ -2013,6 +2195,19 @@ func doRequestWith(
 		ChangedSlots:     spec.Pick.ChangedSlots,
 	}
 
+	start := s.StartedAt
+	s.ScheduledAt = spec.ScheduledAt
+	if !spec.ScheduledAt.IsZero() {
+		s.DispatchLagNS = start.Sub(spec.ScheduledAt).Nanoseconds()
+		s.DispatchLagMS = durationMS(start.Sub(spec.ScheduledAt))
+	}
+	s.TargetURL = selectTarget(cfg, spec.TraceIndex, spec.Warmup)
+	s.RunID = cfg.RunID
+	parentCtx := ctx
+	ctx, cancel := context.WithTimeout(ctx, effectiveRequestTimeout(cfg))
+	defer cancel()
+	defer func() { finishRequestAudit(&s, parentCtx, ctx, spec.Stream) }()
+	s.RequestState = "started"
 	messages := make([]map[string]string, 0, 2)
 	if spec.System != "" {
 		messages = append(messages, map[string]string{"role": "system", "content": spec.System})
@@ -2048,14 +2243,16 @@ func doRequestWith(
 		return s
 	}
 
-	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		cfg.BaseURL+"/v1/chat/completions", bytes.NewReader(body))
+		s.TargetURL+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		s.Error = err.Error()
 		return s
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// Observability-only trace identity. The gateway records this value in its
+	// access log; it is not part of the request body or router scoring inputs.
+	req.Header.Set("X-Trace-Index", strconv.Itoa(spec.TraceIndex))
 	if cfg.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	}
@@ -2069,11 +2266,20 @@ func doRequestWith(
 		req.Header.Set("Cache-Control", spec.CacheCtl)
 	}
 
+	if cfg.RunID != "" {
+		req.Header.Set("X-Loadgen-Run-Id", cfg.RunID)
+	}
+	req = attachConnectionTrace(req, &s)
+	s.ClientAttempts = 1
+	ready := time.Now()
+	s.PrepNS = ready.Sub(start).Nanoseconds()
+	req.Header.Set("X-Client-Ready-Unix-Nano", strconv.FormatInt(ready.UnixNano(), 10))
 	resp, err := client.Do(req)
 	if err != nil {
-		s.TotalMS = msSince(start)
+		s.TotalElapsedNS = time.Since(start).Nanoseconds()
+		s.TotalMS = durationMS(time.Duration(s.TotalElapsedNS))
 		s.TTFTMS = s.TotalMS
-		if ctx.Err() != nil {
+		if parentCtx.Err() != nil {
 			// 请求 context 结束 = Drain 宽限已过仍未返回。
 			// 这类样本的耗时被窗口截断，不代表真实延迟，
 			// 因此单独标记为 InFlight，不参与延迟与失败率统计。
@@ -2093,6 +2299,13 @@ func doRequestWith(
 	s.RequestID = resp.Header.Get("X-Request-Id")
 	s.BackendID = resp.Header.Get("X-Backend-Id")
 	s.CacheState = resp.Header.Get("X-Cache-Status")
+	s.CacheOutcome = resp.Header.Get("X-Cache-Outcome")
+	if s.CacheOutcome == "" {
+		s.CacheOutcome = map[string]string{"HIT": "STORED_HIT", "MERGED": "MERGE_WAITER", "MISS": "MISS"}[s.CacheState]
+	}
+	s.CacheJoinEnterUnixNS = parseOptionalInt64(resp.Header.Get("X-Cache-Join-Enter-Unix-Ns"))
+	s.CacheJoinWakeUnixNS = parseOptionalInt64(resp.Header.Get("X-Cache-Join-Wake-Unix-Ns"))
+	s.CacheLeaderCompleteUnixNS = parseOptionalInt64(resp.Header.Get("X-Cache-Leader-Complete-Unix-Ns"))
 	// X-Cache-Layer 是 L3 语义缓存验收的判定头（"命中了哪一层"）。
 	// 缺头表示这次请求没有走缓存（直连后端或 MISS）。
 	s.CacheLayer = resp.Header.Get("X-Cache-Layer")
@@ -2105,15 +2318,33 @@ func doRequestWith(
 	return s
 }
 
-// measureStream 逐行读取 SSE，记录首 Token 时刻与总时长。
+// measureStream 逐行读取 SSE，分别记录首数据帧与首个可见正文时刻。
 func measureStream(r io.Reader, s *Sample, start time.Time) {
-	reader := bufio.NewReaderSize(r, 64<<10)
+	measureStreamWithClock(r, s, start, time.Now)
+}
+
+var streamReaderPool = sync.Pool{New: func() any { return bufio.NewReaderSize(nil, 64<<10) }}
+
+func measureStreamWithClock(r io.Reader, s *Sample, start time.Time, now func() time.Time) {
+	reader := streamReaderPool.Get().(*bufio.Reader)
+	reader.Reset(r)
+	defer func() {
+		reader.Reset(nil)
+		streamReaderPool.Put(reader)
+	}()
 	var (
-		firstTokenAt time.Time
-		lastTokenAt  time.Time
-		completion   int
-		prompt       int
-		seenDone     bool
+		firstFrameAt   time.Time
+		firstContentAt time.Time
+		lastContentAt  time.Time
+		completion     int
+		prompt         int
+		mockDecodeMS   float64
+		mockWorkUnits  int
+		doneCount      int
+		doneDelimited  bool
+		dataAfterDone  bool
+		readErr        error
+		invalidJSON    bool
 		// fp 累积**助手回答内容**（`choices[].delta.content`）的散列，
 		// 用于事后核对"命中的是不是同一份答案"。只存散列不存正文
 		// （日志与产物都必须脱敏，铁律 8）。
@@ -2130,56 +2361,102 @@ func measureStream(r io.Reader, s *Sample, start time.Time) {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
 			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) == 0 && doneCount > 0 {
+				doneDelimited = true
+			}
 			if bytes.HasPrefix(trimmed, []byte("data: ")) {
 				payload := bytes.TrimPrefix(trimmed, []byte("data: "))
-				if bytes.Equal(payload, []byte("[DONE]")) {
-					seenDone = true
-				} else if firstTokenAt.IsZero() {
-					// 首个数据块到达即视为首 Token。
-					//
-					// 这里刻意不解析 JSON 判断是否有 content：
-					// OpenAI 流的首个 chunk 只带 role、不带正文。
-					// 若等到有正文才算 TTFT，会系统性高估首 Token 延迟，
-					// 而且高估幅度取决于引擎的分块策略，不可比。
-					firstTokenAt = time.Now()
-				} else {
-					lastTokenAt = time.Now()
+				if doneCount > 0 && !bytes.Equal(payload, []byte("[DONE]")) {
+					dataAfterDone = true
 				}
+				if bytes.Equal(payload, []byte("[DONE]")) {
+					doneCount++
+				} else {
+					frameAt := now()
+					if !json.Valid(payload) {
+						invalidJSON = true
+					}
+					if firstFrameAt.IsZero() {
+						firstFrameAt = frameAt
+					}
+					// Record the event's receive time before parsing. A role-only,
+					// finish, or usage-only frame is not visible generated content.
+					visibleBytes := hashStreamContent(fp, payload)
+					if visibleBytes > 0 {
+						if firstContentAt.IsZero() {
+							firstContentAt = frameAt
+						}
+						lastContentAt = frameAt
+						contentSz += visibleBytes
+					}
+				}
+				observeUsage(payload, s)
 				if p, c, ok := extractUsage(payload); ok {
 					prompt, completion = p, c
 				}
+				if wall, units, ok := extractMockDiagnostic(payload); ok {
+					mockDecodeMS, mockWorkUnits = wall, units
+				}
 				// 解析与散列都放在**所有时间戳之后**：它们只占几十微秒，
 				// 放在计时之前会让首 Token 时刻里混进这段开销。
-				if n := hashStreamContent(fp, payload); n > 0 {
-					contentSz += n
-				}
+				// 首可见事件和答案指纹共用同一个非空正文判定，
+				// 避免缓存回放出现“指纹有正文、TTFT 却缺失”。
 			}
 		}
 		if err != nil {
+			if err != io.EOF {
+				readErr = err
+			}
 			break
 		}
 	}
 
-	end := time.Now()
-	s.TotalMS = float64(end.Sub(start).Microseconds()) / 1000.0
-	if !firstTokenAt.IsZero() {
-		s.TTFTMS = float64(firstTokenAt.Sub(start).Microseconds()) / 1000.0
+	s.FirstFrameObserved = !firstFrameAt.IsZero()
+	s.FirstContentObserved = !firstContentAt.IsZero()
+	if s.FirstFrameObserved {
+		s.FirstFrameElapsedNS = firstFrameAt.Sub(start).Nanoseconds()
+	}
+	if s.FirstContentObserved {
+		s.FirstContentElapsedNS = firstContentAt.Sub(start).Nanoseconds()
+		s.LastContentElapsedNS = lastContentAt.Sub(start).Nanoseconds()
+	}
+	s.ResponseComplete = readErr == nil && !invalidJSON && doneCount == 1 && doneDelimited && !dataAfterDone
+	end := now()
+	s.TotalElapsedNS = end.Sub(start).Nanoseconds()
+	s.TotalMS = durationMS(end.Sub(start))
+	if !firstFrameAt.IsZero() {
+		s.TTFTMS = durationMS(firstFrameAt.Sub(start))
 	} else {
 		s.TTFTMS = s.TotalMS
+	}
+	if !firstContentAt.IsZero() {
+		visibleElapsed := firstContentAt.Sub(start)
+		if visibleElapsed <= 0 {
+			s.FirstVisibleTTFTMS = s.TotalMS
+			s.FirstVisibleTTFTUpperBound = s.TotalMS > 0
+		} else {
+			s.FirstVisibleTTFTMS = durationMS(visibleElapsed)
+		}
 	}
 
 	s.PromptTokens = prompt
 	s.CompletionTokens = completion
+	if doneCount == 1 && doneDelimited && !dataAfterDone && mockDecodeMS > 0 && mockWorkUnits > 0 && completion == mockWorkUnits {
+		s.MockDecodeTPOTMS = mockDecodeMS / float64(mockWorkUnits)
+		s.MockDecodeDiagnostic = true
+	}
 	if contentSz > 0 {
 		s.AnswerFingerprint = shortFingerprint(fp)
 	}
 
-	// TPOT = (最后 Token 时刻 − 首 Token 时刻) / (输出 Token 数 − 1)
+	// TPOT = (last visible content frame − first visible content frame) /
+	// (usage.completion_tokens − 1). Role, finish, and usage-only frames do not
+	// move the content-generation endpoint.
 	//
 	// 只有在拿到 usage 时才计算。拿不到 usage 就用分片数近似是不行的：
 	// 分片边界取决于引擎的分块策略，用它算出的 TPOT 跨引擎不可比。
-	if completion > 1 && !lastTokenAt.IsZero() {
-		genMS := float64(lastTokenAt.Sub(firstTokenAt).Microseconds()) / 1000.0
+	if completion > 1 && !firstContentAt.IsZero() && !lastContentAt.IsZero() {
+		genMS := durationMS(lastContentAt.Sub(firstContentAt))
 		if genMS > 0 {
 			s.TPOTMS = genMS / float64(completion-1)
 		}
@@ -2187,17 +2464,75 @@ func measureStream(r io.Reader, s *Sample, start time.Time) {
 
 	if s.StatusCode != 200 {
 		s.Error = "HTTP " + strconv.Itoa(s.StatusCode)
-	} else if !seenDone {
+	} else if doneCount == 0 {
 		// 缺 [DONE] 说明流被截断，数据不可用。
 		s.Error = "流未正常结束（缺少 [DONE]）"
+	} else if doneCount != 1 {
+		s.Error = "SSE 终止标记数量错误"
+	} else if dataAfterDone {
+		s.Error = "SSE 终止标记后仍有数据事件"
+	} else if !doneDelimited {
+		s.Error = "SSE 终止事件缺少空行分隔符"
 	}
+	if readErr != nil {
+		s.Error = readErr.Error()
+	}
+	if invalidJSON {
+		s.Error = "invalid JSON SSE event"
+	}
+
+}
+
+// extractMockDiagnostic reads only the independent mock_decode_v1 contract.
+// Invalid, incomplete, or mismatched diagnostics remain missing observations.
+func extractMockDiagnostic(payload []byte) (float64, int, bool) {
+	var event struct {
+		Diagnostic struct {
+			Contract           string  `json:"contract"`
+			GenerationComplete bool    `json:"generation_complete"`
+			DecodeWallMS       float64 `json:"decode_wall_ms"`
+			OutputWorkUnits    int     `json:"output_work_units"`
+			OutputWorkUnit     string  `json:"output_work_unit"`
+		} `json:"mock_diagnostic"`
+	}
+	if json.Unmarshal(payload, &event) != nil {
+		return 0, 0, false
+	}
+	d := event.Diagnostic
+	if d.Contract != "mock_decode_v1" || !d.GenerationComplete || d.DecodeWallMS <= 0 || d.OutputWorkUnits <= 0 || d.OutputWorkUnit != "mock_output_work_unit" {
+		return 0, 0, false
+	}
+	return d.DecodeWallMS, d.OutputWorkUnits, true
+}
+
+func hasVisibleContent(payload []byte) bool {
+	var chunk struct {
+		Choices []struct {
+			Delta struct {
+				Content string `json:"content"`
+			} `json:"delta"`
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(payload, &chunk); err != nil {
+		return false
+	}
+	for _, choice := range chunk.Choices {
+		if choice.Delta.Content != "" || choice.Message.Content != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // measureWhole 读取完整响应体。
 func measureWhole(r io.Reader, s *Sample, start time.Time) {
-	data, err := io.ReadAll(io.LimitReader(r, 32<<20))
+	data, err := io.ReadAll(io.LimitReader(r, (32<<20)+1))
 	end := time.Now()
-	s.TotalMS = float64(end.Sub(start).Microseconds()) / 1000.0
+	s.TotalElapsedNS = end.Sub(start).Nanoseconds()
+	s.TotalMS = durationMS(end.Sub(start))
 	// 非流式拿不到真实首 Token 时刻，用总耗时作为上界。
 	// 这个口径与网关内部的记录保持一致，保证可比。
 	s.TTFTMS = s.TotalMS
@@ -2206,12 +2541,33 @@ func measureWhole(r io.Reader, s *Sample, start time.Time) {
 		s.Error = err.Error()
 		return
 	}
+	if len(data) > 32<<20 {
+		s.Error = "response exceeds 32 MiB"
+		return
+	}
+	if !json.Valid(data) {
+		s.Error = "invalid JSON response"
+		return
+	}
+	s.ResponseComplete = true
+	observeUsage(data, s)
 	// 非流式路径的指纹同样是**助手正文**的散列（流式是逐片 delta.content 拼接）。
 	// 两条路径各自内部可比：同一份答案必然给出同一个指纹。
 	s.AnswerFingerprint = contentFingerprint(data)
+	if s.AnswerFingerprint != "" {
+		s.FirstContentObserved = true
+		s.FirstContentElapsedNS = end.Sub(start).Nanoseconds()
+		// Non-streaming APIs reveal the body only after completion; this is the
+		// first client-visible instant available to this measurement.
+		s.FirstVisibleTTFTMS = s.TotalMS
+	}
 	if p, c, ok := extractUsage(data); ok {
 		s.PromptTokens = p
 		s.CompletionTokens = c
+	}
+	if wall, units, ok := extractMockDiagnostic(data); ok && units == s.CompletionTokens {
+		s.MockDecodeTPOTMS = wall / float64(units)
+		s.MockDecodeDiagnostic = true
 	}
 	// 非流式无法测 TPOT：没有逐 Token 的时间信息。
 	// 留 0 而不是用 total/completion 近似——那会把 TTFT 也算进生成阶段，
@@ -2223,19 +2579,20 @@ func measureWhole(r io.Reader, s *Sample, start time.Time) {
 
 // extractUsage 从 JSON 中提取 usage。
 func extractUsage(data []byte) (prompt, completion int, ok bool) {
-	if !bytes.Contains(data, []byte(`"usage"`)) {
-		return 0, 0, false
-	}
 	var doc struct {
 		Usage *struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
+			PromptTokens     *int `json:"prompt_tokens"`
+			CompletionTokens *int `json:"completion_tokens"`
 		} `json:"usage"`
 	}
-	if err := json.Unmarshal(data, &doc); err != nil || doc.Usage == nil {
+	if json.Unmarshal(data, &doc) != nil || doc.Usage == nil || doc.Usage.PromptTokens == nil || doc.Usage.CompletionTokens == nil {
 		return 0, 0, false
 	}
-	return doc.Usage.PromptTokens, doc.Usage.CompletionTokens, true
+	p, c := *doc.Usage.PromptTokens, *doc.Usage.CompletionTokens
+	if p < 0 || c < 0 {
+		return 0, 0, false
+	}
+	return p, c, true
 }
 
 // hashStreamContent 把一条 SSE 载荷里的助手正文写进散列器，返回写入的字节数。
@@ -2296,7 +2653,11 @@ func contentFingerprint(body []byte) string {
 }
 
 func msSince(t time.Time) float64 {
-	return float64(time.Since(t).Microseconds()) / 1000.0
+	return durationMS(time.Since(t))
+}
+
+func durationMS(d time.Duration) float64 {
+	return float64(d.Nanoseconds()) / 1_000_000.0
 }
 
 // shortFingerprint 把散列器的当前状态压成 16 位十六进制字符串。
@@ -2479,6 +2840,29 @@ func sampleCounts(s Sample) bool {
 	return !s.Warmup && !s.InFlight && s.Error == ""
 }
 
+// measuredDispatchRate uses client-local request start times from the measured
+// segment. Planned trace rate is not evidence that the client actually kept up.
+func measuredDispatchRate(samples []Sample) float64 {
+	var first, last time.Time
+	count := 0
+	for _, sample := range samples {
+		if sample.Warmup || sample.StartedAt.IsZero() {
+			continue
+		}
+		count++
+		if first.IsZero() || sample.StartedAt.Before(first) {
+			first = sample.StartedAt
+		}
+		if last.IsZero() || sample.StartedAt.After(last) {
+			last = sample.StartedAt
+		}
+	}
+	if count < 2 || !last.After(first) {
+		return 0
+	}
+	return float64(count-1) / last.Sub(first).Seconds()
+}
+
 // cacheHit 判断这条样本是否以任意形式命中了缓存。
 func cacheHit(s Sample) bool {
 	if s.CacheLayer != "" {
@@ -2490,6 +2874,7 @@ func cacheHit(s Sample) bool {
 // summarize 计算汇总统计。
 func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 	res := &Result{
+		Protocol:    cfg.Protocol,
 		Label:       cfg.Label,
 		BaseURL:     cfg.BaseURL,
 		Concurrency: cfg.Concurrency,
@@ -2508,16 +2893,22 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 	}
 
 	var (
-		ttfts    []float64
-		tpots    []float64
-		totals   []float64
-		repTTFT  []float64
-		newTTFT  []float64
-		lags     []float64
-		allToken int
+		ttfts           []float64
+		visibleTTFTs    []float64
+		tpots           []float64
+		mockDecodeTPOTs []float64
+		totals          []float64
+		repTTFT         []float64
+		newTTFT         []float64
+		lags            []float64
+		allToken        int
 	)
 	// 按缓存状态分桶：整体延迟与"未命中延迟"必须能分开报告。
 	byCache := map[string]*cacheAcc{}
+	cacheOutcomeCounts := map[string]int{}
+	missingVisibleContent := 0
+	expectedMockDecode := 0
+	observedMockDecode := 0
 	// 按输出长度档位分桶（未启用 -length-mix 时不会产生任何桶）。
 	byLength := map[string]*lengthAcc{}
 
@@ -2527,6 +2918,8 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 			res.WarmupSamples++
 			continue
 		}
+		outcome := normalizedCacheOutcome(s)
+		cacheOutcomeCounts[outcome]++
 		if s.InFlight {
 			// 压测窗口边界上仍在飞行的请求：单独计数，不计入失败率，
 			// 也不参与延迟统计（它们的耗时被窗口截断，不代表真实延迟）。
@@ -2541,13 +2934,35 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 			continue
 		}
 		res.Success++
+		if s.StatusCode == http.StatusOK && !hasVisibleMeasurement(s) {
+			missingVisibleContent++
+		}
+		if s.FirstVisibleTTFTUpperBound {
+			res.FirstVisibleTTFTUpperBoundCount++
+		}
+		if s.StatusCode == http.StatusOK && hasModelDecode(s) {
+			expectedMockDecode++
+			if s.MockDecodeDiagnostic {
+				observedMockDecode++
+			}
+		}
 		ttfts = append(ttfts, s.TTFTMS)
+		if hasVisibleMeasurement(s) {
+			visibleTTFTs = append(visibleTTFTs, s.FirstVisibleTTFTMS)
+		}
 		totals = append(totals, s.TotalMS)
 		lags = append(lags, s.DispatchLagMS)
-		if s.TPOTMS > 0 {
+		if s.TPOTMS > 0 && hasModelDecode(s) {
 			tpots = append(tpots, s.TPOTMS)
 		}
+		if s.MockDecodeDiagnostic && s.MockDecodeTPOTMS > 0 && hasModelDecode(s) {
+			mockDecodeTPOTs = append(mockDecodeTPOTs, s.MockDecodeTPOTMS)
+		}
 		allToken += s.PromptTokens + s.CompletionTokens
+		if hasModelDecode(s) {
+			res.BackendGenerations++
+			res.BackendOutputTokens += s.CompletionTokens
+		}
 
 		key := s.CacheState
 		if key == "" {
@@ -2560,8 +2975,8 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 			byCache[key] = acc
 		}
 		acc.ttft = append(acc.ttft, s.TTFTMS)
-		if s.TPOTMS > 0 {
-			acc.tpot = append(acc.tpot, s.TPOTMS)
+		if s.MockDecodeDiagnostic && s.MockDecodeTPOTMS > 0 && hasModelDecode(s) {
+			acc.tpot = append(acc.tpot, s.MockDecodeTPOTMS)
 		}
 
 		// 按长度档位累加实测输出长度与延迟。
@@ -2576,8 +2991,8 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 			lacc.ceiling = s.MaxTokens
 			lacc.completion = append(lacc.completion, float64(s.CompletionTokens))
 			lacc.ttft = append(lacc.ttft, s.TTFTMS)
-			if s.TPOTMS > 0 {
-				lacc.tpot = append(lacc.tpot, s.TPOTMS)
+			if s.MockDecodeDiagnostic && s.MockDecodeTPOTMS > 0 && hasModelDecode(s) {
+				lacc.tpot = append(lacc.tpot, s.MockDecodeTPOTMS)
 			}
 		}
 
@@ -2607,13 +3022,14 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 	res.ByCache = make(map[string]CacheStat, len(byCache))
 	for k, acc := range byCache {
 		res.ByCache[k] = CacheStat{
-			Count:    len(acc.ttft),
-			TTFTMean: mean(acc.ttft),
-			TTFTP50:  percentile(acc.ttft, 50),
-			TTFTP95:  percentile(acc.ttft, 95),
-			TTFTP99:  percentile(acc.ttft, 99),
-			TPOTMean: mean(acc.tpot),
-			TPOTP99:  percentile(acc.tpot, 99),
+			Count:     len(acc.ttft),
+			TPOTCount: len(acc.tpot),
+			TTFTMean:  mean(acc.ttft),
+			TTFTP50:   percentile(acc.ttft, 50),
+			TTFTP95:   percentile(acc.ttft, 95),
+			TTFTP99:   percentile(acc.ttft, 99),
+			TPOTMean:  mean(acc.tpot),
+			TPOTP99:   percentile(acc.tpot, 99),
 		}
 	}
 
@@ -2632,15 +3048,27 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 	}
 
 	res.Semantic = computeSemantics(samples)
+	res.MissingVisibleContent = missingVisibleContent
+	res.ExpectedMockDecode = expectedMockDecode
+	res.ObservedMockDecode = observedMockDecode
+	res.CacheOutcomeCounts = cacheOutcomeCounts
 
 	res.TTFTMean = mean(ttfts)
 	res.TTFTP50 = percentile(ttfts, 50)
 	res.TTFTP95 = percentile(ttfts, 95)
 	res.TTFTP99 = percentile(ttfts, 99)
+	res.FirstVisibleTTFTMean = mean(visibleTTFTs)
+	res.FirstVisibleTTFTP50 = percentile(visibleTTFTs, 50)
+	res.FirstVisibleTTFTP95 = percentile(visibleTTFTs, 95)
+	res.FirstVisibleTTFTP99 = percentile(visibleTTFTs, 99)
 	res.TotalP99 = percentile(totals, 99)
-	res.TPOTMean = mean(tpots)
-	res.TPOTP50 = percentile(tpots, 50)
-	res.TPOTP99 = percentile(tpots, 99)
+	// `tpot_ms` is actual Mock decode TPOT; frame-interval estimates remain
+	// in their legacy CSV column and cannot satisfy a Mock TPOT observation.
+	_ = tpots
+	res.TPOTMean = mean(mockDecodeTPOTs)
+	res.TPOTCount = len(mockDecodeTPOTs)
+	res.TPOTP50 = percentile(mockDecodeTPOTs, 50)
+	res.TPOTP99 = percentile(mockDecodeTPOTs, 99)
 
 	res.RepeatTTFTP99 = percentile(repTTFT, 99)
 	res.NewTTFTP99 = percentile(newTTFT, 99)
@@ -2661,6 +3089,16 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 			res.TokensPerSec = float64(allToken) / window
 		}
 	}
+	if cfg.TraceMode {
+		// Trace summaries report measured-window throughput. The full process
+		// wall time includes warmup and would dilute QPS even though warmup is
+		// excluded from Total and latency percentiles.
+		measuredRate := measuredDispatchRate(samples)
+		res.QPS = measuredRate
+		if res.Total > 0 {
+			res.TokensPerSec = measuredRate * float64(allToken) / float64(res.Total)
+		}
+	}
 
 	// 开环模式的有效性校验：实际派发速率是否真的达到了设定值。
 	//
@@ -2668,12 +3106,10 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 	// 会伪装成"被测系统很慢"，而且两个面被截断的程度不同，
 	// 对照实验的比较前提已经在无声中失效——这是最难察觉的一类测量错误。
 	if cfg.TargetRPS > 0 {
-		if cfg.TraceMode && cfg.Duration > 0 && res.Total > 1 {
-			// 轨迹模式：供给速率 = 相邻派发间隔的倒数 = (n-1)/计划跨度。
-			// 用 n/跨度会低估（第一条在 t=0，不占用它前面的间隔），
-			// 40 条 0.5s 间隔的轨迹会被算成 1.54 req/s 而不是 2.00，
-			// 并让 rate_ok 假报警。
-			res.OfferedRate = float64(res.Total-1) / cfg.Duration.Seconds()
+		if cfg.TraceMode {
+			// 轨迹的计划速率只代表要求 loadgen 做什么；这里改用实际派发
+			// 的 client-local start 时刻，预热记录不进入速率分母。
+			res.OfferedRate = measuredDispatchRate(samples)
 		} else {
 			res.OfferedRate = float64(res.Total) / cfg.Duration.Seconds()
 		}
@@ -2692,6 +3128,32 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 	}
 
 	return res
+}
+
+// hasModelDecode reports whether this request performed its own backend
+// generation. Cache replay and merge waiters have no decode interval, even if
+// an old capture or test fixture accidentally carries a positive TPOT value.
+func hasModelDecode(s Sample) bool {
+	outcome := strings.TrimSpace(s.CacheOutcome)
+	if outcome == "" {
+		switch s.CacheState {
+		case "HIT":
+			outcome = "STORED_HIT"
+		case "MERGED":
+			outcome = "MERGE_WAITER"
+		default:
+			outcome = s.CacheState
+		}
+	}
+	switch outcome {
+	case "MISS", "BYPASS", "DISABLED", "NONE", "":
+		return true
+	case "STORED_HIT", "MERGE_WAITER":
+		return false
+	default:
+		// Unknown cache outcomes are not evidence of model decode work.
+		return false
+	}
 }
 
 // suggestWorkers 给出让开环速率达标的建议并发数。
@@ -2789,7 +3251,13 @@ func writeCSV(res *Result, path string) error {
 		// 长度档位与**实际发出**的 max_tokens：按档统计的分母与"上限有没有生效"
 		// 的原始记录，二者必须同行才能复算（completion_tokens 是后端实际输出）。
 		"length_tier", "max_tokens",
+		"first_visible_content_ttft_ms",
+		// 新分类列追加在末尾，保留全部历史 CSV 列顺序。
+		"cache_outcome",
+		"cache_join_enter_unix_ns", "cache_join_wake_unix_ns", "cache_leader_complete_unix_ns",
+		"mock_decode_tpot_ms", "mock_decode_diagnostic_present", "first_visible_ttft_upper_bound",
 	}
+	header = append(header, protocolCSVHeader...)
 	if err := w.Write(header); err != nil {
 		return err
 	}
@@ -2811,7 +3279,7 @@ func writeCSV(res *Result, path string) error {
 			strconv.Itoa(s.CompletionTokens),
 			s.Error,
 			strconv.FormatBool(s.InFlight),
-			s.StartedAt.Format(time.RFC3339Nano),
+			formatStartedAt(s.StartedAt),
 			strconv.FormatBool(s.Warmup),
 			formatFloat(s.DispatchLagMS),
 
@@ -2826,17 +3294,25 @@ func writeCSV(res *Result, path string) error {
 
 			s.LengthTier,
 			strconv.Itoa(s.MaxTokens),
+			formatFirstVisibleTTFT(s.FirstVisibleTTFTMS),
+			s.CacheOutcome,
+			formatOptionalInt64(s.CacheJoinEnterUnixNS), formatOptionalInt64(s.CacheJoinWakeUnixNS), formatOptionalInt64(s.CacheLeaderCompleteUnixNS),
+			formatFloat(s.MockDecodeTPOTMS), strconv.FormatBool(s.MockDecodeDiagnostic), strconv.FormatBool(s.FirstVisibleTTFTUpperBound),
 		}
+		row = append(row, protocolCSVRow(s)...)
 		if err := w.Write(row); err != nil {
 			return err
 		}
 	}
-	return nil
+	w.Flush()
+	return w.Error()
 }
 
 // writeSummary 把汇总结果写成 JSON。
 func writeSummary(res *Result, path string) error {
 	doc := map[string]any{
+		"protocol":         res.Protocol,
+		"protocol_audit":   protocolAuditJSON(res.Samples),
 		"label":            res.Label,
 		"base_url":         res.BaseURL,
 		"concurrency":      res.Concurrency,
@@ -2852,16 +3328,27 @@ func writeSummary(res *Result, path string) error {
 		"rate_deficit_pct": res.RateDeficitPct,
 		"rate_ok":          res.RateOK,
 		"tokens_per_sec":   res.TokensPerSec,
+		"backend_generation_work": map[string]any{
+			"completed_requests": res.BackendGenerations,
+			"completion_tokens":  res.BackendOutputTokens,
+		},
 		"ttft_ms": map[string]any{
 			"mean": res.TTFTMean,
 			"p50":  res.TTFTP50,
 			"p95":  res.TTFTP95,
 			"p99":  res.TTFTP99,
 		},
+		"first_visible_content_ttft_ms": map[string]any{
+			"mean": res.FirstVisibleTTFTMean,
+			"p50":  res.FirstVisibleTTFTP50,
+			"p95":  res.FirstVisibleTTFTP95,
+			"p99":  res.FirstVisibleTTFTP99,
+		},
 		"tpot_ms": map[string]any{
-			"mean": res.TPOTMean,
-			"p50":  res.TPOTP50,
-			"p99":  res.TPOTP99,
+			"n":    res.TPOTCount,
+			"mean": nullableTPOT(res.TPOTCount, res.TPOTMean),
+			"p50":  nullableTPOT(res.TPOTCount, res.TPOTP50),
+			"p99":  nullableTPOT(res.TPOTCount, res.TPOTP99),
 		},
 		"total_ms": map[string]any{
 			"p99": res.TotalP99,
@@ -2881,6 +3368,19 @@ func writeSummary(res *Result, path string) error {
 		// 缓存状态拆分：整体 TTFT 与"未命中 TTFT"分开报的依据。
 		// NONE 表示直连后端（没有 X-Cache-Status 头）。
 		"by_cache": cacheStatJSON(res.ByCache),
+		"request_audit": map[string]any{
+			"measured_attempts":                    res.Total,
+			"success":                              res.Success,
+			"failed":                               res.Failed,
+			"in_flight":                            res.InFlight,
+			"missing_first_visible_content":        res.MissingVisibleContent,
+			"first_visible_ttft_upper_bound_count": res.FirstVisibleTTFTUpperBoundCount,
+			"successful_backend_generation_expected_mock_diagnostics": res.ExpectedMockDecode,
+			"mock_diagnostics_present":                                res.ObservedMockDecode,
+			"mock_diagnostics_missing":                                res.ExpectedMockDecode - res.ObservedMockDecode,
+		},
+		"cache_outcome_counts": res.CacheOutcomeCounts,
+		"cache_delivery":       cacheDeliveryJSON(res.Samples),
 		// 按输出长度档位拆分：长短分池实验的全部按档结论都从这里取数。
 		// 未启用 -length-mix 时 tiers 为空数组、spec 为空串。
 		"length_mix": lengthMixJSON(res),
@@ -2927,8 +3427,74 @@ func writeSummary(res *Result, path string) error {
 	return os.WriteFile(path, data, 0o644)
 }
 
+func cacheDeliveryJSON(samples []Sample) map[string]any {
+	type bucket struct{ content, mergeWait []float64 }
+	by := map[string]*bucket{"STORED_HIT": {}, "MERGE_WAITER": {}}
+	for _, s := range samples {
+		if s.Warmup || s.Error != "" || s.InFlight || s.StatusCode != http.StatusOK {
+			continue
+		}
+		outcome := normalizedCacheOutcome(s)
+		b := by[outcome]
+		if b == nil {
+			continue
+		}
+		if hasVisibleMeasurement(s) {
+			b.content = append(b.content, s.FirstVisibleTTFTMS)
+		}
+		if outcome == "MERGE_WAITER" && s.CacheJoinEnterUnixNS > 0 && s.CacheJoinWakeUnixNS >= s.CacheJoinEnterUnixNS {
+			b.mergeWait = append(b.mergeWait, float64(s.CacheJoinWakeUnixNS-s.CacheJoinEnterUnixNS)/1e6)
+		}
+	}
+	out := map[string]any{}
+	for key, b := range by {
+		out[key] = map[string]any{
+			"delivered_n":               len(b.content),
+			"first_visible_delivery_ms": map[string]any{"p50": nullableTPOT(len(b.content), percentile(b.content, 50)), "p99": nullableTPOT(len(b.content), percentile(b.content, 99))},
+			"singleflight_wait_n":       len(b.mergeWait),
+			"singleflight_wait_ms":      map[string]any{"p50": nullableTPOT(len(b.mergeWait), percentile(b.mergeWait, 50)), "p99": nullableTPOT(len(b.mergeWait), percentile(b.mergeWait, 99))},
+		}
+	}
+	return out
+}
+
+func normalizedCacheOutcome(s Sample) string {
+	if o := strings.TrimSpace(s.CacheOutcome); o != "" {
+		return o
+	}
+	switch s.CacheState {
+	case "HIT":
+		return "STORED_HIT"
+	case "MERGED":
+		return "MERGE_WAITER"
+	case "MISS", "BYPASS", "DISABLED":
+		return s.CacheState
+	case "":
+		return "NONE"
+	default:
+		return "UNKNOWN"
+	}
+}
+
 func formatFloat(v float64) string {
 	return strconv.FormatFloat(v, 'f', 3, 64)
+}
+
+func formatFirstVisibleTTFT(v float64) string {
+	// Preserve nanosecond-resolution observations (1 ns = 0.000001 ms).
+	return strconv.FormatFloat(v, 'f', 6, 64)
+}
+
+func parseOptionalInt64(v string) int64 {
+	n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	return n
+}
+
+func formatOptionalInt64(v int64) string {
+	if v == 0 {
+		return ""
+	}
+	return strconv.FormatInt(v, 10)
 }
 
 // lengthMixJSON 把按长度档位的统计转成可序列化形式。
@@ -2954,7 +3520,7 @@ func lengthMixJSON(res *Result) map[string]any {
 				"mean": v.CompletionMean,
 			},
 			"ttft_ms": map[string]any{"p50": v.TTFTP50, "p99": v.TTFTP99},
-			"tpot_ms": map[string]any{"mean": v.TPOTMean},
+			"tpot_ms": map[string]any{"n": v.TPOTCount, "mean": nullableTPOT(v.TPOTCount, v.TPOTMean)},
 		})
 	}
 	return map[string]any{
@@ -2974,7 +3540,8 @@ func cacheStatJSON(m map[string]CacheStat) map[string]any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {
 		out[k] = map[string]any{
-			"count": v.Count,
+			"count":      v.Count,
+			"tpot_count": v.TPOTCount,
 			"ttft_ms": map[string]any{
 				"mean": v.TTFTMean,
 				"p50":  v.TTFTP50,
@@ -2982,12 +3549,20 @@ func cacheStatJSON(m map[string]CacheStat) map[string]any {
 				"p99":  v.TTFTP99,
 			},
 			"tpot_ms": map[string]any{
-				"mean": v.TPOTMean,
-				"p99":  v.TPOTP99,
+				"n":    v.TPOTCount,
+				"mean": nullableTPOT(v.TPOTCount, v.TPOTMean),
+				"p99":  nullableTPOT(v.TPOTCount, v.TPOTP99),
 			},
 		}
 	}
 	return out
+}
+
+func nullableTPOT(n int, value float64) any {
+	if n == 0 {
+		return nil
+	}
+	return value
 }
 
 // kindStatJSON 把按改写形态拆分的统计转成可序列化形式。
@@ -3004,6 +3579,44 @@ func kindStatJSON(m map[string]KindStat) map[string]any {
 		}
 	}
 	return out
+}
+
+func printClientPhases(res *Result) {
+	if res == nil {
+		return
+	}
+	var prep, wrote, header, content []float64
+	for _, s := range res.Samples {
+		if s.Warmup || s.Error != "" || s.PrepNS <= 0 || !s.FirstContentObserved {
+			continue
+		}
+		prep = append(prep, float64(s.PrepNS)/1e6)
+		if s.WroteRequestNS > 0 {
+			wrote = append(wrote, float64(s.WroteRequestNS)/1e6)
+		}
+		if s.FirstResponseHeaderNS > 0 {
+			header = append(header, float64(s.FirstResponseHeaderNS)/1e6)
+		}
+		content = append(content, float64(s.FirstContentElapsedNS)/1e6)
+	}
+	if len(prep) == 0 {
+		return
+	}
+	line := func(name string, xs []float64) {
+		if len(xs) == 0 {
+			return
+		}
+		fmt.Printf("  %-13s n=%-6d P50=%8.1f  P99=%8.1f\n", name, len(xs), percentile(xs, 50), percentile(xs, 99))
+	}
+	fmt.Printf("\n--- 客户端分段（相对 StartedAt，毫秒）---\n")
+	if n := connWriteN.Load(); n > 0 {
+		fmt.Printf("  conn_write    n=%-6d mean=%6.1fms  max=%6.1fms  slow>=50ms=%d\n",
+			n, float64(connWriteSum.Load())/float64(n)/1000, float64(connWriteMax.Load())/1000, connWriteSlow.Load())
+	}
+	line("prep", prep)
+	line("wrote_request", wrote)
+	line("first_header", header)
+	line("first_content", content)
 }
 
 // PrintResult 输出人类可读的汇总。
@@ -3031,6 +3644,7 @@ func PrintResult(res *Result, quiet bool) {
 	}
 	fmt.Printf("  总耗时: P99=%.1fms\n", res.TotalP99)
 	fmt.Printf("  吞吐  : %.2f req/s   %.0f tokens/s\n", res.QPS, res.TokensPerSec)
+	printClientPhases(res)
 
 	fmt.Printf("\n--- 缓存 ---\n")
 	fmt.Printf("  命中=%d  合并=%d  未命中=%d  绕过=%d\n",
@@ -3052,8 +3666,8 @@ func PrintResult(res *Result, quiet bool) {
 		fmt.Printf("\n--- 按缓存状态拆分（NONE=直连后端，无缓存头）---\n")
 		for _, k := range keys {
 			c := res.ByCache[k]
-			fmt.Printf("  %-7s n=%-4d  TTFT mean=%8.1f  P50=%8.1f  P99=%9.1f   TPOT mean=%6.2f\n",
-				k, c.Count, c.TTFTMean, c.TTFTP50, c.TTFTP99, c.TPOTMean)
+			fmt.Printf("  %-7s n=%-4d  TTFT mean=%8.1f  P50=%8.1f  P99=%9.1f   TPOT n=%-4d mean=%6.2f\n",
+				k, c.Count, c.TTFTMean, c.TTFTP50, c.TTFTP99, c.TPOTCount, c.TPOTMean)
 		}
 	}
 
@@ -3108,8 +3722,8 @@ func printLengthTiers(res *Result) {
 		if v.Count > 0 {
 			completion = fmt.Sprintf("%d / %d / %d / %d", v.CompletionMin, v.CompletionP50, v.CompletionP95, v.CompletionMax)
 		}
-		fmt.Printf("  %-8s %7.1f%% %-11d %-6d %-24s %-8s %8.1fms %7.2fms\n",
-			v.Tier, v.Share*100, v.Ceiling, v.Count, completion, pinned, v.TTFTP99, v.TPOTMean)
+		fmt.Printf("  %-8s %7.1f%% %-11d %-6d %-24s %-8s %8.1fms TPOT n=%-4d mean=%7.2fms\n",
+			v.Tier, v.Share*100, v.Ceiling, v.Count, completion, pinned, v.TTFTP99, v.TPOTCount, v.TPOTMean)
 		fmt.Printf("  %-8s 实测占比=%.2f%%（计划 %.2f%%）\n", "", share, v.Share*100)
 	}
 	if res.LengthTiersDistinct {

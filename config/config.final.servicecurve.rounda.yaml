@@ -1,3 +1,4 @@
+# Delivery policy: L3 required; only explicitly named L1/L2 baselines may disable it.
 # =====================================================================
 # ★★ 轮次 A —— **可测轮**（capacity-neutral ON 面；与轮次 B 目的不同，结论不得混表）★★
 #
@@ -115,7 +116,6 @@
 # 同口径的证据要求：TPOT 统计只覆盖**真正解码过**的请求，缓存命中率单独报。
 # =====================================================================
 
-# 服务曲线历史复现实验：文件中的 L3 关闭只用于复现该实验，常规交付路径必须使用 L3 enforce 配置。
 server:
   listen: "127.0.0.1:8080"
   read_header_timeout_ms: 10000
@@ -537,58 +537,43 @@ cache:
   #   **未验证（不是"已验证不成立"）**。要验证需：起 Qdrant + 把三个端点
   #   指到 9102/9103/6333 + `mode: enforce`。
   l3:
-    # ⚠️ 本段当前为**关闭态**，下面的端点/参数是"启用时该写什么"的记录。
-    #
-    # 依赖实测（2026-09-27）：embedding 127.0.0.1:9102/v1/embeddings、
-    # reranker 127.0.0.1:9103/v1/rerank、Qdrant REST 127.0.0.1:6333
-    # （collection routecache-l3-dev，vectors size=512 Cosine）**均在监听**。
-    # ⚠️ 不是 18081 / 18082 —— 那两个端口无任何服务。
-    #
-    # 那为什么仍然 enabled: false —— 实测了两个**互相冲突**的约束：
-    #   ① 端点必须是**完整 URL**：M8 的 embed()/rerank() 直接 POST 到
-    #      ndpoint，不会再拼 /v1/embeddings。写成 http://127.0.0.1:9102
-    #      时探针必然失败（实测错误：L3 embedding readiness probe failed）。
-    #   ② M8 的就绪探针（internal/cache/semantic.go 的 probe）把**三个阶段
-    #      的请求路径超时相加**当作自己的总预算：emb + rerank + query_budget
-    #      = 15 + 27 + 48 = **90 ms**，而本机一次真实 embedding 往返就超过它
-    #      ⇒ 探针失败、网关**拒绝启动**。
-    #      实测对照：同一份配置把三个超时放大到 2000/2000/3000 后启动成功
-    #      （l3_enabled: true, l3_mode: shadow）。
-    #      ⇒ "请求路径要的紧超时"与"启动探针要的宽超时"在**同一组字段**上
-    #        互斥。解开它需要把探针预算与请求预算解耦，而那是
-    #        internal/cache/semantic.go（**冻结文件，本任务不得修改**）
-    #        ⇒ 按铁律 5 登记为 M8 缺口，不自行发明配置键。
-    #
-    # 另：mode 保持 shadow。本仓库的运行约定是"enforce 只在门禁运行期间由
-    # tools/l3/run_gate_enforce.ps1 临时切换并在 finally 里还原"
-    # （见 config/config.capacity.on.yaml 同段）。把 enforce 写进交付配置会让
-    # "影子评估"与"真服务请求"两种口径混在一起。
-    enabled: false
-    mode: "shadow"
-    knowledge_revision: "local-dev-l3-v1"
+    enabled: true
+    mode: enforce
+    knowledge_revision: local-dev-l3-v1
     context_window_tokens: 32768
     chunk_tokens: 2048
     chunk_overlap_tokens: 256
     dense_candidates: 20
     sparse_candidates: 20
     fused_candidates: 10
-    # 2 / 48 来自实测（不是沿用测量前的 5 / 80）：rerank 5 候选 ⇒ p95 39.60 /
-    # p99 43.19 ms，对 25 ms 阶段超时意味着 81.7% 失败开放；k=2 ⇒ p95 23.97 /
-    # p99 26.21 ms、超时 2.3%。四跳账 p99 = 45.97 ms > 45 ⇒ 预算取 48。
     rerank_candidates: 2
     query_budget_ms: 48
     profile_queue_capacity: 1024
     max_entries: 10000
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
-    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
-    # 端点按实测端口填写。⚠️ 「候选长度上限」（>512 token/对 ⇒ 重排服务确定性
-    # HTTP 500）在 M0 **没有对应配置键**（SemanticCacheConfig 里没有任何长度键），
-    # 因此无法从 YAML 设置，只能记为待 M8/M0 处理的缺口。
-    embedding: {endpoint: "http://127.0.0.1:9102/v1/embeddings", model: "BAAI/bge-small-zh-v1.5", api_key: "", timeout_ms: 15}
-    vector_store: {driver: "qdrant", address: "http://127.0.0.1:6333", collection: "routecache-l3-dev", api_key: ""}
-    reranker: {endpoint: "http://127.0.0.1:9103/v1/rerank", model: "BAAI/bge-reranker-base", api_key: "", timeout_ms: 27}
-
+    score:
+      question: 0.35
+      evidence: 0.35
+      session: 0.15
+      slots: 0.15
+      threshold: 0.92
+      margin: 0.08
+    embedding:
+      endpoint: http://127.0.0.1:9102/v1/embeddings
+      model: BAAI/bge-small-zh-v1.5
+      api_key: ''
+      timeout_ms: 15
+    vector_store:
+      driver: qdrant
+      address: http://127.0.0.1:6333
+      collection: routecache-l3-dev
+      api_key: ''
+    reranker:
+      endpoint: http://127.0.0.1:9103/v1/rerank
+      model: BAAI/bge-reranker-base
+      api_key: ''
+      timeout_ms: 27
 upstream:
   response_header_timeout_ms: 60000
 

@@ -79,20 +79,7 @@ func DefaultPolicy() Policy {
 // 漏判的代价是敏感数据被写进跨租户共享的缓存（安全事件）。
 // 因此规则刻意偏宽松，且只需要粗粒度识别，不追求精确。
 func defaultSensitivePatterns() []*regexp.Regexp {
-	patterns := []string{
-		// 密钥与凭证
-		`(?i)\b(sk|pk|api[_-]?key|secret|token|password|passwd|pwd)\s*[:=]\s*\S{8,}`,
-		`(?i)\bbearer\s+[A-Za-z0-9\-._~+/]{16,}`,
-		`(?i)-----BEGIN\s+(RSA|EC|OPENSSH|PGP)?\s*PRIVATE KEY-----`,
-		// 身份证号（18 位，含末位 X）
-		`\b[1-9]\d{5}(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b`,
-		// 中国大陆手机号
-		`\b1[3-9]\d{9}\b`,
-		// 银行卡号（16~19 位连续数字）
-		`\b\d{16,19}\b`,
-		// 邮箱
-		`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b`,
-	}
+	patterns := defaultSensitivePatternText
 
 	out := make([]*regexp.Regexp, 0, len(patterns))
 	for _, p := range patterns {
@@ -172,7 +159,10 @@ func (p Policy) Check(in CheckInput) Decision {
 
 	// --- 6. 敏感内容 ---
 	// 放在最后，因为它需要扫描文本，是开销最高的一项。
-	if len(p.SensitivePatterns) > 0 && len(in.Text) > 0 {
+	// 默认规则先做必要条件预筛：没有触发字节时正则一定不匹配。
+	// 自定义规则无法证明预筛完备，仍逐条匹配。
+	if len(p.SensitivePatterns) > 0 && len(in.Text) > 0 &&
+		(!defaultSensitiveSet(p.SensitivePatterns) || sensitivePatternMayMatch(in.Text)) {
 		for _, re := range p.SensitivePatterns {
 			if re.MatchString(in.Text) {
 				if p.SensitiveBypassOnly {
@@ -205,6 +195,126 @@ type CheckInput struct {
 	ForceBypass     bool
 	// Text 是所有待扫描的文本内容（提示词拼接）。
 	Text string
+}
+
+var defaultSensitivePatternText = []string{
+	`(?i)\b(sk|pk|api[_-]?key|secret|token|password|passwd|pwd)\s*[:=]\s*\S{8,}`,
+	`(?i)\bbearer\s+[A-Za-z0-9\-._~+/]{16,}`,
+	`(?i)-----BEGIN\s+(RSA|EC|OPENSSH|PGP)?\s*PRIVATE KEY-----`,
+	`\b[1-9]\d{5}(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b`,
+	`\b1[3-9]\d{9}\b`,
+	`\b\d{16,19}\b`,
+	`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b`,
+}
+
+func defaultSensitiveSet(ps []*regexp.Regexp) bool {
+	if len(ps) != len(defaultSensitivePatternText) {
+		return false
+	}
+	for i, re := range ps {
+		if re == nil || re.String() != defaultSensitivePatternText[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// sensitivePatternMayMatch reports whether defaultSensitivePatterns can match.
+// It is a necessary condition only: a true result still runs the real regex.
+// A false result means every default pattern misses, so the scan can be skipped.
+func sensitivePatternMayMatch(text string) bool {
+	// Scan bytes once. Only a possible word start needs a bounded comparison;
+	// repeated full-text scans and Unicode decoding dominate long prompts.
+	digits := 0
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c >= '0' && c <= '9' {
+			digits++
+			if digits >= 11 {
+				return true
+			}
+		} else {
+			digits = 0
+		}
+		// The original regex handles Unicode simple folds of ASCII K and S.
+		if c == '@' || c == 0xe2 && strings.HasPrefix(text[i:], "K") || c == 0xc5 && strings.HasPrefix(text[i:], "ſ") {
+			return true
+		}
+		switch c | 0x20 {
+		case 'b':
+			if hasFoldASCIIPrefix(text[i:], "bearer") {
+				return true
+			}
+		case 'p':
+			for _, word := range [...]string{"private key", "password", "passwd", "pwd", "pk"} {
+				if hasFoldASCIIPrefix(text[i:], word) {
+					return true
+				}
+			}
+		case 'a':
+			for _, word := range [...]string{"apikey", "api_key", "api-key"} {
+				if hasFoldASCIIPrefix(text[i:], word) {
+					return true
+				}
+			}
+		case 's':
+			if hasFoldASCIIPrefix(text[i:], "secret") || hasFoldASCIIPrefix(text[i:], "sk") {
+				return true
+			}
+		case 't':
+			if hasFoldASCIIPrefix(text[i:], "token") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasFoldASCIIPrefix(text, lower string) bool {
+	if len(text) < len(lower) {
+		return false
+	}
+	return containsFoldASCII(text[:len(lower)], lower)
+}
+
+func hasDigitRun(text string, n int) bool {
+	run := 0
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c >= '0' && c <= '9' {
+			run++
+			if run >= n {
+				return true
+			}
+			continue
+		}
+		run = 0
+	}
+	return false
+}
+
+func containsFoldASCII(text, lower string) bool {
+	n := len(lower)
+	if n == 0 || len(text) < n {
+		return false
+	}
+	for i := 0; i+n <= len(text); i++ {
+		matched := true
+		for j := 0; j < n; j++ {
+			c := text[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lower[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
 }
 
 // CollectText 把 messages 中的文本内容拼起来，供敏感内容扫描使用。

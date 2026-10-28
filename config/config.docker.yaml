@@ -1,3 +1,4 @@
+# Delivery policy: L3 required; only explicitly named L1/L2 baselines may disable it.
 # 容器内使用的完整演示配置：后端地址为 compose 服务名。
 #
 # 设计原则：**一键启动即应看到题目的两半能力**——智能路由 + 多级缓存。
@@ -162,8 +163,8 @@ cache:
   # 缺失时 M0 拒绝启动，禁止静默以 failure-open 充当“已上线”。
   l3:
     enabled: true
-    mode: "enforce"
-    knowledge_revision: '${ROUTECACHE_L3_KNOWLEDGE_REVISION}'
+    mode: enforce
+    knowledge_revision: ${ROUTECACHE_L3_KNOWLEDGE_REVISION}
     context_window_tokens: 32768
     chunk_tokens: 2048
     chunk_overlap_tokens: 256
@@ -176,7 +177,25 @@ cache:
     max_entries: 10000
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
-    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
-    embedding: {endpoint: '${ROUTECACHE_L3_EMBEDDING_ENDPOINT}', model: '${ROUTECACHE_L3_EMBEDDING_MODEL}', api_key: '${ROUTECACHE_L3_EMBEDDING_API_KEY:-}', timeout_ms: 50}
-    vector_store: {driver: "qdrant", address: '${ROUTECACHE_L3_QDRANT_ADDRESS}', collection: '${ROUTECACHE_L3_QDRANT_COLLECTION}', api_key: '${ROUTECACHE_L3_QDRANT_API_KEY:-}'}
-    reranker: {endpoint: '${ROUTECACHE_L3_RERANKER_ENDPOINT}', model: '${ROUTECACHE_L3_RERANKER_MODEL}', api_key: '${ROUTECACHE_L3_RERANKER_API_KEY:-}', timeout_ms: 50}
+    score:
+      question: 0.35
+      evidence: 0.35
+      session: 0.15
+      slots: 0.15
+      threshold: 0.92
+      margin: 0.08
+    embedding:
+      endpoint: ${ROUTECACHE_L3_EMBEDDING_ENDPOINT}
+      model: ${ROUTECACHE_L3_EMBEDDING_MODEL}
+      api_key: ${ROUTECACHE_L3_EMBEDDING_API_KEY:-}
+      timeout_ms: 50
+    vector_store:
+      driver: qdrant
+      address: ${ROUTECACHE_L3_QDRANT_ADDRESS}
+      collection: ${ROUTECACHE_L3_QDRANT_COLLECTION}
+      api_key: ${ROUTECACHE_L3_QDRANT_API_KEY:-}
+    reranker:
+      endpoint: ${ROUTECACHE_L3_RERANKER_ENDPOINT}
+      model: ${ROUTECACHE_L3_RERANKER_MODEL}
+      api_key: ${ROUTECACHE_L3_RERANKER_API_KEY:-}
+      timeout_ms: 50

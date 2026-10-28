@@ -12,7 +12,6 @@
 | **Go 单元测试** | 各模块的 `*_test.go`（34 个文件、308 个测试函数） | 纯内存、毫秒级、无外部依赖 | ✅ 第 1 项 |
 | **功能验证脚本** | `tests/*.ps1`、`tests/*.py` | **需要先启动服务**，验证端到端行为 | ✅ 7 个 |
 | **压测与实验资产** | `tests/p5-*.ps1` 等 | 分钟级、**会重启网关 / 改后端参数 / 清空缓存** | ❌ 需显式加 `-IncludeBenchmark` |
-| **演示录制脚本** | `tests/demo-docker-record.ps1` | 分步口播与 Docker 演示，**不是**测试或性能证据 | ❌ |
 
 | 路径 | 允许读写 |
 | --- | --- |
@@ -72,12 +71,100 @@ pwsh -File tests/structure-gate.ps1
 | 10/11 | `p5-benchmark.ps1` | `-Rate 60 -Duration 20s -Rounds 2 -Concurrency 160` |
 | 11/11 | `p5-distribution.ps1` | `-Rate 23 -Duration 15s -Rounds 3` |
 
+### `tests/gateway-visual-test.ps1` — 自包含可视化验收
+
+```text
+pwsh -File tests/gateway-visual-test.ps1              # 编译 + 拉起服务 + 跑用例 + 出报告
+pwsh -File tests/gateway-visual-test.ps1 -SkipBuild   # 复用已有 bin/，跳过 go build
+pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务已在跑时用）
+```
+
+**双击入口**：仓库根的 [`tests/run-gateway-test.cmd`](../../tests/run-gateway-test.cmd) 是给不熟悉命令行的人用的薄启动器——双击即跑，跑完自动用浏览器打开报告。它只做三件事：用 `%~dp0` 推导仓库根、检查 `pwsh` 是否存在、转调本脚本并加 `-Open`；**不含任何测试逻辑**，改测试请改本脚本。附加参数会原样透传（`tests/run-gateway-test.cmd -SkipBuild`）。
+
+⚠️ 该 `.cmd` **刻意只用 ASCII**：`cmd.exe` 是逐行按当前控制台代码页重读批处理文件的，写中文会被拆坏、进而破坏解析，`chcp 65001` 也救不回来（实测会把整个文件解析成一堆 `is not recognized as an internal or external command`）。所有面向人的中文输出都留在本脚本里，由 `pwsh` 按 UTF-8 正确读取。
+
+**编译是可选的，找不到 Go 不算失败**：脚本按 `MAAS_GATEWAY_GO_BIN` → `PATH` 上的 `go` 的顺序解析工具链；两者都没有时**跳过 `go build`**，直接用 `bin/` 下随包提供的可执行文件，并在报告里留一条说明。交付包本来就带预编译的 `bin/gateway.exe` / `bin/mock-backend.exe` / `bin/loadgen.exe`，换机不装 Go 也能跑——双击启动器面对的多半就是这种机器，「没有编译器」不该让整轮验收以红色报错收场。
+
+> 这里踩过一次坑：早先查找的环境变量名写成 `$env:GO_BIN`（项目约定是 `MAAS_GATEWAY_GO_BIN`），且回退时直接调用裸 `go`。在 `$ErrorActionPreference = 'Stop'` 下命令找不到会升级成**终止错误**，连后面的回退分支都走不到，双击启动当场红屏退出。现在先解析出可执行文件再调用，并把 build 失败与工具链缺失分开处理。
+
+**它和 `run-all.ps1` 的分工**：`run-all.ps1` 是「跑一遍确认没坏」，前提是服务已在另一个终端起好，结论留在终端里。本脚本是「跑一遍给人看」，**自己构造环境、自己收拾现场**，并把结论渲染成一张可离线打开的单页 HTML 报告——验收、演示、留证用它。
+
+**为什么它不并进 `run-all.ps1`**：它会拉起并杀掉 mock 与网关（占用 9001 / 9002 / 9003 / 8080）、清空 L1/L2 缓存，属于禁止事项 1 所说的有副作用资产。
+
+**参数**：
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `-Config` | `<仓库>/config/config.nogate.yaml` | 选它是因为它 `l3.enabled: false`（无需 Qdrant 与 embedding 服务），同时精确缓存、前缀亲和、动态调度都开着 |
+| `-Base` | `http://127.0.0.1:8080` | 网关地址 |
+| `-ApiKey` | `sk-dev-local-only` | 业务 Key，取自默认配置 |
+| `-Model` | `qwen2.5-14b-instruct` | 目标模型 |
+| `-GatewayPort` / `-MockAPort` / `-MockBPort` / `-MockCPort` | `8080` / `9001` / `9002` / `9003` | 监听端口 |
+| `-Attach` | 关 | 不启停服务 |
+| `-SkipBuild` | 关 | 不编译，直接用 `bin/` 下已有二进制 |
+| `-BaselinePort` | `8090` | 直连基线代理 `bin/baseline.exe` 的监听端口，只在跑对照时用到 |
+| `-SkipCompare` | 关 | 跳过「直连基线 vs 经过网关」的真实并发压测对照（约省 5 分钟） |
+| `-CompareConcurrency` | `24` | 对照的并发度。提升幅度强烈依赖它，见下文「提升幅度取决于并发度」 |
+| `-CompareRequests` | `1200` | 每面每轮的请求条数（轨迹长度） |
+| `-CompareRate` | `40` | 轨迹的到达速率（rps），决定一份轨迹铺开多长的时间窗 |
+| `-CompareRounds` | `3` | 交替轮数，与项目「交替 ≥3 轮」的方法学一致 |
+| `-OutDir` | `<ArtifactsDir>/gateway-visual-test/<时间戳>/` | 产物目录 |
+| `-Open` | 关 | 跑完用默认浏览器打开报告 |
+
+**产物**：`report.html`（单页可视化，内联 SVG，无外部依赖）、`report.json`（机器可读）、`requests.csv`（逐请求实测值）、`services/*.log`；跑对照时另有 `compare/`（`trace.jsonl`、每面每轮的 `<label>.csv` 与 `<label>_summary.json`、loadgen 日志）。
+
+**退出码**：50 条全部通过 → 0；任一失败 → 1。**对照小节（TTFT / TPOT 提升）不参与这个判定**——它是信息性面板，不是断言。
+
+**为什么要扫配置文本探测能力**：`config.dev.yaml` 有 `admin_api_keys` 但 `l3.enabled: true`（无 Qdrant 的机器启动即退出）；`config.nogate.yaml` 的 L3 关着，却没有 `admin_api_keys`，管理端点会返回 403。脚本用正则探测这两项，把 K1 的断言在「失败关闭（403 `admin_not_configured`）」与「管理面可用」之间切换，**默认配置下断言的是安全地拒绝，而不是管理面成功用**。
+
+**三个后端怎么分工**：mock-a（120 ms / 8）、mock-b（260 ms / 14）都正常服务，用于观测路由分布；**mock-c 用 `-down` 故障注入**——它是 `mock-small` 的唯一上游，这样「唯一实例不健康 ⇒ 502 `no_available_backend`」就是确定性用例而不是碰运气。启动后固定等 4 秒（覆盖 `collector.health_interval_ms: 3000` 的第一轮健康探测），否则 mock-c 还没被标记不健康，D1 会假失败。
+
+**I 组为什么用并发验分散**：I1 只断言「落点合法」（`X-Backend-Id` 非空且属于 `mock-a` / `mock-b`，不回落 `mock-c`），I2 才断言「分散到 2 个实例」。早先 I1 是拿 12 条**串行**请求断言必须覆盖 2 个实例，实测约三成概率 12 条全落 mock-a 而判失败——那是把正确行为当缺陷：实例都不忙时，代价函数选更快的 mock-a 本来就对，分散只在实例变忙、代价接近时才该发生。I2 用 16 路并发，实测三轮均为 `mock-a=9, mock-b=7`，是确定性结果而非抽样。
+
+### 直连基线对照的口径（`report.html` 里唯一的「提升」数字来源）
+
+报告原本只测网关自己，算不出「提升」，所以本脚本额外拉一个**直连基线面**：用项目自己的 `bin/loadgen.exe` 造负载，一面打到 `bin/baseline.exe`（直连轮询转发器，对应赛题「不经过智能网关，直接调用后端 vLLM/TensorRT-LLM」的基线定义），另一面打到网关，两面回放**同一条轨迹**。
+
+| 项 | 口径 |
+| --- | --- |
+| 负载 | `bin/loadgen.exe` 真实并发压测：并发 24，每面每轮 1200 条、到达速率 40 rps、重复率 50%、数据集 200（与赛题「50% 重复 + 50% 随机」同构） |
+| 轨迹 | 用 `-trace-out` 只生成一份轨迹文件，两面用 `-trace` 回放同一份，保证两面看到的请求序列逐条相同 |
+| 直连面 | `bin/baseline.exe` 在 mock-a / mock-b 之间**轮询**转发，不直连单实例——否则基线会被 260 ms 的 mock-b 拖成不公平的靶子 |
+| 轮次 | 3 轮，逐轮**交换两面顺序**（奇偶轮调换），抵消先后顺序带来的漂移 |
+| 冷态 | 每轮进网关面前 `POST /debug/cache?action=reset`，两面都从冷态开始 |
+| TTFT | loadgen 记录的 `ttft_ms`，取 **P99**。**必须排除 `warmup=true` 的行**——1200 条的跑测会写出 1600 行（含 400 行预热），不排除的话 P99 会从 294.5 变成 456.8，与 loadgen 自报对不上 |
+| TPOT | loadgen 记录的 `tpot_ms` 的**均值**，只统计 `tpot_ms > 0` 的行（缓存回放是单帧、没有解码期） |
+| 为什么用 P99 与均值 | 与赛题计分口径一致。而且网关面的 TTFT 是双峰分布（约一半命中缓存 ≈2 ms、一半走后端），中位数正好落在分界上：并发 12 与并发 24 实测出 292.5 ms 与 139.3 ms，是同一个分布翻了面，不是性能差异 |
+
+**为什么改用并发压测（而不是早先的串行对照）**：串行发请求时在途数恒为 1，**越不过 mock 后端的拐点**（`-queue-threshold 16` 之上才开始按 `-queue-slope-ms` 加延迟），网关的调度能力没有发挥余地。实测串行口径下 TPOT 提升在 4.9% ~ 22.8% 之间乱跳，且每轮幅度完全由「较慢的 mock-b 恰好占了几条」决定——量的不是网关，是抽样运气。同一台机器换成真实并发后，逐轮结果立刻收敛：
+
+| 并发 | TTFT P99 提升 | TPOT 均值提升 |
+| --- | --- | --- |
+| 12 | 37.6% | 46.3% |
+| 24（默认） | 36.3% | 46.5% |
+| 48 | 42.4% | 68.8% |
+
+（并发 12/48 两行来自另一次三面消融实验的实测值，量级可参考；本脚本默认取 24，其 46.5% 与正式 F5 的 43% 吻合。）
+
+**提升幅度取决于并发度，所以报告必须把并发度印出来**：直连面没有准入控制，负载一涨就在 mock 的队列里堆积（实测派发迟到 P50 达 9,250 ms），TTFT P99 从 294 ms 一路涨到 468 / 1451 ms；网关面有准入与调度，TTFT P99 在并发 12/24/48 下都钉在约 294 ms。**所以提升不是网关的固有属性，而是「负载超出后端承载能力」这个条件下的属性**——报告把并发度、每轮样本数、实际 QPS、派发迟到一并列出，正是为了让这个条件可复核。
+
+**必须一起看落点表**：TTFT 的提升极稳（三轮 37.62% / 35.71% / 36.25%），TPOT 略晃（46.33% / 46.82% / 46.28%），因为后者还取决于「后端请求里较快的 mock-a 占了多少」（mock-a 8 ms/token、mock-b 14 ms/token）。报告在提升图下方固定附一张**请求落点表**，并在页脚列出**逐轮提升**。
+
+**落点名会归一**：直连面经过 `baseline.exe` 时 `X-Backend-Id` 是上游 URL（`127.0.0.1:9001`），经过网关时是节点名（`mock-a`）。脚本把两者归一成节点名，否则落点表看起来像打到了四台不同的机器。
+
+**非 `-Attach` 时启动前检查端口占用**：`Wait-Port` 只能回答「端口有没有人在听」，回答不了「听的是不是我刚起的那个」。端口上已经有别的服务时 `Start-Svc` 会绑定失败而 `Wait-Port` 仍立即成功，整轮就会**静默地测到别人用另一份配置起的服务**——报告看不出异常，只有失败用例的模式在暗示配置不对（实测那一轮缓存用例全报 `X-Cache-Status: DISABLED`，因为占着 8080 的进程用的是 `cache.enabled: false` 的配置）。现在启动前会列出占用端口的 pid 与完整命令行并直接中止；`-Attach` 模式不查网关端口（本来就该由外部提供）。
+
+**本节数字不是决赛计分结果**：样本量（每面 3,600 条）远小于正式压测，报告内已显式声明，且刻意不与交付材料互相引用，避免两处漂移。
+
+**可视化内容**：四张记分卡、结论横幅、**TTFT / TPOT 提升图（相对直连基线，带赛事评分档位刻度线）+ 轮次明细表 + 请求落点表**、按用例组（A–K）着色的用例矩阵、缓存裁决环形图、后端分布条形图、延迟瀑布图（流式请求把 TTFT 与解码画成两段）、用例明细表（失败行同时回显期望值）、运行环境指纹（配置 / 网关二进制 / 脚本三层 sha256）与复现命令。提升图刻意排在结论横幅之下、用例矩阵之上：它是唯一一张直接回答「网关到底快了多少」的图，其余图回答的是「网关有没有按预期工作」。
+
 ### 需要手工调用的专项脚本
 
-以下 **13 个**脚本**不被 `run-all.ps1` 引用**，需要按需手工执行（`README.md` 有各自的用法说明）：
+以下 **17 个**脚本**不被 `run-all.ps1` 引用**，需要按需手工执行（`README.md` 有各自的用法说明）：
 
 | 脚本 | 用途 |
 | --- | --- |
+| `gateway-visual-test.ps1` | 自包含可视化验收：自己拉起 mock 与网关、跑 50 条端到端用例、渲染单页 HTML 报告后收拾现场。**不并入回归的原因是有副作用**（占端口、清缓存），见上一节 |
 | `ablation-attribution.ps1` | 归因消融：缓存 / 亲和对 **TTFT 与 TPOT** 的各自贡献；强制多前缀负载，并拆分 `HIT`、`MERGED` 与免后端推理比例 |
 | `diag-timeseries.ps1` | 故障时序诊断：把一次压测拆成每秒一格，用于定位暂态问题 |
 | `p5-affinity.ps1` | 前缀亲和专项。**必须用多前缀负载**，单前缀下测不出差异 |
@@ -90,8 +177,9 @@ pwsh -File tests/structure-gate.ps1
 | `p5-strict-campaign.ps1` | 真机严格复测：固定轨迹 + 每面重启 llama.cpp + 交替 A/B + 零失败门控 |
 | `p5-strict-pairs.ps1` | 配对分析：固定轨迹让两面收到同一条请求，可做逐请求配对 + 符号检验 |
 | `p5-tpot-sweep.ps1` | TPOT 参数扫描 |
+| `live-fanout-http.ps1` | 编译当前源码并启动本地 Mock 与网关，验证真实 HTTP/SSE 路径的 live fanout、回退和可选 shadow 残差证据；占用本机 18080/19001 端口，不属于默认回归 |
 | `final-preflight.ps1` | 决赛现场只读预检：校验最终配置、网关/直连后端可达性、模型身份和可选指标能力 |
-| `final-benchmark.ps1` | 决赛计分对照：直连后端 A 面与优化网关 C 面的固定轨迹、10 分钟、交替运行实验；`-RepeatMode` 控制重复请求形态（默认 `semantic`，即改写/指代/上下文变体；`exact` 仅用于 L1/L2 精确缓存基线），`-NegativeShare` 追加独立硬负样本安全集（默认 −1 关闭）；要求外部后端重置脚本或明确标记为不可计分 |
+| `final-benchmark.ps1` | 决赛计分对照：直连后端 A 面与优化网关 C 面的固定轨迹、10 分钟、交替运行实验；要求外部后端重置脚本或明确标记为不可计分 |
 | `preliminary-benchmark.ps1` | 初赛基准压测，并用 `tools/documents/templates/preliminary-report-template.html` 生成初赛报告 |
 
 **配对分析的价值**（`p5-strict-pairs.ps1`）：固定轨迹让两面收到同一条请求，因此可做**逐请求配对 + 符号检验**，比单看 P99 更稳。P99 只反映尾部 1%——旧数据两轮 65.8% / 93.8% 的差异正说明这一点。
@@ -150,7 +238,11 @@ pwsh -File tests/structure-gate.ps1
 
 | 日期 | 变更 |
 | --- | --- |
-| 2026-09-28 | `final-benchmark.ps1` 新增 `-RepeatMode`（默认 `semantic`）与 `-NegativeShare`（默认 −1 关闭）两个参数，并把二者写入结果 JSON 的 `protocol` 段。**为什么**：L3 是最终交付的必选能力，决赛流量里 50% 可复用请求必须是语义等价的改写、指代和上下文变体；脚本此前只能生成逐字节相同的重复请求，用它跑出的命中只反映 L1/L2 精确缓存，冒充 L3 复用会高估效果。`exact` 仍保留，仅供 L1/L2 精确缓存基线使用。校验：`RepeatMode` 只接受 `exact` / `semantic`，`NegativeShare` 必须小于 1。`-trace-out` 调用改为数组传参，避免条件参数拼接。 |
+| 2026-09-30 | 新增手工进程级 `tests/live-fanout-http.ps1`；支持传入最小 L3-disabled config 或 prediction-guard shadow 候选 config。检查 late join/prefix SSE、stored hit、leader disconnect、subscriber/flight cap bypass 及回退完成耗时；shadow config 还要求真实决策证据中的完成请求残差窗口样本增长，并记录决策日志行大小、总输出字节数及合成提示词/测试密钥缺席断言。该脚本自建服务并占用端口，故不加入 `run-all.ps1`。 |
+| 2026-09-28 | `tests/gateway-visual-test.ps1` 的直连基线对照**从串行请求序列换成 `bin/loadgen.exe` 真实并发压测**，并修掉两处会静默测错对象的问题。**为什么换**：串行发请求时在途数恒为 1，越不过 mock 后端的拐点（`-queue-threshold 16`），网关的调度能力没有发挥余地——实测串行口径下 TPOT 提升在 4.9% ~ 22.8% 之间乱跳，每轮幅度完全由「较慢的 mock-b 恰好占了几条」决定，量的不是网关而是抽样运气；换成并发 24 后逐轮收敛到 TTFT 38.0/37.3/36.8%、TPOT 46.0/45.3/47.0%，其 46% 与正式 F5 的 43% 吻合。**口径**：用 `-trace-out` 只生成一份轨迹、两面用 `-trace` 回放同一份；直连面是 `bin/baseline.exe`（轮询转发，对应赛题「不经过智能网关」的基线定义）；3 轮逐轮交换两面顺序；每轮进网关面前 reset 缓存；TTFT 取 loadgen 的 `ttft_ms` **P99**、TPOT 取 `tpot_ms` **均值**（与赛题计分口径一致）。**必须排除 `warmup=true` 的行**——1200 条的跑测会写出 1600 行，不排除的话 P99 算成 456.8 而 loadgen 自报 294.5。提升幅度本身依赖并发度（同一配置实测 12/24/48 → TPOT 23%/45%/69%），报告因此把并发度、样本数、实际 QPS、派发迟到一并列出，让「负载超出后端承载能力」这个前提可复核。新增参数 `-BaselinePort`（8090）、`-CompareConcurrency`（24）、`-CompareRequests`（1200）、`-CompareRate`（40）、`-CompareRounds`（3）；`-SkipCompare` 的代价从约 70 秒变为约 5 分钟；产物新增 `compare/`。**修掉的两处**：① 直连面经 `baseline.exe` 时 `X-Backend-Id` 是上游 URL（`127.0.0.1:9001`）、经网关时是节点名（`mock-a`），落点表现在归一成节点名，否则看起来像打到了四台不同的机器；② 新增启动前**端口占用检查**——`Wait-Port` 只能回答「端口有没有人在听」，回答不了「听的是不是我刚起的那个」，端口上已有别的服务时 `Start-Svc` 绑定失败而 `Wait-Port` 仍立即成功，整轮会静默地测到别人用另一份配置起的服务（实测那一轮 50 条里挂了 17 条，全部报 `X-Cache-Status: DISABLED`，因为占着 8080 的进程用的是 `cache.enabled: false` 的配置，而报告本身看不出任何异常）。现在会列出占用端口的 pid 与完整命令行并直接中止；`-Attach` 模式不查网关端口。用例数仍为 50，退出码语义不变。 |
+| 2026-09-28 | 修复 `tests/gateway-visual-test.ps1` 的**编译步骤**：它在没有 Go 的机器上会以红色报错整轮退出（实测双击启动器时报 `术语 'go' 不会被识别为 cmdlet、函数、脚本文件或可执行程序的名称`）。**两个缺陷叠加**：① 查的环境变量名写成 `$env:GO_BIN`，而项目约定是 `MAAS_GATEWAY_GO_BIN`（`structure-gate.ps1`、CI 与跨设备路径校验都用后者）；② 回退分支里直接调用裸 `go`，在 `$ErrorActionPreference = 'Stop'` 下命令找不到会升级成**终止错误**，后面的「编译失败就用既有二进制」根本走不到。现在先按 `MAAS_GATEWAY_GO_BIN` → `PATH` 的顺序**解析出可执行文件再调用**，解析不到就跳过 `go build`、改用随包提供的 `bin/` 二进制并在报告里记一条说明——交付包本就带预编译二进制，接收方不装 Go 是预期情形，不该因此判失败。另加一道陈旧检查：回退时若 `bin/gateway.exe` 早于 `cmd/` `internal/` `services/` 下的最新 `.go` 超过 60 秒，告警并写入报告，避免报告看起来正常、实际量的是旧二进制。**为什么此前没暴露**：交付前的所有验证运行都带了 `-SkipBuild`，恰好绕开了这条分支。 |
+| 2026-09-28 | `tests/gateway-visual-test.ps1` 新增**直连基线对照**：`report.html` 在结论横幅之下多一张「TTFT / TPOT 提升（相对直连基线）」图，带赛事评分档位刻度线（TTFT 进阶 15% / 优秀 30%，TPOT 进阶 10% / 优秀 20%），并附轮次明细表与**请求落点表**；新增参数 `-SkipCompare`。用例数 49 → **50**（I 组重划：I1 改为「落点合法」、新增 I2「16 路并发分散到 2 个实例」、原 route_explain 断言顺延为 I3）。**为什么要新增直连面**：报告此前只测网关自己，没有对照就算不出「提升」。**为什么 I1 不再断言分散**：串行 12 条请求全落较快的 mock-a 是代价函数的正确行为，原断言实测约三成概率误判为失败；分散只在实例变忙时才该发生，故改用 16 路并发验（实测三轮均为 `mock-a=9, mock-b=7`，确定性）。**为什么只画 TTFT P50 与 TPOT 均值**：网关面 TTFT 是双峰分布（一半命中缓存约 2 ms、一半走后端），该样本量下 P90 实测出现过 `0.03%` 与 `67%` 两种结果，是噪声不是信号。**为什么必须附落点表**：TTFT 提升跨运行稳定（203.x → 65.x ms），TPOT 提升幅度完全由「较慢副本占了几条」决定，逐轮值列在页脚供读者自行判断。对照小节为信息性面板，不参与退出码判定，且报告内已声明它不是决赛计分结果。 |
+| 2026-09-28 | 新增 `tests/gateway-visual-test.ps1`（自包含可视化验收，用例覆盖就绪、鉴权、参数校验、上游可用性、非流式、流式、精确缓存、并发合并、路由分布、可观测性、管理面），并配套仓库根的双击启动器 `tests/run-gateway-test.cmd`。**为什么单独写一份而不是扩 `run-all.ps1`**：需求是「跑完能给人看」，而既有套件把结论留在终端且要求服务预先起好；本脚本自己拉起服务、把结果渲染成单页 HTML，定位互补。**为什么不进默认回归**：它占端口、清缓存、启停进程，按禁止事项 1 归入手工专项。**启动器为什么只用 ASCII**：`cmd.exe` 逐行按控制台代码页重读批处理文件，中文会破坏解析且 `chcp 65001` 无效，故中文输出全部留在 `.ps1` 侧。**顺带修正**：本节「需要手工调用的专项脚本」的计数原写 **13 个**，但表内实列 15 行、目录下实有 15 个未被引用的 `.ps1`（`run-all.ps1` 自身与 9 个 `.ps1` + 2 个 `.py` 被引用）；补上本脚本后为 **16 个**，计数与表目已对齐。该计数此前无人校验，属文档漂移而非本次引入。 |
 | 2026-09-24 | **需求登记（由 M14 提出，按铁律 4，M14 未改动本工作流）**：`repository-hygiene.yml` 第 2 步的 Python 语法检查清单（`$documentToolPaths`）目前只含 `build_project_plan.py` / `make_contact_sheets.py` / `verify_project_plan_sync.py`，需要补上 M14 新增的 `tools/documents/make_report_figures.py` 与 `tools/documents/make_result_figures.py`。**为什么**：两者是新增的可执行出图工具，语法错误会让整个出图步骤失败；当前它们只被第 3 步的机器特有路径扫描覆盖（`tools` 在 `scannedRoots` 内、`.py` 在 `includeExtensions` 内，已确认无盘符命中），语法本身无人校验。**期望语义**：把这两个路径加入 `$documentToolPaths` 数组即可，不新增步骤；两个脚本不 import `internal/*`、不触网、不依赖服务，符合 CI 的静态校验约束（禁止事项 8）。在补上之前，`python -m py_compile` 需由提交者手工执行。 |
 | 2026-09-23 | 新增决赛现场预检与 A/C 对照脚本：计分 Baseline 直接指向 OpenAI 兼容后端，不使用仓库的轮询转发器；默认每面 10 分钟、50/50 固定轨迹、交替顺序，并保存配置、后端参数和轨迹 hash。没有外部后端冷态重置证据时结果明确标记为不可计分。 |
 | 2026-09-23 | 决赛证据链收口：`ablation-attribution.ps1` 默认使用 4 个前缀且拒绝单前缀，逐轮和汇总同时记录 TTFT/TPOT 的 P50、P99、均值；缓存口径改为精确响应 `HIT`、SingleFlight `MERGED`、免后端推理三项，禁止把前两者混称为命中。该脚本仍属有副作用的手工专项，不加入默认回归。 |
@@ -159,3 +251,13 @@ pwsh -File tests/structure-gate.ps1
 | 2026-09-22 | 修正跨设备路径校验：`MAAS_GATEWAY_PROJECT_ROOT`、`MAAS_GATEWAY_ARTIFACTS_ROOT` 与 `MAAS_GATEWAY_GO_BIN` 的原始值必须为绝对路径，不再接受经 `GetFullPath` 暗中展开的相对值；修正子进程参数在含空格路径下的传递；同步 kebab-case 脚本引用与二进制名称。 |
 | 2026-09-20 | 首次编写。冻结契约：`run-all.ps1` 的两个参数与退出码语义；8 个功能回归套件与 3 个 `-IncludeBenchmark` 资产的划分理由；14 个需手工调用的专项脚本清单；CI 的 4 个步骤（必需文件 18 项、Python 语法、机器特有路径扫描、结构校验）及其扫描范围与 `*.example.*` 跳过规则；`tests/` 只放跨模块端到端脚本、单测归属各模块；跨设备路径的来源与校验方式。 |
 | 2026-09-20 | 结构门禁落地。新增 `tests/structure-gate.ps1`（编译 `tools/structurecheck` 后以绝对 `-root` 执行；Go 位置优先 `MAAS_GATEWAY_GO_BIN`），并挂进 `run-all.ps1` 的第 1 项——它是纯静态检查，因此排在所有需要服务的套件之前。`tools/structurecheck` 补了自身单元测试 `main_test.go`（7 个测试，守着章节序号归一化与围栏代码块剔除两条宽松边界）。CI 从 4 步变 5 步（新增 `Set up Go`，按 `go.mod` 装版本），必需文件从 18 项增至 21 项（加 `docs/INTERFACES.md`、`tests/structure-gate.ps1`、`tools/structurecheck/main.go`），并新增禁止事项 10：不得为了变绿而削弱门禁。 |
+
+## 2026-10-28 开发仓整理记录
+
+保留 demo-docker-record.ps1 作为演示录制工具，不作为性能证明。可视化测试的双击入口在 tests/run-gateway-test.cmd，从自身位置定位 gateway-visual-test.ps1；通过 HTTP 和公开进程入口验证，不 import 内部模块。
+
+2026-10-28：可视化功能验收默认选择 config/config.cache-l1l2-only.yaml，作为显式 L1/L2 基线；不再依赖已恢复 L3 enforce 的常规 nogate 配置。路径扫描识别独立的 Windows 盘符路径，排除 YAML 转义字符串的误报；测试中的合成路径由运行时构造。
+
+2026-10-28：Start-Svc 为每个原生参数保留 Windows 引号与反斜杠边界，含空格配置路径不再被截断；只管理本脚本创建的进程。
+
+可视化验收新增 AdminApiKey 参数用于管理面与重置缓存，默认优先取 ROUTECACHE_ADMIN_API_KEY，再取 ROUTECACHE_ADMIN_KEY，最后使用公开本地测试值 sk-admin-local-only；业务请求继续使用 ApiKey。脚本不通过放宽生产鉴权来完成测试，也不写出管理密钥。

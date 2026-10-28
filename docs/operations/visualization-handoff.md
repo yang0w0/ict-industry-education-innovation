@@ -53,7 +53,7 @@
 在仓库根目录执行：
 
 ```powershell
-docker compose --env-file deploy/l3-dev.env -f deploy/docker-compose.yml --profile l3 up --build
+docker compose -f deploy/docker-compose.yml up --build
 ```
 
 等待 `gateway`、`prometheus`、`grafana` 处于运行状态后，在另一终端执行：

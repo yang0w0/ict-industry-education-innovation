@@ -145,10 +145,10 @@ Go: go version go1.27.1 windows/amd64
 
 ## 4. 部署路径 B：Docker Compose
 
-### 4.1 完整 Docker 演示环境
+### 4.1 默认（不含 L3）
 
 ```bash
-docker compose --env-file deploy/l3-dev.env -f deploy/docker-compose.yml --profile l3 up -d --build
+docker compose -f deploy/docker-compose.yml up --build
 ```
 
 **默认拉起**：`gateway`（8080）、`mock-a`、`mock-b`、`redis`、`prometheus`（9090）、`grafana`（3000）。
@@ -165,18 +165,19 @@ ROUTECACHE_L3_EMBEDDING_MODEL      ROUTECACHE_L3_QDRANT_ADDRESS
 ROUTECACHE_L3_QDRANT_COLLECTION    ROUTECACHE_L3_RERANKER_ENDPOINT
 ROUTECACHE_L3_RERANKER_MODEL
 ```
+可选变量是 `ROUTECACHE_L3_EMBEDDING_API_KEY`、`ROUTECACHE_L3_QDRANT_API_KEY`、`ROUTECACHE_L3_RERANKER_API_KEY`（默认空值）和 `ROUTECACHE_API_KEY`（默认 `sk-docker-demo`）。`deploy/l3-dev.env` 列出全部必填与可选变量；演示密钥不可用于共享或生产部署。
 
 因为 `config/config.docker.yaml` 的 `l3:` 段是 `enabled: true` + `mode: "enforce"`——容器配置**默认把 L3 当生产主链路**。
 
 仓库已备好一份本机开发值，配合 `l3` profile 使用：
 
 ```bash
-docker compose --env-file deploy/l3-dev.env -f deploy/docker-compose.yml --profile l3 up -d --build
+docker compose -f deploy/docker-compose.yml --env-file deploy/l3-dev.env --profile l3 up --build
 ```
 
 `--profile l3` 会额外拉起 `qdrant`、`l3-embedding`、`l3-reranker` 与一次性的 `l3-init`（建集合）。
 
-L3 是常规 Docker 路径的必选能力；若需精确缓存消融，只能使用名称明确的 L1/L2 基线配置，不能手工修改 `config/config.docker.yaml` 后将结果当作完整网关演示。
+**如果你只想跑精确缓存、不需要 L3**：把 `config/config.docker.yaml` 的 `l3.enabled` 改成 `false`，然后不带 profile 启动，同时用 `docker compose ... run` 前先 `--env-file` 或直接在 shell 里把这几个变量设成空串以外的合法值——最省事的做法仍是用 `l3-dev.env`。
 
 ### 4.3 其他 profile
 
@@ -277,16 +278,17 @@ if l3 := cfg.Cache.L3; l3 != nil && l3.Enabled {
 }
 ```
 
-`deploy/start.ps1` 与 `deploy/start.sh` 默认用的正是 `config.dev.yaml`，因此在本机运行前需先启动 L3 profile。
+`deploy/start.ps1` 与 `deploy/start.sh` 默认用的正是 `config.dev.yaml`，而这两个脚本里**没有任何一行**涉及 L3、Docker 或 profile。
 
 **结论**：在依赖未就绪的机器上，一键脚本会**在监听端口之前退出**，`/healthz` 永远连不上，看起来像「网关启动失败」。
 
 三种解法，任选其一：
 
-| 场景 | 做法 | 适用 |
+| 解法 | 做法 | 适用 |
 | --- | --- | --- |
-| 启动完整能力 | `docker compose --env-file deploy/l3-dev.env -f deploy/docker-compose.yml --profile l3 up -d` | Docker 演示与本机 L3 依赖准备 |
-| 精确缓存消融 | 选用名称明确的 L1/L2 基线配置 | 仅用于对照实验，不代表完整网关 |
+| 起依赖 | `docker compose -f deploy/docker-compose.yml --env-file deploy/l3-dev.env --profile l3 up -d` | 确实要用语义缓存 |
+| 关 L3 | 把配置里的 `l3.enabled` 改成 `false` | **只做精确缓存时根本不需要 L3**，这是最省事的 |
+| 换配置 | 换用下面「L3 关闭」那一组配置 | 跑消融时本来就在用这些 |
 
 #### 各配置的 L3 实测状态
 

@@ -26,12 +26,14 @@
 package cache
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // KeyInput 是构造缓存键所需的全部信息。
@@ -322,9 +324,44 @@ func normalizeMessage(m map[string]json.RawMessage, fieldOrder []string) (json.R
 	return json.RawMessage(sb.String()), nil
 }
 
+// contentNormCache 记住大段 content 的规范化结果。系统提示在每条请求里重复，
+// 而整包请求体因为末尾标记不同无法复用。规范化是纯函数，命中结果与现算相同。
+var contentNormCache = struct {
+	sync.Mutex
+	items map[[32]byte]json.RawMessage
+}{}
+
 // normalizeContent 规范化 content 字段。
 // content 可能是字符串，也可能是多模态数组。
 func normalizeContent(v json.RawMessage) (json.RawMessage, error) {
+	if len(v) < 256 {
+		return normalizeContentSlow(v)
+	}
+	key := sha256.Sum256(v)
+	contentNormCache.Lock()
+	if contentNormCache.items != nil {
+		if cached, ok := contentNormCache.items[key]; ok {
+			contentNormCache.Unlock()
+			return cached, nil
+		}
+	}
+	contentNormCache.Unlock()
+	out, err := normalizeContentSlow(v)
+	if err != nil {
+		return nil, err
+	}
+	contentNormCache.Lock()
+	if contentNormCache.items == nil {
+		contentNormCache.items = make(map[[32]byte]json.RawMessage, 64)
+	}
+	if len(contentNormCache.items) < 64 {
+		contentNormCache.items[key] = out
+	}
+	contentNormCache.Unlock()
+	return out, nil
+}
+
+func normalizeContentSlow(v json.RawMessage) (json.RawMessage, error) {
 	var s string
 	if err := json.Unmarshal(v, &s); err == nil {
 		return json.Marshal(trimConservative(s))
@@ -375,7 +412,7 @@ func containsString(xs []string, target string) bool {
 // ExtractParams 从原始请求体中提取影响生成的参数。
 func ExtractParams(body []byte) (GenerationParams, error) {
 	var raw map[string]json.RawMessage
-	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber() // 保留数字精度，避免大整数被转成浮点后失真
 	if err := dec.Decode(&raw); err != nil {
 		return GenerationParams{}, fmt.Errorf("解析请求体失败: %w", err)

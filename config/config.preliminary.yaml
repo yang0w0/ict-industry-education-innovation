@@ -1,3 +1,4 @@
+# Delivery policy: L3 required; only explicitly named L1/L2 baselines may disable it.
 # 初赛一键验收专用配置。
 # 使用独立端口，避免与日常开发环境（8080/9001/9002）互相干扰。
 
@@ -105,11 +106,9 @@ cache:
     sensitive_bypass_only: false
     max_cacheable_tokens: 0
   l3:
-    # 初赛常规配置同样走 ECHO-32 enforce；缺少外部依赖应立即失败，
-    # 不得以关闭 L3 的结果替代最终交付口径。
     enabled: true
-    mode: "enforce"
-    knowledge_revision: '${MAAS_GATEWAY_FINAL_SEMANTIC_KNOWLEDGE_REVISION}'
+    mode: enforce
+    knowledge_revision: local-dev-l3-v1
     context_window_tokens: 32768
     chunk_tokens: 2048
     chunk_overlap_tokens: 256
@@ -122,7 +121,25 @@ cache:
     max_entries: 10000
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
-    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
-    embedding: {endpoint: '${MAAS_GATEWAY_FINAL_EMBEDDING_ENDPOINT}', model: '${MAAS_GATEWAY_FINAL_EMBEDDING_MODEL}', api_key: '${MAAS_GATEWAY_FINAL_EMBEDDING_API_KEY:-}', timeout_ms: 50}
-    vector_store: {driver: "qdrant", address: '${MAAS_GATEWAY_FINAL_QDRANT_ADDR}', collection: '${MAAS_GATEWAY_FINAL_QDRANT_COLLECTION}', api_key: '${MAAS_GATEWAY_FINAL_QDRANT_API_KEY:-}'}
-    reranker: {endpoint: '${MAAS_GATEWAY_FINAL_RERANKER_ENDPOINT}', model: '${MAAS_GATEWAY_FINAL_RERANKER_MODEL}', api_key: '${MAAS_GATEWAY_FINAL_RERANKER_API_KEY:-}', timeout_ms: 50}
+    score:
+      question: 0.35
+      evidence: 0.35
+      session: 0.15
+      slots: 0.15
+      threshold: 0.92
+      margin: 0.08
+    embedding:
+      endpoint: http://127.0.0.1:18083/v1/embeddings
+      model: BAAI/bge-small-zh-v1.5
+      api_key: ''
+      timeout_ms: 50
+    vector_store:
+      driver: qdrant
+      address: http://127.0.0.1:6333
+      collection: routecache-delivery
+      api_key: ''
+    reranker:
+      endpoint: http://127.0.0.1:18084/rerank
+      model: BAAI/bge-reranker-base
+      api_key: ''
+      timeout_ms: 50

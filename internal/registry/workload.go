@@ -380,6 +380,25 @@ func (in *Instance) ActiveDecode() int64 {
 	return in.signals.ActiveDecode
 }
 
+// LiveWorkCounters is a coherent read of the counters used for admission.
+type LiveWorkCounters struct {
+	Concurrency    int64
+	TokensInflight int64
+	ActiveDecode   int64
+}
+
+// LiveWorkSnapshot reads live admission counters under one lock. It does not
+// copy observation windows or cache values between admission decisions.
+func (in *Instance) LiveWorkSnapshot() LiveWorkCounters {
+	in.mu.RLock()
+	defer in.mu.RUnlock()
+	return LiveWorkCounters{
+		Concurrency:    in.signals.Concurrency,
+		TokensInflight: in.signals.TokensInflight,
+		ActiveDecode:   in.signals.ActiveDecode,
+	}
+}
+
 // InstantTPOTMS 返回实时瞬时 TPOT（毫秒/输出块）与是否有样本。
 func (in *Instance) InstantTPOTMS() (float64, bool) {
 	in.mu.RLock()

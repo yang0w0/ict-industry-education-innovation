@@ -54,7 +54,7 @@
 | M13 | 仿真后端 | `services/mock-backend/` | [mock-backend.md](./interfaces/mock-backend.md) | 可参数化的 vLLM 模拟服务 |
 | M14 | 压测与材料工具 | `tools/` | [tooling.md](./interfaces/tooling.md) | loadgen / 轮询基线 / 材料生成 |
 | M15 | 部署与运行 | `deploy/` | [deploy.md](./interfaces/deploy.md) | 镜像、编排、监控模板、一键启动 |
-| M16 | 测试与验证 | `tests/` | [tests.md](./interfaces/tests.md) | 冒烟、专项、压测、契约测试脚本 |
+| M16 | 测试与验证 | `tests/`、`.github/workflows/` | [tests.md](./interfaces/tests.md) | 冒烟、专项、压测、契约测试脚本 |
 
 ### 非模块资源目录
 
@@ -160,6 +160,7 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | 新增一个配置项（含默认值语义） | [M0 config](./interfaces/config.md) | `internal/config/config.go`、相关 `config/*.yaml` |
 | 改配置校验规则或环境变量展开 | [M0 config](./interfaces/config.md) | `internal/config/config.go` |
 | 新增/调整访问日志字段 | [M11 api](./interfaces/api.md) | `internal/api/server.go`（`logAccess`）、`internal/api/observability.go` |
+| 增加 L3 请求级诊断轨迹 | [M11 api](./interfaces/api.md) + [M8 cache](./interfaces/cache.md) | `internal/api/server.go`、`internal/cache/semantic.go`；同步两份接口契约 |
 | 改日志级别或 JSON 输出格式 | [M1 accesslog](./interfaces/accesslog.md) | `internal/accesslog/accesslog.go` |
 | 新增或改名 Prometheus 指标/标签 | [M2 metrics](./interfaces/metrics.md) | `internal/metrics/metrics.go`；调用点见 M11；看板见 M15 |
 | 支持一种新的后端推理协议（非 OpenAI 兼容） | [M3 backend](./interfaces/backend.md) | `internal/backend/` |
@@ -172,6 +173,7 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | 调整调度权重或成本函数 | [M7 routing](./interfaces/routing.md) | `internal/routing/scheduler.go`；权重默认值仍在 M7 |
 | 新增一个硬过滤条件 | [M7 routing](./interfaces/routing.md) + [M4 registry](./interfaces/registry.md) | `internal/routing/scheduler.go` |
 | 改准入租约（并发预留）的语义 | [M7 routing](./interfaces/routing.md) | `internal/routing/scheduler.go` |
+| TTFT 首字排队模型（拆分 queue/prefill 并校准） | [M4 registry](./interfaces/registry.md) + [M7 routing](./interfaces/routing.md) + [M11 api](./interfaces/api.md) + [M13 mock-backend](./interfaces/mock-backend.md) | `internal/registry/`、`internal/routing/`、`internal/api/`、`services/mock-backend/`；接口先登记于四份契约 |
 | 改缓存键组成（加一个参与键的参数） | [M8 cache](./interfaces/cache.md) | `internal/cache/key.go` |
 | 改可缓存性门控规则（哪些请求不缓存） | [M8 cache](./interfaces/cache.md) | `internal/cache/policy.go` |
 | 换 L2 驱动或接 Redis | [M8 cache](./interfaces/cache.md) + [M0 config](./interfaces/config.md) | `internal/cache/store_redis.go`、`internal/cache/orchestrator.go` |
@@ -191,6 +193,7 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | 重新生成报告图表或交付材料 | [M14 tooling](./interfaces/tooling.md) | `tools/documents/` |
 | 改镜像、编排、Grafana 看板 | [M15 deploy](./interfaces/deploy.md) | `deploy/` |
 | 新增或修改验证脚本 | [M16 tests](./interfaces/tests.md) | `tests/` |
+| 改静态校验项 | [M16 tests](./interfaces/tests.md) | `tests/structure-gate.ps1` |
 | 改 CI 校验项 | [M16 tests](./interfaces/tests.md) | `.github/workflows/` |
 
 ### 需要跨模块改动时

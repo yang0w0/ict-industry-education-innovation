@@ -30,13 +30,21 @@ import (
 // 调用方中止 leader，那么并发量越高、客户端超时越激进，合并反而越容易
 // 整体失败——收益变成了负的。
 type singleflight struct {
-	mu    sync.Mutex
-	calls map[string]*call
+	mu       sync.Mutex
+	calls    map[string]*call
+	keyLocks map[string]*keyLock
+}
+
+type keyLock struct {
+	mu   sync.Mutex
+	refs int
 }
 
 // call 是一次进行中的调用。
 type call struct {
 	done chan struct{}
+	// live is non-nil only for an explicitly enabled live-fanout flight.
+	live *liveFanout
 
 	// 以下字段在 done 关闭前由 leader 写入，关闭后只读。
 	result *Entry
@@ -51,7 +59,31 @@ type call struct {
 
 // newSingleflight 创建合并器。
 func newSingleflight() *singleflight {
-	return &singleflight{calls: make(map[string]*call)}
+	return &singleflight{calls: make(map[string]*call), keyLocks: make(map[string]*keyLock)}
+}
+
+func (g *singleflight) lockKey(key string) func() {
+	g.mu.Lock()
+	kl := g.keyLocks[key]
+	if kl == nil {
+		kl = &keyLock{}
+		g.keyLocks[key] = kl
+	}
+	kl.refs++
+	g.mu.Unlock()
+	kl.mu.Lock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			kl.mu.Unlock()
+			g.mu.Lock()
+			kl.refs--
+			if kl.refs == 0 && g.keyLocks[key] == kl {
+				delete(g.keyLocks, key)
+			}
+			g.mu.Unlock()
+		})
+	}
 }
 
 // do 执行合并调用。

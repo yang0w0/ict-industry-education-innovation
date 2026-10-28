@@ -20,7 +20,6 @@ Never commit machine-specific values.
 | `MAAS_GATEWAY_GO_BIN` | Go toolchain executable when it is not on `PATH` | Existing absolute file path |
 | `MAAS_GATEWAY_LLAMA_EXE` | llama.cpp `llama-server` binary for the real-engine phase | Existing absolute file path |
 | `MAAS_GATEWAY_LLAMA_MODEL` | gguf model file used by `config/config.real*.yaml` | Existing absolute file path |
-| `MAAS_GATEWAY_FINAL_SEMANTIC_KNOWLEDGE_REVISION` and `MAAS_GATEWAY_FINAL_*` | L3 knowledge revision, Embedding, Qdrant, and Reranker used by regular final/real profiles | Required non-empty values except optional API keys |
 
 PowerShell setup:
 
@@ -49,8 +48,6 @@ bash deploy/start.sh
 # Validate a configuration file without starting the server.
 bin/gateway -config config/config.dev.yaml -check-config
 ```
-
-`config/config.dev.yaml` defaults to local L3 `enforce`; start the M15 `l3` Docker Compose profile before launching it. `config/config.preliminary.yaml`, `config/config.real*.yaml`, and the final profiles require the `MAAS_GATEWAY_FINAL_*` variables above and refuse to listen when their L3 dependencies are unavailable.
 
 The gateway logs the resolved absolute configuration path on startup, so any path mistake is
 visible in the first lines of output instead of surfacing as a later runtime failure.
@@ -85,3 +82,9 @@ pwsh -File tests/run-all.ps1 -IncludeBenchmark
 Before declaring a runnable service ready, add portable path setup, startup,
 health-check, shutdown, log-location, data-retention, port and rollback instructions here.
 Do not claim a command works until it has been executed in a clean environment.
+
+## Required L3 and external runtime
+
+Normal profiles enable L3 in enforce mode. Configure the Embedding, Reranker and Qdrant endpoints, model identities and knowledge revision required by the selected YAML before startup. Final templates use MAAS_GATEWAY_FINAL_*; Docker templates use ROUTECACHE_L3_*. Missing required environment variables or readiness checks must fail explicitly.
+
+Models, native libraries, delivery reports and large raw evidence are maintained outside this development repository. For the live demo, pass -L3Tools with an absolute external native-dependency directory containing qdrant/, llamacpp/ and models/. MAAS_GATEWAY_ARTIFACTS_ROOT is the optional absolute output root. Never hardcode a delivery clone path. Only explicitly named config.l1l2-baseline.* profiles are exempt from L3 dependencies.

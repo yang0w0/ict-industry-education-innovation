@@ -1,0 +1,101 @@
+# Delivery policy: L3 required; only explicitly named L1/L2 baselines may disable it.
+# Single-backend live_fanout + prediction-guard shadow candidate.
+# No L3, Redis, or other external service is required. Response cache is on for
+# the streaming checks; each distinct synthetic backend generation can train a
+# residual, while stored hits and merge waiters are excluded by the API.
+server:
+  listen: "127.0.0.1:18080"
+
+auth:
+  api_keys:
+    - "sk-submission-demo"
+
+models:
+  - name: "live-fanout-test"
+    backend_model: "mock"
+    cache_revision: "live-fanout-test-v1"
+    max_context: 8192
+    endpoints:
+      - id: "mock-live"
+        url: "http://127.0.0.1:19001"
+        weight: 1
+
+logging:
+  level: "info"
+  access_log: true
+
+routing:
+  strategy: "service_curve"
+  log_decisions: true
+  service_curve:
+    window_samples: 64
+    window_ttl_ms: 60000
+    min_samples: 8
+    baseline_warmup_samples: 32
+  prediction_guard:
+    enabled: true
+    mode: "shadow"
+    window_samples: 256
+    window_ttl_ms: 900000
+    min_samples: 30
+    underestimate_quantile: 0.90
+    fallback_underestimate_ms: 100.0
+    stale_after_ms: 5000
+    stale_penalty_ms: 50.0
+    uncertainty_ms: 25.0
+
+collector:
+  health_interval_ms: 1000
+  metrics_interval_ms: 1000
+
+cache:
+  enabled: true
+  singleflight:
+    delivery_mode: "live_fanout"
+    max_journal_bytes: 65536
+    max_subscribers: 2
+    max_subscriber_queue_bytes: 4096
+    max_total_queue_bytes: 8192
+    max_active_flights: 1
+    subscriber_write_timeout_ms: 2000
+  l2:
+    driver: "memory"
+    ttl_seconds: 60
+  l3:
+    enabled: true
+    mode: enforce
+    knowledge_revision: local-dev-l3-v1
+    context_window_tokens: 32768
+    chunk_tokens: 2048
+    chunk_overlap_tokens: 256
+    dense_candidates: 20
+    sparse_candidates: 20
+    fused_candidates: 10
+    rerank_candidates: 2
+    query_budget_ms: 45
+    profile_queue_capacity: 1024
+    max_entries: 10000
+    ttl_seconds: 86400
+    shadow_sample_ratio: 1.0
+    score:
+      question: 0.35
+      evidence: 0.35
+      session: 0.15
+      slots: 0.15
+      threshold: 0.55
+      margin: 0.05
+    embedding:
+      endpoint: http://127.0.0.1:18083/v1/embeddings
+      model: BAAI/bge-small-zh-v1.5
+      api_key: ''
+      timeout_ms: 15
+    vector_store:
+      driver: qdrant
+      address: http://127.0.0.1:6333
+      collection: routecache-delivery
+      api_key: ''
+    reranker:
+      endpoint: http://127.0.0.1:18084/rerank
+      model: BAAI/bge-reranker-base
+      api_key: ''
+      timeout_ms: 25

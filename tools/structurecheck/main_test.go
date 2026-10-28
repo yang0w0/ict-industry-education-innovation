@@ -12,6 +12,16 @@ import (
 	"testing"
 )
 
+// Copilot shares the authoritative agent rules and must not escape the gate.
+func TestAgentShellsIncludeCopilotInstructions(t *testing.T) {
+	for _, path := range agentShells {
+		if path == ".github/copilot-instructions.md" {
+			return
+		}
+	}
+	t.Fatal("Copilot instructions must be checked alongside the other agent entry points")
+}
+
 // TestNormalizeAnchorIgnoresEnumeration 守的是「章节名带序号也能被按名检索到」。
 //
 // 总纲用的是 "## 1. 为什么这样做" 这种带序号的写法，而 links 与检索用的是

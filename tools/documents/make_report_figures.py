@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the RouteCache Gateway architecture figures as PNG and SVG.
 
-Ported from the `tjs` repository's `tools/documents/make_report_figures.py`: the
+Ported from the `materials` repository's `tools/documents/make_report_figures.py`: the
 canvas geometry, the drawing helpers and the three audits (glyph coverage,
 text layout, connector-through-box) are kept, while **every figure's content is
 this project's own contract**, taken from `docs/INTERFACES.md` and
@@ -1117,7 +1117,7 @@ def build_figure_05(axes: plt.Axes) -> None:
     ladder = [
         ("L1 进程内 LRU", "纳秒到微秒级；容量与 TTL 由 config 给出", PRIMARY, PRIMARY_TINT),
         ("L2 跨副本共享", "默认内嵌内存，配 Redis 则切换", PRIMARY, PRIMARY_TINT),
-        ("L3 ECHO-32 语义缓存", "必交付：精确未命中后查询；常规 enforce，shadow 仅作独立校准", GREY, GREY_TINT),
+        ("L3 ECHO-32 语义缓存", "可选：精确未命中后才查询；shadow 只记录，enforce 才回放", GREY, GREY_TINT),
     ]
     row_y, row_h = 42.0, 14.0
     box_w, box_gap = 38.0, 6.0

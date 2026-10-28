@@ -1,5 +1,4 @@
-# L1/L2 精确缓存关闭消融基线：L3 同步关闭以得到无缓存对照，
-# 不是常规交付配置；不得用它声明 ECHO-32 已关闭或可选。
+# Delivery policy: L3 required; only explicitly named L1/L2 baselines may disable it.
 # 本地开发配置：仅供本机联调与压测使用，不用于正式评审提交。
 # 与 config.example.yaml 的差异：密钥使用固定开发值，方便直接用 curl / SDK 调用。
 
@@ -101,7 +100,7 @@ rate_limit:
 
 # ---- P2 多级缓存 ----
 cache:
-  enabled: false
+  enabled: true
   l1:
     max_entries: 10000
     ttl_seconds: 30        # 进程内热缓存：吸收瞬时热点
@@ -124,9 +123,9 @@ cache:
     sensitive_bypass_only: false        # 命中敏感规则直接不缓存
     max_cacheable_tokens: 0             # 0 表示不限制
   l3:
-    enabled: false
-    mode: "shadow"
-    knowledge_revision: ""
+    enabled: true
+    mode: enforce
+    knowledge_revision: local-dev-l3-v1
     context_window_tokens: 32768
     chunk_tokens: 2048
     chunk_overlap_tokens: 256
@@ -139,7 +138,25 @@ cache:
     max_entries: 10000
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
-    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
-    embedding: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
-    vector_store: {driver: "memory", address: "", collection: "", api_key: ""}
-    reranker: {endpoint: "", model: "", api_key: "", timeout_ms: 50}
+    score:
+      question: 0.35
+      evidence: 0.35
+      session: 0.15
+      slots: 0.15
+      threshold: 0.92
+      margin: 0.08
+    embedding:
+      endpoint: http://127.0.0.1:18083/v1/embeddings
+      model: BAAI/bge-small-zh-v1.5
+      api_key: ''
+      timeout_ms: 50
+    vector_store:
+      driver: qdrant
+      address: http://127.0.0.1:6333
+      collection: routecache-delivery
+      api_key: ''
+    reranker:
+      endpoint: http://127.0.0.1:18084/rerank
+      model: BAAI/bge-reranker-base
+      api_key: ''
+      timeout_ms: 50

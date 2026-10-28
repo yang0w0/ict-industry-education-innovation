@@ -333,6 +333,9 @@ type Config struct {
 	// 来自同一个口径才可比。它与 M2 的 `output_class_decisions_total`
 	// 在分池关闭时同样记录是同一条理由。
 	ServiceCurve ServiceCurveConfig
+	// PredictionGuard adds a completed-request-calibrated TTFT estimate.
+	// The initial rollout is shadow-only and never changes candidate ranking.
+	PredictionGuard PredictionGuardConfig
 
 	// Timing 是「前缀收益单价」的可估计性策略（逐请求 prefill 边际单价）。
 	//
@@ -542,6 +545,11 @@ func (r Rejected) StageOrDefault() RejectStage {
 // ScoreBreakdown 是一次打分的完整明细，用于决策日志与消融实验。
 type ScoreBreakdown struct {
 	InstanceID string
+	// BackendIdentityGeneration is assigned by M4 and changes when a backend
+	// endpoint, backend model/revision, or registration incarnation changes.
+	// M7 uses it to keep completed-request residuals isolated across reloads.
+	BackendIdentityGeneration uint64                  `json:"backend_identity_generation,omitempty"`
+	DecisionInputs            []DecisionInputEvidence `json:"decision_inputs,omitempty"`
 
 	// 各归一化后的因子取值（0~1，亲和度为 0~1 的奖励）
 	GPUNorm         float64
@@ -582,7 +590,10 @@ type ScoreBreakdown struct {
 	// "ewma"（网关请求路径）/ "backend"（后端指标）/ "cluster"（集群中位数）/ "none"。
 	// 分开暴露的理由与前缀门控一致：只看一个数字无法判断
 	// "TPOT 项为什么没起作用"——是没开权重、还是没有信号。
-	TPOTSource string
+	TPOTSource                   string
+	TPOTSignalAgeMS              float64 `json:"tpot_signal_age_ms,omitempty"`
+	TPOTSignalValid              bool    `json:"tpot_signal_valid,omitempty"`
+	WeightedDecodeBudgetFallback bool    `json:"weighted_decode_budget_fallback,omitempty"`
 
 	// EffectiveInflight 是"真实在途 + 未提交预留"，即硬过滤与并发归一化
 	// 实际使用的口径。RawInflight 是注册中心侧的真实在途计数。
@@ -814,15 +825,15 @@ type ScoreBreakdown struct {
 	// 为什么松弛量要**同时**给预算与预测：只看违约的布尔位无法区分
 	// "刚好踩线"与"超出一倍"，而这两者对下一步动作的指示完全不同
 	// （前者调参、后者换实例或扩容）。
-	PredictedTTFTMS        float64
-	PredictedTPOTMS        float64
-	TTFTBudgetMS           float64
-	TPOTBudgetMS           float64
-	TTFTSlackMS            float64
-	TPOTSlackMS            float64
-	MaxSlackRatio          float64
-	ViolationReason        string
-	SignalConfidence       string
+	PredictedTTFTMS  float64
+	PredictedTPOTMS  float64
+	TTFTBudgetMS     float64
+	TPOTBudgetMS     float64
+	TTFTSlackMS      float64
+	TPOTSlackMS      float64
+	MaxSlackRatio    float64
+	ViolationReason  string
+	SignalConfidence string
 	// PrefixSavingTokens 是 **tie 次序所用的**前缀节省 Token 数（门控后口径），
 	// 由 `TieSavingTokens()` 现算后填入（`Pick` 与 `Explain` 两个填充点同口径）。
 	//
@@ -833,6 +844,7 @@ type ScoreBreakdown struct {
 	// **当场现算**、不经过本字段：`ServiceCurveConfig.TieSavingUsesRawAffinity`。
 	PrefixSavingTokens     int64
 	ProjectedDecodeLoad    float64
+	DecodeLoadComparison   *DecodeLoadComparison
 	ProjectedDecodeTokens  int64
 	ProjectedActiveStreams float64
 
@@ -840,10 +852,17 @@ type ScoreBreakdown struct {
 	// 上面三个预测值的分量。分开暴露的理由与 EtaQueueMS/EtaPrefillMS 相同：
 	// 只看最终值无法区分"积压太多"、"prefill 慢"还是"已经越过拐点"，
 	// 三者的处置方式不同。
-	PredictedQueueWaitMS float64
-	PredictedPrefillMS   float64
-	ServiceAmplification float64
-	KneeConcurrency      float64
+	PredictedQueueWaitMS         float64
+	PredictedPrefillMS           float64
+	ShadowPredictedQueueWaitMS   float64 `json:"shadow_predicted_queue_wait_ms,omitempty"`
+	QueuePredictionSource        string  `json:"queue_prediction_source,omitempty"`
+	QueueModelConfidence         string  `json:"queue_model_confidence,omitempty"`
+	QueueModelKneePressure       float64 `json:"queue_model_knee_pressure,omitempty"`
+	QueueModelSlopeMSPerPressure float64 `json:"queue_model_slope_ms_per_pressure,omitempty"`
+	QueueModelSamples            int     `json:"queue_model_samples,omitempty"`
+	QueueModelValid              bool    `json:"queue_model_valid,omitempty"`
+	ServiceAmplification         float64
+	KneeConcurrency              float64
 
 	// BudgetSource 说明预算来自哪一档（config / frozen / provisional /
 	// candidates / none）。**candidates 表示预算退化成"候选自身的中位数"**：
@@ -868,6 +887,21 @@ type ScoreBreakdown struct {
 	// `InstantTPOTMS`，也**不读** M4 的第二处折算点 `InstantTPOTTokenMS`：
 	// 三者混用会让"这个预测值用的是哪把尺子"无法回答。
 	TPOTCaliber string
+	// PredictionGuard fields are emitted only while the opt-in shadow is enabled.
+	ConservativeTTFTMS              float64 `json:"conservative_ttft_ms,omitempty"`
+	TTFTUnderestimateQMS            float64 `json:"ttft_underestimate_q_ms,omitempty"`
+	TTFTResidualSamples             int     `json:"ttft_residual_samples,omitempty"`
+	TTFTResidualSource              string  `json:"ttft_residual_source,omitempty"`
+	TTFTSignalAgeMS                 float64 `json:"ttft_signal_age_ms,omitempty"`
+	TTFTSignalValid                 bool    `json:"ttft_signal_valid,omitempty"`
+	TTFTStalePenaltyMS              float64 `json:"ttft_stale_penalty_ms,omitempty"`
+	TTFTUncertaintyMS               float64 `json:"ttft_uncertainty_ms,omitempty"`
+	TTFTNearBest                    bool    `json:"ttft_near_best,omitempty"`
+	PredictionGuardCapacityTokensPS float64 `json:"prediction_guard_capacity_tokens_per_second,omitempty"`
+	PredictionGuardCapacitySource   string  `json:"prediction_guard_capacity_source,omitempty"`
+	PredictionGuardCapacityValid    bool    `json:"prediction_guard_capacity_valid,omitempty"`
+	PredictionGuardMode             string  `json:"prediction_guard_mode,omitempty"`
+	PredictionGuardReason           string  `json:"prediction_guard_reason,omitempty"`
 
 	// ---- guard 四元组（共享接口冻结表 §5）----
 	//
@@ -895,12 +929,26 @@ type ScoreBreakdown struct {
 	PrefixBenefitSoftened bool
 }
 
+// DecisionInputEvidence records the immutable candidate values visible to the
+// scorer. It is diagnostic metadata; the scoring path never reads this slice.
+type DecisionInputEvidence struct {
+	Field          string    `json:"field"`
+	Value          any       `json:"value"`
+	Valid          bool      `json:"valid"`
+	Participated   bool      `json:"participated"`
+	Source         string    `json:"source"`
+	SourceSampleAt time.Time `json:"source_sample_timestamp"`
+	FallbackUsed   bool      `json:"fallback_used"`
+	FallbackReason string    `json:"fallback_reason,omitempty"`
+}
+
 // Decision 是一次调度决策的完整记录。
 type Decision struct {
-	Model    string
-	Chosen   string
-	Cost     float64
-	Strategy string
+	Model     string
+	Chosen    string
+	Cost      float64
+	Strategy  string
+	DecidedAt time.Time `json:"decision_timestamp"`
 
 	// 关键：记录为什么没选别人。这是"决策日志可解释"的核心证据，
 	// 也是消融实验（逐个关闭特征看收益变化）的数据基础。
@@ -1026,8 +1074,19 @@ type Decision struct {
 	// candidates / none），与每个候选上的同名读数一致。
 	BudgetSource string
 	// ServiceCurveSource 是选中候选基准 TPOT 的来源，TPOTCaliber 是它的口径。
-	ServiceCurveSource string
-	TPOTCaliber        string
+	ServiceCurveSource    string
+	TPOTCaliber           string
+	ConservativeTTFTMS    float64
+	TTFTUnderestimateQMS  float64
+	TTFTResidualSamples   int
+	TTFTResidualSource    string
+	TTFTSignalAgeMS       float64
+	TTFTSignalValid       bool
+	TTFTStalePenaltyMS    float64
+	TTFTUncertaintyMS     float64
+	TTFTNearBest          bool
+	PredictionGuardMode   string
+	PredictionGuardReason string
 }
 
 // Explain 生成决策的可读说明，写入访问日志。
@@ -1056,7 +1115,7 @@ func (d *Decision) Explain() string {
 
 // TieSavingTokens 返回 **tie 次序**所用的前缀节省 Token 数（**门控后**口径）。
 //
-//	 tie_saving_tokens = AffinityNorm × PromptTokens
+//	tie_saving_tokens = AffinityNorm × PromptTokens
 //
 // **为什么是方法而不是字段**（这是本次修复的核心）：`PrefixSavingTokens`
 // 是一个可被任何调用方赋值的字段，历史上它由**未门控**的 `AffinityRaw`
@@ -1142,6 +1201,12 @@ type PrefixKeyProvider interface {
 	PrefixKey(body []byte) string
 }
 
+// AffinityFromKey 是可选扩展。Pick 对同一请求只算一次前缀哈希，
+// 再按实例取权重。不实现它的假亲和仍走 Affinity(body)。
+type AffinityFromKey interface {
+	AffinityFromKey(model, instanceID, prefixKey string) float64
+}
+
 // Scheduler 实现两阶段调度。
 type Scheduler struct {
 	cfg      Config
@@ -1193,6 +1258,10 @@ type Scheduler struct {
 	// 未启用 service_curve 策略时也会被填充——窗口是观测面，
 	// 不是开关的一部分（理由见 Config.ServiceCurve 的说明）。
 	serviceWin *serviceWindow
+	// predictionResidual contains bounded completed-request TTFT residual windows.
+	predictionMu       sync.Mutex
+	predictionResidual map[predictionResidualKey]*ttftResidualWindow
+	predictionIdentity map[string]uint64
 
 	// kneeSource 是 M7 信号层提供的"纯 TPOT 随负载曲线"拐点读取口
 	// （见 knee.go）。默认 nil —— 此时 knee 路径不生效，
@@ -1316,6 +1385,7 @@ func NewScheduler(cfg Config, reg *registry.Registry, est Estimator) (*Scheduler
 	// 占比无法解释——这与 M2 的 `instance_inflight_above_knee_ratio` 必须与
 	// 放大守卫共用同一个拐点是同一条理由。只有连它也不可用时才用包内默认值。
 	cfg.ServiceCurve = normalizeServiceCurveConfig(cfg.ServiceCurve)
+	cfg.PredictionGuard = normalizePredictionGuardConfig(cfg.PredictionGuard)
 	if cfg.ServiceCurve.KneeFallbackStreams <= 0 {
 		if cfg.AmplificationGuard.KneeInflight > 0 {
 			cfg.ServiceCurve.KneeFallbackStreams = float64(cfg.AmplificationGuard.KneeInflight)
@@ -1334,8 +1404,10 @@ func NewScheduler(cfg Config, reg *registry.Registry, est Estimator) (*Scheduler
 		queue: NewQueue(cfg.Queue),
 		// 固定种子不可取：那会让所有网关副本做出完全相同的选择，
 		// 在压测里表现为"打散失效"。这里用时间种子。
-		rnd:          rand.New(rand.NewSource(time.Now().UnixNano())),
-		logDecisions: true,
+		rnd:                rand.New(rand.NewSource(time.Now().UnixNano())),
+		logDecisions:       true,
+		predictionResidual: make(map[predictionResidualKey]*ttftResidualWindow),
+		predictionIdentity: make(map[string]uint64),
 	}
 	// knee 信号源的**自动接管**（第 5 步）。
 	//
@@ -1552,9 +1624,15 @@ func (s *Scheduler) Pick(model string, body []byte) (registry.InstanceView, *Dec
 func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]bool) (registry.InstanceView, *Decision, *Lease, error) {
 	s.mu.Lock()
 	cfg := s.cfg
+	logDecisions := s.logDecisions
 	s.mu.Unlock()
+	// One consistent read of reservation and dispatch share for every candidate.
+	// scoreWith used to lock s.mu again for each of the 32 instances; at 5000 RPS
+	// those critical sections queue behind each other and the wait shows up as TTFT.
+	load := s.captureSchedLoad()
 
 	views := s.reg.Instances(model)
+	clusterViews := views
 	if len(exclude) > 0 {
 		kept := make([]registry.InstanceView, 0, len(views))
 		for _, v := range views {
@@ -1622,7 +1700,8 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	// 集群统计在硬过滤**之前**算：过载门要拿 TPOT 中位数做基准，
 	// 而它属于第一阶段判定的一部分。TTFT / TPOT / prefill 三个基准
 	// 都只统计**新鲜**样本，理由见 freshMedian* 的说明。
-	stats := s.reg.Stats(model)
+	// 用上面刚取到的 views，避免 Stats 再把 32 份快照（含 TPOT 窗口）复制一遍。
+	stats := registry.StatsFromViews(clusterViews)
 	stats.MedianTTFTMS = freshMedianTTFT(views, stats.MedianTTFTMS)
 	decision.ClusterMedianTTFTMS = stats.MedianTTFTMS
 	stats.MedianTPOTMS = freshMedianTPOT(views, stats.MedianTPOTMS)
@@ -1638,7 +1717,12 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	// map 的代价超过排序本身）。改成按需创建之后，"关闭时不分配"成为
 	// 可复核的性能承诺，对开启的路径没有语义变化：nil map 的读、len 与
 	// range 都与空 map 等价，写入前统一判空创建。
-	candidates := make([]registry.InstanceView, 0, len(views))
+	// Baselines above already consumed the full snapshot. Compact accepted
+	// views in place, unless affinity override still needs the unfiltered set.
+	candidates := views[:0]
+	if cfg.AffinityOverride.Enabled {
+		candidates = make([]registry.InstanceView, 0, len(views))
+	}
 	var overloadEval map[string]overloadSignals
 	var overloadState map[string]OverloadState
 	// gateOnly 收集"只被准入门挡住"的候选，供回退策略使用。
@@ -1658,7 +1742,7 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	var controlByInstance map[string]controlVerdict
 	var budgetByInstance map[string]AdmissionBudget
 	for _, v := range views {
-		if reason, detail, drop := s.hardFilter(v, requiredTokens, cfg.ContextHardRatio); drop {
+		if reason, detail, drop := s.hardFilterLoaded(v, requiredTokens, cfg.ContextHardRatio, load); drop {
 			decision.Rejected = append(decision.Rejected, Rejected{
 				InstanceID: v.ID, Reason: reason, Detail: detail, Stage: RejectStageFilter,
 			})
@@ -1675,7 +1759,7 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 		// 边界同口径）负责，分池一律不判断"实例忙不忙"——
 		// 两处各写一遍同一件事，必然会在某次改动里分叉。
 		if cfg.OutputPools.Enabled {
-			if reason, detail, drop := poolVerdict(v, s.effectiveTokensInflight(v), class, cfg.OutputPools); drop {
+			if reason, detail, drop := poolVerdict(v, s.effectiveTokensInflightFrom(v, load), class, cfg.OutputPools); drop {
 				decision.Rejected = append(decision.Rejected, Rejected{
 					InstanceID: v.ID, Reason: reason, Detail: detail, Stage: RejectStageFilter,
 				})
@@ -1790,12 +1874,23 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 					}
 					decision.FallbackBypassedGates = true
 					decision.OutputPoolBudget = req.TokenBudget
+					for _, candidateView := range gateOnly {
+						candidateCost := s.capacityScoreOf(candidateView, stats, cfg.Capacity, false).Score
+						if candidateView.ID == view.ID {
+							candidateCost = work.Score
+						}
+						decision.Candidates = append(decision.Candidates, ScoreBreakdown{InstanceID: candidateView.ID, BackendIdentityGeneration: candidateView.IdentityGeneration, Cost: candidateCost, CostUnit: "capacity"})
+					}
+					if logDecisions {
+						attachDecisionInputs(decision, gateOnly)
+					}
 					s.mu.Lock()
 					s.totalDecisions++
 					s.mu.Unlock()
 					if cfg.FairShare.Enabled {
 						s.fairShareCommit(view.ID, class)
 					}
+					decision.DecidedAt = time.Now()
 					return view, decision, s.newLeaseForClass(view.ID, req.RequiredTokens, class), nil
 				}
 				decision.Rejected = append(decision.Rejected, Rejected{
@@ -1831,7 +1926,10 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	// 实例上有 6 条流"会被算成一样忙。work/capacity 把它们分开：
 	// 分子只描述"有多少活"，分母只描述"消化得多快"。
 	scored := make([]ScoreBreakdown, 0, len(candidates))
-	etaValid := make(map[string]bool, len(candidates))
+	var etaValid map[string]bool
+	if cfg.Strategy == StrategyEstimatedCompletion {
+		etaValid = make(map[string]bool, len(candidates))
+	}
 	// 亲和覆盖的跨候选输入：集群 decode 压力中位数只算一次，供全部候选共用。
 	//
 	// 中位数在硬过滤**之前**用 `views` 计算，与 TTFT / TPOT 中位数的处理
@@ -1840,7 +1938,7 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	//
 	// 未启用时**一次都不算**（Enabled 为 false 时连中位数都不需要）：
 	// 这既是性能考虑，也让"关闭时不做任何多余计算"成为可复核的事实。
-	ovrCtx := scoreContext{OverloadStates: overloadState}
+	ovrCtx := scoreContext{Config: scoreConfigFrom(cfg), ConfigSet: true, OverloadStates: overloadState, Load: load}
 	if cfg.AffinityOverride.Enabled {
 		ovrCtx.AffinityOverride.Enabled = true
 		ovrCtx.AffinityOverride.MedianPressure, ovrCtx.AffinityOverride.MedianValid =
@@ -1850,6 +1948,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 		// 关闭时连前缀哈希都不算（prefixKeyOf 不被调用）。
 		ovrCtx.PrefixKey = s.prefixKeyOf(body)
 		ovrCtx.ClusterSize = len(candidates)
+		ovrCtx.AffinityKey = ovrCtx.PrefixKey
+	} else if s.affinity != nil {
+		ovrCtx.AffinityKey = s.prefixKeyOf(body)
 	}
 	capacityMode := cfg.Strategy == StrategyCapacityAware
 	// 服务曲线 + 双预算 slack（第 11 项）。与 capacityMode 一样是**开关即
@@ -1861,8 +1962,11 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 		b.PromptTokens = needTokens
 		b.ExpectedOutputTokens = expectedOutput
 		b.OutputClass = class.String()
-		b.EffectiveTokensInflight = s.effectiveTokensInflight(v)
+		b.EffectiveTokensInflight = s.effectiveTokensInflightFrom(v, load)
 		b.RawTokensInflight = v.Signals.TokensInflight
+		if cfg.Strategy == StrategyWeightedCost && cfg.PredictionGuard.Enabled {
+			s.applyWeightedPredictionGuard(&b, class, cfg.PredictionGuard, pickNow, v.Signals.LastSampleAt, v.Signals.EWMASamples > 0)
+		}
 		if cfg.Overload.Enabled {
 			if ev, ok := overloadEval[v.ID]; ok {
 				b.TokenRatio = ev.TokenRatio
@@ -1946,7 +2050,15 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			b.PredictedTPOTMS = proj.PredictedTPOTMS
 			b.PredictedQueueWaitMS = proj.QueueWaitMS
 			b.PredictedPrefillMS = proj.PrefillMS
+			b.ShadowPredictedQueueWaitMS = proj.ShadowPredictedQueueWaitMS
+			b.QueuePredictionSource = proj.QueuePredictionSource
+			b.QueueModelConfidence = proj.QueueModelConfidence
+			b.QueueModelKneePressure = proj.QueueModelKneePressure
+			b.QueueModelSlopeMSPerPressure = proj.QueueModelSlopeMSPerPressure
+			b.QueueModelSamples = proj.QueueModelSamples
+			b.QueueModelValid = proj.QueueModelValid
 			b.ProjectedDecodeLoad = proj.ProjectedLoad
+			b.DecodeLoadComparison = proj.DecodeLoadComparison
 			b.ProjectedDecodeTokens = proj.ProjectedTokens
 			b.ProjectedActiveStreams = proj.ProjectedStreams
 			b.KneeConcurrency = proj.Knee
@@ -1955,6 +2067,17 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			b.ServiceCurveSource = proj.TPOTSource
 			b.TPOTCaliber = proj.TPOTCaliber
 			b.ServiceCellSamples = proj.CellSamples
+			s.applyPredictionGuard(&b, class, cfg.PredictionGuard, pickNow, cell, cellOK)
+			if cfg.PredictionGuard.Enabled && cfg.PredictionGuard.Mode == PredictionGuardEnforce {
+				capacity := s.capacityOf(v, stats, cfg.Capacity, pickNow, true)
+				b.PredictionGuardCapacityTokensPS = capacity.TokensPerSecond
+				b.PredictionGuardCapacitySource = capacity.Source
+				b.PredictionGuardCapacityValid = capacity.TokensPerSecond > 0 && !capacity.Stale &&
+					(capacity.Source == "fresh" || capacity.Source == "last")
+				if !b.PredictionGuardCapacityValid && b.PredictionGuardReason != "" {
+					b.PredictionGuardReason = "conservative_ttft_enforced_capacity_unavailable"
+				}
+			}
 			// 前缀节省 Token：**门控后**口径（缺陷 A4 的修复）。
 			//
 			// 口径说明：M9 的 AffinityProvider 只给 0~1 的亲和度，不给
@@ -1970,6 +2093,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			b.PrefixSavingTokens = b.TieSavingTokens()
 		}
 		scored = append(scored, b)
+	}
+	if serviceMode && cfg.PredictionGuard.Enabled {
+		markPredictionGuardNearBest(scored, cfg.PredictionGuard.UncertaintyMS)
 	}
 	decision.Candidates = scored
 
@@ -1994,6 +2120,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			decision.BudgetSource = scored[0].BudgetSource
 		} else {
 			decision.BudgetSource = base.Source
+		}
+		if cfg.PredictionGuard.Enabled && cfg.PredictionGuard.Mode == PredictionGuardEnforce {
+			applyConservativeTTFTBudgets(scored)
 		}
 	}
 	etaMode := cfg.Strategy == StrategyEstimatedCompletion
@@ -2035,7 +2164,7 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	}
 
 	// 找最低成本 / 最短预计完成时间。
-	sort.SliceStable(scored, func(i, j int) bool { return scored[i].Cost < scored[j].Cost })
+	stableSortScores(scored)
 	best := scored[0]
 
 	// 分差极小时用加权随机打散，避免所有请求同时涌向同一个节点。
@@ -2056,6 +2185,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	}
 	if capacityMode && cfg.Capacity.TieEpsilon > 0 {
 		epsilon = cfg.Capacity.TieEpsilon
+	}
+	if cfg.Strategy == StrategyWeightedCost && cfg.PredictionGuard.Enabled {
+		epsilon = weightedTTFTTieEpsilon(scored, best.Cost, epsilon, cfg.PredictionGuard)
 	}
 	// tie 打散与主路径必须用**同一个准则**：两者的排序键都是 `Cost`
 	// （加权成本模式下是归一化成本分，预计完成时间模式下是毫秒 ETA，
@@ -2088,7 +2220,11 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 		preferred = chosen
 		strategy = strat
 	} else if len(scored) > 1 && (scored[1].Cost-best.Cost) <= epsilon {
-		preferred = s.pickRandomAmongTies(scored, best.Cost, epsilon)
+		if cfg.Strategy == StrategyWeightedCost && cfg.PredictionGuard.Enabled {
+			preferred = s.pickRandomAmongTiesGuarded(scored, best.Cost, cfg.TieEpsilon, cfg.PredictionGuard)
+		} else {
+			preferred = s.pickRandomAmongTies(scored, best.Cost, epsilon)
+		}
 		strategy = tieStrategy
 	}
 	// 记录"评分首选"（未经 tie / DRR / 回退改写）与实际派发对象的差别。
@@ -2176,15 +2312,16 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	// 预留之间隔着打分与排序，一批并发决策会同时读到"还没到预算"，
 	// 然后一起把工作量灌进去——这正是禁止事项 12 在准入维度上的形态。
 	admissionBudget := cfg.Admission.BudgetFor(preferred.InstanceID)
-	order := make([]ScoreBreakdown, 0, len(scored))
-	order = append(order, preferred)
-	for _, c := range scored {
-		if c.InstanceID != preferred.InstanceID {
-			order = append(order, c)
+	// Try the preference once, then the existing sorted rows. Copying another
+	// full diagnostic table here cost tens of KB for every 32-node decision.
+	for i := -1; i < len(scored); i++ {
+		c := preferred
+		if i >= 0 {
+			c = scored[i]
+			if c.InstanceID == preferred.InstanceID {
+				continue
+			}
 		}
-	}
-
-	for _, c := range order {
 		req := reserveRequest{
 			InstanceID:     c.InstanceID,
 			MaxConc:        maxConc,
@@ -2217,7 +2354,7 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			// 写在这里而不是写"评分首选"的读数：`Decision.Cost` 与
 			// `Decision.Chosen` 都描述实际派发对象，三处口径必须一致，
 			// 否则访问日志里"预测值"与"选中的是谁"会对不上。
-			if serviceMode {
+			if serviceMode || (cfg.Strategy == StrategyWeightedCost && cfg.PredictionGuard.Enabled) {
 				decision.PredictedTTFTMS = c.PredictedTTFTMS
 				decision.PredictedTPOTMS = c.PredictedTPOTMS
 				decision.TTFTBudgetMS = c.TTFTBudgetMS
@@ -2232,6 +2369,17 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 				decision.ProjectedActiveStreams = c.ProjectedActiveStreams
 				decision.ServiceCurveSource = c.ServiceCurveSource
 				decision.TPOTCaliber = c.TPOTCaliber
+				decision.ConservativeTTFTMS = c.ConservativeTTFTMS
+				decision.TTFTUnderestimateQMS = c.TTFTUnderestimateQMS
+				decision.TTFTResidualSamples = c.TTFTResidualSamples
+				decision.TTFTResidualSource = c.TTFTResidualSource
+				decision.TTFTSignalAgeMS = c.TTFTSignalAgeMS
+				decision.TTFTSignalValid = c.TTFTSignalValid
+				decision.TTFTStalePenaltyMS = c.TTFTStalePenaltyMS
+				decision.TTFTUncertaintyMS = c.TTFTUncertaintyMS
+				decision.TTFTNearBest = c.TTFTNearBest
+				decision.PredictionGuardMode = c.PredictionGuardMode
+				decision.PredictionGuardReason = c.PredictionGuardReason
 			}
 			s.mu.Lock()
 			s.totalDecisions++
@@ -2244,6 +2392,10 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			// 回查选中实例的完整信息。
 			for _, v := range candidates {
 				if v.ID == c.InstanceID {
+					decision.DecidedAt = time.Now()
+					if logDecisions {
+						attachDecisionInputs(decision, candidates)
+					}
 					return v, decision, s.newLeaseForClass(v.ID, requiredWork, class), nil
 				}
 			}
@@ -2479,13 +2631,14 @@ func (s *Scheduler) tryReserveLocked(req reserveRequest, requiredTokens int64) *
 	var liveActiveDecode int64
 	if s.reg != nil {
 		if inst := s.reg.Get(instanceID); inst != nil {
-			live = inst.InFlight()
+			counters := inst.LiveWorkSnapshot()
+			live = counters.Concurrency
 			// 实时值而不是快照：一批并发决策若都基于同一份过期快照，
 			// 会一起通过预算检查，然后一起把工作量灌进去。
-			liveTokens = inst.TokensInflight()
+			liveTokens = counters.TokensInflight
 			// 解码流数同样取实时值：硬过滤读到的是快照，
 			// 而一批并发决策会同时读到"槽位还没满"然后一起涌进去。
-			liveActiveDecode = inst.ActiveDecode()
+			liveActiveDecode = counters.ActiveDecode
 		}
 	}
 
@@ -3037,14 +3190,101 @@ const reservationTTL = 30 * time.Second
 // 用它做准入判断会让同一批请求一起挤进同一个实例——
 // 实测中并发峰值冲到上限的 1.5 倍（上限 8 实测峰值 12）。
 func (s *Scheduler) effectiveInflight(v registry.InstanceView) int64 {
+	return s.effectiveInflightFrom(v, nil)
+}
+
+func (s *Scheduler) effectiveInflightFrom(v registry.InstanceView, load *schedLoad) int64 {
 	// 1) 先读预留。
-	reserved := int64(s.reservedFor(v.ID))
+	var reserved int64
+	if load != nil {
+		reserved = int64(load.reserved[v.ID])
+	} else {
+		reserved = int64(s.reservedFor(v.ID))
+	}
 
 	// 2) 再读注册中心里的**实时**在途计数。
 	live := v.Signals.Concurrency
 	if s.reg != nil {
 		if inst := s.reg.Get(v.ID); inst != nil {
 			live = inst.InFlight()
+		}
+	}
+	return live + reserved
+}
+
+// schedLoad 是一次 Pick/Explain 开始时的调度读数。
+//
+// 打分公式不变。变化只在读取次数：原先每个候选都会重新锁 s.mu
+// 去读预留、Token 预留、派发份额和门控余量。32 个候选、数千个并发
+// Pick 会在这把锁上排成队。这里在决策开始时读一次，本轮候选共用。
+// tryReserve 与租约释放仍读实时表，快照不参与准入提交。
+type schedLoad struct {
+	maxConc        int64
+	reserved       map[string]int
+	reservedTokens map[string]int64
+	totalReserved  int
+	dispatches     map[string]float64
+	dispatchTotal  float64
+	margin         float64
+}
+
+// dispatchShare 与 Scheduler.dispatchShare 同一口径，只是不再加锁。
+func (load *schedLoad) dispatchShare(instanceID string) (float64, bool) {
+	if load == nil || load.dispatchTotal < dispatchMinSamples {
+		return 0, false
+	}
+	return load.dispatches[instanceID] / load.dispatchTotal, true
+}
+
+// captureSchedLoad 在一把 s.mu 下复制预留与派发份额，并清掉过期预留。
+//
+// 过期规则与 reservedFor / totalReserved 相同：超过 reservationTTL
+// 仍未释放的预留视为泄漏并删除。复制出来的 map 与调度器之后的写入隔离，
+// 所以本轮打分不会和 tryReserve 互相改到同一份表。
+func (s *Scheduler) captureSchedLoad() *schedLoad {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now()
+	load := &schedLoad{
+		maxConc:        s.cfg.MaxConcurrencyPerInstance,
+		margin:         s.cfg.CumulativeShareMargin,
+		reserved:       make(map[string]int, len(s.reserved)),
+		reservedTokens: make(map[string]int64, len(s.reserved)),
+		dispatches:     make(map[string]float64, len(s.dispatches)),
+		dispatchTotal:  s.dispatchTotal,
+	}
+	for id, r := range s.reserved {
+		if r == nil || r.count <= 0 {
+			continue
+		}
+		if now.Sub(r.updatedAt) > reservationTTL {
+			delete(s.reserved, id)
+			continue
+		}
+		load.reserved[id] = r.count
+		load.reservedTokens[id] = r.tokens
+		load.totalReserved += r.count
+	}
+	for id, n := range s.dispatches {
+		load.dispatches[id] = n
+	}
+	return load
+}
+
+// effectiveTokensInflightFrom 与 effectiveTokensInflight 同序：先预留，后实时。
+// load 非空时预留来自本次决策的快照，不再为每个候选锁 s.mu。
+func (s *Scheduler) effectiveTokensInflightFrom(v registry.InstanceView, load *schedLoad) int64 {
+	var reserved int64
+	if load != nil {
+		reserved = load.reservedTokens[v.ID]
+	} else {
+		reserved = s.reservedTokensFor(v.ID)
+	}
+	live := v.Signals.TokensInflight
+	if s.reg != nil {
+		if inst := s.reg.Get(v.ID); inst != nil {
+			live = inst.TokensInflight()
 		}
 	}
 	return live + reserved
@@ -3066,13 +3306,14 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 	s.mu.Lock()
 	cfg := s.cfg
 	s.mu.Unlock()
+	load := s.captureSchedLoad()
 
 	views := s.reg.Instances(model)
 	if len(views) == 0 {
 		return nil, registry.ClusterStats{}, nil, ErrNoEndpoint
 	}
 
-	stats := s.reg.Stats(model)
+	stats := registry.StatsFromViews(views)
 	stats.MedianTTFTMS = freshMedianTTFT(views, stats.MedianTTFTMS)
 	stats.MedianTPOTMS = freshMedianTPOT(views, stats.MedianTPOTMS)
 	clusterPrefill := freshMedianPrefill(views, 0)
@@ -3111,7 +3352,7 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 	// 诊断口径与决策口径保持一致：亲和覆盖的集群中位数用同一批实例、
 	// 同一套 TPOT 取值规则算出来，否则"看一眼"得到的覆盖系数与线上
 	// 真正生效的不是同一个数。
-	ovrCtx := scoreContext{}
+	ovrCtx := scoreContext{Config: scoreConfigFrom(cfg), ConfigSet: true, Load: load}
 	if cfg.AffinityOverride.Enabled {
 		ovrCtx.AffinityOverride.Enabled = true
 		ovrCtx.AffinityOverride.MedianPressure, ovrCtx.AffinityOverride.MedianValid =
@@ -3127,14 +3368,20 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 		// 在接口文档里写明。
 		ovrCtx.PrefixKey = s.prefixKeyOf(body)
 		ovrCtx.ClusterSize = len(views)
+		ovrCtx.AffinityKey = ovrCtx.PrefixKey
+	} else if s.affinity != nil {
+		ovrCtx.AffinityKey = s.prefixKeyOf(body)
 	}
 	for _, v := range views {
 		b := s.scoreWith(v, requiredTokens, stats, weights, body, ovrCtx)
 		b.PromptTokens = needTokens
 		b.ExpectedOutputTokens = expectedOutput
 		b.OutputClass = class.String()
-		b.EffectiveTokensInflight = s.effectiveTokensInflight(v)
+		b.EffectiveTokensInflight = s.effectiveTokensInflightFrom(v, load)
 		b.RawTokensInflight = v.Signals.TokensInflight
+		if cfg.Strategy == StrategyWeightedCost && cfg.PredictionGuard.Enabled {
+			s.applyWeightedPredictionGuard(&b, class, cfg.PredictionGuard, time.Now(), v.Signals.LastSampleAt, v.Signals.EWMASamples > 0)
+		}
 		if cfg.Overload.Enabled {
 			// 只读当前状态，**不推进状态机**：诊断行为不得改变被诊断的系统。
 			ev := s.evaluateOverload(v, stats, cfg)
@@ -3204,7 +3451,15 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 			b.PredictedTPOTMS = proj.PredictedTPOTMS
 			b.PredictedQueueWaitMS = proj.QueueWaitMS
 			b.PredictedPrefillMS = proj.PrefillMS
+			b.ShadowPredictedQueueWaitMS = proj.ShadowPredictedQueueWaitMS
+			b.QueuePredictionSource = proj.QueuePredictionSource
+			b.QueueModelConfidence = proj.QueueModelConfidence
+			b.QueueModelKneePressure = proj.QueueModelKneePressure
+			b.QueueModelSlopeMSPerPressure = proj.QueueModelSlopeMSPerPressure
+			b.QueueModelSamples = proj.QueueModelSamples
+			b.QueueModelValid = proj.QueueModelValid
 			b.ProjectedDecodeLoad = proj.ProjectedLoad
+			b.DecodeLoadComparison = proj.DecodeLoadComparison
 			b.ProjectedDecodeTokens = proj.ProjectedTokens
 			b.ProjectedActiveStreams = proj.ProjectedStreams
 			b.KneeConcurrency = proj.Knee
@@ -3243,6 +3498,14 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 	if cfg.Strategy == StrategyServiceCurve {
 		base := s.baselineFor(class, cfg.ServiceCurve, time.Now(), false)
 		s.applyBudgets(out, base, cfg.ServiceCurve)
+	}
+	if cfg.Strategy == StrategyWeightedCost && cfg.PredictionGuard.Enabled && len(out) > 0 {
+		bestCost := out[0].Cost
+		for i := range out {
+			bestCost = math.Min(bestCost, out[i].Cost)
+		}
+		epsilon := weightedTTFTTieEpsilon(out, bestCost, cfg.TieEpsilon, cfg.PredictionGuard)
+		weightedTTFTTieCutoff(out, bestCost, epsilon, cfg.PredictionGuard)
 	}
 
 	return out, stats, reserved, nil
@@ -3340,6 +3603,10 @@ func allAtCapacity(rejected []Rejected) bool {
 //
 // requiredTokens 是"输入 + 输出 + 安全余量"，hardRatio 是容量硬上限比例。
 func (s *Scheduler) hardFilter(v registry.InstanceView, requiredTokens int, hardRatio float64) (FilterReason, string, bool) {
+	return s.hardFilterLoaded(v, requiredTokens, hardRatio, nil)
+}
+
+func (s *Scheduler) hardFilterLoaded(v registry.InstanceView, requiredTokens int, hardRatio float64, load *schedLoad) (FilterReason, string, bool) {
 	if !v.Healthy {
 		return ReasonNotHealthy, v.LastErr, true
 	}
@@ -3364,14 +3631,35 @@ func (s *Scheduler) hardFilter(v registry.InstanceView, requiredTokens int, hard
 		}
 	}
 
-	s.mu.Lock()
-	maxConc := s.cfg.MaxConcurrencyPerInstance
-	s.mu.Unlock()
+	var maxConc int64
+	if load != nil {
+		maxConc = load.maxConc
+	} else {
+		s.mu.Lock()
+		maxConc = s.cfg.MaxConcurrencyPerInstance
+		s.mu.Unlock()
+	}
 
 	// 用 effectiveInflight（真实在途 + 未提交的预留）而不是裸的在途计数：
 	// 决策发生在 OnRequestStart 之前，裸计数看不到"刚被派发出去但还没开始"的请求，
 	// 同批次的并发决策会一起涌向同一个实例。
-	inflight := s.effectiveInflight(v)
+	inflight := s.effectiveInflightFrom(v, load)
+	if maxConc > 0 && inflight >= maxConc && load != nil {
+		// A captured reservation may already have been committed into live
+		// work. Recheck both under the admission lock before rejecting, using
+		// the same lock order as tryReserve. Final admission still rechecks.
+		s.mu.Lock()
+		inflight = v.Signals.Concurrency
+		if s.reg != nil {
+			if inst := s.reg.Get(v.ID); inst != nil {
+				inflight = inst.InFlight()
+			}
+		}
+		if r := s.reserved[v.ID]; r != nil && time.Since(r.updatedAt) <= reservationTTL {
+			inflight += int64(r.count)
+		}
+		s.mu.Unlock()
+	}
 	if maxConc > 0 && inflight >= maxConc {
 		return ReasonConcurrency,
 			fmt.Sprintf("在途 %d（含未提交预留）已达上限 %d", inflight, maxConc), true
@@ -3385,6 +3673,10 @@ func (s *Scheduler) hardFilter(v registry.InstanceView, requiredTokens int, hard
 // 若在每个候选内部重新计算，同一批候选可能用了不同的基准——
 // 那正是"同一时刻两个实例各自算出不同中位数"这类无法解释的偏差的来源。
 type scoreContext struct {
+	// Config shares this Pick/Explain call's already locked configuration copy.
+	// ConfigSet preserves standalone scoring helpers without a shared snapshot.
+	Config           scoreConfig
+	ConfigSet        bool
 	AffinityOverride affinityOverrideInput
 	// OverloadStates 是各实例当前的三级过载状态（未启用过载门时为 nil）。
 	OverloadStates map[string]OverloadState
@@ -3396,6 +3688,14 @@ type scoreContext struct {
 	// **同一个**前缀，各算一遍不仅浪费哈希，还会在"前缀哈希缓存按请求体
 	// 失效"的边界上出现同一批候选用了两个不同哈希的不可解释状态。
 	PrefixKey string
+	// Load 是本次决策开始时的预留与派发份额快照。非空时，打分和硬过滤
+	// 不再为每个候选重新抢 s.mu。数值口径与逐候选加锁相同，只是同一次
+	// 决策里 32 个候选共用这一份读数。
+	Load *schedLoad
+	// AffinityKey 是同一份前缀哈希，专供亲和权重查询。
+	// 热点份额关闭时 PrefixKey 保持为空（那一层仍不参与），但打分仍然
+	// 需要这一次哈希，否则每个候选都会重新规范化请求体。
+	AffinityKey string
 	// ClusterSize 是本次决策的**候选实例数**，用于把热点份额上限表达成
 	// "公平份额的 (1 + cumulative_share_margin) 倍"。
 	//
@@ -3419,6 +3719,7 @@ type scoreContext struct {
 // 打包之后两个问题一起消失：加锁次数从 4 次降到 1 次，且**没有任何路径
 // 在锁外读 `s.cfg`**。
 type scoreConfig struct {
+	TPOTSignalEvidence        bool
 	MaxConcurrencyPerInstance int64
 	TTFTNormalizeMS           float64
 	QueueNormalize            float64
@@ -3441,8 +3742,12 @@ type scoreConfig struct {
 func (s *Scheduler) scoreConfigSnapshot() scoreConfig {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c := s.cfg
+	return scoreConfigFrom(s.cfg)
+}
+
+func scoreConfigFrom(c Config) scoreConfig {
 	return scoreConfig{
+		TPOTSignalEvidence:        c.PredictionGuard.Enabled && c.PredictionGuard.WeightedTPOTMaxRatio >= 1,
 		MaxConcurrencyPerInstance: c.MaxConcurrencyPerInstance,
 		TTFTNormalizeMS:           c.TTFTNormalizeMS,
 		QueueNormalize:            c.QueueNormalize,
@@ -3465,24 +3770,43 @@ func (s *Scheduler) score(v registry.InstanceView, requiredTokens int, stats reg
 }
 
 // scoreWith 是 score 的完整形态，额外接收跨候选共享的打分上下文。
+// affinityWeight 优先用本轮已经算好的前缀哈希。没有哈希或提供方
+// 不支持按键查询时，退回按请求体计算，分数与原来的 Affinity 相同。
+func (s *Scheduler) affinityWeight(model, instanceID string, body []byte, prefixKey string) float64 {
+	if s == nil || s.affinity == nil {
+		return 0
+	}
+	if prefixKey != "" {
+		if keyed, ok := s.affinity.(AffinityFromKey); ok {
+			return keyed.AffinityFromKey(model, instanceID, prefixKey)
+		}
+	}
+	return s.affinity.Affinity(model, instanceID, body)
+}
+
 func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats registry.ClusterStats, w Weights, body []byte, sc scoreContext) ScoreBreakdown {
-	// 配置标量一次取出（单次加锁）。在此之前这里是 4 次独立加锁 + 3 处
-	// 不加锁的 `s.cfg` 读，而本函数每候选调用一次。
-	scfg := s.scoreConfigSnapshot()
+	// Pick/Explain already acquired the config once. All their candidates use
+	// that same copy; standalone score calls still acquire their own snapshot.
+	var scfg scoreConfig
+	if sc.ConfigSet {
+		scfg = sc.Config
+	} else {
+		scfg = s.scoreConfigSnapshot()
+	}
 
 	// 有效的在途负载：真实在途 + 尚未提交的预留。
 	// 评分必须看到与硬过滤同一份口径，否则会出现
 	// "过滤时说它满了、评分时又说它很空"的自相矛盾。
-	inflight := s.effectiveInflight(v)
+	inflight := s.effectiveInflightFrom(v, sc.Load)
 
 	b := ScoreBreakdown{
-		InstanceID:        v.ID,
-		Contribution:      map[string]float64{},
-		RawInflight:       v.Signals.Concurrency,
-		EffectiveInflight: inflight,
-		RawQueue:          v.Signals.QueueDepth,
-		RawGPU:            v.Signals.GPUUsage,
-		GPUDataValid:      v.Signals.GPUValid,
+		InstanceID:                v.ID,
+		BackendIdentityGeneration: v.IdentityGeneration,
+		RawInflight:               v.Signals.Concurrency,
+		EffectiveInflight:         inflight,
+		RawQueue:                  v.Signals.QueueDepth,
+		RawGPU:                    v.Signals.GPUUsage,
+		GPUDataValid:              v.Signals.GPUValid,
 	}
 
 	// --- 显存/计算水位 ---
@@ -3574,6 +3898,10 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 		tpot := s.applyDecodeStalenessDecay(v.Signals.EWMATPOTMS, stats.MedianTPOTMS, v.Signals)
 		b.RawTPOTMS = tpot
 		b.TPOTSource = "ewma"
+		if scfg.TPOTSignalEvidence && !v.Signals.LastDecodeSampleAt.IsZero() {
+			b.TPOTSignalValid = true
+			b.TPOTSignalAgeMS = math.Max(0, time.Since(v.Signals.LastDecodeSampleAt).Seconds()*1000)
+		}
 		b.TPOTValid = true
 		b.TPOTNorm = clamp01(tpot / tpotNormMS)
 	case v.Signals.BackendTPOTMSVal:
@@ -3674,8 +4002,9 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 	// 门控方式：用"剩余容量"作为缩放系数。实例越空闲，亲和奖励越接近满额；
 	// 越接近饱和，奖励越趋近 0，负载保护自然接管决策。
 	if s.affinity != nil {
-		raw := clamp01(s.affinity.Affinity(v.Model, v.ID, body))
-		gd := s.gateDetailAt(v, stats)
+		raw := s.affinityWeight(v.Model, v.ID, body, sc.AffinityKey)
+		raw = clamp01(raw)
+		gd := s.gateDetailAt(v, stats, sc.Load)
 		b.AffinityRaw = raw
 		b.AffinityGate = gd.Final
 		b.InstantGate = gd.Instant
@@ -3749,19 +4078,19 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 	}
 
 	// --- 加权求和 ---
-	b.Contribution["gpu"] = w.GPU * b.GPUNorm
-	b.Contribution["concurrency"] = w.Concurrency * b.ConcurrencyNorm
-	b.Contribution["ewma_ttft"] = w.EWMATTFT * b.TTFTNorm
-	b.Contribution["queue"] = w.Queue * b.QueueNorm
-	b.Contribution["context"] = w.ContextMismatch * b.ContextNorm
-	b.Contribution["affinity"] = -(w.PrefixAffinity * b.AffinityNorm)
+	gpu := w.GPU * b.GPUNorm
+	concurrency := w.Concurrency * b.ConcurrencyNorm
+	ttftCost := w.EWMATTFT * b.TTFTNorm
+	queue := w.Queue * b.QueueNorm
+	contextCost := w.ContextMismatch * b.ContextNorm
+	affinity := -(w.PrefixAffinity * b.AffinityNorm)
 
 	// decode 负载四项。权重为 0 时它们的贡献恒为 0（不依赖信号是否有效，
 	// 因为 0 乘以任何有限数都是 0），这就是"向后兼容"的实现保证。
-	b.Contribution["ewma_tpot"] = w.TPOT * b.TPOTNorm
-	b.Contribution["decode_queue"] = w.DecodeQueue * b.DecodeQueueNorm
-	b.Contribution["decode_tokens"] = w.DecodeTokens * b.DecodeTokensNorm
-	b.Contribution["long_request"] = w.LongRequest * b.LongRequestNorm
+	tpot := w.TPOT * b.TPOTNorm
+	decodeQueue := w.DecodeQueue * b.DecodeQueueNorm
+	decodeTokens := w.DecodeTokens * b.DecodeTokensNorm
+	longRequest := w.LongRequest * b.LongRequestNorm
 
 	// 错误率作为乘性惩罚而非加性因子。
 	//
@@ -3770,11 +4099,10 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 	// 在任何情况下都被压到后面。
 	errPenalty := 1.0 + 2.0*clamp01(v.Signals.EWMAErrorRate)
 
-	base := b.Contribution["gpu"] + b.Contribution["concurrency"] +
-		b.Contribution["ewma_ttft"] + b.Contribution["queue"] +
-		b.Contribution["context"] + b.Contribution["affinity"] +
-		b.Contribution["ewma_tpot"] + b.Contribution["decode_queue"] +
-		b.Contribution["decode_tokens"] + b.Contribution["long_request"]
+	// Keep the original addition order, without reading diagnostic maps back
+	// into the routing calculation for every candidate.
+	base := gpu + concurrency + ttftCost + queue + contextCost + affinity +
+		tpot + decodeQueue + decodeTokens + longRequest
 
 	// 归一化到 0~1 便于跨配置比较（权重和可能不为 1）。
 	// 归一化放在乘性惩罚之前，保证"错误率翻倍则成本翻倍"这一语义清晰。
@@ -3783,7 +4111,13 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 	}
 
 	cost := base * errPenalty
-	b.Contribution["error_penalty"] = cost - base
+	b.Contribution = map[string]float64{
+		"gpu": gpu, "concurrency": concurrency, "ewma_ttft": ttftCost,
+		"queue": queue, "context": contextCost, "affinity": affinity,
+		"ewma_tpot": tpot, "decode_queue": decodeQueue,
+		"decode_tokens": decodeTokens, "long_request": longRequest,
+		"error_penalty": cost - base,
+	}
 
 	// 迟滞：给当前已承载流量的节点一点优势，减少决策抖动。
 	if scfg.HysteresisBonus > 0 && v.Signals.Concurrency > 0 {
@@ -3820,6 +4154,137 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 	return b
 }
 
+// attachDecisionInputs runs only after a selected backend has been fixed. It
+// adds provenance to already-computed scores and cannot affect ranking.
+func attachDecisionInputs(dec *Decision, views []registry.InstanceView) {
+	byID := make(map[string]registry.InstanceView, len(views))
+	var latestTTFTSample, latestTPOTSample time.Time
+	for _, v := range views {
+		byID[v.ID] = v
+		if v.Signals.EWMASamples > 0 && (v.Signals.LastSampleAt.IsZero() || time.Since(v.Signals.LastSampleAt) <= stalenessFull) && v.Signals.LastSampleAt.After(latestTTFTSample) {
+			latestTTFTSample = v.Signals.LastSampleAt
+		}
+		if v.Signals.EWMATPOTSamples > 0 && (v.Signals.LastDecodeSampleAt.IsZero() || time.Since(v.Signals.LastDecodeSampleAt) <= stalenessFull) && v.Signals.LastDecodeSampleAt.After(latestTPOTSample) {
+			latestTPOTSample = v.Signals.LastDecodeSampleAt
+		}
+	}
+	for i := range dec.Candidates {
+		if v, ok := byID[dec.Candidates[i].InstanceID]; ok {
+			dec.Candidates[i].DecisionInputs = decisionInputsFor(v, dec.Candidates[i])
+			for j := range dec.Candidates[i].DecisionInputs {
+				e := &dec.Candidates[i].DecisionInputs[j]
+				if e.Source == "cluster_aggregate" {
+					switch e.Field {
+					case "ewma_ttft_ms":
+						e.SourceSampleAt = latestTTFTSample
+					case "effective_tpot_ms":
+						e.SourceSampleAt = latestTPOTSample
+					}
+				}
+			}
+		}
+	}
+}
+
+// decisionInputsFor snapshots the exact per-candidate inputs that can feed
+// routing. Values come only from InstanceView captured before selection;
+// unavailable values retain their explicit fallback provenance.
+func decisionInputsFor(v registry.InstanceView, b ScoreBreakdown) []DecisionInputEvidence {
+	s := v.Signals
+	localAt := v.CapturedAt
+	if localAt.IsZero() {
+		localAt = s.UpdatedAt
+	}
+	backendAt := s.MetricsScrapedAt
+	items := []DecisionInputEvidence{}
+	add := func(name string, value any, valid bool, participated bool, source string, at time.Time, fallback string) {
+		items = append(items, DecisionInputEvidence{Field: name, Value: value, Valid: valid, Participated: participated, Source: source, SourceSampleAt: at, FallbackUsed: fallback != "", FallbackReason: fallback})
+	}
+	backend := func(name string, value any, valid, participated bool) {
+		reason := ""
+		if participated && !valid {
+			reason = "field unavailable; neutral/unknown value used by routing"
+		}
+		add(name, value, valid, participated, "backend_scrape", backendAt, reason)
+	}
+	backend("gpu_usage", s.GPUUsage, s.GPUValid, true)
+	backend("backend_running", s.BackendRunning, s.BackendRunningVal, true)
+	backend("queue_depth", s.QueueDepth, s.QueueDepthVal, true)
+	backend("decode_queue_depth", s.DecodeQueueDepth, s.DecodeQueueDepthVal, b.DecodeQueueValid || b.Contribution["decode_queue"] != 0)
+	backend("decoding_tokens", s.DecodingTokens, s.DecodingTokensVal, b.DecodeTokensValid || b.Contribution["decode_tokens"] != 0)
+	backend("kv_cache_usage", s.KVCacheUsage, s.KVCacheUsageVal, b.KVPressureValid)
+	backend("backend_tpot_ms", s.BackendTPOTMS, s.BackendTPOTMSVal, b.TPOTSource == "backend")
+	backend("backend_decode_tokens_ps", s.BackendDecodeTokensPS, s.BackendDecodeTokensPSVal, b.ServiceCurveSource == "backend_metrics")
+	backend("backend_prompt_tokens_ps", s.BackendPromptTokensPS, s.BackendPromptTokensPSVal, false)
+	backend("backend_prefix_cached_tokens", s.BackendPrefixCachedTokens, s.BackendPrefixCachedTokensVal, b.AffinityRaw > 0)
+	backend("backend_prefix_cache_queries", s.BackendPrefixCacheQueries, s.BackendPrefixCacheQueriesVal, b.AffinityRaw > 0)
+	backend("backend_prefix_hit_rate", s.BackendPrefixCacheHitRate, s.BackendPrefixCacheHitRateVal, false)
+	add("gateway_concurrency", s.Concurrency, true, true, "local_ledger", localAt, "")
+	add("effective_inflight", b.EffectiveInflight, true, true, "local_ledger", localAt, "")
+	add("tokens_inflight", s.TokensInflight, true, true, "local_ledger", localAt, "")
+	add("active_decode", s.ActiveDecode, true, true, "local_ledger", localAt, "")
+	ttftSource, ttftAt, ttftFallback := "request_path_ewma", s.LastSampleAt, ""
+	if s.EWMASamples == 0 {
+		ttftSource = "cluster_aggregate"
+		ttftAt = time.Time{}
+		ttftFallback = "candidate has no request-path TTFT sample; cluster median aggregate used"
+	} else if b.TTFTStale {
+		ttftFallback = "request-path TTFT sample stale; decayed toward cluster median"
+	}
+	add("ewma_ttft_ms", b.RawTTFTMS, s.EWMASamples > 0, true, ttftSource, ttftAt, ttftFallback)
+	tpotSource, tpotAt, tpotFallback := "request_path_ewma", s.LastDecodeSampleAt, ""
+	switch b.TPOTSource {
+	case "backend":
+		tpotSource = "backend_scrape"
+		tpotAt = backendAt
+		tpotFallback = "request-path EWMA unavailable; backend TPOT used"
+	case "cluster":
+		tpotSource = "cluster_aggregate"
+		tpotAt = time.Time{}
+		tpotFallback = "request-path EWMA and backend TPOT unavailable; cluster median aggregate used"
+	case "none":
+		tpotSource = "fallback"
+		tpotAt = time.Time{}
+		tpotFallback = "no TPOT source available"
+	}
+	add("effective_tpot_ms", b.RawTPOTMS, b.TPOTSource != "none", true, tpotSource, tpotAt, tpotFallback)
+	longUsed := b.LongRequestValid || b.Contribution["long_request"] != 0
+	longFallback := ""
+	if longUsed && !b.LongRequestValid {
+		longFallback = "no request-path length samples; neutral prior used"
+	}
+	add("long_request_ratio", s.LongRequestRatio, s.LongRequestSamples > 0, longUsed, "request_path_ewma", s.LastDecodeSampleAt, longFallback)
+	add("prefill_ms_per_token", s.EWMAPrefillMSPerToken, s.PrefillSamples > 0, b.ServiceCurveSource == "request_path_ewma", "request_path_ewma", s.LastPrefillSampleAt, "")
+	add("instant_tpot_token_ms", s.InstantTPOTTokenMS, s.InstantTPOTTokenSamples > 0, b.ServiceCurveSource == "request_path_ewma", "request_path_ewma", s.InstantTPOTTokenAt, "")
+	curveSource := "fallback"
+	curveAt := time.Time{}
+	curveFallback := "service-curve source is recorded on the candidate score; no underlying sample timestamp is exposed by this source"
+	if strings.HasPrefix(b.ServiceCurveSource, "fallback_") {
+		curveFallback = "service-curve calibration unavailable; fallback source is " + strings.TrimPrefix(b.ServiceCurveSource, "fallback_")
+	}
+	if strings.Contains(b.ServiceCurveSource, "ewma") {
+		curveSource = "request_path_ewma"
+		curveAt = s.LastDecodeSampleAt
+		if !strings.HasPrefix(b.ServiceCurveSource, "fallback_") {
+			curveFallback = ""
+		}
+	}
+	if strings.Contains(b.ServiceCurveSource, "backend") {
+		curveSource = "backend_scrape"
+		curveAt = backendAt
+		if !strings.HasPrefix(b.ServiceCurveSource, "fallback_") {
+			curveFallback = ""
+		}
+	}
+	curveUsed := b.ServiceCurveSource != "" || b.PredictedTPOTMS != 0
+	curveValid := b.SignalConfidence != "invalid" && b.PredictedTPOTMS > 0
+	if curveValid && !strings.HasPrefix(b.ServiceCurveSource, "fallback_") && curveSource != "fallback" {
+		curveFallback = ""
+	}
+	add("service_curve_predicted_tpot_ms", b.PredictedTPOTMS, curveValid, curveUsed, curveSource, curveAt, curveFallback)
+	return items
+}
+
 // explorationWindow 是探索奖励达到满额所需的时间。
 const explorationWindow = 15 * time.Second
 
@@ -3829,43 +4294,102 @@ const explorationWindow = 15 * time.Second
 // 与主路径的排序键完全相同：本函数**不接受** `Weights`，因为按档权重与
 // 前缀亲和项已经在 scoreWith 里折进 `Cost`，没有第二个准则可以混用。
 func (s *Scheduler) pickRandomAmongTies(scored []ScoreBreakdown, bestCost, epsilon float64) ScoreBreakdown {
-	ties := make([]ScoreBreakdown, 0, len(scored))
-	for _, b := range scored {
-		if b.Cost-bestCost <= epsilon {
-			ties = append(ties, b)
+	return s.pickRandomAmongTiesGuarded(scored, bestCost, epsilon, PredictionGuardConfig{})
+}
+
+func (s *Scheduler) pickRandomAmongTiesGuarded(scored []ScoreBreakdown, bestCost, epsilon float64, guard PredictionGuardConfig) ScoreBreakdown {
+	originalEpsilon := epsilon
+	cutoff := math.Inf(1)
+	if guard.Enabled {
+		guard = normalizePredictionGuardConfig(guard)
+		epsilon = weightedTTFTTieEpsilon(scored, bestCost, epsilon, guard)
+		cutoff = weightedTTFTTieCutoff(scored, bestCost, epsilon, guard)
+		if guard.Mode == PredictionGuardEnforce && math.IsInf(cutoff, 1) {
+			epsilon = originalEpsilon
 		}
 	}
-	if len(ties) == 0 {
+	poolBest, poolEpsilon := bestCost, epsilon
+	if guard.Enabled && guard.Mode == PredictionGuardEnforce && !math.IsInf(cutoff, 1) {
+		// Cost relaxation admits faster nodes; it does not widen the lottery.
+		// Keep the original cost priority inside the guarded candidate pool.
+		bestEligible := math.Inf(1)
+		for i := range scored {
+			if scored[i].Cost-poolBest <= poolEpsilon && weightedTTFTEligible(&scored[i], guard, cutoff) {
+				bestEligible = math.Min(bestEligible, scored[i].Cost)
+			}
+		}
+		if !math.IsInf(bestEligible, 1) {
+			bestCost, epsilon = bestEligible, originalEpsilon
+		}
+	}
+	// 只记下标。ScoreBreakdown 很大，按值再拷一份 ties 会在每次决策上复制整行。
+	// 抽签用的仍是 Cost 与原来的随机权重，选中的还是 scored 里的同一行。
+	n := 0
+	only := 0
+	totalW := 0.0
+	for i := range scored {
+		if scored[i].Cost-poolBest <= poolEpsilon && scored[i].Cost-bestCost <= epsilon && (!guard.Enabled || weightedTTFTEligible(&scored[i], guard, cutoff)) {
+			n++
+			only = i
+			totalW += (epsilon - (scored[i].Cost - bestCost)) + 1e-9
+		}
+	}
+	if n == 0 {
 		return scored[0]
 	}
-	if len(ties) == 1 {
-		return ties[0]
+	if n == 1 {
+		return scored[only]
 	}
 
 	// 权重与"成本优势"成正比：成本越接近最优，权重越大，但不再是最低分必胜。
 	// 这样既保持了偏好，又避免了确定性选择——若每次都选最低分，
 	// 两个几乎等价的节点之间会形成固定偏好，负载均衡随之失效。
-	totalW := 0.0
-	ws := make([]float64, len(ties))
-	for i, b := range ties {
-		// +1e-9 保证最低分节点（差值为 0）的权重也不为 0，
-		// 否则它会永远拿不到流量，反而变成另一种极端。
-		ws[i] = (epsilon - (b.Cost - bestCost)) + 1e-9
-		totalW += ws[i]
-	}
-
 	s.mu.Lock()
 	r := s.rnd.Float64() * totalW
 	s.mu.Unlock()
 
 	acc := 0.0
-	for i, b := range ties {
-		acc += ws[i]
-		if r <= acc {
-			return b
+	for i := range scored {
+		if scored[i].Cost-poolBest <= poolEpsilon && scored[i].Cost-bestCost <= epsilon && (!guard.Enabled || weightedTTFTEligible(&scored[i], guard, cutoff)) {
+			// Recompute the same weights in the same order, without allocating
+			// per-request index and weight slices. The RNG draw is unchanged.
+			acc += (epsilon - (scored[i].Cost - bestCost)) + 1e-9
+			if r <= acc {
+				return scored[i]
+			}
 		}
 	}
-	return ties[len(ties)-1]
+	return scored[only]
+}
+
+// Sort compact indices first, then move each large diagnostic row once per
+// permutation cycle. Stable equal-cost order and all evidence stay intact.
+func stableSortScores(scored []ScoreBreakdown) {
+	if len(scored) < 2 {
+		return
+	}
+	order := make([]int, len(scored))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		return scored[order[i]].Cost < scored[order[j]].Cost
+	})
+	for i := range order {
+		if order[i] == i {
+			continue
+		}
+		saved := scored[i]
+		j := i
+		for order[j] != i {
+			next := order[j]
+			scored[j] = scored[next]
+			order[j] = j
+			j = next
+		}
+		scored[j] = saved
+		order[j] = j
+	}
 }
 
 // clamp01 把值限制到 [0,1]。
@@ -3966,7 +4490,11 @@ func (s *Scheduler) applyDecodeStalenessDecay(current, baseline float64, sig reg
 // 与 freshMedianTTFT 同一口径、同一理由：陈旧样本携带的是过期信息，
 // 让它参与估计会把基准本身带偏，从而让倾斜"看起来合理"。
 func freshMedianTPOT(views []registry.InstanceView, fallback float64) float64 {
-	fresh := make([]float64, 0, len(views))
+	var scratch [64]float64
+	fresh := scratch[:0]
+	if len(views) > len(scratch) {
+		fresh = make([]float64, 0, len(views))
+	}
 	for _, v := range views {
 		if v.Signals.EWMATPOTSamples == 0 {
 			continue
@@ -3980,7 +4508,7 @@ func freshMedianTPOT(views []registry.InstanceView, fallback float64) float64 {
 	if len(fresh) == 0 {
 		return fallback
 	}
-	return medianOf(fresh)
+	return medianInPlace(fresh)
 }
 
 // freshMedianTTFT 计算**仅基于新鲜样本**的 TTFT 中位数。
@@ -3996,7 +4524,11 @@ func freshMedianTPOT(views []registry.InstanceView, fallback float64) float64 {
 //	陈旧样本携带的是过期信息，参与估计只会污染基准。
 //	若所有样本都陈旧（极少见），退回全体中位数，至少不比现状更差。
 func freshMedianTTFT(views []registry.InstanceView, fallback float64) float64 {
-	fresh := make([]float64, 0, len(views))
+	var scratch [64]float64
+	fresh := scratch[:0]
+	if len(views) > len(scratch) {
+		fresh = make([]float64, 0, len(views))
+	}
 	for _, v := range views {
 		if v.Signals.EWMASamples == 0 {
 			continue
@@ -4010,7 +4542,7 @@ func freshMedianTTFT(views []registry.InstanceView, fallback float64) float64 {
 	if len(fresh) == 0 {
 		return fallback
 	}
-	return medianOf(fresh)
+	return medianInPlace(fresh)
 }
 
 // medianOf 计算中位数（不修改入参顺序）。
@@ -4020,12 +4552,20 @@ func medianOf(xs []float64) float64 {
 	}
 	cp := make([]float64, len(xs))
 	copy(cp, xs)
-	sort.Float64s(cp)
-	n := len(cp)
-	if n%2 == 1 {
-		return cp[n/2]
+	return medianInPlace(cp)
+}
+
+// medianInPlace only receives scratch slices owned by the calling operation.
+func medianInPlace(xs []float64) float64 {
+	if len(xs) == 0 {
+		return 0
 	}
-	return (cp[n/2-1] + cp[n/2]) / 2
+	sort.Float64s(xs)
+	n := len(xs)
+	if n%2 == 1 {
+		return xs[n/2]
+	}
+	return (xs[n/2-1] + xs[n/2]) / 2
 }
 
 // loadGate 返回负载门控系数，取值 [0,1]，1 表示"完全空闲，亲和奖励可以给满"。
@@ -4058,7 +4598,7 @@ func medianOf(xs []float64) float64 {
 // 让所有实例看起来都超额——门控会无差别地把亲和全部取消，
 // 等于把优化关掉。曾经只改分子时就是这个后果。
 func (s *Scheduler) loadGateAt(v registry.InstanceView, stats registry.ClusterStats) float64 {
-	return s.gateDetailAt(v, stats).Final
+	return s.gateDetailAt(v, stats, nil).Final
 }
 
 // gateDetail 是负载门控的分解结果，供诊断接口与决策日志使用。
@@ -4084,23 +4624,41 @@ type gateDetail struct {
 // 相乘会让两道都不严重的门控叠加成严重惩罚（0.8×0.8=0.64），
 // 使亲和在最需要它的时候被过度压制；取最小值则保证
 // "只有真正触发的那一道"决定结果，可解释性也更强。
-func (s *Scheduler) gateDetailAt(v registry.InstanceView, stats registry.ClusterStats) gateDetail {
-	mine := s.effectiveInflight(v)
+func (s *Scheduler) gateDetailAt(v registry.InstanceView, stats registry.ClusterStats, load *schedLoad) gateDetail {
+	mine := s.effectiveInflightFrom(v, load)
 
 	// 分母：所有候选实例的有效在途之和。
-	total := stats.TotalConcurrency + int64(s.totalReserved())
+	var totalReserved int64
+	if load != nil {
+		totalReserved = int64(load.totalReserved)
+	} else {
+		totalReserved = int64(s.totalReserved())
+	}
+	total := stats.TotalConcurrency + totalReserved
 
 	instant := s.loadGateWith(v.Signals, stats, mine, total)
 
 	gd := gateDetail{Final: instant, Instant: instant, Dispatch: 1}
 
 	// 读一次配置：门控余量可在配置里调整或关闭（0 = 关闭）。
-	s.mu.Lock()
-	margin := s.cfg.CumulativeShareMargin
-	s.mu.Unlock()
+	var margin float64
+	if load != nil {
+		margin = load.margin
+	} else {
+		s.mu.Lock()
+		margin = s.cfg.CumulativeShareMargin
+		s.mu.Unlock()
+	}
 
 	// 第二道：派发份额门控。原理见 cumulativeShareGate。
-	if share, ok := s.dispatchShare(v.ID); ok {
+	var share float64
+	var ok bool
+	if load != nil {
+		share, ok = load.dispatchShare(v.ID)
+	} else {
+		share, ok = s.dispatchShare(v.ID)
+	}
+	if ok {
 		gd.Share = share
 		gd.ShareValid = true
 		gd.Dispatch = cumulativeShareGate(share, stats, margin)

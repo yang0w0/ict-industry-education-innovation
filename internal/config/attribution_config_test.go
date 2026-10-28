@@ -121,8 +121,8 @@ func TestValidateAmplificationGuard(t *testing.T) {
 			wantSub: "knee_inflight 不能为负数",
 		},
 		{
-			name: "恢复阈值不小于进入阈值",
-			body: "\n  amplification_guard:\n    trigger_ratio: 0.85\n    recovery_ratio: 0.90\n",
+			name:    "恢复阈值不小于进入阈值",
+			body:    "\n  amplification_guard:\n    trigger_ratio: 0.85\n    recovery_ratio: 0.90\n",
 			wantSub: "必须小于进入阈值",
 		},
 		{
@@ -256,11 +256,11 @@ func TestValidateQueueAging(t *testing.T) {
 // 归一化参考为负会让整个加数项翻符号——两者都必须拦下。
 func TestValidateCapacityExtension(t *testing.T) {
 	negative := map[string]string{
-		"beta 为负":      "\n  capacity:\n    beta_p95_tpot: -1\n",
-		"gamma 为负":     "\n  capacity:\n    gamma_queue_wait: -1\n",
-		"不确定度权重为负":    "\n  capacity:\n    uncertainty_weight: -1\n",
-		"p95 参考为负":    "\n  capacity:\n    p95_tpot_normalize_ms: -1\n",
-		"排队等待参考为负":    "\n  capacity:\n    queue_wait_normalize_ms: -1\n",
+		"beta 为负":  "\n  capacity:\n    beta_p95_tpot: -1\n",
+		"gamma 为负": "\n  capacity:\n    gamma_queue_wait: -1\n",
+		"不确定度权重为负": "\n  capacity:\n    uncertainty_weight: -1\n",
+		"p95 参考为负": "\n  capacity:\n    p95_tpot_normalize_ms: -1\n",
+		"排队等待参考为负": "\n  capacity:\n    queue_wait_normalize_ms: -1\n",
 	}
 	for name, body := range negative {
 		t.Run(name, func(t *testing.T) {

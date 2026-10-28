@@ -19,7 +19,6 @@
 | `baseline/` | 加权轮询基线网关，用于消融对照。**必须保持「笨」**——任何让它变聪明的改动都会摧毁它的用途 |
 | `semantic-eval/` | ECHO-32 黑盒验收器：对独立 holdout 计算召回率、precision、误命中率、混淆矩阵、查询 P95 与净收益；`-split` 分开跑校准集与测试集 |
 | `semantic-dataset/` | 语义缓存验收数据集的生成（`build_dataset.py`）、结构校验与**槽位签名碰撞自检**（`validate_dataset.py`）与正负样本余弦分布分析（`cosine_report.py`）。数据集本体在 `data/semantic-cache/` |
-| `deliverables/` | TTFT/TPOT A/B 对照编排器（`gateway-ab-test.ps1`）、它的自包含可视化模板（`ab-report-template.html`）与运行索引生成器（`build-run-index.ps1`）。一条命令跑完「同轨迹、交替轮次」的直连基线 vs 网关对照，产出 trace / CSV / 摘要 JSON / 环境清单 / Markdown 报告 / HTML 界面；索引页把历次运行并列并链接到各自的报告。**默认后端是仿真后端，产物只能标注为 Mock 演示**（契约见 `docs/interfaces/tooling.md`） |
 | `documents/` | 交付材料与报告生成 |
 | `structurecheck/` | 结构校验：总纲与模块接口文档的必需章节、源码边界声明头、agent 薄壳、Markdown 链接与锚点 |
 

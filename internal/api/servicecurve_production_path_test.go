@@ -12,7 +12,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +23,106 @@ import (
 	"maas-smart-gateway/internal/metrics"
 	"maas-smart-gateway/internal/routing"
 )
+
+type redirectedHTTPAdapter struct {
+	base string
+	a    *backend.HTTPAdapter
+}
+
+func (a *redirectedHTTPAdapter) Do(ctx context.Context, endpointID, _ string, body []byte, stream bool) (*backend.Response, error) {
+	return a.a.Do(ctx, endpointID, a.base, body, stream)
+}
+func (a *redirectedHTTPAdapter) Health(ctx context.Context, endpointID, _ string) error {
+	return a.a.Health(ctx, endpointID, a.base)
+}
+
+func TestOfficialLlamaTimingFixtureThroughHTTPParserAndWindow(t *testing.T) {
+	for _, output := range []int{16, 64} {
+		for _, group := range []int{1, 8, 0} {
+			for _, newline := range []string{"\n", "\r\n"} {
+				name := fmt.Sprintf("output-%d/group-%d/newline-%q", output, group, newline)
+				t.Run(name, func(t *testing.T) {
+					if group == 0 {
+						group = 5 // irregular 5/2/8/... aggregation
+					}
+					var contentEvents []string
+					for left := output; left > 0; {
+						n := group
+						if group == 5 && left%8 > 0 {
+							n = left % 8
+						}
+						if n > left {
+							n = left
+						}
+						contentEvents = append(contentEvents, fmt.Sprintf(`{"choices":[{"delta":{"content":%q}}]}`, strings.Repeat("x", n)))
+						left -= n
+					}
+					// llama.cpp's response object field names and meanings are taken from
+					// the official server response schema/source; this fixed fixture is
+					// format validation, not a real-device measurement.
+					usageEvent := fmt.Sprintf(`{"usage":{"prompt_tokens":37,"completion_tokens":%d,"total_tokens":%d}}`, output, 37+output)
+					timingEvent := fmt.Sprintf(`{"timings":{"predicted_n":%d,"predicted_ms":%.3f,"predicted_per_token_ms":8,"predicted_per_second":125}}`, output, float64(output-1)*8)
+					if output == 64 && group == 5 {
+						timingEvent = strings.ReplaceAll(timingEvent, `,"`, ",\n\"")
+						timingEvent = "{\n" + strings.TrimSuffix(strings.TrimPrefix(timingEvent, "{"), "}") + "\n}"
+					}
+					var events []string
+					events = append(events, contentEvents...)
+					events = append(events, `{"choices":[{"delta":{},"finish_reason":"stop"}]}`)
+					if group == 8 {
+						events = append(events, usageEvent, timingEvent)
+					} else {
+						events = append(events, timingEvent, usageEvent)
+					}
+					body := ""
+					for _, event := range events {
+						for _, line := range strings.Split(event, "\n") {
+							body += "data: " + line + newline
+						}
+						body += newline
+					}
+					body += "data: [DONE]" + newline + newline
+					upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						w.Header().Set("Content-Type", "text/event-stream")
+						flusher := w.(http.Flusher)
+						// Deliberately split transport writes inside lines and events.
+						for i := 0; i < len(body); i += 7 {
+							end := min(i+7, len(body))
+							_, _ = io.WriteString(w, body[i:end])
+							flusher.Flush()
+						}
+					}))
+					defer upstream.Close()
+					adapter := &redirectedHTTPAdapter{base: upstream.URL, a: backend.NewHTTPAdapter()}
+					s, _ := queueTestServer(t, adapter, func(qc *routing.QueueConfig) { qc.Enabled = false }, nil)
+					defer s.Scheduler().Close()
+					request := fmt.Sprintf(`{"model":"m1","messages":[{"role":"user","content":"hi"}],"temperature":0,"max_tokens":%d,"stream":true}`, output)
+					rec := doChat(t, s, request)
+					if rec.Code != http.StatusOK {
+						t.Fatalf("handler status=%d body=%s", rec.Code, rec.Body.String())
+					}
+					snapshot := s.Scheduler().ServiceCurveSnapshot()
+					if len(snapshot) != 1 {
+						t.Fatalf("expected one trained cell, got %#v", snapshot)
+					}
+					for key, cell := range snapshot {
+						if cell.TPOTSamples != 1 || math.Abs(cell.PureDecodeTPOTMS-8) > 0.05 {
+							t.Fatalf("%s trained value/source contract mismatch: %+v", key, cell)
+						}
+					}
+					parsedTimings, err := routing.ParsePerRequestTimings([]byte(timingEvent))
+					if err != nil {
+						t.Fatalf("official-format timing fixture did not parse: %v", err)
+					}
+					parsed := newServiceCurveTPOTSample(parsedTimings, true, true, output)
+					if !parsed.Valid || parsed.Unit != "ms/backend_output_token" || parsed.Source != "response.timings.predicted_per_token_ms" {
+						t.Fatalf("unexpected sample contract: %+v", parsed)
+					}
+				})
+			}
+		}
+	}
+}
 
 // streamChatBody 与 `chatBody` 的唯一差别是 `"stream":true`。
 //
@@ -48,7 +151,7 @@ func (a *pacedStreamAdapter) Do(_ context.Context, endpointID, _ string, _ []byt
 			"data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n",
 			"data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\n",
 			"data: {\"choices\":[{\"delta\":{\"content\":\"c\"}}]}]}\n\n",
-			"data: {\"choices\":[{\"delta\":{\"content\":\"d\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":8}}\n\n",
+			"data: {\"choices\":[{\"delta\":{\"content\":\"d\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":8},\"timings\":{\"predicted_n\":8,\"predicted_ms\":17.5,\"predicted_per_token_ms\":2.5}}\n\n",
 			"data: [DONE]\n\n",
 		} {
 			if _, err := fmt.Fprint(pw, chunk); err != nil {
@@ -146,5 +249,33 @@ func TestServiceCurveFedByProductionPath(t *testing.T) {
 	}
 	if !got {
 		t.Fatal("ServiceCurveSnapshot 有内容，但 ServiceCellFor 一格都取不到 —— 两条读取路径口径不一致")
+	}
+}
+
+func TestServiceCurveDoesNotLearnDeliveryWindowWithoutBackendTiming(t *testing.T) {
+	ad := &timingsStreamAdapter{gap: 10 * time.Millisecond, noTimings: true, withUsage: true}
+	s, reg := queueTestServer(t, ad, func(qc *routing.QueueConfig) {
+		qc.Enabled = false
+	}, nil)
+	t.Cleanup(func() {
+		if s.sched != nil {
+			s.sched.Close()
+		}
+	})
+	NewStatsCollector(s, reg, time.Hour)
+	rec := doChat(t, s, streamChatBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("流式请求应成功，实际 %d：%s", rec.Code, rec.Body.String())
+	}
+	for key, cell := range s.Scheduler().ServiceCurveSnapshot() {
+		if cell.TPOTSamples != 0 || cell.PureDecodeTPOTMS != 0 {
+			t.Fatalf("只有 usage 与可见窗口时不得训练服务速度 (%s): %+v", key, cell)
+		}
+	}
+	for _, inst := range reg.AllInstances() {
+		instance := reg.Get(inst.ID)
+		if got := instance.Snapshot().Signals.EWMATPOTSamples; got != 0 {
+			t.Fatalf("交付窗口观测污染 M4 TPOT EWMA: instance=%s samples=%d", inst.ID, got)
+		}
 	}
 }

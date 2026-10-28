@@ -31,6 +31,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -62,13 +64,19 @@ func main() {
 
 func run() error {
 	var (
-		configPath  = flag.String("config", "", "配置文件路径（推荐使用仓库相对路径；以项目根为基准解析）")
-		listenAddr  = flag.String("listen", "", "覆盖配置中的监听地址，例如 127.0.0.1:8080")
-		strategy    = flag.String("routing", "dynamic", "选点策略：dynamic（两阶段动态调度）或 round_robin（P0 加权轮询基线）")
-		showVersion = flag.Bool("version", false, "打印版本号后退出")
-		showConfig  = flag.Bool("check-config", false, "仅校验配置文件后退出")
+		configPath           = flag.String("config", "", "配置文件路径（推荐使用仓库相对路径；以项目根为基准解析）")
+		listenAddr           = flag.String("listen", "", "覆盖配置中的监听地址，例如 127.0.0.1:8080")
+		strategy             = flag.String("routing", "dynamic", "选点策略：dynamic（两阶段动态调度）或 round_robin（P0 加权轮询基线）")
+		showVersion          = flag.Bool("version", false, "打印版本号后退出")
+		showConfig           = flag.Bool("check-config", false, "仅校验配置文件后退出")
+		mutexProfileFraction = flag.Int("mutex-profile-fraction", 0, "互斥锁 profile 采样比例（0=关闭；诊断时通常设为 1）")
+		blockProfileRate     = flag.Int("block-profile-rate", 0, "阻塞 profile 采样率（纳秒，0=关闭；诊断时通常设为 1）")
 	)
 	flag.Parse()
+	// Keep the existing gateway default while honoring deployment GC tuning.
+	if _, configured := os.LookupEnv("GOGC"); !configured {
+		debug.SetGCPercent(400)
+	}
 
 	if *showVersion {
 		fmt.Println("RouteCache Gateway", version)
@@ -92,12 +100,29 @@ func run() error {
 		fmt.Printf("配置校验通过: %s（模型数 %d）\n", *configPath, len(cfg.Models))
 		return nil
 	}
+	if *mutexProfileFraction < 0 || *blockProfileRate < 0 {
+		return errors.New("profile sampling rates must be non-negative")
+	}
+	if *mutexProfileFraction > 0 {
+		runtime.SetMutexProfileFraction(*mutexProfileFraction)
+	}
+	if *blockProfileRate > 0 {
+		runtime.SetBlockProfileRate(*blockProfileRate)
+	}
 
 	if *listenAddr != "" {
 		cfg.Server.Listen = *listenAddr
 	}
 
-	logger := accesslog.New(os.Stdout, accesslog.ParseLevel(cfg.Logging.Level))
+	// Batch access logs off the request path. accesslog itself stays synchronous;
+	// only the process writer returns before the console syscall.
+	logWriter := newAsyncLogWriter(os.Stdout)
+	defer func() {
+		if err := logWriter.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "gateway access log flush failed: %v\n", err)
+		}
+	}()
+	logger := accesslog.New(logWriter, accesslog.ParseLevel(cfg.Logging.Level))
 
 	// 依赖装配：适配器与选择器都通过接口注入，
 	// 便于替换为动态调度器、或在前后插入缓存编排器。
@@ -108,7 +133,18 @@ func run() error {
 	if cfg.Upstream.ResponseHeaderTimeoutMS > 0 {
 		upstreamHeaderTimeout = time.Duration(cfg.Upstream.ResponseHeaderTimeoutMS) * time.Millisecond
 	}
-	adapter := backend.NewHTTPAdapterWithTimeout(upstreamHeaderTimeout)
+	// Unset pool sizes used to fall through to 512/64. At 5000 RPS a single
+	// HTTP/1.1 upstream finishes more connections than that idle cap can hold,
+	// so the next wave pays a dial on the TTFT tail. Explicit config still wins.
+	idleConns := cfg.Upstream.MaxIdleConns
+	idlePerHost := cfg.Upstream.MaxIdleConnsPerHost
+	if idleConns <= 0 {
+		idleConns = 8192
+	}
+	if idlePerHost <= 0 {
+		idlePerHost = 2048
+	}
+	adapter := backend.NewHTTPAdapterWithHTTP2(upstreamHeaderTimeout, idleConns, idlePerHost, cfg.Upstream.MaxConnsPerHost, cfg.Upstream.UnencryptedHTTP2)
 	handler := api.New(cfg, logger, adapter, routing.NewWeightedRoundRobin())
 	// 记录配置文件路径，使 /admin/reload 能热加载模型拓扑。
 	// 未传 -config 时为空，热加载接口会明确说明不可用，而不是悄悄失败。
@@ -309,6 +345,12 @@ func run() error {
 		cacheOpts.L2Addr = cfg.Cache.L2.RedisAddr
 		cacheOpts.L2Password = cfg.Cache.L2.RedisPassword
 		cacheOpts.L2DB = cfg.Cache.L2.RedisDB
+		// 连接池与超时：0 原样传下去，由 M8 的兜底默认值接管
+		// （这样"不写新键的旧配置"与改动前的行为完全一致）。
+		cacheOpts.L2PoolSize = cfg.Cache.L2.RedisPoolSize
+		cacheOpts.L2MinIdleConns = cfg.Cache.L2.RedisMinIdleConns
+		cacheOpts.L2DialTimeout = time.Duration(cfg.Cache.L2.RedisDialTimeoutMS) * time.Millisecond
+		cacheOpts.L2ReadTimeout = time.Duration(cfg.Cache.L2.RedisReadTimeoutMS) * time.Millisecond
 		if cfg.Cache.L2.LockTTLSeconds > 0 {
 			// 跨副本领导者锁的租约：持有者崩溃后，该键最多被阻塞这么久
 			// 就能被其他副本接手。
@@ -361,7 +403,7 @@ func run() error {
 				},
 				Embedding:   cache.SemanticServiceOptions{Endpoint: l3.Embedding.Endpoint, Model: l3.Embedding.Model, APIKey: l3.Embedding.APIKey, Timeout: time.Duration(l3.Embedding.TimeoutMS) * time.Millisecond},
 				Reranker:    cache.SemanticServiceOptions{Endpoint: l3.Reranker.Endpoint, Model: l3.Reranker.Model, APIKey: l3.Reranker.APIKey, Timeout: time.Duration(l3.Reranker.TimeoutMS) * time.Millisecond},
-				VectorStore: cache.SemanticVectorStoreOptions{Driver: l3.VectorStore.Driver, Address: l3.VectorStore.Address, Collection: l3.VectorStore.Collection, APIKey: l3.VectorStore.APIKey},
+				VectorStore: cache.SemanticVectorStoreOptions{Driver: l3.VectorStore.Driver, Address: l3.VectorStore.Address, Collection: l3.VectorStore.Collection, APIKey: l3.VectorStore.APIKey, SearchConcurrency: l3.VectorStore.SearchConcurrency},
 				Stage1:      l3Stage1Opts,
 				Tuning:      l3TuningOpts,
 			}
@@ -432,6 +474,15 @@ func run() error {
 		ReadHeaderTimeout: time.Duration(cfg.Server.ReadHeaderTimeoutMS) * time.Millisecond,
 		Handler:           handler.Handler(),
 	}
+	if cfg.Server.UnencryptedHTTP2 {
+		srv.Protocols = new(http.Protocols)
+		srv.Protocols.SetHTTP1(true)
+		srv.Protocols.SetHTTP2(true)
+		srv.Protocols.SetUnencryptedHTTP2(true)
+	}
+	if cfg.Server.HTTP2MaxConcurrentStreams > 0 {
+		srv.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: cfg.Server.HTTP2MaxConcurrentStreams}
+	}
 
 	api.PrintStartupBanner(cfg, cfg.Server.Listen)
 	logger.Info("gateway_started", map[string]any{
@@ -453,6 +504,11 @@ func run() error {
 		return fmt.Errorf("HTTP 服务异常退出: %w", err)
 	case <-ctx.Done():
 		logger.Info("gateway_stopping", map[string]any{"reason": "收到退出信号"})
+	}
+	if handler.Cache() != nil {
+		// Live fanout producers have flight-owned contexts; stop them explicitly
+		// before HTTP shutdown waits for their subscriber handlers.
+		handler.Cache().CancelFlights()
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -928,6 +984,7 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 	// **测量但不决策**——`weighted_cost` 下照常采集单元格样本并写进
 	// `?explain=`，而"按预测耗时与按档预算选点"的那半段永远跑不到。
 	applyServiceCurveConfig(&sc, cfg.Routing.ServiceCurve)
+	applyPredictionGuardConfig(&sc, cfg.Routing.PredictionGuard)
 
 	estimator := estimate.New()
 	sched, err := routing.NewScheduler(sc, reg, estimator)
@@ -982,7 +1039,8 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 		// 这一行是本次把该策略接上 YAML 的必要配套：M7 的
 		// `normalizeServiceCurveConfig` 会把 0 补成默认值，
 		// 因此"配了 0.70 结果生效 0.80"这类事只有读生效值才能发现。
-		"service_curve": sc.ServiceCurve.ServiceCurveDescription(sc.Strategy),
+		"service_curve":    sc.ServiceCurve.ServiceCurveDescription(sc.Strategy),
+		"prediction_guard": predictionGuardDescription(sc.PredictionGuard),
 	})
 
 	colCfg := collector.DefaultConfig()
@@ -1159,6 +1217,9 @@ func applyServiceCurveConfig(sc *routing.Config, c config.RoutingServiceCurveCon
 	if sc == nil {
 		return
 	}
+	sc.ServiceCurve.DecodeLoadMode = c.DecodeLoadMode
+	sc.ServiceCurve.DecodeExposureTraining = c.DecodeExposureTraining
+	sc.ServiceCurve.TTFTQueueMode = c.TTFTQueueMode
 	if c.WindowSamples > 0 {
 		sc.ServiceCurve.WindowSamples = c.WindowSamples
 	}
@@ -1206,6 +1267,53 @@ func applyServiceCurveConfig(sc *routing.Config, c config.RoutingServiceCurveCon
 	if c.TieEpsilon != nil {
 		sc.ServiceCurve.TieEpsilon = *c.TieEpsilon
 	}
+}
+
+// applyPredictionGuardConfig copies M0's frozen shadow parameters into M7.
+func applyPredictionGuardConfig(sc *routing.Config, c config.RoutingPredictionGuardConf) {
+	if sc == nil {
+		return
+	}
+	pg := routing.DefaultPredictionGuardConfig()
+	pg.Enabled = c.Enabled
+	if c.Mode != "" {
+		pg.Mode = c.Mode
+	}
+	if c.WindowSamples > 0 {
+		pg.WindowSamples = c.WindowSamples
+	}
+	if c.WindowTTLMS > 0 {
+		pg.WindowTTLMS = c.WindowTTLMS
+	}
+	if c.MinSamples > 0 {
+		pg.MinSamples = c.MinSamples
+	}
+	if c.UnderestimateQuantile > 0 {
+		pg.UnderestimateQuantile = c.UnderestimateQuantile
+	}
+	if c.FallbackUnderestimateMS > 0 {
+		pg.FallbackUnderestimateMS = c.FallbackUnderestimateMS
+	}
+	if c.StaleAfterMS > 0 {
+		pg.StaleAfterMS = c.StaleAfterMS
+	}
+	if c.StalePenaltyMS > 0 {
+		pg.StalePenaltyMS = c.StalePenaltyMS
+	}
+	if c.UncertaintyMS > 0 {
+		pg.UncertaintyMS = c.UncertaintyMS
+	}
+	pg.WeightedCostMaxDelta = c.WeightedCostMaxDelta
+	pg.WeightedTPOTMaxRatio = c.WeightedTPOTMaxRatio
+	pg.WeightedInflightMax = c.WeightedInflightMax
+	sc.PredictionGuard = pg
+}
+
+func predictionGuardDescription(c routing.PredictionGuardConfig) string {
+	if !c.Enabled {
+		return "off"
+	}
+	return fmt.Sprintf("enabled(mode=%s,window=%d,ttl=%dms,min_samples=%d,q=%.2f,fallback=%.1fms,stale_after=%dms,stale_penalty=%.1fms,uncertainty=%.1fms,weighted_cost_max_delta=%.4f,weighted_tpot_max_ratio=%.4f,weighted_inflight_max=%d)", c.Mode, c.WindowSamples, c.WindowTTLMS, c.MinSamples, c.UnderestimateQuantile, c.FallbackUnderestimateMS, c.StaleAfterMS, c.StalePenaltyMS, c.UncertaintyMS, c.WeightedCostMaxDelta, c.WeightedTPOTMaxRatio, c.WeightedInflightMax)
 }
 
 // toRoutingWeights 把 M0 的权重结构转成 M7 的权重结构。

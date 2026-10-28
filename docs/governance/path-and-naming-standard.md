@@ -45,6 +45,7 @@
 - 配置键：小写 snake_case；环境变量：大写 snake case。
 - 文档：`topic-purpose-vX.Y.md` 或 `yyyy-mm-dd-topic.md`；不要使用“最终版”“新建文件”“测试”等模糊名称。
 - 实验：`exp-YYYYMMDD-NN-short-name`，汇总结果必须对应实验编号。
+- 例外（只适用于**既有**内容）：`README.md`、`AGENTS.md`、`INTERFACES.md`、`CLAUDE.md` 等社区惯用名，以及已存在并已被报告或索引引用的目录（例如 `experiments/` 下早期的大写实验目录 `MOCK-*`、`ROUTING-*`、`ROUTECACHE-*`）保留原名；**不为统一大小写批量重命名既有文件与目录**。以上规则只约束新建。
 
 ## 路径实现示例
 

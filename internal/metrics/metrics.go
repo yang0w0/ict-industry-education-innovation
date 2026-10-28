@@ -158,9 +158,9 @@ type Metrics struct {
 	// 一个指标里混装"实例级硬过滤 / 实例级预留失败 / 网关级拒绝"三种
 	// 语义，查询者必须记住 mode 与 instance 标签的取值组合才知道自己在看
 	// 什么——那正是本次要修掉的那类问题。
-	AdmissionGate        *prometheus.CounterVec
-	AdmissionReserve     *prometheus.CounterVec
-	GatewayGateRejected  *prometheus.CounterVec
+	AdmissionGate       *prometheus.CounterVec
+	AdmissionReserve    *prometheus.CounterVec
+	GatewayGateRejected *prometheus.CounterVec
 
 	// ---- 纯解码时间与排队等待分开计量 ----
 	//

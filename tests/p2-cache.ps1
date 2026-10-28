@@ -138,7 +138,7 @@ Check "带 tools 的请求为 BYPASS" ((CacheStatus $w1) -eq 'BYPASS') "实际 $
 
 # --- 6. 敏感内容不缓存 ---
 Write-Host "`n[6] 敏感内容必须不缓存（安全）" -ForegroundColor Yellow
-$sensitive = "请帮我记住这个密钥 api_key=sk-abcdefghijklmnop1234 后面要用"
+$sensitive = "请帮我记住这个密钥 api_key=sk-submission-demo 后面要用"
 $v1 = Invoke-Chat -Content $sensitive -Extra @{ temperature = 0 }
 Check "含密钥的请求为 BYPASS" ((CacheStatus $v1) -eq 'BYPASS') "实际 $(CacheStatus $v1)（若为 MISS 说明敏感数据被写入缓存）"
 

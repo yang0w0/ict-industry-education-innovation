@@ -49,3 +49,5 @@ go test ./tools/structurecheck/
 - 仓库内路径从已确定的项目根解析；项目外路径从 `MAAS_GATEWAY_ARTIFACTS_ROOT` 等绝对路径环境变量取，并在启动时校验。
 - Python 工具不导入 `internal`，只依赖 `documents/requirements.txt` 里钉死版本的包，装在隔离的 Python 3.11 环境。
 - 产物写到仓库外的绝对制品目录或被 Git 忽略的目录，**不提交原始大文件**。
+
+本分支的性能辅助脚本位于 `performance/`；最新实验与边界见 [最新汇总](../docs/experiments/latest-20261028/README.md)。

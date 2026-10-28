@@ -95,7 +95,7 @@ const (
 	stage1Candidates
 )
 
-// stage1Plan 是第一阶段的输出。它**不含答案、不含向量**，只含候选的 point id。
+// stage1Plan 不含答案或向量；唯一候选可携带供第二阶段重排的文本元数据。
 type stage1Plan struct {
 	Verdict stage1Verdict
 	// Reason 是 definite_miss 的终结原因（对应 SemanticStats.Rejections 的键）。
@@ -103,16 +103,27 @@ type stage1Plan struct {
 	// ReasonCode 是同一个原因的数组下标，供 semanticRejections 计数。
 	ReasonCode int
 	// CandidateIDs 是第二阶段的候选收窄集合（可为空 = 不限制）。
-	CandidateIDs []string
+	CandidateIDs   []string
+	RerankDocument *semanticEntry
 	// Elapsed 是第一阶段的本地耗时，用于分阶段延迟统计。
 	Elapsed time.Duration
 }
 
 type indexedEntry struct {
-	id    string
-	fence string
-	slots map[string]string
-	keys  map[string]struct{}
+	id       string
+	fence    string
+	slots    map[string]string
+	keys     map[string]struct{}
+	question string
+	evidence string
+}
+
+type stage1FirstSlotGroup struct {
+	fence, negation string
+}
+
+type stage1FirstSlotCounts struct {
+	total, present int
 }
 
 // semanticIndex 是 L3 第一阶段的本地索引：**只保存键、关键词、槽位与 metadata**，
@@ -127,16 +138,18 @@ type semanticIndex struct {
 	byFence     map[string]map[string]struct{}
 	byKey       map[string]map[string]struct{}
 	bySlot      map[string]map[string]struct{}
+	firstSlots  map[stage1FirstSlotGroup]stage1FirstSlotCounts
 	order       []string
 }
 
 func newSemanticIndex(opts Stage1Options) *semanticIndex {
 	return &semanticIndex{
-		opts:    opts,
-		entries: make(map[string]indexedEntry),
-		byFence: make(map[string]map[string]struct{}),
-		byKey:   make(map[string]map[string]struct{}),
-		bySlot:  make(map[string]map[string]struct{}),
+		opts:       opts,
+		entries:    make(map[string]indexedEntry),
+		byFence:    make(map[string]map[string]struct{}),
+		byKey:      make(map[string]map[string]struct{}),
+		bySlot:     make(map[string]map[string]struct{}),
+		firstSlots: make(map[stage1FirstSlotGroup]stage1FirstSlotCounts),
 	}
 }
 
@@ -257,10 +270,12 @@ func (x *semanticIndex) add(e semanticEntry) {
 		return
 	}
 	entry := indexedEntry{
-		id:    e.ID,
-		fence: semanticFenceKey(e),
-		slots: e.Slots,
-		keys:  stage1IndexKeys(e.Question + "\n" + e.Evidence),
+		id:       e.ID,
+		fence:    semanticFenceKey(e),
+		slots:    cloneStringMap(e.Slots),
+		keys:     stage1IndexKeys(e.Question + "\n" + e.Evidence),
+		question: e.Question,
+		evidence: e.Evidence,
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -270,8 +285,12 @@ func (x *semanticIndex) add(e semanticEntry) {
 		oldest := x.order[0]
 		x.order = x.order[1:]
 		x.removeLocked(oldest)
+		// The vector store still contains the evicted entry. This index can no
+		// longer prove that no compatible candidate exists.
+		x.ready = false
 	}
 	x.entries[entry.id] = entry
+	x.updateFirstSlotCounts(entry, 1)
 	x.order = append(x.order, entry.id)
 	stage1AddTo(x.byFence, entry.fence, entry.id)
 	for k := range entry.keys {
@@ -282,8 +301,8 @@ func (x *semanticIndex) add(e semanticEntry) {
 			stage1AddTo(x.bySlot, stage1SlotFingerprint(kind, value), entry.id)
 		}
 	}
-	x.ready = true
-	x.refreshedAt = time.Now()
+	// A local write neither completes a cold/truncated snapshot nor refreshes
+	// the age of observations made by other replicas.
 }
 
 func (x *semanticIndex) removeLocked(id string) {
@@ -292,6 +311,7 @@ func (x *semanticIndex) removeLocked(id string) {
 		return
 	}
 	delete(x.entries, id)
+	x.updateFirstSlotCounts(entry, -1)
 	for i, v := range x.order {
 		if v == id {
 			x.order = append(x.order[:i], x.order[i+1:]...)
@@ -309,6 +329,25 @@ func (x *semanticIndex) removeLocked(id string) {
 	}
 }
 
+// These counts cover only the first slot rule, before any other slot can
+// determine semanticSlotMismatch. Later intersections keep the original scan.
+func (x *semanticIndex) updateFirstSlotCounts(entry indexedEntry, delta int) {
+	if len(semanticSlotRules) == 0 {
+		return
+	}
+	group := stage1FirstSlotGroup{entry.fence, entry.slots[string(slotNegation)]}
+	counts := x.firstSlots[group]
+	counts.total += delta
+	if _, present := entry.slots[string(semanticSlotRules[0].kind)]; present {
+		counts.present += delta
+	}
+	if counts.total == 0 {
+		delete(x.firstSlots, group)
+	} else {
+		x.firstSlots[group] = counts
+	}
+}
+
 // load 用一份完整快照替换索引内容。它由启动期与周期刷新调用（见 semanticStore
 // 的可选 Load 能力）。失败时**不**改变 ready：宁可让第一阶段持续升级到第二阶段，
 // 也不能用一份不完整的索引去判「确定无候选」。
@@ -316,17 +355,21 @@ func (x *semanticIndex) load(entries []semanticEntry) {
 	if x == nil {
 		return
 	}
-	x.mu.Lock()
-	x.entries = make(map[string]indexedEntry, len(entries))
-	x.byFence = make(map[string]map[string]struct{})
-	x.byKey = make(map[string]map[string]struct{})
-	x.bySlot = make(map[string]map[string]struct{})
-	x.order = x.order[:0]
-	x.ready = false
-	x.mu.Unlock()
+	// Build off the request path's lock, then publish one complete snapshot.
+	// Queries retain the old snapshot until every new posting is available.
+	next := newSemanticIndex(x.opts)
 	for _, e := range entries {
-		x.add(e)
+		next.add(e)
 	}
+	// A full page can be a truncated store snapshot. Without proof that all
+	// entries were loaded, escalation is the only safe plan.
+	next.ready = x.opts.IndexMaxEntries <= 0 || len(entries) < x.opts.IndexMaxEntries
+	next.refreshedAt = time.Now()
+	x.mu.Lock()
+	x.entries, x.byFence, x.byKey, x.bySlot = next.entries, next.byFence, next.byKey, next.bySlot
+	x.firstSlots = next.firstSlots
+	x.order, x.ready, x.refreshedAt = next.order, next.ready, next.refreshedAt
+	x.mu.Unlock()
 }
 
 func (x *semanticIndex) reset() {
@@ -338,6 +381,7 @@ func (x *semanticIndex) reset() {
 	x.byFence = make(map[string]map[string]struct{})
 	x.byKey = make(map[string]map[string]struct{})
 	x.bySlot = make(map[string]map[string]struct{})
+	x.firstSlots = make(map[stage1FirstSlotGroup]stage1FirstSlotCounts)
 	x.order = nil
 	x.ready = false
 	x.refreshedAt = time.Time{}
@@ -403,17 +447,30 @@ func (x *semanticIndex) plan(q semanticEntry) stage1Plan {
 		}
 		ids := x.bySlot[stage1SlotFingerprint(kind, value)]
 		if len(ids) == 0 {
-			code := x.dominantSlotReason(restricted, q, start)
+			code := x.emptySlotReason(restricted, q, kind, start)
 			return stage1Plan{Verdict: stage1DefiniteMiss, Reason: semanticReasonNames[code], ReasonCode: code, Elapsed: time.Since(start)}
 		}
-		next := make(map[string]struct{}, len(ids))
-		for id := range ids {
-			if _, ok := restricted[id]; ok {
+		// The maintained polarity count proves the entire fence already matches.
+		// Keep the read-only fence bucket instead of copying it on every lookup.
+		if kind == string(slotNegation) && (value == "false" || value == "true") &&
+			x.firstSlots[stage1FirstSlotGroup{semanticFenceKey(q), value}].total == len(bucket) {
+			if x.opts.LocalBudget > 0 && time.Since(start) > x.opts.LocalBudget {
+				return stage1Plan{Verdict: stage1Escalate, Reason: "local_budget", Elapsed: time.Since(start)}
+			}
+			continue
+		}
+		small, large := ids, restricted
+		if len(small) > len(large) {
+			small, large = large, small
+		}
+		next := make(map[string]struct{}, len(small))
+		for id := range small {
+			if _, ok := large[id]; ok {
 				next[id] = struct{}{}
 			}
 		}
 		if len(next) == 0 {
-			code := x.dominantSlotReason(restricted, q, start)
+			code := x.emptySlotReason(restricted, q, kind, start)
 			return stage1Plan{Verdict: stage1DefiniteMiss, Reason: semanticReasonNames[code], ReasonCode: code, Elapsed: time.Since(start)}
 		}
 		restricted = next
@@ -428,8 +485,12 @@ func (x *semanticIndex) plan(q semanticEntry) stage1Plan {
 		if len(ids) == 0 {
 			continue
 		}
-		for id := range ids {
-			if _, ok := restricted[id]; ok {
+		small, large := ids, restricted
+		if len(small) > len(large) {
+			small, large = large, small
+		}
+		for id := range small {
+			if _, ok := large[id]; ok {
 				hits[id] = struct{}{}
 			}
 		}
@@ -468,7 +529,33 @@ func (x *semanticIndex) plan(q semanticEntry) stage1Plan {
 	}
 	// 候选顺序必须确定：map 迭代顺序随机，会污染可复现的对比实验。
 	sort.Strings(keep)
-	return stage1Plan{Verdict: stage1Candidates, CandidateIDs: keep, Elapsed: time.Since(start)}
+	plan := stage1Plan{Verdict: stage1Candidates, CandidateIDs: keep}
+	if len(keep) == 1 {
+		entry := x.entries[keep[0]]
+		plan.RerankDocument = &semanticEntry{ID: entry.id, Question: entry.question, Evidence: entry.evidence, TenantScope: q.TenantScope, ModelScope: q.ModelScope, RevisionScope: q.RevisionScope, KnowledgeScope: q.KnowledgeScope, ConstraintScope: q.ConstraintScope, ExtraScope: q.ExtraScope, PromptScope: q.PromptScope}
+	}
+	if x.opts.LocalBudget > 0 && time.Since(start) > x.opts.LocalBudget {
+		return stage1Plan{Verdict: stage1Escalate, Reason: "local_budget", Elapsed: time.Since(start)}
+	}
+	plan.Elapsed = time.Since(start)
+	return plan
+}
+
+func (x *semanticIndex) emptySlotReason(set map[string]struct{}, q semanticEntry, kind string, start time.Time) int {
+	negation := q.Slots[string(slotNegation)]
+	if len(semanticSlotRules) > 0 && kind == string(semanticSlotRules[0].kind) && semanticSlotRules[0].oneSided && negation != "" {
+		// This intersection is already proven empty. Negation is the sole
+		// preceding restriction, so every surviving entry either lacks this
+		// first slot or asserts a different value. Count both causes exactly.
+		counts := x.firstSlots[stage1FirstSlotGroup{semanticFenceKey(q), negation}]
+		if counts.total == len(set) && counts.total > 0 {
+			var tally [semanticReasonCount]int
+			tally[semanticReasonSlotConflict] = counts.present
+			tally[semanticReasonMissingSlot] = counts.total - counts.present
+			return dominantRejectReason(tally)
+		}
+	}
+	return x.dominantSlotReason(set, q, start)
 }
 
 // dominantSlotReason 在「交集已被某个槽位打成空」时，对上一轮存活集合给出
@@ -642,23 +729,28 @@ type semanticStageStats struct {
 	tooBroad     atomic.Int64
 	localBudget  atomic.Int64
 	// 第二阶段
-	stage2Runs atomic.Int64
-	narrowed   atomic.Int64
-	unnarrowed atomic.Int64
+	stage2Runs           atomic.Int64
+	narrowed             atomic.Int64
+	unnarrowed           atomic.Int64
+	speculationStarted   atomic.Int64
+	speculationReused    atomic.Int64
+	speculationDiscarded atomic.Int64
 	// 分阶段延迟（有界样本，单位：微秒 / 毫秒）
-	stage1US []int64
-	embedMS  []int64
-	vectorMS []int64
-	rerankMS []int64
-	mu       sync.Mutex
+	stage1US                                      []int64
+	embedMS                                       []int64
+	vectorMS                                      []int64
+	rerankMS                                      []int64
+	stage1Next, embedNext, vectorNext, rerankNext int
+	mu                                            sync.Mutex
 }
 
 const semanticLatencySamples = 2048
 
-func observeRing(ring *[]int64, v int64) {
+func observeRing(ring *[]int64, next *int, v int64) {
 	if len(*ring) == semanticLatencySamples {
-		copy(*ring, (*ring)[1:])
-		*ring = (*ring)[:semanticLatencySamples-1]
+		(*ring)[*next] = v
+		*next = (*next + 1) % semanticLatencySamples
+		return
 	}
 	*ring = append(*ring, v)
 }

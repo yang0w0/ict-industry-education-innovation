@@ -171,8 +171,10 @@ func TestApplyTopologyDeclarative(t *testing.T) {
 // 若不幂等，每次调用都会"重建"实例并重置 EWMA，让调度器持续看到冷节点。
 func TestApplyTopologyIsIdempotent(t *testing.T) {
 	reg := testRegistry()
+	model := mkModel("m1", mkEP("e1", "http://127.0.0.1:9001"), mkEP("e2", "http://127.0.0.1:9002"))
+	model.BackendModel = "b1"
 	topo := []config.ModelConfig{
-		mkModel("m1", mkEP("e1", "http://127.0.0.1:9001"), mkEP("e2", "http://127.0.0.1:9002")),
+		model,
 	}
 
 	first := reg.ApplyTopology(topo)
@@ -185,6 +187,55 @@ func TestApplyTopologyIsIdempotent(t *testing.T) {
 	if !second.Empty() {
 		t.Errorf("重复应用同一拓扑应无变更，实际 %+v —— "+
 			"非幂等会让每次热加载都重置实例状态", second)
+	}
+}
+
+func TestPredictionIdentityGenerationFollowsBackendLifecycle(t *testing.T) {
+	reg := testRegistry()
+	model := config.ModelConfig{
+		Name: "m1", BackendModel: "engine-a", CacheRevision: "weights-r1", MaxContext: 32768,
+		Endpoints: []config.EndpointConfig{mkEP("e1", "http://127.0.0.1:9001"), mkEP("e2", "http://127.0.0.1:9002")},
+	}
+	reg.ApplyTopology([]config.ModelConfig{model})
+	initial := reg.Get("e1").Snapshot()
+	if initial.IdentityGeneration == 0 || initial.BackendModel != "engine-a" || initial.Revision != "weights-r1" {
+		t.Fatalf("missing backend identity snapshot: %+v", initial)
+	}
+
+	reg.ApplyTopology([]config.ModelConfig{model})
+	if got := reg.Get("e1").Snapshot().IdentityGeneration; got != initial.IdentityGeneration {
+		t.Fatalf("unchanged reload changed identity generation: %d -> %d", initial.IdentityGeneration, got)
+	}
+
+	changed := model
+	changed.Endpoints = append([]config.EndpointConfig(nil), model.Endpoints...)
+	changed.Endpoints[0].URL = "http://127.0.0.1:9101"
+	reg.ApplyTopology([]config.ModelConfig{changed})
+	urlGeneration := reg.Get("e1").Snapshot().IdentityGeneration
+	if urlGeneration == initial.IdentityGeneration {
+		t.Fatal("URL change must advance backend identity generation")
+	}
+
+	changed.BackendModel = "engine-b"
+	reg.ApplyTopology([]config.ModelConfig{changed})
+	modelGeneration := reg.Get("e1").Snapshot().IdentityGeneration
+	if modelGeneration == urlGeneration {
+		t.Fatal("backend model change must advance backend identity generation")
+	}
+
+	changed.CacheRevision = "weights-r2"
+	reg.ApplyTopology([]config.ModelConfig{changed})
+	revisionGeneration := reg.Get("e1").Snapshot().IdentityGeneration
+	if revisionGeneration == modelGeneration {
+		t.Fatal("revision change must advance backend identity generation")
+	}
+
+	reg.RemoveEndpoint("e1")
+	changed.Endpoints = []config.EndpointConfig{changed.Endpoints[0], changed.Endpoints[1]}
+	reg.UpsertModel(changed)
+	readded := reg.Get("e1").Snapshot()
+	if readded.IdentityGeneration == revisionGeneration {
+		t.Fatal("delete and re-register must start a new identity generation")
 	}
 }
 

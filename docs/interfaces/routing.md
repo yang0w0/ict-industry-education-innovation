@@ -30,6 +30,38 @@
 
 ## 对外接口
 
+调度快照在集群基准计算后可就地压缩为硬过滤候选；启用亲和覆盖时保留完整原始快照供中位数计算。准入依次尝试首选及其余原排序候选，不复制完整评分数组。ETA 有效性表仅在预计完成时间策略分配，Contribution 仍保留全部 11 项。成本算术、随机序列、保护、错误及指标语义不变。
+
+原子准入按首选实例、其余候选原成本顺序尝试，不复制完整诊断行构造回退数组；候选证据、随机抽签、实际派发与预算语义保持。
+
+
+`AffinityFromKey` 是可选扩展接口：`AffinityFromKey(model, instanceID, prefixKey string) float64`。支持它的亲和提供方可复用同一决策中由 `PrefixKeyProvider` 生成的前缀键；不支持或键为空时回退既有 `Affinity(body)`。前缀定义仍由M9决定。关闭热点份额控制时只为既有亲和查询复用键，不启用热点控制。
+
+Pick/Explain 按同一次配置与调度预留/派发份额快照评分，准入提交仍检查实时计数。M4 `StatsFromViews` 聚合完整模型快照；PickExcluding 只排除候选，不改变集群统计口径。
+
+### TTFT 排队阶段模型（登记需求，2026-10-02）
+
+新增需求：在 `service_curve` 策略下，首字排队等待与纯 Prefill 分开预测。M11 只能在所选实例的响应结束阶段观测到后端返回的实际 queue/prefill 阶段毫秒，并通过 `ServiceObservation` 回传；该样本只允许更新后续请求的校准状态，严禁回写或影响产生该样本的当前请求决策。M7 线上输入仅限当前候选的有效等待压力、网关预留账本、已完成响应阶段样本和现有输入长度估计；不得读取 Mock 场景、seed、profile、未来 trace 或离线 stage 日志。
+
+queue 预测使用选择时的投影在途压力 `p`（活跃 decode + gateway/backend pending + 本请求）。observed 曲线使用近期有效阶段样本，在可辨识的容量阈值两侧拟合 `predicted_queue_ms = slope × max(0, p − knee_pressure)`；knee 与 slope 均从该实例 × 输出档位的线上先前样本推导，不读 profile、场景、seed 或未来信息。窗口按现有 `window_samples` / `window_ttl_ms` 管理；样本数未达 `min_samples`、未见到零等待与正等待两侧、或信号过期时，使用冻结的 knee×TPOT 回退并标低置信度。`observed_shadow` 计算并记录同一曲线，但选路仍使用 legacy queue。Prefill 是每实例独立的信号，使用阶段实测 `prefill_ms / M6估算promptTokens` 历史 EWMA × 本请求 M6 输入估算 token 数；解码负载与输出档位不进入 Prefill。legacy 与两种 observed queue 模式共用此 Prefill 估计；不从总 TTFT 反推阶段值。输入长度只进入 Prefill，输出档位只分组 queue 校准；解码预测、公式、预算、候选排序与 tie 规则不变。分阶段预测及来源/有效性加入决策证据，便于逐请求误差核对。
+
+适用条件：仅在阶段信息有明确来源、单位为毫秒、阶段有效且样本年龄/样本量满足配置条件时校准；阶段缺失、错误、取消、不完整或陈旧时跳过样本并降低置信度，原策略回退路径照常生效。主要失败判据是阶段预测误差未改善或异构三次重复未能全部改善相对 `weighted_cost` 的 TTFT P99，或生成 TPOT P99 退化超过预登记 5%。
+
+| 新观测字段 | 来源 | 单位 | 有效性与生命周期 |
+| --- | --- | --- | --- |
+| `StageQueueWaitMS` | 可选上游响应阶段头；Mock 在 queue 与 prefill 完成后发送；只用于后续请求校准 | ms，后端单调时钟计量的墙钟持续时间 | queue 阶段有效且有限非负；缺失/非法不当作 0 |
+| `StagePrefillMS` | 同一阶段头中的 prefill wall | ms，墙钟持续时间；归一后 `ms/M6 estimated prompt token` | queue/prefill 阶段完整且有限非负；不由总 TTFT 相减得到 |
+
+### `ServiceObservation` 新增字段
+
+| 字段 | 类型 | 语义 |
+| --- | --- | --- |
+| `StageQueueWaitMS` | `float64` | 可选的实际后端排队等待；只在完整有效阶段响应存在时提供，否则不训练 |
+| `StagePrefillMS` | `float64` | 可选的实际纯 Prefill 毫秒；对应本请求 M6 `PromptTokens`，只校准后续请求 |
+| `QueuePressureAtDecision` | `float64` | 选路时从候选记录复制的投影在途压力；后续与实测 queue ms 配对拟合 |
+| `StageTimingValid` | `bool` | 阶段头校验成功且请求完整结束；false 时所有 stage 数值均忽略 |
+| `DecodeExposure` | `DecodeLoadExposure` | M11 在每个首字可见内容事件采集的固定容量、毫秒加权阶段直方图；全部在途、等待、Prefill、Decode 各自独立有效，校准只用覆盖率 ≥80% 的全部在途直方图 P95 |
+
 ### 构造与配置
 
 | 接口 | 语义 |
@@ -58,6 +90,7 @@
 | `ContextSafetyMarginTokens` | 128 | 上下文容量的安全余量 |
 | `ContextHardRatio` | 0.90 | 上下文硬过滤比例：请求需求 / 实例上限超过它即剔除 |
 | `Strategy` | `"weighted_cost"` | 调度策略名：`weighted_cost`（既有加权评分）/ `estimated_completion`（预计完成时间最短优先）/ `capacity_aware`（容量感知评分，见「容量感知评分」）。**空串等价于 `weighted_cost`** |
+| `ServiceCurve.TTFTQueueMode` | `legacy` | `legacy` 保持原 knee×TPOT 等待预测；`observed_shadow` 计算线上阶段 queue 曲线但不控制选路；`observed` 才启用该曲线控制 queue 预测。两种 observed 模式须有足够有效 stage 样本并观测到阈值两侧，否则使用原模型并降置信度。 |
 | `DecodeCapacity` | 4 | 单实例可并行高效 decode 的流数（配置基准）。预计排队时间公式的分母 |
 | `DefaultOutputTokens` | 256 | 请求未给出 `max_tokens` 时的保守输出长度估计 |
 | `MaxTokensScanBytes` | 262144 | 解析请求体 `max_tokens` 的体积上限（字节），超过则用默认输出长度 |
@@ -152,6 +185,8 @@ decode 项的冷启动偏置已由 `TPOTSource = cluster` 这一档处理：没�
 
 ### 核心方法
 
+2026-10-12：候选评分以标量按原顺序求和，再构造完整的11项诊断贡献表；不再从贡献 map 反读成本。新鲜 TTFT/TPOT/prefill 中位数在候选数不超过64时使用调用私有的栈缓冲，超过64时按实际候选数分配；64只是临时空间的优化分界，不限制实例数量。样本有效性、陈旧回退、输入快照、成本舍入、全部策略、诊断字段和准入规则保持。
+
 | 方法 | 语义 |
 | --- | --- |
 | `Pick(model string, body []byte) (registry.InstanceView, *Decision, *Lease, error)` | 选一个实例 |
@@ -193,9 +228,13 @@ decode 项的冷启动偏置已由 `TPOTSource = cluster` 这一档处理：没�
 | `SetAffinityProvider(p AffinityProvider)` | 注入前缀亲和（M9） |
 | `SetWeights(w Weights) error` | 热改权重 |
 | `Weights() Weights` | 读当前权重 |
-| `SetLogDecisions(on bool)` | 决策日志开关 |
+| `SetLogDecisions(on bool)` | 决策日志开关，默认开启；关闭时 `Pick` / `PickExcluding` 省略各候选的 `DecisionInputs` 来源证据，保留完整 Contribution、评分/选点/预测标量、保护、拒绝和指标。`Explain` 保持既有完整诊断，不受此开关影响 |
 
 `Pick` 的返回值：
+
+每次 `Pick` / `Explain` 的各候选共用调用开始时已取得的配置快照，避免逐候选重复获取打分配置锁；完整评分分项、选点、保护和指标字段保留。原子准入仍在预留锁内读取实时计数，改为调用 M4 `LiveWorkSnapshot()` 一次读取在途请求、Token 工作量与活跃解码数；不使用早先的实例快照放宽准入。
+
+`routing.log_decisions: false` 经 M12 映射到 `SetLogDecisions(false)` 时，仅 `Pick` 的候选 `DecisionInputs` 为 nil；正常选点与准入回退两条成功路径都跳过该纯诊断链。开关在本次 Pick 起始的配置锁内读取，之后切换不会让同一次决策产生半份证据。默认/true 保留来源证据；Cost 的算术、舍入、Contribution 和全部业务指标均不改变。
 
 | 返回值 | 说明 |
 | --- | --- |
@@ -1625,6 +1664,39 @@ projected_decode_tokens   投影在途输出 Token（含本次预计输出）
 projected_active_streams  投影解码流数（含本次请求）
 ```
 
+### 解码工作量口径与受控切换
+
+`projected_decode_load` 是放大器的**输出工作量**，与 TPOT 的“毫秒/输出 Token”口径一致。默认 `decode_load_mode: legacy` 严格保留冻结源码中的历史观测占比和评分行为：
+
+```text
+legacy_output_share = completion_tokens / (prompt_estimate + completion_tokens)
+legacy_decode_backlog = window_mean(tokens_inflight × legacy_output_share) # frozen legacy scorer
+legacy_tokens_per_stream = legacy_decode_backlog / active_decode_streams
+legacy_load = legacy_decode_backlog + prompt_tokens + expected_output_tokens + context_safety_margin
+
+output_only_share = min(completion_tokens, expected_output_tokens)
+                   / (prompt_estimate + expected_output_tokens + context_safety_margin)
+output_only_decode_backlog = round((live_gateway_tokens + uncommitted_M7_reservations) × output_only_share)
+output_only_tokens_per_stream = output_only_decode_backlog / active_decode_streams
+output_only_load = output_only_decode_backlog + expected_output_tokens
+```
+
+未开始的 pending 流由实时 gateway 在途数减去 active decode 数估计，并与新鲜 backend waiting 数取较大值；两者重叠，不相加。后端指标超过 M7 新鲜期或标记陈旧时忽略。解码放大仍按模式选择历史或 output-only 投影；**所有模式的 TTFT 首字队列预测都用 `active_decode + pending + 本请求`**，避免 legacy 忽略尚未进入 decode 的 prefill/等待请求。这个投影仍用 service-curve decode knee 与预测 TPOT 作为单步等待估计；独立的 TTFT queue knee/slope 校准尚未实现，需以真实线上观测另行评估。
+
+`routing.service_curve.decode_load_mode` 默认为空（等同 `legacy`），提供独立实验开关：
+
+`decode_exposure_training` 是独立于 `decode_load_mode` 的校准开关。默认关闭；启用后，TPOT 拐点/斜率拟合直接使用 M11 请求解码期间的完整毫秒加权全部在途负载分布，且有效暴露须覆盖该请求解码墙钟的至少 80%。P95 仅作诊断读数。不足覆盖、陈旧/缺失的等待或 Prefill 信号分别保持无效；不得用请求完成时的在途快照替代。暴露记录为固定 0..31 与 32+ 直方图，按毫秒分段，携带各字段来源、阶段及起止时间，无请求正文或可变标签。启用时 `service_curve` 的 TPOT 预测也改用同单位的投影在途请求数；`weighted_cost` 与候选拥塞成本不变。
+
+| 模式 | 评分和选点 | 诊断 | 训练 |
+| --- | --- | --- | --- |
+| `legacy`（默认） | 历史占比、tokens-per-stream 和旧负载公式不变 | 现有字段 | 不变 |
+| `shadow` | 完全按 legacy 历史占比、tokens-per-stream 和评分选点 | 同一条窗口样本同时保留新旧占比；并列记录新旧 backlog、tokens-per-stream、负载、放大、最终 TPOT 预测及来源 | 每请求只写一次窗口，不重复训练或预留 |
+| `output_only` | 使用修正占比、tokens-per-stream 和 `output_only_load` | 保留完整新旧公式对照 | 每请求只写一次窗口 |
+
+`prompt_tokens` 与 `context_safety_margin` 在 `legacy` 下保持历史评分行为；在 `output_only` 的解码放大负载中不计入，但它们继续影响上下文容量、KV/准入工作量和 prefill/TTFT。M4 只提供包含输入、预计输出、安全余量的总在途工作量，窗口每条观测因此同时存储冻结历史占比 `completion/(prompt+completion)` 和修正占比 `min(completion,expectedOutput)/(promptEstimate+expectedOutput+safetyMargin)`。读取窗口或进入 shadow 不会追加观测。当前请求在 `Pick` 前尚未进入该窗口，因此只在相应负载里计一次输出估计。没有可用历史占比时积压按 0 处理；tokens-per-stream 没有有效在途流时回退到当前预计输出。shadow 的对照只读同一历史样本，不更新统计状态、不重复预留，也不改变选点。
+
+切换为 `output_only` 是独立的受控路由实验，默认关闭。它只替换解码放大器的历史分摊、每流工作量和工作量输入，不修改 knee、slope、并发、候选集合、缓存或 prediction guard。TTFT 队列流数另按上文统一投影。
+
 **服务曲线由每个实例的实时观测得到**，允许快慢实例有不同的拐点——
 这正是它区别于"一个集群级常数"的地方。
 
@@ -1643,6 +1715,8 @@ prefill_queue_wait = max(0, projected_active_streams − knee) × predicted_tpot
 # 它属于下面这一行，不属于上一行（见变更记录 2026-09-27 缺陷 F1）。
 predicted_decode_finish = (decode_backlog + expected_output_tokens) × predicted_tpot / parallelism
 ```
+
+`predicted_ttft` 的阶段定义是**请求到首个可见生成内容**。TTFT 服务曲线样本与后端 TTFT EWMA 必须使用该阶段；仅含 `delta.role` 等元数据的 SSE 帧不代表首内容，也不得开始 M7 TTFT/纯 decode 观测。访问日志中的兼容字段 `ttft_ms` 仍保留首 SSE 数据帧口径，比较预测时应使用 `first_visible_ttft_ms`。
 
 四条不能改的语义：
 
@@ -1697,6 +1771,9 @@ tpot_budget = 0.80 × baseline_pure_tpot_p99(tier)
    → DRR 赤字降序 → 派发份额升序 → 实例 ID 升序（保证可复现）
 ⑤ prefix affinity **只能软奖励，不得覆盖明显的 TPOT/TTFT 违约**
 ```
+
+以上默认使用 `predicted_ttft`。只有显式 `routing.prediction_guard.enabled=true, mode=enforce` 时，①.5、②、③ 与 TTFT slack/cost 使用 `conservative_ttft_ms`；原始预测仍单独保留在 `predicted_ttft_ms`。`mode: shadow` 完全沿用上面的原始预测选择。
+enforce 不扩大④ tie 集合；在该集合里进一步满足保守 TTFT 差 ≤ `uncertainty_ms` 且所有成员都有有效 per-backend `fresh`/未过期 `last` 容量时，才按容量 Token/s 抽取。其他情况执行冻结的④稳定次序。
 
 **①.5 为什么必须存在**：没有它时，只要快实例在某档只差 TPOT 一维，
 第 ② 步就一个候选都选不出来（实测两个实例上几乎每次决策都 `both_over_budget`），
@@ -1778,7 +1855,7 @@ prefix saving 只在第 ④ 步（同一集合内部）参与定序。
 | 接口 | 语义 |
 | --- | --- |
 | `StrategyServiceCurve` | 策略名常量 `"service_curve"`。**开关就是这个值**，本结构没有 `Enabled` |
-| `ServiceObservation` | **M7 的窗口入参**（M11 在流式收尾上报的事实）。它**不是** `DecodeObservation`（那个由 M11 拥有、是 `tpot_pure_ms` 的唯一计算源）；TPOT 部分的字段名与它逐字一致（`DecodeMS` / `CompletionTokens` / `TPOTPureMS` / `TPOTValid` / `TPOTReason`），M11 只做字段搬运，**不存在第二次计算** |
+| `ServiceObservation` | **M7 的窗口入参**（M11 在完整流结束时上报的事实）。服务曲线 TPOT 的字段不再复用交付窗口 `DecodeObservation`：M11 仅在后端 `timings.predicted_per_token_ms` 与 `predicted_n` 明确有效、且存在 usage 时计数一致时填入 `DecodeMS` / `CompletionTokens` / `TPOTPureMS` / `TPOTValid`；否则 `TPOTValid=false` 并保留排除原因于访问日志。SSE 聚合与 `GeneratedChunks` 不参与分母。 |
 | `Scheduler.ObserveDecode(obs ServiceObservation)` | 写入 `{后端 × 输出档位}` 窗口。只写 M7 自己的状态；未启用本策略时也照常采集（窗口是观测面） |
 | `Scheduler.ServiceCurveConfig()` | 当前生效配置（只读快照） |
 | `Scheduler.ServiceCellFor(instanceID, class) (ServiceCell, bool)` | 单个单元格的实时汇总 |
@@ -1792,12 +1869,12 @@ prefix saving 只在第 ④ 步（同一集合内部）参与定序。
 `DecodeTokensPerSec` / `PrefixHitTokens`(+`PrefixHitValid`) / `SignalAt` /
 `Samples` / `TPOTSamples` / `Confidence` / `KneeConcurrency` / `KneeSource` /
 `AmplificationSlope` / `Amplification` / `TTFTp99MS` / `PureDecodeTPOTp99MS` /
-`OutputShare`。
+`OutputShare` / `LegacyOutputShare` / `OutputOnlyOutputShare`。
 
 三个量纲坑：`DecodeTokensPerSec` 是**每流**吞吐（`1000/纯TPOT`），
 **不是** `BackendDecodeTokensPS`（聚合吞吐，禁止事项 31 同源理由）；
-`InflightOutputTokens` 是 `tokens_inflight × 观测到的输出占比` 的**估算**
-（M4 没有单独的"在途输出 Token"读数，如实登记）；`PrefixHitTokens` 是后端自报的
+`InflightOutputTokens` 是观测窗口内 `tokens_inflight × 输出占比` 的**估算**
+（M4 没有单独的"在途输出 Token"读数，如实登记）；其对外有效值在默认/`legacy`/`shadow` 下使用冻结历史占比，在 `output_only` 下使用修正占比。`legacy`/`shadow` 的既有选点仍读冻结历史 backlog；`output_only` 用 Pick 时 M4 实时在途量和 M7 未提交预留乘以校准输出占比；`PrefixHitTokens` 是后端自报的
 **实例级**累计计数器、**不按档分**。
 
 #### `ServiceCurveConfig` 字段表
@@ -1911,6 +1988,32 @@ m7-control 把尾保护的 `hold_ms` 语义收窄为"**有负载时**的最短�
 `routing.amplification_guard.knee_inflight`（拐点兜底值）与
 `routing.service_curve.*`。因此该语义变更**对第 1~4 步无影响**。
 
+### 完成请求校准的 TTFT 尾保护（shadow / enforce）
+
+M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `OutputClass` 残差窗口。M11 在后端请求完成后调用
+`Scheduler.ObserveTTFTResidual(backendID, identityGeneration, class, actualMinusPredictedMS)`；正值表示预测低估。
+`identityGeneration` 来自 M4 `InstanceView`，并随本次已选候选的决策证据保留到完成日志。M7 在候选评分前同步当前代次：代次改变时删除该 backend ID 的旧窗口；迟到的旧代次完成样本会被丢弃，不会重新创建旧窗口或训练新身份。相同 URL / 后端模型 / revision 的 reload 保持 M4 代次，因此窗口继续有效；删除再注册会获取新代次，即使 ID 与配置文字相同也不复用历史窗口。
+窗口有样本数与 TTL 上限，分位数仅使用已完成请求；缓存回放、合并等待、无效实测值和缺失预测不构成样本。
+完成时计算分位数；路由读取未过期窗口为 O(1) 且不分配，只有最旧样本过期时才清理和重算。
+完成路径增量维护有序残差值，满窗删除被覆盖样本并插入新值；窗口初始化后不分配数组、不重复全量排序。时间戳在窗口锁内取得，保证 TTL 清理按观测顺序推进。分位数、样本容量、TTL、身份隔离与有符号误差语义不变。
+
+每个候选的 `ScoreBreakdown` / `route_decision_evidence.candidate_scores` 可记录预测 TTFT、保守 TTFT、
+信号来源/年龄/有效性、残差分位数/样本数/来源、陈旧惩罚、不确定性范围及 near-best 原因。
+保守 TTFT = `predicted TTFT + max(0, 历史低估误差分位数) + 陈旧信号惩罚`。
+样本不足时使用 `fallback_underestimate_ms`；信号无效或陈旧时使用配置惩罚。该值是候选选点估计，不是系统 P99。
+
+`mode: shadow` 时 near-best 只打标，原成本与调度选择不变。显式 `mode: enforce` 时，保守 TTFT 进入现有服务曲线 TTFT 预算和比值；服务曲线自身的候选池、TPOT 约束与现有准入租约保持生效，不新增准入拒绝。
+只有服务曲线 tie 集合里且保守 TTFT 差小于不确定范围的候选才进入容量分配；分配权重取现有容量接口的 per-backend 有效 Token/s（仅 `fresh` / 未过期 `last`），缺失/陈旧时回退到确定性原排序。它不硬编码 50/50、固定流量上限或另一个 AIMD；当前实现是一个可关闭受控候选，尚无性能收益证据。
+决策证据同时记录该容量值、来源、有效位、`backend_identity_generation`、`selected_by_scheduler`、档位和服务曲线策略，便于还原真实落点。
+残差只记录有限标量与实例/档位标识，不包含提示词或密钥。
+
+`weighted_cost` 也支持该开关：使用既有请求路径 EWMA TTFT 作为预测基准，复用 identity × 输出档位的完成请求残差。enforce 只缩小原成本平局集合：具有足够完成样本且新鲜的候选，其保守 TTFT 必须处于同集合最佳有效值加 `uncertainty_ms` 内；缺失、样本不足、陈旧候选保持可选。保留原成本权重随机抽取、全部候选证据、原子容量预留与容量失败后的完整回退集合，DRR 仍可覆盖软偏好。关闭/shadow 的随机选择不变，不改变 `round_robin`。该估计不能视为系统 P99。
+`PredictionGuardConfig.WeightedCostMaxDelta`（默认 0）允许显式有限放宽成本平局范围：在该范围内发现有效残差窗口中预测基准与保守 TTFT 的差异均超过 `UncertaintyMS`，才将本次 tie 扩大到配置分差；随后仍用上述保守 TTFT 软偏好与原成本权重抽取。无明显尾差、未知信号、关闭/shadow 或 0 值不扩大原 tie，Explain 使用相同规则。
+加权保护同时要求预测基准差超过 `UncertaintyMS`，避免把冷缓存造成的残差差异当成同质节点变慢。允许未过期的已校准历史参与判断差异；实际 near-best 仍由新鲜候选确定。陈旧、已校准的慢节点空闲时保持可探测，观测到 `EffectiveInflight>0` 时先避开重复软偏好；未知节点仍可选，完整容量回退不变。这是选择上的抑制，不承诺探测请求的原子并发上限。
+成本让步范围只用于保留更快节点；在保留池中重新确定最低原成本，随后按原 `TieEpsilon` 与原成本权重抽取，不将较宽的让步范围作为新的随机阈值。没有新鲜替代候选时不扩大范围。
+`WeightedTPOTMaxRatio` / `WeightedInflightMax` 默认 0，分别关闭两个额外软约束。先按原规则建立首字 near-best 候选池，前者为该首字候选池内最低新鲜请求路径 EWMA TPOT 的倍数预算（必须为 0 或有限数 ≥1）；后者要求本请求派发前的 `EffectiveInflight` 小于正值上限，含实时请求与未提交租约。首字 near-best 池内存在满足解码软预算的候选时，才额外缩小该池；若该池全部超过解码软预算，保留原首字池与其中的原成本优先级，不为微小 TPOT 差异退回首字慢的节点。未知、后端/集群兜底及陈旧 TPOT 不构成超预算证据。shadow 仅记录预算和 near-best，off 保留原选择。已有原子准入、完整容量失败回退仍可派发超软预算节点；这不是新增拒绝门，也不承诺原子并发上限或 P99。
+启用 TPOT 比例预算时，候选新增 `TPOTSignalValid` / `TPOTSignalAgeMS` 表示请求路径样本有效性与年龄（毫秒），预算复用 `TPOTBudgetMS`；池内全部超软预算时设置 `WeightedDecodeBudgetFallback` 并以 `weighted_cost_decode_budget_fallback` 说明保留首字池的原因。其他策略不受影响。
+
 ## 禁止事项
 
 1. **不得把 `ErrNoEndpoint` 与 `ErrAllAtCapacity` 合并。** 见上文后果说明。
@@ -1996,10 +2099,41 @@ m7-control 把尾保护的 `hold_ms` 语义收窄为"**有负载时**的最短�
 
 越界时应怎么办：需要一个新的打分因子 → 这是天然跨模块改动（M4 可能要提供新信号、M2 可能要加指标、M0 可能加权重字段）。在本文档「变更记录」登记后，按铁律 5 先向用户报告改动范围，不要单方面添加。
 
+候选成本的稳定排序先排列紧凑索引，再按置换环移动完整诊断行，保留等分实例原序和全部 `ScoreBreakdown` 证据。tie 抽签分两次按原候选次序累计同一权重，不再分配下标与权重切片；候选集合、随机数消耗次数、累计浮点运算次序及准入不变。
+
 ## 变更记录
+
+- 2026-10-13：为加权首字软保护加入可关闭的 TPOT 相对预算和在途上限；未知与陈旧信号不作为慢样本，首字池全部超解码软预算时保留首字保护与原成本优先级。残差完成路径改为增量分位数，稳态零分配。
+- 2026-10-12：将完成请求 TTFT 校准用于显式启用的加权路由成本平局软选择；复用原配置与窗口，不增加硬过滤或容量拒绝。
+- 2026-10-12：增加默认 0 的 `WeightedCostMaxDelta`；只在足够可信的尾差出现时扩大成本平局范围，全部容量与回退仍生效。
+- 2026-10-12：加权策略也将选中候选的预测和校准标量复制到 Decision，避免 M11 指标投影将预测覆盖为 0 而阻断完成反馈。
+
+2026-10-12：减少评分求和的哈希读取和新鲜中位数临时分配。32节点热路径前后交替各三次微基准，中位数33.762→32.679µs（3.21%降低），89,207→88,183B/op、153→149allocs/op；381项路由测试通过。这是组件测量，不直接等同于端到端 TPOT 收益。
+
+2026-10-10：恢复并验证原子准入直接遍历评分数组的实现；普通硬过滤复用私有快照空间，亲和覆盖保留未过滤集群；ETA 状态表惰性分配，贡献表一次预留 11 项。32 节点热路径微基准分配约 166KB→89KB、耗时约49µs→35µs；仅为组件结果，不代表 5000 RPS TTFT/TPOT 达标。
+
+2026-10-09：原子准入改为首选后直接遍历已排序候选，消除完整诊断数组的第二份分配。实验速度优先策略及其配置字段已撤回：5000 RPS 长轮次未通过零失败验证，原 v8 对照也失败；失败轮次不构成优化或达标证据。
+
+
+
+2026-10-09：硬过滤的并发快照显示满载时，同准入锁序复检实时在途与尚未提交的预留，防止旧预留快照和已转移的实时计数重复相加后误拒绝。并发上限与最终原子预留判定保持一致。
+
+2026-10-09：稳定排序大诊断行改为紧凑索引排序与置换，tie 抽签移除每请求的下标/权重切片；逐随机种子对照原抽签，保留选点、完整证据与随机序列。
+
+2026-10-08：`SetLogDecisions(false)` 在 `Pick` / `PickExcluding` 中生效，跳过选点后的 `DecisionInputs` 来源证据分配；默认/true、`Explain`、完整 Contribution、成本计算、选点、保护、校准预测和指标保持。未新增配置或改变 TPOT 计量。
+
+2026-10-08：`Pick` / `Explain` 共用本次配置快照的打分标量；原子预留通过 M4 `LiveWorkSnapshot()` 一次锁读取三项实时计数。完整 Contribution、保护与指标契约保持，未新增配置、未改变输出或 TPOT 计量。
+
+| 2026-10-03 | TPOT 曲线新增可选 `decode_exposure_training`；训练使用解码期在途暴露 P95，窗口样本缺少可信暴露时排除，不回退到请求完成快照。新增固定容量的阶段分布记录。 |
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-02 | 登记独立 TTFT queue/prefill 预测需求：按输出档分组校准实测 queue wall 与等待压力关系；prefill 使用纯阶段持续时间/输入 token；阶段信息只能在请求完成后校准后续请求；未知/陈旧/样本不足保持低置信度与原回退，不影响 Decode 预测与排序规则。 |
+| 2026-10-02 | M7 TTFT 首字排队估算改为 `active_decode + pending + 当前请求`，pending 取 gateway ledger 与新鲜 backend queue 的较大值，避免重复计数。只改变首字槽位压力预测；legacy decode backlog、解码投影流数、TPOT 放大、预算和排序不变。仍使用 decode knee/TPOT 单步估算，未声称 TTFT queue 已独立校准；独立 Mock seed 复验见 `experiments/MOCK-ROUTING-DIAGNOSTIC-20261002-v8/` 与扩样三重复复验 `experiments/MOCK-ROUTING-DIAGNOSTIC-20261002-v9/`；v9 未通过 knee 稳定性门槛，故不宣称已消除退化。 |
+| 2026-10-01 | 解码负载单位对照与独立受控开关：`legacy`（缺省）保持选点；`shadow` 在同一服务曲线快照下记录旧/输出专用负载、amp 与 TPOT 预测但不影响选择或训练；`output_only` 显式切换放大器到 `decode_backlog + expected_output`。同时修正 backlog 的输出占比估算，使分母包含 M4 在途预留中的 prompt 估算、预计输出与上下文安全余量。prompt 与安全余量继续服务 prefill、上下文容量、KV 和准入保护；当前请求只计一次。 |
+| 2026-10-01 | 修正服务曲线 TPOT 训练语义：`ObserveDecode` 仍只接收 M11 完成请求后的观测，但 M11 现在只用单位匹配的后端生成计时 `timings.predicted_per_token_ms` + `predicted_n`；缺失或校验失败的请求不训练 TPOT，不用首可见内容到末内容的交付窗口除以全量输出数，也不从 SSE 块/字符数推导输出量。旧交付窗口仍保留在 M11 兼容指标与日志，并标明不可用于该服务曲线训练口径。该变更不改队列、候选、路由目标、曲线公式或 Mock 参数。 |
+| 2026-10-01 | 残差窗口键从 backend ID × 档位扩为 backend identity generation × backend ID × 档位。M7 在候选评分时依 M4 快照代次退休旧窗口；M11 完成回调携带决策时捕获的代次，旧请求迟到完成会被忽略。未改变预测、分位数、fallback、候选集合、选点或默认开关。 |
+| 2026-10-01 | **冻结 TTFT 阶段为请求到首个可见生成内容**：候选 `predicted_ttft`、TTFT 服务曲线观测与后端 TTFT EWMA 使用首内容时刻；只含 SSE 元数据（如 role）的帧不启动 M7 TTFT/纯 decode 观测。兼容日志 `ttft_ms` 仍保留首 SSE 数据帧口径，比较预测误差须配 `first_visible_ttft_ms`。 |
 | 2026-09-27 | **缺陷 F1 修复（`serviceProjection` 三个量混用）+ 缺陷 F2 修复（`service_curve` 选择顺序插入 ①.5「TTFT 预算硬过滤」）。两者都由本机 10 分钟六面实测定位，并**改写了 §2 冻结表的两行**（`PredictedTTFTMS` 公式、选择顺序），是本表唯一一次顺序变更。**<br>① **F1 现象（实测遥测）**：`routecache_sched_prediction_error_ms` 均值按档为 ttft `long +24 925.4 ms` / `short +22 378.0` / `medium +21 268.1` / `xlong +13 646.4`，而 tpot 只有 `+8 ~ +22.7 ms` —— **预测的首字时间约 25 秒，实测约 0.2 秒，放大 ~120 倍**。数量核对：在途 ≈14 条 × ≈2065 token ≈ 28 906 × TPOT 8 ÷ 并行度 9.2 ≈ **25 135 ms**，与实测 `+24 925` 吻合到 **1%**。<br>② **F1 根因（三个语义错误叠在同一行）**：`servicecurve.go:1376` `floor := float64(s.effectiveTokensInflight(v))` → `:1377` `out.BacklogTokens = int64(floor)` → `:1531` `out.QueueWaitMS = float64(out.BacklogTokens) * out.PredictedTPOTMS / parallelism`。**(a) 口径错**：`effectiveTokensInflight` 是 M4 的**在途记账量**（prompt 估算 + 预留输出），其中 **prompt 分量全程计着**（`Advance` 只扣已生成输出），不是"排在本请求首字前面的积压"；**(b) 公式错**：`在途 token × TPOT ÷ 并行度` 算的是"**排空整条解码队列**"，即解码**完成**时刻，早已越过首字；**(c) 量混用**：同一个 `BacklogTokens` 既当首字等待、又供工作量维放大。该字段有 **9 个生产读取点**（`servicecurve.go:1531`、`eta.go:446/468`、`affinity_override.go:222/230`、`capacity.go:726`、`admission.go:478`、`scheduler.go:1678`），因此修复必须拆量而不是改数。<br>③ **F1 修法（拆成六个独立量）**：`TotalInflightTokens` = 原记账总量（**只**做账本与工作量维放大）；`BacklogTokens` 重新定义为在途**输出侧**（`cell.InflightOutputTokens`）；新增 `PrefillQueueWaitMS = max(0, 预计在途流数 − 拐点并发) × 预计 TPOT`；`PredictedTTFTMS = PrefillQueueWaitMS + PrefillMS + 开销`；新增 `PredictedDecodeFinishMS = (decode 积压 + 本请求输出) × TPOT ÷ 并行度`（把被删掉的那个量**放到它真正的语义位置上**）；`ProjectedLoad` 改用 decode 侧 + 本请求输出。<br>④ **F1 效果**：TTFT 预测误差 `long +24 925 → +262.9 ms`、`short +22 378 → +266.0 ms`；慢副本 **token 份额 17.38% → 4.77%**；池化 **TPOT P99 14.666 → 12.949 ms（比值 0.8414）**；池化 **TTFT P99 297.362 → 297.374 ms（未动——预测准确并不自动改善选择）**。<br>⑤ **F2 现象与根因**：`violation_total{reason="both_over_budget"}` 在**两个实例上几乎每次决策都成立**（mock-a 340/241/339/77、mock-b 152/41/54/66）⇒ 第 ② 步"优先同时满足双预算者"**恒选不出人**，决策退化到第 ③ 步 `max(两维比值)`；决策日志证实 `strategy="lowest_service_curve_slack"` 出现 1 337 次而 `tie_break_stable` 仅 6 次。后果是**只要快实例在某档只差 TPOT 一维**（实测 mock-a 616 次 `tpot_over_budget`），TTFT 这一维就在 ② 落空后**彻底退出决策**（③ 允许用一维已经很差的比值去换另一维略好的比值）。<br>⑥ **F2 修法**：在 ① 与 ② 之间插入 **①.5 `predicted_ttft_ms ≤ ttft_budget_ms` 硬过滤**；候选被全部滤掉时**退化为全部候选**（绝不返回空集，因此不会把本该 503 的负载变成新的 503 来源）；②③ 的评分与选择改在 `survivors` 上进行。<br>⑦ **F2 效果（同一 10 分钟、并发 48、精确重复轨迹）**：慢副本 **请求份额 0.25% / token 份额 0.79%**；池化 **TTFT P99 297.374 → 141.595 ms（比值 1.0015 → 0.4769）**、**TPOT P99 12.949 → 12.938 ms（0.8408）**；**0 失败 / 0 非200 / 0 零 token**；四档构成 Δpp **全为 0.0000**；精确缓存命中 1097/2400 = **45.7083%**；缓存正确性 **1097/1097 指纹一致、0 不一致**；TTFT 预测误差最终收敛到 **+4.1 ~ +34.9 ms**。<br>⑧ **配套文档**：`docs/final-phase/FROZEN-INTERFACES.md` §2 的两行（`PredictedTTFTMS` 公式与选择顺序）已在**同一次改动**里更新并附理由；两处均标注这是该表的**唯一一次顺序变更**。守卫与回归：`go vet ./internal/routing/...` 与 `go test ./internal/routing/... ./internal/api/... ./internal/registry/... ./internal/cache/... ./internal/config/...` 全部通过。 |
 | 2026-09-27 | **新增「后端能力适配层」（`capability.go` / `capability_adapters.go` / `capability_timings.go` + `capability_test.go`）。本层只做一件事：让「后端没有这个量」与「这个量恰好是 0」在类型上无法混淆。** ① **12 个通用能力信号**（`SignalID`）与其单位/`Kind`/方向/本机实测可达性见上文「后端能力适配层」小节；`AllSignalIDs` 顺序冻结，`ParseSignalID` 对拼错的名字返回 false 而不是静默接受。② **三态**：`SignalUnavailable`（**零值**；结构上就没有）/ `SignalInvalid`（本该有但本次读数不能用：采集失败、计数器回退、时间窗为零）/ `SignalAvailable`（**值为 0 时就是真零**）。③ **「缺席 ≠ 0」由类型强制**：`SignalValue` 字段全不导出、无裸 `float64` 访问器（`Float()` 返回两值 ⇒ `if sv.Float() < x` 编译不过）、结构体不可比较、`FloatOr(0)` 在生产代码里被源码扫描守卫禁止、`SignalValue{...}` 字面量只允许出现在 `capability.go`。④ **适配器缝**：`CapabilityAdapter`（`Kind` / `Profile` / `RateSpecs` / `Adapt`，`Adapt` 是纯函数）+ `RawBackendReport` + `RateDeriver`（累计计数器的区间增量，首次只建基线、回退与零时间窗判 `invalid`、**绝不产生负速率**）+ `CapabilityCollector`。已登记 `mock`（实测）/ `llamacpp`（实测）/ `vllm` / `sglang` / `deepseek`（后三者**只有声明**，`Verified=false`，`Adapt` 返回 `ErrCapabilityAdapterNotImplemented`）。⑤ **实测边界**：Mock 的 `vllm:kv_cache_usage_perc` 是**真零**（未跑请求时 `0.0000`）；llama.cpp `:9101` 的 `/props` 无 KV 句柄、`/metrics` 的 15 个系列里**零个 KV 量** ⇒ `kv_pressure` / `kv_bytes` / `kv_blocks` / `expert_pressure` 在 llama.cpp 上必须是 `unavailable`。⑥ **注入点**：`SetCapabilityProvider` / `CapabilitiesFor` / `ProjectRegistrySignals`（M4 既有 `Signals` 的只读投影）；`Scheduler.capProvider` 字段由本次新增。**唯一进入决策路径的一点**是 `Scheduler.kvUsageFor`——`kvPressureVerdict` 与 `kvPressurePenalty` 改走它（`capacity.go` 内两处、调用点一处）。**未注入提供者时逐字返回 M4 的原表达式**，因此全信号缺席时决策逐位不变（`TestAllSignalsAbsentKeepsDecisionsBitIdentical` 用 `math.Float64bits` 指纹在 A/B 两面比对 Pick 与 Explain；`TestCapabilityProviderMatchingM4KeepsDecisionsBitIdentical` 是加强版）。⑦ **逐请求计时**：`ParsePerRequestTimings` / `PerRequestTimings.Signals` / `SavedPrefillMS` / `PromptMSPerTokenWith` / `PureTPOTCrossCheck`；来源分列为 `response.timings` 与 `/metrics`（后者是进程级累计，只能取增量）。`PureTPOTCrossCheck` **只做交叉校验**，`DecodeObservation` 仍是唯一权威。⑧ **修一个量纲缺陷（负向用例已加）**：`prompt_n = 1` 时 `prompt_per_token_ms` 是**每请求固定开销**而不是边际单价，实测会产出 `1889 × 30.048 = 56,761 ms` 的「省下的 prefill」，而该请求 wall time 只有 251 ms；该负载下 `prompt_n=1` 是常态（前缀缓存常驻，命中率 99.95%）⇒ 新增 `TimingPolicy.MinPromptTokensForUnitRate`（默认 16）与可选的聚合边际单价兜底，**单价不可估计时返回 `unavailable` 而不是一个算出来的数**。⑨ **未改动**任何既有 `FilterReason` 字符串、`Strategy` 取值、指标名/标签、HTTP 契约、配置默认值与决策准则；`capacity.go` 的两处改动是**等价改写**（无提供者时表达式逐字相同）。⑩ 新增 `capability_test.go`（30 条）。**待办（跨模块，未自行处理）见上文「待办」四项**：`TimingPolicy` 的 M0 配置键、`CapabilityProvider` 的生产实现、`PerRequestTimings` 在 M11 流式收尾处的调用点、以及 `llamacpp:n_tokens_max` 的口径说明。 |
 | 2026-09-27 | **登记（非修复）：`clampEta` 的 `+Inf` 分支"会进遥测，但自身路径不可达"⇒ 登记 + 不改，并把可达性前提写成残留风险（依据上级裁决"两种结论都要给判据"）。** ① **会进遥测（判据：代码链 + 实测）**：`eta.go` 的 `clampEta` 对 `+Inf` 返回 `math.MaxFloat64 / 4`；`scheduler.go` 的 `b.EtaMS = clampEta(eta.EtaMS)`（Pick 与 Explain 两处）之后，Pick 路径 `scored[i].Cost = scored[i].EtaMS`、Explain 路径 `b.Cost = b.EtaMS` ⇒ 经 `internal/api/server.go` 候选行的 `Cost float64 \`json:"cost"\`` 出现在 **`?explain=` 的 `cost`** 字段（实测：`estimated_completion` 模式下 `cost == eta_ms`，两次请求 1600.50 / 1964.94，均为有限值）。`cost` **不在**访问日志的 `projectionKeys`（§2 十个键）里 ⇒ 只影响诊断接口，不影响访问日志与指标。② **但该分支不可达（判据：输入侧）**：`estimateEta` 在**缺信号**时返回 `res.EtaMS = 0`（零值，`Valid=false`）而**不是** `+Inf`（`eta.go`：`if !tpotValid || !prefillValid { res.Source = "none"; return res }`）；有效路径 `EtaMS = QueueMS + PrefillMS + DecodeMS` 三个分量均为有限量与有限样本的乘除，且 `capacity` 有 **≥ 1 的物理下界** ⇒ **估算器本身不产生非有限输入**。③ **结论：不修**（与 `servicecurve.go` 的 `out.MaxRatio = math.Inf(1)` 同一处置）。④ **残留风险（登记）**：若**上游样本**出现非有限值（`tpot` / `prefill` 来自 M4 的观测，M7 不复核其有限性），`clampEta` 会把 `MaxFloat64/4` 写进 `cost` 与 `eta_ms`；且 `clampEta` 在 `etaValid` 闸门**之前**执行，因此"该实例 ETA 无效"挡不住这个值。**若将来要修**：**不得照搬 A-1** 的 `costNoBudget = 1.0`——`clampEta` 是**逐候选**的，"无 ETA"折成小数会**排在真有 ETA 的候选之前**，改变选点方向；正确形态是"显式哨兵且**排序在后**"（保留一个大而有限的上界，或把"无 ETA"单列为一条排序规则 + 有效位）。**本轮不改。** ⑤ `servicecurve.go` 的 `out.MaxRatio = math.Inf(1)`（`projectService` 无效预测分支）**只写不读**（全仓另一处只是测试名），不污染遥测 ⇒ **登记 + 建议清理，本轮不改**。 |

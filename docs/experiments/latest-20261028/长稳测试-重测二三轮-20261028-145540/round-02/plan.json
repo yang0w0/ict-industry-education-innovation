@@ -1,0 +1,199 @@
+{
+  "order": [
+    "l3",
+    "baseline",
+    "gateway"
+  ],
+  "trace": {
+    "count": 2310000,
+    "semantic_repeat": 1155000,
+    "new": 1155000,
+    "unique_semantic_texts": 1155000,
+    "unique_new_texts": 1155000,
+    "anchors": 1248,
+    "seed": 20260919,
+    "system_sha256": "a6a09c833292d2e3cc40fa81a8553507023f30329e22910a57cc3656af191714",
+    "trace_sha256": "4cdca5ed192b2f21409ccf2bcfbad3e97cab6a415236b9e4e00679853b62f17d",
+    "warm_sha256": "5925624dfd5e5cec5f30af7f22e9001da3e6e5988091e7ce44fdecf5c0def186",
+    "calibration_sha256": "9fb0edfcb5613d55122c83bfebb5f815889451386e36dabf711dc33598364cd0",
+    "compact_generation_system_omitted": true,
+    "measurement_system_restored_from_previous_run": true
+  },
+  "binaries": {
+    "gateway": "9ba034bebb00c6c377f2e3a8a05f27156a084323a83420815834514cd923a057",
+    "mock": "f954cc72659a1b3a40aa695c2d3f2278f8bf1839ccbd0ca37a4a3bc3210d8f9b",
+    "loadgen": "41727a2f895cdd0781710bcccff2f708b2a773783361249d3d4c02bba780572e"
+  },
+  "routing": {
+    "weights": {
+      "gpu": 0.025,
+      "concurrency": 0.55,
+      "ewma_ttft": 0.02,
+      "queue": 0.005,
+      "context_mismatch": 0,
+      "prefix_affinity": 0,
+      "tpot": 0.4,
+      "decode_queue": 0,
+      "decode_tokens": 0,
+      "long_request": 0
+    },
+    "ewma_alpha": 0.2,
+    "max_concurrency_per_instance": 64,
+    "ttft_normalize_ms": 3000,
+    "queue_normalize": 16,
+    "tpot_normalize_ms": 5,
+    "decode_queue_normalize": 16,
+    "decode_tokens_normalize": 2048,
+    "tie_epsilon": 0.002,
+    "hysteresis_bonus": 0.0,
+    "log_decisions": false,
+    "estimate": {
+      "decode_capacity": 128.0,
+      "default_output_tokens": 0
+    },
+    "output_pools": {
+      "enabled": false,
+      "short_max_tokens": 128,
+      "medium_max_tokens": 256,
+      "xlong_min_tokens": 1024,
+      "weights": {
+        "short": {
+          "gpu": 0.2,
+          "concurrency": 0.2,
+          "ewma_ttft": 0.3,
+          "queue": 0.2,
+          "context_mismatch": 0.1,
+          "prefix_affinity": 0.2
+        },
+        "medium": {
+          "gpu": 0.22,
+          "concurrency": 0.22,
+          "ewma_ttft": 0.2,
+          "queue": 0.13,
+          "context_mismatch": 0.13,
+          "prefix_affinity": 0.2,
+          "tpot": 0.05,
+          "decode_queue": 0.05
+        },
+        "long": {
+          "gpu": 0.15,
+          "concurrency": 0.15,
+          "ewma_ttft": 0.1,
+          "queue": 0.1,
+          "context_mismatch": 0.1,
+          "prefix_affinity": 0.2,
+          "tpot": 0.2,
+          "decode_queue": 0.1,
+          "decode_tokens": 0.1
+        },
+        "xlong": {
+          "gpu": 0.1,
+          "concurrency": 0.1,
+          "ewma_ttft": 0.05,
+          "queue": 0.1,
+          "context_mismatch": 0.1,
+          "prefix_affinity": 0.2,
+          "tpot": 0.25,
+          "decode_queue": 0.15,
+          "decode_tokens": 0.15
+        }
+      },
+      "xlong": {
+        "endpoints": [],
+        "token_budget_per_instance": 0
+      }
+    },
+    "prediction_guard": {
+      "enabled": true,
+      "mode": "enforce",
+      "window_samples": 128,
+      "min_samples": 8,
+      "uncertainty_ms": 25,
+      "weighted_cost_max_delta": 0.12,
+      "weighted_tpot_max_ratio": 0,
+      "weighted_inflight_max": 0
+    }
+  },
+  "cache": {
+    "enabled": true,
+    "l1": {
+      "max_entries": 10000,
+      "ttl_seconds": 600,
+      "admission": {
+        "enabled": true,
+        "min_frequency": 2,
+        "counters": 16384,
+        "reset_after": 100000
+      }
+    },
+    "l2": {
+      "driver": "memory",
+      "ttl_seconds": 1800,
+      "redis_addr": ""
+    },
+    "policy": {
+      "allow_non_zero_temperature": false,
+      "temperature_threshold": 0,
+      "deny_tools": true,
+      "deny_stream": false,
+      "sensitive_bypass_only": false,
+      "max_cacheable_tokens": 0
+    },
+    "l3": {
+      "enabled": false,
+      "mode": "enforce",
+      "knowledge_revision": "local-dev-l3-v1",
+      "context_window_tokens": 32768,
+      "chunk_tokens": 2048,
+      "chunk_overlap_tokens": 256,
+      "dense_candidates": 20,
+      "sparse_candidates": 20,
+      "fused_candidates": 10,
+      "rerank_candidates": 2,
+      "query_budget_ms": 100,
+      "max_concurrent_queries": 2,
+      "profile_queue_capacity": 1024,
+      "max_entries": 10000,
+      "ttl_seconds": 86400,
+      "shadow_sample_ratio": 1.0,
+      "score": {
+        "question": 0.35,
+        "evidence": 0.35,
+        "session": 0.15,
+        "slots": 0.15,
+        "threshold": 0.55,
+        "margin": 0.05
+      },
+      "embedding": {
+        "endpoint": "http://127.0.0.1:18083/v1/embeddings",
+        "model": "BAAI/bge-small-zh-v1.5",
+        "api_key": "<redacted>",
+        "timeout_ms": 1000
+      },
+      "vector_store": {
+        "driver": "qdrant",
+        "search_concurrency": 32,
+        "address": "http://127.0.0.1:6333",
+        "collection": "routecache-l3-dev",
+        "api_key": "<redacted>"
+      },
+      "reranker": {
+        "endpoint": "http://127.0.0.1:18084/rerank",
+        "model": "BAAI/bge-reranker-base",
+        "api_key": "<redacted>",
+        "timeout_ms": 1000
+      },
+      "stage1": {
+        "index_refresh_ms": 30000,
+        "local_budget_us": 10000
+      }
+    }
+  },
+  "model_runtime": {
+    "requested": "auto",
+    "backend": "CUDA",
+    "server": "llamacpp-cuda\\llama-server.exe",
+    "server_sha256": "997a4cd6e70d517f51e3200ee39ece05a66b6c3b4e5aee10516ee6c5bf4ea425",
+    "gpu_layers": 99
+  }
+}

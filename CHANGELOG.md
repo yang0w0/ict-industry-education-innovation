@@ -6,6 +6,26 @@
 
 ### Added
 
+- **请求体上限改为可配置（跨 M0/M11）**：`server.max_request_body_bytes` 由 M0 提供、M11 逐请求读当前配置快照作为读取上限，替代原先写死的 8 MiB（铁律 6：可调参数只从 `config.Config` 读）。**0 / 缺省 = 未配置**，回落原 8 MiB，负值加载即失败 ⇒ 不写该键的旧配置行为与改动前一致；超限仍在**读取阶段**被拒，错误码 `request_too_large`、HTTP 400 与既有对外契约一致（未改任何 `code` 值）。新增 M0 与 M11 两侧回归测试：超限被拒 / 未超限可继续进入解析 / 缺省仍按 8 MiB 判定。
+
+- **隔离服务曲线解码负载单位**：默认 `legacy` 保留冻结源码中的历史输出占比与评分行为；`shadow` 从每条观测只读计算完整的新旧负载、放大与 TPOT 对照，不改变选点或训练；只有显式 `output_only` 才使用修正后的输出积压与预计输出。prompt 与安全余量继续保护 prefill、上下文容量、KV 和准入。新增历史公式、不同输出档位、非有限遥测、零活跃流与边界输入回归。
+
+- **修复完成请求 TPOT 训练链路**：SSE 数据字段先按完整事件聚合，再解析 usage、llama.cpp `timings` 和独立 Mock 诊断字段；契约标识升为 `completed_generation_v2`。Mock 默认关闭的 `-diagnostic-timings` 仅在完成后回传实测 decode wall 与 `mock_output_work_unit`，不伪装成真实 Token 或 llama.cpp 字段，不改变默认响应。
+
+- **修正轨迹压测汇总口径**：trace 的 OfferedRate 与 QPS 按 measured 请求的客户端 StartedAt 间隔计算，排除 warmup 和运行收尾时间；轨迹计划速率按整段计划跨度核算，避免相邻首条间隔误报。多次独立 run 的派生报告按每轮各自跨度汇总实际到达率，不把 run 间空档算进分母。
+
+- **修复 loadgen 的缓存 TPOT 分母**：缓存回放与合并等待不再计入模型解码 TPOT；总体、缓存桶和长度档均记录有效样本数，零样本输出 `null`；新增实际后端生成请求和 completion token 工作量汇总。新增确定性汇总回归自检，不改变既有 CSV 列顺序。
+
+- **显式 live singleflight SSE fan-out**：保留 `complete_replay` 为默认基线；配置 `live_fanout` 后，同 key 的流式 leader/waiter 共享一次 upstream generation，late joiner 获取完整 prefix 与 live tail。subscriber 写入彼此隔离并有界；disconnect、partial stream、超限与 shutdown 会终止相应 subscriber/flight，incomplete response 不提交缓存。新增 `X-Singleflight-Delivery-Mode` 与访问日志 `delivery_mode`。
+
+- **提供 live fanout 候选配置**：`config/config.live-fanout-candidate.yaml` 显式开启 `live_fanout`，全局示例默认与回滚值仍为 `complete_replay`。
+
+- **记录已完成请求的路由预测残差**：访问日志按实际 backend 与输出档记录 TTFT/纯 decode TPOT 的 `实测 − 预测` 及有效位；缓存回放、合并等待与缺失字段不会写成 0。
+
+- **接入完成请求校准的 TTFT 尾保护**：M0 `routing.prediction_guard` 显式开启且策略为 `service_curve` 时，M7 维护有界 backend × 输出档位残差窗口。`shadow` 只观测；独立显式的 `enforce` 将保守 TTFT 纳入既有预算/比值排序，并只在预测差处于不确定范围、服务曲线 tie 成员容量信号均有效时按实时 Token/s 分配。M11 用流式首个可见内容而非缓存首写时刻校准。受控行为仍无性能验收结果。
+
+- **验证进程级 live_fanout 与 shadow**：新增 L3 关闭的最小配置和可传配置路径的 HTTP/SSE 检查脚本，实测 late join/prefix replay、stored hit、leader 取消后 waiter 存活、资源上限回退、SSE 单终止帧，以及 shadow 残差样本增长。默认仍为 `complete_replay`。
+
 - **P99 导向的归因面：20 个独立指标的缺口补齐 + 「是谁把并发压下来的」归因打点**（跨 M0/M2/M4/M7/M11/M12）。任务是回答一个具体问题而不是"多打几个点"：**`mock-a` 的 P99 不降，到底是谁把它的并发压住的**——准入门、AIMD、尾保护、放大守卫还是 DRR？四个控制器共用同一份生效预算，而此前的 `/metrics` 上**没有任何一条读数**能归因到其中任何一层。
   - **新增 18 个 Prometheus 家族**（只新增，不改任何既有指标的名字或标签集）：`prefill_seconds{model,backend_id,class}`、`decode_tpot_p95_seconds{model,class}`、`decode_tpot_p99_seconds{model,class}`、`instance_output_tokens_per_second{instance,model}`、`instance_inflight_samples{instance,model}`、`instance_inflight_above_knee_ratio{instance,model}`、`client_cancelled_total{model,stage}`、`predicted_backend_total{model,predicted}`、`decision_redirect_total{model,reason}`、`predicted_eta_seconds{model,strategy}`、`predicted_wait_seconds{model,class}`、`instance_adaptive_slots{instance,model}`、`instance_tail_guard_state{instance,model}`、`instance_amplification_guard_state{instance,model}`、`guard_transitions_total{instance,model,guard,event}`、`scheduler_fallback_total{model,reason}`、`kv_capacity_rejected_total{instance}`、`instance_capacity_source{instance,model,source}`。
   - **`instance_inflight_samples` 是这一组里最关键的一条**：既有的 `instance_inflight` 是 **Gauge（瞬时值）、没有分布** ⇒ **p50 / p90 / p99 与"并发 > 拐点的占比"都无法从它得到**，而"mock-a 的生命周期并发到底分布在哪"正是必须回答的问题。它由采集器周期采样（不在请求路径上），分桶在拐点 6 处**必须有边界**——否则"conc>6 占比"只能靠插值估算，而归因结论不能建立在一个估出来的数上；`instance_inflight_above_knee_ratio` 给出一句话可引用的占比，且与放大守卫**共用同一个拐点**（`routing.amplification_guard.knee_inflight`，一个键两处消费是刻意的）。
@@ -24,7 +44,19 @@
 
 - **M10 评分扩展项接线**（跨 M0/M12）：`β·p95_tpot + γ·预测排队 + uncertainty_weight·(1−confidence)` 的五个配置键。**本轮之前它们在 M0 与 M12 完全缺失**——M7 的 `CapacityConfig` 有字段、`capacityScoreOf` 也读了它们，但**没有任何配置路径能设置**，因此从配置**不可达**。默认值全 0 ⇒ 不配时公式退化成纯 `work/capacity × kv_penalty`。
 
+- **`cache.l2` 的 Redis 连接池与超时接入配置**（跨 M0/M8/M12，修复铁律 6 违规）：`dialTimeout = 2s` / `readTimeout = 500ms` / `TTL = 30min` / `PoolSize = 64` / `MinIdleConns = 2` 此前是 `internal/cache/store_redis.go` 里的硬编码兜底，而 `cache.l2` 只暴露 `redis_addr` / `redis_password` / `redis_db` / `ttl_seconds` / `lock_ttl_seconds` ⇒ 连接池与超时**从配置不可达**。新增四个键 `redis_pool_size` / `redis_min_idle_conns` / `redis_dial_timeout_ms` / `redis_read_timeout_ms`（**一律 0 = 未配置**，负值加载即失败），兜底值下沉到 M8 的 `resolveRedisOptions` 一处 ⇒ **不写新键的旧配置，装配结果与改动前完全一致**；M12 原样传递 0，不预填默认值。`WriteTimeout` 仍与 `ReadTimeout` 同值、不可单独配置；未新增开关、日志字段或后台协程。回归测试：`internal/config/l2_redis_tuning_test.go`、`internal/cache/store_redis_options_test.go`（离线，不连 Redis）。
+
 ### Fixed
+
+- **修复 live fanout 候选配置的环境变量拼写**：`config/config.live-fanout-candidate.yaml` 的 L3 段（第 91/105/106/107 行）此前把占位符写作 `ROUTCACHE_L3_*`（少一个 `E`），与全仓其余位置使用的 `ROUTECACHE_L3_*`（`config.example.yaml`、`config.docker.yaml`、`deploy/docker-compose.yml`、`deploy/l3-dev.env`、`docs/interfaces/config.md`）不一致；而 `internal/config/config.go:1804-1823` 对**未设置且无默认值**的占位符是硬失败，因此按文档设置规范变量后加载该候选配置必然启动失败（`配置引用了未设置的环境变量: ROUTCACHE_L3_KNOWLEDGE_REVISION, ...`，共 7 个变量）。现统一为 `ROUTECACHE_L3_*`（10 处引用）。**未改任何键名、默认值、`delivery_mode` 取值与全局示例**，`config.example.yaml` 与 `config.docker.yaml` 行为不变。验证：`gateway -check-config` 对该文件由 exit=1 转为 exit=0（规范变量已设置），另两份配置前后均 exit=0；`go test ./internal/config/` ok。**历史可比性**：此前按该配置启动只会得到启动失败，不会产生任何实验数据。
+
+- **live fanout 交付不完整不再在访问日志里记 200**（M11）：`serveLiveSubscriber` 在首帧写出时已提交响应头，此后上游流断裂或写帧失败时线上状态码只能是已提交的 200、无法更改，而访问日志的 `status`（同时是 `routecache_requests_total` 的 `status` 标签值）此前跟着记 200 ⇒ `/metrics` 上「交付不完整」与「成功」不可区分，报告的网关侧成功率会偏高。现两条分支的日志 `status` 一律记 **502**（与「响应头尚未提交」分支同码；客户端取消仍是 499，不受影响），`delivery_complete=false` 与 `error` 语义不变；错误帧 `json.Marshal` 失败时不再静默写空载荷帧，原因并入既有 `error` 字段。**线上状态码、HTTP 路由、响应头名与错误码 `code` 值一字未改**，M2 指标名与标签集合未动；这是 `docs/interfaces/api.md` 中「已提交的 HTTP 状态仍记录实际发送状态」的**口径收窄**（该规则保留给缓存回放路径，live fanout 的不完整交付改用合成码，与 499 的既有做法同构）。新增回归 `internal/api/live_stream_test.go` 的 `TestServeLiveSubscriberUpstreamBreakAfterHeadersIsNotLoggedAsSuccess`。**历史可比性**：此前含 live fanout 断裂的访问日志与 `/metrics` 快照，其 `status=200` 需按 `delivery_complete` / `error` 重新解读。
+
+- **修正 live fanout 的缓存后端归属**（M11）：`serveLiveSubscriber` 对订阅者的首个帧写出无条件写 `ttft_metric_backend_id="cache"`，而订阅者字段会在 `finish` 里覆盖回 leader 的 `fields` ⇒ 流式 MISS 的 leader 请求（背后是真实后端实例）会把 TTFT 样本记进 `backend_id="cache"` 组，与 `docs/interfaces/api.md`「不得把样本归入 cache 后端」及 `metrics.md` 的标签契约冲突。现只在 `outcome=MERGE_WAITER`（本次请求自己没有跑后端）时写该键；`ttft_ns` 数值口径、M2 指标名与标签集合、HTTP 路由/响应头名/错误码均未变。**残留**：该路径 `first_visible_ttft_ns`（订阅者时钟）与 `first_visible_ttft_ms`（leader 时钟）仍不同源，属口径变更，需单独裁决后再动。
+
+- **修正 service_curve 实验模式对陈旧负载的依赖**：默认 `legacy` 与只读 `shadow` 继续使用冻结历史积压和旧选点行为；显式 `output_only` 使用 Pick 时网关实时在途/预留工作量与完成样本校准的输出占比，并把网关未开始 decode 的流与新鲜后端 waiting 数取较大值，避免漏掉排队请求或重复累计。陈旧后端队列遥测会被忽略；不改容量、KV、取消释放或长请求公平保护。
+
+- **非 live-fanout 的流式 MISS 缺失 SSE terminal event 空行**（M11）：`pipeStream` 读到 `[DONE]` 后会立即结束请求，未向客户端转发事件分隔空行。现在在 complete-replay 配置的 MISS 转发路径补齐 terminal delimiter，并按 LF / CRLF 输入保留对应 framing；stored hit、merge waiter 与 live-fanout 保持原路径。新增 MISS、STORED_HIT、MERGE_WAITER、complete_replay 与 live_fanout 的终止帧回归测试。
 
 - **`OnRequestStart()` 无配对 defer ⇒ panic 会永久泄漏实例在途槽位**（M11）：在途 +1 与它的配对面分散在六条返回路径上，而**全包 0 处 `recover()`** —— panic 路径没有任何东西接管。后果不是"这一次请求错了"，而是"这个健康的实例从此被调度器与准入门无理由跳过"。修法：`inflightTicket`（配对且幂等）+ 全包唯一的 `recover()`（计一次 500，不重抛）。
 - **客户端断开被记成 5xx**（M11）：发送段 `if r.Context().Err() != nil { break }` 只 break、不设 status，于是"上游回可重试状态码 + 客户端同时断开"时它掉进成功分支、把 5xx 写成最终状态码。这是唯一一处把取消记成服务端失败的地方。现按 **499** 收尾。

@@ -464,15 +464,14 @@ func TestProjectionSkipsAbsentFieldsInsteadOfZeroing(t *testing.T) {
 
 // ------------------------------------------------------------------ ③ 同源同值
 
-// TestDecodeObservationIsTheOnlyTPOTSource 是冻结 §1 的同源断言。
+// TestDecodeObservationAndServiceCurveUseExplicitSources 锁住兼容观测与训练源的分离。
 //
-// 用**同一个构造输入**造一个观测，然后断言四个面读到的是**同一个数**：
+// 用构造输入验证交付观测投影同源，并确认服务速度来自明确的后端 timings：
 //
 //	访问日志    fields["tpot_pure_ms"]
 //	Prometheus  routecache_decode_tpot_seconds 的 sum/count
-//	Registry    EWMA（首个样本直接作为初值 ⇒ 必须精确等于 TPOTPureMS）
 //	?explain=   近期信号（StatsCollector 保留的最后一个观测）
-func TestDecodeObservationIsTheOnlyTPOTSource(t *testing.T) {
+func TestDecodeObservationAndServiceCurveUseExplicitSources(t *testing.T) {
 	s, m, reg := projectionTestServer(t)
 	_ = reg
 
@@ -501,9 +500,13 @@ func TestDecodeObservationIsTheOnlyTPOTSource(t *testing.T) {
 	if inst == nil {
 		t.Fatal("注册中心里应有实例 a")
 	}
-	// 与生产路径同序：先发布观测，再用同一个对象喂 M4。
+	// 兼容观测仍进入日志、Prometheus 与近期诊断。
 	s.publishDecodeObservation(fields, obs, "m1", "long", inst)
-	inst.OnRequestDecodeUnit(0.5, obs.TPOTPureMS, tokens, 0, 0)
+	training := newServiceCurveTPOTSample(explicitTimingSample(tokens, 20), true, true, tokens)
+	if !training.Valid {
+		t.Fatalf("明确后端 timing 应可用于服务曲线: %+v", training)
+	}
+	inst.OnRequestDecodeUnit(0.5, training.TPOTMS, tokens, 0, 0)
 
 	// ---- ① 访问日志 ----
 	logged, ok := fields["tpot_pure_ms"].(float64)
@@ -533,15 +536,14 @@ func TestDecodeObservationIsTheOnlyTPOTSource(t *testing.T) {
 		t.Errorf("直方图观测值 %v 与日志值 %v（秒）不一致——同源被破坏", sum, wantSeconds)
 	}
 
-	// ---- ③ Registry EWMA（首个样本直接作为初值）----
+	// ---- ③ Registry EWMA（服务速度来源与交付窗口分开）----
 	sig := inst.Snapshot().Signals
 	if sig.EWMATPOTSamples != 1 {
 		t.Fatalf("EWMA 应有 1 个样本，实际 %d", sig.EWMATPOTSamples)
 	}
-	if sig.EWMATPOTMS != obs.TPOTPureMS {
-		t.Errorf("Registry EWMA=%v 与观测 TPOTPureMS=%v 不同源；"+
-			"这正是'调度器的预测值与日志里的 tpot_pure_ms 口径不一致'的形态",
-			sig.EWMATPOTMS, obs.TPOTPureMS)
+	if sig.EWMATPOTMS != training.TPOTMS || sig.EWMATPOTMS == obs.TPOTPureMS {
+		t.Errorf("Registry EWMA=%v 应只接收 backend timing=%v，且与交付窗口=%v 分开",
+			sig.EWMATPOTMS, training.TPOTMS, obs.TPOTPureMS)
 	}
 
 	// ---- ④ ?explain= 的近期信号 ----
@@ -2072,7 +2074,8 @@ func TestSingleTPOTComputationSite(t *testing.T) {
 		}
 		if info.IsDir() {
 			switch info.Name() {
-			case ".git", "bin", "output", "tmp", "artifacts", "node_modules", "vendor":
+			case ".git", "bin", "output", "tmp", "artifacts", "node_modules", "vendor",
+				".gomodcache-go127", ".gocache-go127", ".gotmp-go127":
 				return filepath.SkipDir
 			}
 			return nil

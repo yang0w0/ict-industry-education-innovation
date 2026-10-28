@@ -79,6 +79,123 @@ func feedCell(s *Scheduler, reg *registry.Registry, id string, class OutputClass
 	}
 }
 
+func TestObservedTTFTQueueModelUsesOnlyCompletedStages(t *testing.T) {
+	s, _ := serviceSched(t, func(c *Config) {
+		c.ServiceCurve.TTFTQueueMode = "observed"
+		c.ServiceCurve.MinSamples = 2
+	})
+	defer s.Close()
+	for i := 0; i < 2; i++ {
+		s.ObserveDecode(ServiceObservation{
+			InstanceID: "fast", Class: OutputClassShort, TTFTMS: 500,
+			QueueWaitMS: 0, PromptTokens: 100, ExpectedOutput: 32,
+			TPOTPureMS: 8, TPOTValid: true, TPOTReason: "ok",
+			StageTimingValid: true, StageQueueWaitMS: 20, StagePrefillMS: 50,
+			QueuePressureAtDecision: 2,
+		})
+	}
+	cell, ok := s.ServiceCellFor("fast", OutputClassShort)
+	if !ok {
+		t.Fatal("expected service cell")
+	}
+	if cell.QueueModelSamples != 2 || math.Abs(cell.QueueRateMSPerPressure-10) > 1e-9 {
+		t.Fatalf("queue coefficient must be measured queue ms / pressure: %+v", cell)
+	}
+	if math.Abs(cell.PurePrefillMSPerToken-0.5) > 1e-9 {
+		t.Fatalf("prefill must use pure stage wall / backend input units: %+v", cell)
+	}
+	// Missing stage information cannot create a zero or synthetic stage sample.
+	s.ObserveDecode(ServiceObservation{InstanceID: "slow", Class: OutputClassShort, TTFTMS: 900,
+		PromptTokens: 100, QueueWaitMS: 0, TPOTPureMS: 12, TPOTValid: true})
+	if unknown, ok := s.ServiceCellFor("slow", OutputClassShort); !ok || unknown.PurePrefillMSPerToken != 0 || unknown.QueueModelSamples != 0 {
+		t.Fatalf("missing phases must remain unknown: %+v, ok=%v", unknown, ok)
+	}
+}
+
+func TestObservedQueueHingeFindsPressureThresholdFromSamples(t *testing.T) {
+	samples := []serviceSample{
+		{queuePressure: 8, stageQueueWaitMS: 0},
+		{queuePressure: 12, stageQueueWaitMS: 0},
+		{queuePressure: 16, stageQueueWaitMS: 0},
+		{queuePressure: 18, stageQueueWaitMS: 80},
+		{queuePressure: 20, stageQueueWaitMS: 160},
+		{queuePressure: 22, stageQueueWaitMS: 240},
+	}
+	knee, slope, ok := fitObservedQueueHinge(samples)
+	if !ok || knee != 16 || math.Abs(slope-40) > 1e-9 {
+		t.Fatalf("hinge must be inferred from observed zero/positive sides: knee=%v slope=%v ok=%v", knee, slope, ok)
+	}
+	if _, _, ok := fitObservedQueueHinge(samples[:3]); ok {
+		t.Fatal("all-zero observations cannot identify a queue knee")
+	}
+}
+
+func TestObservedQueueShadowDoesNotControlPrediction(t *testing.T) {
+	makeScheduler := func(mode string) (*Scheduler, *registry.Registry) {
+		s, reg := serviceSched(t, func(c *Config) {
+			c.ServiceCurve.TTFTQueueMode = mode
+			c.ServiceCurve.MinSamples = 4
+		})
+		for _, sample := range []struct{ pressure, wait float64 }{
+			{8, 0}, {12, 0}, {16, 0}, {20, 160}, {22, 240}, {24, 320},
+		} {
+			s.ObserveDecode(ServiceObservation{
+				InstanceID: "fast", Class: OutputClassShort, TTFTMS: 500,
+				QueueWaitMS: sample.wait, PromptTokens: 100, ExpectedOutput: 32,
+				TPOTPureMS: 8, TPOTValid: true, TPOTReason: "ok",
+				StageTimingValid: true, StageQueueWaitMS: sample.wait, StagePrefillMS: 50,
+				QueuePressureAtDecision: sample.pressure,
+			})
+		}
+		return s, reg
+	}
+	legacy, legacyReg := makeScheduler("legacy")
+	shadow, shadowReg := makeScheduler("observed_shadow")
+	defer legacy.Close()
+	defer shadow.Close()
+	var tickets []*registry.WorkTicket
+	for _, reg := range []*registry.Registry{legacyReg, shadowReg} {
+		for i := 0; i < 20; i++ {
+			ticket := reg.Get("fast").BeginWork(1000)
+			ticket.StartDecode()
+			tickets = append(tickets, ticket)
+		}
+	}
+	defer func() {
+		for _, ticket := range tickets {
+			ticket.Finish()
+		}
+	}()
+	legacyRows, _, _, err := legacy.Explain("m1", []byte(`{"max_tokens":16}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shadowRows, _, _, err := shadow.Explain("m1", []byte(`{"max_tokens":16}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyByID := map[string]ScoreBreakdown{}
+	for _, row := range legacyRows {
+		legacyByID[row.InstanceID] = row
+	}
+	foundShadow := false
+	for _, row := range shadowRows {
+		baseline, ok := legacyByID[row.InstanceID]
+		if !ok {
+			t.Fatalf("legacy missing candidate %s", row.InstanceID)
+		}
+		if row.PredictedQueueWaitMS != baseline.PredictedQueueWaitMS || row.PredictedTTFTMS != baseline.PredictedTTFTMS {
+			t.Fatalf("shadow changed controlling predictions for %s: legacy=%+v shadow=%+v", row.InstanceID, baseline, row)
+		}
+		if row.InstanceID == "fast" && row.QueueModelValid && row.ShadowPredictedQueueWaitMS > 0 {
+			foundShadow = true
+		}
+	}
+	if !foundShadow {
+		t.Fatal("expected valid observed queue prediction in shadow evidence")
+	}
+}
+
 // withStreams 在指定实例上制造 c 条解码中的流，执行 fn 后再全部释放。
 //
 // 窗口的流数读数来自 M4 的**快照**（ObserveDecode 读 ActiveDecode），

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync"
 
+	"maas-smart-gateway/internal/backend"
 	"maas-smart-gateway/internal/registry"
 	"maas-smart-gateway/internal/routing"
 )
@@ -145,6 +146,9 @@ func (s *Server) shouldRetry(
 	// 只可能来自客户端断开或服务关闭。
 	if r.Context().Err() != nil {
 		return errors.New("客户端已取消")
+	}
+	if backend.IsLocalResourceError(err) {
+		return errors.New("网关本机连接资源耗尽")
 	}
 	if remaining <= 0 {
 		return errors.New("没有其它可用实例")

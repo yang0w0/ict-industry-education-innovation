@@ -190,13 +190,13 @@ func TestStreamCollectorKeepsLastTimingsChunk(t *testing.T) {
 	c := newStreamCollector(0)
 	c.Write([]byte(`data: {"timings":{"predicted_n":1}}` + "\n"))
 	c.Write([]byte("\n"))
-	c.Write([]byte(`data: {"choices":[{"delta":{"content":"x"}}]}` + "\n"))
+	c.Write([]byte(`data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n"))
 	// 不含 timings 的行不得覆盖已记下的那一份。
-	c.Write([]byte(`data: {"choices":[{"delta":{"content":"y"}}]}` + "\n"))
+	c.Write([]byte(`data: {"choices":[{"delta":{"content":"y"}}]}` + "\n\n"))
 	if got := string(c.timingsChunk); !strings.Contains(got, `"predicted_n":1`) {
 		t.Fatalf("不含 timings 的行不得清掉上一次取样，实际 %q", got)
 	}
-	c.Write([]byte(`data: {"timings":{"predicted_n":7}}` + "\n"))
+	c.Write([]byte(`data: {"timings":{"predicted_n":7}}` + "\n\n"))
 	if got := string(c.timingsChunk); !strings.Contains(got, `"predicted_n":7`) {
 		t.Fatalf("应保留最后一个带 timings 的块，实际 %q", got)
 	}

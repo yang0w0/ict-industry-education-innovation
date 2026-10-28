@@ -27,6 +27,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -49,7 +50,17 @@ type Response struct {
 	// Stream 仅在流式响应时可用，调用方负责关闭。
 	Stream io.ReadCloser
 	// EndpointID 记录实际服务该请求的实例，用于日志与指标归因。
-	EndpointID string
+	EndpointID     string
+	cleanupTimeout time.Duration
+	closeOnce      sync.Once
+	lifecycle      *streamContext
+}
+
+// MarkStreamComplete hands HTTP trailer cleanup to the bounded drain.
+func (r *Response) MarkStreamComplete() {
+	if r != nil {
+		r.lifecycle.markComplete()
+	}
 }
 
 // Close 释放响应持有的连接。
@@ -73,15 +84,48 @@ type Response struct {
 // 读干净之后连接回到池里，稳态下上游连接数等于并发数（十几条），
 // 端口不再增长。
 //
-// 用 LimitReader 兜底：万一上游是个永不结束的流，也不能在这里无限读下去。
+// 字节上限与仅在 Close 阶段启动的时间上限共同限制异常上游收尾。
 func (r *Response) Close() {
+	r.CloseWithReader(nil)
+}
+
+// CloseWithReader synchronously drains the same reader used for SSE forwarding.
+// Its cleanup deadline covers buffered-reader reads as well as the HTTP body.
+// The caller may return a pooled reader only after this method returns.
+func (r *Response) CloseWithReader(pre io.Reader) {
 	if r == nil || r.Stream == nil {
 		return
 	}
-	// 上限 1 MiB：正常 SSE 结束时剩余只有分块结束标记（几个字节），
-	// 这个上限只用于防御异常上游。
-	_, _ = io.Copy(io.Discard, io.LimitReader(r.Stream, 1<<20))
-	_ = r.Stream.Close()
+	r.closeOnce.Do(func() { r.drain(pre) })
+}
+
+// CloseInBackground 先把 bufio 里已经读到的尾部读完，再归还连接。
+// 调用本身不等待。紧接着的 Close 是空操作，处理函数可以先把响应结束标记
+// 交还给客户端。pre 必须是包着 Stream 的同一个缓冲读取器，不能另起一次读。
+func (r *Response) CloseInBackground(pre io.Reader) {
+	if r == nil || r.Stream == nil {
+		return
+	}
+	r.closeOnce.Do(func() { go r.drain(pre) })
+}
+
+func (r *Response) drain(pre io.Reader) {
+	defer r.lifecycle.close()
+	stream := r.Stream
+	budget := r.cleanupTimeout
+	if budget <= 0 {
+		budget = defaultResponseHeaderTimeout
+	}
+	var closeBodyOnce sync.Once
+	closeBody := func() { closeBodyOnce.Do(func() { _ = stream.Close() }) }
+	timer := time.AfterFunc(budget, closeBody)
+	defer func() { timer.Stop(); closeBody() }()
+	if pre != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(pre, 1<<20))
+	}
+	// Normal EOF returns the connection to the pool. A stalled trailer is
+	// interrupted by closing the HTTP body, without timing the generation.
+	_, _ = io.Copy(io.Discard, io.LimitReader(stream, 1<<20))
 }
 
 // Adapter 是与后端推理服务交互的统一接口。
@@ -99,7 +143,8 @@ type HTTPAdapter struct {
 	// path 是补全接口路径，默认 /v1/chat/completions。
 	path string
 	// healthPath 是健康检查路径，默认 /health。
-	healthPath string
+	healthPath     string
+	cleanupTimeout time.Duration
 }
 
 // DefaultChatPath 是 OpenAI 兼容的聊天补全路径。
@@ -107,6 +152,8 @@ const DefaultChatPath = "/v1/chat/completions"
 
 // DefaultHealthPath 是默认健康检查路径。
 const DefaultHealthPath = "/health"
+
+const defaultResponseHeaderTimeout = 60 * time.Second
 
 // NewHTTPAdapter 创建 HTTP 适配器。
 //
@@ -139,17 +186,34 @@ func NewHTTPAdapter() *HTTPAdapter {
 //	已经开始传输的流式响应不受影响，因此它正好卡在正确的位置：
 //	堵住无限等待，又不打断长回答的生成。
 func NewHTTPAdapterWithTimeout(headerTimeout time.Duration) *HTTPAdapter {
+	return NewHTTPAdapterWithPool(headerTimeout, 0, 0, 0)
+}
+
+// NewHTTPAdapterWithPool configures bounded connection reuse. Zero or
+// negative idle-pool sizes retain the existing 512 global / 64 per-host
+// defaults. maxConnsPerHost caps dialing, active, and idle connections to
+// one upstream. Zero leaves that cap unset. The idle cap alone does not:
+// HTTP/1 keeps one request per connection, and every extra dial is closed
+// again while Transport.idleMu is held. On a 32-upstream bench that close
+// path fills the ephemeral port range and the next dial blocks in bind.
+func NewHTTPAdapterWithPool(headerTimeout time.Duration, maxIdleConns, maxIdleConnsPerHost, maxConnsPerHost int) *HTTPAdapter {
 	if headerTimeout <= 0 {
-		headerTimeout = 60 * time.Second
+		headerTimeout = defaultResponseHeaderTimeout
+	}
+	if maxIdleConns <= 0 {
+		maxIdleConns = 512
+	}
+	if maxIdleConnsPerHost <= 0 {
+		maxIdleConnsPerHost = 64
 	}
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
+		DialContext: boundedDialContext((&net.Dialer{
 			Timeout:   5 * time.Second,
 			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		MaxIdleConns:          512,
-		MaxIdleConnsPerHost:   64,
+		}).DialContext, maxConnsPerHost),
+		MaxIdleConns:          maxIdleConns,
+		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
@@ -159,16 +223,45 @@ func NewHTTPAdapterWithTimeout(headerTimeout time.Duration) *HTTPAdapter {
 		// 流式响应需要及时把字节交给上层，禁用自动压缩以免引入缓冲。
 		DisableCompression: true,
 		ForceAttemptHTTP2:  true,
+		// 32 KiB covers a burst of SSE frames without a syscall per chunk.
+		// net/http returns bytes already read; it does not wait to fill this.
+		ReadBufferSize:  32 << 10,
+		WriteBufferSize: 32 << 10,
+		MaxConnsPerHost: maxConnsPerHost,
 	}
 	return &HTTPAdapter{
-		client:     &http.Client{Transport: transport},
-		path:       DefaultChatPath,
-		healthPath: DefaultHealthPath,
+		client:         &http.Client{Transport: transport},
+		path:           DefaultChatPath,
+		healthPath:     DefaultHealthPath,
+		cleanupTimeout: headerTimeout,
 	}
+}
+
+// NewHTTPAdapterWithHTTP2 opts into multiplexed HTTP/2 on trusted plain TCP
+// endpoints. Those endpoints must support unencrypted HTTP/2.
+func NewHTTPAdapterWithHTTP2(headerTimeout time.Duration, maxIdleConns, maxIdleConnsPerHost, maxConnsPerHost int, unencrypted bool) *HTTPAdapter {
+	adapter := NewHTTPAdapterWithPool(headerTimeout, maxIdleConns, maxIdleConnsPerHost, maxConnsPerHost)
+	if unencrypted {
+		protocols := new(http.Protocols)
+		protocols.SetHTTP2(true)
+		protocols.SetUnencryptedHTTP2(true)
+		adapter.client.Transport.(*http.Transport).Protocols = protocols
+	}
+	return adapter
 }
 
 // Do 发送推理请求。
 func (a *HTTPAdapter) Do(ctx context.Context, endpointID, baseURL string, body []byte, stream bool) (*Response, error) {
+	var lifecycle *streamContext
+	if stream {
+		ctx, lifecycle = newStreamContext(ctx)
+	}
+	retained := false
+	defer func() {
+		if !retained {
+			lifecycle.close()
+		}
+	}()
 	url := strings.TrimRight(baseURL, "/") + a.path
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
@@ -191,9 +284,10 @@ func (a *HTTPAdapter) Do(ctx context.Context, endpointID, baseURL string, body [
 	}
 
 	out := &Response{
-		StatusCode: resp.StatusCode,
-		Header:     resp.Header.Clone(),
-		EndpointID: endpointID,
+		StatusCode:     resp.StatusCode,
+		Header:         resp.Header.Clone(),
+		EndpointID:     endpointID,
+		cleanupTimeout: a.cleanupTimeout,
 	}
 
 	// 判定是否真的是流式：既要客户端要流式，也要上游确实返回了事件流。
@@ -202,6 +296,8 @@ func (a *HTTPAdapter) Do(ctx context.Context, endpointID, baseURL string, body [
 	contentType := resp.Header.Get("Content-Type")
 	if stream && strings.HasPrefix(contentType, "text/event-stream") {
 		out.Stream = resp.Body
+		out.lifecycle = lifecycle
+		retained = true
 		return out, nil
 	}
 
@@ -279,8 +375,32 @@ var ErrClientGone = errors.New("客户端已断开连接")
 // IsClientGone 判断错误是否由客户端断开引起。
 func IsClientGone(err error) bool { return errors.Is(err, ErrClientGone) }
 
+// sseReaderPool 复用 64KiB 的 SSE 行缓冲。每个上游流以前都新建一块，
+// 5000 RPS 下这是每秒上百兆的短命分配。缓冲只活在单次读取里，
+// 归还前 Reset 到空 reader，避免把上一个响应体留在池里。
+var sseReaderPool = sync.Pool{
+	New: func() any {
+		return bufio.NewReaderSize(emptySSEReader{}, 64<<10)
+	},
+}
+
+type emptySSEReader struct{}
+
+func (emptySSEReader) Read([]byte) (int, error) { return 0, io.EOF }
+
 // NewSSEReader 构造带缓冲的 SSE 行读取器。
+// 用完必须调用 ReleaseSSEReader，否则缓冲不会回到池里（退化为原先的一次分配）。
 func NewSSEReader(r io.Reader) *bufio.Reader {
-	// 单行上限 1 MiB：正常 token 分片远小于此值，超出说明上游行为异常。
-	return bufio.NewReaderSize(r, 64<<10)
+	br := sseReaderPool.Get().(*bufio.Reader)
+	br.Reset(r)
+	return br
+}
+
+// ReleaseSSEReader 把 NewSSEReader 取出的缓冲还回池中。br 归还后不得再读。
+func ReleaseSSEReader(br *bufio.Reader) {
+	if br == nil {
+		return
+	}
+	br.Reset(emptySSEReader{})
+	sseReaderPool.Put(br)
 }

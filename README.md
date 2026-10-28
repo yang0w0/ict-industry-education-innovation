@@ -1,3 +1,7 @@
+> **latest-version · 2026-10-28**：当前本地工作树的源码、配置、测试和文档快照，基于远端 `ll` 分支整理。
+> [最新实验及边界](docs/experiments/latest-20261028/README.md) · [正式报告与答辩稿](docs/deliverables/submission-20261028/README.md) · [Windows 基础演示](deploy/demo/README.md) · [上传范围](docs/governance/latest-version-upload.md)
+> 最新约 280 输出单位/秒 Mock 对照未达到 NEW TPOT P99 降低 20% 的要求；下文早期性能数字属于其各自历史场景。
+
 # RouteCache Gateway
 
 > 赛题七「MaaS 平台的智能路由与多级缓存引擎设计」实现载体

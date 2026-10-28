@@ -13,6 +13,7 @@ package routing
 import (
 	"fmt"
 	"math"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1489,6 +1490,12 @@ func TestAllSignalsAbsentKeepsDecisionsBitIdentical(t *testing.T) {
 
 	_, a := capabilityScenario(t)
 	_, b := capabilityScenario(t)
+	// NewScheduler deliberately seeds tie-breaking from wall-clock time. These
+	// fixtures are compared for signal-path equivalence, so align their random
+	// streams; otherwise a valid weighted tie can select different endpoints,
+	// and the ignored leases then make subsequent candidate loads diverge.
+	a.rnd = rand.New(rand.NewSource(20260929))
+	b.rnd = rand.New(rand.NewSource(20260929))
 	// B 面用"空提供者"，模拟"能力信号全部缺席但通道已经接通"。
 	b.SetCapabilityProvider(allUnavailableProvider{})
 
@@ -1535,6 +1542,7 @@ func TestCapabilityProviderMatchingM4KeepsDecisionsBitIdentical(t *testing.T) {
 	body := []byte(`{"max_tokens":256}`)
 
 	regA, a := capabilityScenario(t)
+	a.rnd = rand.New(rand.NewSource(20260930))
 	setKVUsage(regA, "e1", 0.50, true)
 	setKVUsage(regA, "e2", 0.20, true)
 	_, da, _, errA := a.Pick("m1", body)
@@ -1543,6 +1551,7 @@ func TestCapabilityProviderMatchingM4KeepsDecisionsBitIdentical(t *testing.T) {
 	}
 
 	regB, b := capabilityScenario(t)
+	b.rnd = rand.New(rand.NewSource(20260930))
 	setKVUsage(regB, "e1", 0.50, true)
 	setKVUsage(regB, "e2", 0.20, true)
 	p := newFakeCapabilityProvider()

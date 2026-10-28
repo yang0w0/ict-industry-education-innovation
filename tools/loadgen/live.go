@@ -1,0 +1,116 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"sync"
+	"time"
+)
+
+// Optional observation runs after the request's measurement has completed.
+// A single writer preserves complete JSON lines; CSV remains authoritative.
+type liveSampleWriter struct {
+	mu      sync.Mutex
+	file    *os.File
+	err     error
+	buffer  *bufio.Writer
+	encoder *json.Encoder
+	closed  bool
+	stop    chan struct{}
+	done    chan struct{}
+}
+
+func newLiveSampleWriter(path string) (*liveSampleWriter, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return nil, err
+	}
+	buffer := bufio.NewWriterSize(f, 64*1024)
+	w := &liveSampleWriter{file: f, buffer: buffer, encoder: json.NewEncoder(buffer), stop: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(w.done)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-w.stop:
+				return
+			case <-ticker.C:
+				w.mu.Lock()
+				if !w.closed && w.err == nil {
+					w.err = w.buffer.Flush()
+				}
+				w.mu.Unlock()
+			}
+		}
+	}()
+	return w, nil
+}
+
+func (w *liveSampleWriter) write(s Sample) {
+	if w == nil {
+		return
+	}
+	var ttft, tpot, decode *float64
+	if s.FirstContentObserved {
+		v := float64(s.FirstContentElapsedNS) / 1e6
+		ttft = &v
+	}
+	if s.ClientTPOTState == "valid" && s.CompletionTokens > 1 {
+		v := s.TPOTMS
+		tpot = &v
+	}
+	if s.GenerationState == "valid" && s.MockDecodeDiagnostic {
+		v := s.MockDecodeTPOTMS
+		decode = &v
+	}
+	row := map[string]any{
+		"trace_index": s.TraceIndex, "kind": s.Kind, "warmup": s.Warmup,
+		"started_at": s.StartedAt, "scheduled_at": s.ScheduledAt, "finished_at": s.StartedAt.Add(time.Duration(s.TotalElapsedNS)),
+		"status": s.StatusCode, "failed": s.Error != "" || !s.ResponseComplete || s.StatusCode != 200,
+		"complete": s.ResponseComplete, "cache_status": s.CacheState, "cache_layer": s.CacheLayer,
+		"backend_id": s.BackendID, "ttft_ms": ttft, "tpot_ms": tpot, "decode_tpot_ms": decode,
+		"dispatch_lag_ms": s.DispatchLagMS, "total_ms": s.TotalMS,
+		"output_units": s.CompletionTokens, "output_valid": s.OutputUnitsValid,
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed && w.err == nil {
+		w.err = os.ErrClosed
+	}
+	if w.err == nil {
+		w.err = w.encoder.Encode(row)
+	}
+}
+
+func (w *liveSampleWriter) failure() error {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.closed && w.err == nil {
+		w.err = w.buffer.Flush()
+	}
+	return w.err
+}
+
+func (w *liveSampleWriter) close() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	if !w.closed {
+		w.closed = true
+		close(w.stop)
+		if w.err == nil {
+			w.err = w.buffer.Flush()
+		}
+		if err := w.file.Close(); w.err == nil {
+			w.err = err
+		}
+	}
+	w.mu.Unlock()
+	<-w.done
+}

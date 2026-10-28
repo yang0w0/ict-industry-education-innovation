@@ -410,6 +410,11 @@ type Signals struct {
 	// MetricsStaleReason 记录最近一次采集失败的原因，供诊断接口展示。
 	MetricsStaleReason string
 
+	// MetricsScrapedAt 是最近一次至少解析到一个 backend metrics field 的采样时间。
+	// 它与 UpdatedAt 分开，避免网关请求样本刷新 general signal timestamp 后
+	// 被误当成 backend scrape 的新鲜度证据。
+	MetricsScrapedAt time.Time
+
 	// EWMAAvg are 指数加权移动平均，用于平滑瞬时抖动。
 	// EWMATTFTMS 为平均首 Token 延迟（毫秒）。
 	EWMATTFTMS float64
@@ -438,11 +443,14 @@ type Signals struct {
 
 // Instance 是一个后端实例的完整状态。
 type Instance struct {
-	ID     string
-	Model  string
-	URL    string
-	Weight int
-	MaxCtx int
+	ID                 string
+	Model              string
+	URL                string
+	BackendModel       string
+	Revision           string
+	IdentityGeneration uint64
+	Weight             int
+	MaxCtx             int
 
 	// longOutputTokens 是"长输出请求"的判定阈值（输出 Token 数）。
 	//
@@ -491,21 +499,34 @@ type Instance struct {
 // 调度器只读快照而不是直接读 Instance，避免在打分过程中实例状态被
 // 采集协程并发修改，导致同一次决策里各项信号来自不同时刻。
 type InstanceView struct {
-	ID       string
-	Model    string
-	URL      string
-	Weight   int
-	MaxCtx   int
-	Healthy  bool
-	Breaker  BreakerState
-	Signals  Signals
-	LastErr  string
-	Total    int64
-	Failures int64
+	ID                 string
+	Model              string
+	URL                string
+	BackendModel       string
+	Revision           string
+	IdentityGeneration uint64
+	Weight             int
+	MaxCtx             int
+	Healthy            bool
+	Breaker            BreakerState
+	Signals            Signals
+	LastErr            string
+	Total              int64
+	Failures           int64
+	// CapturedAt is the instant the read-only signal snapshot was copied.
+	// It is evidence metadata only and is never consumed by routing scores.
+	CapturedAt time.Time
 }
 
 // Snapshot 返回实例的一致性快照。
 func (in *Instance) Snapshot() InstanceView {
+	return in.snapshotWithHistory(nil, 0)
+}
+
+// snapshotWithHistory copies disjoint, capacity-limited windows into one arena
+// owned by this batch. Neither live state nor another view can be mutated by
+// changing or appending to a returned history slice.
+func (in *Instance) snapshotWithHistory(history *[]float64, instances int) InstanceView {
 	in.mu.RLock()
 	defer in.mu.RUnlock()
 	sig := in.signals
@@ -513,31 +534,46 @@ func (in *Instance) Snapshot() InstanceView {
 	// 随后的追加会改写调用方手里那份"快照"。快照的语义是一致性只读，
 	// 必须在这里复制一份。
 	if len(sig.RecentTPOTMS) > 0 {
-		window := make([]float64, len(sig.RecentTPOTMS))
-		copy(window, sig.RecentTPOTMS)
-		sig.RecentTPOTMS = window
+		if history == nil {
+			window := make([]float64, len(sig.RecentTPOTMS))
+			copy(window, sig.RecentTPOTMS)
+			sig.RecentTPOTMS = window
+		} else {
+			if *history == nil {
+				*history = make([]float64, 0, instances*len(sig.RecentTPOTMS))
+			}
+			start := len(*history)
+			*history = append(*history, sig.RecentTPOTMS...)
+			end := len(*history)
+			sig.RecentTPOTMS = (*history)[start:end:end]
+		}
 	}
 	return InstanceView{
-		ID:       in.ID,
-		Model:    in.Model,
-		URL:      in.URL,
-		Weight:   in.Weight,
-		MaxCtx:   in.MaxCtx,
-		Healthy:  in.healthy,
-		Breaker:  in.breaker,
-		Signals:  sig,
-		LastErr:  in.lastProbeErr,
-		Total:    in.totalRequests,
-		Failures: in.totalFailures,
+		ID:                 in.ID,
+		Model:              in.Model,
+		URL:                in.URL,
+		BackendModel:       in.BackendModel,
+		Revision:           in.Revision,
+		IdentityGeneration: in.IdentityGeneration,
+		Weight:             in.Weight,
+		MaxCtx:             in.MaxCtx,
+		Healthy:            in.healthy,
+		Breaker:            in.breaker,
+		Signals:            sig,
+		LastErr:            in.lastProbeErr,
+		Total:              in.totalRequests,
+		Failures:           in.totalFailures,
+		CapturedAt:         time.Now(),
 	}
 }
 
 // Registry 是全部实例的注册中心。
 type Registry struct {
-	mu       sync.RWMutex
-	byModel  map[string][]*Instance
-	byID     map[string]*Instance
-	modelCfg map[string]config.ModelConfig
+	mu                 sync.RWMutex
+	byModel            map[string][]*Instance
+	byID               map[string]*Instance
+	modelCfg           map[string]config.ModelConfig
+	identityGeneration uint64
 	// ewmaAlpha 是 EWMA 平滑系数，来自配置（routing.ewma_alpha）。
 	ewmaAlpha float64
 	// longOutputTokens 是长输出请求判定阈值，来自配置
@@ -681,12 +717,13 @@ func (r *Registry) ModelConfig(model string) (config.ModelConfig, bool) {
 // Instances 返回某模型下全部实例的快照。
 func (r *Registry) Instances(model string) []InstanceView {
 	r.mu.RLock()
+	defer r.mu.RUnlock()
 	list := r.byModel[model]
-	r.mu.RUnlock()
 
 	out := make([]InstanceView, 0, len(list))
+	var history []float64
 	for _, in := range list {
-		out = append(out, in.Snapshot())
+		out = append(out, in.snapshotWithHistory(&history, len(list)))
 	}
 	return out
 }
@@ -1182,7 +1219,8 @@ func (in *Instance) UpdateMetrics(m BackendMetrics) {
 	if valid > 0 {
 		s.MetricsConfidence = clampUnit(s.MetricsConfidence + 0.25)
 		s.MetricsStaleReason = ""
-		s.UpdatedAt = time.Now()
+		s.MetricsScrapedAt = time.Now()
+		s.UpdatedAt = s.MetricsScrapedAt
 	}
 }
 
@@ -1441,8 +1479,13 @@ type ClusterStats struct {
 // 若把它的 EWMA TTFT 当作 0，它会被判定为"最快节点"而瞬间吸走全部流量
 // （这就是冷启动偏置）。用集群中位数可以让新节点先以平均水平参与竞争。
 func (r *Registry) Stats(model string) ClusterStats {
-	views := r.Instances(model)
+	return StatsFromViews(r.Instances(model))
+}
 
+// StatsFromViews 用调用方已经持有的实例快照计算集群统计。
+// Pick 刚调用过 Instances，再调 Stats 会把同一批实例连同 RecentTPOTMS 窗口再复制一遍。
+// 数字与对这批快照调用 Stats 相同：健康数、并发和中位数都只来自这些视图。
+func StatsFromViews(views []InstanceView) ClusterStats {
 	stats := ClusterStats{InstanceCount: len(views)}
 	var ttfts []float64
 	var tpots []float64

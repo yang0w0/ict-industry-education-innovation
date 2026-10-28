@@ -8,11 +8,16 @@ server:
   # 注意 Go 的语义——一旦设置 http.Server.WriteTimeout，标准库会在读完请求头后
   # 一次性固定整条连接的写截止时间（不是每次 Write 续期），长回答会被中途掐断。
   # 因此本文件没有 write_timeout / read_timeout / idle_timeout 这三个键：
-  # ServerConfig 只有 listen 与 read_header_timeout_ms（见 internal/config/config.go），
+  # ServerConfig 只有 listen / read_header_timeout_ms / max_request_body_bytes
+  # （见 internal/config/config.go），
   # 写入未知键会因解码器的 KnownFields(true) 直接报错，而不是被静默忽略。
   # 上游侧唯一的超时保护是 upstream.response_header_timeout_ms，
   # 它只覆盖“发出请求 → 收到响应头”，不限制已经开始传输的流。
   read_header_timeout_ms: 10000
+  # 请求体上限（字节）。不写或写 0 = 未配置，由接入层（M11）回落 8 MiB（8388608）；
+  # 负数会加载失败。超限请求在读取阶段即被拒（错误码 request_too_large，HTTP 400），
+  # 不会先把整份请求体读进内存。默认按注释保留，显式写出值即生效。
+  # max_request_body_bytes: 8388608
 
 # 接入鉴权：留空表示不校验（仅本地开发使用）。
 # 正式提交材料中必须使用占位符，真实密钥通过环境变量注入。
@@ -62,6 +67,14 @@ logging:
 # P2 阶段启用：多级缓存参数（P0 阶段读取但不生效）
 cache:
   enabled: true
+  singleflight:
+    delivery_mode: "complete_replay" # complete_replay 默认基线；live_fanout 仅在审计批准后显式启用
+    max_journal_bytes: 1048576
+    max_subscribers: 64
+    max_subscriber_queue_bytes: 65536
+    max_total_queue_bytes: 67108864
+    max_active_flights: 64
+    subscriber_write_timeout_ms: 5000
   l1:
     max_entries: 10000
     ttl_seconds: 30
@@ -75,12 +88,19 @@ cache:
     driver: "memory"     # memory | redis
     ttl_seconds: 1800
     redis_addr: ""       # 例：127.0.0.1:6379（留空则使用内存实现）
+    # 以下四键仅在 driver=redis 时生效；不写或写 0 = 采用 M8 的兜底默认值
+    # （64 / 2 / 2000ms / 500ms），负数会加载失败。默认按注释保留，
+    # 显式写出值即生效。
+    # redis_pool_size: 64        # go-redis 连接池上限
+    # redis_min_idle_conns: 2    # 连接池保有的最小空闲连接数
+    # redis_dial_timeout_ms: 2000 # 建立连接超时（毫秒）
+    # redis_read_timeout_ms: 500  # 单次读超时（毫秒）；写超时与之同值
   # 生产默认启用 ECHO-32。以下依赖均为必填环境变量：缺失时配置加载失败，
   # 不允许以“启用但实际持续 failure-open”的状态上线。
   l3:
     enabled: true
     mode: "enforce"
-    knowledge_revision: '${ROUTCACHE_L3_KNOWLEDGE_REVISION}'
+    knowledge_revision: '${ROUTECACHE_L3_KNOWLEDGE_REVISION}'
     context_window_tokens: 32768
     chunk_tokens: 2048
     chunk_overlap_tokens: 256
@@ -94,9 +114,9 @@ cache:
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
     score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
-    embedding: {endpoint: '${ROUTCACHE_L3_EMBEDDING_ENDPOINT}', model: '${ROUTCACHE_L3_EMBEDDING_MODEL}', api_key: '${ROUTCACHE_L3_EMBEDDING_API_KEY:-}', timeout_ms: 15}
-    vector_store: {driver: "qdrant", address: '${ROUTCACHE_L3_QDRANT_ADDRESS}', collection: '${ROUTCACHE_L3_QDRANT_COLLECTION}', api_key: '${ROUTCACHE_L3_QDRANT_API_KEY:-}'}
-    reranker: {endpoint: '${ROUTCACHE_L3_RERANKER_ENDPOINT}', model: '${ROUTCACHE_L3_RERANKER_MODEL}', api_key: '${ROUTCACHE_L3_RERANKER_API_KEY:-}', timeout_ms: 25}
+    embedding: {endpoint: '${ROUTECACHE_L3_EMBEDDING_ENDPOINT}', model: '${ROUTECACHE_L3_EMBEDDING_MODEL}', api_key: '${ROUTECACHE_L3_EMBEDDING_API_KEY:-}', timeout_ms: 15}
+    vector_store: {driver: "qdrant", address: '${ROUTECACHE_L3_QDRANT_ADDRESS}', collection: '${ROUTECACHE_L3_QDRANT_COLLECTION}', api_key: '${ROUTECACHE_L3_QDRANT_API_KEY:-}'}
+    reranker: {endpoint: '${ROUTECACHE_L3_RERANKER_ENDPOINT}', model: '${ROUTECACHE_L3_RERANKER_MODEL}', api_key: '${ROUTECACHE_L3_RERANKER_API_KEY:-}', timeout_ms: 25}
     # 第一阶段（纯本地候选规划）。enabled 为指针语义：缺失 = 采用 M8 默认（开启），
     # 显式 false = 关闭第一阶段，退化成单阶段消融基线。其余键 0 = 由 M8 默认值接管。
     stage1:
@@ -371,6 +391,9 @@ routing:
   # 不同**的运营取值（不过期 / 不建模放大 / 沿用 routing.tie_epsilon），
   # 因此不写这三项才能拿到默认值，显式写 0 就是上面的语义。
   service_curve:
+    decode_load_mode: "legacy"  # legacy（默认）/ shadow（只诊断）/ output_only（受控选点实验）
+    decode_exposure_training: false # false 保留旧拟合；true 仅以解码期间有效在途负载 P95 拟合 TPOT 曲线
+    ttft_queue_mode: "legacy"   # legacy（默认）/ observed（阶段实测 queue/prefill 校准，要求显式开启）
     window_samples: 64            # 每个单元格保留的最近样本数（拐点估计靠同档重复观测）
     # window_ttl_ms: 60000        # 样本保鲜期；显式 0 = 样本不过期
     min_samples: 8                # 置信度门槛：低于它 ConfidenceLow，为 0 ConfidenceInvalid
@@ -390,6 +413,24 @@ routing:
     # 没有实测标定时**不要**凭空填这两个映射：留空即可。
     baseline_ttft_p99_ms: {}
     baseline_pure_tpot_p99_ms: {}
+
+  # ---- 保守 TTFT 预测误差保护（默认关闭）----
+  # 支持 service_curve / weighted_cost。shadow 不改变排序；只有完整成功的后端
+  # 请求会更新 backend × 输出档位残差窗口，缓存回放/合并等待不参与。
+  prediction_guard:
+    enabled: false
+    mode: "shadow"                    # shadow 仅观测；enforce 显式参与现有选点
+    weighted_cost_max_delta: 0         # 0 保留原成本 tie；正数仅在已校准尾差明显时放宽
+    weighted_tpot_max_ratio: 0         # 0 关闭；>=1 限制首字保护允许的 TPOT 相对让步
+    weighted_inflight_max: 0           # 0 关闭；正数为首字软偏好的在途上限，含未提交租约
+    window_samples: 256
+    window_ttl_ms: 900000
+    min_samples: 30
+    underestimate_quantile: 0.90       # residual = actual TTFT - predicted TTFT
+    fallback_underestimate_ms: 100.0  # 样本不足时显式使用的保守余量
+    stale_after_ms: 5000
+    stale_penalty_ms: 50.0
+    uncertainty_ms: 25.0              # 只标记 shadow 近似并列候选
 
 # 实例可靠性与负载采集。健康探测失败会影响可用性；指标采集失败只降低信号置信度。
 breaker:
@@ -437,6 +478,10 @@ rate_limit:
 # 等待上游首个响应头的上限。流式响应开始后不受此项限制。
 upstream:
   response_header_timeout_ms: 60000
+  # 0 时网关装配使用 8192 / 2048，避免 5000 RPS 下 HTTP/1.1 连接被用完后反复拨号。
+  # 适配器构造函数在参数 <= 0 时仍是 512 / 64，供未经过装配层的调用保持原行为。
+  max_idle_conns: 0
+  max_idle_conns_per_host: 0
 
 # 失败时最多跨节点重试一次，并由令牌桶限制总重试量。
 retry:

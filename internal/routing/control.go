@@ -2039,14 +2039,13 @@ type ControlStateView struct {
 	TransitionReason string
 	SampleCount      int
 	BaselineAgeMS    float64
-	InAmpGuard   bool
-	AmpReason    string
-	AmpEntries   int64
-	AmpExits     int64
-	AmpDecreases int64
-	AmpIncreases int64
-	AmpKnee      int64
-
+	InAmpGuard       bool
+	AmpReason        string
+	AmpEntries       int64
+	AmpExits         int64
+	AmpDecreases     int64
+	AmpIncreases     int64
+	AmpKnee          int64
 
 	// ---- "slots==1 占比"的可断言判据（纯新增）----
 

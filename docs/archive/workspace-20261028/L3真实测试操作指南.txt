@@ -1,0 +1,109 @@
+════════════════════════════════════════════════════════════════
+        L3 语义缓存真实测试 - 完整操作指南
+════════════════════════════════════════════════════════════════
+
+步骤 1: 启动 L3 服务 (PowerShell)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. 打开 PowerShell (管理员权限)
+   - 按 Win + X → 选择 "Windows PowerShell (管理员)"
+
+2. 进入项目目录:
+   cd <workspace>\ict-industry-education-innovation-develop
+
+3. 启动 L3 服务:
+   docker compose -f deploy/docker-compose.yml --profile l3 up -d qdrant l3-embedding l3-reranker
+
+4. 等待服务启动 (约 2-3 分钟，首次启动需要下载镜像)
+
+5. 验证服务状态:
+   docker ps
+
+   应该看到 3 个服务运行:
+   - qdrant
+   - routecache-l3-embedding
+   - routecache-l3-reranker
+
+6. 检查服务健康:
+   curl http://127.0.0.1:6333/collections
+   curl http://127.0.0.1:18081/health
+   curl http://127.0.0.1:18082/health
+
+════════════════════════════════════════════════════════════════
+
+步骤 2: 初始化 Qdrant Collection
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+在 PowerShell 中运行:
+
+curl -X PUT http://127.0.0.1:6333/collections/routecache-semantic-test `
+  -H "Content-Type: application/json" `
+  -d '{
+    "vectors": {
+      "size": 512,
+      "distance": "Cosine"
+    }
+  }'
+
+════════════════════════════════════════════════════════════════
+
+步骤 3: 停止当前网关和 Mock 后端
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+回到 Git Bash，运行:
+
+ps aux | grep -E "gateway|mock-backend" | grep -v grep | awk '{print $2}' | xargs -r kill
+
+════════════════════════════════════════════════════════════════
+
+步骤 4: 启动带 L3 的网关配置
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+在 Git Bash 中运行:
+
+cd /e/竞赛/ict-industry-education-innovation-develop
+
+# 启动 Mock 后端
+./bin/mock-backend.exe -addr 127.0.0.1:9001 -node-id mock-a -base-latency-ms 120 -tpot-ms 8 -max-inflight 500 &
+./bin/mock-backend.exe -addr 127.0.0.1:9002 -node-id mock-b -base-latency-ms 260 -tpot-ms 14 -max-inflight 500 &
+./bin/mock-backend.exe -addr 127.0.0.1:9003 -node-id mock-c -base-latency-ms 180 -tpot-ms 10 -max-inflight 500 &
+
+sleep 3
+
+# 启动带 L3 的网关
+./bin/gateway.exe -config config/config.test-l1l2l3-full.yaml &
+
+sleep 5
+
+# 验证启动
+curl -s http://127.0.0.1:8080/healthz
+
+════════════════════════════════════════════════════════════════
+
+步骤 5: 运行 L3 语义缓存测试
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+在 Git Bash 中运行测试:
+
+./bin/loadgen.exe \
+  -url "http://127.0.0.1:8080" \
+  -rps 50 \
+  -duration 30s \
+  -warmup 5s \
+  -concurrency 48 \
+  -repeat-ratio 0.5 \
+  -dataset-size 100 \
+  -max-tokens 1500 \
+  -system-prompt-repeats 40 \
+  -prefix-pool 4 \
+  -repeat-mode semantic \
+  -label l3-enabled-semantic \
+  -out-dir "/e/竞赛/test-results-l3-real" \
+  -key "sk-dev-local-only" \
+  -model "qwen2.5-14b-instruct"
+
+════════════════════════════════════════════════════════════════
+
+完成后告诉我 "测试完成"，我将分析结果并生成对比报告。
+
+════════════════════════════════════════════════════════════════

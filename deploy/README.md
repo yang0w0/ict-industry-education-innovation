@@ -33,3 +33,5 @@ docker compose -f deploy/docker-compose.yml up --build
 ```
 
 `Dockerfile` 内的 `COPY` 源路径也是构建上下文相对路径。上述写法不包含设备专属绝对路径；若从仓库根以外的位置调用，只需把 `-f` 后的文件位置传对，无需改 Compose 文件。
+
+Windows 基础功能演示见 [demo/README.md](demo/README.md)。

@@ -12,6 +12,7 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -20,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	// pprof 注册在 /debug/pprof 下并复用同一套鉴权，
@@ -43,9 +45,23 @@ import (
 	"maas-smart-gateway/internal/routing"
 )
 
-// maxRequestBody 是允许的最大请求体（8 MiB）。
+// defaultMaxRequestBody 是允许的最大请求体（8 MiB），作为兜底默认值。
 // 长上下文请求体通常远小于此值，超过即视为异常请求。
-const maxRequestBody = 8 << 20
+//
+// 只有在 server.max_request_body_bytes 未配置（<= 0）时才使用本值。
+const defaultMaxRequestBody = 8 << 20
+
+// maxRequestBody 返回本次请求生效的请求体上限（字节）。
+//
+// 语义与 M0 的约定一致：<= 0 视为未配置，回落 defaultMaxRequestBody，
+// 因此不写该键的旧配置行为与新增该键之前逐位一致。
+// 每次都读当前配置快照，/admin/reload 换入新值后立即生效。
+func (s *Server) maxRequestBody() int64 {
+	if cfg := s.cfg.Load(); cfg != nil && cfg.Server.MaxRequestBodyBytes > 0 {
+		return int64(cfg.Server.MaxRequestBodyBytes)
+	}
+	return defaultMaxRequestBody
+}
 
 // statusClientClosedRequest 是 Nginx 约定的"客户端提前关闭连接"状态码。
 // 它不是 HTTP 标准码，但已成为业界事实标准，用于把"用户取消"从
@@ -221,6 +237,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/readyz", s.handleReadyz)
 	mux.HandleFunc("/debug/instances", s.handleDebugInstances)
 	mux.HandleFunc("/debug/cache", s.handleDebugCache)
+	// The fixture route is present only for explicitly opted-in, loopback test
+	// instances. It is never enabled by normal Gateway configuration.
+	if os.Getenv("MAAS_GATEWAY_ENABLE_TEST_CACHE_FIXTURE") == "1" {
+		mux.HandleFunc("/__test/cache/seed", s.handleTestCacheSeed)
+	}
 	mux.HandleFunc("/debug/affinity", s.handleDebugAffinity)
 	mux.HandleFunc("/debug/ratelimit", s.handleDebugRateLimit)
 	// 运行时模型管理：注册 / 摘除 / 热加载（见 admin_models.go）
@@ -257,11 +278,25 @@ func (s *Server) Handler() http.Handler {
 // 把 goroutine 栈、堆信息、甚至 CPU profile 暴露给任何能访问端口的人
 // ——这些内容包含内存地址与调用链，属于敏感信息。
 func (s *Server) handlePprof(w http.ResponseWriter, r *http.Request) {
-	if err := s.authorize(r); err != nil {
+	// pprof 会导出 goroutine 栈、堆摘要与 CPU profile——它们包含内存地址
+	// 与完整调用链，属于敏感信息。因此不能只验业务密钥：否则任意租户
+	// 都能抓走整个进程的运行态。改用管理密钥。
+	if err := s.authorizeAdmin(r); err != nil {
 		WriteError(w, err)
 		return
 	}
-	pprof.Index(w, r)
+	switch strings.TrimPrefix(r.URL.Path, "/debug/pprof/") {
+	case "cmdline":
+		pprof.Cmdline(w, r)
+	case "profile":
+		pprof.Profile(w, r)
+	case "symbol":
+		pprof.Symbol(w, r)
+	case "trace":
+		pprof.Trace(w, r)
+	default:
+		pprof.Index(w, r)
+	}
 }
 
 // handleDebugRateLimit 暴露限流统计。
@@ -313,7 +348,16 @@ func (s *Server) handleDebugAffinity(w http.ResponseWriter, r *http.Request) {
 // 这是对照实验的基础设施：每一轮压测必须从同一状态开始，
 // 否则前一轮遗留的条目会让后一轮的命中率虚高、两轮不可比。
 func (s *Server) handleDebugCache(w http.ResponseWriter, r *http.Request) {
-	if err := s.authorize(r); err != nil {
+	// 清空缓存是修改全局状态的写操作：它影响**所有**租户的命中率，
+	// 因此必须走管理密钥。只验业务密钥时，任意租户都能反复清空
+	// 全体租户的缓存，把一个诊断接口变成跨租户的性能 DoS。
+	// 只读视图不改变任何状态，仍走业务密钥。
+	if r.Method == http.MethodPost && r.URL.Query().Get("action") == "reset" {
+		if err := s.authorizeAdmin(r); err != nil {
+			WriteError(w, err)
+			return
+		}
+	} else if err := s.authorize(r); err != nil {
 		WriteError(w, err)
 		return
 	}
@@ -385,6 +429,15 @@ func (s *Server) l3QueryBudget(cfg *config.Config) time.Duration {
 	return 0
 }
 
+// l3CallContext keeps preprocessing outside the L3 budget while preserving
+// earlier caller deadlines and cancellation. A disabled budget adds no context.
+func l3CallContext(parent context.Context, started time.Time, budget time.Duration) (context.Context, context.CancelFunc) {
+	if budget <= 0 {
+		return parent, func() {}
+	}
+	return context.WithDeadline(parent, started.Add(budget))
+}
+
 // handleChatCompletions 是核心转发入口。
 func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
@@ -394,6 +447,16 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		"request_id": requestID,
 		"path":       r.URL.Path,
 		"client_ip":  clientIP(r),
+	}
+	if raw := r.Header.Get("X-Client-Ready-Unix-Nano"); raw != "" {
+		if ns, err := strconv.ParseInt(raw, 10, 64); err == nil && ns > 0 {
+			fields["ingress_ms"] = float64(start.Sub(time.Unix(0, ns)).Microseconds()) / 1000
+		}
+	}
+	if raw := r.Header.Get("X-Trace-Index"); raw != "" {
+		if traceIndex, err := strconv.Atoi(raw); err == nil && traceIndex >= 0 {
+			fields["trace_index"] = traceIndex
+		}
 	}
 
 	if r.Method != http.MethodPost {
@@ -427,10 +490,15 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			if s.metrics != nil {
 				s.metrics.RecordRateLimited(tenant, verdict.Dimension)
 			}
-			// Release 必须被调用一次以回滚并发计数，
-			// 无论请求是成功还是被拒。这里用 defer 保证不漏。
-			defer s.limiter.Release(tenant)
-
+			// 这里**不能**调用 Release：Acquire 在每一条拒绝路径上
+			// 都已经自行回滚了它占用的名额（见 limiter.go 中 global
+			// 并发与租户并发两个拒绝分支）。再 Release 一次会让全局
+			// 在途计数多减 1，连续被拒即可把它压到负数，全局并发上限
+			// 随即失效——限流器反而成了绕过限流的手段。
+			//
+			// 也不在这里加"计数不小于 0"的钳制：那只是把计数错误
+			// 掩盖成看起来正常的数字，泄漏照旧发生。Release 只在
+			// 下面 Allowed=true 的分支里调用一次。
 			retryAfter := verdict.RetryAfter
 			if retryAfter < time.Second {
 				retryAfter = time.Second
@@ -497,7 +565,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.logAccess(fields, start)
 	}()
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBody+1))
+	maxBody := s.maxRequestBody()
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	if err != nil {
 		fields["status"] = http.StatusBadRequest
 		s.writeErr(w, requestID, &APIError{
@@ -508,11 +577,14 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.logAccess(fields, start)
 		return
 	}
-	if int64(len(body)) > maxRequestBody {
+	if int64(len(body)) > maxBody {
 		fields["status"] = http.StatusRequestEntityTooLarge
-		s.writeErr(w, requestID, ErrBodyTooLarge(maxRequestBody))
+		s.writeErr(w, requestID, ErrBodyTooLarge(maxBody))
 		s.logAccess(fields, start)
 		return
+	}
+	if (s.cache != nil && s.cache.Enabled()) || s.affinity != nil {
+		defer forgetNormalizedMessages(body)
 	}
 
 	var req chatRequest
@@ -566,6 +638,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		cacheState = cacheStatusDisabled
 		bypassOnly bool
 		joinHandle *cache.JoinHandle
+		liveSub    *cache.LiveSubscription
+		liveMode   bool
 		semanticIn cache.SemanticInput
 	)
 	if s.cache != nil && s.cache.Enabled() {
@@ -573,11 +647,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		if lerr == nil {
 			cacheKey = lookup.Key
 			bypassOnly = lookup.Decision.BypassOnly
-			semanticIn = cache.SemanticInputFromKeyInput(lookup.Input)
+			if s.cache.SemanticEnabled() {
+				semanticIn = cache.SemanticInputFromKeyInput(lookup.Input)
+			}
 			switch {
 			case lookup.Hit:
 				cacheState = cacheStatusHit
-				s.recordCacheHit(fields, lookup, start, w, requestID, req.Stream)
+				s.recordCacheHit(fields, lookup, start, w, requestID, req.Stream, "STORED_HIT")
 				return
 			case !lookup.Cacheable:
 				cacheState = cacheStatusBypass
@@ -588,34 +664,25 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				// semantic dependency failure is failure-open and does not alter
 				// the ordinary L1/L2 miss path.
 				semanticStarted := time.Now()
-				// ---- L3 查询预算的**时间作用域** ----
-				//
-				// 给**这一次调用**装 deadline，锚在**请求起点** `start` 上：这样
-				// `time.Until(dl)` 随处理时间递减，M8 的预算门（`admitStage2` 里
-				// `time.Until(parent.Deadline()) < MinStage2Budget` ⇒ 不发起第二
-				// 阶段查询）才可能成立。修前这里传的是**没有任何 deadline**的
-				// `ctx`（实测 `parent.Deadline() ok=false`），于是那道门
-				// **结构上不可能触发**——配置被接受、被校验、从未生效。
-				//
-				// ⚠️ **绝不能把这个 deadline 装在主请求 ctx 上**：L3 预算是几十
-				// 毫秒量级，而真实推理要**数秒**；一旦落到 `ctx` 上，**每一个正常
-				// 请求**都会在处理到数十毫秒时被取消（客户端看到取消/失败），直接
-				// 违反"零客户端取消、零未完成请求"两条硬约束。因此这里派生一个
-				// **子上下文**，只给 `LookupSemantic` 这一次调用用；紧随其后的
-				// `Join`、选点、上游调用**继续用原来的 `ctx`**。
-				//
-				// 子上下文的取消**不向上传播**：`l3cancel()` 只结束 `l3ctx`，
-				// 用 `ctx` 发起的上游请求不受影响（反向判据见
-				// `TestL3DeadlineDoesNotLeakToRequestContext`）。
-				l3ctx := ctx
-				l3cancel := func() {}
-				if budget := s.l3QueryBudget(cfg); budget > 0 {
-					l3ctx, l3cancel = context.WithDeadline(ctx, start.Add(budget))
+				// Budget only this semantic lookup. Body reads and the exact-cache
+				// path must not expire it before any semantic work has started.
+				// The original request context still owns fallback and generation.
+				l3ctx, l3cancel := l3CallContext(ctx, semanticStarted, s.l3QueryBudget(cfg))
+				var l3Trace *cache.SemanticTrace
+				if l3DiagnosticsAllowed(r, semanticIn.TenantID, semanticIn.Model) {
+					l3Trace = &cache.SemanticTrace{}
+					semanticIn.Diagnostic = l3Trace
+					l3Trace.Add("exact_lookup", map[string]any{"outcome": "MISS", "layer": "L1/L2", "cacheable": lookup.Cacheable, "reason": lookup.Decision.Reason})
 				}
-				semantic := s.cache.LookupSemantic(l3ctx, semanticIn)
+				// Pass the exact-miss result so L3 reuses its key instead of hashing
+				// the body again. exactGate still rechecks L1/L2 for a backfill.
+				semantic := s.cache.LookupSemantic(l3ctx, semanticIn, lookup)
 				// L3 调用已返回 ⇒ 立即释放子上下文（不留到 handler 退出）。
 				// 这一步之后本函数用的是 `ctx`，不带任何 deadline。
 				l3cancel()
+				if l3Trace != nil {
+					fields["l3_diagnostic"] = map[string]any{"request_id": requestID, "stages": l3Trace.Stages}
+				}
 				semanticElapsed := time.Since(semanticStarted)
 				// 三处取**同一个** l3LatencyMS(semanticElapsed)：访问日志字段、
 				// 响应头、Prometheus 直方图。分别取整会让三者各差一毫秒，
@@ -629,7 +696,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 					s.metrics.ObserveL3QueryLatency(metrics.L3StageTotal, l3MS)
 				}
 				if semantic.Hit {
-					s.recordCacheHit(fields, cache.LookupResult{Hit: true, Entry: semantic.Entry, Layer: semantic.Layer, Key: cacheKey, Decision: lookup.Decision}, start, w, requestID, req.Stream)
+					s.recordCacheHit(fields, cache.LookupResult{Hit: true, Entry: semantic.Entry, Layer: semantic.Layer, Key: cacheKey, Decision: lookup.Decision}, start, w, requestID, req.Stream, "STORED_HIT")
 					return
 				}
 				if semantic.Shadow {
@@ -645,22 +712,69 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				// 这一步是防击穿的关键。若不做合并，N 个并发相同请求会各自
 				// 打出一次推理，缓存刚写入就已被同一批请求全部穿透——
 				// 表现为"缓存看起来完全无效"，但根因不在缓存层。
-				joined, jerr := s.cache.Join(ctx, cacheKey, true)
+				joinEnteredAt := time.Now()
+				var joined cache.JoinResult
+				var jerr error
+				liveSettings := cfg.Cache.SingleflightSettings()
+				_, supportsFlush := w.(http.Flusher)
+				if req.Stream && supportsFlush && liveSettings.DeliveryMode == "live_fanout" {
+					joined, jerr = s.cache.JoinLive(ctx, cacheKey, true, cache.FanoutOptions{
+						MaxJournalBytes:         liveSettings.MaxJournalBytes,
+						MaxSubscribers:          liveSettings.MaxSubscribers,
+						MaxSubscriberQueueBytes: liveSettings.MaxSubscriberQueueBytes,
+						MaxTotalQueueBytes:      liveSettings.MaxTotalQueueBytes,
+						MaxActiveFlights:        liveSettings.MaxActiveFlights,
+					})
+					liveMode = joined.Subscription != nil
+				} else {
+					joined, jerr = s.cache.Join(ctx, cacheKey, true)
+				}
 				if jerr == nil {
 					switch joined.Status {
 					case cache.JoinWaiter:
 						cacheState = cacheStatusMerged
+						fields["cache_delivery_mode"] = joined.DeliveryMode
+						fields["delivery_mode"] = joined.DeliveryMode
+						joinWokeAt := time.Now()
+						fields["cache_join_enter_unix_ns"] = joinEnteredAt.UnixNano()
+						fields["cache_join_wake_unix_ns"] = joinWokeAt.UnixNano()
+						if joined.Subscription != nil {
+							fields["cache_delivery_mode"] = "live_fanout"
+							fields["delivery_mode"] = "live_fanout"
+							fields["cache_join_enter_unix_ns"] = joinEnteredAt.UnixNano()
+							fields["cache_join_wake_unix_ns"] = time.Now().UnixNano()
+							s.serveLiveSubscriber(w, r, joined.Subscription, fields, start, "MERGE_WAITER", false)
+							s.logAccess(fields, start)
+							return
+						}
+						if joined.Entry != nil {
+							fields["cache_leader_complete_unix_ns"] = joined.Entry.StoredAt.UnixNano()
+						}
 						s.recordCacheHit(fields, cache.LookupResult{
 							Hit:      true,
 							Entry:    joined.Entry,
 							Layer:    "merge",
 							Key:      cacheKey,
 							Decision: lookup.Decision,
-						}, start, w, requestID, req.Stream)
+						}, start, w, requestID, req.Stream, "MERGE_WAITER")
+						return
+					case cache.JoinStoredHit:
+						cacheState = cacheStatusHit
+						fields["cache_delivery_mode"] = "complete_replay"
+						s.recordCacheHit(fields, cache.LookupResult{Hit: true, Entry: joined.Entry, Layer: joined.Layer, Key: cacheKey, Decision: lookup.Decision}, start, w, requestID, req.Stream, "STORED_HIT")
 						return
 					case cache.JoinLeader:
 						joinHandle = joined.Handle
+						liveSub = joined.Subscription
+						liveMode = liveSub != nil
 						fields["cache_role"] = "leader"
+						if liveMode {
+							fields["cache_delivery_mode"] = "live_fanout"
+							fields["delivery_mode"] = "live_fanout"
+						} else {
+							fields["cache_delivery_mode"] = joined.DeliveryMode
+							fields["delivery_mode"] = joined.DeliveryMode
+						}
 
 						// 兜底：成为 leader 之后，这条请求路径上还有若干条
 						// **提前返回**的分支——选点失败、请求体改写失败、
@@ -677,6 +791,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 						defer func() {
 							joinHandle.Fail(errJoinAborted)
 						}()
+						if liveSub != nil {
+							defer liveSub.Close()
+						}
 					default:
 						fields["cache_role"] = "solo"
 					}
@@ -690,7 +807,24 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	fields["cache_status"] = cacheState
+	fields["cache_outcome"] = cacheState
+	if cacheState == cacheStatusMiss {
+		mode, _ := fields["cache_delivery_mode"].(string)
+		if mode == "" {
+			mode = "complete_replay"
+			fields["cache_delivery_mode"] = mode
+			fields["delivery_mode"] = mode
+		}
+		w.Header().Set("X-Singleflight-Delivery-Mode", mode)
+	}
+	if cacheState == cacheStatusHit {
+		fields["cache_outcome"] = "STORED_HIT"
+	}
+	if cacheState == cacheStatusMerged {
+		fields["cache_outcome"] = "MERGE_WAITER"
+	}
 	w.Header().Set("X-Cache-Status", cacheState)
+	w.Header().Set("X-Cache-Outcome", fields["cache_outcome"].(string))
 	if s.metrics != nil {
 		s.recordCacheLookupMetric(cacheState, "")
 	}
@@ -706,6 +840,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		lease       *routing.Lease
 	)
 
+	decisionStarted := time.Now()
+	fields["gateway_decision_started_elapsed_ms"] = float64(decisionStarted.Sub(start).Microseconds()) / 1000
 	if s.sched != nil && s.reg != nil {
 		view, dec, l, err := s.sched.Pick(req.Model, body)
 		if err != nil {
@@ -818,6 +954,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		decision = dec
 		lease = l
 		inst = s.reg.Get(view.ID)
+		s.recordDecisionEvidence(fields, dec, endpointID)
 
 		// 兜底释放见下方"发送"段开头的闭包版本——它读到的是**最新**的
 		// lease，因此重试换租约后依然有效；这里不再单独注册。
@@ -839,6 +976,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		endpointID, endpointURL = picked.ID, picked.URL
 		fields["route_reason"] = reason
 	}
+	fields["gateway_decision_completed_elapsed_ms"] = float64(time.Since(start).Microseconds()) / 1000
 
 	fields["backend_id"] = endpointID
 
@@ -891,11 +1029,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 少了这一步，网关队列只能靠 50ms 的兜底节拍等容量，
 	// 而它本来可以在这一次释放的瞬间就被唤醒。
 	var work *registry.WorkTicket
-	defer func() {
+	releaseCurrentWork := func() {
 		if work != nil {
 			s.releaseWork(work, endpointID, decision)
+			work = nil
 		}
-	}()
+	}
+	defer releaseCurrentWork()
 
 	// ---------- 发送（含一次跨节点重试） ----------
 	//
@@ -968,7 +1108,22 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Route-Strategy", decision.Strategy)
 		}
 
-		resp, sendErr = s.adapter.Do(ctx, endpointID, endpointURL, upstreamBody, req.Stream)
+		sendCtx := ctx
+		if liveMode && joinHandle != nil {
+			sendCtx = backend.WithRequestID(joinHandle.Context(), requestID)
+		}
+		dispatchElapsedMS := float64(time.Since(start).Microseconds()) / 1000
+		fields["gateway_dispatch_started_elapsed_ms"] = dispatchElapsedMS
+		attempts, _ := fields["gateway_dispatch_attempts_elapsed_ms"].([]float64)
+		fields["gateway_dispatch_attempts_elapsed_ms"] = append(attempts, dispatchElapsedMS)
+		resp, sendErr = s.adapter.Do(sendCtx, endpointID, endpointURL, upstreamBody, req.Stream)
+		if resp != nil {
+			if queueMS, prefillMS, ok := parseMockStageTiming(resp.Header.Get("X-Mock-Stage-Timing")); ok {
+				fields["stage_timing_valid"] = true
+				fields["stage_queue_wait_ms"] = queueMS
+				fields["stage_prefill_ms"] = prefillMS
+			}
+		}
 
 		// 成功且状态码不需要重试：跳出。
 		status := 0
@@ -1023,8 +1178,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		// 失败的那次尝试确实发生过了，它的耗时与失败都应当计入该实例的
 		// EWMA 与错误率；否则一个持续失败的节点会因为在"重试成功"的
 		// 请求里从不被记账而长期保持健康假象。
-		s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
-		guard.doneMark()
+		if backend.IsLocalResourceError(sendErr) {
+			fields["upstream_failure_scope"] = "gateway_local"
+			guard.release()
+		} else {
+			s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
+			guard.doneMark()
+		}
 		// 上游失败计数（`upstream_failures_total`）：**此前已定义但生产
 		// 零调用者**，于是"上游到底失败了多少、是哪一类"在指标上恒为空。
 		// 这里是"尝试过但失败了"这一事实的归属点。
@@ -1048,6 +1208,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		endpointID, endpointURL = nextID, nextURL
 		inst, decision, lease = nextInst, nextDecision, nextLease
+		s.recordDecisionEvidence(fields, nextDecision, nextID)
 		fields["retried_to"] = nextID
 	}
 
@@ -1099,8 +1260,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
-		guard.doneMark()
+		if backend.IsLocalResourceError(sendErr) {
+			fields["upstream_failure_scope"] = "gateway_local"
+			guard.release()
+		} else {
+			s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
+			guard.doneMark()
+		}
 		// 真实的上游失败（不是客户端取消）：这里才是 `upstream_failures_total`
 		// 该被写入的地方——取消走上面那条分支，**不得**记成上游失败。
 		if s.metrics != nil && inst != nil {
@@ -1127,12 +1293,15 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	if resp.Stream != nil {
 		s.pipeStream(w, r, resp, fields, start, requestID, endpointID, inst, decision, upstreamFailed, body, streamCacheCtx{
-			key:        cacheKey,
-			state:      cacheState,
-			bypassOnly: bypassOnly,
-			joinHandle: joinHandle,
-			semanticIn: semanticIn,
-			guard:      guard,
+			key:         cacheKey,
+			state:       cacheState,
+			bypassOnly:  bypassOnly,
+			joinHandle:  joinHandle,
+			liveSub:     liveSub,
+			liveMode:    liveMode,
+			semanticIn:  semanticIn,
+			guard:       guard,
+			releaseWork: releaseCurrentWork,
 		}, work)
 		return
 	}
@@ -1177,6 +1346,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if joinHandle != nil {
 			// leader：写缓存并唤醒等待者。
+			fields["cache_leader_complete_unix_ns"] = time.Now().UnixNano()
 			joinHandle.Complete(resp.Body, resp.Header.Get("Content-Type"), bypassOnly)
 			fields["cache_stored"] = !bypassOnly
 		} else if cacheState == cacheStatusMiss {
@@ -1199,6 +1369,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	fields["status"] = resp.StatusCode
 	s.logAccess(fields, start)
+}
+
+func l3DiagnosticsAllowed(r *http.Request, tenant, model string) bool {
+	return os.Getenv("MAAS_GATEWAY_ENABLE_L3_DIAGNOSTICS") == "1" && r != nil &&
+		isLoopbackRemote(r.RemoteAddr) && strings.HasPrefix(tenant, "test-") && strings.HasPrefix(model, "test-")
 }
 
 // upstreamFailureKind 把一次上游失败归类成稳定的短标签。
@@ -1579,10 +1754,8 @@ func (s *Server) reportDecodeObservation(
 	inst *registry.Instance,
 	decision *routing.Decision,
 	ttftMS float64,
-	tpotPureMS float64,
-	tpotPureValid bool,
-	decodeMS float64,
-	completionTokens int,
+	trainingTPOT serviceCurveTPOTSample,
+	decodeExposure routing.DecodeLoadExposure,
 	chunks int64,
 	fields map[string]any,
 ) {
@@ -1594,6 +1767,16 @@ func (s *Server) reportDecodeObservation(
 		return
 	}
 	queueWaitMS := float64(s.queueWaited(fields).Milliseconds())
+	if fields["stage_timing_valid"] == true {
+		if predicted, ok := fields["predicted_queue_wait_ms"].(float64); ok {
+			fields["queue_stage_prediction_valid"] = true
+			fields["queue_stage_prediction_error_ms"] = predicted - getFloatField(fields, "stage_queue_wait_ms")
+		}
+		if predicted, ok := fields["predicted_prefill_ms"].(float64); ok {
+			fields["prefill_stage_prediction_valid"] = true
+			fields["prefill_stage_prediction_error_ms"] = predicted - getFloatField(fields, "stage_prefill_ms")
+		}
+	}
 
 	// 档位解析失败时用短档：档位只影响归格，绝不改变任何判定；
 	// 而"没有档位"会让这条观测无处可放，等于丢掉一次样本。
@@ -1609,16 +1792,30 @@ func (s *Server) reportDecodeObservation(
 		QueueWaitMS:      queueWaitMS,
 		PromptTokens:     decision.PromptTokens,
 		ExpectedOutput:   decision.ExpectedOutputTokens,
-		DecodeMS:         decodeMS,
-		CompletionTokens: int64(completionTokens),
+		DecodeMS:         trainingTPOT.DecodeMS,
+		CompletionTokens: trainingTPOT.Output,
 		GeneratedChunks:  chunks,
-		// TPOTPureMS 与上面写入访问日志 / M2 / M4 的是**同一个值**，
-		// 来自同一次 newDecodeObservation 构造（冻结 §1 的唯一构造点）。
-		TPOTPureMS: tpotPureMS,
-		TPOTValid:  tpotPureValid,
-		TPOTReason: decodeObservationReason(ttftMS, decodeMS, completionTokens, tpotPureValid),
+		// 服务曲线只训练后端明确报告的生成速度。交付窗口观测仍由
+		// DecodeObservation 维护并兼容输出，但其输出分母跨越了首内容前
+		// 已生成的数据，不能代表这个时间窗口里的服务速度。
+		TPOTPureMS:              trainingTPOT.TPOTMS,
+		TPOTValid:               trainingTPOT.Valid,
+		TPOTReason:              trainingTPOT.Reason,
+		DecodeExposure:          decodeExposure,
+		StageQueueWaitMS:        getFloatField(fields, "stage_queue_wait_ms"),
+		StagePrefillMS:          getFloatField(fields, "stage_prefill_ms"),
+		StageTimingValid:        fields["stage_timing_valid"] == true,
+		QueuePressureAtDecision: getFloatField(fields, "queue_pressure_at_decision"),
 	}
+	fields["decode_load_exposure"] = decodeExposure
 	s.sched.ObserveDecode(obs)
+}
+
+func getFloatField(fields map[string]any, key string) float64 {
+	if value, ok := fields[key].(float64); ok {
+		return value
+	}
+	return 0
 }
 
 // decodeObservationReason 给出一次观测的稳定原因标签（枚举，只许新增）。
@@ -1659,6 +1856,8 @@ type streamCacheCtx struct {
 	state      string
 	bypassOnly bool
 	joinHandle *cache.JoinHandle
+	liveSub    *cache.LiveSubscription
+	liveMode   bool
 	semanticIn cache.SemanticInput
 	// guard 是本次请求在实例上的**在途登记凭据**（见 inflightTicket）。
 	//
@@ -1666,6 +1865,8 @@ type streamCacheCtx struct {
 	// 而"panic 时把槽位还回去"的兜底在最外层。两者要认得出"这一次是不是
 	// 已经正常收尾过"，只能靠同一个凭据对象。
 	guard *inflightTicket
+	// Shares the handler's once-only work release with the terminal stream path.
+	releaseWork func()
 }
 
 // inflightTicket 是一次请求在**某个实例**上的在途登记凭据。
@@ -1784,7 +1985,51 @@ func isSSESeparatorPrefix(head []byte) bool {
 	return head[0] == '\r' && len(head) > 1 && head[1] == '\n'
 }
 
+// terminalSSEBlankLine completes the terminal event using the line-ending style
+// of its data line. The caller has already written line itself.
+func terminalSSEBlankLine(line []byte) []byte {
+	switch {
+	case bytes.HasSuffix(line, []byte("\r\n")):
+		return []byte("\r\n")
+	case bytes.HasSuffix(line, []byte("\n")):
+		return []byte("\n")
+	case bytes.HasSuffix(line, []byte("\r")):
+		// Finish the CRLF line ending, then emit a blank CRLF line.
+		return []byte("\n\r\n")
+	default:
+		// A terminal payload without a line ending needs both the data-line
+		// terminator and the empty event-delimiter line.
+		return []byte("\n\n")
+	}
+}
+
+// Never wait for more upstream bytes to combine writes. A complete buffered
+// line can be forwarded immediately; an incomplete line requires a flush
+// before ReadBytes can block. First visible output is always flushed separately.
+func bufferedSSELineReady(reader *bufio.Reader) bool {
+	buffered := reader.Buffered()
+	if buffered == 0 {
+		return false
+	}
+	data, _ := reader.Peek(buffered)
+	return bytes.IndexByte(data, '\n') >= 0
+}
+
 func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backend.Response, fields map[string]any, start time.Time, requestID string, endpointID string, inst *registry.Instance, decision *routing.Decision, upstreamFailed bool, reqBody []byte, streamCache streamCacheCtx, work *registry.WorkTicket) {
+	clientWriter := w
+	var liveDeliveryFields map[string]any
+	var liveWriterDone chan struct{}
+	if streamCache.liveMode && streamCache.liveSub != nil && streamCache.joinHandle != nil {
+		liveDeliveryFields = make(map[string]any, len(fields))
+		for key, value := range fields {
+			liveDeliveryFields[key] = value
+		}
+		liveWriterDone = make(chan struct{})
+		w.Header().Set("X-Cache-Status", cacheStatusMiss)
+		w.Header().Set(headerCacheOutcome, "MISS")
+		w.Header().Set("X-Singleflight-Delivery-Mode", "live_fanout")
+		w = newLiveFanoutResponseWriter(clientWriter.Header(), streamCache.joinHandle, s.cfg.Load().Cache.SingleflightSettings().MaxJournalBytes)
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		s.finishRequest(inst, 0, true)
@@ -1802,13 +2047,25 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
+	headerFlushMS := float64(time.Since(start).Microseconds()) / 1000
+	var bodyFlushMS float64 = -1
+	if liveWriterDone != nil {
+		go func() {
+			defer close(liveWriterDone)
+			s.serveLiveSubscriber(clientWriter, r, streamCache.liveSub, liveDeliveryFields, start, "MISS", true)
+		}()
+	}
 
 	reader := backend.NewSSEReader(resp.Stream)
+	defer backend.ReleaseSSEReader(reader)
 	// chunks 是**输出块**数（进度口径，不是 Token 数）。类型定为 int64：
 	// 它同时喂 `work.Generated()`（int64）、`OnRequestDecodeUnit`（int64）
 	// 与 `reportDecodeObservation`（int64），三者同为 int64 才不会到处转换。
 	var chunks int64
 	var firstTokenMS float64 = -1
+	var decodeExposure decodeExposureCollector
+	var firstSSEFrameMS float64 = -1
+	var firstVisibleContentSeen bool
 
 	// firstTokenAt 是**首 Token 到达的墙钟时刻**，零值表示还没观测到首 Token。
 	//
@@ -1824,8 +2081,8 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 	// "`ttft` 确实已经不含排队"这个**约定**上，而约定会漂移（本仓库已因
 	// "相邻两行不会漂移"吃过一次亏，即 F11）。直接相减则**没有可减错的东西**。
 	//
-	// `firstTokenMS` 由它派生（同一个时刻，只差一次减法），因此 TTFT 的对外
-	// 数值语义一字未改。
+	// `firstTokenMS` 由 first-visible 内容时刻派生；`ttft_ms` 仍保留首 SSE
+	// 数据帧的兼容口径，二者在 role-only 首帧时会有可观测差值。
 	var firstTokenAt time.Time
 
 	// ---- 实时进度上报 ----
@@ -1879,14 +2136,34 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 	// needCache 决定是否把收集到的内容写入缓存。
 	needCache := streamCache.state == cacheStatusMiss
 
+	// releaseSchedulerSlot 归还实例在途槽。成功路径在上游正文读完后就调用，
+	// 缓存写入和指标整理不再占着并发上限；finish 再调用是空操作。
+	slotReleased := false
+	releaseSchedulerSlot := func(ttft float64, failed bool) {
+		if slotReleased {
+			return
+		}
+		slotReleased = true
+		streamCache.guard.doneMark()
+		s.finishRequest(inst, ttft, failed)
+		if streamCache.releaseWork != nil {
+			streamCache.releaseWork()
+		} else {
+			s.releaseWork(work, endpointID, decision)
+		}
+	}
+
 	// finish 统一收尾，保证每条返回路径都更新实例信号。
 	// 漏掉任何一条都会让 EWMA 与在途计数永久漂移，属于最难排查的一类 bug。
 	finish := func(ttft float64, failed bool) {
-		// 在途登记的凭据标记为"已正常收尾"：这样最外层的 panic 兜底
-		// 不会重复释放（重复释放会把实例的在途数扣成负数方向，
-		// 等于放进来过多请求）。
-		streamCache.guard.doneMark()
-		// prefill 样本：只在流式路径、且确实拿到了首 Token 时才产生。
+		releaseSchedulerSlot(ttft, failed)
+		if liveWriterDone != nil {
+			<-liveWriterDone
+			for key, value := range liveDeliveryFields {
+				fields[key] = value
+			}
+		}
+		// 纯 prefill 样本仅采用后端明确回传的分阶段实测值。
 		//
 		// 非流式请求的"TTFT"其实是整段耗时，把它当 prefill 会系统性高估，
 		// 因此那条路径不调用（见 handleChatCompletions 的非流式分支）。
@@ -1895,12 +2172,14 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 		// 末尾 usage 分片里的真实值：真实值只在流正常结束时才有，
 		// 若混用会让"同一个信号一部分来自真实值、一部分来自估算值"，
 		// 两条来源悄悄漂移——这正是本仓库在 TPOT 上避免过的问题。
-		if inst != nil && !failed && ttft > 0 && decision != nil && decision.PromptTokens > 0 {
+		stageValid, _ := fields["stage_timing_valid"].(bool)
+		stagePrefill, _ := fields["stage_prefill_ms"].(float64)
+		if inst != nil && !failed && stageValid && stagePrefill >= 0 && decision != nil && decision.PromptTokens > 0 {
 			alpha := 0.2
 			if s.reg != nil {
 				alpha = s.reg.EWMAAlpha()
 			}
-			inst.OnPrefillSample(alpha, ttft, decision.PromptTokens)
+			inst.OnPrefillSample(alpha, stagePrefill, decision.PromptTokens)
 			// 独立的 prefill 指标（任务书 §七 的 `prefill_ms`）。
 			//
 			// 写的是**扣掉网关排队后的 prefill 时长**：TTFT 含排队、
@@ -1908,7 +2187,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			// 后端"。排队时长从访问日志字段取（awaitRedispatch 已算好），
 			// 不重新计时——两处计时必然漂移。
 			if s.metrics != nil {
-				prefillMS := ttft - float64(s.queueWaited(fields).Milliseconds())
+				prefillMS := stagePrefill
 				if prefillMS > 0 {
 					model, _ := fields["model"].(string)
 					s.metrics.ObservePrefill(model, endpointID, decision.OutputClass,
@@ -1916,7 +2195,6 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				}
 			}
 		}
-		s.finishRequest(inst, ttft, failed)
 		if decision != nil {
 			fields["route_explain"] = decision.Explain()
 			fields["route_strategy"] = decision.Strategy
@@ -1936,13 +2214,21 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 		payload := collector.ExtractChatCompletion()
 		if payload == nil {
 			if streamCache.joinHandle != nil {
-				// 无法还原完整内容：通知等待者自行处理，避免它们一直等。
-				streamCache.joinHandle.Fail(errors.New("流式响应无法还原为完整内容"))
+				// Upstream SSE has already ended with a valid [DONE], so live
+				// subscribers received a complete response even if the bounded cache
+				// collector overflowed or reconstruction rejected its payload.
+				// Do not cache it; wake complete-replay fallback waiters to retry.
+				if streamCache.liveMode {
+					streamCache.joinHandle.CompleteUncacheable(errors.New("完整流无法重建为缓存响应"))
+				} else {
+					streamCache.joinHandle.Fail(errors.New("流式响应无法还原为完整内容"))
+				}
 			}
 			return
 		}
 		if streamCache.joinHandle != nil {
 			// leader：写缓存并唤醒等待者。
+			fields["cache_leader_complete_unix_ns"] = time.Now().UnixNano()
 			streamCache.joinHandle.Complete(payload, "application/json; charset=utf-8", streamCache.bypassOnly)
 			fields["cache_stored"] = !streamCache.bypassOnly
 		} else {
@@ -2020,6 +2306,26 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			if t, terr := routing.ParsePerRequestTimings(collector.timingsChunk); terr == nil {
 				timings, timingsKnown = t, true
 			}
+		}
+		var trainingTPOT serviceCurveTPOTSample
+		if len(collector.mockDiagnosticChunk) > 0 {
+			// Explicit Mock contract wins only when present. Invalid Mock metadata
+			// remains unavailable; it is never reinterpreted as llama.cpp timings.
+			trainingTPOT = newMockDiagnosticTPOTSample(collector.mockDiagnosticChunk, collector.usageSeen, collector.completionTokens)
+		} else {
+			trainingTPOT = newServiceCurveTPOTSample(timings, timingsKnown, collector.usageSeen, collector.completionTokens)
+		}
+		fields["service_curve_tpot_contract"] = serviceCurveTPOTContract
+		fields["service_curve_tpot_source"] = trainingTPOT.Source
+		fields["service_curve_tpot_unit"] = trainingTPOT.Unit
+		fields["service_curve_tpot_valid"] = trainingTPOT.Valid
+		fields["service_curve_tpot_reason"] = trainingTPOT.Reason
+		if trainingTPOT.Valid {
+			fields["service_curve_tpot_ms"] = trainingTPOT.TPOTMS
+			fields["service_curve_output_units"] = trainingTPOT.Output
+			fields["service_curve_decode_ms"] = trainingTPOT.DecodeMS
+		} else {
+			fields["service_curve_tpot_exclusion_reason"] = trainingTPOT.Reason
 		}
 
 		anchorTokens := collector.completionTokens
@@ -2204,7 +2510,15 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			if cfg := s.cfg.Load(); cfg != nil {
 				fallback = cfg.Routing.Progress.FallbackTokensPerChunk
 			}
-			inst.OnRequestDecodeUnit(alpha, obs.TPOTPureMS, anchorTokens, chunks, fallback)
+			// M4 的 TPOT EWMA 是 M7 的服务曲线冷启动回退来源，因此也只能
+			// 接受同口径的后端计时。交付窗口估计保留在兼容指标中，但不更新
+			// 该在线服务速度信号；未知值传 0 只跳过 TPOT 更新，长度/块信号
+			// 仍按既有路径记录。
+			instantTPOT := 0.0
+			if trainingTPOT.Valid {
+				instantTPOT = trainingTPOT.TPOTMS
+			}
+			inst.OnRequestDecodeUnit(alpha, instantTPOT, anchorTokens, chunks, fallback)
 		}
 
 		// ④ M7 服务曲线：把本次观测上报给调度器，落到 {后端 × 输出档位} 窗口。
@@ -2218,8 +2532,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 		// `int(obs.CompletionTokens)` 的窄化是安全的：它来自单次响应的流末
 		// usage 分片或末块 `timings.predicted_n`，量级是单请求输出 Token 数，
 		// 远不会溢出 int。
-		s.reportDecodeObservation(inst, decision, ttft, obs.TPOTPureMS, obs.Valid,
-			obs.DecodeMS, int(obs.CompletionTokens), chunks, fields)
+		s.reportDecodeObservation(inst, decision, ttft, trainingTPOT, decodeExposure.Finish(time.Now()), chunks, fields)
 	}
 
 	// releaseJoin 确保 leader 在任何异常退出路径上都唤醒等待者。
@@ -2253,22 +2566,32 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 		}
 		finish(firstTokenMS, false)
 	}
+	visibleEvents := sseVisibilityObserver{limit: collector.limit}
+	observeVisibleLine := func(line []byte) time.Time {
+		visible, at := visibleEvents.Observe(line)
+		if !visible {
+			return time.Time{}
+		}
+		if !firstVisibleContentSeen {
+			firstVisibleContentSeen = true
+			firstTokenAt = at
+			firstTokenMS = float64(at.Sub(start).Milliseconds())
+			fields["first_visible_ttft_ns"] = at.Sub(start).Nanoseconds()
+			fields["first_visible_ttft_ms"] = float64(at.Sub(start)) / float64(time.Millisecond)
+			if work != nil {
+				work.StartDecode()
+			}
+		}
+		return at
+	}
 
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
-			if firstTokenMS < 0 {
-				// 只取**一次**时钟：`firstTokenAt` 是唯一时刻，`firstTokenMS`
-				// 由它派生（因此两者不可能差出一次取时钟的抖动）。
-				firstTokenAt = time.Now()
-				firstTokenMS = float64(firstTokenAt.Sub(start).Milliseconds())
-				fields["ttft_ms"] = int64(firstTokenMS)
-				// 收到首 Token ⇒ 该实例上多了一条正在解码的流。
-				// 这一步让 ActiveDecode 与 tokens_inflight 从"排队中"
-				// 变成"正在消耗"，也让瞬时 TPOT 有了采样起点。
-				if work != nil {
-					work.StartDecode()
-				}
+			observeAt := observeVisibleLine(line)
+			if firstSSEFrameMS < 0 {
+				firstSSEFrameMS = float64(time.Since(start).Milliseconds())
+				fields["ttft_ms"] = int64(firstSSEFrameMS)
 			}
 			collector.Write(line)
 			// 统计输出增量块并按其驱动进度上报。
@@ -2278,9 +2601,43 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				progressChunks++
 				reportProgress()
 			}
+			observePending := func() {
+				if observeAt.IsZero() {
+					return
+				}
+				decodeExposure.Observe(inst, observeAt)
+				observeAt = time.Time{}
+			}
 			if _, werr := w.Write(line); werr != nil {
+				observePending()
+				if streamCache.liveMode {
+					fields["status"] = http.StatusBadGateway
+					fields["error"] = werr.Error()
+					releaseJoin(werr)
+					finish(firstTokenMS, true)
+					return
+				}
 				handleClientGone()
 				return
+			}
+			// complete_replay forwards the backend stream directly. A terminal
+			// line is recognized below and ends this handler, so complete its SSE
+			// event here before returning. Keep the live-fanout path unchanged: it
+			// already forwards complete frames through its subscriber journal.
+			if backend.IsSSEDone(line) {
+				resp.MarkStreamComplete()
+			}
+			if backend.IsSSEDone(line) && !streamCache.liveMode {
+				separator := terminalSSEBlankLine(line)
+				if at := observeVisibleLine(separator); !at.IsZero() {
+					observeAt = at
+				}
+				collector.Write(separator)
+				if _, werr := w.Write(separator); werr != nil {
+					observePending()
+					handleClientGone()
+					return
+				}
 			}
 			// ---- 同一次 Flush 里带上本事件的结束空行 ----
 			//
@@ -2300,7 +2657,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			// 只合并"紧跟的空行"：缓冲里若是下一行数据（例如上游少发了一个空行），
 			// 一律留给下一轮走**原本的处理路径**——那里有 `[DONE]` 判定、
 			// 块计数与首 Token 判定，吞掉它们会改变对外语义。
-			if isData && reader.Buffered() > 0 {
+			if (isData || (streamCache.liveMode && backend.IsSSEDone(line))) && reader.Buffered() > 0 {
 				// ⚠️ `Peek` 的 n **必须**限制在已缓冲的字节数以内：`bufio.Peek(n)`
 				// 在缓冲里少于 n 个字节时会调用 `fill()`，也就是**阻塞式读一次
 				// 上游**。用 `Peek(2)` 会在这里制造一个"等下一个 chunk 到达"的
@@ -2309,24 +2666,75 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				// 吸收掉了，只看总时长完全看不出来。
 				if head, _ := reader.Peek(min(reader.Buffered(), 2)); isSSESeparatorPrefix(head) {
 					if sep, _ := reader.ReadBytes('\n'); len(sep) > 0 {
+						if at := observeVisibleLine(sep); !at.IsZero() {
+							observeAt = at
+						}
 						// 收集器必须看到**同样的字节序列**，否则缓存写回与
 						// usage/timings 扫描的输入会与改动前分叉。
 						collector.Write(sep)
 						if _, werr := w.Write(sep); werr != nil {
+							observePending()
+							if streamCache.liveMode {
+								fields["status"] = http.StatusBadGateway
+								fields["error"] = werr.Error()
+								releaseJoin(werr)
+								finish(firstTokenMS, true)
+								return
+							}
 							handleClientGone()
 							return
 						}
 					}
 				}
 			}
-			flusher.Flush()
+			if streamCache.liveMode || bodyFlushMS < 0 || backend.IsSSEDone(line) || !bufferedSSELineReady(reader) {
+				flusher.Flush()
+				if bodyFlushMS < 0 && firstTokenMS >= 0 {
+					bodyFlushMS = float64(time.Since(start).Microseconds()) / 1000
+				}
+			}
+			// First visible output is flushed before observation. Later bytes
+			// already in the read buffer share writes without waiting on input.
+			observePending()
 			if backend.IsSSEDone(line) {
+				if streamCache.liveMode {
+					if sink, ok := w.(*liveFanoutResponseWriter); ok {
+						if frameErr := sink.Finish(); frameErr != nil {
+							fields["status"] = http.StatusBadGateway
+							fields["error"] = frameErr.Error()
+							releaseJoin(frameErr)
+							finish(firstTokenMS, true)
+							return
+						}
+					}
+				}
+				// Read the chunked trailer through the same buffered reader.
+				// Closing resp.Stream directly skips bytes already sitting in
+				// this buffer and then blocks until the cleanup timer, while
+				// the upstream connection stays checked out. Drain first, return
+				// the connection, then do cache and metrics work.
+				// 不能把这一段挪到处理函数返回之后：返回会取消请求 context，
+				// 上游连接会被拆掉而不是放回池里。
+				resp.CloseWithReader(reader)
+				releaseSchedulerSlot(firstTokenMS, upstreamFailed)
+				fields["backend_generation_complete"] = !upstreamFailed
 				fields["status"] = http.StatusOK
 				flushCache()
 				recordStreamMetrics(firstTokenMS)
 				// 流式响应完整结束：登记前缀亲和。
 				if !upstreamFailed {
 					s.observeAffinity(reqBody, endpointID, fields)
+				}
+				if s.log != nil && s.requests.Load()%256 == 0 {
+					s.log.Warn("stream_timing", map[string]any{
+						"ingress_ms":      fields["ingress_ms"],
+						"decision_ms":     fields["gateway_decision_started_elapsed_ms"],
+						"dispatch_ms":     fields["gateway_dispatch_started_elapsed_ms"],
+						"semantic_ms":     fields["semantic_query_ms"],
+						"ttft_ms":         firstTokenMS,
+						"header_flush_ms": headerFlushMS,
+						"body_flush_ms":   bodyFlushMS,
+					})
 				}
 				finish(firstTokenMS, upstreamFailed)
 				return
@@ -2346,7 +2754,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			// 更是会刷出成百上千条假告警，真实的故障会被淹没。
 			// 注意：这里的取消是指 HTTP 请求上下文结束（客户端关闭连接），
 			// 属于正常现象，按 499 记录，不产生 error 级日志。
-			if r.Context().Err() != nil {
+			if r.Context().Err() != nil && !streamCache.liveMode {
 				fields["status"] = statusClientClosedRequest
 				fields["terminal"] = "client_canceled"
 				releaseJoin(errors.New("上游请求被取消"))
@@ -2363,8 +2771,10 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				//
 				// 这种情况不写缓存：没有 [DONE] 说明上游是异常结束的，
 				// 收集到的内容可能不完整。等待者需要被释放。
-				_, _ = w.Write(backend.SSEDone)
-				flusher.Flush()
+				if !streamCache.liveMode {
+					_, _ = w.Write(backend.SSEDone)
+					flusher.Flush()
+				}
 				fields["status"] = http.StatusOK
 				fields["warning"] = "上游未发送 [DONE] 标记"
 				releaseJoin(errors.New("上游未发送 [DONE] 标记"))
@@ -2377,9 +2787,11 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				Type:    ErrTypeUpstream,
 				Code:    "upstream_stream_broken",
 			}})
-			_, _ = w.Write(backend.FormatSSE(payload))
-			_, _ = w.Write(backend.SSEDone)
-			flusher.Flush()
+			if !streamCache.liveMode {
+				_, _ = w.Write(backend.FormatSSE(payload))
+				_, _ = w.Write(backend.SSEDone)
+				flusher.Flush()
+			}
 			fields["status"] = http.StatusBadGateway
 			fields["error"] = err.Error()
 			releaseJoin(err)
@@ -2602,24 +3014,32 @@ func (s *Server) explainRouting(w http.ResponseWriter, model string) {
 		// 为什么必须逐个露出来：只看"选中了谁"回答不了"为什么是它"。
 		// 预测值与预算放在一起，读者才能自己算比值；松弛量给出"差多少"；
 		// 违约原因把"刚踩线"与"超一倍"分开（两者的下一步动作不同）。
-		PredictedTTFTMS        float64 `json:"predicted_ttft_ms"`
-		PredictedTPOTMS        float64 `json:"predicted_tpot_ms"`
-		TTFTBudgetMS           float64 `json:"ttft_budget_ms"`
-		TPOTBudgetMS           float64 `json:"tpot_budget_ms"`
-		TTFTSlackMS            float64 `json:"ttft_slack_ms"`
-		TPOTSlackMS            float64 `json:"tpot_slack_ms"`
-		ViolationReason        string  `json:"violation_reason"`
-		SignalConfidence       string  `json:"signal_confidence"`
-		PrefixSavingTokens     int64   `json:"prefix_saving_tokens"`
-		ProjectedDecodeLoad    float64 `json:"projected_decode_load"`
-		ProjectedDecodeTokens  int64   `json:"projected_decode_tokens"`
-		ProjectedActiveStreams float64 `json:"projected_active_streams"`
-		PredictedQueueWaitMS   float64 `json:"predicted_queue_wait_ms"`
-		PredictedPrefillMS     float64 `json:"predicted_prefill_ms"`
-		ServiceAmplification   float64 `json:"service_amplification"`
-		BudgetSource           string  `json:"budget_source"`
-		ServiceCurveSource     string  `json:"service_curve_source"`
-		TPOTCaliber            string  `json:"tpot_caliber"`
+		PredictedTTFTMS              float64                       `json:"predicted_ttft_ms"`
+		PredictedTPOTMS              float64                       `json:"predicted_tpot_ms"`
+		TTFTBudgetMS                 float64                       `json:"ttft_budget_ms"`
+		TPOTBudgetMS                 float64                       `json:"tpot_budget_ms"`
+		TTFTSlackMS                  float64                       `json:"ttft_slack_ms"`
+		TPOTSlackMS                  float64                       `json:"tpot_slack_ms"`
+		ViolationReason              string                        `json:"violation_reason"`
+		SignalConfidence             string                        `json:"signal_confidence"`
+		PrefixSavingTokens           int64                         `json:"prefix_saving_tokens"`
+		ProjectedDecodeLoad          float64                       `json:"projected_decode_load"`
+		DecodeLoadComparison         *routing.DecodeLoadComparison `json:"decode_load_comparison,omitempty"`
+		ProjectedDecodeTokens        int64                         `json:"projected_decode_tokens"`
+		ProjectedActiveStreams       float64                       `json:"projected_active_streams"`
+		PredictedQueueWaitMS         float64                       `json:"predicted_queue_wait_ms"`
+		PredictedPrefillMS           float64                       `json:"predicted_prefill_ms"`
+		ShadowPredictedQueueWaitMS   float64                       `json:"shadow_predicted_queue_wait_ms,omitempty"`
+		QueuePredictionSource        string                        `json:"queue_prediction_source,omitempty"`
+		QueueModelConfidence         string                        `json:"queue_model_confidence,omitempty"`
+		QueueModelKneePressure       float64                       `json:"queue_model_knee_pressure,omitempty"`
+		QueueModelSlopeMSPerPressure float64                       `json:"queue_model_slope_ms_per_pressure,omitempty"`
+		QueueModelSamples            int                           `json:"queue_model_samples,omitempty"`
+		QueueModelValid              bool                          `json:"queue_model_valid,omitempty"`
+		ServiceAmplification         float64                       `json:"service_amplification"`
+		BudgetSource                 string                        `json:"budget_source"`
+		ServiceCurveSource           string                        `json:"service_curve_source"`
+		TPOTCaliber                  string                        `json:"tpot_caliber"`
 
 		// 窗口运行量（共享接口冻结表 §8 要求的 per-instance 运行量，
 		// **纯新增字段**）。它们回答"这个数是实测的还是兜底的"：
@@ -2765,24 +3185,32 @@ func (s *Server) explainRouting(w http.ResponseWriter, model string) {
 			KVPressureValid:    b.KVPressureValid,
 
 			// 服务曲线与双预算 slack（**纯新增字段**，字段名与冻结表 §2 一致）。
-			PredictedTTFTMS:        b.PredictedTTFTMS,
-			PredictedTPOTMS:        b.PredictedTPOTMS,
-			TTFTBudgetMS:           b.TTFTBudgetMS,
-			TPOTBudgetMS:           b.TPOTBudgetMS,
-			TTFTSlackMS:            b.TTFTSlackMS,
-			TPOTSlackMS:            b.TPOTSlackMS,
-			ViolationReason:        b.ViolationReason,
-			SignalConfidence:       b.SignalConfidence,
-			PrefixSavingTokens:     b.PrefixSavingTokens,
-			ProjectedDecodeLoad:    b.ProjectedDecodeLoad,
-			ProjectedDecodeTokens:  b.ProjectedDecodeTokens,
-			ProjectedActiveStreams: b.ProjectedActiveStreams,
-			PredictedQueueWaitMS:   b.PredictedQueueWaitMS,
-			PredictedPrefillMS:     b.PredictedPrefillMS,
-			ServiceAmplification:   b.ServiceAmplification,
-			BudgetSource:           b.BudgetSource,
-			ServiceCurveSource:     b.ServiceCurveSource,
-			TPOTCaliber:            b.TPOTCaliber,
+			PredictedTTFTMS:              b.PredictedTTFTMS,
+			PredictedTPOTMS:              b.PredictedTPOTMS,
+			TTFTBudgetMS:                 b.TTFTBudgetMS,
+			TPOTBudgetMS:                 b.TPOTBudgetMS,
+			TTFTSlackMS:                  b.TTFTSlackMS,
+			TPOTSlackMS:                  b.TPOTSlackMS,
+			ViolationReason:              b.ViolationReason,
+			SignalConfidence:             b.SignalConfidence,
+			PrefixSavingTokens:           b.PrefixSavingTokens,
+			ProjectedDecodeLoad:          b.ProjectedDecodeLoad,
+			DecodeLoadComparison:         b.DecodeLoadComparison,
+			ProjectedDecodeTokens:        b.ProjectedDecodeTokens,
+			ProjectedActiveStreams:       b.ProjectedActiveStreams,
+			PredictedQueueWaitMS:         b.PredictedQueueWaitMS,
+			PredictedPrefillMS:           b.PredictedPrefillMS,
+			ShadowPredictedQueueWaitMS:   b.ShadowPredictedQueueWaitMS,
+			QueuePredictionSource:        b.QueuePredictionSource,
+			QueueModelConfidence:         b.QueueModelConfidence,
+			QueueModelKneePressure:       b.QueueModelKneePressure,
+			QueueModelSlopeMSPerPressure: b.QueueModelSlopeMSPerPressure,
+			QueueModelSamples:            b.QueueModelSamples,
+			QueueModelValid:              b.QueueModelValid,
+			ServiceAmplification:         b.ServiceAmplification,
+			BudgetSource:                 b.BudgetSource,
+			ServiceCurveSource:           b.ServiceCurveSource,
+			TPOTCaliber:                  b.TPOTCaliber,
 
 			// 窗口运行量（§8 的 per-instance 项）。
 			KneeConcurrency:            b.KneeConcurrency,
@@ -2819,6 +3247,15 @@ func (s *Server) explainRouting(w http.ResponseWriter, model string) {
 		// 差异本身已登记在 docs/interfaces/api.md。
 		for k, v := range projectCandidateFields(nil, b) {
 			m[k] = v
+		}
+		if b.PredictionGuardMode != "" {
+			m["prediction_guard"] = map[string]any{
+				"mode": b.PredictionGuardMode, "output_class": b.OutputClass,
+				"conservative_ttft_ms": b.ConservativeTTFTMS, "residual_samples": b.TTFTResidualSamples,
+				"residual_source": b.TTFTResidualSource, "signal_valid": b.TTFTSignalValid,
+				"signal_age_ms": b.TTFTSignalAgeMS, "near_best": b.TTFTNearBest,
+				"reason": b.PredictionGuardReason,
+			}
 		}
 
 		// ---- 冻结 §5：守卫四元组（纯新增键）----
@@ -3320,7 +3757,17 @@ func m7ProjectionAvailable(bs []routing.ScoreBreakdown) bool {
 
 // handleDebugInstances 是实例诊断接口。
 func (s *Server) handleDebugInstances(w http.ResponseWriter, r *http.Request) {
-	if err := s.authorize(r); err != nil {
+	// 复位实例状态是修改全局状态的写操作：它清空所有实例的在途计数、
+	// EWMA 与熔断状态，并清零调度器的派发份额与预留，影响**所有**租户。
+	// 因此必须走管理密钥——只验业务密钥时，任意租户都能反复复位全局
+	// 熔断与公平份额状态，既是跨租户的性能 DoS，也能让"过载"判定被
+	// 外部随意清除。只读诊断（explain 与信号视图）仍走业务密钥。
+	if r.Method == http.MethodPost && r.URL.Query().Get("action") == "reset" {
+		if err := s.authorizeAdmin(r); err != nil {
+			WriteError(w, err)
+			return
+		}
+	} else if err := s.authorize(r); err != nil {
 		WriteError(w, err)
 		return
 	}
@@ -3395,14 +3842,29 @@ func (s *Server) handleDebugInstances(w http.ResponseWriter, r *http.Request) {
 		// 采集成功回升、失败减半。用它区分"刚采到的真实值"与"陈旧值"。
 		MetricsConfidence float64 `json:"metrics_confidence"`
 		MetricsStale      string  `json:"metrics_stale_reason,omitempty"`
+		MetricsScrapeOK   bool    `json:"metrics_scrape_success"`
+		MetricsScrapedAt  int64   `json:"metrics_scraped_at_unix_ms"`
+		MetricsScrapeAge  int64   `json:"metrics_scrape_age_ms"`
 		// 后端自报的吞吐与前缀缓存命中计数，用于校准"预计等待时间"
 		// 与验证前缀亲和是否真的命中。
-		PromptTokensPS     float64 `json:"backend_prompt_tokens_ps,omitempty"`
-		PromptTokensPSVal  bool    `json:"backend_prompt_tokens_ps_valid"`
-		DecodeTokensPS     float64 `json:"backend_decode_tokens_ps,omitempty"`
-		DecodeTokensPSVal  bool    `json:"backend_decode_tokens_ps_valid"`
-		PrefixCachedTokens int64   `json:"backend_prefix_cached_tokens,omitempty"`
-		PrefixCachedVal    bool    `json:"backend_prefix_cached_valid"`
+		PromptTokensPS           float64 `json:"backend_prompt_tokens_ps,omitempty"`
+		PromptTokensPSVal        bool    `json:"backend_prompt_tokens_ps_valid"`
+		DecodeTokensPS           float64 `json:"backend_decode_tokens_ps,omitempty"`
+		DecodeTokensPSVal        bool    `json:"backend_decode_tokens_ps_valid"`
+		PrefixCachedTokens       int64   `json:"backend_prefix_cached_tokens,omitempty"`
+		PrefixCachedVal          bool    `json:"backend_prefix_cached_valid"`
+		BackendPrefixQueries     int64   `json:"backend_prefix_cache_queries,omitempty"`
+		BackendPrefixQueriesVal  bool    `json:"backend_prefix_cache_queries_valid"`
+		BackendPrefixHitRate     float64 `json:"backend_prefix_cache_hit_rate,omitempty"`
+		BackendPrefixHitRateVal  bool    `json:"backend_prefix_cache_hit_rate_valid"`
+		BackendTPOTMS            float64 `json:"backend_tpot_ms,omitempty"`
+		BackendTPOTVal           bool    `json:"backend_tpot_valid"`
+		BackendDecodeQueue       int64   `json:"backend_decode_queue_depth,omitempty"`
+		BackendDecodeQueueVal    bool    `json:"backend_decode_queue_depth_valid"`
+		BackendDecodingTokens    int64   `json:"backend_decoding_tokens,omitempty"`
+		BackendDecodingTokensVal bool    `json:"backend_decoding_tokens_valid"`
+		BackendKVCacheUsage      float64 `json:"backend_kv_cache_usage,omitempty"`
+		BackendKVCacheUsageVal   bool    `json:"backend_kv_cache_usage_valid"`
 
 		EWMATTFTMS    float64 `json:"ewma_ttft_ms"`
 		EWMAErrorRate float64 `json:"ewma_error_rate"`
@@ -3568,25 +4030,40 @@ func (s *Server) handleDebugInstances(w http.ResponseWriter, r *http.Request) {
 			MaxCtx:   v.MaxCtx,
 			Reserved: reserved[v.ID],
 			Signals: signalView{
-				GPUPerc:            v.Signals.GPUUsage,
-				GPUValid:           v.Signals.GPUValid,
-				Inflight:           v.Signals.Concurrency,
-				BackendRunning:     v.Signals.BackendRunning,
-				BackendRunningVal:  v.Signals.BackendRunningVal,
-				QueueDepth:         v.Signals.QueueDepth,
-				QueueDepthVal:      v.Signals.QueueDepthVal,
-				MetricsConfidence:  v.Signals.MetricsConfidence,
-				MetricsStale:       v.Signals.MetricsStaleReason,
-				PromptTokensPS:     v.Signals.BackendPromptTokensPS,
-				PromptTokensPSVal:  v.Signals.BackendPromptTokensPSVal,
-				DecodeTokensPS:     v.Signals.BackendDecodeTokensPS,
-				DecodeTokensPSVal:  v.Signals.BackendDecodeTokensPSVal,
-				PrefixCachedTokens: v.Signals.BackendPrefixCachedTokens,
-				PrefixCachedVal:    v.Signals.BackendPrefixCachedTokensVal,
-				EWMATTFTMS:         v.Signals.EWMATTFTMS,
-				EWMAErrorRate:      v.Signals.EWMAErrorRate,
-				Samples:            v.Signals.EWMASamples,
-				SignalAgeMS:        v.Signals.WithElapsed().Milliseconds(),
+				GPUPerc:                  v.Signals.GPUUsage,
+				GPUValid:                 v.Signals.GPUValid,
+				Inflight:                 v.Signals.Concurrency,
+				BackendRunning:           v.Signals.BackendRunning,
+				BackendRunningVal:        v.Signals.BackendRunningVal,
+				QueueDepth:               v.Signals.QueueDepth,
+				QueueDepthVal:            v.Signals.QueueDepthVal,
+				MetricsConfidence:        v.Signals.MetricsConfidence,
+				MetricsStale:             v.Signals.MetricsStaleReason,
+				MetricsScrapeOK:          metricsScrapeSucceeded(v.Signals),
+				MetricsScrapedAt:         v.Signals.MetricsScrapedAt.UnixMilli(),
+				MetricsScrapeAge:         elapsedMillis(v.Signals.MetricsScrapedAt),
+				PromptTokensPS:           v.Signals.BackendPromptTokensPS,
+				PromptTokensPSVal:        v.Signals.BackendPromptTokensPSVal,
+				DecodeTokensPS:           v.Signals.BackendDecodeTokensPS,
+				DecodeTokensPSVal:        v.Signals.BackendDecodeTokensPSVal,
+				PrefixCachedTokens:       v.Signals.BackendPrefixCachedTokens,
+				PrefixCachedVal:          v.Signals.BackendPrefixCachedTokensVal,
+				BackendPrefixQueries:     v.Signals.BackendPrefixCacheQueries,
+				BackendPrefixQueriesVal:  v.Signals.BackendPrefixCacheQueriesVal,
+				BackendPrefixHitRate:     v.Signals.BackendPrefixCacheHitRate,
+				BackendPrefixHitRateVal:  v.Signals.BackendPrefixCacheHitRateVal,
+				BackendTPOTMS:            v.Signals.BackendTPOTMS,
+				BackendTPOTVal:           v.Signals.BackendTPOTMSVal,
+				BackendDecodeQueue:       v.Signals.DecodeQueueDepth,
+				BackendDecodeQueueVal:    v.Signals.DecodeQueueDepthVal,
+				BackendDecodingTokens:    v.Signals.DecodingTokens,
+				BackendDecodingTokensVal: v.Signals.DecodingTokensVal,
+				BackendKVCacheUsage:      v.Signals.KVCacheUsage,
+				BackendKVCacheUsageVal:   v.Signals.KVCacheUsageVal,
+				EWMATTFTMS:               v.Signals.EWMATTFTMS,
+				EWMAErrorRate:            v.Signals.EWMAErrorRate,
+				Samples:                  v.Signals.EWMASamples,
+				SignalAgeMS:              v.Signals.WithElapsed().Milliseconds(),
 
 				TokensInflight:   v.Signals.TokensInflight,
 				ActiveDecode:     v.Signals.ActiveDecode,
@@ -3755,6 +4232,23 @@ func (s *Server) handleDebugInstances(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
+// metricsScrapeSucceeded reports whether a usable backend scrape has been
+// accepted and has not since been marked stale. It deliberately does not
+// treat gateway-local concurrency or request-path TPOT as scrape evidence.
+func metricsScrapeSucceeded(signals registry.Signals) bool {
+	fieldValid := signals.GPUValid || signals.BackendRunningVal || signals.QueueDepthVal ||
+		signals.BackendPromptTokensPSVal || signals.BackendDecodeTokensPSVal ||
+		signals.BackendPrefixCachedTokensVal || signals.BackendPrefixCacheQueriesVal
+	return fieldValid && !signals.MetricsScrapedAt.IsZero() && signals.MetricsConfidence > 0 && signals.MetricsStaleReason == ""
+}
+
+func elapsedMillis(at time.Time) int64 {
+	if at.IsZero() {
+		return 0
+	}
+	return time.Since(at).Milliseconds()
+}
+
 // ---------------------------------------------------------------- 内部工具
 
 // authorize 校验 API Key，支持 Authorization: Bearer 与 api-key 两种头。
@@ -3879,11 +4373,193 @@ func (s *Server) logAccess(fields map[string]any, start time.Time) {
 	s.log.Info("request", fields)
 }
 
+// recordDecisionEvidence runs strictly after Pick has selected/reserved an
+// instance. It copies the immutable values captured by Scheduler; it performs
+// no registry reads and cannot feed values back into scoring or selection.
+func (s *Server) recordDecisionEvidence(fields map[string]any, dec *routing.Decision, selected string) {
+	if dec == nil || selected == "" || dec.DecidedAt.IsZero() {
+		return
+	}
+	// Preserve the selected backend's decision-time prediction for completion
+	// calibration. The nested evidence is diagnostic; M11 needs these scalar
+	// values on the request record to pair them with the eventual backend TTFT.
+	fields["output_class"] = dec.OutputClass
+	for _, candidate := range dec.Candidates {
+		if candidate.InstanceID == selected {
+			fields["predicted_ttft_ms"] = candidate.PredictedTTFTMS
+			fields["predicted_queue_wait_ms"] = candidate.PredictedQueueWaitMS
+			fields["predicted_prefill_ms"] = candidate.PredictedPrefillMS
+			fields["queue_pressure_at_decision"] = candidate.ProjectedActiveStreams
+			fields["service_curve_amplification"] = candidate.ServiceAmplification
+			if candidate.ServiceAmplification > 0 {
+				fields["service_curve_base_tpot_ms"] = candidate.PredictedTPOTMS / candidate.ServiceAmplification
+			}
+			fields["backend_identity_generation"] = candidate.BackendIdentityGeneration
+			break
+		}
+	}
+	// Selected prediction/identity fields above also serve calibration and metrics.
+	// Full candidate evidence is optional and can dominate high-RPS allocations.
+	if cfg := s.cfg.Load(); cfg != nil && cfg.Routing.LogDecisions != nil && !*cfg.Routing.LogDecisions {
+		return
+	}
+	inputs := make([]map[string]any, 0)
+	candidateIDs := make([]string, 0, len(dec.Candidates))
+	scores := make([]map[string]any, 0, len(dec.Candidates))
+	selectionReason := dec.PredictionGuardReason
+	for _, c := range dec.Candidates {
+		candidateIDs = append(candidateIDs, c.InstanceID)
+		scores = append(scores, map[string]any{
+			"backend_id": c.InstanceID, "output_class": c.OutputClass,
+			"backend_identity_generation": c.BackendIdentityGeneration,
+			"selected_by_scheduler":       c.InstanceID == selected, "selection_strategy": dec.Strategy,
+			"cost": c.Cost, "cost_unit": c.CostUnit,
+			"contributions": c.Contribution, "service_curve_source": c.ServiceCurveSource,
+			"signal_confidence": c.SignalConfidence, "predicted_ttft_ms": c.PredictedTTFTMS,
+			"predicted_tpot_ms":                 c.PredictedTPOTMS,
+			"predicted_queue_wait_ms":           c.PredictedQueueWaitMS,
+			"predicted_prefill_ms":              c.PredictedPrefillMS,
+			"ttft_budget_ms":                    c.TTFTBudgetMS,
+			"tpot_budget_ms":                    c.TPOTBudgetMS,
+			"ttft_slack_ms":                     c.TTFTSlackMS,
+			"tpot_slack_ms":                     c.TPOTSlackMS,
+			"max_slack_ratio":                   c.MaxSlackRatio,
+			"violation_reason":                  c.ViolationReason,
+			"shadow_predicted_queue_wait_ms":    c.ShadowPredictedQueueWaitMS,
+			"queue_prediction_source":           c.QueuePredictionSource,
+			"queue_model_confidence":            c.QueueModelConfidence,
+			"queue_model_knee_pressure":         c.QueueModelKneePressure,
+			"queue_model_slope_ms_per_pressure": c.QueueModelSlopeMSPerPressure,
+			"queue_model_samples":               c.QueueModelSamples,
+			"queue_model_valid":                 c.QueueModelValid,
+			"service_curve_amplification":       c.ServiceAmplification,
+			"service_curve_base_tpot_ms": func() float64 {
+				if c.ServiceAmplification <= 0 {
+					return 0
+				}
+				return c.PredictedTPOTMS / c.ServiceAmplification
+			}(),
+			"projected_decode_load": c.ProjectedDecodeLoad, "projected_decode_tokens": c.ProjectedDecodeTokens,
+			"decode_load_comparison":                      c.DecodeLoadComparison,
+			"projected_active_streams":                    c.ProjectedActiveStreams,
+			"conservative_ttft_ms":                        c.ConservativeTTFTMS,
+			"ttft_underestimate_q_ms":                     c.TTFTUnderestimateQMS,
+			"ttft_residual_samples":                       c.TTFTResidualSamples,
+			"ttft_residual_source":                        c.TTFTResidualSource,
+			"ttft_signal_age_ms":                          optionalAge(c.TTFTSignalAgeMS, c.TTFTSignalValid),
+			"ttft_signal_valid":                           c.TTFTSignalValid,
+			"ttft_stale_penalty_ms":                       c.TTFTStalePenaltyMS,
+			"ttft_uncertainty_ms":                         c.TTFTUncertaintyMS,
+			"ttft_near_best":                              c.TTFTNearBest,
+			"prediction_guard_capacity_tokens_per_second": c.PredictionGuardCapacityTokensPS,
+			"prediction_guard_capacity_source":            c.PredictionGuardCapacitySource,
+			"prediction_guard_capacity_valid":             c.PredictionGuardCapacityValid,
+			"prediction_guard_mode":                       c.PredictionGuardMode,
+			"prediction_guard_reason":                     c.PredictionGuardReason,
+		})
+		for _, in := range c.DecisionInputs {
+			ageMS := any(nil)
+			var sampleAt any
+			if !in.SourceSampleAt.IsZero() {
+				sampleAt = in.SourceSampleAt
+				ageMS = float64(dec.DecidedAt.Sub(in.SourceSampleAt).Microseconds()) / 1000
+			}
+			inputs = append(inputs, map[string]any{
+				"candidate_backend_id": c.InstanceID, "field": in.Field, "value": in.Value,
+				"valid": in.Valid, "participated": in.Participated, "source": in.Source, "source_sample_timestamp": sampleAt,
+				"age_at_decision_ms": ageMS, "fallback_used": in.FallbackUsed,
+				"fallback_reason": in.FallbackReason,
+			})
+		}
+	}
+	snapshot := map[string]any{
+		"request_id": fields["request_id"], "trace_index": fields["trace_index"],
+		"snapshot_timestamp": dec.DecidedAt, "decision_timestamp": dec.DecidedAt, "candidate_backend_ids": candidateIDs,
+		"candidate_scores": scores, "fields": inputs, "selected_backend": selected,
+		"decision_backend_matches_scheduler_choice": selected == dec.Chosen,
+		"prediction_guard_mode":                     dec.PredictionGuardMode,
+		"prediction_guard_selection_reason":         selectionReason,
+		"rejected_candidates":                       dec.Rejected,
+	}
+	allFallbacks := false
+	allBackendOnly := true
+	for _, in := range inputs {
+		if in["participated"] == true {
+			if in["fallback_used"] == true {
+				allFallbacks = true
+			}
+			if in["source"] != "backend_scrape" {
+				allBackendOnly = false
+			}
+		}
+	}
+	snapshot["fallback_used"] = allFallbacks
+	snapshot["full_backend_telemetry"] = allBackendOnly && !allFallbacks
+	switch {
+	case allFallbacks:
+		snapshot["telemetry_provenance_class"] = "mixed_with_fallback"
+	case !allBackendOnly:
+		snapshot["telemetry_provenance_class"] = "mixed_backend_and_nonbackend"
+	default:
+		snapshot["telemetry_provenance_class"] = "backend_scrape_only"
+	}
+	fields["route_decision_evidence"] = appendEvidence(fields["route_decision_evidence"], snapshot)
+}
+
+// parseMockStageTiming validates the optional online Mock header. Because the
+// response arrives after routing, this measurement can calibrate later requests only.
+func parseMockStageTiming(header string) (queueMS, prefillMS float64, ok bool) {
+	if header == "" {
+		return 0, 0, false
+	}
+	parts := strings.Split(header, ";")
+	values := make(map[string]string, len(parts))
+	for _, part := range parts {
+		key, value, found := strings.Cut(part, "=")
+		if !found || key == "" || value == "" {
+			return 0, 0, false
+		}
+		if _, exists := values[key]; exists {
+			return 0, 0, false
+		}
+		values[key] = value
+	}
+	if values["contract"] != "mock_stage_v1" {
+		return 0, 0, false
+	}
+	queueMS, errQ := strconv.ParseFloat(values["queue_ms"], 64)
+	prefillMS, errP := strconv.ParseFloat(values["prefill_ms"], 64)
+	if errQ != nil || errP != nil || queueMS < 0 || prefillMS < 0 ||
+		math.IsNaN(queueMS) || math.IsInf(queueMS, 0) || math.IsNaN(prefillMS) || math.IsInf(prefillMS, 0) {
+		return 0, 0, false
+	}
+	return queueMS, prefillMS, true
+}
+
+func optionalAge(ageMS float64, valid bool) any {
+	if !valid {
+		return nil
+	}
+	return ageMS
+}
+
+func appendEvidence(existing any, item map[string]any) []map[string]any {
+	if list, ok := existing.([]map[string]any); ok {
+		return append(list, item)
+	}
+	return []map[string]any{item}
+}
+
 // rewriteModel 只替换 JSON 顶层的 model 字段，其余字节保持不变。
 //
 // 采用 map 解码后重编码会丢失字段顺序、整数精度（大整数会变浮点）和
 // 未知字段，因此这里改用 json.RawMessage 逐字段搬运。
 func rewriteModel(body []byte, backendModel string) ([]byte, error) {
+	// 对外名与后端名相同时，整段重编码只是把同一份大请求体再解析再序列化一遍。
+	// 字节原样返回与“改写后的 model 仍是这个名字”语义相同，且不会碰到 messages。
+	if current, ok := topLevelJSONString(body, "model"); ok && current == backendModel {
+		return body, nil
+	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, err

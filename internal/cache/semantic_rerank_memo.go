@@ -1,0 +1,268 @@
+package cache
+
+import (
+	"container/list"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"hash"
+	"math"
+	"sync"
+	"time"
+)
+
+// semanticRerankMemo keeps only exact model-input digests and immutable scores.
+// It never provides a candidate or an answer: lookup still confirms both through
+// the vector store and applies every semantic acceptance gate.
+type semanticRerankMemo struct {
+	mu         sync.Mutex
+	entries    map[[sha256.Size]byte]*list.Element
+	order      *list.List
+	generation uint64
+	flights    map[[sha256.Size]byte]*semanticRerankFlight
+}
+
+// prime runs synchronously in an already admitted profile worker. It must not
+// create a detached flight that can outlive that worker's dependency slot.
+func (m *semanticRerankMemo) prime(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate) error {
+	m.mu.Lock()
+	generation := m.generation
+	m.mu.Unlock()
+	return m.runDirect(ctx, opts, query, candidates, semanticRerankMemoKey(opts.Reranker, query, candidates), generation)
+}
+
+type semanticRerankWaiter struct{ ctx context.Context }
+
+type semanticRerankFlight struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters map[*semanticRerankWaiter]struct{}
+	scores  []semanticRerankMemoScore
+	err     error
+}
+
+type semanticRerankMemoEntry struct {
+	key       [sha256.Size]byte
+	scores    []semanticRerankMemoScore
+	expiresAt time.Time
+}
+
+type semanticRerankMemoScore struct {
+	logit  float64
+	rerank float64
+}
+
+func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, admission ...semanticDependencyAdmission) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if opts.ProfileQueueCapacity <= 0 || opts.TTL <= 0 || len(candidates) == 0 {
+		return admittedSemanticRerank(ctx, opts, query, candidates, admission...)
+	}
+	key := semanticRerankMemoKey(opts.Reranker, query, candidates)
+	m.mu.Lock()
+	generation := m.generation
+	if element, ok := m.entries[key]; ok {
+		entry := element.Value.(semanticRerankMemoEntry)
+		if time.Now().Before(entry.expiresAt) && len(entry.scores) == len(candidates) {
+			if err := ctx.Err(); err != nil {
+				m.mu.Unlock()
+				return err
+			}
+			m.order.MoveToFront(element)
+			for i, score := range entry.scores {
+				candidates[i].logit, candidates[i].rerank = score.logit, score.rerank
+			}
+			m.mu.Unlock()
+			return nil
+		}
+		m.order.Remove(element)
+		delete(m.entries, key)
+	}
+	budget := opts.QueryBudget
+	if opts.Reranker.Timeout > 0 && (budget <= 0 || opts.Reranker.Timeout < budget) {
+		budget = opts.Reranker.Timeout
+	}
+	call := m.flights[key]
+	if call == nil && (budget <= 0 || len(m.flights) >= opts.ProfileQueueCapacity) {
+		m.mu.Unlock()
+		return m.runDirect(ctx, opts, query, candidates, key, generation, admission...)
+	}
+	waiter := &semanticRerankWaiter{ctx: ctx}
+	var workCtx context.Context
+	var work []semanticCandidate
+	if call == nil {
+		var cancel context.CancelFunc
+		workCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), budget)
+		call = &semanticRerankFlight{done: make(chan struct{}), cancel: cancel, waiters: make(map[*semanticRerankWaiter]struct{})}
+		if m.flights == nil {
+			m.flights = make(map[[sha256.Size]byte]*semanticRerankFlight)
+		}
+		m.flights[key] = call
+		// The worker owns only model documents, never callers' answers or slices.
+		work = make([]semanticCandidate, len(candidates))
+		for i, candidate := range candidates {
+			work[i].entry = semanticEntry{Question: candidate.entry.Question, Evidence: candidate.entry.Evidence}
+		}
+	}
+	call.waiters[waiter] = struct{}{}
+	m.mu.Unlock()
+	if workCtx != nil {
+		go m.runFlight(workCtx, opts, query, work, key, generation, call, admission...)
+	}
+	defer m.leaveFlight(key, call, waiter)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-call.done:
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if call.err != nil {
+			return call.err
+		}
+		for i, score := range call.scores {
+			candidates[i].logit, candidates[i].rerank = score.logit, score.rerank
+		}
+		return nil
+	}
+}
+
+func (m *semanticRerankMemo) runDirect(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, key [sha256.Size]byte, generation uint64, admission ...semanticDependencyAdmission) error {
+	// A partial response must not inherit scores from a previous invocation.
+	for i := range candidates {
+		candidates[i].logit, candidates[i].rerank = 0, 0
+	}
+	if err := admittedSemanticRerank(ctx, opts, query, candidates, admission...); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	scores, complete := semanticRerankMemoScores(candidates)
+	if !complete {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if generation != m.generation {
+		return nil
+	}
+	m.storeLocked(key, scores, opts)
+	return nil
+}
+
+func (m *semanticRerankMemo) storeLocked(key [sha256.Size]byte, scores []semanticRerankMemoScore, opts SemanticOptions) {
+	if m.entries == nil {
+		m.entries = make(map[[sha256.Size]byte]*list.Element)
+		m.order = list.New()
+	}
+	entry := semanticRerankMemoEntry{key: key, scores: scores, expiresAt: time.Now().Add(opts.TTL)}
+	if element, ok := m.entries[key]; ok {
+		element.Value = entry
+		m.order.MoveToFront(element)
+	} else {
+		m.entries[key] = m.order.PushFront(entry)
+	}
+	for len(m.entries) > opts.ProfileQueueCapacity {
+		oldest := m.order.Back()
+		delete(m.entries, oldest.Value.(semanticRerankMemoEntry).key)
+		m.order.Remove(oldest)
+	}
+}
+
+func (m *semanticRerankMemo) runFlight(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, key [sha256.Size]byte, generation uint64, call *semanticRerankFlight, admission ...semanticDependencyAdmission) {
+	defer call.cancel()
+	err := admittedSemanticRerank(ctx, opts, query, candidates, admission...)
+	err = semanticSharedBudgetError(ctx, err, opts.QueryBudget, opts.Reranker.Timeout)
+	// Preserve partial-response behavior for existing waiters without memoizing
+	// missing scores or errors for subsequent requests.
+	scores, complete := semanticRerankMemoScores(candidates)
+	if !complete {
+		scores = make([]semanticRerankMemoScore, len(candidates))
+		for i, candidate := range candidates {
+			scores[i] = semanticRerankMemoScore{logit: candidate.logit, rerank: candidate.rerank}
+		}
+	}
+	m.mu.Lock()
+	err = semanticSharedBudgetError(ctx, err, opts.QueryBudget, opts.Reranker.Timeout)
+	if m.flights[key] == call {
+		delete(m.flights, key)
+		live := false
+		for waiter := range call.waiters {
+			live = live || waiter.ctx.Err() == nil
+		}
+		if live && err == nil && complete && ctx.Err() == nil && generation == m.generation {
+			m.storeLocked(key, scores, opts)
+		}
+	}
+	call.scores, call.err = scores, err
+	close(call.done)
+	m.mu.Unlock()
+}
+
+func (m *semanticRerankMemo) leaveFlight(key [sha256.Size]byte, call *semanticRerankFlight, waiter *semanticRerankWaiter) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(call.waiters, waiter)
+	if len(call.waiters) == 0 {
+		if m.flights[key] == call {
+			delete(m.flights, key)
+		}
+		call.cancel()
+	}
+}
+
+func (m *semanticRerankMemo) clear() {
+	m.mu.Lock()
+	m.generation++
+	for _, call := range m.flights {
+		call.cancel()
+	}
+	m.flights = nil
+	m.entries, m.order = nil, nil
+	m.mu.Unlock()
+}
+
+func semanticRerankMemoScores(candidates []semanticCandidate) ([]semanticRerankMemoScore, bool) {
+	scores := make([]semanticRerankMemoScore, len(candidates))
+	for i, candidate := range candidates {
+		if math.IsNaN(candidate.logit) || math.IsInf(candidate.logit, 0) || candidate.rerank <= 0 || candidate.rerank != rerankProbability(candidate.logit) {
+			return nil, false
+		}
+		scores[i] = semanticRerankMemoScore{logit: candidate.logit, rerank: candidate.rerank}
+	}
+	return scores, true
+}
+
+func semanticRerankMemoKey(service SemanticServiceOptions, query string, candidates []semanticCandidate) [sha256.Size]byte {
+	digest := sha256.New()
+	writeSemanticRerankKey(digest, service.Endpoint)
+	writeSemanticRerankKey(digest, service.Model)
+	identity := sha256.Sum256([]byte(service.APIKey))
+	_, _ = digest.Write(identity[:])
+	writeSemanticRerankKey(digest, query)
+	var size [8]byte
+	binary.LittleEndian.PutUint64(size[:], uint64(len(candidates)))
+	_, _ = digest.Write(size[:])
+	for _, candidate := range candidates {
+		entry := candidate.entry
+		for _, scope := range []string{entry.TenantScope, entry.ModelScope, entry.RevisionScope, entry.KnowledgeScope, entry.ConstraintScope, entry.ExtraScope, entry.PromptScope} {
+			writeSemanticRerankKey(digest, scope)
+		}
+		writeSemanticRerankKey(digest, entry.Question+"\n"+entry.Evidence)
+	}
+	var key [sha256.Size]byte
+	copy(key[:], digest.Sum(nil))
+	return key
+}
+
+func writeSemanticRerankKey(digest hash.Hash, value string) {
+	var size [8]byte
+	binary.LittleEndian.PutUint64(size[:], uint64(len(value)))
+	_, _ = digest.Write(size[:])
+	_, _ = digest.Write([]byte(value))
+}

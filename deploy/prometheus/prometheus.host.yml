@@ -1,13 +1,13 @@
 # Prometheus 抓取配置 · 主机网关档（host profile）。
 #
 # 与同目录 prometheus.yml 的唯一差别：`routecache-gateway` 这个 job 的目标
-# 从容器名 `gateway:8080` 换成 `host.docker.internal:8280`。
+# 从容器名 `gateway:8080` 换成 `host.docker.internal:18080`。
 #
 # 为什么需要这一档：在 Docker Desktop（WSL2）内存吃紧或 L3 依赖（embedding /
 # reranker）拉不起来时，容器里的网关会因为“L3 依赖就绪检查失败”反复重启；
 # 而看板（Grafana）本身只需要**一个能被抓到的 /metrics 端点**。
-# 这一档让网关以**主机进程**运行（tools/deliverables/gateway-ab-test.ps1 起的那个
-# 8280 网关，或手启的 bin/gateway.exe），容器里的 Prometheus 依然抓得到它，
+# 这一档让网关以**主机进程**运行（显式传 -listen 0.0.0.0:18080；
+# 启动 bin/gateway.exe），容器里的 Prometheus 依然抓得到它，
 # 于是 Grafana 可以用同一份看板看到真实数据，而不必先解决 L3 依赖。
 #
 # 用法（只影响 Prometheus 这一个容器，不动其他服务）：
@@ -29,7 +29,7 @@ scrape_configs:
   - job_name: routecache-gateway
     metrics_path: /metrics
     static_configs:
-      - targets: ["host.docker.internal:8280"]
+      - targets: ["host.docker.internal:18080"]
         labels:
           service: gateway
 

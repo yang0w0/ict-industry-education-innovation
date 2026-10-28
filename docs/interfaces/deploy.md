@@ -78,6 +78,8 @@ pwsh -File deploy/start.ps1 -GatewayPort 18080
 
 `deploy/grafana/dashboards/routecache-dashboard.json` 引用 `routecache_instance_gpu_usage_ratio`，名称与 0~1 的比例值域一致。
 
+主机监控档 deploy/prometheus/prometheus.host.yml 抓取 host.docker.internal:18080。启动主机网关时显式传入 -listen 0.0.0.0:18080；该档用于 L1/L2 Mock 消融监控，不能作为 L3 验收。原 8280 端口可能落入 Windows 保留范围。
+
 ### 一键启动脚本
 
 | 脚本 | 平台 | 行为 |
@@ -144,6 +146,7 @@ docker compose --env-file deploy/l3-dev.env -f deploy/docker-compose.yml --profi
 ## 变更记录
 
 | 日期 | 变更 |
+| 2026-09-30 | 主机 Prometheus 抓取端口改为 18080，避开 Windows 保留的 8198–8297；主机网关使用命令行 listen 覆盖，不改 M0 配置。 |
 | --- | --- |
 | 2026-09-28 | 修复 Docker L3 环境变量拼写漂移：Compose、L3 环境模板和容器配置统一使用 `ROUTECACHE_L3_*`。完整 Compose 启动命令现在显式携带 `deploy/l3-dev.env` 与 `l3` profile，避免网关因必填 L3 参数缺失而循环重启。 |
 | 2026-09-28 | 明确 `l3` profile 只是本机启动方式可选；ECHO-32 本身是最终必选能力。profile 用于本机 L3 Enforce 正确性验证，不进入默认性能演示。 |

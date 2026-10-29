@@ -48,7 +48,7 @@ func TestHTTPAdapterConcurrentSSEConnectionReuse(t *testing.T) {
 			server.Start()
 			defer server.Close()
 			defer close(finished)
-			adapter := NewHTTPAdapterWithPool(10*time.Second, 512, perHost)
+			adapter := NewHTTPAdapterWithPool(10*time.Second, 512, perHost, 0)
 			transport := adapter.client.Transport.(*http.Transport)
 			defer transport.CloseIdleConnections()
 			for wave := range gates {
@@ -107,16 +107,16 @@ func TestHTTPAdapterConcurrentSSEConnectionReuse(t *testing.T) {
 
 func TestHTTPAdapterPoolPreservesTimeoutAndLegacyDefaults(t *testing.T) {
 	for _, adapter := range []*HTTPAdapter{
-		NewHTTPAdapter(), NewHTTPAdapterWithTimeout(0), NewHTTPAdapterWithPool(0, 0, 0),
+		NewHTTPAdapter(), NewHTTPAdapterWithTimeout(0), NewHTTPAdapterWithPool(0, 0, 0, 0),
 	} {
 		transport := adapter.client.Transport.(*http.Transport)
 		if adapter.client.Timeout != 0 || transport.ResponseHeaderTimeout != 60*time.Second || transport.MaxIdleConns != 512 || transport.MaxIdleConnsPerHost != 64 || transport.MaxConnsPerHost != 0 {
 			t.Fatal("legacy timeout/pool/admission behavior changed")
 		}
 	}
-	adapter := NewHTTPAdapterWithPool(3*time.Second, 7, 5)
+	adapter := NewHTTPAdapterWithPool(3*time.Second, 7, 5, 9)
 	transport := adapter.client.Transport.(*http.Transport)
-	if adapter.client.Timeout != 0 || transport.ResponseHeaderTimeout != 3*time.Second || transport.MaxIdleConns != 7 || transport.MaxIdleConnsPerHost != 5 || transport.MaxConnsPerHost != 0 {
+	if adapter.client.Timeout != 0 || transport.ResponseHeaderTimeout != 3*time.Second || transport.MaxIdleConns != 7 || transport.MaxIdleConnsPerHost != 5 || transport.MaxConnsPerHost != 9 {
 		t.Fatal("caller pool sizes or timeout were not preserved")
 	}
 }
@@ -177,4 +177,20 @@ func TestHTTPAdapterHeaderTimeoutAndStreamCancellation(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCloseInBackgroundDoesNotWaitForTrailer(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	resp := &Response{Stream: pr, cleanupTimeout: 200 * time.Millisecond}
+	started := time.Now()
+	resp.CloseInBackground(nil)
+	if elapsed := time.Since(started); elapsed > 50*time.Millisecond {
+		t.Fatalf("background close waited %s", elapsed)
+	}
+	started = time.Now()
+	resp.Close()
+	if elapsed := time.Since(started); elapsed > 50*time.Millisecond {
+		t.Fatalf("second close waited %s", elapsed)
+	}
 }

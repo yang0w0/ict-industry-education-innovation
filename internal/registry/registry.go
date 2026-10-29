@@ -520,6 +520,13 @@ type InstanceView struct {
 
 // Snapshot 返回实例的一致性快照。
 func (in *Instance) Snapshot() InstanceView {
+	return in.snapshotWithHistory(nil, 0)
+}
+
+// snapshotWithHistory copies disjoint, capacity-limited windows into one arena
+// owned by this batch. Neither live state nor another view can be mutated by
+// changing or appending to a returned history slice.
+func (in *Instance) snapshotWithHistory(history *[]float64, instances int) InstanceView {
 	in.mu.RLock()
 	defer in.mu.RUnlock()
 	sig := in.signals
@@ -527,9 +534,19 @@ func (in *Instance) Snapshot() InstanceView {
 	// 随后的追加会改写调用方手里那份"快照"。快照的语义是一致性只读，
 	// 必须在这里复制一份。
 	if len(sig.RecentTPOTMS) > 0 {
-		window := make([]float64, len(sig.RecentTPOTMS))
-		copy(window, sig.RecentTPOTMS)
-		sig.RecentTPOTMS = window
+		if history == nil {
+			window := make([]float64, len(sig.RecentTPOTMS))
+			copy(window, sig.RecentTPOTMS)
+			sig.RecentTPOTMS = window
+		} else {
+			if *history == nil {
+				*history = make([]float64, 0, instances*len(sig.RecentTPOTMS))
+			}
+			start := len(*history)
+			*history = append(*history, sig.RecentTPOTMS...)
+			end := len(*history)
+			sig.RecentTPOTMS = (*history)[start:end:end]
+		}
 	}
 	return InstanceView{
 		ID:                 in.ID,
@@ -700,12 +717,13 @@ func (r *Registry) ModelConfig(model string) (config.ModelConfig, bool) {
 // Instances 返回某模型下全部实例的快照。
 func (r *Registry) Instances(model string) []InstanceView {
 	r.mu.RLock()
+	defer r.mu.RUnlock()
 	list := r.byModel[model]
-	r.mu.RUnlock()
 
 	out := make([]InstanceView, 0, len(list))
+	var history []float64
 	for _, in := range list {
-		out = append(out, in.Snapshot())
+		out = append(out, in.snapshotWithHistory(&history, len(list)))
 	}
 	return out
 }
@@ -1461,8 +1479,13 @@ type ClusterStats struct {
 // 若把它的 EWMA TTFT 当作 0，它会被判定为"最快节点"而瞬间吸走全部流量
 // （这就是冷启动偏置）。用集群中位数可以让新节点先以平均水平参与竞争。
 func (r *Registry) Stats(model string) ClusterStats {
-	views := r.Instances(model)
+	return StatsFromViews(r.Instances(model))
+}
 
+// StatsFromViews 用调用方已经持有的实例快照计算集群统计。
+// Pick 刚调用过 Instances，再调 Stats 会把同一批实例连同 RecentTPOTMS 窗口再复制一遍。
+// 数字与对这批快照调用 Stats 相同：健康数、并发和中位数都只来自这些视图。
+func StatsFromViews(views []InstanceView) ClusterStats {
 	stats := ClusterStats{InstanceCount: len(views)}
 	var ttfts []float64
 	var tpots []float64

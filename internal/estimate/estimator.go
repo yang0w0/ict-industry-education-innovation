@@ -29,6 +29,7 @@
 package estimate
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"sync"
 	"unicode/utf8"
@@ -44,8 +45,9 @@ type Estimator struct {
 	// 恶意超大请求消耗 CPU。按字符遍历 8MiB 文本约需数毫秒，需要设防。
 	MaxTextBytes int
 
-	mu    sync.Mutex
-	cache map[string]int
+	mu           sync.Mutex
+	cache        map[string]int
+	contentCache map[[32]byte]contentEstimate
 	// cacheSize 是估算结果缓存容量。
 	// 之所以缓存：压测中 50% 是重复请求，同一请求体会被反复估算，
 	// 缓存可以把这部分 CPU 开销降到接近零。key 用请求体哈希的前若干字节。
@@ -144,12 +146,49 @@ func (e *Estimator) compute(body []byte) int {
 	return total
 }
 
+type contentEstimate struct {
+	tokens int
+	used   int
+}
+
 // estimateContent 估算一条消息 content 的 token 数。
 // content 可能是字符串，也可能是多模态数组。
+//
+// 压测里每条请求都带同一段很长的系统提示，请求体末尾的标记又每次不同，
+// 整包缓存因此打不中。内容本身是纯函数：没有被预算截断时可以按原文复用，
+// 截断过的结果依赖当次剩余预算，不能复用。
 func (e *Estimator) estimateContent(raw json.RawMessage, budget int) (int, int) {
 	if len(raw) == 0 {
 		return 0, 0
 	}
+	var key [32]byte
+	cacheable := len(raw) >= 256
+	if cacheable {
+		key = sha256.Sum256(raw)
+		e.mu.Lock()
+		if e.contentCache != nil {
+			if v, ok := e.contentCache[key]; ok && v.used <= budget {
+				e.mu.Unlock()
+				return v.tokens, v.used
+			}
+		}
+		e.mu.Unlock()
+	}
+	tokens, used := e.estimateContentSlow(raw, budget)
+	if cacheable && used < budget {
+		e.mu.Lock()
+		if e.contentCache == nil {
+			e.contentCache = make(map[[32]byte]contentEstimate, 64)
+		}
+		if len(e.contentCache) < 64 {
+			e.contentCache[key] = contentEstimate{tokens: tokens, used: used}
+		}
+		e.mu.Unlock()
+	}
+	return tokens, used
+}
+
+func (e *Estimator) estimateContentSlow(raw json.RawMessage, budget int) (int, int) {
 
 	// 先尝试字符串形式（最常见）。
 	var s string

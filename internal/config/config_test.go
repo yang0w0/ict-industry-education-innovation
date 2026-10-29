@@ -561,10 +561,16 @@ func TestPredictionGuardShadowConfigValidation(t *testing.T) {
 	cases := []struct {
 		name, old, replacement string
 	}{
-		{"requires service_curve", "  strategy: service_curve", "  strategy: weighted_cost"},
+		{"requires TTFT predictor", "  strategy: service_curve", "  strategy: estimated_completion"},
 		{"unknown mode", "    mode: shadow", "    mode: reject"},
 		{"quantile bounded", "    underestimate_quantile: 0.9", "    underestimate_quantile: 1"},
 		{"minimum within window", "    min_samples: 8", "    min_samples: 65"},
+		{"negative cost delta", "    uncertainty_ms: 25", "    uncertainty_ms: 25\n    weighted_cost_max_delta: -0.1"},
+		{"nonfinite cost delta", "    uncertainty_ms: 25", "    uncertainty_ms: 25\n    weighted_cost_max_delta: .inf"},
+		{"TPOT ratio below one", "    uncertainty_ms: 25", "    uncertainty_ms: 25\n    weighted_tpot_max_ratio: 0.9"},
+		{"negative TPOT ratio", "    uncertainty_ms: 25", "    uncertainty_ms: 25\n    weighted_tpot_max_ratio: -1"},
+		{"nonfinite TPOT ratio", "    uncertainty_ms: 25", "    uncertainty_ms: 25\n    weighted_tpot_max_ratio: .inf"},
+		{"negative inflight bound", "    uncertainty_ms: 25", "    uncertainty_ms: 25\n    weighted_inflight_max: -1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -576,13 +582,18 @@ func TestPredictionGuardShadowConfigValidation(t *testing.T) {
 	}
 }
 
-func TestPredictionGuardEnforceConfigIsExplicitAndRequiresServiceCurve(t *testing.T) {
+func TestPredictionGuardEnforceSupportsWeightedCostAndServiceCurve(t *testing.T) {
 	valid := strings.Replace(validConfig+"\nrouting:\n  strategy: service_curve\n  prediction_guard:\n    enabled: true\n    mode: shadow\n", "    mode: shadow", "    mode: enforce", 1)
 	if _, err := Load(writeTemp(t, valid)); err != nil {
 		t.Fatalf("explicit service_curve enforce config rejected: %v", err)
 	}
-	invalid := strings.Replace(valid, "  strategy: service_curve", "  strategy: weighted_cost", 1)
+	for _, strategy := range []string{"  strategy: weighted_cost", ""} {
+		if _, err := Load(writeTemp(t, strings.Replace(valid, "  strategy: service_curve", strategy, 1))); err != nil {
+			t.Fatalf("weighted_cost enforce config rejected: %v", err)
+		}
+	}
+	invalid := strings.Replace(valid, "  strategy: service_curve", "  strategy: capacity_aware", 1)
 	if _, err := Load(writeTemp(t, invalid)); err == nil {
-		t.Fatal("enforce must require the service_curve predictor")
+		t.Fatal("enforce must require a supported TTFT predictor")
 	}
 }

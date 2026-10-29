@@ -183,6 +183,9 @@ routing:
   #   参数见下面的 routing.service_curve）
   # 缺省或留空等价于 weighted_cost，因此不写这一段时路由行为与引入它之前一致。
   # 拼错的策略名加载即失败，不会静默回落成默认值。
+  # first_token: observed TTFT first; load balances only within the best latency band.
+  # input_isolation, admission.max_conns and cache.l3.sync_budget_ms stay omitted here.
+  # See config.tail-opt.example.yaml. Defaults keep this file's behavior.
   strategy: "weighted_cost"
   estimate:
     decode_capacity: 0.0        # 0 = 用 M7 默认 4。单实例可并行 decode 的流数
@@ -414,12 +417,15 @@ routing:
     baseline_ttft_p99_ms: {}
     baseline_pure_tpot_p99_ms: {}
 
-  # ---- 保守 TTFT 预测误差保护（初始只提供 shadow）----
-  # 仅允许配合 strategy: service_curve。shadow 不改变排序；只有完成的后端
+  # ---- 保守 TTFT 预测误差保护（默认关闭）----
+  # 支持 service_curve / weighted_cost。shadow 不改变排序；只有完整成功的后端
   # 请求会更新 backend × 输出档位残差窗口，缓存回放/合并等待不参与。
   prediction_guard:
     enabled: false
-    mode: "shadow"                    # 当前只接受 shadow；enforce 尚未开放
+    mode: "shadow"                    # shadow 仅观测；enforce 显式参与现有选点
+    weighted_cost_max_delta: 0         # 0 保留原成本 tie；正数仅在已校准尾差明显时放宽
+    weighted_tpot_max_ratio: 0         # 0 关闭；>=1 限制首字保护允许的 TPOT 相对让步
+    weighted_inflight_max: 0           # 0 关闭；正数为首字软偏好的在途上限，含未提交租约
     window_samples: 256
     window_ttl_ms: 900000
     min_samples: 30
@@ -475,7 +481,8 @@ rate_limit:
 # 等待上游首个响应头的上限。流式响应开始后不受此项限制。
 upstream:
   response_header_timeout_ms: 60000
-  # 0 使用默认 512 / 64；高并发部署按全局和单节点并发设置空闲连接预算。
+  # 0 时网关装配使用 8192 / 2048，避免 5000 RPS 下 HTTP/1.1 连接被用完后反复拨号。
+  # 适配器构造函数在参数 <= 0 时仍是 512 / 64，供未经过装配层的调用保持原行为。
   max_idle_conns: 0
   max_idle_conns_per_host: 0
 

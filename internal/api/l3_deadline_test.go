@@ -13,7 +13,7 @@ import (
 // 背景：M8 的 L3 预算门（`semanticCache.admitStage2`）要求父上下文**带 deadline**，
 // 而修前 M11 传进去的是没有任何 deadline 的请求上下文 ⇒ 那道门结构上不可能触发
 // （实测 `parent.Deadline() ok=false`）。修法是给 L3 查询派生一个**子上下文**并把
-// 截止时刻锚在请求起点上。
+// 截止时刻锚在语义调用起点上。
 //
 // ⚠️ 这条修法有一个**致命**的错误形态：把 deadline 直接装在**主请求 ctx** 上。
 // L3 预算是几十毫秒量级，而真实推理要数秒 ⇒ 那样会让**每一个正常请求**在处理到
@@ -32,9 +32,9 @@ func TestL3DeadlineIsScopedToTheQueryNotTheRequest(t *testing.T) {
 		t.Fatal("前置条件不成立：请求上下文不该有 deadline")
 	}
 
-	// 与 `handleChatCompletions` 里同一形状：锚在请求起点 + L3 预算。
+	// 与 `handleChatCompletions` 里同一形状：锚在语义调用起点 + L3 预算。
 	requestStart := time.Now()
-	l3ctx, l3cancel := context.WithDeadline(reqCtx, requestStart.Add(45*time.Millisecond))
+	l3ctx, l3cancel := l3CallContext(reqCtx, requestStart, 45*time.Millisecond)
 
 	// ① 子上下文有 deadline。
 	dl, ok := l3ctx.Deadline()
@@ -42,7 +42,7 @@ func TestL3DeadlineIsScopedToTheQueryNotTheRequest(t *testing.T) {
 		t.Fatal("L3 子上下文必须有 deadline，否则 M8 的预算门仍然结构上不可能触发")
 	}
 	if want := requestStart.Add(45 * time.Millisecond); !dl.Equal(want) {
-		t.Fatalf("deadline 应锚在请求起点 + 预算（%v），实际 %v", want, dl)
+		t.Fatalf("deadline 应锚在语义调用起点 + 预算（%v），实际 %v", want, dl)
 	}
 	// ② 父上下文仍然没有 deadline —— **这是防止方案甲退化的闸门**。
 	if _, ok := reqCtx.Deadline(); ok {
@@ -103,10 +103,10 @@ func TestL3QueryBudgetComesFromAnExistingKey(t *testing.T) {
 // 变成可判定的算术，避免验收时用一组**永远不可能触发**的构造去证明"门没生效"。
 //
 // 门判据（`semanticCache.admitStage2`）：`time.Until(parent.Deadline()) <
-// MinStage2Budget` 即跳过第二阶段。而 `parent.Deadline() = 请求起点 + queryBudget`
+// MinStage2Budget` 即跳过第二阶段。而 `parent.Deadline() = 语义调用起点 + queryBudget`
 // ⇒ 触发条件等价于：
 //
-//	请求已消耗时间 > queryBudget − minStage2Budget
+//	语义查询已消耗时间 > queryBudget − minStage2Budget
 //
 // 因此 `query_budget_ms: 20000` + `min_stage2_budget_ms: 5000` **不可能触发**
 // （需要先消耗 15 秒）；必须让两者**接近**才可判定。
@@ -135,5 +135,28 @@ func TestL3BudgetGateArithmeticMatchesTheDocumentedConstruct(t *testing.T) {
 					c.query, c.minStage, c.elapsedMS, triggered, c.want)
 			}
 		})
+	}
+}
+
+func TestL3CallBudgetSurvivesPreprocessingAndPreservesCallerDeadline(t *testing.T) {
+	parent, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	time.Sleep(30 * time.Millisecond) // A slow body/exact lookup before L3 begins.
+	child, finish := l3CallContext(parent, time.Now(), 20*time.Millisecond)
+	defer finish()
+	if child.Err() != nil {
+		t.Fatal("preprocessing consumed the semantic call budget")
+	}
+	<-child.Done()
+	if parent.Err() != nil {
+		t.Fatal("L3 expiry canceled fallback/generation")
+	}
+	caller, stop := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer stop()
+	bounded, end := l3CallContext(caller, time.Now(), time.Second)
+	defer end()
+	<-bounded.Done()
+	if caller.Err() != context.DeadlineExceeded {
+		t.Fatal("semantic budget bypassed caller deadline")
 	}
 }

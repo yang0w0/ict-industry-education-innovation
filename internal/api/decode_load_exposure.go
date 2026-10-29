@@ -28,9 +28,8 @@ func (c *decodeExposureCollector) Observe(inst *registry.Instance, at time.Time)
 		p := *c.last
 		c.value.AddSegment(p.at, at, p.all, p.waiting, p.prefill, p.decode, true, p.waitingValid, p.prefillValid, true)
 	}
-	v := inst.Snapshot()
-	sig := v.Signals
-	p := decodeExposurePoint{at: at, all: inst.InFlight(), decode: inst.ActiveDecode()}
+	sig := inst.DecodeLoadSnapshot()
+	p := decodeExposurePoint{at: at, all: sig.Concurrency, decode: sig.ActiveDecode}
 	if !sig.MetricsScrapedAt.IsZero() && at.Sub(sig.MetricsScrapedAt) <= decodeExposureMetricsMaxAge && sig.MetricsStaleReason == "" {
 		p.waiting = sig.QueueDepth
 		p.waitingValid = sig.QueueDepthVal && sig.QueueDepth >= 0

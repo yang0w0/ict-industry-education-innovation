@@ -22,6 +22,7 @@
 | `internal/routing/control.go`、`internal/routing/prefix_benefit.go` | ✅ 本模块（`control.go` 登记于 2026-09-26：AIMD 动态并发 + 尾保护 + 放大守卫；`prefix_benefit.go` 登记于 **2026-09-27**：第 8 项「前缀缓存 × 负载」联合决策——实际命中 token 的收益核算、`prefix_saving_ms / decode_pressure_ms` 比值、热点前缀的份额上限与软归属） |
 | `internal/routing/*_test.go` | ✅ 本模块 |
 | `internal/routing/capability.go`、`internal/routing/capability_adapters.go`、`internal/routing/capability_timings.go` | ✅ 本模块（登记于 **2026-09-27**：**后端能力适配层**——12 个通用能力信号的三态语义（`available` / `invalid` / `unavailable`）、把"某一种引擎自报了什么"翻译成通用信号的后端适配器缝、以及**逐请求**计时（响应体 `timings` / `usage.prompt_tokens_details`）与 prefill 单价可估计性策略） |
+| `internal/routing/first_token.go`、`internal/routing/first_token_test.go` | ✅ 可选首字优先排序、陈旧节点探测与队列唤醒回归 |
 | `internal/registry/` | ❌ 消费方（只读快照，只在 `Lease` 里改并发计数） |
 | `internal/config/` | ❌ 只读 `RoutingConfig` 取值 |
 | `internal/estimate/` | ❌ 被注入的实现（通过本模块定义的 `Estimator` 接口） |
@@ -29,6 +30,27 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+### 首字优先策略 `first_token`（2026-10-29）
+
+显式配置 `routing.strategy: first_token` 才启用；缺省 `weighted_cost` 逐位保持原行为。候选仍先经健康、熔断、上下文和容量硬过滤，随后以近期观测TTFT（沿用陈旧回退）作为毫秒成本，不再用并发/TPOT权重抵消明显的首字差异。无有效观测时回退集群中位数，再回退 `ttft_normalize_ms`，缺失值不视为零。`tie_epsilon × 最佳TTFT` 定义固定平局带，仅在该带内优先较少的有效在途量；fair-share不改写主排序。Pick与Explain使用同一成本；Decision.CostUnit为`ms`，PredictedTTFTMS是历史观测估计，不是未观测未来排队的精确预测。
+
+`routing.input_isolation` 缺省关闭。打开后按 M6 估算输入长度把长请求放进 `members`，`reserved_slots` 留给长请求；`overflow=supplemental` 仅在池内节点排队后的预计首字慢于补充节点立即处理时才使用补充节点。不迁移已经发出的请求。新增忙原因 `长输入保留容量`，仍走 503/队列，不并入故障原因。`routing.admission.default.max_conns` 为 0 时不新增连接门；正数按在途请求计连接，维度 `connections`，与空闲连接池分开。满载仍返回 `ErrAllAtCapacity`，由既有队列映射 429/503，客户端取消仍为 499。
+
+已知慢节点的旧观测不会因回退到中位数而被乐观降低。复用既有20秒陈旧窗口：空闲、已有样本且位于最佳延迟带外的陈旧节点允许一次探测；该探测原子并发上限为1，防止并发选点把整个突发灌给陈旧节点。新样本更新后重新参与排序，未增加后台探测goroutine。
+
+全部候选的原子准入失败后复用既有 `Queue.Enqueue`；容量释放后复用 `FinishWork`/租约事件唤醒，并在任何字节发给后端前重新选点。快节点满而慢节点有容量时允许回退慢节点，不移动已执行推理、不新增第二套队列。连接池与单节点准入应按实际后端能力匹配配置；本策略不自动扩大容量，也不保证任意负载下P99达标。此版不预测“等满载快节点一个槽位”相对“立即发慢节点”的精确收益，仅在已有容量内优先，全部忙时才进入共享队列。
+
+变更记录：2026-10-29，新增可选首字优先排序及共享队列释放唤醒回归测试，旧策略及FilterReason取值不变。
+
+调度快照在集群基准计算后可就地压缩为硬过滤候选；启用亲和覆盖时保留完整原始快照供中位数计算。准入依次尝试首选及其余原排序候选，不复制完整评分数组。ETA 有效性表仅在预计完成时间策略分配，Contribution 仍保留全部 11 项。成本算术、随机序列、保护、错误及指标语义不变。
+
+原子准入按首选实例、其余候选原成本顺序尝试，不复制完整诊断行构造回退数组；候选证据、随机抽签、实际派发与预算语义保持。
+
+
+`AffinityFromKey` 是可选扩展接口：`AffinityFromKey(model, instanceID, prefixKey string) float64`。支持它的亲和提供方可复用同一决策中由 `PrefixKeyProvider` 生成的前缀键；不支持或键为空时回退既有 `Affinity(body)`。前缀定义仍由M9决定。关闭热点份额控制时只为既有亲和查询复用键，不启用热点控制。
+
+Pick/Explain 按同一次配置与调度预留/派发份额快照评分，准入提交仍检查实时计数。M4 `StatsFromViews` 聚合完整模型快照；PickExcluding 只排除候选，不改变集群统计口径。
 
 ### TTFT 排队阶段模型（登记需求，2026-10-02）
 
@@ -80,7 +102,7 @@ queue 预测使用选择时的投影在途压力 `p`（活跃 decode + gateway/b
 | `CumulativeShareMargin` | **0（关闭）** | 派发份额门控余量；显式配置正数才开启。 |
 | `ContextSafetyMarginTokens` | 128 | 上下文容量的安全余量 |
 | `ContextHardRatio` | 0.90 | 上下文硬过滤比例：请求需求 / 实例上限超过它即剔除 |
-| `Strategy` | `"weighted_cost"` | 调度策略名：`weighted_cost`（既有加权评分）/ `estimated_completion`（预计完成时间最短优先）/ `capacity_aware`（容量感知评分，见「容量感知评分」）。**空串等价于 `weighted_cost`** |
+| `Strategy` | `"weighted_cost"` | 调度策略名：`weighted_cost`（既有加权评分）/ `first_token`（首字优先）/ `estimated_completion`（预计完成时间最短优先）/ `capacity_aware`（容量感知评分，见「容量感知评分」）。**空串等价于 `weighted_cost`** |
 | `ServiceCurve.TTFTQueueMode` | `legacy` | `legacy` 保持原 knee×TPOT 等待预测；`observed_shadow` 计算线上阶段 queue 曲线但不控制选路；`observed` 才启用该曲线控制 queue 预测。两种 observed 模式须有足够有效 stage 样本并观测到阈值两侧，否则使用原模型并降置信度。 |
 | `DecodeCapacity` | 4 | 单实例可并行高效 decode 的流数（配置基准）。预计排队时间公式的分母 |
 | `DefaultOutputTokens` | 256 | 请求未给出 `max_tokens` 时的保守输出长度估计 |
@@ -175,6 +197,8 @@ decode 项的冷启动偏置已由 `TPOTSource = cluster` 这一档处理：没�
 实测表现：两个**同规格**实例长期维持 70/30 的倾斜，使其中一个排队加深、整体 P99 变差。探索奖励的幅度刻意取得很小（默认成本的 2% 量级），只用于把被忽略的节点拉回竞争，不参与正常的负载权衡。
 
 ### 核心方法
+
+2026-10-12：候选评分以标量按原顺序求和，再构造完整的11项诊断贡献表；不再从贡献 map 反读成本。新鲜 TTFT/TPOT/prefill 中位数在候选数不超过64时使用调用私有的栈缓冲，超过64时按实际候选数分配；64只是临时空间的优化分界，不限制实例数量。样本有效性、陈旧回退、输入快照、成本舍入、全部策略、诊断字段和准入规则保持。
 
 | 方法 | 语义 |
 | --- | --- |
@@ -1983,6 +2007,8 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
 `Scheduler.ObserveTTFTResidual(backendID, identityGeneration, class, actualMinusPredictedMS)`；正值表示预测低估。
 `identityGeneration` 来自 M4 `InstanceView`，并随本次已选候选的决策证据保留到完成日志。M7 在候选评分前同步当前代次：代次改变时删除该 backend ID 的旧窗口；迟到的旧代次完成样本会被丢弃，不会重新创建旧窗口或训练新身份。相同 URL / 后端模型 / revision 的 reload 保持 M4 代次，因此窗口继续有效；删除再注册会获取新代次，即使 ID 与配置文字相同也不复用历史窗口。
 窗口有样本数与 TTL 上限，分位数仅使用已完成请求；缓存回放、合并等待、无效实测值和缺失预测不构成样本。
+完成时计算分位数；路由读取未过期窗口为 O(1) 且不分配，只有最旧样本过期时才清理和重算。
+完成路径增量维护有序残差值，满窗删除被覆盖样本并插入新值；窗口初始化后不分配数组、不重复全量排序。时间戳在窗口锁内取得，保证 TTL 清理按观测顺序推进。分位数、样本容量、TTL、身份隔离与有符号误差语义不变。
 
 每个候选的 `ScoreBreakdown` / `route_decision_evidence.candidate_scores` 可记录预测 TTFT、保守 TTFT、
 信号来源/年龄/有效性、残差分位数/样本数/来源、陈旧惩罚、不确定性范围及 near-best 原因。
@@ -1993,6 +2019,13 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
 只有服务曲线 tie 集合里且保守 TTFT 差小于不确定范围的候选才进入容量分配；分配权重取现有容量接口的 per-backend 有效 Token/s（仅 `fresh` / 未过期 `last`），缺失/陈旧时回退到确定性原排序。它不硬编码 50/50、固定流量上限或另一个 AIMD；当前实现是一个可关闭受控候选，尚无性能收益证据。
 决策证据同时记录该容量值、来源、有效位、`backend_identity_generation`、`selected_by_scheduler`、档位和服务曲线策略，便于还原真实落点。
 残差只记录有限标量与实例/档位标识，不包含提示词或密钥。
+
+`weighted_cost` 也支持该开关：使用既有请求路径 EWMA TTFT 作为预测基准，复用 identity × 输出档位的完成请求残差。enforce 只缩小原成本平局集合：具有足够完成样本且新鲜的候选，其保守 TTFT 必须处于同集合最佳有效值加 `uncertainty_ms` 内；缺失、样本不足、陈旧候选保持可选。保留原成本权重随机抽取、全部候选证据、原子容量预留与容量失败后的完整回退集合，DRR 仍可覆盖软偏好。关闭/shadow 的随机选择不变，不改变 `round_robin`。该估计不能视为系统 P99。
+`PredictionGuardConfig.WeightedCostMaxDelta`（默认 0）允许显式有限放宽成本平局范围：在该范围内发现有效残差窗口中预测基准与保守 TTFT 的差异均超过 `UncertaintyMS`，才将本次 tie 扩大到配置分差；随后仍用上述保守 TTFT 软偏好与原成本权重抽取。无明显尾差、未知信号、关闭/shadow 或 0 值不扩大原 tie，Explain 使用相同规则。
+加权保护同时要求预测基准差超过 `UncertaintyMS`，避免把冷缓存造成的残差差异当成同质节点变慢。允许未过期的已校准历史参与判断差异；实际 near-best 仍由新鲜候选确定。陈旧、已校准的慢节点空闲时保持可探测，观测到 `EffectiveInflight>0` 时先避开重复软偏好；未知节点仍可选，完整容量回退不变。这是选择上的抑制，不承诺探测请求的原子并发上限。
+成本让步范围只用于保留更快节点；在保留池中重新确定最低原成本，随后按原 `TieEpsilon` 与原成本权重抽取，不将较宽的让步范围作为新的随机阈值。没有新鲜替代候选时不扩大范围。
+`WeightedTPOTMaxRatio` / `WeightedInflightMax` 默认 0，分别关闭两个额外软约束。先按原规则建立首字 near-best 候选池，前者为该首字候选池内最低新鲜请求路径 EWMA TPOT 的倍数预算（必须为 0 或有限数 ≥1）；后者要求本请求派发前的 `EffectiveInflight` 小于正值上限，含实时请求与未提交租约。首字 near-best 池内存在满足解码软预算的候选时，才额外缩小该池；若该池全部超过解码软预算，保留原首字池与其中的原成本优先级，不为微小 TPOT 差异退回首字慢的节点。未知、后端/集群兜底及陈旧 TPOT 不构成超预算证据。shadow 仅记录预算和 near-best，off 保留原选择。已有原子准入、完整容量失败回退仍可派发超软预算节点；这不是新增拒绝门，也不承诺原子并发上限或 P99。
+启用 TPOT 比例预算时，候选新增 `TPOTSignalValid` / `TPOTSignalAgeMS` 表示请求路径样本有效性与年龄（毫秒），预算复用 `TPOTBudgetMS`；池内全部超软预算时设置 `WeightedDecodeBudgetFallback` 并以 `weighted_cost_decode_budget_fallback` 说明保留首字池的原因。其他策略不受影响。
 
 ## 禁止事项
 
@@ -2079,7 +2112,26 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
 
 越界时应怎么办：需要一个新的打分因子 → 这是天然跨模块改动（M4 可能要提供新信号、M2 可能要加指标、M0 可能加权重字段）。在本文档「变更记录」登记后，按铁律 5 先向用户报告改动范围，不要单方面添加。
 
+候选成本的稳定排序先排列紧凑索引，再按置换环移动完整诊断行，保留等分实例原序和全部 `ScoreBreakdown` 证据。tie 抽签分两次按原候选次序累计同一权重，不再分配下标与权重切片；候选集合、随机数消耗次数、累计浮点运算次序及准入不变。
+
 ## 变更记录
+
+- 2026-10-13：为加权首字软保护加入可关闭的 TPOT 相对预算和在途上限；未知与陈旧信号不作为慢样本，首字池全部超解码软预算时保留首字保护与原成本优先级。残差完成路径改为增量分位数，稳态零分配。
+- 2026-10-12：将完成请求 TTFT 校准用于显式启用的加权路由成本平局软选择；复用原配置与窗口，不增加硬过滤或容量拒绝。
+- 2026-10-12：增加默认 0 的 `WeightedCostMaxDelta`；只在足够可信的尾差出现时扩大成本平局范围，全部容量与回退仍生效。
+- 2026-10-12：加权策略也将选中候选的预测和校准标量复制到 Decision，避免 M11 指标投影将预测覆盖为 0 而阻断完成反馈。
+
+2026-10-12：减少评分求和的哈希读取和新鲜中位数临时分配。32节点热路径前后交替各三次微基准，中位数33.762→32.679µs（3.21%降低），89,207→88,183B/op、153→149allocs/op；381项路由测试通过。这是组件测量，不直接等同于端到端 TPOT 收益。
+
+2026-10-10：恢复并验证原子准入直接遍历评分数组的实现；普通硬过滤复用私有快照空间，亲和覆盖保留未过滤集群；ETA 状态表惰性分配，贡献表一次预留 11 项。32 节点热路径微基准分配约 166KB→89KB、耗时约49µs→35µs；仅为组件结果，不代表 5000 RPS TTFT/TPOT 达标。
+
+2026-10-09：原子准入改为首选后直接遍历已排序候选，消除完整诊断数组的第二份分配。实验速度优先策略及其配置字段已撤回：5000 RPS 长轮次未通过零失败验证，原 v8 对照也失败；失败轮次不构成优化或达标证据。
+
+
+
+2026-10-09：硬过滤的并发快照显示满载时，同准入锁序复检实时在途与尚未提交的预留，防止旧预留快照和已转移的实时计数重复相加后误拒绝。并发上限与最终原子预留判定保持一致。
+
+2026-10-09：稳定排序大诊断行改为紧凑索引排序与置换，tie 抽签移除每请求的下标/权重切片；逐随机种子对照原抽签，保留选点、完整证据与随机序列。
 
 2026-10-08：`SetLogDecisions(false)` 在 `Pick` / `PickExcluding` 中生效，跳过选点后的 `DecisionInputs` 来源证据分配；默认/true、`Explain`、完整 Contribution、成本计算、选点、保护、校准预测和指标保持。未新增配置或改变 TPOT 计量。
 

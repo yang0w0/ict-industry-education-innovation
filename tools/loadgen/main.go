@@ -59,7 +59,11 @@ type Config struct {
 	Model             string
 
 	// Concurrency 是并发请求数。仅在未启用速率控制时决定实际负载。
-	Concurrency int
+	Concurrency     int
+	ConnectionWarm  int
+	DialConcurrency int
+	HTTP2           bool
+	HTTP2Shards     int
 	// TargetRPS 是**总**请求速率（req/s），由所有 worker 共同分摊。
 	//
 	// 为什么需要速率控制（开环压测）：
@@ -161,6 +165,8 @@ type Config struct {
 	// 为什么需要它：分池调度的命题是"长短请求互相干扰"，而单一长度的负载里
 	// 根本不存在"长请求"与"短请求"这两类对象，任何分池策略都测不出差别。
 	LengthMix *lengthMix
+	// InputLengthMix is empty or "alternating". Empty keeps historical system prompts.
+	InputLengthMix string
 	// LengthMixSpec 是 -length-mix 的原始文本（写进汇总 JSON，使这批数据
 	// "是什么负载构成"自解释）。
 	LengthMixSpec string
@@ -200,7 +206,8 @@ type Config struct {
 	TenantHeader string
 
 	// CSVPath 是原始数据落盘路径。
-	CSVPath string
+	CSVPath  string
+	LiveSink *liveSampleWriter `json:"-"`
 	// Label 是本次运行的标签（例如 baseline / gateway），写入 CSV 便于对比。
 	Label string
 
@@ -281,6 +288,12 @@ type Sample struct {
 	// 而且这个比例随并发升高而增大，会误导"高并发下网关不稳定"的结论。
 	InFlight  bool
 	StartedAt time.Time
+	// PrepNS 是 StartedAt 到即将调用 client.Do 的耗时，含 JSON 编码。
+	PrepNS int64
+	// WroteRequestNS / FirstResponseHeaderNS 从 StartedAt 起算。
+	// 它们把“请求还没进网关”和“网关已经回了响应头”分开。
+	WroteRequestNS        int64
+	FirstResponseHeaderNS int64
 
 	// TraceIndex 是这条样本对应的轨迹序号（非轨迹模式恒为 0）。
 	// 它是两面配对的键：只有把"基线的第 i 条"和"网关的第 i 条"
@@ -348,7 +361,7 @@ type Result struct {
 	Label       string
 	BaseURL     string
 	Concurrency int
-	// TargetRPS 是每个 worker 的目标速率（0 表示闭环模式）。
+	// TargetRPS 是所有 worker 共同分摊的总目标速率（0 表示闭环模式）。
 	TargetRPS float64
 	// Mode 是负载模式：open（开环，固定速率）或 closed（闭环，固定并发）。
 	Mode     string
@@ -614,6 +627,10 @@ func run() error {
 		apiKey            = flag.String("key", "sk-dev-local-only", "API Key")
 		model             = flag.String("model", "qwen2.5-14b-instruct", "模型名")
 		conc              = flag.Int("concurrency", 8, "并发数（worker 数）")
+		connectionWarm    = flag.Int("connection-warm", 0, "trace-only health connections before the replay clock, 0..4096")
+		dialConcurrency   = flag.Int("dial-concurrency", 128, "simultaneous TCP dials, 0 uses 128; connection reuse bypasses this limit")
+		http2Transport    = flag.Bool("http2", false, "use unencrypted HTTP/2; the target must support it")
+		http2Shards       = flag.Int("http2-shards", 1, "independent HTTP/2 pools sharing the existing total connection and dial limits")
 		rps               = flag.Float64("rps", 0, "【开环】总请求速率（req/s），由所有 worker 共同分摊。0 表示闭环模式（由并发决定负载）")
 		noJitter          = flag.Bool("no-jitter", false, "关闭开环模式下的派发抖动（抖动用于消除 worker 同步造成的周期性突发）")
 		duration          = flag.Duration("duration", 60*time.Second, "压测持续时长")
@@ -625,6 +642,7 @@ func run() error {
 		negRatio          = flag.Float64("negative-ratio", 0, "【semantic】重复请求里硬负样本的占比：同主题但改了关键槽位、应当**不**命中语义缓存的请求（默认 0 = 不构造误命中对照）")
 		negShare          = flag.Float64("negative-share", -1, "【semantic】**独立安全集**占总请求的比例：硬负样本按该比例额外追加，不占 -repeat-ratio 的份额（此时 repeat 面 100% 是真正的语义改写）。负值 = 未启用，走 -negative-ratio 的历史口径")
 		maxTokens         = flag.Int("max-tokens", 64, "单请求最大输出 Token 数（启用 -length-mix 后由各档位上限取代）")
+		inputLengthMix    = flag.String("input-length-mix", "", "可选 alternating：奇数记录附加固定长输入。空值不改变历史轨迹")
 		lengthMix         = flag.String("length-mix", "", "【混合输出长度】各档占比，如 short:0.3,medium:0.2,long:0.4,xlong:0.1；"+
 			"每档可内联上限 name:share:max_tokens。留空 = 未启用（单一长度，历史行为逐字节不变）")
 		lengthCfg = flag.String("length-config", "", "【混合输出长度】档位表 JSON（{\"tiers\":[{\"name\":\"short\",\"max_tokens\":96}]}）；"+
@@ -636,6 +654,7 @@ func run() error {
 		prefixPool = flag.Int("prefix-pool", 1, "不同 System Prompt（前缀）的数量。>1 才能有效评估前缀亲和的价值")
 		tenant     = flag.String("tenant", "loadtest", "租户头，避免被限流")
 		csvPath    = flag.String("csv", "", "原始数据输出路径（CSV）；相对路径会相对 -out-dir 解析，留空则落在 -out-dir 下")
+		livePath   = flag.String("live-jsonl", "", "可选实时脱敏样本JSONL；仅供演示，默认关闭")
 		label      = flag.String("label", "run", "本次运行标签，写入 CSV")
 		quiet      = flag.Bool("quiet", false, "减少输出")
 		outDir     = flag.String("out-dir", "", "产物目录（必须是绝对路径）。留空时依次取 MAAS_GATEWAY_ARTIFACTS_ROOT、可执行文件同级的 artifacts 目录")
@@ -650,6 +669,11 @@ func run() error {
 	flag.Parse()
 	if *requestTimeout <= 0 {
 		return fmt.Errorf("request-timeout must be positive")
+	}
+	switch strings.TrimSpace(*inputLengthMix) {
+	case "", "alternating":
+	default:
+		return fmt.Errorf("-input-length-mix 只能是空或 alternating，实际 %q", *inputLengthMix)
 	}
 
 	// 参数校验：硬负样本的比例必须落在 [0,1)，否则"重复面"的构成无法解释。
@@ -737,6 +761,10 @@ func run() error {
 		APIKey:              *apiKey,
 		Model:               *model,
 		Concurrency:         *conc,
+		ConnectionWarm:      *connectionWarm,
+		DialConcurrency:     *dialConcurrency,
+		HTTP2:               *http2Transport,
+		HTTP2Shards:         *http2Shards,
 		TargetRPS:           *rps,
 		DisableJitter:       *noJitter,
 		Duration:            *duration,
@@ -759,6 +787,7 @@ func run() error {
 		TraceSeed:           *traceSeed,
 		TraceTimeout:        *traceTimeout,
 
+		InputLengthMix:   strings.TrimSpace(*inputLengthMix),
 		LengthMix:        mix,
 		LengthMixSpec:    strings.TrimSpace(*lengthMix),
 		LengthOrder:      *lengthOrder,
@@ -813,6 +842,17 @@ func run() error {
 	}
 
 	var res *Result
+	if *livePath != "" {
+		path := *livePath
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(artifactsDir, path)
+		}
+		cfg.LiveSink, err = newLiveSampleWriter(path)
+		if err != nil {
+			return err
+		}
+		defer cfg.LiveSink.close()
+	}
 	// err 已在上方解析产物目录时声明，这里直接复用。
 	if cfg.TracePath != "" {
 		res, err = RunTrace(context.Background(), cfg, *quiet)
@@ -824,6 +864,9 @@ func run() error {
 	}
 
 	PrintResult(res, *quiet)
+	if err := cfg.LiveSink.failure(); err != nil {
+		return fmt.Errorf("实时样本写入失败: %w", err)
+	}
 
 	if err := writeCSV(res, cfg.CSVPath); err != nil {
 		return fmt.Errorf("写 CSV 失败: %w", err)
@@ -864,7 +907,7 @@ func Run(ctx context.Context, cfg Config, quiet bool) (*Result, error) {
 	if err := prepareProtocol(&cfg, nil); err != nil {
 		return nil, err
 	}
-	client := newHTTPClient()
+	client := newProtocolHTTPClient(cfg)
 
 	// 预热：让连接池建立、实例信号收敛、缓存填充。
 	// 预热数据全部丢弃。
@@ -911,6 +954,39 @@ func Run(ctx context.Context, cfg Config, quiet bool) (*Result, error) {
 	return summarize(cfg, samples, deadline), nil
 }
 
+// paceOpenLoop 的计时器只负责唤醒，累计名额按单调时钟的真实经过时间
+// 计算。漏拍不丢额度；有界 credits 队列满时阻塞，派发窗口结束即停止。
+func paceOpenLoop(ctx context.Context, credits chan<- struct{}, targetRPS float64) {
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	paceOpenLoopWithClock(ctx, credits, targetRPS, ticker.C, time.Now)
+}
+
+func paceOpenLoopWithClock(ctx context.Context, credits chan<- struct{}, targetRPS float64, ticks <-chan time.Time, now func() time.Time) {
+	start := now()
+	var issued int64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks:
+			// 不使用 ticker 携带的时间戳：队列阻塞后该时间戳可能已过期。
+			due := int64(now().Sub(start).Seconds() * targetRPS)
+			for issued < due {
+				if ctx.Err() != nil {
+					return
+				}
+				select {
+				case credits <- struct{}{}:
+					issued++
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}
+}
+
 // runPhase 执行一个阶段的并发请求。
 //
 // 两个 context 参数的分工：
@@ -949,37 +1025,33 @@ func runPhase(
 
 	// 构造统一节拍器。
 	//
-	// 关键实现细节：节拍器是**全局**的——一个 ticker，一个 channel，
-	// 所有 worker 从同一个 channel 里抢节拍。因此 ticker 的周期就是
-	// **整体**请求间隔，总速率恰好等于 1/interval。
+	// 名额是全局的：所有 worker 从同一个 channel 取。1ms 唤醒后补齐
+	// 真实经过时间内的计划名额，总速率不依赖计时器的实际唤醒次数。
 	//
 	// 曾经写成"每个 worker 一个 ticker"的等价形式（共享 channel 但按
 	// per-worker 速率计算周期），结果是所有 worker 抢同一个 channel，
 	// 每个节拍只有一个 worker 拿到 → 实际速率只有设定的 1/N。
-	// 这类错误在压测工具里很隐蔽：数据看起来正常，只是量级不对。
 	//
-	// 加入抖动（jitter）的原因：不加抖动时所有 worker 会被 ticker 同步，
-	// 每次节拍同时释放 N 个请求，形成周期性突发。
-	// 在 16 并发 + 14 req/s 下这会造成后端瞬时并发尖峰，
-	// 把 P99 抬高到不反映真实负载的水平——实测中出现过 1200ms 的尖峰，
-	// 而稳态只有约 670ms。
-	//
-	// 真实流量不会是完美同步的。抖动把派发时刻均匀化，
-	// 既保留总速率不变（抖动是对称的），又消除人为突发。
-	var tick <-chan time.Time
+	// 抖动把同一毫秒放行的那一批摊开。真实流量不是同时起步的。
+	var pace <-chan struct{}
 	var jitterMax time.Duration
 	if cfg.TargetRPS > 0 {
 		interval := time.Duration(float64(time.Second) / cfg.TargetRPS)
 		if interval < time.Microsecond {
 			interval = time.Microsecond
 		}
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		tick = ticker.C
+		credits := make(chan struct{}, cfg.Concurrency)
+		pace = credits
+		go paceOpenLoop(dispatchCtx, credits, cfg.TargetRPS)
 
-		// 抖动幅度 = 一个节拍间隔，可配置为 0 以关闭（便于复现问题）。
+		// 抖动幅度至少 20ms。5000 req/s 时一个节拍只有 0.2ms，
+		// 赶拍放行的一批请求会在同一毫秒撞上每实例并发上限。
+		// 抖动在计时开始之前，不进入 TTFT。
 		if !cfg.DisableJitter {
 			jitterMax = interval
+			if jitterMax < 20*time.Millisecond {
+				jitterMax = 20 * time.Millisecond
+			}
 		}
 	}
 
@@ -1003,14 +1075,13 @@ func runPhase(
 				// 与真实流量一致。不加抖动时 ticker 会把所有 worker 同步，
 				// 形成周期性突发——那是压测工具的人为产物，不是真实形态。
 				//
-				// 抖动的期望为 interval/2，因此平均派发间隔仍然是 interval；
-				// 虽然会引入极小的速率偏差（因为间隙与延迟无关），
-				// 但它消除突发的收益远大于这点偏差。
-				if tick != nil {
+				// 高速率下抖动有 20ms 下限，期望约 10ms，用来拆开赶拍形成的突发。
+				// 它发生在请求计时之前，不计入 TTFT。
+				if pace != nil {
 					select {
 					case <-dispatchCtx.Done():
 						break
-					case <-tick:
+					case <-pace:
 					}
 					if dispatchCtx.Err() != nil {
 						break
@@ -1026,7 +1097,6 @@ func runPhase(
 						}
 					}
 				}
-
 				idx := int(counter.Add(1))
 				pick := pickPrompt(cfg, dataset, rnd)
 
@@ -1050,6 +1120,8 @@ func runPhase(
 				// 得到的档位构成会不同，按档统计的分母就不再可比。
 				tierName, maxTok := cfg.requestLength(idx)
 				s := doRequest(reqCtx, client, cfg, sysPrompt, pick, pick.Kind, idx, tierName, maxTok)
+				s.Warmup = discard
+				cfg.LiveSink.write(s)
 				local = append(local, s)
 			}
 
@@ -1244,11 +1316,18 @@ func pickPrompt(cfg Config, dataset []string, rnd *rand.Rand) promptPick {
 		i := rnd.Intn(len(dataset))
 		return pickRepeat(cfg, i, len(dataset), rnd.Float64())
 	}
-	// 新请求：与轨迹路径共用同一份多主题语料，但唯一性仍由墙钟纳秒后缀保证
-	// （19 位数字会命中缓存策略的银行卡号规则，因此这类请求走 BYPASS 而
-	// 不写入缓存——那正是开环路径既有的、被测试脚本依赖的形态）。
+	// 新请求与轨迹路径共用同一份多主题语料。
+	// exact 模式仍用墙钟纳秒后缀：19 位数字命中银行卡号规则，请求走 BYPASS，
+	// 这是既有开环口径，测试脚本依赖它。
+	// semantic 模式测的是 L3，新请求必须是可缓存的一般问题，不能被敏感规则
+	// 拦成 BYPASS。唯一性用与轨迹相同的 8 位十六进制标签。
 	n := int(newIntentSeq.Add(1)) - 1
 	pick := pickDistinctNew(n)
+	if cfg.RepeatMode == "semantic" {
+		tag := uint32(n+1) * traceTagMultiplier
+		pick.Prompt = fmt.Sprintf("%s 任务号 q%08x。", pick.Prompt, tag)
+		return pick
+	}
 	pick.Prompt += fmt.Sprintf(" 任务号 %d-%d-%d。", time.Now().UnixNano(), rnd.Int63(), rnd.Intn(1_000_000))
 	return pick
 }
@@ -2003,22 +2082,49 @@ func buildSystemPrompt(cfg Config) string {
 	return prompts[0]
 }
 
+const maxHTTPConnectionsPerHost = 4096
+
 // newHTTPClient 创建压测用的 HTTP 客户端。
 //
 // Client.Timeout 保持为 0；每个逻辑请求由有限 context deadline 保护。
 // 连接建立另有 5s 期限，重定向被禁用。
-func newHTTPClient() *http.Client {
+func newHTTPClient(dialConcurrency ...int) *http.Client {
+	capacity := defaultDialConcurrency
+	if len(dialConcurrency) > 0 && dialConcurrency[0] > 0 {
+		capacity = dialConcurrency[0]
+	}
 	return &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
-			DialContext:         protocolDialContext,
-			MaxIdleConns:        512,
-			MaxIdleConnsPerHost: 256,
-			IdleConnTimeout:     90 * time.Second,
+			DialContext: limitConcurrentDials(protocolDialContext, capacity),
+			// One gateway host. Concurrency is the number of in-flight
+			// connections; an idle cap below that closes the extras and
+			// their TIME_WAIT entries share the ephemeral port range with
+			// the gateway's own upstream dials.
+			MaxIdleConns:        8192,
+			MaxIdleConnsPerHost: 4096,
+			// Also bound pending dials: Windows socket close can block, so
+			// an unlimited dial fanout can exhaust OS threads.
+			MaxConnsPerHost: maxHTTPConnectionsPerHost,
+			IdleConnTimeout: 90 * time.Second,
 			// 关闭压缩：避免解压开销混入延迟测量。
 			DisableCompression: true,
 		},
 	}
+}
+
+func newProtocolHTTPClient(cfg Config) *http.Client {
+	client := newHTTPClient(cfg.DialConcurrency)
+	if cfg.HTTP2 {
+		protocols := new(http.Protocols)
+		protocols.SetHTTP2(true)
+		protocols.SetUnencryptedHTTP2(true)
+		client.Transport.(*http.Transport).Protocols = protocols
+		if cfg.HTTP2Shards > 1 {
+			client.Transport = newShardedTransport(client.Transport.(*http.Transport), cfg.HTTP2Shards)
+		}
+	}
+	return client
 }
 
 // reqSpec 描述"要发哪一条请求"。
@@ -2174,6 +2280,9 @@ func doRequestWith(
 	}
 	req = attachConnectionTrace(req, &s)
 	s.ClientAttempts = 1
+	ready := time.Now()
+	s.PrepNS = ready.Sub(start).Nanoseconds()
+	req.Header.Set("X-Client-Ready-Unix-Nano", strconv.FormatInt(ready.UnixNano(), 10))
 	resp, err := client.Do(req)
 	if err != nil {
 		s.TotalElapsedNS = time.Since(start).Nanoseconds()
@@ -2223,8 +2332,15 @@ func measureStream(r io.Reader, s *Sample, start time.Time) {
 	measureStreamWithClock(r, s, start, time.Now)
 }
 
+var streamReaderPool = sync.Pool{New: func() any { return bufio.NewReaderSize(nil, 64<<10) }}
+
 func measureStreamWithClock(r io.Reader, s *Sample, start time.Time, now func() time.Time) {
-	reader := bufio.NewReaderSize(r, 64<<10)
+	reader := streamReaderPool.Get().(*bufio.Reader)
+	reader.Reset(r)
+	defer func() {
+		reader.Reset(nil)
+		streamReaderPool.Put(reader)
+	}()
 	var (
 		firstFrameAt   time.Time
 		firstContentAt time.Time
@@ -3474,6 +3590,44 @@ func kindStatJSON(m map[string]KindStat) map[string]any {
 	return out
 }
 
+func printClientPhases(res *Result) {
+	if res == nil {
+		return
+	}
+	var prep, wrote, header, content []float64
+	for _, s := range res.Samples {
+		if s.Warmup || s.Error != "" || s.PrepNS <= 0 || !s.FirstContentObserved {
+			continue
+		}
+		prep = append(prep, float64(s.PrepNS)/1e6)
+		if s.WroteRequestNS > 0 {
+			wrote = append(wrote, float64(s.WroteRequestNS)/1e6)
+		}
+		if s.FirstResponseHeaderNS > 0 {
+			header = append(header, float64(s.FirstResponseHeaderNS)/1e6)
+		}
+		content = append(content, float64(s.FirstContentElapsedNS)/1e6)
+	}
+	if len(prep) == 0 {
+		return
+	}
+	line := func(name string, xs []float64) {
+		if len(xs) == 0 {
+			return
+		}
+		fmt.Printf("  %-13s n=%-6d P50=%8.1f  P99=%8.1f\n", name, len(xs), percentile(xs, 50), percentile(xs, 99))
+	}
+	fmt.Printf("\n--- 客户端分段（相对 StartedAt，毫秒）---\n")
+	if n := connWriteN.Load(); n > 0 {
+		fmt.Printf("  conn_write    n=%-6d mean=%6.1fms  max=%6.1fms  slow>=50ms=%d\n",
+			n, float64(connWriteSum.Load())/float64(n)/1000, float64(connWriteMax.Load())/1000, connWriteSlow.Load())
+	}
+	line("prep", prep)
+	line("wrote_request", wrote)
+	line("first_header", header)
+	line("first_content", content)
+}
+
 // PrintResult 输出人类可读的汇总。
 func PrintResult(res *Result, quiet bool) {
 	fmt.Printf("\n================ 压测结果 [%s] ================\n", res.Label)
@@ -3499,6 +3653,7 @@ func PrintResult(res *Result, quiet bool) {
 	}
 	fmt.Printf("  总耗时: P99=%.1fms\n", res.TotalP99)
 	fmt.Printf("  吞吐  : %.2f req/s   %.0f tokens/s\n", res.QPS, res.TokensPerSec)
+	printClientPhases(res)
 
 	fmt.Printf("\n--- 缓存 ---\n")
 	fmt.Printf("  命中=%d  合并=%d  未命中=%d  绕过=%d\n",

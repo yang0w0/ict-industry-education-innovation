@@ -12,6 +12,7 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -135,6 +136,8 @@ type Server struct {
 
 	// 累计请求数，供 /metrics 的 gauge 与自检使用。
 	requests atomic.Int64
+	missTail *MissTail
+	flow     flowAccount
 
 	// configPath 是启动时使用的配置文件路径，供 /admin/reload 热加载模型拓扑。
 	//
@@ -162,6 +165,9 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 	}
 	s.cfg.Store(cfg)
 	s.rebuildCandidates(cfg)
+	if cfg.Metrics.MissTail.Enabled {
+		s.missTail = newMissTail(cfg.Metrics.MissTail.Capacity, time.Duration(cfg.Metrics.MissTail.WindowMS)*time.Millisecond, cfg.Metrics.MissTail.SlowFraction)
+	}
 	return s
 }
 
@@ -236,6 +242,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/readyz", s.handleReadyz)
 	mux.HandleFunc("/debug/instances", s.handleDebugInstances)
 	mux.HandleFunc("/debug/cache", s.handleDebugCache)
+	mux.HandleFunc("/debug/miss-tail", s.handleMissTail)
+	mux.HandleFunc("/debug/pressure", s.handlePressure)
 	// The fixture route is present only for explicitly opted-in, loopback test
 	// instances. It is never enabled by normal Gateway configuration.
 	if os.Getenv("MAAS_GATEWAY_ENABLE_TEST_CACHE_FIXTURE") == "1" {
@@ -418,6 +426,19 @@ type chatRequest struct {
 //
 // L3 未启用、未配置或配置为 0 时**不改变任何行为**（与引入本项之前逐位一致），
 // 这也让"关掉这个机制"有一个不需要新增键的出口。
+// l3LookupBudget is the caller deadline for one semantic lookup.
+// sync_budget_ms, when set, covers slot wait, stage 1, embedding, search and rerank.
+// Zero keeps the existing query_budget_ms behavior.
+func (s *Server) l3LookupBudget(cfg *config.Config) time.Duration {
+	if s == nil || cfg == nil || cfg.Cache.L3 == nil || !cfg.Cache.L3.Enabled {
+		return 0
+	}
+	if ms := cfg.Cache.L3.SyncBudgetMS; ms > 0 {
+		return time.Duration(ms) * time.Millisecond
+	}
+	return s.l3QueryBudget(cfg)
+}
+
 func (s *Server) l3QueryBudget(cfg *config.Config) time.Duration {
 	if s == nil || cfg == nil || cfg.Cache.L3 == nil || !cfg.Cache.L3.Enabled {
 		return 0
@@ -426,6 +447,15 @@ func (s *Server) l3QueryBudget(cfg *config.Config) time.Duration {
 		return time.Duration(ms) * time.Millisecond
 	}
 	return 0
+}
+
+// l3CallContext keeps preprocessing outside the L3 budget while preserving
+// earlier caller deadlines and cancellation. A disabled budget adds no context.
+func l3CallContext(parent context.Context, started time.Time, budget time.Duration) (context.Context, context.CancelFunc) {
+	if budget <= 0 {
+		return parent, func() {}
+	}
+	return context.WithDeadline(parent, started.Add(budget))
 }
 
 // handleChatCompletions 是核心转发入口。
@@ -437,6 +467,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		"request_id": requestID,
 		"path":       r.URL.Path,
 		"client_ip":  clientIP(r),
+	}
+	if raw := r.Header.Get("X-Client-Ready-Unix-Nano"); raw != "" {
+		if ns, err := strconv.ParseInt(raw, 10, 64); err == nil && ns > 0 {
+			fields["ingress_ms"] = float64(start.Sub(time.Unix(0, ns)).Microseconds()) / 1000
+		}
 	}
 	if raw := r.Header.Get("X-Trace-Index"); raw != "" {
 		if traceIndex, err := strconv.Atoi(raw); err == nil && traceIndex >= 0 {
@@ -568,6 +603,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.logAccess(fields, start)
 		return
 	}
+	if (s.cache != nil && s.cache.Enabled()) || s.affinity != nil {
+		defer forgetNormalizedMessages(body)
+	}
 
 	var req chatRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -629,7 +667,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		if lerr == nil {
 			cacheKey = lookup.Key
 			bypassOnly = lookup.Decision.BypassOnly
-			semanticIn = cache.SemanticInputFromKeyInput(lookup.Input)
+			if s.cache.SemanticEnabled() {
+				semanticIn = cache.SemanticInputFromKeyInput(lookup.Input)
+			}
 			switch {
 			case lookup.Hit:
 				cacheState = cacheStatusHit
@@ -644,37 +684,19 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				// semantic dependency failure is failure-open and does not alter
 				// the ordinary L1/L2 miss path.
 				semanticStarted := time.Now()
-				// ---- L3 查询预算的**时间作用域** ----
-				//
-				// 给**这一次调用**装 deadline，锚在**请求起点** `start` 上：这样
-				// `time.Until(dl)` 随处理时间递减，M8 的预算门（`admitStage2` 里
-				// `time.Until(parent.Deadline()) < MinStage2Budget` ⇒ 不发起第二
-				// 阶段查询）才可能成立。修前这里传的是**没有任何 deadline**的
-				// `ctx`（实测 `parent.Deadline() ok=false`），于是那道门
-				// **结构上不可能触发**——配置被接受、被校验、从未生效。
-				//
-				// ⚠️ **绝不能把这个 deadline 装在主请求 ctx 上**：L3 预算是几十
-				// 毫秒量级，而真实推理要**数秒**；一旦落到 `ctx` 上，**每一个正常
-				// 请求**都会在处理到数十毫秒时被取消（客户端看到取消/失败），直接
-				// 违反"零客户端取消、零未完成请求"两条硬约束。因此这里派生一个
-				// **子上下文**，只给 `LookupSemantic` 这一次调用用；紧随其后的
-				// `Join`、选点、上游调用**继续用原来的 `ctx`**。
-				//
-				// 子上下文的取消**不向上传播**：`l3cancel()` 只结束 `l3ctx`，
-				// 用 `ctx` 发起的上游请求不受影响（反向判据见
-				// `TestL3DeadlineDoesNotLeakToRequestContext`）。
-				l3ctx := ctx
-				l3cancel := func() {}
-				if budget := s.l3QueryBudget(cfg); budget > 0 {
-					l3ctx, l3cancel = context.WithDeadline(ctx, start.Add(budget))
-				}
+				// Budget only this semantic lookup. Body reads and the exact-cache
+				// path must not expire it before any semantic work has started.
+				// The original request context still owns fallback and generation.
+				l3ctx, l3cancel := l3CallContext(ctx, semanticStarted, s.l3LookupBudget(cfg))
 				var l3Trace *cache.SemanticTrace
 				if l3DiagnosticsAllowed(r, semanticIn.TenantID, semanticIn.Model) {
 					l3Trace = &cache.SemanticTrace{}
 					semanticIn.Diagnostic = l3Trace
 					l3Trace.Add("exact_lookup", map[string]any{"outcome": "MISS", "layer": "L1/L2", "cacheable": lookup.Cacheable, "reason": lookup.Decision.Reason})
 				}
-				semantic := s.cache.LookupSemantic(l3ctx, semanticIn)
+				// Pass the exact-miss result so L3 reuses its key instead of hashing
+				// the body again. exactGate still rechecks L1/L2 for a backfill.
+				semantic := s.cache.LookupSemantic(l3ctx, semanticIn, lookup)
 				// L3 调用已返回 ⇒ 立即释放子上下文（不留到 handler 退出）。
 				// 这一步之后本函数用的是 `ctx`，不带任何 deadline。
 				l3cancel()
@@ -687,6 +709,19 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				// 而"响应头说 12ms、指标里最近的样本是 11ms"无法归因到任何一处。
 				l3MS := l3LatencyMS(semanticElapsed)
 				fields["semantic_query_ms"] = int64(l3MS)
+				fields["semantic_query_observed"] = true
+				if semantic.Reason != "" {
+					fields["semantic_reason"] = semantic.Reason
+				}
+				if semantic.TimedOut {
+					fields["semantic_timeout"] = true
+				}
+				if semantic.Reason == "stage2_admission_rejected" {
+					fields["semantic_busy_skip"] = true
+				}
+				if cfg := s.cfg.Load(); cfg != nil && cfg.Cache.L3 != nil && cfg.Cache.L3.SyncBudgetMS > 0 {
+					fields["semantic_sync_budget_ms"] = cfg.Cache.L3.SyncBudgetMS
+				}
 				w.Header().Set(headerSemanticQueryMS, itoa64(int64(l3MS)))
 				// 冻结 §7：L3 查询延迟直方图。此前探针延迟**只**存在于访问日志
 				// 字段与响应头，/metrics 上没有任何 L3 查询延迟。
@@ -1027,11 +1062,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 少了这一步，网关队列只能靠 50ms 的兜底节拍等容量，
 	// 而它本来可以在这一次释放的瞬间就被唤醒。
 	var work *registry.WorkTicket
-	defer func() {
+	releaseCurrentWork := func() {
 		if work != nil {
 			s.releaseWork(work, endpointID, decision)
+			work = nil
 		}
-	}()
+	}
+	defer releaseCurrentWork()
 
 	// ---------- 发送（含一次跨节点重试） ----------
 	//
@@ -1112,7 +1149,16 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		fields["gateway_dispatch_started_elapsed_ms"] = dispatchElapsedMS
 		attempts, _ := fields["gateway_dispatch_attempts_elapsed_ms"].([]float64)
 		fields["gateway_dispatch_attempts_elapsed_ms"] = append(attempts, dispatchElapsedMS)
+		var connWait *backend.ConnWait
+		if s.missTail != nil {
+			connWait = &backend.ConnWait{}
+			sendCtx = backend.WithConnWait(sendCtx, connWait)
+		}
 		resp, sendErr = s.adapter.Do(sendCtx, endpointID, endpointURL, upstreamBody, req.Stream)
+		if connWait != nil && connWait.Observed.Load() {
+			fields["conn_wait_observed"] = true
+			fields["conn_wait_ms"] = float64(connWait.NS.Load()) / 1e6
+		}
 		if resp != nil {
 			if queueMS, prefillMS, ok := parseMockStageTiming(resp.Header.Get("X-Mock-Stage-Timing")); ok {
 				fields["stage_timing_valid"] = true
@@ -1289,14 +1335,15 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	if resp.Stream != nil {
 		s.pipeStream(w, r, resp, fields, start, requestID, endpointID, inst, decision, upstreamFailed, body, streamCacheCtx{
-			key:        cacheKey,
-			state:      cacheState,
-			bypassOnly: bypassOnly,
-			joinHandle: joinHandle,
-			liveSub:    liveSub,
-			liveMode:   liveMode,
-			semanticIn: semanticIn,
-			guard:      guard,
+			key:         cacheKey,
+			state:       cacheState,
+			bypassOnly:  bypassOnly,
+			joinHandle:  joinHandle,
+			liveSub:     liveSub,
+			liveMode:    liveMode,
+			semanticIn:  semanticIn,
+			guard:       guard,
+			releaseWork: releaseCurrentWork,
 		}, work)
 		return
 	}
@@ -1860,6 +1907,8 @@ type streamCacheCtx struct {
 	// 而"panic 时把槽位还回去"的兜底在最外层。两者要认得出"这一次是不是
 	// 已经正常收尾过"，只能靠同一个凭据对象。
 	guard *inflightTicket
+	// Shares the handler's once-only work release with the terminal stream path.
+	releaseWork func()
 }
 
 // inflightTicket 是一次请求在**某个实例**上的在途登记凭据。
@@ -1996,6 +2045,18 @@ func terminalSSEBlankLine(line []byte) []byte {
 	}
 }
 
+// Never wait for more upstream bytes to combine writes. A complete buffered
+// line can be forwarded immediately; an incomplete line requires a flush
+// before ReadBytes can block. First visible output is always flushed separately.
+func bufferedSSELineReady(reader *bufio.Reader) bool {
+	buffered := reader.Buffered()
+	if buffered == 0 {
+		return false
+	}
+	data, _ := reader.Peek(buffered)
+	return bytes.IndexByte(data, '\n') >= 0
+}
+
 func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backend.Response, fields map[string]any, start time.Time, requestID string, endpointID string, inst *registry.Instance, decision *routing.Decision, upstreamFailed bool, reqBody []byte, streamCache streamCacheCtx, work *registry.WorkTicket) {
 	clientWriter := w
 	var liveDeliveryFields map[string]any
@@ -2028,6 +2089,8 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
+	headerFlushMS := float64(time.Since(start).Microseconds()) / 1000
+	var bodyFlushMS float64 = -1
 	if liveWriterDone != nil {
 		go func() {
 			defer close(liveWriterDone)
@@ -2036,6 +2099,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 	}
 
 	reader := backend.NewSSEReader(resp.Stream)
+	defer backend.ReleaseSSEReader(reader)
 	// chunks 是**输出块**数（进度口径，不是 Token 数）。类型定为 int64：
 	// 它同时喂 `work.Generated()`（int64）、`OnRequestDecodeUnit`（int64）
 	// 与 `reportDecodeObservation`（int64），三者同为 int64 才不会到处转换。
@@ -2114,19 +2178,33 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 	// needCache 决定是否把收集到的内容写入缓存。
 	needCache := streamCache.state == cacheStatusMiss
 
+	// releaseSchedulerSlot 归还实例在途槽。成功路径在上游正文读完后就调用，
+	// 缓存写入和指标整理不再占着并发上限；finish 再调用是空操作。
+	slotReleased := false
+	releaseSchedulerSlot := func(ttft float64, failed bool) {
+		if slotReleased {
+			return
+		}
+		slotReleased = true
+		streamCache.guard.doneMark()
+		s.finishRequest(inst, ttft, failed)
+		if streamCache.releaseWork != nil {
+			streamCache.releaseWork()
+		} else {
+			s.releaseWork(work, endpointID, decision)
+		}
+	}
+
 	// finish 统一收尾，保证每条返回路径都更新实例信号。
 	// 漏掉任何一条都会让 EWMA 与在途计数永久漂移，属于最难排查的一类 bug。
 	finish := func(ttft float64, failed bool) {
+		releaseSchedulerSlot(ttft, failed)
 		if liveWriterDone != nil {
 			<-liveWriterDone
 			for key, value := range liveDeliveryFields {
 				fields[key] = value
 			}
 		}
-		// 在途登记的凭据标记为"已正常收尾"：这样最外层的 panic 兜底
-		// 不会重复释放（重复释放会把实例的在途数扣成负数方向，
-		// 等于放进来过多请求）。
-		streamCache.guard.doneMark()
 		// 纯 prefill 样本仅采用后端明确回传的分阶段实测值。
 		//
 		// 非流式请求的"TTFT"其实是整段耗时，把它当 prefill 会系统性高估，
@@ -2159,7 +2237,6 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				}
 			}
 		}
-		s.finishRequest(inst, ttft, failed)
 		if decision != nil {
 			fields["route_explain"] = decision.Explain()
 			fields["route_strategy"] = decision.Strategy
@@ -2531,10 +2608,29 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 		}
 		finish(firstTokenMS, false)
 	}
+	visibleEvents := sseVisibilityObserver{limit: collector.limit}
+	observeVisibleLine := func(line []byte) time.Time {
+		visible, at := visibleEvents.Observe(line)
+		if !visible {
+			return time.Time{}
+		}
+		if !firstVisibleContentSeen {
+			firstVisibleContentSeen = true
+			firstTokenAt = at
+			firstTokenMS = float64(at.Sub(start).Milliseconds())
+			fields["first_visible_ttft_ns"] = at.Sub(start).Nanoseconds()
+			fields["first_visible_ttft_ms"] = float64(at.Sub(start)) / float64(time.Millisecond)
+			if work != nil {
+				work.StartDecode()
+			}
+		}
+		return at
+	}
 
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
+			observeAt := observeVisibleLine(line)
 			if firstSSEFrameMS < 0 {
 				firstSSEFrameMS = float64(time.Since(start).Milliseconds())
 				fields["ttft_ms"] = int64(firstSSEFrameMS)
@@ -2546,25 +2642,16 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			if isData {
 				progressChunks++
 				reportProgress()
-				if !firstVisibleContentSeen && sseFrameHasVisibleContent(line) {
-					// M7 TTFT and the completed-request residual both use the first
-					// visible content phase. A role-only SSE frame is protocol setup,
-					// not the first generated content token.
-					at := time.Now()
-					firstVisibleContentSeen = true
-					firstTokenAt = at
-					firstTokenMS = float64(at.Sub(start).Milliseconds())
-					fields["first_visible_ttft_ns"] = at.Sub(start).Nanoseconds()
-					fields["first_visible_ttft_ms"] = float64(at.Sub(start)) / float64(time.Millisecond)
-					if work != nil {
-						work.StartDecode()
-					}
-					decodeExposure.Observe(inst, at)
-				} else if firstVisibleContentSeen && sseFrameHasVisibleContent(line) {
-					decodeExposure.Observe(inst, time.Now())
+			}
+			observePending := func() {
+				if observeAt.IsZero() {
+					return
 				}
+				decodeExposure.Observe(inst, observeAt)
+				observeAt = time.Time{}
 			}
 			if _, werr := w.Write(line); werr != nil {
+				observePending()
 				if streamCache.liveMode {
 					fields["status"] = http.StatusBadGateway
 					fields["error"] = werr.Error()
@@ -2579,10 +2666,17 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			// line is recognized below and ends this handler, so complete its SSE
 			// event here before returning. Keep the live-fanout path unchanged: it
 			// already forwards complete frames through its subscriber journal.
+			if backend.IsSSEDone(line) {
+				resp.MarkStreamComplete()
+			}
 			if backend.IsSSEDone(line) && !streamCache.liveMode {
 				separator := terminalSSEBlankLine(line)
+				if at := observeVisibleLine(separator); !at.IsZero() {
+					observeAt = at
+				}
 				collector.Write(separator)
 				if _, werr := w.Write(separator); werr != nil {
+					observePending()
 					handleClientGone()
 					return
 				}
@@ -2614,10 +2708,14 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				// 吸收掉了，只看总时长完全看不出来。
 				if head, _ := reader.Peek(min(reader.Buffered(), 2)); isSSESeparatorPrefix(head) {
 					if sep, _ := reader.ReadBytes('\n'); len(sep) > 0 {
+						if at := observeVisibleLine(sep); !at.IsZero() {
+							observeAt = at
+						}
 						// 收集器必须看到**同样的字节序列**，否则缓存写回与
 						// usage/timings 扫描的输入会与改动前分叉。
 						collector.Write(sep)
 						if _, werr := w.Write(sep); werr != nil {
+							observePending()
 							if streamCache.liveMode {
 								fields["status"] = http.StatusBadGateway
 								fields["error"] = werr.Error()
@@ -2631,7 +2729,15 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 					}
 				}
 			}
-			flusher.Flush()
+			if streamCache.liveMode || bodyFlushMS < 0 || backend.IsSSEDone(line) || !bufferedSSELineReady(reader) {
+				flusher.Flush()
+				if bodyFlushMS < 0 && firstTokenMS >= 0 {
+					bodyFlushMS = float64(time.Since(start).Microseconds()) / 1000
+				}
+			}
+			// First visible output is flushed before observation. Later bytes
+			// already in the read buffer share writes without waiting on input.
+			observePending()
 			if backend.IsSSEDone(line) {
 				if streamCache.liveMode {
 					if sink, ok := w.(*liveFanoutResponseWriter); ok {
@@ -2644,12 +2750,33 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 						}
 					}
 				}
+				// Read the chunked trailer through the same buffered reader.
+				// Closing resp.Stream directly skips bytes already sitting in
+				// this buffer and then blocks until the cleanup timer, while
+				// the upstream connection stays checked out. Drain first, return
+				// the connection, then do cache and metrics work.
+				// 不能把这一段挪到处理函数返回之后：返回会取消请求 context，
+				// 上游连接会被拆掉而不是放回池里。
+				resp.CloseWithReader(reader)
+				releaseSchedulerSlot(firstTokenMS, upstreamFailed)
+				fields["backend_generation_complete"] = !upstreamFailed
 				fields["status"] = http.StatusOK
 				flushCache()
 				recordStreamMetrics(firstTokenMS)
 				// 流式响应完整结束：登记前缀亲和。
 				if !upstreamFailed {
 					s.observeAffinity(reqBody, endpointID, fields)
+				}
+				if s.log != nil && s.requests.Load()%256 == 0 {
+					s.log.Warn("stream_timing", map[string]any{
+						"ingress_ms":      fields["ingress_ms"],
+						"decision_ms":     fields["gateway_decision_started_elapsed_ms"],
+						"dispatch_ms":     fields["gateway_dispatch_started_elapsed_ms"],
+						"semantic_ms":     fields["semantic_query_ms"],
+						"ttft_ms":         firstTokenMS,
+						"header_flush_ms": headerFlushMS,
+						"body_flush_ms":   bodyFlushMS,
+					})
 				}
 				finish(firstTokenMS, upstreamFailed)
 				return
@@ -3162,6 +3289,15 @@ func (s *Server) explainRouting(w http.ResponseWriter, model string) {
 		// 差异本身已登记在 docs/interfaces/api.md。
 		for k, v := range projectCandidateFields(nil, b) {
 			m[k] = v
+		}
+		if b.PredictionGuardMode != "" {
+			m["prediction_guard"] = map[string]any{
+				"mode": b.PredictionGuardMode, "output_class": b.OutputClass,
+				"conservative_ttft_ms": b.ConservativeTTFTMS, "residual_samples": b.TTFTResidualSamples,
+				"residual_source": b.TTFTResidualSource, "signal_valid": b.TTFTSignalValid,
+				"signal_age_ms": b.TTFTSignalAgeMS, "near_best": b.TTFTNearBest,
+				"reason": b.PredictionGuardReason,
+			}
 		}
 
 		// ---- 冻结 §5：守卫四元组（纯新增键）----
@@ -4258,6 +4394,11 @@ func (s *Server) logAccess(fields map[string]any, start time.Time) {
 	// （正常、错误、取消都经过），在这里记录可以保证不漏记。
 	// 曾出现过"某个返回分支忘了记指标"导致监控长期偏低的教训。
 	s.recordRequestMetrics(fields, start)
+	if _, ok := fields["queue_wait_ms"]; ok {
+		fields["queue_wait_observed"] = true
+	}
+	s.observeFlow(fields)
+	s.observeMissTail(fields)
 
 	// 冻结 §1 / 任务书要求：**每一条**请求都要带可判定其 TPOT 口径的字段。
 	// 幂等——已经产生过 DecodeObservation 的请求会直接返回。
@@ -4290,6 +4431,9 @@ func (s *Server) recordDecisionEvidence(fields map[string]any, dec *routing.Deci
 	// calibration. The nested evidence is diagnostic; M11 needs these scalar
 	// values on the request record to pair them with the eventual backend TTFT.
 	fields["output_class"] = dec.OutputClass
+	if dec.InputClass != "" {
+		fields["input_class"] = dec.InputClass
+	}
 	for _, candidate := range dec.Candidates {
 		if candidate.InstanceID == selected {
 			fields["predicted_ttft_ms"] = candidate.PredictedTTFTMS
@@ -4461,6 +4605,11 @@ func appendEvidence(existing any, item map[string]any) []map[string]any {
 // 采用 map 解码后重编码会丢失字段顺序、整数精度（大整数会变浮点）和
 // 未知字段，因此这里改用 json.RawMessage 逐字段搬运。
 func rewriteModel(body []byte, backendModel string) ([]byte, error) {
+	// 对外名与后端名相同时，整段重编码只是把同一份大请求体再解析再序列化一遍。
+	// 字节原样返回与“改写后的 model 仍是这个名字”语义相同，且不会碰到 messages。
+	if current, ok := topLevelJSONString(body, "model"); ok && current == backendModel {
+		return body, nil
+	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, err

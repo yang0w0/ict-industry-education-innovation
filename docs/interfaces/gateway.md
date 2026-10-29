@@ -8,6 +8,8 @@
 
 **本模块不含任何领域算法**。它的每一行都应该是「取值 → 构造 → 注入 → 启动」，如果出现了 if/else 的业务判断，说明逻辑放错了地方。
 
+2026-10-29：装配读取 `sync_budget_ms`、`max_conns`、`input_isolation`。`miss_conversion.enabled` 时才解析语料路径并调用已有语义写入；关闭时不读文件。
+
 | 路径 | 允许读写 |
 | --- | --- |
 | `cmd/gateway/main.go` | ✅ 本模块 |
@@ -17,6 +19,12 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+2026-10-14：正数 `server.http2_max_concurrent_streams` 映射 `http.Server.HTTP2.MaxConcurrentStreams`；0 不创建自定义 HTTP2Config，保留 Go 默认。明文 HTTP/2 开关仍独立由 `server.unencrypted_http2` 控制。
+
+`cache.l3.vector_store.search_concurrency`原样映射到`cache.SemanticVectorStoreOptions.SearchConcurrency`。0保留共享依赖闸门；正数显式开启独立有界Qdrant检索池，模型池上限仍来自`cache.l3.max_concurrent_queries`。独立池等待、取消、并发与查询预算的运行语义由M8负责，M12不另建工作者或修改预算。
+
+
 
 ### 命令行接口
 
@@ -114,10 +122,17 @@ CPU profile 可在受控采样期间从管理密钥保护的 `/debug/pprof/profi
 
 ### goroutine 生命周期契约
 
-**所有后台协程都由根 `ctx` 派生**，保证优雅退出时不遗留 goroutine。
+`newAsyncLogWriter(io.Writer)` 的访问日志输出由一个后台 worker 按 `Write` 接受顺序批量写出，默认每 2ms 刷新。待输出和正在输出的有效字节合计上限为 8MiB；满时 `Write` 等待空间释放，保留同步日志原有的背压语义，不返回虚假的成功，也不设置超时后丢弃日志。缓冲扩容有上限，待写和正在写的两个 backing buffer 分别不超过 8MiB。单次输入超过 8MiB 返回 `0, errAsyncLogTooLarge`，不部分接受。正常 `Write` 返回成功表示已经复制到内部缓冲，尚不表示目标已持久化。
+
+目标短写且未返回错误按 `io.ErrShortWrite` 处理；目标错误保留原错误。后台遇到首个失败后停止输出并锁存错误，后续 `Write` 及所有 `Close` 返回该错误，已接受但未成功输出的日志通过关闭错误报告，不声称已经送达。`Close` 禁止新的接受、唤醒等待空间的调用者（返回 `io.ErrClosedPipe`），所有并发关闭调用等待同一个 worker 完成正在输出及已接受的剩余批次；正常关闭后 `Write` 返回 `io.ErrClosedPipe`。关闭不关闭目标 writer。
+
+若目标 `io.Writer.Write` 永久阻塞，满缓冲时调用方和 `Close` 也会等待；任意 `io.Writer` 无取消接口，因此无法同时保证无损交付和有界关闭时间。此 writer 不通过额外 goroutine 绕过目标阻塞，不无限积压内部日志，也不隐藏丢失；组合根必须检查关闭错误。
+
+**除显式由 `Close` 管理的日志输出和调度队列外，后台协程都由根 `ctx` 派生**；优雅退出需同时完成各资源的关闭。
 
 | 协程 | 退出条件 |
 | --- | --- |
+| 异步访问日志输出 worker | `asyncLogWriter.Close()` 等待刷新结束，或目标写入失败 |
 | `col.Run(ctx)` | `ctx.Done()` |
 | `StatsCollector.Run(ctx)` | `ctx.Done()` |
 | `orch.RunJanitor(ctx, 1min)` | `ctx.Done()` |
@@ -181,9 +196,21 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 
 ## 变更记录
 
+2026-10-14：映射 HTTP/2 单连接流上限，业务并发、HTTP/1、取消与流式响应超时契约不变。
+
+- 2026-10-13：将 M0 `weighted_tpot_max_ratio` / `weighted_inflight_max` 原样装配至 M7 的加权首字软预算，启动参数描述包含两项值；缺省 0 关闭。
+- 2026-10-12：将 M0 `routing.prediction_guard.weighted_cost_max_delta` 装配到 M7 `WeightedCostMaxDelta`，0 保留原成本 tie；启动生效参数描述包含该值。
+
+2026-10-12：装配可选的Qdrant独立检索并发`vector_store.search_concurrency`；缺省0原样传递，不启用独立池，不改变其他参数。
+
+2026-10-09：GC100 调整未通过长轮次验证，撤回并保留原 GOGC400 缺省及显式环境优先行为；不将单次内存下降当作吞吐改进证据。
+
+
+
 | 日期 | 变更 |
 | --- | --- |
-| 2026-10-08 | 将 `upstream.max_idle_conns` / `max_idle_conns_per_host` 传给 M3 `NewHTTPAdapterWithPool`，响应头超时仍沿用既有解析；旧配置使用相同默认值。 |
+| 2026-10-08 | 配置里的上游空闲池仍原样传入。两项都为 0 时，装配改为传入 8192 / 2048，避免 5000 RPS 下 HTTP/1.1 打满 64 条空闲连接后每个新请求重新拨号。显式配置不变。访问日志写入改为先进入内存再批量刷到标准输出，日志内容与级别不变。 |
+| 2026-10-08 | 将 `upstream.max_idle_conns` / `max_idle_conns_per_host` 传给 M3 `NewHTTPAdapterWithPool`，响应头超时仍沿用既有解析。 |
 | 2026-10-02 | **装配 `cache.l2` 新增的四个 Redis 连接参数键到 M8**（配套 M0 同日新增 `redis_pool_size` / `redis_min_idle_conns` / `redis_dial_timeout_ms` / `redis_read_timeout_ms`）。① **映射**：`cacheOpts.L2PoolSize = cfg.Cache.L2.RedisPoolSize`、`L2MinIdleConns = cfg.Cache.L2.RedisMinIdleConns`、`L2DialTimeout = time.Duration(cfg.Cache.L2.RedisDialTimeoutMS) * time.Millisecond`、`L2ReadTimeout = time.Duration(cfg.Cache.L2.RedisReadTimeoutMS) * time.Millisecond`。② **零值原样传递**：四键一律 **0 = 未配置**，**不在这里预填 64 / 2 / 2s / 500ms**，由 M8 的 `resolveRedisOptions` 兜底（「默认值只有一个真相来源」，铁律 6）——这样"没写新键的旧配置"装配结果与改动前一致。③ **范围**：只在既有 `cacheOpts` 构造处补四个字段；M8 侧的 `Options` 相应新增 `L2PoolSize` / `L2MinIdleConns` / `L2DialTimeout` / `L2ReadTimeout` 并转交 `NewRedisStore`（`store_redis.go` 的 `RedisStoreOptions` 同步新增同名字段，`ResolveRedisOptions` 之外的判定逻辑未动）。**未新增开关、未新增日志事件字段、未新增后台协程**，启动日志字段集合与退出契约不变；`round_robin` 分支与 `-check-config` 路径不受影响。④ `lock_ttl_seconds` / `ttl_seconds` 两个既有键的 `> 0` 覆盖写法未动。⑤ 契约位置：M0 侧见 `docs/interfaces/config.md` 的 `cache.l2` 小节，M8 侧见 `docs/interfaces/cache.md`。 |
 | 2026-10-02 | 装配 `routing.service_curve.ttft_queue_mode` 到 M7 的 `ServiceCurveConfig.TTFTQueueMode`；缺省 legacy 保持原路由行为。 |
 | 2026-09-30 | 网关 shutdown 时取消进行中的 live singleflight producer；complete-replay 默认路径保持现有行为。 |
@@ -202,3 +229,7 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 | 2026-09-22 | 装配 `cache.l1.admission` 到 M8 的 `L1AdmissionOptions`，并将其有效开关与最小频率写入既有 `cache_enabled` 结构化日志。 |
 | 2026-09-22 | `-config` 改为仓库相对路径优先：未设置 `MAAS_GATEWAY_PROJECT_ROOT` 时，可从可执行文件所在目录或其父目录识别项目根；运行时再正规化为绝对路径，并拒绝相对路径越界。 |
 | 2026-09-20 | 首次编写。冻结契约：5 个命令行参数；`resolveAbsolutePath` 的四条规则（不用 `filepath.Abs`、相对路径必须给定绝对根、空值回落、结果必须绝对且可访问）；17 步启动顺序中「HTTP 服务必须最后构造」是硬约束；「未装配即降级」的装配方式；亲和共享只在 `cache.l2.driver == redis` 时启用；权重全 0 时回落 `DefaultWeights()`；`LogDecisions` 的 nil 视为开启；所有后台协程由根 ctx 派生、限流用 `stop` channel 桥接；退出码语义（启动失败 1、优雅退出 0）；9 个结构性日志事件名为运维检索锚点。 |
+
+2026-10-09 装配补充：未设置 GOGC 时保留既有400默认；显式环境值交由 Go runtime。退出检查异步日志 Close 错误并写入 stderr，不静默忽略目标写入失败。
+
+2026-10-13：M0 `server.unencrypted_http2` 原样装配至HTTP Server.Protocols（保留HTTP/1）；`upstream.unencrypted_http2` 传入M3新构造，默认false保持旧协议。不绕过M11鉴权/策略/M7租约，也不改变M8参数。

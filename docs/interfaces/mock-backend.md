@@ -25,6 +25,8 @@
 
 ## 对外接口
 
+2026-10-14：新增 `-http2-max-streams` 非负整数，默认0使用Go默认；正数只设置每条HTTP/2连接流上限，实际值见 `/admin/status.http2_max_concurrent_streams`。不改变服务延迟、排队/批处理曲线、逐单位输出与 Flush。
+
 ### 可选在线阶段遥测（登记需求，2026-10-02）
 
 新增 `-stage-timing-header`（默认 `false`）研究开关。打开后，在已完成 queue 与 prefill、尚未写出首个 SSE/JSON 响应字节时，附加 `X-Mock-Stage-Timing: contract=mock_stage_v1;queue_ms=<实际墙钟毫秒>;prefill_ms=<实际墙钟毫秒>`。queue/prefill 为各自阶段实际 `time.Since` 墙钟测量值，基于 Mock 请求内的单调时钟。完整生成成功才可用于调度校准；异常/取消/不完整请求即使曾发送头也不得训练。头不含场景名、seed、profile、阈值或未来 trace；默认关闭，不改延迟公式、资源参数或响应 body。M11 收到头后只以 M6 输入估算 token 数归一 Prefill，校准后续请求。
@@ -36,8 +38,9 @@
 | `-addr` | `127.0.0.1:9001` | 监听地址 |
 | `-node-id` | `mock-1` | 节点标识，写入日志与指标标签 |
 | `-model-name` | `mock` | **写入 `vllm:*` 指标 `model_name` 标签的模型名**。默认值与历史标签值一致；需与配置里的 `backend_model` 对齐才能被 M5 的默认过滤口径采到（见下文「标签对齐」） |
-| `-base-latency-ms` | 120 | 首 Token 前的固定时延（prefill 开销） |
+| `-base-latency-ms` | 120 | prefill 基础系数，不等于最终 TTFT。当前规则为 `base + floor(estimated_prompt_tokens/100) * base/4`，再应用前缀命中系数；实际 TTFT 还包含 queue、首个正文事件的 decode 步和传输等待。长输入实验必须测量首个可见正文的 TTFT。 |
 | `-tpot-ms` | 8 | 每个输出 Token 的耗时 |
+| `-tpot-duration` | `0s` | 可选精确等待时间（如 `3.1ms`）；正值覆盖 `-tpot-ms`，0 保留原设置，负值启动失败。实际墙钟 TPOT 仍须测量，不能直接把配置值当成绩。`/admin/status` 与 `/admin/config` 的新增 `tpot_duration_ns` 返回当前精确配置；原 `tpot_ms` 保留整数毫秒语义。在线修改 `tpotMs` 仍按原整数规则覆盖当前值。 |
 | `-tokens-min` / `-tokens-max` | 20 / 80 | 每次生成的 Token 数范围 |
 | `-error-rate` | 0 | 返回错误状态码的概率（0~1） |
 | `-error-status` | 500 | `error-rate` 命中时返回的状态码。**503 用于验证跨节点重试，500 用于验证熔断与错误率** |
@@ -213,8 +216,11 @@ Mock 的默认标签值是 `mock`，而 `config/config.dev.yaml` 里那个模型
 
 ## 变更记录
 
+2026-10-14：新增可选 HTTP/2 单连接流上限及实际状态字段，未更改Mock服务曲线或输出/Flush次数。
+
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-28 | 新增默认不生效的 `-tpot-duration`，用于高速输出实验的亚毫秒精度等待时间；新增精确配置状态字段 `tpot_duration_ns`。保留原整数参数、默认延迟、sleep 循环、聚合和批处理规则；配置等待时间不等于实测输出速度。 |
 | 2026-10-02 | 登记可选 `-stage-timing-header`：以响应头回传真实 queue/prefill 墙钟 ms 与输入工作单位数，默认关闭，保持仿真物理参数和响应 body 不变，供 M11 在请求完成后校准后续请求。 |
 | 2026-10-01 | 新增默认关闭的 `-diagnostic-timings`：成功完成后在独立 `mock_diagnostic` 对象返回实测 decode 墙钟时间和 `mock_output_work_unit` 数；绝不复用 llama.cpp `timings` 字段或配置 TPOT，也不改变仿真时延与 SSE 聚合规律。 |
 | 2026-10-01 | 新增脱敏 `mock_request_stages` 请求级诊断 JSON 记录：用既有 `X-Request-Id` 关联，分别保留排队规则等待与实测墙钟等待、prefill、首可见内容、decode 和完成状态；elapsed 都以 Mock 接收为单调时钟起点。`output_work_units` 明确为模拟工作单位而非 tokenizer token，不改变原延迟、队列、batching 或输出规律。 |
@@ -222,3 +228,5 @@ Mock 的默认标签值是 `mock`，而 `config/config.dev.yaml` 里那个模型
 | 2026-09-29 | 明确 Mock 的输出 Token、流式 decode step、SSE chunk 与 `usage.completion_tokens` 语义；声明 Mock 延迟/容量曲线为实验假设；增加 none/weak/legacy/alternative-knee 批量敏感性 profile，并报告实际参数。 |
 | 2026-09-25 | **让 `vllm:*` 指标真正可被采集到、且有区分度**（修「整条 `/metrics` 采集链在本地 Mock 上完全失效」）：新增 `-model-name`（默认 `mock`，与历史标签值一致）用于把 `model_name` 标签对齐配置里的 `backend_model`；`vllm:num_requests_waiting` 由**恒为 0** 改为真实排队数（并发越过 `-queue-threshold` 的请求在排队延迟期间计入）；新增 `vllm:kv_cache_usage_perc`（按 token 容量建模，随负载变化）与 `vllm:num_decoding_tokens`（在途请求待产出的输出 Token 总数，**非官方 vLLM 指标名**，仅用于打通本地管道），新增 `-kv-pool-tokens` / `-kv-tokens-per-req` 两个**只影响指标读数**的参数；`/admin/status` 与 `/admin/config` 增加同源的 `waiting` / `decoding_tokens` / `kv_cache_usage` / `model_name` 字段；新增 `main_test.go` 锁住上述行为。**延迟与容量参数（`-base-latency-ms` / `-tpot-ms` / `-queue-threshold` / `-queue-slope-ms` / `-max-queue-delay-ms` / `-max-inflight`）的默认值与语义一字未改**；请求路径唯一改动是把 `Sleep(prefill+queue)` 拆成 `Sleep(queue)`+`Sleep(prefill)`（总时长不变）。 |
 | 2026-09-20 | 首次编写。冻结契约：18 个命令行参数及其默认值；4 条 HTTP 接口 + 5 个 `/admin` 操作；暴露的 5 个 `vllm:*` 指标名（M5 的 `VLLMAdapter` 直接依赖）；`/admin/config` 必须在返回值里暴露全部曲线相关参数；`/admin/reset` 必须同时清统计与前缀缓存，且在有在途请求时返回 409；网关侧不得为 Mock 写特例分支。 |
+
+2026-10-13：新增 `-http2`，默认false，开启时在原端口并行接收明文HTTP/2与HTTP/1；`/admin/status` 的 `unencrypted_http2` 记录实际开关。只改变传输协议，原queue/prefill/batching规则、逐单位sleep、每事件Flush、输出单位及诊断计时均保持。

@@ -199,6 +199,7 @@ func TestPredictionResidualTTLExpiresOldSamplesWithoutSleep(t *testing.T) {
 	s.predictionResidual[key] = &ttftResidualWindow{
 		ring: []ttftResidualSample{{valueMS: 10, at: base}, {valueMS: 30, at: base.Add(500 * time.Millisecond)}},
 		next: 2, count: 2,
+		values: []float64{10, 30},
 	}
 	q, n := s.ttftResidualSnapshot("backend-a", 1, OutputClassShort, base.Add(1500*time.Millisecond))
 	if n != 1 || q != 30 {

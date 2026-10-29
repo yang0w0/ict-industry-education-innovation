@@ -100,7 +100,11 @@ type TraceRecord struct {
 	// 未启用 -length-mix 时本字段省略（omitempty），因此旧参数生成的轨迹
 	// 文件与引入本功能之前**逐字节相同**，旧轨迹文件也仍可被本版本回放。
 	LengthTier string `json:"length_tier,omitempty"`
+	// InputClass is short or long when -input-length-mix=alternating. Empty preserves old traces.
+	InputClass string `json:"input_class,omitempty"`
 }
+
+const longInputPad = "补充背景仅用于拉开输入长度，不改变问题槽位。缓存一致性、模型版本、温度和租户围栏仍然有效。长输入应当占用独立保留容量，而不是把短请求堵在同一条队列里。"
 
 const (
 	// traceTagMultiplier 是奇数，因此 i -> (i+1)*C mod 2^32 是双射，
@@ -220,6 +224,13 @@ func buildTrace(cfg Config) []TraceRecord {
 		if planned.Name != "" {
 			tierName, maxTokens = planned.Name, planned.MaxTokens
 		}
+		inputClass := ""
+		if cfg.InputLengthMix == "alternating" && i%2 == 1 {
+			sys += longInputPad
+			inputClass = "long"
+		} else if cfg.InputLengthMix == "alternating" {
+			inputClass = "short"
+		}
 		return TraceRecord{
 			I:                i,
 			AtMS:             int64(interval * float64(i)),
@@ -236,6 +247,7 @@ func buildTrace(cfg Config) []TraceRecord {
 			Mutation:         pick.Mutation,
 			ChangedSlots:     pick.ChangedSlots,
 			LengthTier:       tierName,
+			InputClass:       inputClass,
 		}
 	}
 
@@ -732,6 +744,7 @@ func readTrace(path string) ([]TraceRecord, error) {
 	defer func() { _ = f.Close() }()
 
 	var out []TraceRecord
+	systems := make(map[string]string)
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 8<<20)
 	for sc.Scan() {
@@ -742,6 +755,11 @@ func readTrace(path string) ([]TraceRecord, error) {
 		var r TraceRecord
 		if err := json.Unmarshal(line, &r); err != nil {
 			return nil, fmt.Errorf("轨迹第 %d 行解析失败: %w", len(out)+1, err)
+		}
+		if shared, ok := systems[r.System]; ok {
+			r.System = shared
+		} else {
+			systems[r.System] = r.System
 		}
 		out = append(out, r)
 	}
@@ -774,70 +792,79 @@ func runTraceReplay(ctx context.Context, cfg Config, client *http.Client, recs [
 		limit = len(recs)
 	}
 
+	samples := make([]Sample, len(recs))
+	jobs := make(chan int, limit)
+	var wg sync.WaitGroup
 	start := time.Now()
-	var (
-		mu      sync.Mutex
-		samples []Sample
-		wg      sync.WaitGroup
-	)
-	// One timer per planned request keeps a slow request from delaying later
-	// records assigned to the same worker. The semaphore still caps actual HTTP
-	// concurrency, and any capacity-induced delay remains visible as dispatch lag.
-	semaphore := make(chan struct{}, limit)
-	for _, rec := range recs {
-		wg.Add(1)
-		go func(rec TraceRecord) {
-			defer wg.Done()
-			due := start.Add(time.Duration(rec.AtMS) * time.Millisecond)
-			spec := reqSpec{
-				Index:       rec.I,
-				TraceIndex:  rec.I,
-				Warmup:      rec.Warmup,
-				Kind:        rec.Kind,
-				System:      rec.System,
-				Prompt:      rec.Prompt,
-				MaxTokens:   rec.MaxTokens,
-				LengthTier:  rec.LengthTier,
-				Stream:      rec.Stream,
-				ScheduledAt: due,
-				DispatchLag: 0,
-				// 逐请求正确性标记随轨迹一起进入样本与 CSV：
-				// 这是"这条请求应当得到什么"的唯一来源。
-				Pick: promptPick{
-					Prompt:           rec.Prompt,
-					IntentID:         rec.IntentID,
-					ExpectedL3Hit:    rec.ExpectedL3Hit,
-					ExpectedAnswerID: rec.ExpectedAnswerID,
-					RewriteKind:      rec.RewriteKind,
-					Mutation:         rec.Mutation,
-					ChangedSlots:     rec.ChangedSlots,
-				},
-			}
-			s := cancelledTraceSample(cfg, spec)
-			defer func() { mu.Lock(); samples = append(samples, s); mu.Unlock() }()
-			if ctx.Err() != nil {
-				return
-			}
-			if wait := time.Until(due); wait > 0 {
-				t := time.NewTimer(wait)
-				select {
-				case <-ctx.Done():
-					t.Stop()
-					return
-				case <-t.C:
+	makeSpec := func(rec TraceRecord) reqSpec {
+		due := start.Add(time.Duration(rec.AtMS) * time.Millisecond)
+		spec := reqSpec{
+			Index:       rec.I,
+			TraceIndex:  rec.I,
+			Warmup:      rec.Warmup,
+			Kind:        rec.Kind,
+			System:      rec.System,
+			Prompt:      rec.Prompt,
+			MaxTokens:   rec.MaxTokens,
+			LengthTier:  rec.LengthTier,
+			Stream:      rec.Stream,
+			ScheduledAt: due,
+			DispatchLag: 0,
+			// 逐请求正确性标记随轨迹一起进入样本与 CSV：
+			// 这是"这条请求应当得到什么"的唯一来源。
+			Pick: promptPick{
+				Prompt:           rec.Prompt,
+				IntentID:         rec.IntentID,
+				ExpectedL3Hit:    rec.ExpectedL3Hit,
+				ExpectedAnswerID: rec.ExpectedAnswerID,
+				RewriteKind:      rec.RewriteKind,
+				Mutation:         rec.Mutation,
+				ChangedSlots:     rec.ChangedSlots,
+			},
+		}
+		return spec
+	}
+	// Only HTTP workers and one pacing timer remain live, independent of trace
+	// length. FIFO dispatch preserves scheduled times and records overload lag.
+	for worker := 0; worker < limit; worker++ {
+		wg.Go(func() {
+			for index := range jobs {
+				spec := makeSpec(recs[index])
+				if ctx.Err() != nil {
+					samples[index] = cancelledTraceSample(cfg, spec)
+				} else {
+					samples[index] = doRequestWith(ctx, client, cfg, spec)
 				}
+				cfg.LiveSink.write(samples[index])
 			}
+		})
+	}
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
+	next := 0
+dispatch:
+	for next < len(recs) {
+		due := start.Add(time.Duration(recs[next].AtMS) * time.Millisecond)
+		if wait := time.Until(due); wait > 0 {
+			timer.Reset(wait)
 			select {
-			case semaphore <- struct{}{}:
 			case <-ctx.Done():
-				return
+				break dispatch
+			case <-timer.C:
 			}
-			defer func() { <-semaphore }()
-			if ctx.Err() != nil {
-				return
-			}
-			s = doRequestWith(ctx, client, cfg, spec)
-		}(rec)
+		}
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case jobs <- next:
+			next++
+		}
+	}
+	close(jobs)
+	for index := next; index < len(recs); index++ {
+		samples[index] = cancelledTraceSample(cfg, makeSpec(recs[index]))
+		cfg.LiveSink.write(samples[index])
 	}
 	wg.Wait()
 
@@ -928,7 +955,10 @@ func RunTrace(ctx context.Context, cfg Config, quiet bool) (*Result, error) {
 			cfg.TracePath, len(recs), len(recs)-measured, measured, planned)
 	}
 
-	client := newHTTPClient()
+	client := newProtocolHTTPClient(cfg)
+	if err := warmTraceConnections(rctx, client, runCfg); err != nil {
+		return nil, err
+	}
 	samples := runTraceReplay(rctx, runCfg, client, recs)
 
 	// 统计窗口的终点取"全部跑完"的时刻：轨迹模式下没有人为截断，

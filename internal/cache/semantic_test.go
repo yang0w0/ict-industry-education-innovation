@@ -187,6 +187,9 @@ func TestSemanticCacheRecordsActualLookupLatency(t *testing.T) {
 	in := semanticTestInput("tenant-a", "Explain route cache latency")
 	o.StoreSemantic(in, []byte(`{"answer":"cached"}`), "application/json")
 	waitForSemanticStore(t, o)
+	// Measure a cold model lookup; profile-time vector reuse can legitimately
+	// remove the injected embedding delay from a warm lookup.
+	o.semantic.embeddingFlights.clear()
 
 	start := time.Now()
 	_ = o.LookupSemantic(context.Background(), in)

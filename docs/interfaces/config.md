@@ -21,6 +21,17 @@
 
 ## 对外接口
 
+2026-10-29变更记录：`routing.strategy`新增显式值`first_token`，消费模块M7；缺省仍为`weighted_cost`。以近期观测TTFT作为毫秒排序成本，`tie_epsilon`在该策略下是相对最佳TTFT的比例；未知观测回退中位数/`ttft_normalize_ms`。复用既有容量、队列与释放事件，不新增阈值字段。示例见`config/config.first-token.example.yaml`。不与仅供weighted_cost/service_curve的prediction_guard混用。
+
+2026-10-29尾延迟开关（全部缺省关闭，消费模块见各接口）：`metrics.miss_tail`记录有界未命中样本；`cache.l3.sync_budget_ms=0`不改变既有`query_budget_ms`；`routing.admission.default.max_conns=0`不额外限制连接；`routing.input_isolation`关闭时不改选点；`cache.miss_conversion`关闭时不读语料。示例见`config/config.tail-opt.example.yaml`。20ms只出现在实验说明里，不是默认值，也不是认定的最优值。
+
+2026-10-14：`server.http2_max_concurrent_streams` 为非负整数；0 保持 Go 默认，正数限制每条 HTTP/2 连接的并发流数。该值不限制服务总请求数；非严格客户端可在连接饱和时建立其他连接。M12 原样映射 Server.HTTP2；不设置 WriteTimeout，不改变 HTTP/1 或业务并发限制。
+
+
+### 上游连接预算
+
+`upstream.max_idle_conns` / `max_idle_conns_per_host` / `max_conns_per_host` 为整数，缺省或0表示调用模块默认值，负数校验失败。M12 对前两项未配置值分别使用8192/2048；直接调用M3构造函数仍为512/64。第三项默认0，不限制单上游拨号中、活动与空闲连接合计；正数由Transport约束。响应头超时与生成期无总超时保持原契约。
+
 ### `Load(path string) (*Config, error)`
 
 唯一的加载入口。
@@ -188,6 +199,7 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 | `stage1.repeat_miss_capacity` | 非负整数；0 → M8 默认 4096 | 负缓存容量，只在 `repeat_miss_ttl_ms > 0` 时被用到。 |
 | `max_concurrent_queries` | 非负整数；0 → M8 默认 16 | L3 查询（第二阶段）的并发上限。防止一次压测把 embedding / 重排服务打爆，反过来拖长所有未命中请求。 |
 | `acquire_timeout_ms` | 非负整数；0 → M8 默认 2 | 等一个并发槽位的上限（毫秒）。拿不到槽位**立即回源，绝不排队**。显式配置时必须小于 `query_budget_ms`。 |
+| `vector_store.search_concurrency` | 非负整数；0/缺省使用既有共享闸门；正数仅允许qdrant | 显式启用独立密集检索池。它只限制真实Qdrant检索工作，模型计算仍受`max_concurrent_queries`限制；等待消耗当前`query_budget_ms`，超时/取消回源。两个池的总工作并发可能为两项上限之和。 |
 | `min_stage2_budget_ms` | 非负整数；**⚠️ 0 在当前 M8 实现里等于「关闭这道门」，不是 20ms** —— 见下方「零值语义」的**例外**说明 | 进入第二阶段前要求的**客户端剩余 deadline**（毫秒）。小于它意味着这次查询几乎必然超时，此时回源优于等一个注定超时的查询。显式配置时必须小于 `query_budget_ms`。 |
 | `fp_sample_capacity` | 非负整数；0 → M8 默认 64 | false positive 脱敏样本环的容量。样本**只含哈希与分数**，绝不含提示词或答案原文（铁律 8）。 |
 | `breaker.failure_threshold` | 非负整数；0 → M8 默认 5 | L3 依赖（embedding / 向量库 / 重排）连续失败多少次打开熔断。它守的是 M8 自己的依赖，**不是** M4 的实例熔断。 |
@@ -267,7 +279,7 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 
 | 字段 | 取值与默认 | 说明 |
 | --- | --- | --- |
-| `strategy` | `"weighted_cost"` / `"estimated_completion"` / `"capacity_aware"`；**缺省或空串等价于 `weighted_cost`** | 调度策略。缺省是既有的加权成本评分；`estimated_completion` 是"预计完成时间最短优先"；`capacity_aware` 是"容量感知评分"（`work / capacity × kv_pressure_penalty`，参数见下文 `routing.capacity`）。**拼错的策略名在 `Load` 阶段被拒绝**，不会静默回落默认值——一个被静默忽略的策略名会让"这轮压测到底用了哪种调度"无法回答 |
+| `strategy` | `"weighted_cost"` / `"first_token"` / `"estimated_completion"` / `"capacity_aware"` / `"service_curve"`；**缺省或空串等价于 `weighted_cost`** | 调度策略。缺省是既有的加权成本评分；`estimated_completion` 是"预计完成时间最短优先"；`capacity_aware` 是"容量感知评分"（`work / capacity × kv_pressure_penalty`，参数见下文 `routing.capacity`）。**拼错的策略名在 `Load` 阶段被拒绝**，不会静默回落默认值——一个被静默忽略的策略名会让"这轮压测到底用了哪种调度"无法回答 |
 | `estimate.decode_capacity` | 非负有限数；**0 → M7 默认 4** | 单实例可并行高效 decode 的流数。预计排队时间公式 `tokens_inflight × TPOT / decode_capacity` 的分母 |
 | `estimate.default_output_tokens` | 非负整数；**0 → M7 默认 256** | 请求未给出 `max_tokens` 时的保守输出长度估计 |
 | `estimate.max_tokens_scan_bytes` | 非负整数；**0 → M7 默认 262144** | 解析请求体 `max_tokens` 的体积上限（字节）。超过则不再解析，直接用默认输出长度 |
@@ -566,7 +578,11 @@ score = work / capacity × kv_pressure_penalty
 
 ### 完成请求校准的 TTFT 尾保护（`routing.prediction_guard`）
 
-该段默认关闭，要求 `routing.strategy: service_curve`。`mode: shadow` 只记录估计、不改变选点；显式 `mode: enforce` 才把保守 TTFT 纳入现有服务曲线预算与比值排序。
+该段默认关闭，支持 `routing.strategy: service_curve` 或 `weighted_cost`（含缺省策略）。`mode: shadow` 只记录估计、不改变选点；显式 `mode: enforce` 在服务曲线中把保守 TTFT 纳入现有预算与比值排序。
+加权策略以既有请求路径 EWMA TTFT 为预测基准；enforce 仅在原成本 `tie_epsilon` 范围内，保留保守 TTFT 不超过该集合最佳有效值加 `uncertainty_ms` 的已校准候选。无实测、样本不足或信号过期的候选仍可选，成本、容量预留、完整回退集合及 DRR 规则不变。
+显式配置 `weighted_cost_max_delta` 可放宽成本让步范围：只在该范围内有有效残差窗口的候选，其预测基准与保守 TTFT 的差异均超过 `uncertainty_ms` 时，enforce 才扩大本次 tie；同质节点、未知信号、shadow 或 0 值均保持原 tie 范围。陈旧的已校准节点空闲时仍可参与恢复探测；已经忙且历史保守 TTFT 超出新鲜候选范围时，暂不获得额外软偏好。容量回退仍可派发。
+在让步范围内保留快节点后，仍按保留池最低原成本和原 `tie_epsilon` 选择；不扩大最终抽签阈值，以保留 TPOT、负载等成本项的优先级。
+可选 `weighted_tpot_max_ratio` 和 `weighted_inflight_max` 同时约束该软偏好：先保留成本范围内首字接近最佳的节点，TPOT 预算再取该首字候选池内最低新鲜请求路径 EWMA TPOT × 配置比例；在途预算使用实时请求数加未提交租约，并为本请求留一个位置。没有可信 TPOT 时不把未知当成快或慢；首字候选池全部超过软预算时保留原首字池，再按原成本选择，避免退回首字慢的节点。它们不是原子准入上限，不替代已有租约，也不能保证端到端 P99。
 enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 tie 集合中的保守 TTFT 差在 `uncertainty_ms` 内，只有当这些候选都有有效的 per-backend `fresh`/`last` 吞吐能力时，才按实测 Token/s 比例抽取；容量缺失/陈旧时保留确定性服务曲线选择。
 
 | 字段 | 默认 | 含义 |
@@ -578,9 +594,12 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
 | `min_samples` | 0 → 30 | 低于门槛时使用配置的保守回退误差 |
 | `underestimate_quantile` | 0 → 0.90 | `actual TTFT - predicted TTFT` 的低估误差分位数；负残差在估计中按 0 处理 |
 | `fallback_underestimate_ms` | 0 → 100 ms | 样本不足时加入的误差回退 |
-| `stale_after_ms` | 0 → 5000 | 后端服务曲线信号超过该年龄视为陈旧 |
+| `stale_after_ms` | 0 → 5000 | 后端 TTFT 信号超过该年龄视为陈旧 |
 | `stale_penalty_ms` | 0 → 50 ms | 陈旧或无效信号的附加惩罚 |
-| `uncertainty_ms` | 0 → 25 ms | 判断服务曲线 tie 中保守 TTFT 是否接近；shadow 打标，enforce 在容量信号有效时按测量吞吐分配 |
+| `uncertainty_ms` | 0 → 25 ms | 判断 tie 中保守 TTFT 是否接近；shadow 打标，enforce 在服务曲线中按有效吞吐分配、在加权策略中缩小已校准 tie 集合 |
+| `weighted_cost_max_delta` | 0 | 加权路由的最大成本让步分差；0 不扩大原 tie。正数只有在已校准尾延迟差超过不确定范围时生效，不影响 service_curve |
+| `weighted_tpot_max_ratio` | 0 | 0 关闭；正值必须为有限数且 ≥1。enforce 的首字软偏好不优先选择新鲜 EWMA TPOT 超出相对预算的节点；信号新鲜度使用 `stale_after_ms` |
+| `weighted_inflight_max` | 0 | 非负整数；正值时，当前有效在途达到该值的节点不获得首字额外软偏好；包含未提交预留，不是新的硬准入门 |
 
 估计为 `predicted TTFT + 历史低估误差分位数 + 陈旧信号惩罚`。它是选点估计，不能解释成系统 P99。
 实际残差只由已经完成且有有效实测 TTFT 与正预测值的后端请求写入；缓存回放/合并等待、缺失实际值或缺失预测都不补零。
@@ -626,6 +645,15 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
 
 ## 变更记录
 
+2026-10-14：新增非负 `server.http2_max_concurrent_streams`，0保持默认，供M12设置单连接流上限。
+
+- 2026-10-13：增加默认关闭的加权首字保护 TPOT 比例预算与在途软上限；校验非有限、负数和 `(0,1)` TPOT 比例，旧配置行为不变。
+- 2026-10-12：既有 `prediction_guard` 支持 `weighted_cost` 及缺省策略；保留既有字段默认值。其他策略启用时仍校验失败。
+- 2026-10-12：新增默认 0 的 `weighted_cost_max_delta`，允许观测到明显尾延迟差后有限放宽成本 tie，拒绝负数及非有限值；旧配置不扩大选择范围。
+
+2026-10-12：新增可选`cache.l3.vector_store.search_concurrency`，负数及非Qdrant正值加载失败；0/缺省保持既有共享依赖闸门，正数启用独立密集检索池。M12原样映射，M8执行有界等待/取消/QueryBudget；模型并发保持原配置，两池总并发可为两项上限之和。
+
+
 | 2026-10-08 | 冻结 `upstream.max_idle_conns` / `max_idle_conns_per_host`（整数）：0/缺省沿用 M3 的 512/64，正数指定全局/单主机空闲连接预算，负数加载失败。不限制活动连接；M12 传给 `NewHTTPAdapterWithPool`。不改变响应头超时和流式总时长。 |
 
 | 2026-10-01 | `routing.service_curve.decode_load_mode` 新增独立解码负载实验开关：空 / `legacy` 使用冻结历史占比与评分；`shadow` 单次写入观测并只读对照历史与修正口径；`output_only` 由 M7 在显式启用后选择修正占比与输出负载公式。`shadow` / `output_only` 要求 service_curve 策略。默认未配置即关闭。 |
@@ -658,3 +686,9 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
 | 2026-09-22 | 新增 `cache.l1.admission`（启用开关、最小频率、计数器宽度、老化周期）并校验非负数；配置默认值仍由 M8 的 `DefaultL1AdmissionOptions()` 收敛。 || 2026-09-22 | 将不兼容当前 `Config` 的历史 schema 从运行配置目录移至 `docs/architecture/config-schema-planned-v0.yaml`，并标记为不可加载的架构参考。未修改当前配置解析行为。 |
 | 2026-09-20 | 首次编写。冻结契约：`Load` 为唯一入口且要求绝对路径；顶层 13 个 YAML 段；未知字段严格拒绝；`${VAR}` / `${VAR:-default}` 两种占位符；`cumulative_share_margin` 与 `log_decisions` 采用「缺失 ≠ 零值」的指针语义；10 个默认值收敛方法。 |
 | 2026-10-03 | 新增缺省关闭的 `routing.service_curve.decode_exposure_training`，以解码期间毫秒加权负载分布独立校准 TPOT；需 service_curve 策略，未改变 `weighted_cost` 默认。 |
+
+2026-10-13：M3 使用正数 `upstream.max_conns_per_host` 同时约束适配器全体主机的并行拨号数；每主机连接总量仍受原上限约束，复用连接不占拨号位，0保留无上限。字段默认值/校验不变，详见 backend 契约。
+
+2026-10-13：新增布尔 `server.unencrypted_http2` / `upstream.unencrypted_http2`，默认false。前者允许同一监听同时接收HTTP/1与明文HTTP/2；后者显式要求明文上游支持HTTP/2，不自动退回HTTP/1。均由M12装配，无变化于认证、模型、缓存键和超时。
+
+2026-10-13：`cache.l3.query_budget_ms` 保持原键和值校验，M11现在从语义调用入口起计时，而非整个HTTP请求入口；不改变调用方更早的取消/截止时间或M8硬预算。

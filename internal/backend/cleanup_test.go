@@ -1,10 +1,12 @@
 package backend
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,6 +60,7 @@ func TestHTTPAdapterCleanupTimeoutStartsOnlyAfterGeneration(t *testing.T) {
 	body := &backendCloseCounter{ReadCloser: response.Stream}
 	response.Stream = body
 	reader := NewSSEReader(response.Stream)
+	defer ReleaseSSEReader(reader)
 	line, err := reader.ReadBytes('\n')
 	if err != nil || string(line) != "data: first\n" {
 		t.Fatalf("first token was not streamed: %q %v", line, err)
@@ -74,14 +77,11 @@ func TestHTTPAdapterCleanupTimeoutStartsOnlyAfterGeneration(t *testing.T) {
 			t.Fatalf("generation was interrupted before DONE: %v", err)
 		}
 	}
-	closed := make(chan struct{})
-	go func() { response.Close(); close(closed) }()
-	for _, signal := range []<-chan struct{}{closed, upstreamClosed} {
-		select {
-		case <-signal:
-		case <-ctx.Done():
-			t.Fatal("DONE without HTTP EOF was not released by the cleanup budget")
-		}
+	response.CloseWithReader(reader)
+	select {
+	case <-upstreamClosed:
+	case <-ctx.Done():
+		t.Fatal("DONE without HTTP EOF was not released by the cleanup budget")
 	}
 	response.Close()
 	if ctx.Err() != nil || body.closed.Load() != 1 {
@@ -97,5 +97,102 @@ func TestResponseCleanupClosesNormalEOFOnlyOnce(t *testing.T) {
 	response.Close()
 	if counted.closed.Load() != 1 || body.read.Load() != int64(len(body.data)) {
 		t.Fatal("normal EOF was not drained and closed exactly once")
+	}
+}
+
+func TestHTTPAdapterCloseWithReaderNormalEOFReusesConnection(t *testing.T) {
+	const payload = "data: token\n\ndata: [DONE]\n\ntrailing bytes\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, payload)
+	}))
+	defer server.Close()
+	adapter := NewHTTPAdapterWithTimeout(time.Second)
+	defer adapter.client.CloseIdleConnections()
+	for request := 0; request < 2; request++ {
+		var reused atomic.Bool
+		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { reused.Store(info.Reused) }}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		response, err := adapter.Do(httptrace.WithClientTrace(ctx, trace), "test", server.URL, []byte(`{}`), true)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		body := &backendCloseCounter{ReadCloser: response.Stream}
+		response.Stream = body
+		reader := NewSSEReader(response.Stream)
+		// Force a buffered tail, as a forwarding reader can prefetch past DONE.
+		if _, err := reader.Peek(len(payload)); err != nil {
+			response.Close()
+			ReleaseSSEReader(reader)
+			cancel()
+			t.Fatal(err)
+		}
+		for {
+			line, err := reader.ReadBytes('\n')
+			if err != nil {
+				response.CloseWithReader(reader)
+				ReleaseSSEReader(reader)
+				cancel()
+				t.Fatal(err)
+			}
+			if IsSSEDone(line) {
+				break
+			}
+		}
+		if reader.Buffered() == 0 {
+			t.Fatal("test did not retain the buffered tail")
+		}
+		response.CloseWithReader(reader)
+		response.CloseWithReader(reader)
+		response.Close()
+		ReleaseSSEReader(reader)
+		cancel()
+		if body.closed.Load() != 1 {
+			t.Fatalf("response body closed %d times", body.closed.Load())
+		}
+		if request == 1 && !reused.Load() {
+			t.Fatal("normal EOF from the same reader did not return connection to pool")
+		}
+	}
+}
+
+func TestResponseBackgroundReaderDrainHasCleanupDeadline(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	body := &backendCloseCounter{ReadCloser: pr}
+	response := &Response{Stream: body, cleanupTimeout: 20 * time.Millisecond}
+	reader := bufio.NewReader(body)
+	response.CloseInBackground(reader)
+	response.Close() // Preserve the existing non-waiting background API.
+	deadline := time.NewTimer(time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for body.closed.Load() == 0 {
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			t.Fatal("background buffered-reader drain bypassed cleanup deadline")
+		}
+	}
+	// Background mode has no completion handle; use a reader outside the pool.
+	if body.closed.Load() != 1 {
+		t.Fatalf("background body closed %d times", body.closed.Load())
+	}
+}
+
+func TestResponseCloseWithReaderNilUsesCloseSemantics(t *testing.T) {
+	var absent *Response
+	absent.CloseWithReader(nil)
+	(&Response{}).CloseWithReader(nil)
+	body := &countingReader{data: []byte("normal trailing bytes")}
+	counted := &backendCloseCounter{ReadCloser: body}
+	response := &Response{Stream: counted, cleanupTimeout: time.Hour}
+	response.CloseWithReader(nil)
+	response.Close()
+	if counted.closed.Load() != 1 || body.read.Load() != int64(len(body.data)) {
+		t.Fatal("nil reader did not preserve normal Close semantics")
 	}
 }

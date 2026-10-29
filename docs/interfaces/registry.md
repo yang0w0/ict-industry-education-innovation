@@ -20,6 +20,10 @@
 
 ## 对外接口
 
+`Instances(model)` 在拓扑读锁内取得该模型的全部实例快照，避免 reload 原地重排实例列表时读到混合拓扑。TPOT 历史批量复制到本次调用独占的缓冲，各切片的容量限制为自身长度；修改或 append 返回的历史不会影响活实例或其他快照。字段、有效位、逐实例采样时刻及完整深拷贝语义保持。
+
+`Instance.DecodeLoadSnapshot() DecodeLoadSnapshot` 在一次实例读锁内读取实时 `Concurrency`、`ActiveDecode`，以及 `QueueDepth`、`BackendRunning`、两者有效位、`MetricsScrapedAt`、`MetricsStaleReason`。供逐块解码暴露观测使用，不复制上下文或 TPOT 历史窗口、不缓存数据，不把未知后端阶段补成零。完整 `Snapshot()` 仍保留深拷贝契约。
+
 ### 纯 Prefill 样本来源变更需求（登记，2026-10-02）
 
 M11 现有 `OnPrefillSample(alpha, ttftMS, promptTokens)` 接口签名保持不变，但调用方只有在获得有效的后端阶段观测时才调用；`ttftMS` 入参语义调整为**已单独观测的纯 Prefill 墙钟毫秒**，不再是首 Token 总耗时。任何无法区分后端 queue 与 prefill 的请求不产生该样本，保留未知状态，不推定为零。单位、EWMA 更新方式与有效性沿用现有定义。该信号只校准后续请求。
@@ -46,6 +50,7 @@ M11 现有 `OnPrefillSample(alpha, ttftMS, promptTokens)` 接口签名保持不�
 | `AllInstances() []InstanceView` | 全部实例快照 | 按 `ID` 排序 |
 | `Get(id) *Instance` | **活指针**（不是快照） | ⚠️ 见下方语义坑 |
 | `Stats(model) ClusterStats` | 集群聚合 | 见下 |
+| `StatsFromViews(views []InstanceView) ClusterStats` | 聚合已有实例快照 | 与 Stats 使用同一聚合函数，避免复制第二份窗口；调用方传完整模型快照，候选排除不改变集群聚合口径 |
 
 **`Get` 的语义坑**：返回的是**可变的活对象**。调用方只能调它的方法，**不得读取它的非导出字段**（读不到），**也不得依赖连续两次 `Get` 返回同一状态**。需要一致快照时用 `Snapshot()` 或 `Instances()`。
 
@@ -424,6 +429,8 @@ func PureDecodeTPOTMS(pureTPOTMS float64, valid bool) (float64, bool)
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-10 | `Instances` 批量分配独占 TPOT 历史缓冲，并在拓扑读锁内完成遍历；保留各历史切片修改/append 隔离和逐实例一致性。缓冲按实际历史长度分配，不按配置的最大窗口预分配。 |
+| 2026-10-09 | 新增逐块观测用 DecodeLoadSnapshot：一次锁读取实时计数/有效位/阶段新鲜度，不复制 TPOT/上下文窗口，不改变完整 Snapshot 或信号口径。 |
 | 2026-10-08 | 新增 `LiveWorkCounters` / `Instance.LiveWorkSnapshot()`：一次锁读取三个实时准入计数，供 M7 原子预留复用；计数、生命周期、保护阈值与既有单项接口不变。 |
 | 2026-10-02 | M11 纯 Prefill 样本改为来自有效阶段遥测，并以 M6 输入估算 token 数归一；总首字 TTFT 不再直接记为 Prefill 样本。 |
 | 2026-10-02 | 登记 M11 的纯 Prefill 样本输入约定：方法签名不变；样本须来自有效后端阶段遥测，入参为纯 Prefill ms，不再从首字总 TTFT 估算；无阶段信息不更新。 |

@@ -111,7 +111,9 @@ type Engine struct {
 	prefixLRU   map[string]struct{}
 	prefixOrder []string // FIFO 顺序（近似 LRU，足够表达"容量有限会被换出"）
 	// prefixCapacity 是单个实例能记住的前缀数量，0 表示关闭该效应。
-	prefixCapacity int
+	prefixCapacity   int
+	unencryptedHTTP2 bool
+	http2MaxStreams  int
 	// prefixHitFactor 是命中前缀缓存后 prefill 延迟的保留比例。
 	// 0.25 表示只需算新增部分的 KV，prefill 降到四分之一。
 	prefixHitFactor float64
@@ -306,12 +308,28 @@ type requestStageLog struct {
 
 func elapsedMS(since time.Time) float64 { return float64(time.Since(since).Microseconds()) / 1000 }
 
+// stageLogCh 把阶段日志移出请求收尾。分块传输的结束标记要等处理函数
+// 返回之后才写出去；如果在返回前同步 log.Print，网关会在读到 [DONE]
+// 之后一直等这个结束标记。满了就丢，避免日志再次堵住生成。
+var stageLogCh = make(chan requestStageLog, 4096)
+
+func init() {
+	go func() {
+		for st := range stageLogCh {
+			b, err := json.Marshal(st)
+			if err == nil {
+				log.Print(string(b))
+			}
+		}
+	}()
+}
+
 func logRequestStages(st requestStageLog) {
 	st.Event = "mock_request_stages"
 	st.OutputUnit = "mock_output_work_unit"
-	b, err := json.Marshal(st)
-	if err == nil {
-		log.Print(string(b))
+	select {
+	case stageLogCh <- st:
+	default:
 	}
 }
 
@@ -1001,6 +1019,7 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 			"rejected":           e.rejected.Load(),
 			"base_latency_ms":    e.baseLatency.Milliseconds(),
 			"tpot_ms":            e.tpot.Milliseconds(),
+			"tpot_duration_ns":   e.tpot.Nanoseconds(),
 			"error_rate":         e.errorRate,
 			"queue_threshold":    e.queueThreshold,
 			"queue_slope_ms":     e.queueSlope.Milliseconds(),
@@ -1104,27 +1123,30 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		// 「40 req/s 就开始 503」的窄容量实例，另一部分来自宽容量实例，
 		// 画出的曲线自相矛盾（30 req/s 有失败、70 req/s 反而没有）。
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":                      true,
-			"node_id":                 e.nodeID,
-			"model_name":              e.metricsModelName(),
-			"base_latency_ms":         e.baseLatency.Milliseconds(),
-			"tpot_ms":                 e.tpot.Milliseconds(),
-			"error_rate":              e.errorRate,
-			"error_status":            e.errorStatus,
-			"queue_threshold":         e.queueThreshold,
-			"queue_slope_ms":          e.queueSlope.Milliseconds(),
-			"max_queue_delay_ms":      e.maxQueueDelay.Milliseconds(),
-			"max_inflight":            e.maxInflight,
-			"kv_pool_tokens":          e.kvPoolTokens,
-			"kv_tokens_per_req":       e.kvTokensPerRequest,
-			"tpot_batch_threshold":    e.tpotBatchThreshold,
-			"tpot_batch_slope":        e.tpotBatchSlope,
-			"tpot_max_multiple":       e.tpotMaxMultiple,
-			"tpot_batch_profile":      e.tpotBatchProfile,
-			"prefix_cache_capacity":   e.prefixCapacity,
-			"prefix_cache_hit_factor": e.prefixHitFactor,
-			"tokens_min":              e.tokensMin,
-			"tokens_max":              e.tokensMax,
+			"ok":                           true,
+			"node_id":                      e.nodeID,
+			"model_name":                   e.metricsModelName(),
+			"base_latency_ms":              e.baseLatency.Milliseconds(),
+			"tpot_ms":                      e.tpot.Milliseconds(),
+			"tpot_duration_ns":             e.tpot.Nanoseconds(),
+			"error_rate":                   e.errorRate,
+			"error_status":                 e.errorStatus,
+			"queue_threshold":              e.queueThreshold,
+			"queue_slope_ms":               e.queueSlope.Milliseconds(),
+			"max_queue_delay_ms":           e.maxQueueDelay.Milliseconds(),
+			"max_inflight":                 e.maxInflight,
+			"kv_pool_tokens":               e.kvPoolTokens,
+			"kv_tokens_per_req":            e.kvTokensPerRequest,
+			"tpot_batch_threshold":         e.tpotBatchThreshold,
+			"tpot_batch_slope":             e.tpotBatchSlope,
+			"tpot_max_multiple":            e.tpotMaxMultiple,
+			"tpot_batch_profile":           e.tpotBatchProfile,
+			"prefix_cache_capacity":        e.prefixCapacity,
+			"unencrypted_http2":            e.unencryptedHTTP2,
+			"http2_max_concurrent_streams": e.http2MaxStreams,
+			"prefix_cache_hit_factor":      e.prefixHitFactor,
+			"tokens_min":                   e.tokensMin,
+			"tokens_max":                   e.tokensMax,
 		})
 	default:
 		writeJSONError(w, http.StatusNotFound, "未知的 admin 操作: "+action)
@@ -1155,6 +1177,7 @@ func main() {
 		modelName       = flag.String("model-name", "mock", "写入 vllm:* 指标 model_name 标签的模型名（需与配置里的 backend_model 对齐才能被默认口径采到）")
 		baseLatencyMs   = flag.Int("base-latency-ms", 120, "首 Token 前的固定时延（毫秒），模拟 prefill 开销")
 		tpotMs          = flag.Int("tpot-ms", 8, "每个输出 Token 的耗时（毫秒）")
+		tpotDuration    = flag.Duration("tpot-duration", 0, "可选的亚毫秒精度 decode 等待时间；正值覆盖 tpot-ms，0 保留原设置")
 		tokensMin       = flag.Int("tokens-min", 20, "每次生成的最小 Token 数")
 		tokensMax       = flag.Int("tokens-max", 80, "每次生成的最大 Token 数")
 		errorRate       = flag.Float64("error-rate", 0, "返回 500 的概率（0~1）")
@@ -1180,6 +1203,8 @@ func main() {
 		errorStatus        = flag.Int("error-status", 500, "error-rate 注入时返回的状态码（503 可验证跨节点重试）")
 		down               = flag.Bool("down", false, "启动时即处于下线状态（用于故障演练）")
 		diagnosticTimings  = flag.Bool("diagnostic-timings", false, "仅在请求完成后附带 Mock 专用实测 decode 诊断字段（默认关闭）")
+		unencryptedHTTP2   = flag.Bool("http2", false, "accept unencrypted HTTP/2 alongside HTTP/1")
+		http2MaxStreams    = flag.Int("http2-max-streams", 0, "maximum concurrent streams per HTTP/2 connection; 0 uses the Go default")
 		stageTimingHeader  = flag.Bool("stage-timing-header", false, "在响应头提供 queue/prefill 实测阶段耗时，用于后续路由校准（默认关闭）")
 	)
 	flag.Parse()
@@ -1203,6 +1228,12 @@ func main() {
 	e.kvTokensPerRequest = *kvTokensPerRequest
 	e.baseLatency = time.Duration(*baseLatencyMs) * time.Millisecond
 	e.tpot = time.Duration(*tpotMs) * time.Millisecond
+	if *tpotDuration < 0 {
+		log.Fatal("tpot-duration must be nonnegative")
+	}
+	if *tpotDuration > 0 {
+		e.tpot = *tpotDuration
+	}
 	e.tokensMin = *tokensMin
 	e.tokensMax = *tokensMax
 	e.errorRate = *errorRate
@@ -1217,6 +1248,11 @@ func main() {
 	e.tpotBatchSlope = batchProfile.Slope
 	e.tpotMaxMultiple = batchProfile.MaxMultiple
 	e.prefixCapacity = *prefixCapacity
+	e.unencryptedHTTP2 = *unencryptedHTTP2
+	if *http2MaxStreams < 0 {
+		log.Fatal("http2-max-streams must not be negative")
+	}
+	e.http2MaxStreams = *http2MaxStreams
 	e.prefixHitFactor = *prefixHitFactor
 	e.down.Store(*down)
 
@@ -1232,9 +1268,18 @@ func main() {
 		// 不设 WriteTimeout：流式响应需要长时间保持连接。
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	if *unencryptedHTTP2 {
+		srv.Protocols = new(http.Protocols)
+		srv.Protocols.SetHTTP1(true)
+		srv.Protocols.SetHTTP2(true)
+		srv.Protocols.SetUnencryptedHTTP2(true)
+	}
+	if *http2MaxStreams > 0 {
+		srv.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: *http2MaxStreams}
+	}
 
-	log.Printf("mock backend 启动 node=%s addr=%s model_name=%s base_latency=%dms tpot=%dms queue_threshold=%d error_rate=%.2f tpot_batch_profile=%s threshold=%d slope=%.4f max_multiple=%.2f",
-		*nodeID, *addr, e.metricsModelName(), *baseLatencyMs, *tpotMs, *queueThreshold, *errorRate, e.tpotBatchProfile, e.tpotBatchThreshold, e.tpotBatchSlope, e.tpotMaxMultiple)
+	log.Printf("mock backend 启动 node=%s addr=%s model_name=%s base_latency=%dms tpot=%s queue_threshold=%d error_rate=%.2f tpot_batch_profile=%s threshold=%d slope=%.4f max_multiple=%.2f",
+		*nodeID, *addr, e.metricsModelName(), *baseLatencyMs, e.tpot, *queueThreshold, *errorRate, e.tpotBatchProfile, e.tpotBatchThreshold, e.tpotBatchSlope, e.tpotMaxMultiple)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

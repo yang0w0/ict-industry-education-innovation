@@ -2,12 +2,14 @@ package api
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"maas-smart-gateway/internal/cache"
@@ -148,20 +150,43 @@ func fieldsBool(fields map[string]any, key string) bool {
 	return v
 }
 
+// sseFrameHasVisibleContent validates the complete event and inspects only
+// choices[].delta.content. A single data line is borrowed without copying;
+// multiline events are joined according to SSE semantics.
 func sseFrameHasVisibleContent(frame []byte) bool {
 	var data []byte
-	for _, line := range bytes.Split(frame, []byte("\n")) {
-		line = bytes.TrimSuffix(line, []byte("\r"))
-		if bytes.HasPrefix(line, []byte("data:")) {
-			value := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
-			if len(data) > 0 {
-				data = append(data, '\n')
-			}
-			data = append(data, value...)
+	combined := false
+	for len(frame) > 0 {
+		line := frame
+		if i := bytes.IndexByte(frame, '\n'); i >= 0 {
+			line, frame = frame[:i], frame[i+1:]
+		} else {
+			frame = nil
 		}
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if !bytes.HasPrefix(line, []byte("data:")) {
+			continue
+		}
+		value := bytes.TrimSpace(line[len("data:"):])
+		if data == nil {
+			data = value
+			continue
+		}
+		if !combined {
+			data = append([]byte(nil), data...)
+			combined = true
+		}
+		data = append(data, '\n')
+		data = append(data, value...)
 	}
 	if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
 		return false
+	}
+	if !json.Valid(data) {
+		return false
+	}
+	if visible, handled := sseJSONVisibleContent(data); handled {
+		return visible
 	}
 	var payload struct {
 		Choices []struct {
@@ -174,16 +199,60 @@ func sseFrameHasVisibleContent(frame []byte) bool {
 		return false
 	}
 	for _, choice := range payload.Choices {
-		var text string
-		if json.Unmarshal(choice.Delta.Content, &text) == nil && text != "" {
-			return true
-		}
-		var parts []json.RawMessage
-		if json.Unmarshal(choice.Delta.Content, &parts) == nil && len(parts) > 0 {
+		content := bytes.TrimSpace(choice.Delta.Content)
+		// Unmarshal above has already validated the value. A JSON string
+		// with anything between its quotes decodes to non-empty text; an
+		// array with any element retains the existing visible-parts rule.
+		if len(content) > 2 && (content[0] == '"' ||
+			(content[0] == '[' && len(bytes.TrimSpace(content[1:len(content)-1])) > 0)) {
 			return true
 		}
 	}
 	return false
+}
+
+// sseVisibilityObserver observes event boundaries without buffering delivery.
+// ReadBytes owns each line, so the first data line can be borrowed until the
+// separator; only multi-data events need a bounded private concatenation.
+type sseVisibilityObserver struct {
+	limit    int
+	data     []byte
+	combined bool
+	overflow bool
+}
+
+func (o *sseVisibilityObserver) Observe(line []byte) (bool, time.Time) {
+	if bytes.Equal(line, []byte("\n")) || bytes.Equal(line, []byte("\r\n")) {
+		data, overflow := o.data, o.overflow
+		*o = sseVisibilityObserver{limit: o.limit}
+		if overflow || len(data) == 0 {
+			return false, time.Time{}
+		}
+		at := time.Now()
+		return sseFrameHasVisibleContent(data), at
+	}
+	if o.overflow || !bytes.HasPrefix(line, []byte("data:")) {
+		return false, time.Time{}
+	}
+	if len(line) > o.limit-len(o.data) {
+		o.data = nil
+		o.overflow = true
+		return false, time.Time{}
+	}
+	if o.data == nil {
+		o.data = line
+		return false, time.Time{}
+	}
+	need := len(o.data) + len(line)
+	if !o.combined || need > cap(o.data) {
+		capacity := min(o.limit, max(need, 2*len(o.data)))
+		data := make([]byte, len(o.data), capacity)
+		copy(data, o.data)
+		o.data = data
+		o.combined = true
+	}
+	o.data = append(o.data, line...)
+	return false, time.Time{}
 }
 
 // 缓存状态取值。会写入响应头 X-Cache-Status 与访问日志的 cache_status 字段。
@@ -232,14 +301,73 @@ func l3LatencyMS(elapsed time.Duration) float64 {
 // 单独抽出这个函数是为了让"构造缓存键"与"提取前缀亲和"共用同一份
 // 规范化结果。两处若各自规范化，任何细微差异都会导致同一条请求
 // 在缓存与亲和两个子系统里被当成不同的提示词。
+// normMemo keeps one request's normalized messages for the second reader
+// (cache key, then prefix affinity). Semantic traffic is unique per request,
+// so this is not a cross-request hit cache. The entry only has to survive
+// LookupSemantic, whose budget is 100ms, before Pick hashes the same body.
+const normMemoCap = 4096
+
+var normMemo = struct {
+	sync.Mutex
+	items    map[[32]byte][]byte
+	prefixes map[[32]byte]string
+}{}
+
+// A normalized body is only needed while its handler is running. Deleting an
+// entry cannot invalidate slices already held by concurrent identical requests;
+// another reader can always rebuild the same canonical bytes on a miss.
+func forgetNormalizedMessages(body []byte) {
+	key := sha256.Sum256(body)
+	normMemo.Lock()
+	delete(normMemo.items, key)
+	delete(normMemo.prefixes, key)
+	normMemo.Unlock()
+}
+
 func normalizeMessages(body []byte) ([]byte, error) {
-	var raw struct {
-		Messages json.RawMessage `json:"messages"`
+	return normalizeMessagesWith(body, nil, false)
+}
+
+// normalizeMessagesWith 与 normalizeMessages 相同。haveMessages 为 true 时
+// 直接使用接入层已经解出的 messages，不再把整份请求体解析第二遍。
+func normalizeMessagesWith(body []byte, messages json.RawMessage, haveMessages bool) ([]byte, error) {
+	var key [32]byte
+	if len(body) > 0 {
+		key = sha256.Sum256(body)
+		normMemo.Lock()
+		if cached, ok := normMemo.items[key]; ok {
+			normMemo.Unlock()
+			return cached, nil
+		}
+		normMemo.Unlock()
 	}
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, err
+
+	rawMessages := messages
+	if !haveMessages {
+		var raw struct {
+			Messages json.RawMessage `json:"messages"`
+		}
+		if err := json.Unmarshal(body, &raw); err != nil {
+			return nil, err
+		}
+		rawMessages = raw.Messages
 	}
-	return cache.NormalizeMessages(raw.Messages)
+	normalized, err := cache.NormalizeMessages(rawMessages)
+	if err != nil || len(body) == 0 {
+		return normalized, err
+	}
+
+	normMemo.Lock()
+	if normMemo.items == nil {
+		normMemo.items = make(map[[32]byte][]byte, normMemoCap)
+	}
+	// Keep active readers reusable during overload rather than evicting every
+	// entry at once. A full memo only skips retaining this new result.
+	if len(normMemo.items) < normMemoCap {
+		normMemo.items[key] = normalized
+	}
+	normMemo.Unlock()
+	return normalized, nil
 }
 
 // buildLookup 构造缓存键并执行一次查询。
@@ -255,7 +383,7 @@ func (s *Server) buildLookup(
 		return cache.LookupResult{}, err
 	}
 
-	normalized, err := normalizeMessages(body)
+	normalized, err := normalizeMessagesWith(body, req.Messages, true)
 	if err != nil {
 		return cache.LookupResult{}, err
 	}

@@ -34,6 +34,8 @@ func TestSemanticSpeculationOverlapsSearchAndOwnsCandidate(t *testing.T) {
 		close(started)
 		select {
 		case <-release:
+			// Make the positive elapsed assertion independent of clock resolution.
+			time.Sleep(2 * time.Millisecond)
 			_, _ = io.WriteString(w, `{"results":[{"index":0,"relevance_score":2}]}`)
 		case <-r.Context().Done():
 		}

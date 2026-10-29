@@ -32,6 +32,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -72,6 +73,10 @@ func run() error {
 		blockProfileRate     = flag.Int("block-profile-rate", 0, "阻塞 profile 采样率（纳秒，0=关闭；诊断时通常设为 1）")
 	)
 	flag.Parse()
+	// Keep the existing gateway default while honoring deployment GC tuning.
+	if _, configured := os.LookupEnv("GOGC"); !configured {
+		debug.SetGCPercent(400)
+	}
 
 	if *showVersion {
 		fmt.Println("RouteCache Gateway", version)
@@ -109,7 +114,15 @@ func run() error {
 		cfg.Server.Listen = *listenAddr
 	}
 
-	logger := accesslog.New(os.Stdout, accesslog.ParseLevel(cfg.Logging.Level))
+	// Batch access logs off the request path. accesslog itself stays synchronous;
+	// only the process writer returns before the console syscall.
+	logWriter := newAsyncLogWriter(os.Stdout)
+	defer func() {
+		if err := logWriter.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "gateway access log flush failed: %v\n", err)
+		}
+	}()
+	logger := accesslog.New(logWriter, accesslog.ParseLevel(cfg.Logging.Level))
 
 	// 依赖装配：适配器与选择器都通过接口注入，
 	// 便于替换为动态调度器、或在前后插入缓存编排器。
@@ -120,7 +133,18 @@ func run() error {
 	if cfg.Upstream.ResponseHeaderTimeoutMS > 0 {
 		upstreamHeaderTimeout = time.Duration(cfg.Upstream.ResponseHeaderTimeoutMS) * time.Millisecond
 	}
-	adapter := backend.NewHTTPAdapterWithPool(upstreamHeaderTimeout, cfg.Upstream.MaxIdleConns, cfg.Upstream.MaxIdleConnsPerHost)
+	// Unset pool sizes used to fall through to 512/64. At 5000 RPS a single
+	// HTTP/1.1 upstream finishes more connections than that idle cap can hold,
+	// so the next wave pays a dial on the TTFT tail. Explicit config still wins.
+	idleConns := cfg.Upstream.MaxIdleConns
+	idlePerHost := cfg.Upstream.MaxIdleConnsPerHost
+	if idleConns <= 0 {
+		idleConns = 8192
+	}
+	if idlePerHost <= 0 {
+		idlePerHost = 2048
+	}
+	adapter := backend.NewHTTPAdapterWithHTTP2(upstreamHeaderTimeout, idleConns, idlePerHost, cfg.Upstream.MaxConnsPerHost, cfg.Upstream.UnencryptedHTTP2)
 	handler := api.New(cfg, logger, adapter, routing.NewWeightedRoundRobin())
 	// 记录配置文件路径，使 /admin/reload 能热加载模型拓扑。
 	// 未传 -config 时为空，热加载接口会明确说明不可用，而不是悄悄失败。
@@ -369,6 +393,7 @@ func run() error {
 				FusedCandidates:      l3.FusedCandidates,
 				RerankCandidates:     l3.RerankCandidates,
 				QueryBudget:          time.Duration(l3.QueryBudgetMS) * time.Millisecond,
+				SyncBudget:           time.Duration(l3.SyncBudgetMS) * time.Millisecond,
 				ProfileQueueCapacity: l3.ProfileQueueCapacity,
 				MaxEntries:           l3.MaxEntries,
 				TTL:                  time.Duration(l3.TTLSeconds) * time.Second,
@@ -379,7 +404,7 @@ func run() error {
 				},
 				Embedding:   cache.SemanticServiceOptions{Endpoint: l3.Embedding.Endpoint, Model: l3.Embedding.Model, APIKey: l3.Embedding.APIKey, Timeout: time.Duration(l3.Embedding.TimeoutMS) * time.Millisecond},
 				Reranker:    cache.SemanticServiceOptions{Endpoint: l3.Reranker.Endpoint, Model: l3.Reranker.Model, APIKey: l3.Reranker.APIKey, Timeout: time.Duration(l3.Reranker.TimeoutMS) * time.Millisecond},
-				VectorStore: cache.SemanticVectorStoreOptions{Driver: l3.VectorStore.Driver, Address: l3.VectorStore.Address, Collection: l3.VectorStore.Collection, APIKey: l3.VectorStore.APIKey},
+				VectorStore: cache.SemanticVectorStoreOptions{Driver: l3.VectorStore.Driver, Address: l3.VectorStore.Address, Collection: l3.VectorStore.Collection, APIKey: l3.VectorStore.APIKey, SearchConcurrency: l3.VectorStore.SearchConcurrency},
 				Stage1:      l3Stage1Opts,
 				Tuning:      l3TuningOpts,
 			}
@@ -402,6 +427,9 @@ func run() error {
 		}
 		go orch.RunInvalidationSubscriber(ctx)
 		go orch.RunSemantic(ctx)
+		if err := preheatMissCorpus(cfg, orch, logger); err != nil {
+			return err
+		}
 
 		// 后台定期清理过期条目。L1/L2 都是惰性删除，没有这个清理器时，
 		// 过期条目会一直占着容量，未命中率高的场景下实际可用容量会明显缩水。
@@ -449,6 +477,15 @@ func run() error {
 		// 否则长回答的流式响应会被中途掐断。
 		ReadHeaderTimeout: time.Duration(cfg.Server.ReadHeaderTimeoutMS) * time.Millisecond,
 		Handler:           handler.Handler(),
+	}
+	if cfg.Server.UnencryptedHTTP2 {
+		srv.Protocols = new(http.Protocols)
+		srv.Protocols.SetHTTP1(true)
+		srv.Protocols.SetHTTP2(true)
+		srv.Protocols.SetUnencryptedHTTP2(true)
+	}
+	if cfg.Server.HTTP2MaxConcurrentStreams > 0 {
+		srv.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: cfg.Server.HTTP2MaxConcurrentStreams}
 	}
 
 	api.PrintStartupBanner(cfg, cfg.Server.Listen)
@@ -824,6 +861,7 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 		MaxInflightTokens:         cfg.Routing.Admission.Default.MaxInflightTokens,
 		MaxDecodeStreams:          cfg.Routing.Admission.Default.MaxDecodeStreams,
 		ReservedDecodeStreamsLong: cfg.Routing.Admission.Default.ReservedDecodeStreamsLong,
+		MaxConns:                  cfg.Routing.Admission.Default.MaxConns,
 	}
 	if len(cfg.Routing.Admission.Overrides) > 0 {
 		overrides := make(map[string]routing.AdmissionBudget, len(cfg.Routing.Admission.Overrides))
@@ -834,6 +872,7 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 				MaxInflightTokens:         b.MaxInflightTokens,
 				MaxDecodeStreams:          b.MaxDecodeStreams,
 				ReservedDecodeStreamsLong: b.ReservedDecodeStreamsLong,
+				MaxConns:                  b.MaxConns,
 			}
 		}
 		adm.Overrides = overrides
@@ -842,6 +881,13 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 		adm.Fallback = cfg.Routing.Admission.Fallback
 	}
 	sc.Admission = adm
+	sc.InputIsolation = routing.InputIsolationConfig{
+		Enabled:             cfg.Routing.InputIsolation.Enabled,
+		InputTokenThreshold: cfg.Routing.InputIsolation.InputTokenThreshold,
+		Members:             append([]string(nil), cfg.Routing.InputIsolation.Members...),
+		ReservedSlots:       cfg.Routing.InputIsolation.ReservedSlots,
+		Overflow:            cfg.Routing.InputIsolation.Overflow,
+	}
 
 	// 按后端 × 输出档位公平调度（第 9 项）。
 	fs := routing.DefaultFairShareConfig()
@@ -1270,6 +1316,9 @@ func applyPredictionGuardConfig(sc *routing.Config, c config.RoutingPredictionGu
 	if c.UncertaintyMS > 0 {
 		pg.UncertaintyMS = c.UncertaintyMS
 	}
+	pg.WeightedCostMaxDelta = c.WeightedCostMaxDelta
+	pg.WeightedTPOTMaxRatio = c.WeightedTPOTMaxRatio
+	pg.WeightedInflightMax = c.WeightedInflightMax
 	sc.PredictionGuard = pg
 }
 
@@ -1277,7 +1326,7 @@ func predictionGuardDescription(c routing.PredictionGuardConfig) string {
 	if !c.Enabled {
 		return "off"
 	}
-	return fmt.Sprintf("enabled(mode=%s,window=%d,ttl=%dms,min_samples=%d,q=%.2f,fallback=%.1fms,stale_after=%dms,stale_penalty=%.1fms,uncertainty=%.1fms)", c.Mode, c.WindowSamples, c.WindowTTLMS, c.MinSamples, c.UnderestimateQuantile, c.FallbackUnderestimateMS, c.StaleAfterMS, c.StalePenaltyMS, c.UncertaintyMS)
+	return fmt.Sprintf("enabled(mode=%s,window=%d,ttl=%dms,min_samples=%d,q=%.2f,fallback=%.1fms,stale_after=%dms,stale_penalty=%.1fms,uncertainty=%.1fms,weighted_cost_max_delta=%.4f,weighted_tpot_max_ratio=%.4f,weighted_inflight_max=%d)", c.Mode, c.WindowSamples, c.WindowTTLMS, c.MinSamples, c.UnderestimateQuantile, c.FallbackUnderestimateMS, c.StaleAfterMS, c.StalePenaltyMS, c.UncertaintyMS, c.WeightedCostMaxDelta, c.WeightedTPOTMaxRatio, c.WeightedInflightMax)
 }
 
 // toRoutingWeights 把 M0 的权重结构转成 M7 的权重结构。

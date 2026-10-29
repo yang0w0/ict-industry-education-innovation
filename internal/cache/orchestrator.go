@@ -225,6 +225,12 @@ func (o *Orchestrator) Enabled() bool {
 	return o != nil && o.policy.Enabled
 }
 
+// SemanticEnabled reports whether the optional L3 was constructed. Shadow
+// mode also consumes semantic inputs; callers must not skip it.
+func (o *Orchestrator) SemanticEnabled() bool {
+	return o != nil && o.semantic != nil
+}
+
 // Policy 返回当前策略。
 func (o *Orchestrator) Policy() Policy { return o.policy }
 

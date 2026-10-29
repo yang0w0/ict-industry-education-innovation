@@ -36,6 +36,28 @@
 - 文件名带 `HYPOTHESIS` / `DESIGN` 的是假设与设计，不是结论。
 - **目录名与文件名不代表有效性**：某个实验可能因判据不满足而判 FAIL，也可能只完成信号 / 生命周期检查、性能未评估。要判断结论，读该目录内的报告文件与原始结果，不看名字。
 
+### 引用不在 Git 内的产物时（重要）
+
+本目录下的实验目录，以及仓库根 `tmp/` 下的一次性运行产物，**都不在 Git 跟踪范围内**
+（`tmp/` 见 `.gitignore`，实验目录见 `evidence-index.md:5` 的既有约定：只按路径引用、
+不做 Markdown 链接，以免在干净克隆里形成断链）。
+
+因此在本仓文档中引用这类产物时，一律写成**行内代码路径 + 文字说明**，不要写成
+Markdown 链接。例如：
+
+```text
+`../../tmp/targets50-20261013-5000-retired/aggregate.json`（5000 RPS 最终聚合）
+```
+
+而不是 `[5000 RPS 最终聚合](../../tmp/targets50-20261013-5000-retired/aggregate.json)`。
+
+`tools/structurecheck` 会校验 Markdown 链接是否可达（`tests/structure-gate.ps1` 与 CI 都会跑），
+写成本地路径链接会让结构门禁失败。
+
+2026-10-29 的工作区清理把已展开的实验目录与 `tmp/` 产物归档到工作区
+`archives/workspace-history-20261029-103848.tar.zst`，并在 `historical-reports/retained-files.json`
+登记了保留的可读副本路径。需要复现旧实验时，先按该归档还原对应目录，再按上面的方式引用。
+
 ## 新增一次实验
 
 1. 建目录 `experiments/exp-YYYYMMDD-NN-<主题>[-vN]/`（小写 kebab-case）。

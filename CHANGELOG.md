@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+尚未发布的变更记录在此累积。
+
+## [0.1.0] - 2026-10-29
+
+首个可追溯版本：三层缓存 MaaS 网关的实现基线、
+首字优先调度与尾延迟优化开关、观测与指标补齐、
+以及模块边界协作体系与结构门禁。
+
 ### Added
 
 - **MISS 尾部诊断、同步查询预算、连接准入、输入长度隔离和高频未命中预热**均默认关闭。诊断只记录估算长度、时段、节点、缓存层和未命中原因，以及有真实来源的阶段耗时；不记录提示词或凭据，不用跨进程时钟相减。`cache.l3.sync_budget_ms` 为 0 时仍使用原来的 `query_budget_ms`，20ms 只是实验候选。连接上限复用 429/503/499。长输入池、保留槽和 supplemental 溢出可配置，不固定把长输入交给最慢节点。预热只吃独立语料，不写精确 L1/L2，也不放宽语义围栏。
@@ -49,6 +57,34 @@
 - **M10 评分扩展项接线**（跨 M0/M12）：`β·p95_tpot + γ·预测排队 + uncertainty_weight·(1−confidence)` 的五个配置键。**本轮之前它们在 M0 与 M12 完全缺失**——M7 的 `CapacityConfig` 有字段、`capacityScoreOf` 也读了它们，但**没有任何配置路径能设置**，因此从配置**不可达**。默认值全 0 ⇒ 不配时公式退化成纯 `work/capacity × kv_penalty`。
 
 - **`cache.l2` 的 Redis 连接池与超时接入配置**（跨 M0/M8/M12，修复铁律 6 违规）：`dialTimeout = 2s` / `readTimeout = 500ms` / `TTL = 30min` / `PoolSize = 64` / `MinIdleConns = 2` 此前是 `internal/cache/store_redis.go` 里的硬编码兜底，而 `cache.l2` 只暴露 `redis_addr` / `redis_password` / `redis_db` / `ttl_seconds` / `lock_ttl_seconds` ⇒ 连接池与超时**从配置不可达**。新增四个键 `redis_pool_size` / `redis_min_idle_conns` / `redis_dial_timeout_ms` / `redis_read_timeout_ms`（**一律 0 = 未配置**，负值加载即失败），兜底值下沉到 M8 的 `resolveRedisOptions` 一处 ⇒ **不写新键的旧配置，装配结果与改动前完全一致**；M12 原样传递 0，不预填默认值。`WriteTimeout` 仍与 `ReadTimeout` 同值、不可单独配置；未新增开关、日志字段或后台协程。回归测试：`internal/config/l2_redis_tuning_test.go`、`internal/cache/store_redis_options_test.go`（离线，不连 Redis）。
+
+### Changed
+
+- **修好「本地 Mock 环境下整条 /metrics 采集链完全失效」**（M0/M5/M12/M13）：默认采集口径把「标签必须与 `backend_model` 完全相等」写死在代码里，而本机 Mock 暴露的是 `model_name="mock"`、配置里写的是 `qwen2.5-14b-instruct`，于是**每一条样本都被筛掉**——`metrics_scrape_failed` 每轮刷屏、成功记录 0 次，`routecache_instance_{gpu_usage_ratio,kv_cache_usage_ratio,decode_queue_depth,decoding_tokens}` 四个 gauge 一个都不出现，路由成本模型里权重最大的 gpu 项与 queue / decode_queue 全部退化成「不确定」（归一化 0.5）。修法分两侧，默认行为均保持不变：
+  - M0 新增 `collector.metrics_label_filters`（**留空即沿用历史口径**；条目形如 `model_name=mock`，`*` 表示不加过滤；`Validate` 拒绝空条目与格式非法条目），M5 的 `VLLMAdapter` 据此覆盖标签过滤口径，新增 `(Collector) LabelFilters()` 供诊断。「未配置」与「配置为不过滤」严格区分：默认口径是安全口径（多模型同进程不串负载），不能被一次空配置悄悄关掉；一个合法条目都解析不出来时回落默认口径。
+  - M13 Mock 新增 `-model-name`（默认 `mock`，与历史标签值一致），可把标签对齐配置里的 `backend_model`；`vllm:num_requests_waiting` 由**恒为 0** 改为真实排队数，新增 `vllm:kv_cache_usage_perc`（按 token 容量建模）与 `vllm:num_decoding_tokens`（在途请求待产出的输出 Token 总数，**非官方 vLLM 指标名**，仅用于让 decode_tokens 管道在本地可端到端验证），新增 `-kv-pool-tokens` / `-kv-tokens-per-req` 两个只影响指标读数的参数。**`-base-latency-ms` / `-tpot-ms` / `-queue-threshold` / `-queue-slope-ms` / `-max-queue-delay-ms` / `-max-inflight` 的默认值与语义一字未改**；请求路径唯一改动是把 `Sleep(prefill+queue)` 拆成 `Sleep(queue)`+`Sleep(prefill)`（总时长不变）。
+  - 「未解析到任何 vLLM 指标」的告警文本改为**带上生效的标签过滤口径**——旧文本让排查者只会去查后端暴露了什么，而不会想到是过滤口径把样本筛掉了。
+  - 实测（本机 Mock 120ms/8ms 与 260ms/14ms，`queue-threshold=16`，网关并发 4/20/48）：四个 gauge 全部出现且随负载变化（mock-a 的 `gpu_usage_ratio` 0 → 0.0625 → 0.3125 → 0.8438，`kv_cache_usage` 0 → 0.0156 → 0.0781 → 0.2109，`decode_queue_depth` 0 → 0 → 0 → 9，`decoding_tokens` 0 → 103 → 193 → 875）；打分明细里 `gpu_norm` 由恒 0.5 变为 0.375/0.8438、`queue_norm` 变为 0.4375/0.5625、`contrib_decode_queue` 变为 0.0219/0.0281；**`metrics_scrape_failed` 从每轮刷屏降为 0**。同时保留对照：不配置该字段且标签不一致时仍是 `gpu_norm = queue_norm = 0.5` 且四个 gauge 不出现——证明修正是这次改动带来的。
+
+- 语义缓存验收数据集新增**槽位签名碰撞自检**（`tools/semantic-dataset/validate_dataset.py`）：用与引擎同源的槽位提取器（M8 `extractSlots` 的只读移植）把每句提问归一化成签名，把「签名相同但 `expected_answer_id` 不同」的**跨 pair** 条目判为无效。移植保真度以 `internal/cache/semantic_corpus_audit_test.go` 的 Go 审计为基准（29 组、逐组成员完全一致）。
+- 完成缓存一致性闭环：`models[].cache_revision` 成为版本权威来源；版本切换先安装缓存围栏，拒绝旧在途请求回写；Redis L2 通过 Pub/Sub 定向失效各副本 L1。恢复目标 revision 后 reload 即可安全回滚，并补齐单元与可选真实 Redis 跨副本测试。
+
+- L1 新增有界 TinyLFU 条件准入：推理结果先写 L2，L2 → L1 必须满足近期频率门槛并与 LRU 尾部候选比较；新增可配置开关、最小频率、计数器宽度和老化周期，以及准入/拒绝统计与单元测试。无条件写 L1 保留为显式消融基线。
+
+- 建立 GitHub 仓库基线、工程目录、AI 协作规则、跨设备路径规范、配置模板与交付材料归档。
+
+- 按 `docs/governance/project-standards.md` 与 `docs/governance/path-and-naming-standard.md` 归置目录与命名：配置目录 `configs/` 归并为 `config/`；Mock 后端由 `cmd/mock-backend/` 移入 `services/mock-backend/`；看板 JSON 归入 `deploy/grafana/dashboards/`；初赛报告模板移入 `tools/documents/templates/`；`tests/` 下 PowerShell 脚本统一改为小写 kebab-case。
+- 网关 `-config` 改为仓库相对路径优先：优先使用 `MAAS_GATEWAY_PROJECT_ROOT`，未设置时从 `bin/` 中的可执行文件位置推导项目根，最后在运行时解析为绝对路径。
+- 历史且不兼容当前网关的配置 schema 移至 `docs/architecture/config-schema-planned-v0.yaml`；架构决策记录统一为 `docs/architecture/2026-09-22-competition-plan-alignment.md`。
+- 用户面向的文档命令与仓库内引用改为相对项目根的可移植路径；项目外工具、模型和制品根才要求环境变量提供绝对路径。
+- 压测工具 `-out-dir` / `-csv` / `-trace` / `-trace-out` 统一落到 `MAAS_GATEWAY_ARTIFACTS_ROOT` 或可执行文件同级的 `artifacts` 绝对目录，不再写入当前工作目录。
+- `deploy/docker-compose.yml` 的构建上下文与仓库内挂载源改为相对 Compose 文件位置解析，不再要求每台设备填写仓库绝对路径；`Dockerfile` 与启动脚本的构建目标改用 Go 模块路径 `maas-smart-gateway/...`。
+- `go.mod` 的 `go` 指令由 `1.27.1` 放宽为 `1.27`：补丁版本不引入语言特性，钉死补丁会让装有 1.27.0 的机器直接拒绝编译。
+- 仓库卫生 CI 增加必需文件清单校验，并新增一条检查：源码、脚本、编排与运行配置中出现本机盘符绝对路径或用户家目录时直接失败。
+- 14 个代表性源码文件顶部加入「模块边界声明」头注释（模块 ID / 职责 / 允许与禁止的改动范围 / 接口文档路径 / 改接口需同步哪份文档），让直接打开源码的人也能看到边界与契约入口。
+- `docs/README.md` 文档地图增加 `INTERFACES.md` 与 `interfaces/`，并写明协作方式：只改自己模块时读本模块接口文档 + 总纲，不要通读其他模块源码。
+- CI 从 4 步增至 5 步：新增 `Set up Go`（`go-version-file: go.mod`，避免 CI 与本机两套 Go 版本）与「结构校验」步；必需文件清单从 18 项增至 21 项（加入 `docs/INTERFACES.md`、`tests/structure-gate.ps1`、`tools/structurecheck/main.go`）。
+- `tests/README.md`、`deploy/README.md`、`tools/README.md` 顶部补模块边界声明；`tools/README.md` 增补结构校验的用法。
 
 ### Fixed
 
@@ -117,23 +153,6 @@
   - 四项权重默认 **0（关闭）**，此时成本分与选点与改动前逐位一致（三个回归测试守着）。
   - 实测：本机 Mock 暴露不到 TPOT 指标，llama.cpp b11050 不暴露 KV Cache 使用率与当前生成 Token 数；这两类「引擎不提供」按预期单列，不计入既有「指标有效率 > 99%」口径（decode 字段单独统计）。
 
-### Changed
-
-- **修好「本地 Mock 环境下整条 /metrics 采集链完全失效」**（M0/M5/M12/M13）：默认采集口径把「标签必须与 `backend_model` 完全相等」写死在代码里，而本机 Mock 暴露的是 `model_name="mock"`、配置里写的是 `qwen2.5-14b-instruct`，于是**每一条样本都被筛掉**——`metrics_scrape_failed` 每轮刷屏、成功记录 0 次，`routecache_instance_{gpu_usage_ratio,kv_cache_usage_ratio,decode_queue_depth,decoding_tokens}` 四个 gauge 一个都不出现，路由成本模型里权重最大的 gpu 项与 queue / decode_queue 全部退化成「不确定」（归一化 0.5）。修法分两侧，默认行为均保持不变：
-  - M0 新增 `collector.metrics_label_filters`（**留空即沿用历史口径**；条目形如 `model_name=mock`，`*` 表示不加过滤；`Validate` 拒绝空条目与格式非法条目），M5 的 `VLLMAdapter` 据此覆盖标签过滤口径，新增 `(Collector) LabelFilters()` 供诊断。「未配置」与「配置为不过滤」严格区分：默认口径是安全口径（多模型同进程不串负载），不能被一次空配置悄悄关掉；一个合法条目都解析不出来时回落默认口径。
-  - M13 Mock 新增 `-model-name`（默认 `mock`，与历史标签值一致），可把标签对齐配置里的 `backend_model`；`vllm:num_requests_waiting` 由**恒为 0** 改为真实排队数，新增 `vllm:kv_cache_usage_perc`（按 token 容量建模）与 `vllm:num_decoding_tokens`（在途请求待产出的输出 Token 总数，**非官方 vLLM 指标名**，仅用于让 decode_tokens 管道在本地可端到端验证），新增 `-kv-pool-tokens` / `-kv-tokens-per-req` 两个只影响指标读数的参数。**`-base-latency-ms` / `-tpot-ms` / `-queue-threshold` / `-queue-slope-ms` / `-max-queue-delay-ms` / `-max-inflight` 的默认值与语义一字未改**；请求路径唯一改动是把 `Sleep(prefill+queue)` 拆成 `Sleep(queue)`+`Sleep(prefill)`（总时长不变）。
-  - 「未解析到任何 vLLM 指标」的告警文本改为**带上生效的标签过滤口径**——旧文本让排查者只会去查后端暴露了什么，而不会想到是过滤口径把样本筛掉了。
-  - 实测（本机 Mock 120ms/8ms 与 260ms/14ms，`queue-threshold=16`，网关并发 4/20/48）：四个 gauge 全部出现且随负载变化（mock-a 的 `gpu_usage_ratio` 0 → 0.0625 → 0.3125 → 0.8438，`kv_cache_usage` 0 → 0.0156 → 0.0781 → 0.2109，`decode_queue_depth` 0 → 0 → 0 → 9，`decoding_tokens` 0 → 103 → 193 → 875）；打分明细里 `gpu_norm` 由恒 0.5 变为 0.375/0.8438、`queue_norm` 变为 0.4375/0.5625、`contrib_decode_queue` 变为 0.0219/0.0281；**`metrics_scrape_failed` 从每轮刷屏降为 0**。同时保留对照：不配置该字段且标签不一致时仍是 `gpu_norm = queue_norm = 0.5` 且四个 gauge 不出现——证明修正是这次改动带来的。
-
-- 语义缓存验收数据集新增**槽位签名碰撞自检**（`tools/semantic-dataset/validate_dataset.py`）：用与引擎同源的槽位提取器（M8 `extractSlots` 的只读移植）把每句提问归一化成签名，把「签名相同但 `expected_answer_id` 不同」的**跨 pair** 条目判为无效。移植保真度以 `internal/cache/semantic_corpus_audit_test.go` 的 Go 审计为基准（29 组、逐组成员完全一致）。
-- 完成缓存一致性闭环：`models[].cache_revision` 成为版本权威来源；版本切换先安装缓存围栏，拒绝旧在途请求回写；Redis L2 通过 Pub/Sub 定向失效各副本 L1。恢复目标 revision 后 reload 即可安全回滚，并补齐单元与可选真实 Redis 跨副本测试。
-
-- L1 新增有界 TinyLFU 条件准入：推理结果先写 L2，L2 → L1 必须满足近期频率门槛并与 LRU 尾部候选比较；新增可配置开关、最小频率、计数器宽度和老化周期，以及准入/拒绝统计与单元测试。无条件写 L1 保留为显式消融基线。
-
-- 建立 GitHub 仓库基线、工程目录、AI 协作规则、跨设备路径规范、配置模板与交付材料归档。
-
-### Fixed
-
 - **采集失败告警的去重被成功路径清空**（M5）：旧行为是「HTTP 200 就清除去重状态」，于是「取到响应但一个字段都没解析出来」这类失败**每轮都重新告警**（实测 5 秒一条），与接口文档「禁止每次失败都打、用去重后的 `logOnce`」直接冲突。现在只有真正解析出字段并写入信号才清除去重状态。告警语义未变，变的是频次。
 - 添加代码所有者、Issue 表单、仓库卫生 CI、相对路径优先的本地开发说明和文档工具固定依赖清单。
 - 合入 RouteCache Gateway 实现（提交 `cd78c7b` + `1837d9b`）：网关入口、Mock 后端、多级缓存、动态路由、前缀亲和、可观测性、限流与重试，以及压测工具和三套验证脚本。
@@ -145,23 +164,6 @@
 - 新增 `tools/README.md` 工具模块说明，并在 `tools/structurecheck`、`deploy/README.md`、`tests/README.md` 顶部补「模块边界声明」头。
 - 建立 D1–D11 契约偏差审计记录，后续修复状态与处置依据统一维护在 `docs/INTERFACES.md`。
 
-### Changed
-
-- 按 `docs/governance/project-standards.md` 与 `docs/governance/path-and-naming-standard.md` 归置目录与命名：配置目录 `configs/` 归并为 `config/`；Mock 后端由 `cmd/mock-backend/` 移入 `services/mock-backend/`；看板 JSON 归入 `deploy/grafana/dashboards/`；初赛报告模板移入 `tools/documents/templates/`；`tests/` 下 PowerShell 脚本统一改为小写 kebab-case。
-- 网关 `-config` 改为仓库相对路径优先：优先使用 `MAAS_GATEWAY_PROJECT_ROOT`，未设置时从 `bin/` 中的可执行文件位置推导项目根，最后在运行时解析为绝对路径。
-- 历史且不兼容当前网关的配置 schema 移至 `docs/architecture/config-schema-planned-v0.yaml`；架构决策记录统一为 `docs/architecture/2026-09-22-competition-plan-alignment.md`。
-- 用户面向的文档命令与仓库内引用改为相对项目根的可移植路径；项目外工具、模型和制品根才要求环境变量提供绝对路径。
-- 压测工具 `-out-dir` / `-csv` / `-trace` / `-trace-out` 统一落到 `MAAS_GATEWAY_ARTIFACTS_ROOT` 或可执行文件同级的 `artifacts` 绝对目录，不再写入当前工作目录。
-- `deploy/docker-compose.yml` 的构建上下文与仓库内挂载源改为相对 Compose 文件位置解析，不再要求每台设备填写仓库绝对路径；`Dockerfile` 与启动脚本的构建目标改用 Go 模块路径 `maas-smart-gateway/...`。
-- `go.mod` 的 `go` 指令由 `1.27.1` 放宽为 `1.27`：补丁版本不引入语言特性，钉死补丁会让装有 1.27.0 的机器直接拒绝编译。
-- 仓库卫生 CI 增加必需文件清单校验，并新增一条检查：源码、脚本、编排与运行配置中出现本机盘符绝对路径或用户家目录时直接失败。
-- 14 个代表性源码文件顶部加入「模块边界声明」头注释（模块 ID / 职责 / 允许与禁止的改动范围 / 接口文档路径 / 改接口需同步哪份文档），让直接打开源码的人也能看到边界与契约入口。
-- `docs/README.md` 文档地图增加 `INTERFACES.md` 与 `interfaces/`，并写明协作方式：只改自己模块时读本模块接口文档 + 总纲，不要通读其他模块源码。
-- CI 从 4 步增至 5 步：新增 `Set up Go`（`go-version-file: go.mod`，避免 CI 与本机两套 Go 版本）与「结构校验」步；必需文件清单从 18 项增至 21 项（加入 `docs/INTERFACES.md`、`tests/structure-gate.ps1`、`tools/structurecheck/main.go`）。
-- `tests/README.md`、`deploy/README.md`、`tools/README.md` 顶部补模块边界声明；`tools/README.md` 增补结构校验的用法。
-
-### Fixed
-
 - 修正语义缓存验收语料的一处**内部矛盾**：`unit` 类别锚点 `unit-l1-ttl` 的 hard negative「L1 的 TTL 是 30 分钟」被折算成 1800 秒，与 `cache-layer` 类别锚点 `cl-l2-ttl` 的 hard negative「L1 缓存 TTL 是 1800 秒」归一化后槽位签名逐字相同，门禁按顺序回放时后者命中前者，产生 1 个假阳性并同时打掉 FPR / Precision / hard-negative / 内容层错答四项门槛；该条改为量级变异「L1 的 TTL 是 300 秒」（改内容源后重新生成，不手工改 JSONL），unit 轴 18 条 hard negative 全部复查无撞车。修正前的 576 行语料保留为 `data/semantic-cache/echo32-acceptance-before-unitfix-20260924.jsonl` 作审计追溯。复验后门禁六项全过。
 - 完成 D1–D11 契约偏差修复：补齐配置样例、统一 Go module 命名、记录实例错误、规范 GPU 比例指标与缓存状态枚举、修正上下文预算单位和默认值说明，并统一 Mock 容量参数为 `queue-threshold=16` / `max-inflight=200`；相关看板、脚本、测试和接口文档同步更新。
 - 修正文档联系表工具在归档后的默认制品目录，并拒绝相对输入路径。
@@ -171,3 +173,4 @@
 - 修正 PowerShell `Start-Process` 在项目路径含空格、中文或括号时拆分 `-config`、CSV 和模型路径的问题。
 - 补回 README 中被覆盖掉的「跨设备路径规则」章节，并补齐被误删的环境变量说明。
 - 清理误入版本库的 Python 编译产物 `tools/documents/__pycache__/`。
+

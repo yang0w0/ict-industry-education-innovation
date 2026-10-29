@@ -75,9 +75,9 @@ F5 的 load.csv 逐行记录 trace_index、cache_status、cache_layer、answer_f
 
 1097 条命中逐行清单含 CSV 行下标、trace_index、最近前序请求下标、system/prompt SHA-256、max_tokens、缓存层标签、答案指纹和相同性判断。提示词明文没有输出。
 
-- [1097 条命中逐行核对表](../tmp/project-journey-audit-20260929/cache-hit-audit.csv)
-- [逐行核对汇总及原始输入哈希](../tmp/project-journey-audit-20260929/cache-hit-audit.json)
-- [可重复运行的只读核对脚本](../tmp/project-journey-audit-20260929/audit_cache_hits.py)
+- `../tmp/project-journey-audit-20260929/cache-hit-audit.csv`（1097 条命中逐行核对表）
+- `../tmp/project-journey-audit-20260929/cache-hit-audit.json`（逐行核对汇总及原始输入哈希）
+- `../tmp/project-journey-audit-20260929/audit_cache_hits.py`（可重复运行的只读核对脚本）
 
 逐行表的相同性检查全为 true。HIT 位于轨迹下标 53 至 2439。审计产物只读取两个原始实验文件：冻结轨迹和原始 load CSV；哈希在 JSON 汇总中记录。
 

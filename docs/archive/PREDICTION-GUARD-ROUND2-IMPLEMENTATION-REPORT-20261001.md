@@ -23,10 +23,10 @@
 
 可复算文件：
 
-- [归因报告](../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/offline-attribution/OFFLINE-ATTRIBUTION-REPORT.md)
-- [逐请求逐候选 CSV](../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/offline-attribution/mild-heterogeneity-candidate-attribution.csv)
-- [尾部同索引对照 CSV](../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/offline-attribution/same-index-A-B-tail-comparisons.csv)
-- [复算脚本](../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/offline-attribution/analyze_offline_attribution.py)
+- `../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/offline-attribution/OFFLINE-ATTRIBUTION-REPORT.md`（归因报告）
+- `../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/offline-attribution/mild-heterogeneity-candidate-attribution.csv`（逐请求逐候选 CSV）
+- `../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/offline-attribution/same-index-A-B-tail-comparisons.csv`（尾部同索引对照 CSV）
+- `../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/offline-attribution/analyze_offline_attribution.py`（复算脚本）
 
 ## 2. 生命周期修复
 
@@ -52,7 +52,7 @@
 
 ## 5. 身份、回滚与下一步
 
-当前快照见 [identity manifest](../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/offline-attribution/current-identity-20261001.json)：HEAD=`33759ea95107280f7af56107a772db1221a22a48`，工作树 dirty（79 条状态项），没有提交、推送、重置或回退。Go 工具链为 `E:\竞赛\tools\go127\bin\go.exe` / go1.27.1 windows/amd64。Gateway 和 mock binary、HTTP 配置、源码 SHA256 均记录于清单。
+当前快照见 `../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/offline-attribution/current-identity-20261001.json`（identity manifest）：HEAD=`33759ea95107280f7af56107a772db1221a22a48`，工作树 dirty（79 条状态项），没有提交、推送、重置或回退。Go 工具链为 `E:\竞赛\tools\go127\bin\go.exe` / go1.27.1 windows/amd64。Gateway 和 mock binary、HTTP 配置、源码 SHA256 均记录于清单。
 
 回滚本轮代码需整体回滚 registry identity generation、scheduler/prediction residual identity key、API completion capture 及对应契约/测试文件的本轮差异；该操作会恢复跨 backend 替换复用旧误差窗口的风险。没有新增需要关闭的性能开关或更改全局默认。历史脏改动不应一并回滚。
 

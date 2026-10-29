@@ -72,8 +72,8 @@
 ## 6. 证据和状态分类
 
 - 冻结清单 SHA256：`be04ffb1405625dd38454375bf0c1dafb8ac212d1151859ede2cd8b680534bb3`；完整结果 SHA256：`b5d5d872d3c3d18321abe95ceca047f89338634e68f8a8787b368c3cf5fd818a`。
-- [冻结身份](../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/pre-run-freeze.json) · [18-run 完整指标](../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/diagnostic-results.json) · [完整性摘要](../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/post-run-integrity.json) · [逐请求原始结果](../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/raw/)
-- [第一批阶段错位原始结果](../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001/raw/) 和 [第二批只修残差、未修路由训练阶段的结果](../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-CORRECTED/raw/) 均保留，不用于本轮 guard 有效性结论。
+- `../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/pre-run-freeze.json`（冻结身份） · `../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/diagnostic-results.json`（18-run 完整指标） · `../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/post-run-integrity.json`（完整性摘要） · `../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-FIRSTVISIBLE/raw/`（逐请求原始结果）
+- `../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001/raw/`（第一批阶段错位原始结果） 和 `../../experiments/PREDICTION-GUARD-DIAGNOSTIC-20261001-CORRECTED/raw/`（第二批只修残差、未修路由训练阶段的结果） 均保留，不用于本轮 guard 有效性结论。
 
 - **代码实现**：流式 M7 TTFT/Decode 训练和残差统一 first-visible；guard 开关/算法参数不变。
 - **正确性通过**：Go/vet、M7 单测、结构门禁、配置校验、18 次双后端 HTTP 全面有效性门。

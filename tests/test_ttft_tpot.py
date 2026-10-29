@@ -5,16 +5,17 @@ TTFT & TPOT 性能测试脚本
 """
 
 import json
+import os
 import subprocess
 import time
 import urllib.request
 from pathlib import Path
 from datetime import datetime
 
-# 配置路径
-ROOT = Path(r'E:\竞赛\ict-industry-education-innovation-develop')
+# 项目根从脚本自身位置推导，不依赖当前工作目录，也不写死本机盘符。
+ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / 'bin'
-OUT = Path(r'E:\竞赛\test_results')
+OUT = Path(os.environ.get('MAAS_GATEWAY_ARTIFACTS_ROOT') or (ROOT / 'artifacts')) / 'test_ttft_tpot'
 OUT.mkdir(parents=True, exist_ok=True)
 
 # 进程管理

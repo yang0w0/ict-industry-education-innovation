@@ -3,19 +3,22 @@
 TTFT & TPOT 性能测试 - 修复版
 使用 config.test-l1l2.yaml (L1+L2 缓存, 禁用 L3)
 """
+import os
 import subprocess
 import time
 import json
 import sys
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).parent / "ict-industry-education-innovation-develop"
+# 项目根从脚本自身位置推导（脚本在 <root>/tests/ 下），不依赖当前工作目录。
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BIN_DIR = PROJECT_ROOT / "bin"
 CONFIG_DIR = PROJECT_ROOT / "config"
 LOADGEN = BIN_DIR / "loadgen.exe"
 GATEWAY = BIN_DIR / "gateway.exe"
 MOCK = BIN_DIR / "mock-backend.exe"
-OUT = Path("test-results-fixed")
+OUT = Path(os.environ.get("MAAS_GATEWAY_ARTIFACTS_ROOT") or (PROJECT_ROOT / "artifacts")) / "test_ttft_tpot_fixed"
+OUT.mkdir(parents=True, exist_ok=True)
 
 def run_test(label, config_file, rps=50, duration=30):
     """运行单次测试"""

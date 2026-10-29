@@ -28,8 +28,7 @@ UNITS = 512
 FAST_BASE_MS = 438
 SLOW_BASE_MS = 876
 TPOT_NS = 9_500_000
-TRACE_COUNT = 9000
-OFFERED_RPS = 150
+TRACE_COUNT = 20000
 WARM_COUNT = 256
 
 
@@ -39,8 +38,8 @@ def evidence_root() -> Path:
         path = Path(raw)
         if not path.is_absolute():
             raise SystemExit("MAAS_GATEWAY_ARTIFACTS_ROOT must be absolute")
-        return path / "tail-opt-20261029"
-    return ROOT.parent / "tail-opt-20261029"
+        return path / "tail-opt-closed-60s"
+    return ROOT.parent / "tail-opt-closed-60s"
 
 
 def run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None, log: Path | None = None) -> None:
@@ -188,7 +187,8 @@ def load_trace_classes(path: Path) -> dict[int, str]:
 
 def summarize(csv_path: Path, classes: dict[int, str]) -> dict:
     rows = list(csv.DictReader(csv_path.open(encoding="utf-8", newline="")))
-    measured = [row for row in rows if row.get("warmup") != "true"]
+    sent = [row for row in rows if row.get("request_state") != "outside_send_window"]
+    measured = [row for row in sent if row.get("warmup") != "true"]
     success = [row for row in measured if row.get("request_state") == "completed" and row.get("status_code") == "200"]
     failed = [row for row in measured if row not in success]
 
@@ -258,6 +258,7 @@ def summarize(csv_path: Path, classes: dict[int, str]) -> dict:
     started = [row.get("started_at") or "" for row in measured if row.get("started_at")]
     return {
         "rows": len(rows),
+        "outside_send_window": len(rows) - len(sent),
         "measured": len(measured),
         "success": len(success),
         "failed": len(failed),
@@ -266,6 +267,8 @@ def summarize(csv_path: Path, classes: dict[int, str]) -> dict:
         "status": codes,
         "nodes": nodes,
         "all": pack(success),
+        "miss": pack([row for row in success if row.get("cache_status") == "MISS"]),
+        "hit": pack([row for row in success if row.get("cache_status") in {"HIT", "MERGED"}]),
         "new": pack([row for row in success if row.get("kind") == "new"]),
         "repeat": pack([row for row in success if row.get("kind") != "new"]),
         "input_buckets": buckets,
@@ -295,17 +298,31 @@ def main() -> None:
     run(["go", "build", "-o", str(bindir / "mock.exe"), "./services/mock-backend"], ROOT, env)
     run(["go", "build", "-o", str(bindir / "loadgen.exe"), "./tools/loadgen"], ROOT, env)
 
-    scale = args.seconds / 60
-    measured_count = max(1, int(TRACE_COUNT * scale))
+    measured_count = TRACE_COUNT if args.seconds == 60 else max(1, int(TRACE_COUNT * args.seconds / 60))
     warm_path = out / "warm.jsonl"
     measured_path = out / "measured.jsonl"
     common = [str(bindir / "loadgen.exe"), "-model", MODEL, "-repeat-mode", "semantic", "-repeat-ratio", "0.5",
               "-dataset-size", "64", "-max-tokens", str(UNITS), "-input-length-mix", "alternating",
-              "-trace-seed", "20261029", "-rps", str(OFFERED_RPS), "-warmup", "0", "-duration", f"{args.seconds}s"]
-    run(common + ["-trace-count", str(WARM_COUNT), "-trace-out", str(warm_path)], ROOT, env, out / "warm-generate.log")
-    run(common + ["-trace-count", str(measured_count), "-trace-out", str(measured_path)], ROOT, env, out / "measured-generate.log")
+              "-rps", "0", "-warmup", "0", "-duration", f"{args.seconds}s"]
+    run(common + ["-trace-seed", "20261030", "-trace-count", str(WARM_COUNT), "-trace-out", str(warm_path)], ROOT, env, out / "warm-generate.log")
+    run(common + ["-trace-seed", "20261029", "-trace-count", str(measured_count), "-trace-out", str(measured_path)], ROOT, env, out / "measured-generate.log")
     renumber_trace(warm_path)
     renumber_trace(measured_path)
+    warm_rows = [json.loads(line) for line in warm_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    warm_rows = [row for row in warm_rows if row.get("kind") == "repeat"]
+    for number, row in enumerate(warm_rows, start=1):
+        row["i"] = number
+    warm_path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in warm_rows), encoding="utf-8")
+    warm_keys = {(row.get("prompt"), row.get("system")) for row in warm_rows}
+    leaked = 0
+    for line in measured_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if row.get("kind") == "new" and (row.get("prompt"), row.get("system")) in warm_keys:
+            leaked += 1
+    if leaked:
+        raise SystemExit(f"measured new prompts were warmed as identical text: {leaked}")
     classes = load_trace_classes(measured_path)
 
     arms = [
@@ -318,6 +335,9 @@ def main() -> None:
     protocol = {
         "seconds_requested": args.seconds,
         "long_mode_started": args.seconds != 60,
+        "mode": "closed_loop_send_window",
+        "send_seconds": args.seconds,
+        "drain_seconds": 30,
         "concurrency": 1000,
         "nodes": ["fast", "slow", "fast", "slow"],
         "base_latency_ms": [FAST_BASE_MS, SLOW_BASE_MS, FAST_BASE_MS, SLOW_BASE_MS],
@@ -370,8 +390,8 @@ def main() -> None:
                 started = time.time()
                 measured_csv = arm_dir / "measured" / "requests.csv"
                 run([str(bindir / "loadgen.exe"), "-trace", str(measured_path), "-url", f"http://{listen}", "-key", KEY,
-                     "-model", MODEL, "-concurrency", "1000", "-connection-warm", "256", "-dial-concurrency", "64",
-                     "-request-timeout", "180s", "-drain", "30s",
+                     "-model", MODEL, "-concurrency", "1000", "-connection-warm", "1000", "-dial-concurrency", "128",
+                     "-trace-send-for", f"{args.seconds}s", "-drain", "30s", "-request-timeout", "60s",
                      "-label", arm["name"], "-out-dir", str(arm_dir / "measured"), "-csv", str(measured_csv)],
                     ROOT, env, arm_dir / "measured.log")
                 elapsed = time.time() - started

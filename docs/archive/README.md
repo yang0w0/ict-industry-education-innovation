@@ -28,11 +28,19 @@
 | `SSE-FRAMING-FIX-READINESS.md` | 未标注 | SSE-Framing-Fix Readiness | 就绪性评估 |
 | `STREAMING-SINGLEFLIGHT-READINESS-REPORT.md` | 未标注 | Streaming Singleflight Readiness Report | 就绪性评估 |
 | `STREAMING-SINGLEFLIGHT-IMPLEMENTATION-REPORT.md` | 未标注 | Streaming Singleflight Implementation Report | 实施报告 |
+| `L3-STREAMING-PERFORMANCE-AUDIT.md` | 2026-10-10 | L3 流式性能审计 | 性能审计 |
+| `L3为什么是负提升-分析报告.md` | 未标注 | L3 为什么是负提升 — 分析报告 | 归因分析 |
+| `测试总结报告.md` | 未标注 | 测试总结报告 | 阶段总结 |
+| `项目整理完成总结.md` | 未标注 | 项目整理完成总结 | 整理总结 |
+| `如何推送到GitHub.md` | 未标注 | 如何推送到 GitHub | 操作指引 |
 
 说明：
 
 - 「日期」只取文件名或原文标题中**明确写出**的日期；未标注的保留为「未标注」，不推测。
 - 「性质」按标题与目录位置归类，仅用于检索，不代表结论有效性。**不要用文件名判断报告结论是否仍然成立**——各报告的口径以其自身正文与最新交付文档为准。
+- 2026-10-29 补迁入 5 份此前仍平铺在仓库根的过程报告（`L3-STREAMING-PERFORMANCE-AUDIT.md`、
+  `L3为什么是负提升-分析报告.md`、`测试总结报告.md`、`项目整理完成总结.md`、`如何推送到GitHub.md`），
+  迁入只修正因路径变化失效的相对链接，**未改写任何结论**。
 
 ## 相关证据
 

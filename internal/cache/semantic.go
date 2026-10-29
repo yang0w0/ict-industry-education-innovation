@@ -2038,10 +2038,34 @@ func generationScope(p GenerationParams) string {
 	b, _ := json.Marshal(p)
 	return ShortHash(string(b), 32)
 }
+// semanticRecordKey 是「一道题」的身份，而不是「一段原文」的身份。
+//
+// 判定链路的**每一步**都已经用规范身份而不是原文：
+//   - embedding 的 singleflight 键、rerank 记忆键：semanticModelQuestion
+//   - 槽位与安全问句：semanticSafetyQuestion
+//   - 命中后的目标一致性复核：topic / count / ordinal / maximum 四元组
+//
+// 唯独**存储身份**用的是原文加答案字节，于是同一道题的不同改写被存成互不相干
+// 的多条记录，每条自带一份答案。后果是 top-1 / top-2 的 margin 门把它们当成
+// 「两个不同的答案在竞争」——2026-10-29 的预热组里 2610 条重复请求有 1251 条
+// 死在 low_margin，占全部重复未命中的 47.9%，而这些竞争者其实是同一道题。
+//
+// 这里让存储身份与判定身份对齐：同一道题只留一条记录。
+//
+// maximum（「控制在三条以内」）是**主张范围**，必须留在身份里：它与「要三个要点」
+// 不是同一个主张，而目标一致性复核会把二者判为不匹配。若不区分，一条「以内」
+// 记录会覆盖一条普通记录，把后来的普通请求全部打成 target_mismatch。
+func semanticRecordKey(e semanticEntry) string {
+	key := semanticModelQuestion(e.Question)
+	if summary, ok := semanticSummaryRequest(e.Question); ok && summary.maximum {
+		key += "\x00maximum"
+	}
+	return key
+}
+
 func semanticID(e semanticEntry) string {
 	h := sha256.New()
-	_, _ = h.Write([]byte(e.TenantScope + e.ModelScope + e.RevisionScope + e.KnowledgeScope + e.ConstraintScope + e.PromptScope + e.Question + e.Evidence))
-	_, _ = h.Write(e.Value)
+	_, _ = h.Write([]byte(e.TenantScope + e.ModelScope + e.RevisionScope + e.KnowledgeScope + e.ConstraintScope + e.PromptScope + semanticRecordKey(e) + e.Evidence))
 	id := hex.EncodeToString(h.Sum(nil))
 	// Qdrant point IDs accept UUIDs (or integers), not arbitrary hashes.
 	return id[:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:32]

@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 import urllib.request
@@ -122,6 +123,13 @@ def stop(proc):
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument("--seconds",type=int,default=60); ap.add_argument("--allow-long",action="store_true")
     ap.add_argument("--arms",default="weighted_off,first_off,diagnostic,isolation,admission,l3_on,budget20,preheat,combined")
+    # --binaries 用已构建好的可执行文件代替现场构建。修复前/修复后的对照必须各自
+    # 使用**对应**的二进制，否则「修复带来的差异」就分不清是源码差异还是构建差异。
+    ap.add_argument("--binaries",default="")
+    # 开环发压：给一条固定的到达速率（req/s）。轨迹内容、顺序、种子一个都不改，
+    # 只把轨迹里的 at_ms 从"背靠背"（全 0）改成固定间隔，于是到达率与系统快慢无关。
+    # 0 = 保持原来的背靠背闭环（由并发数决定负载）。
+    ap.add_argument("--rps",type=float,default=0.0)
     args=ap.parse_args()
     if args.seconds<=0 or (args.seconds!=60 and not args.allow_long): raise SystemExit("Non-minute runs require --allow-long")
     parent=Path(os.environ.get("MAAS_GATEWAY_ARTIFACTS_ROOT",str(ROOT.parent)))
@@ -135,8 +143,17 @@ def main():
         save(out / "status.json",fields); print(json.dumps(fields),flush=True)
     status(phase="building",directory=str(out))
     binaries=out / "bin";binaries.mkdir()
-    for name,target in [("gateway","./cmd/gateway"),("mock","./services/mock-backend"),("loadgen","./tools/loadgen")]:
-        base.run(["go","build","-o",str(binaries/(name+".exe")),target],ROOT,env,out/(name+"-build.log"))
+    if args.binaries:
+        supplied=Path(args.binaries)
+        if not supplied.is_absolute(): raise SystemExit("--binaries must be absolute")
+        for name in ("gateway.exe","mock.exe","loadgen.exe"):
+            src=supplied/name
+            if not src.exists(): raise SystemExit(f"missing prebuilt binary: {src}")
+            shutil.copy2(src,binaries/name)
+        save(out/"binaries-source.json",dict(source=str(supplied),supplied=True))
+    else:
+        for name,target in [("gateway","./cmd/gateway"),("mock","./services/mock-backend"),("loadgen","./tools/loadgen")]:
+            base.run(["go","build","-o",str(binaries/(name+".exe")),target],ROOT,env,out/(name+"-build.log"))
     trace=out/"measured.jsonl"; training=out/"training.jsonl"; warm=out/"warm.jsonl"
     dataset_size=max(64,(max(20000,args.seconds*300)+1599)//1600)
     def generate(path,seed,count):
@@ -160,23 +177,36 @@ def main():
     intents=sorted({x[0] for x in picks}); split=set(intents[:len(intents)//2])
     warm_rows=[r for (i,c),r in picks.items() if i in split]
     frequency=Counter(x["intent_id"] for x in train)
-    extra_rows=[r for (i,c),r in picks.items() if i not in split and frequency[i]>=3]
+    # 预热语料只取**训练历史**里频次达标的意图，且按历史频次降序排列：
+    # 上限（cache.l3.miss_conversion.max_preheat）截断时保留的是真正热的那些，
+    # 而不是文件顺序里的任意一批。正式轨迹的文本已经在上面的 eval_text 里排除了。
+    extra_rows=sorted([r for (i,c),r in picks.items() if i not in split and frequency[i]>=3],
+                      key=lambda r:(-frequency[r["intent_id"]],r["intent_id"],r["input_class"]))
     def write_trace(path,rows):
         for i,row in enumerate(rows,1):row["i"]=i
         path.write_text("".join(json.dumps(x,ensure_ascii=False)+"\n" for x in rows),"utf-8")
+    # 开环：把正式轨迹的到达时刻排成固定间隔。
+    #
+    # 只改 at_ms —— 请求内容、顺序、kind、输入类别、随机种子全部不变，
+    # 因此"同一批请求"这件事在开环下依然成立，变的只有到达时刻。
+    # at_ms=0 是背靠背（闭环）；at_ms=(i-1)*1000/rps 是定速开环。
+    if args.rps>0:
+        step=1000.0/args.rps
+        for i,row in enumerate(measured,1):row["at_ms"]=int(round((i-1)*step))
     write_trace(trace,measured);write_trace(warm,warm_rows)
     protocol=dict(seconds=args.seconds,dataset_size=dataset_size,concurrency=1000,nodes=["fast","slow","fast","slow"],low_load_output_target=100,output_units=512,
                   queue_threshold=16,queue_slope_ms=4,max_queue_delay_ms=400,batch_profile="weak",trace_sha256=base.sha256(trace),training_sha256=base.sha256(training),
                   warm_sha256=base.sha256(warm),warm_count=len(warm_rows),preheat_count=len(extra_rows),input_threshold=4000,
-                  max_concurrent_dials=16,gomaxprocs=1,arms=args.arms.split(","),binaries={p.name:base.sha256(p) for p in binaries.glob("*.exe")})
+                  max_concurrent_dials=16,gomaxprocs=1,arms=args.arms.split(","),binaries={p.name:base.sha256(p) for p in binaries.glob("*.exe")},
+                  load_mode=("open_loop" if args.rps>0 else "closed_loop"),target_rps=args.rps)
     save(out/"protocol.json",protocol)
     native_ports=None
     try:
         for arm in args.arms.split(","):
             folder=out/arm;folder.mkdir();(folder/"warm").mkdir();(folder/"measured").mkdir()
             status(phase="starting",arm=arm,completed=len(results),directory=str(out))
-            l3=arm in ["l3_on","budget20","preheat","combined"]
-            preheat=arm in ["preheat","combined"]
+            l3=arm in ["l3_on","budget20","preheat","combined","l3fix"]
+            preheat=arm in ["preheat","combined","l3fix"]
             if l3 and native_ports is None:native_ports=native(out,own)
             ports=[base.free_port() for _ in range(4)];gp=base.free_port();url=f"http://127.0.0.1:{gp}"
             case_owned=[]
@@ -198,7 +228,7 @@ def main():
                 corpus_path.write_text("".join(json.dumps(x,ensure_ascii=False)+"\n" for x in corpus),"utf-8")
                 cfg=dict(server=dict(listen=f"127.0.0.1:{gp}"),auth=dict(api_keys=[base.KEY],key_tenants={base.KEY:TENANT}),
                     upstream=dict(max_idle_conns=2048,max_idle_conns_per_host=512,max_conns_per_host=512,max_concurrent_dials=16),
-                    metrics=dict(enabled=True,miss_tail=dict(enabled=arm in ["diagnostic","combined"],capacity=8192)),
+                    metrics=dict(enabled=True,miss_tail=dict(enabled=arm in ["diagnostic","combined","l3fix"],capacity=8192)),
                     routing=dict(strategy="weighted_cost" if arm=="weighted_off" else "first_token",max_concurrency_per_instance=512,ttft_normalize_ms=3000,tie_epsilon=.002,
                                  queue=dict(enabled=True,short_capacity=2048,long_capacity=2048,max_wait_ms=2000,retry_interval_ms=1),
                                  input_isolation=dict(enabled=arm in ["isolation","combined"],input_token_threshold=4000,members=["node-1","node-3"],reserved_slots=64,overflow="supplemental"),
@@ -208,7 +238,7 @@ def main():
                                miss_conversion=dict(enabled=preheat,corpus=str(corpus_path),min_repeats=3,max_preheat=128,tail_only=True)))
                 if l3:
                     cfg["cache"]["l3"]=l3_options(native_ports,"fixed_"+arm)
-                    if arm in ["budget20","combined"]:cfg["cache"]["l3"]["sync_budget_ms"]=20
+                    if arm in ["budget20","combined","l3fix"]:cfg["cache"]["l3"]["sync_budget_ms"]=20
                 save(folder/"gateway.json",cfg)
                 gateway=own([str(binaries/"gateway.exe"),"-config",str(folder/"gateway.json")],folder/"gateway.log");case_owned.append(gateway)
                 base.wait_http(url+"/readyz",gateway,60)
@@ -226,7 +256,7 @@ def main():
                           "-dial-concurrency","128","-trace-send-for",str(args.seconds)+"s","-drain","30s","-request-timeout","30s","-label",arm,
                           "-out-dir",str(folder/"measured"),"-csv",str(folder/"measured/requests.csv")],ROOT,env,folder/"measured.log")
                 after=http(url+"/debug/pressure");save(folder/"pressure-after.json",after);save(folder/"cache-after.json",http(url+"/debug/cache"))
-                if arm in ["diagnostic","combined"]:save(folder/"miss-tail.json",http(url+"/debug/miss-tail"))
+                if arm in ["diagnostic","combined","l3fix"]:save(folder/"miss-tail.json",http(url+"/debug/miss-tail"))
                 result=audit(folder,trace,warm,corpus,args.seconds,before,after);result["arm"]=arm;results.append(result);save(out/"results.json",results)
                 status(phase="audited",arm=arm,passed=result["audit_passed"],failed=result["failed"],completed=len(results),directory=str(out))
             finally:

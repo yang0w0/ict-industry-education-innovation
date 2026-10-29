@@ -155,6 +155,14 @@ func validateTraceIdentity(recs []TraceRecord) error {
 	return nil
 }
 
+func outsideSendWindowSample(cfg Config, spec reqSpec) Sample {
+	sample := cancelledTraceSample(cfg, spec)
+	sample.RequestState = "outside_send_window"
+	sample.Error = ""
+	sample.InFlight = false
+	return sample
+}
+
 func cancelledTraceSample(cfg Config, spec reqSpec) Sample {
 	return Sample{Index: spec.Index, TraceIndex: spec.TraceIndex, Warmup: spec.Warmup,
 		Kind: spec.Kind, ScheduledAt: spec.ScheduledAt, TargetURL: selectTarget(cfg, spec.TraceIndex, spec.Warmup), RunID: cfg.RunID,

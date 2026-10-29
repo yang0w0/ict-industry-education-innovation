@@ -793,9 +793,19 @@ func runTraceReplay(ctx context.Context, cfg Config, client *http.Client, recs [
 	}
 
 	samples := make([]Sample, len(recs))
-	jobs := make(chan int, limit)
+	queue := limit
+	if cfg.TraceSendFor > 0 {
+		queue = 1
+	}
+	jobs := make(chan int, queue)
 	var wg sync.WaitGroup
 	start := time.Now()
+	dispatchCtx := ctx
+	if cfg.TraceSendFor > 0 {
+		var stopDispatch context.CancelFunc
+		dispatchCtx, stopDispatch = context.WithTimeout(ctx, cfg.TraceSendFor)
+		defer stopDispatch()
+	}
 	makeSpec := func(rec TraceRecord) reqSpec {
 		due := start.Add(time.Duration(rec.AtMS) * time.Millisecond)
 		spec := reqSpec{
@@ -849,13 +859,13 @@ dispatch:
 		if wait := time.Until(due); wait > 0 {
 			timer.Reset(wait)
 			select {
-			case <-ctx.Done():
+			case <-dispatchCtx.Done():
 				break dispatch
 			case <-timer.C:
 			}
 		}
 		select {
-		case <-ctx.Done():
+		case <-dispatchCtx.Done():
 			break dispatch
 		case jobs <- next:
 			next++
@@ -863,7 +873,11 @@ dispatch:
 	}
 	close(jobs)
 	for index := next; index < len(recs); index++ {
-		samples[index] = cancelledTraceSample(cfg, makeSpec(recs[index]))
+		if cfg.TraceSendFor > 0 && ctx.Err() == nil {
+			samples[index] = outsideSendWindowSample(cfg, makeSpec(recs[index]))
+		} else {
+			samples[index] = cancelledTraceSample(cfg, makeSpec(recs[index]))
+		}
 		cfg.LiveSink.write(samples[index])
 	}
 	wg.Wait()
@@ -946,6 +960,16 @@ func RunTrace(ctx context.Context, cfg Config, quiet bool) (*Result, error) {
 	timeout := cfg.TraceTimeout
 	if timeout <= 0 {
 		timeout = 30 * time.Minute
+	}
+	if cfg.TraceSendFor > 0 {
+		drain := cfg.Drain
+		if drain <= 0 {
+			drain = 30 * time.Second
+		}
+		window := cfg.TraceSendFor + drain
+		if window < timeout {
+			timeout = window
+		}
 	}
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

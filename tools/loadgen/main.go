@@ -222,6 +222,9 @@ type Config struct {
 	// TraceTimeout 是回放的兜底超时。轨迹模式不设窗口截断，
 	// 因此需要一个上限防止单个挂死请求让整轮永不结束。
 	TraceTimeout time.Duration
+	// TraceSendFor stops new dispatches after this interval. Zero replays
+	// the whole trace. In-flight requests keep the separate drain deadline.
+	TraceSendFor time.Duration
 	// TraceMode 标记本次运行是否为轨迹回放（影响汇总里的口径说明）。
 	TraceMode bool
 	// PlannedSpan 是轨迹的计划跨度（最后一条的计划时刻）。
@@ -374,6 +377,7 @@ type Result struct {
 	Success                         int
 	Failed                          int
 	InFlight                        int
+	OutsideSendWindow               int
 	MissingVisibleContent           int
 	FirstVisibleTTFTUpperBoundCount int
 	ExpectedMockDecode              int
@@ -665,6 +669,7 @@ func run() error {
 		traceSeed    = flag.Int64("trace-seed", 20260919, "轨迹生成的固定随机种子（与墙钟无关，保证可复现）")
 		lengthOrder  = flag.String("length-order", "legacy", "轨迹长度档位顺序：legacy / shuffled / balanced（balanced 将每档尽量均匀分配到 RR 奇偶位置）")
 		traceTimeout = flag.Duration("trace-timeout", 30*time.Minute, "轨迹回放的兜底超时（轨迹模式不设窗口截断，仅防单个请求挂死）")
+		traceSendFor = flag.Duration("trace-send-for", 0, "闭环发送窗口；0 表示回放完整轨迹。到期后停止新派发，在途请求继续用 -drain 排空")
 	)
 	flag.Parse()
 	if *requestTimeout <= 0 {
@@ -786,6 +791,7 @@ func run() error {
 		TraceCount:          *traceCount,
 		TraceSeed:           *traceSeed,
 		TraceTimeout:        *traceTimeout,
+		TraceSendFor:        *traceSendFor,
 
 		InputLengthMix:   strings.TrimSpace(*inputLengthMix),
 		LengthMix:        mix,
@@ -2927,6 +2933,10 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 			res.WarmupSamples++
 			continue
 		}
+		if s.RequestState == "outside_send_window" {
+			res.OutsideSendWindow++
+			continue
+		}
 		outcome := normalizedCacheOutcome(s)
 		cacheOutcomeCounts[outcome]++
 		if s.InFlight {
@@ -3640,8 +3650,8 @@ func PrintResult(res *Result, quiet bool) {
 	} else {
 		fmt.Printf("模式: 闭环（固定并发 %d）\n", res.Concurrency)
 	}
-	fmt.Printf("并发: %d   总请求: %d   成功: %d   失败: %d   窗口边界未完成: %d\n",
-		res.Concurrency, res.Total, res.Success, res.Failed, res.InFlight)
+	fmt.Printf("并发: %d   总请求: %d   成功: %d   失败: %d   窗口边界未完成: %d   发送窗口外未派发: %d\n",
+		res.Concurrency, res.Total, res.Success, res.Failed, res.InFlight, res.OutsideSendWindow)
 	fmt.Printf("\n--- 核心指标 ---\n")
 	fmt.Printf("  TTFT  : mean=%.1fms  P50=%.1fms  P95=%.1fms  P99=%.1fms\n",
 		res.TTFTMean, res.TTFTP50, res.TTFTP95, res.TTFTP99)

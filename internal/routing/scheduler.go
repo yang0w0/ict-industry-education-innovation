@@ -314,6 +314,11 @@ type Config struct {
 	// InputIsolation reserves capacity for long inputs. Disabled leaves Pick unchanged.
 	InputIsolation InputIsolationConfig
 
+	// Pools splits backends into a TTFT-sensitive pool and a TPOT-sensitive pool.
+	//
+	// Disabled leaves Pick unchanged: the pool filter is not even consulted.
+	Pools PoolConfig
+
 	// TailGuard 是尾延迟保护的配置。
 	//
 	// **`Enabled` 默认 false**：关闭时不进入保护态，行为不变。
@@ -992,6 +997,14 @@ type Decision struct {
 	// InputClass is short or long when input isolation is enabled. Empty means the switch is off.
 	InputClass string
 
+	// PoolClass 是本次请求所属的延迟池：ttft 或 tpot。
+	//
+	// 空串表示分池开关是关的（未启用时调度器不读它）。
+	// 它与 OutputClass 是**两个正交**的维度：OutputClass 按输出长度分档
+	// （用于权重与 Token 配额），PoolClass 按"这段延迟对谁更敏感"分池
+	// （用于资源隔离）。两者都按输出长度判定，但用途不同。
+	PoolClass string
+
 	// OutputPoolBudget 是本次生效的 Token 工作量预算（按档覆盖后的值）。
 	// 0 表示没有任何 Token 预算约束（过载门与超长档配额都未启用）。
 	OutputPoolBudget int64
@@ -1229,7 +1242,12 @@ type Scheduler struct {
 	// 详见 reserve 的说明。
 	reserved map[string]*reservation
 	// longInputHeld counts leases that occupy a long-input reservation.
-	longInputHeld    map[string]int64
+	longInputHeld map[string]int64
+	// poolAccounting 记录各实例上"归属池保留容量"的占用。
+	//
+	// 与 longInputHeld 同构：只在预留阶段计数，请求真正开始后由真实在途
+	// 计数接管。分池关闭时它从不被查询。
+	poolAccounting   *PoolAccounting
 	pressureOffered  atomic.Int64
 	pressureAccepted atomic.Int64
 
@@ -1421,6 +1439,8 @@ func NewScheduler(cfg Config, reg *registry.Registry, est Estimator) (*Scheduler
 		logDecisions:       true,
 		predictionResidual: make(map[predictionResidualKey]*ttftResidualWindow),
 		predictionIdentity: make(map[string]uint64),
+		// 分池账本：分池关闭时它从不被查询，账本恒为空。
+		poolAccounting: NewPoolAccounting(),
 	}
 	// knee 信号源的**自动接管**（第 5 步）。
 	//
@@ -1857,6 +1877,23 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 		if needTokens >= cfg.InputIsolation.InputTokenThreshold {
 			decision.InputClass = InputClassLong
 		}
+	}
+
+	// ---------- TTFT / TPOT 双池：资源隔离 ----------
+	//
+	// 放在输入隔离之后：两者都是"把候选限制在某个集合里"的过滤，
+	// 先做输入隔离再做分池，剔除原因才各自单一（否则一次剔除会同时
+	// 背上两个原因，指标上无法回答"是长度把它挡住的还是池把它挡住的"）。
+	//
+	// 分池关闭时这一段整体跳过：候选集合、评分与准入都不受影响。
+	if cfg.Pools.Enabled {
+		poolClass := PoolClassOf(expectedOutput, cfg.Pools)
+		kept, extra := s.applyPoolIsolation(candidates, poolClass, cfg, load)
+		if len(extra) > 0 {
+			decision.Rejected = append(decision.Rejected, extra...)
+		}
+		candidates = kept
+		decision.PoolClass = poolClass
 	}
 
 	if len(candidates) == 0 {
@@ -2859,6 +2896,9 @@ type Lease struct {
 	lane QueryLane
 	// longInput marks a lease that holds one long-input reservation.
 	longInput bool
+	// poolHeld marks a lease that occupies its instance's owning-pool
+	// reserved capacity. Released together with the long-input hold.
+	poolHeld bool
 
 	mu        sync.Mutex
 	done      bool
@@ -2915,9 +2955,13 @@ func (l *Lease) Commit() {
 	}
 	l.done, l.committed = true, true
 	longInput := l.longInput
+	poolHeld := l.poolHeld
 	l.mu.Unlock()
 	if longInput {
 		l.s.releaseLongInput(l.instanceID)
+	}
+	if poolHeld {
+		l.s.releasePoolHold(l.instanceID)
 	}
 	l.s.releaseReservation(l.instanceID, l.requiredTokens, l.lane)
 }
@@ -2938,9 +2982,13 @@ func (l *Lease) Cancel() {
 	}
 	l.done = true
 	longInput := l.longInput
+	poolHeld := l.poolHeld
 	l.mu.Unlock()
 	if longInput {
 		l.s.releaseLongInput(l.instanceID)
+	}
+	if poolHeld {
+		l.s.releasePoolHold(l.instanceID)
 	}
 	l.s.releaseReservation(l.instanceID, l.requiredTokens, l.lane)
 }

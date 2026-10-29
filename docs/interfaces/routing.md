@@ -23,6 +23,7 @@
 | `internal/routing/*_test.go` | ✅ 本模块 |
 | `internal/routing/capability.go`、`internal/routing/capability_adapters.go`、`internal/routing/capability_timings.go` | ✅ 本模块（登记于 **2026-09-27**：**后端能力适配层**——12 个通用能力信号的三态语义（`available` / `invalid` / `unavailable`）、把"某一种引擎自报了什么"翻译成通用信号的后端适配器缝、以及**逐请求**计时（响应体 `timings` / `usage.prompt_tokens_details`）与 prefill 单价可估计性策略） |
 | `internal/routing/first_token.go`、`internal/routing/first_token_test.go` | ✅ 可选首字优先排序、陈旧节点探测与队列唤醒回归 |
+| `internal/routing/pools.go`、`internal/routing/pools_test.go`、`internal/routing/pools_scheduler_test.go` | ✅ 本模块（登记于 2026-10-29：TTFT/TPOT 双池切分——请求分池、候选过滤、跨池保留容量账本与新增忙原因 `跨池溢出` / `跨池保留容量`） |
 | `internal/registry/` | ❌ 消费方（只读快照，只在 `Lease` 里改并发计数） |
 | `internal/config/` | ❌ 只读 `RoutingConfig` 取值 |
 | `internal/estimate/` | ❌ 被注入的实现（通过本模块定义的 `Estimator` 接口） |
@@ -30,6 +31,20 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+### TTFT / TPOT 双池切分 `routing.pools`（2026-10-29）
+
+`routing.pools` 缺省关闭。关闭时候选集合、评分、准入与引入该段之前**逐位一致**：调度器不读池字段，`Decision.PoolClass` 为空串，也不产生任何池相关剔除原因。
+
+打开后按**预计输出长度**把请求分到两个池：`预计输出 ≥ tpot_output_token_threshold` 归 TPOT 池（体验由逐 token 速度决定），其余归 TTFT 池（体验由首字决定）。分类是纯函数（`PoolClassOf`），与 `OutputClass` 正交：后者用于权重与 Token 配额，前者用于资源隔离。
+
+每个池在**自己的成员实例**上保留 `reserved_slots` 个并发槽位，该容量对另一类别不可消费：外池请求最多只能占用该实例 `max_concurrency_per_instance - reserved_slots` 个槽位，达到上限即以新忙原因 `跨池保留容量` 剔除（仍走 503/队列，不并入故障原因）。本池成员不因保留容量而不可用——保留容量本来就是给它留的。
+
+`overflow` 三选一：`shared`（默认，允许跨池借用，但归属池的保留槽位受保护）、`reject`（池外实例一律剔除，原因 `跨池溢出`）、`supplemental`（同 `shared`，但本池实例排在池外实例之前）。两个池不能共用成员实例；同一台机器无法同时为两类请求保留容量。
+
+池归属是**实例的属性**，不是请求的属性：归属池由 `members` 唯一确定。归属池保留容量的占用在预留阶段记账，请求真正开始后由真实在途计数接管——与 `routing.input_isolation` 的长输入保留槽同一口径。
+
+不迁移已派发的请求；满载仍返回 `ErrAllAtCapacity`，由既有队列映射 429/503，客户端取消仍为 499。
 
 2026-10-29：仅first_token且input_isolation启用时，以max(0,观测TTFT−同源prefill均值)+当前估算输入×每token-prefill校正输入长度；无新鲜独立阶段样本保留原观测。Pick/Explain与补充池使用同一校正，不把残差冒充纯队列阶段。
 

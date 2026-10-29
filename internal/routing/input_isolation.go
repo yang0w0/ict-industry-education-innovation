@@ -212,7 +212,33 @@ func (s *Scheduler) finishPick(view registry.InstanceView, decision *Decision, t
 		lease.longInput = true
 		s.holdLongInput(view.ID)
 	}
+	// 池保留容量：本请求属于该实例的归属池时，记一次占用。
+	//
+	// 记在**预留**阶段而不是请求结束时，是与长输入保留槽同样的口径：
+	// 预留阶段的请求还没进真实在途，账本要在它进在途之前就反映出来，
+	// 否则同一批并发决策会把它当成"空出来的容量"再借给外池。
+	if s != nil && decision != nil && decision.PoolClass != "" &&
+		s.poolOwnsInstance(s.cfg, view.ID, decision.PoolClass) {
+		lease.poolHeld = true
+		s.holdPoolCapacity(view.ID)
+	}
 	return view, decision, lease, nil
+}
+
+// holdPoolCapacity 记一次池保留容量占用。
+func (s *Scheduler) holdPoolCapacity(id string) {
+	if s == nil || s.poolAccounting == nil {
+		return
+	}
+	s.poolAccounting.Hold(id)
+}
+
+// releasePoolHold 归还一次池保留容量占用。
+func (s *Scheduler) releasePoolHold(id string) {
+	if s == nil || s.poolAccounting == nil {
+		return
+	}
+	s.poolAccounting.Release(id)
 }
 
 func (s *Scheduler) holdLongInput(id string) {

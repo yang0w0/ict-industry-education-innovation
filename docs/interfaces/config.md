@@ -27,6 +27,13 @@
 
 2026-10-29尾延迟开关（全部缺省关闭，消费模块见各接口）：`metrics.miss_tail`记录有界未命中样本；`cache.l3.sync_budget_ms=0`不改变既有`query_budget_ms`；`routing.admission.default.max_conns=0`不额外限制连接；`routing.input_isolation`关闭时不改选点；`cache.miss_conversion`关闭时不读语料。示例见`config/config.tail-opt.example.yaml`。20ms只出现在实验说明里，不是默认值，也不是认定的最优值。
 
+2026-10-29新增两个缺省关闭的开关：
+
+- `metrics.latency_phases`（`enabled`/`capacity`/`slow_fraction`）：请求级 TTFT/TPOT 分段归因，产出 `phase_segments` 访问日志字段与 `/debug/latency-phases`。消费模块 M11。`capacity` 为环形缓冲大小（0 表示 4096），`slow_fraction` 是慢尾样本比例（0.01 表示最慢 1%），不是延迟目标。
+- `routing.pools`（`enabled`/`tpot_output_token_threshold`/`ttft`/`tpot`，每池含 `members`/`reserved_slots`/`overflow`）：TTFT/TPOT 双池切分与各自保留容量。消费模块 M7。`tpot_output_token_threshold` 为 0 表示不切分（全部按 TTFT 敏感处理）；`overflow` 取 `shared`/`reject`/`supplemental`，空串按 `shared`；两个池不能共用成员实例；`reserved_slots` 必须小于 `routing.max_concurrency_per_instance`。
+
+示例见 `config/config.tail-opt.example.yaml`。
+
 2026-10-14：`server.http2_max_concurrent_streams` 为非负整数；0 保持 Go 默认，正数限制每条 HTTP/2 连接的并发流数。该值不限制服务总请求数；非严格客户端可在连接饱和时建立其他连接。M12 原样映射 Server.HTTP2；不设置 WriteTimeout，不改变 HTTP/1 或业务并发限制。
 
 

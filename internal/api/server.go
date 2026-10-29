@@ -139,6 +139,12 @@ type Server struct {
 	missTail *MissTail
 	flow     flowAccount
 
+	// phaseStats 是请求级分段归因的有界样本缓冲。为 nil 表示未启用。
+	//
+	// 与 missTail 分开：分段归因覆盖全部请求（含缓存命中），
+	// missTail 只收未命中请求。
+	phaseStats *phaseStats
+
 	// configPath 是启动时使用的配置文件路径，供 /admin/reload 热加载模型拓扑。
 	//
 	// 为什么不放在 New 的参数里：多数调用方（例如单元测试）并不需要
@@ -167,6 +173,9 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 	s.rebuildCandidates(cfg)
 	if cfg.Metrics.MissTail.Enabled {
 		s.missTail = newMissTail(cfg.Metrics.MissTail.Capacity, time.Duration(cfg.Metrics.MissTail.WindowMS)*time.Millisecond, cfg.Metrics.MissTail.SlowFraction)
+	}
+	if cfg.Metrics.LatencyPhases.Enabled {
+		s.phaseStats = newPhaseStats(cfg.Metrics.LatencyPhases.Capacity, cfg.Metrics.LatencyPhases.SlowFraction)
 	}
 	return s
 }
@@ -243,6 +252,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/debug/instances", s.handleDebugInstances)
 	mux.HandleFunc("/debug/cache", s.handleDebugCache)
 	mux.HandleFunc("/debug/miss-tail", s.handleMissTail)
+	mux.HandleFunc("/debug/latency-phases", s.handleLatencyPhases)
 	mux.HandleFunc("/debug/pressure", s.handlePressure)
 	// The fixture route is present only for explicitly opted-in, loopback test
 	// instances. It is never enabled by normal Gateway configuration.
@@ -480,6 +490,15 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 分段归因时间线：只打**事件时刻**，相减统一在请求结束时做。
+	//
+	// 挂在 fields 上而不是层层传参，是因为请求路径上已经有十几处在传递
+	// fields；再加一个参数会让每一次函数签名变更都变成破坏性改动。
+	// 该键在 logAccess 里被取出并删除，不会进入访问日志。
+	if s.phaseStats != nil {
+		fields[phaseTimelineField] = newPhaseTimeline(start)
+	}
+
 	if r.Method != http.MethodPost {
 		fields["status"] = http.StatusMethodNotAllowed
 		s.writeErr(w, requestID, &APIError{
@@ -541,6 +560,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		defer s.limiter.Release(tenant)
 		fields["tenant"] = tenant
 	}
+
+	// 鉴权与限流段结束。
+	phaseTimelineOf(fields).markAuthDone(time.Now())
 
 	s.requests.Add(1)
 	if s.metrics != nil {
@@ -628,6 +650,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.logAccess(fields, start)
 		return
 	}
+
+	// 读体与解析段结束。
+	phaseTimelineOf(fields).markParseDone(time.Now())
 	if len(req.Messages) == 0 || string(req.Messages) == "null" {
 		fields["status"] = http.StatusBadRequest
 		s.writeErr(w, requestID, ErrMissingParam("messages"))
@@ -665,6 +690,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	)
 	if s.cache != nil && s.cache.Enabled() {
 		lookup, lerr := s.buildLookup(req.Model, modelCfg, body, req, r)
+		// 精确缓存查询段结束（含 L1/L2 命中判定）。
+		phaseTimelineOf(fields).markCacheExactDone(time.Now())
 		if lerr == nil {
 			cacheKey = lookup.Key
 			bypassOnly = lookup.Decision.BypassOnly
@@ -705,6 +732,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 					fields["l3_diagnostic"] = map[string]any{"request_id": requestID, "stages": l3Trace.Stages}
 				}
 				semanticElapsed := time.Since(semanticStarted)
+				// L3 语义查询段结束。
+				phaseTimelineOf(fields).markCacheSemanticDone(time.Now())
 				// 三处取**同一个** l3LatencyMS(semanticElapsed)：访问日志字段、
 				// 响应头、Prometheus 直方图。分别取整会让三者各差一毫秒，
 				// 而"响应头说 12ms、指标里最近的样本是 11ms"无法归因到任何一处。
@@ -1011,6 +1040,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		fields["route_reason"] = reason
 	}
 	fields["gateway_decision_completed_elapsed_ms"] = float64(time.Since(start).Microseconds()) / 1000
+	// 选点结束。此刻之后的时间属于"选点完成 → 发出上游请求"这一段。
+	phaseTimelineOf(fields).markDecisionDone(time.Now())
 
 	fields["backend_id"] = endpointID
 
@@ -1150,21 +1181,31 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		fields["gateway_dispatch_started_elapsed_ms"] = dispatchElapsedMS
 		attempts, _ := fields["gateway_dispatch_attempts_elapsed_ms"].([]float64)
 		fields["gateway_dispatch_attempts_elapsed_ms"] = append(attempts, dispatchElapsedMS)
+		// 派发时刻：这是"网关这一侧"与"上游那一侧"的分界线。
+		phases := phaseTimelineOf(fields)
+		phases.markDispatched(time.Now())
+		attemptDispatchAt := time.Now()
 		var connWait *backend.ConnWait
-		if s.missTail != nil {
+		// 连接池等待只在需要它的时候采集：未命中诊断或分段归因任一开启即可。
+		// 两者都不开时保持 nil，避免每次请求都挂 httptrace。
+		if s.missTail != nil || s.phaseStats != nil {
 			connWait = &backend.ConnWait{}
 			sendCtx = backend.WithConnWait(sendCtx, connWait)
 		}
 		resp, sendErr = s.adapter.Do(sendCtx, endpointID, endpointURL, upstreamBody, req.Stream)
+		// 收到上游响应头：此后到首字之间的时间都属于上游。
+		phases.markHeadersReceived(time.Now())
 		if connWait != nil && connWait.Observed.Load() {
 			fields["conn_wait_observed"] = true
 			fields["conn_wait_ms"] = float64(connWait.NS.Load()) / 1e6
+			phases.setConnWait(float64(connWait.NS.Load()) / 1e6)
 		}
 		if resp != nil {
 			if queueMS, prefillMS, ok := parseMockStageTiming(resp.Header.Get("X-Mock-Stage-Timing")); ok {
 				fields["stage_timing_valid"] = true
 				fields["stage_queue_wait_ms"] = queueMS
 				fields["stage_prefill_ms"] = prefillMS
+				phases.setUpstreamStages(queueMS, prefillMS)
 			}
 		}
 
@@ -1242,6 +1283,16 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			s.metrics.RecordRetry(req.Model, "attempted")
 		}
 		retriedCount++
+		// 重试段：本次失败尝试所耗的时间。
+		//
+		// 它必须单独计时：重试会把"第一次尝试的耗时"整体搬进 TTFT，
+		// 不切出来的话，TTFT 的 P99 里会混进一整次失败的往返——
+		// 而那一段既不是排队，也不是上游 prefill，
+		// 混在一起会让"该优化哪一段"的判断彻底失真。
+		if !attemptDispatchAt.IsZero() {
+			phases.addRetryMS(float64(time.Since(attemptDispatchAt).Nanoseconds()) / 1e6)
+			attemptDispatchAt = time.Time{}
+		}
 
 		// ---- 换一个实例再试 ----
 		nextID, nextURL, nextInst, nextDecision, nextLease, perr := s.pickForRetry(req.Model, body, attempted)
@@ -1259,6 +1310,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		fields["retries"] = retriedCount
 		fields["retry_final_backend"] = endpointID
 	}
+	// 最终生效的实例：慢尾按实例集中度统计时用它。
+	phaseTimelineOf(fields).setInstance(endpointID)
 	if retryReason != "" {
 		fields["retry_skipped_reason"] = retryReason
 	}
@@ -1641,6 +1694,12 @@ func (s *Server) awaitRedispatch(
 	})
 
 	waited := time.Since(start)
+	// 排队段的起止时刻：排队是 TTFT 里唯一可能长达秒级的一段，
+	// 不把它单独切出来，"TTFT 的 P99 由哪一段贡献"这个问题就没有答案。
+	phases := phaseTimelineOf(fields)
+	phases.markQueueStart(start)
+	phases.markQueueFinished(start.Add(waited))
+
 	fields[queueWaitField] = waited.Milliseconds()
 	fields["queue_class"] = className
 	fields["queue_lane"] = lane.String()
@@ -2062,6 +2121,14 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 	clientWriter := w
 	var liveDeliveryFields map[string]any
 	var liveWriterDone chan struct{}
+	// 记录该实例在本请求开始前的 TPOT 基线。
+	//
+	// 取值时机必须在"本请求自己的解码样本写回实例 EWMA"之前，
+	// 否则"本请求比同实例基线慢多少"会把它自己算进基线：
+	// 越慢的请求越会把自己的慢样本摊薄到基线里，于是慢请求被自己掩盖。
+	if phases := phaseTimelineOf(fields); phases != nil && inst != nil {
+		phases.setInstanceEWMATPOT(inst.Snapshot().Signals.EWMATPOTMS)
+	}
 	if streamCache.liveMode && streamCache.liveSub != nil && streamCache.joinHandle != nil {
 		liveDeliveryFields = make(map[string]any, len(fields))
 		for key, value := range fields {
@@ -2629,6 +2696,9 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				work.StartDecode()
 			}
 		}
+		// 可见内容事件：首条给出 TTFT 的终点，末条给出解码窗口的终点，
+		// 相邻间隔用于识别"这一轮是不是被卡在等 batch 轮转"。
+		phaseTimelineOf(fields).markVisible(at)
 		return at
 	}
 
@@ -4404,6 +4474,15 @@ func (s *Server) logAccess(fields map[string]any, start time.Time) {
 	}
 	s.observeFlow(fields)
 	s.observeMissTail(fields)
+
+	// 分段归因：取出私有时间线并写入样本缓冲。
+	//
+	// 必须在写访问日志**之前**删除该键，否则这个指针会被序列化进日志正文
+	// （既无用又难看）。
+	if phases, ok := fields[phaseTimelineField].(*phaseTimeline); ok {
+		delete(fields, phaseTimelineField)
+		s.observePhases(phases, fields)
+	}
 
 	// 冻结 §1 / 任务书要求：**每一条**请求都要带可判定其 TPOT 口径的字段。
 	// 幂等——已经产生过 DecodeObservation 的请求会直接返回。

@@ -256,6 +256,12 @@ type MetricsConf struct {
 	StatsIntervalMS int `yaml:"stats_interval_ms"`
 	// MissTail 是未命中尾部诊断。缺省关闭，不分配样本、不改变请求路径。
 	MissTail MissTailConfig `yaml:"miss_tail"`
+	// LatencyPhases 是请求级 TTFT/TPOT 分段归因。缺省关闭。
+	//
+	// 与 MissTail 分开的原因：分段归因要覆盖**全部**请求（含缓存命中），
+	// 而 MissTail 只收未命中请求。两者取样集合不同，共用一个开关会让
+	// "命中请求的构成"无法与"未命中请求的构成"对照。
+	LatencyPhases LatencyPhasesConfig `yaml:"latency_phases"`
 }
 
 // RateLimitConf 是限流配置。
@@ -452,6 +458,15 @@ type RoutingConfig struct {
 
 	// InputIsolation 把长输入放进有独立保留容量的池。缺省关闭，选点与引入前一致。
 	InputIsolation RoutingInputIsolationConf `yaml:"input_isolation"`
+
+	// Pools 把后端切成 TTFT 敏感池与 TPOT 敏感池，各自保留容量。
+	//
+	// 与 InputIsolation 的区别：后者按**输入长度**分池，本段按**输出长度**
+	// 分池——短输出请求的体验由首字决定，长输出请求的体验由逐 token 速度决定，
+	// 两者的瓶颈根本不是同一个，因此不能用同一个池。
+	//
+	// 缺省关闭。
+	Pools RoutingPoolsConf `yaml:"pools"`
 }
 
 // RoutingPredictionGuardConf controls the opt-in conservative TTFT shadow estimate.
@@ -2481,6 +2496,8 @@ func (c *Config) Validate() error {
 			"routing.admission.fallback 取值非法: %q（可选 off / p2c / least_pressure）", adm.Fallback))
 	}
 	errs = append(errs, c.validateTailOpt()...)
+	errs = append(errs, c.ValidateLatencyPhases()...)
+	errs = append(errs, c.ValidatePools()...)
 
 	// ---- 动态并发与尾延迟保护 ----
 	ad := c.Routing.Adaptive

@@ -13,6 +13,8 @@
 
 2026-10-29：`/debug/miss-tail` 与 `/debug/pressure` 为只读诊断。未命中样本不含提示词。`sync_budget_ms` 大于 0 时只包住语义查询；429、503、499 的原有映射不变。成功计数不能脱离拒绝和超时使用。
 
+2026-10-29：新增 `GET /debug/latency-phases`（只读诊断，`metrics.latency_phases.enabled` 开启后才有样本）与访问日志字段 `phase_segments`。分段口径见下文「请求级 TTFT/TPOT 分段归因」。该字段只含各段毫秒数与实例 ID，不含提示词、凭据或请求正文。
+
 本模块是**唯一**把 M3/M4/M5/M6/M7/M8/M9/M10/M2/M1 串起来的地方。它是**适配方**：其他模块之间彼此不认识，靠 M11 把它们接在一起。
 
 **本模块不实现任何领域算法**——不选点、不算缓存键、不定熔断阈值、不解析指标。它只做编排。
@@ -159,6 +161,22 @@ M3 精确识别的本机 dial 端口/缓冲/句柄耗尽仍返回既有 HTTP 502
 `routing.log_decisions: false` 不构造完整 `route_decision_evidence` 候选明细；未配置或 true 保留。选中节点的 identity、输出档位与完成校准所需预测标量始终保留，调度、指标及完成观测照常执行。
 
 业务请求访问日志保留同一个 `request_id`，并可附带 `gateway_decision_started_elapsed_ms`、`gateway_decision_completed_elapsed_ms`、`gateway_dispatch_started_elapsed_ms` 与 `gateway_dispatch_attempts_elapsed_ms`。服务曲线候选诊断还可记录每个候选的 `predicted_queue_wait_ms`、`predicted_prefill_ms`、`ttft_budget_ms`、`tpot_budget_ms`、`ttft_slack_ms`、`tpot_slack_ms`、`max_slack_ratio`、`violation_reason`、`service_curve_base_tpot_ms`、`service_curve_amplification`；queue 曲线字段 `queue_prediction_source`、`queue_model_confidence`、`queue_model_samples`、`queue_model_knee_pressure`、`queue_model_slope_ms_per_pressure`、`queue_model_valid` 与可选 `shadow_predicted_queue_wait_ms` 只读复制自 M7。同一响应阶段样本只进入后续决策的窗口，不回写当前请求。`observed_shadow` 的 `predicted_queue_wait_ms` 仍是控制选路的 legacy 预测，`shadow_predicted_queue_wait_ms` 只供对照。其他候选预测值也只读复制自 M7，预测 TPOT = 基准 TPOT × amplification。候选也可包含 `decode_load_comparison`：同一观测快照中的 `backlog_source`、有效模式下的 `backlog_output_units` / `tokens_per_stream`，历史与修正口径各自的 backlog、tokens-per-stream、load、amplification 与 `*_tpot_ms`，以及当前 prompt、预计输出、安全余量、knee 与 slope。默认/`legacy` 的选点仍使用冻结历史占比；`shadow` 只读计算两套值；仅 `output_only` 选择修正口径。它们均为网关本地从请求接收起算的单调 elapsed 毫秒或无单位比率；既有 `first_visible_content_ttft_ms` 也属于网关本地计时。字段只用于访问日志诊断，不加入业务 HTTP 响应。后端阶段由 M13 使用同一 request ID 写入 Mock 日志，客户端阶段由 loadgen 自己计时；报告须分别呈现三套计时，不能跨进程直接相减。
+
+### 请求级 TTFT/TPOT 分段归因（2026-10-29）
+
+`metrics.latency_phases.enabled` 打开后，网关为每条请求记录一条**分段时间线**，并在访问日志里给出 `phase_segments`（各段毫秒数），`GET /debug/latency-phases` 给出聚合视图。缺省关闭：关闭时不分配样本缓冲，请求路径上不产生额外计时，行为逐位不变。
+
+**口径（全部在网关进程内用单调时钟测量，禁止跨进程相减）**：
+
+TTFT 的**可加**构成（自请求进入 handler 起算）：`gateway_auth`（鉴权+限流）、`gateway_parse`（读体+解析+校验）、`cache_exact`（L1/L2 精确查询）、`cache_semantic`（L3 语义查询）、`queue_wait`（网关排队）、`dispatch`（选点完成→发出上游，**已扣除重试段**）、`retry`（失败尝试耗时）、`upstream_headers`（发出上游→收到上游响应头）、`first_token`（上游响应头→首个可见内容）。
+
+`upstream_headers` 的**内部**构成（子段，不与顶层相加）：`conn_wait`（连接池等待）、`backend_queue` 与 `prefill`（上游自报，仅回传阶段计时的上游可得）、`upstream_other`（余量）。
+
+TPOT 侧是**解码窗口**（首可见内容→末可见内容）的内部量，不做可加分解：`batch_wait`（间隙显著大于自身中位间隔的部分，判据是"等 batch 轮转"）、`prefill_interference`（解码窗口与同实例其它请求 TTFT 窗口的重叠，判据是"被 prefill 插队"）。两者是**代理量**，只能横向比较，不是上游内部耗时。
+
+**未观测到的段一律缺席，不以 0 充数**。真实上游不回传阶段计时时 `prefill`/`backend_queue` 就是未观测；填 0 会让"prefill 占多少"永远得到"占 0%"这个假答案。聚合视图给出 `coverage_ratio`（已计入部分占实测值的比例），覆盖不足时占比不可单独定论。
+
+拖尾倍率是**每 token 值**与该实例 TPOT 基线之比（分子分母同量纲）；拿解码窗口除以每 token 基线会把输出长度混进"慢"的判断，因此不采用。
 
 ### 服务曲线 TPOT 训练契约
 

@@ -889,6 +889,18 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 		Overflow:            cfg.Routing.InputIsolation.Overflow,
 	}
 
+	// TTFT / TPOT 双池切分：各自保留容量，关闭时候选集合不变。
+	sc.Pools = routing.PoolConfig{
+		Enabled:                  cfg.Routing.Pools.Enabled,
+		TTFTMembers:              append([]string(nil), cfg.Routing.Pools.TTFT.Members...),
+		TPOTMembers:              append([]string(nil), cfg.Routing.Pools.TPOT.Members...),
+		TTFTReservedSlots:        cfg.Routing.Pools.TTFT.ReservedSlots,
+		TPOTReservedSlots:        cfg.Routing.Pools.TPOT.ReservedSlots,
+		TTFTOverflow:             cfg.Routing.Pools.TTFT.Overflow,
+		TPOTOverflow:             cfg.Routing.Pools.TPOT.Overflow,
+		TPOTOutputTokenThreshold: cfg.Routing.Pools.TPOTOutputTokenThreshold,
+	}
+
 	// 按后端 × 输出档位公平调度（第 9 项）。
 	fs := routing.DefaultFairShareConfig()
 	fs.Enabled = cfg.Routing.FairShare.Enabled

@@ -228,7 +228,11 @@ def main():
                 corpus_path.write_text("".join(json.dumps(x,ensure_ascii=False)+"\n" for x in corpus),"utf-8")
                 cfg=dict(server=dict(listen=f"127.0.0.1:{gp}"),auth=dict(api_keys=[base.KEY],key_tenants={base.KEY:TENANT}),
                     upstream=dict(max_idle_conns=2048,max_idle_conns_per_host=512,max_conns_per_host=512,max_concurrent_dials=16),
-                    metrics=dict(enabled=True,miss_tail=dict(enabled=arm in ["diagnostic","combined","l3fix"],capacity=8192)),
+                    metrics=dict(enabled=True,miss_tail=dict(enabled=arm in ["diagnostic","combined","l3fix"],capacity=8192),
+                                 # 分段归因在**所有**组都开着：只有各组的插桩完全一致，
+                                 # "这一组慢在哪一段"才与其它组可比。某组单独关掉插桩，
+                                 # 它与别的组的差异就多了一个变量。
+                                 latency_phases=dict(enabled=True,capacity=8192,slow_fraction=0.01)),
                     routing=dict(strategy="weighted_cost" if arm=="weighted_off" else "first_token",max_concurrency_per_instance=512,ttft_normalize_ms=3000,tie_epsilon=.002,
                                  queue=dict(enabled=True,short_capacity=2048,long_capacity=2048,max_wait_ms=2000,retry_interval_ms=1),
                                  input_isolation=dict(enabled=arm in ["isolation","combined"],input_token_threshold=4000,members=["node-1","node-3"],reserved_slots=64,overflow="supplemental"),
@@ -256,6 +260,8 @@ def main():
                           "-dial-concurrency","128","-trace-send-for",str(args.seconds)+"s","-drain","30s","-request-timeout","30s","-label",arm,
                           "-out-dir",str(folder/"measured"),"-csv",str(folder/"measured/requests.csv")],ROOT,env,folder/"measured.log")
                 after=http(url+"/debug/pressure");save(folder/"pressure-after.json",after);save(folder/"cache-after.json",http(url+"/debug/cache"))
+                # 分段归因快照：TTFT / TPOT 的慢尾由哪一段贡献。
+                save(folder/"latency-phases.json",http(url+"/debug/latency-phases"))
                 if arm in ["diagnostic","combined","l3fix"]:save(folder/"miss-tail.json",http(url+"/debug/miss-tail"))
                 result=audit(folder,trace,warm,corpus,args.seconds,before,after);result["arm"]=arm;results.append(result);save(out/"results.json",results)
                 status(phase="audited",arm=arm,passed=result["audit_passed"],failed=result["failed"],completed=len(results),directory=str(out))

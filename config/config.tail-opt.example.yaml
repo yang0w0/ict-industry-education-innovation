@@ -16,6 +16,12 @@ metrics:
     capacity: 4096
     window_ms: 10000
     slow_fraction: 0.01
+  # 请求级 TTFT/TPOT 分段归因：把一条请求拆成可比较的几段，
+  # 用于回答"慢尾由哪一段贡献"。关闭时不分配样本、不改变请求路径。
+  latency_phases:
+    enabled: false
+    capacity: 4096
+    slow_fraction: 0.01
 routing:
   strategy: first_token
   max_concurrency_per_instance: 512
@@ -40,6 +46,22 @@ routing:
     members: ["node-1", "node-3"]
     reserved_slots: 64
     overflow: supplemental
+  # TTFT / TPOT 双池：各自保留容量，资源隔离。
+  #
+  # 分类依据是**预计输出长度**：≥ tpot_output_token_threshold 的请求归 TPOT 池
+  # （体验由逐 token 速度决定），其余归 TTFT 池（体验由首字决定）。
+  # 两个池不能共用成员实例：同一台机器无法同时为两类请求保留容量。
+  pools:
+    enabled: false
+    tpot_output_token_threshold: 256
+    ttft:
+      members: ["node-1", "node-2"]
+      reserved_slots: 64
+      overflow: shared
+    tpot:
+      members: ["node-3", "node-4"]
+      reserved_slots: 64
+      overflow: shared
 models:
   - name: mock
     backend_model: mock

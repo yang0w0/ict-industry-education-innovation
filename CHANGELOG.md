@@ -6,6 +6,29 @@
 
 尚未发布的变更记录在此累积。
 
+## [Unreleased] — 分段量准与双池切分
+
+### Added
+
+- **请求级 TTFT/TPOT 分段归因**（`metrics.latency_phases`，默认关闭）：把一条请求在网关内
+  经历的时间拆成可比较的若干段，产出访问日志字段 `phase_segments` 与只读端点
+  `GET /debug/latency-phases`。TTFT 的可加构成与 `upstream_headers` 的内部构成分开列，
+  未观测到的段一律缺席、不以 0 充数，聚合视图给出覆盖率。拖尾倍率取既有的每 token 值与
+  实例基线之比，不新增 TPOT 计算点。配套 `tests/tail-opt/analyze_phases.py` 把网关日志
+  转成分段构成表与判断信号。
+
+- **TTFT/TPOT 双池切分**（`routing.pools`，默认关闭）：按预计输出长度把请求分到
+  TTFT 敏感池或 TPOT 敏感池，每个池在自己的成员实例上保留并发槽位，跨池借用受保留
+  容量保护。溢出策略支持 `shared`/`reject`/`supplemental`。新增忙原因 `跨池溢出` 与
+  `跨池保留容量`（append-only 的指标标签值），与长输入保留容量分开。关闭时候选集合与
+  引入之前逐位一致。
+
+### 变更
+
+- 尾延迟消融脚本在**所有**组开启分段插桩，使各组的"慢在哪一段"可比；
+  每组证据目录新增 `latency-phases.json`。
+- 记录方式与结论见 `docs/experiments/latency-phases-and-pools-20261029.md`。
+
 ## [Unreleased] — tail validation fixes
 
 - 修正流式MISS长度、缓存交付末次正文计时、发送窗口与吞吐窗口。

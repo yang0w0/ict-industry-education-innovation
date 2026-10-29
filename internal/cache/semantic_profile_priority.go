@@ -29,27 +29,57 @@ func (s *semanticCache) profileIdleDelay() time.Duration {
 	return s.opts.QueryBudget - (time.Since(semanticStage2Clock) - time.Duration(last-1))
 }
 
-// Background profiling never occupies a query admission slot. Keep the task
-// locally until lookups have been idle for their existing query budget. An
-// already quiet worker drains its queue without a separate delay per task.
-func (s *semanticCache) waitProfileIdle(ctx context.Context, refresh ...<-chan time.Time) bool {
+// Prefer a quiet query window, but do not starve learning under steady traffic.
+// Pace learning under steady traffic by the index freshness interval. Use a
+// spare dependency slot without queueing ahead of
+// queries. The single profile worker holds that slot until the task completes.
+func (s *semanticCache) acquireProfileWork(ctx context.Context, refresh ...<-chan time.Time) (func(), bool) {
+	started := time.Now()
+	maxDefer := s.opts.QueryBudget
+	if s.opts.Stage1.stage1Enabled() && s.opts.Stage1.IndexRefresh > maxDefer {
+		maxDefer = s.opts.Stage1.IndexRefresh
+	}
 	var refreshTick <-chan time.Time
 	if len(refresh) > 0 {
 		refreshTick = refresh[0]
 	}
 	for {
 		if ctx.Err() != nil {
-			return false
+			return nil, false
 		}
 		delay := s.profileIdleDelay()
-		if delay <= 0 {
-			return true
+		remaining := maxDefer - time.Since(started)
+		if delay <= 0 || remaining <= 0 {
+			if s.sem == nil {
+				return func() {}, true
+			}
+			// Leave a spare slot for foreground retrieval. Check again after
+			// acquisition in case a query arrived during the nonblocking send.
+			if cap(s.sem) == 1 || cap(s.sem)-len(s.sem) > 1 {
+				select {
+				case s.sem <- struct{}{}:
+					release := func() { <-s.sem }
+					if ctx.Err() != nil {
+						release()
+						return nil, false
+					}
+					if cap(s.sem) == 1 || len(s.sem) < cap(s.sem) {
+						return release, true
+					}
+					release()
+				default:
+				}
+			}
+			delay = s.opts.Tuning.AcquireTimeout
+		}
+		if remaining > 0 && delay > remaining {
+			delay = remaining
 		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return false
+			return nil, false
 		case <-timer.C:
 		case <-refreshTick:
 			timer.Stop()

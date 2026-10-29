@@ -22,6 +22,15 @@ type semanticRerankMemo struct {
 	flights    map[[sha256.Size]byte]*semanticRerankFlight
 }
 
+// prime runs synchronously in an already admitted profile worker. It must not
+// create a detached flight that can outlive that worker's dependency slot.
+func (m *semanticRerankMemo) prime(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate) error {
+	m.mu.Lock()
+	generation := m.generation
+	m.mu.Unlock()
+	return m.runDirect(ctx, opts, query, candidates, semanticRerankMemoKey(opts.Reranker, query, candidates), generation)
+}
+
 type semanticRerankWaiter struct{ ctx context.Context }
 
 type semanticRerankFlight struct {
@@ -43,12 +52,12 @@ type semanticRerankMemoScore struct {
 	rerank float64
 }
 
-func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate) error {
+func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, admission ...semanticDependencyAdmission) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if opts.ProfileQueueCapacity <= 0 || opts.TTL <= 0 || len(candidates) == 0 {
-		return rerank(ctx, opts.Reranker, query, candidates)
+		return admittedSemanticRerank(ctx, opts, query, candidates, admission...)
 	}
 	key := semanticRerankMemoKey(opts.Reranker, query, candidates)
 	m.mu.Lock()
@@ -77,7 +86,7 @@ func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, quer
 	call := m.flights[key]
 	if call == nil && (budget <= 0 || len(m.flights) >= opts.ProfileQueueCapacity) {
 		m.mu.Unlock()
-		return m.runDirect(ctx, opts, query, candidates, key, generation)
+		return m.runDirect(ctx, opts, query, candidates, key, generation, admission...)
 	}
 	waiter := &semanticRerankWaiter{ctx: ctx}
 	var workCtx context.Context
@@ -99,7 +108,7 @@ func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, quer
 	call.waiters[waiter] = struct{}{}
 	m.mu.Unlock()
 	if workCtx != nil {
-		go m.runFlight(workCtx, opts, query, work, key, generation, call)
+		go m.runFlight(workCtx, opts, query, work, key, generation, call, admission...)
 	}
 	defer m.leaveFlight(key, call, waiter)
 	select {
@@ -119,12 +128,12 @@ func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, quer
 	}
 }
 
-func (m *semanticRerankMemo) runDirect(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, key [sha256.Size]byte, generation uint64) error {
+func (m *semanticRerankMemo) runDirect(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, key [sha256.Size]byte, generation uint64, admission ...semanticDependencyAdmission) error {
 	// A partial response must not inherit scores from a previous invocation.
 	for i := range candidates {
 		candidates[i].logit, candidates[i].rerank = 0, 0
 	}
-	if err := rerank(ctx, opts.Reranker, query, candidates); err != nil {
+	if err := admittedSemanticRerank(ctx, opts, query, candidates, admission...); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -165,12 +174,10 @@ func (m *semanticRerankMemo) storeLocked(key [sha256.Size]byte, scores []semanti
 	}
 }
 
-func (m *semanticRerankMemo) runFlight(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, key [sha256.Size]byte, generation uint64, call *semanticRerankFlight) {
+func (m *semanticRerankMemo) runFlight(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, key [sha256.Size]byte, generation uint64, call *semanticRerankFlight, admission ...semanticDependencyAdmission) {
 	defer call.cancel()
-	err := rerank(ctx, opts.Reranker, query, candidates)
-	if ctx.Err() != nil {
-		err = ctx.Err()
-	}
+	err := admittedSemanticRerank(ctx, opts, query, candidates, admission...)
+	err = semanticSharedBudgetError(ctx, err, opts.QueryBudget, opts.Reranker.Timeout)
 	// Preserve partial-response behavior for existing waiters without memoizing
 	// missing scores or errors for subsequent requests.
 	scores, complete := semanticRerankMemoScores(candidates)
@@ -181,9 +188,7 @@ func (m *semanticRerankMemo) runFlight(ctx context.Context, opts SemanticOptions
 		}
 	}
 	m.mu.Lock()
-	if ctx.Err() != nil {
-		err = ctx.Err()
-	}
+	err = semanticSharedBudgetError(ctx, err, opts.QueryBudget, opts.Reranker.Timeout)
 	if m.flights[key] == call {
 		delete(m.flights, key)
 		live := false

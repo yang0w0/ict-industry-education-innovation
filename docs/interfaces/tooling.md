@@ -6,9 +6,13 @@
 
 它们不参与网关运行时，只被人工或脚本调用。但**它们产出的数据是报告结论的唯一来源**，因此其输出格式与参数口径是**契约级**的。
 
+2026-10-29：`-input-length-mix` 为空时轨迹逐字节保持原样。`alternating` 只给奇数记录附加固定长输入，并写入 `input_class`。`tests/tail-opt/reproduce.py` 用同一份冻结轨迹做对照，默认不启动 600 秒模式。
+
 | 路径 | 允许读写 |
 | --- | --- |
+| `tools/live-demo/`、`tools/loadgen/live.go`、`tools/loadgen/live_test.go` | ✅ 本模块：实时三组演示工具与默认关闭的压测观测旁路 |
 | `tools/loadgen/main.go`、`tools/loadgen/trace.go`、`tools/loadgen/length.go`、`tools/loadgen/length_test.go`、`tools/loadgen/length-config.example.json` | ✅ 本模块（`length.go` / `length_test.go` / `length-config.example.json` 补登记于 2026-09-26：混合输出长度档位与它的单测、档位表示例） |
+| `tools/loadgen/connection_warm.go`、`connection_warm_test.go`、`trace_bounded_test.go`、`run-exact-comparison.py` | ✅ 本模块（2026-10-10：连接准备、有界轨迹派发回归与精确缓存对照） |
 | `tools/baseline/main.go` | ✅ 本模块 |
 | `tools/documents/`（含 `templates/`、`requirements.txt`） | ✅ 本模块 |
 | `tools/semantic-dataset/` | ✅ 本模块（语义缓存验收数据集的生成、校验与余弦分析；不参与网关运行时） |
@@ -28,6 +32,90 @@
 
 ## 对外接口
 
+`verify_minute.py --require-performance` 在每轮完整性通过后，另要求相对同轮基线TTFT P99降低至少30%、NEW TPOT均值和P99均不增大；原始精确指标计算，每轮保存performance-goal.json。未通过则保留结果、清理自有后台并终止后续轮次；省略只记录性能目标，适用于诊断失败候选。
+
+showcase 可选 `validated_model_device` 限定已复验标记的模型设备；设备尚未就绪或与当前 native_l3 不符时显示待复验，设备就绪后动态更新。运行实际设备及本轮结果仍独立显示，配置复验状态不替代本轮完整性核验。已知后续复测失败时，`validated_rounds` 归零并保留报告中的历史成功轮次，避免继续展示已复验。
+
+showcase 可选正数 `loadgen_go_procs` 仅覆盖自有 loadgen 的 GOMAXPROCS，各对照组一致；省略沿用演示 Go 环境，不影响网关或 Mock。每轮 plan 分别记录网关和发压器并行度。
+
+showcase 可选 `go_experiment` 设置自有构建及运行子进程的 GOEXPERIMENT，省略则继承；不修改调用者环境，plan 记录实际值，冻结构建以二进制 SHA 识别。
+
+演示研究 profile 可单独指定 `upstream_http2`，映射既有 M0 upstream 开关；前端协议仍由 `http2` 控制，plan 分别记录实际选项，用于对比上游协议的资源开销。该设置不改变后端生成或SSE事件边界。
+
+`loadgen -http2-shards N`（0/1为原单池，2..32需配合HTTP/2）可轮询N个独立transport；全部池共享同一建连semaphore，8192全局空闲/4096每host空闲及4096每host连接总上限按池分配，不将连接额度乘N。每个请求仍使用原deadline、计量和重定向规则，CloseIdleConnections释放全部池。manifest记录池数，三组演示使用同一数量；默认1。
+
+showcase 可选 `http2_max_streams` 同时映射三组网关 server 配置和各组 Mock 的 `-http2-max-streams`；plan与后端状态记录实际值，0保持Go默认，不改变Mock排队、批处理或解码时序。
+
+冻结轨迹复测 `verify_minute.py` 在同一支持硬链接的卷上优先使用只读硬链接复用 trace/warm/calibrate 文件，不能创建链接的跨卷/权限场景退回复制；记录复用方式及原文件SHA-256。复测不写入这些输入文件，输入内容、请求顺序及哈希不变，输出仍每轮独立保存。
+
+每轮 plan 记录 Go 实验编译选项、实际路由权重及预测守卫配置。showcase 可提供 `routing_weights` 和 `prediction_guard_mode` 映射既有 M0 配置；只改变选路配置，不改变缓存分数/围栏、上游服务曲线或计量口径。
+
+2026-10-14：面板解析每条已完成 JSONL 时保存只读的 scheduled/finished epoch，统计复用该值；瞬时展示不计算未使用的稳态分桶，完整结束统计仍逐条、精确计算。`--local-budget-ms` 按毫秒转换为既有 `stage1.local_budget_us`，并在每轮 plan 记录实际预算；不改变候选、分数或失败计数。
+
+实时演示的 `--query-budget-ms` 诊断档位增加400ms，实际写入既有 `cache.l3.query_budget_ms`；仍为最大等待上界，成功查询即时返回，调用方更早的取消/deadline 优先。该档位不代表通过常规语义缓存质量门禁，验收仍保留全部失败及真实查询耗时。
+
+2026-10-14：loadgen 实时 JSONL 使用每个 writer 独立的64KiB缓冲及复用 encoder，每秒刷新低速流量，退出前排空。时间戳及 TTFT/TPOT 均在观测写入前完成，记录仍全部写入；写入/排空失败使观测验收失败，不丢弃或抽样。后台刷新仅随启用的 writer 存活，close 释放刷新 goroutine；CSV和轨迹协议不变。
+
+Windows 可用 `--loadgen-priority above-normal` 为本次拥有的 loadgen 子进程设置 Above Normal，normal 保持系统默认；三组测量及预热一致使用此设置，非 loadgen 进程保持原优先级。每轮 plan 记录选择及实际 routing.queue 配置；不绕过队列满、等待超时及零错误验收。
+
+`live-demo/server.py` 与 `verify_minute.py` 支持 `--model-device auto|cpu|cuda`，默认 auto。auto 在 `--l3-tools` 下优先检测可选 `llamacpp-cuda/llama-server` 的 CUDA0 设备，缺失/不可用或模型启动失败时释放本次模型进程后回退 `llamacpp` CPU 服务。cuda 显式要求可用设备，失败保留日志并结束，不静默回退。CUDA 使用 `-ngl 99 --device CUDA0`，CPU 使用 `-ngl 0`；实际运行库哈希、设备方式和层数写入 `model-runtime.json` 及每轮 plan，面板按实际运行方式显示。运行库下载/更新不发生在启动器内；本机使用 [llama.cpp b11175 官方发行包](https://github.com/ggml-org/llama.cpp/releases/tag/b11175) 的 CUDA 12.4 x64 服务和匹配 cudart DLL，与原 CPU 包版本一致。
+
+`tools/live-demo/analyze_tail.py <load.csv> --mock-log <日志> --gateway-log <日志> --out <新JSON>` 是只读 TTFT 分阶段审计入口；日志参数可重复，输出采用 `ttft_tail_stages_v1`。排除预热，分别统计全部/NEW 请求，并单列失败、不完整及无效首正文 TTFT 的剔除数量；最慢1%取有效样本的 `ceil(N*0.01)`，不等同于这部分样本的P99。request ID关联要求Mock后端ID一致；重复日志不任意择一。各阶段仅在同一进程内相减，不推定缺失值为0，不以客户端TTFT减后端耗时估算网关开销。输出无正文/凭据，文件以排他创建禁止覆盖；不改变生产路径、Mock曲线或CSV口径。
+
+2026-10-12：live-demo 统计新增 `semantic_repeat_requests` / `semantic_repeat_hits` / `semantic_repeat_recall_pct`；分母为计量阶段全部 repeat 请求（含失败），分子只含成功且 `HIT + L3` 的请求，L1/L2、MERGED 与预热不计语义召回。该指标用于 semantic 负载验收；exact 负载仍按其已有精确缓存指标评估。
+
+`tools/live-demo/tune_p99.py --binaries-dir <目录> --reference <validation.json> [--rps 200 1000]` 是隔离的尾延迟探索工具；固定后端、输入与输出口径，先复位后预热，输出原始CSV/JSONL、每组 `tail-result.json`、`tail-candidates.json` 与研究用 `tail-selected.json`。选择先要求TTFT均值/P99、TPOT均值/P99和完成吞吐不退化且请求、输出、新请求缓存校验无误，再按TTFT P99排序；不自动修改交付profile或部署候选。单轮探索及通过不退化门均不能认证卓越档或官方成绩。
+
+实时TPOT直接引用原生Sample的有效`TPOTMS`，与`client_tpot_valid_ms`列同源，不重复计算分母；历史实时值与CSV同源值可逐行核对。观测开启仍只改变记录旁路，原生计时、CSV及生成状态不变。
+
+2026-10-11 完整演示交付：`server.py --binaries-dir` 支持预编译运行，PS入口自动发现相邻 `runtime/python` / `runtime/bin`。`--model-threads`、`--l3-concurrency {1,2,4}`、`--query-budget-ms {50,75,100,200}` 仅覆写本轮生成的配置并登记plan，不修改生产默认值。`tune.py` 使用独立冷缓存，默认探索54组参数，按各RPS语义平均TTFT（P99次序）选择候选；交付实测采用12组扫描，再交替组序验证200/1000RPS、exact/semantic各3轮。L3预热要求32个不同有效锚点实际落库及本地索引数量就绪；L3命中指纹必须对应同意图预热响应，避免仅按计量CSV把预热命中误报为答案不一致。完整交付包包含运行环境/原生依赖/权重；源码菜单仍输出轻量开发ZIP，离线包通过 `.source-files.json` 库存导出，无需Git。只停止工具自有进程句柄。
+
+调参后续修正：`tune.py --rps 200 1000 --threads <列表> --concurrency <1/2/4列表>` 按各RPS分别探索并输出 `selected.json.by_rps`；默认全矩阵54组。`server.py --tuning-profile <JSON>` / PS `-TuningProfile` 在每轮开始按目标RPS应用对应已验证参数，重启自有模型，实际参数写入plan和实时面板。完整包附选中profile；用户可显式不传profile进行单套参数实验。`report.py <run>`生成三轮中位数、相对基线/关闭L3变化及真实计量有效性报告，负收益保留；`assemble.py`生成完整离线包、脱敏历史材料和SHA256清单。原始CSV/JSONL及分组JSON压缩存入各材料目录`raw-evidence.zip`，报告/图片与顶层摘要直接可读；`finalize.py`重新生成清单并校验最终ZIP，排除实时tmp及Python缓存。
+
+### 实时三组演示（2026-10-11）
+
+`python tools/live-demo/benchmark_targets.py --out <新目录> --rps 1000 3000 --rounds 3` 探索固定16节点、相同Mock曲线、50%语义重复负载下TTFT与NEW TPOT双50%目标。支持200..6000 RPS、10..60秒、1..5轮，奇偶轮交换基线/L3顺序；输入轨迹逐档冻结，1600条预热与512条不重合且各自不同的校准请求排除计量。`--replay-concurrency` 默认4096，范围512..16384，每组使用相同上限并记录实际值；有效性门要求派发迟到P99≤10ms，实测吞吐仍需独立评估。`--gateway`、`--binaries-dir` 可冻结二进制，自动寻找独立端口组；不操作现有面板。逐组保存CSV/JSONL、输入/二进制哈希、路由参数和实际节点参数，检查错误、NEW误命中、输出工作量、有效样本、L3全召回和答案指纹；未通过不得标为达标。均值/P99达标分别记录，各负载档位单独报告，不改变后端曲线或将高负载结果用于原1000 RPS结论；结束仅清理自有进程并保存退出记录。
+
+语义候选生成数量至少为测量总请求数的两倍，为去重保留余量；轨迹冻结前保留每个生成语义文本的第一条记录，去除生成器较长序列的文本回绕。不同改写数量不足时明确报错要求缩短时长，不用L1/L2重复替代语义样本，也不改变新请求或输出。
+
+对照工具 `--vector-search-concurrency 1..64`（默认2）仅覆盖生成配置的既有独立Qdrant检索池；模型并发2、查询预算75ms不变，保存实际池大小及脱敏 `/debug/cache` 快照以定位高负载拒绝/超时。`aggregate.json` 给出逐档配对降幅中位数、每轮目标是否均满足、错误/误命中/召回总数；不足3轮标记未复验，不把一轮探索作为稳定达标证据。
+
+任一轮完整性失败时，聚合收益中位数为null，不用成功子集替代完整对照；单项无有效时延时降幅为null，不填0。逐轮失败数据和诊断仍保存。
+
+`--fresh-vector-store` 是显式诊断对照：每轮停止工具自有Qdrant，按相同资源参数在新存储目录启动，保留旧存储并记录reset；轮内仍执行相同预热及两组对照。缺省复用Qdrant。输出显式标记是否启用，隔离控制通过不代表连续运行通过，不得混合两种条件宣称达标。
+
+演示启动参数 `-VectorSearchConcurrency` / `--vector-search-concurrency` 支持0..64；未指定沿用源配置，0关闭独立池回到原共享闸门。仅修改本次生成配置，不修改生产默认、模型并发或QueryBudget。重复启动复用已有面板的当前设置，新参数需在新的演示启动时生效。
+
+每次重建网关前先停止旧网关，再删除本工具记录的上一轮隔离集合。删除失败（包括Windows映射文件）时，仅停止自有Qdrant句柄，并用相同资源参数在新的短路径存储目录重启；旧存储及测试制品保留，不终止其他服务。每次退役的集合、错误和是否重启保存到 `vector-retirements.json` 并进入对照记录，避免将跨轮遗留资源当作固定初始状态；这属于压测轮次隔离，不证明同一生产集合的长期吞吐。
+
+2026-10-12：快照`l3_settings.vector_search_concurrency`和每轮plan记录实际`cache.l3.vector_store.search_concurrency`；0为原共享依赖池，正数为独立Qdrant密集检索池。`l3_concurrency`在独立池开启时仍记录模型/画像池上限，两池总并发可能为两项上限之和。
+
+`tools/live-demo/Start-Demo.cmd` / `Start-Demo.ps1` 编译并启动当前源码、三组独立 Mock 后端、轮询无缓存基线、动态网关 L3 关闭/开启配置、真实本地 BGE embedding/reranker 与 Qdrant，自动打开环回地址面板。默认使用 `tools/live-demo/showcase.json` 的推荐4000 RPS、60秒/组、50%语义改写版本、16节点/组；面板保留200/1000 RPS、精确重复及两版依次运行。脚本支持 `-Workload both|exact|semantic`、`-Rps`（200、1000及推荐档位）、`-Seconds 5..60`、`-ReplayConcurrency`（默认4096）、`-VectorSearchConcurrency`（默认8）、`-QdrantSearchThreads`（默认4，范围1..64）、`-RoutingConcurrency`（默认40，范围1..1024）、`-QueryBudgetMs`（默认75ms）、`-IndexRefreshMs`（默认30000，范围0..3600000；实际仍须小于L3 TTL）、`-Port`、`-Go`、`-Python`、`-L3Tools`、`-NoAutoRun`、`-NoBrowser`。5..60秒均可选；按每60000条测量请求扩展32个不同锚点，4000 RPS/60秒为128锚点、120000条唯一语义改写及120000条新请求。预热数量必须覆盖全部锚点，数量不足在生成前失败。逐行解析源文件、共享重复system字符串并逐行冻结轨迹，避免长时测试大文件整读/拼接峰值；不得重复文本补足。动态路由在生成副本启用现有预测守卫；一分钟演示资源参数与旧15秒探索分开记录，不能复用旧收益认证；每组预热后以512条不同且不重合的新请求校准，等待6秒后开始计量，plan记录并发及校准参数。语义L3全部repeat真实命中与答案指纹一致才标记有效。依赖与完整口径见 [演示说明](../../tools/live-demo/README.md)。通过公开 CLI/HTTP 契约调用网关，无生产模块依赖或修改。
+
+PowerShell 入口使用 ASCII，兼容 Windows PowerShell 5.1 默认解码；CMD 在非0退出时显示错误并暂停，保留原退出码。`-Port` / `--port` 为优先起始端口，启动前临时独占探测页面、三个网关、Qdrant HTTP/gRPC、两模型和全部Mock端口；不可用时以200递增寻找下一套，页面上限65000，绑定页面成功后释放依赖探测套接字。实际地址供浏览器及所有依赖使用；无可用组时明确报错，不终止占用服务。重复启动探测这些候选端口上已有监听的 `/api/state`，识别 `application=routecache-live-demo` 或原演示三组状态结构；支持 `browser_lifecycle.version=1` 且未失败时仅打开现有面板，不新建进程或自动重跑压测；旧版或失败面板通过自身 `/api/shutdown` 停止，等待清理后启动新版并重新选择端口。`-NoBrowser` 不打开页面。未识别的占用服务不会被终止。
+
+`POST /api/browser/heartbeat` 和 `/api/browser/close` 接受每个页面独立的 `client_id`（1..128个ASCII字母/数字/连字符/下划线），返回 `accepted`；心跳另返回生命周期版本、间隔和超时设置。前端每5秒心跳，`pagehide` 用Beacon通知离开，失败时以keepalive请求兜底；后台标签不发送离开通知。最后页面离开后5秒自动清理，刷新或其他页面心跳取消清理；已离开页面的迟到心跳不能恢复会话。浏览器崩溃时120秒心跳超时后进入清理。Python CLI `--browser-close-grace`（0..60秒，不含0）与 `--browser-timeout`（0..3600秒，不含0）可调整等待。尚无页面注册的无界面运行不会因超时停止。自动清理复用已有自有进程句柄清理，不改变计量或删除历史制品。
+
+基线为关闭结果缓存与前缀的轮询网关；优化两面动态调度、L1/L2、前缀及 Mock 曲线相同，仅切换 L3。两个版本各含50%新请求，另50%为精确重复或唯一语义改写；“50%语义缓存版本”不承诺实际命中率50%。1600 条预热不计入成绩，同一轨迹分组依次回放、下一轮反转顺序；每轮重建缓存与隔离 collection。各版累计指标、曲线与证据独立保存，可切换查看；`/api/export?workload=exact|semantic` 单独导出，无参数同时导出两版。实际收益允许为负，不写预设百分比。
+
+原生 `loadgen` 新增 `-live-jsonl <新文件>`（默认空，关闭）：每个请求完成后追加一条完整 JSON 行，互斥写入、O_EXCL 禁止覆盖。包含轨迹序号、种类/预热、计划/开始/完成时间、状态、缓存层/后端、有效首正文 TTFT、客户端 TPOT、Mock 解码 TPOT、派发迟到、输出工作量。无提示词、响应正文或凭据；未观测/不适用时延为 `null`。`finished_at` 从测量时钟耗时推导，采样写文件发生在测量完成之后。CSV 仍是权威来源，开关不改变其列及既有指标；写入失败最终返回非0。开启观测会产生记录开销，实时演示不作为正式性能认证。
+
+HTTP 面板仅监听 `127.0.0.1`，`GET /api/state` 每秒消费完成样本，最近5秒曲线按组内计量开始对齐。TTFT 为首个非空正文；TPOT 仅对相同 new 请求的有效生成记录统计，HIT/MERGED 不填0。QPS 按成功完成计数；目标 RPS 与实际完成吞吐分别展示。L3 计数来自 `/debug/cache`；零观测显示空值。`POST /api/run` 启动固定轨迹对照，`POST /api/invoke` 仅在非压测期间转发真实 SSE，`POST /api/shutdown` 停止本工具拥有的进程句柄，不按名称/端口终止其他服务。
+
+`GET /api/export` 导出最新完整一轮 CSV/manifest/summary、JSONL、轨迹、参数/哈希、脱敏配置及曲线；`GET /api/source` 打包当前工作区源码与依赖/部署脚本，排除运行目录、原生权重与二进制。前端可导出结果 SVG。所有运行文件只写 `tmp/live-demo/<新时间戳>/`，历史材料不删除；失败日志和 Qdrant 清理错误留存。完整性核验包含 CSV/JSONL 行身份与元数据一致、输入哈希、HTTP错误、新请求误命中、输出工作量和有效延迟样本，未通过不得出有效性结论。
+
+### 精确重复对照（2026-10-10）
+
+`tools/loadgen/run-exact-comparison.py --out <新目录> --fleet <自有Grok32目录名>` 使用现有冻结32节点服务曲线与原生 loadgen。默认5000 RPS、60秒、3轮交替顺序；`--seconds` / `--rounds` 可缩小诊断规模，`--gateway` / `--loadgen` 指定二进制，`--profile tpot` 显式测试按实测量级调权的候选（不修改生产默认配置）。运行前须等待 `owned-fleet.ps1 -Action Start` 成功结束。轨迹严格50%逐字节精确重复、50%唯一算术请求，两侧输入一致且共享长system前缀；不插入会话nonce。两侧预开1024条连接、1600条100 RPS推理预热，均不计入成绩。L3两侧关闭；基线关闭结果缓存/亲和并采用轮询，优化侧启用L1/L2与动态路由。仅复位通过身份校验且无在途请求的自有后端，最终只终止自己的网关进程。
+
+原生loadgen新增 `-connection-warm`（默认0，范围0..4096）：仅用于网关轨迹回放，不能与直接多后端回放混用；每批128个 `GET /healthz`，持有响应体直到全部连接打开，再drain/close归还连接池，准备期限30秒。请求失败或非200时不开始回放；CSV旁单独保存 `.connection-warm.json`，manifest登记请求数。零值保持原行为，既有时延/输出指标定义不变。
+
+容量诊断可显式使用 `--nodes 16 --admission 40 --upstream-conns 264 --concurrency 8192 --connection-warm 4096`；默认32节点，单节点准入40、上游连接48、客户端并发/预连接2048。两侧使用相同节点集合和连接预算，改变节点数必须作为独立工况登记，不能把16节点的收益推广到32节点。脚本所有相对文件参数从仓库根解析。稳态成功完成RPS使用计量窗口扣除首尾各5秒的逐秒完成数；原生summary的trace `qps`是派发速率，不能直接当成功吞吐。有效性门另要求派发迟到P99≤10ms、稳态成功完成均值≥4950 RPS、优化侧重复响应指纹与预热相同、新请求无HIT/MERGED；`dual_50_mean_and_p99` 要求全部有效性门及TTFT、客户端TPOT、回源Mock TPOT的均值/P99均降低至少50%。
+
+输出 `plan.json`、配置、原始CSV/manifest、全部失败与 `comparison.json`。TTFT及客户端TPOT同时保留均值/P99；HIT/MERGED不填零混入TPOT，Mock生成TPOT独立统计。零失败、完整32工作单位、输入哈希一致、派发不少于4950 RPS只是对照有效性门，不自动认证50%收益或真实模型性能。
+
+最终TPOT对照仅使用双方相同的 `kind=new` 轨迹身份；既有混合generation统计保留在原文件，独立复算保存 `paired-cohort-audit.json`，不覆盖原始CSV/summary。TTFT仍统计完整50/50总体。稳态完成数按计划计量起点和预登记秒数建桶，双方使用相同的内部时间窗。
+
 ### M14 审计准备（2026-10-04）
 
 新增 `tools/loadgen/protocol.go`、`protocol_test.go` 属本模块允许读写范围。接口测试只能认证映射、期限、取消、drain 和记录语义；扰动、基线资格与收益空间分别待运行裁定。
@@ -45,7 +133,7 @@
 
 客户端没有应用层重试，`client_attempts` 仅统计 `http.Client.Do` 调用，不能证明 transport 的实际线上发送次数，更不能证明网关后端调用次数。所有新行 `backend_attempts_known=false`，`backend_attempts` 为空；JSON 为 `null`。上游重试、回退、并行分发仍需 M11/M13 的可关联日志，不由 M14 推断。`run_id + trace_index` 为关联身份，请求头新增 `X-Loadgen-Run-Id`，沿用 `X-Trace-Index`；不改变 body、缓存键或路由输入，不声称当前网关已保存/转发新增头。
 
-Keep-alive、512/256 idle 连接、90s idle timeout 和禁用压缩保持不变；显式连接建立期限 5s，`MaxConnsPerHost=0`（无新增限制）。禁止自动重定向，3xx 原样作为失败响应审计；逐请求 deadline 同样覆盖响应体读取。请求超时为 `request_timeout` 且计失败，父运行取消为 `run_cancelled`，派发前取消为 `not_dispatched_cancelled` 且尝试为 0。每条计划轨迹保留一行，包括未派发任务；未派发 `started_at` 为空。轨迹末次输入后继续等待全部任务完成或有限期限触发，不在输入窗口末端截断在途请求。整体 `-trace-timeout` 是额外兜底，触发时仍保留全部审计行，不能用这种轮次认证完整基线。
+Keep-alive开启，idle连接总上限8192、每host4096、90s idle timeout并禁用压缩；显式连接建立期限5s，`MaxConnsPerHost=4096`同时约束建连、使用中和idle连接，防止Windows关闭套接字阻塞时无界建连耗尽线程。manifest登记实际连接上限；等待仍计入请求原有时延，不修改CSV指标或失败分母。禁止自动重定向，3xx 原样作为失败响应审计；逐请求 deadline 同样覆盖响应体读取。请求超时为 `request_timeout` 且计失败，父运行取消为 `run_cancelled`，派发前取消为 `not_dispatched_cancelled` 且尝试为 0。每条计划轨迹保留一行，包括未派发任务；未派发 `started_at` 为空。轨迹末次输入后继续等待全部任务完成或有限期限触发，不在输入窗口末端截断在途请求。整体 `-trace-timeout` 是额外兜底，触发时仍保留全部审计行，不能用这种轮次认证完整基线。
 
 正式运行前写 `<csv>.manifest.json`（已有 CSV、summary 或身份文件拒绝覆盖）：包含 schema、随机 run ID、运行二进制 SHA256、构建信息、实际回放记录摘要、轨迹文件 SHA256、目标有序列表、两段编号/初相位、模型、期限与传输参数。原始文件 hash 与实际解析记录 hash 分开，运行身份不从历史标签推断。该 manifest 不自动冻结网关、后端、环境或官方工具；这些身份仍由实验协议补齐。直接调用 `Run/RunTrace` 且未给 CSVPath 时，身份仍在 Result 中，未写外部 manifest，不作为正式落盘准备完成的依据。manifest 不导出 API Key。
 
@@ -114,6 +202,8 @@ Summary 新增 `protocol` 和 `protocol_audit`。审计分别报告全部/计量
 | `-quiet` | false | 减少输出 |
 | `-out-dir` | 空 | 产物目录（**必须是绝对路径**）。留空时依次取 `MAAS_GATEWAY_ARTIFACTS_ROOT`、可执行文件同级的 `artifacts` 目录 |
 
+开环派发的 1ms 计时器只负责唤醒；累计计划额度为 `floor(单调时钟真实经过秒数 × 总目标 RPS)`。计时器漏拍后补齐累计额度，不再按拍数或 worker 数截断额度。有界 worker 队列满时阻塞，窗口到期即停止补发；实际请求数、失败数与 `offered_rate` / `rate_deficit_pct` / `rate_ok` 仍来自真实请求样本，队列额度不能当作已派发 HTTP 请求。补发可能形成突发，实际速率不足仍须保留，不能宣称达到设定 RPS。
+
 #### 缓存分类与 TPOT 分母
 
 `loadgen` 将 `STORED_HIT`、`MERGE_WAITER` 与后端生成请求分开。TTFT 按请求分类统计；TPOT 只对确实执行了本请求后端生成工作的 `MISS`、`BYPASS`、`DISABLED` 和无缓存头的直连 `NONE` 样本计算。缓存回放与合并等待者没有自己的模型解码阶段，必须从总体及分档 TPOT 分布中排除，不能以 0 代入。汇总 JSON 的缓存分桶、长度档和总体 TPOT 同时输出各自的 `n`；空分母输出 `n=0` 且统计值为 `null`，读取方不得把缺失观测当作零。未知缓存结果也不推断为模型解码。新增 `backend_generation_work` 汇总只统计这些后端生成类的完成请求数与实际 `completion_tokens`；旧 `tokens_per_sec` 保持其包含客户端收到的回放 token 量的响应吞吐口径。流式评测还要求恰好一个 `[DONE]`，且终止事件有空行分隔符、终止后没有数据帧；不满足时样本记为失败。
@@ -129,7 +219,7 @@ Summary 新增 `protocol` 和 `protocol_audit`。审计分别报告全部/计量
 | `-length-order` | `legacy` | 固定轨迹长度档位顺序：`legacy` 保留原分配；`shuffled` 用固定 seed 打乱；`balanced` 尽量让每个长度档均匀落在 round-robin 的两类位置，并平衡计划 `max_tokens` 工作量 |
 | `-trace-timeout` | 30min | 轨迹回放的兜底超时。轨迹模式**不设窗口截断**，仅防单个请求挂死；汇总 OfferedRate/QPS 按非 warmup 样本实际 StartedAt 时间跨度计算，避免 warmup 与 drain 时间稀释 measured rate |
 
-轨迹回放为每条记录独立等待计划时刻，再进入 `-concurrency` 限定的 HTTP 并发槽。某条请求尚未完成时，不会阻止其他已到计划时刻的记录派发；并发槽不足造成的延迟仍记入 `dispatch_lag_ms`。请求数、计划时刻与最大 HTTP 并发语义不变。
+轨迹回放使用单个计划时钟按文件顺序派发到有界FIFO队列，HTTP worker数为 `-concurrency`（至多轨迹条数）；队列容量与worker数相同。未来请求不再各创建goroutine/timer。有空闲worker时，慢请求不会阻止其他已到计划时刻的记录派发；队列/并发槽不足造成的延迟仍记入 `dispatch_lag_ms`。每条原始计划时刻、身份、请求内容、取消记录与最大HTTP并发保持；相同到期时刻的派发顺序改为FIFO，属于新工具身份，历史成绩不自动继承。
 
 **为什么必须有轨迹模式**（它解决的是对照实验的合法性，不是性能）：
 
@@ -730,12 +820,66 @@ go run ./tools/structurecheck -root <绝对路径>
 
 ## 变更记录
 
+2026-10-15：补充逐轮性能目标及设备限定复验状态；已知后续失败使当前配置回到待复验，历史有效结果和失败结果均保留。
+
+2026-10-14：面板仅在 validated_rounds 为正且 validated_seconds 与当前默认时长相等时标为已复验，其余标为待复验；该状态表示完整性复验，性能目标仍须单独核对实际指标。
+
+2026-10-14：新增演示独立发压器并行度配置并记录实际值，保持所有对照侧一致。
+
+2026-10-14：showcase 可选 `go_experiment` 写入演示自有子进程的 GOEXPERIMENT，作用于构建及运行，plan 记录实际值；省略时沿用环境，不修改调用者环境。冻结二进制仍按其 SHA 校验，性能验证不得将不同构建混为同一版本。
+
+2026-10-14：实时样本批量写盘，保留低速可见性、完整行、私密字段过滤、缓存TPOT不补零和写入失败反馈；增加低速运行中可见、缓冲排空失败回归。
+
+2026-10-13：增加真实 CUDA 设备检测、模型启动失败释放与 auto CPU 回退、显式 CPU/CUDA 复测入口及运行库证据；不改变 BGE 模型、相似度门槛、Mock 服务曲线或压测验收口径。
+
+2026-10-13：60秒设置及24万条输入回归通过，4000 RPS长时性能未通过，不复用15秒成绩。探索参数未选作默认。新增verify_minute.py通过源plan/settings与输入SHA校验后复制冻结trace/warm/calibration到新目录重跑三组，失败退出非0，保留原始材料并只清理自有句柄。
+
+2026-10-13：原生SSE读取复用64KiB reader，结束后解绑响应体再归还；避免一分钟每请求重复分配，保持读至EOF及原计时/指纹/错误语义。回归覆盖无效流、有效流与空流顺序复用，防止前一响应状态污染。
+
+2026-10-13：一分钟长轨迹回放共享逐字相同的system字符串，输入记录SHA256逐记录流式计算，保持原整数组JSON字节及nil/空数组语义；新增哈希等价与字节不变回归。仅预热/校准预连接由512减为32，计量仍512，全部准备记录保留。
+
+2026-10-13：用户将可视化每组时长改为60秒；一分钟复验发现准入及检索超时；64/128准入、独立检索32、检索线程8、查询预算200ms和120秒刷新窗口的探索未通过，未选作默认。默认保留原准入40、检索8、检索线程4及75ms预算。新增CLI/PS对应覆盖参数，全部记录plan，不修改生产配置或后端曲线；扩展真实主题池支持4000 RPS下一分钟24万条请求，流式处理长轨迹，保持50%唯一语义改写和NEW口径。历史15秒收益不当作60秒已验证结果。
+
+2026-10-13：高负载反复压测发现Windows客户端无界建连在socket关闭阻塞时耗尽10000线程；loadgen限制每host连接总数4096并同步manifest，新增阻塞建连与等待请求取消测试。
+
+2026-10-13：本机RPS扫描提高两组相同客户端并发并记录实际值；可视化读取统一推荐档位，同步校准、预测守卫和检索设置，提前禁用超过唯一改写容量的时长。复用面板还要求 `/api/state.showcase` 的version、rps、seconds、replay_concurrency、vector_search_concurrency与本地推荐相同，旧推荐面板通过自身停止接口升级。
+
+2026-10-13：重建演示网关时退役旧隔离集合；Windows删除失败时用自有句柄重启Qdrant到新存储，保留历史及错误，避免跨轮遗留状态污染对照。
+
+2026-10-13：语义轨迹冻结前去除生成器重复文本，唯一改写不足明确失败，防止长轨迹以逐字重复污染L3验收。
+
+2026-10-13：新增固定后端曲线的双50%负载敏感性对照，分开记录均值/P99目标与完整性校验，不修改生产参数。
+
+2026-10-13：演示启动检查整套服务端口并自动选择空闲端口组，重复启动复用自动地址上的正常面板，失败面板可重启恢复。
+
+2026-10-13：演示页增加独立页面心跳与离开通知；最后页面关闭后自动清理自有后台，兼容刷新、多页面和无界面运行；重复启动可通过旧版停止接口升级。
+
+2026-10-12：新增 `analyze_tail.py` 只读NEW/全部请求尾部与本进程阶段审计；缺失、歧义关联和剔除样本显式保留，不混合三套时钟或改变时延指标。
+
+2026-10-12：新增语义重复请求数、真实 L3 命中数和全分母召回率；失败请求保留在分母，预热、L1/L2 与 MERGED 不计语义召回。
+
+2026-10-11：`tools/live-demo/tune_p99.py` 用冻结后端与15秒固定轨迹探索尾延迟，P99为首选目标，先要求TTFT/TPOT均值/P99及完成吞吐不劣于原三轮中位数；不满足不得选择。新增不退化门和预热前复位回归；该探索不认证官方直连模型10分钟成绩。
+
+2026-10-11：离线包桌面启动验证发现Qdrant段文件路径过长；隔离集合名改为运行路径与阶段的SHA256短摘要，保持每轮独立且缩短Windows路径。
+
+2026-10-11：完整测试发现实时记录存在重复TPOT计算点，改为直接复用原生`Sample.TPOTMS`，符合单计算点守卫并保留CSV口径。
+
+2026-10-11：新增L3参数扫描、不同锚点预热完整性门及预热答案指纹验证；支持预编译和随包Python启动、离线源码导出，完整交付包含可视化、测试证据和本地模型。
+
+2026-10-11：高负载诊断发现推测容量竞争后分别选择200/1000RPS参数，按profile切换模型线程和依赖预算，报告保留旧诊断及各轮真实变化。
+
+| 2026-10-10 | 原生loadgen增加默认关闭的有界连接预热及独立准备记录；轨迹改为有界worker/FIFO和单个计划时钟，避免长轨迹的goroutine/timer放大；新增真实精确重复5000 RPS对照脚本，排除HIT/MERGED生成TPOT，保留全部失败、输出与输入一致性检查。 |
+
+2026-10-09：开环 pacer 按单调时钟累计经过时间发放额度，修复 Windows 漏拍造成的低派发速率；满队列保留待发额度并响应取消，实际派发与失败统计口径不变。新增漏拍、满队列补发及满队列取消测试。
+
 2026-10-04：M14 接口准备新增稳定多目标直连、分段初相位、有限请求期限、禁止重定向、运行前工具 manifest、完整取消审计、独立事件有效性与可空指标。旧 36 列保持位置，新审计列追加。客户端尝试与后端尝试分层，后端次数未知；工具验证不认证扰动/基线/收益。补入 H 联合不确定性及固定全过门禁与选择偏差的边界。
 
 | 2026-10-03 | 验收指标口径：TTFT 主值用首个非空 `choices[].delta.content` 时间，role/响应头/空内容不计；`tpot_ms` 客户端帧间隔只保留为旧 CSV 兼容估算。实际 Mock TPOT 使用完整 `mock_decode_v1` 的 `decode_wall_ms / output_work_units`，单位 `ms/mock_output_work_unit`，HIT 与 MERGE_WAITER 不进 decode 分布；JSON 空分母为 `null`。新增 CSV `mock_decode_tpot_ms`、`mock_decode_diagnostic_present` 列，汇总保留失败、在途、缺可见内容、诊断覆盖及缓存结果分桶；每轮独立判读、有效性不代表性能达标。客户端/网关/Mock 联表只按 request ID。 |
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-11 | 修复双击入口在 Windows PowerShell 5.1 下因中文 UTF-8 解码导致的语法错误；启动器仅使用 ASCII，重复启动复用已有演示页面，CMD 失败保留错误窗口。 |
+| 2026-10-11 | 新增实时演示、一键启动、50%精确重复/50%语义改写两个独立版本的三组对照、SSE/并发演示及证据/源码/SVG导出；loadgen 默认关闭的 `-live-jsonl` 仅观测完成样本，不改变CSV契约。 |
 | 2026-10-01 | 修复固定轨迹派发的 worker 领取队头阻塞：每条记录按原计划时刻独立就绪，再受原 `-concurrency` HTTP 并发上限约束；端口占用和端点可达性由路由泛化 M14 runner 在启动前检查，启动后以 HTTP Mock 生成请求确认配置有效。 |
 | 2026-10-01 | 新增 `tools/prediction-diagnostic/` 固定后端校准工具及契约：Prepare 冻结来源/配置/轨迹/负载计划哈希；Smoke 先验证 request ID、SSE、阶段日志和模拟输出工作量；Run 上限为 2 后端 × 3 负载 × 2 重复，每 run 最多 300 measured requests；分析仅对实际派发的后端请求配对预测与实测。不同进程计时不可直接相减，Mock 工作单位不称真实 tokenizer token，失败和无效数据保留。 |
 | 2026-09-30 | **修复 loadgen 评测闭环**：总体、缓存分桶与长度档 TPOT 只收录实际执行后端生成的 `MISS` / `BYPASS` / `DISABLED` / `NONE`；`STORED_HIT`、`MERGE_WAITER` 与未知结果不参与。新增各级 TPOT 样本数、零样本 `null` 和 `backend_generation_work` 工作量汇总；流式自检要求恰好一个且有完整空行分隔的 `[DONE]`。确定性测试覆盖 cache on/off、MISS、存储命中、合并等待、SSE 终止和请求分类。既有 CSV 列名与顺序不变。 |
@@ -763,3 +907,9 @@ go run ./tools/structurecheck -root <绝对路径>
 | 2026-09-20 | 登记 `tools/structurecheck`（新增，首次编写时尚未存在）：`-root` / `MAAS_GATEWAY_PROJECT_ROOT` 二选一且必须是绝对路径、无兜底、退出码 0/1/2；它守的四件事与 Markdown 链接锚点校验；两条刻意宽松边界（章节序号、围栏代码块）及其理由；`main.go` 的 `modules` 登记表要求新增模块时必须登记；只读，不写任何文件。新增禁止事项 9–11。 |
 | 2026-09-22 | `build_project_plan.py` 输出升级为 `competition-plan-v1.1.docx`。方案将 L3 语义缓存、Qdrant、Kafka、Web 管理控制台和额外独立策略明确为后续可选项，校赛主线冻结为已实现的调度、L1/L2 精确缓存、前缀亲和、可观测性与固定轨迹验证；相关差异见 `docs/architecture/2026-09-22-competition-plan-alignment.md`。 |
 | 2026-09-22 | 输出升级为 `competition-plan-v1.2.docx`。按赛题评分项重组重要内容预览，补充实际请求数据流、默认成本模型、结果缓存与 Prefix Cache 的边界、最短使用路径、学生团队范围控制及论文方法映射；删除 Gin/Fiber、分布式限流、渐进引流、四种策略和不存在目录等超出现状的表述。 |
+
+2026-10-13 一分钟故障修复验证：每组原始计量与校验完成后停止该组自有网关，释放其空闲上游连接和 Windows 线程，避免占用后续组资源。交互模式在全部计量结束后用同一配置/集合恢复网关，保留面板指标及 API；exit-after-run 不恢复。plan 登记 `release_completed_gateways` 与三组相同的 `upstream_pool`，冻结输入 SHA256 改为流式读取，字节口径不变。`verify_minute.py --config <仓库内配置>` 允许显式探索已有上游连接预算；其进程在验证后全部退出，不覆盖原制品。连接池探索尚未认证，失败仍完整保留。
+
+2026-10-13：loadgen新增 `-dial-concurrency`，默认128，0取同一默认，范围0..4096；只限制同时创建TCP连接，不限制复用或既有4096连接总上限。Run与Trace均生效，manifest登记实际 `http_max_concurrent_dials`，排队拨号尊重取消，计时窗口/TTFT/TPOT/失败样本定义保持。验证器 `--rounds 1..3` 逐轮复用相同冻结输入和独立缓存，偶数轮反转组序，任何一轮失败即报失败，全部自有进程最终清理。
+
+2026-10-13：新增可选 `loadgen -http2`（默认false）使用明文HTTP/2，目标须支持；manifest登记 `unencrypted_http2`。live-demo `--http2/--no-http2` 同时配置三组接入、上游和Mock协议，plan/backend参数记录，所有组一致。`--go-procs 0..64`（0继承环境）、`--connection-warm 0..4096`、`--log-level` 可探索本轮资源；plan记录实际值。HTTP/2的health预热计数是请求数，不承诺相同数量TCP连接；预热位于回放计时之前，各组同数。降低请求告警级别不删除CSV失败、无效输出、命中/指纹检查。源文件SHA256也改为流式读取，摘要字节不变。

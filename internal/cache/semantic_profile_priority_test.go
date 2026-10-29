@@ -29,8 +29,10 @@ func startProfilePriorityTestWorker(t *testing.T, cache *semanticCache) (context
 	return cancel, done
 }
 
-func TestSemanticProfilePriorityDefersActiveAndPreservesStoredTasks(t *testing.T) {
+func TestSemanticProfilePriorityDefersFullCapacityAndPreservesStoredTasks(t *testing.T) {
 	cache, service, store := profilePriorityTestCache(t)
+	cache.opts.Tuning.MaxConcurrentQueries = 3
+	cache.sem = make(chan struct{}, cache.opts.Tuning.MaxConcurrentQueries)
 	release, admitted := cache.admitStage2(context.Background())
 	if !admitted {
 		t.Fatal("first query was not admitted")
@@ -40,6 +42,11 @@ func TestSemanticProfilePriorityDefersActiveAndPreservesStoredTasks(t *testing.T
 			release()
 		}
 	}()
+	secondRelease, secondAdmitted := cache.admitStage2(context.Background())
+	if !secondAdmitted {
+		t.Fatal("second query was not admitted")
+	}
+	defer secondRelease()
 	inputs := []SemanticInput{stage1TestInput("tenant-a", "解释L3缓存"), stage1TestInput("tenant-a", "解释L2缓存")}
 	answers := [][]byte{[]byte("first answer"), []byte("second answer")}
 	for i := range inputs {
@@ -52,17 +59,8 @@ func TestSemanticProfilePriorityDefersActiveAndPreservesStoredTasks(t *testing.T
 	if embed, _ := service.calls(); embed != 0 || cache.stores.Load() != 0 || cache.dropped.Load() != 0 {
 		t.Fatal("queued profile ran or was dropped while a query was active")
 	}
-	secondRelease, secondAdmitted := cache.admitStage2(context.Background())
-	if !secondAdmitted {
-		t.Fatal("profile waiting blocked query admission")
-	}
-	secondRelease()
 	release()
 	release = nil
-	time.Sleep(cache.opts.QueryBudget / 2)
-	if embed, _ := service.calls(); embed != 0 {
-		t.Fatal("profile ran before the continuous query quiet window elapsed")
-	}
 	waitSemanticFlightTest(t, func() bool { return cache.stores.Load() == 2 })
 	if embed, _ := service.calls(); embed != 2 || cache.dropped.Load() != 0 {
 		t.Fatal("idle worker lost queued tasks")
@@ -86,6 +84,14 @@ func TestSemanticProfilePriorityDefersActiveAndPreservesStoredTasks(t *testing.T
 			t.Fatalf("priority changed profile ID/model input/storage: %+v", got)
 		}
 	}
+}
+
+func waitProfileIdleForTest(cache *semanticCache, ctx context.Context) bool {
+	release, ok := cache.acquireProfileWork(ctx)
+	if ok {
+		release()
+	}
+	return ok
 }
 
 func TestSemanticProfilePriorityShutdownCancelsWaitingImmediately(t *testing.T) {
@@ -113,12 +119,12 @@ func TestSemanticProfilePriorityShutdownCancelsWaitingImmediately(t *testing.T) 
 
 func TestSemanticProfilePriorityIdleIsImmediateAndCanceledIsRejected(t *testing.T) {
 	cache := &semanticCache{opts: SemanticOptions{QueryBudget: time.Hour}, sem: make(chan struct{}, 1)}
-	if !cache.waitProfileIdle(context.Background()) {
+	if !waitProfileIdleForTest(cache, context.Background()) {
 		t.Fatal("idle worker was rejected")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if cache.waitProfileIdle(ctx) {
+	if waitProfileIdleForTest(cache, ctx) {
 		t.Fatal("canceled idle worker started profiling")
 	}
 }
@@ -148,12 +154,12 @@ func TestSemanticProfilePriorityQuietWindowRestartsAndDrainsWithoutPerTaskDelay(
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if !cache.waitProfileIdle(ctx) || cache.profileIdleDelay() > 0 {
+	if !waitProfileIdleForTest(cache, ctx) || cache.profileIdleDelay() > 0 {
 		t.Fatal("worker did not wait through continuous quiet window")
 	}
 	last := cache.stage2LastActivity.Load()
 	for range 10 {
-		if cache.profileIdleDelay() > 0 || !cache.waitProfileIdle(ctx) {
+		if cache.profileIdleDelay() > 0 || !waitProfileIdleForTest(cache, ctx) {
 			t.Fatal("already quiet worker imposed a delay for each queued task")
 		}
 	}
@@ -176,7 +182,7 @@ func TestSemanticProfilePriorityShutdownCancelsQuietWindow(t *testing.T) {
 	release()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan bool, 1)
-	go func() { done <- cache.waitProfileIdle(ctx) }()
+	go func() { done <- waitProfileIdleForTest(cache, ctx) }()
 	cancel()
 	select {
 	case allowed := <-done:

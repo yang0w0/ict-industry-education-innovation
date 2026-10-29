@@ -83,6 +83,15 @@ func TestSSEFrameVisibleContentClassification(t *testing.T) {
 	if sseFrameHasVisibleContent([]byte("data: [DONE]\n\n")) {
 		t.Fatal("terminal event is not visible content")
 	}
+	if sseFrameHasVisibleContent([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n")) {
+		t.Fatal("empty content is not visible text")
+	}
+	if !sseFrameHasVisibleContent([]byte("data: {\"choices\":[{\"delta\":{\"content\":[{\"type\":\"text\",\"text\":\"a\"}]}}]}\n")) {
+		t.Fatal("non-empty content array should be visible")
+	}
+	if sseFrameHasVisibleContent([]byte("data: {\"choices\":[{\"delta\":{\"content\":[]}}]}\n")) {
+		t.Fatal("empty content array is not visible text")
+	}
 }
 
 type deadlineResponseWriter struct {

@@ -1,0 +1,74 @@
+# Tail-latency experiment example. Every new switch defaults off in config.example.yaml.
+# 20ms is only a candidate for cache.l3.sync_budget_ms, not a claimed optimum.
+# Set MAAS_GATEWAY_API_KEY before starting. Do not put secrets in this file.
+server:
+  listen: "127.0.0.1:8080"
+auth:
+  api_keys: ["${MAAS_GATEWAY_API_KEY}"]
+upstream:
+  max_conns_per_host: 512
+  max_idle_conns_per_host: 512
+metrics:
+  enabled: true
+  miss_tail:
+    enabled: false
+    capacity: 4096
+    window_ms: 10000
+    slow_fraction: 0.01
+routing:
+  strategy: first_token
+  max_concurrency_per_instance: 512
+  ttft_normalize_ms: 3000
+  tie_epsilon: 0.002
+  queue:
+    enabled: true
+    short_capacity: 2048
+    long_capacity: 2048
+    max_wait_ms: 2000
+    retry_interval_ms: 1
+  admission:
+    enabled: false
+    fallback: "off"
+    default:
+      max_inflight_requests: 512
+      max_inflight_tokens: 0
+      max_conns: 512
+  input_isolation:
+    enabled: false
+    input_token_threshold: 1024
+    members: ["node-1", "node-3"]
+    reserved_slots: 64
+    overflow: supplemental
+models:
+  - name: mock
+    backend_model: mock
+    endpoints:
+      - {id: node-1, url: "http://127.0.0.1:9001", weight: 1}
+      - {id: node-2, url: "http://127.0.0.1:9002", weight: 1}
+      - {id: node-3, url: "http://127.0.0.1:9003", weight: 1}
+      - {id: node-4, url: "http://127.0.0.1:9004", weight: 1}
+cache:
+  enabled: true
+  l1:
+    max_entries: 10000
+    ttl_seconds: 600
+  l2:
+    driver: memory
+    ttl_seconds: 600
+  # Independent historical corpus. It must not be the frozen evaluation trace.
+  miss_conversion:
+    enabled: false
+    corpus: "data/semantic-cache/miss-conversion-train.jsonl"
+    min_repeats: 3
+    max_preheat: 64
+    tail_only: true
+  l3:
+    enabled: false
+    mode: enforce
+    knowledge_revision: "tail-opt-example"
+    query_budget_ms: 45
+    # Candidate only. Leave 0 to keep the existing query budget behavior.
+    sync_budget_ms: 0
+    min_stage2_budget_ms: 1
+    max_concurrent_queries: 16
+    acquire_timeout_ms: 2

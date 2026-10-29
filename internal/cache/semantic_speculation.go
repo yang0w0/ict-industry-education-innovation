@@ -34,6 +34,9 @@ func (s *semanticCache) speculateRerankBatch(ctx context.Context, query string, 
 	if s == nil || len(entries) == 0 {
 		return nil
 	}
+	if _, remote := s.store.(*qdrantSemanticStore); remote && s.sem != nil && len(s.sem) >= cap(s.sem)/2 {
+		return nil
+	}
 	// Keep only immutable document metadata; the worker must not share either
 	// answer bytes, slots or a candidate slice with the lookup goroutine.
 	documents := make([]semanticEntry, len(entries))
@@ -53,7 +56,8 @@ func (s *semanticCache) speculateRerankBatch(ctx context.Context, query string, 
 			candidates[i].entry = entry
 		}
 		started := time.Now()
-		err := s.timedRerank(child, query, candidates)
+		err := s.rerankMemo.run(child, s.opts, semanticRerankQuery(query), candidates, s.speculativeDependencyAdmission())
+		s.observeStage("rerank", time.Since(started))
 		// The buffer permits lookup cancellation or metadata mismatch to return
 		// immediately without leaving a worker blocked publishing its result.
 		scores := make([]semanticRerankMemoScore, len(candidates))
@@ -104,6 +108,11 @@ func (s *semanticRerankSpeculation) apply(ctx context.Context, candidates []sema
 			return true, err
 		}
 		if result.err != nil {
+			// Optional work losing admission must not reject a lookup whose
+			// real search succeeded. Retry admission with its actual batch.
+			if errors.Is(result.err, errSemanticDependencyBusy) {
+				return false, nil
+			}
 			return true, result.err
 		}
 		if len(result.scores) == 0 && len(candidates) == 1 {

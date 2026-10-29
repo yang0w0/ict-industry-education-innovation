@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -16,12 +17,46 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const protocolSchema = "loadgen_m14_v1"
 
-var protocolDialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+var (
+	connWriteN    atomic.Int64
+	connWriteSlow atomic.Int64
+	connWriteSum  atomic.Int64
+	connWriteMax  atomic.Int64
+)
+
+type writeStatConn struct{ net.Conn }
+
+func (c writeStatConn) Write(p []byte) (int, error) {
+	start := time.Now()
+	n, err := c.Conn.Write(p)
+	us := time.Since(start).Microseconds()
+	connWriteN.Add(1)
+	connWriteSum.Add(us)
+	if us >= 50_000 {
+		connWriteSlow.Add(1)
+	}
+	for {
+		old := connWriteMax.Load()
+		if us <= old || connWriteMax.CompareAndSwap(old, us) {
+			break
+		}
+	}
+	return n, err
+}
+
+var protocolDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	return writeStatConn{c}, nil
+}
 
 func parseDirectTargets(value string) []string {
 	if strings.TrimSpace(value) == "" {
@@ -34,6 +69,27 @@ func parseDirectTargets(value string) []string {
 	return out
 }
 
+func hashTraceRecords(recs []TraceRecord) (string, error) {
+	h := sha256.New()
+	if recs == nil {
+		h.Write([]byte("null"))
+	} else {
+		h.Write([]byte("["))
+		for i, rec := range recs {
+			if i > 0 {
+				h.Write([]byte(","))
+			}
+			data, err := json.Marshal(rec)
+			if err != nil {
+				return "", err
+			}
+			h.Write(data)
+		}
+		h.Write([]byte("]"))
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 func effectiveRequestTimeout(cfg Config) time.Duration {
 	if cfg.RequestTimeout > 0 {
 		return cfg.RequestTimeout
@@ -42,6 +98,18 @@ func effectiveRequestTimeout(cfg Config) time.Duration {
 }
 
 func validateProtocol(cfg Config) error {
+	if cfg.HTTP2Shards < 0 || cfg.HTTP2Shards > 32 {
+		return fmt.Errorf("http2-shards must be in [0,32]")
+	}
+	if cfg.HTTP2Shards > 1 && !cfg.HTTP2 {
+		return fmt.Errorf("http2-shards requires -http2")
+	}
+	if cfg.ConnectionWarm < 0 || cfg.ConnectionWarm > 4096 || (cfg.ConnectionWarm > 0 && (cfg.TracePath == "" || len(cfg.DirectTargets) > 0)) {
+		return fmt.Errorf("connection-warm requires gateway trace replay and a count in 0..4096")
+	}
+	if cfg.DialConcurrency < 0 || cfg.DialConcurrency > 4096 {
+		return fmt.Errorf("dial-concurrency must be in 0..4096")
+	}
 	if cfg.RequestTimeout < 0 {
 		return fmt.Errorf("request-timeout must be positive")
 	}
@@ -138,7 +206,7 @@ func prepareProtocol(cfg *Config, recs []TraceRecord) error {
 		"request_timeout_ns": int64(effectiveRequestTimeout(*cfg)), "dial_timeout_ns": int64(5 * time.Second),
 		"application_retries": 0, "redirects": "disabled", "backend_attempts": "unknown",
 		"client_attempt_scope": "http.Client.Do invocations; transport wire retries not counted",
-		"max_idle_conns":       512, "max_idle_conns_per_host": 256, "max_conns_per_host": 0,
+		"max_idle_conns":       8192, "max_idle_conns_per_host": 4096, "max_conns_per_host": maxHTTPConnectionsPerHost,
 		"idle_conn_timeout_ns": int64(90 * time.Second), "compression": "disabled",
 		"concurrency": cfg.Concurrency, "trace_timeout_ns": int64(cfg.TraceTimeout),
 		"tool_preparation": "implemented_not_run_certified", "observation_perturbation": "undetermined",
@@ -147,15 +215,21 @@ func prepareProtocol(cfg *Config, recs []TraceRecord) error {
 		"gateway_backend_build_identity": "not captured by M14",
 	}
 	p["model"], p["tenant_header"] = cfg.Model, cfg.TenantHeader
+	p["connection_warm_requested"] = cfg.ConnectionWarm
+	p["http_max_concurrent_dials"] = cfg.DialConcurrency
+	p["unencrypted_http2"] = cfg.HTTP2
+	p["http2_shards"] = max(1, cfg.HTTP2Shards)
+	if cfg.DialConcurrency == 0 {
+		p["http_max_concurrent_dials"] = defaultDialConcurrency
+	}
 	p["timing_start"] = "actual execution before body construction and connection acquisition"
 	p["client_output_unit"] = "backend usage.completion_tokens; tokenizer qualification not inferred"
 	p["generation_output_unit"] = "mock_output_work_unit only"
-	traceData, err := json.Marshal(recs)
+	traceSemanticHash, err := hashTraceRecords(recs)
 	if err != nil {
 		return err
 	}
-	traceSemanticHash := sha256.Sum256(traceData)
-	p["replayed_records_sha256"] = hex.EncodeToString(traceSemanticHash[:])
+	p["replayed_records_sha256"] = traceSemanticHash
 	if info, ok := debug.ReadBuildInfo(); ok {
 		p["build_info"] = info.String()
 	}
@@ -196,12 +270,16 @@ func prepareProtocol(cfg *Config, recs []TraceRecord) error {
 }
 
 func hashProtocolFile(path string) (string, error) {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:]), nil
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func attachConnectionTrace(req *http.Request, s *Sample) *http.Request {
@@ -216,6 +294,22 @@ func attachConnectionTrace(req *http.Request, s *Sample) *http.Request {
 				s.ConnectionWaitNS += time.Since(acquiredAt).Nanoseconds()
 				s.ConnectionWaitObserved = true
 			}
+		},
+		WroteRequest: func(httptrace.WroteRequestInfo) {
+			mu.Lock()
+			defer mu.Unlock()
+			if s.StartedAt.IsZero() {
+				return
+			}
+			s.WroteRequestNS = time.Since(s.StartedAt).Nanoseconds()
+		},
+		GotFirstResponseByte: func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if s.StartedAt.IsZero() {
+				return
+			}
+			s.FirstResponseHeaderNS = time.Since(s.StartedAt).Nanoseconds()
 		},
 	}
 	return req.WithContext(httptrace.WithClientTrace(req.Context(), trace))

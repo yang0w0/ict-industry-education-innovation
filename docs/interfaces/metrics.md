@@ -6,6 +6,8 @@
 
 指标名与标签是**跨模块契约**：`deploy/grafana/` 的看板、`deploy/prometheus/` 的抓取配置、`tests/` 的时序诊断脚本都直接依赖它们。改一个指标名等于让所有下游同时失效，因此本模块的变更都属于破坏性变更。
 
+2026-10-29：未命中分桶和 offered/accepted/success 放在 `/debug/miss-tail` 与 `/debug/pressure`，不新增 Prometheus 指标名或标签。调度忙原因新增 `长输入保留容量` 与维度 `connections`，既有标签字符串未改。
+
 | 路径 | 允许读写 |
 | --- | --- |
 | `internal/metrics/metrics.go` | ✅ 本模块 |

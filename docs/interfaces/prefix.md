@@ -25,6 +25,8 @@
 
 ## 对外接口
 
+前缀消息 Token 估算在本地解码消息的只读字节上建立仅限当次调用的字符串视图，不保存或返回视图，避免整段复制；中日韩/其他字符权重、角色开销及无效 UTF-8 处理与原循环一致，前缀提取与哈希规则保持。
+
 ### ⚠️ 隐式契约：入参必须来自 `cache.NormalizeMessages`
 
 `ExtractPrefix` 与 `PrefixTokens` 接收的是 `normalizedMessages []byte`。**这个「规范化」的定义在 M8**（`internal/cache/key.go` 的 `NormalizeMessages`），本模块**不 import M8**，因此这个约束**没有类型系统保证**。
@@ -184,6 +186,8 @@ func NewRedisShared(opts RedisSharedOptions) (SharedStore, error)
 越界时应怎么办：需要改变前缀提取规则（例如把 `tools` 也纳入前缀）→ 这是 M9 单模块改动，但**会改变亲和命中率**，必须同步更新本文档的规则描述与 `README.md` 的 P3 实测数据说明。需要亲和度之外的信号（例如 KV 命中率的真实反馈）→ M4 的 `BackendPrefixCachedTokens` 已经是这个信号，走铁律 5 讨论是否接入 M7 打分。
 
 ## 变更记录
+
+2026-10-09：消息 Token 估算移除整段字符串复制；Unicode/无效 UTF-8 输出对照及大内容零分配测试通过。未修改 `ExtractPrefix`、归一化或前缀哈希规则。
 
 | 日期 | 变更 |
 | --- | --- |

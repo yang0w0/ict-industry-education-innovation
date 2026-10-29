@@ -645,7 +645,7 @@ func TestStage1DisabledSkipsIndexMaintenance(t *testing.T) {
 	})
 	o.semantic.warmIndex(context.Background())
 	in := stage1TestInput("tenant-a", "如何配置日志级别？")
-	o.semantic.profile(semanticTask{in: in, value: []byte("answer"), contentType: "application/json"})
+	o.semantic.profile(context.Background(), semanticTask{in: in, value: []byte("answer"), contentType: "application/json"})
 	if _, _, calls := store.counts(); calls != 0 {
 		t.Fatalf("disabled stage1 made %d index loads", calls)
 	}

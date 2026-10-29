@@ -9,6 +9,7 @@ import (
 // Retrieval, slot checks and answer validation continue to use the raw question.
 // Output instructions, quoted material and the question body stay intact.
 func semanticRerankQuery(question string) string {
+	question = semanticModelQuestion(question)
 	if strings.ContainsAny(question, "\n\r`\"'“”‘’「」『』《》«»") {
 		return question
 	}

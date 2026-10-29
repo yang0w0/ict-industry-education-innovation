@@ -108,6 +108,9 @@ type UpstreamConf struct {
 	// 0 使用 M3 默认空闲连接池容量；正数用于高并发上游连接复用。
 	MaxIdleConns        int `yaml:"max_idle_conns"`
 	MaxIdleConnsPerHost int `yaml:"max_idle_conns_per_host"`
+	// MaxConnsPerHost 限制到单个上游的拨号中、在途和空闲连接总数。0 表示不限制。
+	MaxConnsPerHost  int  `yaml:"max_conns_per_host"`
+	UnencryptedHTTP2 bool `yaml:"unencrypted_http2"`
 }
 
 // DefaultUpstreamResponseHeaderTimeout 是等待响应头的默认上限。
@@ -126,6 +129,8 @@ const DefaultUpstreamResponseHeaderTimeout = 60 * time.Second
 const (
 	// RoutingStrategyWeightedCost 是两阶段加权成本评分（缺省行为）。
 	RoutingStrategyWeightedCost = "weighted_cost"
+	// RoutingStrategyFirstToken prioritizes observed first-content latency within admission limits.
+	RoutingStrategyFirstToken = "first_token"
 	// RoutingStrategyEstimatedCompletion 是预计完成时间最短优先。
 	RoutingStrategyEstimatedCompletion = "estimated_completion"
 	// RoutingStrategyCapacityAware 是容量感知评分：以
@@ -248,6 +253,8 @@ type MetricsConf struct {
 	// 停滞数据即可。5 秒是经验值——太频繁会让 Prometheus 产生大量
 	// 重复样本，太慢则故障时的状态变化看不出来。
 	StatsIntervalMS int `yaml:"stats_interval_ms"`
+	// MissTail 是未命中尾部诊断。缺省关闭，不分配样本、不改变请求路径。
+	MissTail MissTailConfig `yaml:"miss_tail"`
 }
 
 // RateLimitConf 是限流配置。
@@ -441,6 +448,9 @@ type RoutingConfig struct {
 	// PredictionGuard calibrates TTFT predictions from completed backend requests.
 	// This rollout currently supports shadow mode only; it never changes selection.
 	PredictionGuard RoutingPredictionGuardConf `yaml:"prediction_guard"`
+
+	// InputIsolation 把长输入放进有独立保留容量的池。缺省关闭，选点与引入前一致。
+	InputIsolation RoutingInputIsolationConf `yaml:"input_isolation"`
 }
 
 // RoutingPredictionGuardConf controls the opt-in conservative TTFT shadow estimate.
@@ -455,6 +465,9 @@ type RoutingPredictionGuardConf struct {
 	StaleAfterMS            int     `yaml:"stale_after_ms"`
 	StalePenaltyMS          float64 `yaml:"stale_penalty_ms"`
 	UncertaintyMS           float64 `yaml:"uncertainty_ms"`
+	WeightedCostMaxDelta    float64 `yaml:"weighted_cost_max_delta"`
+	WeightedTPOTMaxRatio    float64 `yaml:"weighted_tpot_max_ratio"`
+	WeightedInflightMax     int64   `yaml:"weighted_inflight_max"`
 }
 
 // RoutingServiceCurveConf 是服务曲线与双预算的参数（`routing.service_curve`）。
@@ -849,6 +862,10 @@ type RoutingAdmissionBudget struct {
 	// 取值必须**严格小于** `max_decode_streams`，否则 short / medium 档的
 	// 生效槽位会变成 0 或负数——那等于把短请求完全关掉，加载即失败。
 	ReservedDecodeStreamsLong int64 `yaml:"reserved_decode_slots_long"`
+
+	// MaxConns 是该实例允许同时占用的上游连接数（0 = 不限制）。
+	// 一条在途请求对应一条上游连接；空闲连接池仍由 upstream.max_conns_per_host 限制。
+	MaxConns int64 `yaml:"max_conns"`
 }
 
 // RoutingAdmissionConf 是网关准入的参数（`routing.admission`）。
@@ -1367,8 +1384,10 @@ type CollectorConf struct {
 
 // ServerConfig 是接入层的监听与超时配置。
 type ServerConfig struct {
-	Listen              string `yaml:"listen"`
-	ReadHeaderTimeoutMS int    `yaml:"read_header_timeout_ms"`
+	UnencryptedHTTP2          bool   `yaml:"unencrypted_http2"`
+	HTTP2MaxConcurrentStreams int    `yaml:"http2_max_concurrent_streams"`
+	Listen                    string `yaml:"listen"`
+	ReadHeaderTimeoutMS       int    `yaml:"read_header_timeout_ms"`
 
 	// MaxRequestBodyBytes 是接入层允许的最大请求体字节数（消费模块 M11）。
 	//
@@ -1503,6 +1522,8 @@ type CacheConfig struct {
 	// Policy 是可缓存性门控覆盖项。留空则使用代码中的保守默认值
 	// （temperature>0 与带工具调用的请求不缓存）。
 	Policy *CachePolicyConfig `yaml:"policy"`
+	// MissConversion 从独立历史语料预热可安全缓存的重复意图。缺省关闭。
+	MissConversion *MissConversionConfig `yaml:"miss_conversion"`
 }
 
 // SingleflightConfig freezes delivery mode and bounded live-fanout resources.
@@ -1633,14 +1654,17 @@ type SemanticCacheConfig struct {
 	// KnowledgeRevision 是检索语料、系统提示词或知识快照的版本边界；启用时必填。
 	KnowledgeRevision string `yaml:"knowledge_revision"`
 
-	ContextWindowTokens  int                       `yaml:"context_window_tokens"`
-	ChunkTokens          int                       `yaml:"chunk_tokens"`
-	ChunkOverlapTokens   int                       `yaml:"chunk_overlap_tokens"`
-	DenseCandidates      int                       `yaml:"dense_candidates"`
-	SparseCandidates     int                       `yaml:"sparse_candidates"`
-	FusedCandidates      int                       `yaml:"fused_candidates"`
-	RerankCandidates     int                       `yaml:"rerank_candidates"`
-	QueryBudgetMS        int                       `yaml:"query_budget_ms"`
+	ContextWindowTokens int `yaml:"context_window_tokens"`
+	ChunkTokens         int `yaml:"chunk_tokens"`
+	ChunkOverlapTokens  int `yaml:"chunk_overlap_tokens"`
+	DenseCandidates     int `yaml:"dense_candidates"`
+	SparseCandidates    int `yaml:"sparse_candidates"`
+	FusedCandidates     int `yaml:"fused_candidates"`
+	RerankCandidates    int `yaml:"rerank_candidates"`
+	QueryBudgetMS       int `yaml:"query_budget_ms"`
+	// SyncBudgetMS 是整条同步查询的可选总预算（毫秒），覆盖等槽、stage1、embedding、
+	// 向量检索和 rerank。0 = 不启用，继续只使用 query_budget_ms。它是实验候选，不是最优值。
+	SyncBudgetMS         int                       `yaml:"sync_budget_ms"`
 	ProfileQueueCapacity int                       `yaml:"profile_queue_capacity"`
 	MaxEntries           int                       `yaml:"max_entries"`
 	TTLSeconds           int                       `yaml:"ttl_seconds"`
@@ -1768,6 +1792,8 @@ type SemanticVectorStoreConfig struct {
 	Address    string `yaml:"address"`
 	Collection string `yaml:"collection"`
 	APIKey     string `yaml:"api_key"`
+	// Zero preserves the shared dependency gate; positive isolates dense reads.
+	SearchConcurrency int `yaml:"search_concurrency"`
 }
 
 // SemanticRerankerConfig 描述 Top-N 候选的交叉重排服务。
@@ -1837,9 +1863,15 @@ func (c *Config) Validate() error {
 	if c.Upstream.MaxIdleConnsPerHost < 0 {
 		errs = append(errs, errors.New("upstream.max_idle_conns_per_host 不能为负数"))
 	}
+	if c.Upstream.MaxConnsPerHost < 0 {
+		errs = append(errs, errors.New("upstream.max_conns_per_host 不能为负数"))
+	}
 
 	if strings.TrimSpace(c.Server.Listen) == "" {
 		errs = append(errs, errors.New("server.listen 不能为空"))
+	}
+	if c.Server.HTTP2MaxConcurrentStreams < 0 {
+		errs = append(errs, errors.New("server.http2_max_concurrent_streams 不能为负数"))
 	}
 	if c.Server.MaxRequestBodyBytes < 0 {
 		errs = append(errs, errors.New("server.max_request_body_bytes 不能为负数（0 = 未配置，由 M11 回落 8 MiB）"))
@@ -1981,6 +2013,7 @@ func (c *Config) Validate() error {
 			{"cache.l3.fused_candidates", l3.FusedCandidates},
 			{"cache.l3.rerank_candidates", l3.RerankCandidates},
 			{"cache.l3.query_budget_ms", l3.QueryBudgetMS},
+			{"cache.l3.sync_budget_ms", l3.SyncBudgetMS},
 			{"cache.l3.profile_queue_capacity", l3.ProfileQueueCapacity},
 			{"cache.l3.max_entries", l3.MaxEntries},
 			{"cache.l3.ttl_seconds", l3.TTLSeconds},
@@ -1993,6 +2026,7 @@ func (c *Config) Validate() error {
 			{"cache.l3.stage1.repeat_miss_ttl_ms", l3.Stage1.RepeatMissTTLMS},
 			{"cache.l3.stage1.repeat_miss_capacity", l3.Stage1.RepeatMissCapacity},
 			{"cache.l3.max_concurrent_queries", l3.MaxConcurrentQueries},
+			{"cache.l3.vector_store.search_concurrency", l3.VectorStore.SearchConcurrency},
 			{"cache.l3.acquire_timeout_ms", l3.AcquireTimeoutMS},
 			{"cache.l3.fp_sample_capacity", l3.FPSampleCapacity},
 			{"cache.l3.breaker.failure_threshold", l3.Breaker.FailureThreshold},
@@ -2001,6 +2035,9 @@ func (c *Config) Validate() error {
 			if item.val < 0 {
 				errs = append(errs, fmt.Errorf("%s 不能为负数", item.name))
 			}
+		}
+		if l3.VectorStore.SearchConcurrency > 0 && l3.VectorStore.Driver != "qdrant" {
+			errs = append(errs, errors.New("cache.l3.vector_store.search_concurrency 仅支持 qdrant"))
 		}
 		// 新增准入键之间的**跨字段**校验。三条都只在「显式配置了该键」时生效
 		// （0 = 未配置，由 M8 的 Default*() 接管），因此不会让既有配置失效。
@@ -2144,12 +2181,13 @@ func (c *Config) Validate() error {
 	// 调度策略名必须显式匹配，不允许拼错后静默回落默认值：
 	// 一个被静默忽略的策略名会让"这轮压测到底用了哪种调度"无法回答。
 	switch c.Routing.Strategy {
-	case "", RoutingStrategyWeightedCost, RoutingStrategyEstimatedCompletion,
+	case "", RoutingStrategyWeightedCost, RoutingStrategyFirstToken, RoutingStrategyEstimatedCompletion,
 		RoutingStrategyCapacityAware, RoutingStrategyServiceCurve:
 	default:
 		errs = append(errs, fmt.Errorf(
-			"routing.strategy 取值非法: %q（可选 %q / %q / %q / %q）",
+			"routing.strategy 取值非法: %q（可选 %q / %q / %q / %q / %q）",
 			c.Routing.Strategy, RoutingStrategyWeightedCost,
+			RoutingStrategyFirstToken,
 			RoutingStrategyEstimatedCompletion, RoutingStrategyCapacityAware,
 			RoutingStrategyServiceCurve))
 	}
@@ -2377,6 +2415,9 @@ func (c *Config) Validate() error {
 		adm.Default.MaxInflightTokens < 0 || adm.Default.MaxDecodeStreams < 0 {
 		errs = append(errs, errors.New("routing.admission.default 的三项预算不能为负数"))
 	}
+	if adm.Default.MaxConns < 0 {
+		errs = append(errs, errors.New("routing.admission.default.max_conns 不能为负数"))
+	}
 	// 长请求保留槽位是**第四项**预算维度，单独报一次：把它并进上面那条
 	// "三项预算"的文案会让报错说的和配的不是一回事（第一版就是这么改的，
 	// 被既有测试的精确文案断言抓到，已改回逐项分列）。
@@ -2401,6 +2442,10 @@ func (c *Config) Validate() error {
 		if b.MaxInflightRequests < 0 || b.MaxWaitingRequests < 0 ||
 			b.MaxInflightTokens < 0 || b.MaxDecodeStreams < 0 {
 			errs = append(errs, fmt.Errorf("routing.admission.overrides[%s] 的三项预算不能为负数", id))
+			break
+		}
+		if b.MaxConns < 0 {
+			errs = append(errs, fmt.Errorf("routing.admission.overrides[%s].max_conns 不能为负数", id))
 			break
 		}
 		if b.ReservedDecodeStreamsLong < 0 {
@@ -2431,6 +2476,7 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf(
 			"routing.admission.fallback 取值非法: %q（可选 off / p2c / least_pressure）", adm.Fallback))
 	}
+	errs = append(errs, c.validateTailOpt()...)
 
 	// ---- 动态并发与尾延迟保护 ----
 	ad := c.Routing.Adaptive
@@ -2602,8 +2648,8 @@ func (c *Config) Validate() error {
 
 	// ---- 完成请求校准的 TTFT shadow 保护 ----
 	pg := c.Routing.PredictionGuard
-	if pg.Enabled && c.Routing.Strategy != RoutingStrategyServiceCurve {
-		errs = append(errs, errors.New("routing.prediction_guard.enabled 要求 routing.strategy=service_curve，因其输入来自 service_curve 的 predicted_ttft_ms"))
+	if pg.Enabled && c.RoutingStrategy() != RoutingStrategyServiceCurve && c.RoutingStrategy() != RoutingStrategyWeightedCost {
+		errs = append(errs, errors.New("routing.prediction_guard.enabled 要求 routing.strategy=service_curve 或 weighted_cost"))
 	}
 	if pg.Mode != "" && pg.Mode != "shadow" && pg.Mode != "enforce" {
 		errs = append(errs, errors.New("routing.prediction_guard.mode 只能是 shadow 或 enforce"))
@@ -2632,6 +2678,14 @@ func (c *Config) Validate() error {
 	errs = append(errs, validateNonNegative("routing.prediction_guard.fallback_underestimate_ms", pg.FallbackUnderestimateMS)...)
 	errs = append(errs, validateNonNegative("routing.prediction_guard.stale_penalty_ms", pg.StalePenaltyMS)...)
 	errs = append(errs, validateNonNegative("routing.prediction_guard.uncertainty_ms", pg.UncertaintyMS)...)
+	errs = append(errs, validateNonNegative("routing.prediction_guard.weighted_cost_max_delta", pg.WeightedCostMaxDelta)...)
+	errs = append(errs, validateNonNegative("routing.prediction_guard.weighted_tpot_max_ratio", pg.WeightedTPOTMaxRatio)...)
+	if pg.WeightedTPOTMaxRatio > 0 && pg.WeightedTPOTMaxRatio < 1 {
+		errs = append(errs, errors.New("routing.prediction_guard.weighted_tpot_max_ratio 必须为 0 或 >= 1"))
+	}
+	if pg.WeightedInflightMax < 0 {
+		errs = append(errs, errors.New("routing.prediction_guard.weighted_inflight_max 不能为负数"))
+	}
 
 	// ---- 按后端 × 输出档位公平调度 ----
 	fs := c.Routing.FairShare

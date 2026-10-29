@@ -109,12 +109,22 @@ func addTTFTPredictionResidual(fields map[string]any) {
 	if fields == nil {
 		return
 	}
+	status, _ := fields["status"].(int)
+	terminal, _ := fields["terminal"].(string)
+	if status < 200 || status >= 300 || terminal != "" {
+		return
+	}
+	if stream, _ := fields["stream"].(bool); stream {
+		if complete, _ := fields["backend_generation_complete"].(bool); !complete {
+			return
+		}
+	}
 	cacheStatus, _ := fields["cache_status"].(string)
 	if cacheStatus == "HIT" || cacheStatus == "MERGED" || cacheStatus == "STORED_HIT" || cacheStatus == "MERGE_WAITER" {
 		return
 	}
 	predicted, predictedOK := fields["predicted_ttft_ms"].(float64)
-	if !predictedOK || predicted <= 0 {
+	if !predictedOK || predicted <= 0 || math.IsNaN(predicted) || math.IsInf(predicted, 0) {
 		return
 	}
 	actual := 0.0

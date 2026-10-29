@@ -14,6 +14,30 @@ import (
 	"time"
 )
 
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) waitForByte(d time.Duration) []byte {
+	deadline := time.Now().Add(d)
+	for {
+		l.mu.Lock()
+		raw := append([]byte(nil), l.b.Bytes()...)
+		l.mu.Unlock()
+		if len(bytes.TrimSpace(raw)) > 0 || time.Now().After(deadline) {
+			return raw
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
 func TestRequestStageLogCorrelatesAndReconcilesMockUnits(t *testing.T) {
 	e := testEngine()
 	e.baseLatency = 2 * time.Millisecond
@@ -21,7 +45,7 @@ func TestRequestStageLogCorrelatesAndReconcilesMockUnits(t *testing.T) {
 	e.tokensMin, e.tokensMax = 10, 10
 	e.tpotBatchProfile = "none"
 	e.stageTimingHeader = true
-	var logs bytes.Buffer
+	var logs lockedBuffer
 	oldOutput, oldFlags, oldPrefix := log.Writer(), log.Flags(), log.Prefix()
 	log.SetOutput(&logs)
 	log.SetFlags(0)
@@ -42,8 +66,9 @@ func TestRequestStageLogCorrelatesAndReconcilesMockUnits(t *testing.T) {
 		t.Fatalf("opt-in response stage header missing required units: %q", stageHeader)
 	}
 	var got requestStageLog
-	if err := json.Unmarshal(bytes.TrimSpace(logs.Bytes()), &got); err != nil {
-		t.Fatalf("stage log is not JSON: %v (%q)", err, logs.String())
+	raw := logs.waitForByte(2 * time.Second)
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &got); err != nil {
+		t.Fatalf("stage log is not JSON: %v (%q)", err, raw)
 	}
 	if got.RequestID != "stage-test-id" || got.BackendID != e.nodeID || got.Status != "completed" {
 		t.Fatalf("request identity/status did not reconcile: %#v", got)

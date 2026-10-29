@@ -450,9 +450,22 @@ func (x *semanticIndex) plan(q semanticEntry) stage1Plan {
 			code := x.emptySlotReason(restricted, q, kind, start)
 			return stage1Plan{Verdict: stage1DefiniteMiss, Reason: semanticReasonNames[code], ReasonCode: code, Elapsed: time.Since(start)}
 		}
-		next := make(map[string]struct{}, len(ids))
-		for id := range ids {
-			if _, ok := restricted[id]; ok {
+		// The maintained polarity count proves the entire fence already matches.
+		// Keep the read-only fence bucket instead of copying it on every lookup.
+		if kind == string(slotNegation) && (value == "false" || value == "true") &&
+			x.firstSlots[stage1FirstSlotGroup{semanticFenceKey(q), value}].total == len(bucket) {
+			if x.opts.LocalBudget > 0 && time.Since(start) > x.opts.LocalBudget {
+				return stage1Plan{Verdict: stage1Escalate, Reason: "local_budget", Elapsed: time.Since(start)}
+			}
+			continue
+		}
+		small, large := ids, restricted
+		if len(small) > len(large) {
+			small, large = large, small
+		}
+		next := make(map[string]struct{}, len(small))
+		for id := range small {
+			if _, ok := large[id]; ok {
 				next[id] = struct{}{}
 			}
 		}
@@ -472,8 +485,12 @@ func (x *semanticIndex) plan(q semanticEntry) stage1Plan {
 		if len(ids) == 0 {
 			continue
 		}
-		for id := range ids {
-			if _, ok := restricted[id]; ok {
+		small, large := ids, restricted
+		if len(small) > len(large) {
+			small, large = large, small
+		}
+		for id := range small {
+			if _, ok := large[id]; ok {
 				hits[id] = struct{}{}
 			}
 		}
@@ -719,19 +736,21 @@ type semanticStageStats struct {
 	speculationReused    atomic.Int64
 	speculationDiscarded atomic.Int64
 	// 分阶段延迟（有界样本，单位：微秒 / 毫秒）
-	stage1US []int64
-	embedMS  []int64
-	vectorMS []int64
-	rerankMS []int64
-	mu       sync.Mutex
+	stage1US                                      []int64
+	embedMS                                       []int64
+	vectorMS                                      []int64
+	rerankMS                                      []int64
+	stage1Next, embedNext, vectorNext, rerankNext int
+	mu                                            sync.Mutex
 }
 
 const semanticLatencySamples = 2048
 
-func observeRing(ring *[]int64, v int64) {
+func observeRing(ring *[]int64, next *int, v int64) {
 	if len(*ring) == semanticLatencySamples {
-		copy(*ring, (*ring)[1:])
-		*ring = (*ring)[:semanticLatencySamples-1]
+		(*ring)[*next] = v
+		*next = (*next + 1) % semanticLatencySamples
+		return
 	}
 	*ring = append(*ring, v)
 }

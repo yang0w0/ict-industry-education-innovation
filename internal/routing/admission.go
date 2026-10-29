@@ -46,6 +46,8 @@ const (
 	// 实验里关心的量（请求生命周期内的并发 `c_life`）对应的是**后者**：
 	// 一个请求从被派发到结束，整段时间都占着一个槽位。
 	DimensionInflightRequests = "inflight_requests"
+	// DimensionConnections counts in-flight upstream requests. Idle pool sockets stay on M3.
+	DimensionConnections = "connections"
 )
 
 // ---------------------------------------------------------------- 拒绝原因（共享契约）
@@ -242,6 +244,8 @@ type AdmissionBudget struct {
 	// 预留是**单向**的：它只收紧短档的额度，不改变长档的额度，
 	// 也不新开一条准入路径（仍然走同一个 admissionVerdict / tryReserve）。
 	ReservedDecodeStreamsLong int64 `yaml:"reserved_decode_slots_long"`
+	// MaxConns limits in-flight upstream requests for this instance. 0 means unlimited.
+	MaxConns int64 `yaml:"max_conns"`
 }
 
 // effectiveDecodeStreamLimit 返回某档位本次生效的解码流上限。
@@ -372,6 +376,9 @@ func normalizeAdmissionBudget(b AdmissionBudget) AdmissionBudget {
 	if b.ReservedDecodeStreamsLong < 0 {
 		b.ReservedDecodeStreamsLong = 0
 	}
+	if b.MaxConns < 0 {
+		b.MaxConns = 0
+	}
 	return b
 }
 
@@ -403,6 +410,9 @@ func (a AdmissionConfig) BudgetFor(instanceID string) AdmissionBudget {
 	}
 	if ov.ReservedDecodeStreamsLong > 0 {
 		out.ReservedDecodeStreamsLong = ov.ReservedDecodeStreamsLong
+	}
+	if ov.MaxConns > 0 {
+		out.MaxConns = ov.MaxConns
 	}
 	return out
 }
@@ -517,6 +527,12 @@ func (s *Scheduler) admissionVerdict(
 				obs.InflightRequests, budget.MaxInflightRequests),
 			GateCapacity, DimensionInflightRequests, true
 	}
+	if budget.MaxConns > 0 && obs.InflightRequests >= budget.MaxConns {
+		return ReasonCapacityGate, fmt.Sprintf(
+				"capacity gate：在途连接 %d 已达该实例上限 %d",
+				obs.InflightRequests, budget.MaxConns),
+			GateCapacity, DimensionConnections, true
+	}
 	if budget.MaxWaitingRequests > 0 && obs.WaitingRequests >= budget.MaxWaitingRequests {
 		return ReasonQueueGate, fmt.Sprintf(
 				"queue gate：等待中请求 %d 已达该实例上限 %d（后端队列已排满）",
@@ -616,7 +632,7 @@ func (s *Scheduler) effectiveAdmissionBudget(
 	// 收紧成 0 是不可能的（下界 >= 1），因此这里的判断只处理
 	// "只开了控制器但控制器没给出槽位"这种构造异常。
 	if budget.MaxInflightRequests <= 0 && budget.MaxWaitingRequests <= 0 &&
-		budget.MaxInflightTokens <= 0 && budget.MaxDecodeStreams <= 0 {
+		budget.MaxInflightTokens <= 0 && budget.MaxDecodeStreams <= 0 && budget.MaxConns <= 0 {
 		return AdmissionBudget{}, cv, false
 	}
 	return budget, cv, true

@@ -497,7 +497,11 @@ func (s *Scheduler) estimateEta(
 // 与 freshMedianTTFT / freshMedianTPOT 同一口径、同一理由：陈旧样本
 // 携带的是过期信息，让它参与估计会把基准本身带偏。
 func freshMedianPrefill(views []registry.InstanceView, fallback float64) float64 {
-	fresh := make([]float64, 0, len(views))
+	var scratch [64]float64
+	fresh := scratch[:0]
+	if len(views) > len(scratch) {
+		fresh = make([]float64, 0, len(views))
+	}
 	for _, v := range views {
 		if v.Signals.PrefillSamples == 0 || v.Signals.EWMAPrefillMSPerToken <= 0 {
 			continue
@@ -511,7 +515,7 @@ func freshMedianPrefill(views []registry.InstanceView, fallback float64) float64
 	if len(fresh) == 0 {
 		return fallback
 	}
-	return medianOf(fresh)
+	return medianInPlace(fresh)
 }
 
 // -------- 过载判定 --------
@@ -698,8 +702,21 @@ func parseExpectedOutputTokens(body []byte, cfg Config) int {
 		return fallback
 	}
 
-	// 只解出需要的两个字段：整体解码成 map 会丢掉字段顺序与大整数精度，
-	// 那是 M11 明确避免的做法，这里同样不这么做。
+	// 只解出需要的两个字段。顶层扫描失败时才退回 Unmarshal，
+	// 避免在每条请求上把 messages 再复制一份。两种路径的取值口径相同。
+	if maxCompletion, maxTokens, ok := scanOutputTokenFields(body); ok {
+		v := 0
+		switch {
+		case maxCompletion != nil:
+			v = *maxCompletion
+		case maxTokens != nil:
+			v = *maxTokens
+		}
+		if v <= 0 {
+			return fallback
+		}
+		return v
+	}
 	var probe struct {
 		MaxTokens           *int `json:"max_tokens"`
 		MaxCompletionTokens *int `json:"max_completion_tokens"`

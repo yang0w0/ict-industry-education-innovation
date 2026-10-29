@@ -26,6 +26,33 @@ func vectorPredictionTestEntries() []semanticEntry {
 	return entries
 }
 
+func TestSemanticCacheVectorsSkipsCertainRejectedPredictions(t *testing.T) {
+	for _, reason := range []string{"target", "score"} {
+		t.Run(reason, func(t *testing.T) {
+			entries, opts := vectorPredictionTestEntries(), vectorPredictionTestOptions()
+			opts.Score.Threshold = .55
+			for i := range entries {
+				entries[i].Question = "请说明三个要点。"
+				entries[i].Slots = extractSlots(entries[i].Question)
+				if reason == "score" {
+					entries[i].Vector = []float64{-1, 0, 0}
+				}
+			}
+			query := entries[0]
+			query.Session = ""
+			if reason == "target" {
+				query.Question = "三个风险是什么？"
+			}
+			query.Slots = extractSlots(query.Question)
+			var cache semanticCacheVectors
+			cache.load(context.Background(), entries, opts, cache.epoch())
+			if docs := cache.predict(context.Background(), query, []float64{1, 0, 0}, []string{"first", "second"}, opts); docs != nil {
+				t.Fatal("known rejection consumed speculative model work")
+			}
+		})
+	}
+}
+
 func TestSemanticCacheVectorsPredictsBoundedMetadataWithoutAnswers(t *testing.T) {
 	opts := vectorPredictionTestOptions()
 	entries := vectorPredictionTestEntries()

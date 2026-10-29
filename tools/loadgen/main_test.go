@@ -4,8 +4,10 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"math"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -294,5 +296,26 @@ func TestSummaryRetainsMissingMockDiagnosticCount(t *testing.T) {
 	}
 	if summary.Audit.Missing != 1 || summary.TPOT.N != 0 || summary.TPOT.P99 != nil {
 		t.Fatalf("summary must expose missing diagnostics and null TPOT: %+v", summary)
+	}
+}
+
+func TestSemanticNewPromptsStayCacheable(t *testing.T) {
+	card := regexp.MustCompile(`\d{16,19}`)
+	ds := buildDataset(Config{DatasetSize: 4, RepeatMode: "semantic"})
+	rnd := rand.New(rand.NewSource(1))
+	cfg := Config{RepeatMode: "semantic", RepeatRatio: 0, DatasetSize: 4, NegativeShare: -1}
+	for i := 0; i < 32; i++ {
+		pick := pickPrompt(cfg, ds, rnd)
+		if pick.Kind != "new" || pick.RewriteKind != rewriteKindDist {
+			t.Fatalf("pick %d = kind %s rewrite %s", i, pick.Kind, pick.RewriteKind)
+		}
+		if card.MatchString(pick.Prompt) {
+			t.Fatalf("semantic new prompt matches the card rule: %s", pick.Prompt)
+		}
+	}
+	exactDS := buildDataset(Config{DatasetSize: 4, RepeatMode: "exact"})
+	exact := pickPrompt(Config{RepeatMode: "exact", RepeatRatio: 0, DatasetSize: 4}, exactDS, rand.New(rand.NewSource(1)))
+	if exact.Kind != "new" || !card.MatchString(exact.Prompt) {
+		t.Fatalf("exact new prompt should keep the legacy numeric suffix: %s", exact.Prompt)
 	}
 }

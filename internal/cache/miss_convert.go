@@ -8,17 +8,20 @@ import (
 
 // MissCorpusRecord is one independent historical row. It is not a live test prompt.
 type MissCorpusRecord struct {
-	Messages    json.RawMessage `json:"messages"`
-	Model       string          `json:"model"`
-	Revision    string          `json:"model_revision"`
-	Count       int             `json:"count"`
-	Tail        bool            `json:"tail"`
-	Cacheable   *bool           `json:"cacheable"`
-	Fence       string          `json:"fence"`
-	Indexed     *bool           `json:"indexed"`
-	Reason      string          `json:"reason"`
-	Answer      string          `json:"answer"`
-	Temperature *float64        `json:"temperature"`
+	Messages    json.RawMessage   `json:"messages"`
+	Model       string            `json:"model"`
+	Revision    string            `json:"model_revision"`
+	Count       int               `json:"count"`
+	Tail        bool              `json:"tail"`
+	Cacheable   *bool             `json:"cacheable"`
+	Fence       string            `json:"fence"`
+	Indexed     *bool             `json:"indexed"`
+	Reason      string            `json:"reason"`
+	Answer      string            `json:"answer"`
+	Temperature *float64          `json:"temperature"`
+	TenantID    string            `json:"tenant_id"`
+	Parameters  json.RawMessage   `json:"parameters"`
+	Extra       map[string]string `json:"extra"`
 }
 
 // MissPreheat is safe to index through the existing semantic profile path.
@@ -29,6 +32,9 @@ type MissPreheat struct {
 	NormalizedMessages []byte
 	Answer             []byte
 	Temperature        *float64
+	TenantID           string
+	Parameters         GenerationParams
+	Extra              map[string]string
 }
 
 // MissConversionStats separates rare, unindexed, busy, and fence outcomes.
@@ -111,7 +117,14 @@ func ConvertMissCorpus(raw []byte, opts MissConversionOptions) (MissConversionPl
 		if err != nil {
 			return plan, err
 		}
-		decision := opts.Policy.Check(CheckInput{Temperature: row.Temperature, Text: string(row.Messages)})
+		params := GenerationParams{Temperature: row.Temperature}
+		if len(row.Parameters) > 0 {
+			params, err = ExtractParams(row.Parameters)
+			if err != nil {
+				return plan, err
+			}
+		}
+		decision := opts.Policy.Check(CheckInput{Temperature: params.Temperature, Tools: params.Tools, ResponseFormat: params.ResponseFormat, Text: string(row.Messages)})
 		if !decision.Allowed || decision.BypassOnly {
 			plan.Stats.SkippedFence++
 			continue
@@ -125,6 +138,9 @@ func ConvertMissCorpus(raw []byte, opts MissConversionOptions) (MissConversionPl
 			NormalizedMessages: normalized,
 			Answer:             append([]byte(nil), row.Answer...),
 			Temperature:        row.Temperature,
+			TenantID:           row.TenantID,
+			Parameters:         params,
+			Extra:              row.Extra,
 		})
 		plan.Stats.Preheated++
 	}

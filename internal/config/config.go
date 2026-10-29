@@ -109,8 +109,9 @@ type UpstreamConf struct {
 	MaxIdleConns        int `yaml:"max_idle_conns"`
 	MaxIdleConnsPerHost int `yaml:"max_idle_conns_per_host"`
 	// MaxConnsPerHost 限制到单个上游的拨号中、在途和空闲连接总数。0 表示不限制。
-	MaxConnsPerHost  int  `yaml:"max_conns_per_host"`
-	UnencryptedHTTP2 bool `yaml:"unencrypted_http2"`
+	MaxConnsPerHost    int  `yaml:"max_conns_per_host"`
+	MaxConcurrentDials int  `yaml:"max_concurrent_dials"`
+	UnencryptedHTTP2   bool `yaml:"unencrypted_http2"`
 }
 
 // DefaultUpstreamResponseHeaderTimeout 是等待响应头的默认上限。
@@ -1865,6 +1866,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Upstream.MaxConnsPerHost < 0 {
 		errs = append(errs, errors.New("upstream.max_conns_per_host 不能为负数"))
+	}
+	if c.Upstream.MaxConcurrentDials < 0 {
+		errs = append(errs, errors.New("upstream.max_concurrent_dials 不能为负数"))
 	}
 
 	if strings.TrimSpace(c.Server.Listen) == "" {

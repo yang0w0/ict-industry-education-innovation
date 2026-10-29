@@ -9,6 +9,7 @@
 package routing
 
 import (
+	"maas-smart-gateway/internal/registry"
 	"math"
 	"time"
 )
@@ -22,6 +23,29 @@ func firstTokenCost(observed, median, fallback float64) float64 {
 		}
 	}
 	return math.MaxFloat64
+}
+
+// Normalize observed total TTFT to the current input using separately measured
+// prefill, never by pretending total TTFT itself is a prefill observation.
+func inputFirstTokenCost(v registry.InstanceView, observed float64, tokens int) float64 {
+	sig := v.Signals
+	if tokens <= 0 || sig.PrefillSamples == 0 || sig.EWMAPrefillMS <= 0 || sig.EWMAPrefillMSPerToken <= 0 ||
+		(!sig.LastPrefillSampleAt.IsZero() && time.Since(sig.LastPrefillSampleAt) > stalenessFull) {
+		return observed
+	}
+	cost := math.Max(0, observed-sig.EWMAPrefillMS) + sig.EWMAPrefillMSPerToken*float64(tokens)
+	if math.IsNaN(cost) || math.IsInf(cost, 0) || cost <= 0 {
+		return observed
+	}
+	return cost
+}
+
+func applyInputFirstTokenCost(b *ScoreBreakdown, v registry.InstanceView, tokens int, cfg Config) {
+	if cfg.Strategy != StrategyFirstToken || !cfg.InputIsolation.Enabled {
+		return
+	}
+	b.Cost = inputFirstTokenCost(v, b.Cost, tokens)
+	b.PredictedTTFTMS = b.Cost
 }
 
 // firstTokenPreferred only balances load inside the best latency band. A lower

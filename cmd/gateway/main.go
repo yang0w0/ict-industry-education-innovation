@@ -144,7 +144,7 @@ func run() error {
 	if idlePerHost <= 0 {
 		idlePerHost = 2048
 	}
-	adapter := backend.NewHTTPAdapterWithHTTP2(upstreamHeaderTimeout, idleConns, idlePerHost, cfg.Upstream.MaxConnsPerHost, cfg.Upstream.UnencryptedHTTP2)
+	adapter := backend.NewHTTPAdapterWithDialLimit(upstreamHeaderTimeout, idleConns, idlePerHost, cfg.Upstream.MaxConnsPerHost, cfg.Upstream.UnencryptedHTTP2, cfg.Upstream.MaxConcurrentDials)
 	handler := api.New(cfg, logger, adapter, routing.NewWeightedRoundRobin())
 	// 记录配置文件路径，使 /admin/reload 能热加载模型拓扑。
 	// 未传 -config 时为空，热加载接口会明确说明不可用，而不是悄悄失败。

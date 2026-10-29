@@ -21,6 +21,8 @@
 
 ## 对外接口
 
+2026-10-29 新增 upstream.max_concurrent_dials（非负，0保留旧行为）；独立限制并发建连，消费模块M3/M12。尾延迟示例显式16；活动连接容量仍由max_conns_per_host决定。
+
 2026-10-29变更记录：`routing.strategy`新增显式值`first_token`，消费模块M7；缺省仍为`weighted_cost`。以近期观测TTFT作为毫秒排序成本，`tie_epsilon`在该策略下是相对最佳TTFT的比例；未知观测回退中位数/`ttft_normalize_ms`。复用既有容量、队列与释放事件，不新增阈值字段。示例见`config/config.first-token.example.yaml`。不与仅供weighted_cost/service_curve的prediction_guard混用。
 
 2026-10-29尾延迟开关（全部缺省关闭，消费模块见各接口）：`metrics.miss_tail`记录有界未命中样本；`cache.l3.sync_budget_ms=0`不改变既有`query_budget_ms`；`routing.admission.default.max_conns=0`不额外限制连接；`routing.input_isolation`关闭时不改选点；`cache.miss_conversion`关闭时不读语料。示例见`config/config.tail-opt.example.yaml`。20ms只出现在实验说明里，不是默认值，也不是认定的最优值。

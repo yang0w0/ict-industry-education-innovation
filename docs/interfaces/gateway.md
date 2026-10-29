@@ -20,6 +20,8 @@
 
 ## 对外接口
 
+2026-10-29 装配 max_concurrent_dials；MISS预热完整继承语料的租户、模型版本、生成参数与Extra围栏，不再只传temperature。
+
 2026-10-14：正数 `server.http2_max_concurrent_streams` 映射 `http.Server.HTTP2.MaxConcurrentStreams`；0 不创建自定义 HTTP2Config，保留 Go 默认。明文 HTTP/2 开关仍独立由 `server.unencrypted_http2` 控制。
 
 `cache.l3.vector_store.search_concurrency`原样映射到`cache.SemanticVectorStoreOptions.SearchConcurrency`。0保留共享依赖闸门；正数显式开启独立有界Qdrant检索池，模型池上限仍来自`cache.l3.max_concurrent_queries`。独立池等待、取消、并发与查询预算的运行语义由M8负责，M12不另建工作者或修改预算。

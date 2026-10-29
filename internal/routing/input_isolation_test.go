@@ -90,9 +90,45 @@ func TestLongInputUsesFastPoolUntilWaitIsWorse(t *testing.T) {
 		t.Fatal(err)
 	}
 	lease.Cancel()
-	if view.ID != "slow" {
-		t.Fatalf("queued fast node should yield to the immediately available slow node, got %s", view.ID)
+	if view.ID != "fast" {
+		t.Fatalf("an unused reserved slot must not add a fictitious prefill wait, got %s", view.ID)
 	}
+	fast.OnRequestStart()
+	view, _, lease, err = s.Pick("m1", nil)
+	if err != nil || view.ID != "slow" {
+		t.Fatalf("full fast pool must fall back to available slow capacity: %s %v", view.ID, err)
+	}
+	lease.Cancel()
+}
+
+func TestLongOccupantsDoNotConsumeShortReservationTwice(t *testing.T) {
+	s := isolationScheduler(t, 10, InputIsolationConfig{Enabled: true, InputTokenThreshold: 100, Members: []string{"fast"}, ReservedSlots: 2})
+	fast := s.reg.Get("fast")
+	for range 2 {
+		fast.OnRequestStart()
+		s.holdLongInput("fast")
+	}
+	view, _, lease, err := s.Pick("m1", nil)
+	if err != nil || view.ID != "fast" {
+		t.Fatalf("two long occupants leave two short slots: %s %v", view.ID, err)
+	}
+	lease.Cancel()
+}
+
+func TestInputIsolationNormalizesDifferentHistoricalInputLengths(t *testing.T) {
+	s := isolationScheduler(t, 1000, InputIsolationConfig{Enabled: true, InputTokenThreshold: 3000, Members: []string{"fast", "slow"}, ReservedSlots: 1})
+	fast, slow := s.reg.Get("fast"), s.reg.Get("slow")
+	fast.OnRequestStart()
+	fast.OnRequestEnd(1, 4500, false)
+	fast.OnPrefillSample(1, 4000, 4000)
+	slow.OnRequestStart()
+	slow.OnRequestEnd(1, 2500, false)
+	slow.OnPrefillSample(1, 2000, 1000)
+	v, _, lease, err := s.Pick("m1", nil)
+	if err != nil || v.ID != "fast" {
+		t.Fatalf("historical long input made the fast engine look slow: %s %v", v.ID, err)
+	}
+	lease.Cancel()
 }
 
 func TestAdmissionConnectionCapIsSeparateAndDefaultOff(t *testing.T) {

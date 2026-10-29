@@ -840,7 +840,9 @@ func runTraceReplay(ctx context.Context, cfg Config, client *http.Client, recs [
 		wg.Go(func() {
 			for index := range jobs {
 				spec := makeSpec(recs[index])
-				if ctx.Err() != nil {
+				if cfg.TraceSendFor > 0 && time.Since(start) >= cfg.TraceSendFor && ctx.Err() == nil {
+					samples[index] = outsideSendWindowSample(cfg, spec)
+				} else if ctx.Err() != nil {
 					samples[index] = cancelledTraceSample(cfg, spec)
 				} else {
 					samples[index] = doRequestWith(ctx, client, cfg, spec)

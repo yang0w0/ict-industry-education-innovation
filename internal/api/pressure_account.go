@@ -9,6 +9,7 @@ import (
 // flowAccount counts request fate. Client cancellation stays separate from backend failure.
 type flowAccount struct {
 	offered    atomic.Int64
+	completed  atomic.Int64
 	accepted   atomic.Int64
 	success    atomic.Int64
 	reject429  atomic.Int64
@@ -21,7 +22,7 @@ func (s *Server) observeFlow(fields map[string]any) {
 	if s == nil {
 		return
 	}
-	s.flow.offered.Add(1)
+	s.flow.completed.Add(1)
 	status, _ := fields["status"].(int)
 	terminal, _ := fields["terminal"].(string)
 	switch {
@@ -34,7 +35,14 @@ func (s *Server) observeFlow(fields map[string]any) {
 		s.flow.timeout503.Add(1)
 	case status >= 200 && status < 300:
 		s.flow.accepted.Add(1)
-		s.flow.success.Add(1)
+		if terminal == "client_canceled" || fields["error"] != nil {
+			s.flow.otherFail.Add(1)
+		} else {
+			s.flow.success.Add(1)
+		}
+	case status == http.StatusBadGateway || status == http.StatusGatewayTimeout:
+		s.flow.accepted.Add(1)
+		s.flow.otherFail.Add(1)
 	case status >= 400:
 		s.flow.otherFail.Add(1)
 	default:
@@ -67,6 +75,7 @@ func (s *Server) handlePressure(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	writeJSON(w, map[string]any{
 		"offered": offered, "accepted": s.flow.accepted.Load(), "success": s.flow.success.Load(),
+		"completed": s.flow.completed.Load(), "in_flight": offered - s.flow.completed.Load(),
 		"reject_429": s.flow.reject429.Load(), "timeout_503": s.flow.timeout503.Load(),
 		"client_499": s.flow.client499.Load(), "other_fail": s.flow.otherFail.Load(),
 		"offered_per_s": rate(offered), "accepted_per_s": rate(s.flow.accepted.Load()),

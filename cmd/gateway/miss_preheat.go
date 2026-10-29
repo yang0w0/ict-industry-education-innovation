@@ -48,10 +48,12 @@ func preheatMissCorpus(cfg *config.Config, orch *cache.Orchestrator, logger *acc
 	}
 	for _, item := range plan.Preheat {
 		orch.StoreSemantic(cache.SemanticInput{
+			TenantID:           item.TenantID,
 			Model:              item.Model,
 			ModelRevision:      item.ModelRevision,
 			NormalizedMessages: item.NormalizedMessages,
-			Parameters:         cache.GenerationParams{Temperature: item.Temperature},
+			Parameters:         item.Parameters,
+			Extra:              item.Extra,
 		}, item.Answer, "application/json")
 	}
 	if logger != nil {

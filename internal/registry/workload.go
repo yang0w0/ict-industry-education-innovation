@@ -348,8 +348,10 @@ func (in *Instance) OnPrefillSample(alpha float64, ttftMS float64, promptTokens 
 	s := &in.signals
 	if s.PrefillSamples == 0 {
 		s.EWMAPrefillMSPerToken = perToken
+		s.EWMAPrefillMS = ttftMS
 	} else {
 		s.EWMAPrefillMSPerToken = alpha*perToken + (1-alpha)*s.EWMAPrefillMSPerToken
+		s.EWMAPrefillMS = alpha*ttftMS + (1-alpha)*s.EWMAPrefillMS
 	}
 	s.PrefillSamples++
 	now := time.Now()

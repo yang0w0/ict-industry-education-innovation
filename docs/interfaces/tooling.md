@@ -33,6 +33,8 @@
 
 ## 对外接口
 
+2026-10-29 修正：last_content_elapsed_ns记录所有已观测正文的真实末次事件，包括HIT/MERGED。generation_state/client_tpot_state既有模型生成资格不变；外部全量交付TPOT用原始首末事件和usage单独计算，单事件可为0，缺测不得填0。发送窗口在HTTP worker取出排队任务后再次检查，过期未派发保留outside_send_window。
+
 `verify_minute.py --require-performance` 在每轮完整性通过后，另要求相对同轮基线TTFT P99降低至少30%、NEW TPOT均值和P99均不增大；原始精确指标计算，每轮保存performance-goal.json。未通过则保留结果、清理自有后台并终止后续轮次；省略只记录性能目标，适用于诊断失败候选。
 
 showcase 可选 `validated_model_device` 限定已复验标记的模型设备；设备尚未就绪或与当前 native_l3 不符时显示待复验，设备就绪后动态更新。运行实际设备及本轮结果仍独立显示，配置复验状态不替代本轮完整性核验。已知后续复测失败时，`validated_rounds` 归零并保留报告中的历史成功轮次，避免继续展示已复验。

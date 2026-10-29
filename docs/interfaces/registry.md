@@ -20,6 +20,8 @@
 
 ## 对外接口
 
+2026-10-29：OnPrefillSample同样本/alpha新增EWMAPrefillMS（纯prefill毫秒），与per-token值并存，用于剥离历史输入长度偏差；无阶段观测不创建样本。
+
 `Instances(model)` 在拓扑读锁内取得该模型的全部实例快照，避免 reload 原地重排实例列表时读到混合拓扑。TPOT 历史批量复制到本次调用独占的缓冲，各切片的容量限制为自身长度；修改或 append 返回的历史不会影响活实例或其他快照。字段、有效位、逐实例采样时刻及完整深拷贝语义保持。
 
 `Instance.DecodeLoadSnapshot() DecodeLoadSnapshot` 在一次实例读锁内读取实时 `Concurrency`、`ActiveDecode`，以及 `QueueDepth`、`BackendRunning`、两者有效位、`MetricsScrapedAt`、`MetricsStaleReason`。供逐块解码暴露观测使用，不复制上下文或 TPOT 历史窗口、不缓存数据，不把未知后端阶段补成零。完整 `Snapshot()` 仍保留深拷贝契约。

@@ -28,6 +28,8 @@
 
 ## 对外接口
 
+2026-10-29 修正：流式 usage 写入 prompt_tokens/completion_tokens，选点附带 estimated_prompt_tokens/expected_output_tokens；MISS 长度缺失归 unknown。offered 在 HTTP 入口计数，completed 在终结计数；pressure 为启动以来累计值，正式窗口必须取前后差，成功吞吐以客户端完整响应复核。
+
 2026-10-13 当前 L3 预算从语义查询入口 `semanticStarted` 起算，包含该次LookupSemantic的本地规划、依赖等待和检索/评分；请求体读取及精确L1/L2查询不消耗这份预算。子上下文仍继承更早的调用方deadline/取消，查询返回即取消；回源和生成使用原请求上下文。此项替代历史2026-09-27以整个请求起点计时的做法，修复高负载下尚未进入L3便已超时的漏命中，保留M8剩余预算门。
 
 M8 `SemanticEnabled` 为 false 时不构造语义输入，保留精确层与策略门控；开启和 shadow 模式仍传完整原输入。

@@ -392,6 +392,9 @@ type Signals struct {
 	// PromptTokens 的估算是保守偏大的（M6 口径），因此这个值偏小，
 	// 方向上让长输入请求的预计完成时间偏乐观——这一点在接口文档里写明。
 	EWMAPrefillMSPerToken float64
+	// EWMAPrefillMS is the independently observed prefill duration with the
+	// same sample population/alpha, used to remove historical input-length bias.
+	EWMAPrefillMS float64
 	// PrefillSamples 为 0 时 prefill 估计无效，上层必须回退集群中位数。
 	PrefillSamples int64
 	// LastPrefillSampleAt 是最近一次收到 prefill 样本的时刻。

@@ -18,6 +18,7 @@
 | `tools/semantic-dataset/` | ✅ 本模块（语义缓存验收数据集的生成、校验与余弦分析；不参与网关运行时） |
 | `tools/semantic-eval/`（含 `main_test.go`） | ✅ 本模块（ECHO-32 黑盒验收器）。**补登记于 2026-09-25**：首次编写时漏列，它自 2026-09-23 起就属本模块 |
 | `tools/prediction-diagnostic/` | ✅ 本模块（固定后端服务曲线校准诊断；只调用 loadgen 与本地 Gateway/Mock，不 import `internal/*`） |
+| `tools/cache-hit-audit/` | ✅ 本模块（缓存命中归因：区分 L3 语义误命中与 L2 精确命中，并核对 NEW 命中是否源于预热/计量输入池重叠；只读实验产物，不 import `internal/*`） |
 | `experiments/` | ⚠️ 仅存放冻结输入、原始诊断日志和派生报告；工具写入自己的 run 子目录，不覆盖其他轮次或失败结果 |
 | `tools/structurecheck/`（含 `main_test.go`） | ✅ 本模块（治理工具，不是压测工具） |
 | `tools/README.md` | ✅ 本模块（模块说明与边界声明） |
@@ -819,6 +820,8 @@ go run ./tools/structurecheck -root <绝对路径>
 越界时应怎么办：需要新的压测场景 → 优先用现有参数组合表达（`-prefix-pool`、`-system-prompt-repeats`、`-dataset-size`、`-length-mix` + `-length-config`）；确实需要新能力时在本文档「变更记录」登记。**若新能力会改变 CSV 列**，必须同步更新 `tests/` 里所有解析 CSV 的脚本。需要给结构校验加新检查项 → 在 `main.go` 里加，并同步本文件、总纲与 `main_test.go`。
 
 ## 变更记录
+
+2026-10-29：新增 `tools/cache-hit-audit/`（缓存命中归因）。只读读取实验目录下的 `warm.jsonl`、`measured.jsonl` 与逐请求 CSV，区分 L3 语义误命中与 L2 精确命中，并核对 NEW 命中的输入文本是否出现在预热阶段，用于判定「误命中」是缓存正确性缺陷还是预热/计量输入池重叠。只读不改写实验产物，不 import `internal/*`，不改变网关运行时与压测口径。
 
 2026-10-15：补充逐轮性能目标及设备限定复验状态；已知后续失败使当前配置回到待复验，历史有效结果和失败结果均保留。
 

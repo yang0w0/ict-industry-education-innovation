@@ -21,6 +21,7 @@
 | `semantic-dataset/` | 语义缓存验收数据集的生成（`build_dataset.py`）、结构校验与**槽位签名碰撞自检**（`validate_dataset.py`）与正负样本余弦分布分析（`cosine_report.py`）。数据集本体在 `data/semantic-cache/` |
 | `documents/` | 交付材料与报告生成 |
 | `structurecheck/` | 结构校验：总纲与模块接口文档的必需章节、源码边界声明头、agent 薄壳、Markdown 链接与锚点 |
+| `cache-hit-audit/` | 判定实验报告里的「NEW 误命中」是语义缓存缺陷，还是预热/计量输入池重叠导致的精确缓存命中。**只有 `cache_layer=L3` 才算语义误命中**；L2 命中来自精确键匹配 |
 
 ## 结构校验
 
@@ -42,6 +43,21 @@ go test ./tools/structurecheck/
 ```
 
 回归与 CI 都通过 `tests/structure-gate.ps1` 调它（先编译到制品目录，再以绝对 `-root` 执行，因此可以从任意目录调用）。
+
+## 缓存命中归因
+
+判定一条 NEW 请求被缓存命中到底是不是缺陷：
+
+```powershell
+python tools/cache-hit-audit/classify_false_hits.py <实验目录>
+```
+
+它读取实验目录下的 `warm.jsonl`、`measured.jsonl` 与 `<组名>/measured/requests.csv`，
+区分 L3 语义误命中与 L2 精确命中，并核对命中请求的输入文本是否在预热阶段出现过。
+
+**必须先分清这两种情况再下结论**：若 NEW 命中的 `cache_layer` 全是 L2，
+且其 prompt 文本全部出现在预热阶段，那是预热与计量共用输入池造成的重叠，
+属精确缓存的正常命中，**不是缓存正确性缺陷**，也不应计入「误命中」指标。
 
 ## 通用要求
 

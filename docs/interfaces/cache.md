@@ -14,7 +14,7 @@
 
 推理层的 Prefix Cache（由 vLLM 管理 KV 状态）**不属于本模块**——网关侧对应的机制是 M9 前缀亲和路由。
 
-2026-10-29：`SemanticOptions.SyncBudget` 仅在调用方没有 deadline 时为整次同步查询加总预算，已有 deadline 不被延长，也不取消其它请求共享的 embedding 任务。`ConvertMissCorpus` 只分类独立 JSONL，预热走 `StoreSemantic`，不写精确 L1/L2。围栏、忙碌、未建索引和新问题分开计数。
+2026-10-29：`SemanticOptions.SyncBudget` 为整次同步查询加总预算，取已有 deadline 与预算的较早值，也不取消其它请求共享的 embedding 任务。`ConvertMissCorpus` 只分类独立 JSONL，预热走 `StoreSemantic`，不写精确 L1/L2。围栏、忙碌、未建索引和新问题分开计数。
 
 **贯穿全包的设计原则：缓存必须默认保守。** 任何无法确定是否安全的请求都应当绕过缓存，而不是赌它安全。缓存的收益是可选的，但一次错误的缓存命中会直接输出错误答案——在评分标准里属于一票否决级的问题。
 
@@ -28,6 +28,8 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+2026-10-29 修正：同步预算取父deadline与当前预算的较早值，不能因父deadline较长而失效；MissCorpusRecord新增tenant_id、parameters（OpenAI生成参数对象）、extra，预热使用ExtractParams并保留隔离围栏；共享任务仍按既有等待者生命周期取消。
 
 命中后的主张校验只提取现有规则使用的 quantifier/target，复用完整槽位提取的同一实现；不再重复计算日期、数值、单位、实体等未使用维度。硬门仍完整提取所有槽位，其他类别的 `claimScopeValue` 保持完整提取。随机及固定样本对照两种路径的量词/目标结果。
 

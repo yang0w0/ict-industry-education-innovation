@@ -397,7 +397,7 @@ func protocolCSVRow(s Sample) []string {
 		s.RequestState, flag(s.FirstFrameObserved), flag(s.FirstContentObserved), flag(s.UsageObserved), flag(s.OutputUnitsValid), flag(s.ResponseComplete),
 		optional(s.FirstFrameObserved, s.FirstFrameElapsedNS), optional(s.FirstContentObserved, s.FirstContentElapsedNS),
 		flag(s.ConnectionWaitObserved), optional(s.ConnectionWaitObserved, s.ConnectionWaitNS), s.ClientTPOTState, s.GenerationState, t, g,
-		optional(s.FirstContentObserved && s.ClientTPOTState != "not_applicable", s.LastContentElapsedNS),
+		optional(s.FirstContentObserved, s.LastContentElapsedNS),
 		optional(s.ClientAttempts > 0, s.TotalElapsedNS), optional(!s.StartedAt.IsZero() && !s.ScheduledAt.IsZero(), s.DispatchLagNS)}
 }
 

@@ -2,10 +2,36 @@ package cache
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestSyncBudgetExpiresWithoutCancelingSharedEmbeddingWaiter(t *testing.T) {
+	service := newSemanticEmbeddingTestService(t)
+	c := &semanticCache{opts: semanticEmbeddingTestOptions(service)}
+	query := semanticEmbeddingTestQuery()
+	parent, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	short, cancel := bindSyncBudget(parent, 200*time.Millisecond)
+	defer cancel()
+	a := startSemanticEmbeddingTest(c, short, query)
+	request := service.next(t)
+	b := startSemanticEmbeddingTest(c, parent, query)
+	waitSemanticEmbeddingWaiters(t, c, query, 2)
+	if got := awaitSemanticEmbeddingTest(t, a); !errors.Is(got.err, context.DeadlineExceeded) {
+		t.Fatalf("budget did not expire: %v", got.err)
+	}
+	waitSemanticEmbeddingWaiters(t, c, query, 1)
+	request.respond(semanticEmbeddingTestVector)
+	if got := awaitSemanticEmbeddingTest(t, b); got.err != nil || got.vector[0] != 1 {
+		t.Fatalf("budget canceled a live shared waiter: %+v", got)
+	}
+	if service.calls.Load() != 1 {
+		t.Fatal("budget duplicated shared embedding work")
+	}
+}
 
 func TestBindSyncBudgetDoesNotExtendCallerDeadline(t *testing.T) {
 	parent, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
@@ -17,6 +43,14 @@ func TestBindSyncBudgetDoesNotExtendCallerDeadline(t *testing.T) {
 	if !ok || !deadline.Equal(parentDeadline) {
 		t.Fatal("existing caller deadline must stay in force")
 	}
+	long, stopLong := context.WithTimeout(context.Background(), time.Minute)
+	defer stopLong()
+	bounded, stopBounded := bindSyncBudget(long, 20*time.Millisecond)
+	defer stopBounded()
+	boundedDeadline, _ := bounded.Deadline()
+	if time.Until(boundedDeadline) > 25*time.Millisecond {
+		t.Fatal("a long caller deadline bypassed the total lookup budget")
+	}
 	fresh, stopFresh := bindSyncBudget(context.Background(), 20*time.Millisecond)
 	defer stopFresh()
 	if _, ok := fresh.Deadline(); !ok {
@@ -26,6 +60,18 @@ func TestBindSyncBudgetDoesNotExtendCallerDeadline(t *testing.T) {
 	defer stopUntouched()
 	if _, ok := untouched.Deadline(); ok {
 		t.Fatal("zero sync budget must not add a deadline")
+	}
+}
+
+func TestMissConversionPreservesTenantAndGenerationFences(t *testing.T) {
+	raw := []byte(`{"tenant_id":"tenant-a","model":"mock","model_revision":"r1","messages":[{"role":"user","content":"historical question"}],"count":5,"tail":true,"answer":"{}","parameters":{"temperature":0,"max_tokens":512,"top_p":0.9},"extra":{"max_ctx":"32768"}}`)
+	p, err := ConvertMissCorpus(raw, MissConversionOptions{})
+	if err != nil || len(p.Preheat) != 1 {
+		t.Fatalf("conversion failed: %+v %v", p, err)
+	}
+	x := p.Preheat[0]
+	if x.TenantID != "tenant-a" || x.Parameters.MaxTokens == nil || *x.Parameters.MaxTokens != 512 || x.Parameters.TopP == nil || x.Extra["max_ctx"] != "32768" {
+		t.Fatalf("preheat lost a fence: %+v", x)
 	}
 }
 

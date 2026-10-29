@@ -460,6 +460,7 @@ func l3CallContext(parent context.Context, started time.Time, budget time.Durati
 
 // handleChatCompletions 是核心转发入口。
 func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+	s.flow.offered.Add(1)
 	start := time.Now()
 	requestID := newRequestID()
 
@@ -2311,6 +2312,10 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 	// "排队占了多少"可以从两个口径直接相减得到。既有 `tpot_seconds`
 	// 的数值语义**一字未改**（它必须保持含排队，见 metrics.md）。
 	recordStreamMetrics := func(ttft float64) {
+		if collector.usageSeen {
+			fields["prompt_tokens"] = collector.promptTokens
+			fields["completion_tokens"] = collector.completionTokens
+		}
 		model, _ := fields["model"].(string)
 		className := ""
 		if decision != nil {
@@ -4431,6 +4436,8 @@ func (s *Server) recordDecisionEvidence(fields map[string]any, dec *routing.Deci
 	// calibration. The nested evidence is diagnostic; M11 needs these scalar
 	// values on the request record to pair them with the eventual backend TTFT.
 	fields["output_class"] = dec.OutputClass
+	fields["estimated_prompt_tokens"] = dec.PromptTokens
+	fields["expected_output_tokens"] = dec.ExpectedOutputTokens
 	if dec.InputClass != "" {
 		fields["input_class"] = dec.InputClass
 	}

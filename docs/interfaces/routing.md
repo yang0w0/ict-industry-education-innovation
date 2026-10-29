@@ -31,6 +31,10 @@
 
 ## 对外接口
 
+2026-10-29：仅first_token且input_isolation启用时，以max(0,观测TTFT−同源prefill均值)+当前估算输入×每token-prefill校正输入长度；无新鲜独立阶段样本保留原观测。Pick/Explain与补充池使用同一校正，不把残差冒充纯队列阶段。
+
+2026-10-29 修正：短请求保留槽检查扣除已持有长请求租约，避免重复扣减；已有可用预留槽不再虚构一整个prefill等待。池成员满时仍由既有容量过滤/补充池和队列处理，不迁移在途。
+
 ### 首字优先策略 `first_token`（2026-10-29）
 
 显式配置 `routing.strategy: first_token` 才启用；缺省 `weighted_cost` 逐位保持原行为。候选仍先经健康、熔断、上下文和容量硬过滤，随后以近期观测TTFT（沿用陈旧回退）作为毫秒成本，不再用并发/TPOT权重抵消明显的首字差异。无有效观测时回退集群中位数，再回退 `ttft_normalize_ms`，缺失值不视为零。`tie_epsilon × 最佳TTFT` 定义固定平局带，仅在该带内优先较少的有效在途量；fair-share不改写主排序。Pick与Explain使用同一成本；Decision.CostUnit为`ms`，PredictedTTFTMS是历史观测估计，不是未观测未来排队的精确预测。

@@ -42,7 +42,9 @@ $summary = @()
 # 调用单个测试脚本：路径一律由仓库绝对根目录拼出。
 function Invoke-TestScript([string]$relativeName) {
     $path = Join-Path $RepoRoot ("tests/{0}" -f $relativeName)
-    pwsh -NoProfile -File $path
+    # Stream child output to the host so it cannot turn the boolean return
+    # into a nonempty array that remains truthy after a failed child script.
+    pwsh -NoProfile -File $path | Out-Host
     return ($LASTEXITCODE -eq 0)
 }
 

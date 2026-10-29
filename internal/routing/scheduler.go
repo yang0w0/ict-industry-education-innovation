@@ -1986,6 +1986,7 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	for _, v := range candidates {
 		b := s.scoreWith(v, requiredTokens, stats, weights, body, ovrCtx)
 		b.PromptTokens = needTokens
+		applyInputFirstTokenCost(&b, v, needTokens, cfg)
 		b.ExpectedOutputTokens = expectedOutput
 		b.OutputClass = class.String()
 		b.EffectiveTokensInflight = s.effectiveTokensInflightFrom(v, load)
@@ -3436,6 +3437,7 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 	for _, v := range views {
 		b := s.scoreWith(v, requiredTokens, stats, weights, body, ovrCtx)
 		b.PromptTokens = needTokens
+		applyInputFirstTokenCost(&b, v, needTokens, cfg)
 		b.ExpectedOutputTokens = expectedOutput
 		b.OutputClass = class.String()
 		b.EffectiveTokensInflight = s.effectiveTokensInflightFrom(v, load)

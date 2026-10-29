@@ -32,6 +32,7 @@
 - **NEW 客户端 TPOT**：`(last_content_elapsed_ns - first_content_elapsed_ns) / 1e6 / (completion_tokens - 1)`，
   只对有效未命中请求计算。缓存命中**不填 0 后混入均值**；失败样本不计入有效延迟，但必须留在可用性分母中。
 - **后端纯 decode TPOT**：Mock 完成生成后的实测 decode 墙钟 / 输出单位数，与客户端口径分开记录。
+- **全量交付 TPOT**：对包含 HIT/MERGED 在内的完整响应，使用真实首末正文事件及 completion_tokens 逐请求计算后取均值；单正文事件首末相同可为0，但不得将缺失时间填0。它与只统计后端生成的NEW/MISS TPOT分开。
 - **主结论用全量平均客户端 TPOT**；TPOT P99、NEW 均值、整体 P99 仅作诊断与归因。
 
 ## 理由

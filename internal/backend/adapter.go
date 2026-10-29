@@ -254,6 +254,15 @@ func NewHTTPAdapterWithHTTP2(headerTimeout time.Duration, maxIdleConns, maxIdleC
 
 type connWaitKey struct{}
 
+// NewHTTPAdapterWithDialLimit bounds simultaneous connection establishment
+// independently of active streams. Zero preserves the existing pool behavior.
+func NewHTTPAdapterWithDialLimit(timeout time.Duration, idle, idleHost, conns int, http2 bool, dials int) *HTTPAdapter {
+	a := NewHTTPAdapterWithHTTP2(timeout, idle, idleHost, conns, http2)
+	transport := a.client.Transport.(*http.Transport)
+	transport.DialContext = boundedDialContext(transport.DialContext, dials)
+	return a
+}
+
 // ConnWait records one request's pool wait inside this process.
 type ConnWait struct {
 	NS       atomic.Int64

@@ -186,6 +186,9 @@ func TestProtocolEventValidityAndInapplicability(t *testing.T) {
 	if s.GenerationState != "not_applicable" || protocolCSVRow(s)[20] != "" {
 		t.Fatal("HIT became zero-cost generation")
 	}
+	if protocolCSVRow(s)[21] != "0" {
+		t.Fatal("observed cached delivery endpoint was discarded with generation eligibility")
+	}
 	broken := Sample{StatusCode: 200}
 	measureStream(protocolBrokenReader{strings.NewReader(protocolTestSSE)}, &broken, start)
 	if broken.ResponseComplete || broken.Error == "" {

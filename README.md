@@ -1,5 +1,7 @@
 # RouteCache Gateway
 
+> 2026-10-29：尾延迟任务的后续修复、60159条一分钟Mock请求及负结果见[修复与消融报告](docs/experiments/tail-fixes-20261029.md)。缓存交付TPOT与模型生成TPOT分别记录，不声明正式性能达标。
+
 > 赛题七「MaaS 平台的智能路由与多级缓存引擎设计」实现载体
 > 一个可独立部署、兼容 OpenAI API 的 MaaS 智能网关
 

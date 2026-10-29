@@ -178,6 +178,8 @@ func missStageSources(samples []missSample) map[string]map[string]int {
 
 func tokenBucket(n int) string {
 	switch {
+	case n < 0:
+		return "unknown"
 	case n < 128:
 		return "0-127"
 	case n < 512:
@@ -210,8 +212,8 @@ func (s *Server) observeMissTail(fields map[string]any) {
 	}
 	sample := missSample{
 		OffsetMS:     time.Since(s.missTail.started).Milliseconds(),
-		InputTokens:  intField(fields, "prompt_tokens"),
-		OutputTokens: intField(fields, "completion_tokens"),
+		InputTokens:  knownTokenCount(fields, "prompt_tokens", "estimated_prompt_tokens"),
+		OutputTokens: knownTokenCount(fields, "completion_tokens", "expected_output_tokens"),
 		Instance:     stringField(fields, "backend_id"),
 		Layer:        "L1/L2",
 		Reason:       stringField(fields, "cache_reason"),
@@ -232,6 +234,17 @@ func (s *Server) observeMissTail(fields map[string]any) {
 	sample.Stages["backend_queue"] = stageFrom(fields, "stage_timing_valid", "stage_queue_wait_ms", "backend_header")
 	sample.Stages["prefill"] = stageFrom(fields, "stage_timing_valid", "stage_prefill_ms", "backend_header")
 	s.missTail.add(sample)
+}
+
+func knownTokenCount(fields map[string]any, actual, estimate string) int {
+	for _, key := range []string{actual, estimate} {
+		if _, exists := fields[key]; exists {
+			if n := intField(fields, key); n > 0 {
+				return n
+			}
+		}
+	}
+	return -1
 }
 
 func stageFrom(fields map[string]any, flag, value, source string) missStage {

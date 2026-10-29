@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestTailOptDefaultsStayCompatible(t *testing.T) {
 	cfg, err := Load(writeTemp(t, validConfig))
@@ -15,6 +18,17 @@ func TestTailOptDefaultsStayCompatible(t *testing.T) {
 	}
 	if cfg.Routing.Admission.Default.MaxConns != 0 {
 		t.Fatal("connection cap must default to unlimited")
+	}
+}
+
+func TestConcurrentDialLimitRejectsNegative(t *testing.T) {
+	c, err := Load(writeTemp(t, validConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Upstream.MaxConcurrentDials = -1
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "max_concurrent_dials") {
+		t.Fatal("negative dial concurrency was accepted")
 	}
 }
 

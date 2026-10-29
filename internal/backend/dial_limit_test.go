@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -48,5 +49,13 @@ func TestDialLimitAcrossHostsAndCancellation(t *testing.T) {
 	release <- struct{}{}
 	if _, err := dial(context.Background(), "tcp", "third:80"); !errors.Is(err, want) || calls.Load() != 3 {
 		t.Fatalf("dial capacity leaked: calls=%d err=%v", calls.Load(), err)
+	}
+}
+
+func TestExplicitDialLimitPreservesStreamingTimeoutAndPool(t *testing.T) {
+	a := NewHTTPAdapterWithDialLimit(7*time.Second, 2048, 512, 512, false, 16)
+	tr := a.client.Transport.(*http.Transport)
+	if a.client.Timeout != 0 || tr.ResponseHeaderTimeout != 7*time.Second || tr.MaxConnsPerHost != 512 {
+		t.Fatal("dial limit changed stream timeout or active capacity")
 	}
 }

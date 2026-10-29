@@ -61,7 +61,7 @@ func (s *Scheduler) applyInputIsolation(
 	case InputOverflowReject:
 		return s.keepLongMembers(candidates, members, "长输入溢出策略为拒绝，不使用池外实例")
 	default:
-		return s.supplementLongInputs(candidates, members, stats, cfg, load)
+		return s.supplementLongInputs(candidates, members, stats, cfg, load, inputTokens)
 	}
 }
 
@@ -86,7 +86,13 @@ func (s *Scheduler) keepShortInput(
 		if cfg.MaxConcurrencyPerInstance <= 0 || limit < 0 {
 			limit = 0
 		}
-		if s.effectiveInflightFrom(v, load) >= limit {
+		s.mu.Lock()
+		longHeld := s.longInputHeld[v.ID]
+		s.mu.Unlock()
+		// Long requests already occupy their reserved share; do not subtract
+		// that share a second time from the remaining short-request capacity.
+		shortHeld := s.effectiveInflightFrom(v, load) - longHeld
+		if shortHeld >= limit {
 			rejected = append(rejected, Rejected{
 				InstanceID: v.ID,
 				Reason:     ReasonInputReserved,
@@ -121,6 +127,7 @@ func (s *Scheduler) supplementLongInputs(
 	stats registry.ClusterStats,
 	cfg Config,
 	load *schedLoad,
+	inputTokens int,
 ) ([]registry.InstanceView, []Rejected) {
 	var pool, extra []registry.InstanceView
 	for _, v := range candidates {
@@ -135,13 +142,13 @@ func (s *Scheduler) supplementLongInputs(
 	}
 	bestPool := math.MaxFloat64
 	for _, v := range pool {
-		if exp := s.expectedInputTTFT(v, stats, cfg, load); exp < bestPool {
+		if exp := s.expectedInputTTFT(v, stats, cfg, load, inputTokens); exp < bestPool {
 			bestPool = exp
 		}
 	}
 	bestExtra := math.MaxFloat64
 	for _, v := range extra {
-		if exp := observedInputTTFT(v, stats, cfg); exp < bestExtra {
+		if exp := observedInputTTFT(v, stats, cfg, inputTokens); exp < bestExtra {
 			bestExtra = exp
 		}
 	}
@@ -160,7 +167,7 @@ func (s *Scheduler) supplementLongInputs(
 	kept := make([]registry.InstanceView, 0, len(candidates))
 	var rejected []Rejected
 	for _, v := range pool {
-		if s.expectedInputTTFT(v, stats, cfg, load) <= bestExtra {
+		if s.expectedInputTTFT(v, stats, cfg, load, inputTokens) <= bestExtra {
 			kept = append(kept, v)
 			continue
 		}
@@ -172,7 +179,7 @@ func (s *Scheduler) supplementLongInputs(
 		})
 	}
 	for _, v := range extra {
-		if observedInputTTFT(v, stats, cfg) <= bestPool {
+		if observedInputTTFT(v, stats, cfg, inputTokens) <= bestPool {
 			kept = append(kept, v)
 			continue
 		}
@@ -186,23 +193,14 @@ func (s *Scheduler) supplementLongInputs(
 	return kept, rejected
 }
 
-func observedInputTTFT(v registry.InstanceView, stats registry.ClusterStats, cfg Config) float64 {
-	return firstTokenCost(v.Signals.EWMATTFTMS, stats.MedianTTFTMS, cfg.TTFTNormalizeMS)
+func observedInputTTFT(v registry.InstanceView, stats registry.ClusterStats, cfg Config, inputTokens int) float64 {
+	return inputFirstTokenCost(v, firstTokenCost(v.Signals.EWMATTFTMS, stats.MedianTTFTMS, cfg.TTFTNormalizeMS), inputTokens)
 }
 
-// expectedInputTTFT adds one observed first-token interval when the member is
-// already using its non-reserved slots. It is an in-process estimate, not a
-// cross-process clock difference.
-func (s *Scheduler) expectedInputTTFT(v registry.InstanceView, stats registry.ClusterStats, cfg Config, load *schedLoad) float64 {
-	base := observedInputTTFT(v, stats, cfg)
-	if cfg.MaxConcurrencyPerInstance <= 0 || cfg.InputIsolation.ReservedSlots <= 0 {
-		return base
-	}
-	inflight := s.effectiveInflightFrom(v, load)
-	if inflight >= cfg.MaxConcurrencyPerInstance-cfg.InputIsolation.ReservedSlots && inflight > 0 {
-		return base + base
-	}
-	return base
+// Candidates have already passed capacity filtering. An unused reserved slot
+// is immediately available, not another full prefill interval of queueing.
+func (s *Scheduler) expectedInputTTFT(v registry.InstanceView, stats registry.ClusterStats, cfg Config, load *schedLoad, inputTokens int) float64 {
+	return observedInputTTFT(v, stats, cfg, inputTokens)
 }
 
 func (s *Scheduler) finishPick(view registry.InstanceView, decision *Decision, tokens int64, class OutputClass) (registry.InstanceView, *Decision, *Lease, error) {

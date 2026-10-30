@@ -893,6 +893,11 @@ func (s *Server) observePhases(p *phaseTimeline, fields map[string]any) {
 	}
 
 	s.phaseStats.add(sample)
+	for _, value := range sample.values {
+		if value.observed {
+			s.metrics.ObserveLatencyPhase(p.instance, value.name, value.ms/1000)
+		}
+	}
 
 	// 把分段写进访问日志字段，便于按请求核对。
 	if fields != nil {

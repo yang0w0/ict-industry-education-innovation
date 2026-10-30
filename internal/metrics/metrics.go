@@ -30,6 +30,7 @@
 package metrics
 
 import (
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -54,6 +55,7 @@ type Metrics struct {
 	TokensTotal      *prometheus.CounterVec
 	InflightRequests prometheus.Gauge
 	RequestBodyBytes *prometheus.HistogramVec
+	latencyPhases    *prometheus.HistogramVec
 
 	// ---- 缓存 ----
 	CacheLookups     *prometheus.CounterVec
@@ -158,9 +160,9 @@ type Metrics struct {
 	// 一个指标里混装"实例级硬过滤 / 实例级预留失败 / 网关级拒绝"三种
 	// 语义，查询者必须记住 mode 与 instance 标签的取值组合才知道自己在看
 	// 什么——那正是本次要修掉的那类问题。
-	AdmissionGate        *prometheus.CounterVec
-	AdmissionReserve     *prometheus.CounterVec
-	GatewayGateRejected  *prometheus.CounterVec
+	AdmissionGate       *prometheus.CounterVec
+	AdmissionReserve    *prometheus.CounterVec
+	GatewayGateRejected *prometheus.CounterVec
 
 	// ---- 纯解码时间与排队等待分开计量 ----
 	//
@@ -280,6 +282,12 @@ func New() *Metrics {
 
 	m := &Metrics{
 		registry: reg,
+		latencyPhases: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: Namespace,
+			Name:      "latency_phase_duration_seconds",
+			Help:      "Observed request phase durations; nested phases and delivery/proxy windows are not additive or generation TPOT.",
+			Buckets:   []float64{0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120},
+		}, []string{"backend", "phase"}),
 
 		RequestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: Namespace,
@@ -942,6 +950,7 @@ func New() *Metrics {
 	}
 
 	reg.MustRegister(
+		m.latencyPhases,
 		m.RequestsTotal, m.RequestDuration, m.TTFTHistogram, m.TPOTHistogram,
 		m.TokensTotal, m.InflightRequests, m.RequestBodyBytes,
 		m.CacheLookups, m.CacheLayerHits, m.CacheStores, m.CacheStoreErrors,
@@ -1005,6 +1014,25 @@ func (m *Metrics) RecordRequest(model string, status int, cacheStatus string, st
 	}
 	m.RequestsTotal.WithLabelValues(model, strconv.Itoa(status), cacheStatus, boolLabel(stream)).Inc()
 	m.RequestDuration.WithLabelValues(model, boolLabel(stream)).Observe(d.Seconds())
+}
+
+// ObserveLatencyPhase records an observed phase, including a measured zero.
+// Unknown phases cannot create arbitrary metric label values.
+func (m *Metrics) ObserveLatencyPhase(backendID, phase string, seconds float64) {
+	if m == nil || seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return
+	}
+	switch phase {
+	case "gateway_auth", "gateway_parse", "cache_exact", "cache_semantic",
+		"queue_wait", "dispatch", "conn_wait", "upstream_headers", "backend_queue",
+		"prefill", "retry", "first_token", "decode", "batch_wait", "prefill_interference":
+	default:
+		return
+	}
+	if backendID == "" {
+		backendID = "unassigned"
+	}
+	m.latencyPhases.WithLabelValues(backendID, phase).Observe(seconds)
 }
 
 // ObserveTTFT 记录首 Token 延迟。

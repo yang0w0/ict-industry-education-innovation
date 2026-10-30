@@ -21,6 +21,16 @@
 
 ## 对外接口
 
+### 请求阶段直方图（2026-10-29，独立新增指标）
+
+`ObserveLatencyPhase(backendID, phase string, seconds float64)` 对 nil 安全。只接受有限、非负秒数；真实观测零值计入，缺测不调用。`phase` 固定白名单：`gateway_auth`、`gateway_parse`、`cache_exact`、`cache_semantic`、`queue_wait`、`dispatch`、`conn_wait`、`upstream_headers`、`backend_queue`、`prefill`、`retry`、`first_token`、`decode`、`batch_wait`、`prefill_interference`，未知阶段忽略且不创建时序。
+
+新增 `routecache_latency_phase_duration_seconds{backend,phase}` histogram，backend 由 M11 已选配置实例 ID 传入，空串归 `unassigned`，禁止请求 ID、提示词或任意用户输入作为标签。M11 在 `metrics.latency_phases.enabled` 开启且 Metrics 已装配时，对去重后的每条时间线、每个实际观测阶段记录一次；不依赖 8192 环形缓冲保留长度。既有指标名、标签与口径保持。
+
+`conn_wait`/`backend_queue`/`prefill` 嵌套于 `upstream_headers`；各阶段不能相加求整体 P99。`decode` 是首末正文交付窗口，不是生成 TPOT；`batch_wait` 与 `prefill_interference` 是代理量。未进入的队列/重试和缺失的上游阶段不产生样本。后台查询必须看 `_count` 的覆盖差异，不能把没有时序当成零。
+
+查询示例：`histogram_quantile(0.99, sum by (le, backend, phase) (rate(routecache_latency_phase_duration_seconds_bucket[5m])))`。它给出分桶估计的阶段分位数，不实现逐请求尾部贡献分解；严格拆账仍需逐请求 CSV 与访问日志。
+
 ### 构造与获取
 
 | 接口 | 语义 |
@@ -384,6 +394,8 @@
 **要加"除以输出 Token 数"的地方 → 停下来**：先判断上表的两行判据属于哪一行；属于第一行就必须改成消费 `DecodeObservation`，属于第二行则登记白名单并说明理由。
 
 ## 变更记录
+
+2026-10-29：新增独立阶段直方图与 ObserveLatencyPhase；仅记录实际观测、去重后时间线，不改变既有指标。
 
 | 日期 | 变更 |
 | --- | --- |

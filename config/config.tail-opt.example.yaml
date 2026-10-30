@@ -22,6 +22,14 @@ metrics:
     enabled: false
     capacity: 4096
     slow_fraction: 0.01
+  # Accept 返回之前的入口观测：量「连接在内核 accept 队列里
+  # 排了多久才被应用取走」与「连接 goroutine 被调度延迟了多少」。
+  # 关闭时不包装监听器、不采样内核队列、不写任何额外字段。
+  # backlog_sample_interval_ms 为 0 表示不读 /proc/net/tcp（只测用户态窗口）。
+  accept_timing:
+    enabled: false
+    capacity: 4096
+    backlog_sample_interval_ms: 100
 routing:
   strategy: first_token
   max_concurrency_per_instance: 512

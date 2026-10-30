@@ -701,3 +701,7 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
 2026-10-13：新增布尔 `server.unencrypted_http2` / `upstream.unencrypted_http2`，默认false。前者允许同一监听同时接收HTTP/1与明文HTTP/2；后者显式要求明文上游支持HTTP/2，不自动退回HTTP/1。均由M12装配，无变化于认证、模型、缓存键和超时。
 
 2026-10-13：`cache.l3.query_budget_ms` 保持原键和值校验，M11现在从语义调用入口起计时，而非整个HTTP请求入口；不改变调用方更早的取消/截止时间或M8硬预算。
+
+2026-10-30：新增缺省关闭的开关 `metrics.accept_timing`（`enabled`/`capacity`/`backlog_sample_interval_ms`），消费模块 M11/M12。`capacity` 为每类样本的环形缓冲大小（0 表示 4096）；`backlog_sample_interval_ms` 为内核 accept 队列深度的采样间隔（0 表示**不采样**，负值校验失败）。本段独立于 `metrics.latency_phases`：前者观测「一次连接在被应用取走之前」，后者观测「一条请求在网关内」，取样对象不同，不能共用开关。缺省关闭时老配置的运行行为逐位不变（此时不包装监听器、不安装连接 hooks）。
+
+2026-10-30 复核：开关**打开**时并非零扰动——每条连接会多若干次 `time.Now()` 取样、环形缓冲加锁与 `ConnContext`/`ConnState` 钩子调用，不得声称与默认路径逐位等价。同时修正一处传输层副作用：包装层原先显式设置 3 分钟 TCP keepalive 周期（与当前 Go 工具链 `net/http` 的真实默认不符，等于把 keepalive idle 从 15 s 改成 180 s），现已移除该显式设置，使开启观测时的传输层参数与默认路径一致。配置键、默认值与校验规则均未改变。

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse, collections, csv, hashlib, itertools, json, os, pathlib, random, shutil, signal, subprocess, sys, threading, time
 import requests, yaml
 import l3harness as H
+from client_control import BudgetAbort, ControlledClient, ControlledRunError, stop_owned_services
 
 TAIL = H.REPO_ROOT / "tests/tail-opt"
 sys.path.insert(0, str(TAIL))
@@ -13,6 +14,9 @@ import runtime_evidence as E
 import analyze_baseline_ledger as L
 
 SEED = 20261030
+
+def require_storage_clearance():
+    raise RuntimeError("performance replay disabled: storage budget remains unresolved; stop-dispatch control is implemented")
 
 def save(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,12 +117,17 @@ def checkpoint(root, stage):
         raise RuntimeError("temporary storage budget guard; arm invalid and remaining experiment stopped")
     return size
 
-def run_load(binary, url, targets, trace, folder, label, model, key, measured=True):
-    cmd = [str(binary), "-model", model, "-key", key, "-trace", str(trace), "-concurrency", "4096",
+def run_load(binary, url, targets, trace, folder, label, model, key, measured=True,
+             *, controlled=False, abort=None, concurrency=4096, drain_seconds=30.0, control_options=None):
+    if not controlled:require_storage_clearance()
+    cmd = [str(binary), "-model", model, "-key", key, "-trace", str(trace), "-concurrency", str(concurrency),
         "-request-timeout", "30s", "-connection-warm", "0", "-dial-concurrency", "128",
-        "-trace-timeout", "400s", "-drain", "30s", "-out-dir", str(folder), "-csv", str(folder/"requests.csv"), "-label", label]
+        "-trace-timeout", "400s", "-drain", f"{drain_seconds}s", "-out-dir", str(folder), "-csv", str(folder/"requests.csv"), "-label", label,
+        "-control-stdin", "-live-jsonl", "samples.jsonl", "-diagnostic-events", "diagnostics.jsonl"]
     cmd += ["-direct-targets", ",".join(targets)] if targets else ["-url", url]
-    B.run(cmd, H.REPO_ROOT, dict(GOMAXPROCS="1"), folder.parent/(label+"-load.log"))
+    client=ControlledClient(cmd,folder,trace,env=dict(GOMAXPROCS="1"),drain_seconds=drain_seconds,**(control_options or {}))
+    result=client.wait(abort)
+    if result["outcome"]!="completed":raise ControlledRunError(result)
     with (folder/"requests.csv").open(encoding="utf-8-sig", newline="") as handle:
         return list(csv.DictReader(handle))
 
@@ -195,6 +204,7 @@ def classify(folder, rows, labels, arm, collection_points):
     save(folder/"analysis.json",result);return result
 
 def arm_run(root, name, trace, labels, seeds_path, stack, bins, number):
+    require_storage_clearance()
     frozen=json.loads((root/"protocol.json").read_text(encoding="utf-8"))["scripts"]
     if any(B.sha256(H.REPO_ROOT/p)!=sha for p,sha in frozen.items()):raise RuntimeError("script version drift before arm")
     folder=root/name;folder.mkdir();(folder/"warm").mkdir();(folder/"measured").mkdir()
@@ -203,7 +213,7 @@ def arm_run(root, name, trace, labels, seeds_path, stack, bins, number):
         p=B.free_port()
         if p not in ports:ports.append(p)
     gp,ports=ports[0],ports[1:];arm=name.split("-")[0];collection="sp30_"+name.replace("-","_")
-    sinks=[];stop=threading.Event();sampler=None
+    sinks=[];stop=threading.Event();sampler=None;budget_abort=BudgetAbort()
     env={**os.environ,"GOMAXPROCS":"1","MAAS_GATEWAY_ENABLE_L3_DIAGNOSTICS":"1",
         "PERF_BUSINESS_KEY":H.API_KEY,"PERF_ADMIN_KEY":"perf-isolated-admin"}
     def spawn(cmd, label):
@@ -221,7 +231,7 @@ def arm_run(root, name, trace, labels, seeds_path, stack, bins, number):
             save(folder/"config-calibrations.json",cal)
             proc=spawn([str(bins["gateway"]),"-config",str(folder/"gateway.json")],"gateway")
             B.wait_http(url+"/readyz",proc,90)
-        warm=run_load(bins["loadgen"],url,targets if arm=="A" else [],seeds_path,folder/"warm","warm",H.MODEL_NAME,H.API_KEY)
+        warm=run_load(bins["loadgen"],url,targets if arm=="A" else [],seeds_path,folder/"warm","warm",H.MODEL_NAME,H.API_KEY,controlled=True)
         if any(r["status_code"]!="200" or r["response_complete"]!="true"for r in warm):raise RuntimeError("seed generation incomplete")
         if arm=="C":
             seed_questions={r["prompt"]for r in map(json.loads,seeds_path.read_text(encoding="utf-8").splitlines())}
@@ -251,11 +261,11 @@ def arm_run(root, name, trace, labels, seeds_path, stack, bins, number):
                     out.write(json.dumps(dict(t=time.time(),processes=resource,bytes=E.directory_bytes(root)),separators=(",",":"))+"\n");out.flush()
                     try:checkpoint(root,"during_measurement")
                     except RuntimeError:
-                        for sink in sinks:B.stop(sink.proc)
+                        budget_abort.request("storage_budget",json.loads((root/"budget-abort.json").read_text(encoding="utf-8")))
                         break
                     stop.wait(5)
         sampler=threading.Thread(target=sample,daemon=True);sampler.start()
-        rows=run_load(bins["loadgen"],url,targets if arm=="A" else [],trace,folder/"measured","measured",H.MODEL_NAME,H.API_KEY)
+        rows=run_load(bins["loadgen"],url,targets if arm=="A" else [],trace,folder/"measured","measured",H.MODEL_NAME,H.API_KEY,controlled=True,abort=budget_abort)
         stop.set();sampler.join(10)
         snapshots=[]
         if arm=="C":
@@ -263,10 +273,7 @@ def arm_run(root, name, trace, labels, seeds_path, stack, bins, number):
             try:stats=H.requests.get(url+"/debug/cache",headers={"Authorization":"Bearer "+H.API_KEY},timeout=10).json()
             except requests.RequestException as exc:stats=dict(unavailable=type(exc).__name__)
             save(folder/"semantic-stats.json",stats)
-        for sink in reversed(sinks):
-            if sink.proc.poll() is None:
-                try:sink.proc.send_signal(signal.CTRL_BREAK_EVENT);sink.proc.wait(15)
-                except Exception:B.stop(sink.proc);sink.proc.wait(10)
+        stop_arm_services(sinks,folder)
         save(folder/"sink-audit.json",{s.path.name:s.finish()for s in sinks})
         audit=E.request_audit(folder/"measured/requests.csv",list(range(1,len(labels)+1)),require_manifest=True,
                               require_response_ids=(arm=="C"))
@@ -285,17 +292,29 @@ def arm_run(root, name, trace, labels, seeds_path, stack, bins, number):
     finally:
         stop.set()
         if sampler:sampler.join(10)
-        for sink in reversed(sinks):
-            B.stop(sink.proc);sink.proc.wait(10)
+        stop_arm_services(sinks,folder)
         save(folder/"sink-audit.json",{s.path.name:s.finish()for s in sinks})
         if arm=="C":
             requests.delete(f"{stack.qdrant_url}/collections/{collection}",timeout=30)
+
+def stop_arm_services(sinks,folder):
+    # run_load returns/raises only after client exit, bounded drain, and collection.
+    reports=[folder/p/"runner-result.json" for p in ("measured","warm")]
+    found=next((p for p in reports if p.exists()),None)
+    result=json.loads(found.read_text(encoding="utf-8")) if found else dict(client_finished=True,control_accepted=False)
+    def halt(proc):
+        if proc.poll() is None:
+            try:proc.send_signal(signal.CTRL_BREAK_EVENT);proc.wait(15)
+            except (OSError,ValueError,subprocess.TimeoutExpired):B.stop(proc);proc.wait(10)
+    services=[(s.path.stem,lambda proc=s.proc:halt(proc))for s in reversed(sinks)if s.proc.poll() is None]
+    stop_owned_services(services,folder,result)
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--out",type=pathlib.Path,required=True)
     parser.add_argument("--loadgen",type=pathlib.Path,required=True)
     args=parser.parse_args();root=args.out.resolve()
+    if not any(getattr(args,mode,False) for mode in ("audit_previous","storage_preflight")):require_storage_clearance()
     if root.exists():parser.error("new output directory required")
     root.mkdir()
     free=shutil.disk_usage(root).free
@@ -365,6 +384,9 @@ def main():
         save(root/"status.json",dict(state="stopped",reason=str(exc),formal_executed=(root/"results.json").exists()))
         print(str(exc),flush=True);raise SystemExit(1)
     finally:
-        stack.stop();H.cleanup_runtime_storage(root)
+        reports=[json.loads(p.read_text(encoding="utf-8"))for p in root.glob("*/*/runner-result.json")]
+        stop_owned_services([("semantic-stack",stack.stop)],root,
+            dict(client_finished=all(r["client_finished"]for r in reports),control_accepted=bool(reports)and all(r["control_accepted"]for r in reports)))
+        H.cleanup_runtime_storage(root)
 
 if __name__=="__main__":main()

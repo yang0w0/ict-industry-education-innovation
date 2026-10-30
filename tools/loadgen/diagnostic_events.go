@@ -264,6 +264,9 @@ func (s *diagSink) close() {
 		s.err = flushErr
 	}
 	closeErr := s.file.Close()
+	if s.err == nil {
+		s.err = closeErr
+	}
 	s.mu.Unlock()
 	summary := diagSummary{
 		Path:            s.path,
@@ -282,9 +285,15 @@ func (s *diagSink) close() {
 	if closeErr != nil && summary.WriteError == "" {
 		summary.WriteError = closeErr.Error()
 	}
-	if data, err := json.MarshalIndent(summary, "", "  "); err == nil {
-		_ = os.WriteFile(s.path+".summary.json", data, 0o600)
+	data, err := json.MarshalIndent(summary, "", "  ")
+	if err == nil {
+		err = os.WriteFile(s.path+".summary.json", data, 0o600)
 	}
+	s.mu.Lock()
+	if s.err == nil {
+		s.err = err
+	}
+	s.mu.Unlock()
 }
 
 // ---------------------------------------------------------------------------

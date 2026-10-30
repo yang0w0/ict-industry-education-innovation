@@ -24,6 +24,21 @@ Mock 推理后端」的 L3 功能路径，并把逐请求证据落盘成可复�
 
 ## 依赖
 
+动态停止与有限排空可独立验证，不需要下表的语义组件。先在仓库根构建当前 loadgen，再运行小型后端测试（输出目录必须为全新目录）：
+
+```powershell
+go test ./tools/loadgen -count=1
+go build -o tmp/control-check/loadgen.exe ./tools/loadgen
+$env:LOADGEN_CONTROL_BIN = (Resolve-Path tmp/control-check/loadgen.exe).Path
+$env:LOADGEN_CONTROL_ARTIFACTS = Join-Path (Resolve-Path tmp/control-check).Path 'fresh-run'
+python -m unittest discover -s tests/l3-acceptance -p test_client_control.py -v
+python -m unittest discover -s tests/l3-acceptance -p test_semantic_perf.py -v
+```
+
+六类场景为正常及默认路径、运行中停止、排空超时、重复停止、原始失败与中止并存、runner 模拟预算事件；最后一种明确标注 `test_event=true`，不表示真实存储超限复现。`requests_control.json` 是客户端控制账本，`runner-result.json` 是父进程复核；`backend-stop-observation.json` 是后端在停服入口检查实际文件的结果。停止确认后新增资格必须为 0，计划数等于未派发加已获资格，已获资格等于各类终态之和。两级文件、管道 FINALIZED 事件和实际退出全部核对后才允许停自有服务。
+
+`-control-stdin`、`-drain`、终态和退出码见 [M14 契约](../../docs/interfaces/tooling.md)；runner 期限、兜底和产物见 [M16 契约](../../docs/interfaces/tests.md)。控制通过与性能通过分开：中止退出 2、排空超时退出 3、控制失败退出 4。普通 50/50 性能入口继续禁用，512 MiB 存储条件尚未解决；不要启动 Qdrant 或整套 L3 来验证本能力。
+
 | 依赖 | 环境变量 | 说明 |
 | --- | --- | --- |
 | Qdrant | `L3_ACCEPT_QDRANT_BIN` | 必填，指向 `qdrant.exe` 绝对路径 |

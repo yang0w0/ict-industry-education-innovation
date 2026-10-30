@@ -25,6 +25,20 @@
 
 ## 对外接口
 
+### 受控客户端 runner（0.1.1，2026-10-31）
+
+`tests/l3-acceptance/client_control.py` 复用父进程 Popen 管道驱动 M14 `-control-stdin`；`semantic_perf.run_load(..., controlled=True, abort=BudgetAbort(...))` 使用该生命周期。预算采样线程只调用 `BudgetAbort.request(reason, sample, test_event=False)`，幂等保留首次事件及来源；不能从采样线程停服务。
+
+runner 顺序为：记录预算样本与停止请求 → 写 stdin stop → 有限等待 `DISPATCH_STOPPED` → 等待客户端自身的排空定时取消、归账、flush、FINALIZED、进程退出 → 重新读取并核对计划身份、CSV、实时流、诊断摘要、控制摘要、事件及退出码 → 写 `runner-result.json` → `stop_owned_services` 最后停自有服务。`stop_arm_services` 包括自有网关及 Mock；语义栈在最外层收尾。没有客户端进程时可清理启动失败的自有服务；若客户端退出仍未确认则拒绝停服，不能填造 `client_finished`。
+
+`ControlledClient` 参数：`ack_timeout=2s`、`drain_seconds=5s`、`finalize_grace=5s`、`fallback_timeout=2s`，均须正数。实验 runner 明确传 `drain_seconds=30s`，与客户端 `-drain` 一致。正常等待总上限 `wait(timeout=425s)`；收到预算事件后停止确认上限独立，确认后最多等待 drain + finalize_grace。控制失败时发送 cancel 并最多等 fallback_timeout，随后 kill 并最多再等 fallback_timeout；仍未确认退出则记录 `client_force_kill_unconfirmed`。持续消费 stdout 的 reader 有独立关闭上限；控制日志上限 1 MiB，单行上限 64 KiB，超出即失败。`on_ack` 是小型测试同步回调，正式 runner 不设置。
+
+`runner-result.json` 保留 `outcome`、`control_accepted`、`performance_valid`、`client_finished`、`forced`、`fallback_used`、`evidence_may_be_missing`、子进程退出码、原始控制摘要和带本进程时源的事件。`runner-lifecycle.jsonl` 在发送停止命令前就写完并 flush 预算触发与停止请求，控制读取失败立即进入独立兜底。任何兜底/强杀、文件写入或身份对账失败都不能通过控制验收；主动中止绝不成为正常性能通过。`service-lifecycle.jsonl` 在实际停服回调前后分别记录 `SERVICE_STOP_REQUESTED` 与 `SERVICE_STOPPED`，后者只在回调返回后写；回调必须有限且只处理自己拥有的进程。
+
+`semantic_perf.py` 的普通 50/50 性能回放保持关闭：当前有真实动态停止能力，但 512 MiB 存储预算仍须独立解决和审阅，不能放宽预算后自行恢复。本轮不调用旧证据复核，不改变历史 468 条失败。
+
+验证命令见 [使用说明](../../tests/l3-acceptance/README.md)。`test_client_control.py` 的 A–F 只向本机临时小型 HTTP 后端发送最多 54 条计划请求（含默认路径 6 条）；通过请求到达屏障、确认回调、释放事件验证顺序，不靠长 sleep。后端在收到停服调用时直接读取已完成的 CSV、实时文件与 runner/客户端摘要，再关闭 listener；该物证与停止后的端口连接检查共同验证顺序。额外覆盖无响应子进程的独立有限兜底与禁止提前停服。未设置 `LOADGEN_CONTROL_BIN` 时六类真实子进程场景明确 skip，不代表通过。
+
 ### 评审演示冒烟检查 `tests/review-smoke.ps1`（2026-10-30 新增）
 
 ```powershell
@@ -525,6 +539,8 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 越界时应怎么办：需要新增一个功能验证套件 → 在 `tests/` 加脚本**并**把它登记进 `run-all.ps1`（如果它无副作用、分钟级以内）或在本文档的「手工调用」表里登记（如果有副作用或耗时长）。需要给某模块补单元测试 → 那属于那个模块，读它的接口文档即可，不需要动本模块。
 
 ## 变更记录
+
+2026-10-31 / 0.1.1：增加父子管道控制 runner、预算事件交接、有限兜底、文件数量复核与客户端退出后停服；六类小型同步集成测试及失败路径测试。性能入口继续因独立存储预算条件未决而拒绝；不启动真实 L3/Qdrant。
 
 2026-10-30：增加真实 L3 50/50 性能入口与合成数据/日志证据/直连响应 ID 边界回归；历史全 MISS 报告追加归因纠偏。默认评审 L3 关闭，性能入口不改生产 Go、阈值默认值或 Mock 参数。
 

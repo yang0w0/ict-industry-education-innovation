@@ -111,6 +111,34 @@ PowerShell 入口使用 ASCII，兼容 Windows PowerShell 5.1 默认解码；CMD
 
 原生 `loadgen` 新增 `-live-jsonl <新文件>`（默认空，关闭）：每个请求完成后追加一条完整 JSON 行，互斥写入、O_EXCL 禁止覆盖。包含轨迹序号、种类/预热、计划/开始/完成时间、状态、缓存层/后端、有效首正文 TTFT、客户端 TPOT、Mock 解码 TPOT、派发迟到、输出工作量。无提示词、响应正文或凭据；未观测/不适用时延为 `null`。`finished_at` 从测量时钟耗时推导，采样写文件发生在测量完成之后。CSV 仍是权威来源，开关不改变其列及既有指标；写入失败最终返回非0。开启观测会产生记录开销，实时演示不作为正式性能认证。
 
+### 实时诊断事件通道（2026-10-30）
+
+**为什么需要它**：正式 CSV 是**运行结束时一次性写出的**，运行过程中看不到任何逐请求结果。「最后 CSV 里有 N 条连接拒绝」只能证明*发生过*，不能证明*何时发生*。要在异常窗口里触发一个短时网关 runtime trace，外部触发器必须**实时**知道具体错误何时产生——这正是 CSV 做不到的事。
+
+**开关**（均默认关闭，缺省不传时热路径只有一次 nil 判断）：
+
+| 参数 | 默认 | 含义 |
+| --- | --- | --- |
+| `-diagnostic-events <新文件>` | 空（关闭） | 实时诊断事件 JSONL 的绝对路径；相对路径相对 `-out-dir` 解析；O_EXCL 禁止覆盖 |
+| `-diagnostic-long-wait-ms <毫秒>` | `0`（不启用该检测） | 长等待候选阈值：请求写完后仍未收到首字节达到该值即登记一次候选 |
+
+**事件类型**（每条一行 JSON，逐条 flush，因此外部读取方能实时看到）：
+
+| 事件 | 登记条件 | 关键字段 |
+| --- | --- | --- |
+| `transport_error` | `http.Client.Do` 返回错误，且**不是** drain 宽限到期造成的在途截断 | `class`（按错误文本分类）、`error` 原文（截断到 512 字节）、`elapsed_ns` |
+| `long_wait_candidate` | 请求写完（httptrace `WroteRequest` 无错）后仍未收到首字节，达到阈值 | `elapsed_ns`（写完至今） |
+
+**每条事件的公共字段**：`run_id` / `index` / `trace_index`（本地请求身份，与 CSV 身份口径一致）、`warmup`（阶段标记）、`event_unix_ns`（跨进程可比的墙钟）、`event_elapsed_ns`（**同进程单调**耗时，以进程起点为基准）、`observation_unix_ns`（写入时的墙钟）、`queue_delay_ms`（观察延迟）、`dropped_total`（截至本条为止被丢弃的事件数）。
+
+**错误分类**：按错误文本匹配 `connection_refused` / `connection_reset` / `eof` / `dial_timeout` / `read_timeout` / `broken_pipe` / `connection_closed`，匹配不上的一律 `unknown`。**`connectex` 本身不等于连接拒绝**——Windows 上 connectex 是一族套接字错误的总称，只有文本明确说明「actively refused」才算拒绝。该分类表与 `tests/tail-opt/diagnose_gateway_runtime.py` 的 `classify_transport_error` 保持一致，事后复算时可逐条交叉核对。
+
+**失败可见性**：队列有界（4096）且发送**非阻塞**；队列满时丢弃并计数，`dropped_total` 逐事件递增并写进 `<事件文件>.summary.json`。写文件失败被计数且不再重试。汇总文件同时给出 `events_written` / `events_dropped` / `write_errors` / `max_queue_delay_ms` / `long_wait_threshold_ms`。
+
+**它不是什么**：不是第二套结果账（成功率、失败率、TTFT/TPOT 仍以 CSV 为准）；不是 profiler；不阻塞请求热路径。**输出到独立文件，不污染正式 CSV**，也不改变 CSV 列、请求调度、重试、连接与结果统计语义。
+
+**语义边界**：长等待候选只是**实时候选**。最终是否构成异常，仍须按既有完整判据核对：同请求唯一且有序的写入/首字节事件，写完→首字节 ≥10000ms，**且**同请求客户端 TTFT 减 handler TTFT ≥1000ms。客户端侧长等待单独出现**不是**异常：网关自身回放或合并（`HIT` / `MERGED`）的缓存响应会产生同样的长等待而没有前处理停顿。
+
 HTTP 面板仅监听 `127.0.0.1`，`GET /api/state` 每秒消费完成样本，最近5秒曲线按组内计量开始对齐。TTFT 为首个非空正文；TPOT 仅对相同 new 请求的有效生成记录统计，HIT/MERGED 不填0。QPS 按成功完成计数；目标 RPS 与实际完成吞吐分别展示。L3 计数来自 `/debug/cache`；零观测显示空值。`POST /api/run` 启动固定轨迹对照，`POST /api/invoke` 仅在非压测期间转发真实 SSE，`POST /api/shutdown` 停止本工具拥有的进程句柄，不按名称/端口终止其他服务。
 
 `GET /api/export` 导出最新完整一轮 CSV/manifest/summary、JSONL、轨迹、参数/哈希、脱敏配置及曲线；`GET /api/source` 打包当前工作区源码与依赖/部署脚本，排除运行目录、原生权重与二进制。前端可导出结果 SVG。所有运行文件只写 `tmp/live-demo/<新时间戳>/`，历史材料不删除；失败日志和 Qdrant 清理错误留存。完整性核验包含 CSV/JSONL 行身份与元数据一致、输入哈希、HTTP错误、新请求误命中、输出工作量和有效延迟样本，未通过不得出有效性结论。
@@ -831,6 +859,8 @@ go run ./tools/structurecheck -root <绝对路径>
 越界时应怎么办：需要新的压测场景 → 优先用现有参数组合表达（`-prefix-pool`、`-system-prompt-repeats`、`-dataset-size`、`-length-mix` + `-length-config`）；确实需要新能力时在本文档「变更记录」登记。**若新能力会改变 CSV 列**，必须同步更新 `tests/` 里所有解析 CSV 的脚本。需要给结构校验加新检查项 → 在 `main.go` 里加，并同步本文件、总纲与 `main_test.go`。
 
 ## 变更记录
+
+2026-10-30：新增 `loadgen` 的**实时诊断事件通道**（`-diagnostic-events` / `-diagnostic-long-wait-ms`，均默认关闭）。见上文「实时诊断事件通道」。只新增一条独立 JSONL 旁路，不改 CSV 列、不改请求调度/重试/连接/统计语义；传输错误按文本分类（`connectex` 本身不等于连接拒绝）。新增 Go 单测与 `tests/tail-opt/test_anomaly_trace_trigger.py` 覆盖分类、去重、队列溢出可见性、长等待候选一次性与截断判定。
 
 2026-10-29续：追加10列客户端时序及观察资格；事件回调封存，旧60列和请求行为保持。
 

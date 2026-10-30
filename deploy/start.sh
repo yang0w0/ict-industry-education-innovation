@@ -64,7 +64,7 @@ echo "配置文件:   $CONFIG"
 
 # --- 1. 检查 Go ---
 if ! command -v go >/dev/null 2>&1; then
-  echo "错误：未找到 go 命令，请安装 Go 1.24+" >&2
+  echo "错误：未找到 go 命令，请安装 Go 1.27+（与 go.mod 的 go 1.27 一致）" >&2
   exit 1
 fi
 echo "Go: $(go version)"
@@ -117,6 +117,9 @@ trap cleanup EXIT INT TERM
 
 echo
 echo "[启动] Mock 后端 ×2 ..."
+# 本地启动器用**一快一慢**两个节点（120/8 与 260/14），用于观察调度器对慢节点的降权。
+# 注意：它与 deploy/docker-compose.review.yml 里的两个**同参数** Mock（120/8）不是同一组条件，
+# 两者的性能数据不可混用。详见 docs/interfaces/deploy.md。
 "$BIN_DIR/mock-backend" -addr "127.0.0.1:${MOCK_A_PORT}" -node-id mock-a \
   -base-latency-ms 120 -tpot-ms 8 -queue-threshold 16 -queue-slope-ms 40 -max-inflight 200 &
 PIDS+=($!)
@@ -126,6 +129,19 @@ PIDS+=($!)
 PIDS+=($!)
 
 sleep 0.8
+
+# 把本脚本自己起的 Mock 地址告诉配置。
+#
+# 为什么需要：config/config.review.yaml 的后端地址默认是 **Compose 服务名**
+# （mock-a / mock-b），那是容器内经 Compose 网络解析的地址。
+# 本地直跑二进制时必须换成 127.0.0.1，否则网关会去解析一个不存在的服务名。
+# 变量已由调用方显式设置时不覆盖。
+export ROUTECACHE_REVIEW_MOCK_A_URL="${ROUTECACHE_REVIEW_MOCK_A_URL:-http://127.0.0.1:${MOCK_A_PORT}}"
+export ROUTECACHE_REVIEW_MOCK_B_URL="${ROUTECACHE_REVIEW_MOCK_B_URL:-http://127.0.0.1:${MOCK_B_PORT}}"
+# 本地路径没有 Redis：L2 走内存驱动（与 config/config.dev.yaml 的口径一致）。
+# 容器评审入口里 L2 走真实 Redis，由 deploy/docker-compose.review.yml 显式指定。
+export ROUTECACHE_REVIEW_L2_DRIVER="${ROUTECACHE_REVIEW_L2_DRIVER:-memory}"
+echo "  后端地址: ${ROUTECACHE_REVIEW_MOCK_A_URL} / ${ROUTECACHE_REVIEW_MOCK_B_URL}   L2 驱动: ${ROUTECACHE_REVIEW_L2_DRIVER}"
 
 echo "[启动] 网关 ..."
 "$BIN_DIR/gateway" -config "$CONFIG" -listen "127.0.0.1:${GATEWAY_PORT}" &
@@ -155,10 +171,15 @@ fi
 if [ "$OK" -eq 1 ]; then
   echo
   echo "全部就绪。验证命令："
+  # 演示密钥取决于所选配置文件，不要照抄到别的配置上。
+  #   config/config.dev.yaml    → sk-dev-local-only
+  #   config/config.review.yaml → sk-review-demo
   echo "  curl -N -X POST http://127.0.0.1:${GATEWAY_PORT}/v1/chat/completions \\"
   echo "    -H 'Authorization: Bearer sk-dev-local-only' \\"
   echo "    -H 'Content-Type: application/json' \\"
   echo "    -d '{\"model\":\"qwen2.5-14b-instruct\",\"messages\":[{\"role\":\"user\",\"content\":\"你好\"}],\"stream\":true}'"
+  echo "  （上面用的是 config.dev.yaml 的演示密钥；若用 config/config.review.yaml，请换成 sk-review-demo）"
+  echo "  评审演示冒烟检查：pwsh -File tests/review-smoke.ps1 -Base http://127.0.0.1:${GATEWAY_PORT}"
 fi
 
 echo

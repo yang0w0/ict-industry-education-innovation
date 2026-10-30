@@ -21,7 +21,19 @@
 | Mock 后端 B | `services/mock-backend` | `9002` | 模拟「慢节点」：`-base-latency-ms 260 -tpot-ms 14` |
 | 直连基线代理 | `tools/baseline` | `8090`（`-addr` 可改；消融时网关占 8090，它改到 `8091`） | 赛题 Baseline 对照面：只做协议透传 + 轮询分发，**不带**缓存、健康探测、动态调度、熔断与亲和 |
 
-Mock 后端的两个关键容量参数**在三个文件里被同时引用**（`deploy/start.ps1`、`deploy/start.sh`、`deploy/docker-compose.yml`），统一实验基准是 `-queue-threshold 16 -max-inflight 200`。改这三处必须同步，否则实验曲线的拐点会漂移。
+Mock 后端的两个关键容量参数**在四个文件里被同时引用**（`deploy/start.ps1`、`deploy/start.sh`、`deploy/docker-compose.yml`、`deploy/docker-compose.review.yml`），统一实验基准是 `-queue-threshold 16 -max-inflight 200`。改这四处必须同步，否则实验曲线的拐点会漂移。
+
+⚠️ **各入口的 Mock 参数并不相同，数据不可混用**：
+
+| 入口 | `mock-a` | `mock-b` |
+| --- | --- | --- |
+| `deploy/docker-compose.review.yml`（评审默认） | `120 / 8` | `120 / 8`（逐字相同） |
+| `deploy/docker-compose.yml`（`mock-a` / `mock-b`） | `120 / 8` | `120 / 8`（逐字相同） |
+| `deploy/start.ps1` / `start.sh`（本地） | `120 / 8` | `260 / 14`（一快一慢） |
+
+格式为 `base-latency-ms / tpot-ms`。两个编排的 Mock 还带 `-queue-slope-ms 30`、
+`-max-queue-delay-ms 800`、`-tpot-batch-threshold 6`、`-tpot-batch-slope 0.08`、
+`-prefix-cache-capacity 64`、`-prefix-cache-hit-factor 0.25`；两个本地启动脚本**不传**后四项。
 
 可选组件：
 
@@ -145,11 +157,36 @@ Go: go version go1.27.1 windows/amd64
 
 ## 4. 部署路径 B：Docker Compose
 
-### 4.1 默认（不含 L3）
+### 4.0 评审默认入口（Mock 功能演示，L3 关闭）—— 先看这里
+
+```bash
+docker compose -f deploy/docker-compose.review.yml up -d --build --wait
+```
+
+**不需要真实模型上游、不需要 GPU、不需要向量库，也不下载任何 Embedding / Reranker 模型。**
+
+| 项 | 值 |
+| --- | --- |
+| 拉起的服务 | `gateway` / `mock-a` / `mock-b` / `redis`（可选 `--profile monitoring` 再加 `prometheus` / `grafana`） |
+| 访问地址 | <http://127.0.0.1:18090> |
+| 业务密钥 | `sk-review-demo`（演示占位值） |
+| 管理密钥 | `sk-review-admin-only`（仅 `/admin/*`） |
+| 最小验证 | `pwsh -File tests/review-smoke.ps1` |
+| 停止 | `docker compose -f deploy/docker-compose.review.yml down -v` |
+
+项目名固定为 `routecache-review`，与严格编排的 `routecache-gateway` **资源隔离**（容器名、网络、卷都不共用，宿主端口也错开），两套编排可以同时存在。
+
+⚠️ 这一条演示的是 **Mock 仿真输出**，不是真实模型推理；响应耗时不是真实模型性能。
+它的缓存命中是 **L1/L2 精确命中**，**不是语义命中**（L3 默认关闭）。
+完整说明见 [`deploy/README.md`](../../deploy/README.md)。
+
+### 4.1 严格部署（含 L3，默认不含）
 
 ```bash
 docker compose -f deploy/docker-compose.yml up --build
 ```
+
+⚠️ 这条命令**在干净环境下会直接失败**：见下一节的硬门槛（缺 7 个 `ROUTECACHE_L3_*` 变量，Compose 在插值阶段就拒绝）。它是严格 L3 部署入口，不是评审一键入口。
 
 **默认拉起**：`gateway`（8080）、`mock-a`、`mock-b`、`redis`、`prometheus`（9090）、`grafana`（3000）。
 
@@ -177,7 +214,16 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/l3-dev.env --profi
 
 `--profile l3` 会额外拉起 `qdrant`、`l3-embedding`、`l3-reranker` 与一次性的 `l3-init`（建集合）。
 
-**如果你只想跑精确缓存、不需要 L3**：把 `config/config.docker.yaml` 的 `l3.enabled` 改成 `false`，然后不带 profile 启动，同时用 `docker compose ... run` 前先 `--env-file` 或直接在 shell 里把这几个变量设成空串以外的合法值——最省事的做法仍是用 `l3-dev.env`。
+**如果你只想跑精确缓存、不需要 L3**：**不要改 `config/config.docker.yaml`**。
+它是严格部署配置，L3=enforce 是它的生产语义；把它降级会让"语义缓存已上线"这个结论失效。
+正确做法是用**另一份配置 + 另一份编排**，也就是 §4.0 的评审入口：
+
+```bash
+docker compose -f deploy/docker-compose.review.yml up -d --build --wait
+```
+
+它用 `config/config.review.yaml`（`l3.enabled: false`，不引用任何 `ROUTECACHE_L3_*` 变量），
+既不需要 `--env-file`，也不会解析缺失的 L3 必填变量。
 
 ### 4.3 其他 profile
 
@@ -196,9 +242,12 @@ docker run --rm -p 8080:8080 \
   routecache-gateway:latest -config /app/config/config.dev.yaml
 ```
 
-> ⚠️ **`docker run` 这条路径同样会撞上 L3 门槛。** `Dockerfile` 的默认 `CMD` 用的是 `config.example.yaml`，而镜像里只有 `config.example.yaml` 与 `config.docker.yaml` 两份，**两份的 L3 都是开着的**。要在没有 L3 依赖的环境里用裸镜像，把配置挂进容器后显式把 `l3.enabled` 改成 `false`。见 6.2。
+> ⚠️ **`docker run` 这条路径同样会撞上 L3 门槛。** `Dockerfile` 的默认 `CMD` 用的是 `config.example.yaml`，而镜像里的 `config.example.yaml` 与 `config.docker.yaml` **两份的 L3 都是开着的**。
+> 镜像里现在还有第三份 `config.review.yaml`（L3 关闭），没有 L3 依赖时把 `-config` 换成它即可：
+> `routecache-gateway:latest -config /app/config/config.review.yaml`
+> （注意它的后端地址默认是 Compose 服务名 `mock-a` / `mock-b`，裸 `docker run` 时需要挂载一份改成 `127.0.0.1` 的配置或用环境变量覆盖）。见 6.2。
 
-`Dockerfile` 是多阶段构建：构建阶段 `golang:1.27-alpine`，运行阶段 `alpine:3.20`，**运行镜像里没有 Go 工具链**。二进制用 `-trimpath` 编译（去掉本机绝对路径，对应 NFR-06）、`-s -w` 去符号表。镜像内只拷贝脱敏后的 `config.example.yaml` 与 `config.docker.yaml`，**绝不把开发配置或密钥打进镜像**。容器以非 root 用户 `gateway`（uid 10001）运行。
+`Dockerfile` 是多阶段构建：构建阶段 `golang:1.27-alpine`，运行阶段 `alpine:3.20`，**运行镜像里没有 Go 工具链**。二进制用 `-trimpath` 编译（去掉本机绝对路径，对应 NFR-06）、`-s -w` 去符号表。镜像内只拷贝脱敏后的 `config.example.yaml`、`config.docker.yaml` 与 `config.review.yaml`，**绝不把开发配置或密钥打进镜像**。容器以非 root 用户 `gateway`（uid 10001）运行。
 
 ---
 
@@ -238,13 +287,14 @@ bin/gateway.exe -config config/config.dev.yaml -listen 127.0.0.1:8080
 
 ### 6.1 该用哪份配置
 
-仓库 `config/` 下有 19 份 YAML。按用途分四类：
+仓库 `config/` 下按用途分几类（另有若干实验期候选配置留在同一目录，不在此表逐一列出）：
 
 | 用途 | 文件 | 备注 |
 | --- | --- | --- |
 | **入门 / 一键脚本默认** | `config.dev.yaml` | 监听 `127.0.0.1:8080`，`logging.level: debug`，**L3 开着**（见 6.2） |
 | **脱敏样例** | `config.example.yaml` | 给外部读者看的完整字段说明，**不含任何真实值**；容器镜像里带的就是它。**L3 也开着** |
 | **容器** | `config.docker.yaml` | 走 `${VAR:-default}` 占位符，**由程序在启动时展开**，因此文件本身不含密钥，可以安全入镜像。L3 是 `enforce` 语义 |
+| **评审演示** | `config.review.yaml` | 走 `${VAR:-default}` 占位符；**L3 关闭**，后端地址默认是 Compose 服务名，演示密钥为占位值。是 `deploy/docker-compose.review.yml` 的配套配置 |
 | **消融** | `config.nocache.yaml`、`config.noaffinity.yaml`、`config.nogate.yaml`、`config.routingonly.yaml`、`config.final.baseline.yaml`、`config.final.servicecurve.yaml` | 每个文件对应一个消融开关，**L3 关闭** |
 | **容量感知** | `config.capacity.yaml`、`config.capacity.on.yaml`、`config.capacity.off.yaml` | 开关 `routing.capacity`，但 **L3 是开着的**（见 6.2） |
 | **真机** | `config.real.yaml`、`config.real.replica.yaml` | 需要 `MAAS_GATEWAY_LLAMA_EXE` / `MAAS_GATEWAY_LLAMA_MODEL`；L3 关闭 |
@@ -286,8 +336,9 @@ if l3 := cfg.Cache.L3; l3 != nil && l3.Enabled {
 
 | 解法 | 做法 | 适用 |
 | --- | --- | --- |
+| **换评审入口（推荐）** | `docker compose -f deploy/docker-compose.review.yml up -d --build --wait`，或 `pwsh -File deploy/start.ps1 -Config config/config.review.yaml` | **只做功能演示 / 只跑精确缓存**：两份配置都关掉了 L3，零语义依赖 |
 | 起依赖 | `docker compose -f deploy/docker-compose.yml --env-file deploy/l3-dev.env --profile l3 up -d` | 确实要用语义缓存 |
-| 关 L3 | 把配置里的 `l3.enabled` 改成 `false` | **只做精确缓存时根本不需要 L3**，这是最省事的 |
+| 关 L3 | 把配置里的 `l3.enabled` 改成 `false` | 自建配置时；**不要**改 `config.docker.yaml` / `config.dev.yaml`（那是严格部署语义） |
 | 换配置 | 换用下面「L3 关闭」那一组配置 | 跑消融时本来就在用这些 |
 
 #### 各配置的 L3 实测状态
@@ -297,7 +348,7 @@ if l3 := cfg.Cache.L3; l3 != nil && l3.Enabled {
 | L3 状态 | 配置 |
 | --- | --- |
 | **`enabled: true`（需要依赖）** | `config.dev.yaml`、`config.docker.yaml`、`config.example.yaml`、**`config.capacity.yaml`**、**`config.capacity.on.yaml`**、**`config.capacity.off.yaml`**、`final.example.yaml` |
-| **`enabled: false`（可直接起）** | `config.nocache.yaml`、`config.noaffinity.yaml`、`config.nogate.yaml`、`config.routingonly.yaml`、`config.preliminary.yaml`、`config.real.yaml`、`config.real.replica.yaml`、`final.nocache.example.yaml`、`final.noaffinity.example.yaml` |
+| **`enabled: false`（可直接起）** | `config.nocache.yaml`、`config.noaffinity.yaml`、`config.nogate.yaml`、`config.routingonly.yaml`、`config.preliminary.yaml`、`config.real.yaml`、`config.real.replica.yaml`、`final.nocache.example.yaml`、`final.noaffinity.example.yaml`、**`config.review.yaml`** |
 | **`l3:` 下只有注释、无键（等价关闭）** | `config.final.baseline.yaml`、`config.final.servicecurve.yaml`、`config.final.servicecurve.rounda.yaml` |
 
 两处特别容易踩的：
@@ -900,7 +951,8 @@ bin/loadgen.exe `
 | 部署方式 | 停止方法 |
 | --- | --- |
 | `deploy/start.ps1` / `start.sh` | **`Ctrl+C`**——脚本的 `finally` / `trap` 会杀掉全部子进程，不留孤儿 |
-| Docker Compose | `docker compose -f deploy/docker-compose.yml down`（加 `-v` 一并清数据卷） |
+| Docker Compose（严格 L3 编排） | `docker compose -f deploy/docker-compose.yml down`（加 `-v` 一并清数据卷） |
+| Docker Compose（评审编排） | `docker compose -f deploy/docker-compose.review.yml down -v`（只回收 `routecache-review` 项目自己的资源） |
 | `docker run` | `docker stop <container>`（用了 `--rm` 则自动清理） |
 | 手工启动 | 逐个结束进程；Windows 可用 `Get-Process <名字> \| Stop-Process -Force` |
 

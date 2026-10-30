@@ -107,10 +107,10 @@ def load_gateway_records(folder: Path) -> dict[str, dict]:
 # transport error taxonomy
 # --------------------------------------------------------------------------
 TRANSPORT_PATTERNS = (
-    ("connection_refused", re.compile(r"connectex|connection refused|refused", re.I)),
+    ("connection_refused", re.compile(r"connection refused|actively refused|\brefused\b", re.I)),
     ("connection_reset", re.compile(r"connection reset|reset by peer|winsock.*reset", re.I)),
     ("eof", re.compile(r"\bEOF\b|unexpected end of file", re.I)),
-    ("dial_timeout", re.compile(r"dial tcp .*(timeout|i/o timeout)|context deadline exceeded.*dial", re.I)),
+    ("dial_timeout", re.compile(r"dial tcp .*(timeout|timed out)|context deadline exceeded.*dial", re.I)),
     ("read_timeout", re.compile(r"(Client\.Timeout|context deadline exceeded)", re.I)),
     ("broken_pipe", re.compile(r"broken pipe", re.I)),
     ("connection_closed", re.compile(r"connection.*closed|server closed", re.I)),

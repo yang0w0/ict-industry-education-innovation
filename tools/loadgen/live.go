@@ -73,6 +73,13 @@ func (w *liveSampleWriter) write(s Sample) {
 		"backend_id": s.BackendID, "ttft_ms": ttft, "tpot_ms": tpot, "decode_tpot_ms": decode,
 		"dispatch_lag_ms": s.DispatchLagMS, "total_ms": s.TotalMS,
 		"output_units": s.CompletionTokens, "output_valid": s.OutputUnitsValid,
+		// run_id 让实时流能与正式 CSV / 诊断事件流按本地身份对齐
+		//（它是每次运行随机生成的非敏感标识，不在脱敏禁列内）。
+		//
+		// ⚠️ 错误文本**不**进这条流：实时样本流是脱敏的对外观测面，
+		// 它的字段禁列由 live_test.go 钉住（含 error）。传输错误的原文
+		// 由独立的诊断事件通道（-diagnostic-events）承载。
+		"run_id": s.RunID,
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()

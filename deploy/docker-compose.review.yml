@@ -1,0 +1,216 @@
+# RouteCache Gateway —— 评审演示编排（Mock 功能演示，L3 关闭）
+#
+# 这是**评审默认入口**。它与 `deploy/docker-compose.yml`（严格 L3 部署）是两份独立编排：
+#
+#   deploy/docker-compose.review.yml（本文件）  ← 评审默认：Mock + Redis + 网关，L3 关闭
+#   deploy/docker-compose.yml                    ← 严格 L3 部署：L3=enforce，强制注入依赖
+#
+# 为什么单独一份，而不是给严格编排加开关：
+#   严格编排的 `cache.l3.enabled: true` + `:?` 强制环境变量是**生产语义**——
+#   缺依赖就拒绝启动，这是刻意的，不能为了轻量演示把它静默降级。
+#   降级的唯一正确做法是**另一份配置 + 另一份编排**，两份各自诚实。
+#
+# 用法（从仓库根执行，仓库内路径保持相对）：
+#   docker compose -f deploy/docker-compose.review.yml up -d --build --wait
+#   docker compose -f deploy/docker-compose.review.yml ps
+#   docker compose -f deploy/docker-compose.review.yml logs -f gateway
+#   docker compose -f deploy/docker-compose.review.yml down -v
+#
+# 资源隔离：
+#   项目名 routecache-review（由下方 name 固定），容器名由 Compose 生成
+#   （<project>-<service>-1），因此与 routecache-gateway 项目**不共用容器名**，
+#   两套编排可以同时存在；`down` 只回收本项目自己的资源。
+#   宿主端口也与严格编排错开（18090 / 19090 / 13000 vs 8080 / 9090 / 3000），
+#   端口被占用时 Docker 直接报端口冲突并退出，**不会杀掉占用端口的其它服务**。
+#
+# 起好之后：
+#   网关      http://127.0.0.1:18090/healthz
+#   模型列表  http://127.0.0.1:18090/v1/models      （需 Authorization: Bearer sk-review-demo）
+#   缓存统计  http://127.0.0.1:18090/debug/cache    （需业务密钥 Bearer sk-review-demo）
+#   Prometheus http://127.0.0.1:19090              （--profile monitoring）
+#   Grafana   http://127.0.0.1:13000               （--profile monitoring，匿名只读）
+#
+# 鉴权口径（按**已验证的实现行为**，不是 api.md 路由表的写法；该偏差登记为 D13）：
+#   只读诊断视图（/debug/cache 等）→ 业务密钥 sk-review-demo
+#   /admin/*、/debug/pprof/*、?action=reset 写操作 → 管理密钥 sk-review-admin-only
+#
+# ⚠️ 本编排演示的是 **Mock 仿真输出**，不是真实模型推理；
+#    L3 语义缓存**默认关闭**，命中的是 L1/L2 精确缓存，不是语义命中。
+
+name: routecache-review
+
+# Mock 后端共用的参数。集中在这里是为了保证两个实例**逐字一致**——
+# 对照实验里任何一处参数差异都会让"缓存带来了多少收益"这个问题失去答案。
+# 参数与 deploy/docker-compose.yml 里的 mock-a / mock-b 完全相同，
+# 与 deploy/start.ps1 / start.sh 的本地启动参数（一快一慢）**不同**，
+# 两者不可混用同一份报告数据。
+x-mock-common: &mock-common
+  image: routecache-review-gateway:latest
+  entrypoint: ["/app/mock-backend"]
+  healthcheck:
+    # 健康检查打在容器内的真实监听端口上（9001），不是宿主机映射端口。
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9001/health"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+    start_period: 3s
+  networks: [review]
+
+services:
+  # ---------------- L2 缓存依赖 ----------------
+  # 评审编排带一个真实 Redis：L2 因此是**真的跨进程共享**，
+  # 而不是进程内的假共享（这是"多级缓存"名副其实的前提）。
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [review]
+
+  # ---------------- 两个参数完全一致的模拟后端 ----------------
+  mock-a:
+    <<: *mock-common
+    command:
+      - "-addr"
+      - "0.0.0.0:9001"
+      - "-node-id"
+      - "mock-a"
+      - "-base-latency-ms"
+      - "120"
+      - "-tpot-ms"
+      - "8"
+      # 排队模型：并发超过阈值后每个超出量线性增加首字等待。
+      - "-queue-threshold"
+      - "16"
+      - "-queue-slope-ms"
+      - "30"
+      - "-max-queue-delay-ms"
+      - "800"
+      - "-max-inflight"
+      - "200"
+      # 批处理效应：批越大每 Token 越慢。缺了它 TPOT 恒为常数。
+      - "-tpot-batch-threshold"
+      - "6"
+      - "-tpot-batch-slope"
+      - "0.08"
+      # 前缀缓存（KV 复用）：网关侧"前缀亲和"优化的作用对象。
+      - "-prefix-cache-capacity"
+      - "64"
+      - "-prefix-cache-hit-factor"
+      - "0.25"
+    expose: ["9001"]
+
+  mock-b:
+    <<: *mock-common
+    # 与 mock-a **逐字相同**：对照实验必须让两个实例对等。
+    command:
+      - "-addr"
+      - "0.0.0.0:9001"
+      - "-node-id"
+      - "mock-b"
+      - "-base-latency-ms"
+      - "120"
+      - "-tpot-ms"
+      - "8"
+      - "-queue-threshold"
+      - "16"
+      - "-queue-slope-ms"
+      - "30"
+      - "-max-queue-delay-ms"
+      - "800"
+      - "-max-inflight"
+      - "200"
+      - "-tpot-batch-threshold"
+      - "6"
+      - "-tpot-batch-slope"
+      - "0.08"
+      - "-prefix-cache-capacity"
+      - "64"
+      - "-prefix-cache-hit-factor"
+      - "0.25"
+    expose: ["9001"]
+
+  # ---------------- 网关 ----------------
+  gateway:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    # 独立的镜像 tag：不与 routecache-gateway:latest 共用，
+    # 评审侧重建镜像不会让其它项目的镜像引用指向新内容。
+    image: routecache-review-gateway:latest
+    command:
+      - "-config"
+      - "/app/config/config.review.yaml"
+      - "-listen"
+      - "0.0.0.0:8080"
+    environment:
+      # Mock 地址显式写死为 **Compose 服务名**：容器内经 Compose 网络解析，
+      # 绝不会误用宿主的 127.0.0.1（那会指向容器自己，导致起不来）。
+      ROUTECACHE_REVIEW_MOCK_A_URL: "http://mock-a:9001"
+      ROUTECACHE_REVIEW_MOCK_B_URL: "http://mock-b:9001"
+      # L2 走本编排里的 Redis。
+      ROUTECACHE_REVIEW_L2_DRIVER: "redis"
+      ROUTECACHE_REVIEW_REDIS_ADDR: "redis:6379"
+      # 演示凭据：占位值，**不是**真实密钥。评审环境专用。
+      ROUTECACHE_REVIEW_API_KEY: "${ROUTECACHE_REVIEW_API_KEY:-sk-review-demo}"
+      ROUTECACHE_REVIEW_ADMIN_KEY: "${ROUTECACHE_REVIEW_ADMIN_KEY:-sk-review-admin-only}"
+      # 注意：这里**不注入任何 ROUTECACHE_L3_* 变量**。
+      # 评审编排用 config.review.yaml（L3 关闭），因此既不需要 L3 依赖，
+      # 也不会解析缺失的 L3 必填变量。L3 演示见 deploy/README.md 的显式 L3 入口。
+    ports:
+      - "18090:8080"
+    depends_on:
+      redis:
+        condition: service_healthy
+      mock-a:
+        condition: service_healthy
+      mock-b:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+    # 刻意**不设** restart: unless-stopped：
+    # 启动失败时容器停在 failed 状态、错误留在 logs 里，
+    # 而不是被自动重启把失败原因冲掉、让人误以为"还在正常跑"。
+    networks: [review]
+
+  # ---------------- 可选：监控（显式开启，不为最小冒烟强制拉起）----------------
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: ["monitoring"]
+    volumes:
+      - "./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"
+    ports:
+      - "19090:9090"
+    depends_on:
+      - gateway
+    networks: [review]
+
+  grafana:
+    image: grafana/grafana:latest
+    profiles: ["monitoring"]
+    environment:
+      # 演示环境：匿名只读，免登录即可看板；生产部署请改成账号密码。
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_DEFAULT_THEME: "light"
+    volumes:
+      - "./grafana/provisioning:/etc/grafana/provisioning:ro"
+      # 直接挂载仓库里那份看板 JSON，避免出现"两份看板各自演化"的问题。
+      - "./grafana/dashboards/routecache-dashboard.json:/var/lib/grafana/dashboards/routecache.json:ro"
+    ports:
+      - "13000:3000"
+    depends_on:
+      - prometheus
+    networks: [review]
+
+networks:
+  review:
+    driver: bridge

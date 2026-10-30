@@ -1,5 +1,7 @@
 """Output transport/drain regressions using tiny subprocess fixtures, never Go services."""
 import collections
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -80,7 +82,7 @@ class OutputPaths(unittest.TestCase):
         program = ("import signal,sys,time,pathlib;"
             "signal.signal(signal.SIGBREAK,lambda *args:sys.exit(0));"
             "pathlib.Path(sys.argv[1]).write_text('ready');"
-            "exec('while True:\\n time.sleep(.01)')")
+            "exec('while True:'+'\\n time.sleep(.01)')")
         sink = evidence.DirectProcess([sys.executable, "-c", program, str(ready)],
                                        self.root/"signal.log", {}, self.root)
         try:
@@ -124,6 +126,23 @@ class PairRules(unittest.TestCase):
         self.assertEqual(result["duplicated_nonempty_request_id_rows"], 0)
         self.assertEqual(result["observed_request_ids"], 1)
         self.assertEqual(rows[0]["request_id"], "")
+
+    def test_oversized_direct_estimate_aborts_before_starting_any_arm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prior = root/"prior/repro-r1"
+            prior.mkdir(parents=True)
+            (prior/"compact-stream-audit.json").write_text(json.dumps(
+                {"gateway.log": {"input_bytes": 512 << 20}}), encoding="utf-8")
+            argv = ["control", "--out", str(root/"out"), "--binaries", str(root/"bin"),
+                    "--trace", str(root/"trace"), "--warm", str(root/"warm"),
+                    "--size-reference", str(root/"prior")]
+            with patch.object(sys, "argv", argv), patch.object(control.evidence, "trace_contract", return_value={}), \
+                 patch.object(control.runner, "run_group") as run, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    control.main()
+            run.assert_not_called()
+            self.assertFalse((root/"out").exists())
 
 
 if __name__ == "__main__":

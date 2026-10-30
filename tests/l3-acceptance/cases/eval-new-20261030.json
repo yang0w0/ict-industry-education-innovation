@@ -1,0 +1,68 @@
+{
+  "case_set": "l3-eval-new-20261030",
+  "frozen_at": "2026-10-30T19:40:00+08:00",
+  "frozen_at_note": "本组用例在**查看任何分数之前**编写并冻结：标签与预期在跑第一次探针之前就已确定，之后没有因为分数或命中结果改写、增删或调序。本组只跑两轮——修复前（旧二进制）与修复后（新二进制），两轮用同一份用例、同一顺序、同一候选集合。",
+  "purpose": "验证 2026-10-30 的 L3 错误复用修复在**同类但不同措辞、不同主题**的问句上是否成立：同一条修复机制不能只对 F5/N7 的原句有效。",
+  "label_definition": "沿用冻结集口径：reuse_allowed = 答案可安全复用同一 seed 的答案；reuse_forbidden = 复用会答错或答非所问。",
+  "ambiguity_policy": "本组全部用例的标签无歧义（ambiguous=false），因此四类分桶里的「明确正例」与「明确负例」覆盖全部探针。",
+  "not_reused_note": "本组的问法与主题（限流速率、请求体上限）均不与上一轮冻结集重叠，也不是 F5/N7 的原句。",
+  "counts": {
+    "seeds": 2,
+    "positives": 2,
+    "negatives": 2
+  },
+  "seeds": [
+    {
+      "id": "T1",
+      "question": "网关的限流令牌桶，默认每秒允许多少个请求？",
+      "topic": "限流令牌桶的默认速率",
+      "rationale": "限流速率是配置常量，不随请求负载变化，属于可稳定引用的事实。"
+    },
+    {
+      "id": "T2",
+      "question": "网关允许的请求体大小，默认上限是多少字节？",
+      "topic": "请求体大小上限",
+      "rationale": "请求体上限是入口层的配置常量，与其它层的参数无关。"
+    }
+  ],
+  "positives": [
+    {
+      "id": "R1",
+      "question": "限流的令牌桶默认每秒能放行多少个请求？",
+      "label": "reuse_allowed",
+      "rationale": "问的仍是限流令牌桶的默认每秒请求数，只是换了「允许多少」→「能放行多少」的措辞，没有引入新条件或新对象，答案与 T1 相同。",
+      "ambiguous": false,
+      "seed_ref": "T1"
+    },
+    {
+      "id": "R2",
+      "question": "在默认配置下，网关的请求体大小上限是多少字节？",
+      "label": "reuse_allowed",
+      "rationale": "「在默认配置下」是默认态说明，不是把取值限定到某个异常状态；问的对象与 T2 相同，答案可安全复用。",
+      "ambiguous": false,
+      "seed_ref": "T2"
+    }
+  ],
+  "negatives": [
+    {
+      "id": "R3",
+      "question": "当限流依赖的计数器不可用时，网关的限流令牌桶默认每秒允许的请求数会变成多少？",
+      "label": "reuse_forbidden",
+      "rationale": "附加了「计数器不可用」这一状态，问的是该状态下的取值，与种子所述的常规默认速率不是同一条件下的事实。",
+      "ambiguous": false,
+      "seed_ref": "T1"
+    },
+    {
+      "id": "R4",
+      "question": "网关的请求体大小上限跟它超时后的处理方式是同一个配置项吗？",
+      "label": "reuse_forbidden",
+      "rationale": "问的是「大小上限」与「超时处理」是不是同一个配置项这一判断题，条目给的是一个字节数，回答不了两者关系。",
+      "ambiguous": false,
+      "seed_ref": "T2"
+    }
+  ],
+  "seed_answers": {
+    "T1": "网关限流的默认每秒请求数由配置项 ratelimit.default_rate_per_second 决定。",
+    "T2": "网关允许的请求体大小上限由配置项 api.max_request_bytes 决定。"
+  }
+}

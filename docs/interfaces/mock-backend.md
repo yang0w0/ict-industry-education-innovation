@@ -27,6 +27,36 @@
 
 2026-10-14：新增 `-http2-max-streams` 非负整数，默认0使用Go默认；正数只设置每条HTTP/2连接流上限，实际值见 `/admin/status.http2_max_concurrent_streams`。不改变服务延迟、排队/批处理曲线、逐单位输出与 Flush。
 
+### 指标口径：Mock 延迟的分位数与单位边界（2026-10-30 登记）
+
+**Mock 请求延迟可以统计 P99。** 分位数是 Mock 仿真协议下的**有效观测量**，不是
+「Mock 测不出分位数」。口径固定如下：
+
+| 量 | 口径 | 单位 |
+| --- | --- | --- |
+| TTFT | 客户端收到**首个非空正文**的时刻（首字节另报，不与 TTFT 混用） | 毫秒 |
+| TPOT | 同一请求内首末正文窗口 ÷（输出单位数 − 1）；分母与 `usage.completion_tokens` 一致 | **毫秒 / Mock 输出工作单位** |
+| Mock decode 墙钟 | Mock 自身 decode 循环的实测墙钟 | 毫秒 / Mock 输出工作单位 |
+| 分位数算法 | 仓库统一的**最近秩**（nearest-rank） | — |
+
+**结论边界**：分位数结论**只适用于该仿真协议**（后端参数、轨迹、负载档位、请求
+组成、缓存初始状态）。其中任一项改变，结论须重新测量，不得沿用旧数字，也不得
+覆盖其他协议下的历史基线。
+
+**单位必须区分的三件事**：
+
+1. **Mock 输出工作单位**（`mock_output_work_unit`）：Mock 自己的生成步计数，是
+   Mock TPOT 的分母。它**不是** tokenizer token。
+2. **SSE 内容事件**：一次可见正文推送，可能聚合多个工作单位（Mock 的首个正文前
+   会先走若干步）。事件数与工作单位数**不是**同一个量。
+3. **真实模型 token**：真实推理引擎的计数口径（llama.cpp 用 `predicted_n`，官方
+   decode step 定义为 N−1）。**不得**与前两者互换或合并比较。
+
+因此：**Mock 的 TPOT 只能表述为「毫秒 / Mock 输出工作单位」上的 TPOT**，不能称为
+「真实模型 token 性能」；同时**不得**把「Mock 耗时不能统计 P99」当作免责理由——
+能统计，只是单位与协议受限。**缓存回放（HIT / MERGED）不计入生成 TPOT**，
+缓存交付更快**不等于** decode 加速，两件事必须分开陈述。
+
 ### 可选在线阶段遥测（登记需求，2026-10-02）
 
 新增 `-stage-timing-header`（默认 `false`）研究开关。打开后，在已完成 queue 与 prefill、尚未写出首个 SSE/JSON 响应字节时，附加 `X-Mock-Stage-Timing: contract=mock_stage_v1;queue_ms=<实际墙钟毫秒>;prefill_ms=<实际墙钟毫秒>`。queue/prefill 为各自阶段实际 `time.Since` 墙钟测量值，基于 Mock 请求内的单调时钟。完整生成成功才可用于调度校准；异常/取消/不完整请求即使曾发送头也不得训练。头不含场景名、seed、profile、阈值或未来 trace；默认关闭，不改延迟公式、资源参数或响应 body。M11 收到头后只以 M6 输入估算 token 数归一 Prefill，校准后续请求。
@@ -220,6 +250,7 @@ Mock 的默认标签值是 `mock`，而 `config/config.dev.yaml` 里那个模型
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-30 | 登记 Mock 指标口径：Mock 请求延迟**可以**统计 P50/P95/P99（最近秩）；TTFT 为客户端首个非空正文，TPOT 为首末正文窗口 ÷（输出单位数 − 1）；结论只适用于对应仿真协议。明确区分 **Mock 输出工作单位 / SSE 内容事件 / 真实 tokenizer token** 三者，Mock TPOT 只能表述为「毫秒 / Mock 输出工作单位」，缓存回放不计入生成 TPOT。**未改任何 Mock 运行行为、参数默认值或输出规律。** |
 | 2026-10-28 | 新增默认不生效的 `-tpot-duration`，用于高速输出实验的亚毫秒精度等待时间；新增精确配置状态字段 `tpot_duration_ns`。保留原整数参数、默认延迟、sleep 循环、聚合和批处理规则；配置等待时间不等于实测输出速度。 |
 | 2026-10-02 | 登记可选 `-stage-timing-header`：以响应头回传真实 queue/prefill 墙钟 ms 与输入工作单位数，默认关闭，保持仿真物理参数和响应 body 不变，供 M11 在请求完成后校准后续请求。 |
 | 2026-10-01 | 新增默认关闭的 `-diagnostic-timings`：成功完成后在独立 `mock_diagnostic` 对象返回实测 decode 墙钟时间和 `mock_output_work_unit` 数；绝不复用 llama.cpp `timings` 字段或配置 TPOT，也不改变仿真时延与 SSE 聚合规律。 |

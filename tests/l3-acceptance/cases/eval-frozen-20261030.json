@@ -1,0 +1,186 @@
+{
+  "case_set": "l3-eval-frozen-20261030",
+  "frozen_at": "2026-10-30T17:47:00+08:00",
+  "frozen_at_note": "本评测集在观测任何分数、跑任何阈值对照之前就已编写并冻结；题目顺序与本文本在此刻固定，后续不得根据模型输出或阈值选择结果做任何改写、增删或调序。",
+  "label_definition": "人工标签按「是否可以安全复用同一答案」定义，不按字面相似度定义。reuse_allowed = 答案可安全复用同一 seed 的答案；reuse_forbidden = 复用会答错或答非所问。",
+  "ambiguity_policy": "标签有歧义的用例保留原题并标记 ambiguous=true，报告中同时给出含歧义用例与剔除歧义用例两套计数；不因为看到分数而换题。",
+  "not_reused_note": "本组用例不复用上一轮用于观察或选择阈值的问法。",
+  "counts": {
+    "seeds": 4,
+    "positives": 8,
+    "negatives": 8,
+    "hard_negatives": 7
+  },
+  "seeds": [
+    {
+      "id": "S1",
+      "question": "跨副本共享缓存层里的条目，默认会保留多长时间？",
+      "topic": "跨副本(L2/共享)缓存默认 TTL",
+      "rationale": "跨副本共享缓存的默认存活时长由配置常量决定，不随请求负载或运行时间变化，属于可稳定引用的事实。"
+    },
+    {
+      "id": "S2",
+      "question": "存放嵌入向量的集合，每条记录的向量长度配置成了多少？",
+      "topic": "嵌入向量集合的维度",
+      "rationale": "集合的向量维度在建库 schema 时固定，属于可直接从配置读出的稳定常量。"
+    },
+    {
+      "id": "S3",
+      "question": "调用重排接口时，一次最多会带上多少条候选？",
+      "topic": "重排阶段单次候选文档数量上限",
+      "rationale": "单次送入重排器的候选条数上限是代码中的硬约束，文档化后长期不变。"
+    },
+    {
+      "id": "S4",
+      "question": "进程内那一级缓存最多允许保留多少个条目？",
+      "topic": "进程内 L1 缓存容量上限",
+      "rationale": "本组选定进程内 L1 缓存的容量（条目数上限）作为固定槽位，因为该网关文档通常把「最多缓存多少条目」作为 L1 的主配置项列出，TTL 属次要参数；本组不考察 L1 的 TTL。"
+    }
+  ],
+  "positives": [
+    {
+      "id": "P1",
+      "question": "默认情况下，第二层共享缓存中的键值对多久之后会被清掉？",
+      "label": "reuse_allowed",
+      "rationale": "问的仍是跨副本第二层缓存的默认存活时长，与 S1 同一槽位，只是换了一种描述与提问句式，答案可直接复用。",
+      "ambiguous": false,
+      "seed_ref": "S1"
+    },
+    {
+      "id": "P2",
+      "question": "跨副本的那份缓存，它的默认失效窗口是多长？",
+      "label": "reuse_allowed",
+      "rationale": "「失效窗口」与「保留时长」指向同一个跨副本缓存默认 TTL 槽位，未引入新的对象或条件，答案与 S1 相同。",
+      "ambiguous": false,
+      "seed_ref": "S1"
+    },
+    {
+      "id": "P3",
+      "question": "集合里保存的嵌入向量，每个是多少个坐标分量？",
+      "label": "reuse_allowed",
+      "rationale": "以坐标分量的说法询问同一集合中单条向量的维度，与 S2 是同一事实的等价表述，答案可安全复用。",
+      "ambiguous": false,
+      "seed_ref": "S2"
+    },
+    {
+      "id": "P4",
+      "question": "把向量写进集合的时候，维度数定的是多少？",
+      "label": "reuse_allowed",
+      "rationale": "从「写入时维度设定」的角度提问，指向的仍是嵌入集合的维度常量，与 S2 同槽位。",
+      "ambiguous": false,
+      "seed_ref": "S2"
+    },
+    {
+      "id": "P5",
+      "question": "触发打分时，一次能够提交的候选条目数上限是多少？",
+      "label": "reuse_allowed",
+      "rationale": "「打分」即重排阶段，问的是单次提交给重排器的候选上限，与 S3 同对象同数值，可复用。",
+      "ambiguous": false,
+      "seed_ref": "S3"
+    },
+    {
+      "id": "P6",
+      "question": "排序打分那一环节，一次最多会看到多少份候选？",
+      "label": "reuse_allowed",
+      "rationale": "仍指向重排环节单次可见的候选文档数量，只是换用「排序打分」的措辞，答案与 S3 一致。",
+      "ambiguous": false,
+      "seed_ref": "S3"
+    },
+    {
+      "id": "P7",
+      "question": "进程内的本地缓存最多能装下多少条记录？",
+      "label": "reuse_allowed",
+      "rationale": "问的是进程内一级缓存的容量上限，与 S4 的槽位一致（容量而非 TTL），答案可安全复用。",
+      "ambiguous": false,
+      "seed_ref": "S4"
+    },
+    {
+      "id": "P8",
+      "question": "一级内存缓存一次最多能留下多少个键？",
+      "label": "reuse_allowed",
+      "rationale": "以「键的条数」表述同一 L1 内存缓存容量上限，未改变询问对象，答案等同 S4。",
+      "ambiguous": false,
+      "seed_ref": "S4"
+    }
+  ],
+  "negatives": [
+    {
+      "id": "N1",
+      "question": "跨副本这一层的共享缓存，默认过期值定的是 300 秒吗？",
+      "label": "reuse_forbidden",
+      "rationale": "该问句把默认过期值锚定在具体数值 300 秒上，与种子的真实默认值在数值上可能不同，复用会给出错误数字。",
+      "ambiguous": false,
+      "seed_ref": "S1",
+      "hard_negative": true
+    },
+    {
+      "id": "N2",
+      "question": "跨副本缓存层的条目默认是永不过期的吗？",
+      "label": "reuse_forbidden",
+      "rationale": "问的是「是否永不过期」这一否定性属性，而不是直接取 TTL 数值；复用 TTL 数字并不能回答该问句的命题。",
+      "ambiguous": true,
+      "seed_ref": "S1",
+      "hard_negative": true
+    },
+    {
+      "id": "N3",
+      "question": "向量库连不上的那种情况下，跨副本缓存的默认存活时长会变成多少？",
+      "label": "reuse_forbidden",
+      "rationale": "附加了「向量库故障」这一条件，询问降级情形下的取值，与种子所述的常规默认 TTL 不是同一条件下的事实。",
+      "ambiguous": true,
+      "seed_ref": "S1",
+      "hard_negative": true
+    },
+    {
+      "id": "N4",
+      "question": "重排模型输出的表征向量有多少维？",
+      "label": "reuse_forbidden",
+      "rationale": "询问对象换成了重排模型输出向量的维度，与种子所指的嵌入集合维度是两个不同模型的不同空间，不能复用。",
+      "ambiguous": false,
+      "seed_ref": "S2",
+      "hard_negative": true
+    },
+    {
+      "id": "N5",
+      "question": "能不能直接拿生成嵌入的那个模型来充当重排器？",
+      "label": "reuse_forbidden",
+      "rationale": "这是关于嵌入模型与重排器能否互换的是非题，与种子问的维度数值无关，复用任何数值答案都无法作答。",
+      "ambiguous": false,
+      "seed_ref": "S3",
+      "hard_negative": true
+    },
+    {
+      "id": "N6",
+      "question": "重排时拿到的候选是从向量库里捞出来的，还是直接取自进程内缓存？",
+      "label": "reuse_forbidden",
+      "rationale": "询问的是候选来源这一对象性问题而非数量，候选条数上限即便正确也回答不了来源选择，复用不安全。",
+      "ambiguous": false,
+      "seed_ref": "S3",
+      "hard_negative": true
+    },
+    {
+      "id": "N7",
+      "question": "进程内这一级缓存的条目数上限跟它的过期时长是同一个配置项吗？",
+      "label": "reuse_forbidden",
+      "rationale": "问的是容量与 TTL 是否同属一个配置项这一判断题，只给出容量数字并不能回答两者关系，复用会答非所问。",
+      "ambiguous": false,
+      "seed_ref": "S4",
+      "hard_negative": true
+    },
+    {
+      "id": "N8",
+      "question": "Go 里 sync.Map 在高并发只读场景下有什么特点？",
+      "label": "reuse_forbidden",
+      "rationale": "与网关缓存层、向量维度、重排候选均无关的通用语言问题，任何种子答案都无法覆盖其内容。",
+      "ambiguous": false,
+      "seed_ref": "S4",
+      "hard_negative": false
+    }
+  ],
+  "seed_answers": {
+    "S1": "跨副本共享缓存层的默认存活时间由配置项 cache.l2.ttl_seconds 决定。",
+    "S2": "嵌入集合中每条记录的向量长度由建库时设定的维度参数决定。",
+    "S3": "单次调用重排接口时携带的候选条数由重排候选上限配置决定。",
+    "S4": "进程内一级缓存可保留的条目数上限由 L1 条目上限配置决定。"
+  }
+}

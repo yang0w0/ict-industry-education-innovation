@@ -1,5 +1,7 @@
 # AI智能语义缓存网关（RouteCache Gateway）
 
+> 2026-10-30：真实 Embedding/Qdrant/Reranker 的 [50/50 语义性能实验](docs/experiments/l3-semantic-performance-20261030.md)已执行小规模探针，因临时存储预算中止，正式六轮未运行；有真实 L3 命中，不能据此宣称 50/30 达标。
+
 > 2026-10-30：请求级分段观测、Accept 观测口径修正及有限复现见[运行时诊断](docs/experiments/gateway-runtime-diagnosis-20261030.md)和[复现报告](docs/experiments/gateway-runtime-reproduction-20261030.md)。当前仅做 Mock 验证；历史入口异常未复现，根因与 50% TTFT / 30% TPOT 目标仍未确认。
 
 > 2026-10-29：尾延迟任务的后续修复、60159条一分钟Mock请求及负结果见[修复与消融报告](docs/experiments/tail-fixes-20261029.md)。缓存交付TPOT与模型生成TPOT分别记录，不声明正式性能达标。
@@ -361,6 +363,30 @@ $env:MAAS_GATEWAY_PROJECT_ROOT = (Resolve-Path '<project-root>').Path
 配置样例（`config/config.example.yaml`）只放占位符，
 真实密钥与本机路径通过上面这些环境变量注入，绝不提交。
 
+## 评审一键启动（Docker，Mock 功能演示，L3 关闭）
+
+> **Mock 功能演示，L3 关闭。** 不需要真实模型上游、不需要 GPU、不需要向量库，
+> 也**不会下载任何 Embedding / Reranker 模型**。
+> 后端是 Mock 仿真服务，返回正文是**仿真输出**，响应耗时不是真实模型性能。
+
+```bash
+# 从仓库根执行：启动网关 + 两个对等 Mock + Redis，并等待健康检查通过
+docker compose -f deploy/docker-compose.review.yml up -d --build --wait
+
+# 最小验证（健康 / 鉴权 / 模型列表 / 非流式 / 流式 / 缓存命中证据）
+pwsh -File tests/review-smoke.ps1
+
+# 停止（只影响本项目 routecache-review 的资源）
+docker compose -f deploy/docker-compose.review.yml down -v
+```
+
+访问地址 <http://127.0.0.1:18090>，业务密钥 `sk-review-demo`，管理密钥 `sk-review-admin-only`
+（均为演示占位值）。完整说明（前置依赖、各入口 Mock 参数、显式 L3 路径）见
+[`deploy/README.md`](deploy/README.md)。
+
+**L3 语义缓存默认关闭**：默认入口命中的是 L1（进程内）+ L2（Redis）**精确**缓存，
+不是语义命中。需要 L3 时走 `deploy/README.md` 的显式 L3 入口（需联网下载两个模型）。
+
 ## 本地快速验证（无需 Docker、无需 Redis）
 
 这是本项目刻意的设计取舍：**网关默认零外部依赖即可完整运行**。
@@ -383,7 +409,11 @@ go build -o bin/mock-backend.exe maas-smart-gateway/services/mock-backend
 
 ```powershell
 # 对照实验必须让两个实例参数**完全一致**（否则动态调度会白捡便宜，
-# 测出的"提升"里混进"选得更聪明"）。用 deploy/start.ps1 会自动这样配。
+# 测出的"提升"里混进"选得更聪明"）。下面两条命令就是这样的配置。
+#
+# ⚠️ 别与 deploy/start.ps1 混为一谈：start.ps1 / start.sh 起的是**一快一慢**
+# （120/8 与 260/14）两个节点，用于观察调度器对慢节点的降权。
+# 要"两个同参数"的对照条件，就用下面这两条命令，或用容器评审入口。
 $common = @('-base-latency-ms','120','-tpot-ms','8','-queue-threshold','16',
             '-queue-slope-ms','30','-max-queue-delay-ms','800','-max-inflight','200',
             '-tpot-batch-threshold','6','-tpot-batch-slope','0.08',
@@ -403,8 +433,19 @@ $common = @('-base-latency-ms','120','-tpot-ms','8','-queue-threshold','16',
 ### 3. 启动网关
 
 ```powershell
+# config.dev.yaml 默认**开着 L3**（shadow 模式），本机没有语义缓存依赖时，
+# 网关会在监听前失败并打印「启动失败: L3 依赖就绪检查失败: L3 embedding readiness probe failed」。
+# 只看 Mock 功能演示，就用评审配置（L3 关闭、零外部依赖）：
 .\bin\gateway.exe -config config\config.dev.yaml
+
+$env:ROUTECACHE_REVIEW_MOCK_A_URL = 'http://127.0.0.1:9001'
+$env:ROUTECACHE_REVIEW_MOCK_B_URL = 'http://127.0.0.1:9002'
+$env:ROUTECACHE_REVIEW_L2_DRIVER = 'memory'   # 本机没有 Redis
+.\bin\gateway.exe -config config\config.review.yaml
 ```
+
+`deploy/start.ps1` / `start.sh` 会自动设置上面这三个变量，
+所以 `pwsh -File deploy/start.ps1 -Config config/config.review.yaml` 可以一条命令跑通。
 
 ### 4. 验证
 

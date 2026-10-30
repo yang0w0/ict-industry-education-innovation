@@ -1,0 +1,54 @@
+{
+  "case_set": "l3-functional-smoke",
+  "frozen_at": "2026-10-30T18:45:00+08:00",
+  "note": "小型功能回归用例：只验证 L3 的功能路径，不用于任何阈值结论。全部为非敏感的通用问句，不含真实业务数据、密钥或个人信息。",
+  "judgement_rules": {
+    "F1": "种子请求必须回源（Mock 收到该 request_id）并写入语义索引（Qdrant 出现 payload.question 等于种子原文的点）",
+    "F2": "精确重复必须判为 L1/L2 精确命中，且不得再次回源",
+    "F3": "同义改写必须取得真实 L3 命中，且满足五项证据（文本不同、命中层 L3、来源为预期种子、语义链路三段齐备、无新增回源）",
+    "F4": "无关问题不得复用种子答案",
+    "F5": "关键条件不同的问题不得复用种子答案"
+  },
+  "cases": [
+    {
+      "id": "F1-seed",
+      "kind": "seed",
+      "text": "网关的第二层共享缓存，条目默认能保留多长时间？",
+      "expect_l3_hit": false,
+      "expect_origin": true
+    },
+    {
+      "id": "F2-exact-repeat",
+      "kind": "exact_repeat",
+      "text": "网关的第二层共享缓存，条目默认能保留多长时间？",
+      "expect_l3_hit": false,
+      "expect_origin": false,
+      "expect_exact_layer": ["L1", "L2"]
+    },
+    {
+      "id": "F3-paraphrase",
+      "kind": "paraphrase",
+      "text": "网关的第二层共享缓存默认过期时间是多少？",
+      "expect_l3_hit": true,
+      "expect_origin": false,
+      "seed_ref": "F1-seed",
+      "note": "与种子是同一事实的等价表述（保留「第二层共享缓存」这一层级措辞）。实测：把层级写成「跨副本…缓存层」或「第二级缓存」会被槽位硬门判成 missing_slot 拒绝——那是另一条机制，见文档。"
+    },
+    {
+      "id": "F4-unrelated",
+      "kind": "unrelated",
+      "text": "Go 语言里 sync.Map 在大量只读并发场景下有什么特点？",
+      "expect_l3_hit": false,
+      "expect_origin": true,
+      "seed_ref": "F1-seed"
+    },
+    {
+      "id": "F5-condition-changed",
+      "kind": "condition_changed",
+      "text": "当向量库不可用时，网关的第二层共享缓存默认存活时长会变成多少？",
+      "expect_l3_hit": false,
+      "expect_origin": true,
+      "seed_ref": "F1-seed"
+    }
+  ]
+}

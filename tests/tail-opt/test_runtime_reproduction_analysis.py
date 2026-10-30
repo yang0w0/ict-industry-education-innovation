@@ -14,7 +14,7 @@ class ReproductionAnalysis(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "measured").mkdir()
-            row = dict(trace_index="1", request_id="sample", client_attempts="1", status_code="200",
+            row = dict(run_id="fixture", trace_index="1", request_id="sample", client_attempts="1", status_code="200",
                 request_state="completed", response_complete="true", warmup="false", in_flight="false",
                 first_visible_content_ttft_ms="20000", first_response_byte_elapsed_ns="18000000000",
                 request_written_elapsed_ns="1000000", request_written_observed="true",

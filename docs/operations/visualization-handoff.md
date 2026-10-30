@@ -56,6 +56,17 @@
 docker compose -f deploy/docker-compose.yml up --build
 ```
 
+> ⚠️ **这条命令需要 L3 环境变量**：严格编排的网关用 `:?` 强制要求 7 个 `ROUTECACHE_L3_*`，
+> 缺任何一项 Compose 会在插值阶段直接失败（**不是**配置写错）。
+> 若只是要看看板、不需要语义缓存，用**评审编排**（L3 关闭，无需任何环境变量）：
+>
+> ```powershell
+> docker compose -f deploy/docker-compose.review.yml --profile monitoring up -d --build --wait
+> ```
+>
+> 注意两套编排的宿主端口不同：评审编排是网关 `18090`、Prometheus `19090`、Grafana `13000`；
+> 下文 4.x 小节列出的 `8080` / `9090` / `3000` 属于严格编排。
+
 等待 `gateway`、`prometheus`、`grafana` 处于运行状态后，在另一终端执行：
 
 ```powershell

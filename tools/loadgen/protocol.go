@@ -378,6 +378,11 @@ func attachConnectionTrace(req *http.Request, s *Sample) *http.Request {
 				state.wroteNS = time.Since(state.start).Nanoseconds()
 				state.wroteObserved = true
 			}
+			// 实时诊断旁路：请求写完后登记长等待候选。
+			// 默认关闭时 s.diag 为 nil，这里只是一次 nil 判断。
+			if info.Err == nil && s.diag != nil {
+				s.diag.onWrote(state.wroteNS)
+			}
 		},
 		GotFirstResponseByte: func() {
 			state.mu.Lock()
@@ -389,6 +394,10 @@ func attachConnectionTrace(req *http.Request, s *Sample) *http.Request {
 			if !state.start.IsZero() && !state.firstByteObserved {
 				state.firstByteNS = time.Since(state.start).Nanoseconds()
 				state.firstByteObserved = true
+			}
+			// 收到首字节即注销长等待候选登记。
+			if s.diag != nil {
+				s.diag.onFirstByte()
 			}
 		},
 	}

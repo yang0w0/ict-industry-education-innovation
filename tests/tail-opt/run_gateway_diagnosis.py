@@ -104,7 +104,9 @@ def run_group(out: Path, binaries: Path, trace: Path, warm: Path, number: int,
               accept_timing: dict | None = None, plan: dict | None = None,
               compact_stream: bool = False, record_host: bool = False,
               capture_on_anomaly: bool = False, disk_budget_mib: int = 128,
-              gateway_output: str | None = None, temporary_peak_mib: int | None = None) -> dict:
+              gateway_output: str | None = None, temporary_peak_mib: int | None = None,
+              loadgen_binary: Path | None = None, diag_events: Path | None = None,
+              diag_long_wait_ms: int = 0) -> dict:
     if gateway_output not in (None, "pipe", "direct"):
         raise ValueError("gateway_output must be pipe or direct")
     if gateway_output is not None and not compact_stream:
@@ -115,7 +117,9 @@ def run_group(out: Path, binaries: Path, trace: Path, warm: Path, number: int,
     (folder / "warm").mkdir()
     (folder / "measured").mkdir()
     plan = plan or make_plan(out, binaries, warm, trace, number, rate, count,
-                             concurrency, label, admin_key, log_decisions, accept_timing)
+                             concurrency, label, admin_key, log_decisions, accept_timing,
+                             loadgen_binary=loadgen_binary, diag_events=diag_events,
+                             diag_long_wait_ms=diag_long_wait_ms)
     gp, ports = plan["gateway_port"], plan["ports"]
     owned, scraper, stop = [], None, threading.Event()
     mock_cmds, gateway_cmd = [], None
@@ -229,8 +233,8 @@ def run_group(out: Path, binaries: Path, trace: Path, warm: Path, number: int,
         gateway_proc = proc
         owned.append(proc)
         base.wait_http(url + "/readyz", proc, 60)
-        common = [str(binaries / "loadgen.exe"), "-url", url, "-key", base.KEY, "-model", "mock",
-                  "-request-timeout", "30s"]
+        common = [str(loadgen_binary or (binaries / "loadgen.exe")), "-url", url, "-key", base.KEY,
+                  "-model", "mock", "-request-timeout", "30s"]
         base.run([*common, "-trace", str(warm), "-concurrency", "64", "-out-dir", str(folder / "warm"),
                   "-label", "warm"], base.ROOT, env, folder / "warm.log")
         scraper = threading.Thread(target=frozen.scrape_loop,
@@ -305,11 +309,17 @@ def run_group(out: Path, binaries: Path, trace: Path, warm: Path, number: int,
             observer.start()
         if profile_thread:
             profile_thread.start()
-        base.run([*common, "-trace", str(trace), "-concurrency", str(concurrency),
+        # 诊断事件通道只挂在**正式计量段**：预热段不进入正式账，
+        # 也不应该触发取证。缺省不传任何诊断参数，行为与历史一致。
+        measured_cmd = [*common, "-trace", str(trace), "-concurrency", str(concurrency),
                   "-connection-warm", "0", "-dial-concurrency", "128",
                   "-trace-timeout", f"{int(count/rate)+90}s", "-drain", "30s",
                   "-out-dir", str(folder / "measured"), "-csv", str(folder / "measured/requests.csv"),
-                  "-label", f"{label}-r{number}"], base.ROOT, env, folder / "measured.log")
+                  "-label", f"{label}-r{number}"]
+        if diag_events:
+            measured_cmd += ["-diagnostic-events", str(diag_events),
+                             "-diagnostic-long-wait-ms", str(diag_long_wait_ms)]
+        base.run(measured_cmd, base.ROOT, env, folder / "measured.log")
         wall = time.time() - started
         runner_cpu_measured = time.process_time()-runner_cpu_start
         receiver_cpu_measured = sum(s.cpu_seconds for s in sinks if s.kind == "gateway")-receiver_cpu_start
@@ -336,7 +346,7 @@ def run_group(out: Path, binaries: Path, trace: Path, warm: Path, number: int,
         close_outputs()
         if observer_error:
             raise RuntimeError(observer_error[0])
-        audit = evidence.request_audit(folder / "measured/requests.csv", contract["indices"])
+        audit = evidence.request_audit(folder / "measured/requests.csv", contract["indices"], require_manifest=True)
         save(folder / "request-audit.json", audit)
         meta = dict(label=label, round=number, rate=rate, count=count, folder=folder.name,
                     trace_sha256=base.sha256(trace), wall_seconds=wall, ports=ports,
@@ -361,8 +371,8 @@ def run_group(out: Path, binaries: Path, trace: Path, warm: Path, number: int,
             if trim_log:
                 meta["trim"] = compact_for_report.trim(folder / "gateway.log")
         save(folder / "run.json", meta)
-        if not audit["identity_complete"]:
-            raise RuntimeError("request count/identity audit failed; evidence retained")
+        if not audit["local"]["ok"] or not audit["response_ids"]["ok"]:
+            raise RuntimeError("local identity or response-ID contract audit failed; evidence retained")
     finally:
         stop.set()
         if scraper:
@@ -374,7 +384,8 @@ def run_group(out: Path, binaries: Path, trace: Path, warm: Path, number: int,
 
 
 def make_plan(out, binaries, warm, trace, number, rate, count, concurrency,
-              label, admin_key, log_decisions, accept_timing):
+              label, admin_key, log_decisions, accept_timing,
+              loadgen_binary=None, diag_events=None, diag_long_wait_ms=0):
     ports = []
     while len(ports) < 5:
         port = base.free_port()
@@ -382,22 +393,26 @@ def make_plan(out, binaries, warm, trace, number, rate, count, concurrency,
             ports.append(port)
     gp, ports = ports[0], ports[1:]
     folder = out / f"{label}-r{number}-{rate:g}rps"
-    common = [str(binaries / "loadgen.exe"), "-url", f"http://127.0.0.1:{gp}",
+    common = [str(loadgen_binary or (binaries / "loadgen.exe")), "-url", f"http://127.0.0.1:{gp}",
               "-key", "<business-key-from-fixture>", "-model", "mock", "-request-timeout", "30s"]
     cfg = build_config(gp, ports, folder / "independent-corpus.jsonl", admin_key,
                        log_decisions, accept_timing)
     sanitized = json.dumps(cfg).replace(base.KEY, "${DIAG_BUSINESS_KEY}")
     if admin_key:
         sanitized = sanitized.replace(admin_key, "${DIAG_ADMIN_KEY}")
+    measured = [*common, "-trace", str(trace), "-concurrency", str(concurrency),
+            "-connection-warm", "0", "-dial-concurrency", "128", "-trace-timeout", f"{int(count/rate)+90}s",
+            "-drain", "30s", "-out-dir", str(folder / "measured"), "-csv", str(folder / "measured/requests.csv"),
+            "-label", f"{label}-r{number}"]
+    if diag_events:
+        measured += ["-diagnostic-events", str(diag_events),
+                     "-diagnostic-long-wait-ms", str(diag_long_wait_ms)]
     return dict(round=number, gateway_port=gp, ports=ports,
         mock=[frozen.mock_cmd(binaries / "mock.exe", p, i) for i, p in enumerate(ports)],
         gateway=[str(binaries / "gateway.exe"), "-config", str(folder / "gateway.json")],
         config=json.loads(sanitized), config_semantic_sha256=frozen.config_hash(cfg),
         warm=[*common, "-trace", str(warm), "-concurrency", "64", "-out-dir", str(folder / "warm"), "-label", "warm"],
-        measured=[*common, "-trace", str(trace), "-concurrency", str(concurrency),
-            "-connection-warm", "0", "-dial-concurrency", "128", "-trace-timeout", f"{int(count/rate)+90}s",
-            "-drain", "30s", "-out-dir", str(folder / "measured"), "-csv", str(folder / "measured/requests.csv"),
-            "-label", f"{label}-r{number}"])
+        measured=measured)
 
 
 def main() -> None:

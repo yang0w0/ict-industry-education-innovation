@@ -27,6 +27,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -478,6 +479,9 @@ func run() error {
 		ReadHeaderTimeout: time.Duration(cfg.Server.ReadHeaderTimeoutMS) * time.Millisecond,
 		Handler:           handler.Handler(),
 	}
+	if cfg.Metrics.LatencyPhases.Enabled || cfg.Metrics.AcceptTiming.Enabled {
+		srv.ConnContext, srv.ConnState = api.NewIngressTimingHooks()
+	}
 	if cfg.Server.UnencryptedHTTP2 {
 		srv.Protocols = new(http.Protocols)
 		srv.Protocols.SetHTTP1(true)
@@ -494,10 +498,29 @@ func run() error {
 		"listen":   cfg.Server.Listen,
 		"models":   len(cfg.Models),
 		"strategy": strategyName,
+		// 观测开关状态必须显式出现在启动日志里：
+		// 否则「这次跑到底有没有开 Accept 前观测」只能靠猜。
+		"accept_timing": cfg.Metrics.AcceptTiming.String(),
 	})
 
 	errCh := make(chan error, 1)
 	go func() {
+		// Accept 前观测开启时，监听器必须由装配层显式创建：
+		// http.Server.ListenAndServe 内部自己 listen，外部拿不到
+		// 「Accept 返回之前」的那段窗口。改走 srv.Serve 是这里唯一的
+		// 差别；关闭时仍走 ListenAndServe，默认路径不变。
+		if acceptTiming := handler.AcceptTiming(); acceptTiming != nil {
+			ln, err := net.Listen("tcp", cfg.Server.Listen)
+			if err != nil {
+				errCh <- fmt.Errorf("监听失败: %w", err)
+				return
+			}
+			acceptTiming.Start(ctx)
+			if err := srv.Serve(acceptTiming.Wrap(ln)); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+			return
+		}
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -731,38 +754,8 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 	}
 	sc.AffinityOverride = ao
 
-	// 网关排队与背压（第 6 项方案）。
-	qc := routing.DefaultQueueConfig()
-	qc.Enabled = cfg.Routing.Queue.Enabled
-	if v := cfg.Routing.Queue.ShortCapacity; v > 0 {
-		qc.ShortCapacity = v
-	}
-	if v := cfg.Routing.Queue.LongCapacity; v > 0 {
-		qc.LongCapacity = v
-	}
-	if v := cfg.Routing.Queue.LongReservedShare; v > 0 {
-		qc.LongReservedShare = v
-	}
-	if v := cfg.Routing.Queue.MaxWaitMS; v > 0 {
-		qc.MaxWaitMS = v
-	}
-	if v := cfg.Routing.Queue.RetryIntervalMS; v > 0 {
-		qc.RetryIntervalMS = v
-	}
-	qc.TokenRatePerInstance = cfg.Routing.Queue.TokenRatePerInstance
-	qc.TokenBurstPerInstance = cfg.Routing.Queue.TokenBurstPerInstance
-	// 长请求老化阈值（M9）：0（默认）= 不启用，放行顺序与引入它之前一致。
-	qc.AgingMS = cfg.Routing.Queue.AgingMS
-	// 复检次数上限（缺陷 D2 —— 有效等待上限）：M0 只负责解析与校验，
-	// **装配在 M12**（`EffectiveQueueMaxRedispatchAttempts()` 是唯一权威）。
-	//
-	// 不接这一行，`routing.queue.max_redispatch_attempts` 永远不可达，
-	// 症状是"声明的等待上限（例如 2000ms）实际在 ~100ms 就被复检用尽拒掉"
-	// ——"配置被接受但从不生效"的又一实例，而且它会污染 TTFT 与 503 率。
-	if v := cfg.Routing.Queue.MaxRedispatchAttempts; v > 0 {
-		qc.MaxRedispatchAttempts = v
-	}
-	sc.Queue = qc
+	// Queue defaults and explicit overrides share the M0 effective-value contract.
+	sc.Queue = gatewayQueueConfig(cfg)
 
 	// 前缀收益单价的「可估计性下限」（M0 键 `routing.timing.min_prompt_tokens_for_unit_rate`）。
 	//
@@ -1208,6 +1201,39 @@ func l3AdmissionDescription(s1 cache.Stage1Options, t cache.SemanticTuningOption
 		s1.RepeatMissTTL, s1.RepeatMissCapacity,
 		t.MaxConcurrentQueries, t.AcquireTimeout, t.MinStage2Budget, t.FPSampleCapacity,
 		t.Breaker.FailureThreshold, t.Breaker.Open)
+}
+
+// gatewayQueueConfig maps queue options through the M0 effective-value contract.
+func gatewayQueueConfig(cfg *config.Config) routing.QueueConfig {
+	qc := routing.DefaultQueueConfig()
+	qc.Enabled = cfg.Routing.Queue.Enabled
+	if v := cfg.Routing.Queue.ShortCapacity; v > 0 {
+		qc.ShortCapacity = v
+	}
+	if v := cfg.Routing.Queue.LongCapacity; v > 0 {
+		qc.LongCapacity = v
+	}
+	if v := cfg.Routing.Queue.LongReservedShare; v > 0 {
+		qc.LongReservedShare = v
+	}
+	if v := cfg.Routing.Queue.MaxWaitMS; v > 0 {
+		qc.MaxWaitMS = v
+	}
+	if v := cfg.Routing.Queue.RetryIntervalMS; v > 0 {
+		qc.RetryIntervalMS = v
+	}
+	qc.TokenRatePerInstance = cfg.Routing.Queue.TokenRatePerInstance
+	qc.TokenBurstPerInstance = cfg.Routing.Queue.TokenBurstPerInstance
+	// 长请求老化阈值（M9）：0（默认）= 不启用，放行顺序与引入它之前一致。
+	qc.AgingMS = cfg.Routing.Queue.AgingMS
+	// 复检次数上限（缺陷 D2 —— 有效等待上限）：M0 只负责解析与校验，
+	// **装配在 M12**（`EffectiveQueueMaxRedispatchAttempts()` 是唯一权威）。
+	//
+	// 不接这一行，`routing.queue.max_redispatch_attempts` 永远不可达，
+	// 症状是"声明的等待上限（例如 2000ms）实际在 ~100ms 就被复检用尽拒掉"
+	// ——"配置被接受但从不生效"的又一实例，而且它会污染 TTFT 与 503 率。
+	qc.MaxRedispatchAttempts = cfg.EffectiveQueueMaxRedispatchAttempts()
+	return qc
 }
 
 // applyServiceCurveConfig 把 `routing.service_curve` 的运营取值叠加到 M7 的

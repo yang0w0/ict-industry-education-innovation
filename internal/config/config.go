@@ -262,6 +262,12 @@ type MetricsConf struct {
 	// 而 MissTail 只收未命中请求。两者取样集合不同，共用一个开关会让
 	// "命中请求的构成"无法与"未命中请求的构成"对照。
 	LatencyPhases LatencyPhasesConfig `yaml:"latency_phases"`
+	// AcceptTiming 是 Accept 返回之前的入口观测层。缺省关闭。
+	//
+	// 独立于 LatencyPhases：分段归因观测的是「一条请求」，
+	// 而这里观测的是「一次连接在被应用取走之前」的窗口——
+	// 连接可能建立了却从未发出请求，那段等待不会出现在任何请求级字段里。
+	AcceptTiming AcceptTimingConfig `yaml:"accept_timing"`
 }
 
 // RateLimitConf 是限流配置。
@@ -2497,6 +2503,7 @@ func (c *Config) Validate() error {
 	}
 	errs = append(errs, c.validateTailOpt()...)
 	errs = append(errs, c.ValidateLatencyPhases()...)
+	errs = append(errs, c.ValidateAcceptTiming()...)
 	errs = append(errs, c.ValidatePools()...)
 
 	// ---- 动态并发与尾延迟保护 ----

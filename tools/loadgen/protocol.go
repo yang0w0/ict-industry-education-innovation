@@ -21,7 +21,15 @@ import (
 	"time"
 )
 
-const protocolSchema = "loadgen_m14_v1"
+// protocolSchema 是压测 CSV 与 manifest 的协议版本。
+//
+// v2（2026-10-30）：新增 `connection_established_observed` /
+// `connection_established_unix_ns` 两列——记录**客户端 Dial 成功返回后**
+// 的墙钟取样时刻，用于和服务端的 Accept 返回时刻配对。
+// 该差值只是**跨进程墙钟差的辅助代理量**，不是内核 accept 队列驻留时间
+// 的直接测量，也不保证非负。
+// 旧列顺序与语义逐字未变，只是尾部追加。
+const protocolSchema = "loadgen_m14_v2"
 
 var (
 	connWriteN    atomic.Int64
@@ -31,6 +39,28 @@ var (
 )
 
 type writeStatConn struct{ net.Conn }
+
+// establishedConn 记录**客户端 Dial 成功返回后**的墙钟取样时刻。
+//
+// 用途：与服务端记录的 Accept 返回时刻配对，得到
+// 「客户端 Dial 返回后取样时刻 → 服务端 Accept 返回取样时刻」的
+// **跨进程墙钟差**。
+//
+// 这个量**只是辅助代理量**，不能当成：
+//   - 内核 accept 队列驻留时间的直接测量；
+//   - 内核排队的直接测量；
+//   - 严格非负的时长。
+// 原因：取样点是 DialContext 成功返回**之后**，此时服务端可能早已
+// Accept 完这条连接，差值因此可以为负；而且两侧取样分处两个进程，
+// 墙钟不具备同进程单调时间间隔的保证。
+//
+// 为什么把时刻挂在连接对象上而不是挂在 httptrace 的 DialConn 回调里：
+// 连接可能被复用，一次拨号也可能服务于另一个请求。
+// 只有「这条连接自己携带的建连时刻」才能与 GotConn 拿到的那条连接严格对应。
+type establishedConn struct {
+	net.Conn
+	establishedUnixNS int64
+}
 
 func (c writeStatConn) Write(p []byte) (int, error) {
 	start := time.Now()
@@ -55,7 +85,11 @@ var protocolDialContext = func(ctx context.Context, network, addr string) (net.C
 	if err != nil {
 		return nil, err
 	}
-	return writeStatConn{c}, nil
+	// 取样点：DialContext 成功返回**之后**。
+	// 因此它是「客户端 Dial 成功返回后的时间戳」，
+	// 不能当成服务端连接进入 accept 队列的精确时刻——
+	// 服务端可能在该时间戳被记录之前就已经 Accept 完这条连接。
+	return establishedConn{Conn: writeStatConn{c}, establishedUnixNS: time.Now().UnixNano()}, nil
 }
 
 func parseDirectTargets(value string) []string {
@@ -290,37 +324,91 @@ func hashProtocolFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// Callbacks write private state only. A completed sample is an immutable snapshot,
+// even when net/http delivers a late write callback after an early response.
+type clientTraceState struct {
+	mu                               sync.Mutex
+	finished                         bool
+	start, acquiredAt                time.Time
+	connectionWaitNS                 int64
+	connectionObserved               bool
+	establishedNS                    int64
+	establishedObserved              bool
+	wroteNS, firstByteNS             int64
+	wroteObserved, firstByteObserved bool
+	wroteEvents, firstByteEvents     int
+}
+
 func attachConnectionTrace(req *http.Request, s *Sample) *http.Request {
-	var mu sync.Mutex
-	var acquiredAt time.Time
+	state := &clientTraceState{start: s.StartedAt}
+	s.clientTrace = state
 	trace := &httptrace.ClientTrace{
-		GetConn: func(string) { mu.Lock(); acquiredAt = time.Now(); mu.Unlock() },
-		GotConn: func(httptrace.GotConnInfo) {
-			mu.Lock()
-			defer mu.Unlock()
-			if !acquiredAt.IsZero() {
-				s.ConnectionWaitNS += time.Since(acquiredAt).Nanoseconds()
-				s.ConnectionWaitObserved = true
+		GetConn: func(string) {
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			if !state.finished {
+				state.acquiredAt = time.Now()
 			}
 		},
-		WroteRequest: func(httptrace.WroteRequestInfo) {
-			mu.Lock()
-			defer mu.Unlock()
-			if s.StartedAt.IsZero() {
+		GotConn: func(info httptrace.GotConnInfo) {
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			if state.finished {
 				return
 			}
-			s.WroteRequestNS = time.Since(s.StartedAt).Nanoseconds()
+			// 建连完成时刻随连接对象带过来，与「本次实际使用的那条连接」严格对应。
+			if ec, ok := info.Conn.(establishedConn); ok {
+				state.establishedNS = ec.establishedUnixNS
+				state.establishedObserved = true
+			}
+			if !state.acquiredAt.IsZero() {
+				state.connectionWaitNS += time.Since(state.acquiredAt).Nanoseconds()
+				state.connectionObserved = true
+				state.acquiredAt = time.Time{}
+			}
+		},
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			if state.finished {
+				return
+			}
+			state.wroteEvents++
+			if info.Err == nil && !state.start.IsZero() && !state.wroteObserved {
+				state.wroteNS = time.Since(state.start).Nanoseconds()
+				state.wroteObserved = true
+			}
 		},
 		GotFirstResponseByte: func() {
-			mu.Lock()
-			defer mu.Unlock()
-			if s.StartedAt.IsZero() {
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			if state.finished {
 				return
 			}
-			s.FirstResponseHeaderNS = time.Since(s.StartedAt).Nanoseconds()
+			state.firstByteEvents++
+			if !state.start.IsZero() && !state.firstByteObserved {
+				state.firstByteNS = time.Since(state.start).Nanoseconds()
+				state.firstByteObserved = true
+			}
 		},
 	}
 	return req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+}
+
+func (s *Sample) finishClientTrace() {
+	state := s.clientTrace
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.finished = true
+	s.ConnectionWaitNS, s.ConnectionWaitObserved = state.connectionWaitNS, state.connectionObserved
+	s.ConnectionEstablishedUnixNS, s.ConnectionEstablishedObserved = state.establishedNS, state.establishedObserved
+	s.WroteRequestNS, s.WroteRequestObserved = state.wroteNS, state.wroteObserved
+	s.FirstResponseHeaderNS, s.FirstResponseHeaderObserved = state.firstByteNS, state.firstByteObserved
+	s.WroteRequestEvents, s.FirstResponseHeaderEvents = state.wroteEvents, state.firstByteEvents
+	s.clientTrace = nil
 }
 
 func observeUsage(data []byte, s *Sample) {
@@ -335,6 +423,7 @@ func observeUsage(data []byte, s *Sample) {
 }
 
 func finishRequestAudit(s *Sample, parent, request context.Context, stream bool) {
+	s.finishClientTrace()
 	s.RequestState = "completed"
 	if s.Error != "" {
 		s.RequestState = "failed"
@@ -372,6 +461,11 @@ var protocolCSVHeader = []string{
 	"first_frame_elapsed_ns", "first_content_elapsed_ns", "connection_wait_observed", "connection_wait_ns",
 	"client_tpot_state", "generation_state", "client_tpot_valid_ms", "mock_decode_valid_ms_per_work_unit",
 	"last_content_elapsed_ns", "total_elapsed_ns", "dispatch_lag_ns",
+	"request_prep_observed", "request_prep_elapsed_ns",
+	"request_written_observed", "request_written_elapsed_ns", "request_write_events",
+	"first_response_byte_observed", "first_response_byte_elapsed_ns", "first_response_byte_events",
+	"response_headers_available_observed", "response_headers_available_elapsed_ns",
+	"connection_established_observed", "connection_established_unix_ns",
 }
 
 func protocolCSVRow(s Sample) []string {
@@ -398,7 +492,12 @@ func protocolCSVRow(s Sample) []string {
 		optional(s.FirstFrameObserved, s.FirstFrameElapsedNS), optional(s.FirstContentObserved, s.FirstContentElapsedNS),
 		flag(s.ConnectionWaitObserved), optional(s.ConnectionWaitObserved, s.ConnectionWaitNS), s.ClientTPOTState, s.GenerationState, t, g,
 		optional(s.FirstContentObserved, s.LastContentElapsedNS),
-		optional(s.ClientAttempts > 0, s.TotalElapsedNS), optional(!s.StartedAt.IsZero() && !s.ScheduledAt.IsZero(), s.DispatchLagNS)}
+		optional(s.ClientAttempts > 0, s.TotalElapsedNS), optional(!s.StartedAt.IsZero() && !s.ScheduledAt.IsZero(), s.DispatchLagNS),
+		flag(s.ClientAttempts > 0), optional(s.ClientAttempts > 0, s.PrepNS),
+		flag(s.WroteRequestObserved), optional(s.WroteRequestObserved, s.WroteRequestNS), strconv.Itoa(s.WroteRequestEvents),
+		flag(s.FirstResponseHeaderObserved), optional(s.FirstResponseHeaderObserved, s.FirstResponseHeaderNS), strconv.Itoa(s.FirstResponseHeaderEvents),
+		flag(s.ResponseHeadersAvailableObserved), optional(s.ResponseHeadersAvailableObserved, s.ResponseHeadersAvailableNS),
+		flag(s.ConnectionEstablishedObserved), optional(s.ConnectionEstablishedObserved, s.ConnectionEstablishedUnixNS)}
 }
 
 func formatStartedAt(at time.Time) string {

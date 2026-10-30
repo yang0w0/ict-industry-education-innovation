@@ -12,9 +12,49 @@ import (
 
 	"maas-smart-gateway/internal/backend"
 	"maas-smart-gateway/internal/config"
+	"maas-smart-gateway/internal/metrics"
 	"maas-smart-gateway/internal/registry"
 	"maas-smart-gateway/internal/routing"
 )
+
+func TestPhasePrometheusDedupAndRingEviction(t *testing.T) {
+	s := &Server{phaseStats: newPhaseStats(1, 0.01), metrics: metrics.New()}
+	for i := 0; i < 2; i++ {
+		p, _ := testTimeline()
+		p.instance = "node-1"
+		s.observePhases(p, map[string]any{})
+		s.observePhases(p, map[string]any{})
+	}
+	families, err := s.metrics.Registry().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, family := range families {
+		if family.GetName() != "routecache_latency_phase_duration_seconds" {
+			continue
+		}
+		for _, metric := range family.Metric {
+			for _, label := range metric.Label {
+				if label.GetName() != "phase" {
+					continue
+				}
+				if label.GetValue() == phasePrefill {
+					t.Fatal("unobserved upstream prefill must not become a zero sample")
+				}
+				if label.GetValue() == phaseGatewayAuth {
+					found = true
+					if got := metric.GetHistogram().GetSampleCount(); got != 2 {
+						t.Fatalf("deduplication or ring independence failed: count=%d", got)
+					}
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing observed auth phase")
+	}
+}
 
 // 构造一条可控的时间线：所有事件都用相对 origin 的毫秒偏移表示。
 func testTimeline() (*phaseTimeline, time.Time) {

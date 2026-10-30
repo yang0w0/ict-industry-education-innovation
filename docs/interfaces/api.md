@@ -21,7 +21,7 @@
 
 | 路径 | 允许读写 |
 | --- | --- |
-| `internal/api/server.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go` | ✅ 本模块 |
+| `internal/api/ingress_timing.go`、`internal/api/server.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go` | ✅ 本模块 |
 | `internal/api/*_test.go` | ✅ 本模块 |
 | `internal/backend/`、`internal/cache/`、`internal/registry/`、`internal/routing/`、`internal/prefix/`、`internal/ratelimit/`、`internal/metrics/`、`internal/accesslog/`、`internal/estimate/` | ❌ 只通过各自接口文档描述的接口调用，**不修改** |
 | `internal/config/` | ❌ 只读 |
@@ -29,6 +29,14 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+### 可选HTTP/1入口计时（2026-10-29续）
+
+`NewIngressTimingHooks()` 返回可直接赋给 `http.Server.ConnContext` 与 `ConnState` 的两个回调，由M12在 `metrics.latency_phases.enabled` 时装配。连接关闭/劫持时清理关联；只存本进程单调时钟，不读取客户端墙钟。
+
+访问日志新增 `gateway_active_to_handler_ns`：HTTP/1进入StateActive（已读到请求字节、尚未进入handler）至chat handler开始的本地耗时；`gateway_accept_to_active_ns` 仅对连接首个请求记录，覆盖Accept后至首次StateActive，包含接收/HTTP解析等，不能再细分，不能包含内核Accept前排队。复用连接不记录后者，避免把keep-alive空闲期算为头部读取。HTTP/2或缺少hooks保持字段缺席，真实零值可以记录。原 `ingress_ms` 墙钟诊断保留兼容，不作为新拆账的因果证据。
+
+2026-10-29：当请求阶段观测和 Metrics 同时开启时，`observePhases` 在既有时间线去重之后，把每个 `observed=true` 的阶段（ms/1000）交给 M2 `ObserveLatencyPhase(instanceID, phase, seconds)`；独立指标 `routecache_latency_phase_duration_seconds{backend,phase}` 累计全进程观测，不受诊断环形缓冲淘汰影响。缺测不补零，队列/重试未进入不产生样本，正文窗口和批等待/重叠代理不冒充生成 TPOT。只增加旁路记录，不改变调度、缓存、生成或 HTTP 契约。
 
 2026-10-29 修正：流式 usage 写入 prompt_tokens/completion_tokens，选点附带 estimated_prompt_tokens/expected_output_tokens；MISS 长度缺失归 unknown。offered 在 HTTP 入口计数，completed 在终结计数；pressure 为启动以来累计值，正式窗口必须取前后差，成功吞吐以客户端完整响应复核。
 
@@ -39,6 +47,69 @@ M8 `SemanticEnabled` 为 false 时不构造语义输入，保留精确层与策�
 缓存与前缀亲和共享的规范化消息临时表按请求体SHA256区分，同时复用该请求的M9前缀哈希（包括空结果）。业务handler在结束（含精确命中、错误、取消与panic展开）时删除消息及哈希。容量达到4096时只跳过新条目的保留，不清空在途条目；释放后可重新接纳。已返回的只读切片继续有效；相同请求并发时，某个handler删除共享项后，其他reader可重新构造相同规范化字节及前缀哈希。该表只复用计算，不保存答案，不改变M8规范化或M9前缀哈希规则。辅助/诊断调用同样受4096项容量上界约束。
 
 流式转发在识别上游 `[DONE]` 后、写出结束标记前调用 M3 `Response.MarkStreamComplete`，让完成后的 HTTP 尾部由既有有界清理负责。生成中客户端取消仍中止回源；SSE 字节、usage、可见首字和 TPOT 口径不变。
+
+### Accept 返回前的入口观测层（2026-10-30）
+
+**背景**：既有 `ConnContext` 打点发生在应用已经拿到连接之后，它量不到「连接已在内核 accept 队列里排队、直到应用把它取走」的那段窗口。本节登记这层观测的契约。
+
+**开关**：`metrics.accept_timing.enabled`（M0，缺省关闭）。关闭时 M11 不创建观测器，M12 不包装监听器，访问日志不出现本节任何字段，默认路径逐位不变。
+
+**装配（M12 → M11）**：
+
+| 调用 | 语义 |
+| --- | --- |
+| `api.NewAcceptTiming(capacity int, backlogInterval time.Duration) *AcceptTiming` | 构造观测器。`capacity` 是每类样本的环形缓冲大小；`backlogInterval` 为 0 表示不采样内核 accept 队列深度 |
+| `(*AcceptTiming).Wrap(l net.Listener) net.Listener` | 包装监听器。返回的监听器每次 `Accept` 记录窗口，并把被接受的连接包成 `acceptTimedConn` |
+| `(*AcceptTiming).Start(ctx context.Context)` | 启动内核 accept 队列深度采样；`ctx` 取消即停止 |
+| `(*Server).AcceptTiming() *AcceptTiming` | 取观测器；未启用时返回 nil。M12 据此决定是否自行创建监听器并改走 `srv.Serve` |
+
+**访问日志字段**（只出现在**连接的第一个请求**上；keep-alive 复用不重复上报；HTTP/2 不出现）：
+
+| 字段 | 单位 | 口径 |
+| --- | --- | --- |
+| `gateway_accept_wait_ns` | ns | 本次 `Accept()` 调用在包装层测得的**调用历时**。它可能同时包含：等待连接到达、系统调用返回延迟、以及本 goroutine 被调度走的因素。**不能仅凭它大就断言「连接尚未到达」**，也不能凭它小就断言「连接早就在内核队列里」 |
+| `gateway_accept_gap_ns` | ns | 相邻两次 Accept **返回取样时刻**之间的间隔。它只是两次 Accept 返回之间的时间差，**单凭它无法区分「应用繁忙」与「内核队列积压」** |
+| `gateway_accept_to_connctx_ns` | ns | Accept 返回取样时刻 → `Serve` 接收循环**同步**调用 `ConnContext` 的间隔。依据当前被测工具链 Go 1.27 的 `net/http` `(*Server).Serve` 接收循环源码，顺序是 `Accept` 返回 → `ConnContext`（同步调用）→ `newConn`/`StateNew` → `go c.serve(connCtx)`。因此该间隔**不含**连接 goroutine 的启动或调度等待；「连接 goroutine 的调度等待」在当前打点下**未测** |
+| `gateway_accept_return_to_active_ns` | ns | Accept 返回 → 该连接首次 StateActive。它包含接收循环后续工作、连接 goroutine 的启动与调度、请求读取及相关处理，**不是**纯调度延迟。与既有 `gateway_accept_to_active_ns` 的区别是起点：后者从 `ConnContext` 调用时刻起算，前者从 Accept 返回时刻起算 |
+| `gateway_accept_return_unix_ns` | UnixNano | Accept 返回的**墙钟**时刻。只用于跨进程辅助比对（例如与客户端建连取样时刻相减），不得当作同进程因果证据。注意：**它不是连接标识**——同一时钟粒度内被批量接受的不同连接会共享同一个时间戳 |
+
+**跨进程墙钟差的正确算法**：`gateway_accept_return_unix_ns` − 客户端的 `connection_established_unix_ns`（M14 loadgen v2 新增列，取自 `net.Dialer.DialContext` **成功返回之后**的取样时刻）。这个差值的名称是「**客户端 Dial 返回后取样时刻到服务端 Accept 返回取样时刻的跨进程墙钟差**」，它是**辅助代理量**：
+
+- **不是**内核 accept 队列驻留时间的直接测量，**不是**内核排队的直接测量；
+- **不是**严格非负的时长：服务端可能在客户端记录该时间戳之前就已 Accept 完这条连接，差值可以为负；
+- 两侧分处两个进程，**不具备**同进程单调时间间隔的保证。
+
+配对规则（与 M14 的 `tests/tail-opt/pair_accept_window.py` 一致）：
+
+- 配对按 `request_id` 一一对应；服务端只在**连接的首个请求**上写 Accept 侧字段（依据 Go 1.27 源码：`StateActive` 钩子每个请求都会触发，`activations==1` 才写 Accept 侧字段），因此**一条连接只贡献一对样本**；
+- 这是**连接级**配对：配对数等于「首个请求落在被测窗口内的连接数」，**不能**说成覆盖了全部请求；
+- **负差必须保留**：不截断为零、不删除；报告时分别给出总配对数、正差数、零差数、负差数与**有符号**分位数；
+- **缺测与测得零值分开**：客户端列缺失（空）记为缺测，不得当作 0 参与统计。
+
+**2026-10-30 复核校正（本轮）**：
+
+1. `ConnContext` 的调用位置已按源码核对为 `Serve` 接收循环内的**同步调用**。本节初版写的「`ConnContext` 跑在新建的连接 goroutine 里」「该指标是连接 goroutine 的调度延迟代理量」**不成立**，已删除；相应地，「该指标接近零因此排除了连接 goroutine 调度延迟」这一结论也一并撤回——该指标压根不测这段等待。
+2. `gateway_accept_wait_ns` / `gateway_accept_gap_ns` 的推断已收紧为「调用历时」与「相邻两次 Accept 返回取样间隔」，删除了「内核排队上界」「区分应用忙与内核积压」这类过强表述（代码注释、`Snapshot` 的 `semantics`、本节表格三处同步）。
+3. 配对差值已用新口径在原始轨迹上重算（`tests/tail-opt/pair_accept_window.py`）：**总配对 1857、正差 218、零差 1625、负差 14**；有符号分位数（最近秩）P50 = 0.000 ms、P90 = 0.508 ms、P99 = 24.317 ms、最小 −11.792 ms、最大 192.980 ms、均值 1.311 ms。旧草稿脚本**并未**截断或过滤负差（负差同样进入其分位数计算），旧值（P50 0.000 / P90 0.508 / P99 18.416 / 最大 192.980 / 均值 1.311 ms）与新值的差别只来自**分位数方法**（旧脚本用线性插值，仓库统一口径用最近秩），不是数据差异。
+4. 该差值的分辨力受本机墙钟粒度限制：实测服务端相邻不同 Accept 时间戳的最小间隔为 502.6 µs，且 1857 对样本中有 1625 对（87.5%）恰好为 0。**零差不能读成「零排队」**。
+5. **观测开关曾改变传输行为，本轮已修复**：包装层原先显式执行 `SetKeepAlive(true)` + `SetKeepAlivePeriod(3 * time.Minute)`，并声称是「复刻 `net/http ListenAndServe` 的 3 分钟周期」。核对 Go 1.27 源码后确认：`net/http` 早已没有 `tcpKeepAliveListener`，`ListenAndServe` 内部只是 `net.Listen("tcp", addr)` + `Serve(ln)`；keepalive 由 `net.Listen` 的默认 `ListenConfig` 建立（实测 `TCP_KEEPIDLE` = 15 s），而旧包装器把它改成了 180 s。现已移除该显式设置，实测包装路径与未包装路径的 `TCP_KEEPIDLE` 完全一致。
+6. **包装 `net.Conn` 曾丢失调用链实际依赖的可选接口**：`net/http` 关闭连接前会做 `c.rwc.(closeWriter)` 断言以发 FIN 半关闭（失败则退化为 RST），`(*response).ReadFrom` 会做 `w.conn.rwc.(io.ReaderFrom)` 断言以走 splice/sendfile 路径。旧包装层只内嵌 `net.Conn` 接口，两个断言都会静默失败。现已转发 `CloseWrite` 与 `ReadFrom`。TLS 相关断言（`*tls.Conn` / `connectionStater` / `handshakeContexter`）**不**转发：当前部署是明文 TCP（配置中无 TLS 项），这些断言没有调用方。
+
+既有 `gateway_active_to_handler_ns` 与 `gateway_accept_to_active_ns` 的语义**不变**；当且仅当本开关打开时，它们也会出现（因为安装的是同一套连接 hooks）。
+
+**只读端点**：`GET /debug/accept-timing`，鉴权与其它 `/debug/*` 一致。返回 `accepts` 计数、`accept_wait_ns` / `accept_gap_ns` / `accept_to_connctx_ns` 三组分位数（count/p50/p90/p99/max/mean）、以及 `kernel_accept_queue`（`supported` / `samples` / `max` / `last`）。内核队列深度读 `/proc/net/tcp{,6}` 的 LISTEN 行 `rx_queue`，**仅 Linux 可用**；不支持的平台显式返回 `supported=false` 且 `max`/`last` 为 null——「取不到」与「队列确实是空的」必须能区分。
+
+**禁止事项**：
+
+- 不得把 `gateway_accept_wait_ns` 直接称为「内核排队时长」或「排队时长的上界」：它同时含「等待连接到达」「系统调用返回」「调度」等因素。它大，只能说明「这次 `Accept()` 调用耗时长」。
+- 不得用 `gateway_accept_gap_ns` 单独区分「应用繁忙」与「内核队列积压」：它只是相邻两次 Accept 返回取样之间的间隔。
+- 不得把 `gateway_accept_to_connctx_ns` 说成连接 goroutine 的调度延迟或调度等待的代理量：它测的是接收循环里同步调用 `ConnContext` 的间隔。
+- 不得把「连接 goroutine 的调度等待」说成已被测量：当前打点测不到它，必须标为**未测**。
+- 不得把配对出来的跨进程墙钟差称为「内核队列驻留时间」「内核排队的直接测量」，也不得写成严格非负的时长；它只作辅助代理量，负差必须保留。
+- 不得把连接级配对数说成覆盖了全部请求。
+- 不得用 `gateway_accept_return_unix_ns` 当作连接标识（同一时钟粒度内批量接受的不同连接会共享同一时间戳）。
+- 不得在本开关默认关闭的状态下改动排队、调度、转发或超时行为；本节只登记观测。
+- 开启本开关**不是零扰动**：每条连接会多若干次 `time.Now()` 取样、环形缓冲加锁以及 `ConnContext`/`ConnState` 钩子调用。不得声称观测路径与默认路径逐位等价。
 
 ### 后端阶段观测校准链路（登记需求，2026-10-02）
 
@@ -1044,6 +1115,10 @@ tpot_crosscheck_consistent=true
 
 ## 变更记录
 
+2026-10-29续：新增HTTP/1入口单调计时hooks与日志字段，复用/HTTP2保持不同测量资格。
+
+2026-10-29：接通去重阶段样本到 M2 独立直方图；未观测阶段保持缺席。
+
 2026-10-15：CPU诊断后，接入层复用请求内前缀哈希，随handler一并释放；规范化临时表满时保留已有在途条目，只跳过新条目保留，避免整体清空导致重复规范化。规范化字节、前缀键、选点与缓存质量规则不变。
 
 - 2026-10-12：TTFT 残差增加成功完成门控；流式 EOF 截断、取消和错误样本不再写入 M7 校准窗口。启用预测保护时，Explain 候选增加只读 `prediction_guard` 对象，显露输出档位、保守 TTFT、残差样本/来源、信号年龄与选择原因。
@@ -1117,3 +1192,7 @@ tpot_crosscheck_consistent=true
 2026-10-13：上游终止标记路径实际调用既有 M3 `MarkStreamComplete`，在向客户端补全事件/Flush 前交接收尾；同步 drain 与原有工作释放、缓存写入顺序保持。
 
 2026-10-13：生产L3路径使用 `l3CallContext`；延迟预处理不会预先耗尽查询预算，查询超时不取消回源/生成，调用方更短deadline仍优先。作用域回归改为调用生产helper验证。
+
+2026-10-30：新增「Accept 返回前的入口观测层」（`metrics.accept_timing.enabled`，缺省关闭）。M11 新增 `NewAcceptTiming` / `Wrap` / `Start` 与 `(*Server).AcceptTiming()`；包装后的监听器记录 `gateway_accept_wait_ns`、`gateway_accept_gap_ns`、`gateway_accept_to_connctx_ns`、`gateway_accept_return_to_active_ns`、`gateway_accept_return_unix_ns`（只出现在连接的第一个请求上），新增只读端点 `GET /debug/accept-timing`（含内核 accept 队列深度，Linux 读 `/proc/net/tcp`，不支持的平台显式报 `supported=false`）。既有 `gateway_active_to_handler_ns` / `gateway_accept_to_active_ns` 语义不变；关闭时默认路径逐位不变。这是**观测层**，不改排队、调度、转发与超时。**同日校正**：初版把 `gateway_accept_wait_ns` 描述为「内核排队时长的上界代理量」，实测证明不成立（同一次运行里 `gateway_accept_wait_ns` 最大 871 ms，而配对出的队列驻留时间 P99 仅 18.4 ms、最大 193 ms），已改为「Accept 调用在等一个尚未到达的连接」；队列驻留时间必须用客户端建连完成时刻（`connection_established_unix_ns`）与服务端 Accept 返回时刻（`gateway_accept_return_unix_ns`）配对相减，跨进程墙钟只作辅助代理量。（**本条已被下一条「2026-10-30 复核（语义与传输行为）」更正**：配对量应称为「客户端 Dial 返回后取样时刻到服务端 Accept 返回取样时刻的跨进程墙钟差」，不是「内核队列驻留时间」；负差必须保留，不得截断。）
+
+2026-10-30 复核（语义与传输行为）：① `ConnContext` 的调用位置按 Go 1.27 `net/http` `(*Server).Serve` 接收循环源码核对为**同步调用**（`Accept` 返回 → `ConnContext` → `newConn`/`StateNew` → `go c.serve`）。删除「`ConnContext` 在新建的连接 goroutine 里被调用」「`gateway_accept_to_connctx_ns` 是连接 goroutine 的调度延迟代理量」「该指标接近零因此排除连接 goroutine 调度延迟」三条结论；「连接 goroutine 的调度等待」标为**未测**。② `gateway_accept_wait_ns` 收紧为「包装层测得的 Accept 调用历时」（可能含等待连接、系统调用返回与调度因素，不得仅凭它大就断言连接尚未到达）；`gateway_accept_gap_ns` 收紧为「相邻两次 Accept 返回取样之间的间隔」（不得单独区分应用繁忙与内核积压）。代码注释、`Snapshot` 的 `semantics` 与本节表格三处同步。③ 客户端 `connection_established_unix_ns` 的口径改述为「客户端 `Dial` 成功返回后的时间戳」；与服务端 Accept 返回时刻相减后的量改述为「客户端 Dial 返回后取样时刻到服务端 Accept 返回取样时刻的跨进程墙钟差」，仅作辅助代理量，保留负差、缺测与零值分开、配对为连接级（1857 ≠ 10000 请求）。原始轨迹重算结果：总配对 1857、正差 218、零差 1625、负差 14，有符号分位数（最近秩）P50 0.000 / P90 0.508 / P99 24.317 / 最小 −11.792 / 最大 192.980 / 均值 1.311 ms；旧脚本未截断负差，新旧数值差别只来自分位数方法。④ **修复观测开关引入的传输行为差异**：移除包装层显式设置的 3 分钟 TCP keepalive 周期（Go 1.27 的 `net/http` 已无 `tcpKeepAliveListener`，默认 keepalive idle 为 15 s，实测包装路径与未包装路径一致）；包装 `net.Conn` 新增转发 `CloseWrite`（`net/http` 关闭连接前的 `closeWriter` 断言）与 `ReadFrom`（`(*response).ReadFrom` 的 `io.ReaderFrom` 断言），TLS 相关可选接口不转发（当前为明文 TCP 部署）。新增针对性测试：keepalive 对照测试、连接能力保持测试、监听器关闭与错误传播测试、`ConnContext` 调用点测试，以及 M14 的配对统计回归。

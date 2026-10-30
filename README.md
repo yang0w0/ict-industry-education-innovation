@@ -1,4 +1,6 @@
-# RouteCache Gateway
+# AI智能语义缓存网关（RouteCache Gateway）
+
+> 2026-10-30：请求级分段观测、Accept 观测口径修正及有限复现见[运行时诊断](docs/experiments/gateway-runtime-diagnosis-20261030.md)和[复现报告](docs/experiments/gateway-runtime-reproduction-20261030.md)。当前仅做 Mock 验证；历史入口异常未复现，根因与 50% TTFT / 30% TPOT 目标仍未确认。
 
 > 2026-10-29：尾延迟任务的后续修复、60159条一分钟Mock请求及负结果见[修复与消融报告](docs/experiments/tail-fixes-20261029.md)。缓存交付TPOT与模型生成TPOT分别记录，不声明正式性能达标。
 

@@ -20,6 +20,30 @@
 
 ## 对外接口
 
+2026-10-29续：阶段观测开启时将M11 `NewIngressTimingHooks()`装配到HTTP Server的ConnContext/ConnState；关闭时不安装连接观测。HTTP/2不使用连接级时标冒充逐流时标。
+
+### Accept 返回前的入口观测层装配（2026-10-30）
+
+`metrics.accept_timing.enabled` 打开时，M12 装配 M11 的 `AcceptTiming`：
+
+1. `handler.AcceptTiming()` 取观测器（未启用时为 nil）；
+2. **监听器由装配层显式创建**：`net.Listen("tcp", cfg.Server.Listen)` 后交给 `acceptTiming.Wrap(ln)`，再走 `srv.Serve(...)`。`http.Server.ListenAndServe` 内部自己 listen，外部拿不到「Accept 返回之前」的窗口，这是必须改走 `Serve` 的唯一原因；
+3. `acceptTiming.Start(ctx)` 启动内核 accept 队列深度采样，协程由根 ctx 管理，优雅退出即止；
+4. `srv.ConnContext` / `srv.ConnState` 仍装配 M11 的 `NewIngressTimingHooks()`——本开关打开时**同样安装**连接 hooks（条件为 `latency_phases.enabled || accept_timing.enabled`），否则拿不到连接侧的窗口；
+5. 启动日志 `gateway_started` 新增字段 `accept_timing`，取值形如 `on(capacity=4096,backlog_sample_interval_ms=100)` / `off(accept_timing_disabled)`，避免「这次跑有没有开观测」只能靠猜。
+
+**未打开时**仍走 `srv.ListenAndServe()`，默认路径逐位不变。装配层不含任何排队、调度或转发逻辑：包装监听器只做计时。
+
+**2026-10-30 复核修正**：原文「TCP keepalive 显式复刻 `ListenAndServe` 内部的 3 分钟周期，避免观测开启即改变传输层行为」**与当前被测工具链不符，已删除**。核对 Go 1.27 的 `net/http` 源码：`ListenAndServe` 内部只是 `net.Listen("tcp", addr)` + `Serve(ln)`，已经没有 `tcpKeepAliveListener`，也不存在「3 分钟周期」；keepalive 由 `net.Listen` 的默认 `ListenConfig` 建立（实测 `TCP_KEEPIDLE` = 15 s）。包装层原先显式设置 3 分钟周期，等于把 keepalive idle 从 15 s 改成 180 s——这正是「观测开关改变传输行为」。现已移除该显式设置，实测包装路径与未包装路径的 `TCP_KEEPIDLE` 一致（M11 侧有对应测试钉住）。
+
+**观测开启不是零扰动**：每条连接会多若干次 `time.Now()` 取样、环形缓冲加锁与 `ConnContext`/`ConnState` 钩子调用；不得声称观测路径与默认路径逐位等价。HTTP/1 与明文 HTTP/2（`server.unencrypted_http2`）的支持范围不变；当前部署为明文 TCP，不提供 TLS。
+
+### 队列复检预算默认装配修复（2026-10-29）
+
+Mock 梯度证据 `tail-attribution-gradient-20261029`：配置 `max_wait_ms=2000` / `retry_interval_ms=1`，未配置 `max_redispatch_attempts`，140/160 RPS 的全部 503 分别为466/973条，均只有3次复检；失败排队P99分别15.42/164.55ms。M0 契约的未配置语义应按 `Config.EffectiveQueueMaxRedispatchAttempts()` 推导2001。
+
+修复前装配由 `routing.DefaultQueueConfig()` 起步，只在原始配置字段大于0时覆盖，因而保留旧默认3。独立控制 `tail-queue-budget-control-20261029` 显式写2001后，503排队P99约2020ms，验证非零配置接通。需求：在独立业务行为变更中按M0有效值装配，并验证未配置与显式3/2001三个分支；已修复：M12统一调用M0有效值getter后传入M7；未配置按窗口推导，显式3或2001原样保留。调大预算的控制组仍有14.35%整体失败，不能把更长等待当成性能修复。
+
 2026-10-29 装配 max_concurrent_dials；MISS预热完整继承语料的租户、模型版本、生成参数与Extra围栏，不再只传temperature。
 
 2026-10-14：正数 `server.http2_max_concurrent_streams` 映射 `http.Server.HTTP2.MaxConcurrentStreams`；0 不创建自定义 HTTP2Config，保留 Go 默认。明文 HTTP/2 开关仍独立由 `server.unencrypted_http2` 控制。
@@ -198,6 +222,10 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 
 ## 变更记录
 
+2026-10-29续：修复未配置复检预算时保留旧常数3的装配偏差；接通可选入口连接计时。
+
+2026-10-29：登记默认队列复检预算装配偏差及独立Mock对照证据；未修改M12实现。
+
 2026-10-14：映射 HTTP/2 单连接流上限，业务并发、HTTP/1、取消与流式响应超时契约不变。
 
 - 2026-10-13：将 M0 `weighted_tpot_max_ratio` / `weighted_inflight_max` 原样装配至 M7 的加权首字软预算，启动参数描述包含两项值；缺省 0 关闭。
@@ -235,3 +263,7 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 2026-10-09 装配补充：未设置 GOGC 时保留既有400默认；显式环境值交由 Go runtime。退出检查异步日志 Close 错误并写入 stderr，不静默忽略目标写入失败。
 
 2026-10-13：M0 `server.unencrypted_http2` 原样装配至HTTP Server.Protocols（保留HTTP/1）；`upstream.unencrypted_http2` 传入M3新构造，默认false保持旧协议。不绕过M11鉴权/策略/M7租约，也不改变M8参数。
+
+2026-10-30：装配 M11 的 Accept 返回前观测层。`metrics.accept_timing.enabled` 打开时由 M12 显式 `net.Listen` 并把监听器交给 M11 包装，改走 `srv.Serve`（`ListenAndServe` 内部自 listen，外部拿不到 Accept 之前的窗口）；同时装配 `NewIngressTimingHooks()`（条件为 `latency_phases.enabled || accept_timing.enabled`）并以根 ctx 启动内核 accept 队列采样。启动日志 `gateway_started` 新增 `accept_timing` 字段。未打开时仍走 `ListenAndServe`，默认路径逐位不变；本项只做观测装配，不改排队、调度、转发与超时。
+
+2026-10-30 复核：删除「TCP keepalive 显式复刻 `ListenAndServe` 内部的 3 分钟周期」的说法——Go 1.27 的 `net/http` 已无 `tcpKeepAliveListener`，`ListenAndServe` 内部只有 `net.Listen` + `Serve`；包装层原先的显式设置把 keepalive idle 从默认 15 s 改成 180 s，属于观测开关改变传输行为，现已移除（M11 侧改动，见 api.md）。同时明确：观测开启存在计时与同步开销，不是零扰动。

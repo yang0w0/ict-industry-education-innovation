@@ -250,6 +250,12 @@ type Sample struct {
 	DispatchLagNS             int64
 	ConnectionWaitObserved    bool
 	ConnectionWaitNS          int64
+	// ConnectionEstablishedUnixNS 是 TCP 建连完成的墙钟时刻（UnixNano）。
+	//
+	// 缺测时为 0 且 ConnectionEstablishedObserved 为 false——「没测到」
+	// 与「测到的 0」必须能区分。
+	ConnectionEstablishedObserved bool
+	ConnectionEstablishedUnixNS   int64
 	ClientTPOTState           string
 	GenerationState           string
 	Index                     int
@@ -295,8 +301,15 @@ type Sample struct {
 	PrepNS int64
 	// WroteRequestNS / FirstResponseHeaderNS 从 StartedAt 起算。
 	// 它们把“请求还没进网关”和“网关已经回了响应头”分开。
-	WroteRequestNS        int64
-	FirstResponseHeaderNS int64
+	WroteRequestNS                   int64
+	FirstResponseHeaderNS            int64
+	WroteRequestObserved             bool
+	FirstResponseHeaderObserved      bool
+	WroteRequestEvents               int
+	FirstResponseHeaderEvents        int
+	ResponseHeadersAvailableNS       int64
+	ResponseHeadersAvailableObserved bool
+	clientTrace                      *clientTraceState
 
 	// TraceIndex 是这条样本对应的轨迹序号（非轨迹模式恒为 0）。
 	// 它是两面配对的键：只有把"基线的第 i 条"和"网关的第 i 条"
@@ -2290,6 +2303,10 @@ func doRequestWith(
 	s.PrepNS = ready.Sub(start).Nanoseconds()
 	req.Header.Set("X-Client-Ready-Unix-Nano", strconv.FormatInt(ready.UnixNano(), 10))
 	resp, err := client.Do(req)
+	if resp != nil {
+		s.ResponseHeadersAvailableNS = time.Since(start).Nanoseconds()
+		s.ResponseHeadersAvailableObserved = true
+	}
 	if err != nil {
 		s.TotalElapsedNS = time.Since(start).Nanoseconds()
 		s.TotalMS = durationMS(time.Duration(s.TotalElapsedNS))

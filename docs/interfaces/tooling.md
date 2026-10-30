@@ -12,7 +12,7 @@
 | --- | --- |
 | `tools/live-demo/`、`tools/loadgen/live.go`、`tools/loadgen/live_test.go` | ✅ 本模块：实时三组演示工具与默认关闭的压测观测旁路 |
 | `tools/loadgen/main.go`、`tools/loadgen/trace.go`、`tools/loadgen/length.go`、`tools/loadgen/length_test.go`、`tools/loadgen/length-config.example.json` | ✅ 本模块（`length.go` / `length_test.go` / `length-config.example.json` 补登记于 2026-09-26：混合输出长度档位与它的单测、档位表示例） |
-| `tools/loadgen/connection_warm.go`、`connection_warm_test.go`、`trace_bounded_test.go`、`run-exact-comparison.py` | ✅ 本模块（2026-10-10：连接准备、有界轨迹派发回归与精确缓存对照） |
+| `tools/loadgen/protocol.go`、`protocol_timing_test.go`、`tools/loadgen/connection_warm.go`、`connection_warm_test.go`、`trace_bounded_test.go`、`run-exact-comparison.py` | ✅ 本模块（2026-10-10：连接准备、有界轨迹派发回归与精确缓存对照） |
 | `tools/baseline/main.go` | ✅ 本模块 |
 | `tools/documents/`（含 `templates/`、`requirements.txt`） | ✅ 本模块 |
 | `tools/semantic-dataset/` | ✅ 本模块（语义缓存验收数据集的生成、校验与余弦分析；不参与网关运行时） |
@@ -32,6 +32,14 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+### 客户端与网关首正文窗口边界（2026-10-29）
+
+证据 `tail-attribution-gradient-20261029` 的120/140/160 RPS，同请求客户端首正文耗时减网关 `first_visible_ttft_ms` 的差值P99约6.04/7.02/9.15秒。它不是两个分位数相减，也不是跨进程绝对时钟相减，但两端计时边界不同，不能归成Mock阶段或纯网关开销。成功请求的客户端GetConn/GotConn等待不足以解释该缺口。
+
+已接通（2026-10-29续）：保留原CSV前60列顺序，在末尾追加 `request_prep_observed/request_prep_elapsed_ns`、`request_written_observed/request_written_elapsed_ns/request_write_events`、`first_response_byte_observed/first_response_byte_elapsed_ns/first_response_byte_events`、`response_headers_available_observed/response_headers_available_elapsed_ns`。响应头可用事件在client.Do返回非nil response时记录，含返回前客户端策略/调度，不声称是头部最后字节到达的精确时刻。elapsed值均从原StartedAt的本地单调时钟起算；缺测为空，观测零为0。写出事件计所有WroteRequest回调，只有无错误回调标记完整写出；first_response_byte是httptrace首响应字节事件，不声称响应头已读完。多个事件保留计数，不能把不同尝试或1xx事件拼成单窗口。回调写私有状态，收尾封存快照，迟到回调不得修改已发布样本。
+
+原PrepNS/WroteRequestNS/FirstResponseHeaderNS打点已经存在，本次补导出和测量资格，未改计时起点、请求或重试。重复回调不再覆盖首个事件，次数另报。新拆账只在观测完整、事件唯一且顺序适用时计算局部阶段；不跨进程绝对时钟相减。
 
 2026-10-29 修正：last_content_elapsed_ns记录所有已观测正文的真实末次事件，包括HIT/MERGED。generation_state/client_tpot_state既有模型生成资格不变；外部全量交付TPOT用原始首末事件和usage单独计算，单事件可为0，缺测不得填0。发送窗口在HTTP worker取出排队任务后再次检查，过期未派发保留outside_send_window。
 
@@ -467,7 +475,7 @@ loadgen -trace-out <artifacts>/trace-mixlen-formal-r1.jsonl \
 | --- | --- |
 | `first_visible_content_ttft_ms` | 首个含非空 assistant `delta.content` / `message.content` 的帧相对请求开始时刻（毫秒）。role、响应头及空内容帧不算；非流式响应以正文完整可见时刻记录。与 `ttft_ms` 首数据帧口径分别统计。 |
 
-**追加列（2026-09-29，4 列，追加在当时既有列之后；当时共 33 列，M14 当前共 60 列）**：
+**追加列（2026-09-29，4 列，追加在当时既有列之后；当时共 33 列，M14 当前共 70 列）**：
 
 | 列 | 说明 |
 | --- | --- |
@@ -478,7 +486,7 @@ loadgen -trace-out <artifacts>/trace-mixlen-formal-r1.jsonl \
 | `mock_decode_tpot_ms` | 实际 Mock TPOT：完整 `mock_decode_v1` 的 `decode_wall_ms / output_work_units`，单位 `ms/mock_output_work_unit`；不成立或缺诊断时不进入分布 |
 | `mock_decode_diagnostic_present` | 是否有和 usage 输出工作量相符的完整 Mock decode 诊断 |
 | `first_visible_ttft_upper_bound` | 同计时刻可见事件的旧保守上界标记；新增原始事件字段保留实际零值 |
-| `tool_schema`、`run_id`、`target_url` | `loadgen_m14_v1`、运行关联身份、逐请求静态目标 |
+| `tool_schema`、`run_id`、`target_url` | `loadgen_m14_v2`、运行关联身份、逐请求静态目标 |
 | `scheduled_at`、`client_attempts` | 计划墙钟审计时间、客户端 Do 调用次数 |
 | `backend_attempts_known`、`backend_attempts` | 固定 false 与空值；不是一次后端调用 |
 | `request_state` | completed / failed / request_timeout / run_cancelled / not_dispatched_cancelled |
@@ -486,6 +494,7 @@ loadgen -trace-out <artifacts>/trace-mixlen-formal-r1.jsonl \
 | `usage_observed`、`output_units_valid`、`response_complete` | usage 事件、输出单位资格、响应读取/终止完整性 |
 | `first_frame_elapsed_ns`、`first_content_elapsed_ns` | 单调时钟原始事件耗时；未观察为空，观察到零写 0 |
 | `connection_wait_observed`、`connection_wait_ns` | 客户端 GetConn/GotConn 区间是否可测及纳秒累计值 |
+| `connection_established_observed`、`connection_established_unix_ns` | **客户端 `Dial` 成功返回后的时间戳**是否可测及其墙钟 Unix 纳秒值。取值点是 `net.Dialer.DialContext` 成功返回**之后**，因此**不能**当作服务端连接进入 accept 队列的精确时刻——服务端可能在客户端记录该时间戳之前就已经 Accept 完这条连接。与服务端 `gateway_accept_return_unix_ns` 相减得到的是「客户端 Dial 返回后取样时刻到服务端 Accept 返回取样时刻的**跨进程墙钟差**」，只作**辅助代理量**：不是内核 accept 队列驻留时间的直接测量，不是严格非负的时长，也不具备同进程单调时间间隔的保证。连接被复用时取的是**该连接自己**的建连时刻，不是本次请求的时刻。缺测时留空且观察标记为 false，不写 0 |
 | `client_tpot_state`、`generation_state` | valid / missing / not_applicable，不代替正确性和完成门禁 |
 | `client_tpot_valid_ms`、`mock_decode_valid_ms_per_work_unit` | 有效值保留精度；missing/不适用留空，单位分别为 usage 单位与 Mock work unit |
 | `last_content_elapsed_ns`、`total_elapsed_ns`、`dispatch_lag_ns` | 最末正文、客户端总耗时、计划到实际执行差值的原始纳秒；不适用/未派发为空 |
@@ -823,6 +832,10 @@ go run ./tools/structurecheck -root <绝对路径>
 
 ## 变更记录
 
+2026-10-29续：追加10列客户端时序及观察资格；事件回调封存，旧60列和请求行为保持。
+
+2026-10-29：登记客户端/网关首正文边界缺口的后续观测需求；未修改M14采样实现。
+
 2026-10-29：新增 `tools/cache-hit-audit/`（缓存命中归因）。只读读取实验目录下的 `warm.jsonl`、`measured.jsonl` 与逐请求 CSV，区分 L3 语义误命中与 L2 精确命中，并核对 NEW 命中的输入文本是否出现在预热阶段，用于判定「误命中」是缓存正确性缺陷还是预热/计量输入池重叠。只读不改写实验产物，不 import `internal/*`，不改变网关运行时与压测口径。
 
 2026-10-15：补充逐轮性能目标及设备限定复验状态；已知后续失败使当前配置回到待复验，历史有效结果和失败结果均保留。
@@ -918,3 +931,7 @@ go run ./tools/structurecheck -root <绝对路径>
 2026-10-13：loadgen新增 `-dial-concurrency`，默认128，0取同一默认，范围0..4096；只限制同时创建TCP连接，不限制复用或既有4096连接总上限。Run与Trace均生效，manifest登记实际 `http_max_concurrent_dials`，排队拨号尊重取消，计时窗口/TTFT/TPOT/失败样本定义保持。验证器 `--rounds 1..3` 逐轮复用相同冻结输入和独立缓存，偶数轮反转组序，任何一轮失败即报失败，全部自有进程最终清理。
 
 2026-10-13：新增可选 `loadgen -http2`（默认false）使用明文HTTP/2，目标须支持；manifest登记 `unencrypted_http2`。live-demo `--http2/--no-http2` 同时配置三组接入、上游和Mock协议，plan/backend参数记录，所有组一致。`--go-procs 0..64`（0继承环境）、`--connection-warm 0..4096`、`--log-level` 可探索本轮资源；plan记录实际值。HTTP/2的health预热计数是请求数，不承诺相同数量TCP连接；预热位于回放计时之前，各组同数。降低请求告警级别不删除CSV失败、无效输出、命中/指纹检查。源文件SHA256也改为流式读取，摘要字节不变。
+
+2026-10-30：CSV 协议版本 `loadgen_m14_v1` → `loadgen_m14_v2`，**尾部追加**两列 `connection_established_observed` / `connection_established_unix_ns`：记录 TCP 建连完成的墙钟时刻（Unix 纳秒）。实现方式是把该时刻挂在**连接对象**上（拨号成功后立即取），由 `GotConn` 读取**本次实际使用的那条连接**携带的时刻——不挂在 `DialConn` 回调上，因为一次拨号可能服务于另一个请求、连接也可能被复用。用途：与服务端 M11 的 `gateway_accept_return_unix_ns` 配对。既有列的顺序与语义逐字未变（`protocolCSVHeader` 的历史前缀断言仍然成立），缺测留空且观察标记为 false，不以 0 冒充缺测。该列是**跨进程墙钟**，只作辅助代理量，不得当作同进程因果证据。
+
+2026-10-30 复核（口径改述）：`connection_established_unix_ns` 的准确口径是「**客户端 `Dial` 成功返回后的时间戳**」，不是「连接进入内核 accept 队列的时刻」。与之配对得到的量改述为「客户端 Dial 返回后取样时刻到服务端 Accept 返回取样时刻的跨进程墙钟差」，**不得**称为内核队列驻留时间的直接测量，也不得写成严格非负的时长。配对规则与统计口径：按 `request_id` 配对；服务端只在**连接的首个请求**上写 Accept 侧字段，故配对是**连接级**（配对数 ≠ 请求数）；**负差必须保留**（不截断为零、不删除），报告时给出总配对数、正差数、零差数、负差数与有符号分位数；**缺测与测得零值分开**。M14 新增 `tests/tail-opt/pair_accept_window.py`（重算与身份自检）与 `tests/tail-opt/test_accept_pairing.py`（统计回归）。

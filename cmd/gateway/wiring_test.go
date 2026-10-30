@@ -20,6 +20,31 @@ import (
 	"maas-smart-gateway/internal/routing"
 )
 
+func TestQueueRedispatchBudgetUsesEffectiveConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		wait, interval, explicit int
+		want                     int
+	}{
+		{"omitted", 0, 0, 0, 41},
+		{"one-ms", 2000, 1, 0, 2001},
+		{"rounded", 101, 10, 0, 12},
+		{"legacy-explicit", 2000, 1, 3, 3},
+		{"explicit-budget", 2000, 1, 2001, 2001},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Routing.Queue.Enabled = true
+			cfg.Routing.Queue.MaxWaitMS = tc.wait
+			cfg.Routing.Queue.RetryIntervalMS = tc.interval
+			cfg.Routing.Queue.MaxRedispatchAttempts = tc.explicit
+			if got := gatewayQueueConfig(cfg).MaxRedispatchAttempts; got != tc.want {
+				t.Fatalf("effective redispatch budget = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 // 冻结字面量：M0 的 `config/config.example.yaml` 与 M8 的 `DefaultSemanticTuning()`
 // 共同声明的生效默认值。
 //

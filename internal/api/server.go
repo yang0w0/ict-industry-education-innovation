@@ -145,6 +145,13 @@ type Server struct {
 	// missTail 只收未命中请求。
 	phaseStats *phaseStats
 
+	// acceptTiming 是 Accept 返回之前的入口观测层。为 nil 表示未启用。
+	//
+	// 与 phaseStats 分开：phaseStats 观测**请求**在网关内的时间构成，
+	// acceptTiming 观测**连接**在被应用取走之前的窗口——
+	// 后者不要求连接上真的发生过请求。
+	acceptTiming *AcceptTiming
+
 	// configPath 是启动时使用的配置文件路径，供 /admin/reload 热加载模型拓扑。
 	//
 	// 为什么不放在 New 的参数里：多数调用方（例如单元测试）并不需要
@@ -177,8 +184,20 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 	if cfg.Metrics.LatencyPhases.Enabled {
 		s.phaseStats = newPhaseStats(cfg.Metrics.LatencyPhases.Capacity, cfg.Metrics.LatencyPhases.SlowFraction)
 	}
+	if cfg.Metrics.AcceptTiming.Enabled {
+		s.acceptTiming = NewAcceptTiming(
+			cfg.Metrics.AcceptTiming.EffectiveCapacity(),
+			cfg.Metrics.AcceptTiming.EffectiveBacklogSampleInterval(),
+		)
+	}
 	return s
 }
+
+// AcceptTiming 返回 Accept 前窗口观测器（未启用时返回 nil）。
+//
+// 由 M12 装配到监听器上：监听器必须由装配层创建并交给 http.Server.Serve，
+// 否则拿不到「Accept 返回之前」的那段窗口。
+func (s *Server) AcceptTiming() *AcceptTiming { return s.acceptTiming }
 
 // EnableScheduler 启用 P1 的两阶段动态调度，替代 P0 的加权轮询。
 //
@@ -253,6 +272,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/debug/cache", s.handleDebugCache)
 	mux.HandleFunc("/debug/miss-tail", s.handleMissTail)
 	mux.HandleFunc("/debug/latency-phases", s.handleLatencyPhases)
+	mux.HandleFunc("/debug/accept-timing", s.handleAcceptTiming)
 	mux.HandleFunc("/debug/pressure", s.handlePressure)
 	// The fixture route is present only for explicitly opted-in, loopback test
 	// instances. It is never enabled by normal Gateway configuration.
@@ -495,6 +515,14 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 挂在 fields 上而不是层层传参，是因为请求路径上已经有十几处在传递
 	// fields；再加一个参数会让每一次函数签名变更都变成破坏性改动。
 	// 该键在 logAccess 里被取出并删除，不会进入访问日志。
+	//
+	// observeIngressTiming 负责写「连接侧」的入口窗口字段
+	// （active→handler、accept→active 以及 Accept 侧字段）。
+	// 它内部对「没有安装连接 hooks」是空操作，因此单独打开
+	// Accept 前观测（latency_phases 关闭）时也能拿到那组字段。
+	if s.phaseStats != nil || s.acceptTiming != nil {
+		observeIngressTiming(r, start, fields)
+	}
 	if s.phaseStats != nil {
 		fields[phaseTimelineField] = newPhaseTimeline(start)
 	}

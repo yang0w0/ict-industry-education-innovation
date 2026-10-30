@@ -25,6 +25,68 @@
 
 ## 对外接口
 
+2026-10-30 发布整理：`run_baseline_ledger.py` 的冻结输入、默认输出与活动目录标记统一相对 `MAAS_GATEWAY_ARTIFACTS_ROOT` 解析；未设置时使用仓库父目录，移除机器专属盘符。历史输入校验哈希和实验参数不变。
+
+### 队列装配与边界观测验证（2026-10-29续）
+
+`python tests/tail-opt/verify_boundary.py --source <新二进制及冻结轨迹目录> --out <全新目录>`：先以单节点单槽、200ms/1ms的受控HTTP夹具核对未配置、显式3、显式201三种复检预算；压力请求仅用于占槽，明确由夹具终止，不混入性能分母。随后复用冻结Mock参数和请求内容，以新gateway/loadgen做10000条、160 RPS独立诊断，保存原始CSV/日志和哈希。非3预算必须尊重有效等待窗口，显式3保留提前耗尽行为。
+
+客户端新增10列事件、服务器HTTP/1入口事件按覆盖率分报；客户端五段仅在同请求、单事件、顺序适用时闭合，旧CSV保持缺测。不同进程绝对时钟不相减，客户端/网关差额仍不是纯网关开销。
+
+`verify_boundary.py --queue-attempts 3 --skip-budget-checks` 可在相同新二进制上保留旧行为作独立对照；每组配置/轨迹/结果单独保存，不合并样本。`run_all_isolated.py --binaries <目录> --out <新目录>` 使用自有Mock9001/9002/9003及临时网关端口，基于nogate内存配置并限定可信loopback代理；端口被占用即拒绝，不停止外部服务。仅调用原run-all.ps1，不更改系统执行策略；签名策略阻止时保留原始失败记录。
+
+
+### 稳定区间矩阵与 TPOT 敏感性探针（2026-10-29续）
+
+- `python tests/tail-opt/run_stability_matrix.py --source <含 measured.jsonl 与 warm.jsonl 的冻结目录> --binaries <含 gateway/mock/loadgen.exe 的目录> --out <全新目录> --rates 120,140,150,160 --rounds 3 --count 10000 --arm first_token`：固定开环回放矩阵。每组自建四个 Mock 与一个网关进程，复用同一冻结预热轨迹，按确定 `at_ms` 完整回放，不使用 `trace-send-for` 闭环发送窗口；客户端并发、连接准备、拨号并发与截止时间对所有组固定不变。档位顺序按轮轮换以减小时间顺序偏差。`--arm` 只改一个路由键（`first_token` / `weighted_cost` / `capacity_aware` / `round_robin`），其余配置由冻结基线派生，不改 Mock 物理延迟、不改后端参数、不改资源总量。`--exploratory` 标记小样本探索档。
+- 协议在第一组启动前冻结：`protocol.json` 记二进制与脚本 SHA-256、`go version -m` 构建信息、Git commit **与 dirty 状态及工作区补丁哈希**、轨迹与预热哈希、生成的逐档轨迹哈希、配置语义哈希、Mock 与网关完整启动参数、预热/输出预算/并发/截止时间/到达方式、GOMAXPROCS、组序、重复次数与预定判据。哈希不事后补写。
+- `python tests/tail-opt/analyze_stability.py <目录> --label STABILITY`：逐轮复核 offered、成功、有效 TPOT 样本数、`status=0` 传输失败、HTTP 429、HTTP 503、已收到 HTTP 200 但不完整、客户端截止超时、可见应用层重试、队列选点复检次数、TTFT／客户端 TPOT／Mock 完整 decode TPOT、派发滞后、事件覆盖率、每节点在途与槽占比与后端等待、成功与失败请求各自的网关排队分布。分位数为 nearest-rank，各轮分开报告，不合并样本重算 P99。503 不自动算超时，status=0 不算容量拒绝。
+- 尾部排队比例的唯一定义：在每个请求内先算 `queue_wait / 该请求自己的客户端 TTFT`，再对最慢 ceil(N×1%) 个成功请求求均值；禁止用尾部 `queue_wait` 均值除以全体 P99 代替该比例或推导优化上限。
+- `python tests/tail-opt/compact_evidence.py <轮次目录>`：每轮结束后就地折叠日志。网关访问日志每请求重复的完整选点证据（逐候选打分与逐字段信号转储）折成分析实际读取的标量，被选候选保留完整字段、其余候选保留摘要；Mock 阶段日志只留阶段计时与曲线参数。**失败请求与任何请求行都不被删除**，客户端 CSV 原样保留。折叠前后的分析结果必须逐字段一致。
+- `tpot_sensitivity` 由 Mock 自身 `decode_sleep_sum_ms` 反推生效在途：持平段（在途≤阈值）只给上界，封顶段只给下界，线性段可反推精确在途。Mock 曲线用的是**全请求在途**，不是 decode batch size；墙钟 TPOT 另含调度与 sleep 偏差，不能把配置值当测量值。
+
+### 网关运行时诊断与入口窗口分解（2026-10-30）
+
+- `python tests/tail-opt/diagnose_gateway_runtime.py <证据目录> [--out <json>] [--markdown <md>] [--group <组名>]`：只读重算，不改任何既有证据。逐组给出 offered／成功／失败分类账、尾部（最慢 ceil(N×1%) 个成功请求，按客户端 TTFT 排序）的客户端单调时钟窗口分解（`prep`／`conn_wait`＝GetConn→GotConn／写请求段／`server_think`＝写完→首字节）与网关侧窗口（`ingress_ms`、`accept→active`、`active→handler`、网关排队）、尾部"连接首请求"占比，以及 `status=0` 的**错误文本分类**。分位数一律用 nearest-rank 比例（0.50／0.95／0.99），缺测与测得零值分开呈现。
+- `python tests/tail-opt/run_gateway_diagnosis.py --out <全新目录> --binaries <目录> --trace <冻结轨迹> --warm <冻结预热> [--rate 120] [--rounds N] [--count 10000] [--gateway-gomaxprocs 1] [--admin-key <管理密钥>] [--profile none|cpu|trace|goroutine] [--profile-delay S] [--profile-seconds S] [--profile-repeats N] [--trim-log] [--enable-accept-timing] [--accept-timing-capacity N] [--accept-timing-backlog-ms N]`：复现/诊断运行器。与稳定区间矩阵同一协议（自建四个 Mock 与一个网关、复用同一冻结预热、开环定速回放、客户端并发 4096／拨号并发 128／连接预热 0／截止 30 s），差异有三处且都显式：**原地复用冻结轨迹**（不重新生成、不复制）、可注入 `auth.admin_api_keys`（项目既有的 `/debug/pprof/*` 需要管理密钥）、可采集 pprof 产物。CPU profile 与 runtime trace **不同时开启**。`--trim-log` 把网关访问日志就地精简为逐请求必要字段并记录每请求原始日志字节数。`--enable-accept-timing` 打开网关侧的 Accept 前观测层（写进本轮 `gateway.json`，属**显式实验变量**，不开时配置与冻结配置逐位一致），并在每轮结束时抓取 `GET /debug/accept-timing` 存档为 `accept-timing.json`。
+- `python tests/tail-opt/compact_for_report.py <轮次目录>`：日志精简。保留逐请求身份、分段计时、状态与每请求原始访问日志字节数；**不删除任何请求行**，失败请求与失败分类同样保留。
+- `python -m unittest discover -s tests/tail-opt -p test_gateway_runtime_diagnosis.py -v`：统计回归，不启动服务。钉住分位数比例语义、缺测与零值分离、传输失败分类（未识别文本保持 `unknown`）、尾部定义（失败请求不进尾部）、客户端窗口可加性。
+- 该组工具**只做诊断**：除显式的 `--enable-accept-timing` 实验变量（它只打开观测层，不改排队、调度、转发与超时）外，不改网关、Mock 或 loadgen 行为，不进入默认 `run-all.ps1`，不代表真实推理引擎性能或正式 50/30 验收。诊断轮次的结论以 `docs/experiments/gateway-runtime-diagnosis-20261030.md` 为准。
+
+#### 诊断 runner 数量契约与有限复现（2026-10-30续）
+
+- `--count` 是完整冻结轨迹的**预期有效请求数断言**，不截断轨迹。启动任何服务或创建证据目录前，校验非空 JSONL、唯一正整数 `i`、非负单调 `at_ms`、无 measured warmup、数量及 `--rate` 与轨迹到达计划一致；不匹配即非零退出。`--rounds` 范围 1..3，其余数量/速率/预算必须为有效正值。超时预算独立于数量限制。
+- 每轮 `request-audit.json` 分报 `planned_requests`、原始 CSV 非预热行数、`actual_dispatched`（`client_attempts>0`）、终态数、完整成功数、唯一 request ID/trace index、缺失/多余身份。失败请求仍入请求账；漏派发、重复身份或未终结导致非零退出并保留证据，不能将短派发称为成功。`run.json` 同步保存计划数和实际数。
+- 第一轮前冻结 `protocol.json`：二进制 SHA/Go 构建信息、脚本 SHA、Git dirty/补丁哈希、原地复用轨迹/预热 SHA、预分配各轮端口、完整启动参数（密钥脱敏）、配置语义哈希、环境及顺序/停止条件。`--admin-key-env <变量名>` 从环境读取密钥；配置文件使用环境占位符，协议不保存密钥值。
+- `--compact-stream` 是显式 I/O 实验变量：进程仍构造原日志，runner 将 stdout/stderr 经管道逐行转成精简 JSON，保留全部请求/Mock 阶段记录、必要计时与失败字段、原始字节数及行数审计，不留正文与重复候选转储。它与历史直接文件输出的背压条件不同，不能声称观测零扰动或历史条件逐位一致。
+- `--record-host` 只读登记 Windows/CPU/内存、动态端口范围、每轮前后 TCP 状态和相关进程；运行中每秒抓取网关累计 CPU、每5秒汇总 TCP 状态。命令失败记 unavailable，不改系统配置。`--disk-budget-mib`（默认128）超限停止自有进程并保留产物；不得删除旧证据。
+- `--capture-on-anomaly` 要求 `--compact-stream --profile none`；每轮首次观察到连接首请求的 `ingress_ms>=1000` 只触发诊断采样（2秒 runtime trace 后一份 goroutine 快照，每份上限16 MiB），**不是异常根因判定**。自动采样使用进程环境注入的临时管理密钥；不与 CPU profile 并发。运行后以同请求、唯一有序客户端事件核对写完到首字节长等待及客户端/handler TTFT 差；若只能事后发现，必须标注缺少同期证据。采样窗口成绩不作验收。
+- `runtime_evidence.py` 提供轨迹断言、请求审计、环境采样和精简输出接收器；`python -m unittest discover -s tests/tail-opt -p test_runtime_runner.py -v` 不启动服务，覆盖启动前拒绝、完整回放、漏派发/重复身份、终态失败保留及日志接收器。
+- `python tests/tail-opt/analyze_runtime_reproduction.py <复现目录>`：只读冻结轨迹/逐请求 CSV/精简网关与 Mock 日志/运行时样本，复算请求审计并与原运行账核对，生成 `reproduction-audit.json`。按同请求、唯一且有序的客户端写入/首字节事件核对长等待；保留有符号 Dial→Accept 墙钟代理量和缺测，逐轮展示失败、分段、TPOT、节点在途/等待与 CPU/TCP 采样；有采样时列出窗口及重叠请求。不合并轮次重算 P99，不从正常样本推出异常根因已排除。测试入口为 `test_runtime_reproduction_analysis.py`。
+
+#### 网关输出接收方式同期对照（2026-10-30续）
+
+- `python tests/tail-opt/run_gateway_output_control.py --out <全新目录> --binaries <已核验目录> --trace <原120RPS轨迹> --warm <原预热轨迹> --size-reference <既有复现目录>` 复用同一个 `run_gateway_diagnosis.run_group`。历史数据只用于磁盘体量估算，不作同期对照。唯一变量是网关 stdout/stderr：A 经 PIPE 用同进程接收线程逐行精简，B 直接重定向至文件；Mock 两臂均为精简管道，loadgen 均为文件。生产日志构造/级别/证据开关、并发、资源、Mock、观测和采样均不变。
+- runner 新增 `--gateway-output pipe|direct`（须配 `--compact-stream` 固定 Mock 输出）和 `--temporary-peak-mib`。两臂均等待回放完成，向自有网关进程组发 CTRL_BREAK（Go 映射 SIGINT），等待退出<=15秒、关闭句柄并排空接收器，再统一精简/核验；优雅退出未确认、接收异常、部分行/非法JSON、身份或日志覆盖失败均使组无效，不静默重跑。B 测量期间不解析文件、不额外 flush/fsync/tee；结束后流式生成小型精简表示替换原日志，不创建备份。两种路径使用同一 `compact_line` 转换，保留全部正常/失败请求行和原字节数。
+- 第一臂前冻结两臂/最多六臂的计划、版本、配置、顺序及规则：A1→B1 都无异常则停止；否则 B2→A2，若两对异常分布重复则停止，不一致才允许 A3→B3。每臂计划10000、120 RPS、GOMAXPROCS=1，完整回放。异常仍按具体传输错误、503/截止/不完整及上一轮同请求长等待判据分列；设施错误/预算中止单独记录。
+- 留存<=128 MiB、临时逻辑文件峰值<=512 MiB；启动前参考历史输出体量并按150%估算，预留下一臂留存及运行中32 MiB安全余量。每秒采样总文件大小及 runner `process_time` / 网关接收线程 `thread_time`，与既有网关累计CPU、TCP/节点采样同时保留；直接文件关闭后、替换前再核对逻辑峰值。CPU不含B的测后精简开销，另列其值。输出吞吐/模式差异不是背压的直接测量。预算中止与部分请求数据留存，不能写成完成组。
+- 每臂 `output-finalization.json` / `compact-stream-audit.json` 保存退出、排空、完整行数、原字节数/留存字节及接收错误；`output-integrity.json` 核对正常/失败账、网关及Mock覆盖和重复；`arm-analysis.json` 独立复算指标。`test_gateway_output_control.py` 用微型子进程覆盖两种模式字段等价、停服前禁止精简、接收错误/截断传播、Windows定向信号和预注册停止规则。
+
+### 固定全冷归因纠偏与开环对照（2026-10-29）
+
+- `python tests/tail-opt/analyze_baseline_ledger.py <source> --out <new-directory>`：只读原始三轮证据，使用全量访问日志和 CSV；新目录拒绝覆盖。无 `--out` 时写到 `<source>/corrected`。不再回写原报告或仓库文档。阶段均值/P99 仅作参考比值；输出逐请求配对正文窗口差值、覆盖率和边界误差，不输出因果 TPOT 残差。503 不自动算超时；队列复检与应用层可见重试分开统计。
+- `python tests/tail-opt/run_attribution.py --source <source> --stage comparison`：手工专项，启停自有 Mock/网关进程，默认每 arm 10000 请求、80 RPS、3 轮，三组顺序轮换。`--source` 含冻结 `bin/{gateway,mock,loadgen}.exe`、`measured.jsonl` 与 `warm.jsonl`。复用原二进制与 Mock 参数，按确定性 `at_ms` 完整开环回放，不使用闭环发送窗口；统一关闭连接预热。
+- `python tests/tail-opt/analyze_attribution.py <campaign-directory>`：复核完整或部分矩阵，输出 `ATTRIBUTION.md` 与 `attribution-audit.json`；同请求客户端/网关首正文窗口差值单列且不作因果归因；逐轮核对轨迹、请求身份、实际快慢落点、输入档交叉计数和客户端派发滞后。梯度诊断在请求内先计算 queue_wait/TTFT，再汇总尾部比例，避免把阶段均值/P99 冒充可加贡献。
+- `--stage gradient --rates 40,60,80,120,160`：独立负载梯度；`--stage pools`：独立 64/512 输出双峰，比较无分池、阈值 256 与分布中点 288。这两个阈值在该双峰上分类相同，第三组只能作为重复，不能伪称独立策略证据。固定成员各含一个快节点和一个慢节点。
+- `--stage queue-budget --rate 160 --rounds 1`：独立归因控制，只显式设置 `routing.queue.max_redispatch_attempts=2001`（对应 2000ms/1ms+1），其余保持固定；用于核对“未配置却实际只有3次复检”的默认装配缺口，不修改生产默认，也不替换原梯度。
+- `--stage pools-shared --rate 80 --rounds 1`：独立默认共享溢出控制，保持相同64/512测量轨迹、阈值256及成员/保留槽，仅把每池 overflow 设为 shared；与补充优先模式分开报告。
+- 双峰场景复用原预热轨迹（输出预算全部512），测量阶段再切换到64/512；因此包含请求类别切换和可能的池冷启动，不得单独声称稳态分池收益。各输出档另外报告完整Mock decode TPOT，避免短输出8单位聚合窗口偏差被误当成生成速度收益。
+- `--out` 使用全新目录；默认在 `MAAS_GATEWAY_ARTIFACTS_ROOT` 或项目父目录创建时间戳目录。产物含协议/脚本/二进制哈希、轨迹、逐请求 CSV、网关/Mock 日志、逐节点采样、测量后的 metrics.prom（抓取失败留错误记录）、状态与报告。失败保存 `failed` 状态并清理自有进程，不覆盖旧轮次。源目录与输出目录均在运行时解析为绝对路径，源码不写个人路径。
+- 直连 Mock 不回传 request ID，直连身份由 trace index 与固定目标保留；Mock 阶段日志不能逐请求连接，缺测明确展示，不填零。网关面与历史基线可按 request ID 配对。CSV 内 Mock decode 诊断与客户端请求同行。
+- `python -m unittest discover -s tests/tail-opt -p test_attribution.py -v`：统计回归，不启动服务。验证分位数不能直接相减归因、配对窗口边界、零值/缺测、503、prefill 下界与按实际容量/时间计算的节点槽占比。
+
+所有对照都报告失败、超时和客户端派发滞后；成功请求分位数有条件性，不能以丢弃失败来宣称达标。少于一万条的 arm 是探索性。它们不进入默认 `run-all.ps1`，不代表真实推理引擎性能或正式 50/30 验收。
+
 2026-10-29：run-all 的子脚本输出经 Out-Host 展示，Invoke-TestScript 仅返回退出码布尔值，避免非空输出数组把失败误判为通过。
 
 P3回归不要求异构动态路由在无共享前缀时强制均分；改为检查请求成功及共享前缀阶段真实的亲和目录命中增量。租户头测试需要显式可信本地代理夹具，Mock的model_name须与配置中的metrics_label_filters一致。
@@ -243,6 +305,18 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 越界时应怎么办：需要新增一个功能验证套件 → 在 `tests/` 加脚本**并**把它登记进 `run-all.ps1`（如果它无副作用、分钟级以内）或在本文档的「手工调用」表里登记（如果有副作用或耗时长）。需要给某模块补单元测试 → 那属于那个模块，读它的接口文档即可，不需要动本模块。
 
 ## 变更记录
+
+2026-10-30输出对照：增加网关独立输出模式及停服后排空/精简路径，Mock/loadgen 输出保持一致；新增同期配对入口 `run_gateway_output_control.py` 和针对性测试。协议在首臂前冻结，按A1/B1结果决定停止或预注册反序重复；严格区分设施无效、预算中止、未复现和性能修复，禁止复用历史A充当同期臂。
+
+2026-10-30续：修正 `run_gateway_diagnosis.py --count` 为完整轨迹数量断言并增加请求账硬审计；新增 `runtime_evidence.py` 与相关测试。有限复现前冻结命令/配置/版本及只读宿主环境，可显式启用管道精简接收、CPU/TCP 采样和异常信号触发短 trace；管道 I/O 条件变化、墙钟代理量及诊断采样均单独标注，不代表性能修复或 50/30 验收。
+
+2026-10-30：新增网关运行时诊断三件套（`diagnose_gateway_runtime.py` 只读重算入口窗口分解与失败分类、`run_gateway_diagnosis.py` 复现/诊断运行器、`compact_for_report.py` 日志就地精简并保留每请求原始日志字节数）与统计回归 `test_gateway_runtime_diagnosis.py`。用途：把"客户端 ready → 网关 handler 开始"这段跨进程墙钟差拆成客户端单调时钟窗口（连接获取/拨号、写请求、写完→首字节）与网关侧窗口（`Accept`→解析、解析→handler），并按错误文本而非猜测给 `status=0` 分类。诊断运行器与矩阵同协议，差异显式：原地复用冻结轨迹、可注入管理密钥以启用既有 `/debug/pprof/*`、CPU profile 与 runtime trace 不同时开启。本组工具只做诊断，不进入默认回归。
+
+2026-10-29续二：新增固定开环稳定区间矩阵（`run_stability_matrix.py`）、逐轮审计与 TPOT 敏感性反推（`analyze_stability.py`）和每轮就地证据折叠（`compact_evidence.py`）。矩阵在第一组启动前冻结二进制/脚本/轨迹/配置/组序哈希与预定判据，档位顺序按轮轮换；尾部排队比例只在请求内计算后取尾部均值；Mock 曲线敏感性由其自身 decode 睡眠反推生效在途，持平段与封顶段只给上下界。
+
+2026-10-29续：新增队列默认值进程级验证与客户端/入口计时诊断；原冻结基线不覆盖。
+
+2026-10-29：新增固定全冷归因纠偏与固定开环三组对照入口；撤回分位数差值因果归因，补充正文窗口配对、每节点槽占比、失败/身份审计与手工专项边界。
 
 | 日期 | 变更 |
 | --- | --- |

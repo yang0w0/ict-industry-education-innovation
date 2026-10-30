@@ -10,6 +10,29 @@
 
 ### Added
 
+- **Accept 返回之前的入口观测层**（`metrics.accept_timing`，默认关闭）：测量「本次 `Accept()`
+  调用耗时」「相邻两次 Accept 返回取样之间的间隔」「Accept 返回到 Serve 接收循环调用
+  ConnContext 之间的间隔」三段可观测窗口。访问日志新增 `gateway_accept_wait_ns`
+  （Accept 调用在包装层测得的历时）、`gateway_accept_gap_ns`（相邻两次 Accept 返回取样间隔）、
+  `gateway_accept_to_connctx_ns`（Accept 返回 → 接收循环同步调用 ConnContext）、
+  `gateway_accept_return_to_active_ns`（Accept 返回 → 首次 StateActive）与
+  `gateway_accept_return_unix_ns`（Accept 返回墙钟，仅供跨进程辅助比对），均只记在连接的
+  第一个请求上。新增只读端点 `GET /debug/accept-timing`，给出三组分位数与内核 accept
+  队列深度（Linux 读 `/proc/net/tcp`，不支持的平台显式报 `supported=false`，与「队列真的
+  是空的」区分开）。既有 `gateway_active_to_handler_ns` / `gateway_accept_to_active_ns`
+  语义不变；关闭时默认路径逐位不变。本项是**观测层**，不改变排队、调度、转发与超时。
+  依据 `docs/experiments/gateway-runtime-diagnosis-20261030.md`：既有 `ConnContext` 打点
+  发生在应用拿到连接之后，量不到 Accept 调用本身的窗口。
+
+- **压测协议 `loadgen_m14_v1` → `loadgen_m14_v2`**：CSV 尾部追加
+  `connection_established_observed` / `connection_established_unix_ns` 两列，记录**客户端
+  `Dial` 成功返回后**的墙钟取样时刻。实现上把该时刻挂在**连接对象**上，由 `GotConn` 读取
+  本次实际使用的那条连接携带的时刻（不挂在 `DialConn` 回调上，因为一次拨号可能服务于
+  另一个请求、连接也可能被复用）。用途是与网关的 `gateway_accept_return_unix_ns` 配对，
+  得到「客户端 Dial 返回后取样时刻到服务端 Accept 返回取样时刻的跨进程墙钟差」——
+  只作辅助代理量，不是内核 accept 队列驻留时间的直接测量。既有列的顺序与语义逐字未变，
+  缺测留空且观察标记为 false。
+
 - **请求级 TTFT/TPOT 分段归因**（`metrics.latency_phases`，默认关闭）：把一条请求在网关内
   经历的时间拆成可比较的若干段，产出访问日志字段 `phase_segments` 与只读端点
   `GET /debug/latency-phases`。TTFT 的可加构成与 `upstream_headers` 的内部构成分开列，
@@ -28,6 +51,44 @@
 - 尾延迟消融脚本在**所有**组开启分段插桩，使各组的"慢在哪一段"可比；
   每组证据目录新增 `latency-phases.json`。
 - 记录方式与结论见 `docs/experiments/latency-phases-and-pools-20261029.md`。
+
+### 修正
+
+- **撤回三条错误的 Accept 观测结论**：依据当前被测工具链 Go 1.27 的 `net/http`
+  `(*Server).Serve` 接收循环源码，`ConnContext` 是在 `Accept` 返回之后**同步**调用的
+  （顺序：`Accept` → `ConnContext` → `newConn`/`StateNew` → `go c.serve`）。因此删除
+  「`ConnContext` 在新建的连接 goroutine 里被调用」「`gateway_accept_to_connctx_ns`
+  测量连接 goroutine 的调度」「该指标接近零因此排除了连接 goroutine 调度延迟」三条结论；
+  「连接 goroutine 的调度等待」在当前打点下**未测**。代码注释、`Snapshot` 的 `semantics`
+  与 `docs/interfaces/api.md` 三处同步修正。
+
+- **收紧 `gateway_accept_wait_ns` / `gateway_accept_gap_ns` 的推断**：前者只表示包装层
+  测得的 Accept 调用历时（可能含等待连接、系统调用返回与调度因素，不得仅凭它大就断言
+  「连接尚未到达」），后者只表示相邻两次 Accept 返回取样之间的间隔（不得单独区分
+  「应用繁忙」与「内核队列积压」）。
+
+- **改述客户端时间戳与配对量的名称**：`connection_established_unix_ns` 是「客户端 `Dial`
+  成功返回后的时间戳」；与服务端 Accept 返回时刻相减得到的是「客户端 Dial 返回后取样时刻
+  到服务端 Accept 返回取样时刻的跨进程墙钟差」，仅作辅助代理量——不是内核队列驻留时间的
+  直接测量，不是严格非负的时长，也不具备同进程单调时间间隔的保证。分析口径：保留正差/
+  零差/负差（不截断、不删除负样本），缺测与测得零值分开，配对按 `request_id` 且为
+  **连接级**（一条连接只贡献一对）。原始轨迹重算：总配对 1857、正差 218、零差 1625、
+  负差 14，有符号分位数（最近秩）P50 0.000 / P90 0.508 / P99 24.317 / 最小 −11.792 /
+  最大 192.980 / 均值 1.311 ms；旧脚本**未**截断负差，新旧数值差别只来自分位数方法。
+
+- **修复观测开关引入的传输行为差异**（此前未被发现的实际差异）：
+  ① 移除包装层显式设置的 3 分钟 TCP keepalive 周期——Go 1.27 的 `net/http` 早已没有
+  `tcpKeepAliveListener`，`ListenAndServe` 内部只是 `net.Listen` + `Serve`，keepalive 由
+  `net.Listen` 默认建立（实测 `TCP_KEEPIDLE` = 15 s）；旧包装器把它改成了 180 s。
+  ② 包装 `net.Conn` 新增转发 `CloseWrite`（`net/http` 关闭连接前的 `closeWriter` 断言）
+  与 `ReadFrom`（`(*response).ReadFrom` 的 `io.ReaderFrom` 断言）；TLS 相关可选接口不
+  转发（当前为明文 TCP 部署）。
+
+- **同步修正** `docs/experiments/gateway-runtime-diagnosis-20261030.md` 的结论：撤回
+  「纯内核驻留时间」「ConnContext 间隔排除连接 goroutine 调度」「正常运行 profile 已排除
+  原异常的日志根因」「平均 CPU 未满故排除瞬时调度或阻塞」「连接拒绝与秒级等待对应即已证明
+  backlog 溢出」等过强表述，改为区分直接观测 / 相关性 / 代理量 / 待验证机制。**根因与
+  50/30 目标仍未确认。**
 
 ## [Unreleased] — tail validation fixes
 

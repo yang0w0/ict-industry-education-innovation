@@ -468,6 +468,14 @@ prefix:
 metrics:
   enabled: true
   stats_interval_ms: 5000
+  # Accept 返回之前的入口观测（缺省关闭）。
+  # 打开后网关会自行创建监听器并在日志里记录连接侧的入口窗口，
+  # 并提供只读端点 GET /debug/accept-timing。
+  # backlog_sample_interval_ms 为 0 表示不采样内核 accept 队列深度。
+  accept_timing:
+    enabled: false
+    capacity: 4096
+    backlog_sample_interval_ms: 100
 
 # 默认不限流；生产部署应按实际容量为租户设置 QPS 与并发配额。
 rate_limit:

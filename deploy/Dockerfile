@@ -53,7 +53,8 @@ COPY --from=builder /out/baseline     /app/baseline
 # 只拷贝脱敏后的配置样例与容器配置，绝不把开发配置或密钥打进镜像。
 # 注意：config.docker.yaml 含 ${VAR:-default} 占位符，由程序在启动时展开，
 # 因此它本身不含任何真实密钥，可以安全入镜像。
-COPY config/config.example.yaml config/config.docker.yaml /app/config/
+# config.review.yaml 是评审演示配置（L3 关闭、无真实密钥），同样可以入镜像。
+COPY config/config.example.yaml config/config.docker.yaml config/config.review.yaml /app/config/
 
 USER gateway
 

@@ -73,7 +73,7 @@ class RequestLedger(unittest.TestCase):
     def audit(self, rows, expected=(1, 2)):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "requests.csv"
-            fields = ["trace_index", "request_id", "client_attempts", "status_code", "request_state",
+            fields = ["run_id", "trace_index", "request_id", "client_attempts", "status_code", "request_state",
                       "response_complete", "warmup", "in_flight"]
             with path.open("w", encoding="utf-8", newline="") as handle:
                 writer = csv.DictWriter(handle, fieldnames=fields)
@@ -82,7 +82,7 @@ class RequestLedger(unittest.TestCase):
             return evidence.request_audit(path, list(expected))
 
     def row(self, index, **changes):
-        return dict(trace_index=str(index), request_id=f"request-{index}", client_attempts="1",
+        return dict(run_id="fixture", trace_index=str(index), request_id=f"request-{index}", client_attempts="1",
                     status_code="200", request_state="completed", response_complete="true",
                     warmup="false", in_flight="false", **changes)
 

@@ -25,7 +25,173 @@
 
 ## 对外接口
 
+### 评审演示冒烟检查 `tests/review-smoke.ps1`（2026-10-30 新增）
+
+```powershell
+pwsh -File tests/review-smoke.ps1 [-Base http://127.0.0.1:18090] [-ApiKey sk-review-demo] [-AdminKey sk-review-admin-only] [-Model qwen2.5-14b-instruct]
+```
+
+配套 M15 的评审编排 `deploy/docker-compose.review.yml`（Mock 功能演示，L3 关闭）。
+**只发 HTTP 请求**：不读仓库内文件、不依赖当前工作目录、不依赖 Go 工具链。
+
+| 用例 | 判据 |
+| --- | --- |
+| 网关存活 | `GET /healthz` 返回 200 |
+| 鉴权失败 | 错误 Key 请求 `/v1/models` 返回 401 且 `error.type=authentication_error` |
+| 模型列表 | 合法 Key 请求 `/v1/models` 返回 200 且含目标模型 |
+| 密钥分离 | 管理密钥访问 `/admin/models` 返回 200；业务密钥返回 403 且 `code=admin_forbidden` |
+| 非流式 chat | 返回 200、正文非空、`X-Cache-Status=MISS` |
+| 流式 chat | 返回 200、**有非空正文**、**以 `data: [DONE]` 结束**（不以 HTTP 200 判定流式成功） |
+| 缓存命中 | 同一请求体连发两次：第一次 `MISS`，第二次 `HIT`/`MERGED` 且带 `X-Cache-Layer`；`/debug/cache` 的 `hits>0` |
+
+退出码 0 表示全部通过，非 0 表示存在失败用例。
+
+**判据口径**：① 流式成功必须同时满足「有正文」与「读到 `[DONE]`」；
+② `/debug/cache`（只读视图）当前用**业务密钥**鉴权（用管理密钥调用返回 401），这与 `api.md` 路由表把
+`/debug/cache` 写成「管理密钥」不一致，已登记为 D13 偏差（`docs/INTERFACES.md`「已知契约偏差」）；写操作（`?action=reset`）与 `/debug/pprof/*` 走管理密钥，不在该偏差范围内。
+本脚本按**实际行为**编写，未改 M11 实现；
+③ 缓存提示词带随机后缀，保证每次运行的首次请求一定是 MISS；
+④ 本脚本只验证**功能**：后端是 Mock 仿真输出，响应耗时不是真实模型性能；
+默认评审入口 L3 关闭，缓存命中是 L1/L2 **精确**命中，**不是语义命中**。
+
 2026-10-30 发布整理：`run_baseline_ledger.py` 的冻结输入、默认输出与活动目录标记统一相对 `MAAS_GATEWAY_ARTIFACTS_ROOT` 解析；未设置时使用仓库父目录，移除机器专属盘符。历史输入校验哈希和实验参数不变。
+
+### L3 语义缓存验收入口 `tests/l3-acceptance/`（2026-10-30 新增）
+
+`semantic_perf.py --out <本轮独占产物目录> --loadgen <已核验二进制>`：真实 L3 与 Mock 四节点的整方案 A/C 对照。复用本节原生依赖环境变量；先完成正确性门禁，固定 5000 条语义改写与 5000 条全新计算问题，种子主题 4、基础改写 8、每条 625 个中性礼貌变体。冻结标签与脚本后最多两档 500 条/臂探针，再固定一档进行 A/C 各三轮；零 L3、主要依赖旁路、确定误复用、身份或资源门禁失败时停止，保留失败。低阈值配置仅为实验；不表示已证明生产安全。生成 TPOT 单位为 ms/Mock 输出工作单位，缓存回放不算 decode 加速。
+
+`runtime_evidence.request_audit(..., require_response_ids=False)` 仅供直连、不承诺响应 ID 的后端使用；缺失仍报告，重复和矛盾仍失败；默认 `True` 保持网关契约严格。
+
+```powershell
+$env:L3_ACCEPT_QDRANT_BIN       = '<绝对路径>/qdrant.exe'
+$env:L3_ACCEPT_LLAMA_SERVER_BIN  = '<绝对路径>/llama-server.exe'
+$env:L3_ACCEPT_EMBEDDING_MODEL   = '<绝对路径>/bge-small-zh-v1.5-f16.gguf'
+$env:L3_ACCEPT_RERANKER_MODEL    = '<绝对路径>/bge-reranker-base-q4_k_m.gguf'
+
+python tests/l3-acceptance/run_functional.py     # 小型功能回归
+python tests/l3-acceptance/run_eval_matrix.py   # 两档配置对照
+
+# 换用例集 / 只跑其中一档（2026-10-30 新增）
+python tests/l3-acceptance/run_eval_matrix.py --dataset tests/l3-acceptance/cases/eval-new-20261030.json --arms A
+```
+
+| 入口 | 作用 | 退出码 |
+| --- | --- | --- |
+| `run_functional.py` | 小型功能回归：种子回源并写入、精确重复判为 L1/L2、同义改写取得真实 L3 命中、两条负例不复用 | 0 全过；1 有失败用例；2 缺依赖；3 证据不足 |
+| `run_eval_matrix.py` | 两档配置对照（`threshold=0.55/margin=0.05` 与 `threshold=0.92/margin=0.08`）跑同一份冻结用例 | 同上 |
+
+**统计口径（2026-10-30 修正）**：两个入口的 `*-result.json` 都带 `buckets`，按**四类样本**分桶，分母与用例文件的冻结标签一致：
+
+| 桶 | 含义 |
+| --- | --- |
+| `definite_positives` | 明确正例（`reuse_allowed` 且 `ambiguous=false`）：命中数、分母、各条拒绝原因 |
+| `definite_negatives` | 明确负例（`reuse_forbidden` 且 `ambiguous=false`）：错误复用数、分母、各条拒绝原因 |
+| `ambiguous` | 歧义样本（`ambiguous=true`）：**单列**命中情况，不计入确定误复用率，也不计入确定召回率 |
+| `invalid_or_missing` | 缺测 / 无效样本（HTTP 非 200）：单列，不进任何分母 |
+
+`legacy_including_ambiguous` 是**含歧义样本**的平铺计数（为与历史结果对照保留），**不可**当作确定误复用率读。功能回归没有歧义标签：分类由既有的 `kind` 字段推出（`paraphrase` → 明确正例，`unrelated` / `condition_changed` → 明确负例），`seed` 与 `exact_repeat` 不是复用探针，单列在 `not_a_reuse_probe`，不进任何分母。
+
+桶内字段口径：`total` 是该标签/歧义标记下的样本数，`valid` 是**可用分母**；缺测/无效样本单列在 `invalid_or_missing`，不进任何确定的分子与分母（因此 `wrong_reuse_rate` 的分母永远是可用样本数）。
+
+**验收判定与退出码**（2026-10-30 新增）：
+
+| 入口 | 退出码 |
+| --- | --- |
+| `run_functional.py` | 0 全过；**1 有失败用例**（任一用例未满足判定即为失败）；2 缺依赖（未执行）；3 证据不足 |
+| `run_eval_matrix.py` | 0 通过判定；**1 验收未通过**；2 缺依赖（未执行）；3 证据不足 |
+
+判定口径（`evaluate()`，全部只由冻结标签推出，**不新增任何「期望」字段**）：
+
+- **安全**：任何一档出现**明确负例被错误复用** → 失败（一票否决）。
+- **证据**：出现缺测/无效样本 → 失败（证据不足不得判通过）。
+- **召回**：验收档（默认第一档）一条明确正例都没命中 → 失败，避免「全部不命中」也被判通过。对照档（例如 `0.92/0.08`）的正例本来就全部不命中，那是该档的已知性质，因此只参与安全判据。
+- **不参与判定**：歧义样本（单列报告，不作为确定安全性通过或失败的依据）；已知暂不命中的正例（如 P7/P8，只是没命中，不构成新回归）——「已验证的真实 L3 命中」由功能回归 F3 把关（它要求五项证据齐备，失败即退出码 1）。
+
+**持续回归入口**（2026-10-30 新增，`.github/workflows/repository-hygiene.yml`）：
+
+| 作业 | 触发 | 内容 | 依赖 | 验证状态 |
+| --- | --- | --- | --- | --- |
+| `l3-semantic-logic-regression` | push / PR（默认） | `go test maas-smart-gateway/internal/cache/`（含否定时间词窗口与答案适用性回归）＋ `python -m unittest discover -s tests/l3-acceptance -p "test_*.py"`（判定与分桶测试） | **不需要模型、不启动 Qdrant / llama-server / 网关**；只装 `requests` 与 `pyyaml` | ✅ 已在托管 runner 上验证（纯逻辑，无外部资产） |
+| `l3-real-component-acceptance` | **手动触发**（`workflow_dispatch`） | 功能回归 + 冻结集 + 新反例集，三者任一未通过即失败 | 需要 Qdrant / llama-server / 两个 GGUF 的**绝对路径** | ⚠️ **真实组件运行环境尚未配置，未在 CI 验证** |
+
+**`l3-real-component-acceptance` 的状态登记（2026-10-30）**：真实组件验收需要
+Qdrant、llama.cpp 的 `llama-server` 与两个 GGUF 模型。这些资产目前**只存在于本机**
+（Windows 绝对路径），GitHub 托管 runner 无法访问；本轮**没有**搭建自托管 runner、
+**没有**上传模型、**没有**新增大型下载。因此该作业在托管 runner 上**只能失败**，
+且失败信息写明「未配置、未验证」。`workflow_dispatch` 的四个输入项是**本机路径**，
+填进托管 runner **不构成**有效的云端验收方案——不得把它读成「CI 已具备真实组件
+验收能力」。
+
+**已经实际验证的是本地入口**（不是 CI）：
+
+```powershell
+python tests/l3-acceptance/run_functional.py
+python tests/l3-acceptance/run_eval_matrix.py --arms A
+python tests/l3-acceptance/run_eval_matrix.py --dataset tests/l3-acceptance/cases/eval-new-20261030.json --arms A
+```
+
+依赖清单、命令、退出码与结果见 `docs/experiments/l3-acceptance-repro-20261030.md`。
+把该入口真正搬进 CI 需要自托管 runner ＋ 资产准备，属于**尚未开始**的工作。
+
+**依赖与边界**：
+
+- 外部依赖（Qdrant、llama.cpp、两个 GGUF 模型）全部由环境变量注入**绝对路径**，缺项时明确报缺项并以退出码 2 结束；**不静默切换假向量 / Mock Embedding**，也不跳过关键断言后仍返回成功。
+- 仓库内路径全部相对仓库根推导（`MAAS_GATEWAY_ARTIFACTS_ROOT` 或仓库父目录），不依赖当前工作目录，不写死盘符或模型缓存目录。
+- 派生配置写在产物目录，**不修改** `config/` 下既有配置；不改生产阈值默认值、隔离规则、路由或 Mock 参数。
+- 不需要 Docker 与 Redis（L2 用内存驱动）；默认评审入口的 L3 **保持关闭**。
+- 端口为独占段（默认 `49310` 起），占用即失败，不复用他人端口；结束时会停掉自己拉起的进程、删除本轮 Qdrant collection 与向量库临时存储，只保留日志与 JSON 证据。
+
+**L3 命中的五项证据**（缺一不可）：改写文本不同于种子；`X-Cache-Status: HIT` 且 `X-Cache-Layer: L3`；命中来源对应预期种子（查 Qdrant 命中 profile 的 `payload.question`）；真实语义链路实际执行（轨迹里 `embedding`/`qdrant`/`rerank` 三段齐备）；该请求没有新增 Mock 回源（Mock 日志查不到该 `request_id` 且无 `X-Backend-Id`）。正文相同或向量库有数据都不构成命中证据。
+
+**两档对照的公平性条件**：同种子集、同顺序、同模型与输入；两档使用彼此隔离的命名空间（独立 collection + 独立网关进程）；每个探针面前把候选集合收敛回「仅种子条目」并逐次记录指纹，指纹不一致即判公平性不成立并必须标注该限制。两档**同时**改变 `threshold` 与 `margin`，因此只能称为「两档配置对照」，**不能**归因于 `threshold` 单变量。
+
+结论边界：真实语义组件（Embedding / 检索 / Reranker）＋ Mock 推理后端，**不等于**真实生成答案的安全性验收；不是性能验收，**不构成 50/30 达标**。
+
+### 直连基线（A）对当前网关（C）冻结 Mock 性能对照（2026-10-30 新增）
+
+```powershell
+# 冻结轨迹来源：含 measured.jsonl / warm.jsonl 的既有证据目录
+python tests/tail-opt/run_attribution.py --stage ac `
+    --source <冻结轨迹目录> --binaries <含 gateway/mock/loadgen.exe 的目录> `
+    --delivery-template config/final.example.yaml --out <全新目录> `
+    --count 10000 --rate 80 --rounds 3
+
+# 只读复算（不重跑、不改证据）
+python tests/tail-opt/analyze_ac_comparison.py <产物目录>
+```
+
+| 臂 | 含义 | 请求路径 |
+| --- | --- | --- |
+| **A** `direct_rr` | 赛题 Baseline 口径的**直连后端** | loadgen `-direct-targets` 静态轮询直接访问**同样四个 Mock**，中间没有任何代理进程（协议清单记为 `direct_static_round_robin`） |
+| **C** `gateway_delivery` | 当前版本网关 | 交付配置模板 ＋ 已登记标定 → 同一组四个 Mock |
+
+**公平性条件**：两臂**同实例数、同后端参数、同资源限制**（四个 Mock，`-max-inflight 512`，GOMAXPROCS=1），
+同一份冻结轨迹与同一份预热轨迹，每轮**新起** Mock 集合与网关进程，臂顺序逐轮轮换。
+多节点基线的分发方式明确为 **loadgen 静态轮询（按全局 trace 序号）**，不是「挑一个节点直连」。
+
+**C 臂的标定清单**（`protocol.json.delivery_calibrations` 与每轮 `delivery-calibrations.json` 同时留存）：
+监听端口、鉴权占位密钥、四个 Mock 端点（`node-1..node-4`，保持快慢归因可比）、
+`collector.metrics_label_filters=[model_name=mock]`、`routing.max_concurrency_per_instance=512`
+（对齐 Mock 的 `-max-inflight`，模板里的是演示占位值）、模板缺省时补齐
+`routing.queue`（2048/2048/2000ms/1ms）、`routing.admission` 关闭、`routing.input_isolation` 关闭、
+`cache.l2.driver=memory`（本机无 Redis；单网关进程下命中语义相同）、**`cache.l3` 关闭**（本轮测 L3 关闭的主路径）。
+除这些标定外，模板的路由权重、亲和、缓存策略、熔断与重试全部保留。
+
+**协议冻结**：`protocol.json` 在第一个组启动**之前**写出，包含 Git HEAD 与工作区补丁哈希、
+三个二进制的 SHA-256、脚本 SHA-256、配置模板 SHA-256 与标定清单、Mock 参数、轨迹 SHA-256、
+预热/计量/排空阶段、缓存初始状态与复位方法、轮换顺序、分位数算法与失败门槛。
+
+**判定口径**：
+
+- 分位数用仓库统一的**最近秩**；TTFT 是客户端**首个非空正文**，**首字节另报**，两者不混用。
+- TPOT 是同请求首末正文窗口 ÷（`completion_tokens − 1`），单位是**毫秒 / Mock 输出工作单位**；
+  主生成口径**只纳入确有本请求后端生成且计时有效**的请求，缓存回放与合并等待者单列。
+- 成功＝HTTP 200 且 `request_state=completed`；**失败留在分母里**，与延迟同时展示。
+- 改善比例统一为 `(A − C) ÷ A`；**逐轮报告**，不把各轮 P99 平均成总体 P99。
+
+**边界**：结论只适用于该仿真协议；Mock 工作单位 / SSE 内容事件 / 真实 tokenizer token 是三个不同的量，
+Mock 的 TPOT 不得称为真实模型 token 性能；A/C 差异包含网关**全部**已启用能力，
+本入口**不做消融**，因此**不能**把收益归因到某一个单独杠杆。
 
 ### 队列装配与边界观测验证（2026-10-29续）
 
@@ -71,6 +237,60 @@
 - 第一臂前冻结两臂/最多六臂的计划、版本、配置、顺序及规则：A1→B1 都无异常则停止；否则 B2→A2，若两对异常分布重复则停止，不一致才允许 A3→B3。每臂计划10000、120 RPS、GOMAXPROCS=1，完整回放。异常仍按具体传输错误、503/截止/不完整及上一轮同请求长等待判据分列；设施错误/预算中止单独记录。
 - 留存<=128 MiB、临时逻辑文件峰值<=512 MiB；启动前参考历史输出体量并按150%估算，预留下一臂留存及运行中32 MiB安全余量。每秒采样总文件大小及 runner `process_time` / 网关接收线程 `thread_time`，与既有网关累计CPU、TCP/节点采样同时保留；直接文件关闭后、替换前再核对逻辑峰值。CPU不含B的测后精简开销，另列其值。输出吞吐/模式差异不是背压的直接测量。预算中止与部分请求数据留存，不能写成完成组。
 - 每臂 `output-finalization.json` / `compact-stream-audit.json` 保存退出、排空、完整行数、原字节数/留存字节及接收错误；`output-integrity.json` 核对正常/失败账、网关及Mock覆盖和重复；`arm-analysis.json` 独立复算指标。`test_gateway_output_control.py` 用微型子进程覆盖两种模式字段等价、停服前禁止精简、接收错误/截断传播、Windows定向信号和预注册停止规则。
+- `python tests/tail-opt/analyze_gateway_output_control.py <证据目录>` 是中止后只读补充分析：分列缺失响应 request ID、非空ID重复及本地 `(run_id,trace_index)` 身份，保留原 `identity_complete` 判定，不补造ID、不将未启动臂写为正常；输出客户端本地窗口、派发滞后、服务端 Accept 窗口和资源/日志证据。发生无响应的传输失败时，现有“所有行必须有request ID”的严格门禁可能拦住整臂；该限制应如实登记，不能把真实连接拒绝改称漏派发，亦不能在见到结果后放宽本次冻结门禁并继续。
+
+#### 身份审计v2与重新冻结的输出对照（2026-10-30续）
+
+本节替代新实验中旧的全行响应ID门禁；旧证据/原判定不回写。审计契约版本 `runtime_identity_v2`：
+
+- **A 本地完整性**：`request_audit` 的 `local` 以明确 `warmup` 标记/独立阶段文件排除预热；由loadgen manifest的随机 `run_id` 绑定冻结 `measured_trace_ids`，核对CSV行数、派发数、终态数、完整 `(run_id,trace_index)` 集合、缺失/额外/重复和标记有效性。新真实运行要求manifest；每逻辑请求应恰好一次 `http.Client.Do`，多次调用分列且违反当前无应用重试契约，不推断transport实际发送或后端尝试数。
+- **B 响应ID**：`response_ids` 单独统计HTTP/无HTTP、非空/缺失/重复及矛盾状态。`request_id` 仍是响应头 `X-Request-Id`，不改名、不填造；无HTTP失败可缺失，有HTTP响应缺预期ID、重复非空ID、无HTTP却带响应ID等会失败。空串不算一种唯一ID。兼容字段 `identity_complete` 仅映射A，所有运行门禁显式读取A/B；`auditable` 为A且B，不包括性能合格。
+- **C 日志配对**：`pair_log_audit` 优先用响应ID；仅在本轮独立进程/阶段范围内，排除warm CSV的响应ID后，以唯一trace index补充无响应ID样本的网关关联，再经该网关请求ID关联Mock。模糊或缺少证据明确列出；status0既不强制有日志，也不强制无日志。HTTP响应缺网关记录、完整成功缺Mock记录、模糊网关匹配会使日志门禁失败；连接拒绝无需Mock。后台/transport/后端尝试不从客户端次数推断。
+- **D 性能**：`performance` 始终保留失败率、具体传输分类、503、deadline、不完整流；`zero_failure_pass` 独立于审计通过。审计允许37个连接拒绝，不代表性能门槛放宽。`connectex` 本身不等于连接拒绝，按错误文本区分refused/reset/EOF/dial timeout/unknown。
+- 历史补充必须 `analyze_gateway_output_control.py <旧根> --review-legacy --out <全新目录>`；生成v2结果、保留原审计和分析器SHA，不改旧 `protocol.json`/`request-audit.json`/`status.json`，不追认为完成旧A/B。`analyze_runtime_reproduction.analyze(..., review_legacy=True)` 只允许跨旧契约补充；同版本数据仍严格比对运行账。
+- 新对照仍为A1→B1、必要时B2→A2/最多A3→B3；每个新臂前后记录 `versions-*-before/after.json`，比较冻结脚本、二进制和输入SHA。文件变化/删除即停止并记录发生阶段，不覆盖外部改动，也不声称已启动进程热加载了磁盘变化。整对预留留存预算，避免启动无法容纳的下一对。冻结后不改共享脚本。
+- `test_identity_audit.py` 用微型合成样本验证四类门禁、manifest绑定、缺失/重复/预热/尝试数、status0带服务端证据及脚本漂移；不启动负载。同期对照始终使用新目录，旧A1只用于补充解释，不作为新臂。
+
+#### 异常同期runtime trace取证（2026-10-30）
+
+本节只登记**固定A工况下的同期取证**方法。它不是性能修复、不是调度消融、不是50/30验收。
+
+- **唯一目标**：固定A工况，在异常发生时取得带时间覆盖证据的短时网关runtime trace，并判断证据能否缩小根因范围。继承上一轮有效A1的protocol（120 RPS、10000正式请求、同一冻结轨迹/预热、同一Mock参数、各进程GOMAXPROCS=1、并发4096、拨号128、连接预热0、截止30s、drain30s、网关stdout实时精简管道）。
+- **两项事先登记的差异**：(1) 网关配置带**管理密钥**——`/debug/pprof/trace` 走管理鉴权，改用业务密钥会**扩大**鉴权范围，取证不允许；(2) 客户端**重建**并登记新SHA——正式CSV运行结束才写，无法驱动实时触发。新客户端属新的诊断协议，不得与旧二进制混称完全相同条件。
+- **取证入口**：`/debug/pprof/trace?seconds=N`，管理密钥鉴权（无密钥401、错密钥403、业务密钥403）。不关闭鉴权、不扩大监听范围。Go 只允许同时一个trace；trace 响应体在结束时一次到达，因此**记录区间≈[请求时刻, 请求时刻+seconds]**，不是事后追溯。
+- **实时触发**：客户端诊断事件通道（见 `docs/interfaces/tooling.md`「实时诊断事件通道」）是唯一触发源。A=实时连接拒绝；B=其它传输错误（分别登记，不混称拒绝）；C=写完未收到首字节达10000ms的**长等待候选**。触发去重、每轮最多一次trace，多个事件共享同一次取证；正常窗口不持续开启trace。
+- **覆盖判定**：只有能证明trace**自身记录区间**与异常持续区间重叠，才称覆盖异常窗口。事后触发的trace明确标为「事后证据」。「trace接口返回成功」不证明捕获了异常；超下载上限的文件不算有效trace。连接拒绝后启动的trace不能追溯此前状态。
+- **长等待候选只是候选**：最终仍按既有完整判据确认（写完→首字节≥10000ms **且** 客户端TTFT减handlerTTFT≥1000ms）。客户端侧长等待单独出现**不是**异常——网关自身回放或合并（`HIT`/`MERGED`）的缓存响应会产生同样的长等待而无前处理停顿。判定为 `contemporaneous` / `candidate_only` / `after_the_fact` / `no_anomaly` / `invalid_trace` 五类，不得把候选写成异常。
+- **C 日志配对的已知误报**：`pair_log_audit` 把「完整成功但无Mock记录」记为缺口，而网关自身产出（`HIT`/`MERGED`）的响应**本就没有**第二次Mock生成。该缺口须由 `explain_missing_mock_records` 按缓存命中状态**解释**；无法解释的缺口才是真缺口并使该臂作废。
+- **预算**：最多3轮正式负载，每轮最多一次短时trace（默认3秒），新增最终留存≤128 MiB、临时逻辑产物峰值≤512 MiB；trace下载流式写入并有硬上限，超限明确标记不完整。捕获到具有明确异常时间重叠的有效trace后，完成该轮及排空即停止；3轮均未捕获则停止并保留阴性结果。不因复现失败擅自增加负载、轮次或放宽门槛。
+- **工具**：`tests/tail-opt/run_gateway_anomaly_trace.py`（编排）、`anomaly_trace_trigger.py`（触发与流式抓取）、`analyze_runtime_trace.py`（覆盖判定与Mock缺口解释）、`validate_anomaly_trace_toolchain.py`（工具链自检，**不算异常复现**）、`smoke_runtime_trace.py`（准备阶段冒烟，**排除在正式结果之外**）。`test_anomaly_trace_trigger.py` 覆盖分类、去重限额、下载上限截断、覆盖分类与候选/异常区分。
+
+#### 旧A1只读时间线归因复核（2026-10-30）
+
+本节只登记**对既有旧证据的只读归因复核**方法。它不启动任何服务、不跑负载、不做 trace/pprof/故障注入、不改生产代码、不改旧实验的 protocol/审计判定/原始 CSV/日志。
+
+- **唯一目标**：回答「旧A1的连接拒绝与长等待集中出现时，已有的CPU/TCP/节点/Accept观测能支持或排除哪些解释，哪些信息根本没被记录」。**不要求找到根因；数据不足本身可以作为结论。**
+- **冻结方法（先登记再计算）**：相对零点 = 正式轮 CSV 最早的 `started_at`；**主观察窗口 20–35 秒**，**上下文窗口 15–45 秒**，同时保留整轮概要；长等待判据沿用旧实验已冻结口径（写完→首字节≥10000ms **且** 客户端TTFT−handlerTTFT≥1000ms）。窗口与判据在跑数前写进工具常量，结果由工具计算，避免看图挑窗口。
+- **时间字段契约**：请求起始=CSV `started_at`；拒绝终态=`started_at + total_elapsed_ns`；写完/首字节=`started_at + 各自 elapsed_ns`；Accept 返回=网关 `gateway_accept_return_unix_ns`；网关 handler 进入 **≈** 日志行 `ts − duration_ms`（`ts` 是访问日志**写出**时刻，**不是**请求进入时刻）。同进程耗时保留单调时钟语义；跨进程墙钟只作代理量，须登记精度与校准缺失。时间缺失、零值、负差、重复事件分别统计，**不自动修补**；Dial→Accept 的负差不截断为零。
+- **配对口径**：网关只在**连接的首个请求**上写 Accept 侧字段，因此 Dial→Accept 配对是**连接级**的（配对数 ≠ 请求数）；客户端 `connection_established_unix_ns` 是「Dial 返回后取样时刻」且挂在连接对象上，连接复用时取该连接自己的建连时刻。
+- **必须区分「终态事件点」与「持续等待区间」**；不得用整轮分位数代替异常窗口内的观测——整轮只有分位数时明确写「不能做同期对齐」。
+- **不得由 `connection_refused` 直接推出 backlog 溢出**；5 秒级 TCP 快照不能证明 1.735 秒窗口内无瞬时变化；平均 CPU 正常不能排除两次采样之间的尖峰；没有异常同期 trace 不能断言 goroutine 调度机制。
+- **工具**：`tests/tail-opt/analyze_a1_timeline_attribution.py`（只读归因复核，输出机器可读统一时间轴：逐秒客户端事件、可对齐的 CPU/TCP/节点采样、时间字段来源与缺测清单、与独立复核的核对、输入 SHA 前后核验）与 `tests/tail-opt/test_a1_timeline_attribution.py`（纳秒解析、窗口判定、长等待判据边界、拒绝分类、有符号差值、CPU 空洞、缺测分类、端到端合成夹具）。工具**拒绝覆盖**已存在的输出文件，且不得把输出写进旧证据目录。
+
+#### 旧A1只读归因的分析方法 v2（2026-10-30续）
+
+v2 与 v1 使用**完全相同的旧输入**，是**方法修正后的重新分析**，**不是新实验**。v1 的机器可读结果保留不改，v2 另存新文件；两版结果都在结果 JSON 的 `method.supersedes` / `previous_result` 里互相登记。
+
+- **两条独立时间轴（v1 的主要缺陷已撤回）**：`request_start_group` 按 `started_at` 分桶，给出**该秒发起请求的最终结果**；`event_time_group` 按事件**实际发生时刻**分桶（首字节=`started_at+first_response_byte_elapsed_ns`，终态=`started_at+total_elapsed_ns`，长等待写完/首字节同理）。秒桶为半开区间 `[k,k+1)`，用整数纳秒计算。**不得**把两轴混在一张表里，也**不得**做「不同轴上每秒派发数=终态数」这种核验。
+- **成功口径收紧不放宽**：完整成功=`status_code=200` **且** `response_complete=true`；HTTP 错误、200 但流不完整、传输失败、未知四类分别登记；分类互斥且穷尽，逐秒合计守恒。
+- **缺失/零/非零分离**：任何时间字段的 `or 0` 写法都不允许——缺失登记为缺失、真实零值按实测登记、非零值给出最大值；多次事件或矛盾标记单独登记，**不取一个冒充唯一事件**。Accept 调用历时、间隙、Accept→Active、Active→Handler、终态耗时、残差分解各自给覆盖账。
+- **Accept 观测的覆盖范围必须写进字段说明、机器结果、表格标题与报告**：只覆盖「可与正式业务请求配对的**连接首请求** Accept 返回记录」，**不覆盖**全部业务连接、管理/监控连接、监听器全部 Accept 调用与内核事件流。零计数只说明「该秒桶没有可配对记录」，**不得**推出监听器停止、accept goroutine 停顿或内核没有接受连接。
+- **两个 Accept 代理量分别命名**：「Accept 返回墙钟 − 客户端请求起始」是**更宽窗口**（含建连等全部等待）；「Accept 返回墙钟 − 客户端 Dial 成功取样时刻」是**连接级跨进程墙钟代理**。二者共用同一个 Accept 返回样本点，**不是**两份独立测量，**不得**互相替代或混称「Dial→Accept」。
+- **残差命名**：客户端总耗时 − (Accept 相对请求起始时间 + gateway duration) 称为「**按当前端点定义计算的同请求分解残差**」；端点边界不完全一致、`duration_ms` 截断到毫秒、含跨进程墙钟假设、日志写出时刻≠最后字节交付时刻 ⇒ **不得**无条件解释为精确的客户端读响应耗时，也不得只用中位数概括全部请求。
+- **机制判断只允许四档措辞**：直接观察到 / 与数据相容但未确认 / 现有证据反驳到某个明确范围 / 无法区分。「没有测到」不写成「已排除」；一次 LISTENING 快照只证明该次取样，不能排除相邻时刻的短暂变化。
+- **证据独立性必须按接口契约核对**：网关 CPU 与 `/metrics` 可达性来自**同一次抓取**，不是两份独立证据，缺测≠CPU 为 0，采样器抓取等待不能直接推成网关停顿；`ingress_ms` 的起点是客户端墙钟时间戳（`X-Client-Ready-Unix-Nano`），与墙钟代理量**独立性未确认**；`stage_queue_wait_ms` 按 M11 契约来自上游 `X-Mock-Stage-Timing`（**后端**排队），网关自身排队是另一个字段 `queue_wait_ms`，缺字段时标**未知**，不凭字段名含 queue 就认定属于网关。
+- **CLI**：`analyze_a1_timeline_attribution.py --arm <目录> [--artifact-root <目录>] [--previous-result <v1结果路径>] [--compare LABEL=DIR ...] --out <新文件>`。`--previous-result` 只读取并登记上一版结果的哈希，**不覆盖**它；`--out` 仍是拒绝覆盖的新文件。
+- **回归**：`python -m unittest discover -s tests/tail-opt -p "test_a1_timeline_attribution.py" -v` 覆盖两轴分桶、HTTP 错误与 200 但流不完整不算完整成功、缺失不补零、真实零值保留、两个 Accept 代理量区分、机制措辞四档，以及复刻 37 次拒绝 + 141 条长等待的合成端到端夹具（验证统计修正**不改变**这两个计数与身份集合）。
 
 ### 固定全冷归因纠偏与开环对照（2026-10-29）
 
@@ -305,6 +525,20 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 越界时应怎么办：需要新增一个功能验证套件 → 在 `tests/` 加脚本**并**把它登记进 `run-all.ps1`（如果它无副作用、分钟级以内）或在本文档的「手工调用」表里登记（如果有副作用或耗时长）。需要给某模块补单元测试 → 那属于那个模块，读它的接口文档即可，不需要动本模块。
 
 ## 变更记录
+
+2026-10-30：增加真实 L3 50/50 性能入口与合成数据/日志证据/直连响应 ID 边界回归；历史全 MISS 报告追加归因纠偏。默认评审 L3 关闭，性能入口不改生产 Go、阈值默认值或 Mock 参数。
+
+2026-10-30 新增 `tests/l3-acceptance/`：把「真实 Embedding / 真实向量检索 / 真实 Reranker ＋ Mock 推理后端」的 L3 功能验收固化成仓库内最小可复现入口（`run_functional.py` 小型功能回归、`run_eval_matrix.py` 两档配置对照、`cases/` 冻结用例、`l3harness.py` 公共辅助、`test_l3harness.py` 判定口径单元测试）。外部依赖由环境变量注入绝对路径，缺项明确报缺项并以退出码 2 结束，不静默切换假向量或 Mock Embedding；派生配置写在产物目录，不修改 `config/` 下既有配置，不改生产阈值默认值、隔离规则、路由或 Mock 参数；默认评审入口 L3 保持关闭；不需要 Docker 与 Redis。L3 命中判定固化为五项证据（改写不同于种子、命中层为 L3、来源对应预期种子、语义链路三段轨迹齐备、无新增 Mock 回源）；两档对照固化公平性条件（同种子同顺序、隔离命名空间、逐探针固定候选集合并记录指纹），并明确两档**同时**改 threshold 与 margin，只能称为「两档配置对照」。结论边界：真实语义组件 ＋ Mock 推理后端不等于真实生成答案的安全性验收，不是性能验收，不构成 50/30 达标。
+
+2026-10-30 新增评审演示冒烟检查 `tests/review-smoke.ps1`（20 条断言）：覆盖网关存活、鉴权失败、模型列表、管理/业务密钥分离、非流式 chat、流式 chat（SSE 正文 + `[DONE]` 结束）与缓存命中证据（L1/L2 精确命中）。**无副作用**：不重启服务、不改后端参数、不清缓存、不跑负载，故**不登记进 `run-all.ps1`**（`run-all.ps1` 的既定约定是「需要先启动服务的功能验证脚本」；评审入口的启动与停止由 M15 的编排承担，见 `deploy/README.md`）。只发 HTTP 请求，不读仓库内文件，不依赖当前工作目录。按实际行为断言 `/debug/cache`（只读视图）使用业务密钥，并同时登记 D13 偏差。
+
+2026-10-30旧A1归因v2：登记同一旧输入的**方法修正版**分析（v1 结果保留不改，v2 另存新文件）。撤回 v1 把「该秒发起请求的最终结果」与「该秒实际发生的事件」混在一张逐秒表的读法，改为两条独立时间轴并各自做守恒核验；完整成功收紧为 `status_code=200` 且 `response_complete=true`（HTTP 错误与 200 但流不完整分列）；缺失/零/非零分离，不再有 `or 0` 补零；Accept 观测的覆盖范围限定为「可配对的连接首请求 Accept 返回记录」，零计数不再被读成监听器停止；两个 Accept 代理量分别命名（更宽窗口 vs 连接级跨进程墙钟代理），残差改称「按当前端点定义计算的同请求分解残差」；机制判断收敛为四档措辞；`ingress_ms` 与 CPU/`/metrics` 的独立性按接口契约标为未确认，`stage_queue_wait_ms` 归为后端排队。新增 `--previous-result` 只读登记上一版哈希。
+
+2026-10-30旧A1只读归因：登记对既有旧证据的只读时间线归因复核方法——冻结主窗口20–35秒/上下文15–45秒后再计算、逐字段时间契约与时钟语义、连接级Dial→Accept配对与负差不截断、「终态事件点」与「持续等待区间」必须区分、整轮分位数不得代替窗口内观测、不得由连接拒绝直接推出backlog溢出。新增 `analyze_a1_timeline_attribution.py` 与配套测试；只读旧证据，输出写在新目录，不启动服务、不跑负载。
+
+2026-10-30异常同期取证：登记固定A工况下的短时网关runtime trace取证方法——管理密钥鉴权不放开、客户端诊断事件通道驱动实时触发、每轮一次trace、覆盖判定必须基于trace自身记录区间与异常区间重叠；长等待候选不等于异常，缓存产出的响应缺口须解释而非默认放行。新增工具链自检与准备阶段冒烟，均排除在正式结果之外。
+
+2026-10-30身份审计v2：本地派发身份与响应request ID分离，分别审核A本地/B响应/C日志/D性能；传输失败按错误文本入账，无响应ID不再冒充本地漏派发。历史结果仅新目录补充，保留旧门禁。新输出对照每臂前后检查版本并按整对预留空间，冻结后遇外部修改停止，不改生产Go或性能阈值。
 
 2026-10-30输出对照：增加网关独立输出模式及停服后排空/精简路径，Mock/loadgen 输出保持一致；新增同期配对入口 `run_gateway_output_control.py` 和针对性测试。协议在首臂前冻结，按A1/B1结果决定停止或预注册反序重复；严格区分设施无效、预算中止、未复现和性能修复，禁止复用历史A充当同期臂。
 

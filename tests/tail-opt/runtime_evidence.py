@@ -49,29 +49,153 @@ def trace_contract(path: Path, expected: int, rate: float | None = None) -> dict
             "output_budgets": sorted(budgets, key=str), "indices": sorted(indices)}
 
 
-def request_audit(path: Path, expected_indices: list[int]) -> dict:
+AUDIT_VERSION = "runtime_identity_v2"
+
+
+def request_audit(path: Path, expected_indices: list[int], expected_run_id: str | None = None,
+                  require_manifest: bool = False, require_response_ids: bool = True) -> dict:
     with path.open(encoding="utf-8-sig", newline="") as handle:
         rows = list(csv.DictReader(handle))
     measured = [r for r in rows if r.get("warmup") != "true"]
-    dispatched = [r for r in measured if int(r.get("client_attempts") or 0) > 0]
-    ids = [r.get("request_id") for r in dispatched]
-    indices = [int(r["trace_index"]) for r in dispatched]
+    def integer(value, default=-1):
+        try:
+            return int(value)
+        except (ValueError, TypeError):
+            return default
+    attempts = [integer(r.get("client_attempts")) for r in measured]
+    dispatched = [r for r, n in zip(measured, attempts) if n > 0]
+    ids = [r.get("request_id", "").strip() for r in measured]
+    nonempty_ids = collections.Counter(i for i in ids if i)
+    indices = [integer(r.get("trace_index")) for r in measured]
     expected = set(expected_indices)
-    terminal = {"completed", "failed", "cancelled", "canceled", "request_timeout"}
+    manifest_path = Path(str(path)+".manifest.json")
+    binding_ok = not require_manifest
+    binding = "explicit expected_run_id" if expected_run_id else "single CSV run_id (no manifest)"
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        manifest_run = manifest.get("run_id")
+        binding_ok = (isinstance(manifest_run, str) and bool(manifest_run.strip())
+            and set(manifest.get("measured_trace_ids") or []) == expected
+            and len(manifest.get("measured_trace_ids") or []) == len(expected_indices)
+            and (not expected_run_id or expected_run_id == manifest_run))
+        expected_run_id = manifest_run
+        binding = "manifest run_id bound to frozen measured trace indices"
+    run_ids = {r.get("run_id", "").strip() for r in measured}
+    if expected_run_id is None and len(run_ids) == 1:
+        expected_run_id = next(iter(run_ids))
+    local_keys = [(r.get("run_id", "").strip(), i) for r, i in zip(measured, indices)]
+    expected_keys = {(expected_run_id, i) for i in expected_indices}
+    terminal = {"completed", "failed", "cancelled", "canceled", "request_timeout", "run_cancelled"}
     # An HTTP error is still a terminal request, never a missing offered sample.
     ended = [r for r in dispatched if r.get("request_state") in terminal
              and r.get("in_flight") != "true"]
     success = [r for r in dispatched if r.get("status_code") == "200"
-               and r.get("request_state") == "completed" and r.get("response_complete") == "true"]
+               and r.get("request_state") == "completed" and r.get("response_complete") == "true"
+               and r.get("output_units_valid") != "false"]
+    local = dict(planned_requests=len(expected_indices), csv_rows=len(measured), dispatched=len(dispatched),
+        terminal_requests=len(ended), unique_local_identities=len(set(local_keys)),
+        expected_run_id=expected_run_id, manifest_binding=binding, manifest_binding_ok=binding_ok,
+        invalid_run_id_rows=sum(not r.get("run_id", "").strip() for r in measured),
+        invalid_trace_index_rows=sum(i <= 0 for i in indices),
+        invalid_phase_markers=sum(r.get("warmup") not in ("true", "false") for r in rows),
+        warmup_rows_excluded=len(rows)-len(measured), duplicate_local_rows=len(local_keys)-len(set(local_keys)),
+        missing_local_identities=len(expected_keys-set(local_keys)), unexpected_local_identities=len(set(local_keys)-expected_keys),
+        missing_trace_indices=sorted(expected-set(indices)), unexpected_trace_indices=sorted(set(indices)-expected),
+        total_client_attempts=sum(max(n, 0) for n in attempts), multi_attempt_rows=sum(n > 1 for n in attempts),
+        attempt_contract="one http.Client.Do per logical request; transport sends/backend attempts remain unknown")
+    local["ok"] = (binding_ok and bool(expected_run_id) and not local["invalid_phase_markers"]
+        and all(n == 1 for n in attempts) and len(measured) == len(dispatched) == len(ended) == len(expected_indices)
+        and len(set(local_keys)) == len(local_keys) and set(local_keys) == expected_keys)
+    with_http = [r for r in measured if 100 <= integer(r.get("status_code")) <= 599]
+    no_http = [r for r in measured if integer(r.get("status_code")) == 0]
+    response = dict(http_response_rows=len(with_http), no_http_response_rows=len(no_http),
+        nonempty_response_id_rows=sum(bool(i) for i in ids), unique_nonempty_response_ids=len(nonempty_ids),
+        missing_response_id_rows=sum(not i for i in ids),
+        http_missing_response_id_rows=sum(not r.get("request_id", "").strip() for r in with_http),
+        no_http_missing_response_id_rows=sum(not r.get("request_id", "").strip() for r in no_http),
+        duplicate_nonempty_response_id_rows=sum(n-1 for n in nonempty_ids.values()),
+        no_http_with_response_id_rows=sum(bool(r.get("request_id", "").strip()) for r in no_http),
+        no_http_completed_rows=sum(r.get("request_state") == "completed" for r in no_http),
+        invalid_http_status_rows=len(measured)-len(with_http)-len(no_http))
+    response["required_on_http"] = require_response_ids
+    response["ok"] = (not require_response_ids or not response["http_missing_response_id_rows"]) and not any(response[k] for k in (
+        "duplicate_nonempty_response_id_rows", "no_http_with_response_id_rows", "no_http_completed_rows", "invalid_http_status_rows"))
+    from diagnose_gateway_runtime import classify_transport_error
+    success_objects = {id(r) for r in success}
+    performance = dict(successful_complete=len(success), failed_requests=len(measured)-len(success),
+        error_rate=(len(measured)-len(success))/len(measured) if measured else None,
+        transport_errors=dict(collections.Counter(classify_transport_error(r.get("error", "")) for r in no_http)),
+        http_503_rows=sum(r.get("status_code") == "503" for r in measured),
+        client_deadline_rows=sum(r.get("request_state") == "request_timeout" for r in measured),
+        http_200_incomplete_rows=sum(r.get("status_code") == "200" and id(r) not in success_objects for r in measured))
+    performance["zero_failure_pass"] = len(success) == len(expected_indices) and local["ok"]
     result = dict(planned_requests=len(expected_indices), actual_csv_rows=len(measured),
                   actual_dispatched=len(dispatched), terminal_requests=len(ended),
-                  successful_complete=len(success), unique_request_ids=len(set(ids)),
+                  successful_complete=len(success), unique_request_ids=len(nonempty_ids),
                   unique_trace_indices=len(set(indices)), missing_trace_indices=sorted(expected-set(indices)),
                   unexpected_trace_indices=sorted(set(indices)-expected),
                   response_complete_rows=sum(r.get("response_complete") == "true" for r in dispatched))
-    result["identity_complete"] = (len(measured) == len(dispatched) == len(ended) == len(expected_indices)
-        == len(set(ids)) == len(set(indices)) and all(ids) and set(indices) == expected)
-    result["all_successful"] = result["identity_complete"] and len(success) == len(expected_indices)
+    result.update(contract_version=AUDIT_VERSION, local=local, response_ids=response, performance=performance)
+    result["identity_complete"] = local["ok"]  # Compatibility alias; callers gate A/B explicitly.
+    result["auditable"] = local["ok"] and response["ok"]
+    result["all_successful"] = result["auditable"] and performance["zero_failure_pass"]
+    return result
+
+
+def pair_log_audit(rows, gateway, mocks, warm_ids=(), isolated_trace_scope=False):
+    """Response-ID joins first; optional trace joins only inside an isolated measured scope."""
+    rows = [r for r in rows if r.get("warmup") != "true"]
+    warm_ids = set(warm_ids)
+    gateway = [r for r in gateway if r.get("request_id") not in warm_ids and "status" in r]
+    by_id, by_trace, mock_ids = collections.defaultdict(list), collections.defaultdict(list), collections.Counter()
+    for record in gateway:
+        if record.get("request_id"):
+            by_id[record["request_id"]].append(record)
+        if record.get("trace_index") is not None:
+            by_trace[str(record["trace_index"])].append(record)
+    for record in mocks:
+        if record.get("request_id") not in warm_ids and record.get("event") == "mock_request_stages":
+            mock_ids[record.get("request_id")] += 1
+    counts = collections.Counter()
+    unmatched = []
+    for row in rows:
+        response_id = row.get("request_id") or ""
+        candidates = by_id.get(response_id, []) if response_id else []
+        via = "response_id"
+        if not response_id and isolated_trace_scope:
+            candidates = by_trace.get(str(row.get("trace_index")), [])
+            via = "isolated_trace_index"
+        matched = candidates[0] if len(candidates) == 1 else None
+        if len(candidates) > 1:
+            counts["ambiguous_gateway_rows"] += 1
+        has_http = row.get("status_code") not in (None, "", "0")
+        complete = (row.get("status_code") == "200" and row.get("request_state") == "completed"
+                    and row.get("response_complete") == "true")
+        if matched:
+            counts["gateway_paired"] += 1
+            counts["gateway_by_"+via] += 1
+            if not has_http:
+                counts["status0_with_gateway_evidence"] += 1
+            n = mock_ids[matched.get("request_id")]
+            if n:
+                counts["mock_paired"] += 1
+                counts["mock_records_paired"] += n
+            elif complete:
+                counts["mock_missing_complete_success"] += 1
+        else:
+            unmatched.append({"run_id": row.get("run_id"), "trace_index": row.get("trace_index"),
+                              "status": row.get("status_code"), "reason": "missing_or_ambiguous_gateway_evidence"})
+            if has_http:
+                counts["gateway_missing_http_response"] += 1
+            else:
+                counts["status0_gateway_unobserved"] += 1
+            if complete:
+                counts["mock_missing_complete_success"] += 1
+    result = dict(counts)
+    result["ok"] = not any(counts[k] for k in ("gateway_missing_http_response",
+        "mock_missing_complete_success", "ambiguous_gateway_rows"))
+    result["unmatched"] = unmatched
+    result["status0_rule"] = "server receipt is unknown without pairing; neither presence nor absence is required"
     return result
 
 

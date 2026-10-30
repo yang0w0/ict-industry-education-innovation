@@ -65,7 +65,7 @@ if (-not $goExe -and $env:MAAS_GATEWAY_GO_BIN) {
     }
 }
 if (-not $goExe) {
-    throw "未找到 go 命令。请安装 Go 1.24+，或设置环境变量 MAAS_GATEWAY_GO_BIN 指向 go.exe 的绝对路径。"
+    throw "未找到 go 命令。请安装 Go 1.27+（与 go.mod 的 go 1.27 一致），或设置环境变量 MAAS_GATEWAY_GO_BIN 指向 go.exe 的绝对路径。"
 }
 Write-Host "Go: $(& go version)"
 
@@ -108,6 +108,9 @@ function Start-Node([string]$name, [string]$exe, [string[]]$arguments) {
 }
 
 Write-Host "`n[启动] Mock 后端 ×2 ..." -ForegroundColor Yellow
+# 本地启动器用**一快一慢**两个节点（120/8 与 260/14），用于观察调度器对慢节点的降权。
+# 注意：它与 deploy/docker-compose.review.yml 里的两个**同参数** Mock（120/8）不是同一组条件，
+# 两者的性能数据不可混用。详见 docs/interfaces/deploy.md。
 Start-Node 'mock-a(快节点)' (Join-Path $binDir 'mock-backend.exe') @(
     '-addr', "127.0.0.1:$MockAPort", '-node-id', 'mock-a',
     '-base-latency-ms', '120', '-tpot-ms', '8',
@@ -121,6 +124,19 @@ Start-Node 'mock-b(慢节点)' (Join-Path $binDir 'mock-backend.exe') @(
 ) | Out-Null
 
 Start-Sleep -Milliseconds 800
+
+# 把本脚本自己起的 Mock 地址告诉配置。
+#
+# 为什么需要：config/config.review.yaml 的后端地址默认是 **Compose 服务名**
+# （mock-a / mock-b），那是容器内经 Compose 网络解析的地址。
+# 本地直跑二进制时必须换成 127.0.0.1，否则网关会去解析一个不存在的服务名。
+# 变量已由调用方显式设置时不覆盖。
+if (-not $env:ROUTECACHE_REVIEW_MOCK_A_URL) { $env:ROUTECACHE_REVIEW_MOCK_A_URL = "http://127.0.0.1:$MockAPort" }
+if (-not $env:ROUTECACHE_REVIEW_MOCK_B_URL) { $env:ROUTECACHE_REVIEW_MOCK_B_URL = "http://127.0.0.1:$MockBPort" }
+# 本地路径没有 Redis：L2 走内存驱动（与 config/config.dev.yaml 的口径一致）。
+# 容器评审入口里 L2 走真实 Redis，由 deploy/docker-compose.review.yml 显式指定。
+if (-not $env:ROUTECACHE_REVIEW_L2_DRIVER) { $env:ROUTECACHE_REVIEW_L2_DRIVER = 'memory' }
+Write-Host ("  后端地址: {0} / {1}   L2 驱动: {2}" -f $env:ROUTECACHE_REVIEW_MOCK_A_URL, $env:ROUTECACHE_REVIEW_MOCK_B_URL, $env:ROUTECACHE_REVIEW_L2_DRIVER)
 
 Write-Host "[启动] 网关 ..." -ForegroundColor Yellow
 Start-Node 'gateway' (Join-Path $binDir 'gateway.exe') @(
@@ -149,12 +165,16 @@ try {
 
 if (-not $ok) {
     Write-Host "`n部分服务未就绪，请检查上方日志。" -ForegroundColor Red
+    Write-Host "若网关以『L3 依赖就绪检查失败』退出，说明所选配置启用了 L3 而本机没有语义缓存依赖：" -ForegroundColor Red
+    Write-Host "改用评审配置（不启用 L3）：pwsh -File deploy/start.ps1 -Config config/config.review.yaml" -ForegroundColor Red
 } else {
     Write-Host "`n全部就绪。验证命令：" -ForegroundColor Cyan
+    $reviewSmoke = Join-Path $root 'tests/review-smoke.ps1'
+    Write-Host "  pwsh -File `"$reviewSmoke`" -Base http://127.0.0.1:$GatewayPort" -ForegroundColor White
     $smokeScript = Join-Path $root 'tests/smoke-p0.ps1'
     $contractScript = Join-Path $root 'tests/contract_openai_sdk.py'
-    Write-Host "  pwsh -File `"$smokeScript`"" -ForegroundColor White
-    Write-Host "  python `"$contractScript`"" -ForegroundColor White
+    Write-Host "  pwsh -File `"$smokeScript`"" -ForegroundColor DarkGray
+    Write-Host "  python `"$contractScript`"" -ForegroundColor DarkGray
 }
 
 Write-Host "`n按 Ctrl+C 停止全部服务 ..." -ForegroundColor Yellow

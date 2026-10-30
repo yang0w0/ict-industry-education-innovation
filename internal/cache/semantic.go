@@ -3200,15 +3200,23 @@ func negationValue(lower string) string {
 // 之后的才是断言。没有这一步，「所有实例都不可用时不允许降级」与
 // 「所有实例都不可用时允许降级」会得到同一个布尔值——前者的两个否定分处条件与
 // 断言，后者的否定只在条件里。
+//
+// 「时」是不是条件从句标记，要看它前一个字或后一个字是不是时间词
+// （超时 / 时间 / 时长 / 同时 / 小时 / 时候 …）。窗口按**字符**取：
+// 旧实现按字节切窗（text[loc[0]-1:loc[1]] 与 text[loc[0]:loc[1]+1]），
+// 多字节汉字下切在字符中间，得到 4 字节的非法片段，永远匹配不上词表里的
+// 双字键——两张时间词表因此**从未生效**，每个「时」都被当成了条件从句标记，
+// 断言被截断后，落在前半段的否定词会被漏判（实测「不支持超时降级」被当成
+// 非否定句）。
 func negationAssertion(text string) string {
 	boundary := 0
 	for _, loc := range slotAssertionBoundaryRE.FindAllStringIndex(text, -1) {
 		match := text[loc[0]:loc[1]]
 		if match == "时" {
-			if _, skip := slotTimeWordBefore[text[maxInt(loc[0]-1, 0):loc[1]]]; skip {
+			if _, skip := slotTimeWordBefore[semanticTimeWordBefore(text, loc[0], match)]; skip {
 				continue
 			}
-			if _, skip := slotTimeWordAfter[text[loc[0]:minInt(loc[1]+1, len(text))]]; skip {
+			if _, skip := slotTimeWordAfter[semanticTimeWordAfter(text, loc[1], match)]; skip {
 				continue
 			}
 		}
@@ -3223,6 +3231,32 @@ func negationAssertion(text string) string {
 		return rest
 	}
 	return text
+}
+
+// semanticTimeWordBefore 返回「时」前一个**字符**与「时」组成的双字窗口。
+// at 是「时」的起始字节偏移；前一个字符不存在时返回空串（此时不匹配任何词）。
+func semanticTimeWordBefore(text string, at int, match string) string {
+	if at <= 0 {
+		return ""
+	}
+	prev, size := utf8.DecodeLastRuneInString(text[:at])
+	if size == 0 || prev == utf8.RuneError {
+		return ""
+	}
+	return string(prev) + match
+}
+
+// semanticTimeWordAfter 返回「时」与后一个**字符**组成的双字窗口。
+// end 是「时」之后的字节偏移；后一个字符不存在时返回空串。
+func semanticTimeWordAfter(text string, end int, match string) string {
+	if end >= len(text) {
+		return ""
+	}
+	next, size := utf8.DecodeRuneInString(text[end:])
+	if size == 0 || next == utf8.RuneError {
+		return ""
+	}
+	return match + string(next)
 }
 
 func negationCN(text string) bool {
@@ -3377,6 +3411,14 @@ func semanticTargetMismatch(q, entry semanticEntry) bool {
 		if queryClaims[string(kind)] != entryClaims[string(kind)] {
 			return true
 		}
+	}
+	// 场景维度与答案形态维度：见 semantic_applicability.go。两条都是命中后
+	// 否决，同样不淘汰竞争候选、不改分数与 margin。
+	if semanticScenarioMismatch(q, entry) {
+		return true
+	}
+	if semanticAnswerFormMismatch(q, entry) {
+		return true
 	}
 	return false
 }

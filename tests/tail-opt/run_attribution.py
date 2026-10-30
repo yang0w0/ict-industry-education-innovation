@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime
+import hashlib
 import json
 import os
 import threading
@@ -14,6 +15,38 @@ from pathlib import Path
 
 import reproduce as base
 import run_baseline_ledger as frozen
+import compact_evidence
+import compact_for_report
+
+# The direct baseline distributes over the same Mock nodes with the client's own
+# static round robin (`loadgen -direct-targets`, protocol manifest
+# `access_mode=direct_static_round_robin`).  No proxy process sits between the
+# client and the Mock, so the baseline is the competition's "direct backend"
+# wording rather than a second gateway.
+ARM_DIRECT = "direct_rr"
+ARM_GATEWAY_RR = "gateway_rr"
+ARM_GATEWAY_FIRST = "gateway_first"
+ARM_GATEWAY_DELIVERY = "gateway_delivery"
+
+# Local admin credential for the derived delivery configuration. It is a
+# placeholder for the experiment only and never leaves the loopback host.
+ADMIN_KEY = "sk-tail-opt-admin"
+
+# Calibrations applied to a delivery template so that the optimised arm faces
+# the same backend resources as the direct arm.  Every entry is recorded in
+# protocol.json and in the per-round `gateway.json`.
+DELIVERY_CALIBRATIONS = [
+    "server.listen -> the round's ephemeral loopback port",
+    "auth.api_keys / auth.admin_api_keys -> the local test keys (no real credential)",
+    "models -> one model named 'mock' with four endpoints on this round's four Mock ports",
+    "collector.metrics_label_filters -> [model_name=mock] (the Mock's -model-name is mock)",
+    "routing.max_concurrency_per_instance -> 512 (the Mock's own -max-inflight; the templates ship a demo placeholder)",
+    "routing.queue -> enabled / short 2048 / long 2048 / max_wait 2000ms / retry_interval 1ms (only when the template omits it)",
+    "routing.admission -> disabled (only when the template omits it; no admission rejection the direct arm cannot experience)",
+    "routing.input_isolation -> disabled (only when the template omits it)",
+    "cache.l2.driver -> memory (no Redis service exists in this local experiment; one gateway process, so the hit semantics are the same)",
+    "cache.l3 -> disabled and its environment placeholders removed (this round measures the L3-off main path)",
+]
 
 
 def save(path, value):
@@ -95,7 +128,150 @@ def summarize(folder, ports, seconds, expected_count=None, direct=False):
     return result
 
 
-def run_arm(out, binaries, trace, warm, arm, number, count, rate, concurrency, env, threshold=256, queue_attempts=None):
+def trim_mock_log(path: Path) -> dict:
+    """Keep only the per-request Mock stage fields the analysis reads.
+
+    `compact_evidence.compact_mock_log` already folds the bulky dump.  This
+    second pass drops the fields no analysis touches, which keeps the retained
+    evidence inside the disk budget.  The kept set covers everything the
+    paired-window computation and the per-node attribution read, so the
+    recomputed metrics are unchanged.
+    """
+    keep = ("status", "request_id", "backend_id", "output_unit",
+            "first_content_elapsed_ms", "decode_start_elapsed_ms", "decode_wall_ms",
+            "output_work_units", "queue_end_elapsed_ms", "prefill_start_elapsed_ms",
+            "prefill_end_elapsed_ms", "batch_profile", "stream")
+    if not path.exists():
+        return {"skipped": "missing"}
+    before = path.stat().st_size
+    lines, kept, other = [], 0, 0
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            start = line.find("{")
+            record = None
+            if start >= 0:
+                try:
+                    parsed = json.loads(line[start:])
+                except json.JSONDecodeError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    record = parsed
+            if record is None or record.get("event") != "mock_request_stages":
+                other += 1
+                lines.append(line.rstrip("\n"))
+                continue
+            lines.append(json.dumps({key: record[key] for key in keep if key in record},
+                                    ensure_ascii=False, separators=(",", ":")))
+            kept += 1
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"file": path.name, "records": kept, "other_lines": other,
+            "bytes_before": before, "bytes_after": path.stat().st_size,
+            "kept_fields": list(keep)}
+
+
+def git_state() -> dict:
+    """Version identity of the measured tree: commit, dirty state and patch hash.
+
+    The commit alone does not describe the measured binary; the worktree patch
+    hash and the binary hashes do.
+    """
+    import subprocess
+
+    def run(*args: str) -> str:
+        proc = subprocess.run(["git", *args], cwd=base.ROOT, capture_output=True, text=True)
+        return proc.stdout.strip()
+
+    status = run("status", "--porcelain")
+    diff = subprocess.run(["git", "diff", "HEAD"], cwd=base.ROOT, capture_output=True).stdout
+    return {
+        "commit": run("rev-parse", "HEAD"),
+        "branch": run("rev-parse", "--abbrev-ref", "HEAD"),
+        "dirty": bool(status),
+        "status_porcelain": status.splitlines(),
+        "untracked_files": [line[3:] for line in status.splitlines() if line.startswith("??")],
+        "worktree_patch_sha256": hashlib.sha256(diff).hexdigest(),
+        "worktree_patch_bytes": len(diff),
+        "note": "the commit alone does not describe the measured binary; the patch hash and the binary hashes do",
+    }
+
+
+def semantic_config_hash(cfg: dict) -> str:
+    """Port-independent hash of a gateway configuration.
+
+    The listen address, the per-round upstream URLs and the corpus path are
+    replaced by stable placeholders so that two rounds that differ only in
+    their ephemeral ports hash the same.  Delivery templates do not carry a
+    `cache.miss_conversion` block, so the lookup is optional.
+    """
+    cloned = json.loads(json.dumps(cfg))
+    cloned.setdefault("server", {})["listen"] = "127.0.0.1:0"
+    for model in cloned.get("models", []):
+        for endpoint in model.get("endpoints", []):
+            endpoint["url"] = "http://mock/" + str(endpoint.get("id"))
+    conversion = cloned.get("cache", {}).get("miss_conversion")
+    if isinstance(conversion, dict) and "corpus" in conversion:
+        conversion["corpus"] = "independent-corpus.jsonl"
+    raw = json.dumps(cloned, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def derive_delivery_config(template_path: Path, gp: int, ports: list[int]) -> tuple[dict, list[str]]:
+    """Apply the documented calibrations to a delivery configuration template.
+
+    The template is a repository file so its SHA-256 identifies the profile.
+    Only the calibrations listed in DELIVERY_CALIBRATIONS are applied; every
+    other key keeps the template's value.
+    """
+    import yaml  # PyYAML: already required by tests/l3-acceptance in CI.
+
+    raw = yaml.safe_load(template_path.read_text(encoding="utf-8")) or {}
+    cfg = json.loads(json.dumps(raw))
+    applied: list[str] = []
+
+    cfg.setdefault("server", {})["listen"] = f"127.0.0.1:{gp}"
+    applied.append("server.listen")
+    auth = cfg.setdefault("auth", {})
+    auth["api_keys"] = [base.KEY]
+    auth["admin_api_keys"] = [ADMIN_KEY]
+    auth["allow_anonymous"] = False
+    auth["allow_admin_with_api_key"] = False
+    applied.append("auth keys")
+    cfg["models"] = [dict(
+        name="mock", backend_model="mock", cache_revision="mock-ac-r1", max_context=32768,
+        endpoints=[dict(id=f"node-{index + 1}", url=f"http://127.0.0.1:{port}",
+                        weight=1, metrics_adapter="vllm") for index, port in enumerate(ports)],
+    )]
+    applied.append("models -> 4 Mock endpoints (ids node-1..node-4 so the fast/slow attribution stays comparable)")
+    cfg.setdefault("collector", {})["metrics_label_filters"] = ["model_name=mock"]
+    applied.append("collector.metrics_label_filters")
+    routing = cfg.setdefault("routing", {})
+    routing["max_concurrency_per_instance"] = 512
+    applied.append("routing.max_concurrency_per_instance=512")
+    if "queue" not in routing:
+        routing["queue"] = dict(enabled=True, short_capacity=2048, long_capacity=2048,
+                                max_wait_ms=2000, retry_interval_ms=1)
+        applied.append("routing.queue")
+    if "admission" not in routing:
+        routing["admission"] = dict(enabled=False, fallback="off",
+                                    default=dict(max_inflight_requests=512, max_conns=512))
+        applied.append("routing.admission=off")
+    if "input_isolation" not in routing:
+        routing["input_isolation"] = dict(enabled=False)
+        applied.append("routing.input_isolation=off")
+    cache = cfg.setdefault("cache", {})
+    cache["enabled"] = True
+    cache.setdefault("l1", dict(max_entries=10000, ttl_seconds=300))
+    l2 = cache.setdefault("l2", dict(ttl_seconds=1800))
+    l2["driver"] = "memory"
+    l2.pop("redis_addr", None)
+    applied.append("cache.l2.driver=memory")
+    cache["l3"] = {"enabled": False}
+    applied.append("cache.l3 disabled")
+    return cfg, applied
+
+
+def run_arm(out, binaries, trace, warm, arm, number, count, rate, concurrency, env, threshold=256, queue_attempts=None,
+           delivery_template=None):
     folder = out / f"r{number}-{arm}-{rate:g}rps"
     folder.mkdir()
     (folder / "warm").mkdir()
@@ -114,12 +290,16 @@ def run_arm(out, binaries, trace, warm, arm, number, count, rate, concurrency, e
             owned.append(proc)
             base.wait_http(f"http://127.0.0.1:{port}/health", proc, 20)
         url = f"http://127.0.0.1:{gp}"
-        direct = arm == "direct_rr"
+        direct = arm == ARM_DIRECT
         if not direct:
             corpus = folder / "independent-corpus.jsonl"
             corpus.write_text("", encoding="utf-8")
-            cfg = frozen.gateway_config(gp, ports, corpus)
-            cfg["routing"]["strategy"] = "first_token"
+            if arm == ARM_GATEWAY_DELIVERY:
+                cfg, applied = derive_delivery_config(delivery_template, gp, ports)
+                save(folder / "delivery-calibrations.json", applied)
+            else:
+                cfg = frozen.gateway_config(gp, ports, corpus)
+                cfg["routing"]["strategy"] = "first_token"
             if queue_attempts is not None:
                 cfg["routing"]["queue"]["max_redispatch_attempts"] = queue_attempts
             if arm == "queue_budget_2001":
@@ -136,7 +316,7 @@ def run_arm(out, binaries, trace, warm, arm, number, count, rate, concurrency, e
             proc = base.spawn([str(binaries / "gateway.exe"), "-config", str(folder / "gateway.json"), *override], folder / "gateway.log", env)
             owned.append(proc)
             base.wait_http(url + "/readyz", proc, 60)
-            save(folder / "config-hash.json", {"semantic_sha256": frozen.config_hash(cfg), "routing_override": override})
+            save(folder / "config-hash.json", {"semantic_sha256": semantic_config_hash(cfg), "routing_override": override})
         targets = ["-direct-targets", ",".join(f"http://127.0.0.1:{p}" for p in ports)] if direct else ["-url", url]
         common = [str(binaries / "loadgen.exe"), *targets, "-key", base.KEY, "-model", "mock", "-request-timeout", "30s"]
         base.run([*common, "-trace", str(warm), "-concurrency", "64", "-out-dir", str(folder / "warm"), "-label", "warm"], base.ROOT, env, folder / "warm.log")
@@ -175,9 +355,24 @@ def run_arm(out, binaries, trace, warm, arm, number, count, rate, concurrency, e
             except Exception:
                 proc.kill()
                 proc.wait(timeout=10)
+            # Release the parent's handle on the log file so the round's logs can
+            # be compacted in place after the round is finished.
+            handle = getattr(proc, "stdout", None)
+            if handle is not None:
+                try:
+                    handle.close()
+                except Exception:
+                    pass
     # Logs are closed before joining request IDs.
     meta["summary"] = summarize(folder, ports, count / rate, count, direct)
     save(folder / "summary.json", meta["summary"])
+    # Fold the bulky per-candidate dumps in place once the round is summarised.
+    # The compaction keeps every request row, the identity fields and the timing
+    # fields the audit and the report read; it never deletes a failed request.
+    meta["compaction"] = compact_evidence.compact_folder(folder)
+    meta["compaction"]["mocks_deep_trim"] = [trim_mock_log(path) for path in sorted(folder.glob("mock-*.log"))]
+    meta["compaction"]["report_trim"] = compact_for_report.trim(folder / "gateway.log")
+    save(folder / "run.json", meta)
     if not meta["summary"]["audit"]["identity_valid"]:
         raise RuntimeError(f"request identity/count audit failed: {folder.name}")
     return meta
@@ -212,10 +407,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, required=True, help="frozen evidence directory containing bin, measured and warm traces")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--stage", choices=["comparison", "gradient", "pools", "pools-shared", "queue-budget"], default="comparison")
+    parser.add_argument("--stage", choices=["comparison", "gradient", "pools", "pools-shared", "queue-budget", "ac"], default="comparison")
+    parser.add_argument("--binaries", type=Path, default=None,
+                        help="directory holding gateway.exe / mock.exe / loadgen.exe; defaults to <source>/bin")
+    parser.add_argument("--arms", default="",
+                        help="comma-separated arm list overriding the stage default; known arms: "
+                             "direct_rr, gateway_rr, gateway_first, gateway_delivery")
+    parser.add_argument("--delivery-template", default="config/final.example.yaml",
+                        help="repository delivery configuration template for the delivery arm")
     parser.add_argument("--count", type=int, default=10000)
     parser.add_argument("--rate", type=float, default=80)
-    parser.add_argument("--rates", default="40,60,80,120,160")
+    parser.add_argument("--rates", default=None,
+                        help="comma-separated rates; only the 'gradient' and 'ac' stages use more than one")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--concurrency", type=int, default=4096)
     parser.add_argument("--warm-count", type=int, default=0, help="0 keeps the complete frozen warm trace; positive values are smoke-only")
@@ -227,10 +430,33 @@ def main():
     root = Path(os.environ.get("MAAS_GATEWAY_ARTIFACTS_ROOT", base.ROOT.parent))
     out = (args.out or root / f"tail-attribution-{args.stage}-{stamp}").resolve()
     out.mkdir(parents=True, exist_ok=False)
-    rates = [float(v) for v in args.rates.split(",")] if args.stage == "gradient" else [args.rate]
+    stage_arms = {"comparison": [ARM_DIRECT, ARM_GATEWAY_RR, ARM_GATEWAY_FIRST],
+                  "gradient": [ARM_GATEWAY_FIRST],
+                  "pools": [ARM_GATEWAY_FIRST, "pools_256", "pools_distribution"],
+                  "pools-shared": ["pools_shared_256"],
+                  "queue-budget": ["queue_budget_2001"],
+                  "ac": [ARM_DIRECT, ARM_GATEWAY_DELIVERY]}[args.stage]
+    if args.arms:
+        arms = [item.strip() for item in args.arms.split(",") if item.strip()]
+        known = set(stage_arms) | {ARM_DIRECT, ARM_GATEWAY_RR, ARM_GATEWAY_FIRST, ARM_GATEWAY_DELIVERY}
+        unknown = [arm for arm in arms if arm not in known]
+        if unknown:
+            parser.error(f"unknown arm(s): {unknown}")
+    else:
+        arms = stage_arms
+    if args.stage == "ac":
+        # The A/C stage runs one frozen rate unless a list is given explicitly.
+        rates = [float(v) for v in args.rates.split(",")] if args.rates else [args.rate]
+    elif args.stage == "gradient":
+        rates = [float(v) for v in (args.rates or "40,60,80,120,160").split(",")]
+    else:
+        rates = [args.rate]
     if not all(r > 0 for r in rates):
         parser.error("rates must be positive")
-    binaries = source / "bin"
+    binaries = (args.binaries or (source / "bin")).resolve()
+    template = (base.ROOT / args.delivery_template).resolve()
+    if ARM_GATEWAY_DELIVERY in arms and not template.exists():
+        parser.error(f"delivery template not found: {template}")
     warm = source / "warm.jsonl"
     if args.warm_count:
         if args.warm_count < 1:
@@ -241,12 +467,44 @@ def main():
                 if index >= args.warm_count:
                     break
                 dst.write(line)
-    protocol = dict(stage=args.stage, count=args.count, rates=rates, rounds=args.rounds,
+    # The arrival schedule is part of the frozen workload, so every generated
+    # trace is written and hashed **before** the protocol is frozen.
+    traces = {}
+    for rate in rates:
+        trace = out / f"trace-{rate:g}.jsonl"
+        make_trace(source / "measured.jsonl", trace, args.count, rate, args.stage in {"pools", "pools-shared"})
+        traces[rate] = {"path": trace.name, "sha256": base.sha256(trace),
+                        "arrival": "fixed open-loop schedule: at_ms = round(index * 1000 / rate)",
+                        "request_bodies": "frozen source records; only i / at_ms / warmup are rewritten"}
+
+    protocol = dict(stage=args.stage, arms=arms, count=args.count, rates=rates, rounds=args.rounds,
         concurrency=args.concurrency, exploratory=args.count < 10000, gomaxprocs=1, connection_warm=0,
         source_trace_sha256=base.sha256(source / "measured.jsonl"),
         warm_sha256=base.sha256(warm), warm_count_override=args.warm_count,
+        generated_traces={f"{rate:g}": value for rate, value in traces.items()},
+        git=git_state(),
         binaries={name: base.sha256(binaries / f"{name}.exe") for name in ["gateway", "mock", "loadgen"]},
         scripts={name: base.sha256(Path(__file__).parent / name) for name in ["run_attribution.py", "analyze_baseline_ledger.py"]},
+        delivery_template=(str(template.relative_to(base.ROOT)) if template.is_relative_to(base.ROOT) else str(template)),
+        delivery_template_sha256=(base.sha256(template) if template.exists() else None),
+        delivery_calibrations=DELIVERY_CALIBRATIONS,
+        arm_definitions={
+            ARM_DIRECT: "loadgen -direct-targets over the same four Mock nodes (static round robin by global trace index); no proxy, no cache, no scheduler",
+            ARM_GATEWAY_DELIVERY: "the current gateway with the delivery template plus the recorded calibrations",
+            ARM_GATEWAY_RR: "the gateway with routing forced to round_robin",
+            ARM_GATEWAY_FIRST: "the gateway with routing.strategy=first_token on the frozen experiment config",
+        },
+        phases=dict(warmup="the complete frozen warm trace, concurrency 64, fully drained before the measured clock",
+                    measured="the complete generated trace, open loop, no -trace-send-for window",
+                    drain="in-flight requests drain for 30s after the last dispatch"),
+        reset=dict(cache="a fresh gateway process per round; the gateway cache starts empty and is warmed only by the warm trace",
+                   backend="a fresh Mock set per round; no shared cache is reset and no shared resource is touched",
+                   order="the arm order is rotated by one position per round so the wall-clock slot does not favour one arm"),
+        criteria=dict(quantile="nearest-rank (the repository-wide convention)",
+                       ttft="client-side first non-empty content; the first byte is reported separately and never mixed in",
+                       tpot="same-request first-to-last content window divided by (completion_tokens - 1); cache replays are excluded",
+                       success="HTTP 200 and request_state=completed; failures stay in the denominator and are reported next to the latency",
+                       feasibility="dispatch lag P99 <= 10ms, zero failed requests, identity audit passes, TTFT/TPOT samples classified correctly"),
         pool_distribution_threshold=288 if args.stage == "pools" else None,
         pool_overflow="shared" if args.stage == "pools-shared" else "supplemental" if args.stage == "pools" else None,
         pool_threshold_note="64/512 fixture: thresholds 256 and midpoint 288 classify identically; third arm is a repeat, not independent evidence" if args.stage == "pools" else None,
@@ -256,14 +514,8 @@ def main():
     save(out / "protocol.json", protocol)
     env = dict(GOMAXPROCS="1", MAAS_GATEWAY_PROJECT_ROOT=str(base.ROOT))
     runs = []
-    arms = {"comparison": ["direct_rr", "gateway_rr", "gateway_first"],
-            "gradient": ["gateway_first"],
-            "pools": ["gateway_first", "pools_256", "pools_distribution"],
-            "pools-shared": ["pools_shared_256"],
-            "queue-budget": ["queue_budget_2001"]}[args.stage]
     for rate in rates:
         trace = out / f"trace-{rate:g}.jsonl"
-        make_trace(source / "measured.jsonl", trace, args.count, rate, args.stage in {"pools", "pools-shared"})
         for number in range(1, args.rounds + 1):
             order = arms[(number-1) % len(arms):] + arms[:(number-1) % len(arms)]
             for arm in order:
@@ -271,7 +523,8 @@ def main():
                 print(json.dumps(dict(out=str(out), round=number, arm=arm, rate=rate, completed=len(runs))), flush=True)
                 try:
                     run = run_arm(out, binaries, trace, warm, arm, number, args.count, rate, args.concurrency, env,
-                        threshold=288 if arm == "pools_distribution" else 256)
+                        threshold=288 if arm == "pools_distribution" else 256,
+                        delivery_template=template)
                 except BaseException as exc:
                     save(out / "status.json", dict(state="failed", round=number, arm=arm, rate=rate, completed=len(runs), error=str(exc)))
                     raise

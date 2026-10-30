@@ -8,10 +8,10 @@
 
 | 路径 | 允许读写 |
 | --- | --- |
-| `deploy/Dockerfile`、`docker-compose.yml`、`start.ps1`、`start.sh`、`README.md` | ✅ 本模块 |
+| `deploy/Dockerfile`、`docker-compose.yml`、`docker-compose.review.yml`、`start.ps1`、`start.sh`、`README.md` | ✅ 本模块 |
 | `deploy/prometheus/`、`deploy/grafana/` | ✅ 本模块（但看板引用的指标名属 M2，改名必须两边同步） |
 | `cmd/`、`services/`、`tools/` | ❌ 被构建的对象 |
-| `config/config.docker.yaml` | ❌ 属 M0（本模块只挂载它） |
+| `config/config.docker.yaml`、`config/config.review.yaml` | ❌ 属 M0（本模块只挂载/拷贝它） |
 | `internal/` | ❌ 完全不涉及 |
 | 其他一切路径 | ❌ 越界 |
 
@@ -27,6 +27,7 @@
 | 产出二进制 | `/out/gateway`、`/out/mock-backend`、`/out/loadgen`、`/out/baseline` |
 | 默认入口 | `ENTRYPOINT ["/app/gateway"]`，`CMD ["-config", "/app/config/config.example.yaml", "-listen", "0.0.0.0:8080"]` |
 | 健康检查 | `wget -qO- http://127.0.0.1:8080/healthz` |
+| 镜像内配置 | `config.example.yaml`、`config.docker.yaml`、`config.review.yaml` 三份脱敏配置 |
 
 **同一个镜像承载四种二进制**（通过 `entrypoint` 覆盖切换），例如 compose 里 mock 服务用 `entrypoint: ["/app/mock-backend"]`。
 
@@ -50,6 +51,56 @@
 | `l3-init`（`l3` profile） | — | 一次性创建维度为 512 的 `routecache-l3-dev` collection |
 
 **网关在 compose 中的启动参数**：`-config /app/config/config.docker.yaml -listen 0.0.0.0:8080`。
+
+### 评审编排 `deploy/docker-compose.review.yml`（M15 新增，2026-10-30）
+
+**这是评审默认入口：Mock 功能演示，L3 关闭。** 它与严格 L3 编排是**两份独立编排**，
+不通过开关切换：严格编排的 `cache.l3.enabled: true` + `:?` 强制环境变量是生产语义，
+不允许为轻量演示静默降级；降级的唯一正确做法是另一份配置 + 另一份编排。
+
+| 属性 | 值 |
+| --- | --- |
+| Compose 项目名 | `routecache-review`（与严格编排的 `routecache-gateway` 隔离） |
+| 容器名 | **不固定**（由 Compose 生成为 `<project>-<service>-1`），因此两套编排可同时存在 |
+| 镜像 | `routecache-review-gateway:latest`（与 `routecache-gateway:latest` 分开的 tag） |
+| 构建上下文 | `..`（仓库根），`dockerfile: deploy/Dockerfile`——与严格编排**共用同一个 Dockerfile**，不复制二进制、不复制源码 |
+| 默认服务 | `redis`、`mock-a`、`mock-b`、`gateway`（**不含** Prometheus / Grafana） |
+| 可选 profile | `monitoring` → 追加 `prometheus`、`grafana` |
+| 网关配置 | `-config /app/config/config.review.yaml`（M0 的 L3 关闭样例） |
+| 宿主端口 | 网关 `18090`；监控 profile 下 `19090`（Prometheus）、`13000`（Grafana） |
+| 容器内端口 | 网关 `8080`；Mock `9001`（`expose`，不映射到宿主） |
+| 网关依赖 | `redis`、`mock-a`、`mock-b` 全部 `condition: service_healthy` |
+| 网关重启策略 | **刻意不设** `restart: unless-stopped`：启动失败时容器停在 `failed`、原因留在日志里，不被自动重启冲掉 |
+
+**容器内地址与宿主地址必须区分**：`config.review.yaml` 的后端地址默认是 **Compose 服务名**
+（`http://mock-a:9001`），编排在 `environment` 里显式再写一次同样的值；
+**绝不能**在容器里写 `127.0.0.1`（那指向容器自己）。
+
+**环境变量契约**（评审编排专用，与严格编排的 `ROUTECACHE_L3_*` 完全不重叠）：
+
+| 变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `ROUTECACHE_REVIEW_API_KEY` | `sk-review-demo` | 业务密钥（`/v1/*`）。**演示占位值** |
+| `ROUTECACHE_REVIEW_ADMIN_KEY` | `sk-review-admin-only` | 管理密钥（`/admin/*`）。**演示占位值** |
+| `ROUTECACHE_REVIEW_MOCK_A_URL` | `http://mock-a:9001` | mock-a 的 base URL |
+| `ROUTECACHE_REVIEW_MOCK_B_URL` | `http://mock-b:9001` | mock-b 的 base URL |
+| `ROUTECACHE_REVIEW_L2_DRIVER` | `redis` | L2 驱动（`redis` / `memory`） |
+| `ROUTECACHE_REVIEW_REDIS_ADDR` | `redis:6379` | Redis 地址 |
+
+编排**不注入任何 `ROUTECACHE_L3_*` 变量**：评审配置不引用它们，因此既不需要 `--env-file`，
+也不会解析缺失的 L3 必填变量。
+
+**启动 / 验证 / 停止**（从仓库根执行）：
+
+```text
+docker compose -f deploy/docker-compose.review.yml up -d --build --wait
+pwsh -File tests/review-smoke.ps1
+docker compose -f deploy/docker-compose.review.yml down -v
+```
+
+`--wait` 会等到全部服务健康检查通过才返回；任一服务起不来则命令以非零码退出并给出原因，
+不会出现"打印全部就绪但其实没起来"。`down` 只回收本项目自己的资源。
+端口被占用时 Docker 直接报端口冲突并退出，**不会杀掉占用端口的其它服务**。
 
 ### 本地 L3 验证 profile
 
@@ -87,6 +138,8 @@ pwsh -File deploy/start.ps1 -GatewayPort 18080
 
 两个脚本都会在使用前检查路径来源：显式设置的 `MAAS_GATEWAY_PROJECT_ROOT`、`MAAS_GATEWAY_ARTIFACTS_ROOT` 和 `MAAS_GATEWAY_GO_BIN` 必须本来就是绝对路径；配置文件参数可为绝对路径，也可为仓库相对路径，后者一律相对项目根解析并禁止越界。Windows 启动器通过 `ProcessStartInfo.ArgumentList` 传参，项目根目录、配置文件路径包含空格时不会被拆分。
 
+**Go 版本提示**：两个脚本都提示 **Go 1.27+**，与 `go.mod` 的 `go 1.27` 一致（此前提示 1.24+，已更正）。
+
 两者的参数口径一致（用于保持「同一实验在两个平台可比」）：
 
 | 节点 | 参数 |
@@ -95,6 +148,22 @@ pwsh -File deploy/start.ps1 -GatewayPort 18080
 | `mock-b`（慢） | `-base-latency-ms 260 -tpot-ms 14 -queue-threshold 16 -queue-slope-ms 40 -max-inflight 200` |
 
 本地脚本显式传入这两个容量参数，不依赖代码默认值。
+
+⚠️ **本地脚本与两份编排的 Mock 参数互不相同，数据不可混用**：
+
+| 入口 | `mock-a` | `mock-b` | 额外参数 |
+| --- | --- | --- | --- |
+| `deploy/docker-compose.review.yml` | `120 / 8` | `120 / 8`（逐字相同） | `-queue-slope-ms 30`、`-max-queue-delay-ms 800`、`-tpot-batch-threshold 6`、`-tpot-batch-slope 0.08`、`-prefix-cache-capacity 64`、`-prefix-cache-hit-factor 0.25` |
+| `deploy/docker-compose.yml` | `120 / 8` | `120 / 8`（逐字相同） | 同上 |
+| `deploy/start.ps1` / `start.sh` | `120 / 8` | `260 / 14`（一快一慢） | 无（不传批处理与前缀 KV 参数） |
+
+（格式为 `base-latency-ms / tpot-ms`；三处的 `queue-threshold` / `max-inflight` 统一为 `16 / 200`。）
+
+**本地脚本导出的环境变量**（2026-10-30 新增）：脚本在自己起 Mock 之后、起网关之前，
+若调用方未显式设置，则导出 `ROUTECACHE_REVIEW_MOCK_A_URL`、`ROUTECACHE_REVIEW_MOCK_B_URL`
+（指向脚本自己的 Mock 端口）与 `ROUTECACHE_REVIEW_L2_DRIVER=memory`（本地路径没有 Redis）。
+这样 `config/config.review.yaml`（后端地址默认是 Compose 服务名）在本地直跑时也能工作，
+不需要评审手工导出变量。对其它配置（如 `config.dev.yaml`）这三个变量不产生影响。
 
 **端口变量**：脚本用变量（`$MockAPort` / `$MockBPort` / `$GatewayPort`，`MOCK_A_PORT` / `MOCK_B_PORT` / `GATEWAY_PORT`）定义端口，避免硬编码散落。
 
@@ -110,8 +179,11 @@ Compose 内的构建上下文和挂载源使用相对 Compose 文件位置的仓
 | `MAAS_GATEWAY_GO_BIN` | Go 不在 PATH 时指向 `go.exe`（可选） |
 | `MAAS_GATEWAY_LLAMA_EXE` / `MAAS_GATEWAY_LLAMA_MODEL` | 真机相位的引擎与模型（可选） |
 
+评审编排另有 6 个 `ROUTECACHE_REVIEW_*` 变量，见上文「评审编排」小节。
+
 ```powershell
-docker compose -f deploy/docker-compose.yml up --build
+# 评审默认入口（Mock 功能演示，L3 关闭）
+docker compose -f deploy/docker-compose.review.yml up -d --build --wait
 ```
 
 仓库内不会记录盘符、用户名或某次克隆位置。若从仓库根以外调用，可为 `-f` 传入当前设备上的 Compose 文件位置；文件内部仍保持可移植相对路径。
@@ -137,6 +209,9 @@ docker compose -f deploy/docker-compose.yml up --build
 6. **不得让 `start.ps1` 与 `start.sh` 的参数口径不一致。** 两者存在的意义就是「同一实验跨平台可比」。
 7. **不得只改一处 Mock 容量参数。** 代码默认值、Compose、本地启动器和压测脚本必须同次更新。
 8. **不得把构建产物（`bin/`、`output/`）提交进仓库。**
+9. **不得为了轻量演示把严格编排的 L3 必填校验降级。** `docker-compose.yml` 的 `:?` 强制变量是生产语义；要一个无 L3 的演示环境，用 `docker-compose.review.yml` + `config/config.review.yaml` 这**另一对**资产，不得改 `config.docker.yaml` 的 `l3.enabled` 或删掉 `:?`。
+10. **不得让两份编排共用容器名或宿主端口。** 评审编排用项目名 `routecache-review` + 不固定容器名 + `18090/19090/13000`，正是为了能与 `routecache-gateway` 同时存在；端口冲突时应让 Docker 明确报错，**不得**杀掉占用端口的其它服务。
+11. **不得把 Mock 仿真输出或演示时延说成真实推理性能。** 评审编排演示的是 Mock 仿真；L1/L2 精确命中不得说成语义缓存命中。
 
 越界时应怎么办：需要新增一个服务（例如向量库）→ 这是 M15 单模块改动，在本文档「变更记录」登记并更新服务/端口表。**若新增服务需要新的配置项**，那是 M0 的改动，走铁律 4。
 
@@ -144,6 +219,12 @@ docker compose -f deploy/docker-compose.yml up --build
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-30 | **评审入口的鉴权说明按实现收窄，并给新增鉴权偏差重新编号（只改文档，未改 M11 鉴权实现）**：① `docs/INTERFACES.md` 的新增鉴权偏差由 D12 改为 **D13**——原 D12 是 TPOT 解码窗口双扣排队，其编号与全部历史引用**原样保留**，历史编号未重排；`CHANGELOG.md`、`deploy/README.md`、`docs/interfaces/tests.md`、`tests/review-smoke.ps1` 的引用同步更新。② `deploy/docker-compose.review.yml` 与 `config/config.review.yaml` 的注释改为按**已验证的实现行为**描述：`/debug/cache` 等**只读视图**走**业务密钥** `sk-review-demo`；写操作（`?action=reset`）与 `/debug/pprof/*` 走**管理密钥** `sk-review-admin-only`；`/admin/*` 走管理密钥——**不把结论扩大为"所有 `/debug/*` 用业务密钥"**。③ `docs/interfaces/api.md` 路由表是本偏差的比对基准，**未改**。⚠️ 本条**只登记文档修正**：评审编排的镜像构建、容器启动、健康检查与容器内真实 Redis 路径**在该轮未实测**（当时的判断是"本机仅有 Docker CLI、无 Docker Engine/Desktop"——**该判断后被证伪，见下条**）；A 静态解析通过，B 本地二进制冒烟为上一轮结果。 |
+| 2026-10-30 | **新增评审编排 `deploy/docker-compose.review.yml`（评审默认入口，Mock 功能演示，L3 关闭）**：项目名 `routecache-review`，容器名不固定（与 `routecache-gateway` 项目隔离，可同时存在），镜像 `routecache-review-gateway:latest`（与严格编排分开 tag），**复用同一个 `deploy/Dockerfile` 与同一批二进制，不复制源码**；默认服务只有 `redis` / `mock-a` / `mock-b` / `gateway`，Prometheus 与 Grafana 移到 `monitoring` 可选 profile；宿主端口 `18090`（监控 `19090` / `13000`），与严格编排错开；网关 `depends_on` 三个依赖全部 `condition: service_healthy`；**刻意不设 `restart: unless-stopped`**，让启动失败停在 `failed` 并把原因留在日志里。新增 6 个 `ROUTECACHE_REVIEW_*` 环境变量（业务/管理演示密钥、两个 Mock 地址、L2 驱动与 Redis 地址），**不注入任何 `ROUTECACHE_L3_*`**。配套新增 M0 样例 `config/config.review.yaml`（L3 关闭）。**未改动严格编排 `docker-compose.yml` 的任何必填校验**：它仍然要求 7 个 `ROUTECACHE_L3_*` 变量，未被静默降级。 |
+| 2026-10-30 | 修正三处与实现不符的说明：① 两套本地启动脚本的 Go 版本提示由 1.24+ 改为 **1.27+**，与 `go.mod` 一致；② README 里「`start.ps1` 会自动配置两个同参数 Mock」的说法删除，改为按入口分别登记真实参数（本地脚本是**一快一慢** 120/8 与 260/14，两份编排是**逐字相同**的 120/8），**未改动任何 Mock 参数或既有实验基线**；③ 文档中「默认 Compose 命令」改为指向评审入口，并如实说明严格编排在缺 L3 变量时会在插值阶段失败。 |
+| 2026-10-30 | 本地启动脚本在起网关前导出 `ROUTECACHE_REVIEW_MOCK_A_URL` / `_MOCK_B_URL` / `_L2_DRIVER=memory`（仅当调用方未设置时），使 `config/config.review.yaml` 在本地直跑时也能工作；脚本会打印实际生效值。对 `config.dev.yaml` 等其它配置无影响。 |
+| 2026-10-30 | 严格编排的 `l3-init` 增加**已存在 collection 的契约校验**：集合已存在且向量维度为 512（`BAAI/bge-small-zh-v1.5`）时沿用现有数据并正常退出；维度不符时**打印明确错误并以非零码退出**，**不自动删除、不自动重建**（删数据必须由人工决定）。集合不存在时的创建行为不变。**未改动 Qdrant 镜像版本、collection 名、维度或距离度量。** |
+| 2026-10-30 | **评审编排首次完成真实容器验收（本轮实际执行，非配置解析）**：① 纠正上一条的错误判断——Docker Desktop **装在用户级目录** `%LOCALAPPDATA%\Programs\DockerDesktop\`（`Docker Desktop.exe` + `resources\com.docker.backend.exe`），上一轮只查了 `C:\Program Files\Docker`、Appx 包与卸载注册表项，**遗漏了用户级安装位置**；上一轮 daemon 连接失败的原始错误**保留不变**，当时未实测的结论**未被改写**。② 启动**已存在的** Docker Desktop（单次启动、隐藏窗口，不重装、不改系统设置），daemon 约 12 秒后可用，服务端信息可读（Docker Desktop 4.94.0 / Engine 29.8.2 / Compose v5.5.1），使用 context `desktop-linux` 且**未改动全局默认**。③ `docker compose -f deploy/docker-compose.review.yml config --quiet` 退出码 0；`build` 25.1 s（imageID `sha256:8914ba19bdc8…`，78.8 MB）；`up -d --build --wait` 11.1 s，`gateway`/`mock-a`/`mock-b`/`redis` **四服务全部 healthy**，宿主 18090 映射到容器 8080。④ `pwsh -File tests/review-smoke.ps1` 对容器实例 **20 项断言全部通过、0 失败、0 未执行**。⑤ L2 确指向本编排 Redis：容器 env `ROUTECACHE_REVIEW_REDIS_ADDR=redis:6379`，Redis 内实测到 `routecache:l2:rc:*` 键，`/debug/cache` 的 `outcomes.exact_hit_l2=1`，命中响应头 `X-Cache-Layer: L2`。⚠️ **边界**：后端仍是 **Mock 仿真输出**、响应耗时不是真实推理性能；L3 仍关闭、**未**下载语义模型，**不存在**语义命中结论；**跨副本 L2 共享未覆盖**（本编排只有一个 gateway 副本），**50/30 性能目标不属于本轮结论**（未做压测）。本轮未删健康检查、未把 L2 改成 memory、未放松配置校验、未改 Mock 参数与网关生产逻辑；评审资源用 `down --volumes` **项目作用域**回收，既有 `routecache-gateway` 项目资源未动。 |
 | 2026-09-24 | 新增可选 `l3` profile：固定 Qdrant `v1.15.1`、Hugging Face TEI `cpu-1.9` 的 Embedding/Reranker，以及专用 collection 初始化任务。用于本机 L3 Enforce 正确性验证，不进入默认性能演示。 |
 | 2026-09-22 | 修复 D7、D11：GPU 看板改用 `instance_gpu_usage_ratio`；Mock 容量参数在代码、Compose、两套本地启动器与初赛压测统一为 16 / 200。 |
 | 2026-09-22 | Compose 的构建上下文和只读配置挂载改为相对 Compose 文件位置的仓库路径，取消 `MAAS_GATEWAY_PROJECT_ROOT` 的必填要求，换盘符或换克隆位置时无需修改环境变量。 |

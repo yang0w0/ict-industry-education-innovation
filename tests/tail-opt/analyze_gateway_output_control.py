@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import json
+import hashlib
 from pathlib import Path
 
 import analyze_runtime_reproduction as analysis
@@ -28,7 +29,17 @@ def identity_diagnosis(rows):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
+    parser.add_argument("--review-legacy", action="store_true",
+                        help="supplement an older audit version without modifying or accepting its original gate")
+    parser.add_argument("--out", type=Path, help="new supplementary output directory; required for legacy review")
     args = parser.parse_args()
+    if args.review_legacy and not args.out:
+        parser.error("legacy review requires --out; never overwrite old evidence")
+    if args.out:
+        if args.out.exists():
+            parser.error("supplement output already exists")
+        args.out.mkdir(parents=True)
+    target_root = args.out or args.root
     protocol = json.loads((args.root/"protocol.json").read_text(encoding="utf-8"))
     expected = list(range(1, protocol["count"]+1))
     arms = []
@@ -38,7 +49,7 @@ def main():
         rows = diag.load_client_rows(folder)
         records = diag.load_gateway_records(folder)
         meta = json.loads((folder/"run.json").read_text(encoding="utf-8"))
-        stats = analysis.analyze(folder, expected)
+        stats = analysis.analyze(folder, expected, review_legacy=args.review_legacy)
         windows = [diag.client_windows(row) for row in rows]
         local = {name: analysis.quantiles([v[name] for v in windows if v.get(name) is not None])
                  for name in ("prep_ms", "conn_wait_ms", "write_phase_ms", "server_think_ms")}
@@ -56,14 +67,18 @@ def main():
             measured_wall_seconds=meta["wall_seconds"], runner_cpu_seconds=meta["runner_cpu_measurement_seconds"],
             gateway_receiver_cpu_seconds=meta["gateway_receiver_cpu_measurement_seconds"],
             finalization=meta["output_finalization"])
-        (folder/"supplemental-analysis.json").write_text(json.dumps(artifact, ensure_ascii=False, indent=2), encoding="utf-8")
+        target = target_root/folder.name if args.out else folder
+        target.mkdir(parents=True, exist_ok=True)
+        (target/"supplemental-analysis.json").write_text(json.dumps(artifact, ensure_ascii=False, indent=2), encoding="utf-8")
         arms.append({"folder": folder.name, "identity_diagnosis": artifact["identity_diagnosis"],
                      "confirmed_long_wait_count": artifact["confirmed_long_wait_count"]})
         print(json.dumps({key: artifact[key] for key in ("folder", "confirmed_long_wait_count", "long_wait_first_connection_count",
             "client_windows", "dispatch_lag_ms", "accept_windows_ms", "runner_cpu_seconds", "gateway_receiver_cpu_seconds")}, ensure_ascii=False))
-    summary = dict(arms=arms, interpretation="no validity gate changed; failed identity coverage stops this campaign; unrun arms have no outcome",
+    summary = dict(arms=arms, contract_version=evidence.AUDIT_VERSION,
+                   analyzer_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                   interpretation="legacy gate unchanged; supplementary audit never retroactively creates a completed A/B pair",
                    retained_bytes=evidence.directory_bytes(args.root))
-    (args.root/"diagnostic-outcome.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    (target_root/"diagnostic-outcome.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

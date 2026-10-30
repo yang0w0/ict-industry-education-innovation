@@ -208,6 +208,11 @@ type Config struct {
 	// CSVPath 是原始数据落盘路径。
 	CSVPath  string
 	LiveSink *liveSampleWriter `json:"-"`
+	// DiagSink 是实时诊断事件通道（默认关闭，见 diagnostic_events.go）。
+	//
+	// 它是**旁路**：只登记传输错误与长等待候选，不参与任何结果统计，
+	// 也不写入正式 CSV。未设置时热路径上没有任何额外开销。
+	DiagSink *diagSink `json:"-"`
 	// Label 是本次运行的标签（例如 baseline / gateway），写入 CSV 便于对比。
 	Label string
 
@@ -310,6 +315,12 @@ type Sample struct {
 	ResponseHeadersAvailableNS       int64
 	ResponseHeadersAvailableObserved bool
 	clientTrace                      *clientTraceState
+
+	// diag 是该请求的实时诊断上下文（默认关闭时恒为 nil）。
+	//
+	// 它只承载旁路诊断状态（看门狗登记、传输错误登记），
+	// 不影响任何计量字段，因此不进 CSV、不进 manifest。
+	diag *diagRequest
 
 	// TraceIndex 是这条样本对应的轨迹序号（非轨迹模式恒为 0）。
 	// 它是两面配对的键：只有把"基线的第 i 条"和"网关的第 i 条"
@@ -672,6 +683,8 @@ func run() error {
 		tenant     = flag.String("tenant", "loadtest", "租户头，避免被限流")
 		csvPath    = flag.String("csv", "", "原始数据输出路径（CSV）；相对路径会相对 -out-dir 解析，留空则落在 -out-dir 下")
 		livePath   = flag.String("live-jsonl", "", "可选实时脱敏样本JSONL；仅供演示，默认关闭")
+	diagEvents = flag.String("diagnostic-events", "", "可选实时诊断事件JSONL（传输错误/长等待候选）；默认关闭，不影响CSV与统计语义")
+	diagLongWait = flag.Int("diagnostic-long-wait-ms", 0, "长等待候选阈值（毫秒）：请求写完后仍未收到首字节达到该值即登记一次候选。0=不启用该检测")
 		label      = flag.String("label", "run", "本次运行标签，写入 CSV")
 		quiet      = flag.Bool("quiet", false, "减少输出")
 		outDir     = flag.String("out-dir", "", "产物目录（必须是绝对路径）。留空时依次取 MAAS_GATEWAY_ARTIFACTS_ROOT、可执行文件同级的 artifacts 目录")
@@ -872,6 +885,22 @@ func run() error {
 		}
 		defer cfg.LiveSink.close()
 	}
+	// 实时诊断事件通道：默认关闭。启用后与正式 CSV **并行**存在，
+	// 关闭时它对请求热路径的影响只有一次 nil 判断。
+	if *diagEvents != "" {
+		path := *diagEvents
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(artifactsDir, path)
+		}
+		if *diagLongWait < 0 {
+			return fmt.Errorf("-diagnostic-long-wait-ms must not be negative")
+		}
+		cfg.DiagSink, err = newDiagSink(path, time.Duration(*diagLongWait)*time.Millisecond)
+		if err != nil {
+			return err
+		}
+		defer cfg.DiagSink.close()
+	}
 	// err 已在上方解析产物目录时声明，这里直接复用。
 	if cfg.TracePath != "" {
 		res, err = RunTrace(context.Background(), cfg, *quiet)
@@ -885,6 +914,9 @@ func run() error {
 	PrintResult(res, *quiet)
 	if err := cfg.LiveSink.failure(); err != nil {
 		return fmt.Errorf("实时样本写入失败: %w", err)
+	}
+	if err := cfg.DiagSink.failure(); err != nil {
+		return fmt.Errorf("诊断事件写入失败: %w", err)
 	}
 
 	if err := writeCSV(res, cfg.CSVPath); err != nil {
@@ -1138,7 +1170,7 @@ func runPhase(
 				// 混合长度必须与"哪个 worker 发"无关，否则同一批参数在两台机器上
 				// 得到的档位构成会不同，按档统计的分母就不再可比。
 				tierName, maxTok := cfg.requestLength(idx)
-				s := doRequest(reqCtx, client, cfg, sysPrompt, pick, pick.Kind, idx, tierName, maxTok)
+				s := doRequest(reqCtx, client, cfg, sysPrompt, pick, pick.Kind, idx, tierName, maxTok, discard)
 				s.Warmup = discard
 				cfg.LiveSink.write(s)
 				local = append(local, s)
@@ -2185,6 +2217,7 @@ func doRequest(
 	idx int,
 	tierName string,
 	maxTokens int,
+	warmup bool,
 ) Sample {
 	return doRequestWith(ctx, client, cfg, reqSpec{
 		Index:      idx,
@@ -2195,6 +2228,7 @@ func doRequest(
 		LengthTier: tierName,
 		Stream:     cfg.Stream,
 		Pick:       pick,
+		Warmup:     warmup,
 	})
 }
 
@@ -2221,6 +2255,11 @@ func doRequestWith(
 		RewriteKind:      spec.Pick.RewriteKind,
 		Mutation:         spec.Pick.Mutation,
 		ChangedSlots:     spec.Pick.ChangedSlots,
+	}
+	// 实时诊断上下文：默认关闭时为 nil，热路径上只有一次 nil 判断。
+	if cfg.DiagSink != nil {
+		s.diag = newDiagRequest(cfg.DiagSink, cfg.RunID, spec.Index, spec.TraceIndex, spec.Warmup)
+		defer s.diag.finish()
 	}
 
 	start := s.StartedAt
@@ -2322,6 +2361,12 @@ func doRequestWith(
 			s.Error = "Drain 宽限内仍未返回"
 		} else {
 			s.Error = err.Error()
+			// 实时登记具体传输错误：外部触发器据此判断是否在异常窗口内
+			// 启动短时 runtime trace。
+			//
+			// 只有**真正的传输失败**才登记：parentCtx 已结束说明是 drain 宽限
+			// 到期后的在途截断（CSV 记为 in_flight），不是传输故障。
+			s.diag.transportError(s.Error, s.TotalElapsedNS)
 		}
 		return s
 	}

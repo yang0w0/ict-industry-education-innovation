@@ -6,6 +6,133 @@
 
 尚未发布的变更记录在此累积。
 
+### Added
+
+- 新增 `tests/l3-acceptance/semantic_perf.py` 与针对性回归：冻结 50% 安全语义改写 / 50% 全新计算请求，真实 L3 与四节点 Mock 整方案 A/C；直连响应 ID 豁免独立于本地身份与失败审计。正确性复跑通过；性能探针触发存储预算，正式六轮未运行。报告及轻量证据索引见 `docs/experiments/l3-semantic-performance-20261030.md`，不声明性能达标。
+
+- **L3 答案适用性复核的两条新维度（M8）**：`internal/cache/semantic_applicability.go`
+  在命中后的目标一致性校验旁增加「场景维度」与「答案形态维度」，修掉两类**分数够高但
+  答案不适用**的错误复用。不通过同样记 `target_mismatch` 并回源，不淘汰竞争候选、不改
+  分数与 margin、不接受任何已被拒绝的命中。
+  - 场景维度：问句在条件从句里提出**异常/失效状态**（「当向量库不可用时……」）而条目
+    没有覆盖该状态时拒绝；两侧都有异常状态时必须能确认是同一个场景。常规触发条件
+    （「触发打分时」）与默认态（「默认情况下」）仍然放行——它们是语境，不是会改变取值
+    的前提。
+  - 答案形态维度：按**句法**判定问句形态（是非题 / 取值题 / 陈述），不含任何主题词；
+    取值答案与是非答案不能互换，陈述型条目可回答任何问句。
+  - 既有行为全部保持：`negationAssertion` 的否定极性口径未改（含其字节级时间词窗口
+    这一已知缺陷，本轮不扩大影响面）；命中前硬门、围栏、双分数门、margin 门、隔离规则、
+    配置默认值与评审入口的 L3 开关均未改。
+- **L3 语义缓存验收入口（`tests/l3-acceptance/`）**：把「真实 Embedding / 真实向量检索 /
+  真实 Reranker ＋ Mock 推理后端」的 L3 功能验收固化成仓库内可复现的最小入口。
+  - `run_functional.py`：小型功能回归（种子回源并写入、精确重复判为 L1/L2、同义改写取得
+    真实 L3 命中、两条负例不复用），L3 命中必须同时满足五项证据：改写文本不同于种子、
+    `X-Cache-Layer: L3`、命中来源对应预期种子（查 Qdrant `payload.question`）、
+    语义链路三段轨迹齐备、该请求没有新增 Mock 回源。
+  - `run_eval_matrix.py`：两档配置对照（`threshold=0.55/margin=0.05` 与
+    `threshold=0.92/margin=0.08`）跑同一份冻结用例；两档使用彼此隔离的 collection 与
+    网关进程，每个探针前把候选集合收敛回「仅种子条目」并记录指纹，指纹不一致即判
+    公平性不成立。两档**同时**改变 threshold 与 margin，只能称为「两档配置对照」。
+  - 外部依赖（Qdrant、llama.cpp、两个 GGUF）全部由环境变量注入绝对路径，缺项时明确报
+    缺项并以退出码 2 结束，不静默切换假向量或 Mock Embedding；仓库内路径相对仓库根
+    推导，不写死盘符；派生配置写在产物目录，不修改 `config/` 下既有配置，也不改生产
+    阈值默认值、隔离规则、路由或 Mock 参数；默认评审入口的 L3 保持关闭。
+  - 结论边界：真实语义组件 ＋ Mock 推理后端**不等于**真实生成答案的安全性验收，
+    不是性能验收，不构成 50/30 达标。
+  - 2026-10-30 补充：`run_eval_matrix.py` 支持 `--dataset`（换用例集）与 `--arms`
+    （选档位）；两个入口的结果 JSON 增加 `buckets`，按**四类样本**分桶统计——明确正例、
+    明确负例、歧义样本（单列，不计入确定误复用率与确定召回率）、缺测/无效样本，
+    分母与用例文件的冻结标签一致；`legacy_including_ambiguous` 是含歧义样本的平铺
+    计数，仅供与历史结果对照。新增 `cases/eval-new-20261030.json`（修复轮新增的同类
+    反例集：2 种子 + 2 正例 + 2 负例，标签在跑第一次探针之前冻结）。
+- **评审默认入口（Mock 功能演示，L3 关闭）**：新增 `deploy/docker-compose.review.yml`
+  与配套 M0 样例 `config/config.review.yaml`。一条命令
+  `docker compose -f deploy/docker-compose.review.yml up -d --build --wait`
+  拉起网关 + 两个对等 Mock + Redis，**不需要真实模型上游、GPU 或向量库，也不下载任何
+  Embedding / Reranker 模型**。项目名 `routecache-review` 与严格 L3 编排的
+  `routecache-gateway` 资源隔离（容器名不固定、宿主端口错开为 18090/19090/13000），
+  可同时存在；`down -v` 只回收本项目自己的资源。配套冒烟检查
+  `pwsh -File tests/review-smoke.ps1` 覆盖健康、鉴权、模型列表、密钥分离、
+  非流式 chat、流式 chat 与缓存命中证据。**严格编排 `deploy/docker-compose.yml` 的
+  7 个 `ROUTECACHE_L3_*` 必填校验原样保留**，未被静默降级。
+- **L3 语义缓存的持续回归入口**：`.github/workflows/repository-hygiene.yml` 增加
+  - `l3-semantic-logic-regression`（push/PR **默认**）：跑 M8 包测试与
+    `tests/l3-acceptance/` 的**非服务**判定与分桶测试。**不需要模型，不启动 Qdrant /
+    llama-server / 网关**，只装 `requests` 与 `pyyaml`。
+  - `l3-real-component-acceptance`（**手动触发**）：真实 Embedding / 检索 / Reranker ＋
+    Mock 后端的功能回归、冻结集与新反例集；依赖路径由 workflow 输入项显式给出，缺项时
+    该作业**明确失败并提示「未执行」**，不生成任何通过结果。
+- **L3 验收的判定与退出码**：`run_eval_matrix.py` 增加 `evaluate()` 判定与结果 JSON 的
+  `verdict` 段，确认的**明确负例错误复用**、**缺测/无效样本**、以及验收档「明确正例
+  一条都没命中」都会让退出码变成 **1**；歧义样本单列，不作为通过或失败的依据；已知
+  暂不命中的正例（如 P7/P8）不构成新回归，「已验证的真实 L3 命中」由功能回归 F3 把关。
+  判定口径全部只由冻结标签推出，不新增任何「期望」字段，也不改动冻结用例文件。
+- **直连基线（A）对当前网关（C）的冻结 Mock 性能对照入口（M16）**：
+  `tests/tail-opt/run_attribution.py --stage ac` 新增 `gateway_delivery` 臂与
+  `--arms` / `--binaries` / `--delivery-template` 选项；配套只读复算入口
+  `tests/tail-opt/analyze_ac_comparison.py <产物目录>`。
+  - **A 臂**是赛题 Baseline 口径的直连后端：loadgen `-direct-targets` 静态轮询**直接**
+    访问与 C 臂**同样的四个 Mock**，中间没有代理进程（协议清单记为
+    `direct_static_round_robin`）；**C 臂**是当前版本网关，用交付配置模板加已登记标定。
+  - 协议在第一个组启动前冻结进 `protocol.json`：Git HEAD 与工作区补丁哈希、三个二进制的
+    SHA-256、脚本 SHA-256、配置模板 SHA-256 与标定清单、Mock 参数、生成轨迹的 SHA-256、
+    预热/计量/排空阶段、缓存初始状态与复位方法、轮换顺序、分位数算法与失败门槛。
+  - 每轮结束就地精简证据（`compact_evidence` → Mock 深裁 → `compact_for_report`），
+    **不删除任何请求行**，只保留身份、分段计时、状态与归因所需字段。
+  - 复算入口输出逐轮逐臂的样本审计、失败分类、到达与吞吐、TTFT（首字节另报）、
+    生成 TPOT（毫秒 / Mock 输出工作单位）、每节点分布与逐轮改善比例；
+    **不平均各轮 P99**，不同总体的 P99 不相减。
+  - 结论边界：只适用于该仿真协议；A/C 差异包含网关**全部**已启用能力，本入口**不做消融**，
+    因此**不能**把收益归因到某一个单独杠杆。
+
+### Fixed
+
+- **真实组件验收入口在 CI 的状态登记（M16）**：`.github/workflows/repository-hygiene.yml` 的
+  `l3-real-component-acceptance` 作业此前排在 `ubuntu-latest` 上，却需要 Qdrant、llama-server
+  与两个 GGUF 这些**只存在于本机**的资产；`workflow_dispatch` 里填的绝对路径是本机路径，
+  填进托管 runner **不构成**有效的云端验收方案，容易被读成「CI 已具备真实组件验收能力」。
+  现在该作业在注释、输入项说明与失败信息里都明确登记：**真实组件运行环境尚未配置、
+  未在 CI 验证**，托管 runner 上只能失败且失败信息写明「未配置、未验证」；
+  **已经实际验证的是本地入口** `tests/l3-acceptance/`。本轮**没有**搭建自托管 runner、
+  **没有**上传模型、**没有**新增大型下载，也没有改动托管作业的其他行为。
+- **Mock 指标口径登记（M13）**：`docs/interfaces/mock-backend.md` 新增「指标口径」一节，
+  明确 **Mock 请求延迟可以统计 P99**（最近秩），而不是「Mock 测不出分位数」；
+  结论只适用于对应仿真协议。同时明确区分三个不同的量：**Mock 输出工作单位**、
+  **SSE 内容事件**、**真实 tokenizer token**；Mock 的 TPOT 只能表述为
+  「毫秒 / Mock 输出工作单位」，不得称为真实模型 token 性能，缓存回放也不计入生成 TPOT。
+  **未改任何 Mock 运行行为、参数默认值或输出规律。**
+
+- **否定判定里的中文时间词窗口按字节截断（M8）**：`negationAssertion` 判断「时」是不是
+  条件从句标记时，窗口按**字节**切（`text[loc[0]-1:loc[1]]` 与 `text[loc[0]:loc[1]+1]`），
+  多字节汉字下切在字符中间，得到 4 字节的非法片段，而词表里的键全是两个汉字（6 字节），
+  因此 `slotTimeWordBefore` / `slotTimeWordAfter` **两张表从未命中过**：每个「时」都被
+  当成条件从句标记，断言被截断，落在前半段的否定词被漏判——实测「不支持超时降级」
+  「不允许过期时候回退」「不因 API 超时而回退」都被判成非否定句，条件从句前的量词也
+  被一起吃掉（主张范围复核随之失效）。窗口单位改为**字符**（新增
+  `semanticTimeWordBefore` / `semanticTimeWordAfter`），词表、规则优先级、默认窗口大小
+  与匹配逻辑一律不动；`internal/cache/semantic_applicability.go` 的场景维度改为复用
+  同一对辅助函数。影响范围限于否定极性与主张范围（量词/目标词）复核及其下游判定；
+  围栏、双分数门、margin 门、隔离规则、配置默认值与评审入口的 L3 开关未改。
+  新增 M8 单元测试覆盖否定词在时间词之前/之后、字符串首尾、中英混排、窗口内/窗口外
+  边界、普通否定与既有场景。
+
+- **启动说明与实现不符的三处**：① 两套本地启动脚本的 Go 版本提示由 1.24+ 改为
+  **1.27+**（与 `go.mod` 的 `go 1.27` 一致）；② 删除「`start.ps1` 会自动配置两个同参数
+  Mock」的错误说法，改为按入口分别登记真实参数——本地脚本是**一快一慢**
+  （120/8 与 260/14），两份编排是**逐字相同**的 120/8，**未改动任何 Mock 参数或既有实验基线**；
+  ③ 文档中「默认 Compose 命令」改为指向评审入口，并如实说明严格编排在缺 L3 变量时
+  会在插值阶段失败。
+- **本地一键脚本在无 L3 依赖时无法启动**：`config.dev.yaml` 的 L3 处于 `shadow` 且指向本机
+  语义服务，网关在监听前会因 `L3 embedding readiness probe failed` 退出（实测 exit=1）。
+  现在 `pwsh -File deploy/start.ps1 -Config config/config.review.yaml` 可直接跑通；
+  脚本会在起网关前导出 Mock 地址与 `L2_DRIVER=memory`（仅当调用方未设置时）。
+
+### 登记（未修）
+
+- **D13 契约偏差**：`/debug/*` **只读视图**的实际鉴权口径与 `docs/interfaces/api.md` 路由表不一致
+  （表写「管理密钥」，实测只读视图走业务密钥；写操作 `?action=reset` 与 `/debug/pprof/*` 仍走管理密钥；`/admin/*` 与契约一致）。本轮**只登记未修**，
+  改鉴权规则属 M11 改动，须单独决定。
+
 ## [Unreleased] — 分段量准与双池切分
 
 ### Added

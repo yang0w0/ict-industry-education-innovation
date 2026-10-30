@@ -18,6 +18,31 @@ ORDER = [(1, "A", "pipe"), (1, "B", "direct"), (2, "B", "direct"),
          (2, "A", "pipe"), (3, "A", "pipe"), (3, "B", "direct")]
 
 
+def version_check(source, protocol):
+    def digest(path):
+        try:
+            return runner.base.sha256(path)
+        except OSError:
+            return None
+    actual = {name: digest(source/name) for name in protocol["scripts"]}
+    drift = {name: {"frozen": expected, "current": actual[name]}
+             for name, expected in protocol["scripts"].items() if actual[name] != expected}
+    other = {}
+    for name, info in protocol.get("binaries", {}).items():
+        value = digest(Path(info["path"]))
+        if value != info["sha256"]:
+            other["binary:"+name] = {"frozen": info["sha256"], "current": value}
+    for name in ("trace", "warm"):
+        if name in protocol:
+            info = protocol[name]
+            value = digest(Path(info["path"]))
+            if value != info["sha256"]:
+                other[name] = {"frozen": info["sha256"], "current": value}
+    return dict(checked_at=datetime.datetime.now(datetime.timezone.utc).isoformat(), ok=not drift and not other,
+        input_binary_drift=other,
+        script_drift=drift, note="disk comparison, not proof of a running process hot-reloading changed source")
+
+
 def decision(results):
     """Only complete pairs count; order and stop rules are registered before any service."""
     if not results or len(results) % 2:
@@ -34,31 +59,27 @@ def decision(results):
 
 def output_integrity(folder, expected_indices):
     rows = analysis.diag.load_client_rows(folder)
-    clients = {r["request_id"] for r in rows}
-    expected_gateway = {r["request_id"] for r in rows if r["status_code"] != "0"}
-    expected_mock = {r["request_id"] for r in rows if analysis.diag.is_success(r)
-                     and r.get("response_complete") == "true"}
-    gw, mock = collections.Counter(), collections.Counter()
+    warm_ids = set()
+    import csv
+    for warm_path in (folder/"warm").glob("*.csv"):
+        with warm_path.open(encoding="utf-8-sig", newline="") as handle:
+            warm_ids.update(r["request_id"] for r in csv.DictReader(handle) if r.get("request_id"))
+    gateway, mocks = [], []
     with (folder/"gateway.log").open(encoding="utf-8") as handle:
         for line in handle:
             record = json.loads(line)
-            if record.get("request_id") in clients and "status" in record:
-                gw[record["request_id"]] += 1
+            gateway.append(record)
     for path in folder.glob("mock-*.log"):
         with path.open(encoding="utf-8") as handle:
             for line in handle:
                 record = json.loads(line)
-                if record.get("request_id") in clients and record.get("event") == "mock_request_stages":
-                    mock[record["request_id"]] += 1
+                mocks.append(record)
     outputs = json.loads((folder/"compact-stream-audit.json").read_text(encoding="utf-8"))
-    valid = (all(n == 1 for n in gw.values()) and all(n == 1 for n in mock.values())
-        and expected_gateway <= set(gw) and expected_mock <= set(mock)
-        and all(v.get("drained") and not v.get("partial_lines") and not v.get("invalid_json_lines")
-                and v.get("input_lines") == v.get("output_lines") for v in outputs.values()))
-    return dict(valid=valid, gateway_unique=len(gw), mock_unique=len(mock),
-        gateway_missing_expected=len(expected_gateway-set(gw)), mock_missing_success=len(expected_mock-set(mock)),
-        gateway_duplicate_rows=sum(n-1 for n in gw.values()), mock_duplicate_rows=sum(n-1 for n in mock.values()),
-        request_audit=evidence.request_audit(folder/"measured/requests.csv", expected_indices), outputs=outputs)
+    pairs = evidence.pair_log_audit(rows, gateway, mocks, warm_ids, isolated_trace_scope=True)
+    valid = pairs["ok"] and all(v.get("drained") and not v.get("partial_lines") and not v.get("invalid_json_lines")
+                and v.get("input_lines") == v.get("output_lines") for v in outputs.values())
+    return dict(valid=valid, log_pairing=pairs,
+        request_audit=evidence.request_audit(folder/"measured/requests.csv", expected_indices, require_manifest=True), outputs=outputs)
 
 
 def main():
@@ -98,7 +119,8 @@ def main():
     source = Path(__file__).parent
     scripts = ["run_gateway_output_control.py", "run_gateway_diagnosis.py", "runtime_evidence.py",
         "analyze_runtime_reproduction.py", "diagnose_gateway_runtime.py", "reproduce.py",
-        "run_baseline_ledger.py", "run_stability_matrix.py", "compact_for_report.py", "compact_evidence.py"]
+        "run_baseline_ledger.py", "run_stability_matrix.py", "compact_for_report.py", "compact_evidence.py",
+        "analyze_gateway_output_control.py"]
     protocol = dict(started_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
         purpose="contemporaneous gateway stdout sink control; not a performance repair",
         only_variable="gateway stdout/stderr: live compact pipe vs direct file with post-shutdown compaction",
@@ -107,6 +129,11 @@ def main():
         trace=dict(path=str(trace), sha256=runner.base.sha256(trace)),
         warm=dict(path=str(warm), sha256=runner.base.sha256(warm)),
         trace_contract={k: v for k, v in contract.items() if k != "indices"}, plans=plans,
+        audit_contract=dict(version=evidence.AUDIT_VERSION,
+            local="manifest-generated run_id x frozen trace indices, one Client.Do and terminal row per identity",
+            response="X-Request-Id is a response ID; transport failures without HTTP may lack it; duplicates/HTTP missing ID fail",
+            logs="response-ID joins; isolated measured trace fallback; status0 server receipt neither required nor forbidden",
+            performance="zero-failure criterion separate from local/response/log integrity; transport errors always retained"),
         rate=120, count=10000, maximum_pairs=3, order=[dict(pair=n, arm=a, mode=m) for n, a, m in ORDER],
         host=evidence.host_environment(), runtime_env={k: os.environ.get(k)
             for k in ("GOGC", "GOMEMLIMIT", "GODEBUG", "GOTRACEBACK")},
@@ -132,25 +159,37 @@ def main():
         rules=dict(first_pair="A1 then B1; both normal -> stop",
             second_pair="any anomaly -> B2 then A2 if disk permits",
             third_pair="pair1 and pair2 anomaly signatures differ -> A3 then B3 if disk permits",
-            facility="receiver error, bad shutdown/count/identity/log coverage invalidates arm; preserve and stop, no silent rerun",
+            facility="receiver error, bad shutdown/local identity/response-ID contract/log coverage/version drift invalidates arm; preserve and stop, no silent rerun",
             budget="reserve next arm size and stop safely if retained128MiB or temporary512MiB cannot be met"))
     runner.save(out/"protocol.json", protocol)
     results = []
     try:
         for index, (number, arm, mode) in enumerate(ORDER):
-            if evidence.directory_bytes(out)+int(kept_estimate*1.25) > 128 << 20:
+            slots = 2 if index % 2 == 0 else 1
+            if evidence.directory_bytes(out)+int(kept_estimate*1.25)*slots > 128 << 20:
                 reason = "stop_budget_reservation"
                 break
+            before = version_check(source, protocol)
+            runner.save(out/f"versions-{arm}{number}-before.json", before)
+            if not before["ok"]:
+                raise RuntimeError(f"version_drift before {arm}{number}; no service started")
             runner.save(out/"status.json", dict(state="running", arm=arm, pair=number, completed=len(results)))
             print(json.dumps(dict(phase="starting", arm=arm, pair=number, mode=mode)), flush=True)
-            meta = runner.run_group(out, binaries, trace, warm, number, 10000, 120, 4096, env, env,
-                None, "default", "none", 10, arm, accept_timing=accept, plan=plans[index],
-                compact_stream=True, record_host=True, capture_on_anomaly=False,
-                gateway_output=mode, disk_budget_mib=128, temporary_peak_mib=512)
+            try:
+                meta = runner.run_group(out, binaries, trace, warm, number, 10000, 120, 4096, env, env,
+                    None, "default", "none", 10, arm, accept_timing=accept, plan=plans[index],
+                    compact_stream=True, record_host=True, capture_on_anomaly=False,
+                    gateway_output=mode, disk_budget_mib=128, temporary_peak_mib=512)
+            finally:
+                after = version_check(source, protocol)
+                runner.save(out/f"versions-{arm}{number}-after.json", after)
+            if not after["ok"]:
+                raise RuntimeError(f"version_drift after {arm}{number}; outputs retained, next arm not started")
             folder = out/f"{arm}-r{number}-120rps"
             integrity = output_integrity(folder, contract["indices"])
             runner.save(folder/"output-integrity.json", integrity)
-            if not integrity["valid"] or not integrity["request_audit"]["identity_complete"]:
+            if (not integrity["valid"] or not integrity["request_audit"]["local"]["ok"]
+                    or not integrity["request_audit"]["response_ids"]["ok"]):
                 raise RuntimeError("facility_error: request or log integrity audit failed")
             stats = analysis.analyze(folder, contract["indices"])
             runner.save(folder/"arm-analysis.json", stats)
@@ -176,7 +215,8 @@ def main():
             completed=len(results), reason=reason, retained_bytes=evidence.directory_bytes(out)))
     except BaseException as exc:
         safe = str(exc).replace(runner.base.KEY, "<redacted>")
-        runner.save(out/"status.json", dict(state="budget_aborted" if "budget" in safe else "invalid_facility",
+        runner.save(out/"status.json", dict(state="budget_aborted" if "budget" in safe else
+            "version_drift" if "version_drift" in safe else "invalid_facility",
             completed=len(results), error=safe))
         raise SystemExit(safe) from None
 

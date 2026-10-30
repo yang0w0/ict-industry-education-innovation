@@ -24,14 +24,14 @@ def phase(record, name):
     return segments.get(name + "_ms", segments.get(name))
 
 
-def analyze(folder: Path, expected_indices: list[int]):
+def analyze(folder: Path, expected_indices: list[int], review_legacy: bool = False):
     rows = diag.load_client_rows(folder)
     gateway = diag.load_gateway_records(folder)
     clients = {r["request_id"]: r for r in rows}
     records = {key: record for key, record in gateway.items() if key in clients}
     meta = json.loads((folder / "run.json").read_text(encoding="utf-8"))
     audit = evidence.request_audit(folder / "measured/requests.csv", expected_indices)
-    if audit != meta["audit"]:
+    if audit != meta["audit"] and not (review_legacy and meta["audit"].get("contract_version") != evidence.AUDIT_VERSION):
         raise ValueError("current CSV request audit differs from the recorded run audit")
     success = [r for r in rows if diag.is_success(r) and r.get("response_complete") == "true"]
     gaps, ingress, written_wait, queue_wait = [], [], [], []
@@ -114,7 +114,8 @@ def analyze(folder: Path, expected_indices: list[int]):
                     overlap.append(row["request_id"])
             captures.append({**capture, "overlap_request_ids": overlap,
                              "overlap_anomaly_candidates": sorted(set(overlap)&set(candidates))})
-    return dict(folder=folder.name, audit=audit, ledger=led, gateway_measured_records=len(records),
+    return dict(folder=folder.name, audit=audit, recorded_audit=meta["audit"],
+        legacy_review=review_legacy, ledger=led, gateway_measured_records=len(records),
         ttft_ms=quantiles([ledger.client_ttft(r) for r in success]),
         client_tpot_ms=quantiles([float(r["client_tpot_valid_ms"]) for r in success
                                   if r.get("client_tpot_valid_ms") not in (None, "")]),

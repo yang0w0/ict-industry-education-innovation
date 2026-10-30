@@ -81,6 +81,22 @@ func (w *liveSampleWriter) write(s Sample) {
 		// 由独立的诊断事件通道（-diagnostic-events）承载。
 		"run_id": s.RunID,
 	}
+	if s.TerminalClass != "" {
+		row["dispatch_granted"] = s.DispatchGranted
+		row["dispatch_granted_at"] = s.DispatchGrantedAt
+		row["dispatch_granted_elapsed_ns"] = s.DispatchGrantedNS
+		row["http_started_at"] = s.HTTPStartedAt
+		row["terminal_at"] = s.TerminalAt
+		row["terminal_elapsed_ns"] = s.TerminalNS
+		row["terminal_class"] = s.TerminalClass
+		row["transport_error_class"] = s.TransportErrorClass
+		row["control_cause"] = s.ControlCause
+		if !s.DispatchGranted {
+			for _, key := range []string{"dispatch_granted_at", "dispatch_granted_elapsed_ns", "http_started_at", "terminal_at", "terminal_elapsed_ns", "started_at", "finished_at"} { row[key] = nil }
+			row["failed"] = false
+		}
+		if s.ClientAttempts == 0 { row["status"] = nil; row["http_started_at"] = nil }
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed && w.err == nil {

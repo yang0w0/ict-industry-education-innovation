@@ -801,6 +801,10 @@ func runTraceReplay(ctx context.Context, cfg Config, client *http.Client, recs [
 	var wg sync.WaitGroup
 	start := time.Now()
 	dispatchCtx := ctx
+	if cfg.Control != nil {
+		ctx = cfg.Control.requests
+		dispatchCtx = cfg.Control.dispatch
+	}
 	if cfg.TraceSendFor > 0 {
 		var stopDispatch context.CancelFunc
 		dispatchCtx, stopDispatch = context.WithTimeout(ctx, cfg.TraceSendFor)
@@ -840,7 +844,15 @@ func runTraceReplay(ctx context.Context, cfg Config, client *http.Client, recs [
 		wg.Go(func() {
 			for index := range jobs {
 				spec := makeSpec(recs[index])
-				if cfg.TraceSendFor > 0 && time.Since(start) >= cfg.TraceSendFor && ctx.Err() == nil {
+				if cfg.Control != nil {
+					at, granted := cfg.Control.grant(spec.TraceIndex)
+					if !granted {
+						samples[index] = controlNotDispatched(cfg, spec)
+					} else {
+						samples[index] = doRequestWith(ctx, client, cfg, spec)
+						cfg.Control.terminal(&samples[index], at)
+					}
+				} else if cfg.TraceSendFor > 0 && time.Since(start) >= cfg.TraceSendFor && ctx.Err() == nil {
 					samples[index] = outsideSendWindowSample(cfg, spec)
 				} else if ctx.Err() != nil {
 					samples[index] = cancelledTraceSample(cfg, spec)
@@ -875,7 +887,9 @@ dispatch:
 	}
 	close(jobs)
 	for index := next; index < len(recs); index++ {
-		if cfg.TraceSendFor > 0 && ctx.Err() == nil {
+		if cfg.Control != nil {
+			samples[index] = controlNotDispatched(cfg, makeSpec(recs[index]))
+		} else if cfg.TraceSendFor > 0 && ctx.Err() == nil {
 			samples[index] = outsideSendWindowSample(cfg, makeSpec(recs[index]))
 		} else {
 			samples[index] = cancelledTraceSample(cfg, makeSpec(recs[index]))
@@ -883,6 +897,9 @@ dispatch:
 		cfg.LiveSink.write(samples[index])
 	}
 	wg.Wait()
+	if cfg.Control != nil {
+		cfg.Control.finishReplay(samples)
+	}
 
 	// 按轨迹序号排序，使 CSV 能与轨迹文件逐行对照。
 	sort.Slice(samples, func(a, b int) bool { return samples[a].TraceIndex < samples[b].TraceIndex })
@@ -975,6 +992,10 @@ func RunTrace(ctx context.Context, cfg Config, quiet bool) (*Result, error) {
 	}
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if cfg.Control != nil {
+		watch := context.AfterFunc(rctx, func() { cfg.Control.stop("trace_timeout_or_parent_cancel") })
+		defer watch()
+	}
 
 	if !quiet {
 		fmt.Printf("回放轨迹 %s：%d 条（预热 %d + 计量 %d），计划跨度 %s\n",
@@ -990,6 +1011,7 @@ func RunTrace(ctx context.Context, cfg Config, quiet bool) (*Result, error) {
 	// 统计窗口的终点取"全部跑完"的时刻：轨迹模式下没有人为截断，
 	// 因此总吞吐（QPS）反映的是真实完工时间。
 	res := summarize(runCfg, samples, time.Now())
+	res.Control = cfg.Control
 	res.TracePath = cfg.TracePath
 	res.PlannedSpan = planned
 	return res, nil

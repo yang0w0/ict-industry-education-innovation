@@ -27,6 +27,7 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"hash"
@@ -44,10 +45,13 @@ import (
 )
 
 // version 由构建注入。
-var version = "0.1.0"
+var version = "0.1.1"
+
+var sourceRevision = "unknown"
 
 // Config 是压测参数。
 type Config struct {
+	Control           *runControl
 	BaseURL           string
 	DirectTargets     []string
 	DirectPhase       int
@@ -238,6 +242,16 @@ type Config struct {
 
 // Sample 是一次请求的测量结果。
 type Sample struct {
+	DispatchGranted        bool
+	DispatchGrantedAt      time.Time
+	DispatchGrantedNS      int64
+	HTTPStartedAt          time.Time
+	TerminalAt             time.Time
+	TerminalNS             int64
+	TerminalClass          string
+	TransportError         string
+	TransportErrorClass    string
+	ControlCause           string
 	TargetURL                 string
 	RunID                     string
 	ScheduledAt               time.Time
@@ -384,6 +398,7 @@ type Sample struct {
 
 // Result 是一次压测的汇总。
 type Result struct {
+	Control     *runControl
 	Protocol    map[string]any
 	Label       string
 	BaseURL     string
@@ -641,12 +656,17 @@ type cacheAcc struct {
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "压测失败: %v\n", err)
+		var controlled *controlledExit
+		if errors.As(err, &controlled) {
+			os.Exit(controlled.code)
+		}
 		os.Exit(1)
 	}
 }
 
 func run() error {
 	var (
+		controlStdin      = flag.Bool("control-stdin", false, "trace-only parent JSONL pipe control; stdout must be continuously consumed")
 		directTargets     = flag.String("direct-targets", "", "fixed trace direct targets, ordered comma-separated URLs")
 		directPhase       = flag.Int("direct-phase", 0, "measured static RR phase, global trace i-1")
 		directWarmupPhase = flag.Int("direct-warmup-phase", 0, "warmup static RR phase, no index reset")
@@ -698,6 +718,9 @@ func run() error {
 		traceSendFor = flag.Duration("trace-send-for", 0, "闭环发送窗口；0 表示回放完整轨迹。到期后停止新派发，在途请求继续用 -drain 排空")
 	)
 	flag.Parse()
+	if *controlStdin && (*tracePath == "" || *traceOut != "" || *drain <= 0 || *traceSendFor != 0) {
+		return fmt.Errorf("control-stdin requires trace replay, positive drain, and no trace-send-for")
+	}
 	if *requestTimeout <= 0 {
 		return fmt.Errorf("request-timeout must be positive")
 	}
@@ -899,7 +922,22 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		defer cfg.DiagSink.close()
+	defer func() {
+			if cfg.Control == nil {
+				cfg.DiagSink.close()
+			}
+	}()
+	}
+	if *controlStdin {
+		cfg.Control = newRunControl(cfg.Drain, os.Stdout)
+		go cfg.Control.read(os.Stdin)
+		res, err = RunTrace(context.Background(), cfg, true)
+		if err != nil {
+			cfg.LiveSink.close()
+			cfg.DiagSink.close()
+			return cfg.Control.failRun(err)
+		}
+		return cfg.Control.finalize(res, cfg)
 	}
 	// err 已在上方解析产物目录时声明，这里直接复用。
 	if cfg.TracePath != "" {
@@ -2273,7 +2311,13 @@ func doRequestWith(
 	parentCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, effectiveRequestTimeout(cfg))
 	defer cancel()
-	defer func() { finishRequestAudit(&s, parentCtx, ctx, spec.Stream) }()
+	defer func() {
+		original := s.Error
+		finishRequestAudit(&s, parentCtx, ctx, spec.Stream)
+		if cfg.Control != nil && original != "" && s.TransportErrorClass != "context_cancelled" {
+			s.Error = original
+		}
+	}()
 	s.RequestState = "started"
 	messages := make([]map[string]string, 0, 2)
 	if spec.System != "" {
@@ -2337,8 +2381,14 @@ func doRequestWith(
 		req.Header.Set("X-Loadgen-Run-Id", cfg.RunID)
 	}
 	req = attachConnectionTrace(req, &s)
+	if cfg.Control != nil && ctx.Err() != nil {
+		return s
+	}
 	s.ClientAttempts = 1
 	ready := time.Now()
+	if cfg.Control != nil {
+		s.HTTPStartedAt = ready.UTC()
+	}
 	s.PrepNS = ready.Sub(start).Nanoseconds()
 	req.Header.Set("X-Client-Ready-Unix-Nano", strconv.FormatInt(ready.UnixNano(), 10))
 	resp, err := client.Do(req)
@@ -2347,6 +2397,10 @@ func doRequestWith(
 		s.ResponseHeadersAvailableObserved = true
 	}
 	if err != nil {
+		if cfg.Control != nil {
+			s.TransportError = err.Error()
+			s.TransportErrorClass = transportClass(err)
+		}
 		s.TotalElapsedNS = time.Since(start).Nanoseconds()
 		s.TotalMS = durationMS(time.Duration(s.TotalElapsedNS))
 		s.TTFTMS = s.TotalMS
@@ -2552,6 +2606,8 @@ func measureStreamWithClock(r io.Reader, s *Sample, start time.Time, now func() 
 		s.Error = "SSE 终止事件缺少空行分隔符"
 	}
 	if readErr != nil {
+		s.TransportError = readErr.Error()
+		s.TransportErrorClass = transportClass(readErr)
 		s.Error = readErr.Error()
 	}
 	if invalidJSON {
@@ -2615,6 +2671,8 @@ func measureWhole(r io.Reader, s *Sample, start time.Time) {
 	s.TTFTMS = s.TotalMS
 
 	if err != nil {
+		s.TransportError = err.Error()
+		s.TransportErrorClass = transportClass(err)
 		s.Error = err.Error()
 		return
 	}
@@ -2990,6 +3048,9 @@ func summarize(cfg Config, samples []Sample, deadline time.Time) *Result {
 	byLength := map[string]*lengthAcc{}
 
 	for _, s := range samples {
+		if cfg.Control != nil && !s.DispatchGranted {
+			continue
+		}
 		if s.Warmup {
 			// 预热样本写入 CSV（原始数据要完整、可审计），但不进统计。
 			res.WarmupSamples++
@@ -3310,12 +3371,16 @@ func percentile(xs []float64, p float64) float64 {
 // 前 18 列是 2026-09-24 冻结的历史列，名与序一律不得改动；新增的
 // 逐请求正确性标记**只能追加在最后**（2026-09-25 追加 8 列），
 // 否则会打断 tests/ 下按列名解析它的脚本。
-func writeCSV(res *Result, path string) error {
+func writeCSV(res *Result, path string) (err error) {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+	}()
 
 	w := csv.NewWriter(f)
 	defer w.Flush()
@@ -3339,6 +3404,9 @@ func writeCSV(res *Result, path string) error {
 		"mock_decode_tpot_ms", "mock_decode_diagnostic_present", "first_visible_ttft_upper_bound",
 	}
 	header = append(header, protocolCSVHeader...)
+	if res.Control != nil {
+		header = append(header, controlCSVHeader...)
+	}
 	if err := w.Write(header); err != nil {
 		return err
 	}
@@ -3381,6 +3449,10 @@ func writeCSV(res *Result, path string) error {
 			formatFloat(s.MockDecodeTPOTMS), strconv.FormatBool(s.MockDecodeDiagnostic), strconv.FormatBool(s.FirstVisibleTTFTUpperBound),
 		}
 		row = append(row, protocolCSVRow(s)...)
+		if res.Control != nil {
+			if s.ClientAttempts == 0 { row[7] = "" }
+			row = append(row, controlCSVRow(s)...)
+		}
 		if err := w.Write(row); err != nil {
 			return err
 		}
@@ -3499,8 +3571,17 @@ func writeSummary(res *Result, path string) error {
 			"runnable_samples": res.Success + res.Failed + res.InFlight,
 		},
 		"version": version,
+		"source_revision": sourceRevision,
 	}
 
+	if res.Control != nil {
+		r := res.Control.snapshot()
+		doc["control"] = r
+		doc["performance_valid"] = r.StopReason == "normal_completion" && r.AccountingComplete && r.Terminals["success"] == r.Granted
+		if r.StopReason != "normal_completion" {
+			doc["rate_ok"] = false
+		}
+	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err

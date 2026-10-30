@@ -33,6 +33,42 @@
 
 ## 对外接口
 
+### 动态停止派发与有限排空（0.1.1，2026-10-31）
+
+M14 已实现此前登记的动态控制能力，相关实现、单测均限于 `tools/loadgen/`（含新增 `control.go` / `control_test.go`）。M16 的性能入口仍因独立存储条件未决而关闭。本节为新增控制契约；旧证据与历史失败不重分类。
+
+`-control-stdin` 默认 false。启用时只允许 `-trace` 回放，`-drain` 必须为正，不能同时指定 `-trace-out` 或 `-trace-send-for`。不启用时沿用原调度与输出列。控制不使用信号或业务 HTTP：父进程保持 stdin 写端打开，并持续读取 stdout 的完整 JSON 行。非控制说明行可忽略；控制行有 `control_event`、`control` 与 `observed`。stdout 是专用控制接收管道，不能让消费者停止读取。
+
+- `{"op":"stop","reason":"storage_budget"}`：动态停止新资格，回复 `DISPATCH_STOPPED`；重复调用回复同一确认边界、保留首次原因，不重复授予或结算。
+- `{"op":"cancel","reason":"runner_fallback"}`：先封住新资格，再取消剩余已获资格请求，判控制失败，供有限兜底使用。
+- 非法命令、超过 4096 字节的一行、回放结束前 stdin EOF 均封住派发并判控制失败；不依赖网关或后端存活。
+
+状态为 `RUNNING → STOP_REQUESTED → DISPATCH_STOPPED → DRAINING → FINALIZED`。worker 在已到计划时刻、从内部任务队列取出记录后，立即在同一互斥门内授予资格并记录 `dispatch_granted_at` / `dispatch_granted_elapsed_ns`；停止确认也持有该门。因此确认后新增资格必须为 0。内部排队不等于取得资格；资格一旦授予永不撤销，停止后尚未进入 HTTP 的已获资格请求仍允许执行，排空截止前被取消则记 `cancelled_before_send`。
+
+请求准备起点仍是 `started_at`；`http_started_at` 专指调用 HTTP client 前的时刻；既有 `request_written_*` 表示 HTTP trace 的请求写入事件；`terminal_at` 是请求返回并完成审计的终态。四者不能互换。`request_id` 是可缺失的服务响应身份，本地身份始终为 `run_id + trace_index`。
+
+停止只取消派发上下文，保留请求上下文。单调定时器从停止确认附近的 `drain_started` 开始计算 `-drain`；到期取消请求上下文。`-trace-timeout` 或父调用上下文结束在受控模式下也先请求停止，再走相同排空；`-request-timeout` 继续作为每请求上限。连接预热或输入准备失败判控制失败，不冒充完整账本。
+
+CSV 仅在启用控制时追加：`dispatch_granted`、`dispatch_granted_at`、`dispatch_granted_elapsed_ns`、`http_started_at`、`terminal_at`、`terminal_elapsed_ns`、`terminal_class`、`transport_error_class`、`transport_error`、`control_cause`。未取得资格的行标 `not_dispatched`，不计 HTTP 失败；无 HTTP 调用的 `status_code` 为空。实时样本追加对应脱敏字段，未发生时刻写 null，原始错误文本仍只进 CSV/诊断流。
+
+终态互斥分类：`success`（HTTP 200、完整且输出有效）、`http_error`、`transport_failure`、`http_200_incomplete`、`cancelled_before_send`、`drain_cancelled`、`control_cancelled`、`other_exception`。HTTP 200 读体失败保留不完整类别与原始传输错误；取消仅标记确由控制取消引起的请求，既有 HTTP/传输失败不统一改写。原始传输类别复用已有诊断分类器，底层文本与 `control_cause` 分列。无法分类的异常、重复或缺失终态均使控制验收失败。
+
+`<CSV去后缀>_control.json` 是控制终态账本（schema `loadgen_control_v1`），包括：停止原因及请求/确认时刻、最后资格时刻、排空开始/截止/完成、是否超时、输出关闭完成、终态落盘前的 FINALIZED 时刻、计划/未派发/已获资格/终态数量与分类、控制错误及验收布尔值。必须满足：
+
+```text
+planned = not_dispatched + granted
+granted = terminal_count = sum(terminals.values())
+granted_after_stop = 0
+```
+
+`transport_failures` 是保留底层传输类别的辅助分组，可能与 HTTP 200 不完整分组重叠，不能再加到互斥终态总数中。CSV 与实时流包含全部计划身份，未派发行没有请求终态时间；已获资格行必须有唯一终态。性能摘要的 `total` 仍排除未派发与预热，完整控制数量以控制账本为准。
+
+收尾顺序：全部 worker 归账 → 关闭并检查实时/诊断流 → 写完并关闭 CSV → 写完性能摘要 → 写完并关闭控制摘要 → 发 `FINALIZED` 事件 → 退出。`outputs_completed` 指前三类业务输出的关闭完成；`FINALIZED` 事件的 `observed` 是控制摘要写入及关闭后才发出的落盘确认。父进程必须同时检查该事件、控制摘要、CSV、实时流、诊断摘要与退出码，不能只看一个状态字段。任何写入失败或缺测都不允许控制验收通过。此契约承诺进程可见的 flush/close，不承诺断电后的物理介质持久性。
+
+控制摘要各时刻包含 loadgen PID、UTC 墙钟与控制器创建后的单调 `elapsed_ns`；进程内耗时使用单调计时。runner 的时间来自 runner 自己的 `monotonic_ns` 与墙钟，跨进程只按命令、确认、文件与退出的因果顺序判断，不直接相减不同进程的单调或墙钟时刻。停服实际时刻由 M16 的 `service-lifecycle.jsonl` 记录。
+
+受控退出码：0 正常完整成功；1 全部归账但存在请求失败；2 主动中止且完整归账；3 排空超时但取消终态齐全；4 控制、记账、准备或输出失败。2/3 可控制验收通过，但性能有效性必须 false；强杀不能记为完整通过。未启用控制时原退出行为不变。
+
 ### 客户端与网关首正文窗口边界（2026-10-29）
 
 证据 `tail-attribution-gradient-20261029` 的120/140/160 RPS，同请求客户端首正文耗时减网关 `first_visible_ttft_ms` 的差值P99约6.04/7.02/9.15秒。它不是两个分位数相减，也不是跨进程绝对时钟相减，但两端计时边界不同，不能归成Mock阶段或纯网关开销。成功请求的客户端GetConn/GotConn等待不足以解释该缺口。
@@ -859,6 +895,8 @@ go run ./tools/structurecheck -root <绝对路径>
 越界时应怎么办：需要新的压测场景 → 优先用现有参数组合表达（`-prefix-pool`、`-system-prompt-repeats`、`-dataset-size`、`-length-mix` + `-length-config`）；确实需要新能力时在本文档「变更记录」登记。**若新能力会改变 CSV 列**，必须同步更新 `tests/` 里所有解析 CSV 的脚本。需要给结构校验加新检查项 → 在 `main.go` 里加，并同步本文件、总纲与 `main_test.go`。
 
 ## 变更记录
+
+2026-10-31 / 0.1.1：实现 stdin/stdout 父子进程控制、互斥派发资格门、独立有限排空与终态记账，新增受控 CSV 列与控制摘要、退出码 2/3/4；诊断与 CSV 的关闭错误纳入验收。新增同步小型测试；M16 实验存储条件仍未放行。
 
 2026-10-30：新增 `loadgen` 的**实时诊断事件通道**（`-diagnostic-events` / `-diagnostic-long-wait-ms`，均默认关闭）。见上文「实时诊断事件通道」。只新增一条独立 JSONL 旁路，不改 CSV 列、不改请求调度/重试/连接/统计语义；传输错误按文本分类（`connectex` 本身不等于连接拒绝）。新增 Go 单测与 `tests/tail-opt/test_anomaly_trace_trigger.py` 覆盖分类、去重、队列溢出可见性、长等待候选一次性与截断判定。
 

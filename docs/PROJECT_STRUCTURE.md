@@ -27,12 +27,20 @@
 | `data/` | 运行与实验用的样例数据（如 `data/semantic-cache/`） | 是 |
 | `.github/` | CI 工作流 | 是 |
 | `.cursor/`、`.clinerules`、`.windsurfrules`、`CLAUDE.md` | 各编辑器 / agent 的薄壳入口，只指向 `AGENTS.md` | 是 |
+| `deliverables/`（历史快照） | 2026-10-05 的交付材料副本（`交付物/`，含中文目录名与 PPTX/PDF）。**不是规范交付入口**，规范入口是 `docs/deliverables/` | 已跟踪，但**不再新增** |
+| `final-docs/`（历史快照） | 2026-10-05 的决赛答辩材料（中文文件名）。只作历史参考，**不再新增** | 已跟踪，但**不再新增** |
+| `performance-validation/`（历史快照） | 2026-10-05 的 50/100/200 RPS 原始结果与 `config.l1-only.yaml` 快照。**不是当前实验证据入口** | 已跟踪，但**不再新增** |
+| `snapshots/` | 本机上传暂存（`snapshots/tmp/upload/`，当前为空目录） | 否 |
+| `.qdrant-initialized` | 根目录运行时初始化标记（0 字节，来源未确认，未跟踪） | 否 |
+| `PROJECT-FILES-README.md` | 2026-10-05 历史导航快照，**不是入口**；顶部已加状态提示 | 是（历史） |
 | `bin/` | 本地构建的二进制（`gateway.exe` 等） | 否 |
 | `artifacts/` | 运行产物与保留的原始输出（如 `artifacts/logs/`） | 否 |
 | `tmp/` | 可重新生成的临时文件 | 否 |
 | `.gocache-go127/`、`.gomodcache-go127/`、`.gotmp-go127/`、`.cache-decision-provenance/` | 本地 Go 构建 / 模块缓存与运行缓存 | 否 |
 
 `bin/`、`artifacts/`、`tmp/` 与上述缓存目录**不得提交**（见 `../AGENTS.md` 高危红线）：里面的内容随时可以重新生成，不要在其中手工编写需要长期保留的文件。
+
+> **历史快照目录（`deliverables/`、`final-docs/`、`performance-validation/`）只做登记与导航，不新增内容，也不批量改名。** 它们与 `docs/deliverables/` 的规范交付入口重复；迁移、归档或删除必须先由维护者确认并列出逐文件清单（2026-10-31 卫生审计只登记、未执行）。
 
 ## 新增一个文件，放哪
 

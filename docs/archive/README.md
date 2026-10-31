@@ -45,4 +45,4 @@
 ## 相关证据
 
 - 运行时证据日志（不入 Git）：`artifacts/logs/`，含 `race-final-gate-20260930.log` 等 6 个该阶段保留的原始输出；逐条映射见 `../governance/2026-10-03-directory-reorganization.md`。
-- 实验证据索引：`../../experiments/EVIDENCE-INDEX-20260930.md`。
+- 实验证据索引：`../../experiments/EVIDENCE-INDEX-20260930.md`（2026-10-29 工作区清理后已不在仓库内；归档说明见 `../../experiments/README.md` 的「引用不在 Git 内的产物时」一节）。

@@ -17,3 +17,5 @@
 **`INTERFACES.md` 与 `interfaces/` 是本仓的协作入口，不是可选的参考资料。** 只做某一个模块的改动时：读那个模块的接口文档 + `docs/INTERFACES.md`，**不要**去通读其他模块的源码；需要用到别的模块的能力时，按接口文档调用，而不是去读它的实现。结构完整性由 `tools/structurecheck` 守着（`tests/structure-gate.ps1` 与 CI 都会跑）。
 
 所有正式交付文件的文件名使用英文小写 kebab-case，并在文件内部标注中文标题、版本、作者角色、日期、来源和审批状态。二进制文档修改后应同步维护可审查的 Markdown 摘要或变更说明。
+
+**仓库顶层还有几处不属 `docs/` 的材料目录**：实验证据与命名规则在 `../experiments/README.md`；2026-10-05 的历史材料快照在 `../deliverables/`、`../final-docs/`、`../performance-validation/`（只登记、不新增）；根文件 `../PROJECT-FILES-README.md` 是历史导航快照，不是入口。职责判定统一以 [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) 为准，现状差异见 [governance/2026-10-31-project-hygiene-audit.md](governance/2026-10-31-project-hygiene-audit.md)。

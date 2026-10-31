@@ -1,5 +1,20 @@
 # 项目文件说明
 
+> **状态：历史快照（2026-10-05），不是项目入口。**
+>
+> 本文件是 2026-10-05 的阶段材料说明，**已被后续治理取代**，仅作为历史导航保留：
+> `final-docs/`、`performance-validation/`、`deliverables/` 是 2026-10-05 的历史材料快照（只登记、不新增）；
+> 文中路径与命令在当前工作区需要按类型重新解释（历史正文保持原样，不重写）：
+> - **当前不存在的路径**：`docs/source.pdf`（赛题原件未入库）；`config/config.l1-only.yaml`（同名快照实际位于 `performance-validation/config.l1-only.yaml`，`config/` 下已无此文件）。
+> - **跨平台书写差异**：`./bin/gateway`、`cat`、`head` 为 POSIX 写法；Windows 下对应 `bin\gateway.exe` 与 `Get-Content`。`bin/gateway`（无 `.exe`）不存在，实际构建产物是 `bin/gateway.exe`。
+> - **目录有效、参数已变**：`cd tools/loadgen` 仍然有效（目录与 `main.go` 均存在）；但其后的 `go run main.go -rate 50 -duration 30s` 中 `-rate` 已不存在，当前开环速率参数为 `-rps`（`-duration` 仍有效，默认 60s）。当前命令以 `AGENTS.md` 的「常用命令」为准。
+> - `performance-validation/high-load-results/` 下的 JSON/CSV 仍存在，`cat`/`head` 只是 shell 差异，不是失效路径。
+>
+> 论文式性能数字（50 RPS、TTFT/TPOT 改善、预期得分）是当时的 Mock 口径快照，**不得当作当前已验证结论或真机成绩**。
+>
+> **当前权威入口链**：`AGENTS.md` → `docs/INTERFACES.md` → `docs/README.md` → `docs/PROJECT_STRUCTURE.md` → `docs/interfaces/<模块>.md`。
+> 本文件的现状与差异登记见 `docs/governance/2026-10-31-project-hygiene-audit.md`。
+
 本仓库包含 MaaS 网关优化项目的完整代码、文档和实验数据。
 
 ## 📁 目录结构

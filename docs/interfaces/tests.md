@@ -25,7 +25,74 @@
 
 ## 对外接口
 
-### 受控客户端 runner（0.1.1，2026-10-31）
+### 显式原生闲置连接池检查
+
+`CaptureLimits.upstream_pool_policy` 严格为 `legacy`（默认）或 `guarded_idle`，`upstream_pool_max_idle_ms` 为严格整数，默认 0。legacy 要求 0，保持原 fresh/pooled 路径；guarded 要求正闲置上限、`upstream_keepalive=true`、`observe_upstream_phases=true` 和独立冻结的 observer 补充。初始 250 ms 是新计划的实验回收参数，不是已测服务端超时。
+
+guarded 仅在唯一原 HTTP 请求开始前、独占 checkout 内检查至多 `max_inflight` 项闲置连接：过期、本地已关闭或零等待 select 可读/异常状态均退役；可读不证明 EOF，不 peek、不增加 RPC。检查或 close 异常立即使来源无效；request/connect/send/read 开始后任何错误仍无重试并使来源无效。退役原因、连接身份、闲置时长、检查时间与账目附于原事件及 summary；默认路径不增加检查、采时或这些事件字段。检查、关闭及记录成本全部进入 O 原计时和资源预算。原三事件、正文/SHA、来源及失败分母规则保持，guarded 实际复用/退役需另行有界核验，不能从原来源审计通过推定。
+
+### 显式上游连接阶段观测
+
+`CaptureLimits.observe_upstream_phases` 为严格 bool，默认 `false`；native 计划启用时必须绑定独立冻结的 `series_supplement`。默认路径保持原 `HTTPConnection`，不增加阶段字段或采时。显式启用仅在原 `connect/send` 调用外围记录单调时钟、调用次数、参数字节长度和原异常的 errno/winerror；连接池每次 RPC 重新绑定观测状态。`send_attempted_bytes` 是参数长度，`send_completed_bytes` 仅表示完整返回的调用参数长度，两者都不证明远端接收量；失败调用部分发送量未知。connect 错误不得被外层 send 覆盖。
+
+观测不提前连接、不重试、不改变请求或响应字节、连接策略、10 秒超时及原失败判定；只附加到原事件的 timing/upstream_attempt，不新增 RPC 或事件类型。其 CPU、时间、字节开销进入原测量与资源预算。此接口补充分段证据，不声明 v7 超时根因已修复。
+
+### 显式 performance-day 日历续行
+
+`perf_day_calendar.check_calendar_admission(plan, master, now_unix=None)` 只校验日历准入，返回收据或抛出 `CalendarAdmissionError(ValueError)`。未带 `calendar_continuation_authorization` 的旧计划保持原日历截止及120秒关闭余量；master中新增授权不会自动改变旧计划。新计划须与master逐字绑定同一自有main目录授权路径/SHA，独立核对用户明确续行记录、冻结原协议SHA、50%/30%、三轮、600秒/14400/NEW7200及原1GiB/768MiB/64MiB预算。
+
+该字段只允许显式受控D/G/O计划，或明确零业务/零HTTP/零服务且无负载phase的受控审计计划。它不激活窗口、不开放普通性能入口、不授予性能合格、不延长单窗monotonic wall/stop/drain/finish预算，也不改变输入、Mock曲线、来源、正确性或成功分母门。非法类型、缺失/变更授权、路径越界、SHA或协议绑定不符均拒绝。D与native入口只替换原日历判断，运行期控制链保持原行为。
+
+### 完整原生 payload 与规模验收（2026-10-31）
+
+原生八索引验收复用 `storage_diagnostic.Diagnostic`：计划 `native_index_bootstrap={adapter_path,adapter_sha256,gateway_sha256,...}` 绑定独占根内公开适配器的 `bootstrap(diag, stage)`，阶段为 `initial/recreated`，各在空 collection 创建后调用；`estimates.native_bootstrap` 单独预算。此模式要求完整原生 v2 source，拒绝同时声明手工 `payload_indexes/index_probe`。hook 必须实际启动新 Gateway，经公开 M8 后台维护取得八项成功 PUT，0 chat/0 fixture，返回 `proxy_manifest_path/proxy_manifest_sha256/business_chat_requests/native_fixture_requests`；所有子进程登记到 `diag.procs`、用既有 stop 生命周期确认退出，再关闭代理。再建必须使用新的 Gateway 进程实例；Qdrant 重启保留并核验原 schema，不重新手工创建索引。
+
+共用 `NativeIndexProxy(diag, upstream_url, collection, listen_port=0, tag="native-index", timeout=10, max_body_bytes=8388608)` 仅接收固定 loopback HTTP 上游与已登记 collection。`start()` 返回本机 URL；spawn 后立即 `bind_gateway(proc,binary_path,config_path)`，绑定前暂缓转发；`wait_for_indexes(required_fields=None,timeout=60)` 核验真实八项 keyword PUT 成功收据及 schema；`close()` 返回 manifest 路径/SHA和线程、端口、handler、Gateway 退出观测。代理只透传，绝不主动 PUT。保留索引请求/响应原始 body 的 base64/SHA、HTTP 状态、脱敏允许列表 headers、peer、时间、Gateway PID/创建时间/bin/config SHA；不记录普通查询/点写 body。来源归因是独占配置和受控唯一消费者，peer 不冒充内核 TCP-owner 证明。拒绝外部 host、其他 collection、越界、超限 body/时限、线程/日志失败；总量与失败仍由同一 Diagnostic 计量器处理。
+
+原始 body 保留 Content-Encoding（`http.client` 已移除传输分块框架，不冒称 TCP 抓包）。JSON 收据判定只支持 `identity/gzip`，gzip 按有界解压后另记 decoded body/base64/SHA/encoding/长度；原始编码 body/headers/SHA与实际透传不改。未知编码、坏 gzip、非法 JSON 或 decoded 哈希矛盾均失败，不能猜编码或改成未压缩转发。`close` 先完成线程/handler/端口关闭，再即使收据解析失败也保存含原始 journal SHA、解析错误、失败首因的 manifest；字段无法判定保留 null，不用空集合冒充有效收据。
+
+每档、全恢复及再建核验八项 schema（`entry_kind` 与七项 scope，均 keyword，实际 points 数一致），`profile_identity_version` 不增加第九索引。每个四源完整八条件等值组合检查预期全部 ID，并分别变异八字段检查零结果；scroll 分页终止、重复 ID、实际/预期 ID hash独立留证。HNSW indexed count 单独按实际记录，不从 keyword schema 推断。native8 分配动作前要求实测宿主可用物理内存至少 6 GiB、卷空闲至少 2 GiB，缺测拒绝；Qdrant 子进程三项 TEMP 环境均指向独占根。完整来源可要求 `load_verified_source(...,required_identity_version="v2")`；通用加载仍接受无 marker 的 legacy 来源，显式非法 marker 拒绝；全部未知业务字段原样保留，工具不重算原生 ID。
+
+`inventory_deltas=true` 只压缩新组重复清单：第一份保留全 files，后续 `l3_inventory_delta_v1` 包含完整扫描/总量/null/错误等元数据及相对同目录 `base_path/base_sha256/files_changed/files_removed`，始终相对第一份完整 base，不形成长链。`read_inventory(path)` 验证 base SHA 后重建全部条目；缺测样本保留原 null 与 partial，旧清单不改写。资源采样只重复活跃进程，已退出实例的原身份/退出事件保留。
+
+Go 编译计量使用显式 `registered_build_dirs=["temp/go-work","temp/go-cache","temp/go-env"]` 与 `begin_build_observation(label)/end_build_observation()`。只在活动窗口、已登记自有 temp 子树内接受 typed ENOENT 的文件/目录 lstat/walk，allocation 仍需先前有时刻的单链接普通文件见证；记录 `owned_go_build_temp_churn`，沿用 null 先写、同锁最多八次扫描/七次 0.25 秒等待（等待预算 1.75 秒，扫描 I/O 另计）。仅全部缺测项均为登记 Go 临时目录 churn 时采用此等待定义，首次 I/O 超两秒仍可有限重扫；混入未知项直接失败。其他 L3 阶段的时间界限不改。未知根、权限、reparse/hardlink 不放宽，不冒称 Qdrant optimizer；已派发编译动作可能继续。
+
+所有新自有进程用 `diag.register_process(label,proc)` 登记原 Popen handle 的创建时刻。`stop` 先按既有 CTRL_BREAK/SIGTERM 有限等待；兜底前重新 poll 原 handle，已经退出则不按 PID 杀进程。仍存活时比对登记、原 handle 与当前 PID 的 creation time；缺测/不一致拒绝强制并永久拒绝本组清理。匹配时 Windows 仅经 `Popen.kill()` 操作原 handle，不再调用按数字 PID 的 `kill_tree/taskkill`，关闭核验与终止之间的复用窗口。只强制父 handle 无法证明未知后代退出，故实际强制尝试记录 `descendants_unconfirmed`、失败并保留 runtime。`diag.assert_cleanup_safe()` 与模块 `cleanup_owned(...,procs)` 均检查永久标志（每个登记 Popen 的 `_l3_cleanup_blocked`），父后来退出也不解除；调用方清理前须调用整体 guard，不能只截取无标志的子列表绕过。正常信号退出及原有退出/端口核验继续，非优雅退出不称 graceful。
+
+`l3harness.parse_rerank_response(response, document_count)` 只兼容真实响应的 `score` / `relevance_score`：保留数值零，缺失/null/非法或非有限数值、数量不符、重复/缺失/非法整数 index、双字段冲突均明确失败。按照 index 对应输入文档，保留原始字段及来源；未知尺度记 unknown，不自行 sigmoid、裁剪或改生产评分。
+
+`full_payload.py` 只校验/复制捕获的原生 profile，不实现 M8 序列化。`load_verified_source(path, expected_sha256)` 校验 `l3_full_payload_source_v1` 文件身份和四条完整原生 point（非空 base64 JSON value、问题、七项 scope、原时间戳/TTL、有限 512 维向量及全部未知字段）；`iter_points(source,count,start=0)` 产生 `[start,count)` 新 ID，保留全部业务字段，仅加 `storage_source_id/storage_replica_ordinal`，已有同名字段拒绝；`iter_batches(...,batch_size=128)` 固定顺序分批。`canonical_bytes` 使用 sorted-key 紧凑 UTF-8 JSON，`stream_fingerprints` 对每条 canonical+LF 计算 ID/payload/point SHA-256；`payload_statistics` 包含问题/答案/完整 encoded value 与 payload 的实际 UTF-8 分布、源计数及原 usage，复制 usage 不算新生成 token。
+
+存储计划 `source_mode="native_full_payload"` 使用上述冻结来源，`expected_inputs_path/expected_inputs_sha256` 可绑定另行冻结的各档预期指纹/分布。每个新批次保存范围、哈希、字节分布和预算估算；每档稳定后及重启后使用同一分页迭代器核对全部顺序 ID、唯一性、完整 payload 精确相等、有限向量及固定 `2e-6` 容差，不能事后放宽。完整统计与全量流式指纹、来源循环规则、四条独立源样本分别留证，不重复落盘 8192 条全文。`semantic_perf.iter_points` 复用既有 256 条 scroll 分页，保存 offset/page 次数，重复 offset 拒绝，不把单页或固定 1000 条当全量。
+
+每次目录采样另记自有 Qdrant 与 runner 的 Win32 CPU 时间/工作集，以及宿主物理可用内存；首次 CPU 区间百分比、权限/退出/平台缺测均为 null，真实零保留。CPU 百分比按一核心 100% 定义，资源仅为本轮观察，不是容量基准。新证据 JSON 默认紧凑。默认索引与独立 `index_probe` 分组；`watch_optimizer_during_growth` 仅用于已冻结的潜在自然优化窗口，完整样本恢复前阻止新操作，不能用 payload 大小替代向量索引阈值，不能把目标单段写成段数上限。
+
+高频采样另识别匹配依赖的已知临时布局：Qdrant 1.15.1 使用 atomicwrites 0.4.4 / tempfile 3.20.0 / fastrand 2.2.0，`^\.atomicwrite[A-Za-z0-9]{6}$` 是临时**目录**，其唯一写入文件为 `tmpfile.tmp`。只有本组 `runtime/qdrant-storage/collections/<owned collection>/` 内该模式的 lstat/walk ENOENT、及唯一子文件的 lstat ENOENT可复用最多八次、约两秒加 I/O 的有限重采。先持久化逻辑/AllocationSize=null、部分清单、API操作/路径/errno及遍历分类；消失后的真实类型保留未知，不能把 os.walk 分类或源码预期冒充当时 lstat 已确认的类型。事件 `retry_kind=owned_qdrant_atomicwrite` 区分此范围。普通目录、其他文件/子名、权限、链接、越界和持续缺测仍失败；重采期间 runner 不发新动作，已派发的服务端动作仍可能推进。完整样本恢复后重新估算下一动作，历史失败组不回改。
+
+同一采样器支持已验证 RocksDB 9.9.3 WAL 周转：仅当前已登记 collection 下 `<数字 shard>/segments/<规范 UUID>/payload_index/000001.log` 至 `999999.log` 的 `file_lstat` / `file_allocation` ENOENT（Win32 2/3）。`%06llu.log` 的六位是源码最小宽度，本轮规则故意只接受六位非零编号，不把七位、SST、信息日志、目录或其他根纳入。保留原错误与部分清单后，仍在同一 sample 锁内最多八次有界重采，事件为 `retry_kind=owned_rocksdb_wal_rotation`；混合已知 atomic/WAL 缺测须逐项都满足各自边界，任何未知项照旧失败。
+
+Win32 `open_failed_2/3` 转为带先前 lstat 类型、链接数及起止时刻的 `file_allocation` 缺测，整个逻辑/分配总量均为 null；只有先前已见证的单链接普通文件才接受该分支。精确 atomic 临时子文件 `tmpfile.tmp` 同样支持这一已见证分支，临时目录本身不按 allocation 普通文件处理。权限/查询失败不冒充 ENOENT：逻辑扫描权限错误继续失败，辅助 AllocationSize 查询不可用保留 null/原错误，不能把辅助缺测宣称逻辑权限错误或整卷峰值。`Diagnostic.check()` 使用同一 RLock，适配器须在每次 Python HTTP 请求取得资格前调用；重采期间等待完整样本，已提前取得资格的调用或服务端后台活动仍可能继续，不承诺严格服务器停工。控制链、生产评分、阈值与旧失败均不改变。
+
+原生写回与 compaction 可同时回收其他 engine-managed 文件。`owned_rocksdb_retired_file_kind` 共用上述注册 collection/规范 segment UUID/`payload_index`/文件操作/witness 保护，计划显式 `registered_shards=["0"]`（缺省仅 0，唯一规范编号列表），不从目录发现其他 shard；collection 必须是无 drive/root 的单一组件。本轮按匹配 RocksDB 9.9.3 的 factory/parser、退休删除或持久化 rename/失败清理链，仅接受下表，六位是本轮收紧范围而非引擎全部命名语法。
+
+| 分类 | 本轮接受的 basename | 已核实的生命周期与边界 |
+| --- | --- | --- |
+| `wal` | 非零六位 `.log` | 既有 WAL 回收/删除；旧 WAL-only 接口保持只接受此类 |
+| `table` | 非零六位 `.sst` | obsolete table 的删除；非零是本轮保守策略，不声称 table factory 自身 assert 非零 |
+| `manifest` | `MANIFEST-` + 非零六位 | 旧 descriptor 代退休删除 |
+| `options` | `OPTIONS-` + 非零六位 | 保留最新代后清理旧 OPTIONS |
+| `numeric_temp` / `identity_temp` | 六位 `.dbtmp`，可含 `000000` | descriptor 临时文件 rename/失败清理；0 号对应源码中 IDENTITY 创建临时路径 |
+| `options_temp` | `OPTIONS-` + 非零六位 + `.dbtmp` | `WriteOptionsFile` 的 persist → rename/失败清理；不能引用明确保留该类型的 purge 分支作删除证据 |
+
+`CURRENT/LOCK/IDENTITY/METADB` 固定控制项、`.ldb/.blob`、`LOG/LOG.old.*`、非表中长度/大小写/后缀及其他根仍拒。SST 使用 `retry_kind=owned_rocksdb_table_retirement`，其他或混合退休类型用 `owned_rocksdb_retired_file_lifecycle`，同时逐项列 `rocksdb_retired_file_kinds`；不把 SST 叫 WAL。命名和源码只支持可发生的生命周期，不证明每个 missing 的唯一原因；仍先留 null/部分清单，再同锁最多八次有界整树重扫，完整样本才继续，未知项、目录、权限、hardlink/reparse 或持续缺测不放宽。此前失败组与已完成规模组保留原身份及判定，不重跑、不拼接为新成功。
+
+不完整扫描的 `partial_logical_bytes` 若达到已冻结提前/硬阈值，先原样保存 null 总量、partial、错误与文件清单，再以 `incomplete_scan_partial_limit_observation` 保守永久停止，不允许后续变小的完整重扫洗掉本组停止。非原子 partial 可能同时包含不同时刻的旧/新路径，不能称严格瞬时下界、完整总量或已证实际瞬时越硬；明确记录 `actual_instantaneous_hard_crossing_proven=false`，最大不完整观测和完整扫描最大值分开。
+
+Qdrant 1.15.1 匹配源码在 `LocalShard::load` 同步删除 shard 的 `temp_segments`，加载调用链完成后才启动 REST。独立 startup/load 观察窗仅覆盖原 runner 自有 Qdrant 的 spawn → `/readyz` HTTP 200：spawn、`register_process` 与 `arm_qdrant_startup` 在同一采样 RLock 内，绑定原 Popen 实例/创建时刻，提前核验 runtime owner、marker 和父链链接；等待 HTTP 时释放锁保持监控，READY 后 `disarm_qdrant_startup` 同锁关闭，不能在扫描/重采进行中撤掉 scope。READY 不撤销首因，也不保证临时目录存在或后台优化完成。
+
+该窗只接受当前自有 `runtime/qdrant-storage/collections/<current collection>/0/temp_segments` **父目录**的 `directory_walk` ENOENT（errno 2 / WinError 3），且 shard 0 已显式登记、原进程仍存活、owner/父链仍匹配；missing type 仍为 null。事件 `retry_kind=owned_qdrant_startup_temp_cleanup` 分别保存原始 null/partial、actor 与逐项错误，沿用原有限八次/约两秒观察及同锁资格门。子路径、别的 collection/shard/root、directory_lstat、文件操作、权限、未知/混合错误或链接均不纳入；不延长泛 optimizer 窗，不忽略缺测。旧 8192 失败组保留，新的整组恢复/删除再建必须另行完整执行。
+
+### 受控客户端 runner（0.1.2，2026-10-31）
 
 `tests/l3-acceptance/client_control.py` 复用父进程 Popen 管道驱动 M14 `-control-stdin`；`semantic_perf.run_load(..., controlled=True, abort=BudgetAbort(...))` 使用该生命周期。预算采样线程只调用 `BudgetAbort.request(reason, sample, test_event=False)`，幂等保留首次事件及来源；不能从采样线程停服务。
 
@@ -33,11 +100,13 @@ runner 顺序为：记录预算样本与停止请求 → 写 stdin stop → 有�
 
 `ControlledClient` 参数：`ack_timeout=2s`、`drain_seconds=5s`、`finalize_grace=5s`、`fallback_timeout=2s`，均须正数。实验 runner 明确传 `drain_seconds=30s`，与客户端 `-drain` 一致。正常等待总上限 `wait(timeout=425s)`；收到预算事件后停止确认上限独立，确认后最多等待 drain + finalize_grace。控制失败时发送 cancel 并最多等 fallback_timeout，随后 kill 并最多再等 fallback_timeout；仍未确认退出则记录 `client_force_kill_unconfirmed`。持续消费 stdout 的 reader 有独立关闭上限；控制日志上限 1 MiB，单行上限 64 KiB，超出即失败。`on_ack` 是小型测试同步回调，正式 runner 不设置。
 
-`runner-result.json` 保留 `outcome`、`control_accepted`、`performance_valid`、`client_finished`、`forced`、`fallback_used`、`evidence_may_be_missing`、子进程退出码、原始控制摘要和带本进程时源的事件。`runner-lifecycle.jsonl` 在发送停止命令前就写完并 flush 预算触发与停止请求，控制读取失败立即进入独立兜底。任何兜底/强杀、文件写入或身份对账失败都不能通过控制验收；主动中止绝不成为正常性能通过。`service-lifecycle.jsonl` 在实际停服回调前后分别记录 `SERVICE_STOP_REQUESTED` 与 `SERVICE_STOPPED`，后者只在回调返回后写；回调必须有限且只处理自己拥有的进程。
+`runner-result.json` 保留 `outcome`、`control_accepted`、`performance_valid`、`client_finished`、`forced`、`fallback_used`、`evidence_may_be_missing`、`client_pid`、`runner_pid`、子进程退出码、原始控制摘要和带本进程时源的事件。`runner-lifecycle.jsonl` 在发送停止命令前就写完并 flush 预算触发与停止请求，控制读取失败立即进入独立兜底。任何兜底/强杀、文件写入（包括最后的 `CLIENT_COLLECTED`）或身份对账失败都不能通过控制验收；主动中止绝不成为正常性能通过。`service-lifecycle.jsonl` 在实际停服回调前后分别记录 `SERVICE_STOP_REQUESTED` 与 `SERVICE_STOPPED`，后者只在回调返回后写；回调必须有限且只处理自己拥有的进程。
+
+runner 独立复核 CSV 与实时流的 `(run_id, trace_index)`、资格和终态；成功行必须同时满足 HTTP 200、完整响应、有效输出、无错误，实时字段须一致。未派发身份没有资格/HTTP/终态时刻，已获资格身份必须有合法终态及时间。诊断 JSONL 必须可读且行数吻合关闭摘要，`events_dropped`、`write_errors` 为零；不能只相信客户端通过字段。`performance_valid=true` 仅允许正常完整成功，预算中止与排空超时均为 false。
 
 `semantic_perf.py` 的普通 50/50 性能回放保持关闭：当前有真实动态停止能力，但 512 MiB 存储预算仍须独立解决和审阅，不能放宽预算后自行恢复。本轮不调用旧证据复核，不改变历史 468 条失败。
 
-验证命令见 [使用说明](../../tests/l3-acceptance/README.md)。`test_client_control.py` 的 A–F 只向本机临时小型 HTTP 后端发送最多 54 条计划请求（含默认路径 6 条）；通过请求到达屏障、确认回调、释放事件验证顺序，不靠长 sleep。后端在收到停服调用时直接读取已完成的 CSV、实时文件与 runner/客户端摘要，再关闭 listener；该物证与停止后的端口连接检查共同验证顺序。额外覆盖无响应子进程的独立有限兜底与禁止提前停服。未设置 `LOADGEN_CONTROL_BIN` 时六类真实子进程场景明确 skip，不代表通过。
+验证命令见 [使用说明](../../tests/l3-acceptance/README.md)。`test_client_control.py` 的 A–F 只向本机临时小型 HTTP 后端发送最多 54 条计划请求（含默认路径 6 条）；通过请求到达屏障、确认回调、释放事件验证顺序，不靠长 sleep。后端在收到停服调用时直接读取已完成的 CSV、实时文件、诊断关闭摘要与 runner/客户端摘要，再关闭 listener；该物证与停止后的端口连接检查共同验证顺序。记录二进制哈希、自有 PID/端口；设置产物目录时保留负例物证。额外覆盖无响应、真实 stdin 断管的有限兜底与禁止提前停服；从正常物证派生无效 200、缺诊断、最终 journal 写入失败及性能误标负例，不增加 HTTP 请求。未设置 `LOADGEN_CONTROL_BIN` 时六类真实子进程场景明确 skip，不代表通过。
 
 ### 评审演示冒烟检查 `tests/review-smoke.ps1`（2026-10-30 新增）
 
@@ -72,7 +141,15 @@ pwsh -File tests/review-smoke.ps1 [-Base http://127.0.0.1:18090] [-ApiKey sk-rev
 
 ### L3 语义缓存验收入口 `tests/l3-acceptance/`（2026-10-30 新增）
 
-`semantic_perf.py --out <本轮独占产物目录> --loadgen <已核验二进制>`：真实 L3 与 Mock 四节点的整方案 A/C 对照。复用本节原生依赖环境变量；先完成正确性门禁，固定 5000 条语义改写与 5000 条全新计算问题，种子主题 4、基础改写 8、每条 625 个中性礼貌变体。冻结标签与脚本后最多两档 500 条/臂探针，再固定一档进行 A/C 各三轮；零 L3、主要依赖旁路、确定误复用、身份或资源门禁失败时停止，保留失败。低阈值配置仅为实验；不表示已证明生产安全。生成 TPOT 单位为 ms/Mock 输出工作单位，缓存回放不算 decode 加速。
+`semantic_perf.py` 的性能回放当前因独立存储资格未决而停用；动态控制已有实现，不据此解除存储门禁。普通性能调用会在创建目录、启动任何进程前拒绝。历史入口的设计仍为真实 L3 与四节点 Mock 整方案 A/C，低阈值仅作实验，不表示生产安全；旧结果保留。
+
+- `--audit-previous --previous-run <旧证据目录> --out <新目录>`：只读旧 CSV/日志/采样，记录输入哈希；请求开始、推导终态、超限样本和缺测的实际触发/退出时刻分开。严格阶段无法分类时保留 unknown，不删除任何失败。输出不能位于旧证据树内。
+- `--storage-preflight --previous-run <旧证据目录> --out <新短目录>`：仅需 `L3_ACCEPT_QDRANT_BIN`，校验旧二进制哈希与相关配置；只启动本轮独占 Qdrant，无网关、Mock、loadgen、Embedding/Reranker。按整个独占输出树（运行时、日志、报告）计数，分别记录逻辑大小与 Win32 报告的文件分配量；共享二进制、旧证据不计为新增临时数据。预计下一阶段超预算时不创建 collection/写向量，报告跳过；全部自有进程退出经 `poll()` 确认后，只删除核验过绝对路径的本轮运行时目录；退出未确证时记录 `cleanup_skipped` 并保留目录。目录采样不等于精确峰值测量。
+- `--storage-diagnostic --budget-root <绝对独占根> --diagnostic-plan <绝对冻结JSON> --out <绝对新组目录>`：复用上述计量、点读取与 `l3harness.ProcessGroup`；只开展获授权的 Qdrant 分阶段存储诊断。独占根已有 `protocol.json` 的 run_id/1 GiB 授权须与计划一致；历史 512 MiB 入口和普通性能门禁保持独立。计划冻结二进制/四条真实向量来源、启动配置、collection 请求、点数阶梯、payload 索引、每动作预计新增量与收尾余量。默认提前停止 768 MiB、硬上限 1073741824 B，只允许收紧；默认 0.25 秒加扫描耗时采样，不能保证瞬时峰值。全根清单分别记录逻辑大小、Win32 AllocationSize、稀疏/压缩属性、硬链接数/file id、卷空闲；逻辑缺测拒绝预算判断，分配缺测保留 null。目录 reparse/symlink、硬链接、未确认退出、未知 runtime 标记/目录均阻止清理。停止先尝试 CTRL_BREAK/SIGTERM，有限兜底单独记录 forced，不冒称优雅退出。删除等待 collection 与 `.deleted` 文件稳定消失后再建；清理后核验实际残留。每阶段清单带起止时刻及事件哈希引用，`samples.jsonl`、`events.jsonl` 和 `summary.json` 保留首次失败、线程错误及最终事件写失败；任何失败或中止均不可生成成功准入。复用四向量扩点使用不同 ID 和明确副本 payload，只证明存储增长；不产生语义泛化或性能结论。
+
+诊断子进程隔离全部 `QDRANT*` 环境键，固定 `RUN_MODE=development`，使用无额外 config 层的独占 cwd；记录被移除键名而不记录值。删除导致的非原子缺测先写 null 总量及 errno/path/部分清单；只在已登记 DELETE 观察窗口对 `FileNotFoundError` 有限重采（最多 8 次，约 2 秒加末次扫描耗时），期间拒绝新增分配，完整样本后才继续。权限、reparse、未知错误或持续缺测直接失败。`write_batch_size` 缺省保持整档批量写；显式单点写属于独立写入形状实验，每次 PUT 都先做预算估算，不与配置候选混为单因素。
+
+计划可显式开启 `index_probe`：完成冻结点数准备后单独 PATCH `indexing_threshold`，再创建声明的 payload 索引；这些动作各自先估算预算，不属于初始配置候选对照。完成条件同时检查实际 `indexed_vectors_count>0`、payload_schema 的 data_type 和稳定状态，只有 green 不足以通过；已登记优化窗口的文件消失沿用有界缺测重采。`capture_layout_changes` 缺省 false，开启后复用同次扫描，在索引窗口的 segment/temp 目录 ID 变化或观测增长超过 8 MiB 时额外保留完整清单与哈希；`layout_capture_limit` 缺省 4、最大 8，达到上限记录 dropped，未采到瞬态不得宣称不存在重叠。`compact_inventory` 只压紧新 JSON 的空白，保留所有字段与 null，不重写旧证据。恢复记录全量预期/实际点 canonical SHA-256 与精确 payload/ID 摘要；原始向量摘要允许因 float32 归一化不同，仍逐条核对数值容差，并留四条样本向量。
 
 `runtime_evidence.request_audit(..., require_response_ids=False)` 仅供直连、不承诺响应 ID 的后端使用；缺失仍报告，重复和矛盾仍失败；默认 `True` 保持网关契约严格。
 
@@ -511,6 +588,8 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 1. 扫描范围**不含** `.md` 文件，因此文档里可以写示例路径（`README.md`、`.env.example` 里的占位符路径不会被拦）。
 2. `*.example.*` 跳过规则意味着 `config/config.example.yaml` 里的路径示例不会被拦。
 
+扫描根必须存在，枚举和读取失败均失败退出。Windows 路径测试仅允许三条已登记字面量：逐条核对文件、完整行、所属完整测试块 SHA 和块内位置；同文件或同一行的其他命中仍拒绝。UNC 与非 ASCII 家目录识别仍为已知边界，本轮不扩展规则。
+
 ### 测试的跨设备约束
 
 所有脚本必须遵守铁律 7：
@@ -522,6 +601,26 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 | `ArtifactsDir` 回落 | 环境变量未设时回落到仓库内被忽略的 `artifacts/` |
 
 所有 PowerShell 入口都在 `GetFullPath` 之前校验环境变量的原始值，因此 `.`、`..\artifacts` 等相对值会被立即拒绝。通过 `Start-Process` 启动子进程的脚本会对配置、模型和 CSV 的绝对路径参数加引号，确保包含空格的项目目录可以运行。
+
+### 固定 80 请求 Mock 观察入口（bm80，2026-10-31）
+
+`tests/l3-acceptance/bounded80.py --plan <绝对路径> --prepare` 只冻结输入、五阶段客户端命令、实际配置和完整服务 argv，并对 A/C 做 `-check-config`；不监听、不发送 chat。去掉 `--prepare` 才执行，必须匹配独占根 `protocol.json` 中 main 授予的 plan SHA。普通 `semantic_perf.py` 门禁保持关闭。原 M8/M14、`Diagnostic`、`ControlledClient`、harness 和历史根只读。
+
+实验根必须显式提供 `--root` 或 `BOUNDED80_ROOT`，CLI 仍必须给出 `--plan`；外部证据单测通过 `BOUNDED80_INPUTS`、`BOUNDED80_PLAN` 指定冻结输入及计划。缺参、相对路径或缺失文件明确拒绝，原输入 SHA 不变。导入模块不初始化实验根。`tests/tail-opt/` 的固定历史观察入口以 `--base` 或 `MAAS_GATEWAY_EVIDENCE_ROOT` 指定外部证据根，不能回落到产物目录；仓库根使用已有项目根约定。回退入口必须显式给出目标、工作区或项目根环境变量，不默认修改当前 checkout；重构输出已占用或期望 SHA 错误时先拒绝写入。
+
+唯一业务顺序为 A warmup6/formal32/有限排空，然后 C 新原生流式 MISS4/warmup6/formal32/有限排空；共80，fixture=0。两臂均 stream/max64/temperature0、最大在途1、原始阶段计划间隔1000ms、drain10s；对称观察代理还保证相邻实际上游调用至少1000ms，禁止积压后追赶。完整原请求体必须匹配单条冻结 user 消息及声明参数，逐字节透传；不得插入 system 或修改温度。Qdrant/两模型全程同实例驻留，每臂新 Mock。所有服务完整 argv 在首条 A 前冻结，spawn 逐项核对；健康轮询、两个真实模型自检 POST、Qdrant/来源观察分别计数，不能记入80业务。
+
+C 的原生八 keyword 由独占零 chat/零 fixture helper 经 Gateway 既有维护生成。仅该 helper 的公开维护参数为30s，原生 PUT 请求/响应与 schema 留证；helper/proxy 退出后另启3s的 C 业务 Gateway，直连同一 Qdrant。模型、阈值、线程错位因素、512/Cosine/WAL1/target segment1/index10000KB 不改变。初4完整流式源在 warmup 前冻结，并与历史非活动 nonstreaming 参考做字节分布差异及当前整根预算复判；无需相等，不延长旧 TTL，不用复制点作语义池。
+
+`bounded80_transport.py` 为两臂添加相同的固定 loopback SSE hop：保存去 HTTP transfer framing 后的完整 SSE entity bytes，记录自身 accept/预算锁等待/来源查询/上游读与下游写/终端 hold/关闭时标；不重试、不重定向。代理只复用 `Diagnostic.check` 的锁，不在热路径另扫证据树。最终 DONE 帧暂留至完整输出和来源审核完成；hold、来源查询及固定调度等待均计入客户端交付耗时，并另列开销。proxy 时钟不得冒充 client 首字节。客户端原 CSV/live 的 `scheduled_at`、`dispatch_lag_ns`、HTTP/write/first-byte/first-last-content/terminal 保持原样；不同 elapsed 起点和进程时钟不得直接相减。
+
+`bounded80_sources.py` 保留原 ans-* 标签于不可变 sidecar，只在预先派生的 client trace 显式清空不适用的静态 HTTP.id 断言，强制动态完整 body/usage/intent/七围栏/TTL 审核接管。DONE hold 内只 `validate_reuse`；看到真实 client live success/complete/output_valid 后才 `complete_request` 登记 producer。下一次实际转发前观察至多42个完整原生点、冻结可见版本与已完成前缀；不等待每个 MISS 入库、不用当前或未来输出倒填 HIT。L3 限当前 native 版本；L1/L2/非L3 MERGED 可用此前已见且仍合法的历史 exact 版本，单列 source_kind。novel 的任何 cached reuse 均失败，positive MISS 可保留为成功 MISS。
+
+原物证协议：`input-manifest.json.rows` 全80复合身份；`{A,C}/{phase}` 留 trace/原标签 sidecar/客户端全部输出；`{arm}/requests/<全局序号>` 留 request/SSE/observer，已获客户端资格但被 proxy 拒绝的请求另入 `rejected-requests.jsonl`。`terminal-ledger.json.items` 始终全80，明确 client grant/终态、未开始阶段及 proxy 上游尝试，不能把已 grant 未 forward 改成未派发。`source-ledger.json` 对完整 point 版本去重；每次原生读另记 HTTP status/collection/limit/offset（包括 null）/count/hash/起止。异常 snapshot 留完整失败内容。
+
+首个错误、未解决计量缺测或中止永久封住后续转发并复用 stdin stop/ack/drain/FINALIZED；一旦保守的首业务转发标记存在，禁止新组、补请求或接着另一臂。全部原进程实例退出后，先独立落盘并读回来源与全80账，再做清理前全树扫描、停采/join，才可清理自有 runtime；失败保留数据。最终扫描、各账本、summary 和最终事件独立判错，未知/写关闭失败/强制退出不可准入。原客户端退出仍无法确认时发 `NEEDS_MAIN_COORDINATION` 并保留监测，等待主核原实例；不得先停采遗留服务。
+
+预算为整棵新根：hard1GiB/提前768MiB/收尾64MiB，逻辑量与 Win32 AllocationSize 分开，缺测为 null；沿用原非原子扫描及严格归属/有限重扫，不改变条件。所有 TEMP/TMP/TMPDIR 在新根，单测保留实际 gettempdir、mkdtemp 与清理证据。隔离本机后端控制测试单独登记真实 POST 数，不计 Gateway 业务或原生 fixture；必须覆盖当前接线的停止、排空、关闭与错误拒绝。最终比较只属该固定 Mock 的正确性、交付和资源观察，N32 nearest-rank P99 即最大值，不授予正式性能资格或解码加速结论。
 
 ## 禁止事项
 
@@ -540,7 +639,27 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 
 ## 变更记录
 
+2026-11-01：新增显式 guarded_idle 原生观察器连接池候选；默认 legacy 不变，闲连接检查不重试业务 RPC，原 10 秒及来源失败门保持。
+
+2026-11-01：新增默认关闭的原生上游 connect/send 阶段观测、严格类型与独立补充绑定；失败分母和原传输超时/零重试保持，旧失败不可追认。
+
+2026-10-31：按用户明确“保持全部门槛，继续到三轮完成（可跨天）”增加默认沿用旧截止的纯日历校验模块和反例测试；只有计划/master同一不可变授权记录通过时移除当天日历截止。逐窗授权、普通入口关闭、全部性能/资源/来源/失败门及旧证据不变。
+
+2026-10-31：新增受控 Gateway 原生八索引传输观察/零业务 bootstrap、v2 完整来源、逐档组合过滤与恢复核验；可重建新清单差分和退出资源压缩；显式自有 Go build/temp 观察窗口复用原计量与有界缺测。普通性能门禁与历史证据不变。
+
+2026-10-31：登记 Go 临时目录重采按八次扫描与 1.75 秒等待分离 I/O 时间，保留首次 null 与原失败；原 handle 身份核验及 handle 终止取代 PID 兜底，未知后代/身份缺测永久阻止 runtime 清理。
+
+2026-10-31：不完整扫描的已观测文件和达到预算观察阈值时保守永久停止，保留 null 与原始部分清单，不将非原子观察误称瞬时越硬证明。
+
+2026-10-31：原生索引观察器支持实际 gzip 响应的有界 JSON 解码，区分原编码 body 与 decoded 哈希；解析失败仍关闭并保存失败 manifest，旧 0 业务失败组不改写。
+
+2026-10-31：按匹配源码与真实启动缺测加入实例绑定的 startup/load 观察窗，只对注册 shard0 的 temp_segments 父目录 directory_walk WinError3 有限重采；unknown/type/null/链接与失败身份不放宽，旧失败不改判。
+
+2026-10-31 / 0.1.2：runner 增加完整身份、HTTP 200 输出有效性、诊断关闭和性能标记的独立复核，最后 journal 写入失败也拒绝通过；保留进程/端口/哈希与负例证据。补真实断管有限兜底及不增加请求的物证篡改负例。存储预检按完整独占输出根计数，未确证自有进程退出时拒绝清理；普通性能入口保持存储门禁。
+
 2026-10-31 / 0.1.1：增加父子管道控制 runner、预算事件交接、有限兜底、文件数量复核与客户端退出后停服；六类小型同步集成测试及失败路径测试。性能入口继续因独立存储预算条件未决而拒绝；不启动真实 L3/Qdrant。
+
+2026-10-30 存储审计：`semantic_perf.py` 增加旧证据只读复核与 Qdrant-only 预检模式；暂时阻断不具备可验证中止/排空控制的性能入口。预算事件分别记录扫描起止，实际未执行的停止派发与进程退出不填造时间。增加不启动真实服务的审计、分配量、路径范围与拒绝回放测试。没有改 Go、Mock、L3 阈值、隔离或默认开关。
 
 2026-10-30：增加真实 L3 50/50 性能入口与合成数据/日志证据/直连响应 ID 边界回归；历史全 MISS 报告追加归因纠偏。默认评审 L3 关闭，性能入口不改生产 Go、阈值默认值或 Mock 参数。
 
@@ -570,6 +689,8 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-10-31 | 完整原生 payload 的确定性复制、逐批/全量流式核对、1301 条分页负例、固定向量容差与资源缺测口径；通用重排自检字段兼容由对应负责人修复，生产 M8 行为不变。 |
+| 2026-10-31 | 新增独立授权的 1 GiB 分阶段存储诊断模式，复用既有计量/生命周期；补全树预算、reparse/硬链接归属、退出确认和最终失败保护。原 512 MiB 预检及普通性能入口继续关闭的规则不变。 |
 | 2026-09-30 | 新增手工进程级 `tests/live-fanout-http.ps1`；支持传入最小 L3-disabled config 或 prediction-guard shadow 候选 config。检查 late join/prefix SSE、stored hit、leader disconnect、subscriber/flight cap bypass 及回退完成耗时；shadow config 还要求真实决策证据中的完成请求残差窗口样本增长，并记录决策日志行大小、总输出字节数及合成提示词/测试密钥缺席断言。该脚本自建服务并占用端口，故不加入 `run-all.ps1`。 |
 | 2026-09-28 | `tests/gateway-visual-test.ps1` 的直连基线对照**从串行请求序列换成 `bin/loadgen.exe` 真实并发压测**，并修掉两处会静默测错对象的问题。**为什么换**：串行发请求时在途数恒为 1，越不过 mock 后端的拐点（`-queue-threshold 16`），网关的调度能力没有发挥余地——实测串行口径下 TPOT 提升在 4.9% ~ 22.8% 之间乱跳，每轮幅度完全由「较慢的 mock-b 恰好占了几条」决定，量的不是网关而是抽样运气；换成并发 24 后逐轮收敛到 TTFT 38.0/37.3/36.8%、TPOT 46.0/45.3/47.0%，其 46% 与正式 F5 的 43% 吻合。**口径**：用 `-trace-out` 只生成一份轨迹、两面用 `-trace` 回放同一份；直连面是 `bin/baseline.exe`（轮询转发，对应赛题「不经过智能网关」的基线定义）；3 轮逐轮交换两面顺序；每轮进网关面前 reset 缓存；TTFT 取 loadgen 的 `ttft_ms` **P99**、TPOT 取 `tpot_ms` **均值**（与赛题计分口径一致）。**必须排除 `warmup=true` 的行**——1200 条的跑测会写出 1600 行，不排除的话 P99 算成 456.8 而 loadgen 自报 294.5。提升幅度本身依赖并发度（同一配置实测 12/24/48 → TPOT 23%/45%/69%），报告因此把并发度、样本数、实际 QPS、派发迟到一并列出，让「负载超出后端承载能力」这个前提可复核。新增参数 `-BaselinePort`（8090）、`-CompareConcurrency`（24）、`-CompareRequests`（1200）、`-CompareRate`（40）、`-CompareRounds`（3）；`-SkipCompare` 的代价从约 70 秒变为约 5 分钟；产物新增 `compare/`。**修掉的两处**：① 直连面经 `baseline.exe` 时 `X-Backend-Id` 是上游 URL（`127.0.0.1:9001`）、经网关时是节点名（`mock-a`），落点表现在归一成节点名，否则看起来像打到了四台不同的机器；② 新增启动前**端口占用检查**——`Wait-Port` 只能回答「端口有没有人在听」，回答不了「听的是不是我刚起的那个」，端口上已有别的服务时 `Start-Svc` 绑定失败而 `Wait-Port` 仍立即成功，整轮会静默地测到别人用另一份配置起的服务（实测那一轮 50 条里挂了 17 条，全部报 `X-Cache-Status: DISABLED`，因为占着 8080 的进程用的是 `cache.enabled: false` 的配置，而报告本身看不出任何异常）。现在会列出占用端口的 pid 与完整命令行并直接中止；`-Attach` 模式不查网关端口。用例数仍为 50，退出码语义不变。 |
 | 2026-09-28 | 修复 `tests/gateway-visual-test.ps1` 的**编译步骤**：它在没有 Go 的机器上会以红色报错整轮退出（实测双击启动器时报 `术语 'go' 不会被识别为 cmdlet、函数、脚本文件或可执行程序的名称`）。**两个缺陷叠加**：① 查的环境变量名写成 `$env:GO_BIN`，而项目约定是 `MAAS_GATEWAY_GO_BIN`（`structure-gate.ps1`、CI 与跨设备路径校验都用后者）；② 回退分支里直接调用裸 `go`，在 `$ErrorActionPreference = 'Stop'` 下命令找不到会升级成**终止错误**，后面的「编译失败就用既有二进制」根本走不到。现在先按 `MAAS_GATEWAY_GO_BIN` → `PATH` 的顺序**解析出可执行文件再调用**，解析不到就跳过 `go build`、改用随包提供的 `bin/` 二进制并在报告里记一条说明——交付包本就带预编译二进制，接收方不装 Go 是预期情形，不该因此判失败。另加一道陈旧检查：回退时若 `bin/gateway.exe` 早于 `cmd/` `internal/` `services/` 下的最新 `.go` 超过 60 秒，告警并写入报告，避免报告看起来正常、实际量的是旧二进制。**为什么此前没暴露**：交付前的所有验证运行都带了 `-SkipBuild`，恰好绕开了这条分支。 |
@@ -583,3 +704,8 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 | 2026-09-22 | 修正跨设备路径校验：`MAAS_GATEWAY_PROJECT_ROOT`、`MAAS_GATEWAY_ARTIFACTS_ROOT` 与 `MAAS_GATEWAY_GO_BIN` 的原始值必须为绝对路径，不再接受经 `GetFullPath` 暗中展开的相对值；修正子进程参数在含空格路径下的传递；同步 kebab-case 脚本引用与二进制名称。 |
 | 2026-09-20 | 首次编写。冻结契约：`run-all.ps1` 的两个参数与退出码语义；8 个功能回归套件与 3 个 `-IncludeBenchmark` 资产的划分理由；14 个需手工调用的专项脚本清单；CI 的 4 个步骤（必需文件 18 项、Python 语法、机器特有路径扫描、结构校验）及其扫描范围与 `*.example.*` 跳过规则；`tests/` 只放跨模块端到端脚本、单测归属各模块；跨设备路径的来源与校验方式。 |
 | 2026-09-20 | 结构门禁落地。新增 `tests/structure-gate.ps1`（编译 `tools/structurecheck` 后以绝对 `-root` 执行；Go 位置优先 `MAAS_GATEWAY_GO_BIN`），并挂进 `run-all.ps1` 的第 1 项——它是纯静态检查，因此排在所有需要服务的套件之前。`tools/structurecheck` 补了自身单元测试 `main_test.go`（7 个测试，守着章节序号归一化与围栏代码块剔除两条宽松边界）。CI 从 4 步变 5 步（新增 `Set up Go`，按 `go.mod` 装版本），必需文件从 18 项增至 21 项（加 `docs/INTERFACES.md`、`tests/structure-gate.ps1`、`tools/structurecheck/main.go`），并新增禁止事项 10：不得为了变绿而削弱门禁。 |
+
+
+### bm80 实际执行收口（2026-10-31）
+
+唯一授权窗口在首条业务前因 `start_gateway_A` 宿主可用内存 `6200688640 < 6442450944` 字节而失败。实际 Gateway chat 为 **0/80**、native fixture 为0；全80身份均未开始，五阶段客户端、四流式源、八原生索引维护与 A/C 延迟比较均未执行，指标为缺测，不继承旧轮结果。Qdrant、Embedding、Reranker、Mock A 四个原实例已确认退出，无强杀；CTRL_BREAK 返回非0不等于优雅退出。来源/全80账与失败 runtime 完整保留。原始证据为新根 `b/probe/summary.json`、`terminal-ledger.json`、`source-ledger.json` 及 `b/execution-command.json`、`execution-close.json`；禁止重跑或替代该 bm80，普通性能入口继续关闭。

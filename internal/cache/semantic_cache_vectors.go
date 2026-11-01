@@ -194,7 +194,7 @@ func (s *qdrantSemanticStore) LoadVectors(ctx context.Context, limit int) ([]sem
 	if limit <= 0 {
 		return nil, errors.New("semantic vector snapshot requires a bounded limit")
 	}
-	body := map[string]any{"filter": map[string]any{"must": []map[string]any{{"key": "entry_kind", "match": map[string]string{"value": "routecache_semantic"}}}}, "limit": limit, "with_vector": true, "with_payload": map[string]any{"include": []string{"tenant_scope", "model_scope", "revision_scope", "knowledge_scope", "constraint_scope", "extra_scope", "prompt_scope", "question", "evidence", "slots", "stored_at", "expires_at"}}}
+	body := map[string]any{"filter": map[string]any{"must": []map[string]any{{"key": "entry_kind", "match": map[string]string{"value": "routecache_semantic"}}}}, "limit": limit, "with_vector": true, "with_payload": map[string]any{"include": []string{"tenant_scope", "model_scope", "revision_scope", "knowledge_scope", "constraint_scope", "extra_scope", "prompt_scope", "question", "evidence", "slots", "stored_at", "expires_at", "profile_identity_version"}}}
 	var out struct {
 		Result struct {
 			Points []struct {

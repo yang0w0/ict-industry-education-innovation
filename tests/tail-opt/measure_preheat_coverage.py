@@ -2,22 +2,44 @@
 """Measure how much of the repeat traffic the independent history can preheat."""
 from __future__ import annotations
 
+import argparse
 import collections
 import json
+import os
 from pathlib import Path
 
-BASE = Path(r"E:\竞赛\tail-fixed-20261029-134959")
+INPUTS = ("measured.jsonl", "training.jsonl", "warm.jsonl", "preheat/independent-corpus.jsonl")
 
 
-def load(name: str) -> list[dict]:
-    return [json.loads(l) for l in (BASE / name).read_text(encoding="utf-8").splitlines() if l.strip()]
+def resolve_base(base=None) -> Path:
+    value = base if base is not None else os.environ.get("MAAS_GATEWAY_EVIDENCE_ROOT")
+    if not value:
+        raise ValueError("--base or MAAS_GATEWAY_EVIDENCE_ROOT is required")
+    root = Path(value)
+    if not root.is_absolute() or not root.is_dir():
+        raise ValueError("evidence root must be an existing absolute directory")
+    missing = [name for name in INPUTS if not (root / name).is_file()]
+    if missing:
+        raise ValueError("missing evidence files: " + ", ".join(missing))
+    for name in INPUTS:
+        with (root / name).open("rb"):
+            pass
+    return root.resolve()
+
+
+def load(name: str, base: Path) -> list[dict]:
+    return [json.loads(l) for l in (base / name).read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
 def main() -> None:
-    measured = load("measured.jsonl")
-    training = load("training.jsonl")
-    warm = load("warm.jsonl")
-    corpus = load("preheat/independent-corpus.jsonl")
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--base", help="frozen evidence directory; overrides MAAS_GATEWAY_EVIDENCE_ROOT")
+    args = ap.parse_args()
+    base = resolve_base(args.base)
+    measured = load("measured.jsonl", base)
+    training = load("training.jsonl", base)
+    warm = load("warm.jsonl", base)
+    corpus = load("preheat/independent-corpus.jsonl", base)
 
     eval_text = {(x["system"], x["prompt"]) for x in measured}
     train = [r for r in training if r["kind"] == "repeat" and (r["system"], r["prompt"]) not in eval_text]

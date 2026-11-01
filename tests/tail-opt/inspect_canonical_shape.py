@@ -2,14 +2,30 @@
 """Why do the formal repeats span 128 canonical questions but only 64 intents?"""
 from __future__ import annotations
 
+import argparse
 import collections
 import json
+import os
 import re
 from pathlib import Path
 
-BASE = Path(r"E:\竞赛\tail-fixed-20261029-134959")
 ORDINAL = re.compile(r"^(?:(?:高频)?问答)?第\s*([0-9]+)\s*题[:：]\s*")
 SUBJECT = re.compile(r"「([^「」\r\n]+)」")
+
+
+def resolve_base(base=None) -> Path:
+    value = base if base is not None else os.environ.get("MAAS_GATEWAY_EVIDENCE_ROOT")
+    if not value:
+        raise ValueError("--base or MAAS_GATEWAY_EVIDENCE_ROOT is required")
+    root = Path(value)
+    if not root.is_absolute() or not root.is_dir():
+        raise ValueError("evidence root must be an existing absolute directory")
+    target = root / "measured.jsonl"
+    if not target.is_file():
+        raise ValueError("missing evidence file: measured.jsonl")
+    with target.open("rb"):
+        pass
+    return root.resolve()
 
 
 def canonical(question: str) -> str:
@@ -34,6 +50,10 @@ def canonical(question: str) -> str:
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--base", help="frozen evidence directory; overrides MAAS_GATEWAY_EVIDENCE_ROOT")
+    args = ap.parse_args()
+    BASE = resolve_base(args.base)
     measured = [json.loads(l) for l in (BASE / "measured.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
     repeats = [r for r in measured if r["kind"] == "repeat"]
     by_intent: dict[str, list[dict]] = collections.defaultdict(list)

@@ -34,8 +34,34 @@ import sys
 import tempfile
 from pathlib import Path
 
-WORKSPACE = Path(r"E:\竞赛\ict-industry-education-innovation-develop")
-TARGET = WORKSPACE / "internal" / "cache" / "semantic.go"
+WORKSPACE = None
+TARGET = None
+
+
+def resolve_workspace(workspace=None) -> Path:
+    root = Path(workspace if workspace is not None else
+                os.environ.get("MAAS_GATEWAY_PROJECT_ROOT", Path(__file__).resolve().parents[2]))
+    if not root.is_absolute() or not root.is_dir():
+        raise ValueError("workspace must be an existing absolute directory")
+    if not (root / "internal" / "cache" / "semantic.go").is_file():
+        raise ValueError("workspace source file is missing: internal/cache/semantic.go")
+    return root.resolve()
+
+
+def validate_outputs(paths, target: Path) -> None:
+    seen = {target.resolve()}
+    for value in paths:
+        if value is None:
+            continue
+        path = Path(value)
+        if not path.is_absolute():
+            raise ValueError("output path must be absolute")
+        if os.path.lexists(path):
+            raise ValueError("output path already exists: " + str(path))
+        resolved = path.resolve()
+        if resolved in seen:
+            raise ValueError("output paths must be distinct from each other and the source")
+        seen.add(resolved)
 
 # The block the fix added: the canonical record key plus its documentation.
 RECORD_KEY_BLOCK = """// semanticRecordKey 是「一道题」的身份，而不是「一段原文」的身份。
@@ -134,35 +160,42 @@ def verify_binary(pre_text: str, expected: str, keep: str | None = None) -> int:
 
 
 def main() -> None:
+    global WORKSPACE, TARGET
     ap = argparse.ArgumentParser()
+    ap.add_argument("--workspace", help="repository root; overrides MAAS_GATEWAY_PROJECT_ROOT")
     ap.add_argument("--out", help="write the reconstructed pre-fix source here")
     ap.add_argument("--expect-sha", help="expected sha256 of the reconstruction")
     ap.add_argument("--verify-binary", help="rebuild and compare against this binary sha256")
     ap.add_argument("--keep-binary", help="keep the rebuilt binary at this path")
     ap.add_argument("--diff-out", help="write the unified diff here")
     args = ap.parse_args()
+    WORKSPACE = resolve_workspace(args.workspace)
+    TARGET = WORKSPACE / "internal" / "cache" / "semantic.go"
+    validate_outputs((args.out, args.diff_out, args.keep_binary), TARGET)
 
     post = TARGET.read_text(encoding="utf-8")
     pre = reconstruct(post)
     digest = sha256_bytes(pre.encode("utf-8"))
     print(f"post-fix sha256 = {sha256_bytes(TARGET.read_bytes())}")
     print(f"pre-fix  sha256 = {digest}")
-    if args.out:
-        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.out).write_text(pre, encoding="utf-8", newline="")
-        print(f"wrote {args.out}")
-    diff = unified_diff(post, pre)
-    if args.diff_out:
-        Path(args.diff_out).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.diff_out).write_text(diff, encoding="utf-8", newline="")
-        print(f"wrote {args.diff_out}")
-    else:
-        sys.stdout.write(diff)
     if args.expect_sha:
         ok = digest == args.expect_sha.lower()
         print(f"expect-sha match = {ok}")
         if not ok:
             raise SystemExit(1)
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        with Path(args.out).open("x", encoding="utf-8", newline="") as handle:
+            handle.write(pre)
+        print(f"wrote {args.out}")
+    diff = unified_diff(post, pre)
+    if args.diff_out:
+        Path(args.diff_out).parent.mkdir(parents=True, exist_ok=True)
+        with Path(args.diff_out).open("x", encoding="utf-8", newline="") as handle:
+            handle.write(diff)
+        print(f"wrote {args.diff_out}")
+    else:
+        sys.stdout.write(diff)
     if args.verify_binary:
         raise SystemExit(verify_binary(pre, args.verify_binary.lower(), args.keep_binary))
 

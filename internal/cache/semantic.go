@@ -58,6 +58,18 @@ type SemanticOptions struct {
 	Stage1 Stage1Options
 	// Tuning 配置第二阶段的准入（有界并发、预算门、熔断）与诊断留档容量。
 	Tuning SemanticTuningOptions
+
+	// GracefulProfileSearchRefresh lets retired retrievals finish before retry;
+	// stale generations remain unusable. False preserves immediate cancellation.
+	GracefulProfileSearchRefresh bool
+
+	// GracefulIndexSearchRefresh independently retires work after a complete
+	// background metadata load; false preserves forced index refresh.
+	GracefulIndexSearchRefresh bool
+
+	// SuppressAmbiguousWriteback skips new profiles only for an explicitly
+	// supplied, input-bound final enforce low-margin MISS. False preserves learning.
+	SuppressAmbiguousWriteback bool
 }
 
 // SemanticScoreOptions is the M8-side scoring contract.  The four weight names
@@ -130,6 +142,83 @@ func (t *SemanticTrace) Add(stage string, fields map[string]any) {
 		event[k] = v
 	}
 	t.Stages = append(t.Stages, event)
+}
+
+func semanticEvidenceScopes(e semanticEntry) map[string]string {
+	return map[string]string{"tenant_scope": e.TenantScope, "model_scope": e.ModelScope, "revision_scope": e.RevisionScope, "knowledge_scope": e.KnowledgeScope, "constraint_scope": e.ConstraintScope, "extra_scope": e.ExtraScope, "prompt_scope": e.PromptScope}
+}
+
+func semanticEvidenceHash(value []byte) string {
+	digest := sha256.Sum256(value)
+	return hex.EncodeToString(digest[:])
+}
+
+func semanticEvidenceTime(value time.Time) any {
+	if value.IsZero() {
+		return nil
+	}
+	return value.UnixNano()
+}
+
+// This observes the entry actually selected by the existing decision. It does
+// not recheck eligibility or modify an ID, fence, answer, or query result.
+func recordSemanticSourceSelected(trace *SemanticTrace, query, selected semanticEntry) {
+	if trace == nil {
+		return
+	}
+	observed := time.Now()
+	var sessionDigest any
+	sessionObserved := query.Session != "" && selected.Session != ""
+	if sessionObserved {
+		sessionDigest = semanticEvidenceHash([]byte(selected.Session))
+	}
+	var unexpired any
+	if !selected.ExpiresAt.IsZero() {
+		unexpired = selected.ExpiresAt.After(observed)
+	}
+	trace.Add("source_selected", map[string]any{
+		"actual_point_id": selected.ID, "value_sha256": semanticEvidenceHash(selected.Value), "value_bytes": len(selected.Value),
+		"stored_at_unix_ns": semanticEvidenceTime(selected.StoredAt), "expires_at_unix_ns": semanticEvidenceTime(selected.ExpiresAt),
+		"query_scopes": semanticEvidenceScopes(query), "selected_scopes": semanticEvidenceScopes(selected),
+		"snapshot_check_unix_ns": observed.UnixNano(), "unexpired_at_snapshot": unexpired,
+		"eligibility_check_time_observed": false, "eligibility_checked_at_unix_ns": nil,
+		"selected_session_observed": sessionObserved, "selected_session_sha256": sessionDigest,
+		"session_observation_note": "decoded nonempty session only; an empty/omitted payload field is not inferred",
+	})
+}
+
+func (s *semanticCache) profileEnqueueEvidence(in SemanticInput, value []byte) map[string]any {
+	if in.Diagnostic == nil {
+		return nil
+	}
+	observed := time.Now()
+	input := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens)
+	return map[string]any{"full_value_sha256": semanticEvidenceHash(value), "value_bytes": len(value),
+		"value_available_before_queue_unix_ns": observed.UnixNano(), "queue_input_scopes": semanticEvidenceScopes(input),
+		"scope_provenance": "submitted input via existing semanticEntryFrom; not a persisted profile",
+		"accepted":         nil, "persisted": nil, "visible": nil, "actual_point_id": nil}
+}
+
+func recordSemanticProfileEnqueue(trace *SemanticTrace, evidence map[string]any, accepted bool) {
+	if trace == nil || evidence == nil {
+		return
+	}
+	evidence["accepted"] = accepted
+	evidence["queue_result_observed_unix_ns"] = time.Now().UnixNano()
+	// M11 already holds a slice view from LookupSemantic. Update an existing
+	// request-local map so the later synchronous Store observation is visible
+	// without changing that view's length. Background workers never write here.
+	for i := len(trace.Stages) - 1; i >= 0; i-- {
+		if trace.Stages[i]["stage"] == "final" {
+			trace.Stages[i]["profile_enqueue"] = evidence
+			return
+		}
+	}
+	if len(trace.Stages) > 0 && trace.Stages[len(trace.Stages)-1] != nil {
+		trace.Stages[len(trace.Stages)-1]["profile_enqueue"] = evidence
+		return
+	}
+	trace.Add("profile_enqueue", evidence)
 }
 
 func stage1VerdictName(v stage1Verdict) string {
@@ -267,8 +356,56 @@ type SemanticLookupResult struct {
 	// 回放，并且**不得**把它记成语义命中。
 	Promoted bool
 	// Stage1 记录本次 L3 决策是否经过第一阶段（仅诊断用，不含任何原文）。
-	Stage1 string
-	Reason string
+	Stage1             string
+	Reason             string
+	ambiguousWriteback *semanticAmbiguousWriteback
+}
+
+// Immutable, request-local proof issued only by the final public lookup path.
+// It is not a cache-key blacklist and is independent of optional diagnostics.
+type semanticAmbiguousWriteback struct {
+	owner *semanticCache
+	input [sha256.Size]byte
+}
+
+func semanticWritebackFingerprint(in SemanticInput) ([sha256.Size]byte, bool) {
+	raw, err := json.Marshal(struct {
+		TenantID, Model, ModelRevision string
+		NormalizedMessages             []byte
+		Parameters                     GenerationParams
+		Extra                          map[string]string
+	}{in.TenantID, in.Model, in.ModelRevision, in.NormalizedMessages, in.Parameters, in.Extra})
+	if err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	return sha256.Sum256(raw), true
+}
+
+func semanticAmbiguousMiss(result SemanticLookupResult) bool {
+	return !result.Hit && !result.Shadow && !result.Failed && !result.TimedOut && !result.Promoted && result.Reason == "low_margin"
+}
+
+func (s *semanticCache) bindAmbiguousWriteback(in SemanticInput, result SemanticLookupResult) SemanticLookupResult {
+	if !s.opts.SuppressAmbiguousWriteback || s.opts.Mode != "enforce" || !semanticAmbiguousMiss(result) {
+		return result
+	}
+	if fingerprint, ok := semanticWritebackFingerprint(in); ok {
+		result.ambiguousWriteback = &semanticAmbiguousWriteback{owner: s, input: fingerprint}
+	}
+	return result
+}
+
+func (s *semanticCache) suppressAmbiguousWriteback(in SemanticInput, decisions []SemanticLookupResult) bool {
+	if !s.opts.SuppressAmbiguousWriteback || s.opts.Mode != "enforce" || len(decisions) != 1 {
+		return false
+	}
+	result := decisions[0]
+	bound := result.ambiguousWriteback
+	if bound == nil || bound.owner != s || !semanticAmbiguousMiss(result) {
+		return false
+	}
+	fingerprint, ok := semanticWritebackFingerprint(in)
+	return ok && fingerprint == bound.input
 }
 
 type semanticEntry struct {
@@ -291,10 +428,23 @@ type semanticEntry struct {
 	StoredAt, ExpiresAt time.Time
 }
 
+// SemanticQuiesceSnapshot observes the channel backlog and admitted background
+// units at the request instant. It does not assert that queued profiles persisted.
+// A task already taken from the channel but awaiting admission is in neither count.
+type SemanticQuiesceSnapshot struct {
+	QueuedTasks int
+	ActiveWork  int
+}
+
 type semanticCache struct {
 	opts  SemanticOptions
 	store semanticStore
 	queue chan semanticTask
+
+	quiesceMu  sync.Mutex
+	quiesceCh  chan struct{}
+	quiescing  bool
+	activeWork int
 
 	lookups, hits, shadows, wouldHits, stores, dropped, failures, timeouts atomic.Int64
 	rejections                                                             semanticRejections
@@ -720,19 +870,39 @@ func (s *semanticCache) embedQuestion(ctx context.Context, question string) ([]f
 	return embed(ctx, s.opts.Embedding, question)
 }
 
-func (s *semanticCache) enqueue(in SemanticInput, value []byte, contentType string) {
+func (s *semanticCache) enqueue(in SemanticInput, value []byte, contentType string, decisions ...SemanticLookupResult) {
 	if s == nil || len(value) == 0 {
 		return
 	}
+	evidence := s.profileEnqueueEvidence(in, value)
 	// 回源答案与「先前回放给同一问题的答案」比对。**必须放在非阻塞入队之前**：
 	// 队列满时会把这次 profile 丢掉（见下），若比对放在 profile 里，丢包就等于
 	// 丢掉一次 self-check，而队列满恰恰是流量高峰——最需要这个信号的时候没有它。
 	s.checkAnswerDrift(in, value)
-	select {
-	case s.queue <- semanticTask{in: in, value: append([]byte(nil), value...), contentType: contentType}:
-	default:
+	suppress := s.suppressAmbiguousWriteback(in, decisions)
+	accepted := false
+	suppressed := false
+	s.quiesceMu.Lock()
+	if !s.quiescing {
+		if suppress {
+			suppressed = true
+		} else {
+			select {
+			case s.queue <- semanticTask{in: in, value: append([]byte(nil), value...), contentType: contentType}:
+				accepted = true
+			default:
+			}
+		}
+	}
+	s.quiesceMu.Unlock()
+	if !accepted && !suppressed {
 		s.dropped.Add(1)
 	}
+	if suppressed && evidence != nil {
+		evidence["suppressed"] = true
+		evidence["reason"] = "ambiguous_writeback_suppressed"
+	}
+	recordSemanticProfileEnqueue(in.Diagnostic, evidence, accepted)
 }
 
 // checkAnswerDrift 在回源答案上做一次自证一致性比对。开销是一次 SHA-256（只截前
@@ -781,15 +951,65 @@ func semanticQuestionKey(q semanticEntry) string {
 	return semanticFenceKey(q) + "\x00" + q.Question
 }
 
+func (s *semanticCache) semanticQuiesceSignal() <-chan struct{} {
+	s.quiesceMu.Lock()
+	defer s.quiesceMu.Unlock()
+	if s.quiesceCh == nil {
+		s.quiesceCh = make(chan struct{})
+	}
+	return s.quiesceCh
+}
+
+func (s *semanticCache) requestSemanticQuiesce() SemanticQuiesceSnapshot {
+	s.quiesceMu.Lock()
+	defer s.quiesceMu.Unlock()
+	if s.quiesceCh == nil {
+		s.quiesceCh = make(chan struct{})
+	}
+	if !s.quiescing {
+		s.quiescing = true
+		close(s.quiesceCh)
+	}
+	return SemanticQuiesceSnapshot{QueuedTasks: len(s.queue), ActiveWork: s.activeWork}
+}
+
+func (s *semanticCache) beginSemanticWork() bool {
+	s.quiesceMu.Lock()
+	defer s.quiesceMu.Unlock()
+	if s.quiescing {
+		return false
+	}
+	s.activeWork++
+	return true
+}
+
+func (s *semanticCache) endSemanticWork() {
+	s.quiesceMu.Lock()
+	s.activeWork--
+	s.quiesceMu.Unlock()
+}
+
+func (s *semanticCache) doSemanticWork(work func()) bool {
+	if !s.beginSemanticWork() {
+		return false
+	}
+	defer s.endSemanticWork()
+	work()
+	return true
+}
+
 func (s *semanticCache) run(ctx context.Context) {
 	if s == nil {
 		return
 	}
 	defer s.searchFlights.clear()
+	quiesce := s.semanticQuiesceSignal()
 	// 启动期把已有条目的元数据载入第一阶段索引。它是一次性的网络调用（Qdrant
 	// scroll / 内存遍历），**不是每请求**；失败不致命：索引保持未就绪，第一阶段
 	// 会持续升级到第二阶段，行为与改造前一致。
-	s.refreshIndexes(ctx)
+	if !s.doSemanticWork(func() { s.refreshIndexes(ctx) }) {
+		return
+	}
 	refreshEvery := s.opts.Stage1.IndexRefresh / 2
 	if refreshEvery <= 0 {
 		refreshEvery = s.opts.Stage1.IndexRefresh
@@ -798,7 +1018,14 @@ func (s *semanticCache) run(ctx context.Context) {
 	defer refresh.Stop()
 	for {
 		select {
+		case <-quiesce:
+			return
+		default:
+		}
+		select {
 		case <-ctx.Done():
+			return
+		case <-quiesce:
 			return
 		case task := <-s.queue:
 			release, ok := s.acquireProfileWork(ctx, refresh.C)
@@ -813,7 +1040,9 @@ func (s *semanticCache) run(ctx context.Context) {
 			// 刷新与 profile 共用同一个 worker：不额外派生 goroutine（与
 			// RunJanitor 的既有风格一致）。代价是刷新期间 profile 会被推迟，
 			// 队列满时按既有语义丢弃——`dropped` 计数会如实反映这一点。
-			s.refreshIndexes(ctx)
+			if !s.doSemanticWork(func() { s.refreshIndexes(ctx) }) {
+				return
+			}
 		}
 	}
 }
@@ -841,7 +1070,7 @@ func (s *semanticCache) warmIndex(parent context.Context) {
 		return
 	}
 	s.index.load(entries)
-	s.searchFlights.refresh()
+	s.searchFlights.refreshIndex(s.opts.GracefulIndexSearchRefresh)
 	s.warmCacheVectors(parent)
 }
 
@@ -887,7 +1116,7 @@ func (s *semanticCache) profile(parent context.Context, task semanticTask) {
 			s.index.add(e)
 			s.cacheVectors.add(e, s.opts, vectorGeneration)
 		}
-		s.searchFlights.refresh()
+		s.searchFlights.refreshProfile(s.opts.GracefulProfileSearchRefresh)
 		// 新条目落库是负缓存唯一可能漏掉命中的时刻，整体清空是保守选择。
 		s.clearRepeatMiss()
 		// The profile worker already owns a dependency slot. Prime exact model
@@ -1222,6 +1451,7 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
 	// 那是一次可自证的 false positive（见 checkAnswerDrift）。
 	s.rememberReplay(q, best.entry.Value)
 	if trace != nil {
+		recordSemanticSourceSelected(trace, q, best.entry)
 		trace.Add("final", map[string]any{"outcome": "HIT", "reason": "accepted", "profile_id": best.entry.ID})
 	}
 	return SemanticLookupResult{Hit: true, Entry: &Entry{Value: append([]byte(nil), best.entry.Value...), ContentType: best.entry.ContentType, StoredAt: best.entry.StoredAt, ExpiresAt: best.entry.ExpiresAt}, Layer: "L3", Score: best.score, Margin: margin, Stage1: plan.Reason, Reason: "accepted"}
@@ -1657,6 +1887,7 @@ func semanticSignalScoreWith(q, entry semanticEntry, dense float64, opts Semanti
 // pure latency on the request path and changes no result.
 func hybridCandidates(q semanticEntry, vector []float64, items []semanticEntry, opts SemanticOptions) ([]semanticCandidate, [semanticReasonCount]int) {
 	var tally [semanticReasonCount]int
+	q.Slots = semanticEntryQuestionFactSlots(q)
 	if len(items) == 0 {
 		return nil, tally
 	}
@@ -1723,6 +1954,7 @@ func hybridCandidates(q semanticEntry, vector []float64, items []semanticEntry, 
 	out := make([]semanticCandidate, 0, len(idx))
 	for _, i := range idx {
 		entry := items[i]
+		entry.Slots = semanticEntryQuestionFactSlots(entry)
 		switch semanticSlotMismatch(q.Slots, entry.Slots) {
 		case semanticSlotValueConflict:
 			tally[semanticReasonSlotConflict]++
@@ -2024,7 +2256,9 @@ func semanticEntryFrom(in SemanticInput, knowledge string, contextTokens int) se
 		dialogue.Evidence = clipSemanticText(dialogue.Evidence, contextTokens)
 		dialogue.Session = clipSemanticText(dialogue.Session, contextTokens)
 	}
-	return semanticEntry{TenantScope: semanticScope(in.TenantID), ModelScope: semanticScope(in.Model), RevisionScope: semanticScope(in.ModelRevision), KnowledgeScope: semanticScope(knowledge), ConstraintScope: generationScope(in.Parameters), ExtraScope: semanticMapScope(in.Extra), PromptScope: semanticScope(dialogue.Prompt), Question: dialogue.Question, Evidence: dialogue.Evidence, Session: dialogue.Session, Slots: extractSlots(semanticSafetyQuestion(dialogue.Question) + "\n" + dialogue.Evidence)}
+	slots := extractSlots(semanticSafetyQuestion(dialogue.Question) + "\n" + dialogue.Evidence)
+	setSemanticQuestionFactSlot(slots, dialogue.Question)
+	return semanticEntry{TenantScope: semanticScope(in.TenantID), ModelScope: semanticScope(in.Model), RevisionScope: semanticScope(in.ModelRevision), KnowledgeScope: semanticScope(knowledge), ConstraintScope: generationScope(in.Parameters), ExtraScope: semanticMapScope(in.Extra), PromptScope: semanticScope(dialogue.Prompt), Question: dialogue.Question, Evidence: dialogue.Evidence, Session: dialogue.Session, Slots: slots}
 }
 func sameSemanticFence(a, b semanticEntry) bool {
 	return a.TenantScope == b.TenantScope && a.ModelScope == b.ModelScope && a.RevisionScope == b.RevisionScope && a.KnowledgeScope == b.KnowledgeScope && a.ConstraintScope == b.ConstraintScope && a.ExtraScope == b.ExtraScope && a.PromptScope == b.PromptScope
@@ -2038,6 +2272,7 @@ func generationScope(p GenerationParams) string {
 	b, _ := json.Marshal(p)
 	return ShortHash(string(b), 32)
 }
+
 // semanticRecordKey 是「一道题」的身份，而不是「一段原文」的身份。
 //
 // 判定链路的**每一步**都已经用规范身份而不是原文：
@@ -2063,10 +2298,18 @@ func semanticRecordKey(e semanticEntry) string {
 	return key
 }
 
+const semanticProfileIdentityVersion = "v2"
+
 func semanticID(e semanticEntry) string {
-	h := sha256.New()
-	_, _ = h.Write([]byte(e.TenantScope + e.ModelScope + e.RevisionScope + e.KnowledgeScope + e.ConstraintScope + e.PromptScope + semanticRecordKey(e) + e.Evidence))
-	id := hex.EncodeToString(h.Sum(nil))
+	// Ordered JSON strings frame every input and separate the new identity
+	// domain from legacy IDs, including when ExtraScope is empty.
+	identity, _ := json.Marshal([]string{
+		"routecache/semantic-profile/" + semanticProfileIdentityVersion,
+		e.TenantScope, e.ModelScope, e.RevisionScope, e.KnowledgeScope,
+		e.ConstraintScope, e.ExtraScope, e.PromptScope, semanticRecordKey(e), e.Evidence,
+	})
+	digest := sha256.Sum256(identity)
+	id := hex.EncodeToString(digest[:])
 	// Qdrant point IDs accept UUIDs (or integers), not arbitrary hashes.
 	return id[:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:32]
 }
@@ -2106,6 +2349,7 @@ func semanticProfileEntries(base semanticEntry, chunkTokens, overlapTokens int) 
 		e := base
 		e.Evidence = evidence
 		e.Slots = extractSlots(semanticSafetyQuestion(e.Question) + "\n" + evidence)
+		setSemanticQuestionFactSlot(e.Slots, e.Question)
 		out = append(out, e)
 	}
 	return out
@@ -2275,25 +2519,26 @@ func messageText(raw json.RawMessage) string {
 type semanticSlotKind string
 
 const (
-	slotAmount     semanticSlotKind = "amount"      // 100 元 / 200 美元 / $30
-	slotPercent    semanticSlotKind = "percent"     // 50% / 99.99%
-	slotDuration   semanticSlotKind = "duration"    // 30 秒 / 5 分钟 / 200ms（统一折算成秒）
-	slotQuantity   semanticSlotKind = "quantity"    // 1000
-	slotUnit       semanticSlotKind = "unit"        // token / 字符 / 字节 / 请求
-	slotMagnitude  semanticSlotKind = "magnitude"   // 百万 / 千 / 十亿（数量级）
-	slotRate       semanticSlotKind = "rate"        // 每秒 / 每分钟 / 每小时
-	slotQuantifier semanticSlotKind = "quantifier"  // 只/少量/一次（限制） vs 全部/完整/任何（不限制）
-	slotCacheLayer semanticSlotKind = "cache_layer" // L1 / L2 / 第二级 / 进程内 / 跨副本
-	slotLayerOrder semanticSlotKind = "layer_order" // 先 L1 再 L2
-	slotVersion    semanticSlotKind = "version"     // v2 / version 2 / 2.1.4 / 1.27
-	slotDate       semanticSlotKind = "date"        // 2025-01-01 / 2025年1月1日
-	slotClock      semanticSlotKind = "clock"       // 10:30 / 上午 9 点
-	slotEndpoint   semanticSlotKind = "endpoint"    // /admin/models / X-Cache-Layer
-	slotModel      semanticSlotKind = "model"       // qwen2.5-14b-instruct / NVMe / A100 / 10Gbps / x86_64
-	slotProduct    semanticSlotKind = "product"     // routecache_ / MAAS_GATEWAY_ / gateway
-	slotTier       semanticSlotKind = "tier"        // P0 / info / 二级 / 金牌
-	slotEntity     semanticSlotKind = "entity"      // Qdrant / 华东 / 英伟达 / 张伟
-	slotNegation   semanticSlotKind = "negation"    // true / false
+	slotAmount     semanticSlotKind = "amount"        // 100 元 / 200 美元 / $30
+	slotPercent    semanticSlotKind = "percent"       // 50% / 99.99%
+	slotDuration   semanticSlotKind = "duration"      // 30 秒 / 5 分钟 / 200ms（统一折算成秒）
+	slotQuantity   semanticSlotKind = "quantity"      // 1000
+	slotUnit       semanticSlotKind = "unit"          // token / 字符 / 字节 / 请求
+	slotMagnitude  semanticSlotKind = "magnitude"     // 百万 / 千 / 十亿（数量级）
+	slotRate       semanticSlotKind = "rate"          // 每秒 / 每分钟 / 每小时
+	slotQuantifier semanticSlotKind = "quantifier"    // 只/少量/一次（限制） vs 全部/完整/任何（不限制）
+	slotCacheLayer semanticSlotKind = "cache_layer"   // L1 / L2 / 第二级 / 进程内 / 跨副本
+	slotFact       semanticSlotKind = "question_fact" // requested subject/layer/property, or ambiguous
+	slotLayerOrder semanticSlotKind = "layer_order"   // 先 L1 再 L2
+	slotVersion    semanticSlotKind = "version"       // v2 / version 2 / 2.1.4 / 1.27
+	slotDate       semanticSlotKind = "date"          // 2025-01-01 / 2025年1月1日
+	slotClock      semanticSlotKind = "clock"         // 10:30 / 上午 9 点
+	slotEndpoint   semanticSlotKind = "endpoint"      // /admin/models / X-Cache-Layer
+	slotModel      semanticSlotKind = "model"         // qwen2.5-14b-instruct / NVMe / A100 / 10Gbps / x86_64
+	slotProduct    semanticSlotKind = "product"       // routecache_ / MAAS_GATEWAY_ / gateway
+	slotTier       semanticSlotKind = "tier"          // P0 / info / 二级 / 金牌
+	slotEntity     semanticSlotKind = "entity"        // Qdrant / 华东 / 英伟达 / 张伟
+	slotNegation   semanticSlotKind = "negation"      // true / false
 	// slotTarget 是**名词性目标词**：一句话问的是对象的哪一面（要点 / 风险 /
 	// 步骤 / 前提 …）。它**不参与命中前的硬门**，只参与命中后的目标一致性复核，
 	// 原因见 semanticTargetConsistencyRules：普通名词在同义改写里经常只出现在
@@ -2553,10 +2798,10 @@ var (
 	cnNumeralSections   = map[rune]int64{'万': 10000, '亿': 100000000}
 )
 
-// 中文层级写法：第 X 级 → 缓存层；X 级 / 两道 → 审批等级。
+// 中文层级写法：第 X 级 / 第 X 层 → 缓存层；X 级 / 两道 → 审批等级。
 var (
-	slotLevelRE        = regexp.MustCompile(`第[一二三四]级|[一二三四]级|两道`)
-	slotLayerLevelTerm = map[string]string{"第一级": "l1", "第二级": "l2", "第三级": "l3", "第四级": "l4"}
+	slotLevelRE        = regexp.MustCompile(`第[一二三四][级层]|[一二三四]级|两道`)
+	slotLayerLevelTerm = map[string]string{"第一级": "l1", "第一层": "l1", "第二级": "l2", "第二层": "l2", "第三级": "l3", "第三层": "l3", "第四级": "l4", "第四层": "l4"}
 	slotTierLevelTerm  = map[string]string{"一级": "一级", "二级": "二级", "三级": "三级", "四级": "四级", "两道": "二级"}
 	slotLayerWordRE    = regexp.MustCompile(`进程内|本地内存|跨副本|跨实例|分布式`)
 	slotLayerWordTerm  = map[string]string{"进程内": "l1", "本地内存": "l1", "跨副本": "l2", "跨实例": "l2", "分布式": "l2"}
@@ -2612,6 +2857,12 @@ var (
 // extractSlots 返回类型化的关键槽位。同一类型出现多个值时按排序去重后以 "|" 连接，
 // 从而让「值集合不同」可被直接比较。negation 永远存在。
 func extractSlots(text string) map[string]string {
+	slots := extractSemanticBaseSlots(text)
+	setSemanticQuestionFactSlot(slots, text)
+	return slots
+}
+
+func extractSemanticBaseSlots(text string) map[string]string {
 	lower := strings.ToLower(text)
 	sets := map[semanticSlotKind]map[string]struct{}{}
 	add := func(kind semanticSlotKind, value string) {
@@ -3339,6 +3590,9 @@ func semanticSlotMismatch(a, b map[string]string) int {
 	if a[string(slotNegation)] != b[string(slotNegation)] {
 		return semanticSlotNegationConflict
 	}
+	if mismatch := semanticQuestionFactSlotMismatch(a[string(slotFact)], b[string(slotFact)]); mismatch != semanticSlotMatch {
+		return mismatch
+	}
 	for _, rule := range semanticSlotRules {
 		av, aok := a[string(rule.kind)]
 		bv, bok := b[string(rule.kind)]
@@ -3392,6 +3646,9 @@ var semanticTargetConsistencyRules = []semanticSlotKind{slotQuantifier, slotTarg
 // （存储里的 `Slots` 不做这个截断——它同时服务命中前的硬门，改它会改变候选集合并
 // 需要重建索引；本校验是命中后独立算的一次更窄的复核。）
 func semanticTargetMismatch(q, entry semanticEntry) bool {
+	if semanticQuestionFactMismatch(q.Question, entry.Question) != semanticSlotMatch {
+		return true
+	}
 	querySummary, queryIsSummary := semanticSummaryRequest(q.Question)
 	entrySummary, entryIsSummary := semanticSummaryRequest(entry.Question)
 	if queryIsSummary != entryIsSummary {
@@ -3725,7 +3982,7 @@ func (s *qdrantSemanticStore) Load(ctx context.Context, limit int) ([]semanticEn
 		"with_payload": map[string]any{"include": []string{
 			"tenant_scope", "model_scope", "revision_scope", "knowledge_scope",
 			"constraint_scope", "extra_scope", "prompt_scope", "question", "evidence",
-			"slots", "stored_at", "expires_at",
+			"slots", "stored_at", "expires_at", "profile_identity_version",
 		}},
 		"with_vector": false,
 	}
@@ -3764,7 +4021,7 @@ func (s *qdrantSemanticStore) Load(ctx context.Context, limit int) ([]semanticEn
 	return entries, nil
 }
 func (s *qdrantSemanticStore) Put(ctx context.Context, e semanticEntry) error {
-	payload := map[string]any{"entry_kind": "routecache_semantic", "tenant_scope": e.TenantScope, "model_scope": e.ModelScope, "revision_scope": e.RevisionScope, "knowledge_scope": e.KnowledgeScope, "constraint_scope": e.ConstraintScope, "extra_scope": e.ExtraScope, "prompt_scope": e.PromptScope, "question": e.Question, "evidence": e.Evidence, "session": e.Session, "slots": e.Slots, "value": base64.StdEncoding.EncodeToString(e.Value), "content_type": e.ContentType, "stored_at": e.StoredAt.Unix(), "expires_at": e.ExpiresAt.Unix()}
+	payload := map[string]any{"entry_kind": "routecache_semantic", "profile_identity_version": semanticProfileIdentityVersion, "tenant_scope": e.TenantScope, "model_scope": e.ModelScope, "revision_scope": e.RevisionScope, "knowledge_scope": e.KnowledgeScope, "constraint_scope": e.ConstraintScope, "extra_scope": e.ExtraScope, "prompt_scope": e.PromptScope, "question": e.Question, "evidence": e.Evidence, "session": e.Session, "slots": e.Slots, "value": base64.StdEncoding.EncodeToString(e.Value), "content_type": e.ContentType, "stored_at": e.StoredAt.Unix(), "expires_at": e.ExpiresAt.Unix()}
 	return s.do(ctx, http.MethodPut, "/points?wait=true", map[string]any{"points": []any{map[string]any{"id": e.ID, "vector": e.Vector, "payload": payload}}}, nil)
 }
 func (s *qdrantSemanticStore) Probe(ctx context.Context, vector []float64) error {
@@ -3796,6 +4053,13 @@ func (s *qdrantSemanticStore) Reset() {
 	_ = s.do(ctx, http.MethodPost, "/points/delete?wait=true", map[string]any{"filter": map[string]any{"must": []map[string]any{{"key": "entry_kind", "match": map[string]string{"value": "routecache_semantic"}}}}}, nil)
 }
 func qdrantEntry(p map[string]any) (semanticEntry, bool) {
+	// Only absence denotes an unversioned legacy profile. An unsupported
+	// marker must not silently fall back to legacy on any read path.
+	if raw, present := p["profile_identity_version"]; present {
+		if version, ok := raw.(string); !ok || version != semanticProfileIdentityVersion {
+			return semanticEntry{}, false
+		}
+	}
 	get := func(k string) string { v, _ := p[k].(string); return v }
 	stored, ok1 := p["stored_at"].(float64)
 	expires, ok2 := p["expires_at"].(float64)

@@ -6,6 +6,8 @@
 
 它们不参与网关运行时，只被人工或脚本调用。但**它们产出的数据是报告结论的唯一来源**，因此其输出格式与参数口径是**契约级**的。
 
+2026-10-30 M16 历史需求登记：实验运行中的存储预算中止需要可验证的客户端控制接口：停止新增派发、为全部冻结身份记录已派发/未派发、保持在途请求最多排空既有有限宽限、记录停止请求/生效/排空结束时刻并可靠输出 CSV。当前实现和控制契约见下方「动态停止派发与有限排空」；联合验收状态以当轮源码、二进制及证据为准。`-trace-send-for` 是预先固定的派发窗口，不能代替动态预算中止；本接口文档未承诺 CTRL_BREAK/SIGINT 能完成上述联合行为。M16 不修改 M14 Go；存储资格仍独立约束性能入口。
+
 2026-10-29：`-input-length-mix` 为空时轨迹逐字节保持原样。`alternating` 只给奇数记录附加固定长输入，并写入 `input_class`。`-trace-send-for` 为 0 时仍回放完整轨迹；设为正值时只停止新派发，在途请求继续排空到 `-drain`。`tests/tail-opt/reproduce.py` 用同一份冻结轨迹做 1000 并发、60 秒闭环对照，默认不启动 600 秒模式。
 
 | 路径 | 允许读写 |
@@ -39,7 +41,7 @@ M14 已实现此前登记的动态控制能力，相关实现、单测均限于 
 
 `-control-stdin` 默认 false。启用时只允许 `-trace` 回放，`-drain` 必须为正，不能同时指定 `-trace-out` 或 `-trace-send-for`。不启用时沿用原调度与输出列。控制不使用信号或业务 HTTP：父进程保持 stdin 写端打开，并持续读取 stdout 的完整 JSON 行。非控制说明行可忽略；控制行有 `control_event`、`control` 与 `observed`。stdout 是专用控制接收管道，不能让消费者停止读取。
 
-- `{"op":"stop","reason":"storage_budget"}`：动态停止新资格，回复 `DISPATCH_STOPPED`；重复调用回复同一确认边界、保留首次原因，不重复授予或结算。
+- `{"op":"stop","reason":"storage_budget"}`：动态停止新资格，回复 `DISPATCH_STOPPED`；重复调用回复同一确认边界、保留首次原因，不重复授予或结算。任意父进程停止原因（包括字符串 `normal_completion`）都属于主动中止；只有客户端内部完成全部回放才是正常收尾，不能用原因文本推定来源。
 - `{"op":"cancel","reason":"runner_fallback"}`：先封住新资格，再取消剩余已获资格请求，判控制失败，供有限兜底使用。
 - 非法命令、超过 4096 字节的一行、回放结束前 stdin EOF 均封住派发并判控制失败；不依赖网关或后端存活。
 
@@ -68,6 +70,18 @@ granted_after_stop = 0
 控制摘要各时刻包含 loadgen PID、UTC 墙钟与控制器创建后的单调 `elapsed_ns`；进程内耗时使用单调计时。runner 的时间来自 runner 自己的 `monotonic_ns` 与墙钟，跨进程只按命令、确认、文件与退出的因果顺序判断，不直接相减不同进程的单调或墙钟时刻。停服实际时刻由 M16 的 `service-lifecycle.jsonl` 记录。
 
 受控退出码：0 正常完整成功；1 全部归账但存在请求失败；2 主动中止且完整归账；3 排空超时但取消终态齐全；4 控制、记账、准备或输出失败。2/3 可控制验收通过，但性能有效性必须 false；强杀不能记为完整通过。未启用控制时原退出行为不变。
+
+### 本机合成Mock完整响应证据（pd31，2026-10-31追加授权）
+
+`-response-evidence <新路径.jsonl.gz>` 默认关闭，只允许显式`-control-stdin -trace`及本机HTTP目标；路径必须在`-out-dir`内且不得覆盖。它用于已获授权的合成Mock实验，保留完整请求体及响应entity字节，普通实时日志仍保持脱敏。请求/响应头仅保留诊断白名单，其余及认证、Cookie等字段写`<redacted>`；不能据此采集未经授权的生产正文。
+
+每个HTTP尝试写一个连续gzip JSONL记录（`loadgen_response_evidence_v1`）：`run_id/trace_index/index/sequence`、实际URL/方法/脱敏头、请求与响应字节的base64、完整SHA256/长度、解压状态和capture错误。响应是`net/http`读取的entity，已去HTTP传输分帧，可能由client解压，不是TCP wire。单请求最多保留64KiB请求体、2MiB响应；超过上限仍消费原始响应并计算全量SHA/长度，保留有界前缀并使证据失败，不能把截断片段当完整正文。
+
+`<原路径>.index.jsonl`在已授予资格请求的原`terminal`归账后立即发布`loadgen_response_evidence_index_v1`，用相同复合键连接原始记录，包含`response_status/terminal_class/dispatch_granted/response_complete/output_units_valid`和原同进程首帧、首正文、末正文、总时长、终态时标。未观测时标写null；未进入HTTP的已授予请求可有sequence0，不能伪造原始响应。sequence只表示记录写出顺序，不是计划或派发顺序；跨进程时钟仍按上文因果契约处理。
+
+`<原路径>.summary.json`在原`FINALIZED`前保存raw/index的实际SHA/长度、记录成功数与尝试数、关闭状态及首个错误。完整性需同时核对该文件、全部原记录、index、原CSV/live/control及退出，不能只信单个布尔值。capture/index/flush/close失败调用原停止门并使控制输出验收失败，保留原HTTP状态和请求终态；不把记录器故障改写成HTTP失败。未启用时不产生这些文件。
+
+已有HTTP响应时钟不改；gzip记录写入的等待/编码/flush另记`capture_write_elapsed_ns`，包含于随后终态审计时间。index及其他输出的成本仍进入实际派发轨迹、全阶段时间及进程资源，不从比较中扣除。D/G/O必须使用同样证据开关、CPU和留存方式。该选项不打开M16普通性能门禁，不改变旧bm80或历史判定。
 
 ### 客户端与网关首正文窗口边界（2026-10-29）
 
@@ -895,6 +909,8 @@ go run ./tools/structurecheck -root <绝对路径>
 越界时应怎么办：需要新的压测场景 → 优先用现有参数组合表达（`-prefix-pool`、`-system-prompt-repeats`、`-dataset-size`、`-length-mix` + `-length-config`）；确实需要新能力时在本文档「变更记录」登记。**若新能力会改变 CSV 列**，必须同步更新 `tests/` 里所有解析 CSV 的脚本。需要给结构校验加新检查项 → 在 `main.go` 里加，并同步本文件、总纲与 `main_test.go`。
 
 ## 变更记录
+
+2026-10-31 / 0.1.1 联合复核：修复外部 stop 原因 `normal_completion` 与内部正常完成来源混淆的问题；受控退出及性能摘要不再按父进程原因文本判正常。补充 cancel、超长输入、stdout 写入失败、stdout 阻塞期间独立排空取消及确认前资格晚 HTTP 开始的定向回归；公共控制字段与默认 CSV 列顺序不变。
 
 2026-10-31 / 0.1.1：实现 stdin/stdout 父子进程控制、互斥派发资格门、独立有限排空与终态记账，新增受控 CSV 列与控制摘要、退出码 2/3/4；诊断与 CSV 的关闭错误纳入验收。新增同步小型测试；M16 实验存储条件仍未放行。
 

@@ -1,10 +1,13 @@
 """Bounded control scenarios. Only the loopback fixture below receives traffic."""
 import csv
+from contextlib import contextmanager
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -12,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import client_control as C
 import semantic_perf as P
@@ -84,6 +88,8 @@ class Backend:
         self.url = f"http://127.0.0.1:{self.port}"
         self.thread = threading.Thread(target=lambda: self.server.serve_forever(poll_interval=.02), daemon=True)
         self.thread.start()
+        C.save(self.folder/"backend-owner.json", dict(owner="M16 control fixture", pid=os.getpid(),
+            host="127.0.0.1", port=self.port, started_monotonic_ns=time.monotonic_ns()))
 
     def wait_seen(self, count):
         deadline = time.monotonic()+3
@@ -99,13 +105,15 @@ class Backend:
             return
         self.stopped = True
         # Inspect real files at the instant the runner asks this backend to stop.
-        report, runner, rows, live = {}, {}, [], []
+        report, runner, diagnostics, summary, rows, live = {}, {}, {}, {}, [], []
         try:
             report = json.loads((self.folder/"requests_control.json").read_text())
             runner = json.loads((self.folder/"runner-result.json").read_text())
             with (self.folder/"requests.csv").open(newline="", encoding="utf-8-sig") as handle:
                 rows = list(csv.DictReader(handle))
             live = (self.folder/"samples.jsonl").read_text().splitlines()
+            summary = json.loads((self.folder/"requests_summary.json").read_text())
+            diagnostics = json.loads((self.folder/"diagnostics.jsonl.summary.json").read_text())
         except (OSError, ValueError):
             pass
         with self.cv:
@@ -115,13 +123,18 @@ class Backend:
             observation = dict(client_finalized=report.get("state") == "FINALIZED",
                 runner_collected=runner.get("client_finished", False),
                 outputs_flushed=report.get("outputs_flushed", False),
+                summary_present=bool(summary), diagnostic_closed=bool(diagnostics.get("closed_unix_ns")),
                 csv_rows=len(rows), live_rows=len(live), planned=report.get("planned"),
-                active_at_stop=self.active, received=list(self.seen))
+                active_at_stop=self.active, received=list(self.seen), pid=os.getpid(), port=self.port,
+                observed_monotonic_ns=time.monotonic_ns())
         C.save(self.folder/"backend-stop-observation.json", observation)
         self.release.set()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=1)
+        observation["backend_thread_finished"] = not self.thread.is_alive()
+        observation["stopped_monotonic_ns"] = time.monotonic_ns()
+        C.save(self.folder/"backend-stop-observation.json", observation)
 
 
 @unittest.skipUnless(os.environ.get("LOADGEN_CONTROL_BIN"), "set LOADGEN_CONTROL_BIN to the current built client")
@@ -140,6 +153,9 @@ class ControlIntegration(unittest.TestCase):
             self.folder = Path(self.tmp.name)
         self.binary = Path(os.environ["LOADGEN_CONTROL_BIN"])
         self.assertTrue(self.binary.is_absolute() and self.binary.is_file())
+        C.save(self.folder/"ownership.json", dict(runner_pid=os.getpid(), binary=str(self.binary),
+            binary_sha256=hashlib.sha256(self.binary.read_bytes()).hexdigest(),
+            loadgen_control_bin=os.environ["LOADGEN_CONTROL_BIN"]))
         self.clients, self.backends = [], []
 
     def tearDown(self):
@@ -169,6 +185,8 @@ class ControlIntegration(unittest.TestCase):
                "-request-timeout", "3s", "-trace-timeout", "5s", "-drain", f"{drain}s", "-control-stdin",
                "-out-dir", str(self.folder), "-csv", "requests.csv", "-live-jsonl", "samples.jsonl", "-diagnostic-events", "diagnostics.jsonl"]
         client = C.ControlledClient(cmd, self.folder, trace, drain_seconds=drain, finalize_grace=2, fallback_timeout=1)
+        C.save(self.folder/"client-owner.json", dict(pid=client.proc.pid, runner_pid=os.getpid(),
+            binary=str(self.binary), started_monotonic_ns=time.monotonic_ns()))
         self.clients.append(client)
         return client
 
@@ -176,6 +194,8 @@ class ControlIntegration(unittest.TestCase):
         self.assertTrue(result["control_accepted"], result)
         self.assertEqual(result["outcome"], outcome)
         report = result["client"]
+        C.save(self.folder/"client-owner.json", dict(pid=report["pid"], runner_pid=os.getpid(),
+            binary=str(self.binary), exit_code=result["child_returncode"], client_finished=result["client_finished"]))
         self.assertEqual((report["planned"], report["granted"], report["not_dispatched"]), (planned, granted, planned-granted))
         self.assertEqual(report["terminal_count"], granted)
         self.assertEqual(report["terminals"], terminals)
@@ -185,6 +205,7 @@ class ControlIntegration(unittest.TestCase):
         C.stop_owned_services([("fixture", self.backends[-1].stop)], self.folder, result)
         observation = json.loads((self.folder/"backend-stop-observation.json").read_text())
         self.assertTrue(observation["client_finalized"] and observation["runner_collected"] and observation["outputs_flushed"], observation)
+        self.assertTrue(observation["summary_present"] and observation["diagnostic_closed"] and observation["backend_thread_finished"], observation)
         self.assertEqual(observation["csv_rows"], planned)
         self.assertEqual(observation["live_rows"], planned)
         self.assertEqual(observation["active_at_stop"], 0)
@@ -194,6 +215,50 @@ class ControlIntegration(unittest.TestCase):
         stages = [json.loads(x)["event"] for x in (self.folder/"service-lifecycle.jsonl").read_text().splitlines()]
         self.assertEqual(stages, ["SERVICE_STOP_REQUESTED", "SERVICE_STOPPED"])
 
+    def assert_rejects_tampered_evidence(self, client, cases=("invalid_200_output", "missing_diagnostics", "journal_write_failure")):
+        # Derive negative evidence from this test's completed run; no extra HTTP requests.
+        for case in cases:
+            with self.subTest(evidence=case):
+                folder = self.folder/case
+                folder.mkdir()
+                for name in ("requests_control.json", "requests.csv", "requests_summary.json", "samples.jsonl",
+                             "diagnostics.jsonl", "diagnostics.jsonl.summary.json"):
+                    shutil.copyfile(self.folder/name, folder/name)
+                journal = folder/"runner-lifecycle.jsonl"
+                if case == "invalid_200_output":
+                    with (folder/"requests.csv").open(newline="", encoding="utf-8-sig") as handle:
+                        reader = csv.DictReader(handle)
+                        fields, rows = reader.fieldnames, list(reader)
+                    rows[0]["output_units_valid"] = "false"
+                    with (folder/"requests.csv").open("w", newline="", encoding="utf-8") as handle:
+                        writer = csv.DictWriter(handle, fieldnames=fields)
+                        writer.writeheader()
+                        writer.writerows(rows)
+                    samples = [json.loads(x) for x in (folder/"samples.jsonl").read_text().splitlines()]
+                    next(x for x in samples if x["trace_index"] == int(rows[0]["trace_index"]))["output_valid"] = False
+                    (folder/"samples.jsonl").write_text("".join(json.dumps(x)+"\n" for x in samples))
+                elif case == "missing_diagnostics":
+                    (folder/"diagnostics.jsonl.summary.json").unlink()
+                elif case == "journal_write_failure":
+                    journal.mkdir()
+                else:
+                    report = json.loads((folder/"requests_control.json").read_text())
+                    summary = json.loads((folder/"requests_summary.json").read_text())
+                    report["performance_valid"] = True
+                    summary["performance_valid"] = True
+                    C.save(folder/"requests_control.json", report)
+                    C.save(folder/"requests_summary.json", summary)
+                with patch.object(client, "folder", folder), patch.object(client, "journal_path", journal), \
+                        patch.object(client, "errors", []), patch.object(client, "journal", []), patch.object(client, "result", None):
+                    if case == "false_performance":
+                        with patch.object(client, "events", [{"control_event":"FINALIZED", "control":report}]):
+                            result = client._collect(None)
+                    else:
+                        result = client._collect(None)
+                self.assertFalse(result["control_accepted"] or result["performance_valid"], result)
+                self.assertTrue(result["client_finished"] and result["evidence_may_be_missing"])
+                self.assertFalse(result["forced"] or result["fallback_used"])
+
     def test_a_normal_and_default_path(self):
         backend = self.backend()
         client = self.client(backend, 6, concurrency=2)
@@ -201,16 +266,34 @@ class ControlIntegration(unittest.TestCase):
         # The default (uncontrolled) CLI must still replay all planned records.
         default = self.folder/"default"
         default.mkdir()
-        proc = subprocess.run([str(self.binary), "-trace", str(client.trace), "-url", backend.url,
+        proc = subprocess.Popen([str(self.binary), "-trace", str(client.trace), "-url", backend.url,
             "-out-dir", str(default), "-csv", "requests.csv", "-concurrency", "2", "-quiet"],
-            capture_output=True, timeout=6)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        C.save(default/"client-owner.json", dict(pid=proc.pid, runner_pid=os.getpid(), binary=str(self.binary)))
+        try:
+            stdout, stderr = proc.communicate(timeout=6)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=1)
+        (default/"stdout.log").write_bytes(stdout)
+        (default/"stderr.log").write_bytes(stderr)
+        C.save(default/"client-owner.json", dict(pid=proc.pid, runner_pid=os.getpid(),
+            binary=str(self.binary), exit_code=proc.returncode))
+        self.assertEqual(proc.returncode, 0, stderr)
         with (default/"requests.csv").open(newline="", encoding="utf-8-sig") as handle:
-            rows = list(csv.DictReader(handle))
+            reader = csv.DictReader(handle)
+            fields, rows = reader.fieldnames, list(reader)
+        with (self.folder/"requests.csv").open(newline="", encoding="utf-8-sig") as handle:
+            controlled_fields = next(csv.reader(handle))
+        self.assertEqual(controlled_fields, fields+["dispatch_granted", "dispatch_granted_at", "dispatch_granted_elapsed_ns",
+            "http_started_at", "terminal_at", "terminal_elapsed_ns", "terminal_class", "transport_error_class", "transport_error", "control_cause"])
         self.assertEqual(len(rows), 6)
-        self.assertTrue(all(r["response_complete"] == "true" for r in rows))
+        self.assertTrue(all(r["status_code"] == "200" and r["response_complete"] == r["output_units_valid"] == "true"
+                            and not r["error"] for r in rows))
         self.assertNotIn("dispatch_granted", rows[0])
         self.assert_result(client, result, outcome="completed", planned=6, granted=6, terminals={"success":6})
+        self.assert_rejects_tampered_evidence(client)
 
     def test_b_stop_preserves_inflight(self):
         backend = self.backend(block_from=1)
@@ -223,6 +306,7 @@ class ControlIntegration(unittest.TestCase):
         result = client.wait(timeout=5)
         self.assertEqual(ack["control"]["granted_at_stop"], 2)
         self.assert_result(client, result, outcome="aborted", planned=10, granted=2, terminals={"success":2})
+        self.assert_rejects_tampered_evidence(client, cases=("false_performance",))
 
     def test_c_drain_deadline(self):
         backend = self.backend(block_from=1)
@@ -299,9 +383,21 @@ class ControlIntegration(unittest.TestCase):
 
 
 class RunnerFailureTests(unittest.TestCase):
+    @contextmanager
+    def scenario(self):
+        artifact = os.environ.get("LOADGEN_CONTROL_ARTIFACTS")
+        if artifact:
+            parent = Path(artifact)
+            self.assertTrue(parent.is_absolute())
+            folder = parent/self._testMethodName
+            folder.mkdir(parents=True)
+            yield folder
+        else:
+            with tempfile.TemporaryDirectory(prefix="loadgen-runner-failure-") as tmp:
+                yield Path(tmp)
+
     def test_reader_failure_does_not_wait_for_normal_run_deadline(self):
-        with tempfile.TemporaryDirectory(prefix="loadgen-reader-failure-") as tmp:
-            folder = Path(tmp)
+        with self.scenario() as folder:
             trace = folder/"trace.jsonl"
             trace.write_text('{"i":1}\n')
             client = C.ControlledClient([sys.executable, "-u", "-c", "import threading; threading.Event().wait(20)"],
@@ -315,8 +411,7 @@ class RunnerFailureTests(unittest.TestCase):
             self.assertIsNotNone(client.proc.poll())
 
     def test_unresponsive_child_has_separate_finite_fallback(self):
-        with tempfile.TemporaryDirectory(prefix="loadgen-no-ack-") as tmp:
-            folder = Path(tmp)
+        with self.scenario() as folder:
             trace = folder/"trace.jsonl"
             trace.write_text('{"i":1}\n')
             # No HTTP service, no output files, and no fake successful accounting.
@@ -332,10 +427,35 @@ class RunnerFailureTests(unittest.TestCase):
             self.assertEqual(result["outcome"], "control_failed")
             self.assertIsNotNone(client.proc.poll())
 
+    def test_broken_input_pipe_has_finite_rejected_fallback(self):
+        with self.scenario() as folder:
+            trace = folder/"trace.jsonl"
+            trace.write_text('{"i":1}\n')
+            command = [sys.executable, "-u", "-c",
+                "import os,json,threading; os.close(0); "
+                "print(json.dumps(dict(control_event='FIXTURE_READY',control=dict(pid=os.getpid()))),flush=True); "
+                "threading.Event().wait(20)"]
+            client = C.ControlledClient(command, folder, trace, ack_timeout=.08,
+                drain_seconds=.08, finalize_grace=.08, fallback_timeout=.15)
+            try:
+                client.await_event("FIXTURE_READY", 2)
+                abort = C.BudgetAbort()
+                abort.request("simulated_budget", dict(source="broken_pipe_fixture"), test_event=True)
+                start = time.monotonic()
+                result = client.wait(abort, timeout=1)
+            finally:
+                if client.proc.poll() is None:
+                    client._fallback("test_cleanup")
+                    client.wait(timeout=1)
+            self.assertLess(time.monotonic()-start, 2)
+            self.assertTrue(result["forced"] and result["fallback_used"] and result["evidence_may_be_missing"])
+            self.assertFalse(result["control_accepted"] or result["performance_valid"])
+            self.assertIsNotNone(client.proc.poll())
+
     def test_services_refuse_running_client(self):
-        with tempfile.TemporaryDirectory(prefix="loadgen-service-gate-") as tmp:
+        with self.scenario() as folder:
             with self.assertRaisesRegex(RuntimeError, "before client exit"):
-                C.stop_owned_services([("unused", lambda: self.fail("early service stop"))], Path(tmp), dict(client_finished=False))
+                C.stop_owned_services([("unused", lambda: self.fail("early service stop"))], folder, dict(client_finished=False))
 
 
 if __name__ == "__main__":

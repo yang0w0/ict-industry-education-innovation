@@ -118,13 +118,17 @@ func (c *runControl) emit(event string) {
 }
 
 func (c *runControl) stop(reason string) {
+	c.stopWithSource(reason, true)
+}
+
+func (c *runControl) stopWithSource(reason string, external bool) {
 	c.mu.Lock()
 	if c.report.StopAcknowledged != nil || c.replayDone {
 		c.mu.Unlock()
 		c.emit("DISPATCH_STOPPED")
 		return
 	}
-	c.activeStop = reason != "normal_completion"
+	c.activeStop = external
 	c.report.State = "STOP_REQUESTED"
 	c.report.StopReason = reason
 	c.report.StopRequested = c.stamp()
@@ -299,7 +303,7 @@ func (c *runControl) terminal(s *Sample, at controlTime) {
 }
 
 func (c *runControl) finishReplay(samples []Sample) {
-	c.stop("normal_completion")
+	c.stopWithSource("normal_completion", false)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.replayDone = true
@@ -333,6 +337,12 @@ func (c *runControl) finishReplay(samples []Sample) {
 	}
 }
 
+func (c *runControl) interrupted() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.activeStop
+}
+
 func controlNotDispatched(cfg Config, spec reqSpec) Sample {
 	s := cancelledTraceSample(cfg, spec)
 	s.RequestState = "not_dispatched_control"
@@ -364,6 +374,10 @@ func (e *controlledExit) Error() string { return e.outcome }
 func (c *runControl) finalize(res *Result, cfg Config) error {
 	// Every output is attempted even if a previous output failed.
 	var failures []string
+	cfg.ResponseEvidence.close()
+	if cfg.ResponseEvidence.failure() != nil {
+		failures = append(failures, "response_evidence_flush_failed")
+	}
 	cfg.LiveSink.close()
 	cfg.DiagSink.close()
 	if cfg.LiveSink.failure() != nil {

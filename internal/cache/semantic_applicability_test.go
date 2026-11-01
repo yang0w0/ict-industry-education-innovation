@@ -120,8 +120,9 @@ func TestSemanticAnswerFormMismatchBlocksPolarQuery(t *testing.T) {
 	q := zzEntry(zzNegSame, "")
 	e := zzEntry(zzSeedCap, "进程内一级缓存可保留的条目数上限由 L1 条目上限配置决定。")
 
-	// 事实一：槽位硬门拦不住它——两侧槽位完全相同。
-	if slotConflict(extractSlots(zzNegSame), extractSlots(zzSeedCap)) {
+	// 隔离原答案形态测试前提：这里只检查新增请求事实门之前的基础槽位。
+	// 复合问句现在还会被新事实硬门拒绝，完整路径由对应新回归覆盖。
+	if slotConflict(extractSemanticBaseSlots(zzNegSame), extractSemanticBaseSlots(zzSeedCap)) {
 		t.Fatalf("前提变了：槽位硬门已经能拦下它，用例与证据不再对应")
 	}
 	// 事实二：形态维度必须拦下它。
@@ -236,7 +237,9 @@ func TestSemanticLookupRejectsPolarQuestion(t *testing.T) {
 	orchestrator := newStage1TestCache(t, service, store)
 	stage1Seed(t, orchestrator, zzSeedCap, "expected answer")
 
-	result := orchestrator.LookupSemantic(context.Background(), stage1TestInput("tenant-a", zzNegSame))
+	// Keep one requested fact so this test reaches the answer-form veto.
+	query := "进程内这一级缓存的条目数上限属于配置项吗？"
+	result := orchestrator.LookupSemantic(context.Background(), stage1TestInput("tenant-a", query))
 	if result.Hit {
 		t.Fatalf("是非题不得被取值型答案复用")
 	}

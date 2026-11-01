@@ -10,6 +10,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import l3harness as H
 
@@ -139,6 +140,81 @@ class AccessLogTest(unittest.TestCase):
         self.assertEqual(H.stage_by_name(row, "embedding")["dimension"], 512)
         self.assertIsNone(H.stage_by_name(row, "no_such_stage"))
         self.assertEqual(H.stage_by_name(None, "final"), None)
+
+
+class RerankerSelfcheckTest(unittest.TestCase):
+    def test_relevance_score_index_mapping_preserves_real_zero(self):
+        stack = object.__new__(H.L3Stack)
+        stack.embedding_url = "http://embedding.invalid"
+        stack.reranker_url = "http://reranker.invalid"
+        embedding = mock.Mock(status_code=200)
+        embedding.json.return_value = {"data": [{"embedding": [0.25] * H.EMBEDDING_DIM}]}
+        rerank = mock.Mock(status_code=200)
+        rerank.json.return_value = {"results": [
+            {"index": 1, "relevance_score": 0},
+            {"index": 0, "relevance_score": 0.875},
+        ]}
+        with mock.patch.object(H.requests, "post", side_effect=[embedding, rerank]):
+            result = stack._selfcheck()
+        self.assertEqual(result["rerank_scores"], [0.875, 0.0])
+        self.assertEqual(result["rerank_score_semantics"], "unknown")
+        self.assertEqual(result["rerank_raw_response"], rerank.json.return_value)
+        self.assertEqual(result["rerank_score_records"][0]["response_position"], 1)
+        self.assertEqual(result["rerank_score_records"][1]["raw_scores"], {"relevance_score": 0})
+
+    def test_score_field_preserves_zero_and_never_infers_scale(self):
+        parsed = H.parse_rerank_response({"results": [
+            {"index": 0, "score": 0}, {"index": 1, "score": -8.25},
+        ]}, 2)
+        self.assertEqual(parsed["scores"], [0.0, -8.25])
+        self.assertEqual(parsed["score_records"][0]["field_source"], "score")
+        self.assertEqual(parsed["score_semantics"], "unknown")
+
+    def test_equal_dual_fields_preserve_both_raw_sources(self):
+        parsed = H.parse_rerank_response({"results": [
+            {"index": 0, "score": 0, "relevance_score": 0.0},
+        ]}, 1)
+        self.assertEqual(parsed["score_records"][0]["raw_scores"], {"score": 0, "relevance_score": 0.0})
+        self.assertEqual(parsed["score_records"][0]["field_source"], "score+relevance_score")
+
+    def test_conflicting_dual_fields_fail(self):
+        with self.assertRaisesRegex(H.EvidenceError, "conflict"):
+            H.parse_rerank_response({"results": [{"index": 0, "score": 0, "relevance_score": 0.01}]}, 1)
+
+    def test_missing_or_invalid_scores_do_not_become_zero(self):
+        for value in (None, True, False, "0.5", [], {}, float("nan"), float("inf"), -float("inf"), 10 ** 1000):
+            for field in ("score", "relevance_score"):
+                with self.subTest(field=field, value_type=type(value).__name__):
+                    with self.assertRaises(H.EvidenceError):
+                        H.parse_rerank_response({"results": [{"index": 0, field: value}]}, 1)
+        with self.assertRaises(H.EvidenceError):
+            H.parse_rerank_response({"results": [{"index": 0}]}, 1)
+        with self.assertRaises(H.EvidenceError):
+            H.parse_rerank_response({"results": [{"index": 0, "score": 0, "relevance_score": None}]}, 1)
+
+    def test_empty_wrong_count_or_shape_fails(self):
+        for response in ({}, {"results": None}, {"results": []}, {"results": {}}, [],
+                         {"results": [{"index": 0, "score": 1}]},
+                         {"results": [{"index": 0, "score": 1}, None]}):
+            with self.subTest(response=response):
+                with self.assertRaises(H.EvidenceError):
+                    H.parse_rerank_response(response, 2)
+
+    def test_invalid_duplicate_or_missing_indexes_fail(self):
+        for index in (None, True, -1, 2, "1", 1.0, 0):
+            with self.subTest(index=index):
+                with self.assertRaises(H.EvidenceError):
+                    H.parse_rerank_response({"results": [
+                        {"index": 0, "score": 0.9}, {"index": index, "score": 0.1},
+                    ]}, 2)
+        with self.assertRaises(H.EvidenceError):
+            H.parse_rerank_response({"results": [{"score": 0.9}, {"score": 0.1}]}, 2)
+
+    def test_invalid_expected_document_count_fails(self):
+        for count in (True, 0, -1, 1.5, "2"):
+            with self.subTest(count=count):
+                with self.assertRaises(H.EvidenceError):
+                    H.parse_rerank_response({"results": []}, count)
 
 
 class ConfigTest(unittest.TestCase):

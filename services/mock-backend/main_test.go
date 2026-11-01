@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -13,6 +14,62 @@ import (
 	"testing"
 	"time"
 )
+
+func TestRNGSeedPositiveReplaysExistingPRNG(t *testing.T) {
+	const seed int64 = 20261031
+	a, err := newEngineWithRNGSeed("a", seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := newEngineWithRNGSeed("b", seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oracle := rand.New(rand.NewSource(seed))
+	for i := 0; i < 64; i++ {
+		want := oracle.Intn(61) + 20
+		if got, other := a.randInt(20, 80), b.randInt(20, 80); got != want || other != want {
+			t.Fatalf("draw %d: got %d/%d, want unchanged PRNG draw %d", i, got, other, want)
+		}
+		wantFloat := oracle.Float64()
+		if got, other := a.randFloat(), b.randFloat(); got != wantFloat || other != wantFloat {
+			t.Fatalf("float draw %d: got %v/%v, want %v", i, got, other, wantFloat)
+		}
+	}
+}
+
+func TestRNGSeedZeroRetainsTimeSeedAndReportsStatus(t *testing.T) {
+	before := time.Now().UnixNano()
+	e, err := newEngineWithRNGSeed("zero", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := newEngine("legacy")
+	after := time.Now().UnixNano()
+	for _, engine := range []*Engine{e, legacy} {
+		if engine.rngSeed < before || engine.rngSeed > after || engine.rngSeed <= 0 {
+			t.Fatalf("default must retain actual startup-time seed, got %d", engine.rngSeed)
+		}
+		want := rand.New(rand.NewSource(engine.rngSeed)).Intn(61) + 20
+		if got := engine.randInt(20, 80); got != want {
+			t.Fatalf("reported seed %d did not reproduce draw: %d != %d", engine.rngSeed, got, want)
+		}
+		rec := httptest.NewRecorder()
+		engine.handleAdmin(rec, httptest.NewRequest(http.MethodGet, "/admin/status", nil))
+		var status struct {
+			RNGSeed int64 `json:"rng_seed"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil || status.RNGSeed != engine.rngSeed {
+			t.Fatalf("status must expose exact effective seed: seed=%d body=%s err=%v", engine.rngSeed, rec.Body.String(), err)
+		}
+	}
+}
+
+func TestRNGSeedNegativeRejected(t *testing.T) {
+	if e, err := newEngineWithRNGSeed("negative", -1); e != nil || err == nil || !strings.Contains(err.Error(), "rng-seed must be nonnegative") {
+		t.Fatalf("negative seed must fail before serving: engine=%v err=%v", e, err)
+	}
+}
 
 type lockedBuffer struct {
 	mu sync.Mutex

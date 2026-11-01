@@ -98,26 +98,54 @@ jobs:
           # 自身强制的相对写法不在扫描范围内。
           if (-not [System.IO.Path]::IsPathRooted($env:MAAS_GATEWAY_PROJECT_ROOT)) { throw 'MAAS_GATEWAY_PROJECT_ROOT must be absolute.' }
           $projectRoot = [System.IO.Path]::GetFullPath($env:MAAS_GATEWAY_PROJECT_ROOT)
+          if (-not (Test-Path -LiteralPath $projectRoot -PathType Container)) { throw 'MAAS_GATEWAY_PROJECT_ROOT must be an existing directory.' }
           $includeExtensions = @('.go', '.py', '.ps1', '.sh', '.yml', '.yaml', '.json')
           $scannedRoots = @('cmd', 'internal', 'services', 'tools', 'tests', 'deploy', 'config')
           $patterns = @(
-            @{ name = 'Windows drive absolute path'; regex = '[A-Za-z]:\\' },
-            @{ name = 'User home directory'; regex = '(/Users/|/home/[A-Za-z0-9_.-]+/)' }
+            # 盘符绝对路径：单反斜杠 / 转义反斜杠 / 正斜杠；允许 file:/// 与 file://localhost/ 前缀。
+            # 前置字符为 ASCII 词字符、斜杠、冒号、百分号时不命中，以排除转义、URL 片段和变量占位。
+            @{ name = 'Windows drive absolute path'; regex = '(?<![A-Za-z0-9_$/%])(?:(?i:file):///(?:localhost/)?|(?i:file)://localhost/)?[A-Za-z]:[\\/]' },
+            # 纯路径家目录：位于行首或引号/空格/等号之后，排除 URL 中的 /home/、/Users/。
+            @{ name = 'User home directory'; regex = '(?<![A-Za-z0-9_:/])/(Users|home/[A-Za-z0-9_.-]+)/' },
+            # 家目录 file URI：file:///home/... 与 file:///Users/...；file 方案大小写不敏感。
+            @{ name = 'User home file URI'; regex = '(?<![A-Za-z0-9_:])(?i:file):///(Users|home/[A-Za-z0-9_.-]+)/' }
           )
+          # Only these complete, unchanged test-function blocks may contain these exact literals.
+          # LF-normalized block hashes and relative offsets prevent a later function from inheriting an exemption.
+          $literalAllowlist = @(
+            @{ file = 'internal/config/config_test.go'; line = 't.Setenv("ROUTECACHE_TEST_MODEL_PATH", `C:\models\qwen.gguf`)'; offset = 1; count = 21; sha256 = '3E871483AD878BB9F59DB72F1B78410FCA9FBA18B36E03F8A941741F982531ED' },
+            @{ file = 'internal/config/config_test.go'; line = 'if got := cfg.Models[0].BackendModel; got != `C:\models\qwen.gguf` {'; offset = 17; count = 21; sha256 = '3E871483AD878BB9F59DB72F1B78410FCA9FBA18B36E03F8A941741F982531ED' },
+            @{ file = 'tools/live-demo/test_server.py'; line = 'demo=Demo.__new__(Demo);demo.root=Path(''C:/deep/delivery'')/run'; offset = 3; count = 11; sha256 = '071E7B1EEFFD06D91C32CACD5AC78A0CF9C5844364C880E1167B48823B8A472B' }
+          )
+          function Test-AllowedTestLiteral($relative, $hit, $lines) {
+            foreach ($rule in $literalAllowlist) {
+              if ($relative -cne $rule.file -or $hit.Line.Trim() -cne $rule.line) { continue }
+              $start = $hit.LineNumber - 1 - $rule.offset
+              $end = $start + $rule.count - 1
+              if ($start -lt 0 -or $end -ge $lines.Count) { continue }
+              $bytes = [System.Text.Encoding]::UTF8.GetBytes(($lines[$start..$end] -join "`n"))
+              $sha = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes))
+              if ($sha -ceq $rule.sha256) { return $true }
+            }
+            return $false
+          }
           $offenders = @()
           foreach ($root in $scannedRoots) {
             $absoluteRoot = Join-Path -Path $projectRoot -ChildPath $root
             if (-not (Test-Path -LiteralPath $absoluteRoot)) { continue }
-            $files = Get-ChildItem -LiteralPath $absoluteRoot -Recurse -File -ErrorAction SilentlyContinue |
+            $files = Get-ChildItem -LiteralPath $absoluteRoot -Recurse -File -ErrorAction Stop |
               Where-Object { $includeExtensions -contains $_.Extension }
             foreach ($file in $files) {
               if ($file.Name -like '*.example.*') { continue }
-              $relative = $file.FullName.Substring($projectRoot.Length).TrimStart('/', '\')
-              $lines = Get-Content -LiteralPath $file.FullName -ErrorAction SilentlyContinue
+              $relative = $file.FullName.Substring($projectRoot.Length).TrimStart('/', '\') -replace '\\', '/'
+              $lines = @(Get-Content -LiteralPath $file.FullName -ErrorAction Stop)
               foreach ($pattern in $patterns) {
-                $hit = $lines | Select-String -Pattern $pattern.regex -List
-                if ($hit) {
-                  $offenders += ("{0}: {1} -> {2}" -f $pattern.name, $relative, $hit.Line.Trim())
+                foreach ($hit in @($lines | Select-String -Pattern $pattern.regex)) {
+                  if (Test-AllowedTestLiteral $relative $hit $lines) {
+                    Write-Host ("Allowed test literal: {0}:{1}" -f $relative, $hit.LineNumber)
+                    continue
+                  }
+                  $offenders += ("{0}: {1}:{2} -> {3}" -f $pattern.name, $relative, $hit.LineNumber, $hit.Line.Trim())
                 }
               }
             }

@@ -17,6 +17,7 @@ type semanticSearchFlights struct {
 	generation      uint64
 	resetGeneration uint64
 	flights         map[semanticSearchFlightKey]*semanticSearchFlight
+	retired         map[*semanticSearchFlight]struct{}
 }
 
 type semanticSearchFlightKey struct {
@@ -90,8 +91,12 @@ func (f *semanticSearchFlights) run(ctx context.Context, opts SemanticOptions, s
 	f.mu.Lock()
 	key := semanticSearchFlightKey{digest: digest, generation: f.generation}
 	call := f.flights[key]
-	if call == nil && len(f.flights) >= capacity {
+	if call == nil && len(f.flights)+len(f.retired) >= capacity {
+		retiredFull := len(f.retired) > 0
 		f.mu.Unlock()
+		if retiredFull {
+			return semanticSearchOutcome{}, errSemanticDependencyBusy
+		}
 		return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
 	}
 	var workCtx context.Context
@@ -153,6 +158,7 @@ func (f *semanticSearchFlights) work(ctx context.Context, store *qdrantSemanticS
 	if f.flights[key] == call {
 		delete(f.flights, key)
 	}
+	delete(f.retired, call)
 	if err == nil {
 		call.result = result
 	}
@@ -168,6 +174,7 @@ func (f *semanticSearchFlights) leave(key semanticSearchFlightKey, call *semanti
 		if f.flights[key] == call {
 			delete(f.flights, key)
 		}
+		delete(f.retired, call)
 		call.cancel()
 	}
 }
@@ -180,6 +187,32 @@ func (f *semanticSearchFlights) refresh() {
 	f.invalidate(false)
 }
 
+// The caller passes only the independent background-index option. The same
+// retirement mechanism preserves generations, capacity and lifecycle cancel.
+func (f *semanticSearchFlights) refreshIndex(graceful bool) {
+	f.refreshProfile(graceful)
+}
+
+// Profile writes and index loads pass independent options. New callers use a new generation while
+// old workers retain their original deadline and remain cancelable by Reset,
+// force refresh, or the last departing caller. No retired result is published.
+func (f *semanticSearchFlights) refreshProfile(graceful bool) {
+	if !graceful {
+		f.refresh()
+		return
+	}
+	f.mu.Lock()
+	f.generation++
+	for _, call := range f.flights {
+		if f.retired == nil {
+			f.retired = make(map[*semanticSearchFlight]struct{})
+		}
+		f.retired[call] = struct{}{}
+	}
+	f.flights = nil
+	f.mu.Unlock()
+}
+
 func (f *semanticSearchFlights) invalidate(reset bool) {
 	f.mu.Lock()
 	f.generation++
@@ -189,7 +222,11 @@ func (f *semanticSearchFlights) invalidate(reset bool) {
 	for _, call := range f.flights {
 		call.cancel()
 	}
+	for call := range f.retired {
+		call.cancel()
+	}
 	f.flights = nil
+	f.retired = nil
 	f.mu.Unlock()
 }
 

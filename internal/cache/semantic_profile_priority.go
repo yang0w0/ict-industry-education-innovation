@@ -34,6 +34,7 @@ func (s *semanticCache) profileIdleDelay() time.Duration {
 // spare dependency slot without queueing ahead of
 // queries. The single profile worker holds that slot until the task completes.
 func (s *semanticCache) acquireProfileWork(ctx context.Context, refresh ...<-chan time.Time) (func(), bool) {
+	quiesce := s.semanticQuiesceSignal()
 	started := time.Now()
 	maxDefer := s.opts.QueryBudget
 	if s.opts.Stage1.stage1Enabled() && s.opts.Stage1.IndexRefresh > maxDefer {
@@ -47,11 +48,19 @@ func (s *semanticCache) acquireProfileWork(ctx context.Context, refresh ...<-cha
 		if ctx.Err() != nil {
 			return nil, false
 		}
+		select {
+		case <-quiesce:
+			return nil, false
+		default:
+		}
 		delay := s.profileIdleDelay()
 		remaining := maxDefer - time.Since(started)
 		if delay <= 0 || remaining <= 0 {
 			if s.sem == nil {
-				return func() {}, true
+				if !s.beginSemanticWork() {
+					return nil, false
+				}
+				return s.endSemanticWork, true
 			}
 			// Leave a spare slot for foreground retrieval. Check again after
 			// acquisition in case a query arrived during the nonblocking send.
@@ -64,7 +73,11 @@ func (s *semanticCache) acquireProfileWork(ctx context.Context, refresh ...<-cha
 						return nil, false
 					}
 					if cap(s.sem) == 1 || len(s.sem) < cap(s.sem) {
-						return release, true
+						if !s.beginSemanticWork() {
+							release()
+							return nil, false
+						}
+						return func() { defer s.endSemanticWork(); release() }, true
 					}
 					release()
 				default:
@@ -80,10 +93,15 @@ func (s *semanticCache) acquireProfileWork(ctx context.Context, refresh ...<-cha
 		case <-ctx.Done():
 			timer.Stop()
 			return nil, false
+		case <-quiesce:
+			timer.Stop()
+			return nil, false
 		case <-timer.C:
 		case <-refreshTick:
 			timer.Stop()
-			s.warmIndex(ctx)
+			if !s.doSemanticWork(func() { s.warmIndex(ctx) }) {
+				return nil, false
+			}
 		}
 	}
 }

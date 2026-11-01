@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -43,6 +45,7 @@ func TestControlStopAndRepeatedStopPreserveInflight(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	t.Logf("owned backend pid=%d url=%s", os.Getpid(), server.URL)
 	c := newRunControl(time.Second, io.Discard)
 	done := make(chan []Sample, 1)
 	go func() {
@@ -83,6 +86,7 @@ func TestControlDrainDeadlineCancelsAndAccounts(t *testing.T) {
 		close(cancelled)
 	}))
 	defer server.Close()
+	t.Logf("owned backend pid=%d url=%s", os.Getpid(), server.URL)
 	c := newRunControl(40*time.Millisecond, io.Discard)
 	done := make(chan []Sample, 1)
 	go func() {
@@ -172,12 +176,132 @@ func TestControlWriterFailureIsAcceptanceFailure(t *testing.T) {
 }
 
 func TestControlInvalidCommandAndEOFStopFailClosed(t *testing.T) {
-	for _, input := range []string{"", "{broken}\n", "{\"op\":\"unknown\"}\n"} {
+	for _, input := range []string{"", "{broken}\n", "{\"op\":\"unknown\"}\n", strings.Repeat("x", 4097) + "\n"} {
 		c := newRunControl(time.Second, io.Discard)
 		c.read(strings.NewReader(input))
 		c.finishReplay(nil)
 		if c.snapshot().StopAcknowledged == nil || len(c.snapshot().Errors) == 0 {
 			t.Fatal("broken parent input accepted")
 		}
+	}
+}
+
+func TestControlCancelCommandSealsAndCancels(t *testing.T) {
+	c := newRunControl(time.Second, io.Discard)
+	at, _ := c.grant(1)
+	c.read(strings.NewReader("{\"op\":\"cancel\",\"reason\":\"runner_fallback\"}\n"))
+	if !errors.Is(context.Cause(c.requests), errControlCancel) {
+		t.Fatalf("cancel command did not cancel requests: %v", context.Cause(c.requests))
+	}
+	if _, ok := c.grant(2); ok {
+		t.Fatal("cancel command left dispatch open")
+	}
+	s := doRequestWith(c.requests, newHTTPClient(), Config{Control: c, BaseURL: "http://unused"}, reqSpec{Index: 1, TraceIndex: 1})
+	c.terminal(&s, at)
+	c.finishReplay([]Sample{s})
+	if r := c.snapshot(); !r.AccountingComplete || r.StopReason != "runner_fallback" || r.Terminals["cancelled_before_send"] != 1 || len(r.Errors) == 0 {
+		t.Fatalf("fallback cancel was not accounted as control failure: %+v", r)
+	}
+}
+
+type controlTestWriter func([]byte) (int, error)
+
+func (w controlTestWriter) Write(data []byte) (int, error) { return w(data) }
+
+func TestControlEventWriterFailureIsAcceptanceFailure(t *testing.T) {
+	c := newRunControl(time.Second, controlTestWriter(func([]byte) (int, error) { return 0, io.ErrClosedPipe }))
+	c.finishReplay(nil)
+	err := c.finalize(&Result{Control: c}, Config{CSVPath: filepath.Join(t.TempDir(), "requests.csv")})
+	var exit *controlledExit
+	if !errors.As(err, &exit) || exit.code != 4 || c.snapshot().ControlAccepted {
+		t.Fatalf("stdout failure accepted: %v %+v", err, c.snapshot())
+	}
+}
+
+func TestControlDrainDeadlineIndependentOfBlockedEventOutput(t *testing.T) {
+	entered, release, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	c := newRunControl(30*time.Millisecond, controlTestWriter(func(data []byte) (int, error) {
+		once.Do(func() { close(entered) })
+		<-release
+		return len(data), nil
+	}))
+	at, _ := c.grant(1)
+	go func() { c.stop("test_budget"); close(stopped) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("stop event was not attempted")
+	}
+	select {
+	case <-c.requests.Done():
+	case <-time.After(time.Second):
+		t.Fatal("blocked stdout prevented independent drain cancellation")
+	}
+	if r := c.snapshot(); !r.DrainTimedOut || r.StopAcknowledged == nil {
+		t.Fatalf("missing independent timeout evidence: %+v", r)
+	}
+	close(release)
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("stop did not finish after releasing stdout")
+	}
+	s := Sample{TraceIndex: 1}
+	c.terminal(&s, at)
+	c.finishReplay([]Sample{s})
+	if !c.snapshot().AccountingComplete || s.TerminalClass != "cancelled_before_send" {
+		t.Fatal("blocked event lost a granted identity")
+	}
+}
+
+func TestControlGrantBeforeStopMayStartHTTPAfterAcknowledgement(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, protocolTestSSE)
+	}))
+	defer server.Close()
+	t.Logf("owned backend pid=%d url=%s", os.Getpid(), server.URL)
+	c := newRunControl(time.Second, io.Discard)
+	at, _ := c.grant(1)
+	c.stop("test_budget")
+	s := doRequestWith(c.requests, server.Client(), Config{Control: c, BaseURL: server.URL}, reqSpec{Index: 1, TraceIndex: 1, Stream: true})
+	c.terminal(&s, at)
+	c.finishReplay([]Sample{s})
+	r := c.snapshot()
+	if !r.AccountingComplete || r.GrantedAfterStop != 0 || r.Terminals["success"] != 1 || at.NS > r.StopAcknowledged.NS || s.HTTPStartedAt.Before(r.StopAcknowledged.Wall) {
+		t.Fatalf("pre-ack grant confused with post-ack HTTP start: report=%+v sample=%+v", r, s)
+	}
+}
+
+func TestControlExternalCompletionReasonRemainsAbort(t *testing.T) {
+	c := newRunControl(time.Second, io.Discard)
+	c.stop("normal_completion") // The reason is supplied by the parent, not trusted completion state.
+	rows := []Sample{controlNotDispatched(Config{}, reqSpec{Index: 1, TraceIndex: 1})}
+	c.finishReplay(rows)
+	path := filepath.Join(t.TempDir(), "requests.csv")
+	err := c.finalize(&Result{Samples: rows, Control: c}, Config{CSVPath: path})
+	var exit *controlledExit
+	if !errors.As(err, &exit) || exit.code != 2 || c.snapshot().PerformanceValid {
+		t.Errorf("external stop disguised as normal completion: err=%v report=%+v", err, c.snapshot())
+	}
+	data, err := os.ReadFile(strings.TrimSuffix(path, ".csv") + "_summary.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summary struct {
+		PerformanceValid bool `json:"performance_valid"`
+	}
+	if err := json.Unmarshal(data, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.PerformanceValid {
+		t.Error("performance summary accepted an external stop")
 	}
 }

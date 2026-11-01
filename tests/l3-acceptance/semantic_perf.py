@@ -1,6 +1,6 @@
 """Frozen 50/50 semantic workload and whole-solution A/C experiment (no Go changes)."""
 from __future__ import annotations
-import argparse, collections, csv, hashlib, itertools, json, os, pathlib, random, shutil, signal, subprocess, sys, threading, time
+import argparse, collections, csv, datetime, hashlib, itertools, json, os, pathlib, random, shutil, signal, stat, subprocess, sys, threading, time
 import requests, yaml
 import l3harness as H
 from client_control import BudgetAbort, ControlledClient, ControlledRunError, stop_owned_services
@@ -17,6 +17,10 @@ SEED = 20261030
 
 def require_storage_clearance():
     raise RuntimeError("performance replay disabled: storage budget remains unresolved; stop-dispatch control is implemented")
+
+def require_controlled_client():
+    # Keep the historical guard entry point; client control and storage qualify separately.
+    require_storage_clearance()
 
 def save(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -99,21 +103,35 @@ class Sink(E.CompactProcess):
             self.cpu_seconds = time.thread_time()-start
             self.proc.stdout.close()
 
-def points(url, collection, vector=False):
-    output, offset = [], None
+def iter_points(url, collection, vector=False, *, on_page=None):
+    """Read every scroll page; repeated offsets are evidence failure, not EOF."""
+    offset, seen_offsets = None, set()
     while True:
         body = dict(limit=256, with_payload=True, with_vector=vector)
         if offset is not None: body["offset"] = offset
         response = requests.post(f"{url}/collections/{collection}/points/scroll", json=body, timeout=30)
         response.raise_for_status(); data = response.json()["result"]
-        output.extend(data["points"]); offset = data.get("next_page_offset")
-        if offset is None: return output
+        if on_page:on_page(dict(offset=offset,next_page_offset=data.get("next_page_offset"),point_count=len(data["points"])))
+        yield from data["points"]
+        offset = data.get("next_page_offset")
+        if offset is None:return
+        identity=json.dumps(offset,sort_keys=True)
+        if identity in seen_offsets:raise RuntimeError("Qdrant scroll repeated its next-page offset")
+        seen_offsets.add(identity)
+
+
+def points(url, collection, vector=False):
+    return list(iter_points(url, collection, vector))
 
 def checkpoint(root, stage):
+    scan_started_ns=time.time_ns()
     size=E.directory_bytes(root)
+    scan_finished_ns=time.time_ns()
     if size>480*1048576:
         save(root/"budget-abort.json",dict(stage=stage,observed_logical_bytes=size,limit_bytes=512*1048576,
-            guard_bytes=480*1048576,note="logical file sizes; allocated disk bytes not directly measured"))
+            guard_bytes=480*1048576,scan_started_unix_ns=scan_started_ns,scan_finished_unix_ns=scan_finished_ns,
+            dispatch_stop_unix_ns=None,service_exit_unix_ns=None,
+            note="logical file sizes; client stop/exit not inferred from the budget event"))
         raise RuntimeError("temporary storage budget guard; arm invalid and remaining experiment stopped")
     return size
 
@@ -205,6 +223,7 @@ def classify(folder, rows, labels, arm, collection_points):
 
 def arm_run(root, name, trace, labels, seeds_path, stack, bins, number):
     require_storage_clearance()
+    require_controlled_client()
     frozen=json.loads((root/"protocol.json").read_text(encoding="utf-8"))["scripts"]
     if any(B.sha256(H.REPO_ROOT/p)!=sha for p,sha in frozen.items()):raise RuntimeError("script version drift before arm")
     folder=root/name;folder.mkdir();(folder/"warm").mkdir();(folder/"measured").mkdir()
@@ -309,14 +328,207 @@ def stop_arm_services(sinks,folder):
     services=[(s.path.stem,lambda proc=s.proc:halt(proc))for s in reversed(sinks)if s.proc.poll() is None]
     stop_owned_services(services,folder,result)
 
+def old_abort_audit(previous, out):
+    """Read original files only; classify recorded boundaries separately from proxies."""
+    original={p.relative_to(previous).as_posix():B.sha256(p) for p in previous.rglob("*")if p.is_file()}
+    folder=previous/"C-probe40"
+    with (folder/"measured/requests.csv").open(encoding="utf-8-sig")as handle:
+        rows=list(csv.DictReader(handle))
+    samples=[json.loads(x)for x in (folder/"resources.jsonl").read_text(encoding="utf-8").splitlines()]
+    first=next(x for x in samples if x["bytes"]>480*1048576)
+    gateway={r["request_id"]:r for x in (folder/"gateway.log").read_text(encoding="utf-8").splitlines()
+             if (r:=json.loads(x)).get("request_id")}
+    failed=[r for r in rows if r.get("status_code")!="200" or r.get("output_units_valid")=="false" or r.get("response_complete")!="true"]
+    details=[]
+    for r in failed:
+        start=datetime.datetime.fromisoformat(r["started_at"]).timestamp()
+        # Failure paths sometimes leave total_elapsed_ns at zero. total_ms is
+        # recorded too; neither is a separately recorded wall-clock terminal.
+        duration=max(float(r.get("total_ms")or 0)/1000,int(r.get("total_elapsed_ns")or 0)/1e9)
+        end=start+duration
+        category="connection_refused" if r["status_code"]=="0" and "actively refused"in r.get("error","") else "http_502" if r["status_code"]=="502" else "http_200_incomplete"
+        details.append(dict(trace_index=int(r["trace_index"]),request_id=r.get("request_id"),category=category,
+            started_unix_proxy=start,terminal_unix_proxy=end,terminal_before_first_sample=end<first["t"],
+            terminal_after_first_sample=end>first["t"],gateway_status=gateway.get(r.get("request_id"),{}).get("status"),
+            exact_abort_phase="unknown_missing_command_and_exit_events"))
+    result=dict(original_sha256=original,sample=first,failed_requests=len(details),
+        strict_phase_counts=dict(before_budget_trigger=0,after_trigger_before_stop=0,after_service_exit=0,unknown=len(details)),
+        proxy_counts=dict(terminal_before_first_overlimit_sample=sum(r["terminal_before_first_sample"]for r in details),
+            terminal_after_first_overlimit_sample=sum(r["terminal_after_first_sample"]for r in details),
+            requests_started_after_first_overlimit_sample=sum(datetime.datetime.fromisoformat(r["started_at"]).timestamp()>first["t"]for r in rows)),
+        failures=dict(collections.Counter(r["category"]for r in details)),
+        gateway_status_for_incomplete=dict(collections.Counter(str(r["gateway_status"])for r in details if r["category"]=="http_200_incomplete")),
+        timeline=dict(first_overlimit_sample_unix=first["t"],budget_command=None,dispatch_stop=None,
+            gateway_exit=None,mock_exits=None,semantic_exits=None,drain_end=None,cleanup_start=None,
+            first_failure_terminal_proxy=min(r["terminal_unix_proxy"]for r in details),
+            last_failure_terminal_proxy=max(r["terminal_unix_proxy"]for r in details)),
+        failures_by_request=details,
+        note="All terminal proxies follow the sample, not necessarily the unrecorded trigger or exit. No failures removed; no performance acceptance.")
+    result["failure_intervals_proxy"]={k:dict(count=len(group),first_terminal_unix=min(r["terminal_unix_proxy"]for r in group),
+        last_terminal_unix=max(r["terminal_unix_proxy"]for r in group))for k in sorted({r["category"]for r in details})
+        if (group:=[r for r in details if r["category"]==k])}
+    after={p.relative_to(previous).as_posix():B.sha256(p) for p in previous.rglob("*")if p.is_file()}
+    if original!=after:raise RuntimeError("original evidence changed during audit")
+    save(out/"old-abort-audit.json",result)
+    return result
+
+def allocated_file_bytes(path):
+    """Windows FILE_STANDARD_INFO data allocation, excluding filesystem metadata."""
+    if os.name!="nt":return None,"unsupported_platform"
+    import ctypes
+    from ctypes import wintypes
+    class Standard(ctypes.Structure):
+        _fields_=[("allocation",ctypes.c_longlong),("end",ctypes.c_longlong),
+            ("links",wintypes.DWORD),("delete_pending",ctypes.c_ubyte),("directory",ctypes.c_ubyte)]
+    k=ctypes.WinDLL("kernel32",use_last_error=True)
+    k.CreateFileW.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,ctypes.c_void_p,wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE]
+    k.CreateFileW.restype=wintypes.HANDLE
+    k.GetFileInformationByHandleEx.argtypes=[wintypes.HANDLE,ctypes.c_int,ctypes.c_void_p,wintypes.DWORD]
+    k.CloseHandle.argtypes=[wintypes.HANDLE]
+    handle=k.CreateFileW(str(path),0x80,7,None,3,0,None)
+    if handle==ctypes.c_void_p(-1).value:return None,"open_failed_"+str(ctypes.get_last_error())
+    try:
+        info=Standard()
+        if not k.GetFileInformationByHandleEx(handle,1,ctypes.byref(info),ctypes.sizeof(info)):
+            return None,"allocation_query_failed_"+str(ctypes.get_last_error())
+        if info.links>1:return None,"multiple_hardlinks_allocation_sum_ambiguous"
+        return info.allocation,None
+    finally:k.CloseHandle(handle)
+
+def storage_inventory(root, stage):
+    start=time.time_ns();files=[];errors=[];error_details=[]
+    root=pathlib.Path(root).absolute()
+    def check(path):
+        st=path.lstat()
+        if path.is_symlink() or getattr(st,"st_file_attributes",0)&0x400:
+            raise RuntimeError("owned storage tree contains a symlink or reparse point")
+        return st
+    check(root)
+    def scan_error(exc,operation):
+        errors.append(str(exc))
+        error_details.append(dict(path=str(getattr(exc,"filename",None)),operation=operation,
+            errno=getattr(exc,"errno",None),winerror=getattr(exc,"winerror",None),
+            kind="disappeared"if isinstance(exc,FileNotFoundError)else"other",error=str(exc),
+            entry_classification="walk_directory"if operation.startswith("directory_")else"walk_file_or_disappeared",
+            observed_type=None,note="Missing lstat cannot establish type; enumeration may race."))
+    def walk_error(exc):scan_error(exc,"directory_walk")
+    for parent,dirs,names in os.walk(root,followlinks=False,onerror=walk_error):
+        for name in dirs[:]:
+            try:check(pathlib.Path(parent)/name)
+            except FileNotFoundError as exc:scan_error(exc,"directory_lstat");dirs.remove(name)
+        for name in sorted(names):
+            p=pathlib.Path(parent)/name
+            lstat_started=time.time_ns()
+            try:st=check(p)
+            except FileNotFoundError as exc:scan_error(exc,"file_lstat");continue
+            lstat_finished=time.time_ns()
+            allocated,error=allocated_file_bytes(p)
+            if error in("open_failed_2","open_failed_3"):
+                scan_error(FileNotFoundError(2,"Win32 allocation open reported a missing path: "+error,str(p)),"file_allocation")
+                error_details[-1].update(winerror=int(error.rsplit("_",1)[1]),allocation_error=error,
+                    lstat_started_unix_ns=lstat_started,lstat_finished_unix_ns=lstat_finished,
+                    lstat_observed_type="regular_file"if stat.S_ISREG(st.st_mode)else"directory"if stat.S_ISDIR(st.st_mode)else"other",
+                    lstat_nlink=st.st_nlink)
+            attrs=getattr(st,"st_file_attributes",None)
+            files.append(dict(path=p.relative_to(root).as_posix(),logical_bytes=st.st_size,
+                allocated_bytes=allocated,allocation_error=error,attributes=attrs,
+                sparse=None if attrs is None else bool(attrs&0x200),
+                compressed=None if attrs is None else bool(attrs&0x800),
+                st_nlink=st.st_nlink,file_id=f"{st.st_dev}:{st.st_ino}"))
+    totals=collections.Counter();types=collections.Counter()
+    for f in files:
+        totals[f["path"].split("/")[0]]+=f["logical_bytes"]
+        types[pathlib.Path(f["path"]).suffix or "no_extension"]+=f["logical_bytes"]
+    return dict(stage=stage,scan_start_unix_ns=start,scan_end_unix_ns=time.time_ns(),file_count=len(files),
+        logical_bytes=sum(f["logical_bytes"]for f in files)if not errors else None,
+        partial_logical_bytes=sum(f["logical_bytes"]for f in files),scan_errors=errors,
+        scan_error_details=error_details,
+        allocated_bytes=sum(f["allocated_bytes"]for f in files)if not errors and all(f["allocated_bytes"]is not None for f in files)else None,
+        partial_allocated_bytes=sum(f["allocated_bytes"]for f in files)if all(f["allocated_bytes"]is not None for f in files)else None,
+        by_root=dict(totals),by_type=dict(types),files=files,volume_free_bytes=shutil.disk_usage(root).free,
+        note="Non-atomic directory snapshot; allocation sums exclude metadata and volume changes are auxiliary.")
+
+def storage_preflight(previous, out):
+    """One Qdrant-only readiness check. Never create a historically overbudget collection."""
+    runtime=out/"runtime";runtime.mkdir()
+    inventories=[storage_inventory(out,"empty")]
+    old=json.loads((previous/"protocol.json").read_text(encoding="utf-8"))
+    binary=H.qdrant_binary()
+    if B.sha256(binary)!=old["dependency_binaries"]["qdrant"]["sha256"]:raise RuntimeError("Qdrant binary differs from old protocol")
+    ports=H.PortMap(B.free_port());ports.qdrant_grpc=B.free_port();ports.check_free()
+    stack=H.L3Stack(runtime,ports)
+    cfg=yaml.safe_load((previous/"qdrant.yaml").read_text(encoding="utf-8"))
+    for k,name in [("storage_path","qdrant-storage"),("temp_path","qdrant-temp"),("snapshots_path","qdrant-snapshots")]:cfg["storage"][k]=str(runtime/name)
+    cfg["service"].update(http_port=ports.qdrant_http,grpc_port=ports.qdrant_grpc)
+    config=runtime/"qdrant.yaml";config.write_text(yaml.safe_dump(cfg),encoding="utf-8")
+    result=dict(binary_sha256=B.sha256(binary),configuration=cfg,stages=inventories,
+        counting_scope="entire owned preflight output tree, including runtime, logs and reports; shared binaries and old evidence excluded",
+        collection_stage="not_started",seed_stage="not_started",extra_vector_stage="not_started",
+        skipped_reason="Same-version historical one-collection seed preparation observed 562016590 bytes > 512 MiB; no verified safe allocation bound, so collection creation and writes are not attempted.",
+        synthetic_vectors_used=False,semantic_performance_conclusion=False)
+    try:
+        proc=stack.group.spawn("qdrant",[str(binary),"--config-path",str(config)],cwd=runtime)
+        H.wait_http(stack.qdrant_url+"/readyz",timeout=30)
+        result["ready_unix_ns"]=time.time_ns()
+        result["collections"]=requests.get(stack.qdrant_url+"/collections",timeout=5).json()
+        result["telemetry"]=requests.get(stack.qdrant_url+"/telemetry?details_level=3",timeout=5).json()
+        inventories.append(storage_inventory(out,"ready_no_collection"))
+        checkpoint(out,"storage_preflight_ready")
+        time.sleep(.5)
+        inventories.append(storage_inventory(out,"ready_no_collection_second_sample"))
+    finally:
+        result["stop_requested_unix_ns"]=time.time_ns()
+        stack.stop()
+        result["process_exits"]=[dict(label=l,pid=p.pid,exit_code=p.poll(),exit_observed_unix_ns=time.time_ns())for l,p in stack.group._procs]
+        inventories.append(storage_inventory(out,"after_stop"))
+        save(out/"storage-preflight.json",result)
+        if any(p.poll() is None for _,p in stack.group._procs):
+            result["cleanup_skipped"]="owned process exit not confirmed; runtime retained"
+            save(out/"storage-preflight.json",result)
+            raise RuntimeError(result["cleanup_skipped"])
+        # Validate absolute, owned targets before recursive deletion on Windows.
+        for name in ("qdrant-storage","qdrant-temp","qdrant-snapshots"):
+            target=(runtime/name).resolve()
+            if target.parent!=runtime.resolve()or target.is_symlink():raise RuntimeError("unsafe owned storage target")
+        result["temporary_logical_bytes_removed"]=H.cleanup_runtime_storage(runtime)
+        save(out/"storage-preflight.json",result)
+    return result
+
 def main():
-    parser=argparse.ArgumentParser()
+    parser=argparse.ArgumentParser(description="Old evidence audit / Qdrant-only storage preflight; performance replay disabled pending storage clearance.")
     parser.add_argument("--out",type=pathlib.Path,required=True)
-    parser.add_argument("--loadgen",type=pathlib.Path,required=True)
-    args=parser.parse_args();root=args.out.resolve()
+    parser.add_argument("--loadgen",type=pathlib.Path)
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--audit-previous",action="store_true")
+    modes.add_argument("--storage-preflight",action="store_true")
+    modes.add_argument("--storage-diagnostic",action="store_true")
+    parser.add_argument("--previous-run",type=pathlib.Path)
+    parser.add_argument("--budget-root",type=pathlib.Path)
+    parser.add_argument("--diagnostic-plan",type=pathlib.Path)
+    args=parser.parse_args()
+    if args.storage_diagnostic:
+        import storage_diagnostic as D
+        if not args.budget_root or not args.budget_root.is_absolute() or not args.diagnostic_plan or not args.diagnostic_plan.is_absolute() or not args.out.is_absolute():
+            parser.error("storage diagnostic requires absolute --budget-root, --diagnostic-plan and --out")
+        budget=args.budget_root.absolute();root=args.out.absolute()
+        D.owned_target(budget,root)
+        if root.exists():parser.error("new diagnostic output directory required")
+        frozen=json.loads((budget/"protocol.json").read_text(encoding="utf-8"))
+        plan=json.loads(args.diagnostic_plan.read_text(encoding="utf-8"))
+        if frozen["run_id"]!=plan["run_id"] or frozen["hard_limit_bytes"]!=D.HARD_LIMIT:
+            parser.error("diagnostic plan and exclusive root authorization differ")
+        D.run(sys.modules[__name__],budget,root,plan)
+        return
+    root=args.out.resolve()
     if not any(getattr(args,mode,False) for mode in ("audit_previous","storage_preflight")):require_storage_clearance()
+    if not(args.audit_previous or args.storage_preflight):require_controlled_client()
     if root.exists():parser.error("new output directory required")
+    if not args.previous_run or not args.previous_run.is_dir():parser.error("--previous-run must be an existing evidence directory")
+    previous=args.previous_run.resolve()
+    if previous==root or previous in root.parents:parser.error("output must not modify the original evidence tree")
     root.mkdir()
+    if args.audit_previous:old_abort_audit(args.previous_run.resolve(),root);return
+    if args.storage_preflight:storage_preflight(args.previous_run.resolve(),root);return
     free=shutil.disk_usage(root).free
     if free<512*1048576:parser.error("less than 512 MiB free disk")
     seeds,rows=dataset();save(root/"dataset.json",dict(seed=SEED,seeds=seeds,rows=rows,

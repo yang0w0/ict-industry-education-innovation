@@ -8,10 +8,25 @@ when they are missing.
 """
 from __future__ import annotations
 
+import argparse
 import io
+import os
 from pathlib import Path
 
-PATH = Path(r"E:\竞赛\ict-industry-education-innovation-develop\internal\cache\semantic.go")
+
+def resolve_target(path=None, workspace=None) -> Path:
+    if path is None:
+        value = workspace if workspace is not None else os.environ.get("MAAS_GATEWAY_PROJECT_ROOT")
+        if not value:
+            raise ValueError("--path, --workspace or MAAS_GATEWAY_PROJECT_ROOT is required for rollback")
+        root = Path(value)
+        if not root.is_absolute() or not root.is_dir():
+            raise ValueError("workspace must be an existing absolute directory")
+        path = root / "internal" / "cache" / "semantic.go"
+    target = Path(path)
+    if not target.is_absolute() or not target.is_file():
+        raise ValueError("source path must be an existing absolute file")
+    return target.resolve()
 
 NEW = '''// semanticMargin is top-1 minus the best candidate carrying a *different*
 // answer.  Overlapping chunks of one Context Profile share a byte-identical
@@ -62,6 +77,11 @@ func semanticMargin(candidates []semanticCandidate) float64 {
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--path", help="explicit absolute source file")
+    ap.add_argument("--workspace", help="repository root; overrides MAAS_GATEWAY_PROJECT_ROOT")
+    args = ap.parse_args()
+    PATH = resolve_target(args.path, args.workspace)
     text = io.open(PATH, encoding="utf-8", newline="").read()
     if NEW not in text:
         raise SystemExit("new margin block not found")

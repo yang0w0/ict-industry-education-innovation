@@ -133,7 +133,7 @@ class ControlledClient:
             if self.proc.poll() is None:
                 self.send("cancel", "runner_fallback")
                 self.proc.wait(timeout=self.fallback_timeout)
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, ValueError, subprocess.TimeoutExpired):
             if self.proc.poll() is None:
                 self.forced = True
                 self.record("CLIENT_FORCE_KILL", evidence_may_be_missing=True)
@@ -197,9 +197,37 @@ class ControlledClient:
             finals = [e for e in self.events if e["control_event"] == "FINALIZED"]
             summary = json.loads((self.folder / "requests_summary.json").read_text(encoding="utf-8"))
             live = [json.loads(x) for x in (self.folder / "samples.jsonl").read_text(encoding="utf-8").splitlines()]
-            live_ledger = {x["trace_index"]: (x["dispatch_granted"], x["terminal_class"]) for x in live}
-            csv_ledger = {int(x["trace_index"]): (x["dispatch_granted"] == "true", x["terminal_class"]) for x in rows}
+            live_ledger = {(x["run_id"], x["trace_index"]): (x["dispatch_granted"], x["terminal_class"]) for x in live}
+            csv_ledger = {(x["run_id"], int(x["trace_index"])): (x["dispatch_granted"] == "true", x["terminal_class"]) for x in rows}
             diagnostics = json.loads((self.folder / "diagnostics.jsonl.summary.json").read_text(encoding="utf-8"))
+            diagnostic_lines = (self.folder / "diagnostics.jsonl").read_text(encoding="utf-8").splitlines()
+            for line in diagnostic_lines:
+                json.loads(line)
+            runs = {r["run_id"] for r in rows}
+            if len(runs) != 1 or not next(iter(runs)):
+                raise RuntimeError("missing or inconsistent run identity")
+            live_by_id = {(r["run_id"], r["trace_index"]): r for r in live}
+            for row in rows:
+                if row["dispatch_granted"] not in ("true", "false"):
+                    raise RuntimeError("invalid dispatch qualification")
+                if row["dispatch_granted"] == "false":
+                    if row["terminal_class"] != "not_dispatched" or any(row[k] for k in
+                            ("dispatch_granted_at", "dispatch_granted_elapsed_ns", "http_started_at", "terminal_at", "terminal_elapsed_ns")):
+                        raise RuntimeError("undispatched identity has a request terminal")
+                    continue
+                if (not row["terminal_at"] or int(row["terminal_elapsed_ns"]) < int(row["dispatch_granted_elapsed_ns"])
+                        or row["terminal_class"] not in ("success", "http_error", "transport_failure", "http_200_incomplete",
+                            "cancelled_before_send", "drain_cancelled", "control_cancelled")):
+                    raise RuntimeError("invalid request terminal")
+                sample = live_by_id[(row["run_id"], int(row["trace_index"]))]
+                if (int(sample["status"] or 0) != int(row["status_code"] or 0)
+                        or sample["complete"] != (row["response_complete"] == "true")
+                        or sample["output_valid"] != (row["output_units_valid"] == "true")):
+                    raise RuntimeError("CSV/live response evidence mismatch")
+                if row["terminal_class"] == "success" and not (row["status_code"] == "200"
+                        and row["response_complete"] == row["output_units_valid"] == "true"
+                        and not row["error"] and not sample["failed"]):
+                    raise RuntimeError("HTTP 200 success lacks complete valid output")
             if not (sorted(planned) == sorted(terminal_ids) and len(set(terminal_ids)) == len(planned)
                     and report["planned"] == len(planned) == len(rows)
                     and report["granted"] == len(granted) == report["terminal_count"]
@@ -210,22 +238,29 @@ class ControlledClient:
                     and report["pid"] == self.proc.pid and len(live) == len(rows)
                     and sorted(x["trace_index"] for x in live) == sorted(planned)
                     and live_ledger == csv_ledger and not diagnostics.get("write_error")
+                    and diagnostics["write_errors"] == diagnostics["events_dropped"] == 0
+                    and diagnostics["events_written"] == len(diagnostic_lines) and diagnostics["closed_unix_ns"] > 0
                     and summary.get("performance_valid") == report["performance_valid"]):
                 raise RuntimeError("client accounting/flush/finalization mismatch")
+            if report["performance_valid"] != (report["outcome"] == "completed") or (
+                    report["outcome"] == "completed" and counts != {"success": len(granted)}):
+                raise RuntimeError("aborted, incomplete or failed run marked performance-valid")
             if abort and abort.event.is_set() and report["outcome"] == "completed":
                 raise RuntimeError("budget abort reported normal completion")
             expected_code = {"completed": 0, "completed_with_failures": 1, "aborted": 2,
                              "drain_timeout": 3, "control_failed": 4}[report["outcome"]]
             if self.proc.returncode != expected_code:
                 raise RuntimeError("client exit code/outcome mismatch")
-        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
             self.errors.append(str(exc))
         accepted = bool(report.get("control_accepted")) and not self.errors and not self.fallback_used
         self.record("CLIENT_COLLECTED", control_accepted=accepted, returncode=self.proc.returncode)
+        accepted = accepted and not self.errors
         self.result = dict(outcome=report.get("outcome", "control_failed") if accepted else "control_failed",
             control_accepted=accepted, performance_valid=accepted and report.get("performance_valid", False),
             client_finished=self.proc.poll() is not None, forced=self.forced, fallback_used=self.fallback_used,
             evidence_may_be_missing=not accepted, child_returncode=self.proc.returncode,
+            client_pid=self.proc.pid, runner_pid=os.getpid(),
             errors=self.errors, client=report, journal=self.journal)
         save(self.folder / "runner-result.json", self.result)
         return self.result

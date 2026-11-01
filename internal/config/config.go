@@ -1676,6 +1676,15 @@ type SemanticCacheConfig struct {
 	// KnowledgeRevision 是检索语料、系统提示词或知识快照的版本边界；启用时必填。
 	KnowledgeRevision string `yaml:"knowledge_revision"`
 
+	// SuppressAmbiguousWriteback 仅阻止本请求最终 enforce low_margin MISS 的新语义记录/Profile 入队；缺省 false。
+	SuppressAmbiguousWriteback bool `yaml:"suppress_ambiguous_writeback"`
+
+	// GracefulProfileSearchRefresh 让正常 Profile 写回刷新等待旧查询结束后再重试；缺省 false 保持原取消行为。
+	GracefulProfileSearchRefresh bool `yaml:"graceful_profile_search_refresh"`
+
+	// GracefulIndexSearchRefresh 让成功的索引快照刷新等待旧查询结束；缺省 false 保持原取消行为。
+	GracefulIndexSearchRefresh bool `yaml:"graceful_index_search_refresh"`
+
 	ContextWindowTokens int `yaml:"context_window_tokens"`
 	ChunkTokens         int `yaml:"chunk_tokens"`
 	ChunkOverlapTokens  int `yaml:"chunk_overlap_tokens"`

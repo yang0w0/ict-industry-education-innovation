@@ -9,12 +9,23 @@ missing. The current source of truth is internal/cache/semantic.go itself
 """
 from __future__ import annotations
 
+import argparse
 import io
-import sys
+import os
 from pathlib import Path
 
-PATH = Path(sys.argv[1] if len(sys.argv) > 1 else
-            r"E:\竞赛\ict-industry-education-innovation-develop\internal\cache\semantic.go")
+
+def resolve_target(path=None, workspace=None) -> Path:
+    if path is None:
+        root = Path(workspace if workspace is not None else
+                    os.environ.get("MAAS_GATEWAY_PROJECT_ROOT", Path(__file__).resolve().parents[2]))
+        if not root.is_absolute() or not root.is_dir():
+            raise ValueError("workspace must be an existing absolute directory")
+        path = root / "internal" / "cache" / "semantic.go"
+    target = Path(path)
+    if not target.is_absolute() or not target.is_file():
+        raise ValueError("source path must be an existing absolute file")
+    return target.resolve()
 
 RECORD_KEY = '''// semanticRecordKey 是「一道题」的身份，而不是「一段原文」的身份。
 //
@@ -94,6 +105,11 @@ func semanticMargin(candidates []semanticCandidate) float64 {
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("path", nargs="?", help="explicit absolute source file")
+    ap.add_argument("--workspace", help="repository root; overrides MAAS_GATEWAY_PROJECT_ROOT")
+    args = ap.parse_args()
+    PATH = resolve_target(args.path, args.workspace)
     text = io.open(PATH, encoding="utf-8", newline="").read()
     if OLD_MARGIN not in text:
         raise SystemExit("margin anchor missing")

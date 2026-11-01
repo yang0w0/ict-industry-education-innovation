@@ -1,5 +1,41 @@
 # L3 语义缓存验收入口（M16 测试与验证）
 
+原生八 keyword 规模验收通过计划 `native_index_bootstrap` 绑定公开适配器 `bootstrap(diag,stage)`，在初建/再建空 collection 时由新 Gateway 后台维护产生真实八项 PUT 收据（0 chat/0 fixture），不手工补索引。共用 `NativeIndexProxy` 透传并保存 body 原文/SHA、状态、脱敏 headers、peer及 Gateway 实例/bin/config 身份，关闭线程/端口后再校验。再建启动新的 Gateway 实例，Qdrant 重启核原有 schema；每档和恢复另核八项 keyword 点数、全八字段组合匹配/逐字段不匹配与全量分页 ID。要求完整新 v2 原生 source，保留 `profile_identity_version` 但不建第九索引；拒绝混入手工索引/强制阈值计划。接口见 [M16 契约](../../docs/interfaces/tests.md)。
+
+原生索引响应可有 `Content-Encoding:gzip`：代理保持原始编码 body 与 headers 透传，只为 JSON 收据判定有界解压，分别保存 encoded/decoded 哈希。未知编码、坏 gzip/JSON 明确失败；解析失败也必须关闭代理并保存失败 manifest、原 journal SHA 和首因，不能遗漏关闭物证或改写旧失败。
+
+新计划可设 `inventory_deltas=true`：首份完整 files，其后保留同 base 的校验哈希、变化/删除条目和完整扫描元数据，`storage_diagnostic.read_inventory(path)` 可重建，缺测/null/旧证据均保留。扩档前宿主空闲卷至少 2 GiB、可用物理内存至少 6 GiB，缺测拒绝分配；全部临时环境须显式在本轮根并记录实际创建/清理。Go cache/temp churn 只在显式 build 观察窗口和登记 temp 子树有限重采，不假借 optimizer。
+
+仅登记 Go churn 的重采允许最多八次整树扫描、七次 0.25 秒等待，扫描 I/O 另计；首次慢扫描的 null/partial 先留存，未知项仍首轮失败。所有进程用 `diag.register_process` 登记原 Popen handle 身份；兜底重新 poll 和核对创建时刻，已退出不杀、身份缺测/复用拒杀。Windows 强制只用原 handle，因未知后代未确认而永久拒绝清理并判失败；正常信号路径不变。清理前调用 `diag.assert_cleanup_safe()`，模块 `cleanup_owned` 同时检查登记进程的永久拒绝标志，不能因父后来退出而删除 runtime。
+
+若 null 总量对应的非原子 `partial_logical_bytes` 已达到观察阈值，保留原始缺测并永久停止，不等重扫变小再通过。它可能混入跨时刻旧/新路径，不能当作严格瞬时下界或实际瞬时越硬证明；记录 `actual_instantaneous_hard_crossing_proven=false`。
+
+Qdrant 启动 load 可同步清理 `temp_segments` 父目录。原 runner 在同一采样锁内 spawn/register/arm 原 Popen 创建身份，仅在 `/readyz` HTTP200 前对当前自有 collection/显式 shard0 的该父目录 `directory_walk` errno2/WinError3 保存 null 后有限重采；READY后同锁关闭。子路径、别 collection/shard/root、其他操作、权限、链接与未知项仍失败，不能拿 READY 洗掉首因，也不泛化 optimizer 窗。旧8192失败和新完整重跑分开留存。
+
+完整 payload 规模计划使用 `source_mode="native_full_payload"`，来源为冻结的四条原生 profile（完整编码答案、围栏、TTL及其他字段原样保留）。默认 `write_batch_size=128`，逐档确认实际总点数、全部唯一 ID、完整 payload 字节分布/精确内容与有限 512 维向量，重启后同样全量核对；容差固定 `2e-6`。分页及输入批次有独立记账，8192 点使用可重建规则、流式哈希和四源样本，不重复保存全文。完整 payload 复制不进入独立语义评测分母。
+
+匹配版本的 `.atomicwrite` 加六位字母数字是临时目录，内部 `tmpfile.tmp` 在提交后移动并清理。仅本组 collection 内这个已知布局的 ENOENT可有限重采，先保留 null/部分清单和真实操作；普通目录、权限、链接或持续缺测仍失败，消失后的类型不猜测。旧失败组保留。
+
+原生 profile 持续写回时，同一采样器只对已登记 collection、规范 segment UUID、`payload_index/000001.log` 至 `999999.log` 的已验证 WAL 周转 ENOENT有限重采；其他目录、文件名、权限或根不放宽。分配 open 的确切 ENOENT须附先前单链接普通文件 lstat 证据，先持久化 null 总量/部分清单；辅助分配查询失败仍为 null，不伪造逻辑零值。适配器每次 Python HTTP 前调用 `Diagnostic.check()` 等待同一采样锁，已取得资格的调用和服务端后台活动仍可能推进。
+
+同一严格位置/操作规则现按匹配源码分类 SST、旧 MANIFEST、旧 OPTIONS 和限定 numeric/OPTIONS `.dbtmp` 生命周期，分开记录 kind；固定控制文件、ldb/blob/信息日志及未知项不纳入。shard 由计划显式登记（本轮仅 `registered_shards=["0"]`），不自动发现目录。真实 SST unlink/AllocationSize 竞争、链接和持续缺测反例均有测试；missing 仍先记 null 后有限重扫，不反改旧失败。
+
+每档清单记录自有进程 CPU/工作集与宿主可用物理内存，缺测为 null；新 JSON 默认紧凑。默认索引序列、独立强制索引与条件性 4096/8192 扩档分别冻结/授权，普通正式性能入口继续关闭。具体 source API 与验收字段见 [M16 契约](../../docs/interfaces/tests.md)。
+
+独立存储诊断（仅在已有明确预算授权和冻结计划时使用）：
+
+```powershell
+python tests/l3-acceptance/semantic_perf.py --storage-diagnostic --budget-root <绝对独占产物根> --diagnostic-plan <绝对冻结计划JSON> --out <绝对新组目录>
+```
+
+此模式只启动独占 Qdrant，复用既有文件计量和进程组；全产物根计入独立 1 GiB 上限，768 MiB 提前停止，默认每 0.25 秒加扫描耗时采样。计划明确二进制哈希、四条真实 512 维向量及来源、配置、单因素请求差异、每阶段分配估算/收尾余量和点数阶梯。生成阶段文件清单、连续预算样本、事件、配置/恢复/删除物证与失败不可覆盖的摘要。逻辑长度和 AllocationSize 分开，缺测为 null；扫描非原子、最大观测值不保证瞬时峰值，卷空闲差仅辅助。reparse/硬链接、未知标记/目录和退出未确认会拒绝清理。正常信号退出与有限强制兜底分别记录。四向量复用扩点不是独立语义样本。该模式不修改原 512 MiB 实验身份，也不解除普通性能门禁。
+
+行为回归：`python -m unittest discover -s tests/l3-acceptance -p test_storage_diagnostic.py -v`；不启动语义服务。
+
+诊断计划的 `write_batch_size` 缺省保持整档批量；单点写须作为另一个冻结组。删除竞态的缺测样本先原样保留 null，仅在禁止新增分配的 DELETE 窗口有限重采；权限/归属错误和持续缺测判失败。子进程移除全部 `QDRANT*` 覆盖并固定 `RUN_MODE=development`；这属于历史已知配置重建，不证明旧环境逐位相同。
+
+`index_probe` 是完成增长后的独立索引生命周期探针，必须验证实际向量及 payload 索引，不能只检查 green。可选 `capture_layout_changes` 在索引窗口复用原扫描留额外完整清单，默认最多 4 份；观测不到短暂重叠时如实缺测。`compact_inventory` 保留同样的完整字段和 null，仅节省新证据 JSON 空白。恢复证据记录全部点的预期/实际 canonical 摘要、payload/ID 摘要与逐向量容差检查。
+
 <!-- --- 模块边界声明 --- -->
 <!-- 模块: M16 测试与验证 (tests/)                                    -->
 <!-- 接口文档: docs/interfaces/tests.md                               -->
@@ -36,6 +72,8 @@ python -m unittest discover -s tests/l3-acceptance -p test_semantic_perf.py -v
 ```
 
 六类场景为正常及默认路径、运行中停止、排空超时、重复停止、原始失败与中止并存、runner 模拟预算事件；最后一种明确标注 `test_event=true`，不表示真实存储超限复现。`requests_control.json` 是客户端控制账本，`runner-result.json` 是父进程复核；`backend-stop-observation.json` 是后端在停服入口检查实际文件的结果。停止确认后新增资格必须为 0，计划数等于未派发加已获资格，已获资格等于各类终态之和。两级文件、管道 FINALIZED 事件和实际退出全部核对后才允许停自有服务。
+
+该入口同时留存二进制哈希、自有 PID/端口及异常路径物证。HTTP 200 仍须输出完整且有效；CSV/实时流按 `run_id + trace_index` 对账，并核对诊断关闭摘要及退出码。正常物证派生的篡改/缺失/写入失败负例不增加请求；无响应与真实 stdin 断管使用无 HTTP 的小型子进程，有限兜底及强杀只验证失败收尾，不能算控制完整通过。A–F 总计仍为 54 条计划（含默认路径 6 条），不是性能负载。
 
 `-control-stdin`、`-drain`、终态和退出码见 [M14 契约](../../docs/interfaces/tooling.md)；runner 期限、兜底和产物见 [M16 契约](../../docs/interfaces/tests.md)。控制通过与性能通过分开：中止退出 2、排空超时退出 3、控制失败退出 4。普通 50/50 性能入口继续禁用，512 MiB 存储条件尚未解决；不要启动 Qdrant 或整套 L3 来验证本能力。
 
@@ -162,6 +200,20 @@ python tests/l3-acceptance/run_eval_matrix.py
 只保留日志与 JSON 证据（文本产物，远低于 16 MiB 量级）。它**不会**删除模型文件、
 镜像、既有业务数据或回收站里的任何东西。
 
+## 固定80请求的显式观察入口
+
+`bounded80.py --plan <绝对路径> --prepare` 冻结配置、全80复合身份、原标签 sidecar、五阶段 trace/命令和全部服务 argv，只做两次业务配置 `-check-config`。执行去掉 `--prepare`，需 main 在新根 protocol 中授权同一 plan SHA。普通性能入口继续拒绝。
+
+顺序固定为 A warm6/formal32/有限 drain → C 新 streaming MISS4/warm6/formal32/有限 drain，总80、fixture0。每条 max_tokens64/temperature0/stream=true、单在途、阶段原计划每1000ms一条，代理保证上游间隔至少1000ms且不改原计划，drain 上限10s。首业务转发后任何失败均永久停止整组，不补请求、不换组、不继续另一臂。模型/Qdrant 同实例驻留，各臂新 Mock；C 原生八项维护的私有零业务 helper 可用30s，业务 Gateway 固定3s且直连 Qdrant。
+
+两臂使用同一 streaming 观察 hop，完整原请求体显式 temperature0 且不变换，完整 SSE entity bytes 只保存一次。最后 DONE 在完整性/来源审核后才释放；额外 hop、预算锁、调度、来源读和 hold 成本分别记录并包含于 client 时长，不能作为未观测的 client 首字节。CSV/live 原始时标和 `dispatch_lag_ns` 不改。新 source4 必须完整 body/usage/native512 vector/v2ID/七 scopes/TTL 与八 keyword；warmup 前冻结新分布及历史非活动参考差异、重判当前全树预算，不要求匹配参考，不复用旧 nonstreaming 种子。
+
+`bounded80_sources.SourceLedger` 在 client live 成功终态后才登记 producer。每次 C 转发前至多42点完整读，保存 offset/status/hash/时标并冻结可见前缀；当前/未来输出不能修复此前 HIT，novel 不可 cached reuse，positive MISS 如实记录。L3 当前 native 与历史 L1/L2 exact 来源分列。原 ans-* 标签保留于 sidecar，派生客户端静态 ID 断言清空后由强制动态来源/完整 body 审核接管。
+
+`input-manifest.json.rows` 与 `terminal-ledger.json.items` 始终全80；客户端已获资格但 proxy 未转发必须保留实际终态。所有 raw/control/CSV/live/diagnostic/FINALIZED/原 Popen 实例退出均需闭合。来源全点与全80账在删除 Qdrant 数据前独立保存、读回及留 SHA；全服务退出后才停监测并清理，失败保留 runtime。收尾任一输出/扫描失败不跳过其他必要物证，也不能通过。未知客户端退出发 `NEEDS_MAIN_COORDINATION` 并保持监测。
+
+本机隔离后端控制资格测试由 `BOUNDED80_CONTROL_BIN` 与 `BOUNDED80_TEST_EVIDENCE` 显式开启，测试目录三 TEMP 均在新根；实际 backend POST 数与 Gateway80/原生fixture0分开登记。先验证当前接线，再冻结执行身份。硬1GiB、提前768MiB、收尾64MiB及缺测 null 仍由原 Diagnostic 管理；本入口不修改 M8/M14/普通门禁，也不把32条的描述性 P99当正式性能认证。
+
 ## 相关既有入口
 
 - `deploy/l3-dev.env` + `deploy/docker-compose.yml`（`l3` profile）：严格 L3 的 Docker 全环境入口。
@@ -170,3 +222,8 @@ python tests/l3-acceptance/run_eval_matrix.py
 - `tools/semantic-eval`：既有的黑盒 HTTP 验收工具（吃 `phase=seed|query` ＋
   `expected_l3_hit` 的 JSONL 数据集，直接算召回/误命中混淆矩阵）。它的数据集格式与
   本目录的冻结用例**不同**，不能直接喂给它，需要先转换。
+
+
+### bm80 实际执行收口（2026-10-31）
+
+唯一授权窗口在首条业务前因 `start_gateway_A` 宿主可用内存 `6200688640 < 6442450944` 字节而失败。实际 Gateway chat 为 **0/80**、native fixture 为0；全80身份均未开始，五阶段客户端、四流式源、八原生索引维护与 A/C 延迟比较均未执行，指标为缺测，不继承旧轮结果。Qdrant、Embedding、Reranker、Mock A 四个原实例已确认退出，无强杀；CTRL_BREAK 返回非0不等于优雅退出。来源/全80账与失败 runtime 完整保留。原始证据为新根 `b/probe/summary.json`、`terminal-ledger.json`、`source-ledger.json` 及 `b/execution-command.json`、`execution-close.json`；禁止重跑或替代该 bm80，普通性能入口继续关闭。

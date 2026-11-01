@@ -212,6 +212,7 @@ type Config struct {
 	// CSVPath 是原始数据落盘路径。
 	CSVPath  string
 	LiveSink *liveSampleWriter `json:"-"`
+	ResponseEvidence *responseEvidenceSink `json:"-"`
 	// DiagSink 是实时诊断事件通道（默认关闭，见 diagnostic_events.go）。
 	//
 	// 它是**旁路**：只登记传输错误与长等待候选，不参与任何结果统计，
@@ -242,6 +243,9 @@ type Config struct {
 
 // Sample 是一次请求的测量结果。
 type Sample struct {
+	evidenceSequence uint64
+	evidenceWriteNS  int64
+	evidenceError    string
 	DispatchGranted        bool
 	DispatchGrantedAt      time.Time
 	DispatchGrantedNS      int64
@@ -667,6 +671,7 @@ func main() {
 func run() error {
 	var (
 		controlStdin      = flag.Bool("control-stdin", false, "trace-only parent JSONL pipe control; stdout must be continuously consumed")
+		responseEvidence = flag.String("response-evidence", "", "opt-in synthetic loopback Mock HTTP entity evidence .jsonl.gz inside out-dir; requires controlled trace")
 		directTargets     = flag.String("direct-targets", "", "fixed trace direct targets, ordered comma-separated URLs")
 		directPhase       = flag.Int("direct-phase", 0, "measured static RR phase, global trace i-1")
 		directWarmupPhase = flag.Int("direct-warmup-phase", 0, "warmup static RR phase, no index reset")
@@ -718,6 +723,9 @@ func run() error {
 		traceSendFor = flag.Duration("trace-send-for", 0, "闭环发送窗口；0 表示回放完整轨迹。到期后停止新派发，在途请求继续用 -drain 排空")
 	)
 	flag.Parse()
+	if *responseEvidence != "" && (!*controlStdin || *tracePath == "" || *traceOut != "") {
+		return fmt.Errorf("response-evidence requires controlled trace replay")
+	}
 	if *controlStdin && (*tracePath == "" || *traceOut != "" || *drain <= 0 || *traceSendFor != 0) {
 		return fmt.Errorf("control-stdin requires trace replay, positive drain, and no trace-send-for")
 	}
@@ -929,12 +937,23 @@ func run() error {
 	}()
 	}
 	if *controlStdin {
+		if *responseEvidence != "" {
+			if err := validateResponseEvidenceTargets(cfg); err != nil {
+				return err
+			}
+			cfg.ResponseEvidence, err = newResponseEvidenceSink(*responseEvidence, artifactsDir)
+			if err != nil {
+				return err
+			}
+			defer cfg.ResponseEvidence.close()
+		}
 		cfg.Control = newRunControl(cfg.Drain, os.Stdout)
 		go cfg.Control.read(os.Stdin)
 		res, err = RunTrace(context.Background(), cfg, true)
 		if err != nil {
 			cfg.LiveSink.close()
 			cfg.DiagSink.close()
+			cfg.ResponseEvidence.close()
 			return cfg.Control.failRun(err)
 		}
 		return cfg.Control.finalize(res, cfg)
@@ -2311,11 +2330,18 @@ func doRequestWith(
 	parentCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, effectiveRequestTimeout(cfg))
 	defer cancel()
+	var capture *responseCapture
 	defer func() {
 		original := s.Error
 		finishRequestAudit(&s, parentCtx, ctx, spec.Stream)
 		if cfg.Control != nil && original != "" && s.TransportErrorClass != "context_cancelled" {
 			s.Error = original
+		}
+		if capture != nil {
+			cfg.ResponseEvidence.capture(capture, &s)
+			if cfg.ResponseEvidence.failure() != nil && cfg.Control != nil {
+				cfg.Control.controlFailure("response_evidence_capture_failed")
+			}
 		}
 	}()
 	s.RequestState = "started"
@@ -2391,8 +2417,16 @@ func doRequestWith(
 	}
 	s.PrepNS = ready.Sub(start).Nanoseconds()
 	req.Header.Set("X-Client-Ready-Unix-Nano", strconv.FormatInt(ready.UnixNano(), 10))
+	if cfg.ResponseEvidence != nil {
+		capture = newResponseCapture(req, body)
+	}
 	resp, err := client.Do(req)
 	if resp != nil {
+		if capture != nil {
+			capture.status = resp.StatusCode
+			capture.responseHeaders = evidenceHeaders(resp.Header, true)
+			capture.uncompressed = resp.Uncompressed
+		}
 		s.ResponseHeadersAvailableNS = time.Since(start).Nanoseconds()
 		s.ResponseHeadersAvailableObserved = true
 	}
@@ -2424,7 +2458,11 @@ func doRequestWith(
 		}
 		return s
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		if err := resp.Body.Close(); err != nil && capture != nil {
+			capture.closeError = err.Error()
+		}
+	}()
 
 	s.StatusCode = resp.StatusCode
 	s.RequestID = resp.Header.Get("X-Request-Id")
@@ -2441,10 +2479,14 @@ func doRequestWith(
 	// 缺头表示这次请求没有走缓存（直连后端或 MISS）。
 	s.CacheLayer = resp.Header.Get("X-Cache-Layer")
 
+	var responseBody io.Reader = resp.Body
+	if capture != nil {
+		responseBody = io.TeeReader(resp.Body, capture)
+	}
 	if spec.Stream {
-		measureStream(resp.Body, &s, start)
+		measureStream(responseBody, &s, start)
 	} else {
-		measureWhole(resp.Body, &s, start)
+		measureWhole(responseBody, &s, start)
 	}
 	return s
 }
@@ -3576,9 +3618,10 @@ func writeSummary(res *Result, path string) error {
 
 	if res.Control != nil {
 		r := res.Control.snapshot()
+		interrupted := res.Control.interrupted()
 		doc["control"] = r
-		doc["performance_valid"] = r.StopReason == "normal_completion" && r.AccountingComplete && r.Terminals["success"] == r.Granted
-		if r.StopReason != "normal_completion" {
+		doc["performance_valid"] = !interrupted && r.AccountingComplete && r.NotDispatched == 0 && !r.DrainTimedOut && len(r.Errors) == 0 && r.Terminals["success"] == r.Granted
+		if interrupted {
 			doc["rate_ok"] = false
 		}
 	}

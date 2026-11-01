@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import pathlib
 import shutil
@@ -80,6 +81,48 @@ class DependencyError(RuntimeError):
 
 class EvidenceError(RuntimeError):
     """证据不足，无法判定。"""
+
+
+def parse_rerank_response(response: dict, document_count: int) -> dict:
+    """Validate raw scores and map explicit result indexes to input documents."""
+    if type(document_count) is not int or document_count < 1:
+        raise EvidenceError("rerank document count must be a positive integer")
+    results = response.get("results") if isinstance(response, dict) else None
+    if not isinstance(results, list) or len(results) != document_count:
+        raise EvidenceError("rerank results must contain exactly one result per document")
+    records: list[dict | None] = [None] * document_count
+    for position, item in enumerate(results):
+        if not isinstance(item, dict):
+            raise EvidenceError("rerank result must be an object")
+        index = item.get("index")
+        if type(index) is not int or not 0 <= index < document_count or records[index] is not None:
+            raise EvidenceError("rerank indexes must uniquely cover all input documents")
+        fields = [name for name in ("score", "relevance_score") if name in item]
+        if not fields:
+            raise EvidenceError("rerank result has no score or relevance_score")
+        raw_scores = {name: item[name] for name in fields}
+        for value in raw_scores.values():
+            try:
+                valid = type(value) in (int, float) and math.isfinite(value)
+            except OverflowError:
+                valid = False
+            if not valid:
+                raise EvidenceError("rerank score must be a finite JSON number")
+        if len(fields) == 2 and item["score"] != item["relevance_score"]:
+            raise EvidenceError("rerank score and relevance_score conflict")
+        records[index] = {
+            "index": index,
+            "response_position": position,
+            "score": float(item[fields[0]]),
+            "field_source": "+".join(fields),
+            "raw_scores": raw_scores,
+        }
+    return {
+        "scores": [record["score"] for record in records],
+        "score_records": records,
+        "score_semantics": "unknown",
+        "raw_response": response,
+    }
 
 
 # --------------------------------------------------------------------- 路径
@@ -442,17 +485,15 @@ class L3Stack:
         )
         if rr.status_code != 200:
             raise EvidenceError(f"重排服务自检失败：status={rr.status_code} body={rr.text[:200]}")
-        results = rr.json().get("results") or []
-        if not results:
-            raise EvidenceError("重排服务自检没有返回任何结果")
-        scores = [float(item.get("score", 0.0)) for item in results]
-        semantics = "logit" if any(abs(s) > 1.5 for s in scores) else "probability-like"
+        parsed = parse_rerank_response(rr.json(), 2)
         self.semantic_selfcheck = {
             "embedding_dim": dim,
             "embedding_model": EMBEDDING_MODEL_NAME,
             "reranker_model": RERANKER_MODEL_NAME,
-            "rerank_scores": scores,
-            "rerank_score_semantics": semantics,
+            "rerank_scores": parsed["scores"],
+            "rerank_score_records": parsed["score_records"],
+            "rerank_raw_response": parsed["raw_response"],
+            "rerank_score_semantics": parsed["score_semantics"],
             "note": "真实 llama.cpp + GGUF 推理，不是假向量",
         }
         return self.semantic_selfcheck

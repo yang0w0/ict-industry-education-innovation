@@ -851,6 +851,10 @@ func runTraceReplay(ctx context.Context, cfg Config, client *http.Client, recs [
 					} else {
 						samples[index] = doRequestWith(ctx, client, cfg, spec)
 						cfg.Control.terminal(&samples[index], at)
+						cfg.ResponseEvidence.publish(samples[index])
+						if cfg.ResponseEvidence.failure() != nil {
+							cfg.Control.controlFailure("response_evidence_index_failed")
+						}
 					}
 				} else if cfg.TraceSendFor > 0 && time.Since(start) >= cfg.TraceSendFor && ctx.Err() == nil {
 					samples[index] = outsideSendWindowSample(cfg, spec)

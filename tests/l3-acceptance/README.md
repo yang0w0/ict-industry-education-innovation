@@ -97,7 +97,7 @@ python -m unittest discover -s tests/l3-acceptance -p test_semantic_perf.py -v
 这不是用例失败，也不是随机抖动（实测：同长度不同内容的运行标识稳定复现，短标识稳定成功），
 换一个短标识重跑即可。
 
-Python 侧还需要 `requests` 与 `PyYAML`（`python -m pip install requests pyyaml`）；缺任一
+Python 侧依赖 `requests`、`PyYAML`，准入签名测试还需要 `cryptography`（`python -m pip install -r tests/l3-acceptance/requirements.txt`）；缺任一
 个时脚本会明确报缺依赖并退出，不会继续跑。
 
 **缺依赖时脚本会明确报缺项并以退出码 2 结束**，不会静默切换假向量、Mock Embedding
@@ -142,10 +142,10 @@ python tests/l3-acceptance/run_eval_matrix.py
 | 入口 | 触发 | 内容 | 依赖 |
 | --- | --- | --- | --- |
 | `go test maas-smart-gateway/internal/cache/` | CI 默认（push / PR） | M8 包测试：否定时间词窗口、答案适用性等纯逻辑 | 无 |
-| `python -m unittest discover -s tests/l3-acceptance -p "test_*.py"` | CI 默认（push / PR） | 本目录的**非服务**判定与分桶测试 | 只装 `requests` 与 `pyyaml` |
+| `python tests/l3-acceptance/run_offline_tests.py --output-root <absolute-new-unit-root>` | CI 默认（push / PR） | 离线判定、分桶与有界loopback HTTP夹具；逐测试隔离目录 | 本目录固定依赖清单：requests、PyYAML、cryptography |
 | `run_functional.py` / `run_eval_matrix.py` | **手动**（CI 的 `workflow_dispatch`，或本机） | 真实 Embedding / 检索 / Reranker ＋ Mock 后端 | Qdrant、llama.cpp、两个 GGUF 的绝对路径 |
 
-默认检查**不下载模型、不启动 Qdrant / llama-server / 网关**。真实组件验收在 CI 里是
+默认检查**不下载模型、不启动 Qdrant / llama-server / 网关**；部分夹具会启动本机临时HTTP服务器，CI始终上传结果与收据。真实组件验收在 CI 里是
 可选的手动入口：依赖路径由 workflow 输入项显式给出，**缺项时该作业明确失败并提示
 「未执行」**，不生成任何通过结果。
 
@@ -227,3 +227,14 @@ python tests/l3-acceptance/run_eval_matrix.py
 ### bm80 实际执行收口（2026-10-31）
 
 唯一授权窗口在首条业务前因 `start_gateway_A` 宿主可用内存 `6200688640 < 6442450944` 字节而失败。实际 Gateway chat 为 **0/80**、native fixture 为0；全80身份均未开始，五阶段客户端、四流式源、八原生索引维护与 A/C 延迟比较均未执行，指标为缺测，不继承旧轮结果。Qdrant、Embedding、Reranker、Mock A 四个原实例已确认退出，无强杀；CTRL_BREAK 返回非0不等于优雅退出。来源/全80账与失败 runtime 完整保留。原始证据为新根 `b/probe/summary.json`、`terminal-ledger.json`、`source-ledger.json` 及 `b/execution-command.json`、`execution-close.json`；禁止重跑或替代该 bm80，普通性能入口继续关闭。
+
+## 完整离线回归的隔离目录
+
+完整回归使用独立入口，为每项测试分配新目录，并自动恢复五项PERF_DAY路径环境变量与临时目录设置。输出根必须是尚不存在的绝对目录；收据、失败与跳过原因写入该根，不覆盖旧结果。
+
+```powershell
+python -m pip install -r tests/l3-acceptance/requirements.txt
+python tests/l3-acceptance/run_offline_tests.py --output-root <absolute-new-unit-root>
+```
+
+入口不启动真实模型或Qdrant；部分测试使用有界loopback HTTP夹具。依赖真实组件的检查仍需各自环境，缺少资产的跳过明确列入 `result.json`，不能当作通过。

@@ -1,5 +1,7 @@
 # AI智能语义缓存网关（RouteCache Gateway）
 
+> 2026-11-01 21:31检查点：极限验收候选2已完成分页因素原生验证；24 RPS全MISS的O窗口有285个503，且监控/收尾证据不完整，候选整体未通过。全范围50%/30%仍未达成；分页Go overlay尚未合入默认实现，真实生成模型TPOT未验证。见[极限验收状态](docs/experiments/extreme-load-20261101.md)。
+
 > 2026-11-01：冻结 Mock 六面 v9 正式系列已完成（3/3 轮合格：P99 TTFT 降低 66.13%–66.93%；Mock 工作单位口径的 NEW 生成窗口 P99 降低 55.13%–55.45%；86808 条请求 0 失败、0 未派发，客户端并发上限 128）。并发上限依据原 v9 计划 `pd31/main/pdh901-plan.json` 的顶层 `concurrency=128` 与 `formal` 阶段 `concurrency=128`，不是实测同时在途数。真实 Embedding/Qdrant/Reranker 与 L3 来源由原资产绑定及独立原生来源审计确认，不由进程退出状态推断。结论仅限冻结 Mock 负载与 Mock 工作单位；真实生成模型性能尚未验证，极限容量和极限负载尚无通过结论；见[报告](docs/experiments/mock-performance-20261031-pd31.md)。
 
 > 2026-10-30：真实 Embedding/Qdrant/Reranker 的 [50/50 语义性能实验](docs/experiments/l3-semantic-performance-20261030.md)已执行小规模探针，因临时存储预算中止，正式六轮未运行；有真实 L3 命中，不能据此宣称 50/30 达标。

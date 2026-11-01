@@ -8,12 +8,19 @@
 
 ## 整理前状态（事实快照）
 
-整理前先采集了两份只读快照，作为本次治理的基线（文件保留在本目录，**采集后未再改动**）：
+整理前先采集了两份只读快照，作为本次治理的基线（历史采集内容未改写，当前保留位置见表）：
 
 | 快照文件 | 内容 |
 | --- | --- |
-| `2026-10-03-directory-reorganization-pre-git-status.txt` | `git status --porcelain -uall` 全文，52060 行 |
+| `2026-10-03-directory-reorganization-pre-git-status.txt` | `git status --porcelain -uall` 全文，52060 行；2026-11-01 移出当前树，保留在下述 Git 历史 |
 | `2026-10-03-directory-reorganization-pre-tracked-files.txt` | `git ls-files` 全文，356 行 |
+
+### 2026-11-01 生成清单清理补记
+
+6,227,194 字节的 Git 状态生成清单已从当前版本移除，历史实验数据、图表和失败证据未删除。
+原文件 SHA-256 为 `6518173ce11e635460d3533d9b6ba48ad869d4688b9106bcec140c0dfca74410`；
+可通过 `git show be814669e84971a30d1872ee19da7405a7d74f81:docs/governance/2026-10-03-directory-reorganization-pre-git-status.txt` 查询原文。
+这项清理不改变以下历史统计和治理结论。
 
 整理前计数：已修改（M）**59**、未跟踪（??）**52001**、已删除（D）**0**。
 

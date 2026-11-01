@@ -110,14 +110,16 @@ jobs:
             # 家目录 file URI：file:///home/... 与 file:///Users/...；file 方案大小写不敏感。
             @{ name = 'User home file URI'; regex = '(?<![A-Za-z0-9_:])(?i:file):///(Users|home/[A-Za-z0-9_.-]+)/' }
           )
-          # Only these complete, unchanged test-function blocks may contain these exact literals.
+          # Only these complete, unchanged fixture/parser blocks may contain these exact literals.
           # LF-normalized block hashes and relative offsets prevent a later function from inheriting an exemption.
           $literalAllowlist = @(
             @{ file = 'internal/config/config_test.go'; line = 't.Setenv("ROUTECACHE_TEST_MODEL_PATH", `C:\models\qwen.gguf`)'; offset = 1; count = 21; sha256 = '3E871483AD878BB9F59DB72F1B78410FCA9FBA18B36E03F8A941741F982531ED' },
             @{ file = 'internal/config/config_test.go'; line = 'if got := cfg.Models[0].BackendModel; got != `C:\models\qwen.gguf` {'; offset = 17; count = 21; sha256 = '3E871483AD878BB9F59DB72F1B78410FCA9FBA18B36E03F8A941741F982531ED' },
             @{ file = 'tools/live-demo/test_server.py'; line = 'demo=Demo.__new__(Demo);demo.root=Path(''C:/deep/delivery'')/run'; offset = 3; count = 11; sha256 = '071E7B1EEFFD06D91C32CACD5AC78A0CF9C5844364C880E1167B48823B8A472B' }
+            # ISO-8601 timezone regex, not a filesystem path; bind the entire six-line parser.
+            @{ file = 'tests/l3-acceptance/extreme_load_audit.py'; line = 'match = re.fullmatch(r"(.+?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", value)'; offset = 2; count = 6; sha256 = 'C96B29F1CD0ED85DA4A5883FDA71061DAE31A9D2C037A449F426E3B8AC62B94C' }
           )
-          function Test-AllowedTestLiteral($relative, $hit, $lines) {
+          function Test-AllowedPathLiteral($relative, $hit, $lines) {
             foreach ($rule in $literalAllowlist) {
               if ($relative -cne $rule.file -or $hit.Line.Trim() -cne $rule.line) { continue }
               $start = $hit.LineNumber - 1 - $rule.offset
@@ -141,8 +143,8 @@ jobs:
               $lines = @(Get-Content -LiteralPath $file.FullName -ErrorAction Stop)
               foreach ($pattern in $patterns) {
                 foreach ($hit in @($lines | Select-String -Pattern $pattern.regex)) {
-                  if (Test-AllowedTestLiteral $relative $hit $lines) {
-                    Write-Host ("Allowed test literal: {0}:{1}" -f $relative, $hit.LineNumber)
+                  if (Test-AllowedPathLiteral $relative $hit $lines) {
+                    Write-Host ("Allowed fixture/parser literal: {0}:{1}" -f $relative, $hit.LineNumber)
                     continue
                   }
                   $offenders += ("{0}: {1}:{2} -> {3}" -f $pattern.name, $relative, $hit.LineNumber, $hit.Line.Trim())
@@ -181,13 +183,22 @@ jobs:
       - name: M8 多级缓存包测试（否定时间词窗口与答案适用性回归）
         # 模块路径写法：不依赖当前工作目录。
         run: go test maas-smart-gateway/internal/cache/ -count=1
-      - name: L3 验收入口的非服务判定与分桶测试
+      - name: L3 离线判定与有界 HTTP 夹具
         shell: pwsh
         run: |
-          # 只装 requests 与 PyYAML——这是本入口文档里写明的依赖，
+          # 固定 requests、PyYAML 与 Ed25519 准入测试所需 cryptography，
           # 不涉及任何模型或外部服务。
-          python -m pip install --disable-pip-version-check requests pyyaml
-          python -m unittest discover -s tests/l3-acceptance -p "test_*.py" -v
+          python -m pip install --disable-pip-version-check -r tests/l3-acceptance/requirements.txt
+          # Existing resource/log fixtures require a separate artifact tree per test.
+          $testRoot = Join-Path $env:RUNNER_TEMP "routecache-l3-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          python tests/l3-acceptance/run_offline_tests.py --output-root $testRoot
+      - name: Preserve offline test results and fixture receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: l3-offline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/routecache-l3-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
 
   l3-real-component-acceptance:
     # ⚠️ 真实组件验收：**运行环境尚未配置，未在 CI 验证**。
@@ -252,7 +263,7 @@ jobs:
           L3_ACCEPT_MOCK_BIN: ${{ github.workspace }}/bin/mock-backend
           L3_ACCEPT_LLAMA_DEVICE: cpu
         run: |
-          python -m pip install --disable-pip-version-check requests pyyaml
+          python -m pip install --disable-pip-version-check -r tests/l3-acceptance/requirements.txt
           python tests/l3-acceptance/run_functional.py
           if ($LASTEXITCODE -ne 0) { throw "功能回归未通过（exit $LASTEXITCODE）" }
           python tests/l3-acceptance/run_eval_matrix.py --arms A

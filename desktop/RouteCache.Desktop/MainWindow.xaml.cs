@@ -12,10 +12,11 @@ public partial class MainWindow : Window
     private readonly MainViewModel viewModel;
     private bool approvedClose;
     private bool closingDecision;
-    public MainWindow()
+    public MainWindow() : this(new MainViewModel()) { }
+    internal MainWindow(MainViewModel model)
     {
         InitializeComponent();
-        viewModel = new MainViewModel();
+        viewModel = model;
         DataContext = viewModel;
         Rect workArea = SystemParameters.WorkArea;
         MinWidth = Math.Min(MinWidth, workArea.Width);
@@ -27,6 +28,13 @@ public partial class MainWindow : Window
         int server = Array.IndexOf(arguments, "--server");
         if (server >= 0 && server + 1 < arguments.Length) viewModel.ServerUrl = arguments[server + 1];
         Closed += (_, _) => viewModel.Dispose();
+    }
+    internal void CloseForCiScenario()
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" || Environment.GetEnvironmentVariable("ROUTECACHE_CI_UI_FIXTURE") != Services.UiScenarioRunner.FixtureId)
+            throw new InvalidOperationException("CI 场景未授权。");
+        approvedClose = true;
+        Close();
     }
     private void ManagementToken_Changed(object sender, RoutedEventArgs e)
     {

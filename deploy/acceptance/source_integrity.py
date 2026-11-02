@@ -47,6 +47,9 @@ def safe_name(name):
 
 
 def selected(name):
+    # Traversal sees real Git metadata; prune it before validating candidate paths.
+    # Manifest records still call safe_name first and cannot register .git files.
+    if '.git' in PurePosixPath(name).parts:return False
     path=safe_name(name)
     return path.parts[0] not in GENERATED_ROOTS and not any(part in IGNORE for part in path.parts) and path.suffix.lower() not in PRIVATE_SUFFIXES
 
@@ -217,7 +220,8 @@ def verify_lineage(root,manifest,metadata_dir):
 
 def describe_source(root,trusted_manifest_sha256=None):
     root=Path(root).resolve(strict=True)
-    if is_git_source(root):
+    bundle_metadata=(root.parent/'SOURCE-MANIFEST.json').exists()
+    if is_git_source(root) and not bundle_metadata:
         records=git_source_records(root)
         commit=git(root,'rev-parse','HEAD').stdout.decode().strip()
         # The fingerprint is from actual bytes, including dirty and untracked files.
@@ -225,6 +229,8 @@ def describe_source(root,trusted_manifest_sha256=None):
                 'git_status_dirty':bool(git(root,'status','--porcelain').stdout),
                 'source_tree_sha256':sha_bytes(canonical_records(records)),'files':records,
                 'verification':{'content':'actual-working-tree-sha256','publisher_signature':'not_provided'}}
+    if (root/'.git').exists() or (root/'.git').is_symlink():
+        raise IntegrityError('Extracted source bundle contains unexpected Git metadata')
     metadata=root.parent
     manifest_path=metadata/'SOURCE-MANIFEST.json'
     trusted=trusted_manifest_sha256 or os.environ.get('ROUTECACHE_SOURCE_MANIFEST_SHA256','')

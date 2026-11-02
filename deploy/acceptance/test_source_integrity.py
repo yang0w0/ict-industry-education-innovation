@@ -61,6 +61,17 @@ class SourceIntegrityTests(unittest.TestCase):
         self.assertIn('new.go',by_name);self.assertNotIn('delete.txt',by_name)
         self.assertIn('internal/cache/essential.go',by_name)
 
+    def test_git_metadata_is_pruned_but_never_a_candidate_source(self):
+        result=describe_source(self.root)
+        self.assertFalse(any('.git' in Path(record['path']).parts for record in result['files']))
+        # Bundle creation calls assert_files on a real checkout, including .git.
+        source,anchor=self.extracted()
+        self.assertEqual(describe_source(source,anchor)['origin'],'externally-anchored-source-bundle')
+
+    def test_extracted_bundle_rejects_injected_git_metadata(self):
+        source,anchor=self.extracted();(source/'.git').mkdir()
+        with self.assertRaises(IntegrityError):describe_source(source,anchor)
+
     def test_baseline_keeps_canonical_blob_bytes_despite_crlf_checkout_attribute(self):
         baseline=self.work/'baseline.tar'
         write_baseline(self.root,self.base,baseline)

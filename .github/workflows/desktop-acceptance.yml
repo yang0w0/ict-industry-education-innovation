@@ -80,8 +80,15 @@ jobs:
             $exitCode = $process.ExitCode
           } catch { $launchErrorType = $_.Exception.GetType().FullName }
           $reportExists = Test-Path -LiteralPath $report
+          $receiptValid = $false; $reportParseErrorType = $null
+          if ($reportExists) {
+            try {
+              $receipt = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+              $receiptValid = ($receipt.completed -eq $true -and $receipt.status -eq 'complete' -and $receipt.failures -eq 0)
+            } catch { $reportParseErrorType = $_.Exception.GetType().FullName }
+          }
           $events = @(); $eventLogErrorType = $null
-          if ($exitCode -ne 0 -or -not $reportExists) {
+          if ($exitCode -ne 0 -or -not $receiptValid) {
             try {
               $recent = Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$started.ToLocalTime();Id=1000,1001,1026} -MaxEvents 40 -ErrorAction Stop
               foreach ($entry in $recent) {
@@ -95,13 +102,22 @@ jobs:
               }
             } catch { $eventLogErrorType = $_.Exception.GetType().FullName }
           }
-          [ordered]@{schema='routecache_desktop_selfcheck_launch_v1';started_at_utc=$started.ToString('o');elapsed_seconds=([DateTime]::UtcNow-$started).TotalSeconds;exit_code=$exitCode;report_exists=$reportExists;launch_error_type=$launchErrorType;event_log_error_type=$eventLogErrorType;app_events=$events} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$logs/desktop-self-check-launch.json" -Encoding utf8
-          Write-Output "Desktop self-check ExitCode=$exitCode ReportExists=$reportExists LaunchErrorType=$launchErrorType"
-          if ($exitCode -ne 0 -or -not $reportExists) { throw 'Desktop self-check failed; see application-specific launch receipt and sanitized event metadata.' }
+          [ordered]@{schema='routecache_desktop_selfcheck_launch_v1';started_at_utc=$started.ToString('o');elapsed_seconds=([DateTime]::UtcNow-$started).TotalSeconds;exit_code=$exitCode;report_exists=$reportExists;receipt_complete_and_zero_failures=$receiptValid;report_parse_error_type=$reportParseErrorType;launch_error_type=$launchErrorType;event_log_error_type=$eventLogErrorType;app_events=$events} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$logs/desktop-self-check-launch.json" -Encoding utf8
+          Write-Output "Desktop self-check ExitCode=$exitCode ReportExists=$reportExists ReceiptCompleteAndZeroFailures=$receiptValid LaunchErrorType=$launchErrorType"
+          if ($exitCode -ne 0 -or -not $receiptValid) { throw 'Desktop self-check failed; requires exit 0 and completed/complete/zero-failure receipt.' }
       - name: Verify install, same-version upgrade and uninstall
         shell: pwsh
         run: |
           ./deploy/acceptance/verify-desktop-install.ps1 -Installer "$env:RUNNER_TEMP/routecache-win/routecache-desktop-0.2.0-win-x64-setup.exe" -ScratchRoot "$env:RUNNER_TEMP/routecache-win/install-check" -IsolatedBuildHost
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Actual native WPF before screenshots through dedicated gateway and Mock
+        shell: pwsh
+        run: |
+          ./deploy/acceptance/verify-desktop-scenario.ps1 -Executable "$env:RUNNER_TEMP/routecache-win/routecache-desktop-0.2.0-win-x64/RouteCache.Desktop.exe" -OutputRoot "$env:RUNNER_TEMP/routecache-win/native-ui" -IsolatedBuildHost 2>&1 | Tee-Object "$env:RUNNER_TEMP/routecache-win/logs/native-ui-fixture.log"
+          if (-not $?) { throw 'Actual native UI scenario failed; retain its native rendered images and receipts.' }
       - name: Capture actual WPF initial pages only
         if: github.event_name == 'workflow_dispatch' && inputs.capture_ui
         shell: pwsh
@@ -135,6 +151,16 @@ jobs:
             ${{ runner.temp }}/routecache-win/install-check/desktop-install-receipt.json
             ${{ runner.temp }}/routecache-win/logs
             ${{ runner.temp }}/routecache-win/screenshots
+      - name: Keep actual before UI evidence as its own small artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: routecache-windows-ui-before-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/routecache-win/native-ui/evidence
+            ${{ runner.temp }}/routecache-win/native-ui/logs
       - name: Keep actual large Windows packages independently of evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -14,6 +14,10 @@ API v1、DTO、时间与输入边界见 [桌面 API 合约](../desktop-acceptanc
 
 SSE 重连前通过有界 `/points?limit=3600&after_sequence=<实际最后点序号>` 恢复观测，并按真实 point.sequence / elapsed_seconds 去重。范围元数据见 M17 API 契约；snapshot_sequence 不作为已恢复点游标。窗口丢失、旧格式无序号、恢复失败或真实时间间隔缺口必须明确标记；原生图表在 gap_before 处断开线段，不插值补造缺失数据。序号超前时只读重新获取无游标保留窗，不创建新任务。
 
+专属 hosted CI 可显式使用 `--ci-ui-scenario <absolute-config.json>`，要求 `GITHUB_ACTIONS=true`、`ROUTECACHE_CI_UI_FIXTURE=routecache-ci-ui-dedicated-v1`，配置 `fixture_id` 一致且服务器为已开放 Mock 的 dedicated loopback 资源。认证只从 `token_file` 私有文件读取，不放命令行。正常启动不进入该分支。配置含 `server_url,token_file,output_dir,session_file?,width,height,render_dpi,phase,mode,expected_task_id?,previous_process_id?`。`mode=full` 执行实际连接、原生配置、Mock 设置、通过网关 Go loadgen 的数据面板/请求正文、停止归账及历史；`mode=restart_history` 用前次同一私有 session_file 验证新进程恢复指定历史身份。
+
+截图为原生 WPF RenderTargetBitmap 的 `native-wpf-app-render`，非 OS 屏幕截图；每图记录真实视口、像素、Actual Window DPI 与 SHA256。`render_dpi` 只是导出目标，不冒称 Windows 系统缩放。`phase=before/after` 仅标记相应实际运行，不能生成虚构前后图；本轮先运行 before，真实图审阅后才决定美化。`scenario-receipt.json` 的 success 仅在实际场景/归账有效性均满足时为 true；失败仍保留已有图和失败记录。该模式不证明键盘与关闭对话框已验收。
+
 ## 禁止事项
 
 不得绕过网关、把 SSE 分块当 tokenizer token、平均多个 P99、用配置并发代替 HTTP 在途，或把 Mock/回放数据包装为真实模型验收。不得在未授权的当前压测主机执行预览与构建。

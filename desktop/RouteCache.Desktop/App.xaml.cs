@@ -31,6 +31,14 @@ public partial class App : Application
             Shutdown(result);
             return;
         }
+        int scenario = Array.IndexOf(e.Args, "--ci-ui-scenario");
+        if (scenario >= 0)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            int result = scenario + 1 < e.Args.Length ? await Services.UiScenarioRunner.RunAsync(e.Args[scenario + 1]) : 2;
+            Shutdown(result);
+            return;
+        }
         base.OnStartup(e);
         DispatcherUnhandledException += (_, args) =>
         {

@@ -23,6 +23,7 @@ public sealed class HealthInfo
     public bool StandardStartEnabled { get; set; }
     public bool MockAvailable { get; set; }
     public bool ReplayAvailable { get; set; }
+    public int MaxConcurrency { get; set; }
     public long? MaxRequests { get; set; }
     public long? MaxTraceBytes { get; set; }
     public long? MaxTaskBytes { get; set; }
@@ -34,6 +35,8 @@ public sealed class ModelInfo
     public string Id { get; set; } = "";
     public string Mode { get; set; } = "real";
     public string Status { get; set; } = "";
+    public string TokenObservationProfile { get; set; } = "off";
+    public bool RealTpotCapable { get; set; }
     [JsonIgnore] public string Display => $"{Id} · {Labels.Mode(Mode)} · {Status}";
 }
 
@@ -75,6 +78,7 @@ public sealed class TaskInfo
     public string Message { get; set; } = "";
     public bool ReportAvailable { get; set; }
     public MockConfig? MockConfig { get; set; }
+    public string TokenObservationProfile { get; set; } = "off";
     [JsonIgnore] public bool IsActive => State is "queued" or "running" or "stop_requested" or "draining";
     [JsonIgnore] public string StateLabel => Labels.State(State);
     [JsonIgnore] public string ModeLabel => Labels.Mode(Mode);
@@ -115,6 +119,9 @@ public sealed class MetricSet
     public Quantiles Generation { get; set; } = new();
     public Quantiles? Tpot { get; set; }
     public Quantiles? MockDecode { get; set; }
+    public Dictionary<string, long>? TpotUnavailableReasons { get; set; }
+    public Dictionary<string, long>? CacheHitsByLayer { get; set; }
+    public long? UnknownLayerHits { get; set; }
 }
 
 public sealed class MetricPoint
@@ -151,6 +158,7 @@ public sealed class PointHistoryPage
 
 public sealed class Snapshot
 {
+    public string TokenObservationProfile { get; set; } = "off";
     public string TaskId { get; set; } = "";
     public long Sequence { get; set; }
     public DateTimeOffset At { get; set; }
@@ -204,6 +212,7 @@ public sealed class RequestSample
     public double? GenerationMs { get; set; }
     public string BackendId { get; set; } = "";
     public string CacheStatus { get; set; } = "";
+    public string CacheLayer { get; set; } = "";
     public long? OutputUnits { get; set; }
 }
 
@@ -214,6 +223,25 @@ public sealed class ReportValidity
     public bool? DiagnosticReport { get; set; }
     public List<string>? AuditErrors { get; set; }
     public long? UnknownRequests { get; set; }
+    public ReportControl? Control { get; set; }
+}
+
+public sealed class ReportControl
+{
+    public string State { get; set; } = "";
+    public string Outcome { get; set; } = "";
+    public bool? PerformanceValid { get; set; }
+    public bool? AccountingComplete { get; set; }
+    public bool? OutputsFlushed { get; set; }
+    public bool? ControlAccepted { get; set; }
+    public bool? DrainTimedOut { get; set; }
+    public long? Planned { get; set; }
+    public long? NotDispatched { get; set; }
+    public long? Granted { get; set; }
+    public long? TerminalCount { get; set; }
+    public long? GrantedAfterStop { get; set; }
+    public Dictionary<string, long>? Terminals { get; set; }
+    public List<string>? Errors { get; set; }
 }
 
 public static class Labels

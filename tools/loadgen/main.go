@@ -210,11 +210,12 @@ type Config struct {
 	TenantHeader string
 
 	// CSVPath 是原始数据落盘路径。
-	CSVPath          string
-	LiveSink         *liveSampleWriter     `json:"-"`
-	LifecycleSink    *httpLifecycleSink    `json:"-"`
-	PresentationSink *presentationSink     `json:"-"`
-	ResponseEvidence *responseEvidenceSink `json:"-"`
+	CSVPath                 string
+	LiveSink                *liveSampleWriter  `json:"-"`
+	LifecycleSink           *httpLifecycleSink `json:"-"`
+	PresentationSink        *presentationSink  `json:"-"`
+	TokenObservationProfile string
+	ResponseEvidence        *responseEvidenceSink `json:"-"`
 	// DiagSink 是实时诊断事件通道（默认关闭，见 diagnostic_events.go）。
 	//
 	// 它是**旁路**：只登记传输错误与长等待候选，不参与任何结果统计，
@@ -250,6 +251,8 @@ type Config struct {
 
 // Sample 是一次请求的测量结果。
 type Sample struct {
+	TokenObservation       *tokenObservationReport `json:"-"`
+	tokenObserver          *tokenObserver
 	presentation           *presentationSink
 	httpTerminalTime       time.Time
 	evidenceSequence       uint64
@@ -691,6 +694,7 @@ func run() error {
 		baseURL           = flag.String("url", "http://127.0.0.1:8080", "目标地址（网关或直连后端）")
 		apiKey            = flag.String("key", "sk-dev-local-only", "API Key")
 		keyEnv            = flag.String("key-env", "", "optional API key environment variable; overrides -key without exposing credentials in process arguments")
+		tokenProfile      = flag.String("token-observation-profile", "off", "opt-in verified visible token bytes profile; adds logprobs request overhead; no automatic retries")
 		model             = flag.String("model", "qwen2.5-14b-instruct", "模型名")
 		conc              = flag.Int("concurrency", 8, "并发数（worker 数）")
 		connectionWarm    = flag.Int("connection-warm", 0, "trace-only health connections before the replay clock, 0..4096")
@@ -750,6 +754,9 @@ func run() error {
 	}
 	if *requestTimeout <= 0 {
 		return fmt.Errorf("request-timeout must be positive")
+	}
+	if *tokenProfile != "off" && *tokenProfile != verifiedTokenProfile {
+		return fmt.Errorf("unknown token observation profile")
 	}
 	switch strings.TrimSpace(*inputLengthMix) {
 	case "", "alternating":
@@ -848,37 +855,38 @@ func run() error {
 	cfg := Config{
 		DirectTargets: parseDirectTargets(*directTargets), DirectPhase: *directPhase,
 		DirectWarmupPhase: *directWarmupPhase, RequestTimeout: *requestTimeout,
-		BaseURL:             strings.TrimRight(*baseURL, "/"),
-		APIKey:              resolvedKey,
-		Model:               *model,
-		Concurrency:         *conc,
-		ConnectionWarm:      *connectionWarm,
-		DialConcurrency:     *dialConcurrency,
-		HTTP2:               *http2Transport,
-		HTTP2Shards:         *http2Shards,
-		TargetRPS:           *rps,
-		DisableJitter:       *noJitter,
-		Duration:            *duration,
-		Warmup:              *warmup,
-		Drain:               *drain,
-		RepeatRatio:         *repeat,
-		DatasetSize:         *dataset,
-		RepeatMode:          *repeatMode,
-		NegativeRatio:       *negRatio,
-		NegativeShare:       *negShare,
-		MaxTokens:           *maxTokens,
-		Stream:              *stream,
-		SystemPromptRepeats: *sysRepeat,
-		PrefixPool:          *prefixPool,
-		TenantHeader:        *tenant,
-		CSVPath:             *csvPath,
-		Label:               *label,
-		TracePath:           *tracePath,
-		TraceCount:          *traceCount,
-		TraceSeed:           *traceSeed,
-		TraceTimeout:        *traceTimeout,
-		TraceSendFor:        *traceSendFor,
-		TraceWorkerShards:   *traceShards,
+		BaseURL:                 strings.TrimRight(*baseURL, "/"),
+		APIKey:                  resolvedKey,
+		TokenObservationProfile: *tokenProfile,
+		Model:                   *model,
+		Concurrency:             *conc,
+		ConnectionWarm:          *connectionWarm,
+		DialConcurrency:         *dialConcurrency,
+		HTTP2:                   *http2Transport,
+		HTTP2Shards:             *http2Shards,
+		TargetRPS:               *rps,
+		DisableJitter:           *noJitter,
+		Duration:                *duration,
+		Warmup:                  *warmup,
+		Drain:                   *drain,
+		RepeatRatio:             *repeat,
+		DatasetSize:             *dataset,
+		RepeatMode:              *repeatMode,
+		NegativeRatio:           *negRatio,
+		NegativeShare:           *negShare,
+		MaxTokens:               *maxTokens,
+		Stream:                  *stream,
+		SystemPromptRepeats:     *sysRepeat,
+		PrefixPool:              *prefixPool,
+		TenantHeader:            *tenant,
+		CSVPath:                 *csvPath,
+		Label:                   *label,
+		TracePath:               *tracePath,
+		TraceCount:              *traceCount,
+		TraceSeed:               *traceSeed,
+		TraceTimeout:            *traceTimeout,
+		TraceSendFor:            *traceSendFor,
+		TraceWorkerShards:       *traceShards,
 
 		InputLengthMix:   strings.TrimSpace(*inputLengthMix),
 		LengthMix:        mix,
@@ -2379,6 +2387,7 @@ func doRequestWith(
 	}
 
 	start := s.StartedAt
+	s.tokenObserver = newTokenObserver(cfg.TokenObservationProfile)
 	s.ScheduledAt = spec.ScheduledAt
 	if !spec.ScheduledAt.IsZero() {
 		s.DispatchLagNS = start.Sub(spec.ScheduledAt).Nanoseconds()
@@ -2396,6 +2405,7 @@ func doRequestWith(
 		if cfg.Control != nil && original != "" && s.TransportErrorClass != "context_cancelled" {
 			s.Error = original
 		}
+		s.TokenObservation = s.tokenObserver.finish(s, spec.Stream)
 		if capture != nil {
 			cfg.ResponseEvidence.capture(capture, &s)
 			if cfg.ResponseEvidence.failure() != nil && cfg.Control != nil {
@@ -2420,6 +2430,9 @@ func doRequestWith(
 		"temperature": 0, // temperature>0 会被缓存门控拒绝，压测必须用 0 才测得到缓存
 		"max_tokens":  spec.MaxTokens,
 		"stream":      spec.Stream,
+	}
+	if cfg.TokenObservationProfile == verifiedTokenProfile {
+		payload["logprobs"] = true
 	}
 
 	// 流式请求必须显式要求返回 usage。
@@ -2638,6 +2651,7 @@ func measureStreamWithClock(r io.Reader, s *Sample, start time.Time, now func() 
 					}
 				}
 				observeUsage(payload, s)
+				s.tokenObserver.observe(payload)
 				if p, c, ok := extractUsage(payload); ok {
 					prompt, completion = p, c
 				}

@@ -18,13 +18,14 @@ import (
 )
 
 type modelConnection struct {
-	ID      string `json:"connection_id"`
-	ModelID string `json:"model_id"`
-	BaseURL string `json:"base_url"`
-	APIKey  string `json:"api_key"`
-	Default bool   `json:"default_route"`
-	Mode    string `json:"mode"`
-	Status  string `json:"status"`
+	ID                      string `json:"connection_id"`
+	ModelID                 string `json:"model_id"`
+	BaseURL                 string `json:"base_url"`
+	APIKey                  string `json:"api_key"`
+	Default                 bool   `json:"default_route"`
+	Mode                    string `json:"mode"`
+	Status                  string `json:"status"`
+	TokenObservationProfile string `json:"token_observation_profile,omitempty"`
 }
 type connectionRequest struct {
 	BaseURL     string `json:"base_url"`
@@ -88,21 +89,22 @@ func (m *Manager) clearCredential(id string) {
 func (m *Manager) listModels(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	items := []map[string]string{}
+	items := []map[string]any{}
 	defaultModel := ""
 	for id, v := range m.models {
-		items = append(items, map[string]string{"id": id, "mode": v.Mode, "status": v.Status})
+		profile := normalizedTokenProfile(v.TokenObservationProfile)
+		items = append(items, map[string]any{"id": id, "mode": v.Mode, "status": v.Status, "token_observation_profile": profile, "real_tpot_capable": v.Mode == "real" && profile == tokenObservationProfileVerified})
 		if v.Default {
 			defaultModel = id
 		}
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i]["id"] < items[j]["id"] })
+	sort.Slice(items, func(i, j int) bool { return items[i]["id"].(string) < items[j]["id"].(string) })
 	reply(w, 200, map[string]any{"items": items, "default_model_id": defaultModel, "message": "默认模型用于客户端初始选择，任务仍使用明确模型 ID；真实模型在网关重启后需重新连接验证"})
 }
 func (m *Manager) probeLease() (*os.File, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.resource == nil || m.resource.Mode != "real" || m.blocked || m.stopping {
+	if !m.resourceAllows("real") || m.blocked || m.stopping {
 		return nil, errors.New("真实接入探测仅在独立资源安装启用")
 	}
 	if len(m.jobs) > 0 || m.probeActive {

@@ -32,6 +32,10 @@ func (m *Manager) requestSamples(id string) (map[int]liveSample, error) {
 		m.mu.Unlock()
 		return out, nil
 	}
+	profile := tokenObservationProfileOff
+	if task := m.tasks[id]; task != nil {
+		profile = normalizedTokenProfile(task.TokenObservationProfile)
+	}
 	m.mu.Unlock()
 	out := map[int]liveSample{}
 	f, e := os.Open(m.taskPath(id, "samples.jsonl"))
@@ -52,7 +56,7 @@ func (m *Manager) requestSamples(id string) (map[int]liveSample, error) {
 		if len(out) >= 100000 {
 			return nil, fmt.Errorf("sample_capacity")
 		}
-		row.TPOT = nil
+		sanitizeTokenMetric(&row, profile)
 		out[row.Index] = row
 	}
 	return out, s.Err()

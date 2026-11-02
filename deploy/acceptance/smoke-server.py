@@ -91,7 +91,9 @@ def main():
                              'queue_threshold':16,'queue_slope_ms':40,'queue_cap_ms':1500,
                              'prefix_cache_capacity':64,'prefix_hit_factor':0.25,'max_inflight':200,
                              'error_rate':0,'overload_rate':0}}
-    for value in (0,201,1.5):
+    max_concurrency=int(health.get('max_concurrency') or 200)
+    assert 1<=max_concurrency<=300,'Server advertised an unsupported custom concurrency limit'
+    for value in (0,max_concurrency+1,1.5):
         request('POST','/tasks',{**sample,'concurrency':value},'invalid-'+str(value),expected=400)
     request('POST','/tasks',{**sample,'inputs':[]},'empty-input',expected=400)
     checks.append('invalid_concurrency_and_empty_input_rejected')

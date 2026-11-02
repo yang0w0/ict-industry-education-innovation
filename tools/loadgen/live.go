@@ -111,6 +111,10 @@ func (w *liveSampleWriter) write(s Sample) {
 			row["http_started_at"] = nil
 		}
 	}
+	if s.TokenObservation != nil {
+		row["token_observation"] = s.TokenObservation
+		row["tpot_ms"] = s.TokenObservation.TPOTMS
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed && w.err == nil {

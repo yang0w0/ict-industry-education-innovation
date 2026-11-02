@@ -34,6 +34,17 @@ public sealed class AcceptanceApi : IDisposable
 
     public Task<HealthInfo> HealthAsync(CancellationToken ct = default) => SendAsync<HealthInfo>(HttpMethod.Get, "health", null, null, ct);
     public Task<ItemPage<ModelInfo>> ModelsAsync(CancellationToken ct = default) => SendAsync<ItemPage<ModelInfo>>(HttpMethod.Get, "models", null, null, ct);
+    public Task<ServerHardware> HardwareAsync(CancellationToken ct = default) => SendAsync<ServerHardware>(HttpMethod.Get, "local-models/hardware", null, null, ct);
+    public Task<LocalModelPage> LocalModelsAsync(CancellationToken ct = default) => SendAsync<LocalModelPage>(HttpMethod.Get, "local-models", null, null, ct);
+    public Task<LocalModelScan> ScanLocalModelsAsync(string root, int limit, int maxDepth, CancellationToken ct = default) => SendAsync<LocalModelScan>(HttpMethod.Post, "local-models/scan", JsonSerializer.Serialize(new { root, limit, max_depth = maxDepth }), null, ct);
+    public Task<LocalModelRecord> RegisterLocalModelAsync(RegisterLocalModelRequest request, CancellationToken ct = default) => SendAsync<LocalModelRecord>(HttpMethod.Post, "local-models/register", JsonSerializer.Serialize(request, ApiJson.Options), null, ct);
+    public Task<LocalModelRecord> StartLocalModelAsync(string id, CancellationToken ct = default) => SendAsync<LocalModelRecord>(HttpMethod.Post, "local-models/" + Escape(id) + "/start", "{}", null, ct);
+    public Task<LocalModelRecord> StopLocalModelAsync(string id, CancellationToken ct = default) => SendAsync<LocalModelRecord>(HttpMethod.Post, "local-models/" + Escape(id) + "/stop", "{}", null, ct);
+    public async Task RemoveLocalModelAsync(string id, CancellationToken ct = default) { await SendAsync<JsonElement>(HttpMethod.Delete, "local-models/" + Escape(id), null, null, ct); }
+    public Task<LocalModelLogs> LocalModelLogsAsync(string id, string? cursor, CancellationToken ct = default) => SendAsync<LocalModelLogs>(HttpMethod.Get, "local-models/" + Escape(id) + "/logs" + (cursor is null ? "" : "?cursor=" + Escape(cursor)), null, null, ct);
+    public Task<StandardCapabilities> StandardCapabilitiesAsync(CancellationToken ct = default) => SendAsync<StandardCapabilities>(HttpMethod.Get, "standard/capabilities", null, null, ct);
+    public Task<ItemPage<StandardApproval>> StandardApprovalsAsync(CancellationToken ct = default) => SendAsync<ItemPage<StandardApproval>>(HttpMethod.Get, "standard/approvals", null, null, ct);
+    public Task<StandardApproval> ImportStandardAsync(string bundleJson, CancellationToken ct = default) => SendAsync<StandardApproval>(HttpMethod.Post, "standard/import", bundleJson, null, ct);
     public Task<TaskInfo> CreateAsync(string requestJson, string key, CancellationToken ct = default) => SendAsync<TaskInfo>(HttpMethod.Post, "tasks", requestJson, key, ct);
     public Task<TaskInfo> TaskAsync(string id, CancellationToken ct = default) => SendAsync<TaskInfo>(HttpMethod.Get, "tasks/" + Escape(id), null, null, ct);
     public Task<CreateTaskRequest> ConfigurationAsync(string id, CancellationToken ct = default) => SendAsync<CreateTaskRequest>(HttpMethod.Get, "tasks/" + Escape(id) + "/configuration", null, null, ct);
@@ -92,6 +103,7 @@ public sealed class AcceptanceApi : IDisposable
         if (key is not null) request.Headers.Add("Idempotency-Key", key);
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         await RequireSuccessAsync(response, timeout.Token);
+        if (response.StatusCode == HttpStatusCode.NoContent) return default!;
         byte[] bytes = await BoundedReadAsync(response.Content, 8 * 1024 * 1024, timeout.Token);
         return JsonSerializer.Deserialize<T>(bytes, ApiJson.Options) ?? throw new FormatException("服务返回了空内容。");
     }

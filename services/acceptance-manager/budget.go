@@ -5,6 +5,9 @@ import "fmt"
 // Called under the task mutex, before creating a task directory, reserving a
 // resource or writing a trace. A budget never truncates or enlarges accepted input.
 func (m *Manager) validateCreateBudget(q TaskRequest) *apiError {
+	if q.Concurrency > m.maxConcurrency() {
+		return &apiError{Code: "concurrency_cap_exceeded", Message: fmt.Sprintf("请求并发 %d 超过服务器能力 %d，未派发且未自动降级", q.Concurrency, m.maxConcurrency()), Field: "concurrency"}
+	}
 	if len(q.Inputs) > m.c.MaxRequests {
 		return &apiError{Code: "request_budget_exceeded", Message: fmt.Sprintf("输入 %d 条超过服务器请求预算 %d，整批未派发，请减少输入或由管理员调整预算", len(q.Inputs), m.c.MaxRequests), Field: "inputs", Line: m.c.MaxRequests + 1}
 	}

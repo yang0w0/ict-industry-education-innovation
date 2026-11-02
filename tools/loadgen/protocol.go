@@ -50,6 +50,7 @@ type writeStatConn struct{ net.Conn }
 //   - 内核 accept 队列驻留时间的直接测量；
 //   - 内核排队的直接测量；
 //   - 严格非负的时长。
+//
 // 原因：取样点是 DialContext 成功返回**之后**，此时服务端可能早已
 // Accept 完这条连接，差值因此可以为负；而且两侧取样分处两个进程，
 // 墙钟不具备同进程单调时间间隔的保证。
@@ -204,7 +205,7 @@ func cancelledTraceSample(cfg Config, spec reqSpec) Sample {
 		LengthTier: spec.LengthTier, MaxTokens: spec.MaxTokens, IntentID: spec.Pick.IntentID,
 		ExpectedL3Hit: spec.Pick.ExpectedL3Hit, ExpectedAnswerID: spec.Pick.ExpectedAnswerID,
 		RewriteKind: spec.Pick.RewriteKind, Mutation: spec.Pick.Mutation, ChangedSlots: spec.Pick.ChangedSlots,
-		WorkerIndex: spec.WorkerIndex,
+		WorkerIndex:  spec.WorkerIndex,
 		RequestState: "not_dispatched_cancelled", Error: "run cancelled before dispatch", InFlight: true,
 		ClientTPOTState: "missing", GenerationState: "missing"}
 }
@@ -269,6 +270,11 @@ func prepareProtocol(cfg *Config, recs []TraceRecord) error {
 	p["timing_start"] = "actual execution before body construction and connection acquisition"
 	p["client_output_unit"] = "backend usage.completion_tokens; tokenizer qualification not inferred"
 	p["generation_output_unit"] = "mock_output_work_unit only"
+	if cfg.TokenObservationProfile == verifiedTokenProfile {
+		p["token_observation_profile"] = cfg.TokenObservationProfile
+		p["logprobs_request_enabled"] = true
+		p["token_timing_basis"] = "content_event_receive_estimate"
+	}
 	traceSemanticHash, err := hashTraceRecords(recs)
 	if err != nil {
 		return err

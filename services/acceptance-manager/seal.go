@@ -51,9 +51,14 @@ func (m *Manager) auditSidecars(j *job) []string {
 		Model         string `json:"model"`
 		BaseURL       string `json:"base_url"`
 		ExecutableSHA string `json:"executable_sha256"`
+		TokenProfile  string `json:"token_observation_profile"`
+		Logprobs      bool   `json:"logprobs_request_enabled"`
 	}
 	if e := readJSONFile(m.taskPath(j.id, "requests.csv.manifest.json"), &manifest); e != nil || manifest.Schema != "loadgen_m14_v2" || manifest.RunID != j.runID || manifest.Model != m.tasks[j.id].Model || manifest.BaseURL != m.c.GatewayURL || manifest.ExecutableSHA != hashFile(m.c.LoadgenPath) {
 		out = append(out, "manifest_identity_mismatch")
+	}
+	if normalizedTokenProfile(manifest.TokenProfile) != normalizedTokenProfile(j.tokenProfile) || manifest.Logprobs != (j.tokenProfile == tokenObservationProfileVerified) {
+		out = append(out, "manifest_token_profile_mismatch")
 	}
 	if m.tasks[j.id].Mode == "mock" {
 		out = append(out, m.auditResponseEvidence(j)...)

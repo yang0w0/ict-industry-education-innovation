@@ -19,6 +19,7 @@
   "server_mode": "shared",
   "resource_manifest": "/etc/routecache-acceptance/resource.json",
   "max_requests": 10000,
+  "max_concurrency": 200,
   "max_trace_bytes": 67108864,
   "max_task_bytes": 536870912,
   "max_history": 1000,
@@ -49,7 +50,9 @@ Mock API 使用完整 `mock_config` 对象，字段名为 `preset,seed,prefill_m
 
 输入条数不能超过安装的请求预算；预算 10 收到 11 条会整体返回 400，不创建 trace/资源锁/子进程，不增大预算或丢弃第 11 条。回放源计划若超过当前预算，同样整体拒绝且保留源文件。图点恢复可用 `after_sequence`，序列范围、截窗及未知历史均由服务端返回；历史文件读取同时受 4 MiB 与 3600 点限制。缺口用显式标记保留，不能用零值补曲线。
 
-原始输入、SSE 响应、CSV 和逐事件归档属于私有证据；只有鉴权用户可从白名单下载。JSON report 是单独的脱敏报告。TPOT 尚无可靠 tokenizer 来源，因此展示生成窗口；Mock decode 的单位是 ms/work_unit。SSE data 事件数不能表示输出 token 数。
+原始输入、SSE 响应、CSV 和逐事件归档属于私有证据；只有鉴权用户可从白名单下载。JSON report 是单独的脱敏报告。未知模型 profile 默认 off，TPOT 不可用并展示生成窗口；仅服务端已登记 `visible-logprobs-bytes-v1` 的模型会显式请求 logprobs，并逐请求核对 usage=N、真实 token bytes 的范围/长度/hash 与可见内容完全一致后给出 TPOT。数值仍是内容接收分块时序估算，不是逐 token 精确时延；不支持、缺失、reasoning/tool/audio、多 choice、计数矛盾、单 token/单内容事件都保留明确原因，不自动重发请求。Mock decode 的单位是 ms/work_unit，SSE data 事件数不能表示 token 数。
+
+`max_concurrency` 缺省 200，新 dedicated 安装可明确设置 300；客户端服从 health 能力，旧服务缺字段时回退 200。并发 300 不提高网关准入、排队或 Mock 默认 max inflight=200，因此真实过载应保留 503/失败，而不是修改后端阈值消除失败。实际在途从 HTTP 区间统计，不用 worker 配置值代替。真实 L3 命中只来自明确 `cache_layer=L3`，累计/滚动 `cache_hits_by_layer` 与 unknown_layer_hits 分开。
 
 模型发现失败可手动填写 ID。所有推理验证及性能请求经过独立网关，认证代理在服务端注入上游 key；此代理本身包含在端到端路径中。网关 `/admin/models` 为运行时临时注册，manager 重启后将真实连接降为待验证；网关重启后需重新接入验证。未连接模型时显示待配置。
 

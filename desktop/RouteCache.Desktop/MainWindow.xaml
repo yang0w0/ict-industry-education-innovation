@@ -12,7 +12,8 @@
         <Button Content="04　实时面板" Style="{StaticResource Nav}" Command="{Binding NavigateCommand}" CommandParameter="dashboard" AutomationProperties.AutomationId="DashboardButton"/>
         <Button Content="05　请求链路" Style="{StaticResource Nav}" Command="{Binding NavigateCommand}" CommandParameter="requests"/>
         <Button Content="06　历史结果" Style="{StaticResource Nav}" Command="{Binding HistoryCommand}" AutomationProperties.AutomationId="HistoryButton"/>
-        <Button Content="07　模型接入" Style="{StaticResource Nav}" Command="{Binding NavigateCommand}" CommandParameter="models"/>
+        <Button Content="07　服务器本地模型" Style="{StaticResource Nav}" Command="{Binding NavigateCommand}" CommandParameter="models"/>
+        <Button Content="08　标准批准与准入" Style="{StaticResource Nav}" Command="{Binding NavigateCommand}" CommandParameter="standard"/>
         <Button Content="　　指标说明" Style="{StaticResource Nav}" Command="{Binding NavigateCommand}" CommandParameter="metrics"/>
       </StackPanel>
     </DockPanel></Border>
@@ -54,8 +55,8 @@
                 <StackPanel Grid.Column="2"><TextBlock Text="测试类型" Style="{StaticResource Label}"/><ComboBox ItemsSource="{Binding Kinds}" SelectedItem="{Binding SelectedKind}" DisplayMemberPath="Label" AutomationProperties.AutomationId="KindSelect"/><TextBlock Text="{Binding AdmissionDescription}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,8,0,0"/></StackPanel>
               </Grid>
               <Grid Margin="0,7,0,0" IsEnabled="{Binding ConfigurationEnabled}"><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                <StackPanel><TextBlock Text="模型" Style="{StaticResource Label}"/><ComboBox ItemsSource="{Binding ModelChoices}" SelectedItem="{Binding SelectedModel}" DisplayMemberPath="Display" AutomationProperties.AutomationId="ModelSelect"/><Button Content="刷新模型列表" Command="{Binding RefreshModelsCommand}" Margin="0,8,0,0" HorizontalAlignment="Left"/></StackPanel>
-                <StackPanel Grid.Column="2"><TextBlock Text="并发度 · 路" Style="{StaticResource Label}"/><TextBox Text="{Binding Concurrency, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="Concurrency"/><TextBlock Text="整数 1–200" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,7,0,0"/></StackPanel>
+                <StackPanel><TextBlock Text="模型" Style="{StaticResource Label}"/><ComboBox ItemsSource="{Binding ModelChoices}" SelectedItem="{Binding SelectedModel}" DisplayMemberPath="Display" AutomationProperties.AutomationId="ModelSelect"/><Button Content="刷新模型列表" Command="{Binding RefreshModelsCommand}" Margin="0,8,0,0" HorizontalAlignment="Left"/><TextBlock Text="{Binding TokenObservationSummary}" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/></StackPanel>
+                <StackPanel Grid.Column="2"><TextBlock Text="并发度 · 路" Style="{StaticResource Label}"/><TextBox Text="{Binding Concurrency, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="Concurrency"/><TextBlock Text="{Binding ConcurrencyHint}" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,7,0,0"/></StackPanel>
                 <StackPanel Grid.Column="4"><TextBlock Text="持续时间 · 秒" Style="{StaticResource Label}"/><TextBox Text="{Binding Duration, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="DurationSeconds"/><TextBlock Text="整数 1–3600" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,7,0,0"/></StackPanel>
               </Grid>
             </StackPanel></Border>
@@ -130,6 +131,8 @@
               <Border Style="{StaticResource Card}" Margin="0,0,0,12"><StackPanel><TextBlock Text="成功 / 失败 / 未完成" Foreground="{StaticResource Muted}"/><TextBlock Text="{Binding CountSummary}" FontSize="23" FontWeight="SemiBold" Margin="0,12,0,8"/><TextBlock Text="{Binding MetricScope}" FontSize="11" Foreground="{StaticResource Muted}"/></StackPanel></Border>
             </UniformGrid>
             <TextBlock Text="{Binding MockDecodeSummary}" Foreground="{StaticResource Muted}" Margin="0,0,0,8"/>
+            <TextBlock Text="{Binding TokenObservationSummary}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,8"/>
+            <TextBlock Text="{Binding CacheLayerSummary}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,8"/>
             <TextBlock Text="{Binding RepeatSummary}" Foreground="{StaticResource Muted}" Margin="0,0,0,16"/>
             <TextBlock Text="{Binding ReportAssessment}" Foreground="{StaticResource Muted}" Margin="0,0,0,16"/>
             <TextBlock Text="{Binding ChartContinuity}" Foreground="#94601C" Margin="0,0,0,16" AutomationProperties.AutomationId="ChartContinuity"/>
@@ -148,9 +151,58 @@
             <TextBlock Text="回放选中已关闭任务的实际观测，不发送请求，源任务失败或无效状态继续保留。配置复用读取完整原输入与参数，开始时创建全新身份。可导出只代表有结果报告，诊断报告不代表 sealed / audit 通过。" Foreground="{StaticResource Muted}"/>
           </StackPanel>
         </ScrollViewer>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=standard}">
+          <StackPanel><TextBlock Text="标准批准与准入" Style="{StaticResource Title}"/><TextBlock Text="批准包是完整的本地 UTF-8 JSON 文件；不会读取服务器任意路径、生成批准或使用私钥。" Style="{StaticResource Subtitle}"/>
+            <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="{Binding Standard.ExecutionNotice}" Foreground="#94601C"/><TextBlock Text="{Binding Standard.CapabilitySummary}" Margin="0,14,0,14"/>
+              <WrapPanel><Button Content="刷新准入能力与材料" Command="{Binding Standard.RefreshCommand}"/><Button Content="导入完整批准包" Click="ImportStandard_Click" IsEnabled="{Binding Standard.ImportEnabled}" AutomationProperties.AutomationId="ImportStandardButton"/></WrapPanel>
+              <TextBlock Text="{Binding Standard.Message}" Foreground="#086E81" Margin="0,12,0,0"/>
+            </StackPanel></Border>
+            <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="已导入材料" FontSize="17" FontWeight="SemiBold"/><DataGrid ItemsSource="{Binding Standard.Approvals}" SelectedItem="{Binding Standard.SelectedApproval}" Height="150" Margin="0,14,0,0" AutomationProperties.AutomationId="StandardApprovalsGrid"><DataGrid.Columns><DataGridTextColumn Header="材料身份" Binding="{Binding Id}" Width="*"/><DataGridTextColumn Header="服务器验证状态" Binding="{Binding StateLabel}" Width="310"/></DataGrid.Columns></DataGrid>
+              <TextBlock Text="已确认 · confirmed" FontWeight="SemiBold" Margin="0,18,0,8"/><TextBlock Text="{Binding Standard.Confirmed}"/>
+              <TextBlock Text="暂定 / 待确认 · tentative" FontWeight="SemiBold" Margin="0,18,0,8"/><TextBlock Text="{Binding Standard.Tentative}"/>
+              <TextBlock Text="阻塞项 · blockers" Foreground="#94601C" FontWeight="SemiBold" Margin="0,18,0,8"/><TextBlock Text="{Binding Standard.Blockers}" Foreground="#94601C"/>
+              <Expander Header="批准窗口原始字段 · 只读预览" Margin="0,18,0,0"><TextBox Text="{Binding Standard.WindowDetails, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" MaxHeight="260" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/></Expander>
+            </StackPanel></Border>
+          </StackPanel>
+        </ScrollViewer>
         <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=models}">
-          <StackPanel MaxWidth="900" HorizontalAlignment="Left"><TextBlock Text="模型接入" Style="{StaticResource Title}"/><TextBlock Text="发现、配置默认路由，再经网关验证流式响应。" Style="{StaticResource Subtitle}"/>
-            <Border Style="{StaticResource Card}" MinWidth="650"><StackPanel><TextBlock Text="{Binding ModelCapability}" Foreground="{StaticResource Muted}"/>
+          <StackPanel><TextBlock Text="服务器本地模型" Style="{StaticResource Title}"/><TextBlock Text="识别服务器权重，选择用途与运行引擎，启动后验证健康及网关。目录与硬件均属于服务器。" Style="{StaticResource Subtitle}"/>
+            <Border Style="{StaticResource Card}"><StackPanel><DockPanel><Button Content="刷新硬件与登记记录" Command="{Binding LocalModels.RefreshCommand}" DockPanel.Dock="Right" HorizontalAlignment="Right" AutomationProperties.AutomationId="RefreshLocalModelsButton"/><TextBlock Text="服务器硬件与引擎" FontSize="17" FontWeight="SemiBold"/></DockPanel>
+              <TextBlock Text="{Binding LocalModels.HardwareSummary}" Margin="0,14,0,0"/><Expander Header="GPU、检测限制及服务器说明" Margin="0,12,0,0"><TextBlock Text="{Binding LocalModels.HardwareDetails}" Foreground="{StaticResource Muted}"/></Expander>
+              <TextBlock Text="扫描不等于就绪。不会自动下载大模型、安装 GPU 驱动或改变已有模型环境。" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,14,0,0"/>
+            </StackPanel></Border>
+            <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="扫描服务器模型目录" FontSize="17" FontWeight="SemiBold"/>
+              <StackPanel IsEnabled="{Binding LocalModels.Editable}"><TextBlock Text="服务器允许的模型根目录 · 可填写" Style="{StaticResource Label}"/><ComboBox ItemsSource="{Binding LocalModels.ModelRoots}" Text="{Binding LocalModels.Root, UpdateSourceTrigger=PropertyChanged}" IsEditable="True" AutomationProperties.AutomationId="LocalModelRoot"/>
+                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <StackPanel><TextBlock Text="候选上限 · 1–64" Style="{StaticResource Label}"/><TextBox Text="{Binding LocalModels.ScanLimit, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+                  <StackPanel Grid.Column="2"><TextBlock Text="目录深度 · 0–3" Style="{StaticResource Label}"/><TextBox Text="{Binding LocalModels.ScanDepth, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+                  <Button Grid.Column="4" Content="扫描权重" Command="{Binding LocalModels.ScanCommand}" VerticalAlignment="Bottom" Margin="0" AutomationProperties.AutomationId="ScanLocalModelsButton"/>
+                </Grid>
+              </StackPanel><TextBlock Text="{Binding LocalModels.ScanSummary}" Margin="0,14,0,10" Foreground="{StaticResource Muted}"/>
+              <DataGrid ItemsSource="{Binding LocalModels.Candidates}" SelectedItem="{Binding LocalModels.SelectedCandidate}" IsEnabled="{Binding LocalModels.Editable}" Height="180" AutomationProperties.AutomationId="LocalModelCandidates"><DataGrid.Columns>
+                <DataGridTextColumn Header="权重" Binding="{Binding Name}" Width="*"/><DataGridTextColumn Header="格式" Binding="{Binding Format}" Width="75"/><DataGridTextColumn Header="架构" Binding="{Binding Architecture}" Width="100"/><DataGridTextColumn Header="量化" Binding="{Binding Quantization}" Width="85"/><DataGridTextColumn Header="支持情况" Binding="{Binding SupportLabel}" Width="200"/>
+              </DataGrid.Columns></DataGrid>
+              <TextBlock Text="{Binding LocalModels.CandidateDetails}" Margin="0,14,0,0" Foreground="{StaticResource Muted}"/>
+              <Expander Header="登记所选权重 · 不自动启动" Margin="0,16,0,0"><StackPanel IsEnabled="{Binding LocalModels.Editable}">
+                <TextBlock Text="显示名称" Style="{StaticResource Label}"/><TextBox Text="{Binding LocalModels.DisplayName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="LocalModelDisplayName"/>
+                <UniformGrid Columns="2"><StackPanel Margin="0,0,16,0"><TextBlock Text="模型用途" Style="{StaticResource Label}"/><ComboBox ItemsSource="{Binding LocalModels.Purposes}" SelectedItem="{Binding LocalModels.SelectedPurpose}" DisplayMemberPath="Label"/></StackPanel><StackPanel><TextBlock Text="服务器运行引擎" Style="{StaticResource Label}"/><ComboBox ItemsSource="{Binding LocalModels.Engines}" SelectedItem="{Binding LocalModels.SelectedEngine}" DisplayMemberPath="Display"/></StackPanel></UniformGrid>
+                <UniformGrid Columns="2"><StackPanel Margin="0,0,16,0"><TextBlock Text="设备 · cpu 或 cuda:编号" Style="{StaticResource Label}"/><TextBox Text="{Binding LocalModels.Device, UpdateSourceTrigger=PropertyChanged}"/></StackPanel><StackPanel><TextBlock Text="上下文长度 · 正整数" Style="{StaticResource Label}"/><TextBox Text="{Binding LocalModels.ContextLength, UpdateSourceTrigger=PropertyChanged}"/></StackPanel></UniformGrid>
+                <TextBlock Text="服务器复核格式、架构、用途、内存及引擎能力；硬件或组件不足时展示实际原因。不可用的引擎不能通过修改设备名称绕过。" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,12,0,12"/>
+                <Button Content="仅登记所选权重" Command="{Binding LocalModels.RegisterCommand}" Style="{StaticResource Primary}" HorizontalAlignment="Left" AutomationProperties.AutomationId="RegisterLocalModelButton"/>
+              </StackPanel></Expander>
+            </StackPanel></Border>
+            <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="已登记模型与运行状态" FontSize="17" FontWeight="SemiBold"/>
+              <DataGrid ItemsSource="{Binding LocalModels.Records}" SelectedItem="{Binding LocalModels.SelectedRecord}" Height="190" Margin="0,14,0,0" AutomationProperties.AutomationId="LocalModelRecords"><DataGrid.Columns>
+                <DataGridTextColumn Header="模型" Binding="{Binding DisplayName}" Width="*"/><DataGridTextColumn Header="用途" Binding="{Binding Purpose}" Width="90"/><DataGridTextColumn Header="实际状态" Binding="{Binding StatusLabel}" Width="220"/><DataGridTextColumn Header="设备" Binding="{Binding Device}" Width="90"/>
+              </DataGrid.Columns></DataGrid>
+              <TextBlock Text="{Binding LocalModels.RecordDetails}" Margin="0,14,0,12" Foreground="{StaticResource Muted}"/>
+              <WrapPanel><Button Content="启动并验证" Command="{Binding LocalModels.StartCommand}" AutomationProperties.AutomationId="StartLocalModelButton"/><Button Content="停止模型" Command="{Binding LocalModels.StopCommand}"/><Button Content="移除登记 · 保留权重" Command="{Binding LocalModels.RemoveCommand}"/><Button Content="读取下一段日志" Command="{Binding LocalModels.LogsCommand}"/></WrapPanel>
+              <TextBlock Text="测试活动或创建未确认期间，禁止扫描、登记、启动、停止及移除模型。进程运行时须先停止才能移除登记，移除不会删除权重文件。" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,10,0,10"/>
+              <Expander Header="服务端运行日志 · 有界末段"><TextBox Text="{Binding LocalModels.Logs, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" MaxHeight="220" VerticalScrollBarVisibility="Auto"/></Expander>
+              <TextBlock Text="{Binding LocalModels.Status}" Margin="0,14,0,0" Foreground="#086E81"/>
+            </StackPanel></Border>
+            <Expander Header="可选：连接已有模型 HTTP 服务（Base URL / API Key）" Margin="0,0,0,18">
+            <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="{Binding ModelCapability}" Foreground="{StaticResource Muted}"/>
               <StackPanel IsEnabled="{Binding CanConfigureModel}"><TextBlock Text="模型服务 Base URL" Style="{StaticResource Label}"/><TextBox Text="{Binding ModelBaseUrl, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="ModelBaseUrl"/>
                 <TextBlock Text="认证信息 · 仅提交至服务器" Style="{StaticResource Label}"/><PasswordBox x:Name="ModelApiKey" AutomationProperties.AutomationId="ModelApiKey"/><TextBlock Text="填写一次即可发现、选择并验证；服务器临时认证会话有效 10 分钟。提交后输入框清空，密钥不保存在桌面。会话过期或更换地址后重新填写；新填凭据会覆盖临时会话。" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,8,0,0"/>
                 <WrapPanel Margin="0,16,0,0"><Button Content="发现模型" Click="Discover_Click"/></WrapPanel>
@@ -158,7 +210,7 @@
                 <TextBlock Text="明确模型 ID · 可手动填写" Style="{StaticResource Label}"/><TextBox Text="{Binding ManualModelId, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.AutomationId="ManualModelId"/>
                 <Button Content="配置默认路由并验证接入" Click="Register_Click" Style="{StaticResource Primary}" Margin="0,20,0,0" HorizontalAlignment="Left" AutomationProperties.AutomationId="RegisterModelButton"/>
               </StackPanel><TextBlock Text="{Binding ModelMessage}" Margin="0,20,0,0" Foreground="#086E81"/>
-            </StackPanel></Border>
+            </StackPanel></Border></Expander>
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=requests}">

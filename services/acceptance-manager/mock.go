@@ -54,7 +54,7 @@ func (c MockConfig) args(addr, model, node string) []string {
 
 func (m *Manager) startMock(j *job, q TaskRequest) error {
 	resource := m.resource
-	if resource == nil || resource.Mode != "mock" || q.Mock == nil {
+	if !m.resourceAllows("mock") || q.Mock == nil {
 		return errors.New("Mock resource unavailable")
 	}
 	u, e := url.Parse(resource.MockURL)
@@ -71,8 +71,10 @@ func (m *Manager) startMock(j *job, q TaskRequest) error {
 	if e != nil {
 		return e
 	}
-	cmd := exec.Command(resource.MockPath, q.Mock.args(u.Host, resource.MockModel, "acceptance-"+j.id)...)
-	cmd.Stdout = io.Discard
+	cmd := exec.Command(resource.MockPath, q.Mock.args(u.Host, resource.MockModel, "acceptance-mock-"+j.id)...)
+	// M13 emits mock_request_stages on stdout. Preserve both streams in the
+	// task-owned diagnostic file; request detail matches the actual request ID.
+	cmd.Stdout = log
 	cmd.Stderr = log
 	cmd.Dir = m.taskPath(j.id, "")
 	if e = cmd.Start(); e != nil {
@@ -120,7 +122,7 @@ func (m *Manager) startMock(j *job, q TaskRequest) error {
 							Node    string `json:"node_id"`
 							Model   string `json:"model_name"`
 						}
-						if json.Unmarshal(b, &actual) != nil || actual.Version != version || actual.Seed != q.Mock.Seed || actual.Node != "acceptance-"+j.id || actual.Model != resource.MockModel {
+						if json.Unmarshal(b, &actual) != nil || actual.Version != version || actual.Seed != q.Mock.Seed || actual.Node != "acceptance-mock-"+j.id || actual.Model != resource.MockModel {
 							return errors.New("Mock identity, seed or version mismatch")
 						}
 					}

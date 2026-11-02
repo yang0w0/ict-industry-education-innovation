@@ -29,7 +29,7 @@
 | `GET /tasks/{id}/report` | 仅封存成功后可下载；脱敏 JSON，不含 prompts/key。`finalized` 不等同正式性能 PASS。 |
 | `GET /tasks/{id}/artifacts/{filename}` | 仅白名单、已关闭 final/failed 文件；完整 CSV、live/lifecycle/presentation、响应归档及索引、计划和 Mock 实际配置。原始归档可能含用户输入，需按私有证据处理。 |
 
-并发整数 1–200，最长发送时间整数 1–3600 秒，输入 1–10000 条，每条 UTF-8 ≤64 KiB，总计 ≤4 MiB；拒绝空记录、无效 Unicode/不配对 surrogate，不静默截断。轨迹固定每轮遍历全部已接受输入，再按原顺序循环到安装的请求预算（默认 10000，最多 100000）；预算与最长时长先到者停止发送并排空。展开轨迹默认上限 64 MiB，不能容纳完整计划时整体拒绝，不跳过输入。
+并发整数 1–300，且不能超过 `health.max_concurrency`；配置缺省 200、新独立安装可显式 300，旧服务无此能力字段时客户端回退 200，绝不将超限请求偷偷降级。此改动不提高网关准入、队列或 Mock 默认承载阈值（Mock 仍 200）。最长发送时间整数 1–3600 秒，输入 1–10000 条，每条 UTF-8 ≤64 KiB，总计 ≤4 MiB；拒绝空记录、无效 Unicode/不配对 surrogate，不静默截断。轨迹固定每轮遍历全部已接受输入，再按原顺序循环到安装的请求预算（默认 10000，最多 100000）；预算与最长时长先到者停止发送并排空。展开轨迹默认上限 64 MiB，不能容纳完整计划时整体拒绝，不跳过输入。
 
 新建 custom/mock/real/replay 任务均要求 `len(inputs) <= health.max_requests`。预算 10 收到 11 条时整体返回 HTTP 400 `request_budget_exceeded`，`field=inputs,line=11`，不创建任务目录、输入轨迹、幂等记录、资源锁或子进程；不得把计划预算抬到 11，也不得截断成 10 条。已有幂等键与同一请求仅返回原任务，不因预算变更再次派发。回放还必须核对源 `plan.planned` 不超过当前预算；超过时 HTTP 400、`field=replay_id`，不改源计划或采集数据；源计划无法核对时 `replay_plan_unavailable`，不以缩减样本继续回放。
 
@@ -41,13 +41,21 @@
 
 自定义 `kind=custom` 不生成冻结协议结论；标准 `kind=standard` 缺少批准配对计划、签名、输入与审计协调，一律 `standard_not_admitted`。计划重复率按展开轨迹同文本身份独立记录；实际缓存命中率来自有 HTTP 请求的实际响应状态，二者不互换。
 
-指标使用请求级 nearest-rank 分布，分别计算累计、最近 60 秒与图点区间；P99 不平均，N=0 输出 null。TTFT 从原 loadgen 请求准备起点到首个有效内容；role-only/空事件/心跳不算。generation 为首末有效内容接收差，含分块与传输影响；本版本尚未证明 tokenizer 来源，TPOT 保持 null，不能将 SSE 块数或 Mock 工作单位当 token。Mock decode 明确 `ms/work_unit`。失败样本中确有观测的时延保留，说明在 label 中。成功 RPS、完成 RPS、发起 RPS 分开；错误率分母为完成终态，未完成与未派发另列。实际 HTTP 在途由 lifecycle start/terminal 重建。
+指标使用请求级 nearest-rank 分布，分别计算累计、最近 60 秒与图点区间；P99 不平均，N=0 输出 null。TTFT 从原 loadgen 请求准备起点到首个有效内容；role-only/空事件/心跳不算。generation 为首末有效内容接收差，含分块与传输影响。可靠 TPOT 仅在下述已登记的 token 观测 profile 且逐请求证明合格时提供，未知模型默认 null；不能将 SSE 块数或 Mock 工作单位当 token。Mock decode 明确 `ms/work_unit`。失败样本中确有观测的时延保留，说明在 label 中。成功 RPS、完成 RPS、发起 RPS 分开；错误率分母为完成终态，未完成与未派发另列。实际 HTTP 在途由 lifecycle start/terminal 重建；worker 配置 300 不意味着观测在途恒为 300，有限计划小于 worker 数时不得放大计划预算。
+
+模型能力 `token_observation_profile` 默认为 `off`，只有服务端明确登记的 `visible-logprobs-bytes-v1` 模型才能启用。`GET /models` 同时返回 `real_tpot_capable`，表示可尝试该验证，不等于已有合格样本；客户端不能在创建任务时给未知模型加“信任 token”开关。启用后 loadgen 只在这次原请求增加 `logprobs:true`，不因 400/不支持而重发业务请求；该开销记录于 Task/snapshot/plan/report 的实际 profile、plan 的 `logprobs_request_enabled` 与 report 的 `observation_overhead`。
+
+逐请求证明 `token_observation` 包含 `{profile,state,reason,token_count_source,usage_completion_tokens,visible_logprob_tokens,content_bytes,token_bytes,content_sha256,token_bytes_sha256,content_events,first_content_event_tokens,timing_basis,tpot_ms}`。优先以有效的 `usage.completion_tokens` 为 N，要求它与真实生成 token 的 `choices[0].logprobs.content[]` 条目数相等，且每项非空 bytes 均为 0–255 整数、串接字节长度及 SHA256 与实际可见 `delta.content` 完全一致。跨 token 的 UTF-8 字节允许，只验证串接结果；不重新 tokenize 输出文本，不把 SSE 事件数当 N，不保留私密 token/正文到证明 DTO。观测 byte 上限 4 MiB、token 数上限 1048576，达到上限明确 unavailable。
+
+reasoning、tool/function、audio、refusal、prediction、多 choice、缺 usage/logprobs bytes、非法 Unicode/byte、计数冲突、byte 不匹配、Mock 工作单位、缓存回放、不完整流、单 token、单内容事件多 token及不可分辨首末时钟均输出 null 和具体 reason，不将它们混入可靠 TPOT 分布。合格请求计算 `(last_content_elapsed_ns-first_content_elapsed_ns)/1e6/(N-1)`，单位 ms/token；首末时间仍是内容事件接收时间，始终标注 `content_event_receive_estimate`（分块接收时序估算），不能称为逐 token 精确时间戳。M17 再核对证明的 N、hash、时钟及公式，且与 manifest profile/请求开销绑定。累计与滚动 `tpot_unavailable_reasons` 保留未提供原因计数。请求样本数与算法一直可见；少量描述统计不能宣称正式达标。
+
+缓存层级汇总为累计/滚动 `cache_hits_by_layer:{L1,L2,L3}` 与 `unknown_layer_hits`；只统计真实 HIT 响应的明确 `cache_layer`，不得从 HIT 或模型计划推断 L3。Mock 实例 node ID 与自有网关 endpoint ID 统一为 `acceptance-mock-<task_id>`，阶段身份匹配先看真实 request_id，不重标历史旧证据。
 
 `mode=replay` 仅重放已有关闭任务的实际 sample/lifecycle；需 `replay_id` 和同源 model/concurrency/duration/inputs。创建新 ID，无 gateway/Mock/loadgen 进程，不提升原失败任务的验收状态。缺少真实采集记录时不可回放，不生成随机数据。
 
 独立 Mock 每任务持租约后启动子进程，固定 loopback URL 已由独立安装器登记。占用端口时拒绝，不接管旧监听者。显式 seed、四预设及实际配置、二进制哈希、输入身份留存；启动后的 `/admin/status` 核对 seed、版本、node ID、model ID。高级参数均映射现有 Mock flags，不用伪造 429/503 替代容量退化。四预设名称及精确范围见服务 README。
 
-配置为 `-config <absolute JSON>`：`listen,data_dir,management_token_file,gateway_url,gateway_key_file,gateway_admin_key_file,loadgen_path,server_mode,resource_manifest,connector_url,max_requests,max_trace_bytes,max_history,max_subscribers,request_timeout_seconds,drain_seconds,max_task_bytes`。默认 shared 禁止真实/Mock 负载及接入探测。dedicated 要求安装器的 `dedicated-installed-v1` 资源清单：`resource_id,gateway_url,mode,lease_path`，Mock 另含 `mock_path,mock_url,mock_model`。
+配置为 `-config <absolute JSON>`：`listen,data_dir,management_token_file,gateway_url,gateway_key_file,gateway_admin_key_file,loadgen_path,server_mode,resource_manifest,connector_url,max_requests,max_trace_bytes,max_history,max_subscribers,request_timeout_seconds,drain_seconds,max_task_bytes,max_concurrency,local_model_roots,local_engine_manifest,local_port_start,local_port_end,standard_trusted_keys_file`。本地引擎专属端口缺省 19500–19599；对应管理器只在任务及探测排空后停止自己持有的子进程。默认 shared 禁止真实/Mock 负载及接入探测。dedicated 要求安装器的 `dedicated-installed-v1` 资源清单：`resource_id,gateway_url,mode,lease_path`，mode 可为 real/mock/hybrid；hybrid 明确允许同一自有网关中的 real 与 Mock，仍共用单资源租约且不得与任务并发探测。mock/hybrid 另含 `mock_path,mock_url,mock_model`。
 
 管理进程持 data-dir OS 独占锁；任务/探测持资源 OS 独占锁与 `lease_path + ".json"` 持久标记。创建任务前检查既有标记，运行前验证独立网关管理凭据。异常重启将活动任务置 interrupted，保留资源标记，不推断完成或自动释放。SIGINT/SIGTERM 请求所有本管理层任务停止发送并有限等待排空；超时遗留标记要求人工核对，绝不操作不归属的进程。卸载和升级应拒绝活动任务及遗留标记，不能删除正在使用的 lock 文件。
 
@@ -63,6 +71,26 @@ M5 连接器健康探测 `GET /connectors/<id>/health` 只确认已知本地转�
 
 最终审计交叉核对 FINALIZED、control sidecar、summary、manifest、CSV/live/lifecycle/diagnostics；Mock 另核对响应归档与索引关闭状态、计数、文件 SHA256、逐实体 SHA256/长度及身份。loadgen 退出 0/1/2/3 分别为 completed/completed_with_failures/aborted/drain_timeout，只要完整归账均可封存自定义结果；4、强杀、未知或缺账不得冒称通过。已退出且成功写盘的失败诊断报告允许导出，但 `accounting_sealed=false`、`formal_acceptance=false`、`performance_valid=false`、`unknown_requests=null`，仅 `last_observed_unfinished` 保存观测下界。审计失败保留资源 marker 等待人工核对，不能自动开始下一轮。
 
+### 本地模型安装与操作
+
+`local_engine_manifest` 是服务器上的绝对 JSON 路径，不含密钥；路径字段相对该清单目录解析，权重仍必须位于 `local_model_roots` 批准目录中。当前固定支持 Linux x64 llama.cpp b7626 CPU，不修改系统 Python/CUDA/驱动。最小清单如下，SHA256 必须替换为实际引擎二进制摘要；`models` 可空，生成模型由 GGUF 元数据验证，embedding/rerank 用途还要求清单中的实际权重 SHA256 与用途匹配。
+
+```json
+{"schema":"routecache_inference_engine_v1","engine":{"name":"llama.cpp","version":"b7626","platform":"linux-x64","path":"bin/llama-server","sha256":"<64 lowercase hex>","runtime_search_path":"lib","formats":["gguf"],"purposes":["generation"],"gpu_included":false},"models":[]}
+```
+
+`GET /local-models/hardware` 返回 os/architecture/cpu/memory/gpus/gpu_detection/supported_engines/model_roots；GPU 检测只读，未支持的设备明确拒绝。`POST /local-models/scan` 输入 `{root,limit:64,max_depth:3}`，最多 2048 项、64 候选、3 层，跳过符号链接，GGUF 元数据最多读 8 MiB，HF config 最多 256 KiB；返回 `{items,errors,truncated,scanned_entries,message}`。候选字段 `{id,path,name,format,architecture,quantization,purposes,supported,reason,state,bytes}`；发现/登记不代表已经加载。
+
+`POST /local-models/register` 输入 `{candidate_id,path,display_name,purpose:"generation",device:"cpu",context_length:2048,engine_id:"llama-cpu"}`，返回 201 record；同路径/用途已登记返回原 record。`GET /local-models` 返回 `{items,model_roots,engines}`；`GET /local-models/{id}` 查询同一 record。record 包含 `{id,model_id,display_name,path,purpose,format,architecture,quantization,state,error_code,error_message,model_sha256,engine_id,engine_version,device,context_length,pid,registered,process_started,healthy,gateway_verified,internal_port,progress,updated_at}`。
+
+`POST /local-models/{id}/start` 无正文，202 表示异步加载已接收，重复加载返回已有 record；查询 state 依次可见 loading/process_started/healthy/gateway_verifying/ready 或 error。所属进程健康、网关注册拓扑回读、endpoint healthy、经网关实际 SSE 有内容且 DONE 完整结束，全部满足才 `ready/gateway_verified=true`。推理进程使用专用 loopback 端口及固定 `--alias <model_id> --ctx-size <context_length> --threads 2 --parallel 1 --n-gpu-layers 0 --no-webui`；最多 180 秒加载，CPU 内存预算不足拒绝。缓存版本随加载身份变化，不使用旧缓存证明新进程可用。
+
+`POST /local-models/{id}/stop` 仅停止本管理器所属子进程，200 返回 stopped record，保留权重；任务/加载/探测活动时 409，未知旧 PID 不接管。`DELETE /local-models/{id}` 204 仅移除登记，禁止删除权重、在用或归属未知实例；`GET /local-models/{id}/logs?cursor=N` 返回 `{lines:[{sequence,text}],next_cursor,truncated}`，有界诊断不作为性能依据。异常重启归属未恢复时 interrupted；不得自动按旧 PID 杀进程。
+
+### 标准准入检查点
+
+`GET /standard/capabilities` 返回 `{signature_scheme:"Ed25519",approval_schema:"routecache-standard-approval-v1",import_supported,start_enabled,trusted_key_ids,confirmed,tentative,blockers}`；`GET /standard/approvals` 返回 `{items,next_cursor}`。当前无受信 runner/完整签名准入时 `start_enabled=false`，所有导入/执行请求 409 `standard_not_admitted`。不能降级创建 custom 任务，verified 材料也不能作为正式 PASS。
+
 ## 禁止事项
 
 - 不占用或探测原压测模型、GPU、向量库、端口；不修改其协议、签名、账本、证据与运行文件。
@@ -75,6 +103,8 @@ M5 连接器健康探测 `GET /connectors/<id>/health` 只确认已知本地转�
 
 | 日期 | 内容 |
 | --- | --- |
+| 2026-11-02 | 修复 Mock 阶段 stdout 被丢弃导致真实冷请求无法关联；保留 stdout/stderr 及原 request ID，不修改冷样本断言。补齐标准 fail-closed 路由解除 WIP 编译缺口、修复本地连接器 ID，并补充本地引擎安装/生命周期契约与 TPOT 首内容事件验证。 |
 | 2026-11-02 | 新增独立管理模块、鉴权 API、持久幂等任务、OS 资源租约、现有 loadgen 编排、1 Hz 聚合、真实采集回放、每任务独立 Mock、模型发现与手动网关流式验证、封存及受控证据下载。源码静态检查完成不代表运行验证；实际运行需独立 CI/机器安全窗口。 |
 | 2026-11-02 | 修复新任务输入条数隐式抬高请求预算；回放同时核对源计划与当前预算且不改源证据。新增有界图点恢复序列、保留范围与真实缺口标识，历史文件字节数/点数双重受限；针对性测试仅写入，执行结果必须由隔离 CI 提供。 |
 | 2026-11-02 | 修复真实 CI 发现的网关模型管理 JSON 字段适配：POST 使用实际 Go 导出字段名，Mock/真实接入均追加拓扑回读强检，防止 backend model 与每任务 cache revision 静默丢失。保持原 Go 配置与冻结核心 POST 行为；M11 仅追加 cache_revision 观测由所属模块收口。 |
+| 2026-11-02 | 新独立候选实现能力协商至 300、保留旧缺省 200；增加默认关闭的受控 usage/logprobs byte 证明与条件真实 TPOT、明确分块时序估算及不可用原因、真实缓存层级统计，并接入本地引擎/标准只读模块路由。源码及测试待下一隔离 CI，不追溯修改旧 CI/evidence 结论。 |

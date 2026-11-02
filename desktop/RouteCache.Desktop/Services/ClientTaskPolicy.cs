@@ -5,6 +5,10 @@ namespace RouteCache.Desktop.Services;
 
 public static class ClientTaskPolicy
 {
+    public static int ConcurrencyLimit(int advertised) => advertised <= 0 ? 200 : Math.Min(advertised, 300);
+    public static bool HasReliableTpot(Snapshot? snapshot, MetricSet? metrics) => snapshot?.Mode is "real" or "replay" &&
+        snapshot.TokenObservationProfile == "visible-logprobs-bytes-v1" && metrics?.Tpot?.Samples > 0 &&
+        metrics.Tpot.P99Ms is double p99 && double.IsFinite(p99) && p99 >= 0;
     public static void ValidateInputBudget(int count, long? maximum)
     {
         if (maximum is > 0 && count > maximum.Value)
@@ -21,10 +25,31 @@ public static class ClientTaskPolicy
 
     public static bool IsClosedReplaySource(TaskInfo? task) => task is not null && task.Mode != "replay" && (task.State is "finalized" or "failed");
 
+    public static bool IsUiScenarioReportValid(ReportValidity report)
+    {
+        if (report.AccountingSealed != true || report.DiagnosticReport != false || report.AuditErrors is not { Count: 0 } || report.UnknownRequests != 0 ||
+            report.Control is not { State: "FINALIZED", AccountingComplete: true, OutputsFlushed: true, ControlAccepted: true,
+                DrainTimedOut: false, GrantedAfterStop: 0, Errors.Count: 0, Planned: > 0, NotDispatched: >= 0, Granted: > 0, TerminalCount: > 0, Terminals: not null } control)
+            return false;
+        if (control.Planned.Value - control.NotDispatched.Value != control.Granted.Value || control.Granted != control.TerminalCount ||
+            control.Terminals.Values.Any(count => count < 0) || control.Terminals.Values.Sum(count => (decimal)count) != control.Granted.Value)
+            return false;
+        return control.Outcome == "aborted" && report.PerformanceValid == false && control.PerformanceValid == false ||
+            control.Outcome == "completed" && report.PerformanceValid == true && control.PerformanceValid == true;
+    }
+
     public static string DescribeReport(ReportValidity report)
     {
         static string Flag(bool? value) => value is null ? "未提供" : value.Value ? "true" : "false";
-        string scope = report.DiagnosticReport == true || report.AccountingSealed == false || report.PerformanceValid == false ? "诊断结果 · 未通过封存或有效性检查" : report.AccountingSealed == true && report.PerformanceValid == true ? "本次请求归账与有效性检查通过" : "报告有效性字段未齐全";
+        string scope = report.DiagnosticReport == true || report.AccountingSealed == false || report.AuditErrors is { Count: > 0 } || report.UnknownRequests is > 0 || report.Control?.Errors is { Count: > 0 }
+            ? "诊断结果 · 归账未封存或仍有审计问题"
+            : report.AccountingSealed == true && report.Control is { Outcome: "aborted", AccountingComplete: true }
+            ? "已停止并完整归账；性能窗口未完成，不形成正式性能结论"
+            : report.AccountingSealed == true && report.Control is { Outcome: "drain_timeout", AccountingComplete: true }
+            ? "排空超时结果已完整归账；性能有效性未通过，失败分母保留"
+            : report.AccountingSealed == true && report.PerformanceValid == false
+            ? "归账已封存；本次性能有效性未通过，不形成正式性能结论"
+            : report.AccountingSealed == true && report.PerformanceValid == true ? "本次请求归账与有效性检查通过" : "报告有效性字段未齐全";
         return $"{scope}；accounting_sealed={Flag(report.AccountingSealed)}，performance_valid={Flag(report.PerformanceValid)}，diagnostic_report={Flag(report.DiagnosticReport)}，未知请求 {report.UnknownRequests?.ToString("N0") ?? "未提供"}，审计问题 {report.AuditErrors?.Count.ToString() ?? "未提供"}。均不代表冻结协议的正式性能 PASS。";
     }
 

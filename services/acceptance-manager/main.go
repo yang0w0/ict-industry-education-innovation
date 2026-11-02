@@ -24,23 +24,29 @@ import (
 const version = "0.2.0"
 
 type Config struct {
-	Listen                string `json:"listen"`
-	DataDir               string `json:"data_dir"`
-	ManagementTokenFile   string `json:"management_token_file"`
-	GatewayURL            string `json:"gateway_url"`
-	GatewayKeyFile        string `json:"gateway_key_file"`
-	GatewayAdminKeyFile   string `json:"gateway_admin_key_file"`
-	LoadgenPath           string `json:"loadgen_path"`
-	ServerMode            string `json:"server_mode"`
-	ResourceManifest      string `json:"resource_manifest"`
-	ConnectorURL          string `json:"connector_url"`
-	MaxRequests           int    `json:"max_requests"`
-	MaxTraceBytes         int64  `json:"max_trace_bytes"`
-	MaxHistory            int    `json:"max_history"`
-	MaxSubscribers        int    `json:"max_subscribers"`
-	RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
-	DrainSeconds          int    `json:"drain_seconds"`
-	MaxTaskBytes          int64  `json:"max_task_bytes"`
+	Listen                  string   `json:"listen"`
+	DataDir                 string   `json:"data_dir"`
+	ManagementTokenFile     string   `json:"management_token_file"`
+	GatewayURL              string   `json:"gateway_url"`
+	GatewayKeyFile          string   `json:"gateway_key_file"`
+	GatewayAdminKeyFile     string   `json:"gateway_admin_key_file"`
+	LoadgenPath             string   `json:"loadgen_path"`
+	ServerMode              string   `json:"server_mode"`
+	ResourceManifest        string   `json:"resource_manifest"`
+	ConnectorURL            string   `json:"connector_url"`
+	MaxRequests             int      `json:"max_requests"`
+	MaxTraceBytes           int64    `json:"max_trace_bytes"`
+	MaxHistory              int      `json:"max_history"`
+	MaxSubscribers          int      `json:"max_subscribers"`
+	RequestTimeoutSeconds   int      `json:"request_timeout_seconds"`
+	DrainSeconds            int      `json:"drain_seconds"`
+	MaxTaskBytes            int64    `json:"max_task_bytes"`
+	MaxConcurrency          int      `json:"max_concurrency"`
+	LocalModelRoots         []string `json:"local_model_roots"`
+	LocalEngineManifest     string   `json:"local_engine_manifest"`
+	LocalPortStart          int      `json:"local_port_start"`
+	LocalPortEnd            int      `json:"local_port_end"`
+	StandardTrustedKeysFile string   `json:"standard_trusted_keys_file"`
 }
 
 type resourceManifest struct {
@@ -130,6 +136,21 @@ func main() {
 	if c.MaxTaskBytes == 0 {
 		c.MaxTaskBytes = 512 << 20
 	}
+	if c.MaxConcurrency == 0 {
+		c.MaxConcurrency = 200
+	}
+	if c.MaxConcurrency < 1 || c.MaxConcurrency > 300 {
+		fatal("max_concurrency must be 1..300")
+	}
+	if c.LocalPortStart == 0 {
+		c.LocalPortStart = 19500
+	}
+	if c.LocalPortEnd == 0 {
+		c.LocalPortEnd = 19599
+	}
+	if c.LocalPortStart < 1024 || c.LocalPortEnd > 65535 || c.LocalPortEnd < c.LocalPortStart {
+		fatal("invalid local model port range")
+	}
 	if c.MaxTaskBytes < 64<<20 || c.MaxTaskBytes > 4<<30 {
 		fatal("max_task_bytes must be between 64 MiB and 4 GiB")
 	}
@@ -176,6 +197,7 @@ func main() {
 			done := len(m.jobs) == 0 && !m.probeActive
 			m.mu.Unlock()
 			if done {
+				m.stopOwnedLocalModels()
 				break
 			}
 			time.Sleep(100 * time.Millisecond)

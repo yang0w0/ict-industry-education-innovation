@@ -60,6 +60,102 @@ public static class SelfChecks
         Check("exact_64kib_boundary_accepted", () => Require(InputParser.ParseEditor(new string('a', 65536)).Prompts[0].Length == 65536));
         Check("exact_10000_records_accepted", () => Require(InputParser.ParseText(string.Join('\n', Enumerable.Repeat("a", 10000))).Prompts.Count == 10000));
         Check("execution_parameter_boundaries", () => { Require(InputParser.ParseExecution("1", "1") == (1, 1)); Require(InputParser.ParseExecution("200", "3600") == (200, 3600)); });
+        Check("advertised_concurrency_300_boundary_and_legacy_fallback", () =>
+        {
+            var current = JsonSerializer.Deserialize<HealthInfo>("{\"max_concurrency\":300}", ApiJson.Options)!;
+            var legacy = JsonSerializer.Deserialize<HealthInfo>("{}", ApiJson.Options)!;
+            Require(ClientTaskPolicy.ConcurrencyLimit(current.MaxConcurrency) == 300 && ClientTaskPolicy.ConcurrencyLimit(legacy.MaxConcurrency) == 200);
+            Require(InputParser.ParseExecution("300", "60", current.MaxConcurrency).Concurrency == 300);
+            Reject(() => InputParser.ParseExecution("301", "60", current.MaxConcurrency));
+            Reject(() => InputParser.ParseExecution("201", "60", legacy.MaxConcurrency));
+            Reject(() => InputParser.ParseExecution("201", "60", 200));
+            Require(ClientTaskPolicy.ConcurrencyLimit(1000) == 300 && ClientTaskPolicy.ConcurrencyLimit(17) == 17);
+        });
+        Check("mock_backend_inflight_limit_stays_independent_200", () =>
+        {
+            var mock = new MockSettingsViewModel { MaxInflight = "200" }; Require(mock.Build().MaxInflight == 200);
+            mock.MaxInflight = "201"; Reject(() => mock.Build());
+        });
+        Check("local_scan_is_bounded_and_rejects_out_of_range", () =>
+        {
+            Require(LocalModelsViewModel.ParseScan("64", "3") == (64, 3));
+            Require(LocalModelsViewModel.ParseScan("1", "0") == (1, 0));
+            Reject(() => LocalModelsViewModel.ParseScan("65", "3")); Reject(() => LocalModelsViewModel.ParseScan("64", "4"));
+            Reject(() => LocalModelsViewModel.ParseScan("0", "0")); Reject(() => LocalModelsViewModel.ParseScan("64", "-1"));
+        });
+        Check("weights_or_registered_process_never_imply_model_ready", () =>
+        {
+            var record = new LocalModelRecord { State = "weights_only", Registered = true }; Require(!record.Ready);
+            record.ProcessStarted = true; record.Healthy = true; record.State = "ready"; Require(!record.Ready);
+            record.GatewayVerified = true; Require(record.Ready);
+        });
+        Check("local_model_mutations_respect_parent_activity_lock", () =>
+        {
+            bool mutable = true;
+            using var vm = new LocalModelsViewModel(() => null, () => true, () => mutable, _ => { }, _ => { }, () => Task.CompletedTask);
+            vm.Root = "/srv/models"; vm.ContextLength = "2048"; mutable = false;
+            vm.Root = "/different"; vm.ContextLength = "9999"; vm.Device = "cuda:8";
+            Require(vm.Root == "/srv/models" && vm.ContextLength == "2048" && vm.Device == "cpu" && !vm.ScanCommand.CanExecute(null) && !vm.RegisterCommand.CanExecute(null) && !vm.StartCommand.CanExecute(null) && !vm.StopCommand.CanExecute(null) && !vm.RemoveCommand.CanExecute(null));
+        });
+        Check("real_tpot_needs_verified_profile_request_samples_and_finite_value", () =>
+        {
+            var snapshot = new Snapshot { Mode = "real", TokenObservationProfile = "off" };
+            var metrics = new MetricSet { Tpot = new Quantiles { Samples = 10, P99Ms = 8 } };
+            Require(!ClientTaskPolicy.HasReliableTpot(snapshot, metrics));
+            snapshot.TokenObservationProfile = "visible-logprobs-bytes-v1"; Require(ClientTaskPolicy.HasReliableTpot(snapshot, metrics));
+            snapshot.Mode = "replay"; Require(ClientTaskPolicy.HasReliableTpot(snapshot, metrics));
+            snapshot.Mode = "mock"; Require(!ClientTaskPolicy.HasReliableTpot(snapshot, metrics)); snapshot.Mode = "real";
+            metrics.Tpot.Samples = 0; Require(!ClientTaskPolicy.HasReliableTpot(snapshot, metrics)); metrics.Tpot.Samples = 10;
+            metrics.Tpot.P99Ms = null; Require(!ClientTaskPolicy.HasReliableTpot(snapshot, metrics)); metrics.Tpot.P99Ms = double.NaN; Require(!ClientTaskPolicy.HasReliableTpot(snapshot, metrics));
+        });
+        Check("active_stop_can_be_sealed_without_performance_valid", () =>
+        {
+            var report = JsonSerializer.Deserialize<ReportValidity>("{\"accounting_sealed\":true,\"performance_valid\":false,\"diagnostic_report\":false,\"audit_errors\":[],\"unknown_requests\":0,\"control\":{\"outcome\":\"aborted\",\"accounting_complete\":true}}", ApiJson.Options)!;
+            string summary = ClientTaskPolicy.DescribeReport(report);
+            Require(summary.Contains("已停止并完整归账") && summary.Contains("性能窗口未完成") && summary.Contains("performance_valid=false") && !summary.Contains("归账未封存"));
+        });
+        Check("ui_scenario_accepts_complete_active_stop_without_changing_performance_result", () =>
+        {
+            var report = CompletedStopReport();
+            Require(ClientTaskPolicy.IsUiScenarioReportValid(report) && report.PerformanceValid == false && report.Control!.PerformanceValid == false);
+            report.Control.Outcome = "completed";
+            Require(!ClientTaskPolicy.IsUiScenarioReportValid(report));
+            report.PerformanceValid = true; report.Control.PerformanceValid = true;
+            Require(ClientTaskPolicy.IsUiScenarioReportValid(report));
+        });
+        Check("ui_scenario_rejects_audit_errors_unknown_requests_and_incomplete_stop", () =>
+        {
+            var report = CompletedStopReport(); report.AuditErrors!.Add("missing_terminal");
+            Require(!ClientTaskPolicy.IsUiScenarioReportValid(report) && ClientTaskPolicy.DescribeReport(report).Contains("仍有审计问题"));
+            report = CompletedStopReport(); report.UnknownRequests = 1; Require(!ClientTaskPolicy.IsUiScenarioReportValid(report));
+            report = CompletedStopReport(); report.DiagnosticReport = true; Require(!ClientTaskPolicy.IsUiScenarioReportValid(report));
+            report = CompletedStopReport(); report.Control!.GrantedAfterStop = 1; Require(!ClientTaskPolicy.IsUiScenarioReportValid(report));
+            report = CompletedStopReport(); report.Control!.OutputsFlushed = false; Require(!ClientTaskPolicy.IsUiScenarioReportValid(report));
+            report = CompletedStopReport(); report.Control!.TerminalCount = 14; Require(!ClientTaskPolicy.IsUiScenarioReportValid(report));
+            report = CompletedStopReport(); report.Control!.Terminals!["success"] = 14; Require(!ClientTaskPolicy.IsUiScenarioReportValid(report));
+            report = CompletedStopReport(); report.Control!.DrainTimedOut = true; Require(!ClientTaskPolicy.IsUiScenarioReportValid(report));
+            report = CompletedStopReport(); report.Control!.Errors!.Add("output_close_failed"); Require(!ClientTaskPolicy.IsUiScenarioReportValid(report));
+            Require(!ClientTaskPolicy.IsUiScenarioReportValid(new ReportValidity { AccountingSealed = true, PerformanceValid = false }));
+        });
+        Check("standard_bundle_requires_full_schema_and_strict_utf8", () =>
+        {
+            string json = "{\"schema\":\"routecache_standard_bundle_v1\",\"approvals\":[],\"documents\":{}}";
+            Require(StandardBundleParser.Parse(Encoding.UTF8.GetBytes(json)) == json);
+            Reject(() => StandardBundleParser.Parse(new byte[] { 0xc3, 0x28 }));
+            Reject(() => StandardBundleParser.Parse(Encoding.UTF8.GetBytes("{\"schema\":\"other\",\"approvals\":[],\"documents\":{}}")));
+            Reject(() => StandardBundleParser.Parse(Encoding.UTF8.GetBytes("{\"schema\":\"routecache_standard_bundle_v1\",\"approvals\":[]}")));
+            Reject(() => StandardBundleParser.Parse(new byte[StandardBundleParser.MaximumBytes + 1]));
+        });
+        Check("standard_json_error_preserves_line_location", () =>
+        {
+            try { StandardBundleParser.Parse(Encoding.UTF8.GetBytes("{\ninvalid}")); throw new InvalidOperationException(); }
+            catch (FormatException ex) { Require(ex.Message.Contains("第 2 行")); }
+        });
+        Check("standard_viewmodel_cannot_import_when_activity_locked", () =>
+        {
+            using var vm = new StandardViewModel(() => null, () => false, () => false, _ => { }, _ => { });
+            Require(!vm.ImportEnabled && !vm.RefreshCommand.CanExecute(null) && vm.ExecutionNotice.Contains("保持拒绝"));
+        });
         Check("illegal_concurrency_and_duration_rejected", () =>
         {
             foreach (string concurrency in new[] { "0", "201", "1.5", "", "-1" }) Reject(() => InputParser.ParseExecution(concurrency, "60"));
@@ -309,6 +405,33 @@ public static class SelfChecks
                 Require(handler.PointsQuery!.Contains("limit=3600") && handler.PointsQuery.Contains("after_sequence=7"));
                 Require(page.TaskId == "accepted-task" && page.SequenceAvailable && page.HistoryAvailable && page.SnapshotSequence == 10 && page.NewestRetainedSequence == 9 && page.Items.Single().Sequence == 9);
             });
+            await CheckAsync("local_model_api_preserves_server_paths_devices_and_204_remove", async () =>
+            {
+                var handler = new FakeLocalModelHandler();
+                using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
+                var hardware = await api.HardwareAsync(); Require(hardware.Cpu.LogicalCores == 8 && hardware.Memory.AvailableBytes == 4096 && hardware.ModelRoots.Single() == "/srv/model root");
+                var scanned = await api.ScanLocalModelsAsync("/srv/model root", 64, 3); Require(scanned.Items.Single().Path == "/srv/model root/test.gguf" && !scanned.Truncated);
+                var registered = await api.RegisterLocalModelAsync(new() { CandidateId = "candidate", Path = scanned.Items[0].Path, DisplayName = "本地测试", Purpose = "generation", EngineId = "llama-cpu", Device = "cpu", ContextLength = 2048 });
+                Require(!registered.Ready && registered.Registered && !registered.ProcessStarted);
+                var started = await api.StartLocalModelAsync(registered.Id); Require(started.State == "starting" && !started.Ready);
+                await api.StopLocalModelAsync(registered.Id); await api.RemoveLocalModelAsync(registered.Id);
+                var logs = await api.LocalModelLogsAsync(registered.Id, "opaque/cursor 1"); Require(logs.NextCursor == "next" && logs.Lines.Single() == "safe log");
+                using var body = JsonDocument.Parse(handler.RegisterBody!);
+                Require(body.RootElement.GetProperty("candidate_id").GetString() == "candidate" && body.RootElement.GetProperty("path").GetString() == scanned.Items[0].Path && body.RootElement.GetProperty("engine_id").GetString() == "llama-cpu" && body.RootElement.GetProperty("device").GetString() == "cpu");
+                using var scan = JsonDocument.Parse(handler.ScanBody!);
+                Require(scan.RootElement.GetProperty("max_depth").GetInt32() == 3 && scan.RootElement.GetProperty("limit").GetInt32() == 64 && handler.Deleted && handler.LogQuery == "?cursor=opaque%2Fcursor%201" && handler.AllAuthenticated);
+            });
+            await CheckAsync("standard_import_forwards_entire_bundle_and_preserves_blockers", async () =>
+            {
+                var handler = new FakeLocalModelHandler();
+                using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
+                var capability = await api.StandardCapabilitiesAsync();
+                Require(capability.ImportSupported && !capability.StartEnabled && capability.SignatureScheme == "Ed25519" && capability.Blockers.Contains("no independent approval"));
+                string json = "{\"schema\":\"routecache_standard_bundle_v1\",\"approvals\":[],\"documents\":{\"plan.json\":{\"content_base64\":\"e30=\",\"sha256\":\"declared-hash\"}}}";
+                var imported = await api.ImportStandardAsync(StandardBundleParser.Parse(Encoding.UTF8.GetBytes(json)));
+                var history = await api.StandardApprovalsAsync();
+                Require(handler.StandardBundle == json && imported.State == "blocked" && imported.Blockers.Contains("missing trusted approval") && history.Items.Single().Id == imported.Id && handler.AllAuthenticated);
+            });
         }
         finally
         {
@@ -342,6 +465,13 @@ public static class SelfChecks
         }
         return completed && reportWritten && failures == 0 ? 0 : 1;
     }
+
+    private static ReportValidity CompletedStopReport() => JsonSerializer.Deserialize<ReportValidity>("""
+        {"accounting_sealed":true,"performance_valid":false,"diagnostic_report":false,"audit_errors":[],"unknown_requests":0,
+         "control":{"state":"FINALIZED","outcome":"aborted","performance_valid":false,"accounting_complete":true,
+         "outputs_flushed":true,"control_accepted":true,"drain_timed_out":false,"planned":10000,"not_dispatched":9985,
+         "granted":15,"terminal_count":15,"granted_after_stop":0,"terminals":{"success":15},"errors":[]}}
+        """, ApiJson.Options)!;
 
     private sealed class FakeManagerHandler : HttpMessageHandler
     {
@@ -394,5 +524,44 @@ public static class SelfChecks
             throw new InvalidOperationException("observer attempted a mutation");
         }
         private static HttpResponseMessage Json(string text) => new(HttpStatusCode.OK) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
+    }
+
+    private sealed class FakeLocalModelHandler : HttpMessageHandler
+    {
+        public string? ScanBody { get; private set; }
+        public string? RegisterBody { get; private set; }
+        public string? LogQuery { get; private set; }
+        public string? StandardBundle { get; private set; }
+        public bool Deleted { get; private set; }
+        public bool AllAuthenticated { get; private set; } = true;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            AllAuthenticated &= request.Headers.Authorization?.ToString() == "Bearer ci-management-token";
+            string path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Get && path.EndsWith("/standard/capabilities")) return Json("{\"signature_scheme\":\"Ed25519\",\"approval_schema\":\"finite_controller_approval_v1\",\"import_supported\":true,\"start_enabled\":false,\"trusted_key_ids\":[],\"confirmed\":[],\"tentative\":[],\"blockers\":[\"no independent approval\"]}");
+            if (request.Method == HttpMethod.Post && path.EndsWith("/standard/import"))
+            {
+                StandardBundle = await request.Content!.ReadAsStringAsync(cancellationToken);
+                return Json("{\"id\":\"approval-bundle\",\"state\":\"blocked\",\"confirmed\":[],\"tentative\":[],\"blockers\":[\"missing trusted approval\"],\"windows\":[]}");
+            }
+            if (request.Method == HttpMethod.Get && path.EndsWith("/standard/approvals")) return Json("{\"items\":[{\"id\":\"approval-bundle\",\"state\":\"blocked\",\"blockers\":[\"missing trusted approval\"]}]}");
+            if (request.Method == HttpMethod.Get && path.EndsWith("/hardware")) return Json("{\"os\":\"linux\",\"architecture\":\"amd64\",\"cpu\":{\"logical_cores\":8},\"memory\":{\"total_bytes\":8192,\"available_bytes\":4096},\"model_roots\":[\"/srv/model root\"],\"gpus\":[],\"supported_engines\":[]}");
+            if (request.Method == HttpMethod.Post && path.EndsWith("/scan"))
+            {
+                ScanBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+                return Json("{\"items\":[{\"id\":\"candidate\",\"path\":\"/srv/model root/test.gguf\",\"supported\":true,\"state\":\"weights_only\"}],\"errors\":[],\"scanned_entries\":1,\"truncated\":false}");
+            }
+            if (request.Method == HttpMethod.Post && path.EndsWith("/register"))
+            {
+                RegisterBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+                return Json("{\"id\":\"model /id\",\"state\":\"registered\",\"registered\":true,\"process_started\":false}");
+            }
+            if (request.Method == HttpMethod.Post && path.EndsWith("/start")) return Json("{\"id\":\"model /id\",\"state\":\"starting\",\"registered\":true}", HttpStatusCode.Accepted);
+            if (request.Method == HttpMethod.Post && path.EndsWith("/stop")) return Json("{\"id\":\"model /id\",\"state\":\"stopped\",\"registered\":true}");
+            if (request.Method == HttpMethod.Delete) { Deleted = true; return new(HttpStatusCode.NoContent); }
+            if (request.Method == HttpMethod.Get && path.EndsWith("/logs")) { LogQuery = request.RequestUri.Query; return Json("{\"lines\":[\"safe log\"],\"next_cursor\":\"next\",\"truncated\":false}"); }
+            throw new InvalidOperationException("Unexpected local model endpoint.");
+        }
+        private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) => new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
 }

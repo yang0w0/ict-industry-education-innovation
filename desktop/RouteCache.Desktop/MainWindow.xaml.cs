@@ -45,9 +45,14 @@ public partial class MainWindow : Window
         var dialog = new OpenFileDialog { Filter = "UTF-8 请求集 (*.txt;*.jsonl)|*.txt;*.jsonl", Multiselect = false, Title = "导入请求内容" };
         if (dialog.ShowDialog(this) == true) await RunUiAsync(() => viewModel.ImportAsync(dialog.FileName));
     }
+    private async void ImportStandard_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Filter = "标准批准包 UTF-8 JSON (*.json)|*.json", Multiselect = false, Title = "导入完整标准批准包（最大 1 MiB）" };
+        if (dialog.ShowDialog(this) == true) await RunUiAsync(() => viewModel.Standard.ImportAsync(dialog.FileName));
+    }
     private async void Export_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new SaveFileDialog { Filter = "JSON 报告 (*.json)|*.json", FileName = $"routecache-{viewModel.TaskId}.json", Title = "导出封存报告", AddExtension = true };
+        var dialog = new SaveFileDialog { Filter = "JSON 报告 (*.json)|*.json", FileName = $"routecache-{viewModel.TaskId}.json", Title = "导出结果报告", AddExtension = true };
         if (dialog.ShowDialog(this) == true) await RunUiAsync(() => viewModel.ExportAsync(dialog.FileName));
     }
     private async void DownloadRequest_Click(object sender, RoutedEventArgs e)

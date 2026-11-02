@@ -62,6 +62,7 @@ type job struct {
 	observeError      string
 	finalEvent        bool
 	replay            *replaySource
+	tokenProfile      string
 }
 
 func (j *job) requestStop() { j.stopOnce.Do(func() { close(j.stop) }) }
@@ -79,7 +80,7 @@ func (m *Manager) prepare(t *Task, q TaskRequest) (*job, error) {
 	if e := m.validateCreateBudget(q); e != nil {
 		return nil, errors.New(e.Message)
 	}
-	j := &job{id: t.ID, stop: make(chan struct{}), planned: m.c.MaxRequests, samples: map[int]liveSample{}, intervals: map[int]interval{}, tails: map[string]*tail{}}
+	j := &job{id: t.ID, stop: make(chan struct{}), planned: m.c.MaxRequests, samples: map[int]liveSample{}, intervals: map[int]interval{}, tails: map[string]*tail{}, tokenProfile: normalizedTokenProfile(t.TokenObservationProfile)}
 	if q.Mode == "replay" {
 		return m.prepareReplay(j, t, q)
 	}
@@ -145,7 +146,7 @@ func (m *Manager) prepare(t *Task, q TaskRequest) (*job, error) {
 	ratio := float64(repeats) / float64(j.planned)
 	j.snapshot.PlannedRepeatRatio = &ratio
 	systemHash := sha256.Sum256([]byte(q.SystemPrompt))
-	if e = writeJSON(m.taskPath(t.ID, "plan.json"), map[string]any{"schema": "acceptance-custom-plan-v1", "planned": j.planned, "accepted_inputs": len(q.Inputs), "planned_repeat_ratio": ratio, "max_tokens": maxTokens, "execution": "closed-loop finite trace; may exhaust before requested duration", "formal_acceptance": false, "input_identity": hashFile(m.taskPath(t.ID, "trace.jsonl")), "system_prompt_sha256": fmt.Sprintf("%x", systemHash[:]), "system_prompt_bytes": len(q.SystemPrompt), "mock_prefix_scenario_enabled": q.SystemPrompt != "", "manager_version": version, "mock_config": q.Mock}); e != nil {
+	if e = writeJSON(m.taskPath(t.ID, "plan.json"), map[string]any{"schema": "acceptance-custom-plan-v1", "planned": j.planned, "accepted_inputs": len(q.Inputs), "planned_repeat_ratio": ratio, "max_tokens": maxTokens, "execution": "closed-loop finite trace; may exhaust before requested duration", "formal_acceptance": false, "input_identity": hashFile(m.taskPath(t.ID, "trace.jsonl")), "system_prompt_sha256": fmt.Sprintf("%x", systemHash[:]), "system_prompt_bytes": len(q.SystemPrompt), "mock_prefix_scenario_enabled": q.SystemPrompt != "", "token_observation_profile": j.tokenProfile, "logprobs_request_enabled": j.tokenProfile == tokenObservationProfileVerified, "token_timing_basis": "content_event_receive_estimate", "max_concurrency_capability": m.maxConcurrency(), "manager_version": version, "mock_config": q.Mock}); e != nil {
 		j.release(true)
 		return nil, errors.New("执行计划无法持久化")
 	}
@@ -174,6 +175,9 @@ func (m *Manager) run(j *job, q TaskRequest) {
 	args := []string{"-url", m.c.GatewayURL, "-model", q.Model, "-key-env", "ROUTECACHE_LOADGEN_API_KEY", "-trace", m.taskPath(j.id, "trace.jsonl"), "-rps", "0", "-concurrency", strconv.Itoa(q.Concurrency), "-stream=true", "-request-timeout", fmt.Sprintf("%ds", m.c.RequestTimeoutSeconds), "-trace-send-for", fmt.Sprintf("%ds", q.Duration), "-trace-timeout", fmt.Sprintf("%ds", q.Duration+m.c.RequestTimeoutSeconds+m.c.DrainSeconds+10), "-drain", fmt.Sprintf("%ds", m.c.DrainSeconds), "-out-dir", m.taskPath(j.id, ""), "-csv", "requests.csv", "-live-jsonl", "samples.jsonl", "-lifecycle-jsonl", "lifecycle.jsonl", "-diagnostic-events", "diagnostics.jsonl", "-control-stdin", "-label", j.id}
 	if q.Mode == "mock" {
 		args = append(args, "-presentation-jsonl", "presentation.jsonl", "-response-evidence", "responses.jsonl.gz")
+	}
+	if q.Mode == "real" && j.tokenProfile == tokenObservationProfileVerified {
+		args = append(args, "-token-observation-profile", j.tokenProfile)
 	}
 	cmd := exec.Command(m.c.LoadgenPath, args...)
 	cmd.Dir = m.taskPath(j.id, "")
@@ -333,7 +337,7 @@ func (m *Manager) run(j *job, q TaskRequest) {
 	if len(audit) == 0 {
 		unknownRequests = j.snapshot.Cumulative.Unfinished
 	}
-	report := map[string]any{"schema": "routecache-acceptance-report-v1", "version": version, "task": *t, "snapshot": j.snapshot, "formal_acceptance": false, "accounting_sealed": len(audit) == 0, "performance_valid": len(audit) == 0 && j.control.PerformanceValid, "diagnostic_report": len(audit) > 0, "unknown_requests": unknownRequests, "last_observed_unfinished": j.snapshot.Cumulative.Unfinished, "backend_type": q.Mode, "scope": "custom gateway path only; no direct D arm and no formal performance verdict", "tpot_limitation": "tokenizer source not proven; generation window and Mock work units remain distinct", "audit_errors": audit, "planned": j.planned, "control": j.control, "files_sha256": m.sealedFiles(j), "sealed_at": t.Updated, "mock_config": q.Mock, "mock_actual": mockActual, "plan": plan, "manager_auth_proxy_in_path": q.Mode == "real"}
+	report := map[string]any{"schema": "routecache-acceptance-report-v1", "version": version, "task": *t, "snapshot": j.snapshot, "formal_acceptance": false, "accounting_sealed": len(audit) == 0, "performance_valid": len(audit) == 0 && j.control.PerformanceValid, "diagnostic_report": len(audit) > 0, "unknown_requests": unknownRequests, "last_observed_unfinished": j.snapshot.Cumulative.Unfinished, "backend_type": q.Mode, "scope": "custom gateway path only; no direct D arm and no formal performance verdict", "tpot_limitation": tokenMetricLimitation(j.tokenProfile), "token_observation_profile": j.tokenProfile, "observation_overhead": map[string]any{"request_logprobs": j.tokenProfile == tokenObservationProfileVerified, "token_byte_verification": j.tokenProfile == tokenObservationProfileVerified, "ui_push_hz": 1}, "audit_errors": audit, "planned": j.planned, "control": j.control, "files_sha256": m.sealedFiles(j), "sealed_at": t.Updated, "mock_config": q.Mock, "mock_actual": mockActual, "plan": plan, "manager_auth_proxy_in_path": q.Mode == "real"}
 	writeErr := writeJSON(m.taskPath(j.id, "snapshot.json"), j.snapshot)
 	if writeErr == nil {
 		writeErr = writeJSON(m.taskPath(j.id, "points.json"), j.points)
@@ -405,7 +409,7 @@ func (m *Manager) observe(j *job) {
 				if j.runID != s.RunID {
 					return errors.New("mixed_run_identity")
 				}
-				s.TPOT = nil // Unproven tokenizer provenance is never promoted by the manager.
+				sanitizeTokenMetric(&s, j.tokenProfile)
 				j.samples[s.Index] = s
 				return nil
 			}
@@ -553,6 +557,11 @@ func (m *Manager) audit(j *job, exit error) []string {
 		seen[id] = true
 		if s.RunID != row[cols["run_id"]] || s.Class != row[cols["terminal_class"]] {
 			add("csv_live_identity_or_terminal_mismatch")
+		}
+		if s.TokenObservation != nil && s.TokenObservation.State == "valid" {
+			if _, why := qualifiedTPOT(s, j.tokenProfile); why != "" {
+				add("invalid_verified_token_proof")
+			}
 		}
 		if row[cols["dispatch_granted"]] == "true" {
 			granted++

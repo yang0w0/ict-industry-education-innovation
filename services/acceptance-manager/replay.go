@@ -32,6 +32,8 @@ func (m *Manager) prepareReplay(j *job, t *Task, q TaskRequest) (*job, error) {
 	if source == nil || !terminalState(source.State) || source.Mode == "replay" {
 		return nil, errors.New("回放源必须为已经关闭的真实采集任务")
 	}
+	j.tokenProfile = normalizedTokenProfile(source.TokenObservationProfile)
+	t.TokenObservationProfile = j.tokenProfile
 	var original TaskRequest
 	b, e := os.ReadFile(m.taskPath(q.ReplayID, "request.json"))
 	if e != nil || json.Unmarshal(b, &original) != nil {
@@ -53,7 +55,7 @@ func (m *Manager) prepareReplay(j *job, t *Task, q TaskRequest) (*job, error) {
 			f.Close()
 			return nil, errors.New("回放源样本无效或超限")
 		}
-		v.TPOT = nil
+		sanitizeTokenMetric(&v, j.tokenProfile)
 		s.Samples[v.Index] = v
 		if v.Started != nil && (s.Start.IsZero() || v.Started.Before(s.Start)) {
 			s.Start = *v.Started

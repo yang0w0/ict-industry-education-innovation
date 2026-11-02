@@ -68,6 +68,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ReplayCommand = new AsyncCommand(ReplayAsync, () => Connected && ClientTaskPolicy.IsClosedReplaySource(SelectedHistory) && !HasActiveTask && !Busy && !PendingCreate, HandleError);
         ReuseHistoryCommand = new AsyncCommand(ReuseHistoryAsync, () => SelectedHistory is not null && !HasActiveTask && !Busy && !PendingCreate, HandleError);
         MoreRequestsCommand = new AsyncCommand(async () => { displayedRequestsBefore = requestCursor; await RefreshRequestsAsync(); }, () => Connected && requestCursor is not null && !pollingRequests, HandleError);
+        LocalModels = new LocalModelsViewModel(() => api, () => Connected && !Busy, () => ConfigurationEnabled, value => Busy = value, HandleError, RefreshModelsAsync);
+        Standard = new StandardViewModel(() => api, () => Connected && !Busy, () => ConfigurationEnabled, value => Busy = value, HandleError);
         Mock.IsLocked = ConfigurationLocked;
     }
 
@@ -82,6 +84,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<RequestSample> Requests { get; } = [];
     public ObservableCollection<FlowNode> FlowNodes { get; } = [];
     public MockSettingsViewModel Mock { get; } = new();
+    public LocalModelsViewModel LocalModels { get; }
+    public StandardViewModel Standard { get; }
     public IReadOnlyList<Choice> MockPresets { get; } = [new("轻量正常服务", "轻量正常服务"), new("较高首字延迟", "较高首字延迟"), new("慢速生成", "慢速生成"), new("负载退化", "负载退化")];
     public RelayCommand NavigateCommand { get; }
     public AsyncCommand ConnectCommand { get; }
@@ -97,8 +101,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public AsyncCommand ReuseHistoryCommand { get; }
     public AsyncCommand MoreRequestsCommand { get; }
 
-    public string Page { get => page; set { if (Set(ref page, value)) { OnPropertyChanged(nameof(PageLabel)); if (value == "requests") _ = RefreshRequestsAsync(); } } }
-    public string PageLabel => Page switch { "connect" => "服务器连接", "configure" => "配置测试", "progress" => "任务进度", "dashboard" => "实时面板", "history" => "历史结果", "models" => "模型接入", "requests" => "请求链路", _ => "指标说明" };
+    public string Page { get => page; set { if (Set(ref page, value)) { OnPropertyChanged(nameof(PageLabel)); if (value == "requests") _ = RefreshRequestsAsync(); if (value == "models" && LocalModels.RefreshCommand.CanExecute(null)) LocalModels.RefreshCommand.Execute(null); if (value == "standard" && Standard.RefreshCommand.CanExecute(null)) Standard.RefreshCommand.Execute(null); } } }
+    public string PageLabel => Page switch { "connect" => "服务器连接", "configure" => "配置测试", "progress" => "任务进度", "dashboard" => "实时面板", "history" => "历史结果", "models" => "服务器本地模型", "standard" => "标准批准与准入", "requests" => "请求链路", _ => "指标说明" };
     public string ServerUrl
     {
         get => serverUrl;
@@ -130,6 +134,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string TaskMessage => activeTask?.Message ?? "尚未开始测试。";
     public string ServerDescription => health is null ? "等待连接" : $"服务版本 {health.Version} · {health.ServerMode} · {health.Status}";
     public string CapabilityDescription => health?.Message ?? "真实启动默认关闭，接入独立资源并通过所有权检查后由服务器开放。";
+    public int MaximumConcurrency => ClientTaskPolicy.ConcurrencyLimit(health?.MaxConcurrency ?? 0);
+    public string ConcurrencyHint => $"整数 1–{MaximumConcurrency} · 当前服务器上限；Mock 后端在途阈值独立配置，仍最多 200。";
     public string BudgetDescription => $"发送上限：{health?.MaxRequests?.ToString("N0") ?? "未提供"} 个请求 / 最长 {Duration} 秒，先到者停止发送。轨迹预算 {ByteBudget(health?.MaxTraceBytes)}，单任务存储预算 {ByteBudget(health?.MaxTaskBytes)}；到达时停止发送并保留未派发账目。";
     public bool CanConfigureModel => ConfigurationEnabled && health?.ModelConnectionEnabled == true;
     public string ModelCapability => health?.ModelConnectionEnabled == true ? "已开放独立模型接入。验证请求经过网关，并取得与测试相同的资源租约。" : "模型接入探测未开放。服务端须先配置独立资源；此处不会探测当前正式压测目标。";
@@ -140,7 +146,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _ => "测试请求全部经过已配置网关。没有真实数据时保持空状态。"
     };
     public string AdmissionDescription => SelectedKind.Value == "standard"
-        ? "标准 D/O 对照需批准的 50% REPEAT + 50% NEW 配对输入、准入和审计。当前桌面版本不开放未批准执行。"
+        ? "标准 D/O 对照需批准的 50% REPEAT + 50% NEW 配对输入、准入和审计。请到标准准入页导入批准包；这里不会用自由输入创建标准任务。"
         : "自由输入展示本次结果，不自动获得冻结协议的正式验收结论。";
     public Choice SelectedMode
     {
@@ -160,7 +166,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
     public Choice SelectedKind { get => selectedKind; set { if (ConfigurationLocked) return; if (value is not null && Set(ref selectedKind, value)) OnPropertyChanged(nameof(AdmissionDescription)); } }
-    public ModelInfo? SelectedModel { get => selectedModel; set { if (ConfigurationLocked) return; Set(ref selectedModel, value); OnPropertyChanged(nameof(RunSummary)); } }
+    public ModelInfo? SelectedModel { get => selectedModel; set { if (ConfigurationLocked) return; Set(ref selectedModel, value); OnPropertyChanged(nameof(RunSummary)); OnPropertyChanged(nameof(TokenObservationSummary)); } }
     public string Concurrency { get => concurrency; set { if (ConfigurationLocked) { OnPropertyChanged(); return; } Set(ref concurrency, value); OnPropertyChanged(nameof(RunSummary)); } }
     public string Duration { get => duration; set { if (ConfigurationLocked) { OnPropertyChanged(); return; } Set(ref duration, value); OnPropertyChanged(nameof(RunSummary)); OnPropertyChanged(nameof(BudgetDescription)); } }
     public string InputText { get => inputText; set { if (ConfigurationLocked) { OnPropertyChanged(); return; } Set(ref inputText, value); if (!IsImported) InputSummary = "内容已更改，开始前将重新校验。"; } }
@@ -203,7 +209,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public TaskInfo? SelectedHistory { get => selectedHistory; set { Set(ref selectedHistory, value); OpenHistoryCommand.Refresh(); ReuseHistoryCommand.Refresh(); ReplayCommand.Refresh(); } }
     public Choice SelectedMockPreset { get => selectedMockPreset; set { if (ConfigurationLocked) return; if (value is not null && Set(ref selectedMockPreset, value)) Mock.ApplyPreset(value.Value); } }
     public bool IsMockConfiguration => SelectedMode.Value == "mock";
-    public string RunSummary => $"即将创建：{SelectedMode.Label} · {SelectedModel?.Id ?? "待选模型"} · 并发 {Concurrency} · {Duration} 秒" + (IsMockConfiguration ? $" · 种子 {Mock.Seed} · 首字 {Mock.PrefillMs} ms · 生成 {Mock.DecodeMs} ms/工作单位" : "") + (SystemPrompt.Length == 0 ? " · 系统前缀为空" : " · 含显式系统前缀（字节数见下方）") + "。活动期间配置锁定。";
+    public string RunSummary => $"即将创建：{SelectedMode.Label} · {SelectedModel?.Id ?? "待选模型"} · 并发 {Concurrency} · {Duration} 秒" + (IsMockConfiguration ? $" · 种子 {Mock.Seed} · 首字 {Mock.PrefillMs} ms · 生成 {Mock.DecodeMs} ms/工作单位" : SelectedModel?.TokenObservationProfile == "visible-logprobs-bytes-v1" ? " · logprobs:true 观测含额外返回/计算开销" : " · 未启用可靠 token 观测") + (SystemPrompt.Length == 0 ? " · 系统前缀为空" : " · 含显式系统前缀（字节数见下方）") + "。活动期间配置锁定。";
     public string MockConstraints => "首字 0–10,000 ms；生成 1–1,000 ms/工作单位；输出 1–4,096 且上限≥下限；退化阈值 0–200、斜率 0–1、倍率 1–16；排队阈值 0–200、增量 0–1,000 ms、上限 0–10,000 ms；前缀容量 0–4,096、系数 0–1；后端在途 1–200；失败比例之和≤1。前缀系数仅影响实际前缀命中。";
     public string FailureBreakdown => DisplayMetrics is null ? "—" : $"429: {DisplayMetrics.Http429:N0} · 503: {DisplayMetrics.Http503:N0} · 其他: {DisplayMetrics.OtherFailures:N0}";
     public string MockDecodeSummary => latest?.Mode != "mock" ? "" : $"Mock decode P99：{Number(DisplayMetrics?.MockDecode?.P99Ms)} ms/工作单位 · {QuantileDetail(DisplayMetrics?.MockDecode)} · 与客户端生成窗口分开";
@@ -237,11 +243,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string MetricScope => RecentMetrics ? "最近 60 秒滚动" : "本次任务累计";
     public string TtftP99 => Number(DisplayMetrics?.Ttft?.P99Ms);
     public string TtftDetail => QuantileDetail(DisplayMetrics?.Ttft);
-    public bool UsingTpot => DisplayMetrics?.Tpot?.P99Ms is not null;
-    public string GenerationTitle => UsingTpot ? "TPOT P99" : "生成窗口 P99";
+    public bool UsingTpot => ClientTaskPolicy.HasReliableTpot(latest, DisplayMetrics);
+    public string GenerationTitle => UsingTpot ? "TPOT P99 · 接收时序估算" : "生成窗口 P99";
     public string GenerationP99 => Number(UsingTpot ? DisplayMetrics?.Tpot?.P99Ms : DisplayMetrics?.Generation?.P99Ms);
     public string GenerationUnit => UsingTpot ? DisplayMetrics?.Tpot?.Unit ?? "ms/token" : "ms";
-    public string GenerationDetail => UsingTpot ? QuantileDetail(DisplayMetrics?.Tpot) + " · " + DisplayMetrics?.Tpot?.Label : QuantileDetail(DisplayMetrics?.Generation) + " · 无可靠 token 计数时不计算 TPOT";
+    public string GenerationDetail => UsingTpot ? QuantileDetail(DisplayMetrics?.Tpot) + " · " + DisplayMetrics?.Tpot?.Label : QuantileDetail(DisplayMetrics?.Generation) + " · 无可靠 token 观测时不计算 TPOT" + (DisplayMetrics?.TpotUnavailableReasons?.Count > 0 ? " · " + string.Join("；", DisplayMetrics.TpotUnavailableReasons.OrderBy(p => p.Key).Select(p => $"{p.Key}: {p.Value:N0}")) : "");
+    public string TokenObservationSummary => latest?.Mode == "mock" || (latest is null && SelectedMode.Value == "mock") ? "Mock 按工作单位观测，不提供真实 tokenizer TPOT。" :
+        $"服务端 token 观测：{latest?.TokenObservationProfile ?? SelectedModel?.TokenObservationProfile ?? "off"}。" +
+        ((latest?.TokenObservationProfile ?? SelectedModel?.TokenObservationProfile) == "visible-logprobs-bytes-v1" ? "此已登记模型给请求加 logprobs:true，核对 token bytes，含额外返回/计算开销；能力可尝试不等于已有可靠样本。时序仍为分块接收估算，不能当逐 token 精确生成时钟。" : "未确认可靠观测能力时保留生成窗口，不添加 logprobs，不在不支持时自动重发，桌面不通过勾选信任未知模型。");
     public string SuccessRps => Number(DisplayMetrics?.SuccessRps);
     public string RpsDetail => $"发起 {Number(DisplayMetrics?.StartedRps)} / 完成 {Number(DisplayMetrics?.CompletedRps)} req/s";
     public string ErrorRate => Percent(DisplayMetrics?.ErrorRate);
@@ -249,6 +258,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string CountSummary => DisplayMetrics is null ? "— / — / —" : $"{DisplayMetrics.Succeeded:N0} / {DisplayMetrics.Failed:N0} / {DisplayMetrics.Unfinished:N0}";
     public string AccountingSummary => latest is null ? "等待服务器提供请求账本。" : $"计划 {latest.Cumulative.Planned:N0} · 授予 {latest.Cumulative.Granted:N0} · 已发起 {latest.Cumulative.Started:N0} · 已终态 {latest.Cumulative.Completed:N0} · 未派发 {latest.Cumulative.NotDispatched:N0}";
     public string RepeatSummary => $"计划 REPEAT {Percent(latest?.PlannedRepeatRatio)}　　实际缓存命中 {Percent(latest?.ActualCacheHitRatio)}";
+    public string CacheLayerSummary => DisplayMetrics is null ? "缓存命中层级：等待实际观测。" : DisplayMetrics.CacheHitsByLayer is null && DisplayMetrics.UnknownLayerHits is null ? "服务器未提供缓存层级分解；不从 HIT 推断为 L3。" :
+        "实际缓存命中层级：" + string.Join(" · ", new[] { "L1", "L2", "L3" }.Select(layer => layer + " " + (DisplayMetrics.CacheHitsByLayer is null ? "未提供" : DisplayMetrics.CacheHitsByLayer.GetValueOrDefault(layer).ToString("N0")))) + $" · 层级未知 {DisplayMetrics.UnknownLayerHits?.ToString("N0") ?? "未提供"}。缺少层级的 HIT 不推断为 L3。";
     public string Elapsed => latest is null ? "—" : TimeSpan.FromSeconds(Math.Max(0, latest.ElapsedSeconds)).ToString(@"hh\:mm\:ss");
     public double Progress => latest is null || activeTask is null || activeTask.DurationSeconds == 0 ? 0 : Math.Min(100, latest.ElapsedSeconds / activeTask.DurationSeconds * 100);
     public string StatisticsStatus => latest is null ? "暂无观测数据" : latest.Provisional ? "暂定统计 · 等待排空、归账和审计" : "统计已关闭 · 有效性以报告 sealed / audit 为准，不代表正式性能 PASS";
@@ -286,7 +297,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void InvalidateConnection()
     {
-        observation?.Cancel(); management.Invalidate(); discoverySession.Clear();
+        observation?.Cancel(); management.Invalidate(); discoverySession.Clear(); LocalModels?.Reset(); Standard?.Reset();
         health = null; Connected = false; ConnectionStatus = "未连接 · 设置需重新验证";
         Models.Clear(); DiscoveredModels.Clear();
         OnPropertyChanged(nameof(ModelChoices));
@@ -315,11 +326,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (!PendingCreate)
             {
                 var inputs = GetInputs();
-                (int c, int seconds) = InputParser.ParseExecution(Concurrency, Duration);
                 InputParser.SystemPromptBytes(SystemPrompt);
                 health = await api.HealthAsync(); RefreshServer();
+                (int c, int seconds) = InputParser.ParseExecution(Concurrency, Duration, MaximumConcurrency);
                 ClientTaskPolicy.ValidateInputBudget(inputs.Prompts.Count, health.MaxRequests);
-                if (SelectedKind.Value == "standard" && !health.StandardStartEnabled) throw new FormatException("标准对照尚未开放准入；未创建测试。请使用自定义测试或查看已批准封存结果。");
+                if (SelectedKind.Value == "standard") throw new FormatException("标准对照只能使用独立批准包和受信执行器；请到标准准入页查看逐项阻塞。没有用自定义输入创建标准任务。");
                 bool enabled = SelectedMode.Value switch { "real" => health.RealStartEnabled, "mock" => health.MockAvailable, "replay" => health.ReplayAvailable, _ => false };
                 if (!enabled) throw new FormatException("所选模式尚未开放。服务器须配置独立资源；没有发送新负载。");
                 if (SelectedModel is null) throw new FormatException("请选择服务器已注册的模型；没有模型时请先完成接入。");
@@ -714,7 +725,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             FlowNodes.Add(new("客户端", started ? "HTTP 已开始" : "未提供", started));
             FlowNodes.Add(new("网关接入", sample.Status is > 0 ? $"收到 HTTP {sample.Status}" : "接入阶段未提供", sample.Status is > 0, sample.Status is >= 400 ? "error" : "normal"));
             FlowNodes.Add(new("网关准入 / 排队", NumberField(detail, "gateway_queue_ms") is double gm ? $"实测 {gm:N2} ms" : "未提供", NumberField(detail, "gateway_queue_ms") is not null));
-            if (sample.CacheStatus.Equals("HIT", StringComparison.OrdinalIgnoreCase)) FlowNodes.Add(new("缓存返回", "实测 HIT", true));
+            if (sample.CacheStatus.Equals("HIT", StringComparison.OrdinalIgnoreCase)) FlowNodes.Add(new("缓存返回", "实测 HIT · " + (string.IsNullOrEmpty(sample.CacheLayer) ? "命中层级未提供" : sample.CacheLayer), true));
             else
             {
                 FlowNodes.Add(new("缓存 / 路由", string.IsNullOrEmpty(sample.CacheStatus) ? "未提供" : sample.CacheStatus, !string.IsNullOrEmpty(sample.CacheStatus)));
@@ -790,20 +801,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
     private void RefreshMetrics()
     {
-        foreach (string property in new[] { nameof(HasSnapshot), nameof(MetricScope), nameof(TtftP99), nameof(TtftDetail), nameof(GenerationTitle), nameof(GenerationP99), nameof(GenerationUnit), nameof(GenerationDetail), nameof(SuccessRps), nameof(RpsDetail), nameof(ErrorRate), nameof(ActualInflight), nameof(CountSummary), nameof(AccountingSummary), nameof(RepeatSummary), nameof(Elapsed), nameof(Progress), nameof(StatisticsStatus), nameof(UpdatedAt), nameof(UsingTpot), nameof(ChartGenerationKind), nameof(ChartGenerationTitle), nameof(FailureBreakdown), nameof(MockDecodeSummary) }) OnPropertyChanged(property);
+        foreach (string property in new[] { nameof(HasSnapshot), nameof(MetricScope), nameof(TtftP99), nameof(TtftDetail), nameof(GenerationTitle), nameof(GenerationP99), nameof(GenerationUnit), nameof(GenerationDetail), nameof(SuccessRps), nameof(RpsDetail), nameof(ErrorRate), nameof(ActualInflight), nameof(CountSummary), nameof(AccountingSummary), nameof(RepeatSummary), nameof(Elapsed), nameof(Progress), nameof(StatisticsStatus), nameof(UpdatedAt), nameof(UsingTpot), nameof(ChartGenerationKind), nameof(ChartGenerationTitle), nameof(FailureBreakdown), nameof(MockDecodeSummary), nameof(TokenObservationSummary), nameof(CacheLayerSummary) }) OnPropertyChanged(property);
     }
     private void RefreshServer()
     {
-        foreach (string property in new[] { nameof(ServerDescription), nameof(CapabilityDescription), nameof(CanConfigureModel), nameof(ModelCapability), nameof(BudgetDescription), nameof(ActualConnectedTarget) }) OnPropertyChanged(property);
+        foreach (string property in new[] { nameof(ServerDescription), nameof(CapabilityDescription), nameof(CanConfigureModel), nameof(ModelCapability), nameof(BudgetDescription), nameof(ActualConnectedTarget), nameof(MaximumConcurrency), nameof(ConcurrencyHint) }) OnPropertyChanged(property);
     }
     private void RefreshCommands()
     {
         ConnectCommand?.Refresh(); RefreshModelsCommand?.Refresh(); StartCommand?.Refresh(); StopCommand?.Refresh(); HistoryCommand?.Refresh(); MoreHistoryCommand?.Refresh(); OpenHistoryCommand?.Refresh(); ValidateInputCommand?.Refresh();
         ReplayCommand?.Refresh(); ReuseHistoryCommand?.Refresh(); MoreRequestsCommand?.Refresh();
         ClearImportCommand?.Refresh(); Mock.IsLocked = ConfigurationLocked;
+        LocalModels?.RefreshAccess(); Standard?.RefreshAccess();
         OnPropertyChanged(nameof(EditorEnabled)); OnPropertyChanged(nameof(CanConfigureModel)); OnPropertyChanged(nameof(CanExport)); OnPropertyChanged(nameof(ConfigurationEnabled)); OnPropertyChanged(nameof(ConnectionSettingsEnabled));
     }
-    public void Dispose() { observation?.Cancel(); observation?.Dispose(); management.Dispose(); }
+    public void Dispose() { observation?.Cancel(); observation?.Dispose(); LocalModels.Dispose(); Standard.Dispose(); management.Dispose(); }
 }
 
 public sealed record FlowNode(string Name, string Detail, bool Observed, string Tone = "normal");

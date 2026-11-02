@@ -56,6 +56,7 @@ public static class UiScenarioRunner
             if (!passed) failures.Add("runtime_check_failed:" + name);
         }
         string? taskId = null;
+        ReportValidity? actualReport = null;
         bool reportValid = false, stepsComplete = false, stopCompleted = false, restartedHistory = false;
         DateTimeOffset started = DateTimeOffset.UtcNow;
         try
@@ -93,7 +94,10 @@ public static class UiScenarioRunner
                 vm.HistoryCommand.Execute(null);
                 await WaitAsync(() => vm.Page == "history" && vm.History.Any(t => t.Id == taskId), 30, "重启后历史未恢复。");
                 await CaptureAsync("08-history-after-process-restart", window, vm, config, captures);
-                restartedHistory = true; stopCompleted = !vm.HasActiveTask; reportValid = true; stepsComplete = true;
+                actualReport = JsonSerializer.Deserialize<ReportValidity>(await checkApi.ReportAsync(taskId), ApiJson.Options) ?? new ReportValidity();
+                reportValid = ClientTaskPolicy.IsUiScenarioReportValid(actualReport);
+                if (!reportValid) failures.Add("actual_report_accounting_not_valid: recovered report has incomplete accounting or audit errors");
+                restartedHistory = true; stopCompleted = !vm.HasActiveTask; stepsComplete = true;
             }
             else
             {
@@ -167,9 +171,9 @@ public static class UiScenarioRunner
                 vm.Page = "progress";
                 string reportPath = Path.Combine(config.OutputDir, "actual-result-report.json");
                 await vm.ExportAsync(reportPath);
-                var report = JsonSerializer.Deserialize<ReportValidity>(await File.ReadAllBytesAsync(reportPath), ApiJson.Options) ?? new ReportValidity();
-                reportValid = report.AccountingSealed == true && report.PerformanceValid == true && report.DiagnosticReport != true;
-                if (!reportValid) failures.Add("actual_report_not_valid: see accounting_sealed/performance_valid/diagnostic_report in actual-result-report.json");
+                actualReport = JsonSerializer.Deserialize<ReportValidity>(await File.ReadAllBytesAsync(reportPath), ApiJson.Options) ?? new ReportValidity();
+                reportValid = ClientTaskPolicy.IsUiScenarioReportValid(actualReport);
+                if (!reportValid) failures.Add("actual_report_accounting_not_valid: see accounting, control and audit fields in actual-result-report.json");
                 await CaptureAsync("06-stop-and-accounting", window, vm, config, captures);
                 try
                 {
@@ -193,7 +197,17 @@ public static class UiScenarioRunner
                 VerifyRuntime("real_to_mock_draft_starts_empty_with_default_mock", !vm.HasTask && vm.Points.Count == 0 && vm.Requests.Count == 0 && vm.TtftP99 == "—" &&
                     vm.InputText == "" && !vm.IsImported && vm.Mock.PrefillMs == "120" && vm.Mock.DecodeMs == "8" && vm.Mock.Seed == "20261102",
                     "The second draft switch also cleared old observations and restored effective defaults without a new create.");
-                runtimeChecks.Add(new { name = "standard_not_admitted_click_creates_no_task", status = "pending", evidence = "Deferred until the core before baseline succeeds; no standard command was invoked." });
+                var beforeStandard = await checkApi.HistoryAsync();
+                vm.SelectedKind = vm.Kinds.Single(k => k.Value == "standard");
+                vm.InputText = "CI fixture standard admission must reject this custom input.";
+                vm.StartCommand.Execute(null);
+                await WaitAsync(() => !vm.Busy, 30, "标准拒绝检查没有返回。");
+                var afterStandard = await checkApi.HistoryAsync();
+                VerifyRuntime("standard_not_admitted_click_creates_no_task", !vm.HasTask && !vm.PendingCreate &&
+                    vm.Notice.Contains("标准对照只能使用独立批准包") &&
+                    beforeStandard.Items.Select(t => t.Id).SequenceEqual(afterStandard.Items.Select(t => t.Id)),
+                    "The real Start command rejected standard kind before pending identity or create; authenticated task history is unchanged.");
+                vm.SelectedKind = vm.Kinds.Single(k => k.Value == "custom"); vm.InputText = "";
                 stepsComplete = true;
             }
         }
@@ -216,6 +230,10 @@ public static class UiScenarioRunner
                     version = "0.2.0", fixture_id = FixtureId, phase = config.Phase, mode = config.Mode,
                     success = stepsComplete && reportValid && failures.Count == 0, steps_completed = stepsComplete,
                     run_report_valid = reportValid, stop_completed = stopCompleted, restarted_history_verified = restartedHistory,
+                    run_report_basis = "sealed accounting without audit errors; a complete active stop can validate the UI flow while performance_valid remains false",
+                    report_accounting_sealed = actualReport?.AccountingSealed, report_performance_valid = actualReport?.PerformanceValid,
+                    report_diagnostic = actualReport?.DiagnosticReport, report_control_outcome = actualReport?.Control?.Outcome,
+                    report_audit_errors = actualReport?.AuditErrors,
                     task_id = taskId, process_id = Environment.ProcessId, previous_process_id = config.PreviousProcessId,
                     source_commit = Environment.GetEnvironmentVariable("GITHUB_SHA"), started_at = started, finished_at = DateTimeOffset.UtcNow,
                     requested_width = config.Width, requested_height = config.Height, requested_render_dpi = config.RenderDpi,

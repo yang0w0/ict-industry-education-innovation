@@ -13,10 +13,11 @@ public static class InputParser
     public const int MaxPromptBytes = 64 * 1024;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
-    public static (int Concurrency, int Seconds) ParseExecution(string concurrency, string duration)
+    public static (int Concurrency, int Seconds) ParseExecution(string concurrency, string duration, int maximumConcurrency = 200)
     {
-        if (!int.TryParse(concurrency, NumberStyles.None, CultureInfo.InvariantCulture, out int c) || c is < 1 or > 200)
-            throw new FormatException("并发度必须是 1–200 的整数。");
+        int maximum = ClientTaskPolicy.ConcurrencyLimit(maximumConcurrency);
+        if (!int.TryParse(concurrency, NumberStyles.None, CultureInfo.InvariantCulture, out int c) || c < 1 || c > maximum)
+            throw new FormatException($"并发度必须是 1–{maximum} 的整数（当前服务器上限）。");
         if (!int.TryParse(duration, NumberStyles.None, CultureInfo.InvariantCulture, out int seconds) || seconds is < 1 or > 3600)
             throw new FormatException("持续时间必须是 1–3600 秒的整数。");
         return (c, seconds);

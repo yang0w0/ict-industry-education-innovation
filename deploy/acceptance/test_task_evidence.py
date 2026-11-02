@@ -26,8 +26,8 @@ class TaskEvidenceTests(unittest.TestCase):
         def respond(request,timeout):
             path=urllib.parse.urlparse(request.full_url).path
             if path.endswith('/download'):return Response(error_body.replace(b'SECRET',secret.encode()))
-            if path.endswith('/requests/0'):return Response({'sample':{'status':400,'trace_index':0},'input':{'text':'private synthetic input'},'headers':{'Authorization':'Bearer '+secret}})
-            if path.endswith('/requests'):return Response({'items':[{'status':400,'trace_index':0}]})
+            if path.endswith('/requests/1'):return Response({'sample':{'status':400,'trace_index':1},'input':{'text':'private synthetic input'},'headers':{'Authorization':'Bearer '+secret}})
+            if path.endswith('/requests'):return Response({'items':[{'status':400,'trace_index':1}]})
             if path.endswith('/report'):return Response({'code':'report_unavailable'},409)
             if path.endswith('/snapshot'):return Response({'cumulative':{'succeeded':0,'ttft':{'samples':0}}})
             if path.endswith('/health'):return Response({'mock_available':True})

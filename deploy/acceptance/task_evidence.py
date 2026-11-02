@@ -91,15 +91,15 @@ def collect_task_evidence(config_path,resource_path,output,task_ids=None):
             if label=='requests':rows=(decoded or {}).get('items',[])
         if not isinstance(raw_task,dict) or raw_task.get('mode')!='mock':
             task_record['raw_response_capture']='refused_non_mock_or_unavailable';records.append(task_record);continue
-        # Index zero is inspected first; one error in the bounded last-100 page is
+        # The first trace identity is one-based; one error in the first-100 page is
         # a fallback. Do not claim exhaustive/earliest-error coverage beyond this.
-        candidates=[0]
+        candidates=[1]
         for row in rows:
             status=row.get('status',row.get('status_code'))
             index=row.get('trace_index',row.get('index'))
-            if isinstance(status,(int,float)) and status>=400 and isinstance(index,(int,float)) and index>=0:
+            if isinstance(status,(int,float)) and status>=400 and isinstance(index,(int,float)) and index>=1:
                 candidates.append(int(index));break
-        task_record['error_selection']='trace_index_zero_then_first_error_in_bounded_last100'
+        task_record['error_selection']='trace_index_one_then_first_error_in_bounded_first100'
         for index in list(dict.fromkeys(candidates))[:2]:
             detail,decoded=json_result('/tasks/'+task_id+'/requests/'+str(index))
             (directory/('request-'+str(index)+'.json')).write_text(json.dumps(detail,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')

@@ -250,7 +250,8 @@ jobs:
           anchor=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["source_manifest_sha256"])' "$out/source-package.json")
           source="$out/source-rebuild/routecache-source"
           test ! -e "$source/.git"
-          python3 deploy/acceptance/verify-source.py --source "$source" --trusted-manifest-sha256 "$anchor" --receipt "$out/receipts/source-bundle-verification.json" --isolated-build-host
+          mkdir -p "$out/source-rebuild-receipts"
+          python3 deploy/acceptance/verify-source.py --source "$source" --trusted-manifest-sha256 "$anchor" --receipt "$out/source-rebuild-receipts/source-bundle-verification.json" --isolated-build-host
           ROUTECACHE_SOURCE_MANIFEST_SHA256="$anchor" bash "$source/deploy/acceptance/build-server.sh" "$RUNNER_TEMP/routecache-linux-rebuilt" 2>&1 | tee "$out/logs/gitless-rebuild.log"
           python3 - "$out" "$RUNNER_TEMP/routecache-linux-rebuilt" <<'PY'
           import hashlib,json,pathlib,sys
@@ -262,7 +263,7 @@ jobs:
               second=hashlib.sha256((rebuilt/payload/'bin'/name).read_bytes()).hexdigest()
               assert first==second, 'Rebuilt executable differs: '+name
               observations.append({'name':name,'sha256':first,'identical':True})
-          (original/'receipts/gitless-rebuild.json').write_text(json.dumps({'schema':'routecache_gitless_rebuild_v1','binaries':observations,'publisher_signature':'not_provided','archive_bitwise_reproducibility':'not_assessed'},indent=2)+'\n')
+          (original/'source-rebuild-receipts/gitless-rebuild.json').write_text(json.dumps({'schema':'routecache_gitless_rebuild_v1','binaries':observations,'publisher_signature':'not_provided','archive_bitwise_reproducibility':'not_assessed'},indent=2)+'\n')
           PY
       - name: Capture owned service logs without reading secret files
         if: always()
@@ -297,6 +298,7 @@ jobs:
             ${{ runner.temp }}/routecache-linux/source-package.json
             ${{ runner.temp }}/routecache-linux/source-verification.json
             ${{ runner.temp }}/routecache-linux/receipts
+            ${{ runner.temp }}/routecache-linux/source-rebuild-receipts
             ${{ runner.temp }}/routecache-linux/logs
       - name: Keep large actual packages and source archive independently
         if: always()

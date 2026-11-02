@@ -1,6 +1,6 @@
 # 0.2.0 候选交付与验证清单
 
-截至本轮源码交接：**没有运行 hosted CI、没有编译安装包、没有执行安装验证、没有真实 UI 截图、没有真实模型接入成功证据。** 当前正式压测所在机器只做低资源源码工作，不将脚本或静态样例当作实际产物。
+已实际执行五轮 hosted CI。第五轮提交 `e06a4cc` 已生成三个包并通过 Windows 非交互安装、自检及 Linux 网关→Mock、停止归账、重启历史、升级卸载；**整轮仍失败**：无 Git 重建的回执目录归属错误，WPF 窗口内容尺寸校验失败。完整七页及美化前后截图尚未取得，不能宣布完整验收通过。详细负结果见 `guides/ci-handoff.md`、`validation-status.json` 和对应 Actions 原始日志。当前压测机器始终只做低资源源码工作。
 
 | 用户交付项 | 当前材料 | 必须取得的实际证据 |
 |---|---|---|
@@ -17,9 +17,9 @@
 
 ## Hosted CI 已编排范围
 
-工作流 `.github/workflows/desktop-acceptance.yml` 只提供手动 `workflow_dispatch`，不自动部署/发 release。固定 commit 的 GitHub Actions 在 Windows 和 Linux 独立 hosted runner 上执行，`contents: read`，不需要模型密钥。
+工作流 `.github/workflows/desktop-acceptance.yml` 已通过 `feat/desktop-acceptance*` 功能分支 push 实际触发；相关路径 PR 同样支持，无需先合并 main。保留手动入口，不自动部署或发布 release。固定 commit 的 GitHub Actions 在 Windows 和 Linux 独立 hosted runner 上执行，`contents: read`，不传模型密钥。
 
-Windows：restore → WPF build →自包含 publish → 安装 EXE/便携 ZIP → 应用 self-check → 安装/同版本升级/卸载 → 可选真实初始窗口截图。self-check覆盖纯输入和通信契约，不代表已完成原生 UI 全流程交互。初始页截图不代表实时页或 Mock 流程已通过。
+Windows：restore → WPF build → 自包含 publish → 安装 EXE/便携 ZIP → 53 项 self-check → 安装/同版本升级/卸载 → 独立 Go 网关/Mock 全流程原生 UI 场景及新进程历史。第五轮至安装步骤实际通过，后续 UI 尺寸校验失败；只验证了较早版本的前三页，不能代替七页与高 DPI 验收。
 
 Linux：既有 loadgen/Mock、管理层及结构门禁针对性测试 → 四个静态程序 →服务端包 →独立 Mock 安装 →真实 HTTP 任务、幂等开始/停止、SSE重连、忙碌拒绝、排空/报告 →重启查历史 →保留配置数据的升级与卸载 →源码及完整diff包。每个检查实际执行后才生成成功回执，失败日志也上传。
 
@@ -35,4 +35,4 @@ Linux：既有 loadgen/Mock、管理层及结构门禁针对性测试 → 四个
 
 ## 外部阻塞
 
-没有可用独立构建机器；当前机器正在正式压测，不允许编译、UI预览、打包或端到端执行。候选 GitHub 仓库的 Actions 授权/运行入口尚未确认；工作流文件存在不代表 CI 已执行。项目根许可文件缺失，公开再分发资格尚待维护者确认。应在获得实际 CI/独立主机后继续执行，而不是在原压测机绕过限制。
+已有合法 Git 凭据确认仓库及 Actions HTTP200，并已实际运行独立 hosted CI；较早 GitHub App404 不代表仓库不存在。当前机器仍在正式压测，不允许本机编译、UI预览、打包或端到端执行。真实系统高 DPI、人工键鼠/安装交互、跨 Windows/Linux 双机及外部真实模型环境尚未验证。当前真实 token TPOT 未实现，Mock 默认仅 L1/L2，L3 依赖未安装；标准 D/O 与共享资源真实启动保持禁用。项目根许可文件缺失，公开再分发资格尚待维护者确认。

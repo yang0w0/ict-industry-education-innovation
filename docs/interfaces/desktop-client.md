@@ -20,6 +20,8 @@ SSE 重连前通过有界 `/points?limit=3600&after_sequence=<实际最后点序
 
 CI 配置 width/height 指窗口外框 DIP。CI-only 的自有窗口 max-track hook 允许真实窗口超出 hosted 桌面默认跟踪限制，不修改系统显示设置；每次截图均用 GetWindowRect/GetClientRect 和 WPF 实测尺寸交叉验证。外框达不到请求值（容差 1 DIP）则失败，不以请求值冒充实测。截图报告 outer_width_px/outer_height_px、client_width_px/client_height_px、outer_width_dip/outer_height_dip、window_geometry_verified；现有 viewport_width_dip/height_dip 指实际内容区。PNG 尺寸应为 ceil(viewport × render_dpi / 96)，并非窗口外框尺寸。根视图背景与基础 Window 样式显式指定，RTB 以不透明画布承载实际原生视图，不将透明背景显示为黑色。
 
+自有 hook 不吞掉 WM_GETMINMAXINFO，允许 WPF 读取修改后的跟踪范围更新自身 Measure/Arrange 缓存。native resize 后只使真实 Window/Content 布局失效并重新排版，不单独把 RTB 内容按目标尺寸拉伸。Window 的 WPF 内层 BorderThickness/Padding 显式为零（OS 原生窗框仍保留），建立实际内容区等于 client 的契约。失败 receipt 额外保留 Window 的 Width/Actual/RenderSize、内容 Actual/RenderSize、PresentationSource.RootVisual 的类型/RenderSize，以及内容相对它的真实 offset；未知 offset 为 null，尺寸门禁不放宽。
+
 ## 禁止事项
 
 不得绕过网关、把 SSE 分块当 tokenizer token、平均多个 P99、用配置并发代替 HTTP 在途，或把 Mock/回放数据包装为真实模型验收。不得在未授权的当前压测主机执行预览与构建。

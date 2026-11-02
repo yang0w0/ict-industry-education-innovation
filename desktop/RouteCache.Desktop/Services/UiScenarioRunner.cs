@@ -49,6 +49,12 @@ public static class UiScenarioRunner
         var captures = new List<Capture>();
         var failures = new List<string>();
         var diagnostics = new List<object>();
+        var runtimeChecks = new List<object>();
+        void VerifyRuntime(string name, bool passed, string evidence)
+        {
+            runtimeChecks.Add(new { name, status = passed ? "passed" : "failed", evidence });
+            if (!passed) failures.Add("runtime_check_failed:" + name);
+        }
         string? taskId = null;
         bool reportValid = false, stepsComplete = false, stopCompleted = false, restartedHistory = false;
         DateTimeOffset started = DateTimeOffset.UtcNow;
@@ -124,6 +130,21 @@ public static class UiScenarioRunner
                 var accepted = await checkApi.ConfigurationAsync(taskId);
                 if (accepted.Mode != "mock" || accepted.Concurrency != 2 || accepted.DurationSeconds != 60 || !accepted.Inputs.SequenceEqual(prompts) || accepted.SystemPrompt != vm.SystemPrompt)
                     throw new FormatException("服务端接受配置与真实 UI 输入不一致。");
+                string lockedServer = vm.ServerUrl, lockedToken = vm.Token, lockedInput = vm.InputText, lockedSystem = vm.SystemPrompt, lockedSeed = vm.Mock.Seed;
+                string lockedPrefill = vm.Mock.PrefillMs, lockedDecode = vm.Mock.DecodeMs, lockedPreview = vm.InputPreview;
+                bool taskWasActive = vm.HasActiveTask;
+                vm.ServerUrl = "http://127.0.0.1:1/"; vm.Token = "ci-must-not-replace-token";
+                vm.InputText = "ci-must-not-replace-input"; vm.SystemPrompt = "ci-must-not-replace-system";
+                vm.Concurrency = "200"; vm.Duration = "3600"; vm.Mock.Seed = "7";
+                vm.Mock.PrefillMs = "9999"; vm.Mock.DecodeMs = "999"; vm.SelectedMockPreset = vm.MockPresets[2];
+                vm.ClearImportCommand.Execute(null); vm.ValidateInput();
+                var afterLockedEdits = await checkApi.ConfigurationAsync(taskId);
+                VerifyRuntime("active_task_blocks_connection_input_and_mock_edits", taskWasActive && vm.HasActiveTask &&
+                    vm.ServerUrl == lockedServer && vm.Token == lockedToken && vm.InputText == lockedInput && vm.SystemPrompt == lockedSystem &&
+                    vm.Concurrency == "2" && vm.Duration == "60" && vm.Mock.Seed == lockedSeed && vm.Mock.PrefillMs == lockedPrefill && vm.Mock.DecodeMs == lockedDecode &&
+                    vm.InputPreview == lockedPreview && vm.IsImported && !vm.ConnectionSettingsEnabled && !vm.EditorEnabled &&
+                    JsonSerializer.Serialize(accepted, ApiJson.Options) == JsonSerializer.Serialize(afterLockedEdits, ApiJson.Options),
+                    "Assignments were attempted in the real active ViewModel; authenticated GET configuration before/after is identical. No replacement token is recorded.");
                 vm.Page = "dashboard";
                 await WaitAsync(() => vm.HasSnapshot && vm.Points.Count > 0 && vm.TtftP99 != "—", 35, "未收到真实请求指标。");
                 ScrollTop(window);
@@ -160,6 +181,19 @@ public static class UiScenarioRunner
                 vm.HistoryCommand.Execute(null);
                 await WaitAsync(() => vm.Page == "history" && vm.History.Any(t => t.Id == taskId), 30, "结果未出现在服务器历史。");
                 await CaptureAsync("07-history", window, vm, config, captures);
+                vm.SelectedMode = vm.Modes.Single(m => m.Value == "real");
+                VerifyRuntime("mock_to_real_draft_clears_old_observations", !vm.HasTask && vm.Points.Count == 0 && vm.Requests.Count == 0 && vm.TtftP99 == "—" &&
+                    vm.InputText == "" && vm.SystemPrompt == "" && !vm.IsImported && vm.Mock.PrefillMs == "120" && vm.Mock.DecodeMs == "8",
+                    "Only a draft mode changed after the closed task; real-model requests were never started.");
+                vm.Page = "dashboard";
+                vm.Notice = vm.ModelChoices.Any() ? "真实模式草稿为空，未创建或发送真实请求。" : "真实模型未接入；当前仅验证空状态，未创建或发送真实请求。";
+                ScrollTop(window);
+                await CaptureAsync("09-empty-real-draft", window, vm, config, captures);
+                vm.SelectedMode = vm.Modes.Single(m => m.Value == "mock");
+                VerifyRuntime("real_to_mock_draft_starts_empty_with_default_mock", !vm.HasTask && vm.Points.Count == 0 && vm.Requests.Count == 0 && vm.TtftP99 == "—" &&
+                    vm.InputText == "" && !vm.IsImported && vm.Mock.PrefillMs == "120" && vm.Mock.DecodeMs == "8" && vm.Mock.Seed == "20261102",
+                    "The second draft switch also cleared old observations and restored effective defaults without a new create.");
+                runtimeChecks.Add(new { name = "standard_not_admitted_click_creates_no_task", status = "pending", evidence = "Deferred until the core before baseline succeeds; no standard command was invoked." });
                 stepsComplete = true;
             }
         }
@@ -193,7 +227,7 @@ public static class UiScenarioRunner
                     measured_window = measured,
                     data_source = "dedicated CI Mock -> actual gateway -> existing Go loadgen -> manager aggregate",
                     metric_data_fabricated = false, last_completed_stage = captures.LastOrDefault()?.Name,
-                    final_task_state = vm?.TaskState, screenshots = captures, failures, diagnostics
+                    final_task_state = vm?.TaskState, screenshots = captures, runtime_checks = runtimeChecks, failures, diagnostics
                 };
                 await File.WriteAllTextAsync(Path.Combine(config.OutputDir, "scenario-receipt.json"), JsonSerializer.Serialize(receipt, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower }));
             }

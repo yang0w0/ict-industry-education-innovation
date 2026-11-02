@@ -192,6 +192,7 @@ func validateTraceIdentity(recs []TraceRecord) error {
 func outsideSendWindowSample(cfg Config, spec reqSpec) Sample {
 	sample := cancelledTraceSample(cfg, spec)
 	sample.RequestState = "outside_send_window"
+	sample.TerminalClass = "not_dispatched"
 	sample.Error = ""
 	sample.InFlight = false
 	return sample
@@ -203,6 +204,7 @@ func cancelledTraceSample(cfg Config, spec reqSpec) Sample {
 		LengthTier: spec.LengthTier, MaxTokens: spec.MaxTokens, IntentID: spec.Pick.IntentID,
 		ExpectedL3Hit: spec.Pick.ExpectedL3Hit, ExpectedAnswerID: spec.Pick.ExpectedAnswerID,
 		RewriteKind: spec.Pick.RewriteKind, Mutation: spec.Pick.Mutation, ChangedSlots: spec.Pick.ChangedSlots,
+		WorkerIndex: spec.WorkerIndex,
 		RequestState: "not_dispatched_cancelled", Error: "run cancelled before dispatch", InFlight: true,
 		ClientTPOTState: "missing", GenerationState: "missing"}
 }

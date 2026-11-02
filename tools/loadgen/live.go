@@ -52,7 +52,7 @@ func (w *liveSampleWriter) write(s Sample) {
 	if w == nil {
 		return
 	}
-	var ttft, tpot, decode *float64
+	var ttft, tpot, decode, generation *float64
 	if s.FirstContentObserved {
 		v := float64(s.FirstContentElapsedNS) / 1e6
 		ttft = &v
@@ -65,14 +65,23 @@ func (w *liveSampleWriter) write(s Sample) {
 		v := s.MockDecodeTPOTMS
 		decode = &v
 	}
+	if s.FirstContentObserved && s.LastContentElapsedNS >= s.FirstContentElapsedNS {
+		v := float64(s.LastContentElapsedNS-s.FirstContentElapsedNS) / 1e6
+		generation = &v
+	}
 	row := map[string]any{
 		"trace_index": s.TraceIndex, "kind": s.Kind, "warmup": s.Warmup,
 		"started_at": s.StartedAt, "scheduled_at": s.ScheduledAt, "finished_at": s.StartedAt.Add(time.Duration(s.TotalElapsedNS)),
 		"status": s.StatusCode, "failed": s.Error != "" || !s.ResponseComplete || s.StatusCode != 200,
 		"complete": s.ResponseComplete, "cache_status": s.CacheState, "cache_layer": s.CacheLayer,
-		"backend_id": s.BackendID, "ttft_ms": ttft, "tpot_ms": tpot, "decode_tpot_ms": decode,
+		"backend_id": s.BackendID, "request_id": s.RequestID, "ttft_ms": ttft, "tpot_ms": tpot, "decode_tpot_ms": decode,
 		"dispatch_lag_ms": s.DispatchLagMS, "total_ms": s.TotalMS,
 		"output_units": s.CompletionTokens, "output_valid": s.OutputUnitsValid,
+		"generation_ms": generation, "client_tpot_state": s.ClientTPOTState,
+		"generation_state": s.GenerationState, "usage_observed": s.UsageObserved,
+		"output_units_valid": s.OutputUnitsValid, "mock_work_units": s.MockDecodeDiagnostic,
+		"first_content_observed":   s.FirstContentObserved,
+		"first_content_elapsed_ns": s.FirstContentElapsedNS, "last_content_elapsed_ns": s.LastContentElapsedNS,
 		// run_id 让实时流能与正式 CSV / 诊断事件流按本地身份对齐
 		//（它是每次运行随机生成的非敏感标识，不在脱敏禁列内）。
 		//
@@ -92,10 +101,15 @@ func (w *liveSampleWriter) write(s Sample) {
 		row["transport_error_class"] = s.TransportErrorClass
 		row["control_cause"] = s.ControlCause
 		if !s.DispatchGranted {
-			for _, key := range []string{"dispatch_granted_at", "dispatch_granted_elapsed_ns", "http_started_at", "terminal_at", "terminal_elapsed_ns", "started_at", "finished_at"} { row[key] = nil }
+			for _, key := range []string{"dispatch_granted_at", "dispatch_granted_elapsed_ns", "http_started_at", "terminal_at", "terminal_elapsed_ns", "started_at", "finished_at"} {
+				row[key] = nil
+			}
 			row["failed"] = false
 		}
-		if s.ClientAttempts == 0 { row["status"] = nil; row["http_started_at"] = nil }
+		if s.ClientAttempts == 0 {
+			row["status"] = nil
+			row["http_started_at"] = nil
+		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()

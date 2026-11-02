@@ -122,6 +122,8 @@ profile 数值可由 `-tpot-batch-threshold`、`-tpot-batch-slope`、`-tpot-max-
 
 ### HTTP 接口
 
+独立桌面 candidate（0.2.0，2026-11-02）追加 `-seed <int64>` 与 `-version`。显式 seed（包括 0）初始化本实例随机源；省略仍采用时间 seed。`GET /admin/status` 追加实际 `seed` 与程序 `version`，status/config 都追加实际 `overload_rate` 便于核对 429 注入参数。seed 仅控制随机源，不保证并发调度、请求到达次序和耗时相同；不得以 seed 相同声明两轮严格配对。新客户端按任务启动所属独立实例并保存全部参数，不修改正式压测使用的 Mock、默认容量或冻结参数。此改动尚待独立 CI 运行验证。
+
 | 方法与路径 | 用途 | 备注 |
 | --- | --- | --- |
 | `POST /v1/chat/completions` | 推理（OpenAI 兼容） | 支持 `stream` |

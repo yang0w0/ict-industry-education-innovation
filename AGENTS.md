@@ -53,6 +53,10 @@
 | M14 | 压测与材料工具 | `tools/` | `docs/interfaces/tooling.md` |
 | M15 | 部署与运行 | `deploy/` | `docs/interfaces/deploy.md` |
 | M16 | 测试与验证 | `tests/`、`.github/workflows/` | `docs/interfaces/tests.md` |
+| M17 | 独立验收管理 | `services/acceptance-manager/` | `docs/interfaces/acceptance-manager.md` |
+| M18 | 原生桌面验收客户端 | `desktop/RouteCache.Desktop/` | `docs/interfaces/desktop-client.md` |
+
+0.2.0 candidate 的 M17/M18 是独立验收产品：M17 只通过公开网关 HTTP 与 M14 子进程控制契约工作，M18 只调用 M17。不得在客户端另建压测引擎，不得自行开放共享资源真实启动或标准 D/O 正式验收。桌面/服务端产物构建必须遵守当前主机的资源所有权与用户授权窗口。
 
 **依赖方向**（禁止反向、禁止循环）：
 

@@ -148,7 +148,7 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 | `GET /v1/models` | 业务密钥 | 模型列表，兼容 `client.models.list()` |
 | `GET /healthz` | **无** | 进程存活。只检查网关自身 |
 | `GET /readyz` | **无** | 就绪检查。至少一个模型有候选实例 |
-| `GET /debug/instances` | 管理密钥 | 实例实时信号与熔断状态 |
+| `GET /debug/instances` | 业务密钥 | 实例实时信号与熔断状态；POST action=reset 另需管理密钥 |
 | `GET /debug/cache` | 管理密钥 | 缓存分层统计 |
 | `POST /__test/cache/seed` | 业务密钥；仅显式测试开关启用且 loopback | 预置单条隔离诊断缓存项；仅接受 `test-*` 租户与已配置的 `test-*` 模型 |
 | `GET /debug/affinity` | 管理密钥 | 亲和目录统计 |
@@ -170,6 +170,8 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 | `/admin/models` | GET / POST / DELETE | 405 |
 | `/admin/reload` | POST | 405 |
 | `/__test/cache/seed` | POST | 405；默认未启用时返回 404 |
+
+独立 M17 启动适配的最小只读 shape（2026-11-02 按 candidate 源码核对）：注册中心开启时 `{ "enabled": true, "instances": [{ "id": "...", "model": "...", "healthy": true, "breaker": "closed", "signals": { ... } }] }`；关闭时 `enabled:false` 且无候选列表。准备阶段只核对本任务刚注册的实例 ID/model/healthy，不修改/reset 其他实例，不发推理。不依赖 signals 缺失字段推断健康。GET 使用业务密钥（原实现 `authorize`）；管理写操作继续使用 admin 密钥。该 shape 补记不是运行验证。
 
 #### 隔离缓存预置入口
 

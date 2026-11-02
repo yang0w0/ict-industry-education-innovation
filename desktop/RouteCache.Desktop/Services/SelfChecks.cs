@@ -1,0 +1,355 @@
+using System.Text.Json;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using RouteCache.Desktop.Models;
+using RouteCache.Desktop.ViewModels;
+
+namespace RouteCache.Desktop.Services;
+
+/// <summary>CI-only deterministic checks. No UI, network, load generation or resource probes.</summary>
+public static class SelfChecks
+{
+    public static async Task<int> RunAsync(string output)
+    {
+        var results = new List<object>();
+        int failures = 0;
+        void Check(string name, Action check)
+        {
+            try { check(); results.Add(new { name, passed = true }); }
+            catch (Exception ex) { failures++; results.Add(new { name, passed = false, error = ex.GetType().Name }); }
+        }
+        async Task CheckAsync(string name, Func<Task> check)
+        {
+            try { await check(); results.Add(new { name, passed = true }); }
+            catch (Exception ex) { failures++; results.Add(new { name, passed = false, error = ex.GetType().Name }); }
+        }
+        static void Require(bool condition) { if (!condition) throw new InvalidOperationException(); }
+        static void Reject(Action action) { try { action(); } catch (FormatException) { return; } throw new InvalidOperationException(); }
+        Check("editor_preserves_one_multiline_prompt", () => Require(InputParser.ParseEditor("第一行\n第二行").Prompts.Single() == "第一行\n第二行"));
+        Check("txt_two_records_no_truncation", () => Require(InputParser.ParseText("甲\n乙\n").Prompts.SequenceEqual(new[] { "甲", "乙" })));
+        Check("jsonl_supported_shapes", () => Require(InputParser.ParseText("\"one\"\n{\"prompt\":\"two\"}", true).Prompts.SequenceEqual(new[] { "one", "two" })));
+        Check("blank_physical_line_rejected", () => Reject(() => InputParser.ParseText("a\n\nb")));
+        Check("jsonl_unknown_field_rejected", () => Reject(() => InputParser.ParseText("{\"prompt\":\"a\",\"ignored\":1}", true)));
+        Check("malformed_jsonl_reports_line", () =>
+        {
+            try { InputParser.ParseText("\"good\"\n{bad}", true); throw new InvalidOperationException(); }
+            catch (FormatException ex) { Require(ex.Message.Contains("第 2 行")); }
+        });
+        Check("input_64kib_limit", () => Reject(() => InputParser.ParseEditor(new string('中', 22000))));
+        Check("exact_64kib_boundary_accepted", () => Require(InputParser.ParseEditor(new string('a', 65536)).Prompts[0].Length == 65536));
+        Check("exact_10000_records_accepted", () => Require(InputParser.ParseText(string.Join('\n', Enumerable.Repeat("a", 10000))).Prompts.Count == 10000));
+        Check("execution_parameter_boundaries", () => { Require(InputParser.ParseExecution("1", "1") == (1, 1)); Require(InputParser.ParseExecution("200", "3600") == (200, 3600)); });
+        Check("illegal_concurrency_and_duration_rejected", () =>
+        {
+            foreach (string concurrency in new[] { "0", "201", "1.5", "", "-1" }) Reject(() => InputParser.ParseExecution(concurrency, "60"));
+            foreach (string duration in new[] { "0", "3601", "NaN", "" }) Reject(() => InputParser.ParseExecution("1", duration));
+        });
+        Check("empty_editor_rejected", () => Reject(() => InputParser.ParseEditor(" \n")));
+        Check("invalid_surrogate_rejected", () => Reject(() => InputParser.ParseEditor("\uD800")));
+        Check("record_count_limit_no_sampling", () => Reject(() => InputParser.ParseText(string.Join('\n', Enumerable.Repeat("a", 10001)))));
+        Check("optional_system_prefix_empty_by_default_no_injection", () => Require(new CreateTaskRequest().SystemPrompt == "" && InputParser.SystemPromptBytes("") == 0));
+        Check("system_prefix_64kib_boundary_and_unicode_validation", () =>
+        {
+            Require(InputParser.SystemPromptBytes(new string('a', 65536)) == 65536);
+            Reject(() => InputParser.SystemPromptBytes(new string('a', 65537)));
+            Reject(() => InputParser.SystemPromptBytes("\uD800"));
+        });
+        Check("mock_all_presets_valid", () =>
+        {
+            var vm = new MockSettingsViewModel();
+            foreach (string preset in new[] { "轻量正常服务", "较高首字延迟", "慢速生成", "负载退化" }) { vm.ApplyPreset(preset); Require(vm.Build().Preset == preset); }
+        });
+        Check("mock_output_bounds", () => { var vm = new MockSettingsViewModel { TokensMin = "80", TokensMax = "20" }; Reject(() => vm.Build()); });
+        Check("mock_failure_fraction_sum", () => { var vm = new MockSettingsViewModel { ErrorRate = "0.8", OverloadRate = "0.4" }; Reject(() => vm.Build()); });
+        Check("mock_nan_rejected", () => { var vm = new MockSettingsViewModel { BatchSlope = "NaN" }; Reject(() => vm.Build()); });
+        Check("metric_snake_case_contract", () =>
+        {
+            var value = JsonSerializer.Deserialize<Snapshot>("{\"task_id\":\"ci\",\"rolling_60s\":{\"http_429\":7,\"http_503\":3,\"ttft\":{\"p99_ms\":12}}}", ApiJson.Options)!;
+            Require(value.Rolling60s.Http429 == 7 && value.Rolling60s.Http503 == 3 && value.Rolling60s.Ttft.P99Ms == 12);
+        });
+        Check("inflight_request_allows_null_status", () => Require(JsonSerializer.Deserialize<RequestSample>("{\"trace_index\":0,\"status\":null}", ApiJson.Options)!.Status is null));
+        Check("interrupted_is_never_completed", () => { var value = new TaskInfo { State = "interrupted" }; Require(!value.IsActive && !value.ReportAvailable && value.StateLabel.Contains("中断")); });
+        Check("plaintext_remote_management_rejected", () => Reject(() => { using var api = new AcceptanceApi("http://example.invalid", "test"); }));
+        Check("url_embedded_credentials_rejected", () => Reject(() => { using var api = new AcceptanceApi("https://token@example.invalid", "test"); }));
+        Check("known_precreation_conflicts_release_pending_configuration", () =>
+        {
+            foreach (string code in new[] { "standard_not_admitted", "reconciliation_required", "history_capacity", "resource_not_dedicated", "resource_busy", "model_not_ready", "resource_or_plan_error" })
+                Require(ClientTaskPolicy.CreationDefinitelyRejected(new ApiException("not created", code, HttpStatusCode.Conflict)));
+        });
+        Check("unknown_or_idempotency_conflict_retains_pending_identity", () =>
+        {
+            foreach (string code in new[] { "idempotency_conflict", "unknown_conflict", "" })
+                Require(!ClientTaskPolicy.CreationDefinitelyRejected(new ApiException("unknown", code, HttpStatusCode.Conflict)));
+            Require(!ClientTaskPolicy.CreationDefinitelyRejected(new ApiException("unknown", "resource_busy", HttpStatusCode.InternalServerError)));
+        });
+        Check("history_replay_preserves_input_and_binds_source_without_mock", () =>
+        {
+            var source = new TaskInfo { Id = "closed-failed-source", State = "failed", Mode = "mock" };
+            var original = new CreateTaskRequest { Mode = "mock", Kind = "custom", Model = "original-model", Concurrency = 17, DurationSeconds = 23, Inputs = new[] { "line1\nline2", "第二条" }, SystemPrompt = "显式共享\n系统前缀", MockConfig = new MockConfig { Seed = 7 } };
+            var replay = ClientTaskPolicy.ReplayRequest(source, original);
+            Require(replay.Mode == "replay" && replay.ReplayId == source.Id && replay.MockConfig is null && replay.Model == original.Model && replay.Concurrency == original.Concurrency && replay.DurationSeconds == original.DurationSeconds && replay.Inputs.SequenceEqual(original.Inputs) && replay.SystemPrompt == original.SystemPrompt);
+            Require(original.Mode == "mock" && original.MockConfig.Seed == 7 && original.ReplayId is null);
+            string json = JsonSerializer.Serialize(replay, ApiJson.Options);
+            Require(json.Contains("\"replay_id\":\"closed-failed-source\"") && !json.Contains("mock_config"));
+        });
+        Check("active_or_unreconciled_history_cannot_be_replayed", () =>
+        {
+            foreach (string state in new[] { "running", "draining", "interrupted", "queued" })
+                Reject(() => ClientTaskPolicy.ReplayRequest(new TaskInfo { Id = "source", State = state }, new CreateTaskRequest()));
+            Reject(() => ClientTaskPolicy.ReplayRequest(new TaskInfo { Id = "replay-source", State = "finalized", Mode = "replay" }, new CreateTaskRequest()));
+        });
+        Check("exportable_diagnostic_report_is_not_marked_valid", () =>
+        {
+            var report = JsonSerializer.Deserialize<ReportValidity>("{\"accounting_sealed\":false,\"performance_valid\":false,\"diagnostic_report\":true,\"audit_errors\":[\"missing_terminal\"],\"unknown_requests\":7}", ApiJson.Options)!;
+            string description = ClientTaskPolicy.DescribeReport(report);
+            Require(description.Contains("诊断结果") && description.Contains("accounting_sealed=false") && description.Contains("performance_valid=false") && description.Contains("未知请求 7") && !description.Contains("有效性检查通过"));
+        });
+        Check("missing_report_validity_remains_unknown", () => Require(ClientTaskPolicy.DescribeReport(new ReportValidity()).Contains("未齐全")));
+        Check("default_model_selection_respects_available_mode", () =>
+        {
+            var all = new[] { new ModelInfo { Id = "a", Mode = "mock" }, new ModelInfo { Id = "b", Mode = "mock" }, new ModelInfo { Id = "real", Mode = "real" } };
+            Require(ClientTaskPolicy.ChooseModel(all.Where(m => m.Mode == "mock"), "b", "a")?.Id == "b");
+            Require(ClientTaskPolicy.ChooseModel(all.Where(m => m.Mode == "mock"), "real", "a")?.Id == "a");
+        });
+        Check("server_budget_and_default_model_contract", () =>
+        {
+            var health = JsonSerializer.Deserialize<HealthInfo>("{\"max_requests\":10000,\"max_trace_bytes\":4194304,\"max_task_bytes\":1073741824}", ApiJson.Options)!;
+            var models = JsonSerializer.Deserialize<ItemPage<ModelInfo>>("{\"items\":[],\"default_model_id\":\"default\"}", ApiJson.Options)!;
+            Require(health.MaxRequests == 10000 && health.MaxTraceBytes == 4194304 && health.MaxTaskBytes == 1073741824 && models.DefaultModelId == "default");
+        });
+        Check("all_inputs_fit_server_request_budget_before_create", () =>
+        {
+            ClientTaskPolicy.ValidateInputBudget(10, 10);
+            Reject(() => ClientTaskPolicy.ValidateInputBudget(11, 10));
+            ClientTaskPolicy.ValidateInputBudget(10, null);
+        });
+        Check("discovery_session_is_scoped_to_base_server_and_expiry", () =>
+        {
+            var reference = new ModelDiscoverySession();
+            DateTimeOffset now = DateTimeOffset.Parse("2030-01-01T00:00:00Z");
+            reference.Remember("discovery-id", "https://models.invalid/v1", "https://manager.invalid/", now.AddMinutes(10));
+            Require(reference.Get("https://models.invalid/v1", "https://manager.invalid/", now) == "discovery-id");
+            Require(reference.Get("https://other.invalid/v1", "https://manager.invalid/", now) is null && !reference.HasReference);
+            reference.Remember("discovery-id", "https://models.invalid/v1", "https://manager.invalid/", now.AddMinutes(10));
+            Require(reference.Get("https://models.invalid/v1", "https://other-manager.invalid/", now) is null);
+            reference.Remember("discovery-id", "https://models.invalid/v1", "https://manager.invalid/", now.AddMinutes(10));
+            Require(reference.Get("https://models.invalid/v1", "https://manager.invalid/", now.AddMinutes(10)) is null);
+        });
+        Check("chart_recovery_deduplicates_overlapping_sequences", () =>
+        {
+            var points = new List<MetricPoint> { new() { Sequence = 1, ElapsedSeconds = 1, SuccessRps = 1 }, new() { Sequence = 2, ElapsedSeconds = 2, SuccessRps = 2 } };
+            bool gap = ChartHistory.Merge(points, new PointHistoryPage { SequenceAvailable = true, HistoryAvailable = true, HistoryTruncated = true, Items = [new() { Sequence = 2, ElapsedSeconds = 2, SuccessRps = 3 }, new() { Sequence = 3, ElapsedSeconds = 3, SuccessRps = 4 }] }, true);
+            Require(points.Count == 3 && points[1].SuccessRps == 3 && !gap);
+            ChartHistory.Append(points, new MetricPoint { Sequence = 3, ElapsedSeconds = 3, SuccessRps = 5 });
+            Require(points.Count == 3 && points[^1].SuccessRps == 5);
+        });
+        Check("chart_missing_retained_window_creates_real_segment_boundary", () =>
+        {
+            var points = new List<MetricPoint> { new() { Sequence = 1, ElapsedSeconds = 1 } };
+            ChartHistory.Merge(points, new PointHistoryPage { SequenceAvailable = true, HistoryAvailable = true, GapBeforeFirst = true, Items = [new() { Sequence = 100, ElapsedSeconds = 100 }, new() { Sequence = 101, ElapsedSeconds = 101 }] }, true);
+            Require(points.Count == 3 && points[1].GapBefore && !points[2].GapBefore && ChartHistory.IsBoundaryGap(points[0], points[1]));
+        });
+        Check("legacy_chart_recovery_keeps_unknown_boundary_and_capacity", () =>
+        {
+            var points = new List<MetricPoint> { new() { ElapsedSeconds = 1 } };
+            ChartHistory.Merge(points, new PointHistoryPage { SequenceAvailable = false, HistoryAvailable = true, Items = [new() { ElapsedSeconds = 1 }, new() { ElapsedSeconds = 2 }] }, true);
+            Require(points.Count == 2 && points[^1].GapBefore);
+            for (int i = 3; i <= 3610; i++) ChartHistory.Append(points, new MetricPoint { ElapsedSeconds = i });
+            Require(points.Count == ChartHistory.Capacity && points[^1].ElapsedSeconds == 3610);
+        });
+        Check("chart_observation_time_jump_is_not_joined", () =>
+        {
+            var points = new List<MetricPoint> { new() { Sequence = 1, ElapsedSeconds = 1 } };
+            Require(ChartHistory.Append(points, new MetricPoint { Sequence = 2, ElapsedSeconds = 5 }) && points[^1].GapBefore);
+        });
+        string temporaryRoot = Path.Combine(Path.GetTempPath(), "routecache-desktop-check-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temporaryRoot);
+        try
+        {
+            await CheckAsync("connection_a_verified_then_b_failure_forbids_create_on_a", async () =>
+            {
+                var a = new FakeManagerHandler(); var b = new FakeManagerHandler { FailHealth = true };
+                using var connection = new ManagementConnection((url, token) => new AcceptanceApi(url, token, url.Contains("manager-a") ? a : b));
+                await connection.ConnectAsync("https://manager-a.invalid/", "ci-management-token");
+                Require(connection.VerifiedTarget == "https://manager-a.invalid/");
+                connection.Invalidate();
+                try { await connection.ConnectAsync("https://manager-b.invalid/", "ci-management-token"); throw new InvalidOperationException(); }
+                catch (HttpRequestException) { }
+                Require(connection.Api is null && connection.VerifiedTarget is null);
+                try { await connection.CreateAsync("{}", "never-send"); throw new InvalidOperationException(); }
+                catch (FormatException) { }
+                Require(a.CreateAttempts == 0 && b.CreateAttempts == 0);
+            });
+            await CheckAsync("viewmodel_edit_b_and_failed_connect_never_uses_verified_a", async () =>
+            {
+                var a = new FakeManagerHandler(); var b = new FakeManagerHandler { FailHealth = true };
+                var connection = new ManagementConnection((url, token) => new AcceptanceApi(url, token, url.Contains("manager-a") ? a : b));
+                var localStore = new SessionStore(Path.Combine(temporaryRoot, "connection-target.dpapi"));
+                localStore.Save(new LocalSession { ServerUrl = "https://manager-a.invalid/", ManagementToken = "ci-management-token" });
+                using var vm = new MainViewModel(localStore, connection);
+                await vm.ConnectAsync();
+                Require(vm.Connected && vm.ActualConnectedTarget.Contains("manager-a.invalid"));
+                vm.ServerUrl = "https://manager-b.invalid/";
+                Require(!vm.Connected && !vm.StartCommand.CanExecute(null) && connection.Api is null);
+                try { await vm.ConnectAsync(); throw new InvalidOperationException(); } catch (HttpRequestException) { }
+                vm.StartCommand.Execute(null);
+                Require(!vm.Connected && connection.Api is null && !vm.StartCommand.CanExecute(null) && a.CreateAttempts == 0 && b.CreateAttempts == 0 && !vm.ActualConnectedTarget.Contains("manager-a.invalid"));
+            });
+            await CheckAsync("editing_management_token_invalidates_verified_client_immediately", async () =>
+            {
+                var handler = new FakeManagerHandler();
+                var connection = new ManagementConnection((url, token) => new AcceptanceApi(url, token, handler));
+                var localStore = new SessionStore(Path.Combine(temporaryRoot, "connection-token.dpapi"));
+                localStore.Save(new LocalSession { ServerUrl = "https://manager-a.invalid/", ManagementToken = "ci-management-token" });
+                using var vm = new MainViewModel(localStore, connection);
+                await vm.ConnectAsync(); vm.Token = "new-unverified-token";
+                Require(!vm.Connected && connection.Api is null && !vm.StartCommand.CanExecute(null) && handler.CreateAttempts == 0);
+            });
+            await CheckAsync("pending_and_active_tasks_lock_all_configuration_inputs", async () =>
+            {
+                foreach (bool pending in new[] { false, true })
+                {
+                    string file = Path.Combine(temporaryRoot, pending ? "locked-pending.dpapi" : "locked-active.dpapi");
+                    var localStore = new SessionStore(file);
+                    localStore.Save(new LocalSession { ManagementToken = "ci-original", PendingKey = pending ? "unconfirmed-key" : null, PendingRequestJson = pending ? "{}" : null });
+                    using var vm = new MainViewModel(localStore, new ManagementConnection());
+                    if (!pending) vm.SetTask(new TaskInfo { Id = "owned-task", State = "running", Mode = "mock" });
+                    string server = vm.ServerUrl, token = vm.Token, input = vm.InputText, c = vm.Concurrency, d = vm.Duration, seed = vm.Mock.Seed;
+                    vm.ServerUrl = "https://other.invalid/"; vm.Token = "replacement"; vm.InputText = "mutated"; vm.SystemPrompt = "mutated"; vm.Concurrency = "200"; vm.Duration = "3600";
+                    vm.SelectedMode = vm.Modes[1]; vm.SelectedKind = vm.Kinds[1]; vm.SelectedMockPreset = vm.MockPresets[2]; vm.Mock.Seed = "7"; vm.Mock.ApplyPreset("负载退化");
+                    vm.ValidateInput(); await vm.ImportAsync(Path.Combine(temporaryRoot, "must-not-read.txt"));
+                    Require(vm.ServerUrl == server && vm.Token == token && vm.InputText == input && vm.SystemPrompt == "" && vm.Concurrency == c && vm.Duration == d && vm.Mock.Seed == seed && vm.SelectedMode.Value == "real" && vm.SelectedKind.Value == "custom");
+                    Require(!vm.EditorEnabled && !vm.ConfigurationEnabled && !vm.ConnectionSettingsEnabled && !vm.ValidateInputCommand.CanExecute(null) && !vm.ClearImportCommand.CanExecute(null));
+                }
+            });
+            await CheckAsync("strict_utf8_error_has_byte_position", async () =>
+            {
+                string file = Path.Combine(temporaryRoot, "invalid.txt");
+                await File.WriteAllBytesAsync(file, new byte[] { 0x41, 0xC3, 0x28 });
+                try { await InputParser.ReadFileAsync(file); throw new InvalidOperationException(); }
+                catch (FormatException ex) { Require(ex.Message.Contains("字节位置")); }
+            });
+            Check("dpapi_restores_pending_identity_without_plaintext", () =>
+            {
+                string file = Path.Combine(temporaryRoot, "pending.dpapi");
+                var store = new SessionStore(file);
+                var source = new LocalSession { ManagementToken = "ci-only-secret", PendingKey = "stable-request-identity", PendingRequestJson = "{\"inputs\":[\"private content\"]}" };
+                store.Save(source); var restored = store.Load();
+                Require(restored.PendingKey == source.PendingKey && restored.PendingRequestJson == source.PendingRequestJson && restored.ManagementToken == source.ManagementToken);
+                string encrypted = Encoding.UTF8.GetString(File.ReadAllBytes(file));
+                Require(!encrypted.Contains("ci-only-secret") && !encrypted.Contains("private content"));
+            });
+            await CheckAsync("create_lost_response_recovers_same_idempotency_identity", async () =>
+            {
+                var handler = new FakeManagerHandler();
+                using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
+                const string json = "{\"mode\":\"mock\",\"kind\":\"custom\",\"model\":\"mock\",\"concurrency\":1,\"duration_seconds\":1,\"inputs\":[\"hello\"]}";
+                try { await api.CreateAsync(json, "one-key"); throw new InvalidOperationException(); }
+                catch (HttpRequestException) { }
+                TaskInfo restored = await api.CreateAsync(json, "one-key");
+                Require(restored.Id == "accepted-task" && handler.AcceptedTasks == 1 && handler.CreateAttempts == 2 && handler.Bodies.Distinct().Count() == 1);
+                await api.TaskAsync(restored.Id);
+                await foreach (var snapshot in api.SubscribeAsync(restored.Id, 9, CancellationToken.None)) { Require(snapshot.TaskId == restored.Id); break; }
+                Require(handler.CreateAttempts == 2 && handler.LastEventId == "9" && handler.AllAuthenticated);
+            });
+            await CheckAsync("configuration_api_preserves_full_multiline_history_for_new_request", async () =>
+            {
+                var handler = new FakeManagerHandler();
+                using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
+                CreateTaskRequest original = await api.ConfigurationAsync("closed-source");
+                Require(original.Mode == "mock" && original.Model == "original-model" && original.Inputs.SequenceEqual(new[] { "line1\nline2", "第二条" }) && original.SystemPrompt == "显式共享前缀");
+                CreateTaskRequest replay = ClientTaskPolicy.ReplayRequest(new TaskInfo { Id = "closed-source", State = "finalized" }, original);
+                Require(replay.ReplayId == "closed-source" && replay.Inputs.SequenceEqual(original.Inputs) && replay.SystemPrompt == original.SystemPrompt && handler.CreateAttempts == 0 && handler.AllAuthenticated);
+            });
+            await CheckAsync("manual_model_registration_forwards_discovery_id_without_resending_key", async () =>
+            {
+                var handler = new FakeManagerHandler { DiscoveryAvailable = false };
+                using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
+                var discovery = await api.DiscoverAsync("https://models.invalid/v1", "ci-upstream-key");
+                Require(!discovery.DiscoveryAvailable && discovery.DiscoveryId == "server-credential-reference" && discovery.SessionExpiresAt is not null);
+                await api.RegisterAsync("https://models.invalid/v1", "", "manual-model", discoveryId: discovery.DiscoveryId);
+                using var body = JsonDocument.Parse(handler.ModelRegistrationBody!);
+                Require(body.RootElement.GetProperty("discovery_id").GetString() == discovery.DiscoveryId && body.RootElement.GetProperty("api_key").GetString() == "" && body.RootElement.GetProperty("model_id").GetString() == "manual-model");
+                Require(!handler.ModelRegistrationBody!.Contains("ci-upstream-key") && handler.AllAuthenticated);
+            });
+            await CheckAsync("explicit_new_model_key_omits_discovery_reference", async () =>
+            {
+                var handler = new FakeManagerHandler();
+                using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
+                await api.RegisterAsync("https://models.invalid/v1", "ci-replacement-key", "manual-model");
+                using var body = JsonDocument.Parse(handler.ModelRegistrationBody!);
+                Require(!body.RootElement.TryGetProperty("discovery_id", out _) && body.RootElement.GetProperty("api_key").GetString() == "ci-replacement-key");
+            });
+            await CheckAsync("point_recovery_forwards_bounded_cursor_and_preserves_range_metadata", async () =>
+            {
+                var handler = new FakeManagerHandler();
+                using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
+                var page = await api.PointsAsync("accepted-task", afterSequence: 7);
+                Require(handler.PointsQuery!.Contains("limit=3600") && handler.PointsQuery.Contains("after_sequence=7"));
+                Require(page.TaskId == "accepted-task" && page.SequenceAvailable && page.HistoryAvailable && page.SnapshotSequence == 10 && page.NewestRetainedSequence == 9 && page.Items.Single().Sequence == 9);
+            });
+        }
+        finally
+        {
+            // Only exact files created by this check in its unique temporary directory.
+            foreach (string name in new[] { "invalid.txt", "pending.dpapi", "pending.dpapi.new", "locked-pending.dpapi", "locked-active.dpapi", "connection-target.dpapi", "connection-token.dpapi" }) { string file = Path.Combine(temporaryRoot, name); if (File.Exists(file)) File.Delete(file); }
+            Directory.Delete(temporaryRoot, false);
+        }
+        File.WriteAllText(Path.GetFullPath(output), JsonSerializer.Serialize(new { version = "0.2.0", scope = "pure-client-contract-checks", failures, checks = results, interactive_ui_verified = false, e2e_verified = false }, new JsonSerializerOptions { WriteIndented = true }));
+        return failures == 0 ? 0 : 1;
+    }
+
+    private sealed class FakeManagerHandler : HttpMessageHandler
+    {
+        public int AcceptedTasks { get; private set; }
+        public int CreateAttempts { get; private set; }
+        public bool AllAuthenticated { get; private set; } = true;
+        public string? LastEventId { get; private set; }
+        public List<string> Bodies { get; } = [];
+        public bool DiscoveryAvailable { get; set; } = true;
+        public bool FailHealth { get; set; }
+        public string? ModelRegistrationBody { get; private set; }
+        public string? PointsQuery { get; private set; }
+        private readonly HashSet<string> acceptedKeys = [];
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            AllAuthenticated &= request.Headers.Authorization?.ToString() == "Bearer ci-management-token";
+            if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/health"))
+            {
+                if (FailHealth) throw new HttpRequestException("simulated manager health failure");
+                return Json("{\"version\":\"0.2.0\",\"status\":\"ok\",\"server_mode\":\"dedicated\",\"mock_available\":true}");
+            }
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/tasks"))
+            {
+                string key = request.Headers.GetValues("Idempotency-Key").Single();
+                Bodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken)); CreateAttempts++;
+                if (acceptedKeys.Add(key)) AcceptedTasks++;
+                if (CreateAttempts == 1) throw new HttpRequestException("simulated response loss after acceptance");
+                return Json("{\"id\":\"accepted-task\",\"state\":\"running\",\"mode\":\"mock\"}");
+            }
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/model-connections/discover"))
+                return Json(JsonSerializer.Serialize(new { items = Array.Empty<object>(), discovery_available = DiscoveryAvailable, discovery_id = "server-credential-reference", session_expires_at = DateTimeOffset.UtcNow.AddMinutes(10) }));
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/model-connections"))
+            {
+                ModelRegistrationBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+                return Json("{\"id\":\"manual-model\",\"status\":\"ready\",\"message\":\"verified\"}");
+            }
+            if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/events"))
+            {
+                LastEventId = request.Headers.GetValues("Last-Event-ID").Single();
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("id: 10\nevent: snapshot\ndata: {\"task_id\":\"accepted-task\",\"sequence\":10,\"state\":\"running\"}\n\n", Encoding.UTF8, "text/event-stream") };
+            }
+            if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/configuration"))
+                return Json("{\"mode\":\"mock\",\"kind\":\"custom\",\"model\":\"original-model\",\"concurrency\":17,\"duration_seconds\":23,\"inputs\":[\"line1\\nline2\",\"第二条\"],\"system_prompt\":\"显式共享前缀\",\"mock_config\":{\"seed\":7}}");
+            if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/points"))
+            {
+                PointsQuery = request.RequestUri.Query;
+                return Json("{\"task_id\":\"accepted-task\",\"items\":[{\"sequence\":9,\"elapsed_seconds\":9,\"gap_before\":false}],\"snapshot_sequence\":10,\"oldest_retained_sequence\":1,\"newest_retained_sequence\":9,\"sequence_available\":true,\"history_available\":true,\"history_truncated\":false,\"gap_before_first\":false}");
+            }
+            if (request.Method == HttpMethod.Get) return Json("{\"id\":\"accepted-task\",\"state\":\"running\",\"mode\":\"mock\"}");
+            throw new InvalidOperationException("observer attempted a mutation");
+        }
+        private static HttpResponseMessage Json(string text) => new(HttpStatusCode.OK) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
+    }
+}

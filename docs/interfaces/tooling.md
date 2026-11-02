@@ -33,6 +33,18 @@
 
 ## 对外接口
 
+### 独立桌面验收观测适配（0.2.0 candidate，2026-11-02）
+
+仅独立开发树新增，不改变正式冻结负载或旧证据。`-key-env NAME` 从指定环境变量读取业务密钥并覆盖 `-key`；缺少或空值即失败，密钥不进入命令参数。默认关闭的新选项 `-lifecycle-jsonl` 仅受控 trace 可用，每个实际 HTTP 尝试写 `http_start` / `http_terminal`，schema `loadgen_http_lifecycle_v1`，本地身份 `run_id+trace_index`，墙钟与进程单调 `event_elapsed_ns` 并存；终态时刻沿用原 control terminal 取样点，内存中保留其单调信息。写入为有界缓冲的完整 JSONL，不丢事件，约每秒刷新，关闭或写出失败进入原控制失败账。实时在途可按该区间重建；不以 worker 配置代替。
+
+`-presentation-jsonl` 还必须显式启用既有本机合成 Mock `-response-evidence`。它仅保留 trace 身份 1–8 的真实 SSE data 事件，schema `loadgen_presentation_v1`，`content/data/sequence/at/elapsed_ns`；role、usage、DONE 与内容分开，不把 SSE 事件当 token。仅用于已授权合成演示的私有结果文件（0600），不用于普通日志/报告。每个展示响应上限 2MiB，超限明确判观测失败；全部请求的计量分母仍由 CSV/live/control 保留，完整响应另走原始证据归档及其完整性门。管理端约每秒聚合后提供有界内容预览，不逐 token 向界面推送。观测成本包含在实测中，不作扣除。
+
+live 行追加 `generation_ms`（首末可见内容窗口）、`first_content_observed/first_content_elapsed_ns/last_content_elapsed_ns`、`client_tpot_state/generation_state/usage_observed/output_units_valid/mock_work_units` 和非敏感 `request_id`。Mock 诊断的 `decode_tpot_ms` 始终为 ms/Mock工作单位；普通 `usage.completion_tokens` 不自动构成可靠 tokenizer 来源证明，桌面管理层默认展示生成耗时而非真实 TPOT。JSONL/live/CSV/control 的既有列与请求起点保持原义。
+
+变更记录：2026-11-02，独立桌面 candidate 新增可关闭的环境密钥、HTTP 生命周期与受限私有 SSE 展示，不宣称已通过运行验证。
+
+仅显式 `-presentation-jsonl` 的合成 Mock 场景，请求原始证据的 JSON envelope 上限提高到 1MiB，并在 evidence summary 记录实际上限，以容纳合法用户输入和可选系统前缀（分别最多 64KiB UTF-8）经 JSON 转义后的正文。未启用该选项仍严格保持原 64KiB 上限；响应仍为 2MiB，超限进入失败，不将前缀冒充完整文件。
+
 ### 动态停止派发与有限排空（0.1.1，2026-10-31）
 
 M14 已实现此前登记的动态控制能力，相关实现、单测均限于 `tools/loadgen/`（含新增 `control.go` / `control_test.go`）。M16 的性能入口仍因独立存储条件未决而关闭。本节为新增控制契约；旧证据与历史失败不重分类。

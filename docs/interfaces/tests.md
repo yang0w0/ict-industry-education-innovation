@@ -25,6 +25,18 @@
 
 ## 对外接口
 
+### 原生桌面验收候选 CI（0.2.0，2026-11-02）
+
+`.github/workflows/desktop-acceptance.yml` 是独立的候选构建入口，不改变 `repository-hygiene.yml` 或 `run-all.ps1`。首次工作流仅存在于功能分支时由 `feat/desktop-acceptance*` 分支 push 触发；同名前缀 head 的相关路径 PR 也构建。合并到默认分支前不依赖 `workflow_dispatch` 可见性。分支上传由主控在用户授权范围内统一执行，工作流不自行推送、合并、发 release 或部署现环境。
+
+权限固定 `contents: read`；不使用 secrets、`pull_request_target`、仓库写令牌或 self-hosted runner。包括 fork PR 在内均视为不可信代码，只在固定 GitHub hosted Windows/Linux 一次性 runner 上构建及运行本作业所属 Mock HTTP 验证；PR artifacts 仍需审阅，不能自动认证正式 release。现有模型/GPU/向量库/端口、冻结输入和证据目录均不接入。
+
+Windows 执行 .NET 10.0.403 restore/build、固定 10.0.14 自包含 publish、应用 `--self-check`、Inno 6.5.3 安装/同版本升级/卸载；Linux 使用 Go 1.27.1 执行既有 loadgen/Mock、M17 管理层及结构门禁针对性测试、四程序静态构建、独立安装/Mock/停止排空/历史/升级卸载。源包完整性测试源码为 `deploy/acceptance/test_source_integrity.py`，由 CI 运行 `python3 -m unittest discover -s deploy/acceptance -p 'test_source_integrity.py' -v`；本机正式压测期间不执行。
+
+源码包 v2 含真实候选文件、`SOURCE-MANIFEST.json`、包含新增/二进制/删除/行尾差异的原始字节补丁、基线 tar 及原始 Git commit object。`.git` 缺失重建要求外部可信 manifest SHA256：重新计算 commit/tree/blob 身份，在隔离临时目录实际应用完整补丁，再逐文件验证 SHA；不会只读取 `verified` 元数据。Git 构建则逐文件捕获实际 dirty/new 内容，不用 HEAD 冒称工作树已提交。CI 额外从实际 ZIP 无 `.git` 重建四个 Linux 程序并对比原二进制 SHA；包归档整体字节复现和发布者签名不作自动通过声明。
+
+实际版本/字节数/SHA清单打印到作业日志和 step summary；大安装包与小型 self-check/安装/源包验证回执、日志、截图分开 artifacts。截图只在真实 WPF 控件实际运行/渲染后产生；没有交互会话或未执行的页面矩阵明确 pending。初始页截图、纯 self-check 或 Linux HTTP 检查均不能代替完整 Windows 界面验收。交接见 [CI说明](../desktop-acceptance/guides/ci-handoff.md)。
+
 ### 受控客户端 runner（0.1.1，2026-10-31）
 
 `tests/l3-acceptance/client_control.py` 复用父进程 Popen 管道驱动 M14 `-control-stdin`；`semantic_perf.run_load(..., controlled=True, abort=BudgetAbort(...))` 使用该生命周期。预算采样线程只调用 `BudgetAbort.request(reason, sample, test_event=False)`，幂等保留首次事件及来源；不能从采样线程停服务。
@@ -539,6 +551,8 @@ pwsh -File tests/gateway-visual-test.ps1 -Attach      # 只测不启停（服务
 越界时应怎么办：需要新增一个功能验证套件 → 在 `tests/` 加脚本**并**把它登记进 `run-all.ps1`（如果它无副作用、分钟级以内）或在本文档的「手工调用」表里登记（如果有副作用或耗时长）。需要给某模块补单元测试 → 那属于那个模块，读它的接口文档即可，不需要动本模块。
 
 ## 变更记录
+
+2026-11-02（0.2.0）：登记原生桌面验收候选的首功能分支 push/PR 构建入口、只读 hosted runner 边界、完整源码包 v2 谱系与无 `.git` 重建校验、针对性测试源码及大包/小回执分离。所有运行结论须来自实际 CI 回执；不改正式压测协议，不将候选、Mock 或 UI 规划写成已执行验收。
 
 2026-10-31 / 0.1.1：增加父子管道控制 runner、预算事件交接、有限兜底、文件数量复核与客户端退出后停服；六类小型同步集成测试及失败路径测试。性能入口继续因独立存储预算条件未决而拒绝；不启动真实 L3/Qdrant。
 

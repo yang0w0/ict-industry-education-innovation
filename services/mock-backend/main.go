@@ -44,8 +44,11 @@ import (
 	"time"
 )
 
+var version = "0.2.0"
+
 // Engine 是 Mock 推理引擎的状态与配置。
 type Engine struct {
+	seed              int64
 	nodeID            string
 	diagnosticTimings bool
 	stageTimingHeader bool
@@ -153,10 +156,12 @@ type Engine struct {
 }
 
 func newEngine(nodeID string) *Engine {
+	seed := time.Now().UnixNano()
 	return &Engine{
+		seed:               seed,
 		nodeID:             nodeID,
 		started:            time.Now(),
-		rnd:                rand.New(rand.NewSource(time.Now().UnixNano())),
+		rnd:                rand.New(rand.NewSource(seed)),
 		tokensMin:          20,
 		tokensMax:          80,
 		tpotBatchProfile:   "legacy",
@@ -1005,6 +1010,8 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"node_id":    e.nodeID,
+			"version":    version,
+			"seed":       e.seed,
 			"model_name": e.metricsModelName(),
 			"down":       e.down.Load(),
 			"inflight":   e.inflight.Load(),
@@ -1021,6 +1028,7 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 			"tpot_ms":            e.tpot.Milliseconds(),
 			"tpot_duration_ns":   e.tpot.Nanoseconds(),
 			"error_rate":         e.errorRate,
+			"overload_rate":      e.overloadErr,
 			"queue_threshold":    e.queueThreshold,
 			"queue_slope_ms":     e.queueSlope.Milliseconds(),
 			"max_queue_delay_ms": e.maxQueueDelay.Milliseconds(),
@@ -1130,6 +1138,7 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 			"tpot_ms":                      e.tpot.Milliseconds(),
 			"tpot_duration_ns":             e.tpot.Nanoseconds(),
 			"error_rate":                   e.errorRate,
+			"overload_rate":                e.overloadErr,
 			"error_status":                 e.errorStatus,
 			"queue_threshold":              e.queueThreshold,
 			"queue_slope_ms":               e.queueSlope.Milliseconds(),
@@ -1163,8 +1172,10 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 
 func main() {
 	var (
-		addr   = flag.String("addr", "127.0.0.1:9001", "监听地址")
-		nodeID = flag.String("node-id", "mock-1", "节点标识，会写入日志与指标标签")
+		seed        = flag.Int64("seed", 0, "explicit reproducible random seed; omitted retains the historical time-seeded behavior")
+		showVersion = flag.Bool("version", false, "print program version and exit")
+		addr        = flag.String("addr", "127.0.0.1:9001", "监听地址")
+		nodeID      = flag.String("node-id", "mock-1", "节点标识，会写入日志与指标标签")
 		// model-name 决定 vllm:* 指标上 model_name 标签的值。
 		//
 		// 默认 "mock" 与历史标签值一致（不加参数就是原行为）。它的用途是
@@ -1208,6 +1219,10 @@ func main() {
 		stageTimingHeader  = flag.Bool("stage-timing-header", false, "在响应头提供 queue/prefill 实测阶段耗时，用于后续路由校准（默认关闭）")
 	)
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	explicitBatchArgs := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { explicitBatchArgs[f.Name] = true })
 	batchProfile, err := selectBatchSensitivity(
@@ -1222,6 +1237,10 @@ func main() {
 
 	e := newEngine(*nodeID)
 	e.modelName = *modelName
+	if explicitBatchArgs["seed"] {
+		e.seed = *seed
+		e.rnd = rand.New(rand.NewSource(*seed))
+	}
 	e.diagnosticTimings = *diagnosticTimings
 	e.stageTimingHeader = *stageTimingHeader
 	e.kvPoolTokens = *kvPoolTokens

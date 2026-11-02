@@ -17,6 +17,16 @@
 
 ## 对外接口
 
+### 独立桌面验收产品打包（0.2.0 candidate）
+
+`deploy/acceptance/` 负责自包含 Windows x64 安装/便携包，以及 Linux x64 预构建服务端安装包。独立 CI 为 `.github/workflows/desktop-acceptance.yml`，不替代原 repository-hygiene 流水线。评委无需源码构建或 SDK；发行包应含 gateway/loadgen/Mock/管理服务、固定版本运行依赖、图标、快捷方式、卸载入口、大小及 SHA256。
+
+Linux 默认配置/数据/程序分别为 `/etc/routecache-acceptance`、`/var/lib/routecache-acceptance`、`/opt/routecache-acceptance`，systemd 独立服务；gateway/manager/Mock 只使用所属专属端口，不接管既有进程。默认 offline/shared 禁止真实启动与模型探测；显式专属 Mock 安装后由管理服务持有资源租约，逐任务启动自有 Go Mock 子进程并健康检查，不依赖外部模型、GPU 或向量库。L3 未配置必须标缺失，不能假命中。升级保留配置及数据；卸载默认保留用户数据，仅处理安装器记录归属内容，有活动任务或未清租约时拒绝升级/卸载。
+
+管理接口必须认证，非 loopback 接入经 HTTPS ingress；密钥随机生成并以私有文件保存。构建、UI 截图、交互安装验收单独记状态，CI 文件存在或 runner 分配不构成任何通过结论。
+
+变更记录：2026-11-02，新增独立桌面验收打包契约；本候选尚未实际构建或安装，见 `docs/desktop-acceptance/validation-status.json`。
+
 ### Dockerfile
 
 | 属性 | 值 |

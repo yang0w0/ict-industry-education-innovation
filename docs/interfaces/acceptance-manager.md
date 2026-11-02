@@ -1,0 +1,77 @@
+# 接口文档 · M17 独立验收管理层
+
+## 职责与边界
+
+本模块为 Windows 原生客户端提供独立、鉴权的验收管理 API，复用 M14 Go loadgen 的受控轨迹、stdin stop/cancel、CSV、live、HTTP lifecycle 与 FINALIZED 账本。源码限 `services/acceptance-manager/`；不得修改原共享目录、冻结协议、现有进程或端口。
+
+服务独立 Go module，Go 1.27，仅标准库，版本 0.2.0。允许修改本契约；消费 M11 `/admin/models` 与 `/v1/chat/completions`、M13 独立 Mock 程序，跨模块契约参见 `api.md`、`mock-backend.md`、`tooling.md`。
+
+## 对外接口
+
+完整 DTO 与错误语义参见 `docs/desktop-acceptance/api-contract.md`。监听仅数字 loopback 地址；远程通过安装者配置的 HTTPS ingress 或 SSH 转发。所有 `/api/v1/*`，包括 health、SSE、文件下载，均要求管理 Bearer token。`/connectors/<id>/v1/chat/completions` 单独验证服务端网关凭据，只允许 POST，不使用管理令牌。
+
+| 方法及路由（前缀 `/api/v1`） | 行为 |
+| --- | --- |
+| `GET /health` | 安装状态与能力；另含 `resource_busy`、`reconciliation_required`、`max_requests`、`max_trace_bytes`、`max_task_bytes`。安装成功与模型可用分开。 |
+| `GET /models` | 模型 ID、mode、status；不返回连接密钥。 |
+| `POST /model-connections/discover` | 持资源租约做模型发现；失败允许明确模型 ID，绝不把发现成功等同流式可用。 |
+| `POST /model-connections` | 保存私有凭据、经网关管理注册模型，再经网关发送流式探测。管理层认证代理注入上游 key；性能路径包含这一代理开销。 |
+| `POST /tasks` | 必须 `Idempotency-Key`；同 key/规范化请求返回同任务，不同请求 409。参数、资源租约和持久化通过后才启动进程。 |
+| `GET /tasks` | 分页历史，上限 50；默认最多保存 1000 任务，满后拒绝新建，不删除证据。 |
+| `GET /tasks/{id}` | 持久状态，含 `mock_config` 和 `replay_id`。 |
+| `POST /tasks/{id}/stop` | 幂等停止派发；排空、完整归账、输出关闭后独立封存，不杀他人进程。 |
+| `GET /tasks/{id}/snapshot`、`/events` | 一个任务单个服务端聚合器；约 1 Hz。SSE 重连直接返回最新快照，不重复派发；默认最多 32 观察者，写入超时 5 秒。 |
+| `GET /tasks/{id}/points` | 最多 3600 个图点；可选 `after_sequence` 恢复，保留 `items` 并返回可信保留范围及缺口标记；具体字段见下文。 |
+| `GET /tasks/{id}/requests` | `limit` 最大 100，`before` 为上一页最后 trace index；`next_cursor` 字符串。HTTP start 已观测而 live 未终态时返回 `http_inflight` 占位。 |
+| `GET /tasks/{id}/requests/{index}` | sample、真实 lifecycle、前 8 个固定身份的 presentation、可匹配 Mock stages，以及私有输入 `{source_index,sha256,text}`。网关队列缺测为 null，Mock 内部 queue 不代替网关队列。 |
+| `GET /tasks/{id}/requests/{index}/download` | 关闭后提取任意已采集 Mock HTTP 响应完整 SSE 实体；不包含请求提示词或密钥。超限或采集失败明确拒绝。 |
+| `GET /tasks/{id}/configuration` | 鉴权读取原请求，用于用户明确复用配置创建新任务；包含私有输入，不能当脱敏报告分发。 |
+| `GET /tasks/{id}/report` | 仅封存成功后可下载；脱敏 JSON，不含 prompts/key。`finalized` 不等同正式性能 PASS。 |
+| `GET /tasks/{id}/artifacts/{filename}` | 仅白名单、已关闭 final/failed 文件；完整 CSV、live/lifecycle/presentation、响应归档及索引、计划和 Mock 实际配置。原始归档可能含用户输入，需按私有证据处理。 |
+
+并发整数 1–200，最长发送时间整数 1–3600 秒，输入 1–10000 条，每条 UTF-8 ≤64 KiB，总计 ≤4 MiB；拒绝空记录、无效 Unicode/不配对 surrogate，不静默截断。轨迹固定每轮遍历全部已接受输入，再按原顺序循环到安装的请求预算（默认 10000，最多 100000）；预算与最长时长先到者停止发送并排空。展开轨迹默认上限 64 MiB，不能容纳完整计划时整体拒绝，不跳过输入。
+
+新建 custom/mock/real/replay 任务均要求 `len(inputs) <= health.max_requests`。预算 10 收到 11 条时整体返回 HTTP 400 `request_budget_exceeded`，`field=inputs,line=11`，不创建任务目录、输入轨迹、幂等记录、资源锁或子进程；不得把计划预算抬到 11，也不得截断成 10 条。已有幂等键与同一请求仅返回原任务，不因预算变更再次派发。回放还必须核对源 `plan.planned` 不超过当前预算；超过时 HTTP 400、`field=replay_id`，不改源计划或采集数据；源计划无法核对时 `replay_plan_unavailable`，不以缩减样本继续回放。
+
+图点新增 `sequence`（与生成该点的 snapshot.sequence 相同）与 `gap_before`。聚合间隔超过 2.5 秒、历史内部序列缺失或明显时间跳变均保留缺口，正常每秒零请求点仍是有效观测。`GET /points?limit=N&after_sequence=S` 仅筛选已有观测，仍最多 3600 点并升序返回。非法游标为 HTTP 400 `invalid_point_cursor`；有可靠序列但游标大于当前 snapshot.sequence 时 HTTP 409 `point_cursor_ahead`，客户端应重新加载不带游标的当前任务历史。
+
+响应为 `{task_id,items,snapshot_sequence,oldest_retained_sequence,newest_retained_sequence,oldest_retained_elapsed_seconds,newest_retained_elapsed_seconds,sequence_available,history_available,history_truncated,gap_before_first}`。保留范围指应用 cursor/limit **之前**的完整服务器窗口；无点时 elapsed 范围为 null。旧文件无序列时 `sequence_available=false`、sequence 范围 null，原点不补造序列，恢复缺口明确标记。历史缺失、损坏或超限不冒充完整恢复；历史文件按 4 MiB 及 3600 点双重硬界读取，超界明确失败，不在解析后先分配无限数组。
+
+`gap_before_first` 表示本次返回首段相对所请求 cursor 缺失，包含 cursor 早于保留窗及 limit 裁去所需前段；`history_truncated` 可以仅表示更早历史已超保留窗，不代表客户端已有 cursor 之后必定缺失。快照可能已落盘而历史点尚未落盘，因此 snapshot_sequence 可能大于 newest_retained_sequence；客户端只能以实际接收点推进恢复游标，随后 SSE 发现跳号须断开曲线连线并标记缺口，不能把未收到的中间点补成零。重连读取历史不创建采集器或负载任务。
+
+自定义 `kind=custom` 不生成冻结协议结论；标准 `kind=standard` 缺少批准配对计划、签名、输入与审计协调，一律 `standard_not_admitted`。计划重复率按展开轨迹同文本身份独立记录；实际缓存命中率来自有 HTTP 请求的实际响应状态，二者不互换。
+
+指标使用请求级 nearest-rank 分布，分别计算累计、最近 60 秒与图点区间；P99 不平均，N=0 输出 null。TTFT 从原 loadgen 请求准备起点到首个有效内容；role-only/空事件/心跳不算。generation 为首末有效内容接收差，含分块与传输影响；本版本尚未证明 tokenizer 来源，TPOT 保持 null，不能将 SSE 块数或 Mock 工作单位当 token。Mock decode 明确 `ms/work_unit`。失败样本中确有观测的时延保留，说明在 label 中。成功 RPS、完成 RPS、发起 RPS 分开；错误率分母为完成终态，未完成与未派发另列。实际 HTTP 在途由 lifecycle start/terminal 重建。
+
+`mode=replay` 仅重放已有关闭任务的实际 sample/lifecycle；需 `replay_id` 和同源 model/concurrency/duration/inputs。创建新 ID，无 gateway/Mock/loadgen 进程，不提升原失败任务的验收状态。缺少真实采集记录时不可回放，不生成随机数据。
+
+独立 Mock 每任务持租约后启动子进程，固定 loopback URL 已由独立安装器登记。占用端口时拒绝，不接管旧监听者。显式 seed、四预设及实际配置、二进制哈希、输入身份留存；启动后的 `/admin/status` 核对 seed、版本、node ID、model ID。高级参数均映射现有 Mock flags，不用伪造 429/503 替代容量退化。四预设名称及精确范围见服务 README。
+
+配置为 `-config <absolute JSON>`：`listen,data_dir,management_token_file,gateway_url,gateway_key_file,gateway_admin_key_file,loadgen_path,server_mode,resource_manifest,connector_url,max_requests,max_trace_bytes,max_history,max_subscribers,request_timeout_seconds,drain_seconds,max_task_bytes`。默认 shared 禁止真实/Mock 负载及接入探测。dedicated 要求安装器的 `dedicated-installed-v1` 资源清单：`resource_id,gateway_url,mode,lease_path`，Mock 另含 `mock_path,mock_url,mock_model`。
+
+管理进程持 data-dir OS 独占锁；任务/探测持资源 OS 独占锁与 `lease_path + ".json"` 持久标记。创建任务前检查既有标记，运行前验证独立网关管理凭据。异常重启将活动任务置 interrupted，保留资源标记，不推断完成或自动释放。SIGINT/SIGTERM 请求所有本管理层任务停止发送并有限等待排空；超时遗留标记要求人工核对，绝不操作不归属的进程。卸载和升级应拒绝活动任务及遗留标记，不能删除正在使用的 lock 文件。
+
+管理层创建的私有 JSON、输入及密钥以 0600 创建，目录 0700；复用 M14 输出留在私有任务目录，不修改原引擎的文件权限行为。上游 key 只保存在服务端模型存储；网关 key 通过子进程环境 `ROUTECACHE_LOADGEN_API_KEY` 传递，命令行无 key，stderr 不转发到 API。脱敏报告不含提示词、上游 URL 或凭据。
+
+补充约定：`system_prompt` 为用户显式可选共享前缀，默认空、UTF-8 ≤64 KiB，并计入总输入 4 MiB；trace 原样写 `system`，plan/report 仅存长度及 SHA256。空前缀不能声称 Mock 前缀命中场景已开启。回放严格复用源前缀。
+
+发现凭据会话仅存服务端内存，最多 16 个、TTL 10 分钟。模型发现成功或上游发现失败均返回非秘密 `discovery_id`、`session_expires_at`；注册可用同 Base URL 的 `discovery_id` 取回服务端 key，也可用新 key 覆盖，验证结束清会话。过期或不匹配返回 409 `credential_session_expired` / `credential_session_mismatch`，不把 key 返回桌面。模型注册成功的 `default_route=true` 原子选择客户端默认模型，`GET /models` 返回 `default_model_id`；每个测试仍明确指定 model，不声称修改网关全局 fallback。
+
+M5 连接器健康探测 `GET /connectors/<id>/health` 只确认已知本地转发配置存在，无推理、无凭据返回；明确 `upstream_liveness_observed=false`，`upstream_inference_validated` 仅反映上次网关验证状态。它不把发现接口 401/403/404/501 当聊天接口不可用。真正接入成功要求带网关认证的完整 SSE（非空内容、完整 DONE、无坏 JSON/终止后 data），并先等待 `GET /debug/instances` 出现独有 endpoint healthy（此 GET 用业务 key）。独立 Mock 每任务变更自有网关 cache_revision 和 endpoint ID，阻止跨任务旧响应满足新参数。
+
+最终审计交叉核对 FINALIZED、control sidecar、summary、manifest、CSV/live/lifecycle/diagnostics；Mock 另核对响应归档与索引关闭状态、计数、文件 SHA256、逐实体 SHA256/长度及身份。loadgen 退出 0/1/2/3 分别为 completed/completed_with_failures/aborted/drain_timeout，只要完整归账均可封存自定义结果；4、强杀、未知或缺账不得冒称通过。已退出且成功写盘的失败诊断报告允许导出，但 `accounting_sealed=false`、`formal_acceptance=false`、`performance_valid=false`、`unknown_requests=null`，仅 `last_observed_unfinished` 保存观测下界。审计失败保留资源 marker 等待人工核对，不能自动开始下一轮。
+
+## 禁止事项
+
+- 不占用或探测原压测模型、GPU、向量库、端口；不修改其协议、签名、账本、证据与运行文件。
+- 不以 bool 开关启用共享真实资源；未集成批准协调器时 shared 始终禁止负载和模型探测。
+- 不绕过网关做性能测试，不复刻请求测量引擎，不平均 P99，不把工作单位或 SSE 事件当 tokenizer token。
+- 不把 interrupted/失败/未完成任务或证据缺口标为正式 PASS，不把 Mock、回放、真实混用标签。
+- 不导出或记录 key；不将 private raw 归档伪装为脱敏报告，不对未知目录或进程做清理。
+
+## 变更记录
+
+| 日期 | 内容 |
+| --- | --- |
+| 2026-11-02 | 新增独立管理模块、鉴权 API、持久幂等任务、OS 资源租约、现有 loadgen 编排、1 Hz 聚合、真实采集回放、每任务独立 Mock、模型发现与手动网关流式验证、封存及受控证据下载。源码静态检查完成不代表运行验证；实际运行需独立 CI/机器安全窗口。 |
+| 2026-11-02 | 修复新任务输入条数隐式抬高请求预算；回放同时核对源计划与当前预算且不改源证据。新增有界图点恢复序列、保留范围与真实缺口标识，历史文件字节数/点数双重受限；针对性测试仅写入，执行结果必须由隔离 CI 提供。 |

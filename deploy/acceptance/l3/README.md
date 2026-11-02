@@ -26,7 +26,9 @@ python3 /opt/routecache-acceptance-l3/install_resources.py uninstall --resources
 
 停止仅处理本实例身份一致的进程；PID 被复用时拒绝。卸载只删除安装账本记录且 SHA 仍匹配的程序文件，保留修改过或未登记的文件；Qdrant 数据、配置及日志默认保留。升级时先停止，将新包安装到另一个空程序目录，并在 `install` 加 `--upgrade-state /var/lib/routecache-acceptance-l3`。安装器核验实例账本已经停止、模型 SHA 完全一致后才切换程序目录，保留端口、collection、知识版本和已有数据；模型发生变化时拒绝静默复用旧 collection。启动重新核验512维Cosine契约，不自动删库重建。保留旧程序直至新实例健康，再按旧目录卸载所属文件。当前实际升级验证范围由回执列明。
 
-同端口升级的预检查沿用原生服务的 `SO_REUSEADDR` 绑定策略，允许已停止实例遗留的 TCP TIME_WAIT；不启用 `SO_REUSEPORT`，已有监听者仍拒绝，绝不接管或停止它。SIGKILL兜底后也必须确认所属进程退出才清空进程账本；未确认则保留账本并报错。
+同端口升级预检查先尝试 `SO_REUSEADDR`，不启用 `SO_REUSEPORT`。仍遇占用时，仅允许等待本实例已确认停止后留下、且 `/proc/net/tcp{,6}` 全为 TIME_WAIT 的端口；全部端口共享90秒上限，不修改系统TCP参数。确认记录绑定 instance/原端口/boot ID、旧进程身份、已退出进程组和五分钟有效期；新实例或缺证明时立即拒绝。活监听、未知连接、其他socket状态和读取不完整均拒绝，不接管或停止它们。`stop-evidence.json`、`port-evidence.json` 保存实际PID/进程组/socket inode及所属PID、等待时长与原始状态，供CI回执审阅。SIGKILL兜底后也必须确认所属进程和进程组退出才清空进程账本；未确认则保留账本并报错。
+
+升级后的新程序目录先按当前外部manifest摘要完整校验。manifest及模型摘要相同的包可换目录沿用停止证明；manifest变化时，只接受安装器写出的 `upgrade-transition.json`，逐项匹配旧/新目录、旧/新manifest、同instance/ports及未变模型摘要，任意修改资源登记不能沿用旧端口证明。该证明不允许跳过新程序文件校验。
 
 在线资源获取在**独立构建机**运行 `ROUTECACHE_ISOLATED_BUILD=1 python3 deploy/acceptance/l3/build_resources.py --output /absolute/new/output`。固定 URL 下载并核 SHA 后生成完整 `.tar.gz`，可复制至离线机器按上述命令安装；不是让评委拉源码编译。`--engine-only` 生成只含同版本 CPU engine 的小包，供服务器加载管理员已有 GGUF。`--generation-fixture` 仅 CI 显式取测试权重，默认普通包不下载、不包含、不自动加载任何生成模型。
 

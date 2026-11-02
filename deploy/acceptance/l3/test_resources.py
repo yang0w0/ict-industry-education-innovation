@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
@@ -67,6 +68,60 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(reservations[0].getsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR),1)
         finally:
             for item in reservations:item.close()
+
+    def test_time_wait_requires_this_instance_confirmed_stop(self):
+        snapshot={'entries':[{'state':'06'}],'owners':[],'errors':[]}
+        fake=mock.Mock();fake.bind.side_effect=OSError(98,'address in use')
+        with mock.patch.object(L.socket,'socket',return_value=fake),mock.patch.object(L,'socket_snapshot',return_value=snapshot),mock.patch.object(L.time,'sleep') as sleep:
+            with self.assertRaises(ValueError):L.reserve_ports([12345])
+            sleep.assert_not_called();fake.close.assert_called_once()
+
+    def test_confirmed_time_wait_is_bounded_and_records_actual_wait(self):
+        snapshot={'entries':[{'state':'06'}],'owners':[],'errors':[]}
+        with tempfile.TemporaryDirectory() as temp:
+            state=Path(temp);config={'instance_id':'owned','ports':{'embedding':12345}}
+            fake=mock.Mock();fake.bind.side_effect=[OSError(98,'address in use'),None]
+            with mock.patch.object(L.socket,'socket',return_value=fake),mock.patch.object(L,'socket_snapshot',return_value=snapshot),mock.patch.object(L,'confirmed_stop',return_value=True),mock.patch.object(L.time,'sleep') as sleep:
+                sockets=L.reserve_ports([12345],config,state)
+                self.assertEqual(sockets,[fake]);self.assertEqual(sleep.call_count,1)
+            evidence=json.loads((state/'port-evidence.json').read_text())[0]
+            self.assertEqual(evidence['total_wait_bound_seconds'],90)
+            self.assertEqual(evidence['events'][0]['outcome'],'reserved_after_confirmed_stop_TIME_WAIT')
+            fake.close()
+            blocked=mock.Mock();blocked.bind.side_effect=OSError(98,'address in use')
+            with mock.patch.object(L.socket,'socket',return_value=blocked),mock.patch.object(L,'socket_snapshot',return_value=snapshot),mock.patch.object(L,'confirmed_stop',return_value=True),mock.patch.object(L.time,'monotonic',side_effect=[0,0,91,91]),mock.patch.object(L.time,'sleep') as sleep:
+                with self.assertRaises(ValueError):L.reserve_ports([12345],config,state)
+                sleep.assert_not_called();blocked.close.assert_called_once()
+
+    def test_confirmed_stop_is_bound_to_instance_ports_boot_and_exited_group(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state=Path(temp);config={'instance_id':'owned','ports':{'embedding':12345},'resources':'/verified/old',
+                                     'resource_manifest_sha256':'a'*64,'model_asset_sha256':{'embedding':'1','reranker':'2'}}
+            marker={'schema':'routecache_l3_confirmed_stop_v1','instance_id':'owned','ports':config['ports'],
+                    'processes':[{'pid':7}],'boot_id':'boot-a','stopped_monotonic':90,'owned_listener_ports':[12345],
+                    'resources':config['resources'],'resource_manifest_sha256':config['resource_manifest_sha256'],
+                    'model_asset_sha256':config['model_asset_sha256']}
+            L.save(state/'confirmed-stop.json',marker)
+            with mock.patch.object(L,'boot_identity',return_value='boot-a'),mock.patch.object(L.time,'monotonic',return_value=100),mock.patch.object(L,'owned',return_value=False),mock.patch.object(L,'group_snapshot',return_value=[]):
+                self.assertTrue(L.confirmed_stop(config,state))
+                self.assertFalse(L.confirmed_stop({**config,'instance_id':'different'},state))
+                self.assertFalse(L.confirmed_stop({**config,'ports':{'embedding':12346}},state))
+                self.assertTrue(L.confirmed_stop(config,state,12345))
+                self.assertFalse(L.confirmed_stop(config,state,12346))
+                self.assertTrue(L.confirmed_stop({**config,'resources':'/verified/identical-payload'},state,12345))
+                upgraded={**config,'resources':'/verified/new','resource_manifest_sha256':'b'*64}
+                self.assertFalse(L.confirmed_stop(upgraded,state,12345))
+                transition={'schema':'routecache_l3_upgrade_transition_v1','instance_id':config['instance_id'],'ports':config['ports'],
+                            'from_resources':config['resources'],'from_manifest_sha256':config['resource_manifest_sha256'],
+                            'to_resources':upgraded['resources'],'to_manifest_sha256':upgraded['resource_manifest_sha256'],
+                            'model_asset_sha256':config['model_asset_sha256']}
+                L.save(state/'upgrade-transition.json',transition)
+                self.assertTrue(L.confirmed_stop(upgraded,state,12345))
+                self.assertFalse(L.confirmed_stop({**upgraded,'resources':'/unknown/replacement'},state,12345))
+            with mock.patch.object(L,'boot_identity',return_value='boot-a'),mock.patch.object(L.time,'monotonic',return_value=100),mock.patch.object(L,'owned',return_value=False),mock.patch.object(L,'group_snapshot',return_value=[{'state':'S'}]):
+                self.assertFalse(L.confirmed_stop(config,state))
+            with mock.patch.object(L,'boot_identity',return_value='boot-b'):
+                self.assertFalse(L.confirmed_stop(config,state))
 
     def test_gitless_cli_imports_do_not_modify_verified_payload(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -139,6 +194,9 @@ class ResourceTests(unittest.TestCase):
             dest=root/'upgrade';I.install(source,dest,anchor,upgrade_state=state)
             updated=json.loads((state/'instance.json').read_text())
             self.assertEqual(updated['resources'],str(dest));self.assertTrue((state/'user-data').exists())
+            transition=json.loads((state/'upgrade-transition.json').read_text())
+            self.assertEqual((transition['from_resources'],transition['to_resources']),(str(source),str(dest)))
+            self.assertEqual((transition['from_manifest_sha256'],transition['to_manifest_sha256']),(anchor,anchor))
             manifest['assets'][0]['sha256']='b'*64
             (source/'RESOURCE-MANIFEST.json').write_text(json.dumps(manifest));changed=I.digest(source/'RESOURCE-MANIFEST.json')
             with self.assertRaises(ValueError):I.install(source,root/'incompatible',changed,upgrade_state=state)

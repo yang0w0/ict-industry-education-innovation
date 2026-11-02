@@ -25,6 +25,8 @@
 
 真实 TPOT 仅在引擎提供可核对的 usage 和逐 token bytes，且接收时序满足要求时显示；否则显示不可用原因与生成窗口。模型加载、普通流式输出和真实 TPOT 是分别验证的能力。
 
+已执行的真实小模型短输出验证出现 `token_count_mismatch`，TPOT 原样保留 null；长生成观测另保留请求级证明。EOS 或引擎计数差异必须由原始证据确认，不能通过减少分母、把 SSE 事件当 token 或修改原报告解锁。
+
 独立 CI 使用 Apache-2.0 的 [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/blob/12fd25f77366fa6b3b4b768ec3050bf629380bac/README.md) 固定 GGUF 及 SHA256，仅验证真实加载和网关生命周期，不代表用户权重、GPU、性能目标或租赁服务器已经通过。测试权重不进入默认引擎包，客户权重不上传 Git/CI。
 
 真实租赁部署还需要一次性提供：服务器 SSH/受信管理访问方式、批准模型目录、操作系统与架构、CPU/内存、GPU型号与显存、已有驱动/推理环境及独占资源窗口。这些外部信息不妨碍先完成隔离 CI 验证。

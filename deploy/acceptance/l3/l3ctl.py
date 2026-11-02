@@ -4,6 +4,7 @@ import sys
 sys.dont_write_bytecode=True
 import argparse
 from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import math
@@ -46,6 +47,82 @@ def owned(record):
     actual=process_identity(record['pid'])
     if actual is None:return False
     return actual['start_ticks']==record['start_ticks'] and actual['executable']==record['executable'] and actual['process_group']==record['pid']
+
+
+def group_snapshot(group):
+    members=[]
+    for item in Path('/proc').iterdir():
+        if not item.name.isdigit():continue
+        try:
+            raw=(item/'stat').read_text();fields=raw[raw.rfind(')')+2:].split()
+            if int(fields[2])!=group:continue
+            members.append({'pid':int(item.name),'state':fields[0],'start_ticks':fields[19],
+                            'identity':process_identity(int(item.name))})
+        except (FileNotFoundError,PermissionError,ProcessLookupError):continue
+    return members
+
+
+def socket_snapshot(ports):
+    entries=[];errors=[]
+    for table in ('tcp','tcp6'):
+        try:
+            with Path('/proc/net',table).open() as source:
+                next(source,None)
+                for line in source:
+                    fields=line.split()
+                    if len(fields)<10:continue
+                    port=int(fields[1].rsplit(':',1)[1],16)
+                    if port in ports:
+                        entries.append({'table':table,'port':port,'local':fields[1],'remote':fields[2],
+                                        'state':fields[3],'inode':fields[9]})
+        except (OSError,ValueError) as error:errors.append(table+':'+type(error).__name__)
+    inodes={row['inode'] for row in entries if row['inode']!='0'};owners=[]
+    if inodes:
+        for item in Path('/proc').iterdir():
+            if not item.name.isdigit():continue
+            try:
+                found=set()
+                for fd in (item/'fd').iterdir():
+                    try:target=os.readlink(fd)
+                    except (FileNotFoundError,PermissionError):continue
+                    if target.startswith('socket:[') and target[8:-1] in inodes:found.add(target[8:-1])
+                if found:owners.append({'pid':int(item.name),'identity':process_identity(int(item.name)),'inodes':sorted(found)})
+            except (FileNotFoundError,PermissionError,ProcessLookupError):continue
+    return {'entries':entries,'owners':owners,'errors':errors}
+
+
+def boot_identity():
+    return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
+
+def append_evidence(state,name,entry):
+    path=state/name
+    history=json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
+    save(path,(history+[entry])[-8:])
+
+
+def confirmed_stop(config,state,port=None):
+    path=state/'confirmed-stop.json'
+    if not path.exists():return False
+    value=json.loads(path.read_text(encoding='utf-8'))
+    if value.get('schema')!='routecache_l3_confirmed_stop_v1' or value.get('instance_id')!=config['instance_id'] or value.get('ports')!=config['ports']:return False
+    if port is not None and port not in value.get('owned_listener_ports',[]):return False
+    same_models=value.get('model_asset_sha256')==config['model_asset_sha256']
+    if not same_models:return False
+    # start() has already verified the current directory against its external
+    # manifest anchor. An identical payload may move to a new install path.
+    if value.get('resource_manifest_sha256')!=config['resource_manifest_sha256']:
+        transition_path=state/'upgrade-transition.json'
+        if not transition_path.exists():return False
+        transition=json.loads(transition_path.read_text(encoding='utf-8'))
+        expected={'schema':'routecache_l3_upgrade_transition_v1','instance_id':config['instance_id'],'ports':config['ports'],
+                  'from_resources':value['resources'],'from_manifest_sha256':value['resource_manifest_sha256'],
+                  'to_resources':config['resources'],'to_manifest_sha256':config['resource_manifest_sha256'],
+                  'model_asset_sha256':config['model_asset_sha256']}
+        if transition!=expected:return False
+    if value.get('boot_id')!=boot_identity() or not 0<=time.monotonic()-value.get('stopped_monotonic',-1000)<=300:return False
+    records=value.get('processes',[])
+    return bool(records) and all(not owned(record) and not any(p['state']!='Z' for p in group_snapshot(record['pid'])) for record in records)
 
 
 def request(url,body=None,method=None,timeout=3):
@@ -132,7 +209,9 @@ def health(state):
 
 
 def stop_inner(state):
-    records=current(state)
+    config=load(state);records=current(state)
+    before=[{'name':r['name'],'record':r,'members':group_snapshot(r['pid'])} for r in records]
+    sockets_before=socket_snapshot(set(config['ports'].values())) if records else None
     for record in records:
         if process_identity(record['pid']) is not None and not owned(record):raise ValueError('Refused to stop a recycled/unowned process')
     for record in reversed(records):
@@ -145,25 +224,55 @@ def stop_inner(state):
             deadline=time.monotonic()+3
             while owned(record) and time.monotonic()<deadline:time.sleep(.05)
             if owned(record):raise ValueError('Owned L3 process exit remains unconfirmed; process ledger retained')
+        try:os.waitpid(record['pid'],os.WNOHANG)
+        except ChildProcessError:pass
+    after=[{'name':r['name'],'record':r,'members':group_snapshot(r['pid'])} for r in records]
+    if records:
+        owned_pids={p['pid'] for component in before for p in component['members'] if p['state']!='Z'}
+        owned_inodes={inode for owner in sockets_before['owners'] if owner['pid'] in owned_pids for inode in owner['inodes']}
+        listener_ports=sorted({row['port'] for row in sockets_before['entries'] if row['state']=='0A' and row['inode'] in owned_inodes})
+        detail={'instance_id':config['instance_id'],'ports':config['ports'],'before':before,'after':after,
+                'sockets_before_stop':sockets_before,'sockets_after_stop':socket_snapshot(set(config['ports'].values()))}
+        append_evidence(state,'stop-evidence.json',detail)
+        if any(p['state']!='Z' for component in after for p in component['members']):
+            raise ValueError('Owned process group still has live members; ledger retained for inspection')
+        save(state/'confirmed-stop.json',{'schema':'routecache_l3_confirmed_stop_v1','instance_id':config['instance_id'],
+             'ports':config['ports'],'processes':records,'boot_id':boot_identity(),'stopped_monotonic':time.monotonic(),
+             'stopped_unix':time.time(),'resource_manifest_sha256':config['resource_manifest_sha256'],
+             'resources':config['resources'],'model_asset_sha256':config['model_asset_sha256'],'owned_listener_ports':listener_ports})
     save(state/'processes.json',{'instance_id':load(state)['instance_id'],'processes':[]})
     save(state/'health.json',health(state))
 
 
-def reserve_ports(ports):
-    reservations=[]
+def reserve_ports(ports,config=None,state=None):
+    reservations=[];deadline=time.monotonic()+90;events=[]
     try:
         for port in ports:
             sock=socket.socket();reservations.append(sock)
-            # Native servers use SO_REUSEADDR. Match that bind policy so the
-            # stopped instance's TIME_WAIT connections do not look like an
-            # active listener during a same-port upgrade. SO_REUSEPORT remains
-            # disabled: a live listener still causes EADDRINUSE.
+            # This does not share a listener: SO_REUSEPORT stays disabled.
             sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-            sock.bind(('127.0.0.1',port))
+            waiting=None
+            while True:
+                try:sock.bind(('127.0.0.1',port));break
+                except OSError as error:
+                    snapshot=socket_snapshot({port})
+                    if waiting is None:
+                        waiting={'port':port,'errno':error.errno,'before':snapshot,'started_monotonic':time.monotonic()}
+                        events.append(waiting)
+                    entries=snapshot['entries']
+                    allowed=(error.errno==errno.EADDRINUSE and state is not None and config is not None and confirmed_stop(config,state,port)
+                             and not snapshot['errors'] and bool(entries) and all(row['state']=='06' for row in entries))
+                    if not allowed or time.monotonic()>=deadline:
+                        waiting.update(after=snapshot,waited_seconds=time.monotonic()-waiting['started_monotonic'],outcome='refused')
+                        raise ValueError(f'L3 port {port} cannot be reserved ({error.errno}); active or unproven occupancy refused, see port-evidence.json') from error
+                    time.sleep(min(.25,max(0,deadline-time.monotonic())))
+            if waiting is not None:waiting.update(after=socket_snapshot({port}),waited_seconds=time.monotonic()-waiting['started_monotonic'],outcome='reserved_after_confirmed_stop_TIME_WAIT')
         return reservations
-    except OSError as error:
+    except Exception:
         for sock in reservations:sock.close()
-        raise ValueError(f'L3 port {port} cannot be reserved ({error.errno}); no listener will be adopted or stopped') from error
+        raise
+    finally:
+        if state is not None and events:append_evidence(state,'port-evidence.json',{'instance_id':config['instance_id'],'total_wait_bound_seconds':90,'events':events})
 
 
 def start(state):
@@ -176,7 +285,7 @@ def start(state):
         verify(Path(config['resources']),config['resource_manifest_sha256'])
         reservations=[]
         try:
-            reservations=reserve_ports(config['ports'].values())
+            reservations=reserve_ports(config['ports'].values(),config,state)
         finally:
             for sock in reservations:sock.close()
         records=[]

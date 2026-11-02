@@ -64,6 +64,11 @@ def install(source,destination,anchor,upgrade_state=None):
         ownership['files'].append({'path':record['path'],'sha256':record['sha256']})
     (destination/'INSTALL-OWNERSHIP.json').write_text(json.dumps(ownership,indent=2)+'\n',encoding='utf-8')
     if updated is not None:
+        transition={'schema':'routecache_l3_upgrade_transition_v1','instance_id':updated['instance_id'],'ports':updated['ports'],
+                    'from_resources':updated['resources'],'from_manifest_sha256':updated['resource_manifest_sha256'],
+                    'to_resources':str(destination),'to_manifest_sha256':anchor,'model_asset_sha256':updated['model_asset_sha256']}
+        transition_path=upgrade_state/'upgrade-transition.json.new'
+        transition_path.write_text(json.dumps(transition,indent=2)+'\n',encoding='utf-8');transition_path.replace(upgrade_state/'upgrade-transition.json')
         updated.update(resources=str(destination),resource_manifest_sha256=anchor,source_commit=manifest['source_commit'])
         temporary=upgrade_state/'instance.json.new'
         temporary.write_text(json.dumps(updated,indent=2)+'\n',encoding='utf-8');temporary.replace(upgrade_state/'instance.json')

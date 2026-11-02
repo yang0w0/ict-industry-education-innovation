@@ -234,6 +234,8 @@ def main():
         if (state/'logs').exists():
             for path in (state/'logs').glob('*.log'):
                 shutil.copy2(path,logs/('l3-native-'+path.name))
+        for name in ('stop-evidence.json','port-evidence.json','confirmed-stop.json','upgrade-transition.json'):
+            if (state/name).exists():shutil.copy2(state/name,evidence/name)
         for path in logs.glob('*.log'):
             text=path.read_text(encoding='utf-8',errors='replace')
             for secret in (business,tenant_b,admin):text=text.replace(secret,'<redacted>')

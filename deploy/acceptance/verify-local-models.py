@@ -77,7 +77,7 @@ def main():
                   'gateway_admin_key_file':str(private/'gateway-admin-key'),
                   'loadgen_path':str(args.bin/'loadgen'), 'server_mode':'dedicated',
                   'resource_manifest':str(resource), 'connector_url':'http://127.0.0.1:49511',
-                  'max_requests':8, 'max_concurrency':300, 'request_timeout_seconds':30, 'drain_seconds':15,
+                  'max_requests':8, 'max_concurrency':300, 'request_timeout_seconds':90, 'drain_seconds':15,
                   'local_model_roots':[str(args.model.parent)],
                   'local_engine_manifest':str(args.engine/'engine-manifest.json'),
                   'local_port_start':49520, 'local_port_end':49529})
@@ -209,11 +209,33 @@ def main():
         snapshot = request('GET', f'/tasks/{task_id}/snapshot')
         save(evidence/'task-report.json', report)
         save(evidence/'task-snapshot.json', snapshot)
+        save(evidence/'task-request-proofs.json', request('GET', f'/tasks/{task_id}/requests?limit=100'))
         assert ended['state'] == 'finalized' and report['accounting_sealed'] and not report['formal_acceptance']
         assert snapshot['cumulative']['unfinished'] == 0 and snapshot['cumulative']['http_inflight'] == 0
         assert snapshot['cumulative']['succeeded'] > 0
         receipt['token_observation'] = {k:snapshot['cumulative'].get(k) for k in ('tpot', 'tpot_unavailable_reasons')}
         checks.append('real_gateway_task_stop_drain_and_original_report_flags')
+        receipt['task_ids'] = [task_id]
+        long_body = {**body, 'duration_seconds':120,
+                     'inputs':[f'Write a continuous story of at least 2000 words about an explorer visiting planet {n}. '
+                               'Use detailed scenes and dialogue. Continue without a summary or closing sentence. '
+                               'Begin with Chapter One. Story identity: '+secrets.token_hex(8) for n in range(8)]}
+        long_task = request('POST', '/tasks', long_body, expected=(200, 201, 202), key='ci-real-local-long-v1')
+        task_id = long_task['id']
+        receipt['task_ids'].append(task_id)
+        # Long output can avoid EOS at the 512-token request limit. It does not
+        # waive any usage/visible-token/byte/timing proof or manufacture TPOT.
+        wait_for(lambda:request('GET', f'/tasks/{task_id}/snapshot'), lambda s:s['cumulative']['succeeded'] > 0, 110)
+        request('POST', f'/tasks/{task_id}/stop', {})
+        long_ended = wait_for(lambda:request('GET', f'/tasks/{task_id}'), lambda t:t['state'] in ('finalized', 'failed', 'interrupted'), 110)
+        long_report = request('GET', f'/tasks/{task_id}/report')
+        long_snapshot = request('GET', f'/tasks/{task_id}/snapshot')
+        save(evidence/'long-task-report.json', long_report)
+        save(evidence/'long-task-snapshot.json', long_snapshot)
+        save(evidence/'long-task-request-proofs.json', request('GET', f'/tasks/{task_id}/requests?limit=100'))
+        assert long_ended['state'] == 'finalized' and long_report['accounting_sealed'] and not long_report['formal_acceptance']
+        receipt['long_generation_token_observation'] = {k:long_snapshot['cumulative'].get(k) for k in ('tpot', 'tpot_unavailable_reasons')}
+        checks.append('long_generation_preserves_conditional_token_metrics_and_actual_request_proofs')
         stopped = request('POST', f'/local-models/{model_id}/stop')
         assert stopped['state'] == 'stopped' and not stopped['process_started'] and not stopped['gateway_verified']
         assert digest(args.model) == fixture['sha256']

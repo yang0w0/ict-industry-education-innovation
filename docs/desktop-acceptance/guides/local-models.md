@@ -25,7 +25,7 @@
 
 真实 TPOT 仅在引擎提供可核对的 usage 和逐 token bytes，且接收时序满足要求时显示；否则显示不可用原因与生成窗口。模型加载、普通流式输出和真实 TPOT 是分别验证的能力。
 
-已执行的真实小模型短输出验证出现 `token_count_mismatch`，TPOT 原样保留 null；长生成观测另保留请求级证明。EOS 或引擎计数差异必须由原始证据确认，不能通过减少分母、把 SSE 事件当 token 或修改原报告解锁。
+已执行的真实小模型短输出验证出现 `token_count_mismatch`，TPOT 原样保留 null；同候选长生成已取得2个有效样本（各512 token，usage/logprobs/字节/时域核对通过）；P99约17.95 ms/token，仅为该独占CPU CI的接收时序估算与小样本描述，不是性能验收。请求级证明及负结果均保留。EOS 或引擎计数差异必须由原始证据确认，不能通过减少分母、把 SSE 事件当 token 或修改原报告解锁。
 
 独立 CI 使用 Apache-2.0 的 [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/blob/12fd25f77366fa6b3b4b768ec3050bf629380bac/README.md) 固定 GGUF 及 SHA256，仅验证真实加载和网关生命周期，不代表用户权重、GPU、性能目标或租赁服务器已经通过。测试权重不进入默认引擎包，客户权重不上传 Git/CI。
 

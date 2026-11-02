@@ -1,6 +1,6 @@
 # 独立 CI 执行与审阅交接
 
-状态：候选 `807c100` 的 [CI 41408065756](https://github.com/ch15-55/ai-semantic-cache-gateway/actions/runs/41408065756) 已通过 Mock 基础闭环、安装包、67项桌面 self-check、六个原生 WPF/重启场景及 Linux 安装升级卸载。独立 L3 首轮失败已保留，本地模型与标准扩展由后续同候选 CI 验证。当前正式压测机器没有运行本页构建、打包、截图或端到端命令。候选只用于内部审阅，不发布正式 release、不合并或部署原环境。
+状态：候选 `5c07abf` 的桌面/安装 [CI41414370260](https://github.com/ch15-55/ai-semantic-cache-gateway/actions/runs/41414370260)、真实 CPU 模型 [CI41414370205](https://github.com/ch15-55/ai-semantic-cache-gateway/actions/runs/41414370205) 和独立 L3 [CI41414370432](https://github.com/ch15-55/ai-semantic-cache-gateway/actions/runs/41414370432) 均实际成功；72项桌面自检、6个原生场景、42张渲染图、本地模型8项及L3九项场景均绑定该候选。原失败运行保留。当前正式压测机器没有运行本页构建、打包、截图或端到端命令。候选只用于内部审阅，不发布正式 release、不合并或部署原环境。
 
 | 实际轮次 / 源码 | 已观测结果 | 保留的失败与限制 |
 |---|---|---|

@@ -18,6 +18,8 @@ SSE 重连前通过有界 `/points?limit=3600&after_sequence=<实际最后点序
 
 截图为原生 WPF RenderTargetBitmap 的 `native-wpf-app-render`，非 OS 屏幕截图；每图记录真实视口、像素、Actual Window DPI 与 SHA256。`render_dpi` 只是导出目标，不冒称 Windows 系统缩放。`phase=before/after` 仅标记相应实际运行，不能生成虚构前后图；本轮先运行 before，真实图审阅后才决定美化。`scenario-receipt.json` 的 success 仅在实际场景/归账有效性均满足时为 true；失败仍保留已有图和失败记录。该模式不证明键盘与关闭对话框已验收。
 
+CI 配置 width/height 指窗口外框 DIP。CI-only 的自有窗口 max-track hook 允许真实窗口超出 hosted 桌面默认跟踪限制，不修改系统显示设置；每次截图均用 GetWindowRect/GetClientRect 和 WPF 实测尺寸交叉验证。外框达不到请求值（容差 1 DIP）则失败，不以请求值冒充实测。截图报告 outer_width_px/outer_height_px、client_width_px/client_height_px、outer_width_dip/outer_height_dip、window_geometry_verified；现有 viewport_width_dip/height_dip 指实际内容区。PNG 尺寸应为 ceil(viewport × render_dpi / 96)，并非窗口外框尺寸。根视图背景与基础 Window 样式显式指定，RTB 以不透明画布承载实际原生视图，不将透明背景显示为黑色。
+
 ## 禁止事项
 
 不得绕过网关、把 SSE 分块当 tokenizer token、平均多个 P99、用配置并发代替 HTTP 在途，或把 Mock/回放数据包装为真实模型验收。不得在未授权的当前压测主机执行预览与构建。

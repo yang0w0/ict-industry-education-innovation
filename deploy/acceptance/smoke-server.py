@@ -6,6 +6,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from task_evidence import collect_task_evidence
 
 
 def main():
@@ -104,6 +105,7 @@ def main():
         snapshot=request('GET',f'/tasks/{task_id}/snapshot')
         assert not snapshot['provisional'] and snapshot['cumulative']['http_inflight']==0
         assert snapshot['cumulative']['unfinished']==0
+        assert snapshot['cumulative']['succeeded']>0
         checks.append('idempotent_stop_drain_sealed_report_and_private_data_exclusion')
         # A second owned Mock child uses a different actual prefill configuration.
         # Save observations; never turn this small smoke sample into a P99 target PASS.
@@ -125,6 +127,7 @@ def main():
         slow_snapshot=request('GET',f'/tasks/{slow_id}/snapshot')
         assert slow_snapshot['cumulative']['ttft']['samples']>0
         assert snapshot['cumulative']['ttft']['samples']>0
+        assert slow_snapshot['cumulative']['succeeded']>0
         assert slow_snapshot['cumulative']['http_inflight']==0 and slow_snapshot['cumulative']['unfinished']==0
         assert slow_sample['inputs'][0] not in json.dumps(slow_report,ensure_ascii=False)
         checks.append('two_mock_prefill_configurations_produce_actual_request_samples')
@@ -143,6 +146,14 @@ def main():
                 request('POST',f'/tasks/{owned_id}/stop',{})
             except Exception:
                 pass
+        # This also runs on an assertion failure. It preserves diagnostics and
+        # the actual bounded HTTP error body; it never changes a failed verdict.
+        try:
+            collect_task_evidence(config_dir/'manager.json',config_dir/'resource-manifest.json',
+                                  args.receipt.parent/'http-task-evidence',task_ids)
+        except Exception as error:
+            args.receipt.parent.mkdir(parents=True,exist_ok=True)
+            (args.receipt.parent/'http-evidence-collection-error.json').write_text(json.dumps({'error_type':type(error).__name__,'validation_verdict':'failed_or_unavailable_not_passed'})+'\n')
 
 
 if __name__ == '__main__':

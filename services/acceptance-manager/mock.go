@@ -171,7 +171,7 @@ func (m *Manager) stopMock(j *job) {
 func (m *Manager) registerTaskMock(j *job, q TaskRequest) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	body := map[string]any{"name": q.Model, "backend_model": m.resource.MockModel, "cache_revision": "acceptance-task-" + j.id, "endpoints": []any{map[string]any{"id": "acceptance-mock-" + j.id, "url": m.resource.MockURL, "metrics_adapter": "vllm"}}}
+	body := gatewayModelRegistration{Name: q.Model, BackendModel: m.resource.MockModel, CacheRevision: "acceptance-task-" + j.id, Endpoints: []gatewayEndpointRegistration{{ID: "acceptance-mock-" + j.id, URL: m.resource.MockURL, MetricsAdapter: "vllm"}}}
 	resp, e := httpJSON(ctx, "POST", strings.TrimRight(m.c.GatewayURL, "/")+"/admin/models", m.adminKey, body)
 	if e != nil {
 		return false
@@ -179,6 +179,9 @@ func (m *Manager) registerTaskMock(j *job, q TaskRequest) bool {
 	defer resp.Body.Close()
 	_, e = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	if e != nil || resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return false
+	}
+	if !m.registrationMatches(ctx, body) {
 		return false
 	}
 	if !m.waitEndpoint(ctx, q.Model, "acceptance-mock-"+j.id) {

@@ -22,6 +22,21 @@ $private = Join-Path $output 'private'
 $data = Join-Path $private 'data'
 New-Item -ItemType Directory -Path $data -Force | Out-Null
 $utf8 = New-Object Text.UTF8Encoding($false)
+Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @'
+public static class RouteCacheAlphaProbe {
+    public static int[] Inspect(byte[] row) {
+        int transparent = 0, min = 255, max = 0;
+        for (int offset = 3; offset < row.Length; offset += 4) {
+            int value = row[offset];
+            if (value != 255) transparent++;
+            if (value < min) min = value;
+            if (value > max) max = value;
+        }
+        return new int[] { transparent, min, max };
+    }
+}
+'@
 function Write-JsonFile([string]$Path,$Value) { [IO.File]::WriteAllText($Path,($Value | ConvertTo-Json -Depth 12),$utf8) }
 function New-Secret([string]$Name) {
     $value = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
@@ -88,11 +103,44 @@ function Invoke-UiRun([string]$Name,$Configuration,[string[]]$RequiredScreenshot
     $missing = @($RequiredScreenshots | Where-Object {$_ -notin $names})
     $observations.Add([ordered]@{name=$Name;exit_code=$ui.ExitCode;process_id=$ui.Id;task_id=$receipt.task_id;started_at_utc=$start.ToString('o');success=$receipt.success;screenshot_count=$names.Count;missing_required_pages=$missing;actual_window_dpi=$receipt.actual_window_dpi;render_dpi=$receipt.requested_render_dpi;capture_kind=$receipt.capture_kind;windows_system_scale_verified=$false})
     if ($ui.ExitCode -ne 0 -or -not $receipt.success -or -not $receipt.steps_completed -or -not $receipt.run_report_valid -or $receipt.process_id -ne $ui.Id -or $missing.Count) { throw 'Actual WPF scenario failed; preserve its receipt and screenshots.' }
+    $imageChecks = [Collections.Generic.List[object]]::new()
     foreach ($screenshot in $receipt.screenshots) {
         $name = [string]$screenshot.file
         $file = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathFullyQualified($name)) {$name} else {Join-Path $outDir $name}))
         if (-not $file.StartsWith([IO.Path]::GetFullPath($outDir)+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected screenshot path.' }
         if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $screenshot.sha256) { throw 'Screenshot identity mismatch.' }
+        $bitmap = [Drawing.Bitmap]::new($file)
+        try {
+            $pngWidth = $bitmap.Width; $pngHeight = $bitmap.Height
+            $rectangle = [Drawing.Rectangle]::new(0,0,$pngWidth,$pngHeight)
+            $locked = $bitmap.LockBits($rectangle,[Drawing.Imaging.ImageLockMode]::ReadOnly,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+            try {
+                $rowBytes = [byte[]]::new($pngWidth*4)
+                $transparent = 0; $minAlpha = 255; $maxAlpha = 0
+                for ($row=0;$row -lt $pngHeight;$row++) {
+                    [Runtime.InteropServices.Marshal]::Copy([IntPtr]::Add($locked.Scan0,$row*$locked.Stride),$rowBytes,0,$rowBytes.Length)
+                    $alpha = [RouteCacheAlphaProbe]::Inspect($rowBytes)
+                    $transparent += $alpha[0]; $minAlpha = [Math]::Min($minAlpha,$alpha[1]); $maxAlpha = [Math]::Max($maxAlpha,$alpha[2])
+                }
+            } finally { $bitmap.UnlockBits($locked) }
+        } finally { $bitmap.Dispose() }
+        $actualDpiX = [double]$screenshot.actual_window_dpi_x; $actualDpiY = [double]$screenshot.actual_window_dpi_y
+        $viewportWidth = [double]$screenshot.viewport_width_dip; $viewportHeight = [double]$screenshot.viewport_height_dip
+        $renderDpi = [double]$screenshot.requested_render_dpi
+        $expectedPngWidth = [int][Math]::Ceiling($viewportWidth*$renderDpi/96)
+        $expectedPngHeight = [int][Math]::Ceiling($viewportHeight*$renderDpi/96)
+        $geometry = $receipt.geometry_verified -and $screenshot.window_geometry_verified -and $actualDpiX -gt 0 -and $actualDpiY -gt 0
+        if ($geometry) {
+            $outerWidthDip = [double]$screenshot.outer_width_px*96/$actualDpiX
+            $outerHeightDip = [double]$screenshot.outer_height_px*96/$actualDpiY
+            $clientWidthDip = [double]$screenshot.client_width_px*96/$actualDpiX
+            $clientHeightDip = [double]$screenshot.client_height_px*96/$actualDpiY
+            $geometry = [Math]::Abs($outerWidthDip-[double]$Configuration.width) -le 1 -and [Math]::Abs($outerHeightDip-[double]$Configuration.height) -le 1 -and [Math]::Abs($outerWidthDip-[double]$screenshot.outer_width_dip) -le 1 -and [Math]::Abs($outerHeightDip-[double]$screenshot.outer_height_dip) -le 1 -and [Math]::Abs($clientWidthDip-$viewportWidth) -le 1 -and [Math]::Abs($clientHeightDip-$viewportHeight) -le 1
+        }
+        $pixels = $pngWidth -eq $expectedPngWidth -and $pngHeight -eq $expectedPngHeight -and $pngWidth -eq $screenshot.pixel_width -and $pngHeight -eq $screenshot.pixel_height -and $renderDpi -eq $Configuration.render_dpi
+        $imageChecks.Add([ordered]@{name=$screenshot.name;actual_png_width=$pngWidth;actual_png_height=$pngHeight;expected_png_width=$expectedPngWidth;expected_png_height=$expectedPngHeight;actual_window_dpi_x=$actualDpiX;actual_window_dpi_y=$actualDpiY;render_dpi=$renderDpi;requested_outer_width_dip=$Configuration.width;requested_outer_height_dip=$Configuration.height;viewport_width_dip=$viewportWidth;viewport_height_dip=$viewportHeight;outer_geometry_passed=[bool]$geometry;png_pixel_size_passed=[bool]$pixels;nonopaque_pixels=$transparent;minimum_alpha=$minAlpha;maximum_alpha=$maxAlpha;windows_system_scale_verified=$false})
+        Write-JsonFile (Join-Path $outDir 'actual-image-validation.json') @{schema='routecache_native_png_validation_v1';checks=$imageChecks;windows_system_scale_verified=$false;render_dpi_is_system_dpi_test=$false}
+        if (-not $geometry -or -not $pixels -or $transparent -ne 0) { throw 'Actual outer/client geometry, PNG dimensions or alpha failed; metadata alone is not a viewport PASS.' }
     }
     return $receipt
 }
@@ -160,6 +208,10 @@ try {
     $failureType = $_.Exception.GetType().FullName
 } finally {
     if ($stackReady) { try { Stop-OwnedTasks; $cleanupComplete=$true } catch { $cleanupComplete=$false } }
+    if ($stackReady) {
+        & python (Join-Path $PSScriptRoot 'collect-task-evidence.py') --config $managerConfig --resource $manifestPath --output "$output/evidence/server-task-evidence" --isolated-build-host
+        if ($LASTEXITCODE -ne 0) { Write-JsonFile "$output/evidence/collection-failure.json" @{collector_exit_code=$LASTEXITCODE;validation_verdict='diagnostics_unavailable_no_success_inferred'} }
+    }
     foreach ($service in $ownedServices) {
         $process = $service.process
         # All fixture task state/receipts are preserved before ending owned services.

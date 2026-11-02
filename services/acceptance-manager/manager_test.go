@@ -244,6 +244,7 @@ func TestDiscoveryFailureThenManualConnectionUsesGateway(t *testing.T) {
 	m.c.ConnectorURL = managerHTTP.URL
 	endpoint := ""
 	endpointID := ""
+	var adminModel gatewayYAMLModelContract
 	var serverState sync.Mutex
 	var gatewayProbes atomic.Int64
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -252,14 +253,20 @@ func TestDiscoveryFailureThenManualConnectionUsesGateway(t *testing.T) {
 				w.WriteHeader(401)
 				return
 			}
-			var body struct {
-				Endpoints []struct {
-					URL string `json:"url"`
-					ID  string `json:"id"`
-				} `json:"endpoints"`
+			if r.Method == "GET" {
+				serverState.Lock()
+				model := adminModel
+				serverState.Unlock()
+				_ = json.NewEncoder(w).Encode(gatewayTopologyFixture(model))
+				return
 			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
+			var body gatewayYAMLModelContract
+			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Endpoints) == 0 {
+				w.WriteHeader(400)
+				return
+			}
 			serverState.Lock()
+			adminModel = body
 			endpoint = body.Endpoints[0].URL
 			endpointID = body.Endpoints[0].ID
 			serverState.Unlock()
@@ -308,6 +315,12 @@ func TestDiscoveryFailureThenManualConnectionUsesGateway(t *testing.T) {
 	w = call(t, m, "POST", "/model-connections", "", connectionRequest{BaseURL: upstream.URL, DiscoveryID: discovery.ID, ModelID: "manual-model", Default: true})
 	if w.Code != 200 || gatewayProbes.Load() != 1 || upstreamInferences.Load() != 1 {
 		t.Fatalf("manual gateway validation: %d %s, gateway=%d upstream=%d", w.Code, w.Body.String(), gatewayProbes.Load(), upstreamInferences.Load())
+	}
+	serverState.Lock()
+	actualModel := adminModel
+	serverState.Unlock()
+	if actualModel.BackendModel != "manual-model" || actualModel.CacheRevision == "" {
+		t.Fatal("gateway silently discarded model mapping or cache revision")
 	}
 	w = call(t, m, "GET", "/models", "", nil)
 	if strings.Contains(w.Body.String(), upstreamKey) {

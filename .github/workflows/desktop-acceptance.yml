@@ -9,9 +9,14 @@ on:
       - 'desktop/**'
       - 'services/acceptance-manager/**'
       - 'services/mock-backend/**'
+      - 'internal/api/admin_model*'
       - 'tools/loadgen/**'
       - 'deploy/acceptance/**'
       - 'docs/desktop-acceptance/**'
+      - 'docs/interfaces/api.md'
+      - 'docs/interfaces/acceptance-manager.md'
+      - 'docs/interfaces/desktop-client.md'
+      - 'docs/interfaces/tests.md'
       - '.github/workflows/desktop-acceptance.yml'
   workflow_dispatch:
     inputs:
@@ -199,7 +204,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/routecache-linux/logs"
           status=0
           python3 -m unittest discover -s deploy/acceptance -p 'test_source_integrity.py' -v 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/source-integrity-tests.log" || status=1
+          python3 -m unittest discover -s deploy/acceptance -p 'test_task_evidence.py' -v 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/task-evidence-tests.log" || status=1
           go test ./tools/loadgen ./services/mock-backend 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/execution-tests.log" || status=1
+          go test ./internal/api -run '^TestAdminModelReadbackPreservesBackendAndCacheRevision$' 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/admin-model-contract-test.log" || status=1
           (cd services/acceptance-manager && go test ./...) 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/manager-tests.log" || status=1
           go test ./tools/structurecheck 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/structure-tests.log" || status=1
           go run ./tools/structurecheck -root "$GITHUB_WORKSPACE" 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/structure-gate.log" || status=1

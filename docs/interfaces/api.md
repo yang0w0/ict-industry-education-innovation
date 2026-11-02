@@ -650,6 +650,10 @@ const maxRetries = 1  // 最多重试 1 次（即总共 2 次尝试）
 
 **关键语义：POST 与 DELETE 只在当前进程内生效（`"persisted": false`）。** 重启后丢失。需要持久化请写入配置文件后调用 `/admin/reload`。
 
+独立桌面 candidate 的真实 JSON 适配（2026-11-02）：当前 `config.ModelConfig`/`EndpointConfig` 只有 YAML tags，POST 解码不会自动识别带下划线的 YAML 键。客户端须发送 Go JSON 字段名，例如 `Name`、`BackendModel`、`CacheRevision`、`MaxContext`、`Endpoints` 以及端点的 `ID`、`URL`、`Weight`、`MetricsAdapter`；不要将 YAML 的 `backend_model/cache_revision/metrics_adapter` 直接当 POST 字段。`Name/Endpoints/ID/URL` 的不区分大小写匹配不能证明其他字段已生效。此处记录既有实际行为，不改冻结配置或 POST 语义。
+
+GET 响应仍为 `{ok:true,models:[{name,backend_model,max_context,endpoints:[{id,url,weight,healthy,...}]}]}` 的 snake_case 快照；独立 candidate 纯新增每模型 `cache_revision` 以核对配置声明值。空值仍遵循原有内部回退规则，不等于凭空生成新版本。M17 必须回读模型名、实际后端名、端点 ID/URL 与非空任务缓存版本，核对失败时禁止负载。回归用实际 `config.ModelConfig` JSON 编解码再经 POST/GET 验证，不能仅用模拟服务自己定义的错误字段契约。
+
 这是刻意的设计：内核与配置分离，声明式 reload 是权威来源。**声明式 reload 会移除配置文件里没有的模型与实例**——这样「回滚一次错误变更」只需恢复文件再 reload，不需要精确记住改过什么。
 
 缓存版本切换是模型拓扑的一部分：`POST /admin/models` 更新某模型的 `cache_revision`，或 `/admin/reload` 发现其变化时，M11 必须先调用 M8 激活新版本围栏，再原子替换配置视图；模型删除时调用 `RetireModel`。这保证旧请求晚完成不会回填新版本缓存。回滚时把 `cache_revision` 恢复为目标版本再 reload；旧 L2 命名空间仍在 TTL 内时可直接复用，且新旧在途请求均受围栏约束。

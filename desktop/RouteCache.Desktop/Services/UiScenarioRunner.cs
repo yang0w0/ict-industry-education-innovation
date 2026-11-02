@@ -34,7 +34,8 @@ public static class UiScenarioRunner
 
     private sealed record Capture(string Name, string File, string Sha256, string Page, string TaskState,
         double ViewportWidthDip, double ViewportHeightDip, int PixelWidth, int PixelHeight,
-        double ActualWindowDpiX, double ActualWindowDpiY, int RequestedRenderDpi, DateTimeOffset At);
+        double ActualWindowDpiX, double ActualWindowDpiY, int RequestedRenderDpi, DateTimeOffset At,
+        int OuterWidthPx, int OuterHeightPx, int ClientWidthPx, int ClientHeightPx, double OuterWidthDip, double OuterHeightDip, bool WindowGeometryVerified);
 
     public static async Task<int> RunAsync(string configurationPath)
     {
@@ -43,6 +44,8 @@ public static class UiScenarioRunner
         Configuration? config = null;
         MainWindow? window = null;
         MainViewModel? vm = null;
+        CiWindowGeometry? geometry = null;
+        CiWindowGeometry.Measurement? measured = null;
         var captures = new List<Capture>();
         var failures = new List<string>();
         var diagnostics = new List<object>();
@@ -65,8 +68,11 @@ public static class UiScenarioRunner
             RequireAbsolute(sessionFile);
             vm = new MainViewModel(new SessionStore(sessionFile), new ManagementConnection());
             window = new MainWindow(vm) { Width = config.Width, Height = config.Height };
+            geometry = new CiWindowGeometry(window, config.Width, config.Height);
             window.Show();
             await SettleAsync(window);
+            measured = await geometry.EnsureAsync();
+            if (!measured.Verified) throw new InvalidOperationException("CI native window did not reach requested outer dimensions.");
             vm.ServerUrl = config.ServerUrl; vm.Token = token;
             token = ""; // No token in arguments, receipts, screenshots, logs or persisted ordinary config.
             await vm.ConnectAsync();
@@ -183,12 +189,15 @@ public static class UiScenarioRunner
                     actual_window_dpi = captures.LastOrDefault()?.ActualWindowDpiX,
                     high_dpi_system_verified = config.RenderDpi > 96 && captures.Any(c => Math.Abs(c.ActualWindowDpiX - config.RenderDpi) < .1),
                     keyboard_navigation_verified = false, closing_dialog_verified = false,
+                    geometry_verified = measured?.Verified == true && captures.All(c => c.WindowGeometryVerified),
+                    measured_window = measured,
                     data_source = "dedicated CI Mock -> actual gateway -> existing Go loadgen -> manager aggregate",
                     metric_data_fabricated = false, last_completed_stage = captures.LastOrDefault()?.Name,
                     final_task_state = vm?.TaskState, screenshots = captures, failures, diagnostics
                 };
                 await File.WriteAllTextAsync(Path.Combine(config.OutputDir, "scenario-receipt.json"), JsonSerializer.Serialize(receipt, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower }));
             }
+            geometry?.Dispose();
             window?.CloseForCiScenario();
         }
         return stepsComplete && reportValid && failures.Count == 0 ? 0 : 1;
@@ -226,12 +235,26 @@ public static class UiScenarioRunner
         var actualDpi = VisualTreeHelper.GetDpi(root);
         int width = (int)Math.Ceiling(root.ActualWidth * config.RenderDpi / 96d), height = (int)Math.Ceiling(root.ActualHeight * config.RenderDpi / 96d);
         var bitmap = new RenderTargetBitmap(width, height, config.RenderDpi, config.RenderDpi, PixelFormats.Pbgra32);
-        bitmap.Render(root);
+        var native = MeasureWindow(window, config);
+        if (!native.Verified) throw new InvalidOperationException("Native window dimensions changed before capture.");
+        var composed = new DrawingVisual();
+        using (var drawing = composed.RenderOpen())
+        {
+            drawing.DrawRectangle(new SolidColorBrush(Color.FromRgb(242, 246, 248)), null, new Rect(0, 0, width * 96d / config.RenderDpi, height * 96d / config.RenderDpi));
+            drawing.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+        }
+        bitmap.Render(composed);
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         string file = name + ".png", path = Path.Combine(config.OutputDir, file);
         await using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None)) encoder.Save(stream);
         string hash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(path))).ToLowerInvariant();
-        captures.Add(new Capture(name, file, hash, vm.Page, vm.TaskState, root.ActualWidth, root.ActualHeight, width, height, actualDpi.PixelsPerInchX, actualDpi.PixelsPerInchY, config.RenderDpi, DateTimeOffset.UtcNow));
+        captures.Add(new Capture(name, file, hash, vm.Page, vm.TaskState, root.ActualWidth, root.ActualHeight, width, height, actualDpi.PixelsPerInchX, actualDpi.PixelsPerInchY, config.RenderDpi, DateTimeOffset.UtcNow,
+            native.OuterWidthPx, native.OuterHeightPx, native.ClientWidthPx, native.ClientHeightPx, native.OuterWidthDip, native.OuterHeightDip, native.Verified));
+    }
+    private static CiWindowGeometry.Measurement MeasureWindow(Window window, Configuration config)
+    {
+        using var check = new CiWindowGeometry(window, config.Width, config.Height);
+        return check.Measure();
     }
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
     {

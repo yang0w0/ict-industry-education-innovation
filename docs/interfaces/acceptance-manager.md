@@ -59,6 +59,8 @@
 
 M5 连接器健康探测 `GET /connectors/<id>/health` 只确认已知本地转发配置存在，无推理、无凭据返回；明确 `upstream_liveness_observed=false`，`upstream_inference_validated` 仅反映上次网关验证状态。它不把发现接口 401/403/404/501 当聊天接口不可用。真正接入成功要求带网关认证的完整 SSE（非空内容、完整 DONE、无坏 JSON/终止后 data），并先等待 `GET /debug/instances` 出现独有 endpoint healthy（此 GET 用业务 key）。独立 Mock 每任务变更自有网关 cache_revision 和 endpoint ID，阻止跨任务旧响应满足新参数。
 
+网关管理注册与桌面 API 的字段命名不同：现有 M11 直接将 JSON 解码为仅带 YAML tags 的 Go `config.ModelConfig`，因此管理层使用 `Name/BackendModel/CacheRevision/Endpoints`，endpoint 使用 `ID/URL/MetricsAdapter`；不能把 YAML 的 `backend_model/cache_revision/metrics_adapter` 当成该 POST 的 JSON 键。否则 POST 可返回成功但映射为空，转发给 Mock 的 model 被改为空并持续 HTTP 400。Mock 与真实接入均在 POST 后用管理凭据读取 `/admin/models` 的显式 snake_case 拓扑响应，强制核对 `backend_model/cache_revision` 以及 endpoint ID/URL，再等待健康和开始推理；字段缺失或不一致拒绝启动，不能以 HTTP 200 代替实际生效验证。
+
 最终审计交叉核对 FINALIZED、control sidecar、summary、manifest、CSV/live/lifecycle/diagnostics；Mock 另核对响应归档与索引关闭状态、计数、文件 SHA256、逐实体 SHA256/长度及身份。loadgen 退出 0/1/2/3 分别为 completed/completed_with_failures/aborted/drain_timeout，只要完整归账均可封存自定义结果；4、强杀、未知或缺账不得冒称通过。已退出且成功写盘的失败诊断报告允许导出，但 `accounting_sealed=false`、`formal_acceptance=false`、`performance_valid=false`、`unknown_requests=null`，仅 `last_observed_unfinished` 保存观测下界。审计失败保留资源 marker 等待人工核对，不能自动开始下一轮。
 
 ## 禁止事项
@@ -75,3 +77,4 @@ M5 连接器健康探测 `GET /connectors/<id>/health` 只确认已知本地转�
 | --- | --- |
 | 2026-11-02 | 新增独立管理模块、鉴权 API、持久幂等任务、OS 资源租约、现有 loadgen 编排、1 Hz 聚合、真实采集回放、每任务独立 Mock、模型发现与手动网关流式验证、封存及受控证据下载。源码静态检查完成不代表运行验证；实际运行需独立 CI/机器安全窗口。 |
 | 2026-11-02 | 修复新任务输入条数隐式抬高请求预算；回放同时核对源计划与当前预算且不改源证据。新增有界图点恢复序列、保留范围与真实缺口标识，历史文件字节数/点数双重受限；针对性测试仅写入，执行结果必须由隔离 CI 提供。 |
+| 2026-11-02 | 修复真实 CI 发现的网关模型管理 JSON 字段适配：POST 使用实际 Go 导出字段名，Mock/真实接入均追加拓扑回读强检，防止 backend model 与每任务 cache revision 静默丢失。保持原 Go 配置与冻结核心 POST 行为；M11 仅追加 cache_revision 观测由所属模块收口。 |

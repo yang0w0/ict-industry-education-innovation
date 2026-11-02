@@ -1,12 +1,25 @@
 # 独立 CI 执行与审阅交接
 
-状态：工作流和命令已准备，尚未执行。当前压测机器不可运行本页构建、打包、截图或端到端命令。候选只用于内部审阅，不自动发布或合并。
+状态：已在独立 GitHub hosted runner 实际执行第 1–4 轮，完整端到端验收仍未通过；第 5 轮修复尚待执行。当前正式压测机器没有运行本页构建、打包、截图或端到端命令。候选只用于内部审阅，不发布正式 release、不合并或部署原环境。
+
+| 实际轮次 / 源码 | 已观测结果 | 保留的失败与限制 |
+|---|---|---|
+| 1 / `214326e` | Windows WPF 编译、自包含发布与 Inno 安装器构建成功 | self-check 启动异常且未生成JSON；Linux源谱系11项中10项在基线tree核验失败，其他Go检查被旧fail-fast跳过。原日志保留 |
+| 2 / `4e28721` | Windows self-check 50/50、安装/同版本升级/卸载退出码均0；Linux Mock、manager及结构检查实际通过 | Linux源码12项中10项因 `.git` 遍历校验失败；旧loadgen诊断overflow测试暴露时序不确定性。不能宣称此轮服务端交付通过 |
+| 3 / `f11f4aa` | Linux源码完整性14/14、loadgen/Mock/manager及结构检查通过；源码ZIP实际生成 | 服务端打包在test-only模块许可源码缺Dir时停止；Windows实际UI暴露只读ProgressBar绑定初始化异常，未获完整场景 |
+| 4 / `df82455` | Linux实际安装包构建成功，独立安装及健康成功；Windows真实UI任务创建并生成连接/配置/Mock前三页 | 实际请求全HTTP400、TTFT样本为0，Linux工作流与Windows实时面板均失败；前三张RTB主区透明/黑、实际宽度约1028，不能按requested字段宣称1366通过。未完成源ZIP重建及完整7页流程 |
+
+四轮日志、回执和旧失败图片保留。第 5 轮将验证实际Pascal模型注册与readback、M11真实POST/GET契约、失败取证finally，以及真实窗口背景/outer-client-PNG尺寸/alpha门禁；源码修复存在不代表该轮已运行或通过。Windows早轮成功包不能替下一源码版本的完整回执。
 
 首次工作流尚未进入默认分支时，不能依赖 `workflow_dispatch` 在 Actions 页面可见。由主控统一将本次**完整工作树**提交并 push 到已授权的 `feat/desktop-acceptance*` 功能分支，即触发 “Desktop acceptance candidate packages”；同名前缀 head 的相关路径 PR 也触发。已有工作流可见后再用手动入口。没有授权推送 main、发布 release、自动合并或部署现环境。
 
 所有作业固定 GitHub hosted Windows/Linux，一律 `contents: read`，不传 secrets、不用 `pull_request_target` 或 self-hosted runner。fork PR 按不可信源码处理，产物不自动成为可信正式交付。不要只打 `git archive HEAD`：新增 WPF、管理服务、工作流、脚本及原 loadgen 工作树快照都须纳入；原共享源码和冻结证据只读。
 
-默认不要求交互桌面截图。具备 Windows 交互会话时将 `capture_ui` 设为 true；截图失败保留原错误。最初截图脚本只覆盖初始连接页，不能代替七页实际操作和高 DPI 矩阵；真实 UI runner 补齐前对应项保持 pending。工作流不访问当前压测服务。Windows/Linux 大包与小型证据各自独立 artifacts，保留 14 天；包版本/大小/SHA额外打印到日志和 step summary，可先查看小回执而不在压测机器下载大包。
+push/PR 默认运行 `before` 原生UI场景，**不依赖** `workflow_dispatch capture_ui=true`。后者只控制另一个初始页Win32截图工具。实际UI场景在Windows hosted上编译并启动本作业独占Go网关/manager/Mock/loadgen，通过真实链路执行配置、参数、实时、请求详情、停止归账、导出与新桌面进程历史；不能把它冒称Linux包与Windows客户端双机验证已完成。
+
+矩阵配置为窗口outer 1366×768 DIP、1920×1080 DIP，以及1366×768 DIP的144 render DPI。应用记录GetWindowRect/GetClientRect、实际窗口DPI、实际viewport DIP及PNG像素；helper独立读取PNG尺寸与全部像素alpha，核outer/client/render换算，透明或尺寸不符即失败。PNG是实际client区域，含原生窗框时不应硬称PNG也等于outer尺寸。144 render DPI不是操作系统150%缩放验收；真实OS高DPI和键鼠操作仍需另验。
+
+RTB图片明确是实际WPF控件渲染，不冒称屏幕截屏。`before`实图由主控查看后才允许美化及`after`；本轮没有预造after图片。UI截图和失败截图分别保留，功能失败时不生成成功界面。工作流不访问当前压测服务。大包、常规小证据和`routecache-windows-ui-before-<run_id>`分别上传，保留14天；包版本/大小/SHA打印到日志及step summary，可先查看小回执。
 
 隔离主机手动构建入口（工具固定版本见 `deploy/acceptance/tools.lock.json`）：
 
@@ -39,7 +52,7 @@ ROUTECACHE_ISOLATED_BUILD=1 bash /absolute/extracted/routecache-source/deploy/ac
 
 Windows 重建时先 `$env:ROUTECACHE_SOURCE_MANIFEST_SHA256='<external-sha256>'`，再执行解压候选目录的 `build-desktop.ps1`。没有外部锚、源文件/补丁/基线被修改、补丁不能重放或新增未登记源文件时明确失败。校验重新计算原 commit/tree/blob 身份，在新的临时目录实际应用补丁并逐文件比对；不会相信任意 `verified` 字段。普通 Git 构建也实读 dirty/new 文件摘要。
 
-CI 运行谱系篡改用例，并从实际 ZIP 无 `.git` 重建 Linux 四程序，对比各二进制 SHA；归档 tar/ZIP 整体字节复现不自动主张。当前这些测试源码已经编排，执行结果仍以实际日志为准。
+谱系14项已在第3、4轮通过，源码ZIP已实际生成。无 `.git` 重建四个Linux程序及二进制SHA比对已编排，但第4轮因前面的实际HTTP400工作流失败而未执行；仍待后续真实回执，不能由单元测试推断。归档 tar/ZIP整体字节复现和发布者数字签名均不自动主张。
 
 交给下一位独立审阅者的可复制提示词：
 

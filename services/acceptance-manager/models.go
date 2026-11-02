@@ -243,7 +243,7 @@ func (m *Manager) connectModel(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "storage_error", "模型密钥保存失败，未注册")
 		return
 	}
-	body := map[string]any{"name": q.ModelID, "backend_model": q.ModelID, "cache_revision": "acceptance-" + c.ID, "endpoints": []any{map[string]any{"id": "managed-" + c.ID, "url": strings.TrimRight(m.c.ConnectorURL, "/") + "/connectors/" + c.ID}}}
+	body := gatewayModelRegistration{Name: q.ModelID, BackendModel: q.ModelID, CacheRevision: "acceptance-" + c.ID, Endpoints: []gatewayEndpointRegistration{{ID: "managed-" + c.ID, URL: strings.TrimRight(m.c.ConnectorURL, "/") + "/connectors/" + c.ID}}}
 	resp, e := httpJSON(r.Context(), "POST", strings.TrimRight(m.c.GatewayURL, "/")+"/admin/models", m.adminKey, body)
 	if e != nil {
 		m.modelFailed(q.ModelID, old, hadOld)
@@ -255,6 +255,11 @@ func (m *Manager) connectModel(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		m.modelFailed(q.ModelID, old, hadOld)
 		fail(w, 502, "registration_failed", "网关拒绝模型注册")
+		return
+	}
+	if !m.registrationMatches(r.Context(), body) {
+		m.modelFailed(q.ModelID, old, hadOld)
+		fail(w, 502, "registration_mismatch", "网关实际模型映射与注册请求不一致，未发起推理验证")
 		return
 	}
 	if !m.waitEndpoint(r.Context(), q.ModelID, "managed-"+c.ID) {

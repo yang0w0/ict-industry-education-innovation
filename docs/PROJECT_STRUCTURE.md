@@ -16,7 +16,8 @@
 | --- | --- | --- |
 | `cmd/` | 程序入口（M12，`cmd/gateway/`） | 是 |
 | `internal/` | 业务实现，M0–M11 每个模块一个子目录 | 是 |
-| `services/` | 仿真后端（M13，`services/mock-backend/`） | 是 |
+| `services/` | 仿真后端（M13）与独立验收管理服务（M17） | 是 |
+| `desktop/` | 原生 WPF/MVVM 验收客户端（M18，只调用管理 API） | 是 |
 | `config/` | 配置模板与场景配置（M0） | 是 |
 | `deploy/` | 部署文件、容器编排与运维说明（M15） | 是 |
 | `tests/` | 跨模块端到端脚本（M16；通过 HTTP 调网关，不 import 内部包） | 是 |

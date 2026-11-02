@@ -92,6 +92,22 @@ Qdrant 1.15.1 匹配源码在 `LocalShard::load` 同步删除 shard 的 `temp_se
 
 该窗只接受当前自有 `runtime/qdrant-storage/collections/<current collection>/0/temp_segments` **父目录**的 `directory_walk` ENOENT（errno 2 / WinError 3），且 shard 0 已显式登记、原进程仍存活、owner/父链仍匹配；missing type 仍为 null。事件 `retry_kind=owned_qdrant_startup_temp_cleanup` 分别保存原始 null/partial、actor 与逐项错误，沿用原有限八次/约两秒观察及同锁资格门。子路径、别的 collection/shard/root、directory_lstat、文件操作、权限、未知/混合错误或链接均不纳入；不延长泛 optimizer 窗，不忽略缺测。旧 8192 失败组保留，新的整组恢复/删除再建必须另行完整执行。
 
+### 原生桌面验收候选 CI（0.2.0，2026-11-02）
+
+`.github/workflows/desktop-acceptance.yml` 是独立的候选构建入口，不改变 `repository-hygiene.yml` 或 `run-all.ps1`。首次工作流仅存在于功能分支时由 `feat/desktop-acceptance*` 分支 push 触发；同名前缀 head 的相关路径 PR 也构建。合并到默认分支前不依赖 `workflow_dispatch` 可见性。分支上传由主控在用户授权范围内统一执行，工作流不自行推送、合并、发 release 或部署现环境。
+
+权限固定 `contents: read`；不使用 secrets、`pull_request_target`、仓库写令牌或 self-hosted runner。包括 fork PR 在内均视为不可信代码，只在固定 GitHub hosted Windows/Linux 一次性 runner 上构建及运行本作业所属 Mock HTTP 验证；PR artifacts 仍需审阅，不能自动认证正式 release。现有模型/GPU/向量库/端口、冻结输入和证据目录均不接入。
+
+Windows 执行 .NET 10.0.403 restore/build、固定 10.0.14 自包含 publish、应用 `--self-check`、Inno 6.5.3 安装/同版本升级/卸载；Linux 使用 Go 1.27.1 执行既有 loadgen/Mock、M17 管理层及结构门禁针对性测试、四程序静态构建、独立安装/Mock/停止排空/历史/升级卸载。源包完整性测试源码为 `deploy/acceptance/test_source_integrity.py`，由 CI 运行 `python3 -m unittest discover -s deploy/acceptance -p 'test_source_integrity.py' -v`；本机正式压测期间不执行。
+
+源码包 v2 含真实候选文件、`SOURCE-MANIFEST.json`、包含新增/二进制/删除/行尾差异的原始字节补丁、基线 tar 及原始 Git commit object。`.git` 缺失重建要求外部可信 manifest SHA256：重新计算 commit/tree/blob 身份，在隔离临时目录实际应用完整补丁，再逐文件验证 SHA；不会只读取 `verified` 元数据。Git 构建则逐文件捕获实际 dirty/new 内容，不用 HEAD 冒称工作树已提交。CI 额外从实际 ZIP 无 `.git` 重建四个 Linux 程序并对比原二进制 SHA；包归档整体字节复现和发布者签名不作自动通过声明。
+
+实际版本/字节数/SHA清单打印到作业日志和 step summary；大安装包与小型 self-check/安装/源包验证回执、日志、截图分开 artifacts。截图只在真实 WPF 控件实际运行/渲染后产生；没有交互会话或未执行的页面矩阵明确 pending。初始页截图、纯 self-check 或 Linux HTTP 检查均不能代替完整 Windows 界面验收。交接见 [CI说明](../desktop-acceptance/guides/ci-handoff.md)。
+
+2026-11-02：新增 `.github/workflows/local-model-acceptance.yml` 与 `deploy/acceptance/verify-local-models.py`，在独立 hosted Linux CPU 上以固定 SHA 的真实 SmolLM2 GGUF 验证有界发现、所属原生进程、网关完整 SSE、幂等加载、活动期间卸载拒绝、排空、停止、重启历史和保留权重。引擎资源 manifest 与源码候选绑定，所有服务为本作业新建且使用独占 loopback 端口；不需要用户模型或租赁服务器权限。该检查不产生正式 D/O 或性能 PASS。`.github/workflows/l3-acceptance.yml` 单独验证真实 embedding/reranker/Qdrant 与 L3 完整流、命中和隔离；安装导入不得写入未登记 bytecode。两个工作流的失败与产物分别保留。
+
+受测源码固定为 `5c07abf`，`970edd4` 仅补充文档。三条同候选隔离 CI 的已执行结果及未验证范围见 `docs/desktop-acceptance/validation-status.json`；本次 main 集成须另行验证，不能从候选回执推定集成源码或重新构建包通过。正式 D/O 未部署的 runner/准入、可选 HTTP connector、真实双机部署和人工桌面交互限制继续保留。
+
 ### 受控客户端 runner（0.1.2，2026-10-31）
 
 `tests/l3-acceptance/client_control.py` 复用父进程 Popen 管道驱动 M14 `-control-stdin`；`semantic_perf.run_load(..., controlled=True, abort=BudgetAbort(...))` 使用该生命周期。预算采样线程只调用 `BudgetAbort.request(reason, sample, test_event=False)`，幂等保留首次事件及来源；不能从采样线程停服务。
@@ -631,13 +647,15 @@ C 的原生八 keyword 由独占零 chat/零 fixture helper 经 Gateway 既有�
 5. **不得在同一个实验里混用不同的后端容量参数。** 当前代码默认值、README、Compose、本地启动器和 `tests/preliminary-benchmark.ps1` 已统一为 `queue-threshold=16` / `max-inflight=200`；每次实验仍须将实际参数写入配置快照。
 6. **不得用「单前缀负载」验证前缀亲和。** 单前缀下 `-prefix-pool` 为 1，所有请求共享同一前缀，测不出亲和带来的差异。
 7. **不得在未重启后端、未清缓存的情况下做 A/B 对照。** 前一面会留下预热状态（前缀缓存、饱和计数），使两面不再是独立样本。用 `/admin/reset` 或重启节点。
-8. **不得让 CI 尝试构建或运行网关与 Mock 服务。** 它只做静态治理校验，构建验证需要完整运行环境，不属于这个工作流的职责。唯一的例外是结构校验工具 `tools/structurecheck`——它不 import 任何 `internal/*`、不触网，编译它是安全的。要往 CI 加需要起服务的步骤，先想清楚它凭什么能在无服务环境下跑。
+8. **不得向原 `repository-hygiene.yml` 治理 CI 加入网关与 Mock 服务启动步骤。** 该工作流只做静态治理和已登记的离线检查，结构校验工具 `tools/structurecheck` 不 import 任何 `internal/*`、不触网。桌面、本地模型及 L3 的独立候选工作流按各自明确契约在一次性 hosted runner 使用自有服务，不接入正式压测主机或共享资源；不能将其运行权限扩展到原治理工作流。
 9. **不得删除 `tests/README.md`。** 它声明了测试分类策略（`unit` / `integration` / `e2e` / `fault-injection` / `performance`）。
 10. **不得为了让门禁变绿而削弱门禁。** 结构校验报错时的正确做法是补齐缺失的章节、声明头或链接；只有当规则本身确实需要演进时，才改 `tools/structurecheck/main.go`，并同步总纲、本文档与 `main_test.go`（测试守着工具的宽松边界：章节序号、围栏代码块）。删掉 `requiredOutline` / `requiredDocSections` 里的条目让检查通过是不允许的。
 
 越界时应怎么办：需要新增一个功能验证套件 → 在 `tests/` 加脚本**并**把它登记进 `run-all.ps1`（如果它无副作用、分钟级以内）或在本文档的「手工调用」表里登记（如果有副作用或耗时长）。需要给某模块补单元测试 → 那属于那个模块，读它的接口文档即可，不需要动本模块。
 
 ## 变更记录
+
+2026-11-02（0.2.0）：登记原生桌面验收候选的首功能分支 push/PR 构建入口、只读 hosted runner 边界、完整源码包 v2 谱系与无 `.git` 重建校验、针对性测试源码及大包/小回执分离。实际候选 `5c07abf` 已取得三条隔离 CI 回执；本次 main 集成另记验证，不改正式压测协议，不把 Mock 功能或 UI 场景通过写成正式性能验收。
 
 2026-11-01：新增显式 guarded_idle 原生观察器连接池候选；默认 legacy 不变，闲连接检查不重试业务 RPC，原 10 秒及来源失败门保持。
 

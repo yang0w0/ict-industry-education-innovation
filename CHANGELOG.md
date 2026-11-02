@@ -32,6 +32,13 @@
 - M14/M16 联合验收收口：区分内部正常收尾与任意外部停止原因，补足 runner 对输出有效性、身份、管道及证据写入失败的核验；存储预检纳入完整自有输出目录预算，并在自有进程退出未确认时保留运行时数据。
 - 复用现有小型控制场景与独占 loadgen 进行验证，结果见 `docs/experiments/l3-control-storage-admission-20261031.md`；512 MiB 存储资格与性能入口保护独立保留，不启动正式性能负载。
 - M8 语义 profile 使用带版本域的完整七围栏身份，修复不同 ExtraScope 覆盖同一 point；原生 payload 标记 v2，仅缺版本字段的旧条目沿完整围栏与 TTL 兼容读取，不自动迁移或重写旧 ID。新旧共存、恢复、完整保留集及原生八项 keyword 规模验收见 `docs/experiments/l3-profile-identity-native8-20261031-li31.md`；不改变精确缓存键、评分或生产默认配置，不解除性能入口。
+### Desktop acceptance 0.2.0 candidate
+
+- 新增独立 WPF/MVVM 桌面工程、原生有界图表与 Mock/真实模型测试入口，独立历史回放、幂等开始/停止及断线恢复。
+- 新增鉴权管理服务，复用 Go loadgen 的原请求与停止/排空/归账契约，专属资源所有权、任务持久化、请求级指标与约每秒聚合；标准 D/O 和未协调共享资源保持准入关闭。
+- 独立 Go Mock 支持显式 seed 与版本查询；任务保存真实参数，真实 SSE 展示、HTTP 起止观测可关闭且默认不影响旧入口。Mock 工作单位不作为真实 tokenizer token。
+- Windows 自包含安装/便携包、Linux 服务端包、CPU 引擎包及 L3 资源包以受测源码 `5c07abf3a639e7a68161248c6f6b4878c88a7956` 为准；三条同候选隔离 CI 已通过，包含 72 项桌面自检、6 个原生场景、42 张 WPF 控件渲染图、真实 CPU 模型 8 项与 L3 9 项检查。`970edd4` 仅补充文档回执；本次 main 集成的验证单独记录，不继承候选安装包的运行结论。
+- 正式 D/O runner 与有效准入未部署，执行默认关闭；可选 HTTP connector 鉴权缺口、真实 Windows/Linux 双机链路、物理屏幕/OS 高 DPI 及人工交互验收仍有明确限制。CPU L3 的 15000 ms 正确性预算与默认 45 ms 超时回源分别保留；两条 512-token 接收时序估算不构成正式性能资格，已封存失败不改判。详见 `docs/desktop-acceptance/validation-status.json`。
 
 ### Added
 

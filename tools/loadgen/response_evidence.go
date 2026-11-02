@@ -22,6 +22,10 @@ import (
 const responseEvidenceLimit = 2 << 20
 const responseEvidenceRequestLimit = 64 << 10
 
+// Private desktop presentation accepts a 64KiB UTF-8 prompt and system prefix. JSON may
+// escape every byte, so its explicit opt-in envelope cap must be larger.
+const presentationEvidenceRequestLimit = 1 << 20
+
 // responseEvidenceSink is opt-in evidence for synthetic loopback Mock runs.
 // It never changes the HTTP body, HTTP status, or existing response clocks.
 type responseEvidenceSink struct {
@@ -40,6 +44,7 @@ type responseEvidenceSink struct {
 	terminalAttempts uint64
 	entityBytes      int64
 	keptBytes        int64
+	requestLimit     int
 }
 
 type evidenceHashWriter struct {
@@ -145,13 +150,24 @@ func evidenceHeaders(headers http.Header, response bool) http.Header {
 	return result
 }
 
-func newResponseCapture(req *http.Request, body []byte) *responseCapture {
+func newResponseCapture(req *http.Request, body []byte, limits ...int) *responseCapture {
 	sum := sha256.Sum256(body)
 	kept := body
-	if len(kept) > responseEvidenceRequestLimit {
-		kept = kept[:responseEvidenceRequestLimit]
+	limit := responseEvidenceRequestLimit
+	if len(limits) > 0 && limits[0] >= responseEvidenceRequestLimit && limits[0] <= presentationEvidenceRequestLimit {
+		limit = limits[0]
+	}
+	if len(kept) > limit {
+		kept = kept[:limit]
 	}
 	return &responseCapture{method: req.Method, url: req.URL.String(), requestHeaders: evidenceHeaders(req.Header, false), requestBody: append([]byte(nil), kept...), requestBodyHash: hex.EncodeToString(sum[:]), requestBytes: len(body), entityHash: sha256.New()}
+}
+
+func (w *responseEvidenceSink) effectiveRequestLimit() int {
+	if w != nil && w.requestLimit == presentationEvidenceRequestLimit {
+		return w.requestLimit
+	}
+	return responseEvidenceRequestLimit
 }
 
 // Write always consumes the original bytes. Evidence overflow cannot introduce
@@ -192,7 +208,7 @@ func (w *responseEvidenceSink) capture(c *responseCapture, s *Sample) {
 	w.entityBytes += c.entityBytes
 	w.keptBytes += int64(c.body.Len())
 	captureError := ""
-	if c.entityBytes > responseEvidenceLimit || c.requestBytes > responseEvidenceRequestLimit {
+	if c.entityBytes > responseEvidenceLimit || c.requestBytes > w.effectiveRequestLimit() {
 		captureError = "response_evidence_limit_exceeded"
 	}
 	if c.closeError != "" && captureError == "" {
@@ -207,7 +223,7 @@ func (w *responseEvidenceSink) capture(c *responseCapture, s *Sample) {
 		"response_status": c.status, "response_headers_redacted": c.responseHeaders,
 		"response_entity_base64": c.body.Bytes(), "response_entity_sha256": hex.EncodeToString(c.entityHash.Sum(nil)),
 		"response_entity_bytes": c.entityBytes, "captured_bytes": c.body.Len(),
-		"capture_limit_exceeded": c.entityBytes > responseEvidenceLimit || c.requestBytes > responseEvidenceRequestLimit,
+		"capture_limit_exceeded": c.entityBytes > responseEvidenceLimit || c.requestBytes > w.effectiveRequestLimit(),
 		"response_uncompressed":  c.uncompressed, "capture_error": captureError,
 		"response_close_error": c.closeError,
 		"entity_semantics":     "net/http response body; transfer framing removed; not TCP wire",
@@ -303,7 +319,7 @@ func (w *responseEvidenceSink) close() {
 		"index_bytes": w.indexHash.bytes, "index_sha256": hex.EncodeToString(w.indexHash.hash.Sum(nil)),
 		"closed": gzipErr == nil && rawErr == nil && indexErr == nil, "gzip_closed": gzipErr == nil, "raw_file_closed": rawErr == nil, "index_file_closed": indexErr == nil,
 		"error": message, "valid": w.err == nil, "closed_at": time.Now().UTC(),
-		"response_entity_limit_bytes": responseEvidenceLimit, "request_body_limit_bytes": responseEvidenceRequestLimit,
+		"response_entity_limit_bytes": responseEvidenceLimit, "request_body_limit_bytes": w.effectiveRequestLimit(),
 	}
 	data, err := json.Marshal(summary)
 	if err == nil {

@@ -17,6 +17,22 @@
 
 ## 对外接口
 
+### 独立桌面验收产品打包（0.2.0 candidate）
+
+`deploy/acceptance/` 负责自包含 Windows x64 安装/便携包，以及 Linux x64 预构建服务端安装包。独立 CI 为 `.github/workflows/desktop-acceptance.yml`，不替代原 repository-hygiene 流水线。评委无需源码构建或 SDK；发行包应含 gateway/loadgen/Mock/管理服务、固定版本运行依赖、图标、快捷方式、卸载入口、大小及 SHA256。
+
+Linux 默认配置/数据/程序分别为 `/etc/routecache-acceptance`、`/var/lib/routecache-acceptance`、`/opt/routecache-acceptance`，systemd 独立服务；gateway/manager/Mock 只使用所属专属端口，不接管既有进程。默认 offline/shared 禁止真实启动与模型探测；显式专属 Mock 安装后由管理服务持有资源租约，逐任务启动自有 Go Mock 子进程并健康检查，不依赖外部模型、GPU 或向量库。L3 未配置必须标缺失，不能假命中。升级保留配置及数据；卸载默认保留用户数据，仅处理安装器记录归属内容，有活动任务或未清租约时拒绝升级/卸载。
+
+管理接口必须认证，非 loopback 接入经 HTTPS ingress；密钥随机生成并以私有文件保存。构建、UI 截图、交互安装验收单独记状态，CI 文件存在或 runner 分配不构成任何通过结论。
+
+服务器本地权重入口通过 `local_model_roots/local_engine_manifest/local_port_start/local_port_end` 显式配置；新安装广告自定义并发最高 300，网关实例与 Mock 容量不变。独立 CPU 引擎包固定 llama.cpp b7626，生成模型测试权重不进入默认包，用户权重不上传或默认下载；配置与操作见 `docs/desktop-acceptance/guides/local-models.md`。桌面与服务包均附该指南，卸载保留模型文件。
+
+`deploy/acceptance/l3/` 提供独立 Linux x64 CPU 资源包：llama.cpp b7626、Qdrant 1.15.1、固定 BGE embedding/reranker 与完整 SHA256/许可证。安装、进程归属、健康/实际探测、网关 overlay、停止、升级与保留数据卸载独立验证，不借用原资源。默认语义预算/阈值不变；隔离正确性场景的较宽预算必须单列，不能当作性能达标。manifest 严格校验所有 payload 文件，Python 入口禁写 bytecode，避免运行时生成未登记文件。
+
+变更记录：2026-11-02，补充本地模型与独立 L3 资源交付接口；Mock 候选 `807c100` 已在隔离 CI 通过，后续能力须以各自同候选回执为准。
+
+变更记录：2026-11-02，新增独立桌面验收打包契约；本候选尚未实际构建或安装，见 `docs/desktop-acceptance/validation-status.json`。
+
 ### Dockerfile
 
 | 属性 | 值 |

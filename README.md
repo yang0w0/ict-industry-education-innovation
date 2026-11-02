@@ -1,5 +1,11 @@
 # AI智能语义缓存网关（RouteCache Gateway）
 
+桌面安装包、CPU 引擎和 L3 资源的下载、SHA256 及实际验证范围见[已验证候选交付](docs/desktop-acceptance/verified-delivery.md)。
+
+Windows 原生桌面验收候选与 Linux 安装包见[评委操作单](docs/desktop-acceptance/guides/judge-quickstart.md)、[本地模型接入](docs/desktop-acceptance/guides/local-models.md)和[实际验证状态](docs/desktop-acceptance/validation-status.json)。候选 `5c07abf` 的 Mock 桌面/安装、真实 CPU 本地模型和独立 L3 已分别通过同候选隔离 CI；正式 D/O、可选 HTTP connector 鉴权及真实部署的限制分别记录，不生成未经批准的性能 PASS。
+
+> 受测安装包和运行回执固定到 `5c07abf`，`970edd4` 仅为文档补充；本次 main 集成的验证须独立记录，不能将集成源码冒充已测候选包。WPF 控件渲染不代替物理屏幕、实际 OS 高 DPI 或人工交互验收，Windows/Linux 分别通过不代替真实双机部署验证。
+
 > 2026-11-01 21:31检查点：极限验收候选2已完成分页因素原生验证；24 RPS全MISS的O窗口有285个503，且监控/收尾证据不完整，候选整体未通过。全范围50%/30%仍未达成；分页Go overlay尚未合入默认实现，真实生成模型TPOT未验证。见[极限验收状态](docs/experiments/extreme-load-20261101.md)。
 
 > 2026-11-01：冻结 Mock 六面 v9 正式系列已完成（3/3 轮合格：P99 TTFT 降低 66.13%–66.93%；Mock 工作单位口径的 NEW 生成窗口 P99 降低 55.13%–55.45%；86808 条请求 0 失败、0 未派发，客户端并发上限 128）。并发上限依据原 v9 计划 `pd31/main/pdh901-plan.json` 的顶层 `concurrency=128` 与 `formal` 阶段 `concurrency=128`，不是实测同时在途数。真实 Embedding/Qdrant/Reranker 与 L3 来源由原资产绑定及独立原生来源审计确认，不由进程退出状态推断。结论仅限冻结 Mock 负载与 Mock 工作单位；真实生成模型性能尚未验证，极限容量和极限负载尚无通过结论；见[报告](docs/experiments/mock-performance-20261031-pd31.md)。

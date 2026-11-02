@@ -258,7 +258,9 @@ func (c *runControl) terminal(s *Sample, at controlTime) {
 	s.DispatchGranted = true
 	s.DispatchGrantedAt = at.Wall
 	s.DispatchGrantedNS = at.NS
-	s.TerminalAt = time.Now().UTC()
+	terminalAt := time.Now()
+	s.TerminalAt = terminalAt.UTC()
+	s.httpTerminalTime = terminalAt
 	// UTC strips monotonic metadata; durations use time.Since instead.
 	s.TerminalNS = time.Since(c.start).Nanoseconds()
 	s.InFlight = false
@@ -380,6 +382,14 @@ func (c *runControl) finalize(res *Result, cfg Config) error {
 	}
 	cfg.LiveSink.close()
 	cfg.DiagSink.close()
+	cfg.LifecycleSink.close()
+	cfg.PresentationSink.close()
+	if cfg.LifecycleSink.failure() != nil {
+		failures = append(failures, "lifecycle_flush_failed")
+	}
+	if cfg.PresentationSink.failure() != nil {
+		failures = append(failures, "presentation_flush_failed")
+	}
 	if cfg.LiveSink.failure() != nil {
 		failures = append(failures, "live_flush_failed")
 	}

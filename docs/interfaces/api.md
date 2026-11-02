@@ -150,7 +150,7 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 | `GET /v1/models` | 业务密钥 | 模型列表，兼容 `client.models.list()` |
 | `GET /healthz` | **无** | 进程存活。只检查网关自身 |
 | `GET /readyz` | **无** | 就绪检查。至少一个模型有候选实例 |
-| `GET /debug/instances` | 管理密钥 | 实例实时信号与熔断状态 |
+| `GET /debug/instances` | 业务密钥 | 实例实时信号与熔断状态；POST action=reset 另需管理密钥 |
 | `GET /debug/cache` | 管理密钥 | 缓存分层统计 |
 | `POST /__test/cache/seed` | 业务密钥；仅显式测试开关启用且 loopback | 预置单条隔离诊断缓存项；仅接受 `test-*` 租户与已配置的 `test-*` 模型 |
 | `GET /debug/affinity` | 管理密钥 | 亲和目录统计 |
@@ -172,6 +172,8 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 | `/admin/models` | GET / POST / DELETE | 405 |
 | `/admin/reload` | POST | 405 |
 | `/__test/cache/seed` | POST | 405；默认未启用时返回 404 |
+
+独立 M17 启动适配的最小只读 shape（2026-11-02 按 candidate 源码核对）：注册中心开启时 `{ "enabled": true, "instances": [{ "id": "...", "model": "...", "healthy": true, "breaker": "closed", "signals": { ... } }] }`；关闭时 `enabled:false` 且无候选列表。准备阶段只核对本任务刚注册的实例 ID/model/healthy，不修改/reset 其他实例，不发推理。不依赖 signals 缺失字段推断健康。GET 使用业务密钥（原实现 `authorize`）；管理写操作继续使用 admin 密钥。该 shape 补记不是运行验证。
 
 #### 隔离缓存预置入口
 
@@ -649,6 +651,10 @@ const maxRetries = 1  // 最多重试 1 次（即总共 2 次尝试）
 | `/admin/reload` | `POST` | 从配置文件**声明式**热加载 |
 
 **关键语义：POST 与 DELETE 只在当前进程内生效（`"persisted": false`）。** 重启后丢失。需要持久化请写入配置文件后调用 `/admin/reload`。
+
+独立桌面 candidate 的真实 JSON 适配（2026-11-02）：当前 `config.ModelConfig`/`EndpointConfig` 只有 YAML tags，POST 解码不会自动识别带下划线的 YAML 键。客户端须发送 Go JSON 字段名，例如 `Name`、`BackendModel`、`CacheRevision`、`MaxContext`、`Endpoints` 以及端点的 `ID`、`URL`、`Weight`、`MetricsAdapter`；不要将 YAML 的 `backend_model/cache_revision/metrics_adapter` 直接当 POST 字段。`Name/Endpoints/ID/URL` 的不区分大小写匹配不能证明其他字段已生效。此处记录既有实际行为，不改冻结配置或 POST 语义。
+
+GET 响应仍为 `{ok:true,models:[{name,backend_model,max_context,endpoints:[{id,url,weight,healthy,...}]}]}` 的 snake_case 快照；独立 candidate 纯新增每模型 `cache_revision` 以核对配置声明值。空值仍遵循原有内部回退规则，不等于凭空生成新版本。M17 必须回读模型名、实际后端名、端点 ID/URL 与非空任务缓存版本，核对失败时禁止负载。回归用实际 `config.ModelConfig` JSON 编解码再经 POST/GET 验证，不能仅用模拟服务自己定义的错误字段契约。
 
 这是刻意的设计：内核与配置分离，声明式 reload 是权威来源。**声明式 reload 会移除配置文件里没有的模型与实例**——这样「回滚一次错误变更」只需恢复文件再 reload，不需要精确记住改过什么。
 

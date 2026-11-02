@@ -76,6 +76,8 @@ var modules = []module{
 	{"M14", "压测与材料工具", "docs/interfaces/tooling.md", "tools/README.md"},
 	{"M15", "部署与运行", "docs/interfaces/deploy.md", "deploy/README.md"},
 	{"M16", "测试与验证", "docs/interfaces/tests.md", "tests/README.md"},
+	{"M17", "独立验收管理", "docs/interfaces/acceptance-manager.md", "services/acceptance-manager/main.go"},
+	{"M18", "原生桌面验收客户端", "docs/interfaces/desktop-client.md", "desktop/RouteCache.Desktop/README.md"},
 }
 
 // agentShells 是各 agent 工具的入口文件。它们必须存在，且必须提到 AGENTS.md。

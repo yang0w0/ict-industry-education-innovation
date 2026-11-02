@@ -20,13 +20,13 @@ func TestClassifyDiagErrorDoesNotFoldConnectexIntoRefused(t *testing.T) {
 		t.Fatalf("actively refused must classify as connection_refused, got %q", got)
 	}
 	cases := map[string]string{
-		"":                                   "empty_error",
-		"read: connection reset by peer":     "connection_reset",
+		"":                                  "empty_error",
+		"read: connection reset by peer":    "connection_reset",
 		"unexpected EOF":                    "eof",
 		"dial tcp 127.0.0.1:9: i/o timeout": "dial_timeout",
-		"context deadline exceeded":          "read_timeout",
-		"write: broken pipe":                 "broken_pipe",
-		"something odd happened":             "unknown",
+		"context deadline exceeded":         "read_timeout",
+		"write: broken pipe":                "broken_pipe",
+		"something odd happened":            "unknown",
 	}
 	for text, want := range cases {
 		if got := classifyDiagError(text); got != want {
@@ -88,10 +88,13 @@ func TestDiagSinkMakesDroppedEventsVisible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 填满有界队列：热路径上的发送必须是非阻塞的，溢出只能被计数。
+	// Hold the consumer at its write boundary. Overflow must be deterministic
+	// even on a fast CI filesystem; it cannot depend on producer/writer timing.
+	sink.mu.Lock()
 	for i := 0; i < cap(sink.queue)+64; i++ {
 		sink.emit(diagEvent{Event: diagEventTransportError, Class: "unknown", EventUnixNS: time.Now().UnixNano()})
 	}
+	sink.mu.Unlock()
 	sink.close()
 
 	raw, err := os.ReadFile(path)
@@ -109,8 +112,8 @@ func TestDiagSinkMakesDroppedEventsVisible(t *testing.T) {
 	if summary.EventsDropped == 0 {
 		t.Fatalf("overflowed events must be counted as dropped: %+v", summary)
 	}
-	if summary.EventsWritten+summary.EventsDropped == 0 {
-		t.Fatal("every event was lost without a trace")
+	if summary.EventsWritten+summary.EventsDropped != uint64(cap(sink.queue)+64) {
+		t.Fatal("written and visibly dropped events do not account for every produced event")
 	}
 	// 已写出的事件里必须能看出丢过事件，否则事后无法发现缺口。
 	if !strings.Contains(string(raw), "\"dropped_total\":") {

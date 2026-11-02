@@ -55,6 +55,8 @@
 | M14 | 压测与材料工具 | `tools/` | [tooling.md](./interfaces/tooling.md) | loadgen / 轮询基线 / 材料生成 |
 | M15 | 部署与运行 | `deploy/` | [deploy.md](./interfaces/deploy.md) | 镜像、编排、监控模板、一键启动 |
 | M16 | 测试与验证 | `tests/` | [tests.md](./interfaces/tests.md) | 冒烟、专项、压测、契约测试脚本 |
+| M17 | 独立验收管理 | `services/acceptance-manager/` | [acceptance-manager.md](./interfaces/acceptance-manager.md) | 鉴权、持久化、专属资源租约、调用已有 Go loadgen |
+| M18 | 原生桌面验收客户端 | `desktop/RouteCache.Desktop/` | [desktop-client.md](./interfaces/desktop-client.md) | WPF/MVVM，只调用 M17，不直接发送负载 |
 
 ### 非模块资源目录
 
@@ -194,6 +196,8 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | 改镜像、编排、Grafana 看板 | [M15 deploy](./interfaces/deploy.md) | `deploy/` |
 | 新增或修改验证脚本 | [M16 tests](./interfaces/tests.md) | `tests/` |
 | 改 CI 校验项 | [M16 tests](./interfaces/tests.md) | `.github/workflows/` |
+| 桌面配置、原生图表、任务恢复与输入校验 | [M18 desktop-client](./interfaces/desktop-client.md) | `desktop/RouteCache.Desktop/` |
+| 独立任务管理、聚合、模型接入、专属 Mock 生命周期 | [M17 acceptance-manager](./interfaces/acceptance-manager.md) | `services/acceptance-manager/` |
 
 ### 需要跨模块改动时
 
@@ -327,6 +331,8 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | M14 | 压测与材料工具 | [./interfaces/tooling.md](./interfaces/tooling.md) |
 | M15 | 部署与运行 | [./interfaces/deploy.md](./interfaces/deploy.md) |
 | M16 | 测试与验证 | [./interfaces/tests.md](./interfaces/tests.md) |
+| M17 | 独立验收管理 | [./interfaces/acceptance-manager.md](./interfaces/acceptance-manager.md) |
+| M18 | 原生桌面验收客户端 | [./interfaces/desktop-client.md](./interfaces/desktop-client.md) |
 
 ---
 

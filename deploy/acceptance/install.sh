@@ -119,6 +119,7 @@ if [[ $upgrade == 0 && $reuse_config == 0 ]]; then
   "loadgen_path": "$prefix/current/bin/loadgen",
   "server_mode": "$server_mode",
   "resource_manifest": "$config/resource-manifest.json",
+  "max_concurrency": 300,
   "connector_url": "http://127.0.0.1:18781"
 }
 EOF

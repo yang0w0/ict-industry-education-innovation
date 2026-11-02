@@ -7,7 +7,7 @@ public static class ClientTaskPolicy
 {
     public static int ConcurrencyLimit(int advertised) => advertised <= 0 ? 200 : Math.Min(advertised, 300);
     public static bool HasReliableTpot(Snapshot? snapshot, MetricSet? metrics) => snapshot?.Mode is "real" or "replay" &&
-        snapshot.TokenObservationProfile == "visible-logprobs-bytes-v1" && metrics?.Tpot?.Samples > 0 &&
+        snapshot.TokenObservationProfile == "visible-logprobs-bytes-v1" && metrics?.Tpot is { Samples: > 0, Unit: "ms/token" } &&
         metrics.Tpot.P99Ms is double p99 && double.IsFinite(p99) && p99 >= 0;
     public static void ValidateInputBudget(int count, long? maximum)
     {

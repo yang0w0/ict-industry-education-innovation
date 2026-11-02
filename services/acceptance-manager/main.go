@@ -47,6 +47,7 @@ type Config struct {
 	LocalPortStart          int      `json:"local_port_start"`
 	LocalPortEnd            int      `json:"local_port_end"`
 	StandardTrustedKeysFile string   `json:"standard_trusted_keys_file"`
+	StandardRunnerManifest  string   `json:"standard_runner_manifest"`
 }
 
 type resourceManifest struct {
@@ -190,8 +191,15 @@ func main() {
 		for _, j := range m.jobs {
 			j.requestStop()
 		}
+		m.stopStandardRunsLocked()
+		shutdownSeconds := c.RequestTimeoutSeconds + c.DrainSeconds + 30
+		for _, process := range m.standard.active {
+			if process.stopGraceSeconds+10 > shutdownSeconds {
+				shutdownSeconds = process.stopGraceSeconds + 10
+			}
+		}
 		m.mu.Unlock()
-		deadline := time.Now().Add(time.Duration(c.RequestTimeoutSeconds+c.DrainSeconds+30) * time.Second)
+		deadline := time.Now().Add(time.Duration(shutdownSeconds) * time.Second)
 		for time.Now().Before(deadline) {
 			m.mu.Lock()
 			done := len(m.jobs) == 0 && !m.probeActive

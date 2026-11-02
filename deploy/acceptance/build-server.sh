@@ -38,6 +38,8 @@ install -m 0644 "$script_dir/gateway-real.yaml" "$stage/config/gateway-real.yaml
 install -m 0644 "$script_dir/tools.lock.json" "$stage/tools.lock.json"
 install -m 0644 "$source_root/docs/desktop-acceptance/guides/server-install.md" "$stage/README.md"
 install -m 0644 "$source_root/docs/desktop-acceptance/guides/judge-quickstart.md" "$stage/docs/judge-quickstart.md"
+install -m 0644 "$source_root/docs/desktop-acceptance/guides/local-models.md" "$stage/local-models.md"
+install -m 0644 "$source_root/docs/desktop-acceptance/guides/standard-admission.md" "$stage/docs/standard-admission.md"
 install -m 0644 "$source_root/docs/desktop-acceptance/metrics.md" "$stage/docs/metrics.md"
 install -m 0644 "$source_root/docs/desktop-acceptance/dependencies.md" "$stage/docs/dependencies.md"
 install -m 0644 "$source_root/docs/desktop-acceptance/source-provenance.json" "$stage/docs/source-provenance.json"

@@ -100,13 +100,14 @@ public static class SelfChecks
         Check("real_tpot_needs_verified_profile_request_samples_and_finite_value", () =>
         {
             var snapshot = new Snapshot { Mode = "real", TokenObservationProfile = "off" };
-            var metrics = new MetricSet { Tpot = new Quantiles { Samples = 10, P99Ms = 8 } };
+            var metrics = new MetricSet { Tpot = new Quantiles { Samples = 10, P99Ms = 8, Unit = "ms/token" } };
             Require(!ClientTaskPolicy.HasReliableTpot(snapshot, metrics));
             snapshot.TokenObservationProfile = "visible-logprobs-bytes-v1"; Require(ClientTaskPolicy.HasReliableTpot(snapshot, metrics));
             snapshot.Mode = "replay"; Require(ClientTaskPolicy.HasReliableTpot(snapshot, metrics));
             snapshot.Mode = "mock"; Require(!ClientTaskPolicy.HasReliableTpot(snapshot, metrics)); snapshot.Mode = "real";
             metrics.Tpot.Samples = 0; Require(!ClientTaskPolicy.HasReliableTpot(snapshot, metrics)); metrics.Tpot.Samples = 10;
             metrics.Tpot.P99Ms = null; Require(!ClientTaskPolicy.HasReliableTpot(snapshot, metrics)); metrics.Tpot.P99Ms = double.NaN; Require(!ClientTaskPolicy.HasReliableTpot(snapshot, metrics));
+            metrics.Tpot.P99Ms = 8; metrics.Tpot.Unit = "ms/work_unit"; Require(!ClientTaskPolicy.HasReliableTpot(snapshot, metrics));
         });
         Check("active_stop_can_be_sealed_without_performance_valid", () =>
         {
@@ -139,11 +140,11 @@ public static class SelfChecks
         });
         Check("standard_bundle_requires_full_schema_and_strict_utf8", () =>
         {
-            string json = "{\"schema\":\"routecache_standard_bundle_v1\",\"approvals\":[],\"documents\":{}}";
+            string json = "{\"schema\":\"routecache-standard-bundle-v1\",\"key_id\":\"test-key\",\"payload_base64\":\"e30=\",\"signature_base64\":\"test-signature\",\"files\":[]}";
             Require(StandardBundleParser.Parse(Encoding.UTF8.GetBytes(json)) == json);
             Reject(() => StandardBundleParser.Parse(new byte[] { 0xc3, 0x28 }));
             Reject(() => StandardBundleParser.Parse(Encoding.UTF8.GetBytes("{\"schema\":\"other\",\"approvals\":[],\"documents\":{}}")));
-            Reject(() => StandardBundleParser.Parse(Encoding.UTF8.GetBytes("{\"schema\":\"routecache_standard_bundle_v1\",\"approvals\":[]}")));
+            Reject(() => StandardBundleParser.Parse(Encoding.UTF8.GetBytes("{\"schema\":\"routecache-standard-bundle-v1\",\"key_id\":\"test-key\"}")));
             Reject(() => StandardBundleParser.Parse(new byte[StandardBundleParser.MaximumBytes + 1]));
         });
         Check("standard_json_error_preserves_line_location", () =>
@@ -322,6 +323,32 @@ public static class SelfChecks
                 await vm.ConnectAsync(); vm.Token = "new-unverified-token";
                 Require(!vm.Connected && connection.Api is null && !vm.StartCommand.CanExecute(null) && handler.CreateAttempts == 0);
             });
+            await CheckAsync("viewmodel_refreshes_concurrency_capability_before_pending_or_create", async () =>
+            {
+                foreach (var testCase in new[] { (Advertised: 0, AtStart: 0, Input: "300", Creates: false), (Advertised: 300, AtStart: 200, Input: "300", Creates: false), (Advertised: 300, AtStart: 300, Input: "301", Creates: false), (Advertised: 300, AtStart: 300, Input: "300", Creates: true) })
+                {
+                    var handler = new FakeManagerHandler { MaxConcurrency = testCase.Advertised };
+                    var connection = new ManagementConnection((url, token) => new AcceptanceApi(url, token, handler));
+                    string file = Path.Combine(temporaryRoot, "capability-" + testCase.Advertised + "-" + testCase.AtStart + "-" + testCase.Input + ".dpapi");
+                    var localStore = new SessionStore(file);
+                    localStore.Save(new LocalSession { ServerUrl = "https://manager.invalid/", ManagementToken = "ci-management-token" });
+                    using var vm = new MainViewModel(localStore, connection);
+                    await vm.ConnectAsync();
+                    vm.SelectedMode = vm.Modes.Single(m => m.Value == "mock"); vm.SelectedModel = new ModelInfo { Id = "mock", Mode = "mock" };
+                    vm.InputText = "CI capability boundary"; vm.Concurrency = testCase.Input;
+                    handler.MaxConcurrency = testCase.AtStart;
+                    await ExecuteAsync(vm.StartCommand, vm);
+                    var saved = localStore.Load();
+                    Require(handler.HealthReads == 2 && handler.CreateAttempts == (testCase.Creates ? 1 : 0) && vm.PendingCreate == testCase.Creates);
+                    Require((saved.PendingKey is not null) == testCase.Creates && (saved.PendingRequestJson is not null) == testCase.Creates);
+                    if (testCase.Creates)
+                    {
+                        using var body = JsonDocument.Parse(handler.Bodies.Single());
+                        Require(body.RootElement.GetProperty("concurrency").GetInt32() == 300 && body.RootElement.GetProperty("mock_config").GetProperty("max_inflight").GetInt32() == 200);
+                    }
+                    File.Delete(file);
+                }
+            });
             await CheckAsync("pending_and_active_tasks_lock_all_configuration_inputs", async () =>
             {
                 foreach (bool pending in new[] { false, true })
@@ -421,16 +448,77 @@ public static class SelfChecks
                 using var scan = JsonDocument.Parse(handler.ScanBody!);
                 Require(scan.RootElement.GetProperty("max_depth").GetInt32() == 3 && scan.RootElement.GetProperty("limit").GetInt32() == 64 && handler.Deleted && handler.LogQuery == "?cursor=opaque%2Fcursor%201" && handler.AllAuthenticated);
             });
+            await CheckAsync("local_model_logs_ignore_late_response_after_selection_or_connection_change", async () =>
+            {
+                foreach (bool reset in new[] { false, true })
+                {
+                    var handler = new FakeLocalModelHandler { DelayedLogs = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+                    using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
+                    AcceptanceApi? current = api;
+                    var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    Exception? error = null;
+                    using var vm = new LocalModelsViewModel(() => current, () => true, () => true, busy => { if (!busy) finished.TrySetResult(); }, ex => error = ex, () => Task.CompletedTask);
+                    vm.SelectedRecord = new() { Id = "model-a" };
+                    vm.LogsCommand.Execute(null);
+                    await handler.LogsStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    if (reset) { current = null; vm.Reset(); }
+                    else vm.SelectedRecord = new() { Id = "model-b" };
+                    handler.DelayedLogs.SetResult(new(HttpStatusCode.OK) { Content = new StringContent("{\"lines\":[\"stale model-a log\"],\"next_cursor\":\"stale-a-cursor\"}", Encoding.UTF8, "application/json") });
+                    await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    Require(error is null && !vm.Logs.Contains("stale model-a log"));
+                    if (!reset)
+                    {
+                        finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                        handler.DelayedLogs = null; vm.LogsCommand.Execute(null);
+                        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        Require(handler.LogQuery == "" && vm.Logs == "safe log");
+                    }
+                }
+            });
+            await CheckAsync("local_model_refresh_of_same_identity_preserves_logs_and_cursor", async () =>
+            {
+                var handler = new FakeLocalModelHandler();
+                using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
+                TaskCompletionSource? finished = null;
+                Exception? error = null;
+                using var vm = new LocalModelsViewModel(() => api, () => true, () => true, busy => { if (!busy) finished?.TrySetResult(); }, ex => error = ex, () => Task.CompletedTask);
+                async Task RunAsync(AsyncCommand command)
+                {
+                    finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    command.Execute(null);
+                    await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    Require(error is null);
+                }
+                vm.SelectedRecord = new() { Id = "model-a" };
+                await RunAsync(vm.LogsCommand); Require(vm.Logs == "safe log");
+                await RunAsync(vm.RefreshCommand); Require(vm.SelectedRecord?.Id == "model-a" && vm.Logs == "safe log");
+                await RunAsync(vm.LogsCommand); Require(handler.LogQuery == "?cursor=next" && vm.Logs == "safe log\nsafe log");
+            });
             await CheckAsync("standard_import_forwards_entire_bundle_and_preserves_blockers", async () =>
             {
                 var handler = new FakeLocalModelHandler();
                 using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
                 var capability = await api.StandardCapabilitiesAsync();
                 Require(capability.ImportSupported && !capability.StartEnabled && capability.SignatureScheme == "Ed25519" && capability.Blockers.Contains("no independent approval"));
-                string json = "{\"schema\":\"routecache_standard_bundle_v1\",\"approvals\":[],\"documents\":{\"plan.json\":{\"content_base64\":\"e30=\",\"sha256\":\"declared-hash\"}}}";
+                string json = "{\"schema\":\"routecache-standard-bundle-v1\",\"key_id\":\"test-key\",\"payload_base64\":\"e30=\",\"signature_base64\":\"test-signature\",\"files\":[{\"name\":\"inputs.jsonl\",\"content_base64\":\"e30=\"}]}";
                 var imported = await api.ImportStandardAsync(StandardBundleParser.Parse(Encoding.UTF8.GetBytes(json)));
                 var history = await api.StandardApprovalsAsync();
                 Require(handler.StandardBundle == json && imported.State == "blocked" && imported.Blockers.Contains("missing trusted approval") && history.Items.Single().Id == imported.Id && handler.AllAuthenticated);
+            });
+            await CheckAsync("standard_execute_recovers_same_identity_and_keeps_null_runner_validity", async () =>
+            {
+                var handler = new FakeLocalModelHandler { StandardAdmitted = true, LoseStandardResponse = true };
+                using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
+                var session = new LocalSession();
+                using var vm = new StandardViewModel(() => api, () => true, () => true, _ => { }, _ => { }, session: session);
+                await vm.RefreshAsync(); Require(vm.ExecuteEnabled);
+                try { await vm.ExecuteAsync(); throw new InvalidOperationException(); } catch (HttpRequestException) { }
+                string? key = session.StandardPendingKey; Require(key is not null && vm.HasPendingExecution);
+                await vm.ExecuteAsync();
+                Require(!vm.HasPendingExecution && session.StandardRunId == "standard-run" && handler.StandardKeys.Count == 2 && handler.StandardKeys.All(k => k == key) && vm.RunValidity.Contains("validity=null") && !vm.RunValidity.Contains("validity=true"));
+                handler.StandardAdmitted = false;
+                try { await vm.ExecuteAsync(); throw new InvalidOperationException(); } catch (FormatException) { }
+                Require(handler.StandardKeys.Count == 2 && !vm.HasPendingExecution);
             });
         }
         finally
@@ -473,6 +561,20 @@ public static class SelfChecks
          "granted":15,"terminal_count":15,"granted_after_stop":0,"terminals":{"success":15},"errors":[]}}
         """, ApiJson.Options)!;
 
+    private static async Task ExecuteAsync(AsyncCommand command, MainViewModel vm)
+    {
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs e) { if (e.PropertyName == nameof(vm.Busy) && !vm.Busy) finished.TrySetResult(); }
+        vm.PropertyChanged += Changed;
+        try
+        {
+            if (!command.CanExecute(null)) throw new InvalidOperationException("Expected an enabled command.");
+            command.Execute(null);
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { vm.PropertyChanged -= Changed; }
+    }
+
     private sealed class FakeManagerHandler : HttpMessageHandler
     {
         public int AcceptedTasks { get; private set; }
@@ -482,6 +584,8 @@ public static class SelfChecks
         public List<string> Bodies { get; } = [];
         public bool DiscoveryAvailable { get; set; } = true;
         public bool FailHealth { get; set; }
+        public int MaxConcurrency { get; set; }
+        public int HealthReads { get; private set; }
         public string? ModelRegistrationBody { get; private set; }
         public string? PointsQuery { get; private set; }
         private readonly HashSet<string> acceptedKeys = [];
@@ -490,8 +594,9 @@ public static class SelfChecks
             AllAuthenticated &= request.Headers.Authorization?.ToString() == "Bearer ci-management-token";
             if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/health"))
             {
+                HealthReads++;
                 if (FailHealth) throw new HttpRequestException("simulated manager health failure");
-                return Json("{\"version\":\"0.2.0\",\"status\":\"ok\",\"server_mode\":\"dedicated\",\"mock_available\":true}");
+                return Json("{\"version\":\"0.2.0\",\"status\":\"ok\",\"server_mode\":\"dedicated\",\"mock_available\":true" + (MaxConcurrency > 0 ? ",\"max_concurrency\":" + MaxConcurrency : "") + "}");
             }
             if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/tasks"))
             {
@@ -528,6 +633,11 @@ public static class SelfChecks
 
     private sealed class FakeLocalModelHandler : HttpMessageHandler
     {
+        public bool StandardAdmitted { get; set; }
+        public bool LoseStandardResponse { get; set; }
+        public List<string> StandardKeys { get; } = [];
+        public TaskCompletionSource<HttpResponseMessage>? DelayedLogs { get; set; }
+        public TaskCompletionSource LogsStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string? ScanBody { get; private set; }
         public string? RegisterBody { get; private set; }
         public string? LogQuery { get; private set; }
@@ -538,14 +648,23 @@ public static class SelfChecks
         {
             AllAuthenticated &= request.Headers.Authorization?.ToString() == "Bearer ci-management-token";
             string path = request.RequestUri!.AbsolutePath;
-            if (request.Method == HttpMethod.Get && path.EndsWith("/standard/capabilities")) return Json("{\"signature_scheme\":\"Ed25519\",\"approval_schema\":\"finite_controller_approval_v1\",\"import_supported\":true,\"start_enabled\":false,\"trusted_key_ids\":[],\"confirmed\":[],\"tentative\":[],\"blockers\":[\"no independent approval\"]}");
+            if (request.Method == HttpMethod.Get && path.EndsWith("/standard/capabilities")) return Json(JsonSerializer.Serialize(new { signature_scheme = "Ed25519", approval_schema = "routecache-standard-approval-v1", bundle_schema = "routecache-standard-bundle-v1", import_supported = true, deployment_authorized = StandardAdmitted, start_enabled = StandardAdmitted, trusted_key_ids = Array.Empty<string>(), confirmed = Array.Empty<string>(), tentative = Array.Empty<string>(), blockers = new[] { "no independent approval" } }));
+            if (request.Method == HttpMethod.Get && path.EndsWith("/standard/runs")) return Json("{\"items\":[]}");
+            if (request.Method == HttpMethod.Post && path.EndsWith("/execute"))
+            {
+                if (await request.Content!.ReadAsStringAsync(cancellationToken) != "{}") throw new InvalidOperationException("Standard execution must not carry custom input.");
+                StandardKeys.Add(request.Headers.GetValues("Idempotency-Key").Single());
+                if (LoseStandardResponse && StandardKeys.Count == 1) throw new HttpRequestException("simulated standard response loss");
+                return Json("{\"id\":\"standard-run\",\"approval_id\":\"approval-bundle\",\"state\":\"interrupted\",\"material_verified\":true,\"deployment_authorized\":true,\"accounting_sealed\":false,\"validity\":null,\"verdict\":\"\"}");
+            }
             if (request.Method == HttpMethod.Post && path.EndsWith("/standard/import"))
             {
                 StandardBundle = await request.Content!.ReadAsStringAsync(cancellationToken);
                 return Json("{\"id\":\"approval-bundle\",\"state\":\"blocked\",\"confirmed\":[],\"tentative\":[],\"blockers\":[\"missing trusted approval\"],\"windows\":[]}");
             }
-            if (request.Method == HttpMethod.Get && path.EndsWith("/standard/approvals")) return Json("{\"items\":[{\"id\":\"approval-bundle\",\"state\":\"blocked\",\"blockers\":[\"missing trusted approval\"]}]}");
+            if (request.Method == HttpMethod.Get && path.EndsWith("/standard/approvals")) return StandardAdmitted ? Json("{\"items\":[{\"id\":\"approval-bundle\",\"state\":\"verified\",\"execution_admitted\":true}]}") : Json("{\"items\":[{\"id\":\"approval-bundle\",\"state\":\"blocked\",\"blockers\":[\"missing trusted approval\"]}]}");
             if (request.Method == HttpMethod.Get && path.EndsWith("/hardware")) return Json("{\"os\":\"linux\",\"architecture\":\"amd64\",\"cpu\":{\"logical_cores\":8},\"memory\":{\"total_bytes\":8192,\"available_bytes\":4096},\"model_roots\":[\"/srv/model root\"],\"gpus\":[],\"supported_engines\":[]}");
+            if (request.Method == HttpMethod.Get && path.EndsWith("/local-models")) return Json("{\"items\":[{\"id\":\"model-a\",\"state\":\"registered\",\"registered\":true}],\"model_roots\":[],\"engines\":[]}");
             if (request.Method == HttpMethod.Post && path.EndsWith("/scan"))
             {
                 ScanBody = await request.Content!.ReadAsStringAsync(cancellationToken);
@@ -559,7 +678,11 @@ public static class SelfChecks
             if (request.Method == HttpMethod.Post && path.EndsWith("/start")) return Json("{\"id\":\"model /id\",\"state\":\"starting\",\"registered\":true}", HttpStatusCode.Accepted);
             if (request.Method == HttpMethod.Post && path.EndsWith("/stop")) return Json("{\"id\":\"model /id\",\"state\":\"stopped\",\"registered\":true}");
             if (request.Method == HttpMethod.Delete) { Deleted = true; return new(HttpStatusCode.NoContent); }
-            if (request.Method == HttpMethod.Get && path.EndsWith("/logs")) { LogQuery = request.RequestUri.Query; return Json("{\"lines\":[\"safe log\"],\"next_cursor\":\"next\",\"truncated\":false}"); }
+            if (request.Method == HttpMethod.Get && path.EndsWith("/logs"))
+            {
+                LogQuery = request.RequestUri.Query; LogsStarted.TrySetResult();
+                return DelayedLogs is null ? Json("{\"lines\":[\"safe log\"],\"next_cursor\":\"next\",\"truncated\":false}") : await DelayedLogs.Task;
+            }
             throw new InvalidOperationException("Unexpected local model endpoint.");
         }
         private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) => new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };

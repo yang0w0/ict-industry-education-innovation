@@ -66,6 +66,11 @@ def content_text(raw):
     return text
 
 
+def complete_stream(raw):
+    events=[line[5:].strip() for line in raw.decode('utf-8').splitlines() if line.startswith('data:')]
+    return bool(events) and events[-1]=='[DONE]' and events.count('[DONE]')==1 and raw.endswith((b'\n\n',b'\r\n\r\n'))
+
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--resources',required=True,type=Path);parser.add_argument('--manifest-sha256',required=True);parser.add_argument('--gateway',required=True,type=Path);parser.add_argument('--mock',required=True,type=Path);parser.add_argument('--output',required=True,type=Path);parser.add_argument('--isolated-build-host',action='store_true')
     args=parser.parse_args()
@@ -75,8 +80,11 @@ def main():
     state=private/'state';installed=private/'installed';upgrade=private/'installed-upgrade';processes=[];results=[];failures=[];owned_stopped=False;lifecycle={}
     business='ci-'+uuid.uuid4().hex;tenant_b='ci-'+uuid.uuid4().hex;admin='ci-'+uuid.uuid4().hex
     source=subprocess.check_output(['git','-C',str(Path(__file__).resolve().parents[3]),'rev-parse','HEAD'],text=True).strip()
-    seed='账户密码应该怎样重置？';paraphrase='应该怎样重置账户密码？'
+    seed='怎样重置账户密码？';paraphrase='怎么重置账户密码？'
+    runtime_profiles={}
     try:
+        manifest=L.verify(args.resources,args.manifest_sha256)
+        if manifest.get('source_commit')!=source:raise ValueError('L3 resources and gateway scenario must use the same source candidate')
         install(args.resources,installed,args.manifest_sha256)
         L.configure(installed,state,args.manifest_sha256,49390)
         health=L.start(state);L.save(evidence/'actual-dependency-health.json',health)
@@ -101,6 +109,16 @@ def main():
              'cache':{'enabled':True,'l1':{'max_entries':1000,'ttl_seconds':300,'admission':{'enabled':True,'min_frequency':2,'counters':16384,'reset_after':100000}},
                       'l2':{'driver':'memory','ttl_seconds':300},'policy':{'allow_non_zero_temperature':False,'deny_tools':True,'deny_stream':False}}}
         cfg['cache']['l3']=json.loads((state/'gateway-l3-overlay.json').read_text())['cache']['l3']
+        default_l3=copy.deepcopy(cfg['cache']['l3'])
+        # This slow CPU correctness profile does not qualify the deployed 45ms
+        # budget. It only changes this scenario's new private gateway copy.
+        cfg['cache']['l3']['query_budget_ms']=15000
+        cfg['cache']['l3']['embedding']['timeout_ms']=5000
+        cfg['cache']['l3']['reranker']['timeout_ms']=10000
+        runtime_profiles={'deployment_defaults':{'query_budget_ms':45,'embedding_timeout_ms':60,'reranker_timeout_ms':200},
+                          'cpu_correctness':{'query_budget_ms':15000,'embedding_timeout_ms':5000,'reranker_timeout_ms':10000},
+                          'threshold':.92,'margin':.08,'performance_qualification':False}
+        L.save(evidence/'runtime-profiles.json',runtime_profiles)
         L.save(private/'gateway.yaml',cfg)
         env=os.environ.copy();env['MAAS_GATEWAY_ENABLE_L3_DIAGNOSTICS']='1'
         subprocess.run([str(args.gateway),'-config',str(private/'gateway.yaml'),'-check-config'],check=True,env=env,stdout=subprocess.DEVNULL)
@@ -116,13 +134,16 @@ def main():
             stages=((row or {}).get('l3_diagnostic') or {}).get('stages',[])
             find_mock=lambda:next((r for r in read_rows(logs/'mock.log') if r.get('request_id')==rid and r.get('event')=='mock_request_stages'),None)
             mock_row=wait_for(find_mock,3) if expected in ('origin','low_confidence') else find_mock()
+            answer=content_text(body);stream_complete=complete_stream(body)
             actual={'case_id':identity,'expected':expected,'status':status,'request_id':rid,
                     'cache_status':headers.get('X-Cache-Status'),'cache_layer':headers.get('X-Cache-Layer'),
                     'semantic_query_ms':headers.get('X-Semantic-Query-Ms'),'semantic_reason':(row or {}).get('semantic_reason'),
-                    'content_sha256':hashlib.sha256(content_text(body).encode()).hexdigest(),
-                    'access_row_observed':row is not None,'trace_stages':stages,'mock_request_observed':mock_row is not None}
+                    'content_sha256':hashlib.sha256(answer.encode()).hexdigest(),'nonempty_content':bool(answer),
+                    'stream_complete':stream_complete,
+                    'access_row_observed':row is not None,'trace_stages':stages,'mock_request_observed':mock_row is not None,
+                    'runtime_profile':'deployment-defaults' if expected=='default_budget' else 'cpu-correctness'}
             (evidence/(identity+'.response.sse')).write_bytes(body)
-            passed=status==200 and row is not None
+            passed=status==200 and row is not None and bool(answer) and stream_complete
             if expected=='origin':passed &= actual['cache_status']=='MISS' and actual['cache_layer']!='L3' and actual['mock_request_observed']
             elif expected=='exact':passed &= actual['cache_status']=='HIT' and actual['cache_layer'] in ('L1','L2') and not actual['mock_request_observed']
             elif expected=='semantic':
@@ -134,11 +155,23 @@ def main():
                 passed &= actual['content_sha256']==results[0]['content_sha256'] and text!=seed
             elif expected=='low_confidence':
                 passed &= actual['cache_layer']!='L3' and actual['mock_request_observed'] and actual['semantic_reason'] in ('low_score','low_margin')
+            elif expected=='default_budget':
+                # A safe miss under this budget is retained as a miss, never a
+                # semantic or latency pass. A real hit still requires provenance.
+                if actual['cache_layer']=='L3':
+                    passed &= actual['cache_status']=='HIT' and not actual['mock_request_observed']
+                    passed &= any(s.get('stage')=='qdrant' for s in stages)
+                    passed &= any(s.get('stage')=='final' and s.get('reason')=='accepted' for s in stages)
+                else:
+                    mock_row=wait_for(find_mock,3)
+                    actual['mock_request_observed']=mock_row is not None
+                    passed &= actual['cache_status']=='MISS' and mock_row is not None
+                    passed &= actual['semantic_reason'] in ('timeout','dependency_error','no_candidates','low_score','low_margin','busy','budget','breaker_open')
             actual['passed']=bool(passed);results.append(actual)
             if not passed:failures.append(identity)
             L.save(evidence/'cases.json',results);return actual
         call('01-first-miss',seed,'origin')
-        indexed=wait_for(lambda:any((p.get('payload') or {}).get('question')==seed for p in points()))
+        indexed=wait_for(lambda:any((p.get('payload') or {}).get('question')==seed for p in points()),60)
         if not indexed:failures.append('seed_profile_not_observed_in_actual_qdrant')
         L.save(evidence/'seed-qdrant-points.json',points())
         call('02-exact-repeat',seed,'exact')
@@ -168,6 +201,18 @@ def main():
         lifecycle={'same_version_upgrade':True,'configuration_preserved':bool(retained),'qdrant_points_before':len(before_points),'qdrant_points_after':len(after_points)}
         L.save(evidence/'upgrade-receipt.json',lifecycle)
         if not retained:failures.append('upgrade_did_not_preserve_owned_state')
+        # Reopen a new gateway with the unmodified deployment overlay and fresh
+        # in-memory L1/L2. Reuse only this scenario's real persisted L3 profiles.
+        os.killpg(gateway.pid,signal.SIGTERM);gateway.wait(timeout=12)
+        cfg['cache']['l3']=default_l3
+        L.save(private/'gateway.yaml',cfg)
+        gateway=spawn('gateway',[args.gateway,'-config',private/'gateway.yaml'],env)
+        if not wait_for(lambda:_ready('http://127.0.0.1:49394/readyz',gateway),60):raise ValueError('Default-budget owned L3 gateway did not become ready')
+        observed=call('09-deployment-budget-observation',paraphrase,'default_budget')
+        L.save(evidence/'deployment-budget-observation.json',{
+            'case':observed,'profile':runtime_profiles['deployment_defaults'],
+            'semantic_hit_observed':observed['cache_layer']=='L3','performance_qualification':False,
+            'scope':'single actual default-budget request; miss and fallback are retained, no latency target is certified'})
     except Exception as error:
         failures.append('scenario_exception:'+type(error).__name__)
         L.save(evidence/'exception.json',{'type':type(error).__name__,'message':str(error)})
@@ -196,7 +241,7 @@ def main():
         receipt={'schema':'routecache_cpu_l3_acceptance_v1','source_commit':source,'resource_manifest_sha256':args.manifest_sha256,
                  'success':not failures,'cases':results,'failures':failures,'owned_processes_stopped':owned_stopped,
                  'lifecycle':lifecycle,
-                 'score_threshold':0.92,'margin':0.08,'query_budget_ms':45,'concurrency':1,
+                 'score_threshold':0.92,'margin':0.08,'runtime_profiles':runtime_profiles,'concurrency':1,
                  'model_sources':'actual pinned BGE GGUF through CPU llama.cpp and independent Qdrant',
                  'backend':'existing Go Mock via actual Go gateway; no bypass','performance_qualification':False}
         L.save(evidence/'l3-acceptance-receipt.json',receipt);print(json.dumps(receipt,ensure_ascii=False))

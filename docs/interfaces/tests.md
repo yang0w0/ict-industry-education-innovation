@@ -37,6 +37,8 @@ Windows 执行 .NET 10.0.403 restore/build、固定 10.0.14 自包含 publish、
 
 实际版本/字节数/SHA清单打印到作业日志和 step summary；大安装包与小型 self-check/安装/源包验证回执、日志、截图分开 artifacts。截图只在真实 WPF 控件实际运行/渲染后产生；没有交互会话或未执行的页面矩阵明确 pending。初始页截图、纯 self-check 或 Linux HTTP 检查均不能代替完整 Windows 界面验收。交接见 [CI说明](../desktop-acceptance/guides/ci-handoff.md)。
 
+2026-11-02：新增 `.github/workflows/local-model-acceptance.yml` 与 `deploy/acceptance/verify-local-models.py`，在独立 hosted Linux CPU 上以固定 SHA 的真实 SmolLM2 GGUF 验证有界发现、所属原生进程、网关完整 SSE、幂等加载、活动期间卸载拒绝、排空、停止、重启历史和保留权重。引擎资源 manifest 与源码候选绑定，所有服务为本作业新建且使用独占 loopback 端口；不需要用户模型或租赁服务器权限。该检查不产生正式 D/O 或性能 PASS。`.github/workflows/l3-acceptance.yml` 单独验证真实 embedding/reranker/Qdrant 与 L3 完整流、命中和隔离；安装导入不得写入未登记 bytecode。两个工作流的失败与产物分别保留。
+
 ### 受控客户端 runner（0.1.1，2026-10-31）
 
 `tests/l3-acceptance/client_control.py` 复用父进程 Popen 管道驱动 M14 `-control-stdin`；`semantic_perf.run_load(..., controlled=True, abort=BudgetAbort(...))` 使用该生命周期。预算采样线程只调用 `BudgetAbort.request(reason, sample, test_event=False)`，幂等保留首次事件及来源；不能从采样线程停服务。

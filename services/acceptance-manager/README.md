@@ -60,6 +60,10 @@ Mock API 使用完整 `mock_config` 对象，字段名为 `preset,seed,prefill_m
 
 当前源码附针对性测试，不含本轮执行成功声明。应在独立 CI 运行管理层单测、打包 smoke、安装升级卸载及完整桌面流程；正式性能验收与真实模型/GPU 接入仍需专门批准的隔离环境。
 
+本地模型使用安装者批准的 `local_model_roots` 与 `local_engine_manifest`，固定 Linux x64 llama.cpp b7626 CPU 引擎与 SHA256；发现/登记、所属进程健康、网关注册回读、网关真实流式验证分开显示。每次加载使用新缓存版本；活动任务不能停止/删除登记。停止只操作所属进程并摘除其网关映射，权重默认保留，原始引擎输出不暴露给客户端。完整 JSON 与操作契约见 M17 接口文档。
+
+标准 D/O 通过独立 `/standard/*` API 导入 exact-byte Ed25519 签名包，复核资产/协议/runner hash、批准有效期、密钥撤销和资源身份。`standard_trusted_keys_file` 只含公钥；`standard_runner_manifest` 固定已安装的冻结协议 runner、SHA256 与资源，缺省不安装/不启用。材料 verified、安装授权、执行归账与 runner 原始 validity 分开；原始正式协议由受信 runner 执行，管理器不重定义阈值或生成 PASS。单测所属子进程 fixture 仅验证编排且明确返回 FAIL，不能作为正式 D/O 或真实模型验收证据。
+
 可选 `system_prompt` 默认空；显式填写才形成 Mock 共享前缀场景。每条输入及系统前缀各最多 64 KiB，系统前缀计入 4 MiB 聚合预算。只在私有 configuration/trace 中保存正文，报告存前缀长度与哈希。发现接口失败也会保留 10 分钟 `discovery_id` 凭据会话；之后选择模型或手动 ID 不要求桌面留存 key，过期需重新输入。默认模型选择通过 `GET /models.default_model_id` 返回给客户端，实际测试仍指定 model。
 
 审计通过的主动停止或排空超时可封存并导出，保留 aborted/drain_timeout 和完整失败分母，不能宣称正式通过。完整性审计失败的已退出任务可导出明确标记的诊断报告，未知数量为 null；资源 marker 保留，禁止后续启动直到人工核对。强杀或 interrupted 不升级为完成。

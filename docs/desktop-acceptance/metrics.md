@@ -15,7 +15,7 @@
 | 计划重复比例 | 该任务实际派发计划中重复输入的构成比例 | 不是缓存命中率，也不是自动获批的 50/50 标准负载 |
 | 实际缓存命中率 | 由响应真实缓存状态及其有效分母计算 | HIT、MERGED及未知状态分开记录，不凭输入重复判断 |
 
-**当前未提供真实 token TPOT。** 管理层尚无经过可靠 tokenizer 来源校验的计数通路，运行、历史及回放的 TPOT 均为 null；收到 `completion_tokens` 也不会直接解锁。当前实际展示首末有效内容接收生成窗口（ms）与 Mock decode（ms/工作单位）。上表 TPOT 公式是未来启用时必须满足的契约，不是已实现能力声明。
+真实 token TPOT 仅在受控 `visible-logprobs-bytes-v1` 观测开启且请求证明通过时提供：usage 的 completion_tokens 必须等于可见 logprobs token 记录数，逐 token bytes 拼接必须与实际内容完全一致，内容事件与 token 记录对齐，首内容事件恰有一个 token，首末接收时间可区分。Mock、缓存回放、reasoning/tool/audio、缺测或不一致均为 null 并显示原因；收到 usage 本身不足以启用。公式 `(末内容接收时间−首内容接收时间)/(N−1)` 仍是分块接收时序估算，额外 logprobs 响应开销明确记录。详情见 [M17](../interfaces/acceptance-manager.md) 和 [M14](../interfaces/tooling.md)，实现存在不代表真实租赁服务器已验收。
 
 累计范围和最近 60 秒滚动范围分别统计，滚动分位数从窗口内请求样本重算。约每秒推送一次服务端快照；图表区间分位数是该秒结束的合格请求分布。点数、订阅队列、保留样本、导入内容和历史分页均有上限。历史不通过一次加载无限增长。
 

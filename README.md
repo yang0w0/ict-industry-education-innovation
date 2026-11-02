@@ -1,5 +1,7 @@
 # AI智能语义缓存网关（RouteCache Gateway）
 
+Windows 原生桌面验收候选与 Linux 安装包见[评委操作单](docs/desktop-acceptance/guides/judge-quickstart.md)、[本地模型接入](docs/desktop-acceptance/guides/local-models.md)和[实际验证状态](docs/desktop-acceptance/validation-status.json)。候选 `807c100` 的 Mock 安装与桌面完整闭环已通过隔离 CI；本地模型、独立 L3、正式 D/O 及后续源码的状态分别记录，不能借用 Mock 结果。
+
 > 2026-10-30：真实 Embedding/Qdrant/Reranker 的 [50/50 语义性能实验](docs/experiments/l3-semantic-performance-20261030.md)已执行小规模探针，因临时存储预算中止，正式六轮未运行；有真实 L3 命中，不能据此宣称 50/30 达标。
 
 > 2026-10-30：请求级分段观测、Accept 观测口径修正及有限复现见[运行时诊断](docs/experiments/gateway-runtime-diagnosis-20261030.md)和[复现报告](docs/experiments/gateway-runtime-reproduction-20261030.md)。当前仅做 Mock 验证；历史入口异常未复现，根因与 50% TTFT / 30% TPOT 目标仍未确认。

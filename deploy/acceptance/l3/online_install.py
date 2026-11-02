@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Download pinned prebuilt resources on an explicitly dedicated new server; no SDK/Git."""
+import sys
+sys.dont_write_bytecode=True
 import argparse
 import json
 import os

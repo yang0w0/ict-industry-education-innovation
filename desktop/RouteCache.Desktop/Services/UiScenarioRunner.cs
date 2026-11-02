@@ -101,6 +101,13 @@ public static class UiScenarioRunner
             }
             else
             {
+                vm.Page = "models";
+                await WaitAsync(() => !vm.Busy && vm.LocalModels.HardwareSummary.StartsWith("服务器 ", StringComparison.Ordinal), 35, "服务器本地模型只读状态未返回。");
+                await CaptureAsync("01b-local-models-readonly", window, vm, config, captures);
+                vm.Page = "standard";
+                await WaitAsync(() => !vm.Busy && vm.Standard.CapabilitySummary != "等待服务器能力查询。", 35, "标准能力只读查询没有返回。");
+                VerifyRuntime("standard_execution_remains_disabled_without_independent_admission", !vm.Standard.ExecuteCommand.CanExecute(null), "The dedicated Mock fixture has no independent standard deployment admission; the native execute command stays disabled.");
+                await CaptureAsync("01c-standard-admission-readonly", window, vm, config, captures);
                 vm.SelectedMode = vm.Modes.Single(m => m.Value == "mock");
                 vm.SelectedModel = vm.ModelChoices.FirstOrDefault() ?? throw new FormatException("未注册专属 Mock 模型。");
                 vm.Concurrency = "2"; vm.Duration = "60";

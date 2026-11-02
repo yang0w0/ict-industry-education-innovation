@@ -45,6 +45,11 @@ public sealed class AcceptanceApi : IDisposable
     public Task<StandardCapabilities> StandardCapabilitiesAsync(CancellationToken ct = default) => SendAsync<StandardCapabilities>(HttpMethod.Get, "standard/capabilities", null, null, ct);
     public Task<ItemPage<StandardApproval>> StandardApprovalsAsync(CancellationToken ct = default) => SendAsync<ItemPage<StandardApproval>>(HttpMethod.Get, "standard/approvals", null, null, ct);
     public Task<StandardApproval> ImportStandardAsync(string bundleJson, CancellationToken ct = default) => SendAsync<StandardApproval>(HttpMethod.Post, "standard/import", bundleJson, null, ct);
+    public Task<StandardRun> ExecuteStandardAsync(string approvalId, string key, CancellationToken ct = default) => SendAsync<StandardRun>(HttpMethod.Post, "standard/approvals/" + Escape(approvalId) + "/execute", "{}", key, ct);
+    public Task<ItemPage<StandardRun>> StandardRunsAsync(CancellationToken ct = default) => SendAsync<ItemPage<StandardRun>>(HttpMethod.Get, "standard/runs", null, null, ct);
+    public Task<StandardRun> StandardRunAsync(string id, CancellationToken ct = default) => SendAsync<StandardRun>(HttpMethod.Get, "standard/runs/" + Escape(id), null, null, ct);
+    public Task<StandardRun> StopStandardRunAsync(string id, CancellationToken ct = default) => SendAsync<StandardRun>(HttpMethod.Post, "standard/runs/" + Escape(id) + "/stop", "{}", null, ct);
+    public Task<JsonElement> StandardResultAsync(string id, CancellationToken ct = default) => SendAsync<JsonElement>(HttpMethod.Get, "standard/runs/" + Escape(id) + "/result", null, null, ct);
     public Task<TaskInfo> CreateAsync(string requestJson, string key, CancellationToken ct = default) => SendAsync<TaskInfo>(HttpMethod.Post, "tasks", requestJson, key, ct);
     public Task<TaskInfo> TaskAsync(string id, CancellationToken ct = default) => SendAsync<TaskInfo>(HttpMethod.Get, "tasks/" + Escape(id), null, null, ct);
     public Task<CreateTaskRequest> ConfigurationAsync(string id, CancellationToken ct = default) => SendAsync<CreateTaskRequest>(HttpMethod.Get, "tasks/" + Escape(id) + "/configuration", null, null, ct);

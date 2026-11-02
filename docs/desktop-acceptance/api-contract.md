@@ -6,7 +6,7 @@ Version 0.2.0; candidate, pending independent validation. All routes require `Au
 
 | Method / path under `/api/v1` | Request / response |
 |---|---|
-| GET `/health` | `{version,status,server_mode,real_start_enabled,model_connection_enabled,standard_start_enabled,mock_available,replay_available,message}` |
+| GET `/health` | `{version,status,server_mode,real_start_enabled,model_connection_enabled,standard_start_enabled,mock_available,replay_available,max_concurrency,max_requests,message}` |
 | GET `/models` | `{items:[{id,mode,status}],message}`; no credentials |
 | POST `/model-connections/discover` | `{base_url,api_key}` → `{items:[{id}],discovery_available,message}`; upstream discovery failure permits manual ID, never implies a working model |
 | POST `/model-connections` | `{base_url,api_key,model_id,default_route:true}` → `{id,status,message}`; success requires registration and an authenticated streaming probe **through the gateway** |
@@ -19,7 +19,9 @@ Version 0.2.0; candidate, pending independent validation. All routes require `Au
 | GET `/tasks/{id}/events` | SSE `id: sequence`, `event: snapshot`, `data: <snapshot JSON>` about 1Hz. Last-Event-ID supported; reconnect sends current aggregate, never re-dispatches. No token events |
 | GET `/tasks/{id}/report` | sanitized JSON; closed accounted results or an explicitly invalid diagnostic report after known child exit. `accounting_sealed:false`/audit_errors never constitute acceptance; unknown/interrupted execution is not inferred complete. No credentials or prompt bodies |
 
-Client and server limits: concurrency integer 1–200; duration integer 1–3600 seconds; 1–10000 inputs; UTF-8 ≤64KiB per input and ≤4MiB aggregate. TXT: one nonempty prompt per physical line, empty lines rejected with location. JSONL: each physical line a JSON string or `{ "prompt": "..." }`; other shapes/blank lines rejected with line/column. Multiline text editor is one prompt, preserving internal newlines. Reject unsupported encoding, invalid Unicode and over-limit records; never truncate, skip or sample accepted input silently. Preview at most 100 records while retaining/displaying total count. Server also checks request body cap. Model IDs must be explicit and registered.
+Client and server limits: custom concurrency integer 1–300, constrained by the current authenticated `health.max_concurrency`; missing/nonpositive capability falls back to the legacy maximum 200. The desktop refreshes health before create; 300 is valid only when advertised, and 301 is rejected. This does not increase gateway instance/queue capacity or Mock `max_inflight` (still at most 200). Duration integer 1–3600 seconds; 1–10000 inputs; UTF-8 ≤64KiB per input and ≤4MiB aggregate. TXT: one nonempty prompt per physical line, empty lines rejected with location. JSONL: each physical line a JSON string or `{ "prompt": "..." }`; other shapes/blank lines rejected with line/column. Multiline text editor is one prompt, preserving internal newlines. Reject unsupported encoding, invalid Unicode and over-limit records; never truncate, skip or sample accepted input silently. Preview at most 100 records while retaining/displaying total count. Server also checks request body cap. Model IDs must be explicit and registered.
+
+Server-local weight discovery and native engine lifecycle use authenticated `/local-models` routes; schemas, state transitions and engine manifests are defined in [M17](../interfaces/acceptance-manager.md#本地模型安装与操作). Paths refer to the server. Installation and supported-format limits are described in [the local model guide](guides/local-models.md).
 
 ## Task
 

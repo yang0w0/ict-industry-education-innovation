@@ -45,6 +45,8 @@ foreach ($required in @('RouteCache.Desktop.exe','coreclr.dll','wpfgfx_cor3.dll'
     if (-not (Test-Path -LiteralPath (Join-Path $payload $required))) { throw "Self-contained payload is missing $required" }
 }
 Copy-Item -LiteralPath (Join-Path $root 'docs/desktop-acceptance/guides/judge-quickstart.md') -Destination (Join-Path $payload 'READ-ME-FIRST.md')
+Copy-Item -LiteralPath (Join-Path $root 'docs/desktop-acceptance/guides/local-models.md') -Destination (Join-Path $payload 'LOCAL-MODELS.md')
+Copy-Item -LiteralPath (Join-Path $root 'docs/desktop-acceptance/guides/standard-admission.md') -Destination (Join-Path $payload 'STANDARD-ADMISSION.md')
 Copy-Item -LiteralPath (Join-Path $root 'docs/desktop-acceptance/dependencies.md') -Destination (Join-Path $payload 'DEPENDENCIES.md')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tools.lock.json') -Destination $payload
 $notices = Join-Path $payload 'licenses'

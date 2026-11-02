@@ -58,18 +58,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         NavigateCommand = new RelayCommand(p => Page = p?.ToString() ?? "configure");
         ConnectCommand = new AsyncCommand(ConnectAsync, () => !Busy, HandleError);
         RefreshModelsCommand = new AsyncCommand(RefreshModelsAsync, () => Connected && !Busy, HandleError);
-        StartCommand = new AsyncCommand(StartAsync, () => Connected && !Busy && !HasActiveTask, HandleError);
+        StartCommand = new AsyncCommand(StartAsync, () => Connected && !Busy && !HasAnyActiveTask && Standard?.HasPendingExecution != true, HandleError);
         StopCommand = new AsyncCommand(StopAsync, () => Connected && HasActiveTask && !Busy, HandleError);
         HistoryCommand = new AsyncCommand(() => LoadHistoryAsync(false), () => Connected && !Busy, HandleError);
         MoreHistoryCommand = new AsyncCommand(() => LoadHistoryAsync(true), () => Connected && nextHistoryCursor is not null && !Busy, HandleError);
         OpenHistoryCommand = new AsyncCommand(OpenHistoryAsync, () => Connected && SelectedHistory is not null && !Busy, HandleError);
         ValidateInputCommand = new RelayCommand(_ => ValidateInput(), () => ConfigurationEnabled);
         ClearImportCommand = new RelayCommand(_ => { if (ConfigurationLocked) return; importedPrompts = null; IsImported = false; InputSummary = "已回到多行编辑器，每次提交一条完整内容。"; InputPreview = ""; }, () => ConfigurationEnabled);
-        ReplayCommand = new AsyncCommand(ReplayAsync, () => Connected && ClientTaskPolicy.IsClosedReplaySource(SelectedHistory) && !HasActiveTask && !Busy && !PendingCreate, HandleError);
-        ReuseHistoryCommand = new AsyncCommand(ReuseHistoryAsync, () => SelectedHistory is not null && !HasActiveTask && !Busy && !PendingCreate, HandleError);
+        ReplayCommand = new AsyncCommand(ReplayAsync, () => Connected && ClientTaskPolicy.IsClosedReplaySource(SelectedHistory) && !ConfigurationLocked && !Busy, HandleError);
+        ReuseHistoryCommand = new AsyncCommand(ReuseHistoryAsync, () => SelectedHistory is not null && !ConfigurationLocked && !Busy, HandleError);
         MoreRequestsCommand = new AsyncCommand(async () => { displayedRequestsBefore = requestCursor; await RefreshRequestsAsync(); }, () => Connected && requestCursor is not null && !pollingRequests, HandleError);
         LocalModels = new LocalModelsViewModel(() => api, () => Connected && !Busy, () => ConfigurationEnabled, value => Busy = value, HandleError, RefreshModelsAsync);
-        Standard = new StandardViewModel(() => api, () => Connected && !Busy, () => ConfigurationEnabled, value => Busy = value, HandleError);
+        Standard = new StandardViewModel(() => api, () => Connected && !Busy, () => ConfigurationEnabled, value => Busy = value, HandleError, store, session);
+        Standard.PropertyChanged += (_, e) => { if (e.PropertyName is nameof(Standard.HasActiveRun) or nameof(Standard.HasPendingExecution)) RefreshTask(); };
         Mock.IsLocked = ConfigurationLocked;
     }
 
@@ -120,15 +121,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool PendingCreate { get => pending; private set { Set(ref pending, value); OnPropertyChanged(nameof(StartLabel)); RefreshCommands(); } }
     public string StartLabel => PendingCreate ? "恢复同一创建请求" : "开始测试";
     public bool HasActiveTask => activeTask?.IsActive == true;
+    public bool HasAnyActiveTask => HasActiveTask || Standard?.HasActiveRun == true;
+    public bool HasUnconfirmedCreation => PendingCreate || Standard?.HasPendingExecution == true;
     public bool HasTask => activeTask is not null;
     public bool HasSnapshot => latest is not null;
     public bool CanExport => activeTask?.ReportAvailable == true && Connected;
-    public bool ConfigurationEnabled => Connected && !Busy && !HasActiveTask && !PendingCreate;
-    private bool ConfigurationLocked => HasActiveTask || PendingCreate;
+    public bool ConfigurationEnabled => Connected && !Busy && !ConfigurationLocked;
+    private bool ConfigurationLocked => HasAnyActiveTask || HasUnconfirmedCreation;
     public bool ConnectionSettingsEnabled => !Busy && !ConfigurationLocked;
     public string ActualConnectedTarget => management.VerifiedTarget is string target ? $"已验证目标：{target}" : "当前没有已验证连接";
     public string TaskId => activeTask?.Id ?? "—";
     public string TaskState => activeTask?.StateLabel ?? "无活动任务";
+    public string ActivityState => Standard?.HasPendingExecution == true ? "标准执行身份待核对" : Standard?.HasActiveRun == true ? "标准运行 · 服务器执行中" : TaskState;
+    public string ActivityModeBadge => Standard?.HasActiveRun == true || Standard?.HasPendingExecution == true ? "标准 D/O · 查看标准页" : ModeBadge;
     public string ModeBadge => activeTask?.ModeLabel ?? SelectedMode.Label;
     public string TaskDescription => activeTask is null ? "任务由服务器执行。页面切换与重连不会重新发起测试。" : $"{activeTask.Model} · 配置并发 {activeTask.Concurrency} · 发送 {activeTask.DurationSeconds} 秒";
     public string TaskMessage => activeTask?.Message ?? "尚未开始测试。";
@@ -249,6 +254,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string GenerationUnit => UsingTpot ? DisplayMetrics?.Tpot?.Unit ?? "ms/token" : "ms";
     public string GenerationDetail => UsingTpot ? QuantileDetail(DisplayMetrics?.Tpot) + " · " + DisplayMetrics?.Tpot?.Label : QuantileDetail(DisplayMetrics?.Generation) + " · 无可靠 token 观测时不计算 TPOT" + (DisplayMetrics?.TpotUnavailableReasons?.Count > 0 ? " · " + string.Join("；", DisplayMetrics.TpotUnavailableReasons.OrderBy(p => p.Key).Select(p => $"{p.Key}: {p.Value:N0}")) : "");
     public string TokenObservationSummary => latest?.Mode == "mock" || (latest is null && SelectedMode.Value == "mock") ? "Mock 按工作单位观测，不提供真实 tokenizer TPOT。" :
+        latest?.Mode == "replay" ? $"封存回放保留源任务 token 观测 {latest.TokenObservationProfile} 与原始观测开销；本次不发送模型请求或重新计算 token。可靠 TPOT 仍为源任务内容事件接收时序估算，不能当逐 token 精确生成时钟。" :
         $"服务端 token 观测：{latest?.TokenObservationProfile ?? SelectedModel?.TokenObservationProfile ?? "off"}。" +
         ((latest?.TokenObservationProfile ?? SelectedModel?.TokenObservationProfile) == "visible-logprobs-bytes-v1" ? "此已登记模型给请求加 logprobs:true，核对 token bytes，含额外返回/计算开销；能力可尝试不等于已有可靠样本。时序仍为分块接收估算，不能当逐 token 精确生成时钟。" : "未确认可靠观测能力时保留生成窗口，不添加 logprobs，不在不支持时自动重发，桌面不通过勾选信任未知模型。");
     public string SuccessRps => Number(DisplayMetrics?.SuccessRps);
@@ -275,9 +281,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Connected = false; ConnectionStatus = "正在连接";
         try
         {
-            if ((HasActiveTask || PendingCreate || (activeTask is null && !string.IsNullOrEmpty(session.RunId))) && !SameServer(ServerUrl, session.ServerUrl))
+            if ((ConfigurationLocked || (activeTask is null && !string.IsNullOrEmpty(session.RunId))) && !SameServer(ServerUrl, session.ServerUrl))
                 throw new FormatException("仍有关联任务或未确认的创建请求。请先连接原服务器核对任务，再更换地址。");
-            if (!SameServer(ServerUrl, session.ServerUrl)) session.RunId = null;
+            if (!SameServer(ServerUrl, session.ServerUrl)) { session.RunId = null; Standard.ClearSavedReference(); }
             health = await management.ConnectAsync(ServerUrl, Token);
             discoverySession.Clear();
             DiscoveredModels.Clear();
@@ -286,6 +292,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             session.ServerUrl = ServerUrl; session.ManagementToken = Token;
             store.Save(session);
             await RefreshModelsAsync();
+            await Standard.RestoreAsync();
             RefreshServer();
             Notice = "连接成功。模型状态与安装状态分别显示。";
             if (!string.IsNullOrEmpty(session.RunId)) await AttachTaskAsync(await api!.TaskAsync(session.RunId));
@@ -308,8 +315,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private static bool SameServer(string a, string b) => string.Equals(a.TrimEnd('/'), b.TrimEnd('/'), StringComparison.Ordinal);
     private async Task RefreshModelsAsync()
     {
-        if (api is null) return;
-        var result = await api.ModelsAsync();
+        if (api is not AcceptanceApi source) return;
+        var result = await source.ModelsAsync();
+        if (source != api) return;
         string? selectedId = SelectedModel?.Id;
         Models.Clear(); foreach (var item in result.Items.Take(10000)) Models.Add(item);
         OnPropertyChanged(nameof(ModelChoices));
@@ -319,7 +327,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private async Task StartAsync()
     {
-        if (api is null || HasActiveTask) return;
+        if (api is not AcceptanceApi source || HasAnyActiveTask || Standard.HasPendingExecution) return;
         Busy = true;
         try
         {
@@ -327,7 +335,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 var inputs = GetInputs();
                 InputParser.SystemPromptBytes(SystemPrompt);
-                health = await api.HealthAsync(); RefreshServer();
+                var refreshedHealth = await source.HealthAsync();
+                if (source != api || !Connected) throw new FormatException("连接已改变，请重新验证服务器；没有保存待确认身份或发送创建请求。");
+                health = refreshedHealth; RefreshServer();
                 (int c, int seconds) = InputParser.ParseExecution(Concurrency, Duration, MaximumConcurrency);
                 ClientTaskPolicy.ValidateInputBudget(inputs.Prompts.Count, health.MaxRequests);
                 if (SelectedKind.Value == "standard") throw new FormatException("标准对照只能使用独立批准包和受信执行器；请到标准准入页查看逐项阻塞。没有用自定义输入创建标准任务。");
@@ -486,7 +496,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private async Task OpenHistoryAsync()
     {
         if (api is null || SelectedHistory is null) return;
-        if (HasActiveTask && SelectedHistory.Id != TaskId) throw new FormatException("请先完成当前任务。其间可在历史列表查看概要，避免丢失活动任务的观察入口。");
+        if (HasAnyActiveTask && SelectedHistory.Id != TaskId) throw new FormatException("请先完成当前任务。其间可在历史列表查看概要，避免丢失活动任务的观察入口。");
         Busy = true;
         try { await AttachTaskAsync(await api.TaskAsync(SelectedHistory.Id)); Page = "dashboard"; }
         finally { Busy = false; }
@@ -614,7 +624,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private async Task ReuseHistoryAsync()
     {
-        if (api is null || SelectedHistory is null || HasActiveTask || PendingCreate) return;
+        if (api is null || SelectedHistory is null || ConfigurationLocked) return;
         Busy = true;
         try
         {
@@ -756,6 +766,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public async Task<bool> StopAndWaitAsync()
     {
+        if (Standard.HasActiveRun)
+        {
+            try { return await Standard.StopAndWaitAsync(); }
+            catch (Exception ex) { HandleError(ex); return false; }
+        }
         if (api is null || activeTask is null) return false;
         try
         {
@@ -796,7 +811,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
     private void RefreshTask()
     {
-        foreach (string property in new[] { nameof(HasActiveTask), nameof(HasTask), nameof(CanExport), nameof(TaskId), nameof(TaskState), nameof(ModeBadge), nameof(TaskDescription), nameof(TaskMessage) }) OnPropertyChanged(property);
+        foreach (string property in new[] { nameof(HasActiveTask), nameof(HasAnyActiveTask), nameof(HasUnconfirmedCreation), nameof(HasTask), nameof(CanExport), nameof(TaskId), nameof(TaskState), nameof(ActivityState), nameof(ActivityModeBadge), nameof(ModeBadge), nameof(TaskDescription), nameof(TaskMessage) }) OnPropertyChanged(property);
         RefreshCommands();
     }
     private void RefreshMetrics()

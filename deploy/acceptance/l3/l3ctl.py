@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Private CPU L3 lifecycle. Never discovers, adopts or stops another instance."""
+import sys
+sys.dont_write_bytecode=True
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -63,6 +65,7 @@ def load(state):
 
 
 def configure(resources,state,anchor,port):
+    if not resources.is_absolute() or not state.is_absolute():raise ValueError('Absolute resource and state paths required')
     resources=resources.resolve();state=state.resolve()
     if not state.is_absolute() or state.exists() or state.is_relative_to(resources) or port<1024 or port>65531:raise ValueError('Use a new absolute state directory outside resources and a valid base port')
     manifest=verify(resources,anchor)
@@ -78,7 +81,8 @@ def configure(resources,state,anchor,port):
     save(state/'instance.json',config);save(state/'processes.json',{'instance_id':identity,'processes':[]})
     qdrant={'log_level':'WARN','telemetry_disabled':True,
             'storage':{'storage_path':str(state/'qdrant/storage'),'snapshots_path':str(state/'qdrant/snapshots'),'temp_path':str(state/'qdrant/temp'),
-                       'performance':{'max_search_threads':2,'max_optimization_threads':1}},
+                       'performance':{'max_search_threads':2,'optimizer_cpu_budget':1},
+                       'optimizers':{'max_optimization_threads':1}},
             'service':{'host':'127.0.0.1','http_port':port,'grpc_port':port+1}}
     # JSON is a YAML subset: this does not introduce a PyYAML runtime dependency.
     save(state/'qdrant.yaml',qdrant)
@@ -208,7 +212,9 @@ def main():
     add=sub.add_parser('configure');add.add_argument('--resources',type=Path,required=True);add.add_argument('--state-dir',type=Path,required=True);add.add_argument('--manifest-sha256',required=True);add.add_argument('--base-port',type=int,default=18890)
     for command in ('start','stop','health','probe'):
         item=sub.add_parser(command);item.add_argument('--state-dir',type=Path,required=True)
-    args=parser.parse_args();state=args.state_dir.resolve()
+    args=parser.parse_args()
+    if not args.state_dir.is_absolute():raise ValueError('Absolute state directory required')
+    state=args.state_dir.resolve()
     if args.command=='configure':value=configure(args.resources,state,args.manifest_sha256,args.base_port)
     elif args.command=='start':value=start(state)
     elif args.command=='stop':

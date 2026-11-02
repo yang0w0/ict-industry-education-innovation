@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Install only manifest-owned, independently verified L3 resource files."""
+import sys
+sys.dont_write_bytecode=True
 import argparse
 import hashlib
 import json
@@ -44,6 +46,7 @@ def install(source,destination,anchor,upgrade_state=None):
     manifest=verify(source,anchor)
     updated=None
     if upgrade_state is not None:
+        if not upgrade_state.is_absolute():raise ValueError('Absolute upgrade state directory required')
         upgrade_state=upgrade_state.resolve()
         updated=json.loads((upgrade_state/'instance.json').read_text(encoding='utf-8'))
         processes=json.loads((upgrade_state/'processes.json').read_text(encoding='utf-8'))
@@ -70,6 +73,7 @@ def install(source,destination,anchor,upgrade_state=None):
 
 def uninstall(resources,state):
     """Caller must stop its verified instances first. Changed/unlisted data is retained."""
+    if not resources.is_absolute() or not state.is_absolute():raise ValueError('Absolute resource and state paths required')
     resources=resources.resolve();state=state.resolve()
     if not state.is_dir():raise ValueError('Owned user state directory must exist before uninstall')
     if state.is_relative_to(resources):raise ValueError('User state must remain outside the program installation')

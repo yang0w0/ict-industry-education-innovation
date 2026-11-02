@@ -38,6 +38,11 @@ func TestRealTPOTRequiresRegisteredProfileAndCompleteByteProof(t *testing.T) {
 	if v, _ := qualifiedTPOT(verifiedMetricSample(), "off"); v != nil {
 		t.Fatal("unknown model enabled real TPOT")
 	}
+	s = verifiedMetricSample()
+	s.TokenObservation.FirstContentEventTokens = 2
+	if v, reason := qualifiedTPOT(s, tokenObservationProfileVerified); v != nil || reason != "ambiguous_content_event_tokens" {
+		t.Fatal("multiple first-event tokens acquired an earlier unobserved token clock")
+	}
 }
 
 func TestQualifiedTPOTQuantilesAndObservedCacheLayers(t *testing.T) {

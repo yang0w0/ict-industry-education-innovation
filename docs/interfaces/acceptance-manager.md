@@ -73,6 +73,8 @@ M5 连接器健康探测 `GET /connectors/<id>/health` 只确认已知本地转�
 
 ### 本地模型安装与操作
 
+token 证明还要求每个内容事件的 logprob bytes 与该事件 delta.content 完全对齐，不能只用全流 hash 掩盖错位；首内容事件必须恰好一个 token，多个首 token 返回 `ambiguous_content_event_tokens`，token-only 事件返回 `unaligned_content_token_events`，内容缺 token bytes 返回 `missing_token_bytes`，真实 TPOT 仍为 null。M17 对首事件 token 数与事件总数再次核对。
+
 `local_engine_manifest` 是服务器上的绝对 JSON 路径，不含密钥；路径字段相对该清单目录解析，权重仍必须位于 `local_model_roots` 批准目录中。当前固定支持 Linux x64 llama.cpp b7626 CPU，不修改系统 Python/CUDA/驱动。最小清单如下，SHA256 必须替换为实际引擎二进制摘要；`models` 可空，生成模型由 GGUF 元数据验证，embedding/rerank 用途还要求清单中的实际权重 SHA256 与用途匹配。
 
 ```json
@@ -87,9 +89,29 @@ M5 连接器健康探测 `GET /connectors/<id>/health` 只确认已知本地转�
 
 `POST /local-models/{id}/stop` 仅停止本管理器所属子进程，200 返回 stopped record，保留权重；任务/加载/探测活动时 409，未知旧 PID 不接管。`DELETE /local-models/{id}` 204 仅移除登记，禁止删除权重、在用或归属未知实例；`GET /local-models/{id}/logs?cursor=N` 返回 `{lines:[{sequence,text}],next_cursor,truncated}`，有界诊断不作为性能依据。异常重启归属未恢复时 interrupted；不得自动按旧 PID 杀进程。
 
-### 标准准入检查点
+每次本地加载生成全新网关 cache revision，避免旧缓存满足新进程探测。停止需确认所属进程退出、网关 DELETE 成功并 GET 回读模型已摘除；退出无法确认时保留资源 marker 与 reconciliation_required，不宣称显存/内存已卸载。删除登记同样持专属资源租约。真实引擎原始 stdout/stderr 可能包含提示词，日志 API 只返回有界输出活动标记，不泄露原始输出内容；状态/错误码与原始启动日志分开。
 
-`GET /standard/capabilities` 返回 `{signature_scheme:"Ed25519",approval_schema:"routecache-standard-approval-v1",import_supported,start_enabled,trusted_key_ids,confirmed,tentative,blockers}`；`GET /standard/approvals` 返回 `{items,next_cursor}`。当前无受信 runner/完整签名准入时 `start_enabled=false`，所有导入/执行请求 409 `standard_not_admitted`。不能降级创建 custom 任务，verified 材料也不能作为正式 PASS。
+### 标准签名材料与独立执行
+
+`GET /standard/capabilities` 返回 `{signature_scheme:"Ed25519",approval_schema:"routecache-standard-approval-v1",bundle_schema:"routecache-standard-bundle-v1",import_supported:bool,deployment_authorized:bool,start_enabled:bool,trusted_key_ids:string[],confirmed:string[],tentative:string[],blockers:string[]}`。导入仅需有效受信公钥；执行还需独立安装授权、批准与 runner/资源/冻结协议匹配且无活动/未结清资源。无准入不降级 custom，`POST /tasks kind=standard` 仍拒绝。
+
+`POST /standard/import` 请求为下面 envelope，最大 8 MiB。Ed25519 签名严格覆盖 payload_base64 解码后的原始字节，不重排 JSON；最多 16 资产、解码后总计 4 MiB，安全平面文件名不允许路径。服务端只保存公钥，不生成、传输或打包私钥。
+
+```json
+{"schema":"routecache-standard-bundle-v1","key_id":"review-key","payload_base64":"<exact signed JSON bytes>","signature_base64":"<Ed25519 signature>","files":[{"name":"inputs.jsonl","content_base64":"<asset bytes>"},{"name":"configuration.json","content_base64":"<asset bytes>"},{"name":"protocol.json","content_base64":"<asset bytes>"}]}
+```
+
+签名 payload 字段为 `{schema:"routecache-standard-approval-v1",approval_id,resource_id,protocol_id,protocol_sha256,runner_sha256,backend_type:"real",issued_at,not_before,expires_at,files:[{name,role:"input"|"configuration"|"protocol",sha256}],windows:[{pair_id,arm:"D"|"O",input_sha256,configuration_sha256}]}`。时间为 UTC RFC3339；执行前重新检查签名、密钥撤销/有效期、全部资产 hash、配对输入身份、资源和二进制/协议 hash。每 pair 恰一 D/一 O、同 input hash；windows 数组顺序由批准方冻结，管理器不改输入、阈值、顺序或旧运行根。
+
+导入返回 approval：`{id,approval_id,state,payload_sha256,expires_at,resource_id,protocol_id,execution_admitted,confirmed,tentative,blockers,windows}`。id 是 payload SHA256 的 64 位小写 hex；approval_id 是签批标签；state=verified 仅代表材料通过，execution_admitted 表示与当前部署匹配。`GET /standard/approvals` 返回 `{items:approval[],next_cursor:""}`；已过期、撤销或损坏条目 state=invalid，保留 ID 与 blockers，不自动删除。
+
+`POST /standard/approvals/{id}/execute` 正文 `{}`，必须 `Idempotency-Key` 8–128 字节；首次 201 run，重复同 key/approval 返回原 run 200（包括重启后的 interrupted，不再派发），不同 approval 返回 409 idempotency_conflict。持久化 run、输入和 OS 独占租约后才创建所属 runner 子进程；与 custom/Mock/加载/探测串行。`GET /standard/runs` 返回 `{items:run[],next_cursor:""}`；`GET /standard/runs/{id}` 返回 run；`POST /standard/runs/{id}/stop` 正文 `{}`，幂等返回 200 run，控制停止并有限排空；`GET /standard/runs/{id}/result` 仅可靠关闭后返回原始 runner 结果 JSON。
+
+run 公共字段精确为 `{id,approval_id,state,created_at,updated_at,material_verified,deployment_authorized,accounting_sealed,validity,verdict,message,current_window,completed_windows,total_windows,result_available}`。approval_id 对应 approval.id 的 hash；活动 state=queued/running/stopping，终态 completed/failed/interrupted。current_window 为从 1 开始的已启动窗口，尚未启动为 0；validity 为 runner 原始 nullable bool，无可靠结果为 null；verdict 为 runner 原始短标签。completed、材料 verified、安装授权、accounting_sealed 均不推导 PASS。
+
+新增服务器配置 `standard_runner_manifest` 指向绝对 JSON，示例：`{schema:"routecache-standard-runner-v1",enabled:false,runner_path:"<absolute installed executable>",runner_sha256:"<actual hash>",protocol_id:"<frozen ID>",protocol_sha256:"<actual protocol hash>",resource_id:"<dedicated resource ID>",max_run_seconds:3600,stop_grace_seconds:30}`。缺省不安装/不启用 runner；该 manifest 只能由安装者配置，客户端/bundle 不能提供任意命令、runner 路径或参数。`standard_trusted_keys_file` 内容 `{schema:"routecache-standard-trust-v1",keys:[{id,public_key_base64,not_before,expires_at,revoked:false}]}`，最多 16 公钥，执行时重新读取撤销状态。
+
+安装的 runner 适配接口固定参数 `--acceptance-bundle <private bundle.json> --asset-dir <private assets directory> --output-dir <private output directory> --resource-manifest <installed resource manifest> --control-stdin`，网关认证仅通过 `ROUTECACHE_STANDARD_GATEWAY_KEY` 环境传递。runner 必须执行批准的原冻结协议并串行控制 D/O，不脱离父进程、不修改旧正式根、不把 Mock 或通用 custom 作为正式结果。stdin 为 JSONL `{"op":"stop","reason":"..."}`；stdout 仅输出 JSONL 受控事件：`{event:"window_started"|"window_finished",window_index,pair_id,arm}`，按签名 windows 顺序且一次仅一活动窗口；最后 `{event:"FINALIZED",result_sha256}`。结果固定输出 `result.json`：`{schema:"routecache-standard-runner-result-v1",approval_sha256,resource_id,protocol_sha256,accounting_complete,outputs_closed,resource_released,validity:bool|null,verdict,report:<original frozen runner report JSON>}`。管理器核对身份、hash、窗口顺序/关闭与资源归账，保存原结果，不重新计算正式阈值/结论。超时/强杀/缺 final/坏账均保留失败、null validity 与资源 marker，拒绝下一次执行。
 
 ## 禁止事项
 
@@ -103,6 +125,7 @@ M5 连接器健康探测 `GET /connectors/<id>/health` 只确认已知本地转�
 
 | 日期 | 内容 |
 | --- | --- |
+| 2026-11-02 | 第二检查点实现本地模型生命周期互斥、每加载新 cache revision、所属进程广播退出/失败清理、停止摘除与回读、私密日志隐藏和保留权重；新增受信 Ed25519 bundle、资产/有效期/撤销/资源验证、固定冻结 runner 适配、串行 D/O 事件与幂等恢复接口，保留 runner 原始结果不产生假 PASS。仅静态验证，真实模型/编排测试由同候选隔离 CI 执行。 |
 | 2026-11-02 | 修复 Mock 阶段 stdout 被丢弃导致真实冷请求无法关联；保留 stdout/stderr 及原 request ID，不修改冷样本断言。补齐标准 fail-closed 路由解除 WIP 编译缺口、修复本地连接器 ID，并补充本地引擎安装/生命周期契约与 TPOT 首内容事件验证。 |
 | 2026-11-02 | 新增独立管理模块、鉴权 API、持久幂等任务、OS 资源租约、现有 loadgen 编排、1 Hz 聚合、真实采集回放、每任务独立 Mock、模型发现与手动网关流式验证、封存及受控证据下载。源码静态检查完成不代表运行验证；实际运行需独立 CI/机器安全窗口。 |
 | 2026-11-02 | 修复新任务输入条数隐式抬高请求预算；回放同时核对源计划与当前预算且不改源证据。新增有界图点恢复序列、保留范围与真实缺口标识，历史文件字节数/点数双重受限；针对性测试仅写入，执行结果必须由隔离 CI 提供。 |

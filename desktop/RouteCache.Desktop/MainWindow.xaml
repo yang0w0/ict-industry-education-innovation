@@ -23,7 +23,7 @@
         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding PageLabel}" FontWeight="SemiBold" FontSize="17"/><TextBlock Text="{Binding ServerDescription}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,5,0,0"/></StackPanel>
           <Border Grid.Column="1" Background="#E8F3F4" CornerRadius="5" Padding="11,7" VerticalAlignment="Center" Margin="12,0"><TextBlock Text="{Binding ConnectionStatus}" Foreground="#086E81" FontSize="12"/></Border>
-          <StackPanel Grid.Column="2" VerticalAlignment="Center" MaxWidth="250"><TextBlock Text="{Binding TaskState}" HorizontalAlignment="Right" FontWeight="SemiBold"/><TextBlock Text="{Binding ModeBadge}" FontSize="11" Foreground="{StaticResource Muted}" HorizontalAlignment="Right" Margin="0,5,0,0"/></StackPanel>
+          <StackPanel Grid.Column="2" VerticalAlignment="Center" MaxWidth="250"><TextBlock Text="{Binding ActivityState}" HorizontalAlignment="Right" FontWeight="SemiBold"/><TextBlock Text="{Binding ActivityModeBadge}" FontSize="11" Foreground="{StaticResource Muted}" HorizontalAlignment="Right" Margin="0,5,0,0"/></StackPanel>
         </Grid>
       </Border>
       <Grid Grid.Row="1" Margin="26,22,26,12">
@@ -131,11 +131,10 @@
               <Border Style="{StaticResource Card}" Margin="0,0,0,12"><StackPanel><TextBlock Text="成功 / 失败 / 未完成" Foreground="{StaticResource Muted}"/><TextBlock Text="{Binding CountSummary}" FontSize="23" FontWeight="SemiBold" Margin="0,12,0,8"/><TextBlock Text="{Binding MetricScope}" FontSize="11" Foreground="{StaticResource Muted}"/></StackPanel></Border>
             </UniformGrid>
             <TextBlock Text="{Binding MockDecodeSummary}" Foreground="{StaticResource Muted}" Margin="0,0,0,8"/>
-            <TextBlock Text="{Binding TokenObservationSummary}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,8"/>
             <TextBlock Text="{Binding CacheLayerSummary}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,8"/>
             <TextBlock Text="{Binding RepeatSummary}" Foreground="{StaticResource Muted}" Margin="0,0,0,16"/>
             <TextBlock Text="{Binding ReportAssessment}" Foreground="{StaticResource Muted}" Margin="0,0,0,16"/>
-            <TextBlock Text="{Binding ChartContinuity}" Foreground="#94601C" Margin="0,0,0,16" AutomationProperties.AutomationId="ChartContinuity"/>
+            <Expander Header="Token 观测与趋势连续性说明" Margin="0,0,0,16"><StackPanel Margin="0,10,0,0"><TextBlock Text="{Binding TokenObservationSummary}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,8"/><TextBlock Text="{Binding ChartContinuity}" Foreground="#94601C" AutomationProperties.AutomationId="ChartContinuity"/></StackPanel></Expander>
             <Border Style="{StaticResource Card}"><StackPanel><DockPanel><TextBlock Text="TTFT · ms" FontWeight="SemiBold"/><WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right"><CheckBox Content="P50" IsChecked="{Binding ShowPrimary, ElementName=TtftChart}" Margin="12,0" Foreground="Teal"/><CheckBox Content="P95" IsChecked="{Binding ShowSecondary, ElementName=TtftChart}" Margin="0,0,12,0" Foreground="#4E73D2"/><CheckBox Content="P99" IsChecked="{Binding ShowTertiary, ElementName=TtftChart}" Foreground="#C4722B"/></WrapPanel></DockPanel><c:NativeLineChart x:Name="TtftChart" ItemsSource="{Binding Points}" RangeSeconds="{Binding RangeSeconds}" Kind="ttft" Height="210" Margin="0,14,0,0" AutomationProperties.Name="TTFT请求分位数趋势，左右键查看"/></StackPanel></Border>
             <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="{Binding ChartGenerationTitle}" FontWeight="SemiBold"/><c:NativeLineChart ItemsSource="{Binding Points}" RangeSeconds="{Binding RangeSeconds}" Kind="{Binding ChartGenerationKind}" Height="190" Margin="0,14,0,0" AutomationProperties.Name="生成窗口或TPOT趋势"/></StackPanel></Border>
             <Border Style="{StaticResource Card}"><StackPanel><DockPanel><TextBlock Text="请求速率 · req/s" FontWeight="SemiBold"/><WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right"><CheckBox Content="发起" IsChecked="{Binding ShowPrimary, ElementName=RpsChart}" Margin="12,0" Foreground="Teal"/><CheckBox Content="完成" IsChecked="{Binding ShowSecondary, ElementName=RpsChart}" Margin="0,0,12,0" Foreground="#4E73D2"/><CheckBox Content="成功" IsChecked="{Binding ShowTertiary, ElementName=RpsChart}" Foreground="#C4722B"/></WrapPanel></DockPanel><c:NativeLineChart x:Name="RpsChart" ItemsSource="{Binding Points}" RangeSeconds="{Binding RangeSeconds}" Kind="rps" Height="190" Margin="0,14,0,0"/></StackPanel></Border>
@@ -152,9 +151,10 @@
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=standard}">
-          <StackPanel><TextBlock Text="标准批准与准入" Style="{StaticResource Title}"/><TextBlock Text="批准包是完整的本地 UTF-8 JSON 文件；不会读取服务器任意路径、生成批准或使用私钥。" Style="{StaticResource Subtitle}"/>
+          <StackPanel><TextBlock Text="标准批准与准入" Style="{StaticResource Title}"/><TextBlock Text="导入最大 8 MiB 的完整 UTF-8 签名包；服务端验证签名、哈希、时效和独立部署，不向桌面提供私钥。" Style="{StaticResource Subtitle}"/>
             <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="{Binding Standard.ExecutionNotice}" Foreground="#94601C"/><TextBlock Text="{Binding Standard.CapabilitySummary}" Margin="0,14,0,14"/>
               <WrapPanel><Button Content="刷新准入能力与材料" Command="{Binding Standard.RefreshCommand}"/><Button Content="导入完整批准包" Click="ImportStandard_Click" IsEnabled="{Binding Standard.ImportEnabled}" AutomationProperties.AutomationId="ImportStandardButton"/></WrapPanel>
+              <WrapPanel Margin="0,12,0,0"><Button Content="{Binding Standard.ExecuteLabel}" Command="{Binding Standard.ExecuteCommand}" Style="{StaticResource Primary}" AutomationProperties.AutomationId="ExecuteStandardButton"/><Button Content="停止标准运行并排空" Command="{Binding Standard.StopCommand}" AutomationProperties.AutomationId="StopStandardButton"/></WrapPanel>
               <TextBlock Text="{Binding Standard.Message}" Foreground="#086E81" Margin="0,12,0,0"/>
             </StackPanel></Border>
             <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="已导入材料" FontSize="17" FontWeight="SemiBold"/><DataGrid ItemsSource="{Binding Standard.Approvals}" SelectedItem="{Binding Standard.SelectedApproval}" Height="150" Margin="0,14,0,0" AutomationProperties.AutomationId="StandardApprovalsGrid"><DataGrid.Columns><DataGridTextColumn Header="材料身份" Binding="{Binding Id}" Width="*"/><DataGridTextColumn Header="服务器验证状态" Binding="{Binding StateLabel}" Width="310"/></DataGrid.Columns></DataGrid>
@@ -162,6 +162,11 @@
               <TextBlock Text="暂定 / 待确认 · tentative" FontWeight="SemiBold" Margin="0,18,0,8"/><TextBlock Text="{Binding Standard.Tentative}"/>
               <TextBlock Text="阻塞项 · blockers" Foreground="#94601C" FontWeight="SemiBold" Margin="0,18,0,8"/><TextBlock Text="{Binding Standard.Blockers}" Foreground="#94601C"/>
               <Expander Header="批准窗口原始字段 · 只读预览" Margin="0,18,0,0"><TextBox Text="{Binding Standard.WindowDetails, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" MaxHeight="260" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/></Expander>
+            </StackPanel></Border>
+            <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="标准运行 · 服务端原始观测" FontSize="17" FontWeight="SemiBold"/><TextBlock Text="{Binding Standard.RunSummary}" Margin="0,14,0,10"/><TextBlock Text="{Binding Standard.RunValidity}" Foreground="{StaticResource Muted}"/>
+              <DataGrid ItemsSource="{Binding Standard.Runs}" SelectedItem="{Binding Standard.SelectedRun}" Height="160" Margin="0,14,0,12" AutomationProperties.AutomationId="StandardRunsGrid"><DataGrid.Columns><DataGridTextColumn Header="运行身份" Binding="{Binding Id}" Width="*"/><DataGridTextColumn Header="状态" Binding="{Binding StateLabel}" Width="180"/><DataGridTextColumn Header="原始 verdict" Binding="{Binding Verdict}" Width="180"/></DataGrid.Columns></DataGrid>
+              <WrapPanel><Button Content="观察选中运行" Command="{Binding Standard.OpenRunCommand}"/><Button Content="读取原始 runner 结果" Command="{Binding Standard.ResultCommand}"/></WrapPanel>
+              <Expander Header="原始结果 · 有界只读预览" Margin="0,14,0,0"><TextBox Text="{Binding Standard.ResultPreview, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" MaxHeight="300" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/></Expander>
             </StackPanel></Border>
           </StackPanel>
         </ScrollViewer>

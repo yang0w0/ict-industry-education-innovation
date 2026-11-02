@@ -75,6 +75,7 @@ type Manager struct {
 	launch                      func(*job, TaskRequest)
 	credentials                 map[string]discoveryCredential
 	localModels                 *localModelManager
+	standard                    *standardManager
 }
 
 func newManager(c Config, token string) (*Manager, error) {
@@ -187,6 +188,9 @@ func newManager(c Config, token string) (*Manager, error) {
 		}
 	}
 	if e := m.initLocalModels(); e != nil {
+		return nil, e
+	}
+	if e := m.initStandard(); e != nil {
 		return nil, e
 	}
 	return m, nil
@@ -542,7 +546,10 @@ func (m *Manager) health(w http.ResponseWriter) {
 			break
 		}
 	}
-	reply(w, 200, map[string]any{"version": version, "status": "ok", "server_mode": m.c.ServerMode, "real_start_enabled": ready && m.resourceAllows("real"), "model_connection_enabled": ready && m.resourceAllows("real"), "standard_start_enabled": false, "mock_available": ready && m.resourceAllows("mock"), "replay_available": replay, "resource_busy": len(m.jobs) > 0 || m.probeActive, "reconciliation_required": m.blocked, "max_concurrency": m.maxConcurrency(), "max_requests": m.c.MaxRequests, "max_trace_bytes": m.c.MaxTraceBytes, "max_task_bytes": m.c.MaxTaskBytes, "message": "最多请求预算或最长时长先到者停止发送并排空；标准对照未接入批准审计，共享资源真实启动关闭"})
+	_, trustErr := m.standardTrust(time.Now().UTC())
+	_, runnerErr := m.standardRunner()
+	standardReady := ready && trustErr == nil && runnerErr == nil && len(m.jobs) == 0 && !m.probeActive
+	reply(w, 200, map[string]any{"version": version, "status": "ok", "server_mode": m.c.ServerMode, "real_start_enabled": ready && m.resourceAllows("real"), "model_connection_enabled": ready && m.resourceAllows("real"), "standard_start_enabled": standardReady, "mock_available": ready && m.resourceAllows("mock"), "replay_available": replay, "resource_busy": len(m.jobs) > 0 || m.probeActive, "reconciliation_required": m.blocked, "max_concurrency": m.maxConcurrency(), "max_requests": m.c.MaxRequests, "max_trace_bytes": m.c.MaxTraceBytes, "max_task_bytes": m.c.MaxTaskBytes, "message": "最多请求预算或最长时长先到者停止发送并排空；标准必须单独通过签名、冻结协议 runner 与资源准入"})
 }
 
 func (m *Manager) taskRoute(w http.ResponseWriter, r *http.Request, path string) {

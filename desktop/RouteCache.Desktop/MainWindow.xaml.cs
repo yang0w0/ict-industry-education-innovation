@@ -47,7 +47,7 @@ public partial class MainWindow : Window
     }
     private async void ImportStandard_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Filter = "标准批准包 UTF-8 JSON (*.json)|*.json", Multiselect = false, Title = "导入完整标准批准包（最大 1 MiB）" };
+        var dialog = new OpenFileDialog { Filter = "标准批准包 UTF-8 JSON (*.json)|*.json", Multiselect = false, Title = "导入完整标准签名包（最大 8 MiB）" };
         if (dialog.ShowDialog(this) == true) await RunUiAsync(() => viewModel.Standard.ImportAsync(dialog.FileName));
     }
     private async void Export_Click(object sender, RoutedEventArgs e)
@@ -83,13 +83,13 @@ public partial class MainWindow : Window
     }
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
-        if (approvedClose || (!viewModel.HasActiveTask && !viewModel.PendingCreate)) return;
+        if (approvedClose || (!viewModel.HasAnyActiveTask && !viewModel.HasUnconfirmedCreation)) return;
         e.Cancel = true;
         if (closingDecision) return;
         closingDecision = true;
         try
         {
-            var dialog = new CloseTaskDialog(viewModel.HasActiveTask) { Owner = this };
+            var dialog = new CloseTaskDialog(viewModel.HasAnyActiveTask) { Owner = this };
             dialog.ShowDialog();
             if (dialog.Decision == CloseDecision.Background)
             {

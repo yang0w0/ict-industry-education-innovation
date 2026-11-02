@@ -1,6 +1,6 @@
 # 独立 CPU L3 语义缓存资源包
 
-版本 0.2.0；Linux x64，建议 Ubuntu 24.04；需要系统 Python 3.10+、glibc、libstdc++、libgomp（运行库，不需要 Go、开发 SDK 或现场编译）。包携带固定 llama.cpp CPU 程序及共享库、Qdrant、47.9MB embedding 与219MB reranker GGUF。GPU 不作为基础依赖。实际系统兼容性与验收结果以同提交 CI 的 `runtime-dependencies.txt`、回执及原始日志为准。
+版本 0.2.0；Linux x64，建议 Ubuntu 24.04；需要系统 Python 3.11+、glibc、libstdc++、libgomp（运行库，不需要 Go、开发 SDK 或现场编译）。包携带固定 llama.cpp CPU 程序及共享库、Qdrant、47.9MB embedding 与219MB reranker GGUF。GPU 不作为基础依赖。实际系统兼容性与验收结果以同提交 CI 的 `runtime-dependencies.txt`、回执及原始日志为准。
 
 先从独立可信 CI 工件/管理员取得包 SHA256 和 `resource_manifest_sha256`，校验压缩包，再解压。不要从未经信任的同一压缩包自取摘要后称为外部验证。
 
@@ -37,3 +37,5 @@ python3 /absolute/verified-bootstrap/online_install.py --bootstrap-manifest-sha2
 在线包下载完成后，离线 `.tar.gz` 同时留在 download-root，可复制到无网络服务器。`--asset-cache` 是可选的逐项哈希验证缓存，用于已下载资源的隔离复验，不把缓存存在当网络可用证据。安装器拒绝已知压测进程；这个检查不等于通用的机器资源所有权协调，管理员仍须选择已经确认独立的服务器。
 
 所有观察、截图、安装与包清单必须绑定具体提交。脚本齐全不代表 L3 已安装、模型就绪、语义命中或正式 D/O 通过。在线失败、哈希不符、模型探测失败与安全回退保留为负结果。
+
+隔离 CI 的正确性场景显式使用 `cpu-correctness` 配置：查询预算15秒、embedding超时5秒、reranker超时10秒；阈值0.92与margin0.08保持。该配置只写入场景私有网关副本，部署overlay仍保持45ms/60ms/200ms。回执同时保存默认预算下的真实结果与阶段耗时；默认预算不足时如实回退，不能以正确性场景通过宣称45ms性能通过。后端生成仍是既有Go Mock，仅embedding/reranker/Qdrant为真实CPU资源；不用它证明真实生成模型质量或TPOT。

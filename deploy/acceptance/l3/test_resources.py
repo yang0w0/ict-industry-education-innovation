@@ -2,8 +2,11 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -15,6 +18,7 @@ import build_resources as B
 import install_resources as I
 import l3ctl as L
 import online_install as O
+import verify_l3 as V
 
 
 class ResourceTests(unittest.TestCase):
@@ -29,6 +33,33 @@ class ResourceTests(unittest.TestCase):
 
     def test_online_install_requires_explicit_dedicated_server(self):
         with self.assertRaises(ValueError):O.require_dedicated(False)
+
+    def test_runtime_paths_cannot_depend_on_current_directory(self):
+        with self.assertRaises(ValueError):L.configure(Path('relative'),Path('state'),'unused',18890)
+        with self.assertRaises(ValueError):I.uninstall(Path('relative'),Path('state'))
+
+    def test_sse_correctness_requires_nontruncated_terminal(self):
+        self.assertTrue(V.complete_stream(b'data: {"choices":[]}\n\ndata: [DONE]\n\n'))
+        self.assertFalse(V.complete_stream(b'data: [DONE]'))
+        self.assertFalse(V.complete_stream(b'data: [DONE]\n\ndata: {}\n\n'))
+        self.assertFalse(V.complete_stream(b'data: [DONE]\n\ndata: [DONE]\n\n'))
+
+    def test_gitless_cli_imports_do_not_modify_verified_payload(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);payload=root/'payload';payload.mkdir()
+            for name in ('online_install.py','build_resources.py','install_resources.py','l3ctl.py'):
+                shutil.copy2(HERE/name,payload/name)
+            manifest={'schema':'routecache_l3_resource_manifest_v1','version':'0.2.0','platform':'linux-x64','files':B.files_manifest(payload)}
+            (payload/'RESOURCE-MANIFEST.json').write_text(json.dumps(manifest))
+            anchor=I.digest(payload/'RESOURCE-MANIFEST.json')
+            env=os.environ.copy();env.pop('PYTHONDONTWRITEBYTECODE',None);env['PATH']=''
+            # No -B or external environment fix: shipped entrypoints themselves
+            # must keep their trusted, Gitless directory byte-for-byte intact.
+            for name in ('online_install.py','build_resources.py','install_resources.py','l3ctl.py'):
+                result=subprocess.run([sys.executable,str(payload/name),'--help'],cwd=root,env=env,capture_output=True,text=True,timeout=10)
+                self.assertEqual(result.returncode,0,result.stderr)
+                I.verify(payload,anchor)
+            self.assertFalse((payload/'__pycache__').exists())
 
     def test_archive_traversal_rejected_before_write(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -75,6 +106,9 @@ class ResourceTests(unittest.TestCase):
             state=root/'state';anchor=I.digest(source/'RESOURCE-MANIFEST.json');L.configure(source,state,anchor,18890)
             overlay=json.loads((state/'gateway-l3-overlay.json').read_text())['cache']['l3']
             self.assertEqual((overlay['score']['threshold'],overlay['score']['margin'],overlay['query_budget_ms']),(.92,.08,45))
+            qdrant=json.loads((state/'qdrant.yaml').read_text())
+            self.assertEqual(qdrant['storage']['performance']['optimizer_cpu_budget'],1)
+            self.assertEqual(qdrant['storage']['optimizers']['max_optimization_threads'],1)
             self.assertEqual(overlay['vector_store']['collection'],json.loads((state/'instance.json').read_text())['collection'])
             # A stopped, matching-model program upgrade keeps collection and data.
             (state/'user-data').write_text('retained')

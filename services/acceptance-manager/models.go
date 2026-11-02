@@ -128,8 +128,10 @@ func (m *Manager) probeLease() (*os.File, error) {
 func (m *Manager) releaseProbe(f *os.File) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if e := os.Remove(m.resource.LeasePath + ".json"); e != nil {
-		m.blocked = true
+	if !m.blocked {
+		if e := os.Remove(m.resource.LeasePath + ".json"); e != nil {
+			m.blocked = true
+		}
 	}
 	_ = f.Close()
 	m.probeActive = false

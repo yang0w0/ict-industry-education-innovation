@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Fetch immutable CPU assets and produce a verified offline payload on isolated hosts."""
+import sys
+sys.dont_write_bytecode=True
 import argparse
 import hashlib
 import json
@@ -139,6 +141,8 @@ def gguf_architecture(path):
 def build(output,engine_only=False,generation_fixture=False,online_bootstrap=None,bootstrap_anchor=None,asset_cache=None):
     if platform.system()!='Linux' or platform.machine() not in ('x86_64','AMD64'):
         raise ValueError('CPU resources require Linux x64')
+    if asset_cache is not None and (not asset_cache.is_absolute() or not asset_cache.is_dir()):
+        raise ValueError('Asset cache must be an existing absolute directory')
     if online_bootstrap is not None:
         from install_resources import verify
         verified=verify(online_bootstrap,bootstrap_anchor)

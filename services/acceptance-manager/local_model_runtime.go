@@ -6,14 +6,17 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,12 +130,22 @@ type boundedModelLog struct {
 	partial   string
 	sequence  int64
 	truncated bool
+	redact    bool
 }
 
 func (l *boundedModelLog) Write(b []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	original := len(b)
+	if l.redact {
+		l.sequence++
+		l.lines = append(l.lines, modelLogLine{l.sequence, "engine output observed; raw content hidden to protect private prompts"})
+		if len(l.lines) > 200 {
+			l.lines = l.lines[len(l.lines)-200:]
+			l.truncated = true
+		}
+		return original, nil
+	}
 	// Bound both unterminated lines and retained entries. Engine log output is not
 	// used as a metric or a replacement for captured response content.
 	for len(b) > 0 {
@@ -257,6 +270,11 @@ func (m *Manager) startLocalModel(w http.ResponseWriter, r *http.Request, id str
 	l := m.localModels
 	l.mu.Lock()
 	v := l.models[id]
+	if v == nil {
+		l.mu.Unlock()
+		fail(w, 404, "not_found", "模型登记不存在")
+		return
+	}
 	if l.processes[id] != nil || v.State == "loading" {
 		copy := *v
 		l.mu.Unlock()
@@ -306,6 +324,12 @@ func (m *Manager) startLocalModel(w http.ResponseWriter, r *http.Request, id str
 	}
 	l.mu.Lock()
 	v = l.models[id]
+	if v == nil {
+		l.mu.Unlock()
+		m.releaseProbe(lease)
+		fail(w, 404, "not_found", "模型登记不存在")
+		return
+	}
 	if l.processes[id] != nil || v.State == "loading" {
 		copy := *v
 		l.mu.Unlock()
@@ -347,7 +371,7 @@ func (m *Manager) loadLocalModel(id string) {
 		m.localUpdate(id, "error", "engine_hash_mismatch", "固定版本推理引擎文件缺失、越界或SHA256不符，未启动")
 		return
 	}
-	if l.engine.Engine.Platform != "linux-x64" {
+	if l.engine.Engine.Platform != "linux-x64" || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		m.localUpdate(id, "error", "unsupported_platform", "CPU引擎仅支持Linux x64")
 		return
 	}
@@ -366,6 +390,12 @@ func (m *Manager) loadLocalModel(id string) {
 	digest, e := hashLocalModel(ctx, p)
 	if e != nil {
 		m.localUpdate(id, "error", "model_hash_failed", "模型读取或完整SHA256计算未完成")
+		return
+	}
+	after, e := os.Stat(p)
+	candidate, inspectErr := l.inspect(p)
+	if e != nil || after.Size() != info.Size() || after.ModTime() != info.ModTime() || inspectErr != nil || candidate.Format != record.Format || candidate.Architecture != record.Architecture || !candidate.Supported {
+		m.localUpdate(id, "error", "model_changed", "权重或元数据在登记/校验后发生变化；请重新扫描登记")
 		return
 	}
 	if record.Purpose != "generation" {
@@ -400,15 +430,26 @@ func (m *Manager) loadLocalModel(id string) {
 	}
 	cmd := exec.Command(resolved, args...)
 	cmd.Dir = l.engineRoot
-	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+filepath.Join(l.engineRoot, filepath.FromSlash(l.engine.Engine.RuntimeSearchPath)))
-	log := &boundedModelLog{}
+	runtimePath, runtimeErr := filepath.EvalSymlinks(filepath.Join(l.engineRoot, filepath.FromSlash(l.engine.Engine.RuntimeSearchPath)))
+	if runtimeErr != nil || !contained(l.engineRoot, runtimePath) {
+		m.localUpdate(id, "error", "engine_runtime_invalid", "引擎动态库目录缺失或超出独立资源包")
+		return
+	}
+	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+runtimePath)
+	log := &boundedModelLog{redact: true}
 	cmd.Stdout = log
 	cmd.Stderr = log
 	if e = cmd.Start(); e != nil {
 		m.localUpdate(id, "error", "engine_start_failed", "所属推理进程启动失败；检查Linux架构、运行依赖和固定引擎资源包")
 		return
 	}
-	owned := &ownedLocalProcess{cmd: cmd, done: make(chan error, 1), log: log}
+	owned := &ownedLocalProcess{cmd: cmd, done: make(chan struct{}), log: log}
+	loaded := false
+	defer func() {
+		if !loaded {
+			m.terminateLocalProcess(id)
+		}
+	}()
 	l.mu.Lock()
 	v := l.models[id]
 	v.ModelSHA256 = digest
@@ -422,8 +463,8 @@ func (m *Manager) loadLocalModel(id string) {
 	_ = writeJSON(l.path, l.models)
 	l.mu.Unlock()
 	go func() {
-		err := cmd.Wait()
-		owned.done <- err
+		defer close(owned.done)
+		_ = cmd.Wait()
 		l.mu.Lock()
 		if l.processes[id] == owned {
 			delete(l.processes, id)
@@ -432,7 +473,7 @@ func (m *Manager) loadLocalModel(id string) {
 				v.Healthy = false
 				v.GatewayVerified = false
 				v.PID = 0
-				if v.State != "stopped" {
+				if v.State != "stopped" && v.State != "error" && v.State != "interrupted" {
 					v.State = "error"
 					v.ErrorCode = "engine_exited"
 					v.ErrorMessage = "本应用所属推理进程已退出，请查看有界启动日志"
@@ -484,6 +525,7 @@ func (m *Manager) loadLocalModel(id string) {
 	l.mu.Unlock()
 	if record.Purpose != "generation" {
 		m.localUpdate(id, "healthy", "", "依赖进程健康；尚未由L3功能校验确认语义复用能力")
+		loaded = true
 		return
 	}
 	c := modelConnection{ID: id, ModelID: record.ModelID, BaseURL: base, Mode: "real", Status: "pending_verification", TokenObservationProfile: tokenObservationProfileVerified}
@@ -491,7 +533,7 @@ func (m *Manager) loadLocalModel(id string) {
 	m.models[record.ModelID] = c
 	_ = writeJSON(filepath.Join(m.c.DataDir, "models.json"), m.models)
 	m.mu.Unlock()
-	registration := gatewayModelRegistration{Name: record.ModelID, BackendModel: record.ModelID, CacheRevision: "local-" + digest + "-" + id, Endpoints: []gatewayEndpointRegistration{{ID: "managed-" + c.ID, URL: strings.TrimRight(m.c.ConnectorURL, "/") + "/connectors/" + c.ID}}}
+	registration := gatewayModelRegistration{Name: record.ModelID, BackendModel: record.ModelID, CacheRevision: "local-" + digest + "-" + newID(), Endpoints: []gatewayEndpointRegistration{{ID: "managed-" + c.ID, URL: strings.TrimRight(m.c.ConnectorURL, "/") + "/connectors/" + c.ID}}}
 	response, e := httpJSON(ctx, "POST", strings.TrimRight(m.c.GatewayURL, "/")+"/admin/models", m.adminKey, registration)
 	status := 0
 	if e == nil {
@@ -517,42 +559,60 @@ func (m *Manager) loadLocalModel(id string) {
 		m.localUpdate(id, "error", "gateway_stream_invalid", fmt.Sprintf("未经网关收到有效内容及正常结束，HTTP=%d；未标记模型可用", status))
 		return
 	}
+	l.mu.Lock()
+	v = l.models[id]
+	if l.processes[id] != owned || !v.ProcessStarted {
+		l.mu.Unlock()
+		m.localUpdate(id, "error", "engine_exited", "网关验证完成前所属进程已退出")
+		return
+	}
 	m.mu.Lock()
 	c.Status = "ready"
 	m.models[record.ModelID] = c
 	e = writeJSON(filepath.Join(m.c.DataDir, "models.json"), m.models)
 	m.mu.Unlock()
 	if e != nil {
+		l.mu.Unlock()
 		m.localUpdate(id, "error", "storage_error", "经网关验证成功但状态保存失败，未宣称就绪")
 		return
 	}
-	l.mu.Lock()
-	v = l.models[id]
 	v.GatewayVerified = true
 	v.State = "ready"
 	v.Progress = "本地权重→所属推理进程→自有网关流式验证完成"
 	v.UpdatedAt = time.Now().UTC()
-	_ = writeJSON(l.path, l.models)
+	e = writeJSON(l.path, l.models)
 	l.mu.Unlock()
+	if e != nil {
+		m.localUpdate(id, "error", "storage_error", "就绪状态未持久化；结束所属进程")
+		return
+	}
+	loaded = true
 }
-func (m *Manager) terminateLocalProcess(id string) {
+func (m *Manager) terminateLocalProcess(id string) bool {
 	l := m.localModels
 	l.mu.Lock()
 	p := l.processes[id]
 	l.mu.Unlock()
 	if p == nil {
-		return
+		return true
 	}
 	_ = p.cmd.Process.Signal(os.Interrupt)
 	select {
 	case <-p.done:
+		return true
 	case <-time.After(3 * time.Second):
 		_ = p.cmd.Process.Kill()
 		select {
 		case <-p.done:
+			return true
 		case <-time.After(3 * time.Second):
 		}
 	}
+	m.mu.Lock()
+	m.blocked = true
+	m.mu.Unlock()
+	m.localUpdate(id, "interrupted", "owned_process_exit_unknown", "所属进程未在有限期限退出；保留资源标记待核对")
+	return false
 }
 func (m *Manager) stopLocalModel(w http.ResponseWriter, r *http.Request, id string) {
 	m.mu.Lock()
@@ -576,6 +636,11 @@ func (m *Manager) stopLocalModel(w http.ResponseWriter, r *http.Request, id stri
 	l := m.localModels
 	l.mu.Lock()
 	v := l.models[id]
+	if v == nil {
+		l.mu.Unlock()
+		fail(w, 404, "not_found", "模型登记不存在")
+		return
+	}
 	if v.State == "interrupted" {
 		l.mu.Unlock()
 		fail(w, 409, "unknown_process_ownership", "不自动终止旧PID或未明确接管的实例")
@@ -584,7 +649,15 @@ func (m *Manager) stopLocalModel(w http.ResponseWriter, r *http.Request, id stri
 	v.State = "stopped"
 	v.GatewayVerified = false
 	l.mu.Unlock()
-	m.terminateLocalProcess(id)
+	if !m.terminateLocalProcess(id) {
+		fail(w, 409, "owned_process_exit_unknown", "所属进程退出未确认，不能宣称已卸载")
+		return
+	}
+	if !m.removeLocalGatewayModel(r.Context(), "local-"+id) {
+		m.localUpdate(id, "error", "gateway_unregister_failed", "所属进程已结束，但网关摘除未确认；权重保留")
+		fail(w, 502, "gateway_unregister_failed", "所属进程已结束，但网关登记未确认摘除")
+		return
+	}
 	l.mu.Lock()
 	v = l.models[id]
 	v.ProcessStarted = false
@@ -600,6 +673,60 @@ func (m *Manager) stopLocalModel(w http.ResponseWriter, r *http.Request, id stri
 		return
 	}
 	reply(w, 200, copy)
+}
+
+// This only removes a model created by this manager; it never edits installation
+// configuration or unregisters another model whose name happens to be supplied.
+func (m *Manager) removeLocalGatewayModel(ctx context.Context, modelID string) bool {
+	m.mu.Lock()
+	connection, exists := m.models[modelID]
+	if exists && (!strings.HasPrefix(modelID, "local-") || connection.ID != strings.TrimPrefix(modelID, "local-")) {
+		m.mu.Unlock()
+		return false
+	}
+	m.mu.Unlock()
+	if !exists {
+		return true
+	}
+	response, e := httpJSON(ctx, "DELETE", strings.TrimRight(m.c.GatewayURL, "/")+"/admin/models?name="+url.QueryEscape(modelID), m.adminKey, nil)
+	if e != nil {
+		return false
+	}
+	io.Copy(io.Discard, io.LimitReader(response.Body, 16384))
+	response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return false
+	}
+	response, e = httpJSON(ctx, "GET", strings.TrimRight(m.c.GatewayURL, "/")+"/admin/models", m.adminKey, nil)
+	if e != nil {
+		return false
+	}
+	var topology struct {
+		OK     bool `json:"ok"`
+		Models []struct {
+			Name string `json:"name"`
+		} `json:"models"`
+	}
+	decodeErr := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&topology)
+	response.Body.Close()
+	if decodeErr != nil || response.StatusCode != 200 || !topology.OK {
+		return false
+	}
+	for _, model := range topology.Models {
+		if model.Name == modelID {
+			return false
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.models, modelID)
+	if writeJSON(filepath.Join(m.c.DataDir, "models.json"), m.models) != nil {
+		connection.Status = "stopped"
+		m.models[modelID] = connection
+		m.blocked = true
+		return false
+	}
+	return true
 }
 func (m *Manager) stopOwnedLocalModels() {
 	if m.localModels == nil {

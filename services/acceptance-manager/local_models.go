@@ -82,7 +82,7 @@ type localEngineManifest struct {
 }
 type ownedLocalProcess struct {
 	cmd  *exec.Cmd
-	done chan error
+	done chan struct{}
 	log  *boundedModelLog
 }
 type localModelManager struct {
@@ -306,14 +306,36 @@ func (m *Manager) handleLocalModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 1 && r.Method == "DELETE" {
+		lease, e := m.probeLease()
+		if e != nil {
+			fail(w, 409, "resource_busy", e.Error())
+			return
+		}
+		defer m.releaseProbe(lease)
 		l.mu.Lock()
-		if l.processes[id] != nil || l.models[id].State == "loading" || l.models[id].State == "interrupted" {
+		v := l.models[id]
+		if v == nil {
+			l.mu.Unlock()
+			fail(w, 404, "not_found", "模型登记不存在")
+			return
+		}
+		if l.processes[id] != nil || v.State == "loading" || v.State == "interrupted" {
 			l.mu.Unlock()
 			fail(w, 409, "model_in_use", "请先停止本应用所属推理进程，再移除登记")
 			return
 		}
+		copy := *v
+		l.mu.Unlock()
+		if !m.removeLocalGatewayModel(r.Context(), copy.ModelID) {
+			fail(w, 502, "gateway_unregister_failed", "未能确认网关登记已移除；模型权重及本地登记保留")
+			return
+		}
+		l.mu.Lock()
 		delete(l.models, id)
-		e := writeJSON(l.path, l.models)
+		e = writeJSON(l.path, l.models)
+		if e != nil {
+			l.models[id] = &copy
+		}
 		l.mu.Unlock()
 		if e != nil {
 			fail(w, 500, "storage_error", "登记移除未持久化")

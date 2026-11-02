@@ -118,6 +118,8 @@ jobs:
             @{ file = 'tools/live-demo/test_server.py'; line = 'demo=Demo.__new__(Demo);demo.root=Path(''C:/deep/delivery'')/run'; offset = 3; count = 11; sha256 = '071E7B1EEFFD06D91C32CACD5AC78A0CF9C5844364C880E1167B48823B8A472B' }
             # ISO-8601 timezone regex, not a filesystem path; bind the entire six-line parser.
             @{ file = 'tests/l3-acceptance/extreme_load_audit.py'; line = 'match = re.fullmatch(r"(.+?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", value)'; offset = 2; count = 6; sha256 = 'C96B29F1CD0ED85DA4A5883FDA71061DAE31A9D2C037A449F426E3B8AC62B94C' }
+            # Forbidden-path detector syntax; bind its complete payload-validation function.
+            @{ file = 'deploy/acceptance/release_manifest.py'; line = 'forbidden_path = re.compile(r''[A-Za-z]:[\\/](?:Users|竞赛)[\\/]|/home/runner/work/'', re.I)'; offset = 15; count = 40; sha256 = '3BF09961E65E1BFF68FDF3AB4650DC9137226CEF8FA798045B8027894A165D67' }
           )
           function Test-AllowedPathLiteral($relative, $hit, $lines) {
             foreach ($rule in $literalAllowlist) {
@@ -170,7 +172,8 @@ jobs:
   l3-semantic-logic-regression:
     # 默认检查：纯逻辑回归。
     # 不下载模型、不启动 Qdrant / llama-server / 网关，也不需要任何真实组件。
-    runs-on: ubuntu-latest
+    # 完整离线集包含 Windows 文件共享句柄与 Win32 存储错误语义，必须在 Windows 执行。
+    runs-on: windows-latest
     env:
       MAAS_GATEWAY_PROJECT_ROOT: ${{ github.workspace }}
     steps:

@@ -34,6 +34,18 @@ public static class SelfChecks
         try
         {
         Progress();
+        Check("window_readonly_bindings_never_use_default_two_way", () => Require(XamlBindingChecks.InspectEmbeddedWindow().Count == 0));
+        Check("range_value_readonly_regression_detected_without_window", () =>
+        {
+            var invalid = System.Xml.Linq.XDocument.Parse("<Window xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><ProgressBar Value='{Binding Progress}'/></Window>");
+            var valid = System.Xml.Linq.XDocument.Parse("<Window xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><ProgressBar Value='{Binding Progress, Mode=OneWay}'/></Window>");
+            Require(XamlBindingChecks.Inspect(invalid).Any(e => e.Contains("readonly_write")) && XamlBindingChecks.Inspect(valid).Count == 0);
+        });
+        Check("textbox_readonly_default_two_way_regression_detected", () =>
+        {
+            var invalid = System.Xml.Linq.XDocument.Parse("<Window xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><TextBox Text='{Binding TaskId}'/></Window>");
+            Require(XamlBindingChecks.Inspect(invalid).Any(e => e.Contains("readonly_write")));
+        });
         Check("editor_preserves_one_multiline_prompt", () => Require(InputParser.ParseEditor("第一行\n第二行").Prompts.Single() == "第一行\n第二行"));
         Check("txt_two_records_no_truncation", () => Require(InputParser.ParseText("甲\n乙\n").Prompts.SequenceEqual(new[] { "甲", "乙" })));
         Check("jsonl_supported_shapes", () => Require(InputParser.ParseText("\"one\"\n{\"prompt\":\"two\"}", true).Prompts.SequenceEqual(new[] { "one", "two" })));

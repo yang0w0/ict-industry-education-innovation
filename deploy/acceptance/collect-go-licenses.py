@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -32,7 +33,18 @@ def main():
         if module.get('Main'):continue
         directory=module.get('Dir')
         if not directory:
-            raise SystemExit('Downloaded module source missing for '+module['Path'])
+            version=module.get('Version')
+            if not version:raise SystemExit('Unpinned module source cannot be licensed: '+module['Path'])
+            # Go's pruned default download omits some test-only graph modules.
+            # Download that exact graph version outside the source module, so its
+            # license can be retained without changing go.mod or go.sum.
+            environment=dict(os.environ);environment['GOWORK']='off'
+            downloaded=json.loads(subprocess.check_output(
+                ['go','mod','download','-json',module['Path']+'@'+version],
+                cwd=notices.resolve(),env=environment,text=True))
+            directory=downloaded.get('Dir')
+            if downloaded.get('Path')!=module['Path'] or downloaded.get('Version')!=version or downloaded.get('Error') or not directory:
+                raise SystemExit('Exact pinned module source/license unavailable for '+module['Path'])
         files=[path for path in Path(directory).iterdir() if path.is_file() and re.match(r'^(license|licence|copying|copyright|notice)',path.name,re.I)]
         if not files:raise SystemExit('License audit required for '+module['Path'])
         folder=notices/(module['Path'].replace('/','__')+'@'+module['Version'])

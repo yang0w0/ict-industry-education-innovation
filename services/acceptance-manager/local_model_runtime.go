@@ -528,12 +528,12 @@ func (m *Manager) loadLocalModel(id string) {
 		loaded = true
 		return
 	}
-	c := modelConnection{ID: id, ModelID: record.ModelID, BaseURL: base, Mode: "real", Status: "pending_verification", TokenObservationProfile: tokenObservationProfileVerified}
+	c := modelConnection{ID: id, ModelID: record.ModelID, BaseURL: base, Mode: "real", Status: "pending_verification", TokenObservationProfile: tokenObservationProfileVerified, LocalProcessID: id}
 	m.mu.Lock()
 	m.models[record.ModelID] = c
 	_ = writeJSON(filepath.Join(m.c.DataDir, "models.json"), m.models)
 	m.mu.Unlock()
-	registration := gatewayModelRegistration{Name: record.ModelID, BackendModel: record.ModelID, CacheRevision: "local-" + digest + "-" + newID(), Endpoints: []gatewayEndpointRegistration{{ID: "managed-" + c.ID, URL: strings.TrimRight(m.c.ConnectorURL, "/") + "/connectors/" + c.ID}}}
+	registration := localGenerationRegistration(record, c, digest)
 	response, e := httpJSON(ctx, "POST", strings.TrimRight(m.c.GatewayURL, "/")+"/admin/models", m.adminKey, registration)
 	status := 0
 	if e == nil {

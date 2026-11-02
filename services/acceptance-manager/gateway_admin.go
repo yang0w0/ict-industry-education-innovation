@@ -23,6 +23,14 @@ type gatewayEndpointRegistration struct {
 	MetricsAdapter string `json:"MetricsAdapter,omitempty"`
 }
 
+// The owned llama.cpp child has no upstream API key and only listens on its
+// dedicated loopback port. M3 does not forward the gateway's business key to an
+// endpoint, so routing it through the Bearer-protected connector would fail 401.
+// Registration and the readiness inference still go through the gateway.
+func localGenerationRegistration(record localModelRecord, connection modelConnection, digest string) gatewayModelRegistration {
+	return gatewayModelRegistration{Name: record.ModelID, BackendModel: record.ModelID, CacheRevision: "local-" + digest + "-" + newID(), Endpoints: []gatewayEndpointRegistration{{ID: "managed-" + connection.ID, URL: connection.BaseURL}}}
+}
+
 // GET is an explicit M11 topology view with snake_case keys. A successful POST
 // alone cannot prove BackendModel was decoded rather than silently ignored.
 func (m *Manager) registrationMatches(ctx context.Context, want gatewayModelRegistration) bool {

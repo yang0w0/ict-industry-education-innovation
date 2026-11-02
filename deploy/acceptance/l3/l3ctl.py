@@ -140,9 +140,30 @@ def stop_inner(state):
         os.killpg(record['pid'],signal.SIGTERM)
         deadline=time.monotonic()+12
         while owned(record) and time.monotonic()<deadline:time.sleep(.1)
-        if owned(record):os.killpg(record['pid'],signal.SIGKILL)
+        if owned(record):
+            os.killpg(record['pid'],signal.SIGKILL)
+            deadline=time.monotonic()+3
+            while owned(record) and time.monotonic()<deadline:time.sleep(.05)
+            if owned(record):raise ValueError('Owned L3 process exit remains unconfirmed; process ledger retained')
     save(state/'processes.json',{'instance_id':load(state)['instance_id'],'processes':[]})
     save(state/'health.json',health(state))
+
+
+def reserve_ports(ports):
+    reservations=[]
+    try:
+        for port in ports:
+            sock=socket.socket();reservations.append(sock)
+            # Native servers use SO_REUSEADDR. Match that bind policy so the
+            # stopped instance's TIME_WAIT connections do not look like an
+            # active listener during a same-port upgrade. SO_REUSEPORT remains
+            # disabled: a live listener still causes EADDRINUSE.
+            sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            sock.bind(('127.0.0.1',port))
+        return reservations
+    except OSError as error:
+        for sock in reservations:sock.close()
+        raise ValueError(f'L3 port {port} cannot be reserved ({error.errno}); no listener will be adopted or stopped') from error
 
 
 def start(state):
@@ -155,10 +176,7 @@ def start(state):
         verify(Path(config['resources']),config['resource_manifest_sha256'])
         reservations=[]
         try:
-            for port in config['ports'].values():
-                sock=socket.socket();sock.bind(('127.0.0.1',port));reservations.append(sock)
-        except OSError:
-            raise ValueError('L3 port busy; no existing listener will be adopted or stopped')
+            reservations=reserve_ports(config['ports'].values())
         finally:
             for sock in reservations:sock.close()
         records=[]

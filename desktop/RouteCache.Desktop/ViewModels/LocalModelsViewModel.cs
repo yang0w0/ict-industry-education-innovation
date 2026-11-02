@@ -20,6 +20,7 @@ public sealed class LocalModelsViewModel : ObservableObject, IDisposable
     private readonly List<string> logLines = [];
     private int logSelectionVersion;
     private bool replacingRecords;
+    private bool lastRefreshSucceeded;
     private LocalModelCandidate? candidate;
     private LocalModelRecord? selectedRecord;
     private LocalEngine? selectedEngine;
@@ -81,6 +82,8 @@ public sealed class LocalModelsViewModel : ObservableObject, IDisposable
         }
     }
     public string HardwareSummary { get => hardwareSummary; private set => Set(ref hardwareSummary, value); }
+    public bool LastRefreshSucceeded { get => lastRefreshSucceeded; private set => Set(ref lastRefreshSucceeded, value); }
+    public string ModelAvailability => ModelRoots.Count == 0 ? "服务器尚未配置允许的模型目录；请由安装者配置后刷新。没有自动扫描其他目录。" : !Engines.Any(e => e.Available) ? "服务器尚未登记可用推理引擎；请安装并配置受支持引擎后刷新。" : "模型目录与运行引擎已由服务器提供；扫描与登记仍不代表启动就绪。";
     public string HardwareDetails { get => hardwareDetails; private set => Set(ref hardwareDetails, value); }
     public string ScanSummary { get => scanSummary; private set => Set(ref scanSummary, value); }
     public string Status { get => status; private set => Set(ref status, value); }
@@ -104,12 +107,16 @@ public sealed class LocalModelsViewModel : ObservableObject, IDisposable
     private bool IsCurrent(AcceptanceApi api, CancellationToken ct) => getApi() == api && !ct.IsCancellationRequested;
     private async Task RefreshCoreAsync(AcceptanceApi api, CancellationToken ct)
     {
+        LastRefreshSucceeded = false;
         var hardware = await api.HardwareAsync(ct);
         if (!IsCurrent(api, ct)) return;
         var page = await api.LocalModelsAsync(ct);
         if (!IsCurrent(api, ct)) return;
+        hardware.Cpu ??= new(); hardware.Memory ??= new(); hardware.GpuDetection ??= new();
+        hardware.Gpus ??= []; hardware.Notes ??= []; hardware.ModelRoots ??= []; hardware.SupportedEngines ??= [];
+        page.Items ??= []; page.ModelRoots ??= []; page.Engines ??= [];
         HardwareSummary = $"服务器 {hardware.Os} / {hardware.Architecture} · CPU {hardware.Cpu.LogicalCores:N0} 线程 · 内存可用 {GiB(hardware.Memory.AvailableBytes)} / {GiB(hardware.Memory.TotalBytes)} GiB";
-        HardwareDetails = string.Join("\n", hardware.Gpus.Select(g => $"GPU {g.Index} · {g.Name} · 可用 {g.MemoryFreeMb:N0} / {g.MemoryTotalMb:N0} MiB · 驱动 {g.DriverVersion}")) +
+        HardwareDetails = (hardware.Gpus.Count == 0 ? "服务器未提供 GPU 记录；不推断已安装 GPU 或驱动。" : string.Join("\n", hardware.Gpus.Select(g => $"GPU {g.Index} · {g.Name} · 可用 {g.MemoryFreeMb:N0} / {g.MemoryTotalMb:N0} MiB · 驱动 {g.DriverVersion}"))) +
             $"\nGPU 检测可用：{hardware.GpuDetection.Available} · {hardware.GpuDetection.Message} {hardware.GpuDetection.ErrorCode}\n" + string.Join("\n", hardware.Notes);
         ModelRoots.Clear(); foreach (string path in page.ModelRoots.Count > 0 ? page.ModelRoots : hardware.ModelRoots) ModelRoots.Add(path);
         if (string.IsNullOrWhiteSpace(root) && ModelRoots.Count > 0) { root = ModelRoots[0]; OnPropertyChanged(nameof(Root)); }
@@ -118,6 +125,7 @@ public sealed class LocalModelsViewModel : ObservableObject, IDisposable
         selectedEngine = Engines.FirstOrDefault(e => e.Id == engineId) ?? Engines.FirstOrDefault(e => e.Available) ?? Engines.FirstOrDefault(); OnPropertyChanged(nameof(SelectedEngine));
         ReplaceRecords(page.Items);
         Status = $"服务器已登记 {page.Items.Count:N0} 个模型。只有进程、健康和网关验证均通过的记录才可用于真实测试。" + (page.Items.Count > 1000 ? "桌面只展示前 1,000 条；请在服务端整理，未展示记录未被删除。" : "");
+        LastRefreshSucceeded = true; OnPropertyChanged(nameof(ModelAvailability));
     }
     private void ReplaceRecords(List<LocalModelRecord> items)
     {
@@ -253,6 +261,7 @@ public sealed class LocalModelsViewModel : ObservableObject, IDisposable
         Records.Clear(); Candidates.Clear(); ModelRoots.Clear(); Engines.Clear();
         candidate = null; selectedRecord = null; selectedEngine = null; root = ""; ResetLogs();
         HardwareSummary = "等待连接服务器；未沿用前一目标的硬件和模型状态。"; HardwareDetails = ""; ScanSummary = "尚未扫描。"; Status = "不自动下载权重、安装引擎或驱动。"; Logs = "尚未读取服务端日志。";
+        LastRefreshSucceeded = false; OnPropertyChanged(nameof(ModelAvailability));
         foreach (string property in new[] { nameof(Root), nameof(SelectedCandidate), nameof(SelectedRecord), nameof(SelectedEngine), nameof(CandidateDetails), nameof(RecordDetails) }) OnPropertyChanged(property);
         RefreshAccess();
     }

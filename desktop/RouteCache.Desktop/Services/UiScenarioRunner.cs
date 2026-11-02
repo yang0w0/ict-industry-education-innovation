@@ -102,7 +102,8 @@ public static class UiScenarioRunner
             else
             {
                 vm.Page = "models";
-                await WaitAsync(() => !vm.Busy && vm.LocalModels.HardwareSummary.StartsWith("服务器 ", StringComparison.Ordinal), 35, "服务器本地模型只读状态未返回。");
+                await WaitAsync(() => !vm.Busy && vm.LocalModels.LastRefreshSucceeded, 35, "服务器本地模型整页刷新失败或没有完整返回。");
+                VerifyRuntime("local_model_readonly_page_has_no_generic_operation_failure", vm.Notice != "操作未完成，请重试或查看服务器状态。", "The entire hardware/model-list refresh completed, including empty or null optional resource collections; no generic operation failure was displayed.");
                 await CaptureAsync("01b-local-models-readonly", window, vm, config, captures);
                 vm.Page = "standard";
                 await WaitAsync(() => !vm.Busy && vm.Standard.CapabilitySummary != "等待服务器能力查询。", 35, "标准能力只读查询没有返回。");

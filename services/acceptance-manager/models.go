@@ -26,6 +26,7 @@ type modelConnection struct {
 	Mode                    string `json:"mode"`
 	Status                  string `json:"status"`
 	TokenObservationProfile string `json:"token_observation_profile,omitempty"`
+	LocalProcessID          string `json:"local_process_id,omitempty"`
 }
 type connectionRequest struct {
 	BaseURL     string `json:"base_url"`
@@ -276,7 +277,9 @@ func (m *Manager) connectModel(w http.ResponseWriter, r *http.Request) {
 	probe := map[string]any{"model": q.ModelID, "messages": []any{map[string]string{"role": "user", "content": "Reply OK."}}, "stream": true, "max_tokens": 8}
 	resp, e = httpJSON(r.Context(), "POST", modelURL(m.c.GatewayURL, "chat/completions"), m.gatewayKey, probe)
 	valid := false
+	probeStatus := 0
 	if e == nil {
+		probeStatus = resp.StatusCode
 		if resp.StatusCode == 200 && strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 			valid = validStream(resp.Body)
 		}
@@ -284,7 +287,11 @@ func (m *Manager) connectModel(w http.ResponseWriter, r *http.Request) {
 	}
 	if !valid {
 		m.modelFailed(q.ModelID, old, hadOld)
-		fail(w, 502, "stream_validation_failed", "网关流式探测未得到有效内容；发现失败时仍允许手动 ID 重试")
+		message := "网关流式探测未得到有效内容；发现失败时仍允许手动 ID 重试"
+		if probeStatus == 401 {
+			message = "网关推理返回 HTTP 401；当前 M3 上游契约不传递业务 Authorization，外部认证连接器尚未具备端到端鉴权传递能力，模型未标记可用"
+		}
+		fail(w, 502, "stream_validation_failed", message)
 		return
 	}
 	m.mu.Lock()

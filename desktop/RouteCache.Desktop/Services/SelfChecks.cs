@@ -475,6 +475,17 @@ public static class SelfChecks
                     }
                 }
             });
+            await CheckAsync("local_model_null_resource_collections_are_a_complete_unconfigured_page", async () =>
+            {
+                var handler = new FakeLocalModelHandler { NullResourceCollections = true };
+                using var api = new AcceptanceApi("https://manager.invalid/", "ci-management-token", handler);
+                var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Exception? error = null;
+                using var vm = new LocalModelsViewModel(() => api, () => true, () => true, busy => { if (!busy) finished.TrySetResult(); }, ex => error = ex, () => Task.CompletedTask);
+                vm.RefreshCommand.Execute(null);
+                await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Require(error is null && vm.LastRefreshSucceeded && vm.ModelRoots.Count == 0 && vm.Engines.Count == 0 && vm.Records.Count == 0 && vm.ModelAvailability.Contains("尚未配置") && vm.HardwareDetails.Contains("未提供 GPU"));
+            });
             await CheckAsync("local_model_refresh_of_same_identity_preserves_logs_and_cursor", async () =>
             {
                 var handler = new FakeLocalModelHandler();
@@ -633,6 +644,7 @@ public static class SelfChecks
 
     private sealed class FakeLocalModelHandler : HttpMessageHandler
     {
+        public bool NullResourceCollections { get; set; }
         public bool StandardAdmitted { get; set; }
         public bool LoseStandardResponse { get; set; }
         public List<string> StandardKeys { get; } = [];
@@ -663,8 +675,8 @@ public static class SelfChecks
                 return Json("{\"id\":\"approval-bundle\",\"state\":\"blocked\",\"confirmed\":[],\"tentative\":[],\"blockers\":[\"missing trusted approval\"],\"windows\":[]}");
             }
             if (request.Method == HttpMethod.Get && path.EndsWith("/standard/approvals")) return StandardAdmitted ? Json("{\"items\":[{\"id\":\"approval-bundle\",\"state\":\"verified\",\"execution_admitted\":true}]}") : Json("{\"items\":[{\"id\":\"approval-bundle\",\"state\":\"blocked\",\"blockers\":[\"missing trusted approval\"]}]}");
-            if (request.Method == HttpMethod.Get && path.EndsWith("/hardware")) return Json("{\"os\":\"linux\",\"architecture\":\"amd64\",\"cpu\":{\"logical_cores\":8},\"memory\":{\"total_bytes\":8192,\"available_bytes\":4096},\"model_roots\":[\"/srv/model root\"],\"gpus\":[],\"supported_engines\":[]}");
-            if (request.Method == HttpMethod.Get && path.EndsWith("/local-models")) return Json("{\"items\":[{\"id\":\"model-a\",\"state\":\"registered\",\"registered\":true}],\"model_roots\":[],\"engines\":[]}");
+            if (request.Method == HttpMethod.Get && path.EndsWith("/hardware")) return NullResourceCollections ? Json("{\"os\":\"windows\",\"architecture\":\"amd64\",\"cpu\":{\"logical_cores\":2},\"memory\":null,\"gpu_detection\":null,\"model_roots\":null,\"gpus\":null,\"supported_engines\":null,\"notes\":null}") : Json("{\"os\":\"linux\",\"architecture\":\"amd64\",\"cpu\":{\"logical_cores\":8},\"memory\":{\"total_bytes\":8192,\"available_bytes\":4096},\"model_roots\":[\"/srv/model root\"],\"gpus\":[],\"supported_engines\":[]}");
+            if (request.Method == HttpMethod.Get && path.EndsWith("/local-models")) return NullResourceCollections ? Json("{\"items\":null,\"model_roots\":null,\"engines\":null}") : Json("{\"items\":[{\"id\":\"model-a\",\"state\":\"registered\",\"registered\":true}],\"model_roots\":[],\"engines\":[]}");
             if (request.Method == HttpMethod.Post && path.EndsWith("/scan"))
             {
                 ScanBody = await request.Content!.ReadAsStringAsync(cancellationToken);

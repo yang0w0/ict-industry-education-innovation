@@ -26,6 +26,8 @@ python3 /opt/routecache-acceptance-l3/install_resources.py uninstall --resources
 
 停止仅处理本实例身份一致的进程；PID 被复用时拒绝。卸载只删除安装账本记录且 SHA 仍匹配的程序文件，保留修改过或未登记的文件；Qdrant 数据、配置及日志默认保留。升级时先停止，将新包安装到另一个空程序目录，并在 `install` 加 `--upgrade-state /var/lib/routecache-acceptance-l3`。安装器核验实例账本已经停止、模型 SHA 完全一致后才切换程序目录，保留端口、collection、知识版本和已有数据；模型发生变化时拒绝静默复用旧 collection。启动重新核验512维Cosine契约，不自动删库重建。保留旧程序直至新实例健康，再按旧目录卸载所属文件。当前实际升级验证范围由回执列明。
 
+同端口升级的预检查沿用原生服务的 `SO_REUSEADDR` 绑定策略，允许已停止实例遗留的 TCP TIME_WAIT；不启用 `SO_REUSEPORT`，已有监听者仍拒绝，绝不接管或停止它。SIGKILL兜底后也必须确认所属进程退出才清空进程账本；未确认则保留账本并报错。
+
 在线资源获取在**独立构建机**运行 `ROUTECACHE_ISOLATED_BUILD=1 python3 deploy/acceptance/l3/build_resources.py --output /absolute/new/output`。固定 URL 下载并核 SHA 后生成完整 `.tar.gz`，可复制至离线机器按上述命令安装；不是让评委拉源码编译。`--engine-only` 生成只含同版本 CPU engine 的小包，供服务器加载管理员已有 GGUF。`--generation-fixture` 仅 CI 显式取测试权重，默认普通包不下载、不包含、不自动加载任何生成模型。
 
 **服务器在线安装入口也在资源包中。** 从管理员取得的、已校验的 CPU engine bootstrap 包或本完整包运行以下命令；它直接下载固定版本的预编译程序与模型，逐项核哈希，不需 Git、Go、SDK 或现场编译。不自动启动模型，不取生成模型权重。只在新专用服务器执行；当前正式压测主机禁用。

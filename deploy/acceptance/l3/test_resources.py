@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -43,6 +44,29 @@ class ResourceTests(unittest.TestCase):
         self.assertFalse(V.complete_stream(b'data: [DONE]'))
         self.assertFalse(V.complete_stream(b'data: [DONE]\n\ndata: {}\n\n'))
         self.assertFalse(V.complete_stream(b'data: [DONE]\n\ndata: [DONE]\n\n'))
+
+    def test_port_reservation_rejects_live_listener_without_adopting_it(self):
+        with socket.socket() as listener:
+            listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            listener.bind(('127.0.0.1',0));listener.listen()
+            port=listener.getsockname()[1]
+            with self.assertRaises(ValueError):L.reserve_ports([port])
+            self.assertEqual(listener.getsockname()[1],port)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'),'Linux TCP TIME_WAIT and native-server bind policy')
+    def test_owned_server_port_can_be_reserved_after_tcp_active_close(self):
+        with socket.socket() as listener:
+            listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            listener.bind(('127.0.0.1',0));listener.listen()
+            port=listener.getsockname()[1]
+            with socket.create_connection(('127.0.0.1',port),timeout=2) as client:
+                connection,_=listener.accept();connection.close()
+                self.assertEqual(client.recv(1),b'')
+        reservations=L.reserve_ports([port])
+        try:
+            self.assertEqual(reservations[0].getsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR),1)
+        finally:
+            for item in reservations:item.close()
 
     def test_gitless_cli_imports_do_not_modify_verified_payload(self):
         with tempfile.TemporaryDirectory() as temp:

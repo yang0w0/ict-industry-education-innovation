@@ -54,7 +54,7 @@ Mock API 使用完整 `mock_config` 对象，字段名为 `preset,seed,prefill_m
 
 `max_concurrency` 缺省 200，新 dedicated 安装可明确设置 300；客户端服从 health 能力，旧服务缺字段时回退 200。并发 300 不提高网关准入、排队或 Mock 默认 max inflight=200，因此真实过载应保留 503/失败，而不是修改后端阈值消除失败。实际在途从 HTTP 区间统计，不用 worker 配置值代替。真实 L3 命中只来自明确 `cache_layer=L3`，累计/滚动 `cache_hits_by_layer` 与 unknown_layer_hits 分开。
 
-模型发现失败可手动填写 ID。所有推理验证及性能请求经过独立网关，认证代理在服务端注入上游 key；此代理本身包含在端到端路径中。网关 `/admin/models` 为运行时临时注册，manager 重启后将真实连接降为待验证；网关重启后需重新接入验证。未连接模型时显示待配置。
+模型发现失败可手动填写 ID。所有推理验证及性能请求经过独立网关；所属无 key 本地引擎直接登记专用 loopback endpoint，业务 Bearer 仅在网关前门验证，不向引擎透传。报告据实际路径记录 `manager_auth_proxy_in_path`。外部带 key API 的认证代理属于可选能力，当前 M3 契约不复制业务 Authorization，端到端鉴权未接通时明确失败、不显示可用。网关 `/admin/models` 为运行时临时注册，manager 重启后将真实连接降为待验证；网关重启后需重新接入验证。未连接模型时显示待配置。
 
 异常恢复：保存未知任务的 `interrupted` 状态和资源 marker。管理员需要核对 `process.json`、Mock process 身份、原始账本及 OS 进程已退出后，才可将对应资源 marker 归档到恢复证据并允许新任务；没有自动解除或杀进程 API。升级和卸载先确认 health `resource_busy=false`、`reconciliation_required=false`，并检查 marker 不存在。默认保留所有配置与私有数据。
 

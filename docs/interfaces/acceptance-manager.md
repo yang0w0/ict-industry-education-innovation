@@ -15,7 +15,7 @@
 | `GET /health` | 安装状态与能力；另含 `resource_busy`、`reconciliation_required`、`max_requests`、`max_trace_bytes`、`max_task_bytes`。安装成功与模型可用分开。 |
 | `GET /models` | 模型 ID、mode、status；不返回连接密钥。 |
 | `POST /model-connections/discover` | 持资源租约做模型发现；失败允许明确模型 ID，绝不把发现成功等同流式可用。 |
-| `POST /model-connections` | 保存私有凭据、经网关管理注册模型，再经网关发送流式探测。管理层认证代理注入上游 key；性能路径包含这一代理开销。 |
+| `POST /model-connections` | 可选外部 API 接入：保存私有凭据、注册认证代理，再经网关流式验证。当前 M3 契约不转发业务 Authorization，代理端到端鉴权尚未接通时明确失败，不把发现/注册成功当可用。 |
 | `POST /tasks` | 必须 `Idempotency-Key`；同 key/规范化请求返回同任务，不同请求 409。参数、资源租约和持久化通过后才启动进程。 |
 | `GET /tasks` | 分页历史，上限 50；默认最多保存 1000 任务，满后拒绝新建，不删除证据。 |
 | `GET /tasks/{id}` | 持久状态，含 `mock_config` 和 `replay_id`。 |
@@ -91,6 +91,8 @@ token 证明还要求每个内容事件的 logprob bytes 与该事件 delta.cont
 
 每次本地加载生成全新网关 cache revision，避免旧缓存满足新进程探测。停止需确认所属进程退出、网关 DELETE 成功并 GET 回读模型已摘除；退出无法确认时保留资源 marker 与 reconciliation_required，不宣称显存/内存已卸载。删除登记同样持专属资源租约。真实引擎原始 stdout/stderr 可能包含提示词，日志 API 只返回有界输出活动标记，不泄露原始输出内容；状态/错误码与原始启动日志分开。
 
+所属无上游 key 的本地 llama.cpp 引擎直接以专用 loopback URL 注册为网关 endpoint；管理器仍先核对网关拓扑/健康，再用业务 Bearer 访问网关取得真实 SSE，前门鉴权不降低。M3 上游请求不复制业务 Authorization，因此不再把本地引擎放在强制 Bearer 的外部 `/connectors` 代理后方。私有模型存储的 `local_process_id` 标识所属本地进程；报告 `manager_auth_proxy_in_path=false` 对应此真实路径，外部代理实际在途才为 true。外部带 key API 的可选接入仍受 M3 凭据传递缺口限制，HTTP401 返回明确原因且不标 ready；本轮不修改 M3/网关认证或把401当成功。
+
 ### 标准签名材料与独立执行
 
 `GET /standard/capabilities` 返回 `{signature_scheme:"Ed25519",approval_schema:"routecache-standard-approval-v1",bundle_schema:"routecache-standard-bundle-v1",import_supported:bool,deployment_authorized:bool,start_enabled:bool,trusted_key_ids:string[],confirmed:string[],tentative:string[],blockers:string[]}`。导入仅需有效受信公钥；执行还需独立安装授权、批准与 runner/资源/冻结协议匹配且无活动/未结清资源。无准入不降级 custom，`POST /tasks kind=standard` 仍拒绝。
@@ -125,6 +127,7 @@ run 公共字段精确为 `{id,approval_id,state,created_at,updated_at,material_
 
 | 日期 | 内容 |
 | --- | --- |
+| 2026-11-02 | 根据真实小模型 CI 41410399750 的回源 HTTP401，修复所属无 key 引擎误经 Bearer 连接器的路径：直接登记专属 loopback endpoint，保留网关鉴权/注册回读/健康/实际 SSE 全链。新增不复制业务 Authorization 的 M3 契约等价回归；本地路径代理开销标记修正，外部认证传递缺口明确保留。 |
 | 2026-11-02 | 第二检查点实现本地模型生命周期互斥、每加载新 cache revision、所属进程广播退出/失败清理、停止摘除与回读、私密日志隐藏和保留权重；新增受信 Ed25519 bundle、资产/有效期/撤销/资源验证、固定冻结 runner 适配、串行 D/O 事件与幂等恢复接口，保留 runner 原始结果不产生假 PASS。仅静态验证，真实模型/编排测试由同候选隔离 CI 执行。 |
 | 2026-11-02 | 修复 Mock 阶段 stdout 被丢弃导致真实冷请求无法关联；保留 stdout/stderr 及原 request ID，不修改冷样本断言。补齐标准 fail-closed 路由解除 WIP 编译缺口、修复本地连接器 ID，并补充本地引擎安装/生命周期契约与 TPOT 首内容事件验证。 |
 | 2026-11-02 | 新增独立管理模块、鉴权 API、持久幂等任务、OS 资源租约、现有 loadgen 编排、1 Hz 聚合、真实采集回放、每任务独立 Mock、模型发现与手动网关流式验证、封存及受控证据下载。源码静态检查完成不代表运行验证；实际运行需独立 CI/机器安全窗口。 |

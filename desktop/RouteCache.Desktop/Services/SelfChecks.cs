@@ -14,18 +14,26 @@ public static class SelfChecks
     {
         var results = new List<object>();
         int failures = 0;
+        bool completed = false, reportWritten = false;
+        string lastCheck = "bootstrap";
+        void Progress() => CheckDiagnostics.Write(output, new { version = "0.2.0", scope = "pure-client-contract-checks", completed = false, status = "running", failures = Math.Max(1, failures), observed_check_failures = failures, last_check = lastCheck, checks = results, interactive_ui_verified = false, e2e_verified = false });
         void Check(string name, Action check)
         {
+            lastCheck = name; Progress();
             try { check(); results.Add(new { name, passed = true }); }
-            catch (Exception ex) { failures++; results.Add(new { name, passed = false, error = ex.GetType().Name }); }
+            catch (Exception ex) { failures++; results.Add(new { name, passed = false, error = ex.GetType().Name, diagnostic = CheckDiagnostics.Describe(ex, name) }); }
         }
         async Task CheckAsync(string name, Func<Task> check)
         {
+            lastCheck = name; Progress();
             try { await check(); results.Add(new { name, passed = true }); }
-            catch (Exception ex) { failures++; results.Add(new { name, passed = false, error = ex.GetType().Name }); }
+            catch (Exception ex) { failures++; results.Add(new { name, passed = false, error = ex.GetType().Name, diagnostic = CheckDiagnostics.Describe(ex, name) }); }
         }
         static void Require(bool condition) { if (!condition) throw new InvalidOperationException(); }
         static void Reject(Action action) { try { action(); } catch (FormatException) { return; } throw new InvalidOperationException(); }
+        try
+        {
+        Progress();
         Check("editor_preserves_one_multiline_prompt", () => Require(InputParser.ParseEditor("第一行\n第二行").Prompts.Single() == "第一行\n第二行"));
         Check("txt_two_records_no_truncation", () => Require(InputParser.ParseText("甲\n乙\n").Prompts.SequenceEqual(new[] { "甲", "乙" })));
         Check("jsonl_supported_shapes", () => Require(InputParser.ParseText("\"one\"\n{\"prompt\":\"two\"}", true).Prompts.SequenceEqual(new[] { "one", "two" })));
@@ -293,11 +301,34 @@ public static class SelfChecks
         finally
         {
             // Only exact files created by this check in its unique temporary directory.
-            foreach (string name in new[] { "invalid.txt", "pending.dpapi", "pending.dpapi.new", "locked-pending.dpapi", "locked-active.dpapi", "connection-target.dpapi", "connection-token.dpapi" }) { string file = Path.Combine(temporaryRoot, name); if (File.Exists(file)) File.Delete(file); }
-            Directory.Delete(temporaryRoot, false);
+            try
+            {
+                foreach (string name in new[] { "invalid.txt", "pending.dpapi", "pending.dpapi.new", "locked-pending.dpapi", "locked-active.dpapi", "connection-target.dpapi", "connection-token.dpapi" }) { string file = Path.Combine(temporaryRoot, name); if (File.Exists(file)) File.Delete(file); }
+                Directory.Delete(temporaryRoot, false);
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                results.Add(new { name = "owned_temporary_cleanup", passed = false, error = ex.GetType().Name, diagnostic = CheckDiagnostics.Describe(ex, "owned_temporary_cleanup") });
+            }
         }
-        File.WriteAllText(Path.GetFullPath(output), JsonSerializer.Serialize(new { version = "0.2.0", scope = "pure-client-contract-checks", failures, checks = results, interactive_ui_verified = false, e2e_verified = false }, new JsonSerializerOptions { WriteIndented = true }));
-        return failures == 0 ? 0 : 1;
+        completed = true;
+        }
+        catch (Exception ex)
+        {
+            failures++;
+            results.Add(new { name = "self_check_fatal", passed = false, error = ex.GetType().Name, diagnostic = CheckDiagnostics.Describe(ex, lastCheck) });
+        }
+        finally
+        {
+            try
+            {
+                CheckDiagnostics.Write(output, new { version = "0.2.0", scope = "pure-client-contract-checks", completed, status = completed ? "complete" : "fatal", failures, last_check = lastCheck, checks = results, interactive_ui_verified = false, e2e_verified = false });
+                reportWritten = true;
+            }
+            catch (Exception ex) { failures++; CheckDiagnostics.TryWriteFatal(output, ex, "write_final_receipt"); }
+        }
+        return completed && reportWritten && failures == 0 ? 0 : 1;
     }
 
     private sealed class FakeManagerHandler : HttpMessageHandler

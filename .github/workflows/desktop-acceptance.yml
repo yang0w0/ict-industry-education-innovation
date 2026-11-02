@@ -68,10 +68,36 @@ jobs:
       - name: Targeted input, Mock configuration and DTO self-checks
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $app = "$env:RUNNER_TEMP/routecache-win/routecache-desktop-0.2.0-win-x64/RouteCache.Desktop.exe"
-          $report = "$env:RUNNER_TEMP/routecache-win/desktop-self-check.json"
-          $process = Start-Process -FilePath $app -ArgumentList @('--self-check',"`"$report`"") -WindowStyle Hidden -Wait -PassThru
-          if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $report)) { throw 'Desktop self-check failed' }
+          $report = [IO.Path]::GetFullPath("$env:RUNNER_TEMP/routecache-win/desktop-self-check.json")
+          $logs = "$env:RUNNER_TEMP/routecache-win/logs"
+          New-Item -ItemType Directory -Path $logs -Force | Out-Null
+          $started = [DateTime]::UtcNow
+          $process = $null; $exitCode = $null; $launchErrorType = $null
+          try {
+            $process = Start-Process -FilePath $app -ArgumentList @('--self-check',"`"$report`"") -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$logs/desktop-self-check.stdout.log" -RedirectStandardError "$logs/desktop-self-check.stderr.log"
+            $exitCode = $process.ExitCode
+          } catch { $launchErrorType = $_.Exception.GetType().FullName }
+          $reportExists = Test-Path -LiteralPath $report
+          $events = @(); $eventLogErrorType = $null
+          if ($exitCode -ne 0 -or -not $reportExists) {
+            try {
+              $recent = Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$started.ToLocalTime();Id=1000,1001,1026} -MaxEvents 40 -ErrorAction Stop
+              foreach ($entry in $recent) {
+                [xml]$xml = $entry.ToXml(); $fields = @{}
+                foreach ($item in $xml.Event.EventData.Data) { if ($item -is [Xml.XmlElement]) { $fields[$item.GetAttribute('Name')] = $item.InnerText } }
+                $message = $entry.Message
+                if (($fields['AppName'] -eq 'RouteCache.Desktop.exe') -or $message -match '(?i)\bRouteCache\.Desktop(?:\.exe)?\b') {
+                  $types = @([regex]::Matches($message,'\b[A-Za-z][A-Za-z0-9_.]+(?:Exception|Error)\b') | ForEach-Object {$_.Value} | Select-Object -Unique)
+                  $events += [ordered]@{event_id=$entry.Id;provider=$entry.ProviderName;at_utc=$entry.TimeCreated.ToUniversalTime().ToString('o');app='RouteCache.Desktop.exe';module=[IO.Path]::GetFileName([string]$fields['ModuleName']);exception_code=[string]$fields['ExceptionCode'];exception_types=$types}
+                }
+              }
+            } catch { $eventLogErrorType = $_.Exception.GetType().FullName }
+          }
+          [ordered]@{schema='routecache_desktop_selfcheck_launch_v1';started_at_utc=$started.ToString('o');elapsed_seconds=([DateTime]::UtcNow-$started).TotalSeconds;exit_code=$exitCode;report_exists=$reportExists;launch_error_type=$launchErrorType;event_log_error_type=$eventLogErrorType;app_events=$events} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$logs/desktop-self-check-launch.json" -Encoding utf8
+          Write-Output "Desktop self-check ExitCode=$exitCode ReportExists=$reportExists LaunchErrorType=$launchErrorType"
+          if ($exitCode -ne 0 -or -not $reportExists) { throw 'Desktop self-check failed; see application-specific launch receipt and sanitized event metadata.' }
       - name: Verify install, same-version upgrade and uninstall
         shell: pwsh
         run: |
@@ -140,16 +166,18 @@ jobs:
         with:
           go-version: '1.27.1'
           cache: false
-      - name: Targeted execution, Mock and manager tests
+      - name: Independent source, execution, manager and structure checks
         shell: bash
         run: |
           set -Eeuo pipefail
           mkdir -p "$RUNNER_TEMP/routecache-linux/logs"
-          python3 -m unittest discover -s deploy/acceptance -p 'test_source_integrity.py' -v 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/source-integrity-tests.log"
-          go test ./tools/loadgen ./services/mock-backend 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/execution-tests.log"
-          (cd services/acceptance-manager && go test ./...) 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/manager-tests.log"
-          go test ./tools/structurecheck 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/structure-tests.log"
-          go run ./tools/structurecheck -root "$GITHUB_WORKSPACE" 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/structure-gate.log"
+          status=0
+          python3 -m unittest discover -s deploy/acceptance -p 'test_source_integrity.py' -v 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/source-integrity-tests.log" || status=1
+          go test ./tools/loadgen ./services/mock-backend 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/execution-tests.log" || status=1
+          (cd services/acceptance-manager && go test ./...) 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/manager-tests.log" || status=1
+          go test ./tools/structurecheck 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/structure-tests.log" || status=1
+          go run ./tools/structurecheck -root "$GITHUB_WORKSPACE" 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/structure-gate.log" || status=1
+          exit "$status"
       - name: Build precompiled Linux x64 installer payload
         shell: bash
         run: |

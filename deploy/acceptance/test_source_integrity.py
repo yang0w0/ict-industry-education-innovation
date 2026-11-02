@@ -4,11 +4,12 @@ import json
 import os
 import subprocess
 import tempfile
+import tarfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
-from source_integrity import IntegrityError,describe_source,sha_bytes,sha_file
+from source_integrity import IntegrityError,describe_source,sha_bytes,sha_file,write_baseline,read_baseline
 
 spec=importlib.util.spec_from_file_location('package_source',Path(__file__).with_name('package-source.py'))
 package_source=importlib.util.module_from_spec(spec);spec.loader.exec_module(package_source)
@@ -59,6 +60,14 @@ class SourceIntegrityTests(unittest.TestCase):
         self.assertEqual(by_name['bootstrap.ps1']['sha256'],sha_file(self.root/'bootstrap.ps1'))
         self.assertIn('new.go',by_name);self.assertNotIn('delete.txt',by_name)
         self.assertIn('internal/cache/essential.go',by_name)
+
+    def test_baseline_keeps_canonical_blob_bytes_despite_crlf_checkout_attribute(self):
+        baseline=self.work/'baseline.tar'
+        write_baseline(self.root,self.base,baseline)
+        expected_tree=self.git('rev-parse',self.base+'^{tree}')
+        read_baseline(baseline,expected_tree)
+        with tarfile.open(baseline) as archive:
+            self.assertEqual(archive.extractfile('bootstrap.ps1').read(),b"Write-Output 'original'\n")
 
     def test_gitless_source_replays_binary_new_deleted_and_crlf(self):
         source,anchor=self.extracted()

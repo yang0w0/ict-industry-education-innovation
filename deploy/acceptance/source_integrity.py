@@ -135,6 +135,38 @@ def tree_id(files):
     return visit(tree)
 
 
+def write_baseline(root,commit,destination):
+    """Archive canonical Git blobs; git archive applies checkout/EOL filters."""
+    entries=git(root,'ls-tree','-r','-z','--full-tree',commit).stdout.split(b'\0')
+    process=subprocess.Popen(['git','-C',str(root),'cat-file','--batch'],
+                             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    try:
+        with tarfile.open(destination,'w',format=tarfile.PAX_FORMAT) as archive:
+            for entry in entries:
+                if not entry:continue
+                metadata,raw_name=entry.split(b'\t',1)
+                mode,kind,identity=metadata.split()
+                name=raw_name.decode('utf-8');safe_name(name)
+                if kind!=b'blob' or mode not in (b'100644',b'100755'):
+                    raise IntegrityError('Unsupported original Git tree entry: '+name)
+                process.stdin.write(identity+b'\n');process.stdin.flush()
+                header=process.stdout.readline().strip().split()
+                if len(header)!=3 or header[0]!=identity or header[1]!=b'blob':
+                    raise IntegrityError('Original Git blob unavailable: '+name)
+                length=int(header[2]);data=process.stdout.read(length)
+                if len(data)!=length or process.stdout.read(1)!=b'\n' or object_id('blob',data)!=identity.decode():
+                    raise IntegrityError('Original Git blob identity mismatch: '+name)
+                member=tarfile.TarInfo(name);member.size=length;member.mtime=0
+                member.mode=0o755 if mode==b'100755' else 0o644
+                archive.addfile(member,io.BytesIO(data))
+        process.stdin.close()
+        if process.wait(timeout=30):raise IntegrityError('Original Git blob stream failed')
+    finally:
+        for stream in (process.stdin,process.stdout,process.stderr):
+            if stream is not None and not stream.closed:stream.close()
+        if process.poll() is None:process.kill();process.wait()
+
+
 def read_baseline(path,expected_tree,destination=None):
     files=[];total=0;names=set()
     with tarfile.open(path,'r:') as archive:

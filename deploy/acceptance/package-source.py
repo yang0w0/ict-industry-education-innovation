@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 from source_integrity import (IntegrityError,assert_files,canonical_records,git,
-    git_source_records,is_git_source,sha_bytes,sha_file,verify_lineage)
+    git_source_records,is_git_source,sha_bytes,sha_file,verify_lineage,write_baseline)
 
 
 def raw_patch(base,candidate,working):
@@ -43,9 +43,7 @@ def create_bundle(root,output,base_commit=None):
         work=Path(temporary);base=work/'base';candidate=work/'candidate'
         base.mkdir();candidate.mkdir()
         baseline=work/'SOURCE-BASELINE.tar'
-        with baseline.open('wb') as stream:
-            result=subprocess.run(['git','-C',str(root),'archive','--format=tar',base_commit],stdout=stream,stderr=subprocess.PIPE)
-            if result.returncode:raise IntegrityError('Original Git baseline is unavailable')
+        write_baseline(root,base_commit,baseline)
         commit_object=work/'SOURCE-BASE-COMMIT.bin'
         commit_object.write_bytes(git(root,'cat-file','commit',base_commit).stdout)
         from source_integrity import read_baseline

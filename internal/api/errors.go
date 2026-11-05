@@ -9,9 +9,11 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 // OpenAI 兼容错误类型常量。
@@ -147,6 +149,47 @@ func ErrBackendOverloaded(model string) *APIError {
 		Message: "模型 " + model + " 的所有后端实例并发已达上限，请退避后重试。",
 		Type:    ErrTypeOverloaded,
 		Code:    "backend_overloaded",
+	}
+}
+
+// ErrGatewayQueueFull 表示网关的等待队列已满，请求连排队的位置都没有。
+//
+// 语义是**限流**（429）：不是后端坏了、也不是后端满了，而是"来得太快，
+// 网关侧连暂存的位置都不够"。客户端退避后重试即可恢复，与 M10 的
+// 租户限流属于同一族处置方式。
+//
+// `code` 刻意**复用既有的 `rate_limit_exceeded`**，不新增取值：
+// 错误码 `code` 的取值集合是 M11 的对外契约（`tests/contract_openai_sdk.py`
+// 与下游脚本依赖它），新增取值会让"未知 code"变成下游的一个分支。
+// 区分"租户限流"与"队列满"靠的是 message 与访问日志的 `queue_reject` 字段。
+func ErrGatewayQueueFull(model string) *APIError {
+	return &APIError{
+		Message: "模型 " + model + " 的网关请求队列已满，请稍后重试。",
+		Type:    ErrTypeRateLimit,
+		Code:    "rate_limit_exceeded",
+	}
+}
+
+// ErrQueueWaitTimeout 表示请求已经在网关队列里排过队，但等待超过上限
+// 仍未获得派发机会。
+//
+// 语义是**过载**（503）：与 429 的区别不是措辞，而是**已经发生了什么**——
+//
+//	429 请求根本没进队列（网关侧的等待位不够）
+//	503 请求排了队、后端确实腾不出容量
+//
+// 两者的处置方式不同：429 要调客户端的发送速率，503 要扩容或降载。
+// 合并成一个状态码会让容量告警失去意义（与 ErrNoAvailableBackend /
+// ErrBackendOverloaded 必须分开是同一条理由）。
+//
+// `code` 同样**复用既有的 `backend_overloaded`**，理由见上。
+func ErrQueueWaitTimeout(model string, waited time.Duration) *APIError {
+	return &APIError{
+		Message: fmt.Sprintf(
+			"模型 %s 的后端实例在 %.1f 秒的网关排队等待内仍未腾出容量，请退避后重试。",
+			model, waited.Seconds()),
+		Type: ErrTypeOverloaded,
+		Code: "backend_overloaded",
 	}
 }
 

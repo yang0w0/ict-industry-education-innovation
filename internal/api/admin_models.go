@@ -272,10 +272,11 @@ func (s *Server) topologySnapshot() []map[string]any {
 		}
 		mc, _ := s.reg.ModelConfig(name)
 		out = append(out, map[string]any{
-			"name":          name,
-			"backend_model": mc.BackendModel,
-			"max_context":   mc.MaxContext,
-			"endpoints":     eps,
+			"name":           name,
+			"backend_model":  mc.BackendModel,
+			"cache_revision": mc.CacheRevision,
+			"max_context":    mc.MaxContext,
+			"endpoints":      eps,
 		})
 	}
 	return out

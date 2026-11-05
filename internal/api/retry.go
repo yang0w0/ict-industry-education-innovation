@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync"
 
+	"maas-smart-gateway/internal/backend"
 	"maas-smart-gateway/internal/registry"
 	"maas-smart-gateway/internal/routing"
 )
@@ -146,6 +147,9 @@ func (s *Server) shouldRetry(
 	if r.Context().Err() != nil {
 		return errors.New("客户端已取消")
 	}
+	if backend.IsLocalResourceError(err) {
+		return errors.New("网关本机连接资源耗尽")
+	}
 	if remaining <= 0 {
 		return errors.New("没有其它可用实例")
 	}
@@ -211,7 +215,11 @@ func (s *Server) pickForRetry(
 	if s.sched != nil && s.reg != nil {
 		view, dec, l, perr := s.sched.PickExcluding(model, body, attempted)
 		if perr != nil {
-			return "", "", nil, nil, nil, perr
+			// 重试路径的剔除同样要计量（计量缺陷修复）：这条路径此前
+			// 与主路径的失败一样完全不记录拒绝指标，于是"所有候选都忙"
+			// 这类拒绝在 /metrics 上是不可见的，只能从访问日志里读文本。
+			s.recordRejections(model, dec)
+			return "", "", nil, dec, nil, perr
 		}
 		return view.ID, view.URL, s.reg.Get(view.ID), dec, l, nil
 	}

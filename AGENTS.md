@@ -53,6 +53,10 @@
 | M14 | 压测与材料工具 | `tools/` | `docs/interfaces/tooling.md` |
 | M15 | 部署与运行 | `deploy/` | `docs/interfaces/deploy.md` |
 | M16 | 测试与验证 | `tests/`、`.github/workflows/` | `docs/interfaces/tests.md` |
+| M17 | 独立验收管理 | `services/acceptance-manager/` | `docs/interfaces/acceptance-manager.md` |
+| M18 | 原生桌面验收客户端 | `desktop/RouteCache.Desktop/` | `docs/interfaces/desktop-client.md` |
+
+0.2.0 candidate 的 M17/M18 是独立验收产品：M17 只通过公开网关 HTTP 与 M14 子进程控制契约工作，M18 只调用 M17。不得在客户端另建压测引擎，不得自行开放共享资源真实启动或标准 D/O 正式验收。桌面/服务端产物构建必须遵守当前主机的资源所有权与用户授权窗口。
 
 **依赖方向**（禁止反向、禁止循环）：
 
@@ -145,13 +149,16 @@ $env:MAAS_GATEWAY_PROJECT_ROOT = (Resolve-Path '<project-root>').Path
 | 带竞态检测 | `go test -race ./...` |
 | 只校验配置 | `bin/gateway.exe -config config/config.example.yaml -check-config` |
 | 以轮询基线启动（消融对照） | `bin/gateway.exe -config config/config.example.yaml -routing=round_robin` |
-| 一键起 Mock ×2 + 网关 | `pwsh -File deploy/start.ps1` |
+| 一键起 Mock ×2 + 网关 | `pwsh -File deploy/start.ps1 -Config config/config.review.yaml`（默认配置 `config.dev.yaml` 开着 L3，本机无语义依赖时网关会拒绝启动） |
+| **评审默认入口（Docker，Mock，L3 关闭）** | `docker compose -f deploy/docker-compose.review.yml up -d --build --wait` |
+| 评审冒烟检查 | `pwsh -File tests/review-smoke.ps1` |
+| 停止评审入口 | `docker compose -f deploy/docker-compose.review.yml down -v` |
+| 严格 L3 全环境 | `docker compose --env-file deploy/l3-dev.env -f deploy/docker-compose.yml --profile l3 up -d --build --wait` |
 | 功能回归（约 1 分钟） | `pwsh -File tests/run-all.ps1` |
 | 回归 + 压测资产（约 10 分钟） | `pwsh -File tests/run-all.ps1 -IncludeBenchmark` |
 | **结构校验（改文档或结构必跑）** | `pwsh -File tests/structure-gate.ps1` |
 | 直接运行结构校验工具 | `go run ./tools/structurecheck -root (Resolve-Path '.').Path` |
 | 只跑结构校验工具的自测 | `go test ./tools/structurecheck/` |
-| Docker 全环境 | `docker compose -f deploy/docker-compose.yml up --build` |
 
 `tools/structurecheck` 的根目录只从 `-root` 参数或 `MAAS_GATEWAY_PROJECT_ROOT` 取，并校验为绝对路径；两者都没有时它会明确报错并给出用法（这是刻意的，本仓库不允许依赖当前工作目录）。
 

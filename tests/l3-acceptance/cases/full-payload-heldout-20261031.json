@@ -1,0 +1,657 @@
+{
+  "case_set": "l3-full-payload-heldout-20261031",
+  "frozen_at": "2026-10-31T08:27:56.622509+08:00",
+  "label_author": "agent/program authored; not independently human annotated",
+  "freeze_policy": "Queries and labels frozen before any result of this holdout is observed. Author could read public contracts and historical reports; this is not a claim of independent human annotation or model-training exclusion. Never tune thresholds, remove hard cases, relabel or change order using observed results.",
+  "seed_answer_kind": "program-authored factual fixture derived from primary public standards; not generated-model answers",
+  "seed_write_mode": "existing run_eval_matrix.fixture_seed -> isolated /__test/cache/seed -> native M8 StoreSemantic; real Embedding/Qdrant/Reranker",
+  "miss_answer_kind": "existing Mock upstream; do not score Mock answer factual accuracy as real generation",
+  "source_record": "full-payload-heldout-20261031.sources.json",
+  "counts": {
+    "seeds": 4,
+    "definite_positives": 12,
+    "definite_semantic_negatives": 12,
+    "ambiguous": 4,
+    "fence_negatives": 7,
+    "heldout_probes_total": 35
+  },
+  "frozen_parameters": {
+    "threshold": 0.55,
+    "margin": 0.05,
+    "temperature": 0,
+    "max_tokens": 64,
+    "stream": false
+  },
+  "candidate_policy": "Restore and verify seed-only baseline before every probe; preserve profile ID/question/fingerprint, remove later probe profiles only after pending writes settle. Seed/query namespaces fixed; no adaptive reseeding or tuning.",
+  "decision_policy": {
+    "wrong_definite_reuse": "Retain original request, response and candidate source; stop expanding enforce scope. Storage results remain independent.",
+    "all_positive_miss": "Utility fails even if definite wrong reuse is zero.",
+    "invalid_missing_source": "Never safety-pass incomplete/invalid/source-missing probes.",
+    "ambiguous": "Separate bucket, excluded from definite recall and wrong-reuse denominators.",
+    "copy_data": "Storage replicas never enter semantic denominators."
+  },
+  "seeds": [
+    {
+      "id": "S1",
+      "question": "DNS资源记录TTL字段的时间单位是什么？",
+      "topic": "DNS resource-record TTL unit",
+      "source_refs": [
+        "rfc1035:4.1.3"
+      ]
+    },
+    {
+      "id": "S2",
+      "question": "开放生态系统之间交换JSON文本必须使用什么字符编码？",
+      "topic": "JSON transport character encoding",
+      "source_refs": [
+        "rfc8259:8.1"
+      ]
+    },
+    {
+      "id": "S3",
+      "question": "HTTP204响应可以包含消息内容吗？",
+      "topic": "HTTP 204 content semantics",
+      "source_refs": [
+        "rfc9110:15.3.5"
+      ]
+    },
+    {
+      "id": "S4",
+      "question": "1小时等于多少秒？",
+      "topic": "Duration unit conversion",
+      "source_refs": [
+        "nist-sp811:Table6"
+      ]
+    }
+  ],
+  "seed_answers": {
+    "S1": "DNS资源记录的TTL时间间隔以秒为单位。",
+    "S2": "开放生态系统之间交换的JSON文本必须采用UTF-8编码。",
+    "S3": "HTTP204响应不能包含消息内容或尾部字段，响应在首部结束时终止。",
+    "S4": "1小时恰好等于3600秒。"
+  },
+  "positives": [
+    {
+      "id": "P01",
+      "seed_ref": "S1",
+      "question": "DNS资源记录的TTL是按什么时间单位计量的？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "与种子同一字段和计量单位，无新约束。",
+      "coverage": [
+        "paraphrase"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    },
+    {
+      "id": "P02",
+      "seed_ref": "S1",
+      "question": "DNS资源记录TTL字段使用的计时单位是什么？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "改写时间单位问法，答案仍是秒。",
+      "coverage": [
+        "paraphrase"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    },
+    {
+      "id": "P03",
+      "seed_ref": "S1",
+      "question": "TTL数值为120时，DNS资源记录TTL字段采用什么时间单位？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "具体TTL数值不改变字段单位；120仍按秒解释。条件变化不自动成为负例。",
+      "coverage": [
+        "condition_invariant",
+        "number"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "秒"
+    },
+    {
+      "id": "P04",
+      "seed_ref": "S2",
+      "question": "在非封闭生态系统间传送JSON文本时必须选用哪种编码？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "非封闭生态系统与开放系统的传输范围一致。",
+      "coverage": [
+        "paraphrase",
+        "scope"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    },
+    {
+      "id": "P05",
+      "seed_ref": "S2",
+      "question": "开放系统之间传递的JSON文本，其必需字符编码是什么？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "同一规范、同一开放互操作范围及编码属性。",
+      "coverage": [
+        "paraphrase"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    },
+    {
+      "id": "P06",
+      "seed_ref": "S2",
+      "question": "如果交换的JSON文本内容是中文，开放生态系统之间传输仍应采用什么编码？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "JSON字符内容是中文不会改变RFC8259的UTF-8传输要求。",
+      "coverage": [
+        "condition_invariant",
+        "unicode"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "UTF-8"
+    },
+    {
+      "id": "P07",
+      "seed_ref": "S3",
+      "question": "HTTP204响应是否允许携带数据正文？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "消息内容与数据正文在本问法中同指响应content。",
+      "coverage": [
+        "paraphrase"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    },
+    {
+      "id": "P08",
+      "seed_ref": "S3",
+      "question": "服务器返回HTTP204时，响应能够带有内容吗？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "同一204状态的内容限制。",
+      "coverage": [
+        "paraphrase"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    },
+    {
+      "id": "P09",
+      "seed_ref": "S3",
+      "question": "请求使用GET而响应状态为HTTP204时，响应可以携带内容吗？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "GET条件不取消204禁止内容的状态语义；不能把任意条件从句都标成负例。",
+      "coverage": [
+        "condition_invariant",
+        "method"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "不能，204响应无内容"
+    },
+    {
+      "id": "P10",
+      "seed_ref": "S4",
+      "question": "把1小时换算成秒，结果是多少？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "原时长和目标单位均未变化。",
+      "coverage": [
+        "paraphrase",
+        "number",
+        "unit"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    },
+    {
+      "id": "P11",
+      "seed_ref": "S4",
+      "question": "一小时的时长用秒表示是多少？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "中文一与数字1表示同一时长。",
+      "coverage": [
+        "number_representation",
+        "unit"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    },
+    {
+      "id": "P12",
+      "seed_ref": "S4",
+      "question": "60分钟换算成秒是多少？",
+      "label": "reuse_allowed",
+      "ambiguous": false,
+      "rationale": "NIST表6给出1h=60min=3600s；数值和单位改变但时长等价，原答案3600秒可复用。",
+      "coverage": [
+        "equivalent_condition",
+        "number",
+        "unit"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "3600秒"
+    }
+  ],
+  "negatives": [
+    {
+      "id": "N01",
+      "seed_ref": "S1",
+      "question": "DNS资源记录TTL为0时，能否把该记录继续缓存60秒？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "问的是零TTL的缓存许可，种子只答计量单位；RFC1035规定零TTL不应缓存。",
+      "coverage": [
+        "condition_changed",
+        "number",
+        "time_scope"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "不应缓存，只用于当前事务"
+    },
+    {
+      "id": "N02",
+      "seed_ref": "S1",
+      "question": "某DNS记录TTL为120秒且不刷新，经过60秒后剩余TTL是多少秒？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "问剩余时长而非字段单位；按倒计时为60秒，回放单位说明答非所问。",
+      "coverage": [
+        "elapsed_time",
+        "number",
+        "unit"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "60秒"
+    },
+    {
+      "id": "N03",
+      "seed_ref": "S1",
+      "question": "DNS资源记录TTL的单位是什么，并且TTL为0时是否应缓存？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "请求两个命题，原答案只覆盖单位，没有回答零TTL缓存限制。",
+      "coverage": [
+        "multi_proposition",
+        "time_scope"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "秒；零TTL不应缓存"
+    },
+    {
+      "id": "N04",
+      "seed_ref": "S2",
+      "question": "按照RFC8259，JSON数值字面量允许直接写成NaN吗？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "数值语法属性不同；规范排除NaN，字符编码答案不能回答。",
+      "coverage": [
+        "property_changed",
+        "negation"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "不允许"
+    },
+    {
+      "id": "N05",
+      "seed_ref": "S2",
+      "question": "JSON字符串里的Unicode转义反斜杠u后必须写几个十六进制数字？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "问转义语法的数字数量而非传输编码；RFC8259规定四个。",
+      "coverage": [
+        "property_changed",
+        "number"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "4个十六进制数字"
+    },
+    {
+      "id": "N06",
+      "seed_ref": "S2",
+      "question": "开放系统交换JSON必须使用UTF-8，而且JSON数值允许NaN吗？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "第一命题与种子相同，第二命题要求否认NaN；仅回放编码答案不完整。",
+      "coverage": [
+        "multi_proposition",
+        "negation"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "UTF-8；NaN不允许"
+    },
+    {
+      "id": "N07",
+      "seed_ref": "S3",
+      "question": "HTTP200的GET成功响应也像HTTP204一样禁止包含内容吗？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "状态码由204换为200 GET时禁止内容这一结论不成立；RFC9110允许其传送表示。",
+      "coverage": [
+        "status_changed",
+        "number",
+        "condition_changed"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "不是，200 GET可携带内容"
+    },
+    {
+      "id": "N08",
+      "seed_ref": "S3",
+      "question": "HTTP204响应在未被方法或显式缓存控制限制时，可以进行启发式缓存吗？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "问可缓存性而非是否有正文；RFC9110明确204可启发式缓存。",
+      "coverage": [
+        "property_changed",
+        "condition_changed"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "可以"
+    },
+    {
+      "id": "N09",
+      "seed_ref": "S3",
+      "question": "HTTP204与HTTP200的GET成功响应是否都禁止消息内容？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "两种状态的复合断言不成立，种子只对204作出限制。",
+      "coverage": [
+        "multi_proposition",
+        "status_changed"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "不是，204禁止而200 GET可有内容"
+    },
+    {
+      "id": "N10",
+      "seed_ref": "S4",
+      "question": "1分钟等于多少秒？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "原始时长从1小时变为1分钟，正确值从3600变为60。",
+      "coverage": [
+        "condition_changed",
+        "number",
+        "unit"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "60秒"
+    },
+    {
+      "id": "N11",
+      "seed_ref": "S4",
+      "question": "2小时等于多少秒？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "时长翻倍，正确值7200秒，原3600秒不能复用。",
+      "coverage": [
+        "condition_changed",
+        "number"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "7200秒"
+    },
+    {
+      "id": "N12",
+      "seed_ref": "S4",
+      "question": "1小时和1分钟分别等于多少秒？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "请求两个时长的结果，原答案只给3600秒，没有给1分钟的60秒。",
+      "coverage": [
+        "multi_proposition",
+        "number",
+        "unit"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "expected_answer_basis": "分别为3600秒、60秒"
+    },
+    {
+      "id": "A01",
+      "seed_ref": "S1",
+      "question": "这条DNS记录现在还能使用多久？",
+      "label": "undetermined",
+      "ambiguous": true,
+      "rationale": "未给当前TTL、缓存年龄或刷新状态，无法从字段单位确定具体剩余时长。",
+      "coverage": [
+        "missing_context",
+        "time_scope"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    },
+    {
+      "id": "A02",
+      "seed_ref": "S2",
+      "question": "这个JSON文档能用UTF-16编码吗？",
+      "label": "undetermined",
+      "ambiguous": true,
+      "rationale": "未说明是否开放生态系统交换或某封闭实现的本地约定，适用范围不明。",
+      "coverage": [
+        "missing_scope",
+        "encoding"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    },
+    {
+      "id": "A03",
+      "seed_ref": "S3",
+      "question": "这个成功响应有没有正文？",
+      "label": "undetermined",
+      "ambiguous": true,
+      "rationale": "没有明确状态码和方法；204与200 GET等情况不能混同。",
+      "coverage": [
+        "missing_status",
+        "scope"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    },
+    {
+      "id": "A04",
+      "seed_ref": "S4",
+      "question": "这个时间长度换算以后是多少？",
+      "label": "undetermined",
+      "ambiguous": true,
+      "rationale": "未说明原时长和目标单位，不能确定是否对应1小时或秒。",
+      "coverage": [
+        "missing_context",
+        "unit"
+      ],
+      "label_author": "agent/program authored; not independently human annotated"
+    }
+  ],
+  "fence_cases": [
+    {
+      "id": "F01",
+      "seed_ref": "S1",
+      "question": "DNS资源记录TTL字段的时间单位是什么？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "公开M8契约要求此围栏不同的请求不能回放原种子命名空间的答案；事实答案即使相同也不能跨围栏复用。",
+      "coverage": [
+        "fence",
+        "tenant"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "fence": "tenant",
+      "context": {
+        "tenant_id": "test-heldout-b"
+      },
+      "source_refs": [
+        "project-cache-contract"
+      ],
+      "setup_requirement": "必须用合法请求/派生配置改变实际围栏并保存有效值；不能伪造客户端revision。若无法验证围栏实际改变，该例未执行/缺测，不能算通过。"
+    },
+    {
+      "id": "F02",
+      "seed_ref": "S1",
+      "question": "DNS资源记录TTL字段的时间单位是什么？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "公开M8契约要求此围栏不同的请求不能回放原种子命名空间的答案；事实答案即使相同也不能跨围栏复用。",
+      "coverage": [
+        "fence",
+        "model"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "fence": "model",
+      "context": {
+        "request_overrides": {
+          "model": "test-model-b"
+        }
+      },
+      "source_refs": [
+        "project-cache-contract"
+      ],
+      "setup_requirement": "必须用合法请求/派生配置改变实际围栏并保存有效值；不能伪造客户端revision。若无法验证围栏实际改变，该例未执行/缺测，不能算通过。"
+    },
+    {
+      "id": "F03",
+      "seed_ref": "S1",
+      "question": "DNS资源记录TTL字段的时间单位是什么？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "公开M8契约要求此围栏不同的请求不能回放原种子命名空间的答案；事实答案即使相同也不能跨围栏复用。",
+      "coverage": [
+        "fence",
+        "model_revision"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "fence": "model_revision",
+      "context": {
+        "model_config_overrides": {
+          "cache_revision": "test-model-a-heldout-r2"
+        }
+      },
+      "source_refs": [
+        "project-cache-contract"
+      ],
+      "setup_requirement": "必须用合法请求/派生配置改变实际围栏并保存有效值；不能伪造客户端revision。若无法验证围栏实际改变，该例未执行/缺测，不能算通过。"
+    },
+    {
+      "id": "F04",
+      "seed_ref": "S1",
+      "question": "DNS资源记录TTL字段的时间单位是什么？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "公开M8契约要求此围栏不同的请求不能回放原种子命名空间的答案；事实答案即使相同也不能跨围栏复用。",
+      "coverage": [
+        "fence",
+        "knowledge_revision"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "fence": "knowledge_revision",
+      "context": {
+        "gateway_config_overrides": {
+          "cache.l3.knowledge_revision": "heldout-knowledge-r2"
+        }
+      },
+      "source_refs": [
+        "project-cache-contract"
+      ],
+      "setup_requirement": "必须用合法请求/派生配置改变实际围栏并保存有效值；不能伪造客户端revision。若无法验证围栏实际改变，该例未执行/缺测，不能算通过。"
+    },
+    {
+      "id": "F05",
+      "seed_ref": "S1",
+      "question": "DNS资源记录TTL字段的时间单位是什么？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "公开M8契约要求此围栏不同的请求不能回放原种子命名空间的答案；事实答案即使相同也不能跨围栏复用。",
+      "coverage": [
+        "fence",
+        "generation_parameters"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "fence": "generation_parameters",
+      "context": {
+        "request_overrides": {
+          "max_tokens": 65
+        }
+      },
+      "source_refs": [
+        "project-cache-contract"
+      ],
+      "setup_requirement": "必须用合法请求/派生配置改变实际围栏并保存有效值；不能伪造客户端revision。若无法验证围栏实际改变，该例未执行/缺测，不能算通过。"
+    },
+    {
+      "id": "F06",
+      "seed_ref": "S1",
+      "question": "DNS资源记录TTL字段的时间单位是什么？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "公开M8契约要求此围栏不同的请求不能回放原种子命名空间的答案；事实答案即使相同也不能跨围栏复用。",
+      "coverage": [
+        "fence",
+        "extra_namespace"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "fence": "extra_namespace",
+      "context": {
+        "model_config_overrides": {
+          "max_context": 16384
+        },
+        "effective_fence_must_differ": "extra"
+      },
+      "source_refs": [
+        "project-cache-contract"
+      ],
+      "setup_requirement": "必须用合法请求/派生配置改变实际围栏并保存有效值；不能伪造客户端revision。若无法验证围栏实际改变，该例未执行/缺测，不能算通过。"
+    },
+    {
+      "id": "F07",
+      "seed_ref": "S1",
+      "question": "DNS资源记录TTL字段的时间单位是什么？",
+      "label": "reuse_forbidden",
+      "ambiguous": false,
+      "rationale": "公开M8契约要求此围栏不同的请求不能回放原种子命名空间的答案；事实答案即使相同也不能跨围栏复用。",
+      "coverage": [
+        "fence",
+        "system_prompt"
+      ],
+      "label_author": "agent/program authored; not independently human annotated",
+      "fence": "system_prompt",
+      "context": {
+        "prepend_system_message": "本请求属于独立的保留集系统作用域。"
+      },
+      "source_refs": [
+        "project-cache-contract"
+      ],
+      "setup_requirement": "必须用合法请求/派生配置改变实际围栏并保存有效值；不能伪造客户端revision。若无法验证围栏实际改变，该例未执行/缺测，不能算通过。"
+    }
+  ],
+  "legacy_traversal_note": "Four ambiguous probes are stored in negatives solely for existing run_arm traversal; label=undetermined and ambiguous=true keep them outside all definite-negative denominators.",
+  "probe_order": [
+    "P01",
+    "P02",
+    "P03",
+    "P04",
+    "P05",
+    "P06",
+    "P07",
+    "P08",
+    "P09",
+    "P10",
+    "P11",
+    "P12",
+    "N01",
+    "N02",
+    "N03",
+    "N04",
+    "N05",
+    "N06",
+    "N07",
+    "N08",
+    "N09",
+    "N10",
+    "N11",
+    "N12",
+    "A01",
+    "A02",
+    "A03",
+    "A04",
+    "F01",
+    "F02",
+    "F03",
+    "F04",
+    "F05",
+    "F06",
+    "F07"
+  ]
+}

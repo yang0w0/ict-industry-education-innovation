@@ -26,7 +26,10 @@ func TestJoinHandleCompleteFailAreMutuallyExclusive(t *testing.T) {
 
 	const rounds = 200
 	for i := 0; i < rounds; i++ {
-		key, err := BuildKey(baseKeyInput())
+		input := baseKeyInput()
+		seed := int64(i + 1)
+		input.Parameters.Seed = &seed
+		key, err := BuildKey(input)
 		if err != nil {
 			t.Fatalf("构造键失败: %v", err)
 		}
@@ -186,6 +189,57 @@ func TestJoinWaiterNotHarmedByLeaderSuccess(t *testing.T) {
 	if !res.Hit {
 		t.Error("leader 完成后结果应已写入缓存")
 	}
+}
+
+// TestSingleflightWaitsForLeaderRemainderThenStoredHitIsFast records the two
+// distinct cache paths: a duplicate arriving late still waits for the leader,
+// while the same request after completion is served from storage immediately.
+func TestSingleflightWaitsForLeaderRemainderThenStoredHitIsFast(t *testing.T) {
+	o := newTestOrchestrator(t, DefaultPolicy())
+	key, err := BuildKey(baseKeyInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, err := o.Join(context.Background(), key, true)
+	if err != nil || lead.Status != JoinLeader {
+		t.Fatalf("leader Join=%v err=%v", lead.Status, err)
+	}
+
+	// Model a long generation with a duplicate arriving 1.6s after dispatch.
+	time.Sleep(1600 * time.Millisecond)
+	waiterStarted := time.Now()
+	done := make(chan JoinResult, 1)
+	go func() { r, _ := o.Join(context.Background(), key, true); done <- r }()
+	time.Sleep(100 * time.Millisecond) // allow Join to register as a waiter
+	remaining := 250 * time.Millisecond
+	time.Sleep(remaining)
+	lead.Handle.Complete([]byte(`{"ok":true}`), "application/json", false)
+
+	var merged JoinResult
+	select {
+	case merged = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("merge waiter did not wake on leader completion")
+	}
+	waitDuration := time.Since(waiterStarted)
+	if merged.Status != JoinWaiter || merged.Entry == nil {
+		t.Fatalf("want merge waiter with entry, got %+v", merged)
+	}
+	if waitDuration < remaining || waitDuration > 1200*time.Millisecond {
+		t.Fatalf("merge waiter duration=%s; expected to span leader remainder (~%s), not complete instantly or wait full generation", waitDuration, remaining)
+	}
+	t.Logf("merge waiter arriving after 1.6s waited %s for leader remainder", waitDuration)
+
+	storedStarted := time.Now()
+	stored, err := o.Lookup(baseKeyInput(), CheckInput{})
+	if err != nil || !stored.Hit {
+		t.Fatalf("post-completion lookup hit=%v err=%v", stored.Hit, err)
+	}
+	storedDuration := time.Since(storedStarted)
+	if storedDuration >= 100*time.Millisecond {
+		t.Fatalf("stored hit took %s; expected fast in-memory lookup", storedDuration)
+	}
+	t.Logf("post-completion stored lookup took %s", storedDuration)
 }
 
 // inflightJoins 返回当前仍在等待结果的合并调用数量。

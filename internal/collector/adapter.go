@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -53,7 +54,20 @@ type MetricsAdapter interface {
 type VLLMAdapter struct {
 	// ModelName 用于带 model_name 标签的过滤。
 	// 一台 vLLM 进程可承载多个模型，不过滤会把别的模型的负载算到本实例头上。
+	//
+	// 只在 LabelFilters 为 nil（未显式配置口径）时生效。
 	ModelName func(inst registry.InstanceView) string
+
+	// LabelFilters 覆盖默认的标签过滤口径，来自 M0 的
+	// collector.metrics_label_filters（由采集器解析后注入）。
+	//
+	//   - nil（默认）：沿用历史口径——已知 backend_model 时按 model_name 精确过滤；
+	//   - 非 nil：完全按该 map 过滤；**空 map 表示显式不加任何标签过滤**。
+	//
+	// 为什么要能覆盖：把"标签必须完全相等"这个假设焊死在代码里，会让
+	// **标签值对不上**的后端（本地 Mock 的 model_name="mock" 对配置里的
+	// qwen2.5-14b-instruct）每一条样本都被静默筛掉，而任何一处配置都改不动它。
+	LabelFilters map[string]string
 }
 
 func (VLLMAdapter) Name() string { return "vllm" }
@@ -80,7 +94,52 @@ func (a VLLMAdapter) Scrape(_ context.Context, inst registry.InstanceView, body 
 	}
 	if v, ok := registry.ParsePrometheusMetric(body, "vllm:num_requests_waiting", filters); ok {
 		out.Waiting = registry.Some(int64(v))
+		// 同一个读数也是 decode 负载信号：vLLM 的 waiting 队列就是
+		// "还没被调度进 decode 批次"的请求。
+		//
+		// 它与 Waiting 同源是**事实**而不是设计失误，因此两者同时给非 0
+		// 权重等于把同一个物理量计入两次；M0 的样例配置把队列权重拆成
+		// queue + decode_queue 两项，就是为此留出的调节手段。
+		out.DecodeQueue = registry.Some(int64(v))
 	}
+
+	// 当前 decode 批次的待产出 Token 总数。
+	//
+	// 三种后端里只有 Mock 暴露它：vLLM 与 llama.cpp 实测都没有
+	// "当前正在生成的 Token 总数"这一类 gauge（见 docs/interfaces/collector.md
+	// 的 decode 字段表）。这里仍然解析，是为了让 M5 → M4 → M7 的
+	// decode_tokens 管道在本地**可被端到端验证**；真机上它自然是无效位，
+	// 调度按"不确定"处理，绝不会被 0 冒充成"没有在生成的 Token"。
+	if v, ok := registry.ParsePrometheusMetric(body, "vllm:num_decoding_tokens", filters); ok {
+		out.DecodingTokens = registry.Some(int64(v))
+	}
+
+	// KV Cache 使用率。vLLM 的 gpu_cache_usage_perc 本身就是 KV 占用率
+	// （新版改名为 kv_cache_usage_perc）；这里与 GPUUsage 读同一个量，
+	// 但名分不同：GPUUsage 回答"这块卡还有多少余量"，
+	// KVCacheUsage 回答"KV 还能装多少上下文"，调度上用途不同。
+	for _, name := range []string{
+		"vllm:kv_cache_usage_perc",
+		"vllm:gpu_cache_usage_perc",
+	} {
+		if v, ok := registry.ParsePrometheusMetric(body, name, filters); ok {
+			out.KVCacheUsage = registry.Some(v)
+			break
+		}
+	}
+
+	// 后端 TPOT：time_per_output_token_seconds 直方图的累计和与样本数。
+	//
+	// 只接受**成对**读数：单独的 _sum 或 _count 都换算不出每 Token 耗时。
+	// 区间增量由 M4 在连续两次有效采集之间计算（累计值本身没有时间维度，
+	// 且引擎重启会归零）。
+	if sum, ok := registry.ParsePrometheusMetric(body, "vllm:time_per_output_token_seconds_sum", filters); ok {
+		if cnt, cntOK := registry.ParsePrometheusMetric(body, "vllm:time_per_output_token_seconds_count", filters); cntOK {
+			out.TPOTSecondsSum = registry.Some(sum)
+			out.TPOTSampleCount = registry.Some(int64(cnt))
+		}
+	}
+
 	// 前缀缓存命中与查询 token 的累计数（同源计数器）。
 	//
 	// 与 llama.cpp 的 llamacpp:prompt_tokens_cached_total 是同一个信号：
@@ -103,15 +162,35 @@ func (a VLLMAdapter) Scrape(_ context.Context, inst registry.InstanceView, body 
 	}
 
 	if !hasAnyField(out) {
-		return out, fmt.Errorf("未解析到任何 vLLM 指标（检查后端是否暴露 vllm:* 指标）")
+		return out, fmt.Errorf(
+			"未解析到任何 vLLM 指标（%s；检查后端是否暴露 vllm:* 指标，"+
+				"以及标签值是否与过滤口径一致——两者不一致时每一条样本都会被筛掉，"+
+				"可用 collector.metrics_label_filters 覆盖口径）", describeLabelFilters(filters))
 	}
 	return out, nil
 }
 
-// labelFilters 返回 vLLM 指标的安全筛选条件。vLLM 为每项指标附加
-// model_name；一旦知道实例的后端模型名，就绝不能退回无标签读取，
-// 否则同一进程承载多个模型时会把其他模型的负载混进当前实例。
+// labelFilters 返回 vLLM 指标的安全筛选条件。两种口径，优先级从高到低：
+//
+//  1. **显式配置**（a.LabelFilters 非 nil，来自 collector.metrics_label_filters）：
+//     完全按配置过滤；空 map 表示显式不加任何标签过滤。
+//  2. **默认口径**（a.LabelFilters 为 nil）：实例已知 backend_model 时按
+//     model_name 精确过滤。vLLM 为每项指标附加 model_name；一旦知道实例的
+//     后端模型名，就绝不能退回无标签读取，否则同一进程承载多个模型时会把
+//     其他模型的负载混进当前实例。
+//
+// 默认口径与改动前逐字节一致（有回归测试守着）。
 func (a VLLMAdapter) labelFilters(inst registry.InstanceView) map[string]string {
+	if a.LabelFilters != nil {
+		if len(a.LabelFilters) == 0 {
+			return nil
+		}
+		out := make(map[string]string, len(a.LabelFilters))
+		for k, v := range a.LabelFilters {
+			out[k] = v
+		}
+		return out
+	}
 	if a.ModelName == nil {
 		return nil
 	}
@@ -121,18 +200,51 @@ func (a VLLMAdapter) labelFilters(inst registry.InstanceView) map[string]string 
 	return nil
 }
 
+// describeLabelFilters 把生效的标签过滤条件渲染成可读文本，供错误信息使用。
+//
+// 为什么错误信息里必须带上它：这条错误会以 metrics_scrape_failed 的形式
+// 出现在访问日志里。实测踩过的坑正是——后端 /metrics 明明有内容、指标名也
+// 对，只是 model_name 标签值与配置里的 backend_model 不一致，于是
+// **每一条样本都被筛掉**，而错误信息只说"未解析到任何 vLLM 指标"，
+// 排查者会去查后端暴露了什么，而不是查过滤口径。
+func describeLabelFilters(filters map[string]string) string {
+	if len(filters) == 0 {
+		return "当前未启用标签过滤"
+	}
+	keys := make([]string, 0, len(filters))
+	for k := range filters {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+filters[k])
+	}
+	return "当前标签过滤 " + strings.Join(parts, ",")
+}
+
 // ------------------------------------------------------------- llama.cpp
 
 // llama.cpp 的指标名（实测自 llama-server --metrics）。
 //
 // 注意前缀是 llamacpp: 而不是 llama_: 名字写错不会有任何报错，
 // 只会让所有字段静默变成"未知"，因此这里逐个列出并注明含义。
+//
+// 下面 8 个名字是在 llama.cpp b11050 的 `llama-server --metrics` 上
+// **逐个抓取确认存在**的（见本次改动的实测记录）；该版本**不暴露**
+// KV Cache 使用率与"当前生成 Token 总数"，因此 decode 负载里那两项
+// 在 llama.cpp 上恒为无效位——这是引擎能力问题，不是采集缺陷，
+// 应当在报告里单列，不要用 0 冒充。
 const (
 	llamaMetricRequestsProcessing = "llamacpp:requests_processing"        // gauge，正在处理的请求数
 	llamaMetricRequestsDeferred   = "llamacpp:requests_deferred"          // gauge，排队等待的请求数
 	llamaMetricPromptTokensPerSec = "llamacpp:prompt_tokens_seconds"      // gauge，prefill 吞吐 tokens/s
 	llamaMetricPredictedTokPerSec = "llamacpp:predicted_tokens_seconds"   // gauge，decode 吞吐 tokens/s
 	llamaMetricPromptCachedTotal  = "llamacpp:prompt_tokens_cached_total" // counter，前缀缓存命中的 token 累计数
+	// 下面两个是累计值，成对使用才能得到区间平均 TPOT：
+	// 累计生成耗时（秒） / 累计生成 Token 数。
+	llamaMetricPredictedSecondsTotal = "llamacpp:tokens_predicted_seconds_total" // counter，累计 decode 耗时（秒）
+	llamaMetricPredictedTokensTotal  = "llamacpp:tokens_predicted_total"         // counter，累计生成的 token 数
 )
 
 // LlamaCppAdapter 解析 llama.cpp llama-server 的 Prometheus 指标。
@@ -148,6 +260,9 @@ func (a LlamaCppAdapter) Scrape(_ context.Context, _ registry.InstanceView, body
 	}
 	if v, ok := registry.ParsePrometheusMetric(body, llamaMetricRequestsDeferred, nil); ok {
 		out.Waiting = registry.Some(int64(v))
+		// 同一个读数也是 decode 负载信号：requests_deferred 就是
+		// "因为槽位已满而排队等待"的请求（与 vLLM 的 waiting 队列同义）。
+		out.DecodeQueue = registry.Some(int64(v))
 	}
 	if v, ok := registry.ParsePrometheusMetric(body, llamaMetricPromptTokensPerSec, nil); ok {
 		out.PromptTokensPS = registry.Some(v)
@@ -157,6 +272,16 @@ func (a LlamaCppAdapter) Scrape(_ context.Context, _ registry.InstanceView, body
 	}
 	if v, ok := registry.ParsePrometheusMetric(body, llamaMetricPromptCachedTotal, nil); ok {
 		out.PrefixCachedTokens = registry.Some(int64(v))
+	}
+
+	// 后端 TPOT：累计生成耗时 / 累计生成 Token 数。
+	// llama.cpp 没有直方图，但这两个 counter 的区间增量同样给出
+	// "每输出 Token 平均耗时"，与 vLLM 的直方图口径一致（秒/token）。
+	if sec, ok := registry.ParsePrometheusMetric(body, llamaMetricPredictedSecondsTotal, nil); ok {
+		if tok, tokOK := registry.ParsePrometheusMetric(body, llamaMetricPredictedTokensTotal, nil); tokOK {
+			out.TPOTSecondsSum = registry.Some(sec)
+			out.TPOTSampleCount = registry.Some(int64(tok))
+		}
 	}
 
 	// GPUUsage 刻意留空：llama.cpp 不暴露 GPU 利用率。
@@ -362,7 +487,17 @@ func DetectAdapterName(body string) string {
 }
 
 // hasAnyField 判断一次解析是否至少产出了一个有效字段。
+//
+// 核心字段与 decode 负载字段都算：一个只暴露 decode 信号的引擎
+// （例如只提供 requests_deferred 的精简 exporter）不应该被报成
+// "一个字段都没解析到"——那会让采集器走进 MarkMetricsStale 分支，
+// 把本来可用的信号一起作废。
 func hasAnyField(m registry.BackendMetrics) bool {
-	v, _ := m.ValidFields()
-	return v > 0
+	if v, _ := m.ValidFields(); v > 0 {
+		return true
+	}
+	if d, _ := m.ValidDecodeFields(); d > 0 {
+		return true
+	}
+	return false
 }

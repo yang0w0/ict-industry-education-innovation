@@ -56,6 +56,17 @@
 docker compose -f deploy/docker-compose.yml up --build
 ```
 
+> ⚠️ **这条命令需要 L3 环境变量**：严格编排的网关用 `:?` 强制要求 7 个 `ROUTECACHE_L3_*`，
+> 缺任何一项 Compose 会在插值阶段直接失败（**不是**配置写错）。
+> 若只是要看看板、不需要语义缓存，用**评审编排**（L3 关闭，无需任何环境变量）：
+>
+> ```powershell
+> docker compose -f deploy/docker-compose.review.yml --profile monitoring up -d --build --wait
+> ```
+>
+> 注意两套编排的宿主端口不同：评审编排是网关 `18090`、Prometheus `19090`、Grafana `13000`；
+> 下文 4.x 小节列出的 `8080` / `9090` / `3000` 属于严格编排。
+
 等待 `gateway`、`prometheus`、`grafana` 处于运行状态后，在另一终端执行：
 
 ```powershell
@@ -76,7 +87,7 @@ docker compose -f deploy/docker-compose.yml --profile demo up
 
 该 profile 会先等待网关健康、复位演示状态，然后以 30 req/s、40 秒、50% 重复请求的轨迹执行压测。它使用并发 64、预热 8 秒、`max_tokens=48`、System Prompt 重复 30 次，适合现场快速展示缓存、QPS 与 TTFT 的动态变化。
 
-默认演示 API Key 是 `sk-docker-demo`，仅限本地容器演示。需要替换时，在启动前临时设置环境变量 `ROUTCACHE_API_KEY`，不要将真实 Key 写入 YAML、看板变量、截图或文档。
+默认演示 API Key 是 `sk-docker-demo`，仅限本地容器演示。需要替换时，在启动前临时设置环境变量 `ROUTECACHE_API_KEY`，不要将真实 Key 写入 YAML、看板变量、截图或文档。
 
 停止环境使用：
 

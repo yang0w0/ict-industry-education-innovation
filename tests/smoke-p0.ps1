@@ -214,12 +214,20 @@ Write-Host ("       TTFT={0:N0} ms  总时长={1:N0} ms  chunks={2}" -f $ttftMs,
 # --- 用例 8：加权轮询确实把流量分到了不同实例 ---
 Write-Host "`n[8] 选点：8 次请求应命中两个不同实例" -ForegroundColor Yellow
 $seen = @{}
+$dynamicRouting = $false
+$selectedOk = 0
 for ($i = 0; $i -lt 8; $i++) {
     $r = Post '/v1/chat/completions' $chatBody $authHeader
     $bid = Get-HeaderValue $r.headers 'X-Backend-Id'
+    if (Get-HeaderValue $r.headers 'X-Route-Strategy') { $dynamicRouting = $true }
+    if ($r.status -eq 200 -and $bid) { $selectedOk++ }
     if ($bid) { $seen[$bid] = ($seen[$bid] + 1) }
 }
-Check '流量分布到 2 个实例' ($seen.Keys.Count -eq 2) ("distribution=" + (($seen.GetEnumerator() | ForEach-Object { "$($_.Key):$($_.Value)" }) -join ', '))
+if ($dynamicRouting) {
+    Check '动态路由请求均成功且有实际选点' ($selectedOk -eq 8) "成功且有选点 $selectedOk / 8；动态策略不承诺均分异构实例"
+} else {
+    Check '轮询流量分布到 2 个实例' ($seen.Keys.Count -eq 2) ("distribution=" + (($seen.GetEnumerator() | ForEach-Object { "$($_.Key):$($_.Value)" }) -join ', '))
+}
 Write-Host ("       分布: " + (($seen.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', '))
 
 # --- 汇总 ---

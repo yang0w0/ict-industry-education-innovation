@@ -53,10 +53,20 @@ func (r *Registry) UpsertModel(mc config.ModelConfig) (added, updated int) {
 			if e.MaxContext > 0 {
 				maxCtx = e.MaxContext
 			}
-			changed := in.URL != e.URL || in.Weight != e.Weight || in.MaxCtx != maxCtx
+			revision := effectiveBackendRevision(mc)
+			identityChanged := in.Model != mc.Name || in.URL != e.URL ||
+				in.BackendModel != mc.BackendModel || in.Revision != revision
+			changed := identityChanged || in.Weight != e.Weight || in.MaxCtx != maxCtx
 			in.URL = e.URL
+			in.Model = mc.Name
+			in.BackendModel = mc.BackendModel
+			in.Revision = revision
 			in.Weight = e.Weight
 			in.MaxCtx = maxCtx
+			if identityChanged {
+				r.identityGeneration++
+				in.IdentityGeneration = r.identityGeneration
+			}
 			in.mu.Unlock()
 			// 全局 ID 索引也要跟着走（实例可能被改到另一个模型名下）。
 			r.byID[e.ID] = in
@@ -110,16 +120,38 @@ func (r *Registry) newInstance(e config.EndpointConfig, mc config.ModelConfig) *
 	if e.MaxContext > 0 {
 		maxCtx = e.MaxContext
 	}
+	r.identityGeneration++
 	return &Instance{
-		ID:      e.ID,
-		Model:   mc.Name,
-		URL:     e.URL,
-		Weight:  weight,
-		MaxCtx:  maxCtx,
-		healthy: true,
-		breaker: BreakerClosed,
-		signals: Signals{UpdatedAt: time.Now()},
+		ID:                 e.ID,
+		Model:              mc.Name,
+		URL:                e.URL,
+		BackendModel:       mc.BackendModel,
+		Revision:           effectiveBackendRevision(mc),
+		IdentityGeneration: r.identityGeneration,
+		Weight:             weight,
+		MaxCtx:             maxCtx,
+		healthy:            true,
+		breaker:            BreakerClosed,
+		// 长请求阈值随实例走：它与 ewmaAlpha 一样是"信号口径"参数，
+		// 必须在启动与运行时新增两条构造路径上取得同一个值，
+		// 否则同一个信号在不同实例上含义不同。
+		longOutputTokens: r.longOutputTokens,
+		// 瞬时 TPOT 的采样与窗口口径同样随实例走：它与 ewmaAlpha 一样是
+		// "信号口径"参数，必须在启动与运行时新增两条构造路径上取同一个值。
+		instantTPOTAlpha: r.instantTPOTAlpha,
+		tpotWindow:       r.tpotWindow,
+		// "块 → Token"的兜底折算系数同样随实例走（理由与上面两项相同：
+		// 它改变的是信号口径）。0 表示不做折算。
+		fallbackChunkTokens: r.fallbackChunkTokens,
+		signals:             Signals{UpdatedAt: time.Now()},
 	}
+}
+
+func effectiveBackendRevision(mc config.ModelConfig) string {
+	if mc.CacheRevision != "" {
+		return mc.CacheRevision
+	}
+	return mc.BackendModel
 }
 
 // RemoveModel 移除一个模型及其全部实例。返回被移除的实例数。

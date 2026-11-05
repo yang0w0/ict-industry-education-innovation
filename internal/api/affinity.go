@@ -1,7 +1,7 @@
 package api
 
 import (
-	"sync"
+	"crypto/sha256"
 
 	"maas-smart-gateway/internal/prefix"
 	"maas-smart-gateway/internal/routing"
@@ -14,17 +14,6 @@ import (
 // 这样 P3 之后若把目录换成 Redis 共享实现，调度器一行都不用改。
 type affinityProvider struct {
 	dir *prefix.Directory
-
-	// 每个请求计算一次前缀哈希并复用。
-	//
-	// 为什么需要缓存：调度器会对**每个候选实例**调用一次 Affinity，
-	// 也就是每个请求调用 N 次（N = 候选数）。若每次都重新规范化
-	// messages 并哈希，在候选多、提示词长时这个开销会明显出现在
-	// 关键路径上，直接冲击"未命中网关开销 P50 ≤10ms"的指标。
-	mu       sync.Mutex
-	hash     string
-	hashBody []byte
-	computed bool
 }
 
 // newAffinityProvider 创建适配器。
@@ -44,41 +33,66 @@ func (p *affinityProvider) Affinity(model, instanceID string, body []byte) float
 	return p.dir.Weight(hash, instanceID)
 }
 
-// prefixHash 计算并缓存本次请求的前缀哈希。
+// prefixHash 计算本次请求体的前缀哈希。
 //
-// 缓存键是**请求体本身**，而不是"每个请求只算一次"的假设。
-// 这一点很重要：适配器在并发请求间共享，若只用一个"算过没有"的标志，
-// 第二个请求会复用第一个请求的哈希，亲和度会完全算错——
-// 而且错得隐蔽，表现为"亲和偶尔生效"，极难归因。
-// 用请求体作比对键可以让缓存按内容自然失效，不需要显式重置。
+// 这里故意不加跨请求缓存。原先的单槽缓存用一把全局锁保住“上一份 body”，
+// 比较时还会把整段 body 转成 string。并发下不同请求会互相覆盖这个槽，
+// 于是每个候选都在同一把锁里重新规范化并哈希。16 个实例时，这条锁把
+// Pick 的 P50 拖到数秒，请求在进后端之前就排完了。
+// 一次决策只算一次哈希，由调度器把结果放进 scoreContext.AffinityKey。
 //
-// 空请求体直接返回空哈希且**不写缓存**：
-// 诊断接口（/debug/instances?explain=）会以 nil body 调用打分，
-// 若把它算出的"空前缀哈希"写进缓存，紧接着的真实请求就会读到它，
-// 导致亲和度全部变成 0——诊断行为本身破坏了被诊断的系统。
+// 空请求体直接返回空哈希：诊断接口会以 nil body 打分，不能把这次结果
+// 留给下一次真实请求。
 func (p *affinityProvider) prefixHash(body []byte) string {
 	if len(body) == 0 {
 		return ""
 	}
-
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if p.computed && string(p.hashBody) == string(body) {
-		return p.hash
+	key := sha256.Sum256(body)
+	normMemo.Lock()
+	if hash, ok := normMemo.prefixes[key]; ok {
+		normMemo.Unlock()
+		return hash
 	}
-
+	normMemo.Unlock()
 	normalized, err := normalizeMessages(body)
 	if err != nil {
 		// 无法规范化（messages 结构异常）：本次不做亲和。
-		// 不缓存失败结果，避免用一次异常影响后续正常请求。
 		return ""
 	}
+	hash := prefix.ExtractPrefix(normalized)
+	normMemo.Lock()
+	if _, active := normMemo.items[key]; active {
+		if normMemo.prefixes == nil {
+			normMemo.prefixes = make(map[[32]byte]string)
+		}
+		normMemo.prefixes[key] = hash
+	}
+	normMemo.Unlock()
+	return hash
+}
 
-	p.hash = prefix.ExtractPrefix(normalized)
-	p.hashBody = append(p.hashBody[:0], body...)
-	p.computed = true
-	return p.hash
+// AffinityFromKey 用已经算好的前缀哈希取亲和度，不再碰请求体。
+func (p *affinityProvider) AffinityFromKey(model, instanceID, prefixKey string) float64 {
+	if p == nil || p.dir == nil || prefixKey == "" {
+		return 0
+	}
+	return p.dir.Weight(prefixKey, instanceID)
+}
+
+// PrefixKey 实现 routing.PrefixKeyProvider（**M7 第 8 项方案的可选扩展**）。
+//
+// 调度器的"热点前缀份额上限 / 软归属"需要按**前缀**分组统计派发份额，
+// 而前缀哈希的定义在 M9（`ExtractPrefix`）、其入参规范化契约在 M8
+// （`NormalizeMessages`）。把哈希算在 M7 会与 M9 的定义漂移，因此由本适配器
+// ——唯一同时握有 M8 与 M9 的地方——把它暴露出去。
+//
+// 它**不改变** `Affinity` 的任何行为：同一个 `prefixHash` 缓存被两者共用，
+// 因此每个请求仍然只算一次规范化 + 哈希。
+func (p *affinityProvider) PrefixKey(body []byte) string {
+	if p == nil || p.dir == nil {
+		return ""
+	}
+	return p.prefixHash(body)
 }
 
 // Observe 在推理成功后记录亲和。
@@ -131,3 +145,8 @@ func (p *affinityProvider) Stats() prefix.Stats {
 
 // 编译期断言：适配器必须满足调度器的接口。
 var _ routing.AffinityProvider = (*affinityProvider)(nil)
+var _ routing.AffinityFromKey = (*affinityProvider)(nil)
+
+// 编译期断言：适配器必须满足调度器**可选**的前缀标识扩展（第 8 项方案的
+// 热点前缀治理依赖它；不实现时该层整体退化为不生效，而不是编译失败）。
+var _ routing.PrefixKeyProvider = (*affinityProvider)(nil)

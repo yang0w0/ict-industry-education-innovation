@@ -19,9 +19,11 @@ import (
 // 反之若先选点，缓存命中就白白做了一次无用的调度计算，还会因为
 // 在途计数的增减污染调度器看到的负载信号。
 type Orchestrator struct {
-	store  *MultiStore
-	policy Policy
-	flight *singleflight
+	store            *MultiStore
+	policy           Policy
+	flight           *singleflight
+	fanoutBudgetOnce sync.Once
+	fanoutBudget     *fanoutBudget
 
 	// l1 与 l2 单独持有，便于分层统计与分层 TTL 控制。
 	l1 Store
@@ -41,9 +43,23 @@ type Orchestrator struct {
 	stores         atomic.Int64
 	storeErrors    atomic.Int64
 	singleflightOK atomic.Int64
-	layerHits      [2]atomic.Int64 // 0=L1, 1=L2
-	l1Admissions   atomic.Int64
-	l1Rejected     atomic.Int64
+	// layerHits 的第 3 个槽是 MERGED：SingleFlight 等待者复用的结果。
+	//
+	// 为什么必须分开：改造前 waiter 分支同时加 hits 与 layerHits[1]（L2），
+	// 于是「合并命中」被记成了「L2 命中」——`/debug/cache` 的 L2 命中数被
+	// 合并数污染，而「该不该上 Redis」正是看这个数。这是口径缺陷，不是
+	// 显示问题。
+	layerHits    [3]atomic.Int64 // 0=L1, 1=L2, 2=MERGED
+	l1Admissions atomic.Int64
+	l1Rejected   atomic.Int64
+
+	// exactBackfillHits 是「L3 之前由 M8 自己复检发现精确层其实已命中」的次数。
+	// 它量化的是一个改造前完全不可见的缺陷类别：调用方在 Lookup 与 LookupSemantic
+	// 之间留下的时间窗里，同键可能已被并发的 leader 或另一副本写进 L1/L2。
+	exactBackfillHits atomic.Int64
+	// exactCheckSkipped 是无法重建精确键（NormalizedMessages 非法）而跳过前置
+	// 校验的次数。它不是失败：L3 仍受 7 重围栏约束；但它必须可见。
+	exactCheckSkipped atomic.Int64
 
 	// activeVersions 是按模型生效的版本围栏。版本切换后，旧请求即使
 	// 晚于新版本完成，也只能写它自己的旧命名空间，且会被此围栏拒绝
@@ -102,6 +118,16 @@ type Options struct {
 	L2Capacity int
 	// L2TTL 是 L2 生存时间。
 	L2TTL time.Duration
+	// L2PoolSize / L2MinIdleConns 是 Redis 连接池规模（仅 L2=redis 时生效）。
+	//
+	// 0 表示未配置，由 M8（store_redis.go）的兜底默认值接管。
+	L2PoolSize     int
+	L2MinIdleConns int
+	// L2DialTimeout / L2ReadTimeout 是 Redis 单次操作的上限（仅 L2=redis 时生效）。
+	//
+	// 0 表示未配置，由 M8（store_redis.go）的兜底默认值接管。
+	L2DialTimeout time.Duration
+	L2ReadTimeout time.Duration
 	// LockTTL 是跨副本领导者锁的租约时长（仅 L2=redis 时生效）。
 	//
 	// 取值的含义：持有者崩溃后，该键最多被阻塞这么久就能被其他副本接手。
@@ -147,10 +173,14 @@ func New(opts Options) (*Orchestrator, error) {
 	)
 	if opts.L2Driver == "redis" {
 		l2, err = NewRedisStore(RedisStoreOptions{
-			Addr:     opts.L2Addr,
-			Password: opts.L2Password,
-			DB:       opts.L2DB,
-			TTL:      opts.L2TTL,
+			Addr:         opts.L2Addr,
+			Password:     opts.L2Password,
+			DB:           opts.L2DB,
+			TTL:          opts.L2TTL,
+			DialTimeout:  opts.L2DialTimeout,
+			ReadTimeout:  opts.L2ReadTimeout,
+			PoolSize:     opts.L2PoolSize,
+			MinIdleConns: opts.L2MinIdleConns,
 		})
 	} else {
 		l2, err = NewL2Store(opts.L2Driver, opts.L2Addr, opts.L2Capacity, opts.L2TTL)
@@ -195,10 +225,22 @@ func (o *Orchestrator) Enabled() bool {
 	return o != nil && o.policy.Enabled
 }
 
+// SemanticEnabled reports whether the optional L3 was constructed. Shadow
+// mode also consumes semantic inputs; callers must not skip it.
+func (o *Orchestrator) SemanticEnabled() bool {
+	return o != nil && o.semantic != nil
+}
+
 // Policy 返回当前策略。
 func (o *Orchestrator) Policy() Policy { return o.policy }
 
 // Stats 是编排器的对外统计。
+//
+// 2026-09-26（L3 两阶段改造）**只新增字段、不修改既有字段的含义**：
+// `/debug/cache` 是 M11 直接透传这个结构的（见 docs/interfaces/api.md），
+// 改名或改语义会打断既有消费者与历史对比。唯一的例外是 `layer_hits`：
+// 它把「合并命中」从 L2 里拆了出去（见 Orchestrator.layerHits 的注释），
+// 因此 `layer_hits.L2` 的数值会**下降**，那是修正而不是回归。
 type Stats struct {
 	Enabled        bool             `json:"enabled"`
 	Lookups        int64            `json:"lookups"`
@@ -218,6 +260,35 @@ type Stats struct {
 	Invalidations  int64            `json:"l1_invalidations"`
 	StaleStores    int64            `json:"stale_store_rejected"`
 	Semantic       SemanticStats    `json:"semantic_l3"`
+
+	// Outcomes 把「一次缓存查询的结局」拆成互斥的七类（需求 7）。
+	// 它是**诊断口径**：只由 M8 累加，不注册任何 Prometheus 指标
+	// （指标名与标签属 M2；见 docs/interfaces/cache.md 的既有处置）。
+	Outcomes CacheOutcomes `json:"outcomes"`
+}
+
+// CacheOutcomes 是七个互斥结局的计数。
+//
+// 分类原则：**「判定为非命中」与「没有执行」必须分开**。
+// 把「没测到」混进「未命中」，会让一次依赖故障看起来像一次正常的缓存未命中。
+type CacheOutcomes struct {
+	// ExactL1 / ExactL2：精确层命中（按层拆开，不含量合并复用）。
+	ExactL1 int64 `json:"exact_hit_l1"`
+	ExactL2 int64 `json:"exact_hit_l2"`
+	// SemanticL3：语义层回放（仅 enforce）。
+	SemanticL3 int64 `json:"semantic_hit_l3"`
+	// Merged：SingleFlight 复用（既不是 L1/L2 读命中，也不是语义命中）。
+	Merged int64 `json:"singleflight_merged"`
+	// ExactBackfill：L3 查询前由 M8 复检发现的精确命中（含在 ExactL1/L2 里，
+	// 单独再记一次是为了让这个缺陷类别可见）。
+	ExactBackfill int64 `json:"exact_backfill"`
+	// SearchMiss：真的走完了判定链路、结论是未命中。
+	SearchMiss int64 `json:"search_miss"`
+	// Bypassed：门控或版本围栏拒绝。
+	Bypassed int64 `json:"bypassed"`
+	// NotExecuted：**没有执行 L3 决策**的次数（依赖熔断、预算不足、并发槽位
+	// 拿不到、shadow 抽样之外）。它是「没测到」的总入口，必须独立可见。
+	NotExecuted int64 `json:"l3_not_executed"`
 }
 
 // SemanticStats contains only counters and never prompts, answers, tenant
@@ -228,11 +299,87 @@ type SemanticStats struct {
 	Lookups          int64 `json:"lookups"`
 	Hits             int64 `json:"hits"`
 	ShadowCandidates int64 `json:"shadow_candidates"`
-	Stores           int64 `json:"stores"`
-	DroppedProfiles  int64 `json:"dropped_profiles"`
-	Failures         int64 `json:"failures"`
-	Timeouts         int64 `json:"timeouts"`
-	QueryP95MS       int64 `json:"query_p95_ms"`
+	// ShadowWouldHit counts shadow evaluations that satisfied every gate.  In
+	// shadow nothing is replayed, so this is the only way to measure what
+	// enforce would have done — and therefore the only way to compare a
+	// candidate judgment against the acceptance set without switching modes.
+	ShadowWouldHit  int64 `json:"shadow_would_hit"`
+	Stores          int64 `json:"stores"`
+	DroppedProfiles int64 `json:"dropped_profiles"`
+	Failures        int64 `json:"failures"`
+	Timeouts        int64 `json:"timeouts"`
+	// Rejections breaks "no L3 hit" down into one terminal reason per lookup.
+	// It stays inside M8's own Stats: the Prometheus namespace belongs to M2,
+	// and adding a metric name or label there is a cross-module change.
+	Rejections map[string]int64 `json:"rejections"`
+	QueryP95MS int64            `json:"query_p95_ms"`
+
+	// ---- L3 两阶段改造新增（只加不改）----
+	//
+	// Skips 是「没有执行 L3」的每一种原因。它与 Rejections 的区别是根本性的：
+	// Rejections 是**判定结论**（这一问不命中），Skips 是**没有判定**。
+	// 历史上最贵的一次事故正是这两者被混为一谈：后端没起来时响应里没有
+	// X-Cache-Layer，于是所有「必须不命中」的用例都被判成通过。
+	Skips SemanticSkips `json:"skips"`
+	// Stage 是分阶段计数与延迟。`query_p95_ms` 只有总量，无法回答
+	// 「27ms 花在哪一段」，所以每一段各自成环。
+	Stage SemanticStageStats `json:"stage"`
+	// Index 是第一阶段本地索引的状态（就绪、条目数、新鲜度）。
+	Index SemanticIndexStats `json:"stage1_index"`
+	// BreakerState 是 L3 依赖熔断的当前状态：0 闭、1 开。
+	BreakerState int `json:"breaker_state"`
+	// FalsePositives 是**可自证**的误命中次数：同一围栏、同一问题先被 L3 回放，
+	// 随后回源得到了不同的答案。它不需要任何外部标注（见 answerDrift）。
+	FalsePositives int64 `json:"false_positives"`
+	// FalsePositiveSamples 是上述事件的**脱敏**留档（只有哈希与分数）。
+	FalsePositiveSamples []SemanticSample `json:"false_positive_samples"`
+	// FalseNegativeSources 是潜在漏召回的确定性来源（逐一列出，不做合并）。
+	FalseNegativeSources map[string]int64 `json:"false_negative_sources"`
+}
+
+// SemanticSkips 是「没有执行 L3 决策」的计数。
+type SemanticSkips struct {
+	Budget          int64 `json:"budget"`           // 剩余 deadline 不足
+	Busy            int64 `json:"busy"`             // 并发槽位拿不到
+	BreakerOpen     int64 `json:"breaker_open"`     // 依赖熔断打开
+	ShadowUnsampled int64 `json:"shadow_unsampled"` // shadow 抽样之外
+	RepeatMiss      int64 `json:"repeat_miss"`      // 负缓存命中
+}
+
+// SemanticStageStats 是分阶段计数与有界延迟样本。
+//
+// **每一个 P95 都必须与它的样本数一起读。** p95Of 在样本环为空时返回 0，
+// 而 0ms 是一个"看起来最好"的值——只看 P95 会把「从来没有执行过这一段」
+// 读成「这一段快到 0ms」。这是本项目反复踩过的同一类缺陷（"没测到"被当成
+// "通过"），所以样本数在这里是 P95 的**必需附注**而不是可选诊断。
+type SemanticStageStats struct {
+	Stage1DefiniteMiss   int64 `json:"stage1_definite_miss"`
+	Stage1IndexCold      int64 `json:"stage1_index_cold"`
+	Stage1TooBroad       int64 `json:"stage1_too_broad"`
+	Stage1LocalBudget    int64 `json:"stage1_local_budget"`
+	Stage2Runs           int64 `json:"stage2_runs"`
+	Stage2Narrowed       int64 `json:"stage2_narrowed"`
+	Stage2Unnarrowed     int64 `json:"stage2_unnarrowed"`
+	SpeculationStarted   int64 `json:"speculation_started"`
+	SpeculationReused    int64 `json:"speculation_reused"`
+	SpeculationDiscarded int64 `json:"speculation_discarded"`
+	Stage1P95US          int64 `json:"stage1_p95_us"`
+	EmbedP95MS           int64 `json:"embed_p95_ms"`
+	VectorP95MS          int64 `json:"vector_p95_ms"`
+	RerankP95MS          int64 `json:"rerank_p95_ms"`
+	// 以下四个是对应 P95 的样本数。为 0 时该 P95 无意义（= 该阶段一次都没跑）。
+	Stage1Samples int64 `json:"stage1_samples"`
+	EmbedSamples  int64 `json:"embed_samples"`
+	VectorSamples int64 `json:"vector_samples"`
+	RerankSamples int64 `json:"rerank_samples"`
+}
+
+// SemanticIndexStats 是第一阶段本地索引的状态。
+type SemanticIndexStats struct {
+	Ready   bool  `json:"ready"`
+	Entries int   `json:"entries"`
+	Keys    int   `json:"keys"`
+	AgeMS   int64 `json:"age_ms"`
 }
 
 // Stats 返回运行统计。
@@ -245,6 +392,15 @@ func (o *Orchestrator) Stats() Stats {
 	rate := 0.0
 	if lookups > 0 {
 		rate = float64(hits) / float64(lookups)
+	}
+	// 「语义命中」与「没有执行 L3」各自取一次快照，供 Outcomes 合并。
+	var semanticHits, semanticNotExecuted int64
+	if o.semantic != nil {
+		s := o.semantic
+		semanticHits = s.hits.Load()
+		semanticNotExecuted = s.skips.budget.Load() + s.skips.busy.Load() +
+			s.skips.breakerOpen.Load() + s.skips.shadowUnsampled.Load() +
+			s.skips.repeatMiss.Load()
 	}
 	return Stats{
 		Enabled:        o.policy.Enabled,
@@ -259,8 +415,9 @@ func (o *Orchestrator) Stats() Stats {
 		L1Rejected:     o.l1Rejected.Load(),
 		HitRate:        rate,
 		LayerHits: map[string]int64{
-			"L1": o.layerHits[0].Load(),
-			"L2": o.layerHits[1].Load(),
+			"L1":     o.layerHits[0].Load(),
+			"L2":     o.layerHits[1].Load(),
+			"MERGED": o.layerHits[2].Load(),
 		},
 		L1:            o.l1.Stats(),
 		L2:            o.l2.Stats(),
@@ -268,6 +425,16 @@ func (o *Orchestrator) Stats() Stats {
 		Invalidations: o.invalidations.Load(),
 		StaleStores:   o.staleStores.Load(),
 		Semantic:      o.semanticStats(),
+		Outcomes: CacheOutcomes{
+			ExactL1:       o.layerHits[0].Load(),
+			ExactL2:       o.layerHits[1].Load(),
+			SemanticL3:    semanticHits,
+			Merged:        o.layerHits[2].Load(),
+			ExactBackfill: o.exactBackfillHits.Load(),
+			SearchMiss:    o.misses.Load(),
+			Bypassed:      o.bypassed.Load(),
+			NotExecuted:   semanticNotExecuted,
+		},
 	}
 }
 
@@ -276,7 +443,61 @@ func (o *Orchestrator) semanticStats() SemanticStats {
 		return SemanticStats{}
 	}
 	s := o.semantic
-	return SemanticStats{Enabled: true, Shadow: s.opts.Mode == "shadow", Lookups: s.lookups.Load(), Hits: s.hits.Load(), ShadowCandidates: s.shadows.Load(), Stores: s.stores.Load(), DroppedProfiles: s.dropped.Load(), Failures: s.failures.Load(), Timeouts: s.timeouts.Load(), QueryP95MS: s.latencyP95MS()}
+	s.stage.mu.Lock()
+	stage := SemanticStageStats{
+		Stage1DefiniteMiss:   s.stage.definiteMiss.Load(),
+		Stage1IndexCold:      s.stage.indexCold.Load(),
+		Stage1TooBroad:       s.stage.tooBroad.Load(),
+		Stage1LocalBudget:    s.stage.localBudget.Load(),
+		Stage2Runs:           s.stage.stage2Runs.Load(),
+		Stage2Narrowed:       s.stage.narrowed.Load(),
+		Stage2Unnarrowed:     s.stage.unnarrowed.Load(),
+		SpeculationStarted:   s.stage.speculationStarted.Load(),
+		SpeculationReused:    s.stage.speculationReused.Load(),
+		SpeculationDiscarded: s.stage.speculationDiscarded.Load(),
+		Stage1P95US:          p95Of(s.stage.stage1US),
+		EmbedP95MS:           p95Of(s.stage.embedMS),
+		VectorP95MS:          p95Of(s.stage.vectorMS),
+		RerankP95MS:          p95Of(s.stage.rerankMS),
+		Stage1Samples:        int64(len(s.stage.stage1US)),
+		EmbedSamples:         int64(len(s.stage.embedMS)),
+		VectorSamples:        int64(len(s.stage.vectorMS)),
+		RerankSamples:        int64(len(s.stage.rerankMS)),
+	}
+	s.stage.mu.Unlock()
+	idx := s.index.stats()
+	s.fpMu.Lock()
+	samples := append([]SemanticSample(nil), s.fpSamples...)
+	s.fpMu.Unlock()
+	skips := SemanticSkips{
+		Budget:          s.skips.budget.Load(),
+		Busy:            s.skips.busy.Load(),
+		BreakerOpen:     s.skips.breakerOpen.Load(),
+		ShadowUnsampled: s.skips.shadowUnsampled.Load(),
+		RepeatMiss:      s.skips.repeatMiss.Load(),
+	}
+	return SemanticStats{
+		Enabled: true, Shadow: s.opts.Mode == "shadow", Lookups: s.lookups.Load(), Hits: s.hits.Load(),
+		ShadowCandidates: s.shadows.Load(), ShadowWouldHit: s.wouldHits.Load(), Stores: s.stores.Load(),
+		DroppedProfiles: s.dropped.Load(), Failures: s.failures.Load(), Timeouts: s.timeouts.Load(),
+		Rejections: s.rejections.snapshot(), QueryP95MS: s.latencyP95MS(),
+		Skips: skips, Stage: stage,
+		Index:                SemanticIndexStats{Ready: idx.Ready, Entries: idx.Entries, Keys: idx.Keys, AgeMS: idx.AgeMS},
+		BreakerState:         s.breaker.state(time.Now()),
+		FalsePositives:       s.falsePositives.Load(),
+		FalsePositiveSamples: samples,
+		FalseNegativeSources: map[string]int64{
+			// 潜在漏召回的五种来源，逐一列出、不做合并：
+			// 漏召回只能被「知道从哪里漏」修掉。
+			"stage1_definite_miss": stage.Stage1DefiniteMiss,
+			"stage1_local_budget":  stage.Stage1LocalBudget,
+			"skip_budget":          skips.Budget,
+			"skip_busy":            skips.Busy,
+			"skip_breaker_open":    skips.BreakerOpen,
+			"skip_repeat_miss":     skips.RepeatMiss,
+			"dependency_failure":   s.failures.Load(),
+		},
+	}
 }
 
 // LookupResult 是一次缓存查询的结果。
@@ -372,21 +593,114 @@ func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, erro
 
 // LookupSemantic checks L3 after an exact miss. Dependency errors and budget
 // exhaustion are represented in the result and must be treated as a miss.
-func (o *Orchestrator) LookupSemantic(ctx context.Context, in SemanticInput) SemanticLookupResult {
+//
+// 与改造前的区别（需求 1）：调用方必须把**精确层的结果**传进来，M8 自己再复检
+// 一次 L1/L2，然后才允许进入 L3。理由不是不信任调用方，而是那段顺序在契约里
+// 只是**约定**，代码里没有任何东西保证它：
+//
+//   - `Lookup` 返回未命中之后、`LookupSemantic` 执行之前，同键的 SingleFlight
+//     leader 可能已经写好缓存（orchestrator.go 的 Complete → Store）；
+//   - 另一个网关副本也可能刚好把同一个键回填进共享 L2。
+//
+// 两种情况下 L3 都会**回放一个本可精确命中的答案**——绕过精确键的全部语义，
+// 而且这条路径在改造前没有任何计数器。现在它有自己的名字：exact_backfill。
+// 签名采用**可变参数**是刻意的：`exact` 只是省掉一次键重建，不改变语义
+// ——不传时 M8 会由 `in` 精确重建同一个键（见 buildKeyFromSemantic）。
+// 这样「L1/L2 先查」这个保证**不依赖任何调用方的配合**，既有调用方与既有
+// 单元测试一行都不用改；愿意传的调用方可以省掉那次 SHA-256。
+func (o *Orchestrator) LookupSemantic(ctx context.Context, in SemanticInput, exact ...LookupResult) SemanticLookupResult {
 	if o == nil || o.semantic == nil {
+		in.Diagnostic.Add("entry", map[string]any{"l3_executed": false, "reason": "l3_disabled_or_unavailable"})
+		in.Diagnostic.Add("final", map[string]any{"outcome": "MISS", "reason": "l3_disabled_or_unavailable"})
 		return SemanticLookupResult{}
 	}
-	return o.semantic.lookup(ctx, in)
+	if !o.policy.Enabled {
+		o.exactCheckSkipped.Add(1)
+		in.Diagnostic.Add("entry", map[string]any{"l3_executed": false, "reason": "cache_policy_disabled"})
+		in.Diagnostic.Add("final", map[string]any{"outcome": "MISS", "reason": "cache_policy_disabled"})
+		return SemanticLookupResult{Reason: "cache_policy_disabled"}
+	}
+	var prior LookupResult
+	if len(exact) > 0 {
+		prior = exact[0]
+	}
+	if promoted, ok := o.exactGate(in, prior); ok {
+		if promoted.Hit {
+			in.Diagnostic.Add("entry", map[string]any{"l3_executed": false, "reason": "exact_backfill", "exact_layer": promoted.Layer})
+			in.Diagnostic.Add("final", map[string]any{"outcome": "HIT", "reason": "exact_backfill"})
+		} else {
+			in.Diagnostic.Add("entry", map[string]any{"l3_executed": false, "reason": promoted.Stage1})
+			in.Diagnostic.Add("final", map[string]any{"outcome": "MISS", "reason": promoted.Stage1})
+		}
+		return promoted
+	}
+	return o.semantic.bindAmbiguousWriteback(in, o.semantic.lookup(ctx, in))
+}
+
+// exactGate 复检精确层。返回 ok=true 表示本次调用已经在精确层得到结论，
+// **不得**再进入 L3。
+func (o *Orchestrator) exactGate(in SemanticInput, exact LookupResult) (SemanticLookupResult, bool) {
+	// 调用方已经命中：直接按精确层返回。这不是错误路径，而是防御性分支。
+	if exact.Hit {
+		return SemanticLookupResult{Hit: true, Entry: exact.Entry, Layer: exact.Layer, Promoted: true}, true
+	}
+	key := exact.Key
+	if key.Hash == "" {
+		// 调用方没带键（例如离线验收直接构造 SemanticInput）：由 in 重建。
+		// 重建失败时**不**阻断 L3——L3 仍受 7 重围栏约束，不会因此变不安全；
+		// 但这条路径必须留下计数，否则「前置校验有没有生效」无法验证。
+		rebuilt, err := buildKeyFromSemantic(in)
+		if err != nil {
+			o.exactCheckSkipped.Add(1)
+			return SemanticLookupResult{}, false
+		}
+		key = rebuilt
+	}
+	if !o.isCurrentVersion(key) {
+		return SemanticLookupResult{Promoted: false, Stage1: "version_fence"}, true
+	}
+	storeKey := key.String()
+	for i, layer := range []Store{o.l1, o.l2} {
+		if e, ok := layer.Get(storeKey); ok {
+			o.exactBackfillHits.Add(1)
+			o.layerHits[i].Add(1)
+			o.hits.Add(1)
+			if i > 0 {
+				_ = o.admitL1(key, e)
+			}
+			return SemanticLookupResult{Hit: true, Entry: e, Layer: layer.Name(), Promoted: true}, true
+		}
+	}
+	return SemanticLookupResult{}, false
+}
+
+// buildKeyFromSemantic 由 L3 的输入重建精确缓存键。
+//
+// 它存在的唯一理由是让前置校验在调用方没传键时仍然成立。SemanticInput 与
+// KeyInput 的维度是逐一对应的（见 docs/interfaces/cache.md 的「不能因为 L3
+// 不构造精确键就漏掉 Extra」），因此这次重建是精确的，不是近似。
+func buildKeyFromSemantic(in SemanticInput) (Key, error) {
+	return BuildKey(KeyInput{
+		TenantID:           in.TenantID,
+		Model:              in.Model,
+		ModelRevision:      in.ModelRevision,
+		NormalizedMessages: in.NormalizedMessages,
+		Parameters:         in.Parameters,
+		Extra:              in.Extra,
+	})
 }
 
 // StoreSemantic queues Context Profile construction after a successful origin
 // response. Queue saturation is intentionally non-blocking: L3 must never add
 // backpressure to a model response.
-func (o *Orchestrator) StoreSemantic(in SemanticInput, value []byte, contentType string) {
+// Pass this request's final LookupSemantic result unchanged to opt into the
+// configured ambiguous-writeback policy. Missing or unbound results retain
+// legacy behavior; the exact L1/L2 Store path is independent.
+func (o *Orchestrator) StoreSemantic(in SemanticInput, value []byte, contentType string, lookup ...SemanticLookupResult) {
 	if o == nil || o.semantic == nil {
 		return
 	}
-	o.semantic.enqueue(in, value, contentType)
+	o.semantic.enqueue(in, value, contentType, lookup...)
 }
 
 // RunSemantic runs L3's bounded profile worker and exits with ctx.
@@ -394,6 +708,16 @@ func (o *Orchestrator) RunSemantic(ctx context.Context) {
 	if o != nil && o.semantic != nil {
 		o.semantic.run(ctx)
 	}
+}
+
+// RequestSemanticQuiesce stops new background units without canceling the
+// admitted unit. The RunSemantic caller owns the original goroutine's join and
+// must retain its context/dependencies until return, or force-cancel on timeout.
+func (o *Orchestrator) RequestSemanticQuiesce() SemanticQuiesceSnapshot {
+	if o == nil || o.semantic == nil {
+		return SemanticQuiesceSnapshot{}
+	}
+	return o.semantic.requestSemanticQuiesce()
 }
 
 // ProbeSemantic verifies that the configured L3 embedding, vector-store and
@@ -506,17 +830,26 @@ const (
 	// JoinNotApplicable 表示该请求不参与合并（不可缓存或缓存已命中），
 	// 调用方应按普通的未命中路径自行处理。
 	JoinNotApplicable
+	// JoinStoredHit is returned when a prior lookup missed but the exact entry
+	// became visible before a new flight could be installed.
+	JoinStoredHit
 )
 
 // JoinResult 是一次合并加入的结果。
 type JoinResult struct {
 	Status JoinStatus
+	Layer  string
+	// DeliveryMode is complete_replay unless JoinLive requested live fanout
+	// but this request could not subscribe because the flight/resource was not live.
+	DeliveryMode string
 	// Entry 仅在 JoinWaiter 时有值。
 	Entry *Entry
 	// Handle 仅在 JoinLeader 时非 nil。
 	Handle *JoinHandle
 	// Err 在合并过程中出错时非 nil。
 	Err error
+	// Subscription is set only by JoinLive for a live leader or waiter.
+	Subscription *LiveSubscription
 }
 
 // JoinHandle 是 leader 用于通知等待者的句柄。
@@ -553,6 +886,38 @@ func (h *JoinHandle) claimFinish() bool {
 	return h.finished.CompareAndSwap(false, true)
 }
 
+// Context is owned by the live flight and is canceled when its last subscriber
+// leaves. Non-live handles return a background context.
+func (h *JoinHandle) Context() context.Context {
+	if h == nil || h.orchestrator == nil {
+		return context.Background()
+	}
+	h.orchestrator.flight.mu.Lock()
+	c := h.orchestrator.flight.calls[h.storeKey]
+	if c != nil && c.live != nil {
+		ctx := c.live.ctx
+		h.orchestrator.flight.mu.Unlock()
+		return ctx
+	}
+	h.orchestrator.flight.mu.Unlock()
+	return context.Background()
+}
+
+// PublishSSE publishes one complete SSE event frame to live subscribers.
+func (h *JoinHandle) PublishSSE(frame []byte) bool {
+	if h == nil || h.orchestrator == nil {
+		return false
+	}
+	h.orchestrator.flight.mu.Lock()
+	c := h.orchestrator.flight.calls[h.storeKey]
+	var live *liveFanout
+	if c != nil {
+		live = c.live
+	}
+	h.orchestrator.flight.mu.Unlock()
+	return live != nil && live.publish(frame)
+}
+
 // Join 尝试把一个缓存未命中的请求并入已有调用。
 //
 // 这是防击穿（FR-09）在真实请求路径上的接入点。它与 GetOrCompute 的区别：
@@ -567,6 +932,26 @@ func (o *Orchestrator) Join(
 	key Key,
 	cacheable bool,
 ) (JoinResult, error) {
+	return o.join(ctx, key, cacheable, nil)
+}
+
+// JoinLive joins a bounded same-process SSE fanout. If the existing flight is
+// not live or has reached its limits it falls back to complete-result waiting.
+func (o *Orchestrator) JoinLive(ctx context.Context, key Key, cacheable bool, opts FanoutOptions) (JoinResult, error) {
+	if o == nil {
+		return JoinResult{Status: JoinNotApplicable}, nil
+	}
+	o.fanoutBudgetOnce.Do(func() { o.fanoutBudget = newFanoutBudget(opts.MaxTotalQueueBytes) })
+	opts.budget = o.fanoutBudget
+	return o.join(ctx, key, cacheable, &opts)
+}
+
+func (o *Orchestrator) join(
+	ctx context.Context,
+	key Key,
+	cacheable bool,
+	liveOpts *FanoutOptions,
+) (JoinResult, error) {
 	if o == nil || !o.policy.Enabled || !cacheable {
 		return JoinResult{Status: JoinNotApplicable}, nil
 	}
@@ -574,30 +959,33 @@ func (o *Orchestrator) Join(
 	storeKey := key.String()
 
 	o.flight.mu.Lock()
-	if c, ok := o.flight.calls[storeKey]; ok {
-		c.waiters++
-		o.flight.mu.Unlock()
+	c := o.flight.calls[storeKey]
+	o.flight.mu.Unlock()
+	if c != nil {
+		return o.followCall(ctx, c, liveOpts), nil
+	}
 
-		select {
-		case <-c.done:
-			if c.err != nil {
-				// leader 失败：本请求不跟随它的错误，交由上层自行处理，
-				// 避免"一个请求失败拖垮一整批等待者"。
-				return JoinResult{Status: JoinNotApplicable, Err: c.err}, nil
-			}
-			if c.result != nil {
-				o.hits.Add(1)
-				o.layerHits[1].Add(1) // 计入"合并命中"
-				o.singleflightOK.Add(1)
-				return JoinResult{Status: JoinWaiter, Entry: c.result}, nil
-			}
-			return JoinResult{Status: JoinNotApplicable}, nil
-		case <-ctx.Done():
-			o.flight.mu.Lock()
-			c.waiters--
-			o.flight.mu.Unlock()
-			return JoinResult{Status: JoinNotApplicable, Err: ctx.Err()}, nil
+	// Serialize only the same key while rechecking storage and installing a
+	// leader. This closes Lookup→Join without holding the global flight mutex
+	// across Redis or cache I/O.
+	unlockKey := o.flight.lockKey(storeKey)
+	defer unlockKey()
+	o.flight.mu.Lock()
+	c = o.flight.calls[storeKey]
+	o.flight.mu.Unlock()
+	if c != nil {
+		unlockKey()
+		return o.followCall(ctx, c, liveOpts), nil
+	}
+	if entry, layer, ok := o.lookupExactQuiet(storeKey); ok {
+		o.hits.Add(1)
+		if layer == "L1" {
+			o.layerHits[0].Add(1)
+		} else {
+			o.layerHits[1].Add(1)
+			_ = o.admitL1(key, entry)
 		}
+		return JoinResult{Status: JoinStoredHit, Entry: entry, Layer: layer}, nil
 	}
 	// **必须先解锁再去做跨副本操作。**
 	//
@@ -606,8 +994,6 @@ func (o *Orchestrator) Join(
 	// flight 表锁住，所有其它请求的 Join 全部阻塞。测试里表现为
 	// 整个测试挂死，生产上则是网关整体停摆。
 	// 锁的粒度必须只覆盖"读写 flight 表"这一小段。
-	o.flight.mu.Unlock()
-
 	// 本地没有进行中的调用。先尝试获取**跨副本**的领导权。
 	//
 	// 为什么需要这一步：进程内合并只能管住本副本。N 个副本同时收到同一个
@@ -629,7 +1015,7 @@ func (o *Orchestrator) Join(
 			// 别的副本在算 —— 等它把结果写进 L2。
 			if e, ok := o.waitForRemote(ctx, storeKey); ok {
 				o.hits.Add(1)
-				o.layerHits[1].Add(1)
+				o.layerHits[2].Add(1)
 				o.singleflightOK.Add(1)
 				o.crossReplicaMerged.Add(1)
 				return JoinResult{Status: JoinWaiter, Entry: e}, nil
@@ -641,6 +1027,17 @@ func (o *Orchestrator) Join(
 		}
 
 		// 成为 leader。释放锁的责任交给 JoinHandle。
+		if entry, layer, ok := o.lookupExactQuiet(storeKey); ok {
+			_ = o.lock.Release(context.Background(), storeKey, token)
+			o.hits.Add(1)
+			if layer == "L1" {
+				o.layerHits[0].Add(1)
+			} else {
+				o.layerHits[1].Add(1)
+				_ = o.admitL1(key, entry)
+			}
+			return JoinResult{Status: JoinStoredHit, Entry: entry, Layer: layer}, nil
+		}
 		o.flight.mu.Lock()
 		if _, exists := o.flight.calls[storeKey]; exists {
 			// 极小概率的本地竞态：等待期间本副本已有同 key 的 leader。
@@ -649,11 +1046,14 @@ func (o *Orchestrator) Join(
 			return JoinResult{Status: JoinNotApplicable}, nil
 		}
 		c := &call{done: make(chan struct{}), startedAt: time.Now()}
+		var sub *LiveSubscription
+		c.live, sub = o.newLiveFanoutLocked(liveOpts)
 		o.flight.calls[storeKey] = c
 		o.flight.mu.Unlock()
 
 		return JoinResult{
-			Status: JoinLeader,
+			Status:       JoinLeader,
+			DeliveryMode: deliveryMode(liveOpts, sub),
 			Handle: &JoinHandle{
 				orchestrator: o,
 				key:          key,
@@ -662,6 +1062,7 @@ func (o *Orchestrator) Join(
 				lockKey:      storeKey,
 				lockToken:    token,
 			},
+			Subscription: sub,
 		}, nil
 	}
 
@@ -674,19 +1075,107 @@ func (o *Orchestrator) Join(
 	// 触发 "sync: unlock of unlocked mutex" 致命错误——这类错误会直接
 	// 终止进程，而不是返回一个可以处理的 error。
 	o.flight.mu.Lock()
-	c := &call{done: make(chan struct{}), startedAt: time.Now()}
+	c = &call{done: make(chan struct{}), startedAt: time.Now()}
+	var sub *LiveSubscription
+	c.live, sub = o.newLiveFanoutLocked(liveOpts)
 	o.flight.calls[storeKey] = c
 	o.flight.mu.Unlock()
 
 	return JoinResult{
-		Status: JoinLeader,
+		Status:       JoinLeader,
+		DeliveryMode: deliveryMode(liveOpts, sub),
 		Handle: &JoinHandle{
 			orchestrator: o,
 			key:          key,
 			storeKey:     storeKey,
 			done:         c.done,
 		},
+		Subscription: sub,
 	}, nil
+}
+
+func (o *Orchestrator) newLiveFanoutLocked(opts *FanoutOptions) (*liveFanout, *LiveSubscription) {
+	if opts == nil {
+		return nil, nil
+	}
+	if opts.MaxActiveFlights > 0 {
+		active := 0
+		for _, c := range o.flight.calls {
+			if c.live != nil {
+				active++
+			}
+		}
+		if active >= opts.MaxActiveFlights {
+			return nil, nil
+		}
+	}
+	f := newLiveFanout(*opts)
+	sub, err := f.subscribe()
+	if err != nil {
+		return nil, nil
+	}
+	return f, sub
+}
+
+func deliveryMode(opts *FanoutOptions, sub *LiveSubscription) string {
+	if opts != nil {
+		if sub == nil {
+			return "fanout_bypassed"
+		}
+		return "live_fanout"
+	}
+	return "complete_replay"
+}
+
+func (o *Orchestrator) lookupExactQuiet(storeKey string) (*Entry, string, bool) {
+	if e, ok := o.l1.Get(storeKey); ok {
+		return e, "L1", true
+	}
+	if e, ok := o.l2.Get(storeKey); ok {
+		return e, "L2", true
+	}
+	return nil, "", false
+}
+
+func (o *Orchestrator) followCall(ctx context.Context, c *call, liveOpts *FanoutOptions) JoinResult {
+	o.flight.mu.Lock()
+	c.waiters++
+	if liveOpts != nil && c.live != nil {
+		if sub, err := c.live.subscribe(); err == nil {
+			o.flight.mu.Unlock()
+			o.hits.Add(1)
+			o.layerHits[2].Add(1)
+			o.singleflightOK.Add(1)
+			return JoinResult{Status: JoinWaiter, Subscription: sub, DeliveryMode: "live_fanout"}
+		} else {
+			o.flight.mu.Unlock()
+			return o.followComplete(ctx, c, "fanout_bypassed")
+		}
+	}
+	mode := deliveryMode(liveOpts, nil)
+	o.flight.mu.Unlock()
+	return o.followComplete(ctx, c, mode)
+}
+
+func (o *Orchestrator) followComplete(ctx context.Context, c *call, mode string) JoinResult {
+	select {
+	case <-c.done:
+		if c.err != nil {
+			return JoinResult{Status: JoinNotApplicable, Err: c.err, DeliveryMode: mode}
+		}
+		if c.result != nil {
+			o.hits.Add(1)
+			o.layerHits[2].Add(1)
+			o.singleflightOK.Add(1)
+			return JoinResult{Status: JoinWaiter, Entry: c.result, DeliveryMode: mode}
+		}
+		return JoinResult{Status: JoinNotApplicable, DeliveryMode: mode}
+	case <-ctx.Done():
+		o.flight.mu.Lock()
+		c.waiters--
+		o.flight.mu.Unlock()
+		return JoinResult{Status: JoinNotApplicable, Err: ctx.Err(), DeliveryMode: mode}
+	}
 }
 
 // waitForRemote 轮询 L2，等待另一个副本把结果写进来。
@@ -739,6 +1228,10 @@ func (h *JoinHandle) Complete(value []byte, contentType string, bypassOnly bool)
 
 	o := h.orchestrator
 
+	// Per-key serialization protects exact Store + call removal while unrelated
+	// keys remain able to join. The active call stays visible during Store.
+	unlockKey := o.flight.lockKey(h.storeKey)
+	defer unlockKey()
 	// 写入缓存。写失败不影响等待者拿到结果。
 	if !bypassOnly && len(value) > 0 {
 		if err := o.Store(h.key, value, contentType, false); err != nil {
@@ -756,11 +1249,39 @@ func (h *JoinHandle) Complete(value []byte, contentType string, bypassOnly bool)
 	o.flight.mu.Lock()
 	if c, ok := o.flight.calls[h.storeKey]; ok {
 		c.result = entry
+		if c.live != nil {
+			c.live.finish(nil)
+		}
 		delete(o.flight.calls, h.storeKey)
 		close(c.done)
 	}
 	o.flight.mu.Unlock()
 
+	h.releaseLock()
+}
+
+// CompleteUncacheable ends a fully delivered live stream without creating a
+// reusable Entry. Complete-replay waiters are released to retry because there
+// is no reconstructable response value; live subscribers can finish the frames
+// they already received. It is used for complete upstream streams that exceed
+// the cache collector limit or cannot be reconstructed into a cache payload.
+func (h *JoinHandle) CompleteUncacheable(err error) {
+	if h == nil || !h.claimFinish() {
+		return
+	}
+	o := h.orchestrator
+	unlockKey := o.flight.lockKey(h.storeKey)
+	defer unlockKey()
+	o.flight.mu.Lock()
+	if c, ok := o.flight.calls[h.storeKey]; ok {
+		c.err = err
+		if c.live != nil {
+			c.live.finish(nil)
+		}
+		delete(o.flight.calls, h.storeKey)
+		close(c.done)
+	}
+	o.flight.mu.Unlock()
 	h.releaseLock()
 }
 
@@ -778,6 +1299,9 @@ func (h *JoinHandle) Fail(err error) {
 	o.flight.mu.Lock()
 	if c, ok := o.flight.calls[h.storeKey]; ok {
 		c.err = err
+		if c.live != nil {
+			c.live.finish(err)
+		}
 		delete(o.flight.calls, h.storeKey)
 		close(c.done)
 	}
@@ -787,6 +1311,22 @@ func (h *JoinHandle) Fail(err error) {
 		tracef("join: leader 失败 key=%s err=%v", h.storeKey, err)
 	}
 	h.releaseLock()
+}
+
+// CancelFlights cancels all active live generations during gateway shutdown.
+// Complete-replay callers retain their existing shutdown semantics.
+func (o *Orchestrator) CancelFlights() {
+	if o == nil || o.flight == nil {
+		return
+	}
+	o.flight.mu.Lock()
+	for _, c := range o.flight.calls {
+		if c.live != nil {
+			c.live.finish(context.Canceled)
+			c.live.cancel()
+		}
+	}
+	o.flight.mu.Unlock()
 }
 
 // releaseLock 释放跨副本领导权。
@@ -905,6 +1445,8 @@ func (o *Orchestrator) Reset() {
 	o.l1Rejected.Store(0)
 	o.invalidations.Store(0)
 	o.staleStores.Store(0)
+	o.exactBackfillHits.Store(0)
+	o.exactCheckSkipped.Store(0)
 	if o.admission != nil {
 		o.admission.Reset()
 	}

@@ -1,4 +1,20 @@
-# RouteCache Gateway
+# AI智能语义缓存网关（RouteCache Gateway）
+
+桌面安装包、CPU 引擎和 L3 资源的下载、SHA256 及实际验证范围见[已验证候选交付](docs/desktop-acceptance/verified-delivery.md)。
+
+Windows 原生桌面验收候选与 Linux 安装包见[评委操作单](docs/desktop-acceptance/guides/judge-quickstart.md)、[本地模型接入](docs/desktop-acceptance/guides/local-models.md)和[实际验证状态](docs/desktop-acceptance/validation-status.json)。候选 `5c07abf` 的 Mock 桌面/安装、真实 CPU 本地模型和独立 L3 已分别通过同候选隔离 CI；正式 D/O、可选 HTTP connector 鉴权及真实部署的限制分别记录，不生成未经批准的性能 PASS。
+
+> 受测安装包和运行回执固定到 `5c07abf`，`970edd4` 仅为文档补充；本次 main 集成的验证须独立记录，不能将集成源码冒充已测候选包。WPF 控件渲染不代替物理屏幕、实际 OS 高 DPI 或人工交互验收，Windows/Linux 分别通过不代替真实双机部署验证。
+
+> 2026-11-01 21:31检查点：极限验收候选2已完成分页因素原生验证；24 RPS全MISS的O窗口有285个503，且监控/收尾证据不完整，候选整体未通过。全范围50%/30%仍未达成；分页Go overlay尚未合入默认实现，真实生成模型TPOT未验证。见[极限验收状态](docs/experiments/extreme-load-20261101.md)。
+
+> 2026-11-01：冻结 Mock 六面 v9 正式系列已完成（3/3 轮合格：P99 TTFT 降低 66.13%–66.93%；Mock 工作单位口径的 NEW 生成窗口 P99 降低 55.13%–55.45%；86808 条请求 0 失败、0 未派发，客户端并发上限 128）。并发上限依据原 v9 计划 `pd31/main/pdh901-plan.json` 的顶层 `concurrency=128` 与 `formal` 阶段 `concurrency=128`，不是实测同时在途数。真实 Embedding/Qdrant/Reranker 与 L3 来源由原资产绑定及独立原生来源审计确认，不由进程退出状态推断。结论仅限冻结 Mock 负载与 Mock 工作单位；真实生成模型性能尚未验证，极限容量和极限负载尚无通过结论；见[报告](docs/experiments/mock-performance-20261031-pd31.md)。
+
+> 2026-10-30：真实 Embedding/Qdrant/Reranker 的 [50/50 语义性能实验](docs/experiments/l3-semantic-performance-20261030.md)已执行小规模探针，因临时存储预算中止，正式六轮未运行；有真实 L3 命中，不能据此宣称 50/30 达标。
+
+> 2026-10-30：请求级分段观测、Accept 观测口径修正及有限复现见[运行时诊断](docs/experiments/gateway-runtime-diagnosis-20261030.md)和[复现报告](docs/experiments/gateway-runtime-reproduction-20261030.md)。当前仅做 Mock 验证；历史入口异常未复现，根因与 50% TTFT / 30% TPOT 目标仍未确认。
+
+> 2026-10-29：尾延迟任务的后续修复、60159条一分钟Mock请求及负结果见[修复与消融报告](docs/experiments/tail-fixes-20261029.md)。缓存交付TPOT与模型生成TPOT分别记录，不声明正式性能达标。
 
 > 赛题七「MaaS 平台的智能路由与多级缓存引擎设计」实现载体
 > 一个可独立部署、兼容 OpenAI API 的 MaaS 智能网关
@@ -39,9 +55,20 @@ RouteCache Gateway 位于业务调用方与大模型推理服务（vLLM / Tensor
 | **负载门控的亲和** | ✅ P3 | 亲和奖励被剩余容量缩放，不压倒负载保护 |
 | **Prometheus 指标** | ✅ P4 | 24 个指标家族，含 TTFT/TPOT 直方图可直接算 P99 |
 | **租户级限流** | ✅ P4 | QPS + 并发双维度，429 带 Retry-After，租户隔离 |
-| **对照压测** | ✅ P5 | 开环 60 req/s 下 P99 TTFT 降低 87.5%、P99 TPOT 降低 63.6%（多轮交替复现，零失败） |
+| **对照压测** | ✅ P5 | 开环 60 req/s 下多轮交替 A/B：零失败、零未完成、请求构成逐轮一致；**该轮次的收益数字已作废**（见下方「本表性能数字的时效性」） |
 | **Grafana 看板** | ✅ P4 | `deploy/grafana/dashboards/routecache-dashboard.json`（23 面板），compose 一键预装，无需手工导入 |
 | 语义缓存（L3 / ECHO-32） | ✅ | 精确未命中后执行证据约束检索；默认关闭，先 shadow 记录候选，验收后以 enforce 正式命中 |
+
+### 本表性能数字的时效性
+
+> 本表 `对照压测` 一行原先写的「P99 TTFT 降低 87.5% / P99 TPOT 降低 63.6%」
+> 取自**更早轮次**（开环 60 req/s、Mock 环境），**所用二进制与配置与本次交付版本不一致，
+> 已不可复现**，因此**已作废，不再是任何主张**，也不得用于赛题评分口径的对照。
+> 该轮次真正被验证的是「零失败、零未完成、请求构成逐轮一致」这一条流程结论。
+>
+> 本次交付版本的评分口径结论以交付包根目录的 `EVIDENCE-INDEX.md` 与 `DELIVERY-README.md`
+> 为准（直连 Baseline vs 网关优化，六面消融、三轮交替复现、比值分母取同轮同轨迹）。
+> 本文件其余章节的性能数字若与该口径冲突，**以交付包文档为准**。
 
 ### 决赛证据口径
 
@@ -297,6 +324,29 @@ maas-smart-gateway/
 └── tests/                冒烟、P1 调度、P2 缓存、并发防击穿、SDK 契约测试
 ```
 
+## 本仓库与交付材料仓库的关系
+
+本仓库**只是代码载体**。同一台机器上还有两个容易混淆的目录，关系如下：
+
+| 目录 | 是什么 | git | `.go` 源码 |
+|---|---|---|---|
+| `ict-industry-education-innovation-develop`（**本仓库**） | 赛题七的 Go 实现 | 是，分支 `ll` | 有 |
+| `ict-industry-education-innovation-tjs` | 交付材料仓库（报告、图表、实验记录、录屏脚本） | **不是** | **0 个** |
+| `maas-gateway` | 早期另一份实现，**不在交付包内** | — | 有 |
+
+- `tjs` 仓库的 `cmd/`、`internal/`、`services/` 只有 `.gitkeep` 占位目录，没有代码。
+  正式《性能分析报告》《答辩实验表》《实施方案》只存在于该仓库的 `docs/deliverables/`，
+  本仓库内不存在（见下文「已知限制」中对 `tools/documents/` 的说明）。
+- 两个仓库唯一的代码级交集是**单向移植**：本仓库的 `tools/documents/make_report_figures.py`
+  与 `make_result_figures.py` 由 `tjs` 仓库 `tools/documents/` 的同名脚本移植而来，
+  保留其美术层，数据源与图内容已按本仓库重写（见 `docs/interfaces/tooling.md` 的变更记录）。
+  除此之外本仓库不引用 `tjs` 的路径，`tjs` 也不引用本仓库的路径，两者没有构建依赖、不共享配置。
+- 交付包 `交付物/源码与部署.zip` 打包的是**本仓库**（289 个条目）加仓库外实验工具链
+  `tools/l3/`（2156 个条目），**不含** `maas-gateway`，也不含任何报告、PPT 或讲稿。
+- 引用 `tjs/docs/deliverables/requirements-coverage-v1.0.md` 时须注意：该文档的代码引用
+  按其 2026-09-23 的快照解析，约 77% 指向 `maas-gateway` 而不是本仓库。引用其结论前
+  先确认它说的是哪一份实现。
+
 ## 跨设备路径规则
 
 本仓库禁止把个人用户名、本机盘符、临时目录或某次克隆位置写入源码、脚本、配置和自动化定义。仓库内资源用可移植的仓库相对路径表示，运行时再基于已确定的项目根解析为绝对路径。换机器、换盘符后必须表现一致。
@@ -323,6 +373,30 @@ $env:MAAS_GATEWAY_PROJECT_ROOT = (Resolve-Path '<project-root>').Path
 配置样例（`config/config.example.yaml`）只放占位符，
 真实密钥与本机路径通过上面这些环境变量注入，绝不提交。
 
+## 评审一键启动（Docker，Mock 功能演示，L3 关闭）
+
+> **Mock 功能演示，L3 关闭。** 不需要真实模型上游、不需要 GPU、不需要向量库，
+> 也**不会下载任何 Embedding / Reranker 模型**。
+> 后端是 Mock 仿真服务，返回正文是**仿真输出**，响应耗时不是真实模型性能。
+
+```bash
+# 从仓库根执行：启动网关 + 两个对等 Mock + Redis，并等待健康检查通过
+docker compose -f deploy/docker-compose.review.yml up -d --build --wait
+
+# 最小验证（健康 / 鉴权 / 模型列表 / 非流式 / 流式 / 缓存命中证据）
+pwsh -File tests/review-smoke.ps1
+
+# 停止（只影响本项目 routecache-review 的资源）
+docker compose -f deploy/docker-compose.review.yml down -v
+```
+
+访问地址 <http://127.0.0.1:18090>，业务密钥 `sk-review-demo`，管理密钥 `sk-review-admin-only`
+（均为演示占位值）。完整说明（前置依赖、各入口 Mock 参数、显式 L3 路径）见
+[`deploy/README.md`](deploy/README.md)。
+
+**L3 语义缓存默认关闭**：默认入口命中的是 L1（进程内）+ L2（Redis）**精确**缓存，
+不是语义命中。需要 L3 时走 `deploy/README.md` 的显式 L3 入口（需联网下载两个模型）。
+
 ## 本地快速验证（无需 Docker、无需 Redis）
 
 这是本项目刻意的设计取舍：**网关默认零外部依赖即可完整运行**。
@@ -345,7 +419,11 @@ go build -o bin/mock-backend.exe maas-smart-gateway/services/mock-backend
 
 ```powershell
 # 对照实验必须让两个实例参数**完全一致**（否则动态调度会白捡便宜，
-# 测出的"提升"里混进"选得更聪明"）。用 deploy/start.ps1 会自动这样配。
+# 测出的"提升"里混进"选得更聪明"）。下面两条命令就是这样的配置。
+#
+# ⚠️ 别与 deploy/start.ps1 混为一谈：start.ps1 / start.sh 起的是**一快一慢**
+# （120/8 与 260/14）两个节点，用于观察调度器对慢节点的降权。
+# 要"两个同参数"的对照条件，就用下面这两条命令，或用容器评审入口。
 $common = @('-base-latency-ms','120','-tpot-ms','8','-queue-threshold','16',
             '-queue-slope-ms','30','-max-queue-delay-ms','800','-max-inflight','200',
             '-tpot-batch-threshold','6','-tpot-batch-slope','0.08',
@@ -365,8 +443,19 @@ $common = @('-base-latency-ms','120','-tpot-ms','8','-queue-threshold','16',
 ### 3. 启动网关
 
 ```powershell
+# config.dev.yaml 默认**开着 L3**（shadow 模式），本机没有语义缓存依赖时，
+# 网关会在监听前失败并打印「启动失败: L3 依赖就绪检查失败: L3 embedding readiness probe failed」。
+# 只看 Mock 功能演示，就用评审配置（L3 关闭、零外部依赖）：
 .\bin\gateway.exe -config config\config.dev.yaml
+
+$env:ROUTECACHE_REVIEW_MOCK_A_URL = 'http://127.0.0.1:9001'
+$env:ROUTECACHE_REVIEW_MOCK_B_URL = 'http://127.0.0.1:9002'
+$env:ROUTECACHE_REVIEW_L2_DRIVER = 'memory'   # 本机没有 Redis
+.\bin\gateway.exe -config config\config.review.yaml
 ```
+
+`deploy/start.ps1` / `start.sh` 会自动设置上面这三个变量，
+所以 `pwsh -File deploy/start.ps1 -Config config/config.review.yaml` 可以一条命令跑通。
 
 ### 4. 验证
 
@@ -413,7 +502,7 @@ pwsh -File tests\preliminary-benchmark.ps1 -Quick
 # 负载扫描：找出后端饱和拐点（图 4-1 的数据来源）
 pwsh -File tests\p5-loadcurve.ps1 -Rates "30,40,50,60,70" -Repeats 2 -Concurrency 160
 
-# 主对照：在饱和区做多轮交替 A/B（报告的 87.5% / 63.6% 来自这里）
+# 主对照：在饱和区做多轮交替 A/B（该轮次流程受控；收益数字已作废，见文件开头「本表性能数字的时效性」）
 pwsh -File tests\p5-benchmark.ps1 -Rate 60 -Rounds 3 -Concurrency 160
 
 # 归因消融：缓存 / 亲和各自贡献多少

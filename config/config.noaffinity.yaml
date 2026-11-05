@@ -62,6 +62,10 @@ breaker:
 collector:
   health_interval_ms: 3000  # 健康探测周期
   metrics_interval_ms: 5000 # 负载指标采集周期
+  # 标签过滤口径：本地 Mock（9001/9002/9003）暴露的标签是 model_name="mock"，
+  # 与本文件的 backend_model（qwen2.5-14b-instruct）不一致，而 M5 的默认口径
+  # 按 model_name = backend_model 精确过滤 ⇒ 样本被静默全筛掉。
+  metrics_label_filters: ["model_name=mock"]
 
 # ---- P3 前缀亲和（Prefix Cache 协同）----
 # 对应赛题原文点名的机制。推理层的 KV 复用由 vLLM 完成（需开启

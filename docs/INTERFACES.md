@@ -55,6 +55,8 @@
 | M14 | 压测与材料工具 | `tools/` | [tooling.md](./interfaces/tooling.md) | loadgen / 轮询基线 / 材料生成 |
 | M15 | 部署与运行 | `deploy/` | [deploy.md](./interfaces/deploy.md) | 镜像、编排、监控模板、一键启动 |
 | M16 | 测试与验证 | `tests/` | [tests.md](./interfaces/tests.md) | 冒烟、专项、压测、契约测试脚本 |
+| M17 | 独立验收管理 | `services/acceptance-manager/` | [acceptance-manager.md](./interfaces/acceptance-manager.md) | 鉴权、持久化、专属资源租约、调用已有 Go loadgen |
+| M18 | 原生桌面验收客户端 | `desktop/RouteCache.Desktop/` | [desktop-client.md](./interfaces/desktop-client.md) | WPF/MVVM，只调用 M17，不直接发送负载 |
 
 ### 非模块资源目录
 
@@ -160,6 +162,7 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | 新增一个配置项（含默认值语义） | [M0 config](./interfaces/config.md) | `internal/config/config.go`、相关 `config/*.yaml` |
 | 改配置校验规则或环境变量展开 | [M0 config](./interfaces/config.md) | `internal/config/config.go` |
 | 新增/调整访问日志字段 | [M11 api](./interfaces/api.md) | `internal/api/server.go`（`logAccess`）、`internal/api/observability.go` |
+| 增加 L3 请求级诊断轨迹 | [M11 api](./interfaces/api.md) + [M8 cache](./interfaces/cache.md) | `internal/api/server.go`、`internal/cache/semantic.go`；同步两份接口契约 |
 | 改日志级别或 JSON 输出格式 | [M1 accesslog](./interfaces/accesslog.md) | `internal/accesslog/accesslog.go` |
 | 新增或改名 Prometheus 指标/标签 | [M2 metrics](./interfaces/metrics.md) | `internal/metrics/metrics.go`；调用点见 M11；看板见 M15 |
 | 支持一种新的后端推理协议（非 OpenAI 兼容） | [M3 backend](./interfaces/backend.md) | `internal/backend/` |
@@ -172,6 +175,7 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | 调整调度权重或成本函数 | [M7 routing](./interfaces/routing.md) | `internal/routing/scheduler.go`；权重默认值仍在 M7 |
 | 新增一个硬过滤条件 | [M7 routing](./interfaces/routing.md) + [M4 registry](./interfaces/registry.md) | `internal/routing/scheduler.go` |
 | 改准入租约（并发预留）的语义 | [M7 routing](./interfaces/routing.md) | `internal/routing/scheduler.go` |
+| TTFT 首字排队模型（拆分 queue/prefill 并校准） | [M4 registry](./interfaces/registry.md) + [M7 routing](./interfaces/routing.md) + [M11 api](./interfaces/api.md) + [M13 mock-backend](./interfaces/mock-backend.md) | `internal/registry/`、`internal/routing/`、`internal/api/`、`services/mock-backend/`；接口先登记于四份契约 |
 | 改缓存键组成（加一个参与键的参数） | [M8 cache](./interfaces/cache.md) | `internal/cache/key.go` |
 | 改可缓存性门控规则（哪些请求不缓存） | [M8 cache](./interfaces/cache.md) | `internal/cache/policy.go` |
 | 换 L2 驱动或接 Redis | [M8 cache](./interfaces/cache.md) + [M0 config](./interfaces/config.md) | `internal/cache/store_redis.go`、`internal/cache/orchestrator.go` |
@@ -192,6 +196,8 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | 改镜像、编排、Grafana 看板 | [M15 deploy](./interfaces/deploy.md) | `deploy/` |
 | 新增或修改验证脚本 | [M16 tests](./interfaces/tests.md) | `tests/` |
 | 改 CI 校验项 | [M16 tests](./interfaces/tests.md) | `.github/workflows/` |
+| 桌面配置、原生图表、任务恢复与输入校验 | [M18 desktop-client](./interfaces/desktop-client.md) | `desktop/RouteCache.Desktop/` |
+| 独立任务管理、聚合、模型接入、专属 Mock 生命周期 | [M17 acceptance-manager](./interfaces/acceptance-manager.md) | `services/acceptance-manager/` |
 
 ### 需要跨模块改动时
 
@@ -282,6 +288,10 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | D9 | `cumulative_share_margin` 的 M0/M12 注释已改为与 M7 一致：缺省回落当前默认值 0（关闭）。 | M0 / M7 / M12 | 中 | **已修** |
 | D10 | HTTP 响应头、访问日志与 Prometheus 的 `cache_status` 标签现统一使用大写枚举值。 | M2 / M11 | 低 | **已修** |
 | **D11** | Mock 的代码默认值、本地启动脚本、Compose 与初赛压测已统一使用 `queue-threshold=16` / `max-inflight=200`。 | M13 / M14 / M15 / M16 | **高** | **已修** |
+| **D12** | 纯解码 TPOT 的窗口（M11，`internal/api/decode_observation.go`）曾被**双扣排队**：`decodeMS = GenMS − QueueWaitMS`，而 `GenMS`（末 Token 时刻 − 首 Token 时刻）本身就不含网关排队（后端自报窗口与 `GenMS` 吻合 0.02%）。两个后果都指向同一方向：① **分母系统性偏低**——一条实测样本的 TPOT 被低报 **3.04×**；② **"排队时长 ≥ 解码时长"的请求落进 `reason=gen_ms_le_0` 而整条退出卡尺**，于是**负载越高、被剔除的越多、剩下的 P95/P99 越"好看"**，这是一条与结论同向的幸存者偏差。修法是**结构上取消那次减法**（现为 `decodeMS := in.GenMS`，而 `GenMS` 本来就由首/末 Token 两个时刻**直接相减**得到），`QueueWaitMS` 字段与那次减法一并删除（`DecodeObservation` 的输入结构里已无排队字段）；于是偏差方向由"看不见的卡尺剔除"变成"看得见的计数"：退出卡尺的样本计入 `routecache_decode_observation_total{reason="gen_ms_le_0"}` 与 `{reason="completion_tokens_le_1"}`，且 `Valid=false` 的观测**也必须计数**。**由此对指标消费者产生一条报告义务（契约条款，不只是实现说明）**：任何引用 TPOT 分位的报告，都必须同时给出该面的**"剔除条数 / 总条数"**，而不是只给存活样本的分位数——被剔掉的是哪一类样本决定了 P99 的偏差方向，而幸存样本每一个都算得"对"，只看分位数无法判定。 | M11 / M2 | **高** | **已修** |
+| **D13** | `/debug/*` **只读视图**的鉴权口径与 `api.md` 路由表不一致：路由表把 `/debug/instances` / `/debug/cache` / `/debug/affinity` / `/debug/ratelimit` 写成「管理密钥」，**实测只读视图走业务密钥白名单**——用管理密钥调 `GET /debug/cache` 返回 401 `invalid_api_key`，用业务密钥返回 200。**边界必须写清，不能笼统说"所有 `/debug/*` 都用业务密钥"**：① 写操作（`POST /debug/cache?action=reset`、`POST /debug/instances?action=reset`）走 `authorizeAdmin`（管理密钥）；② `/debug/pprof/*` 同样走 `authorizeAdmin`（管理密钥）；③ `/admin/*` 与契约一致（管理密钥 200、业务密钥 403 `admin_forbidden`）。仓库自带的 `demo` profile 也用业务密钥调只读诊断面，说明该行为是既定的。**本轮只登记，未改 M11 实现**：改鉴权规则属 M11 改动，须单独决定（涉及只读诊断面是否收敛到管理密钥、以及既有调用方的兼容）。 | M11 / M16 | 中 | **未修（已登记）** |
+| **D14** | M7 `routing.input_isolation` 的 `supplemental` 说明曾表述为比较「等待池内节点」与「立即使用补充节点」的预计首字；当前实现先硬过滤达到并发上限的池内节点，池内无候选时直接回退补充节点，且 `expectedInputTTFT` 对仍有容量的节点不预测排队。现有 `TestLongInputUsesFastPoolUntilWaitIsWorse` 也明确断言满池时回退。因而不能依此宣称已实现满池等待与慢节点即时派发的比较；需要另行确定在线等待预测信号、取消和容量释放语义后处置。本轮只登记，未改变该行为。 | M7 | 中 | **未修（已登记）** |
+| **D15** | 双池在本池满载且池外节点因 `reject` 或保留槽限制被剔除时，`allAtCapacity` 曾漏判两种双池原因，导致返回 `ErrNoEndpoint` / 502，绕过队列；现将两者归入容量原因，真实健康或熔断故障仍保留故障语义。 | M7 | 中 | **已修** |
 
 > 本表保留已修项作为可追溯审计记录。后续改动仍须同步对应模块契约、部署资产与验证脚本。
 
@@ -298,6 +308,7 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 - D9：已修正误导性的默认值注释，保留经过消融确认的默认关闭行为。
 - D10：已统一 `cache_status` 的大小写口径为大写枚举。
 - D11：以 README/Compose 的 `16 / 200` 为唯一实验基准，同步代码默认值、本地启动器与初赛压测。
+- D12：`GenMS` 改为首/末 Token 时刻直接相减，删除 `QueueWaitMS` 与 `decodeMS = GenMS − QueueWaitMS`；回归由 `internal/api/projection_test.go` 的 `TestDecodeWindowDoesNotSubtractQueueWait`、`TestDecodeObservationInputHasNoQueueField`、`TestDecodeObservationIsTheOnlyTPOTSource`、`TestSingleTPOTComputationSite` 四项锁定（第 4 项机械扫描全仓生产源码，断言 TPOT 除法只剩一处）。判据是"同一条请求的 `tpot_pure_ms` 不再随 `queue_wait_ms` 变化"，而不是"分位数变大了"。
 
 ---
 
@@ -322,6 +333,8 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | M14 | 压测与材料工具 | [./interfaces/tooling.md](./interfaces/tooling.md) |
 | M15 | 部署与运行 | [./interfaces/deploy.md](./interfaces/deploy.md) |
 | M16 | 测试与验证 | [./interfaces/tests.md](./interfaces/tests.md) |
+| M17 | 独立验收管理 | [./interfaces/acceptance-manager.md](./interfaces/acceptance-manager.md) |
+| M18 | 原生桌面验收客户端 | [./interfaces/desktop-client.md](./interfaces/desktop-client.md) |
 
 ---
 

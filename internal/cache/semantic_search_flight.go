@@ -1,0 +1,247 @@
+package cache
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"math"
+	"sync"
+	"time"
+)
+
+// Only overlapping Qdrant retrievals are shared. Completed candidates and
+// answers are never memoized; each lookup still applies its own scoring gates.
+type semanticSearchFlights struct {
+	mu              sync.Mutex
+	generation      uint64
+	resetGeneration uint64
+	flights         map[semanticSearchFlightKey]*semanticSearchFlight
+	retired         map[*semanticSearchFlight]struct{}
+}
+
+type semanticSearchFlightKey struct {
+	digest     [sha256.Size]byte
+	generation uint64
+}
+
+type semanticSearchFlight struct {
+	done            chan struct{}
+	cancel          context.CancelFunc
+	waiters         int
+	result          semanticSearchOutcome
+	err             error
+	resetGeneration uint64
+}
+
+var errSemanticSearchRefresh = errors.New("semantic search metadata refreshed")
+
+func (f *semanticSearchFlights) resetEpoch() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.resetGeneration
+}
+
+func semanticQdrantSearchKey(store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string) [sha256.Size]byte {
+	digest := sha256.New()
+	for _, field := range []string{store.opts.Driver, store.opts.Address, store.opts.Collection, store.opts.APIKey,
+		q.TenantScope, q.ModelScope, q.RevisionScope, q.KnowledgeScope,
+		q.ConstraintScope, q.ExtraScope, q.PromptScope} {
+		writeSemanticRerankKey(digest, field)
+	}
+	// Question, evidence and history text are not part of this dense Qdrant
+	// request. Each caller uses its own text for subsequent scoring. Only the
+	// presence of history changes the payload projection sent to Qdrant.
+	var encoded [8]byte
+	for _, value := range []uint64{uint64(limit), uint64(store.timeout), uint64(len(vector)), uint64(len(ids))} {
+		binary.LittleEndian.PutUint64(encoded[:], value)
+		_, _ = digest.Write(encoded[:])
+	}
+	if q.Session == "" {
+		_, _ = digest.Write([]byte{0})
+	} else {
+		_, _ = digest.Write([]byte{1})
+	}
+	for _, value := range vector {
+		binary.LittleEndian.PutUint64(encoded[:], math.Float64bits(value))
+		_, _ = digest.Write(encoded[:])
+	}
+	for _, id := range ids {
+		writeSemanticRerankKey(digest, id)
+	}
+	var key [sha256.Size]byte
+	copy(key[:], digest.Sum(nil))
+	return key
+}
+
+func (f *semanticSearchFlights) run(ctx context.Context, opts SemanticOptions, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, admission ...semanticDependencyAdmission) (semanticSearchOutcome, error) {
+	if err := ctx.Err(); err != nil {
+		return semanticSearchOutcome{}, err
+	}
+	if opts.QueryBudget <= 0 || opts.Tuning.MaxConcurrentQueries <= 0 {
+		return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
+	}
+	digest := semanticQdrantSearchKey(store, q, vector, limit, ids)
+	capacity := opts.Tuning.MaxConcurrentQueries
+	if opts.VectorStore.SearchConcurrency > 0 {
+		// Warm retrieval chains already have this bounded admission capacity;
+		// keep their duplicate work shareable while waiting for vector workers.
+		capacity = max(capacity, opts.VectorStore.SearchConcurrency, opts.ProfileQueueCapacity)
+	}
+	f.mu.Lock()
+	key := semanticSearchFlightKey{digest: digest, generation: f.generation}
+	call := f.flights[key]
+	if call == nil && len(f.flights)+len(f.retired) >= capacity {
+		retiredFull := len(f.retired) > 0
+		f.mu.Unlock()
+		if retiredFull {
+			return semanticSearchOutcome{}, errSemanticDependencyBusy
+		}
+		return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
+	}
+	var workCtx context.Context
+	if call == nil {
+		var cancel context.CancelFunc
+		workCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), opts.QueryBudget)
+		call = &semanticSearchFlight{done: make(chan struct{}), cancel: cancel, resetGeneration: f.resetGeneration}
+		if f.flights == nil {
+			f.flights = make(map[semanticSearchFlightKey]*semanticSearchFlight)
+		}
+		f.flights[key] = call
+	}
+	call.waiters++
+	f.mu.Unlock()
+	if workCtx != nil {
+		// Keep the worker independent of caller-owned mutable input slices/maps.
+		q = cloneSemanticEntry(q)
+		vector = append([]float64(nil), vector...)
+		ids = append([]string(nil), ids...)
+		go f.work(workCtx, store, q, vector, limit, ids, key, call, opts.QueryBudget, admission...)
+	}
+	defer f.leave(key, call)
+	select {
+	case <-ctx.Done():
+		return semanticSearchOutcome{}, ctx.Err()
+	case <-call.done:
+		if err := ctx.Err(); err != nil {
+			return semanticSearchOutcome{}, err
+		}
+		f.mu.Lock()
+		current := key.generation == f.generation
+		reset := call.resetGeneration != f.resetGeneration
+		f.mu.Unlock()
+		if !current {
+			if !reset {
+				return semanticSearchOutcome{}, errSemanticSearchRefresh
+			}
+			return semanticSearchOutcome{}, context.Canceled
+		}
+		if call.err != nil {
+			return semanticSearchOutcome{}, call.err
+		}
+		return copySemanticSearchOutcome(call.result, q, time.Now()), nil
+	}
+}
+
+func (f *semanticSearchFlights) work(ctx context.Context, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, key semanticSearchFlightKey, call *semanticSearchFlight, budget time.Duration, admission ...semanticDependencyAdmission) {
+	defer call.cancel()
+	result, err := admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	err = semanticSharedBudgetError(ctx, err, budget, 0)
+	if key.generation != f.generation {
+		err = context.Canceled
+		if call.resetGeneration == f.resetGeneration {
+			err = errSemanticSearchRefresh
+		}
+	}
+	if f.flights[key] == call {
+		delete(f.flights, key)
+	}
+	delete(f.retired, call)
+	if err == nil {
+		call.result = result
+	}
+	call.err = err
+	close(call.done)
+}
+
+func (f *semanticSearchFlights) leave(key semanticSearchFlightKey, call *semanticSearchFlight) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	call.waiters--
+	if call.waiters == 0 {
+		if f.flights[key] == call {
+			delete(f.flights, key)
+		}
+		delete(f.retired, call)
+		call.cancel()
+	}
+}
+
+func (f *semanticSearchFlights) clear() {
+	f.invalidate(true)
+}
+
+func (f *semanticSearchFlights) refresh() {
+	f.invalidate(false)
+}
+
+// The caller passes only the independent background-index option. The same
+// retirement mechanism preserves generations, capacity and lifecycle cancel.
+func (f *semanticSearchFlights) refreshIndex(graceful bool) {
+	f.refreshProfile(graceful)
+}
+
+// Profile writes and index loads pass independent options. New callers use a new generation while
+// old workers retain their original deadline and remain cancelable by Reset,
+// force refresh, or the last departing caller. No retired result is published.
+func (f *semanticSearchFlights) refreshProfile(graceful bool) {
+	if !graceful {
+		f.refresh()
+		return
+	}
+	f.mu.Lock()
+	f.generation++
+	for _, call := range f.flights {
+		if f.retired == nil {
+			f.retired = make(map[*semanticSearchFlight]struct{})
+		}
+		f.retired[call] = struct{}{}
+	}
+	f.flights = nil
+	f.mu.Unlock()
+}
+
+func (f *semanticSearchFlights) invalidate(reset bool) {
+	f.mu.Lock()
+	f.generation++
+	if reset {
+		f.resetGeneration++
+	}
+	for _, call := range f.flights {
+		call.cancel()
+	}
+	for call := range f.retired {
+		call.cancel()
+	}
+	f.flights = nil
+	f.retired = nil
+	f.mu.Unlock()
+}
+
+func copySemanticSearchOutcome(result semanticSearchOutcome, q semanticEntry, now time.Time) semanticSearchOutcome {
+	copy := semanticSearchOutcome{FenceRejected: result.FenceRejected, ExpiredRejected: result.ExpiredRejected}
+	for _, entry := range result.Items {
+		if !entry.ExpiresAt.After(now) {
+			copy.ExpiredRejected++
+			continue
+		}
+		if !sameSemanticFence(q, entry) {
+			copy.FenceRejected++
+			continue
+		}
+		copy.Items = append(copy.Items, cloneSemanticEntry(entry))
+	}
+	return copy
+}

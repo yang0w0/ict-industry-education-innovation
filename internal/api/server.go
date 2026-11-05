@@ -209,6 +209,13 @@ func (s *Server) EnableScheduler(reg *registry.Registry, sched *routing.Schedule
 	s.reg = reg
 	s.sched = sched
 	s.breakers = breakers
+	if cfg := s.cfg.Load(); cfg != nil && cfg.Routing.HybridWait.ShadowProgress && reg != nil {
+		for _, view := range reg.AllInstances() {
+			if inst := reg.Get(view.ID); inst != nil {
+				inst.EnableWorkProgress(cfg.Routing.HybridWait.ShadowMaxTickets)
+			}
+		}
+	}
 }
 
 // Registry 返回注册中心（未启用时返回 nil）。
@@ -936,7 +943,33 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	decisionStarted := time.Now()
 	fields["gateway_decision_started_elapsed_ms"] = float64(decisionStarted.Sub(start).Microseconds()) / 1000
 	if s.sched != nil && s.reg != nil {
-		view, dec, l, err := s.sched.Pick(req.Model, body)
+		var fastOnly map[string]bool
+		var waitBudget time.Duration
+		if cfg != nil && cfg.Routing.HybridWait.Enabled {
+			fastOnly, waitBudget, _ = s.sched.PlanHybridWait(req.Model, body, nil, time.Duration(cfg.Routing.HybridWait.MaxWaitMS)*time.Millisecond)
+		}
+		if cfg != nil && cfg.Routing.HybridWait.ShadowProgress {
+			shadowFast, shadowBudget, planned := s.sched.PlanHybridWait(req.Model, body, nil, time.Duration(cfg.Routing.HybridWait.MaxWaitMS)*time.Millisecond)
+			if planned {
+				fields["shadow_wait_budget_ms"] = float64(shadowBudget) / float64(time.Millisecond)
+				fields["shadow_wait_signals"] = s.sched.HybridWaitSignals(req.Model, shadowFast)
+				fields["shadow_wait_progress"] = s.sched.HybridWaitProgress(req.Model, shadowFast)
+				fields["shadow_wait_observed_elapsed_ms"] = float64(time.Since(start).Microseconds()) / 1000
+			}
+		}
+		var view registry.InstanceView
+		var dec *routing.Decision
+		var l *routing.Lease
+		var err error
+		if fastOnly != nil {
+			view, dec, l, err = s.sched.PickExcluding(req.Model, body, fastOnly)
+			if err != nil && !errors.Is(err, routing.ErrAllAtCapacity) {
+				fastOnly, waitBudget = nil, 0
+				view, dec, l, err = s.sched.Pick(req.Model, body)
+			}
+		} else {
+			view, dec, l, err = s.sched.Pick(req.Model, body)
+		}
 		if err != nil {
 			if dec != nil {
 				fields["route_reject"] = summarizeRejections(dec)
@@ -972,7 +1005,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			// 不受"首 Token 之后不得重试"那条约束的管辖——那条约束管的是
 			// M11 的跨节点重试（见下方发送段）。
 			if errors.Is(err, routing.ErrAllAtCapacity) {
-				view, dec, l, err = s.awaitRedispatch(ctx, req.Model, body, dec, fields)
+				view, dec, l, err = s.awaitRedispatch(ctx, req.Model, body, dec, fields, fastOnly, waitBudget)
 			}
 		}
 		if err != nil {
@@ -1163,6 +1196,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if inst != nil {
+			if cfg != nil && cfg.Routing.HybridWait.ShadowProgress {
+				// Also covers instances added after startup; busy instances remain
+				// explicitly unavailable until they reach an idle boundary.
+				inst.EnableWorkProgress(cfg.Routing.HybridWait.ShadowMaxTickets)
+			}
 			// 登记在途请求，并把凭据记下来：panic 时由最外层的兜底释放，
 			// 正常路径由下面 5 处显式 doneMark() 标记收尾。
 			guard.start(inst)
@@ -1691,6 +1729,8 @@ func (s *Server) awaitRedispatch(
 	body []byte,
 	dec *routing.Decision,
 	fields map[string]any,
+	fastOnly map[string]bool,
+	waitBudget time.Duration,
 ) (registry.InstanceView, *routing.Decision, *routing.Lease, error) {
 	queue := s.sched.Queue()
 	if queue == nil || !queue.Enabled() {
@@ -1714,15 +1754,26 @@ func (s *Server) awaitRedispatch(
 	// 等待上限来自队列配置（铁律 6）。用**派生的** context 而不是改请求的
 	// context：排队超时只应该结束这次排队，不应该取消整个请求上下文——
 	// 后者会让调用方误以为是客户端离开。
-	qctx, cancel := context.WithTimeout(ctx, queue.MaxWait())
+	qctx, cancel := context.WithTimeoutCause(ctx, queue.MaxWait(), routing.ErrQueueWaitTimeout)
 	defer cancel()
 
 	start := time.Now()
 
 	// 唯一的入队点。回调就是 M7 既有的 `Pick`——**不新建第二套选点**。
-	out := queue.Enqueue(qctx, class, func() (registry.InstanceView, *routing.Decision, *routing.Lease, error) {
+	dispatch := func() (registry.InstanceView, *routing.Decision, *routing.Lease, error) {
 		return s.sched.Pick(model, body)
-	})
+	}
+	var out routing.EnqueueOutcome
+	if fastOnly != nil && waitBudget > 0 {
+		fields["hybrid_wait_budget_ms"] = float64(waitBudget) / float64(time.Millisecond)
+		fields["hybrid_wait_signals"] = s.sched.HybridWaitSignals(model, fastOnly)
+		fields["hybrid_wait_signals_elapsed_ms"] = float64(time.Since(start).Microseconds()) / 1000
+		out = queue.EnqueueHybrid(qctx, class, func() (registry.InstanceView, *routing.Decision, *routing.Lease, error) {
+			return s.sched.PickExcluding(model, body, fastOnly)
+		}, dispatch, waitBudget)
+	} else {
+		out = queue.Enqueue(qctx, class, dispatch)
+	}
 
 	waited := time.Since(start)
 	// 排队段的起止时刻：排队是 TTFT 里唯一可能长达秒级的一段，
@@ -1761,11 +1812,13 @@ func (s *Server) awaitRedispatch(
 		// 仍记 wait_timeout（M2 的原因是既有取值集合，不得新增），
 		// 但与"等满窗口"的区别由 queue_redispatch_attempts 表达。
 		reason = "wait_timeout"
-	case errors.Is(out.Err, context.DeadlineExceeded) || errors.Is(out.Err, routing.ErrQueueWaitTimeout):
+	case errors.Is(out.Err, routing.ErrQueueWaitTimeout):
 		reason = "wait_timeout"
 	case ctx.Err() != nil:
 		reason = "client_canceled"
 		err = ctx.Err()
+	case errors.Is(out.Err, context.DeadlineExceeded):
+		reason = "wait_timeout"
 	}
 	fields["queue_reject"] = reason
 	// 任何 503 都必须有明确的容量原因：这一列直接来自 M7 的准入判定，

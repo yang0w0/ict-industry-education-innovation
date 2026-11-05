@@ -22,6 +22,17 @@
 | `documents/` | 交付材料与报告生成 |
 | `structurecheck/` | 结构校验：总纲与模块接口文档的必需章节、源码边界声明头、agent 薄壳、Markdown 链接与锚点 |
 | `cache-hit-audit/` | 判定实验报告里的「NEW 误命中」是语义缓存缺陷，还是预热/计量输入池重叠导致的精确缓存命中。**只有 `cache_layer=L3` 才算语义误命中**；L2 命中来自精确键匹配 |
+| `resource-monitor/` | 独立采集整机 CPU、内存、输出盘、系统网络接口、整卡 GPU 与指定进程资源；不启动或停止被测进程 |
+
+资源采样示例（PID 和输出路径由运行者提供）：
+
+```powershell
+python tools/resource-monitor/monitor.py --output <绝对的新文件路径> --interval 2 --duration 620 --process gateway=<PID> --process loadgen=<PID>
+```
+
+先启动被测进程与采样器，确认 JSONL 已写出首行后再预热、发压；时长需覆盖最后一个请求完成。对稍后才启动的进程可用 `--process-file loadgen=<不存在的绝对 PID 文件路径>`，由协调脚本在进程启动后原子发布 PID；需核对进程实际采样覆盖，文件出现不等于已覆盖。`--gpu off` 可关闭显卡探测。GPU 为整卡观测，Mock 测试不能当作真实模型 GPU 性能；采样开销和缺失值的口径见 `docs/interfaces/tooling.md`。
+
+采样工具自测：`python -m unittest discover -s tools/resource-monitor -p 'test_*.py'`。
 
 ## 结构校验
 

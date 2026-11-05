@@ -93,6 +93,7 @@ Write-Host "`n################ 2/8 网关冒烟测试 ################" -Foregro
 $summary += [pscustomobject]@{ suite = 'smoke-p0.ps1'; ok = (Invoke-TestScript 'smoke-p0.ps1') }
 
 Write-Host "`n################ 3/8 P1 动态调度验证 ################" -ForegroundColor Cyan
+$summary += [pscustomobject]@{ suite = 'p1-routing-selftest.ps1'; ok = (Invoke-TestScript 'p1-routing-selftest.ps1') }
 $summary += [pscustomobject]@{ suite = 'p1-routing.ps1'; ok = (Invoke-TestScript 'p1-routing.ps1') }
 
 Write-Host "`n################ 4/8 P2 多级缓存验证 ################" -ForegroundColor Cyan

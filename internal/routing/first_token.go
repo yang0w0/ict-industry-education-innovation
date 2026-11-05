@@ -68,7 +68,6 @@ func firstTokenPreferred(sorted []ScoreBreakdown, epsilon float64) ScoreBreakdow
 
 // Probe only an idle, previously observed node outside the best latency band.
 // Pick caps this particular reservation at one, including concurrent selectors.
-// A stale slow estimate cannot attract a burst merely by decaying to the median.
 func firstTokenProbe(sorted []ScoreBreakdown, epsilon float64) (ScoreBreakdown, bool) {
 	limit := sorted[0].Cost + epsilon
 	var oldest ScoreBreakdown
@@ -83,4 +82,58 @@ func firstTokenProbe(sorted []ScoreBreakdown, epsilon float64) (ScoreBreakdown, 
 		}
 	}
 	return oldest, found
+}
+
+// An unobserved node must eventually receive a sample; otherwise median
+// imputation and stable ties can keep sending serial requests to one node.
+// The existing per-model probe claim limits both cold and stale exploration.
+func firstTokenColdProbe(sorted []ScoreBreakdown) (ScoreBreakdown, bool) {
+	observed := false
+	for _, candidate := range sorted {
+		if candidate.TTFTSignalValid {
+			observed = true
+			break
+		}
+	}
+	if !observed {
+		return ScoreBreakdown{}, false
+	}
+	for _, candidate := range sorted {
+		if !candidate.TTFTSignalValid && candidate.EffectiveInflight == 0 {
+			return candidate, true
+		}
+	}
+	return ScoreBreakdown{}, false
+}
+
+// claimFirstTokenProbe staggers stale-node probes per model using the existing
+// staleness window. The oldest stale candidate is still chosen each time, so
+// a continuously busy model cannot keep favoring the same slow node forever.
+// Expired entries are pruned on claims to avoid retaining old model names.
+func (s *Scheduler) claimFirstTokenProbe(model string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, last := range s.firstTokenProbes {
+		if now.Sub(last) >= stalenessFull {
+			delete(s.firstTokenProbes, key)
+		}
+	}
+	if _, exists := s.firstTokenProbes[model]; exists {
+		return false
+	}
+	if s.firstTokenProbes == nil {
+		s.firstTokenProbes = make(map[string]time.Time)
+	}
+	s.firstTokenProbes[model] = now
+	return true
+}
+
+// A failed atomic reservation did not actually dispatch a probe and must not
+// consume the model's probe interval. A stale claim cannot remove a newer one.
+func (s *Scheduler) releaseFirstTokenProbe(model string, claim time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if last, exists := s.firstTokenProbes[model]; exists && last.Equal(claim) {
+		delete(s.firstTokenProbes, model)
+	}
 }

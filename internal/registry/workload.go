@@ -114,6 +114,84 @@ type WorkTicket struct {
 	lastAt time.Time
 }
 
+// WorkProgressEntry is a last-published, non-identifying observation of one
+// in-flight ticket. Work is an estimate including prompt and output; reported
+// chunks are SSE increments and must not be interpreted as exact tokens.
+type WorkProgressEntry struct {
+	EstimatedWork   int64     `json:"estimated_work"`
+	OutstandingWork int64     `json:"outstanding_work"`
+	ReportedChunks  int64     `json:"reported_chunks"`
+	StartedAt       time.Time `json:"started_at"`
+	DecodeStartedAt time.Time `json:"decode_started_at"`
+	LastProgressAt  time.Time `json:"last_progress_at"`
+	Decoding        bool      `json:"decoding"`
+}
+
+type WorkProgressView struct {
+	Enabled       bool                `json:"enabled"`
+	Complete      bool                `json:"complete"`
+	Capacity      int                 `json:"capacity"`
+	ActiveTickets int64               `json:"active_tickets"`
+	CapturedAt    time.Time           `json:"captured_at"`
+	Tickets       []WorkProgressEntry `json:"tickets"`
+}
+
+type workProgressState struct {
+	capacity int
+	tickets  map[*WorkTicket]WorkProgressEntry
+}
+
+// EnableWorkProgress opts in only at an idle boundary. A full tracker never
+// silently claims complete coverage; changing capacity requires disabling it.
+func (in *Instance) EnableWorkProgress(capacity int) bool {
+	if in == nil || capacity <= 0 {
+		return false
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.workProgress != nil {
+		return in.workProgress.capacity == capacity
+	}
+	if in.activeWorkTickets != 0 || in.signals.Concurrency != 0 {
+		return false
+	}
+	in.workProgress = &workProgressState{capacity: capacity, tickets: make(map[*WorkTicket]WorkProgressEntry)}
+	return true
+}
+
+// DisableWorkProgress drops only optional diagnostic state; active work and
+// admission counters continue their original lifecycle.
+func (in *Instance) DisableWorkProgress() {
+	if in == nil {
+		return
+	}
+	in.mu.Lock()
+	in.workProgress = nil
+	in.mu.Unlock()
+}
+
+// WorkProgressSnapshot copies the last published facts under one instance
+// lock. Completion can race with the next sample; no finish time is predicted.
+func (in *Instance) WorkProgressSnapshot() WorkProgressView {
+	if in == nil {
+		return WorkProgressView{}
+	}
+	in.mu.RLock()
+	defer in.mu.RUnlock()
+	out := WorkProgressView{ActiveTickets: in.activeWorkTickets, CapturedAt: time.Now()}
+	if in.workProgress == nil {
+		return out
+	}
+	out.Enabled = true
+	out.Capacity = in.workProgress.capacity
+	out.Complete = int64(len(in.workProgress.tickets)) == in.activeWorkTickets && in.signals.Concurrency == in.activeWorkTickets
+	out.Tickets = make([]WorkProgressEntry, 0, len(in.workProgress.tickets))
+	for _, entry := range in.workProgress.tickets {
+		out.Tickets = append(out.Tickets, entry)
+	}
+	return out
+}
+
 // BeginWork 登记一次请求的预计 Token 工作量，返回可配对的凭据。
 //
 // expectedTokens 应取「prompt 估算 + 预计输出」。预计输出优先用请求里的
@@ -130,8 +208,13 @@ func (in *Instance) BeginWork(expectedTokens int64) *WorkTicket {
 	}
 	t := &WorkTicket{inst: in, expected: expectedTokens, outstanding: expectedTokens}
 	in.mu.Lock()
+	in.activeWorkTickets++
 	in.signals.TokensInflight += expectedTokens
-	in.signals.UpdatedAt = time.Now()
+	now := time.Now()
+	in.signals.UpdatedAt = now
+	if tracker := in.workProgress; tracker != nil && len(tracker.tickets) < tracker.capacity {
+		tracker.tickets[t] = WorkProgressEntry{EstimatedWork: expectedTokens, OutstandingWork: expectedTokens, StartedAt: now}
+	}
 	in.mu.Unlock()
 	return t
 }
@@ -151,11 +234,19 @@ func (t *WorkTicket) StartDecode() {
 	}
 	t.started = true
 	t.lastAt = time.Now()
+	startedAt := t.lastAt
 	t.mu.Unlock()
 
 	t.inst.mu.Lock()
 	t.inst.signals.ActiveDecode++
 	t.inst.signals.UpdatedAt = time.Now()
+	if tracker := t.inst.workProgress; tracker != nil {
+		if entry, ok := tracker.tickets[t]; ok {
+			entry.Decoding = true
+			entry.DecodeStartedAt = startedAt
+			tracker.tickets[t] = entry
+		}
+	}
 	t.inst.mu.Unlock()
 }
 
@@ -210,6 +301,14 @@ func (t *WorkTicket) Advance(generatedTokens int64) {
 
 	t.inst.mu.Lock()
 	t.inst.signals.TokensInflight += deltaOutstanding
+	if tracker := t.inst.workProgress; tracker != nil {
+		if entry, ok := tracker.tickets[t]; ok && generatedTokens > entry.ReportedChunks {
+			entry.ReportedChunks = generatedTokens
+			entry.OutstandingWork = newOutstanding
+			entry.LastProgressAt = now
+			tracker.tickets[t] = entry
+		}
+	}
 	if t.inst.signals.TokensInflight < 0 {
 		// 自愈：任何一条漏配对的路径都不应让总量变成负数——
 		// 负数会让"剩余工作量"看起来比真实值更小（更空闲），方向危险。
@@ -256,6 +355,12 @@ func (t *WorkTicket) Finish() {
 	t.mu.Unlock()
 
 	t.inst.mu.Lock()
+	if t.inst.activeWorkTickets > 0 {
+		t.inst.activeWorkTickets--
+	}
+	if tracker := t.inst.workProgress; tracker != nil {
+		delete(tracker.tickets, t)
+	}
 	t.inst.signals.TokensInflight -= outstanding
 	if t.inst.signals.TokensInflight < 0 {
 		t.inst.signals.TokensInflight = 0

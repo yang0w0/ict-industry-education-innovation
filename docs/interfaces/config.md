@@ -21,6 +21,14 @@
 
 ## 对外接口
 
+2026-11-04：`routing.hybrid_wait.enabled` 缺省 `false`，`max_wait_ms` 缺省 `0`；关闭时不改变选路。启用时必须为 `first_token` 策略并启用 `routing.queue`，`max_wait_ms` 必须为正且严格小于队列生效等待上限（未配置时为 2000ms），给回退留时间；负值无论开关均拒绝。由 M11 从传入的 `config.Config` 读取并逐请求交给 M7，避免额外的 M12 配置映射；实现和跨模块行为以 M7/M11 契约及测试为准。示例保持关闭，实际预算由操作者配置，不内置评测负载值。
+
+该开关为实验性能力，尚未证明目标负载下 TTFT、TPOT、排队和资源指标同时不恶化；只在受控对照中按实际部署参数验证，不能默认视为性能优化。
+
+2026-11-05：`routing.hybrid_wait.shadow_progress` 为默认 `false` 的独立影子观测开关。为保证影子验证不改变选路，不得与 `enabled: true` 同时开启。启用影子时同样要求 `first_token`、启用队列以及正的 `max_wait_ms` 小于队列总上限；该数值仅定义要评估的假设等待预算，不使真实请求等待。M11 从 `config.Config` 读取并启用 M4 的进度事实采集，M7 只记录影子证据、不改变请求选点或 HTTP 行为。进度以已报告的输出块计数为单位，不等同于真实 token；性能效果尚需对照验证。
+
+`routing.hybrid_wait.shadow_max_tickets` 是每实例追踪在途凭据的容量，缺省 0；影子开启时必须明确配置为正，负数无论开关状态均拒绝。超过容量必须标记样本不完整，不得把缺失凭据当成无在途工作，也不得扩大为无界分配。
+
 2026-10-29 新增 upstream.max_concurrent_dials（非负，0保留旧行为）；独立限制并发建连，消费模块M3/M12。尾延迟示例显式16；活动连接容量仍由max_conns_per_host决定。
 
 2026-10-29变更记录：`routing.strategy`新增显式值`first_token`，消费模块M7；缺省仍为`weighted_cost`。以近期观测TTFT作为毫秒排序成本，`tie_epsilon`在该策略下是相对最佳TTFT的比例；未知观测回退中位数/`ttft_normalize_ms`。复用既有容量、队列与释放事件，不新增阈值字段。示例见`config/config.first-token.example.yaml`。不与仅供weighted_cost/service_curve的prediction_guard混用。
@@ -656,6 +664,10 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
 越界时应怎么办：如果发现需要一个 M0 没有的配置项，走铁律 4——在本文档「变更记录」登记需求，由 M0 增字段；不要在业务模块里硬编码，也不要新建一个旁路配置文件。
 
 ## 变更记录
+
+2026-11-04：新增默认关闭的 `routing.hybrid_wait` 及等待预算校验；示例保持关闭，M11 逐请求传递预算给 M7。
+
+2026-11-05：增加默认关闭、与实际有限等待互斥的 `routing.hybrid_wait.shadow_progress` 及每实例有界容量 `shadow_max_tickets`，只允许影子验证，不改变选路。
 
 2026-11-01：新增 `cache.l3.suppress_ambiguous_writeback` 布尔契约及 M12 原样映射，缺省 `false`；仅抑制本请求最终 enforce low_margin MISS 的新语义写回入队。
 

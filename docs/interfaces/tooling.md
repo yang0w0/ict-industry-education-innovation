@@ -22,6 +22,7 @@
 | `tools/semantic-eval/`（含 `main_test.go`） | ✅ 本模块（ECHO-32 黑盒验收器）。**补登记于 2026-09-25**：首次编写时漏列，它自 2026-09-23 起就属本模块 |
 | `tools/prediction-diagnostic/` | ✅ 本模块（固定后端服务曲线校准诊断；只调用 loadgen 与本地 Gateway/Mock，不 import `internal/*`） |
 | `tools/cache-hit-audit/` | ✅ 本模块（缓存命中归因：区分 L3 语义误命中与 L2 精确命中，并核对 NEW 命中是否源于预热/计量输入池重叠；只读实验产物，不 import `internal/*`） |
+| `tools/resource-monitor/` | ✅ 本模块（独立只读 CPU、内存、磁盘、GPU 与指定进程资源采样，不控制被测进程） |
 | `experiments/` | ⚠️ 仅存放冻结输入、原始诊断日志和派生报告；工具写入自己的 run 子目录，不覆盖其他轮次或失败结果 |
 | `tools/structurecheck/`（含 `main_test.go`） | ✅ 本模块（治理工具，不是压测工具） |
 | `tools/README.md` | ✅ 本模块（模块说明与边界声明） |
@@ -35,6 +36,18 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+### 独立资源采样 `tools/resource-monitor/monitor.py`（2026-11-04）
+
+使用 Python 标准库；支持 Windows 和 Linux，`--output` 必须是不存在的绝对文件路径，`--interval` 和 `--duration` 均为必填的正秒数。`--process LABEL=PID` 可重复，用于已启动的进程；`--process-file LABEL=绝对路径` 可重复，用于稍后启动的进程，启动采样器时该 PID 文件必须不存在，协调脚本在进程启动后以原子方式发布仅含十进制 PID 的普通文件。标签在两种参数之间必须唯一，仅允许 ASCII 字母、数字、点、下划线和短横线；PID 必须是操作者有权观测的进程。PID 文件未出现或内容无效时分别记录 `pid_file_pending` / `pid_file_invalid`；首次读取有效 PID 后绑定该身份，不再跟随文件变化。`--gpu auto` 为缺省，调用本机 `nvidia-smi`；`--gpu off` 不探测 GPU。
+
+采样文件写出首行后再预热与发压，并确保采样覆盖最终请求完成；命令只观察，不创建、停止或重启被测进程。PID 文件只帮助采样器先行启动，进程启动到首次识别之间仍可能有一个采样间隔的空档；必须独立核对每个关键进程的实际采样覆盖，不能把 `pending` 当成资源为 0。
+
+每行 schema 为 `routecache_resource_sample_v1`：墙钟 Unix 纳秒、单调 elapsed、采样自身耗时、CPU 型号和逻辑核数、整机 CPU 百分比、物理内存总量/可用量、输出盘总量/空闲量；指定进程的 PID、累计 CPU、单逻辑核百分比、工作集、Windows 私有提交量以及可用的累计 I/O 字节；GPU 的型号、驱动、整卡利用率、显存、功耗和温度。首个 CPU 百分比无前值，保持 `null`。进程不可访问、首次采样已不存在或 PID 被复用时标记原因，不采样新身份；不记录命令行、请求、密钥或提示词。GPU 缺失或某字段不可用保持 `unavailable` / `null`，不能写成 0。GPU 数据为**整卡**采样，不证明某一进程使用了 GPU；Mock 不代表真实模型的 GPU 利用率。I/O 累计值来自各操作系统原生口径，Linux 是 `/proc/<pid>/io` 的存储读写字节；不得把它当作网络流量，也不得跨系统直接比较。
+
+`network` 记录系统接口级累计收发字节与相邻样本的每秒速率，Linux 使用 `/proc/net/dev`，Windows 使用 `GetIfTable` 的 32 位计数；计数回绕或重置、接口集合变化、无前值时汇总速率为 `null`。保留每个接口的独立读数，接口总和可能重复计入虚拟网卡或协议栈流量，不能视为物理网卡吞吐；操作系统可能不提供环回接口的有效字节数，不得因此推断本机 HTTP 无流量。本接口不采集逐进程网络流量。
+
+样本是离散观测，不能证明采样间隔内无峰值；`sampling_duration_ns` 表示采集阶段耗时，不包含随后序列化和写盘，正式对照两面需相同采样设置并将开销计入实测。每行携带 `target_duration_ns`、`sampling_end_elapsed_ns` 和 `completed`：正常采满目标时长的最后一行 `completed=true`；仍须同时检查进程退出码、JSONL 完整性以及采样时间是否覆盖预热与全部计量请求，不能单凭该标记认证覆盖。该工具不采集逐进程 GPU 和逐进程网络流量，也不汇总 TTFT、TPOT、吞吐、队列或缓存命中：性能指标仍须由 loadgen 原始 CSV 与网关指标独立核对。Linux `/proc` 解析有固定样例测试，本轮尚未在 Linux 真机执行硬件采样验证。
 
 ### 独立桌面验收观测适配（0.2.0 candidate，2026-11-02）
 
@@ -940,6 +953,10 @@ loadgen 既有闭环 worker/shard 支持 300，无需提高 gateway/Mock 承载�
 越界时应怎么办：需要新的压测场景 → 优先用现有参数组合表达（`-prefix-pool`、`-system-prompt-repeats`、`-dataset-size`、`-length-mix` + `-length-config`）；确实需要新能力时在本文档「变更记录」登记。**若新能力会改变 CSV 列**，必须同步更新 `tests/` 里所有解析 CSV 的脚本。需要给结构校验加新检查项 → 在 `main.go` 里加，并同步本文件、总纲与 `main_test.go`。
 
 ## 变更记录
+
+- 2026-11-04：资源采样增加系统接口级网络计数与速率；明确计数回绕、接口变化、虚拟网卡重复计量和环回数据缺失的限制。
+
+2026-11-04：新增独立、只读的资源采样工具及单元测试；支持由新建 PID 文件延迟绑定指定进程；不改变网关、loadgen 计时、缓存或请求语义。
 
 2026-11-02：独立验收候选新增默认关闭的 `-token-observation-profile visible-logprobs-bytes-v1`，以 usage 与真实生成 token bytes/hash 一致性提供条件 TPOT，明确接收分块估算及不可用原因；未知模型/Mock 不解锁，旧 CSV/summary 候选不能冒称新证明。增加 300-worker HTTP 区间/分片与 token 负例测试源码；正式压测原目录与冻结协议不改，执行证据以相应隔离 CI 回执为准。
 

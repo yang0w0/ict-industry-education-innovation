@@ -97,13 +97,15 @@ func TestNewSignalsDoNotAffectPickWhenStrategyOff(t *testing.T) {
 	pick := func(withWorkload bool) (string, float64, []ScoreBreakdown) {
 		reg := buildRegistry(t, 32768, "e1", "e2")
 		// 让两个实例之间有明确的成本差，排除 tie-break 的随机性。
-		setGPU(reg, "e1", 0.9)
-		setGPU(reg, "e2", 0.1)
 		for _, v := range reg.Instances("m1") {
 			inst := reg.Get(v.ID)
 			inst.OnRequestEnd(0.5, 200, false) // 填充 EWMA TTFT 与在途计数的初值
+			gpu := 0.1
+			if v.ID == "e1" {
+				gpu = 0.9
+			}
 			inst.UpdateMetrics(registry.BackendMetrics{
-				Waiting: registry.Some(int64(1)),
+				Waiting: registry.Some(int64(1)), GPUUsage: registry.Some(gpu),
 			})
 		}
 		if withWorkload {

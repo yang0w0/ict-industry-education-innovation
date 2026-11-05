@@ -1,16 +1,153 @@
 package routing
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"maas-smart-gateway/internal/config"
 	"maas-smart-gateway/internal/registry"
 )
 
+func TestFullOwnPoolWithRejectedOverflowIsCapacity(t *testing.T) {
+	pools := config.RoutingPoolsConf{
+		Enabled: true, TPOTOutputTokenThreshold: 256,
+		TTFT: config.RoutingPoolConf{Members: []string{"ttft-1", "ttft-2"}, Overflow: PoolOverflowReject},
+		TPOT: config.RoutingPoolConf{Members: []string{"tpot-1", "tpot-2"}, Overflow: PoolOverflowReject},
+	}
+	sched, _ := poolTestServer(t, pools, 1)
+	for i := 0; i < 2; i++ {
+		_, _, lease, err := sched.Pick("m1", poolTestBody(16))
+		if err != nil {
+			t.Fatalf("fill pool: %v", err)
+		}
+		t.Cleanup(lease.Cancel)
+	}
+	_, decision, lease, err := sched.Pick("m1", poolTestBody(16))
+	if lease != nil {
+		lease.Cancel()
+	}
+	if !errors.Is(err, ErrAllAtCapacity) {
+		t.Fatalf("full own pool and healthy excluded nodes must be capacity, got %v, rejected=%+v", err, decision.Rejected)
+	}
+	if allAtCapacity([]Rejected{{Reason: ReasonPoolForeign}, {Reason: ReasonNotHealthy}}) {
+		t.Fatal("a failed instance must not be masked by pool exclusion")
+	}
+}
+
+func TestPoolReservedRejectionIsCapacity(t *testing.T) {
+	if !allAtCapacity([]Rejected{{Reason: ReasonPoolReserved}, {Reason: ReasonConcurrency}}) {
+		t.Fatal("reserved pool capacity and concurrency exhaustion should be retryable")
+	}
+}
+
+// A full own pool with excluded foreign nodes must reach the existing queue;
+// after a lease is released the waiter receives an actual own-pool lease.
+func TestFullPoolQueueGrantsAfterCapacityRelease(t *testing.T) {
+	pools := config.RoutingPoolsConf{
+		Enabled: true, TPOTOutputTokenThreshold: 256,
+		TTFT: config.RoutingPoolConf{Members: []string{"ttft-1", "ttft-2"}, Overflow: PoolOverflowReject},
+		TPOT: config.RoutingPoolConf{Members: []string{"tpot-1", "tpot-2"}, Overflow: PoolOverflowReject},
+	}
+	sched, _ := poolTestServer(t, pools, 1, true)
+	leases := make([]*Lease, 0, 2)
+	for i := 0; i < 2; i++ {
+		_, _, lease, err := sched.Pick("m1", poolTestBody(16))
+		if err != nil {
+			t.Fatalf("fill pool: %v", err)
+		}
+		leases = append(leases, lease)
+		t.Cleanup(lease.Cancel)
+	}
+	_, _, _, err := sched.Pick("m1", poolTestBody(16))
+	if !errors.Is(err, ErrAllAtCapacity) {
+		t.Fatalf("expected retryable capacity error, got %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan EnqueueOutcome, 1)
+	go func() {
+		done <- sched.Queue().Enqueue(ctx, OutputClassShort, func() (registry.InstanceView, *Decision, *Lease, error) {
+			return sched.Pick("m1", poolTestBody(16))
+		})
+	}()
+	waitUntil(t, "full-pool request entered queue", func() bool { return sched.Queue().Depth(LaneShort) == 1 })
+	leases[0].Cancel()
+	select {
+	case out := <-done:
+		if out.Err != nil || out.Grant.Lease == nil {
+			t.Fatalf("release did not grant lease: %+v", out)
+		}
+		if out.Grant.View.ID != "ttft-1" && out.Grant.View.ID != "ttft-2" {
+			out.Grant.Lease.Cancel()
+			t.Fatalf("foreign pool granted: %s", out.Grant.View.ID)
+		}
+		out.Grant.Lease.Cancel()
+		leases[1].Cancel()
+		for id, count := range sched.ReservedSnapshot() {
+			if count != 0 {
+				t.Fatalf("released pool lease left reservation: %s=%d", id, count)
+			}
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queue did not grant after own-pool capacity was released")
+	}
+}
+
+func TestFullPoolQueueCancellationReleasesWaiter(t *testing.T) {
+	pools := config.RoutingPoolsConf{
+		Enabled: true, TPOTOutputTokenThreshold: 256,
+		TTFT: config.RoutingPoolConf{Members: []string{"ttft-1", "ttft-2"}, Overflow: PoolOverflowReject},
+		TPOT: config.RoutingPoolConf{Members: []string{"tpot-1", "tpot-2"}, Overflow: PoolOverflowReject},
+	}
+	sched, _ := poolTestServer(t, pools, 1, true)
+	var leases []*Lease
+	for i := 0; i < 2; i++ {
+		_, _, lease, err := sched.Pick("m1", poolTestBody(16))
+		if err != nil {
+			t.Fatalf("fill pool: %v", err)
+		}
+		leases = append(leases, lease)
+		t.Cleanup(lease.Cancel)
+	}
+	_, _, _, err := sched.Pick("m1", poolTestBody(16))
+	if !errors.Is(err, ErrAllAtCapacity) {
+		t.Fatalf("expected capacity error, got %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan EnqueueOutcome, 1)
+	go func() {
+		done <- sched.Queue().Enqueue(ctx, OutputClassShort, func() (registry.InstanceView, *Decision, *Lease, error) {
+			return sched.Pick("m1", poolTestBody(16))
+		})
+	}()
+	waitUntil(t, "full-pool request entered queue", func() bool { return sched.Queue().Depth(LaneShort) == 1 })
+	cancel()
+	select {
+	case out := <-done:
+		if !errors.Is(out.Err, context.Canceled) || out.Grant.Lease != nil {
+			t.Fatalf("cancellation must not grant a lease: %+v", out)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queue did not return after cancellation")
+	}
+	waitUntil(t, "canceled waiter removed", func() bool { return sched.Queue().Depth(LaneShort) == 0 })
+	for _, lease := range leases {
+		lease.Cancel()
+	}
+	for id, count := range sched.ReservedSnapshot() {
+		if count != 0 {
+			t.Fatalf("canceled pool waiter left reservation: %s=%d", id, count)
+		}
+	}
+}
+
 // poolTestServer 构造一个带双池配置的调度器。
 //
 // 实例："ttft-1"、"ttft-2" 属于 TTFT 池；"tpot-1"、"tpot-2" 属于 TPOT 池。
-func poolTestServer(t *testing.T, pools config.RoutingPoolsConf, maxConc int64) (*Scheduler, *registry.Registry) {
+func poolTestServer(t *testing.T, pools config.RoutingPoolsConf, maxConc int64, enableQueue ...bool) (*Scheduler, *registry.Registry) {
 	t.Helper()
 	cfg := &config.Config{}
 	cfg.Models = []config.ModelConfig{{
@@ -26,6 +163,9 @@ func poolTestServer(t *testing.T, pools config.RoutingPoolsConf, maxConc int64) 
 
 	sc := DefaultConfig()
 	sc.MaxConcurrencyPerInstance = maxConc
+	if len(enableQueue) > 0 && enableQueue[0] {
+		sc.Queue = QueueConfig{Enabled: true, ShortCapacity: 8, LongCapacity: 8, MaxWaitMS: 2000, RetryIntervalMS: 10}
+	}
 	sc.Pools = PoolConfig{
 		Enabled:                  pools.Enabled,
 		TTFTMembers:              pools.TTFT.Members,

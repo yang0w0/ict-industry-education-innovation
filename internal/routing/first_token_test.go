@@ -159,3 +159,171 @@ func TestFirstTokenStaleProbeIsAtomicAndCanRecover(t *testing.T) {
 	}
 	lease.Cancel()
 }
+
+// When several slow nodes become stale together, probing each immediately
+// concentrates avoidable long-TTFT requests in the same short interval.
+// A recently sampled slow node gives the remaining stale node time to wait;
+// a genuinely overdue node must still be probed even if another stays fresh.
+func TestFirstTokenStaleProbesAreStaggeredWithoutStarvation(t *testing.T) {
+	reg := buildRegistry(t, 32768, "fast", "slow-a", "slow-b")
+	for id, latency := range map[string]float64{"fast": 2000, "slow-a": 4000, "slow-b": 4000} {
+		inst := reg.Get(id)
+		inst.ForceHealthy()
+		inst.OnRequestStart()
+		inst.OnRequestEnd(.2, latency, false)
+	}
+	for _, id := range []string{"slow-a", "slow-b"} {
+		reg.Get(id).SetLastSampleAtForTest(time.Now().Add(-stalenessFull - time.Second))
+	}
+	cfg := DefaultConfig()
+	cfg.Strategy = StrategyFirstToken
+	cfg.MaxConcurrencyPerInstance = 1
+	s, err := NewScheduler(cfg, reg, fakeEstimator{tokens: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	first, _, lease, err := s.Pick("m1", nil)
+	if err != nil || (first.ID != "slow-a" && first.ID != "slow-b") {
+		t.Fatalf("one stale slow node must be probed: %q, %v", first.ID, err)
+	}
+	whileProbing, _, concurrentLease, err := s.Pick("m1", nil)
+	if err != nil || whileProbing.ID != "fast" {
+		lease.Cancel()
+		if concurrentLease != nil {
+			concurrentLease.Cancel()
+		}
+		t.Fatalf("another slow probe must not overlap an in-flight probe: %q, %v", whileProbing.ID, err)
+	}
+	concurrentLease.Cancel()
+	lease.Cancel()
+	reg.Get(first.ID).OnRequestStart()
+	reg.Get(first.ID).OnRequestEnd(.2, 4000, false)
+	second, _, fastLease, err := s.Pick("m1", nil)
+	if err != nil || second.ID != "fast" {
+		if fastLease != nil {
+			fastLease.Cancel()
+		}
+		t.Fatalf("recent slow probe should stagger the next slow probe: %q, %v", second.ID, err)
+	}
+	// A full fast node must still fall back to available slow capacity.
+	fallback, _, fallbackLease, err := s.Pick("m1", nil)
+	if err != nil || fallback.ID == "fast" {
+		fastLease.Cancel()
+		if fallbackLease != nil {
+			fallbackLease.Cancel()
+		}
+		t.Fatalf("fast saturation must still use slow capacity: %q, %v", fallback.ID, err)
+	}
+	fallbackLease.Cancel()
+	fastLease.Cancel()
+	other := "slow-a"
+	if first.ID == other {
+		other = "slow-b"
+	}
+	reg.Get(other).SetLastSampleAtForTest(time.Now().Add(-2*stalenessFull - time.Second))
+	s.mu.Lock()
+	s.firstTokenProbes["m1"] = time.Now().Add(-stalenessFull - time.Second)
+	s.mu.Unlock()
+	overdue, _, overdueLease, err := s.Pick("m1", nil)
+	if err != nil || overdue.ID != other {
+		if overdueLease != nil {
+			overdueLease.Cancel()
+		}
+		t.Fatalf("an overdue slow node must eventually be probed: got %q want %q: %v", overdue.ID, other, err)
+	}
+	overdueLease.Cancel()
+}
+
+func TestFirstTokenProbeClaimsAreIndependentAndReleasable(t *testing.T) {
+	s := firstTokenScheduler(t, 64, false)
+	now := time.Now()
+	if !s.claimFirstTokenProbe("model-a", now) || s.claimFirstTokenProbe("model-a", now) {
+		t.Fatal("a model must not claim two simultaneous probes")
+	}
+	if !s.claimFirstTokenProbe("model-b", now) {
+		t.Fatal("a probe for one model must not block another model")
+	}
+	s.releaseFirstTokenProbe("model-a", now.Add(-time.Second))
+	if s.claimFirstTokenProbe("model-a", now) {
+		t.Fatal("an old failed claim must not release a newer probe")
+	}
+	s.releaseFirstTokenProbe("model-a", now)
+	if !s.claimFirstTokenProbe("model-a", now) {
+		t.Fatal("a failed reservation must release its probe claim")
+	}
+	if !s.claimFirstTokenProbe("model-b", now.Add(stalenessFull)) {
+		t.Fatal("the existing staleness window must allow a later probe")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.firstTokenProbes["model-a"]; exists {
+		t.Fatal("expired claims for other models must be pruned")
+	}
+}
+
+func TestFirstTokenProbeClaimIsAtomicAcrossConcurrentSelectors(t *testing.T) {
+	s := firstTokenScheduler(t, 64, false)
+	now := time.Now()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	winners := 0
+	for i := 0; i < 64; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if s.claimFirstTokenProbe("m1", now) {
+				mu.Lock()
+				winners++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if winners != 1 {
+		t.Fatalf("one model must grant exactly one concurrent probe claim, got %d", winners)
+	}
+}
+
+func TestFirstTokenColdNodesAreProbedWithoutBurst(t *testing.T) {
+	reg := buildRegistry(t, 32768, "known", "cold-a", "cold-b")
+	for _, id := range []string{"known", "cold-a", "cold-b"} {
+		reg.Get(id).ForceHealthy()
+	}
+	reg.Get("known").OnRequestStart()
+	reg.Get("known").OnRequestEnd(.2, 2000, false)
+	cfg := DefaultConfig()
+	cfg.Strategy = StrategyFirstToken
+	cfg.MaxConcurrencyPerInstance = 64
+	s, err := NewScheduler(cfg, reg, fakeEstimator{tokens: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	view, _, probe, err := s.Pick("m1", nil)
+	if err != nil || (view.ID != "cold-a" && view.ID != "cold-b") {
+		t.Fatalf("one unobserved node must be probed: %q %v", view.ID, err)
+	}
+	for i := 0; i < 10; i++ {
+		next, _, lease, err := s.Pick("m1", nil)
+		if err != nil || next.ID != "known" {
+			if lease != nil {
+				lease.Cancel()
+			}
+			probe.Cancel()
+			t.Fatalf("cold exploration must not burst: %q %v", next.ID, err)
+		}
+		lease.Cancel()
+	}
+	probe.Cancel()
+	reg.Get(view.ID).OnRequestStart()
+	reg.Get(view.ID).OnRequestEnd(.2, 500, false)
+	next, _, lease, err := s.Pick("m1", nil)
+	if err != nil || next.ID != view.ID {
+		if lease != nil {
+			lease.Cancel()
+		}
+		t.Fatalf("newly measured faster node must immediately participate: %q %v", next.ID, err)
+	}
+	lease.Cancel()
+}

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"maas-smart-gateway/internal/registry"
@@ -463,6 +464,10 @@ type queueWaiter struct {
 	// 为 nil 表示走**既有的 `Wait` 路径**：只放行、不复检，语义与
 	// 引入第 6 步之前逐位一致。
 	dispatch DispatchFunc
+	// hybridFallback is used only by the opt-in bounded preference path.
+	hybridFallback DispatchFunc
+	hybridDeadline time.Time
+	hybridSwitch   bool
 	// attempts 是本等待者已执行的复检次数。
 	attempts int
 	// state 见 waiterState。
@@ -619,6 +624,9 @@ func ReleaseWakeupKey(lane QueryLane, coalesced bool) string {
 // 在新 API 上不存在（它正是 `queue_reentries` 线性增长的来源）。
 type Queue struct {
 	cfg QueueConfig
+	// Avoid taking the queue mutex on the ordinary path when the experimental
+	// preference mechanism has no live waiters.
+	activeHybrid atomic.Int64
 
 	mu     sync.Mutex
 	short  []*queueWaiter
@@ -789,6 +797,19 @@ func (q *Queue) Wait(ctx context.Context, class OutputClass) error {
 //
 // 返回 `EnqueueOutcome`，其中 `Reentries` 恒为 0 或 1。
 func (q *Queue) Enqueue(ctx context.Context, class OutputClass, dispatch DispatchFunc) EnqueueOutcome {
+	return q.enqueue(ctx, class, dispatch, nil, 0)
+}
+
+// EnqueueHybrid uses one queue entry and switches to the normal dispatcher at
+// budget expiry, while retaining the original queue timeout and retry limit.
+func (q *Queue) EnqueueHybrid(ctx context.Context, class OutputClass, fast, fallback DispatchFunc, budget time.Duration) EnqueueOutcome {
+	if fallback == nil || budget <= 0 {
+		return EnqueueOutcome{Err: ErrQueueDisabled}
+	}
+	return q.enqueue(ctx, class, fast, fallback, budget)
+}
+
+func (q *Queue) enqueue(ctx context.Context, class OutputClass, dispatch, fallback DispatchFunc, budget time.Duration) EnqueueOutcome {
 	start := time.Now()
 	if q == nil || !q.cfg.Enabled || dispatch == nil {
 		return EnqueueOutcome{Err: ErrQueueDisabled, Waited: time.Since(start)}
@@ -799,11 +820,15 @@ func (q *Queue) Enqueue(ctx context.Context, class OutputClass, dispatch Dispatc
 
 	lane := LaneOf(class)
 	w := &queueWaiter{
-		lane:       lane,
-		ch:         make(chan error, 1),
-		enqueuedAt: start,
-		deadline:   start.Add(time.Duration(q.cfg.MaxWaitMS) * time.Millisecond),
-		dispatch:   dispatch,
+		lane:           lane,
+		ch:             make(chan error, 1),
+		enqueuedAt:     start,
+		deadline:       start.Add(time.Duration(q.cfg.MaxWaitMS) * time.Millisecond),
+		dispatch:       dispatch,
+		hybridFallback: fallback,
+	}
+	if fallback != nil {
+		w.hybridDeadline = start.Add(budget)
 	}
 
 	q.mu.Lock()
@@ -827,6 +852,10 @@ func (q *Queue) Enqueue(ctx context.Context, class OutputClass, dispatch Dispatc
 		}
 		q.short = append(q.short, w)
 	}
+	if fallback != nil {
+		q.activeHybrid.Add(1)
+		defer q.activeHybrid.Add(-1)
+	}
 	q.mu.Unlock()
 
 	// 唤醒调度循环。注意它**不会**立刻替这个等待者做复检：调用方是在
@@ -835,12 +864,36 @@ func (q *Queue) Enqueue(ctx context.Context, class OutputClass, dispatch Dispatc
 	// （或由节流后的兜底轮询触发）。
 	q.signal()
 
-	select {
-	case err := <-w.ch:
-		return q.finishOutcome(w, err, start)
-	case <-ctx.Done():
-		live := q.abandon(w)
-		return q.abandonedOutcome(w, ctx, live, start)
+	var timer *time.Timer
+	var deadline <-chan time.Time
+	if fallback != nil {
+		timer = time.NewTimer(time.Until(w.hybridDeadline))
+		deadline = timer.C
+		defer timer.Stop()
+	}
+	for {
+		select {
+		case err := <-w.ch:
+			return q.finishOutcome(w, err, start)
+		case <-ctx.Done():
+			live := q.abandon(w)
+			return q.abandonedOutcome(w, ctx, live, start)
+		case <-deadline:
+			deadline = nil
+			q.forceHybridFallback(w)
+		}
+	}
+}
+
+// At expiry, switch the dispatcher and wake the normal queue loop. It must not
+// remove this waiter ahead of earlier waiters or bypass lane fairness.
+func (q *Queue) forceHybridFallback(w *queueWaiter) {
+	q.mu.Lock()
+	w.hybridSwitch = true
+	wake := !q.closed && w.state == waiterPending
+	q.mu.Unlock()
+	if wake {
+		q.signal()
 	}
 }
 
@@ -876,7 +929,8 @@ func (q *Queue) abandonedOutcome(w *queueWaiter, ctx context.Context, live bool,
 		Waited:             time.Since(start),
 		RedispatchAttempts: w.attempts,
 	}
-	expired := !w.deadline.IsZero() && !time.Now().Before(w.deadline)
+	expired := errors.Is(context.Cause(ctx), ErrQueueWaitTimeout) ||
+		(!w.deadline.IsZero() && !time.Now().Before(w.deadline))
 	if live {
 		if expired {
 			q.timedOut++
@@ -931,8 +985,12 @@ func (q *Queue) loop() {
 		// 事件优先：把已合并的事件逐条消费，每条事件至多触发一次原子复检。
 		handled := false
 		for q.hasWaiters() && q.hasPendingEvents() {
-			if !q.step(true) {
+			processed, succeeded := q.stepWithOutcome(true)
+			if !processed {
 				break
+			}
+			if succeeded && q.hasReadyHybridHead() {
+				q.signal()
 			}
 			handled = true
 			q.armThrottle(timer)
@@ -941,7 +999,10 @@ func (q *Queue) loop() {
 		// `step(false)` 只会挑"已经不是刚入队"的等待者，因此刚入队的请求
 		// 不会被盲试一次（那正是"轮询重入"的形态）。
 		if !handled && q.hasWaiters() {
-			q.step(false)
+			_, succeeded := q.stepWithOutcome(false)
+			if succeeded && q.hasReadyHybridHead() {
+				q.signal()
+			}
 		}
 		if q.hasWaiters() {
 			q.armThrottle(timer)
@@ -977,6 +1038,18 @@ func (q *Queue) hasWaiters() bool {
 	return len(q.short) > 0 || len(q.long) > 0
 }
 
+// A successful dispatch can leave other expired preferences ready to use
+// available capacity. Wake once more, without bypassing queue ordering.
+func (q *Queue) hasReadyHybridHead() bool {
+	if q.activeHybrid.Load() == 0 {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	ready := func(w *queueWaiter) bool { return w != nil && w.hybridFallback != nil && w.hybridSwitch }
+	return !q.closed && ((len(q.short) > 0 && ready(q.short[0])) || (len(q.long) > 0 && ready(q.long[0])))
+}
+
 // step 执行一轮"取等待者 → 放行或原子复检"。
 //
 // eventDriven 为 true 表示本轮由**容量释放事件**驱动（做定向放行）；
@@ -990,6 +1063,11 @@ func (q *Queue) hasWaiters() bool {
 //	事件指定的档位为空  → 回退到另一档（这就是 work-conserving：
 //	                      空闲容量不因为有档位偏好而被浪费）
 func (q *Queue) step(eventDriven bool) bool {
+	processed, _ := q.stepWithOutcome(eventDriven)
+	return processed
+}
+
+func (q *Queue) stepWithOutcome(eventDriven bool) (bool, bool) {
 	target := LaneUnspecified
 	if eventDriven {
 		target = q.nextTarget()
@@ -1000,7 +1078,7 @@ func (q *Queue) step(eventDriven bool) bool {
 		w, _ = q.popNext(LaneUnspecified, false)
 	}
 	if w == nil {
-		return false
+		return false, false
 	}
 	// 记账分开：定向唤醒真的落到了目标档（TargetedGrants），
 	// 还是因为目标档为空/额度不够而回退到了另一档（FallbackGrants）。
@@ -1018,15 +1096,14 @@ func (q *Queue) step(eventDriven bool) bool {
 	if w.dispatch == nil {
 		// 既有 Wait 路径：放行即可（语义与引入本步之前一致）。
 		q.deliver(w, nil)
-		return true
+		return true, true
 	}
 	// 到点仍未拿到容量的等待者不再消耗一次完整决策。
 	if !w.deadline.IsZero() && !time.Now().Before(w.deadline) {
 		q.timeout(w)
-		return true
+		return true, false
 	}
-	q.redispatch(w)
-	return true
+	return true, q.redispatch(w)
 }
 
 // nextTarget 取出一条待处理的容量释放事件对应的档位。
@@ -1157,6 +1234,9 @@ func (q *Queue) popNext(target QueryLane, blindGate bool) (*queueWaiter, bool) {
 		if !blindGate || w == nil {
 			return true
 		}
+		if w.hybridFallback != nil && w.hybridSwitch {
+			return true
+		}
 		return time.Since(w.enqueuedAt) >= time.Duration(q.cfg.RetryIntervalMS)*time.Millisecond
 	}
 
@@ -1258,9 +1338,17 @@ func (q *Queue) grantOne() bool {
 // 复检**在锁外**执行：`dispatch` 最终会调 `Scheduler.Pick`，而 Pick 要拿
 // 调度器锁；释放预留的路径是"持调度器锁 → 拿队列锁"，因此这里必须
 // 反过来把队列锁放掉，否则构成自锁死。
-func (q *Queue) redispatch(w *queueWaiter) {
+func (q *Queue) redispatch(w *queueWaiter) bool {
+	q.mu.Lock()
+	usingFast := w.hybridFallback != nil && !w.hybridSwitch && time.Now().Before(w.hybridDeadline) && w.attempts+1 < q.cfg.MaxRedispatchAttempts
+	dispatch := w.dispatch
+	if w.hybridFallback != nil && !usingFast {
+		w.hybridSwitch = true
+		dispatch = w.hybridFallback
+	}
 	w.attempts++
-	view, dec, lease, err := w.dispatch()
+	q.mu.Unlock()
+	view, dec, lease, err := dispatch()
 
 	q.mu.Lock()
 	q.redispatchAttempts++
@@ -1271,11 +1359,25 @@ func (q *Queue) redispatch(w *queueWaiter) {
 		w.grant = QueueGrant{View: view, Decision: dec, Lease: lease}
 		q.mu.Unlock()
 		q.deliver(w, nil)
-		return
+		return true
 	}
 	q.redispatchFailed++
 	if dec != nil {
 		w.reason, w.detail = dominantCapacityReason(dec)
+	}
+	if w.state == waiterAbandoned {
+		q.mu.Unlock()
+		return false
+	}
+	if q.closed {
+		q.mu.Unlock()
+		q.deliver(w, ErrQueueClosed)
+		return false
+	}
+	if usingFast && (w.hybridSwitch || !time.Now().Before(w.hybridDeadline) || exhausted || w.attempts+1 >= q.cfg.MaxRedispatchAttempts) {
+		w.hybridSwitch = true
+		q.mu.Unlock()
+		return q.redispatch(w)
 	}
 	if !exhausted {
 		// 回队**不是**重新入队：等待者从来没有离开过队列，调用方也从未
@@ -1288,13 +1390,14 @@ func (q *Queue) redispatch(w *queueWaiter) {
 			q.short = append([]*queueWaiter{w}, q.short...)
 		}
 		q.mu.Unlock()
-		return
+		return false
 	}
 	// 复检次数用尽（或错误性质已变）：以**明确的容量原因**收尾。
 	// 宁可给出一个"被哪一维预算挡住"的 503，也不要继续空转——
 	// 后者会同时恶化 queue_reentries 与端到端延迟，却换不来成功率。
 	q.mu.Unlock()
 	q.deliver(w, ErrQueueRedispatch)
+	return false
 }
 
 // timeout 把一个到点仍未拿到容量的等待者收尾（503 语义）。
@@ -1345,6 +1448,7 @@ func (q *Queue) deliver(w *queueWaiter, err error) {
 func (q *Queue) abandon(w *queueWaiter) bool {
 	q.mu.Lock()
 	live := w.state == waiterPending || w.state == waiterDispatching
+	var lease *Lease
 	switch w.state {
 	case waiterPending:
 		if w.lane == LaneLong {
@@ -1359,12 +1463,15 @@ func (q *Queue) abandon(w *queueWaiter) bool {
 		case <-w.ch:
 		default:
 		}
-		if w.grant.Lease != nil {
-			w.grant.Lease.Cancel()
-		}
+		lease = w.grant.Lease
 	}
 	w.state = waiterAbandoned
 	q.mu.Unlock()
+	// Cancel publishes a capacity release and may acquire q.mu again.
+	// Release it only after leaving the queue critical section.
+	if lease != nil {
+		lease.Cancel()
+	}
 	return live
 }
 

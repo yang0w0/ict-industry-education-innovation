@@ -171,12 +171,17 @@ cache:
     sparse_candidates: 20
     fused_candidates: 10
     rerank_candidates: 5
-    query_budget_ms: 80
+    # 2026-11-02 实测（本机 CPU，bge-small-zh / bge-reranker-base，TEI cpu-1.9）：
+    #   embed 首次 52.3ms、稳态 18.9/19.1ms；rerank 首次 131.2ms、稳态 48.1~66.1ms。
+    # 原值 80ms 小于一次真实 rerank 的稳态耗时，就绪探针（总预算 =
+    # embedding.timeout + reranker.timeout + query_budget）必然超时，
+    # 网关在监听前即退出（"L3 reranker readiness probe failed"）。
+    query_budget_ms: 800
     profile_queue_capacity: 1024
     max_entries: 10000
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
     score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
-    embedding: {endpoint: '${ROUTECACHE_L3_EMBEDDING_ENDPOINT}', model: '${ROUTECACHE_L3_EMBEDDING_MODEL}', api_key: '${ROUTECACHE_L3_EMBEDDING_API_KEY:-}', timeout_ms: 50}
+    embedding: {endpoint: '${ROUTECACHE_L3_EMBEDDING_ENDPOINT}', model: '${ROUTECACHE_L3_EMBEDDING_MODEL}', api_key: '${ROUTECACHE_L3_EMBEDDING_API_KEY:-}', timeout_ms: 300}
     vector_store: {driver: "qdrant", address: '${ROUTECACHE_L3_QDRANT_ADDRESS}', collection: '${ROUTECACHE_L3_QDRANT_COLLECTION}', api_key: '${ROUTECACHE_L3_QDRANT_API_KEY:-}'}
-    reranker: {endpoint: '${ROUTECACHE_L3_RERANKER_ENDPOINT}', model: '${ROUTECACHE_L3_RERANKER_MODEL}', api_key: '${ROUTECACHE_L3_RERANKER_API_KEY:-}', timeout_ms: 50}
+    reranker: {endpoint: '${ROUTECACHE_L3_RERANKER_ENDPOINT}', model: '${ROUTECACHE_L3_RERANKER_MODEL}', api_key: '${ROUTECACHE_L3_RERANKER_API_KEY:-}', timeout_ms: 500}

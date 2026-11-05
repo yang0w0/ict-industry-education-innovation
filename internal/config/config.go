@@ -465,6 +465,9 @@ type RoutingConfig struct {
 	// InputIsolation 把长输入放进有独立保留容量的池。缺省关闭，选点与引入前一致。
 	InputIsolation RoutingInputIsolationConf `yaml:"input_isolation"`
 
+	// HybridWait is opt-in bounded waiting before retrying other healthy nodes.
+	HybridWait RoutingHybridWaitConf `yaml:"hybrid_wait"`
+
 	// Pools 把后端切成 TTFT 敏感池与 TPOT 敏感池，各自保留容量。
 	//
 	// 与 InputIsolation 的区别：后者按**输入长度**分池，本段按**输出长度**
@@ -2514,6 +2517,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.ValidateLatencyPhases()...)
 	errs = append(errs, c.ValidateAcceptTiming()...)
 	errs = append(errs, c.ValidatePools()...)
+	errs = append(errs, c.ValidateHybridWait()...)
 
 	// ---- 动态并发与尾延迟保护 ----
 	ad := c.Routing.Adaptive

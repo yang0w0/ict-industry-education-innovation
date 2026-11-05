@@ -36,3 +36,21 @@ func BenchmarkLiveWorkSnapshotParallel(b *testing.B) {
 		}
 	})
 }
+
+// Measures the default request-path lifecycle before and after optional
+// observation changes; this is not an end-to-end performance claim.
+func BenchmarkWorkLifecycleParallel(b *testing.B) {
+	in := testRegistry().Get("e1")
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			in.OnRequestStart()
+			work := in.BeginWork(256)
+			work.StartDecode()
+			work.Advance(16)
+			work.Finish()
+			in.OnRequestEndCanceled()
+		}
+	})
+}

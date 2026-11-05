@@ -491,6 +491,10 @@ type Instance struct {
 
 	// 负载信号
 	signals Signals
+	// Count all live work tickets so optional progress snapshots can reject
+	// partial coverage, including zero-work tickets.
+	activeWorkTickets int64
+	workProgress      *workProgressState
 
 	// 统计
 	totalRequests int64

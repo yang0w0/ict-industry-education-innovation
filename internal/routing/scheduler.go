@@ -1238,6 +1238,9 @@ type Scheduler struct {
 	// mu 保护随机源与决策统计。
 	mu  sync.Mutex
 	rnd *rand.Rand
+	// firstTokenProbes tracks the most recent stale-node probe for each model.
+	// It is guarded by mu and entries expire after the existing staleness window.
+	firstTokenProbes map[string]time.Time
 	// reserved 记录各实例已派发但尚未结束的请求数（乐观预留）。
 	// 详见 reserve 的说明。
 	reserved map[string]*reservation
@@ -2266,14 +2269,23 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	// 混用两套准则（详见 docs/interfaces/routing.md 的 Tie-break 条款）。
 	preferred := best
 	firstTokenProbeID := ""
+	var firstTokenProbeClaim time.Time
 	if firstTokenMode {
 		preferred = firstTokenPreferred(scored, epsilon)
 		if preferred.InstanceID != best.InstanceID {
 			strategy = tieStrategy
 		}
-		if probe, ok := firstTokenProbe(scored, epsilon); ok {
-			preferred, firstTokenProbeID = probe, probe.InstanceID
-			strategy = "first_token_stale_probe"
+		probe, ok := firstTokenColdProbe(scored)
+		if !ok {
+			probe, ok = firstTokenProbe(scored, epsilon)
+		}
+		if ok {
+			now := time.Now()
+			if s.claimFirstTokenProbe(model, now) {
+				preferred, firstTokenProbeID = probe, probe.InstanceID
+				firstTokenProbeClaim = now
+				strategy = "first_token_stale_probe"
+			}
 		}
 	} else if serviceMode {
 		// ---- 服务曲线模式的选择顺序（冻结，不得颠倒）----
@@ -2426,6 +2438,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 			req.Admission = cfg.Admission.BudgetFor(c.InstanceID)
 		}
 		out := s.tryReserve(req)
+		if !out.OK && i == -1 && firstTokenProbeID != "" {
+			s.releaseFirstTokenProbe(model, firstTokenProbeClaim)
+		}
 		if out.OK {
 			decision.Chosen = c.InstanceID
 			decision.Cost = c.Cost
@@ -3702,7 +3717,8 @@ func allAtCapacity(rejected []Rejected) bool {
 			ReasonOutputPoolExcluded, ReasonXLongQuota, ReasonTokenRate,
 			// 第 8 项的两道准入门的剔除同样属于"忙"族：
 			// 把它们算成"坏"会让一次正常的背压被报成 502 网关故障。
-			ReasonQueueGate, ReasonCapacityGate, ReasonInputReserved:
+			ReasonQueueGate, ReasonCapacityGate, ReasonInputReserved,
+			ReasonPoolForeign, ReasonPoolReserved:
 		default:
 			return false
 		}

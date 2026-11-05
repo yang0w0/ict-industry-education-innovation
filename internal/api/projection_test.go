@@ -1964,6 +1964,36 @@ const allowedFileReason = "冻结 §1 指定的唯一构造点：M11 流式收�
 // 自己造了一套分母——那正是冻结 §1 要禁止的"第二套计算"。
 const denominatorHelperName = "decodeMSFloor"
 
+// 客户端独立计量有单独的观察边界，且只有这条经字节对齐校验的接收时间公式例外。
+// 限制完整语句和文件，避免放过同文件里的其他分母或追加的计算。
+func isIndependentClientTPOT(rel, line string) bool {
+	if rel != filepath.Join("tools", "loadgen", "token_observation.go") {
+		return false
+	}
+	compact := strings.Join(strings.Fields(line), "")
+	return compact == "v:=float64(s.LastContentElapsedNS-s.FirstContentElapsedNS)/1e6/float64(*r.UsageCompletionTokens-1)"
+}
+
+func TestIndependentClientTPOTExceptionIsNarrow(t *testing.T) {
+	client := filepath.Join("tools", "loadgen", "token_observation.go")
+	line := "v := float64(s.LastContentElapsedNS-s.FirstContentElapsedNS) / 1e6 / float64(*r.UsageCompletionTokens-1)"
+	for _, tc := range []struct {
+		name, path, code string
+		want             bool
+	}{
+		{"client receive timing", client, line, true},
+		{"same expression in gateway", filepath.Join("internal", "api", "server.go"), line, false},
+		{"different time source", client, "v := decodeMS / float64(*r.UsageCompletionTokens-1)", false},
+		{"extra expression", client, line + "; other := duration / (tokens-1)", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isIndependentClientTPOT(tc.path, tc.code); got != tc.want {
+				t.Errorf("independent client exception = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // stripGoComments 去掉 Go 源码里的注释。
 //
 // **必须去注释**：本仓库的注释里大量引用了被禁止的写法本身
@@ -2034,10 +2064,8 @@ func stripGoComments(src string) string {
 //
 // 本测试扫描**全部生产 .go 源码**（不含 `_test.go`、不含注释），断言：
 //
-//	① 没有任何"耗时 ÷ (输出 Token 数 − 1)"出现在白名单之外
-//	   （白名单 = `internal/api/decode_observation.go` 这一个文件）；
-//	② 分母 `(输出 Token 数 − 1)` 的形成点**恰有 2 处**：
-//	   唯一构造点 1 处 + `nonTPOTDenominatorAllowed` 登记在案的正当用途 1 处；
+//	① 耗时除法仅允许网关唯一构造点和独立客户端观测的指定语句；
+//	② 分母形成点恰有 3 处：网关构造点、无量纲用途及独立客户端观测各一处；
 //	③ 没有任何别的文件引用 `decodeMSFloor`（引用即代表在别处造分母）；
 //	④ 白名单的**每一条都必须写明理由**，理由为空即违规（包括"唯一构造点"
 //	   这一条自己）。
@@ -2068,6 +2096,7 @@ func TestSingleTPOTComputationSite(t *testing.T) {
 	var offenders []string
 	helperRefs := 0
 	denominators := 0
+	clientDenominators := 0
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -2090,15 +2119,18 @@ func TestSingleTPOTComputationSite(t *testing.T) {
 		rel, _ := filepath.Rel(root, path)
 		code := stripGoComments(string(raw))
 		for _, line := range strings.Split(code, "\n") {
-			// ① 耗时 ÷ (输出 Token 数 − 1)：只允许在唯一计算点里。
-			if tpotDivisionRe.MatchString(line) && rel != allowedFile {
+			clientObservation := isIndependentClientTPOT(rel, line)
+			// ① 网关构造点和单条独立客户端观测公式以外不得自行计算。
+			if tpotDivisionRe.MatchString(line) && rel != allowedFile && !clientObservation {
 				offenders = append(offenders,
 					rel+": TPOT 除法出现在唯一计算点之外 —— "+strings.TrimSpace(line))
 			}
-			// ② 分母本身的形成点：只允许在唯一计算点里，或登记在案的正当用途里。
+			// ② 分母只允许出现在网关、登记用途和独立客户端观测中。
 			if denominatorRe.MatchString(line) {
 				denominators++
-				if rel != allowedFile {
+				if clientObservation {
+					clientDenominators++
+				} else if rel != allowedFile {
 					if _, ok := nonTPOTDenominatorAllowed[rel]; !ok {
 						offenders = append(offenders,
 							rel+": 自行形成了 TPOT 分母 —— "+strings.TrimSpace(line))
@@ -2146,17 +2178,20 @@ func TestSingleTPOTComputationSite(t *testing.T) {
 			len(nonTPOTDenominatorAllowed), nonTPOTDenominatorAllowed)
 	}
 
-	// 分母的形成点：唯一构造点里恰好一处 + 登记在案的正当用途。
+	// 分母形成点：网关构造点、登记用途以及独立客户端观测各一处。
 	//
 	// 放宽正则之后这一条才真正有约束力：旧正则连 `denom := completionTokens-1`
 	// 都认不出来，因此"恰有 N 处"当时是在数一个残缺的集合。
-	wantDenominators := 1 + len(nonTPOTDenominatorAllowed)
-	t.Logf("实测：全仓 (输出 Token 数 − 1) 分母形成点 = %d 处（唯一构造点 1 + 白名单 %d）；"+
+	if clientDenominators != 1 {
+		t.Errorf("客户端接收时间口径应恰有一处，实际 %d 处", clientDenominators)
+	}
+	wantDenominators := 1 + len(nonTPOTDenominatorAllowed) + 1
+	t.Logf("实测：全仓 (输出 Token 数 − 1) 分母形成点 = %d 处（网关 1 + 客户端 1 + 白名单 %d）；"+
 		"%s 出现 %d 次；违规落点 %d 处",
 		denominators, len(nonTPOTDenominatorAllowed), denominatorHelperName, helperRefs, len(offenders))
 	if denominators != wantDenominators {
 		t.Errorf("全仓应恰有 %d 处 (输出 Token 数 − 1) 分母形成点"+
-			"（唯一构造点 1 处 + 登记在案的 %d 处），实际 %d 处",
+			"（网关 1 处 + 客户端 1 处 + 登记在案的 %d 处），实际 %d 处",
 			wantDenominators, len(nonTPOTDenominatorAllowed), denominators)
 	}
 	// decodeMSFloor 的定义 + 两处调用 = 3 次出现，全部在允许文件里。

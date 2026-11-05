@@ -17,6 +17,7 @@ type semanticSearchFlights struct {
 	generation      uint64
 	resetGeneration uint64
 	flights         map[semanticSearchFlightKey]*semanticSearchFlight
+	retired         map[*semanticSearchFlight]struct{}
 }
 
 type semanticSearchFlightKey struct {
@@ -31,6 +32,7 @@ type semanticSearchFlight struct {
 	result          semanticSearchOutcome
 	err             error
 	resetGeneration uint64
+	observation     *semanticWorkObservation
 }
 
 var errSemanticSearchRefresh = errors.New("semantic search metadata refreshed")
@@ -74,11 +76,19 @@ func semanticQdrantSearchKey(store *qdrantSemanticStore, q semanticEntry, vector
 }
 
 func (f *semanticSearchFlights) run(ctx context.Context, opts SemanticOptions, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, admission ...semanticDependencyAdmission) (semanticSearchOutcome, error) {
+	return f.runObserved(ctx, opts, store, q, vector, limit, ids, nil, admission...)
+}
+
+func (f *semanticSearchFlights) runObserved(ctx context.Context, opts SemanticOptions, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) (result semanticSearchOutcome, resultErr error) {
+	if observation != nil {
+		*observation = SemanticDependencyObservation{}
+		defer func() { semanticObserveStatus(observation, resultErr) }()
+	}
 	if err := ctx.Err(); err != nil {
 		return semanticSearchOutcome{}, err
 	}
 	if opts.QueryBudget <= 0 || opts.Tuning.MaxConcurrentQueries <= 0 {
-		return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
+		return observedSemanticSearch(ctx, store, q, vector, limit, ids, observation, admission...)
 	}
 	digest := semanticQdrantSearchKey(store, q, vector, limit, ids)
 	capacity := opts.Tuning.MaxConcurrentQueries
@@ -90,15 +100,25 @@ func (f *semanticSearchFlights) run(ctx context.Context, opts SemanticOptions, s
 	f.mu.Lock()
 	key := semanticSearchFlightKey{digest: digest, generation: f.generation}
 	call := f.flights[key]
-	if call == nil && len(f.flights) >= capacity {
+	if call == nil && len(f.flights)+len(f.retired) >= capacity {
+		retiredFull := len(f.retired) > 0
 		f.mu.Unlock()
-		return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
+		if retiredFull {
+			if observation != nil {
+				observation.Mode, observation.Gate = "rejected", "retired_capacity"
+				observation.Remaining = semanticObservedRemaining(ctx)
+				observation.RPCObserved = true
+			}
+			return semanticSearchOutcome{}, errSemanticDependencyBusy
+		}
+		return observedSemanticSearch(ctx, store, q, vector, limit, ids, observation, admission...)
 	}
 	var workCtx context.Context
 	if call == nil {
 		var cancel context.CancelFunc
 		workCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), opts.QueryBudget)
 		call = &semanticSearchFlight{done: make(chan struct{}), cancel: cancel, resetGeneration: f.resetGeneration}
+		workCtx, call.observation = semanticObserveWork(workCtx, observation != nil)
 		if f.flights == nil {
 			f.flights = make(map[semanticSearchFlightKey]*semanticSearchFlight)
 		}
@@ -107,17 +127,33 @@ func (f *semanticSearchFlights) run(ctx context.Context, opts SemanticOptions, s
 	call.waiters++
 	f.mu.Unlock()
 	if workCtx != nil {
+		if observation != nil {
+			observation.Mode = "new"
+		}
 		// Keep the worker independent of caller-owned mutable input slices/maps.
 		q = cloneSemanticEntry(q)
 		vector = append([]float64(nil), vector...)
 		ids = append([]string(nil), ids...)
 		go f.work(workCtx, store, q, vector, limit, ids, key, call, opts.QueryBudget, admission...)
+	} else if observation != nil {
+		observation.Mode = "join"
 	}
 	defer f.leave(key, call)
+	var sharedStarted time.Time
+	if observation != nil {
+		sharedStarted = time.Now()
+	}
 	select {
 	case <-ctx.Done():
+		if observation != nil {
+			observation.SharedWait = semanticObservedSince(sharedStarted)
+		}
 		return semanticSearchOutcome{}, ctx.Err()
 	case <-call.done:
+		if observation != nil {
+			observation.SharedWait = semanticObservedSince(sharedStarted)
+		}
+		semanticCopyWork(observation, call.observation)
 		if err := ctx.Err(); err != nil {
 			return semanticSearchOutcome{}, err
 		}
@@ -138,6 +174,15 @@ func (f *semanticSearchFlights) run(ctx context.Context, opts SemanticOptions, s
 	}
 }
 
+func observedSemanticSearch(ctx context.Context, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) (semanticSearchOutcome, error) {
+	if observation != nil {
+		observation.Mode = "direct"
+	}
+	ctx, worker := semanticObserveWork(ctx, observation != nil)
+	defer semanticCopyWork(observation, worker)
+	return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
+}
+
 func (f *semanticSearchFlights) work(ctx context.Context, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, key semanticSearchFlightKey, call *semanticSearchFlight, budget time.Duration, admission ...semanticDependencyAdmission) {
 	defer call.cancel()
 	result, err := admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
@@ -153,6 +198,7 @@ func (f *semanticSearchFlights) work(ctx context.Context, store *qdrantSemanticS
 	if f.flights[key] == call {
 		delete(f.flights, key)
 	}
+	delete(f.retired, call)
 	if err == nil {
 		call.result = result
 	}
@@ -168,6 +214,7 @@ func (f *semanticSearchFlights) leave(key semanticSearchFlightKey, call *semanti
 		if f.flights[key] == call {
 			delete(f.flights, key)
 		}
+		delete(f.retired, call)
 		call.cancel()
 	}
 }
@@ -180,6 +227,32 @@ func (f *semanticSearchFlights) refresh() {
 	f.invalidate(false)
 }
 
+// The caller passes only the independent background-index option. The same
+// retirement mechanism preserves generations, capacity and lifecycle cancel.
+func (f *semanticSearchFlights) refreshIndex(graceful bool) {
+	f.refreshProfile(graceful)
+}
+
+// Profile writes and index loads pass independent options. New callers use a new generation while
+// old workers retain their original deadline and remain cancelable by Reset,
+// force refresh, or the last departing caller. No retired result is published.
+func (f *semanticSearchFlights) refreshProfile(graceful bool) {
+	if !graceful {
+		f.refresh()
+		return
+	}
+	f.mu.Lock()
+	f.generation++
+	for _, call := range f.flights {
+		if f.retired == nil {
+			f.retired = make(map[*semanticSearchFlight]struct{})
+		}
+		f.retired[call] = struct{}{}
+	}
+	f.flights = nil
+	f.mu.Unlock()
+}
+
 func (f *semanticSearchFlights) invalidate(reset bool) {
 	f.mu.Lock()
 	f.generation++
@@ -189,7 +262,11 @@ func (f *semanticSearchFlights) invalidate(reset bool) {
 	for _, call := range f.flights {
 		call.cancel()
 	}
+	for call := range f.retired {
+		call.cancel()
+	}
 	f.flights = nil
+	f.retired = nil
 	f.mu.Unlock()
 }
 

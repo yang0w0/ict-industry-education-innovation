@@ -59,7 +59,7 @@ type Config struct {
 	RequestTimeout    time.Duration
 	RunID             string
 	Protocol          map[string]any
-	APIKey            string
+	APIKey            string `json:"-"`
 	Model             string
 
 	// Concurrency 是并发请求数。仅在未启用速率控制时决定实际负载。
@@ -210,8 +210,12 @@ type Config struct {
 	TenantHeader string
 
 	// CSVPath 是原始数据落盘路径。
-	CSVPath  string
-	LiveSink *liveSampleWriter `json:"-"`
+	CSVPath                 string
+	LiveSink                *liveSampleWriter  `json:"-"`
+	LifecycleSink           *httpLifecycleSink `json:"-"`
+	PresentationSink        *presentationSink  `json:"-"`
+	TokenObservationProfile string
+	ResponseEvidence        *responseEvidenceSink `json:"-"`
 	// DiagSink 是实时诊断事件通道（默认关闭，见 diagnostic_events.go）。
 	//
 	// 它是**旁路**：只登记传输错误与长等待候选，不参与任何结果统计，
@@ -234,6 +238,11 @@ type Config struct {
 	// TraceSendFor stops new dispatches after this interval. Zero replays
 	// the whole trace. In-flight requests keep the separate drain deadline.
 	TraceSendFor time.Duration
+	// TraceWorkerShards gives every worker a frozen modulo shard of the trace
+	// (record position p belongs to worker p % concurrency) instead of a shared
+	// FIFO queue. Closed-loop only: it makes each worker's input sequence
+	// deterministic instead of timing-dependent.
+	TraceWorkerShards bool
 	// TraceMode 标记本次运行是否为轨迹回放（影响汇总里的口径说明）。
 	TraceMode bool
 	// PlannedSpan 是轨迹的计划跨度（最后一条的计划时刻）。
@@ -242,6 +251,13 @@ type Config struct {
 
 // Sample 是一次请求的测量结果。
 type Sample struct {
+	TokenObservation       *tokenObservationReport `json:"-"`
+	tokenObserver          *tokenObserver
+	presentation           *presentationSink
+	httpTerminalTime       time.Time
+	evidenceSequence       uint64
+	evidenceWriteNS        int64
+	evidenceError          string
 	DispatchGranted        bool
 	DispatchGrantedAt      time.Time
 	DispatchGrantedNS      int64
@@ -252,34 +268,37 @@ type Sample struct {
 	TransportError         string
 	TransportErrorClass    string
 	ControlCause           string
-	TargetURL                 string
-	RunID                     string
-	ScheduledAt               time.Time
-	ClientAttempts            int
-	RequestState              string
-	FirstFrameObserved        bool
-	FirstContentObserved      bool
-	UsageObserved             bool
-	OutputUnitsValid          bool
-	ResponseComplete          bool
-	FirstFrameElapsedNS       int64
-	FirstContentElapsedNS     int64
-	LastContentElapsedNS      int64
-	TotalElapsedNS            int64
-	DispatchLagNS             int64
-	ConnectionWaitObserved    bool
-	ConnectionWaitNS          int64
+	TargetURL              string
+	RunID                  string
+	ScheduledAt            time.Time
+	ClientAttempts         int
+	RequestState           string
+	FirstFrameObserved     bool
+	FirstContentObserved   bool
+	UsageObserved          bool
+	OutputUnitsValid       bool
+	ResponseComplete       bool
+	FirstFrameElapsedNS    int64
+	FirstContentElapsedNS  int64
+	LastContentElapsedNS   int64
+	TotalElapsedNS         int64
+	DispatchLagNS          int64
+	ConnectionWaitObserved bool
+	ConnectionWaitNS       int64
 	// ConnectionEstablishedUnixNS 是 TCP 建连完成的墙钟时刻（UnixNano）。
 	//
 	// 缺测时为 0 且 ConnectionEstablishedObserved 为 false——「没测到」
 	// 与「测到的 0」必须能区分。
 	ConnectionEstablishedObserved bool
 	ConnectionEstablishedUnixNS   int64
-	ClientTPOTState           string
-	GenerationState           string
-	Index                     int
-	RequestID                 string
-	Kind                      string // "repeat" 或 "new"
+	ClientTPOTState               string
+	GenerationState               string
+	Index                         int
+	RequestID                     string
+	Kind                          string // "repeat" 或 "new"
+	// WorkerIndex is the 1-based shard worker in closed-loop sharded replay;
+	// zero means the shared FIFO scheduler was used.
+	WorkerIndex               int
 	BackendID                 string
 	CacheState                string
 	CacheOutcome              string
@@ -667,12 +686,15 @@ func main() {
 func run() error {
 	var (
 		controlStdin      = flag.Bool("control-stdin", false, "trace-only parent JSONL pipe control; stdout must be continuously consumed")
+		responseEvidence  = flag.String("response-evidence", "", "opt-in synthetic loopback Mock HTTP entity evidence .jsonl.gz inside out-dir; requires controlled trace")
 		directTargets     = flag.String("direct-targets", "", "fixed trace direct targets, ordered comma-separated URLs")
 		directPhase       = flag.Int("direct-phase", 0, "measured static RR phase, global trace i-1")
 		directWarmupPhase = flag.Int("direct-warmup-phase", 0, "warmup static RR phase, no index reset")
 		requestTimeout    = flag.Duration("request-timeout", 2*time.Minute, "finite per-request deadline; explicitly freeze for formal runs")
 		baseURL           = flag.String("url", "http://127.0.0.1:8080", "目标地址（网关或直连后端）")
 		apiKey            = flag.String("key", "sk-dev-local-only", "API Key")
+		keyEnv            = flag.String("key-env", "", "optional API key environment variable; overrides -key without exposing credentials in process arguments")
+		tokenProfile      = flag.String("token-observation-profile", "off", "opt-in verified visible token bytes profile; adds logprobs request overhead; no automatic retries")
 		model             = flag.String("model", "qwen2.5-14b-instruct", "模型名")
 		conc              = flag.Int("concurrency", 8, "并发数（worker 数）")
 		connectionWarm    = flag.Int("connection-warm", 0, "trace-only health connections before the replay clock, 0..4096")
@@ -697,17 +719,19 @@ func run() error {
 			"相对路径相对 -out-dir 解析。留空时用内置档位表（见 docs/interfaces/tooling.md）")
 		mockStatusURL = flag.String("mock-status-url", "", "【混合输出长度】可选：启动时探测该地址的 /admin/status，"+
 			"用后端实际 tokens 区间判定各档能否被区分（不发推理请求）")
-		stream     = flag.Bool("stream", true, "是否使用流式请求（TPOT 需流式）")
-		sysRepeat  = flag.Int("system-prompt-repeats", 40, "System Prompt 重复段数（模拟长前缀）")
-		prefixPool = flag.Int("prefix-pool", 1, "不同 System Prompt（前缀）的数量。>1 才能有效评估前缀亲和的价值")
-		tenant     = flag.String("tenant", "loadtest", "租户头，避免被限流")
-		csvPath    = flag.String("csv", "", "原始数据输出路径（CSV）；相对路径会相对 -out-dir 解析，留空则落在 -out-dir 下")
-		livePath   = flag.String("live-jsonl", "", "可选实时脱敏样本JSONL；仅供演示，默认关闭")
-	diagEvents = flag.String("diagnostic-events", "", "可选实时诊断事件JSONL（传输错误/长等待候选）；默认关闭，不影响CSV与统计语义")
-	diagLongWait = flag.Int("diagnostic-long-wait-ms", 0, "长等待候选阈值（毫秒）：请求写完后仍未收到首字节达到该值即登记一次候选。0=不启用该检测")
-		label      = flag.String("label", "run", "本次运行标签，写入 CSV")
-		quiet      = flag.Bool("quiet", false, "减少输出")
-		outDir     = flag.String("out-dir", "", "产物目录（必须是绝对路径）。留空时依次取 MAAS_GATEWAY_ARTIFACTS_ROOT、可执行文件同级的 artifacts 目录")
+		stream           = flag.Bool("stream", true, "是否使用流式请求（TPOT 需流式）")
+		sysRepeat        = flag.Int("system-prompt-repeats", 40, "System Prompt 重复段数（模拟长前缀）")
+		prefixPool       = flag.Int("prefix-pool", 1, "不同 System Prompt（前缀）的数量。>1 才能有效评估前缀亲和的价值")
+		tenant           = flag.String("tenant", "loadtest", "租户头，避免被限流")
+		csvPath          = flag.String("csv", "", "原始数据输出路径（CSV）；相对路径会相对 -out-dir 解析，留空则落在 -out-dir 下")
+		livePath         = flag.String("live-jsonl", "", "可选实时脱敏样本JSONL；仅供演示，默认关闭")
+		lifecyclePath    = flag.String("lifecycle-jsonl", "", "optional complete HTTP start/terminal events; controlled trace only")
+		presentationPath = flag.String("presentation-jsonl", "", "private bounded real SSE preview; requires explicit synthetic-loopback response-evidence")
+		diagEvents       = flag.String("diagnostic-events", "", "可选实时诊断事件JSONL（传输错误/长等待候选）；默认关闭，不影响CSV与统计语义")
+		diagLongWait     = flag.Int("diagnostic-long-wait-ms", 0, "长等待候选阈值（毫秒）：请求写完后仍未收到首字节达到该值即登记一次候选。0=不启用该检测")
+		label            = flag.String("label", "run", "本次运行标签，写入 CSV")
+		quiet            = flag.Bool("quiet", false, "减少输出")
+		outDir           = flag.String("out-dir", "", "产物目录（必须是绝对路径）。留空时依次取 MAAS_GATEWAY_ARTIFACTS_ROOT、可执行文件同级的 artifacts 目录")
 
 		tracePath    = flag.String("trace", "", "【固定轨迹】回放这份 JSONL 轨迹（与 -rps/-duration 的随机流量互斥）。生成见 -trace-out")
 		traceOut     = flag.String("trace-out", "", "【固定轨迹】只生成轨迹文件到该路径，不发压")
@@ -716,13 +740,23 @@ func run() error {
 		lengthOrder  = flag.String("length-order", "legacy", "轨迹长度档位顺序：legacy / shuffled / balanced（balanced 将每档尽量均匀分配到 RR 奇偶位置）")
 		traceTimeout = flag.Duration("trace-timeout", 30*time.Minute, "轨迹回放的兜底超时（轨迹模式不设窗口截断，仅防单个请求挂死）")
 		traceSendFor = flag.Duration("trace-send-for", 0, "闭环发送窗口；0 表示回放完整轨迹。到期后停止新派发，在途请求继续用 -drain 排空")
+		traceShards  = flag.Bool("trace-worker-shards", false, "闭环轨迹按记录位置取模分片给 worker（p%concurrency），冻结每 worker 序列；仅 -trace + -rps 0 + 正 send-for 可用")
 	)
 	flag.Parse()
-	if *controlStdin && (*tracePath == "" || *traceOut != "" || *drain <= 0 || *traceSendFor != 0) {
-		return fmt.Errorf("control-stdin requires trace replay, positive drain, and no trace-send-for")
+	if *responseEvidence != "" && (!*controlStdin || *tracePath == "" || *traceOut != "") {
+		return fmt.Errorf("response-evidence requires controlled trace replay")
+	}
+	if *controlStdin && (*tracePath == "" || *traceOut != "" || *drain <= 0) {
+		return fmt.Errorf("control-stdin requires trace replay and positive drain")
+	}
+	if *traceShards && (*tracePath == "" || *traceOut != "" || *rps > 0 || *traceSendFor <= 0) {
+		return fmt.Errorf("trace-worker-shards requires trace replay, closed loop (-rps 0), and a positive trace-send-for")
 	}
 	if *requestTimeout <= 0 {
 		return fmt.Errorf("request-timeout must be positive")
+	}
+	if *tokenProfile != "off" && *tokenProfile != verifiedTokenProfile {
+		return fmt.Errorf("unknown token observation profile")
 	}
 	switch strings.TrimSpace(*inputLengthMix) {
 	case "", "alternating":
@@ -808,39 +842,51 @@ func run() error {
 		}
 	}
 
+	resolvedKey, err := resolveAPIKey(*apiKey, *keyEnv)
+	if err != nil {
+		return err
+	}
+	if (*lifecyclePath != "" || *presentationPath != "") && !*controlStdin {
+		return fmt.Errorf("acceptance observers require -control-stdin")
+	}
+	if *presentationPath != "" && *responseEvidence == "" {
+		return fmt.Errorf("presentation requires explicit synthetic response evidence")
+	}
 	cfg := Config{
 		DirectTargets: parseDirectTargets(*directTargets), DirectPhase: *directPhase,
 		DirectWarmupPhase: *directWarmupPhase, RequestTimeout: *requestTimeout,
-		BaseURL:             strings.TrimRight(*baseURL, "/"),
-		APIKey:              *apiKey,
-		Model:               *model,
-		Concurrency:         *conc,
-		ConnectionWarm:      *connectionWarm,
-		DialConcurrency:     *dialConcurrency,
-		HTTP2:               *http2Transport,
-		HTTP2Shards:         *http2Shards,
-		TargetRPS:           *rps,
-		DisableJitter:       *noJitter,
-		Duration:            *duration,
-		Warmup:              *warmup,
-		Drain:               *drain,
-		RepeatRatio:         *repeat,
-		DatasetSize:         *dataset,
-		RepeatMode:          *repeatMode,
-		NegativeRatio:       *negRatio,
-		NegativeShare:       *negShare,
-		MaxTokens:           *maxTokens,
-		Stream:              *stream,
-		SystemPromptRepeats: *sysRepeat,
-		PrefixPool:          *prefixPool,
-		TenantHeader:        *tenant,
-		CSVPath:             *csvPath,
-		Label:               *label,
-		TracePath:           *tracePath,
-		TraceCount:          *traceCount,
-		TraceSeed:           *traceSeed,
-		TraceTimeout:        *traceTimeout,
-		TraceSendFor:        *traceSendFor,
+		BaseURL:                 strings.TrimRight(*baseURL, "/"),
+		APIKey:                  resolvedKey,
+		TokenObservationProfile: *tokenProfile,
+		Model:                   *model,
+		Concurrency:             *conc,
+		ConnectionWarm:          *connectionWarm,
+		DialConcurrency:         *dialConcurrency,
+		HTTP2:                   *http2Transport,
+		HTTP2Shards:             *http2Shards,
+		TargetRPS:               *rps,
+		DisableJitter:           *noJitter,
+		Duration:                *duration,
+		Warmup:                  *warmup,
+		Drain:                   *drain,
+		RepeatRatio:             *repeat,
+		DatasetSize:             *dataset,
+		RepeatMode:              *repeatMode,
+		NegativeRatio:           *negRatio,
+		NegativeShare:           *negShare,
+		MaxTokens:               *maxTokens,
+		Stream:                  *stream,
+		SystemPromptRepeats:     *sysRepeat,
+		PrefixPool:              *prefixPool,
+		TenantHeader:            *tenant,
+		CSVPath:                 *csvPath,
+		Label:                   *label,
+		TracePath:               *tracePath,
+		TraceCount:              *traceCount,
+		TraceSeed:               *traceSeed,
+		TraceTimeout:            *traceTimeout,
+		TraceSendFor:            *traceSendFor,
+		TraceWorkerShards:       *traceShards,
 
 		InputLengthMix:   strings.TrimSpace(*inputLengthMix),
 		LengthMix:        mix,
@@ -897,6 +943,28 @@ func run() error {
 	}
 
 	var res *Result
+	if *lifecyclePath != "" {
+		path := *lifecyclePath
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(artifactsDir, path)
+		}
+		cfg.LifecycleSink, err = newHTTPLifecycleSink(path)
+		if err != nil {
+			return err
+		}
+		defer cfg.LifecycleSink.close()
+	}
+	if *presentationPath != "" {
+		path := *presentationPath
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(artifactsDir, path)
+		}
+		cfg.PresentationSink, err = newPresentationSink(path)
+		if err != nil {
+			return err
+		}
+		defer cfg.PresentationSink.close()
+	}
 	if *livePath != "" {
 		path := *livePath
 		if !filepath.IsAbs(path) {
@@ -922,19 +990,33 @@ func run() error {
 		if err != nil {
 			return err
 		}
-	defer func() {
+		defer func() {
 			if cfg.Control == nil {
 				cfg.DiagSink.close()
 			}
-	}()
+		}()
 	}
 	if *controlStdin {
+		if *responseEvidence != "" {
+			if err := validateResponseEvidenceTargets(cfg); err != nil {
+				return err
+			}
+			cfg.ResponseEvidence, err = newResponseEvidenceSink(*responseEvidence, artifactsDir)
+			if err != nil {
+				return err
+			}
+			if cfg.PresentationSink != nil {
+				cfg.ResponseEvidence.requestLimit = presentationEvidenceRequestLimit
+			}
+			defer cfg.ResponseEvidence.close()
+		}
 		cfg.Control = newRunControl(cfg.Drain, os.Stdout)
 		go cfg.Control.read(os.Stdin)
 		res, err = RunTrace(context.Background(), cfg, true)
 		if err != nil {
 			cfg.LiveSink.close()
 			cfg.DiagSink.close()
+			cfg.ResponseEvidence.close()
 			return cfg.Control.failRun(err)
 		}
 		return cfg.Control.finalize(res, cfg)
@@ -2237,6 +2319,9 @@ type reqSpec struct {
 	// ScheduledAt / DispatchLag 记录"计划派发时刻"与迟到量。
 	ScheduledAt time.Time
 	DispatchLag float64
+	// WorkerIndex is the 1-based shard worker in closed-loop sharded replay;
+	// zero means the shared FIFO scheduler was used.
+	WorkerIndex int
 	// Pick 是这条请求的正确性标记（意图 / 期望命中 / 期望答案 / 改写形态）。
 	Pick promptPick
 }
@@ -2286,6 +2371,7 @@ func doRequestWith(
 		DispatchLagMS: spec.DispatchLag,
 		LengthTier:    spec.LengthTier,
 		MaxTokens:     spec.MaxTokens,
+		WorkerIndex:   spec.WorkerIndex,
 
 		IntentID:         spec.Pick.IntentID,
 		ExpectedL3Hit:    spec.Pick.ExpectedL3Hit,
@@ -2301,6 +2387,7 @@ func doRequestWith(
 	}
 
 	start := s.StartedAt
+	s.tokenObserver = newTokenObserver(cfg.TokenObservationProfile)
 	s.ScheduledAt = spec.ScheduledAt
 	if !spec.ScheduledAt.IsZero() {
 		s.DispatchLagNS = start.Sub(spec.ScheduledAt).Nanoseconds()
@@ -2311,13 +2398,25 @@ func doRequestWith(
 	parentCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, effectiveRequestTimeout(cfg))
 	defer cancel()
+	var capture *responseCapture
 	defer func() {
 		original := s.Error
 		finishRequestAudit(&s, parentCtx, ctx, spec.Stream)
 		if cfg.Control != nil && original != "" && s.TransportErrorClass != "context_cancelled" {
 			s.Error = original
 		}
+		s.TokenObservation = s.tokenObserver.finish(s, spec.Stream)
+		if capture != nil {
+			cfg.ResponseEvidence.capture(capture, &s)
+			if cfg.ResponseEvidence.failure() != nil && cfg.Control != nil {
+				cfg.Control.controlFailure("response_evidence_capture_failed")
+			}
+		}
+		if cfg.PresentationSink.failure() != nil && cfg.Control != nil {
+			cfg.Control.controlFailure("presentation_write_failed")
+		}
 	}()
+	s.presentation = cfg.PresentationSink
 	s.RequestState = "started"
 	messages := make([]map[string]string, 0, 2)
 	if spec.System != "" {
@@ -2331,6 +2430,9 @@ func doRequestWith(
 		"temperature": 0, // temperature>0 会被缓存门控拒绝，压测必须用 0 才测得到缓存
 		"max_tokens":  spec.MaxTokens,
 		"stream":      spec.Stream,
+	}
+	if cfg.TokenObservationProfile == verifiedTokenProfile {
+		payload["logprobs"] = true
 	}
 
 	// 流式请求必须显式要求返回 usage。
@@ -2391,8 +2493,25 @@ func doRequestWith(
 	}
 	s.PrepNS = ready.Sub(start).Nanoseconds()
 	req.Header.Set("X-Client-Ready-Unix-Nano", strconv.FormatInt(ready.UnixNano(), 10))
+	if cfg.ResponseEvidence != nil {
+		capture = newResponseCapture(req, body, cfg.ResponseEvidence.effectiveRequestLimit())
+	}
+	if err := cfg.LifecycleSink.event("http_start", s, ready); err != nil {
+		s.ClientAttempts = 0
+		s.HTTPStartedAt = time.Time{}
+		s.Error = "HTTP lifecycle observation failed before send"
+		if cfg.Control != nil {
+			cfg.Control.controlFailure("lifecycle_write_failed")
+		}
+		return s
+	}
 	resp, err := client.Do(req)
 	if resp != nil {
+		if capture != nil {
+			capture.status = resp.StatusCode
+			capture.responseHeaders = evidenceHeaders(resp.Header, true)
+			capture.uncompressed = resp.Uncompressed
+		}
 		s.ResponseHeadersAvailableNS = time.Since(start).Nanoseconds()
 		s.ResponseHeadersAvailableObserved = true
 	}
@@ -2424,7 +2543,11 @@ func doRequestWith(
 		}
 		return s
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		if err := resp.Body.Close(); err != nil && capture != nil {
+			capture.closeError = err.Error()
+		}
+	}()
 
 	s.StatusCode = resp.StatusCode
 	s.RequestID = resp.Header.Get("X-Request-Id")
@@ -2441,10 +2564,14 @@ func doRequestWith(
 	// 缺头表示这次请求没有走缓存（直连后端或 MISS）。
 	s.CacheLayer = resp.Header.Get("X-Cache-Layer")
 
+	var responseBody io.Reader = resp.Body
+	if capture != nil {
+		responseBody = io.TeeReader(resp.Body, capture)
+	}
 	if spec.Stream {
-		measureStream(resp.Body, &s, start)
+		measureStream(responseBody, &s, start)
 	} else {
-		measureWhole(resp.Body, &s, start)
+		measureWhole(responseBody, &s, start)
 	}
 	return s
 }
@@ -2497,6 +2624,7 @@ func measureStreamWithClock(r io.Reader, s *Sample, start time.Time, now func() 
 			}
 			if bytes.HasPrefix(trimmed, []byte("data: ")) {
 				payload := bytes.TrimPrefix(trimmed, []byte("data: "))
+				presentationAt := time.Time{}
 				if doneCount > 0 && !bytes.Equal(payload, []byte("[DONE]")) {
 					dataAfterDone = true
 				}
@@ -2504,6 +2632,7 @@ func measureStreamWithClock(r io.Reader, s *Sample, start time.Time, now func() 
 					doneCount++
 				} else {
 					frameAt := now()
+					presentationAt = frameAt
 					if !json.Valid(payload) {
 						invalidJSON = true
 					}
@@ -2522,11 +2651,18 @@ func measureStreamWithClock(r io.Reader, s *Sample, start time.Time, now func() 
 					}
 				}
 				observeUsage(payload, s)
+				s.tokenObserver.observe(payload)
 				if p, c, ok := extractUsage(payload); ok {
 					prompt, completion = p, c
 				}
 				if wall, units, ok := extractMockDiagnostic(payload); ok {
 					mockDecodeMS, mockWorkUnits = wall, units
+				}
+				if s.presentation != nil {
+					if presentationAt.IsZero() {
+						presentationAt = now()
+					}
+					s.presentation.frame(s, payload, presentationAt)
 				}
 				// 解析与散列都放在**所有时间戳之后**：它们只占几十微秒，
 				// 放在计时之前会让首 Token 时刻里混进这段开销。
@@ -3407,6 +3543,8 @@ func writeCSV(res *Result, path string) (err error) {
 	if res.Control != nil {
 		header = append(header, controlCSVHeader...)
 	}
+	// --- 2026-11-01 追加（闭环分片调度的每 worker 序列证据；永远位于最后一列）---
+	header = append(header, "worker_index")
 	if err := w.Write(header); err != nil {
 		return err
 	}
@@ -3450,9 +3588,16 @@ func writeCSV(res *Result, path string) (err error) {
 		}
 		row = append(row, protocolCSVRow(s)...)
 		if res.Control != nil {
-			if s.ClientAttempts == 0 { row[7] = "" }
+			if s.ClientAttempts == 0 {
+				row[7] = ""
+			}
 			row = append(row, controlCSVRow(s)...)
 		}
+		worker := ""
+		if s.WorkerIndex > 0 {
+			worker = strconv.Itoa(s.WorkerIndex)
+		}
+		row = append(row, worker)
 		if err := w.Write(row); err != nil {
 			return err
 		}
@@ -3570,15 +3715,22 @@ func writeSummary(res *Result, path string) error {
 			"dispatch_lag_max": res.LagMax,
 			"runnable_samples": res.Success + res.Failed + res.InFlight,
 		},
-		"version": version,
+		"version":         version,
 		"source_revision": sourceRevision,
 	}
 
 	if res.Control != nil {
 		r := res.Control.snapshot()
+		interrupted := res.Control.interrupted()
 		doc["control"] = r
-		doc["performance_valid"] = r.StopReason == "normal_completion" && r.AccountingComplete && r.Terminals["success"] == r.Granted
-		if r.StopReason != "normal_completion" {
+		// Controlled closed-loop runs keep every planned-but-not-dispatched
+		// record in the denominator; those records are only legal as
+		// outside-send-window identities, which finishReplay already validates.
+		// Validity therefore follows the sealed control outcome, not a zero
+		// not-dispatched count. Uncontrolled runs keep the historical rule.
+		doc["performance_valid"] = !interrupted && r.AccountingComplete && !r.DrainTimedOut &&
+			len(r.Errors) == 0 && r.Terminals["success"] == r.Granted
+		if interrupted {
 			doc["rate_ok"] = false
 		}
 	}

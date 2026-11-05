@@ -6,6 +6,8 @@
 
 它们不参与网关运行时，只被人工或脚本调用。但**它们产出的数据是报告结论的唯一来源**，因此其输出格式与参数口径是**契约级**的。
 
+2026-10-30 M16 历史需求登记：实验运行中的存储预算中止需要可验证的客户端控制接口：停止新增派发、为全部冻结身份记录已派发/未派发、保持在途请求最多排空既有有限宽限、记录停止请求/生效/排空结束时刻并可靠输出 CSV。当前实现和控制契约见下方「动态停止派发与有限排空」；联合验收状态以当轮源码、二进制及证据为准。`-trace-send-for` 是预先固定的派发窗口，不能代替动态预算中止；本接口文档未承诺 CTRL_BREAK/SIGINT 能完成上述联合行为。M16 不修改 M14 Go；存储资格仍独立约束性能入口。
+
 2026-10-29：`-input-length-mix` 为空时轨迹逐字节保持原样。`alternating` 只给奇数记录附加固定长输入，并写入 `input_class`。`-trace-send-for` 为 0 时仍回放完整轨迹；设为正值时只停止新派发，在途请求继续排空到 `-drain`。`tests/tail-opt/reproduce.py` 用同一份冻结轨迹做 1000 并发、60 秒闭环对照，默认不启动 600 秒模式。
 
 | 路径 | 允许读写 |
@@ -13,6 +15,7 @@
 | `tools/live-demo/`、`tools/loadgen/live.go`、`tools/loadgen/live_test.go` | ✅ 本模块：实时三组演示工具与默认关闭的压测观测旁路 |
 | `tools/loadgen/main.go`、`tools/loadgen/trace.go`、`tools/loadgen/length.go`、`tools/loadgen/length_test.go`、`tools/loadgen/length-config.example.json` | ✅ 本模块（`length.go` / `length_test.go` / `length-config.example.json` 补登记于 2026-09-26：混合输出长度档位与它的单测、档位表示例） |
 | `tools/loadgen/protocol.go`、`protocol_timing_test.go`、`tools/loadgen/connection_warm.go`、`connection_warm_test.go`、`trace_bounded_test.go`、`run-exact-comparison.py` | ✅ 本模块（2026-10-10：连接准备、有界轨迹派发回归与精确缓存对照） |
+| `tools/loadgen/token_observation.go`、`token_observation_test.go`、`acceptance_capacity_test.go` | ✅ 本模块：默认关闭的可靠 token 观测及独立自定义 300-worker 传输边界回归 |
 | `tools/baseline/main.go` | ✅ 本模块 |
 | `tools/documents/`（含 `templates/`、`requirements.txt`） | ✅ 本模块 |
 | `tools/semantic-dataset/` | ✅ 本模块（语义缓存验收数据集的生成、校验与余弦分析；不参与网关运行时） |
@@ -33,13 +36,33 @@
 
 ## 对外接口
 
+### 可选 HTTP 生命周期与响应观测
+
+仅独立开发树新增，不改变正式冻结负载或旧证据。`-key-env NAME` 从指定环境变量读取业务密钥并覆盖 `-key`；缺少或空值即失败，密钥不进入命令参数。默认关闭的新选项 `-lifecycle-jsonl` 仅受控 trace 可用，每个实际 HTTP 尝试写 `http_start` / `http_terminal`，schema `loadgen_http_lifecycle_v1`，本地身份 `run_id+trace_index`，墙钟与进程单调 `event_elapsed_ns` 并存；终态时刻沿用原 control terminal 取样点，内存中保留其单调信息。写入为有界缓冲的完整 JSONL，不丢事件，约每秒刷新，关闭或写出失败进入原控制失败账。实时在途可按该区间重建；不以 worker 配置代替。
+
+`-presentation-jsonl` 还必须显式启用既有本机合成 Mock `-response-evidence`。它仅保留 trace 身份 1–8 的真实 SSE data 事件，schema `loadgen_presentation_v1`，`content/data/sequence/at/elapsed_ns`；role、usage、DONE 与内容分开，不把 SSE 事件当 token。仅用于已授权合成演示的私有结果文件（0600），不用于普通日志/报告。每个展示响应上限 2MiB，超限明确判观测失败；全部请求的计量分母仍由 CSV/live/control 保留，完整响应另走原始证据归档及其完整性门。管理端约每秒聚合后提供有界内容预览，不逐 token 向界面推送。观测成本包含在实测中，不作扣除。
+
+live 行追加 `generation_ms`（首末可见内容窗口）、`first_content_observed/first_content_elapsed_ns/last_content_elapsed_ns`、`client_tpot_state/generation_state/usage_observed/output_units_valid/mock_work_units` 和非敏感 `request_id`。Mock 诊断的 `decode_tpot_ms` 始终为 ms/Mock工作单位；普通 `usage.completion_tokens` 不自动构成可靠 tokenizer 来源证明。JSONL/live/CSV/control 的既有列与请求起点保持原义。
+
+`-token-observation-profile` 默认 `off`，仅 `visible-logprobs-bytes-v1` 可启用；启用只在原请求增加 `logprobs:true`，不因不支持而重发。live 追加 `token_observation` 和条件 `tpot_ms`。逐请求使用 `usage.completion_tokens=N`，须与真实 `choices[0].logprobs.content[]` 生成 token 条目数一致；每项非空 bytes 必须为 0–255 整数，其串接字节长度与 SHA256 必须与可见内容一致。每个内容事件还须与同事件 token bytes 对齐，首个内容事件恰含一个 token，确保首末内容时域对应 `(N−1)`；跨 token UTF-8 分割允许。证明不保留私密正文/token 文本，观测总字节上限 4MiB、token数上限1048576。
+
+合格流式成功回源请求以 `(last_content_elapsed_ns-first_content_elapsed_ns)/1e6/(N-1)` 计算 ms/token，固定标记 `timing_basis=content_event_receive_estimate`，表示接收时序估算。缓存回放、Mock、缺 usage/logprobs、计数/字节冲突、首事件多token、单事件、reasoning/tool/audio/refusal/prediction、多choice、异常或不完整流均 unavailable/null 并保留具体 reason，不进入可靠 TPOT 分布。首事件多token为 `ambiguous_content_event_tokens`，token记录与内容分离为 `unaligned_content_token_events`；TTFT仍按原首个有效内容时钟，role-only/空事件不算。
+
+300-worker 仅独立自定义能力验证，不改变网关每实例200、Mock queue/inflight或任何正式冻结容量。旧CLI/冻结协议默认profile为off，既有CSV列与结果口径不变。
+
+变更记录：2026-11-02，新增可关闭的环境密钥、HTTP 生命周期与受限私有 SSE 展示，不宣称已通过运行验证。
+
+变更记录：2026-11-02，中断恢复收口可靠token逐事件字节及时域验证、明确缺测原因与300-worker传输边界；仅源码/静态检查，运行验证交隔离CI。
+
+仅显式 `-presentation-jsonl` 的合成 Mock 场景，请求原始证据的 JSON envelope 上限提高到 1MiB，并在 evidence summary 记录实际上限，以容纳合法用户输入和可选系统前缀（分别最多 64KiB UTF-8）经 JSON 转义后的正文。未启用该选项仍严格保持原 64KiB 上限；响应仍为 2MiB，超限进入失败，不将前缀冒充完整文件。
+
 ### 动态停止派发与有限排空（0.1.1，2026-10-31）
 
 M14 已实现此前登记的动态控制能力，相关实现、单测均限于 `tools/loadgen/`（含新增 `control.go` / `control_test.go`）。M16 的性能入口仍因独立存储条件未决而关闭。本节为新增控制契约；旧证据与历史失败不重分类。
 
 `-control-stdin` 默认 false。启用时只允许 `-trace` 回放，`-drain` 必须为正，不能同时指定 `-trace-out` 或 `-trace-send-for`。不启用时沿用原调度与输出列。控制不使用信号或业务 HTTP：父进程保持 stdin 写端打开，并持续读取 stdout 的完整 JSON 行。非控制说明行可忽略；控制行有 `control_event`、`control` 与 `observed`。stdout 是专用控制接收管道，不能让消费者停止读取。
 
-- `{"op":"stop","reason":"storage_budget"}`：动态停止新资格，回复 `DISPATCH_STOPPED`；重复调用回复同一确认边界、保留首次原因，不重复授予或结算。
+- `{"op":"stop","reason":"storage_budget"}`：动态停止新资格，回复 `DISPATCH_STOPPED`；重复调用回复同一确认边界、保留首次原因，不重复授予或结算。任意父进程停止原因（包括字符串 `normal_completion`）都属于主动中止；只有客户端内部完成全部回放才是正常收尾，不能用原因文本推定来源。
 - `{"op":"cancel","reason":"runner_fallback"}`：先封住新资格，再取消剩余已获资格请求，判控制失败，供有限兜底使用。
 - 非法命令、超过 4096 字节的一行、回放结束前 stdin EOF 均封住派发并判控制失败；不依赖网关或后端存活。
 
@@ -68,6 +91,18 @@ granted_after_stop = 0
 控制摘要各时刻包含 loadgen PID、UTC 墙钟与控制器创建后的单调 `elapsed_ns`；进程内耗时使用单调计时。runner 的时间来自 runner 自己的 `monotonic_ns` 与墙钟，跨进程只按命令、确认、文件与退出的因果顺序判断，不直接相减不同进程的单调或墙钟时刻。停服实际时刻由 M16 的 `service-lifecycle.jsonl` 记录。
 
 受控退出码：0 正常完整成功；1 全部归账但存在请求失败；2 主动中止且完整归账；3 排空超时但取消终态齐全；4 控制、记账、准备或输出失败。2/3 可控制验收通过，但性能有效性必须 false；强杀不能记为完整通过。未启用控制时原退出行为不变。
+
+### 本机合成Mock完整响应证据（pd31，2026-10-31追加授权）
+
+`-response-evidence <新路径.jsonl.gz>` 默认关闭，只允许显式`-control-stdin -trace`及本机HTTP目标；路径必须在`-out-dir`内且不得覆盖。它用于已获授权的合成Mock实验，保留完整请求体及响应entity字节，普通实时日志仍保持脱敏。请求/响应头仅保留诊断白名单，其余及认证、Cookie等字段写`<redacted>`；不能据此采集未经授权的生产正文。
+
+每个HTTP尝试写一个连续gzip JSONL记录（`loadgen_response_evidence_v1`）：`run_id/trace_index/index/sequence`、实际URL/方法/脱敏头、请求与响应字节的base64、完整SHA256/长度、解压状态和capture错误。响应是`net/http`读取的entity，已去HTTP传输分帧，可能由client解压，不是TCP wire。单请求最多保留64KiB请求体、2MiB响应；超过上限仍消费原始响应并计算全量SHA/长度，保留有界前缀并使证据失败，不能把截断片段当完整正文。
+
+`<原路径>.index.jsonl`在已授予资格请求的原`terminal`归账后立即发布`loadgen_response_evidence_index_v1`，用相同复合键连接原始记录，包含`response_status/terminal_class/dispatch_granted/response_complete/output_units_valid`和原同进程首帧、首正文、末正文、总时长、终态时标。未观测时标写null；未进入HTTP的已授予请求可有sequence0，不能伪造原始响应。sequence只表示记录写出顺序，不是计划或派发顺序；跨进程时钟仍按上文因果契约处理。
+
+`<原路径>.summary.json`在原`FINALIZED`前保存raw/index的实际SHA/长度、记录成功数与尝试数、关闭状态及首个错误。完整性需同时核对该文件、全部原记录、index、原CSV/live/control及退出，不能只信单个布尔值。capture/index/flush/close失败调用原停止门并使控制输出验收失败，保留原HTTP状态和请求终态；不把记录器故障改写成HTTP失败。未启用时不产生这些文件。
+
+已有HTTP响应时钟不改；gzip记录写入的等待/编码/flush另记`capture_write_elapsed_ns`，包含于随后终态审计时间。index及其他输出的成本仍进入实际派发轨迹、全阶段时间及进程资源，不从比较中扣除。D/G/O必须使用同样证据开关、CPU和留存方式。该选项不打开M16普通性能门禁，不改变旧bm80或历史判定。
 
 ### 客户端与网关首正文窗口边界（2026-10-29）
 
@@ -874,6 +909,16 @@ go run ./tools/structurecheck -root <绝对路径>
 
 六条路径和判据见该目录 `frozen-plan.json`。HTTP 必须由 `X-Cache-Layer` 区分 L1/L2/L3；普通 `HIT` 不足以判定层级。Mock 生成 TPOT 只能从完成的 `mock_request_stages.decode_wall_ms / output_work_units` 计算；缓存回放速率不得计作生成 TPOT。L3 启用时必须使用真实本地 embedding、reranker 与向量服务，或清楚标记成 Mock 依赖；依赖就绪失败的 D/E 不得产生性能结论。该工具没有路由、缓存策略或 Mock 参数调优能力。
 
+### 可选真实 token 观测（2026-11-02）
+
+`loadgen -token-observation-profile visible-logprobs-bytes-v1` 仅为已登记能力的真实模型显式启用，缺省 `off`。开启后在原请求增加 `logprobs:true`，不自动重发不支持的业务请求；manifest 记录 profile、`logprobs_request_enabled` 和接收时序估算口径。关闭时不改变请求字段、冻结时钟、旧 CSV/summary 候选字段或调度语义。
+
+现有 `usage_observed/output_units_valid/client_tpot_state` 只证明既有 usage 的整数形状，不能单独升级为可靠 tokenizer 来源。新 live 逐请求增加 `token_observation`：以有效 `usage.completion_tokens` 为 N，以 `choices[0].logprobs.content[]` 的真实 token 条目及 bytes 范围证明，核对条目数=N、token bytes 与可见 content 的长度及 SHA256 完全一致；证明不留正文/token 字符串。reasoning/tool/function/audio/refusal/prediction/multichoice、缺字段或计数/byte 矛盾、缓存/Mock、未完整结束、N≤1、单内容事件、首末时钟不可用均保留原因并不给 TPOT；不以 SSE 块数或对完成文本重新 tokenize 代替真实生成 token 数。
+
+合格 TPOT 公式 `(last_content-first_content)/(N-1)`、ms/token，时间端点仍是原内容事件接收时刻，`timing_basis=content_event_receive_estimate`，多 token 合并到同一接收事件时必须明确属于分块时序估算，不能声称逐 token 精确时间。新 profile 的 live `tpot_ms` 只输出合格值；旧 CSV/summary TPOT 候选仍属旧口径，不得据此越过新证明。统计按请求级 nearest-rank，样本量一直保留，缺样本无正式验收结论。
+
+loadgen 既有闭环 worker/shard 支持 300，无需提高 gateway/Mock 承载阈值。位置 p 属于 worker p%workers；每 worker 最多一条 HTTP，实际 worker 数不超过有限 trace 数。HTTP 在途仍从实际 start/terminal 区间归账，不能用配置 worker 数补曲线。新增针对性测试只应在隔离 CI 运行，不在正式压测主机执行。
+
 ## 禁止事项
 
 1. **不得让工具 import `internal/*`。** 工具必须能独立构建运行（`deploy/Dockerfile` 也按独立二进制构建它们）。需要共享逻辑时复制少量纯函数，不要引入依赖。
@@ -895,6 +940,10 @@ go run ./tools/structurecheck -root <绝对路径>
 越界时应怎么办：需要新的压测场景 → 优先用现有参数组合表达（`-prefix-pool`、`-system-prompt-repeats`、`-dataset-size`、`-length-mix` + `-length-config`）；确实需要新能力时在本文档「变更记录」登记。**若新能力会改变 CSV 列**，必须同步更新 `tests/` 里所有解析 CSV 的脚本。需要给结构校验加新检查项 → 在 `main.go` 里加，并同步本文件、总纲与 `main_test.go`。
 
 ## 变更记录
+
+2026-11-02：独立验收候选新增默认关闭的 `-token-observation-profile visible-logprobs-bytes-v1`，以 usage 与真实生成 token bytes/hash 一致性提供条件 TPOT，明确接收分块估算及不可用原因；未知模型/Mock 不解锁，旧 CSV/summary 候选不能冒称新证明。增加 300-worker HTTP 区间/分片与 token 负例测试源码；正式压测原目录与冻结协议不改，执行证据以相应隔离 CI 回执为准。
+
+2026-10-31 / 0.1.1 联合复核：修复外部 stop 原因 `normal_completion` 与内部正常完成来源混淆的问题；受控退出及性能摘要不再按父进程原因文本判正常。补充 cancel、超长输入、stdout 写入失败、stdout 阻塞期间独立排空取消及确认前资格晚 HTTP 开始的定向回归；公共控制字段与默认 CSV 列顺序不变。
 
 2026-10-31 / 0.1.1：实现 stdin/stdout 父子进程控制、互斥派发资格门、独立有限排空与终态记账，新增受控 CSV 列与控制摘要、退出码 2/3/4；诊断与 CSV 的关闭错误纳入验收。新增同步小型测试；M16 实验存储条件仍未放行。
 

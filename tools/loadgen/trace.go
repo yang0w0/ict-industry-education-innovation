@@ -784,6 +784,9 @@ func readTrace(path string) ([]TraceRecord, error) {
 // 每条记录独立等待计划时刻，再取得并发额度；目标选择只由轨迹身份决定。
 // 计划等待、并发等待及取消均保留审计行，不根据 goroutine 执行顺序分配目标。
 func runTraceReplay(ctx context.Context, cfg Config, client *http.Client, recs []TraceRecord) []Sample {
+	if cfg.TraceWorkerShards {
+		return runShardedTraceReplay(ctx, cfg, client, recs)
+	}
 	limit := cfg.Concurrency
 	if limit < 1 {
 		limit = 1
@@ -811,32 +814,7 @@ func runTraceReplay(ctx context.Context, cfg Config, client *http.Client, recs [
 		defer stopDispatch()
 	}
 	makeSpec := func(rec TraceRecord) reqSpec {
-		due := start.Add(time.Duration(rec.AtMS) * time.Millisecond)
-		spec := reqSpec{
-			Index:       rec.I,
-			TraceIndex:  rec.I,
-			Warmup:      rec.Warmup,
-			Kind:        rec.Kind,
-			System:      rec.System,
-			Prompt:      rec.Prompt,
-			MaxTokens:   rec.MaxTokens,
-			LengthTier:  rec.LengthTier,
-			Stream:      rec.Stream,
-			ScheduledAt: due,
-			DispatchLag: 0,
-			// 逐请求正确性标记随轨迹一起进入样本与 CSV：
-			// 这是"这条请求应当得到什么"的唯一来源。
-			Pick: promptPick{
-				Prompt:           rec.Prompt,
-				IntentID:         rec.IntentID,
-				ExpectedL3Hit:    rec.ExpectedL3Hit,
-				ExpectedAnswerID: rec.ExpectedAnswerID,
-				RewriteKind:      rec.RewriteKind,
-				Mutation:         rec.Mutation,
-				ChangedSlots:     rec.ChangedSlots,
-			},
-		}
-		return spec
+		return traceSpec(rec, start)
 	}
 	// Only HTTP workers and one pacing timer remain live, independent of trace
 	// length. FIFO dispatch preserves scheduled times and records overload lag.
@@ -851,6 +829,13 @@ func runTraceReplay(ctx context.Context, cfg Config, client *http.Client, recs [
 					} else {
 						samples[index] = doRequestWith(ctx, client, cfg, spec)
 						cfg.Control.terminal(&samples[index], at)
+						if cfg.LifecycleSink.terminal(samples[index]) != nil {
+							cfg.Control.controlFailure("lifecycle_write_failed")
+						}
+						cfg.ResponseEvidence.publish(samples[index])
+						if cfg.ResponseEvidence.failure() != nil {
+							cfg.Control.controlFailure("response_evidence_index_failed")
+						}
 					}
 				} else if cfg.TraceSendFor > 0 && time.Since(start) >= cfg.TraceSendFor && ctx.Err() == nil {
 					samples[index] = outsideSendWindowSample(cfg, spec)
@@ -902,6 +887,101 @@ dispatch:
 	}
 
 	// 按轨迹序号排序，使 CSV 能与轨迹文件逐行对照。
+	sort.Slice(samples, func(a, b int) bool { return samples[a].TraceIndex < samples[b].TraceIndex })
+	return samples
+}
+
+// traceSpec builds the frozen request identity for one trace record.
+//
+// The correctness markers travel with the record: they are the only source of
+// "what this request should receive". start is the replay clock origin.
+func traceSpec(rec TraceRecord, start time.Time) reqSpec {
+	return reqSpec{
+		Index:       rec.I,
+		TraceIndex:  rec.I,
+		Warmup:      rec.Warmup,
+		Kind:        rec.Kind,
+		System:      rec.System,
+		Prompt:      rec.Prompt,
+		MaxTokens:   rec.MaxTokens,
+		LengthTier:  rec.LengthTier,
+		Stream:      rec.Stream,
+		ScheduledAt: start.Add(time.Duration(rec.AtMS) * time.Millisecond),
+		DispatchLag: 0,
+		Pick: promptPick{
+			Prompt:           rec.Prompt,
+			IntentID:         rec.IntentID,
+			ExpectedL3Hit:    rec.ExpectedL3Hit,
+			ExpectedAnswerID: rec.ExpectedAnswerID,
+			RewriteKind:      rec.RewriteKind,
+			Mutation:         rec.Mutation,
+			ChangedSlots:     rec.ChangedSlots,
+		},
+	}
+}
+
+// runShardedTraceReplay is the frozen closed-loop scheduler.
+//
+// Record position p belongs to worker p % workers, so every worker's input
+// sequence is a deterministic function of the trace and the concurrency level:
+// worker w receives positions w, w+workers, w+2*workers, ... in that order.
+// At most one request per worker is in flight, so the actual HTTP concurrency
+// can never exceed the configured worker count. Dispatch stops at the send
+// window; records not reached are kept as outside_send_window samples.
+func runShardedTraceReplay(ctx context.Context, cfg Config, client *http.Client, recs []TraceRecord) []Sample {
+	workers := cfg.Concurrency
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(recs) {
+		workers = len(recs)
+	}
+	samples := make([]Sample, len(recs))
+	start := time.Now()
+	requestCtx := ctx
+	if cfg.Control != nil {
+		requestCtx = cfg.Control.requests
+	}
+	window := cfg.TraceSendFor
+	var wg sync.WaitGroup
+	for worker := 0; worker < workers; worker++ {
+		wg.Go(func() {
+			for position := worker; position < len(recs); position += workers {
+				spec := traceSpec(recs[position], start)
+				spec.WorkerIndex = worker + 1
+				if time.Since(start) >= window {
+					samples[position] = outsideSendWindowSample(cfg, spec)
+					cfg.LiveSink.write(samples[position])
+					continue
+				}
+				if cfg.Control != nil {
+					at, granted := cfg.Control.grant(spec.TraceIndex)
+					if !granted {
+						samples[position] = controlNotDispatched(cfg, spec)
+					} else {
+						samples[position] = doRequestWith(requestCtx, client, cfg, spec)
+						cfg.Control.terminal(&samples[position], at)
+						if cfg.LifecycleSink.terminal(samples[position]) != nil {
+							cfg.Control.controlFailure("lifecycle_write_failed")
+						}
+						cfg.ResponseEvidence.publish(samples[position])
+						if cfg.ResponseEvidence.failure() != nil {
+							cfg.Control.controlFailure("response_evidence_index_failed")
+						}
+					}
+				} else if requestCtx.Err() != nil {
+					samples[position] = cancelledTraceSample(cfg, spec)
+				} else {
+					samples[position] = doRequestWith(requestCtx, client, cfg, spec)
+				}
+				cfg.LiveSink.write(samples[position])
+			}
+		})
+	}
+	wg.Wait()
+	if cfg.Control != nil {
+		cfg.Control.finishReplay(samples)
+	}
 	sort.Slice(samples, func(a, b int) bool { return samples[a].TraceIndex < samples[b].TraceIndex })
 	return samples
 }

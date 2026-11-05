@@ -1,5 +1,7 @@
 # AI智能语义缓存网关（RouteCache Gateway）
 
+> [C30 阶段交付（2026-11-06）](deliverables/routecache-c30-20261106/README.md)：B24 源码、实验候选补丁、原生指标与验收结论。
+
 > 2026-10-30：真实 Embedding/Qdrant/Reranker 的 [50/50 语义性能实验](docs/experiments/l3-semantic-performance-20261030.md)已执行小规模探针，因临时存储预算中止，正式六轮未运行；有真实 L3 命中，不能据此宣称 50/30 达标。
 
 > 2026-10-30：请求级分段观测、Accept 观测口径修正及有限复现见[运行时诊断](docs/experiments/gateway-runtime-diagnosis-20261030.md)和[复现报告](docs/experiments/gateway-runtime-reproduction-20261030.md)。当前仅做 Mock 验证；历史入口异常未复现，根因与 50% TTFT / 30% TPOT 目标仍未确认。

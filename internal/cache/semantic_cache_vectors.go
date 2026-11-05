@@ -139,12 +139,12 @@ func (c *semanticCacheVectors) predict(ctx context.Context, query semanticEntry,
 		items = items[:limit]
 	}
 	candidates, _ := hybridCandidates(query, vector, items, opts)
+	candidates = shortlistForRerank(candidates, opts.RerankCandidates)
 	// Do not occupy a model slot for a prediction that cannot pass the real
 	// lookup's existing veto. Actual remote retrieval is still required.
 	if semanticCertainRejection(query, candidates, opts.Score.Threshold) != 0 {
 		return nil
 	}
-	candidates = shortlistForRerank(candidates, opts.RerankCandidates)
 	if ctx.Err() != nil || len(candidates) == 0 {
 		return nil
 	}
@@ -194,7 +194,7 @@ func (s *qdrantSemanticStore) LoadVectors(ctx context.Context, limit int) ([]sem
 	if limit <= 0 {
 		return nil, errors.New("semantic vector snapshot requires a bounded limit")
 	}
-	body := map[string]any{"filter": map[string]any{"must": []map[string]any{{"key": "entry_kind", "match": map[string]string{"value": "routecache_semantic"}}}}, "limit": limit, "with_vector": true, "with_payload": map[string]any{"include": []string{"tenant_scope", "model_scope", "revision_scope", "knowledge_scope", "constraint_scope", "extra_scope", "prompt_scope", "question", "evidence", "slots", "stored_at", "expires_at"}}}
+	body := map[string]any{"filter": map[string]any{"must": []map[string]any{{"key": "entry_kind", "match": map[string]string{"value": "routecache_semantic"}}}}, "limit": limit, "with_vector": true, "with_payload": map[string]any{"include": []string{"tenant_scope", "model_scope", "revision_scope", "knowledge_scope", "constraint_scope", "extra_scope", "prompt_scope", "question", "evidence", "slots", "stored_at", "expires_at", "profile_identity_version"}}}
 	var out struct {
 		Result struct {
 			Points []struct {

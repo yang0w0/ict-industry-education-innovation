@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/csv"
 	"encoding/json"
+	"io"
 	"math"
 	"math/rand"
 	"os"
@@ -185,6 +186,41 @@ func TestIncompleteStreamDoesNotAcceptMockDecodeDiagnostic(t *testing.T) {
 	}
 }
 
+func TestControlledSummaryAllowsOutsideWindowUndispatched(t *testing.T) {
+	control := newRunControl(time.Second, io.Discard)
+	control.report.AccountingComplete = true
+	control.report.Granted = 1
+	control.report.NotDispatched = 1
+	control.report.Terminals = map[string]int{"success": 1}
+	res := &Result{Samples: []Sample{}, Control: control}
+	path := filepath.Join(t.TempDir(), "summary.json")
+	if err := writeSummary(res, path); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["performance_valid"] != true {
+		t.Fatalf("controlled send-window summary should be performance-valid: %v", doc["performance_valid"])
+	}
+	control.report.Terminals = map[string]int{"success": 0, "http_error": 1}
+	if err := writeSummary(res, path); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(path)
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["performance_valid"] != false {
+		t.Fatalf("a failed granted request must invalidate the summary")
+	}
+}
+
 func TestWriteCSVAddsFirstVisibleContentTTFTAtEnd(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "requests.csv")
 	res := &Result{Label: "test", Samples: []Sample{{Index: 1, TTFTMS: 2, FirstVisibleTTFTMS: 5, CacheOutcome: "MERGE_WAITER", CacheJoinEnterUnixNS: 10, CacheJoinWakeUnixNS: 20, CacheLeaderCompleteUnixNS: 19}}}
@@ -203,13 +239,16 @@ func TestWriteCSVAddsFirstVisibleContentTTFTAtEnd(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("CSV rows=%d, want header + one sample", len(rows))
 	}
-	last := len(rows[0]) - len(protocolCSVHeader)
+	last := len(rows[0]) - len(protocolCSVHeader) - 1
 	wantTail := []string{"first_visible_content_ttft_ms", "cache_outcome", "cache_join_enter_unix_ns", "cache_join_wake_unix_ns", "cache_leader_complete_unix_ns", "mock_decode_tpot_ms", "mock_decode_diagnostic_present", "first_visible_ttft_upper_bound"}
 	for i, name := range wantTail {
 		col := last - len(wantTail) + i
 		if rows[0][col] != name {
 			t.Errorf("appended column %d=%q want %q", col, rows[0][col], name)
 		}
+	}
+	if rows[0][len(rows[0])-1] != "worker_index" {
+		t.Errorf("worker_index must be the final append-only column: %q", rows[0][len(rows[0])-1])
 	}
 	tail := last - len(wantTail)
 	if rows[1][tail] != "5.000000" || rows[1][tail+1] != "MERGE_WAITER" || rows[1][tail+2] != "10" || rows[1][tail+3] != "20" || rows[1][tail+4] != "19" || rows[1][tail+5] != "0.000" || rows[1][tail+6] != "false" || rows[1][tail+7] != "false" {

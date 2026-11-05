@@ -72,8 +72,13 @@ func run() error {
 		showConfig           = flag.Bool("check-config", false, "仅校验配置文件后退出")
 		mutexProfileFraction = flag.Int("mutex-profile-fraction", 0, "互斥锁 profile 采样比例（0=关闭；诊断时通常设为 1）")
 		blockProfileRate     = flag.Int("block-profile-rate", 0, "阻塞 profile 采样率（纳秒，0=关闭；诊断时通常设为 1）")
+
+		semanticShutdownDrain = flag.Duration("semantic-shutdown-drain", 0, "实验性语义维护关闭排空总预算（0=旧行为，最大 8s）")
 	)
 	flag.Parse()
+	if err := validateSemanticShutdownDrain(*semanticShutdownDrain); err != nil {
+		return err
+	}
 	// Keep the existing gateway default while honoring deployment GC tuning.
 	if _, configured := os.LookupEnv("GOGC"); !configured {
 		debug.SetGCPercent(400)
@@ -154,6 +159,7 @@ func run() error {
 	// 根 context：所有后台协程都由它派生，保证优雅退出时不遗留 goroutine。
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var semanticWorker *semanticShutdownWorker
 
 	strategyName := strings.ToLower(strings.TrimSpace(*strategy))
 	switch strategyName {
@@ -408,6 +414,10 @@ func run() error {
 				VectorStore: cache.SemanticVectorStoreOptions{Driver: l3.VectorStore.Driver, Address: l3.VectorStore.Address, Collection: l3.VectorStore.Collection, APIKey: l3.VectorStore.APIKey, SearchConcurrency: l3.VectorStore.SearchConcurrency},
 				Stage1:      l3Stage1Opts,
 				Tuning:      l3TuningOpts,
+
+				SuppressAmbiguousWriteback:   l3.SuppressAmbiguousWriteback,
+				GracefulProfileSearchRefresh: l3.GracefulProfileSearchRefresh,
+				GracefulIndexSearchRefresh:   l3.GracefulIndexSearchRefresh,
 			}
 		}
 
@@ -427,7 +437,12 @@ func run() error {
 			orch.ActivateModelVersion(m.Name, m.CacheRevision)
 		}
 		go orch.RunInvalidationSubscriber(ctx)
-		go orch.RunSemantic(ctx)
+		if *semanticShutdownDrain > 0 {
+			semanticWorker = startSemanticShutdownWorker(ctx, orch.RunSemantic, orch.RequestSemanticQuiesce)
+			defer semanticWorker.cancel()
+		} else {
+			go orch.RunSemantic(ctx)
+		}
 		if err := preheatMissCorpus(cfg, orch, logger); err != nil {
 			return err
 		}
@@ -531,6 +546,18 @@ func run() error {
 		return fmt.Errorf("HTTP 服务异常退出: %w", err)
 	case <-ctx.Done():
 		logger.Info("gateway_stopping", map[string]any{"reason": "收到退出信号"})
+	}
+	if *semanticShutdownDrain > 0 {
+		cancelFlights := func() {
+			if handler.Cache() != nil {
+				handler.Cache().CancelFlights()
+			}
+		}
+		if err := shutdownWithSemanticDrain(*semanticShutdownDrain, cancelFlights, srv.Shutdown, semanticWorker, logger); err != nil {
+			return err
+		}
+		logger.Info("gateway_stopped", nil)
+		return nil
 	}
 	if handler.Cache() != nil {
 		// Live fanout producers have flight-owned contexts; stop them explicitly

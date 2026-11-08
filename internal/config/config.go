@@ -461,6 +461,7 @@ type RoutingConfig struct {
 	// PredictionGuard calibrates TTFT predictions from completed backend requests.
 	// This rollout currently supports shadow mode only; it never changes selection.
 	PredictionGuard RoutingPredictionGuardConf `yaml:"prediction_guard"`
+	DecodeGuard     RoutingDecodeGuardConf     `yaml:"decode_guard"`
 
 	// InputIsolation 把长输入放进有独立保留容量的池。缺省关闭，选点与引入前一致。
 	InputIsolation RoutingInputIsolationConf `yaml:"input_isolation"`
@@ -1679,6 +1680,13 @@ type SemanticCacheConfig struct {
 	// SuppressAmbiguousWriteback 仅阻止本请求最终 enforce low_margin MISS 的新语义记录/Profile 入队；缺省 false。
 	SuppressAmbiguousWriteback bool `yaml:"suppress_ambiguous_writeback"`
 
+	// OverlapUpstream 允许 M11 将完整回放 leader 的流式语义判断与唯一上游请求并行；缺省 false。
+	OverlapUpstream bool `yaml:"overlap_upstream"`
+	// ExecutionCore selects M11 request orchestration. Empty/legacy preserves
+	// existing overlap_upstream behavior; modular owns its parallel execution;
+	// staged waits for full lookup only when Stage1 finds compatible candidates.
+	ExecutionCore string `yaml:"execution_core"`
+
 	// GracefulProfileSearchRefresh 让正常 Profile 写回刷新等待旧查询结束后再重试；缺省 false 保持原取消行为。
 	GracefulProfileSearchRefresh bool `yaml:"graceful_profile_search_refresh"`
 
@@ -2027,6 +2035,11 @@ func (c *Config) Validate() error {
 		}
 	}
 	if l3 := c.Cache.L3; l3 != nil {
+		switch l3.ExecutionCore {
+		case "", "legacy", "modular", "staged":
+		default:
+			errs = append(errs, fmt.Errorf("cache.l3.execution_core 取值非法: %q（可选 legacy / modular / staged）", l3.ExecutionCore))
+		}
 		switch l3.Mode {
 		case "", "shadow", "enforce":
 		default:
@@ -2685,6 +2698,9 @@ func (c *Config) Validate() error {
 
 	// ---- 完成请求校准的 TTFT shadow 保护 ----
 	pg := c.Routing.PredictionGuard
+	if err := c.validateDecodeGuard(); err != nil {
+		errs = append(errs, err)
+	}
 	if pg.Enabled && c.RoutingStrategy() != RoutingStrategyServiceCurve && c.RoutingStrategy() != RoutingStrategyWeightedCost {
 		errs = append(errs, errors.New("routing.prediction_guard.enabled 要求 routing.strategy=service_curve 或 weighted_cost"))
 	}

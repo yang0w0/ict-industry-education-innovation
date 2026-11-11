@@ -20,6 +20,7 @@ M14新增维护`tools/final_acceptance/`。`native_reproduce.py unpack <全新�
 
 | 路径 | 允许读写 |
 | --- | --- |
+| `tools/final-benchmark/` | ✅ 本模块：独立原生AIPerf真实推理压测包、冻结请求、观测统计与交接；不修改生产/部署模块 |
 | `tools/live-demo/`、`tools/loadgen/live.go`、`tools/loadgen/live_test.go` | ✅ 本模块：实时三组演示工具与默认关闭的压测观测旁路 |
 | `tools/loadgen/main.go`、`tools/loadgen/trace.go`、`tools/loadgen/length.go`、`tools/loadgen/length_test.go`、`tools/loadgen/length-config.example.json` | ✅ 本模块（`length.go` / `length_test.go` / `length-config.example.json` 补登记于 2026-09-26：混合输出长度档位与它的单测、档位表示例） |
 | `tools/loadgen/protocol.go`、`protocol_timing_test.go`、`tools/loadgen/connection_warm.go`、`connection_warm_test.go`、`trace_bounded_test.go`、`run-exact-comparison.py` | ✅ 本模块（2026-10-10：连接准备、有界轨迹派发回归与精确缓存对照） |
@@ -43,6 +44,18 @@ M14新增维护`tools/final_acceptance/`。`native_reproduce.py unpack <全新�
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+### 独立真实推理 AIPerf 压测包（2026-11-09）
+
+入口 `tools/final-benchmark/bench.py`，具体方法、命令、跨agent交接和验证分别见同目录 `README.md`、`HANDOFF.md`、`VALIDATION.md`。独立于旧 `tools/final_acceptance/` Mock复现，不覆盖历史C32/C64封存协议。
+
+- 固定原生 `aiperf==0.13.0`。`plan`离线预览，`--native-parse`调用真实CLI解析器不发压。`unpack --out <新目录>`校验并解出主/可选精确专项各240,000条请求、32种子及标签；压缩/解码哈希、标签与配置均绑定。主请求45%语义改写、5%精确重复、50%新请求，新请求用固定种子乱序且语义意图不与种子重复。
+- `doctor`只读检查共享引擎/GPU/配置身份，停用前端延后至角色prepare检查。`run --inputs <目录> --out <新目录>`默认预览，显式 `--execute`才发压。三档不同固定并发×两轮BG/GB×每臂600秒，闭环摸高单独进行；210分钟墙钟预算先保必选矩阵，预注册方向反转/10个百分点差异按剩余时间最多每档追加一对。缺项明确列出，不能用追加凑数伪称必选矩阵完成。
+- B/G前端资源/副本、后端池/模型/镜像/引擎参数一致且prefix caching均开。B显式round_robin且响应缓存关闭，G动态且L3 enforce开启。`bind.py`只读实际Docker身份后生成私有settings。`stack_adapter.py`只操作带owner标签的具名专用容器及对应本地发布端口，核对实际Cmd、镜像、配置挂载与SHA、开关、副本、限制以及每引擎running/waiting排空；重置专用Redis/Qdrant/prefix与本机状态，前后回执留证。真实栈部署归M15，不由工具越界修改。
+- `explore`可独立摸高；未触顶报告尚未找到极限，不足三档稳定值则停止。精确专项待定，只有显式 `exact --concurrency <值> ... --execute`才跑。`context --out <目录> --execute`按已安装真实tokenizer离线构造4K/16K/32K有限能力探针，检查服务端usage以拒绝截断，不充当600秒性能成绩。
+- 原生raw/metric/HTTP trace完整保留。独立统计仅成功完整流的TTFT、客户端TPOT代理、原生请求平均ITL、内容流块ICL、token/s、吞吐与P50/P95/P99，并保留剔除分母；错误/超时仍进入成功率。答案oracle正确率单列，不删错答案的时延；错误复用/答案错误使臂无效。HIT/MERGED与NEW生成分开；不把客户端窗口代理或流块称为可靠逐token生成时序。
+- 逐请求缓存/后端/实际usage/时间线，按类型/长度参数/实际token段/10秒拆分；整机/进程树/整卡GPU/磁盘/网络、逐端点必需指标覆盖、脱敏访问日志与阶段耗时均留存。缺测、输入耗尽、窗口不足、身份漂移、采样/日志故障保留失败证据，不默认为零或PASS。
+- 依赖及用途固定在本包requirements与lock；`python -m unittest discover -s tools/final-benchmark -p test_benchmark.py`为工具回归，`python tools/final-benchmark/selfcheck.py`为原生短夹具链路与合成生命周期验证。相对路径按源文件推导项目根，外部环境路径必须绝对；密钥只由环境注入。真实Docker/GPU/模型运行仍未验证，夹具通过不构成决赛PASS。
 
 ### 可选 HTTP 生命周期与响应观测
 
@@ -948,6 +961,8 @@ loadgen 既有闭环 worker/shard 支持 300，无需提高 gateway/Mock 承载�
 越界时应怎么办：需要新的压测场景 → 优先用现有参数组合表达（`-prefix-pool`、`-system-prompt-repeats`、`-dataset-size`、`-length-mix` + `-length-config`）；确实需要新能力时在本文档「变更记录」登记。**若新能力会改变 CSV 列**，必须同步更新 `tests/` 里所有解析 CSV 的脚本。需要给结构校验加新检查项 → 在 `main.go` 里加，并同步本文件、总纲与 `main_test.go`。
 
 ## 变更记录
+
+- 2026-11-09：新增 `tools/final-benchmark/` 独立真实推理准备包，提供原生AIPerf三档600秒配对、语义为主的冻结请求、观测统计、Docker归属与交接；保留现有封存Mock协议，真实模型性能未运行。
 
 2026-11-02：独立验收候选新增默认关闭的 `-token-observation-profile visible-logprobs-bytes-v1`，以 usage 与真实生成 token bytes/hash 一致性提供条件 TPOT，明确接收分块估算及不可用原因；未知模型/Mock 不解锁，旧 CSV/summary 候选不能冒称新证明。增加 300-worker HTTP 区间/分片与 token 负例测试源码；正式压测原目录与冻结协议不改，执行证据以相应隔离 CI 回执为准。
 

@@ -10,6 +10,7 @@
 | --- | --- |
 | `deploy/Dockerfile`、`docker-compose.yml`、`docker-compose.review.yml`、`start.ps1`、`start.sh`、`README.md` | ✅ 本模块 |
 | `deploy/prometheus/`、`deploy/grafana/` | ✅ 本模块（但看板引用的指标名属 M2，改名必须两边同步） |
+| `deploy/final/`（构建、装配、便携控制器及入口单测） | ✅ 本模块；不修改网关、模型或压测算法 |
 | `cmd/`、`services/`、`tools/` | ❌ 被构建的对象 |
 | `config/config.docker.yaml`、`config/config.review.yaml` | ❌ 属 M0（本模块只挂载/拷贝它） |
 | `internal/` | ❌ 完全不涉及 |
@@ -34,6 +35,10 @@ Linux 默认配置/数据/程序分别为 `/etc/routecache-acceptance`、`/var/l
 变更记录：2026-11-02，新增独立桌面验收打包契约；本候选尚未实际构建或安装，见 `docs/desktop-acceptance/validation-status.json`。
 
 ### 最终工程候选入口（2026-11-06，未正式验收）
+
+2026-11-09 便携交付修复：Qdrant 配置文件必须为 `qdrant.yaml`；存储、快照和临时目录归本轮独立工作目录所有。Windows 通过 `GetShortPathNameW` 获取已存在目录的系统别名，不能再 resolve 为长路径；其他平台使用相对路径。未启用短文件名的 Windows 卷应使用较浅解压目录。`Stack(..., stop_requested=None)` 的可选本地停止回调在启动各角色及健康等待时检查，停止后关闭本轮自有进程，不改变网关协议。
+
+`portable.py start/stop/status/demo/verify [--package <目录>]` 用于 `source/`、`runtime/`、`materials/` 布局的 Windows x64 便携包。包根由源文件位置或显式参数解析，运行数据只在本包 `state/run-<12位hex>/`；`state/active.json` 用原子替换记录 starting/ready/stopping/stopped/failed。系统字节锁拒绝第二个管理器，进程退出自动释放锁；stop 只向验证过目录归属的活动轮次写 `stop.requested`，不按名称/PID关闭外部服务。启动中也可请求停止。verify 逐项核验 manifest.json 的静态文件，运行数据不要求与发布清单相同；默认加载真实 CPU L3 和双 Mock。便携包启动通过不表示桌面、Redis、GPU生成或正式性能验收通过。
 
 `deploy/final/build.py` 为 DG22＋P 完整源集构建入口，要求 Go1.27.1，固定CGO=0、实际宿主Windows/Linux amd64、GOAMD64=v1、空GOFLAGS/GOEXPERIMENT和GOWORK=off，禁止继承外部交叉目标制造错误产物；收据绑定生产源码、配置、目标、参数和二进制SHA。候选版本标识含pending，不能视为正式发布。
 
@@ -243,6 +248,7 @@ docker compose -f deploy/docker-compose.review.yml up -d --build --wait
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-11-09 | 修复原生 Qdrant 配置扩展名与深层绝对存储路径；新增便携包 start/stop/status/demo/verify 控制器、启动中取消、系统锁及仅本轮停止标记。新增回归测试；实际最终 ZIP 的解压、完整 L3 启动、请求和关闭验证另记交付回执，不转移为正式性能结论。 |
 | 2026-10-30 | **评审入口的鉴权说明按实现收窄，并给新增鉴权偏差重新编号（只改文档，未改 M11 鉴权实现）**：① `docs/INTERFACES.md` 的新增鉴权偏差由 D12 改为 **D13**——原 D12 是 TPOT 解码窗口双扣排队，其编号与全部历史引用**原样保留**，历史编号未重排；`CHANGELOG.md`、`deploy/README.md`、`docs/interfaces/tests.md`、`tests/review-smoke.ps1` 的引用同步更新。② `deploy/docker-compose.review.yml` 与 `config/config.review.yaml` 的注释改为按**已验证的实现行为**描述：`/debug/cache` 等**只读视图**走**业务密钥** `sk-review-demo`；写操作（`?action=reset`）与 `/debug/pprof/*` 走**管理密钥** `sk-review-admin-only`；`/admin/*` 走管理密钥——**不把结论扩大为"所有 `/debug/*` 用业务密钥"**。③ `docs/interfaces/api.md` 路由表是本偏差的比对基准，**未改**。⚠️ 本条**只登记文档修正**：评审编排的镜像构建、容器启动、健康检查与容器内真实 Redis 路径**在该轮未实测**（当时的判断是"本机仅有 Docker CLI、无 Docker Engine/Desktop"——**该判断后被证伪，见下条**）；A 静态解析通过，B 本地二进制冒烟为上一轮结果。 |
 | 2026-10-30 | **新增评审编排 `deploy/docker-compose.review.yml`（评审默认入口，Mock 功能演示，L3 关闭）**：项目名 `routecache-review`，容器名不固定（与 `routecache-gateway` 项目隔离，可同时存在），镜像 `routecache-review-gateway:latest`（与严格编排分开 tag），**复用同一个 `deploy/Dockerfile` 与同一批二进制，不复制源码**；默认服务只有 `redis` / `mock-a` / `mock-b` / `gateway`，Prometheus 与 Grafana 移到 `monitoring` 可选 profile；宿主端口 `18090`（监控 `19090` / `13000`），与严格编排错开；网关 `depends_on` 三个依赖全部 `condition: service_healthy`；**刻意不设 `restart: unless-stopped`**，让启动失败停在 `failed` 并把原因留在日志里。新增 6 个 `ROUTECACHE_REVIEW_*` 环境变量（业务/管理演示密钥、两个 Mock 地址、L2 驱动与 Redis 地址），**不注入任何 `ROUTECACHE_L3_*`**。配套新增 M0 样例 `config/config.review.yaml`（L3 关闭）。**未改动严格编排 `docker-compose.yml` 的任何必填校验**：它仍然要求 7 个 `ROUTECACHE_L3_*` 变量，未被静默降级。 |
 | 2026-10-30 | 修正三处与实现不符的说明：① 两套本地启动脚本的 Go 版本提示由 1.24+ 改为 **1.27+**，与 `go.mod` 一致；② README 里「`start.ps1` 会自动配置两个同参数 Mock」的说法删除，改为按入口分别登记真实参数（本地脚本是**一快一慢** 120/8 与 260/14，两份编排是**逐字相同**的 120/8），**未改动任何 Mock 参数或既有实验基线**；③ 文档中「默认 Compose 命令」改为指向评审入口，并如实说明严格编排在缺 L3 变量时会在插值阶段失败。 |

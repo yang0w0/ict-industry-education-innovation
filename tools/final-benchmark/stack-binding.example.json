@@ -1,0 +1,235 @@
+{
+  "owner_label": {
+    "key": "routecache.benchmark-owner",
+    "value": "BIND_DEDICATED_PROJECT"
+  },
+  "containers": [
+    "BIND_ENGINE_A",
+    "BIND_ENGINE_B",
+    "BIND_BASELINE",
+    "BIND_GATEWAY",
+    "BIND_REDIS",
+    "BIND_QDRANT"
+  ],
+  "engine_containers": [
+    "BIND_ENGINE_A",
+    "BIND_ENGINE_B"
+  ],
+  "readiness_timeout_seconds": 15,
+  "roles": {
+    "B": {
+      "frontend_containers": [
+        "BIND_BASELINE"
+      ],
+      "reset_steps": [
+        {
+          "name": "stop_inactive_gateway",
+          "container": "BIND_GATEWAY",
+          "argv": [
+            "docker",
+            "stop",
+            "BIND_GATEWAY"
+          ]
+        },
+        {
+          "name": "start_baseline",
+          "container": "BIND_BASELINE",
+          "argv": [
+            "docker",
+            "start",
+            "BIND_BASELINE"
+          ]
+        },
+        {
+          "name": "reset_prefix_a",
+          "container": "BIND_ENGINE_A",
+          "url": "http://127.0.0.1:19001/reset_prefix_cache",
+          "method": "POST",
+          "key_env": "ROUTECACHE_BENCH_ENGINE_KEY"
+        },
+        {
+          "name": "reset_prefix_b",
+          "container": "BIND_ENGINE_B",
+          "url": "http://127.0.0.1:19002/reset_prefix_cache",
+          "method": "POST",
+          "key_env": "ROUTECACHE_BENCH_ENGINE_KEY"
+        }
+      ],
+      "ready_checks": [
+        {
+          "name": "baseline_ready",
+          "container": "BIND_BASELINE",
+          "url": "http://127.0.0.1:18091/healthz"
+        }
+      ],
+      "fresh_checks": [
+        {
+          "name": "baseline_ready_after_prefix_reset",
+          "container": "BIND_BASELINE",
+          "url": "http://127.0.0.1:18091/healthz",
+          "json_pointer": "/status",
+          "equals": "ok"
+        }
+      ],
+      "drain_checks": [
+        {
+          "name": "engine_a_idle",
+          "container": "BIND_ENGINE_A",
+          "url": "http://127.0.0.1:19001/metrics",
+          "metric_name": [
+            "vllm:num_requests_running",
+            "vllm:num_requests_waiting"
+          ],
+          "key_env": "ROUTECACHE_BENCH_ENGINE_KEY",
+          "equals": 0
+        },
+        {
+          "name": "engine_b_idle",
+          "container": "BIND_ENGINE_B",
+          "url": "http://127.0.0.1:19002/metrics",
+          "metric_name": [
+            "vllm:num_requests_running",
+            "vllm:num_requests_waiting"
+          ],
+          "key_env": "ROUTECACHE_BENCH_ENGINE_KEY",
+          "equals": 0
+        }
+      ],
+      "finish_steps": []
+    },
+    "G": {
+      "frontend_containers": [
+        "BIND_GATEWAY"
+      ],
+      "reset_steps": [
+        {
+          "name": "stop_baseline",
+          "container": "BIND_BASELINE",
+          "argv": [
+            "docker",
+            "stop",
+            "BIND_BASELINE"
+          ]
+        },
+        {
+          "name": "stop_gateway",
+          "container": "BIND_GATEWAY",
+          "argv": [
+            "docker",
+            "stop",
+            "BIND_GATEWAY"
+          ]
+        },
+        {
+          "name": "clear_dedicated_redis",
+          "container": "BIND_REDIS",
+          "argv": [
+            "docker",
+            "exec",
+            "BIND_REDIS",
+            "redis-cli",
+            "FLUSHALL"
+          ]
+        },
+        {
+          "name": "delete_owned_collection",
+          "container": "BIND_QDRANT",
+          "url": "http://127.0.0.1:16333/collections/routecache-benchmark",
+          "method": "DELETE",
+          "allowed_status": [
+            200,
+            404
+          ]
+        },
+        {
+          "name": "create_owned_collection",
+          "container": "BIND_QDRANT",
+          "url": "http://127.0.0.1:16333/collections/routecache-benchmark",
+          "method": "PUT",
+          "body": {
+            "vectors": {
+              "size": 512,
+              "distance": "Cosine"
+            }
+          }
+        },
+        {
+          "name": "reset_prefix_a",
+          "container": "BIND_ENGINE_A",
+          "url": "http://127.0.0.1:19001/reset_prefix_cache",
+          "method": "POST",
+          "key_env": "ROUTECACHE_BENCH_ENGINE_KEY"
+        },
+        {
+          "name": "reset_prefix_b",
+          "container": "BIND_ENGINE_B",
+          "url": "http://127.0.0.1:19002/reset_prefix_cache",
+          "method": "POST",
+          "key_env": "ROUTECACHE_BENCH_ENGINE_KEY"
+        },
+        {
+          "name": "start_gateway_fresh_l1_affinity",
+          "container": "BIND_GATEWAY",
+          "argv": [
+            "docker",
+            "start",
+            "BIND_GATEWAY"
+          ]
+        }
+      ],
+      "ready_checks": [
+        {
+          "name": "gateway_ready",
+          "container": "BIND_GATEWAY",
+          "url": "http://127.0.0.1:18090/readyz"
+        }
+      ],
+      "fresh_checks": [
+        {
+          "name": "redis_empty",
+          "container": "BIND_REDIS",
+          "argv": [
+            "docker",
+            "exec",
+            "BIND_REDIS",
+            "redis-cli",
+            "DBSIZE"
+          ],
+          "equals": "0"
+        },
+        {
+          "name": "l3_empty",
+          "container": "BIND_QDRANT",
+          "url": "http://127.0.0.1:16333/collections/routecache-benchmark",
+          "json_pointer": "/result/points_count",
+          "equals": 0
+        }
+      ],
+      "drain_checks": [
+        {
+          "name": "engine_a_idle",
+          "container": "BIND_ENGINE_A",
+          "url": "http://127.0.0.1:19001/metrics",
+          "metric_name": [
+            "vllm:num_requests_running",
+            "vllm:num_requests_waiting"
+          ],
+          "key_env": "ROUTECACHE_BENCH_ENGINE_KEY",
+          "equals": 0
+        },
+        {
+          "name": "engine_b_idle",
+          "container": "BIND_ENGINE_B",
+          "url": "http://127.0.0.1:19002/metrics",
+          "metric_name": [
+            "vllm:num_requests_running",
+            "vllm:num_requests_waiting"
+          ],
+          "key_env": "ROUTECACHE_BENCH_ENGINE_KEY",
+          "equals": 0
+        }
+      ],
+      "finish_steps": []
+    }
+  }
+}

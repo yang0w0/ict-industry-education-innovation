@@ -1,5 +1,13 @@
 # DG22＋P 工程候选入口
 
+## 2026-11-09 Windows 便携交付修复
+
+`local_stack.py` 现在写出并传入 `qdrant.yaml`（内容仍为合法 JSON/YAML）。数据目录仍归本轮所有：Windows 使用已创建目录的系统短路径别名，避免 RocksDB 展开深层路径后超过兼容范围；其他平台相对独立工作目录解析。未启用短文件名的 Windows 卷应使用较浅的解压目录。模型、网关、Mock 参数和缓存语义未变。
+
+便携包采用根目录 `source/`、`runtime/`、`materials/`，运行数据单独写入 `state/`。`source/deploy/final/portable.py` 提供 `start/stop/status/demo/verify`；根目录 CMD 使用随包 Python 调用，不依赖当前目录或本机 Python/Go。启动使用系统文件锁拒绝重复管理器，加载阶段也接收本轮停止标记；停止仅向本包活动轮次写标记，原生装配器收尾自己持有的子进程，不按名称或陌生 PID 结束服务。中断关闭与端口冲突保留失败证据。默认仍为双 Mock + 真实 CPU L3，不是指定生成模型或桌面安装包。
+
+从便携包根执行 `start.cmd`，另开窗口执行 `request-demo.cmd` 或 `status.cmd`，结束执行 `stop.cmd`；`verify.cmd` 校验发布清单，`state/` 的新增运行数据不影响静态文件核验。源码修改后应重新构建，不能把旧运行收据转移到新生产源码。实际解压运行验证范围以随包 `materials/validation/` 的本次回执为准。
+
 状态：**NOT_ACCEPTED**。最终源码已恢复为完整源集；新构建尚未完成正式性能、运行资源及停止时延验收。`online_epochs` 不包含在本源集中。默认候选配置为 `config/config.final.acceptance.yaml`，完整 L1/L2/L3 缓存开启；前缀亲和与上游重叠按历史受测配置关闭。
 
 ## 构建及身份

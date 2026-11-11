@@ -25,6 +25,85 @@ class Process:
 
 
 class EntryContracts(unittest.TestCase):
+    def portable_module(self):
+        path=HERE/'portable.py'
+        self.assertTrue(path.is_file(),'Portable package controller is missing')
+        spec=importlib.util.spec_from_file_location('portable_package',path)
+        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        return module
+
+    def test_portable_stop_rejects_a_run_outside_its_state_directory(self):
+        module=self.portable_module()
+        with tempfile.TemporaryDirectory() as directory:
+            package=Path(directory);state=package/'state';state.mkdir()
+            active={'schema':'routecache-portable-active-v1','run':'../foreign','phase':'ready'}
+            (state/'active.json').write_text(json.dumps(active))
+            with self.assertRaises(ValueError):module.request_stop(package)
+            self.assertFalse((package/'foreign'/'stop.requested').exists())
+
+    def test_portable_stop_only_writes_its_owned_run_marker(self):
+        module=self.portable_module()
+        with tempfile.TemporaryDirectory() as directory:
+            package=Path(directory);state=package/'state';state.mkdir()
+            run=state/'run-012345abcdef';run.mkdir()
+            active={'schema':'routecache-portable-active-v1','run':run.name,'phase':'ready'}
+            (state/'active.json').write_text(json.dumps(active))
+            with patch.object(module.os,'kill',side_effect=AssertionError('Must not signal a PID')):
+                module.request_stop(package)
+            self.assertTrue((run/'stop.requested').is_file())
+
+    def test_portable_start_lock_excludes_another_manager(self):
+        module=self.portable_module()
+        with tempfile.TemporaryDirectory() as directory:
+            with module.process_lock(Path(directory)):
+                with self.assertRaises(RuntimeError):
+                    with module.process_lock(Path(directory)):pass
+
+    def test_owner_can_cancel_startup_before_any_service_is_launched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stack=stack_module.Stack(HERE,HERE,Path(directory)/'run',stop_requested=lambda:True)
+            with patch.object(stack,'verify',return_value={}), \
+                 patch.object(stack_module.subprocess,'Popen') as launch:
+                with self.assertRaises(InterruptedError):stack.start()
+            launch.assert_not_called()
+            self.assertTrue(stack.closed)
+
+    def test_qdrant_start_uses_yaml_and_owned_storage_paths(self):
+        class Response:
+            status=200
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+        with tempfile.TemporaryDirectory() as directory:
+            output=Path(directory)/'nested'/'run'
+            stack=stack_module.Stack(HERE,HERE,output)
+            def request(url,data=None,method=None):
+                if url.endswith('/v1/embeddings'):
+                    return {'data':[{'embedding':[0.0]*512}]}
+                return {}
+            try:
+                with patch.object(stack,'verify',return_value={}), \
+                     patch.object(stack,'request',side_effect=request), \
+                     patch.object(stack_module.HTTP,'open',return_value=Response()), \
+                     patch.object(stack_module.subprocess,'Popen',side_effect=lambda *a,**k:Process()):
+                    stack.start()
+                command=stack.commands()['qdrant']
+                config=Path(command[command.index('--config-path')+1])
+                self.assertEqual(config.suffix,'.yaml')
+                self.assertTrue(config.is_file())
+                settings=json.loads(config.read_text(encoding='utf-8'))
+                self.assertFalse(settings['telemetry_disabled'] is False)
+                for key in ('storage_path','snapshots_path','temp_path'):
+                    relative=Path(settings['storage'][key])
+                    if os.name=='nt':self.assertTrue(relative.is_absolute())
+                    else:self.assertFalse(relative.is_absolute())
+                    self.assertNotIn('..',relative.parts)
+                    owned=(output/relative).resolve()
+                    self.assertEqual(owned.parent,output.resolve())
+                    self.assertTrue(owned.is_dir())
+            finally:
+                with patch.object(stack_module,'interrupt_owned_console',return_value=0):
+                    stack.close()
+
     def test_build_overrides_cross_target_and_go_env_file(self):
         with tempfile.TemporaryDirectory() as directory:
             output=Path(directory)/'build'

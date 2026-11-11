@@ -13,6 +13,8 @@
 
 ## 子目录
 
+真实推理压测准备入口为 [final-benchmark/README.md](final-benchmark/README.md)，换对话先读 [交接说明](final-benchmark/HANDOFF.md)。使用原生AIPerf 0.13.0，包含三档固定并发、每臂十分钟的请求、执行、观测和统计；真实服务器状态见该目录验证记录，不能与历史Mock复现混用。
+
 | 路径 | 用途 |
 | --- | --- |
 | `loadgen/` | 主压测器。逐请求记录 TTFT / TPOT / 路由实例 / 缓存状态，支持开环速率模式与固定轨迹回放 |

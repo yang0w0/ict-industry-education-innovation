@@ -53,11 +53,31 @@ def sha(path):
     return digest.hexdigest()
 
 
+def storage_path(directory):
+    """Keep storage owned by the run, using an existing Windows short alias."""
+    if os.name != 'nt':
+        return directory.name
+    import ctypes
+    from ctypes import wintypes
+    short_name = ctypes.WinDLL('kernel32', use_last_error=True).GetShortPathNameW
+    short_name.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+    short_name.restype = wintypes.DWORD
+    length = short_name(str(directory), None, 0)
+    if not length:
+        raise OSError(ctypes.get_last_error(), 'Cannot resolve the owned storage directory')
+    buffer = ctypes.create_unicode_buffer(length)
+    if not short_name(str(directory), buffer, length):
+        raise OSError(ctypes.get_last_error(), 'Cannot resolve the owned storage directory')
+    # Do not resolve() the alias: doing so would expand it back to the long path.
+    return buffer.value
+
+
 class Stack:
-    def __init__(self, assets, build, output, direct=False):
+    def __init__(self, assets, build, output, direct=False, stop_requested=None):
         self.assets, self.build, self.output = map(lambda p: Path(p).resolve(), (assets, build, output))
         self.direct, self.processes, self.logs = direct, [], []
         self.closed = False
+        self.stop_requested = stop_requested or (lambda: False)
         self.config = json.loads((ROOT/'config/config.final.acceptance.yaml').read_text(encoding='utf-8'))
         manifest = json.loads((ROOT/'deploy/final/assets.json').read_text(encoding='utf-8'))
         self.asset_files = {key:self.assets/value['path'] for key,value in manifest['assets'].items()}
@@ -86,7 +106,7 @@ class Stack:
         suffix = '.exe' if os.name=='nt' else ''
         commands={}
         if not self.direct:
-            commands['qdrant']=[str(self.asset_files['qdrant']),'--config-path',str(self.output/'qdrant.json')]
+            commands['qdrant']=[str(self.asset_files['qdrant']),'--config-path',str(self.output/'qdrant.yaml')]
             base=[str(self.asset_files['llama']),'-m']
             commands['embedding']=base+[str(self.asset_files['embedding_model']),'--host','127.0.0.1','--port','18181','--no-webui','-t','4','-ngl','0','--embedding','-c','2048','-np','8']
             commands['reranker']=base+[str(self.asset_files['reranker_model']),'--host','127.0.0.1','--port','18182','--no-webui','-t','4','-ngl','0','--reranking','-c','1024','-np','4']
@@ -119,14 +139,18 @@ class Stack:
         for key in ('storage_path','snapshots_path','temp_path'):
             directory=self.output/('qdrant-'+key.removesuffix('_path'))
             directory.mkdir()
-            qdrant['storage'][key]=str(directory)
-        (self.output/'qdrant.json').write_text(json.dumps(qdrant),encoding='utf-8')
+            qdrant['storage'][key]=storage_path(directory)
+        # This Qdrant build discovers YAML configuration files. JSON text is a
+        # valid YAML subset, but a .json filename is silently ignored upstream.
+        (self.output/'qdrant.yaml').write_text(json.dumps(qdrant),encoding='utf-8')
         env={key:value for key,value in os.environ.items() if not key.upper().startswith('QDRANT__')}
         temp=self.output/'process-temp';temp.mkdir()
         env.update(GOMAXPROCS='4',RUN_MODE='development',MAAS_GATEWAY_ENABLE_TEST_CACHE_FIXTURE='0',TEMP=str(temp),TMP=str(temp),TMPDIR=str(temp))
         ready={'qdrant':'http://127.0.0.1:16333/healthz','embedding':'http://127.0.0.1:18181/health','reranker':'http://127.0.0.1:18182/health','mock-a':'http://127.0.0.1:19001/health','mock-b':'http://127.0.0.1:19002/health','gateway':'http://127.0.0.1:18090/healthz'}
         try:
             for role,command in self.commands().items():
+                if self.stop_requested():
+                    raise InterruptedError('Startup cancelled by the owner')
                 if role=='gateway':
                     vector=self.request('http://127.0.0.1:18181/v1/embeddings',{'model':'BAAI/bge-small-zh-v1.5','input':['RouteCache startup dependency probe']})['data'][0]['embedding']
                     if len(vector)!=512 or not all(isinstance(v,(int,float)) and __import__('math').isfinite(v) for v in vector):
@@ -137,6 +161,8 @@ class Stack:
                 self.processes.append((role,process))
                 deadline=time.monotonic()+120
                 while True:
+                    if self.stop_requested():
+                        raise InterruptedError('Startup cancelled by the owner')
                     if process.poll() is not None:raise RuntimeError(f'{role} exited with {process.returncode}')
                     try:
                         with HTTP.open(ready[role],timeout=2) as response:

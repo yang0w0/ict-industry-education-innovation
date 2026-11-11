@@ -1,0 +1,234 @@
+{
+  "schema": "routecache-final-benchmark-v1",
+  "model": "Qwen2.5-14B-Instruct",
+  "tokenizer": "builtin",
+  "dataset": {
+    "model": "Qwen2.5-14B-Instruct",
+    "seed": 20261109,
+    "blocks": 12000,
+    "anchor_count": 32,
+    "output_tokens": [
+      128,
+      256,
+      512
+    ],
+    "context_copies": [
+      1,
+      4,
+      12
+    ]
+  },
+  "topology": {
+    "B": {
+      "urls": [
+        "http://127.0.0.1:18091"
+      ],
+      "key_env": "ROUTECACHE_BENCH_BASELINE_KEY",
+      "frontend_replicas": 1,
+      "frontend_cpu_limit": 4,
+      "frontend_memory_gib": 8,
+      "strategy": "round_robin",
+      "response_cache": false,
+      "engine": {
+        "model_revision": "BIND_MODEL_REVISION",
+        "image_digest": "BIND_ENGINE_DIGEST",
+        "backend_replicas": 2,
+        "dtype": "bfloat16",
+        "max_model_len": 32768,
+        "prefix_caching": true,
+        "launch_args": [
+          "--enable-prefix-caching",
+          "--max-model-len",
+          "32768"
+        ],
+        "resource_identity": "BIND_SAME_BACKEND_POOL"
+      },
+      "frontend_cmd_sha256": "BIND_FRONTEND_B_CMD_SHA256",
+      "frontend_config_sha256": "BIND_FRONTEND_B_CONFIG_SHA256"
+    },
+    "G": {
+      "urls": [
+        "http://127.0.0.1:18090"
+      ],
+      "key_env": "ROUTECACHE_BENCH_GATEWAY_KEY",
+      "frontend_replicas": 1,
+      "frontend_cpu_limit": 4,
+      "frontend_memory_gib": 8,
+      "strategy": "dynamic",
+      "response_cache": true,
+      "engine": {
+        "model_revision": "BIND_MODEL_REVISION",
+        "image_digest": "BIND_ENGINE_DIGEST",
+        "backend_replicas": 2,
+        "dtype": "bfloat16",
+        "max_model_len": 32768,
+        "prefix_caching": true,
+        "launch_args": [
+          "--enable-prefix-caching",
+          "--max-model-len",
+          "32768"
+        ],
+        "resource_identity": "BIND_SAME_BACKEND_POOL"
+      },
+      "frontend_cmd_sha256": "BIND_FRONTEND_G_CMD_SHA256",
+      "frontend_config_sha256": "BIND_FRONTEND_G_CONFIG_SHA256"
+    }
+  },
+  "native": {
+    "version": "0.13.0",
+    "workers": 4,
+    "processors": 2,
+    "timeout_seconds": 60,
+    "grace_seconds": 65,
+    "startup_allowance_seconds": 45,
+    "random_seed": 20261109
+  },
+  "campaign": {
+    "budget_seconds": 12600,
+    "levels": [],
+    "rounds": 2,
+    "arm_seconds": 600,
+    "warmup_seconds": 35,
+    "settle_seconds": 5,
+    "hook_timeout_seconds": 40,
+    "extra_round_max": 1,
+    "gain_spread": 0.1,
+    "min_success_rate": 0.99,
+    "exact_special": false,
+    "warmup_concurrency": 8
+  },
+  "exploration": {
+    "seconds": 30,
+    "budget_seconds": 1200,
+    "initial_levels": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32
+    ],
+    "growth_factor": 1.5,
+    "max_concurrency": 4096,
+    "plateau_ratio": 0.05,
+    "stop_after_unstable": 2
+  },
+  "observation": {
+    "interval_seconds": 2,
+    "http_timeout_seconds": 1,
+    "minimum_coverage": 0.95,
+    "require_gpu": true,
+    "minimum_free_gib": 12,
+    "maximum_output_gib": 24,
+    "metrics": [
+      {
+        "name": "engine-0",
+        "roles": [
+          "B",
+          "G"
+        ],
+        "url": "http://127.0.0.1:19001/metrics",
+        "key_env": "ROUTECACHE_BENCH_ENGINE_KEY",
+        "required_any": [
+          [
+            "vllm:num_requests_running"
+          ],
+          [
+            "vllm:num_requests_waiting"
+          ],
+          [
+            "vllm:kv_cache_usage_perc",
+            "vllm:gpu_cache_usage_perc"
+          ],
+          [
+            "vllm:prefix_cache_queries_total",
+            "vllm:gpu_prefix_cache_queries_total"
+          ],
+          [
+            "vllm:prefix_cache_hits_total",
+            "vllm:gpu_prefix_cache_hits_total"
+          ]
+        ]
+      },
+      {
+        "name": "engine-1",
+        "roles": [
+          "B",
+          "G"
+        ],
+        "url": "http://127.0.0.1:19002/metrics",
+        "key_env": "ROUTECACHE_BENCH_ENGINE_KEY",
+        "required_any": [
+          [
+            "vllm:num_requests_running"
+          ],
+          [
+            "vllm:num_requests_waiting"
+          ],
+          [
+            "vllm:kv_cache_usage_perc",
+            "vllm:gpu_cache_usage_perc"
+          ],
+          [
+            "vllm:prefix_cache_queries_total",
+            "vllm:gpu_prefix_cache_queries_total"
+          ],
+          [
+            "vllm:prefix_cache_hits_total",
+            "vllm:gpu_prefix_cache_hits_total"
+          ]
+        ]
+      },
+      {
+        "name": "gateway",
+        "roles": [
+          "G"
+        ],
+        "url": "http://127.0.0.1:18090/metrics",
+        "required_any": [
+          [
+            "routecache_requests_total"
+          ],
+          [
+            "routecache_inflight_requests"
+          ],
+          [
+            "routecache_latency_phase_duration_seconds_count"
+          ]
+        ]
+      }
+    ],
+    "processes": {},
+    "gateway_logs": [
+      {
+        "roles": [
+          "G"
+        ],
+        "path_env": "ROUTECACHE_BENCH_GATEWAY_LOG"
+      }
+    ],
+    "identity_files": [],
+    "identity_envs": [
+      "ROUTECACHE_BENCH_BASELINE_CONFIG",
+      "ROUTECACHE_BENCH_GATEWAY_CONFIG"
+    ]
+  },
+  "lifecycle": {
+    "prepare_argv": [
+      "{python}",
+      "./tools/final-benchmark/stack_adapter.py",
+      "prepare"
+    ],
+    "verify_argv": [
+      "{python}",
+      "./tools/final-benchmark/stack_adapter.py",
+      "verify"
+    ],
+    "finish_argv": [
+      "{python}",
+      "./tools/final-benchmark/stack_adapter.py",
+      "finish"
+    ],
+    "receipt_schema": "routecache-stack-receipt-v1"
+  }
+}

@@ -10,7 +10,7 @@ import (
 
 // NormalizeModels validates a complete model topology and returns owned copies.
 // It is shared by file loading and authenticated runtime topology updates.
-// An empty slice is permitted here; startup's Config.Validate requires a model.
+// An empty slice is permitted here; startup requires an explicit opt-in.
 func NormalizeModels(models []ModelConfig) ([]ModelConfig, error) {
 	result := make([]ModelConfig, len(models))
 	seenModels, seenEndpoints := map[string]bool{}, map[string]bool{}

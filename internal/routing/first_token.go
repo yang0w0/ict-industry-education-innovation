@@ -40,19 +40,38 @@ func inputFirstTokenCost(v registry.InstanceView, observed float64, tokens int) 
 	return cost
 }
 
-func applyInputFirstTokenCost(b *ScoreBreakdown, v registry.InstanceView, tokens int, cfg Config) {
-	if cfg.Strategy != StrategyFirstToken || !cfg.InputIsolation.Enabled {
-		return
+// firstTokenWork uses paired live counters so a request that has changed
+// stages since the registry view was captured is counted in the right stage.
+func (s *Scheduler) firstTokenWork(v registry.InstanceView, load *schedLoad) (inflight, pending int64) {
+	reserved := s.reservedRequestsFrom(v.ID, load)
+	live, active := v.Signals.Concurrency, v.Signals.ActiveDecode
+	if s.reg != nil {
+		if inst := s.reg.Get(v.ID); inst != nil {
+			work := inst.LiveWorkSnapshot()
+			live, active = work.Concurrency, work.ActiveDecode
+		}
 	}
-	b.Cost = inputFirstTokenCost(v, b.Cost, tokens)
-	b.PredictedTTFTMS = b.Cost
+	return live + reserved, max(live-active, 0) + reserved
+}
+
+func firstTokenDecodeCost(sig registry.Signals, weight float64, outputTokens int, now time.Time) float64 {
+	if weight <= 0 || outputTokens <= 1 || !sig.BackendTPOTMSVal ||
+		sig.MetricsScrapedAt.IsZero() || sig.MetricsStaleReason != "" {
+		return 0
+	}
+	age := now.Sub(sig.MetricsScrapedAt)
+	cost := weight * sig.BackendTPOTMS * float64(outputTokens)
+	if age < 0 || age > stalenessFull || cost <= 0 || math.IsNaN(cost) || math.IsInf(cost, 0) {
+		return 0
+	}
+	return cost
 }
 
 // firstTokenPreferred only balances load inside the best latency band. A lower
 // concurrency cannot promote a materially slower candidate above that band.
 // Pick still rechecks all budgets atomically and tries the remaining candidates
 // if the preferred node filled after the scoring snapshot.
-func firstTokenPreferred(sorted []ScoreBreakdown, epsilon float64) ScoreBreakdown {
+func firstTokenPreferred(sorted []ScoreBreakdown, epsilon float64) (ScoreBreakdown, bool) {
 	best := sorted[0]
 	limit := best.Cost + epsilon
 	for _, candidate := range sorted[1:] {
@@ -66,7 +85,22 @@ func firstTokenPreferred(sorted []ScoreBreakdown, epsilon float64) ScoreBreakdow
 			best = candidate
 		}
 	}
-	return best
+	// Keep the normal choice when it has no comparable native decode sample.
+	if !best.TTFTSignalValid || best.FirstTokenDecodeCostMS == 0 {
+		return best, false
+	}
+	normalChoice := best.InstanceID
+	cost := best.Cost + best.FirstTokenDecodeCostMS
+	for _, candidate := range sorted {
+		if candidate.Cost > limit {
+			break
+		}
+		if candidateCost := candidate.Cost + candidate.FirstTokenDecodeCostMS; candidate.TTFTSignalValid &&
+			candidate.FirstTokenDecodeCostMS > 0 && candidateCost < cost {
+			best, cost = candidate, candidateCost
+		}
+	}
+	return best, best.InstanceID != normalChoice
 }
 
 // Probe idle unknown nodes before their imputed latency attracts normal traffic.

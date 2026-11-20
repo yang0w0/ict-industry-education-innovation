@@ -8,12 +8,11 @@ server:
   # 注意 Go 的语义——一旦设置 http.Server.WriteTimeout，标准库会在读完请求头后
   # 一次性固定整条连接的写截止时间（不是每次 Write 续期），长回答会被中途掐断。
   # 因此本文件没有 write_timeout / read_timeout / idle_timeout 这三个键：
-  # ServerConfig 只有 listen / read_header_timeout_ms / max_request_body_bytes
-  # （见 internal/config/config.go），
-  # 写入未知键会因解码器的 KnownFields(true) 直接报错，而不是被静默忽略。
-  # 上游侧唯一的超时保护是 upstream.response_header_timeout_ms，
-  # 它只覆盖“发出请求 → 收到响应头”，不限制已经开始传输的流。
+  # 写入未知键时，严格配置加载会报错。
+  # 上游响应头与可选流式超时见 upstream。
   read_header_timeout_ms: 10000
+  # 专用的模型注册启动配置可设 true，以空 models 启动。默认要求一个已配置模型。
+  # allow_empty_models: false
   # 请求体上限（字节）。不写或写 0 = 未配置，由接入层（M11）回落 8 MiB（8388608）；
   # 负数会加载失败。超限请求在读取阶段即被拒（错误码 request_too_large，HTTP 400），
   # 不会先把整份请求体读进内存。默认按注释保留，显式写出值即生效。
@@ -218,6 +217,7 @@ routing:
     decode_tokens: 0.0   # 当前正在生成的 Token 总数
     long_request: 0.0    # 长输出请求占比
   ewma_alpha: 0.2
+  # 显式正值限制全部实例。设 0 时保留默认上限，仅 strict 模式下显式实例预算可抬高其上限。
   max_concurrency_per_instance: 64
   ttft_normalize_ms: 3000
   queue_normalize: 16
@@ -561,6 +561,10 @@ rate_limit:
 # 等待上游首个响应头的上限。流式响应开始后不受此项限制。
 upstream:
   response_header_timeout_ms: 60000
+  # 默认关闭。计时从读取已选上游响应的正文开始，空帧不视作正文。
+  # stream_first_visible_timeout_ms: 0
+  # 从首个有效内容或工具事件开始，限制相邻有效内容之间的空闲时间。
+  # stream_idle_timeout_ms: 0
   # 0 时网关装配使用 8192 / 2048，避免 5000 RPS 下 HTTP/1.1 连接被用完后反复拨号。
   # 适配器构造函数在参数 <= 0 时仍是 512 / 64，供未经过装配层的调用保持原行为。
   max_idle_conns: 0

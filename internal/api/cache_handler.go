@@ -155,10 +155,9 @@ func fieldsBool(fields map[string]any, key string) bool {
 	return v
 }
 
-// sseFrameHasVisibleContent validates the complete event and inspects only
-// choices[].delta.content. A single data line is borrowed without copying;
-// multiline events are joined according to SSE semantics.
-func sseFrameHasVisibleContent(frame []byte) bool {
+// sseFrameData borrows a single data line and joins multiline events according
+// to SSE semantics.
+func sseFrameData(frame []byte) []byte {
 	var data []byte
 	combined := false
 	for len(frame) > 0 {
@@ -184,6 +183,13 @@ func sseFrameHasVisibleContent(frame []byte) bool {
 		data = append(data, '\n')
 		data = append(data, value...)
 	}
+	return data
+}
+
+// sseFrameHasVisibleContent validates the complete event and inspects only
+// choices[].delta.content.
+func sseFrameHasVisibleContent(frame []byte) bool {
+	data := sseFrameData(frame)
 	if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
 		return false
 	}
@@ -227,26 +233,34 @@ type sseVisibilityObserver struct {
 }
 
 func (o *sseVisibilityObserver) Observe(line []byte) (bool, time.Time) {
+	frame := o.collect(line)
+	if len(frame) == 0 {
+		return false, time.Time{}
+	}
+	at := time.Now()
+	return sseFrameHasVisibleContent(frame), at
+}
+
+func (o *sseVisibilityObserver) collect(line []byte) []byte {
 	if bytes.Equal(line, []byte("\n")) || bytes.Equal(line, []byte("\r\n")) {
 		data, overflow := o.data, o.overflow
 		*o = sseVisibilityObserver{limit: o.limit}
-		if overflow || len(data) == 0 {
-			return false, time.Time{}
+		if overflow {
+			return nil
 		}
-		at := time.Now()
-		return sseFrameHasVisibleContent(data), at
+		return data
 	}
 	if o.overflow || !bytes.HasPrefix(line, []byte("data:")) {
-		return false, time.Time{}
+		return nil
 	}
 	if len(line) > o.limit-len(o.data) {
 		o.data = nil
 		o.overflow = true
-		return false, time.Time{}
+		return nil
 	}
 	if o.data == nil {
 		o.data = line
-		return false, time.Time{}
+		return nil
 	}
 	need := len(o.data) + len(line)
 	if !o.combined || need > cap(o.data) {
@@ -257,7 +271,7 @@ func (o *sseVisibilityObserver) Observe(line []byte) (bool, time.Time) {
 		o.combined = true
 	}
 	o.data = append(o.data, line...)
-	return false, time.Time{}
+	return nil
 }
 
 // 缓存状态取值。会写入响应头 X-Cache-Status 与访问日志的 cache_status 字段。
@@ -417,7 +431,7 @@ func (s *Server) buildLookup(
 	// 不必调用估算器做完整解析——这里已经在关键路径上了。
 	checkInput.EstimatedTokens = len(normalized) / 2
 
-	return s.cache.Lookup(keyInput, checkInput)
+	return s.cache.LookupContext(r.Context(), keyInput, checkInput)
 }
 
 // recordCacheHit 把命中的缓存条目回放给客户端。
@@ -959,25 +973,9 @@ func (c *streamCollector) ExtractChatCompletion(guarded bool) []byte {
 	if c.overflow {
 		return nil
 	}
-	var payloads [][]byte
-	if guarded {
-		payloads = cacheStreamEnvelope(c.buf.Bytes())
-		if payloads == nil {
-			return nil
-		}
-	} else {
-		// Preserve the default-off transport contract. Guarded admission must
-		// inspect the original events before this legacy normalization.
-		for _, line := range strings.Split(c.buf.String(), "\n") {
-			line = strings.TrimSpace(line)
-			if !strings.HasPrefix(line, "data: ") {
-				continue
-			}
-			payload := strings.TrimPrefix(line, "data: ")
-			if payload != "[DONE]" && payload != "" {
-				payloads = append(payloads, []byte(payload))
-			}
-		}
+	payloads := cacheStreamEnvelope(c.buf.Bytes(), guarded)
+	if payloads == nil {
+		return nil
 	}
 
 	var (
@@ -1006,10 +1004,7 @@ func (c *streamCollector) ExtractChatCompletion(guarded bool) []byte {
 			} `json:"choices"`
 		}
 		if err := json.Unmarshal(payload, &chunk); err != nil {
-			if guarded {
-				return nil
-			}
-			continue
+			return nil
 		}
 
 		if chunk.ID != "" {
@@ -1036,9 +1031,6 @@ func (c *streamCollector) ExtractChatCompletion(guarded bool) []byte {
 	if content.Len() == 0 {
 		// 没有正文（例如纯工具调用）：放弃缓存，避免缓存一份空答。
 		return nil
-	}
-	if finish == "" {
-		finish = "stop" // Reachable only in the legacy, guard-disabled path.
 	}
 	if created == 0 {
 		created = time.Now().Unix()

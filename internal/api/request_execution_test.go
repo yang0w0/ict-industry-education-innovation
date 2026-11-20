@@ -198,7 +198,7 @@ func TestRequestExecutionAbandonedStreamPreservesExactStoreWithoutSemanticEnqueu
 	in := cache.SemanticInputFromKeyInput(cache.KeyInput{TenantID: "t", Model: "m1", ModelRevision: "v1",
 		NormalizedMessages: []byte(`[{"role":"user","content":"test question"}]`)})
 	in.Diagnostic = trace
-	stream := "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":null}]}\n\ndata: [DONE]\n\n"
+	stream := "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
 	resp := &backend.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Stream: io.NopCloser(strings.NewReader(stream))}
 	fields := map[string]any{"status": 200, "model": "m1", "cache_status": cacheStatusMiss}
 	s.pipeStream(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/chat/completions", nil), resp,

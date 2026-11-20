@@ -47,7 +47,7 @@ type SemanticOptions struct {
 	QueryBudget         time.Duration
 	// CompleteLookup disables foreground performance deadlines only.
 	// Caller cancellation, dependency timeouts and background budgets remain.
-	CompleteLookup      bool
+	CompleteLookup             bool
 	CompleteLookupMaxWorkflows int
 	// SyncBudget is an optional ceiling for the whole synchronous lookup.
 	// Zero leaves query_budget behavior unchanged. It is not a tuned optimum.
@@ -167,7 +167,10 @@ func (t *SemanticTrace) Add(stage string, fields map[string]any) {
 		return
 	}
 	if len(t.Stages) >= semanticDiagnosticWireLimit {
-		if len(t.Stages) > 0 { t.Stages[len(t.Stages)-1]["truncated"] = true }; return
+		if len(t.Stages) > 0 {
+			t.Stages[len(t.Stages)-1]["truncated"] = true
+		}
+		return
 	}
 	event := map[string]any{"stage": stage, "diagnostic_version": 2}
 	for k, v := range semanticDiagnosticFields(fields) {
@@ -440,8 +443,8 @@ type semanticEntry struct {
 	Question, Evidence, Session string
 	// Proof from original fields; missing metadata is never known empty history.
 	taskContextFree bool
-	diagnostic *SemanticTrace
-	diagnosticPath string
+	diagnostic      *SemanticTrace
+	diagnosticPath  string
 	// Instance-local proof capability, never trusted from vector-store payloads.
 	guardedIntegerProof bool
 	Slots               map[string]string
@@ -489,7 +492,7 @@ type semanticCache struct {
 	profileGate       sync.Mutex // Linearizes publication with Reset even without lifecycle.
 
 	pendingProfileKeys   map[[sha256.Size]byte]*semanticPendingProfile // Protected by quiesceMu; queued work only.
-	latestPendingProfile *semanticPendingProfile                      // Only adjacent enqueues merge; preserves A/B/A order across rewrites.
+	latestPendingProfile *semanticPendingProfile                       // Only adjacent enqueues merge; preserves A/B/A order across rewrites.
 	coalescedProfiles    atomic.Int64
 
 	lookups, hits, shadows, wouldHits, stores, dropped, failures, timeouts atomic.Int64
@@ -691,7 +694,15 @@ func (s *semanticMemoryStore) search(q semanticEntry, limit int, allow map[strin
 	var diagnosticRows []map[string]any
 	diagnosticReturned := 0
 	for id, e := range s.items {
-		if q.diagnostic != nil && (allow == nil || func() bool { _, ok := allow[id]; return ok }()) { diagnosticReturned++; if len(diagnosticRows) < semanticDiagnosticWireLimit { row := semanticDiagnosticCandidate(q, e, id, 0, true, now); row["profile_payload_sha256"] = semanticDiagnosticDigest(e); row["vector_digest_known"] = len(e.Vector) > 0; diagnosticRows = append(diagnosticRows, row) } }
+		if q.diagnostic != nil && (allow == nil || func() bool { _, ok := allow[id]; return ok }()) {
+			diagnosticReturned++
+			if len(diagnosticRows) < semanticDiagnosticWireLimit {
+				row := semanticDiagnosticCandidate(q, e, id, 0, true, now)
+				row["profile_payload_sha256"] = semanticDiagnosticDigest(e)
+				row["vector_digest_known"] = len(e.Vector) > 0
+				diagnosticRows = append(diagnosticRows, row)
+			}
+		}
 		if !e.ExpiresAt.After(now) {
 			delete(s.items, id)
 			out.ExpiredRejected++
@@ -1353,7 +1364,9 @@ func (s *semanticCache) warmIndex(parent context.Context) {
 		return
 	default:
 	}
-	if !s.cacheVectors.covers(parent, entries, s.semanticQuiesceSignal()) {
+	// When metadata already proves the collection cannot fit, a full vector
+	// load would read up to the cap and fail before it could publish anything.
+	if len(entries) <= semanticVectorCapacity(s.opts) && !s.cacheVectors.covers(parent, entries, s.semanticQuiesceSignal()) {
 		s.warmCacheVectors(parent)
 	}
 }
@@ -1592,7 +1605,14 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
 
 	// ---- 第一阶段：纯本地候选规划（本段内不得有任何网络调用）----
 	plan := s.index.plan(q)
-	if trace != nil { n := min(len(plan.CandidateIDs), semanticDiagnosticWireLimit); ids := make([]string, n); for i := range ids { ids[i] = semanticDiagnosticDigest(plan.CandidateIDs[i]) }; trace.Add("stage1_ids", map[string]any{"candidate_ids_sha256": ids, "candidate_count": len(plan.CandidateIDs), "captured_count": n, "truncated": n < len(plan.CandidateIDs), "global_rank_known": false}) }
+	if trace != nil {
+		n := min(len(plan.CandidateIDs), semanticDiagnosticWireLimit)
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = semanticDiagnosticDigest(plan.CandidateIDs[i])
+		}
+		trace.Add("stage1_ids", map[string]any{"candidate_ids_sha256": ids, "candidate_count": len(plan.CandidateIDs), "captured_count": n, "truncated": n < len(plan.CandidateIDs), "global_rank_known": false})
+	}
 	reuseEnforce := s.reuseEnforceEligible(q)
 	if plan.Verdict == stage1DefiniteMiss && plan.ReasonCode == semanticReasonNoFenceEntries {
 		reuseEnforce = false
@@ -1609,8 +1629,12 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
 		trace.Add("stage1", map[string]any{"status": stage1Status, "verdict": stage1VerdictName(plan.Verdict), "reason": plan.Reason, "candidate_count": len(plan.CandidateIDs), "elapsed_ms": float64(plan.Elapsed.Microseconds()) / 1000})
 	}
 	q.diagnosticPath = "normal"
-	if reuseEnforce { q.diagnosticPath = "reuse_enforce" }
-	if trace != nil { trace.Add("lookup_branch", map[string]any{"path": q.diagnosticPath, "observed": true}) }
+	if reuseEnforce {
+		q.diagnosticPath = "reuse_enforce"
+	}
+	if trace != nil {
+		trace.Add("lookup_branch", map[string]any{"path": q.diagnosticPath, "observed": true})
+	}
 	if reuseEnforce {
 		result = s.evaluateReuse(parent, q, true, trace, in.reuseFinalFence)
 		result.Stage1 = plan.Reason
@@ -1651,7 +1675,9 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
 
 	// ---- 第二阶段准入：熔断 / 剩余预算 / 有界并发 ----
 	release, ok := s.admitSemanticLookupWorkflowObserved(parent, admission, workflow, workflowPool, q)
-	if trace != nil { trace.Add("normal_admission", map[string]any{"accepted": ok, "admission": admission, "workflow": workflow, "workflow_pool": workflowPool}) }
+	if trace != nil {
+		trace.Add("normal_admission", map[string]any{"accepted": ok, "admission": admission, "workflow": workflow, "workflow_pool": workflowPool})
+	}
 	if !ok {
 		reason := "stage2_admission_rejected"
 		if trace != nil {
@@ -1745,7 +1771,9 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
 		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason, Reason: reason}
 	}
 	candidates, slotTally := hybridCandidates(q, v, found.Items, s.opts)
-	if trace != nil { trace.Add("normal_hybrid_set", map[string]any{"candidate_count": len(candidates), "candidate_ids_sha256": semanticDiagnosticCandidateIDs(candidates), "slot_rejections": slotTally, "individual_drop_subgate_known": false}) }
+	if trace != nil {
+		trace.Add("normal_hybrid_set", map[string]any{"candidate_count": len(candidates), "candidate_ids_sha256": semanticDiagnosticCandidateIDs(candidates), "slot_rejections": slotTally, "individual_drop_subgate_known": false})
+	}
 	if len(candidates) == 0 {
 		s.breaker.succeed()
 		decisionComplete = true
@@ -1764,7 +1792,9 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
 	if len(candidates) > s.opts.RerankCandidates {
 		candidates = shortlistForRerank(candidates, s.opts.RerankCandidates)
 	}
-	if trace != nil { trace.Add("normal_shortlist", map[string]any{"candidate_count": len(candidates), "candidate_ids_sha256": semanticDiagnosticCandidateIDs(candidates)}) }
+	if trace != nil {
+		trace.Add("normal_shortlist", map[string]any{"candidate_count": len(candidates), "candidate_ids_sha256": semanticDiagnosticCandidateIDs(candidates)})
+	}
 	// Only skip scoring if no shortlisted candidate can pass every necessary
 	// local hit condition. Candidates outside this batch cannot win the lookup.
 	// Never remove individual competitors: they still determine the margin.
@@ -2002,11 +2032,13 @@ func (s *semanticCache) searchObserved(ctx context.Context, q semanticEntry, vec
 			if !errors.Is(err, errSemanticSearchRefresh) {
 				return found, err
 			}
-			if !retrying && s.opts.lookupQueryBudget() > 0 {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithDeadline(ctx, started.Add(s.opts.lookupQueryBudget()))
-				defer cancel()
+			if !retrying {
 				retrying = true
+				if budget := s.opts.lookupQueryBudget(); budget > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithDeadline(ctx, started.Add(budget))
+					defer cancel()
+				}
 			}
 			if err := ctx.Err(); err != nil {
 				return semanticSearchOutcome{}, err
@@ -2351,7 +2383,13 @@ func (s *semanticCache) lookupFailure(ctx context.Context, err error, stage1 str
 	deadline, hasDeadline := ctx.Deadline()
 	budgetExpired := errors.Is(err, errSemanticSharedBudget) || errors.Is(ctx.Err(), context.DeadlineExceeded) || (hasDeadline && !now.Before(deadline))
 	if !budgetExpired {
-		s.breaker.fail(now, s.opts.Tuning.Breaker)
+		vote := func() { s.breaker.fail(now, s.opts.Tuning.Breaker) }
+		var shared *semanticSharedSearchError
+		if errors.As(err, &shared) {
+			shared.breakerVote.Do(vote)
+		} else {
+			vote()
+		}
 	}
 	if budgetExpired || isSemanticTimeout(err) {
 		s.timeouts.Add(1)
@@ -4582,7 +4620,13 @@ func (s *qdrantSemanticStore) search(ctx context.Context, q semanticEntry, vecto
 	var diagnosticRows []map[string]any
 	for rank, p := range out.Result.Points {
 		e, ok := qdrantEntry(p.Payload)
-		if q.diagnostic != nil && len(diagnosticRows) < semanticDiagnosticWireLimit { row := semanticDiagnosticCandidate(q, e, p.ID, rank+1, ok, now); row["profile_payload_sha256"] = semanticDiagnosticDigest(p.Payload); row["dense_score"] = p.Score; row["vector_digest_known"] = false; diagnosticRows = append(diagnosticRows, row) }
+		if q.diagnostic != nil && len(diagnosticRows) < semanticDiagnosticWireLimit {
+			row := semanticDiagnosticCandidate(q, e, p.ID, rank+1, ok, now)
+			row["profile_payload_sha256"] = semanticDiagnosticDigest(p.Payload)
+			row["dense_score"] = p.Score
+			row["vector_digest_known"] = false
+			diagnosticRows = append(diagnosticRows, row)
+		}
 		if !ok {
 			result.FenceRejected++
 			continue

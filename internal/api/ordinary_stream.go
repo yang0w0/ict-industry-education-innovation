@@ -66,6 +66,7 @@ type ordinarySSEPump struct {
 	ctx            context.Context
 	resp           *backend.Response
 	reader         *bufio.Reader
+	readBudget     *streamReadBudget
 	parts          chan ordinarySSEPart
 	stop           chan struct{}
 	done           chan struct{}
@@ -76,9 +77,9 @@ type ordinarySSEPump struct {
 	sourceComplete atomic.Bool
 }
 
-func newOrdinarySSEPump(ctx context.Context, resp *backend.Response, reader *bufio.Reader) *ordinarySSEPump {
+func newOrdinarySSEPump(ctx context.Context, resp *backend.Response, reader *bufio.Reader, readBudget *streamReadBudget) *ordinarySSEPump {
 	p := &ordinarySSEPump{
-		ctx: ctx, resp: resp, reader: reader,
+		ctx: ctx, resp: resp, reader: reader, readBudget: readBudget,
 		parts: make(chan ordinarySSEPart), stop: make(chan struct{}),
 		done: make(chan struct{}), watcherDone: make(chan struct{}),
 	}
@@ -134,12 +135,13 @@ func (p *ordinarySSEPump) run() {
 			return
 		default:
 		}
-		line, err := p.reader.ReadBytes('\n')
+		line, err := p.readBudget.readLine(p.reader, p.resp)
 		part := ordinarySSEPart{line: line, err: err}
 		terminal := isSSEDoneLine(line)
 		if !terminal && isSSEDataLine(line) && p.reader.Buffered() > 0 {
 			if head, _ := p.reader.Peek(min(p.reader.Buffered(), 2)); isSSESeparatorPrefix(head) {
 				part.separator, _ = p.reader.ReadBytes('\n')
+				p.readBudget.observe(part.separator)
 			}
 		}
 		part.bufferedReady = bufferedSSELineReady(p.reader)

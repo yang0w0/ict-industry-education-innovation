@@ -118,10 +118,11 @@ public static class SelfChecks
         Check("ui_scenario_accepts_complete_active_stop_without_changing_performance_result", () =>
         {
             var report = CompletedStopReport();
-            Require(ClientTaskPolicy.IsUiScenarioReportValid(report) && report.PerformanceValid == false && report.Control!.PerformanceValid == false);
-            report.Control.Outcome = "completed";
+            var control = report.Control ?? throw new InvalidOperationException("Expected a control receipt");
+            Require(ClientTaskPolicy.IsUiScenarioReportValid(report) && report.PerformanceValid == false && control.PerformanceValid == false);
+            control.Outcome = "completed";
             Require(!ClientTaskPolicy.IsUiScenarioReportValid(report));
-            report.PerformanceValid = true; report.Control.PerformanceValid = true;
+            report.PerformanceValid = true; control.PerformanceValid = true;
             Require(ClientTaskPolicy.IsUiScenarioReportValid(report));
         });
         Check("ui_scenario_rejects_audit_errors_unknown_requests_and_incomplete_stop", () =>

@@ -892,7 +892,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 							lease.Cancel()
 						}
 						if actualDoFailure && !backend.IsLocalResourceError(actualDoError) {
-							s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
+							s.finishRequest(inst, 0, true)
 							guard.doneMark()
 							if s.metrics != nil && inst != nil {
 								s.metrics.RecordUpstreamFailure(inst.ID, upstreamFailureKind(actualDoStatus, actualDoError))
@@ -1549,7 +1549,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			fields["upstream_failure_scope"] = "gateway_local"
 			guard.release()
 		} else {
-			s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
+			s.finishRequest(inst, 0, true)
 			guard.doneMark()
 		}
 		// Settle the failed attempt while endpointID and decision still own
@@ -1672,7 +1672,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 			guard.release()
 		} else {
-			s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
+			s.finishRequest(inst, 0, true)
 			guard.doneMark()
 		}
 		// 真实的上游失败（不是客户端取消）：这里才是 `upstream_failures_total`
@@ -1725,8 +1725,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	}
 	w.WriteHeader(resp.StatusCode)
-	if _, err := w.Write(resp.Body); err != nil {
-		fields["error"] = "写响应失败: " + err.Error()
+	written, writeErr := w.Write(resp.Body)
+	if writeErr == nil && written != len(resp.Body) {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr != nil {
+		fields["error"] = "写响应失败: " + writeErr.Error()
 	}
 	if observation := scalarObservationOf(fields); observation != nil {
 		observation.responseTerminal(time.Now(), "nonstream_write_return")
@@ -1756,17 +1760,24 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 只缓存成功的响应。把错误响应写进缓存会让一次偶发故障被固化，
 	// 在 TTL 到期前持续返回同一个错误——这类问题极难排查。
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		cacheAnswerAllowed := true
-		if cacheState == cacheStatusMiss {
+		cacheAnswerAllowed := writeErr == nil && r.Context().Err() == nil
+		if cacheAnswerAllowed && cacheState == cacheStatusMiss {
+			cacheAnswerAllowed = cacheJSONCompletion(resp.Body)
+			if !cacheAnswerAllowed {
+				fields["cache_response_rejected"] = "nonstream_incomplete"
+			}
+		}
+		if cacheAnswerAllowed && cacheState == cacheStatusMiss {
 			answerDecision := s.cache.ValidateCacheAnswer(semanticIn, resp.Body, resp.Header.Get("Content-Type"))
 			cacheAnswerAllowed = answerDecision.Allowed
 			if !cacheAnswerAllowed {
 				fields["cache_answer_rejected"] = answerDecision.Reason
 			}
 		}
+		cacheAnswerAllowed = cacheAnswerAllowed && r.Context().Err() == nil
 		if !cacheAnswerAllowed {
 			if joinHandle != nil {
-				joinHandle.Fail(errors.New("缓存响应缺少独立依据"))
+				joinHandle.Fail(errors.New("响应未通过缓存准入"))
 			}
 		} else if joinHandle != nil {
 			// leader：写缓存并唤醒等待者。
@@ -1874,22 +1885,6 @@ func (s *Server) finishRequest(inst *registry.Instance, ttftMS float64, failed b
 
 	inst.OnRequestEnd(alpha, ttftMS, false)
 	inst.MarkRequestSuccess(s.breakers)
-}
-
-// finishRequestWithElapsed 是 finishRequest 的包装，处理"没有真实 TTFT"的情况。
-//
-// 非流式请求拿不到首 Token 时间，只能拿到总时长。若直接记 0，EWMA TTFT 会
-// 一直停在 0，导致成本函数里权重 0.20 的 EWMA 项永远不起作用——调度退化，
-// 但表面上一切正常，属于最难发现的一类缺陷。
-//
-// 处理方式：用总时长作为上界代入。总时长 ≥ 真实 TTFT，所以这是保守估计
-// （会略微高估该节点的 TTFT），方向安全；而且跨节点可比——一个更慢的节点
-// 其总时长也更大，排序结论不变。
-func (s *Server) finishRequestWithElapsed(inst *registry.Instance, ttftMS float64, elapsed time.Duration, failed bool) {
-	if ttftMS <= 0 {
-		ttftMS = float64(elapsed.Milliseconds())
-	}
-	s.finishRequest(inst, ttftMS, failed)
 }
 
 // observeAffinity 在推理成功后登记前缀亲和。
@@ -2480,9 +2475,11 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 	}
 	var ordinary *ordinarySSEPump
 	var reader *bufio.Reader
+	upstream := s.cfg.Load().Upstream
+	readBudget := newStreamReadBudget(upstream.StreamFirstVisibleTimeoutMS, upstream.StreamIdleTimeoutMS)
 	if !streamCache.liveMode {
 		reader = backend.NewSSEReader(resp.Stream)
-		ordinary = newOrdinarySSEPump(r.Context(), resp, reader)
+		ordinary = newOrdinarySSEPump(r.Context(), resp, reader, readBudget)
 		defer ordinary.close(true)
 	}
 	traceAccount := func(kind string) {
@@ -2691,11 +2688,16 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 	//
 	// 只在流**完整结束**时写入：中途断开的上游响应是残缺的，
 	// 若把它写进缓存，后续请求会命中一份被截断的答案。
-	flushCache := func() {
+	flushCache := func(readErr error) {
 		if !needCache || s.cache == nil {
 			return
 		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 || !streamCache.liveMode && r.Context().Err() != nil {
+		generationCtx := r.Context()
+		if streamCache.liveMode && streamCache.joinHandle != nil {
+			generationCtx = streamCache.joinHandle.Context()
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 || generationCtx.Err() != nil ||
+			readErr != nil && !errors.Is(readErr, io.EOF) {
 			if streamCache.joinHandle != nil {
 				streamCache.joinHandle.Fail(errors.New("上游错误或请求取消，不写缓存"))
 			}
@@ -2703,6 +2705,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 		}
 		payload := collector.ExtractChatCompletion(s.cache.AnswerGuardEnabled())
 		if payload == nil {
+			fields["cache_response_rejected"] = "stream_incomplete"
 			if streamCache.joinHandle != nil {
 				// Upstream SSE has already ended with a valid [DONE], so live
 				// subscribers received a complete response even if the bounded cache
@@ -2721,6 +2724,12 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			fields["cache_answer_rejected"] = answerDecision.Reason
 			if streamCache.joinHandle != nil {
 				streamCache.joinHandle.Fail(errors.New("缓存响应缺少独立依据"))
+			}
+			return
+		}
+		if generationCtx.Err() != nil {
+			if streamCache.joinHandle != nil {
+				streamCache.joinHandle.Fail(errors.New("源端生成已取消，不写缓存"))
 			}
 			return
 		}
@@ -3105,7 +3114,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 			part = ordinary.next()
 			line, err = part.line, part.err
 		} else {
-			line, err = reader.ReadBytes('\n')
+			line, err = readBudget.readLine(reader, resp)
 		}
 		if len(line) > 0 {
 			observeAt := observeVisibleLine(line)
@@ -3202,6 +3211,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				// 吸收掉了，只看总时长完全看不出来。
 				if head, _ := reader.Peek(min(reader.Buffered(), 2)); isSSESeparatorPrefix(head) {
 					if sep, _ := reader.ReadBytes('\n'); len(sep) > 0 {
+						readBudget.observe(sep)
 						if at := observeVisibleLine(sep); !at.IsZero() {
 							observeAt = at
 						}
@@ -3269,7 +3279,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				releaseSchedulerSlot(firstTokenMS, upstreamFailed)
 				fields["backend_generation_complete"] = !upstreamFailed
 				fields["status"] = http.StatusOK
-				flushCache()
+				flushCache(err)
 				recordStreamMetrics(firstTokenMS)
 				// 流式响应完整结束：登记前缀亲和。
 				if !upstreamFailed {
@@ -3330,6 +3340,18 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
 				releaseJoin(errors.New("上游未发送 [DONE] 标记"))
 				finish(firstTokenMS, true)
 				return
+			}
+			switch {
+			case errors.Is(err, errStreamFirstVisibleTimeout):
+				fields["upstream_stream_timeout_phase"] = "first_visible"
+			case errors.Is(err, errStreamIdleTimeout):
+				fields["upstream_stream_timeout_phase"] = "idle"
+			}
+			if streamCache.liveMode && fields["upstream_stream_timeout_phase"] != nil {
+				// The timeout aborted the response. Finish cleanup before
+				// releasing the live producer's slot or the pooled reader.
+				resp.CloseWithReader(reader)
+				<-resp.CleanupDone()
 			}
 			// 上游读取出错：补发错误事件。此时状态码已无法更改。
 			payload, _ := json.Marshal(ErrorResponse{Error: APIError{

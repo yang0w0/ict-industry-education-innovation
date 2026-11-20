@@ -65,7 +65,7 @@ func (a *overlapTestAdapter) Do(ctx context.Context, id, _ string, _ []byte, wan
 	}
 	stream := a.stream
 	if stream == nil {
-		stream = io.NopCloser(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"upstream\"}}]}\n\ndata: [DONE]\n\n"))
+		stream = io.NopCloser(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"upstream\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
 	}
 	return &backend.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Stream: stream, EndpointID: id}, nil
 }

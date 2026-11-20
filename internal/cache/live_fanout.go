@@ -176,8 +176,11 @@ func (f *liveFanout) publish(frame []byte) bool {
 	return len(f.subs) > 0
 }
 
-func (f *liveFanout) finish(err error) {
+func (f *liveFanout) finish(err error) (wasCanceled bool) {
 	f.mu.Lock()
+	// Normal terminal publication cancels ctx too. Record whether the
+	// producer had already been canceled before that publication.
+	wasCanceled = f.ctx.Err() != nil
 	if !f.terminal {
 		f.terminal = true
 		f.terminalErr = err
@@ -188,6 +191,7 @@ func (f *liveFanout) finish(err error) {
 		f.wakeLocked()
 	}
 	f.mu.Unlock()
+	return wasCanceled
 }
 
 func (f *liveFanout) wakeLocked() {

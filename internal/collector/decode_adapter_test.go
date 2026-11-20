@@ -128,6 +128,65 @@ vllm:time_per_output_token_seconds_sum{model_name="mock"} 9.0
 	}
 }
 
+func TestVLLMAdapterTpotMetricFamilies(t *testing.T) {
+	const (
+		modelName = "Qwen3.6-27B-GPTQ-Int4"
+		modern    = "vllm:inter_token_latency_seconds"
+		legacy    = "vllm:time_per_output_token_seconds"
+		labels    = `{engine="0",model_name="Qwen3.6-27B-GPTQ-Int4"}`
+		engineOne = `{engine="1",model_name="Qwen3.6-27B-GPTQ-Int4"}`
+		other     = `{engine="0",model_name="other"}`
+	)
+
+	// The 0.19.1 four-replica /metrics archive reports count before sum.
+	modernCount := modern + "_count" + labels + " 103810.0\n"
+	modernSum := modern + "_sum" + labels + " 5555.274170499295\n"
+	legacyCount := legacy + "_count" + labels + " 2500\n"
+	legacySum := legacy + "_sum" + labels + " 12.5\n"
+	otherEngine := modern + "_count" + engineOne + " 90\n" + modern + "_sum" + engineOne + " 9\n"
+	otherModel := modern + "_count" + other + " 80\n" + modern + "_sum" + other + " 8\n"
+
+	for _, tc := range []struct {
+		name, metrics, family string
+		filters               map[string]string
+		sum                   float64
+		count                 int64
+	}{
+		{name: "archived_vllm", metrics: modernCount + modernSum, family: modern, sum: 5555.274170499295, count: 103810},
+		{name: "both_families", metrics: legacySum + legacyCount + modernCount + modernSum, family: modern, sum: 5555.274170499295, count: 103810},
+		{name: "partial_modern_falls_back", metrics: modernCount + legacySum + legacyCount, family: legacy, sum: 12.5, count: 2500},
+		{name: "malformed_modern_falls_back", metrics: modernSum + modern + "_count" + labels + " x\n" + legacySum + legacyCount, family: legacy, sum: 12.5, count: 2500},
+		{name: "split_families", metrics: modernSum + legacyCount},
+		{name: "split_engines", metrics: modernSum + modern + "_count" + engineOne + " 90\n"},
+		{name: "split_models", metrics: modernSum + modern + "_count" + other + " 80\n"},
+		{name: "ambiguous_engines", metrics: modernCount + modernSum + otherEngine},
+		{name: "explicit_engine", metrics: otherEngine + modernCount + modernSum, filters: map[string]string{"model_name": modelName, "engine": "0"}, family: modern, sum: 5555.274170499295, count: 103810},
+		{name: "default_model_filter", metrics: otherModel + modernCount + modernSum, family: modern, sum: 5555.274170499295, count: 103810},
+		{name: "fractional_count", metrics: modernSum + modern + "_count" + labels + " 1.5\n"},
+		{name: "overflowing_count", metrics: modernSum + modern + "_count" + labels + " 9223372036854775808\n"},
+		{name: "negative_sum", metrics: modernCount + modern + "_sum" + labels + " -1\n"},
+		{name: "nonfinite_sum", metrics: modernCount + modern + "_sum" + labels + " +Inf\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter := VLLMAdapter{ModelName: func(registry.InstanceView) string { return modelName }, LabelFilters: tc.filters}
+			body := "vllm:num_requests_running" + labels + " 2\n" + tc.metrics
+			got, err := adapter.Scrape(context.Background(), instWithModel("gpu0", modelName), body)
+			if err != nil || got.Running != registry.Some(int64(2)) {
+				t.Fatalf("running metric should survive partial TPOT: running=%+v err=%v", got.Running, err)
+			}
+			wantSum := registry.None[float64]()
+			wantCount := registry.None[int64]()
+			if tc.family != "" {
+				wantSum = registry.Some(tc.sum)
+				wantCount = registry.Some(tc.count)
+			}
+			if got.TPOTCounterFamily != tc.family || got.TPOTSecondsSum != wantSum || got.TPOTSampleCount != wantCount {
+				t.Errorf("TPOT pair = %q (%+v, %+v), want %q (%+v, %+v)", got.TPOTCounterFamily, got.TPOTSecondsSum, got.TPOTSampleCount, tc.family, wantSum, wantCount)
+			}
+		})
+	}
+}
+
 // TestLlamaCppAdapterParsesDecodeSignals 验证 llama.cpp adapter 的 decode 信号。
 //
 // 实测（llama-server b11050）确认：该版本**没有** KV Cache 使用率、

@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"maas-smart-gateway/internal/accesslog"
+	"maas-smart-gateway/internal/config"
 	"maas-smart-gateway/internal/registry"
 )
 
@@ -119,7 +120,7 @@ type Collector struct {
 	// 不过滤会把别的模型的负载算到当前实例头上。
 	modelNameByInstance map[string]string
 
-	// adapterByInstance / sidecarByInstance 是按实例覆盖的指标来源配置。
+	// adapterByInstance / sidecarByInstance 存储调用方显式登记的覆盖。
 	adapterByInstance map[string]string
 	sidecarByInstance map[string]string
 
@@ -414,20 +415,37 @@ func (c *Collector) scrapeAll(ctx context.Context) {
 func (c *Collector) scrapeOne(ctx context.Context, v registry.InstanceView, inst *registry.Instance) {
 	scrapeCtx, cancel := context.WithTimeout(ctx, c.cfg.MetricsTimeout)
 	defer cancel()
+	var source metricsSource
+	if !c.withMetricsTarget(v, inst, func(current metricsSource) bool {
+		source = current
+		return true
+	}) {
+		return
+	}
+	markStale := func(reason string) {
+		if c.commitScrape(v, inst, source, func() {
+			inst.MarkMetricsStale(reason)
+		}) {
+			c.logOnce(v.ID, reason)
+		}
+	}
 
 	url := strings.TrimRight(v.URL, "/") + c.cfg.MetricsPath
 	req, err := http.NewRequestWithContext(scrapeCtx, http.MethodGet, url, nil)
 	if err != nil {
-		inst.MarkMetricsStale("构造指标请求失败: " + err.Error())
+		c.commitScrape(v, inst, source, func() {
+			inst.MarkMetricsStale("构造指标请求失败: " + err.Error())
+		})
 		return
 	}
 
 	capacityScrape := v.BeginCapacityScrape()
-	defer capacityScrape.Fail()
+	if capacityScrape != nil {
+		defer func() { c.commitScrape(v, inst, source, capacityScrape.Fail) }()
+	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		inst.MarkMetricsStale("指标采集失败: " + err.Error())
-		c.logOnce(v.ID, "指标采集失败: "+err.Error())
+		markStale("指标采集失败: " + err.Error())
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -440,8 +458,7 @@ func (c *Collector) scrapeOne(ctx context.Context, v registry.InstanceView, inst
 		if resp.StatusCode == http.StatusNotImplemented {
 			reason += "（llama.cpp 需以 --metrics 启动才有 /metrics 端点）"
 		}
-		inst.MarkMetricsStale(reason)
-		c.logOnce(v.ID, reason)
+		markStale(reason)
 		return
 	}
 
@@ -451,19 +468,19 @@ func (c *Collector) scrapeOne(ctx context.Context, v registry.InstanceView, inst
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
 	if err != nil {
-		inst.MarkMetricsStale("读取指标失败: " + err.Error())
-		c.logOnce(v.ID, "读取指标失败: "+err.Error())
+		markStale("读取指标失败: " + err.Error())
 		return
 	}
 	if int64(len(body)) > c.cfg.MaxMetricsBytes {
-		reason := "指标响应超过配置的字节上限"
-		inst.MarkMetricsStale(reason)
-		c.logOnce(v.ID, reason)
+		markStale("指标响应超过配置的字节上限")
 		return
 	}
 
 	capacityScrape.Received()
-	if ok := c.applyMetricsObserved(v, inst, string(body), capacityScrape); ok {
+	if !c.commitScrape(v, inst, source, nil) {
+		return
+	}
+	if ok := c.applyMetricsObserved(scrapeCtx, v, inst, string(body), capacityScrape, source); ok {
 		// 只有**整条链路**成功（取到响应 + 至少解析出一个字段）才清除
 		// 上次的错误记录，允许下次失败重新告警。
 		//
@@ -485,20 +502,15 @@ func (c *Collector) clearScrapeError(instanceID string) {
 	c.mu.Unlock()
 }
 
-// applyMetrics 用适配的 adapter 解析指标文本并写入实例信号。
+// applyMetricsObserved 用适配的 adapter 解析指标文本并写入实例信号。
 //
-// 返回 true 表示"至少解析出一个字段并写入了信号"；false 表示这次采集
-// 只留下了 stale 标记（调用方据此决定是否重置告警去重状态）。
+// 返回 true 表示至少解析并发布了一个字段。失败或来源已变更时返回 false。
 //
 // 与旧实现的差别：解析逻辑按后端类型分派（见 adapter.go），
 // 且**只覆盖真的采到的字段**。旧实现把没解析到的运行数/队列深度
 // 当成 0 并标记为有效，等于把"未知"伪造成"空闲"。
-func (c *Collector) applyMetrics(v registry.InstanceView, inst *registry.Instance, body string) bool {
-	return c.applyMetricsObserved(v, inst, body, nil)
-}
-
-func (c *Collector) applyMetricsObserved(v registry.InstanceView, inst *registry.Instance, body string, capacityScrape *registry.CapacityScrape) bool {
-	name := c.adapterNameFor(v.ID)
+func (c *Collector) applyMetricsObserved(ctx context.Context, v registry.InstanceView, inst *registry.Instance, body string, capacityScrape *registry.CapacityScrape, source metricsSource) bool {
+	name := source.adapter
 	if name == "" || name == AdapterAuto {
 		name = DetectAdapterName(body)
 	}
@@ -506,40 +518,47 @@ func (c *Collector) applyMetricsObserved(v registry.InstanceView, inst *registry
 		// 指标端点返回了 200 但内容不认识：典型原因是端点被反向代理到了
 		// 别的服务，或者后端换引擎但没改配置。必须显式告警——
 		// 否则表现只是"所有信号一直是未知"，静默且极难定位。
-		inst.MarkMetricsStale("无法识别的指标格式")
-		c.logOnce(v.ID, "指标格式无法识别（既不含 vllm: 也不含 llamacpp:），"+
-			"请在配置中显式指定 metrics_adapter，并确认 /metrics 指向正确的服务")
+		if c.commitScrape(v, inst, source, func() {
+			inst.MarkMetricsStale("无法识别的指标格式")
+		}) {
+			c.logOnce(v.ID, "指标格式无法识别（既不含 vllm: 也不含 llamacpp:），"+
+				"请在配置中显式指定 metrics_adapter，并确认 /metrics 指向正确的服务")
+		}
 		return false
 	}
 
-	adapter := c.buildAdapter(name, v)
-	metrics, err := adapter.Scrape(context.Background(), v, body)
-
+	adapter := c.buildAdapter(name, source)
+	metrics, err := adapter.Scrape(ctx, v, body)
 	valid, total := metrics.ValidFields()
 	decodeValid, decodeTotal := metrics.ValidDecodeFields()
-	c.mu.Lock()
-	c.fieldsValid += int64(valid)
-	c.fieldsTotal += int64(total)
-	c.decodeFieldsValid += int64(decodeValid)
-	c.decodeFieldsTotal += int64(decodeTotal)
-	c.adapterUses[name]++
-	c.mu.Unlock()
+	if !c.commitScrape(v, inst, source, func() {
+		c.fieldsValid += int64(valid)
+		c.fieldsTotal += int64(total)
+		c.decodeFieldsValid += int64(decodeValid)
+		c.decodeFieldsTotal += int64(decodeTotal)
+		c.adapterUses[name]++
+		if err != nil {
+			inst.MarkMetricsStale(err.Error())
+		} else {
+			inst.UpdateMetricsObserved(metrics, capacityScrape)
+		}
+	}) {
+		return false
+	}
 
 	if err != nil {
 		// adapter 明确报告"一个字段都没解析到"：保留旧值、降置信度、
 		// 并把 adapter 自己给出的原因（例如"llama-server 需要 --metrics
 		// 才有 /metrics 端点"）透传到日志，而不是只说一句"采集失败"。
-		inst.MarkMetricsStale(err.Error())
 		c.logOnce(v.ID, err.Error())
 		return false
 	}
-	inst.UpdateMetricsObserved(metrics, capacityScrape)
 	return true
 }
 
 // buildAdapter 按名称构造 adapter。
-func (c *Collector) buildAdapter(name string, v registry.InstanceView) MetricsAdapter {
-	modelName := func(inst registry.InstanceView) string { return c.modelNameFor(inst) }
+func (c *Collector) buildAdapter(name string, source metricsSource) MetricsAdapter {
+	modelName := func(registry.InstanceView) string { return source.modelName }
 	// 标签过滤口径：nil 表示未配置（adapter 走默认口径），
 	// 非 nil 表示按配置过滤（空 map = 不过滤）。
 	filters := c.metricsLabelFilters
@@ -551,7 +570,7 @@ func (c *Collector) buildAdapter(name string, v registry.InstanceView) MetricsAd
 		// 运行数/排队数/吞吐依然来自后端自己的 /metrics。
 		return NVMLSidecarAdapter{
 			Base:     VLLMAdapter{ModelName: modelName, LabelFilters: filters},
-			URLFor:   func(inst registry.InstanceView) string { return c.sidecarFor(inst.ID) },
+			URLFor:   func(registry.InstanceView) string { return source.sidecarURL },
 			Client:   c.client,
 			MaxBytes: 1 << 16,
 		}
@@ -560,9 +579,9 @@ func (c *Collector) buildAdapter(name string, v registry.InstanceView) MetricsAd
 	}
 }
 
-// SetMetricsSource 登记实例的指标 adapter 与 NVML sidecar 地址。
+// SetMetricsSource 登记实例的手动指标来源覆盖。
 //
-// adapterName 为空或 "auto" 表示按指标内容自动识别。
+// 空参数保留现有覆盖，"auto" 显式选用指标内容探测。
 func (c *Collector) SetMetricsSource(instanceID, adapterName, sidecarURL string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -574,49 +593,57 @@ func (c *Collector) SetMetricsSource(instanceID, adapterName, sidecarURL string)
 	}
 }
 
-// adapterNameFor 返回实例配置的 adapter 名（可能为空或 auto）。
-func (c *Collector) adapterNameFor(instanceID string) string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if n, ok := c.adapterByInstance[instanceID]; ok {
-		return n
-	}
-	return c.cfg.MetricsAdapter
+type metricsSource struct {
+	adapter    string
+	sidecarURL string
+	modelName  string
 }
 
-// sidecarFor 返回实例配置的 sidecar 地址。
-func (c *Collector) sidecarFor(instanceID string) string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.sidecarByInstance[instanceID]
+// effectiveMetricsSourceLocked resolves the source while the overrides are fixed.
+func (c *Collector) effectiveMetricsSourceLocked(v registry.InstanceView, endpoint config.EndpointConfig, backendModel string) metricsSource {
+	source := metricsSource{adapter: endpoint.MetricsAdapter, sidecarURL: endpoint.MetricsSidecarURL, modelName: v.BackendModel}
+	if adapter := c.adapterByInstance[v.ID]; adapter != "" {
+		source.adapter = adapter
+	}
+	if source.adapter == "" {
+		source.adapter = c.cfg.MetricsAdapter
+	}
+	if url := c.sidecarByInstance[v.ID]; url != "" {
+		source.sidecarURL = url
+	}
+	if source.modelName == "" {
+		source.modelName = backendModel
+	}
+	if source.modelName == "" {
+		source.modelName = c.modelNameByInstance[v.ID]
+	}
+	return source
 }
 
-// modelNameFor 返回实例对应的后端模型名，用于带标签的指标过滤。
-//
-// 接收 InstanceView 而不是 *Instance：adapter 拿到的是快照，
-// 让它反向持有实例指针会破坏"采集只读快照"的一致性约定。
-func (c *Collector) modelNameFor(inst registry.InstanceView) string {
-	if inst.ID == "" {
-		return ""
+// withMetricsTarget takes locks in Registry -> Collector -> Instance order.
+// apply is limited to source resolution and synchronous metrics publication.
+func (c *Collector) withMetricsTarget(v registry.InstanceView, inst *registry.Instance, apply func(metricsSource) bool) bool {
+	withSource := func(endpoint config.EndpointConfig, backendModel string) bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return apply(c.effectiveMetricsSourceLocked(v, endpoint, backendModel))
 	}
-	// 以注册中心为准：它是模型拓扑的唯一权威（运行时增删都经过它）。
-	//
-	// 为什么不能只靠启动时推入的 SetModelName 映射（实测缺陷）：
-	// 通过 /admin/models **运行时新增**的实例不在那张表里，
-	// 这里会返回空串 → /metrics 的 model_name 过滤失效 →
-	// 该实例的 GPU/队列/并发信号永远采不到。表现是"实例健康且在接流量，
-	// 但调度器眼里它始终是空信号"，属于最难排查的一类问题。
-	//
-	// 一台 vLLM 进程承载多个模型时更危险：过滤失效会把别的模型的负载
-	// 算到当前实例头上，调度据此做出错误决策。
-	if c.reg != nil {
-		if mc, ok := c.reg.ModelConfig(inst.Model); ok && mc.BackendModel != "" {
-			return mc.BackendModel
+	if c.reg == nil {
+		return withSource(config.EndpointConfig{}, "")
+	}
+	return c.reg.WithCurrentMetricsTarget(v, inst, withSource)
+}
+
+func (c *Collector) commitScrape(v registry.InstanceView, inst *registry.Instance, source metricsSource, publish func()) bool {
+	return c.withMetricsTarget(v, inst, func(current metricsSource) bool {
+		if current != source {
+			return false
 		}
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.modelNameByInstance[inst.ID]
+		if publish != nil {
+			publish()
+		}
+		return true
+	})
 }
 
 // SetModelName 登记实例对应的后端模型名。

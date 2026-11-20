@@ -15,6 +15,7 @@ import (
 
 type semanticSearchTestRequest struct {
 	release  chan struct{}
+	fail     chan struct{}
 	canceled chan struct{}
 }
 
@@ -30,7 +31,7 @@ func newSemanticSearchTestService(t *testing.T) *semanticSearchTestService {
 	cleanup := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		request := &semanticSearchTestRequest{release: make(chan struct{}), canceled: make(chan struct{})}
+		request := &semanticSearchTestRequest{release: make(chan struct{}), fail: make(chan struct{}), canceled: make(chan struct{})}
 		s.calls.Add(1)
 		s.requests <- request
 		select {
@@ -43,6 +44,8 @@ func newSemanticSearchTestService(t *testing.T) *semanticSearchTestService {
 				"value": base64.StdEncoding.EncodeToString([]byte("answer")), "content_type": "application/json",
 				"stored_at": time.Now().Unix(), "expires_at": time.Now().Add(time.Hour).Unix()}
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"points": []any{map[string]any{"id": "seed", "score": .91, "payload": payload}}}})
+		case <-request.fail:
+			w.WriteHeader(http.StatusServiceUnavailable)
 		case <-r.Context().Done():
 			close(request.canceled)
 		case <-cleanup:
@@ -98,6 +101,87 @@ func TestSemanticSearchRefreshRetriesRealRetrieval(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("refreshed retrieval did not finish")
+	}
+}
+
+func TestSemanticCompleteSearchRefreshReportsCombinedObservation(t *testing.T) {
+	s := newSemanticSearchTestService(t)
+	s.cache.opts.CompleteLookup = true
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var observation SemanticDependencyObservation
+	result := make(chan semanticSearchTestResult, 1)
+	go func() {
+		out, err := s.cache.searchObserved(ctx, semanticEmbeddingTestQuery(),
+			[]float64{1, .5}, 2, []string{"seed"}, &observation)
+		result <- semanticSearchTestResult{out, err}
+	}()
+
+	s.next(t)
+	s.cache.searchFlights.refresh()
+	close(s.next(t).release)
+	got := awaitSemanticSearchTest(t, result)
+	if got.err != nil || len(got.result.Items) != 1 || s.calls.Load() != 2 {
+		t.Fatalf("complete refresh failed to retrieve current candidates: %+v", got)
+	}
+	if observation.Mode != "refresh_retry" || observation.Status != "completed" || !observation.Caller.Observed {
+		t.Fatalf("complete refresh lost the combined caller observation: %+v", observation)
+	}
+	if observation.GateWait.Observed || observation.SharedWait.Observed || observation.Work.Observed || observation.RPCObserved {
+		t.Fatalf("complete refresh reported last-attempt measurements for the full chain: %+v", observation)
+	}
+}
+
+func TestSemanticSearchSharedFailureCountsOneBreakerVote(t *testing.T) {
+	s := newSemanticSearchTestService(t)
+	breaker := DefaultSemanticBreakerOptions()
+	s.cache.opts.Tuning.Breaker = breaker
+	q := semanticEmbeddingTestQuery()
+	ctx := context.Background()
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cancelled := startSemanticSearchTest(s, cancelledCtx, q)
+	request := s.next(t)
+
+	const joined = 64
+	waiters := make([]<-chan semanticSearchTestResult, 0, joined)
+	for range joined {
+		waiters = append(waiters, startSemanticSearchTest(s, ctx, q))
+	}
+	waitSemanticSearchWaiters(t, s, joined+1)
+	cancel()
+	cancelledResult := awaitSemanticSearchTest(t, cancelled)
+	if fail := s.cache.lookupFailure(cancelledCtx, cancelledResult.err, "candidates"); fail.Failed || fail.Reason != "canceled" {
+		t.Fatalf("cancelled waiter affected dependency accounting: %+v", fail)
+	}
+	close(request.fail)
+
+	for _, waiter := range waiters {
+		got := awaitSemanticSearchTest(t, waiter)
+		if got.err == nil {
+			t.Fatal("503 was not delivered to a live waiter")
+		}
+		if fail := s.cache.lookupFailure(ctx, got.err, "candidates"); !fail.Failed || fail.TimedOut || fail.Reason != "dependency_error" {
+			t.Fatalf("shared 503 should fail open for this caller: %+v", fail)
+		}
+	}
+	if requests, failures := s.calls.Load(), s.cache.failures.Load(); requests != 1 || failures != joined {
+		t.Fatalf("want one HTTP failure and %d caller failures, got HTTP=%d callers=%d", joined, requests, failures)
+	}
+	if !s.cache.breaker.allow(time.Now(), breaker) {
+		t.Fatal("a single physical retrieval opened the breaker")
+	}
+	for i := 1; i < breaker.FailureThreshold; i++ {
+		next := startSemanticSearchTest(s, ctx, q)
+		close(s.next(t).fail)
+		got := awaitSemanticSearchTest(t, next)
+		if got.err == nil || !s.cache.lookupFailure(ctx, got.err, "candidates").Failed {
+			t.Fatal("independent 503 did not fail open")
+		}
+		open := !s.cache.breaker.allow(time.Now(), breaker)
+		if open != (i+1 == breaker.FailureThreshold) {
+			t.Fatalf("after %d physical failures, breaker open=%t", i+1, open)
+		}
 	}
 }
 

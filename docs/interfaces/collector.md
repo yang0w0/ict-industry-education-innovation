@@ -25,13 +25,15 @@
 
 M5 在既有 `/metrics` HTTP 前调用同一 InstanceView 的
 `BeginCapacityScrape()`，完整 primary body 收到后 `Received()`，原 adapter 解析成功
-后用 `UpdateMetricsObserved` 发布。defer `Fail()` 覆盖 HTTP/读取/解析失败；
+后用 `UpdateMetricsObserved` 发布。通过当前来源校验的采集用 `Fail()` 覆盖 HTTP/读取/解析失败；
 既有健康检查/sidecar 请求、超时、采集周期、字段更新及告警去重路径保持。
 start/receive 是本机对 primary HTTP 的界限，publish 含原 adapter 工作；不声称
 它们能确定远端 exporter 内部取样时刻。默认关闭时均为空操作，不新增网络请求。
 
 
 2026-11-11 采集完整性约束：健康与指标分别使用自己的 context 超时预算，省略/非正超时回落既有默认 2 秒；共享 HTTP client 不用健康总超时截短指标请求。后端/sidecar 的 HTTP 重定向不自动跟随，3xx 保持失败。主指标响应读取到配置上限外一字节以确认是否超限；超限或读失败整轮转 stale、保留旧值，不能把有效文本前缀当完整采集。sidecar 的非 EOF 读取失败也不得发布前缀读数。
+
+主指标 HTTP 和已配置的 NVML sidecar 共用每实例、每轮的 `MetricsTimeout`，sidecar 使用剩余预算并随采集 context 取消。sidecar 超时或采集失败时，继续发布完整读取的主指标中的有效字段，`GPUUsage` 标记为未知，独立解析的 `KVCacheUsage` 仍有效。仅当这一轮没有可发布字段时，按整轮失败处理。
 
 Prometheus/sidecar 的 NaN 与无穷读数不可进入有效信号；运行数、队列、工作量和计数器要求有限、非负整数且能由 int64 表示，非法字段保持未知。sidecar 解析错误不回显响应正文。
 
@@ -49,11 +51,11 @@ Prometheus/sidecar 的 NaN 与无穷读数不可进入有效信号；运行数�
 | `HealthInterval` | 3s | 健康探测周期 |
 | `MetricsInterval` | 5s | 负载指标采集周期 |
 | `HealthTimeout` | 2s | 单次探测超时 |
-| `MetricsTimeout` | 2s | 单次采集超时 |
+| `MetricsTimeout` | 2s | 单实例一次采集的 HTTP 总预算，覆盖主指标和 sidecar |
 | `MetricsPath` | `/metrics` | 指标端点路径 |
 | `HealthPath` | `/health` | 健康端点路径 |
 | `MaxMetricsBytes` | 1 MiB | 限制单次指标响应体大小，防止异常后端拖垮网关 |
-| `MetricsAdapter` | 空（等价 `auto`） | 全局默认 adapter；单实例可用 `SetMetricsSource` 覆盖 |
+| `MetricsAdapter` | 空（等价 `auto`） | 全局默认 adapter，实例配置或显式登记优先 |
 | `MetricsLabelFilters` | 空（未配置） | 覆盖 vLLM 指标解析的标签过滤口径，条目形如 `model_name=mock`，`*` 表示不加过滤。**为空时沿用历史口径**（`model_name = backend_model`）。对应 M0 的 `collector.metrics_label_filters`，见下文 |
 
 **默认值一致性**：`cmd/gateway` 用 `cfg.CollectorIntervals()` 覆盖前两项，其默认值（3s / 5s）与 `DefaultConfig()` 一致，不构成漂移。
@@ -72,15 +74,15 @@ Prometheus/sidecar 的 NaN 与无穷读数不可进入有效信号；运行数�
 | 接口 | 语义 |
 | --- | --- |
 | `(Collector) Run(ctx context.Context)` | **阻塞**运行两条循环，直到 `ctx` 结束。调用方用 `go col.Run(ctx)` |
-| `(Collector) SetModelName(instanceID, modelName string)` | 登记实例对应的后端模型名 |
-| `(Collector) SetMetricsSource(instanceID, adapterName, sidecarURL string)` | 登记实例的 adapter 与 NVML sidecar 地址 |
+| `(Collector) SetModelName(instanceID, modelName string)` | 登记后备标签名，实例快照有后端模型名时优先使用快照 |
+| `(Collector) SetMetricsSource(instanceID, adapterName, sidecarURL string)` | 显式覆盖实例的 adapter 或 NVML sidecar 地址。空参数保留相应的已登记覆盖，`auto` 显式选择指标内容探测 |
 | `(Collector) Stats() (probes, failures int64)` | 累计探测次数与失败次数 |
 | `(Collector) MetricsFieldStats() (valid, total int64)` | **核心字段**的有效率统计 |
 | `(Collector) DecodeFieldStats() (valid, total int64)` | **decode 负载字段**的有效率统计（单独口径，见下） |
 | `(Collector) AdapterUsage() map[string]int64` | 各 adapter 实际被使用的次数（返回副本） |
 | `(Collector) LabelFilters() (map[string]string, bool)` | 生效的标签过滤口径（返回副本）。第二个返回值为 `false` 表示**未配置**、正在使用默认口径（`model_name = backend_model`） |
 
-**`Run` 的前置条件**：必须在调用前用 `SetModelName` / `SetMetricsSource` 登记每个实例。未登记时 vLLM 的 `model_name` 标签过滤会失效——一台机器承载多个模型时会把别的模型的负载算到当前实例头上。（想让某个环境**故意不接受**这层过滤，用 `collector.metrics_label_filters` 显式覆盖，见下节。）
+采集开始时按当前拓扑和显式覆盖确定后端标签、adapter 和 sidecar 地址。主指标返回后检查来源，避免再请求已被替换的 sidecar。发布成功样本、stale 或容量采集失败时，用 `Registry.WithCurrentMetricsTarget` 校验实例指针和代次，并在同一提交边界核对当前生效的来源。锁顺序是注册中心拓扑读锁、采集器来源锁、实例状态锁。HTTP、解析和告警在锁外执行。
 
 **`Run` 立即先跑一轮**（不等第一个 tick），避免网关刚启动时所有实例都处于「未知」状态。这条对验收很重要：冷启动后第一次请求就该有信号可用。
 
@@ -88,7 +90,7 @@ Prometheus/sidecar 的 NaN 与无穷读数不可进入有效信号；运行数�
 
 异构集群里 vLLM 与 llama.cpp 可能同时在线，一份配置要同时描述两者。若只能全局配置一个 adapter，llama.cpp 的 `/metrics` 在未加 `--metrics` 时返回 501，会导致 GPU / 运行数 / 队列三路信号全部不可用，**智能路由退化成盲选**（真机踩过）。
 
-因此：`endpoints[].metrics_adapter` 是**实例级**配置项。M5 的解析顺序是「实例级 → 全局 `Config.MetricsAdapter` → `auto` 探测」。
+因此 `endpoints[].metrics_adapter` 是**实例级**配置项。M5 按显式登记、当前实例配置、全局 `Config.MetricsAdapter` 的顺序取值，最终为空或显式为 `auto` 时按内容探测。sidecar 地址优先使用显式登记，其次使用当前实例配置。
 
 ### 自动探测的失败行为
 
@@ -119,12 +121,12 @@ M5 在既有 7 个核心字段之外，另外采集 5 个 decode 负载字段，
 | `DecodeQueue` | 个 | `vllm:num_requests_waiting` | `llamacpp:requests_deferred` | ✅ 同 vLLM（**真实排队数，非恒 0**） |
 | `DecodingTokens` | 个 | **无**（无此 gauge） | **无** | ✅ `vllm:num_decoding_tokens`（见下方说明） |
 | `KVCacheUsage` | 0~1 | `vllm:kv_cache_usage_perc` / `vllm:gpu_cache_usage_perc` | **无** | ✅ 同 vLLM（Mock 两者都暴露） |
-| `TPOTSecondsSum` + `TPOTSampleCount` | 秒 / 个（累计） | `vllm:time_per_output_token_seconds_sum` / `_count` | `llamacpp:tokens_predicted_seconds_total` / `tokens_predicted_total` | **无** |
+| `TPOTSecondsSum` + `TPOTSampleCount` | 秒 / 个（累计） | 优先 `vllm:inter_token_latency_seconds` 的 `_sum` / `_count`，其次 `vllm:time_per_output_token_seconds` 的 `_sum` / `_count` | `llamacpp:tokens_predicted_seconds_total` / `tokens_predicted_total` | **无** |
 
 关于上表的四条硬约束：
 
 1. **缺失时必须保持未知，绝不清零。** 未采到的 decode 字段一律用 `registry.None[T]()`，语义与既有 7 个字段完全相同。清零的具体后果是：一个忙碌实例的 decode 队列被写成 0，调度器会认为它是「decode 最空闲的节点」并立刻灌入全部流量。
-2. **成对读取。** TPOT 的两个累计量必须**同时**采到才写入，单份数据换算不出「每输出 Token 耗时」。区间增量由 M4 计算，M5 不自己存跨轮状态（adapter 是无状态的）。
+2. **成对读取。** vLLM 只接受同一指标族、完整标签集相同且唯一的 `_sum` 与 `_count`。两项都必须是有效的非负累计值，`_count` 必须能以 `int64` 整数表示。同一族匹配多个完整标签集时，可通过 `collector.metrics_label_filters` 指定 `model_name`、`engine`。采集器按优先级选择第一组有效配对，并向 M4 提供 `TPOTCounterFamily`。两族都缺少有效配对时，两个累计值保持未知。M4 在同一指标族内计算区间增量，切换指标族的首轮建立新基线。vLLM 的值按引擎首 token 后的输出间隔采样，多 token 一批时一个采样可覆盖多个 token。该信号用于请求路径 TPOT 的后备输入。
 3. **`DecodeQueue` 与 `QueueDepth` 在常见引擎上同源。** vLLM 的 `num_requests_waiting`、llama.cpp 的 `requests_deferred` 同时被写进 `Waiting`（→ `QueueDepth`）与 `DecodeQueue`。这是事实而非缺陷，但意味着**两者同时给非 0 权重等于把同一个物理量计入两次**；M0 的样例配置把队列权重拆成 `queue` 与 `decode_queue` 两项，就是为此留出的调节手段。
 4. **`DecodingTokens` 在真机后端上不存在。** 实测确认：vLLM 只有 `gpu_cache_usage_perc` 这个比例（没有绝对 Token 量），llama.cpp b11050 没有 KV token 计数。因此该字段在真机后端上恒为无效位，M7 按「不确定」处理。管道与语义先就位，一旦引擎补上该指标，只需在 adapter 里加一行解析。
    **Mock 例外（本地可验证性）**：`services/mock-backend` 额外暴露 `vllm:num_decoding_tokens`（在途请求尚未产出的输出 Token 总数），vLLM adapter 会解析它。这不是官方 vLLM 的既有指标名——它的唯一目的是让 M5 → M4 → M7 的 decode_tokens 管道**在本地能被端到端验证**；真机上该字段仍然是无效位，不会被 0 冒充。
@@ -223,6 +225,10 @@ vLLM 已知实例的后端模型名时，GPU、运行数、队列及全部前缀
 越界时应怎么办：需要支持一个新的后端指标格式（TGI / SGLang / Triton 等）→ 在 `internal/collector/adapter.go` 里新增一个 `MetricsAdapter` 实现并在 `buildAdapter` 注册，同时更新本文档与 `endpoints[].metrics_adapter` 的可选值说明。这属于 M5 单模块改动，可以直接做。需要 M4 新增信号字段 → 走铁律 5。
 
 ## 变更记录
+
+2026-11-19：兼容 vLLM 0.19.1 的 `vllm:inter_token_latency_seconds`，保留旧指标族。每次采集发布同一指标族和标签集的一对累计值，并向 M4 提供该族名以隔离区间基线。
+
+2026-11-19：NVML sidecar 纳入主指标采集的同一超时预算。sidecar 失效时，继续发布主指标中的有效字段与独立 KV 水位，GPU 利用率标记为未知。成功、stale 和容量采集失败的写入与最终采集来源检查使用同一提交边界，显式登记继续优先。
 
 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
 

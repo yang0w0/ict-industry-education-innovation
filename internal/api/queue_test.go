@@ -75,7 +75,7 @@ func (a *probeAdapter) Do(_ context.Context, endpointID, _ string, _ []byte, _ b
 	return &backend.Response{
 		StatusCode: code,
 		Header:     http.Header{},
-		Body:       []byte(`{"choices":[{"message":{"content":"ok"}}]}`),
+		Body:       []byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`),
 		EndpointID: endpointID,
 	}, nil
 }

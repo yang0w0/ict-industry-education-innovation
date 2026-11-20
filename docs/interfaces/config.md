@@ -198,7 +198,7 @@ auth:
 | `prefix` | `PrefixConf` | 前缀亲和开关、TTL、每前缀最大实例数 | M9 |
 | `metrics` | `MetricsConf` | Prometheus 开关与快照间隔 | M2 / M11 |
 | `rate_limit` | `RateLimitConf` | 租户/全局 QPS 与并发配额 | M10 |
-| `upstream` | `UpstreamConf` | 等待上游响应头的超时与空闲连接池 | M3 |
+| `upstream` | `UpstreamConf` | 上游响应头、流读取超时与连接池 | M3 / M11 |
 | `retry` | `RetryConf` | 跨节点重试开关与预算 | M11 |
 
 `cache.singleflight` 配置用于确定精确缓存 miss 合并的交付方式和有界资源。`delivery_mode` 缺省为 `complete_replay`，可选 `live_fanout`；仅配置 `live_fanout` 才启用同进程 SSE fan-out。资源项零值采用下列 M0 默认值，负值启动失败：`max_journal_bytes=1048576`、`max_subscribers=64`、`max_subscriber_queue_bytes=65536`、`max_total_queue_bytes=67108864`、`max_active_flights=64`、`subscriber_write_timeout_ms=5000`。全局 fan-out 预算首次启用时冻结；运行时不可变更。配置样例显式保留 `complete_replay` 默认基线。
@@ -212,11 +212,14 @@ auth:
 
 `UpstreamConf`：`response_header_timeout_ms` 保留既有响应头等待上限；`max_idle_conns` / `max_idle_conns_per_host` 为全局/单主机空闲连接预算。两项 0/缺省使用 M3 默认 512/64，正数指定容量，负数加载失败。活动连接不由它们限流。
 
+`upstream.stream_first_visible_timeout_ms` 与 `upstream.stream_idle_timeout_ms` 由 M11 消费，单位均为毫秒，0 或缺省各自关闭。负数和无法转换为 `time.Duration` 的值加载失败。首事件预算累计读取已选上游正文的等待，向下游写入与刷新不计入。空行、角色帧、心跳和 usage 帧不算有效正文或工具进度。空闲预算从首个有效内容或工具事件起算，并随该类事件重置。正常终结、取消和读取失败结束计时。
+
 `ServerConfig`：
 
 | 字段 | 单位 | 说明 |
 | --- | --- | --- |
 | `listen` | `host:port` | HTTP 监听地址 |
+| `allow_empty_models` | 布尔值 | 默认 false，要求至少一个模型。显式 true 允许空 `models`，供独立管理服务启动后注册模型。仍校验每个已声明模型及后端地址 |
 | `read_header_timeout_ms` | 毫秒 | 只限制请求头读取。**刻意不设 write timeout**，否则流式长回答会被中途掐断 |
 | `max_request_body_bytes` | 字节 | **2026-10-02 新增**。请求体上限，消费模块 M11。**0 / 缺省 = 未配置** → M11 回落 8 MiB（`8 << 20`）；负数加载即失败。超限请求在读取阶段即被拒（错误码 `request_too_large`，HTTP 400），不会先把整份请求体读进内存 |
 
@@ -508,6 +511,8 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 
 `routing.admission`（消费模块 M7）：
 
+`routing.max_concurrency_per_instance` 为显式正值时作为全部实例的硬上限。为 0 或缺省时以 64 为默认上限。若准入已启用且 `fallback=off`，`overrides.<id>.max_inflight_requests` 中的显式较大预算可以抬高该实例的上限。未匹配的实例，包括热加入节点，继续使用默认上限。
+
 | 字段 | 取值与默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | 布尔；**缺省 false** | 总开关。关闭时三项预算一次都不读，选点与错误码与引入本项之前逐位一致 |
@@ -753,6 +758,8 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
 越界时应怎么办：如果发现需要一个 M0 没有的配置项，走铁律 4——在本文档「变更记录」登记需求，由 M0 增字段；不要在业务模块里硬编码，也不要新建一个旁路配置文件。
 
 ## 变更记录
+
+2026-11-19：新增缺省关闭的 `server.allow_empty_models`，独立真机安装可以用空拓扑启动并等待模型注册。冻结两个缺省关闭的上游流式超时字段，响应头时限沿用既有配置。`routing.max_concurrency_per_instance` 为缺省或 0 时，仅 strict 模式下的显式实例请求预算可以抬高该实例默认上限。
 
 2026-11-16 v2：冻结完整查询容量字段及默认64；此前只读诊断中的“默认随MaxConcurrentQueries”是未采用的建议。
 

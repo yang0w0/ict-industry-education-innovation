@@ -162,8 +162,11 @@ type Config struct {
 	// EWMAAlpha 传递给注册中心用于更新平滑值。
 	EWMAAlpha float64
 	// MaxConcurrencyPerInstance 是单实例并发上限，超过则从候选中剔除。
-	// 0 表示不限制。
+	// 默认 64。未启用 UseAdmissionRequestLimit 时，0 表示不限制。
 	MaxConcurrencyPerInstance int64
+	// UseAdmissionRequestLimit allows a strict request budget explicitly set
+	// for an instance to raise the default ceiling for that instance.
+	UseAdmissionRequestLimit bool
 	// TTFTNormalizeMS 是 EWMA TTFT 的归一化上界。
 	// 超过该值一律记为 1.0。
 	TTFTNormalizeMS float64
@@ -391,12 +394,14 @@ const (
 	DefaultMaxTokensScanBytes = 256 << 10
 )
 
+const defaultMaxConcurrencyPerInstance = 64
+
 // DefaultConfig 返回默认调度配置。
 func DefaultConfig() Config {
 	return Config{
 		Weights:                   DefaultWeights(),
 		EWMAAlpha:                 0.2,
-		MaxConcurrencyPerInstance: 64,
+		MaxConcurrencyPerInstance: defaultMaxConcurrencyPerInstance,
 		TTFTNormalizeMS:           3000,
 		QueueNormalize:            16,
 		// TPOT 归一化上界取 50ms：本机 Mock 的 TPOT 是 8ms（快节点）与
@@ -611,6 +616,8 @@ type ScoreBreakdown struct {
 	TPOTSignalAgeMS              float64 `json:"tpot_signal_age_ms,omitempty"`
 	TPOTSignalValid              bool    `json:"tpot_signal_valid,omitempty"`
 	WeightedDecodeBudgetFallback bool    `json:"weighted_decode_budget_fallback,omitempty"`
+	// FirstTokenDecodeCostMS participates only inside the fixed first-token band.
+	FirstTokenDecodeCostMS float64 `json:"first_token_decode_cost_ms,omitempty"`
 
 	// EffectiveInflight 是"真实在途 + 未提交预留"，即硬过滤与并发归一化
 	// 实际使用的口径。RawInflight 是注册中心侧的真实在途计数。
@@ -973,6 +980,8 @@ type Decision struct {
 	// 也是消融实验（逐个关闭特征看收益变化）的数据基础。
 	Candidates []ScoreBreakdown
 	Rejected   []Rejected
+	// FirstTokenDecodePreferred records a decode tie-break that won admission.
+	FirstTokenDecodePreferred bool `json:"first_token_decode_preferred,omitempty"`
 
 	// ClusterMedianTTFTMS 记录本次决策使用的集群中位数，
 	// 用于说明新节点的 EWMA 初值来源。
@@ -1127,6 +1136,9 @@ func (d *Decision) Explain() string {
 	sb.WriteString("选中 ")
 	sb.WriteString(d.Chosen)
 	sb.WriteString(fmt.Sprintf(" (cost=%.4f, 策略=%s)", d.Cost, d.Strategy))
+	if d.FirstTokenDecodePreferred {
+		sb.WriteString(" first_token_decode_preferred=true")
+	}
 	if len(d.Rejected) > 0 {
 		sb.WriteString("; 剔除 ")
 		for i, r := range d.Rejected {
@@ -1933,7 +1945,7 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 				req := reserveRequest{
 					Capacity:       view.PrepareCapacityAdmission(),
 					InstanceID:     view.ID,
-					MaxConc:        s.maxConcPerInstance(),
+					MaxConc:        load.requestLimits.forInstance(view.ID),
 					RequiredTokens: int64(workTokens),
 					TokenBudget:    tokenBudgetFor(cfg, class),
 					Admission:      cfg.Admission.BudgetFor(view.ID),
@@ -2020,7 +2032,11 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	//
 	// 未启用时**一次都不算**（Enabled 为 false 时连中位数都不需要）：
 	// 这既是性能考虑，也让"关闭时不做任何多余计算"成为可复核的事实。
-	ovrCtx := scoreContext{Config: scoreConfigFrom(cfg), ConfigSet: true, OverloadStates: overloadState, Load: load}
+	ovrCtx := scoreContext{
+		Config: scoreConfigFrom(cfg), ConfigSet: true,
+		PromptTokens: needTokens, OutputTokens: expectedOutput, At: pickNow,
+		OverloadStates: overloadState, Load: load,
+	}
 	if cfg.AffinityOverride.Enabled {
 		ovrCtx.AffinityOverride.Enabled = true
 		ovrCtx.AffinityOverride.MedianPressure, ovrCtx.AffinityOverride.MedianValid =
@@ -2042,8 +2058,6 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	firstTokenMode := cfg.Strategy == StrategyFirstToken
 	for _, v := range candidates {
 		b := s.scoreWith(v, requiredTokens, stats, weights, body, ovrCtx)
-		b.PromptTokens = needTokens
-		applyInputFirstTokenCost(&b, v, needTokens, cfg)
 		b.ExpectedOutputTokens = expectedOutput
 		b.OutputClass = class.String()
 		b.EffectiveTokensInflight = s.effectiveTokensInflightFrom(v, load)
@@ -2286,8 +2300,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	// 混用两套准则（详见 docs/interfaces/routing.md 的 Tie-break 条款）。
 	preferred := best
 	firstTokenProbeID := ""
+	firstTokenDecodePreferred := false
 	if firstTokenMode {
-		preferred = firstTokenPreferred(scored, epsilon)
+		preferred, firstTokenDecodePreferred = firstTokenPreferred(scored, epsilon)
 		if preferred.InstanceID != best.InstanceID {
 			strategy = tieStrategy
 		}
@@ -2415,7 +2430,6 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	// 而一批几乎同时到达的长请求会同时读到"预算还剩一点"，
 	// 然后一起涌进同一个实例，把 Token 工作量撑到预算之上——
 	// 而且撑上去之后要靠进度回调才慢慢降下来，过载状态会持续很久。
-	maxConc := s.maxConcPerInstance()
 	requiredWork := int64(workTokens)
 	tokenBudget := tokenBudgetFor(cfg, class)
 	decision.OutputPoolBudget = tokenBudget
@@ -2436,7 +2450,7 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 		}
 		req := reserveRequest{
 			InstanceID:     c.InstanceID,
-			MaxConc:        maxConc,
+			MaxConc:        load.requestLimits.forInstance(c.InstanceID),
 			RequiredTokens: requiredWork,
 			TokenBudget:    tokenBudget,
 			Admission:      admissionBudget,
@@ -2478,6 +2492,7 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 					decision.Strategy = "first_token_capacity_fallback"
 				}
 				decision.PredictedTTFTMS = c.PredictedTTFTMS
+				decision.FirstTokenDecodePreferred = firstTokenDecodePreferred && firstTokenProbeID == "" && i == -1
 			}
 			// 服务曲线：把**实际派发对象**的预测/预算/松弛读数写到决策层。
 			//
@@ -2553,13 +2568,6 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	s.filteredOut++
 	s.mu.Unlock()
 	return registry.InstanceView{}, decision, nil, ErrAllAtCapacity
-}
-
-// maxConcPerInstance 读取单实例并发上限。
-func (s *Scheduler) maxConcPerInstance() int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.cfg.MaxConcurrencyPerInstance
 }
 
 // tokenBudgetFor 返回某档本次生效的 Token 工作量预算。
@@ -3352,16 +3360,16 @@ func (s *Scheduler) effectiveInflight(v registry.InstanceView) int64 {
 	return s.effectiveInflightFrom(v, nil)
 }
 
-func (s *Scheduler) effectiveInflightFrom(v registry.InstanceView, load *schedLoad) int64 {
-	// 1) 先读预留。
-	var reserved int64
+func (s *Scheduler) reservedRequestsFrom(instanceID string, load *schedLoad) int64 {
 	if load != nil {
-		reserved = int64(load.reserved[v.ID])
-	} else {
-		reserved = int64(s.reservedFor(v.ID))
+		return int64(load.reserved[instanceID])
 	}
+	return int64(s.reservedFor(instanceID))
+}
 
-	// 2) 再读注册中心里的**实时**在途计数。
+func (s *Scheduler) effectiveInflightFrom(v registry.InstanceView, load *schedLoad) int64 {
+	reserved := s.reservedRequestsFrom(v.ID, load)
+	// 再读注册中心里的实时在途计数。
 	live := v.Signals.Concurrency
 	if s.reg != nil {
 		if inst := s.reg.Get(v.ID); inst != nil {
@@ -3378,7 +3386,7 @@ func (s *Scheduler) effectiveInflightFrom(v registry.InstanceView, load *schedLo
 // Pick 会在这把锁上排成队。这里在决策开始时读一次，本轮候选共用。
 // tryReserve 与租约释放仍读实时表，快照不参与准入提交。
 type schedLoad struct {
-	maxConc          int64
+	requestLimits    requestLimits
 	concurrencyScale int64
 	reserved         map[string]int
 	reservedTokens   map[string]int64
@@ -3419,7 +3427,7 @@ func (s *Scheduler) captureSchedLoad() *schedLoad {
 
 	now := time.Now()
 	load := &schedLoad{
-		maxConc:        s.cfg.MaxConcurrencyPerInstance,
+		requestLimits:  s.cfg.requestLimits(),
 		margin:         s.cfg.CumulativeShareMargin,
 		reserved:       make(map[string]int, len(s.reserved)),
 		reservedTokens: make(map[string]int64, len(s.reserved)),
@@ -3527,7 +3535,10 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 	// 诊断口径与决策口径保持一致：亲和覆盖的集群中位数用同一批实例、
 	// 同一套 TPOT 取值规则算出来，否则"看一眼"得到的覆盖系数与线上
 	// 真正生效的不是同一个数。
-	ovrCtx := scoreContext{Config: scoreConfigFrom(cfg), ConfigSet: true, Load: load}
+	ovrCtx := scoreContext{
+		Config: scoreConfigFrom(cfg), ConfigSet: true,
+		PromptTokens: needTokens, OutputTokens: expectedOutput, At: time.Now(), Load: load,
+	}
 	if cfg.AffinityOverride.Enabled {
 		ovrCtx.AffinityOverride.Enabled = true
 		ovrCtx.AffinityOverride.MedianPressure, ovrCtx.AffinityOverride.MedianValid =
@@ -3549,8 +3560,6 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 	}
 	for _, v := range views {
 		b := s.scoreWith(v, requiredTokens, stats, weights, body, ovrCtx)
-		b.PromptTokens = needTokens
-		applyInputFirstTokenCost(&b, v, needTokens, cfg)
 		b.ExpectedOutputTokens = expectedOutput
 		b.OutputClass = class.String()
 		b.EffectiveTokensInflight = s.effectiveTokensInflightFrom(v, load)
@@ -3809,10 +3818,10 @@ func (s *Scheduler) hardFilterLoaded(v registry.InstanceView, requiredTokens int
 
 	var maxConc int64
 	if load != nil {
-		maxConc = load.maxConc
+		maxConc = load.requestLimits.forInstance(v.ID)
 	} else {
 		s.mu.Lock()
-		maxConc = s.cfg.MaxConcurrencyPerInstance
+		maxConc = s.cfg.requestLimits().forInstance(v.ID)
 		s.mu.Unlock()
 	}
 
@@ -3853,6 +3862,9 @@ type scoreContext struct {
 	// ConfigSet preserves standalone scoring helpers without a shared snapshot.
 	Config           scoreConfig
 	ConfigSet        bool
+	PromptTokens     int
+	OutputTokens     int
+	At               time.Time
 	AffinityOverride affinityOverrideInput
 	// OverloadStates 是各实例当前的三级过载状态（未启用过载门时为 nil）。
 	OverloadStates map[string]OverloadState
@@ -3896,6 +3908,7 @@ type scoreContext struct {
 // 在锁外读 `s.cfg`**。
 type scoreConfig struct {
 	Strategy                  string
+	NormalizeFirstTokenInput  bool
 	TPOTSignalEvidence        bool
 	MaxConcurrencyPerInstance int64
 	TTFTNormalizeMS           float64
@@ -3925,6 +3938,7 @@ func (s *Scheduler) scoreConfigSnapshot() scoreConfig {
 func scoreConfigFrom(c Config) scoreConfig {
 	return scoreConfig{
 		Strategy:                  c.Strategy,
+		NormalizeFirstTokenInput:  c.InputIsolation.Enabled,
 		TPOTSignalEvidence:        c.PredictionGuard.Enabled && c.PredictionGuard.WeightedTPOTMaxRatio >= 1,
 		MaxConcurrencyPerInstance: c.MaxConcurrencyPerInstance,
 		TTFTNormalizeMS:           c.TTFTNormalizeMS,
@@ -3975,10 +3989,16 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 	// 有效的在途负载：真实在途 + 尚未提交的预留。
 	// 评分必须看到与硬过滤同一份口径，否则会出现
 	// "过滤时说它满了、评分时又说它很空"的自相矛盾。
-	inflight := s.effectiveInflightFrom(v, sc.Load)
+	var inflight, pending int64
+	if scfg.Strategy == StrategyFirstToken {
+		inflight, pending = s.firstTokenWork(v, sc.Load)
+	} else {
+		inflight = s.effectiveInflightFrom(v, sc.Load)
+	}
 
 	b := ScoreBreakdown{
 		InstanceID:                v.ID,
+		PromptTokens:              sc.PromptTokens,
 		Capacity:                  v.Capacity,
 		BackendIdentityGeneration: v.IdentityGeneration,
 		RawInflight:               v.Signals.Concurrency,
@@ -4382,6 +4402,21 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 				b.TTFTSignalAgeMS = math.Max(0, float64(time.Since(v.Signals.LastSampleAt))/float64(time.Millisecond))
 			}
 		}
+		if scfg.NormalizeFirstTokenInput {
+			b.Cost = inputFirstTokenCost(v, b.Cost, sc.PromptTokens)
+		}
+		if w.Concurrency > 0 {
+			// Keep a conservative baseline until the existing cold probe
+			// produces a sample. An empty ledger alone is not latency evidence.
+			if !b.TTFTSignalValid {
+				b.Cost = math.Max(b.Cost, ttftNorm)
+			}
+			if pending > 0 {
+				penaltyMS := w.Concurrency * (ttftNorm / math.Max(1, scfg.QueueNormalize)) * float64(pending)
+				b.Cost = math.Min(b.Cost+penaltyMS, math.MaxFloat64)
+			}
+		}
+		b.FirstTokenDecodeCostMS = firstTokenDecodeCost(v.Signals, w.TPOT, sc.OutputTokens, sc.At)
 		b.CostUnit = "ms"
 		b.PredictedTTFTMS = b.Cost
 	}

@@ -46,6 +46,11 @@ type redisStore struct {
 	prefix string
 	ttl    time.Duration
 
+	// The configured pool size bounds foreground I/O owners and pending
+	// tentative lease cleanup. Pending cleanup also takes an I/O slot.
+	requestSlots chan struct{}
+	cleanupSlots chan struct{}
+
 	// 本地统计
 	hits    atomic.Int64
 	misses  atomic.Int64
@@ -103,12 +108,13 @@ func NewRedisStore(opts RedisStoreOptions) (Store, error) {
 	dialTimeout, readTimeout, ttl, poolSize, minIdleConns := resolveRedisOptions(opts)
 
 	client := redis.NewClient(&redis.Options{
-		Addr:         opts.Addr,
-		Password:     opts.Password,
-		DB:           opts.DB,
-		DialTimeout:  dialTimeout,
-		ReadTimeout:  readTimeout,
-		WriteTimeout: readTimeout,
+		Addr:                  opts.Addr,
+		Password:              opts.Password,
+		DB:                    opts.DB,
+		DialTimeout:           dialTimeout,
+		ReadTimeout:           readTimeout,
+		WriteTimeout:          readTimeout,
+		ContextTimeoutEnabled: true,
 		// 连接池：与网关自身的并发量匹配即可，开太大只是浪费 Redis 的 fd。
 		PoolSize:     poolSize,
 		MinIdleConns: minIdleConns,
@@ -124,7 +130,11 @@ func NewRedisStore(opts RedisStoreOptions) (Store, error) {
 			opts.Addr, err)
 	}
 
-	return &redisStore{client: client, prefix: prefix, ttl: ttl}, nil
+	return &redisStore{
+		client: client, prefix: prefix, ttl: ttl,
+		requestSlots: make(chan struct{}, poolSize),
+		cleanupSlots: make(chan struct{}, poolSize),
+	}, nil
 }
 
 // Redis 连接池规模的兜底默认值。
@@ -201,16 +211,20 @@ type storedEntry struct {
 //
 // 任何 Redis 错误都按"未命中"处理并计入错误统计：缓存查询失败不应让请求失败。
 func (s *redisStore) Get(key string) (*Entry, bool) {
-	e, ok, failed := s.get(key)
-	if ok {
+	return s.getContext(context.Background(), key)
+}
+
+func (s *redisStore) getContext(ctx context.Context, key string) (*Entry, bool) {
+	result := s.get(ctx, key, "")
+	if result.entry != nil {
 		s.hits.Add(1)
 	} else {
 		s.misses.Add(1)
 	}
-	if failed {
+	if result.failed {
 		s.errs.Add(1)
 	}
-	return e, ok
+	return result.entry, result.entry != nil
 }
 
 // getQuiet 与 Get 相同但**不修改任何统计**。
@@ -218,37 +232,117 @@ func (s *redisStore) Get(key string) (*Entry, bool) {
 // 供跨副本等待者轮询使用：轮询产生的未命中不是"缓存没命中"这个业务事实，
 // 而是"结果还没算出来"，把它计入 miss 会系统性拉低缓存命中率指标。
 func (s *redisStore) getQuiet(key string) (*Entry, bool) {
-	e, ok, _ := s.get(key)
-	return e, ok
+	result := s.get(context.Background(), key, "")
+	return result.entry, result.entry != nil
 }
 
-// get 是底层读取，返回 (条目, 是否命中, 是否发生了错误)。
-func (s *redisStore) get(key string) (*Entry, bool, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
-	defer cancel()
+type redisReadResult struct {
+	entry     *Entry
+	failed    bool
+	leaseGone bool
+}
 
-	raw, err := s.client.Get(ctx, s.redisKey(key)).Bytes()
+func (s *redisStore) get(parent context.Context, key, leaseKey string) redisReadResult {
+	ctx, cancel := context.WithTimeout(parent, 600*time.Millisecond)
+	defer cancel()
+	if parent.Done() == nil {
+		return s.readEntry(ctx, key, leaseKey)
+	}
+	result, err := runOwnedRedisRequest(ctx, s.requestSlots, func() redisReadResult {
+		return s.readEntry(ctx, key, leaseKey)
+	}, nil)
+	deadline, hasDeadline := parent.Deadline()
+	if parent.Err() != nil || (hasDeadline && !time.Now().Before(deadline)) {
+		return redisReadResult{}
+	}
+	if err != nil || ctx.Err() != nil {
+		return redisReadResult{failed: true}
+	}
+	return result
+}
+
+func (s *redisStore) readEntry(ctx context.Context, key, leaseKey string) redisReadResult {
+	if ctx.Err() != nil {
+		return redisReadResult{failed: true}
+	}
+	redisKey := s.redisKey(key)
+	var result redisReadResult
+	var read *redis.StringCmd
+	if leaseKey == "" {
+		read = s.client.Get(ctx, redisKey)
+	} else {
+		// Both GETs share the same Redis round trip, owner slot and deadline.
+		// A failed lease read does not prove that the lease was released.
+		pipe := s.client.Pipeline()
+		read = pipe.Get(ctx, redisKey)
+		lease := pipe.Get(ctx, leaseKey)
+		_, _ = pipe.Exec(ctx)
+		result.leaseGone = errors.Is(lease.Err(), redis.Nil)
+	}
+	raw, err := read.Bytes()
 	if err != nil {
-		if errors.Is(err, redis.Nil) {
-			return nil, false, false
-		}
-		return nil, false, true
+		result.failed = !errors.Is(err, redis.Nil)
+		return result
+	}
+	if ctx.Err() != nil {
+		return redisReadResult{failed: true}
 	}
 
 	var se storedEntry
 	if err := json.Unmarshal(raw, &se); err != nil {
-		// 线格式损坏：删掉这条脏数据，否则每次都会重复解析失败。
-		s.client.Del(ctx, s.redisKey(key))
-		return nil, false, true
+		// Another gateway may have written a valid replacement since GET.
+		if ctx.Err() == nil {
+			_ = redisDeleteIfValueMatches.Run(ctx, s.client, []string{redisKey}, raw).Err()
+		}
+		result.failed = true
+		return result
 	}
 
-	return &Entry{
+	result.entry = &Entry{
 		Value:       se.Value,
 		ContentType: se.ContentType,
 		StoredAt:    time.UnixMilli(se.StoredAt),
 		// 过期时间由 Redis 掌握，这里回填一个近似值仅用于上层日志展示。
 		ExpiresAt: time.UnixMilli(se.StoredAt).Add(s.ttl),
-	}, true, false
+	}
+	return result
+}
+
+// go-redis sets socket deadlines from ctx but cannot interrupt an already
+// blocked read on cancellation alone. Each owner holds a configured pool slot
+// until its issued I/O and any abandoned-lease cleanup finish.
+func runOwnedRedisRequest[T any](ctx context.Context, slots chan struct{}, run func() T, abandon func(T)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	select {
+	case slots <- struct{}{}:
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+
+	result := make(chan T)
+	go func() {
+		defer func() { <-slots }()
+		if ctx.Err() != nil {
+			return
+		}
+		value := run()
+		select {
+		case result <- value:
+		case <-ctx.Done():
+			if abandon != nil {
+				abandon(value)
+			}
+		}
+	}()
+	select {
+	case value := <-result:
+		return value, nil
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
 }
 
 // Set 写入条目。

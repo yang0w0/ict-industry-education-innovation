@@ -10,15 +10,96 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"maas-smart-gateway/internal/accesslog"
 	"maas-smart-gateway/internal/cache"
 	"maas-smart-gateway/internal/config"
 	"maas-smart-gateway/internal/routing"
 )
+
+func TestApplyStartupOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		name, configured, override, routing string
+		wantAddress, wantMode, wantError    string
+	}{
+		{name: "defaults", configured: ":8080", routing: "dynamic", wantAddress: ":8080", wantMode: "dynamic"},
+		{name: "override", configured: "unusable", override: "[::1]:0", routing: " Round_Robin ", wantAddress: "[::1]:0", wantMode: "round_robin"},
+		{name: "service", configured: ":http", routing: "dynamic", wantAddress: ":http", wantMode: "dynamic"},
+		{name: "invalid routing", configured: ":8080", routing: "unknown", wantError: "-routing"},
+		{name: "invalid configured listen", configured: "missing-port", routing: "dynamic", wantError: "监听地址"},
+		{name: "invalid listen override", configured: ":8080", override: "missing-port", routing: "dynamic", wantError: "监听地址"},
+		{name: "invalid port", configured: ":8080", override: ":65536", routing: "dynamic", wantError: "监听端口"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg config.Config
+			cfg.Server.Listen = tc.configured
+			mode, err := applyStartupOverrides(&cfg, tc.override, tc.routing)
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("expected error containing %q, got %v", tc.wantError, err)
+				}
+				return
+			}
+			if err != nil || mode != tc.wantMode || cfg.Server.Listen != tc.wantAddress {
+				t.Fatalf("mode=%q, listen=%q, err=%v", mode, cfg.Server.Listen, err)
+			}
+		})
+	}
+}
+
+func TestWiredAdmissionCeilingAfterHotRegistration(t *testing.T) {
+	model := func(id string) config.ModelConfig {
+		return config.ModelConfig{Name: id, BackendModel: id, MaxContext: 32768, Endpoints: []config.EndpointConfig{
+			{ID: id, URL: "http://127.0.0.1:8000", Weight: 1},
+		}}
+	}
+	for _, tc := range []struct {
+		name          string
+		explicit      int64
+		existing, hot int
+	}{{"node overrides default", 0, 72, 64}, {"explicit shared ceiling", 40, 40, 40}} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{Models: []config.ModelConfig{model("calibrated")}}
+			cfg.Routing.MaxConcurrencyPerInstance = tc.explicit
+			cfg.Routing.Admission.Enabled = true
+			cfg.Routing.Admission.Overrides = map[string]config.RoutingAdmissionBudget{
+				"calibrated": {MaxInflightRequests: 72},
+			}
+			reg, sched, _, err := buildDynamicRouting(context.Background(), cfg, accesslog.New(io.Discard, accesslog.LevelInfo))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(sched.Close)
+			reg.UpsertModel(model("hot"))
+			for _, endpoint := range []struct {
+				id   string
+				want int
+			}{{"calibrated", tc.existing}, {"hot", tc.hot}} {
+				for i := 0; i < endpoint.want; i++ {
+					_, _, lease, err := sched.Pick(endpoint.id, nil)
+					if err != nil {
+						t.Fatalf("%s reservation %d: %v", endpoint.id, i+1, err)
+					}
+					t.Cleanup(lease.Cancel)
+				}
+				_, _, lease, err := sched.Pick(endpoint.id, nil)
+				if lease != nil {
+					lease.Cancel()
+				}
+				if !errors.Is(err, routing.ErrAllAtCapacity) {
+					t.Fatalf("%s expected capacity rejection at %d: %v", endpoint.id, endpoint.want, err)
+				}
+			}
+		})
+	}
+}
 
 func TestQueueRedispatchBudgetUsesEffectiveConfig(t *testing.T) {
 	for _, tc := range []struct {

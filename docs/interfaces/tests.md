@@ -100,6 +100,8 @@ Qdrant 1.15.1 匹配源码在 `LocalShard::load` 同步删除 shard 的 `temp_se
 
 Windows 执行 .NET 10.0.403 restore/build、固定 10.0.14 自包含 publish、应用 `--self-check`、Inno 6.5.3 安装/同版本升级/卸载；Linux 使用 Go 1.27.1 执行既有 loadgen/Mock、M17 管理层及结构门禁针对性测试、四程序静态构建、独立安装/Mock/停止排空/历史/升级卸载。源包完整性测试源码为 `deploy/acceptance/test_source_integrity.py`，由 CI 运行 `python3 -m unittest discover -s deploy/acceptance -p 'test_source_integrity.py' -v`；本机正式压测期间不执行。
 
+Linux runner 使用一次性鉴权环境变量，让打包后的网关对两个实际安装配置运行 `-check-config`。随后单独启动真机配置，验证空模型注册表时 `/healthz` 成功且 `/readyz` 返回 503。作业仅结束此次启动的进程，并分别封存预检、启动和探测日志。
+
 源码包 v2 含真实候选文件、`SOURCE-MANIFEST.json`、包含新增/二进制/删除/行尾差异的原始字节补丁、基线 tar 及原始 Git commit object。`.git` 缺失重建要求外部可信 manifest SHA256：重新计算 commit/tree/blob 身份，在隔离临时目录实际应用完整补丁，再逐文件验证 SHA；不会只读取 `verified` 元数据。Git 构建则逐文件捕获实际 dirty/new 内容，不用 HEAD 冒称工作树已提交。CI 额外从实际 ZIP 无 `.git` 重建四个 Linux 程序并对比原二进制 SHA；包归档整体字节复现和发布者签名不作自动通过声明。
 
 实际版本/字节数/SHA清单打印到作业日志和 step summary；大安装包与小型 self-check/安装/源包验证回执、日志、截图分开 artifacts。截图只在真实 WPF 控件实际运行/渲染后产生；没有交互会话或未执行的页面矩阵明确 pending。初始页截图、纯 self-check 或 Linux HTTP 检查均不能代替完整 Windows 界面验收。交接见 [CI说明](../desktop-acceptance/guides/ci-handoff.md)。
@@ -107,6 +109,31 @@ Windows 执行 .NET 10.0.403 restore/build、固定 10.0.14 自包含 publish、
 2026-11-02：新增 `.github/workflows/local-model-acceptance.yml` 与 `deploy/acceptance/verify-local-models.py`，在独立 hosted Linux CPU 上以固定 SHA 的真实 SmolLM2 GGUF 验证有界发现、所属原生进程、网关完整 SSE、幂等加载、活动期间卸载拒绝、排空、停止、重启历史和保留权重。引擎资源 manifest 与源码候选绑定，所有服务为本作业新建且使用独占 loopback 端口；不需要用户模型或租赁服务器权限。该检查不产生正式 D/O 或性能 PASS。`.github/workflows/l3-acceptance.yml` 单独验证真实 embedding/reranker/Qdrant 与 L3 完整流、命中和隔离；安装导入不得写入未登记 bytecode。两个工作流的失败与产物分别保留。
 
 受测源码固定为 `5c07abf`，`970edd4` 仅补充文档。三条同候选隔离 CI 的已执行结果及未验证范围见 `docs/desktop-acceptance/validation-status.json`；本次 main 集成须另行验证，不能从候选回执推定集成源码或重新构建包通过。正式 D/O 未部署的 runner/准入、可选 HTTP connector、真实双机部署和人工桌面交互限制继续保留。
+
+### 真模型 30/20 数值门
+
+`python -B tests/real_model_pair_gate.py --plan <绝对路径> --plan-sha256 <哈希> --pair <绝对路径> --pair-sha256 <哈希>` 复算一组封存 D/G 记录。运行前冻结工作负载、真值标签和如下计划，另行保留计划的 SHA-256。
+
+```json
+{
+  "schema": "routecache.real-model-dg-plan.v1",
+  "protocol": "real-model-dg-30-20-v1",
+  "workload_sha256": "<冻结请求文件 SHA-256>",
+  "labels_sha256": "<冻结真值文件 SHA-256>",
+  "metrics": {
+    "ttft_p99": {"population": "shared_first_pass", "method": "nearest_rank", "max_gateway_ratio": "0.70"},
+    "origin_mean_tpot": {"population": "shared_origins_with_native_usage", "method": "mean", "max_gateway_ratio": "0.80"}
+  }
+}
+```
+
+对于已封存的原生 AIPerf 文本整数实验，可用 `python -B tests/real_model_aiperf_ledger.py --plan <绝对路径> --plan-sha256 <哈希> --workload <绝对路径> --labels <绝对路径> --archive <绝对路径> --archive-sha256 <哈希> --arm D|G --prefix <包内臂目录> --output-dir <新绝对目录>` 生成账本。该入口读取源归档内该臂的 `receipt.json` 和 `aiperf/` 下三份原生导出。按原生请求 ID 对齐 raw 和 processed，核对连续首遍的 session、冻结 payload、退出码、完成标记和原生总数。可见正文、恰好一次正常 `stop` 和末尾唯一 `[DONE]` 同时存在才算完整。截断、错误、取消、坏帧和缺失正文都保留为失败行。使用原生 usage 计算有定义的 TPOT，已成功的网关响应需要可验证的回源或缓存归因。通过导出对账后才写 `requests.jsonl` 与 `receipt.json`。配对时使各臂的 `requests` 字段相对配对回执目录。实验主机、拓扑、有效配置和时序可比性仍需在运行回执核对。
+
+1. 同一冻结输入运行 D 直连和 G 网关。封存原生发压、退出、完整排空、后端身份和阶段证据。用原始客户端 SSE 和原生 usage 逐条核对规范化的首遍 `requests-analysis.jsonl`。每行保留 `sequence`（从 0 连续递增）、`session_id`、`cohort`（NEW 或 REPEAT）、`success`、`exact_integer`、`origin`、`output_tokens`、`ttft_ms`、`tpot_ms`，并附 `payload_sha256`。将与冻结输入核对过的请求 payload 用 `json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")` 序列化后取 SHA-256。保留失败行及缺测，用 `null` 表示未定义的 token 耗时。按原始证据检查截断、取消、结束原因及终结帧。
+2. 在证据目录写入 `pair.json`，顶层 `schema` 使用 `routecache.real-model-dg-pair.v1`，`arms` 下含 `D`、`G`。每条 arm 回执写 `arm`、`plan_sha256`、`workload_sha256`、`labels_sha256`、`source_archive_sha256`、该目录内的 `requests` 相对路径和 `requests_sha256`。完成原始包对账后才写 `raw_audit_passed: true`，再独立封存配对回执 SHA-256。离线门核对回执和首遍账本的字节哈希，并在结果保留回执中的源归档哈希。采集与封存入口负责核验源包字节和原始证据。
+3. 同输入首字 P99 使用最近秩。TPOT 均值只用两侧均成功、确实回源且两侧各有大于 1 的原生生成 token 计数与有效 TPOT 的输入。比例比较用精确数值并含边界。两臂任意首遍错答、失败或 NEW 复用会阻断通过，即使位于共同输入以外。退出码 0 为数值门通过，1 为数值或质量门未通过，2 为证据无效。报告同时给出各口径的样本数。
+
+这一入口固定输出 `formal_acceptance=false`。共享同一 D 的候选短窗使用相同的筛选口径。独立正式轮次由冻结运行协议核验。旧 40/30 归档保留原判据。
 
 ### 受控客户端 runner（0.1.2，2026-10-31）
 
@@ -380,6 +407,7 @@ Mock 的 TPOT 不得称为真实模型 token 性能；A/C 差异包含网关**�
 - **冻结方法（先登记再计算）**：相对零点 = 正式轮 CSV 最早的 `started_at`；**主观察窗口 20–35 秒**，**上下文窗口 15–45 秒**，同时保留整轮概要；长等待判据沿用旧实验已冻结口径（写完→首字节≥10000ms **且** 客户端TTFT−handlerTTFT≥1000ms）。窗口与判据在跑数前写进工具常量，结果由工具计算，避免看图挑窗口。
 - **时间字段契约**：请求起始=CSV `started_at`；拒绝终态=`started_at + total_elapsed_ns`；写完/首字节=`started_at + 各自 elapsed_ns`；Accept 返回=网关 `gateway_accept_return_unix_ns`；网关 handler 进入 **≈** 日志行 `ts − duration_ms`（`ts` 是访问日志**写出**时刻，**不是**请求进入时刻）。同进程耗时保留单调时钟语义；跨进程墙钟只作代理量，须登记精度与校准缺失。时间缺失、零值、负差、重复事件分别统计，**不自动修补**；Dial→Accept 的负差不截断为零。
 - **配对口径**：网关只在**连接的首个请求**上写 Accept 侧字段，因此 Dial→Accept 配对是**连接级**的（配对数 ≠ 请求数）；客户端 `connection_established_unix_ns` 是「Dial 返回后取样时刻」且挂在连接对象上，连接复用时取该连接自己的建连时刻。
+- `tests/tail-opt/pair_accept_window.py` 以整数纳秒计算连接时间戳差值与身份，只在耗时输出时转换为毫秒。无法解析为整数的时间戳按缺测处理。发现重复的访问日志 `request_id` 时以非零退出并报告行号。
 - **必须区分「终态事件点」与「持续等待区间」**；不得用整轮分位数代替异常窗口内的观测——整轮只有分位数时明确写「不能做同期对齐」。
 - **不得由 `connection_refused` 直接推出 backlog 溢出**；5 秒级 TCP 快照不能证明 1.735 秒窗口内无瞬时变化；平均 CPU 正常不能排除两次采样之间的尖峰；没有异常同期 trace 不能断言 goroutine 调度机制。
 - **工具**：`tests/tail-opt/analyze_a1_timeline_attribution.py`（只读归因复核，输出机器可读统一时间轴：逐秒客户端事件、可对齐的 CPU/TCP/节点采样、时间字段来源与缺测清单、与独立复核的核对、输入 SHA 前后核验）与 `tests/tail-opt/test_a1_timeline_attribution.py`（纳秒解析、窗口判定、长等待判据边界、拒绝分类、有符号差值、CPU 空洞、缺测分类、端到端合成夹具）。工具**拒绝覆盖**已存在的输出文件，且不得把输出写进旧证据目录。
@@ -420,6 +448,8 @@ P3回归不要求异构动态路由在无共享前缀时强制均分；改为检
 
 P0轮询分布断言只在未启用动态调度时生效；动态模式检查8次请求成功且有实际后端归因，动态避慢效果由P1故障/恢复对照覆盖。
 
+P1 面向本机 `mock-a:9001` 和 `mock-b:9002`。基线、减速和恢复各发 20 个同组流式请求，生成温度为 0.5。每条记录必须返回 HTTP 200、缓存状态 `BYPASS` 或 `DISABLED`，以及这两个实例之一的 `X-Backend-Id`。响应必须包含可见内容并以 SSE `[DONE]` 结束。任一请求不满足即终止套件。基线在两节点上设置 120 ms 首字基础延迟和 8 ms TPOT。两节点均取得完整流式样本后，把基线流量最多的节点调到 900 ms。在 `finally` 中将其恢复到 120 ms，管理调用或生效确认失败则终止套件。通过条件是扰动窗口内快速节点至少承接 14/20 次，且慢节点相比基线至少减少 6 次。恢复窗口的流量回流单独观察。
+
 2026-10-29 tests/tail-opt/verify_fixes.py统一九组冻结消融，默认各60秒，非60秒需--allow-long；使用新时间戳目录不覆盖历史。包含独立语料、20ms预算、输入隔离、拨号门、计量差值、答案来源与进程退出审计。reproduce.py与run_l3_once.py转入该入口。
 
 ### `tests/run-all.ps1` — 一键回归入口
@@ -431,7 +461,11 @@ pwsh -File tests/run-all.ps1 -IncludeBenchmark  # 外加压测资产（约 10 �
 
 **前提**：`deploy/start.ps1` 已在另一个终端启动服务（或手动启动 mock + gateway）。
 
-`p3-prefix.ps1` 与 `p4-reliability.ps1` 使用 `GATEWAY_KEY` 调用业务接口，管理 GET `/debug/affinity`、`/debug/ratelimit` 必须显式提供独立的 `GATEWAY_ADMIN_KEY`；缺失、空白或与业务密钥相同立即失败，不回落业务密钥。`tests/tail-opt/run_all_isolated.py` 仅在自有测试配置中注入独立的 `admin_api_keys` 并传递该环境变量，保留 `allow_admin_with_api_key=false` 的生产默认及全部原判据。
+`p3-prefix.ps1` 与 `p4-reliability.ps1` 的普通业务请求使用 `GATEWAY_KEY`。管理 GET `/debug/affinity`、`/debug/ratelimit` 必须显式提供独立的 `GATEWAY_ADMIN_KEY`，缺失、空白或与普通业务密钥相同会在请求发出前失败。
+
+P2 使用 `GATEWAY_TENANT_ALPHA_KEY` 和 `GATEWAY_TENANT_BETA_KEY` 检验缓存隔离。P4 使用 `GATEWAY_LIMIT_DEMO_KEY` 触发 `limit-demo` 的租户 QPS 限流，再用 `GATEWAY_KEY` 检查其他租户仍能放行。测试配置在 `auth.api_keys` 中授权这些业务密钥，并通过 `auth.key_tenants` 映射到 `tenant-alpha`、`tenant-beta` 和 `limit-demo`。普通业务密钥对应独立租户。脚本启动时检查各自必需的密钥是否非空且相互独立。P4 前后读取同一条 `dimension="qps",tenant="limit-demo"` 计数序列。
+
+`tests/tail-opt/run_all_isolated.py` 在自有测试配置中注入这些测试业务和管理密钥。环境变量只传给本地测试进程，生产鉴权默认保持原值。
 
 **为什么压测资产默认不跑**：它们会重启网关、改后端参数、清空缓存，属于「有副作用的实验」而不是「功能回归」。混在一起会让「跑一遍确认没坏」变得又慢又不可预期。
 
@@ -656,6 +690,16 @@ C 的原生八 keyword 由独占零 chat/零 fixture helper 经 Gateway 既有�
 越界时应怎么办：需要新增一个功能验证套件 → 在 `tests/` 加脚本**并**把它登记进 `run-all.ps1`（如果它无副作用、分钟级以内）或在本文档的「手工调用」表里登记（如果有副作用或耗时长）。需要给某模块补单元测试 → 那属于那个模块，读它的接口文档即可，不需要动本模块。
 
 ## 变更记录
+
+2026-11-19：真模型 30/20 数值门增加原生 AIPerf 账本生成入口。冻结原始包、请求与标签字节，复核完整 SSE、原生 usage 和真实回源归因。保留全部首遍终态和数字门的既有阈值。
+
+2026-11-19 桌面 CI 校验实发的 Mock 和真机配置，并冒烟检查空拓扑启动与就绪。Accept 配对改为整数纳秒计算，重复访问日志标识触发失败。验证命令为 `python -B -m unittest discover -s tests/tail-opt -p test_accept_pairing.py -v`。
+
+2026-11-19 新增绑定冻结计划和首遍对账证据的真模型 30/20 数值门。对共同输入首字 P99 和共同回源平均 TPOT 按 0.70/0.80 比较，保留全部首遍的质量门与数值边界。
+
+2026-11-19：P2/P4 使用独立业务密钥验证租户隔离。P4 的限流计数按 `limit-demo` 租户的 QPS 序列取差值。
+
+2026-11-19：P1 的基线、扰动和恢复使用完整流式回源，基线要求两节点具备可见首字样本。通过条件同时约束快速节点的最少承接量和慢节点的最少减量。
 
 2026-11-16：修复 P3/P4 管理只读 GET 错用业务凭据；增加显式独立的 `GATEWAY_ADMIN_KEY`，自有 run-all fixture 配置单独测试管理密钥。M0/M11 实现、生产鉴权默认、run-all 退出码与原断言保持不变；仅属功能回归修复，不构成 C64 性能或事实答案质量验收。
 

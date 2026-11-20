@@ -77,15 +77,13 @@ func (s *Scheduler) keepShortInput(
 	}
 	kept := make([]registry.InstanceView, 0, len(candidates))
 	var rejected []Rejected
+	limits := cfg.requestLimits()
 	for _, v := range candidates {
 		if _, ok := members[v.ID]; !ok {
 			kept = append(kept, v)
 			continue
 		}
-		limit := cfg.MaxConcurrencyPerInstance - iso.ReservedSlots
-		if cfg.MaxConcurrencyPerInstance <= 0 || limit < 0 {
-			limit = 0
-		}
+		limit := max(0, limits.forInstance(v.ID)-iso.ReservedSlots)
 		s.mu.Lock()
 		longHeld := s.longInputHeld[v.ID]
 		s.mu.Unlock()

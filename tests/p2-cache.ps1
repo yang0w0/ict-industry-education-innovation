@@ -16,7 +16,15 @@
 
 $ErrorActionPreference = 'Stop'
 $Base = if ($env:GATEWAY_BASE) { $env:GATEWAY_BASE } else { 'http://127.0.0.1:8080' }
-$Key = if ($env:GATEWAY_KEY) { $env:GATEWAY_KEY } else { 'sk-dev-local-only' }
+$Key = if ($env:GATEWAY_KEY) { $env:GATEWAY_KEY.Trim() } else { 'sk-dev-local-only' }
+$AlphaKey = ([string]$env:GATEWAY_TENANT_ALPHA_KEY).Trim()
+$BetaKey = ([string]$env:GATEWAY_TENANT_BETA_KEY).Trim()
+if ([string]::IsNullOrWhiteSpace($Key)) {
+    throw 'GATEWAY_KEY must contain a business key.'
+}
+if (-not $AlphaKey -or -not $BetaKey -or $AlphaKey -ceq $BetaKey -or $AlphaKey -ceq $Key -or $BetaKey -ceq $Key) {
+    throw 'GATEWAY_TENANT_ALPHA_KEY and GATEWAY_TENANT_BETA_KEY must be separate business keys distinct from GATEWAY_KEY.'
+}
 $Model = 'qwen2.5-14b-instruct'
 
 $pass = 0
@@ -45,6 +53,7 @@ function Invoke-Chat {
         [string]$Content,
         [hashtable]$Extra = @{},
         [hashtable]$Headers = @{},
+        [string]$BusinessKey = $Key,
         [switch]$Stream
     )
     $body = @{
@@ -55,7 +64,7 @@ function Invoke-Chat {
     foreach ($k in $Extra.Keys) { $body[$k] = $Extra[$k] }
     if ($Stream) { $body.stream = $true }
 
-    $h = @{ Authorization = "Bearer $Key" }
+    $h = @{ Authorization = "Bearer $BusinessKey" }
     foreach ($k in $Headers.Keys) { $h[$k] = $Headers[$k] }
 
     $params = @{
@@ -76,7 +85,9 @@ function Invoke-Chat {
         }
     } catch {
         $sw.Stop()
-        return @{ ok = $false; status = 0; body = $_.Exception.Message; headers = @{}; ms = $sw.Elapsed.TotalMilliseconds }
+        $resp = $_.Exception.Response
+        $status = if ($resp) { [int]$resp.StatusCode } else { 0 }
+        return @{ ok = $false; status = $status; body = $_.Exception.Message; headers = @{}; ms = $sw.Elapsed.TotalMilliseconds }
     }
 }
 
@@ -108,12 +119,12 @@ Check "max_tokens 不同 -> 不命中" ((CacheStatus $b) -eq 'MISS') "实际 $(C
 # --- 3. 租户隔离 ---
 Write-Host "`n[3] 租户隔离：不同租户不得共享缓存" -ForegroundColor Yellow
 $q3 = "租户隔离验证：$([guid]::NewGuid().ToString('N').Substring(0,8))"
-$t1 = Invoke-Chat -Content $q3 -Extra @{ temperature = 0 } -Headers @{ 'X-Tenant-Id' = 'tenant-alpha' }
-$t2 = Invoke-Chat -Content $q3 -Extra @{ temperature = 0 } -Headers @{ 'X-Tenant-Id' = 'tenant-beta' }
-$t3 = Invoke-Chat -Content $q3 -Extra @{ temperature = 0 } -Headers @{ 'X-Tenant-Id' = 'tenant-alpha' }
-Check "租户 A 首次为 MISS" ((CacheStatus $t1) -eq 'MISS') "实际 $(CacheStatus $t1)"
-Check "租户 B 不命中租户 A 的缓存" ((CacheStatus $t2) -eq 'MISS') "实际 $(CacheStatus $t2) —— 跨租户泄露！"
-Check "租户 A 再次请求命中自身缓存" ((CacheStatus $t3) -eq 'HIT') "实际 $(CacheStatus $t3)"
+$t1 = Invoke-Chat -Content $q3 -Extra @{ temperature = 0 } -BusinessKey $AlphaKey
+$t2 = Invoke-Chat -Content $q3 -Extra @{ temperature = 0 } -BusinessKey $BetaKey
+$t3 = Invoke-Chat -Content $q3 -Extra @{ temperature = 0 } -BusinessKey $AlphaKey
+Check "租户 A 首次为 MISS" ((CacheStatus $t1) -eq 'MISS') "HTTP $($t1.status)，实际 $(CacheStatus $t1)"
+Check "租户 B 不命中租户 A 的缓存" ((CacheStatus $t2) -eq 'MISS') "HTTP $($t2.status)，实际 $(CacheStatus $t2)"
+Check "租户 A 再次请求命中自身缓存" ((CacheStatus $t3) -eq 'HIT') "HTTP $($t3.status)，实际 $(CacheStatus $t3)"
 
 # --- 4. temperature>0 不缓存 ---
 Write-Host "`n[4] temperature>0 必须不缓存（语义正确性）" -ForegroundColor Yellow

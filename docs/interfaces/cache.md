@@ -127,7 +127,7 @@ M11 接口增量仅为默认关闭诊断内容版本，不新增HTTP路由/响�
 
 ### L3 生命周期与查询 memo（2026-11-13，本轮实施）
 
-可选整库向量预热改为有界 scroll 分页，每页沿既有 Qdrant HTTP 超时和响应字节上限，整次预热使用 `max(QueryBudget, Stage1.IndexRefresh)` 的 owned 后台窗口；前台 QueryBudget 与装配层 8 秒停止预算不变。每页、每条及发布前检查取消/quiesce/Reset，分页重复、重复 ID、超容量或不完整返回不发布快照。元数据刷新后仅在已发布向量快照不能覆盖当前 ID、七围栏、问题/证据/槽位、上下文证明及秒级存储/过期时间时重读向量，避免相同数据整库重复传输。此覆盖检查只管理投机预热，真实向量检索和最终安全门仍按原路径运行。显式 warm 调用保留刷新和错误分类语义，失败保留原快照，错误计数继续记录。
+可选整库向量预热改为有界 scroll 分页，每页沿既有 Qdrant HTTP 超时和响应字节上限，整次预热使用 `max(QueryBudget, Stage1.IndexRefresh)` 的 owned 后台窗口；前台 QueryBudget 与装配层 8 秒停止预算不变。每页、每条及发布前检查取消/quiesce/Reset，分页重复、重复 ID、超容量或不完整返回不发布快照。元数据刷新后，只有条目数能放入向量预测缓存且已发布向量快照无法覆盖当前 ID、七围栏、问题/证据/槽位、上下文证明及秒级存储/过期时间，才重读向量。超容量时直接跳过整库预热，避免先读到上限再报错。此检查只管理投机预热，真实向量检索和最终安全门仍按原路径运行。显式 warm 调用保留刷新和错误分类语义，失败保留原快照，错误计数继续记录。
 
 `SemanticOptions.Eviction SemanticEvictionOptions` 与 `QueryMemo SemanticQueryMemoOptions` 对应 M0 同名配置段，默认关闭。时间字段在 M8 使用 `time.Duration`。M12 仅做单位转换。独占 collection 和 owner 为显式部署前提；owner 为管理标签，不是认证或分布式锁。本轮不支持其他副本或外部程序并发修改所管理的 collection，不能据此宣称多副本热度已聚合。旧数据未带 lifecycle_owner/lifecycle_group 时保持可读，不自动迁移或纳入物理删除。
 
@@ -219,7 +219,7 @@ JSON shape：`{v:1,admission:{site,subgate,wait_ns,remaining_ns},embedding:{mode
 
 mode 固定为 `""/direct/memo/new/join/rejected/refresh_retry/speculative`；status 为 `""/completed/canceled/deadline/failed`。gate 为 `""/not_required/acquired/canceled/deadline/error/busy_unclassified/continuation_waiting/priority_race/pool_full/acquire_timeout/retired_capacity`。admission.site 为 `""/entry/workflow/query_pool/embedding/vector/rerank`；subgate 为入口 `breaker_open/min_budget`、workflow `acquired/unlimited/capacity/canceled/deadline`、query_pool `acquired/acquire_timeout/canceled/deadline`，或内部失败 gate；共享 worker 未观测时为 `busy_unobserved`。空串表示未进入/未观测，不能当作已通过。
 
-RPCObserved=false 时 rpc_started/rpc_done 为 null；已观测时为 bool：started 在真实 HTTP Do 前置位，done 表示该 attempt 返回（含失败/读体失败），不是成功标志。memo 对本次调用两值均 false；new/join 共享的 bool 描述同一底层工作，不能逐请求求和当 RPC 总数。未观测首建工作、取消前未完成的 worker、投机工作和多次 refresh/retry 的合并 worker 事实保守缺测；refresh_retry 只保留 Caller 与末次可得 Gate/Remaining。投机复用仅量 apply Caller，不能把已有投机工作 elapsed 冒充 apply 等待或 RPC。每项报告必须带 observed/eligible/total 覆盖，null 不补0；嵌套/并行段不能相加求 TTFT，分位数不能相减。worker 只发布私有完成事实，关闭 done 后请求复制；取消立即返回，不等补齐、不在快照后写接收器。现有统计、完整 trace 及其受限开关保持原义。
+RPCObserved=false 时 rpc_started/rpc_done 为 null；已观测时为 bool：started 在真实 HTTP Do 前置位，done 表示该 attempt 返回（含失败/读体失败），不是成功标志。memo 对本次调用两值均 false；new/join 共享的 bool 描述同一底层工作，不能逐请求求和当 RPC 总数。未观测首建工作、取消前未完成的 worker、投机工作和多次 refresh/retry 的合并 worker 事实保守缺测；有界查找与完整查找的多次检索均标记 refresh_retry，只保留 Caller 与末次可得 Gate/Remaining。投机复用仅量 apply Caller，不能把已有投机工作 elapsed 冒充 apply 等待或 RPC。每项报告必须带 observed/eligible/total 覆盖，null 不补0；嵌套/并行段不能相加求 TTFT，分位数不能相减。worker 只发布私有完成事实，关闭 done 后请求复制；取消立即返回，不等补齐、不在快照后写接收器。现有统计、完整 trace 及其受限开关保持原义。
 
 2026-11-03（Round003 v10）：低层 `extractSlots` 与 claim 词法提取保留原始量词。仅在高层任务视图中，对完整单问句后的封闭泛化收尾（如“只需回答这一项”），再要求既有 v7 embedding 文本 helper 完整覆盖稳定配置事实；无 Evidence/Session、已知前导语/主体/属性/关系/配置范围/全部残余词都成立，才在私有 Question 解析副本中删除该收尾的精确 `only`，不扩展既有词表或事实识别。未知上下文、英文/XML 残余、引文、多行、多问句、观测与具体输出限制保守回退。query/profile 的任务量词槽位与 Stage1 posting 同步；最终 claim 仍对私有 Question 副本加原 Evidence 执行原断言流程，不以问题量词覆盖其他约束。原始 Question/Evidence/Session/Value、记录身份和实际模型输入保持原路径，Value 不新增语义判定；正文真实 only/once/总量/每次每批、其他槽位、真实检索、分数、阈值及 margin 不放宽。去掉输出 only 后仍缺少真实 once 的请求继续被最终目标门拒绝。升级需重建旧 L3 索引/缓存；离线兼容覆盖不等于 HIT 或性能验收。
 
@@ -503,9 +503,12 @@ type Decision struct {
 
 live subscription 仅连接仍在生产中的非终态 flight，不对尚未完成的答案执行完整答案证明。已订阅者沿原 producer 生命周期继续；终态或资源不足的 subscribe 降级为完整结果等待时必须执行同一回放校验。此规则不改变默认开关、持久化格式、键格式、准入证明或 Redis 数据。
 
+Redis 跨副本选主失利时，每个本地同键请求组由一个等待者轮询 L2 条目与租约。两次 GET 通过同一管线提交，共用单次 600ms 读预算和现有连接池名额，轮询间隔 25ms。租约仍存在或读取租约失败时，最多使用现有 30s 等待窗，始终服从请求取消。确认租约已释放或过期时，用当前请求上下文最后复查 L1/L2；有效结果继续回放，仍未命中则进入本地合并和回源。本地回源不假定已获得跨副本租约，租约终态也不计为等待超时。
+
 | 接口 | 语义 |
 | --- | --- |
-| `(Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, error)` | 查缓存 |
+| `(Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, error)` | 同步查缓存，沿用后台上下文 |
+| `(Orchestrator) LookupContext(ctx context.Context, in KeyInput, check CheckInput) (LookupResult, error)` | 用请求取消和剩余时限读取。读失败仍返回正常 MISS 及同一 Key 和 Decision |
 | `(Orchestrator) Store(key Key, value []byte, contentType string, bypassOnly bool) error` | 写缓存 |
 | `(Orchestrator) Join(ctx, key Key, cacheable bool, input ...KeyInput) (JoinResult, error)` | 加入/发起合并；守卫启用时必须传同次 Lookup 的唯一 Input |
 | `(Orchestrator) JoinLive(ctx, key Key, cacheable bool, opts FanoutOptions, input ...KeyInput) (JoinResult, error)` | 有界 live fanout；完整结果降级沿用 Join 的回放策略 |
@@ -792,6 +795,8 @@ L3 查询
 
 **Qdrant 在途检索合并**：仅合并同时执行的、完整问题及证据、查询向量、七维围栏、候选 ID 顺序、limit、集合与服务身份完全相同的真实检索。Session 是否为空影响 payload 投影并进入键，历史文本仍由每个调用者独立评分；自定义与内存 store 不使用此合并。完成结果不留作缓存，每个等待者获得独立候选副本，并重新复核有效期、围栏、槽位、分数和间隔。单个取消不影响其他等待者，全部退出取消共享任务；容量沿用 MaxConcurrentQueries，预算沿用 QueryBudget，原第二阶段准入不变。Reset、成功写入及索引刷新隔离代际并取消旧任务，旧结果不得交付到新代。
 
+一次共享 Qdrant 检索故障至多给依赖熔断投一票，由第一个仍在预算内且收到该故障的等待者记录。每个收到失败的请求仍独立记失败、按原路径回源。已取消、预算到期及被代际作废的请求维持各自的终态与熔断规则。不同的失败检索仍可累计至熔断阈值。
+
 **本地索引刷新**：后台 worker 每 IndexRefresh/2 尝试完整元数据刷新，加载预算取现有 IndexRefresh。Qdrant 元数据读取复用原 Transport，带 deadline 时由调用方预算控制；在线 Search 的 QueryBudget、无 deadline 读取的默认超时保持原值。新鲜度仍为原 IndexRefresh；加载失败或索引过期时保持保守升级，不允许依赖过期快照判断确定未命中。
 
 #### 拒绝原因统计
@@ -919,6 +924,10 @@ type StoreStats struct {
 
 **Redis 键空间**：L2 的键前缀默认 `routecache:l2:`（`DefaultRedisKeyPrefix`），可用 `RedisStoreOptions.KeyPrefix` 覆盖。这与 M9 的 `routecache:affinity:` **不冲突**。
 
+L2 读到无法解析的值时按读失败回源。清理复用 Redis 原子比较删除脚本，只有当前值与刚读到的原始字节相同才删除。并发写入的不同值会保留。脚本失败仍返回原读失败。
+
+Redis 首读、L3 精确复查、Join 存储复查和跨副本轮询都继承请求上下文。GET 与坏值清理共用一次最长 600 ms 的读预算。跨副本轮询总预算仍为 30 秒，单次 GET 也受该窗口剩余时间约束。Redis 客户端把较早的 deadline 下推到连接读写。请求取消时调用方可先退出，已发出的 I/O 在原操作预算内结束。调用方取消或其 deadline 到期不计 Redis 读故障，单次读预算因 Redis 等待耗尽时仍记失败。内存层仍同步读取。
+
 **`RedisStoreOptions` 的连接参数**（2026-10-02 新增，配套 M0 新增的四个 `cache.l2` 配置键）：
 
 | 字段 | 对应 M0 配置键 | 兜底默认（`0` = 未配置） |
@@ -955,6 +964,10 @@ type distLock interface { // 未导出，仅说明语义
 | `redis` | `redisLock`：SET NX + token，租约 `LockTTL` |
 
 **token 的作用**：Release 只在 key 仍由本 token 持有时才删除，避免「A 的锁已过期、B 拿到锁，A 又来 Release 把 B 的锁删掉」。
+
+Redis 同键准入等待可取消。SET NX 受请求时限与原 800 ms 上限约束，活请求锁失败后仍按本地合并路径处理。Redis 准入、复查或跨副本等待因调用方取消退出时返回 `JoinNotApplicable`，并将 `ctx.Err()` 放在 `JoinResult.Err`。未交接的租约按同一 token 尝试清理，释放使用独立的 1 秒预算。每个 Redis store 的前台 I/O owner 数上限为配置的 `PoolSize`，等待释放的任务数上限同为 `PoolSize`，释放任务使用同一个 I/O 名额池。排队满、释放超时或无法确认远程结果时，原 Redis 租约 TTL 仍限制存留时间。
+
+已交接的 Redis 租约在 `Fail` 或 `CompleteUncacheable` 唤醒等待者后也按有效 owner 的取消状态选择释放方式。终态前已取消的普通请求或 live producer 使用同一有界清理队列。live producer 以订阅者共同持有的上下文为准。在仍有订阅者时，原 leader 断开不会取消 producer。正常完成与仍有效的 owner 同步释放。
 
 ### 统计
 
@@ -1100,6 +1113,18 @@ L3 调试 stage 字段 speculation_started 记录在第二阶段发起的预测�
 `stack_close.gateway_log_gzip` 记录 original/encoded 两组 bytes/SHA、独立 decoded bytes/SHA/CRC、原 writer 与父 actor 身份、写句柄关闭/文件稳定/明文删除证明、aggregate cap 与 CPU/wall。成功 `gateway_access_logs` 指向 `.log.gz`；source audit 必须按完整解码的原字节读取并核 SHA，不能过滤未知行、诊断、向量或失败。它不是性能优化或放宽来源规则。
 
 ## 变更记录
+
+2026-11-19 元数据快照已证明条目数超过预测向量缓存上限时，跳过本次整库向量预热。条目数回落至上限内后按既有覆盖条件恢复预热。
+
+2026-11-19 完整查找的向量检索重试链按 Caller 全程耗时记录为 `refresh_retry`。工作与共享等待不再沿用末次尝试的观测。
+
+2026-11-19 Redis 跨副本等待同时观察精确条目和租约。远端结束但未产生可回放结果时，精确复查后及时回源，避免持有本地同键准入锁直至 30s 等待窗耗尽。
+
+2026-11-19 修复已交接的 Redis 租约收尾。有效 owner 已取消时，失败及不可缓存完成进入有界的按 token 清理。
+
+2026-11-19 增加兼容的请求上下文 Lookup 入口。Redis 读、坏值清理、同键准入、发起跨副本租约和等待继承请求预算。取消后的已发 I/O 与同 token 清理按连接池容量收束。
+
+2026-11-19 Redis L2 坏值清理改用原子比较删除。Qdrant 共享检索错误保持逐请求失败计数，按共享调用去重熔断票。
 
 2026-11-17：Embedding 计算键不再包含未发送给该模型的生成参数；前台、在途共享与画像向量复用统一采用实际计算身份。保留其余身份隔离及全部答案七围栏、当前向量检索、TTL/取消/Reset；增加 C32 不同 seed 合并、独立取消/向量副本，以及不同生成参数的 MISS/独立答案/画像记录回归。不增加配置或更改服务处理能力。
 

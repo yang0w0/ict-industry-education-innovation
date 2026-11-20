@@ -216,15 +216,33 @@ jobs:
         run: |
           set -Eeuo pipefail
           bash deploy/acceptance/build-server.sh "$RUNNER_TEMP/routecache-linux" 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/package.log"
-      - name: Validate both gateway installation profiles without starting services
+      - name: Validate both gateway profiles and smoke the empty real bootstrap
         shell: bash
+        timeout-minutes: 1
         run: |
           set -Eeuo pipefail
           export ROUTECACHE_ACCEPTANCE_GATEWAY_KEY="$(openssl rand -hex 24)"
           export ROUTECACHE_ACCEPTANCE_GATEWAY_ADMIN_KEY="$(openssl rand -hex 24)"
           package="$RUNNER_TEMP/routecache-linux/routecache-server-0.2.0-linux-x64"
-          "$package/bin/gateway" -config "$package/config/gateway-mock.yaml" -check-config 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/mock-config-check.log"
-          "$package/bin/gateway" -config "$package/config/gateway-real.yaml" -check-config 2>&1 | tee "$RUNNER_TEMP/routecache-linux/logs/real-config-check.log"
+          logs="$RUNNER_TEMP/routecache-linux/logs"
+          real_config="$package/config/gateway-real.yaml"
+          "$package/bin/gateway" -config "$package/config/gateway-mock.yaml" -check-config 2>&1 | tee "$logs/mock-config-check.log"
+          "$package/bin/gateway" -config "$real_config" -check-config 2>&1 | tee "$logs/real-config-check.log"
+          gateway_url="http://127.0.0.1:18780"
+          if curl --noproxy '*' --silent --output /dev/null --max-time 2 "$gateway_url/healthz"; then
+            echo "Real bootstrap smoke port already serves HTTP" >&2
+            exit 1
+          fi
+          "$package/bin/gateway" -config "$real_config" > "$logs/real-bootstrap.log" 2>&1 &
+          gateway_pid=$!
+          trap 'kill "$gateway_pid" 2>/dev/null || true; wait "$gateway_pid" 2>/dev/null || true' EXIT
+          health=$(curl --noproxy '*' --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 --max-time 2 \
+            --output "$logs/real-bootstrap-health.log" --write-out '%{http_code}' "$gateway_url/healthz")
+          test "$health" = 200
+          status=$(curl --noproxy '*' --silent --show-error --max-time 2 --output /dev/null --write-out '%{http_code}' "$gateway_url/readyz")
+          printf 'Real bootstrap /readyz status: %s\n' "$status" | tee "$logs/real-bootstrap-ready.log"
+          kill -0 "$gateway_pid"
+          test "$status" = 503
       - name: Install, Mock HTTP workflow, restart history, upgrade and uninstall
         shell: bash
         run: |

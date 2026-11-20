@@ -18,7 +18,9 @@ Accept-window analysis depends on:
 """
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -42,6 +44,24 @@ def client_row(request_id: str, established: str) -> dict:
 
 
 class SignedGapDistribution(unittest.TestCase):
+    def test_epoch_nanoseconds_keep_small_gaps_and_distinct_identities(self):
+        epoch_ns = 1795000000000000000
+        rows = [
+            client_row("a", str(epoch_ns)),
+            client_row("b", str(epoch_ns + 202)),
+            client_row("c", str(epoch_ns + 1001)),
+        ]
+        gateway = {
+            "a": gateway_record("a", epoch_ns + 101),
+            "b": gateway_record("b", epoch_ns + 100),
+            "c": gateway_record("c", epoch_ns + 1001),
+        }
+        result = pair.pair_client_rows_with_gateway(rows, gateway)
+        self.assertEqual(result.deltas_ms, [0.000101, -0.000102, 0.0])
+        self.assertEqual((result.positive, result.negative, result.zero), (1, 1, 1))
+        self.assertEqual(result.paired_connections, 3)
+        self.assertEqual(result.shared_client_stamps, [])
+
     def test_negative_samples_are_kept_and_counted(self):
         rows = [
             client_row("r1", "1000000000"),   # +1 ms
@@ -74,6 +94,13 @@ class SignedGapDistribution(unittest.TestCase):
 
 
 class MissingVersusMeasuredZero(unittest.TestCase):
+    def test_fractional_or_nonfinite_stamps_are_never_measured(self):
+        rows = [client_row("a", "1.5"), client_row("b", "NaN")]
+        gateway = {key: gateway_record(key, 0) for key in ("a", "b")}
+        result = pair.pair_client_rows_with_gateway(rows, gateway)
+        self.assertEqual(result.client_rows_missing_establishment, 2)
+        self.assertEqual(result.paired, 0)
+
     def test_missing_client_stamp_is_not_a_measured_zero(self):
         rows = [
             client_row("r1", ""),            # missing
@@ -146,6 +173,22 @@ class ConnectionLevelPairing(unittest.TestCase):
         result = pair.pair_client_rows_with_gateway(rows, {})
         self.assertEqual(result.paired, 0)
         self.assertEqual(result.client_rows_with_establishment, 1)
+
+
+class GatewayAccessRecords(unittest.TestCase):
+    def test_only_duplicate_access_records_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "gateway.log"
+            initial = [
+                {"request_id": "r1", "msg": "not an access record"},
+                gateway_record("r1", 1001000000),
+            ]
+            path.write_text("".join(json.dumps(row) + "\n" for row in initial), encoding="utf-8")
+            self.assertEqual(pair.load_gateway_records(path), {"r1": initial[1]})
+            with path.open("a", encoding="utf-8") as log:
+                log.write(json.dumps(gateway_record("r1", 1002000000)) + "\n")
+            with self.assertRaisesRegex(ValueError, r"line 3: duplicate access request_id"):
+                pair.load_gateway_records(path)
 
 
 class PercentileHelper(unittest.TestCase):

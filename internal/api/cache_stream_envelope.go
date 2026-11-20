@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 )
 
 func isSSEDoneLine(line []byte) bool {
@@ -39,7 +40,17 @@ func cacheStreamObject(raw []byte, allowed ...string) (map[string]json.RawMessag
 // cacheStreamEnvelope proves the original SSE is one completed ordinary text
 // choice. A synthesized finish_reason must never serve as completion evidence.
 // It runs only during bounded cache extraction, after forwarding the source.
-func cacheStreamEnvelope(raw []byte) [][]byte {
+func cacheStreamEnvelope(raw []byte, guarded bool) [][]byte {
+	if !utf8.Valid(raw) {
+		return nil
+	}
+	chunkFields := []string{"id", "object", "created", "model", "choices", "usage", "system_fingerprint", "service_tier", "timings", "mock_diagnostic"}
+	choiceFields := []string{"index", "delta", "message", "finish_reason", "logprobs"}
+	if !guarded {
+		// These vLLM metadata fields are independent of the text completion.
+		chunkFields = append(chunkFields, "prompt_token_ids")
+		choiceFields = append(choiceFields, "token_ids", "stop_reason")
+	}
 	var data []string
 	var payloads [][]byte
 	finished, done, content := false, false, false
@@ -60,7 +71,7 @@ func cacheStreamEnvelope(raw []byte) [][]byte {
 		if done {
 			return false
 		}
-		chunk, ok := cacheStreamObject(payload, "id", "object", "created", "model", "choices", "usage", "system_fingerprint", "service_tier", "timings", "mock_diagnostic")
+		chunk, ok := cacheStreamObject(payload, chunkFields...)
 		if !ok {
 			return false
 		}
@@ -90,8 +101,11 @@ func cacheStreamEnvelope(raw []byte) [][]byte {
 		if finished {
 			return false
 		}
-		choice, ok := cacheStreamObject(choices[0], "index", "delta", "message", "finish_reason", "logprobs")
-		if !ok || string(bytes.TrimSpace(choice["index"])) != "0" {
+		choice, ok := cacheStreamObject(choices[0], choiceFields...)
+		index := bytes.TrimSpace(choice["index"])
+		// Legacy single-choice streams can omit index. An explicit index
+		// still needs to identify the one choice the replay can represent.
+		if !ok || (guarded || len(index) != 0) && string(index) != "0" {
 			return false
 		}
 		messages := 0
@@ -160,4 +174,42 @@ func cacheStreamEnvelope(raw []byte) [][]byte {
 		return nil
 	}
 	return payloads
+}
+
+// cacheJSONCompletion admits complete OpenAI-style responses as their original
+// JSON. It only checks protocol completion and rejects ambiguous terminal fields.
+func cacheJSONCompletion(raw []byte) bool {
+	if !utf8.Valid(raw) || !json.Valid(raw) {
+		return false
+	}
+	upstreamError, ok := sseJSONField(raw, []byte("error"))
+	if !ok || len(upstreamError) != 0 && !bytes.Equal(upstreamError, []byte("null")) {
+		return false
+	}
+	value, ok := sseJSONField(raw, []byte("choices"))
+	var choices []json.RawMessage
+	if !ok || json.Unmarshal(value, &choices) != nil || len(choices) == 0 {
+		return false
+	}
+	for _, choice := range choices {
+		reason, ok := sseJSONField(choice, []byte("finish_reason"))
+		var finish string
+		if !ok || json.Unmarshal(reason, &finish) != nil {
+			return false
+		}
+		switch finish {
+		case "stop", "tool_calls", "function_call":
+		default:
+			return false
+		}
+		message, ok := sseJSONField(choice, []byte("message"))
+		if !ok || len(message) == 0 || message[0] != '{' {
+			return false
+		}
+		content, ok := sseJSONField(message, []byte("content"))
+		if !ok || len(content) != 0 && content[0] != '"' && !bytes.Equal(content, []byte("null")) {
+			return false
+		}
+	}
+	return true
 }

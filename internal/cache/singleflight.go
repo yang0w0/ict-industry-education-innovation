@@ -30,13 +30,15 @@ import (
 // 调用方中止 leader，那么并发量越高、客户端超时越激进，合并反而越容易
 // 整体失败——收益变成了负的。
 type singleflight struct {
-	mu       sync.Mutex
-	calls    map[string]*call
-	keyLocks map[string]*keyLock
+	mu              sync.Mutex
+	calls           map[string]*call
+	keyLocks        map[string]*keyLock
+	cancellableKeys bool // Redis joins can hold a key across network I/O.
 }
 
 type keyLock struct {
 	mu   sync.Mutex
+	gate chan struct{}
 	refs int
 }
 
@@ -63,26 +65,60 @@ func newSingleflight() *singleflight {
 }
 
 func (g *singleflight) lockKey(key string) func() {
+	unlock, _ := g.lockKeyContext(context.Background(), key)
+	return unlock
+}
+
+func (g *singleflight) lockKeyContext(ctx context.Context, key string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	g.mu.Lock()
 	kl := g.keyLocks[key]
 	if kl == nil {
 		kl = &keyLock{}
+		if g.cancellableKeys {
+			kl.gate = make(chan struct{}, 1)
+		}
 		g.keyLocks[key] = kl
 	}
 	kl.refs++
 	g.mu.Unlock()
-	kl.mu.Lock()
+	if kl.gate == nil {
+		kl.mu.Lock()
+	} else {
+		select {
+		case kl.gate <- struct{}{}:
+		case <-ctx.Done():
+			g.dropKeyLockRef(key, kl)
+			return nil, ctx.Err()
+		}
+	}
+
 	var once sync.Once
-	return func() {
+	unlock := func() {
 		once.Do(func() {
-			kl.mu.Unlock()
-			g.mu.Lock()
-			kl.refs--
-			if kl.refs == 0 && g.keyLocks[key] == kl {
-				delete(g.keyLocks, key)
+			if kl.gate == nil {
+				kl.mu.Unlock()
+			} else {
+				<-kl.gate
 			}
-			g.mu.Unlock()
+			g.dropKeyLockRef(key, kl)
 		})
+	}
+	if err := ctx.Err(); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+func (g *singleflight) dropKeyLockRef(key string, kl *keyLock) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	kl.refs--
+	if kl.refs == 0 && g.keyLocks[key] == kl {
+		delete(g.keyLocks, key)
 	}
 }
 

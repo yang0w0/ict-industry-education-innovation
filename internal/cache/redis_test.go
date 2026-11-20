@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // 这些测试需要一个**真实 Redis**。
@@ -83,6 +85,65 @@ func TestRedisStoreRoundTrip(t *testing.T) {
 	}
 	if _, ok := store.Get(key); ok {
 		t.Error("删除后不应命中")
+	}
+}
+
+type redisAfterGetHook struct {
+	once sync.Once
+	run  func() error
+}
+
+func (*redisAfterGetHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (*redisAfterGetHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+func (h *redisAfterGetHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		err := next(ctx, cmd)
+		if err == nil && cmd.Name() == "get" {
+			h.once.Do(func() { err = h.run() })
+		}
+		return err
+	}
+}
+
+func TestRedisMalformedEntryCleanup(t *testing.T) {
+	addr := testRedisAddr(t)
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replace=%t", replace), func(t *testing.T) {
+			store, err := NewRedisStore(RedisStoreOptions{Addr: addr, KeyPrefix: "routecache:test:corrupt:" + t.Name() + ":"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader := store.(*redisStore)
+			t.Cleanup(func() { _ = reader.Close() })
+			ctx := t.Context()
+			const key = "answer"
+			rawKey := reader.redisKey(key)
+			if err := reader.client.Set(ctx, rawKey, []byte{'{', 0, 0xff}, time.Minute).Err(); err != nil {
+				t.Fatal(err)
+			}
+			if replace {
+				writer := redis.NewClient(&redis.Options{Addr: addr})
+				t.Cleanup(func() { _ = writer.Close() })
+				replica := &redisStore{client: writer, prefix: reader.prefix, ttl: time.Minute}
+				reader.client.AddHook(&redisAfterGetHook{run: func() error {
+					// GET returned the old bytes to the reader. The other
+					// replica commits a valid result before cleanup runs.
+					return replica.Set(key, &Entry{Value: []byte("fresh"), ContentType: "text/plain"})
+				}})
+			}
+			if got, ok := reader.Get(key); ok || got != nil || reader.misses.Load() != 1 || reader.errs.Load() != 1 {
+				t.Fatal("reading malformed bytes must be accounted as a failed miss")
+			}
+			if replace {
+				if got, ok := reader.Get(key); !ok || string(got.Value) != "fresh" {
+					t.Fatal("cleanup removed the replacement written after GET")
+				}
+			} else if n, err := reader.client.Exists(ctx, rawKey).Result(); err != nil || n != 0 {
+				t.Fatalf("unchanged malformed value not deleted: exists=%d err=%v", n, err)
+			}
+		})
 	}
 }
 

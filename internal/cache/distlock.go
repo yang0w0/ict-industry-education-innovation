@@ -47,13 +47,9 @@ type redisLock struct {
 	ttl    time.Duration
 }
 
-// releaseScript 是"仅当值匹配才删除"的原子操作。
-//
-// 为什么要用 Lua 而不是 GET 后再 DEL：两步之间锁可能刚好过期并被别人获取，
-// 于是第二步删掉的是**别人的锁**。这类竞态在压测里偶发、在生产里致命
-// （两个副本同时认为自己持有锁 → 重复推理甚至结果互相覆盖）。
-// Redis 保证脚本的原子执行，是这里唯一正确的做法。
-var releaseScript = redis.NewScript(`
+// Redis executes the comparison and deletion atomically. A replacement lock
+// token or cache entry is kept if it differs from the value the caller read.
+var redisDeleteIfValueMatches = redis.NewScript(`
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
 end
@@ -67,8 +63,10 @@ func newRedisLock(client *redis.Client, prefix string, ttl time.Duration) distLo
 	return &redisLock{client: client, prefix: prefix, ttl: ttl}
 }
 
+func (l *redisLock) redisKey(key string) string { return l.prefix + "lock:" + key }
+
 func (l *redisLock) Acquire(ctx context.Context, key, token string) (bool, error) {
-	ok, err := l.client.SetNX(ctx, l.prefix+"lock:"+key, token, l.ttl).Result()
+	ok, err := l.client.SetNX(ctx, l.redisKey(key), token, l.ttl).Result()
 	if err != nil {
 		// 失败开放：Redis 出问题时退化成本地合并，而不是让请求失败。
 		return true, err
@@ -77,11 +75,76 @@ func (l *redisLock) Acquire(ctx context.Context, key, token string) (bool, error
 }
 
 func (l *redisLock) Release(ctx context.Context, key, token string) error {
-	err := releaseScript.Run(ctx, l.client, []string{l.prefix + "lock:" + key}, token).Err()
+	err := redisDeleteIfValueMatches.Run(ctx, l.client, []string{l.redisKey(key)}, token).Err()
 	if err != nil && !errors.Is(err, redis.Nil) {
 		return err
 	}
 	return nil
+}
+
+type redisLeaseResult struct {
+	acquired bool
+	err      error
+}
+
+func (o *Orchestrator) acquireReplicaLock(ctx context.Context, key, token string) (bool, error) {
+	lockCtx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+	defer cancel()
+	rs, redisBacked := o.l2.(*redisStore)
+	if !redisBacked || ctx.Done() == nil {
+		return o.lock.Acquire(lockCtx, key, token)
+	}
+	result, err := runOwnedRedisRequest(lockCtx, rs.requestSlots, func() redisLeaseResult {
+		acquired, err := o.lock.Acquire(lockCtx, key, token)
+		return redisLeaseResult{acquired: acquired, err: err}
+	}, func(result redisLeaseResult) {
+		// On error Acquire may also have sent SET NX and lost its reply.
+		if result.acquired {
+			o.releaseReplicaLock(key, token)
+		}
+	})
+	if err != nil {
+		return false, err
+	}
+	return result.acquired, result.err
+}
+
+func (o *Orchestrator) releaseReplicaLock(key, token string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	o.releaseReplicaLockContext(ctx, key, token)
+}
+
+func (o *Orchestrator) releaseReplicaLockContext(ctx context.Context, key, token string) {
+	if err := o.lock.Release(ctx, key, token); err != nil {
+		o.lockErrors.Add(1)
+	}
+}
+
+func (o *Orchestrator) releaseCanceledReplicaLock(key, token string) {
+	rs, redisBacked := o.l2.(*redisStore)
+	if !redisBacked {
+		o.releaseReplicaLock(key, token)
+		return
+	}
+	select {
+	case rs.cleanupSlots <- struct{}{}:
+		go func() {
+			defer func() { <-rs.cleanupSlots }()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			select {
+			case rs.requestSlots <- struct{}{}:
+				defer func() { <-rs.requestSlots }()
+				o.releaseReplicaLockContext(ctx, key, token)
+			case <-ctx.Done():
+				o.lockErrors.Add(1)
+			}
+		}()
+	default:
+		// If cleanup cannot be queued, the original lease TTL still applies.
+		o.lockErrors.Add(1)
+	}
 }
 
 // rawGetter 是"不计入统计的读取"。

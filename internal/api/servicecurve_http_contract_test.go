@@ -245,6 +245,7 @@ func TestMockDiagnosticHTTPCacheReplayAndMergeWaiterDoNotTrain(t *testing.T) {
 				}
 				const output = 8
 				final := `{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20},"mock_diagnostic":{"contract":"mock_decode_v1","generation_complete":true,"decode_wall_ms":16,"output_work_units":8,"output_work_unit":"mock_output_work_unit"}}`
+				_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
 				_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", final)
 				f.Flush()
 			}))

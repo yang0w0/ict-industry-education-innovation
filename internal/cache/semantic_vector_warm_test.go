@@ -53,6 +53,31 @@ func TestDisableVectorSnapshotWarmKeepsMetadataRefresh(t *testing.T) {
 	}
 }
 
+func TestMetadataRefreshSkipsVectorWarmOverCapacity(t *testing.T) {
+	entries := vectorPredictionTestEntries()[:2]
+	store := &semanticWarmTestStore{semanticMemoryStore: newSemanticMemoryStore(3)}
+	for _, entry := range entries {
+		store.items[entry.ID] = entry
+	}
+	store.loadVectors = func(_ context.Context, limit int) ([]semanticEntry, error) {
+		if len(store.items) > limit {
+			return nil, errSemanticVectorSnapshotIncomplete
+		}
+		return entries[:1], nil
+	}
+	s := semanticWarmTestCache(store)
+	s.opts.MaxEntries = 1
+	s.warmIndex(context.Background())
+	if index := s.index.stats(); !index.Ready || index.Entries != 2 || store.vectorCalls != 0 {
+		t.Fatalf("over-capacity collection triggered vector loading: index=%+v calls=%d", index, store.vectorCalls)
+	}
+	delete(store.items, entries[1].ID)
+	s.warmIndex(context.Background())
+	if stats := s.cacheVectors.warmStats(false); !stats.Ready || stats.Entries != 1 || store.vectorCalls != 1 {
+		t.Fatalf("vector warm did not resume within capacity: stats=%+v calls=%d", stats, store.vectorCalls)
+	}
+}
+
 func TestSemanticVectorWarmDefaultAndEmptyPublication(t *testing.T) {
 	for _, empty := range []bool{false, true} {
 		t.Run(map[bool]string{false: "nonempty", true: "empty"}[empty], func(t *testing.T) {

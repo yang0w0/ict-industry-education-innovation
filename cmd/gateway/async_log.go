@@ -14,6 +14,12 @@ type asyncLogOptions struct {
 	flushInterval time.Duration
 }
 
+type asyncLogStats struct {
+	backpressuredWrites uint64
+	rejectedWrites      uint64
+	lostBytes           uint64
+}
+
 func defaultAsyncLogOptions() asyncLogOptions {
 	return asyncLogOptions{capacity: 8 << 20, flushInterval: 2 * time.Millisecond}
 }
@@ -32,6 +38,7 @@ type asyncLogWriter struct {
 	stopped chan struct{}
 	closed  bool
 	err     error
+	stats   asyncLogStats
 }
 
 func newAsyncLogWriter(dst io.Writer) *asyncLogWriter {
@@ -69,14 +76,18 @@ func (w *asyncLogWriter) loop() {
 func (w *asyncLogWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	waited := false
 	for {
 		if w.err != nil {
+			w.stats.rejectedWrites++
 			return 0, w.err
 		}
 		if w.closed {
+			w.stats.rejectedWrites++
 			return 0, io.ErrClosedPipe
 		}
 		if len(p) > w.opts.capacity {
+			w.stats.rejectedWrites++
 			return 0, errAsyncLogTooLarge
 		}
 		if len(p) <= w.opts.capacity-w.used {
@@ -90,6 +101,10 @@ func (w *asyncLogWriter) Write(p []byte) (int, error) {
 			w.buf = append(w.buf, p...)
 			w.used += len(p)
 			return len(p), nil
+		}
+		if !waited {
+			w.stats.backpressuredWrites++
+			waited = true
 		}
 		select {
 		case w.wake <- struct{}{}:
@@ -115,6 +130,7 @@ func (w *asyncLogWriter) flush() bool {
 	w.mu.Lock()
 	w.used -= len(buf)
 	if err != nil {
+		w.stats.lostBytes += uint64(w.used + len(buf) - max(0, min(n, len(buf))))
 		w.err = err
 		w.buf = nil
 		w.used = 0
@@ -124,6 +140,12 @@ func (w *asyncLogWriter) flush() bool {
 	w.ready.Broadcast()
 	w.mu.Unlock()
 	return err == nil
+}
+
+func (w *asyncLogWriter) snapshotStats() asyncLogStats {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.stats
 }
 
 func (w *asyncLogWriter) Close() error {

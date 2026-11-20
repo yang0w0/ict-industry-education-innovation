@@ -32,9 +32,9 @@ import (
 type SharedStore interface {
 	// Publish 记录"该前缀在某实例上出现过"，并刷新其过期时间。
 	Publish(ctx context.Context, prefixHash, instanceID string, at time.Time) error
-	// Snapshot 拉取共享存储中的全部亲和记录，供本地合并。
+	// Snapshot 拉取共享亲和记录。ErrSharedScanIncomplete 可同时携带已读记录。
 	Snapshot(ctx context.Context) (map[string]map[string]time.Time, error)
-	// Forget 清除某实例在共享存储中的全部记录（实例下线时调用）。
+	// Forget 清除某实例的共享记录。ErrSharedScanIncomplete 表示只清除了已扫描部分。
 	Forget(ctx context.Context, instanceID string) error
 }
 
@@ -44,6 +44,12 @@ type SharedStore interface {
 // （清缓存不应顺手清掉亲和，反之亦然），共用一个前缀会让
 // "只清某一类"变得无法表达。
 const DefaultSharedKeyPrefix = "routecache:affinity:"
+
+const sharedScanLimit = 200
+
+// ErrSharedScanIncomplete indicates the Redis cursor had not reached the end
+// when the scan budget was exhausted. Work on already visited keys succeeded.
+var ErrSharedScanIncomplete = errors.New("共享亲和扫描达到上限，覆盖不完整")
 
 // RedisSharedOptions 是共享后端的连接参数。
 type RedisSharedOptions struct {
@@ -104,6 +110,26 @@ func NewRedisShared(opts RedisSharedOptions) (SharedStore, error) {
 
 func (s *redisShared) key(prefixHash string) string { return s.keyPrefix + prefixHash }
 
+func (s *redisShared) scanKeys(ctx context.Context, visit func([]string) error) error {
+	var cursor uint64
+	for range sharedScanLimit {
+		keys, next, err := s.client.Scan(ctx, cursor, s.keyPrefix+"*", 200).Result()
+		if err != nil {
+			return fmt.Errorf("扫描共享亲和记录失败: %w", err)
+		}
+		if len(keys) > 0 {
+			if err := visit(keys); err != nil {
+				return err
+			}
+		}
+		if next == 0 {
+			return nil
+		}
+		cursor = next
+	}
+	return ErrSharedScanIncomplete
+}
+
 // Publish 写入一条亲和记录并刷新 TTL。
 func (s *redisShared) Publish(ctx context.Context, prefixHash, instanceID string, at time.Time) error {
 	if prefixHash == "" || instanceID == "" {
@@ -121,7 +147,7 @@ func (s *redisShared) Publish(ctx context.Context, prefixHash, instanceID string
 	return nil
 }
 
-// Snapshot 拉取全部亲和记录。
+// Snapshot 拉取共享亲和记录，达到扫描上限时返回已读记录和不完整状态。
 //
 // 用 SCAN 而不是 KEYS：KEYS 在大 keyspace 上会阻塞 Redis，
 // 而这条路每几秒就要走一遍（见 Directory.SyncFromShared 的调用周期）。
@@ -131,73 +157,56 @@ func (s *redisShared) Publish(ctx context.Context, prefixHash, instanceID string
 // 由于所有访问都走 SharedStore 接口，这个替换不需要改动目录本身。
 func (s *redisShared) Snapshot(ctx context.Context) (map[string]map[string]time.Time, error) {
 	out := make(map[string]map[string]time.Time)
-
-	var cursor uint64
-	for i := 0; i < 200; i++ {
-		keys, next, err := s.client.Scan(ctx, cursor, s.keyPrefix+"*", 200).Result()
-		if err != nil {
-			return nil, fmt.Errorf("扫描共享亲和记录失败: %w", err)
+	err := s.scanKeys(ctx, func(keys []string) error {
+		pipe := s.client.Pipeline()
+		cmds := make([]*redis.MapStringStringCmd, len(keys))
+		for i, k := range keys {
+			cmds[i] = pipe.HGetAll(ctx, k)
 		}
-		if len(keys) > 0 {
-			pipe := s.client.Pipeline()
-			cmds := make([]*redis.MapStringStringCmd, len(keys))
-			for i, k := range keys {
-				cmds[i] = pipe.HGetAll(ctx, k)
+		if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+			return fmt.Errorf("读取共享亲和记录失败: %w", err)
+		}
+		for i, cmd := range cmds {
+			fields, err := cmd.Result()
+			if err != nil || len(fields) == 0 {
+				continue
 			}
-			if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-				return nil, fmt.Errorf("读取共享亲和记录失败: %w", err)
-			}
-			for i, cmd := range cmds {
-				fields, err := cmd.Result()
-				if err != nil || len(fields) == 0 {
+			// 键名去掉前缀就是前缀哈希。
+			ph := strings.TrimPrefix(keys[i], s.keyPrefix)
+			insts := make(map[string]time.Time, len(fields))
+			for inst, raw := range fields {
+				ms, perr := strconv.ParseInt(raw, 10, 64)
+				if perr != nil {
 					continue
 				}
-				// 键名去掉前缀就是前缀哈希。
-				ph := strings.TrimPrefix(keys[i], s.keyPrefix)
-				insts := make(map[string]time.Time, len(fields))
-				for inst, raw := range fields {
-					ms, perr := strconv.ParseInt(raw, 10, 64)
-					if perr != nil {
-						continue
-					}
-					insts[inst] = time.UnixMilli(ms)
-				}
-				if len(insts) > 0 {
-					out[ph] = insts
-				}
+				insts[inst] = time.UnixMilli(ms)
+			}
+			if len(insts) > 0 {
+				out[ph] = insts
 			}
 		}
-		cursor = next
-		if cursor == 0 {
-			break
-		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, ErrSharedScanIncomplete) {
+		return nil, err
 	}
-	return out, nil
+	return out, err
 }
 
-// Forget 清除某实例的全部共享记录。
+// Forget 清除某实例的共享记录，达到扫描上限时报告覆盖不完整。
 //
 // 实例下线时必须调用：否则别的副本仍会从共享存储里读到
 // "这个前缀属于那个已经下线的实例"，把流量持续引向不存在的节点。
 func (s *redisShared) Forget(ctx context.Context, instanceID string) error {
-	var cursor uint64
-	for i := 0; i < 200; i++ {
-		keys, next, err := s.client.Scan(ctx, cursor, s.keyPrefix+"*", 200).Result()
-		if err != nil {
-			return fmt.Errorf("扫描共享亲和记录失败: %w", err)
-		}
+	return s.scanKeys(ctx, func(keys []string) error {
 		for _, k := range keys {
 			// HDEL 对不存在的 field 是空操作，不需要先判断。
 			if err := s.client.HDel(ctx, k, instanceID).Err(); err != nil && !errors.Is(err, redis.Nil) {
 				return fmt.Errorf("删除共享亲和记录失败: %w", err)
 			}
 		}
-		cursor = next
-		if cursor == 0 {
-			break
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // Close 释放连接池。

@@ -237,7 +237,7 @@ func TestCollectorInjectsLabelFiltersIntoAdapters(t *testing.T) {
 	cfg.MetricsLabelFilters = []string{"model_name=mock"}
 	c := New(cfg, nil, registry.BreakerConfig{}, nil)
 
-	vllm, ok := c.buildAdapter(AdapterVLLM, labelFilterView()).(VLLMAdapter)
+	vllm, ok := c.buildAdapter(AdapterVLLM, metricsSource{}).(VLLMAdapter)
 	if !ok {
 		t.Fatal("vllm adapter 类型不符")
 	}
@@ -245,7 +245,7 @@ func TestCollectorInjectsLabelFiltersIntoAdapters(t *testing.T) {
 		t.Errorf("配置口径未注入 vllm adapter: %v", vllm.LabelFilters)
 	}
 
-	sidecar, ok := c.buildAdapter(AdapterNVMLSidecar, labelFilterView()).(NVMLSidecarAdapter)
+	sidecar, ok := c.buildAdapter(AdapterNVMLSidecar, metricsSource{}).(NVMLSidecarAdapter)
 	if !ok {
 		t.Fatal("nvml-sidecar adapter 类型不符")
 	}
@@ -259,7 +259,7 @@ func TestCollectorInjectsLabelFiltersIntoAdapters(t *testing.T) {
 
 	// 默认（未配置）时必须保持 nil，否则"默认行为不变"这条承诺就破了。
 	plain := New(DefaultConfig(), nil, registry.BreakerConfig{}, nil)
-	def, ok := plain.buildAdapter(AdapterVLLM, labelFilterView()).(VLLMAdapter)
+	def, ok := plain.buildAdapter(AdapterVLLM, metricsSource{}).(VLLMAdapter)
 	if !ok {
 		t.Fatal("vllm adapter 类型不符")
 	}

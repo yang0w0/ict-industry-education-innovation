@@ -107,6 +107,9 @@ func (c *Config) RetrySettings() (enabled bool, ratio, burst float64) {
 type UpstreamConf struct {
 	// ResponseHeaderTimeoutMS 是等待后端响应头的上限（毫秒）。0 表示使用默认值。
 	ResponseHeaderTimeoutMS int `yaml:"response_header_timeout_ms"`
+	// An unset stream budget preserves the existing stream lifetime.
+	StreamFirstVisibleTimeoutMS int `yaml:"stream_first_visible_timeout_ms"`
+	StreamIdleTimeoutMS         int `yaml:"stream_idle_timeout_ms"`
 	// 0 使用 M3 默认空闲连接池容量；正数用于高并发上游连接复用。
 	MaxIdleConns        int `yaml:"max_idle_conns"`
 	MaxIdleConnsPerHost int `yaml:"max_idle_conns_per_host"`
@@ -1425,6 +1428,7 @@ type ServerConfig struct {
 	HTTP2MaxConcurrentStreams int    `yaml:"http2_max_concurrent_streams"`
 	Listen                    string `yaml:"listen"`
 	ReadHeaderTimeoutMS       int    `yaml:"read_header_timeout_ms"`
+	AllowEmptyModels          bool   `yaml:"allow_empty_models"`
 
 	// MaxRequestBodyBytes 是接入层允许的最大请求体字节数（消费模块 M11）。
 	//
@@ -1944,6 +1948,18 @@ func expandEnv(s string) (string, error) {
 // Validate 校验配置的完整性。
 func (c *Config) Validate() error {
 	var errs []error
+	const maxDurationMS = int64(math.MaxInt64) / int64(time.Millisecond)
+	for _, budget := range []struct {
+		name string
+		ms   int
+	}{
+		{"stream_first_visible_timeout_ms", c.Upstream.StreamFirstVisibleTimeoutMS},
+		{"stream_idle_timeout_ms", c.Upstream.StreamIdleTimeoutMS},
+	} {
+		if budget.ms < 0 || int64(budget.ms) > maxDurationMS {
+			errs = append(errs, fmt.Errorf("upstream.%s 必须是可表示的非负毫秒数", budget.name))
+		}
+	}
 	if c.Upstream.MaxIdleConns < 0 {
 		errs = append(errs, errors.New("upstream.max_idle_conns 不能为负数"))
 	}
@@ -1966,7 +1982,7 @@ func (c *Config) Validate() error {
 	if c.Server.MaxRequestBodyBytes < 0 {
 		errs = append(errs, errors.New("server.max_request_body_bytes 不能为负数（0 = 未配置，由 M11 回落 8 MiB）"))
 	}
-	if len(c.Models) == 0 {
+	if len(c.Models) == 0 && !c.Server.AllowEmptyModels {
 		errs = append(errs, errors.New("至少需要配置一个模型（models）"))
 	}
 	if !c.Auth.AllowAnonymous && len(c.Auth.APIKeys) == 0 {

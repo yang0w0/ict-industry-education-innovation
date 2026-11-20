@@ -320,7 +320,7 @@ func TestCompleteReplayReadRevisionFence(t *testing.T) {
 					t.Fatalf("revision changed during Lookup: %+v %v", got, err)
 				}
 			case "exact_backfill":
-				if got, _ := o.exactGate(sem, LookupResult{Key: key}); got.Hit {
+				if got, _ := o.exactGate(context.Background(), sem, LookupResult{Key: key}); got.Hit {
 					t.Fatalf("revision changed during exact backfill: %+v", got)
 				}
 			case "join_stored":
@@ -329,7 +329,7 @@ func TestCompleteReplayReadRevisionFence(t *testing.T) {
 				}
 			case "prior_exact_hit":
 				o.ActivateModelVersion(in.Model, "new-revision")
-				if got, _ := o.exactGate(sem, LookupResult{Key: key, Hit: true, Entry: entry}); got.Hit {
+				if got, _ := o.exactGate(context.Background(), sem, LookupResult{Key: key, Hit: true, Entry: entry}); got.Hit {
 					t.Fatalf("old prior hit bypassed version fence: %+v", got)
 				}
 			}

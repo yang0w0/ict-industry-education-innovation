@@ -417,6 +417,29 @@ func (a AdmissionConfig) BudgetFor(instanceID string) AdmissionBudget {
 	return out
 }
 
+// requestLimits is the safety ceiling shared by selection and reservation.
+// A strict instance budget can raise the default ceiling. Smaller budgets
+// continue to be checked by admission itself, including its gate diagnostics.
+type requestLimits struct {
+	fallback  int64
+	overrides map[string]AdmissionBudget
+}
+
+func (c *Config) requestLimits() requestLimits {
+	limits := requestLimits{fallback: c.MaxConcurrencyPerInstance}
+	if c.UseAdmissionRequestLimit && c.Admission.Enabled && c.Admission.Fallback == AdmissionFallbackOff {
+		if limits.fallback <= 0 {
+			limits.fallback = defaultMaxConcurrencyPerInstance
+		}
+		limits.overrides = c.Admission.Overrides
+	}
+	return limits
+}
+
+func (l requestLimits) forInstance(instanceID string) int64 {
+	return max(l.fallback, l.overrides[instanceID].MaxInflightRequests)
+}
+
 // AdmissionDescription 返回一句话描述生效形态，供启动日志确认。
 //
 // 存在的理由与 PoolDescription / QueueDescription 相同：本项的参数分散在

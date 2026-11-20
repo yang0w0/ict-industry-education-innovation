@@ -22,7 +22,9 @@ package registry
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,11 +130,14 @@ type BackendMetrics struct {
 	// Δsum / Δcount 得到区间平均 TPOT（秒/token），再换算成毫秒。
 	//
 	// 来源：
-	//	vLLM      : vllm:time_per_output_token_seconds_sum / _count
+	//	vLLM      : vllm:inter_token_latency_seconds 或 vllm:time_per_output_token_seconds
 	//	llama.cpp : llamacpp:tokens_predicted_seconds_total / tokens_predicted_total
 	//	             （累计生成耗时 / 累计生成 Token 数）
 	TPOTSecondsSum  Optional[float64]
 	TPOTSampleCount Optional[int64]
+	// TPOTCounterFamily identifies the complete pair across scrapes.
+	// The empty string is the legacy cohort for callers without a discriminator.
+	TPOTCounterFamily string
 
 	// Source 记录这批数据由哪个 adapter 产出，便于诊断"为什么这个实例
 	// 永远没有 GPU 信号"这类问题。
@@ -436,13 +441,11 @@ type Signals struct {
 	// UpdatedAt 是信号最后更新时间，用于判断数据是否过期。
 	UpdatedAt time.Time
 
-	// tpotSecondsSum / tpotSampleCount / tpotBaselineVal 保存上一次有效采集的
-	// 累计值，用于计算区间增量。它们刻意不导出：对外契约是"区间平均 TPOT"
-	// （BackendTPOTMS），累计值只是算它的中间量，暴露出去会诱导调用方
-	// 自己做一遍增量计算，从而产生第二套口径。
-	tpotSecondsSum  float64
-	tpotSampleCount int64
-	tpotBaselineVal bool
+	// The last complete TPOT counter pair is used only for same-family deltas.
+	tpotSecondsSum    float64
+	tpotSampleCount   int64
+	tpotCounterFamily string
+	tpotBaselineVal   bool
 }
 
 // Instance 是一个后端实例的完整状态。
@@ -743,17 +746,11 @@ func (r *Registry) Instances(model string) []InstanceView {
 // AllInstances 返回全部实例的快照，供 /metrics 与调试接口使用。
 func (r *Registry) AllInstances() []InstanceView {
 	r.mu.RLock()
-	ids := make([]string, 0, len(r.byID))
-	for id := range r.byID {
-		ids = append(ids, id)
-	}
-	r.mu.RUnlock()
+	defer r.mu.RUnlock()
 
-	out := make([]InstanceView, 0, len(ids))
-	for _, id := range ids {
-		if in := r.Get(id); in != nil {
-			out = append(out, in.Snapshot())
-		}
+	out := make([]InstanceView, 0, len(r.byID))
+	for _, in := range r.byID {
+		out = append(out, in.Snapshot())
 	}
 	return out
 }
@@ -1201,13 +1198,14 @@ func (in *Instance) UpdateMetricsObserved(m BackendMetrics, scrape *CapacityScra
 		s.KVCacheUsageVal = false
 	}
 
-	// 后端 TPOT：两个累计量都有效且都未回退时才产生一次区间观测。
+	// 后端 TPOT：同一指标族的两个累计量均有效且未回退时才产生区间观测。
 	//
 	// 与前缀命中率一样，引擎重启会让累计计数器归零。此时若直接相减会得到
 	// 负增量，换算出荒谬的负 TPOT（表现为该实例"TPOT 最低"从而被优先选中）。
 	// 正确处理是把当前样本作为新基线，本轮不产生观测。
 	if m.TPOTSecondsSum.Valid && m.TPOTSampleCount.Valid {
 		if s.tpotBaselineVal &&
+			m.TPOTCounterFamily == s.tpotCounterFamily &&
 			m.TPOTSecondsSum.Value >= s.tpotSecondsSum &&
 			m.TPOTSampleCount.Value >= s.tpotSampleCount {
 			deltaCount := m.TPOTSampleCount.Value - s.tpotSampleCount
@@ -1225,6 +1223,7 @@ func (in *Instance) UpdateMetricsObserved(m BackendMetrics, scrape *CapacityScra
 		}
 		s.tpotSecondsSum = m.TPOTSecondsSum.Value
 		s.tpotSampleCount = m.TPOTSampleCount.Value
+		s.tpotCounterFamily = m.TPOTCounterFamily
 		s.tpotBaselineVal = true
 		valid++
 	} else {
@@ -1585,11 +1584,11 @@ func ParsePrometheusMetric(body string, metricName string, labelFilters map[stri
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		name, labels, value, ok := splitMetricLine(line)
+		name, labels, value, ok := splitMetricLine(line, false)
 		if !ok || name != metricName {
 			continue
 		}
-		if !labelsMatch(labels, labelFilters) {
+		if !labelsMatch(labels, labelFilters, false) {
 			continue
 		}
 		f, err := strconv.ParseFloat(value, 64)
@@ -1601,12 +1600,65 @@ func ParsePrometheusMetric(body string, metricName string, labelFilters map[stri
 	return 0, false
 }
 
+// ParsePrometheusMetricPair returns the unique complete pair with identical
+// full labels and finite values. An ambiguous or missing pair is invalid.
+func ParsePrometheusMetricPair(body, sumName, countName string, labelFilters map[string]string) (sum, count float64, ok bool) {
+	type metricPair struct {
+		sum, count Optional[float64]
+		duplicate  bool
+	}
+	pairs := make(map[string]metricPair)
+	for raw := range strings.SplitSeq(body, "\n") {
+		line := strings.TrimSpace(raw)
+		end := strings.IndexAny(line, "{ \t")
+		if end <= 0 || line[0] == '#' || (line[:end] != sumName && line[:end] != countName) {
+			continue
+		}
+		name, labels, rawValue, valid := splitMetricLine(line, true)
+		if !valid || !labelsMatch(labels, labelFilters, true) {
+			continue
+		}
+		value, err := strconv.ParseFloat(rawValue, 64)
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+			continue
+		}
+		var key strings.Builder
+		for _, label := range slices.Sorted(maps.Keys(labels)) {
+			key.WriteString(strconv.Quote(label))
+			key.WriteString(strconv.Quote(labels[label]))
+		}
+		labelSet := key.String()
+		pair := pairs[labelSet]
+		if name == sumName {
+			pair.duplicate = pair.duplicate || pair.sum.Valid
+			pair.sum = Some(value)
+		} else {
+			pair.duplicate = pair.duplicate || pair.count.Valid
+			pair.count = Some(value)
+		}
+		pairs[labelSet] = pair
+	}
+	for _, pair := range pairs {
+		if !pair.sum.Valid || !pair.count.Valid {
+			continue
+		}
+		if ok || pair.duplicate {
+			return 0, 0, false
+		}
+		sum, count, ok = pair.sum.Value, pair.count.Value, true
+	}
+	return sum, count, ok
+}
+
 // splitMetricLine 解析 "name{a="b",c="d"} 1.23" 形式的一行。
-func splitMetricLine(line string) (name string, labels map[string]string, value string, ok bool) {
+func splitMetricLine(line string, exactLabels bool) (name string, labels map[string]string, value string, ok bool) {
 	labels = map[string]string{}
 
 	// 分离指标名与标签段。
 	nameEnd := strings.IndexByte(line, '{')
+	if exactLabels && nameEnd >= 0 && strings.ContainsAny(line[:nameEnd], " \t") {
+		nameEnd = -1 // An exemplar can contain braces after an unlabeled sample.
+	}
 	if nameEnd < 0 {
 		// 无标签形式：name value
 		parts := strings.Fields(line)
@@ -1620,6 +1672,9 @@ func splitMetricLine(line string) (name string, labels map[string]string, value 
 	rest := line[nameEnd+1:]
 
 	closeIdx := strings.IndexByte(rest, '}')
+	if exactLabels {
+		closeIdx = metricLabelEnd(rest)
+	}
 	if closeIdx < 0 {
 		return "", nil, "", false
 	}
@@ -1638,11 +1693,17 @@ func splitMetricLine(line string) (name string, labels map[string]string, value 
 	for i < len(labelStr) {
 		eq := strings.IndexByte(labelStr[i:], '=')
 		if eq < 0 {
+			if exactLabels && strings.TrimSpace(labelStr[i:]) != "" {
+				return "", nil, "", false
+			}
 			break
 		}
 		eq += i
 		key := strings.TrimSpace(labelStr[i:eq])
 		if eq+1 >= len(labelStr) || labelStr[eq+1] != '"' {
+			if exactLabels {
+				return "", nil, "", false
+			}
 			break
 		}
 		j := eq + 2
@@ -1650,7 +1711,17 @@ func splitMetricLine(line string) (name string, labels map[string]string, value 
 		for j < len(labelStr) {
 			c := labelStr[j]
 			if c == '\\' && j+1 < len(labelStr) {
-				sb.WriteByte(labelStr[j+1])
+				escaped := labelStr[j+1]
+				if exactLabels {
+					switch escaped {
+					case 'n':
+						escaped = '\n'
+					case '\\', '"':
+					default:
+						return "", nil, "", false
+					}
+				}
+				sb.WriteByte(escaped)
 				j += 2
 				continue
 			}
@@ -1659,6 +1730,14 @@ func splitMetricLine(line string) (name string, labels map[string]string, value 
 			}
 			sb.WriteByte(c)
 			j++
+		}
+		if exactLabels {
+			if _, exists := labels[key]; exists || key == "" || j == len(labelStr) {
+				return "", nil, "", false
+			}
+			if rest := strings.TrimSpace(labelStr[j+1:]); rest != "" && rest[0] != ',' {
+				return "", nil, "", false
+			}
 		}
 		labels[key] = sb.String()
 		// 跳到下一个标签对的起点。
@@ -1674,10 +1753,29 @@ func splitMetricLine(line string) (name string, labels map[string]string, value 
 	return name, labels, value, true
 }
 
+func metricLabelEnd(s string) int {
+	quoted := false
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '"':
+			quoted = !quoted
+		case '\\':
+			if quoted {
+				i++
+			}
+		case '}':
+			if !quoted {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 // labelsMatch 判断解析出的标签是否包含全部期望的过滤条件。
-func labelsMatch(labels, filters map[string]string) bool {
+func labelsMatch(labels, filters map[string]string, exactLabels bool) bool {
 	for k, want := range filters {
-		if labels[k] != want {
+		if got, present := labels[k]; got != want || (exactLabels && !present) {
 			return false
 		}
 	}

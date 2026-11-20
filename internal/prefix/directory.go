@@ -31,6 +31,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -311,6 +312,7 @@ func (d *Directory) publishAsync(s SharedStore, prefixHash, instanceID string, a
 }
 
 // SyncFromShared 从共享存储拉取其他副本观察到的亲和记录并合并到本地。
+// 扫描覆盖不完整时仍保留已成功读取的记录，并同时返回合并数和扫描错误。
 //
 // 合并规则：**取每个 (前缀, 实例) 对中更新的时间**。
 //
@@ -324,7 +326,9 @@ func (d *Directory) SyncFromShared(ctx context.Context) (int, error) {
 	remote, err := d.shared.Snapshot(ctx)
 	if err != nil {
 		d.sharedErrors.Add(1)
-		return 0, err
+		if !errors.Is(err, ErrSharedScanIncomplete) {
+			return 0, err
+		}
 	}
 
 	merged := 0
@@ -370,7 +374,7 @@ func (d *Directory) SyncFromShared(ctx context.Context) (int, error) {
 	if merged > 0 {
 		d.sharedMerge.Add(int64(merged))
 	}
-	return merged, nil
+	return merged, err
 }
 
 // RunSharedSync 周期性从共享存储同步，直到 ctx 结束。
@@ -575,22 +579,9 @@ func (d *Directory) Clear() {
 // 生产语义，而"整体清空"是实验/运维工具的需求，不该污染生产接口。
 func clearShared(ctx context.Context, s SharedStore) error {
 	if rs, ok := s.(*redisShared); ok {
-		var cursor uint64
-		for i := 0; i < 200; i++ {
-			keys, next, err := rs.client.Scan(ctx, cursor, rs.keyPrefix+"*", 200).Result()
-			if err != nil {
-				return err
-			}
-			if len(keys) > 0 {
-				if err := rs.client.Del(ctx, keys...).Err(); err != nil {
-					return err
-				}
-			}
-			cursor = next
-			if cursor == 0 {
-				break
-			}
-		}
+		return rs.scanKeys(ctx, func(keys []string) error {
+			return rs.client.Del(ctx, keys...).Err()
+		})
 	}
 	return nil
 }

@@ -49,6 +49,11 @@ const closureDone = "data: [DONE]\n\n"
 
 func closureServer(t *testing.T, origin http.Handler, semanticHit bool) (*Server, *httptest.Server) {
 	t.Helper()
+	return completionFixtureServer(t, origin, semanticHit, true)
+}
+
+func completionFixtureServer(t *testing.T, origin http.Handler, semanticHit, answerGuard bool) (*Server, *httptest.Server) {
+	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// net/http starts its disconnect watcher after the request body is
 		// consumed. Match a real inference endpoint before awaiting cancellation.
@@ -58,7 +63,7 @@ func closureServer(t *testing.T, origin http.Handler, semanticHit bool) (*Server
 	}))
 	t.Cleanup(upstream.Close)
 	s, _, release, _ := overlapFixture(t, closureHTTPAdapter{backend.NewHTTPAdapterWithTimeout(time.Second), upstream.URL}, false, semanticHit, func(opts *cache.Options) {
-		opts.Semantic.AnswerGuard = cache.SemanticAnswerGuardOptions{Enabled: true, MaxAnswerBytes: 4096}
+		opts.Semantic.AnswerGuard = cache.SemanticAnswerGuardOptions{Enabled: answerGuard, MaxAnswerBytes: 4096}
 		opts.Semantic.ContextWindowTokens, opts.Semantic.ChunkTokens = 32768, 2048
 		opts.Semantic.Score.Threshold, opts.Semantic.Score.Margin = .7, .06
 	})
@@ -345,13 +350,22 @@ func TestAnswerClosureCancellation(t *testing.T) {
 }
 
 func TestAnswerClosureCompleteReplayWaiter(t *testing.T) {
+	testCompletionReplayWaiter(t, true)
+}
+
+func TestDefaultCompletionDoesNotPublishIncompleteReplayToWaiter(t *testing.T) {
+	testCompletionReplayWaiter(t, false)
+}
+
+func testCompletionReplayWaiter(t *testing.T, answerGuard bool) {
+	t.Helper()
 	for _, stream := range []bool{false, true} {
 		for _, valid := range []bool{false, true} {
 			t.Run(fmt.Sprintf("stream=%v/valid=%v", stream, valid), func(t *testing.T) {
 				entered, release := make(chan struct{}), make(chan struct{})
 				var releaseOnce sync.Once
 				releaseOrigin := func() { releaseOnce.Do(func() { close(release) }) }
-				s, gateway := closureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				s, gateway := completionFixtureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					close(entered)
 					select {
 					case <-release:
@@ -367,13 +381,17 @@ func TestAnswerClosureCompleteReplayWaiter(t *testing.T) {
 						fmt.Fprint(w, closureDone)
 					} else {
 						w.Header().Set("Content-Type", "application/json")
-						answer := closureAnswer
+						answer, finish := closureAnswer, "stop"
 						if !valid {
-							answer = "面积为 2908 平方厘米。"
+							if answerGuard {
+								answer = "面积为 2908 平方厘米。"
+							} else {
+								finish = "length"
+							}
 						}
-						fmt.Fprint(w, closureJSON(answer, "stop"))
+						fmt.Fprint(w, closureJSON(answer, finish))
 					}
-				}), false)
+				}), false, answerGuard)
 				t.Cleanup(releaseOrigin)
 				body, _ := json.Marshal(map[string]any{"model": "m1", "messages": []map[string]string{{"role": "user", "content": closureQuestion}}, "temperature": 0, "max_tokens": 128, "stream": stream})
 				var parsed chatRequest

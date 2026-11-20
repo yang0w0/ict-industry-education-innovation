@@ -92,9 +92,8 @@ type Orchestrator struct {
 // remotePollInterval 取 25ms：比一次 Redis GET 的往返（亚毫秒级）大得多，
 // 又远小于一次推理（几百毫秒），因此既不会打满 Redis，也不会多等太久。
 //
-// remoteWaitTimeout 取 30 秒：必须**显著小于**典型推理时长加上租约，
-// 否则等待者会在leader明显已经失败的情况下还继续等。超时后自行执行，
-// 因此这个值偏大只是浪费一点等待，偏小则会降低合并率——取 30 秒是折中。
+// remoteWaitTimeout 是远端租约仍存续或未知时的等待上限。租约消失后
+// 立即复检精确缓存并决定是否回源，不等待租约的原定 TTL。
 const (
 	remotePollInterval = 25 * time.Millisecond
 	remoteWaitTimeout  = 30 * time.Second
@@ -233,9 +232,12 @@ func New(opts Options) (*Orchestrator, error) {
 	// 内存驱动的 L2 每个副本各存各的，"分布式锁"放上去也不会被别的副本看到，
 	// 启用它只会白白增加一次无意义的本地锁操作。因此这里按驱动自动判定，
 	// 不额外暴露一个"要不要跨副本"的开关——多一个开关就多一种配错的方式。
-	if rs, ok := l2.(*redisStore); ok && !opts.ReadOnly {
-		o.crossReplica = true
-		o.lock = newRedisLock(rs.Client(), DefaultRedisKeyPrefix, opts.LockTTL)
+	if rs, ok := l2.(*redisStore); ok {
+		o.flight.cancellableKeys = true
+		if !opts.ReadOnly {
+			o.crossReplica = true
+			o.lock = newRedisLock(rs.Client(), DefaultRedisKeyPrefix, opts.LockTTL)
+		}
 	}
 
 	return o, nil
@@ -576,6 +578,12 @@ type LookupResult struct {
 // 让调用方在未命中路径上能直接复用这些信息去写缓存与记日志，
 // 避免重复计算键与重复做门控判定。
 func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, error) {
+	return o.LookupContext(context.Background(), in, check)
+}
+
+// LookupContext uses the caller's cancellation and remaining budget for cache
+// reads. A failed lookup still returns the normal key and cache policy.
+func (o *Orchestrator) LookupContext(ctx context.Context, in KeyInput, check CheckInput) (LookupResult, error) {
 	if o == nil || !o.policy.Enabled {
 		return LookupResult{Cacheable: false, Decision: Decision{Reason: "缓存未启用"}, Input: in}, nil
 	}
@@ -616,7 +624,7 @@ func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, erro
 		o.admission.Increment(storeKey)
 	}
 	for i, layer := range []Store{o.l1, o.l2} {
-		if e, ok := layer.Get(storeKey); ok {
+		if e, ok := readCacheStore(ctx, layer, storeKey); ok {
 			replay := SemanticInputFromKeyInput(in)
 			if !o.completeReplayAllowed(key, &replay, e) {
 				continue
@@ -627,7 +635,7 @@ func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, erro
 				// 候选已达到最低频率，且不低于当前 LRU 尾部候选。
 				_ = o.admitL1(key, e)
 			}
-			if !o.isCurrentVersion(key) {
+			if ctx.Err() != nil || !o.isCurrentVersion(key) {
 				continue
 			}
 			o.hits.Add(1)
@@ -685,7 +693,7 @@ func (o *Orchestrator) LookupSemantic(ctx context.Context, in SemanticInput, exa
 	if len(exact) > 0 {
 		prior = exact[0]
 	}
-	if promoted, ok := o.exactGate(in, prior); ok {
+	if promoted, ok := o.exactGate(ctx, in, prior); ok {
 		if promoted.Hit {
 			in.Diagnostic.Add("entry", map[string]any{"l3_executed": false, "reason": "exact_backfill", "exact_layer": promoted.Layer})
 			in.Diagnostic.Add("final", map[string]any{"outcome": "HIT", "reason": "exact_backfill"})
@@ -704,7 +712,10 @@ func (o *Orchestrator) LookupSemantic(ctx context.Context, in SemanticInput, exa
 
 // exactGate 复检精确层。返回 ok=true 表示本次调用已经在精确层得到结论，
 // **不得**再进入 L3。
-func (o *Orchestrator) exactGate(in SemanticInput, exact LookupResult) (SemanticLookupResult, bool) {
+func (o *Orchestrator) exactGate(ctx context.Context, in SemanticInput, exact LookupResult) (SemanticLookupResult, bool) {
+	if ctx.Err() != nil {
+		return SemanticLookupResult{}, false
+	}
 	key := exact.Key
 	if key.Hash == "" {
 		// 调用方没带键（例如离线验收直接构造 SemanticInput）：由 in 重建。
@@ -721,14 +732,14 @@ func (o *Orchestrator) exactGate(in SemanticInput, exact LookupResult) (Semantic
 		return SemanticLookupResult{Promoted: false, Stage1: "version_fence"}, true
 	}
 	if exact.Hit {
-		if !o.completeReplayAllowed(key, &in, exact.Entry) {
+		if !o.completeReplayAllowed(key, &in, exact.Entry) || ctx.Err() != nil {
 			return SemanticLookupResult{}, false
 		}
 		return SemanticLookupResult{Hit: true, Entry: exact.Entry, Layer: exact.Layer, Promoted: true}, true
 	}
 	storeKey := key.String()
 	for i, layer := range []Store{o.l1, o.l2} {
-		if e, ok := layer.Get(storeKey); ok {
+		if e, ok := readCacheStore(ctx, layer, storeKey); ok {
 			if !o.completeReplayAllowed(key, &in, e) {
 				continue
 			}
@@ -738,6 +749,9 @@ func (o *Orchestrator) exactGate(in SemanticInput, exact LookupResult) (Semantic
 			if !o.isCurrentVersion(key) {
 				return SemanticLookupResult{Stage1: "version_fence"}, true
 			}
+			if ctx.Err() != nil {
+				return SemanticLookupResult{}, false
+			}
 			o.exactBackfillHits.Add(1)
 			o.layerHits[i].Add(1)
 			o.hits.Add(1)
@@ -745,6 +759,17 @@ func (o *Orchestrator) exactGate(in SemanticInput, exact LookupResult) (Semantic
 		}
 	}
 	return SemanticLookupResult{}, false
+}
+
+func readCacheStore(ctx context.Context, store Store, key string) (*Entry, bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	if rs, ok := store.(*redisStore); ok {
+		return rs.getContext(ctx, key)
+	}
+	entry, ok := store.Get(key)
+	return entry, ok && ctx.Err() == nil
 }
 
 // buildKeyFromSemantic 由 L3 的输入重建精确缓存键。
@@ -957,8 +982,9 @@ type JoinHandle struct {
 	// 不释放的后果很具体：该 key 在租约到期前（默认 60 秒）无人能再成为
 	// leader，如果 leader 是在 Complete 之后忘记释放，那么**同一个键在
 	// 整整一个租约期内都无法被重新计算**——缓存淘汰后重新计算会被卡住。
-	lockKey   string
-	lockToken string
+	lockKey      string
+	lockToken    string
+	lockOwnerCtx context.Context
 }
 
 // claimFinish 原子地声明"本次调用负责收尾"。
@@ -1042,6 +1068,9 @@ func (o *Orchestrator) join(
 	if o == nil || !o.policy.Enabled || !cacheable {
 		return JoinResult{Status: JoinNotApplicable}, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return JoinResult{Status: JoinNotApplicable, Err: err}, nil
+	}
 	replay, ok := o.joinReplayInput(key, input)
 	if !ok || !o.isCurrentVersion(key) {
 		return JoinResult{Status: JoinNotApplicable}, nil
@@ -1059,7 +1088,10 @@ func (o *Orchestrator) join(
 	// Serialize only the same key while rechecking storage and installing a
 	// leader. This closes Lookup→Join without holding the global flight mutex
 	// across Redis or cache I/O.
-	unlockKey := o.flight.lockKey(storeKey)
+	unlockKey, err := o.flight.lockKeyContext(ctx, storeKey)
+	if err != nil {
+		return JoinResult{Status: JoinNotApplicable, Err: err}, nil
+	}
 	defer unlockKey()
 	o.flight.mu.Lock()
 	c = o.flight.calls[storeKey]
@@ -1068,16 +1100,13 @@ func (o *Orchestrator) join(
 		unlockKey()
 		return o.followCall(ctx, key, replay, c, liveOpts), nil
 	}
-	if entry, layer, ok := o.lookupExactQuiet(key, replay); ok {
+	if entry, layer, ok := o.lookupExactQuiet(ctx, key, replay); ok {
 		return o.storedJoinResult(key, entry, layer), nil
 	}
-	// **必须先解锁再去做跨副本操作。**
-	//
-	// 这里踩过一个严重的坑：跨副等待最长 30 秒，而它一度是在持有
-	// o.flight.mu 的情况下执行的——于是任何一个键的等待都会把整个
-	// flight 表锁住，所有其它请求的 Join 全部阻塞。测试里表现为
-	// 整个测试挂死，生产上则是网关整体停摆。
-	// 锁的粒度必须只覆盖"读写 flight 表"这一小段。
+	if err := ctx.Err(); err != nil {
+		return JoinResult{Status: JoinNotApplicable, Err: err}, nil
+	}
+	// 跨副本 I/O 只持同键锁，其它键仍可并行。
 	// 本地没有进行中的调用。先尝试获取**跨副本**的领导权。
 	//
 	// 为什么需要这一步：进程内合并只能管住本副本。N 个副本同时收到同一个
@@ -1088,14 +1117,26 @@ func (o *Orchestrator) join(
 	// 写进 L2 即可，这比自己再算一遍便宜得多。
 	if o.lock != nil && o.crossReplica {
 		token := newLockToken()
-		lockCtx, cancelLock := context.WithTimeout(context.Background(), 800*time.Millisecond)
-		acquired, lerr := o.lock.Acquire(lockCtx, storeKey, token)
-		cancelLock()
+		acquired, lerr := o.acquireReplicaLock(ctx, storeKey, token)
+		handedOff := false
+		defer func() {
+			if !acquired || handedOff {
+				return
+			}
+			if ctx.Err() != nil {
+				o.releaseCanceledReplicaLock(storeKey, token)
+				return
+			}
+			o.releaseReplicaLock(storeKey, token)
+		}()
+		if err := ctx.Err(); err != nil {
+			return JoinResult{Status: JoinNotApplicable, Err: err}, nil
+		}
 		if lerr != nil {
 			// 失败开放：锁服务有问题时退化成本地合并，绝不让加锁本身成为故障点。
 			o.lockErrors.Add(1)
 		}
-		if !acquired {
+		if !acquired && lerr == nil {
 			// 别的副本在算 —— 等它把结果写进 L2。
 			e, ok, timedOut := o.waitForRemote(ctx, key, replay)
 			if ok {
@@ -1105,28 +1146,27 @@ func (o *Orchestrator) join(
 				o.crossReplicaMerged.Add(1)
 				return JoinResult{Status: JoinWaiter, Entry: e}, nil
 			}
-			// 等待超时：可能对方失败或崩了（租约会自动过期）。
-			// 此时按"无锁"继续，自己算一遍——宁可重复一次算力，
-			// 也不能让请求因为别人出事而失败。
+			// 等待结束后复检精确缓存。成功写入可能发生在上一轮
+			// 读结果和确认租约释放之间。
 			if timedOut {
 				o.crossReplicaTimeouts.Add(1)
 			}
 		}
 
 		// 成为 leader。释放锁的责任交给 JoinHandle。
-		if entry, layer, ok := o.lookupExactQuiet(key, replay); ok {
-			_ = o.lock.Release(context.Background(), storeKey, token)
+		if entry, layer, ok := o.lookupExactQuiet(ctx, key, replay); ok {
 			return o.storedJoinResult(key, entry, layer), nil
 		}
+		if err := ctx.Err(); err != nil {
+			return JoinResult{Status: JoinNotApplicable, Err: err}, nil
+		}
 		if !o.isCurrentVersion(key) {
-			_ = o.lock.Release(context.Background(), storeKey, token)
 			return JoinResult{Status: JoinNotApplicable}, nil
 		}
 		o.flight.mu.Lock()
 		if _, exists := o.flight.calls[storeKey]; exists {
 			// 极小概率的本地竞态：等待期间本副本已有同 key 的 leader。
 			o.flight.mu.Unlock()
-			_ = o.lock.Release(context.Background(), storeKey, token)
 			return JoinResult{Status: JoinNotApplicable}, nil
 		}
 		c := &call{done: make(chan struct{}), startedAt: time.Now()}
@@ -1135,6 +1175,15 @@ func (o *Orchestrator) join(
 		o.flight.calls[storeKey] = c
 		o.flight.mu.Unlock()
 
+		lockKey := ""
+		var lockOwnerCtx context.Context
+		if acquired {
+			lockKey, handedOff = storeKey, true
+			lockOwnerCtx = ctx
+			if c.live != nil {
+				lockOwnerCtx = c.live.ctx
+			}
+		}
 		return JoinResult{
 			Status:       JoinLeader,
 			DeliveryMode: deliveryMode(liveOpts, sub),
@@ -1143,8 +1192,9 @@ func (o *Orchestrator) join(
 				key:          key,
 				storeKey:     storeKey,
 				done:         c.done,
-				lockKey:      storeKey,
+				lockKey:      lockKey,
 				lockToken:    token,
+				lockOwnerCtx: lockOwnerCtx,
 			},
 			Subscription: sub,
 		}, nil
@@ -1216,9 +1266,10 @@ func deliveryMode(opts *FanoutOptions, sub *LiveSubscription) string {
 
 // Complete-result reads share answer and current-version policy. An invalid
 // L1 candidate must not hide a compatible L2 backfill.
-func (o *Orchestrator) lookupExactQuiet(key Key, in *SemanticInput) (*Entry, string, bool) {
+func (o *Orchestrator) lookupExactQuiet(ctx context.Context, key Key, in *SemanticInput) (*Entry, string, bool) {
+	storeKey := key.String()
 	for i, layer := range []Store{o.l1, o.l2} {
-		if e, ok := layer.Get(key.String()); ok && o.completeReplayAllowed(key, in, e) {
+		if e, ok := readCacheStore(ctx, layer, storeKey); ok && o.completeReplayAllowed(key, in, e) && ctx.Err() == nil {
 			if i == 0 {
 				return e, "L1", true
 			}
@@ -1229,6 +1280,9 @@ func (o *Orchestrator) lookupExactQuiet(key Key, in *SemanticInput) (*Entry, str
 }
 
 func (o *Orchestrator) followCall(ctx context.Context, key Key, in *SemanticInput, c *call, liveOpts *FanoutOptions) JoinResult {
+	if err := ctx.Err(); err != nil {
+		return JoinResult{Status: JoinNotApplicable, Err: err}
+	}
 	if !o.isCurrentVersion(key) {
 		return JoinResult{Status: JoinNotApplicable}
 	}
@@ -1272,47 +1326,54 @@ func (o *Orchestrator) followComplete(ctx context.Context, key Key, in *Semantic
 	}
 }
 
-// waitForRemote 轮询 L2，等待另一个副本把结果写进来。
-//
-// 轮询而不是订阅（Pub/Sub）的理由：
-//
-//	Pub/Sub 需要额外的连接与订阅管理，且在"结果其实已经写好、只是通知丢了"
-//	的情况下会白白多等一个超时。而 L2 本身就是结果的权威位置——
-//	直接轮询它，语义最简单、不会漏、也不会重复。
-//	代价是几次 Redis GET，相对于一次几百毫秒的推理可以忽略。
-//
-// 用 getQuiet 读取：轮询未命中不是"缓存没命中"这个业务事实，
-// 把它计入 miss 会系统性拉低命中率指标。
+// waitForRemote 轮询 L2 和 Redis 租约。轮询不计入缓存命中率。
+// 观察到租约已结束后，由 Join 复检精确缓存再决定是否回源。
 func (o *Orchestrator) waitForRemote(ctx context.Context, key Key, in *SemanticInput) (*Entry, bool, bool) {
-	deadline := time.Now().Add(remoteWaitTimeout)
+	waitCtx, cancel := context.WithTimeout(ctx, remoteWaitTimeout)
+	defer cancel()
 	// 首次立即查一次：另一个副本可能已经写完了，不必白等一个间隔。
 	ticker := time.NewTicker(remotePollInterval)
 	defer ticker.Stop()
 
-	lookup := func() (*Entry, bool) {
-		if q, ok := o.l2.(rawGetter); ok {
-			return q.getQuiet(key.String())
+	storeKey := key.String()
+	leaseKey := ""
+	if lock, ok := o.lock.(*redisLock); ok {
+		leaseKey = lock.redisKey(storeKey)
+	}
+	lookup := func() (entry *Entry, found, leaseGone bool) {
+		if rs, ok := o.l2.(*redisStore); ok {
+			result := rs.get(waitCtx, storeKey, leaseKey)
+			return result.entry, result.entry != nil, result.leaseGone
 		}
-		return o.l2.Get(key.String())
+		if q, ok := o.l2.(rawGetter); ok {
+			entry, found = q.getQuiet(storeKey)
+		} else {
+			entry, found = readCacheStore(waitCtx, o.l2, storeKey)
+		}
+		return entry, found, false
 	}
 
 	for {
-		if ctx.Err() != nil || !o.isCurrentVersion(key) {
+		if !o.isCurrentVersion(key) {
 			return nil, false, false
 		}
-		if e, ok := lookup(); ok {
-			if ctx.Err() == nil && o.completeReplayAllowed(key, in, e) {
+		if waitCtx.Err() != nil {
+			return nil, false, ctx.Err() == nil
+		}
+		e, found, leaseGone := lookup()
+		if found {
+			if o.completeReplayAllowed(key, in, e) && waitCtx.Err() == nil {
 				return e, true, false
 			}
 			return nil, false, false
 		}
+		if leaseGone {
+			return nil, false, false
+		}
 		select {
 		case <-ticker.C:
-			if time.Now().After(deadline) {
-				return nil, false, true
-			}
-		case <-ctx.Done():
-			return nil, false, false
+		case <-waitCtx.Done():
+			return nil, false, ctx.Err() == nil && o.isCurrentVersion(key)
 		}
 	}
 }
@@ -1357,7 +1418,7 @@ func (h *JoinHandle) Complete(value []byte, contentType string, bypassOnly bool)
 	}
 	o.flight.mu.Unlock()
 
-	h.releaseLock()
+	h.releaseLock(false)
 }
 
 // CompleteUncacheable ends a fully delivered live stream without creating a
@@ -1372,17 +1433,7 @@ func (h *JoinHandle) CompleteUncacheable(err error) {
 	o := h.orchestrator
 	unlockKey := o.flight.lockKey(h.storeKey)
 	defer unlockKey()
-	o.flight.mu.Lock()
-	if c, ok := o.flight.calls[h.storeKey]; ok {
-		c.err = err
-		if c.live != nil {
-			c.live.finish(nil)
-		}
-		delete(o.flight.calls, h.storeKey)
-		close(c.done)
-	}
-	o.flight.mu.Unlock()
-	h.releaseLock()
+	h.releaseLock(h.finishWithoutEntry(err, nil))
 }
 
 // Fail 由 leader 在失败时调用：不写缓存，但必须唤醒等待者。
@@ -1395,22 +1446,31 @@ func (h *JoinHandle) Fail(err error) {
 		return
 	}
 
+	canceled := h.finishWithoutEntry(err, err)
+	if err != nil {
+		tracef("join: leader 失败 key=%s err=%v", h.storeKey, err)
+	}
+	h.releaseLock(canceled)
+}
+
+func (h *JoinHandle) finishWithoutEntry(err, liveErr error) bool {
 	o := h.orchestrator
+	var live, canceled bool
 	o.flight.mu.Lock()
 	if c, ok := o.flight.calls[h.storeKey]; ok {
 		c.err = err
 		if c.live != nil {
-			c.live.finish(err)
+			live = true
+			canceled = c.live.finish(liveErr)
 		}
 		delete(o.flight.calls, h.storeKey)
 		close(c.done)
 	}
 	o.flight.mu.Unlock()
-
-	if err != nil {
-		tracef("join: leader 失败 key=%s err=%v", h.storeKey, err)
+	if live {
+		return canceled
 	}
-	h.releaseLock()
+	return h.lockOwnerCtx != nil && h.lockOwnerCtx.Err() != nil
 }
 
 // CancelFlights cancels all active live generations during gateway shutdown.
@@ -1433,15 +1493,15 @@ func (o *Orchestrator) CancelFlights() {
 //
 // 无论成功还是失败都必须释放：失败时若不释放，其他副本只能等租约自然过期，
 // 这段时间里同一个键会被**反复重复计算**（每个副本都等不到结果又拿不到锁）。
-func (h *JoinHandle) releaseLock() {
+func (h *JoinHandle) releaseLock(canceled bool) {
 	if h == nil || h.lockKey == "" || h.orchestrator == nil || h.orchestrator.lock == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
-	defer cancel()
-	if err := h.orchestrator.lock.Release(ctx, h.lockKey, h.lockToken); err != nil {
-		h.orchestrator.lockErrors.Add(1)
+	if canceled {
+		h.orchestrator.releaseCanceledReplicaLock(h.lockKey, h.lockToken)
+		return
 	}
+	h.orchestrator.releaseReplicaLock(h.lockKey, h.lockToken)
 }
 
 // InFlight 返回当前进行中的合并调用数，供调试接口使用。
@@ -1466,12 +1526,15 @@ func (o *Orchestrator) GetOrCompute(
 	check CheckInput,
 	compute func(ctx context.Context) ([]byte, string, error),
 ) (result LookupResult, shared bool, err error) {
-	lookup, err := o.Lookup(in, check)
+	lookup, err := o.LookupContext(ctx, in, check)
 	if err != nil {
 		return LookupResult{}, false, err
 	}
 	if lookup.Hit || !lookup.Cacheable {
 		return lookup, false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return lookup, false, err
 	}
 
 	joined, jerr := o.Join(ctx, lookup.Key, lookup.Cacheable, lookup.Input)
@@ -1489,6 +1552,9 @@ func (o *Orchestrator) GetOrCompute(
 		}
 		return lookup, false, nil
 	case JoinNotApplicable:
+		if err := ctx.Err(); err != nil {
+			return lookup, false, err
+		}
 		// 并入失败（例如 leader 出错）：本次自行计算。
 		value, contentType, cerr := compute(ctx)
 		if cerr != nil {

@@ -1386,7 +1386,7 @@ func (s *Scheduler) controlObserveWithKnee(
 	// With bounded gateway waiting, learn from completed upstream requests.
 	// Dedicated tail/amplification guards retain their existing policy.
 	if queueAdaptiveEnabled(cfg) {
-		hardCap := int64(cfg.MaxConcurrencyPerInstance)
+		hardCap := cfg.requestLimits().forInstance(v.ID)
 		if limit := cfg.Admission.BudgetFor(v.ID).MaxInflightRequests; limit > 0 && (hardCap <= 0 || limit < hardCap) {
 			hardCap = limit
 		}

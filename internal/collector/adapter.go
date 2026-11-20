@@ -130,16 +130,18 @@ func (a VLLMAdapter) Scrape(_ context.Context, inst registry.InstanceView, body 
 		}
 	}
 
-	// 后端 TPOT：time_per_output_token_seconds 直方图的累计和与样本数。
-	//
-	// 只接受**成对**读数：单独的 _sum 或 _count 都换算不出每 Token 耗时。
-	// 区间增量由 M4 在连续两次有效采集之间计算（累计值本身没有时间维度，
-	// 且引擎重启会归零）。
-	if sum, ok := registry.ParsePrometheusMetric(body, "vllm:time_per_output_token_seconds_sum", filters); ok {
-		if cnt, cntOK := registry.ParsePrometheusMetric(body, "vllm:time_per_output_token_seconds_count", filters); cntOK && sum >= 0 && countMetric(cnt).Valid {
-			out.TPOTSecondsSum = registry.Some(sum)
-			out.TPOTSampleCount = countMetric(cnt)
+	// vLLM 0.19.1 exposes inter-token latency. Older exporters use the deprecated name.
+	// M4 uses the chosen family to keep each interval calculation on one counter baseline.
+	for _, family := range []string{"vllm:inter_token_latency_seconds", "vllm:time_per_output_token_seconds"} {
+		sum, count, ok := registry.ParsePrometheusMetricPair(body, family+"_sum", family+"_count", filters)
+		samples := countMetric(count)
+		if !ok || sum < 0 || !samples.Valid {
+			continue
 		}
+		out.TPOTSecondsSum = registry.Some(sum)
+		out.TPOTSampleCount = samples
+		out.TPOTCounterFamily = family
+		break
 	}
 
 	// 前缀缓存命中与查询 token 的累计数（同源计数器）。
@@ -311,7 +313,7 @@ func (a LlamaCppAdapter) Scrape(_ context.Context, _ registry.InstanceView, body
 //  3. 纯文本：nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader 的输出
 //     （例如 "25 %" 或 "25"）
 type NVMLSidecarAdapter struct {
-	// Base 是负责解析主指标端点的 adapter。其 GPUUsage 若已有效则优先保留。
+	// Base 负责解析主指标端点。配置了 sidecar 时，GPUUsage 由 sidecar 提供。
 	Base MetricsAdapter
 	// URLFor 返回某实例对应的 sidecar 地址；返回空串表示该实例没有 sidecar。
 	URLFor func(inst registry.InstanceView) string
@@ -343,19 +345,19 @@ func (a NVMLSidecarAdapter) Scrape(ctx context.Context, inst registry.InstanceVi
 
 	gpu, err := a.scrapeGPU(ctx, url)
 	if err != nil {
-		// sidecar 失败不应让整个采集失败：基础字段仍然可用。
-		// 返回 baseErr（可能为 nil），GPU 保持"未知"。
+		// 主指标仍可发布。KV 占用单独保留在 KVCacheUsage，GPU 利用率未知。
+		out.GPUUsage = registry.None[float64]()
+		if hasAnyField(out) {
+			return out, nil
+		}
 		if baseErr != nil {
 			return out, baseErr
 		}
-		return out, nil
+		return out, fmt.Errorf("sidecar 与基础指标均无有效字段")
 	}
 	// sidecar 的 GPU 读数覆盖基础 adapter 的近似值（KV 占用率）——
 	// 真实利用率比"KV 占用"更直接地回答"这块卡还有多少余量"。
 	out.GPUUsage = registry.Some(gpu)
-	if !hasAnyField(out) {
-		return out, fmt.Errorf("sidecar 与基础指标均无有效字段")
-	}
 	return out, nil
 }
 

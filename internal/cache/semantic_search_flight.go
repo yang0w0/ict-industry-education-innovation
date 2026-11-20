@@ -40,6 +40,16 @@ type semanticSearchFlight struct {
 	refreshed       bool
 }
 
+// The result can fail many lookups while representing only one dependency
+// outcome. A live waiter owns the breaker vote after its budget check.
+type semanticSharedSearchError struct {
+	cause       error
+	breakerVote sync.Once
+}
+
+func (e *semanticSharedSearchError) Error() string { return e.cause.Error() }
+func (e *semanticSharedSearchError) Unwrap() error { return e.cause }
+
 var errSemanticSearchRefresh = errors.New("semantic search metadata refreshed")
 
 func (f *semanticSearchFlights) resetEpoch() uint64 {
@@ -215,8 +225,9 @@ func (f *semanticSearchFlights) work(ctx context.Context, store *qdrantSemanticS
 	delete(f.retired, call)
 	if err == nil {
 		call.result = result
+	} else {
+		call.err = &semanticSharedSearchError{cause: err}
 	}
-	call.err = err
 	close(call.done)
 }
 

@@ -104,7 +104,7 @@ Mock 梯度证据 `tail-attribution-gradient-20261029`：配置 `max_wait_ms=200
 | `-listen` | 空 | 覆盖配置中的监听地址，例如 `127.0.0.1:8080` |
 | `-routing` | `dynamic` | `dynamic`（两阶段动态调度）或 `round_robin`（P0 加权轮询基线） |
 | `-version` | `false` | 打印版本号后退出 |
-| `-check-config` | `false` | 仅校验配置文件后退出（退出码 0 表示通过） |
+| `-check-config` | `false` | 校验配置文件和启动覆盖后退出。通过时输出生效的监听地址、CLI 调度模式及实际策略。退出码 0 表示通过 |
 | `-mutex-profile-fraction` | `0` | 运行时互斥锁采样；0 关闭，正数传给 `runtime.SetMutexProfileFraction`。仅本地受控诊断时启用，原始 profile 由管理密钥保护的 `/debug/pprof/mutex` 导出 |
 | `-block-profile-rate` | `0` | 阻塞采样间隔（纳秒）；0 关闭，正数传给 `runtime.SetBlockProfileRate`。仅本地受控诊断时启用，原始 profile 由管理密钥保护的 `/debug/pprof/block` 导出 |
 | `-semantic-shutdown-drain` | `0` | 实验性语义维护关闭排空总预算；接受 `0` 或 `(0, 8s]`（例如 `8s`），负数或超过 8s 启动即拒绝。0 保留原关闭路径，显式正值的时序与确认见下方退出契约 |
@@ -129,19 +129,21 @@ CPU profile 可在受控采样期间从管理密钥保护的 `/debug/pprof/profi
 
 **启动时会把解析后的配置绝对路径打印到 stderr**，便于排查「改的配置没生效」这类问题。
 
+预检和普通启动共用 `-routing` 与 `-listen` 的解析校验。预检检查 TCP 地址的主机与端口格式、端口取值及采样参数。绑定端口和连接推理服务发生在实际启动。
+
 ### 启动顺序（顺序本身是契约）
 
 ```text
 1. 解析配置绝对路径          → 失败即退出（退出码 1）
 2. config.Load(path)         → 失败即退出
-3. -check-config 提前返回
+3. 校验并应用 CLI 启动覆盖 → -check-config 输出生效值并返回
 4. 构造 accesslog.Logger
 5. 构造 backend.Adapter（带上游响应头超时）
 6. api.New(cfg, logger, adapter, selector)
 7. handler.SetConfigPath(path)
 8. 建立根 context（signal.NotifyContext：SIGINT / SIGTERM）
 9. 按 -routing 分支装配：
-     dynamic      → buildDynamicRouting + EnableScheduler + 登记模型名/adapter
+     dynamic      → buildDynamicRouting + EnableScheduler
                     + go col.Run(ctx) + 决策日志开关
                     + 若启用前缀亲和：可选建 Redis 共享 → NewDirectory
                       → EnablePrefixAffinity → 可能 go RunSharedSync
@@ -168,7 +170,7 @@ CPU profile 可在受控采样期间从管理密钥保护的 `/debug/pprof/profi
 | 位置 | 细节 |
 | --- | --- |
 | 上游超时 | `cfg.Upstream.ResponseHeaderTimeoutMS > 0` 时用配置值，否则用 `config.DefaultUpstreamResponseHeaderTimeout`（60s） |
-| 模型名/adapter 登记 | 遍历 `cfg.Models[].Endpoints[]`，调 `col.SetModelName` 与 `col.SetMetricsSource`；`metrics_adapter` 为空时回落 `collector.AdapterAuto` |
+| 指标来源 | 采集器按注册中心的当前模型与端点读取后端标签、adapter 和 sidecar，包含运行时注册与重载 |
 | 决策日志 | `cfg.Routing.LogDecisions == nil \|\| *cfg.Routing.LogDecisions`（**nil 视为开启**） |
 | 亲和共享 | **只在 `cache.enabled && cache.l2.driver == redis` 时**创建共享后端 |
 | L1 条件准入 | `cache.l1.admission` 逐字段覆盖 `cache.DefaultL1AdmissionOptions()`；未配置保留保守默认值，显式 `enabled:false` 用作无条件写 L1 的消融基线 |
@@ -177,6 +179,7 @@ CPU profile 可在受控采样期间从管理密钥保护的 `/debug/pprof/profi
 | 调度权重 | 从 `cfg.Routing.Weights` 填入 `routing.Weights`（含 decode 负载四项 `TPOT` / `DecodeQueue` / `DecodeTokens` / `LongRequest`）；**权重全为 0 说明 YAML 没写 routing 段**，此时用 `routing.DefaultWeights()` |
 | decode 归一化上界 | `tpot_normalize_ms` / `decode_queue_normalize` / `decode_tokens_normalize` 只在 `> 0` 时覆盖 `routing.DefaultConfig()`（50 / 16 / 2048）；0 表示未配置 |
 | 调度策略 | `cfg.RoutingStrategy()` → `sc.Strategy`；缺省（未配置或空串）等价于 `weighted_cost` |
+| 单实例请求上限 | YAML 显式正值作为硬上限。缺省或 0 时启用 `UseAdmissionRequestLimit`，由 M7 对 strict 显式实例请求预算和默认上限做逐实例收敛 |
 | 预计完成时间参数 | `routing.estimate.decode_capacity` / `default_output_tokens` / `max_tokens_scan_bytes` 只在 `> 0` 时覆盖 M7 默认值（4 / 256 / 262144） |
 | 三级过载门 | 从 `routing.DefaultOverloadConfig()` 出发**逐字段**用 `routing.overload.*` 覆盖（只有 `> 0` 才覆盖）；`enabled` 直接取配置的布尔值，**缺省 false**。不整体替换是为了让"只配了预算"的部署不丢掉其余阈值的默认值——那会让迟滞的进入/恢复比例变成 0，状态机在阈值附近反复切换 |
 | decode 进度口径 | `routing.progress.instant_alpha` / `tpot_window` 经 `registry.Options` 传入 M4（0 = 未配置，由 M4 默认值接管）；`chunk_interval` / `interval_ms` 由 M11 直接从 `config.Config` 读（它自己就是编排层） |
@@ -252,10 +255,14 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 | `metrics_enabled` | info | 指标已启用 |
 | `rate_limit_enabled` | info | 限流已启用 |
 | `cache_enabled` | info | 缓存已启用（含 L1/L2、L1 准入与 L3 启用/模式）。**`l3_admission` 字段记录 L3 准入参数的装配结果**（归一化之前；`0` 一律表示"配置里没写"，由 M8 的 `normalizeSemanticTuning` 兜底）：`stage1.enabled`（`unset` = 指针为 `nil`，与显式 `false` 分开打印）/ `stage1.local_budget` / `stage1.index_refresh` / `stage1.index_max_entries` / `stage1.posting_fanout` / `stage1.repeat_miss_ttl` / `stage1.repeat_miss_capacity` / `max_concurrent_queries` / `acquire_timeout` / `min_stage2_budget` / `fp_sample_capacity` / `breaker.failure_threshold` / `breaker.open`。只打印数值：endpoint / model / API Key 一概不进日志（铁律 8）。L3 未启用时该字段为 `off(l3_disabled)` |
-| `gateway_started` | info | 服务即将监听 |
+| `gateway_started` | info | 服务即将监听。`strategy` 是 CLI 调度模式，`routing_strategy` 是实际选点策略 |
 | `gateway_stopping` / `gateway_stopped` | info | 退出流程 |
 
 这些事件名是运维检索的锚点（`deploy/` 的启动脚本与 `tests/` 的诊断脚本会等它们出现），**改名属于破坏性变更**。
+
+`cache_enabled.l3_lookup_policy` 取 `disabled`、`budgeted` 或 `complete`。完整模式沿用 M8/M11 的前台预算豁免，`l3_admission` 中的配置值仍用于追溯装配。依赖超时和后台预算有各自的运行约束。
+
+异步日志写入有回压、拒绝或已接收字节丢失时，进程关闭后在 stderr 输出 `gateway access log delivery`。计数为等待缓冲的写入数、返回错误的写入数和目标写入失败导致丢失的字节数。缓冲顺序、容量及回压策略沿用原实现。
 
 ## 禁止事项
 
@@ -272,6 +279,8 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 越界时应怎么办：需要一个新的启动开关或新的可选组件 → 这是 M12 单模块改动（外加 M0 加配置字段、新组件自己的模块）。**但如果新组件需要访问其他模块的内部状态，那就是依赖方向被破坏了**，停下来按铁律 5 报告。
 
 ## 变更记录
+
+2026-11-19：预检与启动共用监听、调度模式和采样参数校验。启动日志新增生效调度策略与 L3 前台查找策略。指标来源由采集器结合当前注册拓扑读取。异步日志关闭后输出回压、拒绝与丢失计数。
 
 2026-11-16 v2：装配独立完整workflow容量，默认64，仅在完整模式生效。
 

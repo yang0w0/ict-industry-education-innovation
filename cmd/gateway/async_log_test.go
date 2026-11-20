@@ -137,6 +137,13 @@ func TestAsyncLogWriterBackpressurePreservesAcceptedOrder(t *testing.T) {
 	if used != 16 {
 		t.Fatalf("in-flight bytes not counted: %d", used)
 	}
+	deadline := time.Now().Add(time.Second)
+	for w.snapshotStats().backpressuredWrites == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := w.snapshotStats(); got != (asyncLogStats{backpressuredWrites: 1}) {
+		t.Fatalf("unexpected backpressure counters: %+v", got)
+	}
 	// Cleanup safely releases even when an earlier assertion fails.
 	d.Release()
 	if err := awaitLogResult(t, written); err != nil {
@@ -202,6 +209,13 @@ func TestAsyncLogWriterPropagatesDestinationFailures(t *testing.T) {
 			}
 			if n, err := w.Write([]byte("late")); n != 0 || !errors.Is(err, want) {
 				t.Fatalf("latched error: %d %v", n, err)
+			}
+			wantLost := uint64(4)
+			if short {
+				wantLost = 1
+			}
+			if stats := w.snapshotStats(); stats.rejectedWrites != 2 || stats.lostBytes != wantLost {
+				t.Fatalf("unexpected failed delivery counters: %+v", stats)
 			}
 		})
 	}

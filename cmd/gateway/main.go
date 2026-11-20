@@ -69,7 +69,7 @@ func run() error {
 		listenAddr           = flag.String("listen", "", "覆盖配置中的监听地址，例如 127.0.0.1:8080")
 		strategy             = flag.String("routing", "dynamic", "选点策略：dynamic（两阶段动态调度）或 round_robin（P0 加权轮询基线）")
 		showVersion          = flag.Bool("version", false, "打印版本号后退出")
-		showConfig           = flag.Bool("check-config", false, "仅校验配置文件后退出")
+		showConfig           = flag.Bool("check-config", false, "校验配置文件与启动参数后退出")
 		mutexProfileFraction = flag.Int("mutex-profile-fraction", 0, "互斥锁 profile 采样比例（0=关闭；诊断时通常设为 1）")
 		blockProfileRate     = flag.Int("block-profile-rate", 0, "阻塞 profile 采样率（纳秒，0=关闭；诊断时通常设为 1）")
 
@@ -102,12 +102,21 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if *showConfig {
-		fmt.Printf("配置校验通过: %s（模型数 %d）\n", *configPath, len(cfg.Models))
-		return nil
+	strategyName, err := applyStartupOverrides(cfg, *listenAddr, *strategy)
+	if err != nil {
+		return err
 	}
 	if *mutexProfileFraction < 0 || *blockProfileRate < 0 {
 		return errors.New("profile sampling rates must be non-negative")
+	}
+	routingStrategy := strategyName
+	if strategyName == "dynamic" {
+		routingStrategy = cfg.RoutingStrategy()
+	}
+	if *showConfig {
+		fmt.Printf("配置校验通过: %s（模型数 %d，listen=%s，routing=%s，strategy=%s）\n",
+			*configPath, len(cfg.Models), cfg.Server.Listen, strategyName, routingStrategy)
+		return nil
 	}
 	if *mutexProfileFraction > 0 {
 		runtime.SetMutexProfileFraction(*mutexProfileFraction)
@@ -116,16 +125,16 @@ func run() error {
 		runtime.SetBlockProfileRate(*blockProfileRate)
 	}
 
-	if *listenAddr != "" {
-		cfg.Server.Listen = *listenAddr
-	}
-
 	// Batch access logs off the request path. accesslog itself stays synchronous;
 	// only the process writer returns before the console syscall.
 	logWriter := newAsyncLogWriter(os.Stdout)
 	defer func() {
 		if err := logWriter.Close(); err != nil {
 			fmt.Fprintf(os.Stderr, "gateway access log flush failed: %v\n", err)
+		}
+		if stats := logWriter.snapshotStats(); stats != (asyncLogStats{}) {
+			fmt.Fprintf(os.Stderr, "gateway access log delivery backpressured_writes=%d rejected_writes=%d lost_bytes=%d\n",
+				stats.backpressuredWrites, stats.rejectedWrites, stats.lostBytes)
 		}
 	}()
 	logger := accesslog.New(logWriter, accesslog.ParseLevel(cfg.Logging.Level))
@@ -161,7 +170,6 @@ func run() error {
 	defer stop()
 	var semanticWorker *semanticShutdownWorker
 
-	strategyName := strings.ToLower(strings.TrimSpace(*strategy))
 	switch strategyName {
 	case "dynamic":
 		reg, sched, col, err := buildDynamicRouting(ctx, cfg, logger)
@@ -175,24 +183,7 @@ func run() error {
 			Cooldown:         cooldown,
 		})
 
-		// 注册后端模型名，供指标采集按 model_name 标签过滤；
-		// 同时登记每个实例的指标 adapter 与 NVML sidecar 地址。
-		//
-		// 真机踩到的坑：采集器只认 vLLM 的指标名，而 llama.cpp 的
-		// /metrics 在未加 --metrics 时返回 501，导致 GPU/运行数/队列
-		// 三路信号全部不可用，智能路由退化成盲选。按实例登记 adapter
-		// 之后，异构集群（vLLM + llama.cpp 同时在线）可以共存。
-		for _, m := range cfg.Models {
-			for _, e := range m.Endpoints {
-				col.SetModelName(e.ID, m.BackendModel)
-				adapter := e.MetricsAdapter
-				if adapter == "" {
-					adapter = collector.AdapterAuto
-				}
-				col.SetMetricsSource(e.ID, adapter, e.MetricsSidecarURL)
-			}
-		}
-
+		// 采集器按当前注册拓扑读取模型标签、adapter 和 sidecar。
 		go col.Run(ctx)
 
 		// 决策日志开关：压测时关闭全量明细可降低日志开销。
@@ -273,8 +264,6 @@ func run() error {
 			"strategy": "round_robin",
 			"note":     "使用 P0 加权轮询基线，未启用健康探测与动态调度（用于消融对照）",
 		})
-	default:
-		return fmt.Errorf("未知的 -routing 取值 %q（可选 dynamic / round_robin）", *strategy)
 	}
 
 	// 装配可观测与限流。
@@ -331,6 +320,7 @@ func run() error {
 		cacheOpts.ReadOnly = cfg.Cache.ReadOnly
 		// L3 准入参数的装配结果，仅用于启动日志；L3 未启用时保持"没装配"这一事实。
 		l3AdmissionSummary := "off(l3_disabled)"
+		l3LookupPolicy := "disabled"
 		if cfg.Cache.L1.MaxEntries > 0 {
 			cacheOpts.L1Capacity = cfg.Cache.L1.MaxEntries
 		}
@@ -383,6 +373,10 @@ func run() error {
 			cacheOpts.Policy = p
 		}
 		if l3 := cfg.Cache.L3; l3 != nil && l3.Enabled {
+			l3LookupPolicy = "budgeted"
+			if l3.CompleteLookup {
+				l3LookupPolicy = "complete"
+			}
 			embedding, reranker, vectorStore := semanticDependencyOptions(l3)
 			// L3 的 13 个准入键（`stage1` 7 个 + `max_concurrent_queries` /
 			// `acquire_timeout_ms` / `min_stage2_budget_ms` / `fp_sample_capacity`
@@ -394,27 +388,27 @@ func run() error {
 			l3AdmissionSummary = l3AdmissionDescription(l3Stage1Opts, l3TuningOpts)
 			evictionOpts, queryMemoOpts := semanticLifecycleOptions(l3)
 			cacheOpts.Semantic = &cache.SemanticOptions{
-				Eviction:             evictionOpts,
-				QueryMemo:            queryMemoOpts,
-				AnswerGuard:          cache.SemanticAnswerGuardOptions{Enabled: l3.AnswerGuard.Enabled, MaxAnswerBytes: l3.AnswerGuard.MaxAnswerBytes},
-				Enabled:              true,
-				Mode:                 l3.Mode,
-				KnowledgeRevision:    l3.KnowledgeRevision,
-				ContextWindowTokens:  l3.ContextWindowTokens,
-				ChunkTokens:          l3.ChunkTokens,
-				ChunkOverlapTokens:   l3.ChunkOverlapTokens,
-				DenseCandidates:      l3.DenseCandidates,
-				SparseCandidates:     l3.SparseCandidates,
-				FusedCandidates:      l3.FusedCandidates,
-				RerankCandidates:     l3.RerankCandidates,
-				QueryBudget:          time.Duration(l3.QueryBudgetMS) * time.Millisecond,
-				CompleteLookup:       l3.CompleteLookup,
+				Eviction:                   evictionOpts,
+				QueryMemo:                  queryMemoOpts,
+				AnswerGuard:                cache.SemanticAnswerGuardOptions{Enabled: l3.AnswerGuard.Enabled, MaxAnswerBytes: l3.AnswerGuard.MaxAnswerBytes},
+				Enabled:                    true,
+				Mode:                       l3.Mode,
+				KnowledgeRevision:          l3.KnowledgeRevision,
+				ContextWindowTokens:        l3.ContextWindowTokens,
+				ChunkTokens:                l3.ChunkTokens,
+				ChunkOverlapTokens:         l3.ChunkOverlapTokens,
+				DenseCandidates:            l3.DenseCandidates,
+				SparseCandidates:           l3.SparseCandidates,
+				FusedCandidates:            l3.FusedCandidates,
+				RerankCandidates:           l3.RerankCandidates,
+				QueryBudget:                time.Duration(l3.QueryBudgetMS) * time.Millisecond,
+				CompleteLookup:             l3.CompleteLookup,
 				CompleteLookupMaxWorkflows: int(l3.CompleteLookupMaxWorkflows),
-				SyncBudget:           time.Duration(l3.SyncBudgetMS) * time.Millisecond,
-				ProfileQueueCapacity: l3.ProfileQueueCapacity,
-				MaxEntries:           l3.MaxEntries,
-				TTL:                  time.Duration(l3.TTLSeconds) * time.Second,
-				ShadowSampleRatio:    l3.ShadowSampleRatio,
+				SyncBudget:                 time.Duration(l3.SyncBudgetMS) * time.Millisecond,
+				ProfileQueueCapacity:       l3.ProfileQueueCapacity,
+				MaxEntries:                 l3.MaxEntries,
+				TTL:                        time.Duration(l3.TTLSeconds) * time.Second,
+				ShadowSampleRatio:          l3.ShadowSampleRatio,
 				Score: cache.SemanticScoreOptions{
 					Question: l3.Score.Question, Evidence: l3.Score.Evidence, Session: l3.Score.Session, Slots: l3.Score.Slots,
 					Threshold: l3.Score.Threshold, Margin: l3.Score.Margin,
@@ -474,6 +468,7 @@ func run() error {
 			"l2_ttl":                     cacheOpts.L2TTL.String(),
 			"policy_note":                "temperature>0 与带工具调用的请求默认不缓存",
 			"l3_enabled":                 cacheOpts.Semantic != nil && cacheOpts.Semantic.Enabled,
+			"l3_lookup_policy":           l3LookupPolicy,
 			// L3 准入参数的**装配结果**（归一化之前）。0 一律表示"配置里没写"。
 			//
 			// 这一行是被一次真实缺陷逼出来的：`cache.l3.stage1.*`、
@@ -523,10 +518,11 @@ func run() error {
 
 	api.PrintStartupBanner(cfg, cfg.Server.Listen)
 	logger.Info("gateway_started", map[string]any{
-		"version":  version,
-		"listen":   cfg.Server.Listen,
-		"models":   len(cfg.Models),
-		"strategy": strategyName,
+		"version":          version,
+		"listen":           cfg.Server.Listen,
+		"models":           len(cfg.Models),
+		"strategy":         strategyName,
+		"routing_strategy": routingStrategy,
 		// 观测开关状态必须显式出现在启动日志里：
 		// 否则「这次跑到底有没有开 Accept 前观测」只能靠猜。
 		"accept_timing": cfg.Metrics.AcceptTiming.String(),
@@ -588,6 +584,25 @@ func run() error {
 	return nil
 }
 
+func applyStartupOverrides(cfg *config.Config, listen, strategy string) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(strategy))
+	if mode != "dynamic" && mode != "round_robin" {
+		return "", fmt.Errorf("未知的 -routing 取值 %q（可选 dynamic / round_robin）", strategy)
+	}
+	if listen == "" {
+		listen = cfg.Server.Listen
+	}
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", fmt.Errorf("无效的监听地址: %w", err)
+	}
+	if _, err := net.LookupPort("tcp", port); err != nil {
+		return "", fmt.Errorf("无效的监听端口: %w", err)
+	}
+	cfg.Server.Listen = listen
+	return mode, nil
+}
+
 // buildDynamicRouting 装配 P1 的治理层与调度层。
 func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *accesslog.Logger) (*registry.Registry, *routing.Scheduler, *collector.Collector, error) {
 	failureThreshold, successThreshold, cooldown := cfg.BreakerSettings()
@@ -638,6 +653,8 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 	}
 	if cfg.Routing.MaxConcurrencyPerInstance > 0 {
 		sc.MaxConcurrencyPerInstance = cfg.Routing.MaxConcurrencyPerInstance
+	} else if cfg.Routing.MaxConcurrencyPerInstance == 0 {
+		sc.UseAdmissionRequestLimit = true
 	}
 	if cfg.Routing.TTFTNormalizeMS > 0 {
 		sc.TTFTNormalizeMS = cfg.Routing.TTFTNormalizeMS
@@ -1059,12 +1076,14 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 	// 调度"，而它们在 YAML 里是分散的（strategy、overload.enabled）。
 	// 事后翻日志时必须能一眼确认，而不是回去逐字读配置文件。
 	logger.Info("routing_strategy_mode", map[string]any{
-		"strategy":         sc.Strategy,
-		"overload_enabled": sc.Overload.Enabled,
-		"token_budget":     sc.Overload.TokenBudgetPerInstance,
-		"decode_capacity":  sc.DecodeCapacity,
-		"enter_ratio":      sc.Overload.EnterRatio,
-		"exit_ratio":       sc.Overload.ExitRatio,
+		"strategy":                             sc.Strategy,
+		"request_ceiling":                      sc.MaxConcurrencyPerInstance,
+		"strict_node_limits_may_raise_ceiling": sc.UseAdmissionRequestLimit && sc.Admission.Enabled && sc.Admission.Fallback == routing.AdmissionFallbackOff,
+		"overload_enabled":                     sc.Overload.Enabled,
+		"token_budget":                         sc.Overload.TokenBudgetPerInstance,
+		"decode_capacity":                      sc.DecodeCapacity,
+		"enter_ratio":                          sc.Overload.EnterRatio,
+		"exit_ratio":                           sc.Overload.ExitRatio,
 		// 长短请求分池的生效形态。它是四个分散字段（开关、三个阈值、
 		// 超长档池与配额）的组合结果，事后翻日志时必须能一眼确认
 		// "这轮实验到底开没开分池、超长档限制在哪些实例上"。

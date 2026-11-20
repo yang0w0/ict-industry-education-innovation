@@ -289,13 +289,23 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
 
 #### M11 交给 M8 的缓存值线格式（2026-11-11 实现核对）
 
+精确查询使用当前 HTTP 请求 context。Redis 读取超时或取消按 M8 契约产生正常 MISS，保留同一次 Key 与可缓存决策。
+
 `Store` / `StoreSemantic` 的 value 是裸 UTF-8 OpenAI `chat.completion` JSON 字节，Content-Type 作为独立参数传递；M11 没有 `kind/content_type/body/frames` 包装，也不将 body 编成 base64。非流式成功响应直接传 `backend.Response.Body`。隔离预置入口的 `response` 是 `json.RawMessage`，也直接传入；该入口不调用上游 `Adapter.Do`，可由外部工具逐条提交确定性答案，通过原 M8 异步语义写入管线生成真实向量。它不是 bulk HTTP 接口，201 仅说明处理与存储调用未报错，不证明条目或异步 profile 已落库；调用方须分页核验最终问题、向量、范围与数量。
 
 `cache.read_only` 默认 false；true 时由 M8 全局禁止缓存写入与命中晋升，查读、缓存键与七项 scope 不变。此时 fixture seed 即使返回201也不能证明发生写入。质量评估应先通过独立可写 gateway 导入并完成 count/readback 核验，再停止导入进程，让只读评估 gateway 读取同一向量集合；held-out 改写、MISS 及缓存晋升不得改变冻结知识库。该模式不新增 M11 路由、请求头或错误码。
 
-流式成功响应在完整 `[DONE]` 后重建一个 `chat.completion`。2026-11-13 答案闭环补正：重建前校验有界原始 SSE 事件，按 SSE 换行合并 data，支持无空格 data、CRLF 和注释；必须是 index=0 的单 choice 普通 assistant 文本，且明确以唯一 `finish_reason=stop` 结束后才收到 `[DONE]`。错误/非法 JSON、重复或歧义字段、不支持的回答字段、其他角色/choice、工具调用、缺失/截断终止或结束后的正文均放弃写缓存和 complete-replay；不再跳过坏帧或合成 stop 作为完成依据。源流仍原样转发当前请求，等待者自行回源。usage-only 尾帧允许；id/model 若重复出现须一致。通过后拼接 `delta.content` / `message.content`，保存单个 assistant message，保留最后非空 id/model、最后非零 created、最后非 null usage JSON；没有正文或收集溢出不写。原始 SSE 严格校验仅在 M8 AnswerGuardEnabled() 为 true 时启用；守卫关闭时保留既有提取兼容语义。非 2xx 响应在所有模式均不写缓存；complete_replay 的请求取消亦不写，live_fanout 仍按独立 producer 生命周期收口。原答案守卫继续独立核对输出合同和可证明数值，不证明任意事实正确性。
+流式成功响应在源端 `[DONE]` 后重建一个 `chat.completion`。重建前校验有界原始 SSE 事件，按 SSE 换行合并 data，支持无空格 data、CRLF 和注释。需要单 choice 的普通 assistant 文本，并在唯一 `finish_reason=stop` 后收到 `[DONE]`。源端错误事件、非法 JSON、重复或歧义字段、工具调用、其他 choice、截断或缺失完成标记都拒绝持久写回和完成态合并。默认协议门兼容单 choice 的缺省 index 和已核对的 vLLM `prompt_token_ids`、`token_ids`、`stop_reason` 元数据。启用 M8 答案守卫时继续执行它的严格字段与来源规则。两种模式都允许 usage-only 尾帧，反复出现的 id/model 须一致。通过后拼接 `delta.content` / `message.content`，保留最后非空 id/model、最后非零 created 和最后非 null usage。
+
+非流式缓存准入要求完整合法 JSON、非空 choices、有效 message 和明确的成功终止原因。顶层错误、`length`、内容过滤、缺失终止、写出失败和调用者已取消均拒绝。流式写回还要求源端 HTTP 成功和当前生成上下文仍有效。已有 live_fanout 订阅继续收到原始源帧，由独立 producer 上下文控制；完成但不可缓存时只释放依赖完成态回放的等待者。拒绝协议载荷记录 `cache_response_rejected` 为 `stream_incomplete` 或 `nonstream_incomplete`。直通响应和既有 HTTP 头保持，完整响应再交给可选 M8 答案守卫检查输出约束。
 
 缓存流式回放生成一个完整正文的 `chat.completion.chunk` data 事件，再生成带完整空行分隔的 `data: [DONE]`。保留 id/model、usage、正文及首 choice 的 finish_reason；delta.role 固定 assistant，created 使用回放时 Unix 秒。原始 role-only、注释/keepalive、SSE event/id 控制、分片边界和 `[DONE]` 原始字节不进入缓存值，回放时不会逐帧还原；非流式回放仍返回裸完整 JSON。真实 tokenizer 用量不得由合成夹具的 usage 数字推定。
+
+#### 实际上游 SSE 读取时限
+
+M0 的 `upstream.stream_first_visible_timeout_ms` 和 `upstream.stream_idle_timeout_ms` 可独立启用。它们约束已选中的源端 SSE，既有响应头超时仍由 M3 控制。前一段从第一次实际读源开始累计等待，到一个完整 SSE 事件提供非空正文或工具调用的名称或参数时结束。后一段从该事件后开始累计，之后每个同类事件重置额度。注释、单独的角色和 usage 不构成进度。时限按实际阻塞读累计，写出、回放、语义选择等待和 live_fanout 订阅者等待不计入。结束标记、读取错误或取消结束读取及对应的定时器。
+
+读取超时中止该源端响应。实际读取和 M3 的清理完成后归还并发槽，缓存 leader 失败，已提交的客户端响应沿原 SSE 中断路径结束。访问日志的 `upstream_stream_timeout_phase` 区分 `first_visible` 和 `idle`。普通流已经观察到客户端取消时按既有 499 收口，live_fanout 依然由共享 producer 持有源端读取。两个预算都为 0 时保持原读取路径。
 
 #### 默认关闭的 L3 请求轨迹
 
@@ -997,7 +1007,7 @@ inst.OnRequestDecode(alpha, tpotMS, collector.completionTokens)
 - `tpotMS` 与 M2 的 `ObserveTPOT` 共用同一个局部变量，因此两条观测面必然一致；这也正是不去解析后端 TPOT 指标的理由之一。
 - **输出长度样本不受 TPOT 是否可算影响**：`completionTokens` 始终传入，所以「拿不到 TTFT」的请求仍然贡献长请求占比。把两者绑在一起会让长请求占比在特定流量形态下静默失效。
 - 客户端断开（`w.Write` 失败）的分支**不调用** `recordStreamMetrics`，因此取消的请求不贡献 decode 样本——与失败请求不贡献 TTFT 样本是同一条规则。
-- 非流式请求不调用 `OnRequestDecode`：网关拿不到它的输出 Token 数（只有一个总时长），因此它贡献 TTFT 但不贡献 TPOT。这也是 M4 必须用 `LastDecodeSampleAt` 单独判断 TPOT 新鲜度的原因。
+- 非流式请求只能观察完整响应耗时和可能随响应返回的 Token 用量。完整耗时保留为客户端观测上界，后端真实首字和解码时间不可观测，因此两种后端延迟样本均不更新。M4 分开维护真实首字与解码观测的时间戳。
 
 `recordRequestMetrics(fields, start)` 由 `defer` 在处理器返回时调用，**保证无论是正常返回、错误返回还是 panic 恢复后，指标都被记录一次**。漏记会让 QPS 与错误率长期偏低，而监控数据偏低比偏高更危险——它会掩盖真实故障。
 
@@ -1272,6 +1282,10 @@ tpot_crosscheck_consistent=true
 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
 
 ## 变更记录
+
+2026-11-19：把源端协议完成校验推广到默认缓存写回。已知错误、畸形、截断或取消的产物不进入精确缓存、完成态合并或语义入队。正常源端响应和实时 fanout 继续按原 HTTP 规则交付。
+
+2026-11-19：精确查询传递请求 context。新增可选 SSE 首个有效事件和后续进度读时限，保留响应头等待与 live_fanout 订阅者的原有行为。
 
 2026-11-16 v2：明确有限workflow满额未完成、已接纳查询等待模型槽与字节界限的API语义。
 

@@ -215,6 +215,17 @@ func FilterPoolCandidates(
 	effectiveInflight func(instanceID string) int64,
 	held func(instanceID string) int64,
 ) ([]registry.InstanceView, []Rejected) {
+	return filterPoolCandidates(candidates, class, cfg, requestLimits{fallback: maxConcurrencyPerInstance}, effectiveInflight, held)
+}
+
+func filterPoolCandidates(
+	candidates []registry.InstanceView,
+	class string,
+	cfg PoolConfig,
+	limits requestLimits,
+	effectiveInflight func(instanceID string) int64,
+	held func(instanceID string) int64,
+) ([]registry.InstanceView, []Rejected) {
 	if !cfg.Enabled || len(candidates) == 0 {
 		return candidates, nil
 	}
@@ -262,12 +273,12 @@ func FilterPoolCandidates(
 		if held != nil {
 			heldCount = held(v.ID)
 		}
-		if maxConcurrencyPerInstance > 0 {
+		if ceiling := limits.forInstance(v.ID); ceiling > 0 {
 			// 外池可借的上限 = 总容量 - 归属池保留槽位。
 			//
 			// 保留容量的语义是"归属池的请求优先用掉最后这 R 个槽位"，
 			// 因此外池请求最多只能占用 C-R 个槽位。
-			limit := maxConcurrencyPerInstance - reserved
+			limit := ceiling - reserved
 			inflight := int64(0)
 			if effectiveInflight != nil {
 				inflight = effectiveInflight(v.ID)
@@ -345,11 +356,11 @@ func (s *Scheduler) applyPoolIsolation(
 	for _, v := range candidates {
 		views[v.ID] = v
 	}
-	return FilterPoolCandidates(
+	return filterPoolCandidates(
 		candidates,
 		class,
 		cfg.Pools,
-		cfg.MaxConcurrencyPerInstance,
+		cfg.requestLimits(),
 		func(id string) int64 {
 			view, ok := views[id]
 			if !ok {

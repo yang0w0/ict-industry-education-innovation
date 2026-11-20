@@ -133,23 +133,13 @@ class PairingResult:
         }
 
 
-def _as_number(value) -> float | None:
-    """Parse a numeric value.
-
-    JSON records carry real numbers; CSV rows carry strings, where an empty
-    cell means "not measured" and must stay distinguishable from a measured
-    ``0``.
-    """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
+def _as_nanoseconds(value) -> int | None:
+    """Parse the integer nanoseconds emitted in JSON and CSV."""
+    if type(value) is int:
+        return value
     if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
         try:
-            return float(text)
+            return int(value, 10)
         except ValueError:
             return None
     return None
@@ -163,16 +153,15 @@ def pair_client_rows_with_gateway(
     ``client_rows`` are CSV-style dicts; ``gateway_records`` maps
     ``request_id`` to the parsed gateway log record.
     """
-    result = PairingResult()
+    result = PairingResult(gateway_records=len(gateway_records))
     for row in client_rows:
         result.client_rows += 1
         raw = row.get("connection_established_unix_ns")
-        established = _as_number(raw)
+        established = _as_nanoseconds(raw)
         if established is None:
             # Missing sample: the column is absent or empty. This is NOT a
             # measured zero and must never be counted as one.
             result.client_rows_missing_establishment += 1
-            established = None
         else:
             result.client_rows_with_establishment += 1
             if established == 0:
@@ -181,24 +170,24 @@ def pair_client_rows_with_gateway(
         record = gateway_records.get(row.get("request_id") or "")
         if record is None:
             continue
-        accept_stamp = _as_number(record.get("gateway_accept_return_unix_ns"))
+        accept_stamp = _as_nanoseconds(record.get("gateway_accept_return_unix_ns"))
         if accept_stamp is None:
             continue
         result.gateway_records_with_accept_stamp += 1
         if established is None:
             continue
 
-        delta_ms = (accept_stamp - established) / 1e6
-        if delta_ms > 0:
+        delta_ns = accept_stamp - established
+        if delta_ns > 0:
             result.positive += 1
-        elif delta_ms < 0:
+        elif delta_ns < 0:
             result.negative += 1
         else:
             result.zero += 1
-        result.deltas_ms.append(delta_ms)
+        result.deltas_ms.append(delta_ns / 1e6)
         result.paired += 1
 
-        wait = _as_number(record.get("gateway_accept_wait_ns"))
+        wait = _as_nanoseconds(record.get("gateway_accept_wait_ns"))
         if wait is not None:
             result.accept_wait_ms.append(wait / 1e6)
 
@@ -207,12 +196,12 @@ def pair_client_rows_with_gateway(
         # The wall-clock stamp alone is NOT an identity: two connections
         # accepted inside the same clock tick share it.
         identity = (
-            int(accept_stamp),
-            int(wait) if wait is not None else None,
-            int(_as_number(record.get("gateway_accept_gap_ns")) or 0),
+            accept_stamp,
+            wait,
+            _as_nanoseconds(record.get("gateway_accept_gap_ns")) or 0,
         )
         result.connection_identity_pairs[identity] = result.connection_identity_pairs.get(identity, 0) + 1
-        result.client_stamp_pairs[int(established)] = result.client_stamp_pairs.get(int(established), 0) + 1
+        result.client_stamp_pairs[established] = result.client_stamp_pairs.get(established, 0) + 1
 
     result.duplicate_connection_identities = sorted(
         key for key, count in result.connection_identity_pairs.items() if count > 1
@@ -224,10 +213,10 @@ def pair_client_rows_with_gateway(
 
 
 def load_gateway_records(path: Path) -> dict[str, dict]:
-    """Load request records from a gateway JSONL access log."""
+    """Load uniquely identified requests from a gateway JSONL access log."""
     records: dict[str, dict] = {}
     with path.open(encoding="utf-8", errors="replace") as handle:
-        for line in handle:
+        for line_number, line in enumerate(handle, start=1):
             line = line.strip()
             if not line.startswith("{"):
                 continue
@@ -239,6 +228,8 @@ def load_gateway_records(path: Path) -> dict[str, dict]:
                 continue
             request_id = record.get("request_id")
             if request_id and "status" in record:
+                if request_id in records:
+                    raise ValueError(f"line {line_number}: duplicate access request_id")
                 records[request_id] = record
     return records
 

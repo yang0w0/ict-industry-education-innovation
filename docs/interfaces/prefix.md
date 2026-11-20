@@ -93,11 +93,11 @@ type Options struct {
 | `(Directory) Observe(prefixHash, instanceID string)` | 记录「该实例服务过该前缀」 |
 | `(Directory) Weight(prefixHash, instanceID string) float64` | 查询亲和度，返回 **0~1** |
 | `(Directory) Stats() Stats` | 统计 |
-| `(Directory) Forget(instanceID string) int` | 清除某实例的全部记录（实例下线时用）。返回清除数 |
-| `(Directory) Clear()` | 清空全部（含共享存储） |
+| `(Directory) Forget(instanceID string) int` | 清除该实例的本地记录，并在有本地关联时异步处理共享删除。返回本地清除数 |
+| `(Directory) Clear()` | 清空本地目录并异步处理 Redis 共享记录 |
 | `(Directory) Prune() int` | 清理过期记录。返回清理数 |
 | `(Directory) SharedEnabled() bool` | 是否接入了共享存储 |
-| `(Directory) SyncFromShared(ctx) (int, error)` | 手动同步一次，返回合并的条目数 |
+| `(Directory) SyncFromShared(ctx) (int, error)` | 手动同步一次，返回合并的条目数。覆盖不完整时可同时返回 `ErrSharedScanIncomplete` |
 | `(Directory) RunSharedSync(ctx, interval)` | **阻塞**周期性同步，直到 ctx 结束 |
 
 **`Weight` 返回值的语义**：`1.0` 表示「该实例很可能已缓存该前缀」，`0` 表示无记录或已过期。权重随时间**衰减**——不是布尔值。M7 用它作为奖励项，衰减让「很久以前缓存过的前缀」不再有吸引力。
@@ -172,6 +172,8 @@ func NewRedisShared(opts RedisSharedOptions) (SharedStore, error)
 
 **发布/订阅的语义**：`Observe` 只写本地目录 + 异步 `Publish` 到共享存储；`SyncFromShared` 周期性拉取并**按时间戳合并更新**（只接受更新的记录）。`Publish` 失败**不影响本地目录**（`TestSharedPublishFailureDoesNotBreakLocal` 守着）。
 
+每次 Redis 快照、按实例删除或清空最多发起 200 次 `SCAN`，每次使用 Redis `COUNT 200` 提示。最后一个允许页返回非零游标时，操作返回可用 `errors.Is` 识别的 `ErrSharedScanIncomplete`。快照在这个状态下同时返回已成功读取的记录，目录仍按时间戳和现有容量规则合并这些记录，并累加 `SharedErrors`。普通快照网络或命令失败时停止合并。删除在有限窗口内处理已访问的键，后台发现不完整时同样累加 `SharedErrors`。未遍历的键仍按原 TTL 过期。每轮从游标 0 开始，大键空间的持续遍历和实例代次隔离需要另行实现。
+
 **共享开关跟随 L2 驱动**：`cmd/gateway` 只在 `cache.enabled && cache.l2.driver == redis` 时才创建共享后端。理由：两者的前提条件完全相同（「这是多副本部署，存在共享存储」）。再加一个独立开关只会多出一种配错的方式，例如「缓存用内存、亲和却去连 Redis」，语义上自相矛盾。
 
 ### 副作用
@@ -199,6 +201,8 @@ func NewRedisShared(opts RedisSharedOptions) (SharedStore, error)
 越界时应怎么办：需要改变前缀提取规则（例如把 `tools` 也纳入前缀）→ 这是 M9 单模块改动，但**会改变亲和命中率**，必须同步更新本文档的规则描述与 `README.md` 的 P3 实测数据说明。需要亲和度之外的信号（例如 KV 命中率的真实反馈）→ M4 的 `BackendPrefixCachedTokens` 已经是这个信号，走铁律 5 讨论是否接入 M7 打分。
 
 ## 变更记录
+
+2026-11-19 共享亲和快照、按实例删除和清空统一使用有界 Redis 扫描。扫描上限保留非零游标时报告覆盖不完整。目录保留安全的正向提示，并在原共享错误统计反映该状态。
 
 2026-11-11：修复共享时间戳刷新导致 `Records` 无界累加的统计错误；新增无 Redis 依赖的重复刷新与 Forget 回归。目录前缀键增加硬容量，超额新键软丢弃、已有键可更新；共享发布采用 M0 装配的有界后台预算。压力回归验证 10000 个唯一前缀不越界、远端导入和实例记录有界，以及发布预算 1/3/16 下饱和不丢本地记录。
 

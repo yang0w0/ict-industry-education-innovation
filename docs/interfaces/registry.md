@@ -69,8 +69,7 @@ Counter 溢出饱和且观察失效，禁止回绕；代号溢出只使观察失
 只保存当前 sample/计数器，无额外 HTTP、队列、定时器、worker、正文或 API key。
 退役 ledger 的寿命由已有快照/请求/采集引用约束，不保留历史表。
 
-已知隔离问题：旧实现可能把旧代 HTTP metrics 写入原地更新后的实例。
-本 observer 为保持 OFF/ON 行为可比，保留原更新并只拒绝容量归属；修复原更新须另立候选。
+M5 通过 `Registry.WithCurrentMetricsTarget` 对普通指标、stale 和容量采集提交做拓扑隔离。直接调用 `UpdateMetricsObserved` 时，容量观察仍只检查证据归属，原实例状态写入由调用方控制。
 
 
 2026-11-11：`ParsePrometheusMetric` 不将 `NaN`、`+Inf`、`-Inf` 作为可用负载样本；这些值返回无效，交由调用方保留未知语义，防止污染调度和 JSON 观测结果。
@@ -104,7 +103,7 @@ M11 现有 `OnPrefillSample(alpha, ttftMS, promptTokens)` 接口签名保持不�
 | `Models() []string` | 模型名列表 | 顺序不保证 |
 | `ModelConfig(model) (config.ModelConfig, bool)` | 配置 + 是否找到 | — |
 | `Instances(model) []InstanceView` | 该模型的实例快照 | 每次调用返回**新切片**，调用方可自由排序 |
-| `AllInstances() []InstanceView` | 全部实例快照 | 按 `ID` 排序 |
+| `AllInstances() []InstanceView` | 全部实例快照 | 一次拓扑读锁内取全量，顺序不保证 |
 | `Get(id) *Instance` | **活指针**（不是快照） | ⚠️ 见下方语义坑 |
 | `Stats(model) ClusterStats` | 集群聚合 | 见下 |
 | `StatsFromViews(views []InstanceView) ClusterStats` | 聚合已有实例快照 | 与 Stats 使用同一聚合函数，避免复制第二份窗口；调用方传完整模型快照，候选排除不改变集群聚合口径 |
@@ -209,7 +208,7 @@ OnRequestEnd(alpha float64, ttftMS float64, failed bool)
 
 #### `UpdateMetrics` 的「有效位」语义
 
-`BackendMetrics` 的每个字段都是 `Optional[T]`，**未采到的字段不会被写成 0**：
+`BackendMetrics` 的数值字段均为 `Optional[T]`，**未采到的字段不会被写成 0**：
 
 ```go
 type Optional[T any] struct {
@@ -233,7 +232,7 @@ func None[T any]() Optional[T]     // 未知值
 
 #### decode 负载字段（TPOT 感知路由的数据源）
 
-`BackendMetrics` 在既有 7 个核心字段之外新增 5 个 decode 负载字段，全部同样是 `Optional[T]`、遵循同一条「未知 ≠ 0」语义：
+`BackendMetrics` 在既有 7 个核心字段之外有 5 个 decode 数值字段，均使用 `Optional[T]`，缺失值保留未知状态。
 
 | 字段 | 单位 | 说明 |
 | --- | --- | --- |
@@ -242,12 +241,13 @@ func None[T any]() Optional[T]     // 未知值
 | `KVCacheUsage` | 0~1 | KV Cache 使用率。vLLM 取 `gpu_cache_usage_perc`；写入时裁剪到 0~1 |
 | `TPOTSecondsSum` | 秒（累计） | decode 阶段的累计耗时 |
 | `TPOTSampleCount` | 个（累计） | 与上者同源的累计输出 Token 数 |
+| `TPOTCounterFamily` | 字符串 | 累计指标对的指标族。vLLM 填已选的 `vllm:inter_token_latency_seconds` 或 `vllm:time_per_output_token_seconds`。空值为旧调用方的独立指标族 |
 
-`TPOTSecondsSum` 与 `TPOTSampleCount` 必须**成对**有效。`UpdateMetrics` 在连续两次有效采集之间计算 `Δsum / Δcount`，换算成毫秒写入 `Signals.BackendTPOTMS`。语义与「前缀缓存命中率」的增量计算完全同源：
+`TPOTSecondsSum` 与 `TPOTSampleCount` 必须**成对**有效。`UpdateMetrics` 在同一指标族的两次有效采集之间计算 `Δsum / Δcount`，换算成毫秒写入 `Signals.BackendTPOTMS`。
 
-- 首次采样只建立基线，本轮不产生 TPOT；
-- 任一计数器回退（引擎重启）视为重置，本轮无效，下一轮重新建立基线；
-- `Δcount == 0`（区间内没有新的输出 Token）时本轮不产生 TPOT。
+- 首次完整采样或指标族变更时建立基线，即使两项计数都增长，本轮有效位也为 false。
+- 任一计数器回退时用本轮完整样本重建基线，本轮有效位为 false。
+- `Δcount == 0` 时本轮有效位为 false。缺项和采集失败同样撤销有效位并保留最近完整对的基线。
 
 **不允许直接相减后使用负增量**：负 TPOT 会被调度器读成「该实例解码最快」并被优先选中——一个由监控断链引发的错误决策。
 
@@ -313,7 +313,7 @@ type BreakerConfig struct {
 | `UpsertModel(mc config.ModelConfig) (added, updated int)` | 新增/更新的实例数 | 新增或更新一个模型 |
 | `RemoveModel(name string) int` | 移除的实例数 | 从注册中心移除模型 |
 | `RemoveEndpoint(id string) bool` | 是否移除成功 | 按实例 ID 移除 |
-| `ApplyTopology(newModels []config.ModelConfig) TopologyDiff` | 差异详情 | **声明式**：以传入列表为全集，不在其中的一律移除 |
+| `ApplyTopology(newModels []config.ModelConfig) TopologyDiff` | 差异详情 | 以 M0 校验的完整拓扑为准，在一次写锁内发布 |
 | `(TopologyDiff) Empty() bool` | 是否有变更 | — |
 
 ```go
@@ -329,15 +329,18 @@ type TopologyDiff struct {
 }
 ```
 
-**`ApplyTopology` 的语义坑**：它是**声明式**的——文件里没有的模型会被移除。这是刻意设计（便于一键回滚），但意味着调用方传入的切片必须是完整拓扑，不能只传增量。
+**`ApplyTopology` 接收完整拓扑。** 缺失的模型和实例会被移除。实例 ID 改属其他模型时，先摘除旧归属，再创建新模型下的新代实例。模型顺序不影响实例归属，跨模型互换也可一次完成。摘要为源模型计一次移除、目标模型计一次新增。同模型同后端身份的实例保留代次与运行状态。单次 `UpsertModel` 仍拒绝占用其他模型的实例 ID。
 
-**在途请求不受影响**：移除实例只是让它不再被新调度选中，已发出的请求继续跑完。
+**在途请求保持旧实例引用。** 摘除或迁移后，已发出的请求可在原实例结清。启用容量观察时，旧 ledger 退役，旧代实际调用继续记在旧身份。
+
+`WithCurrentMetricsTarget(view, instance, apply func(config.EndpointConfig, string) bool) bool` 在拓扑读锁内验证实例 ID、指针、代次和对应 URL。通过后将当前端点配置与后端模型名交给同步回调，持锁直至回调返回。目标已变更时返回 false，回调不执行。回调可持采集器来源锁复核生效来源，再调用实例指标写入方法。回调禁止访问注册中心、持有端点参数用于延后提交、网络访问或执行其他阻塞工作。
 
 ### 纯函数解析工具
 
 | 接口 | 语义 |
 | --- | --- |
 | `ParsePrometheusMetric(body string, metricName string, labelFilters map[string]string) (float64, bool)` | 从 Prometheus 文本格式中取值。**纯函数、无状态**，返回 `(值, 是否找到)` |
+| `ParsePrometheusMetricPair(body, sumName, countName string, labelFilters map[string]string) (sum, count float64, ok bool)` | 按两个精确指标名读取有限数值。两项必须拥有同一完整标签集，标签顺序可不同。所有筛选标签都须存在并匹配。无完整对、多组完整对或同一组重复项都返回 false。 |
 
 放在 M4 而不是 M5 的原因：它解析的产物是 `BackendMetrics`，是 M4 的契约类型。M5 的 adapter 复用它。
 
@@ -490,6 +493,12 @@ func PureDecodeTPOTMS(pureTPOTMS float64, valid bool) (float64, bool)
 越界时应怎么办：需要一个新的负载信号（例如「KV cache 使用率」）→ 在本文档「变更记录」登记 → 由 M4 加字段（同步改 M5 的采集、M11 的快照转换、可能的 M7 打分），这是天然跨模块改动，按铁律 5 先报告。
 
 ## 变更记录
+
+2026-11-19 为后端 TPOT 累计对记录指标族。切换指标族时重建 TPOT 基线。新增全标签精确配对解析，用于从同一模型及引擎的 Prometheus 序列取得累计对。
+
+2026-11-19：修复完整拓扑热加载的跨模型实例迁移，旧归属的摘除与新归属的发布使用同一把拓扑锁，支持任意模型顺序和循环迁移。全量实例快照与拓扑发布互斥。
+
+2026-11-19：增加 M5 的 `WithCurrentMetricsTarget` 提交边界，实例代次与端点来源的检查覆盖真实指标或 stale 写入。
 
 2026-11-15：decode/长度反馈不再刷新 TTFT 的 `LastSampleAt`；修复 `StartDecode` 与并发 `Finish` 间活跃解码增量晚到而残留的计数竞态。新鲜度各阶段独立，取消只保证本地闭合，远端结束无证据仍为 UNKNOWN；不增加配置或改变熔断投票。
 

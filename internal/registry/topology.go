@@ -31,12 +31,33 @@ import (
 // 让一个正在服务的实例被"重置成新节点"，进而被调度器当成冷节点
 // （TTFT 估值为空）而瞬间吸走大量流量。
 func (r *Registry) UpsertModel(mc config.ModelConfig) (added, updated int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.upsertModelLocked(mc)
+}
+
+// WithCurrentMetricsTarget keeps the checked topology in force through one
+// synchronous metrics write. apply may update instance metrics but must not
+// call Registry methods, do I/O, or retain the endpoint beyond this call.
+func (r *Registry) WithCurrentMetricsTarget(view InstanceView, instance *Instance, apply func(config.EndpointConfig, string) bool) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if instance == nil || r.byID[view.ID] != instance || instance.IdentityGeneration != view.IdentityGeneration {
+		return false
+	}
+	model := r.modelCfg[view.Model]
+	for _, endpoint := range model.Endpoints {
+		if endpoint.ID == view.ID && endpoint.URL == view.URL {
+			return apply(endpoint, model.BackendModel)
+		}
+	}
+	return false
+}
+
+func (r *Registry) upsertModelLocked(mc config.ModelConfig) (added, updated int) {
 	if strings.TrimSpace(mc.Name) == "" {
 		return 0, 0
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	// 先更新模型级配置，再处理实例。
 	r.modelCfg[mc.Name] = mc
 
@@ -70,7 +91,6 @@ func (r *Registry) UpsertModel(mc config.ModelConfig) (added, updated int) {
 				in.capacityLedger = r.capacityClock.newLedger(mc.Name, e.ID, mc.BackendModel, revision, r.identityGeneration)
 			}
 			in.mu.Unlock()
-			// 全局 ID 索引也要跟着走（实例可能被改到另一个模型名下）。
 			r.byID[e.ID] = in
 			delete(existing, e.ID)
 			if changed {
@@ -79,12 +99,12 @@ func (r *Registry) UpsertModel(mc config.ModelConfig) (added, updated int) {
 			continue
 		}
 
-		in := r.newInstance(e, mc)
 		// 实例 ID 在全网关内必须唯一：重复 ID 会让 byID 索引指向错误的对象，
 		// 表现为"请求被记到另一个实例的指标上"。这里直接拒绝而不是覆盖。
 		if old, dup := r.byID[e.ID]; dup && old.Model != mc.Name {
 			continue
 		}
+		in := r.newInstance(e, mc)
 		r.byModel[mc.Name] = append(r.byModel[mc.Name], in)
 		r.byID[e.ID] = in
 		added++
@@ -99,8 +119,7 @@ func (r *Registry) UpsertModel(mc config.ModelConfig) (added, updated int) {
 		kept := r.byModel[mc.Name][:0]
 		for _, in := range r.byModel[mc.Name] {
 			if _, gone := existing[in.ID]; gone {
-				in.retireCapacity()
-				delete(r.byID, in.ID)
+				r.retireEndpointLocked(in)
 				continue
 			}
 			kept = append(kept, in)
@@ -166,11 +185,13 @@ func effectiveBackendRevision(mc config.ModelConfig) string {
 func (r *Registry) RemoveModel(name string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.removeModelLocked(name)
+}
 
+func (r *Registry) removeModelLocked(name string) int {
 	insts := r.byModel[name]
 	for _, in := range insts {
-		in.retireCapacity()
-		delete(r.byID, in.ID)
+		r.retireEndpointLocked(in)
 	}
 	delete(r.byModel, name)
 	delete(r.modelCfg, name)
@@ -186,8 +207,7 @@ func (r *Registry) RemoveEndpoint(id string) bool {
 	if !ok {
 		return false
 	}
-	in.retireCapacity()
-	delete(r.byID, id)
+	r.retireEndpointLocked(in)
 
 	list := r.byModel[in.Model]
 	kept := list[:0]
@@ -201,25 +221,54 @@ func (r *Registry) RemoveEndpoint(id string) bool {
 	return true
 }
 
+// retireEndpointLocked retires the instance and removes its global ID.
+// The caller removes it from the per-model slice under the same write lock.
+func (r *Registry) retireEndpointLocked(in *Instance) {
+	in.retireCapacity()
+	delete(r.byID, in.ID)
+}
+
 // ApplyTopology 把一份模型拓扑声明整体应用到注册中心，返回变更摘要。
 //
 // 语义为**声明式**：newModels 是期望状态，不在其中的模型与实例会被移除。
-// 热加载与运行时注册都走这一条路径，避免出现两套语义不一致的代码。
+// 调用方传入经 M0 校验的完整拓扑。跨模型迁移先释放旧归属，再创建新代实例。
 func (r *Registry) ApplyTopology(newModels []config.ModelConfig) TopologyDiff {
 	var diff TopologyDiff
 
-	want := make(map[string]config.ModelConfig, len(newModels))
+	want := make(map[string]struct{}, len(newModels))
+	owners := make(map[string]string)
 	for _, m := range newModels {
-		want[m.Name] = m
+		want[m.Name] = struct{}{}
+		for _, endpoint := range m.Endpoints {
+			owners[endpoint.ID] = m.Name
+		}
 	}
 
-	// 先移除不再需要的模型。
-	for _, name := range r.Models() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hadInstances := make(map[string]bool, len(r.byModel))
+
+	// Update both indexes under one lock. Every transferred ID is available
+	// before any destination is updated, including swaps between retained models.
+	for name, instances := range r.byModel {
 		if _, ok := want[name]; !ok {
-			removed := r.RemoveModel(name)
 			diff.RemovedModels = append(diff.RemovedModels, name)
-			diff.RemovedEndpoints += removed
+			diff.RemovedEndpoints += r.removeModelLocked(name)
+			continue
 		}
+		hadInstances[name] = len(instances) > 0
+		kept := instances[:0]
+		for _, in := range instances {
+			if owner := owners[in.ID]; owner != "" && owner != name {
+				r.retireEndpointLocked(in)
+				diff.RemovedEndpoints++
+				diff.RemovedEndpointsDetail = append(diff.RemovedEndpointsDetail, name+"/"+in.ID)
+				continue
+			}
+			kept = append(kept, in)
+		}
+		clear(instances[len(kept):])
+		r.byModel[name] = kept
 	}
 
 	// 再新增/更新。
@@ -230,11 +279,11 @@ func (r *Registry) ApplyTopology(newModels []config.ModelConfig) TopologyDiff {
 			diff.Skipped = append(diff.Skipped, fmt.Sprintf("模型 %s 没有实例，已跳过", m.Name))
 			continue
 		}
-		before := r.endpointIDs(m.Name)
-		added, updated := r.UpsertModel(m)
-		after := r.endpointIDs(m.Name)
+		before := r.endpointIDsLocked(m.Name)
+		added, updated := r.upsertModelLocked(m)
+		after := r.endpointIDsLocked(m.Name)
 
-		if len(before) == 0 && len(after) > 0 {
+		if !hadInstances[m.Name] && len(after) > 0 {
 			diff.AddedModels = append(diff.AddedModels, m.Name)
 		}
 		diff.AddedEndpoints += added
@@ -260,10 +309,8 @@ func (r *Registry) ApplyTopology(newModels []config.ModelConfig) TopologyDiff {
 	return diff
 }
 
-// endpointIDs 返回某模型当前的实例 ID 集合。
-func (r *Registry) endpointIDs(model string) map[string]struct{} {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+// endpointIDsLocked 返回某模型当前的实例 ID 集合。调用方持有拓扑锁。
+func (r *Registry) endpointIDsLocked(model string) map[string]struct{} {
 	out := make(map[string]struct{}, len(r.byModel[model]))
 	for _, in := range r.byModel[model] {
 		out[in.ID] = struct{}{}

@@ -1,18 +1,16 @@
-# P1 动态调度验证：证明"慢节点自动降权"确实生效。
-#
-# 实验设计（对照实验的基本要求：只改一个变量）：
-#   阶段 1 基线   : mock-a 与 mock-b 参数互换使两者接近，观察流量是否均衡
-#   阶段 2 扰动   : 通过 admin 接口把 mock-a 变成慢节点（延迟 × 6）
-#   阶段 3 观察   : 继续发相同请求，统计流量是否自动从 mock-a 转移到 mock-b
-#   阶段 4 恢复   : 把 mock-a 恢复正常，观察流量是否自动回流
-#
-# 判据不是"延迟变好了"（那是压测的判据），而是**流量分布的迁移**——
-# 这直接对应任务书 FR-06「决策日志可解释选中原因」与验收项「慢节点自动降权」。
+# P1 验证真实回源流量是否随慢节点扰动而迁移。
+# 先让两节点采用同一时延参数，再对基线接流量最多的节点注入延迟。
+# 三个窗口发送同一组流式请求，核对完整 SSE、缓存状态和实际后端归因。
+# 扰动后快速节点至少接收 14/20 次，且慢节点至少减少 6 次。恢复后的回流另作观察。
 
 $ErrorActionPreference = 'Stop'
 $Base = if ($env:GATEWAY_BASE) { $env:GATEWAY_BASE } else { 'http://127.0.0.1:8080' }
 $Key = if ($env:GATEWAY_KEY) { $env:GATEWAY_KEY } else { 'sk-dev-local-only' }
 $Model = 'qwen2.5-14b-instruct'
+$MockPorts = @{ 'mock-a' = 9001; 'mock-b' = 9002 }
+$SamplesPerWindow = 20
+$MinPeerRequests = 14
+$MinSlowDrop = 6
 
 function Get-HeaderValue($headers, [string]$name) {
     if ($null -eq $headers) { return $null }
@@ -22,48 +20,83 @@ function Get-HeaderValue($headers, [string]$name) {
     return [string]$v
 }
 
+function Assert-CompleteStream($response, [string]$sample) {
+    $payload = [string]$response.Content
+    if ((Get-HeaderValue $response.Headers 'Content-Type') -notlike 'text/event-stream*' -or
+        $payload -cnotmatch '(?m)^data:[ \t]*\[DONE\][ \t]*\r?\n\r?\n\s*\z') {
+        throw "$sample 未收到以 [DONE] 结束的完整 SSE 响应。"
+    }
+    foreach ($line in ($payload -split '\r?\n')) {
+        if ($line -cnotmatch '^data:[ \t]*(.+)$') { continue }
+        $data = $Matches[1].Trim()
+        if ($data -ceq '[DONE]') { break }
+        try {
+            $chunk = ConvertFrom-Json -InputObject $data
+        } catch {
+            throw "$sample 收到无效的 SSE JSON 数据。"
+        }
+        foreach ($choice in $chunk.choices) {
+            if (-not [string]::IsNullOrWhiteSpace($choice.delta.content)) { return }
+        }
+    }
+    throw "$sample 流式响应没有可见内容。"
+}
+
 function Send-Batch([int]$count, [string]$label) {
-    $dist = @{}
+    $dist = @{ 'mock-a' = 0; 'mock-b' = 0 }
     $latencies = @()
     for ($i = 0; $i -lt $count; $i++) {
         $body = @{
             model = $Model
             messages = @(@{ role = 'user'; content = "调度验证请求 #$i" })
-            temperature = 0
+            temperature = 0.5
             max_tokens = 8
+            stream = $true
         } | ConvertTo-Json -Depth 6 -Compress
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $sample = "[$label] 第 $($i + 1)/$count 次"
         try {
             $r = Invoke-WebRequest -Uri "$Base/v1/chat/completions" -Method POST `
                 -Headers @{ Authorization = "Bearer $Key" } -ContentType 'application/json' `
-                -Body $body -TimeoutSec 60
-            $sw.Stop()
-            $bid = Get-HeaderValue $r.Headers 'X-Backend-Id'
-            if (-not $bid) { $bid = 'unknown' }
-            $dist[$bid] = ($dist[$bid] + 1)
-            $latencies += $sw.Elapsed.TotalMilliseconds
+                -Body $body -TimeoutSec 60 -SkipHttpErrorCheck
         } catch {
-            $sw.Stop()
-            $dist['error'] = ($dist['error'] + 1)
+            throw "$sample 请求失败（$($_.Exception.Message)）"
         }
+        $sw.Stop()
+        if ($r.StatusCode -ne 200) {
+            throw "$sample 期望 HTTP 200，实际为 $($r.StatusCode)。"
+        }
+        $cacheStatus = Get-HeaderValue $r.Headers 'X-Cache-Status'
+        $bid = Get-HeaderValue $r.Headers 'X-Backend-Id'
+        if ($cacheStatus -cnotin @('BYPASS', 'DISABLED') -or $bid -cnotin $MockPorts.Keys) {
+            throw "$sample 无有效回源归因（X-Cache-Status='$cacheStatus'，X-Backend-Id='$bid'），期望绕过缓存并由 mock-a 或 mock-b 处理。"
+        }
+        Assert-CompleteStream $r $sample
+        $dist[$bid]++
+        $latencies += $sw.Elapsed.TotalMilliseconds
     }
     $sorted = $latencies | Sort-Object
-    $p50 = if ($sorted.Count -gt 0) { $sorted[[int]($sorted.Count * 0.5)] } else { 0 }
-    $total = ($dist.Values | Measure-Object -Sum).Sum
-    Write-Host ("  [{0}] 共 {1} 次" -f $label, $total)
-    foreach ($k in ($dist.Keys | Sort-Object)) {
-        $pct = if ($total -gt 0) { [math]::Round($dist[$k] * 100.0 / $total, 1) } else { 0 }
-        Write-Host ("      {0,-10} {1,3} 次  ({2}%)" -f $k, $dist[$k], $pct)
+    $p50 = $sorted[[int]($sorted.Count * 0.5)]
+    Write-Host ("  [{0}] 共 {1} 次有效回源" -f $label, $count)
+    foreach ($id in ($dist.Keys | Sort-Object)) {
+        $pct = [math]::Round($dist[$id] * 100.0 / $count, 1)
+        Write-Host ("      {0,-10} {1,3} 次  ({2}%)" -f $id, $dist[$id], $pct)
     }
-    Write-Host ("      延迟 P50 ≈ {0:N0} ms" -f $p50)
-    return @{ dist = $dist; p50 = $p50; total = $total }
+    Write-Host ("      完整流耗时 P50 ≈ {0:N0} ms" -f $p50)
+    return $dist
 }
 
-function Set-Admin([int]$port, [string]$query) {
+function Set-Admin([string]$backendId, [int]$baseLatencyMs, [int]$tpotMs = -1) {
+    $query = "baseLatencyMs=$baseLatencyMs"
+    if ($tpotMs -ge 0) { $query += "&tpotMs=$tpotMs" }
+    $port = $MockPorts[$backendId]
     try {
-        Invoke-RestMethod -Uri "http://127.0.0.1:$port/admin/config?$query" -Method POST -TimeoutSec 10 | Out-Null
+        $actual = Invoke-RestMethod -Uri "http://127.0.0.1:$port/admin/config?$query" -Method POST -TimeoutSec 10
     } catch {
-        Write-Host "  (admin 调用失败: $($_.Exception.Message))" -ForegroundColor DarkYellow
+        throw "$backendId 更新 $query 失败（$($_.Exception.Message)）"
+    }
+    if ($actual.base_latency_ms -ne $baseLatencyMs -or ($tpotMs -ge 0 -and $actual.tpot_ms -ne $tpotMs)) {
+        throw "$backendId 未确认 $query 生效（base_latency_ms=$($actual.base_latency_ms)，tpot_ms=$($actual.tpot_ms)）。"
     }
 }
 
@@ -71,47 +104,56 @@ Write-Host "`n===== P1 动态调度验证：慢节点自动降权 =====" -Foregr
 Write-Host "等采集器建立信号基线（健康 3s / 指标 5s，等 7s）..."
 Start-Sleep -Seconds 7
 
-# --- 阶段 1：基线，两节点参数接近 ---
-Write-Host "`n[阶段 1] 基线：两节点参数接近，预期流量大致均衡" -ForegroundColor Yellow
-Set-Admin 9001 "baseLatencyMs=120&tpotMs=8"
-Set-Admin 9002 "baseLatencyMs=120&tpotMs=8"
+Write-Host "`n[阶段 1] 基线：两节点使用相同时延参数" -ForegroundColor Yellow
+Set-Admin 'mock-a' 120 8
+Set-Admin 'mock-b' 120 8
 Start-Sleep -Seconds 8
-$r1 = Send-Batch 20 '基线'
+$baseline = Send-Batch $SamplesPerWindow '基线'
+if ($baseline['mock-a'] -eq 0 -or $baseline['mock-b'] -eq 0) {
+    throw '基线未在两个实例上都取得完整流式样本，无法比较已观测实例的避慢效果。'
+}
 
-# --- 阶段 2：把 mock-a 变成慢节点 ---
-Write-Host "`n[阶段 2] 扰动：把 mock-a 的首 Token 延迟从 120ms 提到 900ms（×7.5）" -ForegroundColor Yellow
-Set-Admin 9001 "baseLatencyMs=900"
-Write-Host "  已注入。等待 EWMA 收敛与采集器刷新（10s）..."
-Start-Sleep -Seconds 10
-$r2 = Send-Batch 20 'mock-a 变慢后'
+$slowNode = 'mock-a'
+$peerNode = 'mock-b'
+if ($baseline[$peerNode] -gt $baseline[$slowNode]) {
+    $slowNode = 'mock-b'
+    $peerNode = 'mock-a'
+}
+$slowBaseline = $baseline[$slowNode]
 
-# --- 阶段 3：判定 ---
-Write-Host "`n[阶段 3] 判定：流量是否从 mock-a 转移到 mock-b" -ForegroundColor Yellow
-$a1 = if ($r1.dist.ContainsKey('mock-a')) { $r1.dist['mock-a'] } else { 0 }
-$a2 = if ($r2.dist.ContainsKey('mock-a')) { $r2.dist['mock-a'] } else { 0 }
-$b2 = if ($r2.dist.ContainsKey('mock-b')) { $r2.dist['mock-b'] } else { 0 }
+Write-Host "`n[阶段 2] 扰动：基线接收 $slowBaseline 次请求的 $slowNode 从 120ms 调至 900ms" -ForegroundColor Yellow
+try {
+    Set-Admin $slowNode 900
+    Write-Host "  已注入。等待采集器刷新（10s）..."
+    Start-Sleep -Seconds 10
+    $perturbed = Send-Batch $SamplesPerWindow "$slowNode 变慢后"
+} finally {
+    Set-Admin $slowNode 120
+}
 
-$shifted = ($a2 -lt $a1)
-$dominated = ($b2 -gt $a2)
-
-Write-Host ("      mock-a 请求数: {0} -> {1}" -f $a1, $a2)
-Write-Host ("      扰动后 mock-b 请求数: {0}" -f $b2)
+Write-Host "`n[阶段 3] 判定：流量是否从 $slowNode 转移到 $peerNode" -ForegroundColor Yellow
+$slowPerturbed = $perturbed[$slowNode]
+$peerPerturbed = $perturbed[$peerNode]
+$slowDrop = $slowBaseline - $slowPerturbed
+$shifted = $peerPerturbed -ge $MinPeerRequests -and $slowDrop -ge $MinSlowDrop
+Write-Host ("      {0} 请求数从 {1} 变为 {2}（基线减扰动为 {3}）" -f $slowNode, $slowBaseline, $slowPerturbed, $slowDrop)
+Write-Host ("      扰动后 {0} 承接 {1}/{2} 次" -f $peerNode, $peerPerturbed, $SamplesPerWindow)
 
 $pass = 0; $fail = 0
-if ($shifted) { Write-Host "  [PASS] 慢节点流量下降" -ForegroundColor Green; $pass++ }
-else { Write-Host "  [FAIL] 慢节点流量未下降" -ForegroundColor Red; $fail++ }
+if ($shifted) {
+    Write-Host "  [PASS] 扰动后流量明显转向快速节点" -ForegroundColor Green
+    $pass++
+} else {
+    Write-Host "  [FAIL] 要求快速节点至少承接 $MinPeerRequests/$SamplesPerWindow 次，且慢节点至少减少 $MinSlowDrop 次。" -ForegroundColor Red
+    $fail++
+}
 
-if ($dominated) { Write-Host "  [PASS] 健康节点承接了更多流量" -ForegroundColor Green; $pass++ }
-else { Write-Host "  [WARN] 健康节点未明显多承接（分差可能仍小于 tie_epsilon）" -ForegroundColor Yellow }
-
-# --- 阶段 4：恢复 ---
-Write-Host "`n[阶段 4] 恢复：把 mock-a 改回快节点，观察流量回流" -ForegroundColor Yellow
-Set-Admin 9001 "baseLatencyMs=120"
+Write-Host "`n[阶段 4] 恢复：$slowNode 已恢复至 120ms，观察流量回流" -ForegroundColor Yellow
 Start-Sleep -Seconds 10
-$r3 = Send-Batch 20 'mock-a 恢复后'
-$a3 = if ($r3.dist.ContainsKey('mock-a')) { $r3.dist['mock-a'] } else { 0 }
-Write-Host ("      mock-a 请求数: {0} -> {1}（恢复后）" -f $a2, $a3)
-if ($a3 -gt $a2) { Write-Host "  [PASS] 恢复后流量回流" -ForegroundColor Green; $pass++ }
+$recovered = Send-Batch $SamplesPerWindow "$slowNode 恢复后"
+$slowRecovered = $recovered[$slowNode]
+Write-Host ("      {0} 请求数：{1} -> {2}（恢复后）" -f $slowNode, $slowPerturbed, $slowRecovered)
+if ($slowRecovered -gt $slowPerturbed) { Write-Host "  [PASS] 恢复后流量回流" -ForegroundColor Green; $pass++ }
 else { Write-Host "  [WARN] 恢复后流量未明显回流（EWMA 需要更多样本才能收敛）" -ForegroundColor Yellow }
 
 Write-Host "`n===== 汇总：通过 $pass 项 =====" -ForegroundColor Cyan

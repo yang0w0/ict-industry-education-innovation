@@ -131,7 +131,9 @@ CommitRegistered桥接；保留S1旧评分、原过滤/容量门、实际完成�
 
 ### 首字优先策略 `first_token`（2026-10-29）
 
-显式配置 `routing.strategy: first_token` 才启用；缺省 `weighted_cost` 逐位保持原行为。候选仍先经健康、熔断、上下文和容量硬过滤，随后以近期观测TTFT（沿用陈旧回退）作为毫秒成本，不再用并发/TPOT权重抵消明显的首字差异。无有效观测时回退集群中位数，再回退 `ttft_normalize_ms`，缺失值不视为零。`tie_epsilon × 最佳TTFT` 定义固定平局带，仅在该带内优先较少的有效在途量；fair-share不改写主排序。Pick与Explain使用同一成本；Decision.CostUnit为`ms`，PredictedTTFTMS是历史观测估计，不是未观测未来排队的精确预测。
+显式配置 `routing.strategy: first_token` 才启用；缺省 `weighted_cost` 逐位保持原行为。候选仍先经健康、熔断、上下文和容量硬过滤，随后按近期观测 TTFT（沿用陈旧回退）加待首字压力，以毫秒为单位排序。无有效观测时回退集群中位数，再回退 `ttft_normalize_ms`，缺失值不视为零。`tie_epsilon × 最佳TTFT` 定义固定平局带，仅在该带内优先较少的有效在途量；fair-share不改写主排序。Pick与Explain使用同一成本；Decision.CostUnit为`ms`，`PredictedTTFTMS` 是历史观测加本地派发压力的排序估计。
+
+`first_token` 从一次 `Instance.LiveWorkSnapshot()` 同时读取在途和活跃解码，再加上本轮选点捕获的未提交预留。待首字量为 `max(0, Concurrency − ActiveDecode) + reserved`。排序成本在输入长度校正后增加 `生效的 weights.concurrency × ttft_normalize_ms × 待首字量 / max(1, queue_normalize)`。例如 0.25、3000、32 对应每个待首字请求 23.4375 ms。开启输出分池时使用该档生效权重，生效并发权重为正时，尚未取得首字样本的实例在正常排序中使用至少 `ttft_normalize_ms` 的起始成本，继续通过原子冷探测取得样本。生效并发权重为 0 时使用原观测成本。`Pick` 和 `Explain` 使用同一计数和公式。
 
 `routing.input_isolation` 缺省关闭。打开后按 M6 估算输入长度把长请求放进 `members`，`reserved_slots` 留给长请求；`overflow=supplemental` 仅在池内节点排队后的预计首字慢于补充节点立即处理时才使用补充节点。不迁移已经发出的请求。新增忙原因 `长输入保留容量`，仍走 503/队列，不并入故障原因。`routing.admission.default.max_conns` 为 0 时不新增连接门；正数按在途请求计连接，维度 `connections`，与空闲连接池分开。满载仍返回 `ErrAllAtCapacity`，由既有队列映射 429/503，客户端取消仍为 499。
 
@@ -140,6 +142,14 @@ CommitRegistered桥接；保留S1旧评分、原过滤/容量门、实际完成�
 2026-11-17：空闲且尚无有效 TTFT 样本的候选优先获得一次真实请求采样，策略记为 `first_token_cold_probe`，复用同一个原子单并发探测。固定首字平局带内优先有实测 TTFT 的候选，再在同类候选中比较在途量，避免将中位数填充值当作已知速度。已有节点均有样本后仍按原延迟与陈旧探测排序；探测抢占失败后按既有容量规则尝试其他候选，实际选择不同节点时记为 `first_token_capacity_fallback`。未知节点不永久隔离，不新增后台流量或配置字段，其他策略不变。
 
 全部候选的原子准入失败后复用既有 `Queue.Enqueue`；容量释放后复用 `FinishWork`/租约事件唤醒，并在任何字节发给后端前重新选点。快节点满而慢节点有容量时允许回退慢节点，不移动已执行推理、不新增第二套队列。连接池与单节点准入应按实际后端能力匹配配置；本策略不自动扩大容量，也不保证任意负载下P99达标。此版不预测“等满载快节点一个槽位”相对“立即发慢节点”的精确收益，仅在已有容量内优先，全部忙时才进入共享队列。
+
+2026-11-19：首字优先排序使用同次读取的在途与活跃解码，并纳入未提交预留。沿用 `weights.concurrency`、`ttft_normalize_ms`、`queue_normalize` 计算待首字成本。
+
+首字优先的 `weights.tpot` 默认 0。正权重在原固定首字平局带内增加可选的后端解码成本，即生效权重 × 后端区间 TPOT（ms/token）× 预计输出 token 预算。单 token 请求跳过该项。先计算既有在途量选择，再在实测首字且都有新鲜、有效后端 TPOT 的候选中比较「首字成本 + 解码成本」。缺样本、采集失败或过期的候选不能通过这一步改派，既有选择缺样本时保留原选择。正值以 `first_token_decode_cost_ms` 出现在 `ScoreBreakdown`，`Pick` 与 `Explain` 同口径。首字成本、平局带、原子准入和冷／陈旧探测沿用原语义。
+
+`Decision.FirstTokenDecodePreferred` 仅在解码择优改变原选点且该首选实际获得准入时为真，`Decision.Explain()` 输出同一标记。冷探测覆盖或容量回退不标记为解码择优。
+
+2026-11-19：复用 `weights.tpot` 增加固定首字带内的可选解码择优，使用有效后端区间差分，默认关闭，并记录实际准入的选点变更。
 
 变更记录：2026-10-29，新增可选首字优先排序及共享队列释放唤醒回归测试，旧策略及FilterReason取值不变。
 
@@ -194,7 +204,8 @@ queue 预测使用选择时的投影在途压力 `p`（活跃 decode + gateway/b
 | --- | --- | --- |
 | `Weights` | `DefaultWeights()` | 成本函数权重 |
 | `EWMAAlpha` | 0.2 | 传给 M4 用于更新平滑值 |
-| `MaxConcurrencyPerInstance` | 64 | 单实例并发上限，超过则剔除。**0 表示不限制** |
+| `MaxConcurrencyPerInstance` | 64 | 单实例并发上限，超过则剔除。未启用 `UseAdmissionRequestLimit` 时，**0 表示不限制** |
+| `UseAdmissionRequestLimit` | false | Go 装配选项。使用默认并发上限且严格准入启用时，按实例配置的请求数预算可抬高该实例的上限 |
 | `TTFTNormalizeMS` | 3000 | EWMA TTFT 的归一化上界，超过记为 1.0 |
 | `QueueNormalize` | 16 | 队列深度归一化上界 |
 | `TPOTNormalizeMS` | 50 | EWMA TPOT 的归一化上界（毫秒）。**必须按实测 TPOT 量级设置**，理由见下 |
@@ -1075,6 +1086,8 @@ KV 使用率 ≥ kv_pressure_threshold  ⇒  移出候选集（ReasonKVPressure�
 **「queue gate 的拒绝」与「capacity gate 的拒绝」必须是两个不同的原因，不能混成一个指标**（`ReasonQueueGate` vs `ReasonCapacityGate`，且 M2 另有 `admission_gate_total{gate,dimension}` 把两道门与三个维度分开）。
 
 `max_waiting_requests` 与 `max_decode_streams` 的分工覆盖了请求在一个后端上的两个阶段：等待（排队 + prefill）与解码。`max_concurrency_per_instance` 数的是**所有在途请求**，会在 prefill 阶段就挡住请求；这两项则分别在各自阶段生效，因此三者不是重复。
+
+`UseAdmissionRequestLimit` 供 M12 使用默认并发上限时启用。它仅在 `Admission.Enabled` 且 `Fallback=off` 时读取 `Admission.Overrides[instanceID].MaxInflightRequests`，取默认上限和该值的较大者。普通硬过滤、最终原子预留和预留池共用这个实例上限。较小预算仍由准入门检查并保留 `GateCapacity/DimensionInflightRequests` 诊断。仅继承准入默认预算的实例和没有专属预算的热加入实例继续受默认并发上限约束。显式全局上限、非严格回退和关闭选项时的 Go 零值语义保持原样。
 
 **调度流程（顺序是契约）**：
 
@@ -2248,6 +2261,8 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
 候选成本的稳定排序先排列紧凑索引，再按置换环移动完整诊断行，保留等分实例原序和全部 `ScoreBreakdown` 证据。tie 抽签分两次按原候选次序累计同一权重，不再分配下标与权重切片；候选集合、随机数消耗次数、累计浮点运算次序及准入不变。
 
 ## 变更记录
+
+- 2026-11-19 启用默认并发上限的装配可按实例读取严格准入预算。已配置的实例可获得较大的上限，新加入且无专属请求预算的实例继续使用默认 64。同一实例上限用于候选过滤、预留、池容量与排队反馈。
 
 - 2026-11-17：新增 `internal/routing/adaptive_queue.go` 有界排队反馈控制器和回归测试；启用条件、既有配置复用、硬上限、预填充准入及只读诊断语义见「动态并发控制」。专用 tail/amplification guard 与关闭面维持旧策略。
 

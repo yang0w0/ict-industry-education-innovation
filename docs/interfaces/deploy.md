@@ -24,6 +24,8 @@
 
 Linux 默认配置/数据/程序分别为 `/etc/routecache-acceptance`、`/var/lib/routecache-acceptance`、`/opt/routecache-acceptance`，systemd 独立服务；gateway/manager/Mock 只使用所属专属端口，不接管既有进程。默认 offline/shared 禁止真实启动与模型探测；显式专属 Mock 安装后由管理服务持有资源租约，逐任务启动自有 Go Mock 子进程并健康检查，不依赖外部模型、GPU 或向量库。L3 未配置必须标缺失，不能假命中。升级保留配置及数据；卸载默认保留用户数据，仅处理安装器记录归属内容，有活动任务或未清租约时拒绝升级/卸载。
 
+2026-11-19 真机安装模板启用 `server.allow_empty_models` 并从空模型列表启动。模型注册前服务存活且未就绪。升级继续保留已有配置，旧版若仍保留端口 0 的空占位配置，应在维护窗口将其迁为新模板的空拓扑，或填入已验证的后端地址。
+
 管理接口必须认证，非 loopback 接入经 HTTPS ingress；密钥随机生成并以私有文件保存。构建、UI 截图、交互安装验收单独记状态，CI 文件存在或 runner 分配不构成任何通过结论。
 
 服务器本地权重入口通过 `local_model_roots/local_engine_manifest/local_port_start/local_port_end` 显式配置；新安装广告自定义并发最高 300，网关实例与 Mock 容量不变。独立 CPU 引擎包固定 llama.cpp b7626，生成模型测试权重不进入默认包，用户权重不上传或默认下载；配置与操作见 `docs/desktop-acceptance/guides/local-models.md`。桌面与服务包均附该指南，卸载保留模型文件。

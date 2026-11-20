@@ -12,10 +12,17 @@
 
 $ErrorActionPreference = 'Stop'
 $Base = if ($env:GATEWAY_BASE) { $env:GATEWAY_BASE } else { 'http://127.0.0.1:8080' }
-$Key = if ($env:GATEWAY_KEY) { $env:GATEWAY_KEY } else { 'sk-dev-local-only' }
-$AdminKey = $env:GATEWAY_ADMIN_KEY
-if ([string]::IsNullOrWhiteSpace($AdminKey) -or $AdminKey -eq $Key) {
+$Key = if ($env:GATEWAY_KEY) { $env:GATEWAY_KEY.Trim() } else { 'sk-dev-local-only' }
+$AdminKey = ([string]$env:GATEWAY_ADMIN_KEY).Trim()
+$LimitDemoKey = ([string]$env:GATEWAY_LIMIT_DEMO_KEY).Trim()
+if ([string]::IsNullOrWhiteSpace($Key)) {
+    throw 'GATEWAY_KEY must contain a business key.'
+}
+if (-not $AdminKey -or $AdminKey -ceq $Key) {
     throw 'GATEWAY_ADMIN_KEY must be set to a separate management key.'
+}
+if (-not $LimitDemoKey -or $LimitDemoKey -ceq $Key -or $LimitDemoKey -ceq $AdminKey) {
+    throw 'GATEWAY_LIMIT_DEMO_KEY must be set to a separate business key mapped to limit-demo.'
 }
 $Model = 'qwen2.5-14b-instruct'
 
@@ -49,11 +56,10 @@ function MetricValue([string]$text, [string]$pattern) {
 }
 
 function Invoke-Chat {
-    param([string]$Content, [string]$Tenant = '', [hashtable]$Extra = @{})
+    param([string]$Content, [hashtable]$Extra = @{})
     $body = @{ model = $Model; messages = @(@{ role = 'user'; content = $Content }); max_tokens = 8 }
     foreach ($k in $Extra.Keys) { $body[$k] = $Extra[$k] }
     $h = @{ Authorization = "Bearer $Key" }
-    if ($Tenant) { $h['X-Tenant-Id'] = $Tenant }
     try {
         $r = Invoke-WebRequest -Uri "$Base/v1/chat/completions" -Method POST -Headers $h `
             -ContentType 'application/json' -Body ($body | ConvertTo-Json -Depth 8 -Compress) -TimeoutSec 60
@@ -210,7 +216,8 @@ Check "实例健康状态被上报" ($healthVal -eq 1) "healthy=$healthVal"
 
 # --- 4. 限流生效 ---
 Write-Host "`n[4] 限流生效（租户 limit-demo: QPS=3）" -ForegroundColor Yellow
-$rlBefore = MetricValue (Get-Metrics) 'routecache_rate_limited_total'
+$limitDemoMetric = '^routecache_rate_limited_total\{dimension="qps",tenant="limit-demo"\}\s'
+$rlBefore = MetricValue (Get-Metrics) $limitDemoMetric
 if ($null -eq $rlBefore) { $rlBefore = 0 }
 
 # 用 curl.exe 发请求而不是 Invoke-WebRequest。
@@ -232,8 +239,7 @@ $retryAfterValue = ''
 for ($i = 0; $i -lt 8; $i++) {
     $code = & curl.exe -s -o $outFile -D $hdrFile -w "%{http_code}" `
         -X POST "$Base/v1/chat/completions" `
-        -H "Authorization: Bearer $Key" `
-        -H "X-Tenant-Id: limit-demo" `
+        -H "Authorization: Bearer $LimitDemoKey" `
         -H "Content-Type: application/json" `
         --data-binary "@$bodyFile" 2>$null
 
@@ -255,15 +261,15 @@ Check "429 响应带 Retry-After 头（$retryAfterValue）" $sawRetryAfter "缺�
 
 # --- 5. 租户隔离 ---
 Write-Host "`n[5] 限流租户隔离" -ForegroundColor Yellow
-$r = Invoke-Chat -Content "隔离验证 $([guid]::NewGuid().ToString('N').Substring(0,8))" -Tenant 'other-tenant' -Extra @{ temperature = 0.5 }
+$r = Invoke-Chat -Content "隔离验证 $([guid]::NewGuid().ToString('N').Substring(0,8))" -Extra @{ temperature = 0.5 }
 Check "其他租户不受 limit-demo 超限影响" ($r.status -eq 200) "其他租户被拒: status=$($r.status)"
 
 # --- 6. 限流指标 ---
 Write-Host "`n[6] 限流指标" -ForegroundColor Yellow
 Start-Sleep -Seconds 1
 $m3 = Get-Metrics
-$rlVal = MetricValue $m3 'routecache_rate_limited_total\{.*tenant="limit-demo"'
-Check "限流计数被记录且带租户标签" ($null -ne $rlVal -and $rlVal -gt $rlBefore) "before=$rlBefore after=$rlVal"
+$rlVal = MetricValue $m3 $limitDemoMetric
+Check "limit-demo 的 QPS 限流计数增加" ($null -ne $rlVal -and $rlVal -gt $rlBefore) "before=$rlBefore after=$rlVal"
 Check "限流维度标签存在（qps/concurrency）" ($m3 -match 'routecache_rate_limited_total\{dimension="[a-z_]+",tenant=') "未找到维度标签"
 
 # --- 7. 标签基数受控 ---

@@ -245,6 +245,40 @@ func TestUpdateMetricsBackendTpotFromCounterDelta(t *testing.T) {
 	}
 }
 
+func TestUpdateMetricsBackendTpotChangesCounterFamily(t *testing.T) {
+	const old = "vllm:time_per_output_token_seconds"
+	const current = "vllm:inter_token_latency_seconds"
+	inst := &Instance{ID: "e1"}
+	inst.OnRequestEnd(0.5, 80, false)
+	for _, sample := range []struct {
+		name, family string
+		sum          float64
+		count        Optional[int64]
+		wantMS       float64
+	}{
+		{"initial baseline", old, 10, Some(int64(1000)), 0},
+		{"same family", old, 14, Some(int64(1400)), 10},
+		{"incomplete switch", current, 40, Optional[int64]{}, 0},
+		{"return to baseline", old, 18, Some(int64(1600)), 20},
+		{"both counters increase on switch", current, 40, Some(int64(2000)), 0},
+		{"next sample in new family", current, 43, Some(int64(2100)), 30},
+		{"switch back", old, 50, Some(int64(2500)), 0},
+		{"legacy cohort starts baseline", "", 54, Some(int64(2700)), 0},
+		{"legacy cohort still computes", "", 55, Some(int64(2800)), 10},
+	} {
+		inst.UpdateMetrics(BackendMetrics{
+			TPOTSecondsSum: Some(sample.sum), TPOTSampleCount: sample.count, TPOTCounterFamily: sample.family,
+		})
+		s := inst.Snapshot().Signals
+		if s.BackendTPOTMSVal != (sample.wantMS > 0) || (s.BackendTPOTMSVal && s.BackendTPOTMS != sample.wantMS) {
+			t.Fatalf("%s: TPOT = %v, valid = %v; want %v", sample.name, s.BackendTPOTMS, s.BackendTPOTMSVal, sample.wantMS)
+		}
+		if s.EWMATTFTMS != 80 || s.EWMASamples != 1 {
+			t.Fatalf("%s changed independent TTFT: %v ms, %d samples", sample.name, s.EWMATTFTMS, s.EWMASamples)
+		}
+	}
+}
+
 // TestUpdateMetricsBackendTpotHandlesCounterReset 验证引擎重启不会产生负 TPOT。
 //
 // 计数器回退时若直接相减会得到负增量，换算出的负 TPOT 会被读成

@@ -33,6 +33,8 @@ func TestOriginFirstTokenBandAndFallback(t *testing.T) {
 			}
 			cfg := DefaultConfig()
 			cfg.Strategy = StrategyFirstToken
+			// Exercise the original observation-only band and fallback rules.
+			cfg.Weights.Concurrency = 0
 			cfg.MaxConcurrencyPerInstance = tc.cap
 			cfg.TieEpsilon = .25
 			s, err := NewScheduler(cfg, reg, nil)

@@ -150,20 +150,33 @@ type Engine struct {
 	started time.Time
 	mu      sync.Mutex
 	rnd     *rand.Rand
+	rngSeed int64 // Actual effective seed; immutable after engine construction.
 }
 
 func newEngine(nodeID string) *Engine {
+	e, _ := newEngineWithRNGSeed(nodeID, 0)
+	return e
+}
+
+func newEngineWithRNGSeed(nodeID string, seed int64) (*Engine, error) {
+	if seed < 0 {
+		return nil, fmt.Errorf("rng-seed must be nonnegative")
+	}
+	if seed == 0 {
+		seed = time.Now().UnixNano()
+	}
 	return &Engine{
 		nodeID:             nodeID,
 		started:            time.Now(),
-		rnd:                rand.New(rand.NewSource(time.Now().UnixNano())),
+		rnd:                rand.New(rand.NewSource(seed)),
+		rngSeed:            seed,
 		tokensMin:          20,
 		tokensMax:          80,
 		tpotBatchProfile:   "legacy",
 		tpotBatchThreshold: 6,
 		tpotBatchSlope:     0.08,
 		tpotMaxMultiple:    4.0,
-	}
+	}, nil
 }
 
 type batchSensitivity struct {
@@ -1006,6 +1019,7 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"node_id":    e.nodeID,
 			"model_name": e.metricsModelName(),
+			"rng_seed":   e.rngSeed,
 			"down":       e.down.Load(),
 			"inflight":   e.inflight.Load(),
 			// 排队数与 decode 批次待产出 Token：与 /metrics 上的
@@ -1180,6 +1194,7 @@ func main() {
 		tpotDuration    = flag.Duration("tpot-duration", 0, "可选的亚毫秒精度 decode 等待时间；正值覆盖 tpot-ms，0 保留原设置")
 		tokensMin       = flag.Int("tokens-min", 20, "每次生成的最小 Token 数")
 		tokensMax       = flag.Int("tokens-max", 80, "每次生成的最大 Token 数")
+		rngSeed         = flag.Int64("rng-seed", 0, "PRNG seed; 0 uses startup time, positive values replay the same draw sequence")
 		errorRate       = flag.Float64("error-rate", 0, "返回 500 的概率（0~1）")
 		overloadRate    = flag.Float64("overload-rate", 0, "返回 429 的概率（0~1）")
 		queueThreshold  = flag.Int("queue-threshold", 16, "并发超过该值后开始出现排队延迟")
@@ -1220,7 +1235,10 @@ func main() {
 		log.Fatal(err)
 	}
 
-	e := newEngine(*nodeID)
+	e, err := newEngineWithRNGSeed(*nodeID, *rngSeed)
+	if err != nil {
+		log.Fatal(err)
+	}
 	e.modelName = *modelName
 	e.diagnosticTimings = *diagnosticTimings
 	e.stageTimingHeader = *stageTimingHeader
@@ -1278,8 +1296,8 @@ func main() {
 		srv.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: *http2MaxStreams}
 	}
 
-	log.Printf("mock backend 启动 node=%s addr=%s model_name=%s base_latency=%dms tpot=%s queue_threshold=%d error_rate=%.2f tpot_batch_profile=%s threshold=%d slope=%.4f max_multiple=%.2f",
-		*nodeID, *addr, e.metricsModelName(), *baseLatencyMs, e.tpot, *queueThreshold, *errorRate, e.tpotBatchProfile, e.tpotBatchThreshold, e.tpotBatchSlope, e.tpotMaxMultiple)
+	log.Printf("mock backend 启动 node=%s addr=%s model_name=%s base_latency=%dms tpot=%s queue_threshold=%d error_rate=%.2f tpot_batch_profile=%s threshold=%d slope=%.4f max_multiple=%.2f rng_seed=%d",
+		*nodeID, *addr, e.metricsModelName(), *baseLatencyMs, e.tpot, *queueThreshold, *errorRate, e.tpotBatchProfile, e.tpotBatchThreshold, e.tpotBatchSlope, e.tpotMaxMultiple, e.rngSeed)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

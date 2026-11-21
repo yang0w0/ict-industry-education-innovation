@@ -121,6 +121,8 @@ cache:
     ttl_seconds: 86400
     shadow_sample_ratio: 1.0
     score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
+    # 已识别配置属性的隔离候选。启用后需要在试验 collection 内重新预热。
+    attribute_reuse: {enabled: false, embedding_floor: 0.76, rerank_floor: 0.70, margin: 0.08}
     embedding: {endpoint: '${MAAS_GATEWAY_FINAL_EMBEDDING_ENDPOINT}', model: '${MAAS_GATEWAY_FINAL_EMBEDDING_MODEL}', api_key: '${MAAS_GATEWAY_FINAL_EMBEDDING_API_KEY}', timeout_ms: 50}
     vector_store: {driver: "qdrant", address: '${MAAS_GATEWAY_FINAL_QDRANT_ADDR}', collection: '${MAAS_GATEWAY_FINAL_QDRANT_COLLECTION}', api_key: '${MAAS_GATEWAY_FINAL_QDRANT_API_KEY}'}
     reranker: {endpoint: '${MAAS_GATEWAY_FINAL_RERANKER_ENDPOINT}', model: '${MAAS_GATEWAY_FINAL_RERANKER_MODEL}', api_key: '${MAAS_GATEWAY_FINAL_RERANKER_API_KEY}', timeout_ms: 50}

@@ -634,7 +634,7 @@ func (o *Orchestrator) LookupSemantic(ctx context.Context, in SemanticInput, exa
 		}
 		return promoted
 	}
-	return o.semantic.lookup(ctx, in)
+	return o.semantic.bindAmbiguousWriteback(in, o.semantic.lookup(ctx, in))
 }
 
 // exactGate 复检精确层。返回 ok=true 表示本次调用已经在精确层得到结论，
@@ -693,11 +693,14 @@ func buildKeyFromSemantic(in SemanticInput) (Key, error) {
 // StoreSemantic queues Context Profile construction after a successful origin
 // response. Queue saturation is intentionally non-blocking: L3 must never add
 // backpressure to a model response.
-func (o *Orchestrator) StoreSemantic(in SemanticInput, value []byte, contentType string) {
+// Pass this request's final LookupSemantic result unchanged to opt into the
+// configured ambiguous-writeback policy. Missing or unbound results retain
+// legacy behavior; the exact L1/L2 Store path is independent.
+func (o *Orchestrator) StoreSemantic(in SemanticInput, value []byte, contentType string, lookup ...SemanticLookupResult) {
 	if o == nil || o.semantic == nil {
 		return
 	}
-	o.semantic.enqueue(in, value, contentType)
+	o.semantic.enqueue(in, value, contentType, lookup...)
 }
 
 // RunSemantic runs L3's bounded profile worker and exits with ctx.
@@ -705,6 +708,16 @@ func (o *Orchestrator) RunSemantic(ctx context.Context) {
 	if o != nil && o.semantic != nil {
 		o.semantic.run(ctx)
 	}
+}
+
+// RequestSemanticQuiesce stops new background units without canceling the
+// admitted unit. The RunSemantic caller owns the original goroutine's join and
+// must retain its context/dependencies until return, or force-cancel on timeout.
+func (o *Orchestrator) RequestSemanticQuiesce() SemanticQuiesceSnapshot {
+	if o == nil || o.semantic == nil {
+		return SemanticQuiesceSnapshot{}
+	}
+	return o.semantic.requestSemanticQuiesce()
 }
 
 // ProbeSemantic verifies that the configured L3 embedding, vector-store and

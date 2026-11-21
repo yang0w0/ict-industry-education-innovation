@@ -20,6 +20,8 @@
 
 ## 对外接口
 
+M12 将 `cache.l3.suppress_ambiguous_writeback`（`config.SemanticCacheConfig.SuppressAmbiguousWriteback`，布尔值，缺省 `false`）原样映射到 `cache.SemanticOptions.SuppressAmbiguousWriteback`。开启后由 M8 消费 M11 传递的本请求查找结果，仅在最终 `enforce low_margin` MISS 时阻止新语义记录/Profile 入队；保留 `checkAnswerDrift`、后端响应、L1/L2、原评分和 TTL，M12 不另设判定逻辑。
+
 2026-10-29续：阶段观测开启时将M11 `NewIngressTimingHooks()`装配到HTTP Server的ConnContext/ConnState；关闭时不安装连接观测。HTTP/2不使用连接级时标冒充逐流时标。
 
 ### Accept 返回前的入口观测层装配（2026-10-30）
@@ -63,6 +65,7 @@ Mock 梯度证据 `tail-attribution-gradient-20261029`：配置 `max_wait_ms=200
 | `-check-config` | `false` | 仅校验配置文件后退出（退出码 0 表示通过） |
 | `-mutex-profile-fraction` | `0` | 运行时互斥锁采样；0 关闭，正数传给 `runtime.SetMutexProfileFraction`。仅本地受控诊断时启用，原始 profile 由管理密钥保护的 `/debug/pprof/mutex` 导出 |
 | `-block-profile-rate` | `0` | 阻塞采样间隔（纳秒）；0 关闭，正数传给 `runtime.SetBlockProfileRate`。仅本地受控诊断时启用，原始 profile 由管理密钥保护的 `/debug/pprof/block` 导出 |
+| `-semantic-shutdown-drain` | `0` | 实验性语义维护关闭排空总预算；接受 `0` 或 `(0, 8s]`（例如 `8s`），负数或超过 8s 启动即拒绝。0 保留原关闭路径，显式正值的时序与确认见下方退出契约 |
 
 CPU profile 可在受控采样期间从管理密钥保护的 `/debug/pprof/profile` 导出。所有采样默认关闭；profile 运行的数据不得用于无 profiler 正式性能验收。
 
@@ -190,6 +193,12 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 | HTTP 服务异常退出 | 返回错误，退出码 1 |
 | `http.ErrServerClosed` | **不算异常**，正常忽略 |
 
+显式设置 `-semantic-shutdown-drain=8s` 时，原唯一 `RunSemantic` worker 在启动时使用保留父 context 值、独立取消的 context，作为上述根 context 退出规则的实验性例外；装配层保留其 done channel。默认 0 仍使用原根 context、原 `CancelFlights()` 与 HTTP 10s 关闭路径。
+
+实验模式收到信号后先等待 HTTP 成功排空，再调用原 live fanout `CancelFlights()` 清理 orphan，然后调用 M8 的幂等 `RequestSemanticQuiesce()`，随后等待原 worker 的 done。quiesce 停止新维护单元准入，已准入单元沿原有预算完成，仍可能发出该单元链内后续 RPC；不排空 backlog，也不声称队列任务已经持久化。HTTP 与 worker 等待共享一个总截止时间，最多 8s，不能各自获得新 8s/10s；受控运行应为进程控制器的退出 grace 留出余量。启动失败等提前返回也会取消独立 worker context。
+
+只有 HTTP 已排空且 worker 已 join，才恰好发出一条 `semantic_shutdown_drained`：`http_drained` / `worker_joined` 为 true，`queued_tasks_at_request` / `active_work_at_request` 是请求 quiesce 时的计数；join 后重新取样的 `pending_semantic_tasks` 允许大于 0，`active_work_after_join` 必须为 0；另记 `drain_budget_ms`、实际 `elapsed_ms` 和 `forced_cancel:false`。`forced_cancel` 仅指维护 worker 被提前强制取消；HTTP 排空后的 fanout 清理由 `fanout_cleanup_after_http` 记录，不声称从未调用 `CancelFlights()`。无语义 worker 时计数为 0，同样确认一次。超时、HTTP 关闭错误或 join 状态不一致会强制取消原 worker context，记录 `semantic_shutdown_failed` 与错误，返回非零退出码；不得发成功确认。没有观察到的终态计数保留 null，不填 0。这不改变传输错误分类、来源验收、TTL、围栏、评分或性能统计分母。
+
 ### 结构性日志事件
 
 | 事件名 | 级别 | 触发 |
@@ -221,6 +230,8 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 越界时应怎么办：需要一个新的启动开关或新的可选组件 → 这是 M12 单模块改动（外加 M0 加配置字段、新组件自己的模块）。**但如果新组件需要访问其他模块的内部状态，那就是依赖方向被破坏了**，停下来按铁律 5 报告。
 
 ## 变更记录
+
+2026-11-01：新增 `cache.l3.suppress_ambiguous_writeback` 布尔契约及 M12 原样映射，缺省 `false`；仅抑制本请求最终 enforce low_margin MISS 的新语义写回入队。
 
 2026-10-29续：修复未配置复检预算时保留旧常数3的装配偏差；接通可选入口连接计时。
 

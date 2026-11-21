@@ -1676,6 +1676,15 @@ type SemanticCacheConfig struct {
 	// KnowledgeRevision 是检索语料、系统提示词或知识快照的版本边界；启用时必填。
 	KnowledgeRevision string `yaml:"knowledge_revision"`
 
+	// SuppressAmbiguousWriteback 仅阻止本请求最终 enforce low_margin MISS 的新语义记录/Profile 入队；缺省 false。
+	SuppressAmbiguousWriteback bool `yaml:"suppress_ambiguous_writeback"`
+
+	// GracefulProfileSearchRefresh 让正常 Profile 写回刷新等待旧查询结束后再重试；缺省 false 保持原取消行为。
+	GracefulProfileSearchRefresh bool `yaml:"graceful_profile_search_refresh"`
+
+	// GracefulIndexSearchRefresh 让成功的索引快照刷新等待旧查询结束；缺省 false 保持原取消行为。
+	GracefulIndexSearchRefresh bool `yaml:"graceful_index_search_refresh"`
+
 	ContextWindowTokens int `yaml:"context_window_tokens"`
 	ChunkTokens         int `yaml:"chunk_tokens"`
 	ChunkOverlapTokens  int `yaml:"chunk_overlap_tokens"`
@@ -1692,6 +1701,7 @@ type SemanticCacheConfig struct {
 	TTLSeconds           int                       `yaml:"ttl_seconds"`
 	ShadowSampleRatio    float64                   `yaml:"shadow_sample_ratio"`
 	Score                SemanticScoreConfig       `yaml:"score"`
+	AttributeReuse       SemanticAttributeConfig   `yaml:"attribute_reuse"`
 	Embedding            SemanticEmbeddingConfig   `yaml:"embedding"`
 	VectorStore          SemanticVectorStoreConfig `yaml:"vector_store"`
 	Reranker             SemanticRerankerConfig    `yaml:"reranker"`
@@ -1789,6 +1799,13 @@ type SemanticBreakerConfig struct {
 
 // SemanticScoreConfig 是证据约束判定的四项分数与安全阈值。
 // 四个权重在启用 L3 时必须全部非负且和为 1。
+type SemanticAttributeConfig struct {
+	Enabled        bool    `yaml:"enabled"`
+	EmbeddingFloor float64 `yaml:"embedding_floor"`
+	RerankFloor    float64 `yaml:"rerank_floor"`
+	Margin         float64 `yaml:"margin"`
+}
+
 type SemanticScoreConfig struct {
 	Question  float64 `yaml:"question"`
 	Evidence  float64 `yaml:"evidence"`
@@ -2131,6 +2148,10 @@ func (c *Config) Validate() error {
 			}
 			if l3.FusedCandidates > l3.DenseCandidates+l3.SparseCandidates || l3.RerankCandidates > l3.FusedCandidates {
 				errs = append(errs, errors.New("cache.l3 候选数必须满足 fused_candidates <= dense_candidates + sparse_candidates 且 rerank_candidates <= fused_candidates"))
+			}
+			if a := l3.AttributeReuse; a.Enabled && !(a.EmbeddingFloor >= .75 && a.EmbeddingFloor <= .80 &&
+				a.RerankFloor > 0 && a.RerankFloor <= 1 && a.Margin > 0 && a.Margin <= 1) {
+				errs = append(errs, errors.New("cache.l3.attribute_reuse thresholds are invalid"))
 			}
 			if l3.Score.Threshold <= 0 || l3.Score.Threshold > 1 || l3.Score.Margin <= 0 || l3.Score.Margin > 1 {
 				errs = append(errs, errors.New("cache.l3.score.threshold 与 margin 必须在 (0,1] 之间"))

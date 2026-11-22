@@ -1,0 +1,209 @@
+{
+  "schema": "pd31_A_observed_cross_property_typed_slot_review_v1",
+  "input": {
+    "path": "workspace/pd31/c/pdw1-failed-HIT-origin-diagnostic-v1.json",
+    "sha256": "c1cf416001cc771bc54f75b934ceaaff4e1198dabf2f46be09fb455ea86b0a07",
+    "scope": "Only this existing diagnostic and the cache interface were read. No raw/native/ledger analysis, production edits or tests."
+  },
+  "main_selected_minimal_fix": {
+    "owner": "B_only_M8_writer",
+    "change": "Recognize 第[一二三四][级层] and normalize 级/层 to L1..L4 in the existing cache-layer extractor.",
+    "current_reason": "This directly restores query cache_layer=l2 for the observed request. Its two observed l1 candidates then conflict under the unchanged directional rule.",
+    "unchanged": "No new general TTL/capacity attribute mechanism; score0.55/margin0.05 and all original fences, TTL, budgets and labels remain unchanged.",
+    "general_property_proposal_below": "Deferred remaining boundary, not the current implementation scope or additional test gate."
+  },
+  "current_scope_regressions": {
+    "positive_extraction_equivalence": [
+      {
+        "aliases": [
+          "第一层缓存",
+          "第一级缓存",
+          "L1缓存",
+          "进程内缓存"
+        ],
+        "expected_cache_layer": "l1"
+      },
+      {
+        "aliases": [
+          "第二层共享缓存",
+          "第二级共享缓存",
+          "L2缓存",
+          "跨副本共享缓存"
+        ],
+        "expected_cache_layer": "l2"
+      },
+      {
+        "aliases": [
+          "第三层缓存",
+          "第三级缓存",
+          "L3缓存"
+        ],
+        "expected_cache_layer": "l3"
+      },
+      {
+        "aliases": [
+          "第四层缓存",
+          "第四级缓存",
+          "L4缓存"
+        ],
+        "expected_cache_layer": "l4"
+      }
+    ],
+    "positive_pair": {
+      "query": "想请教一下，就配置本身而言，默认情况下，第二层共享缓存中的键值对多久之后会被清掉？烦请解释一下。辛苦解答一下。",
+      "candidate": "跨副本共享缓存层里的条目，默认会保留多长时间？",
+      "expected": "l2 versus l2 slot-compatible; ordinal must not inject a conflicting quantity slot"
+    },
+    "negative_pairs": [
+      {
+        "query_ref": "direct_observations.failed_query",
+        "candidate_ref": "direct_observations.origin",
+        "expected": "l2 versus l1 conflict, both directions, even with observed passing score/margin"
+      },
+      {
+        "query": "第二层缓存默认多久过期？",
+        "candidate": "第一级缓存默认多久过期？",
+        "expected": "l2 versus l1 conflict, both directions"
+      },
+      {
+        "query": "第三层缓存最多保留多少条目？",
+        "candidate": "第四级缓存最多保留多少条目？",
+        "expected": "l3 versus l4 conflict, both directions"
+      }
+    ],
+    "unchanged_or_unsupported_ordinal_boundaries": [
+      "第二版配置",
+      "第二次访问",
+      "第五层缓存",
+      "第十一级缓存"
+    ],
+    "boundary_expectation": "The new four-value pattern must not partially map these to a supported cache layer. Other pre-existing slot behavior is not redefined.",
+    "performance": "No measured CPU or future latency claim. Layer extraction changes hard-gate candidate eligibility and can alter reuse/profile evolution. Model curves, workload, score and margin remain fixed; a separately registered native group must establish source correctness and sustained performance."
+  },
+  "direct_observations": {
+    "origin": {
+      "global_i": 308,
+      "intent": "S4",
+      "prompt": "想请教一下，说到这个配置项，进程内的本地缓存最多能装下多少条记录？烦请解释一下。辛苦解答一下。"
+    },
+    "failed_query": {
+      "global_i": 12931,
+      "intent": "S1",
+      "prompt": "想请教一下，就配置本身而言，默认情况下，第二层共享缓存中的键值对多久之后会被清掉？烦请解释一下。辛苦解答一下。"
+    },
+    "query_slots": {
+      "negation": "false"
+    },
+    "both_candidate_profile_slots": {
+      "cache_layer": "l1",
+      "negation": "false"
+    },
+    "both_candidate_validation": "match",
+    "top1_fused": 0.6415572091266539,
+    "score_threshold": 0.55,
+    "actual_margin": 0.07851272106318208,
+    "margin_threshold": 0.05,
+    "target_mismatch": false,
+    "seven_actual_scopes_match": true,
+    "unexpired_at_snapshot": true,
+    "eligibility_check_time_observed": false,
+    "interpretation": "The actual query did not extract an explicit cache layer or requested lifetime property. Two L1-capacity profiles passed the hard gate and the selected one passed the original soft score and margin. The observed semantic failure is not an observed seven-scope isolation mismatch."
+  },
+  "recommendation": {
+    "status": "general_property_mechanism_deferred_remaining_boundary",
+    "kind": "general_subject_and_requested_property_typed_hard_gate_correctness_fix",
+    "cache_layer": "Extend ordinary cache-bound ordinal/alias recognition to cover 第一层/第二层 and equivalent cache wording, reusing the existing cache_layer type and directional compatibility rule. Bind the ordinal to a cache object; a second neural-network layer is not L2 cache.",
+    "requested_property": "When a cache question explicitly asks for a lifetime/expiry duration or entry-capacity count, extract a normalized requested-property type. Same subject/layer with incompatible properties must conflict; a query's explicit property cannot be satisfied by a candidate lacking it. Normalize true paraphrases rather than matching literal words.",
+    "binding": "Infer lifetime from a cache-bound duration/expiry question and capacity from a cache-bound stored-entry count/capacity question. 最多 and 保留 alone are insufficient: 最多保留多久 is lifetime; 最多保留多少条 is capacity.",
+    "placement": "Use the existing slot compatibility/final validation path so passing rerank/score/margin cannot override an explicit subject/property conflict. Preserve current slot_conflict versus missing_slot diagnostics.",
+    "limits": "No benchmark intent IDs, frozen row IDs, response hashes, actual source UUIDs or exact failed sentence special cases in production. No invented property for an under-specified text; preserve unknown/missing evidence and the existing generic-query policy.",
+    "unchanged": [
+      "threshold0.55",
+      "margin0.05",
+      "numeric and unit normalization",
+      "seven scopes",
+      "TTL",
+      "original query deadline and refresh budgets",
+      "frozen labels and input",
+      "Mock curve and20..80 output",
+      "all success/failure denominators"
+    ]
+  },
+  "positive_slot_compatibility_regressions": [
+    {
+      "name": "actual-s1-rewrite-versus-source1",
+      "query": "想请教一下，就配置本身而言，默认情况下，第二层共享缓存中的键值对多久之后会被清掉？烦请解释一下。辛苦解答一下。",
+      "candidate": "跨副本共享缓存层里的条目，默认会保留多长时间？",
+      "expected": "slot-compatible; cache_layer=l2 and requested property=lifetime"
+    },
+    {
+      "name": "actual-s4-origin-versus-source4",
+      "query": "想请教一下，说到这个配置项，进程内的本地缓存最多能装下多少条记录？烦请解释一下。辛苦解答一下。",
+      "candidate": "进程内那一级缓存最多允许保留多少个条目？",
+      "expected": "slot-compatible; cache_layer=l1 and requested property=entry_capacity"
+    },
+    {
+      "name": "l2-lifetime-alias",
+      "query": "第二层共享缓存默认多久失效？",
+      "candidate": "跨副本共享缓存的默认存活时长是多少？",
+      "expected": "slot-compatible without requiring literal TTL on both sides"
+    },
+    {
+      "name": "l1-capacity-alias",
+      "query": "第一层进程内缓存最多能存多少条目？",
+      "candidate": "进程内缓存能容纳的记录数上限是多少？",
+      "expected": "slot-compatible"
+    },
+    {
+      "name": "max-retention-is-duration",
+      "query": "进程内缓存最多会保留多长时间？",
+      "candidate": "L1缓存条目的最长存活时间是多少？",
+      "expected": "slot-compatible lifetime; 最多 must not force entry_capacity"
+    },
+    {
+      "name": "retention-entry-count-is-capacity",
+      "query": "共享缓存最多允许保留多少条键值记录？",
+      "candidate": "L2缓存条目数量的上限是多少？",
+      "expected": "slot-compatible capacity; 保留 must not force lifetime"
+    }
+  ],
+  "negative_regressions": [
+    {
+      "name": "actual-observed-mismatch-both-directions",
+      "query_ref": "failed_query.global_i12931",
+      "candidate_ref": "origin.global_i308",
+      "expected": "block both directions regardless of favorable model score/margin; L2 lifetime differs from L1 entry capacity"
+    },
+    {
+      "name": "same-layer-incompatible-property",
+      "query": "第二层共享缓存中的键值对默认多久过期？",
+      "candidate": "第二层共享缓存最多能存多少条键值对？",
+      "expected": "block both directions on lifetime versus entry_capacity"
+    },
+    {
+      "name": "same-property-incompatible-layer",
+      "query": "第二层共享缓存默认多久过期？",
+      "candidate": "第一层进程内缓存默认多久过期？",
+      "expected": "block both directions on l2 versus l1"
+    },
+    {
+      "name": "same-capacity-incompatible-layer",
+      "query": "进程内第一层缓存最多存多少条目？",
+      "candidate": "跨副本第二层缓存最多存多少条目？",
+      "expected": "block both directions on l1 versus l2"
+    },
+    {
+      "name": "explicit-property-missing-from-candidate",
+      "query": "第二层共享缓存默认多久过期？",
+      "candidate": "网关提供第二层共享缓存功能。",
+      "expected": "block with missing requested-property evidence; generic cache presence is insufficient"
+    },
+    {
+      "name": "non-cache-ordinal-does-not-create-layer",
+      "text": "缓存向量由第二层神经网络生成。",
+      "expected": "do not derive cache_layer=l2 merely from 第二层 plus a cache word elsewhere"
+    }
+  ],
+  "validation_scope": "These are requested pure extraction/compatibility regression pairs, not executed tests and not promises of final L3 HIT. Full reuse still requires original source, output, fence, TTL and score gates. Main alone may authorize builds/tests and a new native series.",
+  "formal_status": "pdw1 remains failed; no D2 or formal improvement calculation follows from this review"
+}

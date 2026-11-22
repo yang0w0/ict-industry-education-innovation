@@ -1,0 +1,94 @@
+{
+  "schema": "pd31_B_pdy1_startup_connection_reset_review_v1",
+  "created_utc": "2026-10-31T17:11:45.152426+00:00",
+  "identities": [
+    {
+      "path": "workspace/pd31\\main\\pdy1-startup-stderr-observation.txt",
+      "bytes": 1366,
+      "sha256": "4f0400e1e6584f622da945aee89ded697fabacfe7e365107c4921ba26fe17f06"
+    },
+    {
+      "path": "workspace/pd31\\b\\pdy1-startup-connection-reset-readonly-v1.json",
+      "bytes": 15910,
+      "sha256": "f4b2bbfc359a7c460ed2f6d1dae25b4a07263e2adb0ade1365970c6002f38473"
+    },
+    {
+      "path": "local-input/server.py",
+      "bytes": 54563,
+      "sha256": "1b382b0dda3183a3d8277a4a20bd2de929118f7697ed7e6f5d37029676efa064"
+    },
+    {
+      "path": "local-input/socket.py",
+      "bytes": 38263,
+      "sha256": "1152a30d58d46eaa4de333ea8e880d0dc560c67e60fcda78c23151b89ac9e6ad"
+    },
+    {
+      "path": "local-input/socketserver.py",
+      "bytes": 28928,
+      "sha256": "51cc13c307efa1e1d338d0f5768d022962827e31f2203e1e893808f5c2860d47"
+    }
+  ],
+  "original_observation": {
+    "source": "Original O1 runner PTY session63529 first output, preserved by main; window106",
+    "peer": [
+      "127.0.0.1",
+      56432
+    ],
+    "precise_event_time": null,
+    "exception": "ConnectionResetError: [WinError10054]",
+    "frames": [
+      "socketserver.py:697 process_request_thread -> finish_request",
+      "socketserver.py:362 finish_request -> RequestHandlerClass",
+      "socketserver.py:766 __init__ -> handle",
+      "http/server.py:498 handle -> handle_one_request in while not close_connection",
+      "http/server.py:464 handle_one_request -> raw_requestline=rfile.readline(65537)",
+      "socket.py:725 readinto -> socket.recv_into"
+    ],
+    "original_traceback_read_and_line_locations_matched": true
+  },
+  "finding": {
+    "established": "The exception occurred while the server connection loop was reading a subsequent request line, after a previous handle_one_request returned, before parse_request or do_METHOD dispatch for the next request.",
+    "not_established": [
+      "Which client process owned peer port56432 or why it sent/reset the socket.",
+      "Whether the client had intended another RPC or whether every previous/current business/native operation is valid.",
+      "No overall capture/source/performance success is inferred from this stderr classification."
+    ],
+    "classification": "server-side subsequent-requestline read reset before parsing/dispatch; consistent with keepalive connection teardown, not a traceback inside an active dispatched native RPC handler",
+    "preparation_http_distinction": "PreparationHTTP is an outgoing requests wrapper; it records health/selfcheck statuses/errors and is not this BaseHTTPRequestHandler server."
+  },
+  "supporting_small_evidence": {
+    "reference": "workspace/pd31\\b\\pdy1-startup-connection-reset-readonly-v1.json",
+    "through_event_sequence": 80,
+    "preparation_http_error_count": 0,
+    "readiness_503_count_retained": 2,
+    "native_index_fields": [
+      "constraint_scope",
+      "entry_kind",
+      "extra_scope",
+      "knowledge_scope",
+      "model_scope",
+      "prompt_scope",
+      "revision_scope",
+      "tenant_scope"
+    ],
+    "native_index_state": "complete",
+    "helper_shutdown_valid": true,
+    "helper_returncode": 0,
+    "live_prefix_only": true
+  },
+  "unchanged_failure_paths": [
+    "A native RPC dispatched through owner._handle still marks first_failure/sealed and emits transport error on request/body/upstream/downstream exceptions.",
+    "poll_native checks native_proxy.first_failure and fails the diagnostic.",
+    "Final capture sequence/transport/source/watermark/control/resource/close audits and C independent audit retain veto authority."
+  ],
+  "actions": {
+    "source_modified": false,
+    "tests_builds_services_started": 0,
+    "large_capture_scanned": false,
+    "diagnostics_started": false,
+    "audit_rules_relaxed": false,
+    "old_or_failed_evidence_changed": false,
+    "recommended_code_fix_during_measurement": false
+  },
+  "final_authority": "This is a bounded stderr-location review only. A later real native transport failure, missing provenance, client failure, resource violation or unconfirmed closure still invalidates the face."
+}

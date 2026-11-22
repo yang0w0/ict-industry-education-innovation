@@ -1,0 +1,103 @@
+{
+  "model_alias": "routecache-bench",
+  "context_limit": 8192,
+  "max_output": 64,
+  "warmup_anchors": 48,
+  "prepared_requests": 120000,
+  "requests_per_mix_block": 20,
+  "mix_block": {
+    "semantic_repeat": 9,
+    "exact_repeat": 1,
+    "new": 10
+  },
+  "mix_percent": {
+    "semantic_repeat": 45.0,
+    "exact_repeat": 5.0,
+    "new": 50.0
+  },
+  "prepared_counts": {
+    "new": 60000,
+    "semantic_repeat": 54000,
+    "exact_repeat": 6000
+  },
+  "unique_payloads_including_warmup": 114048,
+  "semantic_user_length_ratio": [
+    1.0,
+    1.032258064516129
+  ],
+  "seed": 20261121,
+  "direct": {
+    "backend_count": 4,
+    "url_strategy": "round_robin"
+  },
+  "gateway": {
+    "backend_count": 4,
+    "mode": "full",
+    "semantic_online_budget_ms": 25
+  },
+  "aiperf": {
+    "version": "0.13.0",
+    "concurrency": 64,
+    "dispatch_seconds_per_arm": 600,
+    "drain_seconds": 120,
+    "max_requests_per_arm": 120000,
+    "argv_common": [
+      "--model",
+      "routecache-bench",
+      "--endpoint-type",
+      "chat",
+      "--streaming",
+      "--input-file",
+      "requests.jsonl",
+      "--custom-dataset-type",
+      "mooncake_trace",
+      "--no-fixed-schedule",
+      "--dataset-sampling-strategy",
+      "sequential",
+      "--concurrency",
+      "64",
+      "--request-count",
+      "120000",
+      "--benchmark-duration",
+      "600",
+      "--benchmark-grace-period",
+      "120",
+      "--request-timeout-seconds",
+      "45",
+      "--wait-for-model-timeout",
+      "0",
+      "--tokenizer",
+      "builtin",
+      "--use-server-token-count",
+      "--use-legacy-max-tokens",
+      "--random-seed",
+      "20261121",
+      "--workers-max",
+      "4",
+      "--record-processors",
+      "2",
+      "--ui",
+      "none",
+      "--no-gpu-telemetry",
+      "--no-server-metrics",
+      "--export-level",
+      "raw",
+      "--export-http-trace",
+      "--url-strategy",
+      "round_robin"
+    ]
+  },
+  "report": [
+    "TTFT P99",
+    "all-request client TPOT mean and P99",
+    "successful requests/s",
+    "per-group exact and semantic cache hits",
+    "response correctness and failures"
+  ],
+  "tpot": "First-to-last nonempty SSE content interval divided by reported completion tokens minus one",
+  "sha256": {
+    "warmup.jsonl": "7f5afd7c018bb61085ef99e0a5120ca8733f3566123e45cf9eb4b88895c721d8",
+    "requests.jsonl": "56f19a9a574fb29e3ea8963f808210ec0e5d035753f85badab8be3c8cd7218e3",
+    "labels.jsonl": "c2ecbd38448ec27e9b8fd91f4a586b4ff5e0714a1e2fc57b11f69e8dcfda9c4d"
+  }
+}

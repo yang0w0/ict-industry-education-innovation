@@ -1,0 +1,183 @@
+{
+  "schema": "aiperf_fixed_arrival_openloop_v1",
+  "at_utc": "2026-11-03T03:20:30.857397+00:00",
+  "tiers": [
+    {
+      "capacity": 128,
+      "requested_rate": 50
+    },
+    {
+      "capacity": 256,
+      "requested_rate": 100
+    },
+    {
+      "capacity": 512,
+      "requested_rate": 200
+    },
+    {
+      "capacity": 1024,
+      "requested_rate": 400
+    },
+    {
+      "capacity": 2048,
+      "requested_rate": 800
+    },
+    {
+      "capacity": 4096,
+      "requested_rate": 1600
+    }
+  ],
+  "rates_rps": [
+    50,
+    100,
+    200,
+    400,
+    800,
+    1600
+  ],
+  "arms": [
+    "baseline",
+    "l3"
+  ],
+  "seconds_each": 60,
+  "trace_files": {
+    "50": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\c0128-r0050.jsonl",
+      "sha256": "b076566556dd90b01f2f62d58887366c1973679c4099d34b72747eb9661a86df",
+      "count": 3000,
+      "capacity": 128,
+      "last_timestamp_ms": 59980.0
+    },
+    "100": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\c0256-r0100.jsonl",
+      "sha256": "fdd15056621b19450e4c57df901d02aa9e70065e437b1dbbeee974e0a7b6cfa7",
+      "count": 6000,
+      "capacity": 256,
+      "last_timestamp_ms": 59990.0
+    },
+    "200": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\c0512-r0200.jsonl",
+      "sha256": "dda464aa9400d5f8e5f257750ff3d6409bc54fa22c10dcb45389d015b72b0b9b",
+      "count": 12000,
+      "capacity": 512,
+      "last_timestamp_ms": 59995.0
+    },
+    "400": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\c1024-r0400.jsonl",
+      "sha256": "ed8a071ddc69be19f869dda647188572dbf97748e2057109e4e92f19761f9bff",
+      "count": 24000,
+      "capacity": 1024,
+      "last_timestamp_ms": 59997.5
+    },
+    "800": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\c2048-r0800.jsonl",
+      "sha256": "22776f7bed8e0c839979749c06a165ad1e5129d621f15ae0c3d499ae2aa81eb1",
+      "count": 48000,
+      "capacity": 2048,
+      "last_timestamp_ms": 59998.75
+    },
+    "1600": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\c4096-r1600.jsonl",
+      "sha256": "0347de89cbbdff7f668685fa37eb5028c1a2e0de4ed13146e6fb8159959483b4",
+      "count": 96000,
+      "capacity": 4096,
+      "last_timestamp_ms": 59999.375
+    }
+  },
+  "baseline": "direct Mock",
+  "l3": "full Gateway L1/L2/L3 with real embedding/reranker/Qdrant",
+  "arrival_mode": "fixed_schedule mooncake_trace; timestamps i/rate in milliseconds; unique single-turn session IDs",
+  "input_sequence": "same frozen trace file and seed for both arms; cross-rate traces share same random-pool prefix",
+  "input_pool_size": 14400,
+  "pool_sha256": "9458f8d29f3833a8068a598f2dd2d68a1e64d8ed5f456469eff648e83ee71bee",
+  "capacity_policy": "Mock max-inflight and Gateway instance/queues equal original capacity tier",
+  "rate_selection": "50/100/200/400/800/1600RPS approximate the prior closed-loop baseline successful throughput for capacity128..4096; both arms use same planned arrival trace",
+  "client_concurrency_gate": null,
+  "prefill_concurrency_gate": null,
+  "workers_max": 32,
+  "http_connection_limit_each_worker": 65000,
+  "callback_concurrency": 1024,
+  "heartbeat_missed_threshold": 24,
+  "record_processors": 4,
+  "request_timeout_seconds": 120,
+  "grace_seconds": 150,
+  "outer_timeout_seconds": 480,
+  "available_memory_floor_bytes": 4294967296,
+  "prestart_memory_floor_bytes": 8589934592,
+  "disk_free_floor_bytes": 25769803776,
+  "arm_evidence_limit_bytes": 4294967296,
+  "whole_evidence_limit_bytes": 34359738368,
+  "arrival_rate_relative_tolerance": 0.01,
+  "duration_boundary_tolerance_seconds": 0.25,
+  "credit_schedule_residual_p99_limit_ms": 50,
+  "start_schedule_residual_p99_limit_ms": 100,
+  "cache_initial_state": "fresh process/collection each arm, same four source primes; no prior warm cache",
+  "mock_model": {
+    "base_latency_ms": 120,
+    "tpot_ms": 8,
+    "queue_threshold": 16,
+    "queue_slope_ms": 30,
+    "queue_max_ms": 800,
+    "batch_threshold": 6,
+    "batch_slope": 0.08,
+    "batch_max_multiple": 4,
+    "rng_seed": 2026110101
+  },
+  "unit": "server-reported Mock work units, including cached delivery; not real-model tokens",
+  "failure_policy": "retain failed/underdelivered/resource-stopped cells; no retries selecting good outcomes",
+  "historical_campaign": "unchanged; no previous finite campaign resumed",
+  "assets": {
+    "qdrant": {
+      "path": "workspace/tools\\l3\\qdrant\\qdrant.exe",
+      "sha256": "2a19ab4fa3d127a320f5231e86228174c793d193e0d2ff1507079e3b50a65979"
+    },
+    "llama": {
+      "path": "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+      "sha256": "997a4cd6e70d517f51e3200ee39ece05a66b6c3b4e5aee10516ee6c5bf4ea425"
+    },
+    "embedding_model": {
+      "path": "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+      "sha256": "ab9b81d9cd329c712eee379cf0068eabe6a5e2a01d0def61535eba9384085e2c"
+    },
+    "reranker_model": {
+      "path": "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+      "sha256": "81d6607342e05c28f2f80019bd889d90e2145918b9766f1146f4785c961b401a"
+    },
+    "gateway": {
+      "path": "local-input/gateway.exe",
+      "sha256": "094c3676580a3a2ee54f7fcfc2bf19b0e0ba5be03589e9921d793ae0f4697381"
+    },
+    "mock": {
+      "path": "local-input/mock-backend.exe",
+      "sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7"
+    },
+    "business_template": {
+      "path": "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\business.yaml",
+      "sha256": "709887e61bf248202cf981c6d49b420c8f5cc88b6459f654985edd34a7688a04"
+    },
+    "prepared": {
+      "path": "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\prepared.json",
+      "sha256": "7d825bdf0efb13257fa3e8b0c504da1ec2e4cc167c490f8bc03c7caf9634d5a3"
+    },
+    "source_trace": {
+      "path": "workspace/cl10-20261102-7e42\\main\\inputs\\c020\\source-trace.jsonl",
+      "sha256": "fbf15681c383b570bc90cce55a67d09cd624265112d55ee7be4ed1e311c70df5"
+    }
+  },
+  "script_sha256": {
+    "openloop_runner.py": "f5c14461f042f2ec423f44fad4cbee50b7a5efeaa82095841634728d9d5972e0",
+    "runner.py": "1d5bc2cf90ca72322d8e7ad9517c867ec7d2dd49ebd2cdbc919dc9eabc4d6a7b",
+    "native_stack.py": "2d31cbc7d3fa6bad400ec6bd1762e24aa828f97d4860667578218def4505cabf",
+    "scheduler_probe.py": "6b6a83b18734b081f7a6e8c57c7bbcbc04daf7b368d3c65d7bd8d5ea57957012"
+  },
+  "revision": 2,
+  "previous_protocol": "attempts/setup-cache-permission/protocol.json",
+  "dataset_mmap_cache_enabled": false,
+  "dataset_mmap_cache_dir": "workspace/aiperf-openloop-r128-4096-20261103-111500\\dataset-mmap-cache",
+  "dataset_mmap_base_path": "per-arm out/mmap",
+  "superseded_setup_attempts": {
+    "path": "attempts/setup-cache-permission",
+    "count": 5,
+    "failure": "default user dataset cache not writable, AIPerf configuration failed before profiling"
+  }
+}

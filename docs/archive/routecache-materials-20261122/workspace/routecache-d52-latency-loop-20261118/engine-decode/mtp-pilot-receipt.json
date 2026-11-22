@@ -1,0 +1,80 @@
+{
+  "pilot": "native-qwen-mtp",
+  "scope": "local tests and dry plan",
+  "archive": {
+    "vllm_version": "0.23.0",
+    "draft_architecture": "Qwen3_5MTP",
+    "mtp_hidden_layers": 1,
+    "mtp_weight_bytes": 849398784
+  },
+  "sha256": {
+    "engine-decode/mtp-archive.json": "b18ca1b6e0f7f71fe6a0e28815a8bb95c668cf93cf9b9ce45e0beca1979af3cd",
+    "runner/pair.py": "7497d2b4d707ad9206c92e65ea4c846df935de025b50694ec0f4a65e601df653",
+    "runner/run_pair.py": "2200c91479e4cdf215eb8c1bc0c110e1f8640d1251fcf4dbd87c30b9d8b68f71",
+    "engine-decode/test_mtp.py": "16bf82380d619b560eb23fc083d6711e7b3a6a47a1850c0752e0ad22060098ac"
+  },
+  "tests": {
+    "command": [
+      "python",
+      "-B",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "engine-decode",
+      "-p",
+      "test_mtp.py",
+      "-v"
+    ],
+    "status": "PASS",
+    "passed": 3,
+    "runtime_fixture": "Archived engine settings and placement, with local stubs for Linux runner dependencies",
+    "verified_engine_ports": [
+      19011,
+      19012,
+      19013,
+      19014
+    ]
+  },
+  "dry_plan": {
+    "command": [
+      "python",
+      "-B",
+      "runner/pair.py",
+      "plan",
+      "--id",
+      "native-mtp-c128-c256",
+      "--levels",
+      "128",
+      "256",
+      "--engine-flag=--speculative-config",
+      "--engine-value",
+      "{\"method\":\"mtp\",\"num_speculative_tokens\":1}"
+    ],
+    "status": "PASS",
+    "only_difference_from_control": "plan.engine",
+    "stdout": {
+      "root": "local-input/latency-loop-native-mtp-c128-c256",
+      "plan": {
+        "id": "native-mtp-c128-c256",
+        "levels": [
+          128,
+          256
+        ],
+        "repeats": 1,
+        "seconds": 60,
+        "seed_protocol": "historical",
+        "protocol_id": "historical-seed-no-authorization-v1",
+        "candidate_sha": null,
+        "overlay": {},
+        "engine": {
+          "flag": "--speculative-config",
+          "value": "{\"method\":\"mtp\",\"num_speculative_tokens\":1}"
+        }
+      },
+      "executing": false
+    }
+  },
+  "gpu_execution": "NOT_RUN",
+  "remote_jobs_launched": 0
+}

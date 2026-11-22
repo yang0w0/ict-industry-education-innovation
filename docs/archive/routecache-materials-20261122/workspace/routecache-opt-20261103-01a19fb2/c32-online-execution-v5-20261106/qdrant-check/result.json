@@ -1,0 +1,47 @@
+{
+  "passed": false,
+  "scope": "execution_v5_Qdrant_dynamic_single_iv32_20261106",
+  "state": "failed",
+  "contract_freeze_sha256": "9410d8b8e81fc10e1d2faee9521d7516654fd16fa306056b3ecef03c0070e6aa",
+  "failure": "LiveInventoryFailure('live_inventory_attempt_budget')",
+  "traceback": "Traceback (most recent call last):\n  File \"workspace/routecache-opt-20261103-01a19fb2\\c32-online-execution-v5-20261106\\diagnostic.py\", line 327, in execute\n    save(OUT/'activation.json',dict(pid=os.getpid(),create_time=psutil.Process().create_time(),plan=ident(PLAN),admission_sha256=admission_sha,reservation_id=rid,charged_seconds=250));procedure(rt,m,p);result.update(passed=True,state='complete')\n                                                                                                                                                                                        ^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\c32-online-execution-v5-20261106\\diagnostic.py\", line 291, in procedure\n    rt.deadline.remaining();require(not watch.errors and not errors,'Background observer/scanner failure');rt.monitor();time.sleep(min(.1,max(0,target-time.monotonic())))\n                                                                                                           ^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\c32-online-execution-v5-20261106\\diagnostic.py\", line 227, in monitor\n    sample=collect_bounded(self.own,self.deadline,getattr(self,'cleanup_stage',False));self.monitored=time.monotonic();require(not sample['errors'] and sample['logical_bytes'] is not None,'Incomplete own observation')\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\c32-online-execution-v5-20261106\\diagnostic.py\", line 107, in collect_bounded\n    left=deadline.remaining(cleanup=cleanup);require(left>2,'No inventory/receipt time remains');c.max_elapsed_seconds=min(45,left-2);value=c.collect();deadline.remaining(cleanup=cleanup);value['diagnostic_collect_max_seconds']=c.max_elapsed_seconds;return value\n                                                                                                                                            ^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\live_inventory_retry_v5.py\", line 346, in collect\n    result=super().collect()\n           ^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\live_inventory_retry_v3.py\", line 280, in collect\n    fail('live_inventory_attempt_budget', self.max_attempts)\n  File \"workspace/routecache-opt-20261103-01a19fb2\\live_inventory_retry_v3.py\", line 210, in fail\n    raise LiveInventoryFailure(reason, attempts, self.high_water, last)\nlive_inventory_retry_v3.LiveInventoryFailure: live_inventory_attempt_budget\n",
+  "wall_seconds_before_terminal_receipt": 32.29699999996228,
+  "new_charge_seconds": 250,
+  "charged_total_seconds": 64912,
+  "remaining_reserved_seconds": 0,
+  "data_retained": true,
+  "physical_owner": "workspace/routecache-opt-20261103-01a19fb2\\iv32\\d01",
+  "processes": [
+    {
+      "index": 0,
+      "pid": 41060,
+      "create_time": 1793973424.8109174,
+      "argv": [
+        "workspace/tools\\l3\\qdrant\\qdrant.exe",
+        "--config-path",
+        "workspace/routecache-opt-20261103-01a19fb2\\iv32\\d01\\c032\\nt\\dependencies\\qdrant.yaml"
+      ],
+      "stopped": true,
+      "descendants": [
+        {
+          "pid": 46480,
+          "create_time": 1793973424.8460815,
+          "state": "original_exited"
+        }
+      ],
+      "ctrl_break_helper_exit": 0,
+      "exit_code": 3221225786,
+      "forced": false,
+      "close_reason": "outer_finally"
+    }
+  ],
+  "HTTP_calls": 30,
+  "HTTP_business_calls": 29,
+  "HTTP_capture_bytes": 12543032,
+  "exact_point_count": null,
+  "collection_reported_point_count": null,
+  "collection_reported_point_count_is_approximate": true,
+  "sampled_data_peak_bytes": 119533528,
+  "sampled_report_peak_bytes": 45056,
+  "background_log_errors": []
+}

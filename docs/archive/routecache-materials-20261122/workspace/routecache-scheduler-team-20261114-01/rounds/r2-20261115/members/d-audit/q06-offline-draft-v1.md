@@ -1,0 +1,9 @@
+# Q06 offline draft only
+
+`q06_functional_draft.py`/`q06-functional-plan-draft-v1.json`/`q06-functional-bindings-draft-v1.json` are independent new draft artifacts.15 actual draft pins match. No Q05/Q06 runtime contract is implied: draft `--execute` is unconditionally rejected before plan/Runner/Job. Final consumer80% denominator/axis contract, root review and a separately sealed executable revision/new ticket are required.
+
+Copy Q05 original first136 inputs/no primes/C128 first128→fully drain→8/C8/120s, existing INFO/access/decisions and Mock timingON, snapshots/description/original cleanup and all original wire/lineage/scalar/wave gates. Only add existing `window_samples=1024` and `decode_exposure_training=true` to Q05 config; relative S07 performance candidate, mechanism delta only latter after accounting for functional diagnostic logging. Workload differs, so no performance comparison.
+
+Existing full gateway.log capture preserves original `decode_load_exposure` lines/RID/all original fields without injection; retain original raw log and full snapshots. Plan requires a future file-only export of raw matching lines/allfields/actualRID. Exact join keys, coverage Duration/80% denominator/allhist axes, actual M7 TPOT admission/fit/source and last8 actual selected USE remain pending contract. No parser/new gate is invented now; missing/unexposed values UNKNOWN/HOLD. Nil-body Explain default256 is not actual128 or historical selected evidence.
+
+Two small config/AST/draft-block checks PASS;15 actual bindings match; five original Q05 signed input hashes verified unchanged. Existing source/auditor/HTTP paths/logger/clock remain unchanged; no native/Go/actualHTTP/config executable/model hashing. `q06-vs-q05-draft.diff` is the minimal adaptation. Do not execute this draft under old authority or infer training success from counts.

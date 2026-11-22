@@ -1,0 +1,1323 @@
+--- /dev/null
++++ b/internal/routing/s2_policy.go
+@@ -0,0 +1,652 @@
++// --- 模块边界声明 ---
++// 模块: M7 调度 (internal/routing/)
++// 职责: S2 隔离预测/评分核心；不修改注册中心，不自动启用在线调度。
++// 接口文档: docs/interfaces/routing.md
++// ---
++package routing
++
++import (
++	"errors"
++	"math"
++	"sort"
++	"sync"
++	"time"
++)
++
++// S2PolicyConfig is a complete, explicitly supplied experimental recipe. The
++// production adapter must obtain it from M0; this isolated core has no defaults
++// hidden in a scoring path and does not read the legacy weight table.
++type S2PolicyConfig struct {
++	Weights                 [4]float64    `json:"weights"`
++	TTFTScaleMS             float64       `json:"ttft_scale_ms"`
++	DecodeScaleMS           float64       `json:"decode_scale_ms"`
++	HistoryTTL              time.Duration `json:"history_ttl"`
++	MaxSamplesPerNode       int           `json:"max_samples_per_node"`
++	MinSamples              int           `json:"min_samples"`
++	MinRiskSamplesPerSide   int           `json:"min_risk_samples_per_side"`
++	MaxPreciseDecodeLoad    int           `json:"max_precise_decode_load"`
++	OccupancyRadius         float64       `json:"occupancy_radius"`
++	PriorSamples            float64       `json:"prior_samples"`
++	PromptBounds            []int         `json:"prompt_bounds"`
++	OutputBounds            []int         `json:"output_bounds"`
++	ColdTTFTMS              float64       `json:"cold_ttft_ms"`
++	ColdDMS                 float64       `json:"cold_d_ms"`
++	UnknownRisk             float64       `json:"unknown_risk"`
++	FallbackUncertainty     float64       `json:"fallback_uncertainty"`
++	MissingErrorUncertainty float64       `json:"missing_error_uncertainty"`
++	ExploreEvery            uint64        `json:"explore_every"`
++	Unit                    string        `json:"unit"`
++}
++
++func DefaultS2PolicyConfig() S2PolicyConfig {
++	return S2PolicyConfig{Weights: [4]float64{.45, .30, .20, .05}, TTFTScaleMS: 1000, DecodeScaleMS: 30,
++		HistoryTTL: 60 * time.Second, MaxSamplesPerNode: 256, MinSamples: 4, MinRiskSamplesPerSide: 2, MaxPreciseDecodeLoad: 31,
++		OccupancyRadius: 2, PriorSamples: 4, PromptBounds: []int{128, 512, 2048, 8192},
++		OutputBounds: []int{128, 256, 1024}, ColdTTFTMS: 1000, ColdDMS: 30, UnknownRisk: .25,
++		FallbackUncertainty: .5, MissingErrorUncertainty: .5, ExploreEvery: 100, Unit: "ms/mock_output_work_unit"}
++}
++
++func s2Finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
++
++func (c S2PolicyConfig) Validate() error {
++	sum := 0.0
++	for _, w := range c.Weights {
++		if !s2Finite(w) || w < 0 {
++			return errors.New("S2 invalid weight")
++		}
++		sum += w
++	}
++	if math.Abs(sum-1) > 1e-12 {
++		return errors.New("S2 weights must sum to one")
++	}
++	for _, v := range []float64{c.TTFTScaleMS, c.DecodeScaleMS, c.PriorSamples, c.ColdTTFTMS, c.ColdDMS, c.UnknownRisk} {
++		if !s2Finite(v) || v <= 0 {
++			return errors.New("S2 positive finite constants required")
++		}
++	}
++	if !s2Finite(c.OccupancyRadius) || c.OccupancyRadius < 0 || c.HistoryTTL <= 0 || c.MaxSamplesPerNode < c.MinSamples || c.MinSamples < 2 || c.MinRiskSamplesPerSide < 1 || c.MaxPreciseDecodeLoad < 1 || c.ExploreEvery < 100 || c.Unit == "" {
++		return errors.New("S2 invalid history, risk, exploration or unit configuration")
++	}
++	for _, v := range []float64{c.FallbackUncertainty, c.MissingErrorUncertainty} {
++		if !s2Finite(v) || v < 0 || v > 1 {
++			return errors.New("S2 invalid uncertainty prior")
++		}
++	}
++	for _, a := range [][]int{c.PromptBounds, c.OutputBounds} {
++		last := 0
++		for _, v := range a {
++			if v <= last {
++				return errors.New("S2 length bounds must increase")
++			}
++			last = v
++		}
++	}
++	return nil
++}
++
++type S2Request struct {
++	PromptTokens   int `json:"prompt_tokens"`
++	ExpectedOutput int `json:"expected_output"`
++}
++type S2NodeSnapshot struct {
++	ID           string `json:"id"`
++	Eligible     bool   `json:"eligible"`
++	Inflight     int64  `json:"inflight"`
++	ActiveDecode int64  `json:"active_decode"`
++}
++type S2Snapshot struct {
++	At      time.Time        `json:"at"`
++	Request S2Request        `json:"request"`
++	Nodes   []S2NodeSnapshot `json:"nodes"`
++}
++
++// ObservedAt is when this completed valid sample became available to the
++// predictor, not its request start. DecodeLoad must be an actual decode-phase
++// exposure; completion-time concurrency is not an admissible substitute.
++// DecodeLoadValid additionally promises >=80% coverage and >=80% of the
++// decode window in this one exact load bucket; a P95 bucket is not a label.
++type S2Observation struct {
++	InstanceID         string    `json:"instance_id"`
++	ObservedAt         time.Time `json:"observed_at"`
++	PromptTokens       int       `json:"prompt_tokens"`
++	ExpectedOutput     int       `json:"expected_output"`
++	DecisionInflight   int64     `json:"decision_inflight"` // includes that request
++	TMS                float64   `json:"t_ms"`
++	DMS                float64   `json:"d_ms"`
++	TValid             bool      `json:"t_valid"`
++	DValid             bool      `json:"d_valid"`
++	DecodeLoad         float64   `json:"decode_load"`
++	DecodeLoadValid    bool      `json:"decode_load_valid"`
++	DecodeLoadOverflow bool      `json:"decode_load_overflow"`
++	Source             string    `json:"source"`
++	Unit               string    `json:"unit"`
++	TPredictedMS       float64   `json:"t_predicted_ms"`
++	DPredictedMS       float64   `json:"d_predicted_ms"`
++	TPredictionValid   bool      `json:"t_prediction_valid"`
++	DPredictionValid   bool      `json:"d_prediction_valid"`
++}
++
++type S2Estimate struct {
++	Value             float64 `json:"value"`
++	Valid             bool    `json:"valid"`
++	Source            string  `json:"source"`
++	Samples           int     `json:"samples"`
++	AgeMS             float64 `json:"age_ms"`
++	Fallback          bool    `json:"fallback"`
++	Reason            string  `json:"reason"`
++	Error             float64 `json:"error"` // temporal prediction MAE; absent remains invalid
++	ErrorValid        bool    `json:"error_valid"`
++	MeanStandardError float64 `json:"mean_standard_error"`
++}
++type S2Prediction struct {
++	InstanceID        string     `json:"instance_id"`
++	ProjectedInflight int64      `json:"projected_inflight"`
++	ProjectedDecode   int64      `json:"projected_decode"`
++	T                 S2Estimate `json:"t"`
++	D                 S2Estimate `json:"d"`
++	R                 S2Estimate `json:"r"`
++	U                 float64    `json:"u"`
++	Score             float64    `json:"score"`
++	ScoreError        float64    `json:"score_error"`
++	Evaluable         bool       `json:"evaluable"`
++}
++type S2Decision struct {
++	Chosen      string         `json:"chosen"`
++	Reason      string         `json:"reason"`
++	Predictions []S2Prediction `json:"predictions"`
++	Sequence    uint64         `json:"sequence"`
++}
++type S2RecipeComparison struct {
++	Proposal   S2Decision `json:"proposal_50_25"`
++	Registered S2Decision `json:"registered_45_30"`
++}
++
++type S2Policy struct {
++	mu       sync.Mutex
++	cfg      S2PolicyConfig
++	history  map[string][]S2Observation
++	sequence uint64
++}
++
++func NewS2Policy(c S2PolicyConfig) (*S2Policy, error) {
++	if err := c.Validate(); err != nil {
++		return nil, err
++	}
++	c.PromptBounds = append([]int(nil), c.PromptBounds...)
++	c.OutputBounds = append([]int(nil), c.OutputBounds...)
++	return &S2Policy{cfg: c, history: make(map[string][]S2Observation)}, nil
++}
++
++func (p *S2Policy) Observe(o S2Observation) error {
++	if o.InstanceID == "" || o.ObservedAt.IsZero() || o.PromptTokens < 0 || o.ExpectedOutput < 0 || o.DecisionInflight < 0 {
++		return errors.New("S2 invalid observation identity/time/length/load")
++	}
++	if o.TValid && (!s2Finite(o.TMS) || o.TMS <= 0 || o.DecisionInflight < 1) {
++		return errors.New("S2 invalid TTFT observation")
++	}
++	if o.DValid && (!s2Finite(o.DMS) || o.DMS <= 0 || o.Source == "" || o.Unit != p.cfg.Unit) {
++		return errors.New("S2 invalid decode observation or mixed units")
++	}
++	if o.DecodeLoadValid && (!s2Finite(o.DecodeLoad) || o.DecodeLoad < 0) {
++		return errors.New("S2 invalid decode exposure")
++	}
++	if o.DecodeLoadValid && !o.DecodeLoadOverflow && (math.Trunc(o.DecodeLoad) != o.DecodeLoad || o.DecodeLoad > float64(p.cfg.MaxPreciseDecodeLoad)) {
++		return errors.New("S2 decode exposure is not a precise supported bucket")
++	}
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	a := append(p.history[o.InstanceID], o)
++	// Sorting also gives deterministic retention for out-of-order arrivals.
++	sort.SliceStable(a, func(i, j int) bool { return a[i].ObservedAt.Before(a[j].ObservedAt) })
++	if len(a) > p.cfg.MaxSamplesPerNode {
++		a = append([]S2Observation(nil), a[len(a)-p.cfg.MaxSamplesPerNode:]...)
++	}
++	p.history[o.InstanceID] = a
++	return nil
++}
++
++func s2Band(v int, bounds []int) int { return sort.SearchInts(bounds, v+1) }
++func (p *S2Policy) sameClass(o S2Observation, r S2Request) bool {
++	return s2Band(o.PromptTokens, p.cfg.PromptBounds) == s2Band(r.PromptTokens, p.cfg.PromptBounds) && s2Band(o.ExpectedOutput, p.cfg.OutputBounds) == s2Band(r.ExpectedOutput, p.cfg.OutputBounds)
++}
++
++func (p *S2Policy) eligibleHistory(s S2Snapshot) map[string][]S2Observation {
++	out := make(map[string][]S2Observation)
++	// Only accepted candidates can supply the shared fallback population.
++	for _, n := range s.Nodes {
++		if !s2Eligible(n) {
++			continue
++		}
++		for _, o := range p.history[n.ID] {
++			age := s.At.Sub(o.ObservedAt)
++			if age >= 0 && age <= p.cfg.HistoryTTL && p.sameClass(o, s.Request) {
++				out[n.ID] = append(out[n.ID], o)
++			}
++		}
++	}
++	return out
++}
++
++func s2Eligible(n S2NodeSnapshot) bool {
++	return n.Eligible && n.ID != "" && n.Inflight >= 0 && n.ActiveDecode >= 0 && n.ActiveDecode <= n.Inflight
++}
++
++func (p *S2Policy) estimate(s S2Snapshot, id string, h map[string][]S2Observation, target float64, decode bool) S2Estimate {
++	valid := func(o S2Observation) bool {
++		if decode {
++			return o.DValid && o.Unit == p.cfg.Unit
++		}
++		return o.TValid
++	}
++	load := func(o S2Observation) float64 {
++		if decode {
++			return o.DecodeLoad
++		}
++		return float64(o.DecisionInflight)
++	}
++	var local, near, cluster []S2Observation
++	for _, n := range s.Nodes {
++		for _, o := range h[n.ID] {
++			if !valid(o) {
++				continue
++			}
++			cluster = append(cluster, o)
++			if n.ID == id {
++				local = append(local, o)
++				if (!decode || o.DecodeLoadValid && !o.DecodeLoadOverflow) && math.Abs(load(o)-target) <= p.cfg.OccupancyRadius {
++					near = append(near, o)
++				}
++			}
++		}
++	}
++	source := "node_load"
++	reason := ""
++	samples := near
++	fallback := false
++	if len(samples) < p.cfg.MinSamples {
++		fallback = true
++		source = "node_history"
++		reason = "sparse_load_neighborhood"
++		samples = local
++	}
++	if len(samples) < p.cfg.MinSamples {
++		source = "cluster_history"
++		reason = "sparse_node_history"
++		samples = cluster
++	}
++	if len(samples) == 0 {
++		v := p.cfg.ColdTTFTMS
++		if decode {
++			v = p.cfg.ColdDMS
++		}
++		return S2Estimate{Value: v, Source: "unknown_prior", Fallback: true, Reason: "no_visible_same_length_history"}
++	}
++	e := s2Mean(samples, s.At, decode)
++	e.Source = source
++	e.Fallback = fallback
++	e.Reason = reason
++	// A sparse estimate shrinks toward the accepted-cluster conditional mean.
++	// This prior never contains a rejected node or a future observation.
++	if source == "node_load" && len(cluster) > 0 {
++		prior := s2Mean(cluster, s.At, decode)
++		w := float64(len(samples))
++		e.Value = (w*e.Value + p.cfg.PriorSamples*prior.Value) / (w + p.cfg.PriorSamples)
++	}
++	return e
++}
++
++func s2Mean(a []S2Observation, at time.Time, decode bool) S2Estimate {
++	e := S2Estimate{Valid: true, Samples: len(a)}
++	var squares, errorSum float64
++	errorsN := 0
++	latest := time.Time{}
++	for _, o := range a {
++		v := o.TMS
++		pv := o.TPredictedMS
++		pok := o.TPredictionValid
++		if decode {
++			v = o.DMS
++			pv = o.DPredictedMS
++			pok = o.DPredictionValid
++		}
++		e.Value += v
++		squares += v * v
++		if pok && s2Finite(pv) && pv > 0 {
++			errorSum += math.Abs(v - pv)
++			errorsN++
++		}
++		if o.ObservedAt.After(latest) {
++			latest = o.ObservedAt
++		}
++	}
++	e.Value /= float64(len(a))
++	e.AgeMS = float64(at.Sub(latest)) / float64(time.Millisecond)
++	variance := math.Max(0, squares/float64(len(a))-e.Value*e.Value)
++	e.MeanStandardError = math.Sqrt(variance / float64(len(a)))
++	if errorsN > 0 {
++		e.ErrorValid = true
++		e.Error = errorSum / float64(errorsN)
++	}
++	return e
++}
++
++type s2CurvePoint struct {
++	load, mean float64
++	count      int
++}
++
++// s2Curve interpolates a count-weighted isotonic curve between observations.
++// A supported flat segment is zero risk; unsupported/overflow is unknown.
++func (p *S2Policy) risk(s S2Snapshot, n S2NodeSnapshot, h map[string][]S2Observation) S2Estimate {
++	if n.Inflight == 0 {
++		return S2Estimate{Valid: true, Source: "idle_no_existing_work"}
++	}
++	unknown := S2Estimate{Value: p.cfg.UnknownRisk, Fallback: true, Source: "unknown", Reason: "decode_curve_without_two_sided_support"}
++	if n.ActiveDecode == 0 {
++		unknown.Reason = "pending_or_prefill_without_decode_externality_model"
++		return unknown
++	}
++	fit := func(a []S2Observation) (S2Estimate, bool) {
++		loads := make(map[float64]*s2CurvePoint)
++		var used []S2Observation
++		lo, hi := 0, 0
++		x := float64(n.ActiveDecode)
++		for _, o := range a {
++			if !o.DValid || o.Unit != p.cfg.Unit || !o.DecodeLoadValid || o.DecodeLoadOverflow {
++				continue
++			}
++			v := loads[o.DecodeLoad]
++			if v == nil {
++				v = &s2CurvePoint{load: o.DecodeLoad}
++				loads[o.DecodeLoad] = v
++			}
++			v.mean += o.DMS
++			v.count++
++			used = append(used, o)
++			if o.DecodeLoad == x {
++				lo++
++			}
++			if o.DecodeLoad == x+1 {
++				hi++
++			}
++		}
++		if lo < p.cfg.MinRiskSamplesPerSide || hi < p.cfg.MinRiskSamplesPerSide {
++			return S2Estimate{}, false
++		}
++		points := make([]s2CurvePoint, 0, len(loads))
++		for _, q := range loads {
++			q.mean /= float64(q.count)
++			points = append(points, *q)
++		}
++		sort.Slice(points, func(i, j int) bool { return points[i].load < points[j].load })
++		if len(points) < 2 || points[0].load > x || points[len(points)-1].load < x+1 {
++			return S2Estimate{}, false
++		}
++		// Pool-adjacent-violators keeps smoothing nonnegative without inventing a knee.
++		type block struct {
++			first, last, count int
++			mean               float64
++		}
++		var blocks []block
++		for i, q := range points {
++			blocks = append(blocks, block{i, i, q.count, q.mean})
++			for len(blocks) > 1 && blocks[len(blocks)-2].mean > blocks[len(blocks)-1].mean {
++				b := blocks[len(blocks)-1]
++				a := &blocks[len(blocks)-2]
++				a.mean = (a.mean*float64(a.count) + b.mean*float64(b.count)) / float64(a.count+b.count)
++				a.count += b.count
++				a.last = b.last
++				blocks = blocks[:len(blocks)-1]
++			}
++		}
++		for _, b := range blocks {
++			for i := b.first; i <= b.last; i++ {
++				points[i].mean = b.mean
++			}
++		}
++		interpolate := func(z float64) float64 {
++			i := sort.Search(len(points), func(i int) bool { return points[i].load >= z })
++			if i == 0 {
++				return points[0].mean
++			}
++			a, b := points[i-1], points[i]
++			return a.mean + (b.mean-a.mean)*(z-a.load)/(b.load-a.load)
++		}
++		e := s2Mean(used, s.At, true)
++		e.Value = math.Max(0, interpolate(x+1)-interpolate(x)) * x / p.cfg.DecodeScaleMS
++		e.Error = 0
++		e.ErrorValid = false
++		e.MeanStandardError = 0
++		return e, true
++	}
++	if e, ok := fit(h[n.ID]); ok {
++		e.Source = "node_decode_isotonic_marginal"
++		return e
++	}
++	// Fit each node first: pooling raw heterogeneous D/load pairs can manufacture
++	// a slope from between-node speed differences (Simpson's paradox).
++	var supported []S2Estimate
++	for _, node := range s.Nodes {
++		if s2Eligible(node) {
++			if e, ok := fit(h[node.ID]); ok {
++				supported = append(supported, e)
++			}
++		}
++	}
++	if len(supported) > 0 {
++		sort.Slice(supported, func(i, j int) bool { return supported[i].Value < supported[j].Value })
++		e := supported[len(supported)/2]
++		if len(supported)%2 == 0 {
++			e.Value = (e.Value + supported[len(supported)/2-1].Value) / 2
++		}
++		e.Source = "cluster_node_marginal_median"
++		e.Fallback = true
++		e.Reason = "sparse_node_curve"
++		return e
++	}
++	return unknown
++}
++
++func (p *S2Policy) predictions(s S2Snapshot) []S2Prediction {
++	h := p.eligibleHistory(s)
++	out := make([]S2Prediction, 0, len(s.Nodes))
++	for _, n := range s.Nodes {
++		if !s2Eligible(n) {
++			continue
++		}
++		b := S2Prediction{InstanceID: n.ID, ProjectedInflight: n.Inflight + 1, ProjectedDecode: n.ActiveDecode + 1}
++		b.T = p.estimate(s, n.ID, h, float64(b.ProjectedInflight), false)
++		b.D = p.estimate(s, n.ID, h, float64(b.ProjectedDecode), true)
++		b.R = p.risk(s, n, h)
++		b.Evaluable = b.T.Valid && b.D.Valid && b.R.Valid
++		for _, e := range []S2Estimate{b.T, b.D, b.R} {
++			u := 1.0
++			if e.Valid {
++				u = math.Max(e.AgeMS/(float64(p.cfg.HistoryTTL)/float64(time.Millisecond)), math.Max(0, 1-float64(e.Samples)/float64(p.cfg.MinSamples)))
++				if e.Source == "idle_no_existing_work" {
++					u = 0
++				}
++				if e.Fallback {
++					u = math.Max(u, p.cfg.FallbackUncertainty)
++				}
++			}
++			b.U = math.Max(b.U, u)
++		}
++		// Actual previously issued prediction residuals are distinct from the
++		// variance of a mean. Missing residuals increase uncertainty explicitly.
++		if !b.T.ErrorValid || !b.D.ErrorValid {
++			b.U = math.Max(b.U, p.cfg.MissingErrorUncertainty)
++		} else {
++			b.U = math.Max(b.U, math.Max(b.T.Error/p.cfg.TTFTScaleMS, b.D.Error/p.cfg.DecodeScaleMS))
++		}
++		b.U = math.Min(1, b.U)
++		out = append(out, b)
++	}
++	return out
++}
++
++func (p *S2Policy) choose(in []S2Prediction, w [4]float64, seq uint64) S2Decision {
++	d := S2Decision{Sequence: seq, Predictions: append([]S2Prediction(nil), in...), Reason: "lowest_s2_score"}
++	for i := range d.Predictions {
++		b := &d.Predictions[i]
++		b.Score = w[0]*b.T.Value/p.cfg.TTFTScaleMS + w[1]*b.D.Value/p.cfg.DecodeScaleMS + w[2]*b.R.Value + w[3]*b.U
++		te, de := b.T.MeanStandardError, b.D.MeanStandardError
++		if b.T.ErrorValid {
++			te = math.Max(te, b.T.Error)
++		}
++		if b.D.ErrorValid {
++			de = math.Max(de, b.D.Error)
++		}
++		b.ScoreError = w[0]*te/p.cfg.TTFTScaleMS + w[1]*de/p.cfg.DecodeScaleMS
++	}
++	sort.Slice(d.Predictions, func(i, j int) bool {
++		a, b := d.Predictions[i], d.Predictions[j]
++		if a.Score == b.Score {
++			return a.InstanceID < b.InstanceID
++		}
++		return a.Score < b.Score
++	})
++	if len(d.Predictions) == 0 {
++		d.Reason = "no_eligible_candidate"
++		return d
++	}
++	best := d.Predictions[0]
++	var ties []S2Prediction
++	for _, b := range d.Predictions {
++		if b.Score-best.Score <= b.ScoreError+best.ScoreError {
++			ties = append(ties, b)
++		}
++	}
++	sort.Slice(ties, func(i, j int) bool { return ties[i].InstanceID < ties[j].InstanceID })
++	if len(ties) > 1 {
++		best = ties[seq%uint64(len(ties))]
++		d.Reason = "score_within_mean_estimation_error_rotation"
++	}
++	if seq > 0 && seq%p.cfg.ExploreEvery == 0 {
++		var cold []S2Prediction
++		for _, b := range d.Predictions {
++			if !b.Evaluable || b.T.Fallback || b.D.Fallback {
++				cold = append(cold, b)
++			}
++		}
++		sort.Slice(cold, func(i, j int) bool { return cold[i].InstanceID < cold[j].InstanceID })
++		if len(cold) > 0 {
++			best = cold[(seq/p.cfg.ExploreEvery-1)%uint64(len(cold))]
++			d.Reason = "bounded_cold_probe"
++		}
++	}
++	d.Chosen = best.InstanceID
++	return d
++}
++
++func (p *S2Policy) Decide(s S2Snapshot) S2Decision {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	p.sequence++
++	return p.choose(p.predictions(s), p.cfg.Weights, p.sequence)
++}
++
++// CompareRecipes calculates predictors once and uses exactly the same probe /
++// tie sequence in both recipes; it never advances policy state.
++func (p *S2Policy) CompareRecipes(s S2Snapshot) S2RecipeComparison {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	pred := p.predictions(s)
++	seq := p.sequence + 1
++	return S2RecipeComparison{Proposal: p.choose(pred, [4]float64{.50, .25, .20, .05}, seq), Registered: p.choose(pred, [4]float64{.45, .30, .20, .05}, seq)}
++}
++
++type S2LedgerCounts struct {
++	Reserved  int64 `json:"reserved"`
++	Committed int64 `json:"committed"`
++}
++
++func (c S2LedgerCounts) Total() int64 { return c.Reserved + c.Committed }
++
++type S2Ledger struct {
++	mu    sync.Mutex
++	nodes map[string]S2LedgerCounts
++}
++type S2Lease struct {
++	ledger *S2Ledger
++	id     string
++	state  uint8
++}
++
++// Reserve registers one real lifecycle. There is deliberately no timer or
++// predicted completion release: committed work only leaves via Finish.
++func (l *S2Ledger) Reserve(id string, capacity int64) (*S2Lease, error) {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if id == "" || capacity <= 0 {
++		return nil, errors.New("S2 invalid reservation")
++	}
++	if l.nodes == nil {
++		l.nodes = make(map[string]S2LedgerCounts)
++	}
++	c := l.nodes[id]
++	if c.Total() >= capacity {
++		return nil, ErrAllAtCapacity
++	}
++	c.Reserved++
++	l.nodes[id] = c
++	return &S2Lease{ledger: l, id: id}, nil
++}
++func (l *S2Ledger) Snapshot() map[string]S2LedgerCounts {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	out := make(map[string]S2LedgerCounts, len(l.nodes))
++	for id, c := range l.nodes {
++		out[id] = c
++	}
++	return out
++}
++func (v *S2Lease) Commit() bool {
++	if v == nil {
++		return false
++	}
++	l := v.ledger
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if v.state != 0 {
++		return false
++	}
++	c := l.nodes[v.id]
++	c.Reserved--
++	c.Committed++
++	l.nodes[v.id] = c
++	v.state = 1
++	return true
++}
++func (v *S2Lease) Cancel() bool {
++	if v == nil {
++		return false
++	}
++	l := v.ledger
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if v.state != 0 {
++		return false
++	}
++	c := l.nodes[v.id]
++	c.Reserved--
++	l.nodes[v.id] = c
++	v.state = 2
++	return true
++}
++func (v *S2Lease) Finish() bool {
++	if v == nil {
++		return false
++	}
++	l := v.ledger
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if v.state != 1 {
++		return false
++	}
++	c := l.nodes[v.id]
++	c.Committed--
++	l.nodes[v.id] = c
++	v.state = 2
++	return true
++}
+--- /dev/null
++++ b/internal/routing/s2_policy_test.go
+@@ -0,0 +1,364 @@
++// --- 模块边界声明 ---
++// 模块: M7 调度 (internal/routing/)
++// 职责: S2 评分、可见性、缺测与真实生命周期的离线定向验证。
++// 接口文档: docs/interfaces/routing.md
++// ---
++package routing
++
++import (
++	"math"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++func s2TestPolicy(t *testing.T) *S2Policy {
++	t.Helper()
++	p, err := NewS2Policy(DefaultS2PolicyConfig())
++	if err != nil {
++		t.Fatal(err)
++	}
++	return p
++}
++func s2TestObservation(id string, at time.Time, inflight int64, load, tms, dms float64) S2Observation {
++	return S2Observation{InstanceID: id, ObservedAt: at, PromptTokens: 32, ExpectedOutput: 96, DecisionInflight: inflight, TMS: tms, DMS: dms, TValid: true, DValid: true,
++		DecodeLoad: load, DecodeLoadValid: true, Source: "measured_complete", Unit: "ms/mock_output_work_unit", TPredictedMS: tms, DPredictedMS: dms, TPredictionValid: true, DPredictionValid: true}
++}
++func s2ObserveN(t *testing.T, p *S2Policy, o S2Observation, n int) {
++	t.Helper()
++	for range n {
++		if err := p.Observe(o); err != nil {
++			t.Fatal(err)
++		}
++	}
++}
++func s2TestSnapshot(at time.Time, nodes ...S2NodeSnapshot) S2Snapshot {
++	return S2Snapshot{At: at, Request: S2Request{PromptTokens: 32, ExpectedOutput: 96}, Nodes: nodes}
++}
++func s2Find(t *testing.T, d S2Decision, id string) S2Prediction {
++	t.Helper()
++	for _, p := range d.Predictions {
++		if p.InstanceID == id {
++			return p
++		}
++	}
++	t.Fatalf("missing node %s", id)
++	return S2Prediction{}
++}
++
++func TestS2ScoreCrossingAndNoScaleClipping(t *testing.T) {
++	p := s2TestPolicy(t)
++	base := S2Prediction{InstanceID: "a", T: S2Estimate{Value: 1000}, D: S2Estimate{Value: 10}}
++	slower := S2Prediction{InstanceID: "b", T: S2Estimate{Value: 980}, D: S2Estimate{Value: 11}}
++	old := p.choose([]S2Prediction{base, slower}, [4]float64{.50, .25, .20, .05}, 1)
++	registered := p.choose([]S2Prediction{base, slower}, [4]float64{.45, .30, .20, .05}, 1)
++	if old.Chosen != "b" || registered.Chosen != "a" {
++		t.Fatalf("20ms must cross old/new recipes: old=%s new=%s", old.Chosen, registered.Chosen)
++	}
++	for _, tt := range []struct {
++		weights [4]float64
++		cross   float64
++	}{{[4]float64{.45, .30, .20, .05}, 1000 * (.30 / 30) / .45}, {[4]float64{.50, .25, .20, .05}, 1000 * (.25 / 30) / .50}} {
++		for _, delta := range []float64{-.001, .001} {
++			b := slower
++			b.T.Value = base.T.Value - tt.cross - delta
++			d := p.choose([]S2Prediction{base, b}, tt.weights, 1)
++			want := "a"
++			if delta > 0 {
++				want = "b"
++			}
++			if d.Chosen != want {
++				t.Fatalf("crosspoint %.9f %+g: got %s want %s", tt.cross, delta, d.Chosen, want)
++			}
++		}
++	}
++	d := p.choose([]S2Prediction{{InstanceID: "x", T: S2Estimate{Value: 2000}, D: S2Estimate{Value: 60}}}, p.cfg.Weights, 1)
++	if math.Abs(d.Predictions[0].Score-1.5) > 1e-12 {
++		t.Fatalf("above-scale inputs clipped: %v", d.Predictions[0].Score)
++	}
++}
++
++func TestS2IdleLowLoadAndRoleSwap(t *testing.T) {
++	for _, fastID := range []string{"alpha", "omega"} {
++		t.Run(fastID, func(t *testing.T) {
++			p := s2TestPolicy(t)
++			now := time.Now()
++			slowID := "alpha"
++			if fastID == slowID {
++				slowID = "omega"
++			}
++			s2ObserveN(t, p, s2TestObservation(fastID, now.Add(-time.Second), 1, 1, 120, 8), 16)
++			s2ObserveN(t, p, s2TestObservation(slowID, now.Add(-time.Second), 1, 1, 240, 16), 16)
++			for _, load := range []int64{0, 1} {
++				d := p.Decide(s2TestSnapshot(now, S2NodeSnapshot{ID: fastID, Eligible: true, Inflight: load, ActiveDecode: load}, S2NodeSnapshot{ID: slowID, Eligible: true}))
++				if d.Chosen != fastID {
++					t.Fatalf("one request must not impose a full-capacity penalty: %+v", d)
++				}
++			}
++		})
++	}
++}
++
++func TestS2OverloadRedirectAndNoGatewayWaiting(t *testing.T) {
++	p := s2TestPolicy(t)
++	now := time.Now()
++	past := now.Add(-time.Second)
++	for _, v := range []S2Observation{s2TestObservation("x", past, 1, 1, 120, 8), s2TestObservation("x", past, 11, 10, 1600, 20), s2TestObservation("x", past, 11, 11, 1600, 21), s2TestObservation("y", past, 3, 2, 500, 16), s2TestObservation("y", past, 3, 3, 500, 16)} {
++		s2ObserveN(t, p, v, 16)
++	}
++	d := p.Decide(s2TestSnapshot(now, S2NodeSnapshot{ID: "x", Eligible: true, Inflight: 10, ActiveDecode: 10}, S2NodeSnapshot{ID: "y", Eligible: true, Inflight: 2, ActiveDecode: 2}))
++	if d.Chosen != "y" {
++		t.Fatalf("overloaded observed fast node should yield: %+v", d)
++	}
++	// Both accepted nodes are busy, but Decide still returns immediately with a
++	// dispatch choice. This core contains no queue or capacity-prediction sleep.
++	d = p.Decide(s2TestSnapshot(now, S2NodeSnapshot{ID: "x", Eligible: true, Inflight: 100, ActiveDecode: 100}, S2NodeSnapshot{ID: "y", Eligible: true, Inflight: 100, ActiveDecode: 100}))
++	if d.Chosen == "" {
++		t.Fatal("accepted busy nodes incorrectly became gateway wait")
++	}
++}
++
++func TestS2SameAndSmallDifferencesRotate(t *testing.T) {
++	for _, difference := range []float64{0, .1} {
++		p := s2TestPolicy(t)
++		now := time.Now()
++		for _, id := range []string{"a", "b"} {
++			for i := range 16 {
++				o := s2TestObservation(id, now.Add(-time.Second), 1, 1, 120+float64(i%2)*20, 8)
++				if id == "b" {
++					o.TMS += difference
++				}
++				if err := p.Observe(o); err != nil {
++					t.Fatal(err)
++				}
++			}
++		}
++		counts := map[string]int{}
++		for range 100 {
++			d := p.Decide(s2TestSnapshot(now, S2NodeSnapshot{ID: "a", Eligible: true}, S2NodeSnapshot{ID: "b", Eligible: true}))
++			counts[d.Chosen]++
++		}
++		if counts["a"] < 40 || counts["b"] < 40 {
++			t.Fatalf("small speed difference pretended precise: %+v", counts)
++		}
++	}
++}
++
++func TestS2FilterBeforeClusterFallback(t *testing.T) {
++	p := s2TestPolicy(t)
++	now := time.Now()
++	s2ObserveN(t, p, s2TestObservation("good", now.Add(-time.Second), 1, 1, 100, 8), 8)
++	bad := s2TestObservation("rejected", now.Add(-time.Second), 9999, 9999, 1e9, 1e9)
++	bad.DecodeLoadOverflow = true
++	s2ObserveN(t, p, bad, 8)
++	s := s2TestSnapshot(now, S2NodeSnapshot{ID: "good", Eligible: true}, S2NodeSnapshot{ID: "cold", Eligible: true}, S2NodeSnapshot{ID: "rejected", Eligible: false, Inflight: 9999, ActiveDecode: 9999})
++	d := p.Decide(s)
++	cold := s2Find(t, d, "cold")
++	if cold.T.Value != 100 || cold.D.Value != 8 || len(d.Predictions) != 2 {
++		t.Fatalf("rejected node contaminated cluster: %+v", d)
++	}
++	s.Nodes[2].Eligible = true
++	s.Nodes[2].ActiveDecode = 10000 // inconsistent snapshot is also filtered
++	d = p.Decide(s)
++	if s2Find(t, d, "cold").T.Value != 100 {
++		t.Fatal("inconsistent phase counters contaminated fallback")
++	}
++}
++
++func TestS2StaleFutureAndLengthIsolation(t *testing.T) {
++	p := s2TestPolicy(t)
++	now := time.Now()
++	for _, at := range []time.Time{now.Add(-61 * time.Second), now.Add(time.Second)} {
++		s2ObserveN(t, p, s2TestObservation("a", at, 1, 1, 1, 1), 8)
++	}
++	o := s2TestObservation("a", now.Add(-time.Second), 1, 1, 10, 10)
++	o.ExpectedOutput = 2048
++	s2ObserveN(t, p, o, 8)
++	d := p.Decide(s2TestSnapshot(now, S2NodeSnapshot{ID: "a", Eligible: true}))
++	b := d.Predictions[0]
++	if b.T.Valid || b.D.Valid || b.T.Value != p.cfg.ColdTTFTMS || b.D.Value != p.cfg.ColdDMS {
++		t.Fatalf("future/stale/different length samples leaked: %+v", b)
++	}
++	o = s2TestObservation("a", now.Add(-time.Second), 1, 1, 120, 8)
++	o.DecodeLoadValid = false
++	s2ObserveN(t, p, o, 8)
++	d = p.Decide(s2TestSnapshot(now, S2NodeSnapshot{ID: "a", Eligible: true, Inflight: 2, ActiveDecode: 2}))
++	b = d.Predictions[0]
++	if !b.D.Valid || !b.D.Fallback || b.D.Source != "node_history" || b.R.Valid || b.R.Value == 0 || b.U != 1 {
++		t.Fatalf("missing exposure must remain unknown risk with history D: %+v", b)
++	}
++}
++
++func TestS2RiskExactAdjacentStableSupport(t *testing.T) {
++	p := s2TestPolicy(t)
++	now := time.Now()
++	s := s2TestSnapshot(now, S2NodeSnapshot{ID: "a", Eligible: true, Inflight: 5, ActiveDecode: 5})
++	for _, o := range []S2Observation{s2TestObservation("a", now.Add(-time.Second), 6, 1, 100, 8), s2TestObservation("a", now.Add(-time.Second), 6, 30, 100, 37)} {
++		s2ObserveN(t, p, o, 8)
++	}
++	if s2Find(t, p.Decide(s), "a").R.Valid {
++		t.Fatal("remote warmup loads fabricated adjacent support")
++	}
++	for _, o := range []S2Observation{s2TestObservation("a", now.Add(-time.Second), 6, 5, 100, 12), s2TestObservation("a", now.Add(-time.Second), 6, 6, 100, 13)} {
++		s2ObserveN(t, p, o, 8)
++	}
++	r := s2Find(t, p.Decide(s), "a").R
++	if !r.Valid || math.Abs(r.Value-5.0/30) > 1e-12 {
++		t.Fatalf("incorrect existing-work externality: %+v", r)
++	}
++	// Pending/prefill work is not known to be immune just because no decode
++	// work is active yet.
++	s.Nodes[0].ActiveDecode = 0
++	r = s2Find(t, p.Decide(s), "a").R
++	if r.Valid || r.Reason != "pending_or_prefill_without_decode_externality_model" {
++		t.Fatalf("pending work treated as idle: %+v", r)
++	}
++	s.Nodes[0].Inflight = 0
++	r = s2Find(t, p.Decide(s), "a").R
++	if !r.Valid || r.Value != 0 {
++		t.Fatal("empty node has existing-work externality")
++	}
++}
++
++func TestS2RiskDoesNotPoolHeterogeneousRawLevels(t *testing.T) {
++	p := s2TestPolicy(t)
++	now := time.Now()
++	s := s2TestSnapshot(now, S2NodeSnapshot{ID: "a", Eligible: true, Inflight: 5, ActiveDecode: 5}, S2NodeSnapshot{ID: "b", Eligible: true, Inflight: 5, ActiveDecode: 5})
++	s2ObserveN(t, p, s2TestObservation("a", now.Add(-time.Second), 6, 5, 100, 8), 8)
++	s2ObserveN(t, p, s2TestObservation("b", now.Add(-time.Second), 6, 6, 100, 16), 8)
++	d := p.Decide(s)
++	for _, b := range d.Predictions {
++		if b.R.Valid {
++			t.Fatalf("between-node difference became a slope: %+v", b)
++		}
++	}
++	for _, id := range []string{"a", "b"} {
++		o := s2TestObservation(id, now.Add(-time.Second), 6, 32, 100, 8)
++		o.DecodeLoadOverflow = true
++		s2ObserveN(t, p, o, 8)
++	}
++	s.Nodes[0].Inflight = 32
++	s.Nodes[0].ActiveDecode = 32
++	if s2Find(t, p.Decide(s), "a").R.Valid {
++		t.Fatal("overflow bucket became exact load")
++	}
++}
++
++func TestS2ComparisonSamePredictorAndProbeState(t *testing.T) {
++	p := s2TestPolicy(t)
++	now := time.Now()
++	s := s2TestSnapshot(now, S2NodeSnapshot{ID: "a", Eligible: true}, S2NodeSnapshot{ID: "b", Eligible: true})
++	p.sequence = 99
++	c := p.CompareRecipes(s)
++	if c.Proposal.Sequence != 100 || c.Registered.Sequence != 100 || p.sequence != 99 {
++		t.Fatal("recipe comparison advanced different probe states")
++	}
++	if c.Proposal.Chosen != c.Registered.Chosen || c.Proposal.Reason != "bounded_cold_probe" {
++		t.Fatalf("recipe comparison used different cold probes: %+v", c)
++	}
++	for i := range c.Proposal.Predictions {
++		a, b := c.Proposal.Predictions[i], c.Registered.Predictions[i]
++		if a.T != b.T || a.D != b.D || a.R != b.R || a.U != b.U {
++			t.Fatal("recipes saw different predictors")
++		}
++	}
++	counts := map[string]int{}
++	for range 200 {
++		d := p.Decide(s)
++		if d.Reason == "bounded_cold_probe" {
++			counts[d.Chosen]++
++		}
++	}
++	if counts["a"] != 1 || counts["b"] != 1 {
++		t.Fatalf("exploration not bounded/rotated: %+v", counts)
++	}
++}
++
++func TestS2ObservedPredictionErrorAndUnits(t *testing.T) {
++	p := s2TestPolicy(t)
++	now := time.Now()
++	o := s2TestObservation("a", now.Add(-time.Second), 1, 1, 120, 8)
++	o.TPredictedMS = 20
++	o.DPredictedMS = 7
++	s2ObserveN(t, p, o, 8)
++	b := s2Find(t, p.Decide(s2TestSnapshot(now, S2NodeSnapshot{ID: "a", Eligible: true})), "a")
++	if !b.T.ErrorValid || b.T.Error != 100 || b.D.Error != 1 || b.U < .1 || b.U > 1 {
++		t.Fatalf("temporal error not recorded: %+v", b)
++	}
++	o.Unit = "model_token"
++	if p.Observe(o) == nil {
++		t.Fatal("mixed work units accepted")
++	}
++	o.Unit = p.cfg.Unit
++	o.DMS = math.NaN()
++	if p.Observe(o) == nil {
++		t.Fatal("NaN decode accepted")
++	}
++}
++
++func TestS2RejectsUnprovenPreciseExposure(t *testing.T) {
++	p := s2TestPolicy(t)
++	o := s2TestObservation("a", time.Now(), 1, 1, 120, 8)
++	for _, load := range []float64{1.5, 32} {
++		o.DecodeLoad = load
++		if p.Observe(o) == nil {
++			t.Fatalf("unsupported exact exposure %v accepted", load)
++		}
++	}
++	o.DecodeLoadOverflow = true
++	if p.Observe(o) != nil {
++		t.Fatal("explicit overflow should remain recordable but excluded from curve training")
++	}
++	if _, err := NewS2Policy(func() S2PolicyConfig { c := DefaultS2PolicyConfig(); c.MaxPreciseDecodeLoad = 0; return c }()); err == nil {
++		t.Fatal("missing precise-load bound accepted")
++	}
++}
++
++func TestS2LedgerCommitCancellationAnd1024Lifecycles(t *testing.T) {
++	var ledger S2Ledger
++	lease, err := ledger.Reserve("a", 1)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err = ledger.Reserve("a", 1); err != ErrAllAtCapacity {
++		t.Fatalf("capacity oversold: %v", err)
++	}
++	if lease.Finish() || !lease.Commit() || lease.Commit() || lease.Cancel() || ledger.Snapshot()["a"].Total() != 1 {
++		t.Fatal("handoff changed total or cancelled committed work")
++	}
++	if !lease.Finish() || lease.Finish() || ledger.Snapshot()["a"].Total() != 0 {
++		t.Fatal("finish failed idempotence")
++	}
++	lease, _ = ledger.Reserve("a", 1)
++	if !lease.Cancel() || lease.Cancel() || lease.Commit() || lease.Finish() {
++		t.Fatal("cancel failed idempotence")
++	}
++	var wg sync.WaitGroup
++	var failures atomic.Int64
++	for g := range 32 {
++		wg.Add(1)
++		go func(g int) {
++			defer wg.Done()
++			for i := range 32 {
++				v, e := ledger.Reserve("a", 1024)
++				if e != nil {
++					failures.Add(1)
++					continue
++				}
++				if (g+i)%2 == 0 {
++					if !v.Commit() || v.Cancel() || !v.Finish() || v.Finish() {
++						failures.Add(1)
++					}
++				} else if !v.Cancel() || v.Cancel() || v.Commit() {
++					failures.Add(1)
++				}
++			}
++		}(g)
++	}
++	wg.Wait()
++	c := ledger.Snapshot()["a"]
++	if failures.Load() != 0 || c.Total() != 0 || c.Reserved != 0 || c.Committed != 0 {
++		t.Fatalf("1024 actual lifecycles leaked: failures=%d counts=%+v", failures.Load(), c)
++	}
++}
+--- /dev/null
++++ b/internal/routing/s2_replay_test.go
+@@ -0,0 +1,220 @@
++// --- 模块边界声明 ---
++// 模块: M7 调度 (internal/routing/)
++// 职责: 对冻结历史做时间留出预测；不发请求、不推断未选节点反事实。
++// 接口文档: docs/interfaces/routing.md
++// ---
++package routing
++
++import (
++	"compress/gzip"
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++type s2ReplayEvent struct {
++	Kind         string        `json:"kind"`
++	At           time.Time     `json:"at"`
++	RequestID    string        `json:"request_id"`
++	IsEvaluation bool          `json:"is_evaluation"`
++	Valid        bool          `json:"valid"`
++	Snapshot     S2Snapshot    `json:"snapshot"`
++	Observation  S2Observation `json:"observation"`
++}
++type s2ReplayArm struct {
++	Arm               int             `json:"arm"`
++	CalibrationCutoff time.Time       `json:"calibration_cutoff"`
++	Events            []s2ReplayEvent `json:"events"`
++}
++
++// This opt-in adapter is not a performance test. The environment supplies an
++// absolute evidence root; the source contains no machine-specific paths.
++func TestS2HistoricalReplay(t *testing.T) {
++	root := os.Getenv("ROUTECACHE_S2_REPLAY_ROOT")
++	if root == "" {
++		t.Skip("offline replay evidence root not supplied")
++	}
++	if !filepath.IsAbs(root) {
++		t.Fatal("absolute replay evidence root required")
++	}
++	f, err := os.Open(filepath.Join(root, "replay-input.json.gz"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Close()
++	z, err := gzip.NewReader(f)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer z.Close()
++	var in struct {
++		Arms []s2ReplayArm `json:"arms"`
++	}
++	if err := json.NewDecoder(z).Decode(&in); err != nil {
++		t.Fatal(err)
++	}
++	if len(in.Arms) != 4 {
++		t.Fatalf("expected four historical arms, got %d", len(in.Arms))
++	}
++	out, err := os.Create(filepath.Join(root, "recipe-decisions.jsonl.gz"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	gz := gzip.NewWriter(out)
++	enc := json.NewEncoder(gz)
++	total, eval, invalid, observed, different, evaluable, candidateCount, rUnknown, busy, busyUnknown := 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
++	fallback := map[string]int{"t": 0, "d": 0, "r": 0}
++	maeT, maeD, errorN, differentEvaluable := 0.0, 0.0, 0, 0
++	var examples []any
++	var armReports []any
++	for _, arm := range in.Arms {
++		p, err := NewS2Policy(DefaultS2PolicyConfig())
++		if err != nil {
++			t.Fatal(err)
++		}
++		prior := map[string]S2Prediction{}
++		evaluationIDs := map[string]bool{}
++		last := time.Time{}
++		aObs, aEval, aDiff, aRUnknown, aCandidates := 0, 0, 0, 0, 0
++		for _, e := range arm.Events {
++			if e.At.Before(last) {
++				t.Fatal("events out of time order")
++			}
++			last = e.At
++			if !e.Valid {
++				invalid++
++				continue
++			}
++			if e.Kind == "observation" {
++				if !e.At.Before(arm.CalibrationCutoff) {
++					if b, ok := prior[e.RequestID+"/"+e.Observation.InstanceID]; ok && evaluationIDs[e.RequestID] && b.T.Valid && b.D.Valid && e.Observation.TValid && e.Observation.DValid {
++						maeT += absS2Replay(e.Observation.TMS - b.T.Value)
++						maeD += absS2Replay(e.Observation.DMS - b.D.Value)
++						errorN++
++					}
++					continue
++				}
++				if !e.Observation.ObservedAt.Equal(e.At) {
++					t.Fatal("observation availability mismatch")
++				}
++				o := e.Observation
++				if b, ok := prior[e.RequestID+"/"+o.InstanceID]; ok {
++					o.TPredictedMS = b.T.Value
++					o.TPredictionValid = b.T.Valid
++					o.DPredictedMS = b.D.Value
++					o.DPredictionValid = b.D.Valid
++				}
++				if err := p.Observe(o); err != nil {
++					t.Fatalf("%s: %v", e.RequestID, err)
++				}
++				observed++
++				aObs++
++				continue
++			}
++			if e.Kind != "decision" {
++				t.Fatal("unknown replay event")
++			}
++			total++
++			if !e.Snapshot.At.Equal(e.At) {
++				t.Fatal("snapshot clock mismatch")
++			}
++			c := p.CompareRecipes(e.Snapshot)
++			advance := p.Decide(e.Snapshot)
++			if advance.Chosen != c.Registered.Chosen || advance.Sequence != c.Registered.Sequence {
++				t.Fatal("recipe comparison and identical-state decision disagree")
++			}
++			// The historical selected backend is found from its later observation;
++			// storing all predictions here does not make that future outcome visible.
++			for _, b := range c.Registered.Predictions {
++				prior[e.RequestID+"/"+b.InstanceID] = b
++			}
++			if !e.IsEvaluation {
++				continue
++			}
++			evaluationIDs[e.RequestID] = true
++			eval++
++			aEval++
++			all := len(c.Registered.Predictions) > 0
++			for i, b := range c.Registered.Predictions {
++				candidateCount++
++				aCandidates++
++				if !b.Evaluable {
++					all = false
++				}
++				if !b.R.Valid {
++					rUnknown++
++					aRUnknown++
++				}
++				if b.T.Fallback {
++					fallback["t"]++
++				}
++				if b.D.Fallback {
++					fallback["d"]++
++				}
++				if b.R.Fallback {
++					fallback["r"]++
++				}
++				for _, n := range e.Snapshot.Nodes {
++					if n.ID == b.InstanceID && n.Inflight > 0 {
++						busy++
++						if !b.R.Valid {
++							busyUnknown++
++						}
++					}
++				}
++				if i >= len(c.Proposal.Predictions) {
++					t.Fatal("recipes used different candidate population")
++				}
++			}
++			if all {
++				evaluable++
++			}
++			changed := c.Proposal.Chosen != c.Registered.Chosen
++			if changed {
++				different++
++				aDiff++
++				if all {
++					differentEvaluable++
++				}
++				if len(examples) < 12 {
++					examples = append(examples, map[string]any{"arm": arm.Arm, "request_id": e.RequestID, "at": e.At, "comparison": c})
++				}
++			}
++			if err := enc.Encode(map[string]any{"arm": arm.Arm, "request_id": e.RequestID, "at": e.At, "comparison": c, "different": changed, "all_candidates_evaluable": all}); err != nil {
++				t.Fatal(err)
++			}
++		}
++		armReports = append(armReports, map[string]any{"arm": arm.Arm, "training_completed_before_cutoff": aObs, "evaluation_decisions": aEval, "different_choices": aDiff, "candidate_predictions": aCandidates, "r_unknown": aRUnknown, "cutoff": arm.CalibrationCutoff})
++	}
++	if err := gz.Close(); err != nil {
++		t.Fatal(err)
++	}
++	if err := out.Close(); err != nil {
++		t.Fatal(err)
++	}
++	if eval == 0 || total != 6387 || invalid != 0 {
++		t.Fatalf("replay population total=%d eval=%d invalid=%d", total, eval, invalid)
++	}
++	if errorN > 0 {
++		maeT /= float64(errorN)
++		maeD /= float64(errorN)
++	}
++	result := map[string]any{"schema": "s2_temporal_replay_v1", "decision_total": total, "evaluation_decisions": eval, "invalid_events": invalid, "training_observations": observed, "evaluable_decisions": evaluable, "candidate_predictions": candidateCount, "r_unknown": rUnknown, "busy_candidate_predictions": busy, "busy_r_unknown": busyUnknown, "fallback_candidates": fallback, "different_choices": different, "different_fully_evaluable_choices": differentEvaluable, "selected_historical_holdout_error": map[string]any{"count": errorN, "T_MAE_ms": maeT, "D_MAE_ms_per_Mock_unit": maeD, "unselected_counterfactual": "UNKNOWN"}, "examples": examples, "arms": armReports, "config": DefaultS2PolicyConfig(), "method": "first 20s completed observations only, frozen thereafter; both recipes share predictions, snapshots and exploration state; no counterfactual outcome available"}
++	data, err := json.MarshalIndent(result, "", "  ")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(root, "offline-replay.json"), append(data, '\n'), 0600); err != nil {
++		t.Fatal(err)
++	}
++	t.Logf("historical decisions=%d eval=%d evaluable=%d R unknown=%d/%d different=%d", total, eval, evaluable, rUnknown, candidateCount, different)
++}
++
++func absS2Replay(x float64) float64 {
++	if x < 0 {
++		return -x
++	}
++	return x
++}
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -31,6 +31,76 @@
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++### S2 隔离候选核心（2026-11-05，未接入网关）
++
++`s2_policy.go` 是可离线审阅、测试的候选预测与选点核心。它没有注册为
++`routing.strategy`，不修改 `Scheduler.Pick`、既有 `Lease`、M4 或 M11；运行基线
++继续 B24。后续在线适配必须先补齐必要观测和真实生命周期交接，再经过原生
++C64 配对门；下列离线结果不证明网关集成、缓存 HIT 零回源或实际调度收益。
++
++| 接口 | 语义 |
++| --- | --- |
++| `NewS2Policy(S2PolicyConfig)` | 验证并复制完整独立配方；不读取旧权重表 |
++| `Observe(S2Observation)` | 写入有界已完成事实；分母单位必须与配置严格相等 |
++| `Decide(S2Snapshot)` | 对同一调用方快照评分并选择；不睡眠、不创建网关等待 |
++| `CompareRecipes(S2Snapshot)` | 同一预测向量与同一探索/轮换序号比较 50/25/20/5 与 45/30/20/5，不推进状态 |
++| `S2Ledger.Reserve(id, capacity)` | 在一把锁中检查硬容量并登记一条预留 |
++| `S2Lease.Commit/Cancel/Finish` | 预留→已提交只转移状态、总占用不变；未提交取消、真实完成各只释放一次；无 TTL 或预测完成释放 |
++
++`S2Snapshot.At` 是决策时刻，`Nodes` 只能携带同次快照的当前真实占用加未提交
++预留；`Inflight`、`ActiveDecode` 单位均为请求/流，后者不得大于前者。
++`Eligible=false`、负计数或不一致计数节点不参与预测，也不污染集群回退。
++调用方负责健康、模型、上下文、容量和隔离过滤，候选 ID 必须唯一；此核心
++不代替现有硬门或跨模块原子读。离线 ledger 不自动接管既有真实工作生命周期。
++
++`S2Observation.ObservedAt` 表示该事实可供后续决策读取的时刻，不能用请求开始
++时间代替。样本按节点有界保留；读取时只接受 `ObservedAt <= Snapshot.At` 且
++年龄不超过 TTL、输入长度档/输出上限档相同的事实。流式首正文边界、完整结束、
++失败/取消/缓存排除等有效性由观测生产者证明。回放必须按可见时间推进，不能
++预装未来观察；有界窗口不提供已经被正常淘汰历史的任意时间旅行查询。
++
++- **T（ms）**：估计「选点完成至首个可见正文」条件均值，以当前在途加本请求
++  为负载、M6 输入估算与当前可见输出上限分层。邻域均值向通过过滤的集群历史
++  平滑；稀疏时回退节点同长度历史、再集群同长度历史，最后明确无效的数值先验。
++  包含该请求自身后端等待、prefill 与首正文开销，不另加 queue 项。
++- **D（ms/Mock 工作单位）**：只消费显式 source、unit、valid 的实测完成请求
++  TPOT，以真实解码期间精确稳定负载邻域预测；无曝光时可用节点/集群同长度
++  完成样本回退，分别记录来源、样本量、年龄、回退。禁止用生命周期锁存
++  `decoding_tokens`、完成时占用或未来输出长度构造负载。
++- **R（无量纲）**：`max(0, f(n+1)-f(n))*n/30`，`n=ActiveDecode`；目标是已有
++  解码工作的预计外部性，不是又一份本请求等待。`f` 是每节点/长度档已见事实
++  的计数加权单调回归，只在精确 `n` 与 `n+1` 两桶各有最低样本支撑时求差。
++  集群回退先逐节点独立求 marginal，再取中位数；禁止混池异构 raw D 伪造斜率。
++  `DecodeLoadValid` 须由生产者证明至少 80% 窗口覆盖、至少 80% 解码历时处于
++  该精确单桶，且无 32+ 上溢；P95 负载不能当恒定负载标签。全空闲 R 为有效 0；
++  在途非零而 active decode 为 0 时缺少 pending/prefill 外部性模型，保持未知。
++  该观察性拟合不证明增加一条请求的真实因果拖累。
++- **U（0～1）**：取陈旧程度、有效样本不足、回退、既往已发预测 MAE 的最大值；
++  缺误差观测有显式先验。标准误与时间可见预测 MAE 分开记录；差小于二者组合
++  误差时按稳定 ID 轮换，不假装能精准排序。冷点探测最多每 100 次一次，探测序号
++  在两配方比较中完全相同；此限制不把无可辨识优劣时的正常同分轮换称为探索。
++
++唯一预注册配方为 `0.45*T/1000 + 0.30*D/30 + 0.20*R + 0.05*U`，T/D 超尺度
++继续增长。D 每慢 1 ms/工作单位须换回 `1000*(.30/30)/.45 = 22.222… ms` 首正文
++优势；旧提案同尺度为 `16.666… ms`。50/25 只作相同历史决策快照的离线选择比较。
++
++`DefaultS2PolicyConfig` 是实验完整常数：窗口 60 s、每节点最多 256 条、均值最低
++4 样本、R 每侧最低 2 样本、可辨识精确 decode 桶上限 31（冻结观测分辨率，
++不是 Mock 拐点；有效精确负载必须为整数）、占用邻域半径 2、集群平滑先验 4 样本；输入档上界
++128/512/2048/8192、输出档上界 128/256/1024（等于边界归下一档）；T/D 无样本
++数值先验 1000 ms / 30 ms/工作单位；未知 R 的数值先验 **0.25**、回退不确定性
++下限 0.5、缺预测误差不确定性下限 0.5、探测间隔 100 次；单位严格为
++`ms/mock_output_work_unit`。未知 R 的 0.25 是未校准数值 prior，**并非实测风险**：
++`Valid=false`、`Fallback=true`、`U=1` 保持可见。发压前选择此 prior 是为了避免
++未知被赋满量风险、仅一个请求就把已知快节点罚走；不作为实测收益或调参结果。
++所有常数由显式 `S2PolicyConfig` 携带，未加入 M0/YAML；生产适配不得把本隔离
++构造器的默认值当作绕过 M0 的在线配置来源。
++
++变更记录：2026-11-05，新增未激活的 S2 独立核心与独立 ledger，仅进行离线评分、
++可见性、缺测、交叉点、角色互换、公平轮换、1024 次并发生命周期定向测试；
++现有调度/Mock/缓存/流式转发均未改动。race 实际执行遭环境加载错误
++`0xc0000139`，未成功运行，不记通过。
+
+ ### TTFT / TPOT 双池切分 `routing.pools`（2026-10-29）

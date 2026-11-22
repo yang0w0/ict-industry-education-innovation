@@ -1,0 +1,71 @@
+RouteCache 健康副本误摘除修复与本地验证
+2026-11-22 · ch15-main · HEAD c4858c0
+
+真机日志离线复盘
+读取 Qwen C128 的 c64-live-evidence.json、12.914 RPS 的 break-evidence.json，以及各自 raw-aiperf.tar.gz 内的 gateway.log 和 gateway.yaml。两轮启用 live_fanout，30 秒整秒桶，最少 20 个样本，失败率严格大于 15% 时摘除。
+
+场次            摘除副本    误计的 live 499 / 重建窗口样本    比例
+Qwen C128       origin-0     5 / 33                           15.15%
+Qwen C128       origin-1    11 / 50                           22.00%
+Qwen C128       origin-2    17 / 44                           38.64%
+12.914 RPS      origin-3     5 / 33                           15.15%
+12.914 RPS      origin-2     5 / 33                           15.15%
+
+上述比例按访问日志与旧代码重建。每个误票在 access log 中同时出现 live_fanout、499、client_canceled 和 context canceled。两轮各有五次 HTTP 200 后等首事件超时。Qwen 的五次均为 origin-3 且早于摘除窗口，12.914 RPS 的五次均在两次摘除之后；五个摘除窗口均未出现带实例归属的 HTTP 5xx 或缺失 [DONE] 警告。网关排队拒绝在派发前结束。详情及源归档哈希见 archive-evidence.json。
+
+根因与投票路径
+最后一个订阅者结束后，live_fanout 取消共享推理的 context。旧 pipeStream 的客户端取消判断只覆盖普通流，因此把共享流的 context canceled 当成读故障，错误调用被动滑窗、连续失败和半开探针的失败结算。交付协程随后把请求日志记成 499，造成访问状态与实例投票不一致。
+
+本次按生成 context 归因共享流。最后一个订阅者离开、下游 Write/Flush 失败、网关排队拒绝、响应头后首块超时及有明确信号的上游容量拒绝均中立结算。收到成功流响应头即释放尚未完成的短流停滞登记。完成推理仍以实际上游首字延迟提供样本。逐一核查了语义重叠的真实尝试结算、跨节点重试、末次发送失败、非流式响应、普通流及共享流结束，真实故障仍保留原状态机。主动健康探测沿用独立的 MarkProbeFailure 路径。
+
+错误率摘除使用结构化 outlier_window。字段为 window_seconds、requests、failures、error_rate、failure_reasons。按故障归为 transport、status_5xx、response_header_timeout、stream_read 和 unclassified。Mock 并发拒绝的 503 通过 JSON error.code=backend_overloaded 与普通上游 503 区分。
+
+本地 4-Mock
+每轮运行四个编译后的仓库 Mock、单个编译后的 Gateway 及一个环回测试代理。测试 YAML 从 Blueprint 生成，原样沿用 singleflight、routing、breaker、retry 和 collector。启动配置使用环回端口、内存 L2 及关闭 L3，代理只延后 SSE 交付或在场景 B 注入断连。
+
+A1 C128 三轮，使用相同负载和参数的两个独立进程组
+修复前 384 条 499，其中 192 条 live_fanout，实例失败计数合计 191，3 个健康副本被 error_rate_outlier 摘除。
+修复后 384 条 499，其中 192 条 live_fanout，4 个实例失败数均为 0，摘除 0 次，4/4 closed。
+
+A2 慢首块与排队。128 请求预先占用容量，随后以 12.914 RPS 目标发 20 秒，到达实测 12.9067 RPS
+267 次响应头后首事件超时，119 次网关排队 wait_timeout，均为 503。4 个实例失败数均为 0，摘除 0 次，4/4 closed。
+
+B origin-0 持续返回真实 HTTP 500，并交替中断其推理连接。主动健康探测继续可达
+仅 origin-0 摘除。摘除日志含 15/31（48.39%），transport 8，status_5xx 7。隔离期间 origin-1、origin-2、origin-3 分别完成 223、222、222 次 HTTP 200。撤除故障后，10.40 秒冷却后转半开，连续三次短流推理成功后关闭。最终 4/4 closed。
+
+工程校验
+go test ./... -count=1                                              PASS
+go vet ./...                                                      PASS
+go build ./...                                                    PASS
+go run ./tools/structurecheck -root <ch15-main>                    PASS
+定向 Outlier、迁移日志和窗口测试 -count=5                          PASS
+定向同组 Go 竞态检测                                              PASS
+python -m unittest discover -s services/embedding-onnx -p test_server.py -v
+                                                                   PASS，6 项
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o gateway-linux-amd64 ./cmd/gateway
+                                                                   PASS
+Linux AMD64 SHA256  a1f959fb8b60a38170d8ed0ad314599c9a098b1717add0a5ca892a1f348da842
+Blueprint SHA256   840b656eb1d2e5a5b376dfd72bfc40bad046e9182562de08c86219ba5fa9ce38
+ONNX 源码 SHA256    985a5f09aa614204089ae688d0417c69dfd503c40f753a56147c5b0522824877
+Blueprint 和 ONNX 的前后哈希一致。工作树中的 services/embedding-onnx/server.py 与归档 embedding_server.py 哈希一致。
+before-a、fixed-a、fixed-b 的 18 个服务进程均收到 CTRL_BREAK 且退出码为 0。验收与试跑记录的 48 个 PID 均已核验退出。
+
+源码改动
+cmd/gateway/main.go
+cmd/gateway/outlier_logging_test.go
+internal/api/cache_handler.go
+internal/api/first_chunk_timeout.go
+internal/api/outlier_test.go
+internal/api/response_commit.go
+internal/api/server.go
+internal/registry/breaker_state.go
+internal/registry/outlier.go
+internal/registry/outlier_test.go
+internal/registry/registry.go
+services/mock-backend/main.go
+docs/interfaces/api.md
+docs/interfaces/gateway.md
+docs/interfaces/mock-backend.md
+docs/interfaces/registry.md
+
+原始证据位于 before-a/、fixed-a/ 和 fixed-b/ 下的 gateway.log、origin-*.log、fixture.log、result.json、clients-*.json 和 cleanup.json。SHA256SUMS、go-test.log、go-vet.log、structurecheck.log、onnx-test.log、outlier-unit.log、outlier-race-final.log、build-linux-metadata.log 与 cleanup-verified.json 位于本目录。

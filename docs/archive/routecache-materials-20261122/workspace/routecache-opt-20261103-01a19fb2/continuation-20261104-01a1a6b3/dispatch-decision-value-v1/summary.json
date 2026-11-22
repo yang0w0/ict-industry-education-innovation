@@ -1,0 +1,241 @@
+{
+  "schema": "B24_actual_adapter_decision_value_screen_v1",
+  "status": "CLOSED_NOT_ADMITTED",
+  "conclusion": "No positive-net-gain bounded wait opportunity exists even with perfect future local-exit labels and no new arrivals on this frozen local DoBook proxy trajectory. Exact policy value and runtime behavior remain unidentified. Close this frozen rule; no predictor tuning or production/native/MC admission follows.",
+  "population": {
+    "business_requests": 1990,
+    "actual_Do1_decision_proxies": 1530,
+    "HIT_Do0_excluded": 460,
+    "prime_or_nonbusiness_overlap_at_decisions": 0,
+    "one_adapter_attempt_per_Do": true,
+    "actual_local_release_known": 1530,
+    "active_DoBook_proxy_intervals_known": 1530,
+    "exact_pre_adapter_Plan_timestamp_known": 0,
+    "exact_pre_adapter_Plan_timestamp_unknown": 1530,
+    "exact_remote_inflight_unknown": 1530
+  },
+  "frozen_rule": {
+    "population": "Each ready NEW/MISS immediately before its one actual adapter Do.",
+    "selected_rule_count": 1,
+    "parameter_search": false,
+    "profile": {
+      "QueueThreshold": 16,
+      "QueueSlopeMS": 30,
+      "QueueCapMS": 800,
+      "QueueOffsetUpperMS": 30,
+      "PrefillMS": 120,
+      "BaseUnitMS": 8,
+      "BatchThreshold": 6,
+      "BatchSlope": 0.08,
+      "BatchCap": 4,
+      "FirstContentUnits": 8,
+      "MaxOutputUnits": 80,
+      "TTFTTargetMS": 593.523334,
+      "NEWTargetMS": 20.765071026,
+      "MaxWaitMS": 25,
+      "MinNetGainMS": 1,
+      "MaxPredictionAgeMS": 10,
+      "MaxIntervalWidthMS": 25
+    },
+    "queue_offset": "Frozen request-dependent offset is explicitly modeled by conservative upper 30ms; v1 zero-offset arithmetic control is not the v2 evaluated rule.",
+    "plan_once": "NewRequest copies the Profile. Plan is consumed exactly once. Repeated Plan returns none, including after dispatch.",
+    "absolute_deadline": "min(PlanNowMS+MaxWaitMS, PlanNowMS+the selected conditional prediction WaitMS); it is frozen once and never extended.",
+    "live_ownership": "LiveSnapshot contains fresh actual gateway Inflight excluding this incoming request and a unique complete ActiveIDs set whose length equals Inflight. Foreign forecast IDs are excluded before conditional evaluation.",
+    "prediction_role": "Initial conditional forecast only decides whether a bounded wait can be considered. Forecast upper times are never completion events or acknowledgments of remote release.",
+    "early_actual_finish": "Before the fixed deadline, OnFinished requires an ID that was in the previous actual active set and is absent from the refreshed complete actual set. It uses refreshed actual.Inflight+1, never old-I-minus-finish-count. It evaluates constant-I TTFT/NEW proxies including initial gateway elapsed plus total now-start wait, and net gain relative to the original Plan immediate baseline.",
+    "timer": "OnTimer takes a refreshed actual snapshot. Before the fixed deadline it returns wait without treating a prediction as completion. At/after the fixed deadline it emits one Do; actual-state target proxies determine actual-targets-met versus fallback classification, never a new wait.",
+    "dispatch_once": "After one do action, every Plan/OnFinished/OnTimer returns none. A do action authorizes one actual adapter call in an embedding runtime; the prototype does not call it.",
+    "no_work_release": "No action modifies caller snapshots, real counters, Finish, or cancellation. State contains only copied ownership snapshots and one-request decision bookkeeping."
+  },
+  "clocks": {
+    "gateway_origin": "adapter_dispatch.unix_ns - adapter_dispatch.elapsed_ns",
+    "local_release": "gateway origin + semantic_overlap_work_released_elapsed_ns",
+    "gateway_stamp_residual_ns": {
+      "n": 4590,
+      "min": 0,
+      "median": 0.0,
+      "mean": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0
+    },
+    "raw_to_epoch_defined_by_source": "metadata.request_start_ns + (response.perf_ns - start_perf_ns)",
+    "source_evidence": [
+      "aiohttp_client.py:152-157 explicitly re-pairs request perf/wall anchors",
+      "record_processor_service.py:457-483 exports request_start from controller_timestamp_ns and converts perf deltas",
+      "raw_record_writer_processor.py:104-112 exports this same start_perf_ns and metadata",
+      "trace_models.py:369-377,466-481 exports trace timestamps with a separate per-request reference wall/perf pair",
+      "record_models.py:1138-1179 documents controller correction and non-Kubernetes uncorrected path"
+    ],
+    "current_run_launch_venv_matches": true,
+    "historical_runtime_source_bytes_independently_attested": false,
+    "same_worker_offsets": {
+      "worker_e52e61c6": {
+        "n": 256,
+        "offset_span_ms": 1.4043,
+        "minimum_offset_ns": 1793636492075862700,
+        "maximum_offset_ns": 1793636492077267000
+      },
+      "worker_b60df4c6": {
+        "n": 242,
+        "offset_span_ms": 1.222,
+        "minimum_offset_ns": 1793636492076035900,
+        "maximum_offset_ns": 1793636492077257900
+      },
+      "worker_ae20819b": {
+        "n": 247,
+        "offset_span_ms": 1.3355,
+        "minimum_offset_ns": 1793636492075929600,
+        "maximum_offset_ns": 1793636492077265100
+      },
+      "worker_5dba0666": {
+        "n": 263,
+        "offset_span_ms": 1.2409,
+        "minimum_offset_ns": 1793636492076028800,
+        "maximum_offset_ns": 1793636492077269700
+      },
+      "worker_8daa23f8": {
+        "n": 239,
+        "offset_span_ms": 1.3,
+        "minimum_offset_ns": 1793636492075960300,
+        "maximum_offset_ns": 1793636492077260300
+      },
+      "worker_1b410b17": {
+        "n": 238,
+        "offset_span_ms": 1.331,
+        "minimum_offset_ns": 1793636492075933200,
+        "maximum_offset_ns": 1793636492077264200
+      },
+      "worker_2177fd55": {
+        "n": 259,
+        "offset_span_ms": 1.1447,
+        "minimum_offset_ns": 1793636492076123300,
+        "maximum_offset_ns": 1793636492077268000
+      },
+      "worker_5c1ae26e": {
+        "n": 246,
+        "offset_span_ms": 1.5048,
+        "minimum_offset_ns": 1793636492075759600,
+        "maximum_offset_ns": 1793636492077264400
+      }
+    },
+    "raw_response_perf_order_errors": 0,
+    "canonical_raw_metadata_mismatches": 0,
+    "converted_first_response_minus_epoch_header_ms": {
+      "n": 1990,
+      "min": -0.1022,
+      "median": 0.033,
+      "mean": 0.08412281407035176,
+      "p90": 0.107,
+      "p99": 1.0249,
+      "max": 3.8548
+    },
+    "first_response_precedes_header_count": 119,
+    "exact_clock_error_bound_ns": null,
+    "exact_prefix_identifiability": "A source-defined conversion exists, but separate epoch anchor pairs show observed order inversions. No certified per-event clock-error bound or gateway per-content prefix record exists. Do not force an exact cross-worker/gateway prefix reconstruction from these fields."
+  },
+  "local_DoBook_proxy": {
+    "enter": "adapter_dispatch proxy",
+    "exit": "semantic_overlap_work_released_elapsed_ns reconstructed on one gateway timebase",
+    "definition": "Do-book interval reconstructed from observable adapter dispatch through local work release, excluding current incoming request. This interval does not independently prove exact counter increment/return ordering or remote physical handler I.",
+    "active_count_low": {
+      "n": 1530,
+      "min": 0,
+      "median": 63.0,
+      "mean": 61.22549019607843,
+      "p90": 63,
+      "p99": 63,
+      "max": 63
+    },
+    "active_count_high": {
+      "n": 1530,
+      "min": 1,
+      "median": 63.0,
+      "mean": 61.326797385620914,
+      "p90": 63,
+      "p99": 63,
+      "max": 63
+    },
+    "gateway_elapsed_ms": {
+      "n": 1530,
+      "min": 0.0,
+      "median": 0.5117,
+      "mean": 3.837048431372549,
+      "p90": 18.0942,
+      "p99": 45.7223,
+      "max": 78.6518
+    },
+    "same_tick_ambiguous_decisions": 102,
+    "tie_low": "Other dispatch strictly before decision and release strictly after: process equal-time releases first, exclude equal-time starts.",
+    "tie_high": "Other dispatch no later than decision and release no earlier: process equal-time starts first, retain equal-time releases.",
+    "naive_minimum_one_was_same_tick_start_artifact": true,
+    "decisions_with_other_same_tick_start": 84,
+    "decisions_with_other_same_tick_release": 20,
+    "remote_release_ACK": false
+  },
+  "exact_decision_statistics": {
+    "denominator": 1530,
+    "has_any_fresh_valid_prediction": null,
+    "conditional_wait_eligible": null,
+    "misjudgment_rate": null,
+    "rule_actual_added_wait_ms": null,
+    "selected_waits": null,
+    "unknown_decisions": 1530,
+    "observed_original_Do_timestamp_is_not_rule_added_wait": true,
+    "reason": "Rule was not executed; no exact Plan timestamp, synchronized gateway per-content prefix, runtime deadline/Do, or remote-release observation. Unknown is never zero; per-stream ever-usable coverage is not this denominator."
+  },
+  "perfect_future_local_exit_oracle": {
+    "denominator": 1530,
+    "max_wait_ms": 25,
+    "interval_width_ms": 0,
+    "fixed_trajectory": true,
+    "future_finishes_are_scoring_labels_only": true,
+    "predictor_input": false,
+    "immediate_both_proxy_targets_low": 25,
+    "immediate_both_proxy_targets_high": 25,
+    "max_old_active_local_exits_in25ms": 6,
+    "positive_net_gain_dual_target_wait_opportunities_ignoring_new_arrivals_low": 0,
+    "positive_net_gain_dual_target_wait_opportunities_ignoring_new_arrivals_high": 0,
+    "positive_net_gain_dual_target_wait_opportunities_preserving_observed_new_arrivals_low": 0,
+    "positive_net_gain_dual_target_wait_opportunities_preserving_observed_new_arrivals_high": 0,
+    "no_GW_elapsed_optimistic_control_opportunities_low": 0,
+    "no_GW_elapsed_optimistic_control_opportunities_high": 0,
+    "gateway_elapsed_included": true,
+    "oracle_is_more_favorable_than_empirical_rule": "Perfect local release labels remove forecast error/interval uncertainty. Ignoring all new arrivals maximizes the local-proxy retirement effect. Count-only fixed rule is checked at every old-active exit tick within25ms, including zero-cost equal-decision-time releases retained by the high ordering.",
+    "caveat": "Fixed local-ownership opportunity screen only. Local release may lag remote exit, so this is not an upper bound on real remote-I benefit, not a coupled trajectory counterfactual, and not evidence of changed dispatch performance."
+  },
+  "minimum_missing_observation": "On one gateway monotonic clock: actual Plan timestamp/elapsed, complete owner IDs, timestamped per-content prefix and observed completed history before Plan, verified owner-finish refreshed snapshots, actual adapterDo after bounded timer. Remote physical I additionally needs remote admission/exit identity or ACK.",
+  "next_step": "None for this frozen25ms rule. Close the local-proxy value hypothesis; do not tune predictors, launch native/load, or touch MC from this result.",
+  "validation": {
+    "command": "PYTHONUTF8=1 <existing-venv-python> dispatch-decision-value-v1/analyze.py",
+    "exit_code": 0,
+    "protected_input_hashes_unchanged": true,
+    "source_sha256": {
+      "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\b24-group-analysis\\requests.jsonl": "79a6b3ddc111850d14c98d9867a0cb5d6656d5a7ed6b61682a59c0c8eb075804",
+      "workspace/routecache-opt-20261103-01a19fb2\\t-01a1a6b3\\b2\\batches\\c064-gateway\\native\\gateway.stdout.log.gz": "72fbb4be37055d67a9a51f0c64a0bc6c492570dd2a9f7d1647fee411cec84587",
+      "workspace/routecache-opt-20261103-01a19fb2\\t-01a1a6b3\\b2\\batches\\c064-gateway\\artifacts\\profile_export.jsonl.gz": "98b66fac32a0b24c53f794a45b14e1031e92e47bdd32749d2249387127887470",
+      "workspace/routecache-opt-20261103-01a19fb2\\t-01a1a6b3\\b2\\batches\\c064-gateway\\artifacts\\profile_export_raw.jsonl.gz": "b73b6cab4fed266621dae942c4bf16a88c881c36b5e8d210812b303b7ebd70e4",
+      "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch.go": "9c0ca8ac02c7728942cdd381fd4944de40d3e896e095bc89cd1814d719af39cc",
+      "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch-v2.go": "e913690942b9a6fdd6531c00e4936d7141979a54cc10fa7e712dd54760636704",
+      "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch-v2_test.go": "02fcb07008cf2a369435770f4ab4cd03626ab0e09504f3b87bb45e169e8489f4",
+      "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\RESULT-v2.json": "a02b30a9097ef71a8cdf37fcd26a5061395aa61ed60b3779abc8d4e248b6b107",
+      "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\INDEPENDENT-REVIEW-v2.json": "43639d7d10506abc66c34dbf70b61cdf9bd4449d928918090c8a4ee68ff04aa9",
+      "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\forecast-v3.go": "6a247000dbbe7a7a721229eff4c63b7b79f90e519c3f34af3f07e67fce03baf0",
+      "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\next-mechanism-screen\\mock-timing-contract.json": "d493c0022e2c7af3c6bbbc7d04c87a8ea499aacf9904e1193ad800b88214e3e9",
+      "workspace/routecache-opt-20261103-01a19fb2\\t-01a1a6b3\\b2\\batches\\c064-gateway\\launch.json": "ccaab65c391ea9ad560dbf77c7066f41b9a0bac2b1a01970d7ca082c74348750",
+      "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\transports\\aiohttp_client.py": "26a40b95c8cf83eb88381e0d9a676c02aba91abe2624f43367d2143c4270a271",
+      "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\models\\trace_models.py": "5bb16616a8543eb2b651e2f311778eecf58f9d7b825e306bb8956ce85b69b0d4",
+      "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\models\\record_models.py": "a33cff0072dd3e3d8af2419891c64a8cd440f0cbe5ba41429a8ec248a8fb14e1",
+      "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\records\\record_processor_service.py": "fbcf266650c0b3604d0f605f2f3c105f07bc59519943a882257a1b71a58c399d",
+      "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\post_processors\\raw_record_writer_processor.py": "672b8e78114cc69cc40f5e43945d57b1da2f4f60461439e58e5131f10c92324a",
+      "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\utils.py": "cc56a591f9d908e642de891b8a7b694eaffa40e0cb47fb7e23e23de054b67905"
+    },
+    "mapping_diagnostic_only": true,
+    "forecast_replay_executed": false,
+    "network_calls": 0,
+    "services_started": 0,
+    "load_started": 0,
+    "production_mock_config_old_evidence_ledger_changes": 0,
+    "MC_touched": false
+  }
+}

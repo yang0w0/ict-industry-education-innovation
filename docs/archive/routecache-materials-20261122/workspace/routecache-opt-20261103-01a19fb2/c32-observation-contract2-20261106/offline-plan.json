@@ -1,0 +1,20 @@
+{
+  "schema": "single_offline_stage_under_revised_observation_contract_v1",
+  "precondition": "Contract freeze exists and all immutable identities match before any new validation data",
+  "implementation_goal": "Reduce redundant directory opens, metadata/canonical queries and unnecessary ordinary-file opens; reuse buffers; preserve coherent same-record FileID/EOF/allocation, anchors/path/reparse checks and full scope",
+  "negative_cases": ["historical root error mixed with valid active lifecycle", "permission denied", "sharing conflict", "reparse", "type change", "stable root or ancestor identity change", "attempt exhaustion", "common deadline exhaustion", "history capacity exhaustion"],
+  "negative_success_semantics": "The collector rejects and retains the invalid scan with null full fields. No writer retries or ignored failures.",
+  "canonical_stage_execution": "One frozen final unit/negative suite, then one static full-scope comparison and one single-wave mixed lifecycle recollection. Unexpected test failure ends this execution chain; no fix-and-rerun to select passing validation.",
+  "full_scope": "Original16 root rows/14 unique roots, original exclusions and physical hardlink deduplication",
+  "static_comparison_count": 1,
+  "mixed_recollection_count": 1,
+  "mixed_wave": ["ordinary file addition", "ordinary file deletion", "same-name ordinary file atomic replacement", "documented active UUID directory rename to .deleted"],
+  "writer_waves": 1,
+  "writer_retry": false,
+  "max_attempts": 3,
+  "common_deadline_seconds": 45,
+  "required_result": "static complete counts/deduplication match; mixed recollection returns a fresh full errors=[] snapshot within45seconds, then stopped-writer independent same-handle recount agrees",
+  "accounting": "All scans, evidence generation, logging and persistence are inside measured collector time. No subtraction from future performance results.",
+  "fixture_limits": {"maximum_live_logical_bytes": 16777216, "maximum_file_bytes": 65536, "maximum_parallel_private_case_directories": 4, "retained_test_material_bytes": 67108864},
+  "failure": "Preserve original error snapshots/null fields/source identities, stop before archival and any charged activation; report actual gate and unspent budget"
+}

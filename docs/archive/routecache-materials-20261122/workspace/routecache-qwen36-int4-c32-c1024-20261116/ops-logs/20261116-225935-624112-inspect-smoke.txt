@@ -1,0 +1,175 @@
+SMOKE_FOLDER=smoke-D-1794840566
+native/stderr.log=
+native/stdout.log=benchmark-20261116/lib/python3.12/site-packages/aiperf/dataset/dataset_manager.py", line 244, in _do_profile_configure
+    await self._configure_dataset_locked()
+  File "local-input/dataset_manager.py", line 273, in _configure_dataset_locked
+    await self._configure_tokenizer()
+  File "local-input/dataset_manager.py", line 376, in _configure_tokenizer
+    self.tokenizer = await asyncio.to_thread(
+                     ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "local-input/threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "local-input/thread.py", line 58, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "local-input/tokenizer.py", line 541, in from_pretrained
+    raise TokenizerError(
+aiperf.common.exceptions.TokenizerError: Failed to load tokenizer 'local-input/qwen36-27b-int4': HFValidationError: Repo id must be in the form 'repo_name' or 'namespace/repo_name': 'local-input/qwen36-27b-int4'. Use `repo_type` argument if needed.
+22:49:30.611 ERROR    Failed to handle command profile_configure: Failed to load tokenizer 'local-input/qwen36-27b-int4': HFValidationError: Repo id must be in the form 'repo_name' or 'namespace/repo_name': 'local-input/qwen36-27b-int4'. Use `repo_type` argument if needed. (base_component_service.py:522)
+22:49:30.613 ERROR    Received dataset configuration failed notification from dataset_manager: TokenizerError: Failed to load tokenizer 'local-input/qwen36-27b-int4': HFValidationError: Repo id must be in the form 'repo_name' or 'namespace/repo_name': 'local-input/qwen36-27b-int4'. Use `repo_type` argument if needed. (manager.py:139)
+22:49:30.613 ERROR    Failed to handle command profile_configure: Dataset configuration failed: TokenizerError: Failed to load tokenizer 'local-input/qwen36-27b-int4': HFValidationError: Repo id must be in the form 'repo_name' or 'namespace/repo_name': 'local-input/qwen36-27b-int4'. Use `repo_type` argument if needed. (base_component_service.py:522)
+22:49:30.613 ERROR    Error running Hook(func=<bound method SystemController._start_services of <SystemController system_controller (state=starting)>>, params=None) hook for SystemController: Failed to perform operation 'Configure Profiling' (aiperf_lifecycle_mixin.py:153)
+22:49:30.614 ERROR    Failed for SystemController (id=system_controller): SystemController._start_services: Failed to perform operation 'Configure Profiling' (aiperf_lifecycle_mixin.py:354)
+
+╭─ AIPerf System Exit Errors ──────────────────────────────────────────────────╮
+│ • Service: dataset_manager                                                   │
+│    Operation: Configure Profiling                                            │
+│    Error: CommandError                                                       │
+│    Reason: Failed to load tokenizer 'local-input/routecache-            │
+│            models/qwen36-27b-int4': HFValidationError: Repo id               │
+│            must be in the form 'repo_name' or                                │
+│            'namespace/repo_name': 'local-input/routecache-              │
+│            models/qwen36-27b-int4'. Use `repo_type` argument if              │
+│            needed.                                                           │
+│                                                                              │
+│ • Service: system_controller                                                 │
+│    Operation: Starting                                                       │
+│    Error: HookError                                                          │
+│    Reason: HookError("SystemController._start_services: Failed to perform    │
+│            operation 'Configure Profiling'")                                 │
+│    Cause: LifecycleOperationError("Failed to perform operation 'Configure    │
+│            Profiling'")                                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+Log File:
+local-input/arti
+facts/logs/aiperf.log
+
+
+SMOKE_FOLDER=smoke-D-1794840872
+native/stderr.log=
+native/stdout.log=N/A │
+│             Request Throughput (requests/sec) │     0.48 │      N/A │      N/A │      N/A │      N/A │      N/A │    N/A │
+│          Completed Requests (Success + Error) │     2.00 │      N/A │      N/A │      N/A │      N/A │      N/A │    N/A │
+│                                    (requests) │          │          │          │          │          │          │        │
+│                        Request Error Rate (%) │     0.00 │      N/A │      N/A │      N/A │      N/A │      N/A │    N/A │
+│                      Request Count (requests) │     2.00 │      N/A │      N/A │      N/A │      N/A │      N/A │    N/A │
+└───────────────────────────────────────────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴────────┘
+
+Token usage is reported but no prompt-cache read tokens were seen (usage.prompt_tokens_details.cached_tokens absent). If your server uses
+prefix/KV caching, enable cache reporting so AIPerf can populate the prompt-cache metrics: vLLM --enable-prompt-tokens-details, SGLang
+--enable-cache-report (TRT-LLM reports it by default).
+
+╭───────────────────────────── Output Sequence Length Mismatch Warning ──────────────────────────────╮
+│  2 of 2 requests (100.0%) have output length differing from requested by more than the threshold.  │
+│  Threshold (tokens): min(requested x 5%, 50)                                                       │
+│  Average mismatch: -43.8%                                                                          │
+│                                                                                                    │
+│  Why: Server hit EOS token before reaching requested output length.                                │
+│                                                                                                    │
+│  Fix Options:                                                                                      │
+│    - --extra-inputs ignore_eos:true - Generate until max_tokens (vLLM, TensorRT-LLM)               │
+│    - --extra-inputs min_tokens:<N> - Set minimum output length (vLLM, TensorRT-LLM, SGLang)        │
+│    - --use-server-token-count - Use server-reported token counts if tokenizer mismatch suspected   │
+│                                                                                                    │
+│  Diagnostics:                                                                                      │
+│    - Review profile_export.jsonl -> osl_mismatch_diff_pct for per-request values                   │
+│    - Adjust: AIPERF_METRICS_OSL_MISMATCH_PCT_THRESHOLD=5                                           │
+│    - Adjust: AIPERF_METRICS_OSL_MISMATCH_MAX_TOKEN_THRESHOLD=50                                    │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+CLI Command: aiperf profile --model 'qwen3.6-27b-int4' --url 'http://127.0.0.1:19001' --url
+'http://127.0.0.1:19002' --url 'http://127.0.0.1:19003' --url 'http://127.0.0.1:19004'
+--endpoint-type 'chat' --streaming --input-file
+'local-input/main.jsonl' --custom-dataset-type
+'raw_payload' --dataset-sampling-strategy 'sequential' --concurrency 2 --request-count 20000
+--benchmark-duration 3 --benchmark-grace-period 180 --request-timeout-seconds 180
+--wait-for-model-timeout 0 --tokenizer 'builtin' --use-server-token-count --random-seed 20261116
+--workers-max 4 --record-processors 2 --url-strategy 'round_robin' --export-level 'raw'
+--export-http-trace --no-gpu-telemetry --no-server-metrics --ui None --log-level 'WARNING'
+--artifact-dir
+'local-input/artifacts' --api-key
+'<redacted>'
+Benchmark Duration: 4.10 sec
+CSV Export:
+local-input/profile_export
+_aiperf.csv
+JSON Export:
+local-input/profile_export
+_aiperf.json
+Raw Records:
+local-input/profile_export
+_raw.jsonl
+Log File:
+local-input/aiperf.lo
+g
+
+
+analysis.log={"folder": "smoke-D-1794840872", "counts": {"requests": 2, "successful": 2, "failed": 0, "oracle_correct": 2, "oracle_wrong": 0, "oracle_unmeasured": 0, "kinds": {"semantic": 1, "new": 1}, "errors": {}, "cache_status": {"": 2}, "cache_layer": {"": 2}, "backend": {"": 2}, "native_raw_records": 2, "native_metric_records": 2, "unique_payloads": 2, "measurement_errors": {}, "new_cache_reuse": 0, "semantic_hits": 0, "semantic_l3_hits": 0}, "ttft_ms": {"n": 2, "min": 157.631154, "max": 160.058824, "mean": 158.844989, "stddev": 1.213834999999989, "p1": 157.631154, "p5": 157.631154, "p10": 157.631154, "p25": 157.631154, "p50": 157.631154, "p75": 160.058824, "p90": 160.058824, "p95": 160.058824, "p99": 160.058824, "p99.9": 160.058824}, "delivery_tpot_ms": {"n": 2, "min": 51.3692635942029, "max": 53.90425961643836, "mean": 52.63676160532063, "stddev": 1.2674980111177305, "p1": 51.3692635942029, "p5": 51.3692635942029, "p10": 51.3692635942029, "p25": 51.3692635942029, "p50": 51.3692635942029, "p75": 53.90425961643836, "p90": 53.90425961643836, "p95": 53.90425961643836, "p99": 53.90425961643836, "p99.9": 53.90425961643836}, "resources_samples": 3, "rps": 0.4819309756644457, "native_is_complete": true}
+
+SMOKE_FOLDER=smoke-G-1794840884
+native/stderr.log=
+native/stdout.log=ens/sec) │    86.34 │    N/A │      N/A │      N/A │      N/A │      N/A │      N/A │
+│             Request Throughput (requests/sec) │     0.78 │    N/A │      N/A │      N/A │      N/A │      N/A │      N/A │
+│          Completed Requests (Success + Error) │     4.00 │    N/A │      N/A │      N/A │      N/A │      N/A │      N/A │
+│                                    (requests) │          │        │          │          │          │          │          │
+│                        Request Error Rate (%) │     0.00 │    N/A │      N/A │      N/A │      N/A │      N/A │      N/A │
+│                      Request Count (requests) │     4.00 │    N/A │      N/A │      N/A │      N/A │      N/A │      N/A │
+└───────────────────────────────────────────────┴──────────┴────────┴──────────┴──────────┴──────────┴──────────┴──────────┘
+
+Token usage is reported but no prompt-cache read tokens were seen (usage.prompt_tokens_details.cached_tokens absent). If your server uses
+prefix/KV caching, enable cache reporting so AIPerf can populate the prompt-cache metrics: vLLM --enable-prompt-tokens-details, SGLang
+--enable-cache-report (TRT-LLM reports it by default).
+
+╭───────────────────────────── Output Sequence Length Mismatch Warning ──────────────────────────────╮
+│  4 of 4 requests (100.0%) have output length differing from requested by more than the threshold.  │
+│  Threshold (tokens): min(requested x 5%, 50)                                                       │
+│  Average mismatch: -46.1%                                                                          │
+│                                                                                                    │
+│  Why: Server hit EOS token before reaching requested output length.                                │
+│                                                                                                    │
+│  Fix Options:                                                                                      │
+│    - --extra-inputs ignore_eos:true - Generate until max_tokens (vLLM, TensorRT-LLM)               │
+│    - --extra-inputs min_tokens:<N> - Set minimum output length (vLLM, TensorRT-LLM, SGLang)        │
+│    - --use-server-token-count - Use server-reported token counts if tokenizer mismatch suspected   │
+│                                                                                                    │
+│  Diagnostics:                                                                                      │
+│    - Review profile_export.jsonl -> osl_mismatch_diff_pct for per-request values                   │
+│    - Adjust: AIPERF_METRICS_OSL_MISMATCH_PCT_THRESHOLD=5                                           │
+│    - Adjust: AIPERF_METRICS_OSL_MISMATCH_MAX_TOKEN_THRESHOLD=50                                    │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+CLI Command: aiperf profile --model 'qwen3.6-27b-int4' --url 'http://127.0.0.1:28093'
+--endpoint-type 'chat' --streaming --input-file
+'local-input/main.jsonl' --custom-dataset-type
+'raw_payload' --dataset-sampling-strategy 'sequential' --concurrency 2 --request-count 20000
+--benchmark-duration 3 --benchmark-grace-period 180 --request-timeout-seconds 180
+--wait-for-model-timeout 0 --tokenizer 'builtin' --use-server-token-count --random-seed 20261116
+--workers-max 4 --record-processors 2 --url-strategy 'round_robin' --export-level 'raw'
+--export-http-trace --no-gpu-telemetry --no-server-metrics --ui None --log-level 'WARNING'
+--artifact-dir
+'local-input/artifacts' --api-key
+'<redacted>'
+Benchmark Duration: 5.03 sec
+CSV Export:
+local-input/profile_export
+_aiperf.csv
+JSON Export:
+local-input/profile_export
+_aiperf.json
+Raw Records:
+local-input/profile_export
+_raw.jsonl
+Log File:
+local-input/aiperf.lo
+g
+
+
+analysis.log={"folder": "smoke-G-1794840884", "counts": {"requests": 4, "successful": 4, "failed": 0, "oracle_correct": 4, "oracle_wrong": 0, "oracle_unmeasured": 0, "kinds": {"semantic": 2, "new": 2}, "errors": {}, "cache_status": {"HIT": 2, "MISS": 2}, "cache_layer": {"L3": 2, "": 2}, "backend": {"": 2, "q36-int4-1": 1, "q36-int4-3": 1}, "native_raw_records": 4, "native_metric_records": 4, "unique_payloads": 4, "measurement_errors": {}, "new_cache_reuse": 0, "semantic_hits": 2, "semantic_l3_hits": 2}, "ttft_ms": {"n": 4, "min": 170.655595, "max": 212.872395, "mean": 192.04218775, "stddev": 20.411571282461672, "p1": 170.655595, "p5": 170.655595, "p10": 170.655595, "p25": 170.655595, "p50": 172.634214, "p75": 212.006547, "p90": 212.872395, "p95": 212.872395, "p99": 212.872395, "p99.9": 212.872395}, "delivery_tpot_ms": {"n": 4, "min": 0.0, "max": 57.80476320289855, "mean": 28.83866068708827, "stddev": 28.838801482288833, "p1": 0.0, "p5": 0.0, "p10": 0.0, "p25": 0.0, "p50": 0.0, "p75": 57.549879545454544, "p90": 57.80476320289855, "p95": 57.80476320289855, "p99": 57.80476320289855, "p99.9": 57.80476320289855}, "resources_samples": 3, "rps": 0.7859396926286768, "native_is_complete": true}
+
+config-check.log=[startup] 解析后的配置文件绝对路径: local-input/gateway.json
+配置校验通过: local-input/gateway.json（模型数 1）
+
+gateway.log=rue,"value":1},{"age_at_decision_ms":0.08,"candidate_backend_id":"q36-int4-1","fallback_reason":"","fallback_used":false,"field":"tokens_inflight","participated":true,"source":"local_ledger","source_sample_timestamp":"2026-11-16T22:56:20.494824638+08:00","valid":true,"value":414},{"age_at_decision_ms":0.08,"candidate_backend_id":"q36-int4-1","fallback_reason":"","fallback_used":false,"field":"active_decode","participated":true,"source":"local_ledger","source_sample_timestamp":"2026-11-16T22:56:20.494824638+08:00","valid":true,"value":1},{"age_at_decision_ms":16055.895,"candidate_backend_id":"q36-int4-1","fallback_reason":"request-path TTFT sample stale; decayed toward cluster median","fallback_used":true,"field":"ewma_ttft_ms","participated":true,"source":"request_path_ewma","source_sample_timestamp":"2026-11-16T22:56:04.439009526+08:00","valid":true,"value":223.52721147807716},{"age_at_decision_ms":16054.726,"candidate_backend_id":"q36-int4-1","fallback_reason":"","fallback_used":false,"field":"effective_tpot_ms","participated":true,"source":"request_path_ewma","source_sample_timestamp":"2026-11-16T22:56:04.440179049+08:00","valid":true,"value":66.15248349682824},{"age_at_decision_ms":null,"candidate_backend_id":"q36-int4-1","fallback_reason":"","fallback_used":false,"field":"long_request_ratio","participated":true,"source":"request_path_ewma","source_sample_timestamp":null,"valid":true,"value":0},{"age_at_decision_ms":null,"candidate_backend_id":"q36-int4-1","fallback_reason":"","fallback_used":false,"field":"prefill_ms_per_token","participated":false,"source":"request_path_ewma","source_sample_timestamp":null,"valid":false,"value":0},{"age_at_decision_ms":16054.726,"candidate_backend_id":"q36-int4-1","fallback_reason":"","fallback_used":false,"field":"instant_tpot_token_ms","participated":true,"source":"request_path_ewma","source_sample_timestamp":"2026-11-16T22:56:04.440179049+08:00","valid":true,"value":66.15248349682824},{"age_at_decision_ms":null,"candidate_backend_id":"q36-int4-1","fallback_reason":"service-curve source is recorded on the candidate score; no underlying sample timestamp is exposed by this source","fallback_used":true,"field":"service_curve_predicted_tpot_ms","participated":false,"source":"fallback","source_sample_timestamp":null,"valid":false,"value":0}],"full_backend_telemetry":false,"prediction_guard_mode":"","prediction_guard_selection_reason":"","rejected_candidates":[],"request_id":"req_1794840980493_68_e9408931","selected_backend":"q36-int4-3","snapshot_timestamp":"2026-11-16T22:56:20.494905516+08:00","telemetry_provenance_class":"mixed_with_fallback","trace_index":null}],"route_explain":"选中 q36-int4-3 (cost=-0.0526, 策略=tie_break_weighted_random)","route_predicted_backend":"q36-int4-2","route_strategy":"tie_break_weighted_random","semantic_complete_lookup":true,"semantic_decision_complete":true,"semantic_observation":{"v":1,"admission":{"site":"","subgate":"","wait_ns":null,"remaining_ns":null},"embedding":{"mode":"","status":"","gate":"","caller_ns":null,"gate_wait_ns":null,"shared_wait_ns":null,"work_ns":null,"remaining_ns":null,"rpc_started":null,"rpc_done":null},"vector":{"mode":"","status":"","gate":"","caller_ns":null,"gate_wait_ns":null,"shared_wait_ns":null,"work_ns":null,"remaining_ns":null,"rpc_started":null,"rpc_done":null},"rerank":{"mode":"","status":"","gate":"","caller_ns":null,"gate_wait_ns":null,"shared_wait_ns":null,"work_ns":null,"remaining_ns":null,"rpc_started":null,"rpc_done":null},"workflow":null,"workflow_pool":null,"rerank_pool":null},"semantic_performance_budget_ms":0,"semantic_query_ms":0,"semantic_query_observed":true,"semantic_reason":"missing_slot","service_curve_amplification":0,"service_curve_tpot_contract":"completed_generation_v2","service_curve_tpot_exclusion_reason":"backend_timing_unavailable","service_curve_tpot_reason":"backend_timing_unavailable","service_curve_tpot_source":"none","service_curve_tpot_unit":"ms/backend_output_token","service_curve_tpot_valid":false,"signal_confidence":"","status":200,"stream":true,"tenant":"test-l3-a","tpot_budget_ms":0,"tpot_caliber":"pure_decode","tpot_ms":58.33766233766234,"tpot_pure_ms":58.33766233766234,"tpot_pure_valid":true,"tpot_slack_ms":0,"ts":"2026-11-16T22:56:25.156058252+08:00","ttft_budget_ms":0,"ttft_ms":170,"ttft_slack_ms":0,"upstream_attempt_dispatch_elapsed_ns":1412876,"upstream_first_visible_ttft_ms":168.789778,"upstream_first_visible_ttft_ns":168789778,"violation_reason":"","visible_delivery_tpot_exclusion_reason":"not_used_for_service_curve_training_window_mismatch","visible_delivery_tpot_ms":58.33766233766234,"visible_delivery_tpot_source":"gateway.first_visible_content_to_stream_end","visible_delivery_tpot_unit":"ms/output_unit_total_minus_one","visible_delivery_tpot_valid":true}
+{"level":"info","msg":"gateway_stopping","reason":"收到退出信号","ts":"2026-11-16T22:56:26.081229562+08:00"}
+{"level":"info","msg":"gateway_stopped","ts":"2026-11-16T22:56:26.081332588+08:00"}

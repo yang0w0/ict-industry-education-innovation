@@ -1,0 +1,124 @@
+{
+  "status": "PASS_LOCAL",
+  "real_measured_effect": "UNKNOWN",
+  "toolchain": "go version go1.27.4 windows/amd64",
+  "race_gcc": "16.2.0",
+  "target": "linux/amd64/v1, CGO_ENABLED=0",
+  "baseline_sha256": "3d7d0bab5394605f4de884185ee2e8621f0b6fbf62b70641f250c1c2da348141",
+  "original_sha256_after": "3d7d0bab5394605f4de884185ee2e8621f0b6fbf62b70641f250c1c2da348141",
+  "candidate_sha256": "ece286fcaee1e44d15b186faf5b0cb67f2bc3e45699f20a8e86b6789ca2625cb",
+  "candidate_repeat_sha256": "ece286fcaee1e44d15b186faf5b0cb67f2bc3e45699f20a8e86b6789ca2625cb",
+  "overlay_inputs_sha256": {
+    "vector-rebind\\semantic_stage1.go": "387207c1eb7deefefb61fd9c500167ed0d25422383b601a9b1625b5f0c6aba32",
+    "qdrant-http-observer\\.build\\semantic.go": "9b67d10d9de5f58d55970f868bfc5c2413b598c143f01e7a7e80ce4e8ecabc18",
+    "qdrant-http-observer\\.build\\semantic_search_flight.go": "75a395d03d0e257046dcb0778899d5604069b4f1d1ae82c5d9dd45b864d3f415",
+    "vector-immediate\\semantic_vector_immediate_ab_test.go": "b5deb137d400e989a3bbffb8ece733ca4a68ffd2bc89cf3357bc5718f0e0e74b",
+    "vector-immediate\\semantic_vector_immediate_test.go": "c585e1f8760265cb648c075e29c38fc3cf9e9fa7a88fa2d69053d0c5dad619c5",
+    "qdrant-http-observer\\.build\\semantic_vector_rebind_test.go": "5141b193cdfdc1100b621a85a3f2272232f5e41fa61c762e4ba64d0ba075ffe9",
+    "qdrant-http-observer\\.build\\semantic_observation.go": "9bf822cdfb44c1256bc7cbed3aa85278ff6577264c075dd8f85bd34a4d36370d",
+    "qdrant-http-observer\\.build\\orchestrator.go": "78eb01791dbc2a50eb37b12c66edd81bc7747aa1580d7ff3d63ce2bc6c1e8401",
+    "qdrant-http-observer\\qdrant_http_observation.go": "9fe8364ec00d459dd69acb17f8278e13a89abbf9a02d306abadc38eb6eddc174",
+    "qdrant-http-observer\\qdrant_http_observation_test.go": "eb8a6a74753cfb4f61dfc7d63c941082a7901dcaa8942e086287f8f975c26e55"
+  },
+  "frozen_additional_base_inputs_sha256": {
+    "semantic_observation.go": "dd8b000aefc8f9d68fb7f8c06896f9a7060a88b61ad6c22731f5f81b3243848c",
+    "orchestrator.go": "5a469db78c70034eedf0ae6a27b11664003befe676b87947695c73a415afa732"
+  },
+  "build_script_sha256": "b88b97009f5e0d03ae8b9b68501a43a7dbf343f1d899e3814cd4d54eca59797b",
+  "race_wrapper_sha256": "87f2d386030b5d6d816d89796a3d27653aca27946ff5344c3f3552ee550f1187",
+  "commands": {
+    "go-version.log": [
+      "version"
+    ],
+    "build-baseline.log": [
+      "build",
+      "-mod=readonly",
+      "-trimpath",
+      "-overlay",
+      "workspace/routecache-d52-latency-loop-20261118\\candidate\\qdrant-http-observer\\.build\\baseline.json",
+      "-o",
+      "workspace/routecache-d52-latency-loop-20261118\\candidate\\qdrant-http-observer\\.build\\gateway-rebind",
+      "./cmd/gateway"
+    ],
+    "baseline-tests.log": [
+      "test",
+      "-mod=readonly",
+      "-overlay",
+      "workspace/routecache-d52-latency-loop-20261118\\candidate\\qdrant-http-observer\\.build\\baseline.json",
+      "-run",
+      "^TestVectorRebindHTTP$",
+      "-count=3",
+      "-v",
+      "./internal/cache"
+    ],
+    "observer-tests.log": [
+      "test",
+      "-mod=readonly",
+      "-overlay",
+      "workspace/routecache-d52-latency-loop-20261118\\candidate\\qdrant-http-observer\\.build\\observer.json",
+      "-run",
+      "^Test(QdrantHTTPObservation|SemanticObservation|VectorRebindHTTP|VectorImmediate|Stage1|SemanticIndexBuild|SemanticSearchDelivery)",
+      "-count=3",
+      "-v",
+      "./internal/cache"
+    ],
+    "race-tests.log": [
+      "test",
+      "-mod=readonly",
+      "-race",
+      "-ldflags=-extldflags=-Wl,--disable-high-entropy-va,--disable-dynamicbase,--image-base,0x400000",
+      "-overlay",
+      "workspace/routecache-d52-latency-loop-20261118\\candidate\\qdrant-http-observer\\.build\\observer.json",
+      "-run",
+      "^Test(QdrantHTTPObservation|SemanticObservation|VectorRebindHTTP|VectorImmediate|Stage1|SemanticIndexBuild|SemanticSearchDelivery)",
+      "-count=3",
+      "./internal/cache"
+    ],
+    "build-observer.log": [
+      "build",
+      "-mod=readonly",
+      "-trimpath",
+      "-overlay",
+      "workspace/routecache-d52-latency-loop-20261118\\candidate\\qdrant-http-observer\\.build\\observer.json",
+      "-o",
+      "workspace/routecache-d52-latency-loop-20261118\\candidate\\qdrant-http-observer\\.build\\gateway-qdrant-http-observer",
+      "./cmd/gateway"
+    ],
+    "build-repeat.log": [
+      "build",
+      "-mod=readonly",
+      "-trimpath",
+      "-overlay",
+      "workspace/routecache-d52-latency-loop-20261118\\candidate\\qdrant-http-observer\\.build\\observer.json",
+      "-o",
+      "workspace/routecache-d52-latency-loop-20261118\\candidate\\qdrant-http-observer\\.build\\gateway-observer-repeat",
+      "./cmd/gateway"
+    ],
+    "go-build-info.log": [
+      "version",
+      "-m",
+      "workspace/routecache-d52-latency-loop-20261118\\candidate\\qdrant-http-observer\\.build\\gateway-qdrant-http-observer"
+    ]
+  },
+  "log_sha256": {
+    "go-version.log": "bd74e61f96314b4c2e72e63319395345bc2817752bbdd3fc177a9edb2eb2ba14",
+    "build-baseline.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "baseline-tests.log": "25a57f3b121b200a7a69a354973f6c81012d7dddc95f3f4209c4cfa6ca440a20",
+    "observer-tests.log": "4f67833eb5d1787977eb88a5b2840a830f55df19b9fe1d4682760235262dbf06",
+    "race-tests.log": "1ea03189b5b2134ecd1a391a498177e850b11d9e1ba262f683ac440e532170fe",
+    "build-observer.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "build-repeat.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "go-build-info.log": "11a82bd7bd89037912e5cb59d3a8f0e4420cc6bd29e6c53a1db89d5d9c57f4c0"
+  },
+  "rebind_http_regression_rows": [
+    "scenario=disjoint calls=1 source=07cbe61f-5d9c-e3ba-712c-9746bef0e0e8 answer_sha256=0db52f4076c082518412afd3dd3576e2cb0c63703fd7fed5e23ade60efef31d9 content_type=text/plain score=0.9096948313812756 margin=0.9096948313812756",
+    "scenario=replacement calls=2 source=07cbe61f-5d9c-e3ba-712c-9746bef0e0e8 answer_sha256=6e2f41b1632038b5e626b2ee5e18e76b4c3b3cb2ce8cb802afff55bd6b0a0b99 content_type=text/plain score=0.9096948313812756 margin=0.9096948313812756",
+    "scenario=reset calls=1 deletes=1 hit=false",
+    "scenario=disjoint calls=1 source=07cbe61f-5d9c-e3ba-712c-9746bef0e0e8 answer_sha256=0db52f4076c082518412afd3dd3576e2cb0c63703fd7fed5e23ade60efef31d9 content_type=text/plain score=0.9096948313812756 margin=0.9096948313812756",
+    "scenario=replacement calls=2 source=07cbe61f-5d9c-e3ba-712c-9746bef0e0e8 answer_sha256=6e2f41b1632038b5e626b2ee5e18e76b4c3b3cb2ce8cb802afff55bd6b0a0b99 content_type=text/plain score=0.9096948313812756 margin=0.9096948313812756",
+    "scenario=reset calls=1 deletes=1 hit=false",
+    "scenario=disjoint calls=1 source=07cbe61f-5d9c-e3ba-712c-9746bef0e0e8 answer_sha256=0db52f4076c082518412afd3dd3576e2cb0c63703fd7fed5e23ade60efef31d9 content_type=text/plain score=0.9096948313812756 margin=0.9096948313812756",
+    "scenario=replacement calls=2 source=07cbe61f-5d9c-e3ba-712c-9746bef0e0e8 answer_sha256=6e2f41b1632038b5e626b2ee5e18e76b4c3b3cb2ce8cb802afff55bd6b0a0b99 content_type=text/plain score=0.9096948313812756 margin=0.9096948313812756",
+    "scenario=reset calls=1 deletes=1 hit=false"
+  ]
+}

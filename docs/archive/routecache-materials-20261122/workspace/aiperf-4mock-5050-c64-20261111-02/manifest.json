@@ -1,0 +1,80 @@
+{
+  "schema": "independent-4mock-c64-semantic5050-60s-v1",
+  "created_unix": 1794406080.6878173,
+  "source_root": "workspace/routecache-final-engineering-20261106",
+  "concurrency": 64,
+  "duration_s": 60,
+  "grace_s": 120,
+  "request_timeout_s": 120,
+  "workers": 4,
+  "record_processors": 2,
+  "model_label": "Qwen3.8-27B",
+  "real_gpu": false,
+  "real_model": false,
+  "simulator": "legacy Mock, not A100 hardware calibration",
+  "nodes": [
+    {
+      "id": "mock-1",
+      "port": 19101,
+      "base_ms": 120,
+      "tpot_ms": 8
+    },
+    {
+      "id": "mock-2",
+      "port": 19102,
+      "base_ms": 120,
+      "tpot_ms": 8
+    },
+    {
+      "id": "mock-3",
+      "port": 19103,
+      "base_ms": 260,
+      "tpot_ms": 14
+    },
+    {
+      "id": "mock-4",
+      "port": 19104,
+      "base_ms": 260,
+      "tpot_ms": 14
+    }
+  ],
+  "output_work_units": 128,
+  "queue_threshold": 16,
+  "queue_slope_ms": 40,
+  "max_queue_delay_ms": 1500,
+  "max_inflight": 200,
+  "wave_policy": "fixed node classes; natural queue, batch and scheduling variation; no in-run tuning",
+  "planned_requests": 65536,
+  "planned_new": 32768,
+  "planned_semantic_repeat": 32768,
+  "order": "alternating NEW, REPEAT; finite single pass",
+  "ratio_note": "60s stopping may leave one unpaired request; actual dispatched/completed class counts must be reported",
+  "warmup_requests_per_arm": 4,
+  "exact_duplicates": 0,
+  "prime_exact_duplicates": 0,
+  "cache": "gateway L1+in-memory L2+real Qdrant/CPU embedding/reranker L3; baseline none",
+  "quality_threshold": 0.92,
+  "quality_margin": 0.08,
+  "query_budget_ms": 1000,
+  "quality_note": "production example score gates fixed before run; no target-engine quality acceptance claimed",
+  "baseline_build_command": [
+    "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+    "build",
+    "-trimpath",
+    "-buildvcs=false",
+    "-mod=readonly",
+    "-o",
+    "workspace/aiperf-4mock-5050-c64-20261111-02\\bin\\baseline.exe",
+    "./tools/baseline"
+  ],
+  "binaries": {
+    "baseline.exe": "c6f3db00630f6c2992e6df5453d8119ce1157e5c493c5338e2d731ee18359e00",
+    "gateway.exe": "37e76ee3a1d6a47c21c4c8dba37344da0b1e502d5fc29fccaca6dbfcc3ba3bc7",
+    "mock-backend.exe": "0d31b83b006b2830c8631bc0b60654cec58813d03de655ce23cbaacc59309490"
+  },
+  "inputs_sha256": "529a6e5ee9ad83886698c887e3a872b29c0c065d32d0dd97017002686e3d8e7d",
+  "labels_sha256": "1e091a82a39ed3baf5e11b29d215db40c10d7bc6537353dab4fd2023d93a6a08",
+  "config_sha256": "3436ccb2abae485ba88780b728d5bc8b408bdb393bcad218cce25d07dec06bc4",
+  "workload_source_sha256": "1be7d77222256ed7e3f36da2207410c844ec9244c7e6e25fd1983eecd9cfd870",
+  "primary_workload_source": "workspace/aiperf-strict5050-c1024-20261103-120039\\workload.py"
+}

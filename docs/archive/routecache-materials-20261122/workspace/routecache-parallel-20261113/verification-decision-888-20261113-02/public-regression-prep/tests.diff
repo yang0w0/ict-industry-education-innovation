@@ -1,0 +1,845 @@
+--- /dev/null
++++ b/internal/api/public_regression_extended_test.go
+@@ -0,0 +1,337 @@
++//go:build publicregression
++
++package api
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"net/http/httputil"
++	"net/url"
++	"runtime"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/backend"
++	"maas-smart-gateway/internal/cache"
++)
++
++// Context delegates every cancellation/deadline value unchanged. Done only
++// reports when the real cache followComplete select evaluates it.
++type pubregWaitContext struct { context.Context; entered chan struct{}; once sync.Once }
++func (c *pubregWaitContext) Done() <-chan struct{} {
++	pcs:=make([]uintptr,24)
++	frames:=runtime.CallersFrames(pcs[:runtime.Callers(2,pcs)])
++	for { f,more:=frames.Next(); if strings.HasSuffix(f.Function,").followComplete") { c.once.Do(func(){close(c.entered)}); break }; if !more {break} }
++	return c.Context.Done()
++}
++
++type pubregSourceBarrier struct { entered, release chan struct{}; once,openOnce sync.Once; offset int }
++func pubregSourceGate(offset int) *pubregSourceBarrier { return &pubregSourceBarrier{entered:make(chan struct{}),release:make(chan struct{}),offset:offset} }
++func (g *pubregSourceBarrier) open(){g.openOnce.Do(func(){close(g.release)})}
++func (g *pubregSourceBarrier) wait(ctx context.Context) error {
++	g.once.Do(func(){close(g.entered)})
++	select { case <-g.release:return nil;case <-ctx.Done():return ctx.Err() }
++}
++
++// Provider fixture: predetermined public bytes, optional context-aware gates.
++// This does not implement any cache or answer-validation behavior.
++type pubregScriptedAdapter struct {
++	mu sync.Mutex
++	wires [][]byte
++	before map[int]*pubregSourceBarrier
++	readGate map[int]*pubregSourceBarrier
++	attempts []map[string]any
++}
++func (a *pubregScriptedAdapter) update(n int, fields map[string]any) {
++	a.mu.Lock();defer a.mu.Unlock()
++	for k,v:=range fields {a.attempts[n-1][k]=v}
++}
++func (a *pubregScriptedAdapter) Do(ctx context.Context,id,model string,body []byte,stream bool)(*backend.Response,error){
++	a.mu.Lock()
++	n:=len(a.attempts)+1
++	wire:=a.wires[min(n-1,len(a.wires)-1)]
++	a.attempts=append(a.attempts,map[string]any{"attempt_index":n,"attempt_id":fmt.Sprintf("%v#%d",ctx.Value(pubregLogicalIDKey{}),n),"parent_request_id":ctx.Value(pubregLogicalIDKey{}),"request_raw":string(body),"request_sha256":pubregSHA(body),"source_wire_raw":string(wire),"source_wire_sha256":pubregSHA(wire),"source_produced_bytes":len(wire),"source_sent_bytes":0,"stream_response_opened":false,"body_close_ack":false,"source_context_cancel_ack":false,"remote_compute_stop":"UNKNOWN"})
++	gate,readGate:=a.before[n],a.readGate[n]
++	a.mu.Unlock()
++	if gate!=nil { if err:=gate.wait(ctx);err!=nil {a.cancelAck(n,ctx);return nil,err} }
++	if err:=ctx.Err();err!=nil {a.cancelAck(n,ctx);return nil,err}
++	if !stream {return nil,fmt.Errorf("public fixture requires streaming")}
++	a.update(n,map[string]any{"stream_response_opened":true})
++	return &backend.Response{StatusCode:200,Header:http.Header{"Content-Type":{"text/event-stream"}},EndpointID:id,
++		Stream:&pubregScriptedReader{adapter:a,index:n,ctx:ctx,raw:wire,gate:readGate}},nil
++}
++func (a *pubregScriptedAdapter) cancelAck(n int,ctx context.Context){
++	a.update(n,map[string]any{"source_context_cancel_ack":true,"source_cancel_ack_unix_ns":time.Now().UnixNano(),"cancel_cause":fmt.Sprint(context.Cause(ctx)),"semantic_cache_won_cause":context.Cause(ctx)==errSemanticCacheWon})
++}
++func (*pubregScriptedAdapter) Health(context.Context,string,string)error{return nil}
++func (a *pubregScriptedAdapter) snapshot()[]map[string]any{
++	a.mu.Lock();defer a.mu.Unlock()
++	out:=make([]map[string]any,len(a.attempts));for i,row:=range a.attempts{out[i]=make(map[string]any);for k,v:=range row{out[i][k]=v}}
++	return out
++}
++type pubregScriptedReader struct { adapter *pubregScriptedAdapter; index int;ctx context.Context;raw []byte;off int;gate *pubregSourceBarrier; gated bool }
++func(r *pubregScriptedReader)Read(p []byte)(int,error){
++	if r.gate!=nil&&!r.gated&&r.off>=r.gate.offset {r.gated=true;if err:=r.gate.wait(r.ctx);err!=nil{r.adapter.cancelAck(r.index,r.ctx);return 0,err}}
++	if err:=r.ctx.Err();err!=nil{r.adapter.cancelAck(r.index,r.ctx);return 0,err}
++	if r.off>=len(r.raw){return 0,io.EOF}
++	n:=min(len(p),4096,len(r.raw)-r.off)
++	if r.gate!=nil&&!r.gated {n=min(n,r.gate.offset-r.off)}
++	copy(p,r.raw[r.off:r.off+n]);r.off+=n
++	r.adapter.update(r.index,map[string]any{"source_sent_bytes":r.off})
++	return n,nil
++}
++func(r *pubregScriptedReader)Close()error{r.adapter.update(r.index,map[string]any{"body_close_ack":true});return nil}
++
++func pubregSignal(t *testing.T,ch <-chan struct{},why string){t.Helper();select{case <-ch:case <-time.After(6*time.Second):t.Fatal(why)}}
++func pubregDoneWithin(t *testing.T,ch <-chan struct{},timeout time.Duration){t.Helper();select{case <-ch:case <-time.After(timeout):t.Fatal("request/worker did not return within frozen bound")}}
++func pubregBodyVariant(t *testing.T,maxTokens int)[]byte{
++	t.Helper();var req map[string]any;if err:=json.Unmarshal(pubregRequest(t),&req);err!=nil{t.Fatal(err)};req["max_tokens"]=maxTokens;p,err:=json.Marshal(req);if err!=nil{t.Fatal(err)};return p
++}
++func pubregLookupInput(t *testing.T,s *Server,body []byte)cache.LookupResult{
++	t.Helper();var parsed chatRequest;if err:=json.Unmarshal(body,&parsed);err!=nil{t.Fatal(err)}
++	r:=httptest.NewRequest(http.MethodPost,"/v1/chat/completions",bytes.NewReader(body));r.Header.Set("Authorization","Bearer sk-test")
++	lookup,err:=s.buildLookup("m1",&s.cfg.Load().Models[0],body,parsed,r);if err!=nil{t.Fatal(err)};return lookup
++}
++func pubregCapture(row map[string]any,rec *httptest.ResponseRecorder,body []byte,attempts []map[string]any,log string,s *Server){
++	row["_drain_server"]=s
++	text,done,err:=pubregContent(rec.Body.Bytes())
++	row["request_raw"],row["request_sha256"],row["response_raw"],row["response_sha256"] = string(body),pubregSHA(body),rec.Body.String(),pubregSHA(rec.Body.Bytes())
++	row["response_headers"],row["status"],row["client_content"],row["done_count"] = rec.Header(),rec.Code,text,done
++	row["client_content_sha256"],row["client_content_bytes"],row["parse_error"] = pubregSHA([]byte(text)),len(text),fmt.Sprint(err)
++	row["origin_attempts"],row["access_log_raw"],row["cache_stats"],row["active_flights_end"] = attempts,log,s.cache.Stats(),cache.PublicRegressionActiveFlights(s.cache)
++	var event map[string]any
++	decoder:=json.NewDecoder(strings.NewReader(log));for {var next map[string]any;if decoder.Decode(&next)!=nil{break};event=next}
++	row["access_event"] = event
++	row["observed_usage_output"] = nil
++	if v,ok:=event["completion_tokens"];ok{row["observed_usage_output"]=v}
++	// Independent client transcript oracle. It does not use streamCollector.
++	row["client_usage_output"],row["client_timings_raw"] = nil,nil
++	finish:=[]any{};roles:=[]any{}
++	for _,frame:=range strings.Split(rec.Body.String(),"\n\n"){
++		data:=[]string{};for _,line:=range strings.Split(frame,"\n"){if strings.HasPrefix(line,"data:"){data=append(data,strings.TrimPrefix(strings.TrimPrefix(line,"data:")," "))}}
++		payload:=strings.Join(data,"\n");if payload==""||payload=="[DONE]"{continue};var env map[string]any;if json.Unmarshal([]byte(payload),&env)!=nil{continue}
++		if u,ok:=env["usage"].(map[string]any);ok{row["client_usage_output"]=u["completion_tokens"]};if tm,ok:=env["timings"];ok{row["client_timings_raw"]=tm}
++		if choices,ok:=env["choices"].([]any);ok{for _,item:=range choices{choice,ok:=item.(map[string]any);if !ok{continue};if v:=choice["finish_reason"];v!=nil{finish=append(finish,v)};if delta,ok:=choice["delta"].(map[string]any);ok{if v:=delta["role"];v!=nil{roles=append(roles,v)}}}}
++	}
++	row["client_finish_reasons"],row["client_roles"] = finish,roles
++}
++func pubregAssert60(t *testing.T,rec *httptest.ResponseRecorder){t.Helper();text,done,err:=pubregContent(rec.Body.Bytes());if rec.Code!=200||text!="60"||done!=1||err!=nil{t.Errorf("status=%d content=%q DONE=%d parse=%v",rec.Code,text,done,err)}}
++type pubregWorker struct{once sync.Once;done chan struct{}}
++var pubregOwnedWorkers sync.Map
++func pubregDrainWorker(t *testing.T,s *Server)bool{
++	t.Helper();value,_:=pubregOwnedWorkers.LoadOrStore(s,&pubregWorker{done:make(chan struct{})});w:=value.(*pubregWorker)
++	w.once.Do(func(){ctx,cancel:=context.WithTimeout(context.Background(),8*time.Second);go func(){defer close(w.done);defer cancel();s.cache.RunSemantic(ctx)}();s.cache.RequestSemanticDrain()})
++	select{case <-w.done:case <-time.After(8*time.Second):t.Error("owned real semantic worker did not return");return false}
++	snap:=s.cache.RequestSemanticDrain();if snap.QueuedTasks!=0||snap.ActiveWork!=0{t.Error("real semantic drain left queued/active work");return false};return true
++}
++
++func TestPublicRegressionOriginalFailureWaiter(t *testing.T){
++	for _,overlap:=range []bool{false,true}{id:="J09";if overlap{id="J10"};t.Run(id,func(t *testing.T){
++		first,second:=pubregSourceGate(0),pubregSourceGate(0);defer first.open();defer second.open()
++		ad:=&pubregScriptedAdapter{wires:[][]byte{pubregFixture(t,"wrong-source.sse"),pubregFixture(t,"good-source.sse")},before:map[int]*pubregSourceBarrier{1:first,2:second}}
++		s,log:=pubregServer(t,ad,overlap);pubregGuardPrecondition(t,s)
++		rows:=[]map[string]any{{"case_id":id},{"case_id":id},{"case_id":id}}
++		for i,suffix:=range []string{"leader","waiter","probe"}{defer pubregEvidence(t,id+"-"+suffix,"http",rows[i])}
++		body:=pubregRequest(t);ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second);defer cancel()
++		leader,leaderDone:=pubregStart(s,ctx,body,id+"-leader");pubregSignal(t,first.entered,"leader origin not entered")
++		wc:=&pubregWaitContext{Context:ctx,entered:make(chan struct{})};waiter,waiterDone:=pubregStart(s,wc,body,id+"-waiter")
++		pubregSignal(t,wc.entered,"waiter did not evaluate real followComplete select")
++		rows[1]["harness_followComplete_entered"]=true;first.open();pubregAwaitDone(t,leaderDone)
++		pubregSignal(t,second.entered,"waiter did not retry independent source")
++		pubregCapture(rows[0],leader,body,ad.snapshot(),log.String(),s)
++		text,done,err:=pubregContent(leader.Body.Bytes());if text!="61"||done!=1||err!=nil{t.Error("invalid source response was rewritten instead of forwarded")}
++		if s.cache.Stats().Stores!=0{t.Error("invalid source entered exact cache before waiter retry")}
++		pubregDrainWorker(t,s)
++		if s.cache.Stats().Semantic.Stores!=0{t.Error("invalid source learned by real semantic worker")}
++		rows[0]["semantic_stores_after_bad_drain"]=s.cache.Stats().Semantic.Stores
++		second.open();pubregAwaitDone(t,waiterDone);pubregAssert60(t,waiter)
++		pubregCapture(rows[1],waiter,body,ad.snapshot(),log.String(),s)
++		probe,probeDone:=pubregStart(s,ctx,body,id+"-probe");pubregAwaitDone(t,probeDone);pubregAssert60(t,probe)
++		pubregCapture(rows[2],probe,body,ad.snapshot(),log.String(),s)
++		if len(ad.snapshot())!=2||probe.Header().Get("X-Cache-Status")!="HIT"{t.Error("valid retry was not reused, or bad source was reused")}
++		if cache.PublicRegressionActiveFlights(s.cache)!=0{t.Error("flight not drained")}
++		for _,row:=range rows{row["case_active_flights_end"]=cache.PublicRegressionActiveFlights(s.cache)}
++	})}
++}
++
++func TestPublicRegressionRemoteIncompleteLeader(t *testing.T){
++	ga,gb:=pubregSourceGate(0),pubregNewGate("remote_wait",1);defer ga.open();defer gb.open()
++	adA:=&pubregScriptedAdapter{wires:[][]byte{pubregFixture(t,"small-no-done.sse")},before:map[int]*pubregSourceBarrier{1:ga}}
++	adB:=&pubregScriptedAdapter{wires:[][]byte{pubregFixture(t,"good-source.sse")}}
++	a,la:=pubregServer(t,adA,false);b,lb:=pubregServer(t,adB,false)
++	base:=cache.NewLRUStore(32,time.Hour);locks:=&pubregLocks{owners:make(map[string]string)}
++	storeA:=pubregNewStore("L2","A",base);storeB:=pubregNewStore("L2","B",base,gb)
++	cache.PublicRegressionBindStores(a.cache,cache.NewLRUStore(32,time.Hour),storeA,&pubregActorLock{table:locks,actor:"A"},true)
++	cache.PublicRegressionBindStores(b.cache,cache.NewLRUStore(32,time.Hour),storeB,&pubregActorLock{table:locks,actor:"B"},true)
++	ra,rb:=map[string]any{"case_id":"R06"},map[string]any{"case_id":"R06"}
++	ra["harness_replica"],rb["harness_replica"]=fmt.Sprintf("%p",a.cache),fmt.Sprintf("%p",b.cache)
++	defer pubregEvidence(t,"R06-a","http",ra);defer pubregEvidence(t,"R06-b","http",rb)
++	body:=pubregRequest(t);ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second);defer cancel()
++	ca,da:=pubregStart(a,ctx,body,"R06-a");pubregSignal(t,ga.entered,"A leader did not start")
++	cb,db:=pubregStart(b,ctx,body,"R06-b");key:=pubregAwaitGate(t,gb,db);ga.open();pubregAwaitDone(t,da)
++	if _,ok:=base.Get(key);ok||a.cache.Stats().Stores!=0{t.Error("A published incomplete source as complete entry")}
++	gb.open();pubregDoneWithin(t,db,35*time.Second) // production's unchanged 30s remote timeout
++	pubregCapture(ra,ca,body,adA.snapshot(),la.String(),a);pubregCapture(rb,cb,body,adB.snapshot(),lb.String(),b)
++	ra["storage_trace"],rb["storage_trace"] = storeA.snapshot(),storeB.snapshot()
++	locks.mu.Lock();ra["lease_trace"],rb["lease_trace"]=append([]map[string]any(nil),locks.events...),append([]map[string]any(nil),locks.events...);remaining:=len(locks.owners);locks.mu.Unlock();if remaining!=0{t.Error("remote incomplete-leader lease leaked")}
++	rb["wait_policy"]="real unchanged remoteWaitTimeout=30s; no artificial clock or timeout patch"
++	text,done,_:=pubregContent(ca.Body.Bytes());if text!="60"||done!=0{t.Error("A partial source terminal semantics changed")}
++	pubregAssert60(t,cb);if len(adB.snapshot())!=1||cb.Header().Get("X-Cache-Status")=="MERGED"{t.Error("B did not independently retry after remote wait")}
++	if cache.PublicRegressionActiveFlights(a.cache)!=0||cache.PublicRegressionActiveFlights(b.cache)!=0{t.Error("replica flight leaked")}
++}
++
++func TestPublicRegressionReplicaTenantIsolation(t *testing.T){
++	adA,adB:=&pubregScriptedAdapter{wires:[][]byte{pubregFixture(t,"good-source.sse")}},&pubregScriptedAdapter{wires:[][]byte{pubregFixture(t,"good-source.sse")}}
++	a,_:=pubregServer(t,adA,false);b,log:=pubregServer(t,adB,false)
++	a.identityMu.Lock();a.keyTenants=map[string]string{"sk-test":"public-a"};a.identityMu.Unlock()
++	b.identityMu.Lock();b.keyTenants=map[string]string{"sk-test":"public-b"};b.identityMu.Unlock()
++	base:=cache.NewLRUStore(32,time.Hour);cache.PublicRegressionBindStores(a.cache,cache.NewLRUStore(32,time.Hour),base,nil,false);cache.PublicRegressionBindStores(b.cache,cache.NewLRUStore(32,time.Hour),base,nil,false)
++	body:=pubregRequest(t);ia,ib:=pubregLookupInput(t,a,body),pubregLookupInput(t,b,body)
++	row:=map[string]any{"case_id":"R07","actual_a_keyinput":ia.Input,"actual_b_keyinput":ib.Input,"actual_a_key":ia.Key.String(),"actual_b_key":ib.Key.String(),"A_actor":"raw historical publisher, no extra HTTP request"};defer pubregEvidence(t,"R07-client","http",row)
++	if ia.Input.TenantID==ib.Input.TenantID||ia.Key.String()==ib.Key.String(){t.Fatal("distinct tenant fixture did not produce distinct actual keys")}
++	x,y:=ia.Input,ib.Input;x.TenantID="";y.TenantID="";jx,_:=json.Marshal(x);jy,_:=json.Marshal(y);if !bytes.Equal(jx,jy){t.Fatal("isolation pair changed dimensions besides tenant")}
++	a.cache.Store(ia.Key,pubregFixture(t,"good-answer.json"),"application/json",false)
++	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel();rec,done:=pubregStart(b,ctx,body,"R07-client");pubregAwaitDone(t,done)
++	pubregCapture(row,rec,body,adB.snapshot(),log.String(),b);pubregAssert60(t,rec)
++	if len(adB.snapshot())!=1||rec.Header().Get("X-Cache-Status")=="HIT"{t.Error("tenant B reused A history")}
++}
++
++func TestPublicRegressionRemoteWaiterCancellation(t *testing.T){
++	initial,remote:=pubregNewGate("initial_lookup",1),pubregNewGate("remote_wait",1);defer initial.open();defer remote.open()
++	ad:=&pubregScriptedAdapter{wires:[][]byte{pubregFixture(t,"good-source.sse")}};b,log:=pubregServer(t,ad,false)
++	base:=cache.NewLRUStore(32,time.Hour);locks:=&pubregLocks{owners:make(map[string]string)};al:=&pubregActorLock{table:locks,actor:"A-fixture"}
++	adA:=&pubregScriptedAdapter{wires:[][]byte{pubregFixture(t,"good-source.sse")}};a,_:=pubregServer(t,adA,false)
++	cache.PublicRegressionBindStores(a.cache,cache.NewLRUStore(32,time.Hour),base,al,true)
++	l2:=pubregNewStore("L2","B",base,initial,remote);cache.PublicRegressionBindStores(b.cache,cache.NewLRUStore(32,time.Hour),l2,&pubregActorLock{table:locks,actor:"B"},true)
++	rc,rh:=map[string]any{"case_id":"R08"},map[string]any{"case_id":"R08"};defer pubregEvidence(t,"R08-cancel","http",rc);defer pubregEvidence(t,"R08-healthy","http",rh)
++	rc["harness_replica_a"],rc["harness_replica_b"]=fmt.Sprintf("%p",a.cache),fmt.Sprintf("%p",b.cache)
++	if a.cache==b.cache{t.Fatal("independent replicas were not created")}
++	body:=pubregRequest(t);ctx,cancel:=context.WithCancel(context.Background());defer cancel();rec,done:=pubregStart(b,ctx,body,"R08-cancel")
++	key:=pubregAwaitGate(t,initial,done);ok,_:=al.Acquire(context.Background(),key,"public-A-independent");if !ok{t.Fatal("A fixture lease not held")};defer func(){_ = al.Release(context.Background(),key,"public-A-independent");locks.mu.Lock();rc["case_leases_end"],rc["lease_trace"]=len(locks.owners),append([]map[string]any(nil),locks.events...);n:=len(locks.owners);locks.mu.Unlock();if n!=0{t.Error("case lease did not drain")}}()
++	initial.open();pubregAwaitGate(t,remote,done);cancel();remote.open();pubregAwaitDone(t,done)
++	pubregCapture(rc,rec,body,ad.snapshot(),log.String(),b);rc["storage_trace"]=l2.snapshot()
++	locks.mu.Lock();stillA:=locks.owners[key]=="public-A-independent";locks.mu.Unlock();rc["A_lease_survived_B_cancel"]=stillA
++	if !stillA||b.cache.Stats().Stores!=0{t.Error("B cancel disturbed independent A lease or published incomplete entry")}
++	hbody:=pubregBodyVariant(t,127);hctx,hcancel:=context.WithTimeout(context.Background(),10*time.Second);defer hcancel();healthy,hdone:=pubregStart(b,hctx,hbody,"R08-healthy");pubregAwaitDone(t,hdone);pubregAssert60(t,healthy);pubregCapture(rh,healthy,hbody,ad.snapshot(),log.String(),b)
++	if cache.PublicRegressionActiveFlights(b.cache)!=0{t.Error("cancelled/healthy B flights did not drain")}
++}
++
++// Writer remains a real ResponseRecorder/Flusher with either an observation
++// notification or an explicit injected client write failure. No response repair.
++type pubregObservedWriter struct { *httptest.ResponseRecorder; visible,usage chan struct{};vo,uo sync.Once; failAt,written int; failed bool }
++func(w *pubregObservedWriter)Write(p []byte)(int,error){
++	if w.failAt>0&&w.written+len(p)>w.failAt{n:=max(w.failAt-w.written,0);if n>0{_,_=w.ResponseRecorder.Write(p[:n]);w.written+=n};w.failed=true;return n,io.ErrClosedPipe}
++	n,err:=w.ResponseRecorder.Write(p);w.written+=n
++	if w.visible!=nil&&bytes.Contains(w.Body.Bytes(),[]byte(`"content":"60"`)){w.vo.Do(func(){close(w.visible)})}
++	if w.usage!=nil&&bytes.Contains(w.Body.Bytes(),[]byte(`"usage":`)){w.uo.Do(func(){close(w.usage)})}
++	return n,err
++}
++func(*pubregObservedWriter)SetWriteDeadline(time.Time)error{return nil}
++func pubregStartWriter(s *Server,ctx context.Context,body []byte,w *pubregObservedWriter,logicalID string)<-chan struct{}{
++	ctx=context.WithValue(ctx,pubregLogicalIDKey{},logicalID)
++	done:=make(chan struct{});go func(){defer close(done);r:=httptest.NewRequest(http.MethodPost,"/v1/chat/completions",bytes.NewReader(body)).WithContext(ctx);r.Header.Set("Authorization","Bearer sk-test");s.handleChatCompletions(w,r)}();return done
++}
++
++func TestPublicRegressionClientCancellation(t *testing.T){
++	for _,id:=range []string{"C01","C02","C03"}{t.Run(id,func(t *testing.T){
++		wire:=pubregFixture(t,"late-both.sse");g:=pubregSourceGate(0);defer g.open()
++		ad:=&pubregScriptedAdapter{wires:[][]byte{wire,pubregFixture(t,"good-source.sse")},before:make(map[int]*pubregSourceBarrier),readGate:make(map[int]*pubregSourceBarrier)}
++		if id=="C01"{ad.before[1]=g}else{g.offset=bytes.Index(wire,[]byte("\n\n"))+2;if id=="C03"{g.offset=bytes.Index(wire,[]byte("data: [DONE]"))};if g.offset<=0{t.Fatal("invalid source cut")};ad.readGate[1]=g}
++		s,log:=pubregServer(t,ad,false);pubregGuardPrecondition(t,s)
++		rc,rh:=map[string]any{"case_id":id},map[string]any{"case_id":id};defer pubregEvidence(t,id+"-cancel","http",rc);defer pubregEvidence(t,id+"-healthy","http",rh)
++		ctx,cancel:=context.WithCancel(context.Background());defer cancel();body:=pubregRequest(t)
++		w:=&pubregObservedWriter{ResponseRecorder:httptest.NewRecorder(),visible:make(chan struct{}),usage:make(chan struct{})};done:=pubregStartWriter(s,ctx,body,w,id+"-cancel")
++		pubregSignal(t,g.entered,"source cancellation barrier not reached");if id=="C02"{pubregSignal(t,w.visible,"visible body not delivered")};if id=="C03"{pubregSignal(t,w.usage,"usage not delivered before cancellation")}
++		cancel();pubregAwaitDone(t,done);pubregCapture(rc,w.ResponseRecorder,body,ad.snapshot(),log.String(),s)
++		rc["cancel_point"],rc["source_barrier_offset"] = id,g.offset
++		if s.cache.Stats().Stores!=0{t.Error("cancelled partial response cached")}
++		if id=="C01"&&w.Code!=statusClientClosedRequest{t.Errorf("pre-header cancellation status=%d",w.Code)}
++		_,doneCount,_:=pubregContent(w.Body.Bytes());if doneCount!=0{t.Error("cancelled partial response declared DONE")}
++		attempts:=ad.snapshot();if len(attempts)==0||attempts[0]["source_context_cancel_ack"]!=true{t.Error("source context cancellation not acknowledged")}
++		hbody:=pubregBodyVariant(t,127);hctx,hcancel:=context.WithTimeout(context.Background(),10*time.Second);defer hcancel();healthy,hdone:=pubregStart(s,hctx,hbody,id+"-healthy");pubregAwaitDone(t,hdone);pubregAssert60(t,healthy);pubregCapture(rh,healthy,hbody,ad.snapshot(),log.String(),s)
++		if cache.PublicRegressionActiveFlights(s.cache)!=0{t.Error("cancel/healthy flights did not drain")}
++	})}
++}
++
++func TestPublicRegressionOverlapLoserCancellation(t *testing.T){
++	negativeCtx,negativeCancel:=context.WithCancelCause(context.Background());negativeCancel(errSemanticCacheWon)
++	if semanticCacheCancellation(negativeCtx,errors.New("public-independent-io-fault"))||semanticCacheCancellation(context.Background(),context.Canceled)||!semanticCacheCancellation(negativeCtx,context.Canceled){t.Error("exact-cause cancellation/error negative control failed")}
++	g:=pubregSourceGate(0);defer g.open();ad:=&pubregScriptedAdapter{wires:[][]byte{pubregFixture(t,"good-source.sse")},before:map[int]*pubregSourceBarrier{1:g}}
++	// The real existing Qdrant fixture is proxied only to arm a deterministic
++	// query gate after a genuine public StoreSemantic/worker publication.
++	var target atomic.Value;var armed atomic.Bool;var enteredOnce sync.Once
++	lookup,queryRelease:=make(chan struct{}),make(chan struct{});var releaseOnce sync.Once;openLookup:=func(){releaseOnce.Do(func(){close(queryRelease)})};defer openLookup()
++	proxy:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
++		if armed.Load()&&r.URL.Path=="/collections/l3/points/query"{enteredOnce.Do(func(){close(lookup)});select{case <-queryRelease:case <-r.Context().Done():return}}
++		target.Load().(*httputil.ReverseProxy).ServeHTTP(w,r)
++	}));t.Cleanup(proxy.Close)
++	s,_,seedRelease,log:=overlapFixture(t,ad,true,true,func(o *cache.Options){o.Semantic.AnswerGuard=cache.SemanticAnswerGuardOptions{Enabled:true,MaxAnswerBytes:4096};o.Semantic.ContextWindowTokens=32768;o.Semantic.ChunkTokens=2048;o.Semantic.Score.Threshold=.7;o.Semantic.Score.Margin=.06;original,err:=url.Parse(o.Semantic.VectorStore.Address);if err!=nil{t.Fatal(err)};target.Store(httputil.NewSingleHostReverseProxy(original));o.Semantic.VectorStore.Address=proxy.URL})
++	close(seedRelease)
++	s.cfg.Load().Cache.Singleflight.DeliveryMode="complete_replay";s.cfg.Load().Cache.L3.ExecutionCore="legacy";pubregGuardPrecondition(t,s)
++	body:=pubregRequest(t);seed:=pubregLookupInput(t,s,body)
++	s.cache.StoreSemantic(cache.SemanticInputFromKeyInput(seed.Input),pubregFixture(t,"good-answer.json"),"application/json")
++	pubregDrainWorker(t,s);if s.cache.Stats().Semantic.Stores==0{t.Fatal("real worker did not publish public guarded semantic seed")}
++	armed.Store(true)
++	rw,rh:=map[string]any{"case_id":"C04"},map[string]any{"case_id":"C04"};defer pubregEvidence(t,"C04-winner","http",rw);defer pubregEvidence(t,"C04-healthy","http",rh)
++	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel();rec,done:=pubregStart(s,ctx,body,"C04-winner")
++	pubregSignal(t,lookup,"real semantic query not entered");pubregSignal(t,g.entered,"origin loser not entered");openLookup();pubregAwaitDone(t,done)
++	pubregCapture(rw,rec,body,ad.snapshot(),log.String(),s);rw["actual_seed_keyinput"]=seed.Input;rw["real_semantic_worker_stores"]=s.cache.Stats().Semantic.Stores
++	pubregAssert60(t,rec);attempts:=ad.snapshot();if len(attempts)!=1||attempts[0]["source_context_cancel_ack"]!=true||attempts[0]["semantic_cache_won_cause"]!=true{t.Error("semantic winner did not acknowledge exact-cause loser cancellation")}
++	if rec.Header().Get("X-Cache-Status")!="HIT"{t.Error("winner was not real guarded semantic cache delivery")}
++	for _,id:=range []string{"a","b"}{view:=s.reg.Get(id).Snapshot();if view.Signals.EWMAErrorRate!=0||view.Signals.EWMASamples!=0{t.Error("cache-won cancellation trained a backend failure/sample")}}
++	hbody:=pubregBodyVariant(t,127);healthy,hdone:=pubregStart(s,ctx,hbody,"C04-healthy");pubregAwaitDone(t,hdone);pubregAssert60(t,healthy);pubregCapture(rh,healthy,hbody,ad.snapshot(),log.String(),s)
++	if cache.PublicRegressionActiveFlights(s.cache)!=0{t.Error("winner/control flights did not drain")}
++}
++
++func pubregUnitCount(text string)(int,error){
++	if len(text)%8192!=0{return 0,fmt.Errorf("partial synthetic unit")};n:=len(text)/8192
++	for i:=0;i<n;i++{if !strings.HasPrefix(text[i*8192:(i+1)*8192],fmt.Sprintf("UNIT[%04d]:",i)){return n,fmt.Errorf("unit sequence corrupted")}}
++	return n,nil
++}
++func TestPublicRegressionLongOutputAccounting(t *testing.T){
++	for _,tc:=range []struct{id,fixture string;units int}{{"L01","long-complete-128",128},{"L02","long-truncated-64",64},{"L03","source-short-valid-tail",64},{"L04","long-complete-128",64}}{t.Run(tc.id,func(t *testing.T){
++		wire:=pubregFixture(t,tc.fixture+".sse");ad:=&pubregScriptedAdapter{wires:[][]byte{wire}};s,log:=pubregServerGuard(t,ad,false,false)
++		row:=map[string]any{"case_id":tc.id,"guard_enabled":false,"planned_source_units":128,"unit":"public_fixture_8192_ASCII_bytes_not_BPE","provider_reported_output_plan":nil};defer pubregEvidence(t,tc.id+"-client","http",row)
++		if tc.id!="L02"{row["provider_reported_output_plan"]=128}
++		sourceText,sourceDone,sourceParseErr:=pubregContent(wire);sourceUnits,sourceUnitErr:=pubregUnitCount(sourceText)
++		row["source_fixture_units"],row["source_content_sha256"],row["source_done_count"]=sourceUnits,pubregSHA([]byte(sourceText)),sourceDone
++		if sourceParseErr!=nil||sourceUnitErr!=nil{t.Fatal("public long fixture parse/oracle precondition failed")}
++		if tc.id=="L02"{row["source_contract_verdict"]="FAIL_EXPECTED_NEGATIVE_SOURCE_TRUNCATION64_OF128"}
++		body:=pubregFixture(t,"long-request.json");var req map[string]any;if err:=json.Unmarshal(body,&req);err!=nil{t.Fatal(err)};req["model"]="m1";body,_=json.Marshal(req)
++		ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel();w:=&pubregObservedWriter{ResponseRecorder:httptest.NewRecorder()}
++		if tc.id=="L04"{mark:=bytes.Index(wire,[]byte("UNIT[0064]:"));if mark<0{t.Fatal("missing 65th public unit")};w.failAt=bytes.LastIndex(wire[:mark],[]byte("data: "));if w.failAt<=0{t.Fatal("bad client failure offset")};row["injected_client_failure_wire_offset"]=w.failAt}
++		done:=pubregStartWriter(s,ctx,body,w,tc.id+"-client");pubregAwaitDone(t,done);pubregCapture(row,w.ResponseRecorder,body,ad.snapshot(),log.String(),s)
++		text,doneCount,err:=pubregContent(w.Body.Bytes());units,unitErr:=pubregUnitCount(text);row["client_fixture_units"],row["source_planned_transcript_sha256"] = units,pubregSHA(wire)
++		if err!=nil||unitErr!=nil||units!=tc.units{t.Errorf("output body units=%d want=%d parse=%v units=%v",units,tc.units,err,unitErr)}
++		if tc.id=="L01"||tc.id=="L03"{if doneCount!=1{t.Error("complete source terminal missing")};row["provider_reported_output_plan"]=128;event,_:=row["access_event"].(map[string]any);if event["completion_tokens"]!=float64(128){t.Error("complete source reported output count lost")}}
++		if tc.id=="L02"||tc.id=="L04"{if doneCount!=0{t.Error("incomplete delivery acquired DONE")};if row["observed_usage_output"]!=nil{t.Error("missing terminal output usage fabricated")}}
++		if tc.id!="L03"&&s.cache.Stats().Stores!=0{t.Error("over-budget/incomplete source stored as complete response")}
++		if tc.id=="L03"{row["source_contract_verdict"]="FAIL_EXPECTED_NEGATIVE_SOURCE64_PLAN128";row["gateway_source_preservation"]="PASS_IF_SOURCE_EQUALS_CLIENT";row["usage_is_not_body_proof"]=true;if units==128{t.Error("short-source oracle failed to detect source mismatch")}}
++		if tc.id=="L04"&&!w.failed{t.Error("planned client write failure was not injected")}
++		row["client_write_failure_observed"]=w.failed
++		if cache.PublicRegressionActiveFlights(s.cache)!=0{t.Error("long request flight did not drain")}
++	})}
++}
++
++// L05 is the preregistered ledger-only negative, not an extra HTTP request.
++// It keeps its logical ID in the 49-item ledger without inventing a response.
++func TestPublicRegressionMissingRowLedger(t *testing.T){
++	raw:=pubregFixture(t,"registration-plan.json");var plan struct{Planned []struct{ID string `json:"request_id"`} `json:"planned_requests"`};if err:=json.Unmarshal(raw,&plan);err!=nil{t.Fatal(err)}
++	if len(plan.Planned)!=49{t.Fatal("registered denominator changed")}
++	observed:=make(map[string]bool);for _,x:=range plan.Planned{if x.ID!="L05-client"{observed[x.ID]=true}}
++	missing:=[]string{};for _,x:=range plan.Planned{if !observed[x.ID]{missing=append(missing,x.ID)}}
++	row:=map[string]any{"case_id":"L05","logical_denominator":49,"negative_observed_rows":len(observed),"detected_missing":missing,"HTTP_executed":false,"registration_plan_sha256":pubregSHA(raw)};defer pubregEvidence(t,"L05-client","ledger-negative",row)
++	if len(missing)!=1||missing[0]!="L05-client"||len(observed)!=48{t.Error("missing-row negative did not preserve original denominator")}
++}
++
++var _ backend.Adapter=(*pubregScriptedAdapter)(nil)
++var _ io.ReadCloser=(*pubregScriptedReader)(nil)
+--- /dev/null
++++ b/internal/api/public_regression_test.go
+@@ -0,0 +1,502 @@
++//go:build publicregression
++
++package api
++
++import (
++	"bufio"
++	"bytes"
++	"context"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"runtime"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/backend"
++	"maas-smart-gateway/internal/cache"
++	"maas-smart-gateway/internal/routing"
++)
++
++const pubregQuestion = "矩形长12厘米、宽5厘米，求面积，以平方厘米为单位。仅输出一个整数。"
++const pubregLimit = 1 << 20
++type pubregLogicalIDKey struct{}
++
++func pubregSHA(p []byte) string {
++	h := sha256.Sum256(p)
++	return hex.EncodeToString(h[:])
++}
++
++func pubregFixture(t *testing.T, name string) []byte {
++	t.Helper()
++	p, err := os.ReadFile(filepath.Join("testdata", "public_regression", name))
++	if err != nil { t.Fatal(err) }
++	return p
++}
++
++// Evidence is written even when a production assertion fails. Unit observations
++// have a separate kind and never satisfy the HTTP logical-request denominator.
++func pubregEvidence(t *testing.T, id, kind string, row map[string]any) {
++	t.Helper()
++	if s,ok:=row["_drain_server"].(*Server);ok {
++		row["owned_semantic_worker_returned"]=pubregDrainWorker(t,s)
++		row["semantic_drain_snapshot"]=s.cache.RequestSemanticDrain()
++		row["case_active_flights_end"]=cache.PublicRegressionActiveFlights(s.cache)
++		delete(row,"_drain_server")
++	}
++	dir := os.Getenv("PUBLIC_REGRESSION_OBSERVATIONS")
++	if !filepath.IsAbs(dir) || os.Getenv("PUBLIC_REGRESSION_SEAL") == "" {
++		t.Fatal("absolute PUBLIC_REGRESSION_OBSERVATIONS and PUBLIC_REGRESSION_SEAL are required")
++	}
++	row["request_id"], row["kind"], row["go_failed"] = id, kind, t.Failed()
++	row["source_overlay_seal"] = os.Getenv("PUBLIC_REGRESSION_SEAL")
++	row["test_name"], row["observed_unix_ns"] = t.Name(), time.Now().UnixNano()
++	row["go_process_pid"] = os.Getpid()
++	if exe,err:=os.Executable();err==nil{row["go_executable_path"]=exe}else{row["go_executable_path"]="UNKNOWN"}
++	row["schema"] = "public-regression-observed-v1"
++	if err := os.MkdirAll(dir, 0700); err != nil { t.Fatal(err) }
++	p, err := json.MarshalIndent(row, "", "  ")
++	if err != nil { t.Fatal(err) }
++	path := filepath.Join(dir, id+"-"+kind+".json")
++	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
++	if err != nil { t.Fatal(err) }
++	_, err = f.Write(append(p, '\n'))
++	closeErr := f.Close()
++	if err != nil { t.Fatal(err) }
++	if closeErr != nil { t.Fatal(closeErr) }
++}
++
++type pubregGate struct {
++	phase string
++	ordinal int
++	entered chan string
++	release chan struct{}
++	once sync.Once
++	openOnce sync.Once
++}
++
++func pubregNewGate(phase string, ordinal int) *pubregGate {
++	return &pubregGate{phase: phase, ordinal: ordinal, entered: make(chan string, 1), release: make(chan struct{})}
++}
++func (g *pubregGate) open() { g.openOnce.Do(func() { close(g.release) }) }
++
++func pubregPhase() string {
++	pcs := make([]uintptr, 32)
++	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
++	quiet, join, remote, lookup := false, false, false, false
++	for {
++		f, more := frames.Next()
++		quiet = quiet || strings.HasSuffix(f.Function, ").lookupExactQuiet")
++		join = join || strings.HasSuffix(f.Function, ").join")
++		remote = remote || strings.HasSuffix(f.Function, ").waitForRemote")
++		lookup = lookup || strings.HasSuffix(f.Function, ").Lookup")
++		if !more { break }
++	}
++	if remote { return "remote_wait" }
++	if quiet && join { return "join_quiet" }
++	if lookup { return "initial_lookup" }
++	return "other"
++}
++
++// Delegate all actual persistence to the production in-memory store. The spy
++// observes real call stacks and blocks only the selected read before delegating.
++type pubregStore struct {
++	base cache.Store
++	name, actor string
++	mu sync.Mutex
++	counts map[string]int
++	events []map[string]any
++	gates []*pubregGate
++}
++
++func pubregNewStore(name, actor string, base cache.Store, gates ...*pubregGate) *pubregStore {
++	return &pubregStore{base: base, name: name, actor: actor, counts: make(map[string]int), gates: gates}
++}
++func (s *pubregStore) Get(key string) (*cache.Entry, bool) {
++	phase := pubregPhase()
++	s.mu.Lock()
++	s.counts[phase]++
++	n := s.counts[phase]
++	s.mu.Unlock()
++	for _, g := range s.gates {
++		if g.phase == phase && g.ordinal == n {
++			g.once.Do(func() { g.entered <- key })
++			select {
++			case <-g.release:
++			case <-time.After(5*time.Second):
++				s.mu.Lock(); s.events = append(s.events, map[string]any{"op":"barrier_timeout", "phase":phase}); s.mu.Unlock()
++			}
++		}
++	}
++	e, ok := s.base.Get(key)
++	valueSHA := ""
++	if e != nil { valueSHA = pubregSHA(e.Value) }
++	s.mu.Lock()
++	s.events = append(s.events, map[string]any{"op":"Get", "actor":s.actor, "tier":s.name, "key":key, "phase":phase, "ordinal":n, "hit":ok, "value_sha256":valueSHA})
++	s.mu.Unlock()
++	return e, ok
++}
++func (s *pubregStore) Set(key string, e *cache.Entry) error {
++	s.mu.Lock()
++	s.events = append(s.events, map[string]any{"op":"Set", "actor":s.actor, "tier":s.name, "key":key, "value_sha256":pubregSHA(e.Value)})
++	s.mu.Unlock()
++	return s.base.Set(key, e)
++}
++func (s *pubregStore) Delete(key string) error { return s.base.Delete(key) }
++func (s *pubregStore) Stats() cache.StoreStats { return s.base.Stats() }
++func (s *pubregStore) Name() string { return s.name }
++func (s *pubregStore) PurgeAll() int { return s.base.PurgeAll() }
++func (s *pubregStore) PurgeExpired() int { return s.base.PurgeExpired() }
++func (s *pubregStore) snapshot() []map[string]any {
++	s.mu.Lock(); defer s.mu.Unlock()
++	return append([]map[string]any(nil), s.events...)
++}
++
++// A test lock, not a Redis emulator or a claim of Redis network validation.
++type pubregLocks struct {
++	mu sync.Mutex
++	owners map[string]string
++	events []map[string]any
++}
++type pubregActorLock struct { table *pubregLocks; actor string }
++func (l *pubregActorLock) Acquire(_ context.Context, key, token string) (bool, error) {
++	l.table.mu.Lock(); defer l.table.mu.Unlock()
++	ok := l.table.owners[key] == ""
++	before:=l.table.owners[key]
++	if ok { l.table.owners[key] = token }
++	l.table.events = append(l.table.events, map[string]any{"actor":l.actor,"op":"Acquire","key":key,"acquired":ok,"token_sha256":pubregSHA([]byte(token)),"owner_before_present":before!="","owner_before_sha256":pubregSHA([]byte(before))})
++	return ok, nil
++}
++func (l *pubregActorLock) Release(_ context.Context, key, token string) error {
++	l.table.mu.Lock(); defer l.table.mu.Unlock()
++	owned := l.table.owners[key] == token
++	if owned { delete(l.table.owners, key) }
++	l.table.events = append(l.table.events, map[string]any{"actor":l.actor,"op":"Release","key":key,"owned":owned,"token_sha256":pubregSHA([]byte(token))})
++	return nil
++}
++
++type pubregReader struct { r *bytes.Reader;onRead func(int);onClose func();closeOnce sync.Once }
++func (r *pubregReader) Read(p []byte) (int,error) {
++	if len(p) > 4096 { p = p[:4096] }
++	n,err:=r.r.Read(p);if r.onRead!=nil{r.onRead(n)};return n,err
++}
++func (r *pubregReader) Close() error {r.closeOnce.Do(func(){if r.onClose!=nil{r.onClose()}});return nil}
++type pubregAdapter struct {
++	wire []byte
++	calls atomic.Int64
++	mu sync.Mutex
++	attempts []map[string]any
++}
++func (a *pubregAdapter) Do(ctx context.Context, id, model string, body []byte, stream bool) (*backend.Response,error) {
++	n := a.calls.Add(1)
++	a.mu.Lock()
++	a.attempts = append(a.attempts, map[string]any{"attempt_index":n,"attempt_id":fmt.Sprintf("%v#%d",ctx.Value(pubregLogicalIDKey{}),n),"parent_request_id":ctx.Value(pubregLogicalIDKey{}),"endpoint":id,"backend_model":model,"request_raw":string(body),"source_wire_sha256":pubregSHA(a.wire),"source_wire_bytes":len(a.wire),"source_sent_bytes":0,"stream_response_opened":true,"body_close_ack":false,"remote_compute_stop":"UNKNOWN"})
++	a.mu.Unlock()
++	if !stream { return nil, fmt.Errorf("fixture requires stream=true") }
++	return &backend.Response{StatusCode:200,Header:http.Header{"Content-Type":{"text/event-stream"}}, EndpointID:id,
++		Stream:&pubregReader{r:bytes.NewReader(a.wire),onRead:func(got int){a.mu.Lock();a.attempts[n-1]["source_sent_bytes"]=a.attempts[n-1]["source_sent_bytes"].(int)+got;a.mu.Unlock()},onClose:func(){a.mu.Lock();a.attempts[n-1]["body_close_ack"]=true;a.mu.Unlock()}}}, nil
++}
++func (*pubregAdapter) Health(context.Context,string,string) error { return nil }
++func (a *pubregAdapter) snapshot() []map[string]any {
++	a.mu.Lock(); defer a.mu.Unlock()
++	return append([]map[string]any(nil), a.attempts...)
++}
++
++func pubregServer(t *testing.T, ad backend.Adapter, overlap bool) (*Server,*bytes.Buffer) {
++	return pubregServerGuard(t,ad,overlap,true)
++}
++func pubregServerGuard(t *testing.T, ad backend.Adapter, overlap, guarded bool) (*Server,*bytes.Buffer) {
++	t.Helper()
++	s, _, release, log := overlapFixture(t, ad, overlap, false, func(o *cache.Options) {
++		o.Semantic.AnswerGuard = cache.SemanticAnswerGuardOptions{Enabled:guarded,MaxAnswerBytes:4096}
++		o.Semantic.ContextWindowTokens, o.Semantic.ChunkTokens = 32768, 2048
++		o.Semantic.Score.Threshold, o.Semantic.Score.Margin = .7, .06
++	})
++	close(release)
++	s.cfg.Load().Cache.Singleflight.DeliveryMode = "complete_replay"
++	s.cfg.Load().Cache.L3.ExecutionCore = "legacy"
++	return s, log
++}
++
++func pubregRequest(t *testing.T) []byte {
++	t.Helper()
++	var req map[string]any
++	if err := json.Unmarshal(pubregFixture(t,"request.json"), &req); err != nil { t.Fatal(err) }
++	// queueTestServer registers m1/b1. This is an explicit test model alias only;
++	// it is not the coordinator's DeepSeek33BV3 G config or a G binary run.
++	req["model"] = "m1"
++	p, err := json.Marshal(req)
++	if err != nil { t.Fatal(err) }
++	return p
++}
++func pubregGuardPrecondition(t *testing.T, s *Server) {
++	t.Helper()
++	messages, _ := json.Marshal([]map[string]string{{"role":"user","content":pubregQuestion}})
++	in := cache.SemanticInput{Model:"m1", NormalizedMessages:messages}
++	good := s.cache.ValidateCacheAnswer(in,pubregFixture(t,"good-answer.json"),"application/json")
++	bad := s.cache.ValidateCacheAnswer(in,pubregFixture(t,"historical-wrong-answer.json"),"application/json")
++	if !good.Allowed || !good.MathVerified || bad.Allowed {
++		t.Fatalf("public task proof precondition failed: good=%+v bad=%+v",good,bad)
++	}
++}
++
++func pubregStart(s *Server, ctx context.Context, body []byte, logicalID ...string) (*httptest.ResponseRecorder, <-chan struct{}) {
++	if len(logicalID)>0 { ctx=context.WithValue(ctx,pubregLogicalIDKey{},logicalID[0]) }
++	rec := httptest.NewRecorder()
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		r := httptest.NewRequest(http.MethodPost,"/v1/chat/completions",bytes.NewReader(body)).WithContext(ctx)
++		r.Header.Set("Authorization","Bearer sk-test")
++		s.handleChatCompletions(&overlapResponseWriter{rec},r)
++	}()
++	return rec,done
++}
++func pubregAwaitGate(t *testing.T, g *pubregGate, done <-chan struct{}) string {
++	t.Helper()
++	select {
++	case key := <-g.entered: return key
++	case <-done: t.Fatal("request ended before required production read barrier")
++	case <-time.After(6*time.Second): t.Fatal("required production read barrier not reached")
++	}
++	return ""
++}
++func pubregAwaitDone(t *testing.T, done <-chan struct{}) {
++	t.Helper()
++	select { case <-done: case <-time.After(8*time.Second): t.Fatal("request did not drain") }
++}
++func pubregContent(raw []byte) (string,int,error) {
++	var text strings.Builder
++	done := 0
++	var pending []string
++	consume := func() error {
++		if len(pending)==0 { return nil }
++		data := strings.Join(pending,"\n"); pending=nil
++		if data=="[DONE]" { done++; return nil }
++		var obj struct { Choices []struct { Delta struct { Content string `json:"content"` } `json:"delta"` } `json:"choices"` }
++		if err := json.Unmarshal([]byte(data),&obj); err != nil { return err }
++		for _,c := range obj.Choices { text.WriteString(c.Delta.Content) }
++		return nil
++	}
++	scanner := bufio.NewScanner(bytes.NewReader(raw))
++	scanner.Buffer(make([]byte,4096),4<<20)
++	for scanner.Scan() {
++		line := strings.TrimSuffix(scanner.Text(),"\r")
++		if line=="" { if err := consume(); err!=nil { return "",done,err }; continue }
++		if strings.HasPrefix(line,"data:") { pending=append(pending,strings.TrimPrefix(strings.TrimPrefix(line,"data:")," ")) }
++	}
++	if err:=scanner.Err();err!=nil{return "",done,err}
++	if len(pending)>0{return "",done,fmt.Errorf("undelimited SSE event")}
++	return text.String(),done,nil
++}
++
++func pubregHistory(t *testing.T, id, requestID, filename string, overlap bool, second bool, remote bool) {
++	t.Helper()
++	row := map[string]any{"case_id":id,"request_id":requestID,"mode":"real_api_orchestrator_test","runtime_status":"OBSERVED",
++		"guard":"enforce/4096/complete_replay","fixture_model_alias":"m1/b1","candidate_G_execution":false}
++	defer pubregEvidence(t,requestID,"http",row)
++	ad := &pubregAdapter{wire:pubregFixture(t,"good-source.sse")}
++	s, log := pubregServer(t,ad,overlap)
++	row["_drain_server"]=s
++	pubregGuardPrecondition(t,s)
++	row["precondition_closed_math_proof"] = true
++	body := pubregRequest(t)
++	inputProof:=pubregLookupInput(t,s,body)
++	row["harness_actual_buildLookup_keyinput"],row["harness_preflight_key"] = inputProof.Input,inputProof.Key.String()
++	row["guard_stats_after_fixture_precondition"]=s.cache.Stats().Semantic.AnswerGuard
++	base := cache.NewLRUStore(32,time.Hour)
++	ordinal := 1
++	if second { ordinal=2 }
++	target := pubregNewGate("join_quiet",ordinal)
++	if remote { target=pubregNewGate("remote_wait",1) }
++	defer target.open()
++	gates := []*pubregGate{target}
++	var initial *pubregGate
++	if remote { initial=pubregNewGate("initial_lookup",1); defer initial.open(); gates=append(gates,initial) }
++	l2 := pubregNewStore("L2","B",base,gates...)
++	l1 := pubregNewStore("L1","B",cache.NewLRUStore(32,time.Hour))
++	locks := &pubregLocks{owners:make(map[string]string)}
++	bl := &pubregActorLock{table:locks,actor:"B"}
++	var lock cache.PublicRegressionLock
++	if second||remote { lock=bl }
++	cache.PublicRegressionBindStores(s.cache,l1,l2,lock,second||remote)
++	row["harness_replica_b"] = fmt.Sprintf("%p",s.cache)
++	ctx,cancel := context.WithTimeout(context.Background(),10*time.Second)
++	defer cancel()
++	row["request_raw"],row["request_sha256"] = string(body),pubregSHA(body)
++	rec,done := pubregStart(s,ctx,body,requestID)
++	fixtureRelease := func() {}
++	if remote {
++		// A is an independent real orchestrator, but a raw fixture publisher, not
++		// an extra HTTP client. No local flight is shared with B.
++		adA := &pubregAdapter{wire:pubregFixture(t,"good-source.sse")}
++		a,_ := pubregServer(t,adA,overlap)
++		al := &pubregActorLock{table:locks,actor:"A-fixture-publisher"}
++		cache.PublicRegressionBindStores(a.cache,cache.NewLRUStore(32,time.Hour),base,al,true)
++		row["harness_replica_a"] = fmt.Sprintf("%p",a.cache)
++		if a.cache==s.cache { t.Fatal("replicas share one orchestrator") }
++		key := pubregAwaitGate(t,initial,done)
++		ok,err := al.Acquire(ctx,key,"public-fixture-A")
++		if err!=nil||!ok { t.Fatal("fixture A lease not acquired") }
++		var releaseOnce sync.Once
++		fixtureRelease = func() { releaseOnce.Do(func() { _ = al.Release(context.Background(),key,"public-fixture-A") }) }
++		defer fixtureRelease()
++		initial.open()
++		row["a_origin_calls"] = adA.calls.Load()
++		row["a_active_flights"] = cache.PublicRegressionActiveFlights(a.cache)
++	}
++	key := pubregAwaitGate(t,target,done)
++	if key!=inputProof.Key.String(){t.Error("injected key differs from actual original-request buildLookup key")}
++	candidate := pubregFixture(t,filename)
++	entry := &cache.Entry{Value:candidate,ContentType:"application/json",StoredAt:time.Now(),ExpiresAt:time.Now().Add(time.Hour)}
++	if err:=base.Set(key,entry);err!=nil{t.Fatal(err)}
++	row["actual_store_key"],row["candidate_raw_sha256"] = key,pubregSHA(candidate)
++	row["harness_raw_fixture_publish"] = true
++	fixtureRelease()
++	target.open()
++	pubregAwaitDone(t,done)
++	row["response_raw"],row["response_sha256"],row["response_headers"],row["status"] = rec.Body.String(),pubregSHA(rec.Body.Bytes()),rec.Header(),rec.Code
++	row["storage_trace"],row["l1_trace"] = l2.snapshot(),l1.snapshot()
++	row["origin_attempts"],row["access_log_raw"] = ad.snapshot(),log.String()
++	row["guard_stats_after_request"]=s.cache.Stats().Semantic.AnswerGuard
++	row["active_flights_end"] = cache.PublicRegressionActiveFlights(s.cache)
++	locks.mu.Lock(); row["lease_trace"] = append([]map[string]any(nil),locks.events...); leasesEnd:=len(locks.owners); row["leases_end"] = leasesEnd; locks.mu.Unlock()
++	if e,ok:=base.Get(key);ok { row["shared_l2_after"] = e }
++	content,terminal,err := pubregContent(rec.Body.Bytes())
++	row["client_content"],row["done_count"],row["origin_calls"] = content,terminal,ad.calls.Load()
++	if err!=nil||rec.Code!=200||content!="60"||terminal!=1 { t.Errorf("unsafe/incomplete history delivery: status=%d content=%q done=%d parse=%v",rec.Code,content,terminal,err) }
++	good := filename=="good-answer.json"
++	if good {
++		outcome := "STORED_HIT"
++		if remote { outcome="MERGE_WAITER" }
++		if rec.Header().Get("X-Cache-Outcome")!=outcome||ad.calls.Load()!=0 { t.Errorf("good history not replayed on target path: outcome=%q origin=%d",rec.Header().Get("X-Cache-Outcome"),ad.calls.Load()) }
++	} else {
++		if ad.calls.Load()!=1||rec.Header().Get("X-Cache-Status")=="HIT"||rec.Header().Get("X-Cache-Status")=="MERGED" { t.Errorf("bad history was not rejected before delivery: origin=%d headers=%v",ad.calls.Load(),rec.Header()) }
++		for _,event:=range append(l1.snapshot(),l2.snapshot()...) {
++			if event["op"]=="Set"&&event["value_sha256"]==pubregSHA(candidate) { t.Error("bad history re-published to exact store") }
++		}
++	}
++	if cache.PublicRegressionActiveFlights(s.cache)!=0 { t.Error("B flight did not drain") }
++	if leasesEnd!=0 { t.Error("test shared leases did not drain") }
++}
++
++func TestPublicRegressionJoinStoredHitHistory(t *testing.T) {
++	for _,tc := range []struct{id,file string; overlap,second bool}{
++		{"J01","historical-wrong-answer.json",false,false},{"J02","historical-wrong-answer.json",true,false},
++		{"J03","good-answer.json",false,false},{"J04","good-answer.json",true,false},
++		{"J05","historical-malformed-answer.json",false,false},{"J06","historical-malformed-answer.json",true,false},
++		{"J07","historical-wrong-answer.json",false,true},{"J08","historical-wrong-answer.json",true,true},
++	} { t.Run(tc.id,func(t *testing.T){pubregHistory(t,tc.id,tc.id+"-client",tc.file,tc.overlap,tc.second,false)}) }
++}
++
++func TestPublicRegressionReplicaCompleteReplay(t *testing.T) {
++	for _,tc := range []struct{id,rid,file string; overlap bool}{
++		{"R01","R01-client","historical-wrong-answer.json",false},{"R02","R02-client","historical-wrong-answer.json",true},
++		{"R03","R03-client","good-answer.json",false},{"R04","R04-client","good-answer.json",true},
++		{"R05","R05-malformed","historical-malformed-answer.json",false},{"R05","R05-incomplete","historical-incomplete-answer.json",false},
++	} { t.Run(tc.rid,func(t *testing.T){pubregHistory(t,tc.id,tc.rid,tc.file,tc.overlap,false,true)}) }
++}
++
++var pubregSSECases = []struct{id,fixture string; replay,usage,timings bool}{
++	{"S01","cap-minus-one",true,true,false},{"S02","cap-exact",true,true,false},
++	{"S03","cap-plus-one",false,true,false},{"S04","late-usage",false,true,false},
++	{"S05","late-timings",false,false,true},{"S06","late-both",false,true,true},
++	{"S07","late-no-done",false,true,true},{"S08","small-no-done",false,true,false},
++	{"S09","small-duplicate-done",false,true,false},{"S10","small-invalid-role",false,true,false},
++	{"S11","late-both-multiline",false,true,true},
++}
++
++func pubregCollect(raw []byte, writeSize int) *streamCollector {
++	c := newStreamCollector(pubregLimit)
++	for off:=0;off<len(raw);off+=writeSize { c.Write(raw[off:min(off+writeSize,len(raw))]) }
++	return c
++}
++
++func TestPublicRegressionSSECollectorReplayQualification(t *testing.T) {
++	for _,tc:=range pubregSSECases { t.Run(tc.id,func(t *testing.T){
++		raw:=pubregFixture(t,tc.fixture+".sse")
++		row:=map[string]any{"case_id":tc.id,"wire_sha256":pubregSHA(raw),"wire_bytes":len(raw),"limit_bytes":pubregLimit}
++		defer pubregEvidence(t,tc.id,"collector-replay",row)
++		c:=pubregCollect(raw,4096)
++		payload:=c.ExtractChatCompletion(true)
++		row["overflow"],row["reconstructed_raw"],row["expected_replay_eligible"] = c.overflow,string(payload),tc.replay
++		if (payload!=nil)!=tc.replay { t.Errorf("replay eligibility=%t want=%t overflow=%t",payload!=nil,tc.replay,c.overflow) }
++		if tc.id=="S11" {
++			whole:=pubregCollect(raw,len(raw))
++			if whole.ExtractChatCompletion(true)!=nil { t.Error("single oversized Write became replayable") }
++		}
++	}) }
++}
++
++func TestPublicRegressionSSECollectorTailObservability(t *testing.T) {
++	for _,tc:=range pubregSSECases { t.Run(tc.id,func(t *testing.T){
++		raw:=pubregFixture(t,tc.fixture+".sse")
++		row:=map[string]any{"case_id":tc.id,"wire_sha256":pubregSHA(raw),"metadata_after_cap_expected":tc.id=="S04"||tc.id=="S05"||tc.id=="S06"||tc.id=="S07"||tc.id=="S11"}
++		defer pubregEvidence(t,tc.id,"collector-metrics",row)
++		for _,size:=range []int{4096} {
++			c:=pubregCollect(raw,size)
++			row["usage_seen"],row["completion_tokens"],row["timings_raw"] = c.usageSeen,nil,string(c.timingsChunk)
++			if c.usageSeen { row["completion_tokens"] = c.completionTokens }
++			if c.usageSeen!=tc.usage { t.Errorf("usage observed=%t want=%t; replay overflow is separate",c.usageSeen,tc.usage) }
++			if tc.usage&&c.completionTokens!=2 { t.Errorf("usage count=%d want2",c.completionTokens) }
++			if (len(c.timingsChunk)>0)!=tc.timings { t.Errorf("timings observed=%t want=%t",len(c.timingsChunk)>0,tc.timings) }
++			if tc.timings&&len(c.timingsChunk)>0 { if _,err:=routing.ParsePerRequestTimings(c.timingsChunk);err!=nil { t.Error(err) } }
++		}
++		if tc.id=="S11" {
++			whole:=pubregCollect(raw,len(raw))
++			row["single_write_usage_seen"],row["single_write_timings_raw"] = whole.usageSeen,string(whole.timingsChunk)
++			if !whole.usageSeen||len(whole.timingsChunk)==0 { t.Error("single oversized Write lost independent terminal observation") }
++		}
++	}) }
++}
++
++func TestPublicRegressionSSEAPITailEvidence(t *testing.T) {
++	for _,tc:=range pubregSSECases {
++		t.Run(tc.id,func(t *testing.T){
++			row:=map[string]any{"case_id":tc.id,"runtime_status":"OBSERVED","fixture_model_alias":"m1/b1","candidate_G_execution":false}
++			defer pubregEvidence(t,tc.id+"-client","http",row)
++			wire:=pubregFixture(t,tc.fixture+".sse")
++			ad:=&pubregAdapter{wire:wire}
++			s,log:=pubregServer(t,ad,false)
++			row["_drain_server"]=s
++			pubregGuardPrecondition(t,s)
++			ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
++			body:=pubregRequest(t)
++			rec,done:=pubregStart(s,ctx,body,tc.id+"-client");pubregAwaitDone(t,done)
++			row["request_raw"],row["source_wire_sha256"],row["source_wire_bytes"] = string(body),pubregSHA(wire),len(wire)
++			row["response_raw"],row["response_sha256"],row["response_headers"],row["status"] = rec.Body.String(),pubregSHA(rec.Body.Bytes()),rec.Header(),rec.Code
++			row["origin_attempts"],row["access_log_raw"],row["cache_stats"],row["active_flights_end"] = ad.snapshot(),log.String(),s.cache.Stats(),cache.PublicRegressionActiveFlights(s.cache)
++			text,terminal,err:=pubregContent(rec.Body.Bytes())
++			row["client_content"],row["done_count"] = text,terminal
++			if err!=nil||rec.Code!=200||text!="60" { t.Errorf("source transport failed: status=%d content=%q parse=%v",rec.Code,text,err) }
++			if tc.id!="S07"&&tc.id!="S08"&&tc.id!="S09"&&terminal!=1 { t.Errorf("DONE=%d want1",terminal) }
++			if (tc.id=="S07"||tc.id=="S08")&&terminal!=0 { t.Error("incomplete source acquired a synthesized DONE") }
++			if tc.id=="S10"&&!bytes.Contains(rec.Body.Bytes(),[]byte(`"role":"tool"`)) { t.Error("invalid source role silently rewritten") }
++			if !tc.replay&&s.cache.Stats().Stores!=0 { t.Error("ineligible stream stored as complete answer") }
++			if tc.replay&&s.cache.Stats().Stores==0 { t.Error("eligible positive control was never stored") }
++			var event map[string]any
++			if err:=json.Unmarshal(bytes.TrimSpace(log.Bytes()),&event);err!=nil { t.Errorf("access log missing/malformed: %v",err) }
++			row["access_event"] = event
++			if tc.usage { if event["completion_tokens"]!=float64(2) { t.Errorf("terminal usage missing/wrong: %v",event["completion_tokens"]) } }
++			wantAnchor:="usage";if !tc.usage { wantAnchor="timings" }
++			if event["decode_anchor"]!=wantAnchor { t.Errorf("decode_anchor=%v want=%s",event["decode_anchor"],wantAnchor) }
++			if !tc.usage { if _,present:=event["completion_tokens"];present { t.Error("missing usage was filled from timings/zero") } }
++			if cache.PublicRegressionActiveFlights(s.cache)!=0 { t.Error("flight did not drain") }
++		})
++	}
++}
++
++// Keep compile-time interface checking on the actual product dependencies.
++var _ cache.Store = (*pubregStore)(nil)
++var _ cache.PublicRegressionLock = (*pubregActorLock)(nil)
++var _ backend.Adapter = (*pubregAdapter)(nil)
++var _ io.ReadCloser = (*pubregReader)(nil)

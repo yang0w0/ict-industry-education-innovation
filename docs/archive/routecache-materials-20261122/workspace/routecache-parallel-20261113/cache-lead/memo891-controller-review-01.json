@@ -1,0 +1,98 @@
+{
+  "status": "IDENTITIES_AND_REPORTED_OFFLINE_REPAIRS_VERIFIED_HOLD_WAIT_BOUND_FIX_AND_NEW_SOURCE_BINDING",
+  "created_utc": "2026-11-13T17:57:54.558879+00:00",
+  "root": "workspace/routecache-parallel-20261113\\memo\\native-plan-v13-891-01",
+  "identities": {
+    "FILES-SHA256.json": "e817898aa00087ea1bf0bbcb0f22115502e5f2e7d30b791350caddbd39586475",
+    "controller.py": "f49ec5059a12b53821115c97a4d5df894baeed66e55248056658c3bebc516684",
+    "support/owned_job.py": "af7de57b37afbf81147633479dee2b6823790de3986e240d2a16a9b5180cf597",
+    "NATIVE-TICKET-REQUEST.json": "95e9be21eb5aa37f153efdc662afc0eb01514d0fa1b0a4c4a7d57584fcd5fdc4"
+  },
+  "internal_hashes_independently_verified": 35,
+  "Python_AST_only_files": 5,
+  "owner_offline_result": {
+    "path": "workspace/routecache-parallel-20261113\\memo\\checks-891-04\\RESULT.json",
+    "sha256": "cae3c06b636ec9366b82939fe57a335fdce059529b4d4fe6cfcf816af53c7f74",
+    "reported_pure_mock_tests": 26,
+    "root_tests_rerun": false
+  },
+  "delivery_note": {
+    "path": "workspace/routecache-parallel-20261113\\memo\\CONTROLLER-891-REVIEW-01.md",
+    "sha256": "479cf28914d2598705bdcb0b2889ea75c873f91bdbe6d65df6307abb83ba9ca7"
+  },
+  "repaired_in_actual_read_code": [
+    "Dual-clock budget and post-write/post-publish total verdict checks",
+    "All post-Create actualhp/ht ownership including writer/stdin Close and partialfailure HANDLE termination+wait evidence; unassigned root cannot borrow Job0",
+    "Independent supervisor finally handles query/JSON/persistence failure without skipping actor/Job close; unknown metadata blocks release"
+  ],
+  "remaining_review_finding": {
+    "id": "TOTAL_REMAINING_WAIT_BOUND",
+    "status": "REQUIRES_ORIGINAL_AUTHOR_REVISION_BEFORE_EXECUTABLE_APPROVAL",
+    "source": [
+      {
+        "path": "support/owned_job.py",
+        "lines": [
+          165
+        ],
+        "expression": "self.remaining()>(3 if cleanup else 60)"
+      },
+      {
+        "path": "support/owned_job.py",
+        "lines": [
+          221
+        ],
+        "expression": "WaitForSingleObject(hp,3000)"
+      },
+      {
+        "path": "support/owned_job.py",
+        "lines": [
+          238
+        ],
+        "expression": "pump.join(1)"
+      },
+      {
+        "path": "support/owned_job.py",
+        "lines": [
+          265
+        ],
+        "expression": "pump.join(3)"
+      },
+      {
+        "path": "support/owned_job.py",
+        "lines": [
+          297
+        ],
+        "expression": "self.monitor.join(3)"
+      },
+      {
+        "path": "controller.py",
+        "lines": [
+          241
+        ],
+        "expression": "watchdog.join(2)"
+      },
+      {
+        "path": "controller.py",
+        "lines": [
+          211,
+          216
+        ],
+        "expression": "max(.1,min(5,max(0,budget.remaining())))"
+      }
+    ],
+    "reason": "cleanup-mode entry can have only slightly more than3s while rootwait3000ms plus pump joins/watchdog joins remain fixed; max(.1,remaining) can wait positive time after exhaustion. Postdeadline FAIL avoids falsePASS but does not cap these cleanup waits to remaining total budget.",
+    "required": "Cap each wait/join by freshly measured nonnegative dual remaining or reserve enough for the entire cleanup path before entry; preserve UNKNOWN/FAIL when no exact root/worker exit proof. No automatic extension/retry. Pure fake-clock/handle fault checks should cover collapsing remaining budget, not just final verdict."
+  },
+  "new_source_binding": "Originalcanonical891/2ad+c439 only; newL3 seven-scope tree not yet bound/qualified. Do not transfer old binary/gate to changed source; keepmemooff/HOLD until complete same-source off/on CFG/binary/controller/qualification decision.",
+  "external_assets_rehash": "Not repeated here; metadata only. Full applicable tool/bank/inputs actual admission verification required.",
+  "resource_claims": "12GiB JobMemoryLimit is descendant aggregate private commit; RSS sampled actor+identified Job members, supervisor outside this Job/RSS and five-role CPU; no instantaneouswhole-tree peak.",
+  "runtime": {
+    "Go": 0,
+    "real_Windows_Job": 0,
+    "services": 0,
+    "network_probe": 0,
+    "native_load": 0,
+    "ticket_requested_by_lead": false
+  },
+  "owner_followup": "Originalmemoauthor only; preserve reviewed version before change; no new productline/default/private792/SSE892 edits."
+}

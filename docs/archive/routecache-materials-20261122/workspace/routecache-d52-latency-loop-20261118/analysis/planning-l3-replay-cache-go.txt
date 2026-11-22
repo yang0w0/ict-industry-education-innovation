@@ -1,0 +1,79 @@
+package cache
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+)
+
+type ArchivedPlanningRow struct {
+	Index    int             `json:"index"`
+	Request  json.RawMessage `json:"request"`
+	Events   []string        `json:"events"`
+	RawSSE   string          `json:"raw_sse"`
+	Policy   string          `json:"policy"`
+	Expected int64           `json:"expected"`
+}
+
+type ArchivedPlanningAnswer struct {
+	AnswerSHA256 string `json:"answer_sha256"`
+	ID           string `json:"answer_id"`
+	Model        string `json:"answer_model"`
+	Valid        bool   `json:"valid"`
+}
+
+type ArchivedPlanningCheck struct {
+	Index       int                               `json:"index"`
+	Recognized  bool                              `json:"recognized"`
+	OracleMatch bool                              `json:"oracle_match"`
+	Task        string                            `json:"task"`
+	Prompt      string                            `json:"prompt"`
+	Context     string                            `json:"context"`
+	Answers     map[string]ArchivedPlanningAnswer `json:"answers"`
+}
+
+func archivedPlanningDigest(text string) string {
+	digest := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(digest[:])
+}
+
+// CheckArchivedPlanning uses synthetic request scope only to parse the closed
+// contract. The replay requires the actual observed fence and versions for credit.
+func CheckArchivedPlanning(row ArchivedPlanningRow, envelopes map[string][]byte) ArchivedPlanningCheck {
+	result := ArchivedPlanningCheck{Index: row.Index}
+	var request struct {
+		Model    string          `json:"model"`
+		Messages json.RawMessage `json:"messages"`
+	}
+	if json.Unmarshal(row.Request, &request) != nil || request.Model == "" {
+		return result
+	}
+	messages, err := NormalizeMessages(request.Messages)
+	if err != nil {
+		return result
+	}
+	params, err := ExtractParams(row.Request)
+	if err != nil {
+		return result
+	}
+	in := SemanticInput{Model: request.Model, NormalizedMessages: messages, Parameters: params}
+	task, identity, ok := planningQuery(in, row.Policy)
+	if !ok {
+		return result
+	}
+	_, expected, _ := task.evaluate()
+	taskBytes, _ := json.Marshal([]any{task.rule, task.kind, task.unit, task.values})
+	result.Recognized, result.OracleMatch = true, expected == row.Expected
+	result.Task, result.Prompt, result.Context = archivedPlanningDigest(string(taskBytes)), identity.Prompt, identity.Context
+	result.Answers = make(map[string]ArchivedPlanningAnswer, len(envelopes))
+	for parser, envelope := range envelopes {
+		answer, ok := semanticOriginAnswer(envelope, "application/json; charset=utf-8")
+		if ok {
+			result.Answers[parser] = ArchivedPlanningAnswer{
+				AnswerSHA256: archivedPlanningDigest(answer.text), ID: archivedPlanningDigest(answer.ID),
+				Model: archivedPlanningDigest(answer.Model), Valid: task.validAnswer(answer.text),
+			}
+		}
+	}
+	return result
+}

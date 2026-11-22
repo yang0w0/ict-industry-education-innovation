@@ -1,0 +1,14 @@
+--- pdi3/perf_day_native.py
++++ pdi1-pdi2/perf_day_native.py
+@@ -267,11 +267,6 @@
+                 return
+     try:
+         stack.prepare()
+-        marker = D.owned_target(root, stack.runtime/D.MARKER)
+-        save_new(marker, diag.owner)
+-        diag.prepare_qdrant_startup()
+-        diag.event("RUNTIME_OWNER_MARKER_VERIFIED", path=str(marker), sha256=sha(marker),
+-                   scope="existing Diagnostic original-owner guard; no relaxed cleanup rule")
+         os.environ.clear()
+         os.environ.update(stack.env)
+         diag.sample("initial", full=True)

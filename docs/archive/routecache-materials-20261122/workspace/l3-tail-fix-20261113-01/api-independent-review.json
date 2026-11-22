@@ -1,0 +1,68 @@
+{
+  "schema_version": 2,
+  "at_utc": "2026-11-12T23:25:31.8704029Z",
+  "module": "M11",
+  "status": "PASS",
+  "review_kind": "independent_static_rereview",
+  "source_frozen": true,
+  "reviewed_against": "before-m11-r1/internal/api/server.go plus original before baseline",
+  "tests_run": false,
+  "tests_not_run_reason": "Root owns unified qualification; reviewer ran no tests or services.",
+  "production_files_modified": false,
+  "reviewed_source_sha256": {
+    "internal/api/request_execution.go": "e08dec8f7a3d9769100352f154b346d584463ea2cd7f4611146f6ce3af559c4c",
+    "internal/api/server.go": "c9a864c966a1cd9c70ce9fa71cb5241097d64cdb4368275b2ce5df620da34b9b",
+    "internal/api/request_execution_staged_overlap_test.go": "cbb561e09fc15d38b3c12ca2f3d5013051d0933702c2c8b4e6f35377e20a4bd9",
+    "docs/interfaces/api.md": "3ea73f0ceec2ecc0748a62a40dd7fc63021d584e3bfae6309e9ccb1909194496"
+  },
+  "findings": [],
+  "resolved_findings": [
+    {
+      "id": "M11-R1",
+      "previous_status": "FAIL",
+      "previous_review": "before-m11-r1/api-independent-review.json",
+      "status": "RESOLVED",
+      "resolution": "server.go:1452-1468 restores the original pre-adapter/success exit before the original parent-cancel block. Only a requestExecution with lookupPriority=true and canceled parent bypasses that success exit. live_fanout has overlap=nil and therefore preserves producer ownership.",
+      "file": "internal/api/server.go",
+      "line_start": 1452,
+      "line_end": 1497
+    }
+  ],
+  "checks": {
+    "target_path_scope": "PASS: lookupPriority can be true only for staged plus explicit overlap within existing streaming/leader/complete-replay eligibility",
+    "cache_proof_priority": "PASS: original full bounded LookupSemantic remains decisive after early successful headers",
+    "non_target_semantics": "PASS: initial pre-adapter skip and successful response order restored for non-target cores, nonstreaming, and live_fanout",
+    "live_fanout": "PASS: healthy producer survives leader-before-headers cancellation while a waiter remains; last-subscriber cancellation uses original lifecycle. Source and deterministic positive/negative evidence agree",
+    "early_failure_and_retry": "PASS: original complete lookup applied before error/retry, real upstream failure attribution retained; no extra speculative dispatch",
+    "winner_and_cleanup": "PASS: applied guard, single selection lock, synchronous response Close before real work release/replay and terminal lookup join",
+    "stage1": "PASS: absent notification is unknown; only actual Stage1 values consumed",
+    "budget_ttl_fences_and_scores": "PASS within M11 boundary: original lookup context, budget and complete result; no Stage1 replay or changed cache proof gates"
+  },
+  "corroborating_existing_evidence": {
+    "final_directed_log": "m11-r1-directed-02.log",
+    "top_level_passes": 51,
+    "live_fanout_subcases": 6,
+    "scope": "legacy/modular/staged each with surviving waiter completion and last waiter cancellation",
+    "negative_control_log": "m11-r1-before-negative.log",
+    "negative_control_overlay": "m11-r1-negative-overlay.json",
+    "negative_control_source": "before-m11-r1/internal/api/server.go",
+    "negative_control_observed": "legacy/waiter_completes deterministically fails with surviving waiter HTTP500/incomplete response under superseded code",
+    "evidence_hashes": {
+      "m11-directed-01.log": "a7022ae8b6ebba6509cebe0e054bec0bca448b93e419b32fe555466243aa9e6f",
+      "m11-directed-02.log": "525fa3c91b621f259c7b352fbcf04daf632d559ad9bc38ed74e43201634fbbdb",
+      "m11-directed-03.log": "ba49edd93b431767c982bd4d0be53a9453c5d076468f2b31b405d439870960ce",
+      "m11-directed-04.log": "8fd3c24020237b6ccf0be1e18156df6b5c3df1012d57dc7b94d1fdb2f9e9ddf5",
+      "m11-r1-directed-01.log": "d33df62fe32125a7b30406e8466eedcff606e43da2bc43c232e80310084d35dd",
+      "m11-r1-directed-02.log": "82969b765360dd147417f663bbd18ac6c9f9bf9e2e137206d40994889eb14e48",
+      "m11-r1-before-negative.log": "13584ce2a63e577615b76c4e5f664454f9da97893f4e3e5a3e8e1b4ea44da849",
+      "m11-r1-negative-overlay.json": "383f1428ff7ce9a682c0d3b7d056000435f3d68433c92509cc9eceb890efdf42"
+    }
+  },
+  "limitations": [
+    "Independent static review and receipt/hash verification only; reviewer did not rerun tests.",
+    "Unified race/full qualification of the revised frozen source remains root-owned and pending; prior-source green results are not inherited.",
+    "No performance result or remote-generation-stop claim follows from this PASS.",
+    "No M8/M3 implementation source was read."
+  ],
+  "recommendation": "M11-R1 is closed. Accept the revised M11 source for unified qualification; no new substantive static blocker found."
+}

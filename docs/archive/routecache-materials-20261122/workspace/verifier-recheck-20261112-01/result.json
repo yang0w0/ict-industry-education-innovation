@@ -1,0 +1,96 @@
+{
+  "at_utc": "2026-11-12T08:18:31.670805+00:00",
+  "all_checks_pass": true,
+  "checks": [
+    {
+      "name": "component",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "test",
+        "-p=1",
+        "-mod=readonly",
+        "./internal/cache",
+        "-run",
+        "^TestSemanticReuse",
+        "-count=1",
+        "-v"
+      ],
+      "exit_code": 0,
+      "seconds": 2.1620998000144027
+    },
+    {
+      "name": "independent",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "test",
+        "-p=1",
+        "-mod=readonly",
+        "-overlay",
+        "workspace/verifier-review-20261112-01\\overlay.json",
+        "./internal/cache",
+        "-run",
+        "^TestExternalVerifier",
+        "-count=1",
+        "-v"
+      ],
+      "exit_code": 0,
+      "seconds": 2.846528900001431
+    },
+    {
+      "name": "vet",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "vet",
+        "-p=1",
+        "-mod=readonly",
+        "./internal/cache"
+      ],
+      "exit_code": 0,
+      "seconds": 0.8568055999930948
+    },
+    {
+      "name": "race",
+      "command": [
+        "local-input/go.exe",
+        "test",
+        "-race",
+        "-p=1",
+        "-mod=readonly",
+        "-ldflags=-extldflags=-Wl,--disable-dynamicbase,--disable-high-entropy-va,--image-base,0x140000000",
+        "./internal/cache",
+        "-run",
+        "^TestSemanticReuse",
+        "-count=1",
+        "-v"
+      ],
+      "exit_code": 0,
+      "seconds": 8.173060100001749
+    }
+  ],
+  "counts": {
+    "component": {
+      "top_tests": 26,
+      "subtests": 105
+    },
+    "independent": {
+      "top_tests": 4,
+      "subtests": 9
+    },
+    "race": {
+      "top_tests": 26,
+      "subtests": 105
+    }
+  },
+  "source_sha256": {
+    "semantic_reuse_verifier.go": "150cd5dde11e5c511d848908a7b9a9b0dcfeb5f9bfc5a51e2be5ca2598e4e63f",
+    "semantic_reuse_verifier_http.go": "e51a42895e10e8e4a431880a1bfef4e60a29db6933f70a74d5bea8c92277349f",
+    "semantic_reuse_verifier_test.go": "65bdc0ddf15ca6cac6b9732e3285cbe839a264c96a06c7765191ecc074ae7376"
+  },
+  "source_unchanged": true,
+  "original_787_files_unchanged": true,
+  "previous_19_evidence_files_unchanged": true,
+  "real_model_used": false,
+  "production_integrated": false,
+  "L3_hit_rate_improvement_verified": false,
+  "race_scope": "Only race test image uses existing fixed-image Go/GCC compatibility flags; no production build/configuration changes."
+}

@@ -1,0 +1,203 @@
+{
+  "arms": [
+    "D",
+    "O"
+  ],
+  "capacity": {
+    "arrival_lag_max_ms": 250,
+    "arrival_lag_p99_ms": 50,
+    "backlog": {
+      "exclude_first_seconds": 10,
+      "mean_last20_minus_first20_max": "max(2,0.1*RPS)",
+      "ols_slope_max": "max(0.5,0.02*RPS)"
+    },
+    "bucket_tolerance": "max(2 requests,0.05*RPS)",
+    "consecutive_failures_to_stop": 2,
+    "extension_once_if_256_stable": [],
+    "internal_experiment_criteria_not_product_SLA": true,
+    "new_window_p99_ms_per_workunit": 35,
+    "per_second_bucket_pass_fraction": 0.95,
+    "probe_seconds": 60,
+    "reference_scope": "highest valid shortstable D point, not600s capacity confirmation",
+    "refinement": "even midpoint between last stable and first failure; no repeated cell",
+    "refinements_max_per_arm": null,
+    "refinements_max_total": 2,
+    "stable": "all planned business complete successful; no failed or undispatched",
+    "steps": [
+      12,
+      18,
+      24,
+      36,
+      48,
+      72,
+      96,
+      144,
+      192,
+      256
+    ],
+    "ttft_p99_ms": 1500
+  },
+  "configuration_differences": [
+    {
+      "G": false,
+      "G_absent": false,
+      "O": true,
+      "O_absent": false,
+      "path": "cache.enabled"
+    },
+    {
+      "G": false,
+      "G_absent": false,
+      "O": true,
+      "O_absent": false,
+      "path": "cache.l3.enabled"
+    },
+    {
+      "G": 32,
+      "G_absent": false,
+      "O": 16,
+      "O_absent": false,
+      "path": "routing.max_concurrency_per_instance"
+    },
+    {
+      "G": false,
+      "G_absent": false,
+      "O": true,
+      "O_absent": false,
+      "path": "routing.queue.enabled"
+    }
+  ],
+  "created_unix_ns": 1793501397105972000,
+  "diagnostics": {
+    "all_observer_cost_included": true,
+    "budget": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\main\\observer-budget.json",
+      "sha256": "ed85b5e7f909a221399c4ca3f7496f7da349345ef92c4e60aac00a3283930e0c"
+    },
+    "enabled": true,
+    "endpoints": [
+      "Mock /metrics",
+      "O /metrics"
+    ],
+    "interval_seconds": 1
+  },
+  "finite": {
+    "execution_manifest_sha256": "4b0a3cf3c916ada81e4e2b801da6c919f98efcbee7779deca413957485e7a83a",
+    "observer_budget_sha256": "ed85b5e7f909a221399c4ca3f7496f7da349345ef92c4e60aac00a3283930e0c",
+    "policy_sha256": "77ffd297dc9ea115c559f2b958a05ddd385c816a72d7820bb35d61b9c59c2ff4",
+    "protocol_id": "finite-ten-day-v1"
+  },
+  "fixed_low_boundary": "8/5",
+  "formal_failure_stop": "first valid performance failure cancels remaining scene rounds; never remove failed round",
+  "grades": {
+    "formal": 600,
+    "retest": 180,
+    "screen": 60
+  },
+  "legacy_protocol": {
+    "path": "workspace/extreme-load-20261101-084255-7e42\\main\\before-finite-activation-v1\\protocol.json",
+    "sha256": "d12e3838f8648756aa4de1c369760ebdbda12c9fbd9a5fc0c0a4c499024f0624"
+  },
+  "limits": "finite coverage only; missing/N/A/insufficient/failed not passed; Mock not real generating model performance",
+  "metadata_output_fix": {
+    "HTTP_started": 0,
+    "candidate_unchanged": true,
+    "current_entry_sha256": "858163717361126ac259fca20c0d223d8c7798329f4ba345374e5310408f5cf3",
+    "error": "TypeError: Object of type Decimal is not JSON serializable",
+    "failed_artifact": "main/verdict-l1-cap-01-incomplete.json",
+    "previous_entry_sha256": "cef00d35eac93a950fcb4c43fac666c70e824a3ded3f4db3f3c51d6e3630bc30",
+    "prior_protocol_sha256": "c77db880ae46f1b50f736366d473f6cbf2ac6ce2b26d73bd456bc8599d19cdaf",
+    "scope": "offline small-verdict Decimal serialization only; no runtime/load strategy change",
+    "services_started": 0
+  },
+  "metrics": {
+    "NEW": "pre-registered novel only; (last-first)/(actual units-1)",
+    "actual_concurrency": "HTTP start/end event sweep; time-weighted distribution and peak",
+    "effective_throughput": "complete success; planned TTFT<=1500ms; NEWwindow<=35 when applicable; within30s deadline",
+    "failures": "all planned retained; reject429/503,504,status0,transport,cancel,incomplete200,undispatched separate",
+    "planned_ttft": "dispatch_lag_ns + first_content_elapsed_ns",
+    "quantiles": "nearest-rank using actual registered N",
+    "ttft": "first nonempty body minus original StartedAt; original nanoseconds"
+  },
+  "optimization_pack": [
+    "L1/L2/L3 and request coalescing",
+    "v9 semantic policy",
+    "routing concurrency 32 to 16 and queue enabled"
+  ],
+  "ordinary_performance_entry_enabled": false,
+  "ports": {
+    "embedding": 48102,
+    "gateway": 48105,
+    "mock": 48104,
+    "native_proxy": 48106,
+    "qdrant_grpc": 48101,
+    "qdrant_http": 48100,
+    "reranker": 48103
+  },
+  "primary_comparison": "D/O",
+  "protocol_id": "finite-ten-day-v1",
+  "resource_revision": {
+    "candidate_changed": false,
+    "previous_protocol_sha256": "fd3f9b18c8c76fc6cc4a70d26ad671d4d14ea73263eb7133d22ac31d32755d0b",
+    "review_sha256": "5f32eec2648541735205b1c2de713b304eabbc7cd5ee3197d14b1cf8e6ec672e",
+    "scope": "only future individually approved windows; historical source identities retained",
+    "window_mutation": false
+  },
+  "roles": {
+    "D": "direct unchanged seeded Mock, no Gateway",
+    "G": "archived necessary reference/diagnostics only, not an added primary arm",
+    "O": "unchanged v9 optimized Gateway and real semantic dependencies"
+  },
+  "scenario_selection": {
+    "path": "workspace/extreme-load-20261101-084255-7e42\\a\\finite-matrix.json",
+    "sha256": "97b14b77d3616ea0080b4cd8e3bd3dcddd804f32c199937e02a2e70ab12d58ae"
+  },
+  "schema": "finite_DO_time_limited_protocol_v1",
+  "source_manifest_sha256": "053f498bc515f7364258129ed8dbbae9b723905c8a5c9f27cb757a05eecd05a8",
+  "status": "frozen_configuration_not_live_progress",
+  "stops": [
+    "source/correctness invalid",
+    "source or asset hash drift",
+    "resource gate",
+    "control/lifecycle unconfirmed",
+    "generator arrival invalid stops that arm capacity search",
+    "unexpected observation failure"
+  ],
+  "timebox": {
+    "path": "workspace/extreme-load-20261101-084255-7e42\\main\\ten-day-timebox-v1.json",
+    "sha256": "e586afd49039a1bd6f0366269daf99d3c5401b0c30d2a00c5077a3ade177fad0"
+  },
+  "unchanged": [
+    "gateway/backend transport and connection reuse",
+    "error handling",
+    "request deadline30s",
+    "native transport10s/noRetry",
+    "Mock curve and20-80units",
+    "GOMAXPROCS4",
+    "CPU semantic model threads4",
+    "raw response capture on all arms"
+  ],
+  "v9_plan_sha256": "2040feccdce940ea558edc2a018acd908e791058cd0619fdae81a3257a4467f1",
+  "v9_root": "workspace/pd31",
+  "workload": {
+    "construction": "immutable v9 prefix; only original unused grammar/arithmetic slots when expanded",
+    "data_root": "workspace/pd31\\c\\formal-data-v2",
+    "finite_case_input_manifest_required": true,
+    "formal_concurrency_limit": 4096,
+    "generator": "workspace/pd31\\c\\build_formal_data.py",
+    "main": "mixed",
+    "mixed_NEW_fraction": 0.5,
+    "output_units": "Mock work units, not real tokens",
+    "per_request_equal_output_units_not_guaranteed": true,
+    "scenarios": [
+      "mixed",
+      "miss",
+      "hot"
+    ],
+    "source_requests": 4,
+    "source_rps": 1,
+    "warmup_concurrency_limit": 128,
+    "warmup_requests": 64,
+    "warmup_rps": 12
+  }
+}

@@ -1,0 +1,46 @@
+validate_v4.py：已保存，未执行。当前仅完成语法和合成数据检查；未打开reserve rows/answers，未启动服务或负载。
+
+运行前置条件
+- root已完成V4校准并冻结selected-profile-v4.json与CALIBRATION-GATE-V4.json；ANN门槛及其他未完成校准由root先解决。
+- collection允许opt_n11000_v4或已预登记opt_n11000_v4_hnsw32。clone的import-audit必须有source_collection='opt_n11000_v4'，并保持native_points=33000、writer_sha256为冻结V4二进制；选定collection的-points.json与-import-audit.json均进入freeze。clone与原bank的全ID/payload/FP32指纹在freeze后独立复算相等。
+- EPOCH-V4-LAYOUT-AMENDMENT.json（及同名前缀的所有后续layout amendment）均SHA入freeze；实际选用的预登记可用--layout-amendment指定。尚未授权的其他collection不会自动获准。
+- --layout-selection默认v4-33k/selection.json，必须与gateway selection的collection/EF相同、ANN mean Recall@20>=.99且quality_gate_passed=true。该文件、native export和clone exact receipt均hash冻结；clone manifest的源export/import审计hash必须匹配。实际运行前后GET只读collection config与point_count，config须与layout selection完全一致且point_count=33000；不强制index/segment动态计数不变。
+- Gate字段：safety_qualified、binary_sha256、quality_file、quality_sha256、matrix_file、matrix_sha256。
+- quality保存binary_sha256及cache.semantic_l3全量计数（failures/timeouts/skips四类）。
+- 默认二进制SHA锁795cc8a33b773abe306a299838a49be1e23dd453cee65ff8873f6c14851fefe7。
+- 默认独立semantic-proof SHA锁681936d2763a51f5ac9a762ff212848b0401c57c3cc480eb50afbb189c65f5d4。
+- --source-inventory文件SHA必须精确匹配V4-SOURCE-FROZEN.json.source_inventory_sha256；默认source-v4-after.json，若freeze实际指source-after.json请显式传入。
+
+只展示意图但不读任何输入/不运行（本轮也未执行此命令）：
+& 'workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\venv\Scripts\python.exe' 'workspace/l3-retrieval-opt-20261111-01\validate_v4.py'
+
+root明确允许后执行一次（本轮未执行）：
+& 'workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\venv\Scripts\python.exe' 'workspace/l3-retrieval-opt-20261111-01\validate_v4.py' --selection selected-profile-v4.json --gate CALIBRATION-GATE-V4.json --collection opt_n11000_v4 --prefix final-v4 --reserve-dir fresh-v4 --semantic-proof fresh-v4/semantic-proof.json --run
+
+若root冻结选择_hnsw32，以上--collection必须改为opt_n11000_v4_hnsw32，并与selection.collection完全一致；本轮未执行任一命令。
+
+顺序与检查
+1. 核selection/gate/quality/matrix/V4 binary/source inventory；逐项验证冻结source文件hash。
+2. 流式hash reserve文件和manifest、semantic proof、训练anchor、native33000point文件与import manifest，以及脚本/harness/experiment/protocol；以独占x创建final-v4-settings-frozen.json。
+3. 只有freeze落盘后才parse reserve rows、proof及bank/anchors。精确要求3000heldout=2000positive+1000NEW、1000adv、100tenant/model fence、50revision fence。
+4. 校验NEW等行的已有answer/prompt SHA；不继承模板构造NEW、不静默修reserve。全2000labelled positives形成输出池，不按命中结果筛选。
+5. 使用33k实际point.question匹配旧expanded/fresh训练anchor，核stored response=anchor response、intent及scope；只有作者proven且实际bank映射成立的adv复用才可能通过。答案同值本身不作语义证明。NEW任意HIT/MERGED都失败。
+6. 运行C64选定参数4000条；另起C1 legacy/non-overlap 4000条；另起tenant/model fence100；revision case通过experiment.run(revision='opt-r2')独立配置50条。
+7. 全量ID/payload/float32 bank指纹前后必须相等；每case也记录完整bank指纹，clean gateway close后才写不可变complete receipt。C1 failures/timeouts/budget/busy/breaker_open/repeat_miss都严格0。
+8. 源码逐文件hash与全部冻结文件hash结尾复核。wrong answer、HTTP错误、NEW/fence复用及未证明adv复用分开检查。
+9. safety_qualified与target_reached独立输出；既定positive recall>=.90，C64 positive L3 p95<=100ms、p99<=200ms。C64/C1各2000条positive都必须有有限非负的请求级l3_ms（真实数值0有效；缺失/None/NaN/Inf/负值不有效），并且ALL.positive_l3_ms.n=2000且ALL.positive_l3_timing_coverage=1，否则无target资格。缺测不当0，None percentile不会被放行。未达标不改阈值，保留实测，退出码2；运行/身份/不完整证据异常退出1。
+
+resume
+完全相同命令追加--resume。仅在先前freeze完全一致、case complete receipt与result/config/started/closed/index-ready文件hash一致且关闭成功时跳过该case。
+任何已有case目录缺complete receipt均停止，不自动重跑；不要为绕开失败擅换prefix重复读/跑holdout。
+freeze、case receipt、summary、positive池及bank证据不覆盖；已存在文件只能逐字/结构相同地复核。
+
+产物
+final-v4-settings-frozen.json / holdout-manifest.json / semantic-proof-resolution.json
+final-v4-positive-queries.jsonl（全部2000条）
+final-v4-bank-before.json / bank-after.json
+final-v4-{c64,c1,fence,revision}/：原始result/config/log/start/close
+final-v4-{c64,c1,fence,revision}-complete.json
+final-v4-summary.json：每case安全核验、SLO实测与独立结论
+
+已实际运行的唯一验证：validate_v4_offline_checks.py（AST提取纯函数+合成数据，20项通过；无reserve内容读取、无harness import、无HTTP或负载）。收据validate-v4-static-checks.json。

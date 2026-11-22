@@ -1,0 +1,52 @@
+{
+  "stage": "FAILED",
+  "unix": 1794925252.259688,
+  "error": "RuntimeError('AIPerf lifecycle failure: {\"returncode\": 1, \"error\": null, \"cleanup_alive\": [], \"formal_acceptance\": \"NOT_EVALUATED\", \"elapsed_seconds\": 3.0401882780715823}')"
+}
+smoke2-launch.log {"stage": "MEASURING", "unix": 1794925248.4442759, "concurrency": 2, "role": "D", "folder": "smoke2-D", "seconds": 3}
+{"stage": "FAILED", "unix": 1794925252.259688, "error": "RuntimeError('AIPerf lifecycle failure: {\"returncode\": 1, \"error\": null, \"cleanup_alive\": [], \"formal_acceptance\": \"NOT_EVALUATED\", \"elapsed_seconds\": 3.0401882780715823}')"}
+Traceback (most recent call last):
+  File "local-input/campaign.py", line 150, in <module>
+    if __name__=='__main__':main()
+                            ^^^^^^
+  File "local-input/campaign.py", line 142, in main
+    for role in ['D','G']:run_window(2,role,'smoke2-'+role,3)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "local-input/campaign.py", line 123, in run_window
+    if result['returncode']!=0 or result['error']:raise RuntimeError('AIPerf lifecycle failure: '+json.dumps(result))
+                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: AIPerf lifecycle failure: {"returncode": 1, "error": null, "cleanup_alive": [], "formal_acceptance": "NOT_EVALUATED", "elapsed_seconds": 3.0401882780715823}
+Traceback (most recent call last):
+  File "local-input/campaign.py", line 150, in <module>
+    if __name__=='__main__':main()
+                            ^^^^^^
+  File "local-input/campaign.py", line 142, in main
+    for role in ['D','G']:run_window(2,role,'smoke2-'+role,3)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "local-input/campaign.py", line 123, in run_window
+    if result['returncode']!=0 or result['error']:raise RuntimeError('AIPerf lifecycle failure: '+json.dumps(result))
+                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: AIPerf lifecycle failure: {"returncode": 1, "error": null, "cleanup_alive": [], "formal_acceptance": "NOT_EVALUATED", "elapsed_seconds": 3.0401882780715823}
+
+smoke2-D native/stderr.log
+smoke2-D native/stdout.log           │
+│    Operation: Configure Profiling                                            │
+│    Error: CommandError                                                       │
+│    Reason: Failed to load tokenizer 'local-input/routecache-            │
+│            models/qwen36-27b-int4': HFValidationError: Repo id               │
+│            must be in the form 'repo_name' or                                │
+│            'namespace/repo_name': 'local-input/routecache-              │
+│            models/qwen36-27b-int4'. Use `repo_type` argument if              │
+│            needed.                                                           │
+│                                                                              │
+│ • Service: system_controller                                                 │
+│    Operation: Starting                                                       │
+│    Error: HookError                                                          │
+│    Reason: HookError("SystemController._start_services: Failed to perform    │
+│            operation 'Configure Profiling'")                                 │
+│    Cause: LifecycleOperationError("Failed to perform operation 'Configure    │
+│            Profiling'")                                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+Log File:
+local-input/artifact
+s/logs/aiperf.log

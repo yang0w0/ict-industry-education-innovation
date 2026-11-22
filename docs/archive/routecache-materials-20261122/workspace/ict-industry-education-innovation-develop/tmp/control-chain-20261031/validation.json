@@ -1,0 +1,395 @@
+{
+  "version": "0.1.1",
+  "commit": "ad596493cc9cd3300fc58230fc8cf911d55eb20c",
+  "author": "ch15-55 <contact@example.invalid>",
+  "committer": "ch15-55 <contact@example.invalid>",
+  "remotes": {
+    "origin/noooow": "ad596493cc9cd3300fc58230fc8cf911d55eb20c",
+    "semantic-cache/main": "ad596493cc9cd3300fc58230fc8cf911d55eb20c"
+  },
+  "push_exit_codes": [
+    0,
+    0
+  ],
+  "post_push_query_exit_codes": [
+    0,
+    0
+  ],
+  "build": {
+    "command": "go build -ldflags \"-X main.sourceRevision=ad596493cc9cd3300fc58230fc8cf911d55eb20c\" -o tmp/control-chain-20261031/loadgen.exe ./tools/loadgen",
+    "exit_code": 0,
+    "sha256": "8ec5356725d0933b68590bdaa5dc453f30263810869d2ed939365c13c5244b4c",
+    "source_revision": "ad596493cc9cd3300fc58230fc8cf911d55eb20c",
+    "vcs_modified": true,
+    "dirty_reason": "pre-existing shared working changes preserved; M14 source matched committed index before ownership handoff"
+  },
+  "validation": [
+    {
+      "command": "go test ./tools/loadgen -count=1 -timeout=90s",
+      "exit_code": 0
+    },
+    {
+      "command": "go test ./... -count=1 -timeout=120s",
+      "exit_code": 0
+    },
+    {
+      "command": "go build ./...",
+      "exit_code": 0
+    },
+    {
+      "command": "go vet ./tools/loadgen",
+      "exit_code": 0
+    },
+    {
+      "command": "go run ./tools/structurecheck -root <absolute-repo-root>",
+      "exit_code": 0
+    },
+    {
+      "command": "python -m unittest discover -s tests/l3-acceptance -p test_semantic_perf.py -v",
+      "exit_code": 0,
+      "tests": 9
+    },
+    {
+      "command": "python -m unittest discover -s tests/l3-acceptance -p test_client_control.py -v",
+      "exit_code": 0,
+      "tests": 8,
+      "stage": "before separate reader-failure unit was added; A-F used built executable"
+    },
+    {
+      "command": "python -m unittest discover -s tests/l3-acceptance -p test_client_control.py -k RunnerFailureTests -v",
+      "exit_code": 0,
+      "tests": 3
+    },
+    {
+      "command": "python tmp/control-chain-20261031/verify_staged.py",
+      "exit_code": 0,
+      "stage": "final commit binary and committed runner F"
+    },
+    {
+      "command": "go test -race ./tools/loadgen -run TestControl -count=1 -timeout=30s",
+      "exit_code": 1,
+      "internal_exit": "0xc0000139",
+      "result": "runtime launch failed; no race result"
+    },
+    {
+      "command": "tests/run-all.ps1",
+      "result": "not run: requires real gateway/Mock services outside the small-backend-only scope"
+    }
+  ],
+  "scenarios": [
+    {
+      "scenario": "test_a_normal_and_default_path",
+      "planned": 6,
+      "not_dispatched": 0,
+      "granted": 6,
+      "terminals": {
+        "success": 6
+      },
+      "granted_after_stop": 0,
+      "drain_limit_ms": 1000.0,
+      "drain_actual_ms": 0.0,
+      "exit_code": 0,
+      "outputs_flushed": true,
+      "backend_observation": {
+        "client_finalized": true,
+        "runner_collected": true,
+        "outputs_flushed": true,
+        "csv_rows": 6,
+        "live_rows": 6,
+        "planned": 6,
+        "active_at_stop": 0,
+        "received": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      "collected_before_service_stop": true
+    },
+    {
+      "scenario": "test_b_stop_preserves_inflight",
+      "planned": 10,
+      "not_dispatched": 8,
+      "granted": 2,
+      "terminals": {
+        "success": 2
+      },
+      "granted_after_stop": 0,
+      "drain_limit_ms": 1000.0,
+      "drain_actual_ms": 27.2587,
+      "exit_code": 2,
+      "outputs_flushed": true,
+      "backend_observation": {
+        "client_finalized": true,
+        "runner_collected": true,
+        "outputs_flushed": true,
+        "csv_rows": 10,
+        "live_rows": 10,
+        "planned": 10,
+        "active_at_stop": 0,
+        "received": [
+          2,
+          1
+        ]
+      },
+      "collected_before_service_stop": true
+    },
+    {
+      "scenario": "test_c_drain_deadline",
+      "planned": 8,
+      "not_dispatched": 7,
+      "granted": 1,
+      "terminals": {
+        "drain_cancelled": 1
+      },
+      "granted_after_stop": 0,
+      "drain_limit_ms": 120.0,
+      "drain_actual_ms": 120.9303,
+      "exit_code": 3,
+      "outputs_flushed": true,
+      "backend_observation": {
+        "client_finalized": true,
+        "runner_collected": true,
+        "outputs_flushed": true,
+        "csv_rows": 8,
+        "live_rows": 8,
+        "planned": 8,
+        "active_at_stop": 0,
+        "received": [
+          1
+        ]
+      },
+      "collected_before_service_stop": true
+    },
+    {
+      "scenario": "test_d_repeated_stop",
+      "planned": 8,
+      "not_dispatched": 7,
+      "granted": 1,
+      "terminals": {
+        "success": 1
+      },
+      "granted_after_stop": 0,
+      "drain_limit_ms": 1000.0,
+      "drain_actual_ms": 27.035,
+      "exit_code": 2,
+      "outputs_flushed": true,
+      "backend_observation": {
+        "client_finalized": true,
+        "runner_collected": true,
+        "outputs_flushed": true,
+        "csv_rows": 8,
+        "live_rows": 8,
+        "planned": 8,
+        "active_at_stop": 0,
+        "received": [
+          1
+        ]
+      },
+      "collected_before_service_stop": true
+    },
+    {
+      "scenario": "test_e_original_failures_with_abort",
+      "planned": 6,
+      "not_dispatched": 2,
+      "granted": 4,
+      "terminals": {
+        "http_200_incomplete": 1,
+        "http_error": 1,
+        "success": 1,
+        "transport_failure": 1
+      },
+      "granted_after_stop": 0,
+      "drain_limit_ms": 1000.0,
+      "drain_actual_ms": 20.4969,
+      "exit_code": 2,
+      "outputs_flushed": true,
+      "backend_observation": {
+        "client_finalized": true,
+        "runner_collected": true,
+        "outputs_flushed": true,
+        "csv_rows": 6,
+        "live_rows": 6,
+        "planned": 6,
+        "active_at_stop": 0,
+        "received": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "collected_before_service_stop": true
+    },
+    {
+      "scenario": "test_f_runner_simulated_budget",
+      "planned": 10,
+      "not_dispatched": 8,
+      "granted": 2,
+      "terminals": {
+        "success": 2
+      },
+      "granted_after_stop": 0,
+      "drain_limit_ms": 1000.0,
+      "drain_actual_ms": 18.1802,
+      "exit_code": 2,
+      "outputs_flushed": true,
+      "backend_observation": {
+        "client_finalized": true,
+        "runner_collected": true,
+        "outputs_flushed": true,
+        "csv_rows": 10,
+        "live_rows": 10,
+        "planned": 10,
+        "active_at_stop": 0,
+        "received": [
+          1,
+          2
+        ]
+      },
+      "collected_before_service_stop": true
+    }
+  ],
+  "final_binary_f": {
+    "outcome": "aborted",
+    "control_accepted": true,
+    "performance_valid": false,
+    "client_finished": true,
+    "forced": false,
+    "fallback_used": false,
+    "evidence_may_be_missing": false,
+    "child_returncode": 2,
+    "errors": [],
+    "client": {
+      "schema": "loadgen_control_v1",
+      "pid": 29440,
+      "clock": "loadgen process: UTC wall clock plus monotonic elapsed from controller creation",
+      "state": "FINALIZED",
+      "outcome": "aborted",
+      "stop_reason": "simulated_budget",
+      "stop_requested": {
+        "wall_utc": "2026-10-30T16:25:30.7174268Z",
+        "elapsed_ns": 28669300
+      },
+      "stop_acknowledged": {
+        "wall_utc": "2026-10-30T16:25:30.7174268Z",
+        "elapsed_ns": 28669300
+      },
+      "last_dispatch": {
+        "wall_utc": "2026-10-30T16:25:30.7104393Z",
+        "elapsed_ns": 21681800
+      },
+      "drain_started": {
+        "wall_utc": "2026-10-30T16:25:30.7174268Z",
+        "elapsed_ns": 28669300
+      },
+      "drain_deadline": {
+        "wall_utc": "2026-10-30T16:25:31.7174268Z",
+        "elapsed_ns": 1028669300
+      },
+      "drain_finished": {
+        "wall_utc": "2026-10-30T16:25:30.7595851Z",
+        "elapsed_ns": 70827600
+      },
+      "outputs_completed": {
+        "wall_utc": "2026-10-30T16:25:30.7623435Z",
+        "elapsed_ns": 73586000
+      },
+      "finalized": {
+        "wall_utc": "2026-10-30T16:25:30.7623435Z",
+        "elapsed_ns": 73586000
+      },
+      "drain_limit_ns": 1000000000,
+      "drain_timed_out": false,
+      "planned": 10,
+      "not_dispatched": 8,
+      "granted": 2,
+      "granted_at_stop": 2,
+      "granted_after_stop": 0,
+      "terminal_count": 2,
+      "terminals": {
+        "success": 2
+      },
+      "transport_failures": {},
+      "accounting_complete": true,
+      "outputs_flushed": true,
+      "control_accepted": true,
+      "performance_valid": false,
+      "errors": []
+    },
+    "journal": [
+      {
+        "event": "BUDGET_TRIGGER",
+        "wall_unix_ns": 1793377530716213700,
+        "monotonic_ns": 58675495348500,
+        "clock": "runner process",
+        "pid": 45744,
+        "trigger": {
+          "reason": "simulated_budget",
+          "sample": {
+            "observed_bytes": 17,
+            "test_limit_bytes": 16,
+            "source": "fixture_test_event"
+          },
+          "test_event": true,
+          "wall_unix_ns": 1793377530714338400,
+          "monotonic_ns": 58675493472900,
+          "clock": "runner process",
+          "pid": 45744
+        }
+      },
+      {
+        "event": "STOP_REQUESTED",
+        "wall_unix_ns": 1793377530716980600,
+        "monotonic_ns": 58675496115200,
+        "clock": "runner process",
+        "pid": 45744,
+        "reason": "simulated_budget"
+      },
+      {
+        "event": "STOP_ACKNOWLEDGED",
+        "wall_unix_ns": 1793377530717621800,
+        "monotonic_ns": 58675496756200,
+        "clock": "runner process",
+        "pid": 45744,
+        "client_ack": {
+          "wall_utc": "2026-10-30T16:25:30.7174268Z",
+          "elapsed_ns": 28669300
+        },
+        "granted": 2
+      },
+      {
+        "event": "CLIENT_COLLECTED",
+        "wall_unix_ns": 1793377530796745900,
+        "monotonic_ns": 58675575880800,
+        "clock": "runner process",
+        "pid": 45744,
+        "control_accepted": true,
+        "returncode": 2
+      }
+    ]
+  },
+  "known_unclosed_edges": [
+    {
+      "issue": "external stop reason normal_completion may be mistaken for internal normal completion",
+      "evidence": "source-review inference and independent review; not reproduced in this run"
+    },
+    {
+      "issue": "runner does not independently validate every success row against HTTP 200, completeness, and output validity",
+      "evidence": "source review; separate acceptance task owns follow-up"
+    }
+  ],
+  "overall_acceptance": "not fully closed; six measured scenarios passed but two reviewed edges remain",
+  "performance_replay": "disabled; independent 512 MiB storage qualification remains unresolved",
+  "services": "all this run test backends closed; no L3/Qdrant or shared services started/stopped",
+  "preserved": "pre-existing working changes and unknown files not committed; shared source ownership handed off after release"
+}

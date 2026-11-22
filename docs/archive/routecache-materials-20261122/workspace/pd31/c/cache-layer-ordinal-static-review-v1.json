@@ -1,0 +1,52 @@
+{
+  "schema": "pd31_C_cache_layer_ordinal_static_review_v1",
+  "created_unix_ns": 1793457461833000000,
+  "producer_freeze": {
+    "path": "workspace/pd31/b/cache-layer-ordinal-fix-freeze-v1.json",
+    "bytes": 2594,
+    "sha256": "195085418b97b2cea378c59fcd1bce8c78845a5cdde126c81cefd7ea059c7429"
+  },
+  "files": [
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic.go",
+      "bytes": 161565,
+      "sha256": "fe3a25a3862b4d3f8e8525e8fe3b815950122df30f5793ae72213eda8299c55d"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\docs\\interfaces\\cache.md",
+      "bytes": 158849,
+      "sha256": "d95cfce03c5d16dd6728494e1fa35c74a2ce46fbfe01a10d75c53597a9a82607"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_cache_layer_test.go",
+      "bytes": 4941,
+      "sha256": "b6f55c758d781d40ea2ebc414b3cddf5b43b6d798350fee42166f1bf892757c0"
+    }
+  ],
+  "independent_old_semantic_source_restore_sha256": "83fc4666a148a2852027a5f7276c61d48a78e98728f062269ead1f58205fe28e",
+  "production_change_limited_to_two_declarations_and_adjacent_comment": true,
+  "review_findings": [
+    "slotLevelRE adds 层 beside 级 only for existing 第一至第四 ordinal forms; no capture groups introduced",
+    "slotLayerLevelTerm adds 第一层至第四层 canonical l1-l4; original 第X级 mapping unchanged",
+    "Existing scanner calls addLayer for prefixed ordinals; existing numeral levelSpans now omits same ordinals from quantity/unit extraction",
+    "Unprefixed X级 and 两道 stay tier slots; existing layer order/directional missing rule functions are unchanged",
+    "Five tests statically cover l1-l4 aliases, cross-layer conflict, directional omissions, tier/order preservation, exact failed pair and Lookup alias retention",
+    "Exact original failed S1/S4 pair is embedded unchanged, negative Lookup expects slot_conflict/Stage1DefiniteMiss before vector/embed/rerank"
+  ],
+  "new_top_level_test_names": [
+    "TestSemanticCacheLayerOrdinalAliases",
+    "TestSemanticCacheLayerOrdinalConflicts",
+    "TestSemanticCacheLayerOrdinalKeepsTierAndOrder",
+    "TestSemanticLookupRejectsOrdinalCacheLayerWrongReuse",
+    "TestSemanticLookupAcceptsOrdinalCacheLayerAliases"
+  ],
+  "no_remaining_static_blocker": true,
+  "tests_builds_processes_services_HTTP_executed_by_C": 0,
+  "actual_test_results_not_claimed": true,
+  "scope_limit": "Syntax aliases only; no generic TTL-versus-capacity property or same-layer meaning guard added",
+  "old_wrong_reuse_face_preserved": {
+    "path": "workspace/pd31\\c\\pdw1-definite-wrong-reuse-review-v1.json",
+    "bytes": 6894,
+    "sha256": "866fc9864f3086c9016e0baadf9e84da25e4f335ce91b1028b7e23569e23a231"
+  }
+}

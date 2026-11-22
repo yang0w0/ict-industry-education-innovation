@@ -1,0 +1,115 @@
+{
+ "schema": "goal_completion_audit_v1",
+ "created_unix_ns": 1793538263000000000,
+ "created_local": "2026-11-01T19:24:23+08:00",
+ "objective_restated": [
+  "Within the original frozen matrix, time, candidate and resource limits",
+  "verify the same candidate achieves TTFT P99 reduction >= 50 percent under every mandatory non-extremely-low load condition",
+  "and Mock work-unit NEW-window P99 improvement >= 30 percent",
+  "and passes correctness, source, capacity, resource and lifecycle engineering checks"
+ ],
+ "verdict": "NOT_ACHIEVED_BLOCKED_STRUCTURAL",
+ "completion_claimed": false,
+ "checklist": [
+  {
+   "id": "C1",
+   "requirement": "within frozen matrix/time/candidate/resource limits",
+   "status": "PASS",
+   "evidence": [
+    "a/finite-matrix.json sha256 97b14b77d3616ea0080b4cd8e3bd3dcddd804f32c199937e02a2e70ab12d58ae",
+    "main/finite-policy.json sha256 77ffd297dc9ea115c559f2b958a05ddd385c816a72d7820bb35d61b9c59c2ff4",
+    "no load this round; 4380/86400 pure load seconds; deadline 2026-11-11T09:59:26+08:00 not reached"
+   ]
+  },
+  {
+   "id": "C2",
+   "requirement": "same candidate paired D/O",
+   "status": "PASS",
+   "evidence": [
+    "l3-low D and O plans bind candidate sha256 39399ed8a187e832ba02370590f1d4d2df7873ac7632bf5a5447cc269f82d033",
+    "same seed 2026110121, same workload manifest 357b4416951e2d720b501ab392cb67163150813904fed63ce41e99d296d08f53, same protocol and finite policy",
+    "a-l3low-raw-recheck-v1.json sha256 35fbd34eb4572a9ae178fcbe2bc9a6acaf11f2d09ec14737a7bbf92a234da0ca"
+   ]
+  },
+  {
+   "id": "C3",
+   "requirement": "TTFT P99 reduction >= 50 percent in every mandatory non-extremely-low condition",
+   "status": "FAIL",
+   "evidence": [
+    "main/l3-low-round-stop.json sha256 3a6079c813dd68e5148921578ce304fb037719a44d0b54398c56bfb862170e1f: valid formal round, target_pass false, failure retained",
+    "raw recomputation: D P99 282.7978 ms, O P99 311.4907 ms, improvement -10.146 percent; threshold 141.3989 ms; 674 O rows above it",
+    "frozen rule: strictly below 1.6 RPS is extremely low; 8/5 is the lowest mandatory point and cannot be moved for O benefit",
+    "rounds 2-3 canceled by formal_sequential_stop; not retried"
+   ]
+  },
+  {
+   "id": "C3a",
+   "requirement": "candidate-side headroom in the failing novel population",
+   "status": "FAIL_UNATTAINABLE",
+   "evidence": [
+    "a-l3low-novel-tail-v1.json sha256 baba171efd131b53c0b574389fd1b240908393c8cd73682d5cb67583685388d0",
+    "0 of 480 novel requests are at or below 141.3989 ms; novel minimum is 186.5461 ms",
+    "O novel candidate-controllable overhead: median 0.4289 ms, P99 1.1882 ms, max 9.1885 ms; zero rows above 10 ms",
+    "zeroing all dispatch lag moves novel P99 only from 193.4519 to 192.7605 ms, still 51.36 ms above target",
+    "novel time-to-first-byte floor is 120.6025 ms and content-after-byte is 66-81 ms in the slowest ten; both are frozen-Mock time"
+   ]
+  },
+  {
+   "id": "C4",
+   "requirement": "Mock work-unit NEW-window P99 improvement >= 30 percent",
+   "status": "PARTIAL",
+   "evidence": [
+    "at the executed l3-low scene NEW improvement is +31.566 percent (1441432824919441/4566453877551020)",
+    "not established across all mandatory conditions because the TTFT failure stopped the remaining rounds",
+    "this metric is a Mock work unit, not real model tokens or TPOT"
+   ]
+  },
+  {
+   "id": "C5",
+   "requirement": "correctness/source/capacity/resource/lifecycle engineering checks",
+   "status": "MIXED",
+   "evidence": [
+    "static engineering review PASS (c-cov05-engineering-final-review.json sha256 71c5e7bd9acf6e3df0cf6772a122d80b865dd4675cfe252a6488396c6ffc2017); scope limited to static review and does not authorize workload",
+    "cov-05 O exact-window resource prediction PASS conditional (a-cov05-o-exact-window-v2.json sha256 fe4c9f6dcf4828117ae78e7a5345d2c3316eac0b15149f9698e34d6e79b2cd4c; C review sha256 ffe822dd6b55c25fadb6587e5a3970c8829f1bf20f44b11b5fa01ac76fd85e34); not installed or signed",
+    "capacity is not a pass: G boundary runs retain 503 responses at 18/24 RPS; escalation stop recorded",
+    "Qdrant binary provenance is member-matched, not source-reproducible"
+   ]
+  },
+  {
+   "id": "C6",
+   "requirement": "do not lower or bypass gates",
+   "status": "PASS",
+   "evidence": [
+    "8 MiB per-decoded-entity gate unchanged at 8388608",
+    "TTFT threshold unchanged at 141.3989 ms; no safety multiplier removed; no retry to pass"
+   ]
+  },
+  {
+   "id": "C7",
+   "requirement": "budget and deadline",
+   "status": "PASS_WITHIN",
+   "evidence": [
+    "4380 of 86400 load seconds charged; 0 diagnostic seconds used",
+    "deadline 2026-11-11T09:59:26+08:00; complete candidates: candidate-1 only, under the limit of 3"
+   ]
+  }
+ ],
+ "decisive_finding": "The mandatory 1.6 RPS scene cannot pass with any candidate that preserves the frozen Mock and output composition. All 480 novel requests are slower than the 141.3989 ms target (minimum 186.5461 ms), the fasted-possible scheduling change is under 1 ms, and the observed rewrite-zero P99 floor is 192.8223 ms. A 50 percent pass would require D P99 >= 385.6446 ms against an observed maximum of 334.6363 ms.",
+ "excluded_paths": [
+  "candidate-2 isolated overlay: does not touch the request path; B/C receipts bind this conclusion",
+  "cov-06: 96 formal NEW below the 100 sample gate, so it cannot yield a performance pass",
+  "cov-05 O: resource model passes, but execution needs a genuine controller Ed25519 approval plus installed growth model and review, all outside this round's whitelist",
+  "retrying or reseeding l3-low: prohibited; failed round retained",
+  "raising the 8 MiB gate or lowering thresholds: prohibited"
+ ],
+ "minimum_external_inputs": [
+  "root decision on the exact-1.6 (8/5) endpoint/target semantics, or explicit acceptance that the frozen-matrix target is unattainable",
+  "if cov-05 O execution is still wanted: genuine C Ed25519 controller approval plus installation of main/growth-budget-v2-f1-l1-cov-05-r1-o.json and c/growth-budget-review-v2-f1-l1-cov-05-r1-o.json"
+ ],
+ "non_claims": [
+  "does not claim real-model or real-hardware performance",
+  "does not claim the objective passed on any subset",
+  "does not authorize workload",
+  "descriptive of the frozen Mock/newest population only"
+ ]
+}

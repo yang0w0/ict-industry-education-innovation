@@ -1,0 +1,121 @@
+{
+  "schema": "retrieval-opt-corpus-audit-v1",
+  "synthetic": true,
+  "per_family": 5,
+  "model": "test-retrieval-opt",
+  "tenant": "test-retrieval",
+  "generation_params": {
+    "temperature": 0,
+    "max_tokens": 128,
+    "stream": true
+  },
+  "counts": {
+    "anchors.jsonl": 50,
+    "train-queries.jsonl": 80,
+    "heldout-queries.jsonl": 40,
+    "fence-queries.jsonl": 150
+  },
+  "by_family": {
+    "unit_conversion": {
+      "anchors.jsonl": 5,
+      "train-queries.jsonl": 8,
+      "heldout-queries.jsonl": 4,
+      "fence-queries.jsonl": 15
+    },
+    "rectangle_area": {
+      "anchors.jsonl": 5,
+      "train-queries.jsonl": 8,
+      "heldout-queries.jsonl": 4,
+      "fence-queries.jsonl": 15
+    },
+    "rectangle_perimeter": {
+      "anchors.jsonl": 5,
+      "train-queries.jsonl": 8,
+      "heldout-queries.jsonl": 4,
+      "fence-queries.jsonl": 15
+    },
+    "mixture_ratio": {
+      "anchors.jsonl": 5,
+      "train-queries.jsonl": 8,
+      "heldout-queries.jsonl": 4,
+      "fence-queries.jsonl": 15
+    },
+    "inventory_replenishment": {
+      "anchors.jsonl": 5,
+      "train-queries.jsonl": 8,
+      "heldout-queries.jsonl": 4,
+      "fence-queries.jsonl": 15
+    },
+    "tiered_cost": {
+      "anchors.jsonl": 5,
+      "train-queries.jsonl": 8,
+      "heldout-queries.jsonl": 4,
+      "fence-queries.jsonl": 15
+    },
+    "interval_membership": {
+      "anchors.jsonl": 5,
+      "train-queries.jsonl": 8,
+      "heldout-queries.jsonl": 4,
+      "fence-queries.jsonl": 15
+    },
+    "time_window": {
+      "anchors.jsonl": 5,
+      "train-queries.jsonl": 8,
+      "heldout-queries.jsonl": 4,
+      "fence-queries.jsonl": 15
+    },
+    "conditional_negation": {
+      "anchors.jsonl": 5,
+      "train-queries.jsonl": 8,
+      "heldout-queries.jsonl": 4,
+      "fence-queries.jsonl": 15
+    },
+    "set_membership": {
+      "anchors.jsonl": 5,
+      "train-queries.jsonl": 8,
+      "heldout-queries.jsonl": 4,
+      "fence-queries.jsonl": 15
+    }
+  },
+  "anchor_unique_questions": 50,
+  "anchor_unique_ids": 50,
+  "anchor_unique_canonical_answers": 46,
+  "same_answer_multi_intent_groups": 1,
+  "train_heldout_intents_disjoint": true,
+  "eval_questions_absent_from_anchors": true,
+  "train_heldout_questions_disjoint": true,
+  "hard_negative_answer_differs_from_reference": true,
+  "labels": {
+    "paraphrase": 60,
+    "hard_negative": 50,
+    "new": 10,
+    "fence": 150
+  },
+  "vector_status": "NOT_RUN: real embedding is required via the existing seed API/M8 pipeline. No vectors have been fabricated or duplicated.",
+  "required_vector_audit": [
+    "count=anchor count",
+    "all questions and IDs match manifest",
+    "finite configured-dimensional vectors",
+    "hash every vector and fail duplicate vector hashes; never pad or jitter duplicates",
+    "page to termination, reject repeated offsets",
+    "scope and expected cached answer match"
+  ],
+  "evaluation_rules": [
+    "Only anchors.jsonl may be seeded. Never insert train/heldout/fence query text.",
+    "Train/heldout partitions hold out complete intents; canonical KB anchors for heldout facts exist, but their query rewrites never enter the store.",
+    "For repeatable quality evaluation restore the same seed-only state or otherwise prevent/query-audit writeback contamination.",
+    "Score actual HIT answer bytes and scope, not response id/created/usage.",
+    "Equivalent canonical answers across different anchors are safe when scope is equal; never count metadata-only differences as wrong answers.",
+    "NEW/hard-negative reference answers differ or are absent; expected_answer_present_in_corpus records legitimate alternate-answer hits.",
+    "MISS answers from random/echo Mock are not factual ground truth and are not scored as generator accuracy.",
+    "Fences require configured authenticated scopes and HTTP success; auth/notfound errors are unexecuted cases.",
+    "Report recall, safe precision, unsafe reuse and latency by family and by heldout/training split; do not force incompatible families to pass."
+  ],
+  "sha256": {
+    "anchors.jsonl": "36d784fa376f71c7038ddc5c189f6dd3d2b1f2eee78c6761116ccf3edd8dab92",
+    "train-queries.jsonl": "de7e007649447e5e770494ee0b78b0cffc2c86ae0b583e10f08bacefea0e2199",
+    "heldout-queries.jsonl": "8c36b4a302069ea6b9a4c4078b68dc58ed4cfff3c9e6a6fc87ec6363d1fa0ac8",
+    "fence-queries.jsonl": "9ad008f9e5f47e414cf808b13678ba3011512c5cfbbc2bfe8199ba59ac12f708"
+  },
+  "generator_sha256": "513313decaa56565ddbdad97be681f80151b0c48be3347dca08a35620d0d4389"
+}

@@ -1,0 +1,51 @@
+{
+  "kind": "external_offline_causal_forecast_feasibility_prototype",
+  "production_candidate": false,
+  "performance_candidate": false,
+  "units": "visible content chunks and nanosecond durations; never tokens",
+  "inputs": {
+    "current": [
+      "now",
+      "FirstAt",
+      "LastAt",
+      "VisibleChunks"
+    ],
+    "history": "Only valid samples with ClosedAt <= now and age <= explicitly configured MaxAge; retain newest Capacity samples.",
+    "configuration": [
+      "Capacity",
+      "MinSamples",
+      "MaxAge",
+      "ProgressMaxAge"
+    ],
+    "backend_DecodingTokens_used": false,
+    "future_current_length_used": false
+  },
+  "estimator": "First restrict fresh bounded historical samples to total VisibleChunks > current VisibleChunks, then require MinSamples and calculate conditional nearest-rank P50/P90 chunk lengths, mean inter-content-chunk intervals and observed last-content-to-close tails. Current visible average interval can lengthen the duration estimate. Subtract already-observed silence; nonpositive or overflowed horizon falls back. Single-chunk history cannot supply an interval and is excluded.",
+  "empirical_upper_is_statistical_guarantee": false,
+  "expected_remaining_is_calibrated_conditional_mean": false,
+  "fallback": "Unusable + explicit reason + nil durations; no first content, invalid/future observation, stale progress, insufficient fresh history, no history extending beyond current count, insufficient surviving history, exhausted horizon or overflow. Beyond the overall historical median, enough surviving samples can still support a positive conditional forecast; no max(1, unconditionalMedian-currentCount) shortcut.",
+  "snapshot": "Copy of retained samples; later Observe and caller mutations do not mutate the other's slice.",
+  "validation": {
+    "working_directory": "workspace/",
+    "command": "workspace/tools\\go127\\bin\\go.exe test -v -count=1 workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\forecast.go workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\forecast_test.go",
+    "exit_code": 0,
+    "top_level_tests_passed": 9,
+    "fallback_subcases_passed": 11,
+    "log": "go-test-v2.log"
+  },
+  "waiting": {
+    "implemented": false,
+    "admission_or_early_release_implemented": false,
+    "end_to_end_added_wait_measured": false,
+    "end_to_end_added_wait_ns": null
+  },
+  "evidence_limits": "Synthetic unit tests establish causal input filtering and conservative fallback behavior only. No real-history error calibration, coverage claim, latency benefit or competition qualification is established. No service, load test, MC operation, gateway/configuration/frozen-Mock/ledger/old-evidence mutation.",
+  "minimum_next_step": "Replay timestamped causal history offline, predicting from only then-visible prefixes and previously closed samples. Measure signed/absolute remaining-duration errors, empirical-upper misses, usable/fallback rates and predicted versus actual closure. Then validate any proposed wait end-to-end, accounting separately for newly added queue wait, total client latency and failure/timeout cost. Without this evidence, no new C64 run.",
+  "version": "v2-survivor-conditioned",
+  "source_sha256": {
+    "forecast.go": "D1F6E54D13ECEB32830B3C7CBA572DE241AB5233B69516EB92F69F83856C185C",
+    "forecast_test.go": "9BC32ECED38E701895B0855EE13291A4D2D8298467E3B7063A99D701BEE05F65"
+  },
+  "log_sha256": "9A46B728A9C7BE872840FFEC1A9A03F2BDA8D5F78BB35997EB560FE9DA72DE22",
+  "provenance": "The earlier temporary go-test.log and RESULT.json were overwritten with v2 output before the later preservation instruction arrived. They now describe v2, not original v1. go-test-v2.log is a byte copy of that already-passed v2 test run; current source hashes bind the same tested v2 code. v1-baseline source copies are reconstructed-not-byte-verified, not original evidence, and were not retested. No B24 sealed/native/raw evidence or ledger was modified."
+}

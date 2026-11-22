@@ -1,0 +1,111 @@
+{
+  "status": "PREPARED_ONLY_NO_TICKET_NOT_RUN",
+  "source_archive_sha256": "2ad1e77f4defb4d18b8f7365885acf3c5ae457fb45b1d826d0bbbdfef17709d0",
+  "binary_sha256": "c439f485d1c7f8e7a272d823cffcf694f4ced6b7aaf8f2bc1d477f2702d01cf7",
+  "owner": "lifecycle-goal-20261113-exclusive",
+  "query_memo": {
+    "enabled": true,
+    "capacity": 1024,
+    "max_bytes": 16777216,
+    "hit_ttl_ms": 500,
+    "miss_ttl_ms": 100
+  },
+  "frozen_controls": {
+    "guard-only": {
+      "path": "native-plan-v13-891-01/controls/guard-only-base.json",
+      "sha256": "91a5d4773356583b3afd25de3d278fe2c536875df388dbbcb40c5e6c4c3d300c"
+    },
+    "Gref": {
+      "path": "native-plan-v13-891-01/controls/Gref-base.json",
+      "sha256": "29a0d0f7caed5ec9b3686707636201de698e5d751b87aee78092a57b79a0c52e"
+    }
+  },
+  "effective_configs": {
+    "guard-only": {
+      "path": "native-plan-v13-891-01/controls/guard-only.json",
+      "sha256": "91a5d4773356583b3afd25de3d278fe2c536875df388dbbcb40c5e6c4c3d300c"
+    },
+    "memo-only": {
+      "path": "native-plan-v13-891-01/controls/memo-only.json",
+      "sha256": "53dc1ed25e7e9dd303c51d3f28444ec249e87817c483dbe6bf9038a0ec27b2c7"
+    },
+    "Gref": {
+      "path": "native-plan-v13-891-01/controls/Gref.json",
+      "sha256": "29a0d0f7caed5ec9b3686707636201de698e5d751b87aee78092a57b79a0c52e"
+    },
+    "Gref-memo": {
+      "path": "native-plan-v13-891-01/controls/Gref-memo.json",
+      "sha256": "0800a9182ddb5ed60dc9b308a6f72e475aba822a28f390703f3d6a55ad45fddc"
+    }
+  },
+  "parent_control_manifest_sha256": "e75533890916765089b6010a151641fad37eab75bf42f5b1d18f362406b9db25",
+  "phases": {
+    "pilot2": {
+      "order": [
+        "guard-only",
+        "memo-only"
+      ],
+      "purpose": "Minimum opportunity/health/cost diagnosis only; not stable gain",
+      "dispatch_seconds_per_arm": 60,
+      "concurrency": 32
+    },
+    "gref2": {
+      "order": [
+        "Gref-memo",
+        "Gref"
+      ],
+      "purpose": "Separate optional combination diagnosis, separate ticket",
+      "dispatch_seconds_per_arm": 60,
+      "concurrency": 32
+    }
+  },
+  "runtime_ports": [
+    28090,
+    28181,
+    28182,
+    28333,
+    28334,
+    29111,
+    29112,
+    29113,
+    29114,
+    29115
+  ],
+  "original_pool_unchanged": true,
+  "resource_scope": "RPC lookup/background actual client attempts; service CPU by role and load-window bounds per successful business request; remote lane CPU UNKNOWN; zero replay TPOT preserved",
+  "identifiability": "Original raw-payload grouping/revisit is descriptive only, not actual Go key identity. Actual Go-key/time trace UNKNOWN if891 does not emit it; probe and invalidation counters are real observations. Zero visible repeated requests or zero hits cannot separate exact-cache filtering, TTL, capacity, ineligibility and global invalidation.",
+  "pilot_claim_limits": {
+    "may_reject_enablement": true,
+    "may_observe_local_reuse_or_cost": true,
+    "may_confirm_repeatable_CPU_P99_gain": false,
+    "may_confirm_formal_40_30": false,
+    "confirmation": "Three independent reversed pairs per comparison, exact source/config, correctness/health/resource evidence. No opportunities does not refute all workloads."
+  },
+  "success_denominators": {
+    "CPU": "successful complete business HTTP/SSE requests in the measured load window; retrieval-service set gateway/Qdrant/embedding/reranker/judge explicitly named; not LookupSemantic probes or successful RPCs",
+    "RPC": "actual lookup/background client-attempt deltas / same successful business-request count; failed/canceled attempts included; warm excluded by before snapshot, tail separately UNKNOWN if absent",
+    "memo": "positive+negative successful probes / (hits+misses); later cancellation may still count, so not delivered business-hit rate",
+    "remote_CPU_by_lane": "UNKNOWN; no RPC-proportional attribution",
+    "error_rate": "all dispatched requests, separately from success denominator"
+  },
+  "mock_binary_sha256": "28ea7e8989df5a69216199d68466ab87065b913eb5fc9ffb084a9d7ed676681a",
+  "limits": {
+    "total_seconds": 1500,
+    "per_arm_seconds": 600,
+    "return_reserve_seconds": 120,
+    "preflight_and_analysis_reserve_seconds": 180,
+    "cores": 4,
+    "peak_tree_rss_mib": 12288,
+    "request_drain_seconds": 120,
+    "gateway_semantic_shutdown_ms": 8000,
+    "write_drain": "worker_joined=true, active_work_after_join=0, pending_semantic_tasks=0, forced_cancel=false",
+    "raw_logs_mib": 1024
+  },
+  "confirmation": {
+    "memo_isolation": "At least three NEW independent off/on pairs per comparison, reversed order AB/BA/AB; diagnostic pilot not counted as confirmation. Each requires fresh authorization/reset.",
+    "final_C_vs_G0": "Separate at least three independent ABBA blocks (12arms), not six AB/BA diagnostic arms.",
+    "formal": "Separate contemporaneous same-final-source/config direct D/G three pairs:40/30; stretch50/40. Engineering B is distinct.",
+    "reset_on_change": "Any complete source/CFG/controller/tool/input/reset/timing change requires fresh confirmation; never pool888 pilot with891 or another candidate."
+  },
+  "memory": "capacity1024 and value/payload max_bytes16MiB do not bound total Go heap/RSS. Record entries/value bytes plus actual heap/RSS; do not infer peak between samples."
+}

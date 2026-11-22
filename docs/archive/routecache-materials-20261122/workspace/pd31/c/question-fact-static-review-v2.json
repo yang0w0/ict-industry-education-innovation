@@ -1,0 +1,148 @@
+{
+  "schema": "pd31_C_question_fact_static_review_v2",
+  "created_unix_ns": 1793463424366191400,
+  "status": "reviewed_frozen_B_v2_no_remaining_identified_static_blocker_pending_main_execution",
+  "producer_freeze": {
+    "path": "workspace/pd31\\b\\question-fact-fix-freeze-v2.json",
+    "bytes": 2779,
+    "sha256": "12acd2fa9f8033845bf107db72729e71823ab743b672b3faa152bc190c1faf8c"
+  },
+  "source_files": {
+    "internal/cache/semantic_question_fact.go": {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_question_fact.go",
+      "bytes": 11415,
+      "sha256": "f96e5a058ad5ed8135b0bc90117eb5d895e7d4af076337820574688cddb7744e"
+    },
+    "internal/cache/semantic_question_fact_test.go": {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_question_fact_test.go",
+      "bytes": 12933,
+      "sha256": "837dcd5bad6723a03a2764afddc9ad28d03e5f97e4cb6c27f631e40f33cbec0e"
+    },
+    "docs/interfaces/cache.md": {
+      "path": "workspace/ict-industry-education-innovation-develop\\docs\\interfaces\\cache.md",
+      "bytes": 162174,
+      "sha256": "27c79fbd12ac3f0b541e5eb767ca005acf0cb4dd613a2921b37d7a1668951705"
+    },
+    "internal/cache/semantic.go": {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic.go",
+      "bytes": 162334,
+      "sha256": "b028473fe3c8a1e8802ae43d1d0da2c2cb872191141fc71928ab531d132de8d6"
+    },
+    "internal/cache/semantic_slot_prefilter.go": {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_slot_prefilter.go",
+      "bytes": 994,
+      "sha256": "44880cba6e7619f38b9eb237be8686829055e12933dd7d83807d48992ffe10f1"
+    },
+    "internal/cache/semantic_applicability_test.go": {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_applicability_test.go",
+      "bytes": 11978,
+      "sha256": "c9edba92b2975f6418929016def191faca066540da0ebf2a8718f5ea3820c221"
+    },
+    "internal/cache/semantic_question_fact_corpus_test.go": {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_question_fact_corpus_test.go",
+      "bytes": 17364,
+      "sha256": "6b869d27c832928791c5c1e6dccb8f1834b497b6dc8df8c43f66fd0bdf983f79"
+    }
+  },
+  "historical_blocker": {
+    "path": "workspace/pd31\\c\\question-fact-static-review-v1-blocker.json",
+    "bytes": 4261,
+    "sha256": "a018c0e0d25da2d48b7d1b1bfead8639207e7f814f56ec176d0486545467f55d"
+  },
+  "historical_failed_corpus_review": {
+    "path": "workspace/pd31\\a\\question-fact-corpus-attempt1-review-v1.json",
+    "bytes": 5961,
+    "sha256": "fd78b9fb83bd71bb3ee7cc378fed663e2871599d912b8a4b463b20f259883ff3"
+  },
+  "review_method": "Read source, exact reverse patches, tests and interface contract; independently compare frozen SHA256. No Go, tests, builds, services, raw/native parsing or heavy audit execution.",
+  "resolved_static_findings": [
+    {
+      "case": "Known dimension plus independent unsupported requested clause",
+      "implementation": "semantic_question_fact.go:79,171,193 retains uncoveredRequest independent of clause order; explicit punctuation and bounded conjunction boundaries at16,82-83",
+      "regressions": "TestSemanticQuestionFactPreservesAdditionalRequests covers local-cache enabled/purpose/how, pronouns, comma/adjacent questions, both orders, as well as 以及/并且; incompatible comparison checked both directions",
+      "execution": "pending_main"
+    },
+    {
+      "case": "Polite explanatory endings",
+      "implementation": "Anchored whole-clause courtesy recognition at24,85; does not classify an embedded actual cache/vector question as courtesy",
+      "regressions": "Original explanation/thanks variants retained as a known vector dimension fact",
+      "execution": "pending_main"
+    },
+    {
+      "case": "S1 expiry-window duration and existing effective-time aliases",
+      "implementation": "Cache-bound lifetime terms include 失效窗口/有效时间; original layer extraction retained with concrete cross-replica-layer subject alias",
+      "regressions": "Original unsafe frozen S1 core and polite wrapper plus existing confirmation/layer-omission patterns",
+      "execution": "pending_main"
+    },
+    {
+      "case": "S3 scoring/candidate input limit aliases",
+      "implementation": "Scoring alone is not reranker. Candidate input relation plus per-call scope and counting required for scoring alias; count versus maximum remain separate",
+      "regressions": "P5/P6 cores and wrapper, actual input count, standalone scoring/candidate maximum rejected",
+      "execution": "pending_main"
+    },
+    {
+      "case": "N4 reranker output-vector dimension",
+      "implementation": "semantic_question_fact.go:113 returns Ambiguous for vector dimension co-occurring with explicit reranker/scoring subject",
+      "regressions": "N4 cannot match stored embedding-vector dimension or candidate maximum",
+      "execution": "pending_main"
+    }
+  ],
+  "final_gate_review": [
+    {
+      "location": "semantic.go:1126,3650-3669",
+      "finding": "Target memo is constructed per LookupSemantic and bound to its q; key is immutable candidate Question/Evidence, not candidate ID, score, intent or a prior request."
+    },
+    {
+      "location": "semantic.go:1204,1281,1344,1395",
+      "finding": "Optional speculative pre-score is gated; certain rejection may skip scoring only if every candidate fails; cached/speculative rerank reuse still flows through final targets.mismatch before the sole L3 Hit:true return. No alternate semantic Hit:true return found in semantic*.go."
+    },
+    {
+      "location": "semantic.go:1828,1895",
+      "finding": "Both actual query and each retrieved candidate refresh fact slots from their own Question before hard slot compatibility; immutable existing slot maps are copied on changed fact."
+    },
+    {
+      "location": "semantic.go:2198,2290,3587",
+      "finding": "New query/profile facts explicitly replace temporary evidence-derived facts with their own Question. Final target check parses actual question/source again; evidence, Mock answer, stale slots or query labels cannot supply source fact."
+    },
+    {
+      "location": "semantic_question_fact.go:211-245",
+      "finding": "Ambiguous either side yields missing; typed query with unknown source yields missing; subject/property conflicts yield conflict; explicit query layer requires source coverage. Untyped ordinary query retains historical unknown behavior, so fact Match alone never proves safe HIT."
+    }
+  ],
+  "test_change_boundary": {
+    "legacy_answer_form": "Only historical base-slot premise isolated and a local single-fact polar fixture substituted. Original MISS and target_mismatch final assertions retained. Original composite zzNegSame is independently asserted Ambiguous.",
+    "attempt2_legacy_edits": false,
+    "A_corpus_file_unchanged": true
+  },
+  "remaining_limits": [
+    "Bounded conservative relation parser, not a general natural-language equivalence proof. Unsupported and mixed facts may safely MISS.",
+    "N3 condition/failure-state semantics still depend on existing complete scenario/fence/target gates; fact-only Match is not all-negative acceptance.",
+    "Current source and test coverage are static evidence only. Successful build, M8 tests, 14468-row corpus, native source/output/resource checks and new 600-second rounds are not established by this review."
+  ],
+  "no_remaining_identified_static_blocker": true,
+  "runtime_validation_passed": false,
+  "native_or_performance_admission": false,
+  "frozen_judges_observed_identity": [
+    {
+      "path": "workspace/pd31\\c\\audit_native_sources.py",
+      "bytes": 27793,
+      "sha256": "d773e049ab56f265dfb2d4ebf7f442c5f8795901702b0770d98cbb2e153a58d2"
+    },
+    {
+      "path": "workspace/pd31\\c\\audit_formal_raw.py",
+      "bytes": 13188,
+      "sha256": "c4c14aa6b425b6e0e6325eddaa85a9a62c0e804b8b60a720d807978e0484e1d4"
+    },
+    {
+      "path": "workspace/pd31\\c\\audit_direct_raw.py",
+      "bytes": 8957,
+      "sha256": "8e38744f91e4c7ba0d182910318f30c76bd47cb6904892684cada772d777f26a"
+    }
+  ],
+  "judges_modified_by_C": false,
+  "C_execution_count": 0,
+  "historical_failures_preserved": [
+    "window94 failed with 904 unsafe S1 unknown rows and 1808 conservative S3 misses; do not relabel attempt1",
+    "v4 failed definite wrong source; v5 O2 failed definite wrong source; v5 round1 remains historical, not combinable with a new candidate"
+  ]
+}

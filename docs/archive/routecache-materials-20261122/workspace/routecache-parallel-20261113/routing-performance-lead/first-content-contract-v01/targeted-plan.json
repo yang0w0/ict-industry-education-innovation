@@ -1,0 +1,384 @@
+{
+  "status": "FROZEN_OFFLINE_TARGETED_PLAN_ALL_NOT_RUN",
+  "common_evidence_index_sha256": "c124f3ce0c57a97b609352e8be9c8f8b107881d70c2d78907734a088249dbafb",
+  "original_case_count": 20,
+  "execution": "NOT_RUN",
+  "cases": [
+    {
+      "id": "V01",
+      "reuse_parent_matrix_id": "V01",
+      "focus": "完整正文/非正文和exactly-once",
+      "owner_boundary": "M11 reader + M4 final qualifier",
+      "falsifiable_oracles": [
+        "headers/role/comment/heartbeat/usage/finish-only不是O",
+        "同attempt一次first-result、一次final-result；多个正文不重复发布"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "Noncontent events do not create O; once first-result and once finalized; M4 sample count only qualified final.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V02",
+      "reuse_parent_matrix_id": "V02",
+      "focus": "多data/CRLF/UTF8任意片界",
+      "owner_boundary": "M11 framing",
+      "falsifiable_oracles": [
+        "原字节顺序/hash一致；事件边界前不确认O",
+        "按完整SSE多data规则判JSON，不逐片UTF8转换"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "O uses final boundary fragment read-return marker across byte/CRLF splits; P is distinct.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V03",
+      "reuse_parent_matrix_id": "V03",
+      "focus": "首data合法、后续data破坏整个JSON",
+      "owner_boundary": "M11 framing",
+      "falsifiable_oracles": [
+        "原始流仍透传；不能用首行提前O",
+        "坏JSON不当正文，后续有效事件不受污染"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "First data line alone cannot create O when complete multiline event is invalid.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V04",
+      "reuse_parent_matrix_id": "V04",
+      "focus": "E边界与超E恢复",
+      "owner_boundary": "reader observer",
+      "falsifiable_oracles": [
+        "event cap<=64KiB；超限直到真实空行有界跳过",
+        "首次性不可判则UNKNOWN；后续尾metadata继续恢复，业务字节不丢"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "Potentially missed earlier content leaves firstness UNKNOWN; later event cannot repair exact first O.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V05",
+      "reuse_parent_matrix_id": "V05",
+      "focus": "B边界+跨界尾usage/timings",
+      "owner_boundary": "reader replay/metadata",
+      "falsifiable_oracles": [
+        "replay cap<=1MiB；BYPASS不创建replay",
+        "跨界及后续事件仍扫描；不能以半份replay判完整cache"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "Replay capture overflow is independent of O; no replay eligibility inferred from TTFT.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V06",
+      "reuse_parent_matrix_id": "V06",
+      "focus": "巨合法长行分段",
+      "owner_boundary": "M11 ByteSink待签",
+      "falsifiable_oracles": [
+        "片段cap<=64KiB，不拼任意整行；scratch/allocated cap单列",
+        "直接ByteSink原字节无损；当前live全帧不得据此通过"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "Bounded observations and bytes; no node generation/pure latency claim from reader return.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V07",
+      "reuse_parent_matrix_id": "V07",
+      "focus": "正文可读、下一chunk gate阻塞",
+      "owner_boundary": "M11 sink",
+      "falsifiable_oracles": [
+        "写出不等待JSON分类/未来chunk/新分隔符",
+        "只合并已有buffered separator；W可以早于完整事件O"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "Do not wait for next upstream chunk or classification to make authorized bytes writable; W may precede O.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V08",
+      "reuse_parent_matrix_id": "V08",
+      "focus": "staged仲裁等待期间独立O、MISS/lookup失败",
+      "owner_boundary": "M11 arbiter + reader",
+      "falsifiable_oracles": [
+        "原选择策略不变；O可在C前发布，C前origin零泄露",
+        "单Do/单reader；按原winner交付，错误复用数0"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "O/P may precede C; observer changes no winner; M4 provisional observation does not train before final.",
+      "extra_assertion_ids": [
+        "M4-A05",
+        "M4-A06"
+      ]
+    },
+    {
+      "id": "V09",
+      "reuse_parent_matrix_id": "V09",
+      "focus": "Q满/lookup停顿/下游反压",
+      "owner_boundary": "M11 queue + reader",
+      "falsifiable_oracles": [
+        "raw queue allocated cap<=128KiB，满时停读不丢片段",
+        "首次前背压为censored/unknown；暂停区间完整；取消唤醒所有等待"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "Pre-first backpressure censors TTFT training; post-first backpressure independently censors TPOT.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V10",
+      "reuse_parent_matrix_id": "V10",
+      "focus": "24正确HIT headers先到反控、request C无origin",
+      "owner_boundary": "M11 arbiter correctness oracle",
+      "falsifiable_oracles": [
+        "使用共同24对arm/request与冻结语义fixture构造等价调度",
+        "仅header领先不能填O/更改原HIT winner；保留24正确HIT，错误复用数0",
+        "原request C可早于dispatch或无attempt；不造attempt/O"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "Preserve all existing arbiter modes; C without D/attempt is legal; no fabricated attempt.",
+      "extra_assertion_ids": [
+        "M4-A06"
+      ]
+    },
+    {
+      "id": "V11",
+      "reuse_parent_matrix_id": "V11",
+      "focus": "HIT在Do前/headers后/pump读与queue阻塞竞态",
+      "owner_boundary": "M11 cancellation owner",
+      "falsifiable_oracles": [
+        "未实际Do不造attempt；已Do至多1，实际reader至多1",
+        "origin不得泄露；Cancel/Close解除阻塞，pump+lookup join后归还，最终取消资格拒绝"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "HIT/cancel after O keeps physical observation but final rejected; no early work release; Do/reader each <=1.",
+      "extra_assertion_ids": [
+        "M4-A04",
+        "M4-A06"
+      ]
+    },
+    {
+      "id": "V12",
+      "reuse_parent_matrix_id": "V12",
+      "focus": "客户端断开/Write失败/DONE竞态",
+      "owner_boundary": "M11 lifecycle",
+      "falsifiable_oracles": [
+        "499与上游失败分开；body/reader/账户结算次数可复算且无双读双释放",
+        "本地Close完成不等于远端停止；原cleanup/join边界不提前"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "Disconnect/Write failure final rejected; actual Close+join recorded separately; no remote-stop inference.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V13",
+      "reuse_parent_matrix_id": "V13",
+      "focus": "DONE/EOF/半JSON/读错与trailer gate",
+      "owner_boundary": "M11 existing891 mapping未验",
+      "falsifiable_oracles": [
+        "原DONE补空行及EOF warning/failed分支不变",
+        "同reader drain/Close后才可归还；补DONE不证明源完整；不另开drain reader"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "Synthetic DONE/EOF warning/read error never turns into normal-source-success eligibility.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V14",
+      "reuse_parent_matrix_id": "V14",
+      "focus": "尾metadata与未知末事件",
+      "owner_boundary": "reader metadata + M4 caliber",
+      "falsifiable_oracles": [
+        "真实usage缺失为null，不以chunk/0/估算填充",
+        "Mock与llama分槽；被未知事件遮蔽的最终timings完整性为UNKNOWN"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "Usage/timing/Mock provenance separate; no TPOT from O or estimated/chunk tokens; unknown remains null.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V15",
+      "reuse_parent_matrix_id": "V15",
+      "focus": "重试/迟到generation/45冷dispatch反控",
+      "owner_boundary": "M4身份/反馈主责，reader供immutable快照",
+      "falsifiable_oracles": [
+        "dispatch冻结attempt/backend generation+registry epoch；同ID换代不接迟到样本",
+        "45个历史cold dispatch的selected及记录候选TTFT仍valid=false，timestamp null；不可把fallback0当历史样本",
+        "不能用后来完成的O倒灌派发前资格，跨重启session不可比较"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "New attempts/generation isolated; older final cannot refresh newer observedAt; no same-ID generation pollution.",
+      "extra_assertion_ids": [
+        "M4-A01",
+        "M4-A02",
+        "M4-A03",
+        "M4-A05"
+      ]
+    },
+    {
+      "id": "V16",
+      "reuse_parent_matrix_id": "V16",
+      "focus": "ReadSlice buffer复用/marker耗尽/晚分类",
+      "owner_boundary": "reader ownership",
+      "falsifiable_oracles": [
+        "不读取复用别名；marker<=256槽×96B，固定字段预算另列",
+        "记录真实O与publication；marker缺失W/F为UNKNOWN，不阻塞业务/填0"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "No alias mutation, unbounded dedup or fake W/O; metadata drop degrades observation without byte backpressure.",
+      "extra_assertion_ids": [
+        "M4-A04"
+      ]
+    },
+    {
+      "id": "V17",
+      "reuse_parent_matrix_id": "V17",
+      "focus": "同进程origin/ns、缺probe/跨域/重启",
+      "owner_boundary": "M4单位合同 + M11采集",
+      "falsifiable_oracles": [
+        "clock_domain含process session、monotonic origin、ns、转换来源",
+        "只同域同起点相减；R缺probe为null，F不等于R，node emitted无打点为UNKNOWN"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "No R from F; no wall-clock reconstruction or cross-origin/restart delta; negative/future times reject.",
+      "extra_assertion_ids": [
+        "M4-A01",
+        "M4-A02",
+        "M4-A05"
+      ]
+    },
+    {
+      "id": "V18",
+      "reuse_parent_matrix_id": "V18",
+      "focus": "live慢followers/latejoin/巨事件",
+      "owner_boundary": "M11产品oracle未解决，协调员转独立审查",
+      "falsifiable_oracles": [
+        "先签A/B、S_max/N_max/J_live_max、完整边界/拒绝join/显式失败语义后才可执行",
+        "不静默丢有效会话字节；无时间上界时UNKNOWN；每subscriber单独W/R/F",
+        "latejoin不制造origin O/新Do/重复M4更新，当前整链有界不得PASS"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "UNRESOLVED M11 live oracle: one producer observation, follower scopes separate; no assumed latejoin or failure policy.",
+      "extra_assertion_ids": []
+    },
+    {
+      "id": "V19",
+      "reuse_parent_matrix_id": "V19",
+      "focus": "已provisional但最终下游失败/无正文终止",
+      "owner_boundary": "M4资格 + M11 finalize",
+      "falsifiable_oracles": [
+        "first-result与final-result分别一次；非成功最终拒绝，不提前OnRequestEnd/work/lease释放",
+        "absent与unknown分开且O null，不造0ms或训练成功样本"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "O survives as provisional fact but write/cancel failure rejects final; no-content is absent/unknown not 0.",
+      "extra_assertion_ids": [
+        "M4-A01",
+        "M4-A03"
+      ]
+    },
+    {
+      "id": "V20",
+      "reuse_parent_matrix_id": "V20",
+      "focus": "pending先终止、scratch/深度超预算、锁顺序",
+      "owner_boundary": "M11 lifecycle + reader parser",
+      "falsifiable_oracles": [
+        "资源/selection/delivery三维分离；终止pending不提前释放/丢MISS待交付字节",
+        "J<=128KiB/深度<=64为待实现上界；超预算仅观察UNKNOWN",
+        "selection锁内无Close/Join/等待/外部回调"
+      ],
+      "execution": "NOT_RUN",
+      "M4_assertion": "Resource terminal while selection pending is not final training success; no selection-lock callback/Join; parser budget unknown.",
+      "extra_assertion_ids": [
+        "M4-A04"
+      ]
+    }
+  ],
+  "extra_assertions": [
+    {
+      "id": "M4-A01",
+      "reuse": [
+        "V15",
+        "V17",
+        "V19"
+      ],
+      "status": "NOT_RUN",
+      "oracle": "Inject decode/length/scrape updates after O but before/after final; independent TTFT observedAt and age never refresh."
+    },
+    {
+      "id": "M4-A02",
+      "reuse": [
+        "V15",
+        "V17"
+      ],
+      "status": "NOT_RUN",
+      "oracle": "Remove/re-register same backend ID; old generation final/duplicate cannot alter new generation value/count/age."
+    },
+    {
+      "id": "M4-A03",
+      "reuse": [
+        "V15",
+        "V19"
+      ],
+      "status": "NOT_RUN",
+      "oracle": "Lexicographic (O, uint64 attempt_seq) must strictly increase; old/lower/equal keys do not apply. Same O plus higher attempt_seq may apply; owner once rejects duplicates; overflow disables new feedback."
+    },
+    {
+      "id": "M4-A04",
+      "reuse": [
+        "V11",
+        "V16",
+        "V20"
+      ],
+      "status": "NOT_RUN",
+      "oracle": "Duplicate/concurrent First/Final and bounded metadata queue overflow: at most one training update, no business-byte loss or premature release."
+    },
+    {
+      "id": "M4-A05",
+      "reuse": [
+        "V08",
+        "V15",
+        "V17"
+      ],
+      "status": "NOT_RUN",
+      "oracle": "Decision before P, after P-before-final, and after qualified commit: only last can use new trained signal; age uses O. Never backfill 45 cold decisions."
+    },
+    {
+      "id": "M4-A06",
+      "reuse": [
+        "V08",
+        "V10",
+        "V11"
+      ],
+      "status": "NOT_RUN",
+      "oracle": "Retain 24 actual headers-before-correct-HIT controls under unchanged arbiter; headers not O. Judge GT/reuse stays offline, never callback inputs."
+    }
+  ],
+  "historical_controls": {
+    "correct_HIT_headers_first": 24,
+    "cold_dispatch_no_history": 45,
+    "not_candidate_execution": true
+  },
+  "future_gates": {
+    "wrong_reuse": 0,
+    "correct_HIT_controls_preserved": 24,
+    "Do_per_attempt_max": 1,
+    "reader_per_attempt_max": 1,
+    "no_early_or_double_release": true,
+    "business_bytes_exact": true
+  },
+  "order": [
+    "V01-V07 pure framer/collector/sink",
+    "V08-V17 and V19-V20 lifecycle/M4 integration",
+    "V18 only after M11 product oracle and891 mapping frozen"
+  ],
+  "preconditions": [
+    "M11 independent owner resolves listed product/891 decisions; no silent choice by M4/reader",
+    "Implementation/layout/actual backing and lock ordering reviewed in separate authorized scope",
+    "Coordinator signs any required Go/native run; no existing06 grant reuse"
+  ],
+  "not_authorized": [
+    "Go/native/C32",
+    "Production or891 sealed modifications",
+    "Performance claim or new scoring activation"
+  ]
+}

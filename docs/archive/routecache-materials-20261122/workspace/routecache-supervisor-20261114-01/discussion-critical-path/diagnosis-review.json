@@ -1,0 +1,357 @@
+{
+  "status": "DISCUSSION_ONLY_CURRENT_ATTEMPT_REVIEW_COMPLETE",
+  "scope": "仅attempt-02完整D/G；四物理Mock、八逻辑端点工程诊断，非两物理Mock正式三对。根目录中断G批次完全排除。",
+  "conclusions": [
+    "最大已证瓶颈是慢节点服务时间：387/410超线请求为慢MISS，其中295 NEW、92 REPEAT；387条Mock实际queue均0，prefill最低260.011ms，首正文最低380.570ms，均不可能靠消队列跨269.924014ms线。",
+    "G原样本量1653、线性分位秩1635.48；410条超线至少须改变393条（最乐观把最大者改为0的精确复算）。只改387慢MISS仍剩23超线，400ms预算单独更不够。实际复测样本量改变时必须重新算秩。",
+    "评分尺度是有依据的待验证原因：275/387慢MISS由tie随机选中、112为最低成本；3000ms归一化使140ms物理prefill差仅贡献0.00933成本，小于0.02 tie。没有同请求候选EWMA/完整评分快照，不能把物理耗时冒充当时分数，也不能宣称权重已经证实是主因。",
+    "唯一建议工程因素：routing.ttft_normalize_ms从3000改为300，其余固定；理由是把120/260ms量级映射为0.4/0.867，使物理差对应0.09333分、保留原并发惩罚与tie绝对尺度。该值是诊断探针而非预言达标。"
+  ],
+  "metrics": {
+    "D_n": 968,
+    "D_p99_ms": 449.873357,
+    "D_equal_tpot_ms": 13.448119848539077,
+    "G_n": 1653,
+    "G_p99_ms": 430.3684400000001,
+    "G_equal_tpot_ms": 7.536072344246443,
+    "p99_reduction": 0.04335646176085961,
+    "tpot_reduction": 0.4396188888021312,
+    "reference_line_ms": 269.9240142,
+    "over_line_n": 410,
+    "slow_origin_n": 387,
+    "fast_over_line_n": 17,
+    "hit_over_line_n": 6,
+    "own_p99_tail_n": 17,
+    "h": 0.3454325468844525,
+    "origin_mean_tpot_ms": 11.513056917781304,
+    "origin_vs_D_tpot_ratio": 0.8561090358688328,
+    "all_vs_D_tpot_ratio": 0.5603811111978688,
+    "tpot_target_holds_this_engineering_pair": true
+  },
+  "quantile_recomputation": {
+    "formula": "q=.99*(n-1); Q99=(1-f)*x[floor(q)]+f*x[ceil(q)]",
+    "n": 1653,
+    "zero_based_rank": 1635.48,
+    "weight_upper": 0.4800000000000182,
+    "lower_ms": 429.9626,
+    "upper_ms": 430.8081,
+    "reference_line_ms": 269.9240142,
+    "over_line_n": 410,
+    "necessary_count_rank_bound": 393,
+    "count_sufficient_independent_of_neighbor_values": 394,
+    "exact_optimistic_minimum_largest_samples_zeroed": 393,
+    "largest_zero_oracle_scenarios": [
+      {
+        "changed_largest_to_zero_n": 387,
+        "p99_ms": 283.1519680000001,
+        "passes_reference_line": false
+      },
+      {
+        "changed_largest_to_zero_n": 393,
+        "p99_ms": 269.23014,
+        "passes_reference_line": true
+      },
+      {
+        "changed_largest_to_zero_n": 394,
+        "p99_ms": 267.939428,
+        "passes_reference_line": true
+      }
+    ],
+    "interpretation": "数学机会界，不是可安全改派数；任何新错误或失踪不能当作消除慢请求。最多17条超线时仍取决于插值两邻值；16条超线时两邻值均在线内。"
+  },
+  "ranked_bottlenecks": [
+    {
+      "rank": 1,
+      "cause": "慢MISS服务下界",
+      "over_line_n": 387,
+      "fraction_of_over_line": 0.9439024390243902,
+      "cohorts": {
+        "NEW": 295,
+        "REPEAT": 92
+      },
+      "slow_after_initial32": 372,
+      "route_strategy": {
+        "tie_break_weighted_random": 275,
+        "lowest_cost": 112
+      },
+      "actually_safely_improvable_n": null
+    },
+    {
+      "rank": 2,
+      "cause": "快MISS交付等待",
+      "over_line_n": 17,
+      "physical_queue_nonzero_n": 0,
+      "qualification": "实际首正文物理范围189.561至207.686ms；17条客户端却超线，semantic_query_ms262至380ms，缓存等待为一致关联，精确因果尚需阶段同钟核准"
+    },
+    {
+      "rank": 3,
+      "cause": "L3回放交付等待",
+      "over_line_n": 6,
+      "qualification": "不能以牺牲571个正确复用的守卫换尾延迟；400ms仍高于269.924ms工程线"
+    },
+    {
+      "rank": 4,
+      "cause": "前缀与Memo",
+      "qualification": "本轮prefix_hit_tokens非零=0；无证据能消除295慢NEW。未重新审计历史Memo或另换负载"
+    }
+  ],
+  "score_evidence": {
+    "log_decisions": false,
+    "complete_per_candidate_scores_available": false,
+    "selected_cost_samples": [
+      {
+        "sequence": 35,
+        "raw_line": 73,
+        "gateway_log_line": 90,
+        "selected_cost_and_strategy": "选中 bench-0-4 (cost=0.3223, 策略=tie_break_weighted_random)",
+        "ttft_ms": 395.0146,
+        "mock_stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\logs\\G-mock-4.log",
+        "mock_stage_line": 14,
+        "queue_wall_ms": 0,
+        "prefill_wall_ms": 260.237,
+        "nodes": [
+          {
+            "instance_id": "bench-0-1",
+            "raw_inflight": 8,
+            "reserved": 0,
+            "projected_inflight": 9
+          },
+          {
+            "instance_id": "bench-0-2",
+            "raw_inflight": 8,
+            "reserved": 0,
+            "projected_inflight": 9
+          },
+          {
+            "instance_id": "bench-0-3",
+            "raw_inflight": 8,
+            "reserved": 0,
+            "projected_inflight": 9
+          },
+          {
+            "instance_id": "bench-0-4",
+            "raw_inflight": 7,
+            "reserved": 0,
+            "projected_inflight": 8
+          }
+        ]
+      },
+      {
+        "sequence": 63,
+        "raw_line": 101,
+        "gateway_log_line": 118,
+        "selected_cost_and_strategy": "选中 bench-0-4 (cost=0.3037, 策略=lowest_cost)",
+        "ttft_ms": 407.153,
+        "mock_stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\logs\\G-mock-4.log",
+        "mock_stage_line": 16,
+        "queue_wall_ms": 0,
+        "prefill_wall_ms": 260.094,
+        "nodes": [
+          {
+            "instance_id": "bench-0-1",
+            "raw_inflight": 8,
+            "reserved": 0,
+            "projected_inflight": 9
+          },
+          {
+            "instance_id": "bench-0-2",
+            "raw_inflight": 8,
+            "reserved": 0,
+            "projected_inflight": 9
+          },
+          {
+            "instance_id": "bench-0-3",
+            "raw_inflight": 8,
+            "reserved": 0,
+            "projected_inflight": 9
+          },
+          {
+            "instance_id": "bench-0-4",
+            "raw_inflight": 6,
+            "reserved": 0,
+            "projected_inflight": 7
+          }
+        ]
+      },
+      {
+        "sequence": 68,
+        "raw_line": 102,
+        "gateway_log_line": 119,
+        "selected_cost_and_strategy": "选中 bench-0-4 (cost=0.2838, 策略=tie_break_weighted_random)",
+        "ttft_ms": 399.0003,
+        "mock_stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\logs\\G-mock-4.log",
+        "mock_stage_line": 17,
+        "queue_wall_ms": 0,
+        "prefill_wall_ms": 260.572,
+        "nodes": [
+          {
+            "instance_id": "bench-0-1",
+            "raw_inflight": 8,
+            "reserved": 0,
+            "projected_inflight": 9
+          },
+          {
+            "instance_id": "bench-0-2",
+            "raw_inflight": 9,
+            "reserved": 0,
+            "projected_inflight": 10
+          },
+          {
+            "instance_id": "bench-0-3",
+            "raw_inflight": 6,
+            "reserved": 0,
+            "projected_inflight": 7
+          },
+          {
+            "instance_id": "bench-0-4",
+            "raw_inflight": 6,
+            "reserved": 0,
+            "projected_inflight": 7
+          }
+        ]
+      }
+    ],
+    "mechanism_source": {
+      "path": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\routing\\scheduler.go",
+      "lines": [
+        "3994-4028",
+        "4256-4289",
+        "2254-2285"
+      ]
+    },
+    "actual_score_inputs_warning": "EWMATTFT来自Signals且无样本用中位数、陈旧会衰减；本轮未读M11实现，无法证明140ms阶段差等于同请求EWMA差。Score例子的cost只属于实际所选节点；未选分数UNKNOWN。",
+    "conditional_scale_arithmetic": {
+      "observed_physical_prefill_gap_ms": 140,
+      "control_delta_cost_if_EWMA_gap140": 0.009333333333333334,
+      "candidate_delta_cost_if_EWMA_fast120_slow260": 0.09333333333333334,
+      "tie_epsilon_fixed": 0.02,
+      "guard_redirected_n": 0
+    }
+  },
+  "capacity_alias_cancellation": {
+    "all1653_mock_stage_queue_wall_max_ms": 0,
+    "visible_origins": 1082,
+    "cancelled_or_incomplete_speculative_stages": 571,
+    "upstream_Do_calls": 1653,
+    "cancelled_output_work_units_sum": 442,
+    "cancelled_stages_with_output": 49,
+    "limits": [
+      "未选快节点无反事实queue；现有queue0不证明把387慢请求都改派后仍不排队。",
+      "两个模型各四逻辑ID共用四物理URL；不得按八ID合计独立容量，不能新增按ID特判或绕过alias保护。",
+      "571回放亦先启动Do，再取消上游；真实physical并发必须计入这部分，取消请求不等于已经停止物理工作。",
+      "decode_guard本轮0改派；候选须保留guard、generation、单次Do绑定、取消和cleanup语义。",
+      "上调单一TTFT权重会除以新权重和并压缩并发成本，使固定0.02tie相对变宽；因此本轮先改normalize而不改权重为很大值。"
+    ]
+  },
+  "next_action": {
+    "single_factor": "routing.ttft_normalize_ms",
+    "control": 3000,
+    "candidate": 300,
+    "code_change_needed": false,
+    "preregistration_rationale": "取300ms为高于这批120/260ms物理prefill的整数量级，条件化增大TTFT区分度10倍，不压缩既有并发权重。禁止扫描、改其他权重、tie、缓存预算、Mock、输入或计时止点。",
+    "counterevidence": [
+      "112慢选择为lowest_cost，缩tie单独不能覆盖全部目标；当前没有完整分数证明单调收益。",
+      "快节点可能因集中负载过16产生queue并推高ITL/TPOT；候选必须用实测反驳，不能把原0queue当容量担保。",
+      "normalize300会clamp超过300ms的EWMA，可能削弱受堵节点区分；两种物理首正文都超过各自prefill，所以不能直接拿393ms当TTFT评分输入。",
+      "即便慢MISS全部移除而其余样本不变，23条残余超线仍阻止达标；若该因素有效，下一轮才讨论残余缓存交付等待。"
+    ],
+    "cheapest_validated_design": {
+      "current_turn": "只讨论，不执行",
+      "serial_order": [
+        "G0(3000)",
+        "G1(300)",
+        "G1(300)",
+        "G0(3000)"
+      ],
+      "per_arm": "C32,派发60s+120s宽限，四prime排除，四物理Mock各臂独立重启及同样缓存/语义初态",
+      "same": "复用本次已绑定二进制、输入、标签、Mock参数、seed、八逻辑端点映射，logging保持本次设置",
+      "analysis": [
+        "逐方向独立报全请求线性P99/等请求TPOT/平均ITL/RPS与完整分母",
+        "按physical URL分开实际所选Do、slow/fast origin超269.924ms人数、队列wall、完成/取消/资源释放；Do完整关联到请求ID",
+        "保留首批32与稳态；新样本量逐臂重算分位秩，本次D线只为工程参考",
+        "同一请求选中cost与route_strategy继续报告；不伪造未选候选评分"
+      ]
+    },
+    "stop_conditions": [
+      "任一错复用、NEW复用、身份/隔离/正文完整性/HTTP/SSE错误或Do/取消/cleanup异常立即停。",
+      "任一方向G1全请求或回源TPOT、平均ITL比G0恶化>2%，或吞吐降>2%，停止扩大。",
+      "任一方向P99没有改善超过2%工程噪声筛线，不晋级、不继续扫参数。",
+      "若slow超线数减少但fast超线数/physical queue增长抵消收益，判容量/负载迁移反证成立，保留全部样本；不把路由份额变优当达标。",
+      "即便两方向过筛也仅为工程候选；正式两Mock的600s三对另绑并实测。"
+    ]
+  },
+  "evidence": [
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\plan.json",
+      "fields": [
+        "physical_mock_processes",
+        "logical_G0_endpoints",
+        "timer",
+        "source_zip_sha256",
+        "gateway_sha256",
+        "mock_sha256"
+      ]
+    },
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\integration\\independent-diagnosis.json",
+      "fields": [
+        "arms",
+        "engineering_comparison",
+        "observed_gap"
+      ]
+    },
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\G-requests-audited.json",
+      "fields": [
+        "raw_line",
+        "upstream_attempt_id",
+        "origin_stage.evidence_line",
+        "content_ttft_ms",
+        "tpot_ms"
+      ]
+    },
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\raw\\G.jsonl",
+      "fields": [
+        "headers.X-Request-Id",
+        "ttft_ms",
+        "packets.perf_ns",
+        "completion_units",
+        "success"
+      ]
+    },
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\G0.json",
+      "fields": [
+        "routing.weights",
+        "routing.ttft_normalize_ms",
+        "routing.tie_epsilon",
+        "routing.log_decisions",
+        "models.endpoints"
+      ]
+    },
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\logs\\G-gateway.log",
+      "fields": [
+        "request_id",
+        "route_explain",
+        "route_strategy",
+        "decode_guard_decision.nodes",
+        "semantic_overlap_do_calls"
+      ]
+    }
+  ],
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-critical-path\\diagnosis-review.json"
+  ],
+  "validation": {
+    "performed": "Python标准库读取本次JSON/JSONL，重算G分位邻值、最乐观跨线数、物理阶段queue/prefill、cohort、route_strategy与取消工作量；局部阅读M7评分代码与契约。",
+    "product_changes": 0,
+    "new_tests_services_http_load": 0
+  },
+  "unknowns": [
+    "同请求全候选EWMA、评分贡献、采样新鲜度和最佳快候选分差未记录，故评分尺度为候选机制非确证唯一根因。",
+    "候选300ms下物理快节点排队、有效slow消除数及原始native性能均NOT_RUN。",
+    "实际两物理Mock正式D/G三对及PPU/Qwen性能仍UNKNOWN。"
+  ]
+}

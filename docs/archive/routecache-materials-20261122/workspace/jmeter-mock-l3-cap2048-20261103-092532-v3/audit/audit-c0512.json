@@ -1,0 +1,372 @@
+{
+  "schema": "independent-c0512-audit-v1",
+  "scope": "offline evidence only; no HTTP or process control",
+  "formal_qualification": false,
+  "arms": {
+    "baseline": {
+      "checks": {
+        "actual_intervals_bounded": true,
+        "identity": true,
+        "request_identity_index": true,
+        "body_hash_matches_bound_workload": true,
+        "workload_hash_binding": true,
+        "complete_denominator": true,
+        "status_totals_match": true,
+        "mock_capacity_2048": true
+      },
+      "counts": {
+        "started": 12371,
+        "successful": 12195,
+        "failed": 176,
+        "statuses": {
+          "CLIENT_ERROR": 176,
+          "200": 12195
+        },
+        "cohorts": {
+          "NEW": 6309,
+          "REPEAT": 6062
+        }
+      },
+      "actual_client_interval_peak": 512,
+      "final_interval_active": 0,
+      "measured_mock_running_peak": 512.0,
+      "new_cache_hits": 0,
+      "evidence_sha256": {
+        "sampler-start.json": "13e17bbb6da1521287c9f0ba181b129deca611bbe504e1c00a1edc7212a3e5b9",
+        "sampler-final.json": "126839791ee9feea3f64b202fd3e012cc1179fd44522e6e4d6d03ecd71da9b84",
+        "launch.json": "13d68bcfda422a87a59e98f1af8c826a6f825d4afdd11e30b2b8d4c328adc5ab",
+        "requests.jtl": "92ee6306dfe6fe00472b7d005a6892e7584500a78e928654daa6ec4d0cc82813",
+        "result.json": "c0152cb0312ebe554fe080c2fa4798b90c3143e45f448b8ebaeaf58c1667c586"
+      }
+    },
+    "l3": {
+      "checks": {
+        "actual_intervals_bounded": true,
+        "identity": true,
+        "request_identity_index": true,
+        "body_hash_matches_bound_workload": true,
+        "workload_hash_binding": true,
+        "complete_denominator": true,
+        "status_totals_match": true,
+        "mock_capacity_2048": true
+      },
+      "counts": {
+        "started": 14648,
+        "successful": 14483,
+        "failed": 165,
+        "statuses": {
+          "CLIENT_ERROR": 165,
+          "200": 14483
+        },
+        "cohorts": {
+          "NEW": 7505,
+          "REPEAT": 7143
+        }
+      },
+      "actual_client_interval_peak": 512,
+      "final_interval_active": 0,
+      "measured_mock_running_peak": 511.0,
+      "new_cache_hits": 0,
+      "evidence_sha256": {
+        "sampler-start.json": "f99cbfb4ae38e8df7f7ee942210c0d8b8c5f638d54a7c72c6f128f3bc9e7944e",
+        "sampler-final.json": "7f897eb80fbd5c054bee7e19f591974472c14be3f5b0d3cdcb578a0d26aaf654",
+        "launch.json": "d1c4ce8099dbd79e20a2f39f882884a0da7279109f2e35543a01c67e0e8d3284",
+        "requests.jtl": "cdd29017bd34549fb857797c8804aefc701dd2d40253c2a5b5416fbe1b8fcdfb",
+        "result.json": "f8b08b3b8ac2d00642e46ab966deca68e146c3759e7935c0a76ed046224b9b88"
+      }
+    }
+  },
+  "checks": {
+    "both_backend_peaks_exceed_200": true,
+    "new_never_cache_hit": true,
+    "gateway_capacity_and_wait": true,
+    "native_l3_exercised": true,
+    "paired_common_body_hashes": true
+  },
+  "l3_evidence": {
+    "capacities": {
+      "gateway": 2048,
+      "short_queue": 2048,
+      "long_queue": 2048,
+      "max_wait_ms": 120000
+    },
+    "l3_hits": 2244,
+    "new_l3_hits": 0,
+    "repeat_l3_hits": 2244,
+    "qdrant_rest_counter_deltas": {
+      "rest_responses_total{method=\"POST\",endpoint=\"/collections/{name}/points/query\",status=\"200\"}": 2253,
+      "rest_responses_total{method=\"POST\",endpoint=\"/collections/{name}/points/scroll\",status=\"200\"}": 94,
+      "rest_responses_total{method=\"PUT\",endpoint=\"/collections/{name}/points\",status=\"200\"}": 443,
+      "rest_responses_total{method=\"PUT\",endpoint=\"/collections/{name}/index\",status=\"200\"}": 0
+    },
+    "native_model_task_evidence": {
+      "embedding": {
+        "task_launches_in_c512_l3_measurement_interval": 2461,
+        "first": [
+          "21.27.094.071 I slot launch_slot_: id  0 | task 17774 | processing task, is_child = 0"
+        ],
+        "time_binding": "process create_time plus log monotonic relative prefix; approximate startup-origin offset"
+      },
+      "reranker": {
+        "task_launches_in_c512_l3_measurement_interval": 2244,
+        "first": [
+          "21.26.876.417 I slot launch_slot_: id  1 | task 12659 | processing task, is_child = 0"
+        ],
+        "time_binding": "process create_time plus log monotonic relative prefix; approximate startup-origin offset"
+      }
+    },
+    "collection": 447
+  },
+  "paired_common_requests": 12344,
+  "failure_diagnosis": {
+    "baseline": {
+      "failure_count": 176,
+      "failure_http_statuses": {
+        "NO_HTTP_STATUS": 176
+      },
+      "failure_sequences": {
+        "1": 176
+      },
+      "error_codes": {
+        "ConnectException": 176
+      },
+      "error_details": {
+        "Connection refused: getsockopt": 176
+      },
+      "start_elapsed_ms_range": [
+        245.082201,
+        343.7108
+      ],
+      "terminal_elapsed_ms_range": [
+        884.731901,
+        962.7739
+      ],
+      "mock_process_lifecycle": [
+        {
+          "event": "PROCESS_STARTED",
+          "unix_ns": 1793670512191075700,
+          "name": "mock",
+          "pid": 55396,
+          "create_time": 1793670511.846963,
+          "scope": "arm"
+        },
+        {
+          "event": "PROCESS_READY",
+          "unix_ns": 1793670512731951700,
+          "name": "mock",
+          "pid": 55396,
+          "url": "http://127.0.0.1:50874/health"
+        },
+        {
+          "event": "PROCESS_STOPPED",
+          "unix_ns": 1793670584764080100,
+          "name": "mock",
+          "pid": 55396,
+          "create_time": 1793670511.846963,
+          "forced": false,
+          "semantic_drained": "unverified",
+          "ctrl_break_helper_exit": 0,
+          "exit_code": 0,
+          "surviving_owned_pids": [],
+          "unknown_owned_pids": []
+        }
+      ],
+      "mock_pid_seen_in_all_resource_samples": true,
+      "mock_process_resource_sample_count": 59,
+      "mock_stopped_during_measurement_or_drain": false,
+      "mock_stop_after_final": true,
+      "mock_forced_stop": false,
+      "mock_exit_code": 0,
+      "failed_request_ids_recorded_in_mock_stage_log": [],
+      "native_log_sha256": "7ccf8fd68acd10436b2f163e4f95eba2a0d0477c3bb9f5008ad6517754ee465e",
+      "interpretation": "Observed initial seq1 connection refusal without HTTP response. No recorded Mock exit/restart during measurement; configured application inflight rejection was not observed. Initial connection-burst/transport pressure is a hypothesis only; sealed evidence does not establish listener backlog exhaustion, OS socket limits, or the exact network failure point. No retries, packet tracing, service changes or system changes performed. In the O arm, the client endpoint is the Gateway, so a JMeter connect error is not evidence of a Gateway-to-Mock connection failure.",
+      "client_connect_endpoint": "http://127.0.0.1:50874/v1/chat/completions",
+      "all_owned_arm_server_lifecycle": [
+        {
+          "name": "mock",
+          "pid": 55396,
+          "events": [
+            {
+              "event": "PROCESS_STARTED",
+              "unix_ns": 1793670512191075700,
+              "name": "mock",
+              "pid": 55396,
+              "create_time": 1793670511.846963,
+              "scope": "arm"
+            },
+            {
+              "event": "PROCESS_READY",
+              "unix_ns": 1793670512731951700,
+              "name": "mock",
+              "pid": 55396,
+              "url": "http://127.0.0.1:50874/health"
+            },
+            {
+              "event": "PROCESS_STOPPED",
+              "unix_ns": 1793670584764080100,
+              "name": "mock",
+              "pid": 55396,
+              "create_time": 1793670511.846963,
+              "forced": false,
+              "semantic_drained": "unverified",
+              "ctrl_break_helper_exit": 0,
+              "exit_code": 0,
+              "surviving_owned_pids": [],
+              "unknown_owned_pids": []
+            }
+          ],
+          "closed_after_final": true,
+          "forced": false,
+          "exit_code": 0
+        }
+      ]
+    },
+    "l3": {
+      "failure_count": 165,
+      "failure_http_statuses": {
+        "NO_HTTP_STATUS": 165
+      },
+      "failure_sequences": {
+        "1": 165
+      },
+      "error_codes": {
+        "ConnectException": 165
+      },
+      "error_details": {
+        "Connection refused: getsockopt": 165
+      },
+      "start_elapsed_ms_range": [
+        280.8683,
+        388.8611
+      ],
+      "terminal_elapsed_ms_range": [
+        1053.334799,
+        1116.126099
+      ],
+      "mock_process_lifecycle": [
+        {
+          "event": "PROCESS_STARTED",
+          "unix_ns": 1793670585871820400,
+          "name": "mock",
+          "pid": 63124,
+          "create_time": 1793670585.5261552,
+          "scope": "arm"
+        },
+        {
+          "event": "PROCESS_READY",
+          "unix_ns": 1793670586409849600,
+          "name": "mock",
+          "pid": 63124,
+          "url": "http://127.0.0.1:54937/health"
+        },
+        {
+          "event": "PROCESS_STOPPED",
+          "unix_ns": 1793670665721516800,
+          "name": "mock",
+          "pid": 63124,
+          "create_time": 1793670585.5261552,
+          "forced": false,
+          "semantic_drained": "unverified",
+          "ctrl_break_helper_exit": 0,
+          "exit_code": 0,
+          "surviving_owned_pids": [],
+          "unknown_owned_pids": []
+        }
+      ],
+      "mock_pid_seen_in_all_resource_samples": true,
+      "mock_process_resource_sample_count": 51,
+      "mock_stopped_during_measurement_or_drain": false,
+      "mock_stop_after_final": true,
+      "mock_forced_stop": false,
+      "mock_exit_code": 0,
+      "failed_request_ids_recorded_in_mock_stage_log": [],
+      "native_log_sha256": "0e8613ec65cb45292f0dc5c8e417b5308aa31d19b4ae7083ae47b3496d523874",
+      "interpretation": "Observed initial seq1 connection refusal without HTTP response. No recorded Mock exit/restart during measurement; configured application inflight rejection was not observed. Initial connection-burst/transport pressure is a hypothesis only; sealed evidence does not establish listener backlog exhaustion, OS socket limits, or the exact network failure point. No retries, packet tracing, service changes or system changes performed. In the O arm, the client endpoint is the Gateway, so a JMeter connect error is not evidence of a Gateway-to-Mock connection failure.",
+      "client_connect_endpoint": "http://127.0.0.1:54945/v1/chat/completions",
+      "all_owned_arm_server_lifecycle": [
+        {
+          "name": "gateway",
+          "pid": 4840,
+          "events": [
+            {
+              "event": "PROCESS_STARTED",
+              "unix_ns": 1793670586614101600,
+              "name": "gateway",
+              "pid": 4840,
+              "create_time": 1793670586.5989835,
+              "scope": "arm"
+            },
+            {
+              "event": "PROCESS_READY",
+              "unix_ns": 1793670587144556800,
+              "name": "gateway",
+              "pid": 4840,
+              "url": "http://127.0.0.1:54945/healthz"
+            },
+            {
+              "event": "PROCESS_READY",
+              "unix_ns": 1793670587153320500,
+              "name": "gateway",
+              "pid": 4840,
+              "url": "http://127.0.0.1:54945/readyz"
+            },
+            {
+              "event": "PROCESS_STOPPED",
+              "unix_ns": 1793670665337990700,
+              "name": "gateway",
+              "pid": 4840,
+              "create_time": 1793670586.5989835,
+              "forced": false,
+              "semantic_drained": "unverified",
+              "ctrl_break_helper_exit": 0,
+              "exit_code": 0,
+              "surviving_owned_pids": [],
+              "unknown_owned_pids": []
+            }
+          ],
+          "closed_after_final": true,
+          "forced": false,
+          "exit_code": 0
+        },
+        {
+          "name": "mock",
+          "pid": 63124,
+          "events": [
+            {
+              "event": "PROCESS_STARTED",
+              "unix_ns": 1793670585871820400,
+              "name": "mock",
+              "pid": 63124,
+              "create_time": 1793670585.5261552,
+              "scope": "arm"
+            },
+            {
+              "event": "PROCESS_READY",
+              "unix_ns": 1793670586409849600,
+              "name": "mock",
+              "pid": 63124,
+              "url": "http://127.0.0.1:54937/health"
+            },
+            {
+              "event": "PROCESS_STOPPED",
+              "unix_ns": 1793670665721516800,
+              "name": "mock",
+              "pid": 63124,
+              "create_time": 1793670585.5261552,
+              "forced": false,
+              "semantic_drained": "unverified",
+              "ctrl_break_helper_exit": 0,
+              "exit_code": 0,
+              "surviving_owned_pids": [],
+              "unknown_owned_pids": []
+            }
+          ],
+          "closed_after_final": true,
+          "forced": false,
+          "exit_code": 0
+        }
+      ]
+    }
+  },
+  "verified": true
+}

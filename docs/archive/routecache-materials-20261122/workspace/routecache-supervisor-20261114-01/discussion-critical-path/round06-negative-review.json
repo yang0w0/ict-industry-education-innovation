@@ -1,0 +1,791 @@
+{
+  "decision": "REJECT_QUERY_FACTS_RETAIN_CONTROL; NEXT_EXISTING_OBSERVER_ONLY",
+  "conclusions": [
+    "接受首对拒绝：P99仅改善1.3231%，未过预注册严格>2%；其余质量/TPOT/ITL/RPS过门不抵消该失败。不采用query-facts为基线，不补reverse或重试。1358请求与functional5通过属于正确性证据。",
+    "当前控制A1最慢7条是4个accepted回放、3个回源，6条首32；B1为3回放、4回源且7条均首32。A1回放lookup353–617ms；回源lookup2–10ms、M13首正文318–346ms。P99由启动期缓存交付和共享GPU服务两条路径混合决定，不能再把此前after32本地hard-slot过滤当唯一主因。",
+    "固定各臂原轨迹，把全部102条reuse_unproved请求TTFT置零，两臂P99仍分别342.98376/338.445852ms。这个不可能的oracle只定位当前分位约束；不预测闭环CPU释放收益，但足以反对继续凭局部过滤均值追该轮P99。",
+    "首32所有Do两臂均16/16跨GPU，取消投机亦已计入，不能沿用旧单卡偏斜归因。慢回源lookup早结束，M13自身首内容已晚；queue+prefill没有完整拆开首decode仲裁/计划等待/实际唤醒。1秒资源样本无法识别毫秒级host wake，当前没有主机唤醒根因证据。",
+    "复用既存E02普通HIT证据，无需先新跑：43命中中rerank caller为最大已观测dependency窗口的有38条；首32的6条命中全部以rerank caller最长，均值247.140ms，对应embedding88.104/vector22.078ms。只作机制参照，不把E02旧窗口拼入round06计分，也不把caller时长直接叫纯CPU或可省时。"
+  ],
+  "current_trace_details": {
+    "A1": {
+      "n": 681,
+      "p99_ms": 342.98376000000064,
+      "top7_first32": 6,
+      "top7_replay_n": 4,
+      "top7_origin_n": 3,
+      "first32_all_Do_GPUs": {
+        "gpu-1": 16,
+        "gpu-0": 16
+      },
+      "first32_statuses": {
+        "completed": 26,
+        "cancelled_or_incomplete": 6
+      },
+      "rank_neighbors_ms": [
+        340.0976,
+        354.5284
+      ],
+      "all_reuse_unproved_n": 102,
+      "fixed_trace_all_reuse_unproved_zero_p99_ms": 342.98376000000064,
+      "tail12": [
+        {
+          "sequence": 13,
+          "request_id": "req_1794651562720_18_9a48a4f6",
+          "replayed": true,
+          "native_TTFT_ms": 636.1251,
+          "reason": "accepted",
+          "lookup_ms": 617,
+          "gateway_first_visible_ms": null,
+          "M13_first_content_ms": 302.7589,
+          "M13_queue_ms": 3.2274,
+          "M13_prefill_ms": 39.7541,
+          "gpu": "gpu-0",
+          "backend": "mock-2",
+          "status": "cancelled_or_incomplete"
+        },
+        {
+          "sequence": 11,
+          "request_id": "req_1794651562715_16_ef699386",
+          "replayed": true,
+          "native_TTFT_ms": 467.8423,
+          "reason": "accepted",
+          "lookup_ms": 453,
+          "gateway_first_visible_ms": null,
+          "M13_first_content_ms": 124.4122,
+          "M13_queue_ms": 33.5279,
+          "M13_prefill_ms": 19.7353,
+          "gpu": "gpu-0",
+          "backend": "mock-2",
+          "status": "cancelled_or_incomplete"
+        },
+        {
+          "sequence": 17,
+          "request_id": "req_1794651562729_22_e3488ffa",
+          "replayed": true,
+          "native_TTFT_ms": 466.0879,
+          "reason": "accepted",
+          "lookup_ms": 440,
+          "gateway_first_visible_ms": null,
+          "M13_first_content_ms": 219.4567,
+          "M13_queue_ms": 17.9697,
+          "M13_prefill_ms": 20.6586,
+          "gpu": "gpu-1",
+          "backend": "mock-3",
+          "status": "cancelled_or_incomplete"
+        },
+        {
+          "sequence": 28,
+          "request_id": "req_1794651562747_33_fa012525",
+          "replayed": false,
+          "native_TTFT_ms": 392.7737,
+          "reason": "slot_conflict",
+          "lookup_ms": 10,
+          "gateway_first_visible_ms": 351.7809,
+          "M13_first_content_ms": 345.7114,
+          "M13_queue_ms": 13.4815,
+          "M13_prefill_ms": 15.6134,
+          "gpu": "gpu-0",
+          "backend": "mock-1",
+          "status": "completed"
+        },
+        {
+          "sequence": 29,
+          "request_id": "req_1794651562748_34_f2f04e3f",
+          "replayed": false,
+          "native_TTFT_ms": 376.8848,
+          "reason": "stage2_admission_rejected",
+          "lookup_ms": 2,
+          "gateway_first_visible_ms": 335.6015,
+          "M13_first_content_ms": 330.0888,
+          "M13_queue_ms": 28.135,
+          "M13_prefill_ms": 21.372,
+          "gpu": "gpu-0",
+          "backend": "mock-2",
+          "status": "completed"
+        },
+        {
+          "sequence": 27,
+          "request_id": "req_1794651562745_32_e8c94407",
+          "replayed": false,
+          "native_TTFT_ms": 361.4431,
+          "reason": "stage2_admission_rejected",
+          "lookup_ms": 2,
+          "gateway_first_visible_ms": 322.3355,
+          "M13_first_content_ms": 317.8653,
+          "M13_queue_ms": 17.4108,
+          "M13_prefill_ms": 21.5428,
+          "gpu": "gpu-0",
+          "backend": "mock-1",
+          "status": "completed"
+        },
+        {
+          "sequence": 33,
+          "request_id": "req_1794651563032_38_c31a66e9",
+          "replayed": true,
+          "native_TTFT_ms": 354.5284,
+          "reason": "accepted",
+          "lookup_ms": 353,
+          "gateway_first_visible_ms": null,
+          "M13_first_content_ms": 86.0262,
+          "M13_queue_ms": 14.5562,
+          "M13_prefill_ms": 39.967,
+          "gpu": "gpu-1",
+          "backend": "mock-4",
+          "status": "cancelled_or_incomplete"
+        },
+        {
+          "sequence": 31,
+          "request_id": "req_1794651562752_36_94e0cadf",
+          "replayed": false,
+          "native_TTFT_ms": 340.0976,
+          "reason": "stage2_admission_rejected",
+          "lookup_ms": 2,
+          "gateway_first_visible_ms": 295.9862,
+          "M13_first_content_ms": 294.2233,
+          "M13_queue_ms": 30.4493,
+          "M13_prefill_ms": 15.6101,
+          "gpu": "gpu-1",
+          "backend": "mock-3",
+          "status": "completed"
+        },
+        {
+          "sequence": 7,
+          "request_id": "req_1794651562709_11_d7690d2d",
+          "replayed": true,
+          "native_TTFT_ms": 331.6337,
+          "reason": "accepted",
+          "lookup_ms": 321,
+          "gateway_first_visible_ms": null,
+          "M13_first_content_ms": 74.4165,
+          "M13_queue_ms": 20.4687,
+          "M13_prefill_ms": 19.5692,
+          "gpu": "gpu-1",
+          "backend": "mock-4",
+          "status": "cancelled_or_incomplete"
+        },
+        {
+          "sequence": 9,
+          "request_id": "req_1794651562711_14_886bb364",
+          "replayed": true,
+          "native_TTFT_ms": 330.5857,
+          "reason": "accepted",
+          "lookup_ms": 319,
+          "gateway_first_visible_ms": null,
+          "M13_first_content_ms": 128.6072,
+          "M13_queue_ms": 14.9131,
+          "M13_prefill_ms": 19.838,
+          "gpu": "gpu-1",
+          "backend": "mock-4",
+          "status": "cancelled_or_incomplete"
+        },
+        {
+          "sequence": 57,
+          "request_id": "req_1794651567133_64_9c0abcc5",
+          "replayed": true,
+          "native_TTFT_ms": 326.3183,
+          "reason": "accepted",
+          "lookup_ms": 305,
+          "gateway_first_visible_ms": null,
+          "M13_first_content_ms": 130.7705,
+          "M13_queue_ms": 34.045,
+          "M13_prefill_ms": 21.8308,
+          "gpu": "gpu-0",
+          "backend": "mock-2",
+          "status": "cancelled_or_incomplete"
+        },
+        {
+          "sequence": 23,
+          "request_id": "req_1794651562739_28_b8136a9d",
+          "replayed": false,
+          "native_TTFT_ms": 325.6438,
+          "reason": "reuse_unproved",
+          "lookup_ms": 4,
+          "gateway_first_visible_ms": 291.6432,
+          "M13_first_content_ms": 280.8799,
+          "M13_queue_ms": 17.4108,
+          "M13_prefill_ms": 38.7038,
+          "gpu": "gpu-0",
+          "backend": "mock-1",
+          "status": "completed"
+        }
+      ]
+    },
+    "B1": {
+      "n": 677,
+      "p99_ms": 338.4458520000002,
+      "top7_first32": 7,
+      "top7_replay_n": 3,
+      "top7_origin_n": 4,
+      "first32_all_Do_GPUs": {
+        "gpu-0": 16,
+        "gpu-1": 16
+      },
+      "first32_statuses": {
+        "completed": 28,
+        "cancelled_or_incomplete": 4
+      },
+      "rank_neighbors_ms": [
+        333.8715,
+        352.9313
+      ],
+      "all_reuse_unproved_n": 102,
+      "fixed_trace_all_reuse_unproved_zero_p99_ms": 338.4458520000002,
+      "tail12": [
+        {
+          "sequence": 7,
+          "request_id": "req_1794651670232_12_6997b07a",
+          "replayed": true,
+          "native_TTFT_ms": 446.8393,
+          "reason": "accepted",
+          "lookup_ms": 438,
+          "gateway_first_visible_ms": null,
+          "M13_first_content_ms": 110.9035,
+          "M13_queue_ms": 55.1276,
+          "M13_prefill_ms": 19.1954,
+          "gpu": "gpu-1",
+          "backend": "mock-3",
+          "status": "cancelled_or_incomplete"
+        },
+        {
+          "sequence": 9,
+          "request_id": "req_1794651670233_14_a7e9b4eb",
+          "replayed": true,
+          "native_TTFT_ms": 446.0404,
+          "reason": "accepted",
+          "lookup_ms": 437,
+          "gateway_first_visible_ms": null,
+          "M13_first_content_ms": 164.3779,
+          "M13_queue_ms": 55.1276,
+          "M13_prefill_ms": 21.8645,
+          "gpu": "gpu-1",
+          "backend": "mock-3",
+          "status": "cancelled_or_incomplete"
+        },
+        {
+          "sequence": 28,
+          "request_id": "req_1794651670270_33_ef4ffbd6",
+          "replayed": false,
+          "native_TTFT_ms": 401.3294,
+          "reason": "slot_conflict",
+          "lookup_ms": 11,
+          "gateway_first_visible_ms": 360.9724,
+          "M13_first_content_ms": 358.0227,
+          "M13_queue_ms": 45.7132,
+          "M13_prefill_ms": 15.9524,
+          "gpu": "gpu-1",
+          "backend": "mock-4",
+          "status": "completed"
+        },
+        {
+          "sequence": 13,
+          "request_id": "req_1794651670239_18_eaa54ce9",
+          "replayed": true,
+          "native_TTFT_ms": 399.8062,
+          "reason": "accepted",
+          "lookup_ms": 386,
+          "gateway_first_visible_ms": null,
+          "M13_first_content_ms": 200.333,
+          "M13_queue_ms": 55.1276,
+          "M13_prefill_ms": 39.0429,
+          "gpu": "gpu-1",
+          "backend": "mock-3",
+          "status": "cancelled_or_incomplete"
+        },
+        {
+          "sequence": 29,
+          "request_id": "req_1794651670272_34_632f4075",
+          "replayed": false,
+          "native_TTFT_ms": 384.2378,
+          "reason": "stage2_admission_rejected",
+          "lookup_ms": 2,
+          "gateway_first_visible_ms": 343.0584,
+          "M13_first_content_ms": 340.3214,
+          "M13_queue_ms": 24.7832,
+          "M13_prefill_ms": 21.2267,
+          "gpu": "gpu-1",
+          "backend": "mock-3",
+          "status": "completed"
+        },
+        {
+          "sequence": 25,
+          "request_id": "req_1794651670268_30_458599f8",
+          "replayed": false,
+          "native_TTFT_ms": 369.4411,
+          "reason": "stage2_admission_rejected",
+          "lookup_ms": 2,
+          "gateway_first_visible_ms": 331.7382,
+          "M13_first_content_ms": 329.762,
+          "M13_queue_ms": 49.3722,
+          "M13_prefill_ms": 15.8554,
+          "gpu": "gpu-1",
+          "backend": "mock-4",
+          "status": "completed"
+        },
+        {
+          "sequence": 27,
+          "request_id": "req_1794651670269_32_43ab3e85",
+          "replayed": false,
+          "native_TTFT_ms": 352.9313,
+          "reason": "stage2_admission_rejected",
+          "lookup_ms": 2,
+          "gateway_first_visible_ms": 314.3119,
+          "M13_first_content_ms": 312.1598,
+          "M13_queue_ms": 28.527,
+          "M13_prefill_ms": 24.3509,
+          "gpu": "gpu-1",
+          "backend": "mock-3",
+          "status": "completed"
+        },
+        {
+          "sequence": 19,
+          "request_id": "req_1794651670255_24_d633772e",
+          "replayed": false,
+          "native_TTFT_ms": 333.8715,
+          "reason": "stage2_admission_rejected",
+          "lookup_ms": 3,
+          "gateway_first_visible_ms": 307.699,
+          "M13_first_content_ms": 294.5591,
+          "M13_queue_ms": 51.3484,
+          "M13_prefill_ms": 21.6587,
+          "gpu": "gpu-1",
+          "backend": "mock-4",
+          "status": "completed"
+        },
+        {
+          "sequence": 22,
+          "request_id": "req_1794651670258_27_f136c91e",
+          "replayed": false,
+          "native_TTFT_ms": 317.5631,
+          "reason": "slot_conflict",
+          "lookup_ms": 11,
+          "gateway_first_visible_ms": 288.4876,
+          "M13_first_content_ms": 283.3465,
+          "M13_queue_ms": 36.7958,
+          "M13_prefill_ms": 16.072,
+          "gpu": "gpu-1",
+          "backend": "mock-3",
+          "status": "completed"
+        },
+        {
+          "sequence": 30,
+          "request_id": "req_1794651670276_35_ee7fdebd",
+          "replayed": false,
+          "native_TTFT_ms": 316.9218,
+          "reason": "slot_conflict",
+          "lookup_ms": 11,
+          "gateway_first_visible_ms": 272.5397,
+          "M13_first_content_ms": 269.3066,
+          "M13_queue_ms": 27.3879,
+          "M13_prefill_ms": 16.043,
+          "gpu": "gpu-0",
+          "backend": "mock-2",
+          "status": "completed"
+        },
+        {
+          "sequence": 31,
+          "request_id": "req_1794651670276_36_9d8c11e0",
+          "replayed": false,
+          "native_TTFT_ms": 300.5523,
+          "reason": "stage2_admission_rejected",
+          "lookup_ms": 3,
+          "gateway_first_visible_ms": 256.6467,
+          "M13_first_content_ms": 253.4136,
+          "M13_queue_ms": 12.6215,
+          "M13_prefill_ms": 16.072,
+          "gpu": "gpu-0",
+          "backend": "mock-1",
+          "status": "completed"
+        },
+        {
+          "sequence": 21,
+          "request_id": "req_1794651670256_25_423b5ed8",
+          "replayed": false,
+          "native_TTFT_ms": 293.4394,
+          "reason": "reuse_unproved",
+          "lookup_ms": 5,
+          "gateway_first_visible_ms": 265.8801,
+          "M13_first_content_ms": 264.7084,
+          "M13_queue_ms": 4.7093,
+          "M13_prefill_ms": 39.2637,
+          "gpu": "gpu-1",
+          "backend": "mock-4",
+          "status": "completed"
+        }
+      ]
+    }
+  },
+  "next_minimal_action": {
+    "kind": "EXISTING_NORMAL_HIT_EVIDENCE_OFFLINE_RERANK_PATH_REVIEW",
+    "control": "保留未采用query-facts的A；本次不改配置或源码。",
+    "single_action": "先用E02这43条已关联普通HIT阶段/原始reranker日志及M8现有接口，有限审查rerank caller长窗的执行来源与可等价消除的准备/等待；不再为已有normal HIT字段申请新10秒采样，不提第二产品因素。",
+    "why": "A1当前top7中4条accepted，旧E02首32的6条accepted均rerank caller最长，是比继续审reuse fallback过滤更有据的下一定位入口。",
+    "required_evidence": [
+      "保留43业务命中分母及first32的6条、after32的37条，逐request关联rerank mode/caller/gate/work/RPC观测有效性和原日志；不把31条speculative模式的work=null推成0或远端成功。",
+      "区分caller等待、共享等待和work的包含关系；同一窗口的caller/shared_wait/work不可累加；跨dependency可能存在投机重叠，不能把87+27+103ms当精确关键路径等式。",
+      "仅在原proof/score/margin/候选集合/顺序/预算/写入及Do完全不变的条件下辨识等价执行开销；未找到具体冗余时报告UNKNOWN，不先选Rerank开关/阈值/并发等参数。",
+      "round06 score OBSERVER OFF，所以E02阶段不能回填成A1 seq13/11/17或B1 seq7/9的实测内部时间；如离线仍有真正影响选择的新缺口，再由总管裁定最小新增观测。"
+    ],
+    "runtime_now": false,
+    "preserve": "所有首批请求、C32、profile/cells/容量、prime、GT/proof、write-on及40/30/2%约束不变。"
+  },
+  "shared_GPU_vs_host_wake": {
+    "proved": "本批慢回源在本地lookup已经结束后，实际所选M13首正文仍在数百ms；GPU分配平衡，第一波服务/仲裁仍限制回源路径。",
+    "not_proved": "queue_wall/prefill_wall只是现有命名区间，其与first_content差值不是已证明host wake或可删除睡眠。没有计划deadline、实际timer返回/可运行/获得调度的分解。",
+    "required_before_any_host_timer_claim": "需要同一scheduler单调时钟的kernel enqueue/start、计划work deadline、实际wait返回/first decode/content及同GPU已有任务关联，或等价可信调度证据；这些目前没有，不据此修改M13定时、cells或并发。",
+    "client_gateway_gap": "部分首32origin的native TTFT比handler first_visible大约39–44ms；两者起点不同，残差含传输/接收/调度未归因，不能命名为主机唤醒耗时或直接扣除。"
+  },
+  "resources_and_closure": {
+    "sampling": "两臂各99个过程资源样本，median间隔约1.001s；包含启动/运行/关闭，不能由累计CPU或RSS定位毫秒级停顿。",
+    "sampled_peak_gateway_RSS_bytes": {
+      "A1": 2322264064,
+      "B1": 2138513408
+    },
+    "sampled_peak_shared_gpu_RSS_bytes": {
+      "A1": 18169856,
+      "B1": 18165760
+    },
+    "shared_job_closure": "两臂shared模拟进程exit0、forced=false、active_processes0；该sim job仍为2 cores/原affinity和2GiB上限，未建议修改。",
+    "drain": "A1请求时active1/queue23，213.233ms排空后active0/pending0/profile failures0；B1 0.5056ms排空且同样归零。10端口可绑定，业务终态/取消与既有依赖CtrlBreak退出已独立审计通过。",
+    "limits": "无证据指向OOM或残留任务；采样峰值不是硬峰值保证。写入快照/点数不作精确写入量等式，仍UNKNOWN。"
+  },
+  "guardrails": [
+    "core40/30及原2%工程筛线保留；当前两G无同期D，不能声称40/30达标或计算新D/G比分。",
+    "C256均值不用于解释或外推C32线性P99；本评审未读C256结果。",
+    "first32/after32仅分层诊断，全请求保留起始样本；禁止剔除首批或延长窗口稀释启动尾。",
+    "不得因query-facts未过筛而放松GT/proof、取消/隔离/正文完整性、画像写入或资源关闭门。"
+  ],
+  "evidence": [
+    {
+      "path": "../integration/round06-independent.json",
+      "fields": [
+        "arms",
+        "P99_improvement_pct",
+        "no_reverse_retry"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/result.json",
+      "fields": [
+        "directions",
+        "current_control_retained",
+        "clock_observer_audit",
+        "totals"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/{A1,B1}/requests-joined.json",
+      "fields": [
+        "sequence",
+        "TTFT_ms",
+        "gateway_observation",
+        "stages"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/{A1,B1}/G/logs/gateway.log",
+      "fields": [
+        "semantic_query_ms",
+        "semantic_reason",
+        "request_execution_lookup_finished_elapsed_ns",
+        "first_visible_ttft_ms",
+        "semantic_overlap_do_start_elapsed_ns"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/{A1,B1}/G/resources.jsonl",
+      "fields": [
+        "unix",
+        "processes"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/{A1,B1}/G/shared-closure.json",
+      "field": "closure"
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/window-return.json",
+      "fields": [
+        "all_ports_free",
+        "no_retry",
+        "not_run_score_arms"
+      ]
+    },
+    {
+      "path": "../member-validation/round05-observation-E02/G/requests-observation-joined.json",
+      "fields": [
+        "reused",
+        "event.semantic_observation.admission",
+        "event.semantic_observation.embedding",
+        "event.semantic_observation.vector",
+        "event.semantic_observation.rerank",
+        "event.semantic_observation.workflow"
+      ],
+      "scope": "existing normal HIT reference only"
+    }
+  ],
+  "validation": {
+    "performed": "只读本轮完整已关联请求/排名、tail scalar、M13终态、资源和闭合记录；离线重算两臂P99及固定轨迹102条置零oracle。；追加既存E02全部43普通HIT按首32/后续的阶段有效性、caller时长与mode分布复算，无新增采样。",
+    "Go_native_HTTP_services_new_agents_source_changes": 0,
+    "formal_pairs": 0,
+    "real_GPU": "NOT_RUN"
+  },
+  "unknowns": [
+    "当前round06 accepted HIT内部阶段未直接观测；已有E02普通HIT可作rerank长窗的机制参照，但不能回填当前时长或判定全部当前尾同因。",
+    "第一波M13服务中的planned work与host wake overshoot尚未拆分。",
+    "query-facts在其他负载/统计口径的效应不由本C32未过筛推断；此处仍拒绝其晋级。"
+  ],
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-critical-path\\round06-negative-review.json"
+  ],
+  "existing_E02_normal_HIT_reference": {
+    "scope": "独立旧观测窗口诊断参照；非round06臂、非性能对照或外推收益",
+    "business_n": 139,
+    "normal_HIT_n": 43,
+    "reuse_extension_present_among_HIT_n": 0,
+    "groups": {
+      "all_HIT": {
+        "n": 43,
+        "native_TTFT_ms": {
+          "n": 43,
+          "mean_ms": 135.91883023255815,
+          "p50_ms": 85.3508,
+          "p95_ms": 455.87560999999994,
+          "max_ms": 509.7995
+        },
+        "phases": {
+          "embedding": {
+            "caller": {
+              "n": 43,
+              "mean_ms": 31.45789069767442,
+              "p50_ms": 22.5626,
+              "p95_ms": 87.41538,
+              "max_ms": 102.3219
+            },
+            "mode_counts": {
+              "new": 43
+            },
+            "work_null_n": 0,
+            "gate_wait_null_n": 0,
+            "positive_gate_wait_n": 0
+          },
+          "vector": {
+            "caller": {
+              "n": 43,
+              "mean_ms": 4.488051162790698,
+              "p50_ms": 1.5559,
+              "p95_ms": 26.52029999999999,
+              "max_ms": 30.9018
+            },
+            "mode_counts": {
+              "new": 43
+            },
+            "work_null_n": 0,
+            "gate_wait_null_n": 0,
+            "positive_gate_wait_n": 1
+          },
+          "rerank": {
+            "caller": {
+              "n": 43,
+              "mean_ms": 69.5417930232558,
+              "p50_ms": 34.2059,
+              "p95_ms": 279.0931499999999,
+              "max_ms": 320.9968
+            },
+            "mode_counts": {
+              "speculative": 31,
+              "new": 12
+            },
+            "work_null_n": 31,
+            "gate_wait_null_n": 31,
+            "positive_gate_wait_n": 0
+          }
+        },
+        "largest_caller_counts": {
+          "rerank": 38,
+          "embedding": 5
+        }
+      },
+      "first32_HIT": {
+        "n": 6,
+        "native_TTFT_ms": {
+          "n": 6,
+          "mean_ms": 419.24628333333334,
+          "p50_ms": 435.78405,
+          "p95_ms": 497.96155,
+          "max_ms": 509.7995
+        },
+        "phases": {
+          "embedding": {
+            "caller": {
+              "n": 6,
+              "mean_ms": 88.10376666666667,
+              "p50_ms": 87.2097,
+              "p95_ms": 100.9343,
+              "max_ms": 102.3219
+            },
+            "mode_counts": {
+              "new": 6
+            },
+            "work_null_n": 0,
+            "gate_wait_null_n": 0,
+            "positive_gate_wait_n": 0
+          },
+          "vector": {
+            "caller": {
+              "n": 6,
+              "mean_ms": 22.07805,
+              "p50_ms": 23.4563,
+              "p95_ms": 30.861425,
+              "max_ms": 30.9018
+            },
+            "mode_counts": {
+              "new": 6
+            },
+            "work_null_n": 0,
+            "gate_wait_null_n": 0,
+            "positive_gate_wait_n": 0
+          },
+          "rerank": {
+            "caller": {
+              "n": 6,
+              "mean_ms": 247.13965,
+              "p50_ms": 266.97814999999997,
+              "p95_ms": 313.092075,
+              "max_ms": 320.9968
+            },
+            "mode_counts": {
+              "speculative": 2,
+              "new": 4
+            },
+            "work_null_n": 2,
+            "gate_wait_null_n": 2,
+            "positive_gate_wait_n": 0
+          }
+        },
+        "largest_caller_counts": {
+          "rerank": 6
+        }
+      },
+      "after32_HIT": {
+        "n": 37,
+        "native_TTFT_ms": {
+          "n": 37,
+          "mean_ms": 89.97383783783783,
+          "p50_ms": 82.0699,
+          "p95_ms": 156.86717999999996,
+          "max_ms": 182.5856
+        },
+        "phases": {
+          "embedding": {
+            "caller": {
+              "n": 37,
+              "mean_ms": 22.272072972972975,
+              "p50_ms": 19.8853,
+              "p95_ms": 56.97425999999999,
+              "max_ms": 65.3503
+            },
+            "mode_counts": {
+              "new": 37
+            },
+            "work_null_n": 0,
+            "gate_wait_null_n": 0,
+            "positive_gate_wait_n": 0
+          },
+          "vector": {
+            "caller": {
+              "n": 37,
+              "mean_ms": 1.635618918918919,
+              "p50_ms": 1.546,
+              "p95_ms": 2.3520799999999973,
+              "max_ms": 3.0904
+            },
+            "mode_counts": {
+              "new": 37
+            },
+            "work_null_n": 0,
+            "gate_wait_null_n": 0,
+            "positive_gate_wait_n": 1
+          },
+          "rerank": {
+            "caller": {
+              "n": 37,
+              "mean_ms": 40.74214054054054,
+              "p50_ms": 29.943,
+              "p95_ms": 101.87253999999993,
+              "max_ms": 116.9515
+            },
+            "mode_counts": {
+              "speculative": 29,
+              "new": 8
+            },
+            "work_null_n": 29,
+            "gate_wait_null_n": 29,
+            "positive_gate_wait_n": 0
+          }
+        },
+        "largest_caller_counts": {
+          "rerank": 32,
+          "embedding": 5
+        }
+      }
+    },
+    "top6_HIT": [
+      {
+        "sequence": 5,
+        "native_TTFT_ms": 509.7995,
+        "semantic_query_ms": 504,
+        "embedding_caller_ms": 96.7715,
+        "vector_caller_ms": 30.7403,
+        "rerank_caller_ms": 320.9968,
+        "rerank_mode": "new"
+      },
+      {
+        "sequence": 11,
+        "native_TTFT_ms": 462.4477,
+        "semantic_query_ms": 449,
+        "embedding_caller_ms": 84.7583,
+        "vector_caller_ms": 30.9018,
+        "rerank_caller_ms": 289.3779,
+        "rerank_mode": "speculative"
+      },
+      {
+        "sequence": 17,
+        "native_TTFT_ms": 460.8985,
+        "semantic_query_ms": 437,
+        "embedding_caller_ms": 70.3515,
+        "vector_caller_ms": 19.6263,
+        "rerank_caller_ms": 282.1219,
+        "rerank_mode": "new"
+      },
+      {
+        "sequence": 9,
+        "native_TTFT_ms": 410.6696,
+        "semantic_query_ms": 400,
+        "embedding_caller_ms": 86.9526,
+        "vector_caller_ms": 8.4001,
+        "rerank_caller_ms": 251.8344,
+        "rerank_mode": "new"
+      },
+      {
+        "sequence": 13,
+        "native_TTFT_ms": 409.6498,
+        "semantic_query_ms": 393,
+        "embedding_caller_ms": 102.3219,
+        "vector_caller_ms": 15.5135,
+        "rerank_caller_ms": 235.6135,
+        "rerank_mode": "new"
+      },
+      {
+        "sequence": 7,
+        "native_TTFT_ms": 262.0126,
+        "semantic_query_ms": 251,
+        "embedding_caller_ms": 87.4668,
+        "vector_caller_ms": 27.2863,
+        "rerank_caller_ms": 102.8934,
+        "rerank_mode": "speculative"
+      }
+    ],
+    "interpretation": "普通HIT含完整base semantic_observation；不要只看reuse子字段。Largest caller不是exclusive CPU或总TTFT因果份额。"
+  }
+}

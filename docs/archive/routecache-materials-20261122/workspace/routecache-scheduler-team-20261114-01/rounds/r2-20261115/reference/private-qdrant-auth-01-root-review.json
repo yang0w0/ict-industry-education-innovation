@@ -1,0 +1,109 @@
+{
+  "status": "NOTQUALIFIED_ORIGINAL_FAILURE_RETAINED",
+  "HTTP": 9,
+  "elapsed_seconds": 6.283115300000645,
+  "cases": [
+    {
+      "name": "missing-create",
+      "status": 401,
+      "complete": true,
+      "valid": true,
+      "error": null,
+      "validation_error": null
+    },
+    {
+      "name": "wrong-create",
+      "status": null,
+      "complete": false,
+      "valid": false,
+      "error": "TimeoutError:",
+      "validation_error": "ValueError:incomplete_or_nonidentity"
+    },
+    {
+      "name": "correct-create",
+      "status": 200,
+      "complete": true,
+      "valid": true,
+      "error": null,
+      "validation_error": null
+    },
+    {
+      "name": "verify-no-denied-collections",
+      "status": 200,
+      "complete": true,
+      "valid": true,
+      "error": null,
+      "validation_error": null
+    },
+    {
+      "name": "missing-upsert",
+      "status": 401,
+      "complete": true,
+      "valid": true,
+      "error": null,
+      "validation_error": null
+    },
+    {
+      "name": "wrong-upsert",
+      "status": null,
+      "complete": false,
+      "valid": false,
+      "error": "TimeoutError:",
+      "validation_error": "ValueError:incomplete_or_nonidentity"
+    },
+    {
+      "name": "correct-upsert-wait",
+      "status": 200,
+      "complete": true,
+      "valid": true,
+      "error": null,
+      "validation_error": null
+    },
+    {
+      "name": "verify-one-expected-point",
+      "status": 200,
+      "complete": true,
+      "valid": true,
+      "error": null,
+      "validation_error": null
+    }
+  ],
+  "credential_artifacts": {
+    "files_scanned": 178,
+    "raw_secret_matches_redacted": 0,
+    "post_scan_raw_keys_absent": true,
+    "qualified": true
+  },
+  "uncertain_mutation": true,
+  "owned_listeners_before": {
+    "pid": 74384,
+    "creation_filetime": 134391927824988144,
+    "listeners": [
+      {
+        "ip": "127.0.0.1",
+        "port": 55473
+      }
+    ]
+  },
+  "cleanup": "Actualoriginalprocessesexit0/Job4active0closedforce0/55473free/rootcanonicalreturned",
+  "source_no_delay": [
+    {
+      "url": "https://raw.githubusercontent.com/qdrant/qdrant/v1.15.1/src/common/auth/mod.rs",
+      "lines": "69-109",
+      "fact": "Presentwrongkey constanttimecompare thenUnauthorized; JWTdisabledinfixture; no intentionaldelayhere."
+    },
+    {
+      "url": "https://raw.githubusercontent.com/qdrant/qdrant/v1.15.1/src/actix/auth.rs",
+      "lines": "101-129",
+      "fact": "Autherror returnsHTTP401/403; no intentionaldelayhere."
+    },
+    {
+      "url": "https://raw.githubusercontent.com/qdrant/qdrant/v1.15.1/src/common/strings.rs",
+      "lines": "0-4",
+      "fact": "ct_eq isconstant_time_eq librarycall."
+    }
+  ],
+  "hypothesis": "BothwrongPUTaftermissingPUT onreusedHTTP1connection time outbeforeresponseheaders; subsequentcorrectcallsaftertimeoutnewconnection succeed. Connectionreuse/authmiddlewarebodyboundaryplausible, notproveninternals.",
+  "next": "Newfreshauth02onlymax_keepalive_connections0 plusnewdata root;same2stimeout/8cases/12HTTPmax/authsettings. No reusefaileddata/unknownstate; noproductionapp/stage1change.",
+  "result_sha256": "e4c2b8522a863bd3baf4f2cea10de24e2dffa91b02ef687faa831a3469cac220"
+}

@@ -1,0 +1,125 @@
+{
+  "auth": {
+    "allow_anonymous": false,
+    "api_keys": [
+      "sk-drain-test"
+    ]
+  },
+  "breaker": {
+    "cooldown_ms": 5000,
+    "failure_threshold": 3,
+    "success_threshold": 2
+  },
+  "cache": {
+    "enabled": true,
+    "l1": {
+      "max_entries": 256,
+      "ttl_seconds": 60
+    },
+    "l2": {
+      "driver": "memory",
+      "ttl_seconds": 60
+    },
+    "l3": {
+      "answer_guard": {
+        "enabled": true,
+        "max_answer_bytes": 4096
+      },
+      "chunk_overlap_tokens": 256,
+      "chunk_tokens": 2048,
+      "context_window_tokens": 32768,
+      "dense_candidates": 20,
+      "disable_vector_snapshot_warm": true,
+      "embedding": {
+        "endpoint": "http://127.0.0.1:52391/embed",
+        "model": "test-embed",
+        "timeout_ms": 2000
+      },
+      "enabled": true,
+      "eviction": {
+        "enabled": false
+      },
+      "fused_candidates": 10,
+      "knowledge_revision": "k1",
+      "max_entries": 256,
+      "mode": "enforce",
+      "profile_queue_capacity": 128,
+      "query_budget_ms": 1000,
+      "query_memo": {
+        "enabled": false
+      },
+      "rerank_candidates": 5,
+      "reranker": {
+        "endpoint": "http://127.0.0.1:52391/rerank",
+        "model": "test-rerank",
+        "timeout_ms": 2000
+      },
+      "score": {
+        "evidence": 0.35,
+        "margin": 0.06,
+        "question": 0.35,
+        "session": 0.15,
+        "slots": 0.15,
+        "threshold": 0.7
+      },
+      "sparse_candidates": 20,
+      "stage1": {
+        "enabled": true,
+        "index_refresh_ms": 30000
+      },
+      "ttl_seconds": 600,
+      "vector_store": {
+        "address": "http://127.0.0.1:52391",
+        "collection": "l3",
+        "driver": "qdrant"
+      }
+    }
+  },
+  "collector": {
+    "health_interval_ms": 5000,
+    "metrics_interval_ms": 5000
+  },
+  "logging": {
+    "access_log": false,
+    "level": "info"
+  },
+  "metrics": {
+    "enabled": false
+  },
+  "models": [
+    {
+      "backend_model": "test-model",
+      "cache_revision": "r1",
+      "endpoints": [
+        {
+          "id": "up-1",
+          "url": "http://127.0.0.1:52392",
+          "weight": 1
+        }
+      ],
+      "max_context": 8192,
+      "name": "test-model"
+    }
+  ],
+  "prefix": {
+    "enabled": false
+  },
+  "rate_limit": {
+    "enabled": false
+  },
+  "routing": {
+    "log_decisions": false,
+    "weights": {
+      "concurrency": 0.25,
+      "context_mismatch": 0.15,
+      "ewma_ttft": 0.2,
+      "gpu": 0.25,
+      "prefix_affinity": 0,
+      "queue": 0.15
+    }
+  },
+  "server": {
+    "listen": "127.0.0.1:52393",
+    "read_header_timeout_ms": 5000
+  }
+}

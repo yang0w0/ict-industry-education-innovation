@@ -1,0 +1,346 @@
+{
+  "status": "PLAN_ONLY_NOT_EXECUTED_PENDING_SEPARATE_COORDINATOR_TICKET",
+  "conclusions_one_screen": [
+    "只预备下一张独立票的一次单臂C32短诊断：最终R07 phaseON实际RPC-owner边界，必要CPU profile同窗采集；不是重跑D0/G0/G1或C256、不是性能优化/正式计分。",
+    "已确认现有pprof经管理鉴权；G0/G1存在独立管理凭据且关闭业务密钥回落。现成helper.KEY不属于admin白名单，不能原样拿业务helper.get访问pprof。",
+    "helper.get超时3秒且做JSON/UTF8转换，不是binary-safe。未来由唯一验证端复用现成HTTPConnection/鉴权构造，以既有隔离配置的admin凭据只在内存绑定管理辅助请求；不打印/持久化凭据，不改配置/guard。",
+    "G0/G1实际argv未带block/mutex采样参数，默认均0。历史startup为关闭；本步未读运行态，block/mutex热点UNKNOWN，不为它们改采样率/产品或采空profile当无争用证据。",
+    "RPC原始ns统一除1e6为ms；跨origin不减，null不补0；共享RPC按进程身份+worker_id去重，caller/speculation/HTTP生命周期不相加。",
+    "CPU只按gateway进程的加权采样堆栈定位具体函数；不映射某个请求壁钟，不把local_filter全包络当解析，不复活query-facts。"
+  ],
+  "final_artifact_binding": {
+    "handoff": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\handoff.json",
+      "sha256": "32777bd2d99ff4961fe680a70c29f369580d9e20c4be438f47e29ce9c0f62798"
+    },
+    "source_manifest": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\SOURCE-PINS.json",
+      "sha256": "9ed91428a72fdafbb0c65c00f8414d344e61c3d0811fca37be3c29afcb562090"
+    },
+    "patch": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\rerank-observation.patch",
+      "sha256": "0671162c3ec95c80496cdcd782c8c92419878a9de59d075052da963bbe84439c"
+    },
+    "candidate_binary": "PENDING_FINAL_VALIDATOR_BINARY_BUILDINFO_AND_STRUCTURECHECK; never substitute the old round05 binary",
+    "source_writes": false
+  },
+  "prior_evidence": {
+    "joint_review": {
+      "path": "workspace/routecache-c32-diagnosis-20261114-01\\joint-review.md",
+      "sha256": "06d68cfc2eaf28504ca774bc93f343e253c07435e0b5471be985103ee753a32d",
+      "lines": [
+        17,
+        18,
+        25,
+        30
+      ]
+    },
+    "corrected_units": {
+      "path": "workspace/routecache-c32-diagnosis-20261114-01\\analysis-v2.json",
+      "sha256": "7982de63aefdf60ff2f4e91cc1ca5758629db0ae6200d8e1b40ee85797651db6"
+    },
+    "independent": {
+      "path": "workspace/routecache-supervisor-20261114-01\\integration\\c32-userchat-independent.json",
+      "sha256": "c239ae463274df4b1a20a9ef63d8847ec4b2ec4b61c3836bb241acc563482759"
+    },
+    "frozen_closed_run": "D0/G0/G1 already completed/reviewed; R07 RPC fields absent there; no score pooling",
+    "old_G0_G1": [
+      {
+        "arm": "G0",
+        "process_receipt": {
+          "path": "workspace/routecache-c32-diagnosis-20261114-01\\runs\\G0\\G\\processes.json",
+          "sha256": "46d8d8f9759e7645bc281ee89bd8904eec5ea2c408aa3ba81ea04896dea50cc0"
+        },
+        "config_receipt": {
+          "path": "workspace/routecache-c32-diagnosis-20261114-01\\runs\\G0\\G\\G0.json",
+          "sha256": "86044361c436d5a794cdff3349b3a0408f8a64f698fedf0e328f392559b33253"
+        },
+        "sampling_flags_present": false,
+        "block_startup_rate": 0,
+        "mutex_startup_fraction": 0,
+        "admin_credential_count": 1,
+        "business_to_admin_fallback": false,
+        "existing_helper_credential_is_admin": false,
+        "credential_values": "NOT_RECORDED",
+        "live_runtime_sampling": "UNKNOWN_NOT_QUERIED"
+      },
+      {
+        "arm": "G1",
+        "process_receipt": {
+          "path": "workspace/routecache-c32-diagnosis-20261114-01\\runs\\G1\\G\\processes.json",
+          "sha256": "97623d76e61a5b6e41bba950358d5da8ab1d05c4df4864634d5de94fae140f31"
+        },
+        "config_receipt": {
+          "path": "workspace/routecache-c32-diagnosis-20261114-01\\runs\\G1\\G\\G0.json",
+          "sha256": "cc6f1db7c969bb1feec9c7557d0635d71521d54b9db2b4c760263416d2efec79"
+        },
+        "sampling_flags_present": false,
+        "block_startup_rate": 0,
+        "mutex_startup_fraction": 0,
+        "admin_credential_count": 1,
+        "business_to_admin_fallback": false,
+        "existing_helper_credential_is_admin": false,
+        "credential_values": "NOT_RECORDED",
+        "live_runtime_sampling": "UNKNOWN_NOT_QUERIED"
+      }
+    ]
+  },
+  "rpc_checklist": {
+    "path": "event.semantic_observation.rerank_execution",
+    "raw_retention": "retain original ns fields and immutable original access/raw/stage pointers; derived *_ms are new fields only; do not relabel milliseconds as *_ns",
+    "fields": {
+      "clock_basis": "handler or explicitly lookup; never assume both are same origin",
+      "speculation_invocation": 1,
+      "fallback_invocation": 2,
+      "caller": "caller_begin/end are supplied sampled boundaries; adopted spec caller_ns remains original apply wait; false apply ends at pre-fallback boundary; fallback ends at old rerank elapsed sample",
+      "speculative_worker": "worker_begin/end and worker_run_ns only from already received buffered result; do not substitute apply fallback elapsed",
+      "dependency": "completed_dependency mode/status/gate/gate_wait_ns/shared_wait_ns/work_ns/remaining_ns/rpc_started/rpc_done; caller, worker and RPC are distinct",
+      "rpc": "same shape under both slots; worker_id identifies actual HTTP owner. status must accompany every duration. rpc_done means function-scope completion, not HTTP success."
+    },
+    "formulas_ms": {
+      "caller_wall_ms": "(caller_end_elapsed_ns-caller_begin_elapsed_ns)/1e6",
+      "worker_wall_ms": "worker_run_ns/1e6; cross-check worker_end-worker_begin if both exist",
+      "build_ms": "(build_end_elapsed_ns-build_begin_elapsed_ns)/1e6",
+      "Do_to_headers_ms": "(headers_return_elapsed_ns-do_enter_elapsed_ns)/1e6",
+      "body_read_ms": "(read_end_elapsed_ns-read_begin_elapsed_ns)/1e6",
+      "JSON_decode_ms": "(decode_end_elapsed_ns-decode_begin_elapsed_ns)/1e6",
+      "RPC_owner_envelope_ms": "(end_elapsed_ns-build_begin_elapsed_ns)/1e6",
+      "old_duration_scalars_ms": "caller_ns,gate_wait_ns,shared_wait_ns,work_ns,remaining_ns /1e6 individually; remaining is budget, not elapsed work"
+    },
+    "derivation_gates": [
+      "both endpoints must be numeric from same request projection/clock_basis; missing pair => null+reason, never0",
+      "negative shared-worker elapsed points can precede joining handler; within-owner ordered intervals should not be negative; flag actual violation instead of clipping",
+      "worker_id/invocation/version are identities, not durations: no unit conversion, float rounding or averaging",
+      "build interval is request construction; Do-enter does not prove bytes written; headers-return is successful Do response availability; read/decode error paths retain only actually executed endpoints",
+      "end follows original body-close/RPC-finish defers and includes terminal bookkeeping; do not call it service-eval completion",
+      "request_write/service_enqueue/service_eval fields remain null/UNKNOWN; no body-ready/eval inference from engine timing or headers",
+      "new/direct modes are not new requests; speculative is caller mode and may internally direct/new/join/memo. completed_dependency reveals actual execution mode only when available"
+    ],
+    "ownership_and_null": [
+      "request slot identity=(existing actual_request_id,invocation); actual RPC identity=(gateway process creation identity,binary/source pin,rpc.worker_id)",
+      "one shared RPC can appear in multiple caller rows: retain per-caller waits, count unique RPC owner once in RPC histograms; never dedupe by document/input/key hash",
+      "mismatch, busy fallback, canceled apply or unfinished/unreceived worker: do not peek/drain/wait for extra result; worker/dependency/RPC can legitimately be null",
+      "originally unobserved shared flight remains null for a later observed joiner; memo has no actual RPC; status/gate absence is UNKNOWN",
+      "speculation and fallback are fixed optional slots, at most1 each; keep all requests in coverage denominator even when both slots null"
+    ],
+    "overlap": "embedding/vector/speculative work may overlap; caller spans include waits. Never add caller+worker+RPC or nested work/shared_wait; do not subtract their sum from clientTTFT as cache CPU residual.",
+    "report_denominators": [
+      "all business requests; first32 and after32; NEW/REPEAT; accepted normal HIT vs reuse_verified vs origin separately",
+      "per-arm total/correct HIT/wrong reuse/NEW reuse/GT errors and exact joint-join count",
+      "normal admission accepted count; new/direct/join/memo/speculative caller count; spec actual completed/null count; fallback entered count",
+      "unique actual RPC owner count and per-status/endpoints-complete count; each interval valid_n/eligible_n/null_n",
+      "first32 normal-HIT valid RPC samples separately; if no slow accepted HIT/local_filter sample occurs say NOT_OBSERVED, do not trigger retry"
+    ]
+  },
+  "pprof_availability": {
+    "protected_CPU": {
+      "status": "AVAILABLE_IN_SOURCE_NOT_HTTP_PROBED",
+      "method": "GET",
+      "path": "/debug/pprof/profile?seconds=10",
+      "auth": "authorizeAdmin only; no guard or fallback weakening",
+      "behavior": "local toolchain pprof.Profile uses requested positive seconds, defaults30 if missing/invalid; starts CPU profile and stops only after writes complete; existing active profiler can fail request, preserve failure/no retry"
+    },
+    "block_mutex": {
+      "startup": "G0/G1 flags absent; repository defaults0; setters called only for positive flags",
+      "raw_paths": [
+        "/debug/pprof/block?debug=0",
+        "/debug/pprof/mutex?debug=0"
+      ],
+      "plan": "Do not enable/change rates. Current plan expects disabled and collects neither. Only if a later ticket proves existing sampling already enabled may sole owner export one raw debug0 snapshot per enabled kind with explicit whole-process time coverage; not a request/CPU profile.",
+      "unknown": "live sampling state, per-request block/mutex attribution, and absence of contention all UNKNOWN without enabled/raw evidence"
+    },
+    "auth_client": {
+      "existing": {
+        "path": "workspace/routecache-c32-diagnosis-20261114-01\\harness\\helper.py",
+        "sha256": "242f8cc26d38a705942752803418d18d4e6f76501e5122b7afdb86b6b73628fd",
+        "lines": [
+          35,
+          42
+        ]
+      },
+      "direct_reuse": "NOT_SAFE_AS_IS: business KEY not admin; timeout3s; JSON/UTF8 conversion and response error snippet unsuitable for binary profiles",
+      "future_auxiliary_operation": "Reuse existing HTTPConnection request/Authorization construction/library in the sole managed validator sidecar, with an in-memory admin credential reference from the already authorized isolated config and raw-byte response sink. Do not modify tested helper, production client or any config. Sidecar preparation/execution requires the separate ticket.",
+      "credential_rule": "Resolve auth.admin_api_keys only in memory; never echo, write a copied key/Authorization header, place it in command argv/URL, log raw errors/bodies or record a key fingerprint. Reuse the existing config path/receipt; plan stores no key value.",
+      "timeout_proposal": "20s client timeout for10s CPU capture plus response flush; this is auxiliary-client timeout only, never service timeout/config. Exact next-ticket settings frozen by coordinator."
+    },
+    "endpoints_not_used": [
+      "cmdline",
+      "heap",
+      "trace",
+      "new endpoint",
+      "authentication bypass"
+    ]
+  },
+  "one_short_sample_proposal": {
+    "status": "NOT_AUTHORIZED_NOT_EXECUTED",
+    "count": 1,
+    "business_arms": 1,
+    "concurrency": 32,
+    "purpose": "new final R07 normal accepted-HIT actual RPC ownership and optional same-window gateway CPU evidence; not repeated old comparison",
+    "proposed_dispatch_seconds": 10,
+    "proposed_CPU_seconds": 10,
+    "grace": "Keep existing independently frozen drain/grace from next ticket; proposal does not authorize changing it",
+    "freeze": [
+      "exact final binary/buildinfo/source and accepted module+structurecheck receipt; sole resource reservation and no competing diagnostic profiler",
+      "same current qualified workload/GT/profile/proof/candidate/threshold/1000ms budgets/writeON/read_onlyfalse/MemoOFF rules; no query-facts, Mock/backend/model/arrival parameter change",
+      "one fresh ordinary private writable bank under owner control, no original bank/raw mutation/hardlinks; no repeats of D0/G0/G1, no C256",
+      "existing original primes only, excluded and counted separately; all business startup incl first32 retained. No extra warmups/cache prefill from GT"
+    ],
+    "sequence": [
+      "After separate ticket: sole validator pins artifacts and existing private config/argv sampling flags; verifies an existing configured admin credential without recording it; prepares binary-safe auxiliary sink before dispatch.",
+      "Start exactly one managed auxiliary GET /debug/pprof/profile?seconds=10 on the isolated gateway shortly before the single C32 phaseON business window. Reuse existing loopback/auth construction with admin binding; no separate Go pprof process competes during the run.",
+      "Dispatch business using existing runner without waiting for CPU response headers/body, since that synchronous profile GET can return only near capture completion. Record auxiliary send start/end and business dispatch markers; no extra polling request, second profile call or claim of exact first-request CPU coverage.",
+      "Retain raw access/RPC snapshots, strict GT/SSE/completion/Do/cancel/drain evidence. Auxiliary management requests use a separate ledger and never enter loadgen business raw/TTFT/RPS/TPOT/reuse/GT/prime denominators.",
+      "After capture and normal drain, retain full CPU raw bytes in a private file, HTTP status/content-type/length/SHA, client clock markers and eventual profile time_nanos/duration/sample-types metadata; no headers/keys/raw error bodies.",
+      "Only offline, with exact pinned final gateway binary/source and the existing authorized pprof decoder, inspect gateway CPU flat/cumulative sample stacks and function/line attribution. No runtime reconfiguration, adaptive second run or profile-rate change."
+    ],
+    "auxiliary_ledger": {
+      "CPU_GET": 1,
+      "block_GET": 0,
+      "mutex_GET": 0,
+      "profile_poll": 0,
+      "business_included": false,
+      "fields": [
+        "managed job/process identity",
+        "sanitized method/path",
+        "status",
+        "send/receive clock domain and timestamps",
+        "raw artifact bytes/hash",
+        "capture error enum",
+        "closure status"
+      ]
+    },
+    "profile_scope": "single gateway process, all its sampled goroutines including profile/observer/background work. Does not profile external embedding/reranker/Mock processes.",
+    "coverage_caveat": "Auxiliary request dispatch is not an exact server CPU-start acknowledgment. Use profile-native timestamps/duration plus existing markers as window evidence with uncertainty; do not assign each CPU sample to any request or wall-time tail.",
+    "stop_rule": "On quality error, auth/profile failure, ownership loss or invalid snapshot, retain failure and use existing stop/drain; no guard change, retry, extra load or new candidate.",
+    "performance": "diagnostic profiled window, not baseline/candidate score or formal acceptance; CPU/observer overhead is not an optimization effect"
+  },
+  "CPU_interpretation": {
+    "questions": [
+      "Do sampled stacks reach actual M8 local_filter call paths, and which functions have flat/cumulative CPU weight?",
+      "Are semanticReuseEnforceSlots/semanticReuseOriginalSlots/extractSlots/taskRelation/body-consistency/sort/allocation/GC paths represented, or is most gateway CPU elsewhere?",
+      "For normal accepted HIT, do actual RPC-owner intervals show request-build, Do/header wait, body-read or JSON-decode wall envelopes? CPU samples can contextualize gateway work but cannot allocate remote wait."
+    ],
+    "source_targets": [
+      {
+        "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\source\\internal\\cache\\semantic_reuse_shadow.go",
+        "sha256": "1febea3a9a747684e93822d6d8dc4a83178aaace956c27eb78025149bc1d2d4f",
+        "lines": [
+          210,
+          261,
+          313,
+          371,
+          544,
+          592
+        ]
+      },
+      {
+        "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\source\\internal\\cache\\semantic.go",
+        "sha256": "581c2862d9044f022ec471bb98c43b5bda3c13478a7f712e77d946814a0c8e17",
+        "lines": [
+          2453,
+          2818,
+          3432
+        ]
+      }
+    ],
+    "rules": [
+      "Use profile sample_types/sample_unit and selected CPU sample index; convert cpu nanoseconds to ms by1e6 only if declared nanoseconds; sample counts are counts, not wall milliseconds.",
+      "Report CPU flat/cum weight and percentage with total sampled process CPU denominator and capture duration; do not add cumulative weights across nested frames.",
+      "Stacks under local_filter functions support sampled process CPU hotspots only. No pprof labels/request-ID bridge was added; never assign stacks to seq101/441/443 or any new request.",
+      "Sparse/zero relevant samples means INSUFFICIENT/NOT_OBSERVED, not no CPU cost or proof of queueing. Wall envelopes include scheduler pauses, lock wait and external wait.",
+      "Read local_filter scope as full original per-candidate fence/body/slot/relation checks plus scoring/sorting; do not name the whole235–281ms old wall envelope repeated parsing.",
+      "No per-request CPU/wall decomposition, service queue/eval, lock-contention conclusion or new optimization claim without distinct evidence; query-facts stays rejected."
+    ]
+  },
+  "evidence": [
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\source\\docs\\interfaces\\api.md",
+      "sha256": "e9a78f992e56469c8b502a3a503de11ba4eb80dd5e4acef3b8768e45e180c2a6",
+      "lines": [
+        251,
+        412,
+        414,
+        420,
+        421
+      ]
+    },
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\source\\internal\\api\\server.go",
+      "sha256": "3483749bde4e026157bebcbf5a15d0f0d2c137e45fdfbfbb277decd0ba7e9242",
+      "lines": [
+        296,
+        337
+      ]
+    },
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\source\\docs\\interfaces\\gateway.md",
+      "sha256": "750c491ee4389ecff1bffa2e522374b54bd8f889969dcfca876e3d93799facf9",
+      "lines": [
+        97,
+        101
+      ]
+    },
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\source\\cmd\\gateway\\main.go",
+      "sha256": "e91c40f254e8e59303672bc031cc175a879a07933ea504d7e1bfbd39f7bb577c",
+      "lines": [
+        73,
+        74,
+        109,
+        117
+      ]
+    },
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\source\\internal\\cache\\semantic_rerank_observation.go",
+      "sha256": "d4c4ae81bddbc8c09826adce997d2ccafaea616f3feecdc3d436b1f9b3dc1de4",
+      "lines": [
+        30,
+        76
+      ]
+    },
+    {
+      "path": "local-input/pprof.go",
+      "sha256": "1374220931b0dc52bb05438f52cec2c7abda198b11065842ebed4fdda2d1714b",
+      "lines": [
+        141,
+        165,
+        250,
+        272
+      ]
+    },
+    {
+      "path": "local-input/mprof.go",
+      "sha256": "aff7088637fe33bcf9827315f522933ed9651901decbc6dc9bbcf9f74508411c",
+      "lines": [
+        473,
+        490,
+        809,
+        827
+      ]
+    },
+    {
+      "path": "local-input/pprof.go",
+      "sha256": "31477a5cb8a678930eb219f3f533346f6aef262c37e2799f90438166ade5104a",
+      "lines": [
+        875,
+        902,
+        943,
+        963
+      ]
+    }
+  ],
+  "validation": {
+    "offline_only": true,
+    "source_modified": false,
+    "config_or_sampling_rate_modified": false,
+    "credentials_printed_or_stored": false,
+    "Go": "NOT_RUN",
+    "EXE": "NOT_RUN",
+    "HTTP": "NOT_RUN",
+    "services": "NOT_RUN",
+    "new_load": "NOT_RUN",
+    "new_agents_or_chats": false,
+    "authorization": "REDACTED"
+  }
+}

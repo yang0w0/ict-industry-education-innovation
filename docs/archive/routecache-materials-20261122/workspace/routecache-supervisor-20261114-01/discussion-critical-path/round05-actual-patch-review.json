@@ -1,0 +1,90 @@
+{
+  "decision": "ACCEPT_STATIC_REVIEW_ONLY",
+  "patch_sha256": "78f5260dc82b94fe6c7b56953b13b361edc7af7da1dc5409844c00cfd957fa92",
+  "blocking_findings": [],
+  "conclusions": [
+    "实际补丁及新helper/定向tests静态可接受；仅M8观测与M11既有Observer gate传入handler start，未见新增业务判定、reader、Do、网络调用、锁、命名空间、GT或复用守卫改变。request_execution原字节未动的独立核验与本次有限检查一致。",
+    "关闭旁路成立：observer或observation为nil、或enforce=false时构造器在time.Now和分配前return；nil begin/end/stop/candidateReject在采时前返回。不宣称整个调用链零运行开销或已通过AllocsPerRun。",
+    "handler Origin用于同请求单调相对时钟，零Origin明确lookup局部基点；未执行stage编码null。stop与first_candidate_reject各自在第一次真实调用采时且不覆盖，finish只填End/ResultReason，不制造事件。候选拒绝不是整体拒绝、也不是可安全提前省下的延迟证据。",
+    "3072B是新增base+Reuse最坏宽度wire测试；旧512B base snapshot结构体上限和无Reuse的1536B JSON测试仍在。512B不涵盖新指针指向的heap扩展；JSON长度、Go对象布局、分配与运行扰动尚未实测。",
+    "输出为固定阶段/拒绝枚举与标量时刻，不新增提示词、答案、候选ID、tenant/model/fence/向量或错误原文；仍只在lookup返回后经既有join/export交付。同步helper完成不等于远端RPC成功，header返回不等于body-ready，背景画像与正文ready保持UNKNOWN。"
+  ],
+  "actual_checks": [
+    {
+      "path": "source/internal/cache/semantic_reuse_observation.go",
+      "lines": "48-62,79-120",
+      "finding": "nil/disabled timer allocation bypass；独立首次事件与finish；固定四stage，无新I/O/锁/goroutine。"
+    },
+    {
+      "path": "source/internal/cache/semantic_reuse_shadow.go",
+      "lines": "429-719",
+      "finding": "观测包裹原调用及现有过滤分支；局部过滤无第二遍扫描。635-638在enforce只看第一候选，因此后续verifier_error/not_equivalent的stop不会把仍可继续复用的下一候选错误标成整体停止；shadow recorder为nil。"
+    },
+    {
+      "path": "source/internal/cache/semantic_observation.go",
+      "lines": "14-20,65-70",
+      "finding": "Origin字段与可选Reuse指针；不引入共享observer状态。"
+    },
+    {
+      "path": "source/internal/api/server.go",
+      "lines": "813-818",
+      "finding": "原phaseStats!=nil门内仅Observer literal增加Origin:start。"
+    },
+    {
+      "path": "source/internal/cache/semantic_reuse_observation_test.go",
+      "lines": "34-235",
+      "finding": "实际命中OFF/ON、拒绝前无rerank/verifier、取消/Reset、null/首事件不覆盖、3072B与隐私fixture检查均已准备，未执行。"
+    },
+    {
+      "path": "source/internal/cache/semantic_observation_test.go",
+      "lines": "14-48",
+      "finding": "原512B base struct/1536B no-Reuse JSON检查未放宽。"
+    }
+  ],
+  "nonblocking_interpretation_limits": [
+    "原日志时间会包含观测本身开销；静态不改判定不等于运行完全等时或clock-sensitive TTL行为绝对同样。",
+    "first_candidate_reject可能早于可确定全体无可用候选的时刻，后续分析必须同时用stop/result与未执行null。",
+    "目前四个同步阶段不细分verifier内部RPC/真实body到达；不能用End减首候选拒绝直接构造性能收益。"
+  ],
+  "validation": {
+    "patch_SHA256": "PASS",
+    "actual_static_review": "PASS_FINITE_SCOPE",
+    "Go_compile": "NOT_RUN_BY_THIS_REVIEWER",
+    "Go_tests": "NOT_RUN_BY_THIS_REVIEWER",
+    "gofmt": "NOT_RUN_BY_THIS_REVIEWER",
+    "native_HTTP_services_samples": "NOT_RUN",
+    "wire_and_struct_runtime_bounds": "NOT_RUN",
+    "runtime_or_performance_qualification": "NOT_ESTABLISHED"
+  },
+  "handoff": "仅接受进入原唯一验证成员的已授予编译/规定检查窗口；不得据此启动服务或采样。若gofmt改变字节须重新绑定patch/源码SHA；实际测试失败由验证成员报告具体阻塞。",
+  "evidence": [
+    {
+      "path": "../member-cache/round05-observation-v1/observation.patch",
+      "field": "actual diff, SHA256"
+    },
+    {
+      "path": "../member-cache/round05-observation-v1/STATIC-CHECKS.json",
+      "fields": [
+        "changed_files",
+        "checks"
+      ]
+    },
+    {
+      "path": "../integration/round05-static-review.json",
+      "fields": [
+        "business_body_restored_exactly",
+        "request_execution_parent_bytes_unchanged"
+      ]
+    },
+    {
+      "path": "../member-cache/round05-observation-v1/observation-handoff.json",
+      "fields": [
+        "export_schema",
+        "review_and_validation"
+      ]
+    }
+  ],
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-critical-path\\round05-actual-patch-review.json"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "schema": "extreme_load_B_readonly_analysis_attempt_receipts_v1",
+  "created_unix_ns": 1793496051608943700,
+  "scope": "Offline analysis errors, not business or benchmark failures; all original completed batch inputs unchanged",
+  "attempts": [
+    {
+      "attempt": 1,
+      "status": "failed",
+      "error": "JSONDecodeError: Expecting value at gateway log non-JSON startup line",
+      "correction": "Record and skip non-JSON Gateway startup lines; keep original full compressed log unchanged"
+    },
+    {
+      "attempt": 2,
+      "status": "failed",
+      "error": "KeyError: first_visible_ttft_ns on a HIT access record",
+      "correction": "Retain missing visible-span timing as unavailable; never substitute zero or require backend-generation timing on HIT"
+    },
+    {
+      "attempt": 3,
+      "status": "complete",
+      "report": "b/full-range-bottleneck-readiness.json",
+      "report_sha256": "4992f2e89f454a2216aa471b437dc94b459f5c28b151524788542ec110b2b946"
+    }
+  ],
+  "business_requests": 0,
+  "services_started": 0,
+  "frozen_tool_changes": 0
+}

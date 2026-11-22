@@ -1,0 +1,138 @@
+{
+  "schema": "aiperf_fixed_arrival_openloop_v1",
+  "at_utc": "2026-11-03T03:19:25.157628+00:00",
+  "rates_rps": [
+    128,
+    256,
+    512,
+    1024,
+    2048,
+    4096
+  ],
+  "arms": [
+    "baseline",
+    "l3"
+  ],
+  "seconds_each": 60,
+  "trace_files": {
+    "128": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\r0128.jsonl",
+      "sha256": "bd8601a804533d46bd39179a875cbe792c3ee0d565792dde9199ac7fd1b4e7bd",
+      "count": 7680,
+      "last_timestamp_ms": 59992.1875
+    },
+    "256": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\r0256.jsonl",
+      "sha256": "909ccee4231929e9fc86ef1c6a82fe2286450de6cb29f31429d2fe1ab9c259d4",
+      "count": 15360,
+      "last_timestamp_ms": 59996.09375
+    },
+    "512": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\r0512.jsonl",
+      "sha256": "5d4400cbe9943142a71abc9a064744ebde85746295977d1893f5eb7b133e6cdc",
+      "count": 30720,
+      "last_timestamp_ms": 59998.046875
+    },
+    "1024": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\r1024.jsonl",
+      "sha256": "43a03c63c69f896974a8bed4557c74e0d9c8b18413aceb1a103a4246ced1cb23",
+      "count": 61440,
+      "last_timestamp_ms": 59999.0234375
+    },
+    "2048": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\r2048.jsonl",
+      "sha256": "2cc72b7b2db53ee7f4ad747056ac4fe5106e489b4a57f65dbbf8e8f8035db565",
+      "count": 122880,
+      "last_timestamp_ms": 59999.51171875
+    },
+    "4096": {
+      "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\traces\\r4096.jsonl",
+      "sha256": "0954759892c7d9688889da575891d08586dad629906ca3ee867e33aace6ffc48",
+      "count": 245760,
+      "last_timestamp_ms": 59999.755859375
+    }
+  },
+  "baseline": "direct Mock",
+  "l3": "full Gateway L1/L2/L3 with real embedding/reranker/Qdrant",
+  "arrival_mode": "fixed_schedule mooncake_trace; timestamps i/rate in milliseconds; unique single-turn session IDs",
+  "input_sequence": "same frozen trace file and seed for both arms; cross-rate traces share same random-pool prefix",
+  "input_pool_size": 14400,
+  "pool_sha256": "9458f8d29f3833a8068a598f2dd2d68a1e64d8ed5f456469eff648e83ee71bee",
+  "capacity_policy": "Mock max-inflight and Gateway instance/queues equal numeric requested rate",
+  "client_concurrency_gate": null,
+  "prefill_concurrency_gate": null,
+  "workers_max": 32,
+  "http_connection_limit_each_worker": 65000,
+  "callback_concurrency": 1024,
+  "heartbeat_missed_threshold": 24,
+  "record_processors": 4,
+  "request_timeout_seconds": 120,
+  "grace_seconds": 150,
+  "outer_timeout_seconds": 480,
+  "available_memory_floor_bytes": 4294967296,
+  "prestart_memory_floor_bytes": 8589934592,
+  "disk_free_floor_bytes": 25769803776,
+  "arm_evidence_limit_bytes": 4294967296,
+  "whole_evidence_limit_bytes": 34359738368,
+  "arrival_rate_relative_tolerance": 0.01,
+  "duration_boundary_tolerance_seconds": 0.25,
+  "cache_initial_state": "fresh process/collection each arm, same four source primes; no prior warm cache",
+  "mock_model": {
+    "base_latency_ms": 120,
+    "tpot_ms": 8,
+    "queue_threshold": 16,
+    "queue_slope_ms": 30,
+    "queue_max_ms": 800,
+    "batch_threshold": 6,
+    "batch_slope": 0.08,
+    "batch_max_multiple": 4,
+    "rng_seed": 2026110101
+  },
+  "unit": "server-reported Mock work units, including cached delivery; not real-model tokens",
+  "failure_policy": "retain failed/underdelivered/resource-stopped cells; no retries selecting good outcomes",
+  "historical_campaign": "unchanged; no previous finite campaign resumed",
+  "assets": {
+    "qdrant": {
+      "path": "workspace/tools\\l3\\qdrant\\qdrant.exe",
+      "sha256": "2a19ab4fa3d127a320f5231e86228174c793d193e0d2ff1507079e3b50a65979"
+    },
+    "llama": {
+      "path": "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+      "sha256": "997a4cd6e70d517f51e3200ee39ece05a66b6c3b4e5aee10516ee6c5bf4ea425"
+    },
+    "embedding_model": {
+      "path": "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+      "sha256": "ab9b81d9cd329c712eee379cf0068eabe6a5e2a01d0def61535eba9384085e2c"
+    },
+    "reranker_model": {
+      "path": "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+      "sha256": "81d6607342e05c28f2f80019bd889d90e2145918b9766f1146f4785c961b401a"
+    },
+    "gateway": {
+      "path": "local-input/gateway.exe",
+      "sha256": "094c3676580a3a2ee54f7fcfc2bf19b0e0ba5be03589e9921d793ae0f4697381"
+    },
+    "mock": {
+      "path": "local-input/mock-backend.exe",
+      "sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7"
+    },
+    "business_template": {
+      "path": "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\business.yaml",
+      "sha256": "709887e61bf248202cf981c6d49b420c8f5cc88b6459f654985edd34a7688a04"
+    },
+    "prepared": {
+      "path": "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\prepared.json",
+      "sha256": "7d825bdf0efb13257fa3e8b0c504da1ec2e4cc167c490f8bc03c7caf9634d5a3"
+    },
+    "source_trace": {
+      "path": "workspace/cl10-20261102-7e42\\main\\inputs\\c020\\source-trace.jsonl",
+      "sha256": "fbf15681c383b570bc90cce55a67d09cd624265112d55ee7be4ed1e311c70df5"
+    }
+  },
+  "script_sha256": {
+    "openloop_runner.py": "202b6c53348f2d5c410aa3c41b5cbbdc6ba103d2f8689452235f164cb4879fe3",
+    "runner.py": "1d5bc2cf90ca72322d8e7ad9517c867ec7d2dd49ebd2cdbc919dc9eabc4d6a7b",
+    "native_stack.py": "df28d4ade3d9198005e0b4fafc2e99a6e9b4fd9fb49a01c15679aac24469915d",
+    "scheduler_probe.py": "6b6a83b18734b081f7a6e8c57c7bbcbc04daf7b368d3c65d7bd8d5ea57957012"
+  }
+}

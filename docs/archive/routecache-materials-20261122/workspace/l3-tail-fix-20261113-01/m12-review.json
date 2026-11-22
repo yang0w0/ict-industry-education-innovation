@@ -1,0 +1,64 @@
+{
+  "at_utc": "2026-11-12T23:06:02.288177+00:00",
+  "result": "M12_UNCHANGED",
+  "false_failure": false,
+  "reason": "Both prior gateway arms drained HTTP but failed to join the admitted semantic worker within the single shared 8s deadline. Nonzero exit correctly preserves the contract. M8 must make admitted maintenance converge; no M12 error swallowing or extra budget.",
+  "observed_events": [
+    {
+      "path": "workspace/l3-retrieval-opt-20261111-01\\aiperf-full-c32-2round-20261113-02\\r1\\gateway\\instance\\gateway.log",
+      "line": 1536,
+      "log_sha256": "e5461c4fd297696aade086ea725a1d14472a060e45b944449e67cc51f6e15427",
+      "event": {
+        "active_work_after_join": null,
+        "active_work_at_request": 1,
+        "drain_budget_ms": 8000,
+        "elapsed_ms": 8000.2165,
+        "error": "semantic worker join failed: context deadline exceeded",
+        "fanout_cleanup_after_http": true,
+        "forced_cancel": true,
+        "http_drained": true,
+        "level": "error",
+        "msg": "semantic_shutdown_failed",
+        "pending_semantic_tasks": null,
+        "queued_tasks_at_request": 995,
+        "ts": "2026-11-13T00:37:02.9610342+08:00",
+        "worker_joined": false
+      }
+    },
+    {
+      "path": "workspace/l3-retrieval-opt-20261111-01\\aiperf-full-c32-2round-20261113-02\\r2\\gateway\\instance\\gateway.log",
+      "line": 1557,
+      "log_sha256": "a1a254e50a35e2385255b978750f8d638f25cb7f483cf854265bbf78467df337",
+      "event": {
+        "active_work_after_join": null,
+        "active_work_at_request": 1,
+        "drain_budget_ms": 8000,
+        "elapsed_ms": 8000.3483,
+        "error": "semantic worker join failed: context deadline exceeded",
+        "fanout_cleanup_after_http": true,
+        "forced_cancel": true,
+        "http_drained": true,
+        "level": "error",
+        "msg": "semantic_shutdown_failed",
+        "pending_semantic_tasks": null,
+        "queued_tasks_at_request": 1013,
+        "ts": "2026-11-13T00:39:59.7060661+08:00",
+        "worker_joined": false
+      }
+    }
+  ],
+  "reviewed_sha256": {
+    "cmd/gateway/main.go": "074c146550276407817ba2f2741667a21eb26185975b143eb89daa39b298d066",
+    "cmd/gateway/semantic_shutdown_drain.go": "2510cd00e61a008d45a90bce783490bc10ea4b329ce6633d50e4884d91019210",
+    "cmd/gateway/semantic_shutdown_drain_test.go": "1bc6ed90275d94605c66a88fbfff32328573a0335659c531146591ab934ae3c6",
+    "docs/interfaces/gateway.md": "0c63408f57dcdfdb835db0158cfd40c0530e4ee16f4b6a60b2850b05e7c49d03"
+  },
+  "existing_negative_tests": [
+    "TestSemanticShutdownDrainHTTPFailureForcesWorker",
+    "TestSemanticShutdownDrainHTTPConsumesSharedDeadline",
+    "TestSemanticShutdownDrainJoinTimeoutForcesWorker",
+    "TestSemanticShutdownDrainFinalSnapshotUsesSharedDeadline"
+  ],
+  "checks_executed_this_review": false,
+  "production_changes": []
+}

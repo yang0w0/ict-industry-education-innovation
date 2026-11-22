@@ -1,0 +1,130 @@
+{
+  "frozen_utc": "2026-11-12T09:28:06.814558+00:00",
+  "runner_sha256": "f254c3cca88cc9ca3cbc6ba2651c443b93caec2434f3273ba92c94e53117aab0",
+  "mock_judge_sha256": "43d3fb6ab7e552518d77f2c87c2755b0e0d5d1bea8c6e1d5405b1a3fe689c5a7",
+  "binary_sha256": "17a9cadaf35968233a397684b4eef6d38bb13d68bc52f4a9d5e94ad2675ef5c5",
+  "source_inventory_sha256": "9c2eb07cd5128e781b16465a952e38f1a98b19284c7323854352bdb0dc049ae8",
+  "concurrency": 64,
+  "dispatch_seconds": 60,
+  "grace_seconds": 120,
+  "order": [
+    "baseline",
+    "gateway_off",
+    "gateway_on"
+  ],
+  "all_gateway_cores": "legacy",
+  "off_on_only_difference": "cache.l3.reuse_shadow.enabled",
+  "four_mock_settings": [
+    {
+      "node_id": "mock-1",
+      "port": 29111,
+      "base_ms": 120,
+      "tpot_ms": 8,
+      "rng_seed": 20261111
+    },
+    {
+      "node_id": "mock-2",
+      "port": 29112,
+      "base_ms": 120,
+      "tpot_ms": 8,
+      "rng_seed": 20261112
+    },
+    {
+      "node_id": "mock-3",
+      "port": 29113,
+      "base_ms": 260,
+      "tpot_ms": 14,
+      "rng_seed": 20261113
+    },
+    {
+      "node_id": "mock-4",
+      "port": 29114,
+      "base_ms": 260,
+      "tpot_ms": 14,
+      "rng_seed": 20261114
+    }
+  ],
+  "frozen_manifests": {
+    "off": "a7cb330c036d1af6e27ea3c8a08a79fe2bd9799e97255ceba263d4c94b8aa610",
+    "on": "afce08a5fc71a3e8f7ddf1e985205d03c50bf6b4fa657a2b9bb6f1ddfa0bea58"
+  },
+  "dependency_commands": [
+    {
+      "role": "qdrant",
+      "command": [
+        "workspace/tools\\l3\\qdrant\\qdrant.exe",
+        "--config-path",
+        "workspace/l3-retrieval-opt-20261111-01\\dependencies\\qdrant.yaml",
+        "--disable-telemetry"
+      ]
+    },
+    {
+      "role": "embedding",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28181",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--embedding",
+        "-c",
+        "4096",
+        "-np",
+        "8",
+        "-tb",
+        "4"
+      ]
+    },
+    {
+      "role": "reranker",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28182",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--reranking",
+        "-c",
+        "2048",
+        "-np",
+        "4",
+        "-tb",
+        "4"
+      ]
+    },
+    {
+      "role": "judge",
+      "command": [
+        "local-input/python.exe",
+        "-u",
+        "workspace/l3-retrieval-opt-20261111-01\\aiperf-shadow-c64-20261112-01\\mock_judge.py",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "29115",
+        "--output",
+        "workspace/l3-retrieval-opt-20261111-01\\aiperf-shadow-c64-20261112-01\\judge"
+      ]
+    }
+  ],
+  "judge_mode": "received-order cyclic E/D/U with 20/35/50ms delay; no semantic/GT decision",
+  "limits": [
+    "single sequential run; different balanced-length prefixes; shared dependency warm-state",
+    "Mock judgments are scripted opinions, not accuracy or cache replay permission",
+    "legacy current arms are not direct repeats of previous staged measurements"
+  ]
+}

@@ -1,0 +1,36 @@
+容量观察扩展最窄范围：复用891已有scalar，不重做observer或reader
+
+此为离线许可裁定材料，不是实现申请已ready，不改原723c收据及34文件。与本目录ADDENDUM合并解释CLI/算法/数值权重证据。此前报告“缺观察实现/开关”专指新capacity epoch/scrape/admission追踪及单独开销开关，不是说891没有观察器。
+
+一、891已经有，直接复用
+
+scalar_observation.go:40–53为request-local state与[maxRetries+1]有界attempt数组；:60–64把time.Time映射成request-local elapsed_ns与展示UnixNS；:75–89 prepareAttempt创建httptrace上下文，并仅在callback真正进入时record dispatch。server.go:1366–1395使用prepareAttempt、callAdapter真实入口登记时间并调用adapter.Do；:1397–1404保留overlap跳过路径。logAccess已有snapshot最终导出。原有码已有，不需要另造第二份同类request observer。
+
+既有记录没有所需registry epoch、跨请求同generation唯一actual attempt_seq、scrape_seq/源generation、scrape边界与Do处同代累计准入、共享跨请求单调origin。request-local attempts下标、guard.sequence、UnixNS和request最终fields不能冒充这些字段。真实generation已由M4发布并由M7选点携带，应在实际Do复制本次选点的不可变身份；retry之后的fields不可回填前attempt。
+
+队列容量影子分析不要求新origin reader；既有仲裁后first_visible和Mock同ID阶段仍按原口径保留，不能改称独立gateway O。SSE reader候选仍由原负责人独立进行，不挪用或改其产品协议。
+
+二、确需许可的最小跨模块协作（全部PROPOSED/NOT_IMPLEMENTED）
+
+M4 Registry/代际事实：给具体Registry生命周期提供非复用epoch及固定model/backend/generation标识；发布按值一致快照/最小只读counter接口，拒绝错误代际的迟到采样。只维护事实，不负责过载判定，不增加后台goroutine，不因观察释放inflight/work。现有IdentityGeneration保留语义。
+
+M7 Scheduler/Lease准入事实：在真实原子准入/预留转移边界记录同代累计admission计数，区分reservation、已接受准入和真实Do开始；不得把候选访问/guard.sequence计成准入。输出不可变selected identity及counter快照。计数/记录不反馈到本轮score、容量门、winner或排队策略。不能用仅M11 Do计数假装已经覆盖M7准入。
+
+M5 Collector采样事实：复用既有一次metrics请求，不增加探测/第二次scrape；为本次源generation生成scrape_seq，记录开始/响应接收/Registry发布的时间与有效位，并关联同代counter在采样边界/发布时的值。跨identity变化的采样不能写入新generation。remote指标真正取样时刻未提供时只记抓取区间，不能把publishAt当精确remote sampleAt。
+
+M11 API/已有scalar：在现有actual Do callback扩展固定记录，复制本attempt身份、Do序号/计数和同域时间；复用request-local有界存储及现有snapshot导出，处理跳过/重试/取消与丢观测原因。它可记actualDoStarted计数，但这和M7 admitted计数是两种事实。观察失败或计数耗尽只禁新反馈/降UNKNOWN，原Do/取消/账户路径继续，不改仲裁/缓存/SSE语义，不加reader。
+
+M0配置＋M12构造装配：为新capacity扩展提供独立默认关闭开关和有限输出预算，构造时传给上述原owner；同一891-derived构建用OFF/ON切换。既有log_decisions开/关会同时影响整套候选日志，不能直接把其成本差声称为新增capacity字段的独立增量开销。新开关名称/字段/构造接口需各owner先冻结，当前不伪称已存在。
+
+以上六个模块是所需完整“同代准入—采样—实际Do”绑定的最窄边界。若只许可部分实现，就只交对应字段覆盖，纠正容量预测仍UNKNOWN，不能把它包装成完整链已ready。M3/Mock无需为本阶段改延迟或算法，M8缓存策略、SSE/live产品协议和原891资格控制器不在这份最窄扩展范围内。
+
+三、必要字段及不作出的保证
+
+每attempt：immutable registry epoch/model/backend/generation、actual business attempt_seq、actualDoStarted计数、同域D；同一Do重入/显式retry隔离，prepared但未调用不记真实Do。
+每次采样：scrape_seq、expected source identity、queue/running值与valid、scrape started/response received/published时刻、相关同代累计准入与Do计数快照。远端样本位于抓取区间内时，使用区间或UNKNOWN；不虚构remote精确采样时刻。
+每次决策/派发：只读当时已经发布的sample引用与counter差，附记录可用时间。metadata丢失、时钟域不符、generation变化、counter回绕/缺失即UNKNOWN，不用未来queue/事后峰值补救。
+累计准入差只能增加局部观察信息，仍不能证明远端空闲容量：取消工作尚在远端、其他客户端和采样窗口内完成等因素都要保留边界。新shadow算法及40%目标仍须独立裁定。
+
+四、执行前仍不具备的证据
+
+本任务只完成已存日志分析与静态映射。capacity扩展的实现/字段与开关、编译来源及同build OFF/ON完整配置、绑定正确性与有界开销验证、实际runner哈希及新票均未有，COLLECTION-REQUEST仍NOT_READY/NOT_RUN。先由协调者裁定上述跨模块许可，各owner提供最小补丁和真实命令，再形成可执行申请。不得把“已有scalar可复用”说成“新增字段/跨请求账本已经可用”，也不得为此重跑v02分析。

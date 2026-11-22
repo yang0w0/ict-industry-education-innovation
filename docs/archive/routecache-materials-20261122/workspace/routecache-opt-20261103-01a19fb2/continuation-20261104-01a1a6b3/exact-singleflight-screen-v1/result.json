@@ -1,0 +1,135 @@
+{
+  "schema": "B24_complete_key_existing_singleflight_bounded_screen_v1",
+  "decision": "CLOSED_NO_SAFE_EQUAL_KEY_OVERLAP_NO_NEW_IMPLEMENTATION_OR_LOAD",
+  "population": {
+    "business_requests": 1990,
+    "NEW": 995,
+    "REPEAT": 995,
+    "Do1": 1530,
+    "Do0": 460
+  },
+  "complete_key_evidence": {
+    "kind": "reconstructed owner full Key.String, not directly logged",
+    "unique": 1990,
+    "owner_calls": [
+      "NormalizeMessages",
+      "ExtractParams",
+      "BuildKey",
+      "DefaultPolicy",
+      "Policy.Check",
+      "CollectText"
+    ],
+    "body_evidence": "Original raw payload records equal frozen dataset; present same-byte transport/export code chain, not a TCP capture or directly logged cache key.",
+    "contexts": {
+      "ec0d1a93cb51f42f3c102f952c5a48a11dd82f6ce03d3387eaafd4a4ff5d31e7": {
+        "cache_revision": "test-model-a-r1",
+        "force_bypass": false,
+        "model": "DeepSeek33BV3",
+        "namespace_extra": {
+          "max_ctx": "32768"
+        },
+        "params": {
+          "frequency_penalty": null,
+          "long_tail_params_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "max_tokens": 512,
+          "n": null,
+          "presence_penalty": null,
+          "response_format_present": false,
+          "seed": null,
+          "stop": null,
+          "temperature": 0,
+          "tools_present": false,
+          "top_p": null
+        },
+        "policy_allowed": true,
+        "policy_bypass_only": false,
+        "stream": true,
+        "tenant": "test-tenant-a"
+      }
+    },
+    "all_body_equal_dataset": true,
+    "scope": "Tenant, public model, model revision, all normalized messages/context, generation parameters and namespace extras remain in the original owner key. No REPEAT label, semantic similarity or prompt-only digest selects a peer."
+  },
+  "safety": {
+    "owner_policy_allowed": 1990,
+    "policy_bypass_only": 0,
+    "active_version_and_bypass_evidence": "Not rerun against a runtime Orchestrator. Actual cache_role=leader is emitted only after Lookup.Cacheable and existing JoinLeader path; sealed server.go:762-781, semantic_overlap.go:98-110; Lookup version gate orchestrator.go:539-558.",
+    "response_reuse_note": "No pair reaches a reuse decision. Existing cache policy, output reconstruction and storage gates remain; no new reuse allowance or semantic merge."
+  },
+  "classification": {
+    "cacheable_requests_with_no_equal_full_key_peer": 1990,
+    "policy_ineligible": 0,
+    "same_full_key_requests_without_time_overlap": 0,
+    "safe_equal_key_overlapping_requests": 0,
+    "already_merged_requests": 0,
+    "uncovered_duplicate_Do_requests": 0,
+    "observed_semantic_STORED_HIT_Do0_separate_from_merge": 460
+  },
+  "Join_Do_states": [
+    {
+      "cohort": "NEW",
+      "cache_status": "MISS",
+      "cache_outcome": "MISS",
+      "cache_role": "leader",
+      "Do_calls": 1,
+      "requests": 995
+    },
+    {
+      "cohort": "REPEAT",
+      "cache_status": "HIT",
+      "cache_outcome": "STORED_HIT",
+      "cache_role": "leader",
+      "Do_calls": 0,
+      "requests": 460
+    },
+    {
+      "cohort": "REPEAT",
+      "cache_status": "MISS",
+      "cache_outcome": "MISS",
+      "cache_role": "leader",
+      "Do_calls": 1,
+      "requests": 535
+    }
+  ],
+  "interval_evidence": {
+    "request_envelopes_observed": 1990,
+    "local_Do_intervals_observed": 1530,
+    "same_gateway_clock": true,
+    "request_envelope": "actual handler_enter to handler_finalize; outer envelope, not exact flight ownership",
+    "Do_interval": "actual adapter_dispatch to reconstructed local work release; not remote physical lifetime",
+    "exact_leader_Join_start_unknown": 1990,
+    "waiter_Join_intervals_observed": 0,
+    "same_full_key_pair_candidates": 0,
+    "reason_timing_uncertainty_does_not_change_zero": "No two complete keys match even before time filtering. Unknown exact Join boundaries cannot create an equal-key peer."
+  },
+  "bounded_value": {
+    "safe_mergeable_requests": 0,
+    "theoretical_reducible_Do_calls": 0,
+    "leader_wait_selected_requests": 0,
+    "leader_wait_mean_ms": null,
+    "leader_wait_P99_ms": null,
+    "leader_wait_reason": "Empty eligible/follower population; mean/P99 are not applicable, never zero-filled.",
+    "complete_replay_cost": "A genuine follower waits for leader completion before visible replay; full wait must enter its TTFT. All1990 complete_replay tags here have leader role, no MERGE_WAITER; the tag does not imply zero wait or faster NEW generation.",
+    "actual_backend_net_benefit_measured": false,
+    "actual_backend_net_benefit": null,
+    "performance_claim": "None. Zero theoretical exact-key opportunity is not a new end-to-end score."
+  },
+  "next_action": "Close exact-key duplicate-origin branch. Existing SingleFlight is present; no equal-key peer is observed. No second merger, production fix, predictor tuning or native run. Phase-separated backend admission remains only that distinct direction's external dependency.",
+  "preservation": {
+    "new_load_seconds": 0,
+    "charged_seconds": 41262,
+    "protected_hold_seconds": 14640,
+    "MC_touched": false,
+    "frozen_Mock_changed": false,
+    "production_changes": 0
+  },
+  "validation": {
+    "owner_rebuild_test": "PASS",
+    "request_Join_Do_correlation": "PASS",
+    "input_hashes_unchanged": true,
+    "key_receipt_sha256": "b0bf89f99e1896b6df407fd0ca0f228ed2162ddbe16501b557688215aefeb78a",
+    "keys_sha256": "6ca47d92f9c6a010c85760445ca19d012ba6190ee2840aac1e7b4c206e96077f",
+    "requests_sha256": "28b38fd64c524e0e760db0a27fb9d121813d231e37f471bd9183f8aa17918fa8",
+    "script_sha256": "aea4d9e6d238ea83c44826e30c3dab0b1a7921b925fb8154a083975b5f736fe0"
+  }
+}

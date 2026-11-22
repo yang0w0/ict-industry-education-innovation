@@ -1,0 +1,58 @@
+{
+  "decision": "ACCEPT_PREPARATION_CONDITIONAL_ON_ACTUAL_EQUIVALENCE_REVIEW",
+  "conclusions": [
+    "接受唯一owner准备同一lookup内惰性复用纯请求侧hard-slot派生的最小补丁；现有诊断足以把该处列为可证伪因素，尚不证明它占83.573ms的多少或优化必有收益。",
+    "独立实测139业务均有scalar；reuse21中16次no_compatible_candidate且首候选拒绝hard_slots，另5次begin未分类。16条local_filter平均83.573ms，embedding30.411/search4.237ms，21次均未进rerank；不能再把该路径说成重排慢。",
+    "请求侧不变派生与当前时钟、候选及共享状态严格分离；不得缓存TTL/fence/epoch/Reset/取消/最终proof的结果，也不得把候选的属性偷装入query facts。预计算保持在实际过滤span内、原首次需要位置，不提前到handler或其他门前。",
+    "固定小样本的16条覆盖不等于旧49/57路径全部受益，更不等于82/100跨线机会或40/30达标；观察样本不是性能分母。",
+    "目标目录检查时尚未创建，未读到实际handoff/diff；当前无可判定的实现阻塞，下面条件须由后续一次实际复核确认，未满足则不得进入性能验证。"
+  ],
+  "measured_evidence": {
+    "source": "../integration/round05-observation-independent.json",
+    "business": 139,
+    "scalar": 139,
+    "reuse": 21,
+    "no_compatible_candidate": 16,
+    "first_candidate_hard_slots": 16,
+    "begin_unclassified": 5,
+    "observed_stage_mean_ms": {"embedding": 30.4107625, "search": 4.236625, "local_filter": 83.573275},
+    "rerank_entered": 0,
+    "scope": "单次10秒诊断；filter为墙钟span，含原候选检查/排序等，不能称全部都是重复请求解析的CPU。"
+  },
+  "allowed_minimum_boundary": [
+    "仅reuse-enforce当前hard-slot谓词的查询不变量；惰性状态是单lookup局部值，首次真正执行原谓词时构造，后续候选复用；不建全局/per-model/key缓存，不跨请求/重试/lookup携带。",
+    "派生函数仅依赖本次不可变q字段及该lookup固定选项；逐项列出读取依赖。禁止依赖time.Now、deadline/ctx.Err、generation、候选e、当前库/统计/容量、diagnostic内容或可变共享map。",
+    "query facts持有只读值或明确独占的不可变结构；确认原解析器不会在候选比较中回写map/slice/AST。不得与候选slots或后台画像共享可写引用。",
+    "prepared状态与派生值分离，正确处理nil/空/不支持/矛盾/多解释；准备失败不能退化为放行，也不能把unknown伪装成已证拒绝。",
+    "逐候选顺序和候选侧派生/当前TTL、隔离围栏、epoch/version、取消检查及最终独立proof保持原位置和语义；Reset后已准备facts不授权复用，也不能延迟原取消返回。",
+    "计算仍计入同一local_filter真实span；不移动观测起点掩盖成本。优化不依赖Observer开关；OFF和ON都使用同一业务算法，不用观测结果选路径。",
+    "不改检索、候选数量/次序、阈值、预算1000、lookupPriority、网络/Do/reader、SSE、写入/画像、模型/GT/profile或公开配置。"
+  ],
+  "equivalence_oracle_and_tests_to_prepare": [
+    "保留冻结父版本原hard-slot谓词为只读测试oracle，确认其业务体/hash未改；oracle不得调用新增prepared helper。另有手工明确允许/拒绝的公开fixture，避免旧新共用错误解析器导致自证。",
+    "对每候选比较旧/新判定，并比较完整lookup的结果/Reason/选中身份/候选顺序及原proof、verifier与依赖调用；不是只比较最终MISS布尔。测试输入不从性能GT、来源bank或NEW/REPEAT标签生成生产分支。",
+    "覆盖完整/不支持/矛盾/歧义语法、单位/数值配对、上下文及生成约束；同一query对应多个不同候选及相反排列、首候选拒绝后后续候选可用、零候选和所有候选在hard-slot前已被拒绝。",
+    "证明零需求路径不额外准备，N次实际比较请求侧准备最多一次，候选侧必要工作仍逐次执行；使用计数及等价断言，不以微基准代替原生收益。",
+    "在准备前/后及候选循环间触发既有取消、deadline、Reset/epoch切换；仍由原动态门阻断，未增加HIT/写入/额外Do或等待，跨lookup相同query不能复用旧状态。"
+  ],
+  "actual_handoff_acceptance_gate": [
+    "提供私有源、父源绑定、精确patch/SHA及唯一writer；逐项展示哪些query派生被复用、哪些候选/动态输入绝不缓存。只接受本因素差异。",
+    "给出原谓词oracle的独立性、fixture期望和准备/使用位置；若实现复用会改变原不支持/错误/取消分支，须先修正，不以保守性或提升速度解释语义漂移。",
+    "保持round05观测同源，预计算在local_filter内；后续性能控制/候选观察开关一致且OFF，冻结B与所有既有质量/2%/40-30门，完整反序原生结果才决定晋级。",
+    "Go/定向边界测试、编译与后续机器验证由唯一验证成员获准后执行；本次仅边界审查，全部运行状态NOT_RUN。"
+  ],
+  "specific_blockers_if_found_in_actual_patch": [
+    "预存候选或共享状态、当前时间/取消/Reset判断，或查询可写引用在候选间被修改。",
+    "把不完整解析变为允许、把候选依赖判定提前为查询全局拒绝，或改变原候选/最终proof顺序。",
+    "oracle与候选共用新增helper，或fixture只断言相同终态而未检逐候选等价。",
+    "把准备挪出过滤计时、只在观测ON实施优化，或额外引入第二优化因素。"
+  ],
+  "evidence": [
+    {"path": "../integration/round05-observation-independent.json", "fields": ["business_requests", "scalar_observed", "whole_stop_counts", "first_candidate_reject_counts", "stage_mean_ms", "stage_counts", "rerank_not_entered", "performance_score"]},
+    {"path": "../member-validation/round05-observation-E02/observation-result.json", "fields": ["status", "sample.quality", "performance_score", "no_new_product_strategy"]},
+    {"path": "../member-cache/round06-query-facts-v1", "status_when_checked": "NOT_PRESENT"}
+  ],
+  "unknowns": ["实际query派生函数的纯性、alias/可变引用、实现差异及独立oracle尚未审到。", "83.573ms中可消除的重复部分、全请求覆盖、闭环反馈及P99/TPOT收益未知。", "真实GPU/正式三对结果均未由此次诊断建立。"],
+  "changed_files": ["round06-query-facts-review.json"],
+  "validation": {"offline_evidence": "REVIEWED", "actual_patch": "NOT_AVAILABLE", "Go_native_HTTP_services": "NOT_RUN", "product_changes": 0, "new_agents_or_external_messages": 0}
+}

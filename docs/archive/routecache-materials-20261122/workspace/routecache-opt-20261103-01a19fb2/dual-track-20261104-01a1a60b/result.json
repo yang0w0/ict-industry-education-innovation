@@ -1,0 +1,135 @@
+{
+  "schema": "dual_track_delivery_checkpoint_v1",
+  "at_utc": "2026-11-04T10:54:44.846782+00:00",
+  "goal_status": "active",
+  "objective_complete": false,
+  "winner": null,
+  "A": {
+    "revision": 20,
+    "candidate": "route-a/candidate-v20.json",
+    "source_root": "workspace/routecache-main-integration-20261102-5c07abf",
+    "mechanism": "Before routing/reservation/real work, allow bounded existing semantic lookup grace; HIT/MISS finish early, cancellation does not dispatch. Default0; prospective value30ms.",
+    "runtime_configuration": {
+      "cache.l3.overlap_upstream": true,
+      "cache.l3.overlap_launch_grace_ms": 30
+    },
+    "offline_validation": "build-all, test-all, structure and independent functional/race checks passed",
+    "runtime_result": "native captures closed for D and O, but O real-work cost failed; original controller incomplete1/2",
+    "next_decision": "stop additional grace scans and repeated v20 load; two primary targets fail even diagnostically"
+  },
+  "B": {
+    "revision": 21,
+    "candidate": "route-b/candidate-v21.json",
+    "report": "route-b/RESULT.json",
+    "source_root": "local-input/routecache-main-integration-20261102-5c07abf",
+    "core_file": "internal/api/request_execution.go",
+    "runtime_configuration": {
+      "cache.l3.execution_core": "modular"
+    },
+    "default": "legacy",
+    "initial_runnable_core_delivered": true,
+    "interfaces": [
+      "generationContext",
+      "cancelGeneration",
+      "ready",
+      "wait",
+      "upstreamReturned",
+      "close"
+    ],
+    "ownership": "M11 controls lookup-vs-upstream selection/cancellation/terminal join; protocol, adapter, scheduler, real-work accounting and M8 safety/executor reused from bound v19-r2 seed",
+    "semantic_stage_executor_rebuilt": false,
+    "offline_validation": "build-all, test-all, structure, API full-package race and independent adversarial ordinary/race checks passed",
+    "limitations": [
+      "C64 headers-before-lookup coverage not measured",
+      "Performance and three independent valid pairs not measured",
+      "Abandoned lookup does not publish L3 profile; learning impact unknown",
+      "Writeback red fixture did not prove real low_margin profile enqueue",
+      "Sealed v21 lacks canonical patch metadata required by old native dispatch identity; must add a separate non-overwriting canonical wrapper if selected for load"
+    ]
+  },
+  "runtime_diagnostic": {
+    "root": "t-01a1a60b/a1",
+    "valid_pair": false,
+    "controller_completed_windows": 1,
+    "native_capture_windows_closed": 2,
+    "D_complete_requests": 1538,
+    "O_complete_requests": 2006,
+    "native_errors": {
+      "D": 0,
+      "O": 0
+    },
+    "native_cancelled": {
+      "D": 0,
+      "O": 0
+    },
+    "O_real_L3_hits": 473,
+    "O_REPEAT_requests": 1003,
+    "D_native_throughput_rps": 24.8475,
+    "O_native_throughput_rps": 32.30225,
+    "metrics": [
+      {
+        "metric": "TTFT_P99_ms",
+        "D": 1184.633534,
+        "O": 1210.79511,
+        "reduction": -0.022084108924102064,
+        "required": 0.5,
+        "metric_threshold_only_pass": false,
+        "qualification": "cost-invalid diagnostic; not effective D/O"
+      },
+      {
+        "metric": "all_request_TPOT_arithmetic_mean_ms_per_Mock_unit",
+        "D": 26.87054023,
+        "O": 20.54603529,
+        "reduction": 0.23536947474315817,
+        "required": 0.2,
+        "metric_threshold_only_pass": true,
+        "qualification": "cost-invalid diagnostic; not effective D/O"
+      },
+      {
+        "metric": "NEW_window_P99_ms_per_Mock_unit",
+        "D": 29.51761772,
+        "O": 29.49412911,
+        "reduction": 0.0007957488379587677,
+        "required": 0.3,
+        "metric_threshold_only_pass": false,
+        "qualification": "cost-invalid diagnostic; not effective D/O"
+      }
+    ],
+    "Do_calls_including_primes": 1800,
+    "Mock_stage_records": 1794,
+    "unknown_cost_request_ids": [
+      "req_1793789036329_214_c5339087",
+      "req_1793789050305_692_52ee4040",
+      "req_1793789057572_926_818835dc",
+      "req_1793789066218_1204_27238451",
+      "req_1793789075130_1484_87afa13a",
+      "req_1793789083205_1756_cdb101cf"
+    ],
+    "all_executed_work_units": null,
+    "independent_review": "independent-review/a20-cost-failure-v1.json",
+    "reproduction": "route-a/new-race-diagnosis/diagnosis-v1.json",
+    "classification": "COST_INVALID_DIAGNOSTIC_ONLY; do not backfill unknown cost with0; do not count as effective D/O or repeat"
+  },
+  "shared_budget": {
+    "charged_seconds": 39762,
+    "this_run_charged_seconds": 500,
+    "total_seconds": 86400,
+    "protected_formal_hold_seconds": 14640,
+    "refund": 0,
+    "new_complete_acceptance_reservations": 0,
+    "local_valid_pairs_this_goal": 0,
+    "formal_completed_pairs": 0
+  },
+  "remaining_work": [
+    "Select an evidence-supported mechanism that changes actual NEW/MISS backend trajectory; neither delivered mechanism has proved50%TTFT/30%NEW gains",
+    "Before another speculative-upstream load, establish explicit pre-transport-abort witness or retain entered-transport/no-remote-stage attempts as unknown; do not weaken cost gate",
+    "Only after a credible candidate and fresh full admission, run native C64/60s fair D/O and at least3 independent same-candidate valid pairs"
+  ],
+  "not_verified": [
+    "real PPU/Qwen27B",
+    "official600s qualification",
+    "all local performance targets"
+  ],
+  "no_owned_live_processes_remaining": true,
+  "sealed_candidates_and_invalid_evidence_retained": true
+}

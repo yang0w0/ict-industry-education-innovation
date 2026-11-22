@@ -1,0 +1,147 @@
+{
+  "status": "REVIEWABLE_PRIVATE_CONFIGS_ONLY_NO_RUNTIME_FINAL_COORDINATOR_SELECTION_PENDING",
+  "factor": "effective_output_class_medium_gpu_coefficient",
+  "parent": {
+    "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G0.json",
+    "sha256": "89b673ef597a0562156c3bbc148d0b3d702f3261b5cfc89abe9f162154dd1035",
+    "logging": false,
+    "actual_backend_model": "RedHatAI/Qwen3.8-27B-INT4"
+  },
+  "A": {
+    "file": "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\A-control-explicit-medium.json",
+    "sha256": "71f73ef90c40f7d549e0174d60fa77bdf7249cb9647f8ac51746c453456c0e3a",
+    "effective_medium_weights": {
+      "gpu": 0.22,
+      "concurrency": 0.22,
+      "ewma_ttft": 0.2,
+      "queue": 0.13,
+      "context_mismatch": 0.13,
+      "prefix_affinity": 0.2,
+      "tpot": 0.05,
+      "decode_queue": 0.05,
+      "decode_tokens": 0,
+      "long_request": 0
+    },
+    "positive_sum": 1.0,
+    "control_equivalence": "Static equality of all10implicitM12default/M7literal fields proven; no dynamicrun. All nonpool-weight JSON fields deepidentical to parent."
+  },
+  "B": {
+    "file": "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\B-candidate-medium-gpu0.json",
+    "sha256": "d18596d659e68bd9b18796fca57f0989fd8b177393f2dc8872297f2678c86c9e",
+    "effective_medium_weights": {
+      "gpu": 0,
+      "concurrency": 0.22,
+      "ewma_ttft": 0.2,
+      "queue": 0.13,
+      "context_mismatch": 0.13,
+      "prefix_affinity": 0.2,
+      "tpot": 0.05,
+      "decode_queue": 0.05,
+      "decode_tokens": 0,
+      "long_request": 0
+    },
+    "positive_sum": 0.78
+  },
+  "JSONPointer_differences": [
+    {
+      "pointer": "/routing/output_pools/weights/medium/gpu",
+      "op": "replace",
+      "old": 0.22,
+      "new": 0
+    }
+  ],
+  "control_materialization": [
+    {
+      "pointer": "/routing/output_pools/weights",
+      "op": "add",
+      "new": {
+        "medium": {
+          "gpu": 0.22,
+          "concurrency": 0.22,
+          "ewma_ttft": 0.2,
+          "queue": 0.13,
+          "context_mismatch": 0.13,
+          "prefix_affinity": 0.2,
+          "tpot": 0.05,
+          "decode_queue": 0.05,
+          "decode_tokens": 0,
+          "long_request": 0
+        }
+      }
+    }
+  ],
+  "M0_effective_path": {
+    "schema": "routing.output_pools.weights.medium is optional whole *RoutingWeights object, all10fields nonnegativefinite; omitted object remainsdefault in M12. Thiscandidate explicitly includesall10,notmergingpartialobject.",
+    "path": "/routing/output_pools/weights/medium/gpu",
+    "binding": "M0outputpoolmedium pointer nonnil -> M12toRoutingWeights all10literal fields -> sc.OutputPools.MediumWeights -> M7WeightsFor(OutputClassMedium,base) -> scoreWith GPU coefficient;128 classifiedmedium because short<128,medium<256.",
+    "default_confirmation_file": "workspace/routecache-supervisor-20261114-01\\member-routing\\observer-schema-readiness.json",
+    "default_confirmation_section": "M7_default_confirmation",
+    "M12_owner_report": "workspace/routecache-supervisor-20261114-01\\member-cache\\effective-routing-assembly.json",
+    "M12_owner_report_SHA256": "249b4dce49e8b34596fb30e59a066a5cc594fd97fef2406fee792b4897f76bc1",
+    "note": "Top-level routing.weights unchanged and not usedtoapplythisfactor."
+  },
+  "semantics": {
+    "A_positive_sum": 1,
+    "B_positive_sum": 0.78,
+    "PrefixAffinity_excluded": true,
+    "all_stored_coefficients_sum_A": 1.2,
+    "all_stored_coefficients_sum_B": 0.98,
+    "tie_epsilon": 0.02,
+    "normalizer_ms": 3000,
+    "GPUterm": "Bcontributiongpu0butallotherpredivisionweightsunchanged;finalcostusesWeights.Sum .78 automatically.",
+    "normalization_effect": "Other normalized factors divide.78; tie staysabsolute.02. Thisisinherent onecoefficientablation,notanadditionalconfiguredfactor. Fixedbonusesremainunchanged.",
+    "hypothesis": "ActualscoreprobehistoricalbusyGPUtermcanexcludeemptyGPUfromtie;ablationisfalsifiablediagnosticnotassumedimprovement.",
+    "no_performance_claim": true
+  },
+  "preservation": {
+    "all_other_semantic_fields": true,
+    "top_level_weights": true,
+    "model_aliases_and_exact_backend_model": true,
+    "all_endpoint_ids_URLs": true,
+    "request_nonmodel_parameters": "No request files changed; M3 freezes workloadSHA/labels/nonmodelpayload hashes identically forbotharms.",
+    "prime": "No primechanges,excluded4samepolicy/payloads",
+    "cache_budget": "Parent1000 unchanged; no memo/guard/cacheprofile change",
+    "profile": "No M13profile/cells/efficiencies/memory/topologychanged",
+    "logging": "OFFinbothAandB",
+    "readiness": "Full runtimeaddresses/bankpaths remain parentreferences in sealedreviewconfigs; notdirectlyexecutableapproval."
+  },
+  "runtime_handoff": {
+    "sole_executor": "member-validation/M3",
+    "write_boundaries": "Do not overwriteparent/currentG0/capture or theseinputs. Derive eacharmruntimecopy inM3newisolateddirectory.",
+    "common_runtime_rebinding": "Applysamedeclared endpoint/listen/metadata/cache/privatebankrelocationrulestobothAandB;afterinverse-relocationsemanticdiffexactlyonepointer. Retainfullperarmargv/env/configSHAandrelocationpointermanifest.",
+    "writable_bank_safety": "Do not connectnewarmtosource/frozenbankorpreviouslivewritecollection. M3/member-cacheownfreshsameinitialprivatebank/namespace/currentactualmodelrevision,thenrecordafterdrainstate. Parentreferencesarenotauthorizationtoreusethemforwriting.",
+    "identity": "PreserveactualbackendcheckpointID/modelaliasmapping and4logical->2physicalGPUtopology;cannotrelabelcheckpointforcompatibility.",
+    "M0_actual_check_config": "NOT_RUNbywriter. M3mustactual-check-configbothrelocatedarmswithsamesealedgatewaybinary;stoponerror/nofallbacktosomeotherfield.",
+    "before_load": "Coordinatorfinalsinglefactoradjudication plus M3newplan/gates; thishandoffalone doesnotstartload."
+  },
+  "evidence": {
+    "samePick_cause": "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-score-cause.json",
+    "semantic_diff": "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\semantic-diff.json",
+    "minimal_patch": "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\candidate.patch.json",
+    "minimal_text_diff": "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\candidate.diff"
+  },
+  "validation": {
+    "ran": [
+      "JSONparsefullCFG",
+      "parent→Aonlydefaultmaterialization",
+      "all10mediumdefaultsowner/literalequality",
+      "A→BexactoneJSONpointer",
+      "allotherfieldsdeepidentical",
+      "finite_nonnegativeweights",
+      "positiveSumA1B.78",
+      "SHA256"
+    ],
+    "Go_HTTP_service_load": "NOT_RUN",
+    "product_or_production_default_changes": 0,
+    "other_parameter_candidates_generated": false
+  },
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\prepare_configs.py",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\A-control-explicit-medium.json",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\B-candidate-medium-gpu0.json",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\semantic-diff.json",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\candidate.patch.json",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\candidate.diff",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\int4-gpuweight-v1\\config-handoff.json"
+  ]
+}

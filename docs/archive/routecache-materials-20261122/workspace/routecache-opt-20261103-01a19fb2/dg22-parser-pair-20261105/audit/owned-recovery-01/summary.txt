@@ -1,0 +1,9 @@
+完整13根fresh库存无错误。现有gate 25263552688 B；578MiB预测后超24GiB早门 99825840 B。
+
+仅本轮新建且已关闭的8个去重目标：gateway-O.exe、dp30v1/v2的data各3文件、failed O1的dataset.dat。逐文件原SHA/逻辑/分配/FileID及canonical见 task-owned-space-proposal.json；8个target物理ID互异，所有bytes一致。allocated毛收益 43315200 B，logical毛收益 43292081 B。按fresh总量去重后仍差 56510640 B；严格门至少还需 56510641 B实际allocated收益。
+
+最小额外候选为failed Qdrant的page_0.dat和chunk_0.mmap，各32MiB。完整SHA/FileID在SUMMARY.json。二者969个整64KiB零块，共63504384B；这是可压缩内容诊断，实际FSCTL回收量UNKNOWN。压缩不减少logical，理论最大门headroom仅 7966993 B，必须实际测净收益再进场。
+
+仅新64KiB夹具已原位LZNT1压缩及恢复：冻结allocated_file_bytes实测65536→8192→65536；path/bytes/SHA/FileID一致。真实证据0替换/0压缩；未借用旧21/29授权。failed arm的native/role关闭收据及PID+creation已核，旧canonical关联原生臂同样已关闭；当前无匹配binary活进程。semantic drain原始标unverified，未改作成功。
+
+快照不是原子扫描。后续新journal/metadata/fixture均应计入同13根库存；执行后的净空间及能否过门必须fresh实测，不能用毛收益或零块数代替。

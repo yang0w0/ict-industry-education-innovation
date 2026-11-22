@@ -1,0 +1,162 @@
+{
+  "reviewed_at_utc": "2026-11-12T09:12:59.796389+00:00",
+  "review_type": "Independent static review of final M0/M8/M12 source, new tests, interface contracts and before snapshot diffs; no test or model executed by reviewer",
+  "all_checks_pass": true,
+  "checks": {
+    "M0_defaults_disabled_no_network_side_effects": true,
+    "M0_invalid_resource_and_enabled_missing_configuration_rejected_redacted": true,
+    "M12_nine_fields_mapped_units_preserved_no_endpoint_or_credential_fallback": true,
+    "new_M8_disabled_L3_enabled_shadow_rejected_in_both_constructors": true,
+    "contradictory_configuration_rejection_precedes_store_network": true,
+    "constructor_regression_covers_both_entrypoints_and_zero_server_calls": true,
+    "defer_uses_evaluated_parent_not_later_query_context": true,
+    "private_qdrant_search_store_does_not_copy_mutex": true,
+    "direct_M8_endpoint_key_and_resource_bounds_match_contract": true,
+    "explicit_known_target_conflicts_rejected_before_review": true,
+    "serialized_slots_cannot_hide_original_question_conflicts": true,
+    "seven_fences_nonempty_context_and_ttl_checked_before_review": true,
+    "review_input_complete_original_triplet_and_supported_complete_answer_only": true,
+    "Equivalent_only_updates_shadow_stats_never_real_Hit_Entry_Score_Margin": true,
+    "legacy_integration_regression_Equivalent_nonzero_original_missing_slot_no_Hit_Entry": true,
+    "whole_task_context_bound_bounded_candidates_concurrency_reservations_no_queue": true,
+    "quiesce_cancels_owned_tasks_only_closes_private_client": true,
+    "new_outbound_private_client_has_no_environment_proxy_redirection_or_retry": true,
+    "default_sample_enabled_false_no_judge_endpoint_or_model": true
+  },
+  "findings": [
+    {
+      "id": "COPYLOCK",
+      "status": "CLOSED",
+      "problem": "Shadow copied qdrantSemanticStore containing sync.Mutex",
+      "resolution": "Constructs a new search-only store from immutable options and an owned private client; original synchronization state/client untouched"
+    },
+    {
+      "id": "DIRECT_CONFIG",
+      "status": "CLOSED",
+      "problem": "Direct M8 constructor accepted endpoint/APIKey shapes rejected by M0",
+      "resolution": "Rejects query/fragment including empty markers, embedded credentials, invalid/empty ports, CRLF key and all frozen resource bounds; direct-config tests added"
+    },
+    {
+      "id": "KNOWN_TARGET",
+      "status": "CLOSED",
+      "problem": "Known target conflict could become Unproved when AST proof unavailable",
+      "resolution": "Compares known target/quantifier/summary fields, recomputes original slots, refuses conflict before review; real-text target regression added"
+    }
+  ],
+  "additional_configuration_guard": {
+    "status": "CLOSED",
+    "combination": "L3 disabled and reuse_shadow enabled",
+    "entrypoints": [
+      "cache.New",
+      "newSemanticCache"
+    ],
+    "behavior": "Rejects before constructing stores/starting network; fixed error semantic reuse shadow requires enabled L3; both-entrypoint zero-server-call regression inspected"
+  },
+  "source_sha256": {
+    "internal/config/config.go": "223fd694048956143cfd14c4519e473a50e6c65432bccd93b1d15d88f7dbcc12",
+    "internal/config/semantic_reuse_shadow.go": "e947c24f992c72fa4a8909576d67bfd1a37605e86dff375af42ade2bc82d1b15",
+    "internal/config/semantic_reuse_shadow_test.go": "86e29282daf8111bccf44811c03e24d3bcfde6c1343d420f0340b9393557b7c0",
+    "config/config.example.yaml": "c763b6b32599ad18da866f9b8fbb583c1593d55b9a23acd255c1b4e188fe6c47",
+    "cmd/gateway/main.go": "074c146550276407817ba2f2741667a21eb26185975b143eb89daa39b298d066",
+    "cmd/gateway/semantic_reuse_shadow.go": "b7f5d0cc86e20a5a2000a3bd0cc272319ed0b806ea5b0e4ba13a67b2e9914d20",
+    "cmd/gateway/semantic_reuse_shadow_test.go": "3f049aa3a6233f13f2fc5fd504246630b8cb6093c09c453a9a4bc63067f1a118",
+    "internal/cache/semantic.go": "9891ddacd3f00b935b4381dc4f2e424ed79c31cea87e3e083beb98a7c5799dc8",
+    "internal/cache/orchestrator.go": "df9a3094b01b7281bc29616aa939ecc725e2bb7c22def0fe42f758761e39a6a4",
+    "internal/cache/semantic_reuse_shadow.go": "5462db23c9069835fe2bada33ba6229a9db9b78bbad1b2cc4d8c5c35e01c95df",
+    "internal/cache/semantic_reuse_shadow_test.go": "1c41e760c172657c0c2e419f590078181a559272f94f0eb15977ec57f8972abe",
+    "docs/interfaces/config.md": "0b9d6f6f4e6f6c57ced0ceb66b3bd122cc1df95ce2ff53d488cdeb1c9842c2f5",
+    "docs/interfaces/cache.md": "6e994b43e872afa04f2862a4c661191e5bdf2a9da26e6e298b013799b9677d06",
+    "docs/interfaces/gateway.md": "b6c7c4fb1fe767a6bf519ef2e215a3828040c67de905973635f2eb17ebf7eff0"
+  },
+  "before_diff_inventory": {
+    "internal/config/config.go": {
+      "before_sha256": "df98018f2f208d933257e64014fefcd9f991cf9bb571c50bce582ce4374e5a39",
+      "after_sha256": "223fd694048956143cfd14c4519e473a50e6c65432bccd93b1d15d88f7dbcc12",
+      "added_lines": 5,
+      "removed_lines": 0
+    },
+    "internal/config/semantic_reuse_shadow.go": {
+      "new_file": true,
+      "after_sha256": "e947c24f992c72fa4a8909576d67bfd1a37605e86dff375af42ade2bc82d1b15"
+    },
+    "internal/config/semantic_reuse_shadow_test.go": {
+      "new_file": true,
+      "after_sha256": "86e29282daf8111bccf44811c03e24d3bcfde6c1343d420f0340b9393557b7c0"
+    },
+    "config/config.example.yaml": {
+      "before_sha256": "cb00b8e244fe7c3a260edbfe8c7145a455e7bc9fde51f7ddf10b7521599e04d5",
+      "after_sha256": "c763b6b32599ad18da866f9b8fbb583c1593d55b9a23acd255c1b4e188fe6c47",
+      "added_lines": 11,
+      "removed_lines": 0
+    },
+    "cmd/gateway/main.go": {
+      "before_sha256": "75c160ef37736ff37e4f938ac87739c0db9d7a6d2acae4313ace853313904192",
+      "after_sha256": "074c146550276407817ba2f2741667a21eb26185975b143eb89daa39b298d066",
+      "added_lines": 1,
+      "removed_lines": 0
+    },
+    "cmd/gateway/semantic_reuse_shadow.go": {
+      "new_file": true,
+      "after_sha256": "b7f5d0cc86e20a5a2000a3bd0cc272319ed0b806ea5b0e4ba13a67b2e9914d20"
+    },
+    "cmd/gateway/semantic_reuse_shadow_test.go": {
+      "new_file": true,
+      "after_sha256": "3f049aa3a6233f13f2fc5fd504246630b8cb6093c09c453a9a4bc63067f1a118"
+    },
+    "internal/cache/semantic.go": {
+      "before_sha256": "24044797e56e7d736b6c4d2245c6d8948c7e999dfd9cf57b78767a79477d3460",
+      "after_sha256": "9891ddacd3f00b935b4381dc4f2e424ed79c31cea87e3e083beb98a7c5799dc8",
+      "added_lines": 26,
+      "removed_lines": 2
+    },
+    "internal/cache/orchestrator.go": {
+      "before_sha256": "d82b5f5784c51776cedd5fdbf3db19b40cb991e958a4c148c3d13f3817cb8f35",
+      "after_sha256": "df9a3094b01b7281bc29616aa939ecc725e2bb7c22def0fe42f758761e39a6a4",
+      "added_lines": 13,
+      "removed_lines": 6
+    },
+    "internal/cache/semantic_reuse_shadow.go": {
+      "new_file": true,
+      "after_sha256": "5462db23c9069835fe2bada33ba6229a9db9b78bbad1b2cc4d8c5c35e01c95df"
+    },
+    "internal/cache/semantic_reuse_shadow_test.go": {
+      "new_file": true,
+      "after_sha256": "1c41e760c172657c0c2e419f590078181a559272f94f0eb15977ec57f8972abe"
+    },
+    "docs/interfaces/config.md": {
+      "before_sha256": "e10195145592b28b0ae7f5cca005e38edf76f1fd9779f8ba11f80cf00192f098",
+      "after_sha256": "0b9d6f6f4e6f6c57ced0ceb66b3bd122cc1df95ce2ff53d488cdeb1c9842c2f5",
+      "added_lines": 19,
+      "removed_lines": 0
+    },
+    "docs/interfaces/cache.md": {
+      "before_sha256": "71551fc9b722bd3adbfc8ea27db71e1804e64f4d5b459ae1908935d4306b0adb",
+      "after_sha256": "6e994b43e872afa04f2862a4c661191e5bdf2a9da26e6e298b013799b9677d06",
+      "added_lines": 21,
+      "removed_lines": 0
+    },
+    "docs/interfaces/gateway.md": {
+      "before_sha256": "40016f53376a6bb010d09c8e3765b80e1115d711590d304f7386b794a763c94d",
+      "after_sha256": "b6c7c4fb1fe767a6bf519ef2e215a3828040c67de905973635f2eb17ebf7eff0",
+      "added_lines": 5,
+      "removed_lines": 0
+    }
+  },
+  "tests_execution": {
+    "run_by_reviewer": false,
+    "reason": "Root owns unified directed/package/build/vet/blackbox/race verification; no redundant test run",
+    "test_sources_inspected": [
+      "internal/config/semantic_reuse_shadow_test.go",
+      "cmd/gateway/semantic_reuse_shadow_test.go",
+      "internal/cache/semantic_reuse_shadow_test.go"
+    ]
+  },
+  "limitations": [
+    "This all_checks_pass means final static review passed; executable test results belong to the separate root verification receipt.",
+    "No usable authorized real judge Endpoint/Model/configuration was found in the scoped configuration/model inventory. Real-model semantic accuracy, prompt-injection resistance, additional latency and L3 gains remain NOT_RUN.",
+    "Equivalent is only a shadow opinion; actual original cache replay/Hit/Entry/Score/Margin paths remain unchanged.",
+    "Staged callers may cancel the shadow before completion; no staged full-coverage claim.",
+    "MaxCalls counts per-process reviewer reservations, not measured HTTP attempts or a durable global budget.",
+    "This finite review does not establish arbitrary-natural-language zero-error guarantees or formal B24 acceptance."
+  ]
+}

@@ -1,0 +1,309 @@
+{
+  "qualified_version": "v8-answer",
+  "binary_sha256": "0b2c6ea297845cd0e48ae37d0667e507bbbc62933183ced98cf973aab22d892e",
+  "collections": {
+    "a": "goal_partition_a_v7"
+  },
+  "configs": {
+    "a": {
+      "server": {
+        "listen": "127.0.0.1:28190",
+        "read_header_timeout_ms": 10000
+      },
+      "auth": {
+        "api_keys": [
+          "sk-opt-test-main",
+          "sk-opt-test-other"
+        ],
+        "admin_api_keys": [
+          "sk-opt-test-admin"
+        ],
+        "allow_anonymous": false,
+        "allow_admin_with_api_key": false,
+        "key_tenants": {
+          "sk-opt-test-main": "test-retrieval",
+          "sk-opt-test-other": "test-retrieval-other"
+        }
+      },
+      "models": [
+        {
+          "name": "test-retrieval-opt",
+          "backend_model": "test-retrieval-opt",
+          "cache_revision": "opt-r1",
+          "max_context": 32768,
+          "endpoints": [
+            {
+              "id": "oracle",
+              "url": "http://127.0.0.1:29121",
+              "weight": 1
+            }
+          ]
+        },
+        {
+          "name": "test-retrieval-other",
+          "backend_model": "test-retrieval-opt",
+          "cache_revision": "opt-r1",
+          "max_context": 32768,
+          "endpoints": [
+            {
+              "id": "bench-1-1",
+              "url": "http://127.0.0.1:29111",
+              "weight": 1
+            },
+            {
+              "id": "bench-1-2",
+              "url": "http://127.0.0.1:29112",
+              "weight": 1
+            },
+            {
+              "id": "bench-1-3",
+              "url": "http://127.0.0.1:29113",
+              "weight": 1
+            },
+            {
+              "id": "bench-1-4",
+              "url": "http://127.0.0.1:29114",
+              "weight": 1
+            }
+          ]
+        }
+      ],
+      "logging": {
+        "level": "info",
+        "access_log": true
+      },
+      "routing": {
+        "weights": {
+          "gpu": 0.25,
+          "concurrency": 0.25,
+          "ewma_ttft": 0.2,
+          "queue": 0.15,
+          "context_mismatch": 0.15,
+          "prefix_affinity": 0.2
+        },
+        "ewma_alpha": 0.2,
+        "max_concurrency_per_instance": 0,
+        "ttft_normalize_ms": 3000,
+        "queue_normalize": 16,
+        "tpot_normalize_ms": 50,
+        "tie_epsilon": 0.02,
+        "hysteresis_bonus": 0.0,
+        "log_decisions": false,
+        "queue": {
+          "enabled": true,
+          "short_capacity": 1024,
+          "long_capacity": 1024,
+          "max_wait_ms": 120000
+        },
+        "strategy": "weighted_cost",
+        "output_pools": {
+          "enabled": true,
+          "short_max_tokens": 128,
+          "medium_max_tokens": 256,
+          "xlong_min_tokens": 1024,
+          "xlong": {
+            "endpoints": [],
+            "token_budget_per_instance": 0
+          }
+        },
+        "affinity_override": {
+          "enabled": true,
+          "reduce_ratio": 1.2,
+          "break_ratio": 1.5,
+          "floor_factor": 0.2,
+          "break_on_overload": true
+        },
+        "decode_guard": {
+          "enabled": true,
+          "fit_window_ms": 10000,
+          "calibration_end_ms": 20000,
+          "occupancy_band_width": 4,
+          "minimum_fit_samples": 8,
+          "minimum_calibration_samples": 8,
+          "maximum_sample_age_ms": 60000,
+          "prompt_bounds": [
+            128,
+            512,
+            2048,
+            8192
+          ],
+          "output_bounds": [
+            128,
+            256,
+            1024
+          ],
+          "error_quantile": 0.95,
+          "tradeoff_ms_per_d_ms": 22.2,
+          "initialization_requests": 4
+        }
+      },
+      "breaker": {
+        "failure_threshold": 3,
+        "success_threshold": 2,
+        "cooldown_ms": 10000
+      },
+      "collector": {
+        "health_interval_ms": 2000,
+        "metrics_interval_ms": 3000,
+        "metrics_label_filters": [
+          "model_name=test-retrieval-opt"
+        ]
+      },
+      "prefix": {
+        "enabled": true,
+        "ttl_seconds": 300,
+        "max_instances_per_prefix": 8,
+        "max_entries": 16384,
+        "max_shared_publishes": 16
+      },
+      "metrics": {
+        "enabled": true,
+        "stats_interval_ms": 2000
+      },
+      "rate_limit": {
+        "enabled": false,
+        "default_qps": 0,
+        "default_burst": 0,
+        "global_qps": 0,
+        "global_burst": 0,
+        "idle_ttl_seconds": 600,
+        "tenants": {}
+      },
+      "cache": {
+        "enabled": true,
+        "l1": {
+          "max_entries": 10000,
+          "ttl_seconds": 30,
+          "admission": {
+            "enabled": true,
+            "min_frequency": 2,
+            "counters": 16384,
+            "reset_after": 100000
+          }
+        },
+        "l2": {
+          "driver": "memory",
+          "ttl_seconds": 1800,
+          "redis_addr": ""
+        },
+        "policy": {
+          "allow_non_zero_temperature": false,
+          "temperature_threshold": 0,
+          "deny_tools": true,
+          "deny_stream": false,
+          "sensitive_bypass_only": false,
+          "max_cacheable_tokens": 0
+        },
+        "l3": {
+          "chunk_overlap_tokens": 256,
+          "chunk_tokens": 2048,
+          "context_window_tokens": 32768,
+          "dense_candidates": 20,
+          "embedding": {
+            "api_key": "",
+            "endpoint": "http://127.0.0.1:28181/v1/embeddings",
+            "model": "BAAI/bge-small-zh-v1.5",
+            "timeout_ms": 1000
+          },
+          "enabled": true,
+          "fused_candidates": 10,
+          "knowledge_revision": "opt-corpus-v1",
+          "max_concurrent_queries": 8,
+          "max_entries": 64,
+          "mode": "enforce",
+          "profile_queue_capacity": 1024,
+          "query_budget_ms": 1000,
+          "rerank_candidates": 2,
+          "reranker": {
+            "api_key": "",
+            "endpoint": "http://127.0.0.1:28182/rerank",
+            "model": "BAAI/bge-reranker-base",
+            "timeout_ms": 1000
+          },
+          "score": {
+            "evidence": 0.35,
+            "margin": 0.06,
+            "question": 0.35,
+            "session": 0.15,
+            "slots": 0.15,
+            "threshold": 0.7
+          },
+          "shadow_sample_ratio": 1.0,
+          "sparse_candidates": 20,
+          "stage1": {
+            "index_refresh_ms": 15000,
+            "local_budget_us": 10000,
+            "index_max_entries": 50000,
+            "enabled": true
+          },
+          "ttl_seconds": 2592000,
+          "vector_store": {
+            "address": "http://127.0.0.1:28335",
+            "api_key": "",
+            "collection": "goal_partition_a_v7",
+            "driver": "qdrant",
+            "search_concurrency": 32,
+            "hnsw_ef": 256
+          },
+          "graceful_index_search_refresh": true,
+          "graceful_profile_search_refresh": true,
+          "suppress_ambiguous_writeback": true,
+          "acquire_timeout_ms": 25,
+          "overlap_upstream": true,
+          "execution_core": "staged",
+          "max_response_bytes": 67108864,
+          "sync_budget_ms": 1000,
+          "disable_vector_snapshot_warm": false,
+          "reuse_shadow": {
+            "enabled": false,
+            "mode": "shadow",
+            "endpoint": "http://127.0.0.1:29115/judge",
+            "model": "mock-semantic-reviewer",
+            "api_key": "",
+            "timeout_ms": 1000,
+            "max_response_bytes": 65536,
+            "max_candidates": 2,
+            "max_concurrent": 2,
+            "max_calls": 50000
+          },
+          "answer_guard": {
+            "enabled": true,
+            "max_answer_bytes": 4096
+          },
+          "eviction": {
+            "enabled": true,
+            "publication_wait": true,
+            "owner": "partition-a",
+            "exclusive_collection": true,
+            "capacity": 12,
+            "high_watermark": 0.8,
+            "low_watermark": 0.5,
+            "delete_ratio": 0.3,
+            "strategy": "weighted",
+            "weight_age": 0.5,
+            "weight_frequency": 0.25,
+            "weight_never": 0.25,
+            "new_grace_ms": 2000,
+            "hit_grace_ms": 30000,
+            "age_scale_ms": 2000,
+            "frequency_half_life_ms": 10000,
+            "frequency_scale": 2,
+            "interval_ms": 1000,
+            "batch_size": 2,
+            "work_budget_ms": 100
+          }
+        },
+        "read_only": false,
+        "singleflight": {
+          "delivery_mode": "complete_replay"
+        }
+      }
+    }
+  },
+  "inject_fault": true,
+  "single_instance": true,
+  "oracle_sha256": "2242a67b2952a268b955984ba1a2792e758d5c05cb33ad5dc3b62b26d93f0c5c",
+  "driver_sha256": "9815793633a28d77d171b09e605ba32bddde8ce3deb318f9025e52f758673a60",
+  "scope": "Functional native Qdrant only. Existing round_robin with one closed arithmetic oracle, not Mock/real-model performance or generalization acceptance.",
+  "partition_contract": "Separate collection per process, same authenticated scope, explicit different owners; no shared-collection lease/heat claim"
+}

@@ -1,0 +1,123 @@
+{
+  "schema": "conditional-dispatch-independent-review-v2",
+  "scope": "Read-only review of new bounded state and v3 forecasting semantics; independent targeted v2 state tests. No raw replay, runtime, service, native or load run.",
+  "conclusion": {
+    "abstract_state_screen": "PASS_WITH_RUNTIME_AND_EVIDENCE_LIMITS",
+    "native_admission": false,
+    "performance_qualification": false,
+    "explanation": "The new state makes one conditional plan, keeps a fixed deadline, uses fresh actual snapshots for attribution and emits at most one Do. It is an external abstract state machine without a connected runtime, aligned decision-time replay or verified remote-release semantics."
+  },
+  "reviewed_files": [
+    "conditional-dispatch-prototype/dispatch-v2.go",
+    "conditional-dispatch-prototype/dispatch-v2_test.go",
+    "causal-forecast-prototype/forecast-v3.go",
+    "causal-forecast-prototype/RESULT-v3.json"
+  ],
+  "frozen_rule": {
+    "decision_point": "Exactly one Plan for each ready NEW/MISS request before actual adapter Do",
+    "queue_offset_upper_ms": 30,
+    "max_additional_wait_budget_ms": 25,
+    "max_empirical_interval_width_ms": 25,
+    "max_prediction_age_ms": 10,
+    "minimum_net_gain_ms": 1,
+    "first_content_mock_units": 8,
+    "max_output_mock_units": 80,
+    "exact_future_N_required": false,
+    "deadline": "min(PlanNow+25ms,PlanNow+selected_predicted_wait); never replanned or extended",
+    "elapsed": "initial gateway elapsed + actual event Now - PlanNow",
+    "fallback": "At fixed deadline issue exactly one Do regardless of an optimistic forecast; fresh actual state may classify whether the proxy targets happen to be met",
+    "early_dispatch": "Only a verified finished-owner event with a fresh actual active-ID snapshot can trigger early re-evaluation; actual I+1 is read from the snapshot, never reduced by forecast or event arithmetic"
+  },
+  "state_checks": {
+    "profile_frozen_by_value": true,
+    "repeated_Plan_cannot_extend_deadline": true,
+    "duplicate_Do_guard": true,
+    "active_set_nonempty_unique_and_count_validated": true,
+    "foreign_prediction_IDs_excluded": true,
+    "forecast_timer_not_a_finish": true,
+    "initial_elapsed_and_cumulative_wait_included": true,
+    "gain_compared_with_original_immediate_baseline": true,
+    "fresh_actual_I_used_despite_replacement_arrivals": true,
+    "repeated_unknown_still_active_and_older_finish_events_do_not_grant_early_Do": true,
+    "real_counters_modified": false,
+    "caveats": [
+      "LiveSnapshot is caller-supplied actual gateway ownership. Membership disappearance plus a callback is not independent proof of remote physical resource release.",
+      "The fixed deadline is a state instruction to an embedding scheduler. A late callback can record actual WaitedMS greater than 25ms; no runtime hard added-wait bound has been measured.",
+      "ActualStateTTFTProxyMS and ActualStateNEWProxyMS still hold current I constant. They do not simulate future per-step batch changes or prove realized client latency.",
+      "A no-wait or deadline fallback is safe dispatch behavior, not evidence that either latency target is achieved.",
+      "Event methods require owner serialization as documented; this prototype does not install runtime synchronization, timers, ownership tracking or adapter hooks."
+    ]
+  },
+  "new_forecast_boundary_review": {
+    "equal_count_history_can_support_tail_only": true,
+    "observed_silence_subtracted_before_survival_filter": true,
+    "equal_count_does_not_invent_an_additional_chunk": true,
+    "exhausted_or_insufficient_tail_support_is_unknown_not_zero": true,
+    "empirical_upper_is_guarantee": false,
+    "predicts_remote_release": false,
+    "current_future_N_consumed": false,
+    "semantic_change": "v3 projects each surviving historical body/tail sample then takes P50/P90; body-only estimates can also change",
+    "calibration": "Only synthetic boundary/regression evidence was provided for v3. Prior v2 replay MAE/P99/UpperCoverage must not be attributed to v3.",
+    "independent_v3_test_run": false
+  },
+  "validation": {
+    "command": "workspace/tools\\go127\\bin\\go.exe test -count=1 -v <dispatch.go absolute path> <dispatch-v2.go absolute path> <dispatch-v2_test.go absolute path>",
+    "independent_result": "PASS",
+    "top_level_state_tests": 6,
+    "go_report_seconds": 0.017,
+    "new_cases_verified": [
+      "Nine true owner finishes by 19ms produce actual-state proxy TTFT565.16ms without extending the original20ms deadline",
+      "False forecast with unchanged actual I32 at deadline20ms produces single fallbackDo",
+      "RepeatedPlan cannot obtain another deadline or Do",
+      "Unknown/still-active/replayed/older finish events do not grant earlyDo",
+      "Replacement arrival preserves actual I32 instead of subtracting a predicted or event-based retirement",
+      "Existing gateway elapsed and all actual waiting enter the target comparison",
+      "Foreign prediction IDs and inconsistent actual sets reject conditional waiting",
+      "Deadline uses fresh actual state only for classification and never grants a secondDo"
+    ],
+    "source_derived_limit_not_an_executed_test": "PlanNow100/deadline120 with a callback at130 records WaitedMS30. The state has no running scheduler to force callback delivery by120.",
+    "additional_test_file_written": false
+  },
+  "decision_time_evidence_contract": {
+    "status": "B24 actual ready-adapter decision availability/misjudgment/addedWait are not identifiable from the reviewed evidence",
+    "not_claimed": "No assertion is made that the untouched B24 raw files lack these fields; their actual schema/decision instrumentation has not been inspected in this review",
+    "causal_observables_at_ready_adapter": [
+      "One exact Plan timestamp and ingress-to-Plan elapsed on the same gateway monotonic clock",
+      "The NEW/MISS/cache-route result already known before this request's adapterDo",
+      "The complete actual active-ownerID set and whole-request I excluding the undispatched request",
+      "For other currently active streams only: FirstAt,LastAt,visible content count and observations received no later than PlanNow",
+      "Historical samples whose terminal/closure had already been observed by PlanNow, filtered by the frozen forecaster configuration",
+      "Actual owner-finish callbacks and actual membership snapshots observed during the fixed wait, without a forecast decrement"
+    ],
+    "unavailable_or_forbidden_lookahead": [
+      "This pending request's future first content, final N, future usage or terminal",
+      "Future observations from other active streams",
+      "Eventual final metric labels used as if available at Plan",
+      "Combining separate worker perf_ns values into a global actual-I timeline without a demonstrated clock alignment",
+      "Treating client SSE terminal or a predicted Upper as an acknowledged remote-release event"
+    ],
+    "pending_request_note": "At ready-adapter its own first content does not exist; a conditional retirement predictor must use other active streams. Per-stream ever-usable self-progress coverage has no valid dispatch-opportunity denominator.",
+    "required_statistics": {
+      "denominator": "All actual ready-adapter Plan decisions, once per request, including immediate/fallback decisions",
+      "availability": "At each Plan report fresh valid actual-member predictions, has-any-prediction, and separately whether a complete conditional wait passes the frozen rule",
+      "misjudgment": "For each selected wait compare the predicted retirement assumption with fresh actual membership and actual-I proxy eligibility at the fixed deadline; label client-terminal error separately from remote-release evidence",
+      "added_wait": "Actual adapterDo timestamp minus Plan timestamp, same gateway clock; include zeros for immediate dispatch, selected-wait subset, over25ms count and scheduler overshoot relative to the fixed deadline",
+      "realized_performance": "Client TTFT and client NEW window remain separate observed outcomes; proxy eligibility is not realized target attainment"
+    },
+    "available_prior_replay_scope": "The reviewed prior replay code consumes per-worker response perf_ns/content events and canonical response cache headers; it does not establish the server ready-adapter decision clock or complete global actual-I/owner timeline."
+  },
+  "native_gate_missing": [
+    "Read-only decision-time replay from explicitly identified ready-adapter records with causally available other-active-stream prefixes",
+    "v3 calibration and opportunity/fallback/error statistics at those actual decisions",
+    "Verified ownership/finish semantics and aligned clocks spanning queue,prefill,decode and response writing",
+    "Actual runtime timer/Do instrumentation showing addedWait and exactly-once behavior",
+    "Dynamic coupled trajectory evidence beyond constant-I proxy arithmetic"
+  ],
+  "preservation": {
+    "v1_files_rewritten": false,
+    "old_raw_or_ledger_modified": false,
+    "mock_source_or_configuration_modified": false,
+    "mc_touched": false,
+    "native_or_load_started": false
+  }
+}

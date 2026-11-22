@@ -1,0 +1,302 @@
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -90,6 +90,8 @@
+ 	cacheVectors     semanticCacheVectors
+ 	reuseShadow      *semanticReuseShadow
+ 	reuseGeneration  atomic.Uint64
++
++	completeDependency semanticCompleteDependencyGate
+ }
+
+ func newSemanticCache(opts SemanticOptions) (*semanticCache, error) {
+--- a/internal/cache/semantic_dependency_admission.go
++++ b/internal/cache/semantic_dependency_admission.go
+@@ -118,9 +118,9 @@
+ 			defer func() { semanticObservePool(ctx, s.sem, s.dependencyContinuations.Load()) }()
+ 		}
+ 		if s.opts.CompleteLookup {
+-			release, ok := s.acquireStage2SlotObserved(ctx, false, s.sem, 0, nil, true)
+-			if ok {
+-				return release, nil
++			if s.completeDependency.acquire(ctx, s.semanticQuiesceSignal(), s.sem, continuation) {
++				s.recordStage2Activity()
++				return semanticObservedContextSlotRelease(ctx, func() { s.recordStage2Activity(); <-s.sem }), nil
+ 			}
+ 			if err := ctx.Err(); err != nil {
+ 				semanticObserveGate(ctx, semanticObservedContext(ctx))
+--- /dev/null
++++ b/internal/cache/semantic_complete_dependency.go
+@@ -0,0 +1,118 @@
++package cache
++
++import (
++	"context"
++	"sync"
++)
++
++// Complete lookups already own bounded workflow tickets. Order their existing
++// workers without adding goroutines or increasing the shared model capacity.
++type semanticCompleteDependencyGate struct {
++	mu            sync.Mutex
++	waiters       []*semanticCompleteDependencyWaiter
++	changed       chan struct{}
++	continuations int
++}
++
++type semanticCompleteDependencyWaiter struct{ continuation bool }
++
++func (g *semanticCompleteDependencyGate) next(capacity int) *semanticCompleteDependencyWaiter {
++	var embedding, continuation *semanticCompleteDependencyWaiter
++	for _, waiter := range g.waiters {
++		if waiter.continuation && continuation == nil {
++			continuation = waiter
++		} else if !waiter.continuation && embedding == nil {
++			embedding = waiter
++		}
++	}
++	// After one pool-sized burst, let the oldest embedding progress even if
++	// hot queries keep producing continuations from completed embeddings.
++	if continuation != nil && (embedding == nil || g.continuations < capacity) {
++		return continuation
++	}
++	return embedding
++}
++
++func (g *semanticCompleteDependencyGate) notify() {
++	if g.changed != nil {
++		close(g.changed)
++	}
++	g.changed = make(chan struct{})
++}
++
++func (g *semanticCompleteDependencyGate) remove(waiter *semanticCompleteDependencyWaiter) {
++	for i, queued := range g.waiters {
++		if queued == waiter {
++			copy(g.waiters[i:], g.waiters[i+1:])
++			g.waiters[len(g.waiters)-1] = nil
++			g.waiters = g.waiters[:len(g.waiters)-1]
++			if len(g.waiters) == 0 {
++				g.continuations = 0
++			}
++			g.notify()
++			return
++		}
++	}
++}
++
++func semanticDependencyStopped(ctx context.Context, shutdown <-chan struct{}) bool {
++	if ctx.Err() != nil {
++		return true
++	}
++	select {
++	case <-shutdown:
++		return true
++	default:
++		return false
++	}
++}
++
++func (g *semanticCompleteDependencyGate) acquire(ctx context.Context, shutdown <-chan struct{}, slots chan struct{}, continuation bool) bool {
++	if semanticDependencyStopped(ctx, shutdown) {
++		return false
++	}
++	waiter := &semanticCompleteDependencyWaiter{continuation: continuation}
++	g.mu.Lock()
++	g.waiters = append(g.waiters, waiter)
++	g.notify()
++	g.mu.Unlock()
++	defer func() {
++		g.mu.Lock()
++		g.remove(waiter)
++		g.mu.Unlock()
++	}()
++	for !semanticDependencyStopped(ctx, shutdown) {
++		g.mu.Lock()
++		var available chan struct{}
++		if g.next(cap(slots)) == waiter {
++			available = slots
++		}
++		changed := g.changed
++		g.mu.Unlock()
++		select {
++		case available <- struct{}{}:
++			g.mu.Lock()
++			// A continuation/cancellation may arrive while the old head is
++			// blocked on a full pool. Recheck before starting external work.
++			if !semanticDependencyStopped(ctx, shutdown) && g.next(cap(slots)) == waiter {
++				if continuation {
++					g.continuations = min(g.continuations+1, cap(slots))
++				} else {
++					g.continuations = 0
++				}
++				g.remove(waiter)
++				g.mu.Unlock()
++				return true
++			}
++			<-slots // Return only the slot just acquired by this caller.
++			g.notify()
++			g.mu.Unlock()
++		case <-changed:
++		case <-ctx.Done():
++			return false
++		case <-shutdown:
++			return false
++		}
++	}
++	return false
++}
+--- /dev/null
++++ b/internal/cache/semantic_complete_dependency_test.go
+@@ -0,0 +1,133 @@
++package cache
++
++import (
++	"context"
++	"errors"
++	"testing"
++	"time"
++)
++
++func waitCompleteDependencyQueue(t *testing.T, s *semanticCache, count int) {
++	t.Helper()
++	deadline := time.Now().Add(2 * time.Second)
++	for {
++		s.completeDependency.mu.Lock()
++		n := len(s.completeDependency.waiters)
++		s.completeDependency.mu.Unlock()
++		if n == count {
++			return
++		}
++		if time.Now().After(deadline) {
++			t.Fatalf("queued dependencies=%d, want %d", n, count)
++		}
++		time.Sleep(time.Millisecond)
++	}
++}
++
++func TestSemanticCompleteDependencyPriorityAndEmbeddingProgress(t *testing.T) {
++	s := &semanticCache{opts: SemanticOptions{CompleteLookup: true}, sem: make(chan struct{}, 1), store: &qdrantSemanticStore{}}
++	s.sem <- struct{}{}
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	acquired := make(chan string, 4)
++	finished := make(chan error, 4)
++	releases := map[string]chan struct{}{}
++	for i, name := range []string{"embedding-1", "embedding-2", "rerank-1", "rerank-2"} {
++		releaseWork := make(chan struct{})
++		releases[name] = releaseWork
++		admission := s.foregroundDependencyAdmission(i >= 2)
++		go func() {
++			release, err := admission(ctx)
++			if err != nil {
++				finished <- err
++				return
++			}
++			acquired <- name
++			select {
++			case <-releaseWork:
++			case <-ctx.Done():
++			}
++			release()
++			finished <- nil
++		}()
++		waitCompleteDependencyQueue(t, s, i+1)
++	}
++	<-s.sem
++	// A continuation bypasses older embedding work, but the next embedding
++	// gets a turn after one pool-sized burst. FIFO holds within each class.
++	for _, want := range []string{"rerank-1", "embedding-1", "rerank-2", "embedding-2"} {
++		select {
++		case got := <-acquired:
++			if got != want {
++				t.Fatalf("next dependency=%s, want %s", got, want)
++			}
++		case <-time.After(2 * time.Second):
++			t.Fatal("dependency queue stopped making progress")
++		}
++		if len(s.sem) != 1 {
++			t.Fatal("priority dispatch changed shared model capacity")
++		}
++		close(releases[want])
++	}
++	for range 4 {
++		if err := <-finished; err != nil {
++			t.Fatal(err)
++		}
++	}
++	waitCompleteDependencyQueue(t, s, 0)
++	if len(s.sem) != 0 || s.dependencyContinuations.Load() != 0 {
++		t.Fatal("completed work leaked admission")
++	}
++}
++
++func TestSemanticCompleteDependencyCancellationPreservesOtherOwner(t *testing.T) {
++	for _, shutdown := range []bool{false, true} {
++		t.Run(map[bool]string{false: "parent_cancel", true: "shutdown"}[shutdown], func(t *testing.T) {
++			s := &semanticCache{opts: SemanticOptions{CompleteLookup: true}, sem: make(chan struct{}, 1), store: &qdrantSemanticStore{}}
++			s.sem <- struct{}{}
++			ctx, cancel := context.WithCancel(context.Background())
++			defer cancel()
++			done := make(chan error, 1)
++			go func() {
++				release, err := s.foregroundDependencyAdmission(true)(ctx)
++				if release != nil {
++					release()
++				}
++				done <- err
++			}()
++			waitCompleteDependencyQueue(t, s, 1)
++			if shutdown {
++				s.requestSemanticQuiesce()
++			} else {
++				cancel()
++			}
++			select {
++			case err := <-done:
++				if !errors.Is(err, context.Canceled) {
++					t.Fatalf("canceled work returned %v", err)
++				}
++			case <-time.After(2 * time.Second):
++				t.Fatal("canceled waiter did not leave the queue")
++			}
++			waitCompleteDependencyQueue(t, s, 0)
++			if len(s.sem) != 1 || s.dependencyContinuations.Load() != 0 {
++				t.Fatal("cancellation released another owner's slot or leaked a waiter")
++			}
++			<-s.sem
++			if shutdown {
++				if release, err := s.foregroundDependencyAdmission(false)(context.Background()); !errors.Is(err, context.Canceled) || release != nil {
++					t.Fatal("shutdown admitted new model work into a free slot")
++				}
++			} else {
++				release, err := s.foregroundDependencyAdmission(false)(context.Background())
++				if err != nil {
++					t.Fatal(err)
++				}
++				release()
++			}
++			if len(s.sem) != 0 {
++				t.Fatal("model slot leaked after cancellation")
++			}
++		})
++	}
++}
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -84,6 +84,8 @@
+ ### L3 完整判定（2026-11-16）
+
+ v2：`SemanticOptions.CompleteLookupMaxWorkflows` 独立限制完整查询入口，0采用默认64。每个调用（含共享同key工作者的每个等待者）都占一张票据，覆盖生命周期读门等待至判定返回；满额非阻塞返回 `stage2_admission_rejected` 且 DecisionComplete=false。实际模型槽仍取 MaxConcurrentQueries，向量槽仍取原 SearchConcurrency，后台画像队列不被借用。票据内真实模型工作可等待槽位，不因入口模型pool_full/continuation_waiting或AcquireTimeout提前退出；可选投机仍不等待，后台不抢占。
++
++完整模式的 Qdrant 前台模型工作按依赖阶段排队：优先已完成 embedding 的检索续接，同阶段 FIFO；每连续准入最多一个模型池容量（MaxConcurrentQueries）的续接后，允许最早等待的 embedding 进展，避免热查询长期挤占新查询。仍使用原共享模型槽及完整查询票据，不新增 worker、服务并发或性能截止；等待时响应父取消和 quiesce，取得槽位后再次校验排队顺序与取消状态，不能释放其他拥有者的槽。独立 vector 池、可选投机、后台画像及旧非完整模式不变；该调度不代表 embedding/reranker 已具备独立资源池，真机性能改善尚待复测。
+
+ 完整模式共享模型worker持有可取消且无性能截止的工作ctx，服务HTTP客户端原Timeout从实际RPC开始计时；每个waiter的父取消/后台预算仍独立有效，最后waiter离开取消共享工作。Reset先关闭完整入口并在锁外取消全部有界前台ctx，再等待profile/lifecycle写锁；并发Reset用暂停计数，全部结束才恢复。关闭永久禁止新完整工作并取消其ctx，不能被Reset重新打开。默认旧模式保持原准入与计时。L3新增等待中的原始请求字节受有限票据数K和M11原HTTP上限B共同约束（K×B，默认64×8MiB），不是进程RSS或整个HTTP服务器连接上界，解析副本、既有exact-singleflight、候选与缓存容量仍按各自契约计量。
+
+@@ -1108,6 +1110,8 @@
+ `stack_close.gateway_log_gzip` 记录 original/encoded 两组 bytes/SHA、独立 decoded bytes/SHA/CRC、原 writer 与父 actor 身份、写句柄关闭/文件稳定/明文删除证明、aggregate cap 与 CPU/wall。成功 `gateway_access_logs` 指向 `.log.gz`；source audit 必须按完整解码的原字节读取并核 SHA，不能过滤未知行、诊断、向量或失败。它不是性能优化或放宽来源规则。
+
+ ## 变更记录
++
++2026-11-17：修复完整查询模式绕过前台续接优先级；加入受原模型池容量约束的公平排队，保留取消、停机及实际槽位所有权，补充顺序、公平性与取消回归。
+
+ 2026-11-16 维护性重构：按上表迁出主文件中的存储、后台任务、模型调用、解析和诊断声明；原声明语法树一致。公开接口与全部复用安全门保持，历史性能证据仍绑定其原封存版本。

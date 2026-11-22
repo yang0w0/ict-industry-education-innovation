@@ -1,0 +1,17 @@
+Working directory: routecache-main-integration-20261102-5c07abf
+Go: tools/go127/bin/go.exe under workspace parent
+
+Baseline existing token tests (exit 0):
+go test ./tools/loadgen -run '^(TestVerified.*|TestTokenObservation.*|TestTokenProof.*|TestTokenProfile.*)$' -count=1
+
+Baseline original source with new stream parity test (exit 0):
+go test -overlay <this-directory>/baseline-overlay.json ./tools/loadgen -run '^TestTokenObservationPreservesMeasuredStreamTPOT$' -count=1 -v
+
+Frozen candidate targeted tests (exit 0):
+go test ./tools/loadgen -run '^(TestVerified.*|TestTokenObservation.*|TestTokenProof.*|TestTokenProfile.*|TestLiveTPOTUsesCanonicalSampleValue|TestMeasureStreamSeparatesFirstFrameVisibleContentAndTPOT)$' -count=1 -v
+
+Formatting and whitespace (exit 0):
+gofmt -w tools/loadgen/token_observation.go tools/loadgen/token_observation_test.go
+git diff --check -- tools/loadgen/token_observation.go tools/loadgen/token_observation_test.go
+
+No Gateway build, load generation, native AIPerf run, or primary-metric acceptance was performed by M14.

@@ -1,0 +1,188 @@
+{
+  "admitted": false,
+  "budget_scope": "entire exclusive budget root",
+  "early_stop_bytes": 805306368,
+  "first_failure": null,
+  "group": "screen",
+  "hard_limit_bytes": 1073741824,
+  "inventories": [
+    {
+      "path": "inventory/01-initial.json",
+      "sha256": "d589405ed0b0f46e5988943535b27f87f58b4a13e2c40cf5ac982dee663d0360",
+      "stage": "initial"
+    },
+    {
+      "path": "inventory/02-create_empty_collection.json",
+      "sha256": "067ce15ba3f2a511996257b4f4f3189a05e39e4d6d67c0946b943d9c6a750fd9",
+      "stage": "create_empty_collection"
+    },
+    {
+      "path": "inventory/03-closed_gateway_log_gzip_overlap.json",
+      "sha256": "d74990cade7c3b6905355d47170c110417eefd94bf0f8a6766bd1f7182e25716",
+      "stage": "closed_gateway_log_gzip_overlap"
+    },
+    {
+      "path": "inventory/04-before_source_audit.json",
+      "sha256": "b8ac69521d8420334d511ee0c359538e82a4c5fb65baefcad0b2a2db80a91eed",
+      "stage": "before_source_audit"
+    },
+    {
+      "path": "inventory/05-final.json",
+      "sha256": "f8f09771548bb9c21e4b3df442203e6b1bac359520f12df5dada201bcb480ae2",
+      "stage": "final"
+    }
+  ],
+  "outcome": "running",
+  "performance_admission": false,
+  "processes": [
+    {
+      "creation_filetime": 134379752245013814,
+      "exit_code": 0,
+      "exit_observed_unix_ns": 1793501624543270300,
+      "forced": false,
+      "label": "gateway-config-check",
+      "method": "already_exited",
+      "pid": 39716
+    },
+    {
+      "creation_filetime": 134379752292644979,
+      "descendants_unconfirmed": false,
+      "exit_code": 0,
+      "exit_observed_unix_ns": 1793501629856592800,
+      "forced": false,
+      "graceful_exit_confirmed": true,
+      "label": "gateway-helper",
+      "method": "CTRL_BREAK_EVENT",
+      "pid": 80788
+    },
+    {
+      "creation_filetime": 134379752299099515,
+      "descendants_unconfirmed": false,
+      "exit_code": 0,
+      "exit_observed_unix_ns": 1793501701808962700,
+      "forced": false,
+      "graceful_exit_confirmed": true,
+      "label": "gateway-business",
+      "method": "CTRL_BREAK_EVENT",
+      "pid": 64052
+    },
+    {
+      "creation_filetime": 134379752284281183,
+      "descendants_unconfirmed": false,
+      "exit_code": 0,
+      "exit_observed_unix_ns": 1793501701896842600,
+      "forced": false,
+      "graceful_exit_confirmed": true,
+      "label": "mock",
+      "method": "CTRL_BREAK_EVENT",
+      "pid": 71472
+    },
+    {
+      "creation_filetime": 134379752256588083,
+      "descendants_unconfirmed": false,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793501701997558900,
+      "forced": false,
+      "graceful_exit_confirmed": false,
+      "label": "reranker",
+      "method": "CTRL_BREAK_EVENT",
+      "pid": 47332
+    },
+    {
+      "creation_filetime": 134379752250985027,
+      "descendants_unconfirmed": false,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793501702087975900,
+      "forced": false,
+      "graceful_exit_confirmed": false,
+      "label": "embedding",
+      "method": "CTRL_BREAK_EVENT",
+      "pid": 17940
+    },
+    {
+      "creation_filetime": 134379752245598739,
+      "descendants_unconfirmed": false,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793501702109449900,
+      "forced": false,
+      "graceful_exit_confirmed": false,
+      "label": "qdrant",
+      "method": "CTRL_BREAK_EVENT",
+      "pid": 53404
+    }
+  ],
+  "registered_shards": [
+    "0"
+  ],
+  "required_stages_complete": false,
+  "run_id": "f1-l1-cap-02-r1-o",
+  "sample_interval_seconds": 1.0,
+  "schema": "l3_storage_diagnostic_v1",
+  "steps": [
+    {
+      "elapsed_ms": 532.6665,
+      "logical_bytes": 56162,
+      "stage": "start_qdrant"
+    },
+    {
+      "elapsed_ms": 550.6268,
+      "logical_bytes": 64546,
+      "stage": "start_embedding"
+    },
+    {
+      "elapsed_ms": 2557.0654,
+      "logical_bytes": 75564,
+      "stage": "start_reranker"
+    },
+    {
+      "elapsed_ms": 189.484,
+      "logical_bytes": 81710,
+      "stage": "real_model_selfcheck"
+    },
+    {
+      "elapsed_ms": 540.9393,
+      "logical_bytes": 90884,
+      "stage": "start_seeded_mock"
+    },
+    {
+      "elapsed_ms": 167.1431,
+      "logical_bytes": 37906404,
+      "stage": "create_empty_collection"
+    },
+    {
+      "elapsed_ms": 29.5214,
+      "logical_bytes": 37927778,
+      "stage": "start_native_capture"
+    },
+    {
+      "elapsed_ms": 586.4271,
+      "logical_bytes": 54874508,
+      "stage": "native_index_preparation"
+    },
+    {
+      "elapsed_ms": 588.202,
+      "logical_bytes": 54886337,
+      "stage": "start_business_gateway"
+    },
+    {
+      "elapsed_ms": 3742.8179,
+      "logical_bytes": 88886310,
+      "stage": "phase_source"
+    },
+    {
+      "elapsed_ms": 6223.7247,
+      "logical_bytes": 90775323,
+      "stage": "phase_warmup"
+    },
+    {
+      "elapsed_ms": 61062.4277,
+      "logical_bytes": 119721160,
+      "stage": "phase_formal"
+    },
+    {
+      "elapsed_ms": 440.7016,
+      "logical_bytes": 112898629,
+      "stage": "gzip_closed_gateway_logs"
+    }
+  ]
+}

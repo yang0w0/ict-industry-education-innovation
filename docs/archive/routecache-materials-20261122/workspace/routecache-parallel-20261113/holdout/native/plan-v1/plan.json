@@ -1,0 +1,126 @@
+{
+  "arms": [
+    {
+      "collection": "holdout_v7_g0_v1",
+      "isolation_differences": [
+        "/auth/admin_api_keys",
+        "/auth/api_keys",
+        "/auth/key_tenants/sk-holdout-main",
+        "/auth/key_tenants/sk-holdout-other",
+        "/auth/key_tenants/sk-opt-test-main",
+        "/auth/key_tenants/sk-opt-test-other",
+        "/cache/l3/embedding/endpoint",
+        "/cache/l3/knowledge_revision",
+        "/cache/l3/reranker/endpoint",
+        "/cache/l3/reuse_shadow/endpoint",
+        "/cache/l3/vector_store/address",
+        "/cache/l3/vector_store/collection",
+        "/cache/read_only",
+        "/collector/metrics_label_filters",
+        "/models",
+        "/server/listen"
+      ],
+      "label": "G0",
+      "name": "native-v7-G0-v1",
+      "original_profile_sha256": "657f04d5f77b2a96c9a0fe123cf46cf7d22249433f81ecedfccef7eacfb59d79",
+      "query_config": "native/plan-v1/G0.readonly.json",
+      "seed_config": "native/plan-v1/G0.seed.json"
+    },
+    {
+      "collection": "holdout_v7_guard_v1",
+      "isolation_differences": [
+        "/auth/admin_api_keys",
+        "/auth/api_keys",
+        "/auth/key_tenants/sk-holdout-main",
+        "/auth/key_tenants/sk-holdout-other",
+        "/auth/key_tenants/sk-opt-test-main",
+        "/auth/key_tenants/sk-opt-test-other",
+        "/cache/l3/embedding/endpoint",
+        "/cache/l3/knowledge_revision",
+        "/cache/l3/reranker/endpoint",
+        "/cache/l3/reuse_shadow/endpoint",
+        "/cache/l3/vector_store/address",
+        "/cache/l3/vector_store/collection",
+        "/cache/read_only",
+        "/collector/metrics_label_filters",
+        "/models",
+        "/server/listen"
+      ],
+      "label": "guard",
+      "name": "native-v7-guard-v1",
+      "original_profile_sha256": "01f80c7932fe127b1d97186a54d662d2dbc48632e32b41d824eba70a6fa29859",
+      "query_config": "native/plan-v1/guard.readonly.json",
+      "seed_config": "native/plan-v1/guard.seed.json"
+    }
+  ],
+  "baseline": "G0 all new features off; candidate answer_guard on. Same native build; both eviction/memo off.",
+  "dependencies": {
+    "embedding": {
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "48181",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--embedding",
+        "-c",
+        "4096",
+        "-np",
+        "8",
+        "-tb",
+        "4"
+      ],
+      "executable_sha256": "997a4cd6e70d517f51e3200ee39ece05a66b6c3b4e5aee10516ee6c5bf4ea425"
+    },
+    "reranker": {
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "48182",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--reranking",
+        "-c",
+        "2048",
+        "-np",
+        "4",
+        "-tb",
+        "4"
+      ],
+      "executable_sha256": "997a4cd6e70d517f51e3200ee39ece05a66b6c3b4e5aee10516ee6c5bf4ea425"
+    }
+  },
+  "input_reuse": "Same frozen v7/G0 settings only; no change based on the source-probe results. Later feedback-developed candidates need a fresh blind set.",
+  "input_seal_sha256": "156a35830766ea2db7953243f13fb912b4ddd8be02a7e98f419ede52364b9947",
+  "isolation": "Private model/tenant/revision/collection and one closed synthetic origin replace exposed workload namespaces and four performance Mocks. Every change is listed; full configs retained. Score/margin/TTL/context/options remain frozen.",
+  "kind": "NATIVE_CORRECTNESS_ENGINEERING_NOT_PERFORMANCE",
+  "origin_delay_ms": 400,
+  "ports": [
+    48090,
+    48111,
+    48115,
+    48181,
+    48182,
+    48333,
+    48334
+  ],
+  "qdrant": "workspace/tools\\l3\\qdrant\\qdrant.exe",
+  "reviewer": "Unmodified inherited text-independent cyclic equivalent/different/unknown simulator. No GT, IDs or mappings used for its decision.",
+  "runtime_pinning": "Hash actual dependency executables and GGUFs before any seed request; bind runtime receipt, then verify same hashes for both arms.",
+  "seed_protocol": "Separate empty Qdrant directory per arm; 60 sequential origin seeds; strict zero-pending shutdown; restart same collection read_only=true; query MISS learning forbidden.",
+  "version": 1
+}

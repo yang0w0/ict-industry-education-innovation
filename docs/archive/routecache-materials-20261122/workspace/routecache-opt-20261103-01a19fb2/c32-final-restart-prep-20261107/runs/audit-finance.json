@@ -1,0 +1,209 @@
+{
+  "schema": "routecache-new-restart-independent-finance-scope-audit-v1",
+  "at_utc": "2026-11-07T02:14:54.820741+00:00",
+  "status": "PASS_STATIC_SCOPE_SNAPSHOT_NO_LIVE_APPROVAL",
+  "reviewed_sources": {
+    "executor/financial_provider.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\executor\\financial_provider.py",
+      "bytes": 29050,
+      "sha256": "dd35315271eed45dac86c89724d1c31a032cbcbae62f4b4a11567db52802443c"
+    },
+    "executor/restart_authorization.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\executor\\restart_authorization.py",
+      "bytes": 10414,
+      "sha256": "4c5f9a64925873e504cdf6290dcc679c910a98b42039d577d31b477ce3163465"
+    },
+    "executor/resource_policy.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\executor\\resource_policy.py",
+      "bytes": 5293,
+      "sha256": "31d9aa20d145861a6f127d0f053593624a19cb28e5c6e4a91c22f551f9be6887"
+    },
+    "executor/admit.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\executor\\admit.py",
+      "bytes": 12215,
+      "sha256": "dc63dcff22a36af067749ccf84a48e328bc0940e7af43604c6187c0b9d7dee62"
+    }
+  },
+  "function_lines": {
+    "executor/financial_provider.py": {
+      "encoded": 28,
+      "digest": 29,
+      "reference": 30,
+      "validate_grant": 33,
+      "main": 376,
+      "__init__": 52,
+      "from_packet": 75,
+      "acquire_dispatch": 110,
+      "release_dispatch": 127,
+      "_state": 141,
+      "_locked": 189,
+      "_usage": 210,
+      "_new": 217,
+      "_commit": 222,
+      "_transfer": 263,
+      "ensure_stage": 267,
+      "receipt_write_directory": 303,
+      "_publish": 317,
+      "ensure_phase": 332,
+      "complete_phase": 338,
+      "_close_phase": 343,
+      "close_session": 356,
+      "recover": 368
+    },
+    "executor/restart_authorization.py": {
+      "load_ref": 23,
+      "original_failure_prefix": 32,
+      "validate": 55
+    },
+    "executor/resource_policy.py": {
+      "_bound_file": 15,
+      "resolve_aggregate_early_bytes": 22
+    },
+    "executor/admit.py": {
+      "deadlines": 20,
+      "validate_package": 29,
+      "validate_financial_inputs": 53,
+      "bind": 86,
+      "main": 148
+    }
+  },
+  "blocking_findings": [],
+  "checks": [
+    {
+      "id": "increment_only",
+      "status": "PASS_STATIC",
+      "source": "financial_provider.validate_grant",
+      "evidence": "decisions must equal exactly {protected_transfer_seconds:230,one_new_provision_attempt:true}; no extra decision keys permitted"
+    },
+    {
+      "id": "original_four_answers",
+      "status": "PASS_STATIC",
+      "source": "restart_authorization.validate",
+      "evidence": "fixed original grant SHA and actual reply source are read; four original answers must all be 批准本项; inherited_decisions exactly equal original four-decision mapping"
+    },
+    {
+      "id": "current_base_new_nonce",
+      "status": "PASS_STATIC",
+      "source": "restart_authorization.validate and original_failure_prefix",
+      "evidence": "only 8afe815050d24c739fea115df1f4bdc7 allowed; old nonce excluded; fixed117897-byte 9fad base and old113304-byte f35 prefix"
+    },
+    {
+      "id": "old_failure_preserved",
+      "status": "PASS_STATIC",
+      "source": "restart_authorization.original_failure_prefix",
+      "evidence": "five exact old event types/session/grant/package and previous SHA chain; transfer2787 retained, charge230 retained, no refunded reserve, stage/session terminal FAIL"
+    },
+    {
+      "id": "actual_reply_template_gate",
+      "status": "PASS_STATIC",
+      "source": "financial_provider.validate_grant; restart_authorization.validate",
+      "evidence": "out-of-band SHA must match raw grant; schema/origin/is_template false/nonempty reply required; non-test grant actual_user_reply_file exact bytes must equal user_reply and answer must be 批准本项"
+    },
+    {
+      "id": "old_grant_and_wrong_session_rejected",
+      "status": "PASS_STATIC",
+      "source": "financial_provider.validate_grant and restart_authorization.validate",
+      "evidence": "old derived_authorization forbidden; new-only decisions/base/nonce/seal/provider must match, not old grant"
+    },
+    {
+      "id": "live_temporary_separation",
+      "status": "PASS_STATIC",
+      "source": "financial_provider.__init__,from_packet; resource_policy.resolve_aggregate_early_bytes",
+      "evidence": "temporary mode cannot use canonical ledger; live must use test_only is False; owning live factory fixes canonical ledger/control root; live quota resolver rejects test grants; testing skip of actual reply only exists for test_only True"
+    },
+    {
+      "id": "no_repeat_or_replacement_stage",
+      "status": "PASS_STATIC",
+      "source": "financial_provider._state,ensure_stage",
+      "evidence": "fixed10 phases and fees; each phase once; same unclosed same-owner calls only recognize commits; changed activation owner rejected; any FAIL/INTERRUPTED or closed session becomes terminal and new activation is rejected"
+    },
+    {
+      "id": "no_failed_charge_refund",
+      "status": "PASS_STATIC",
+      "source": "financial_provider._state,_close_phase,close_session",
+      "evidence": "charged fees release0; only unpaid reservations release original fee; close preserves first terminal outcome, failure prevents later stages"
+    },
+    {
+      "id": "transaction_recovery",
+      "status": "PASS_STATIC",
+      "source": "financial_provider._commit,_publish",
+      "evidence": "full prefix identity, per-event ids/previous SHA, fsynced intent/shadow, expected-before canonical SHA before atomic replacement; interrupted receipts/shadows retained; no truncation/refund"
+    },
+    {
+      "id": "unchanged_permissions_geometry",
+      "status": "PASS_STATIC",
+      "source": "restart_authorization.validate",
+      "evidence": "new seal full member identities; changed/add member allowlists; volume-plan exact88f hash; all18 volume rows and16 helper source hashes match preserved failed seal"
+    },
+    {
+      "id": "resource_and_budget_scopes",
+      "status": "PASS_STATIC",
+      "source": "resource_policy.resolve_aggregate_early_bytes; admit.validate_financial_inputs",
+      "evidence": "live26GiB only from fixed original inheritance and new actual finance chain; new230 transfer required protected11853→11623/unreserved8405→8635;32GiB hard and RAM/business gates not raised in this scope"
+    },
+    {
+      "id": "capacity",
+      "status": "PASS_STATIC_AND_READ_TEST_ARTIFACT",
+      "source": "financial_provider._usage; runs/finance-validation/capacity-result.json",
+      "evidence": "FINANCE_CAP376832 unchanged; individual record256KiB unchanged; reported temporary full10 stage peak315392, final74777/protected11623/all unused buckets0; this auditor did not rerun tests"
+    }
+  ],
+  "original_authorization": "REDACTED",
+  "old_failure": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-executable-prep-20261107\\runs\\recovery-20261107\\FAILED-GROUP-CLOSURE.json",
+    "bytes": 6062,
+    "sha256": "b975c9b6b2d87dbfb02fbc9c6175407831698ff68c569f008cd3816a088e562e"
+  },
+  "canonical_ledger": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl",
+    "bytes": 117897,
+    "sha256": "9fad0439257151b47b575c62916035926a0db80c1520d92b8961785393231ff9"
+  },
+  "reported_temporary_capacity": {
+    "reference": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\finance-validation\\capacity-result.json",
+      "bytes": 339,
+      "sha256": "a1aa784c757b2b8dc57a8f72ae81e38058e0520406beb6ad7e75bf1060aa0122"
+    },
+    "value": {
+      "final_balances": {
+        "C64_reserved": 0,
+        "active_reserved": 0,
+        "charged": 74777,
+        "protected": 11623,
+        "unreserved": 0
+      },
+      "finance_cap_bytes": 376832,
+      "max_usage_with_pending_allocation": 315392,
+      "real_financial_writes": 0,
+      "real_ledger_sha256": "9fad0439257151b47b575c62916035926a0db80c1520d92b8961785393231ff9",
+      "stage_count": 10,
+      "status": "PASS_TEMPORARY_ONLY"
+    },
+    "auditor_reran_tests": false
+  },
+  "approval_and_execution_state": {
+    "new_actual_user_approval": "NOT_RECEIVED",
+    "real_transfer230": "NOT_RUN",
+    "new_provision": "NOT_RUN",
+    "historical_old_RunAs_cancellation": "UNKNOWN",
+    "old_exact_late_volume_body": "REJECTED_BY_PRESERVED_OLD_PROOF_AS_SEPARATELY_AUDITED",
+    "fresh_live_dispatch_lock": "REQUIRED_NOT_ACQUIRED_THIS_TURN"
+  },
+  "nonblocking_limits": [
+    "This audit covers the four named financial/auth/admission files, not a new actual Windows or service validation",
+    "Recheck these source hashes against final seal; any later source change needs affected review",
+    "Temporary test metadata is not a live user grant; actual raw incremental reply and out-of-band grant SHA remain mandatory",
+    "Static transaction review does not substitute for required temporary failure/interrupt tests or fresh resource admission"
+  ],
+  "audit_actions": {
+    "source_edits": 0,
+    "live_RunAs": 0,
+    "volume_APIs": 0,
+    "token_APIs": 0,
+    "native_DLL_imports": 0,
+    "canonical_ledger_writes": 0,
+    "real_mutex_acquisitions": 0,
+    "tests_rerun": 0
+  }
+}

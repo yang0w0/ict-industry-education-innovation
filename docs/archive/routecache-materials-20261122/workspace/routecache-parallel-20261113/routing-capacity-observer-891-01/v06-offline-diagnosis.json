@@ -1,0 +1,16 @@
+{
+  "state": "OFFLINE_CAUSE_IDENTIFIED_NOT_RETESTED",
+  "frozen_execution": "stage1-evidence-06/routing-capacity-rc-06-bbae1d67b9",
+  "raw_go_json_sha256": "45981cf0c53b5f80f60fb9a66ee28ed68a2cfcce76c89cb106986b7b64d50397",
+  "cause": "New collector fixture emits two unlabelled vLLM metrics while the configured backend_model is backend. Existing default model_name=backend filter rejects both lines; parse has no usable metrics, so capacity sample correctly becomes scrape_failed/invalid.",
+  "source_evidence": [
+    {"path": "stage1-tested-source-06/internal/collector/capacity_observer_test.go", "line": 29, "fact": "Fixture body lacks model_name labels; model config below declares BackendModel backend"},
+    {"path": "stage1-tested-source-06/internal/collector/collector.go", "line": 598, "fact": "modelNameFor gets backend_model from registry ModelConfig"},
+    {"path": "stage1-tested-source-06/internal/collector/adapter.go", "line": 185, "fact": "Default VLLM labelFilters requires model_name exact match"},
+    {"path": "stage1-tested-source-06/internal/registry/registry.go", "line": 1584, "fact": "ParsePrometheusMetric applies labelsMatch before accepting each metric"}
+  ],
+  "observed": "HTTP body receive and A0->A1 bracket exist; sample running/queue invalid, UNKNOWN=scrape_failed. This does not establish a capacity publication implementation fault.",
+  "minimum_proposed_fix": "New leaf only: add model_name=backend labels to the two fixture metrics. Keep production filtering unchanged; do not use wildcard/disable model filtering.",
+  "scope_limits": "No source changed, no Go retest, second HTTP503 branch not reached in failed collector case. Routing three roots passed within same original Go command; combined RC remains failed.",
+  "next_execution": "Only after separate coordinator approval/ticket for a versioned corrected fixture; never reuse RC06 ticket."
+}

@@ -1,0 +1,61 @@
+{
+  "schema": "m8_typed_data_record_rows_plan_v11",
+  "at": "2026-11-03T16:04:48.3497370+08:00",
+  "source_commit": "2c4bdebb1a6efdbe46070e05ae35f86b4d6475ac",
+  "parent_receipt": "../round-003/candidate-v10.json",
+  "parent_receipt_sha256": "50beb21c564cb66fb1be36a68d6cdd5cf44d53ebe24e331c3e90d180e9b836d0",
+  "parent_source_sha256": {
+    "internal/cache/semantic.go": "62b17120835b7250aa1b4e2ddea9d80874a42ba815c12775cedb269a105982dd",
+    "internal/cache/semantic_cache_layer_test.go": "b46c446dc1d1a8235ad28008de4bedfdd88a8373f1fd17cf69f7c6a4e4c69e47",
+    "internal/cache/semantic_strict5050_diagnostic_test.go": "81dc2aa78042d7c77b376b3e37f71f5653988773d41e1ec1022414c0a103eb5f",
+    "docs/interfaces/cache.md": "b3f38605d2389a9275c9f603f7543436befe3990f565081efa66b27b0c8a6393",
+    "internal/cache/semantic_question_fact.go": "e3cd438fedc3221d2bfbbfd4b163d4d501becd9efa2af7bae787b1ac84361a9c",
+    "internal/cache/semantic_embedding_flight.go": "568e8934dee85579cefd081ab2b337109586241116a613d6b66884e27299dba3",
+    "internal/cache/semantic_runtime_regression_test.go": "81be9ec94d1f98f17187e6121eb12e44c13afa957a80eb2f524c716467af8887",
+    "internal/cache/semantic_embedding_question.go": "548d747fffbf3231551138a469d35e5ca5f98d3d585191a592c590cb768eaa77",
+    "internal/cache/semantic_embedding_question_test.go": "669bf1dd8d6b449697c864e3ccbe32de763a797e396e23fa5ad44ded3a247525",
+    "internal/cache/semantic_quantifier_context.go": "de32599ef7d7abcef58457977ee722144dd57d01dd036bd6b35405e5f94ed4d8",
+    "internal/cache/semantic_quantifier_context_test.go": "99950b4d12752c8533748d7c27dd0b23e516d4eee4747b0b5b28f73cfdc46209",
+    "internal/cache/semantic_quantifier_coverage_test.go": "64b9fd1c43077e3a65f9d563a9d72435cf4f0d6f65316afd51c2d75cd3fc89b3"
+  },
+  "parent_patch_chain": [
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-001\\m8-patch-v4.diff",
+      "sha256": "949a651e9b8e3059be96ae2884675163f6c14c2e26665a523cbaa6568c2be09d"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-002\\m8-patch-v7.diff",
+      "sha256": "e3f267019266c3f40576341a530696b0f6fd76782e49273ad3cb42fe33c961f7"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\m8-patch-v10.diff",
+      "sha256": "52e0935994418654fc692c3ea24ab9447012f960e04205067991bbd79b26bd00"
+    }
+  ],
+  "hypothesis": "Typed quantified-row grammar should recognize data-record as the existing record noun rather than ambiguous fact.",
+  "scope": [
+    "internal/cache/semantic_question_fact.go new-noun quantity branch only",
+    "internal/cache/semantic_question_fact_rows_test.go new bounded fixtures/optional parse diagnostic",
+    "docs/interfaces/cache.md"
+  ],
+  "constraints": [
+    "no S3 relation, concurrency, threshold, candidates, score, margin, config or Mock edits",
+    "no expansion of v10 model/positive guard vocabulary",
+    "observation/count vs capacity/default, per-batch/per-call/input/output vs total storage, bytes, ordinal/subset/condition/multitask must fail conservatively when unsupported",
+    "Question/Evidence/Session/Value/record identity remain original paths; do not borrow subject from evidence/history",
+    "existing v8/v9/R3 source/binary/raw evidence untouched"
+  ],
+  "risks": [
+    "New fact metadata can enable existing embedding canonicalization and task view; actual model input/dense scores for the bounded new phrase may change.",
+    "Only bounded new-noun behavior may change; unrelated source/model inputs require differential stability.",
+    "No guaranteed recovery of allS4 missing; runtime candidates/indexepoch remain unmeasured."
+  ],
+  "validation": [
+    "narrow exactS4 and independent positive/hardnegative fixtures before full module",
+    "same32768 frozen parse-only comparison versus v10, notHIT",
+    "newrevision11 build CGO0/GOMAX4/go127/ownedGOTMPDIR",
+    "patch relativev10, fullchainv4+v7+v10+v11;13source hashes",
+    "independentreview before module/native; no real load/admission/activation"
+  ],
+  "resource_status": "Screen earlygate rejected; dedup/archive prep belongs other owners. No activation before archive apply. Budget29612/formalhold14640 unchanged."
+}

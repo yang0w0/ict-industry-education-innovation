@@ -1,0 +1,21 @@
+--- draft-v02\test_export_offline.py
++++ draft-v04/test_export_offline.py
+@@ -88,14 +88,16 @@
+         self.assertEqual(row['earliest_unobserved_step_in_declared_order'],'reuse_scoring')
+
+     def test_candidate_A_reject_B_pass_request_HIT(self):
+-        trace=prefix('reuse_enforce')+[event(s) for s in BRANCH_STEPS['reuse_enforce']]+[
++        path=BRANCH_STEPS['reuse_enforce'];cut=path.index('reuse_local_eligible_set')
++        trace=prefix('reuse_enforce')+[event(s) for s in path[:cut]]+[
+             event('reuse_candidate_filter',outcome='REJECT',subgate='expired',point_id_sha256='a'*64),
+-            event('reuse_candidate_filter',outcome='PASS',point_id_sha256='b'*64),
++            event('reuse_candidate_filter',outcome='PASS',point_id_sha256='b'*64)]+[event(s) for s in path[cut:]]+[
+             event('final',outcome='HIT',reason='reuse_verified'),
+             event('lookup_return',hit=True,reason='reuse_verified')]
+         row=convert('A-reject-B-hit','fact',trace)
+         self.assertEqual(row['request_lookup_outcome'],'HIT')
+         self.assertEqual(row['first_observed_reject'],'reuse_candidate_filter')
++        self.assertEqual(row['first_observed_reject_scope'],'CANDIDATE')
+         self.assertEqual(row['steps']['reuse_candidate_filter']['outcome'],'REJECT')
+         self.assertEqual(row['steps']['reuse_candidate_filter']['events'][0]['point_id_sha256'],'a'*64)
+         self.assertEqual(row['steps']['reuse_candidate_filter']['events'][1]['point_id_sha256'],'b'*64)

@@ -1,0 +1,297 @@
+{
+  "actual_input": "single user from external trace; no injected system prompt",
+  "arm": "O",
+  "assets": {
+    "embedding_binary": {
+      "bytes": 9216,
+      "path": "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+      "reuse_readonly": true,
+      "sha256": "997a4cd6e70d517f51e3200ee39ece05a66b6c3b4e5aee10516ee6c5bf4ea425"
+    },
+    "embedding_model": {
+      "bytes": 47886240,
+      "path": "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+      "reuse_readonly": true,
+      "sha256": "ab9b81d9cd329c712eee379cf0068eabe6a5e2a01d0def61535eba9384085e2c"
+    },
+    "gateway_binary": {
+      "built_for": "pd31",
+      "bytes": 31465984,
+      "path": "workspace/pd31\\bin\\gateway-refresh.exe",
+      "read_only_asset": true,
+      "sha256": "00466a48a44b7372bc229512528f40160050f89c155b409912aae4e41ca86f49"
+    },
+    "loadgen_binary": {
+      "built_for": "pd31",
+      "bytes": 11335168,
+      "path": "workspace/pd31\\bin\\loadgen-evidence.exe",
+      "read_only_asset": true,
+      "sha256": "1b0f25927f865d649df9c8ab8c26fe41e034f23da49187d093361d303187cc09"
+    },
+    "mock_binary": {
+      "built_for": "pd31",
+      "bytes": 10087424,
+      "path": "workspace/pd31\\bin\\mock-seeded.exe",
+      "read_only_asset": true,
+      "sha256": "4665941adc7aa39a231c5ef811478e031f583be48d3b4bd8057e7791206026de"
+    },
+    "qdrant_binary": {
+      "bytes": 81152000,
+      "path": "workspace/tools\\l3\\qdrant\\qdrant.exe",
+      "reuse_readonly": true,
+      "sha256": "2a19ab4fa3d127a320f5231e86228174c793d193e0d2ff1507079e3b50a65979"
+    },
+    "reranker_model": {
+      "bytes": 219068576,
+      "path": "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+      "reuse_readonly": true,
+      "sha256": "81d6607342e05c28f2f80019bd889d90e2145918b9766f1146f4785c961b401a"
+    }
+  },
+  "audit_timeout_seconds": 240,
+  "budget_root": "workspace/pdv1",
+  "business_chat_cap": 14468,
+  "candidate": {
+    "path": "workspace/pd31\\main\\candidate-graceful-refresh.json",
+    "sha256": "3899b4b331f20e4a0e3395a980387927dd625c91fc74657a173c2f94f19d7177"
+  },
+  "capacity_evidence": {
+    "path": "workspace/pd31\\main\\formal-budget-approval-v1.json",
+    "sha256": "fed3a1089778a8554472dca587ad87b93988230ded4c0f83b50c012bee6e9541"
+  },
+  "capture_limits": {
+    "max_artifact_bytes": 805306368,
+    "max_body_bytes": 8388608,
+    "max_events": 1389184,
+    "max_inflight": 64,
+    "max_queue_items": 4096,
+    "max_queued_bytes": 33554432,
+    "timeout_seconds": 10
+  },
+  "cleanup_reserve_seconds": 180,
+  "collection": "pdv1_native_512",
+  "collection_request": {
+    "optimizers_config": {
+      "default_segment_number": 1
+    },
+    "vectors": {
+      "distance": "Cosine",
+      "size": 512
+    },
+    "wal_config": {
+      "wal_capacity_mb": 1
+    }
+  },
+  "concurrency": 128,
+  "data_manifest_path": "workspace/pd31\\c\\formal-data-v2\\manifest.json",
+  "data_manifest_sha256": "64424798836804ca901e99dd55b7e0593f70e08a55bf34b3abe2410181262d9f",
+  "drain_seconds": 30,
+  "early_stop_bytes": 805306368,
+  "estimates": {
+    "audit": 100663296,
+    "create": 100663296,
+    "native_preparation": 67108864,
+    "service": 16777216
+  },
+  "evidence_reserve_seconds": 30,
+  "finish_reserve_bytes": 67108864,
+  "formal_performance_admission": false,
+  "formal_protocol_path": "workspace/pd31\\c\\formal-protocol-v2.json",
+  "formal_protocol_sha256": "00d08e10400eab489cd0114473ec506a2b2d4c4bc75dc720f323e19bf41f1fdf",
+  "gateway_overrides": {
+    "cache": {
+      "enabled": true,
+      "l3": {
+        "embedding": {
+          "endpoint": "http://127.0.0.1:40232/v1/embeddings"
+        },
+        "enabled": true,
+        "graceful_profile_search_refresh": true,
+        "reranker": {
+          "endpoint": "http://127.0.0.1:40233/rerank"
+        },
+        "vector_store": {
+          "address": "http://127.0.0.1:40236",
+          "collection": "pdv1_native_512"
+        }
+      }
+    },
+    "models": [
+      {
+        "backend_model": "test-model-a",
+        "cache_revision": "test-model-a-r1",
+        "endpoints": [
+          {
+            "id": "mock-a",
+            "url": "http://127.0.0.1:40234",
+            "weight": 1
+          }
+        ],
+        "max_context": 32768,
+        "name": "test-model-a"
+      },
+      {
+        "backend_model": "test-model-a",
+        "cache_revision": "test-model-a-r1",
+        "endpoints": [
+          {
+            "id": "heldout-model-b-mock-a",
+            "url": "http://127.0.0.1:40234",
+            "weight": 1
+          }
+        ],
+        "max_context": 32768,
+        "name": "test-model-b"
+      }
+    ],
+    "routing": {
+      "max_concurrency_per_instance": 128
+    },
+    "server": {
+      "listen": "127.0.0.1:40235"
+    }
+  },
+  "gateway_template": {
+    "path": "workspace/li31\\main\\next80-config\\C_semantic_enforce.json",
+    "sha256": "584ffc8208b2f13e92059cbda6caba140c14d6ccd273d1da64428caa57836bfc"
+  },
+  "hard_limit_bytes": 1073741824,
+  "master_root": "workspace/pd31",
+  "max_tokens": 512,
+  "mock_argv": [
+    "workspace/pd31\\bin\\mock-seeded.exe",
+    "-addr",
+    "127.0.0.1:40234",
+    "-node-id",
+    "mock-a",
+    "-base-latency-ms",
+    "120",
+    "-tpot-ms",
+    "8",
+    "-queue-threshold",
+    "16",
+    "-queue-slope-ms",
+    "30",
+    "-max-queue-delay-ms",
+    "800",
+    "-max-inflight",
+    "200",
+    "-tpot-batch-threshold",
+    "6",
+    "-tpot-batch-slope",
+    "0.08",
+    "-prefix-cache-capacity",
+    "64",
+    "-prefix-cache-hit-factor",
+    "0.25",
+    "-model-name",
+    "mock",
+    "-tokens-min",
+    "20",
+    "-tokens-max",
+    "80",
+    "-error-rate",
+    "0",
+    "-overload-rate",
+    "0",
+    "-rng-seed",
+    "2026103103",
+    "-tpot-max-multiple",
+    "4",
+    "-tpot-batch-profile",
+    "legacy",
+    "-stage-timing-header",
+    "-diagnostic-timings"
+  ],
+  "mode": "formal_optimized",
+  "model": "test-model-a",
+  "native_fixture_cap": 0,
+  "ordinary_entry_enabled": false,
+  "out": "workspace/pdv1\\run",
+  "phases": [
+    {
+      "concurrency": 1,
+      "count": 4,
+      "estimated_increment_bytes": 67108864,
+      "name": "source",
+      "settle_after_seconds": 0,
+      "trace_path": "workspace/pd31\\c\\formal-data-v2\\source-trace.jsonl",
+      "trace_sha256": "892e6b75363b11cf36f5ac0bfb8380736b16c46f5b3e6f6e4b028acd1f3704f2"
+    },
+    {
+      "concurrency": 128,
+      "count": 64,
+      "estimated_increment_bytes": 67108864,
+      "name": "warmup",
+      "settle_after_seconds": 0,
+      "trace_path": "workspace/pd31\\c\\formal-data-v2\\warmup-trace.jsonl",
+      "trace_sha256": "f3ddf5d8846797fa5047906526d1dcc9e3a68f76f323779e42d3b5e5f176c13f"
+    },
+    {
+      "concurrency": 128,
+      "count": 14400,
+      "estimated_increment_bytes": 536870912,
+      "name": "formal",
+      "settle_after_seconds": 0,
+      "trace_path": "workspace/pd31\\c\\formal-data-v2\\formal-trace.jsonl",
+      "trace_sha256": "4691cc2ea0974828fb0d98fdf1e38de58bd8a2c146fb9cac160b3d0e1cae9ded"
+    }
+  ],
+  "ports": {
+    "embedding": 40232,
+    "gateway": 40235,
+    "mock": 40234,
+    "native_proxy": 40236,
+    "qdrant_grpc": 40231,
+    "qdrant_http": 40230,
+    "reranker": 40233
+  },
+  "prefix_manifest_path": "workspace/pd31\\c\\formal-prefixes-v2\\manifest.json",
+  "prefix_manifest_sha256": "a1e1bbbdb3125b5a6a537c45f74d3b25eb1147c4ecc9fc0bb2003e22a3b64217",
+  "raw_SSE_capture": true,
+  "registration": {
+    "available_memory_bytes": 6798184448,
+    "created_unix_ns": 1793440626409082500,
+    "estimated_total_increment_bytes": 616754500,
+    "formal_expansion_requires_actual_screen_extrapolation": true,
+    "source_observation": "unique normal Store enqueue value/scope plus frozen worker path and actual native write/read/selection",
+    "volume_free_bytes": 255700205568
+  },
+  "request_timeout_seconds": 30,
+  "rng_seed": 2026103103,
+  "round": 1,
+  "run_id": "pdv1",
+  "sample_interval_seconds": 1,
+  "schema": "pd31_native_batch_v1",
+  "source_hashes": {
+    "workspace/ict-industry-education-innovation-develop\\cmd\\gateway\\main.go": "eb6bc5138bc40a945740ad2cbc7ec0ea9440f1b93f50c8f2fb0f9ce14720fc05",
+    "workspace/ict-industry-education-innovation-develop\\internal\\api\\cache_handler.go": "da40dfa2b7d66034e6c2029faec7076bce0c88feff5c5f0f7ca46e167abc539f",
+    "workspace/ict-industry-education-innovation-develop\\internal\\api\\server.go": "87d9dec808659c1194c234ceb86b045f92d7fafc458d996a782b4180816720d5",
+    "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic.go": "2ea6db5aad08273c13d8cf3b90b06b15d7e7926a0e35619445700bf6bf500107",
+    "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_search_flight.go": "c7d0b97cb97d4c69fedca097c3ced0e4726072679c998ff58524932cafac6d24",
+    "workspace/ict-industry-education-innovation-develop\\internal\\config\\config.go": "695e1a081b8098c5ffec31a754a7e8eeb09b0e067c123bb85ef9f91ea00bfa61",
+    "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\client_control.py": "574d8dc8e32c21010a016ed1f7628aa21130af7a1621dc8cad5173914f00af2a",
+    "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\l3harness.py": "a28920e074a67158bed10822587b2b7bd37792c80c841e29fe85ce3639f89f51",
+    "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\perf_day.py": "4dea09d98d6b61fd75ea9166ce1a4edfe2562ed2f7eb8a88340f0659b908c782",
+    "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\perf_day_audit.py": "ba4495bdf90874c3c8b94e82a158d8f96cc9936b48f5f037c4c54a3aa53f17fe",
+    "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\perf_day_native.py": "3bbe0f2dd3d75d42f97013f860591b297845d291420036be694eb29b3789514f",
+    "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\perf_day_sources.py": "471c2dddc782b880376d5a481c4cfad754eaab5d2ba82643149c0a1c62074772",
+    "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\perf_day_stack.py": "a77dc816382539f7ff29bb8beb24fc12ffeb7a944f9d918c2509a3ee187ab15c",
+    "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\semantic_perf.py": "36e3a16d8319ecbc528900b210c75d207cd6726ab08651f36f42302923ec4a82",
+    "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\storage_diagnostic.py": "37b75d4215c110ee60b045d3af7285b168237b962507f87272cb121d2aae2a8a"
+  },
+  "source_limits": {
+    "max_artifact_bytes": 805306368,
+    "max_body_bytes": 8388608,
+    "max_events": 1389184,
+    "max_origins": 14468,
+    "max_output_units": 512,
+    "max_pending": 14468,
+    "max_requests": 14468,
+    "max_sources": 57872,
+    "max_versions": 115744
+  },
+  "source_native_readback_request_cap": 1,
+  "system_prompt_repeats": 40,
+  "wall_limit_seconds": 1200
+}

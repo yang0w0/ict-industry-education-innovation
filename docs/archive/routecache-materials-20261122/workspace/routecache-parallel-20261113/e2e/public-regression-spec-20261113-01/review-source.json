@@ -1,0 +1,65 @@
+{
+  "path": "workspace/routecache-parallel-20261113\\网关优化审查-最终888.md",
+  "sha256": "b2dd1cfeb825f0a235f86a6874276b8d35fbe547e1a88f64334c13eca6abbde6",
+  "status": "REFERENCED_STATIC_REVIEW_NOT_RUNTIME_PROOF",
+  "rows": [
+    {
+      "table_row": "03",
+      "line": 30,
+      "source_text": "| 03 | P0 | **完整答案回放的守卫覆盖**。普通精确查询和 L3 前置复查会判答案。Join 的本地复查、远端已完成结果读取直接返回条目，普通与重叠执行入口都可消费。旧库、混合版本或并发回填时有返回已被普通查询拒绝条目的路径。 | 统一已完成条目的答案与版本复核。分别用旧库合格条目、应拒条目、本地并发回填和远端命中验收。保留已发给客户端的实时生成语义。实际部署误答率尚未知。 | 缓存＋验证。[cache/orchestrator.go:615](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/cache/orchestrator.go:615>) · [cache/orchestrator.go:1053](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/cache/orchestrator.go:1053>) · [cache/orchestrator.go:1089](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/cache/orchestrator.go:1089>) · [api/semantic_overlap.go:98](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/api/semantic_overlap.go:98>) |",
+      "stage": "EXTERNAL_STATIC_REVIEW",
+      "current_cases": "J01-J10,R01-R08",
+      "boundary": "historical/local/remote answer-guard coverage; version rollover remains untested; no production fix or deployed error-rate claim"
+    },
+    {
+      "table_row": "15",
+      "line": 52,
+      "source_text": "| 15 | P1 | **超长输出的 TPOT 样本丢失**。每条上游流都会进入 1 MiB 收集器。超限后 Write 直接返回，尾部的 usage、timings 即使正常到达，也无法再由该收集器识别。最慢的长输出因而可能缺少网关侧样本。 | 将缓存整流保留上限与流末轻量计量拆开。用略低于、等于、超过上限和跨多行事件查原文透传、首正文、缓存准入、末端 token/TPOT 与缺失分母。 | 路由＋验证。[api/server.go:2513](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/api/server.go:2513>) · [api/cache_handler.go:887](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/api/cache_handler.go:887>) · [api/server.go:2668](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/api/server.go:2668>) |",
+      "stage": "EXTERNAL_STATIC_REVIEW",
+      "current_cases": "S01-S11,L01-L05",
+      "boundary": "replay budget and terminal observation independent; no measured TPOT gain"
+    },
+    {
+      "table_row": "17",
+      "line": 54,
+      "source_text": "| 17 | P1 | **缓存回放是否满足调用方的流式约定**。回放通常把第一个 choice 包成一个 chunk，再发 DONE。请求的 stream_options 不进入精确键；回放器有 usage 就带上。当前 guard 的标准答案约束为单个文本 choice，关闭 guard 或读历史条目时还需覆盖更宽的结构。 | 把 include_usage 开关、流式/非流式互转、多个 choice、工具与结束原因列为回放兼容矩阵。对无法忠实表达的响应，保守回源；记录回放与真实解码各自的 TPOT。 | 缓存＋验证。[api/cache_handler.go:731](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/api/cache_handler.go:731>) · [api/cache_handler.go:780](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/api/cache_handler.go:780>) · [cache/key.go:449](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/cache/key.go:449>) · [cache/semantic_reuse_shadow.go:281](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/cache/semantic_reuse_shadow.go:281>) |",
+      "stage": "EXTERNAL_STATIC_REVIEW",
+      "current_cases": "J03-J04,R03-R04,S01-S10",
+      "boundary": "current cases only guarded single-text-choice terminal contract; include_usage, multi-choice, tools and broader stream/nonstream compatibility not covered, future NOT_RUN"
+    },
+    {
+      "table_row": "24",
+      "line": 61,
+      "source_text": "| 24 | P1 | **正式性能和回归的可比较性**。最终 888 公共 E2E 为 10/10、SDK 13/13、运行检查 79 项；公共网关主场景关闭 L3，信号用例采用受控依赖。正式三对 D/G、最终联合盲测、真实 PPU/Qwen 仍缺独立结果。 | 同源同负载按 D/G、G/D、D/G，各臂 C32、600 秒。逐对核全请求 P99/平均 TPOT、错误、错误复用、排空；同时给回源 TPOT、回放占比、各节点队列及资源。三个配对各自达到 40/30，再评估 50/40。 | 验证。[888 功能证据](<workspace/routecache-origin-routing-goal-20261113-01/analysis/FINAL888-E2E-VERIFIED.json>) · [正式准入](<workspace/routecache-parallel-20261113/acceptance/e2e-functional-delta-20261113-06/HANDOFF.md>) |",
+      "stage": "HISTORICAL_SCOPE_AND_FUTURE_FORMAL_PROTOCOL",
+      "current_cases": "all groups evidence/denominators",
+      "boundary": "original functional gate separate from new NOT_RUN matrix; no D/G runs or formal performance acceptance"
+    },
+    {
+      "table_row": "23",
+      "line": 60,
+      "source_text": "| 23 | P1 | **服务可接流量的就绪判断**。/readyz 依已配置候选数返回结果，未用注册中心当下的可用实例。所有上游暂时不可服务时，该端点仍可能返回 200。 | 保留现有配置自检契约，提供适合接流量的就绪口径。验证全实例失效、半开恢复、单模型可用及可选 L3 降级，避免缓存依赖波动使所有业务离线。 | 验证＋路由。[api/server.go:3260](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/api/server.go:3260>) · [registry/registry.go:1326](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/registry/registry.go:1326>) |",
+      "stage": "FUTURE_PUBLIC_INDEPENDENT_NOT_RUN",
+      "current_cases": null,
+      "boundary": "per-model actual serving readiness: all down, half-open recovery, one model available, optional L3 degraded; backlog only"
+    },
+    {
+      "table_row": "25",
+      "line": 62,
+      "source_text": "| 25 | P1 | **清缓存时仍在途的精确写回**。管理端 Reset 会清精确缓存并重置计数。清除前已入场的精确请求仍持有 JoinHandle，稍后完成会再次调用 Store。L3 的代际围栏有独立实现。 | 若 Reset 用于建立干净基线，先停止入场并排清；在线清库则为精确写回增加可核查的代际。用清除前入场、清除后返回和清除后的新计算分别核对 L1/L2 及等待者。此项为静态时序发现。 | 缓存＋验证。[api/server.go:412](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/api/server.go:412>) · [cache/orchestrator.go:1505](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/cache/orchestrator.go:1505>) · [cache/orchestrator.go:1309](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/cache/orchestrator.go:1309>) |",
+      "stage": "EXTERNAL_STATIC_TIMING_FINDING_FUTURE_NOT_RUN",
+      "current_cases": null,
+      "boundary": "Reset with in-flight exact leader: before-reset admission/after-reset completion/new request and L1/L2/waiters; backlog only"
+    },
+    {
+      "table_row": "26",
+      "line": 63,
+      "source_text": "| 26 | P1 | **精确缓存键的文本保真度**。字符串规范化会去掉整体首尾空白及逐行行尾空格。对代码缩进、Markdown 换行、逐字转换任务，这些字符可能是答案依据。该规范化也被前缀亲和使用。 | 用只改变有效空白的公开对照确认请求键、上游原文和答案。对需要逐字保真的内容采用版本化的精确键或保守绕过，单独保持前缀亲和与历史键迁移可追踪。 | 缓存＋验证。[cache/key.go:334](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/cache/key.go:334>) · [cache/key.go:361](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/cache/key.go:361>) · [api/cache_handler.go:391](<workspace/routecache-origin-routing-goal-20261113-01/minimal-v12-source/internal/api/cache_handler.go:391>) |",
+      "stage": "EXTERNAL_STATIC_REVIEW_FUTURE_NOT_RUN",
+      "current_cases": null,
+      "boundary": "public whitespace-significant text pairs, actual keys/upstream raw/answer and version migration; backlog only"
+    }
+  ],
+  "matrix_case_count_unchanged": 38,
+  "limits": "Only listed rows integrated; linked underlying evidence not recursively read; historical numbers not new measurements."
+}

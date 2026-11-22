@@ -1,0 +1,23 @@
+# 单次真实Qdrant专项（契约2，尚未执行）
+
+仅在本次冻结OFFLINE全部PASS、精确六份归档完整核验并重新资源准入后，才允许根控制器触发。旧失败、负例、归档proposal状态和费用保留；任何失败停止，无writer/RPC重试、第二probe、临时加点/加量/加时。
+
+物理owner固定为原库存根内in32/d01；仍为原Qdrant1.15.1二进制、原共享paths.qdrant_config、512维Cosine、default_segment_number1、WAL1MiB、原8个keyword索引和WARN日志。不改优化参数。既有真实000013.response显示deleted_threshold0.2、vacuum_min_vector_number1000、flush_interval_sec5，plan保存其完整SHA。这些参数只使2048点删除一半有自然vacuum机会，不保证规定范围内出现目录轮转。
+
+真实控制器使用原已验证AIPerf环境local-input/python.exe（45568字节，SHA256 a1c74ce956ecc412b5a33a94bcca3fb295d0b7526718ed15348830aa4938174c），执行前核对绝对路径及SHA；不使用缺ruamel的全局环境运行真实probe，不安装或更换依赖。归档压缩单独使用原Python3.14.4/zlib-ng固定环境。
+
+固定一个进程、一个集合、8epochs。每epoch按固定6秒节奏，8次upsert（每次256点，ID1..2048）、1次set_payload2048、1次删除ID1..1024，共80次mutation。setup建集合1次+索引8次；最后payload按8块各128点完整读回剩余1024点、vector读回32点、collection-info1次，共10次final。业务总99，另仅1次health用于启动确认，完整HTTP总100；任何请求错误/超时/缺失响应都失败，不补请求。不重开Qdrant。
+
+从准备该单次实例的共同Deadline起，200秒work+40秒cleanup，整个outer240；首次真实进程启动前按原节点预留/计费250，失败成本保留。当前累计64662；本项激活后64912，保护14640/C64预留1000不动；以后完整ABBA5200仍须新身份和fresh准入。本计划不预留或扣账。
+
+数据cap固定256MiB，测量集合为[in32/d01，本suite/qdrant-check]；包含实际数据库、stdout/stderr、全部HTTP请求响应、coverage和collector历史/资源记录。HTTP证据另有64MiB上限。额外32MiB报告cap测量本suite/qdrant-report；全suite源码、archive6回执及offline fixtures仍完整计入原16行/14唯一根库存，未迁出范围。所有cap同时成立，不能用report预算容纳数据库/raw溢出。完整未来组空间仍使用先前冻结的256/32/4/16/2MiB与ABBA2924431086预测。
+
+数据与报告cap各提前保留1MiB终态收尾空间；每份终态receipt最多256KiB。关闭后的逐文件SHA清单只写报告根，最多8192文件/8MiB，无raw磁盘副本，写后再监测。这样最后result/log-audit不借扫描间隙突破总cap。统一源绑定只能使用本suite/inventory-binding.json（12项source artifacts+同一contract freeze），diagnostic和formal共享本suite/paths.py，不另创绑定或环境。
+
+两次完整原roots v5采样在epoch0全部10次mutation及capture完成后并发执行，collector仍为最多3attempt/共同45秒/8MiB。自己的v5采样在HTTP前后和固定epoch等待期间每秒监测；工作/清理使用同一outer剩余时限，任何新collect仅获min(45,remaining-2)秒。所有HTTP证据名和追加日志、两fullscan结果文件预创建，避免本工具自有文件创建污染扫描。所有观察开销计入实际时间。
+
+25ms覆盖观察使用v5同批目录记录（FileID/EOF/allocation一致），无ordinaryfileopen。首次仅记录baseline，不能计实际birth；同路径file/dir类型变化、reparse、权限/共享或未分类错误均FAIL。受管子树在已记录普通目录消失前后的单个coverage取样可明确失效并保留typed旧见证，不能据此构造目标/rename事实或完整库存。
+
+PASS必须同时：实际file creation、disappearance、同路径不同FileID替换各至少1；至少1个直接目录轮转证据，即同volume+FileID的普通目录由UUID路径变UUID.deleted，或segment_builder_*路径变segments/UUID。仅旧目录消失+无关新UUID出现不足以证明rename。至少一完整fullscan区间有真实file变化。全部setup/mutations/final readback及collection/optimizer健康、必要记录/两fullscans、caps/时限/进程清理和日志验收都必须PASS。缺覆盖即单次coverageFAIL，不能以health成功代替或追加wait/ops。
+
+stdout/stderr原样保留WARN配置不变。新增ERROR、权限/共享异常及未分类存储失败会直接停止，不先要求因果证明；完整日志每秒/关闭后按冻结分类检查，最后保存源SHA及错误行引用。后台错误、coverage或collector错误都进入终态FAIL，不作归因豁免。成功的实际turnover与是否自然触发retry分开披露；没有自然retry不能声称真实retry路径覆盖。

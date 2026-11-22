@@ -1,0 +1,26 @@
+--- index-candidate/semantic_search_flight.go
++++ profile-candidate/semantic_search_flight.go
+@@ -92,7 +92,7 @@
+ 	key := semanticSearchFlightKey{digest: digest, generation: f.generation}
+ 	call := f.flights[key]
+ 	if call == nil && len(f.flights)+len(f.retired) >= capacity {
+-		retiredFull := len(f.retired) > 0
++		retiredFull := opts.GracefulProfileSearchRefresh && len(f.retired) > 0
+ 		f.mu.Unlock()
+ 		if retiredFull {
+ 			return semanticSearchOutcome{}, errSemanticDependencyBusy
+@@ -187,13 +187,7 @@
+ 	f.invalidate(false)
+ }
+
+-// The caller passes only the independent background-index option. The same
+-// retirement mechanism preserves generations, capacity and lifecycle cancel.
+-func (f *semanticSearchFlights) refreshIndex(graceful bool) {
+-	f.refreshProfile(graceful)
+-}
+-
+-// Profile writes and index loads pass independent options. New callers use a new generation while
++// Only normal profile writes opt in. New callers use a new generation while
+ // old workers retain their original deadline and remain cancelable by Reset,
+ // force refresh, or the last departing caller. No retired result is published.
+ func (f *semanticSearchFlights) refreshProfile(graceful bool) {

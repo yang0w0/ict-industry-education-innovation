@@ -1,0 +1,310 @@
+{
+  "server": {
+    "listen": "127.0.0.1:50590",
+    "read_header_timeout_ms": 10000
+  },
+  "auth": {
+    "api_keys": [
+      "sk-opt-test-main",
+      "sk-opt-test-other"
+    ],
+    "admin_api_keys": [
+      "sk-opt-test-admin"
+    ],
+    "allow_anonymous": false,
+    "allow_admin_with_api_key": false,
+    "key_tenants": {
+      "sk-opt-test-main": "test-retrieval",
+      "sk-opt-test-other": "test-retrieval-other"
+    }
+  },
+  "models": [
+    {
+      "name": "test-retrieval-opt",
+      "backend_model": "RedHatAI/Qwen3.8-27B-INT4",
+      "cache_revision": "opt-r1",
+      "max_context": 32768,
+      "endpoints": [
+        {
+          "id": "bench-0-1",
+          "url": "http://127.0.0.1:50501",
+          "weight": 1
+        },
+        {
+          "id": "bench-0-2",
+          "url": "http://127.0.0.1:50502",
+          "weight": 1
+        },
+        {
+          "id": "bench-0-3",
+          "url": "http://127.0.0.1:50503",
+          "weight": 1
+        },
+        {
+          "id": "bench-0-4",
+          "url": "http://127.0.0.1:50504",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "name": "test-retrieval-other",
+      "backend_model": "RedHatAI/Qwen3.8-27B-INT4",
+      "cache_revision": "opt-r1",
+      "max_context": 32768,
+      "endpoints": [
+        {
+          "id": "bench-1-1",
+          "url": "http://127.0.0.1:50501",
+          "weight": 1
+        },
+        {
+          "id": "bench-1-2",
+          "url": "http://127.0.0.1:50502",
+          "weight": 1
+        },
+        {
+          "id": "bench-1-3",
+          "url": "http://127.0.0.1:50503",
+          "weight": 1
+        },
+        {
+          "id": "bench-1-4",
+          "url": "http://127.0.0.1:50504",
+          "weight": 1
+        }
+      ]
+    }
+  ],
+  "logging": {
+    "level": "info",
+    "access_log": true
+  },
+  "routing": {
+    "weights": {
+      "gpu": 0.25,
+      "concurrency": 0.25,
+      "ewma_ttft": 0.2,
+      "queue": 0.15,
+      "context_mismatch": 0.15,
+      "prefix_affinity": 0.2
+    },
+    "ewma_alpha": 0.2,
+    "max_concurrency_per_instance": 0,
+    "ttft_normalize_ms": 3000,
+    "queue_normalize": 16,
+    "tpot_normalize_ms": 50,
+    "tie_epsilon": 0.02,
+    "hysteresis_bonus": 0.0,
+    "log_decisions": false,
+    "queue": {
+      "enabled": true,
+      "short_capacity": 1024,
+      "long_capacity": 1024,
+      "max_wait_ms": 120000
+    },
+    "strategy": "weighted_cost",
+    "output_pools": {
+      "enabled": true,
+      "short_max_tokens": 128,
+      "medium_max_tokens": 256,
+      "xlong_min_tokens": 1024,
+      "xlong": {
+        "endpoints": [],
+        "token_budget_per_instance": 0
+      },
+      "weights": {
+        "medium": {
+          "gpu": 0,
+          "concurrency": 0.22,
+          "ewma_ttft": 0.2,
+          "queue": 0.13,
+          "context_mismatch": 0.13,
+          "prefix_affinity": 0.2,
+          "tpot": 0.05,
+          "decode_queue": 0.05,
+          "decode_tokens": 0,
+          "long_request": 0
+        }
+      }
+    },
+    "affinity_override": {
+      "enabled": false,
+      "reduce_ratio": 1.2,
+      "break_ratio": 1.5,
+      "floor_factor": 0.2,
+      "break_on_overload": true
+    },
+    "decode_guard": {
+      "enabled": true,
+      "fit_window_ms": 10000,
+      "calibration_end_ms": 20000,
+      "occupancy_band_width": 4,
+      "minimum_fit_samples": 8,
+      "minimum_calibration_samples": 8,
+      "maximum_sample_age_ms": 60000,
+      "prompt_bounds": [
+        128,
+        512,
+        2048,
+        8192
+      ],
+      "output_bounds": [
+        128,
+        256,
+        1024
+      ],
+      "error_quantile": 0.95,
+      "tradeoff_ms_per_d_ms": 22.2,
+      "initialization_requests": 4
+    }
+  },
+  "breaker": {
+    "failure_threshold": 3,
+    "success_threshold": 2,
+    "cooldown_ms": 10000
+  },
+  "collector": {
+    "health_interval_ms": 2000,
+    "metrics_interval_ms": 3000,
+    "metrics_label_filters": [
+      "model_name=RedHatAI/Qwen3.8-27B-INT4"
+    ]
+  },
+  "prefix": {
+    "enabled": false,
+    "ttl_seconds": 300,
+    "max_instances_per_prefix": 8,
+    "max_entries": 16384,
+    "max_shared_publishes": 16
+  },
+  "metrics": {
+    "enabled": true,
+    "stats_interval_ms": 2000,
+    "latency_phases": {
+      "enabled": false
+    }
+  },
+  "rate_limit": {
+    "enabled": false,
+    "default_qps": 0,
+    "default_burst": 0,
+    "global_qps": 0,
+    "global_burst": 0,
+    "idle_ttl_seconds": 600,
+    "tenants": {}
+  },
+  "cache": {
+    "enabled": false,
+    "l1": {
+      "max_entries": 10000,
+      "ttl_seconds": 30,
+      "admission": {
+        "enabled": true,
+        "min_frequency": 2,
+        "counters": 16384,
+        "reset_after": 100000
+      }
+    },
+    "l2": {
+      "driver": "memory",
+      "ttl_seconds": 1800,
+      "redis_addr": ""
+    },
+    "policy": {
+      "allow_non_zero_temperature": false,
+      "temperature_threshold": 0,
+      "deny_tools": true,
+      "deny_stream": false,
+      "sensitive_bypass_only": false,
+      "max_cacheable_tokens": 0
+    },
+    "l3": {
+      "chunk_overlap_tokens": 256,
+      "chunk_tokens": 2048,
+      "context_window_tokens": 32768,
+      "dense_candidates": 20,
+      "embedding": {
+        "api_key": "",
+        "endpoint": "http://127.0.0.1:50581/v1/embeddings",
+        "model": "BAAI/bge-small-zh-v1.5",
+        "timeout_ms": 1000
+      },
+      "enabled": false,
+      "fused_candidates": 10,
+      "knowledge_revision": "opt-corpus-v1",
+      "max_concurrent_queries": 8,
+      "max_entries": 50000,
+      "mode": "enforce",
+      "profile_queue_capacity": 1024,
+      "query_budget_ms": 1000,
+      "rerank_candidates": 2,
+      "reranker": {
+        "api_key": "",
+        "endpoint": "http://127.0.0.1:50582/rerank",
+        "model": "BAAI/bge-reranker-base",
+        "timeout_ms": 1000
+      },
+      "score": {
+        "evidence": 0.35,
+        "margin": 0.06,
+        "question": 0.35,
+        "session": 0.15,
+        "slots": 0.15,
+        "threshold": 0.7
+      },
+      "shadow_sample_ratio": 1.0,
+      "sparse_candidates": 20,
+      "stage1": {
+        "index_refresh_ms": 15000,
+        "local_budget_us": 10000,
+        "index_max_entries": 50000,
+        "enabled": true
+      },
+      "ttl_seconds": 2592000,
+      "vector_store": {
+        "address": "http://127.0.0.1:50533",
+        "api_key": "",
+        "collection": "opt_n11000_v4_hnsw32",
+        "driver": "qdrant",
+        "search_concurrency": 32,
+        "hnsw_ef": 256
+      },
+      "graceful_index_search_refresh": true,
+      "graceful_profile_search_refresh": true,
+      "suppress_ambiguous_writeback": true,
+      "acquire_timeout_ms": 25,
+      "overlap_upstream": true,
+      "execution_core": "staged",
+      "max_response_bytes": 67108864,
+      "sync_budget_ms": 1000,
+      "disable_vector_snapshot_warm": false,
+      "reuse_shadow": {
+        "enabled": true,
+        "mode": "enforce",
+        "endpoint": "http://127.0.0.1:50515/judge",
+        "model": "mock-semantic-reviewer",
+        "api_key": "",
+        "timeout_ms": 1000,
+        "max_response_bytes": 65536,
+        "max_candidates": 2,
+        "max_concurrent": 2,
+        "max_calls": 50000
+      },
+      "answer_guard": {
+        "enabled": false,
+        "max_answer_bytes": 4096
+      },
+      "eviction": {
+        "enabled": false
+      },
+      "query_memo": {
+        "enabled": false
+      }
+    },
+    "read_only": false,
+    "singleflight": {
+      "delivery_mode": "complete_replay"
+    }
+  }
+}

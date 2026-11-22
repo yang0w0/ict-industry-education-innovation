@@ -1,0 +1,491 @@
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -1068,6 +1068,12 @@
+ 	return true
+ }
+
++func (s *semanticCache) beginSemanticDrainWork() {
++	s.quiesceMu.Lock()
++	s.activeWork++
++	s.quiesceMu.Unlock()
++}
++
+ func (s *semanticCache) endSemanticWork() {
+ 	s.quiesceMu.Lock()
+ 	s.activeWork--
+@@ -1081,6 +1087,34 @@
+ 	defer s.endSemanticWork()
+ 	work()
+ 	return true
++}
++
++// drainSemanticQueue finishes profiling tasks already admitted before quiesce
++// closed s.queue, honoring ctx cancellation as the bounded shutdown budget.
++func (s *semanticCache) drainSemanticQueue(ctx context.Context) {
++	if s == nil || ctx.Err() != nil {
++		return
++	}
++	for {
++		if ctx.Err() != nil {
++			return
++		}
++		select {
++		case <-ctx.Done():
++			return
++		case task := <-s.queue:
++			release, ok := s.acquireDrainWorkObserved(ctx, task.in.Observer != nil)
++			if !ok {
++				return
++			}
++			func() {
++				defer release()
++				s.profile(ctx, task)
++			}()
++		default:
++			return
++		}
++	}
+ }
+
+ func (s *semanticCache) runWorker(ctx context.Context) {
+@@ -1101,6 +1135,7 @@
+ 	// scroll / 内存遍历），**不是每请求**；失败不致命：索引保持未就绪，第一阶段
+ 	// 会持续升级到第二阶段，行为与改造前一致。
+ 	if !s.doSemanticWork(func() { s.refreshIndexes(ctx) }) {
++		s.drainSemanticQueue(ctx)
+ 		return
+ 	}
+ 	refreshEvery := s.opts.Stage1.IndexRefresh / 2
+@@ -1119,6 +1154,7 @@
+ 	for {
+ 		select {
+ 		case <-quiesce:
++			s.drainSemanticQueue(ctx)
+ 			return
+ 		default:
+ 		}
+@@ -1126,9 +1162,11 @@
+ 		case <-ctx.Done():
+ 			return
+ 		case <-quiesce:
++			s.drainSemanticQueue(ctx)
+ 			return
+ 		case <-maintenance:
+ 			if !s.doSemanticWork(func() { s.maintainLifecycle(ctx) }) {
++				s.drainSemanticQueue(ctx)
+ 				return
+ 			}
+ 		case task := <-s.queue:
+@@ -1151,6 +1189,7 @@
+ 			// RunJanitor 的既有风格一致）。代价是刷新期间 profile 会被推迟，
+ 			// 队列满时按既有语义丢弃——`dropped` 计数会如实反映这一点。
+ 			if !s.doSemanticWork(func() { s.recoverLifecycle(ctx); s.refreshIndexes(ctx) }) {
++				s.drainSemanticQueue(ctx)
+ 				return
+ 			}
+ 		}
+--- a/internal/cache/semantic_profile_priority.go
++++ b/internal/cache/semantic_profile_priority.go
+@@ -41,6 +41,36 @@
+ 	return s.acquireProfileWorkObservedSince(ctx, observed, time.Now(), refresh...)
+ }
+
++func (s *semanticCache) acquireDrainWorkObserved(ctx context.Context, observed bool) (func(), bool) {
++	var counter *semanticSlotCounter
++	if observed && s.sem != nil {
++		counter = s.slotObservations.acquireCall(semanticSlotProfile)
++	}
++	return s.acquireDrainWork(ctx, counter)
++}
++
++func (s *semanticCache) acquireDrainWork(ctx context.Context, counter *semanticSlotCounter) (func(), bool) {
++	if ctx.Err() != nil {
++		return nil, false
++	}
++	if s.sem == nil {
++		s.beginSemanticDrainWork()
++		return s.endSemanticWork, true
++	}
++	select {
++	case <-ctx.Done():
++		return nil, false
++	case s.sem <- struct{}{}:
++		release := semanticObservedSlotRelease(func() { <-s.sem }, counter)
++		if ctx.Err() != nil {
++			release()
++			return nil, false
++		}
++		s.beginSemanticDrainWork()
++		return func() { defer s.endSemanticWork(); release() }, true
++	}
++}
++
+ // A nonempty backlog shares its first wait window; foreground activity must
+ // not impose the full maximum deferral again on every already-pending task.
+ func (s *semanticCache) acquireProfileWorkObservedSince(ctx context.Context, observed bool, started time.Time, refresh ...<-chan time.Time) (func(), bool) {
+@@ -63,7 +93,7 @@
+ 		}
+ 		select {
+ 		case <-quiesce:
+-			return nil, false
++			return s.acquireDrainWork(ctx, counter)
+ 		default:
+ 		}
+ 		delay := s.profileIdleDelay()
+@@ -71,7 +101,7 @@
+ 		if delay <= 0 || remaining <= 0 {
+ 			if s.sem == nil {
+ 				if !s.beginSemanticWork() {
+-					return nil, false
++					return s.acquireDrainWork(ctx, counter)
+ 				}
+ 				return s.endSemanticWork, true
+ 			}
+@@ -87,8 +117,8 @@
+ 					}
+ 					if cap(s.sem) == 1 || len(s.sem) < cap(s.sem) {
+ 						if !s.beginSemanticWork() {
+-							release()
+-							return nil, false
++							s.beginSemanticDrainWork()
++							return func() { defer s.endSemanticWork(); release() }, true
+ 						}
+ 						return func() { defer s.endSemanticWork(); release() }, true
+ 					}
+@@ -108,12 +138,12 @@
+ 			return nil, false
+ 		case <-quiesce:
+ 			timer.Stop()
+-			return nil, false
++			return s.acquireDrainWork(ctx, counter)
+ 		case <-timer.C:
+ 		case <-refreshTick:
+ 			timer.Stop()
+ 			if !s.doSemanticWork(func() { s.warmIndex(ctx) }) {
+-				return nil, false
++				return s.acquireDrainWork(ctx, counter)
+ 			}
+ 		}
+ 	}
+--- a/internal/cache/semantic_quiesce_test.go
++++ b/internal/cache/semantic_quiesce_test.go
+@@ -35,11 +35,17 @@
+ 	if got := absent.RequestSemanticQuiesce(); got != (SemanticQuiesceSnapshot{}) {
+ 		t.Fatal("nil orchestrator did not return an empty snapshot")
+ 	}
+-	store := newStage1FakeStore()
+-	s := &semanticCache{store: store, queue: make(chan semanticTask, 2)}
+-	s.queue <- semanticTask{value: []byte("first queued")}
+-	s.queue <- semanticTask{value: []byte("second queued")}
+-	o := &Orchestrator{semantic: s}
++	service, store := newStage1CountingService(t), newStage1FakeStore()
++	t.Cleanup(service.Close)
++	o := newStage1TestCache(t, service, store, func(opts *SemanticOptions) {
++		enabled := true
++		opts.Stage1.Enabled = &enabled
++		opts.QueryBudget = time.Second
++		opts.Tuning.MaxConcurrentQueries = 2
++	})
++	s := o.semantic
++	s.queue <- semanticTask{in: stage1TestInput("tenant-a", "first queued drain work"), value: []byte("first queued"), contentType: "application/json"}
++	s.queue <- semanticTask{in: stage1TestInput("tenant-a", "second queued drain work"), value: []byte("second queued"), contentType: "application/json"}
+ 	var requests sync.WaitGroup
+ 	for i := 0; i < 8; i++ {
+ 		requests.Add(1)
+@@ -55,23 +61,31 @@
+ 	go func() { defer close(done); o.RunSemantic(context.Background()) }()
+ 	awaitSemanticFlightDone(t, done)
+ 	if _, _, loads := store.counts(); loads != 0 {
+-		t.Fatal("a delayed original worker started after quiesce")
+-	}
+-	o.StoreSemantic(SemanticInput{}, []byte("too late"), "application/json")
+-	if got := o.RequestSemanticQuiesce(); got.QueuedTasks != 2 || got.ActiveWork != 0 || s.dropped.Load() != 1 {
+-		t.Fatalf("quiesce was not sticky or enqueue became blocking: %+v", got)
++		t.Fatal("quiesce started delayed maintenance index load after shutdown signal")
++	}
++	if got := o.RequestSemanticQuiesce(); got.QueuedTasks != 0 || got.ActiveWork != 0 || s.stores.Load() != 2 {
++		t.Fatalf("pre-quiesce backlog was not drained before exit: %+v stores=%d", got, s.stores.Load())
++	}
++	o.StoreSemantic(stage1TestInput("tenant-a", "rejected post quiesce work"), []byte("too late"), "application/json")
++	if got := o.RequestSemanticQuiesce(); got.QueuedTasks != 0 || got.ActiveWork != 0 || s.dropped.Load() != 1 {
++		t.Fatalf("quiesce was not sticky or post-quiesce enqueue bypassed rejection: %+v dropped=%d", got, s.dropped.Load())
+ 	}
+ }
+
+ func TestSemanticQuiesceAdmittedMetadataFinishes(t *testing.T) {
++	service := newStage1CountingService(t)
++	t.Cleanup(service.Close)
+ 	store := &semanticQuiesceLoadStore{stage1FakeStore: newStage1FakeStore(),
+ 		started: make(chan struct{}), release: make(chan struct{}), canceled: make(chan struct{})}
+-	stage1 := DefaultStage1Options()
+-	stage1.IndexRefresh = time.Hour
+-	s := &semanticCache{store: store, queue: make(chan semanticTask, 2), index: newSemanticIndex(stage1),
+-		opts: SemanticOptions{Stage1: stage1, QueryBudget: time.Second}}
+-	s.queue <- semanticTask{value: []byte("pending")}
+-	o := &Orchestrator{semantic: s}
++	o := newStage1TestCache(t, service, store, func(opts *SemanticOptions) {
++		enabled := true
++		opts.Stage1.Enabled = &enabled
++		opts.Stage1.IndexRefresh = time.Hour
++		opts.QueryBudget = time.Second
++		opts.Tuning.MaxConcurrentQueries = 2
++	})
++	s := o.semantic
++	s.queue <- semanticTask{in: stage1TestInput("tenant-a", "pending drain after metadata"), value: []byte("pending"), contentType: "application/json"}
+ 	ctx, cancel := context.WithCancel(context.Background())
+ 	defer cancel()
+ 	done := make(chan struct{})
+@@ -89,8 +103,11 @@
+ 	}
+ 	close(store.release)
+ 	awaitSemanticFlightDone(t, done)
+-	if got := o.RequestSemanticQuiesce(); got.ActiveWork != 0 || got.QueuedTasks != 1 || ctx.Err() != nil {
+-		t.Fatalf("metadata completion drained queued work or canceled the parent: %+v", got)
++	if got := o.RequestSemanticQuiesce(); got.ActiveWork != 0 || got.QueuedTasks != 0 || s.stores.Load() != 1 || ctx.Err() != nil {
++		t.Fatalf("metadata completion did not drain queued task or canceled parent: %+v stores=%d", got, s.stores.Load())
++	}
++	if _, _, loads := store.counts(); loads != 0 {
++		t.Fatalf("unexpected extra metadata load counts=%d", loads)
+ 	}
+ }
+
+@@ -162,16 +179,16 @@
+ 	}
+ 	close(release)
+ 	awaitSemanticFlightDone(t, done)
+-	if got := o.RequestSemanticQuiesce(); got.ActiveWork != 0 || got.QueuedTasks != 1 || s.stores.Load() != 1 || calls.Load() != 1 {
+-		t.Fatalf("drain started pending learning or lost admitted learning: %+v", got)
+-	}
+-	if embed, _ := embedding.calls(); embed != 1 {
+-		t.Fatal("pending profile sent another embedding request")
++	if got := o.RequestSemanticQuiesce(); got.ActiveWork != 0 || got.QueuedTasks != 0 || s.stores.Load() != 2 || calls.Load() != 2 {
++		t.Fatalf("shutdown did not drain both admitted and queued learning: %+v stores=%d calls=%d", got, s.stores.Load(), calls.Load())
++	}
++	if embed, _ := embedding.calls(); embed != 2 {
++		t.Fatalf("expected 2 embedding calls across admitted+queued tasks, got %d", embed)
+ 	}
+ 	store.mu.Lock()
+ 	defer store.mu.Unlock()
+-	if len(store.items) != 1 {
+-		t.Fatal("original write did not persist exactly its admitted task")
++	if len(store.items) != 2 {
++		t.Fatalf("expected 2 persisted items after drain, got %d", len(store.items))
+ 	}
+ }
+
+@@ -221,8 +238,8 @@
+ 			t.Fatal("claimed but unadmitted work was mislabeled active")
+ 		}
+ 		awaitSemanticFlightDone(t, done)
+-		if embed, _ := service.calls(); embed != 0 || s.stores.Load() != 0 || len(s.sem) != 1 {
+-			t.Fatal("quiesce started waiting work or released another owner's slot")
++		if embed, _ := service.calls(); embed != 1 || s.stores.Load() != 1 || len(s.sem) != 1 || s.dropped.Load() != 0 {
++			t.Fatalf("quiesce dropped popped waiting work or leaked foreground slot: embed=%d stores=%d sem=%d dropped=%d", embed, s.stores.Load(), len(s.sem), s.dropped.Load())
+ 		}
+ 	})
+ 	t.Run("ready_refresh_tick", func(t *testing.T) {
+@@ -239,12 +256,13 @@
+ 		tick := make(chan time.Time, 1)
+ 		tick <- time.Now()
+ 		(&Orchestrator{semantic: s}).RequestSemanticQuiesce()
+-		if release, ok := s.acquireProfileWork(context.Background(), tick); ok {
+-			release()
+-			t.Fatal("ready tick/capacity bypassed sticky quiesce")
+-		}
++		workRelease, ok := s.acquireProfileWork(context.Background(), tick)
++		if !ok {
++			t.Fatal("quiesce failed to switch popped profile work into drain mode")
++		}
++		workRelease()
+ 		if _, _, loads := store.counts(); loads != 0 {
+-			t.Fatal("quiesce started another metadata read")
++			t.Fatal("quiesce started another metadata read via ready refresh tick")
+ 		}
+ 	})
+ }
+--- a/internal/cache/semantic_quiesce_drain_regression_test.go
++++ b/internal/cache/semantic_quiesce_drain_regression_test.go
+@@ -0,0 +1,146 @@
++package cache
++
++import (
++	"context"
++	"fmt"
++	"testing"
++	"time"
++)
++
++func TestSemanticQuiesceDrainsStarvedQueueWithinBudget(t *testing.T) {
++	service, store := newStage1CountingService(t), newStage1FakeStore()
++	t.Cleanup(service.Close)
++	o := newStage1TestCache(t, service, store, func(opts *SemanticOptions) {
++		enabled := true
++		opts.Stage1.Enabled = &enabled
++		opts.ProfileQueueCapacity = 32
++		opts.MaxEntries = 32
++		opts.QueryBudget = time.Hour
++		opts.Stage1.IndexRefresh = time.Hour
++		opts.Tuning.MaxConcurrentQueries = 2
++	})
++	s := o.semantic
++
++	releaseForeground, admitted := s.admitStage2(context.Background())
++	if !admitted {
++		t.Fatal("foreground query was not admitted")
++	}
++	fgReleased := false
++	defer func() {
++		if !fgReleased {
++			releaseForeground()
++		}
++	}()
++
++	const total = 12
++	for i := 0; i < total; i++ {
++		o.StoreSemantic(
++			stage1TestInput("tenant-a", fmt.Sprintf("drain backlog task %d unique prompt", i)),
++			[]byte(fmt.Sprintf("answer-%d", i)),
++			"application/json",
++		)
++	}
++	if len(s.queue) != total || s.dropped.Load() != 0 {
++		t.Fatalf("unexpected initial backlog len=%d dropped=%d", len(s.queue), s.dropped.Load())
++	}
++
++	drainCtx, drainCancel := context.WithTimeout(context.Background(), 2*time.Second)
++	defer drainCancel()
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		o.RunSemantic(drainCtx)
++	}()
++
++	// Wait for initial refreshIndexes to complete (loadCalls==1) and the worker to pop task #1
++	// and stall inside acquireProfileWorkObservedSince due to QueryBudget/spare-slot contention.
++	waitSemanticFlightTest(t, func() bool {
++		_, _, loads := store.counts()
++		return loads >= 1 && len(s.queue) == total-1
++	})
++	if embed, _ := service.calls(); embed != 0 || s.stores.Load() != 0 {
++		t.Fatalf("background profiling started prematurely while starved: embed=%d stores=%d", embed, s.stores.Load())
++	}
++
++	reqSnap := o.RequestSemanticQuiesce()
++	if reqSnap.QueuedTasks != total-1 || reqSnap.ActiveWork != 0 {
++		t.Fatalf("unexpected quiesce snapshot: %+v", reqSnap)
++	}
++	releaseForeground()
++	fgReleased = true
++
++	awaitSemanticFlightDone(t, done)
++	if drainCtx.Err() != nil {
++		t.Fatalf("drain exceeded 2s budget: %v", drainCtx.Err())
++	}
++
++	after := o.RequestSemanticQuiesce()
++	if after.QueuedTasks != 0 || after.ActiveWork != 0 {
++		t.Fatalf("backlog remained after join: %+v", after)
++	}
++	if s.stores.Load() != total || s.dropped.Load() != 0 {
++		t.Fatalf("unexpected stores=%d dropped=%d (want stores=%d dropped=0)", s.stores.Load(), s.dropped.Load(), total)
++	}
++	if _, _, loads := store.counts(); loads != 1 {
++		t.Fatalf("expected exactly 1 startup metadata load (no post-quiesce refresh), got %d", loads)
++	}
++	store.mu.Lock()
++	persisted := len(store.items)
++	store.mu.Unlock()
++	if persisted != total {
++		t.Fatalf("persisted=%d items, want %d", persisted, total)
++	}
++
++	// Post-quiesce StoreSemantic must still be rejected cleanly without zeroing or queuing.
++	o.StoreSemantic(stage1TestInput("tenant-a", "post quiesce rejected question"), []byte("late"), "application/json")
++	if post := o.RequestSemanticQuiesce(); post.QueuedTasks != 0 || s.dropped.Load() != 1 {
++		t.Fatalf("post-quiesce StoreSemantic was not rejected cleanly: %+v dropped=%d", post, s.dropped.Load())
++	}
++}
++
++func TestSemanticQuiesceDrainRespectsBoundedTimeoutWithoutZeroing(t *testing.T) {
++	service, store := newStage1CountingService(t), newStage1FakeStore()
++	t.Cleanup(service.Close)
++	o := newStage1TestCache(t, service, store, func(opts *SemanticOptions) {
++		disabled := false
++		opts.Stage1.Enabled = &disabled
++		opts.ProfileQueueCapacity = 8
++		opts.MaxEntries = 8
++		opts.QueryBudget = time.Hour
++		opts.Stage1.IndexRefresh = time.Hour
++		opts.Tuning.MaxConcurrentQueries = 1
++	})
++	s := o.semantic
++
++	// Occupy the sole dependency slot so drain must stop at ctx.Done() instead of blocking forever.
++	releaseForeground, admitted := s.admitStage2(context.Background())
++	if !admitted {
++		t.Fatal("foreground query was not admitted")
++	}
++	defer releaseForeground()
++
++	for i := 0; i < 3; i++ {
++		o.StoreSemantic(
++			stage1TestInput("tenant-a", fmt.Sprintf("timeout bounded backlog %d", i)),
++			[]byte("ans"),
++			"application/json",
++		)
++	}
++
++	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
++	defer cancel()
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		o.RunSemantic(ctx)
++	}()
++
++	waitSemanticFlightTest(t, func() bool { return len(s.queue) == 2 })
++	_ = o.RequestSemanticQuiesce()
++	awaitSemanticFlightDone(t, done)
++
++	after := o.RequestSemanticQuiesce()
++	if after.QueuedTasks != 2 || after.ActiveWork != 0 || s.dropped.Load() != 0 {
++		t.Fatalf("timeout drain dropped or zeroed undrained queue: %+v dropped=%d", after, s.dropped.Load())
++	}
++}
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -973,13 +973,13 @@
+
+ ### 有界停止后台语义维护
+
+-`RequestSemanticQuiesce() SemanticQuiesceSnapshot` 是幂等、sticky、非阻塞的维护准入关闭请求；`RunSemantic(ctx)` 签名不变。请求与启动、task/tick 的准入共用锁。请求先取得资格时，延迟启动的 worker 和之后的新 unit 都不运行；已经准入的当前 profile 使用原 ctx、原各步预算收尾。已准入 metadata RPC 仍完成，但其未发布的本地重建在检查点中止，之后不启动可选向量预热/schema 维护；保留原完整快照，不以半成品更新 freshness。profile 等待容量或 refreshTick 时会被唤醒并重新过门，不通过取消已准入 RPC 来模拟 drain。未请求 quiesce 时，原 ctx 取消的强制退出语义不变。
+-
+-Snapshot 的 `QueuedTasks` 是当时 channel 中的任务数，`ActiveWork` 是已准入的后台 unit 数。已从 channel 取出但尚在等待准入的任务不属于这两数；它们的和不是全部 accepted profile 的账本，更不证明已持久化。quiesce 不排空 backlog、不恢复 worker；新入队按既有 dropped/accepted=false 留证。原 `RunSemantic` 调用者拥有原 goroutine 的 done/join，并须让其 ctx、模型、Qdrant 与观察链一直存活到 return；超时才取消原维护 ctx，记录失败。
+-
+-Gateway 的显式 `-semantic-shutdown-drain 8s` 模式采用一个总 deadline：先停止 HTTP 准入并完成原 HTTP drain，再清理剩余 fanout，发 quiesce 请求并等待原 worker。默认 0 保留旧路径。M16 仅在 plan 明确 `gateway_shutdown_drain_seconds=8` 时给 helper/business 的实际冻结 argv 追加该参数；共享 8 秒低于原 Popen stop 的 10 秒等待，不为每段另给 8 秒。
+-
+-新模式须有原实例 exit0 与恰一条实际 `semantic_shutdown_drained` JSON ack。`http_drained`、`fanout_cleanup_after_http`、`worker_joined` 必须 true，`forced_cancel` 必须 false，`active_work_after_join` 必须为整数 0，`drain_budget_ms` 为整数 8000；请求时计数与 `pending_semantic_tasks` 为非负整数，`elapsed_ms` 为有限的非负数且不超共享预算。pending 允许大于 0，仍只表示 channel 快照。缺失、重复、失败 ack、非零退出、超时、输出失败或任何原生 transport 失败都使新组无效；不能以随机等 idle、上游写入 200 或进程正常退出替代该证明，也不追改 PDU4 等旧失败。
++`RequestSemanticQuiesce() SemanticQuiesceSnapshot` 是幂等、sticky、非阻塞的停止准入并触发有界排空的请求；`RunSemantic(ctx)` 签名不变。请求与启动、task/tick 的准入共用 `quiesceMu` 锁。收到 quiesce 后，`StoreSemantic` / `enqueue` 立即停止接收新任务（按既有 `dropped/accepted=false` 留证），同时停止启动新的后台维护单元（`refreshIndexes` / `warmIndex` / `maintainLifecycle` / `recoverLifecycle` 不再开始）。已从 `s.queue` 取出但尚未开始执行的 task 会跳过 `QueryBudget`/`IndexRefresh` 空窗推迟与备用槽位预留，直接按原 `ctx` 进入排空执行；已经准入的当前 unit 与 `s.queue` 中 quiesce 前已入队的 backlog 会在 `RunSemantic(ctx)` 退出前按 `ctx` 截止时间尽力排空，**不延长 8s 预算、不丢弃已入队任务、也不清零计数**。未请求 quiesce 时，原 `ctx` 取消的强制退出语义不变。
++
++Snapshot 的 `QueuedTasks` 是 `quiesceMu` 下当时 channel 中的任务数，`ActiveWork` 是当前正在执行（含排空收尾）的后台 unit 数。只有当排空在 `ctx` 截止时间内完成、`RunSemantic(ctx)` 正常 return 且无新增 `quiesce` 前入队时，join 后二次采样的 `QueuedTasks == 0`、`ActiveWork == 0`。若依赖超时导致 `ctx` 被强制取消，`RunSemantic(ctx)` 按 `<-ctx.Done()` 提前退出并保留真实的剩余 `QueuedTasks`（可能大于 0），由调用方记录超时失败，绝不以截断或清零替代真实排空。原 `RunSemantic` 调用者拥有原 goroutine 的 done/join，并须让其 `ctx`、模型、Qdrant 与观察链一直存活到 return；超时才取消原维护 `ctx`，记录失败。
++
++Gateway 的显式 `-semantic-shutdown-drain 8s` 模式采用一个总 deadline：先停止 HTTP 准入并完成原 HTTP drain，再清理剩余 fanout，发 quiesce 请求并等待原 worker 在剩余预算内排空 `s.queue` 后退出。默认 0 保留旧路径。M16 仅在 plan 明确 `gateway_shutdown_drain_seconds=8` 时给 helper/business 的实际冻结 argv 追加该参数；共享 8 秒低于原 Popen stop 的 10 秒等待，不为每段另给 8 秒。
++
++新模式须有原实例 exit0 与恰一条实际 `semantic_shutdown_drained` JSON ack。`http_drained`、`fanout_cleanup_after_http`、`worker_joined` 必须 true，`forced_cancel` 必须 false，`active_work_after_join` 与严门健康条件下的 join 后 `pending_semantic_tasks` 必须为整数 0，`drain_budget_ms` 为整数 8000；`queued_tasks_at_request` 为请求 quiesce 时刻的真实快照（可大于 0），`elapsed_ms` 为有限的非负数且不超共享预算。缺失、重复、失败 ack、非零退出、超时、输出失败或任何原生 transport 失败都使新组无效；不能以随机等 idle、上游写入 200、停机前 `cache-after.json` 或进程正常退出替代该证明，也不追改历史失败或掩盖零写入（`stores == 0`）空转样本。
+
+ ### 可选来源元数据
+
+--- a/docs/interfaces/gateway.md
++++ b/docs/interfaces/gateway.md
+@@ -216,9 +216,9 @@
+
+ 显式设置 `-semantic-shutdown-drain=8s` 时，原唯一 `RunSemantic` worker 在启动时使用保留父 context 值、独立取消的 context，作为上述根 context 退出规则的实验性例外；装配层保留其 done channel。默认 0 仍使用原根 context、原 `CancelFlights()` 与 HTTP 10s 关闭路径。
+
+-实验模式收到信号后先等待 HTTP 成功排空，再调用原 live fanout `CancelFlights()` 清理 orphan，然后调用 M8 的幂等 `RequestSemanticQuiesce()`，随后等待原 worker 的 done。quiesce 停止新维护单元准入，已准入单元沿原有预算完成，仍可能发出该单元链内后续 RPC；不排空 backlog，也不声称队列任务已经持久化。HTTP 与 worker 等待共享一个总截止时间，最多 8s，不能各自获得新 8s/10s；受控运行应为进程控制器的退出 grace 留出余量。启动失败等提前返回也会取消独立 worker context。
+-
+-只有 HTTP 已排空且 worker 已 join，才恰好发出一条 `semantic_shutdown_drained`：`http_drained` / `worker_joined` 为 true，`queued_tasks_at_request` / `active_work_at_request` 是请求 quiesce 时的计数；join 后重新取样的 `pending_semantic_tasks` 允许大于 0，`active_work_after_join` 必须为 0；另记 `drain_budget_ms`、实际 `elapsed_ms` 和 `forced_cancel:false`。`forced_cancel` 仅指维护 worker 被提前强制取消；HTTP 排空后的 fanout 清理由 `fanout_cleanup_after_http` 记录，不声称从未调用 `CancelFlights()`。无语义 worker 时计数为 0，同样确认一次。超时、HTTP 关闭错误或 join 状态不一致会强制取消原 worker context，记录 `semantic_shutdown_failed` 与错误，返回非零退出码；不得发成功确认。没有观察到的终态计数保留 null，不填 0。这不改变传输错误分类、来源验收、TTL、围栏、评分或性能统计分母。
++实验模式收到信号后先等待 HTTP 成功排空，再调用原 live fanout `CancelFlights()` 清理 orphan，然后调用 M8 的幂等 `RequestSemanticQuiesce()`，随后等待原 worker 的 done。quiesce 立即关闭新写回准入与新的周期性维护（不再启动新的 `warmIndex` / `maintainLifecycle`），已从队列取出的等待项直接跳过前台空窗延迟获取槽位完成收尾，并在同一共享 8s 预算的剩余时间内将 `s.queue` 中已入队 backlog 排空后退出；不延长 8s 预算、不丢弃已入队任务、也不声称超出 8s 预算的任务能强制持久化。HTTP 与 worker 等待共享一个总截止时间，最多 8s，不能各自获得新 8s/10s；受控运行应为进程控制器的退出 grace 留出余量。启动失败等提前返回也会取消独立 worker context。
++
++只有 HTTP 已排空且 worker 已 join，才恰好发出一条 `semantic_shutdown_drained`：`http_drained` / `worker_joined` 为 true，`queued_tasks_at_request` / `active_work_at_request` 是请求 quiesce 时的计数；join 后重新取样的 `pending_semantic_tasks` 在正常排空下应为 0（严门验收要求 `== 0`），`active_work_after_join` 必须为 0；另记 `drain_budget_ms`、实际 `elapsed_ms` 和 `forced_cancel:false`。`forced_cancel` 仅指维护 worker 被提前强制取消；HTTP 排空后的 fanout 清理由 `fanout_cleanup_after_http` 记录，不声称从未调用 `CancelFlights()`。无语义 worker 时计数为 0，同样确认一次。超时、HTTP 关闭错误或 join 状态不一致会强制取消原 worker context，记录 `semantic_shutdown_failed` 与错误，返回非零退出码；不得发成功确认。没有观察到的终态计数保留 null，不填 0。这不改变传输错误分类、来源验收、TTL、围栏、评分或性能统计分母。
+
+ ### 结构性日志事件

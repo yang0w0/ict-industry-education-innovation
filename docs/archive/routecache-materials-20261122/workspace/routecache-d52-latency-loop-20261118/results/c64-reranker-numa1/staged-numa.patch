@@ -1,0 +1,164 @@
+--- sealed/planning_policy_trial.py
++++ staged/planning_policy_trial.py
+@@ -338,7 +338,7 @@
+
+
+ def run(phase, binary_sha, short_root, evidence_root, root, *, short_arm_env=None, summary=None, system_output=False,
+-        replay_proof=None, replay_rows=None, short_reranker=None, short_handoff=None):
++        replay_proof=None, replay_rows=None, short_reranker=None, short_handoff=None, short_reranker_lock=False):
+     import copy
+     import fcntl
+
+@@ -517,7 +517,7 @@
+                 campaign.native.run = native
+                 status("PLANNING_POLICY_ARM", phase=phase, arm=label, count=count)
+                 ranker = (nullcontext() if short_reranker is None else
+-                          short_reranker(campaign, root, source, label, case, window_config, save, capacity_guard))
++                          short_reranker(campaign, root, source, label, case, window_config, save, capacity_guard, **({"lock": lock} if short_reranker_lock else {})))
+                 with scoped_env(**{POLICY_ENV: policy, EVIDENCE_ENV: private_path, **arm_env,
+                                    "ROUTECACHE_BENCH_CONFIG": config_file}), ranker as observe_native:
+                     campaign.run_window(64, "G", tag, seconds)
+--- cpt1-sealed/extra_reranker.py
++++ numa1-staged/extra_reranker.py
+@@ -24,6 +24,7 @@
+ ORIGINAL_PORT = 18192
+ EXTRA_PORT = 18193
+ MIN_FREE_MIB = 2048
++NUMA1_AFFINITY = tuple(range(52, 104)) + tuple(range(156, 208))
+ TRAMPOLINE = "import os,sys; os.sched_setaffinity(0,{int(x) for x in sys.argv[1].split(',')}); os.execv(sys.argv[2],sys.argv[2:])"
+ CUPTI_EXECUTABLE_SHA = "fb2fd54f0795dc5260e4e24468a63b4dd94152bf9ca2657d123c5ccddde281dc"
+ CUPTI_MODEL_SHA = "954e09a08ae26f39497aad78ede79349dd2097cd7887dc68124df9dc6e8d1ac6"
+@@ -35,6 +36,7 @@
+     output: Path
+     token: str
+     latency: bool = False
++    launch_api: bool = False
+
+     def environment(self, root, inherited):
+         resident.require(not any(key.startswith(("CUDA_INJECTION", "NV_INJECTION", "ROUTECACHE_CUPTI_"))
+@@ -45,9 +47,13 @@
+                          and not self.library.is_symlink() and self.library.resolve(strict=True) == self.library
+                          and self.output.suffix == ".jsonl" and not os.path.lexists(self.output)
+                          and isinstance(self.token, str) and re.fullmatch(r"[0-9a-f]{32}", self.token)
+-                         and type(self.latency) is bool, "Invalid private CUPTI library, output or scope token")
+-        return {"CUDA_INJECTION64_PATH": str(self.library), "ROUTECACHE_CUPTI_FILE": str(self.output),
+-                "ROUTECACHE_CUPTI_TOKEN": self.token, "ROUTECACHE_CUPTI_LATENCY": str(int(self.latency))}
++                         and type(self.latency) is bool and type(self.launch_api) is bool,
++                         "Invalid private CUPTI library, output or scope token")
++        variables = {"CUDA_INJECTION64_PATH": str(self.library), "ROUTECACHE_CUPTI_FILE": str(self.output),
++                     "ROUTECACHE_CUPTI_TOKEN": self.token, "ROUTECACHE_CUPTI_LATENCY": str(int(self.latency))}
++        if self.launch_api:
++            variables["ROUTECACHE_CUPTI_LAUNCH_API"] = "1"
++        return variables
+
+
+ def sha(path):
+@@ -177,8 +183,10 @@
+             self.startup = startup(self.log, batch=self.ubatch, full=True)
+         self.asset_identity = identity(self.executable), identity(self.model)
+         original_proc = resident.process(original["pid"], original["created"])
+-        self.affinity = sorted(original_proc.cpu_affinity())
+-        resident.require(bool(self.affinity) and self.affinity == receipt["cpu_affinity"], "Original CPU affinity changed")
++        self.original_affinity = receipt.get("original_cpu_affinity", receipt["cpu_affinity"])
++        self.affinity = receipt["cpu_affinity"]
++        resident.require(bool(self.affinity) and sorted(original_proc.cpu_affinity()) == self.original_affinity,
++                         "Original CPU affinity changed")
+         self.resident_view = self._exact_resident_view()
+
+     def _exact_resident_view(self):
+@@ -219,7 +227,8 @@
+         resident.require(original.cmdline() == self.service["args"] and proc.cmdline() == self.argv
+                          and env.get("CUDA_VISIBLE_DEVICES") == "1"
+                          and {key: value for key, value in extra_env.items() if key.startswith(relevant)} == extra_expected
+-                         and sorted(original.cpu_affinity()) == sorted(proc.cpu_affinity()) == self.affinity
++                         and sorted(original.cpu_affinity()) == self.original_affinity
++                         and sorted(proc.cpu_affinity()) == self.affinity
+                          and Path(original.cwd()).resolve() == Path(self.service["cwd"]).resolve()
+                          and Path(proc.cwd()).resolve() == self.cwd
+                          and all(extra_env.get(key) == value for key, value in self.work_env.items())
+@@ -246,6 +255,9 @@
+                  "cpu_affinity_matches_original": True, "model_api_verified": True, **extra_idle}
+         if self.ubatch is not None:
+             extra.update(ubatch=self.ubatch, startup=self.startup, cwd=str(self.cwd))
++        if self.receipt.get("numa_ab"):
++            extra["cpu_affinity_matches_original"] = self.affinity == self.original_affinity
++            extra.update(_numa_check(proc.pid, original.pid, self.affinity))
+         proof.update(original_gpu_resident_models=proof["gpu_resident_models"], gpu_resident_models=7,
+                      total_service_count=8, extra_reranker=extra, original_reranker_activity=original_idle)
+         return engines, runtime, proof
+@@ -308,7 +320,31 @@
+     return extra
+
+
+-def _launch_new(campaign, job_root, expected_root, port, *, gpu=0, ubatch=None, cupti=None):
++def _numa_check(pid, original_pid, intended):
++    snapshot = {}
++    for who in (pid, original_pid):
++        path = Path(f"/proc/{who}")
++        allowed = next(line.split(":", 1)[1].strip() for line in
++                       (path / "status").read_text().splitlines() if line.startswith("Mems_allowed_list:"))
++        mempolicy = sorted({line.split()[1] for line in (path / "numa_maps").read_text().splitlines() if line})
++        cgroup = (path / "cgroup").read_text().strip()
++        snapshot[who] = (allowed, mempolicy, cgroup)
++    resident.require(snapshot[pid] == snapshot[original_pid] == ("0-1", ["default"], "0::/"),
++                     "NUMA trial changed memory policy or cgroup")
++    threads = []
++    for task in Path(f"/proc/{pid}/task").iterdir():
++        try:
++            mask = sorted(os.sched_getaffinity(int(task.name)))
++        except ProcessLookupError:
++            continue
++        resident.require(mask == intended, "A temporary reranker thread differs from the expected mask")
++        threads.append(int(task.name))
++    resident.require(pid in threads, "The main temporary thread was not observed")
++    return dict(cpu_task_masks={"verified_threads": len(threads), "mask": intended, "all_equal": True},
++                mems_allowed=snapshot[pid][0], memory_policies=snapshot[pid][1], cgroup=snapshot[pid][2])
++
++
++def _launch_new(campaign, job_root, expected_root, port, *, gpu=0, ubatch=None, cupti=None, cpu_affinity=None):
+     source, runtime, original, service = source_config(expected_root)
+     _, current, proof = resident.verify(campaign, expected_root=source, require_drained=True)
+     resident.require(current == runtime and tcp_listener(port)
+@@ -339,7 +375,14 @@
+     env = original_proc.environ()
+     argv = clone_args(original_proc.cmdline(), port, ubatch)
+     executable, model = Path(argv[0]), Path(resident.flag(argv, "-m"))
+-    affinity = sorted(original_proc.cpu_affinity())
++    original_affinity = sorted(original_proc.cpu_affinity())
++    affinity = original_affinity if cpu_affinity is None else list(cpu_affinity)
++    numa_ab = root.name == "latency-loop-rerank-numa1"
++    if numa_ab or cpu_affinity is not None:
++        resident.require(numa_ab and (gpu, ubatch, port) == (1, 512, EXTRA_PORT) and cupti is None
++                         and original_affinity == list(range(208))
++                         and (cpu_affinity is None or tuple(cpu_affinity) == NUMA1_AFFINITY),
++                         "Only the frozen GPU1 NUMA experiment may override the CPU mask")
+     resident.require(original_proc.cmdline() == service["args"] and env.get("CUDA_VISIBLE_DEVICES") == "1"
+                      and not any(key.startswith("CUDA_MPS_") for key in env) and bool(affinity)
+                      and executable.samefile(Path(f"/proc/{original_proc.pid}/exe")), "Original reranker is not a safe launch template")
+@@ -347,6 +390,8 @@
+                "executable_sha256": sha(executable), "model_sha256": sha(model), "cpu_affinity": affinity,
+                "original_identities": service_identities(proof), "minimum_free_mib": MIN_FREE_MIB,
+                f"gpu{gpu}_free_before_start_mib": before_free}
++    if numa_ab:
++        receipt.update(numa_ab=True, original_cpu_affinity=original_affinity)
+     if ubatch is not None:
+         resident.require(not any(key.startswith("LLAMA_ARG_") for key in env),
+                          "Unexpected llama argument environment overrides")
+@@ -402,7 +447,7 @@
+
+
+ @contextmanager
+-def temporary_reranker(campaign, *, job_root, expected_root=None, port=EXTRA_PORT, gpu=0, ubatch=None, cupti=None):
++def temporary_reranker(campaign, *, job_root, expected_root=None, port=EXTRA_PORT, gpu=0, ubatch=None, cupti=None, cpu_affinity=None):
+     """Own one loopback reranker just for the caller's locked trial."""
+     resident.require(port == EXTRA_PORT and type(gpu) is int and (gpu == 0 and ubatch is None or
+                      gpu == 1 and type(ubatch) is int and ubatch in (512, 1024)),
+@@ -414,6 +459,8 @@
+         resident.require(type(gpu) is int and type(ubatch) is int and (gpu, ubatch) == (1, 512)
+                          and isinstance(cupti, CuptiTrace), "CUPTI requires the owned GPU1 512 clone")
+         settings["cupti"] = cupti
++    if cpu_affinity is not None:
++        settings["cpu_affinity"] = cpu_affinity
+     extra, child, registry_owner = _launch_new(campaign, job_root, expected_root, port, **settings)
+     try:
+         yield extra

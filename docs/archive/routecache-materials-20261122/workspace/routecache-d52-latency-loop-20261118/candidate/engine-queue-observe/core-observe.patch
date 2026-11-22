@@ -1,0 +1,56 @@
+--- a/vllm/v1/engine/core.py
++++ b/vllm/v1/engine/core.py
+@@ -19,4 +19,5 @@
+
+ import msgspec
++import routecache_core_queue as _rc_queue
+ import zmq
+
+@@ -510,7 +511,9 @@
+         deferred_scheduler_output = None
+         if self.scheduler.has_requests():
++            head_sample = _rc_queue.sample_head(self, RequestStatus.RUNNING)
+             scheduler_output = self.scheduler.schedule()
+             with self.log_error_detail(scheduler_output):
+-                exec_future = self.model_executor.execute_model(
++                exec_future = _rc_queue.observe_submit(
++                    head_sample, self.model_executor.execute_model,
+                     scheduler_output, non_block=True
+                 )
+@@ -558,5 +561,5 @@
+             self.log_iteration_details(scheduler_output),
+         ):
+-            model_output = future.result()
++            model_output = _rc_queue.observe_result(future)
+             if model_output is None:
+                 # None from sample_tokens() implies that the original execute_model()
+@@ -1248,4 +1251,5 @@
+             try:
+                 req = self.input_queue.get(block=block)
++                _rc_queue.get_boundary(req, EngineCoreRequestType.ADD)
+                 self._handle_client_request(*req)
+             except queue.Empty:
+@@ -1260,4 +1264,5 @@
+         while not self.input_queue.empty():
+             req = self.input_queue.get_nowait()
++            _rc_queue.get_boundary(req, EngineCoreRequestType.ADD)
+             self._handle_client_request(*req)
+
+@@ -1514,4 +1519,5 @@
+                     # (RequestType, RequestData)
+                     type_frame, *data_frames = input_socket.recv_multipart(copy=False)
++                    received = _rc_queue.recv_boundary()
+                     # NOTE(yongji): ignore READY message sent by DP coordinator
+                     # that is used to notify newly started engines
+@@ -1541,5 +1547,10 @@
+
+                     # Push to input queue for core busy loop.
+-                    self.input_queue.put_nowait((request_type, request))
++                    if received is not None and request_type == EngineCoreRequestType.ADD:
++                        _rc_queue.put_boundary(
++                            received, request_type, request, self.input_queue
++                        )
++                    else:
++                        self.input_queue.put_nowait((request_type, request))
+
+     def process_output_sockets(

@@ -1,0 +1,49 @@
+diff --git a/docs/interfaces/routing.md b/docs/interfaces/routing.md
+index 2285bdd..e57ad56 100644
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -489,10 +489,12 @@ type AffinityProvider interface {
+ | `prefix_hit_tokens` | token | **counter** | 越大越好 | Mock ✅ `vllm:prefix_cache_hits_total`（真零）；llama.cpp ✅ `llamacpp:prompt_tokens_cached_total`（实测 1.019e6）；**逐请求**口径见下 |
+ | `active_decode_streams` | stream | gauge | 越大越差 | Mock ✅ `vllm:num_requests_running`；llama.cpp ✅ `llamacpp:requests_processing`（`n_busy_slots_per_decode` 是**批宽均值**不是流数） |
+ | `inflight_prompt_tokens` | token | gauge | 越大越差 | 两者均 ❌（llama.cpp 的 `prompt_tokens_total` 是**已完成**请求的累计值） |
+-| `inflight_output_tokens` | token | gauge | 越大越差 | Mock ✅ `vllm:num_decoding_tokens`；llama.cpp ❌ |
++| `inflight_output_tokens` | token | gauge | 越大越差 | Mock ✅ `vllm:num_decoding_tokens`，是已过 prefill 且 handler 未返回请求的完整计划输出 N 之和，非剩余量；llama.cpp ❌ |
+ | `waiting_requests` | request | gauge | 越大越差 | Mock ✅ `vllm:num_requests_waiting`（真零）；llama.cpp ✅ `llamacpp:requests_deferred` |
+ | `expert_pressure` | 0~1 | gauge | 越大越差 | **可选信号**，两者均 ❌（本机三种后端都非 MoE、无专家维度指标） |
+
++`inflight_output_tokens` 的口径必须结合来源读取：Mock 在 prefill 后一次累加完整计划输出量，直到 handler 返回才释放，不逐步扣减；它可以作为一般负载代理，不能直接当作剩余输出量或完成时间预测。`ProjectRegistrySignals` 则读取网关侧 `Signals.TokensInflight`（按可见进度更新的预计剩余量），不是上述 Mock gauge。加权成本的 `decode_tokens` 项仅对后端 `Signals.DecodingTokens` 做归一化和权重相乘；预计完成时间与 Token 准入预算使用独立的网关工作量估计。
++
+ #### 「缺席 ≠ 0」怎么被强制执行
+
+ 不是靠评审，是靠**类型**：
+@@ -2135,6 +2137,7 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
+
+ ## 变更记录
+
++- 2026-11-04：更正 Mock `decoding_tokens` 及 `inflight_output_tokens` 的来源口径：已过 prefill 请求的完整计划输出量锁存到 handler 返回，非逐步剩余量；区分网关侧 `TokensInflight` 估计。仅修正文案，不改评分、选点、准入、配置或阈值。
+ - 2026-10-13：为加权首字软保护加入可关闭的 TPOT 相对预算和在途上限；未知与陈旧信号不作为慢样本，首字池全部超解码软预算时保留首字保护与原成本优先级。残差完成路径改为增量分位数，稳态零分配。
+ - 2026-10-12：将完成请求 TTFT 校准用于显式启用的加权路由成本平局软选择；复用原配置与窗口，不增加硬过滤或容量拒绝。
+ - 2026-10-12：增加默认 0 的 `WeightedCostMaxDelta`；只在足够可信的尾差出现时扩大成本平局范围，全部容量与回退仍生效。
+diff --git a/internal/routing/capability.go b/internal/routing/capability.go
+index 2abb8e0..c779911 100644
+--- a/internal/routing/capability.go
++++ b/internal/routing/capability.go
+@@ -93,7 +93,8 @@ const (
+ 	// ⚠️ 本机三种后端**都不发布**这个量（llama.cpp 的 `prompt_tokens_total` 是
+ 	// 已完成请求的累计值，vLLM/Mock 只有请求数没有 token 数）⇒ 实测为 unavailable。
+ 	SignalInflightPromptTokens SignalID = "inflight_prompt_tokens"
+-	// SignalInflightOutputTokens 是在途请求尚未产出的输出 token 数，越低越好。
++	// SignalInflightOutputTokens 是在途输出负载，越低越好，具体口径由来源说明。
++	// Mock 锁存已过 prefill 请求的完整计划输出量；网关投影则是预计剩余量。
+ 	SignalInflightOutputTokens SignalID = "inflight_output_tokens"
+ 	// SignalWaitingRequests 是等待被调度（排队）的请求数，越低越好。
+ 	SignalWaitingRequests SignalID = "waiting_requests"
+@@ -174,7 +175,7 @@ var signalSpecs = map[SignalID]SignalSpec{
+ 	SignalInflightPromptTokens: {SignalInflightPromptTokens, "token", KindGauge, true,
+ 		"在途未处理完的 prompt token 数。实测：三种后端都不发布 ⇒ unavailable（llama.cpp 的 prompt_tokens_total 是**已完成**请求的累计值）"},
+ 	SignalInflightOutputTokens: {SignalInflightOutputTokens, "token", KindGauge, true,
+-		"在途未产出的输出 token 数。实测：Mock 发布 vllm:num_decoding_tokens（= /admin/status.decoding_tokens）；llama.cpp 与真 vLLM 都不发布 ⇒ unavailable"},
++		"在途输出负载。Mock 的 vllm:num_decoding_tokens（= /admin/status.decoding_tokens）在 prefill 后累加完整计划输出 N，直到 handler 返回才释放，不随进度扣减，不能当作剩余量或完成时间；网关投影来自 TokensInflight 的预计剩余量，须区分来源。llama.cpp 与真 vLLM 不发布该后端 gauge ⇒ unavailable"},
+ 	SignalWaitingRequests: {SignalWaitingRequests, "request", KindGauge, true,
+ 		"等待调度的请求数。实测：Mock 发布 vllm:num_requests_waiting（真实排队数）；llama.cpp 发布 llamacpp:requests_deferred"},
+ 	SignalExpertPressure: {SignalExpertPressure, "0~1", KindGauge, true,

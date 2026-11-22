@@ -1,0 +1,57 @@
+{
+  "purpose": "Mock functional regression only; no real-model performance claim",
+  "ports": [
+    9001,
+    9002,
+    18097
+  ],
+  "processes": [
+    {
+      "name": "mock-0",
+      "pid": 15280,
+      "command": [
+        "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional-rerun\\mock-backend.exe",
+        "-addr",
+        "127.0.0.1:9001",
+        "-node-id",
+        "mock-a",
+        "-rng-seed",
+        "1701"
+      ]
+    },
+    {
+      "name": "mock-1",
+      "pid": 19788,
+      "command": [
+        "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional-rerun\\mock-backend.exe",
+        "-addr",
+        "127.0.0.1:9002",
+        "-node-id",
+        "mock-b",
+        "-rng-seed",
+        "1702"
+      ]
+    },
+    {
+      "name": "gateway",
+      "pid": 26896,
+      "command": [
+        "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\gateway.exe",
+        "-config",
+        "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional-rerun\\gateway.json"
+      ]
+    }
+  ],
+  "suites": [
+    {
+      "name": "p3-prefix.ps1",
+      "exit_code": 0
+    },
+    {
+      "name": "p4-reliability.ps1",
+      "exit_code": 0
+    }
+  ],
+  "exit_code": 0,
+  "owned_processes_exited": true
+}

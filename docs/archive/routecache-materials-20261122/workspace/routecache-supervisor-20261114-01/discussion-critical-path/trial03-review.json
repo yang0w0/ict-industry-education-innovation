@@ -1,0 +1,115 @@
+{
+  "decision": "接受B仅作为本同质双GPU estimated场景的下一实验基线；不改全局生产默认，不外推真实或异质GPU。",
+  "conclusions": [
+    "独立复算2691请求和关闭检查PASS；A1/B1、A2/B2 P99改善29.93%/45.35%，两方向原TPOT/ITL/RPS及质量门禁均过。首32所有Do的GPU分配由A两臂30/2改善为B1的16/16、B2的15/17，偏斜缓解有实际闭环证据。",
+    "尾部未清空：B1自身P99尾7条为5条HIT及2条回源，其中5条sequence≥32；B2尾7条均回源，5条首32、2条后续。不能再把全部尾归为启动偏斜或根据类型直接归因缓存。",
+    "接受下一唯一动作：固定已验B，仅做新同周期D/G、G/D四臂，重新建立实际差距后再选产品因素。无本轮D，四G的45.35%不能当D/G目标；历史D313.51ms不用作评分，正式pairs仍0。",
+    "写入质量不由store快照与关闭后Qdrant点数作精确等式；最终精确写入量保持UNKNOWN，不以差值推断质量失败或成功。"
+  ],
+  "minimum_required_clarifications": [
+    "预注册D1/G1/G2/D2且G均绑定同一B配置与同一构建、loggingOFF；D直连同四物理副本，G经B访问同组，profile/cells/请求池/模型alias与非model参数、独立bank初态、写入和四prime流程全部冻结；不人为冷却或改prime。",
+    "每臂仍C32/60s+120s，排除四prime但保留所有主测起始请求；每对独立报告全请求线性P99与等请求TPOT的40/30及原护栏分母，不合池补目标，不把四Mock60s诊断升级为正式600s三对。",
+    "每对用自己的同期D计算0.60×P99线，输出G超线源/首32与后续分母、线性相邻支点、至少需跨线数；关联所有Do及取消终态、错误/无效分母、完整响应及资源关闭。任何原正确性/取消/排空门禁失败即停；不在测试中另调参。"
+  ],
+  "remaining_tail_evidence": {
+    "B1": {
+      "n": 671,
+      "p99_ms": 386.97809999999913,
+      "linear_rank": 663.3,
+      "neighbors_ms": [
+        381.3993,
+        399.9953
+      ],
+      "tail7_sequences": [
+        51,
+        7,
+        57,
+        53,
+        59,
+        441,
+        28
+      ],
+      "tail7_reused": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false
+      ]
+    },
+    "B2": {
+      "n": 675,
+      "p99_ms": 303.57555399999984,
+      "linear_rank": 667.26,
+      "neighbors_ms": [
+        299.056,
+        316.4389
+      ],
+      "tail7_sequences": [
+        15,
+        19,
+        21,
+        455,
+        31,
+        461,
+        28
+      ],
+      "tail7_reused": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "evidence": [
+    {
+      "path": "../integration/trial03-independent.json",
+      "fields": [
+        "status",
+        "arms",
+        "directions",
+        "current_same_period_D",
+        "formal_pairs",
+        "scope"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-gpuweight-trial03/trial03-result.json",
+      "fields": [
+        "status",
+        "directions",
+        "arms.first32",
+        "quality_all_Do_and_closure",
+        "limitations",
+        "write_accounting_limitations"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-gpuweight-trial03/{B1,B2}/P99-rank.json",
+      "fields": [
+        "linear_index_zero_based",
+        "lower_ms",
+        "upper_ms",
+        "descending[0:7]"
+      ]
+    }
+  ],
+  "validation": {
+    "performed": "只读独立结果、trial汇总与B两臂P99排名，未重算完整raw",
+    "new_native_services_http_product_changes": 0
+  },
+  "unknowns": [
+    "新同期D/G的40/30差距尚未测。",
+    "B1迟到HIT及B2后续回源的具体阶段根因未独立核定。",
+    "最终精确语义store量UNKNOWN；真实GPU仍NOT_RUN。"
+  ],
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-critical-path\\trial03-review.json"
+  ]
+}

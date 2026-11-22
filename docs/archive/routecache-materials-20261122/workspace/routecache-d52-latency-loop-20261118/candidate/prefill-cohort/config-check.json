@@ -1,0 +1,56 @@
+{
+  "server": {
+    "listen": "127.0.0.1:8080"
+  },
+  "auth": {
+    "allow_anonymous": true
+  },
+  "routing": {
+    "strategy": "first_token",
+    "first_token_joint": {
+      "mode": "enforce",
+      "steady_gpu_groups": {
+        "qwen-gpu0-a": "GPU-99f61334-20f8-98ba-9d34-0652775d31df",
+        "qwen-gpu0-b": "GPU-99f61334-20f8-98ba-9d34-0652775d31df",
+        "qwen-gpu1-a": "GPU-7b195135-ddad-2206-ed75-0d99e677e086",
+        "qwen-gpu1-b": "GPU-7b195135-ddad-2206-ed75-0d99e677e086"
+      },
+      "cold_gpu_groups": {
+        "qwen-gpu0-a": "GPU-99f61334-20f8-98ba-9d34-0652775d31df",
+        "qwen-gpu0-b": "GPU-99f61334-20f8-98ba-9d34-0652775d31df",
+        "qwen-gpu1-a": "GPU-7b195135-ddad-2206-ed75-0d99e677e086",
+        "qwen-gpu1-b": "GPU-7b195135-ddad-2206-ed75-0d99e677e086"
+      },
+      "prefill_cohort": true
+    },
+    "max_concurrency_per_instance": 32
+  },
+  "models": [
+    {
+      "name": "qwen",
+      "backend_model": "qwen",
+      "endpoints": [
+        {
+          "id": "qwen-gpu0-a",
+          "url": "http://127.0.0.1:9001",
+          "weight": 1
+        },
+        {
+          "id": "qwen-gpu0-b",
+          "url": "http://127.0.0.1:9002",
+          "weight": 1
+        },
+        {
+          "id": "qwen-gpu1-a",
+          "url": "http://127.0.0.1:9003",
+          "weight": 1
+        },
+        {
+          "id": "qwen-gpu1-b",
+          "url": "http://127.0.0.1:9004",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}

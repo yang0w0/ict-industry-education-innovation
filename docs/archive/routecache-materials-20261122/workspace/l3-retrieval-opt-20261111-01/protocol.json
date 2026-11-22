@@ -1,0 +1,49 @@
+{
+  "objective": "Find the best measured retrieval profile under explicit quality constraints; no universal optimum or future-traffic guarantee",
+  "corpus": {
+    "independent_facts": [1000, 10000],
+    "native_vectors_with_independent_training_paraphrases": [3000, 30000],
+    "embedding_dimensions": 512,
+    "synthetic_ground_truth": true,
+    "copied_vectors_as_new_facts": false,
+    "evaluation_queries_may_not_be_imported": true,
+    "readonly_evaluation": true
+  },
+  "quality_selection": {
+    "wrong_answer_hits_allowed": 0,
+    "cross_scope_hits_allowed": 0,
+    "http_errors_allowed": 0,
+    "target_positive_hit_rate": 0.90,
+    "target_positive_l3_p95_ms_at_c64": 100,
+    "target_positive_l3_p99_ms_at_c64": 200,
+    "quality_calibration_concurrency": 1,
+    "threshold_grid": [0.92, 0.86, 0.80, 0.75],
+    "margin_fixed": 0.08,
+    "lowest_score_not_automatically_best": true,
+    "if_no_eligible_profile": "report unmet constraints; do not relax correctness to declare success"
+  },
+  "matrix": {
+    "qdrant": ["exact oracle", "native auto", "indexed ef32", "indexed ef64", "indexed ef128"],
+    "qdrant_recall_at_20_minimum": 0.99,
+    "rerank_candidates_single_factor": [2, 4, 8],
+    "model_admission_profiles": [{"pool":4,"wait_ms":2},{"pool":8,"wait_ms":25},{"pool":16,"wait_ms":50},{"pool":32,"wait_ms":100}],
+    "expanded_topk_only_if_needed": [40, 80],
+    "candidate_case_order": "balanced/interleaved where repeated; retain all failures",
+    "final_concurrency": 64,
+    "final_aiperf_dispatch_seconds": 60,
+    "final_grace_seconds": 120
+  },
+  "holdout": {
+    "calibration": "1k calibration-intent queries and adversarial relations; excludes heldout query file",
+    "final_large_holdout": "10k heldout facts outside the 1k anchor IDs and outside preview; freeze settings before reading outcomes",
+    "new_wording_validation": "additional independently generated wording after rule freeze if required",
+    "scope_tests": "use distinct valid API principals and configured models/revisions; auth failures are not successful isolation tests"
+  },
+  "measurement_boundaries": [
+    "CPU embedding and reranking are real; origin is a tiny Mock solely for retrieval screening",
+    "Do not interpret retrieval latency or synthetic output units as Qwen/A100 generation performance",
+    "Index construction/import/optimizer time is separate from query timing",
+    "Report both exact-neighbor ANN recall and independently labelled correct-answer hit rate",
+    "No writes to historical benchmark collections or sealed results"
+  ]
+}

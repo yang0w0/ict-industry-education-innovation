@@ -1,0 +1,109 @@
+{
+  "schema": "m11_v19_r2_independent_source_correctness_pre_review",
+  "at_utc": "2026-11-04T07:22:55.058541+00:00",
+  "accepted": true,
+  "acceptance_scope": "offline_M11_source_correctness_screening_only_not_candidate_or_performance_admission",
+  "source_freeze": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\m11-source-freeze-v19-r2.json",
+    "sha256": "6fb36d8c495973826856b14dae51bf27f9e889b33a8b6ed54f9515680906d5ce"
+  },
+  "source_sha256_before": {
+    "internal/api/server.go": "061d2c18d86efe1cb6774b99799e12d117bfa10c332d38a3488e554c2ad8daf9",
+    "internal/api/cache_handler.go": "c84358056e56e59530d6149f4239e57ba41f6e83e51afb65b7a526a7b393ad7b",
+    "internal/api/latency_phases.go": "7bac87aff3a1d94800e88f44c8b8464766f1ee276b4f66a7744c1f08a8639f5d",
+    "internal/api/semantic_overlap.go": "850e415e8ea073946e58f7f1a902d53b8e332e3c020db58ecf8f8296bbc52495",
+    "internal/api/semantic_overlap_test.go": "fcda464ed1022558cc2ac44565debf5769af91b0972f509bab2b76932904afc7",
+    "docs/interfaces/api.md": "367be21bcae96ee75877d284242b7ebeacb8fce3393acf06945f53e1437e3fca"
+  },
+  "source_sha256_after": {
+    "internal/api/server.go": "061d2c18d86efe1cb6774b99799e12d117bfa10c332d38a3488e554c2ad8daf9",
+    "internal/api/cache_handler.go": "c84358056e56e59530d6149f4239e57ba41f6e83e51afb65b7a526a7b393ad7b",
+    "internal/api/latency_phases.go": "7bac87aff3a1d94800e88f44c8b8464766f1ee276b4f66a7744c1f08a8639f5d",
+    "internal/api/semantic_overlap.go": "850e415e8ea073946e58f7f1a902d53b8e332e3c020db58ecf8f8296bbc52495",
+    "internal/api/semantic_overlap_test.go": "fcda464ed1022558cc2ac44565debf5769af91b0972f509bab2b76932904afc7",
+    "docs/interfaces/api.md": "367be21bcae96ee75877d284242b7ebeacb8fce3393acf06945f53e1437e3fca"
+  },
+  "checks": {
+    "six_current_source_hashes_exact": true,
+    "six_full_r2_copy_hashes_exact": true,
+    "old_v19_six_failed_sources_preserved": true,
+    "both_incremental_patches_exact": true,
+    "all_manifest_evidence_hashes_exact": true,
+    "red_green_independent_fixture_bytes_identical": true,
+    "green_overlay_only_declared_callback_injection": true,
+    "independent_three_actual_handler_barriers_PASS": true,
+    "response_cleanup_defer_registered_before_first_Do_and_after_work_defer": true,
+    "HIT_and_unused_response_cleanup_before_accounting": true,
+    "only_cache_cancellation_derived_errors_neutralized": true,
+    "uncommitted_lease_canceled_on_cache_early_return": true,
+    "M0_four_files_unchanged_and_defaultoff_bool_contract": true,
+    "source_hashes_before_after_review_equal": true
+  },
+  "resolved_v19_findings": [
+    {
+      "id": "panic_response_cleanup",
+      "evidence": "Same actual-handler barrier now enters Response.Close and retains inflight1 until Close completes; central cleanup defer registered before Do and before work/inflight release on unwind"
+    },
+    {
+      "id": "client_cancel_early_inflight_release",
+      "evidence": "Same Close-blocked client-cancel fixture now sees inflight1 until close returns; discarded responses are closed before accounting release"
+    },
+    {
+      "id": "real_transport_fault_masked_by_cache_cause",
+      "evidence": "Same non-context UnexpectedEOF fixture returns cached200 while preserving real upstream failure; context cause alone no longer neutralizes arbitrary errors"
+    }
+  ],
+  "independent_reproduction": {
+    "fixture_sha256": "9f3925750f2ce1b984045cfa96e2a4a50978e4f218e72a8a564f9b5e2e3eb321",
+    "overlay": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\independent-overlay-green-r2\\overlay.json",
+      "sha256": "a49e8e2e9feaabc84fa76c453b0843e8ee05dc555eef940174b261f8108e8316"
+    },
+    "binding": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\independent-overlay-green-r2\\binding-before.json",
+      "sha256": "8f80da160b40b6d1b2e705fcfb4a3a02ad46418facd370313e33bd5f96ab6a96"
+    },
+    "reviewer_command": "CGO_ENABLED=0 GOMAXPROCS=4 go test -p4 -overlay=<independent-overlay-green-r2/overlay.json> ./internal/api -run ^TestIndependentOverlap -count=1 -timeout=15s -v",
+    "reviewer_log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\independent-overlay-green-r2\\go-test-independent-reviewer-002.log",
+      "sha256": "dd2d9b9a422515ae013478ea86cd3c43209806f48ace7036b5821605cf9b75ff",
+      "result": "3 PASS/0.104s"
+    },
+    "old_red_log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\independent-overlay-red-v19\\go-test-002.log",
+      "sha256": "4094a7b75aeceb8052d534548d1e7c38225b817f4e10c856ee495fe9a253dbfd",
+      "result": "Same3 fixtures FAIL against frozenv19; retained"
+    }
+  },
+  "ordinary_API_package_log": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\api-package-r2-001.log",
+    "sha256": "a8eff0481523335068cb95d4a970c497991e9a052d60ccd498c13506bb8f774d",
+    "result": "PASS3.239s; owner-run, independently hash/read"
+  },
+  "M0_source_sha256": {
+    "internal/config/config.go": "3e2c20a33734993d662125ac3c6bf091d11a8c012b557e06662cfc2ee9ed2d12",
+    "internal/config/semantic_overlap_config_test.go": "c53f3b3e9b8565b1e022d9ee27684e41a03c812bf3d1f75a74d0c158257e33e2",
+    "config/config.example.yaml": "1fce15440f9d496450d599411c80399c51cfbf760ac2683412fc8924b679a495",
+    "docs/interfaces/config.md": "e30d65319a9e099404217a3a9f52ab827d9d739b52a3857e952df5d72aff82dc"
+  },
+  "semantics_review": {
+    "singleflight": "Join leader selected before launching L3; handler retains sole Do/response/Join/log-map/work-account ownership; waiter uses existing complete replay",
+    "cache_vs_upstream": "Unique synchronous Do returns or never starts; MISS retains same response; no retry before semantic verdict. Legitimate HIT cancels independent generationctx, closes owned response, then neutralizes only its cancellation; real errors remain failures",
+    "concurrency": "Worker only writes immutable result buffered channel; handler is sole ready/wait/close consumer; context cancellation is concurrency-safe and does not mutate fields or ResponseWriter",
+    "phase": "Independent semantic span remains measured but omitted from additive cache_semantic phase when overlap enabled",
+    "default": "defaultfalse/nonstream/livefanout/nonleader paths remain serial",
+    "accounting": "New HIT and discarded response paths now close before inflight/WorkTicket release; local Close completion does not prove remote work ended"
+  },
+  "limitations": [
+    "No native AIPerf run or end-to-end performance benefit established",
+    "Do/Close and barrier tests concern local ownership closure; remote physical stop and canceled output work units remain unknown",
+    "Inherited stream-loop clientgone/read-error lifecycle is not newly certified by this review; normal DONE CloseWithReader path remains unchanged",
+    "Race was not rerun by this reviewer; earlier v19 execution error0xc0000139 remains negative evidence, root is investigating toolchain",
+    "Final candidate/build/source/config/collector/runtime resource admission must bind r2 anew"
+  ],
+  "repository_source_modified_by_reviewer": false,
+  "unit_loopback_HTTP_fixtures_run": true,
+  "project_services_or_native_pressure_started_by_reviewer": false,
+  "performance_valid": false,
+  "formal_pairs_added": 0
+}

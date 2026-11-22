@@ -1,0 +1,90 @@
+RouteCache 回源路由工程决策：保留R0，未找到可采用的稳定P99改进
+
+本交付采用用户允许的否定结果分支：已有参数候选未能在合格来源上重复取得收益，保留原策略，交付原因、范围、原始记录和回退入口。没有将未完成的八臂计划、旧构建结果或观察接口设计写成性能通过。Mock结论仅用于本机工程判断，不是PPU/Qwen或正式比赛验收。
+
+1. 决策与40%目标
+
+最终888构建的C500（仅TTFT归一化3000→500）两对P99改善+0.3771%和-2.8355%，反转顺序后方向不稳，拒绝。两对池化P99改善1.2913%不能覆盖逐对失败。
+WC08C16（归一化500、实际medium TTFT权重.8、统一原子准入16）一对P99恶化3.6936%，RPS下降6.7793%、全请求等权原生TPOT恶化9.7348%、仅回源TPOT恶化8.8409%，拒绝。反序两臂因冻结时间门未启动，独立复现UNKNOWN，不补跑相同已否决参数。
+
+旧v5同构建同期B为缓存关闭round_robin网关接4Mock：B原生池化P99=430.565081ms(n1940)，C500=407.051050ms(n3376)，改善5.4612%，未达40%；目标258.3390486ms。741/3376=21.9491%超标，其中慢源731=570NEW+161REPEAT MISS，占超标98.6505%。这731条同ID Mock排队均0、prefill约260ms已超目标，表明差距不只是查询超时或慢节点队列。
+固定这3376个已观测样本，至少707个现有超标结果需要改变，708可保守保证线性P99达标；仅救回570个慢NEW仍余171个超标。这只是必要差距，不能保证改变分流后的排队/吞吐。
+最终888来源没有新的同期B，也没有被采用且独立确认的R1，40%状态为UNKNOWN；旧258ms阈值和旧5.46%失败不外推到新来源。正式直连D两Mock与本地网关B四Mock另列，正式测试NOT_RUN。
+
+2. 历史证据复核与来源
+
+指定tested-source-49bb5caf.zip实际SHA ce9ddd8a1c0dd6ea33e81d8b6d7ccb04ae1680686a6d1846c4f2ee7188617121，与FINAL-RECEIPT一致，见SOURCE-PROVENANCE.json。所有源码副本来自封存包；本侧代码、配置、日志、服务数据均在本目录，保留其他线的工作树、进程、端口、库和历史。CPU为Intel i7-14700HX，20核/28线程；仅同机串行窗口，没有独立主机数据。
+
+用户指定复测03：网关两轮1653+1659=3312，B P99为430.583784/429.908404ms，对应0.60阈值258.3502704/257.9450424ms。慢NEW派发→首可见正文超标304+299=603，占3312的18.2065%；原生全请求超标440+444=884，占26.6908%。正确L3 573+577=1150，错复用/NEW复用0。合并网关P99从原生样本重算420.157032ms。
+native/raw/gateway/labels ID无缺失重复；raw perf_ns差/1e6与原生ms差<=.001ms。2162个MISS有阶段字段，1150个HIT该字段未知，未填0。阶段时间只连接同ID，派发到首可见正文包括上游等待和网关交付。G0交叉检查两轮1669/1646、P99=421.562748/418.329830ms。
+入口tools/recompute.py；结果analysis/historical/summary.json、requests.csv；按轮次/节点/NEW或REPEAT/HIT或MISS的24组及超标比例见analysis/HISTORICAL-COHORTS.csv。
+
+3. 为什么接流到慢节点
+
+weighted_cost综合GPU、相对并发、TTFT、队列、上下文与亲和奖励；准入上限、排队和打分分母各有独立作用。R0上限0表示硬准入不限，不表示并发成本分母为0。相对并发可使较空慢节点总成本低于已有工作较多的快节点；normalizer3000下约200ms TTFT差仅贡献约.013，可能被并发差抵消。历史03未记录完整候选成本和独立样本年龄，不用后来运行的信息倒造其决策。
+
+最终888六臂9949请求实录均max_tokens=128，实际request及39633条合格候选score均medium。short条件为<128，不是<=128。medium默认权重生效；C16的.8也确实生效。Sum排除prefix奖励，R0分母1.0，C16分母1.6，故TTFT归一项系数.8/1.6=.5。实际亲和贡献全0。分数重构残差与源码规则均复核；不是“改错short档”或“medium未生效”。
+
+六臂各自P99以上共101个请求：33个独立语义查询超时 + 68个其他。超时各臂8/8/1/8/0/8，均REPEAT/MISS、HTTP200成功回源，native1002.26–1032.09ms；timeout/failure为同批事件，不能相加。正确时间锚是各臂最早决策，不是完成顺序首条日志。旧版锚和失败的离线准备版本均保留。
+其他68包括60个慢MISS、7个正确HIT、1个快MISS。61个可见MISS同ID Mock queue均0。60个慢MISS的快候选都合格：45次缺TTFT先验且在最早决策后45.562ms内；13次已知更慢，但总成本仍低于最佳快候选，12次有并发成本优势；2次先验并未将选中节点排为更慢。所有60次选择都可由派发前记录总成本解释，不证明远端快节点真实空闲。
+这些尾部中7条>900ms非超时仅是子集，实际5 HIT+2 MISS，不能用它们替代完整68。全批还有24条最终正确HIT在lookup结束前已收到上游响应头。headers不是首正文就绪，不能按headers先到就取消可能正确的lookup，也不能将头到lookup间隔等同可节省TTFT。
+
+全39633条effective TPOT均无合格源，服务曲线预测未参与。5秒后TTFT已有效，但它是结束时提交、可能包含lookup交付等待的EWMA，LastSampleAt还会被decode/长度更新。独立origin首正文O、其observedAt和客户端收取R未知；不把未填充预测0当物理0ms。
+决策queue记录均0，采样年龄约0–3秒，符合metrics=3秒；不能仅凭2415ms认定health屏障。C16全臂48条后来实际排队属于结果，同ID可见queue P99快1/2约115.64/75.01ms；快节点采样在途17/17、TPOT由约9.28升至12.47/12.30，RPS下降。局部cap16不是远端物理容量16的保证，不能由17断言本地准入代码错误。
+完整限定、源码行号、权重贡献、冷段、101ID/68分组、60次决策及24反例，见analysis/routing-signal-admission-next/P0-合并结论-v02.txt及P0-COMBINED-RECEIPT-v02.json。
+
+4. 冻结协议与实际已测范围
+
+性能协议为C32/4Mock、每臂发压60秒、计划串行配对并反转顺序；单臂失败和边界未完成部分另列。每臂复制相同33k私有初始库。对应批内部冻结缓存、证明阈值/围栏、请求池、Mock延迟和工作单位；跨来源结果分别报告，不混池。没有用离线重放证明新路由队列或吞吐。
+
+旧来源35个已完成原生臂共53869请求，保留失败候选：
+- C500初筛+5.3726%/+2.2570%；冻结后独立+1.8110%/+1.8466%，池化+1.9189%，但一臂pending23，不能最终采用。
+- 只改base权重的C20被medium覆盖，仅参数生效检查，不算有效候选。
+- M20T P99约1449–1484ms、RPS约13–14；FT25约1162–1328ms、RPS约15–16，拥塞代价明显，拒绝。FT50未测试。
+- P100两对恶化约19%，C500+P100也恶化约19%，拒绝。
+- WC08无cap两对-163.961%/+4.943%，快节点真实排队、TPOT/RPS代价且方向不稳，拒绝。
+WC08C16在正确准入、饱和、健康、速度/身份互换、预留取消的8场景/9命名定向测试通过；它只证明功能适应性，随后原生单对性能仍失败。
+
+最终888：source ZIP cee94168d49b1dbe9afa262c215d87419668d36e92fde8a52116f36513cbef51，gateway d05564b1e59aecfb18ee092b2a735d7c5897767816e6ca5d6efeb563a885e996，Mock28ea7e8989df5a69216199d68466ab87065b913eb5fc9ffb084a9d7ed676681a。全部28份M7/M4生产Go仍与原测试封存字节相同；路由无采用补丁。
+同888实际公共E2E PASS：唯一run-all251.89秒、10套件、17个Go测试包、vet、SDK13、79检查0WARN/FAIL。该公共门3Mock/L3关闭，不作为4Mock/L3性能证明；CGO0整门非整程序race，真实Redis跳过保留。
+新v06八臂计划实际完成6臂9949请求：
+臂                 N     P99 ms       RPS       等权TPOT  仅回源TPOT  L3正确/REPEAT  查询超时
+01 R0              1668  416.446543   26.9024   7.6030    11.5710    572/834        8
+02 C500            1685  414.876116   27.1601   7.5294    11.4503    577/842        8
+03 C500            1690  438.331742   27.3496   7.5068    11.4810    585/845        1
+04 R0              1665  426.245516   26.8976   7.6209    11.5879    570/832        8
+05 R0              1679  416.796188   27.1207   7.5759    11.6058    583/839        0
+06 WC08C16         1562  432.190919   25.2821   8.3134    12.6319    534/781        8
+L3对全请求的分母为同列N。这里ITL为原生每请求等权口径，零间隔缓存回放会影响均值；另报仅回源与节点ITL，不称真实模型decode速度提高。
+
+第7臂前剩余1003.926秒低于冻结900+120=1020秒门，正常STOPPED_AT_BOUNDARY，非八臂PASS；空间门未触发。50个服务/负载关闭项均正常未force，实际10端口重bind，窗口已归还。旧05另有1670条完整R0，但后处理重复关键字导致批失败；旧工具/FAILED/raw均保留，新tools-v06修复后用新票重做，旧1670未拼入新配对。
+总计旧35+旧05单臂+新6=42个完成臂、65488请求，仅统计已测范围，不合并异构性能，也不改全局预算账本。
+
+5. 正确性、后台和资源边界
+
+旧35臂错复用/NEW复用0，HTTP/JSON/终态/SSE显式error等0；严格空delta.role另查发现35862请求609654包，不能笼统称旧SSE完全合约正确。最终Mock仅修SSE delta序列化省略空role，正文、128工作单位、延迟、并发未改。新旧流/旧非流三控在同d055网关+真实Qdrant实测：旧流17空role/0StorePutPoint，新流和旧非流各1且正确HIT断言；该fixture schema_only，不是数学GT或普遍命中率。
+新6臂9949请求ID/GT、HTTP/JSON/显式SSE错误/终结/重复DONE/DONE后包及strict role均0错，错复用、NEW复用0；24节点拒绝增量0、最终inflight0。33语义查询超时已成功回退，不写成所有超时0。全部6 unique实际ACK pending0/active0/8秒内/未强制取消。Store/Put均0，合法保守拒绝或只读，但没有覆盖积压写回；同binary另有实际12点成功、503与8秒停机定向证据，不以零Store替代。
+旧35严格后台v2为20 PASS/13 FAIL/0 UNKNOWN/2B不适用；20中16见Store、4零Store未覆盖写路径。旧v1缺证结果也保留，进程退出0不等于pending0。
+资源上只在授权独占窗口无损归档本侧已关闭私库，逐文件SHA回读；初始库/原始日志/外线数据保留。最近窗口返回时空闲约26.3GiB，新的30GiB首门需重新评审，本次没有归档/重试或继续发压。
+
+6. 复核入口、原始记录和回退
+
+根目录：workspace/routecache-origin-routing-goal-20261113-01
+统一闭合原生复算（只读既有输入，--out必须是本目录内尚不存在的新目录）：
+& 'workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\venv\Scripts\python.exe' -B 'workspace/routecache-origin-routing-goal-20261113-01\tools\recompute_delivery.py' --out 'workspace/routecache-origin-routing-goal-20261113-01\analysis\review-recomputed-01'
+本次实际退出0，结果analysis/delivery-recomputed-02/。从native逐请求重算两组配对与旧B，检查ms单位、ID/样本数及同binary后池化，不平均逐轮P99。COHORT-TAIL-RATES.csv/JSON有72个当前分组及各臂P99尾比例；当前比赛超标列因无B明确UNKNOWN。
+历史3312/603：tools/recompute.py --out 新目录；旧741差距：tools/slow_new_gap.py及analysis/slow-new-gap/。后者固定写其派生目录，审核时优先读已封存输出或先复制工具改输出，不覆盖发布材料。
+P0复算：analysis/routing-signal-admission-next/fit_sixarm_v04.py、tail_phase_review.py、tail_routing_cost.py；脚本固定输出目录且拒绝覆盖，重新复算须在独立副本改到新输出目录。
+
+配对原始记录：runs/routing-v12-cap16-screen-02/01..06各臂的gateway/aiperf/profile_export.jsonl、profile_export_raw.jsonl、instance/gateway.log、requests-audited.json、backend-work-audited.json、receipt.json、telemetry、semantic-shutdown-ack.json；配置在各臂gateway/instance/config.json。reproduction和WINDOW-REQUEST-routing-cap16-06.json保存实际版本/输入绑定，唯一有效票已消费归还，不能据此再运行。
+全局/节点TTFT分位、RPS、ITL/TPOT、真实队列/在途、拒绝及分组见analysis/routing06-results/ARMS.json、NODES.json/CSV(24行)、COHORTS.json(72组)及runs/.../recomputed/summary.json。旧35范围见analysis/ARMS-v2.csv、NODES-v2.csv、COHORTS-v2.csv、TABLES-NOTES.zh-CN.txt。历史G0交叉和归档SHA在analysis/historical及SOURCE-PROVENANCE中留证。
+
+R0采用状态未改变，无部署要回滚。复现实验时应取本批完整R0配置（例如runs/routing-v12-cap16-screen-02/05-G-R0/gateway/instance/config.json），确保weighted_cost、normalizer3000、medium默认TTFT .2、max_concurrency_per_instance0、speculative_start_delay0；不把局部overlay误当完整配置。最小候选/差异保存在candidates/C500-overlay.json与WC08C16-prepared/，仅用于审查，不建议启用。若恢复私库，按对应归档收据逐文件核SHA并解到本侧新目录，不覆盖共享向量库。
+
+7. 给L3线的联合验证建议与后续边界
+
+只通过路由与性能组长转交，由总协调排窗口；不直发其他线。路由仍R0，L3淘汰/停止水位/权重/预热收益单独报告，未经联合配对不相加。联合时先确认同source/binary/Mock、真实Store→Put→index ready→正确HIT/分母、错复用/NEW复用0和带积压真实停机；然后固定双方observer开销、初始库与请求，做R0/R1反序和独立复测，最后新B检40%。
+当前可以交付有证据的排除，不能把首正文接口需求当性能候选通过。后续最窄需求是与M11协调唯一有界reader的O/C/W/F/R合同、样本年龄/身份generation/单位、首次前背压和取消Close+join；live有界接口未解决，纯origin/客户端阶段UNKNOWN。未完成这些正确性门前，不申请C32；也不全局缩短语义超时或用事后GT/HIT驱动路由。若独立首正文信号以后成为新候选，必须保留同开销R0和原容量约束、用原生排队与回源TPOT检代价。
+可复制的后续执行提示另见NEXT-EXECUTION-PROMPT.zh-CN.txt；它是交接建议，不授权新窗口。
+
+离线合同交付增补：analysis/m4-first-content-contract-02/CONTRACT-RECEIPT.json，SHA ea26e28d417255734002d0d6c620b7b44923556f0f54d1149a57720c16b0a73d。M4字段、责任、原20项NOT_RUN矩阵映射与6必要反控断言已提交组长评审；它仅是草案，没有实现或新测试。provisional只观察/final-success才可能训练，O年龄、同域ns、generation/去重、严格(O,attempt序号)总序及M4有限队列提案均写明。891适配与M11 live/latejoin/慢subscriber oracle仍UNRESOLVED，不作为本Goal性能通过或部署授权。

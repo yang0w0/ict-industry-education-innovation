@@ -1,0 +1,212 @@
+{
+  "schema": "routecache-windows-probe-final-readonly-gate-audit-v1",
+  "at_utc": "2026-11-07T03:30:46.249225+00:00",
+  "status": "PASS_STATIC_FINAL_GATE_PENDING_ONE_NEW_DIAGNOSTIC_DECISION",
+  "plan": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\PROBE-PLAN.json",
+    "bytes": 5628,
+    "sha256": "dbe813f11e8ec30c158abfd9fa2686f0bae9c2f249d113cfbf9e3faf2387794c"
+  },
+  "reviewed_sources": {
+    "boundary_journal.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\boundary_journal.py",
+      "bytes": 8278,
+      "sha256": "b8afa0c6059d391bb1b12dd87e7fbcaa1d193cc5ba26fd35274e73a779839fdc"
+    },
+    "probe_finance.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe_finance.py",
+      "bytes": 15628,
+      "sha256": "772123d028fd1391e4095dffffdda44f6870110b219febd8bc342b7e3490b759"
+    },
+    "probe_helper.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe_helper.py",
+      "bytes": 12856,
+      "sha256": "c1dc8b2d84e95b0b50c30df68e9f512c4f02198e499922c3caaf34382fa830cf"
+    },
+    "probe_parent.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe_parent.py",
+      "bytes": 21775,
+      "sha256": "394b38c8992fac824461413e8831ac6f8d1f606d40a7254684ec59cc2c88d6e2"
+    },
+    "record_probe_approval.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\record_probe_approval.py",
+      "bytes": 2931,
+      "sha256": "bbf6720076e6a76b5e057537cf58a1e299db2f8b2701159f8c50a5214e867ef7"
+    },
+    "traced_native.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\traced_native.py",
+      "bytes": 10105,
+      "sha256": "013044646f588abe2be4e224ad75cdff37133ed540a09e99cc973b105f2add87"
+    }
+  },
+  "blocking_findings": [],
+  "findings": [
+    {
+      "id": "historical_boundary",
+      "judgment": "PASS_WITH_REQUIRED_UNKNOWN",
+      "sources": [
+        "BOUNDARY-MAP.json"
+      ],
+      "evidence": "Original start counter proves Thread.start return only through sealed caller flow. Launch-target entry, Native.runas and specific Win32 entry/return remain UNKNOWN; ordinary exit1 and stale-payment prevolume refusal are separate conclusions."
+    },
+    {
+      "id": "durable_before_call",
+      "judgment": "PASS_STATIC",
+      "sources": [
+        "boundary_journal.py:84",
+        "boundary_journal.py:88"
+      ],
+      "evidence": "Trace emits ENTER and fsync before fn; checks wall and original monotonic deadlines again after ENTER persistence. Failure/slow persistence cannot start the native operation. Independent observer snapshot distinguishes ENTER_WRITE_PENDING from post-fsync pending and RETURN_WRITE_PENDING."
+    },
+    {
+      "id": "before_call_not_cpu_entry",
+      "judgment": "PASS_SCOPE_LIMIT",
+      "sources": [
+        "PROBE-PLAN.json:evidence_scope",
+        "probe_parent.py:observe_watchdog"
+      ],
+      "evidence": "Plan and observer expressly describe ENTER as before-call intent, not instruction-pointer proof. NATIVE_CALL_PENDING means caller progressed after logging, not a causal claim that the CPU is inside the named Win32 call."
+    },
+    {
+      "id": "ownership_before_return_io",
+      "judgment": "PASS_STATIC_WITH_UNKNOWN_CLEANUP",
+      "sources": [
+        "traced_native.py:39",
+        "traced_native.py:61",
+        "traced_native.py:142",
+        "traced_native.py:158",
+        "boundary_journal.py:109"
+      ],
+      "evidence": "Successful CoInitializeEx/HANDLE ownership is stored in backend before RETURN journal IO. RETURN_WRITE_PENDING includes details/current ownership. If journal fails, unrecorded native cleanup is not attempted or claimed: OWNED_CLEANUP_UNKNOWN retains the ownership snapshot. Parent outcome cannot become PASS."
+    },
+    {
+      "id": "helper_early_marker_scope",
+      "judgment": "PASS_STATIC",
+      "sources": [
+        "probe_helper.py:35",
+        "probe_helper.py:79",
+        "probe_helper.py:148"
+      ],
+      "evidence": "Builtin trampoline arms original observe wall+monotonic watchdog then fsyncs helper-script-entry before json/hashlib/threading/pathlib imports. Marker is UNVALIDATED_INPUT and cannot prove authorized input, elevation, process identity or kernel exit. Later start/hash/deadline/identity checks remain required."
+    },
+    {
+      "id": "original_deadlines",
+      "judgment": "PASS_STATIC",
+      "sources": [
+        "probe_parent.py:128",
+        "probe_parent.py:208",
+        "probe_helper.py:11",
+        "probe_helper.py:148",
+        "traced_native.py:Admin.wait_until"
+      ],
+      "evidence": "Parent anchors wall and same-host monotonic40/50/60 at earlier entry/charge origin; worker/helper are clamped to passed absolute cutoffs, including construction after wall rollback. Helper preimport watchdog is armed before blocking filesystem/heavy imports. Wait uses minimum remaining original wall/monotonic. Late returns do not change immutable parent TIMEOUT or launch another child."
+    },
+    {
+      "id": "ordinary_identity_before_finance",
+      "judgment": "PASS_STATIC_ORDER_ASSERTED",
+      "sources": [
+        "probe_parent.py:233",
+        "probe_parent.py:235",
+        "probe_parent.py:237"
+      ],
+      "evidence": "Own ordinary identity query and parent-identity fsync precede finance.prepare. An identity stall cannot precede a committed reserve/charge. Later financial interruptions retain precise original PID/creation for accounting-only recovery."
+    },
+    {
+      "id": "one_probe_and_permissions",
+      "judgment": "PASS_STATIC",
+      "sources": [
+        "probe_parent.py:execute",
+        "probe_parent.py:accounting_recover",
+        "PROBE-PLAN.json:administrator_scope"
+      ],
+      "evidence": "Fixed output directory x-create, same-nonce mutex and finance root forbid repeated prepare; new explicit probe approval/plan/source SHA required. Elevated executable is original trusted Python with only fixed receipt helper. No business imports, volume/network/service/token-adjustment path. Recovery waits original deadline and original parent identity exit/reuse, only closes finance and cannot relaunch."
+    },
+    {
+      "id": "finance_scope",
+      "judgment": "PASS_STATIC",
+      "sources": [
+        "probe_finance.py:69",
+        "probe_finance.py:143",
+        "probe_finance.py:162",
+        "probe_finance.py:179"
+      ],
+      "evidence": "Prefix122044 bytes/ba9 is pinned. Only reserve60 from unreserved then charge60 then close accepted; no transfer. Writer uses existing GROUP_RESERVED/LOAD_CHARGED_BEFORE_ACTIVATION/GROUP_RESERVATION_CLOSED with explicit zero-business-launch-probe phase, diagnostic_only=True, charged_total on each event, compatible state on close. Reserve-only interruption releases60; committed charge retains60. Expected fee balances65432/8345/11623/C641000/active0."
+    },
+    {
+      "id": "current_authorization_and_live_scope",
+      "judgment": "PASS_NOT_APPROVED_NOT_RUN",
+      "sources": [
+        "probe_finance.py:validate_approval",
+        "record_probe_approval.py:check_reply",
+        "PROBE-PLAN.json"
+      ],
+      "evidence": "Old grants or approval strings cannot pass new probe schema/nonce/plan/reply binding. Test-only grant cannot enter live finance; temporary ledger cannot target canonical. Default CLI is dry. Parent has not run third RunAs or taken this diagnostic fee under this audit."
+    }
+  ],
+  "existing_result_limit": "Deepest directly evidenced old startup progress is parent request marker; Thread.start return is a control-flow inference. The first missing direct entry is launch target, not a proven named native hang.",
+  "reviewed_offline_evidence": {
+    "TRACE-RECEIPT-owned-final.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\TRACE-RECEIPT-owned-final.json",
+      "bytes": 11864,
+      "sha256": "0ef17c714e3cb19837091f33379548327f867d49d22e7099cc4232fad1bb494b"
+    },
+    "PROBE-RECEIPT.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\PROBE-RECEIPT.json",
+      "bytes": 4590,
+      "sha256": "72798cb2805959ee149bf6bc6dc0619ccae8d384f2f9be1b418fe54ecbdb4515"
+    },
+    "finance-tests-run01.log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\finance-tests-run01.log",
+      "bytes": 1131,
+      "sha256": "e6707ef487ac383ba71d9aaabf8033f756017cdb0bfc8c722e930a9c6c82b4b6"
+    },
+    "trace-tests-ownership-affected.log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\trace-tests-ownership-affected.log",
+      "bytes": 859,
+      "sha256": "fef9f80db99b25a3c9505c002b19d6e5a38640154b20491ae642ba509c9ad17c"
+    },
+    "trace-tests-late-owned-affected.log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\trace-tests-late-owned-affected.log",
+      "bytes": 509,
+      "sha256": "7a28317b46b22c4b63f3939fb325e744fd7090fc55ee1502033f8aaa67ee4a09"
+    },
+    "probe-monotonic-guards.log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe-monotonic-guards.log",
+      "bytes": 1113,
+      "sha256": "28e8cde4294248f071b08260ad14f1f13a25b1b9aa8a57ebd02d4a6241944dd7"
+    },
+    "probe-early-entry.log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe-early-entry.log",
+      "bytes": 282,
+      "sha256": "da78ac60ebefc5d3d4c42bdad9c5dd3c85d79d6c2c0901547a182f31395d34dd"
+    },
+    "probe-construction-deadline.log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe-construction-deadline.log",
+      "bytes": 437,
+      "sha256": "8fd2c2e916eeacf31dc512e1bf5a0d3b3094b7df3dbef9ad52e056355d9dc1fc"
+    }
+  },
+  "test_evidence_limit": "Auditor read results and checked source/receipt SHA only; did not rerun full suites or substitute fake outcomes for real native evidence. Trace12 distinct, probe12 distinct, finance6 temporary tests are separate scopes.",
+  "remaining_unknown": [
+    "Real root cause and actual API reached in either failed group",
+    "OS cancellation/history and whether a transient administrator ever started",
+    "Interpreter initialization before builtin trampoline",
+    "Global filesystem or observer-terminal IO failure can leave final records incomplete",
+    "Before-call logging cannot prove OS instruction pointer entry"
+  ],
+  "ledger": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl",
+    "bytes": 122044,
+    "sha256": "ba9f5afcb7621d1223147071efaba55c1b82d9580470993e802dbfbdd19923c0"
+  },
+  "actual_probe_run_root_exists": false,
+  "actions_by_auditor": {
+    "RunAs": 0,
+    "WinDLL": 0,
+    "token_or_volume_API": 0,
+    "real_mutex_or_dispatch_lock": 0,
+    "canonical_writes": 0,
+    "source_edits": 0,
+    "tests_rerun": 0
+  }
+}

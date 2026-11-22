@@ -1,0 +1,73 @@
+{
+  "schema": "C-proposal-independent-review/v1",
+  "owner": "D-audit",
+  "status": "OFFLINE_PROPOSAL_REVIEW_NO_IMPLEMENTATION_QUALIFICATION",
+  "reviewed_input": {"path": "../C-M7/contract-proposal.json", "sha256": "7f7230ed226d48cca96e811e1409da8271e13d992a59becd2cc28f49f2d156a6", "status": "PROPOSED_NOT_FROZEN"},
+  "scope": "Controller-designated proposal and readiness-feasibility.json were read. No C source reviewed; no dispatch to members.",
+  "feasibility_review": {
+    "input": "../C-M7/readiness-feasibility.json",
+    "sha256": "2968f6585b6e41a92197b02fe9b97af0e89420913576dc5d611764671c8dc981",
+    "agrees": ["Exact strict counts79/159/319 and balanced ideal rates", "Unready pending must survive boundaries; TTL remains binding", "N8 empirical fit below8 in default10s window; hypothetical20s window is a configuration change, not a silent cure"],
+    "corrections_required": ["18.5s N4 readiness is a zero-completion-delay ideal. After10s model freeze, about8.46s of new cal selections plus roughly4s completion visibility yields about22.5s even if fit was already available at10s. Exact timing remains unmeasured.", "With empty cold fit and approximately4s first completion delay, first10s may contain only about5.67 fit observations at0.9457/s, below8. If freeze is only on10s boundaries, first eligible freeze could be20s and earliest empirical readiness around32.5s. This is conditional timeline arithmetic, not measured code behavior.", "N8 default10s fit window has ideal4.73 observations<8. A20s window plus completion delay and selection/publication lifecycle needs its own frozen scenario and may still fail due local role/cell imbalance.", "Hypothetical160/640RPS examples are not throughput reachable on the unchanged old C32 profile. At about4s mean request residence, Little's-law steady-state occupancy would be about640/2560 respectively, before other capacity effects. They are arithmetic illustrations only, not measured or ticketed C32/C256 eligibility.", "Global odd/even role balance does not establish node/cell-local balance; RR4 lockstep is a deterministic starvation counterexample."]
+  },
+  "empirical_candidate_freeze_boundary": {
+    "verdict": "ACCEPT_CONDITIONAL_PROPOSAL_BOUNDARY_NOT_IMPLEMENTATION_PASS",
+    "allowed_claim": "Default-off full-N heuristic using same-node/cell immutable-fit held-out observed residual maxima, explicit empirical_no_family_coverage, unknown fallback and bounded rolling lifecycle",
+    "must_freeze": ["Mode visible in every decision and snapshot, no auto strict-to-empirical downgrade", "Final chosen node+cell local ticket role fixed before target is observed, never assigned by completion order", "Full eligible set, unsupported original preserves base choice, atomically reserve authoritative", "Strict mode retains exact rank UNKNOWN at insufficient counts/age; current C32 N4 notready explicitly disclosed", "Pending across windows, oldest-used fit/cal age, independent epochs and expired active fallback", "No numeric readiness-time or coverage assurance from ideal throughput; native accepted/support buckets remain separate NOT_RUN", "Do not block A/B timing functionality on this heuristic/statistical design"]
+  },
+  "current_revision_observation": "The reviewed proposal already keeps an unready pending model across window boundaries until ready or fit expiry. A claim that this exact revision blindly replaces it every10s would be incorrect. Late calibration for actually replaced/expired generations remains rejected. This change solves window-churn risk, not the60s strict-family sample deficit.",
+  "three_separate_verdicts": [
+    {"item": "Full-N component can run and compare", "verdict": "ACCEPT_FOR_ISOLATED_OFFLINE_IMPLEMENTATION_REVIEW", "boundary": "Proposal retains complete eligible set, unknown alternatives cannot win, default off and enabled scheduler wiring rejected pending freeze. Actual source correctness and N/reservation tests remain NOT_RUN; no native/HTTP integration inferred."},
+    {"item": "Strict-family mode can become evaluable at old C32 N4 throughput with TTL60s", "verdict": "BLOCK_UNDER_STATED_TRAFFIC_ASSUMPTIONS", "boundary": "159 held-out cal observations required per compared node/cell/epoch, but balanced old rate yields at most56.74 in an optimistic60s, less after fit age/completion delay/cell fragmentation. Keeping pending across10s boundaries is insufficient."},
+    {"item": "Actual sustained adaptive coverage is assured", "verdict": "BLOCK_COVERAGE_CLAIM_PENDING_DESIGN_AND_MEASUREMENT", "boundary": "empirical_max can evaluate after8 held-out residuals but provides no strict family error guarantee. Neither mode establishes600s active-cell coverage, calibration under adaptive routing/drift, or performance. Report component N-capability, empirically evaluable support and strict-family evaluability separately."}
+  ],
+  "finite_rank_derivation": {
+    "family_alpha": 0.05,
+    "per_target_alpha": "a=alpha/(2*N), T and D for N declared candidates",
+    "rank": "k=ceil((n+1)*(1-a)); k>n => UNKNOWN",
+    "minimum_calibration_n": "n_min=ceil(1/a)-1 =40*N-1 for alpha=.05; calculate with exact decimal/rational arithmetic at equality",
+    "minimum_fit_n": 8,
+    "fit_and_cal_distinction": "Minimum fit does not replace cal, and one observation cannot count in both roles for the same model. T/D residuals may come from the same eligible completed cal request, so do not double request count again.",
+    "candidate_count": "N must match actual full search/error family; do not silently reduce N to two or omit unsupported searched alternatives to gain a rank. If a smaller supported subset is legitimate, family size must be frozen from pre-target evidence and justified by C, with original-support rule unchanged.",
+    "coverage_limit": "Finite-rank union reasoning needs the stated exchangeability/held-out assumptions. Adaptive selection, cell conditioning and drift are not independently proved exchangeable by correct arithmetic. Empirical-only and conditional strict experiment labels must remain explicit."
+  },
+  "traffic_basis": {
+    "file": "../../../routecache-scheduler-only-c32-20261114-02/analysis.json",
+    "measured_total_RPS": 7.5653930112128736,
+    "meaning": "Old S pooled business completions/receive seconds, not guaranteed future offered or accepted-cal throughput",
+    "hypothetical_assumptions": ["Same total rate for arithmetic N2/N4/N8 comparisons; only N4 is the measured topology", "Balanced per-node traffic, one active cell per node, no rejected observations", "Half requests eligible cal, immutable pending fit already available", "60s whole post-freeze collection budget, zero completion delay, newest possible fit age; these are optimistic, not measured guarantees"],
+    "formula": "r_cal_cell=p_cell*R/(2*N); available collection H=TTL-A_fit_oldest_at_freeze-L_completion_visibility; require H>0 and r_cal_cell*H>=n_min",
+    "caveat": "Odd/even assignment alone does not guarantee half of each node/cell: deterministic role/routing alignment can starve a node of fit or cal. Node/cell-specific observed counts are required."
+  },
+  "arithmetic": [
+    {"N": 2, "minimum_cal_per_cell": 79, "ideal_cal_per_second": 1.8913482528032184, "ideal_cal_in10s": 18.913482528032183, "ideal_cal_in60s": 113.4808951681931, "ideal_seconds_for_cal": 41.769145308333336, "minimum_total_RPS_H60": 5.266666666666667, "minimum_total_RPS_H50": 6.32, "verdict": "ARITHMETICALLY_POSSIBLE_ONLY; requires per-cell fit/cal balance, oldest-fit age plus visibility<18.23s and no loss; not measured N2 readiness"},
+    {"N": 4, "minimum_cal_per_cell": 159, "ideal_cal_per_second": 0.9456741264016092, "ideal_cal_in10s": 9.456741264016092, "ideal_cal_in60s": 56.74044758409655, "ideal_seconds_for_cal": 168.13402795000002, "minimum_total_RPS_H60": 21.2, "minimum_total_RPS_H50": 25.44, "verdict": "UNREACHABLE_AT_OLD_BALANCED_RATE_TTL60"},
+    {"N": 8, "minimum_cal_per_cell": 319, "ideal_cal_per_second": 0.4728370632008046, "ideal_cal_in10s": 4.728370632008046, "ideal_cal_in60s": 28.370223792048275, "ideal_seconds_for_cal": 674.6510052333333, "minimum_total_RPS_H60": 85.06666666666666, "minimum_total_RPS_H50": 102.08, "verdict": "UNREACHABLE_AT_OLD_TOTAL_RATE_TTL60; topology hypothetical"}
+  ],
+  "lifecycle_and_TTL": [
+    "A10s fit FIFO is not necessarily an active-model lifetime. A frozen pending model may survive window boundaries, but used fit facts still expire under60s TTL. Clarify whether pruning the fit FIFO affects frozen pending/active snapshots and how effective oldest-used-sample time is preserved.",
+    "If oldest fit is10s old at freeze, optimistic cal horizon is50s before considering completion delay. At N4 the ideal deficit grows: about47.28 eligible cal versus159.",
+    "Cal admission must bind predictions and residuals to the exact immutable pending model/epoch. A request selected before its pending model exists cannot retroactively become its cal sample.",
+    "Active model may continue while one pending replacement learns, but active expiry must fail closed even if replacement is unready. Publish-on-read/write does not extend sample TTL or guarantee arrivals to all cells.",
+    "Rotating/deleted nodes need identity generation and bound total cell state. Frozen model plus calibration cap1024 covers n_min only through N25 arithmetically; N26 requires1039 and remains unsupported unless cap/config changes are explicit.",
+    "Minimum cal8 in empirical mode needs8.46s after model freeze at ideal N4 rate.10s-window refresh, completion lag, occupancy-band fragmentation or role imbalance may consume that margin. Keeping pending helps but does not assure coverage."
+  ],
+  "minimum_review_requirements": [
+    {"id": "C-R1", "required": "Keep empirical_max and strict_family labels/mode in immutable decision and status. Default empirical mode must not be presented as satisfying strict family calibration. Use distinct readiness flags/counters for N-capable, empirical-supported and strict-supported."},
+    {"id": "C-R2", "required": "Exact finite-rank boundary tests for N2 n78/79, N4 n158/159, N8 n318/319; k>n stays UNKNOWN. Minimum8 config is a lower admission bound, never sufficient evidence for strict rank."},
+    {"id": "C-R3", "required": "Document/preserve unready pending epochs across10s boundaries; retain oldest-used fit/cal times and reject late/wrong generations without silently resetting successful calibration. Explicitly test pending expiry, active expiry and recovery."},
+    {"id": "C-R4", "required": "Demonstrate non-starving pre-target fit/cal role assignment within each node/cell, or expose support starvation as UNKNOWN. Global odd/even roles plus deterministic four-node RR can align fit only to nodes1/3 and cal only to2/4, making every node unsupported even at infinite total volume."},
+    {"id": "C-R5", "required": "Provide a support-capacity calculation from configured n/rate/cell mix/TTL and actual counters. Either retain honest strict UNKNOWN at current C32 or separately propose a statistically justified lifecycle/sample-budget design to controller; do not alter Mock capacity/latency or lower confidence unnoticed."},
+    {"id": "C-R6", "required": "Predeclare enough completed, visible, held-out calibration per exercised epoch/cell before native qualification. Synthetic component fixtures can test rank/N logic only; real integration must measure accepted support."},
+    {"id": "C-R7", "required": "A larger TTL must explicitly accept staler samples/drift risk and longer startup; more training traffic/greater C needs separate resource ticket and changes the experimental domain. Lower family confidence, empirical maxima, smaller N, merged cells or borrowed samples each change a contract/assumption and are not cost-free fixes."},
+    {"id": "C-R8", "required": "Retain original base selection for unsupported original/cells and preserve all hard eligibility/atomic reservation semantics. Homogeneous supported traffic may redirect zero times."}
+  ],
+  "required_counterexamples": [
+    {"id": "C-LIFE-01", "input": "Pending epoch freezes10s, receives1cal/s, never reaches159 before fit expires by<=70s", "expected": "No endless window resets, but strict remains unsupported and records expiry; never claim rolling strict readiness"},
+    {"id": "C-LIFE-02", "input": "Strict N4 cal n158 then159 with exact a=.00625", "expected": "n158 unsupported; n159 rank159 supported only if all other provenance/age/fit/eligibility gates hold"},
+    {"id": "C-LIFE-03", "input": "Global sequence1..many with RR node=((seq-1)%4), odd fit/even cal", "expected": "Detect node1/3 no calibration and node2/4 no fit; do not infer50/50 per node from global roles"},
+    {"id": "C-LIFE-04", "input": "Active e ages out while pending e+1 notready; later e+2 reaches valid support", "expected": "Explicit no-support interval, legal base fallback, then visibility-correct recovery; uptime not counted as supported coverage"}
+  ],
+  "controller_resolution": "CONTRACT-03-M7.json adopts conditional empirical boundary for isolated component implementation, with local pre-target roles, explicit modes, no strict downgrade and honest TTL. It does not authorize active wiring or runtime tests.",
+  "execution": {"arithmetic": "OFFLINE_EXACT_FORMULA_REVIEW", "source_tests": "NOT_RUN", "Go": "NOT_RUN", "HTTP": "NOT_RUN", "native": "NOT_RUN", "load": "NOT_RUN", "600s": "NOT_RUN"}
+}

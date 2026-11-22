@@ -1,0 +1,40 @@
+--- draft-v02\prepare_qualification.py
++++ draft-v03/prepare_qualification.py
+@@ -90,7 +90,11 @@
+         externals[p]={'path':p,'sha256':want}
+     binding={'source_zip_sha256':sha(delivery/'source.zip'),'source_map_sha256':sha(delivery/'FILES-SHA256.json'),
+         'binaries':{'gateway.exe':None,'mock-backend.exe':sha(mock)},'external_files':externals,
+-        'root_lease':str(ROOT.parent/'performance-window.json'),'lease_paths':old['lease_paths'],
++        'root_lease':str(ROOT.parent/'performance-window.json'),
++        'coordinator_registration':{'path':str(ROOT.parent/'delegated-window.json'),
++            'states':{p:'GRANTED' for p in ('entry','running','finalize')},
++            'protocol':'Read-only immutable ticket registration. Coordinator changes to RELEASED/consumes only after external actor/finalizer exit and actual return review.'},
++        'lease_paths':[p for p in old['lease_paths'] if Path(p).resolve()!=(ROOT.parent/'delegated-window.json').resolve()],
+         'goroot':str(go.parent.parent),'module_cache_source':str(WORK/'routecache-parallel-20261113/e2e/versions/final-replay-guard-v12-891-04/runtime/modcache'),
+         'toolchain_pins':toolchain_pins,'toolchain_version':'go1.27.4 windows/amd64; inherited891/04 pins, no version command executed',
+         'controller_runtime':ref(runtime),'controller_python':ref(Path(sys.executable)),
+@@ -128,10 +132,11 @@
+     names=['qualification_controller.py','study_driver.py','prepare_qualification.py','public_controls.py','export_trace.py','test_export_offline.py','PUBLIC-CONTROLS-INPUTS.json','PUBLIC-CONTROLS-VALIDATION.json','BINDINGS.json','PLAN.json','INTERFACE-DELTA.json','CONTROLLER-PROVENANCE.json',
+            'delivery/source.zip','delivery/FILES-SHA256.json','delivery/PATCH-MANIFEST.json','delivery/changes.patch']
+     names += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT/'controller-kernel').rglob('*.py'))]
++    names += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT/'fixtures').rglob('*.json'))]
+     names += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT/'validation').glob('*')) if p.is_file()]
+-    names += ['HANDOFF.md','EXPORTER-COVERAGE-CONTRACT.json']
++    names += ['HANDOFF.md','EXPORTER-COVERAGE-CONTRACT.json','REGISTRATION-CONTRACT.json']
+     save(ROOT/'FILES-SHA256.json',{n:sha(ROOT/n) for n in names})
+-    req={'state':'REQUESTED_NOT_AUTHORIZED','run_id':plan['run_id'],'run_kind':plan['run_kind'],
++    req={'state':'REQUESTED_NOT_AUTHORIZED','run_id':plan['run_id'],'owner':plan['run_id'],'run_kind':plan['run_kind'],
+         'scope':[plan['run_id']],'owner_thread':'01a1d1f8-f6c1-7b43-888b-d54d3aba4a66',
+         'required_signer':'01a1d26f-bfb4-7330-a17d-5cbcddcda329','single_use':True,'no_concurrent_heavy_jobs':True,
+         'nonce':None,'not_before_unix':None,'expires_unix':None,'source_zip_sha256':binding['source_zip_sha256'],
+@@ -142,7 +147,9 @@
+         'bindings_sha256':sha(ROOT/'BINDINGS.json'),'package_manifest_sha256':sha(ROOT/'FILES-SHA256.json'),
+         'entry':[sys.executable,'-B',str(ROOT/'qualification_controller.py'),'run','--grant','<ACTUAL_TICKET>','--grant-sha256','<ACTUAL_SHA>'],
+         'return_after_actual_actor_exit':[sys.executable,'-B',str(ROOT/'qualification_controller.py'),'finalize','--grant-sha256','<ACTUAL_SHA>'],
+-        'grant_must_add':['granted_by_thread','nonce','not_before_unix','expires_unix','request_sha256'],
++        'coordinator_registration':binding['coordinator_registration'],
++        'grant_must_add':['granted_by_thread','nonce','ticket_id','not_before_unix','expires_unix','request_sha256'],
++        'registration_must_bind':['state=GRANTED','owner=run_id','owner_thread','grant absolute path','grant_sha256 equals external signed SHA','ticket_id','granted_by_thread; nonce if recorded'],
+         'not_authorized':['P06 concurrent work','Go/native before coordinator ticket','bank scans','SSE892','shared data','old891 gate reassignment']}
+     save(ROOT/'NATIVE-TICKET-REQUEST.json',req)
+     print(json.dumps({'source_files':len(after),'changed_files':changed,'source_zip_sha256':binding['source_zip_sha256'],

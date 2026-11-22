@@ -1,0 +1,74 @@
+{
+  "schema": "aiperf-retrieval-4mock-v1",
+  "collection": "opt_n11000_v4_hnsw32",
+  "options": {
+    "score.threshold": 0.7,
+    "score.margin": 0.06,
+    "vector_store.hnsw_ef": 256,
+    "max_concurrent_queries": 8,
+    "acquire_timeout_ms": 25,
+    "query_budget_ms": 1000,
+    "sync_budget_ms": 1000,
+    "execution_core": "staged",
+    "overlap_upstream": false,
+    "disable_vector_snapshot_warm": true,
+    "rerank_candidates": 2
+  },
+  "selection_sha256": "4c5fd499a960415f02b9459f6f1c1e3321491a067bf1470b28ea57ae948e58dd",
+  "positive_queries_sha256": "c8a3164595cbf484ddeb1995cf3b725bc7af21e5dbfbae0aa770eb3338548658",
+  "positive_queries": 2000,
+  "gateway_sha256": "212c51ec9853343fd34cc3c1df64405a77c3ff3f4617b33f28f8307eb046ca4e",
+  "mock_sha256": "0d31b83b006b2830c8631bc0b60654cec58813d03de655ce23cbaacc59309490",
+  "aiperf_executable_sha256": "fc03a0f0455610be25f78cd54c5668a236d9f4317831c4193212726a974ac46f",
+  "workload_records": 65536,
+  "concurrency": 64,
+  "dispatch_seconds": 60,
+  "grace_seconds": 120,
+  "positive_rotation": "round-robin sorted family; preserve source order within each family",
+  "baseline": "same candidate binary, all cache disabled, round_robin CLI",
+  "gateway": "same candidate binary, selected routing and read-only semantic bank",
+  "models": "test-retrieval-opt",
+  "nodes": [
+    {
+      "node_id": "mock-1",
+      "port": 29111,
+      "base_ms": 120,
+      "tpot_ms": 8,
+      "rng_seed": 20261111
+    },
+    {
+      "node_id": "mock-2",
+      "port": 29112,
+      "base_ms": 120,
+      "tpot_ms": 8,
+      "rng_seed": 20261112
+    },
+    {
+      "node_id": "mock-3",
+      "port": 29113,
+      "base_ms": 260,
+      "tpot_ms": 14,
+      "rng_seed": 20261113
+    },
+    {
+      "node_id": "mock-4",
+      "port": 29114,
+      "base_ms": 260,
+      "tpot_ms": 14,
+      "rng_seed": 20261114
+    }
+  ],
+  "output_work_units": 128,
+  "new_request_minimum_operand": 700000000000,
+  "origin_note": "Mock-origin completion content is not an LLM correctness sample",
+  "unit_note": "Cached seed usage and origin Mock work units may differ; mixed output token throughput is not GPU throughput",
+  "inputs_sha256": "9d286633989335ca7546fba8cd1314be96d98d21ff682fe0eaee53ab53a64d4f",
+  "labels_sha256": "c34d002ddf5a906f4479e28e0bf402f101ecea877cf9b66521c969db38924760",
+  "experiment_epoch": "v6",
+  "additional_runner_sha256": {
+    "aiperf_v6.py": "3b1603caf4742bd8e0d7f2baa0c926ca46032f10641fc167c07210b8b3d86257",
+    "harness_v6.py": "10876763f90547808c927222b9c3c266ae830646148b0e898c43e02e99f72aef",
+    "console_control_v5.py": "ce912c5fcb2149e65df546f9261d0b6f8835b0c48c8a0a4fe09bbe313e2e3d56"
+  },
+  "readiness": "metadata index complete and initial optional vector-warm client call terminal; remote work cancellation unknown"
+}

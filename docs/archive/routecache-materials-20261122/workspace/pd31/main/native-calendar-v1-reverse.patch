@@ -1,0 +1,13 @@
+--- current/perf_day_native.py
++++ pdu9/perf_day_native.py
+@@ -197,8 +197,8 @@
+     if (window.get("status") != "authorized" or window.get("owner") != "main"
+             or window.get("plan_sha256") != sha(path)):
+         raise ValueError("main immutable native measurement window does not match")
+-    from perf_day_calendar import check_calendar_admission
+-    check_calendar_admission(plan, master)
++    if time.time() + plan["wall_limit_seconds"] + 120 >= 1793462399:
++        raise ValueError("insufficient deadline margin for upper bound and evidence close")
+     for name, expected in plan["source_hashes"].items():
+         if sha(name) != expected:
+             raise ValueError("native producer source changed: " + name)

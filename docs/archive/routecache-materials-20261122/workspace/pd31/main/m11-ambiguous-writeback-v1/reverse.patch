@@ -1,0 +1,121 @@
+diff --git b/docs/interfaces/api.md a/docs/interfaces/api.md
+index 6d8b5e2..bc4e3ec 100644
+--- b/docs/interfaces/api.md
++++ a/docs/interfaces/api.md
+@@ -44,8 +44,6 @@
+
+ M8 `SemanticEnabled` 为 false 时不构造语义输入，保留精确层与策略门控；开启和 shadow 模式仍传完整原输入。
+
+-M11 将本请求最终的完整 `SemanticLookupResult` 保存为局部值，并随 `streamCacheCtx` 传入流式收尾；流式与非流式的 `StoreSemantic` 均显式携带该结果。M8 在默认关闭的 `cache.l3.suppress_ambiguous_writeback` 开启后，校验同一实例、完整输入身份及最终 enforce `low_margin` MISS，再决定抑制新语义入队。M11 不从诊断日志推导准入，不共享跨请求状态；后端完整响应、L1/L2 写入和原流式终结条件保持原样。无参数旧调用继续兼容，但不具备本请求策略覆盖。
+-
+ 缓存与前缀亲和共享的规范化消息临时表按请求体SHA256区分，同时复用该请求的M9前缀哈希（包括空结果）。业务handler在结束（含精确命中、错误、取消与panic展开）时删除消息及哈希。容量达到4096时只跳过新条目的保留，不清空在途条目；释放后可重新接纳。已返回的只读切片继续有效；相同请求并发时，某个handler删除共享项后，其他reader可重新构造相同规范化字节及前缀哈希。该表只复用计算，不保存答案，不改变M8规范化或M9前缀哈希规则。辅助/诊断调用同样受4096项容量上界约束。
+
+ 流式转发在识别上游 `[DONE]` 后、写出结束标记前调用 M3 `Response.MarkStreamComplete`，让完成后的 HTTP 尾部由既有有界清理负责。生成中客户端取消仍中止回源；SSE 字节、usage、可见首字和 TPOT 口径不变。
+@@ -1117,8 +1115,6 @@ tpot_crosscheck_consistent=true
+
+ ## 变更记录
+
+-2026-11-01：流式与非流式语义写回显式传递当前请求最终查询结果，支持 M8 可选的歧义写回准入；不改 HTTP 路由、响应头、错误码及评分规则。
+-
+ 2026-10-29续：新增HTTP/1入口单调计时hooks与日志字段，复用/HTTP2保持不同测量资格。
+
+ 2026-10-29：接通去重阶段样本到 M2 独立直方图；未观测阶段保持缺席。
+diff --git b/internal/api/server.go a/internal/api/server.go
+index 17d1f30..b2724a9 100644
+--- b/internal/api/server.go
++++ a/internal/api/server.go
+@@ -708,14 +708,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 	// 命中时完全不需要调度器介入，也就不必消耗后端信号；若先选点，
+ 	// 缓存命中就白做了一次调度计算，还会因在途计数增减污染负载信号。
+ 	var (
+-		cacheKey       cache.Key
+-		cacheState     = cacheStatusDisabled
+-		bypassOnly     bool
+-		joinHandle     *cache.JoinHandle
+-		liveSub        *cache.LiveSubscription
+-		liveMode       bool
+-		semanticIn     cache.SemanticInput
+-		semanticLookup cache.SemanticLookupResult
++		cacheKey   cache.Key
++		cacheState = cacheStatusDisabled
++		bypassOnly bool
++		joinHandle *cache.JoinHandle
++		liveSub    *cache.LiveSubscription
++		liveMode   bool
++		semanticIn cache.SemanticInput
+ 	)
+ 	if s.cache != nil && s.cache.Enabled() {
+ 		lookup, lerr := s.buildLookup(req.Model, modelCfg, body, req, r)
+@@ -754,7 +753,6 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 				// Pass the exact-miss result so L3 reuses its key instead of hashing
+ 				// the body again. exactGate still rechecks L1/L2 for a backfill.
+ 				semantic := s.cache.LookupSemantic(l3ctx, semanticIn, lookup)
+-				semanticLookup = semantic
+ 				// L3 调用已返回 ⇒ 立即释放子上下文（不留到 handler 退出）。
+ 				// 这一步之后本函数用的是 `ctx`，不带任何 deadline。
+ 				l3cancel()
+@@ -1419,16 +1417,15 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+
+ 	if resp.Stream != nil {
+ 		s.pipeStream(w, r, resp, fields, start, requestID, endpointID, inst, decision, upstreamFailed, body, streamCacheCtx{
+-			key:            cacheKey,
+-			state:          cacheState,
+-			bypassOnly:     bypassOnly,
+-			joinHandle:     joinHandle,
+-			liveSub:        liveSub,
+-			liveMode:       liveMode,
+-			semanticIn:     semanticIn,
+-			semanticLookup: semanticLookup,
+-			guard:          guard,
+-			releaseWork:    releaseCurrentWork,
++			key:         cacheKey,
++			state:       cacheState,
++			bypassOnly:  bypassOnly,
++			joinHandle:  joinHandle,
++			liveSub:     liveSub,
++			liveMode:    liveMode,
++			semanticIn:  semanticIn,
++			guard:       guard,
++			releaseWork: releaseCurrentWork,
+ 		}, work)
+ 		return
+ 	}
+@@ -1480,7 +1477,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 			s.storeCacheEntry(cacheKey, resp.Body, resp.Header.Get("Content-Type"), bypassOnly, fields)
+ 		}
+ 		if cacheState == cacheStatusMiss && !bypassOnly {
+-			s.cache.StoreSemantic(semanticIn, resp.Body, resp.Header.Get("Content-Type"), semanticLookup)
++			s.cache.StoreSemantic(semanticIn, resp.Body, resp.Header.Get("Content-Type"))
+ 		}
+ 		// 推理成功：登记前缀亲和，让后续同前缀请求优先回到这个实例。
+ 		s.observeAffinity(body, endpointID, fields)
+@@ -1985,14 +1982,13 @@ func decodeObservationReason(ttftMS, decodeMS float64, completionTokens int, val
+ // 流式转发的参数已经很多，继续平铺会让调用点难以阅读，
+ // 而且这几项在语义上是"缓存相关"的一组，聚合后意图更清晰。
+ type streamCacheCtx struct {
+-	key            cache.Key
+-	state          string
+-	bypassOnly     bool
+-	joinHandle     *cache.JoinHandle
+-	liveSub        *cache.LiveSubscription
+-	liveMode       bool
+-	semanticIn     cache.SemanticInput
+-	semanticLookup cache.SemanticLookupResult
++	key        cache.Key
++	state      string
++	bypassOnly bool
++	joinHandle *cache.JoinHandle
++	liveSub    *cache.LiveSubscription
++	liveMode   bool
++	semanticIn cache.SemanticInput
+ 	// guard 是本次请求在实例上的**在途登记凭据**（见 inflightTicket）。
+ 	//
+ 	// 它必须一路传进流式路径：流式收尾发生在 pipeStream 内部的 finish 闭包里，
+@@ -2378,7 +2374,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 				streamCache.bypassOnly, fields)
+ 		}
+ 		if !streamCache.bypassOnly {
+-			s.cache.StoreSemantic(streamCache.semanticIn, payload, "application/json; charset=utf-8", streamCache.semanticLookup)
++			s.cache.StoreSemantic(streamCache.semanticIn, payload, "application/json; charset=utf-8")
+ 		}
+ 	}

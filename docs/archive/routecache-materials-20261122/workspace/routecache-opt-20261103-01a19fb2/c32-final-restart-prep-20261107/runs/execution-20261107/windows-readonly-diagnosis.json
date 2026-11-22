@@ -1,0 +1,144 @@
+{
+  "schema": "routecache-restart-windows-readonly-diagnosis-v1",
+  "at_utc": "2026-11-07T02:37:54.021271+00:00",
+  "status": "NO_CONCRETE_EXTERNAL_CAUSE_PROVEN",
+  "group_nonce": "8afe815050d24c739fea115df1f4bdc7",
+  "closed_group": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\execution-20261107\\FAILED-GROUP-CLOSURE.json",
+    "bytes": 16902,
+    "sha256": "b6fde6bfe22a293305214787f2984ab0ff0c1dfedc502eebfd03d1dd1904ae05"
+  },
+  "postrun_fixed_window_log_query": {
+    "queried_at_utc": "2026-11-07T02:37:53.3534683Z",
+    "from_utc": "2026-11-07T02:28:40.0000000Z",
+    "through_utc": "2026-11-07T02:33:00.5226020Z",
+    "channels": [
+      {
+        "status": "NO_MATCHING_EVENTS",
+        "error": "No events were found that match the specified selection criteria.",
+        "LogName": "Microsoft-Windows-UAC/Operational",
+        "error_id": "NoMatchingEventsFound,Microsoft.PowerShell.Commands.GetWinEventCommand",
+        "events": []
+      },
+      {
+        "status": "NO_MATCHING_EVENTS",
+        "error": "No events were found that match the specified selection criteria.",
+        "LogName": "Microsoft-Windows-Shell-Core/Operational",
+        "error_id": "NoMatchingEventsFound,Microsoft.PowerShell.Commands.GetWinEventCommand",
+        "events": []
+      },
+      {
+        "status": "NO_MATCHING_EVENTS",
+        "error": "No events were found that match the specified selection criteria.",
+        "LogName": "Microsoft-Windows-Winlogon/Operational",
+        "error_id": "NoMatchingEventsFound,Microsoft.PowerShell.Commands.GetWinEventCommand",
+        "events": []
+      },
+      {
+        "status": "NO_MATCHING_EVENTS",
+        "error": "No events were found that match the specified selection criteria.",
+        "LogName": "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+        "error_id": "NoMatchingEventsFound,Microsoft.PowerShell.Commands.GetWinEventCommand",
+        "events": []
+      },
+      {
+        "status": "NO_MATCHING_EVENTS",
+        "error": "No events were found that match the specified selection criteria.",
+        "LogName": "System",
+        "error_id": "NoMatchingEventsFound,Microsoft.PowerShell.Commands.GetWinEventCommand",
+        "events": []
+      },
+      {
+        "status": "NO_MATCHING_EVENTS",
+        "error": "No events were found that match the specified selection criteria.",
+        "LogName": "Application",
+        "error_id": "NoMatchingEventsFound,Microsoft.PowerShell.Commands.GetWinEventCommand",
+        "events": []
+      }
+    ],
+    "Appinfo": [
+      {
+        "Name": "Appinfo",
+        "State": "Running",
+        "ProcessId": 7624,
+        "StartName": "LocalSystem"
+      }
+    ],
+    "old_UAC": [
+      {
+        "Provider": "Microsoft-Windows-UAC",
+        "TimeCreated": "2026-10-28T05:21:53.6303605Z",
+        "Message": "在创建子进程期间，此进程无法处理 ERROR_ELEVATION_REQUIRED。",
+        "Id": 1
+      },
+      {
+        "Provider": "Microsoft-Windows-UAC",
+        "TimeCreated": "2026-10-27T04:03:35.7546673Z",
+        "Message": "在创建子进程期间，此进程无法处理 ERROR_ELEVATION_REQUIRED。",
+        "Id": 1
+      }
+    ]
+  },
+  "query_scope": {
+    "UAC_ShellCore_Winlogon_LocalSessionManager": "all levels",
+    "System_Application": "critical,error,warning only",
+    "fixed_utc_start": "2026-11-07T02:28:40Z",
+    "fixed_utc_end": "2026-11-07T02:33:00.522602Z"
+  },
+  "prior_during_pending_observations": {
+    "source": "This auditor read-only tools while root reported the request pending, before work180 expired",
+    "exact_query_wall_timestamp": "NOT_CAPTURED",
+    "Appinfo": {
+      "State": "Running",
+      "ProcessId": 7624,
+      "StartName": "LocalSystem"
+    },
+    "entry": {
+      "pid": 50428,
+      "session_id": 3
+    },
+    "explorer": {
+      "pid": 41872,
+      "session_id": 3
+    },
+    "consent_and_LogonUI_observed": false,
+    "session_query": {
+      "api": "WTSEnumerateSessionsW",
+      "ok": true,
+      "winerror": 0,
+      "sessions": [
+        {
+          "session_id": 0,
+          "station": "Services",
+          "state": 4,
+          "state_name": "Disconnected"
+        },
+        {
+          "session_id": 3,
+          "station": "Console",
+          "state": 0,
+          "state_name": "Active"
+        }
+      ],
+      "session_changes": 0
+    }
+  },
+  "historical_UAC_is_not_this_group": true,
+  "causal_limits": [
+    "No matching events does not prove UAC cancellation, rejection or successful process creation",
+    "The two ERROR_ELEVATION_REQUIRED events are dated2026-10-27/28 and cannot explain this2026-11-07 request",
+    "Appinfo Running and Console Active do not prove ShellExecuteEx will complete",
+    "COM/NOASYNC repair remained present; repeated timeout does not identify an external cause or validate bypassing UAC",
+    "Both OS request cancellation histories and original admin HANDLE/PID/exit remain UNKNOWN"
+  ],
+  "operations": {
+    "second_RunAs": 0,
+    "session_switches_or_closes": 0,
+    "service_changes": 0,
+    "registry_changes": 0,
+    "ACL_changes": 0,
+    "debug_or_suspend": 0,
+    "business_API_calls": 0,
+    "canonical_writes": 0
+  }
+}

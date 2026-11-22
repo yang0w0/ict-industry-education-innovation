@@ -1,0 +1,64 @@
+--- sched_audit_v2.py
++++ s04_audit.py
+@@ -4,6 +4,8 @@
+ from collections import Counter, defaultdict
+ from fractions import Fraction
+ from pathlib import Path
++
++from mechanism_controller_v2 import wire_target
+
+
+ def rows(path):
+@@ -28,6 +30,7 @@
+
+ def stream_facts(raw):
+     times, text, usage, stop, done, diagnostics = [], [], [], 0, 0, 0
++    diagnostic = None
+     for response in raw.get("responses", []):
+         for packet in response.get("packets", []):
+             value = packet["value"]
+@@ -39,7 +42,9 @@
+             value = json.loads(value)
+             if "error" in value:
+                 raise ValueError("wire_error")
+-            diagnostics += int("mock_diagnostic" in value)
++            if "mock_diagnostic" in value:
++                diagnostics += 1
++                diagnostic = value["mock_diagnostic"]
+             if "usage" in value:
+                 usage.append(value["usage"]["completion_tokens"])
+             for choice in value.get("choices", []):
+@@ -55,9 +60,12 @@
+                     if choice["finish_reason"] != "stop":
+                         raise ValueError("finish_reason")
+                     stop += 1
+-    if done != 1 or stop != 1 or usage != [128] or not text or diagnostics:
+-        raise ValueError("incomplete_output128_or_diagnostic_ON")
+-    return {"ttft_ns": times[0] - raw["start_perf_ns"], "ttft_ms": (times[0] - raw["start_perf_ns"]) / 1e6,
++    if done != 1 or stop != 1 or usage != [128] or not text or diagnostics != 1:
++        raise ValueError("incomplete_output128_or_missing_ON_diagnostic")
++    target = wire_target({"diagnostic": diagnostic, "diagnostic_events": diagnostics, "parse_errors": [], "done": done, "stop": stop, "units": usage[0], "content_events": len(times)}, True)
++    if not target["valid"]:
++        raise ValueError("invalid_ON_measured_work_unit_target")
++    return {"wire_target": target, "ttft_ns": times[0] - raw["start_perf_ns"], "ttft_ms": (times[0] - raw["start_perf_ns"]) / 1e6,
+             "tpot_work_unit_ms": (times[-1] - times[0]) / 1e6 / 127,
+             "block_interval_ms": (times[-1] - times[0]) / 1e6 / (len(times) - 1) if len(times) > 1 else None,
+             "content_events": len(times), "content": "".join(text)}
+@@ -150,7 +158,7 @@
+             headers = {k.lower(): v for k, v in trace["response_headers"].items()}
+             rid, backend = headers["x-request-id"], headers["x-backend-id"]
+             record.update(actual_RID=rid, backend=backend)
+-            if rid in actual_rids or trace.get("response_status_code") != 200 or headers.get("x-cache-status") != "DISABLED" or headers.get("x-cache-layer", "").upper() in ("L1", "L2", "L3") or "x-mock-stage-timing" in headers:
++            if rid in actual_rids or trace.get("response_status_code") != 200 or headers.get("x-cache-status") != "DISABLED" or headers.get("x-cache-layer", "").upper() in ("L1", "L2", "L3") or not headers.get("x-mock-stage-timing"):
+                 raise ValueError("RID_HTTP_cache_or_diagnostic_header")
+             actual_rids.add(rid)
+             stages = origins.get(rid, [])
+@@ -160,6 +168,8 @@
+             if origin.get("status") != "completed" or origin.get("backend_id") != backend or origin.get("output_work_units") != 128 or origin.get("output_unit") != "mock_output_work_unit" or origin.get("batch_profile") != "legacy":
+                 raise ValueError("origin_completion_assignment_units_or_profile")
+             facts = stream_facts(wire)
++            if abs(facts["wire_target"]["DMS"] - origin["decode_wall_ms"] / 128) > 1e-9:
++                raise ValueError("ON_wire_target_origin_D_N_mismatch")
+             if not facts["content"].startswith("[mock:" + backend + "]"):
+                 raise ValueError("response_backend_marker")
+             ttft_difference = verify_echo_ttft(facts, payload, measured["metrics"]["time_to_first_token"]["value"])

@@ -1,0 +1,78 @@
+{
+  "binary_sha256": "d2b3c78d76672aafc1d6ec269733619a037eb87bd436014b8d90d3993bbae1db",
+  "runner_sha256": "d977c17e6a7bd8fa454a6d3a5169a57288ef130a902e9acc06833c939256c306",
+  "helper_sha256": "fc2e4b0fec12ea74f8d3315c4e332e1174d35b612e15060602c486e2496528dd",
+  "qdrant_sha256": "2a19ab4fa3d127a320f5231e86228174c793d193e0d2ff1507079e3b50a65979",
+  "cases": [
+    {
+      "name": "enforce-equivalent",
+      "decision": "equivalent",
+      "mode": "enforce",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现在要把同一长度登记到毫米栏。请只答：换算结果为 N 毫米。",
+      "expect_hit": true,
+      "require_judge": true
+    },
+    {
+      "name": "enforce-different",
+      "decision": "different",
+      "mode": "enforce",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现在要把同一长度登记到毫米栏。请只答：换算结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": true
+    },
+    {
+      "name": "enforce-unknown",
+      "decision": "unknown",
+      "mode": "enforce",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现在要把同一长度登记到毫米栏。请只答：换算结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": true
+    },
+    {
+      "name": "shadow-equivalent",
+      "decision": "equivalent",
+      "mode": "shadow",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现在要把同一长度登记到毫米栏。请只答：换算结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": false
+    },
+    {
+      "name": "number-conflict",
+      "decision": "equivalent",
+      "mode": "enforce",
+      "query": "把1242厘米换成毫米。请只答：换算结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": false
+    },
+    {
+      "name": "unit-conflict",
+      "decision": "equivalent",
+      "mode": "enforce",
+      "query": "把1241厘米换成米。请只答：换算结果为 N 米。",
+      "expect_hit": false,
+      "require_judge": false
+    },
+    {
+      "name": "target-conflict",
+      "decision": "equivalent",
+      "mode": "enforce",
+      "query": "把1241厘米换成毫米并说明主要步骤。请只答：换算结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": false
+    },
+    {
+      "name": "format-conflict",
+      "decision": "equivalent",
+      "mode": "enforce",
+      "query": "把1241厘米换成毫米。请只答：结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": false
+    }
+  ],
+  "cores": [
+    "staged"
+  ],
+  "stream": true,
+  "independent_gt": "1241 * 10 = 12410",
+  "boundary": "Mock decisions exercise actual replay/control paths, not real semantic accuracy; fresh native collections only"
+}

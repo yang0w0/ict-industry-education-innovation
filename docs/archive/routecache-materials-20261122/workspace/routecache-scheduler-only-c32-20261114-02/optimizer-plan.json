@@ -1,0 +1,38 @@
+{
+  "status": "PROPOSED_NOT_IMPLEMENTED",
+  "severity": "Blocks decode-guard enhancement; base weighted-cost routing remains active",
+  "confirmed_blockers": [
+    {
+      "item": "four candidates rejected by two-candidate-only gate",
+      "source": "internal/routing/decode_guard.go:277-279",
+      "evidence": "640/640 evaluation decisions skipped"
+    },
+    {
+      "item": "no admissible completed-generation timing observations",
+      "source": "internal/api/decode_guard.go:36-40",
+      "evidence": "960/960 business observations excluded; exact unavailable-versus-unit-mismatch subcause not yet split"
+    }
+  ],
+  "additional_source_based_risk": {
+    "item": "fixed training/calibration with finite sample age cannot sustain a long-running adaptive guard",
+    "evidence": [
+      "docs/interfaces/routing.md:86-92: training0-10s, calibration10-20s, no training after20s",
+      "internal/routing/decode_guard.go:182-185: oldest fit/cal observation older than configured60000ms is rejected"
+    ],
+    "scope": "Conditional prediction after the two existing blockers are repaired, not a newly measured long-window failure"
+  },
+  "execution_order": [
+    "M13/M11/M7 unit- and provenance-preserving completed-generation timing adapters; accepted observation coverage visible",
+    "M7 general-N candidate comparison with valid same-node/cell predictions, original hard eligibility/atomic reservation and calibrated multi-candidate selection errors; no arbitrary candidate truncation",
+    "New bounded rolling fit/calibration version for production-style continuous operation; retain frozen DG22 experiment for reproducibility",
+    "Resource-group-aware estimated remaining-work/first-content/completion-time decision; account for sibling replicas sharing a GPU using declared metadata",
+    "Validate equal-capacity no-regression, heterogeneous-capacity/skew/burst/mixed-output and sustained600s cases with same frozen RR and scheduler conditions"
+  ],
+  "invariants": [
+    "Unknown timing remains unknown; client TPOT is not substituted for backend decode target",
+    "Valid evaluations need not redirect on homogeneous balanced traffic",
+    "Repair enables evaluation; improvement magnitude still requires measurement"
+  ],
+  "production_changes": 0,
+  "native_runs": 0
+}

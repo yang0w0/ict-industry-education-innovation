@@ -1,0 +1,423 @@
+{
+  "reviewed_at_utc": "2026-11-12T09:34:47.726310+00:00",
+  "all_checks_pass": true,
+  "scope": "Independent raw/native/full-payload recount for three arms; judge event log and status reconciliation; closure/config/source/bank checks; no production or raw result changes",
+  "checks": {
+    "baseline": {
+      "raw_native_unique_one_to_one": true,
+      "unique_sessions_contiguous_prefix": true,
+      "full_payload_matches_frozen_input": true,
+      "strict_5050_with_odd_tail": true,
+      "all_success": true,
+      "no_wrong_reuse": true,
+      "summary_counts_match": true,
+      "summary_paths_match": true,
+      "peak_at_most64": true,
+      "receipt_complete_exit0": true,
+      "Mock_drained": true,
+      "baseline_no_reuse": true,
+      "closed_aiperf-closed.json": true,
+      "closed_instance\\closed.json": true,
+      "closed_mock-1-closed.json": true,
+      "closed_mock-2-closed.json": true,
+      "closed_mock-3-closed.json": true,
+      "closed_mock-4-closed.json": true
+    },
+    "gateway_off": {
+      "raw_native_unique_one_to_one": true,
+      "unique_sessions_contiguous_prefix": true,
+      "full_payload_matches_frozen_input": true,
+      "strict_5050_with_odd_tail": true,
+      "all_success": true,
+      "no_wrong_reuse": true,
+      "summary_counts_match": true,
+      "summary_paths_match": true,
+      "peak_at_most64": true,
+      "receipt_complete_exit0": true,
+      "Mock_drained": true,
+      "L3_lookup_count_matches_raw": true,
+      "L3_hit_count_matches_headers": true,
+      "cache_count_matches_raw": true,
+      "readonly_no_stores_or_promotions": true,
+      "shadow_enabled_matches_arm": true,
+      "closed_aiperf-closed.json": true,
+      "closed_instance\\closed.json": true,
+      "closed_mock-1-closed.json": true,
+      "closed_mock-2-closed.json": true,
+      "closed_mock-3-closed.json": true,
+      "closed_mock-4-closed.json": true
+    },
+    "gateway_on": {
+      "raw_native_unique_one_to_one": true,
+      "unique_sessions_contiguous_prefix": true,
+      "full_payload_matches_frozen_input": true,
+      "strict_5050_with_odd_tail": true,
+      "all_success": true,
+      "no_wrong_reuse": true,
+      "summary_counts_match": true,
+      "summary_paths_match": true,
+      "peak_at_most64": true,
+      "receipt_complete_exit0": true,
+      "Mock_drained": true,
+      "L3_lookup_count_matches_raw": true,
+      "L3_hit_count_matches_headers": true,
+      "cache_count_matches_raw": true,
+      "readonly_no_stores_or_promotions": true,
+      "shadow_enabled_matches_arm": true,
+      "closed_aiperf-closed.json": true,
+      "closed_instance\\closed.json": true,
+      "closed_mock-1-closed.json": true,
+      "closed_mock-2-closed.json": true,
+      "closed_mock-3-closed.json": true,
+      "closed_mock-4-closed.json": true
+    },
+    "judge": {
+      "script_sha_frozen": true,
+      "closed_receipt_PASS": true,
+      "log_sha_matches_receipt": true,
+      "unique_contiguous_arrival_sequence": true,
+      "cyclic_decision_delays_match": true,
+      "received_completed_count_match_log": true,
+      "decision_counters_match_log": true,
+      "no_invalid_audit_or_handler_errors": true,
+      "hash_only_private_triplet_log": true,
+      "judge_questions_in_dispatched_on_inputs": true,
+      "received_at_most_reserved": true,
+      "write_error_counter_matches_log": true,
+      "all_judge_and_shadow_inflight_drained": true,
+      "M8_equivalent_at_most_sent_equivalent": true,
+      "M8_different_at_most_sent_different": true,
+      "baseline_zero_judge_requests": true,
+      "gateway_off_zero_judge_requests": true
+    },
+    "final": {
+      "execution_PASS": true,
+      "summary_PASS": true,
+      "eighteen_arm_processes_exit0_no_force": true,
+      "four_dependencies_closed_no_force": true,
+      "judge_exit0": true,
+      "source_snapshot_unchanged": true,
+      "preserved_files_unchanged": true,
+      "bank_fingerprint_unchanged": true,
+      "binary_unchanged": true,
+      "sleep_inhibition_released": true,
+      "identical_frozen_off_on_input_and_labels": true,
+      "gateway_actual_configs_only_differ_enabled": true,
+      "both_gateway_cores_legacy": true,
+      "original_cache_outcomes_same_shared_prefix": true,
+      "expected_binary_sha": true
+    }
+  },
+  "arms": {
+    "baseline": {
+      "requests": 1210,
+      "cohorts": {
+        "NEW": 605,
+        "REPEAT": 605
+      },
+      "correct_l3_hits": 0,
+      "positive_correct_hit_rate": 0.0,
+      "overall_correct_hit_rate": 0.0,
+      "wrong_reuse": 0,
+      "errors": 0,
+      "paths": {
+        "DISABLED/None": 1210
+      },
+      "application_peak": 64,
+      "L3_delta": null,
+      "reuse_shadow": null
+    },
+    "gateway_off": {
+      "requests": 1512,
+      "cohorts": {
+        "REPEAT": 756,
+        "NEW": 756
+      },
+      "correct_l3_hits": 0,
+      "positive_correct_hit_rate": 0.0,
+      "overall_correct_hit_rate": 0.0,
+      "wrong_reuse": 0,
+      "errors": 0,
+      "paths": {
+        "MISS/None": 1512
+      },
+      "application_peak": 64,
+      "L3_delta": {
+        "lookups": 1512,
+        "hits": 0,
+        "failures": 0,
+        "timeouts": 0,
+        "rejections": {
+          "dependency_error": 0,
+          "fence_conflict": 0,
+          "low_margin": 0,
+          "low_score": 0,
+          "missing_slot": 756,
+          "negation_conflict": 0,
+          "no_candidates": 0,
+          "slot_conflict": 756,
+          "stage1_no_fence_entries": 0,
+          "stage1_no_key_overlap": 0,
+          "target_mismatch": 0,
+          "timeout": 0
+        }
+      },
+      "reuse_shadow": null
+    },
+    "gateway_on": {
+      "requests": 1506,
+      "cohorts": {
+        "NEW": 753,
+        "REPEAT": 753
+      },
+      "correct_l3_hits": 0,
+      "positive_correct_hit_rate": 0.0,
+      "overall_correct_hit_rate": 0.0,
+      "wrong_reuse": 0,
+      "errors": 0,
+      "paths": {
+        "MISS/None": 1506
+      },
+      "application_peak": 64,
+      "L3_delta": {
+        "lookups": 1506,
+        "hits": 0,
+        "failures": 0,
+        "timeouts": 0,
+        "rejections": {
+          "dependency_error": 0,
+          "fence_conflict": 0,
+          "low_margin": 0,
+          "low_score": 0,
+          "missing_slot": 753,
+          "negation_conflict": 0,
+          "no_candidates": 0,
+          "slot_conflict": 753,
+          "stage1_no_fence_entries": 0,
+          "stage1_no_key_overlap": 0,
+          "target_mismatch": 0,
+          "timeout": 0
+        }
+      },
+      "reuse_shadow": {
+        "enabled": true,
+        "closed": false,
+        "active": 0,
+        "evaluated": 512,
+        "compatible": 0,
+        "incompatible": 9873,
+        "unproved": 367,
+        "candidates": 99,
+        "calls_reserved": 99,
+        "equivalent": 33,
+        "different": 33,
+        "unknown": 33,
+        "busy_skipped": 241,
+        "budget_skipped": 0,
+        "canceled": 0,
+        "context_rejected": 0,
+        "no_candidates": 442,
+        "unsupported_answer": 0,
+        "errors": 0,
+        "latency_samples": 64,
+        "latency_p95_ms": 126
+      }
+    }
+  },
+  "judge": {
+    "received": 99,
+    "valid": 99,
+    "decisions": {
+      "equivalent": 33,
+      "different": 33,
+      "unknown": 33
+    },
+    "sent_decisions": {
+      "equivalent": 33,
+      "different": 33,
+      "unknown": 33
+    },
+    "actual_on_requests": 99,
+    "calls_reserved": 99,
+    "mock_judge_reached": true,
+    "M8_counts": {
+      "enabled": true,
+      "closed": false,
+      "active": 0,
+      "evaluated": 512,
+      "compatible": 0,
+      "incompatible": 9873,
+      "unproved": 367,
+      "candidates": 99,
+      "calls_reserved": 99,
+      "equivalent": 33,
+      "different": 33,
+      "unknown": 33,
+      "busy_skipped": 241,
+      "budget_skipped": 0,
+      "canceled": 0,
+      "context_rejected": 0,
+      "no_candidates": 442,
+      "unsupported_answer": 0,
+      "errors": 0,
+      "latency_samples": 64,
+      "latency_p95_ms": 126
+    },
+    "write_errors": 0,
+    "unique_current_question_hashes": 70,
+    "unique_judged_question_rate_of_REPEAT": 0.09296148738379814
+  },
+  "shared_off_on_sessions": 1506,
+  "process_closures": {
+    "off\\baseline\\aiperf-closed.json": {
+      "pid": 45892,
+      "forced": false,
+      "exit_code": 0
+    },
+    "off\\baseline\\instance\\closed.json": {
+      "pid": 52548,
+      "exit_code": 0,
+      "forced": false,
+      "interrupt_helper_exit": 0
+    },
+    "off\\baseline\\mock-1-closed.json": {
+      "pid": 20640,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "off\\baseline\\mock-2-closed.json": {
+      "pid": 49044,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "off\\baseline\\mock-3-closed.json": {
+      "pid": 52020,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "off\\baseline\\mock-4-closed.json": {
+      "pid": 59576,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "off\\gateway\\aiperf-closed.json": {
+      "pid": 5768,
+      "forced": false,
+      "exit_code": 0
+    },
+    "off\\gateway\\instance\\closed.json": {
+      "pid": 33252,
+      "exit_code": 0,
+      "forced": false,
+      "interrupt_helper_exit": 0
+    },
+    "off\\gateway\\mock-1-closed.json": {
+      "pid": 20648,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "off\\gateway\\mock-2-closed.json": {
+      "pid": 32880,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "off\\gateway\\mock-3-closed.json": {
+      "pid": 41612,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "off\\gateway\\mock-4-closed.json": {
+      "pid": 57260,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "on\\gateway\\aiperf-closed.json": {
+      "pid": 27632,
+      "forced": false,
+      "exit_code": 0
+    },
+    "on\\gateway\\instance\\closed.json": {
+      "pid": 7844,
+      "exit_code": 0,
+      "forced": false,
+      "interrupt_helper_exit": 0
+    },
+    "on\\gateway\\mock-1-closed.json": {
+      "pid": 23892,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "on\\gateway\\mock-2-closed.json": {
+      "pid": 54776,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "on\\gateway\\mock-3-closed.json": {
+      "pid": 52604,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "on\\gateway\\mock-4-closed.json": {
+      "pid": 24456,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "qdrant-closed.json": {
+      "pid": 59084,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 3221225786
+    },
+    "embedding-closed.json": {
+      "pid": 55336,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 3221225786
+    },
+    "reranker-closed.json": {
+      "pid": 34508,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 3221225786
+    },
+    "judge-closed.json": {
+      "pid": 53936,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    }
+  },
+  "evidence_sha256": {
+    "PROTOCOL.json": "7406c85c03c158b83b63e485b0da23960225ae162e41baf843f106a7813ee285",
+    "summary.json": "4c17e856f4ca55ee4e3054522036cc357fda9928e56b76adaceeef28a2782cf3",
+    "execution.json": "25eaa6004edfff1e291cda0ef233548429d3eb54feabc585def7963c913379d9",
+    "mock_judge.py": "43d3fb6ab7e552518d77f2c87c2755b0e0d5d1bea8c6e1d5405b1a3fe689c5a7",
+    "judge\\closed.json": "acccb2b3d69d5e274ac9f4ea889f6abcf3ae1cad2f9b2f528baaf6d7409a6cf6",
+    "judge\\requests.jsonl": "196ff643f78cbd3b4359fc9e39c41bd7629070d24f931471302b39168532ba63"
+  },
+  "limitations": [
+    "Mock decisions depend on arrival order, not meaning or GT. No real judge accuracy, prompt-injection resistance, or production replay benefit is established.",
+    "Zero judge requests, if observed, means the measured workload did not reach the judge; it is not evidence of semantic correctness.",
+    "CallsReserved is a reservation upper bound, not actual HTTP requests. M8 Unknown includes model Unknown and dependency/cancellation errors. Counters overlap.",
+    "Both gateway arms use legacy. These results cannot directly establish gains relative to prior staged measurements.",
+    "Single sequential run with shared dependency warm state and different balanced-length prefixes; no confidence interval or long-term causal claim.",
+    "Judge sent_success means response write success, not proof the caller accepted the opinion.",
+    "Real model performance and formal B24 remain NOT_RUN."
+  ],
+  "notes": [
+    "The on-arm M8 latency snapshot covers the last 64 bounded samples out of 512 evaluated tasks; its 126ms P95 is not the P95 of all 512 tasks.",
+    "512 evaluated tasks plus 241 busy skips equal 753 REPEAT requests in this measured prefix; candidate-level incompatible/unproved counters are a different unit."
+  ]
+}

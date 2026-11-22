@@ -1,0 +1,644 @@
+{
+  "status": "BOUNDED_INDEPENDENT_REVIEW_COMPLETE",
+  "scope": "本轮新C32独立数据/可比性审查；非性能因子晋级或正式验收",
+  "blocking": [
+    {
+      "id": "B1_SINGLE_ORDER_CAUSAL_ATTRIBUTION",
+      "scope": "只阻断观测开关收益/开销归因，不阻断本诊断数据",
+      "finding": "G0→G1单序列P99差19.373%同时更换运行时刻和observer状态，无法分离顺序/冷态/主机扰动与观测扰动。原findings已保留此限制，不能被后续摘要删掉。",
+      "evidence": [
+        {
+          "file": "findings.json",
+          "pointer": "/diagnostic_comparisons/phaseON_vs_phaseOFF_single_order"
+        },
+        {
+          "file": "request.json",
+          "pointer": "/order"
+        }
+      ]
+    },
+    {
+      "id": "B2_TIME_HORIZON_NOT_FORMAL_SCORE",
+      "scope": "只阻断正式达标或长窗瓶颈外推",
+      "finding": "60s n675首32占4.7407%，D480首32占6.6667%；正式600s若n>3200时首32占比<1%，分位权重不同。正式n/同期D及同拓扑长窗未测，不能推断首波一定控制600s P99，也不能剔除首批或延长至PASS。",
+      "evidence": [
+        {
+          "file": "request.json",
+          "pointer": "/dispatch_seconds"
+        },
+        {
+          "file": "workspace/routecache-parallel-20261113\\TTFT-P99-首轮三方裁定.md",
+          "lines": "20-22"
+        }
+      ]
+    }
+  ],
+  "nonblocking": [
+    {
+      "id": "N1_AFTER32_NOT_STEADY",
+      "finding": "G0 seq53/59/65/67/71虽序号>32，但实际在4.400/4.453/4.526/4.548/4.601s派发，属于很早的后续批次；仅可叫after32，缺乏稳态判据。findings写including after32本身准确，不能再改述为稳态重现。",
+      "evidence": [
+        {
+          "raw_line": 44,
+          "sequence": 59,
+          "id": "req_1794655418804_65_239cc255",
+          "dispatch_relative_s": 4.4531512,
+          "TTFT_ms": 467.9811
+        },
+        {
+          "raw_line": 45,
+          "sequence": 53,
+          "id": "req_1794655418735_58_f694bc10",
+          "dispatch_relative_s": 4.3998474,
+          "TTFT_ms": 521.5736
+        },
+        {
+          "raw_line": 46,
+          "sequence": 67,
+          "id": "req_1794655418902_72_63e3a5a5",
+          "dispatch_relative_s": 4.5484061,
+          "TTFT_ms": 411.1199
+        },
+        {
+          "raw_line": 47,
+          "sequence": 65,
+          "id": "req_1794655418893_70_d3a3ce07",
+          "dispatch_relative_s": 4.5261348,
+          "TTFT_ms": 433.8028
+        },
+        {
+          "raw_line": 49,
+          "sequence": 71,
+          "id": "req_1794655418952_76_4a1ab021",
+          "dispatch_relative_s": 4.6014179,
+          "TTFT_ms": 402.7605
+        }
+      ]
+    },
+    {
+      "id": "N2_DEPENDENCY_UNIT_LABEL",
+      "finding": "G1-request-phases.json的dependencies仍用caller_ns/work_ns等键，但analyze.py先用ns()转换为ms；例如seq5 embedding caller_ns=81.5002实际为ms。原始event时间和本评审raw指标未错，但机器消费此分析JSON会有1e6倍单位歧义，需改键为_ms或明确schema单位。",
+      "evidence": [
+        {
+          "line": 12,
+          "text": "def ns(v):return v/1e6 if isinstance(v,(int,float)) else None"
+        },
+        {
+          "line": 44,
+          "text": "  observed=any((o.get(stage) or {}).get('caller_ns') is not None for stage in ['embedding','vector','rerank'])"
+        },
+        {
+          "line": 45,
+          "text": "  row=dict(sequence=v['sequence'],request_id=v['actual_request_id'],TTFT_ms=v['TTFT_ms'],reused=v['reused'],cohort=v['cohort'],semantic_reason=z.get('semantic_reason'),selected_outcome=z.get('request_execution_selected_outcome'),normal_phase_present=observed,lookup_ms=delta(end,start),rerank_mode=(o.get('rerank') or {}).get('mode'),dependencies={stage:{k:ns((o.get(stage) or {}).get(k)) for k in ['caller_ns','gate_wait_ns','shared_wait_ns','work_ns']} for stage in ['embedding','vector','rerank']},upstream_first_visible_ms=point(go,'upstream_first_visible'),downstream_first_flush_return_ms=point(go,'downstream_first_visible_flush_return'),lookup_done_to_cache_write_return_ms=delta(point(go,'response_terminal'),end) if v['reused'] and go.get('response_terminal_kind')=='cache_response_write_return' else None,conn_wait_ms=z.get('conn_wait_ms') if z.get('conn_wait_observed') else None,dispatch_ms=z.get('gateway_dispatch_started_elapsed_ms'),accept_to_active_ms=ns(z.get('gateway_accept_to_active_ns')),active_to_handler_ms=ns(z.get('gateway_active_to_handler_ns')),engine_stages=v['stages'],observation=o)"
+        },
+        {
+          "line": 50,
+          "text": "  return dict(n=len(rs),TTFT_ms=metrics(v['TTFT_ms'] for v in rs),lookup_ms=metrics(v['lookup_ms'] for v in rs),cache_write_after_lookup_ms=metrics(v['lookup_done_to_cache_write_return_ms'] for v in rs),lookup_to_upstream_visible_ms=metrics(v['lookup_done_to_upstream_visible_ms'] for v in rs),upstream_to_flush_ms=metrics(v['upstream_visible_to_flush_ms'] for v in rs),conn_wait_ms=metrics(v['conn_wait_ms'] for v in rs),semantic_reasons=dict(collections.Counter(v['semantic_reason'] for v in rs)),rerank_modes=dict(collections.Counter(v['rerank_mode'] for v in rs)),dependencies={stage:{k:metrics(v['dependencies'][stage][k] for v in rs) for k in ['caller_ns','gate_wait_ns','shared_wait_ns','work_ns']} for stage in ['embedding','vector','rerank']})"
+        }
+      ],
+      "status": "CORRECTED_IN_SEPARATE_V2_ORIGINAL_RETAINED",
+      "v2_review": [
+        {
+          "old": "analysis.json",
+          "new": "analysis-v2.json",
+          "exact_expected_key_rename_only": false,
+          "additional_metadata": {
+            "schema_version": 2,
+            "corrects": "analysis.json derived dependencies were named *_ns while numeric values had already been converted to milliseconds; numbers and raw data unchanged",
+            "derived_dependency_units": "milliseconds; raw observation fields retain original nanoseconds"
+          },
+          "only_extra_differences_are_declared_metadata": true
+        },
+        {
+          "old": "D0-request-phases.json",
+          "new": "D0-request-phases-v2.json",
+          "exact_expected_key_rename_only": true
+        },
+        {
+          "old": "G0-request-phases.json",
+          "new": "G0-request-phases-v2.json",
+          "exact_expected_key_rename_only": true
+        },
+        {
+          "old": "G1-request-phases.json",
+          "new": "G1-request-phases-v2.json",
+          "exact_expected_key_rename_only": true
+        }
+      ],
+      "impact": "三个逐请求v2精确仅将已转换为ms的dependencies键从_ns改_ms；总analysis-v2在同样改名外另加schema_version/corrects/derived_dependency_units三项修正元数据，其余原数值、请求集合和raw observation纳秒字段完全不变。足以修正旧派生命名歧义，不改变本轮性能与因果结论。"
+    },
+    {
+      "id": "N3_PREPARED_STATE_STALE",
+      "finding": "request.json/state仍PREPARED_PENDING_NATIVE_WINDOW，result.json/status已PASS_C32_RAW_DIAGNOSIS；是请求单快照，不可当当前运行状态。",
+      "evidence": [
+        {
+          "file": "request.json",
+          "pointer": "/state"
+        },
+        {
+          "file": "result.json",
+          "pointer": "/status"
+        }
+      ]
+    },
+    {
+      "id": "N4_REPRESENTATIVENESS_AND_SPANS",
+      "finding": "phaseON首32 normal HIT只有2条，均mode=new；全部227 HIT中17 new、210 speculative，不能用n2概括启动分布，也不能把speculative caller的apply等待和直接RPC/service耗时混为一类。caller/shared_wait/work存在包含/重叠，禁止相加成精确关键路径。",
+      "evidence": [
+        {
+          "file": "findings.json",
+          "pointer": "/normal_HIT_phase_sample"
+        },
+        {
+          "file": "G1-request-phases.json",
+          "sequence": [
+            5,
+            7
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N5_AFFINITY_NOT_CPU_CAUSE",
+      "finding": "亲和快照中依赖均NOT_QUERYABLE/error87，只有shared-gpu为可观测2核；快照时点晚于最后G1业务接收，不能反推请求期CPU争用、超售或定时器唤醒原因。原findings已正确保留UNKNOWN。",
+      "evidence": [
+        {
+          "file": "G1-live-affinity-snapshot.json",
+          "pointer": "/processes"
+        }
+      ]
+    },
+    {
+      "id": "N6_SAME_HIT_COUNT_DIFFERENT_PATH_SET",
+      "finding": "独立raw复算G0/G1逐请求reused在seq5/9/13/69四处变化，尽管总数均227；首32命中G0/G1分别3/2。第一波派发跨度亦为11.911/20.008ms。相同配置/前缀不保证相同运行轨迹，必须按同请求来源分列，不能把19.37%差异直接作开销或收益。",
+      "evidence": [
+        {
+          "sequence": 5,
+          "G0": {
+            "raw_line": 16,
+            "id": "req_1794655414342_11_6d56b75a",
+            "reused": false,
+            "dispatch_relative_s": 0.0017222,
+            "TTFT_ms": 139.9902
+          },
+          "G1": {
+            "raw_line": 1,
+            "id": "req_1794655535970_7_03e5ae90",
+            "reused": true,
+            "dispatch_relative_s": 0.0036759,
+            "TTFT_ms": 180.6186
+          }
+        },
+        {
+          "sequence": 9,
+          "G0": {
+            "raw_line": 1,
+            "id": "req_1794655414346_15_de01e606",
+            "reused": true,
+            "dispatch_relative_s": 0.0032858,
+            "TTFT_ms": 206.3657
+          },
+          "G1": {
+            "raw_line": 34,
+            "id": "req_1794655535999_33_52499e9b",
+            "reused": false,
+            "dispatch_relative_s": 0.0066462,
+            "TTFT_ms": 298.2054
+          }
+        },
+        {
+          "sequence": 13,
+          "G0": {
+            "raw_line": 3,
+            "id": "req_1794655414347_18_d94d280d",
+            "reused": true,
+            "dispatch_relative_s": 0.0049242,
+            "TTFT_ms": 375.4022
+          },
+          "G1": {
+            "raw_line": 14,
+            "id": "req_1794655535977_14_54395402",
+            "reused": false,
+            "dispatch_relative_s": 0.0095574,
+            "TTFT_ms": 131.0649
+          }
+        },
+        {
+          "sequence": 69,
+          "G0": {
+            "raw_line": 82,
+            "id": "req_1794655418906_73_731da2ae",
+            "reused": false,
+            "dispatch_relative_s": 4.5608692,
+            "TTFT_ms": 205.3361
+          },
+          "G1": {
+            "raw_line": 47,
+            "id": "req_1794655540478_74_2cb44bb7",
+            "reused": true,
+            "dispatch_relative_s": 4.5118243,
+            "TTFT_ms": 156.644
+          }
+        }
+      ]
+    }
+  ],
+  "confirmed": [
+    {
+      "id": "C1_RAW_RECOMPUTATION",
+      "finding": "独立解析1830条原始SSE packets，从首/末非空delta内容及usage重算TTFT/等请求TPOT/RPS；三臂无记录值不一致。严格GT使用冻结labels，HIT227/227均REPEAT且完整单事件回放；回源均128个x/128工作单位，非语义答对证明。无HTTP/SSE/身份/完成或payload错误。",
+      "evidence": {
+        "file": "independent-recomputation.json",
+        "pointer": "/arms"
+      }
+    },
+    {
+      "id": "C2_CONCURRENCY_PRIMES_CLEANUP",
+      "finding": "独立start/end区间复算三臂client峰值均32；各4prime终态完整且不计业务。已存closure无forced、shared active0，final backend inflight/KV/pending均0，报告10端口释放及monitors_joined=true。未自行新绑定端口或查询live服务。",
+      "evidence": [
+        {
+          "file": "result.json",
+          "pointer": "/all_ports_free"
+        },
+        {
+          "file": "result.json",
+          "pointer": "/monitors_joined"
+        },
+        {
+          "file": "runs/{D0,G0,G1}/audit.json",
+          "pointer": "/closure"
+        }
+      ]
+    },
+    {
+      "id": "C3_PINS_AND_CONFIG",
+      "finding": "实际两二进制SHA匹配prepared，三份profile SHA一致；实际G0/G1配置唯一差异为/metrics/latency_phases/enabled。各臂payload去model后与冻结同sequence输入完全相同，无mock_input_units。G0/G1初库receipt相同、initial_map完全相同，分别独立runtime目录，1327文件原始哈希匹配/no-hardlinks为已存初态回执，不重新扫描数据库。",
+      "evidence": {
+        "file": "independent-recomputation.json",
+        "pointer": "/metadata"
+      }
+    },
+    {
+      "id": "C4_MANIFEST_AND_EXISTING_LIMITS",
+      "finding": "根evidence-manifest所有列出文件当前SHA匹配；findings关于无正式分数、阶段重叠、spec caller非服务、n2代表性不足及CPU未知的限制均得到支持。",
+      "evidence": [
+        {
+          "file": "evidence-manifest.json"
+        },
+        {
+          "file": "findings.json",
+          "pointer": "/limitations"
+        }
+      ]
+    },
+    {
+      "id": "C5_V2_DERIVED_UNIT_CORRECTION",
+      "finding": "三个逐请求v2精确仅将已转换为ms的dependencies键从_ns改_ms；总analysis-v2在同样改名外另加schema_version/corrects/derived_dependency_units三项修正元数据，其余原数值、请求集合和raw observation纳秒字段完全不变。足以修正旧派生命名歧义，不改变本轮性能与因果结论。",
+      "evidence": [
+        {
+          "old": "analysis.json",
+          "new": "analysis-v2.json",
+          "exact_expected_key_rename_only": false,
+          "additional_metadata": {
+            "schema_version": 2,
+            "corrects": "analysis.json derived dependencies were named *_ns while numeric values had already been converted to milliseconds; numbers and raw data unchanged",
+            "derived_dependency_units": "milliseconds; raw observation fields retain original nanoseconds"
+          },
+          "only_extra_differences_are_declared_metadata": true
+        },
+        {
+          "old": "D0-request-phases.json",
+          "new": "D0-request-phases-v2.json",
+          "exact_expected_key_rename_only": true
+        },
+        {
+          "old": "G0-request-phases.json",
+          "new": "G0-request-phases-v2.json",
+          "exact_expected_key_rename_only": true
+        },
+        {
+          "old": "G1-request-phases.json",
+          "new": "G1-request-phases-v2.json",
+          "exact_expected_key_rename_only": true
+        }
+      ]
+    }
+  ],
+  "unknown": [
+    "单次顺序差异来自observer、主机状态还是随机调度的比例未知；反序是归因的最小必要补证，不保证单个反序即可稳健认定。",
+    "phaseOFF当前慢HIT的embedding/rerank内部边界不可用；不能将G1不同请求时刻阶段回填G0 seq53–71。",
+    "真实service enqueue/eval与CPU因果未测；planned/actual wait证据只对该estimated模拟器与原计划窗口有效。",
+    "四逻辑端点/两estimated共享GPU、65536工程输入不同于历史两physical Mock/48K正式绑定；正式600s三对及真实GPU仍UNKNOWN/NOT_RUN。",
+    "初库完整哈希核对依赖封存回执及两个initial_map一致；本评审未读取完整bank或核验最终精确写入量。"
+  ],
+  "metrics": {
+    "D0": {
+      "n": 480,
+      "P99_ms": 316.0439519999997,
+      "equal_TPOT_ms": 32.37788746883202,
+      "origin_TPOT_ms": 32.37788746883202,
+      "RPS": 7.57991075912083,
+      "peak_client_inflight": 32,
+      "strict_GT_replays": 0,
+      "first32_P99_ms": 357.484577,
+      "after32_P99_ms": 135.268074,
+      "first32_dispatch_span_s": 0.0102425,
+      "last_prime_to_first_dispatch_ms": 11.8125,
+      "raw_sha256": "e4cd40afdbfc9461f4896f52cf522dafb12c08d772fee1568602aea14f8dd201"
+    },
+    "G0": {
+      "n": 675,
+      "P99_ms": 380.5747699999998,
+      "equal_TPOT_ms": 22.014599654709826,
+      "origin_TPOT_ms": 33.1693186761811,
+      "RPS": 10.912769839696066,
+      "peak_client_inflight": 32,
+      "strict_GT_replays": 227,
+      "first32_P99_ms": 404.48612,
+      "after32_P99_ms": 336.0528140000001,
+      "first32_dispatch_span_s": 0.0119113,
+      "last_prime_to_first_dispatch_ms": 5.0057,
+      "raw_sha256": "5532c36ca8b9f9882fb713b122f4099682fd7f6ff0719ab16791f42f43ea6697"
+    },
+    "G1": {
+      "n": 675,
+      "P99_ms": 306.84582800000004,
+      "equal_TPOT_ms": 21.899337720618256,
+      "origin_TPOT_ms": 32.9956539317351,
+      "RPS": 10.958417744875264,
+      "peak_client_inflight": 32,
+      "strict_GT_replays": 227,
+      "first32_P99_ms": 386.67978800000003,
+      "after32_P99_ms": 259.51594600000027,
+      "first32_dispatch_span_s": 0.0200079,
+      "last_prime_to_first_dispatch_ms": 16.237,
+      "raw_sha256": "fd94f3b9e411c4af7140a8118e95dd48779c9c88f25faa8bcdde262fe8be3e64"
+    }
+  },
+  "dispatch_relative_seconds": {
+    "G0": [
+      {
+        "raw_line": 44,
+        "sequence": 59,
+        "id": "req_1794655418804_65_239cc255",
+        "dispatch_relative_s": 4.4531512,
+        "TTFT_ms": 467.9811
+      },
+      {
+        "raw_line": 45,
+        "sequence": 53,
+        "id": "req_1794655418735_58_f694bc10",
+        "dispatch_relative_s": 4.3998474,
+        "TTFT_ms": 521.5736
+      },
+      {
+        "raw_line": 46,
+        "sequence": 67,
+        "id": "req_1794655418902_72_63e3a5a5",
+        "dispatch_relative_s": 4.5484061,
+        "TTFT_ms": 411.1199
+      },
+      {
+        "raw_line": 47,
+        "sequence": 65,
+        "id": "req_1794655418893_70_d3a3ce07",
+        "dispatch_relative_s": 4.5261348,
+        "TTFT_ms": 433.8028
+      },
+      {
+        "raw_line": 49,
+        "sequence": 71,
+        "id": "req_1794655418952_76_4a1ab021",
+        "dispatch_relative_s": 4.6014179,
+        "TTFT_ms": 402.7605
+      }
+    ],
+    "G1": [
+      {
+        "raw_line": 32,
+        "sequence": 53,
+        "id": "req_1794655540327_56_6855debe",
+        "dispatch_relative_s": 4.3618233,
+        "TTFT_ms": 85.947
+      },
+      {
+        "raw_line": 42,
+        "sequence": 59,
+        "id": "req_1794655540407_64_7a9fea70",
+        "dispatch_relative_s": 4.420423,
+        "TTFT_ms": 196.1195
+      },
+      {
+        "raw_line": 44,
+        "sequence": 65,
+        "id": "req_1794655540454_71_a7b65edb",
+        "dispatch_relative_s": 4.4654013,
+        "TTFT_ms": 179.3573
+      },
+      {
+        "raw_line": 45,
+        "sequence": 67,
+        "id": "req_1794655540470_73_04532307",
+        "dispatch_relative_s": 4.4867262,
+        "TTFT_ms": 158.484
+      },
+      {
+        "raw_line": 48,
+        "sequence": 71,
+        "id": "req_1794655540531_76_65206ce8",
+        "dispatch_relative_s": 4.5439653,
+        "TTFT_ms": 124.3228
+      }
+    ]
+  },
+  "input_and_state_checks": {
+    "G0_G1_initial_map_equal": true,
+    "same_initial_receipt": true,
+    "configs_different_only_observer": [
+      "/metrics/latency_phases/enabled"
+    ],
+    "manifest_mismatches": [],
+    "G1_affinity_snapshot_minus_last_business_end_s": 6.1397298,
+    "prime_actual_replica_mapping": {
+      "D0": [
+        "mock-1",
+        "mock-2",
+        "mock-3",
+        "mock-4"
+      ],
+      "G0": [
+        "mock-3",
+        "mock-3",
+        "mock-2",
+        "mock-1"
+      ],
+      "G1": [
+        "mock-1",
+        "mock-3",
+        "mock-4",
+        "mock-4"
+      ]
+    },
+    "prime_mapping_limit": "均保留4prime及原流程，但G的实际路由落点不同，不等于每端点各预热一次；不要求人为改prime来凑可比性，应作为独立初态/顺序敏感解释的一部分。"
+  },
+  "trace_completeness": {
+    "D0": {
+      "type_counts": {
+        "header": 1,
+        "iteration": 8308,
+        "footer": 1
+      },
+      "footer": [
+        {
+          "dropped": {
+            "gpu-0": 0,
+            "gpu-1": 0
+          },
+          "records": {
+            "gpu-0": 4136,
+            "gpu-1": 4172
+          },
+          "type": "footer"
+        }
+      ]
+    },
+    "G0": {
+      "type_counts": {
+        "header": 1,
+        "iteration": 7894,
+        "footer": 1
+      },
+      "footer": [
+        {
+          "dropped": {
+            "gpu-0": 0,
+            "gpu-1": 0
+          },
+          "records": {
+            "gpu-0": 3943,
+            "gpu-1": 3951
+          },
+          "type": "footer"
+        }
+      ]
+    },
+    "G1": {
+      "type_counts": {
+        "header": 1,
+        "iteration": 7885,
+        "footer": 1
+      },
+      "footer": [
+        {
+          "dropped": {
+            "gpu-0": 0,
+            "gpu-1": 0
+          },
+          "records": {
+            "gpu-0": 3810,
+            "gpu-1": 4075
+          },
+          "type": "footer"
+        }
+      ]
+    }
+  },
+  "short_window_target_status": {
+    "D0_G0": "短窗工程全请求TTFT P9940%目标NOT_MET，等均TPOT30%目标MET；不是正式验收。",
+    "G1": "同序列观测ON诊断，19.37%仅描述相对G0差值，不是优化收益或开销资格。",
+    "formal": "formal_pairs=0；600s同拓扑/当期D绑定未运行。",
+    "horizon_arithmetic": "32/675=4.7407%；32/480=6.6667%；若600s实际n>3200则32/n<1%，但本批不能预测正式n或P99。"
+  },
+  "unique_minimum_supplement": {
+    "action": "若要回答观测开关归因，唯一最小新增实测为预注册一对G1(ON)→G0(OFF)反序，保持同binary/profile/输入/初库/四prime/预算/所有首批/追踪及原护栏，保留完整raw；本评审不执行，不为追PASS追加。",
+    "purpose": "与已有OFF→ON对照方向性，区分顺序敏感和稳定观察扰动；若两方向不一致，保留UNKNOWN，不合池宣称收益。",
+    "long_window_gate": "正式长窗须先明确冻结实际拓扑/构建/输入/原600s三对合同与授权，资源/关闭/正确性及计时资格齐备，再按原预注册窗口运行；不得由本短窗排序直接改合同、删首批或延长到PASS。"
+  },
+  "validation": {
+    "raw_requests_independently_recomputed": 1830,
+    "Go_HTTP_services_load_source_edits_new_agents": 0,
+    "filesystem_writes": "review-critical only",
+    "formal_pairs": 0,
+    "real_GPU": "NOT_RUN",
+    "v2_unit_key_projection": "PASS: three request files exact rename; analysis exact rename plus three declared correction metadata fields"
+  },
+  "outcome_set_comparison": {
+    "same_prefix_n": 675,
+    "G0_replays": 227,
+    "G1_replays": 227,
+    "changed_reused_n": 4,
+    "changed_rows": [
+      {
+        "sequence": 5,
+        "G0": {
+          "raw_line": 16,
+          "id": "req_1794655414342_11_6d56b75a",
+          "reused": false,
+          "dispatch_relative_s": 0.0017222,
+          "TTFT_ms": 139.9902
+        },
+        "G1": {
+          "raw_line": 1,
+          "id": "req_1794655535970_7_03e5ae90",
+          "reused": true,
+          "dispatch_relative_s": 0.0036759,
+          "TTFT_ms": 180.6186
+        }
+      },
+      {
+        "sequence": 9,
+        "G0": {
+          "raw_line": 1,
+          "id": "req_1794655414346_15_de01e606",
+          "reused": true,
+          "dispatch_relative_s": 0.0032858,
+          "TTFT_ms": 206.3657
+        },
+        "G1": {
+          "raw_line": 34,
+          "id": "req_1794655535999_33_52499e9b",
+          "reused": false,
+          "dispatch_relative_s": 0.0066462,
+          "TTFT_ms": 298.2054
+        }
+      },
+      {
+        "sequence": 13,
+        "G0": {
+          "raw_line": 3,
+          "id": "req_1794655414347_18_d94d280d",
+          "reused": true,
+          "dispatch_relative_s": 0.0049242,
+          "TTFT_ms": 375.4022
+        },
+        "G1": {
+          "raw_line": 14,
+          "id": "req_1794655535977_14_54395402",
+          "reused": false,
+          "dispatch_relative_s": 0.0095574,
+          "TTFT_ms": 131.0649
+        }
+      },
+      {
+        "sequence": 69,
+        "G0": {
+          "raw_line": 82,
+          "id": "req_1794655418906_73_731da2ae",
+          "reused": false,
+          "dispatch_relative_s": 4.5608692,
+          "TTFT_ms": 205.3361
+        },
+        "G1": {
+          "raw_line": 47,
+          "id": "req_1794655540478_74_2cb44bb7",
+          "reused": true,
+          "dispatch_relative_s": 4.5118243,
+          "TTFT_ms": 156.644
+        }
+      }
+    ],
+    "G0_first32_replays": 3,
+    "G1_first32_replays": 2,
+    "interpretation": "相同总命中数不等于相同命中请求集合；不能据227=227排除路径组合和未来负载差异。四处均严格GT通过，不据此推断错误复用。"
+  }
+}

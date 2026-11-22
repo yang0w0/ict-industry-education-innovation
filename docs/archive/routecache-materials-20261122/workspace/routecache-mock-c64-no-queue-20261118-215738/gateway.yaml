@@ -1,0 +1,161 @@
+# 评审演示配置（Mock 功能演示，L3 关闭）
+#
+# 用途：让评审在**没有真实模型上游、没有 GPU、没有向量库**的机器上，
+# 一条命令拉起网关并完成真实请求。它与 `config/config.docker.yaml` 的区别只有一处，
+# 但那一处是决定性的：
+#
+#   config.docker.yaml  → cache.l3.enabled: true + mode: enforce
+#                         L3 是生产主链路，Embedding / Qdrant / Reranker 三个依赖
+#                         由环境变量强制注入，缺一项加载即失败。
+#                         **这是刻意的**：把运行期 failure-open 当作"已上线"，
+#                         会让"分布式缓存/语义缓存已上线"这个结论在不知不觉中失效。
+#
+#   config.review.yaml  → cache.l3.enabled: false
+#                         本文件**不引用任何 L3 环境变量**，因此不需要任何
+#                         `--env-file`，也不会解析缺失的 L3 必填变量。
+#
+# ⚠️ 边界声明（评审时必须照读）：
+#   1. 这是 **Mock 功能演示**：后端是 M13 的仿真服务，返回的正文是**仿真输出**，
+#      不是任何真实模型的推理结果。响应耗时是 Mock 的仿真时延，
+#      **不得当作真实推理性能**。
+#   2. **L3 语义缓存在本配置下是关闭的**。此时网关只有 L1（进程内）+ L2（Redis）
+#      两级**精确**缓存：命中的是"完全相同的请求"，不是"语义相近的请求"。
+#      任何"L3 语义命中"的演示都必须显式走 L3 入口（见 deploy/README.md）。
+#   3. 演示凭据（`sk-review-demo` / `sk-review-admin-only`）是**占位值**，
+#      只为本地演示用，不写入任何真实密钥，也不适用于共享或生产部署。
+#
+# 后端地址用 `${VAR:-默认}` 展开（M0 在校验前展开）：
+#   默认值是 **Compose 内的服务名**（mock-a / mock-b），
+#   容器内经 Compose 网络解析，**不会误用宿主的 127.0.0.1**。
+#   只有在宿主机直接跑二进制时，才需要显式覆盖成 127.0.0.1:<port>。
+
+server:
+  listen: "127.0.0.1:59923"
+  read_header_timeout_ms: 10000
+
+auth:
+  api_keys:
+    # 业务密钥（/v1/*）。演示占位值；生产必须用环境变量注入真实密钥。
+    - "sk-review-demo"
+  allow_anonymous: false
+
+  # 管理密钥（/admin/*、/debug/affinity、/debug/ratelimit、诊断写操作及 pprof）：与业务密钥分离。
+  # /debug/cache 只读统计仍走业务密钥；各路由以 api.md 鉴权表为准。
+  admin_api_keys:
+    - "sk-review-admin-only"
+  allow_admin_with_api_key: false
+
+models:
+  # 与赛题点名的模型保持一致；backend_model 相同，因为 Mock 会原样回显。
+  - name: "qwen2.5-14b-instruct"
+    backend_model: "qwen2.5-14b-instruct"
+    cache_revision: "qwen2.5-14b-instruct-r1"
+    max_context: 32768
+    endpoints:
+      - id: "mock-a"
+        url: "http://127.0.0.1:59919"
+        weight: 1
+      - id: "mock-b"
+        url: "http://127.0.0.1:59920"
+        weight: 1
+      - id: "mock-c"
+        url: "http://127.0.0.1:59921"
+        weight: 1
+      - id: "mock-d"
+        url: "http://127.0.0.1:59922"
+        weight: 1
+
+logging:
+  level: "info"
+  access_log: true
+
+# ---- 智能路由 ----
+routing:
+  weights:
+    gpu: 0.25
+    concurrency: 0.25
+    ewma_ttft: 0.20
+    queue: 0.15
+    context_mismatch: 0.15
+    prefix_affinity: 0.20
+  ewma_alpha: 0.2
+  max_concurrency_per_instance: 32
+  ttft_normalize_ms: 3000
+  queue_normalize: 16
+  tie_epsilon: 0.02
+  hysteresis_bonus: 0.0
+  cumulative_share_margin: 0
+  log_decisions: true
+
+# ---- 上游通信 ----
+upstream:
+  response_header_timeout_ms: 60000
+
+breaker:
+  failure_threshold: 3
+  success_threshold: 2
+  cooldown_ms: 10000
+
+collector:
+  health_interval_ms: 3000
+  metrics_interval_ms: 5000
+  # Mock 未传 -model-name，暴露的标签是默认 model_name="mock"，
+  # 与上面的 backend_model 不一致时样本会被静默筛掉（看板全空）。
+  metrics_label_filters: ["model_name=mock"]
+
+# ---- 前缀亲和（Prefix Cache 协同）----
+prefix:
+  enabled: false
+  ttl_seconds: 300
+  max_instances_per_prefix: 8
+
+# ---- 可观测 ----
+metrics:
+  enabled: true
+  stats_interval_ms: 5000
+
+# ---- 限流 ----
+# 默认租户不限制（避免干扰其它演示）；limit-demo 租户用于演示 429。
+rate_limit:
+  enabled: true
+  default_qps: 0
+  default_burst: 0
+  global_qps: 0
+  global_burst: 0
+  idle_ttl_seconds: 600
+  tenants:
+    limit-demo:
+      qps: 3
+      burst: 2
+
+# ---- 多级缓存 ----
+# L1 = 进程内；L2 = Redis（评审编排里带了一个真实 Redis，
+# 因此 L2 是**真的跨进程共享**，而不是进程内的假共享）。
+cache:
+  enabled: true
+  l1:
+    max_entries: 10000
+    ttl_seconds: 30
+    admission:
+      enabled: true
+      min_frequency: 2
+      counters: 16384
+      reset_after: 100000
+  l2:
+    # driver=redis 时连不上会**启动失败并打印明确原因**，
+    # 不会静默退化成单机缓存——静默降级会让"分布式缓存"这个结论失效。
+    driver: "memory"
+    ttl_seconds: 1800
+  policy:
+    allow_non_zero_temperature: false
+    temperature_threshold: 0
+    deny_tools: true
+    deny_stream: false
+    sensitive_bypass_only: false
+    max_cacheable_tokens: 0
+  # ---- L3：默认关闭 ----
+  # enabled: false ⇒ M8 不构造语义输入、不建影子任务、不连外部服务，
+  # 也**绝不返回语义命中**（M8 契约）。因此本配置下不存在"语义缓存命中"这回事。
+  # 需要 L3 演示时走 deploy/README.md 的显式 L3 入口，不要改这个文件。
+  l3:
+    enabled: false

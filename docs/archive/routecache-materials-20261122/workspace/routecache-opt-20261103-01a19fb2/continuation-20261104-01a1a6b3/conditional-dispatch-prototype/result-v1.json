@@ -1,0 +1,164 @@
+{
+  "schema": "external_conditional_dispatch_prototype_v1",
+  "scope": "External pure conditional mechanism screen only; no production integration, performance candidate, or native qualification.",
+  "implementation": {
+    "entrypoint": "Decide(Profile, Snapshot, []CompletionUpper) WaitDecision",
+    "units": "All numeric times are milliseconds on the caller's nonnegative monotonic time base.",
+    "inflight": "Snapshot.Inflight is actual existing gateway live-work proxy, excluding this incoming request. Immediate assumed admission I=Inflight+1; hypothetical retirement r gives I=Inflight-r+1.",
+    "inputs_are_unchanged": true,
+    "no_runtime_actions": true
+  },
+  "math": {
+    "queue": "If QueueThreshold>0 and admissionI>QueueThreshold: min((admissionI-QueueThreshold)*QueueSlopeMS+QueueOffsetUpperMS, QueueCapMS); otherwise zero.",
+    "unit": "BaseUnitMS*min(1+BatchSlope*max(admissionI-BatchThreshold,0),BatchCap).",
+    "ttft": "GatewayElapsedMS + extraWaitMS + queue(admissionI) + PrefillMS + FirstContentUnits*unit(admissionI).",
+    "new_client_window": "unit(admissionI)*(MaxOutputUnits-FirstContentUnits)/(MaxOutputUnits-1); compare this proxy, not unit(admissionI), with NEWTargetMS.",
+    "selection": "Evaluate only caller-supplied valid retirement-upper events in increasing remaining-upper time, grouping simultaneous events; choose the earliest scenario passing both target proxies, strictly positive net TTFT gain at least MinNetGainMS, and remaining extra-wait budget.",
+    "remaining_upper": "UpperMS-(NowMS-ObservedAtMS). UpperMS is a duration from ObservedAtMS, not an absolute future observation.",
+    "extra_wait_budget": "MaxWaitMS is the remaining additional-wait budget supplied for this evaluation; it is not an internally enforced lifetime waiting limit."
+  },
+  "prediction_filters": [
+    "empty or duplicate ID (all duplicate entries discarded)",
+    "future or negative observation timestamp",
+    "age exceeds MaxPredictionAgeMS",
+    "nonfinite/invalid values or interval (ExpectedMS<0 or UpperMS<ExpectedMS)",
+    "expired remaining upper time <=0",
+    "empirical interval width UpperMS-ExpectedMS > MaxIntervalWidthMS",
+    "remaining upper time > MaxWaitMS",
+    "more accepted active IDs than actual Inflight"
+  ],
+  "parameters": {
+    "production_defaults_added": false,
+    "all_profile_values_explicit": true,
+    "fixture": {
+      "queue_threshold": 16,
+      "queue_slope_ms": 30,
+      "queue_cap_ms": 800,
+      "prefill_ms": 120,
+      "base_unit_ms": 8,
+      "batch_threshold": 6,
+      "batch_slope": 0.08,
+      "batch_cap": 4,
+      "first_content_units": 8,
+      "max_output_units": 80,
+      "ttft_target_ms": 593.523334,
+      "new_target_ms": 20.765071026,
+      "max_wait_ms": 25,
+      "min_net_gain_ms": 1,
+      "max_prediction_age_ms": 10,
+      "max_interval_width_ms": 10
+    },
+    "queue_offset_note": "Nominal QueueOffsetUpperMS=0 is arithmetic-only. Frozen Mock has request-dependent queue offset; explicit conservative bound 30ms is tested without changing any curve/configuration."
+  },
+  "conditional_cases": [
+    {
+      "existing_inflight": 64,
+      "predicted_retirements": 1,
+      "upper_remaining_ms": 20,
+      "queue_offset_upper_ms": 0,
+      "wait": false,
+      "reason": "Both queue and per-unit load caps remain saturated; wait adds latency."
+    },
+    {
+      "existing_inflight": 1,
+      "predicted_retirements": 1,
+      "upper_remaining_ms": 20,
+      "queue_offset_upper_ms": 0,
+      "wait": false,
+      "reason": "Low-load model has no gain."
+    },
+    {
+      "existing_inflight": 32,
+      "predicted_retirements": 8,
+      "upper_remaining_ms": 20,
+      "queue_offset_upper_ms": 0,
+      "already_elapsed_ms": 0,
+      "wait": true,
+      "assumed_admission_i": 25,
+      "immediate_ttft_ms": 832.24,
+      "predicted_ttft_ms": 571.28,
+      "predicted_new_window_ms": 18.37367088607595
+    },
+    {
+      "existing_inflight": 32,
+      "predicted_retirements": 8,
+      "upper_remaining_ms": 20,
+      "queue_offset_upper_ms": 0,
+      "already_elapsed_ms": 50,
+      "wait": false,
+      "candidate_total_ttft_ms": 621.28
+    },
+    {
+      "existing_inflight": 32,
+      "predicted_retirements": 8,
+      "upper_remaining_ms": 20,
+      "queue_offset_upper_ms": 30,
+      "already_elapsed_ms": 0,
+      "wait": false,
+      "candidate_total_ttft_ms": 601.28
+    },
+    {
+      "existing_inflight": 32,
+      "predicted_retirements": 9,
+      "upper_remaining_ms": 20,
+      "queue_offset_upper_ms": 30,
+      "already_elapsed_ms": 0,
+      "wait": true,
+      "assumed_admission_i": 24,
+      "predicted_ttft_ms": 566.16,
+      "predicted_new_window_ms": 17.790379746835445
+    }
+  ],
+  "limitations": [
+    "These constructed retirement events do not show that B24 or any actual current workload contains eight/nine independent imminent completions.",
+    "Empirical client-SSE terminal predictions do not acknowledge actual remote handler exit or resource release. Interval width is not known prediction error or a statistical guarantee.",
+    "Constant-after-admission I omits coupled arrivals, actual dynamic per-unit I, transport effects, and release timing. Target comparisons are conditional ideal proxies, not measured TTFT/NEW P99 predictions or guarantees.",
+    "No exact future output N or actual future terminal is read. MaxOutputUnits is caller-supplied configured bound.",
+    "The caller must verify every prediction ID belongs to its actual active-stream set; this pure interface does not query or authenticate membership.",
+    "The caller must maintain the cumulative deadline, refresh actual work after a suggested wait, and fall back to its single actual Do on forecast error or exhausted budget. This prototype does not execute wait/recheck/fallback.",
+    "Prediction-based retirement is only arithmetic. It never changes actual counters, Finish, cancellation, or admission ownership."
+  ],
+  "validation": {
+    "go_version": "go1.27.1 windows/amd64",
+    "command": "workspace/tools\\go127\\bin\\go.exe test -count=1 -v \"workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch.go\" \"workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch_test.go\"",
+    "exit_code": 0,
+    "top_level_tests_passed": 6,
+    "reported_subtests_passed": 14,
+    "initial_log": "go-test-v1.log",
+    "initial_log_preserved": true,
+    "initial_log_note": "First passing run before reviewer-driven comment/expiry/order-test additions; retained unchanged. Final validated file hashes and final full stdout are recorded here.",
+    "final_stdout": "=== RUN   TestConditionalPositiveIsOnlyHypothetical\n    dispatch_test.go:61: conditional-only: immediate=832.24 wait=20.00 total=571.28 admissionI=25 NEW=18.373670886076\n--- PASS: TestConditionalPositiveIsOnlyHypothetical (0.00s)\n=== RUN   TestRefuseUnhelpfulOrInadmissibleWaits\n=== RUN   TestRefuseUnhelpfulOrInadmissibleWaits/both-caps-stay-saturated\n=== RUN   TestRefuseUnhelpfulOrInadmissibleWaits/low-load-no-gain\n=== RUN   TestRefuseUnhelpfulOrInadmissibleWaits/elapsed-gateway-time-counts\n=== RUN   TestRefuseUnhelpfulOrInadmissibleWaits/no-forecast\n--- PASS: TestRefuseUnhelpfulOrInadmissibleWaits (0.00s)\n    --- PASS: TestRefuseUnhelpfulOrInadmissibleWaits/both-caps-stay-saturated (0.00s)\n    --- PASS: TestRefuseUnhelpfulOrInadmissibleWaits/low-load-no-gain (0.00s)\n    --- PASS: TestRefuseUnhelpfulOrInadmissibleWaits/elapsed-gateway-time-counts (0.00s)\n    --- PASS: TestRefuseUnhelpfulOrInadmissibleWaits/no-forecast (0.00s)\n=== RUN   TestExplicitQueueOffsetUpperChangesConditionalResult\n--- PASS: TestExplicitQueueOffsetUpperChangesConditionalResult (0.00s)\n=== RUN   TestFilterForecastsCannotManufactureEightRetirements\n=== RUN   TestFilterForecastsCannotManufactureEightRetirements/duplicate\n=== RUN   TestFilterForecastsCannotManufactureEightRetirements/future\n=== RUN   TestFilterForecastsCannotManufactureEightRetirements/stale\n=== RUN   TestFilterForecastsCannotManufactureEightRetirements/expired\n=== RUN   TestFilterForecastsCannotManufactureEightRetirements/wide\n=== RUN   TestFilterForecastsCannotManufactureEightRetirements/budget\n=== RUN   TestFilterForecastsCannotManufactureEightRetirements/invalid\n=== RUN   TestFilterForecastsCannotManufactureEightRetirements/empty\n=== RUN   TestFilterForecastsCannotManufactureEightRetirements/negative-observed\n=== RUN   TestFilterForecastsCannotManufactureEightRetirements/invalid-interval\n--- PASS: TestFilterForecastsCannotManufactureEightRetirements (0.00s)\n    --- PASS: TestFilterForecastsCannotManufactureEightRetirements/duplicate (0.00s)\n    --- PASS: TestFilterForecastsCannotManufactureEightRetirements/future (0.00s)\n    --- PASS: TestFilterForecastsCannotManufactureEightRetirements/stale (0.00s)\n    --- PASS: TestFilterForecastsCannotManufactureEightRetirements/expired (0.00s)\n    --- PASS: TestFilterForecastsCannotManufactureEightRetirements/wide (0.00s)\n    --- PASS: TestFilterForecastsCannotManufactureEightRetirements/budget (0.00s)\n    --- PASS: TestFilterForecastsCannotManufactureEightRetirements/invalid (0.00s)\n    --- PASS: TestFilterForecastsCannotManufactureEightRetirements/empty (0.00s)\n    --- PASS: TestFilterForecastsCannotManufactureEightRetirements/negative-observed (0.00s)\n    --- PASS: TestFilterForecastsCannotManufactureEightRetirements/invalid-interval (0.00s)\n=== RUN   TestPredictionAgeUsesObservedAtPlusUpper\n--- PASS: TestPredictionAgeUsesObservedAtPlusUpper (0.00s)\n=== RUN   TestInvalidProfileOrStateDispatchesImmediately\n--- PASS: TestInvalidProfileOrStateDispatchesImmediately (0.00s)\nPASS\nok  \tcommand-line-arguments\t0.023s\nEXIT_CODE=0\r\n",
+    "extra_checks": "Final tests include input immutability, repeated pure decisions, unchanged actual I with expired forecasts, ordered upper events, explicit queue offset, elapsed gateway time, NEW-window target, remaining budget, minimum gain, duplicate/stale/future/expired/wide/invalid predictions, and invalid profile/state."
+  },
+  "identities": [
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch.go",
+      "sha256": "9c0ca8ac02c7728942cdd381fd4944de40d3e896e095bc89cd1814d719af39cc"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch_test.go",
+      "sha256": "3bb1015ebc6ea32546fadb5167765422f3ac4e710348beeedc2c69591d3080f1"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\go-test-v1.log",
+      "sha256": "04cfe8e078666119279efe36ac57a6d177e572a662a240bf59abf727f5528b2e"
+    }
+  ],
+  "actions": {
+    "production_source_modified": false,
+    "production_config_modified": false,
+    "mock_curve_modified": false,
+    "old_evidence_or_ledger_modified": false,
+    "services_started": false,
+    "loads_started": false,
+    "runtime_http_called": false,
+    "mc_touched": false,
+    "new_dependencies": false,
+    "only_outputs": [
+      "dispatch.go",
+      "dispatch_test.go",
+      "go-test-v1.log",
+      "RESULT-v1.json"
+    ]
+  }
+}

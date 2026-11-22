@@ -1,0 +1,12 @@
+--- current/perf_day_stack.py
++++ pdi3/perf_day_stack.py
+@@ -244,8 +244,7 @@
+             with requests.Session() as session:
+                 session.trust_env = False
+                 address = self.native_proxy.url if via_capture else self.qdrant_url
+-                encoding = {"headers": {"Accept-Encoding": "gzip"}} if via_capture else {}
+-                response = session.request(method, address + route, json=body, timeout=min(30, self.remaining()), **encoding)
++                response = session.request(method, address + route, json=body, timeout=min(30, self.remaining()))
+                 status = response.status_code
+                 response.raise_for_status()
+                 return response.json()

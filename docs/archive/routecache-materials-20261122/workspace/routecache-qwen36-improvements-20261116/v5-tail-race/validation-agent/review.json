@@ -1,0 +1,66 @@
+{
+  "created_utc": "2026-11-17T03:19:07.474396+00:00",
+  "scope": "Independent M11 handler integration tests and read-only production review; server OFF; no SSH or load test",
+  "edited_repo_files": [
+    "internal/api/tail_race_test.go"
+  ],
+  "command": "go test ./internal/api -run ^TestTailRace(Fast|Slow|Real|No|Parent|Miss|Read) -count=1 -timeout=60s -v",
+  "environment": {
+    "GOMAXPROCS": "4",
+    "CGO_ENABLED": "0",
+    "GOWORK": "off",
+    "GOFLAGS": ""
+  },
+  "result": {
+    "exit_code": 0,
+    "top_level_tests": 7,
+    "leaf_scenarios": 13,
+    "package_test_seconds": 0.409,
+    "log": "handler-tests-final.log"
+  },
+  "cases": [
+    "default off, complete HIT, zero Do",
+    "fast HIT before delay, zero Do",
+    "role-only does not win, slow HIT waits real CleanupDone before work/global permit release",
+    "real local HTTP first content wins, cancels and joins held L3",
+    "full routing capacity causes zero speculative Do",
+    "global race permit full causes zero speculative Do",
+    "parent cancellation is 499 with no backend failure",
+    "over-cap prelude waits full MISS and forwards original bytes with one Do",
+    "HTTP 500 stays 500 with one Do",
+    "retryable HTTP 503 suppresses retry and records single-attempt reason",
+    "non-SSE response waits full MISS and reuses one Do",
+    "early UnexpectedEOF remains backend failure despite HIT",
+    "UnexpectedEOF after Abort remains backend failure despite HIT"
+  ],
+  "discovered_and_fixed_by_root": "The probe body-read error was not included in upstream failure accounting when a later cache HIT won. Root observes the error after probe completion and again after abort/join; two regressions now pass.",
+  "prior_runs": {
+    "handler-tests-01.log": "All implemented behaviors passed except an overly strict test demanding a retry-skipped reason for non-retryable HTTP 500; the assertion was corrected and retryable 503 coverage added.",
+    "read-fault-before-fix.log": "Confirmed production defect: cache HIT hid real probe UnexpectedEOF."
+  },
+  "review": {
+    "new_blocker_found": false,
+    "notes": [
+      "M7 Pick owns atomic admission; no snapshot-based spare-capacity decision.",
+      "No speculative queue; bypassed admission-gate leases are canceled.",
+      "Reader handoff is serial and raw prefix bytes are retained; Response.Stream is unchanged.",
+      "Full MISS remains decision_complete=true and lookup_abandoned=false; existing default selected_outcome is upstream.",
+      "All handler completions checked work/token/decode/routing/global-race counters. The saturation fixture retains only its intentionally held original leases until test cleanup.",
+      "max_buffer_bytes bounds the selection prefix budget; a cross-budget fixed ReadSlice fragment is retained, so actual prefix storage can reach max_buffer_bytes + reader.Size()."
+    ]
+  },
+  "limits": [
+    "These are deterministic local unit/integration checks, not real-model TTFT/TPOT or performance evidence.",
+    "Context cancellation and CleanupDone prove local ownership closure, not remote physical generation stop.",
+    "No race-detector run was performed; final command used CGO_ENABLED=0."
+  ],
+  "sha256": {
+    "internal/api/tail_race_test.go": "c04f9cbb2af683b4398719c6fab86d12f2d8615c7c2275a75079a7ceb861eed8",
+    "internal/api/tail_race.go": "a8bf924a8d97f1de8cf33141b582ab5b61392ff44086de24744ec680d47f46da",
+    "internal/api/tail_race_probe.go": "b4ba0d9ab5ba707eb4f6fd5d82f32d3ed21fb2bfd0413432e0a5fab35eb86842",
+    "internal/api/chat_completions.go": "a3321805a683fbafe09b57376b89375912b40eed0e173fb73191fe933f6b38e9",
+    "internal/api/request_execution.go": "13c65e5f067ac5194d398998c5956b6af6eb05e55bff66db54f897f5c85f868d",
+    "internal/api/stream.go": "ab3d43cf959400332cbe495027532ba254097952fe877e6c10d6c515e18ae84f",
+    "internal/api/server.go": "65a6fa91d2d77cef0f108fe4a6b539662014c5a6e0ce90aa2e053a06bfe56988"
+  }
+}

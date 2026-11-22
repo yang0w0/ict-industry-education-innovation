@@ -1,0 +1,88 @@
+{
+  "state": "REVIEW_ACCEPTED_SOURCE_CONTRACT_RUNTIME_PARTIAL",
+  "v4_config_registry": "PASS_SUBSET_ONLY",
+  "review_requirements_sha256": "afaabed195e7aa36b32d255202097930e819ff4a50de9947114ababaa5a40be9",
+  "rows": [
+    {
+      "id": "T01",
+      "area": "prepare/selected/noDo/skip",
+      "required_oracle": "in-process handler+independent fake adapter entry counter; selected but cache-won/cancelled before callback: A increments only after successful reservation, D=0, attempts empty, choice no_do; neither prepare nor early trace manufactures D",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T02",
+      "area": "actual callback and HTTP events",
+      "required_oracle": "one fake adapter.Do returning error still D=1; zero WroteRequest means unobserved transport, not zero bytes. Multiple WroteRequest/error/internal transport notifications inside ONE Do keep D=1; no fake first-byte/EOF event",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T03",
+      "area": "same entry duplicate vs independent entries",
+      "required_oracle": "same entry/record duplicate leaves shared ledger D and next request sample unchanged; second true Do uses a new entry/trace, produces D+1 and separate immutable point; same-choice multi-Do uniquely correlated value UNKNOWN",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T04",
+      "area": "retry and identity association",
+      "required_oracle": "same Registry two endpoints/retry choices: identity+selected.admitted join, per-choice Do ordinal and request attempt ordinal remain distinct; no array-index or final-backend backfill; actual adapter counter verifies each attempted Do",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T05",
+      "area": "early/late/reentrant httptrace",
+      "required_oracle": "manual pre-commit WroteRequest cannot count Do; late callbacks may update later snapshots only; emitted JSON immutable. Parent WroteRequest callback reenters snapshot while metrics/retire interleave, no deadlock; no callback invoked while new observer locks remain held",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T06",
+      "area": "bounds/dropped/coverage",
+      "required_oracle": "more than2 genuine entries/choices stores at most2, authentic global A/D continue only for bound real events; overflow labels whole incomplete association UNKNOWN, dropped count not filled0. Two independent drop reasons must not be reported as fully preserved when a single reason was overwritten",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T07",
+      "area": "missing/invalid metadata and counter limits",
+      "required_oracle": "nil admission/scrape, no sample, partial metrics, failed/late/out-of-order publish, retired identity, sequence/A/D overflow, negative queue/running cause capacity UNKNOWN while legacy metrics/Do/winner unchanged; include true known zero. Non-nil zero-value opaque handles either excluded by documented precondition or safely handled",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T08",
+      "area": "epochs/generations/frozen values",
+      "required_oracle": "two Registry lifetimes never join by numeric generation alone; reload URL/model/backend/revision, remove+readd, stale scrape and old entry all preserve original identity; old already-captured DTOs frozen; future old-entry commit cannot retag new ledger",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T09",
+      "area": "clock/denominator domains",
+      "required_oracle": "capacity elapsed only same epoch; request scalar origin distinct; cross-domain/negative or nonpositive derived interval denominators UNKNOWN rather than zero/NaN/clamp. Epoch entropy failure handling must be scoped to actual toolchain and declared fault model",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T10",
+      "area": "legacy metrics and lock interleavings",
+      "required_oracle": "Received/Fail/publish/UpdateMetrics/retire/snapshot/StartDo controlled interleavings; even rejected observer publications cannot skip old metrics update, reserve, Do or original account cleanup. Joins/test watchdog are fixture guards, not global SLA",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T11",
+      "area": "default OFF and capacity-only handler",
+      "required_oracle": "phases OFF+capacity OFF has no capacity fields/clock/ledger; capacity ON+phases OFF creates bounded scalar and preserves status/response/winner/actualDo/cancel semantics. Does not auto-enable M8 Observer or full log_decisions; config flag startup lifecycle explicit",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T12",
+      "area": "positive/negative eligibility denominator",
+      "required_oracle": "report successful reservations, noDo, bound actual entries, missing identity, retry/multiDo, overflow and valid samples separately; A is not inflight and D is not remote executions. CapacityDo.Valid alone insufficient without matching choice/sample/domain and request completeness",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    },
+    {
+      "id": "T13",
+      "area": "cost attribution",
+      "required_oracle": "classify phasesOff observerOff->phasesOff observerOn as whole legacy-scalar+capacity package; incremental capacity pair keeps legacy scalar/phases and log_decisions equal plus same source/full config/input. Existing both-scalar microbenchmark only supports component scope, no native inference",
+      "state": "PENDING_OR_PARTIAL_NOT_FULLY_PROVEN"
+    }
+  ],
+  "next_priority": "API fakeAdapter/inprocessHandler targeted only; fresh ticket required",
+  "native": "NOT_RUN",
+  "C04": "Go1.27.4 rand.Read fatal on entropy failure; excluded recoverable failure guarantee, no injection"
+}

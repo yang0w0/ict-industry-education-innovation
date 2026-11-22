@@ -1,0 +1,421 @@
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -58,6 +58,8 @@
+ 答案守卫还识别句尾明确“只/仅输出、返回、给出整数”的格式要求，拒绝混入说明、回显、非整数；讨论或引用该要求不等于发出该要求。通过整数格式本身仅计 schema_only，不证明任意整数计算结果正确。对于已完整证明的矩形任务，若原题明确指定了输出物理单位，整数答复按该单位进行既有有理数与维度核对；不要求答复重复单位，不推断原题未指定的输出单位。关闭守卫时普通检索语法与学习路径保持原样。
+
+ 2026-11-13 整数准入补正：仅在响应守卫私有证明中剥离已独立验证的句尾整数格式指令，完整保留其前的物理事实、单位、目标和所有其他约束；明确单位的合法整数需数值证明后才记 math_verified。错误数值、冲突格式/单位、缺失单位依据及有上下文依赖仍拒绝。共享检索语法、候选、评分、margin、上下文和缓存身份不改。独立开发反例与原错误链均须回归；此修正不声明通用事实准确率或留出泛化通过。
++
++2026-11-13 整数语义复用衔接：仅在构造时已启用 AnswerGuard 的实例中，完整、无历史/证据依赖的矩形面积/周长/对角线平方任务，若明确指定物理输出单位与句尾整数合同，可由私有只读语法独立派生完整任务投影。关系保留两边数值—单位配对、任务、输出单位与整数形态，不按计算结果相同合并不同任务。任何未消费条件、额外事实键、先前格式约束、缺少单位或非整数物理结果仍不获投影；具体配置事实和其他槽位不被隐藏。查询、写入、索引新增/重建及远程候选均以同一实例能力从原字段重新派生，载荷不持久化或授权该能力。关闭守卫时采用原有规则，包括对未知合同的拒绝。全局语法表、原问题/向量、七围栏、TTL/version/Reset/cancel、实际检索重排、threshold=.7/margin=.06和停止预算不变；第一阶段仍只产候选，不直接回放。完整缓存响应仍须独立数值/输出合同复核。本扩展不声称任意语义泛化或模型事实准确性。
+
+
+ 2026-11-13 变更记录：默认关闭的响应依据校验覆盖准入、完整回放和原始错误链回归；矩形 AST 增加有明确单位的“以…为单位”约束句，仍需完整消费原题、同一目标与单位一致性，不能借渲染模板补事实。通用回答不获得事实正确性证明。
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -211,7 +211,7 @@
+ 		return nil
+ 	}
+ 	observed := time.Now()
+-	input := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens)
++	input := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens, s.opts.AnswerGuard.Enabled)
+ 	return map[string]any{"full_value_sha256": semanticEvidenceHash(value), "value_bytes": len(value),
+ 		"value_available_before_queue_unix_ns": observed.UnixNano(), "queue_input_scopes": semanticEvidenceScopes(input),
+ 		"scope_provenance": "submitted input via existing semanticEntryFrom; not a persisted profile",
+@@ -440,8 +440,10 @@
+ 	Question, Evidence, Session string
+ 	// Proof from original fields; missing metadata is never known empty history.
+ 	taskContextFree bool
+-	Slots           map[string]string
+-	Vector          []float64
++	// Instance-local proof capability, never trusted from vector-store payloads.
++	guardedIntegerProof bool
++	Slots               map[string]string
++	Vector              []float64
+ 	// DenseScore is populated by a remote vector store for a query result.
+ 	// It is transient (never written back) and lets hybrid fusion preserve the
+ 	// store's native similarity rank without requiring vectors in the payload.
+@@ -815,7 +817,7 @@
+ 		opts:      opts,
+ 		store:     store,
+ 		queue:     make(chan semanticTask, opts.ProfileQueueCapacity),
+-		index:     newSemanticIndex(opts.Stage1),
++		index:     newSemanticIndex(opts.Stage1, opts.AnswerGuard.Enabled),
+ 		sem:       make(chan struct{}, opts.Tuning.MaxConcurrentQueries),
+ 		drift:     newAnswerDrift(opts.Tuning.AnswerDriftCapacity),
+ 		embedMemo: make(map[string][]float64),
+@@ -943,7 +945,7 @@
+ 		return
+ 	}
+ 	if s.opts.AnswerGuard.Enabled {
+-		q := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens)
++		q := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens, s.opts.AnswerGuard.Enabled)
+ 		e := q
+ 		e.Value, e.ContentType = value, contentType
+ 		if !s.guardAnswer(q, e, true).Allowed {
+@@ -993,7 +995,7 @@
+ 	if s == nil || s.drift == nil {
+ 		return
+ 	}
+-	q := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens)
++	q := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens, s.opts.AnswerGuard.Enabled)
+ 	if q.Question == "" {
+ 		return
+ 	}
+@@ -1202,7 +1204,7 @@
+ 	}
+ 	vectorGeneration := s.cacheVectors.epoch()
+ 	embeddingGeneration := s.embeddingFlights.epoch()
+-	base := semanticEntryFrom(task.in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens)
++	base := semanticEntryFrom(task.in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens, s.opts.AnswerGuard.Enabled)
+ 	var entries []semanticEntry
+ 	var lifecycleGeneration uint64
+ 	if s.lifecycle != nil {
+@@ -1377,7 +1379,7 @@
+ 	started := time.Now()
+ 	defer func() { s.observeLatency(time.Since(started)) }()
+ 	s.lookups.Add(1)
+-	q := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens)
++	q := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens, s.opts.AnswerGuard.Enabled)
+ 	targets := semanticTargetMemo{query: q}
+ 	if s.reuseShadow != nil && s.reuseShadow.opts.Mode == "shadow" {
+ 		defer s.observeReuseShadow(parent, q)
+@@ -2199,6 +2201,7 @@
+ // pure latency on the request path and changes no result.
+ func hybridCandidates(q semanticEntry, vector []float64, items []semanticEntry, opts SemanticOptions) ([]semanticCandidate, [semanticReasonCount]int) {
+ 	var tally [semanticReasonCount]int
++	q.guardedIntegerProof = opts.AnswerGuard.Enabled
+ 	q.Slots = semanticEntryQuestionFactSlots(q)
+ 	if len(items) == 0 {
+ 		return nil, tally
+@@ -2266,6 +2269,7 @@
+ 	out := make([]semanticCandidate, 0, len(idx))
+ 	for _, i := range idx {
+ 		entry := items[i]
++		entry.guardedIntegerProof = opts.AnswerGuard.Enabled
+ 		entry.Slots = semanticEntryQuestionFactSlots(entry)
+ 		switch semanticSlotMismatch(q.Slots, entry.Slots) {
+ 		case semanticSlotValueConflict:
+@@ -2612,7 +2616,7 @@
+ 	return decoded.Data[0].Embedding, nil
+ }
+
+-func semanticEntryFrom(in SemanticInput, knowledge string, contextTokens int) semanticEntry {
++func semanticEntryFrom(in SemanticInput, knowledge string, contextTokens int, guardedInteger ...bool) semanticEntry {
+ 	var dialogue semanticDialogue
+ 	if in.prepared != nil && sha256.Sum256(in.NormalizedMessages) == in.prepared.digest {
+ 		dialogue = in.prepared.dialogue
+@@ -2628,6 +2632,7 @@
+ 	setSemanticQuestionFactSlot(slots, dialogue.Question)
+ 	entry := semanticEntry{TenantScope: semanticScope(in.TenantID), ModelScope: semanticScope(in.Model), RevisionScope: semanticScope(in.ModelRevision), KnowledgeScope: semanticScope(knowledge), ConstraintScope: generationScope(in.Parameters), ExtraScope: semanticMapScope(in.Extra), PromptScope: semanticScope(dialogue.Prompt), Question: dialogue.Question, Evidence: dialogue.Evidence, Session: dialogue.Session, Slots: slots}
+ 	entry.taskContextFree = dialogue.Evidence == "" && dialogue.Session == ""
++	entry.guardedIntegerProof = len(guardedInteger) != 0 && guardedInteger[0]
+ 	applySemanticTaskQuantifier(entry, slots)
+ 	entry.Slots = semanticEntryQuestionFactSlots(entry)
+ 	return entry
+--- /dev/null
++++ b/internal/cache/semantic_guarded_integer_task.go
+@@ -0,0 +1,55 @@
++package cache
++
++import (
++	"encoding/json"
++	"math/big"
++	"strings"
++)
++
++// This capability is available only in an answer-guard-enabled instance. Each
++// side must prove its entire body, explicit unit and final integer contract.
++// Nothing is borrowed from the candidate, its answer, stored slots, or a GT.
++func semanticGuardedIntegerTask(question string) *semanticTaskV5View {
++	// Preserve the existing v5 complete-task parser's syntactic size/safety cap.
++	if len(question) > 16384 || strings.Contains(question, "`") || semanticRelationSplitNumberRE.MatchString(question) || !semanticRectangleTaskDetected(question) {
++		return nil
++	}
++	clause := semanticAnswerIntegerOnlyRE.FindStringIndex(question)
++	if clause == nil {
++		return nil
++	}
++	body := question[:clause[0]]
++	if contract := semanticSplitTaskOutput(body); !contract.Valid || contract.Present {
++		return nil // An earlier output instruction is not removable world context.
++	}
++	ast := semanticASTRun(body, semanticAnswerGrammars())
++	if ast.HardReject || len(ast.Candidates) != 1 || ast.Candidates[0].Kind != "rectangle" {
++		return nil
++	}
++	facts := ast.Candidates[0].Facts
++	allowed := map[string]bool{"a": true, "a_unit": true, "b": true, "b_unit": true, "task": true, "output_unit": true}
++	for key := range facts {
++		if !allowed[key] {
++			return nil
++		}
++	}
++	proof, known := semanticGuardRectangle(question)
++	if !known || proof == nil || proof.unit == "" || (strings.HasSuffix(proof.unit, "2") != (proof.power == 2)) {
++		return nil
++	}
++	// The requested integer must be representable in the stated physical unit.
++	scale := semanticRectanglePhysicalLength("1", strings.TrimSuffix(proof.unit, "2"))
++	if scale == nil || scale.Sign() <= 0 {
++		return nil
++	}
++	if proof.power == 2 {
++		scale.Mul(scale, scale)
++	}
++	quantity := new(big.Rat).Quo(proof.value, scale)
++	if !quantity.IsInt() {
++		return nil
++	}
++	copyFacts := cloneStringMap(facts)
++	identity, _ := json.Marshal([]any{"guarded-integer-rectangle-v1", copyFacts, "integer"})
++	return &semanticTaskV5View{kind: "rectangle", facts: copyFacts, relation: string(identity)}
++}
+--- /dev/null
++++ b/internal/cache/semantic_integer_reuse_test.go
+@@ -0,0 +1,142 @@
++package cache
++
++import (
++	"context"
++	"encoding/json"
++	"strings"
++	"testing"
++	"time"
++)
++
++func integerReuseOrchestrator(t *testing.T, url string, guard bool, store *stage1FakeStore) *Orchestrator {
++	t.Helper()
++	seed := newSemanticTestOrchestrator(t, url, "enforce")
++	semantic := seed.semantic.opts
++	semantic.ContextWindowTokens, semantic.ChunkTokens, semantic.ChunkOverlapTokens = 32768, 2048, 256
++	semantic.MaxEntries = 64
++	semantic.Score.Threshold, semantic.Score.Margin = .7, .06
++	semantic.RerankCandidates = 2
++	semantic.AnswerGuard = SemanticAnswerGuardOptions{Enabled: guard, MaxAnswerBytes: 4096}
++	semantic.Stage1 = DefaultStage1Options()
++	semantic.Stage1.LocalBudget = 10 * time.Millisecond
++	opts := DefaultOptions()
++	opts.Semantic = &semantic
++	o, err := New(opts)
++	if err != nil {
++		t.Fatal(err)
++	}
++	o.semantic.store = store
++	return o
++}
++
++func integerReuseWorker(t *testing.T, o *Orchestrator) func() {
++	t.Helper()
++	ctx, cancel := context.WithCancel(context.Background())
++	done := make(chan struct{})
++	go func() { defer close(done); o.RunSemantic(ctx) }()
++	return func() {
++		cancel()
++		select {
++		case <-done:
++		case <-time.After(5 * time.Second):
++			t.Fatal("semantic worker did not join")
++		}
++	}
++}
++
++func integerReuseWait(t *testing.T, check func() bool) {
++	t.Helper()
++	until := time.Now().Add(5 * time.Second)
++	for time.Now().Before(until) {
++		if check() {
++			return
++		}
++		time.Sleep(10 * time.Millisecond)
++	}
++	t.Fatal("development profile/index did not become ready")
++}
++
++func TestGuardedIntegerReusePipeline(t *testing.T) {
++	for _, tc := range []struct{ name, source, target, answer string }{
++		{"area", "矩形长14厘米、宽9厘米，求面积，以平方厘米为单位。仅输出一个整数。", "矩形长9厘米、宽14厘米，求面积，以平方厘米为单位。仅输出一个整数。", "126"},
++		{"perimeter", "矩形长13厘米、宽7厘米，求周长，以厘米为单位。只返回整数。", "矩形长7厘米、宽13厘米，求周长，以厘米为单位。只返回整数。", "40"},
++		{"mixed_units", "矩形长1.6米、宽25厘米，求面积，以平方厘米为单位。仅输出整数。", "矩形长25厘米、宽1.6米，求面积，以平方厘米为单位。仅输出整数。", "4000"},
++		{"diagonal_squared", "矩形长8厘米、宽15厘米，求对角线平方，以平方厘米为单位。只输出一个整数。", "矩形长15厘米、宽8厘米，求对角线平方，以平方厘米为单位。只输出一个整数。", "289"},
++	} {
++		for _, guard := range []bool{false, true} {
++			mode := "off"
++			if guard {
++				mode = "guard"
++			}
++			t.Run(tc.name+"/"+mode, func(t *testing.T) {
++				service := semanticTestService(t)
++				defer service.Close()
++				store := newStage1FakeStore()
++				o := integerReuseOrchestrator(t, service.URL, guard, store)
++				stop := integerReuseWorker(t, o)
++				source, target := semanticTestInput("integer-development", tc.source), semanticTestInput("integer-development", tc.target)
++				value := reuseShadowAnswer(tc.answer)
++				o.StoreSemantic(source, value, "application/json")
++				integerReuseWait(t, func() bool { return o.semantic.stores.Load() == 1 && o.semantic.index.stats().Entries == 1 })
++				result := o.LookupSemantic(context.Background(), target)
++				t.Logf("guard=%v learned=%d result_hit=%v reason=%s", guard, o.semantic.stores.Load(), result.Hit, result.Reason)
++				if result.Hit != guard {
++					t.Errorf("paraphrase hit=%v want=%v reason=%s", result.Hit, guard, result.Reason)
++				}
++				if result.Hit && string(result.Entry.Value) != string(value) {
++					t.Error("wrong response reused")
++				}
++				stop()
++				// Persistence drops all private capabilities. Known empty history is
++				// preserved explicitly, as the native payload does; facts are rederived.
++				store.mu.Lock()
++				for id, entry := range store.items {
++					raw, _ := json.Marshal(entry)
++					var cold semanticEntry
++					_ = json.Unmarshal(raw, &cold)
++					cold.taskContextFree = entry.taskContextFree
++					store.items[id] = cold
++				}
++				store.mu.Unlock()
++				recovered := integerReuseOrchestrator(t, service.URL, guard, store)
++				stopRecovered := integerReuseWorker(t, recovered)
++				defer stopRecovered()
++				integerReuseWait(t, func() bool {
++					return recovered.semantic.index.stats().Ready && recovered.semantic.index.stats().Entries == 1
++				})
++				result = recovered.LookupSemantic(context.Background(), target)
++				if result.Hit != guard {
++					t.Errorf("restart paraphrase hit=%v want=%v reason=%s", result.Hit, guard, result.Reason)
++				}
++				if guard {
++					off := integerReuseOrchestrator(t, service.URL, false, store)
++					stopOff := integerReuseWorker(t, off)
++					integerReuseWait(t, func() bool { return off.semantic.index.stats().Ready && off.semantic.index.stats().Entries == 1 })
++					if off.LookupSemantic(context.Background(), target).Hit {
++						t.Error("persisted slots enabled a disabled proof capability")
++					}
++					stopOff()
++				}
++				other := semanticTestInput("other-tenant", tc.target)
++				if recovered.LookupSemantic(context.Background(), other).Hit {
++					t.Fatal("cross tenant reuse")
++				}
++				changed := semanticTestInput("integer-development", strings.Replace(tc.target, "以平方厘米为单位", "以平方毫米为单位", 1))
++				if changed.NormalizedMessages != nil && tc.name != "perimeter" && recovered.LookupSemantic(context.Background(), changed).Hit {
++					t.Fatal("output unit conflict reused")
++				}
++				if tc.name == "area" {
++					for _, question := range []string{
++						"矩形长21厘米、宽6厘米，求面积，以平方厘米为单位。仅输出一个整数。",
++						"矩形长14厘米、宽9厘米，求面积。仅输出一个整数。",
++						"矩形长14厘米、宽9厘米，求面积，以平方厘米为单位，将结果增加1。仅输出一个整数。",
++					} {
++						if recovered.LookupSemantic(context.Background(), semanticTestInput("integer-development", question)).Hit {
++							t.Fatal("same-result different facts or incomplete body was reused")
++						}
++					}
++				}
++			})
++		}
++	}
++}
+--- a/internal/cache/semantic_stage1.go
++++ b/internal/cache/semantic_stage1.go
+@@ -134,27 +134,29 @@
+ // 不保存向量、不保存答案。它必然是有界的：entries 与各倒排表都由 IndexMaxEntries
+ // 与条目的关键词数量上界约束。
+ type semanticIndex struct {
+-	mu          sync.RWMutex
+-	opts        Stage1Options
+-	ready       bool
+-	refreshedAt time.Time
+-	entries     map[string]indexedEntry
+-	byFence     map[string]map[string]struct{}
+-	byKey       map[string]map[string]struct{}
+-	bySlot      map[string]map[string]struct{}
+-	firstSlots  map[stage1FirstSlotGroup]stage1FirstSlotCounts
+-	order       []string
+-	generation  uint64
+-}
+-
+-func newSemanticIndex(opts Stage1Options) *semanticIndex {
++	mu                  sync.RWMutex
++	opts                Stage1Options
++	ready               bool
++	refreshedAt         time.Time
++	entries             map[string]indexedEntry
++	byFence             map[string]map[string]struct{}
++	byKey               map[string]map[string]struct{}
++	bySlot              map[string]map[string]struct{}
++	firstSlots          map[stage1FirstSlotGroup]stage1FirstSlotCounts
++	order               []string
++	generation          uint64
++	guardedIntegerProof bool
++}
++
++func newSemanticIndex(opts Stage1Options, guardedInteger ...bool) *semanticIndex {
+ 	return &semanticIndex{
+-		opts:       opts,
+-		entries:    make(map[string]indexedEntry),
+-		byFence:    make(map[string]map[string]struct{}),
+-		byKey:      make(map[string]map[string]struct{}),
+-		bySlot:     make(map[string]map[string]struct{}),
+-		firstSlots: make(map[stage1FirstSlotGroup]stage1FirstSlotCounts),
++		guardedIntegerProof: len(guardedInteger) != 0 && guardedInteger[0],
++		opts:                opts,
++		entries:             make(map[string]indexedEntry),
++		byFence:             make(map[string]map[string]struct{}),
++		byKey:               make(map[string]map[string]struct{}),
++		bySlot:              make(map[string]map[string]struct{}),
++		firstSlots:          make(map[stage1FirstSlotGroup]stage1FirstSlotCounts),
+ 	}
+ }
+
+@@ -274,6 +276,7 @@
+ 	if x == nil || e.ID == "" {
+ 		return
+ 	}
++	e.guardedIntegerProof = x.guardedIntegerProof
+ 	entry := semanticIndexedEntry(e)
+ 	x.mu.Lock()
+ 	defer x.mu.Unlock()
+@@ -454,8 +457,9 @@
+ 		previous[id] = entry // published entry maps are immutable
+ 	}
+ 	x.mu.RUnlock()
+-	next := newSemanticIndex(x.opts)
++	next := newSemanticIndex(x.opts, x.guardedIntegerProof)
+ 	for _, e := range entries {
++		e.guardedIntegerProof = x.guardedIntegerProof
+ 		if semanticIndexBuildStopped(ctx, stop) {
+ 			return false
+ 		}
+@@ -532,6 +536,10 @@
+ 	if x == nil || !x.opts.stage1Enabled() {
+ 		return stage1Plan{Verdict: stage1Escalate, Reason: "stage1_disabled"}
+ 	}
++	if q.guardedIntegerProof != x.guardedIntegerProof {
++		q.guardedIntegerProof = x.guardedIntegerProof
++		q.Slots = semanticEntryQuestionFactSlots(q)
++	}
+ 	x.mu.RLock()
+ 	defer x.mu.RUnlock()
+ 	if !x.ready || time.Since(x.refreshedAt) > x.opts.IndexRefresh {
+@@ -649,7 +657,7 @@
+ 	plan := stage1Plan{Verdict: stage1Candidates, CandidateIDs: keep}
+ 	if len(keep) == 1 {
+ 		entry := x.entries[keep[0]]
+-		plan.RerankDocument = &semanticEntry{ID: entry.id, Question: entry.question, Evidence: entry.evidence, taskContextFree: entry.taskContextFree, TenantScope: q.TenantScope, ModelScope: q.ModelScope, RevisionScope: q.RevisionScope, KnowledgeScope: q.KnowledgeScope, ConstraintScope: q.ConstraintScope, ExtraScope: q.ExtraScope, PromptScope: q.PromptScope}
++		plan.RerankDocument = &semanticEntry{ID: entry.id, Question: entry.question, Evidence: entry.evidence, taskContextFree: entry.taskContextFree, guardedIntegerProof: x.guardedIntegerProof, TenantScope: q.TenantScope, ModelScope: q.ModelScope, RevisionScope: q.RevisionScope, KnowledgeScope: q.KnowledgeScope, ConstraintScope: q.ConstraintScope, ExtraScope: q.ExtraScope, PromptScope: q.PromptScope}
+ 	}
+ 	if x.opts.LocalBudget > 0 && time.Since(start) > x.opts.LocalBudget {
+ 		return stage1Plan{Verdict: stage1Escalate, Reason: "local_budget", Elapsed: time.Since(start)}
+--- a/internal/cache/semantic_task_view.go
++++ b/internal/cache/semantic_task_view.go
+@@ -15,6 +15,11 @@
+ func semanticClosedTaskProjection(e semanticEntry) (semanticClosedTaskView, bool) {
+ 	if !e.taskContextFree || e.Evidence != "" || e.Session != "" {
+ 		return semanticClosedTaskView{}, false
++	}
++	if e.guardedIntegerProof {
++		if task := semanticGuardedIntegerTask(e.Question); task != nil {
++			return semanticClosedTaskView{structured: task}, true
++		}
+ 	}
+ 	return semanticClosedTaskProof(e.Question)
+ }

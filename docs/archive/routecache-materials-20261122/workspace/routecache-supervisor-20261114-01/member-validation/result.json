@@ -1,0 +1,136 @@
+{
+  "status": "ROUND1_ACTUAL_BASELINE_DIAGNOSIS_COMPLETE_NO_PRODUCT_CHANGE",
+  "conclusions": [
+    "C32/60s同源四Mock工程D/G完成：968/1653条，错误/错复用/NEW复用均0；D/G首正文P99=449.873/430.368ms，仅降4.336%，等请求TPOT降43.962%。",
+    "40%诊断线269.924ms上方410条：慢节点回源387条（NEW295、REPEAT92）；优先研讨慢节点分流，不能从未选节点推断反事实容量。",
+    "本轮只有1条>=1000ms查询；理想归零敏感性另见JSON。CROSS03未实跑，wire0/16，M4仍缺完整定向资格及同二进制服务配对。",
+    "旧G连接拒绝源于执行者按中途指令主动CTRL_BREAK，无panic；新attempt完整关闭，10端口释放，正式0/3保持。"
+  ],
+  "evidence": [
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\raw\\D.jsonl",
+      "field": "all raw packets/timestamps;968 requests"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\raw\\G.jsonl",
+      "field": "all raw packets/timestamps;1653 requests"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\G-over-line.json",
+      "field": "410 request/attempt IDs + actual Mock stages + raw evidence lines"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\evidence-audit.json",
+      "field": "public,M4,CROSS03,wire,legacy_window,private_source"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\logs\\G-gateway.log",
+      "field": "semantic_shutdown_drained"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\interrupted-attempt-cause.json",
+      "field": "gateway_disappearance_cause"
+    },
+    {
+      "field": "executables_and_libraries,models,actual_argv,environment",
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\runtime-identity.json"
+    }
+  ],
+  "ranked_bottlenecks": [
+    {
+      "rank": 1,
+      "name": "slow-node origin service floor and routing distribution",
+      "over_line_requests": 387,
+      "slow_NEW": 295,
+      "slow_REPEAT": 92,
+      "causation": "Actual chosen-node prefill/body wait observed; counterfactual fast-node capacity and scheduling decision inputs UNKNOWN"
+    },
+    {
+      "rank": 2,
+      "name": "L3/query tail",
+      "over_line_requests": 1,
+      "optimistic_zero_timeout_p99_ms": 429.788088,
+      "causation": "Bounded zero-time sensitivity only, not measured tuning benefit"
+    },
+    {
+      "rank": 3,
+      "name": "formal/engineering qualification gaps",
+      "CROSS03_actual": 0,
+      "wire_actual": 0,
+      "M4_whole_pass": false,
+      "formal_pairs": 0
+    }
+  ],
+  "next_action": {
+    "owner": "coordinator discussion then module owner",
+    "action": "Use these native per-request/attempt joins to discuss one minimal routing factor; keep cache1000/MemoOFF/G0 weights frozen until discussion. Do not execute another performance round now.",
+    "engineering_next": "After discussion: private source/candidate binary narrow correctness, observer OFF/ON reversed paired gate then single policy factor reversed pair, as applicable.",
+    "formal_next": "Freeze accepted candidate/binaries/full config/env/physical topology/48K/native adapter; obtain formal D/G resources; 3 pairs DG/GD/DG600+120s. Engineering4Mock and formal2Mock remain separate."
+  },
+  "changed_files": [
+    "diagnose.py",
+    "recompute.py",
+    "finalize_report.py",
+    "sample_resources.py",
+    "plan.json",
+    "interrupted-attempt-cause.json",
+    "diagnosis.json",
+    "evidence-audit.json",
+    "attempt-02/** private artifacts"
+  ],
+  "validation": {
+    "actual_command": [
+      "local-input/python.exe",
+      "-B",
+      "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\diagnose.py",
+      "run"
+    ],
+    "recompute": [
+      "local-input/python.exe",
+      "-B",
+      "workspace/routecache-supervisor-20261114-01\\member-validation\\finalize_report.py",
+      "attempt-02"
+    ],
+    "checks": {
+      "executor_exit0": true,
+      "all_requests_successful": true,
+      "no_wrong_reuse": true,
+      "no_NEW_reuse": true,
+      "no_missing_TPOT": true,
+      "all_attempt_ids_joined": true,
+      "source_binary_gateway_hash": true,
+      "source_binary_mock_hash": true,
+      "all_processes_naturally_terminal": true,
+      "ports_free": true,
+      "gateway_drain_once": true,
+      "gateway_drain_zero": true
+    },
+    "duration_seconds": 177.375,
+    "formal": "NOT_RUN",
+    "public": "Inherited actual90002 10/10 SDK13/13 evidence only; not rerun",
+    "startup_failures_retained": [
+      "startup-failure-01:Qdrant unsupported.json config extension",
+      "startup-failure-02:readiness text incorrectly parsed as JSON"
+    ],
+    "oracle_failure_retained": "oracle-failure-01:32 real responses rejected by overly strict origin-GT oracle; original contract restored without editing labels/product"
+  },
+  "unknowns": [
+    "No formal600s3pair evidence or real PPU/Qwen performance",
+    "Unselected fast-node capacity/queue and decision-time choices not observed because G0 log_decisions=false",
+    "CPU/RSS sampler partial; no observer perturbation gate claim",
+    "No new CGO1 race,Redis,isolation or cancellation broad qualification",
+    "Cache counters include4prime; individual timeout causation beyond response headers remains incomplete",
+    "Complete inherited process environment was not captured; controlled env and all executed bytes/argv/config are recorded in runtime-identity.json"
+  ],
+  "cost": {
+    "completed_attempt_wall_seconds": 177.375,
+    "business_dispatch_seconds": 120,
+    "measured_requests": 2621,
+    "prime_requests": 8,
+    "paid_external": 0,
+    "previous_attempts_retained": true,
+    "resource_limits_estimates": "plan.json; no completion promise",
+    "next_CROSS03_cap_seconds": 660,
+    "next_wire_cap_seconds": 420
+  }
+}

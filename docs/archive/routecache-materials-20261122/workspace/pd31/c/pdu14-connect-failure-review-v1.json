@@ -1,0 +1,145 @@
+{
+  "schema": "pd31_C_pdu14_connect_failure_review_v1",
+  "created_unix_ns": 1793482808735487200,
+  "status": "connect_call_timeout_observed_original_source_failure_preserved",
+  "evidence": [
+    {
+      "path": "workspace/pd31\\main\\pdu14-failed-transport-metadata-attempt-1.json",
+      "bytes": 2962,
+      "sha256": "fc841e47bc164c436f2504f6a2aaaecde61afd2b85dacfb750b6220c2e1ebce4"
+    },
+    {
+      "path": "workspace/pd31\\main\\window183-close.json",
+      "bytes": 826,
+      "sha256": "60084632bc5d298ad31d093c6563e4b8666bb304dbfbe0b4063f38f4b66bc16e"
+    },
+    {
+      "path": "workspace/pd31\\validation\\pdu14-transport-metadata-1\\result.json",
+      "bytes": 39638,
+      "sha256": "fcd321893b5fe22c4504c96617a937bf6fbe3d6f2fb44133fa556e523aa54cfd"
+    },
+    {
+      "path": "workspace/pd31\\c\\pdu14-source-failure-review-v1.json",
+      "bytes": 20114,
+      "sha256": "e927cd44d40030bc70b4b9512523a85eeca31180fe87bc0ab6d9df7bc46567b7"
+    },
+    {
+      "path": "workspace/pd31\\c\\series-upstream-phases-supplement-v10.json",
+      "bytes": 22038,
+      "sha256": "39ee2caae09a1cb6fc55fae1251f44b778183e3387daec9c2d1d37cd8f039b48"
+    }
+  ],
+  "extraction": {
+    "status": "complete",
+    "original_encoded_sha_matches_capture_summary": true,
+    "original_encoded_bytes": 6016920,
+    "decoded_bytes": 12676357,
+    "decoded_sha256": "a3f6bb30ba359a0079e49a47e4f7088a6ad94042b6de001148f58c7bdbbf4426",
+    "event_counts": {
+      "native_request": 504,
+      "native_response": 503,
+      "native_transport_closed": 504
+    },
+    "operations": 504,
+    "failed_operations": 1,
+    "C_native_archive_reads": 0
+  },
+  "observed_failure": {
+    "operation_id": "f03470096a4847adaa64f2e7b48b4e39",
+    "event_id": "ff6b5d730b1d4b60b42433040d196ed8:1509",
+    "event_monotonic_ns": 163558352394000,
+    "error": {
+      "detail": "timed out",
+      "phase": "upstream_connect_write",
+      "type": "TimeoutError"
+    },
+    "timing": {
+      "handler_start_monotonic_ns": 163548347045300,
+      "request_body_complete_monotonic_ns": 163548347071000,
+      "upstream_connect_error_monotonic_ns": 163558352340600,
+      "upstream_connect_start_monotonic_ns": 163548347252500,
+      "upstream_send_error_monotonic_ns": 163558352371700,
+      "upstream_send_first_start_monotonic_ns": 163548347250300,
+      "upstream_send_last_start_monotonic_ns": 163548347250300,
+      "upstream_start_monotonic_ns": 163548347225200
+    },
+    "upstream_attempt": {
+      "attempt": 1,
+      "connect_attempt_calls": 1,
+      "connect_completed_calls": 0,
+      "connection_id": "d7c2d48b93874ed0a74d2894b66e9583",
+      "failed_send_partial_bytes": null,
+      "failure_errno": null,
+      "failure_subphase": "connect",
+      "failure_winerror": null,
+      "forwarded_connection_policy": "close",
+      "from_pool": false,
+      "idle_ns": null,
+      "phase_observation_version": 1,
+      "send_attempt_calls": 1,
+      "send_attempted_bytes": 212,
+      "send_completed_bytes": 0,
+      "send_completed_calls": 0,
+      "send_completed_unknown_size_calls": 0,
+      "send_unknown_size_calls": 0
+    },
+    "response_event_id": null,
+    "request": {
+      "event_id": "ff6b5d730b1d4b60b42433040d196ed8:1093",
+      "event_monotonic_ns": 163548347135000,
+      "method": "POST",
+      "target_path": "/collections/pdu14_native_512/points/query",
+      "body_bytes": 11498,
+      "body_sha256": "afe8a91ddd31ee388f09ef24ae48b8ad88fd02e9ec3037b3d3da43040b3a8a5c",
+      "timing": {
+        "handler_start_monotonic_ns": 163548347045300,
+        "request_body_complete_monotonic_ns": 163548347071000
+      }
+    },
+    "observed_connect_error_duration_ms": 10005.0881,
+    "other_successfully_closed_RPCS_during_interval": 138
+  },
+  "independent_arithmetic": {
+    "connect_error_duration_ms": 10005.0881,
+    "first_send_to_connect_start_ns": 2200,
+    "connect_error_to_outer_send_error_ns": 31100
+  },
+  "interpretation": [
+    "Failure occurred inside the original HTTPConnection.connect call; first-error precedence preserves connect when the same exception propagates through outer send.",
+    "One fresh connection attempt,zero completed connects,one send call,zero completed sends;212 attempted send-argument bytes do not prove212 network bytes sent.",
+    "No connect-done or response-header milestone and no response event; missing clocks remain absent,never zero.",
+    "138 other RPCs successfully closed in the recorded interval; this contradicts an uninterrupted complete service outage over the whole interval but cannot exclude transient network/listen/OS conditions.",
+    "Observed10005.0881ms measures wrapper connect-call duration under the original10s timeout; it is not proof of which OS/TCP step consumed the interval."
+  ],
+  "unobserved": [
+    "OS socket handle,local ephemeral port,remote/local four-tuple and TCP state.",
+    "SYN/ACK/retransmission/accept backlog,port exhaustion,TIME_WAIT,firewall/AV decisions or server-side accept timeline.",
+    "Original errno/winerror were null; no inferred numeric socket error.",
+    "Unique causal root or efficacy of pooled/retirement/idle-expiry alternatives."
+  ],
+  "unchanged_failure_accounting": {
+    "source_valid": false,
+    "planned": 4868,
+    "actual": 774,
+    "undispatched": 4094,
+    "formal_planned": 4800,
+    "formal_dispatched": 706,
+    "formal_undispatched": 4094,
+    "no_partial_performance": true,
+    "candidate_formal_valid_rounds": 0,
+    "candidate_qualified_rounds": 0,
+    "queue_hypothesis_confirmed": false,
+    "queue_hypothesis_refuted": false
+  },
+  "policy_boundary": {
+    "original_native_timeout_seconds": 10,
+    "native_retry_count": 0,
+    "all_original_instances_exited": true,
+    "old_review_or_capture_modified": false,
+    "plain_gateway_logs_unchanged": true,
+    "no_system_change": true,
+    "new_transport_source_modification_authorized_here": false,
+    "any_future_RPC_error_must_keep_original_invalid_semantics": true
+  },
+  "work": "Read existing183 small extraction/close receipt and previous review; no native decoding,HTTP,services,tests,source edits or new extraction."
+}

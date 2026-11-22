@@ -1,0 +1,62 @@
+{
+  "schema": "pd31_native_direct_baseline_contract_v1",
+  "status": "public capability confirmed; batch workload/argv/resources remain main-C frozen plan inputs",
+  "implementation_choice": "one existing ControlledClient using existing native loadgen direct-targets; no four-client adapter",
+  "correction": "The initial single-url assumption was false. Existing frozen help and public tooling contract already expose native multi-target selection. No four-client implementation was created.",
+  "formal_backend_count": 4,
+  "client_count_per_arm": 1,
+  "D": {
+    "path": "loadgen directly to the registered ordered Mock URLs; no business proxy",
+    "flags": [
+      "-direct-targets",
+      "-direct-phase",
+      "-direct-warmup-phase"
+    ],
+    "url_flag": "first direct target, avoiding unrelated default-url preparation; direct-targets remains authoritative"
+  },
+  "G_and_O": {
+    "path": "same single client and immutable trace to that arm's owned Gateway URL",
+    "direct_flags": "absent",
+    "body_parameters": "same model, prompt/system, max_tokens, stream, temperature, lengths and labels as D"
+  },
+  "mapping": {
+    "target_index": "((TraceRecord.I - 1) % len(targets) + selected_phase) % len(targets)",
+    "selected_phase": "direct-warmup-phase for warmup records, direct-phase otherwise",
+    "I": "positive unique global trace identity; may be sparse or out of numeric order",
+    "warmup": "I never resets between warmup and measured records",
+    "local_i": "identical to global_i; no partition/reindex",
+    "original_i": "preserve original_trace_i when present; otherwise preserve the input I",
+    "file_ordinal": "separate ordered input position; never substitute it for I in target selection",
+    "audit": "CSV target_url plus client manifest actual record summary/ordered target list/phase lists"
+  },
+  "arrivals": {
+    "clock": "one native M14 monotonic plan clock per arm",
+    "at_ms": "nonnegative and nondecreasing in file order; immutable across D/G/O",
+    "lead": "no multi-process startup lead or synchronization shim is needed",
+    "lateness": "preserve native scheduled_at and dispatch_lag_ns; do not accelerate, reshuffle or rebalance a slow arm",
+    "causality": "no cross-process elapsed subtraction or incompatible percentile subtraction"
+  },
+  "control": {
+    "controller": "existing ControlledClient with one existing global BudgetAbort",
+    "cap": "all planned records count toward the batch cap, including failed and undispatched",
+    "first_failure": "business/source/output/control/resource failure seals new dispatch for every later face; preserve real discovery time",
+    "finish": "bounded drain/cancel, all terminal identities, checked output close/FINALIZED, original client instance exit, then stop owned services",
+    "replacement": "none for bm80; every new pd31 batch has separately authorized identity and protocol"
+  },
+  "thin_api": {
+    "validate_trace": "validate_trace(records, *, request_cap) -> count, IDs, phase lists, semantic record hash; records never rewritten",
+    "static_rr_mapping": "static_rr_mapping(records, targets, *, direct_phase=0, warmup_phase=0, request_cap) -> per-record mapping plus allocation summary",
+    "apply_transport": "apply_transport(base_command, *, arm, direct_targets, gateway_url=None, direct_phase=0, warmup_phase=0) -> command; only transport-selection flags change",
+    "evidence": "A helper is pure, launches no clients/services and sends no HTTP. C owns execution/control/budget and independent statistics."
+  },
+  "public_sources": [
+    "docs/interfaces/tooling.md:196-215",
+    "docs/interfaces/tooling.md:555",
+    "docs/interfaces/tests.md:238-244",
+    "bm80/main/loadgen-help.stderr:18-23"
+  ],
+  "no_production_or_M14_changes": true,
+  "unresolved_outside_this_helper": "Batch workload/Mock argv, global budget/stop integration, native evidence cost and actual Baseline qualification remain C/main responsibilities. No real performance run is authorized by this contract.",
+  "model_contract": "Client literal -model and all nontransport body/trace options stay identical; registered Mock model capability and server argv must be frozen in the batch plan, not inferred by this pure helper.",
+  "response_evidence": "Main-built optional native response-evidence gzip/index is available; C must freeze its use/cost and checked close. No proxy in D."
+}

@@ -1,0 +1,388 @@
+{
+  "schema": "routecache_m12_connection_diagnosis_v1",
+  "at_utc": "2026-11-03T04:42:52.961303+00:00",
+  "scope": "M12 read-only source, matching installed Go standard library, existing AIPerf trace and metadata; no services, listeners, load or code changes",
+  "old_binary_buildinfo": {
+    "gateway": {
+      "binary": "local-input/gateway.exe",
+      "sha256": "094c3676580a3a2ee54f7fcfc2bf19b0e0ba5be03589e9921d793ae0f4697381",
+      "expected_sha256": "094c3676580a3a2ee54f7fcfc2bf19b0e0ba5be03589e9921d793ae0f4697381",
+      "buildinfo_command": [
+        "workspace/tools\\go127\\bin\\go.exe",
+        "version",
+        "-m",
+        "local-input/gateway.exe"
+      ],
+      "exit_code": 0,
+      "buildinfo": "local-input/gateway.exe: go1.27.1\n\tpath\tmaas-smart-gateway/cmd/gateway\n\tmod\tmaas-smart-gateway\t(devel)\t\n\tdep\tgithub.com/beorn7/perks\tv1.0.1\th1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=\n\tdep\tgithub.com/cespare/xxhash/v2\tv2.3.0\th1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=\n\tdep\tgithub.com/munnerz/goautoneg\tv0.0.0-20191010083416-a7dc8b61c822\th1:C3w9PqII01/Oq1c1nUAm88MOHcQC9l5mIlSMApZMrHA=\n\tdep\tgithub.com/prometheus/client_golang\tv1.24.1\th1:JnJkREXzWxUdCuPFpIWZiPispT9xVV59uiuyR2bPlnU=\n\tdep\tgithub.com/prometheus/client_model\tv0.6.2\th1:oBsgwpGs7iVziMvrGhE53c/GrLUsZdHnqNwqPLxwZyk=\n\tdep\tgithub.com/prometheus/common\tv0.70.1\th1:1HvjP4D5oL3t8RsPlwxA9onvvStjtIHYE5XuuwOi/PY=\n\tdep\tgithub.com/redis/go-redis/v9\tv9.22.0\th1:laDvpYXTJtZLloinw1fA5Kqd6HAEH2XKxOkG/PDq2F0=\n\tdep\tgo.uber.org/atomic\tv1.11.0\th1:ZvwS0R+56ePWxUNi+Atn9dWONBPp/AUETXlHW0DxSjE=\n\tdep\tgolang.org/x/sys\tv0.47.0\th1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=\n\tdep\tgoogle.golang.org/protobuf\tv1.36.11\th1:fV6ZwhNocDyBLK0dj+fg8ektcVegBBuEolpbTQyBNVE=\n\tdep\tgopkg.in/yaml.v3\tv3.0.1\th1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\t-trimpath=true\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=amd64\n\tbuild\tGOOS=windows\n\tbuild\tGOAMD64=v1\n",
+      "stderr": ""
+    },
+    "mock": {
+      "binary": "local-input/mock-backend.exe",
+      "sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7",
+      "expected_sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7",
+      "buildinfo_command": [
+        "workspace/tools\\go127\\bin\\go.exe",
+        "version",
+        "-m",
+        "local-input/mock-backend.exe"
+      ],
+      "exit_code": 0,
+      "buildinfo": "local-input/mock-backend.exe: go1.27.1\n\tpath\tmaas-smart-gateway/services/mock-backend\n\tmod\tmaas-smart-gateway\t(devel)\t\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\t-trimpath=true\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=amd64\n\tbuild\tGOOS=windows\n\tbuild\tGOAMD64=v1\n",
+      "stderr": ""
+    }
+  },
+  "source_evidence": [
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\cmd\\gateway\\main.go",
+      "lines": [
+        82,
+        85
+      ],
+      "fact": "No GOGC environment value means gateway sets GC percent400; no runtime.GOMAXPROCS call in cmd/gateway sources searched"
+    },
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\cmd\\gateway\\main.go",
+      "lines": [
+        490,
+        508
+      ],
+      "fact": "HTTP server sets ReadHeaderTimeout and handler. Conn hooks installed only if latency_phases or accept_timing enabled; optional HTTP2 configuration does not activate in historical redacted config"
+    },
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\cmd\\gateway\\main.go",
+      "lines": [
+        521,
+        542
+      ],
+      "fact": "One startup goroutine runs default srv.ListenAndServe when M11 AcceptTiming is nil; optional path uses net.Listen then wrapped srv.Serve; M12 does not set custom backlog or socket controls"
+    },
+    {
+      "path": "workspace/aiperf-strict5050-c1024-20261103-120039\\native_stack.py",
+      "lines": [
+        215,
+        235
+      ],
+      "fact": "Both gateway and mock launched through _spawn with explicit GOMAXPROCS=4 and identical inherited environment handling"
+    },
+    {
+      "path": "workspace/aiperf-strict5050-c1024-20261103-120039\\batches\\c1024-l3\\native\\gateway.stdout.log",
+      "lines": [
+        12,
+        12
+      ],
+      "fact": "Historical gateway_started version0.3.0 accept_timing=off(accept_timing_disabled); metrics.redacted config has enabled/stats_interval_ms only, no latency_phases"
+    },
+    {
+      "path": "workspace/tools\\go127\\src\\net\\http\\server.go",
+      "lines": [
+        3450,
+        3463
+      ],
+      "fact": "Matching local go1.27.1 net/http ListenAndServe invokes net.Listen tcp then Serve"
+    },
+    {
+      "path": "workspace/tools\\go127\\src\\net\\http\\server.go",
+      "lines": [
+        3547,
+        3582
+      ],
+      "fact": "Serve serially accepts, synchronously calls optional ConnContext, creates connection and launches go c.serve. This is a sequential accept loop, not single-threaded request processing"
+    },
+    {
+      "path": "workspace/tools\\go127\\src\\net\\sock_windows.go",
+      "lines": [
+        13,
+        18
+      ],
+      "fact": "Windows maxListenerBacklog returns syscall.SOMAXCONN, whose local definition is0x7fffffff; source says OS selects a reasonable maximum. Actual effective backlog not measured"
+    },
+    {
+      "path": "workspace/tools\\go127\\src\\internal\\poll\\fd_windows.go",
+      "lines": [
+        1131,
+        1167
+      ],
+      "fact": "Windows FD.Accept is read-locked and calls acceptOne per accepted socket; adding Accept goroutines to same ordinary listener does not establish multiple parallel AcceptEx operations"
+    }
+  ],
+  "trace_initial1024": {
+    "baseline": {
+      "new_tcp_connections": 1024,
+      "connect_start_span_ms": 74.651,
+      "connect_completion_span_ms": 576.8876,
+      "connection_duration_ms": {
+        "n": 1024,
+        "mean": 141.76972919921874,
+        "p50": 19.6612,
+        "p95": 516.8816,
+        "p99": 527.3662,
+        "min": 2.6696,
+        "max": 534.1809
+      },
+      "connection_duration_bins": [
+        {
+          "lower_inclusive_ms": 0,
+          "upper_exclusive_ms": 100,
+          "count": 766
+        },
+        {
+          "lower_inclusive_ms": 100,
+          "upper_exclusive_ms": 400,
+          "count": 0
+        },
+        {
+          "lower_inclusive_ms": 400,
+          "upper_exclusive_ms": 700,
+          "count": 258
+        },
+        {
+          "lower_inclusive_ms": 700,
+          "upper_exclusive_ms": 1200,
+          "count": 0
+        },
+        {
+          "lower_inclusive_ms": 1200,
+          "upper_exclusive_ms": 2000,
+          "count": 0
+        }
+      ],
+      "trace_errors": 0
+    },
+    "l3": {
+      "new_tcp_connections": 1024,
+      "connect_start_span_ms": 113.1372,
+      "connect_completion_span_ms": 1648.6478,
+      "connection_duration_ms": {
+        "n": 1024,
+        "mean": 553.028897265625,
+        "p50": 518.3252,
+        "p95": 1027.6376,
+        "p99": 1534.7687,
+        "min": 0.9462,
+        "max": 1544.0652
+      },
+      "connection_duration_bins": [
+        {
+          "lower_inclusive_ms": 0,
+          "upper_exclusive_ms": 100,
+          "count": 287
+        },
+        {
+          "lower_inclusive_ms": 100,
+          "upper_exclusive_ms": 400,
+          "count": 0
+        },
+        {
+          "lower_inclusive_ms": 400,
+          "upper_exclusive_ms": 700,
+          "count": 405
+        },
+        {
+          "lower_inclusive_ms": 700,
+          "upper_exclusive_ms": 1200,
+          "count": 316
+        },
+        {
+          "lower_inclusive_ms": 1200,
+          "upper_exclusive_ms": 2000,
+          "count": 16
+        }
+      ],
+      "trace_errors": 0
+    }
+  },
+  "ttft_tail_from_initial_diagnosis": {
+    "client_minus_gateway_firstcontent_ge100ms_count": 827,
+    "all_in_first1024": true,
+    "ttft_ge1500ms_count": 725,
+    "all_in_first1024_ge1500ms": true,
+    "connect_ge100ms_count_with_ttft_ge1500ms": 725,
+    "postheaders_to_gateway_ge100ms_count_with_ttft_ge1500ms": 0,
+    "top10": [
+      {
+        "session_id": "NEW-00481",
+        "client_request_id": "1bca9396-89c1-4397-9134-dcb74ea3dbb5",
+        "gateway_request_id": "req_1793679059486_1071_553da008",
+        "ttft_ms": 2724.3373,
+        "tcp_connect_ms": 1544.0652,
+        "sendstart_to_gateway_id_epoch_ms": 1542.4663,
+        "headerssent_to_gateway_id_epoch_ms": -1.6922
+      },
+      {
+        "session_id": "REPEAT-00447",
+        "client_request_id": "83276208-9377-48aa-8fe1-1f4f403a0c90",
+        "gateway_request_id": "req_1793679059483_1063_9de2768c",
+        "ttft_ms": 2722.0441,
+        "tcp_connect_ms": 1538.9832,
+        "sendstart_to_gateway_id_epoch_ms": 1540.6162,
+        "headerssent_to_gateway_id_epoch_ms": 1.5437
+      },
+      {
+        "session_id": "NEW-00495",
+        "client_request_id": "e4b7fc45-8a34-4566-b74f-6f79926662e4",
+        "gateway_request_id": "req_1793679059483_1066_11ea08ff",
+        "ttft_ms": 2721.7565,
+        "tcp_connect_ms": 1538.9877,
+        "sendstart_to_gateway_id_epoch_ms": 1540.1015,
+        "headerssent_to_gateway_id_epoch_ms": 1.0424
+      },
+      {
+        "session_id": "REPEAT-00491",
+        "client_request_id": "73379e6c-3a49-4486-ac19-cbff945e05ad",
+        "gateway_request_id": "req_1793679059483_1067_920033e1",
+        "ttft_ms": 2721.5403,
+        "tcp_connect_ms": 1538.789,
+        "sendstart_to_gateway_id_epoch_ms": 1540.0773,
+        "headerssent_to_gateway_id_epoch_ms": 1.2053
+      },
+      {
+        "session_id": "NEW-00508",
+        "client_request_id": "8774b74f-f2f2-4b24-9e88-a9ee56f50fb3",
+        "gateway_request_id": "req_1793679059483_1064_5bf8ed2e",
+        "ttft_ms": 2721.1304,
+        "tcp_connect_ms": 1537.1806,
+        "sendstart_to_gateway_id_epoch_ms": 1538.9128,
+        "headerssent_to_gateway_id_epoch_ms": 1.6252
+      },
+      {
+        "session_id": "REPEAT-00494",
+        "client_request_id": "9a8d5858-a07c-4a66-a760-2b8c2bba634e",
+        "gateway_request_id": "req_1793679059484_1068_92f9deb7",
+        "ttft_ms": 2720.9638,
+        "tcp_connect_ms": 1538.43,
+        "sendstart_to_gateway_id_epoch_ms": 1540.3973,
+        "headerssent_to_gateway_id_epoch_ms": 1.8577
+      },
+      {
+        "session_id": "NEW-00503",
+        "client_request_id": "d2891ae7-8dd2-4d6c-b9fa-b14ec23973ad",
+        "gateway_request_id": "req_1793679059481_1058_e247d555",
+        "ttft_ms": 2720.8,
+        "tcp_connect_ms": 1538.0114,
+        "sendstart_to_gateway_id_epoch_ms": 1537.4727,
+        "headerssent_to_gateway_id_epoch_ms": -0.6565
+      },
+      {
+        "session_id": "REPEAT-00507",
+        "client_request_id": "125955ef-53f6-4543-b81f-15d3c272f988",
+        "gateway_request_id": "req_1793679059481_1056_d81a262d",
+        "ttft_ms": 2719.9284,
+        "tcp_connect_ms": 1536.8112,
+        "sendstart_to_gateway_id_epoch_ms": 1536.9266,
+        "headerssent_to_gateway_id_epoch_ms": 0.0156
+      },
+      {
+        "session_id": "NEW-00510",
+        "client_request_id": "25840e38-55e2-41a4-b6b6-e09a6a5613aa",
+        "gateway_request_id": "req_1793679059483_1065_8c3f5ab5",
+        "ttft_ms": 2718.6638,
+        "tcp_connect_ms": 1536.7251,
+        "sendstart_to_gateway_id_epoch_ms": 1538.0325,
+        "headerssent_to_gateway_id_epoch_ms": 1.1821
+      },
+      {
+        "session_id": "NEW-00458",
+        "client_request_id": "fa8a7c77-063c-4788-b2f2-331b47e2b295",
+        "gateway_request_id": "req_1793679059481_1059_73362f70",
+        "ttft_ms": 2718.259,
+        "tcp_connect_ms": 1535.3295,
+        "sendstart_to_gateway_id_epoch_ms": 1535.52,
+        "headerssent_to_gateway_id_epoch_ms": 0.0936
+      }
+    ]
+  },
+  "resource_evidence": {
+    "historical": {
+      "baseline": {
+        "samples": 197,
+        "peak_all_recorded_process_rss_bytes": 10902368256,
+        "peak_all_recorded_process_rss_at_utc": "2026-11-03T04:07:17.022804+00:00",
+        "min_host_available_memory_bytes": 16810635264,
+        "max_host_cpu_percent": 77.6,
+        "scope": "sum of all processes present in each existing resource sample, includes client and dependency tree; not gateway-only or proof of a new budget admission"
+      },
+      "l3": {
+        "samples": 192,
+        "peak_all_recorded_process_rss_bytes": 12557463552,
+        "peak_all_recorded_process_rss_at_utc": "2026-11-03T04:13:40.719276+00:00",
+        "min_host_available_memory_bytes": 14402539520,
+        "max_host_cpu_percent": 78.1,
+        "scope": "sum of all processes present in each existing resource sample, includes client and dependency tree; not gateway-only or proof of a new budget admission"
+      }
+    },
+    "current_snapshot_at_utc": "2026-11-03T04:42:52.961362+00:00",
+    "currently_observed_named_stack_processes": [],
+    "current_host_available_memory_bytes": 25698504704,
+    "admission": "No new performance window admitted. Absence of current stack processes does not establish prospective stack+client resource compliance; preserve parent aggregate early/hard resource stop and all frozen historical constraints."
+  },
+  "conclusions": [
+    {
+      "confidence": "observed",
+      "text": "Both old binaries have matching go1.27.1/windows/amd64/CGO0 build metadata and frozen launcher assigns GOMAXPROCS4 to both. A different Go version or intentional CPU allocation is not supported as cause."
+    },
+    {
+      "confidence": "observed",
+      "text": "Historical gateway used unwrapped default listener. Integration source contains no custom backlog, dialer or serial handler startup that would explain a deliberately single-threaded ingress."
+    },
+    {
+      "confidence": "observed",
+      "text": "Both arms show discrete connection-time groups near500ms; gateway extends to1000ms/1500ms while baseline maximum534.181ms. This directly establishes startup connection latency differences, not SYN retransmission causality."
+    },
+    {
+      "confidence": "hypothesis",
+      "text": "Burst connection acceptance may fall behind while initial gateway handlers, semantic work and outbound connections compete for the same four Go scheduler Ps, producing an OS connection-backlog/retry pattern. No accept timestamp, kernel queue or packet trace was captured, so this is not a proven root cause."
+    },
+    {
+      "confidence": "unverified",
+      "text": "Old binaries lack VCS/source identity in buildinfo; current integration main.go cannot be asserted byte-for-byte source of the historical binary. Mock listener implementation was not read because it belongs to M13; its contract does not establish identical listener setup."
+    }
+  ],
+  "minimal_next_verification": {
+    "main_hypothesis": "Startup accept/handshake delay rather than per-request semantic budget dominates measured TTFT P99 tail",
+    "prerequisites": [
+      "Aggregate resource admission must pass without raising frozen budget or disabling stops",
+      "Use existing M0/M11 accept timing and latency phase configuration only in a dedicated diagnostic candidate; instrumentation is not zero-overhead and diagnostic numbers cannot certify an uninstrumented performance candidate",
+      "Preserve all first1024 requests, same fixed65536 request sequence, and closed-loop concurrency1024; do not prewarm client connection pools or remove initial requests",
+      "Keep GOMAXPROCS4, Mock binary/curve/output configuration and dependencies unchanged on both arms"
+    ],
+    "measurements": [
+      "Client AIPerf tcp_connect_start/end and HTTP trace",
+      "Server first-request Accept return timestamps, accept gaps and accept-to-active windows via existing observation contract; retain signed cross-process wallclock differences",
+      "If permitted by resource/evidence admission, OS packet/ETW trace to distinguish backlog rejection/retransmission from pure scheduler delay; its overhead requires separate diagnostic labeling"
+    ],
+    "decision": "No listener optimization justified yet by this source inspection. If acceptance stalls are directly confirmed, propose one bounded M12 listener change under M0 configuration ownership, independently verify shutdown/error/HTTP semantics, build/hash a new binary and rerun full fair pair."
+  },
+  "inputs": {
+    "workspace/routecache-main-integration-20261102-5c07abf\\cmd\\gateway\\main.go": {
+      "sha256": "2f31b7aa3840d0782c10b669592103840d99bcf7b07350a245d266561b8cdba3"
+    },
+    "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\gateway.md": {
+      "sha256": "89f769dd3c60abebb48454720891fc3179d79e81147ac0353bd9667db7a93d3a"
+    },
+    "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\api.md": {
+      "sha256": "6b582e269e1a5e2c1eeaa264e814e0220bf5ebfc881d628dea8ae47b94ab2239"
+    },
+    "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\mock-backend.md": {
+      "sha256": "d26ed5c86f2f905efd6eaf20c7cd4123e7096e7f71d4afb87599d08d426383e9"
+    },
+    "workspace/aiperf-strict5050-c1024-20261103-120039\\native_stack.py": {
+      "sha256": "46c0d9cf68594bac87ea5664e7957ac9a67a2d84bcebad83851adb85d090d497"
+    },
+    "workspace/aiperf-strict5050-c1024-20261103-120039\\batches\\c1024-l3\\native\\gateway-config-redacted.json": {
+      "sha256": "2fa50705f83aff03157840a02581622a3544d104487aa1454d185678986da502"
+    },
+    "workspace/aiperf-strict5050-c1024-20261103-120039\\batches\\c1024-l3\\native\\gateway.stderr.log": {
+      "sha256": "046f05e15c77a53ec153d231a8fb5ab32d7827cb39a9e511610232b742876f24"
+    },
+    "workspace/tools\\go127\\src\\net\\http\\server.go": {
+      "sha256": "8a46dd48f65aba824366170f8f335417af263fc60b7b4e04ef2a4bba4a21253d"
+    },
+    "workspace/tools\\go127\\src\\net\\sock_windows.go": {
+      "sha256": "c24d90f9a90da5aefbe40d45c84c26e1ea5869a20e142f1f1101e7fd0f2f981d"
+    },
+    "workspace/tools\\go127\\src\\internal\\poll\\fd_windows.go": {
+      "sha256": "43c25d7592a976cd904bf1b6213d796da93eeb5216a67f7b113ad838a155b03a"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "group": "m6-estimate-cache-collision",
+  "toolchain": "go version go1.27.4 windows/amd64",
+  "command": [
+    "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+    "test",
+    "-v",
+    "-overlay",
+    "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\m6-estimate-cache-collision\\overlay.json",
+    "./internal/estimate",
+    "-run",
+    "^(?:TestEstimateCacheCannotSubstituteIgnoredPaddingForMessageText)$",
+    "-count=1"
+  ],
+  "cwd": "workspace/routecache-final-engineering-20261106",
+  "environment": {
+    "GOCACHE": "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\gocache",
+    "GOTMPDIR": "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\tmp",
+    "GOTOOLCHAIN": "local",
+    "GOENV": "off"
+  },
+  "exit_code": 1,
+  "duration_seconds": 5.743,
+  "expected_failing_tests": [
+    "TestEstimateCacheCannotSubstituteIgnoredPaddingForMessageText"
+  ],
+  "observed_failing_tests": [
+    "TestEstimateCacheCannotSubstituteIgnoredPaddingForMessageText"
+  ],
+  "missing_assertion_messages": [],
+  "original_defect_assertion_failure_verified": true,
+  "originals": [
+    {
+      "path": "internal/estimate/estimator.go",
+      "snapshot_sha256": "329744923518db2c8f5615869d46c0e8a01c2f4179e9eb170f1d5c80d4f30357"
+    }
+  ],
+  "test_file": "internal/estimate/cache_integrity_test.go",
+  "test_sha256_before": "435dd3b4a1ee7d24d9bcad72f242afd9819969c3ad4345f01bc938f25d70e4fa",
+  "test_sha256_after": "435dd3b4a1ee7d24d9bcad72f242afd9819969c3ad4345f01bc938f25d70e4fa",
+  "stdout_sha256": "d2730d323f48506bc0b4914dc8a50c9814d27b54669b3b6b7e5d38bc9b12cae5",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "scope": "Snapshot originals overlaid on frozen working tree; only named regression tests executed. No working source modified."
+}

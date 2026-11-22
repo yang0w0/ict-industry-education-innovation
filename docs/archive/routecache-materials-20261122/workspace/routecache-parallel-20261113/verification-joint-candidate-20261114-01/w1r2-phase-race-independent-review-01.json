@@ -1,0 +1,22 @@
+{
+  "status": "PASS_SEVEN_OFFLINE_SYNCHRONIZED_CONTROLS_AND_STATIC_EXIT_BARRIER_REVIEW",
+  "phase_source_path": "workspace/routecache-parallel-20261113\\e2e\\versions\\joint-public-w1r2-20261114-02\\phase_budget.py",
+  "phase_source_sha256": "8b23fa4b464cca04789b1953cb86fa5637de389386879b7220d4c13b9cb21cff",
+  "test_source_sha256": "d504aec74da6b64088340c590b4939dc9b1af0cf8c2a16f080acebe689fdb776",
+  "owner_evidence_writes": "Redirected in-memory; no owner file modified",
+  "checks": [
+    "closed late callback cannot affect next phase or mutate settled evidence",
+    "callback flags actual phase; monitor sees it; joined exit fails before later dispatch",
+    "callback already started before cancel actually joins; real elapsed deadline still fails",
+    "elapsed deadline fails even when callback never fired",
+    "bounded join failure stops dispatch; late callback has no engine side effects",
+    "cleanup with finished engine and exhausted budget retains first failure and can persist receipt",
+    "cleanup post-close timeout marks FAIL without calling closed Job"
+  ],
+  "callback": "Flags only locked phase state; no Engine/native/persistence reference",
+  "exit": "closed linearization, cancel+actual join max2s, elapsed deadline checked even if callback never fired, unjoined fails before later normal dispatch",
+  "runtime_failure_application": "Main or existing Engine monitor through combined lease_check; existing monitor joined by Engine.close",
+  "finished_cleanup": "Sticky first failure; no calls on closed Job",
+  "owned_job_04_byte_exact": true,
+  "Go_Job_services_HTTP": "NOT_RUN"
+}

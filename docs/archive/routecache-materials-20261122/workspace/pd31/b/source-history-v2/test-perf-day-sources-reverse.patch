@@ -1,0 +1,194 @@
+--- fresh-policy/test_perf_day_sources.py
++++ legacy-pool/test_perf_day_sources.py
+@@ -1,10 +1,8 @@
+ import base64
+ import copy
+-from email.message import Message
+ from email.utils import formatdate
+ import gzip
+ import hashlib
+-import io
+ from http.client import HTTPConnection
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ import json
+@@ -388,180 +386,4 @@
+                 tempfile_gettempdir=tempfile.gettempdir(),real_gateway_chat_count=0,real_native_fixture_count=0)))
+
+
+-class NativeConnectionPolicyTests(unittest.TestCase):
+-    """Pure handler/HTTPConnection doubles; no sockets, threads or files."""
+-    def proxy(self, keepalive=None):
+-        values = {} if keepalive is None else {"upstream_keepalive": keepalive}
+-        limits = S.CaptureLimits(128, 2097152, 8388608, 64, 4194304, 4, 2, **values)
+-        folder = mock.MagicMock()
+-        folder.__truediv__.side_effect = lambda _: SimpleNamespace(exists=lambda: False)
+-        with mock.patch.object(S, "_checked_directory", return_value=(Path("owned"), folder)):
+-            return S.NativeCaptureProxy(root="owned", directory="owned/capture",
+-                upstream_url="http://127.0.0.1:1", collection="owned", limits=limits)
+-
+-    def handler(self):
+-        raw = S.canonical({"query": [0.0] * 512, "limit": 20})
+-        headers = Message()
+-        for key, value in (("Content-Length", str(len(raw))), ("Content-Type", "application/json"),
+-                           ("Connection", "keep-alive")):
+-            headers[key] = value
+-        return SimpleNamespace(command="POST", path="/collections/owned/points/query", headers=headers,
+-            connection=mock.Mock(), rfile=io.BytesIO(raw), wfile=io.BytesIO(), close_connection=False,
+-            send_response_only=mock.Mock(), send_header=mock.Mock(), end_headers=mock.Mock(), send_error=mock.Mock())
+-
+-    def factory(self, created, fail=False):
+-        class Response:
+-            status, reason, will_close = 200, "OK", False
+-            def __init__(self): self.length = len(S.canonical({"result": {"points": []}}))
+-            def getheaders(self): return [("Content-Type", "application/json")]
+-            def read(self, _): self.length = 0; return S.canonical({"result": {"points": []}})
+-        class Connection:
+-            def __init__(self, *_, **__): self.calls = []; self.closed = 0; created.append(self)
+-            def request(self, method, path, *, body, headers):
+-                self.calls.append((method, path, body, dict(headers)))
+-                if fail: raise ConnectionAbortedError(10053, "synthetic write failure")
+-            def getresponse(self): return Response()
+-            def close(self): self.closed += 1
+-        return Connection
+-
+-    def test_fresh_each_rpc_closes_and_retains_original_headers(self):
+-        proxy, created = self.proxy(False), []
+-        with mock.patch.object(S, "HTTPConnection", self.factory(created)):
+-            for _ in range(2):
+-                handler = self.handler(); proxy._handle(handler)
+-                self.assertFalse(handler.close_connection)
+-                self.assertEqual(handler.headers["Connection"], "keep-alive")
+-        rows = proxy.poll(128); closed = [r for r in rows if r["kind"] == "native_transport_closed"]
+-        self.assertIsNone(proxy.first_failure); self.assertEqual(len(created), 2)
+-        self.assertEqual([c.closed for c in created], [1, 1]); self.assertTrue(proxy.upstream_pool.empty())
+-        self.assertEqual((proxy.upstream_new, proxy.upstream_reuse, proxy.upstream_closed, proxy.upstream_attempts), (2, 0, 2, 2))
+-        self.assertEqual(len({r["upstream_attempt"]["connection_id"] for r in closed}), 2)
+-        for row in closed:
+-            self.assertEqual(row["upstream_attempt"]["attempt"], 1)
+-            self.assertFalse(row["upstream_attempt"]["from_pool"]); self.assertIsNone(row["upstream_attempt"]["idle_ns"])
+-            self.assertEqual(row["upstream_attempt"]["forwarded_connection_policy"], "close")
+-        self.assertTrue(all(c.calls[0][3]["Connection"] == "close" for c in created))
+-        original = next(r for r in rows if r["kind"] == "native_request")
+-        self.assertIn(["Connection", "keep-alive"], original["headers"])
+-
+-    def test_fresh_write_error_seals_without_response_or_retry(self):
+-        proxy, created = self.proxy(False), []
+-        with mock.patch.object(S, "HTTPConnection", self.factory(created, fail=True)):
+-            proxy._handle(self.handler()); first = dict(proxy.first_failure)
+-            refused = self.handler(); proxy._handle(refused)
+-        rows = proxy.poll(128); failed = [r for r in rows if r["kind"] == "native_transport_closed"]
+-        self.assertEqual(len(created), 1); self.assertEqual(len(created[0].calls), 1)
+-        self.assertEqual(created[0].closed, 1); self.assertEqual(proxy.upstream_attempts, 1)
+-        self.assertTrue(proxy.sealed); self.assertTrue(proxy.failure_event.is_set())
+-        self.assertEqual(proxy.first_failure, first); self.assertEqual(first["phase"], "upstream_connect_write")
+-        self.assertEqual(len(failed), 1); self.assertIsNone(failed[0]["response_event_id"])
+-        self.assertEqual(failed[0]["upstream_attempt"]["attempt"], 1)
+-        self.assertFalse(any(r["kind"] == "native_response" for r in rows))
+-        refused.send_error.assert_called_once_with(503, "native capture sealed")
+-
+-    def test_default_keeps_pool_and_records_idle_reuse(self):
+-        proxy, created = self.proxy(), []
+-        with mock.patch.object(S, "HTTPConnection", self.factory(created)):
+-            proxy._handle(self.handler()); proxy._handle(self.handler())
+-        closed = [r for r in proxy.poll(128) if r["kind"] == "native_transport_closed"]
+-        self.assertTrue(proxy.limits.upstream_keepalive); self.assertEqual(len(created), 1)
+-        self.assertEqual(len(created[0].calls), 2); self.assertEqual(created[0].closed, 0)
+-        self.assertEqual((proxy.upstream_new, proxy.upstream_reuse, proxy.upstream_attempts), (1, 1, 2))
+-        self.assertEqual(closed[0]["upstream_attempt"]["connection_id"], closed[1]["upstream_attempt"]["connection_id"])
+-        self.assertFalse(closed[0]["upstream_attempt"]["from_pool"]); self.assertTrue(closed[1]["upstream_attempt"]["from_pool"])
+-        self.assertIsNone(closed[0]["upstream_attempt"]["idle_ns"]); self.assertGreaterEqual(closed[1]["upstream_attempt"]["idle_ns"], 0)
+-        self.assertTrue(all("Connection" not in call[3] for call in created[0].calls))
+-        proxy._close_upstream(proxy.upstream_pool.get_nowait()["connection"])
+-        self.assertEqual(proxy.upstream_closed, 1)
+-
+-    def test_policy_rejects_non_bool(self):
+-        for value in (0, 1, "false", None, [], {}):
+-            with self.subTest(value=value), self.assertRaises(S.SourceError):
+-                S.CaptureLimits(128, 2097152, 8388608, 64, 4194304, 4, 2, upstream_keepalive=value)
+-
+-
+-class NativeConnectionPolicyHTTPTests(unittest.TestCase):
+-    """Explicit window only: exactly four synthetic backend POSTs, zero business."""
+-    def test_fresh_and_default_keepalive_four_requests(self):
+-        root = Path(os.environ["PERF_DAY_BUDGET_ROOT"])
+-        artifact = Path(os.environ["PERF_DAY_CAPTURE_ARTIFACT_DIR"])
+-        artifact.mkdir()
+-        for keepalive in (False, True):
+-            with self.subTest(upstream_keepalive=keepalive):
+-                getattr(self, "resource_check", lambda: None)()
+-                actual_temp = Path(tempfile.mkdtemp(prefix="native-policy-", dir=os.environ["PERF_DAY_TEST_ROOT"]))
+-                folder = artifact / ("pooled" if keepalive else "fresh"); folder.mkdir()
+-                received, workers, downstream_ports = [], [], []
+-                wire = gzip.compress(S.canonical({"result": {"points": []}}), mtime=0)
+-                class Handler(BaseHTTPRequestHandler):
+-                    protocol_version = "HTTP/1.1"
+-                    def setup(self): super().setup(); workers.append(threading.current_thread())
+-                    def log_message(self, *_): pass
+-                    def do_POST(self):
+-                        raw = self.rfile.read(int(self.headers["Content-Length"]))
+-                        received.append({"body_sha256": hashlib.sha256(raw).hexdigest(), "peer_port": self.client_address[1],
+-                                         "connection_header": self.headers.get("Connection")})
+-                        self.send_response(200); self.send_header("Content-Encoding", "gzip")
+-                        self.send_header("Content-Length", str(len(wire))); self.end_headers()
+-                        self.wfile.write(wire); self.wfile.flush()
+-                server = ThreadingHTTPServer(("127.0.0.1", 0), Handler); server.daemon_threads = True
+-                thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=.01), daemon=True); thread.start()
+-                backend_port = server.server_address[1]
+-                proxy = connection = proxy_port = summary = None
+-                try:
+-                    proxy = S.NativeCaptureProxy(root=root, directory=folder, upstream_url=f"http://127.0.0.1:{backend_port}",
+-                        collection="owned", limits=S.CaptureLimits(128, 2097152, 8388608, 64, 4194304, 4, 2, upstream_keepalive=keepalive)).start()
+-                    proxy_port = int(proxy.url.rsplit(":", 1)[1])
+-                    connection = HTTPConnection("127.0.0.1", proxy_port, timeout=3)
+-                    raw = S.canonical({"query": [0.0] * 512, "limit": 20})
+-                    for _ in range(2):
+-                        getattr(self, "resource_check", lambda: None)()
+-                        connection.request("POST", "/collections/owned/points/query", body=raw, headers={"Content-Type": "application/json"})
+-                        downstream_ports.append(connection.sock.getsockname()[1])
+-                        response = connection.getresponse(); self.assertEqual(response.status, 200)
+-                        self.assertEqual(response.read(), wire)
+-                    connection.close(); summary = proxy.close(); rows = proxy.poll(128)
+-                    self.assertTrue(summary["capture_valid"], summary); self.assertEqual(summary["upstream_rpc_attempts"], 2)
+-                    self.assertEqual(summary["upstream_retry_count"], 0); self.assertEqual(len(received), 2)
+-                    self.assertEqual(len(set(downstream_ports)), 1)
+-                    self.assertEqual(summary["upstream_connections_new"], 1 if keepalive else 2)
+-                    self.assertEqual(summary["upstream_connections_reused"], 1 if keepalive else 0)
+-                    self.assertEqual(summary["upstream_connections_closed"], summary["upstream_connections_new"])
+-                    self.assertEqual(len({row["peer_port"] for row in received}), 1 if keepalive else 2)
+-                    self.assertTrue(all(row["body_sha256"] == hashlib.sha256(raw).hexdigest() for row in received))
+-                    self.assertTrue(all(row["connection_header"] == (None if keepalive else "close") for row in received))
+-                    closed = [row for row in rows if row["kind"] == "native_transport_closed"]
+-                    self.assertEqual(len(closed), 2); self.assertTrue(all(row["error"] is None for row in closed))
+-                    with gzip.open(proxy.paths["events"], "rb") as stream:
+-                        self.assertEqual([S.json_value(line) for line in stream], rows)
+-                finally:
+-                    if connection is not None: connection.close()
+-                    if proxy is not None and not proxy.closed: summary = proxy.close()
+-                    server.shutdown(); server.server_close(); thread.join(3)
+-                    for worker in workers: worker.join(3)
+-                    port_checks = []
+-                    for port in (proxy_port, backend_port):
+-                        if port is None: continue
+-                        check_row = dict(port=port, exclusive_bind=False, bind_error=None)
+-                        with socket.socket() as check:
+-                            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"): check.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+-                            try: check.bind(("127.0.0.1", port)); check_row["exclusive_bind"] = True
+-                            except OSError as exc: check_row["bind_error"] = dict(type=type(exc).__name__, detail=str(exc))
+-                        with socket.socket() as check:
+-                            check.settimeout(.3); check_row["connect_ex_after_close"] = check.connect_ex(("127.0.0.1", port))
+-                        port_checks.append(check_row)
+-                    receipt = dict(backend_requests=len(received), received=received, downstream_ports=downstream_ports,
+-                        backend_port=backend_port, proxy_port=proxy_port, port_checks=port_checks,
+-                        backend_original_socket_closed=server.socket.fileno() == -1,
+-                        backend_thread_exited=not thread.is_alive(), handler_threads_exited=all(not w.is_alive() for w in workers),
+-                        proxy_closed=proxy is not None and proxy.closed,
+-                        proxy_first_failure=None if proxy is None else proxy.first_failure, actual_mkdtemp=str(actual_temp),
+-                        tempfile_gettempdir=tempfile.gettempdir(), upstream_keepalive=keepalive, summary=summary,
+-                        real_gateway_chat_count=0, real_native_fixture_count=0)
+-                    (folder/"policy-http-fixture-receipt.json").write_bytes(S.canonical(receipt))
+-                    self.assertFalse(thread.is_alive()); self.assertTrue(receipt["handler_threads_exited"])
+-                    self.assertTrue(receipt["backend_original_socket_closed"])
+-                    self.assertTrue(all(row["connect_ex_after_close"] != 0 for row in port_checks))
+-
+-
+ if __name__=="__main__":unittest.main()

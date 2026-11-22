@@ -1,0 +1,80 @@
+{
+  "status": "READ_ONLY_ORIGINAL_766D_REQUIRES_FIXTURE_ORACLE_CORRECTIONS_NOT_JOINT_APPROVAL",
+  "fixture": {
+    "path": "workspace/routecache-parallel-20261113\\speculation\\cancellation-observability-01\\ordinary-lifecycle-joint-binding-01\\fixture\\joint_capacity_ordinary_test.go",
+    "sha256": "766d2bd515aee3357f31878e9094b9d1bfbaaaeb2658bfec14fa414a12048f6a",
+    "manifest": "46bc893d9ec8a630a05fb225de35ac0df323435df2bd99248f2d0b6d67994b7c",
+    "all_10_manifest_entries_match": true
+  },
+  "C07_contract_source_hashes": {
+    "internal/api/scalar_observation.go": "0c1b8a88c74c5fcd6d3a2b55b49c82ca8756ff617da58096e2dc5c01c866ac00",
+    "internal/api/server.go": "f2810a6e0d73361a4db5ae31faa90c2af6f6389c4b77af9d3ffff0ddda7beef2",
+    "internal/registry/capacity_observer.go": "d4beacf9322a7529b5e4b4462aba20c27169466455cfc40c8bef1e7cb8331865"
+  },
+  "accepted_as_source_intent_not_runtime": [
+    "Actual Server.Handler calls one new adapter.Do per case; that method does not delegate to old adapter.Do, call StartDo/recordAttempt/WroteRequest, synthesize a scrape, or read the body.",
+    "Request sentinel and original hook object survive in actual ctx; actual httptrace pointer retained across both cases. These are context/trace lineage objects, never opaque M4 entry tokens.",
+    "Public same-generation Captured baseline/entry/final and actual request access scalar associate one admitted choice with one real Do, then the same returned Response/Stream with actual pump response and completed body cleanup.",
+    "Functional cap-only configuration explicitly enables both config and Registry.Options, disables phases/log_decisions/cache/queue/pools; this is not native G0 or a marginal overhead experiment.",
+    "No HTTP transport callbacks implies wrote_request_count=0, first/last nil. No collector implies sample invalid/missing_sample, independently of valid Captured cumulative counters."
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "required_fixture_fix",
+      "lines": [
+        162,
+        192
+      ],
+      "problem": "missing_sample_retained is a literal true; the final event only records Sample.Valid/Unknown. No actual assertion prevents a valid/replaced sample from passing the current cross oracle.",
+      "required": "Assert real baseline sample invalid/missing_sample, identity/sequence/running_valid/queue_valid and invalid scrape points; preserve/compare the actual full Sample at entry, immutable choice observation and final against baseline. Retain raw values; do not manufacture a replacement sample or set an unconditional retained marker."
+    },
+    {
+      "id": "F2",
+      "severity": "required_fixture_fix",
+      "lines": [
+        260
+      ],
+      "problem": "all_subcases_joined is a literal true, including FAIL_OR_INVALID paths. Returning from t.Run only proves its deferred teardown was invoked; it does not prove all owned tasks joined successfully.",
+      "required": "Derive each case's joined state from actual teardown/task/transport evidence after teardown and aggregate both. Missing or failed join evidence must be false/UNKNOWN with original failure preserved; do not equate written JSON or scalarLinked with successful joins."
+    }
+  ],
+  "additional_counter_clock_review": {
+    "already_checked": "Fresh baseline A/D0; actual entry and final A/D1; scalar choice selected admitted1, DoCount1, actualDo D1, ordinal1/requestAttempt1, same identity/Selected; real registry elapsed actualDo<=entryCaptured<=finalCaptured; scalar finalize>=dispatch within handler clock.",
+    "suggested_assertions": "Also assert actualDo.Admitted1, selected.DoStarted0 and registry baseline<=choice observation<=selected<=actualDo using only that registry epoch's elapsed domain; do not subtract fixture entryNS or handler elapsed from registry elapsed.",
+    "opaque_token": "UNKNOWN_NOT_EXPOSED; no product API change requested",
+    "remote_execution": "NOT_PROVEN by DoStarted; fake adapter functional method-entry count only"
+  },
+  "evidence_levels": {
+    "source_only": "C07 prepareAttempt creates one new scalarAttemptObservation and PrepareDoEntry per call, a distinct WroteRequest trace, with actual-entry callback closing over the entry. Token itself is not stored in ctx. StartDo is sync.Once; per-call true new entry can increment D again. Final joint source must be reviewed anew.",
+    "previous_scoped_runtime": "API05 selected DuplicateNotificationAndIndependentRealEntries, TraceNotificationsDoNotCountDo, RealHandlerOffOnWithoutLegacyObservation, ParentTraceCanReenterSnapshot and ScalarOffAndBounds passed on the API05 source. They establish only that frozen source/scope, not this joint composition.",
+    "previous_not_run": "TestCapacityObserverScalarNoDoRetryMissingAndFrozen was not selected in API05; no inherited PASS. E2E must explicitly bind and execute it if used.",
+    "two_case_can_measure_only_after_new_binding": "2 real fake-adapter method entries, 2 request scalar rows, same-choice/per-case cumulative A/D, ctx/trace lineage, exact normal/error wire bytes, ordinary body/pump/account cleanup, actual task teardown evidence and separately counted outputs.",
+    "not_covered": "Default OFF regression; retry/noDo/semantic replay or hit; duplicate notifications; multiple real Do for one choice; generation replacement/retirement; scrape races/failure; real HTTP transport/remote execution; concurrency/race; performance or 40% target."
+  },
+  "scope_counts": {
+    "old_P06_separate": {
+      "roots": 9,
+      "handler": 3,
+      "cases": 4,
+      "release_entries": 12
+    },
+    "new_cross_proposed": {
+      "roots": 1,
+      "handler": 2,
+      "cases": 2,
+      "release_entries": 8,
+      "summary": 1
+    },
+    "actual_new_counts": "NOT_RUN"
+  },
+  "joint_source_and_full_CFG": "PENDING_FINAL_OWNER_FREEZE; no current compatibility or Go qualification",
+  "operations": {
+    "foreign_writes": false,
+    "joint_product_writes": false,
+    "Go": "NOT_RUN",
+    "gofmt": "NOT_RUN",
+    "HTTP_services_native": "NOT_RUN"
+  },
+  "delivery": "Only pinned1/lead is messaged; relay to fixture author/E2E/verification lead for their sole-writer revision. Re-review a newly hashed revision; do not overwrite the original."
+}

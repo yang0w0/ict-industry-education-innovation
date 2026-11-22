@@ -1,0 +1,17 @@
+--- old-execution/runner/archive_own.py
++++ shortpath/runner/archive_own.py
+@@ -2,10 +2,13 @@
+ from pathlib import Path
+ import gzip,hashlib,json,shutil,time
+ import psutil
++import sys
+
+ HERE=Path(__file__).resolve().parent
+ SUITE=HERE.parent
+-CAMPAIGN=SUITE/'campaign'
++sys.path.insert(0,str(SUITE))
++import paths
++CAMPAIGN=paths.FORMAL_ROOT
+ MAX_SOURCE=49152000  # preserved single-target forecast envelope
+
+ def sha(path):

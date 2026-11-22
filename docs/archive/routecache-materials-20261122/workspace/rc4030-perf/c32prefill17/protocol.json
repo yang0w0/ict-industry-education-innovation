@@ -1,0 +1,50 @@
+{
+  "concurrency": 32,
+  "seconds_per_arm": 60,
+  "order": [
+    "C32A",
+    "C32B"
+  ],
+  "baseline": "Prior weighted-cost full gateway; same current binary and cache configuration",
+  "gateway": "Same binary and complete configuration except routing.strategy=first_token",
+  "input": "Frozen 50% semantic REPEAT / 50% NEW alternating trace, sequential, no cycling; four primes per fresh cache",
+  "inference": "Real local CUDA BGE embedding/reranker and Qdrant; generation is independently specified truth Mock",
+  "correctness": "Exact output SHA against independent oracle; wrong reuse, NEW reuse, protocol errors counted separately",
+  "quality_controls": "36 frozen neighboring-task controls per arm, up to C32, fresh cache, outside timed metrics",
+  "limits": "Single sequential pair; not real-generation-model or statistical acceptance; no cache gate or threshold tuning",
+  "mock": {
+    "fast_nodes": 2,
+    "slow_nodes": 2,
+    "fast_base_ms": 120,
+    "slow_base_ms": 260,
+    "fast_tpot_ms": 8,
+    "slow_tpot_ms": 14,
+    "queue_threshold": 16,
+    "queue_slope_ms": 40,
+    "max_queue_delay_ms": 1500,
+    "max_inflight": 200,
+    "prefix_cache_capacity": 0,
+    "deterministic_request_seed": true,
+    "model_name": "Qwen3.8-27B",
+    "tokens_min": 128,
+    "tokens_max": 128,
+    "rng_seeds": [
+      20261114,
+      20261115,
+      20261116,
+      20261117
+    ],
+    "ports": [
+      19401,
+      19402,
+      19403,
+      19404
+    ],
+    "stage_timing_header": false,
+    "binary": "workspace/routecache-l3-fast-design-20261116-01\\candidate\\bin\\mock-truth-v1.exe",
+    "answer_fixture": "workspace/routecache-l3-fast-design-20261116-01\\long-round-06\\answers.json",
+    "answer_fixture_miss": "reject"
+  },
+  "source_build_receipt": "workspace/routecache-embedding-input-reuse-20261117\\build-receipt.json",
+  "authorization": "REDACTED"
+}

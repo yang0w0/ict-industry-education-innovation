@@ -1,0 +1,75 @@
+{
+  "schema": "routecache-c32-quick-ab-v1",
+  "stage": "quick-c32",
+  "cells": [
+    [
+      32,
+      "OVERALL"
+    ]
+  ],
+  "windows": 2,
+  "window_seconds": 60,
+  "grace_seconds": 120,
+  "prime_per_window": 4,
+  "order": [
+    "C32_A",
+    "C32_B"
+  ],
+  "cache_pairs_per_cell": 0,
+  "screen_order": [
+    [
+      16,
+      16
+    ]
+  ],
+  "mock": {
+    "fast_nodes": 2,
+    "slow_nodes": 2,
+    "fast_base_ms": 120,
+    "slow_base_ms": 260,
+    "fast_tpot_ms": 8,
+    "slow_tpot_ms": 14,
+    "queue_threshold": 16,
+    "queue_slope_ms": 40,
+    "max_queue_delay_ms": 1500,
+    "max_inflight": 200,
+    "prefix_cache_capacity": 0,
+    "deterministic_request_seed": true,
+    "model_name": "Qwen3.8-27B",
+    "tokens_min": 128,
+    "tokens_max": 128,
+    "rng_seeds": [
+      20261114,
+      20261115,
+      20261116,
+      20261117
+    ],
+    "ports": [
+      19401,
+      19402,
+      19403,
+      19404
+    ],
+    "stage_timing_header": false
+  },
+  "input_contract": "original frozen 50% semantic REPEAT/50% NEW; full payloads and output-unit contract unchanged",
+  "safety": {
+    "threshold": 0.92,
+    "margin": 0.08,
+    "query_concurrency": 16,
+    "vector_concurrency": 16,
+    "sync_budget_ms": 100
+  },
+  "measurement": "same raw-wire nearest-rank P99/P95/P55, mean per-request TPOT including replay zeros; origin TPOT separate; native RPS",
+  "inference": "One AB pair; descriptive only, no confidence interval or stable 40/30 acceptance",
+  "quality": "Protocol/source/NEW-reuse audits retained; existing Mock factual-quality failure remains separate",
+  "scope": "Fixed Mock; current sealed complete gateway versus direct round-robin baseline; no affinity changes",
+  "activation": "no stage auto-start or automatic winner; flags default OFF; features enable only one flag in B with both cache arms ON",
+  "failure": "stop at first failure, preserve all attempts; no --only/resume/overwrite; explicit new campaign for recovery",
+  "pairs": 1,
+  "authorization": "REDACTED",
+  "owner_chat": "01a1dea7-933e-7c82-b6bf-bee1f8948acc",
+  "runtime_lock": "Existing routecache-performance-runtime.lock.json; atomic exclusive acquisition",
+  "final_acceptance": false,
+  "formal_round": "NONE_USER_REQUESTED_QUICK_DIAGNOSTIC"
+}

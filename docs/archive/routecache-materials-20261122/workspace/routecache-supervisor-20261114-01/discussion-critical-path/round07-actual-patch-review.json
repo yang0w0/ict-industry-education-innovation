@@ -1,0 +1,109 @@
+{
+  "decision": "ACCEPT_FOR_BUILD_TEST",
+  "patch_sha256": "d4ddf264f9dfe2cab24113a227dd09f7cc292f8f47a71ac6418b1c950c165952",
+  "supersedes_patch_sha256": "64a55191fcd6a2dbe92b83d5f2b306f1812f82975dd901c978c290adb673df2c",
+  "source_SHA_verified": [
+    {
+      "path": "docs/interfaces/cache.md",
+      "sha256": "10c1f6b64776828a9f665ac39955234574c608b5a426e2764a5e692d9a82559e",
+      "unchanged_from_prior_review": false
+    },
+    {
+      "path": "internal/cache/semantic.go",
+      "sha256": "31a007e86d5dc91b87b27094daf1091ffbf5fb0b427efc8db11f538baa8a142a",
+      "unchanged_from_prior_review": false
+    },
+    {
+      "path": "internal/cache/semantic_observation.go",
+      "sha256": "ecd26f4bfab3c2f25a3bcb73b9d67cf4d49ec8c44dd349a8e8301717b2d17432",
+      "unchanged_from_prior_review": true
+    },
+    {
+      "path": "internal/cache/semantic_observation_test.go",
+      "sha256": "981439a144f36cb69554d637c513120e468060f60dea7aec7a3cdf68f246375c",
+      "unchanged_from_prior_review": true
+    },
+    {
+      "path": "internal/cache/semantic_rerank_memo.go",
+      "sha256": "09068a9beb811b17b405a0f65c9a798767344203d0da9d8bca729ff972f0df81",
+      "unchanged_from_prior_review": true
+    },
+    {
+      "path": "internal/cache/semantic_rerank_observation.go",
+      "sha256": "66b438b62e86d506a350a8480ba30764699923902415663b899fe7299135ead1",
+      "unchanged_from_prior_review": false
+    },
+    {
+      "path": "internal/cache/semantic_rerank_observation_test.go",
+      "sha256": "dbd1e7ee94f6c2a8f65399aff838d42373748797d9d38fdf21421f7c28ddbd56",
+      "unchanged_from_prior_review": false
+    },
+    {
+      "path": "internal/cache/semantic_speculation.go",
+      "sha256": "cac7b3287afd1ddf96a4f4375bd4eb1ac717455f6e6421e99cd1447de78cf1bb",
+      "unchanged_from_prior_review": true
+    }
+  ],
+  "blocking_findings": [],
+  "resolved_finding": {
+    "id": "R07_CALLER_END_INCLUDES_FALLBACK_OR_SNAPSHOT",
+    "status": "FIXED_IN_ACTUAL_RESEALED_SOURCE",
+    "evidence": [
+      {
+        "path": "source/internal/cache/semantic.go",
+        "lines": "1743-1753",
+        "finding": "adopted speculation终点复用applyStarted+原ranking.Caller.NS；false-spec终点为fallbackStarted；fallback终点为原rerankStarted+rerankElapsed，均先于深复制。"
+      },
+      {
+        "path": "source/internal/cache/semantic_rerank_observation.go",
+        "lines": "126-149",
+        "finding": "两个record helper显式接收callerEnd，内部不再time.Now造晚终点；缺失time.Time仍投影null。"
+      },
+      {
+        "path": "source/internal/cache/semantic_rerank_observation_test.go",
+        "lines": "145-174",
+        "finding": "新增mismatch/busy测试用固定过去边界确认spec结束等于fallback开始、fallback end不受copy时刻影响；剩余buffer条数断言无额外receive。"
+      }
+    ]
+  },
+  "conclusions": [
+    "接受新d4ddf264…仅进入唯一验证成员构建/测试。实际8文件SHA均与新handoff匹配，未带入query-facts；原64a551…的时间归属阻断已经实代码修复，不按旧版本批准。",
+    "原Caller/trace elapsed采样位置与值来源保留，新增caller end只复用已采样边界；false-spec不再包含fallback，fallback不再包含快照发布成本。已审memo/shared/speculation生产文件字节与上一轮相同，无额外业务差异。",
+    "默认OFF无新增诊断对象/ID/时钟的静态分支成立；spec结果沿原容量1通道，shared仅原done分支后做私有deep copy，无新增等待/receive/锁。未观测/未接收worker及request-write/service queue/eval保持null，不读活worker。",
+    "RPC观测仍由原同goroutine owner包围既有build/Do/headers/read/decode/end；模型输入、候选分数/部分响应处理、错误return、Close→RPC-finish、Deadline/准入、选择/proof/cancel未见业务改动。有限枚举与opaque进程worker token不泄payload、地址或候选ID。",
+    "root上限512→544对应三个dependency私有指针和root可选指针增加的32B诊断元数据；不是产品policy。1536B旧shape、128B worker及8192B固定extension仍须实际Go核验，完整heap与日志扰动另算。静态投影和8个新test roots不是运行PASS或性能收益。"
+  ],
+  "checked_nonblocking_boundaries": {
+    "OFF": "newSemanticRerankObservation(nil)、semanticObserveRerankWork(false)、semanticBeginRerankRPC无observed worker时均不分配新增对象/ID或采新增时钟；nil record/status/point提前返回。运行Allocs断言仍待Go。",
+    "spec_result": "semantic_speculation.go:77在新增快照之前保留原elapsed；仅同owner完成后附副本，经既有容量1通道的原接收发布，mismatch/cancel未新增peek/receive。WorkerEnd来自started+原elapsed，未用apply回退elapsed造完成。",
+    "shared": "semantic_rerank_memo.go:153-164仅既有done分支复制私有facts；ctx.Done分支无复制、无补等。原done同步建立完成后读取顺序，是否race仍待唯一验证窗口。",
+    "HTTP": "原docs/marshal/model/query/documents/texts、Do、MaxResponseBytes、score assignment和错误return保留；新增有限状态不含错误原文。RPC end defer先注册，故原Close及RPC-finish先执行，新End再取时。",
+    "privacy": "输出只有阶段标量、有限枚举和进程内递增opaque worker ID；没有payload/地址/输入hash/候选ID/registry。join同worker ID可关联真实同进程worker，不能冒充服务task ID。",
+    "bounds": "保留1536B旧shape及128Bworker检查；544B root、8192B extension是待执行的诊断边界，不能解释为完整堆上限或性能收益。"
+  },
+  "remaining_required_checks": [
+    "唯一执行窗口按新SHA做gofmt诊断/规定构建、TestRound07/原SemanticObservation/Speculation定向测试及可用race；gofmt改字节后重新封存并绑定实际二进制SHA/buildinfo。",
+    "实际验证544B root/128B worker、1536B旧shape/8192B extension、OFF分配与ID、copy不可变性、HTTP错误/取消/Deadline及新增caller边界断言；未执行不标FAIL。",
+    "此次批准不授予服务或样本权限。后续由总管在构建检查通过后单独安排functional5与一次C32/10s纯诊断，非A/B收益；profile、GT/proof、B配置及所有起始请求保持。"
+  ],
+  "review_scope": "只复核新caller时点修正、同步测试/契约与8文件SHA；其余不变部分复用前次有限实际审查。未运行Go/native/HTTP或编辑源码。",
+  "validation": {
+    "actual_patch_and_8_source_SHA": "PASS",
+    "query_facts_absent_parent_shadow_bytes": "PASS",
+    "static_review": "ACCEPT_FOR_BUILD_TEST",
+    "JSON": "PASS",
+    "Go_build_tests_gofmt_race": "NOT_RUN_BY_REVIEWER",
+    "functional_HTTP_C32_sample": "NOT_RUN_BY_REVIEWER",
+    "runtime_bounds_overhead": "UNKNOWN"
+  },
+  "prior_review": {
+    "patch_sha256": "64a55191fcd6a2dbe92b83d5f2b306f1812f82975dd901c978c290adb673df2c",
+    "decision": "BLOCK_ONE_OBSERVATION_BOUNDARY_BEFORE_BUILD_TEST",
+    "finding": "caller end包含fallback或copy；已由新封存补丁修正"
+  },
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-critical-path\\round07-actual-patch-review.json"
+  ],
+  "build_authorization": "REDACTED",
+  "final_binding_recheck": "PASS: latest handoff, actual patch SHA and all8 source SHA match prior completed corrected review; unchanged logic not re-reviewed."
+}

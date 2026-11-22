@@ -1,0 +1,156 @@
+--- fresh-policy/perf_day_sources.py
++++ legacy-pool/perf_day_sources.py
+@@ -629,13 +629,9 @@
+     max_queued_bytes: int
+     max_inflight: int
+     timeout_seconds: int
+-    upstream_keepalive: bool = True
+
+     def __post_init__(self):
+-        require(type(self.upstream_keepalive) is bool, "upstream_keepalive must be a frozen bool")
+         for field in fields(self):
+-            if field.name == "upstream_keepalive":
+-                continue
+             require(type(getattr(self, field.name)) is int and getattr(self, field.name) > 0,
+                     "capture limits must be frozen positive integers")
+
+@@ -679,7 +675,6 @@
+         self.write_queue, self.observations = queue.Queue(limits.max_queue_items), queue.Queue(limits.max_queue_items)
+         self.inflight_gate = threading.BoundedSemaphore(limits.max_inflight)
+         self.upstream_pool = queue.LifoQueue(limits.max_inflight)
+-        self.upstream_new = self.upstream_reuse = self.upstream_closed = self.upstream_attempts = 0
+         self.downstream_sockets, self.handler_threads = set(), set()
+         self.handler_cpu_ns = self.writer_cpu_ns = 0
+         self.inflight = self.sequence = self.queued_bytes = self.raw_bytes = self.written = 0
+@@ -797,7 +792,6 @@
+         connection, reusable, phase, operation = None, False, "read_request", uuid.uuid4().hex
+         raw, response_headers, response_status = b"", [], None
+         request_ref = response_ref = None
+-        upstream_attempt = None
+         timing = dict(handler_start_monotonic_ns=time.monotonic_ns())
+         try:
+             parsed = urlsplit(handler.path)
+@@ -816,32 +810,13 @@
+             request_ref = self._publish("native_request", operation_id=operation, method=handler.command,
+                 target_path=handler.path, headers=_redacted_headers(list(handler.headers.items())),
+                 body_base64=base64.b64encode(body).decode("ascii"), body_bytes=len(body),
+-                body_sha256=hashlib.sha256(body).hexdigest(), timing=dict(timing),
+-                upstream_keepalive=self.limits.upstream_keepalive)
++                body_sha256=hashlib.sha256(body).hexdigest(), timing=dict(timing))
+             phase = "upstream_connect_write"
+-            upstream_attempt = dict(attempt=1, connection_id=uuid.uuid4().hex, from_pool=False, idle_ns=None,
+-                forwarded_connection_policy="no_connection_header" if self.limits.upstream_keepalive else "close")
+-            with self.lock:
+-                self.upstream_attempts += 1
+-            pooled = None
+-            if self.limits.upstream_keepalive:
+-                try:
+-                    pooled = self.upstream_pool.get_nowait()
+-                except queue.Empty:
+-                    pass
+-            if pooled is None:
++            try:
++                connection = self.upstream_pool.get_nowait()
++            except queue.Empty:
+                 connection = HTTPConnection(self.upstream.hostname, self.upstream.port, timeout=self.limits.timeout_seconds)
+-                with self.lock:
+-                    self.upstream_new += 1
+-            else:
+-                connection = pooled["connection"]
+-                upstream_attempt.update(connection_id=pooled["connection_id"], from_pool=True,
+-                    idle_ns=max(0, time.monotonic_ns() - pooled["idle_since_monotonic_ns"]))
+-                with self.lock:
+-                    self.upstream_reuse += 1
+             headers = {k: v for k, v in handler.headers.items() if k.lower() not in ("host", "connection", "proxy-connection", "transfer-encoding")}
+-            if not self.limits.upstream_keepalive:
+-                headers["Connection"] = "close"
+             timing["upstream_start_monotonic_ns"] = time.monotonic_ns()
+             connection.request(handler.command, handler.path, body=body, headers=headers)
+             phase = "upstream_read_headers"
+@@ -854,13 +829,12 @@
+             require(len(raw) <= self.limits.max_body_bytes, "native response body exceeds bound")
+             if response.length is not None:
+                 require(response.length == 0, "native response incomplete")
+-            reusable = self.limits.upstream_keepalive and not response.will_close
++            reusable = not response.will_close
+             timing["upstream_complete_monotonic_ns"] = time.monotonic_ns()
+             response_ref = self._publish("native_response", operation_id=operation, request_event_id=request_ref,
+                 status=response.status, reason=response.reason, headers=_redacted_headers(response_headers),
+                 body_base64=base64.b64encode(raw).decode("ascii"), body_bytes=len(raw),
+-                body_sha256=hashlib.sha256(raw).hexdigest(), timing=dict(timing),
+-                upstream_attempt=dict(upstream_attempt))
++                body_sha256=hashlib.sha256(raw).hexdigest(), timing=dict(timing))
+             phase = "downstream_write"
+             handler.send_response_only(response.status, response.reason)
+             for name, value in response_headers:
+@@ -872,14 +846,12 @@
+             handler.wfile.flush()
+             timing["downstream_complete_monotonic_ns"] = time.monotonic_ns()
+             self._publish("native_transport_closed", operation_id=operation, request_event_id=request_ref,
+-                          response_event_id=response_ref, error=None, timing=dict(timing),
+-                          upstream_attempt=dict(upstream_attempt))
++                          response_event_id=response_ref, error=None, timing=dict(timing))
+         except Exception as exc:
+             self._fail(phase, exc)
+             try:
+                 self._publish("native_transport_closed", operation_id=operation, request_event_id=request_ref,
+-                    response_event_id=response_ref, error=dict(phase=phase, type=type(exc).__name__, detail=str(exc)),
+-                    timing=dict(timing), upstream_attempt=None if upstream_attempt is None else dict(upstream_attempt))
++                    response_event_id=response_ref, error=dict(phase=phase, type=type(exc).__name__, detail=str(exc)), timing=dict(timing))
+             except Exception as capture_exc:
+                 self._fail("capture_failure_record", capture_exc)
+             if phase != "downstream_write":
+@@ -893,27 +865,17 @@
+             if connection is not None:
+                 if reusable and not self.sealed:
+                     try:
+-                        self.upstream_pool.put_nowait(dict(connection=connection,
+-                            connection_id=upstream_attempt["connection_id"], idle_since_monotonic_ns=time.monotonic_ns()))
++                        self.upstream_pool.put_nowait(connection)
+                     except queue.Full:
+-                        self._close_upstream(connection)
++                        connection.close()
+                 else:
+-                    self._close_upstream(connection)
++                    connection.close()
+             self.inflight_gate.release()
+             with self.lock:
+                 self.handler_cpu_ns += time.thread_time_ns() - cpu_start
+             with self.changed:
+                 self.inflight -= 1
+                 self.changed.notify_all()
+-
+-    def _close_upstream(self, connection):
+-        try:
+-            connection.close()
+-        except Exception as exc:
+-            self._fail("upstream_close", exc)
+-        else:
+-            with self.lock:
+-                self.upstream_closed += 1
+
+     def poll(self, max_items=256):
+         require(type(max_items) is int and max_items > 0, "poll bound required")
+@@ -956,7 +918,7 @@
+         if any(thread.is_alive() for thread in threads):
+             self._fail("handler_close", SourceError("native HTTP handler exit unconfirmed"))
+         while not self.upstream_pool.empty():
+-            self._close_upstream(self.upstream_pool.get_nowait()["connection"])
++            self.upstream_pool.get_nowait().close()
+         self.writer_stop.set()
+         if self.writer_thread is not None:
+             self.writer_thread.join(self.limits.timeout_seconds + 1)
+@@ -974,12 +936,7 @@
+             process_cpu_scope="whole runner process, not isolated proxy CPU", raw_canonical_bytes=self.raw_bytes,
+             handler_thread_cpu_ns=self.handler_cpu_ns, writer_thread_cpu_ns=self.writer_cpu_ns,
+             original_capture_pid=os.getpid(), http_entity_semantics="transfer framing removed; content encoding and entity bytes unchanged",
+-            upstream_retry_count=0,
+-            upstream_connection_mode="keepalive_pool" if self.limits.upstream_keepalive else "fresh_per_rpc",
+-            upstream_connections_new=self.upstream_new, upstream_connections_reused=self.upstream_reuse,
+-            upstream_connections_closed=self.upstream_closed, upstream_rpc_attempts=self.upstream_attempts,
+-            keepalive_policy=("bounded upstream pool and client keepalive; no forced per-request reconnect"
+-                if self.limits.upstream_keepalive else "fresh upstream connection per RPC; downstream client keepalive unchanged; no retries"),
++            upstream_retry_count=0, keepalive_policy="bounded upstream pool and client keepalive; no forced per-request reconnect",
+             events_path=str(self.paths["events"]), event_file_sha256=None, event_file_bytes=None,
+             queue_items_remaining=self.write_queue.qsize(), limits={f.name: getattr(self.limits, f.name) for f in fields(self.limits)},
+             observer_cost="one extra Qdrant-only TCP hop, body buffering/hash/base64 and asynchronous gzip writer; no extra query or Diagnostic lock")

@@ -1,0 +1,39 @@
+{
+  "source": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+  "base_commit": "85b2e336eadc37357fab9badd4b4b2b4d658287c",
+  "owners": {
+    "M0": "root",
+    "M11": "api_latency",
+    "M8": "cache_budget",
+    "M12": "root",
+    "benchmark": "benchmark_prepare"
+  },
+  "config_contract": {
+    "cache.l3.execution_core": {
+      "default": "legacy",
+      "allowed": [
+        "legacy",
+        "modular",
+        "staged"
+      ]
+    },
+    "cache.l3.overlap_upstream": {
+      "default": false,
+      "candidate": true
+    },
+    "cache.l3.sync_budget_ms": {
+      "default": 0,
+      "validation": "nonnegative; zero preserves query_budget_ms; positive caps entire lookup including admission and dependencies"
+    },
+    "cache.l3.max_concurrent_queries": {
+      "frozen": 4
+    },
+    "cache.l3.query_budget_ms": {
+      "frozen": 1000
+    }
+  },
+  "safety": "No new config fields or defaults; no lowered score/margin/fences; no deployments or publishing; benchmark only coordinator-owned processes, sequential resource use; preserve old artifacts",
+  "validation": "C32/C128, two fast two slow Mock, same frozen 50/50 semantic inputs, 60 second dispatch windows; isolate each change and report exact timing and errors",
+  "config_gate": "PASS: existing execution core and overlap tests (12 tests); no new fields or defaults",
+  "implementation_started_unix": 1794709356.6218865
+}

@@ -1,0 +1,409 @@
+{
+  "scope": "D52 已安装 vLLM 0.23.0 的 CPU 源码回放与原有启动日志复核。沿用 b216、Qwen W4A16、MTP2 原语义作为 P96 核对对象。192 为受控短请求长度，未读取或导出真实提示、模型张量或答案。",
+  "p96": {
+    "result": "原生分步可达 96。首个阻塞是 attention 和 GDN 共同采用 800-token 发布粒度，现有原生接口无法在跟随请求准备前取得可共享的 P96 检查点。",
+    "split_source": "v1/core/sched/scheduler.py:682–699、720–729 可用 long_prefill_token_threshold 截断，293–338 对短于 800 的请求保留该步长。复放未改原生产启动参数。",
+    "release_source": "v1/core/single_type_kv_cache_manager.py:316–320 按计算 token 数整除页长，1217–1227 仅在已缓存完整页数增长后登记 GDN。96、112、192、799 的回放均未调用块池发布，800 的阳性控制在两类管理器均调用一次。",
+    "preparation_order": "gpu_model_runner.py:1891–1906 先提交当前 block table 并计算位置，4089 准备 token/位置，4217 构造 attention 元数据，再经 4276–4281 的 connector 上下文进入 forward。该 connector 的 host transfer 只收整块 ID 和方向，缺少 P96 偏移和设备内切片。",
+    "gdn": "qwen_gdn_linear_attn.py:1308–1316 从同层 cache 取得 conv/SSM 存储，1513–1514 按活跃请求槽读初始 recurrent，1532 将本步末状态写回该槽。私有原地状态存在和可被另一行消费的原生发布是两个事件。",
+    "mtp2": "gpu_model_runner.py:4996–5007、5055–5065 把本步实际 target tokens、位置和 hidden states 交给 proposer。llm_base_proposer.py:736、739、746 搬移 token、填下一 token、复制本步 target hidden，1597–1600 按 draft 层绑定 KV 组。qwen3_5_mtp.py:100–105、134–149 有独立 full-attention draft 层，拼接 embedding 与 target hidden 再执行；共用组的逻辑块编号不等同于共用该层的 K/V。若跳过前缀，draft K/V 与边界处的 target hidden/移位 token 必须能由等价状态提供，stock attention/GDN 发布无法推出它们。这里只确认实际执行的源码依赖，未验证字节等价。",
+    "measured_actual_worker_tensor_or_arrival_order": false,
+    "disposition": "止于首个发布接口阻塞。未启动 GPU 模型，无同 worker 的两条请求、P96 K/V 与 GDN 可比值、自然第二步就绪或 suffix 回放；未改安装、网关和正式负载。"
+  },
+  "mtp3_capacity": {
+    "short_request_conditions": "无跨请求整页共享，已排 token 与 lookahead 位于同一个 800-token 页。每路 1 个 attention 组占 1 块，3 个 GDN 组各占 1 个当前状态块加 3 个推测保留块。共 13 个互异块，null 块占 1 个。32 路最低需 416 个可用块。",
+    ".41": {
+      "physical_blocks_per_replica": 344,
+      "usable_blocks_per_replica": 343,
+      "peak_limit": 26,
+      "blocks_short_for_32": 73,
+      "measured_windows": 8,
+      "observed_peak_per_replica": 26,
+      "observed_total_peak": 104,
+      "archived_metrics": "mtp3-kv41-ka-kv-capacity.json"
+    },
+    ".45": {
+      "physical_blocks_per_replica": 418,
+      "usable_blocks_per_replica": 417,
+      "short_request_peak_limit": 32,
+      "spare_at_32": 1,
+      "measured_windows": 8,
+      "observed_peak_per_replica": 32,
+      "observed_total_peak": 128,
+      "archived_metrics": "mtp3-kv45-ka-kv-capacity.json"
+    },
+    "limits": "按每端原生启动日志的 KV token 容量与安装版 max_concurrency 公式反推池大小。跨页或更长请求会增加块需求。0.45 已有同两档峰值记录，未重跑。"
+  },
+  "prior_tpot_gap_ms_per_token": {
+    "C32": 1.26,
+    "C64": 5.96
+  },
+  "evidence": {
+    "gpu_model_launches": 0,
+    "split_step_with_and_without_eagle": {
+      "96": [
+        96,
+        96
+      ],
+      "112": [
+        112,
+        112
+      ],
+      "192": [
+        192,
+        192
+      ]
+    },
+    "publication_cpu_replay": {
+      "attention": {
+        "tokens": [
+          96,
+          112,
+          192,
+          799,
+          800
+        ],
+        "calls_to_native_pool_per_point": [
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      "gdn": {
+        "tokens": [
+          96,
+          112,
+          192,
+          799,
+          800
+        ],
+        "calls_to_native_pool_per_point": [
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    "copy_kv_blocks_parameters": [
+      "src_kv_caches",
+      "dst_kv_caches",
+      "src_block_ids",
+      "dst_block_ids",
+      "direction"
+    ],
+    "capacity": {
+      "mtp2_.41": {
+        "job": "joint-mtp2-kv41-ka",
+        "blocks_per_group": [
+          1,
+          3,
+          3,
+          3
+        ],
+        "blocks_per_request": 10,
+        "blocks_needed_for_32": 320,
+        "replicas": {
+          "19011": {
+            "boot_line": 112,
+            "kv_budget_line": 109,
+            "reported_tokens": 213301,
+            "available_kv_gib": 17.92,
+            "physical_blocks": 345,
+            "usable_blocks": 344,
+            "max_cold_single_page": 32,
+            "spare_at_bound": 24,
+            "modeled_usage_at_bound": 0.9302325581395349
+          },
+          "19012": {
+            "boot_line": 112,
+            "kv_budget_line": 109,
+            "reported_tokens": 213301,
+            "available_kv_gib": 17.92,
+            "physical_blocks": 345,
+            "usable_blocks": 344,
+            "max_cold_single_page": 32,
+            "spare_at_bound": 24,
+            "modeled_usage_at_bound": 0.9302325581395349
+          },
+          "19013": {
+            "boot_line": 112,
+            "kv_budget_line": 109,
+            "reported_tokens": 213301,
+            "available_kv_gib": 17.92,
+            "physical_blocks": 345,
+            "usable_blocks": 344,
+            "max_cold_single_page": 32,
+            "spare_at_bound": 24,
+            "modeled_usage_at_bound": 0.9302325581395349
+          },
+          "19014": {
+            "boot_line": 112,
+            "kv_budget_line": 109,
+            "reported_tokens": 213301,
+            "available_kv_gib": 17.92,
+            "physical_blocks": 345,
+            "usable_blocks": 344,
+            "max_cold_single_page": 32,
+            "spare_at_bound": 24,
+            "modeled_usage_at_bound": 0.9302325581395349
+          }
+        }
+      },
+      "mtp3_.41": {
+        "job": "mtp3-kv41-ka",
+        "blocks_per_group": [
+          1,
+          4,
+          4,
+          4
+        ],
+        "blocks_per_request": 13,
+        "blocks_needed_for_32": 416,
+        "replicas": {
+          "19011": {
+            "boot_line": 113,
+            "kv_budget_line": 110,
+            "reported_tokens": 201289,
+            "available_kv_gib": 17.89,
+            "physical_blocks": 344,
+            "usable_blocks": 343,
+            "max_cold_single_page": 26,
+            "spare_at_bound": 5,
+            "modeled_usage_at_bound": 0.9854227405247813
+          },
+          "19012": {
+            "boot_line": 112,
+            "kv_budget_line": 109,
+            "reported_tokens": 201289,
+            "available_kv_gib": 17.89,
+            "physical_blocks": 344,
+            "usable_blocks": 343,
+            "max_cold_single_page": 26,
+            "spare_at_bound": 5,
+            "modeled_usage_at_bound": 0.9854227405247813
+          },
+          "19013": {
+            "boot_line": 113,
+            "kv_budget_line": 110,
+            "reported_tokens": 201289,
+            "available_kv_gib": 17.89,
+            "physical_blocks": 344,
+            "usable_blocks": 343,
+            "max_cold_single_page": 26,
+            "spare_at_bound": 5,
+            "modeled_usage_at_bound": 0.9854227405247813
+          },
+          "19014": {
+            "boot_line": 112,
+            "kv_budget_line": 109,
+            "reported_tokens": 201289,
+            "available_kv_gib": 17.89,
+            "physical_blocks": 344,
+            "usable_blocks": 343,
+            "max_cold_single_page": 26,
+            "spare_at_bound": 5,
+            "modeled_usage_at_bound": 0.9854227405247813
+          }
+        }
+      },
+      "mtp3_.45": {
+        "job": "mtp3-kv45-ka",
+        "blocks_per_group": [
+          1,
+          4,
+          4,
+          4
+        ],
+        "blocks_per_request": 13,
+        "blocks_needed_for_32": 416,
+        "replicas": {
+          "19011": {
+            "boot_line": 112,
+            "kv_budget_line": 109,
+            "reported_tokens": 244589,
+            "available_kv_gib": 21.69,
+            "physical_blocks": 418,
+            "usable_blocks": 417,
+            "max_cold_single_page": 32,
+            "spare_at_bound": 1,
+            "modeled_usage_at_bound": 0.9976019184652278
+          },
+          "19012": {
+            "boot_line": 112,
+            "kv_budget_line": 109,
+            "reported_tokens": 244589,
+            "available_kv_gib": 21.69,
+            "physical_blocks": 418,
+            "usable_blocks": 417,
+            "max_cold_single_page": 32,
+            "spare_at_bound": 1,
+            "modeled_usage_at_bound": 0.9976019184652278
+          },
+          "19013": {
+            "boot_line": 112,
+            "kv_budget_line": 109,
+            "reported_tokens": 244589,
+            "available_kv_gib": 21.69,
+            "physical_blocks": 418,
+            "usable_blocks": 417,
+            "max_cold_single_page": 32,
+            "spare_at_bound": 1,
+            "modeled_usage_at_bound": 0.9976019184652278
+          },
+          "19014": {
+            "boot_line": 112,
+            "kv_budget_line": 109,
+            "reported_tokens": 244589,
+            "available_kv_gib": 21.69,
+            "physical_blocks": 418,
+            "usable_blocks": 417,
+            "max_cold_single_page": 32,
+            "spare_at_bound": 1,
+            "modeled_usage_at_bound": 0.9976019184652278
+          }
+        }
+      }
+    },
+    "native_source_spans": {
+      "v1/core/sched/scheduler.py::Scheduler._mamba_block_aligned_split": [
+        293,
+        338
+      ],
+      "v1/core/single_type_kv_cache_manager.py::SingleTypeKVCacheManager.cache_blocks": [
+        298,
+        341
+      ],
+      "v1/core/single_type_kv_cache_manager.py::MambaManager.cache_blocks": [
+        1211,
+        1227
+      ],
+      "distributed/kv_transfer/kv_connector/utils.py::copy_kv_blocks": [
+        184,
+        218
+      ],
+      "v1/core/single_type_kv_cache_manager.py::SingleTypeKVCacheManager.get_num_blocks_to_allocate": [
+        101,
+        180
+      ],
+      "v1/core/single_type_kv_cache_manager.py::MambaManager.get_num_blocks_to_allocate": [
+        1054,
+        1119
+      ],
+      "v1/core/kv_cache_coordinator.py::KVCacheCoordinator.get_num_blocks_to_allocate": [
+        129,
+        184
+      ],
+      "v1/core/block_pool.py::BlockPool.get_usage": [
+        505,
+        516
+      ],
+      "v1/core/kv_cache_utils.py::_get_kv_cache_groups_uniform_page_size": [
+        1074,
+        1193
+      ],
+      "v1/kv_cache_interface.py::FullAttentionSpec.max_memory_usage_bytes": [
+        226,
+        234
+      ],
+      "v1/kv_cache_interface.py::MambaSpec.max_memory_usage_bytes": [
+        627,
+        636
+      ],
+      "v1/core/kv_cache_utils.py::get_max_concurrency_for_kv_cache_config": [
+        899,
+        917
+      ]
+    },
+    "source_sha256": {
+      "v1/core/sched/scheduler.py": "9ae1491f57a6294e32416b93ef2ea68107fa0d65c3a4d7f745f1261012f735e9",
+      "v1/core/single_type_kv_cache_manager.py": "dc425e1e87b6157f3e5c46be2bfee54076ccb020b86c5a8aaa3d9901c75e46ef",
+      "distributed/kv_transfer/kv_connector/utils.py": "5276023553c58350c0bf7f22de533768537e4b77240aad4aee282f83de0a4283",
+      "v1/core/kv_cache_coordinator.py": "aeca063d319413d2bd0f094158a16be08c2a4c9b1c96a21617f97936c23bd9ce",
+      "v1/core/block_pool.py": "84755b84c36ed6460ceefe2690c9484a9c31488c5da6daa6c918f497d8837dee",
+      "v1/core/kv_cache_utils.py": "b89f9afa7f95fcc30412ae2031d5370a23e95f35d068fa14e5824dce1c900ee5",
+      "v1/kv_cache_interface.py": "8d6be98bbf75b3d55007b64ccf5afef047ca01790a432522f70a196412c103d9"
+    }
+  },
+  "additional_source": {
+    "config/speculative.py": {
+      "sha256": "e985d7c75401dc4a58d026a618680fb757450aeac937214f293fabf793751f7b",
+      "refs": [
+        48,
+        550,
+        554,
+        557,
+        716,
+        1056,
+        1064,
+        1070,
+        1071
+      ],
+      "exact": [
+        [
+          1070,
+          "def use_eagle(self) -> bool:"
+        ],
+        [
+          1071,
+          "return self.method in (\"eagle\", \"eagle3\", \"mtp\", \"dflash\")"
+        ]
+      ]
+    },
+    "model_executor/layers/mamba/abstract.py": {
+      "sha256": "d7cba061c9d8c55b00e18bc7af515cfd28d875eee76c04fea7f6861f2d1c4e08",
+      "refs": [
+        55,
+        56
+      ]
+    },
+    "model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py": {
+      "sha256": "885c56f5e3584ab60bb4ce4b42cf8259e5e92c86ba13aa6128e6ed7a2a20d2b0",
+      "refs": [
+        1308,
+        1316,
+        1513,
+        1532,
+        1588,
+        1596,
+        1656,
+        1664
+      ]
+    },
+    "v1/worker/gpu_model_runner.py": {
+      "sha256": "6250ca0670c4593aa2f7c4567c9c71d6cb3d8182624a985d4d4e33d5bf054666",
+      "refs": [
+        4217,
+        4276,
+        4281,
+        4999,
+        5007,
+        5808
+      ]
+    },
+    "v1/spec_decode/llm_base_proposer.py": {
+      "sha256": "34921aef0e9008de808c2fb86ea5f8dd52ea3cf0bff2714b31b2a95038c4227c",
+      "refs": [
+        736,
+        739,
+        746,
+        1597
+      ]
+    },
+    "model_executor/models/qwen3_5_mtp.py": {
+      "sha256": "99c19c38107a3cade90aa5a0f86396f6a25b2defcf8a538fbed521f7567eb743",
+      "refs": [
+        102,
+        139,
+        146
+      ]
+    }
+  },
+  "released": {
+    "gpu_idle": true,
+    "performance_lock_was_free": true
+  }
+}

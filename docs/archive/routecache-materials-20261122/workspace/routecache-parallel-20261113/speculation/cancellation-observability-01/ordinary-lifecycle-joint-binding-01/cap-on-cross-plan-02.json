@@ -1,0 +1,149 @@
+{
+  "status": "CAP_ON_CROSS_PLAN_02_ALIGNED_WITH_E2E_NOT_BOUND_NOT_RUN",
+  "created_unix": 1794602268.2297997,
+  "sole_fixture_author_thread_id": "01a1d356-98b8-7c51-b720-c7a844826d25",
+  "review_root": "workspace/routecache-parallel-20261113\\speculation\\cancellation-observability-01\\ordinary-lifecycle-joint-binding-01",
+  "old_overlays_unchanged": {
+    "internal/api/ordinary_lifecycle_fixture_support_test.go": "overlay/ordinary_lifecycle_fixture_support_test.go",
+    "internal/api/ordinary_lifecycle_fixture_test.go": "overlay/ordinary_lifecycle_fixture_test.go"
+  },
+  "old_scope_preserved_separately": {
+    "test_roots": 9,
+    "handler_attempts": 3,
+    "case_artifacts": 4,
+    "actual_release_entries": 12,
+    "includes_new_cross": false
+  },
+  "cross_scope_proposed_not_frozen": {
+    "test_root": "TestJointCapacityOrdinaryDoCleanup",
+    "subcases": [
+      "completion",
+      "write_failure"
+    ],
+    "test_roots": 1,
+    "handler_attempts": 2,
+    "case_artifacts": 2,
+    "actual_release_entries": 8,
+    "cross_link_summary_artifacts": 1,
+    "counts_are_additional_not_part_of_old_P06": true
+  },
+  "naming_and_execution_owner": {
+    "owner": "existing E2E same-source controller author",
+    "fixture_stage_filename_proposal": "internal/api/joint_capacity_ordinary_test.go",
+    "output_names_proposed": [
+      "JOINT-CAP-ORD01.json",
+      "JOINT-CAP-ORD02-WRITE-CANCEL.json",
+      "JOINT-CAP-CROSS-LINK.json"
+    ],
+    "runtime_root_name": null,
+    "final_names_config_args_artifact_list_and_hashes": "PENDING_E2E_UNIFIED_FREEZE",
+    "new_runner_created": false
+  },
+  "implementation_minimum": [
+    "Add one separate same-package _test.go. Stage original support and fixture overlays byte-for-byte; do not change ordAssemble or any old root.",
+    "New capON assembly uses existing ordHarness, ordNewTransport, ordWireSpy, ordBinding Event/BeforeRead/BeforePumpExit, observer/stopper, HOLD/join/account/wire/log helpers. Only construction differs: explicit cap config/options, new actual adapter, request sentinel and extra final assertions.",
+    "New adapter.Do is the ONE adapter method entered by real Server.Handler per subcase. It records ctx/httptrace/capacity snapshots, increments shared fixture support stats once and returns the same literal Response/body. It does NOT delegate to ordAdapter.Do, call another adapter.Do, or create an upstream reader.",
+    "Use original ORD01 role/content/DONE142B and ORD02 role-first, same real pump seq2/rawReadBlocked, n1/non-nil write error and cleanup abort. No new Do or read loop to manufacture coverage.",
+    "One root runs two serial subcases and retains both actual ctx interfaces and *httptrace.ClientTrace objects through the final cross-link assertion; no package-global references or extra worker.",
+    "Existing Event producer queue128, sourcepoint snapshots, immutable probe, observers, quiescence and teardown remain byte-identical; new capture is synchronous at actual fake adapter entry outside any fixture observer lock."
+  ],
+  "explicit_configuration_proposal": {
+    "cfg.Routing.CapacityObserver.Enabled": true,
+    "registry.Options.CapacityObserverEnabled": true,
+    "cfg.Routing.LogDecisions": false,
+    "cfg.Metrics.LatencyPhases.Enabled": false,
+    "metrics_miss_tail_accept_timing_other_new_observers": "OFF",
+    "QueryMemo": "OFF",
+    "cache_EnableCache": "not installed",
+    "Queue_InputIsolation_OutputPools_DecodeGuard": "explicitOFF, same lifecycle fixtures",
+    "note": "Functional capacity-only cross, not capacity marginal-cost experiment. Final full config/argv/env is owned by E2E; no default behavior or score changes.",
+    "precondition": "Assert actual registry enabled and serialize effective cfg/scheduler flags; merely setting YAML or cfg without Registry.Options is insufficient.",
+    "label": "functional; independent of DEFAULT/MARGINAL and native G0 cost baselines"
+  },
+  "sample_setup": {
+    "network": false,
+    "worker": false,
+    "method": "No synthetic scrape in minimal cross. Capture actual fresh registry Capacity.Captured baseline at setup, actual Do entry and final join. Preserve invalid/missing sample fields and reasons.",
+    "label": "FUNCTIONAL_INPROCESS_FAKE_ADAPTER_NO_COLLECTOR",
+    "purpose": "True handler path counters and cleanup proof; no fake metrics or synthetic notification is used as the actual method-entry denominator."
+  },
+  "actual_Do_capture": {
+    "timing": "Capture at the new adapter.Do entry before fixture ledger/log locks; use public registry snapshot synchronously, do not replace with later improved state.",
+    "fields": [
+      "actual adapter entry ordinal",
+      "request sentinel lineage from ctx.Value",
+      "actual ctx and retained object identity",
+      "httptrace.ContextClientTrace(ctx) retained pointer and WroteRequest availability",
+      "ctx.Err/deadline at entry",
+      "entry Capacity.Identity/Captured/Selected counters and all validity/UNKNOWN fields",
+      "fixture monotonic capture ns"
+    ],
+    "parent_context": "Fresh request-local opaque fixture sentinel, retained ordinaryLifecycleHooksKey and real cancellation context; sentinel proves lineage only, not M4 token identity.",
+    "trace_stimulus": "NONE. Capture the actual ctx/httptrace from real configured adapter.Do; do not invoke StartDo, the recordAttempt callback, or WroteRequest artificially. Synthetic callbacks in plan01 are superseded; writes remain0/first-last nil for the in-process fake transport and are explicitly NOT_OBSERVED_HTTP.",
+    "negative_assertion": "One actual handler adapter.Do per subcase increments real cumulativeD exactly once; real entry and final scalar/ledger snapshots agree. Transport callback idempotency is outside this cross and remains original M4 coverage.",
+    "trace_uniqueness": "Retain actual contexts and trace objects across both subcases and require distinct pointer identities + correct sentinel lineage. Never use function code addresses as entry identity.",
+    "opaque_token": "C07 CapacityDoEntry is captured in prepareAttempt closure; no token context accessor exists. Direct token value/address = UNKNOWN_NOT_EXPOSED. Do NOT claim ctx pointer/sentinel/trace pointer is the M4 token. Audit final source factory per real entry and rely on independent original M4 opaque-entry/idempotency tests; add no product hook/unsafe/reflection."
+  },
+  "final_scalar_link": {
+    "source": "The actual synchronous access logger, gateway_observation scalar object in the one request row after real handler and all producers/observer have joined. Preserve the entire original row.",
+    "expected_each_subcase": {
+      "actual_Do_count": 1,
+      "scalar_attempts": 1,
+      "capacity_choices": 1,
+      "AttemptInRequest": 1,
+      "ChoiceDoOrdinal": 1,
+      "choice_DoCount": 1,
+      "delta_cumulative_Admitted": 1,
+      "delta_cumulative_DoStarted": 1,
+      "wrote_request_count": 0,
+      "write_errors": 0,
+      "identity": "entry public snapshot, choice observation/sample and actualDo match epoch/model/backend/revision/generation; new registry epochs need not match across subcases.",
+      "counters": "scalar actualDo cumulativeD equals captured entry/after-trace/final ledgerD; choice Selected.Admitted and final cumulativeA remain1 after cleanup. Compare against per-registry baseline, never subtract across epochs.",
+      "clock": "retain UnixNS and ElapsedNS; compare monotonic ordering only within same epoch/origin. ActualDo occurs before adapter-entry capture; request scalar clock is a separate origin. Do not equate these elapsed values or force wall-clock ordering.",
+      "live_accounts": "actual Instance concurrency/work tokens/active decode end0; guard sealed and real ticket0; cumulative admitted/Do counters must NOT be decremented to0.",
+      "sample": "Missing/uncollected sample remains invalid/UNKNOWN, is not upgraded to collector evidence; identity/current cumulative counter validity checked separately."
+    },
+    "visible_content": "ORD01 source content yields actual first-visible/flush milestones. ORD02 role-only first fragment with accepted byte d must not manufacture visible-content completion; preserve exact terminal/error fields from final joint contract.",
+    "wire_and_cleanup": "Reuse both independent wire and actual access-log assertions: ORD01 full142B/wire200/log200; ORD02 acceptedhex64/n1/error/wire200/log499, no normal DONE, actual abort/join before account return.",
+    "UNKNOWN_handling": "Keep complete fields/reasons for missing/stale/epoch/generation/overflow/ambiguous joins. Expected fresh ordinary single-attempt case requires valid observations; mismatch/missing fails or INVALID with raw UNKNOWN retained. Never coerce missing to0 or hide invalid rows."
+  },
+  "failure_and_teardown": "Install the same unconditional gate release/non-drain abort/context cancel/join finally before evidence IO. Nil trace, capture error, bad counters or scalar linkage mark INVALID; do not start workers, add transport reads or force SUT done. All real actors and observer drained before case sealing. Cross-link summary is written only after both subcases join; previous raw violations are immutable.",
+  "artifacts_required_proposed": [
+    "Two separate lifecycle case artifacts with existing tasks/gates/barriers/account/release-entry evidence plus new raw capture and scalar link evidence.",
+    "One cross-link summary listing expected/generated/written/linked/missing=2, actual ctx/trace distinctness with retained refs, raw validity/UNKNOWN, callback counts, source/overlay/fullcfg/controller maps, and no coverage-transfer claim.",
+    "Raw original access rows and fixture capture remain available; local write errors fail/INVALID, physicaldisk flush durability remains UNKNOWN unless controller separately measures it."
+  ],
+  "coverage_exclusions": [
+    "No added retry/hedge/replay/subscriber/cache-hit scenario. Those contracts remain source review + existing original M4 and E2E fixture coverage; never label them passed by these2 calls.",
+    "No real HTTP send/cancel/connection reuse/remote stop or performance/race/deadlock qualification.",
+    "No direct inspection of opaque M4 token; no observer rewrite, second reader, extra actual Do, score/admission-policy change or product write."
+  ],
+  "freeze_dependencies": [
+    "Final joint fullmap/archive and server.go/api contract SHA plus ordinary/M3/capacity/scalar/config/registry/scheduler sources.",
+    "M4 read-only review of snapshot/trace/counter/clock/UNKNOWN assertions and opaque-token scope.",
+    "E2E author fixes final new stage root/test filename/root/config/env/output names and composition map, original overlays raw unchanged, retains old9/3/4/12 as separate denominators.",
+    "After final freeze this original author alone writes/adapts the separate minimal new fixture file; source compatibility audit once, then new same-source validation controller/ticket via coordinator.",
+    "Use E2E proposed root TestJointCapacityOrdinaryDoCleanup and completion/write_failure leaves; final case output names/config/fullmap/env still require its unified freeze."
+  ],
+  "C07_reference_only_not_joint_binding": {
+    "source": "workspace/routecache-parallel-20261113\\routing-capacity-observer-891-01\\collector-tested-source-c07",
+    "map": "workspace/routecache-parallel-20261113\\routing-capacity-observer-891-01\\collector-evidence-c07\\routing-capacity-collector-c07-a3ea885d36\\tested-source-after.json",
+    "map_sha256": "1e744b538ba76999518b1e938ef8120c6631394f26b3300427dce32a993d3df2",
+    "selected_files": {
+      "internal/api/server.go": "f2810a6e0d73361a4db5ae31faa90c2af6f6389c4b77af9d3ffff0ddda7beef2",
+      "internal/api/scalar_observation.go": "0c1b8a88c74c5fcd6d3a2b55b49c82ca8756ff617da58096e2dc5c01c866ac00",
+      "internal/registry/capacity_observer.go": "d4beacf9322a7529b5e4b4462aba20c27169466455cfc40c8bef1e7cb8331865",
+      "internal/config/config.go": "cdcdf8bdb70f5832c233f6ea3aaacf732d16f17ede56438fb6af1b02ec88091c",
+      "internal/api/capacity_observer_test.go": "cb86870d6823bb0291b5d0c97e429f16b50bae3c4644c96cb470509e5aa1b9bf",
+      "internal/api/scalar_observation_integration_test.go": "849c9da08467c7161a0fc31b3c2d3466cdc087874e044fae938aba872dab45ed"
+    },
+    "direct_source_facts": [
+      "Registry options explicitly enable capacity; scalar exists even phasesOFF.",
+      "prepareAttempt returns traced ctx and actual entry callback; opaque CapacityDoEntry retained in closure.",
+      "Real callAdapter records attempt only immediately before s.adapter.Do; trace callbacks only update writes/errors.",
+      "Final gateway_observation snapshot contains attempt.capacity, capacity_choices and full clock/validity/UNKNOWN."
+    ]
+  },
+  "authorization": "REDACTED",
+  "supersedes": "CAP-ON-CROSS-PLAN-01.json (retained immutable)"
+}

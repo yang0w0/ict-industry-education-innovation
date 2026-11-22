@@ -1,0 +1,40 @@
+公开回归规格 v1（独立离线交付；新增运行全部 NOT_RUN）
+
+范围与所有权
+只写本目录；final888 原始门禁及原源码保持封存。SOURCE-INDEX.json 记录四份实际源码副本的逐文件 SHA 和行号，HISTORY.json 校验已封存回执/RESULT 的 SHA。MATRIX.csv 可单独阅读，MATRIX.json 是结构化契约。夹具仅由本目录 build_spec.py 中公开常量构造，不读取盲集、792 或旧 v3 私有逐题数据。
+本次不启动 Go/native、服务或 HTTP，不改生产实现，也不提供平行业务实现。offline_check.py 仅校验合成数据、矩阵和证据分母，不调用产品。所有新触发保留 NOT_RUN；STATIC_SUSPECT 是代码路径疑点，不能作为复现或已修复结论。
+
+一、历史条目 JoinStoredHit 的确定性触发
+公开矩形 12×5，原请求要求只输出整数，真值60，历史错误61。构造完整 assistant/index0/stop JSON（另有畸形和缺 finish 负例）。必须通过测试私有副本中的既有 raw Store/共享 L2 测试接口注入，不能用普通受保护写入路径冒充历史条目。
+先用 barrier 确认原请求 Lookup MISS，再在 Join 的 quiet lookup 前注入；第二入口在远端 lease Acquire 成功后、第二次 quiet lookup 前注入。禁止靠 sleep 或概率抢时序。普通路径 overlap=false；重叠路径 cache.l3.execution_core=legacy + stream=true + L3 enforce + overlap_upstream=true + complete_replay。不要把普通非流式请求归为 overlap。运行前必须证明此公开任务被识别且启用闭合数学结果证明，而非schema-only；若未识别，报告夹具不适用并重新冻结公开语法，不得把61被接受计成验证成功。
+M8 Lookup 原本会 cachedAnswerAllowed，而 Join 仅收 key；当前 quiet/remote helper 无原请求参数，M11 两处 Join 交付直接进入 recordCacheHit。该静态链路提示遗漏，运行未证实。不能用正常 Lookup 命中或只看 X-Cache-Status 证明已到达目标分支。
+坏候选不得作为 HIT/MERGED 交付；回源返回60。好候选应零回源完整返回60，不可用“全部禁用缓存”通过测试。原回源自身错误61时必须原样返回给该请求，但不得存储/语义学习/发布给 complete waiter；waiter 重试独立源。保存前后 L1/L2 值摘要及操作日志，拒绝不要求全局删除历史数据，但后续请求不得绕过验证再次交付。
+
+二、跨副本 complete replay
+A/B 必须是两个独立 Server/Orchestrator/本地 L1/flight 表，使用相同私有命名空间的共享 L2/远端锁。A 夹具发布者持远端 lease，B 初始 MISS 且锁未获得，确认进入 waitForRemote 后 A 才 raw-publish 历史条目。A 的注入 actor 不是 HTTP 客户端，不计入逻辑请求分母；R06 的 A 是实际合成源 leader，单独列请求ID。
+证据必须含 replica ID、B 原请求与 KeyInput 摘要、实际 store key、A lease acquire/release、B remote-wait enter/read/exit、candidate raw SHA、原请求 guard 决策、B origin attempt 数、各副本本地 flight/L1 与共享 L2 前后快照。相同端口请求或 MERGED header 不能排除单副本本地合并。raw storage poll 次数不算额外用户请求。
+错误/畸形候选不得由 B MERGED 交付；有效候选完整回放。A 源截断不应发布完整条目；B 有界等待/重试。B 取消不应取消 A 独立 lease/work。租户隔离负例须使用实际 KeyInput，不假设不存在的 HTTP header；不同命名空间不得复用。
+
+三、1MiB 回放资格与末端可观测性分开
+阈值 L=1048576 是原始 SSE UTF8 字节，不是字符、输出token、单个事件或重建 JSON 大小。cap-minus-one/cap-exact/cap-plus-one 使用短答案60、独立SSE注释填充及早期usage，因此 guard4096仍合法。每行注释<=4096，避免单事件上限混淆。恰好 L 不算溢出；仅在其他 guard/策略允许时才有回放资格，资格不保证准入最终一定写入。
+大于L绝不能用截断收集缓冲区构造完整 replay/Store/Complete/语义学习。实际源完整时，前台仍应收到源内容和合法结束。完整回放失败需要 complete waiter 进入既有失败/重试语义，不得把半答案当完整成功。
+late-usage、late-timings、late-both 将 terminal metadata 放在 L 之后。独立期望是末端元数据仍可按其来源观测：usage优先作为decode_anchor；只有timings时用timings锚点，usage计数仍UNKNOWN；两者矛盾要保留原值/来源。禁止以metrics解析PASS推断可完整回放，也禁止因不可回放而把应可观测元数据吞掉。缺DONE时usage可观测与协议完成失败可以同时成立；不得声称完整响应成功。
+当前 newStreamCollector(1<<20) 同时承担重建和usage/timings。Write在overflow或累计超限时提前return，ExtractChatCompletion也在overflow时nil；因此“超限不可回放”有静态依据，“末端仍可观测”存在静态疑点，运行 NOT_RUN。S11 单次超大Write/碎片Write必须分别验证，防止 chunk 切分掩盖扫描丢失。此处只写契约，不提供生产替代collector。
+
+四、取消与长输出的独立分母
+DENOMINATORS.json 在运行前固定每个逻辑request_id与cohort。取消分client、remote waiter、overlap上游loser；健康邻居单列。取消时点用barrier：headers前、可见内容后、usage后DONE前；同一请求的 origin retries 单列 attempt_id，不增加逻辑分母。取消结果也必须有最终行，不得仅保留成功行。区分请求取消、语义命中赢得上游取消、独立上游错误；后者不得借同为context.Canceled伪装语义取消。
+长输出以公开源桩128个单位×8192 ASCII字节构造；这些单位不是BPE/model token。L01正常完整；L02源截断64单位且无结束/usage；L03源仅64却报告128且带stop/DONE；L04源128而客户端writer只交付64；L05故意漏一行验证审计拒绝。每个用例分别保存计划单位、源实际单位与答案digest、客户端实际单位与digest、provider报告output tokens及单位/来源、协议结束和进程退出。
+L03要求整体源合同失败，但若源==客户端，不得归咎网关截断；通用schema guard不能凭外部真值自动纠错。usage=128解析正确也不能证明正文128。guard关闭的长内容collector用例必须单列，不得冒充guard4096的通过证据。
+未收到usage/合法timings时输出计数UNKNOWN，不能以max_tokens、正文长度、已请求单位或0代填。服务退出0、HTTP200、stop/DONE和metrics PASS 均不能消除缺行、正文错误、短输出或截断。分子各自记录，任何缺证据为UNKNOWN/FAIL，不得过滤掉故障后重算分母。
+
+五、请求/响应/trace/storage/进程证据合同
+原始请求：逻辑ID、actor/replica、body/header原文（仅公开值）、原请求hash、实际KeyInput和cache key、effective config与SHA。响应：HTTP状态/header、原始SSE bytes+SHA、解析事件序列、assistant内容SHA、stop和唯一DONE、usage/timings原文与各自offset、客户端写错误/取消原因。源桩：attempt_id、父request_id、源返回原文/摘要、生成与交付单位、源端context取消/关闭ACK时间；本地cancel不等于远端计算停止。
+trace已有字段：cache_status/cache_outcome/cache_layer、X-Cache-Status/X-Cache-Outcome/X-Cache-Layer/X-Singleflight-Delivery-Mode、cache_answer_rejected（现为写端）、prompt_tokens/completion_tokens、decode_anchor、service_curve_*（适用时）。guard/branch注入事件、replica/lease/waiter读证据如无现成日志，由新私有测试spy提供，统一加harness_前缀；本规格不声称产品已有这些字段。
+storage：每操作的replica/key/candidateSHA/Store或Complete或学习调用、拒绝原因、各tier前后快照、共享锁持有和释放、所有handle/inflight的drain。必须证明未发布不安全完整结果；客户端看到正确60但错误61已被学习仍FAIL。缓存响应一般无X-Backend-Id，不能为方便断言强加该header。
+运行健康：将来先封存源码/测试/配置/fixture/binary与argv SHA；保存完整Go JSON/退出码、开始/结束、取消点、依赖活动数、服务自然退出码、forced=false、进程/端口归属和最终handle/inflight=0。只有source side可见的停止事实可报告，未知远端停止时间保持UNKNOWN。
+
+六、验收与后续入口
+本次OFFLINE-VALIDATION.json的PASS只说明公开夹具、精确字节数、oracle、完整矩阵、分母负例检测和封存引用一致。RUNTIME-RESULTS.json为空是NOT_RUN，不是零错误通过。
+未来由组长按模块分配：M11负责两处Join交付、SSE collector/末端指标和API私有测试；M8负责quiet/remote read与共享存储/lease spy；本线只维护公开规格和分母账。先在新的私有测试副本实现确定性测试，再由协调者单次machine/native票明确源码SHA/命令/窗口/资源。不得复用旧窗口，不得重跑原final888 E2E。
+拟议最小命令仅写在 NEXT-STEP-PROMPT.txt；目前这些新测试尚未实现，命令不是可执行验收入口。历史门禁PASS仅保留原范围，所有新行NOT_RUN。
+新增总协调审查来源见REVIEW-SOURCE.json：表03/15/17/24映射当前38用例及其覆盖边界，静态意见、历史结果和未来正式口径分列。表17更广的include_usage、多choice、工具与流/非流兼容未由当前窄合同覆盖。表23按模型实际可服务就绪、25管理Reset在途精确写回、26保真文本键仅登记FUTURE-BACKLOG.json，全部NOT_RUN，不增加本矩阵或触发运行。

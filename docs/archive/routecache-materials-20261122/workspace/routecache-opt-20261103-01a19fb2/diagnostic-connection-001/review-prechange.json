@@ -1,0 +1,26 @@
+{
+  "schema": "connection_diagnostic_review_prechange_v1",
+  "at_utc": "2026-11-03T06:51:57.365218+00:00",
+  "reviewer": "diag_review",
+  "scope": "Offline only; no service/client/load",
+  "files": {
+    "connection_diag_verify.py": "5d746e020661e56b39795a5e2eff2b37662c2af90a1bd590f7c6f36f62b62609",
+    "test_connection_diagnostic.py": "b739dfc92960efeab2e017ad3f32238c8e260c29012a30149a3a79f96b47bb73"
+  },
+  "issue": {
+    "file": "connection_diag_verify.py",
+    "line": 251,
+    "description": "Accept epoch mandatory gate covers new only; partial_new has observed native connection creation but can omit gateway Accept without failing.",
+    "sample": {
+      "trace": {
+        "tcp_connect_start_ns": 1800000000000000000,
+        "response_status_code": 200
+      },
+      "access": {},
+      "connection_kind": "partial_new",
+      "gateway_accept_return_unix_ns": null,
+      "old_missing_accept_issue_recorded": false
+    },
+    "required_fix": "Apply missing Accept failure gate to both new and partial_new, preserving all missing native timestamps as null."
+  }
+}

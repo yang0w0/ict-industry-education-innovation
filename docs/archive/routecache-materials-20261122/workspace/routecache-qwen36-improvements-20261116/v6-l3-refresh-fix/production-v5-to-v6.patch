@@ -1,0 +1,496 @@
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -124,9 +124,12 @@
+ 	// 累计请求数，供 /metrics 的 gauge 与自检使用。
+ 	requests atomic.Int64
+ 	// Conditional L3 races retain this permit until actual upstream cleanup.
+-	tailRaces atomic.Int64
+-	missTail  *MissTail
+-	flow      flowAccount
++	tailRaces       atomic.Int64
++	tailRaceMu      sync.Mutex
++	tailRaceChanged chan struct{}
++	tailRaceWaiters []*tailRaceWaiter
++	missTail        *MissTail
++	flow            flowAccount
+
+ 	// phaseStats 是请求级分段归因的有界样本缓冲。为 nil 表示未启用。
+ 	//
+--- a/internal/api/tail_race.go
++++ b/internal/api/tail_race.go
+@@ -19,21 +19,91 @@
+ 	release  func()
+ }
+
++type tailRaceWaiter struct{ limit int }
++
+ func (s *Server) tryTailRace(limit int) func() {
+-	for limit > 0 {
+-		n := s.tailRaces.Load()
+-		if n >= int64(limit) {
++	s.tailRaceMu.Lock()
++	defer s.tailRaceMu.Unlock()
++	if limit <= 0 || len(s.tailRaceWaiters) != 0 || s.tailRaces.Load() >= int64(limit) {
++		return nil
++	}
++	s.tailRaces.Add(1)
++	return s.tailRaceRelease()
++}
++
++func (s *Server) tailRaceRelease() func() {
++	var once sync.Once
++	return func() {
++		once.Do(func() {
++			s.tailRaceMu.Lock()
++			s.tailRaces.Add(-1)
++			s.notifyTailRaceLocked()
++			s.tailRaceMu.Unlock()
++		})
++	}
++}
++
++func (s *Server) notifyTailRaceLocked() {
++	if s.tailRaceChanged != nil {
++		close(s.tailRaceChanged)
++		s.tailRaceChanged = nil
++	}
++}
++
++// Wait in the existing handler, not a background task. Only the FIFO head may
++// take a released permit; lookup completion and parent cancellation remove it.
++func (s *Server) waitTailRace(ctx context.Context, lookupDone <-chan struct{}, limit int) func() {
++	if limit <= 0 {
++		return nil
++	}
++	s.tailRaceMu.Lock()
++	waiter := &tailRaceWaiter{limit: limit}
++	s.tailRaceWaiters = append(s.tailRaceWaiters, waiter)
++	for {
++		finished := ctx.Err() != nil
++		select {
++		case <-lookupDone:
++			finished = true
++		default:
++		}
++		if finished {
++			for i, current := range s.tailRaceWaiters {
++				if current == waiter {
++					copy(s.tailRaceWaiters[i:], s.tailRaceWaiters[i+1:])
++					last := len(s.tailRaceWaiters) - 1
++					s.tailRaceWaiters[last] = nil
++					s.tailRaceWaiters = s.tailRaceWaiters[:last]
++					break
++				}
++			}
++			s.notifyTailRaceLocked()
++			s.tailRaceMu.Unlock()
+ 			return nil
+ 		}
+-		if s.tailRaces.CompareAndSwap(n, n+1) {
+-			var once sync.Once
+-			return func() { once.Do(func() { s.tailRaces.Add(-1) }) }
++		if s.tailRaceWaiters[0] == waiter && s.tailRaces.Load() < int64(waiter.limit) {
++			s.tailRaceWaiters[0] = nil
++			s.tailRaceWaiters = s.tailRaceWaiters[1:]
++			s.tailRaces.Add(1)
++			s.notifyTailRaceLocked()
++			s.tailRaceMu.Unlock()
++			return s.tailRaceRelease()
+ 		}
++		if s.tailRaceChanged == nil {
++			s.tailRaceChanged = make(chan struct{})
++		}
++		changed := s.tailRaceChanged
++		s.tailRaceMu.Unlock()
++		select {
++		case <-ctx.Done():
++		case <-lookupDone:
++		case <-changed:
++		}
++		s.tailRaceMu.Lock()
+ 	}
+-	return nil
+ }
+
+-// Try exactly once after measured lookup delay. A normal M7 lease proves
++// After measured lookup delay, await a global permit while lookup is pending.
++// A normal M7 lease then proves
+ // gateway admission headroom; it does not prove the GPU has no internal queue.
+ // No speculative request enters the gateway queue or bypasses admission gates.
+ func (s *Server) reserveTailRace(ctx context.Context, core *requestExecution, started time.Time, opts config.SemanticTailRaceOptions, model string, body []byte, fields map[string]any) *tailRaceReservation {
+@@ -53,6 +123,19 @@
+ 	release := s.tryTailRace(opts.MaxConcurrent)
+ 	if release == nil {
+ 		fields["semantic_tail_race_dispatch"] = "limit_reached"
++		fields["semantic_tail_race_waited"] = true
++		waitStarted := time.Now()
++		release = s.waitTailRace(ctx, core.done, opts.MaxConcurrent)
++		fields["semantic_tail_race_wait_ns"] = time.Since(waitStarted).Nanoseconds()
++		if release == nil {
++			if core.ready() {
++				fields["semantic_tail_race_dispatch"] = "lookup_complete"
++			}
++			return nil
++		}
++	}
++	if core.ready() || ctx.Err() != nil {
++		release()
+ 		return nil
+ 	}
+ 	view, decision, lease, err := s.sched.Pick(model, body)
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -34,6 +34,7 @@
+ 	profileFailures   atomic.Int64
+ 	profileGeneration atomic.Uint64
+ 	profileGate       sync.Mutex // Linearizes publication with Reset even without lifecycle.
++	publicationGate   semanticPublicationGate
+
+ 	pendingProfileKeys   map[[sha256.Size]byte]*semanticPendingProfile // Protected by quiesceMu; queued work only.
+ 	latestPendingProfile *semanticPendingProfile                       // Only adjacent enqueues merge; preserves A/B/A order across rewrites.
+--- a/internal/cache/semantic_lifecycle.go
++++ b/internal/cache/semantic_lifecycle.go
+@@ -336,6 +336,12 @@
+ 		}
+ 		defer release()
+ 		ctx = admittedCtx
++		releasePublication, ok := s.acquirePublication(ctx, false, s.semanticQuiesceSignal())
++		if !ok {
++			s.lookups.Add(1)
++			return s.lookupFailure(ctx, context.Canceled, "publication_wait")
++		}
++		defer releasePublication()
+ 	}
+ 	l := s.lifecycle
+ 	if l == nil {
+--- a/internal/cache/semantic_profile.go
++++ b/internal/cache/semantic_profile.go
+@@ -483,10 +483,16 @@
+ 	}
+ 	// The loader's deadline bounds metadata I/O. Preserve the original CPU
+ 	// build's owned lifetime; shutdown/quiesce/Reset still stop publication.
++	releasePublication, ok := s.acquirePublication(parent, true, s.semanticQuiesceSignal())
++	if !ok {
++		return
++	}
+ 	if !s.index.loadContextGeneration(parent, entries, s.semanticQuiesceSignal(), generation) {
++		releasePublication()
+ 		return
+ 	}
+ 	s.searchFlights.refreshIndex(s.opts.GracefulIndexSearchRefresh)
++	releasePublication()
+ 	select {
+ 	case <-s.semanticQuiesceSignal():
+ 		return
+@@ -497,6 +503,9 @@
+ 	}
+ }
+
++// The production worker calls this only after acquireProfileWork has granted
++// publication ownership (complete mode) before its model/service slots. Keep
++// that ownership through Put, local-index publication and search invalidation.
+ func (s *semanticCache) profile(parent context.Context, task semanticTask) {
+ 	if task.generation != s.profileGeneration.Load() {
+ 		s.dropped.Add(1)
+--- a/internal/cache/semantic_profile_priority.go
++++ b/internal/cache/semantic_profile_priority.go
+@@ -53,6 +53,9 @@
+ 	if ctx.Err() != nil || !s.isDraining() {
+ 		return nil, false
+ 	}
++	if s.opts.CompleteLookup {
++		return s.acquireCompleteProfileWorkSlot(ctx, counter, true)
++	}
+ 	if s.sem == nil {
+ 		if !s.beginSemanticProfileWork(true) {
+ 			return nil, false
+@@ -108,40 +111,57 @@
+ 		delay := s.profileIdleDelay()
+ 		remaining := maxDefer - time.Since(started)
+ 		if delay <= 0 || remaining <= 0 {
+-			if s.sem == nil {
+-				if !s.beginSemanticProfileWork(false) {
++			if s.opts.CompleteLookup {
++				if release, ok := s.acquireCompleteProfileWorkSlot(ctx, counter, false); ok {
++					return release, true
++				}
++				if ctx.Err() != nil {
++					return nil, false
++				}
++				select {
++				case <-quiesce:
+ 					if s.isDraining() {
+ 						return s.acquireProfileWorkSlotForDrain(ctx, counter)
+ 					}
+ 					return nil, false
+-				}
+-				return s.endSemanticWork, true
+-			}
+-			// Leave a spare slot for foreground retrieval. Check again after
+-			// acquisition in case a query arrived during the nonblocking send.
+-			if cap(s.sem) == 1 || cap(s.sem)-len(s.sem) > 1 {
+-				releaseService, admitted := acquireSemanticServiceSlot(ctx, s.embeddingSem, quiesce, false)
+-				if admitted {
+-					select {
+-					case s.sem <- struct{}{}:
+-						release := semanticObservedSlotRelease(func() { <-s.sem; releaseService() }, counter)
+-						if ctx.Err() != nil {
+-							release()
+-							return nil, false
++				default:
++				}
++			} else {
++				if s.sem == nil {
++					if !s.beginSemanticProfileWork(false) {
++						if s.isDraining() {
++							return s.acquireProfileWorkSlotForDrain(ctx, counter)
+ 						}
+-						if cap(s.sem) == 1 || len(s.sem) < cap(s.sem) {
+-							if !s.beginSemanticProfileWork(false) {
+-								if s.isDraining() && s.beginSemanticProfileWork(true) {
+-									return func() { defer s.endSemanticWork(); release() }, true
+-								}
++						return nil, false
++					}
++					return s.endSemanticWork, true
++				}
++				// Leave a spare slot for foreground retrieval. Check again after
++				// acquisition in case a query arrived during the nonblocking send.
++				if cap(s.sem) == 1 || cap(s.sem)-len(s.sem) > 1 {
++					releaseService, admitted := acquireSemanticServiceSlot(ctx, s.embeddingSem, quiesce, false)
++					if admitted {
++						select {
++						case s.sem <- struct{}{}:
++							release := semanticObservedSlotRelease(func() { <-s.sem; releaseService() }, counter)
++							if ctx.Err() != nil {
+ 								release()
+ 								return nil, false
+ 							}
+-							return func() { defer s.endSemanticWork(); release() }, true
++							if cap(s.sem) == 1 || len(s.sem) < cap(s.sem) {
++								if !s.beginSemanticProfileWork(false) {
++									if s.isDraining() && s.beginSemanticProfileWork(true) {
++										return func() { defer s.endSemanticWork(); release() }, true
++									}
++									release()
++									return nil, false
++								}
++								return func() { defer s.endSemanticWork(); release() }, true
++							}
++							release()
++						default:
++							releaseService()
+ 						}
+-						release()
+-					default:
+-						releaseService()
+ 					}
+ 				}
+ 			}
+@@ -173,3 +193,59 @@
+ 		}
+ 	}
+ }
++
++// Called only after the original background deferral has elapsed. Acquire the
++// publication writer before any model/service slot, so a foreground reader
++// waiting for its next dependency cannot deadlock with this background task.
++func (s *semanticCache) acquireCompleteProfileWorkSlot(ctx context.Context, counter *semanticSlotCounter, forDrain bool) (func(), bool) {
++	var stop <-chan struct{}
++	if !forDrain {
++		stop = s.semanticQuiesceSignal()
++	}
++	releasePublication, ok := s.acquirePublication(ctx, true, stop)
++	if !ok {
++		return nil, false
++	}
++	if s.sem == nil {
++		if !s.beginSemanticProfileWork(forDrain) {
++			releasePublication()
++			return nil, false
++		}
++		return func() { defer releasePublication(); s.endSemanticWork() }, true
++	}
++	releaseService, admitted := acquireSemanticServiceSlot(ctx, s.embeddingSem, stop, forDrain)
++	if !admitted {
++		releasePublication()
++		return nil, false
++	}
++	acquired := false
++	if forDrain {
++		select {
++		case s.sem <- struct{}{}:
++			acquired = true
++		case <-ctx.Done():
++		}
++	} else {
++		select {
++		case s.sem <- struct{}{}:
++			acquired = true
++		default:
++		}
++	}
++	if !acquired {
++		releaseService()
++		releasePublication()
++		return nil, false
++	}
++	releaseSlot := semanticObservedSlotRelease(func() { <-s.sem; releaseService() }, counter)
++	if semanticPublicationStopped(ctx, stop) || !s.beginSemanticProfileWork(forDrain) {
++		releaseSlot()
++		releasePublication()
++		return nil, false
++	}
++	return func() {
++		defer releasePublication()
++		defer s.endSemanticWork()
++		releaseSlot()
++	}, true
++}
+--- /dev/null
++++ b/internal/cache/semantic_publication_gate.go
+@@ -0,0 +1,116 @@
++package cache
++
++import (
++	"context"
++	"sync"
++)
++
++// Complete lookups retain a stable publication interval through their final
++// decision. FIFO admission batches adjacent readers; neither continuous reads
++// nor the single background publisher can starve the other. Reader waiters are
++// already bounded by complete-workflow tickets. No dependency slot is held
++// while a publisher waits for this gate.
++type semanticPublicationGate struct {
++	mu      sync.Mutex
++	readers int
++	writer  bool
++	waiters []*semanticPublicationWaiter
++}
++
++type semanticPublicationWaiter struct {
++	ready   chan struct{}
++	write   bool
++	granted bool
++}
++
++func (g *semanticPublicationGate) acquire(ctx context.Context, write bool, stop <-chan struct{}) (func(), bool) {
++	if semanticPublicationStopped(ctx, stop) {
++		return nil, false
++	}
++	w := &semanticPublicationWaiter{ready: make(chan struct{}), write: write}
++	g.mu.Lock()
++	g.waiters = append(g.waiters, w)
++	g.advanceLocked()
++	g.mu.Unlock()
++	select {
++	case <-w.ready:
++	case <-ctx.Done():
++	case <-stop:
++	}
++	g.mu.Lock()
++	if semanticPublicationStopped(ctx, stop) {
++		if w.granted {
++			g.releaseLocked(w.write)
++		} else {
++			for i, queued := range g.waiters {
++				if queued == w {
++					copy(g.waiters[i:], g.waiters[i+1:])
++					g.waiters[len(g.waiters)-1] = nil
++					g.waiters = g.waiters[:len(g.waiters)-1]
++					break
++				}
++			}
++			g.advanceLocked()
++		}
++		g.mu.Unlock()
++		return nil, false
++	}
++	g.mu.Unlock()
++	var once sync.Once
++	return func() {
++		once.Do(func() {
++			g.mu.Lock()
++			g.releaseLocked(write)
++			g.mu.Unlock()
++		})
++	}, true
++}
++
++func semanticPublicationStopped(ctx context.Context, stop <-chan struct{}) bool {
++	if ctx.Err() != nil {
++		return true
++	}
++	select {
++	case <-stop:
++		return true
++	default:
++		return false
++	}
++}
++
++func (g *semanticPublicationGate) releaseLocked(write bool) {
++	if write {
++		g.writer = false
++	} else {
++		g.readers--
++	}
++	g.advanceLocked()
++}
++
++func (g *semanticPublicationGate) advanceLocked() {
++	for !g.writer && len(g.waiters) > 0 {
++		w := g.waiters[0]
++		if w.write && g.readers > 0 {
++			return
++		}
++		g.waiters[0] = nil
++		g.waiters = g.waiters[1:]
++		if len(g.waiters) == 0 {
++			g.waiters = nil
++		}
++		w.granted = true
++		if w.write {
++			g.writer = true
++		} else {
++			g.readers++
++		}
++		close(w.ready)
++	}
++}
++
++func (s *semanticCache) acquirePublication(ctx context.Context, write bool, stop <-chan struct{}) (func(), bool) {
++	if !s.opts.CompleteLookup {
++		return func() {}, true
++	}
++	return s.publicationGate.acquire(ctx, write, stop)
++}
+--- a/internal/cache/semantic_runtime.go
++++ b/internal/cache/semantic_runtime.go
+@@ -112,10 +112,12 @@
+ 			if !errors.Is(err, errSemanticSearchRefresh) {
+ 				return found, err
+ 			}
+-			if !retrying && s.opts.lookupQueryBudget() > 0 {
+-				var cancel context.CancelFunc
+-				ctx, cancel = context.WithDeadline(ctx, started.Add(s.opts.lookupQueryBudget()))
+-				defer cancel()
++			if !retrying {
++				if budget := s.opts.lookupQueryBudget(); budget > 0 {
++					var cancel context.CancelFunc
++					ctx, cancel = context.WithDeadline(ctx, started.Add(budget))
++					defer cancel()
++				}
+ 				retrying = true
+ 			}
+ 			if err := ctx.Err(); err != nil {
+@@ -280,6 +282,8 @@
+ 	}
+ 	resume := s.cancelCompleteWorkflows(false)
+ 	defer resume()
++	releasePublication, _ := s.acquirePublication(context.Background(), true, nil)
++	defer releasePublication()
+ 	s.profileGate.Lock()
+ 	defer s.profileGate.Unlock()
+ 	if s.lifecycle != nil {

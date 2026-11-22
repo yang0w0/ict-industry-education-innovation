@@ -1,0 +1,61 @@
+RouteCache 回源路由阶段报告（任务仍在执行，非最终验收回执）
+
+当前决定：联合路由保持 R0(weighted_cost、TTFT normalizer3000、原容量0、medium TTFT权重0.2)，投机延迟保持0。C500在旧冻结缓存上有可重复的小收益，但部分臂后台未严格排空，不能据此最终采用；M20T、FT25、WC08、P100及C500+P100均不采用。WC08C16新参数候选已实际8定向场景/9命名PASS；尚无原生性能或采用。
+
+当前新增证据：888最终组合源已经离线封存（handoff/sealed-final-v12-01/source.zip，SHA cee94168d49b1dbe9afa262c215d87419668d36e92fde8a52116f36513cbef51），由缓存01封存887源叠Mock03的main/test/M13文档组成，M7/M4生产28文件仍原字节。最终build/结构/fullGo/vet/公共E2E及该来源新路由性能尚NOT_RUN。此前v11的唯一原run-all实际PASS10套件/79checks/SDK13，不能外推888来源。
+
+本侧03已经通过真实三控（service/mock-stream-native-v12-01/RESULT.json）：同新排空d055网关，旧流17空role包/Store0/Put0/真实点0/index0；新28ea流无空role/Store1/Put1/点1/index1，旧非流正控也1。两正控精确正文和L1/L2 HIT运行断言通过；三ACK strictpending0/8s，9服务正常未force、6端口实际清场。该固定正文只schema_only，数学校验0，不支持所有旧MISS均应写入或性能提升；生产guard保持原拒绝规则，Mock正文/128工作单位/延时/容量不变。新Mock后必须用同新Mock重新做R0/R1/B配对。
+
+一、来源和隔离
+独立目录为本报告所在目录，未改对方工作树/服务/端口/向量库/历史结果。起点是用户指定tested-source-49bb5caf.zip，SHA ce9ddd8a1c0dd6ea33e81d8b6d7ccb04ae1680686a6d1846c4f2ee7188617121，与FINAL-RECEIPT核对。Intel i7-14700HX，20物理核/28逻辑线程；没有独立主机结论。所有私库是相同33k初始库的普通副本，所有C32性能臂串行60秒并反转配对，不拿换端口代替CPU隔离。窗口最终清场及编译/原生退出均单独保留收据。
+
+二、历史事实复核
+用户指定复测03的两轮网关1653+1659=3312请求；对应原生B P99=430.583784/429.908404ms，0.60目标258.3502704/257.9450424ms。慢节点NEW派发至首可见正文超标304+299=603，占18.2065%；全流量原生超标440+444=884，占26.6908%。正确L3为573+577=1150；错复用、NEW复用0，HTTP/JSON/终结包审计0错误；严格delta.role审计另见后文，不能称SSE零错误。原生、raw、gateway和labels请求ID无重缺；派发→首正文的网关时间戳覆盖2162个MISS，1150个HIT无该字段，明确留空而非按0处理。HISTORICAL-COHORTS.csv按轮次/节点/NEW或REPEAT/HIT或MISS列24组，并给实测阶段分母。raw perf_ns差/1e6与原生ms在0.001ms内一致；同请求dispatch字段截断误差小于0.001ms。合并P99从原生样本重算420.157032ms。跨检查G0两轮1669/1646条、P99=421.562748/418.329830ms。约258ms仅作对应历史诊断，不是以后不同构建的验收阈值。
+入口：python -B tools/recompute.py；实际参数和输出见analysis/historical。首次归档核验见SOURCE-PROVENANCE.json。
+
+三、为什么会分给慢节点
+实际R0包含既有相对并发归一化：weighted_cost并发分母为同模型完整候选快照的最大effective_inflight，下限1；配置max_concurrency_per_instance=0是硬准入无限，不是cost分母。示例快节点在途9与慢节点7，两个并发贡献约0.220与0.171，差0.049；normalizer3000使约196ms TTFT差的惩罚仅0.013。GPU负荷项也偏好较空慢节点，故慢cost0.361251低于最佳快cost0.386358，亲和性0，不是硬容量迫使它接流。
+独立R0完整观察3330决策，亲和贡献全0；1235次选慢节点时仍有快候选、本地effective_inflight低于Mock排队膝点16、所见queue0。其中1187次历史已知较慢，48次缺样本/回退；1127次慢cost不高于最佳快，108次在0.02平局带。历史03无完整cost/年龄，不用后来R0日志补造历史决策。
+本地租约和在途不等于远端真实剩余容量。scrape有年龄，已取消投机任务可继续占远端；离线改分流不能保持原排队/吞吐作为已知事实。
+
+四、实际已测范围
+1) C500：仅normalizer3000→500。初筛配对P99改善5.3726%/2.2570%，池化3.0381%；冻结后独立反序为1.8110%/1.8466%，池化1.9189%。原完整decision与独立lean观察批分开，不混池。独立一臂pending23，另一臂0，原控制器PASS不能替代严格门。
+2) C20：只改base权重，被medium权重覆盖；属于参数生效检查，不能当有效TTFT权重20候选。
+3) M20T：改实际medium TTFT权重20及平局带0.0001。候选P99=1484.154/1449.318ms，RPS=12.948/14.304；对照415.744/418.777ms，RPS约27。实际排队与反馈落后，拒绝。
+4) FT25：existing first_token策略，25%近快带，关闭decode_guard对照同样关闭。P99=1328.274/1162.282ms，对照414.301/416.470ms；RPS降至14.884/16.221。最坏同请求Mockqueue840.827ms，拒绝。FT50未测试。
+5) P100：100ms投机启动等待，保留0开关对照。独立配对P99恶化19.170%/19.053%，池化19.098%；C500联合P100仍恶化18.841%/20.095%，池化19.367%，拒绝。没有重复原样候选。
+6) WC08：normalizer500+medium TTFT权重0.8，原统一准入0。新881/909d同构建、缓存guard开启4096、memo/eviction关闭，G-R0/G-WC08/G-WC08/G-R0真实完成并严格排空。R0为415.193/415.689ms；候选1095.948/395.140ms，配对-163.961%/+4.943%，两轮RPS下降、平均TPOT变差，方向不稳，拒绝。坏轮快节点采样在途34/37、waiting13/12；对照最大9–11且Mockqueue0。坏例派发选fast1本地31、历史TTFT230.85ms，队列0但scrape旧2415ms；同请求实际queue934.212ms，lookup仅10.112ms。只把后端实际排队当结果，不当当时可见特征。
+M4 TTFT EWMA在OnRequestEnd更新；LastSampleAt还被decode TPOT/长度分支刷新，不能单独表示TTFT首正文事件年龄。M11 visible回调在lookup仲裁后的正文消费路径，不能直接变成纯节点TTFT，也不能提前调用OnRequestEnd释放并发。下一步先用既有统一原子准入16保护WC08，避免写新的有界预读传输实现；冻结WC08C16和身份/速度交换、饱和/健康/取消预留用例仅离线准备。是否降低实际排队仍待原生配对。
+
+五、同期B和40%差距
+旧冻结缓存v5同构建a78aa173的B是缓存关闭round_robin单Gateway接4Mock。两对B/C500的P99改善6.3844%/5.3421%，都不到40%。原生池化B=430.565081ms(n1940)，C500=407.051050ms(n3376)，改善5.4612%；平均原生TPOT改善44.2211%，RPS约15.613→27.339。C500两臂pending0/116，不称严格健康通过。
+对应目标258.3390486ms；3376中741超标(21.9491%)。慢节点NEW派发超标570(16.8839%，两轮287/283)：当时两个快节点均在S1后候选，预计在途最大11；570个同ID Mockqueue全0，prefill约260ms均已超目标，首正文约386ms，lookup全早于响应头。它们不是这两臂的后置lookup等待或慢节点排队导致；远端真实余量仍未知。
+其余171超标：慢节点REPEAT MISS161、快节点MISS5、L3 HIT5。161中158最终reason=reuse_unproved、3=stage2_admission_rejected；全部lookup joined、未abandon、无丢弃HIT。无候选/score/margin链，能安全救回多少未知。cache_stored只证明精确Store/Complete，不证明异步L3 Put/ready；该历史臂无answer_guard，不能归咎v7/v9 guard或套用留出集missing_slot原因。
+固定样本数3376与线性P99，最多33个超标可保证达标，34取决插值，35以上必失败；至少707个已有超标需改变(708可保守保证)。即便全消除570，仍剩171，不能声称仅修慢NEW即可40%。这些是实测样本必要差距，不能推出新分流后的吞吐或总体可达性。
+入口：python -B tools/slow_new_gap.py；从两个同期B原生逐请求重算阈值，留下570逐行和161工程MISS逐行、源SHA。
+
+六、正确性、资源和原始记录
+当前已完成35个原生臂/53,869请求，另1个启动失败零发压尝试。ARMS.csv 35行、NODES.csv140行、COHORTS.csv416行均已补齐；每臂原生TTFT/RPS/ITL、L3与分母、每节点可见TTFT/RPS/ITL、在途/排队、拒绝/最终在途及分组超标见表与TABLES-NOTES。所有完成臂错复用/NEW复用0，140节点拒绝累计差0、最终inflight0。wire_error_audit另查显式JSON/SSE error、异常finish、重复DONE与DONE后数据，53,869条均stop且恰一次DONE，无HTTP/传输/上述SSE错误；不等于Mock MISS具备LLM准确率。
+严格语义后台门v2：同臂原日志补齐6条ACK后，网关20个pending0、13个FAIL、0个缺证未知，2个B不适用；20中16有停机前Store观测、4个WC08零Store未覆盖带积压。v1的18/9/6及原表另存不覆盖。早期原PASS和进程正常退出不能证明pending=0。所有失败和恢复后处理R0均保留，未重写原FAILED/RESULT。35臂名义发压2100秒仅本地清单，不是修改全局owner预算账本。
+每批runs/*/reproduction保留控制器/构建/输入/配置绑定；每臂native/profile_export.jsonl及raw、gateway与Mock日志、GT审计和进程关闭保留。screen-02六个已关闭Qdrant目录用ZIP逐文件SHA回读无损归档，原始初始库/日志未删。其余数据不动。
+
+七、当前组合门禁与跨线限制
+新883源码f368513a…、gateway2af71c8e…仅build/structure/限定M8+M11真实Windows race通过。缓存主线同binary专项已实际4point持久化、重启index ready4，但4个尺寸交换改写全MISS/missing_slot，语义闭环FAIL。它不是写入或ready失败；当前来源不得称语义闭环合格，不据此发压。缓存单写者正在最小修复，E2E原始run-all尚未启动，完整Go/vet交唯一后续公共门，旧881/882/883未运行公共E2E的事实全部保留。
+公开holdout接口夹具60/60与12/60是准入判决，非真实Store/Put成功率；单条map/index受控Lookup的6/60、改写0/180不代表部署命中率或既有P99原因。本侧未读取私有终端题/GT。终端盲测必须在最终冻结后新做，不以公开开发夹具代替。
+本地B四Mock与正式D两直接Mock不是一回事。正式六臂600s、PPU/Qwen均NOT_RUN；旧R13一次授权已消耗且PREFLIGHT失败，不重用nonce。formal_bridge仅做离线NO_GO准备，不启动正式控制器或修改外部ledger。
+
+八、回退与后续联合验证
+当前保留R0。所有对照/候选在同一个构建上用完整配置开关切换。C500最小overlay在candidates/C500-overlay.json；回退weighted_cost/normalizer3000/原medium默认0.2/max_concurrency0/speculative_start_delay0，其余用该批完整控制配置，不把局部overlay当独立配置。
+待新联合来源语义前置与唯一E2E实跑通过，再在独占窗口核对C500小收益与严格健康、筛选WC08C16；若有稳定收益，冻结后另行独立反序确认，并使用同构建新B检测40%。淘汰/memo及路由分别报，联合未测不把各自改善相加。联合缓存先明确真实写入/索引/检索/正确命中与分母，再讨论路由收益；候选把快速节点压入队列或方向不稳即保留R0。
+本报告是本机冻结C32/4Mock/60秒及特定请求池/容量的本地工程证据；不支持真实PPU/Qwen或正式比赛验收结论。
+
+存储增补：已在授权独占窗无损归档本侧independent与combo两批14个实际私库（两B原无库），释放18.384GiB，E盘可用约45.899GiB；源前后/ZIP逐文件回读/最终归档SHA均通过。所有原生样本/日志/回执/初始库与其他Goal未改。analysis/window-return-storage-01.json给每归档SHA和恢复法，当前已明确归还窗口。
+
+路由差距补充：161个慢REPEAT MISS也逐ID证实Mockqueue0、prefill已超目标、两个快候选/预计在途最高11。两轮实际可见慢源共368+363=731，全部超标，占741超标的98.6505%；剩10为快MISS5和L3 HIT5。全流量路由改善可能同时覆盖慢NEW与慢REPEAT MISS，不能把161预设为必须通过L3救回，更不能读cohort线上分流。快节点接收新增工作后的排队/吞吐需原生重新配对证明。
+
+最新闭环增补：缓存v11使用同24脚本/配置/请求原生重测，改写L3 0/4→4/4、坏复用0、负例回退，完整Go/build/structure/真实race通过。最小最终组合以其835源为底，只加2M7_test和46封存非Go支持为883源19aa363e…，全部生产Go/module与v11原字节一致，无P100接口添加/删除，尚未构建/运行公共门。M7准入16八个定向场景已实际通过(9命名pass事件)，冻结源未改，只证明身份/速度/饱和/健康/预留取消行为，不证明原生排队/吞吐。旧883/f368与2af71的0/4失败独立保留，不覆盖。
+
+最新审计与待验证修订：health_ledger_v2.py独立重算20/13/0与2B，另出local-arm-ledger-v2和ARMS-v2/NODES-v2/COHORTS-v2。所有同臂sidecar与原log精确比对，源log SHA留证。四WC08的pending0不替代真实写回/带积压验证。运行器已对所有L3臂含异常finally收集真实post-shutdown ACK并严格pending0/8s，pre-shutdown HTTP缓存统计明确标时点；只有显式expected-writeback测试才要求Store+Put观测，不把合法只读或保守拒绝当失败。3个离线反例通过，未知/重复ACK不升级，结构化原生JSON错误不静默丢行。
+03 Mock候选仅在独立mock-stream-v12-source改SSE专用delta空字段序列化，非流式/request结构、延迟/生成/并发不改，生产守卫对显式空role拒绝原字节保留。实际帧Go测试/旧源反控及真实Qdrant Store/Put三臂fixture只准备未执行。冻结WC08 01-G-R0实际840NEW MISS和257REPEAT MISS均!=gold，因此不能预设修空role后所有数学MISS都合格；拟用预先声明的schema_only普通响应正控，明确不是数学正确性或解释全部历史零写回。缓存单写者另负责01带积压/8秒/Reset陈旧队列围栏修复。新Mock/网关SHA需要新的同期同构建配对，旧公共E2E仍只按已测19aa/0f/0d31报告。
+
+严格SSE层增补：先前“HTTP/SSE错误0”仅指HTTP/传输/JSON/error对象/STOP-DONE终态指标，不能代表严格缓存信封。wire_role_audit.py逐原raw另查：本侧53869中35862请求(609654包)含显式空delta.role，历史四臂5252中4102请求(69734包)同样不合约。35862逐ID均为实际可见Mock回源，按节点计数在ARMS-v2/NODES-v2另列。缓存命中回放未发现该错误，原生TTFT及已有原始资料不改；旧Mock语法与生产守卫资格是独立问题，不能把客户端成功等同合格写回。新Mock候选未验证，后续需同Mock同期对照。

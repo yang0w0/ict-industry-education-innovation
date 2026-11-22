@@ -1,0 +1,218 @@
+{
+  "state": "OFFLINE_SINGLE_FACTOR_READY_PENDING_NEW90002_BUILD_PUBLIC_FUNCTIONAL_GATE_AND_TICKET",
+  "run_kind": "same_build_l3_sync_budget_single_factor",
+  "run_id": "cache-joint-sync400-abba-01",
+  "arm_order": [
+    "CONTROL",
+    "EXPERIMENT",
+    "EXPERIMENT",
+    "CONTROL"
+  ],
+  "diagnostic_modes": [
+    "off",
+    "off",
+    "off",
+    "off"
+  ],
+  "configs": {
+    "CONTROL": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\sync-budget-candidate-20261114-01\\controller\\configs\\CONTROL.json",
+      "sha256": "cdbf0f01bc3f9c09677c743b61f8c041dccab14d111d8c72e0397d37798f520f"
+    },
+    "EXPERIMENT": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\sync-budget-candidate-20261114-01\\controller\\configs\\EXPERIMENT.json",
+      "sha256": "0f0f64107babe1d2826a3769c37752eb3f8a4cad015878cdd87c97954e74e9cc"
+    }
+  },
+  "concurrency": 32,
+  "dispatch_seconds_per_arm": 60,
+  "request_drain_seconds": 120,
+  "gateway_stop_seconds": 8,
+  "limits": {
+    "wall_seconds": 2400,
+    "return_reserve_seconds": 120,
+    "cores": 4,
+    "job_private_commit_mib": 12288,
+    "sampled_tree_rss_threshold_mib": 12288,
+    "disk_increment_mib": 16384,
+    "log_mib": 1024,
+    "shared_free_reserve_mib": 4096,
+    "return_free_reserve_mib": 1024
+  },
+  "per_arm_seconds_max": 480,
+  "shared_dependency_seconds_max": 240,
+  "budget": {
+    "runtime_preflight_seconds": 120,
+    "shared_dependency_seconds": 240,
+    "four_arm_caps_seconds": 1920,
+    "verification_return_seconds": 120,
+    "semantics": "Total2400 from first wall/monotonic read includes all hashes/setup/probes/logs/copies/4arms/recompute/cleanup/actual independent finalize. Nested phase caps never extend total."
+  },
+  "ports": [
+    28090,
+    28181,
+    28182,
+    28333,
+    28334,
+    29111,
+    29112,
+    29113,
+    29114,
+    29115
+  ],
+  "dependencies": [
+    {
+      "role": "embedding",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28181",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--embedding",
+        "-c",
+        "4096",
+        "-np",
+        "8",
+        "-tb",
+        "4"
+      ],
+      "health": "http://127.0.0.1:28181/health",
+      "ports": [
+        28181
+      ]
+    },
+    {
+      "role": "reranker",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28182",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--reranking",
+        "-c",
+        "2048",
+        "-np",
+        "4",
+        "-tb",
+        "4"
+      ],
+      "health": "http://127.0.0.1:28182/health",
+      "ports": [
+        28182
+      ]
+    },
+    {
+      "role": "judge",
+      "command": [
+        "local-input/python.exe",
+        "-B",
+        "-u",
+        "workspace/l3-lifecycle-goal-20261113-01\\diagnostic-same-build-v13-893-01\\controller-kernel\\support\\mock_judge.py",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "29115",
+        "--output",
+        "<RUN>/judge-audit"
+      ],
+      "health": "http://127.0.0.1:29115/health",
+      "ports": [
+        29115
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "node_id": "mock-1",
+      "port": 29111,
+      "base_ms": 120,
+      "tpot_ms": 8,
+      "rng_seed": 20261111
+    },
+    {
+      "node_id": "mock-2",
+      "port": 29112,
+      "base_ms": 120,
+      "tpot_ms": 8,
+      "rng_seed": 20261112
+    },
+    {
+      "node_id": "mock-3",
+      "port": 29113,
+      "base_ms": 260,
+      "tpot_ms": 14,
+      "rng_seed": 20261113
+    },
+    {
+      "node_id": "mock-4",
+      "port": 29114,
+      "base_ms": 260,
+      "tpot_ms": 14,
+      "rng_seed": 20261114
+    }
+  ],
+  "bank_copy_logical_bytes": 2209557373,
+  "retained_bank_copies": 4,
+  "reset": "No Reset API; every arm fresh process/private physical Qdrant collection/storage, exact template/copy hash, valid owner/TTL through arm deadline/group isolation/index eligibility/warm success before load. Previous arm gateway/Qdrant actually stopped before port reuse.",
+  "only_variable": "cache.l3.sync_budget_ms CONTROL1000 vs EXPERIMENT400. Diagnostic OFF, Memo OFF, all other complete G0 values and actual launch conditions fixed.",
+  "input_semantics": "Original full frozen public65536 pool; development Mock only, no private792/freshheldout, no future-answer fill, no semantic registry/bank rescan now.",
+  "complete_status": "SYNC400_ENGINEERING_ABBA_COMPLETE_NOT_ADOPTED",
+  "claim_limits": "One fixed-Mock single-factor engineering ABBA, not formal40/30, realmodel, optimum eviction D/L/weights or adoption.",
+  "readiness": "Count or terminal warmup alone is insufficient; runtime index/lifecycle + logical owner/TTL/group + successful warm readiness remain mandatory; failure retained, no load admitted.",
+  "metric_contract": {
+    "path": "workspace/l3-lifecycle-goal-20261113-01\\sync-budget-candidate-20261114-01\\controller\\SYNC-METRICS-CONTRACT.json",
+    "sha256": "3e651bab0388ce49e46f97b34500e1fc605110911a8d952747d7586b57d24862"
+  },
+  "source_target": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02",
+  "source_map_sha256": "6014f354ad1a205d908a41f817be00ae1a0de1d3ba81452dbb19284dd09baa1f",
+  "new_gateway_sha256": null,
+  "fullCFG_state": "G0_DERIVED_PAIR_FROZEN_SINGLE_FACTOR_PENDING_ACTUAL_FUNCTIONAL_GATE",
+  "engineering_input_base": {
+    "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\G0.json",
+    "sha256": "657f04d5f77b2a96c9a0fe123cf46cf7d22249433f81ecedfccef7eacfb59d79",
+    "scope": "Actual frozenG0 R0 engineering only; DEFAULT/HANDLER891public regression are functional fixtures"
+  },
+  "routing_scope": "R0 six weights queue.15, explicitdecode_guard and8 configured endpoints, exactG0 source; never DEFAULT3endpoint public baseline or crossCFG subtraction.",
+  "actual_gateway_argv_contract": [
+    "<EXACT_NEW_JOINT_GATEWAY>",
+    "-config",
+    "<OWNED_ARM_CONFIG_EXACT_FULLCFG_BYTES>",
+    "-semantic-shutdown-drain",
+    "8s"
+  ],
+  "routing_CLI_override": "NONE; must refuse unregistered -routing or stop override",
+  "source_zip_sha256": "724d72ab934febe7a2ec2c73d1b0faf4f4082e240cfc1c156cd663454f997985",
+  "fixed_observation_fields": {
+    "routing.capacity_observer": {
+      "enabled": false
+    },
+    "metrics.latency_phases": {
+      "enabled": false
+    },
+    "routing.log_decisions": false
+  },
+  "factor": {
+    "path": "/cache/l3/sync_budget_ms",
+    "CONTROL": 1000,
+    "EXPERIMENT": 400
+  },
+  "hypothesis": "End L3 lookup priority wait earlier; reuse already-dispatched upstream. Header readiness is not body readiness. No claim of earlier RPC launch.",
+  "rollback": "Select CONTROL1000 or omit experimental override. Do not change product default.",
+  "metric_contract_scope": "Local complete SYNC-METRICS-CONTRACT; base raw quantile/denominator semantics reused."
+}

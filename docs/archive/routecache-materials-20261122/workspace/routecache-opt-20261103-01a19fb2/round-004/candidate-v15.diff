@@ -1,0 +1,89 @@
+--- a/internal/cache/semantic_observation.go
++++ b/internal/cache/semantic_observation.go
+@@ -243,13 +243,22 @@
+ 		counter := &epoch.classes[class]
+ 		counter.calls.Add(1)
+ 		stamp := time.Since(semanticStage2Clock).Nanoseconds() + 1
+-		counter.firstCall.CompareAndSwap(0, stamp)
+-		for last := counter.lastCall.Load(); last < stamp; last = counter.lastCall.Load() {
+-			if counter.lastCall.CompareAndSwap(last, stamp) {
+-				break
+-			}
+-		}
++		counter.recordCallStamp(stamp)
+ 		return counter
++	}
++}
++
++func (counter *semanticSlotCounter) recordCallStamp(stamp int64) {
++	// Concurrent callers can publish in a different order than they sampled.
++	for first := counter.firstCall.Load(); first == 0 || stamp < first; first = counter.firstCall.Load() {
++		if counter.firstCall.CompareAndSwap(first, stamp) {
++			break
++		}
++	}
++	for last := counter.lastCall.Load(); last < stamp; last = counter.lastCall.Load() {
++		if counter.lastCall.CompareAndSwap(last, stamp) {
++			break
++		}
+ 	}
+ }
+
+--- a/internal/cache/semantic_observation_test.go
++++ b/internal/cache/semantic_observation_test.go
+@@ -435,6 +435,55 @@
+ 	t.Logf("slot Stats JSON=%dB", len(encoded))
+ }
+
++func TestSemanticObservationSlotCallTimestampOrder(t *testing.T) {
++	t.Run("earlier_sample_published_last", func(t *testing.T) {
++		var counter semanticSlotCounter
++		sampled := make(chan int64)
++		publishEarlier := make(chan struct{})
++		done := make(chan struct{})
++		go func() {
++			counter.calls.Add(1)
++			earlier := time.Since(semanticStage2Clock).Nanoseconds() + 1
++			sampled <- earlier
++			<-publishEarlier
++			counter.recordCallStamp(earlier)
++			close(done)
++		}()
++		earlier := <-sampled
++		later := time.Since(semanticStage2Clock).Nanoseconds() + 1
++		for later <= earlier {
++			later = time.Since(semanticStage2Clock).Nanoseconds() + 1
++		}
++		counter.calls.Add(1)
++		counter.recordCallStamp(later)
++		close(publishEarlier)
++		<-done
++		if first, last := counter.firstCall.Load(), counter.lastCall.Load(); first != earlier || last != later || counter.calls.Load() != 2 {
++			t.Fatalf("earlier_sampled=%d later_sampled=%d first=%d last=%d calls=%d", earlier, later, first, last, counter.calls.Load())
++		}
++		t.Logf("earlier_sampled=%d later_sampled=%d first=%d last=%d calls=2", earlier, later, counter.firstCall.Load(), counter.lastCall.Load())
++	})
++	t.Run("concurrent_acquisitions_use_monotonic_clock", func(t *testing.T) {
++		var counters semanticSlotObservations
++		var workers sync.WaitGroup
++		start := make(chan struct{})
++		for range 32 {
++			workers.Go(func() {
++				<-start
++				counters.acquireCall(semanticSlotContinuation)
++			})
++		}
++		before := time.Since(semanticStage2Clock).Nanoseconds() + 1
++		close(start)
++		workers.Wait()
++		after := time.Since(semanticStage2Clock).Nanoseconds() + 1
++		stats := counters.snapshot().Classes[semanticSlotContinuation]
++		if stats.AcquireCalls != 32 || !stats.FirstCall.Observed || !stats.LastCall.Observed || stats.FirstCall.NS < before || stats.LastCall.NS > after || stats.FirstCall.NS > stats.LastCall.NS {
++			t.Fatalf("clock bounds [%d,%d]: %+v", before, after, stats)
++		}
++	})
++}
++
+ func TestSemanticObservationSlotCounterResetAndDefaultOff(t *testing.T) {
+ 	var counters semanticSlotObservations
+ 	old := counters.acquireCall(semanticSlotEmbedding)

@@ -1,0 +1,51 @@
+{
+  "schema": "strict_labelled_5050_workload_v1",
+  "planned_request_count": 65536,
+  "planned_cohort_counts": {
+    "NEW": 32768,
+    "REPEAT": 32768
+  },
+  "repeat_intent_counts": {
+    "S1": 8192,
+    "S2": 8192,
+    "S3": 8192,
+    "S4": 8192
+  },
+  "novel_operation_counts": {
+    "addition": 8192,
+    "subtraction": 8192,
+    "multiplication": 8192,
+    "division": 8192
+  },
+  "unique_normalized_prompts": 65536,
+  "normalized_duplicate_count": 0,
+  "exact_prime_overlap": 0,
+  "unique_new_expected_answers": 32768,
+  "order": "NEW then REPEAT, one pair at a time; no shuffle or resampling",
+  "requests_schema": "AIPerf mooncake_trace, one unique session_id per line, verbatim payload, no timestamp",
+  "source": {
+    "path": "workspace/cl10-20261102-7e42\\main\\inputs\\c020\\source-trace.jsonl",
+    "sha256": "fbf15681c383b570bc90cce55a67d09cd624265112d55ee7be4ed1e311c70df5"
+  },
+  "files": {
+    "requests.jsonl": {
+      "path": "workspace/aiperf-strict5050-c1024-20261103-120039\\requests.jsonl",
+      "sha256": "52140fa5d4f63fe08c4b50f1caed05c9c436bae0b05926c5148da381d3a86f25"
+    },
+    "labels.jsonl": {
+      "path": "workspace/aiperf-strict5050-c1024-20261103-120039\\labels.jsonl",
+      "sha256": "f457404f694e76052573705cc493b4710e3e396e10c72ec3db148f7e24678700"
+    },
+    "workload.py": {
+      "path": "workspace/aiperf-strict5050-c1024-20261103-120039\\workload.py",
+      "sha256": "1be7d77222256ed7e3f36da2207410c844ec9244c7e6e25fd1983eecd9cfd870"
+    }
+  },
+  "canonical_request_lines_sha256": "52140fa5d4f63fe08c4b50f1caed05c9c436bae0b05926c5148da381d3a86f25",
+  "limitations": [
+    "50/50 is the frozen semantic cohort composition, not an observed 50% MISS/50% L3 HIT claim.",
+    "NEW numeric facts and expected answers are distinct; an embedding model may still confuse them. Actual reuse must be checked per request.",
+    "REPEAT sentences are explicit finite natural wording combinations for four seeded facts; no random nonce or UUID is inserted into prompt text.",
+    "The upstream is Mock; arithmetic answer metadata does not assert that the Mock responses are correct."
+  ]
+}

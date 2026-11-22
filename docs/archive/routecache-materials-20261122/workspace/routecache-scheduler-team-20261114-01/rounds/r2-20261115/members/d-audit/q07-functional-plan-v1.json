@@ -1,0 +1,170 @@
+{
+  "status": "FROZEN_Q07_FUNCTIONAL_ONLY",
+  "controller_thread": "01a1d907-b2b5-7e43-8cdc-d985b0695553",
+  "round": "R2-20261115",
+  "action": "R2_Q07_ACTUAL_DECISION_FUNCTIONAL264",
+  "candidate": "Q07_R2_19_S09_GUARD_SC_ACTUAL128CLASS_DECISION264",
+  "max_wall_seconds": 120,
+  "business_max": 264,
+  "C_max": 128,
+  "waves": [
+    128,
+    128,
+    8
+  ],
+  "original_prefix_indices": [
+    0,
+    263
+  ],
+  "output_work_units": 128,
+  "generation_warmup": 0,
+  "generation_primes": 0,
+  "min_samples": 8,
+  "cell_window": 1024,
+  "cell_TTL_seconds": 60,
+  "cleanup_reserve_seconds": 15,
+  "business_timeout_seconds_max": 30,
+  "snapshot_names": [
+    "before0",
+    "after128fullydrained",
+    "after256fullydrained",
+    "after264fullydrained"
+  ],
+  "admin": {
+    "max_calls": 64,
+    "plain_instances": "/debug/instances",
+    "explain": {
+      "schema_frozen": true,
+      "path": "/debug/instances?explain=Qwen3.8-27B",
+      "auth": "business",
+      "all_cells_path": [
+        "service_curve",
+        "cells"
+      ],
+      "cell_key": "<backend>|<observed_class>",
+      "cell_fields": [
+        "backend",
+        "class",
+        "samples",
+        "tpot_samples",
+        "confidence",
+        "signal_at",
+        "pure_decode_tpot_ms",
+        "baseline_pure_decode_tpot_ms",
+        "ttft_ms",
+        "queue_model_samples"
+      ],
+      "cost_warning": "nil-body Explain defaults256;do not use those candidate costs as actual128 request projection;use actualRID route_decision_evidence[].candidate_scores[] and observed output_class"
+    }
+  },
+  "wire_target_unit": "ms/mock_output_work_unit",
+  "startup": "Original eachMock start->health200;all4ready before gateway start/healthz;no extra business probes",
+  "mock_extra_flags_all4": [
+    "-diagnostic-timings",
+    "-stage-timing-header"
+  ],
+  "logging": {
+    "level": "info",
+    "access_log": true,
+    "routing.log_decisions": true
+  },
+  "runtime": "Existing3b63/28ea and exactS09 guardSC plus original INFO diagnostics; no M8slot/L3/newsource/logger/clock.",
+  "verdict_rules": "Invalid business/wire/cleanup/force fails;missing/low/provisional/fallbackSTORE/PREDICT/USE remainHOLD,notM4/guardcountsubstitution. No allnode readiness assumption.",
+  "forbidden_claims": [
+    "C128score",
+    "P99/P50improvement",
+    "30pctacceptance",
+    "realGPU",
+    "semanticGT"
+  ],
+  "files": {
+    "mock": {
+      "path": "workspace/routecache-module-ablation-c128-20261114-01\\bin\\mock-backend.exe",
+      "sha256": "28ea7e8989df5a69216199d68466ab87065b913eb5fc9ffb084a9d7ed676681a"
+    },
+    "inputs": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\inputs\\inputs.jsonl",
+      "sha256": "529a6e5ee9ad83886698c887e3a872b29c0c065d32d0dd97017002686e3d8e7d"
+    },
+    "labels": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\inputs\\labels.jsonl",
+      "sha256": "1e091a82a39ed3baf5e11b29d215db40c10d7bc6537353dab4fd2023d93a6a08"
+    },
+    "python": {
+      "path": "local-input/python.exe",
+      "sha256": "7ca24f26d6e3f463419ee4f537ddd3acd312c38fe45e678cce08572f26a8bd1a"
+    },
+    "config": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\q07-guard-observed-config-v1.json",
+      "sha256": "437a0c863600163132969fad26f2c53504540c4d1c87595087db1a13f92a8aed"
+    },
+    "config_diff": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\q07-config-diff-v1.json",
+      "sha256": "12fc843df3703511f50b8e3817d835f47f6082f0703632a32eb3f8995d5efce1"
+    },
+    "gateway": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\queue-axis-02\\run\\gateway.exe",
+      "sha256": "3b63c5d394a1419b39032f096acab58ccffae1bc558dc3db43cf5fe625636621"
+    },
+    "q05_protocol_reference": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\CONTRACT-R2-12-OBSERVED-FUNCTIONAL136.json",
+      "sha256": "bf6dfe1ffc5e2065b254f9c79f7049216298e04f67bea6cb0baca01d27b8f8fc"
+    },
+    "contract": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\CONTRACT-R2-19-Q07-ACTUAL-DECISION264.json",
+      "sha256": "d6c4c6d6990b230a635c99f02edad4d60253e3cead747c6674c472c6ad717991"
+    },
+    "s09_candidate": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s09-visible-guard-config-v1.json",
+      "sha256": "412eb2b56fe42dcc36b4e8c0b8553a9ec08d76ae7c25b04cf578ea7233f194d2"
+    }
+  },
+  "expected_runtime_defaults": {
+    "TTL_ms": 60000,
+    "amplification_slope": 0.08,
+    "tie_epsilon": 0.02,
+    "window_samples": 1024
+  },
+  "purpose": "Functional/source/forecast-error only,264/C128drain+C128drain+8/C8/no-primes/120s. Not performance comparison or futurewarmup.",
+  "candidate_source_directory": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\queue-axis-02",
+  "runtime_override": "R2-19 offline implementation only; root review then unique owned120s Q07 ticket required. No old Q06/Q05 ticket authority.",
+  "build_qualification": {
+    "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\queue-axis-02\\qualification.json",
+    "sha256": "f9de9997ce35acfa54a89e372c4ffdb162016fd0f237c7d64b151ae3415cea1a",
+    "result_path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\queue-axis-02\\run\\result.json",
+    "result_sha256": "01f5312a7b4cfdf1805f3a6d5a461231325d0a8761226bccd8b922dea277bae6",
+    "performance": "NOT_RUN_BUILD_ONLY"
+  },
+  "mode_delta": "ExactS09config plus existing INFO/access/decisions; exposurefalse/legacy,PredictionGuardenabled/enforce min30 defaults unchanged.",
+  "independent_candidate_prediction_x": "UNKNOWN_MANUAL_MAP_NOT_PROJECTED_NO_EQUIVALENCE_PASS",
+  "STORE_rule": "Keep exact raw request/origin/access records; M4/cell samplecounts are not guardresidualcounts. Missing actual class/source timestamps UNKNOWN.",
+  "USE_gate": "Post-run actualRID/backendidentity/outputclass/actualselected raw/conservative/guard source+samples/fallback/cost evidence only; learned declaration is not pastRID contribution, causality or isolated generationphase.",
+  "observability": {
+    "existing_scalar": "All264 finitepositive availability, not remote component; LegacyProjectedActiveStreams not same queueaxis and no equality gate.",
+    "actual_fields": "route_decision_evidence[].fields[] only; each existing candidate_backend_id/field/value/valid/participated/source/source_sample_timestamp/age_at_decision_ms/fallback retained. Missing UNKNOWN; no invented inputs[] or values.",
+    "candidate_scores": "Retain actual selected raw/conservativeTTFT/guard sources/residualsamples/min30/fallback/cost/outputclass where actually exposed; no nil256 substitution.",
+    "source_Go_proof": "Existingqualified1077cases, no rerun/newsource; no independent historycontribution ACK."
+  },
+  "runtime_authority": {
+    "final_contract": "CONTRACT-R2-19-Q07-ACTUAL-DECISION264",
+    "native": "NEW_ROOT_TICKET_REQUIRED_NOT_AUTHORIZED_YET",
+    "source_pin": "Same3b63 unchanged, no M8slot or extra producer"
+  },
+  "evidence_preservation": {
+    "raw": "All264 SSE/headers/origin/access/gateway.log and full4snapshots kept; parser remains postrun after actualresource return. No new HTTP/logger/clock.",
+    "actual_fields": "Preserve original fields[]/candidate_scores/trace_index/decision_timestamp/selected_backend and source metadata, use actualRID+backend identity/class; absentfields UNKNOWN.",
+    "phases": "Only direct original queue_wall/prefill_wall/first_content phases; no backendN inversion from jittered/clipped queuedelay.",
+    "axis_limit": "Legacy ProjectedActiveStreams=A+1 is not queuepressure A+pending+1; scalar-projecteddelta context only, never Q06exposuretrue equality gate.",
+    "runtime_snapshot": "Always save full original snapshot before description gate; guardbool/source residualwindow may not be exposed; no guessed query.",
+    "classes": "Actual128 decisions are inspected directly; nilbody Explain default256 cannot supply a different class window."
+  },
+  "comparison": "Standalonecold264 functional waves are not primes for future performance arms. No pairedperformance/stable/FINAL/GPU/GT claim.",
+  "decode_load_mode": "legacy_default_unchanged",
+  "prediction_guard_defaults": "enabled/enforce; existingwindow256/TTL15min/min30/Q90/fallback100ms/stale5s+50 unchanged. min8cell remains distinct; no default lowering.",
+  "queue_source_limits": {
+    "formula_context": "P=A+max(max(E-A,0),freshQ)+1; Q hardfreshness20s, not1s metrics polling period.",
+    "mixed_reads": "E includes reserved and another inst.InFlight read; A/Q/E need not be one atomic snapshot. Old scoreEffectiveInflight if exposed need not be projectP frame E.",
+    "limits": "Mixed-phase addition is structurally possible, not proved S09 cause. LargeP alone does not prove oldQ causality. BackendRunning semantics insufficient to sumRunning+Q or infer externaltraffic.",
+    "evidence": "Only original raw fields/source/timestamp/age. Missing components UNKNOWN; no new clocks/source/observations or reconstructed backendN."
+  }
+}

@@ -1,0 +1,42 @@
+RouteCache V5 vector/retrieval optimization
+Native bank expanded 30,000 -> 33,000 distinct 512-FP32 BGE vectors (+10%, 1,000 new facts); 11,000 total synthetic facts. Original bank retained. m32, ef_construct256, runtime EF256.
+Index selection: exposed 64-case Recall@20 0.9984375; gold-in-Top20 60/64 equal to exact search on that calibration set.
+Selected runtime: {"score.threshold": 0.7, "score.margin": 0.06, "vector_store.hnsw_ef": 256, "max_concurrent_queries": 8, "acquire_timeout_ms": 25, "query_budget_ms": 1000, "sync_budget_ms": 1000, "execution_core": "staged", "overlap_upstream": false, "disable_vector_snapshot_warm": false, "rerank_candidates": 2}
+Independent validation targets reached: False
+Independent safety qualified: True
+AIPerf: C64, 60s dispatch each baseline/gateway, strict50% semantic-repeat /50% unique NEW, four fresh Mock nodes (2 fast/2 slow).
+AIPerf correct repeat L3 hit rate: 0.0000%
+AIPerf correct overall L3 hit rate: 0.0000%
+AIPerf all-repeat L3 timing (ms): {"n": 754, "avg": 3.957559681697613, "max": 11.0, "p50": 2.0, "p95": 10.0, "p99": 11.0}
+All baseline/gateway evidence checks: PASS
+
+metric/stat | baseline | gateway | change%
+request_throughput/avg | 19.068457 | 24.373887 | 27.823
+time_to_first_token/avg | 572.562096 | 341.306260 | -40.390
+time_to_first_token/p95 | 1034.095200 | 485.350240 | -53.065
+time_to_first_token/p99 | 1057.871880 | 599.212944 | -43.357
+request_latency/avg | 3263.943750 | 2568.573024 | -21.305
+request_latency/p95 | 5508.657400 | 3598.301020 | -34.679
+request_latency/p99 | 5543.425740 | 3736.659344 | -32.593
+output_token_throughput/avg | 2440.762484 | 3119.857498 | 27.823
+inter_token_latency/avg | 21.191982 | 17.537534 | -17.244
+inter_token_latency/p99 | 35.427327 | 25.240180 | -28.755
+
+Independent target checks: {"C64_positive_hit_rate_at_least_target": false, "C64_positive_L3_timing_complete": true, "independent_C1_positive_L3_timing_complete": true, "C64_positive_L3_p95_at_most_target": true, "C64_positive_L3_p99_at_most_target": true, "independent_C1_positive_hit_rate_at_least_target": false}
+C1/C64/fence/revision results are in RESULT.json and final-v5-exec2-summary.json.
+Go full tests/vet/build/structurecheck passed; final M8 race passed; source/binary hashes unchanged.
+Native full ID/payload/FP32 export fingerprints match before validation, after validation and after AIPerf.
+Original V4 evidence, binary, bank snapshot and failed target results preserved.
+All owned services closed gracefully; all owned ports free.
+
+Boundaries:
+Mock-only local CPU embedding/reranker and simulated backends; real A100/Qwen performance UNKNOWN.
+Parameter selection is best within the registered tested candidates, not a global optimum or a future hit-rate guarantee.
+New task bodies under the exact fixed training output schema; arbitrary unseen output-format wording UNKNOWN.
+Gateway gains combine adaptive routing with L3; this is not an isolated causal L3 comparison.
+Cached fixtures have short formatted answers; origin Mock uses 128 work units. Mixed token/sec and ITL are not real-model decode speed.
+Prepared positive pool contains all 2,000 labelled cases without HIT-based filtering; each60s arm executes a different-length family-balanced prefix.
+AIPerf NEW requests are unique large-integer additions outside bank inputs; arbitrary production NEW workload overhead remains UNKNOWN.
+NEW/HIT or MERGED forbidden; wrong cached answers and scope leaks forbidden.
+AIPerf dispatch duration 60s per arm plus drain; application concurrency <=64 is not physical connection concurrency.
+No formal B24 acceptance.

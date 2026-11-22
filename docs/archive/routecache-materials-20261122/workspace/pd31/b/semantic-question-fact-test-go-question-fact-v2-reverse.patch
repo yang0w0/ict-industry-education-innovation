@@ -1,0 +1,88 @@
+--- a/internal/cache/semantic_question_fact_test.go
++++ b/internal/cache/semantic_question_fact_test.go
+@@ -9,11 +9,6 @@
+ 	for _, tc := range []struct {
+ 		question, subject, property, layer string
+ 	}{
+-		{"跨副本的那份缓存，它的默认失效窗口是多长？", "cache", "lifetime", "l2"},
+-		{"想请教一下，关于通常使用的设置，跨副本的那份缓存，它的默认失效窗口是多长？麻烦说明。谢谢。", "cache", "lifetime", "l2"},
+-		{"L1缓存的有效时间是多少？", "cache", "lifetime", "l1"},
+-		{"跨副本那一层的存活时间是1800秒吗？", "cache", "lifetime", "l2"},
+-		{"L2缓存TTL是1800秒，对吗？", "cache", "lifetime", "l2"},
+ 		{"第二层共享缓存里的条目默认会保留多长时间？", "cache", "lifetime", "l2"},
+ 		{"L2缓存条目的存活时长是多少？", "cache", "lifetime", "l2"},
+ 		{"第二层共享缓存里的键默认多久过期？", "cache", "lifetime", "l2"},
+@@ -30,10 +25,6 @@
+ 		{"存放嵌入向量的集合，每条记录的向量长度配置成了多少？", "embedding_vector", "dimension", ""},
+ 		{"存储向量的集合最多容纳几条记录？", "vector_collection", "entry_capacity", ""},
+ 		{"这个向量集合当前有多少条记录？", "vector_collection", "entry_count", ""},
+-		{"触发打分时，一次能够提交的候选条目数上限是多少？", "reranker", "input_candidate_limit", ""},
+-		{"排序打分那一环节，一次最多会看到多少份候选？", "reranker", "input_candidate_limit", ""},
+-		{"想请教一下，关于通常使用的设置，触发打分时，一次能够提交的候选条目数上限是多少？麻烦说明。多谢说明。", "reranker", "input_candidate_limit", ""},
+-		{"排序打分环节，一次实际接收多少份候选？", "reranker", "input_candidate_count", ""},
+ 		{"每次重排接口最多能输入多少条候选文档？", "reranker", "input_candidate_limit", ""},
+ 		{"重排请求一次最多接收多少篇候选文档？", "reranker", "input_candidate_limit", ""},
+ 		{"调用reranker时单次候选输入数量上限是多少？", "reranker", "input_candidate_limit", ""},
+@@ -176,62 +167,3 @@
+ 		t.Fatalf("the subject/property conflict must retain its hard rejection reason: %+v", result)
+ 	}
+ }
+-
+-func TestSemanticQuestionFactPreservesAdditionalRequests(t *testing.T) {
+-	const single = "每条向量有多少维？"
+-	for _, extra := range []string{
+-		"本地缓存是否启用", "本地缓存还有什么作用", "本地缓存怎么样",
+-		"它是否启用", "它还有什么作用",
+-	} {
+-		for _, question := range []string{
+-			"每条向量有多少维，" + extra + "？",
+-			extra + "，每条向量有多少维？",
+-			single + extra + "？",
+-			"每条向量有多少维以及" + extra + "？",
+-			extra + "以及每条向量有多少维？",
+-			"每条向量有多少维，并且" + extra + "？",
+-		} {
+-			if got := semanticQuestionFactFrom(question); !got.Ambiguous {
+-				t.Fatalf("additional request was discarded: %q: %+v", question, got)
+-			}
+-			if semanticQuestionFactMismatch(question, single) == semanticSlotMatch ||
+-				semanticQuestionFactMismatch(single, question) == semanticSlotMatch {
+-				t.Fatalf("additional request must reject reuse in both directions: %q", question)
+-			}
+-		}
+-	}
+-	for _, courtesy := range []string{
+-		"请予以解释。", "感谢说明。", "烦请解释一下。", "辛苦解答一下。", "请帮忙解答。",
+-		"请予以解释。感谢说明。",
+-	} {
+-		question := "每条嵌入向量有多少个坐标分量？" + courtesy
+-		if got := semanticQuestionFactFrom(question); got.Ambiguous || got.Subject != "embedding_vector" || got.Property != "dimension" {
+-			t.Fatalf("courtesy changed the requested fact: %q: %+v", question, got)
+-		}
+-	}
+-}
+-
+-func TestSemanticQuestionFactCandidateRelationshipBoundaries(t *testing.T) {
+-	const maximum = "每次重排接口最多能输入多少条候选文档？"
+-	for _, question := range []string{
+-		"排序打分环节，一次实际接收多少份候选？",
+-		"重排模型输出的表征向量有多少维？",
+-		"打分的上限是多少？",
+-		"候选数量上限是多少？",
+-	} {
+-		if semanticQuestionFactMismatch(maximum, question) == semanticSlotMatch {
+-			t.Fatalf("unproven candidate input maximum: %q", question)
+-		}
+-	}
+-	if semanticQuestionFactMismatch("每条嵌入向量有多少维？", "重排模型输出的表征向量有多少维？") == semanticSlotMatch {
+-		t.Fatal("reranker output dimension is not a stored embedding dimension")
+-	}
+-	for _, question := range []string{
+-		"重排的候选来自向量库还是缓存？",
+-		"embedding模型能否充当重排器？",
+-	} {
+-		if got := semanticQuestionFactFrom(question); got.Subject == "reranker" && got.Property == "input_candidate_limit" {
+-			t.Fatalf("topic words cannot establish an input limit: %q: %+v", question, got)
+-		}
+-	}
+-}

@@ -1,0 +1,192 @@
+{
+  "status": "NO_NEW_PROVEN_EQUIVALENT_ACTIVE_EARLY_VETO",
+  "scope": "Current frozen legacy enforce M8_serial normal path,threshold.92/margin.08;read-only source analysis,no application code or tests changed. No claim about every optional configuration or future dynamic publication state.",
+  "active_configuration": {
+    "gateway_config_sha256": "622a1a068ff43b4c0e6d06a371996676452f385cd40b393cbd606ac34eed15a2",
+    "mode": "enforce",
+    "execution_core": "legacy",
+    "stage1": false,
+    "threshold": 0.92,
+    "margin": 0.08,
+    "answer_guard_snapshot_present": false,
+    "answer_guard_enabled_inference": "Disabled: stats always calls answerGuardSnapshot;only disabled yields nil/omitempty. Config also omits enabling it.",
+    "speculation_started_delta": 0,
+    "lifecycle_snapshot": null
+  },
+  "existing_front_gates": [
+    "Exact/version eligibility before L3",
+    "Qdrant/shared-search expiry and seven fences before hybrid",
+    "Typed slot/fact conflicts before shortlist",
+    "semanticCertainRejection before timedRerank: whole batch low-semantic or every threshold-eligible candidate target-mismatches;includes claim/task/scenario/question-form rules"
+  ],
+  "score_independent_argument": {
+    "semantic_domain": "s_i in[0,1],finite from clamp01. NaN/Inf already become0 upstream.",
+    "existing_gate_pass_implies": "At least one j has s_j>=.92 and targetMismatch_j=false. Competitors remain intact.",
+    "finite_counter_assignment": "Use rawlogit+10 for j and-10 for every other candidate. Then j wins,rerank>=.92,and different-answer margin>=.92*sigmoid(10)-sigmoid(-10)>.08,while final target remains compatible. AnswerGuard disabled permits it,assuming normal live context/publication fences.",
+    "probability_high": 0.9999546021312976,
+    "margin_lower_bound": 0.9199128360920914,
+    "conclusion": "For score/metadata fields already inspected by this frozen path,passing the current veto leaves a possible HIT. Single-doc alone cannot prove alwaysMISS. No new whole-batch veto or competitor pruning established."
+  },
+  "counterexamples": [
+    {
+      "proposal": "single-doc means mandatoryMISS",
+      "s": 0.99,
+      "rerank_probability": 0.99,
+      "fused_and_single_margin": 0.9801,
+      "threshold": 0.92,
+      "margin_threshold": 0.08,
+      "outcome": "HIT if other guards live; low rerank instead producesMISS,so decision is score-dependent."
+    },
+    {
+      "proposal": "drop low-semantic or target-ineligible competitor before scoring",
+      "candidate_A": {
+        "semantic": 0.99,
+        "rerank_probability": 0.94,
+        "different_answer": true,
+        "target_compatible": true
+      },
+      "candidate_B": {
+        "semantic": 0.91,
+        "rerank_probability": 0.999,
+        "different_answer": true
+      },
+      "old_best_score": 0.9306,
+      "old_competitor_score": 0.90909,
+      "old_margin": 0.02151,
+      "old_outcome": "MISS low_margin",
+      "pruned_outcome": "HIT single margin.9306;not equivalent. Both probabilities have finite raw logits."
+    },
+    {
+      "proposal": "delete target-mismatching competitor or select valid runner-up",
+      "outcome": "Bad-target candidate can win fused ranking and force oldMISS;deleting it can expose a validHIT. Existing final winner check cannot simply be removed."
+    }
+  ],
+  "late_guard_review": {
+    "answer_guard": "Post-rerank pure semanticCheckAnswer could in enabled configurations prove no candidate can produce a validated answer. Not active here,not an approved equivalence candidate. Moving guardAnswer itself changes counters;earlyMISS also changes score/reason/failure/breaker/repeat-miss/low-margin ambiguous-writeback effects. Cannot claim full result equivalence from HIT/MISS alone.",
+    "publication": "Version/context/expiry/delivery may change during rerank. Retain final checks;an early snapshot does not replace publication validation. Current lifecycle absent so no active benefit established.",
+    "margin": "No missing margin-only impossible gate atT.92/M.08:eligible candidate can have near1 rerank and rivals near0."
+  },
+  "test_design_only_not_executed": [
+    "Existing-veto coverage: finite semantic clamp,all-low/all-target/mixed andshortlist cases preservezero model calls.",
+    "Single-doc .99semantic with high versus low finite logits must yield different valid decisions;never blanketMISS.",
+    "Competitor adversary above must retain all original documents and original low-margin outcome.",
+    "Winner bad-target vs valid runner-up;equal-score stable ordering,same-answer versus different-answer margin.",
+    "If enabled-guard preflight ever proposed,compare full result/score/reason/Failed/TimedOut/shadow/guard counters/breaker/repeat-miss and ambiguous-writeback under high/low/margin/error/cancelled outcomes;no relaxed proof.",
+    "Context/version/Reset/TTL/delivery changes during dependency wait must still fail the final fence."
+  ],
+  "actual_single_doc_bank_limit": "16/24 captured model batches are1doc,but bank has no original semantic score,answer value,outer request ID or candidate pointID. No invented attribution of an actual batch to a guaranteed lateMISS.",
+  "recommendation": "No source patch or new native run proposed from this analysis;do not relabel16single-doc calls as avoidable.",
+  "source_refs": [
+    {
+      "file": "semantic.go",
+      "line": 1734,
+      "claim": "existing whole-shortlist necessary veto before rerank"
+    },
+    {
+      "file": "semantic.go",
+      "line": 2478,
+      "claim": "all-low or no eligible target-compatible candidate"
+    },
+    {
+      "file": "semantic.go",
+      "line": 1814,
+      "claim": "winner-specific target check retained after score ordering"
+    },
+    {
+      "file": "semantic.go",
+      "line": 2576,
+      "claim": "single/same-answer margin is best fused score"
+    },
+    {
+      "file": "semantic.go",
+      "line": 2355,
+      "claim": "semantic probability weighting"
+    },
+    {
+      "file": "semantic.go",
+      "line": 4462,
+      "claim": "finite0..1 clamp,nonfinite->0"
+    },
+    {
+      "file": "semantic_answer_guard.go",
+      "line": 57,
+      "claim": "disabled is allowed;enabled wrapper mutates counters"
+    },
+    {
+      "file": "semantic_answer_guard.go",
+      "line": 109,
+      "claim": "pure answer predicate without rerank score"
+    },
+    {
+      "file": "semantic.go",
+      "line": 1857,
+      "claim": "answer guard only after score/target/margin pass"
+    },
+    {
+      "file": "semantic.go",
+      "line": 4291,
+      "claim": "target includes facts/closed-task/claim/scenario/question-form"
+    },
+    {
+      "file": "semantic_applicability.go",
+      "line": 129,
+      "claim": "answer form compares query/profile question,not model score"
+    },
+    {
+      "file": "semantic_lifecycle.go",
+      "line": 320,
+      "claim": "final cancellation/version/delivery checks"
+    },
+    {
+      "file": "orchestrator.go",
+      "line": 668,
+      "claim": "exact/version pre-gate"
+    },
+    {
+      "file": "semantic.go",
+      "line": 4624,
+      "claim": "Qdrant expiry and fence filtering before hybrid"
+    },
+    {
+      "file": "semantic_search_flight.go",
+      "line": 278,
+      "claim": "shared-search copy revalidates expiry/fences"
+    },
+    {
+      "file": "semantic_runtime_regression_test.go",
+      "line": 49,
+      "claim": "existing competitor-margin counterexample;not executed here"
+    }
+  ],
+  "source_pins": {
+    "orchestrator.go": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\source\\internal\\cache\\orchestrator.go",
+      "sha256": "0bdf37edd934ed6689626f97767c2dd0374a4953c780482a2f1c9407b7d3159e"
+    },
+    "semantic.go": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\source\\internal\\cache\\semantic.go",
+      "sha256": "4292f93b532e443c2b3a004de4e1dfbd9e064e6c0f3793a1638f926cc4ed22a6"
+    },
+    "semantic_answer_guard.go": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\source\\internal\\cache\\semantic_answer_guard.go",
+      "sha256": "4d3e082a48c4c6a3dac5554d9e7bc8e7efe7ccba382f3762eaebaee16f0567eb"
+    },
+    "semantic_applicability.go": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\source\\internal\\cache\\semantic_applicability.go",
+      "sha256": "cb7c2fec6ffe8c1ef58616747c65a179f072cd2752d70342de5739105b32e5bc"
+    },
+    "semantic_lifecycle.go": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\source\\internal\\cache\\semantic_lifecycle.go",
+      "sha256": "ac551e137d85eba52f1e1492661480b78af839b503afb251915e7bc6abd2d70b"
+    },
+    "semantic_runtime_regression_test.go": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\source\\internal\\cache\\semantic_runtime_regression_test.go",
+      "sha256": "ff31cb84c726ca536cbf12374a95275d2812c370f9cb82c02f38b24a5ac79573"
+    },
+    "semantic_search_flight.go": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\source\\internal\\cache\\semantic_search_flight.go",
+      "sha256": "ce2e1e1170f47440e75f985b2e1bb5b6c06964aab17ba3cee5c629752beaa842"
+    }
+  },
+  "validation": "SOURCE_ONLY;no Go/native/HTTP/new benchmark or executable tests during D S04."
+}

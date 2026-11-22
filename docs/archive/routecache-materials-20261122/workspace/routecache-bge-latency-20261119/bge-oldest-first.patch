@@ -1,0 +1,42 @@
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -3111,7 +3111,7 @@
+         if (params_base.cont_batching || batch.size() == 0) {
+             bool add_ok = true; // false means the batch is full, skip remaining slots
+
+-            iterate(slots, [&](server_slot & slot) {
++            auto add_prompt = [&](server_slot & slot) {
+                 if (!add_ok || batch.size() >= n_batch) {
+                     return; // batch is full, skip remaining slots
+                 }
+@@ -3638,7 +3638,30 @@
+                 if (!slot_batched) {
+                     slot_batched = &slot;
+                 }
+-            });
++            };
++
++            if (llama_pooling_type(ctx_tgt) == LLAMA_POOLING_TYPE_RANK) {
++                // Ranking prompts cannot split across batches. Give older
++                // ready pairs first access to each batch's token capacity.
++                std::vector<server_slot *> ordered;
++                ordered.reserve(slots.size());
++                for (auto & slot : slots) {
++                    if (slot.is_processing() && slot.task) {
++                        ordered.push_back(&slot);
++                    }
++                }
++                std::sort(ordered.begin(), ordered.end(), [](const server_slot * a, const server_slot * b) {
++                    return a->task->id < b->task->id;
++                });
++                static bool announced = false;
++                if (!announced && !ordered.empty()) {
++                    SRV_INF("%s", "rerank oldest-first prompt scheduling active\n");
++                    announced = true;
++                }
++                iterate(ordered, add_prompt);
++            } else {
++                iterate(slots, add_prompt);
++            }
+         }
+     }

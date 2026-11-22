@@ -1,0 +1,27 @@
+--- a/routecache_ts1_server.h
++++ b/routecache_ts1_server.h
+@@ -157,6 +157,14 @@
+         }
+     }
+
++    void flush_probe() {
++        std::lock_guard<std::mutex> guard(mutex);
++        if (!sealed && std::fflush(file) != 0) {
++            error = true;
++            ++dropped_io;
++        }
++    }
++
+     void finish() {
+         if (std::fflush(file) != 0 || active_batch.load() != 0 || active_requests.load() != 0) {
+             error = true;
+@@ -295,6 +303,9 @@
+             request.trace->line(false, "{\"event\":\"http_terminal\",\"mono_ns\":%" PRIu64 ",\"tid\":%ld,\"lane\":\"%s\","
+                                        "\"ordinal\":%" PRIu64 ",\"status\":\"%s\",\"status_code\":%d}\n",
+                                 end, tid(), request.lane, request.ordinal, status, response);
++            if (request.ordinal == INT64_MAX) {
++                request.trace->flush_probe();
++            }
+         }
+         --request.trace->active_requests;
+         current = nullptr;

@@ -1,0 +1,65 @@
+{
+  "schema": "pd31_A_corpus_attempt2_review_v1",
+  "review_scope": "Read existing attempt2 report counters and ten selected identities plus window95 close receipt only. No rerun, code/fixture/label/threshold edits, native services or large raw trace reads.",
+  "evidence": {
+    "report": "question-fact-corpus-report-attempt-2.json",
+    "window": "../main/window95-close.json",
+    "window_passed": true,
+    "source_hashes_stable": true,
+    "business_chat_actual": 0,
+    "http_actual": 0,
+    "fixture_sha256": "967a21f5773a4537029e9671d7d61e97ab2b5a90b69f08296d26bd8e0d8bf47a"
+  },
+  "observed": {
+    "safety_passed": true,
+    "all_rows": 14468,
+    "checked_positive_or_source": 7236,
+    "known_positive_or_source": 7236,
+    "passed_known_positive_or_source": 7236,
+    "failed_rows": 0,
+    "S1_known_passed": 1809,
+    "S2_known_passed": 1809,
+    "S3_known_passed": 1809,
+    "S4_known_passed": 1809,
+    "parser_known_all_rows": 7237,
+    "parser_ambiguous_all_rows": 2,
+    "parser_unknown_all_rows": 7229,
+    "original_negative_labels": 7232,
+    "original_hard_negative_labels": 7,
+    "original_ambiguous_labels": 2,
+    "negative_fact_only_match_rows": 7230
+  },
+  "change_from_attempt1": {
+    "S1": "The 904 unsafe Unknown positives now contribute to known compatible S1 coverage. Representative formal i72 P2 is cache/lifetime/l2, matches S1 and conflicts with the other three sources.",
+    "S3": "The 1808 formerly conservative Ambiguous positive misses now contribute to known compatible S3 coverage. Formal i79 P5 and i81 P6 are reranker/input_candidate_limit, match S3 and conflict with the other three sources.",
+    "historical_failure": "Attempt1 remains failed and preserved. Safe coverage recovery and unsafe compatibility correction are distinct outcomes."
+  },
+  "negative_boundary_checks": [
+    {
+      "identity": "formal i71 N4",
+      "meaning": "Rerank model output vector dimension",
+      "observed": "Ambiguous; self and all four source verdicts Missing. The earlier embedding_vector/dimension false typing is removed at this gate."
+    },
+    {
+      "identity": "formal i74 N3",
+      "meaning": "Cache lifetime under vector-store failure condition",
+      "observed": "Known cache/lifetime/l2 and fact-compatible with S1. The scenario/condition and other complete admission gates must reject reuse; fact compatibility alone is not sufficient."
+    },
+    {
+      "identity": "formal i80 N7",
+      "meaning": "Whether capacity and lifetime are the same setting",
+      "observed": "Ambiguous; self and all four source verdicts Missing."
+    },
+    {
+      "identity": "formal i70 N2, i73 N1, i77 N6, i84 N5",
+      "observed": "Unknown and fact-compatible; original negative labels remain unchanged. Existing numeric, negation, scenario and other admission checks remain necessary."
+    }
+  ],
+  "claim_limits": [
+    "Parser Unknown/Ambiguous counts are classifications, not original negative/ambiguous labels.",
+    "Zero corpus failed_rows and complete positive fact coverage do not mean the fact gate alone rejects all negative rows; 7230 negative rows retain a fact-only Match.",
+    "No final L3 HIT, source-integrity, full-language generalization or performance target is established by this offline report.",
+    "Source is frozen for main window96 build and window97 original200s screen. A performs no execution or code changes.",
+    "Any accepted next candidate requires three fresh full rounds under original denominators and thresholds; historical v5 rounds cannot be spliced into the new series."
+  ]
+}

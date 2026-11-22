@@ -1,0 +1,144 @@
+{
+  "all_progress_events": {
+    "Attempts": 10288,
+    "Usable": 9264,
+    "Fallback": 1024,
+    "Scored": 9264,
+    "FallbackReasons": {
+      "historical-length-envelope-exhausted": 210,
+      "insufficient-fresh-history": 495,
+      "insufficient-surviving-history": 319
+    },
+    "AbsoluteErrorMS": {
+      "mean": 437.98365053227593,
+      "median": 418.0826,
+      "p90": 855.82372,
+      "p99": 1131.7121
+    },
+    "SignedErrorMS": {
+      "mean": 159.0886966520941,
+      "median": 193.78186,
+      "p90": 778.6686,
+      "p99": 1100.8699
+    },
+    "Early": 3393,
+    "Late": 5871,
+    "Exact": 0,
+    "UpperCovered": 9032,
+    "UpperCoverage": 0.9749568221070811
+  },
+  "causal_rules": [
+    "MISS selected using UUID-linked response X-Cache-Status available before content; no final metric labels",
+    "separate per-worker perf_ns clocks; no cross-worker clock mixing",
+    "apply whole current event prefix; skip active prediction if event has [DONE]",
+    "at equal worker tick perform all predictions before any terminal Observe",
+    "Observe derives completed sample solely from replay prefix at [DONE]",
+    "Forecast sees current prefix and prior completed history only; never payload, Authorization, usage, future terminal or total chunk count"
+  ],
+  "error_definition": "expected remaining minus labeled client SSE terminal remaining; negative=early, positive=late; absolute error quantiles use nearest rank; empirical upper covers actual_remaining<=upper; n=0 statistics remain null",
+  "excluded_events": {
+    "no_new_content": 4590,
+    "terminal": 1530
+  },
+  "fixed_config": {
+    "capacity": 256,
+    "max_age_seconds": 300,
+    "min_samples": 8,
+    "progress_max_age_seconds": 1
+  },
+  "input": {
+    "cache_status_counts": {
+      "HIT": 460,
+      "MISS": 1530
+    },
+    "canonical_rows": 1990,
+    "miss_packets": 16408,
+    "miss_streams": 1530,
+    "nonempty_content_chunks": 10288,
+    "raw_rows": 1990,
+    "worker_event_counts": {
+      "worker_1b410b17": 2050,
+      "worker_2177fd55": 2052,
+      "worker_5c1ae26e": 2057,
+      "worker_5dba0666": 2044,
+      "worker_8daa23f8": 2042,
+      "worker_ae20819b": 2059,
+      "worker_b60df4c6": 2050,
+      "worker_e52e61c6": 2054
+    },
+    "workers": 8
+  },
+  "prefix_invariance": {
+    "cutoffs_perf_ns": {
+      "worker_1b410b17": 163622728676500,
+      "worker_2177fd55": 163622694250800,
+      "worker_5c1ae26e": 163622678759900,
+      "worker_5dba0666": 163622495596700,
+      "worker_8daa23f8": 163622513471400,
+      "worker_ae20819b": 163622668951800,
+      "worker_b60df4c6": 163622507348500,
+      "worker_e52e61c6": 163622529560900
+    },
+    "full_prefix_sha256": "04db68a29d8e4cfa6028cec63081775a7a7ea91ef61bff6077c70be3e80e0edf",
+    "passed": true,
+    "predictions_compared": 5157,
+    "rule": "truncate each worker after complete median perf_ns tick; compare all prior prediction signatures without scoring labels",
+    "truncated_sha256": "04db68a29d8e4cfa6028cec63081775a7a7ea91ef61bff6077c70be3e80e0edf"
+  },
+  "primary_first_usable": {
+    "Attempts": 1530,
+    "Usable": 1455,
+    "Fallback": 75,
+    "Scored": 1455,
+    "FallbackReasons": {
+      "historical-length-envelope-exhausted": 2,
+      "insufficient-fresh-history": 64,
+      "insufficient-surviving-history": 9
+    },
+    "AbsoluteErrorMS": {
+      "mean": 514.3267808508589,
+      "median": 506.3966,
+      "p90": 930.6968,
+      "p99": 1151.23332
+    },
+    "SignedErrorMS": {
+      "mean": 0.5748134776633307,
+      "median": 0.233764,
+      "p90": 815.161898,
+      "p99": 1065.5866
+    },
+    "Early": 727,
+    "Late": 728,
+    "Exact": 0,
+    "UpperCovered": 1392,
+    "UpperCoverage": 0.9567010309278351
+  },
+  "primary_selection": "per stream earliest usable progress-event prediction; never-usable streams use last fallback solely for coverage/reason accounting; selection reads no scoring labels",
+  "progress_denominator": "each raw response event adding nonempty content, excluding any event with [DONE]; no-content and terminal events reported separately",
+  "prototype_forecast_sha256": "d1f6e54d13eceb32830b3c7cba572de241ab5233b69516eb92f69f83856c185c",
+  "read_only_hashes_equal": true,
+  "schema": "causal-sse-replay-v1",
+  "scope": "offline calibration only; client-observed SSE [DONE] terminal, not remote physical resource release; no dispatch/release or performance qualification",
+  "sha256_after": {
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\RESULT-v2.json": "56e687ebbbe55aa9a42c403a2993688363b8a537824e43fe1f27dd89e24293bb",
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\forecast.go": "d1f6e54d13eceb32830b3c7cba572de241ab5233b69516eb92f69f83856c185c",
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\forecast_test.go": "9bc32eced38e701895b0855ee13291a4d2d8298467e3b7063a99d701bee05f65",
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\replay_test.go": "bdf354d1e98953c5e662f5e7410c69dfb6a867b7509382a1964b6a8e5f5a1f1d",
+    "workspace/routecache-opt-20261103-01a19fb2\\t-01a1a6b3\\b2\\batches\\c064-gateway\\artifacts\\profile_export.jsonl.gz": "98b66fac32a0b24c53f794a45b14e1031e92e47bdd32749d2249387127887470",
+    "workspace/routecache-opt-20261103-01a19fb2\\t-01a1a6b3\\b2\\batches\\c064-gateway\\artifacts\\profile_export_raw.jsonl.gz": "b73b6cab4fed266621dae942c4bf16a88c881c36b5e8d210812b303b7ebd70e4"
+  },
+  "sha256_before": {
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\RESULT-v2.json": "56e687ebbbe55aa9a42c403a2993688363b8a537824e43fe1f27dd89e24293bb",
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\forecast.go": "d1f6e54d13eceb32830b3c7cba572de241ab5233b69516eb92f69f83856c185c",
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\forecast_test.go": "9bc32eced38e701895b0855ee13291a4d2d8298467e3b7063a99d701bee05f65",
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\replay_test.go": "bdf354d1e98953c5e662f5e7410c69dfb6a867b7509382a1964b6a8e5f5a1f1d",
+    "workspace/routecache-opt-20261103-01a19fb2\\t-01a1a6b3\\b2\\batches\\c064-gateway\\artifacts\\profile_export.jsonl.gz": "98b66fac32a0b24c53f794a45b14e1031e92e47bdd32749d2249387127887470",
+    "workspace/routecache-opt-20261103-01a19fb2\\t-01a1a6b3\\b2\\batches\\c064-gateway\\artifacts\\profile_export_raw.jsonl.gz": "b73b6cab4fed266621dae942c4bf16a88c881c36b5e8d210812b303b7ebd70e4"
+  },
+  "streams_without_progress_events": 0,
+  "terminal_history": {
+    "accepted": 1530,
+    "rejected": 0
+  },
+  "unit": "nonempty choices[].delta.content chunk, never backend token"
+}

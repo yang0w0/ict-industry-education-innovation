@@ -1,0 +1,32 @@
+--- a/server-context-fair.cpp
++++ b/server-context-fair.cpp
+@@ -3698,15 +3698,25 @@
+             has_output |= batch.tokens[i].output;
+         }
+
+-        // yield to the queue, so we can still handle metrics tasks while decoding
+-        // note: the sync is done here too, so that the wait is also covered by the yield
+         int ret = 0;
+-        queue_tasks.yield_to_queue([&]() {
++        auto run_batch = [&]() {
+             ret = llama_decode(ctx_tgt, batch_view);
+             if (ret == 0 && has_output) {
+                 llama_synchronize(ctx_tgt);
+             }
+-        });
++        };
++        if (llama_pooling_type(ctx_tgt) == LLAMA_POOLING_TYPE_RANK && !spec) {
++            // Rank tasks and cancellations cannot run during decode anyway.
++            // Account for /metrics and /slots at the next queue iteration.
++            static bool announced = false;
++            if (!announced) {
++                SRV_INF("%s", "rerank direct decode active\n");
++                announced = true;
++            }
++            run_batch();
++        } else {
++            queue_tasks.yield_to_queue(std::move(run_batch));
++        }
+
+         if (ret != 0) {
+             {

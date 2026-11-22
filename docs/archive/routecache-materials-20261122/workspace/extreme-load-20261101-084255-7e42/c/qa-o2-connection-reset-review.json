@@ -1,0 +1,30 @@
+{
+  "schema": "extreme_C_qa_o2_connection_reset_review_v1",
+  "launch_log_path": "workspace/extreme-load-20261101-084255-7e42\\main\\qa-o2-launch.log",
+  "launch_sha256": "555407f3f8d608d08717abfa441c9192c56e535425bcc9ff5d0dff300c489f08",
+  "observed_10054_stack_count": 2,
+  "observed_frame": "http/server.py line498 handle_one_request -> rfile.readline -> recv_into",
+  "runtime_handle_source": {
+    "path": "local-input/server.py",
+    "start_line": 492,
+    "source": "    def handle(self):\n        \"\"\"Handle multiple requests if necessary.\"\"\"\n        self.close_connection = True\n\n        self.handle_one_request()\n        while not self.close_connection:\n            self.handle_one_request()\n"
+  },
+  "interpretation": "The recorded frame is the persistent-connection loop awaiting another HTTP request line. This is an observed downstream handler read reset, not an observed in-progress upstream RPC failure.",
+  "capture": {
+    "events": 345,
+    "written": 345,
+    "closed": true,
+    "capture_valid": true,
+    "first_failure": null,
+    "retry_count": 0,
+    "RPCs": 115
+  },
+  "independent_source_hits": 28,
+  "all_115_operations_have_complete_request_response_closed": true,
+  "upstream_failures_observed": 0,
+  "limitations": [
+    "No OS socket tuple identifies which prior completed RPC used either reset connection.",
+    "The stderr trace is retained; complete observed RPCs do not prove universal absence of transport defects.",
+    "No Qdrant fault or historical connection root-cause repair is inferred."
+  ]
+}

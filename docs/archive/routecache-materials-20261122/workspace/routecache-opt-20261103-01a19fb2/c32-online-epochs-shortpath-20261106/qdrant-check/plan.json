@@ -1,0 +1,239 @@
+{
+  "schema": "single_qdrant_shortpath_acceptance_plan_v1",
+  "scope": "qdrant_shortpath_same_binary_collection8_restart1_v1",
+  "state": "FROZEN_BEFORE_REAL_START; no process/RPC/reservation/charge yet",
+  "runtime": {
+    "path": "workspace/tools\\l3\\qdrant\\qdrant.exe",
+    "bytes": 81152000,
+    "sha256": "2a19ab4fa3d127a320f5231e86228174c793d193e0d2ff1507079e3b50a65979"
+  },
+  "qdrant_version": "1.15.1",
+  "version_evidence": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-execution-20261106\\campaign\\a01\\c032\\nt\\dependencies\\qdrant.stdout.log.gz",
+    "sha256": "72e84edd19732de043b98a8c4933fa2525675c2fe5ac48e322e4223e79a8cdfc",
+    "lines": [
+      "Version: 1.15.1, build: af7ab5b1"
+    ]
+  },
+  "shared_paths_module": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-shortpath-20261106\\paths.py",
+    "bytes": 2534,
+    "sha256": "1df8c120ffb3ed090933ef00893d7e779534423cacfb8469a8b1e2a74946eb23"
+  },
+  "physical_owner": "workspace/routecache-opt-20261103-01a19fb2\\eq32\\d01",
+  "physical_dependencies": "workspace/routecache-opt-20261103-01a19fb2\\eq32\\d01\\c032\\nt\\dependencies",
+  "path_binding": {
+    "diagnostic": {
+      "storage_path": "workspace/routecache-opt-20261103-01a19fb2\\eq32\\d01\\c032\\nt\\dependencies\\qdrant-storage",
+      "snapshots_path": "workspace/routecache-opt-20261103-01a19fb2\\eq32\\d01\\c032\\nt\\dependencies\\qdrant-snapshots",
+      "temp_path": "workspace/routecache-opt-20261103-01a19fb2\\eq32\\d01\\c032\\nt\\dependencies\\qdrant-temp"
+    },
+    "formal_A1": {
+      "storage_path": "workspace/routecache-opt-20261103-01a19fb2\\ep32\\a01\\c032\\nt\\dependencies\\qdrant-storage",
+      "snapshots_path": "workspace/routecache-opt-20261103-01a19fb2\\ep32\\a01\\c032\\nt\\dependencies\\qdrant-snapshots",
+      "temp_path": "workspace/routecache-opt-20261103-01a19fb2\\ep32\\a01\\c032\\nt\\dependencies\\qdrant-temp"
+    },
+    "storage_path_chars": 83,
+    "same_length": true,
+    "factory": "paths.qdrant_config",
+    "actual_yaml_binding": "paths.write_qdrant_config + paths.verify_qdrant_config"
+  },
+  "collection_name": "jm_c032_gateway_0d1a61000001",
+  "collection_body": {
+    "vectors": {
+      "size": 512,
+      "distance": "Cosine"
+    },
+    "optimizers_config": {
+      "default_segment_number": 1
+    },
+    "wal_config": {
+      "wal_capacity_mb": 1
+    }
+  },
+  "collection_request_bytes": 138,
+  "collection_request_sha256": "e0556bf1f90ac07ab42de90fe7f47e6d73ba734e8fd25928d953cec8726afdf8",
+  "required_keyword_indexes": [
+    "entry_kind",
+    "tenant_scope",
+    "model_scope",
+    "revision_scope",
+    "knowledge_scope",
+    "constraint_scope",
+    "extra_scope",
+    "prompt_scope"
+  ],
+  "point_count": 8,
+  "vector_dimension": 512,
+  "point_generator": "IDs1..8; vector512float64 JSON values0.0 except axisID-1=1.0; fixed synthetic scopes and diag_pointID",
+  "upsert_request_sha256": "3d488d5b641ba133d109cb0e431c32489c0a83f8cb60f60f987f7ff3e547cdac",
+  "index_request": {
+    "method": "PUT",
+    "path": "/collections/{collection}/index?wait=true",
+    "body": {
+      "field_name": "{each_required_field}",
+      "field_schema": "keyword"
+    }
+  },
+  "upsert_request": {
+    "method": "PUT",
+    "path": "/collections/{collection}/points?wait=true",
+    "body": "points from fixed point_generator"
+  },
+  "filter": {
+    "must": [
+      {
+        "key": "tenant_scope",
+        "match": {
+          "value": "diag-tenant-a"
+        }
+      },
+      {
+        "key": "entry_kind",
+        "match": {
+          "value": "routecache_semantic"
+        }
+      }
+    ]
+  },
+  "checks_per_phase": [
+    "GETcollection size512/distanceCosine/points8/eightkeyword schema",
+    "POSTpoints retrieve IDs1..8 full payload and exact512 unit-basis vectors",
+    "POSTscroll filter returns IDs1..4 only",
+    "POSTsearch unit-axis0 with same filter returns ID1 andscore1"
+  ],
+  "procedure": [
+    "start1samefrozenQdrant only",
+    "boundedowned-health poll thenGETroot version1.15.1",
+    "PUTone collection using exact old138B body",
+    "PUTeight requiredindexes wait=true",
+    "PUTeight syntheticpoints wait=true",
+    "fourchecks beforeclose",
+    "ownedprocess close and data-filemanifest",
+    "restart exactlyonce same config/path/ports/data",
+    "boundedowned-health poll thenGETroot version",
+    "samefourchecks afterrestart",
+    "ownedprocess/descendantclose and terminal data/HTTP/identity receipts"
+  ],
+  "counts": {
+    "qdrant_starts_max": 2,
+    "restarts": 1,
+    "collections": 1,
+    "points": 8,
+    "index_PUTs": 8,
+    "upsert_PUTs": 1,
+    "query_checks": 8,
+    "root_version_GETs": 2,
+    "HTTP_nonhealth_fixed_count": 20,
+    "health_max_attempts_per_start": 64,
+    "health_poll_interval_seconds": 0.5,
+    "health_request_timeout_seconds": 2,
+    "health_startup_deadline_seconds": [
+      45,
+      40
+    ],
+    "business_rpc_timeout_seconds": 5,
+    "response_bytes_per_call_cap": 262144,
+    "HTTP_capture_total_cap_bytes": 4194304
+  },
+  "timing_and_billing": {
+    "whole_procedure_outer_seconds": 240,
+    "work_seconds": 200,
+    "cleanup_reserve_seconds": 40,
+    "charge_seconds": 250,
+    "initial_charged_total": 62862,
+    "after_diagnostic_charged_total_if_started": 63112,
+    "required_ABBA_budget_hold_seconds": 5200,
+    "reserve_250_and_LOAD_CHARGED_BEFORE_ACTIVATION_before_first_Popen": true,
+    "fixed_restart_inside_same_procedure": true,
+    "failed_charge_retained": true,
+    "no_auto_retry": true,
+    "legacy_basis": "phase_log_functional_probe_v2.py:CHARGE250 andexecute preactivationevent; no old auxiliary time exemption"
+  },
+  "storage": {
+    "monitor_limit_bytes": 134217728,
+    "projected_bytes": 134217728,
+    "retained_all_data": true,
+    "scope": "physical eq32/d01 plus this qdrant-check delivery evidence; installed binary not copied",
+    "basis_old_Qdrant_raw_bytes": 89660310,
+    "basis_old_Qdrant_raw_files": 85,
+    "fixed_page_bytes": [
+      33554432,
+      33554432
+    ],
+    "oneMiB_flag_or_wal_files": 21,
+    "why_not64MiB": "two existing fixedpage/chunk files alone64MiB, additionalflags/tracker/WAL;128MiB empiricalforecast+threshold monitor, not universal mathematicalquota",
+    "no_postfailure_shrink_or_archive_or_delete": true
+  },
+  "forbidden": [
+    "embedding",
+    "reranker",
+    "Mock",
+    "Gateway",
+    "AIPerf",
+    "extra collection",
+    "ninthindex",
+    "second acceptance",
+    "automaticretry",
+    "globalenvironment/registry/longpathpolicy changes",
+    "history/cache deletion",
+    "Gitpush/deploy/B24replacement"
+  ],
+  "hypothesis_boundary": "shortpathPASS would prove this fixed512dim/eightpoint/index/persistence procedure, not direct trace of previous failed OS call or formalABBA success",
+  "input_bindings": [
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-shortpath-20261106\\paths.py",
+      "bytes": 2534,
+      "sha256": "1df8c120ffb3ed090933ef00893d7e779534423cacfb8469a8b1e2a74946eb23"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\bench.py",
+      "bytes": 18042,
+      "sha256": "6d5b550fe7a2cf1050f899797a36c38c1515112bfd9b4498adf6e8402717d8d7"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\native_stack.py",
+      "bytes": 33806,
+      "sha256": "0b0ef5677ec2e399f1fefcf495834f58733dc1ed215d1bdd8929f0298842d807"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\phase_log_functional_probe_v2.py",
+      "bytes": 25042,
+      "sha256": "7126808ed7b82fabaae7d99c4db5ce866c6319e65239655a88a11d0e569799a9"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-shortpath-20261106\\AUTHORIZATION.json",
+      "bytes": 1195,
+      "sha256": "105e751fefa469d8dee9d5b60f33c4b752aabcbc0a2f9dda5be04c2593b535ea"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-shortpath-20261106\\BILLING-AND-DIAGNOSTIC-LIMITS.md",
+      "bytes": 2107,
+      "sha256": "a939cbd692814bdc68480905abc84af086ed64c94ba95ef3d4334950151182d9"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a02\\restore-map.json",
+      "bytes": 63661,
+      "sha256": "6dd3834b4502beb0657ae95906bc8712519f2198ae4a19180d9aba6f3804d589"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a02\\batches\\c032-gateway\\native-snapshots\\before\\collection.txt",
+      "bytes": 1196,
+      "sha256": "b0a171201aa5b1d880d2901f1dd12bacdbbf18f87adf7db53f8f1886d1878458"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-execution-20261106\\campaign\\a01\\c032\\nt\\aux-http-errors\\000005.json",
+      "bytes": 901,
+      "sha256": "1c870eec21c0ca4e0a9efdfd71224353b248e2daf0845ecacc81c9e89d7913a9"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-execution-20261106\\campaign\\a01\\c032\\nt\\dependencies\\embedding-probe.json",
+      "bytes": 168,
+      "sha256": "73424e68fdc23cd5047de1e07a7010806c2571ff6d50d09f4e95d5e4faa64616"
+    }
+  ],
+  "services_started": 0,
+  "HTTP_calls": 0,
+  "new_reserved_seconds": 0,
+  "new_charged_seconds": 0
+}

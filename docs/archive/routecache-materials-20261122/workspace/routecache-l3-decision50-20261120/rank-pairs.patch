@@ -1,0 +1,123 @@
+--- a/server-context-fair.cpp
++++ b/server-context-fair.cpp
+@@ -22,6 +22,8 @@
+ #include <cinttypes>
+ #include <exception>
+ #include <memory>
++#include <mutex>
++#include <unordered_map>
+ #include <filesystem>
+ #include <random>
+ #include <utility>
+@@ -37,6 +39,40 @@
+ #endif
+
+ constexpr int HTTP_POLLING_SECONDS = 1;
++
++// The model slots remain ABI-compatible with the b11175 shared library.
++// Only rerank requests with exactly two candidates register a batch hint.
++static std::mutex rank_pairs_mutex;
++static std::unordered_map<int, int> rank_pair_peers;
++
++class rank_pair_registration {
++    int first = -1;
++    int second = -1;
++
++public:
++    rank_pair_registration() = default;
++    rank_pair_registration(const rank_pair_registration &) = delete;
++    rank_pair_registration & operator=(const rank_pair_registration &) = delete;
++
++    void add(const std::vector<server_task> & tasks) {
++        if (tasks.size() != 2) {
++            return;
++        }
++        first = tasks[0].id;
++        second = tasks[1].id;
++        std::lock_guard<std::mutex> guard(rank_pairs_mutex);
++        rank_pair_peers.emplace(first, second);
++        rank_pair_peers.emplace(second, first);
++    }
++
++    ~rank_pair_registration() {
++        if (first >= 0) {
++            std::lock_guard<std::mutex> guard(rank_pairs_mutex);
++            rank_pair_peers.erase(first);
++            rank_pair_peers.erase(second);
++        }
++    }
++};
+
+ static common_speculative_output_limits server_output_limits(const common_params & params) {
+     if (params.embedding ||
+@@ -3655,10 +3691,53 @@
+                 });
+                 static bool announced = false;
+                 if (!announced && !ordered.empty()) {
+-                    SRV_INF("%s", "rerank oldest-first prompt scheduling active\n");
++                    SRV_INF("%s", "rerank oldest-first prompt scheduling active (paired)\n");
+                     announced = true;
+                 }
+-                iterate(ordered, add_prompt);
++                // Start with the oldest ready task. If both candidates of that
++                // request fit together, keep the response out of the next batch.
++                // An incomplete pair or a pair larger than the whole batch
++                // still uses the ordinary oldest-first candidate path.
++                std::unordered_map<int, server_slot *> ready;
++                std::unordered_map<int, int> peers;
++                {
++                    std::lock_guard<std::mutex> guard(rank_pairs_mutex);
++                    for (auto * slot : ordered) {
++                        ready.emplace(slot->task->id, slot);
++                        auto partner = rank_pair_peers.find(slot->task->id);
++                        if (partner != rank_pair_peers.end()) {
++                            peers.emplace(slot->task->id, partner->second);
++                        }
++                    }
++                }
++                for (auto * slot : ordered) {
++                    if (batch.size() >= n_batch) {
++                        break;
++                    }
++                    if (!slot->task || !ready.erase(slot->task->id)) {
++                        continue;
++                    }
++                    const auto tag = peers.find(slot->task->id);
++                    const auto partner = tag == peers.end() ? ready.end() : ready.find(tag->second);
++                    if (partner == ready.end() || !slot->can_batch_with(*partner->second)) {
++                        add_prompt(*slot);
++                        continue;
++                    }
++                    auto * other = partner->second;
++                    const int pair_tokens = slot->task->n_tokens() + other->task->n_tokens();
++                    if (pair_tokens > n_batch) {
++                        add_prompt(*slot);
++                        continue;
++                    }
++                    ready.erase(partner);
++                    if (pair_tokens > n_batch - batch.size()) {
++                        // The pair keeps its existing age and leads the next
++                        // batch when it is the oldest task left.
++                        continue;
++                    }
++                    add_prompt(*slot);
++                    add_prompt(*other);
++                }
+             } else {
+                 iterate(slots, add_prompt);
+             }
+@@ -5205,6 +5284,7 @@
+         // create and queue the task
+         json responses = json::array();
+         auto & rd = res->rd;
++        rank_pair_registration rank_pair;
+         {
+             std::vector<server_task> tasks;
+             tasks.reserve(documents.size());
+@@ -5215,6 +5295,7 @@
+                 task.tokens = std::move(tmp);
+                 tasks.push_back(std::move(task));
+             }
++            rank_pair.add(tasks);
+             rd.post_tasks(std::move(tasks));
+         }

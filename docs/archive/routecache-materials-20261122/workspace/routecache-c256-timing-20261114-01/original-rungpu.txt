@@ -1,0 +1,42 @@
+func (c *Cluster) runGPU(gpu *gpuState) {
+	defer c.wg.Done()
+	for {
+		c.mu.Lock()
+		if c.ctx.Err() != nil {
+			c.mu.Unlock()
+			return
+		}
+		a, _ := c.planGPULocked(gpu)
+		if a == nil {
+			c.mu.Unlock()
+			select {
+			case <-c.ctx.Done():
+				return
+			case <-gpu.wake:
+				continue
+			}
+		}
+		start := c.clock.Now()
+		gpu.working = true
+		gpu.workStarted = start
+		c.mu.Unlock()
+		err := c.clock.Wait(c.ctx, a.duration)
+		c.mu.Lock()
+		end := c.clock.Now()
+		gpu.working = false
+		gpu.busy = append(gpu.busy, busyInterval{start, end})
+		cutoff := end.Add(-time.Second)
+		first := 0
+		for first < len(gpu.busy) && gpu.busy[first].end.Before(cutoff) {
+			first++
+		}
+		gpu.busy = append(gpu.busy[:0], gpu.busy[first:]...)
+		if err == nil {
+			c.commitLocked(a)
+		}
+		c.mu.Unlock()
+		if err != nil {
+			return
+		}
+	}
+}

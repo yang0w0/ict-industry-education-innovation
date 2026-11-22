@@ -1,0 +1,949 @@
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -49,6 +49,20 @@
+
+ ## 对外接口
+
++### normal rerank 同进程有限边界（2026-11-14，round07 私有观测实现，Go NOT_RUN）
++
++沿用既有 Observer/latency phases 门及 semantic observation v1；不增加配置、schema 版本或 HTTP 接口。正常查找通过原 stage2 admission 后才可构造可选 `rerank_execution`，默认关闭路径不分配新增诊断对象/ID、不取新增观测时间。固定 `clock_basis`、`speculation` 与 `fallback` 两槽；未执行的槽为 null，未完成/未观测的字段为 null，实际观测零仍为0。
++
++`speculation.invocation=1` 仅是外层同 request_id 的本次投机调用身份；`fallback.invocation=2` 是原 apply 未采用后实际执行的 rerank 调用，不代表额外 RPC。caller begin/end 是各次调用的同进程包络；helper 不自行取 caller end：采用投机时以 applyStarted+原 ranking.Caller 还原原取样终点；未采用时以既有 fallbackStarted 标记 apply 返回后的边界，fallback 以原 rerankStarted+rerankElapsed 还原结束点。无法证明的终点为 null；投机窗口不得包含 fallback，fallback 终点不包含后续 snapshot copy。已有 `rerank.caller_ns` 原义不动：投机时是 apply 等待，普通时是 timedRerankPoolObserved 包络。`worker_begin/end_elapsed_ns` 与 `worker_run_ns` 只在原 apply 已接收既有 buffered result 时导出，分别来自实际投机 goroutine 的 runObserved 起止与原 result.elapsed；不使用 apply 回退的 speculation.elapsed 冒充已完成 worker。原 trace rerank elapsed 继续用原 speculation.elapsed，不能等同 caller_ns。已完成 worker 的 `worker_run_ns` 必须取原 result.elapsed 的不可变发布副本（包括实际观测0），与 Begin/End 同源；不得读取 apply 后可能被既有零值回退覆盖的 speculation.elapsed。原 apply/trace 零值回退不改。
++
++优先沿原容量1的 result 通道发布已完成 worker observation 的值拷贝；原 shared flight 则只在既有 done 接收后复制私有 worker facts。`completed_dependency` 仅在实际拥有完成同步的观测已存在时导出；memo 无 RPC，原 worker 未观测或 caller 先取消时为 null。mismatch、未接收/未完成 result 不读取、不轮询、不等、不补读第二次结果。共享快照由 worker 独占写，调用方只复制已完成值；不把活指针交给 lookup。进程内 `rpc.worker_id` 仅在已有被观测实际 HTTP worker 进入 rerankWithClient 时取递增不透明 scalar；join 保留同 token，memo/无实际 RPC 为 null，无 registry、输入 hash 或地址信息。
++
++两个槽的 rpc 同形：build begin/end（原 docs/marshal/request/headers 构建）、do_enter（client.Do 调用点）、headers_return（成功 Do 返回）、read begin/end（原 readSemanticResponse）、decode begin/end（原 JSON 解析）、end 与有限 status。end recorder 先注册，原 Body.Close 与原 RPC-finish defer 后注册，故保持原 close→RPC-finish 顺序后才取新增 end。错误路径只记录 build_error/do_error/http_error/read_error/decode_error/no_scores/canceled/deadline 等枚举；`rpc_done` 仍是原函数 scope 结束而非成功。单点时间只在实际执行该边界时有值。精确 request_write、service enqueue/eval 字段固定 null/UNKNOWN；不以 Do-enter 冒充已发包，不以 headers 冒充完整模型计算或首内容。
++
++RPC-owner 保存 time.Time，完成同步后按本次 handler Origin（零值则显式 lookup 局部起点）投影；shared worker 可早于当前 caller，负 elapsed 合法。外部服务日志没有可证明的请求/时钟桥，服务 slot/task/queue/eval 仍 UNKNOWN。caller、worker、RPC 可以重叠/嵌套，不能相加或相减得到 CPU/服务排队归因。无 payload、模型输入、输出、GT、输入 hash、URL、API key、raw error；无新增 RPC/goroutine/client/retry/reader/lock/wait，预算、准入、proof、score/margin、候选/选择、取消/join/drain、原 bodyclose/返回先后均不改。
++
++基础快照固定上界由512B调整为544B（每依赖新增私有可空指针及根可选指针）；有限附属对象另算。原不含增量的1536B JSON约束保留；两槽最大宽度目标8192B由定向测试源码约束，当前未执行。此为观测实现，不能作为性能优化候选或收益证据。
++
+ ### reuse-enforce 有限阶段标量（2026-11-14，私有观测候选，未运行）
+
+ 沿用可选 `SemanticInput.Observer`，不增加开关或配置字段。`SemanticObserver.Origin time.Time` 可由调用方提供同进程 handler 单调起点；不参与键、指纹、围栏、模型输入或序列化。零值保持原调用方式，使用 lookup 局部起点并显式标为 `clock_basis=lookup`，不得与 handler elapsed 混算。M11 仅沿既有 latency phases 门设置 `Origin=start`。
+@@ -63,7 +77,7 @@
+
+ 快照在原 lookup 返回后发布，迟到 worker 不持有接收器；不增加网络/重试/任务/reader，不更改判断、锁顺序、预算、Reset/version/最终围栏、写入及取消/join。外层 request_id 沿用 M11；无背景任务来源则不导出 background 计时、保持 UNKNOWN。独立上游 body-ready 仍为 UNKNOWN；现有 Do 返回只证明 headers。
+
+-原不含 reuse 的 JSON 上界1536B保持；含本固定增量的目标上界3072B由新增最大宽度测试核验，当前 Go 测试 NOT_RUN。基础快照新增可选指针，512B结构上限仍由既有测试约束；指向的有限对象另算，不将结构大小当完整堆/JSON开销。运行方须核验既有日志/资源限额，不将观测开销视作性能改善。
++原不含 reuse 的 JSON 上界1536B保持；含本固定增量的目标上界3072B由新增最大宽度测试核验，当前 Go 测试 NOT_RUN。round05基础快照新增可选指针，当时512B结构上限由既有测试约束；round07有限边界扩展后的544B上限见上节；指向的有限对象另算，不将结构大小当完整堆/JSON开销。运行方须核验既有日志/资源限额，不将观测开销视作性能改善。
+
+ ### 请求级不透明候选诊断 v13（默认关闭，2026-11-14）
+
+@@ -1263,3 +1277,7 @@
+ v13 导出补充：source_selected 的 actual_point_id 保持null，实际ID摘要另列 actual_point_id_sha256；原有id/has_id的摘要字段也显式标名。纳秒整数不经float64转换，非有限数值标UNKNOWN。候选集摘要绑定ID与本次profile payload快照；未返回向量时vector digest未知。普通hybrid/shortlist输出集合可比，逐ID hybrid丢弃细因仍UNKNOWN，不由汇总slot计数补造。正常准入与reuse准入分别记录既有有界observer，不改变其判定顺序。
+
+ 2026-11-14 诊断契约校正：raw point ID按字段语义摘要，shadow/enforce路径分开；enqueue scope断言与opaque wire契约对齐。只增加观测控制，不改复用策略。
++
++2026-11-14（round07 私有 rerank 观测，Go NOT_RUN）：基于 round05 父本；发布原已完成 speculative worker 快照及同 goroutine HTTP 构建/Do/read/decode/end 边界，固定两槽、默认 OFF、未观测 null；caller/trace elapsed 原义不变，不引入 query-facts 或性能策略。
++
++2026-11-14（round07 零elapsed观测修复，Go NOT_RUN）：worker result 单独保留原 elapsed；观测0不当缺失，WorkerRun不再借用apply后的回退跨度。保留精确等式断言，新增独立整数/零值/秒边界用例与数值诊断；业务、选择与trace回退均不改。
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -1605,6 +1605,9 @@
+ 	}()
+ 	// Single-slot dependencies cannot overlap embedding and reranking.
+ 	// Predicted metadata may skip optional work, but never decide the lookup.
++	if observation != nil {
++		observation.RerankExecution = newSemanticRerankObservation(in.Observer)
++	}
+ 	allowSpeculation := s.sem == nil || cap(s.sem) > 1
+ 	if allowSpeculation && plan.RerankDocument != nil && !targets.mismatch(*plan.RerankDocument) {
+ 		speculation = s.speculateRerankBatchObserved(ctx, q.Question, []semanticEntry{*plan.RerankDocument}, observation != nil)
+@@ -1724,7 +1727,11 @@
+ 		speculationReused = true
+ 		s.stage.speculationReused.Add(1)
+ 	}
++	var fallbackStarted time.Time
+ 	if !speculated {
++		if observation != nil {
++			fallbackStarted = time.Now()
++		}
+ 		rerankErr = s.timedRerankPoolObserved(ctx, q.Question, candidates, ranking, rerankPool)
+ 	} else if ranking != nil {
+ 		ranking.Mode = "speculative"
+@@ -1734,6 +1741,21 @@
+ 	rerankElapsed := time.Since(rerankStarted)
+ 	if speculated {
+ 		rerankElapsed = speculation.elapsed
++	}
++	var applyObservedEnd, fallbackObservedEnd time.Time
++	if observation != nil {
++		if speculated {
++			if ranking.Caller.Observed {
++				applyObservedEnd = applyStarted.Add(time.Duration(ranking.Caller.NS))
++			}
++		} else {
++			applyObservedEnd = fallbackStarted
++			fallbackObservedEnd = rerankStarted.Add(rerankElapsed)
++		}
++	}
++	semanticRecordRerankSpeculation(observation, speculation, applyStarted, applyObservedEnd)
++	if !speculated {
++		semanticRecordRerankFallback(observation, ranking, fallbackStarted, fallbackObservedEnd)
+ 	}
+ 	if err := rerankErr; err != nil {
+ 		semanticObserveTerminal(observation, ctx, "rerank", ranking, err)
+@@ -2570,6 +2592,10 @@
+ 	if len(candidates) == 0 {
+ 		return nil
+ 	}
++	rpcObservation := semanticBeginRerankRPC(ctx)
++	if rpcObservation != nil {
++		defer semanticFinishRerankRPC(rpcObservation)
++	}
+ 	docs := make([]string, len(candidates))
+ 	for i, c := range candidates {
+ 		docs[i] = c.entry.Question + "\n" + c.entry.Evidence
+@@ -2580,21 +2606,27 @@
+ 	body, _ := json.Marshal(map[string]any{"model": service.Model, "query": query, "documents": docs, "texts": docs})
+ 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, service.Endpoint, bytes.NewReader(body))
+ 	if err != nil {
++		semanticRerankRPCStatus(rpcObservation, "build_error", err)
+ 		return err
+ 	}
+ 	req.Header.Set("Content-Type", "application/json")
+ 	if service.APIKey != "" {
+ 		req.Header.Set("Authorization", "Bearer "+service.APIKey)
+ 	}
++	semanticRerankRPCPoint(rpcObservation, "build_end")
+ 	finishObservation := semanticObserveRPC(ctx)
+ 	defer finishObservation()
+ 	semanticRecordRPC(ctx, semanticRPCRerank)
++	semanticRerankRPCPoint(rpcObservation, "do_enter")
+ 	resp, err := doSemanticHTTP(client, req)
+ 	if err != nil {
++		semanticRerankRPCStatus(rpcObservation, "do_error", err)
+ 		return err
+ 	}
++	semanticRerankRPCPoint(rpcObservation, "headers_return")
+ 	defer resp.Body.Close()
+ 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
++		semanticRerankRPCStatus(rpcObservation, "http_error", nil)
+ 		return fmt.Errorf("reranker HTTP %d", resp.StatusCode)
+ 	}
+ 	var decoded struct {
+@@ -2607,21 +2639,30 @@
+ 			Score float64 `json:"score"`
+ 		} `json:"data"`
+ 	}
++	semanticRerankRPCPoint(rpcObservation, "read_begin")
+ 	raw, err := readSemanticResponse(resp, service.MaxResponseBytes)
++	semanticRerankRPCPoint(rpcObservation, "read_end")
+ 	if err != nil {
++		semanticRerankRPCStatus(rpcObservation, "read_error", err)
+ 		return err
+ 	}
+ 	var tei []struct {
+ 		Index int     `json:"index"`
+ 		Score float64 `json:"score"`
+ 	}
++	semanticRerankRPCPoint(rpcObservation, "decode_begin")
+ 	if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("[")) {
+ 		if err := json.Unmarshal(raw, &tei); err != nil {
++			semanticRerankRPCPoint(rpcObservation, "decode_end")
++			semanticRerankRPCStatus(rpcObservation, "decode_error", err)
+ 			return err
+ 		}
+ 	} else if err := json.Unmarshal(raw, &decoded); err != nil {
++		semanticRerankRPCPoint(rpcObservation, "decode_end")
++		semanticRerankRPCStatus(rpcObservation, "decode_error", err)
+ 		return err
+ 	}
++	semanticRerankRPCPoint(rpcObservation, "decode_end")
+ 	seen := 0
+ 	assign := func(index int, logit float64) {
+ 		if index < 0 || index >= len(candidates) {
+@@ -2641,11 +2682,13 @@
+ 		assign(r.Index, r.Score)
+ 	}
+ 	if seen == 0 {
++		semanticRerankRPCStatus(rpcObservation, "no_scores", nil)
+ 		return errors.New("reranker 未返回候选分数")
+ 	}
+ 	// A candidate the service did not score keeps rerank == 0, which ranks it
+ 	// last and fails the absolute gate; a partial response never promotes an
+ 	// unscored candidate.
++	semanticRerankRPCStatus(rpcObservation, "completed", nil)
+ 	return nil
+ }
+
+--- a/internal/cache/semantic_observation.go
++++ b/internal/cache/semantic_observation.go
+@@ -48,6 +48,7 @@
+ 	RPCStarted   bool                     `json:"-"`
+ 	RPCCompleted bool                     `json:"-"`
+ 	RPCObserved  bool                     `json:"-"`
++	rerank       *semanticRerankWorkerFacts
+ }
+
+ func (d SemanticDependencyObservation) MarshalJSON() ([]byte, error) {
+@@ -64,15 +65,16 @@
+ }
+
+ type SemanticObservation struct {
+-	Version      int                           `json:"v"`
+-	Reuse        *SemanticReuseObservation      `json:"reuse,omitempty"`
+-	Admission    SemanticAdmissionObservation  `json:"admission"`
+-	Embedding    SemanticDependencyObservation `json:"embedding"`
+-	Vector       SemanticDependencyObservation `json:"vector"`
+-	Rerank       SemanticDependencyObservation `json:"rerank"`
+-	Workflow     SemanticWorkflowObservation   `json:"workflow"`
+-	WorkflowPool SemanticPoolObservation       `json:"workflow_pool"`
+-	RerankPool   SemanticPoolObservation       `json:"rerank_pool"`
++	Version         int                           `json:"v"`
++	Reuse           *SemanticReuseObservation     `json:"reuse,omitempty"`
++	RerankExecution *SemanticRerankObservation    `json:"rerank_execution,omitempty"`
++	Admission       SemanticAdmissionObservation  `json:"admission"`
++	Embedding       SemanticDependencyObservation `json:"embedding"`
++	Vector          SemanticDependencyObservation `json:"vector"`
++	Rerank          SemanticDependencyObservation `json:"rerank"`
++	Workflow        SemanticWorkflowObservation   `json:"workflow"`
++	WorkflowPool    SemanticPoolObservation       `json:"workflow_pool"`
++	RerankPool      SemanticPoolObservation       `json:"rerank_pool"`
+ }
+
+ type SemanticWorkflowObservation struct {
+@@ -160,8 +162,9 @@
+ 		GateWait, Work, Remaining             SemanticObservedDuration
+ 		RPCStarted, RPCCompleted, RPCObserved bool
+ 	}
+-	pool SemanticPoolObservation
+-	slot *semanticSlotCounter
++	pool   SemanticPoolObservation
++	slot   *semanticSlotCounter
++	rerank *semanticRerankWorkerFacts
+ }
+
+ type semanticWorkObservationKey struct{}
+@@ -190,6 +193,7 @@
+ 	if o != nil && w != nil {
+ 		o.Gate, o.GateWait, o.Work, o.Remaining = w.phase.Gate, w.phase.GateWait, w.phase.Work, w.phase.Remaining
+ 		o.RPCStarted, o.RPCCompleted, o.RPCObserved = w.phase.RPCStarted, w.phase.RPCCompleted, w.phase.RPCObserved
++		o.rerank = semanticCloneRerankFacts(w.rerank)
+ 		if len(pool) > 0 && pool[0] != nil {
+ 			*pool[0] = w.pool
+ 		}
+--- a/internal/cache/semantic_observation_test.go
++++ b/internal/cache/semantic_observation_test.go
+@@ -12,8 +12,8 @@
+ )
+
+ func TestSemanticObservationBoundedJSONAndMissing(t *testing.T) {
+-	if size := unsafe.Sizeof(SemanticObservation{}); size > 512 {
+-		t.Fatalf("snapshot bytes=%d >512", size)
++	if size := unsafe.Sizeof(SemanticObservation{}); size > 544 {
++		t.Fatalf("snapshot bytes=%d >544", size)
+ 	}
+ 	if size := unsafe.Sizeof(semanticWorkObservation{}); size > 128 {
+ 		t.Fatalf("worker facts bytes=%d >128", size)
+--- a/internal/cache/semantic_rerank_memo.go
++++ b/internal/cache/semantic_rerank_memo.go
+@@ -74,7 +74,7 @@
+ 			observation.Mode = "direct"
+ 		}
+ 		var worker *semanticWorkObservation
+-		ctx, worker = semanticObserveWork(ctx, observation != nil)
++		ctx, worker = semanticObserveRerankWork(ctx, observation != nil)
+ 		defer semanticCopyWork(observation, worker, pool)
+ 		return admittedSemanticRerank(ctx, opts, query, candidates, admission...)
+ 	}
+@@ -95,6 +95,7 @@
+ 			m.mu.Unlock()
+ 			if observation != nil {
+ 				observation.Mode, observation.RPCObserved = "memo", true
++				observation.rerank = &semanticRerankWorkerFacts{}
+ 			}
+ 			return nil
+ 		}
+@@ -112,7 +113,7 @@
+ 			observation.Mode = "direct"
+ 		}
+ 		var worker *semanticWorkObservation
+-		ctx, worker = semanticObserveWork(ctx, observation != nil)
++		ctx, worker = semanticObserveRerankWork(ctx, observation != nil)
+ 		defer semanticCopyWork(observation, worker, pool)
+ 		return m.runDirect(ctx, opts, query, candidates, key, generation, admission...)
+ 	}
+@@ -123,7 +124,7 @@
+ 		var cancel context.CancelFunc
+ 		workCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), budget)
+ 		call = &semanticRerankFlight{done: make(chan struct{}), cancel: cancel, waiters: make(map[*semanticRerankWaiter]struct{})}
+-		workCtx, call.observation = semanticObserveWork(workCtx, observation != nil)
++		workCtx, call.observation = semanticObserveRerankWork(workCtx, observation != nil)
+ 		if m.flights == nil {
+ 			m.flights = make(map[[sha256.Size]byte]*semanticRerankFlight)
+ 		}
+--- /dev/null
++++ b/internal/cache/semantic_rerank_observation.go
+@@ -0,0 +1,200 @@
++package cache
++
++import (
++	"context"
++	"errors"
++	"sync/atomic"
++	"time"
++)
++
++// Private facts are written by the existing RPC owner and copied only after
++// existing completion synchronization. No caller reads a running worker.
++type semanticRerankWorkerFacts struct {
++	RPC *semanticRerankRPCFacts
++}
++
++type semanticRerankRPCFacts struct {
++	WorkerID                                        uint64
++	BuildBegin, BuildEnd, DoEnter, HeadersReturn    time.Time
++	ReadBegin, ReadEnd, DecodeBegin, DecodeEnd, End time.Time
++	Status                                          string
++}
++
++var semanticRerankObservedWorkerID atomic.Uint64
++
++type semanticRerankWorkerResult struct {
++	Begin, End time.Time
++	Elapsed    time.Duration
++	Dependency *SemanticDependencyObservation
++}
++
++// Fixed two-slot extension of the existing v1 semantic observation.
++type SemanticRerankObservation struct {
++	ClockBasis  string                        `json:"clock_basis"`
++	Speculation *SemanticRerankRunObservation `json:"speculation"`
++	Fallback    *SemanticRerankRunObservation `json:"fallback"`
++	origin      time.Time
++}
++
++type SemanticRerankRunObservation struct {
++	Invocation  uint8                          `json:"invocation"`
++	CallerBegin SemanticObservedDuration       `json:"caller_begin_elapsed_ns"`
++	CallerEnd   SemanticObservedDuration       `json:"caller_end_elapsed_ns"`
++	WorkerBegin SemanticObservedDuration       `json:"worker_begin_elapsed_ns"`
++	WorkerEnd   SemanticObservedDuration       `json:"worker_end_elapsed_ns"`
++	WorkerRun   SemanticObservedDuration       `json:"worker_run_ns"`
++	Dependency  *SemanticDependencyObservation `json:"completed_dependency"`
++	RPC         *SemanticRerankRPCObservation  `json:"rpc"`
++}
++
++type SemanticRerankRPCObservation struct {
++	WorkerID          uint64                   `json:"worker_id"`
++	BuildBegin        SemanticObservedDuration `json:"build_begin_elapsed_ns"`
++	BuildEnd          SemanticObservedDuration `json:"build_end_elapsed_ns"`
++	DoEnter           SemanticObservedDuration `json:"do_enter_elapsed_ns"`
++	HeadersReturn     SemanticObservedDuration `json:"headers_return_elapsed_ns"`
++	ReadBegin         SemanticObservedDuration `json:"read_begin_elapsed_ns"`
++	ReadEnd           SemanticObservedDuration `json:"read_end_elapsed_ns"`
++	DecodeBegin       SemanticObservedDuration `json:"decode_begin_elapsed_ns"`
++	DecodeEnd         SemanticObservedDuration `json:"decode_end_elapsed_ns"`
++	End               SemanticObservedDuration `json:"end_elapsed_ns"`
++	Status            string                   `json:"status"`
++	RequestWriteBegin SemanticObservedDuration `json:"request_write_begin_elapsed_ns"`
++	RequestWriteEnd   SemanticObservedDuration `json:"request_write_end_elapsed_ns"`
++	ServiceEnqueue    SemanticObservedDuration `json:"service_enqueue_elapsed_ns"`
++	ServiceEvalBegin  SemanticObservedDuration `json:"service_eval_begin_elapsed_ns"`
++	ServiceEvalEnd    SemanticObservedDuration `json:"service_eval_end_elapsed_ns"`
++}
++
++func newSemanticRerankObservation(observer *SemanticObserver) *SemanticRerankObservation {
++	if observer == nil {
++		return nil
++	}
++	origin, basis := observer.Origin, "handler"
++	if origin.IsZero() {
++		origin, basis = time.Now(), "lookup"
++	}
++	return &SemanticRerankObservation{ClockBasis: basis, origin: origin}
++}
++
++func semanticRerankPoint(origin, at time.Time) SemanticObservedDuration {
++	if at.IsZero() {
++		return SemanticObservedDuration{}
++	}
++	return SemanticObservedDuration{NS: at.Sub(origin).Nanoseconds(), Observed: true}
++}
++
++func semanticObserveRerankWork(ctx context.Context, enabled bool) (context.Context, *semanticWorkObservation) {
++	ctx, worker := semanticObserveWork(ctx, enabled)
++	if worker != nil {
++		worker.rerank = &semanticRerankWorkerFacts{}
++	}
++	return ctx, worker
++}
++
++func semanticCloneRerankFacts(facts *semanticRerankWorkerFacts) *semanticRerankWorkerFacts {
++	if facts == nil {
++		return nil
++	}
++	copy := *facts
++	if facts.RPC != nil {
++		rpc := *facts.RPC
++		copy.RPC = &rpc
++	}
++	return &copy
++}
++
++func semanticCompletedRerankDependency(observation *SemanticDependencyObservation) *SemanticDependencyObservation {
++	if observation == nil || observation.rerank == nil {
++		return nil
++	}
++	copy := *observation
++	copy.rerank = semanticCloneRerankFacts(observation.rerank)
++	return &copy
++}
++
++func semanticRerankRPCSnapshot(origin time.Time, dependency *SemanticDependencyObservation) *SemanticRerankRPCObservation {
++	if dependency == nil || dependency.rerank == nil || dependency.rerank.RPC == nil {
++		return nil
++	}
++	f := dependency.rerank.RPC
++	point := func(at time.Time) SemanticObservedDuration { return semanticRerankPoint(origin, at) }
++	return &SemanticRerankRPCObservation{WorkerID: f.WorkerID,
++		BuildBegin: point(f.BuildBegin), BuildEnd: point(f.BuildEnd), DoEnter: point(f.DoEnter), HeadersReturn: point(f.HeadersReturn),
++		ReadBegin: point(f.ReadBegin), ReadEnd: point(f.ReadEnd), DecodeBegin: point(f.DecodeBegin), DecodeEnd: point(f.DecodeEnd), End: point(f.End), Status: f.Status}
++}
++
++func semanticRecordRerankSpeculation(observation *SemanticObservation, speculation *semanticRerankSpeculation, callerBegin, callerEnd time.Time) {
++	if observation == nil || observation.RerankExecution == nil || speculation == nil {
++		return
++	}
++	o := observation.RerankExecution
++	run := &SemanticRerankRunObservation{Invocation: 1, CallerBegin: semanticRerankPoint(o.origin, callerBegin), CallerEnd: semanticRerankPoint(o.origin, callerEnd)}
++	if result := speculation.observation; result != nil {
++		run.WorkerBegin, run.WorkerEnd = semanticRerankPoint(o.origin, result.Begin), semanticRerankPoint(o.origin, result.End)
++		run.WorkerRun = SemanticObservedDuration{NS: result.Elapsed.Nanoseconds(), Observed: true}
++		run.Dependency = semanticCompletedRerankDependency(result.Dependency)
++		run.RPC = semanticRerankRPCSnapshot(o.origin, run.Dependency)
++	}
++	o.Speculation = run
++}
++
++func semanticRecordRerankFallback(observation *SemanticObservation, dependency *SemanticDependencyObservation, callerBegin, callerEnd time.Time) {
++	if observation == nil || observation.RerankExecution == nil {
++		return
++	}
++	o := observation.RerankExecution
++	completed := semanticCompletedRerankDependency(dependency)
++	o.Fallback = &SemanticRerankRunObservation{Invocation: 2,
++		CallerBegin: semanticRerankPoint(o.origin, callerBegin), CallerEnd: semanticRerankPoint(o.origin, callerEnd),
++		Dependency: completed, RPC: semanticRerankRPCSnapshot(o.origin, completed)}
++}
++
++func semanticBeginRerankRPC(ctx context.Context) *semanticRerankRPCFacts {
++	worker := semanticWorkObserver(ctx)
++	if worker == nil || worker.rerank == nil {
++		return nil
++	}
++	rpc := &semanticRerankRPCFacts{WorkerID: semanticRerankObservedWorkerID.Add(1), BuildBegin: time.Now(), Status: "started"}
++	worker.rerank.RPC = rpc
++	return rpc
++}
++
++func semanticRerankRPCPoint(rpc *semanticRerankRPCFacts, stage string) {
++	if rpc == nil {
++		return
++	}
++	at := time.Now()
++	switch stage {
++	case "build_end":
++		rpc.BuildEnd = at
++	case "do_enter":
++		rpc.DoEnter = at
++	case "headers_return":
++		rpc.HeadersReturn = at
++	case "read_begin":
++		rpc.ReadBegin = at
++	case "read_end":
++		rpc.ReadEnd = at
++	case "decode_begin":
++		rpc.DecodeBegin = at
++	case "decode_end":
++		rpc.DecodeEnd = at
++	}
++}
++
++func semanticRerankRPCStatus(rpc *semanticRerankRPCFacts, status string, err error) {
++	if rpc == nil {
++		return
++	}
++	if errors.Is(err, context.Canceled) {
++		status = "canceled"
++	} else if errors.Is(err, context.DeadlineExceeded) {
++		status = "deadline"
++	}
++	rpc.Status = status
++}
++
++func semanticFinishRerankRPC(rpc *semanticRerankRPCFacts) {
++	rpc.End = time.Now()
++}
+--- /dev/null
++++ b/internal/cache/semantic_rerank_observation_test.go
+@@ -0,0 +1,420 @@
++package cache
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++type round07Transport func(*http.Request) (*http.Response, error)
++
++func (f round07Transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
++
++type round07Body struct {
++	io.Reader
++	err     error
++	closed  int
++	onClose func()
++}
++
++func (b *round07Body) Read(p []byte) (int, error) {
++	if b.err != nil {
++		return 0, b.err
++	}
++	return b.Reader.Read(p)
++}
++func (b *round07Body) Close() error {
++	if b.onClose != nil {
++		b.onClose()
++	}
++	b.closed++
++	return nil
++}
++
++func TestRound07RerankHTTPBoundariesAndUnchangedScores(t *testing.T) {
++	for _, scenario := range []string{"success", "build", "headers", "status", "read", "decode", "no_scores", "cancel", "deadline"} {
++		t.Run(scenario, func(t *testing.T) {
++			ctx, worker := semanticObserveRerankWork(context.Background(), true)
++			calls := 0
++			body := &round07Body{Reader: strings.NewReader(`{"results":[{"index":0,"relevance_score":2},{"index":1,"relevance_score":-1}]}`)}
++			body.onClose = func() {
++				if !worker.rerank.RPC.End.IsZero() || worker.phase.RPCCompleted {
++					t.Error("existing close/observer defer order changed")
++				}
++			}
++			if scenario == "read" {
++				body.err = errors.New("private read failure")
++			}
++			if scenario == "decode" {
++				body.Reader = strings.NewReader(`{`)
++			}
++			if scenario == "no_scores" {
++				body.Reader = strings.NewReader(`{"results":[]}`)
++			}
++			status := http.StatusOK
++			if scenario == "status" {
++				status = http.StatusServiceUnavailable
++			}
++			client := &http.Client{Transport: round07Transport(func(r *http.Request) (*http.Response, error) {
++				calls++
++				var input struct {
++					Query            string
++					Documents, Texts []string
++				}
++				if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Query != "query" || len(input.Documents) != 2 || input.Documents[0] != "one\nevidence" || input.Documents[1] != "two\nsecond" || len(input.Texts) != 2 || input.Texts[0] != input.Documents[0] || input.Texts[1] != input.Documents[1] {
++					t.Fatal("model input changed", err)
++				}
++				if scenario == "headers" {
++					return nil, errors.New("private transport failure")
++				}
++				if scenario == "cancel" {
++					return nil, context.Canceled
++				}
++				if scenario == "deadline" {
++					return nil, context.DeadlineExceeded
++				}
++				return &http.Response{StatusCode: status, Header: make(http.Header), Body: body, Request: r}, nil
++			})}
++			endpoint := "http://example.invalid/rerank"
++			if scenario == "build" {
++				endpoint = "://invalid"
++			}
++			candidates := []semanticCandidate{{entry: semanticEntry{Question: "one", Evidence: "evidence"}}, {entry: semanticEntry{Question: "two", Evidence: "second"}}}
++			err := rerankWithClient(ctx, SemanticServiceOptions{Endpoint: endpoint, MaxResponseBytes: 4096}, "query", candidates, client)
++			f := worker.rerank.RPC
++			if f == nil || f.BuildBegin.IsZero() || f.End.IsZero() || f.End.Before(f.BuildBegin) {
++				t.Fatal("missing terminal facts")
++			}
++			wantCalls := 1
++			if scenario == "build" {
++				wantCalls = 0
++			}
++			if calls != wantCalls {
++				t.Fatal("unexpected RPC count", calls)
++			}
++			if scenario == "success" {
++				if err != nil || candidates[0].logit != 2 || candidates[0].rerank != rerankProbability(2) || candidates[1].logit != -1 || candidates[1].rerank != rerankProbability(-1) {
++					t.Fatal("score changed", err)
++				}
++			} else if err == nil {
++				t.Fatal("expected original failure")
++			}
++			want := map[string]string{"success": "completed", "build": "build_error", "headers": "do_error", "status": "http_error", "read": "read_error", "decode": "decode_error", "no_scores": "no_scores", "cancel": "canceled", "deadline": "deadline"}[scenario]
++			if f.Status != want {
++				t.Fatalf("status=%s want=%s", f.Status, want)
++			}
++			gotHeaders := scenario != "headers" && scenario != "build" && scenario != "cancel" && scenario != "deadline"
++			if f.HeadersReturn.IsZero() == gotHeaders {
++				t.Fatal("headers boundary fabricated/missing")
++			}
++			gotRead := gotHeaders && scenario != "status"
++			if f.ReadBegin.IsZero() == gotRead || f.ReadEnd.IsZero() == gotRead {
++				t.Fatal("read boundary fabricated/missing")
++			}
++			gotDecode := gotRead && scenario != "read"
++			if f.DecodeBegin.IsZero() == gotDecode || f.DecodeEnd.IsZero() == gotDecode {
++				t.Fatal("decode boundary fabricated/missing")
++			}
++			points := []time.Time{f.BuildBegin, f.BuildEnd, f.DoEnter, f.HeadersReturn, f.ReadBegin, f.ReadEnd, f.DecodeBegin, f.DecodeEnd, f.End}
++			var previous time.Time
++			for _, at := range points {
++				if at.IsZero() {
++					continue
++				}
++				if !previous.IsZero() && at.Before(previous) {
++					t.Fatal("boundary order")
++				}
++				previous = at
++			}
++			if gotHeaders && body.closed != 1 {
++				t.Fatal("body close count changed", body.closed)
++			}
++			if !gotHeaders && body.closed != 0 {
++				t.Fatal("unreturned body closed")
++			}
++			// Close ran before terminal capture; request_write/service fields are null.
++			dependency := &SemanticDependencyObservation{}
++			semanticCopyWork(dependency, worker)
++			rpc := semanticRerankRPCSnapshot(time.Now(), dependency)
++			encoded, _ := json.Marshal(rpc)
++			for _, forbidden := range []string{"private", "example.invalid", "evidence", "query"} {
++				if strings.Contains(string(encoded), forbidden) {
++					t.Fatal("content leaked", forbidden)
++				}
++			}
++			if rpc.RequestWriteBegin.Observed || rpc.ServiceEnqueue.Observed || rpc.ServiceEvalEnd.Observed {
++				t.Fatal("unobserved service facts fabricated")
++			}
++		})
++	}
++}
++
++func TestRound07ActualSpeculativeOwnerPublishesCopy(t *testing.T) {
++	var calls atomic.Int32
++	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		calls.Add(1)
++		_, _ = io.WriteString(w, `{"results":[{"index":0,"relevance_score":2}]}`)
++	}))
++	defer server.Close()
++	cache := speculativeTestCache(server)
++	entry := speculativeTestEntry()
++	speculation := cache.speculateRerankBatchObserved(context.Background(), "query", []semanticEntry{entry}, true)
++	candidates := []semanticCandidate{{entry: entry}}
++	begin := time.Now()
++	used, err := speculation.apply(context.Background(), candidates)
++	if !used || err != nil || calls.Load() != 1 || candidates[0].logit != 2 {
++		t.Fatal("original speculative result changed", err)
++	}
++	o := &SemanticObservation{RerankExecution: newSemanticRerankObservation(&SemanticObserver{Origin: begin})}
++	semanticRecordRerankSpeculation(o, speculation, begin, time.Now())
++	run := o.RerankExecution.Speculation
++	if run == nil || run.Dependency == nil || run.RPC == nil || !run.WorkerBegin.Observed || !run.WorkerEnd.Observed || !run.WorkerRun.Observed || run.RPC.Status != "completed" {
++		t.Fatal("missing actual owner completion")
++	}
++	if run.Dependency.Caller.Observed {
++		t.Fatal("runObserved did not measure Caller")
++	}
++	workerID := run.RPC.WorkerID
++	speculation.observation.Dependency.rerank.RPC.WorkerID = 999
++	speculation.observation.Dependency.Status = "changed"
++	if run.RPC.WorkerID != workerID || run.Dependency.Status == "changed" || run.Dependency.rerank.RPC.WorkerID != workerID {
++		t.Fatal("published result alias")
++	}
++	if run.CallerBegin.NS < 0 || run.WorkerBegin.NS > run.WorkerEnd.NS {
++		t.Fatal("bad same-origin boundaries")
++	}
++	if run.WorkerEnd.NS-run.WorkerBegin.NS != run.WorkerRun.NS {
++		t.Fatalf("worker end must reuse original elapsed sample: begin_ns=%d end_ns=%d difference_ns=%d worker_run_ns=%d published_elapsed_ns=%d legacy_apply_elapsed_ns=%d published_span_ns=%d clock_basis=%s", run.WorkerBegin.NS, run.WorkerEnd.NS, run.WorkerEnd.NS-run.WorkerBegin.NS, run.WorkerRun.NS, speculation.observation.Elapsed.Nanoseconds(), speculation.elapsed.Nanoseconds(), speculation.observation.End.Sub(speculation.observation.Begin).Nanoseconds(), o.RerankExecution.ClockBasis)
++	}
++}
++
++func TestRound07PublishedWorkerElapsedIndependentOfApplyFallback(t *testing.T) {
++	// Independent integer oracle spans a second boundary and includes an actual
++	// observed zero. No RPC, sleep, tolerance or timing-resolution assumption.
++	origin := time.Unix(100, 0)
++	workerBegin := origin.Add(time.Second - time.Nanosecond)
++	for _, published := range []time.Duration{0, time.Nanosecond, time.Millisecond + time.Nanosecond} {
++		result := &semanticRerankWorkerResult{Begin: workerBegin, End: workerBegin.Add(published), Elapsed: published}
++		s := &semanticRerankSpeculation{elapsed: 123 * time.Millisecond, observation: result}
++		o := &SemanticObservation{RerankExecution: newSemanticRerankObservation(&SemanticObserver{Origin: origin})}
++		semanticRecordRerankSpeculation(o, s, origin, origin)
++		run := o.RerankExecution.Speculation
++		if !run.WorkerRun.Observed || run.WorkerRun.NS != published.Nanoseconds() || run.WorkerEnd.NS-run.WorkerBegin.NS != published.Nanoseconds() {
++			t.Fatalf("immutable sample mismatch: published_ns=%d legacy_ns=%d begin_ns=%d end_ns=%d worker_run_ns=%d observed=%t", published.Nanoseconds(), s.elapsed.Nanoseconds(), run.WorkerBegin.NS, run.WorkerEnd.NS, run.WorkerRun.NS, run.WorkerRun.Observed)
++		}
++	}
++	// Exercise the unchanged apply zero-sentinel path with an already-ready
++	// result. An epoch start makes fallback positive without a sleep/retry.
++	entry := speculativeTestEntry()
++	ready := make(chan semanticSpeculativeScore, 1)
++	ready <- semanticSpeculativeScore{elapsed: 0, logit: 2, rerank: rerankProbability(2), observation: &semanticRerankWorkerResult{Begin: workerBegin, End: workerBegin, Elapsed: 0}}
++	s := &semanticRerankSpeculation{entry: entry, result: ready, stop: func() {}, started: time.Unix(0, 0)}
++	candidates := []semanticCandidate{{entry: entry}}
++	used, err := s.apply(context.Background(), candidates)
++	if !used || err != nil || candidates[0].logit != 2 || s.elapsed <= 0 || len(ready) != 0 {
++		t.Fatalf("original apply behavior changed: used=%t err=%v legacy_ns=%d pending=%d logit=%v", used, err, s.elapsed.Nanoseconds(), len(ready), candidates[0].logit)
++	}
++	o := &SemanticObservation{RerankExecution: newSemanticRerankObservation(&SemanticObserver{Origin: origin})}
++	semanticRecordRerankSpeculation(o, s, origin, origin)
++	run := o.RerankExecution.Speculation
++	if !run.WorkerRun.Observed || run.WorkerRun.NS != 0 || run.WorkerEnd.NS-run.WorkerBegin.NS != 0 {
++		t.Fatalf("observed zero replaced by apply fallback: begin_ns=%d end_ns=%d worker_run_ns=%d legacy_ns=%d", run.WorkerBegin.NS, run.WorkerEnd.NS, run.WorkerRun.NS, s.elapsed.Nanoseconds())
++	}
++}
++
++func TestRound07SpeculationMismatchCancelAndUnfinishedStayNull(t *testing.T) {
++	for _, scenario := range []string{"mismatch_ready", "cancel_ready", "cancel_unfinished"} {
++		t.Run(scenario, func(t *testing.T) {
++			entry := speculativeTestEntry()
++			result := make(chan semanticSpeculativeScore, 1)
++			if scenario != "cancel_unfinished" {
++				result <- semanticSpeculativeScore{elapsed: time.Millisecond, observation: &semanticRerankWorkerResult{Begin: time.Now(), End: time.Now()}}
++			}
++			s := &semanticRerankSpeculation{entry: entry, result: result, stop: func() {}, started: time.Now()}
++			candidate := entry
++			ctx := context.Background()
++			if scenario == "mismatch_ready" {
++				candidate.ID = "different"
++			} else {
++				var cancel context.CancelFunc
++				ctx, cancel = context.WithCancel(ctx)
++				cancel()
++			}
++			used, err := s.apply(ctx, []semanticCandidate{{entry: candidate}})
++			if scenario == "mismatch_ready" && (used || err != nil) {
++				t.Fatal("mismatch selection changed")
++			}
++			if scenario != "mismatch_ready" && (!used || !errors.Is(err, context.Canceled)) {
++				t.Fatal("cancel selection changed", err)
++			}
++			o := &SemanticObservation{RerankExecution: newSemanticRerankObservation(&SemanticObserver{})}
++			semanticRecordRerankSpeculation(o, s, time.Now(), time.Time{})
++			run := o.RerankExecution.Speculation
++			if run.Dependency != nil || run.RPC != nil || run.WorkerBegin.Observed || run.WorkerRun.Observed || run.CallerEnd.Observed {
++				t.Fatal("peeked unreceived worker or fabricated caller end")
++			}
++			want := 1
++			if scenario == "cancel_unfinished" {
++				want = 0
++			}
++			if len(result) != want {
++				t.Fatal("added result receive")
++			}
++		})
++	}
++}
++
++func TestRound07CallerBoundariesExcludeFallbackAndCopy(t *testing.T) {
++	for _, scenario := range []string{"mismatch", "busy"} {
++		t.Run(scenario, func(t *testing.T) {
++			entry := speculativeTestEntry()
++			ready := make(chan semanticSpeculativeScore, 1)
++			ready <- semanticSpeculativeScore{err: errSemanticDependencyBusy, elapsed: time.Millisecond}
++			s := &semanticRerankSpeculation{entry: entry, result: ready, stop: func() {}, started: time.Now()}
++			candidate := entry
++			if scenario == "mismatch" {
++				candidate.ID = "different"
++			}
++			used, err := s.apply(context.Background(), []semanticCandidate{{entry: candidate}})
++			if used || err != nil {
++				t.Fatal("original fallback selection changed", err)
++			}
++			// Fixed past points make any timestamp sampled during snapshot copying
++			// fail deterministically, without sleeps or a second result read.
++			origin := time.Unix(100, 0)
++			applyBegin := origin.Add(time.Millisecond)
++			fallbackBegin := origin.Add(2 * time.Millisecond)
++			fallbackEnd := origin.Add(12 * time.Millisecond)
++			o := &SemanticObservation{RerankExecution: newSemanticRerankObservation(&SemanticObserver{Origin: origin})}
++			dependency := &SemanticDependencyObservation{Mode: "direct", Status: "completed", rerank: &semanticRerankWorkerFacts{RPC: &semanticRerankRPCFacts{WorkerID: 7, End: fallbackEnd}}}
++			semanticRecordRerankSpeculation(o, s, applyBegin, fallbackBegin)
++			semanticRecordRerankFallback(o, dependency, fallbackBegin, fallbackEnd)
++			spec, fallback := o.RerankExecution.Speculation, o.RerankExecution.Fallback
++			if spec.CallerBegin.NS != int64(time.Millisecond) || spec.CallerEnd.NS != int64(2*time.Millisecond) || fallback.CallerBegin.NS != spec.CallerEnd.NS || fallback.CallerEnd.NS != int64(12*time.Millisecond) {
++				t.Fatal("caller window included fallback/copy")
++			}
++			if !spec.CallerEnd.Observed || !fallback.CallerEnd.Observed || spec.CallerEnd.NS >= fallback.CallerEnd.NS {
++				t.Fatal("missing or overlapping fallback boundary")
++			}
++			wantRemaining := 0
++			if scenario == "mismatch" {
++				wantRemaining = 1
++			}
++			if len(ready) != wantRemaining {
++				t.Fatal("snapshot added a receive")
++			}
++		})
++	}
++}
++
++func TestRound07BusyFallbackKeepsTwoSlots(t *testing.T) {
++	entry := speculativeTestEntry()
++	ready := make(chan semanticSpeculativeScore, 1)
++	ready <- semanticSpeculativeScore{err: errSemanticDependencyBusy, elapsed: time.Millisecond,
++		observation: &semanticRerankWorkerResult{Begin: time.Now(), End: time.Now(), Dependency: &SemanticDependencyObservation{Mode: "direct", Status: "failed", rerank: &semanticRerankWorkerFacts{}}}}
++	s := &semanticRerankSpeculation{entry: entry, result: ready, stop: func() {}, started: time.Now()}
++	used, err := s.apply(context.Background(), []semanticCandidate{{entry: entry}})
++	if used || err != nil {
++		t.Fatal("busy no longer falls back")
++	}
++	o := &SemanticObservation{RerankExecution: newSemanticRerankObservation(&SemanticObserver{})}
++	semanticRecordRerankSpeculation(o, s, time.Now(), time.Time{})
++	ctx, worker := semanticObserveRerankWork(context.Background(), true)
++	calls := 0
++	client := &http.Client{Transport: round07Transport(func(r *http.Request) (*http.Response, error) {
++		calls++
++		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"results":[{"index":0,"relevance_score":2}]}`)), Header: make(http.Header)}, nil
++	})}
++	candidates := []semanticCandidate{{entry: entry}}
++	if err := rerankWithClient(ctx, SemanticServiceOptions{Endpoint: "http://example.invalid", MaxResponseBytes: 4096}, "query", candidates, client); err != nil {
++		t.Fatal(err)
++	}
++	dependency := &SemanticDependencyObservation{}
++	semanticCopyWork(dependency, worker)
++	semanticRecordRerankFallback(o, dependency, time.Now(), time.Time{})
++	if o.RerankExecution.Speculation.Invocation != 1 || o.RerankExecution.Fallback.Invocation != 2 || o.RerankExecution.Speculation.RPC != nil || o.RerankExecution.Fallback.RPC == nil || len(ready) != 0 || calls != 1 {
++		t.Fatal("speculation/fallback confused")
++	}
++}
++
++func TestRound07SharedOrUnobservedWorkerSnapshot(t *testing.T) {
++	for _, observed := range []bool{true, false} {
++		m := &semanticRerankMemo{}
++		candidates := []semanticCandidate{{entry: semanticEntry{Question: "question"}}}
++		opts := SemanticOptions{TTL: time.Minute, QueryBudget: time.Second, ProfileQueueCapacity: 8}
++		key := semanticRerankMemoKey(opts.Reranker, "query", candidates)
++		call := &semanticRerankFlight{done: make(chan struct{}), cancel: func() {}, waiters: make(map[*semanticRerankWaiter]struct{}), scores: []semanticRerankMemoScore{{logit: 2, rerank: rerankProbability(2)}}}
++		if observed {
++			call.observation = &semanticWorkObservation{rerank: &semanticRerankWorkerFacts{RPC: &semanticRerankRPCFacts{WorkerID: 7, Status: "completed"}}}
++		}
++		close(call.done)
++		m.flights = map[[32]byte]*semanticRerankFlight{key: call}
++		o := &SemanticDependencyObservation{}
++		if err := m.runPoolObserved(context.Background(), opts, "query", candidates, o, nil); err != nil {
++			t.Fatal(err)
++		}
++		if o.Mode != "join" || candidates[0].logit != 2 {
++			t.Fatal("shared result changed")
++		}
++		copy := semanticCompletedRerankDependency(o)
++		if (copy != nil) != observed {
++			t.Fatal("unobserved worker fabricated")
++		}
++		if observed {
++			call.observation.rerank.RPC.WorkerID = 99
++			if copy.rerank.RPC.WorkerID != 7 {
++				t.Fatal("shared snapshot alias")
++			}
++		}
++	}
++}
++
++func TestRound07DefaultOFFAndFixedMissingShape(t *testing.T) {
++	before := semanticRerankObservedWorkerID.Load()
++	ctx, worker := semanticObserveRerankWork(context.Background(), false)
++	if worker != nil || semanticBeginRerankRPC(ctx) != nil || newSemanticRerankObservation(nil) != nil || semanticRerankObservedWorkerID.Load() != before {
++		t.Fatal("OFF allocated diagnostic identity")
++	}
++	client := &http.Client{Transport: round07Transport(func(r *http.Request) (*http.Response, error) {
++		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"results":[{"index":0,"relevance_score":2}]}`)), Header: make(http.Header)}, nil
++	})}
++	if err := rerankWithClient(ctx, SemanticServiceOptions{Endpoint: "http://example.invalid", MaxResponseBytes: 4096}, "query", []semanticCandidate{{}}, client); err != nil || semanticRerankObservedWorkerID.Load() != before {
++		t.Fatal("OFF actual RPC created diagnostic identity", err)
++	}
++	semanticRecordRerankSpeculation(nil, nil, time.Time{}, time.Time{})
++	semanticRecordRerankFallback(nil, nil, time.Time{}, time.Time{})
++	encoded, err := json.Marshal(&SemanticObservation{Version: 1})
++	if err != nil || strings.Contains(string(encoded), "rerank_execution") {
++		t.Fatal("OFF extension emitted")
++	}
++	o := newSemanticRerankObservation(&SemanticObserver{})
++	encoded, _ = json.Marshal(o)
++	if !strings.Contains(string(encoded), `"speculation":null`) || !strings.Contains(string(encoded), `"fallback":null`) {
++		t.Fatal("missing slots not null")
++	}
++	if semanticRerankPoint(time.Now(), time.Time{}).Observed {
++		t.Fatal("zero time fabricated")
++	}
++	if n := testing.AllocsPerRun(10, func() { semanticBeginRerankRPC(context.Background()) }); n != 0 {
++		t.Fatal("OFF diagnostic allocation", n)
++	}
++}
++
++func TestRound07RerankFixedMaximumJSON(t *testing.T) {
++	d := SemanticObservedDuration{NS: 9223372036854775807, Observed: true}
++	rpc := &SemanticRerankRPCObservation{WorkerID: ^uint64(0), BuildBegin: d, BuildEnd: d, DoEnter: d, HeadersReturn: d, ReadBegin: d, ReadEnd: d, DecodeBegin: d, DecodeEnd: d, End: d, Status: "decode_error"}
++	dependency := &SemanticDependencyObservation{Mode: "refresh_retry", Status: "completed", Gate: "continuation_waiting", Caller: d, GateWait: d, SharedWait: d, Work: d, Remaining: d, RPCObserved: true, RPCStarted: true, RPCCompleted: true}
++	run := &SemanticRerankRunObservation{Invocation: 2, CallerBegin: d, CallerEnd: d, WorkerBegin: d, WorkerEnd: d, WorkerRun: d, Dependency: dependency, RPC: rpc}
++	o := &SemanticObservation{Version: 1, Embedding: *dependency, Vector: *dependency, Rerank: *dependency, RerankExecution: &SemanticRerankObservation{ClockBasis: "handler", Speculation: run, Fallback: run}}
++	encoded, err := json.Marshal(o)
++	if err != nil || len(encoded) > 8192 {
++		t.Fatal("fixed observation JSON bound", len(encoded), err)
++	}
++}
+--- a/internal/cache/semantic_speculation.go
++++ b/internal/cache/semantic_speculation.go
+@@ -15,15 +15,17 @@
+ 	result  <-chan semanticSpeculativeScore
+ 	started time.Time
+ 	// elapsed is published only by apply on the lookup goroutine.
+-	elapsed time.Duration
++	elapsed     time.Duration
++	observation *semanticRerankWorkerResult
+ }
+
+ type semanticSpeculativeScore struct {
+-	logit   float64
+-	rerank  float64
+-	err     error
+-	elapsed time.Duration
+-	scores  []semanticRerankMemoScore
++	logit       float64
++	rerank      float64
++	err         error
++	elapsed     time.Duration
++	scores      []semanticRerankMemoScore
++	observation *semanticRerankWorkerResult
+ }
+
+ func (s *semanticCache) speculateRerank(ctx context.Context, query string, entry semanticEntry) *semanticRerankSpeculation {
+@@ -72,7 +74,11 @@
+ 		for i, candidate := range candidates {
+ 			scores[i] = semanticRerankMemoScore{logit: candidate.logit, rerank: candidate.rerank}
+ 		}
+-		result <- semanticSpeculativeScore{logit: candidates[0].logit, rerank: candidates[0].rerank, scores: scores, err: err, elapsed: time.Since(started)}
++		published := semanticSpeculativeScore{logit: candidates[0].logit, rerank: candidates[0].rerank, scores: scores, err: err, elapsed: time.Since(started)}
++		if observed {
++			published.observation = &semanticRerankWorkerResult{Begin: started, End: started.Add(published.elapsed), Elapsed: published.elapsed, Dependency: semanticCompletedRerankDependency(observation)}
++		}
++		result <- published
+ 	}()
+ 	return speculation
+ }
+@@ -112,6 +118,7 @@
+ 	select {
+ 	case result := <-s.result:
+ 		s.elapsed = result.elapsed
++		s.observation = result.observation
+ 		if err := ctx.Err(); err != nil {
+ 			return true, err
+ 		}

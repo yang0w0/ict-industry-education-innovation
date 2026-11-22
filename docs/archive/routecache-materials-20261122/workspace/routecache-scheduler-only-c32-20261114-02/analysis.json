@@ -1,0 +1,160 @@
+{
+  "status": "PASS_OFFLINE_SCHEDULER_ONLY_ANALYSIS",
+  "groups": {
+    "D": {
+      "arms": [
+        "D0",
+        "D1"
+      ],
+      "n": 960,
+      "TTFT_ms": {
+        "n": 960,
+        "mean": 97.26719354166667,
+        "p50": 89.72980000000001,
+        "p95": 137.37411999999992,
+        "p99": 317.27815499999963,
+        "max": 364.452
+      },
+      "TPOT_ms": {
+        "n": 960,
+        "mean": 32.27736116059711,
+        "p50": 32.26870905511811,
+        "p95": 32.65520291338583,
+        "p99": 32.781744566929135,
+        "max": 32.909418110236224
+      },
+      "RPS": 7.603738722211953,
+      "receive_seconds": 126.2536806,
+      "origins": {
+        "mock-3": 240,
+        "mock-4": 240,
+        "mock-1": 240,
+        "mock-2": 240
+      }
+    },
+    "R": {
+      "arms": [
+        "R1",
+        "R2"
+      ],
+      "n": 960,
+      "TTFT_ms": {
+        "n": 960,
+        "mean": 97.37140604166666,
+        "p50": 87.7209,
+        "p95": 148.59759000000003,
+        "p99": 316.63641599999966,
+        "max": 357.5726
+      },
+      "TPOT_ms": {
+        "n": 960,
+        "mean": 32.385156179461944,
+        "p50": 32.39872007874016,
+        "p95": 32.75995448818898,
+        "p99": 32.8768186535433,
+        "max": 32.93973464566929
+      },
+      "RPS": 7.573272936229224,
+      "receive_seconds": 126.7615743,
+      "origins": {
+        "mock-4": 240,
+        "mock-3": 240,
+        "mock-1": 240,
+        "mock-2": 240
+      }
+    },
+    "S": {
+      "arms": [
+        "S1",
+        "S2"
+      ],
+      "n": 960,
+      "TTFT_ms": {
+        "n": 960,
+        "mean": 96.74241614583333,
+        "p50": 86.99685,
+        "p95": 154.170185,
+        "p99": 317.7809079999998,
+        "max": 384.2701
+      },
+      "TPOT_ms": {
+        "n": 960,
+        "mean": 32.35335116715879,
+        "p50": 32.33243700787402,
+        "p95": 32.77583354330709,
+        "p99": 33.72329036220472,
+        "max": 33.92008031496063
+      },
+      "RPS": 7.5653930112128736,
+      "receive_seconds": 126.893606,
+      "origins": {
+        "mock-2": 239,
+        "mock-1": 240,
+        "mock-3": 241,
+        "mock-4": 240
+      }
+    }
+  },
+  "scheduler_vs_round_robin": {
+    "TTFT_mean_reduction_pct": 0.6459698194808627,
+    "TTFT_P99_reduction_pct": -0.36145305535548733,
+    "TPOT_mean_reduction_pct": 0.098208611769246,
+    "RPS_gain_pct": -0.1040491354623474
+  },
+  "scheduler_vs_direct": {
+    "TTFT_mean_reduction_pct": 0.5395214735053888,
+    "TTFT_P99_reduction_pct": -0.15845812013126626,
+    "TPOT_mean_reduction_pct": -0.23542818814583644,
+    "RPS_gain_pct": -0.504300744672681
+  },
+  "pairs": [
+    {
+      "baseline": "R1",
+      "candidate": "S1",
+      "comparison": {
+        "TTFT_mean_reduction_pct": -3.155650356913031,
+        "TTFT_P99_reduction_pct": 0.758589442803792,
+        "TPOT_mean_reduction_pct": 0.019499779898712877,
+        "RPS_gain_pct": -0.33145792907771643
+      }
+    },
+    {
+      "baseline": "R2",
+      "candidate": "S2",
+      "comparison": {
+        "TTFT_mean_reduction_pct": 4.221772311829652,
+        "TTFT_P99_reduction_pct": -1.0004062317239937,
+        "TPOT_mean_reduction_pct": 0.17663600779433963,
+        "RPS_gain_pct": 0.1232695788674798
+      }
+    },
+    {
+      "baseline": "D0",
+      "candidate": "S1",
+      "comparison": {
+        "TTFT_mean_reduction_pct": -2.5046457978876946,
+        "TTFT_P99_reduction_pct": 0.8589702860976822,
+        "TPOT_mean_reduction_pct": -0.27734977915772063,
+        "RPS_gain_pct": -0.6742397119965271
+      }
+    },
+    {
+      "baseline": "D1",
+      "candidate": "S2",
+      "comparison": {
+        "TTFT_mean_reduction_pct": 3.444435569249227,
+        "TTFT_P99_reduction_pct": -0.9686106860554933,
+        "TPOT_mean_reduction_pct": -0.19362567093503813,
+        "RPS_gain_pct": -0.33442909216332417
+      }
+    }
+  ],
+  "limitations": [
+    "estimated sharedGPU Mock; no real weights/GPU calibration",
+    "C32 closed-loop fixed ordered workload/128 output units; 60s dispatch per arm; startup retained; four identical neutral primes excluded per arm",
+    "n2 per variant; aggregate quantiles pooled from raw samples, not averaged per-arm quantiles; RPS=sum(n)/sum(receive windows)",
+    "R-vs-S isolates configured scheduler stack including collection/guards/queue; prefix and all response caching absent",
+    "direct has no gateway and uses fixed physical endpoint round-robin; same aliases/config in both gateway variants",
+    "no formal score or causal extrapolation to other loads/concurrency"
+  ]
+}

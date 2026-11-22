@@ -1,0 +1,357 @@
+{
+  "decision": "REJECT_QUERY_FACTS_NO_RETRY_RETAIN_CONTROL",
+  "conclusions": [
+    "独立接受负结果：342.983760→338.445852ms仅改善1.3231%，未严格超过2%；B2/A2已停，不重试、不以质量零错误或局部加速补过筛线。",
+    "这批最坏7条并非已测hard-slot fallback热点：A1为4条accepted正确HIT+3条首波回源，B1为3条accepted正确HIT+4条首波回源；A1有6、B1有7在首32。查询事实优化可能减轻局部过滤，但本批未证明其改变P99主阻力。",
+    "最大残差有两类：A1最慢HIT636.125ms伴lookup617ms，B1慢HIT约446ms伴lookup437–438ms；首波回源则语义查询仅2–11ms、M13首正文约312–358ms。不能把两类都叫缓存过滤慢，也不能用headers早返回证明正文已就绪。",
+    "已纳入现存E02的43条正HIT完整观测：rerank caller尾部及embedding caller值得继续定位。该旧短样本只作机制参照，绝不与本轮拼分母、算收益或认定本轮各HIT的具体耗时。",
+    "本轮实际client peak=32，仍是C32单因素筛选；无本轮同期D，40/30未知，不能替代后续C256。没有足够证据选一个新的安全参数或代码加速因素；下一点应补清正HIT重排的真实工作/等待边界，先用既有证据，不再围绕已拒因素微调。"
+  ],
+  "screen_audit": {
+    "A1_n": 681,
+    "B1_n": 677,
+    "A1_P99_ms": 342.98376000000064,
+    "B1_P99_ms": 338.4458520000002,
+    "candidate_must_be_strictly_below_ms": 336.1240848000006,
+    "improvement": 0.013230678910279736,
+    "guard_ratios": {
+      "all_TPOT": 1.0118364167542984,
+      "origin_TPOT_ITL": 1.0058931778893687,
+      "RPS": 0.9919551006303949
+    },
+    "quality_errors": 0,
+    "continued_arms": "NOT_RUN_BY_FIRST_PAIR_STOP",
+    "inference_limit": "否证的是本因素满足预注册晋级标准，非证明纯函数复用毫无局部效果；两臂观测OFF，未测本轮local_filter差值。"
+  },
+  "actual_top7": {
+    "A1": [
+      {
+        "seq": 13,
+        "kind": "accepted_HIT",
+        "client_TTFT_ms": 636.1251,
+        "lookup_header_ms": 617,
+        "unused_origin_engine_first_ms": 302.7589
+      },
+      {
+        "seq": 11,
+        "kind": "accepted_HIT",
+        "client_TTFT_ms": 467.8423,
+        "lookup_header_ms": 453,
+        "unused_origin_engine_first_ms": 124.4122
+      },
+      {
+        "seq": 17,
+        "kind": "accepted_HIT",
+        "client_TTFT_ms": 466.0879,
+        "lookup_header_ms": 440,
+        "unused_origin_engine_first_ms": 219.4567
+      },
+      {
+        "seq": 28,
+        "kind": "NEW_slot_conflict_origin",
+        "client_TTFT_ms": 392.7737,
+        "lookup_header_ms": 10,
+        "engine_first_ms": 345.7114,
+        "gateway_first_visible_ms": 351.7809
+      },
+      {
+        "seq": 29,
+        "kind": "stage2_admission_rejected_origin",
+        "client_TTFT_ms": 376.8848,
+        "lookup_header_ms": 2,
+        "engine_first_ms": 330.0888,
+        "gateway_first_visible_ms": 335.6015
+      },
+      {
+        "seq": 27,
+        "kind": "stage2_admission_rejected_origin",
+        "client_TTFT_ms": 361.4431,
+        "lookup_header_ms": 2,
+        "engine_first_ms": 317.8653,
+        "gateway_first_visible_ms": 322.3355
+      },
+      {
+        "seq": 33,
+        "kind": "accepted_HIT_after32",
+        "client_TTFT_ms": 354.5284,
+        "lookup_header_ms": 353,
+        "unused_origin_engine_first_ms": 86.0262
+      }
+    ],
+    "B1": [
+      {
+        "seq": 7,
+        "kind": "accepted_HIT",
+        "client_TTFT_ms": 446.8393,
+        "lookup_header_ms": 438,
+        "unused_origin_engine_first_ms": 110.9035
+      },
+      {
+        "seq": 9,
+        "kind": "accepted_HIT",
+        "client_TTFT_ms": 446.0404,
+        "lookup_header_ms": 437,
+        "unused_origin_engine_first_ms": 164.3779
+      },
+      {
+        "seq": 28,
+        "kind": "NEW_slot_conflict_origin",
+        "client_TTFT_ms": 401.3294,
+        "lookup_header_ms": 11,
+        "engine_first_ms": 358.0227,
+        "gateway_first_visible_ms": 360.9724
+      },
+      {
+        "seq": 13,
+        "kind": "accepted_HIT",
+        "client_TTFT_ms": 399.8062,
+        "lookup_header_ms": 386,
+        "unused_origin_engine_first_ms": 200.333
+      },
+      {
+        "seq": 29,
+        "kind": "stage2_admission_rejected_origin",
+        "client_TTFT_ms": 384.2378,
+        "lookup_header_ms": 2,
+        "engine_first_ms": 340.3214,
+        "gateway_first_visible_ms": 343.0584
+      },
+      {
+        "seq": 25,
+        "kind": "stage2_admission_rejected_origin",
+        "client_TTFT_ms": 369.4411,
+        "lookup_header_ms": 2,
+        "engine_first_ms": 329.762,
+        "gateway_first_visible_ms": 331.7382
+      },
+      {
+        "seq": 27,
+        "kind": "stage2_admission_rejected_origin",
+        "client_TTFT_ms": 352.9313,
+        "lookup_header_ms": 2,
+        "engine_first_ms": 312.1598,
+        "gateway_first_visible_ms": 314.3119
+      }
+    ],
+    "raw_timer_check": "14条尾请求逐一从原始SSE packets找到首个非空delta.content，(perf_ns-start_perf_ns)/1e6与记录TTFT逐条一致；未用headers/role作止点。",
+    "origin_group_distribution_first32": {
+      "A1": [
+        16,
+        16
+      ],
+      "B1": [
+        16,
+        16
+      ]
+    },
+    "interpretation": "旧GPU权重造成的30/2集中在这批首32未出现。首波仍慢不能据此恢复旧GPU权重或给某GPU特判；相同总分流也不保证相同到达顺序、取消和共享kernel轨迹。"
+  },
+  "existing_positive_hit_reference_E02_only": {
+    "source": "../member-validation/round05-observation-E02/G/requests-observation-joined.json",
+    "all_requests": 139,
+    "reused_n": 43,
+    "admission_wait_observed_n": 43,
+    "admission_wait_max_ms": 0,
+    "embedding_caller": {
+      "n": 43,
+      "mean_ms": 31.45789069767442,
+      "p95_ms": 87.41538,
+      "max_ms": 102.3219
+    },
+    "vector_caller": {
+      "n": 43,
+      "mean_ms": 4.488051162790698,
+      "p95_ms": 26.52029999999999,
+      "max_ms": 30.9018
+    },
+    "rerank_caller": {
+      "n": 43,
+      "mean_ms": 69.5417930232558,
+      "p95_ms": 279.0931499999999,
+      "max_ms": 320.9968
+    },
+    "rerank_work_observed": {
+      "n": 12,
+      "mean_ms": 138.86185,
+      "max_ms": 320.9968
+    },
+    "rerank_speculative_missing_worker_work_n": 31,
+    "examples": [
+      {
+        "seq": 5,
+        "TTFT_ms": 509.7995,
+        "semantic_query_ms": 504,
+        "embedding_caller_ms": 96.7715,
+        "vector_caller_ms": 30.7403,
+        "rerank_mode": "new",
+        "rerank_caller_work_ms": 320.9968,
+        "rerank_gate_wait_ms": 0,
+        "rerank_pool_used_limit": [
+          8,
+          8
+        ]
+      },
+      {
+        "seq": 11,
+        "TTFT_ms": 462.4477,
+        "semantic_query_ms": 449,
+        "embedding_caller_ms": 84.7583,
+        "vector_caller_ms": 30.9018,
+        "rerank_mode": "speculative",
+        "rerank_caller_ms": 289.3779,
+        "rerank_work_ms": null
+      },
+      {
+        "seq": 7,
+        "TTFT_ms": 262.0126,
+        "semantic_query_ms": 251,
+        "embedding_caller_ms": 87.4668,
+        "vector_caller_ms": 27.2863,
+        "rerank_mode": "speculative",
+        "rerank_caller_ms": 102.8934,
+        "rerank_work_ms": null
+      }
+    ],
+    "scope": "各阶段可能嵌套/投机/不同分母，不相加成全部根因、不相减分位数。work包含原HTTP服务调用的构造、连接、上游队列、读体和解码，不是独占模型CPU；speculative caller不冒充worker完整RPC时间。样本显示可见入口gate等待不是这里的主要跨度，但不排除上游服务内部排队/CPU竞争。"
+  },
+  "resource_and_clock_counterchecks": {
+    "actual_process_evidence": "A1/B1实际processes argv及启动日志均显示CPU embedding/reranker -ngl0，n_threads=4；shared-GPU实际启动带-allow-estimated。它们是本次运行记录，不是仅引用profile配置。",
+    "shared_owned_job": {
+      "A1_PID": 35456,
+      "B1_PID": 20688,
+      "recorded_requested_affinity_mask": 3,
+      "recorded_cores": 2,
+      "evidence_strength": "owned_native代码对SetInformationJobObject/AssignProcessToJobObject检查成功后才Resume；对应PID/FILETIME及终态Job active0落盘。但导出的account未包含查询所得实际affinity字段，不等于每线程运行核心或独占CPU证据。"
+    },
+    "missing_runtime_resource_evidence": "resources.jsonl只有PID/FILETIME、RSS/private与累计CPU，未记录各依赖的实际affinity、线程run-queue/ready时间或独占性。四线程、两个CPU mask或profile理论容量均不能单独证明过订阅/饥饿导致这些尾请求。",
+    "simulation_scope": "M13记录timing_basis=scheduler_event_wall；共享GPU仲裁、decode迭代等待和宿主调度都可能进入服务墙钟。queue_ms与prefill_ms不是首正文服务的完整分解，不能用剩余值直接命名OS超时/模拟器错误。当前无可关联的实际kernel请求/开始/结束及计划等待与唤醒延误分解，保持UNKNOWN。",
+    "relative_clocks": "M13 elapsed以远端请求为起点；gateway first_visible与semantic_query以handler/lookup起点；native以客户端send起点。即使差值为正也不是同一clock原点上的可归因阶段。所选origin客户端比gateway首正文约40ms的差额未定位，不能全算缓存开销、转发延迟或客户端计时错误。",
+    "prohibited_response": "不改harness线程/计时止点、共享GPU sleep/cells/容量/亲和、prime或首批统计制造分数；不以拆出启动样本重算过线。"
+  },
+  "next_action": {
+    "kind": "MINIMUM_MISSING_OBSERVATION_NOT_NEW_POLICY",
+    "first": "停止queryfacts线并保留原control；直接复用上述43条正HIT资料，优先审正命中的rerank/embedding实际依赖边界，不再把reuse子字段的16条local_filter泛化为全部正HIT热点。",
+    "minimal_missing_fact": "正命中慢rerank的同请求真实工作身份及调用/共享等待，与底层CPU服务入队、开始、完成的可关联时点。先查现有原依赖日志是否可用；本次定向检索只发现启动n_threads，无已核准逐请求ID及eval/queue记录。不可关联时明确UNKNOWN，不用总服务CPU或并发配置补齐。",
+    "if_authorized_observation_needed": "仅利用既有scalar/worker完成事实/HTTP request关联，补足speculative worker的独立可见性，区分caller等待与worker服务；不预读SSE、不重复RPC、不扩大池/线程、不调整CPU亲和、不改变proof或同请求选择。独立新服务计时若现接口不提供，先由owner给最小观测schema审查，不能为赶结果改执行语义。",
+    "no_new_sample_by_this_review": true,
+    "quality_refutation": "任何观测令接受集合、完整proof/fences/GT、取消join、Do次数或字节流变化即拒绝；缺失不是0，旧观测不拼入新性能分母。",
+    "benefit_refutation": "后续若提出纯执行加速，须用保持模型输入、候选/排序/得分/阈值和完整输出一致的独立对照先验等价；原完整正反序严格>2%及全部质量/TPOT/ITL/RPS门才可晋级。最新C256工况另绑，不从本C32筛选推定目标成绩。缺省不指定新参数。"
+  },
+  "evidence": [
+    {
+      "path": "../integration/round06-independent.json",
+      "fields": [
+        "status",
+        "arms",
+        "P99_improvement_pct",
+        "no_reverse_retry"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/result.json",
+      "fields": [
+        "directions",
+        "first_pair_exact_screen",
+        "clock_observer_audit",
+        "scope",
+        "follow_on_DG_GD"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/native-intake.json",
+      "fields": [
+        "client_C",
+        "dispatch_seconds",
+        "score_latency_phasesOFF"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/A1/requests-joined.json",
+      "fields": [
+        "sequence",
+        "gateway_observation",
+        "stages"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/B1/requests-joined.json",
+      "fields": [
+        "sequence",
+        "gateway_observation",
+        "stages"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/A1/G/raw/requests.jsonl",
+      "fields": [
+        "start_perf_ns",
+        "packets.perf_ns",
+        "packets.line",
+        "TTFT_ms"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/B1/G/raw/requests.jsonl",
+      "fields": [
+        "start_perf_ns",
+        "packets.perf_ns",
+        "packets.line",
+        "TTFT_ms"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/A1/G/shared-process.json",
+      "fields": [
+        "pid",
+        "creation_filetime",
+        "argv",
+        "limits"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/B1/G/shared-process.json",
+      "fields": [
+        "pid",
+        "creation_filetime",
+        "argv",
+        "limits"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/A1/G/resources.jsonl",
+      "fields": [
+        "unix",
+        "processes"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/B1/G/resources.jsonl",
+      "fields": [
+        "unix",
+        "processes"
+      ]
+    },
+    {
+      "path": "../member-validation/round06-query-facts-native/owned_native.py",
+      "lines": "24-46"
+    },
+    {
+      "path": "../member-validation/round05-observation-E02/G/requests-observation-joined.json",
+      "fields": [
+        "reused",
+        "TTFT_ms",
+        "event.semantic_observation"
+      ]
+    }
+  ],
+  "unknowns": [
+    "本轮accepted_HIT逐阶段构成；旧E02只给参照，不能填入本轮缺失字段。",
+    "宿主CPU调度与仿真服务等待的逐请求贡献，依赖实际affinity和服务内部queue/eval关联。",
+    "当前没有新的安全优化因素证据；queryfacts不晋级且不重试。",
+    "精确最终写入总数、同期D目标线、C256及真实GPU性能不能由本结果建立。"
+  ],
+  "changed_files": [
+    "round06-negative-review.json"
+  ],
+  "validation": "只读实际raw/joined/stages、运行记录及既有E02正HIT；离线核准14条尾请求原生计时并统计43条正HIT阶段。未Go/native/HTTP/服务、未改产品/harness/Mock、未新代理或对外消息。"
+}

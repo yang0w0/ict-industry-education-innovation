@@ -1,0 +1,192 @@
+server:
+  listen: 127.0.0.1:28190
+  read_header_timeout_ms: 10000
+auth:
+  api_keys:
+  - audit-business-dc160d2cf9d2456a98d2a8d2622e450d
+  allow_anonymous: false
+  admin_api_keys:
+  - audit-admin-e07d8cefbb3548f7ad6c0958b519780b
+  allow_admin_with_api_key: false
+  trusted_proxies:
+  - 127.0.0.1
+models:
+- name: qwen2.5-14b-instruct
+  backend_model: qwen2.5-14b-instruct
+  cache_revision: qwen2.5-14b-instruct-r1-isolated-security-audit
+  max_context: 32768
+  endpoints:
+  - id: mock-a
+    url: http://127.0.0.1:9001
+    weight: 1
+  - id: mock-b
+    url: http://127.0.0.1:9002
+    weight: 1
+- name: mock-small
+  backend_model: mock-small
+  cache_revision: mock-small-r1-isolated-security-audit
+  max_context: 8192
+  endpoints:
+  - id: mock-c
+    url: http://127.0.0.1:9003
+    weight: 1
+logging:
+  level: debug
+  access_log: true
+routing:
+  weights:
+    gpu: 0.25
+    concurrency: 0.25
+    ewma_ttft: 0.2
+    queue: 0.1
+    context_mismatch: 0.15
+    prefix_affinity: 0.2
+    tpot: 0.2
+    decode_queue: 0.05
+    decode_tokens: 0.05
+    long_request: 0.05
+  ewma_alpha: 0.2
+  max_concurrency_per_instance: 32
+  ttft_normalize_ms: 3000
+  queue_normalize: 16
+  tpot_normalize_ms: 50
+  decode_queue_normalize: 16
+  decode_tokens_normalize: 2048
+  tie_epsilon: 0.02
+  hysteresis_bonus: 0.0
+  log_decisions: true
+  estimate:
+    decode_capacity: 128.0
+    default_output_tokens: 0
+  output_pools:
+    enabled: false
+    short_max_tokens: 128
+    medium_max_tokens: 256
+    xlong_min_tokens: 1024
+    weights:
+      short:
+        gpu: 0.2
+        concurrency: 0.2
+        ewma_ttft: 0.3
+        queue: 0.2
+        context_mismatch: 0.1
+        prefix_affinity: 0.2
+      medium:
+        gpu: 0.22
+        concurrency: 0.22
+        ewma_ttft: 0.2
+        queue: 0.13
+        context_mismatch: 0.13
+        prefix_affinity: 0.2
+        tpot: 0.05
+        decode_queue: 0.05
+      long:
+        gpu: 0.15
+        concurrency: 0.15
+        ewma_ttft: 0.1
+        queue: 0.1
+        context_mismatch: 0.1
+        prefix_affinity: 0.2
+        tpot: 0.2
+        decode_queue: 0.1
+        decode_tokens: 0.1
+      xlong:
+        gpu: 0.1
+        concurrency: 0.1
+        ewma_ttft: 0.05
+        queue: 0.1
+        context_mismatch: 0.1
+        prefix_affinity: 0.2
+        tpot: 0.25
+        decode_queue: 0.15
+        decode_tokens: 0.15
+    xlong:
+      endpoints: []
+      token_budget_per_instance: 0
+breaker:
+  failure_threshold: 3
+  success_threshold: 2
+  cooldown_ms: 10000
+collector:
+  health_interval_ms: 3000
+  metrics_interval_ms: 5000
+  long_output_tokens: 256
+  metrics_label_filters:
+  - model_name=mock
+prefix:
+  enabled: true
+  ttl_seconds: 300
+  max_instances_per_prefix: 8
+metrics:
+  enabled: true
+  stats_interval_ms: 5000
+rate_limit:
+  enabled: true
+  default_qps: 0
+  default_burst: 0
+  global_qps: 0
+  global_burst: 0
+  idle_ttl_seconds: 600
+  tenants:
+    limit-demo:
+      qps: 3
+      burst: 2
+cache:
+  enabled: true
+  l1:
+    max_entries: 10000
+    ttl_seconds: 30
+    admission:
+      enabled: true
+      min_frequency: 2
+      counters: 16384
+      reset_after: 100000
+  l2:
+    driver: memory
+    ttl_seconds: 1800
+    redis_addr: ''
+  policy:
+    allow_non_zero_temperature: false
+    temperature_threshold: 0
+    deny_tools: true
+    deny_stream: false
+    sensitive_bypass_only: false
+    max_cacheable_tokens: 0
+  l3:
+    enabled: false
+    mode: shadow
+    knowledge_revision: local-dev-l3-v1
+    context_window_tokens: 32768
+    chunk_tokens: 2048
+    chunk_overlap_tokens: 256
+    dense_candidates: 20
+    sparse_candidates: 20
+    fused_candidates: 10
+    rerank_candidates: 2
+    query_budget_ms: 45
+    profile_queue_capacity: 1024
+    max_entries: 10000
+    ttl_seconds: 86400
+    shadow_sample_ratio: 1.0
+    score:
+      question: 0.35
+      evidence: 0.35
+      session: 0.15
+      slots: 0.15
+      threshold: 0.55
+      margin: 0.05
+    embedding:
+      endpoint: http://127.0.0.1:18081/v1/embeddings
+      model: BAAI/bge-small-zh-v1.5
+      api_key: ''
+      timeout_ms: 15
+    vector_store:
+      driver: qdrant
+      address: http://127.0.0.1:6333
+      collection: routecache-l3-dev
+      api_key: ''
+    reranker:
+      endpoint: http://127.0.0.1:18082/rerank
+      model: BAAI/bge-reranker-base
+      api_key: ''
+      timeout_ms: 25

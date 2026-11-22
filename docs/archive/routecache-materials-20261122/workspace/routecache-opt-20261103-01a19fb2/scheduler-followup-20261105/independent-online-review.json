@@ -1,0 +1,65 @@
+{
+  "schema": "DG22_independent_online_review_v1",
+  "at_utc": "2026-11-05T05:32:23.275450+00:00",
+  "status": "PASS_FOR_NATIVE_PREPARATION_ONLY",
+  "source_seal_sha256": "1318f40df9a478c426b30b6fa2b5b468af60b9f695f396e90b21d8ff049c13e9",
+  "candidate_runtime_sha256": "b88cd8fbc347b516ab2a9d3c3e7ca81419cd4332fd3e08796b7f5f023521b484",
+  "candidate_binary_sha256": "8337d4dfa68ab23ee6bac1430409fa35c4d10c7c7aa32743a36155496aae09e2",
+  "all19_source_SHA_match": {
+    "cmd/gateway/decode_guard.go": true,
+    "cmd/gateway/decode_guard_test.go": true,
+    "cmd/gateway/main.go": true,
+    "config/config.example.yaml": true,
+    "docs/interfaces/api.md": true,
+    "docs/interfaces/config.md": true,
+    "docs/interfaces/gateway.md": true,
+    "docs/interfaces/routing.md": true,
+    "internal/api/decode_guard.go": true,
+    "internal/api/decode_guard_test.go": true,
+    "internal/api/server.go": true,
+    "internal/config/config.go": true,
+    "internal/config/decode_guard.go": true,
+    "internal/config/decode_guard_test.go": true,
+    "internal/routing/concurrency_scale_benchmark_test.go": true,
+    "internal/routing/concurrency_scale_test.go": true,
+    "internal/routing/decode_guard.go": true,
+    "internal/routing/decode_guard_test.go": true,
+    "internal/routing/scheduler.go": true
+  },
+  "M7_reviewed_source_sha256": {
+    "internal/routing/decode_guard.go": "7ed7dc0b5241d3c8ab12b70c5e3a2473039b6327acc3591aedc02891d6d425b3",
+    "internal/routing/scheduler.go": "ac8902eb775c7b1cb85454e85a5a95848b026dac7f01c1ab6c9f6ee8d7934e41",
+    "docs/interfaces/routing.md": "bb405823e083530c3df7f5a3f05e4154c4541a9050cfccca259a5515f092c1b6"
+  },
+  "M11_scope": "API interface plus owning api-validation receipt and source SHA; implementation ownership retained by M11 reviewer",
+  "M11_receipt_sha256": "71531759055cb187f46c0904c9e0a1d17d6acb27a4970b3d4b15e359456c2311",
+  "final_api_contract_sha256": "7ddd055e33b3a97bc63df99ebc66ceeca01cb2ffa1f6f9656dd68c2fcdbbbac4",
+  "checks": {
+    "cell": "node x decision-visible prompt/output limit x projected raw inflight+reserved+one,4-wide;active decode not used",
+    "split": "4 initialization Pick contexts excluded; first following successful reserve SelectedAt anchors10/20s; fit only observed before10; calibration selects10..20 and observedbefore20; subsequent facts not trained",
+    "predictor": "per own node/cell mean;>=8fit+8cal; oldestfit/cal<=60s and lateststrictlybeforeprediction; no interpolation/fallback borrowed errors",
+    "error_and_rule": "nearest-rank own-cell P95 absolute errors;Dgap>sumErrors;nonnegativeupperTloss<=22.2*lowerSaving. Go uses decimal-rational comparisons to avoid unregistered epsilon.",
+    "original_selection": "existing S1 preferred and lottery kept; guard once before original tryReserve; atomic fallback recorded; original/final fields distinct",
+    "lifecycle": "guardPickMu spans guard immutable snapshot to original successful reserve; CommitRegistered takes same gate and executes real registry registration once before releasing reservation;Cancel/Commit/Finish remain real/idempotent;no TTL prediction release",
+    "monotonic_facts": "SelectedAt equals final Decision.DecidedAt and M11 first-body time difference via time.Time;ObservedAt real callback;completed generation D/source/unit only;M11 excludes canceled/failed/nonstream/retry/cache replay",
+    "signal_unknown": "unsupported node retains Supported=false/reason and returns original S1;zero exported default is not an available prediction",
+    "snapshot_limit": "guard captures fixed per-node values over recorded interval;actual completions may occur between node reads;not a globally simultaneous backend snapshot",
+    "control_config": "frozen B24 rejects unknown YAML fields;control omitsrouting.decode_guard,candidate adds exactsection;normalization strips onlythatsection"
+  },
+  "independent_validation": {
+    "command": "go test ./internal/routing -run ^TestDecodeGuard -count=1",
+    "exit_code": 0,
+    "passed": 9,
+    "M11_owning_targeted": 20,
+    "root_full_tests_build_structure": "source seal and online-validation declare exits0; original logs retained",
+    "race": "NOT_SUCCESSFULLY_EXECUTED;0xc0000139;not PASS"
+  },
+  "boundaries": [
+    "Snapshot phase is evaluated at captured guard snapshot and sample phase at final SelectedAt;threshold-crossing requests may preserve original S1;raw boundaries retained.",
+    "Empirical P95 error margins are conditional forecasts,not guaranteed causal/client outcomes.",
+    "Static trajectory reconcentration685/750 is diagnostic;does not alone impose a new posthoc rejection gate.",
+    "Native loading still requires original dispatch ownership/resource/MC/budget gates and exactfourinitialization success/no retries before AIPerf.",
+    "No native performance or resource result exists at this review moment."
+  ],
+  "native_preparation": "No source-level blocker found. Root may prepare and execute only after its fresh admission; reviewer has not activated load."
+}

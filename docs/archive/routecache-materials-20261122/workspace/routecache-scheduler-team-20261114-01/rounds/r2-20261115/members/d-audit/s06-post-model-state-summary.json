@@ -1,0 +1,116 @@
+{
+  "status": "CAPTURED_END_STATE_NOT_HISTORICAL_USE_PROOF",
+  "source": "Existing single post-run Explain API; full original responses unchanged",
+  "arms": {
+    "RR": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s06-runs\\S06-20261115-02\\RR\\post-run-model-state.json",
+      "sha256": "4fa78f43119711d969ab5c765117fa4e42f2809aefb17bcc3dbc16a73554a126",
+      "capture_status": "CAPTURED_API_RESPONSE",
+      "auth": "business",
+      "request_path": "/debug/instances?explain=Qwen3.8-27B",
+      "phase": "AFTER_CLIENT_EXIT0_COMPLETE_EXPORT_AND_ORIGIN_DRAIN_BEFORE_CLEANUP",
+      "model_state": "NOT_APPLICABLE_SCHEDULER_DISABLED",
+      "response": {
+        "enabled": false,
+        "note": "调度器未启用"
+      }
+    },
+    "service_curve": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s06-runs\\S06-20261115-02\\service_curve\\post-run-model-state.json",
+      "sha256": "3c1df329711dadb763ebef3be24715d8c9c5612701813909f8cf0f0094dc88a7",
+      "capture_status": "CAPTURED_API_RESPONSE",
+      "auth": "business",
+      "request_path": "/debug/instances?explain=Qwen3.8-27B",
+      "phase": "AFTER_CLIENT_EXIT0_COMPLETE_EXPORT_AND_ORIGIN_DRAIN_BEFORE_CLEANUP",
+      "model_state": "TERMINAL_SNAPSHOT_ONLY",
+      "description": "on(window=64, ttl=60000ms, min_samples=8, knee_tol=0.10, slope=0.080, knee_fallback=6.00, max_amp=4.00, ttft_budget=0.70*p99, tpot_budget=0.80*p99, dispatch_overhead=0.0ms, tie_epsilon=0.02, tie_saving=gated)",
+      "cells": {
+        "mock-1|medium": {
+          "backend": "mock-1",
+          "class": "medium",
+          "samples": 64,
+          "tpot_samples": 64,
+          "queue_model_samples": 64,
+          "queue_hinge_valid": false,
+          "queue_knee_pressure": 0,
+          "queue_slope_ms_per_pressure": 0,
+          "queue_wait_ms": 0,
+          "confidence": "high",
+          "signal_at": "2026-11-15T05:57:03.7941998+08:00"
+        },
+        "mock-2|medium": {
+          "backend": "mock-2",
+          "class": "medium",
+          "samples": 64,
+          "tpot_samples": 64,
+          "queue_model_samples": 64,
+          "queue_hinge_valid": false,
+          "queue_knee_pressure": 0,
+          "queue_slope_ms_per_pressure": 0,
+          "queue_wait_ms": 0,
+          "confidence": "high",
+          "signal_at": "2026-11-15T05:57:02.3411169+08:00"
+        },
+        "mock-3|medium": {
+          "backend": "mock-3",
+          "class": "medium",
+          "samples": 64,
+          "tpot_samples": 64,
+          "queue_model_samples": 64,
+          "queue_hinge_valid": true,
+          "queue_knee_pressure": 16,
+          "queue_slope_ms_per_pressure": 43.80016694214875,
+          "queue_wait_ms": 0,
+          "confidence": "high",
+          "signal_at": "2026-11-15T05:57:03.3015264+08:00"
+        },
+        "mock-4|medium": {
+          "backend": "mock-4",
+          "class": "medium",
+          "samples": 64,
+          "tpot_samples": 64,
+          "queue_model_samples": 64,
+          "queue_hinge_valid": true,
+          "queue_knee_pressure": 16,
+          "queue_slope_ms_per_pressure": 42.740543412526975,
+          "queue_wait_ms": 0,
+          "confidence": "high",
+          "signal_at": "2026-11-15T05:57:02.9531949+08:00"
+        }
+      }
+    }
+  },
+  "known": "SC terminal fast mock1/2 hinge_valid false, slow mock3/4 true; all4 medium cells64/high",
+  "unknown": [
+    "Actual terminal window membership/admission and real retained zero/positive side counts",
+    "Whether/when a valid fast hinge existed or became invalid during scoring",
+    "Selected observed_hinge source and independent prediction x for historical decisions with original logging OFF",
+    "Causal effect of terminal model state on measured P50/P99"
+  ],
+  "candidate_costs_for_actual128": "NOT_USED_NIL_BODY_DEFAULT256",
+  "no_inference": "No retroactive decision fill, no zero-side-loss presumption, no lowered Min8/zero-positive gate",
+  "quality_gate_effect": "NONE_DIAGNOSTIC_ONLY",
+  "existing_event_files": [
+    "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s06-runs\\S06-20261115-02\\control.jsonl"
+  ],
+  "existing_post_GET_events": [
+    {
+      "perf_ns": 429686735182600,
+      "kind": "administrative_HTTP",
+      "arm": "RR",
+      "port": 19490,
+      "path": "/debug/instances?explain=Qwen3.8-27B",
+      "status": 200
+    },
+    {
+      "perf_ns": 429778462341700,
+      "kind": "administrative_HTTP",
+      "arm": "service_curve",
+      "port": 19490,
+      "path": "/debug/instances?explain=Qwen3.8-27B",
+      "status": 200
+    }
+  ],
+  "existing_control_sha256": "1b8cadfedee6525afcbeabac0a640b63f1ce9e25a4f27fcb29d3bdcbde6005fe",
+  "single_GET_per_arm_actual_events": true
+}

@@ -1,0 +1,302 @@
+{
+  "schema": "l3_storage_diagnostic_v1",
+  "group": "native8192b",
+  "run_id": "li31",
+  "admitted": false,
+  "required_stages_complete": false,
+  "outcome": "failed",
+  "first_failure": {
+    "reason": "native_proxy_failed",
+    "detail": "ConnectionAbortedError(10053, '你的主机中的软件中止了一个已建立的连接。', None, 10053, None)",
+    "unix_ns": 1793423254405879600
+  },
+  "hard_limit_bytes": 1073741824,
+  "early_stop_bytes": 805306368,
+  "sample_interval_seconds": 0.1,
+  "budget_scope": "entire exclusive budget root",
+  "performance_admission": false,
+  "registered_shards": [
+    "0"
+  ],
+  "inventories": [
+    {
+      "stage": "empty",
+      "path": "inventory/01-empty.json",
+      "sha256": "e00079e9b40b19f4ec3c77e99bbc123a0f024e84869e7e35f56df3dea24d6f87"
+    },
+    {
+      "stage": "ready_no_collection",
+      "path": "inventory/02-ready_no_collection.json",
+      "sha256": "5b8961200322eb0e080153b66fe3e31beca71e9fb256d205efdd846d3d773e93"
+    },
+    {
+      "stage": "collection_created",
+      "path": "inventory/03-collection_created.json",
+      "sha256": "a49ccc33db47ea006dcf05fedec2b1f63975b9f03390092a62e34c934a88b3e7"
+    },
+    {
+      "stage": "final_stopped",
+      "path": "inventory/04-final_stopped.json",
+      "sha256": "c8dbf64e4074ccd641bddefe3ecc3d64a698d2bb482d682c6df77402d4737af1"
+    },
+    {
+      "stage": "after_cleanup",
+      "path": "inventory/05-after_cleanup.json",
+      "sha256": "7bdc36caed9a06e0dfeb0b32518e6e8fd49b661f17c9060c9882b776b87e207b"
+    }
+  ],
+  "processes": [
+    {
+      "label": "gateway-native-index-initial-1",
+      "pid": 78740,
+      "exit_code": 0,
+      "exit_observed_unix_ns": 1793423254416056800,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": true,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378968495514202
+    },
+    {
+      "label": "mock",
+      "pid": 35240,
+      "exit_code": 0,
+      "exit_observed_unix_ns": 1793423254422270400,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": true,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378968423175528
+    },
+    {
+      "label": "reranker",
+      "pid": 4512,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793423254547050900,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": false,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378968367517050
+    },
+    {
+      "label": "embedding",
+      "pid": 33252,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793423255667364600,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": false,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378968335557652
+    },
+    {
+      "label": "qdrant-1",
+      "pid": 81148,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793423255960895400,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": false,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378968217935214
+    }
+  ],
+  "steps": [
+    {
+      "stage": "ready_no_collection",
+      "elapsed_ms": 1807.0483,
+      "logical_bytes": 58226391
+    },
+    {
+      "stage": "collection_created",
+      "elapsed_ms": 2414.6341,
+      "logical_bytes": 96049377
+    },
+    {
+      "stage": "native_proxy_start_initial",
+      "elapsed_ms": 1283.2902,
+      "logical_bytes": 96084173
+    },
+    {
+      "stage": "model_start_embedding",
+      "elapsed_ms": 2232.5569,
+      "logical_bytes": 96095461
+    },
+    {
+      "stage": "model_start_reranker",
+      "elapsed_ms": 4250.8533,
+      "logical_bytes": 96111801
+    },
+    {
+      "stage": "mock_start",
+      "elapsed_ms": 2518.6022,
+      "logical_bytes": 96124180
+    },
+    {
+      "stage": "component_selfcheck",
+      "elapsed_ms": 1762.7574,
+      "logical_bytes": 96137072
+    },
+    {
+      "stage": "gateway_start_gateway-native-index-initial-1",
+      "elapsed_ms": 3435.3813,
+      "logical_bytes": 100401050
+    }
+  ],
+  "plan_sha256": "66af6d57640c68defec0493ba0dc1373e1015cb02edaa08f94d64b85b8d5a523",
+  "seed_sha256": "2b42f3f64575d8f7eb2528438ea84cf1f16fcb7b3f9c07376b23731971760217",
+  "binary_sha256": "2a19ab4fa3d127a320f5231e86228174c793d193e0d2ff1507079e3b50a65979",
+  "seed_provenance": {
+    "captures": [
+      {
+        "http_response": {
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "message": {
+                "content": "[mock:mock-a] 针对「存放嵌入向量的集合，每条记录的向量长度配置成了多少？」的回答：这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。",
+                "role": "assistant"
+              }
+            }
+          ],
+          "created": 1793419012,
+          "id": "chatcmpl-mock-mock-a-dmipzcf132fo",
+          "model": "test-model-a",
+          "object": "chat.completion",
+          "usage": {
+            "completion_tokens": 64,
+            "prompt_tokens": 16,
+            "total_tokens": 80
+          }
+        },
+        "request_id": "req_1793419011740_1_717f70e4",
+        "source_id": "8ab5bd49-70a0-fb2c-e9aa-0f65357ca555",
+        "source_kind": "real Mock MISS through new Gateway"
+      },
+      {
+        "http_response": {
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "message": {
+                "content": "[mock:mock-a] 针对「调用重排接口时，一次最多会带上多少条候选？」的回答：这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。",
+                "role": "assistant"
+              }
+            }
+          ],
+          "created": 1793419013,
+          "id": "chatcmpl-mock-mock-a-dmipzcsfw1sg",
+          "model": "test-model-a",
+          "object": "chat.completion",
+          "usage": {
+            "completion_tokens": 22,
+            "prompt_tokens": 13,
+            "total_tokens": 35
+          }
+        },
+        "request_id": "req_1793419012887_2_e4b4340a",
+        "source_id": "57cbeec4-a035-c76f-fe2d-d4c388c5d0b2",
+        "source_kind": "real Mock MISS through new Gateway"
+      },
+      {
+        "http_response": {
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "message": {
+                "content": "[mock:mock-a] 针对「跨副本共享缓存层里的条目，默认会保留多长时间？」的回答：这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是",
+                "role": "assistant"
+              }
+            }
+          ],
+          "created": 1793419013,
+          "id": "chatcmpl-mock-mock-a-dmipzd5m5gm4",
+          "model": "test-model-a",
+          "object": "chat.completion",
+          "usage": {
+            "completion_tokens": 30,
+            "prompt_tokens": 14,
+            "total_tokens": 44
+          }
+        },
+        "request_id": "req_1793419013620_3_fbab8839",
+        "source_id": "14ebfc0a-5e36-9546-25f6-0fd1b99b8406",
+        "source_kind": "real Mock MISS through new Gateway"
+      },
+      {
+        "http_response": {
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "index": 0,
+              "message": {
+                "content": "[mock:mock-a] 针对「进程内那一级缓存最多允许保留多少个条目？」的回答：这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于压测的模拟输出内容。这是用于",
+                "role": "assistant"
+              }
+            }
+          ],
+          "created": 1793419014,
+          "id": "chatcmpl-mock-mock-a-dmipzdiv7ehw",
+          "model": "test-model-a",
+          "object": "chat.completion",
+          "usage": {
+            "completion_tokens": 38,
+            "prompt_tokens": 13,
+            "total_tokens": 51
+          }
+        },
+        "request_id": "req_1793419014357_4_0f6d7e0e",
+        "source_id": "9b5a4056-822a-0440-666a-73898731d36d",
+        "source_kind": "real Mock MISS through new Gateway"
+      }
+    ],
+    "native_identity_policy": "observed opaque v2 IDs; no ID recomputation",
+    "source_kind": "four actual Mock MISS responses through new Gateway; not program factual answers"
+  },
+  "source_mode": "native_full_payload",
+  "full_payload_builder_sha256": "e154c47afc38b73efc407a5b4821c2fdcbf8207e5bb7f400342183b896862362",
+  "configuration_sha256": "cde169996ca52a4a5211a9b49560a2d2fd8a57da3771b15657361af626cf6b2d",
+  "child_temporary_environment": {
+    "TEMP": "workspace/li31\\temp\\native8192b-python",
+    "TMP": "workspace/li31\\temp\\native8192b-python",
+    "TMPDIR": "workspace/li31\\temp\\native8192b-python"
+  },
+  "removed_environment_names": [],
+  "effective_run_mode": "development",
+  "historical_environment_complete": false,
+  "ports": [
+    49710,
+    49711
+  ],
+  "collection": "lin8kb",
+  "cleanup": {
+    "removed": [
+      "qdrant-storage",
+      "qdrant-temp"
+    ],
+    "remaining": [
+      ".qdrant-initialized",
+      ".storage-diagnostic-owner.json",
+      "logs",
+      "qdrant.yaml"
+    ]
+  },
+  "observed_max_logical_bytes": 106778882,
+  "observed_max_allocated_bytes": 112797624,
+  "sample_count": 51,
+  "observed_max_incomplete_nonatomic_file_sum_bytes": null,
+  "max_observed_sample_gap_seconds": 1.4431839,
+  "layout_capture_count": 0,
+  "layout_capture_dropped": 0,
+  "http_request_counts": {
+    "GET /telemetry?details_level=3": 1,
+    "PUT /collections/lin8kb": 1,
+    "GET /collections/lin8kb": 1
+  },
+  "business_requests": 0,
+  "measurement_note": "Non-atomic samples do not guarantee transient peak. AllocationSize excludes directory/MFT. Volume free deltas include other activity."
+}

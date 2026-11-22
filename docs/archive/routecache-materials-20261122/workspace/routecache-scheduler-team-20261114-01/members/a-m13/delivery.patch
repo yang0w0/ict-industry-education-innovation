@@ -1,0 +1,508 @@
+diff --git a/services/mock-backend/shared-gpu/engine.go b/services/mock-backend/shared-gpu/engine.go
+--- a/services/mock-backend/shared-gpu/engine.go
++++ b/services/mock-backend/shared-gpu/engine.go
+@@ -79,6 +79,8 @@
+ 	logWG       sync.WaitGroup
+ 	closeOnce   sync.Once
+ 	droppedLogs int64
++	// Set before Start/handler publication; never changed while serving.
++	diagnosticTimings bool
+ }
+
+ func newCluster(p *Profile, clock Clock, allowEstimated, testOnly bool) (*Cluster, error) {
+diff --git a/services/mock-backend/shared-gpu/main.go b/services/mock-backend/shared-gpu/main.go
+--- a/services/mock-backend/shared-gpu/main.go
++++ b/services/mock-backend/shared-gpu/main.go
+@@ -20,6 +20,7 @@
+ 	profilePath := flag.String("profile", "", "JSON profile path")
+ 	mode := flag.String("mode", "check", "check, plan, or serve; check is the safe default")
+ 	allowEstimated := flag.Bool("allow-estimated", false, "explicitly allow hardware-estimated simulation; does not make it measured")
++	diagnosticTimings := flag.Bool("diagnostic-timings", false, "include measured completed-generation mock_decode_v1 timing in final responses")
+ 	flag.Parse()
+ 	if *profilePath == "" {
+ 		return fmt.Errorf("-profile is required")
+@@ -48,6 +49,7 @@
+ 		return err
+ 	}
+ 	defer c.Close()
++	c.diagnosticTimings = *diagnosticTimings
+ 	var servers []*http.Server
+ 	var listeners []net.Listener
+ 	defer func() {
+diff --git a/services/mock-backend/shared-gpu/http.go b/services/mock-backend/shared-gpu/http.go
+--- a/services/mock-backend/shared-gpu/http.go
++++ b/services/mock-backend/shared-gpu/http.go
+@@ -195,6 +195,9 @@
+ 				continue
+ 			}
+ 			generated, terminalErr := c.Result(request)
++			if c.diagnosticTimings && r.Context().Err() != nil {
++				return
++			}
+ 			if terminalErr != nil {
+ 				if req.Stream {
+ 					_ = send(map[string]any{"error": map[string]any{"type": "mock_error", "message": terminalErr.Error()}, "mock_simulation": simulation})
+@@ -208,17 +211,32 @@
+ 				if !send(chunk([]any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}, nil)) {
+ 					return
+ 				}
+-				if !send(chunk([]any{}, usage)) {
++				final := chunk([]any{}, usage)
++				if c.diagnosticTimings {
++					if r.Context().Err() != nil {
++						return
++					}
++					if diagnostic := c.completedDiagnostic(request); diagnostic != nil {
++						final["mock_diagnostic"] = diagnostic
++					}
++				}
++				if !send(final) {
+ 					return
+ 				}
+ 				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+ 				flusher.Flush()
+ 			} else {
+-				writeHTTPJSON(w, http.StatusOK, map[string]any{"id": responseID, "object": "chat.completion", "created": created,
++				final := map[string]any{"id": responseID, "object": "chat.completion", "created": created,
+ 					"model": req.Model, "choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": strings.Repeat("x", generated)}, "finish_reason": "stop"}},
+-					"usage": usage, "mock_simulation": simulation})
+-			}
+-			return
+-		}
+-	}
+-}
++					"usage": usage, "mock_simulation": simulation}
++				if c.diagnosticTimings {
++					if diagnostic := c.completedDiagnostic(request); diagnostic != nil {
++						final["mock_diagnostic"] = diagnostic
++					}
++				}
++				writeHTTPJSON(w, http.StatusOK, final)
++			}
++			return
++		}
++	}
++}
+diff --git a/services/mock-backend/shared-gpu/diagnostic.go b/services/mock-backend/shared-gpu/diagnostic.go
+new file mode 100644
+--- /dev/null
++++ b/services/mock-backend/shared-gpu/diagnostic.go
+@@ -0,0 +1,33 @@
++package main
++
++// These are simulator work units, never tokenizer tokens or profile durations.
++type mockDiagnostic struct {
++	Contract           string  `json:"contract"`
++	GenerationComplete bool    `json:"generation_complete"`
++	DecodeWallMS       float64 `json:"decode_wall_ms"`
++	OutputWorkUnits    int     `json:"output_work_units"`
++	OutputWorkUnit     string  `json:"output_work_unit"`
++}
++
++func (c *Cluster) completedDiagnostic(request *Request) *mockDiagnostic {
++	if !c.diagnosticTimings || request == nil {
++		return nil
++	}
++	c.mu.Lock()
++	terminal, err := request.terminal, request.err
++	generated, output := request.generated, request.output
++	begin, end := request.decodeStarted, request.finished
++	c.mu.Unlock()
++	if !terminal || err != nil || generated <= 0 || generated != output ||
++		begin.IsZero() || end.IsZero() || !end.After(begin) {
++		return nil
++	}
++	// Both endpoints were recorded by the scheduler's same-process Clock. The
++	// start precedes the FIRST decode iteration's Wait; the end follows the last
++	// committed unit. Intervening scheduling/recomputation remains in wall time.
++	return &mockDiagnostic{
++		Contract: "mock_decode_v1", GenerationComplete: true,
++		DecodeWallMS: betweenMS(begin, end),
++		OutputWorkUnits: generated, OutputWorkUnit: "mock_output_work_unit",
++	}
++}
+diff --git a/services/mock-backend/shared-gpu/diagnostic_test.go b/services/mock-backend/shared-gpu/diagnostic_test.go
+new file mode 100644
+--- /dev/null
++++ b/services/mock-backend/shared-gpu/diagnostic_test.go
+@@ -0,0 +1,323 @@
++package main
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"regexp"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++)
++
++func diagnosticHTTPCluster(t *testing.T, enabled bool) *Cluster {
++	t.Helper()
++	p := testProfile()
++	for i := range p.TimingCells {
++		p.TimingCells[i].DurationNS = 1
++	}
++	c := mustCluster(t, p, nil)
++	c.diagnosticTimings = enabled // Immutable before publication/start.
++	c.Start(context.Background())
++	return c
++}
++
++func diagnosticHTTPRequest(ctx context.Context, stream bool, output int) *http.Request {
++	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(fmt.Sprintf(
++		`{"model":"test-model","messages":[{"role":"user","content":"x"}],"max_tokens":%d,"mock_input_units":5,"stream":%t}`, output, stream))).WithContext(ctx)
++	r.Header.Set("X-Request-Id", "diagnostic-test")
++	return r
++}
++
++func TestDiagnosticDefaultResponseBytes(t *testing.T) {
++	// Golden bodies from the pre-change serializer; only the existing Unix
++	// creation timestamp varies. No diagnostic field or new SSE frame is allowed.
++	const simulation = `"mock_simulation":{"calibration_status":"synthetic-test-only","input_basis":"explicit mock_input_units; not tokenizer tokens","output_unit":"mock_output_work_unit"}`
++	const usage = `"usage":{"completion_tokens":1,"prompt_tokens":5,"total_tokens":6}`
++	const identity = `"created":0,"id":"chatcmpl-mock-r0-diagnostic-test",`
++	for _, stream := range []bool{false, true} {
++		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
++			c := diagnosticHTTPCluster(t, false)
++			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
++			defer cancel()
++			w := httptest.NewRecorder()
++			handler(c, "r0").ServeHTTP(w, diagnosticHTTPRequest(ctx, stream, 1))
++			want := `{"choices":[{"finish_reason":"stop","index":0,"message":{"content":"x","role":"assistant"}}],` + identity + simulation + `,"model":"test-model","object":"chat.completion",` + usage + "}\n"
++			if stream {
++				suffix := identity + simulation + `,"model":"test-model","object":"chat.completion.chunk"`
++				want = `data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":null,"index":0}],` + suffix + "}\n\n" +
++					`data: {"choices":[{"delta":{"content":"x"},"finish_reason":null,"index":0}],` + suffix + "}\n\n" +
++					`data: {"choices":[{"delta":{},"finish_reason":"stop","index":0}],` + suffix + "}\n\n" +
++					`data: {"choices":[],` + suffix + "," + usage + "}\n\ndata: [DONE]\n\n"
++			}
++			got := regexp.MustCompile(`"created":[0-9]+`).ReplaceAllString(w.Body.String(), `"created":0`)
++			if w.Code != http.StatusOK || got != want {
++				t.Fatalf("default wire changed: status=%d\ngot: %q\nwant:%q", w.Code, got, want)
++			}
++			if w.Header().Get("X-Request-Id") != "diagnostic-test" || w.Header().Get("X-Mock-Calibration-Status") != "synthetic-test-only" {
++				t.Fatalf("existing identity/calibration headers changed: %v", w.Header())
++			}
++		})
++	}
++}
++
++func TestDiagnosticHTTPCompletedUnitsAndFinalPlacement(t *testing.T) {
++	for _, stream := range []bool{false, true} {
++		for _, output := range []int{1, 128} {
++			t.Run(fmt.Sprintf("stream=%t/N=%d", stream, output), func(t *testing.T) {
++				c := diagnosticHTTPCluster(t, true)
++				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++				defer cancel()
++				w := httptest.NewRecorder()
++				handler(c, "r0").ServeHTTP(w, diagnosticHTTPRequest(ctx, stream, output))
++				if w.Code != http.StatusOK {
++					t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
++				}
++				frames := []string{w.Body.String()}
++				if stream {
++					if !strings.HasSuffix(w.Body.String(), "data: [DONE]\n\n") {
++						t.Fatal("missing successful stream terminator")
++					}
++					frames = nil
++					for _, frame := range strings.Split(w.Body.String(), "\n\n") {
++						if strings.HasPrefix(frame, "data: {") {
++							frames = append(frames, strings.TrimPrefix(frame, "data: "))
++						}
++					}
++					if len(frames) != output+3 {
++						t.Fatalf("SSE layout changed: %d frames for %d units", len(frames), output)
++					}
++				}
++				for i, frame := range frames {
++					var body map[string]any
++					if err := json.Unmarshal([]byte(frame), &body); err != nil {
++						t.Fatal(err)
++					}
++					diagnostic, present := body["mock_diagnostic"].(map[string]any)
++					if i != len(frames)-1 {
++						if present {
++							t.Fatal("diagnostic appeared before final usage")
++						}
++						continue
++					}
++					usage, ok := body["usage"].(map[string]any)
++					if !present || !ok || len(diagnostic) != 5 || diagnostic["contract"] != "mock_decode_v1" ||
++						diagnostic["generation_complete"] != true || diagnostic["output_work_unit"] != "mock_output_work_unit" ||
++						diagnostic["output_work_units"] != float64(output) || usage["completion_tokens"] != float64(output) {
++						t.Fatalf("invalid diagnostic/usage: %v", body)
++					}
++					if ms, ok := diagnostic["decode_wall_ms"].(float64); !ok || ms <= 0 {
++						t.Fatalf("no actual positive decode window: %v", diagnostic)
++					}
++					if body["timings"] != nil {
++						t.Fatal("Mock must not masquerade as llama.cpp timings")
++					}
++				}
++			})
++		}
++	}
++}
++
++func TestDiagnosticSameClockIncludesFirstStepAndSharedCardWait(t *testing.T) {
++	for _, output := range []int{1, 128} {
++		t.Run(fmt.Sprintf("N=%d", output), func(t *testing.T) {
++			v := newVirtualClock()
++			c := mustCluster(t, testProfile(), v)
++			c.diagnosticTimings = true
++			r := mustSubmit(t, c, "r0", "target", 1, output)
++			mustSubmit(t, c, "r1", "peer", 1, output)
++			v.advance(13 * time.Millisecond) // Queue before any action is excluded.
++			virtualStep(t, c, v, "g0")      // target prefill
++			virtualStep(t, c, v, "g0")      // peer prefill
++			v.advance(17 * time.Millisecond) // Waiting before the first decode is excluded.
++			if c.completedDiagnostic(r) != nil {
++				t.Fatal("active work was marked complete")
++			}
++			for !r.terminal {
++				virtualStep(t, c, v, "g0")
++			}
++			d := c.completedDiagnostic(r)
++			// N target steps plus N-1 colocated peer steps between start/end.
++			// N=1 still measures a full step, not a zero first/last-token window.
++			if d == nil || d.OutputWorkUnits != output || d.DecodeWallMS != float64(2*output-1) {
++				t.Fatalf("same-clock N-step/shared-card window mismatch: %+v", d)
++			}
++			if generated, err := c.Result(r); generated != d.OutputWorkUnits || err != nil {
++				t.Fatalf("diagnostic does not match executed usage: %d %v", generated, err)
++			}
++			d.OutputWorkUnits = -1
++			if c.completedDiagnostic(r).OutputWorkUnits != output {
++				t.Fatal("mutable request state escaped the snapshot")
++			}
++		})
++	}
++}
++
++func TestDiagnosticCancelFinalStepLinearization(t *testing.T) {
++	for _, cancelFirst := range []bool{true, false} {
++		t.Run(fmt.Sprintf("cancel_first=%t", cancelFirst), func(t *testing.T) {
++			v := newVirtualClock()
++			c := mustCluster(t, testProfile(), v)
++			c.diagnosticTimings = true
++			r := mustSubmit(t, c, "r0", "race", 1, 2)
++			virtualStep(t, c, v, "g0") // prefill
++			virtualStep(t, c, v, "g0") // first output
++			c.mu.Lock()
++			a, err := c.planGPULocked(c.gpus["g0"])
++			c.mu.Unlock()
++			if err != nil || a == nil {
++				t.Fatalf("last action unavailable: %v", err)
++			}
++			if cancelFirst {
++				c.Cancel(r)
++			}
++			v.advance(a.duration)
++			c.mu.Lock()
++			c.commitLocked(a)
++			c.mu.Unlock()
++			c.Cancel(r) // A completed terminal is immutable; cancellation cannot rewrite it.
++			generated, terminalErr := c.Result(r)
++			d := c.completedDiagnostic(r)
++			if cancelFirst {
++				if generated != 1 || !errors.Is(terminalErr, context.Canceled) || d != nil {
++					t.Fatalf("cancelled last step fabricated completion: %d %v %+v", generated, terminalErr, d)
++				}
++			} else if generated != 2 || terminalErr != nil || d == nil || d.OutputWorkUnits != 2 {
++				t.Fatalf("committed completion was rewritten: %d %v %+v", generated, terminalErr, d)
++			}
++		})
++	}
++}
++
++func TestDiagnosticRejectsCancelledFailedAndMissingBoundaries(t *testing.T) {
++	v := newVirtualClock()
++	c := mustCluster(t, testProfile(), v)
++	c.diagnosticTimings = true
++	cancelled := mustSubmit(t, c, "r0", "cancelled", 1, 1)
++	c.Cancel(cancelled)
++	if c.completedDiagnostic(cancelled) != nil || c.completedDiagnostic(nil) != nil {
++		t.Fatal("unstarted/cancelled work was marked complete")
++	}
++	// A real uncovered timing cell after one executed unit must remain a failure.
++	for i := range c.profile.TimingCells {
++		c.profile.TimingCells[i].MaxContextUnits = 2
++	}
++	failed := mustSubmit(t, c, "r0", "uncovered", 1, 2)
++	virtualStep(t, c, v, "g0")
++	virtualStep(t, c, v, "g0")
++	c.mu.Lock()
++	_, err := c.planGPULocked(c.gpus["g0"])
++	c.mu.Unlock()
++	if err == nil || !failed.terminal || failed.generated != 1 || c.completedDiagnostic(failed) != nil {
++		t.Fatalf("failed/incomplete timing became valid: %v", err)
++	}
++	begin := v.Now()
++	for _, invalid := range []*Request{
++		{terminal: true, generated: 1, output: 2, decodeStarted: begin, finished: begin.Add(time.Millisecond)},
++		{terminal: true, generated: 1, output: 1, finished: begin},
++		{terminal: true, generated: 1, output: 1, decodeStarted: begin},
++		{terminal: true, generated: 1, output: 1, decodeStarted: begin, finished: begin},
++		{terminal: true, generated: 1, output: 1, decodeStarted: begin, finished: begin.Add(-time.Millisecond)},
++	} {
++		if c.completedDiagnostic(invalid) != nil {
++			t.Fatalf("invalid completion/boundaries accepted: %+v", invalid)
++		}
++	}
++}
++
++type diagnosticWriteHook struct {
++	*httptest.ResponseRecorder
++	onContent func() error
++}
++
++func (w diagnosticWriteHook) Write(data []byte) (int, error) {
++	if strings.Contains(string(data), `"content":"x"`) {
++		if err := w.onContent(); err != nil {
++			return 0, err
++		}
++	}
++	return w.ResponseRecorder.Write(data)
++}
++
++func TestDiagnosticHTTPIncompleteDeliveryHasNoCompletion(t *testing.T) {
++	for _, writeFails := range []bool{false, true} {
++		t.Run(fmt.Sprintf("write_fails=%t", writeFails), func(t *testing.T) {
++			c := diagnosticHTTPCluster(t, true)
++			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
++			defer cancel()
++			w := diagnosticWriteHook{httptest.NewRecorder(), func() error {
++				if writeFails {
++					return errors.New("test write failure")
++				}
++				cancel() // The last backend step is already committed before this event.
++				return nil
++			}}
++			handler(c, "r0").ServeHTTP(w, diagnosticHTTPRequest(ctx, true, 1))
++			body := w.Body.String()
++			if strings.Contains(body, "mock_diagnostic") || strings.Contains(body, "[DONE]") || strings.Contains(body, `"finish_reason":"stop"`) {
++				t.Fatalf("incomplete delivery advertised completion: %s", body)
++			}
++		})
++	}
++}
++
++func TestDiagnosticHTTPFailedGenerationHasNoCompletion(t *testing.T) {
++	for _, stream := range []bool{false, true} {
++		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
++			c := mustCluster(t, testProfile(), nil)
++			c.diagnosticTimings = true
++			// Inject an uncovered cell before publication; no request can finish
++			// its first four-unit prefill. The production failure path is used.
++			for i := range c.profile.TimingCells {
++				c.profile.TimingCells[i].MaxContextUnits = 1
++			}
++			c.Start(context.Background())
++			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
++			defer cancel()
++			w := httptest.NewRecorder()
++			handler(c, "r0").ServeHTTP(w, diagnosticHTTPRequest(ctx, stream, 1))
++			body := w.Body.String()
++			if !strings.Contains(body, `"error"`) || strings.Contains(body, "mock_diagnostic") ||
++				strings.Contains(body, "[DONE]") || strings.Contains(body, `"finish_reason":"stop"`) {
++				t.Fatalf("failed generation advertised completion: %s", body)
++			}
++			if !stream && w.Code != http.StatusServiceUnavailable {
++				t.Fatalf("failure status changed: %d", w.Code)
++			}
++		})
++	}
++}
++
++func TestDiagnosticSnapshotConcurrentPublication(t *testing.T) {
++	v := newVirtualClock()
++	c := mustCluster(t, testProfile(), v)
++	c.diagnosticTimings = true
++	r := mustSubmit(t, c, "r0", "concurrent", 1, 128)
++	start := make(chan struct{})
++	var readers sync.WaitGroup
++	for i := 0; i < 4; i++ {
++		readers.Add(1)
++		go func() {
++			defer readers.Done()
++			<-start
++			for j := 0; j < 1024; j++ {
++				if d := c.completedDiagnostic(r); d != nil && (!d.GenerationComplete || d.OutputWorkUnits != 128 || d.DecodeWallMS != 128) {
++					t.Errorf("partially published completion: %+v", d)
++					return
++				}
++			}
++		}()
++	}
++	close(start)
++	for i := 0; i < 129; i++ { // One prefill plus 128 actual decode actions.
++		virtualStep(t, c, v, "g0")
++	}
++	readers.Wait()
++	if d := c.completedDiagnostic(r); d == nil || d.OutputWorkUnits != 128 || d.DecodeWallMS != 128 {
++		t.Fatalf("completed snapshot unavailable: %+v", d)
++	}
++}
+diff --git a/services/mock-backend/shared-gpu/README.md b/services/mock-backend/shared-gpu/README.md
+--- a/services/mock-backend/shared-gpu/README.md
++++ b/services/mock-backend/shared-gpu/README.md
+@@ -24,6 +24,16 @@
+
+ 默认 `-mode check`，不会启动服务。profile 的 loopback 地址决定四个监听端口；示例使用 19101–19104。服务提供 OpenAI 风格 chat streaming、health、metrics 和 status。旧网关按普通后端接入，无需修改生产路由逻辑。
+
++`-diagnostic-timings` 默认 false；显式开启的示例：
++
++```powershell
++go run ./services/mock-backend/shared-gpu -profile services/mock-backend/profiles/qwen38-27b-2xa100-int4.json -mode serve -allow-estimated -diagnostic-timings
++```
++
++只有完整成功生成才在普通 JSON 顶层或最终 SSE usage 帧附带 `mock_diagnostic`：`contract="mock_decode_v1"`、`generation_complete=true`、`decode_wall_ms`、`output_work_units`、`output_work_unit="mock_output_work_unit"`。时间来自既有同进程调度时钟的首次 decode 计划至最后一步完成，包含第一步和开始后共卡轮转/重算等待；先前 queue/prefill 与响应传输不在窗口内。分母为实际执行的 N 步，与 `usage.completion_tokens` 一致，目标为 ms/Mock 输出工作单位，不是 tokenizer token 或画像中的常数。取消、失败、缺失或非正计时窗口均无该对象。后端完成标志不证明客户端收全 SSE，消费者仍须独立验证成功终止与 `[DONE]`。
++
++关闭时保持原响应 body/SSE 帧及调度时序语义，不增加时钟采样。开启时仅多做完成快照的短锁、有效性检查和最终对象序列化；额外开销及默认关闭兼容性仍需获准后的定向测试/资格测量，不能从离线源码判定性能 PASS。
++
+ `estimated` 表示硬件约束估算，不表示校准完成。profile 的算力与带宽上限有公开来源，计算效率、带宽效率、运行时预留和 round-robin 共享方式属于工程假设。完整公式、内存计算和来源见同模块 `profiles/MODEL.md`。真实请求长度轨迹可以驱动该模型，但结果不能直接声称为真实 Qwen/A100 的吞吐或网关收益。
+
+ `measured` profile 需要同模型版本、引擎版本、缓存 dtype 和共卡拓扑的原始测量文件与 SHA；字段和状态标签不能替代原始测量。`unmeasured` 或测试曲线不能通过 CLI 启动正常服务。
+diff --git a/docs/interfaces/mock-backend.md b/docs/interfaces/mock-backend.md
+--- a/docs/interfaces/mock-backend.md
++++ b/docs/interfaces/mock-backend.md
+@@ -41,6 +41,24 @@
+ `calibration_status` 分为 `measured`、`estimated`、`unmeasured` 和仅测试用 `synthetic-test-only`。时序 cell 的轴为本次 batch 的 prefill 单位、decode 序列数和参与上下文总量，使用最小覆盖桶，不在覆盖外推时延。证据引用相对 profile 目录的文件并核对 SHA256。`estimated` 必须显式 `-allow-estimated` 才能启动；状态与响应保留估算标记。`unmeasured` 和测试曲线不能经 CLI 当作正常服务运行。估算源文件即使通过 SHA 检查，也不构成 GPU 实测证据。
+
+ 四个副本分别提供 `/v1/chat/completions`、`/health`、`/metrics`、`/admin/status`。`model_name` 标签来自 `profile.model.id`；vLLM 兼容指标从实际队列、上下文资源账和模拟 GPU busy 时间窗生成。接收 `mock_input_units` 可显式给出仿真工作量；省略时采用旧文本长度估计器，不声称真实 tokenizer。`usage.completion_tokens` 是模拟工作单位。估算 profile 的任何 TTFT、TPOT 或吞吐结论只适用于该估算模型。
++
++#### 共享 GPU 完成时序（默认关闭，2026-11-14）
++
++独立命令接受 `-diagnostic-timings`（bool，默认 false，无运行时更新入口）。关闭时不增加计时采样、诊断快照锁、响应字段或 SSE 帧，保持原调度、工作单位、响应序列化和时序边界。开启时复用既有调度时间戳，仅在本地 terminal 成功、实际已执行 N 步等于请求输出数且时间边界有效时附加以下既有 wire：
++
++| 顶层 `mock_diagnostic` 字段 | 语义 |
++| --- | --- |
++| `contract` | 固定 `mock_decode_v1` |
++| `generation_complete` | 固定 true；仅表示后端实际生成工作成功完成 |
++| `decode_wall_ms` | 同进程同一 Clock 的实际 decode 墙钟毫秒，必须大于 0；不是 timing cell、画像常数、日志回读或客户端 TPOT |
++| `output_work_units` | 实际已执行的 N 个模拟 decode step，必须为正且等于同响应的 `usage.completion_tokens` |
++| `output_work_unit` | 固定 `mock_output_work_unit`；不是 tokenizer token |
++
++普通 JSON 在最终对象顶层附加该对象；SSE 仅在原有最终 `choices:[]` usage 帧中附加，随后仍为原有 `[DONE]`。不增加正文事件，不修改 role/content/stop 帧。失败、取消、不完整生成、缺失/零/负时间边界均不输出诊断对象；响应写失败后不补发成功尾帧。取消先于最后一步 commit 时无完成样本；commit 先完成时后端结果不可变，但 HTTP 侧已观察到请求取消仍不附加诊断。`generation_complete` 不能替代消费者对 origin SSE 成功、stop/usage、`[DONE]` 及取消状态的独立检查，传输中断仍不得训练。
++
++计时起点为首次 decode iteration 计划时的既有时间戳（首个 Wait 之前），终点为最后一步已执行后完成时的既有时间戳。窗口包含首步，及开始后的同卡其他副本轮转、调度等待和抢占后的重算；不包含起点前 queue/prefill，也不是请求提交至完成或首末正文窗口。适配 `completed_generation_v2` 时目标为 `decode_wall_ms / N`，单位 ms/`mock_output_work_unit`；N=1 也须使用完整的一步窗口，禁止改成 N−1。所用计数和边界在同一短互斥锁内拷贝后生成不可变响应快照，锁内不做 JSON、HTTP、等待或日志回读。
++
++新增开关不改变 GPU 轮转、prefill/decode 计划、sleep、容量、请求输入、估算标签或单位。开启的额外成本仅为完成快照短锁、有效性检查和最终对象编码；其开销资格、默认关闭字节兼容及并发/race 验证状态以实际工单回执为准，离线实现不是动态 PASS，也不构成真实 GPU 证据。
+
+ 目标 profile `services/mock-backend/profiles/qwen38-27b-2xa100-int4.json` 为两个 80GB A100、每卡两个 Qwen3.8-27B INT4 副本，总并发 64 由压测客户端控制。它使用已公开模型结构、量化文件体积和 A100 理论资源上限，并单独声明效率、内存余量与调度假设；当前等级为 **estimated**。模型、精度、KV/recurrent dtype、公式、证据与复算命令见 `services/mock-backend/profiles/MODEL.md` 和独立入口 README。
+
+@@ -288,6 +306,8 @@
+
+ ## 变更记录
+
++2026-11-14：shared-gpu 新增默认关闭的 `-diagnostic-timings`，复用首个 decode iteration 前至最终 step 完成后的同钟实测边界，以真实 generated 与 usage 一致的 N 输出既有 `mock_decode_v1` 完成诊断；SSE 仅扩展最终 usage 帧。补充 N=1/128、同卡等待、取消/最后一步线性化、错误与并发快照的定向测试草案，执行仍须独立工单；不改旧单实例 Mock、画像、调度、等待或容量。
++
+ 2026-11-11：为旧单实例 Mock 增加可调 16 MiB 请求上限、30s 读取时限与单 JSON 校验；管理配置验证后原子更新并用短快照同步读取，拒绝非有限概率、越界状态码、负值及 Duration 溢出。新增请求边界、真实 TCP 慢上传、读取时限不截断生成、无部分提交与并发读写回归。原 seed、延迟公式、queue-threshold/max-inflight 及模拟曲线默认值保持。
+
+ 2026-11-11：新增可选共享 GPU 仿真命令、profile schema、证据及估算门禁。原单实例 Mock 默认行为和旧实验结果保持各自口径；新模式的 GPU 资源预算、分时调度及硬件效率是显式模型假设，不能标成 A100 真机测量。

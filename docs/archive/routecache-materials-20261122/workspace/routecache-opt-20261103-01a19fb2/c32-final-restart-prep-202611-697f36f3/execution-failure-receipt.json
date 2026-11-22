@@ -1,0 +1,90 @@
+{
+  "schema": "routecache-zero-business-probe-execution-failure-v1",
+  "status": "FAIL_UNKNOWN_NO_RUNAS_FEE_CHARGED",
+  "nonce": "8a4b4143e68e039a7c4edbb4f684b8ca",
+  "plan": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe-package-r2-8a4b4143e68e039a7c4edbb4f684b8ca\\PROBE-PLAN.json",
+    "sha256": "84f941a773c3a7fd2929a8c437189905715467bf0e1dd26abc215ccfba65338a"
+  },
+  "approval": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe-package-r2-8a4b4143e68e039a7c4edbb4f684b8ca\\actual-probe-approval-8a4b4143e68e039a7c4edbb4f684b8ca\\actual-user-decision.json",
+    "sha256": "d56a15bd255a1d1d4e44eec487afde792b8f8fa2b855eea61b0373dbf0604bac"
+  },
+  "actual_reply": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe-package-r2-8a4b4143e68e039a7c4edbb4f684b8ca\\actual-reply-8a4b4143e68e039a7c4edbb4f684b8ca.json",
+    "sha256": "a69897351eedaaa4c8fd5c0e465a8906c51e61ae8133c37a3c9c009bf43295fd"
+  },
+  "run_root": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe-package-r2-8a4b4143e68e039a7c4edbb4f684b8ca\\probe-run-8a4b4143e68e039a7c4edbb4f684b8ca",
+  "terminal": {
+    "path": "probe-run-8a4b4143e68e039a7c4edbb4f684b8ca/parent-terminal.json",
+    "status": "UNKNOWN",
+    "error": "RuntimeError('Offline repair copy requires an explicit fake launcher')",
+    "RunAs_attempts_field": "UNKNOWN_IF_NOT_YET_RECORDED",
+    "parent_snapshot_phase": "RETURN_COMMITTED",
+    "parent_snapshot_stage": "finance.prepare_once"
+  },
+  "process_identity": {
+    "parent_pid": 18588,
+    "helper_started": false,
+    "helper_identity": "NOT_OBSERVED",
+    "parent_child_chain": "NOT_OBSERVED",
+    "reason": "monitor_run raised its copied offline guard before thread.start; no worker or helper file exists"
+  },
+  "helper_exit": {
+    "attested": false,
+    "exit_code": null,
+    "status": "NOT_LAUNCHED"
+  },
+  "legacy_terminal": "UNKNOWN",
+  "evidence": {
+    "parent_entry_records": 39,
+    "thread_start_present": false,
+    "native_runas_present": false,
+    "worker_jsonl_exists": false,
+    "helper_files": [],
+    "execution_log": "ACTUAL-EXECUTION.log"
+  },
+  "root_cause": "The live package's probe_parent.monitor_run retained the R2 offline protection: require(launcher is not None, 'Offline repair copy requires an explicit fake launcher'). Production execute passed launcher=None, so the guard raised after finance.prepare_once and before thread.start/RunAs. Full-entry tests injected a fake launcher and did not cover the production default launcher path.",
+  "finance": {
+    "outcome": "UNKNOWN",
+    "charged_seconds": 60,
+    "balance_before": {
+      "charged": 65432,
+      "unreserved": 8345,
+      "protected": 11623,
+      "C64_reserved": 1000,
+      "active_reserved": 0
+    },
+    "balance_after": {
+      "charged": 65492,
+      "unreserved": 8285,
+      "protected": 11623,
+      "C64_reserved": 1000,
+      "active_reserved": 0
+    },
+    "ledger_before": {
+      "bytes": 125103,
+      "sha256": "d2c3bc0488bf7abbfc41b990678a472a5380ff10b3d0cb5103b3204e5e076dad"
+    },
+    "ledger_after": {
+      "bytes": 128648,
+      "sha256": "4690099ac716aa54501e735163010b2457f5619101ded642563f2418a20bab02"
+    },
+    "new_events": [
+      "GROUP_RESERVED",
+      "LOAD_CHARGED_BEFORE_ACTIVATION",
+      "GROUP_RESERVATION_CLOSED"
+    ],
+    "new_event_count": 3,
+    "old_125103_byte_prefix_preserved": true,
+    "retry_authorized": false
+  },
+  "one_shot_consumed": true,
+  "actual_RunAs_attempts": 0,
+  "new_volume_calls": 0,
+  "new_business_calls": 0,
+  "new_transfer_seconds": 0,
+  "AIPerf": false,
+  "retry_authorized": false,
+  "next": "No retry. A corrected package would need a new nonce/plan, a new explicit approval, and another 60-second fee decision. Preserve this failure and the consumed marker."
+}

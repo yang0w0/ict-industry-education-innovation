@@ -1,0 +1,58 @@
+{
+  "schema": "m8-miss-scalar-observation-v1",
+  "created_utc": "2026-11-03T08:37:02.322363+00:00",
+  "status": "authorized-targeted-implementation-no-native",
+  "supersedes": "round-004/plan.json lexical mainline deferred; draft/redtests retained unchanged",
+  "parent_candidate": "round-003/candidate-v10.json",
+  "restored_source12_verified": {
+    "internal/cache/semantic.go": "62b17120835b7250aa1b4e2ddea9d80874a42ba815c12775cedb269a105982dd",
+    "internal/cache/semantic_cache_layer_test.go": "b46c446dc1d1a8235ad28008de4bedfdd88a8373f1fd17cf69f7c6a4e4c69e47",
+    "internal/cache/semantic_strict5050_diagnostic_test.go": "81dc2aa78042d7c77b376b3e37f71f5653988773d41e1ec1022414c0a103eb5f",
+    "docs/interfaces/cache.md": "b3f38605d2389a9275c9f603f7543436befe3990f565081efa66b27b0c8a6393",
+    "internal/cache/semantic_question_fact.go": "e3cd438fedc3221d2bfbbfd4b163d4d501becd9efa2af7bae787b1ac84361a9c",
+    "internal/cache/semantic_embedding_flight.go": "568e8934dee85579cefd081ab2b337109586241116a613d6b66884e27299dba3",
+    "internal/cache/semantic_runtime_regression_test.go": "81be9ec94d1f98f17187e6121eb12e44c13afa957a80eb2f524c716467af8887",
+    "internal/cache/semantic_embedding_question.go": "548d747fffbf3231551138a469d35e5ca5f98d3d585191a592c590cb768eaa77",
+    "internal/cache/semantic_embedding_question_test.go": "669bf1dd8d6b449697c864e3ccbe32de763a797e396e23fa5ad44ded3a247525",
+    "internal/cache/semantic_quantifier_context.go": "de32599ef7d7abcef58457977ee722144dd57d01dd036bd6b35405e5f94ed4d8",
+    "internal/cache/semantic_quantifier_context_test.go": "99950b4d12752c8533748d7c27dd0b23e516d4eee4747b0b5b28f73cfdc46209",
+    "internal/cache/semantic_quantifier_coverage_test.go": "64b9fd1c43077e3a65f9d563a9d72435cf4f0d6f65316afd51c2d75cd3fc89b3"
+  },
+  "owned_existing": {
+    "internal/cache/semantic.go": "62b17120835b7250aa1b4e2ddea9d80874a42ba815c12775cedb269a105982dd",
+    "internal/cache/semantic_dependency_admission.go": "f4f32886d246c74068a48b03e042351498ddb0fac3596ce64e27422092f19f45",
+    "internal/cache/semantic_workflow_admission.go": "cef5432132f9f282280f4392c22d480627873f4b58c369b60a5dfac75e7e1fff",
+    "internal/cache/semantic_embedding_flight.go": "568e8934dee85579cefd081ab2b337109586241116a613d6b66884e27299dba3",
+    "internal/cache/semantic_search_flight.go": "6ca7cc7a6eca1692e4deaf9c0ea3763e72e97a2e8484f2b16bfa9d0668a6dfad",
+    "internal/cache/semantic_rerank_memo.go": "f13c3f74f2f98839948cd81363773f1931b1d65a394a40414854210c5e8faa30",
+    "docs/interfaces/cache.md": "b3f38605d2389a9275c9f603f7543436befe3990f565081efa66b27b0c8a6393"
+  },
+  "owned_new": [
+    "internal/cache/semantic_observation.go",
+    "internal/cache/semantic_observation_test.go"
+  ],
+  "optional_only_if_necessary": [
+    "internal/cache/semantic_speculation.go"
+  ],
+  "hypothesis": "9836 REPEAT stage2_admission_rejected mixes entry/dependency subgates; observed waits can select MeanTPOT direction separately from MISS backend curve; all-ideal-recovery ~4ms is upper bound not expectation; TTFT ingress timestamps owned M11",
+  "constraints": [
+    "observation only; preserve Reason/admission/budget/capacity/modelinput/memo/index/order/cancellation",
+    "nil observer no added timers/maps/logs",
+    "bounded scalar <=512B/query; serialized snapshot <=1KiB measure before freeze",
+    "worker private facts immutable before done; canceled incomplete fields null; no extra goroutine/global requestID map/new lock order",
+    "no final candidate build/seal/load by M8; root builds after M11 merged freeze"
+  ],
+  "validation": [
+    "each admission subgate",
+    "observer on/off results+inputs equal",
+    "memo/join/direct and gate/shared caller durations",
+    "cancellation/Reset and immutable snapshots",
+    "missing null versus true zero",
+    "size and JSON volume"
+  ],
+  "unmeasured": [
+    "real backend queue/compute split",
+    "native performance",
+    "RPC facts for preexisting unobserved shared work and speculative canceled work remain null if minimal publication unsafe"
+  ]
+}

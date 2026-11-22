@@ -1,0 +1,52 @@
+{
+  "arms": [
+    {
+      "name": "P_B0",
+      "title": "网关全关闭基线（独立分段诊断）",
+      "mode": "round_robin",
+      "enabled": [
+        "phase_observer",
+        "access_log_for_diagnostics"
+      ],
+      "reference": null,
+      "diagnostic_phases": true,
+      "semantic": false,
+      "primary_arm": "B0"
+    },
+    {
+      "name": "P_M7",
+      "title": "M7 动态调度（独立分段诊断）",
+      "mode": "dynamic",
+      "enabled": [
+        "routing",
+        "collector_required",
+        "phase_observer",
+        "access_log_for_diagnostics"
+      ],
+      "reference": "B0",
+      "diagnostic_phases": true,
+      "semantic": false,
+      "primary_arm": "M7"
+    },
+    {
+      "name": "P_M8_serial",
+      "title": "M8 语义缓存显式串行（legacy）（独立分段诊断）",
+      "mode": "round_robin",
+      "enabled": [
+        "cache",
+        "cache.l3",
+        "phase_observer",
+        "access_log_for_diagnostics"
+      ],
+      "reference": "B0",
+      "semantic": true,
+      "supplement": true,
+      "diagnostic_phases": true,
+      "primary_arm": "M8_serial"
+    }
+  ],
+  "concurrency": 128,
+  "dispatch_seconds": 60,
+  "purpose": "Gateway monotonic phase attribution only; metrics excluded from the primary improvement table.",
+  "instruments": "Existing phase observer, access logs, Mock stage timing response header; no production source edits."
+}

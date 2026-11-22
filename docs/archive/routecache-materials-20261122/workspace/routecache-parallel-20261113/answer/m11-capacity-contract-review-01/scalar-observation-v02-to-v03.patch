@@ -1,0 +1,29 @@
+--- v02/internal/api/scalar_observation.go
++++ v03/internal/api/scalar_observation.go
+@@ -87,21 +87,21 @@
+ 		return ctx, func(time.Time) {}
+ 	}
+ 	a := &scalarAttemptObservation{}
+ 	committed := false
++	var entry *registry.CapacityDoEntry
++	if o.capacityEnabled && len(choice) != 0 { entry = choice[0].PrepareDoEntry() }
+ 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: a.wroteRequest}), func(at time.Time) {
+ 		o.mu.Lock()
+ 		defer o.mu.Unlock()
+ 		current := a
+ 		if o.capacityEnabled && committed {
+-			current = &scalarAttemptObservation{}
+-			o.capacityUnknown = "reused_prepare_callback"
++			o.capacityUnknown = "duplicate_entry_notification"
++			return
+ 		}
+ 		committed = true
+ 		if o.capacityEnabled {
+-			var admission *registry.CapacityAdmission
+-			if len(choice) != 0 { admission = choice[0] }
+-			current.capacity = admission.StartDo()
++			current.capacity = entry.StartDo()
+ 			if current.capacity == nil { current.capacity = &registry.CapacityDoSnapshot{Unknown: "missing_admission"} }
+ 			current.capacity.AttemptInRequest = o.count + 1
+ 			if o.count > 0 && current.capacity.Valid { current.capacity.Valid, current.capacity.Unknown = false, "retry_attempt" }
+ 		}

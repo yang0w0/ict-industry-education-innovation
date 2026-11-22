@@ -1,0 +1,9 @@
+已仅准备两树184个已关闭DB原件的逐文件gzip副本；未删除、未替换原件。
+
+每个原文件在exclusive handle下全文SHA和长度核对，并对gzip解压全文SHA和长度逐项验证。92+92固定人口、单链/无reparse、Qdrant真实配置与5producer PID+ctime闭包、原raw/HTTP/checkpoint全部保护。当前184文件全文覆盖已证明；没有历史关闭时逐文件SHA原账，不虚填。
+
+原件逻辑176661085B、分配176821792B；gzip381727B。含source/test/map/plan/state所有新work当前分配1385840B，预计相对prepare前净回收175435952B。实际apply后还须fresh全局inventory确认，不能将本预测当准入结果。
+
+9项实际Windows fixture最终全部通过；首轮8/9中唯一旧harness断言work目录不存在的失败，原test/log和说明完整保留。全部正式原件仍在；原ledger32762与formalhold14640保留，原限值和Goal不变，无新load、无服务、无budget退款。
+
+计划/恢复映射/源冻结SHA见prepare-summary.json，须root另行独审后才可apply。restore为逐个exactmember恢复，禁止覆盖不同内容，保留pending/journal；未运行真实apply或restore。

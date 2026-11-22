@@ -1,0 +1,295 @@
+{
+  "schema": "pd31_C_v6_round2_performance_failure_review_v1",
+  "created_unix_ns": 1793468770883349800,
+  "review_scope": "Small frozen plans, primary summaries, controls, independent summaries, validation receipts and unchanged judge source identities only; no CSV/native/capture replay, service or test execution.",
+  "series_sha256": "9834f827744b8ef7dc429ad70e7152ea23eea99713b242584d7bbbb32a014173",
+  "review_passed": true,
+  "round2_protocol_valid": true,
+  "round2_performance_passed": false,
+  "series_objective_achieved": false,
+  "valid_protocol_rounds": 2,
+  "target_qualified_rounds": 1,
+  "required_rounds": 3,
+  "D3_O3_status": "Stopped/unrun per main instruction; not credited and not replaced. Main owns failure seal.",
+  "faces": {
+    "D2": {
+      "run_id": "pdfh2",
+      "runtime_valid": true,
+      "protocol_evidence_valid": true,
+      "source_phase_n": 4,
+      "warmup_n": 64,
+      "formal_n": 14400,
+      "total_n": 14468,
+      "NEW_n": 7200,
+      "first_content_all_observed_ms": {
+        "method": "nearest_rank",
+        "n": 14400,
+        "p50": 1179.8728,
+        "p99": 1182.0109
+      },
+      "NEW_generation_window_ms_per_workunit": {
+        "method": "nearest_rank",
+        "n": 7200,
+        "p50": 27.789242857142856,
+        "p99": 29.519564556962024
+      },
+      "cache_classification": {
+        "(None, None)": 14400
+      },
+      "physical_completed": 14468,
+      "physical_per_ID_proof_available": false,
+      "stages_passed": {
+        "raw": true,
+        "physical": true,
+        "native": true
+      },
+      "batch_observed_resources": {
+        "max_logical_bytes": 61449587,
+        "max_allocated_bytes": 61537240
+      },
+      "independent_master_root_observed_resources": {
+        "max_observed_logical_bytes": 652867552,
+        "max_observed_allocated_bytes": 656463144,
+        "strict_peak_guarantee": false
+      }
+    },
+    "O2": {
+      "run_id": "pdy2",
+      "runtime_valid": true,
+      "protocol_evidence_valid": true,
+      "source_phase_n": 4,
+      "warmup_n": 64,
+      "formal_n": 14400,
+      "total_n": 14468,
+      "NEW_n": 7200,
+      "first_content_all_observed_ms": {
+        "method": "nearest_rank",
+        "n": 14400,
+        "p50": 230.7195,
+        "p99": 1214.4911
+      },
+      "NEW_generation_window_ms_per_workunit": {
+        "method": "nearest_rank",
+        "n": 7200,
+        "p50": 12.12215142857143,
+        "p99": 29.281027777777776
+      },
+      "cache_classification": {
+        "('HIT', 'L3')": 4174,
+        "('MISS', None)": 10226
+      },
+      "physical_completed": 10270,
+      "physical_per_ID_proof_available": true,
+      "stages_passed": {
+        "raw": true,
+        "physical": true,
+        "native": true
+      },
+      "batch_observed_resources": {
+        "max_logical_bytes": 524253338,
+        "max_allocated_bytes": 532798584
+      },
+      "independent_master_root_observed_resources": {
+        "max_observed_logical_bytes": 655808551,
+        "max_observed_allocated_bytes": 659431584,
+        "strict_peak_guarantee": false
+      },
+      "primary_source_audit": {
+        "schema": "perf_day_face_source_audit_v1",
+        "evidence_valid": true,
+        "planned": 14468,
+        "actual_responses": 14468,
+        "states": {
+          "valid_generation": 10270,
+          "valid_native_source": 4198
+        },
+        "raw_evidence_failures": 0,
+        "first_failures": [],
+        "source_ledger_path": "workspace/pdy2\\run\\source-ledger.json.gz",
+        "source_ledger_sha256": "25e90bec9c39946624af8f9c077f56a653f02fe84598b9791233c6e04661dc8b",
+        "consumed_uncompressed_bytes": 594291821,
+        "audit_time_budget_seconds": 240,
+        "distinction": "source_unproven is not a definite wrong reuse; no future read or HIT response creates its own origin"
+      }
+    }
+  },
+  "nearest_rank": {
+    "implementation": "sorted values[ceil(0.99*n)-1] in frozen audit_direct_raw.py; summaries declare nearest_rank",
+    "TTFT_n": 14400,
+    "TTFT_one_based_rank": 14256,
+    "NEW_n": 7200,
+    "NEW_one_based_rank": 7128,
+    "boundary": "P99 values accepted from completed independent audits; this small review recomputes ratios, not underlying order statistics."
+  },
+  "round2_recomputed": {
+    "TTFT_P99_reduction": -0.027478765212740397,
+    "NEW_window_P99_reduction": 0.008080633395657233
+  },
+  "targets": {
+    "first_nonempty_TTFT_P99_reduction": 0.5,
+    "preregistered_NEW_generation_window_P99_reduction": 0.3
+  },
+  "target_failures": [
+    "TTFT P99 increased 2.74787652127404 percent; required reduction at least 50 percent.",
+    "NEW generation-window P99 decreased 0.8080633395657233 percent; required reduction at least 30 percent."
+  ],
+  "v5_O2_comparison": {
+    "status": "Historical source-invalid face; conditional descriptive values only, never a qualified performance comparison.",
+    "shared_conditions": [
+      "seed 2026103104",
+      "same source/warmup/formal trace identities and protocol",
+      "same concurrency128/max_tokens512",
+      "same Mock curve excluding unique endpoint",
+      "same concurrency4 candidate overlay"
+    ],
+    "distinct_conditions": {
+      "v5_gateway_sha256": "5f9ed9a3f5b777b3a97713d95acb200dd5c20115d01fccd88a759abed31b1846",
+      "v6_gateway_sha256": "47545277ff755e8a7289cbfa117b112665c315240d1e17e5de3d2b7e934e3c3f",
+      "v5_correctness": {
+        "path": "workspace/pd31\\c\\series-syntax-layer-supplement-v7-1.json",
+        "sha256": "e6c39a364a31a7268ae230c0e60b4d7cb492843286c2273e7945769ad27e301a"
+      },
+      "v6_correctness": {
+        "path": "workspace/pd31\\c\\series-question-fact-supplement-v8-1.json",
+        "sha256": "47c751ac3972c2cbdf758133cc68ebd119a743e15b77e65c4b3be91f9d10dae0"
+      }
+    },
+    "v5_observed_O2_TTFT_P99_ms": 1217.3279,
+    "v6_observed_O2_TTFT_P99_ms": 1214.4911,
+    "v5_observed_O2_NEW_P99": 29.337442105263154,
+    "v6_observed_O2_NEW_P99": 29.281027777777776,
+    "v5_conditionally_computed_paired_ratios_not_admissible": {
+      "TTFT_P99_reduction": -0.029411854243425406,
+      "NEW_window_P99_reduction": 0.005677345079088569
+    },
+    "formal_L3_hits_v5": 4171,
+    "formal_L3_hits_v6": 4174,
+    "interpretation": "The second-round tail values are close despite the corrected source gate. Similarity alone does not establish cause, nor prove the fact gate caused or solved performance behavior."
+  },
+  "boundaries": [
+    "Correctness/protocol passing does not satisfy the independent performance thresholds.",
+    "Only round1 remains historically target-qualified in this series; no v5/v6 splice or reuse of its success.",
+    "Mock workunit generation window is not real-token TPOT; HIT delivery zero is excluded from NEW generation.",
+    "D full-count/workunit proof has no physical per-request ID claim; O requires and passed actual-ID joins.",
+    "Observed resource maxima are not strict instantaneous peaks; independent master and batch roots remain separate.",
+    "Runtime pending-independent fields are immutable historical status; completed independent audits resolve evidence validity but do not manufacture performance success."
+  ],
+  "identities": {
+    "workspace/pd31\\main\\final-series-v6-checkpoint-O2.json": {
+      "sha256": "3d50e96bf3fd4d8c7c2d57e036a218b66def50e9f096e13a1e45d289748a8671",
+      "bytes": 5046
+    },
+    "workspace/pd31\\main\\final-candidate-v6.json": {
+      "sha256": "9834f827744b8ef7dc429ad70e7152ea23eea99713b242584d7bbbb32a014173",
+      "bytes": 4296
+    },
+    "workspace/pd31\\c\\formal-direct-plans-series-v6\\pdfh2-plan.json": {
+      "sha256": "0238ae5afe08b0fbb40a5021f73f8142e4eac936da65699905fc6c8512e7eeb4",
+      "bytes": 12400
+    },
+    "workspace/pd31\\main\\formal-runtime-v6-D2.json": {
+      "sha256": "8e1720c144500dec06645ab373745edaffaba1908fb10179ec525582189a5f0e",
+      "bytes": 1988
+    },
+    "workspace/pd31\\c\\v6-D2-independent-v1-summary.json": {
+      "sha256": "94a84520f51fd49700d42f31b2ad27218e605f5a91335fcd86366ce7d6468906",
+      "bytes": 6061
+    },
+    "workspace/pdfh2\\run\\summary.json": {
+      "sha256": "fe6af3552f495aeaaac35e77909d2cf74a00507db4b07aa89e62aa283f4bd3fe",
+      "bytes": 10177
+    },
+    "workspace/pd31\\validation\\v6-D2-independent-1\\result.json": {
+      "sha256": "23007e850bbb5c4af2d0dc65259343f6fcdf714fadd44ef8d7d01f73258376ef",
+      "bytes": 39270
+    },
+    "workspace/pd31\\c\\run-independent-batch-review-v1.py": {
+      "sha256": "876ea88657dea60b841e0ea801c6aa258dfcc325a7d9e4de798487c0206ce1be",
+      "bytes": 12588
+    },
+    "workspace/pd31\\c\\audit_formal_raw.py": {
+      "sha256": "c4c14aa6b425b6e0e6325eddaa85a9a62c0e804b8b60a720d807978e0484e1d4",
+      "bytes": 13188
+    },
+    "workspace/pd31\\c\\audit_native_sources.py": {
+      "sha256": "d773e049ab56f265dfb2d4ebf7f442c5f8795901702b0770d98cbb2e153a58d2",
+      "bytes": 27793
+    },
+    "workspace/pd31\\c\\audit_direct_raw.py": {
+      "sha256": "8e38744f91e4c7ba0d182910318f30c76bd47cb6904892684cada772d777f26a",
+      "bytes": 8957
+    },
+    "workspace/pdfh2\\run\\frozen-plan.json": {
+      "sha256": "47d90eb3b0273200ddba559bb64e6dbfde13e3fb468b01bcd12187f63bab7e8c",
+      "bytes": 11335
+    },
+    "workspace/pdfh2\\run\\source\\requests_control.json": {
+      "sha256": "0c0312434e0a4487cdc9144af4a8295cc2b891df87f3751c07593787274e9097",
+      "bytes": 1454
+    },
+    "workspace/pdfh2\\run\\warmup\\requests_control.json": {
+      "sha256": "49c1365b119a38221d2d40991826168cfad5b339517b184a0379b9f04e982c14",
+      "bytes": 1459
+    },
+    "workspace/pdfh2\\run\\formal\\requests_control.json": {
+      "sha256": "9b562820fa46e6ff0e82c3b940ba3f324f77e448bc4d098beddfd1759be9e5db",
+      "bytes": 1489
+    },
+    "workspace/pd31\\main\\pdy2-plan.json": {
+      "sha256": "b3c86b067bd2b085715c478954753526f622fe76f2ef32b29ed46c2f6efc820d",
+      "bytes": 12424
+    },
+    "workspace/pd31\\main\\formal-runtime-v6-O2.json": {
+      "sha256": "a51164972534b55352ff278229cdc035bc61cf8fae15f9ce7bfde9e3d1336fb5",
+      "bytes": 1956
+    },
+    "workspace/pd31\\c\\v6-O2-independent-v1-summary.json": {
+      "sha256": "7a2dbfe216278472778d3a5c2fc5c88ed1086f4280acc0d3f5dcd55888d9c6cb",
+      "bytes": 7310
+    },
+    "workspace/pdy2\\run\\summary.json": {
+      "sha256": "d477dd6a30c20ef64d7d2bc7213940a4438b64c79fc24bf0401b0457ecab1659",
+      "bytes": 16997
+    },
+    "workspace/pd31\\validation\\v6-O2-independent-1\\result.json": {
+      "sha256": "56c9a7dfb3022888f76bf8a9278ddd4a46618640bdc60a20aefd2b40603ec372",
+      "bytes": 39270
+    },
+    "workspace/pdy2\\run\\frozen-plan.json": {
+      "sha256": "b3c86b067bd2b085715c478954753526f622fe76f2ef32b29ed46c2f6efc820d",
+      "bytes": 12424
+    },
+    "workspace/pdy2\\run\\source\\requests_control.json": {
+      "sha256": "999ae4147ef02b07dea67839bb36430ff93eebbdba3135bb3847333ac354b002",
+      "bytes": 1453
+    },
+    "workspace/pdy2\\run\\warmup\\requests_control.json": {
+      "sha256": "2e7d6e571d8ecb061266661b39bcd581934fbca17624b1859d0ebbee0616b1c3",
+      "bytes": 1459
+    },
+    "workspace/pdy2\\run\\formal\\requests_control.json": {
+      "sha256": "8bbbdbeee917995d351ab5f220a563abf7f77ceb59b2823df0db74f6779c5af9",
+      "bytes": 1488
+    },
+    "workspace/pd31\\main\\final-series-v5-checkpoint-O2-failed.json": {
+      "sha256": "b1a0531e95458f8a4bade0ad2f79e7ad624962bad68c5a34e01eddc3f42e7e89",
+      "bytes": 5013
+    },
+    "workspace/pd31\\main\\final-candidate-v5.json": {
+      "sha256": "84efda7e63221f27f5a98a58d8d20c60b6bb7a76a50455553724ac83302d3030",
+      "bytes": 4290
+    },
+    "workspace/pd31\\main\\pdx2-plan.json": {
+      "sha256": "68aae05e9bf6408b5e38246fcb662c93c3d4ffbf2931858c75bc5a614c142dc3",
+      "bytes": 11745
+    },
+    "workspace/pd31\\c\\v5-O2-independent-v1-summary.json": {
+      "sha256": "8df3e31ec2ae10e30f35cff3adf7e7d7f97d77611767053fd5e7ea69b20fbc33",
+      "bytes": 7180
+    },
+    "workspace/pd31\\c\\v5-O2-source-gate-review-v1.json": {
+      "sha256": "da8efd1d9e73d796345a9d319aa830d36f50b6d74ca18f4ef7f317bbde0ed62d",
+      "bytes": 1652
+    }
+  }
+}

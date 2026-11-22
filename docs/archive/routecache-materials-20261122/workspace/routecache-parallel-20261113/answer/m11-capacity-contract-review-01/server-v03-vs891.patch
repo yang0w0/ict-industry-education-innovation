@@ -1,0 +1,41 @@
+--- 891/internal/api/server.go
++++ v03/internal/api/server.go
+@@ -529,6 +529,11 @@
+ 		fields[phaseTimelineField] = newPhaseTimeline(start)
+ 		fields[scalarObservationField] = &scalarObservation{origin: start}
+ 		fields["handler_enter_unix_ns"] = start.UnixNano()
++	}
++	if s.reg.CapacityObserverEnabled() {
++		observation := scalarObservationOf(fields)
++		if observation == nil { observation = &scalarObservation{origin: start}; fields[scalarObservationField] = observation }
++		observation.capacityEnabled = true
+ 	}
+
+ 	if r.Method != http.MethodPost {
+@@ -1366,7 +1371,9 @@
+ 		phases := phaseTimelineOf(fields)
+ 		attemptDispatchAt := time.Time{}
+ 		var connWait *backend.ConnWait
+-		sendCtx, recordAttempt := scalarObservationOf(fields).prepareAttempt(sendCtx)
++		var capacityChoice *registry.CapacityAdmission
++		if decision != nil { capacityChoice = decision.Capacity }
++		sendCtx, recordAttempt := scalarObservationOf(fields).prepareAttempt(sendCtx, capacityChoice)
+ 		if s.missTail != nil || s.phaseStats != nil {
+ 			connWait = &backend.ConnWait{}
+ 			sendCtx = backend.WithConnWait(sendCtx, connWait)
+@@ -4810,6 +4817,7 @@
+ 	if dec == nil || selected == "" || dec.DecidedAt.IsZero() {
+ 		return
+ 	}
++	scalarObservationOf(fields).capacityChoice(dec.Capacity)
+ 	if dec.DecodeGuard != nil {
+ 		fields["decode_guard_decision"] = dec.DecodeGuard
+ 	}
+@@ -4895,6 +4903,7 @@
+ 			"prediction_guard_mode":                       c.PredictionGuardMode,
+ 			"prediction_guard_reason":                     c.PredictionGuardReason,
+ 		})
++		if c.Capacity != nil { scores[len(scores)-1]["capacity_observation"] = *c.Capacity }
+ 		for _, in := range c.DecisionInputs {
+ 			ageMS := any(nil)
+ 			var sampleAt any

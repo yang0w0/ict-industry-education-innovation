@@ -1,0 +1,3675 @@
+{
+  "status": "REJECTED_PRESERVED_READ_ONLY_ANALYSIS_COMPLETE",
+  "conclusions_one_screen": [
+    "保留拒绝：A1 681/P99 342.983760ms；B1 677/P99 338.445852ms；改善1.323068%未达严格>2%，不提升、不合并、不补B2/A2。5例功能及其余护栏PASS不改变拒绝。",
+    "按各臂P99阈值取最慢7条：A1首32占6/7、HIT占4/7；B1首32占7/7、HIT占3/7。14条终态均normal路径，不支持沿用round04 after32或reuse局部过滤主因。",
+    "7条accepted HIT：gateway查找包络353.0231–617.7872ms，查找结束至缓存首写0–0.5297ms；另7条origin查找2.3300–11.2480ms，之后首内容可见间隔311.6583–349.7244ms。两类尾部必须分开。",
+    "E02仅作既有诊断参照：139业务/43 normal HIT；首32的6 HIT embedding/vector/rerank caller中位87.2097/23.4563/266.97815ms，后续37 HIT为19.8853/1.5460/29.9430ms。首波正常依赖路径值得优先定位，不能只拿21例reuse fallback概括全P99。",
+    "round06 phaseOFF缺少normal子阶段；Do返回仅为headers；remote首内容是引擎自身scheduler事件时长。不同原点不可相减，caller/RPC/排队/调度不能当CPU耗时，根因及候选间接资源影响UNKNOWN。",
+    "最小下一步只做既有E02首波normal rerank日志关联补账；不产出新候选、不运行Go/HTTP/服务/压测，关联证据不足即UNKNOWN。"
+  ],
+  "scoring": {
+    "result": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\result.json",
+      "sha256": "873419afb79b1de7c2f874f45bceda6b066e5e80c23a8ec7ffb8d246782bc53a"
+    },
+    "independent": {
+      "path": "workspace/routecache-supervisor-20261114-01\\integration\\round06-independent.json",
+      "sha256": "b663fa8629021055fe52210265bf76e9d9c07d06facaecd35f46efa29e2847da"
+    },
+    "independent_recorded_result_sha256": "a94d21214023a0ad24fb52c90ea992d198bca0ecee9a2562eec39e02c791a915",
+    "result_pin_matches_independent": false,
+    "result_pin_caveat": "Current result.json bytes differ from the independent report pin. Both hashes retained; current P99 values and raw input hashes verified equal. No claim of exact result-file lineage or cause of change.",
+    "exact_screen": {
+      "control_P99_ms": 342.98376000000064,
+      "candidate_P99_ms": 338.4458520000002,
+      "required_candidate_P99_strictly_below_ms": 336.1240848000006,
+      "observed_improvement": 0.013230678910279736,
+      "required_improvement_strictly_above": 0.02,
+      "shortfall_percentage_points": 0.6769321089720264,
+      "failed_gates": [
+        "P99_gt_p02"
+      ]
+    },
+    "gates": {
+      "P99_gt_p02": false,
+      "all_request_TPOT_le_1p02": true,
+      "origin_TPOT_le_1p02": true,
+      "origin_ITL_le_1p02": true,
+      "RPS_ge_p98": true,
+      "quality": true
+    },
+    "current_control_retained": "d1dcd301e18d520dabff32e9e247b55ef6f1e96be8eeba144763db39ce4f47a6",
+    "candidate_promoted": false,
+    "B2_A2": "NOT_RUN_STOPPED",
+    "formal_pairs": 0,
+    "real_GPU": "NOT_RUN"
+  },
+  "definitions": {
+    "tail": "non-prime business rows with client TTFT >= own-arm linear-interpolated P99; 7 per arm",
+    "first32": "sequence 0..31; no startup deletion",
+    "gateway_lookup_envelope": "lookup_done_elapsed_ns minus lookup_start_elapsed_ns; includes scheduling/waits, not pure cache CPU",
+    "post_lookup": "cache ttft_ns (HIT) or origin first_visible_ttft_ns minus lookup_done_elapsed_ns; same gateway handler origin",
+    "remote_first": "shared-gpu mock_request_stages.first_content_elapsed_ms; scheduler_event_wall; cancelled HIT remains cancelled_or_incomplete",
+    "units": "all displayed durations ms; raw gateway fields ns"
+  },
+  "round06_arms": {
+    "A1": {
+      "n": 681,
+      "P99_ms": 342.98376000000064,
+      "tail_n": 7,
+      "first32_in_tail": 6,
+      "HIT_in_tail": 4,
+      "observer_config_OFF": true,
+      "normal_phase_breakdown": "UNKNOWN",
+      "tail": [
+        {
+          "sequence": 13,
+          "first32": true,
+          "cohort": "REPEAT",
+          "path": "normal_HIT",
+          "client_TTFT_ms": 636.1251,
+          "gateway_lookup_envelope_ms": 617.7872,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 0.0,
+          "gateway_Do_headers_return_elapsed_ms": 30.8262,
+          "semantic_reason": "accepted",
+          "remote_first_content_elapsed_ms": 302.7589,
+          "remote_queue_wall_ms": 3.2274,
+          "remote_prefill_wall_ms": 39.7541,
+          "remote_status": "cancelled_or_incomplete",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/A1/tail/0",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\raw\\requests.jsonl",
+            "raw_line": 6,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\requests-joined.json",
+            "joined_pointer": "/13",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\gateway.log",
+            "gateway_line": 23,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\shared-gpu.log",
+            "stage_line": 11
+          }
+        },
+        {
+          "sequence": 11,
+          "first32": true,
+          "cohort": "REPEAT",
+          "path": "normal_HIT",
+          "client_TTFT_ms": 467.8423,
+          "gateway_lookup_envelope_ms": 453.3488,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 0.503,
+          "gateway_Do_headers_return_elapsed_ms": 4.7128,
+          "semantic_reason": "accepted",
+          "remote_first_content_elapsed_ms": 124.4122,
+          "remote_queue_wall_ms": 33.5279,
+          "remote_prefill_wall_ms": 19.7353,
+          "remote_status": "cancelled_or_incomplete",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/A1/tail/1",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\raw\\requests.jsonl",
+            "raw_line": 4,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\requests-joined.json",
+            "joined_pointer": "/11",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\gateway.log",
+            "gateway_line": 21,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\shared-gpu.log",
+            "stage_line": 10
+          }
+        },
+        {
+          "sequence": 17,
+          "first32": true,
+          "cohort": "REPEAT",
+          "path": "normal_HIT",
+          "client_TTFT_ms": 466.0879,
+          "gateway_lookup_envelope_ms": 440.0581,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 0.503,
+          "gateway_Do_headers_return_elapsed_ms": 3.196,
+          "semantic_reason": "accepted",
+          "remote_first_content_elapsed_ms": 219.4567,
+          "remote_queue_wall_ms": 17.9697,
+          "remote_prefill_wall_ms": 20.6586,
+          "remote_status": "cancelled_or_incomplete",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/A1/tail/2",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\raw\\requests.jsonl",
+            "raw_line": 5,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\requests-joined.json",
+            "joined_pointer": "/17",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\gateway.log",
+            "gateway_line": 22,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\shared-gpu.log",
+            "stage_line": 9
+          }
+        },
+        {
+          "sequence": 28,
+          "first32": true,
+          "cohort": "NEW",
+          "path": "normal_origin",
+          "client_TTFT_ms": 392.7737,
+          "gateway_lookup_envelope_ms": 10.5864,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 341.1945,
+          "gateway_Do_headers_return_elapsed_ms": 6.0695,
+          "semantic_reason": "slot_conflict",
+          "remote_first_content_elapsed_ms": 345.7114,
+          "remote_queue_wall_ms": 13.4815,
+          "remote_prefill_wall_ms": 15.6134,
+          "remote_status": "completed",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/A1/tail/3",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\raw\\requests.jsonl",
+            "raw_line": 39,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\requests-joined.json",
+            "joined_pointer": "/28",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\gateway.log",
+            "gateway_line": 56,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\shared-gpu.log",
+            "stage_line": 44
+          }
+        },
+        {
+          "sequence": 29,
+          "first32": true,
+          "cohort": "REPEAT",
+          "path": "normal_origin",
+          "client_TTFT_ms": 376.8848,
+          "gateway_lookup_envelope_ms": 2.6716,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 332.9299,
+          "gateway_Do_headers_return_elapsed_ms": 5.5127,
+          "semantic_reason": "stage2_admission_rejected",
+          "remote_first_content_elapsed_ms": 330.0888,
+          "remote_queue_wall_ms": 28.135,
+          "remote_prefill_wall_ms": 21.372,
+          "remote_status": "completed",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/A1/tail/4",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\raw\\requests.jsonl",
+            "raw_line": 37,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\requests-joined.json",
+            "joined_pointer": "/29",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\gateway.log",
+            "gateway_line": 54,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\shared-gpu.log",
+            "stage_line": 42
+          }
+        },
+        {
+          "sequence": 27,
+          "first32": true,
+          "cohort": "REPEAT",
+          "path": "normal_origin",
+          "client_TTFT_ms": 361.4431,
+          "gateway_lookup_envelope_ms": 2.33,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 320.0055,
+          "gateway_Do_headers_return_elapsed_ms": 5.5584,
+          "semantic_reason": "stage2_admission_rejected",
+          "remote_first_content_elapsed_ms": 317.8653,
+          "remote_queue_wall_ms": 17.4108,
+          "remote_prefill_wall_ms": 21.5428,
+          "remote_status": "completed",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/A1/tail/5",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\raw\\requests.jsonl",
+            "raw_line": 34,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\requests-joined.json",
+            "joined_pointer": "/27",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\gateway.log",
+            "gateway_line": 51,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\shared-gpu.log",
+            "stage_line": 39
+          }
+        },
+        {
+          "sequence": 33,
+          "first32": false,
+          "cohort": "REPEAT",
+          "path": "normal_HIT",
+          "client_TTFT_ms": 354.5284,
+          "gateway_lookup_envelope_ms": 353.0231,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 0.5297,
+          "gateway_Do_headers_return_elapsed_ms": 0.5081,
+          "semantic_reason": "accepted",
+          "remote_first_content_elapsed_ms": 86.0262,
+          "remote_queue_wall_ms": 14.5562,
+          "remote_prefill_wall_ms": 39.967,
+          "remote_status": "cancelled_or_incomplete",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/A1/tail/6",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\raw\\requests.jsonl",
+            "raw_line": 7,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\requests-joined.json",
+            "joined_pointer": "/33",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\gateway.log",
+            "gateway_line": 24,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\A1\\G\\logs\\shared-gpu.log",
+            "stage_line": 12
+          }
+        }
+      ]
+    },
+    "B1": {
+      "n": 677,
+      "P99_ms": 338.4458520000002,
+      "tail_n": 7,
+      "first32_in_tail": 7,
+      "HIT_in_tail": 3,
+      "observer_config_OFF": true,
+      "normal_phase_breakdown": "UNKNOWN",
+      "tail": [
+        {
+          "sequence": 7,
+          "first32": true,
+          "cohort": "REPEAT",
+          "path": "normal_HIT",
+          "client_TTFT_ms": 446.8393,
+          "gateway_lookup_envelope_ms": 438.7646,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 0.5074,
+          "gateway_Do_headers_return_elapsed_ms": 16.995,
+          "semantic_reason": "accepted",
+          "remote_first_content_elapsed_ms": 110.9035,
+          "remote_queue_wall_ms": 55.1276,
+          "remote_prefill_wall_ms": 19.1954,
+          "remote_status": "cancelled_or_incomplete",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/B1/tail/0",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\raw\\requests.jsonl",
+            "raw_line": 4,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\requests-joined.json",
+            "joined_pointer": "/7",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\gateway.log",
+            "gateway_line": 21,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\shared-gpu.log",
+            "stage_line": 9
+          }
+        },
+        {
+          "sequence": 9,
+          "first32": true,
+          "cohort": "REPEAT",
+          "path": "normal_HIT",
+          "client_TTFT_ms": 446.0404,
+          "gateway_lookup_envelope_ms": 437.693,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 0.5074,
+          "gateway_Do_headers_return_elapsed_ms": 15.9234,
+          "semantic_reason": "accepted",
+          "remote_first_content_elapsed_ms": 164.3779,
+          "remote_queue_wall_ms": 55.1276,
+          "remote_prefill_wall_ms": 21.8645,
+          "remote_status": "cancelled_or_incomplete",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/B1/tail/1",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\raw\\requests.jsonl",
+            "raw_line": 3,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\requests-joined.json",
+            "joined_pointer": "/9",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\gateway.log",
+            "gateway_line": 20,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\shared-gpu.log",
+            "stage_line": 8
+          }
+        },
+        {
+          "sequence": 28,
+          "first32": true,
+          "cohort": "NEW",
+          "path": "normal_origin",
+          "client_TTFT_ms": 401.3294,
+          "gateway_lookup_envelope_ms": 11.248,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 349.7244,
+          "gateway_Do_headers_return_elapsed_ms": 4.6843,
+          "semantic_reason": "slot_conflict",
+          "remote_first_content_elapsed_ms": 358.0227,
+          "remote_queue_wall_ms": 45.7132,
+          "remote_prefill_wall_ms": 15.9524,
+          "remote_status": "completed",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/B1/tail/2",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\raw\\requests.jsonl",
+            "raw_line": 40,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\requests-joined.json",
+            "joined_pointer": "/28",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\gateway.log",
+            "gateway_line": 57,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\shared-gpu.log",
+            "stage_line": 45
+          }
+        },
+        {
+          "sequence": 13,
+          "first32": true,
+          "cohort": "REPEAT",
+          "path": "normal_HIT",
+          "client_TTFT_ms": 399.8062,
+          "gateway_lookup_envelope_ms": 386.7455,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 0.0,
+          "gateway_Do_headers_return_elapsed_ms": 10.0149,
+          "semantic_reason": "accepted",
+          "remote_first_content_elapsed_ms": 200.333,
+          "remote_queue_wall_ms": 55.1276,
+          "remote_prefill_wall_ms": 39.0429,
+          "remote_status": "cancelled_or_incomplete",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/B1/tail/3",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\raw\\requests.jsonl",
+            "raw_line": 2,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\requests-joined.json",
+            "joined_pointer": "/13",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\gateway.log",
+            "gateway_line": 19,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\shared-gpu.log",
+            "stage_line": 7
+          }
+        },
+        {
+          "sequence": 29,
+          "first32": true,
+          "cohort": "REPEAT",
+          "path": "normal_origin",
+          "client_TTFT_ms": 384.2378,
+          "gateway_lookup_envelope_ms": 2.737,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 340.3214,
+          "gateway_Do_headers_return_elapsed_ms": 4.1405,
+          "semantic_reason": "stage2_admission_rejected",
+          "remote_first_content_elapsed_ms": 340.3214,
+          "remote_queue_wall_ms": 24.7832,
+          "remote_prefill_wall_ms": 21.2267,
+          "remote_status": "completed",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/B1/tail/4",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\raw\\requests.jsonl",
+            "raw_line": 39,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\requests-joined.json",
+            "joined_pointer": "/29",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\gateway.log",
+            "gateway_line": 56,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\shared-gpu.log",
+            "stage_line": 44
+          }
+        },
+        {
+          "sequence": 25,
+          "first32": true,
+          "cohort": "REPEAT",
+          "path": "normal_origin",
+          "client_TTFT_ms": 369.4411,
+          "gateway_lookup_envelope_ms": 2.6855,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 329.0527,
+          "gateway_Do_headers_return_elapsed_ms": 2.6855,
+          "semantic_reason": "stage2_admission_rejected",
+          "remote_first_content_elapsed_ms": 329.762,
+          "remote_queue_wall_ms": 49.3722,
+          "remote_prefill_wall_ms": 15.8554,
+          "remote_status": "completed",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/B1/tail/5",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\raw\\requests.jsonl",
+            "raw_line": 37,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\requests-joined.json",
+            "joined_pointer": "/25",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\gateway.log",
+            "gateway_line": 54,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\shared-gpu.log",
+            "stage_line": 42
+          }
+        },
+        {
+          "sequence": 27,
+          "first32": true,
+          "cohort": "REPEAT",
+          "path": "normal_origin",
+          "client_TTFT_ms": 352.9313,
+          "gateway_lookup_envelope_ms": 2.6536,
+          "gateway_lookup_done_to_cache_write_or_origin_visible_ms": 311.6583,
+          "gateway_Do_headers_return_elapsed_ms": 2.6536,
+          "semantic_reason": "stage2_admission_rejected",
+          "remote_first_content_elapsed_ms": 312.1598,
+          "remote_queue_wall_ms": 28.527,
+          "remote_prefill_wall_ms": 24.3509,
+          "remote_status": "completed",
+          "measurement_pointer": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json#/B1/tail/6",
+          "raw_pointers": {
+            "raw_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\raw\\requests.jsonl",
+            "raw_line": 35,
+            "joined_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\requests-joined.json",
+            "joined_pointer": "/27",
+            "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\gateway.log",
+            "gateway_line": 52,
+            "stage_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts-native\\B1\\G\\logs\\shared-gpu.log",
+            "stage_line": 40
+          }
+        }
+      ]
+    }
+  },
+  "E02_reference_only": {
+    "input": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+      "sha256": "8f355658b2d5ffaf42429c6d7760cef261a926f75df43fbbebd9e9892efb619b"
+    },
+    "business_n": 139,
+    "accepted_normal_HIT_n": 43,
+    "groups": {
+      "first32": {
+        "n": 6,
+        "statistics": {
+          "TTFT_ms": {
+            "min_ms": 262.0126,
+            "median_ms": 435.78405,
+            "max_ms": 509.7995
+          },
+          "embedding": {
+            "min_ms": 70.3515,
+            "median_ms": 87.2097,
+            "max_ms": 102.3219
+          },
+          "vector": {
+            "min_ms": 8.4001,
+            "median_ms": 23.4563,
+            "max_ms": 30.9018
+          },
+          "rerank": {
+            "min_ms": 102.8934,
+            "median_ms": 266.97814999999997,
+            "max_ms": 320.9968
+          }
+        }
+      },
+      "after32": {
+        "n": 37,
+        "statistics": {
+          "TTFT_ms": {
+            "min_ms": 39.9322,
+            "median_ms": 82.0699,
+            "max_ms": 182.5856
+          },
+          "embedding": {
+            "min_ms": 6.3794,
+            "median_ms": 19.8853,
+            "max_ms": 65.3503
+          },
+          "vector": {
+            "min_ms": 1.0006,
+            "median_ms": 1.546,
+            "max_ms": 3.0904
+          },
+          "rerank": {
+            "min_ms": 6.181,
+            "median_ms": 29.943,
+            "max_ms": 116.9515
+          }
+        }
+      }
+    },
+    "normal_HIT_rows": [
+      {
+        "sequence": 7,
+        "first32": true,
+        "request_id": "req_1794642157151_12_f59c9ecd",
+        "TTFT_ms": 262.0126,
+        "lookup_envelope_ms": 251.7277,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997371800
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 87466800,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 87466800,
+            "work_ns": 87466800,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 27286300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 27286300,
+            "work_ns": 27286300,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 102893400,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 3,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/0",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 18
+        }
+      },
+      {
+        "sequence": 9,
+        "first32": true,
+        "request_id": "req_1794642157152_13_08c2cf5b",
+        "TTFT_ms": 410.6696,
+        "lookup_envelope_ms": 400.1347,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997391600
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 86952600,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 86952600,
+            "work_ns": 86952600,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 8400100,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 8400100,
+            "work_ns": 8400100,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 251834400,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 251834400,
+            "work_ns": 251834400,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 2,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 4,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 5,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/1",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 19
+        }
+      },
+      {
+        "sequence": 13,
+        "first32": true,
+        "request_id": "req_1794642157158_17_d987a946",
+        "TTFT_ms": 409.6498,
+        "lookup_envelope_ms": 393.7068,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 996768300
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 102321900,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 102321900,
+            "work_ns": 102321900,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 15513500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 15513500,
+            "work_ns": 15513500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 235613500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 234613700,
+            "work_ns": 234613700,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 4,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 6,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 6,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/2",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 20
+        }
+      },
+      {
+        "sequence": 11,
+        "first32": true,
+        "request_id": "req_1794642157155_15_074f74b7",
+        "TTFT_ms": 462.4477,
+        "lookup_envelope_ms": 449.7782,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997212300
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 84758300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 84758300,
+            "work_ns": 84758300,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 30901800,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 30901800,
+            "work_ns": 25638100,
+            "remaining_ns": 994736300,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 289377900,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 3,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 5,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/3",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 21
+        }
+      },
+      {
+        "sequence": 17,
+        "first32": true,
+        "request_id": "req_1794642157167_22_064593dc",
+        "TTFT_ms": 460.8985,
+        "lookup_envelope_ms": 437.5704,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 996119100
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 70351500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 70351500,
+            "work_ns": 70351500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 19626300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 19626300,
+            "work_ns": 19626300,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 282121900,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 282121900,
+            "work_ns": 282121900,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 5,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 7,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 7,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/4",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 22
+        }
+      },
+      {
+        "sequence": 5,
+        "first32": true,
+        "request_id": "req_1794642157146_9_92059139",
+        "TTFT_ms": 509.7995,
+        "lookup_envelope_ms": 504.4378,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 996690500
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 96771500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 96771500,
+            "work_ns": 96251000,
+            "remaining_ns": 999479500,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 30740300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 30740300,
+            "work_ns": 29563800,
+            "remaining_ns": 998823500,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 320996800,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 320996800,
+            "work_ns": 320996800,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 8,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/5",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 23
+        }
+      },
+      {
+        "sequence": 33,
+        "first32": false,
+        "request_id": "req_1794642157555_39_9f542c66",
+        "TTFT_ms": 96.6289,
+        "lookup_envelope_ms": 95.4889,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 995668100
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 24876200,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 24876200,
+            "work_ns": 24876200,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1568600,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1568600,
+            "work_ns": 1568600,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 42788700,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 3,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 3,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/6",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 24
+        }
+      },
+      {
+        "sequence": 37,
+        "first32": false,
+        "request_id": "req_1794642157652_42_e102d006",
+        "TTFT_ms": 60.7328,
+        "lookup_envelope_ms": 59.3747,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 995621600
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 14127500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 14127500,
+            "work_ns": 14127500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1003400,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1003400,
+            "work_ns": 1003400,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 20289200,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 1,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/7",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 25
+        }
+      },
+      {
+        "sequence": 39,
+        "first32": false,
+        "request_id": "req_1794642157713_44_12568edb",
+        "TTFT_ms": 39.9322,
+        "lookup_envelope_ms": 38.1132,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 998488100
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 14082500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 14082500,
+            "work_ns": 14082500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1040400,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1040400,
+            "work_ns": 1040400,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 9245200,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 1,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/8",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 26
+        }
+      },
+      {
+        "sequence": 45,
+        "first32": false,
+        "request_id": "req_1794642161457_51_a81c928c",
+        "TTFT_ms": 77.4714,
+        "lookup_envelope_ms": 59.6892,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 998491300
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 10374300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 10374300,
+            "work_ns": 10374300,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1002000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1002000,
+            "work_ns": 1002000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 34062500,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/19",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 37
+        }
+      },
+      {
+        "sequence": 47,
+        "first32": false,
+        "request_id": "req_1794642161459_52_2edd8ca5",
+        "TTFT_ms": 121.3883,
+        "lookup_envelope_ms": 119.0221,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997996000
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 15021700,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 15021700,
+            "work_ns": 15021700,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1510500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1510500,
+            "work_ns": 1510500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 89088400,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 3,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/24",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 42
+        }
+      },
+      {
+        "sequence": 51,
+        "first32": false,
+        "request_id": "req_1794642161518_56_9b332735",
+        "TTFT_ms": 130.6783,
+        "lookup_envelope_ms": 128.6996,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 998296400
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 30050800,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 30050800,
+            "work_ns": 30050800,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1545300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1039600,
+            "work_ns": 1039600,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 82721800,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 2,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 1,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/31",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 49
+        }
+      },
+      {
+        "sequence": 49,
+        "first32": false,
+        "request_id": "req_1794642161495_54_1b390899",
+        "TTFT_ms": 154.1741,
+        "lookup_envelope_ms": 153.4548,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 998303300
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 22562600,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 22562600,
+            "work_ns": 22562600,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1028400,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1028400,
+            "work_ns": 1028400,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 113535500,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 2,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/32",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 50
+        }
+      },
+      {
+        "sequence": 53,
+        "first32": false,
+        "request_id": "req_1794642161551_58_c71d7ce0",
+        "TTFT_ms": 162.5815,
+        "lookup_envelope_ms": 161.2974,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997836200
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 27058000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 27058000,
+            "work_ns": 27058000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1555900,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1555900,
+            "work_ns": 1555900,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 116951500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 116951500,
+            "work_ns": 116951500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 3,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 5,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/38",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 56
+        }
+      },
+      {
+        "sequence": 59,
+        "first32": false,
+        "request_id": "req_1794642161608_63_2850d39c",
+        "TTFT_ms": 155.4386,
+        "lookup_envelope_ms": 154.025,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997860000
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 65350300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 65350300,
+            "work_ns": 65350300,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1506000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1506000,
+            "work_ns": 1506000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 66321100,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 66321100,
+            "work_ns": 66321100,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 4,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 5,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 7,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/41",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 60
+        }
+      },
+      {
+        "sequence": 57,
+        "first32": false,
+        "request_id": "req_1794642161581_62_6b864987",
+        "TTFT_ms": 182.5856,
+        "lookup_envelope_ms": 181.2405,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 996423100
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 58896900,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 58896900,
+            "work_ns": 58896900,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 3090400,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 3090400,
+            "work_ns": 3090400,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 98956800,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 98956800,
+            "work_ns": 98956800,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 3,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 3,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 5,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/42",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 59
+        }
+      },
+      {
+        "sequence": 67,
+        "first32": false,
+        "request_id": "req_1794642161674_73_e283e9a2",
+        "TTFT_ms": 126.0797,
+        "lookup_envelope_ms": 122.9992,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997493100
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 56493600,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 56493600,
+            "work_ns": 56493600,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 2002500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 2002500,
+            "work_ns": 2002500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 43059300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 43059300,
+            "work_ns": 43059300,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 4,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 5,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 6,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/43",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 61
+        }
+      },
+      {
+        "sequence": 65,
+        "first32": false,
+        "request_id": "req_1794642161671_71_17c71da7",
+        "TTFT_ms": 144.5547,
+        "lookup_envelope_ms": 125.5204,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 995974300
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 32365000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 32365000,
+            "work_ns": 32365000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1003000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1003000,
+            "work_ns": 1003000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 72014500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 72014500,
+            "work_ns": 72014500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 3,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 5,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 6,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/44",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 62
+        }
+      },
+      {
+        "sequence": 71,
+        "first32": false,
+        "request_id": "req_1794642161723_75_404acb78",
+        "TTFT_ms": 110.2949,
+        "lookup_envelope_ms": 109.071,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 996764900
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 28952600,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 28952600,
+            "work_ns": 28952600,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1546600,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1546600,
+            "work_ns": 1546600,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 50101000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 50101000,
+            "work_ns": 50101000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 5,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 6,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 6,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/45",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 64
+        }
+      },
+      {
+        "sequence": 69,
+        "first32": false,
+        "request_id": "req_1794642161691_74_d231ba2e",
+        "TTFT_ms": 142.4043,
+        "lookup_envelope_ms": 140.5434,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997565600
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 39286400,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 39286400,
+            "work_ns": 39286400,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 2005000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 2005000,
+            "work_ns": 2005000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 72290200,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 72290200,
+            "work_ns": 72290200,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 5,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 5,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 6,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/46",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 63
+        }
+      },
+      {
+        "sequence": 73,
+        "first32": false,
+        "request_id": "req_1794642161763_78_0e3bbb92",
+        "TTFT_ms": 102.8059,
+        "lookup_envelope_ms": 102.2266,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 995168700
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 18356100,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 18356100,
+            "work_ns": 18356100,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 2112800,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 2112800,
+            "work_ns": 2112800,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 57081000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 57081000,
+            "work_ns": 57081000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 4,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 4,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": {
+            "used": 4,
+            "limit": 8,
+            "continuations": 1
+          }
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/49",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 67
+        }
+      },
+      {
+        "sequence": 77,
+        "first32": false,
+        "request_id": "req_1794642161834_82_bd2226d0",
+        "TTFT_ms": 85.3508,
+        "lookup_envelope_ms": 84.0869,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 996987200
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 26381000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 26381000,
+            "work_ns": 26381000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1525700,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1525700,
+            "work_ns": 1525700,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 31842400,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/52",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 70
+        }
+      },
+      {
+        "sequence": 79,
+        "first32": false,
+        "request_id": "req_1794642161873_85_657a28d4",
+        "TTFT_ms": 92.8227,
+        "lookup_envelope_ms": 67.2361,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 998198200
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 19464800,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 19464800,
+            "work_ns": 19464800,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 2005700,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 2005700,
+            "work_ns": 2005700,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 24374300,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/53",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 71
+        }
+      },
+      {
+        "sequence": 85,
+        "first32": false,
+        "request_id": "req_1794642161967_90_3ed1ede1",
+        "TTFT_ms": 67.3556,
+        "lookup_envelope_ms": 40.1427,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 998495900
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 7514500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 7514500,
+            "work_ns": 7514500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1546000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1546000,
+            "work_ns": 1546000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 11278900,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 1,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/54",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 72
+        }
+      },
+      {
+        "sequence": 87,
+        "first32": false,
+        "request_id": "req_1794642162011_92_c3cc7e67",
+        "TTFT_ms": 40.2487,
+        "lookup_envelope_ms": 40.1205,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 996634100
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 10908000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 10908000,
+            "work_ns": 10908000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1045500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1045500,
+            "work_ns": 1045500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 7683200,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 1,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/56",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 74
+        }
+      },
+      {
+        "sequence": 89,
+        "first32": false,
+        "request_id": "req_1794642165661_94_f40579e6",
+        "TTFT_ms": 46.0518,
+        "lookup_envelope_ms": 45.0493,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 998076000
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 9547900,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 9547900,
+            "work_ns": 9547900,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1720900,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1720900,
+            "work_ns": 1720900,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 18426900,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 0,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/59",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 77
+        }
+      },
+      {
+        "sequence": 91,
+        "first32": false,
+        "request_id": "req_1794642165708_96_4d026918",
+        "TTFT_ms": 46.7669,
+        "lookup_envelope_ms": 45.8349,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 998487500
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 7558000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 7558000,
+            "work_ns": 7558000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1502400,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1502400,
+            "work_ns": 1502400,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 22313100,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 0,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/62",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 80
+        }
+      },
+      {
+        "sequence": 93,
+        "first32": false,
+        "request_id": "req_1794642165755_97_d01b76ab",
+        "TTFT_ms": 60.7657,
+        "lookup_envelope_ms": 59.7989,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997632300
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 9195700,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 9195700,
+            "work_ns": 9195700,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 2220800,
+            "gate_wait_ns": 540400,
+            "shared_wait_ns": 2220800,
+            "work_ns": 1680400,
+            "remaining_ns": 999459600,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 27395700,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 0,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/66",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 84
+        }
+      },
+      {
+        "sequence": 97,
+        "first32": false,
+        "request_id": "req_1794642165813_102_000c0544",
+        "TTFT_ms": 58.9991,
+        "lookup_envelope_ms": 56.6067,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997893100
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 15915300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 15915300,
+            "work_ns": 15915300,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1494700,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1494700,
+            "work_ns": 1494700,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 23846500,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/68",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 86
+        }
+      },
+      {
+        "sequence": 99,
+        "first32": false,
+        "request_id": "req_1794642165852_104_3143da53",
+        "TTFT_ms": 87.5189,
+        "lookup_envelope_ms": 86.8816,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 996964200
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 20330200,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 20330200,
+            "work_ns": 20330200,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1504800,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1504800,
+            "work_ns": 1504800,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 47381200,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/75",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 93
+        }
+      },
+      {
+        "sequence": 105,
+        "first32": false,
+        "request_id": "req_1794642165914_110_751ba020",
+        "TTFT_ms": 71.3481,
+        "lookup_envelope_ms": 66.7234,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 998217200
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 23102200,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 23102200,
+            "work_ns": 23102200,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1000600,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1000600,
+            "work_ns": 1000600,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 28025700,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 3,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/78",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 96
+        }
+      },
+      {
+        "sequence": 107,
+        "first32": false,
+        "request_id": "req_1794642165955_112_2c7c9c6a",
+        "TTFT_ms": 82.0699,
+        "lookup_envelope_ms": 66.8916,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997480100
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 18415200,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 18415200,
+            "work_ns": 18415200,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 2001200,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 2001200,
+            "work_ns": 2001200,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 29943000,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 3,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/81",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 99
+        }
+      },
+      {
+        "sequence": 109,
+        "first32": false,
+        "request_id": "req_1794642165989_114_d072f483",
+        "TTFT_ms": 82.8536,
+        "lookup_envelope_ms": 78.0039,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997487100
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 23302000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 23302000,
+            "work_ns": 23302000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1509600,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1509600,
+            "work_ns": 1509600,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 34997100,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/83",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 101
+        }
+      },
+      {
+        "sequence": 111,
+        "first32": false,
+        "request_id": "req_1794642166019_116_2b24db1a",
+        "TTFT_ms": 87.3188,
+        "lookup_envelope_ms": 86.1745,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 998895000
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 19223400,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 19223400,
+            "work_ns": 19223400,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1673600,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1673600,
+            "work_ns": 1673600,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 50719200,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 2,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/86",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 104
+        }
+      },
+      {
+        "sequence": 113,
+        "first32": false,
+        "request_id": "req_1794642166023_117_135ffaa3",
+        "TTFT_ms": 83.2243,
+        "lookup_envelope_ms": 82.0436,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997985500
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 29309900,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 29309900,
+            "work_ns": 29309900,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 2123900,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 2123900,
+            "work_ns": 2123900,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 34205900,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 2,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 3,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/87",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 105
+        }
+      },
+      {
+        "sequence": 119,
+        "first32": false,
+        "request_id": "req_1794642166107_122_3d87f207",
+        "TTFT_ms": 42.3255,
+        "lookup_envelope_ms": 41.1333,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 998447900
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 8714800,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 8714800,
+            "work_ns": 8148200,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1583700,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1583700,
+            "work_ns": 1583700,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 15260600,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 1,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/89",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 108
+        }
+      },
+      {
+        "sequence": 117,
+        "first32": false,
+        "request_id": "req_1794642166109_123_918682ea",
+        "TTFT_ms": 76.4966,
+        "lookup_envelope_ms": 63.0995,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997797800
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 20097600,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 20097600,
+            "work_ns": 20097600,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 2009300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 2009300,
+            "work_ns": 2009300,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 24521400,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/92",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 111
+        }
+      },
+      {
+        "sequence": 125,
+        "first32": false,
+        "request_id": "req_1794642166187_130_1746e7fa",
+        "TTFT_ms": 77.1133,
+        "lookup_envelope_ms": 62.6499,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997463600
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 15871000,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 15871000,
+            "work_ns": 15871000,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 2877200,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 2877200,
+            "work_ns": 2877200,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 22490000,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/97",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 115
+        }
+      },
+      {
+        "sequence": 127,
+        "first32": false,
+        "request_id": "req_1794642166214_132_226315a8",
+        "TTFT_ms": 77.7722,
+        "lookup_envelope_ms": 69.9629,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 996706500
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 24013500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 24013500,
+            "work_ns": 24013500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1566300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1566300,
+            "work_ns": 1566300,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 27928800,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 2,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/100",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 118
+        }
+      },
+      {
+        "sequence": 129,
+        "first32": false,
+        "request_id": "req_1794642166253_134_6c11d7bd",
+        "TTFT_ms": 69.0019,
+        "lookup_envelope_ms": 66.5221,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997541300
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 23207400,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 23207400,
+            "work_ns": 23207400,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1509400,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1509400,
+            "work_ns": 1509400,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 22923500,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 3,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/101",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 119
+        }
+      },
+      {
+        "sequence": 131,
+        "first32": false,
+        "request_id": "req_1794642166295_136_fb3c69e5",
+        "TTFT_ms": 62.7729,
+        "lookup_envelope_ms": 49.2642,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997404700
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 19885300,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 19885300,
+            "work_ns": 19885300,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1508200,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1508200,
+            "work_ns": 1508200,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 6181000,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 1,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 1,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/102",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 120
+        }
+      },
+      {
+        "sequence": 133,
+        "first32": false,
+        "request_id": "req_1794642166342_138_19414908",
+        "TTFT_ms": 61.2078,
+        "lookup_envelope_ms": 39.16,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997334600
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 6379400,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 6379400,
+            "work_ns": 6379400,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1547100,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1547100,
+            "work_ns": 1547100,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 13518200,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 0,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/105",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 123
+        }
+      },
+      {
+        "sequence": 137,
+        "first32": false,
+        "request_id": "req_1794642166403_142_20b7aed6",
+        "TTFT_ms": 61.8957,
+        "lookup_envelope_ms": 41.705,
+        "observation": {
+          "v": 1,
+          "admission": {
+            "site": "workflow",
+            "subgate": "acquired",
+            "wait_ns": 0,
+            "remaining_ns": 997803200
+          },
+          "embedding": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 7875100,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 7875100,
+            "work_ns": 7875100,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "vector": {
+            "mode": "new",
+            "status": "completed",
+            "gate": "acquired",
+            "caller_ns": 1520500,
+            "gate_wait_ns": 0,
+            "shared_wait_ns": 1520500,
+            "work_ns": 1520500,
+            "remaining_ns": 1000000000,
+            "rpc_started": true,
+            "rpc_done": true
+          },
+          "rerank": {
+            "mode": "speculative",
+            "status": "completed",
+            "gate": "",
+            "caller_ns": 13695900,
+            "gate_wait_ns": null,
+            "shared_wait_ns": null,
+            "work_ns": null,
+            "remaining_ns": null,
+            "rpc_started": null,
+            "rpc_done": null
+          },
+          "workflow": {
+            "selected_limit": 8,
+            "active_keys": 0,
+            "memo_hit": false
+          },
+          "workflow_pool": {
+            "used": 1,
+            "limit": 8,
+            "continuations": 0
+          },
+          "rerank_pool": null
+        },
+        "pointer": {
+          "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\requests-observation-joined.json",
+          "json_pointer": "/106",
+          "gateway_file": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\gateway.log",
+          "gateway_line": 124
+        }
+      }
+    ],
+    "limitation": "phaseON older observation window; never mixed with round06 scoring or claimed as its stage breakdown. Caller durations include waits; speculative rerank caller measures apply wait, not full speculative RPC lifespan. Do not add caller/work/shared_wait or subtract their sum from client TTFT as CPU/local-filter residual."
+  },
+  "timing_boundaries": [
+    "Client TTFT uses client measurement clock/origin; gateway elapsed uses handler start; engine first_content uses remote scheduler event origin. No measured request-specific transport/submit offset bridges all three.",
+    "Within-gateway lookup-to-first-write/visible differences are valid elapsed intervals. Client-minus-gateway and engine-minus-gateway are not causal cache/CPU residuals.",
+    "staged overlap lookupPriority makes successful Do headers insufficient to choose upstream. server.go waits for semantic selection before body reading; a remote positive first_content does not prove gateway had read or flushed it.",
+    "normal rerank may speculate before embedding/vector completion; speculative caller is apply wait. New caller/work/shared_wait are nested concepts. No disjoint additive wall-time partition is established.",
+    "No CPU profile for these exact tail requests: CPU cause UNKNOWN. Off-observer absence means unmeasured, never zero."
+  ],
+  "code_evidence": {
+    "pinned_to": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-validation\\round06-query-facts\\build-intake.json",
+      "sha256": "f34651dbd5a24b89196712fe9a5ff3c3642f5d29a6b6a713de07dbeb24a7f1fa"
+    },
+    "files": [
+      {
+        "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-query-facts-v1\\source\\internal\\api\\server.go",
+        "sha256": "3483749bde4e026157bebcbf5a15d0f0d2c137e45fdfbfbb277decd0ba7e9242",
+        "line_ranges": [
+          [
+            815,
+            826
+          ],
+          [
+            851,
+            875
+          ],
+          [
+            1459,
+            1465
+          ],
+          [
+            3020,
+            3026
+          ]
+        ]
+      },
+      {
+        "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-query-facts-v1\\source\\internal\\api\\request_execution.go",
+        "sha256": "e08dec8f7a3d9769100352f154b346d584463ea2cd7f4611146f6ce3af559c4c",
+        "line_ranges": [
+          [
+            186,
+            218
+          ]
+        ]
+      },
+      {
+        "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-query-facts-v1\\source\\internal\\api\\cache_handler.go",
+        "sha256": "02aa26b0f6e9425f1b8a422e4424115c4d4a3d3ee78991b28188b51aadd82862",
+        "line_ranges": [
+          [
+            529,
+            537
+          ]
+        ]
+      },
+      {
+        "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-query-facts-v1\\source\\internal\\cache\\semantic.go",
+        "sha256": "6493f4f0ac69bb91206737e680460888e0e34347197bf967fb5167aee8019b8c",
+        "line_ranges": [
+          [
+            1524,
+            1549
+          ],
+          [
+            1579,
+            1589
+          ],
+          [
+            1606,
+            1643
+          ],
+          [
+            1695,
+            1732
+          ],
+          [
+            1824,
+            1824
+          ]
+        ]
+      },
+      {
+        "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-query-facts-v1\\source\\internal\\cache\\semantic_reuse_shadow.go",
+        "sha256": "1503cf4155fe872c289d417d7ee889ec28ad810d10c79719f1393b1dee98e3fe",
+        "line_ranges": [
+          [
+            450,
+            466
+          ],
+          [
+            564,
+            582
+          ],
+          [
+            715,
+            731
+          ]
+        ]
+      },
+      {
+        "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-query-facts-v1\\source\\internal\\cache\\semantic_observation.go",
+        "sha256": "f366de8106052a0b35639e1e910fed7bdae46b3a6cfd238ce436bf6bcc6e8d14",
+        "line_ranges": [
+          [
+            20,
+            60
+          ],
+          [
+            116,
+            124
+          ]
+        ]
+      }
+    ],
+    "interpretation": "accepted normal return at semantic.go:1824; admission reject at1579–1589; reuse_enforce returns early at1543–1550 and reuse_verified atsemantic_reuse_shadow.go:731. Query-facts change is only in reuse hard_slots/final fence, not a measured direct normal-tail stage. Indirect contention effect UNKNOWN."
+  },
+  "smallest_next_step": {
+    "count": 1,
+    "status": "PROPOSED_NOT_EXECUTED",
+    "action": "仅离线补账E02首32六个normal HIT的rerank：对照现有caller mode与reranker.log的launch/release批次，核验是否有可证明的请求/RPC关联；没有关联ID或时钟桥则请求级排队/RPC分解保持UNKNOWN，禁止按行序猜配。",
+    "why": "既有首波normal HIT rerank caller 102.8934–320.9968ms，优先级高于继续优化未覆盖本次尾部的reuse hard_slots；尚不构成优化收益证据。",
+    "input": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-validation\\round05-observation-E02\\G\\logs\\reranker.log",
+      "sha256": "0954768c827b79fe6574123aaa3fefc6912d179f5d35e9a5312fe3290f3f2f3c"
+    },
+    "no_new_candidate": true,
+    "runtime": "NOT_RUN; only sole validation member may run under coordinator authorization"
+  },
+  "artifacts": {
+    "measurements": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round06-negative-tail-measurements.json",
+      "sha256": "9db555071e73e21caa442a38a26faa3621fd9472fd474a996b8d161300743c5b"
+    },
+    "measurement_builder": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\analyze_round06_negative.py",
+      "sha256": "a011fb15c629eeacdbe42c9df358ef9b84fb773443508cf934a42680033bb168"
+    },
+    "report_builder": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\build_round06_negative_analysis.py",
+      "sha256": "d77ab35a4d0411013fe8418d3456826b1f0d49017c3946fb03d39cb054e2c62b"
+    }
+  },
+  "validation": {
+    "raw_count_and_hash_and_P99_rows": 1358,
+    "exact_tail_request_joins": 14,
+    "prior_normal_HIT_observations": 43,
+    "candidate_source_pins_verified": 6,
+    "Go": "NOT_RUN",
+    "HTTP": "NOT_RUN",
+    "service": "NOT_RUN",
+    "performance_rerun": "NOT_RUN",
+    "source_changes": false
+  }
+}

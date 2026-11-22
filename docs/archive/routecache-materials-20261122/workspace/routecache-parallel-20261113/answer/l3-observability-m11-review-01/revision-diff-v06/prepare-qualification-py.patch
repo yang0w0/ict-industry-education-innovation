@@ -1,0 +1,46 @@
+--- draft-v03/prepare_qualification.py
++++ draft-v06/prepare_qualification.py
+@@ -53,6 +53,8 @@
+         'M11_requested_contract_delta':'Review v2 opaque stage payload under existing env/loopback/test namespace gates; no M11 implementation edits by this author',
+         'privacy':'All raw principal/model/revision/body/answer/context/constraints strings hashed; scope values and point IDs opaque',
+         'point_identity':'actual_point_id is null; actual_point_id_sha256 is a digest, never the raw ID',
++        'legacy_ID_fields':'Nonempty top1_id/top2_id/profile_id force-digest raw values even if64hex; empty/null/missing preserved. stage1_has_id raw list force-digested per item. True *_sha256/scope digests retain their values.',
++        'reuse_event_path':'Raw reuse_gate.path comes from actual evaluateReuse mode: reuse_shadow auxiliary vs reuse_enforce. Main lookup_branch/terminal unchanged.',
+         'precision':'Exact integer timestamps preserved; nonfinite floats explicitly UNKNOWN',
+         'exporter_coverage':'Branch-specific order; explicit source-bound early stop only. Opposite branch NOT_APPLICABLE; coarse final reason and missing/malformed branch remain UNKNOWN. Candidate-level reject is not a request early stop.',
+         'set_extent':'Actual captured eligible returned candidates only; never complete live scope universe',
+@@ -115,27 +117,29 @@
+         'loopback':'Only Go httptest ephemeral listeners. No gateway/mock/BGE/Qdrant/AIPerf launched.',
+         'expected_new_control_leaves':['TestV13DiagnosticPublicControls/'+n for n in
+             ('positive','tenant','model','revision','knowledge','generation','extra_max_ctx','system_prompt','expiry','history','tool_evidence','same_answer_different_fact')]
+-            +['TestV13DiagnosticExpiryAfterReview','TestV13DiagnosticWirePrivacyAndPrecision'],
++            +['TestV13DiagnosticExpiryAfterReview','TestV13DiagnosticWirePrivacyAndPrecision',
++              'TestV13DiagnosticBranchOwnership/normal_with_shadow','TestV13DiagnosticBranchOwnership/enforce'],
+         'public_synthetic_inputs':ref(ROOT/'PUBLIC-CONTROLS-INPUTS.json'),
+         'public_synthetic_input_validation':ref(ROOT/'PUBLIC-CONTROLS-VALIDATION.json'),
+         'source':ref(delivery/'source.zip'),'source_map':ref(delivery/'FILES-SHA256.json')}
+     top_pattern=re.compile(r'^func (Test(?:V13Diagnostic\w*|SemanticSourceEvidence\w*|SemanticReuseEnforce\w*|GuardedIntegerReusePipeline))\(',re.M)
+     plan['expected_test_tops']=sorted({n for p in (ROOT/'source/internal/cache').glob('*_test.go')
+         for n in top_pattern.findall(p.read_text(encoding='utf-8-sig'))})
+-    plan['regression_leaf_denominator']='All actual run events below the17 frozen top tests; leaves derived from raw JSON, zero fail/skip/missing terminal. The14 new leaves are individually mandatory, no old gate count reused.'
++    plan['regression_leaf_denominator']='All actual run events below the18 frozen top tests; leaves derived from raw JSON, zero fail/skip/missing terminal. The16 new leaves are individually mandatory, no old gate count reused.'
+     plan['environment']={'CGO_ENABLED':'0','GOMAXPROCS':'2','GOENV':'off','GOFLAGS':'-mod=readonly -p=1',
+         'GOTOOLCHAIN':'local','GOWORK':'off','GOPROXY':'off','GOSUMDB':'off','GOTELEMETRY':'off',
+         'GOROOT':binding['goroot'],'GOMODCACHE':'<RUN>/modcache','GOCACHE':'<RUN>/gocache',
+         'GOTMPDIR':'<RUN>/gotmp','GOPATH':'<RUN>/gopath','TEMP':'<RUN>/temp','TMP':'<RUN>/temp'}
+-    require(len(plan['expected_test_tops'])==17,'directed Go top set drift')
++    require(len(plan['expected_test_tops'])==18,'directed Go top set drift')
+     save(ROOT/'BINDINGS.json',binding);save(ROOT/'PLAN.json',plan)
+     names=['qualification_controller.py','study_driver.py','prepare_qualification.py','public_controls.py','export_trace.py','test_export_offline.py','PUBLIC-CONTROLS-INPUTS.json','PUBLIC-CONTROLS-VALIDATION.json','BINDINGS.json','PLAN.json','INTERFACE-DELTA.json','CONTROLLER-PROVENANCE.json',
+-           'delivery/source.zip','delivery/FILES-SHA256.json','delivery/PATCH-MANIFEST.json','delivery/changes.patch']
++           'delivery/source.zip','delivery/FILES-SHA256.json','delivery/PATCH-MANIFEST.json','delivery/changes.patch','delivery/controller.patch']
++    names += [p.relative_to(ROOT).as_posix() for p in sorted(ROOT.glob('*.py'))]
+     names += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT/'controller-kernel').rglob('*.py'))]
+     names += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT/'fixtures').rglob('*.json'))]
+     names += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT/'validation').glob('*')) if p.is_file()]
+     names += ['HANDOFF.md','EXPORTER-COVERAGE-CONTRACT.json','REGISTRATION-CONTRACT.json']
+-    save(ROOT/'FILES-SHA256.json',{n:sha(ROOT/n) for n in names})
++    save(ROOT/'FILES-SHA256.json',{n:sha(ROOT/n) for n in sorted(set(names))})
+     req={'state':'REQUESTED_NOT_AUTHORIZED','run_id':plan['run_id'],'owner':plan['run_id'],'run_kind':plan['run_kind'],
+         'scope':[plan['run_id']],'owner_thread':'01a1d1f8-f6c1-7b43-888b-d54d3aba4a66',
+         'required_signer':'01a1d26f-bfb4-7330-a17d-5cbcddcda329','single_use':True,'no_concurrent_heavy_jobs':True,

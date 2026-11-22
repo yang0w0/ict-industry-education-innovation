@@ -1,0 +1,35 @@
+--- nm1-staged/reranker_numa_trial.py
++++ nm1-with-ipc-guard/reranker_numa_trial.py
+@@ -54,6 +54,24 @@
+     return dict(compute_threads=8, batch_threads=8, http_workers=sorted({int(a or b) for a, b in http}))
+
+
++def verify_ipc_path(root, case, save):
++    import tempfile
++    import zmq
++
++    tmp = root / "tmp"
++    planning.require(tmp.resolve(strict=True) == tmp == Path(tempfile.gettempdir())
++                     == Path(os.environ["TMPDIR"]), "AIPerf TMPDIR differs from the private job")
++    basename = "tmp" + "a" * len(next(tempfile._RandomNameSequence()))
++    names = ("dataset_manager_proxy_backend.ipc", "dataset_manager_proxy_frontend.ipc")
++    paths = {str(tmp / basename / "aiperf" / name):
++             len(str(tmp / basename / "aiperf" / name).encode("utf-8")) for name in names}
++    limit = zmq.IPC_PATH_MAX_LEN
++    save(f"{case.name}-ipc-preflight.safe.json",
++         dict(tmpdir=str(tmp), ipc_paths_utf8_bytes=paths, ipc_limit=limit,
++              passed=limit == 107 and max(paths.values()) <= limit))
++    planning.require(limit == 107 and max(paths.values()) <= limit, "AIPerf IPC path exceeds 107 bytes")
++
++
+ def preserve_launch(root, case):
+     for name in SERVER_ARTIFACTS:
+         source, destination = root / name, case / name
+@@ -81,6 +99,7 @@
+
+     @contextmanager
+     def ranker(campaign, root, source, label, case, config, save, capacity_guard, *, lock):
++        verify_ipc_path(root, case, save)
+         endpoint = _reranker(config)
+         planning.require(not endpoint.get("api_key"), "Expected a private unauthenticated rerank endpoint")
+         labels = list(planning.jsonlines(root / "inputs/main.labels.jsonl"))

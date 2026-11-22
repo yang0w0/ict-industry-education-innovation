@@ -1,0 +1,97 @@
+{
+  "schema": "pd31_C_generic_failed_HIT_diagnostic_entry_freeze_v2",
+  "created_unix_ns": 1793461282830000000,
+  "entry": {
+    "path": "workspace/pd31\\c\\diagnose-source-failure-v2.py",
+    "bytes": 13114,
+    "sha256": "8f6c5ef618041f7261762cd87641535669d4ed7e299b7c4074bbc57f4c3e5986"
+  },
+  "unchanged_old_diagnostic": {
+    "path": "workspace/pd31\\c\\diagnose-pdw1-source-failure-v1.py",
+    "bytes": 12629,
+    "sha256": "fbbd3ce7914a11612635304385705f57c451093da3145b173c4b710e20b5db37"
+  },
+  "dependencies": [
+    {
+      "path": "workspace/pd31\\c\\audit_direct_raw.py",
+      "bytes": 8957,
+      "sha256": "8e38744f91e4c7ba0d182910318f30c76bd47cb6904892684cada772d777f26a"
+    },
+    {
+      "path": "workspace/pd31\\c\\audit_formal_raw.py",
+      "bytes": 13188,
+      "sha256": "c4c14aa6b425b6e0e6325eddaa85a9a62c0e804b8b60a720d807978e0484e1d4"
+    },
+    {
+      "path": "workspace/pd31\\c\\audit_native_sources.py",
+      "bytes": 27793,
+      "sha256": "d773e049ab56f265dfb2d4ebf7f442c5f8795901702b0770d98cbb2e153a58d2"
+    }
+  ],
+  "source_change": "Only diagnostic schema and hardcoded batch/trace/intent/client identity generalized. All extraction/proof/body/enqueue/selected/slots/scoring algorithms retained.",
+  "changes": [
+    {
+      "previous": "schema=\"pd31_C_one_failed_native_reuse_diagnostic_v1\"",
+      "replacement": "schema=\"pd31_C_one_failed_native_reuse_diagnostic_v2\""
+    },
+    {
+      "previous": "        require(extracted[\"extraction_complete\"] and identity[\"run_id\"] == identity[\"batch_id\"] == \"pdw1\"\n                and identity[\"stage\"] == \"formal\" and identity[\"trace_index\"] == identity[\"original_trace_i\"] == 12931\n                and identity[\"intent_id\"] == \"S1\" and identity[\"client_id\"] == \"fe85376b376a8a903d0fac7d2e36c66c\",\n                \"diagnostic identity differs from independently frozen first failure\")",
+      "replacement": "        failed_i = identity.get(\"trace_index\")\n        require(extracted.get(\"extraction_complete\") is True\n                and type(failed_i) is int and failed_i > 0\n                and identity.get(\"original_trace_i\", failed_i) == failed_i\n                and all(isinstance(identity.get(key), str) and identity[key]\n                        for key in (\"run_id\", \"batch_id\", \"stage\", \"intent_id\", \"client_id\"))\n                and identity[\"run_id\"] == identity[\"batch_id\"],\n                \"diagnostic identity is incomplete or inconsistent\")"
+    },
+    {
+      "previous": "        require(plan[\"run_id\"] == \"pdw1\" and plan[\"arm\"] == \"O\", \"unexpected batch\")",
+      "replacement": "        require(plan[\"run_id\"] == identity[\"run_id\"] and plan[\"arm\"] == \"O\"\n                and identity.get(\"arm\", \"O\") == \"O\", \"identity belongs to a different batch/arm\")\n        result[\"run_id\"] = plan[\"run_id\"]"
+    },
+    {
+      "previous": "        require(selected_phase is not None, \"failed phase absent\")",
+      "replacement": "        require(selected_phase is not None and failed_i in traces\n                and traces[failed_i][\"phase\"] == identity[\"stage\"]\n                and traces[failed_i][\"entry\"][\"intent_id\"] == identity[\"intent_id\"],\n                \"failed phase/intent differs from the frozen trace\")"
+    },
+    {
+      "previous": "dict(global_i=12931, request_id=failed_id, frozen_trace=traces[12931],",
+      "replacement": "dict(global_i=failed_i, request_id=failed_id, frozen_trace=traces[failed_i],"
+    },
+    {
+      "previous": "left, right = traces[12931][\"entry\"], origin[\"frozen_trace\"][\"entry\"]",
+      "replacement": "left, right = traces[failed_i][\"entry\"], origin[\"frozen_trace\"][\"entry\"]"
+    },
+    {
+      "previous": "failed_global_i=12931,",
+      "replacement": "failed_global_i=failed_i,"
+    },
+    {
+      "previous": "same_global_i=origin[\"global_i\"] == 12931,",
+      "replacement": "same_global_i=origin[\"global_i\"] == failed_i,"
+    }
+  ],
+  "identity_contract": "B bounded prefix output failed_request_identity with run_id=batch_id, positiveint trace_index, same optional original_trace_i, nonempty stage/intent_id/client_id; same planrun/arm and exact frozen phase/intent required",
+  "output_contract": "Full failed body id/model/content/usage/finish; unique actual MISS+accepted enqueue+same observed fullValueSHA; both exact frozen trace entries; original selected/access/score/slot fields; unavailable fields null; no sourceinvalid reclassification",
+  "limits": {
+    "output_bytes": 1048576,
+    "total_response_decoded_bytes": 536870912,
+    "individual_response_line_bytes": 4194304,
+    "cpu_seconds": 60,
+    "wall_seconds": 120
+  },
+  "estimate": {
+    "action_bytes": 4194304,
+    "finish_reserve_bytes": 67108864,
+    "expected_cpu_seconds": 10,
+    "expected_wall_seconds": 30
+  },
+  "prepared_only": true,
+  "C_executed_tests_services_HTTP_new_processes_AST_or_audits": 0,
+  "no_runtime_or_source_judge_changes": true,
+  "command_template": [
+    "python",
+    "-X",
+    "utf8",
+    "-B",
+    "workspace/pd31\\c\\diagnose-source-failure-v2.py",
+    "--batch",
+    "workspace/pdx2/run",
+    "--identity",
+    "<main-approved-B-bounded-prefix-result.json>",
+    "--out",
+    "workspace/pd31\\c\\pdx2-failed-HIT-origin-diagnostic-v2.json"
+  ]
+}

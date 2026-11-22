@@ -1,0 +1,11 @@
+# 功能CFG与R0工程CFG来源更正
+
+只读快照见 CFG-ORIGIN-BINDING.json。DEFAULT/HANDLER来自891公共run-all CONFIG-PREPARED，属于功能回归配置；原DEFAULT有10项权重（queue.10、tpot.20及decode_queue/decode_tokens/long_request各.05），未显式decode_guard，3个配置端点。HANDLER是其单case隔离派生，不能称R0工程基线。作者已将相关CAPACITY-MARGINAL文件更名为CAPACITY-FUNCTIONAL；本审查不写产品目录。
+
+冻结G0 SHA657f04d5f77b2a96c9a0fe123cf46cf7d22249433f81ecedfccef7eacfb59d79为R0工程输入：queue.15、6项权重、显式decode_guard.enabled=true、8个配置端点。相同weighted_cost名字不足以使两种CFG等价，禁止跨CFG相减性能。省略字段与显式值分开记录，不从遗漏推断运行有效默认值。
+
+本线控制器v02从冻结G0独立派生，完整models/weights/decode_guard和其他非共同观测字段必须一致；仅允许把双方相同的capacity_observer、latency_phases、log_decisions完整共同字段显式冻结，之后两臂fullCFG必须字节相同。诊断对照只改环境diag开关，capacity/phases/log必须同值；容量增量对照双方phases/scalarON是另一固定设计，不混入本对照。
+
+实际gateway argv严格冻结为新gateway + -config本臂完整CFG + -semantic-shutdown-drain8s；不允许未登记routing或停止参数覆盖。runtime pre-Popen核语义并写回exact冻结序列化，记录实际argv/env/CFG-SHA。新联合完整CFG、实际有效默认字段、handler逐字段差异仍等唯一作者/缓存组长合并，不以当前G0提案冒充联合完整CFG已经批准。
+
+本更正及纯离线反控不构成实际新源/handler/native/性能资格；旧891公共回归及893组件PASS不转移。

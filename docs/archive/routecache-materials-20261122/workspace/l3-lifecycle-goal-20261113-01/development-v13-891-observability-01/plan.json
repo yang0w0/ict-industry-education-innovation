@@ -1,0 +1,171 @@
+{
+  "state": "PREPARED_NO_GO_OR_NATIVE_EXECUTION",
+  "run_kind": "directed_Go_component_checks",
+  "run_id": "cache-v13-observation-go-01",
+  "arm_order": [],
+  "step_order": [
+    "public-controls",
+    "build-gateway"
+  ],
+  "complete_status": "COMPONENT_CHECKS_COMPLETE",
+  "limits": {
+    "wall_seconds": 600,
+    "return_reserve_seconds": 90,
+    "cores": 2,
+    "job_private_commit_mib": 3072,
+    "sampled_tree_rss_threshold_mib": 3072,
+    "disk_increment_mib": 2048,
+    "log_mib": 64,
+    "shared_free_reserve_mib": 4096,
+    "return_free_reserve_mib": 1024
+  },
+  "ports": [],
+  "bank_copy_logical_bytes": 0,
+  "configs": {
+    "G0": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\G0.json",
+      "sha256": "657f04d5f77b2a96c9a0fe123cf46cf7d22249433f81ecedfccef7eacfb59d79"
+    },
+    "guard-only": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\guard-only.json",
+      "sha256": "01f80c7932fe127b1d97186a54d662d2dbc48632e32b41d824eba70a6fa29859"
+    },
+    "Gref": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\Gref.json",
+      "sha256": "149acf59d5d54ff7b6fdc9020a5ba8ace028333fd41a456f00286241997a57dd"
+    },
+    "C-retention": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\C-retention.json",
+      "sha256": "fe324bf7560ac31bfb607f563cdf5ff8a45908a14f258d75acbf243059131b77"
+    },
+    "C-middle": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\C-middle.json",
+      "sha256": "2b0d848e9b6af61c7e2749583397480e2bde994958e4cd1eb4b6786e3142f1dc"
+    },
+    "C-small": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\C-small.json",
+      "sha256": "35ce4f94b094b3ffad45a1f3414795276f168383ce619b5d74de4afa5854015c"
+    }
+  },
+  "raw_inputs": {
+    "path": "workspace/routecache-parallel-20261113\\answer\\891-scope-guard-review-01\\PUBLIC-SYNTHETIC-CONTROLS.json",
+    "sha256": "b2974cbc676e879597d386dd33bc73a7416b8184fb725e25dc359422a4304650"
+  },
+  "commands": [
+    {
+      "name": "public-controls",
+      "seconds_max": 240,
+      "argv": [
+        "local-input/go.exe",
+        "test",
+        "-json",
+        "-count=1",
+        "-p=1",
+        "-parallel=1",
+        "-vet=off",
+        "-timeout=180s",
+        "./internal/cache",
+        "-run",
+        "^(TestV13Diagnostic.*|TestSemanticSourceEvidence.*|TestSemanticReuseEnforce.*|TestGuardedIntegerReusePipeline)$"
+      ]
+    },
+    {
+      "name": "build-gateway",
+      "seconds_max": 150,
+      "argv": [
+        "local-input/go.exe",
+        "build",
+        "-trimpath",
+        "-buildvcs=false",
+        "-p",
+        "1",
+        "-mod=readonly",
+        "-o",
+        "<RUN>/gateway.exe",
+        "./cmd/gateway"
+      ]
+    }
+  ],
+  "budget": {
+    "preflight_cache_copy": 120,
+    "directed_tests": 240,
+    "gateway_build": 150,
+    "return": 90,
+    "total": 600
+  },
+  "claim_limits": "Directed actual Go controls/build only if ticket granted; no race/fullGo/vet/publicE2E, nativebank, benchmark, heldout, adoption or formal40/30. New binary must be separately qualified/rebound before G0/memo/off-on measurements.",
+  "loopback": "Only Go httptest ephemeral listeners. No gateway/mock/BGE/Qdrant/AIPerf launched.",
+  "expected_new_control_leaves": [
+    "TestV13DiagnosticPublicControls/positive",
+    "TestV13DiagnosticPublicControls/tenant",
+    "TestV13DiagnosticPublicControls/model",
+    "TestV13DiagnosticPublicControls/revision",
+    "TestV13DiagnosticPublicControls/knowledge",
+    "TestV13DiagnosticPublicControls/generation",
+    "TestV13DiagnosticPublicControls/extra_max_ctx",
+    "TestV13DiagnosticPublicControls/system_prompt",
+    "TestV13DiagnosticPublicControls/expiry",
+    "TestV13DiagnosticPublicControls/history",
+    "TestV13DiagnosticPublicControls/tool_evidence",
+    "TestV13DiagnosticPublicControls/same_answer_different_fact",
+    "TestV13DiagnosticExpiryAfterReview",
+    "TestV13DiagnosticWirePrivacyAndPrecision",
+    "TestV13DiagnosticBranchOwnership/normal_with_shadow",
+    "TestV13DiagnosticBranchOwnership/enforce"
+  ],
+  "public_synthetic_inputs": {
+    "path": "workspace/l3-lifecycle-goal-20261113-01\\development-v13-891-observability-01\\PUBLIC-CONTROLS-INPUTS.json",
+    "sha256": "bdee5c9fdbe05d7f37cbe89d10be975a5305f41d71602837ca47e6c34663ffa7"
+  },
+  "public_synthetic_input_validation": {
+    "path": "workspace/l3-lifecycle-goal-20261113-01\\development-v13-891-observability-01\\PUBLIC-CONTROLS-VALIDATION.json",
+    "sha256": "3d410d5ea9cb2ab43bc7f4bef9a3ab3a0bfc961b8180d3540e0c5577cc3e7ad1"
+  },
+  "source": {
+    "path": "workspace/l3-lifecycle-goal-20261113-01\\development-v13-891-observability-01\\delivery\\source.zip",
+    "sha256": "860b92d96437d64ca669d55dbd22f1b5473e00fa59fb35ce80d49c72bd301aaf"
+  },
+  "source_map": {
+    "path": "workspace/l3-lifecycle-goal-20261113-01\\development-v13-891-observability-01\\delivery\\FILES-SHA256.json",
+    "sha256": "681691340721fd56fa0a71b7f81d3c9425180e85a66984559372986bc1b864b8"
+  },
+  "expected_test_tops": [
+    "TestGuardedIntegerReusePipeline",
+    "TestSemanticReuseEnforceDependencyFailureAccounting",
+    "TestSemanticReuseEnforceFinalFences",
+    "TestSemanticReuseEnforceIndependentAnswerContract",
+    "TestSemanticReuseEnforceMarginKeepsEveryRival",
+    "TestSemanticReuseEnforceModeConstruction",
+    "TestSemanticReuseEnforceModelDeclines",
+    "TestSemanticReuseEnforceQueryBudgetAndAdmission",
+    "TestSemanticReuseEnforceRetainsOtherMissingSlots",
+    "TestSemanticReuseEnforceReturnsActualHit",
+    "TestSemanticReuseEnforceUnsupportedBodyCannotBeWashed",
+    "TestSemanticSourceEvidenceDefaultOffAllocatesNothing",
+    "TestSemanticSourceEvidenceEnqueuePreservesCapturedStageViewAndAdmission",
+    "TestSemanticSourceEvidenceSelectedUsesActualEntryWithoutPayload",
+    "TestV13DiagnosticBranchOwnership",
+    "TestV13DiagnosticExpiryAfterReview",
+    "TestV13DiagnosticPublicControls",
+    "TestV13DiagnosticWirePrivacyAndPrecision"
+  ],
+  "regression_leaf_denominator": "All actual run events below the18 frozen top tests; leaves derived from raw JSON, zero fail/skip/missing terminal. The16 new leaves are individually mandatory, no old gate count reused.",
+  "environment": {
+    "CGO_ENABLED": "0",
+    "GOMAXPROCS": "2",
+    "GOENV": "off",
+    "GOFLAGS": "-mod=readonly -p=1",
+    "GOTOOLCHAIN": "local",
+    "GOWORK": "off",
+    "GOPROXY": "off",
+    "GOSUMDB": "off",
+    "GOTELEMETRY": "off",
+    "GOROOT": "local-input/contact@example.invalid-amd64",
+    "GOMODCACHE": "<RUN>/modcache",
+    "GOCACHE": "<RUN>/gocache",
+    "GOTMPDIR": "<RUN>/gotmp",
+    "GOPATH": "<RUN>/gopath",
+    "TEMP": "<RUN>/temp",
+    "TMP": "<RUN>/temp"
+  }
+}

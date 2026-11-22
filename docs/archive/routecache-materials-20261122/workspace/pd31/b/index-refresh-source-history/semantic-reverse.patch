@@ -1,0 +1,21 @@
+--- index-candidate/semantic.go
++++ profile-candidate/semantic.go
+@@ -62,10 +62,6 @@
+ 	// GracefulProfileSearchRefresh lets retired retrievals finish before retry;
+ 	// stale generations remain unusable. False preserves immediate cancellation.
+ 	GracefulProfileSearchRefresh bool
+-
+-	// GracefulIndexSearchRefresh independently retires work after a complete
+-	// background metadata load; false preserves forced index refresh.
+-	GracefulIndexSearchRefresh bool
+ }
+
+ // SemanticScoreOptions is the M8-side scoring contract.  The four weight names
+@@ -929,7 +925,7 @@
+ 		return
+ 	}
+ 	s.index.load(entries)
+-	s.searchFlights.refreshIndex(s.opts.GracefulIndexSearchRefresh)
++	s.searchFlights.refresh()
+ 	s.warmCacheVectors(parent)
+ }

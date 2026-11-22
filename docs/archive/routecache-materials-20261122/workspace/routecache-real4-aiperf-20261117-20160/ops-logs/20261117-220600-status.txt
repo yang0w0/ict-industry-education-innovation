@@ -1,0 +1,71 @@
+context32k/status.json {
+  "stage": "RESTARTING_NODE",
+  "unix": 1794924339.083401,
+  "port": 19012,
+  "completed": [
+    {
+      "port": 19011,
+      "old_pid": 2559,
+      "pid": 27001,
+      "old_context": "4096",
+      "context": 32768,
+      "gpu": "0",
+      "args": [
+        "local-input/python",
+        "local-input/vllm",
+        "serve",
+        "local-input/qwen36-27b-int4",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "19011",
+        "--served-model-name",
+        "Qwen3.6-27B-INT4",
+        "--tensor-parallel-size",
+        "1",
+        "--gpu-memory-utilization",
+        "0.35",
+        "--max-model-len",
+        "32768",
+        "--max-num-seqs",
+        "32",
+        "--max-num-batched-tokens",
+        "4096",
+        "--enable-prefix-caching",
+        "--enable-chunked-prefill",
+        "--quantization",
+        "compressed-tensors",
+        "--default-chat-template-kwargs",
+        "{\"enable_thinking\":false}"
+      ]
+    }
+  ]
+}
+context-launch.log
+node-19011-32k.log  Route: /inference/v1/generate, Methods: POST
+(APIServer pid=27001) INFO 11-17 22:05:38 [launcher.py:46] Route: /scale_elastic_ep, Methods: POST
+(APIServer pid=27001) INFO 11-17 22:05:38 [launcher.py:46] Route: /is_scaling_elastic_ep, Methods: POST
+(APIServer pid=27001) INFO 11-17 22:05:38 [launcher.py:46] Route: /v1/chat/completions/render, Methods: POST
+(APIServer pid=27001) INFO 11-17 22:05:38 [launcher.py:46] Route: /v1/completions/render, Methods: POST
+(APIServer pid=27001) INFO:     Started server process [27001]
+(APIServer pid=27001) INFO:     Waiting for application startup.
+(APIServer pid=27001) INFO:     Application startup complete.
+(APIServer pid=27001) INFO:     127.0.0.1:53162 - "GET /v1/models HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /health HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /health HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /health HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /health HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /health HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /health HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /health HTTP/1.1" 200 OK
+(APIServer pid=27001) INFO:     127.0.0.1:53168 - "GET /metrics HTTP/1.1" 200 OK
+
+node-19012-32k.log gnment_asserts': False, 'scalar_asserts': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.FULL_AND_PIECEWISE: (2, 1)>, 'cudagraph_num_of_warmups': 1, 'cudagraph_capture_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64], 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': False, 'fuse_act_quant': False, 'fuse_attn_quant': False, 'enable_sp': False, 'fuse_gemm_comms': False, 'fuse_allreduce_rms': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False}, 'max_cudagraph_capture_size': 64, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native']), enable_flashinfer_autotune=True, moe_backend='auto', linear_backend='auto')
+(EngineCore pid=28311) INFO 11-17 22:05:55 [parallel_state.py:1568] world_size=1 rank=0 local_rank=0 distributed_init_method=tcp://192.0.2.1:57681 backend=nccl
+(EngineCore pid=28311) INFO 11-17 22:05:56 [parallel_state.py:1903] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, EP rank N/A, EPLB rank N/A
+(EngineCore pid=28311) INFO 11-17 22:05:56 [topk_topp_sampler.py:39] FlashInfer top-p/top-k sampling disabled via VLLM_USE_FLASHINFER_SAMPLER=0.
+(EngineCore pid=28311) INFO 11-17 22:06:00 [gpu_model_runner.py:5092] Starting to load model local-input/qwen36-27b-int4...

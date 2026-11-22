@@ -1,0 +1,455 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 24cdc48..0e7480f 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,12 @@
+ # Changelog
+
++## [Unreleased] — 2026-11-15 L3 latency isolation
++
++- M11 将客户端 TTFT 与实际回源首内容反馈分开，重试归属最终真实派发节点；并行查询遮挡首内容、非流式和取消不补造后端延迟样本。
++- M7 显式识别回源派发口径，避免在服务曲线中重复扣除网关等待；旧调用方兼容。
++- M8 总预算覆盖生命周期发布等锁，后续查询继承剩余预算；不改变默认或复用安全门槛。该生命周期分支未在本轮主压测中开启。
++- 新增显式选择的 staged/overlap/100ms 预算配置样例；100ms 是实验候选，性能与真实模型结论按独立证据报告。
++
+ ## [Unreleased] — 2026-11-14 engineering source sync
+
+ - 同步封存联合候选的流式缓存守卫、L3 生命周期与正常停止排空、请求级检索及容量诊断、Mock SSE 修复，以及对应测试和接口契约。
+diff --git a/docs/interfaces/api.md b/docs/interfaces/api.md
+index cc875f0..fae3b53 100644
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -27,7 +27,7 @@
+
+ | 路径 | 允许读写 |
+ | --- | --- |
+-| `internal/api/ingress_timing.go`、`internal/api/scalar_observation.go`、`internal/api/server.go`、`request_execution.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go`、`response_commit.go` | ✅ 本模块 |
++| `internal/api/ingress_timing.go`、`internal/api/scalar_observation.go`、`internal/api/upstream_timing.go`、`internal/api/server.go`、`request_execution.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go`、`response_commit.go` | ✅ 本模块 |
+ | `internal/api/*_test.go` | ✅ 本模块 |
+ | `internal/api/ordinary_stream.go` | ✅ 隔离 ordinary-lifecycle 候选的唯一读取 pump、真实 cleanup/join/归还屏障及 request-local fixture 观察缝 |
+ | `internal/backend/`、`internal/cache/`、`internal/registry/`、`internal/routing/`、`internal/prefix/`、`internal/ratelimit/`、`internal/metrics/`、`internal/accesslog/`、`internal/estimate/` | ❌ 只通过各自接口文档描述的接口调用，**不修改** |
+@@ -37,6 +37,10 @@
+
+ ## 对外接口
+
++2026-11-15 后端首字反馈与客户端时钟分离：客户端 `ttft_ms`、`ttft_ns`、`first_visible_ttft_*` 与 TTFT 指标保持原有端到端口径。每次真正进入 adapter callback 时记录 `upstream_attempt_dispatch_elapsed_ns`（相对 handler 入口的单调纳秒），并将 `backend_id` 更新为该次实际派发实例；重试覆盖锚点与实际实例，之前失败尝试不混入最终后端样本。仅完整的首个可见内容事件产生 `upstream_first_visible_ttft_ns` / `upstream_first_visible_ttft_ms`，定义为该事件与当前真实派发的差；role、空 delta、usage 和 DONE 都不能创建样本。该差用于 M4 `OnRequestEnd` 的延迟样本、成功完整流的 M7 TTFT 预测残差和 `ServiceObservation.TTFTMS`；后者设置 `TTFTFromUpstreamDispatch=true`，`QueueWaitMS` 继续独立报告网关排队，遵循 M7 新契约避免重复扣减。纯 prefill 仍只消费后端有效阶段实测，不从首字总时长推导。
++
++非流式完整响应不证明首字时间，写 `upstream_ttft_unobserved_reason=nonstream_response`，不再把完整耗时作为后端首字训练。显式 staged overlap 在上游响应返回后仍有未决查询时，M11 尚未读取正文，不能确定后端何时已有首字：写 `upstream_ttft_unobserved_reason=semantic_lookup_after_headers` 并跳过后端首字训练，不从等待时长估算修正值；原客户端计时与 lookup 优先级不变，仍须使用既有查询/同步预算限制等待。这些未知场景不创建 `upstream_first_visible_ttft_*`，传给 M4 的 0 只表示不采样，健康与并发记账照常。HIT、失败、客户端取消和不完整流不创建预测残差；普通流客户端写失败或取消通过 `OnRequestEndCanceled` 释放在途，不写后端延迟或 prefill 样本。真正完成的 live-fanout producer 保留其独立生命周期。没有新配置、默认值、安全阈值、HTTP 枚举或 M2 指标名/标签变更。
++
+ 联合离线候选（2026-11-14）：以封存891为共同基线，合入893的M8诊断、892的普通SSE生命周期与C07容量/采集观察。server.go逐处保留两侧改动，不以任一整文件覆盖另一侧。普通源stream独占pump；replay/subscriber不冒充真实Do，容量entry只在真实adapter callback提交，WroteRequest不增加Do计数。默认capacity/QueryMemo关闭；phases与完整日志边界保持C07契约。旧组件/P06资格不转移；联合源码/CFG须绑定新binary，当前NOT_BUILT且Go/build/gofmt/HTTP/native均NOT_RUN。
+
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
+@@ -1255,6 +1259,8 @@ tpot_crosscheck_consistent=true
+
+ ## 变更记录
+
++- 2026-11-15：将后端 EWMA/预测残差与客户端端到端 TTFT 分离，真实 callback 记录最终 attempt 锚点与实例；服务曲线采用 M7 `TTFTFromUpstreamDispatch` 契约。非流式与查询优先等待后的未读正文首字保持未知，取消不喂延迟；增加串行 L3、重试、元数据帧、写取消、非流式与同步预算 overlap 回归。
++
+ 2026-11-14 D01：同步 phases OR capacity 启用条件、独立 entry/trace 生命周期、WroteRequest/两类 elapsed/分母/有效位和成本归因边界；仅文档收口，API runtime 待新定向票。
+
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+diff --git a/docs/interfaces/cache.md b/docs/interfaces/cache.md
+index 40d7548..3dd5621 100644
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -49,6 +49,10 @@ embedding、reranker、Qdrant 共享 HTTP 客户端均禁止自动重定向，3x
+
+ ## 对外接口
+
++### 同步查询总预算
++
++`SemanticOptions.SyncBudget > 0` 从 L3 生命周期决策入口开始计时，包含可选 publication read-gate 等待及后续本地规划、准入、embedding、向量检索和 rerank；进入实际查询不得重新获得一份总预算。既有父 deadline、`QueryBudget` 与同步总预算取较早截止，`SyncBudget=0` 保留原行为。等锁超时仍保留 `lifecycle_mutation` / read-wait-canceled 口径，不伪报依赖故障。子查询取消不取消请求父 context；共享依赖仍由存活 waiter/worker 的原所有权管理。
++
+ ### 请求级不透明候选诊断 v13（默认关闭，2026-11-14）
+
+ 复用 `SemanticInput.Diagnostic` / `SemanticTrace`，不新增配置或网络请求。M11 既有 loopback 与测试命名空间门、默认环境开关关闭保持不变；未提供 Diagnostic 时不创建导出对象。`l3_diagnostic.stages` 新事件含 `diagnostic_version=2`，普通与 reuse_enforce 分支独立记录。
+@@ -1055,6 +1059,8 @@ L3 调试 stage 字段 speculation_started 记录在第二阶段发起的预测
+
+ ## 变更记录
+
++2026-11-15：修复可选生命周期 publication 等锁只受 QueryBudget 限制、绕过较短 SyncBudget 的缺口；总预算前移且继承到后续实际查询。新增等锁、准入、慢依赖取消、预算不重置及本地提前 MISS 回归；默认配置与安全门槛不变。该生命周期选项未在本轮 C32 全开压测中启用，本修复不构成该慢尾的提速归因。
++
+ 2026-11-13 完整回放候选：Join/JoinLive 新增可选 KeyInput 请求绑定；封闭旧存储、并发回填、本地完成态及远端轮询的守卫/版本绕行。兼容旧合法条目与关闭守卫的旧调用；新增 M8/M11 定向回归。候选静态准备不等于已编译或运行验收。
+
+ 2026-11-13：修复有界周期在跌破 H 后提前终止、未到 L 的清理状态缺口；新增跨周期/到 L 后不抖动/保护期/Reset 回归和同构仿真。答案守卫补充独立整数输出格式检查，数值事实证明仍仅限原范围。
+diff --git a/docs/interfaces/config.md b/docs/interfaces/config.md
+index 9699598..792f303 100644
+--- a/docs/interfaces/config.md
++++ b/docs/interfaces/config.md
+@@ -22,6 +22,15 @@
+
+ ## 对外接口
+
++### L3 首字延迟实验配置（2026-11-15）
++
++`config/config.l3-latency.example.yaml` 组合已有 `execution_core: staged`、
++`overlap_upstream: true` 和 `sync_budget_ms: 100`，保留查询并发 4 及
++0.92/0.08 安全门槛。100ms 是显式实验候选，不是默认或最优值。
++不新增配置字段、不改变缺省行为；预算覆盖整次查询，超时仅取消语义查询，
++不得取消父请求或伪称已释放远端计算。并行回源仍可能产生实际后端工作。
++依赖 endpoint/model/collection 通过现有环境变量提供；该样例不安装或启动依赖。
++
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
+
+ 该开关仅在注册中心构造时采纳，热加载不在线切换；改变后需重启。OFF 保持原 R0 业务语义，并非声称结构增大及空操作检查带来零开销。
+@@ -721,6 +730,8 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
+
+ ## 变更记录
+
++2026-11-15：新增显式选择的 L3 首字延迟实验样例，复用 staged/overlap/sync_budget 配置；保留全局默认、查询并发与安全门槛，100ms 尚非已证明最优值。
++
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+
+
+diff --git a/docs/interfaces/registry.md b/docs/interfaces/registry.md
+index 24579d7..c18a1cb 100644
+--- a/docs/interfaces/registry.md
++++ b/docs/interfaces/registry.md
+@@ -200,6 +200,11 @@ OnRequestEnd(alpha float64, ttftMS float64, failed bool)
+
+ `ttftMS == 0` 表示「本次没有有效的延迟样本」，只更新错误率与在途数，不动延迟 EWMA。
+
++2026-11-15 调用口径：M11 仅将当前真实回源 attempt 的派发到首可见内容作为
++后端 TTFT 反馈，排除派发前 L3、选点和网关准入等待。若并行语义决策阻碍首内容
++观测、非流式仅有完整响应时间，或请求取消，不虚构首字样本；客户端完整 TTFT
++独立保留。M4 的方法签名、错误记账和无样本规则不变。
++
+ #### `UpdateMetrics` 的「有效位」语义
+
+ `BackendMetrics` 的每个字段都是 `Optional[T]`，**未采到的字段不会被写成 0**：
+@@ -484,6 +489,8 @@ func PureDecodeTPOTMS(pureTPOTMS float64, valid bool) (float64, bool)
+
+ ## 变更记录
+
++2026-11-15：澄清 M11 的后端 TTFT 反馈起点与不可观测排除规则；M4 接口和统计有效性不变。
++
+ 2026-11-14 D01/C04：公开 entry 工厂/幂等与 opaque 前提，分开有效位和累计分母，限定实际 Go 1.27.4 熵失败为 fatal 的范围；不改变产品路径。v4 仅 config/registry 子集已测，M11/路由/采集/性能仍待独立票验证。
+
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+diff --git a/docs/interfaces/routing.md b/docs/interfaces/routing.md
+index 590f185..7895bc0 100644
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -1828,7 +1828,7 @@ prefill_queue_wait = max(0, projected_active_streams − knee) × predicted_tpot
+ predicted_decode_finish = (decode_backlog + expected_output_tokens) × predicted_tpot / parallelism
+ ```
+
+-`predicted_ttft` 的阶段定义是**请求到首个可见生成内容**。TTFT 服务曲线样本与后端 TTFT EWMA 必须使用该阶段；仅含 `delta.role` 等元数据的 SSE 帧不代表首内容，也不得开始 M7 TTFT/纯 decode 观测。访问日志中的兼容字段 `ttft_ms` 仍保留首 SSE 数据帧口径，比较预测时应使用 `first_visible_ttft_ms`。
++`predicted_ttft` 的阶段终点是**首个可见生成内容**；仅含 `delta.role` 等元数据的 SSE 帧不代表首内容，也不得开始 M7 TTFT/纯 decode 观测。M11 提供后端反馈时，起点为当前实际回源 attempt 的 adapter callback 派发，排除 L3、选点和网关准入等待，并设置 `ServiceObservation.TTFTFromUpstreamDispatch=true`。此时 `TTFTMS` 不包含独立的 `QueueWaitMS`，M7 不得再次相减。旧调用方未设置该标记时沿用含网关排队的兼容口径。后端首内容不可观测时不以零时延训练；客户端 `first_visible_ttft_ms` 仍为完整请求到可见内容，不能与后端反馈混称。访问日志中的兼容字段 `ttft_ms` 仍保留首 SSE 数据帧口径。
+
+ 四条不能改的语义：
+
+@@ -1968,6 +1968,7 @@ prefix saving 只在第 ④ 步（同一集合内部）参与定序。
+ | --- | --- |
+ | `StrategyServiceCurve` | 策略名常量 `"service_curve"`。**开关就是这个值**，本结构没有 `Enabled` |
+ | `ServiceObservation` | **M7 的窗口入参**（M11 在完整流结束时上报的事实）。服务曲线 TPOT 的字段不再复用交付窗口 `DecodeObservation`：M11 仅在后端 `timings.predicted_per_token_ms` 与 `predicted_n` 明确有效、且存在 usage 时计数一致时填入 `DecodeMS` / `CompletionTokens` / `TPOTPureMS` / `TPOTValid`；否则 `TPOTValid=false` 并保留排除原因于访问日志。SSE 聚合与 `GeneratedChunks` 不参与分母。 |
++| `ServiceObservation.TTFTFromUpstreamDispatch` | 布尔值，缺省 false 保留旧调用方的含网关排队 TTFT。true 表示 `TTFTMS` 是当前实际回源派发至首可见内容，`QueueWaitMS` 仍独立记录网关排队，纯 Prefill 兼容估计不得再次扣除它。`TTFTMS<=0` 仍表示没有首字样本；真实后端阶段头的独立校准不受影响。 |
+ | `Scheduler.ObserveDecode(obs ServiceObservation)` | 写入 `{后端 × 输出档位}` 窗口。只写 M7 自己的状态；未启用本策略时也照常采集（窗口是观测面） |
+ | `Scheduler.ServiceCurveConfig()` | 当前生效配置（只读快照） |
+ | `Scheduler.ServiceCellFor(instanceID, class) (ServiceCell, bool)` | 单个单元格的实时汇总 |
+@@ -2215,6 +2216,8 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
+
+ ## 变更记录
+
++2026-11-15：增加 `ServiceObservation.TTFTFromUpstreamDispatch`，让 M11 显式区分后端派发到首可见内容与客户端完整 TTFT；新口径不再重复扣除网关排队。缺省 false 兼容旧调用方，不改评分、配置或显式后端阶段采样。
++
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+
+
+diff --git a/internal/api/audit_observability_test.go b/internal/api/audit_observability_test.go
+index 3d4fed4..ea841fa 100644
+--- a/internal/api/audit_observability_test.go
++++ b/internal/api/audit_observability_test.go
+@@ -111,7 +111,7 @@ func TestNonStreamCacheWritePropagatesWriteError(t *testing.T) {
+ }
+
+ func TestTTFTPredictionResidualIsCompletionOnlyAndKeepsSign(t *testing.T) {
+-	fields := map[string]any{"status": 200, "cache_status": "MISS", "predicted_ttft_ms": float64(100), "ttft_ns": int64(140 * time.Millisecond)}
++	fields := map[string]any{"status": 200, "stream": true, "backend_generation_complete": true, "cache_status": "MISS", "predicted_ttft_ms": float64(100), "upstream_first_visible_ttft_ns": int64(140 * time.Millisecond)}
+ 	addTTFTPredictionResidual(fields)
+ 	if fields["ttft_prediction_residual_valid"] != true || fields["ttft_prediction_residual_ms"] != float64(40) {
+ 		t.Fatalf("underprediction residual=%v valid=%v", fields["ttft_prediction_residual_ms"], fields["ttft_prediction_residual_valid"])
+@@ -120,7 +120,8 @@ func TestTTFTPredictionResidualIsCompletionOnlyAndKeepsSign(t *testing.T) {
+ 		"status": 200, "stream": true, "backend_generation_complete": true,
+ 		"cache_status": "MISS", "ttft_metric_backend_id": "cache", "backend_id": "backend-a",
+ 		"predicted_ttft_ms": float64(100), "ttft_ns": int64(5 * time.Millisecond),
+-		"first_visible_ttft_ns": int64(145 * time.Millisecond),
++		"first_visible_ttft_ns":          int64(345 * time.Millisecond),
++		"upstream_first_visible_ttft_ns": int64(145 * time.Millisecond),
+ 	}
+ 	addTTFTPredictionResidual(streaming)
+ 	if streaming["ttft_prediction_residual_ms"] != float64(45) {
+@@ -128,7 +129,7 @@ func TestTTFTPredictionResidualIsCompletionOnlyAndKeepsSign(t *testing.T) {
+ 	}
+
+ 	for _, status := range []string{"HIT", "MERGED", "STORED_HIT", "MERGE_WAITER"} {
+-		fields := map[string]any{"status": 200, "cache_status": status, "predicted_ttft_ms": float64(100), "ttft_ns": int64(140 * time.Millisecond)}
++		fields := map[string]any{"status": 200, "stream": true, "backend_generation_complete": true, "cache_status": status, "predicted_ttft_ms": float64(100), "upstream_first_visible_ttft_ns": int64(140 * time.Millisecond)}
+ 		addTTFTPredictionResidual(fields)
+ 		if _, ok := fields["ttft_prediction_residual_ms"]; ok {
+ 			t.Fatalf("cache replay %s must not create a backend prediction residual", status)
+@@ -144,7 +145,7 @@ func TestTTFTPredictionResidualIsCompletionOnlyAndKeepsSign(t *testing.T) {
+
+ func TestCacheWriteClockAloneDoesNotTrainBackendResidual(t *testing.T) {
+ 	fields := map[string]any{
+-		"status":       200,
++		"status": 200, "stream": true, "backend_generation_complete": true,
+ 		"cache_status": "MISS", "ttft_metric_backend_id": "cache",
+ 		"predicted_ttft_ms": float64(100), "ttft_ns": int64(145 * time.Millisecond),
+ 	}
+@@ -170,7 +171,7 @@ func TestTTFTResidualRejectsUnfinishedAndFailedGeneration(t *testing.T) {
+ 		t.Run(tc.name, func(t *testing.T) {
+ 			fields := map[string]any{"status": tc.status, "terminal": tc.terminal,
+ 				"stream": true, "backend_generation_complete": tc.complete,
+-				"predicted_ttft_ms": float64(100), "first_visible_ttft_ns": int64(80 * time.Millisecond)}
++				"predicted_ttft_ms": float64(100), "upstream_first_visible_ttft_ns": int64(80 * time.Millisecond)}
+ 			addTTFTPredictionResidual(fields)
+ 			if fields["ttft_prediction_residual_valid"] == true {
+ 				t.Fatalf("incomplete generation trained residual: %#v", fields)
+@@ -178,7 +179,7 @@ func TestTTFTResidualRejectsUnfinishedAndFailedGeneration(t *testing.T) {
+ 		})
+ 	}
+ 	fields := map[string]any{"status": 200, "stream": true, "backend_generation_complete": true,
+-		"predicted_ttft_ms": float64(100), "first_visible_ttft_ns": int64(80 * time.Millisecond)}
++		"predicted_ttft_ms": float64(100), "upstream_first_visible_ttft_ns": int64(80 * time.Millisecond)}
+ 	addTTFTPredictionResidual(fields)
+ 	if fields["ttft_prediction_residual_ms"] != float64(-20) {
+ 		t.Fatalf("signed successful residual lost: %#v", fields)
+diff --git a/internal/api/observability.go b/internal/api/observability.go
+index c0a05fb..e4cf194 100644
+--- a/internal/api/observability.go
++++ b/internal/api/observability.go
+@@ -93,8 +93,8 @@ func (s *Server) recordRequestMetrics(fields map[string]any, start time.Time) {
+ 			// 用 0 当实际值会画出一条贴着 y=x 的假直线，
+ 			// 而那正是"预测很准"的图形特征——一个会导致错误结论的假象。
+ 			if tier, ok := metrics.NormalizeTier(decisionTier(fields)); ok {
+-				if predicted, ok := fields["predicted_ttft_ms"].(float64); ok {
+-					observePredictionError(s.metrics, metrics.KindTTFT, tier, predicted, float64(ttftDuration.Milliseconds()), true)
++				if predicted, ok := fields["predicted_ttft_ms"].(float64); ok && fields["ttft_prediction_residual_valid"] == true {
++					observePredictionError(s.metrics, metrics.KindTTFT, tier, predicted, upstreamFirstVisibleTTFTMS(fields), true)
+ 				}
+ 			}
+ 		}
+@@ -114,10 +114,8 @@ func addTTFTPredictionResidual(fields map[string]any) {
+ 	if status < 200 || status >= 300 || terminal != "" {
+ 		return
+ 	}
+-	if stream, _ := fields["stream"].(bool); stream {
+-		if complete, _ := fields["backend_generation_complete"].(bool); !complete {
+-			return
+-		}
++	if stream, _ := fields["stream"].(bool); !stream || fields["backend_generation_complete"] != true {
++		return
+ 	}
+ 	cacheStatus, _ := fields["cache_status"].(string)
+ 	if cacheStatus == "HIT" || cacheStatus == "MERGED" || cacheStatus == "STORED_HIT" || cacheStatus == "MERGE_WAITER" {
+@@ -127,18 +125,7 @@ func addTTFTPredictionResidual(fields map[string]any) {
+ 	if !predictedOK || predicted <= 0 || math.IsNaN(predicted) || math.IsInf(predicted, 0) {
+ 		return
+ 	}
+-	actual := 0.0
+-	// Streaming backend requests expose first_visible_ttft_ns. `ttft_ns` on
+-	// the cache tee is the first cache write, which may precede visible text.
+-	if ns, ok := fields["first_visible_ttft_ns"].(int64); ok && ns > 0 {
+-		actual = float64(ns) / float64(time.Millisecond)
+-	} else if metricBackend, _ := fields["ttft_metric_backend_id"].(string); metricBackend != "cache" {
+-		if ns, ok := fields["ttft_ns"].(int64); ok && ns > 0 {
+-			actual = float64(ns) / float64(time.Millisecond)
+-		} else if ms, ok := fields["ttft_ms"].(int64); ok && ms > 0 {
+-			actual = float64(ms)
+-		}
+-	}
++	actual := upstreamFirstVisibleTTFTMS(fields)
+ 	if actual <= 0 {
+ 		return
+ 	}
+diff --git a/internal/api/server.go b/internal/api/server.go
+index a0bda84..fcd21a4 100644
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -1388,11 +1388,14 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 		adapterCalled = false
+ 		callAdapter := func() (*backend.Response, error) {
+ 			adapterCalled = true
++			fields["backend_id"] = endpointID
+ 			dispatchElapsedMS := float64(time.Since(start).Microseconds()) / 1000
+ 			fields["gateway_dispatch_started_elapsed_ms"] = dispatchElapsedMS
+ 			attempts, _ := fields["gateway_dispatch_attempts_elapsed_ms"].([]float64)
+ 			fields["gateway_dispatch_attempts_elapsed_ms"] = append(attempts, dispatchElapsedMS)
+ 			attemptDispatchAt = time.Now()
++			fields["upstream_attempt_dispatch_elapsed_ns"] = attemptDispatchAt.Sub(start).Nanoseconds()
++			delete(fields, "upstream_ttft_unobserved_reason")
+ 			phases.markDispatched(attemptDispatchAt)
+ 			recordAttempt(attemptDispatchAt)
+ 			w.Header().Set("X-Backend-Id", endpointID)
+@@ -1459,6 +1462,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 		if overlap != nil && sendErr == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+ 			overlap.upstreamReturned()
+ 		}
++		if core, ok := overlap.(*requestExecution); ok && adapterCalled && sendErr == nil && resp != nil && resp.Stream != nil && core.lookupPriority && !core.ready() {
++			// The body is not read until proof resolves. Its eventual first read
++			// cannot establish when the backend made that content available.
++			fields["upstream_ttft_unobserved_reason"] = "semantic_lookup_after_headers"
++		}
+ 		// Decide cache provenance before writing any body or considering a retry.
+ 		if finishPendingSemantic != nil && finishPendingSemantic() {
+ 			return
+@@ -1737,7 +1745,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 		joinHandle.Fail(errors.New("上游返回 HTTP " + strconv.Itoa(resp.StatusCode)))
+ 	}
+
+-	s.finishRequestWithElapsed(inst, float64(elapsed.Milliseconds()), elapsed, upstreamFailed)
++	// A complete JSON response does not expose a first-token observation.
++	fields["upstream_ttft_unobserved_reason"] = "nonstream_response"
++	if r.Context().Err() != nil {
++		guard.release()
++	} else {
++		s.finishRequest(inst, 0, upstreamFailed)
++	}
+ 	guard.doneMark()
+ 	if decision != nil {
+ 		fields["route_explain"] = decision.Explain()
+@@ -2167,15 +2181,16 @@ func (s *Server) reportDecodeObservation(
+ 	}
+
+ 	obs := routing.ServiceObservation{
+-		InstanceID:       inst.ID,
+-		Class:            class,
+-		TTFTMS:           ttftMS,
+-		QueueWaitMS:      queueWaitMS,
+-		PromptTokens:     decision.PromptTokens,
+-		ExpectedOutput:   decision.ExpectedOutputTokens,
+-		DecodeMS:         trainingTPOT.DecodeMS,
+-		CompletionTokens: trainingTPOT.Output,
+-		GeneratedChunks:  chunks,
++		InstanceID:               inst.ID,
++		Class:                    class,
++		TTFTMS:                   ttftMS,
++		TTFTFromUpstreamDispatch: true,
++		QueueWaitMS:              queueWaitMS,
++		PromptTokens:             decision.PromptTokens,
++		ExpectedOutput:           decision.ExpectedOutputTokens,
++		DecodeMS:                 trainingTPOT.DecodeMS,
++		CompletionTokens:         trainingTPOT.Output,
++		GeneratedChunks:          chunks,
+ 		// 服务曲线只训练后端明确报告的生成速度。交付窗口观测仍由
+ 		// DecodeObservation 维护并兼容输出，但其输出分母跨越了首内容前
+ 		// 已生成的数据，不能代表这个时间窗口里的服务速度。
+@@ -2440,7 +2455,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 	// releaseSchedulerSlot 归还实例在途槽。成功路径在上游正文读完后就调用，
+ 	// 缓存写入和指标整理不再占着并发上限；finish 再调用是空操作。
+ 	slotReleased := false
+-	releaseSchedulerSlot := func(ttft float64, failed bool) {
++	releaseSchedulerSlot := func(_ float64, failed bool) {
+ 		if slotReleased {
+ 			return
+ 		}
+@@ -2452,7 +2467,13 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 		streamCache.guard.doneMark()
+ 		traceAccount("guard_mark_returned")
+ 		traceAccount("inflight_end_enter")
+-		s.finishRequest(inst, ttft, failed)
++		if !streamCache.liveMode && (r.Context().Err() != nil || fields["terminal"] == "client_canceled") {
++			if inst != nil {
++				inst.OnRequestEndCanceled()
++			}
++		} else {
++			s.finishRequest(inst, upstreamFirstVisibleTTFTMS(fields), failed)
++		}
+ 		traceAccount("inflight_end_returned")
+ 		traceAccount("work_finish_enter")
+ 		if streamCache.releaseWork != nil {
+@@ -2596,7 +2617,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 		// 两条来源悄悄漂移——这正是本仓库在 TPOT 上避免过的问题。
+ 		stageValid, _ := fields["stage_timing_valid"].(bool)
+ 		stagePrefill, _ := fields["stage_prefill_ms"].(float64)
+-		if inst != nil && !failed && stageValid && stagePrefill >= 0 && decision != nil && decision.PromptTokens > 0 {
++		if inst != nil && !failed && (streamCache.liveMode || r.Context().Err() == nil && fields["terminal"] != "client_canceled") && stageValid && stagePrefill >= 0 && decision != nil && decision.PromptTokens > 0 {
+ 			alpha := 0.2
+ 			if s.reg != nil {
+ 				alpha = s.reg.EWMAAlpha()
+@@ -2976,7 +2997,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 		// `int(obs.CompletionTokens)` 的窄化是安全的：它来自单次响应的流末
+ 		// usage 分片或末块 `timings.predicted_n`，量级是单请求输出 Token 数，
+ 		// 远不会溢出 int。
+-		s.reportDecodeObservation(inst, decision, ttft, trainingTPOT, decodeExposure.Finish(time.Now()), chunks, fields)
++		s.reportDecodeObservation(inst, decision, upstreamFirstVisibleTTFTMS(fields), trainingTPOT, decodeExposure.Finish(time.Now()), chunks, fields)
+ 		s.reportDecodeGuardObservation(decision, firstTokenAt, trainingTPOT, fields)
+ 	}
+
+@@ -2991,7 +3012,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 	// handleClientGone 收尾"写给客户端失败"这一条路径。
+ 	//
+ 	// 客户端断开是正常现象（用户取消、压测停止），记录但不告警。
+-	// TTFT 仍然有效（首 Token 已产出），因此照常写入 EWMA。
++	// 客户端计时保留，取消请求不贡献后端延迟样本。
+ 	//
+ 	// 刻意不写缓存：客户端断开意味着上游响应可能被截断，
+ 	// 缓存一份残缺答案的代价远大于少一次命中。
+@@ -3023,6 +3044,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 			firstTokenMS = float64(at.Sub(start).Milliseconds())
+ 			fields["first_visible_ttft_ns"] = at.Sub(start).Nanoseconds()
+ 			fields["first_visible_ttft_ms"] = float64(at.Sub(start)) / float64(time.Millisecond)
++			recordUpstreamFirstVisible(fields, start, at)
+ 			observation.visible(at)
+ 			if work != nil {
+ 				work.StartDecode()
+diff --git a/internal/api/weighted_prediction_feedback_test.go b/internal/api/weighted_prediction_feedback_test.go
+index 0a849ea..2880e0d 100644
+--- a/internal/api/weighted_prediction_feedback_test.go
++++ b/internal/api/weighted_prediction_feedback_test.go
+@@ -32,7 +32,8 @@ func TestWeightedTTFTFeedbackSurvivesMetricsWithDecisionLogsDisabled(t *testing.
+ 			t.Fatal(err)
+ 		}
+ 		fields := map[string]any{"status": 200, "stream": true, "cache_status": "MISS", "backend_id": view.ID,
+-			"backend_generation_complete": true, "first_visible_ttft_ns": int64(60 * time.Millisecond)}
++			"backend_generation_complete": true, "first_visible_ttft_ns": int64(260 * time.Millisecond),
++			"upstream_first_visible_ttft_ns": int64(60 * time.Millisecond)}
+ 		s.recordDecisionEvidence(fields, dec, view.ID)
+ 		s.recordDecisionMetrics("m1", dec, fields)
+ 		s.recordRequestMetrics(fields, time.Now())
+diff --git a/internal/cache/semantic_lifecycle.go b/internal/cache/semantic_lifecycle.go
+index 9976ca7..296d27e 100644
+--- a/internal/cache/semantic_lifecycle.go
++++ b/internal/cache/semantic_lifecycle.go
+@@ -323,6 +323,10 @@ func (s *semanticCache) lookupLifecycleDecision(ctx context.Context, in Semantic
+ 	if l == nil {
+ 		return s.lookup(ctx, in)
+ 	}
++	// Publication waiting is part of the same synchronous lookup budget. The
++	// inner lookup inherits this deadline instead of restarting it after the gate.
++	ctx, cancelSyncBudget := bindSyncBudget(ctx, s.opts.SyncBudget)
++	defer cancelSyncBudget()
+ 	if s.opts.QueryBudget > 0 {
+ 		var cancel context.CancelFunc
+ 		ctx, cancel = context.WithTimeout(ctx, s.opts.QueryBudget)
+diff --git a/internal/routing/servicecurve.go b/internal/routing/servicecurve.go
+index 2627019..23be6af 100644
+--- a/internal/routing/servicecurve.go
++++ b/internal/routing/servicecurve.go
+@@ -466,8 +466,12 @@ type ServiceObservation struct {
+ 	// Class 是本次请求的输出长度档位（M7 的纯分类）。
+ 	Class OutputClass
+
+-	// TTFTMS 是首 Token 延迟，**含网关排队**（毫秒）。<= 0 表示无样本。
++	// TTFTMS is time to first visible content in milliseconds. Legacy callers
++	// include gateway wait; TTFTFromUpstreamDispatch selects the backend scope.
++	// Values <= 0 mean no sample.
+ 	TTFTMS float64
++	// TTFTFromUpstreamDispatch excludes pre-dispatch gateway/L3 waiting.
++	TTFTFromUpstreamDispatch bool
+ 	// QueueWaitMS 是本次在网关等待队列里的停留时长（毫秒）。
+ 	QueueWaitMS float64
+ 	// Stage values are actual backend measurements returned after this request was routed.
+@@ -1363,7 +1367,10 @@ func (s *Scheduler) ObserveDecode(obs ServiceObservation) {
+ 	} else if ttftQueueMode != "observed" && ttftQueueMode != "observed_shadow" && obs.TTFTMS > 0 && obs.PromptTokens > 0 {
+ 		// Preserve the frozen legacy path only. The observed model never treats
+ 		// end-to-first-content as a pure Prefill sample.
+-		prefill := obs.TTFTMS - obs.QueueWaitMS
++		prefill := obs.TTFTMS
++		if !obs.TTFTFromUpstreamDispatch {
++			prefill -= obs.QueueWaitMS
++		}
+ 		if prefill > 0 {
+ 			sample.prefillMS = prefill / float64(obs.PromptTokens)
+ 		}

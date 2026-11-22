@@ -1,0 +1,114 @@
+{
+ "schema": "c_m16_v2_review_v1",
+ "created_unix_ns": 1793542776244932500,
+ "reviewer": "C independent review role (separate review script, not the fix writer)",
+ "tool_version": "m16-storage-diagnostic-v2",
+ "original_sha256": "ce7432cea74eeefd1d51a4a6ca5e07654279a9449790f1607de5b86118ae4e5c",
+ "reviewed_sha256": "413a7215cfc5eea806f68f85f90779f2964a99ba0dafc1818d4ad523612b43d2",
+ "test_sha256": "0f07a5655398a2df1c07e3ef3a503ce3535e5cf9ad500a51b286d8aa3210159a",
+ "interface": "recovery-20261101-125230-1212ce/m16-storage-diagnostic-v2/interface-v2.md",
+ "checks": {
+  "frozen_module_unchanged": true,
+  "classifier_and_refusal_methods_byte_identical": {
+   "allocation_regular_file_witness": true,
+   "owned_atomicwrite_disappearance": true,
+   "owned_rocksdb_retired_file_kind": true,
+   "owned_rocksdb_wal_disappearance": true,
+   "owned_build_disappearance": true,
+   "owned_qdrant_startup_disappearance": true,
+   "owned_wal_open_tmp_zero_disappearance": true,
+   "fail": true,
+   "event": true,
+   "check": true
+  },
+  "changed_hunks_limited_to_timing_and_evidence": true,
+  "declared_constants": {
+   "wait": 1.75,
+   "step": 0.25,
+   "wall": 10.0,
+   "scans": 8,
+   "policy": "m16_v2_wait_budget_plus_bounded_rescan_wall",
+   "tool": "m16-storage-diagnostic-v2",
+   "sha": "413a7215cfc5eea806f68f85f90779f2964a99ba0dafc1818d4ad523612b43d2"
+  },
+  "v1_sealed_replay_rejected_with_one_scan": {
+   "scans": 1,
+   "waits": 0,
+   "wait_seconds": 0.0,
+   "raised": "incomplete whole-root logical scan: ['missing transient']",
+   "returned_logical": null,
+   "events": [],
+   "final_clock": 3.0786389999999955
+  },
+  "v2_sealed_replay_wall_exhaustion": {
+   "scans": 5,
+   "waits": 4,
+   "wait_seconds": 1.0,
+   "raised": "incomplete whole-root logical scan: ['missing transient']",
+   "returned_logical": null,
+   "events": [],
+   "final_clock": 16.393194999999977
+  },
+  "v2_sealed_replay_recovers_on_second_complete_scan": {
+   "scans": 2,
+   "waits": 1,
+   "wait_seconds": 0.25,
+   "raised": null,
+   "returned_logical": 206493654,
+   "events": [],
+   "final_clock": 6.407277999999991
+  },
+  "v2_fast_replay_reaches_eight_scan_cap": {
+   "scans": 8,
+   "waits": 7,
+   "wait_seconds": 1.75,
+   "raised": "incomplete whole-root logical scan: ['missing transient']",
+   "returned_logical": null,
+   "events": [],
+   "final_clock": 1.7580000000000382
+  },
+  "author_test_suite_sha": "0f07a5655398a2df1c07e3ef3a503ce3535e5cf9ad500a51b286d8aa3210159a",
+  "author_test_suite_asserts_counts_and_durations": true
+ },
+ "timing_semantics": {
+  "old": "1.75 s from before the first scan, including scan I/O, for non-build errors",
+  "new": "1.75 s wait-only plus 10.0 s rescan wall after the first incomplete scan; first mandatory scan excluded",
+  "old_cumulative_limit_preserved": false,
+  "max_extra_seconds": 13.41617,
+  "max_inflight_scan_seconds": 3.16617,
+  "observed_growth_bytes_per_second": 2609661.636,
+  "worst_extra_growth_bytes": 35011664.415,
+  "guard_to_hard_gap_bytes": 268435456,
+  "remaining_margin_bytes": 233423791.585,
+  "normal_monitor_cadence_seconds": 3.230029,
+  "blind_window_multiple": 4.154,
+  "persistent_allocation_stop_seconds_including_first_scan": 16.393194999999977,
+  "observation_extra_scans_max": 4,
+  "disk_growth": "none; rescans read the root"
+ },
+ "risk_verdict": {
+  "scan_blind_window_bounded": true,
+  "sustained_allocation_does_not_loop": true,
+  "observation_cost_bounded": true,
+  "stop_margin_preserved": true,
+  "partial_gate_rechecked_each_attempt": true,
+  "reason": "worst extra growth is far below the 256 MiB guard-to-hard gap; the partial gate stops earlier if reached"
+ },
+ "verdict": {
+  "tool_revision_approved": true,
+  "conditions": [
+   "the package entry must preload these exact bytes before importing extreme_load",
+   "the audit must verify the runtime tool SHA and the retry policy fields",
+   "the window resource review must use the revised capture/raw/allocated model",
+   "no old window is reused and no classification whitelist is widened"
+  ]
+ },
+ "non_claims": [
+  "does not approve any window or approval",
+  "does not make the consumed O window valid",
+  "does not sign for the C controller role",
+  "does not replace the later package/window review"
+ ],
+ "services_started": 0,
+ "business_HTTP": 0
+}

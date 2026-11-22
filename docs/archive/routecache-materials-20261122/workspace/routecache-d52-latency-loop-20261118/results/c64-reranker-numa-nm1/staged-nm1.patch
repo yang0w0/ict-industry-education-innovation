@@ -1,0 +1,101 @@
+--- numa1/extra_reranker.py
++++ nm1/extra_reranker.py
+@@ -377,7 +377,7 @@
+     executable, model = Path(argv[0]), Path(resident.flag(argv, "-m"))
+     original_affinity = sorted(original_proc.cpu_affinity())
+     affinity = original_affinity if cpu_affinity is None else list(cpu_affinity)
+-    numa_ab = root.name == "latency-loop-rerank-numa1"
++    numa_ab = root.name == "latency-loop-nm1"
+     if numa_ab or cpu_affinity is not None:
+         resident.require(numa_ab and (gpu, ubatch, port) == (1, 512, EXTRA_PORT) and cupti is None
+                          and original_affinity == list(range(208))
+--- numa1/reranker_numa_trial.py
++++ nm1/reranker_numa_trial.py
+@@ -17,10 +17,10 @@
+
+
+ ROOT = Path(__file__).resolve().parent
+-JOB = "latency-loop-rerank-numa1"
++JOB = "latency-loop-nm1"
+ ALL_CPUS = tuple(range(208))
+ GPU1_CPUS = (*range(52, 104), *range(156, 208))
+-AFFINITY = {"control": ALL_CPUS, "numa": GPU1_CPUS}
++AFFINITY = {"a": ALL_CPUS, "b": GPU1_CPUS}
+ ARMS = {label: {defer.FLAG: "1", TIMING_ENV: "1", NO_SPEC_ENV: "0"} for label in AFFINITY}
+ SERVER_ARTIFACTS = tuple("extra-reranker-gpu1-512" + suffix
+                          for suffix in (".log", "-attempt.json", "-cache"))
+@@ -84,12 +84,12 @@
+         endpoint = _reranker(config)
+         planning.require(not endpoint.get("api_key"), "Expected a private unauthenticated rerank endpoint")
+         labels = list(planning.jsonlines(root / "inputs/main.labels.jsonl"))
+-        if label == "numa":
+-            arm_metrics(planning.case_path(root, "control"), labels, save)
++        if label == "b":
++            arm_metrics(planning.case_path(root, "a"), labels, save)
+         payloads = list(probe_payloads(root / "inputs/main.jsonl", root / "inputs/main.labels.jsonl", endpoint["model"]))
+         planning.require(len(payloads) == 8, "Expected eight frozen rerank score groups")
+         expected = AFFINITY[label]
+-        requested = None if label == "control" else expected
++        requested = None if label == "a" else expected
+         capacity_guard()
+         with temporary_reranker(campaign, job_root=root, expected_root=source, gpu=1, ubatch=512,
+                                 cpu_affinity=requested) as extra:
+@@ -110,7 +110,7 @@
+             exec_signature = signature(process)
+             identity = dict(assets=assets, library_pins=library_pins, thread_settings=thread_settings,
+                             exec_signature=exec_signature, original_pid=original_pid)
+-            if label == "numa":
++            if label == "b":
+                 planning.require(identity == comparison["identity"], "Trial settings other than CPU affinity differ")
+
+             def snapshot():
+@@ -137,7 +137,7 @@
+                 return compare_scores(payloads, pairs)
+
+             warmup = score_parity(*scores)
+-            if label == "numa":
++            if label == "b":
+                 reference = comparison["warm_scores"]
+             else:
+                 prior = root.parent / "latency-loop-cpt1/reranker-cupti-score-parity.safe.json"
+@@ -145,14 +145,14 @@
+                 archived = planning.read(prior)["probes"]
+                 reference = [row["responses"]["A"] for row in archived]
+             parity = score_parity(reference, scores[1])
+-            if label == "control":
++            if label == "a":
+                 planning.require([row["payload_sha256"] for row in parity["probes"]]
+                                  == [row["payload_sha256"] for row in archived],
+                                  "Warm control probes differ from cpt1")
+             save(f"{case.name}-scores.safe.json", dict(first_pass_vs_warm=warmup, warm_gate=parity,
+-                                                      reference="cpt1-native" if label == "control" else "control"))
++                                                      reference="cpt1-native" if label == "a" else "a"))
+             planning.require(parity["pass_"] is True, "Warm ranker score or ordering gate failed")
+-            if label == "control":
++            if label == "a":
+                 comparison.update(identity=identity, warm_scores=scores[1])
+
+             original_drain, original_monitor = campaign.drained, campaign.Monitor
+@@ -208,8 +208,8 @@
+
+
+ def summarize(root, labels, save):
+-    a, a_origins, a_http = arm_metrics(planning.case_path(root, "control"), labels, save)
+-    b, b_origins, b_http = arm_metrics(planning.case_path(root, "numa"), labels, save)
++    a, a_origins, a_http = arm_metrics(planning.case_path(root, "a"), labels, save)
++    b, b_origins, b_http = arm_metrics(planning.case_path(root, "b"), labels, save)
+     same_scope = all(a[field] == b[field] for field in ("input_sha256", "gateway_sha256", "residents_sha256",
+                                                         "normalized_config_sha256", "seed_protocol", "points_after_prime"))
+     planning.require(same_scope, "The two native windows do not share the exact frozen comparison scope")
+@@ -217,9 +217,9 @@
+     p99 = [http["full_http_p99_lt_50ms"]["p99_ms"] for http in (a_http, b_http)]
+     save("reranker-numa-trial.safe.json",
+          dict(schema="routecache.reranker-numa-trial.v1", gateway_sha256=defer.NO_SPEC_SHA, affinity=AFFINITY,
+-              order=list(ARMS), arms={"control": {"native": a, "http": a_http}, "numa": {"native": b, "http": b_http}},
+-              matched_scope=same_scope, common_origin_tpot_ms={"control": planning.timing(a_origins[k] for k in common),
+-                                                               "numa": planning.timing(b_origins[k] for k in common)},
++              order=list(ARMS), arms={"a": {"native": a, "http": a_http}, "b": {"native": b, "http": b_http}},
++              matched_scope=same_scope, common_origin_tpot_ms={"a": planning.timing(a_origins[k] for k in common),
++                                                               "b": planning.timing(b_origins[k] for k in common)},
+               numa_minus_control_http_p99_ms=p99[1] - p99[0] if None not in p99 else None,
+               repeated=False, formal_acceptance=False))

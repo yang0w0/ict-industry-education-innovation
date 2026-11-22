@@ -1,0 +1,16 @@
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -2730,10 +2730,10 @@
+ 	cnNumeralSections   = map[rune]int64{'万': 10000, '亿': 100000000}
+ )
+
+-// 中文层级写法：第 X 级 / 第 X 层 → 缓存层；X 级 / 两道 → 审批等级。
++// 中文层级写法：第 X 级 → 缓存层；X 级 / 两道 → 审批等级。
+ var (
+-	slotLevelRE        = regexp.MustCompile(`第[一二三四][级层]|[一二三四]级|两道`)
+-	slotLayerLevelTerm = map[string]string{"第一级": "l1", "第一层": "l1", "第二级": "l2", "第二层": "l2", "第三级": "l3", "第三层": "l3", "第四级": "l4", "第四层": "l4"}
++	slotLevelRE        = regexp.MustCompile(`第[一二三四]级|[一二三四]级|两道`)
++	slotLayerLevelTerm = map[string]string{"第一级": "l1", "第二级": "l2", "第三级": "l3", "第四级": "l4"}
+ 	slotTierLevelTerm  = map[string]string{"一级": "一级", "二级": "二级", "三级": "三级", "四级": "四级", "两道": "二级"}
+ 	slotLayerWordRE    = regexp.MustCompile(`进程内|本地内存|跨副本|跨实例|分布式`)
+ 	slotLayerWordTerm  = map[string]string{"进程内": "l1", "本地内存": "l1", "跨副本": "l2", "跨实例": "l2", "分布式": "l2"}

@@ -1,0 +1,138 @@
+{
+  "schema": "pd31_A_question_fact_corpus_attempt1_static_review_v1",
+  "report": {
+    "path": "workspace/pd31/a/question-fact-corpus-report-attempt-1.json",
+    "bytes": 2688824,
+    "read_scope": "Existing report counters and first failed/ambiguous identities only, followed by their frozen warmup/formal trace rows. No corpus rerun, Go/test execution or code/fixture/expectation edits by A."
+  },
+  "observed_counts": {
+    "all_rows": 14468,
+    "checked_positive_or_source": 7236,
+    "known_positive_or_source": 4524,
+    "passed_known_positive_or_source": 4524,
+    "conservative_miss_positive_or_source": 1808,
+    "failed_rows": 904,
+    "negative_label": 7232,
+    "hard_negative": 7,
+    "original_ambiguous_labels": 2,
+    "parser_known_all_rows": 4526,
+    "parser_ambiguous_all_rows": 1809,
+    "parser_unknown_all_rows": 8133,
+    "negative_fact_only_match_rows": 7231,
+    "warning": "Parser ambiguity is distinct from original ambiguous labels. A negative fact-only match is not a full-system HIT; existing numeric/negation/fence/TTL/score gates remain separate."
+  },
+  "per_positive_class": {
+    "S1": {
+      "known_passed": 905,
+      "unsafe_unknown_failed": 904
+    },
+    "S2": {
+      "known_passed": 1809
+    },
+    "S3": {
+      "known_source_passed": 1,
+      "ambiguous_conservative_MISS": 1808
+    },
+    "S4": {
+      "known_passed": 1809
+    }
+  },
+  "unsafe_unknown_representatives": [
+    {
+      "global_i": 72,
+      "phase": "formal",
+      "prompt": "跨副本的那份缓存，它的默认失效窗口是多长？",
+      "fact": {
+        "Subject": "",
+        "Property": "",
+        "Layer": "",
+        "Ambiguous": false
+      },
+      "self_verdict": "Match",
+      "all_four_source_verdicts": [
+        "Match",
+        "Match",
+        "Match",
+        "Match"
+      ],
+      "meaning": "The subject is the cross-replica cache; default failure/expiry window plus how long requests its lifetime. This is not an unspecified ordinary QA question."
+    },
+    {
+      "global_i": 13,
+      "phase": "warmup",
+      "prompt": "想请教一下，关于通常使用的设置，跨副本的那份缓存，它的默认失效窗口是多长？麻烦说明。谢谢。",
+      "fact": {
+        "Subject": "",
+        "Property": "",
+        "Layer": "",
+        "Ambiguous": false
+      },
+      "self_verdict": "Match",
+      "all_four_source_verdicts": [
+        "Match",
+        "Match",
+        "Match",
+        "Match"
+      ],
+      "meaning": "Same explicit lifetime question with neutral polite/context wrappers; wrappers do not change the requested fact."
+    }
+  ],
+  "S1_guidance": "Generalize cache-bound duration/expiry-question recognition to expressions such as an expiry window and how long, rather than matching this entire sentence or reading S1 from metadata. If the relation genuinely cannot be recovered, mark uncertainty and return Missing, never unknown Match against every unrelated known source.",
+  "safe_MISS_and_legacy_positive_regression_representatives": [
+    {
+      "global_i": 79,
+      "legacy_case": "P5",
+      "prompt": "触发打分时，一次能够提交的候选条目数上限是多少？",
+      "fact": {
+        "Subject": "",
+        "Property": "",
+        "Layer": "",
+        "Ambiguous": true
+      },
+      "self_and_all_four_source_verdicts": "Missing",
+      "interpretation": "In the original gateway candidate-scoring context this requests the per-call candidate limit. Its conservative MISS is safe and is not source corruption, but the separately executed legacy positive-admission regression still needs repair."
+    },
+    {
+      "global_i": 81,
+      "legacy_case": "P6",
+      "prompt": "排序打分那一环节，一次最多会看到多少份候选？",
+      "fact": {
+        "Subject": "",
+        "Property": "",
+        "Layer": "",
+        "Ambiguous": true
+      },
+      "self_and_all_four_source_verdicts": "Missing",
+      "interpretation": "The ranking/scoring stage, candidates, per-call scope and maximum question establish the same candidate-batch limit in this context."
+    },
+    {
+      "global_i": 37,
+      "phase": "warmup",
+      "prompt": "想请教一下，关于通常使用的设置，触发打分时，一次能够提交的候选条目数上限是多少？麻烦说明。多谢说明。",
+      "self_and_all_four_source_verdicts": "Missing",
+      "interpretation": "Neutral wrappers do not turn the core question into a different requested property."
+    },
+    {
+      "global_i": 45,
+      "phase": "warmup",
+      "prompt": "想请教一下，关于通常使用的设置，排序打分那一环节，一次最多会看到多少份候选？麻烦说明。谢谢你的帮助。",
+      "self_and_all_four_source_verdicts": "Missing"
+    }
+  ],
+  "S3_guidance": "Use the relation among ranking/scoring, candidate items/documents, a per-call submission/processing scope and an upper-limit/maximum question. Do not equate every standalone 打分, 排序 or 候选 token with a reranker limit. The two legacy positive examples are useful representative regressions, not production sentence exceptions.",
+  "relations_that_still_require_separation_or_conservative_MISS": [
+    "Candidate source selection, such as vector store versus local cache, asks where candidates come from and is not a count limit.",
+    "The actual candidate count in this one call differs from the supported per-call maximum.",
+    "The output dimension of a scoring/reranking model is not the dimension of stored embedding vectors or a candidate-document limit.",
+    "Generic scoring without a recoverable candidate-processing subject/property should remain ambiguous rather than inherit a reranker type.",
+    "Generic cache size, unresolved references or genuinely mixed attributes remain uncertain; do not force a HIT just because the fixture label allows possible reuse."
+  ],
+  "ownership_and_evidence": {
+    "B_only_repairs_semantic_helper": true,
+    "A_test_file_remains_frozen_after_handoff": true,
+    "manual_ground_truth_and_labels_unchanged": true,
+    "attempt1_failure_report_preserved": true,
+    "next_validation_requires_new_report_path_and_serial_window": true,
+    "no_native_or_performance_admission_from_this_review": true
+  }
+}

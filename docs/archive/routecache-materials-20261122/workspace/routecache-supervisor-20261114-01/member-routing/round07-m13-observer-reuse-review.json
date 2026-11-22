@@ -1,0 +1,281 @@
+{
+  "verdict": "ACCEPT_FOR_DIAGNOSTIC_ONLY",
+  "status": "READ_ONLY_REUSE_REVIEW_SEALED_NO_EXECUTION",
+  "one_screen_summary": [
+    "可以复用现成private M13 trace二进制到一次唯一C32/10s诊断：136等小样本也能以request_id/GPU和同进程monotonic偏移关联，不需猜client/GW/engine绝对clock。",
+    "相对原3c7只增加默认OFF的有界内存trace、stage单调offset、关闭后独占写盘；http/profile/原tests字节相同，调度/容量/cells/输出逻辑未改。壁钟扰动及取消交错不能保证逐位相同。",
+    "现有12具名测试通过；D0→D1只有单方向开销比较，不能证明C32零开销或用于优化A/B成绩。与M8边界补丁组合只作观察，不产生性能晋级结论。",
+    "能补submit→first-engine-content区间的planned/actual-wait-overrun账；不能还原每请求首prefill/首decode排队、逐request每iteration成员或OS线程ready-time原因。"
+  ],
+  "binary_binding": {
+    "old_binary_SHA256": "3c7b09c198db79a0dc8fc559348fa71ce47a8901112f9813345e8cb539c3b814",
+    "private_binary": "workspace/routecache-c256-timing-20261114-01\\bin\\shared-gpu-trace.exe",
+    "actual_SHA256": "0cbe844fa69d089281ff8bdffda4cd0f05098efb30edd08d36fdad42239be277",
+    "matches_build_receipt": true,
+    "all8_build_source_hashes_match": true,
+    "parent_manifest_file": "workspace/routecache-c256-timing-20261114-01\\parent-manifest.json",
+    "parent_matches_existing_3c7_source": true,
+    "unchanged_bytes": {
+      "http.go": true,
+      "profile.go": true,
+      "engine_test.go": true,
+      "http_test.go": true
+    },
+    "changed_existing": [
+      "engine.go",
+      "main.go"
+    ],
+    "added": [
+      "iteration_trace.go",
+      "iteration_trace_test.go"
+    ],
+    "business_difference": "No scoring/profile/timing lookup/action planning/commit/admission/HTTPpayload edits. runGPUaddsconditionaltime.Now/fieldreads/append afterunlock;finishLockedadds4diagoffsetswhenON;mainaddsflags/configure/deferdump anddumpfailurecanchangeexitstatus. Trace changesmemory/time/schedulingandlogs,so not claimed operationallyinvisible."
+  },
+  "tests": {
+    "existing_actual_tests_log": "workspace/routecache-c256-timing-20261114-01\\build-logs\\attempt-01\\tests.log",
+    "named_PASS_roots": [
+      "TestProfileGatesUnknownEstimatedSyntheticAndCapacity",
+      "TestSameGPUReplicasShareCapacityAndOtherGPUCanOverlap",
+      "TestContinuousBatchInterleavesDecodeWithBoundedPrefill",
+      "TestIterationPrefillsOnlyOneSequenceAndAdmitsNextAlongsideDecode",
+      "TestReplicaCacheIsSeparateAndCancelReturnsActualContextState",
+      "TestTimingLookupDoesNotExtrapolate",
+      "TestHTTPStreamingEmitsOneContentEventPerCompletedWorkUnit",
+      "TestHTTPNonStreamingReportsEstimatedInputAndExactOutput",
+      "TestHTTPValidationRejectsInvalidWorkBeforeAdmission",
+      "TestIterationTraceMeasuresOvershootAndRetainsAllWork",
+      "TestIterationTraceBoundDoesNotDropSimulationWork",
+      "TestIterationTraceDisabledAndEnabledHaveSameVirtualServiceTime"
+    ],
+    "count": 12,
+    "new_test_scope": [
+      "planned1ms+virtualovershoot7ms measured8ms withall3outputunits",
+      "cap1drops3recordsnotwork/resources",
+      "OFF/ONsamevirtualservicetimeandunits/noOFFfile"
+    ],
+    "limits": "Syntheticclock/componenttests;notrace-detectorclaim,notallC32combinationcoverage."
+  },
+  "runtime_interface": {
+    "flags": [
+      "-iteration-trace <new-private-output-path>",
+      "-iteration-trace-cap 50000"
+    ],
+    "default": "emptyiteration-tracepathOFF;extraobserverclockreads/records/stageoffsetsdisabled. Existingnormalclocksremain.",
+    "cap": "perGPUpreallocatedrecordslice;limit1..200000,default50000;2GPUs=>atmost100000recordswithdefault. OndropincrementperGPUcounter,nocancelorprofilechange.",
+    "dump": "NoiterationJSONwriteinthemeasurementloop;perGPUgoroutineappendsonlyitsownslicewithcappedlength. c.Closejoinsworkersbeforewrite;createfileO_CREATE|O_EXCL|O_WRONLY0600,header+GPU-sortedrows+footer+close;parentdirectorymustexist,pathmustnotexist.",
+    "failure_gates": "Requirecleanclosereturn,completeheader/footer,perGPUrecordcountsverified,dropped=0;partial/missing/truncated/droppedtraceisUNKNOWN,notadmission/capacitysuccess. Preserveoriginalrunerrorifdumpalsofails.",
+    "preserve": "UseexactsamefrozenestimatedprofileSHAand4logical→2GPUresource/portsbinding,GT/proof/cachepolicy/workload/prime/C32. OnlysameM3runtimepath/portrelocationsasdeclared. NOtimingcell/efficiency/affinity/capacity edits.",
+    "m13_profile_SHA_frozen_in_existing_run": "8326c5b72d8ab421acbe3034144022b0b5a25e53b90b60a3a66e5eeef2eb8f45",
+    "review_does_not_authorize": "AnyGo/native/HTTP/newservices/C256retry orinputpolicychange."
+  },
+  "same_process_mapping": {
+    "stage_fields": [
+      "request_id",
+      "backend_id",
+      "gpu_id",
+      "diag_submitted_ns",
+      "diag_admitted_ns",
+      "diag_first_content_ns",
+      "diag_finished_ns"
+    ],
+    "origin": "iterationTrace.origin=c.clock.Now()beforeCluster.Start;traceNS=t.Sub(origin),Go sameprocessmonotonic",
+    "join": "actualGWrequestID propagatedupstream->stage.request_id;stage.gpu_id matchestraceGPU/profileendpointmanifest. Useeachrequest[s.submit_ns,s.first_content_ns],notclientUnixminusengineNS. Cancelbeforefirsttokenfirst_content=-1=>nooriginfirstbodyspan;donotfill0.",
+    "accounting": "IntersectrequestintervalwithsameGPUactualwaitinterval[wait_begin_ns,wait_end_ns]. Plannedpieceend=min(wait_end_ns,wait_begin_ns+planned_ns);remainingpositiveactualwaitisoverrun. Clipallpiecestorequestinterval,handlesearlycancel. Sumplanned/overrun,remainingincludesplan/locks/commit/idle/otherwork;doNOTcallresidualpureGPUwait.",
+    "scope": "Requestintervaloverlapsmanyiterations/replicas;tracehasselectedreplica/U/DbutNOparticipantrequestIDs,C,cellindexorprefill/decodefirststartoffset. AccountingisphysicalGPUbusywithininterval,notcausalassignmentofownworkcost.",
+    "do_not_infer": "diag_first_contentisenginecompletionevent,notnativefirstcontentwrite. KeepclientTTFTrawandnativefirstcontenttimersunchanged;HITauxcanceledDoisnotvisiblebody. NoOSCPUreadytimeorWindowscausefromoverrunalone.",
+    "actual_existing_traces_validated": {
+      "D1": {
+        "path": "workspace/routecache-c256-timing-20261114-01\\runs\\D1\\D\\iterations.jsonl",
+        "SHA256": "5eabf2cf7f5f897179add1817b1703b7a544460c4c4650cfdf56ddb41264ac8a",
+        "header": {
+          "clock": "same_process_monotonic",
+          "contract": "private_iteration_wait_v1",
+          "per_gpu_cap": 50000,
+          "real_gpu": false,
+          "recording": "memory_only_until_shutdown",
+          "type": "header"
+        },
+        "footer": {
+          "dropped": {
+            "gpu-0": 0,
+            "gpu-1": 0
+          },
+          "records": {
+            "gpu-0": 3389,
+            "gpu-1": 3388
+          },
+          "type": "footer"
+        },
+        "same_monotonic_stage_firstcontent_formula_n": 1485,
+        "sample_fields": [
+          "type",
+          "gpu",
+          "sequence",
+          "replica",
+          "begin_ns",
+          "wait_begin_ns",
+          "wait_end_ns",
+          "end_ns",
+          "planned_ns",
+          "actual_wait_ns",
+          "initial_lock_ns",
+          "plan_ns",
+          "relock_ns",
+          "commit_ns",
+          "prefill_units",
+          "decode_sequences",
+          "running",
+          "waiting",
+          "canceled"
+        ]
+      },
+      "G1": {
+        "path": "workspace/routecache-c256-timing-20261114-01\\runs\\G1\\G\\iterations.jsonl",
+        "SHA256": "875d6a29824e85a1967c246387117ff2768c31b321e9874d7aa8def15e911317",
+        "header": {
+          "clock": "same_process_monotonic",
+          "contract": "private_iteration_wait_v1",
+          "per_gpu_cap": 50000,
+          "real_gpu": false,
+          "recording": "memory_only_until_shutdown",
+          "type": "header"
+        },
+        "footer": {
+          "dropped": {
+            "gpu-0": 0,
+            "gpu-1": 0
+          },
+          "records": {
+            "gpu-0": 3111,
+            "gpu-1": 3419
+          },
+          "type": "footer"
+        },
+        "same_monotonic_stage_firstcontent_formula_n": 1431,
+        "sample_fields": [
+          "type",
+          "gpu",
+          "sequence",
+          "replica",
+          "begin_ns",
+          "wait_begin_ns",
+          "wait_end_ns",
+          "end_ns",
+          "planned_ns",
+          "actual_wait_ns",
+          "initial_lock_ns",
+          "plan_ns",
+          "relock_ns",
+          "commit_ns",
+          "prefill_units",
+          "decode_sequences",
+          "running",
+          "waiting",
+          "canceled"
+        ]
+      }
+    }
+  },
+  "overhead_evidence": {
+    "one_order_D0_old_then_D1_trace": {
+      "P99_change_pct": -0.8339614387541494,
+      "origin_TPOT_change_pct": -0.15773039620216034,
+      "RPS_change_pct": 0.38133812189660166
+    },
+    "root_independent": "workspace/routecache-supervisor-20261114-01\\integration\\c256-timing-independent.json",
+    "root_status": "PASS_INDEPENDENT_RAW_AND_TRACE_RECOMPUTE",
+    "boundary": "One-orderoldbinary/OFF vsnewbinary/ON confoundsobserverandorder;noC32rerank-boundarycombinationoverheadmeasured. NeithernegativeobservedP99change norvirtualtestproveszerooverhead. Alwayslabelnew10srunobservational;noABoptimization/formalclaim."
+  },
+  "round07_intake_conditions": [
+    "M3usesexistingpinnedtracebinary,noM13rebuildorpatchneeded",
+    "M8observerGWsource/binaryhashandnewM13binaryhashbothrecordedasseparateobservationchanges;freezeallproductpolicyfactors",
+    "OneC32/10sdiagnosticonlyifcoordinatorgrants;same4excludedprimes/existingGT/currentB/profile,loggingobservabilitydeclared",
+    "Freshoutputpath+directory,cap50000perGPU,recordrunargv/profileSHA/closure/footer/droppedandstagecoverage",
+    "ReadnestedactualPickifenabled,neverExplain. Useallfirst32DoandHITcancels;M8boundaryandM13clocksstayinownprocessdomains",
+    "Keepacceptedbaselinebinary/profileunchanged;observedlatencynotperformancepromotion;unknownfirst-prefill/decodephasecannotbeinventedfromcurrenttrace"
+  ],
+  "remaining_gaps": [
+    "per-requestprefillstart/end/firstdecodestartnotdiagoffsetexported",
+    "periterationparticipantrequestIDs/C/cellindexnotexported",
+    "OSschedule/GC/timerwakeupcauseunidentified",
+    "C32combinedobserveroverheadunmeasured;single10srunnotqualification"
+  ],
+  "references": [
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\main.go",
+      "line": 23,
+      "symbol": "tracePath := flag.String"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\main.go",
+      "line": 24,
+      "symbol": "traceLimit := flag.Int"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\main.go",
+      "line": 53,
+      "symbol": "c.configureIterationTrace"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\main.go",
+      "line": 60,
+      "symbol": "c.writeIterationTrace"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\iteration_trace.go",
+      "line": 36,
+      "symbol": "func (c *Cluster) configureIterationTrace"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\iteration_trace.go",
+      "line": 37,
+      "symbol": "limit > 200000"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\iteration_trace.go",
+      "line": 51,
+      "symbol": "func (c *Cluster) traceNS"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\iteration_trace.go",
+      "line": 61,
+      "symbol": "os.O_CREATE|os.O_EXCL|os.O_WRONLY"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\iteration_trace.go",
+      "line": 93,
+      "symbol": "\"footer\""
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\engine.go",
+      "line": 238,
+      "symbol": "stage[\"diag_submitted_ns\"]"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\engine.go",
+      "line": 436,
+      "symbol": "observed := c.timingTrace != nil"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\engine.go",
+      "line": 463,
+      "symbol": "record.PlannedNS ="
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\engine.go",
+      "line": 509,
+      "symbol": "record.ActualWaitNS ="
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\engine.go",
+      "line": 516,
+      "symbol": "gpu.traceDropped++"
+    }
+  ],
+  "validation": {
+    "ran": "Read-onlysourcebusinessdiff,actualbinary/allbuildsourceSHA,parentSHA,12testPASSroots,existingtraceheaders/footers/counts/drop0andstagefirstcontentNSidentity",
+    "Go_native_HTTP_services_load": "NOT_RUN",
+    "changes_to_source_profile_config": 0,
+    "new_agents_or_messages": 0
+  }
+}

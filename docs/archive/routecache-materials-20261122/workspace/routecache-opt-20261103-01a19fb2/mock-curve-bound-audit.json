@@ -1,0 +1,560 @@
+{
+  "schema": "routecache_frozen_mock_curve_same_request_bound_v1",
+  "at_utc": "2026-11-03T06:03:38.762761+00:00",
+  "scope": "Read-only owning M13 source/contract and closed Round001 v4 evidence; no new load, source edit, backend change or build",
+  "provenance": {
+    "binary": "local-input/mock-backend.exe",
+    "binary_sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7",
+    "source": "workspace/routecache-main-integration-20261102-5c07abf\\services\\mock-backend\\main.go",
+    "source_sha256": "249dee8be2ee35164b4bfc9c1d87998e48dff118de201095ffa28a7a2411ddaa",
+    "build_source_manifest": "local-input/build-source-manifest.json",
+    "release_manifest": "local-input/release-manifest.json",
+    "source_commit": "136f31b8668c94ea3577b39ded7758ebaaf6747b",
+    "git_blob_at_136f31b_and_current_integration_HEAD": "00455c19028f6210555b766dd98fc0e670464904",
+    "source_tree_module_dirty": false,
+    "source_manifest_entry": {
+      "path": "services/mock-backend/main.go",
+      "mode": "100644",
+      "bytes": 58628,
+      "sha256": "249dee8be2ee35164b4bfc9c1d87998e48dff118de201095ffa28a7a2411ddaa"
+    },
+    "buildinfo": "go1.27.1;CGO_ENABLED=0;GOOS=windows;GOARCH=amd64;trimpath;VCS revision not embedded",
+    "boundary": "Packaged release binary hash and build-source-manifest source hash both match. This is preserved build provenance plus runtime corroboration, not a newly reproduced build."
+  },
+  "actual_commands": {
+    "prepared_template": [
+      "workspace/pd31\\bin\\mock-seeded.exe",
+      "-addr",
+      "127.0.0.1:48104",
+      "-node-id",
+      "mock-a",
+      "-base-latency-ms",
+      "120",
+      "-tpot-ms",
+      "8",
+      "-queue-threshold",
+      "16",
+      "-queue-slope-ms",
+      "30",
+      "-max-queue-delay-ms",
+      "800",
+      "-max-inflight",
+      "200",
+      "-tpot-batch-threshold",
+      "6",
+      "-tpot-batch-slope",
+      "0.08",
+      "-prefix-cache-capacity",
+      "64",
+      "-prefix-cache-hit-factor",
+      "0.25",
+      "-model-name",
+      "mock",
+      "-tokens-min",
+      "20",
+      "-tokens-max",
+      "80",
+      "-error-rate",
+      "0",
+      "-overload-rate",
+      "0",
+      "-rng-seed",
+      "2026110101",
+      "-tpot-max-multiple",
+      "4",
+      "-tpot-batch-profile",
+      "legacy",
+      "-stage-timing-header",
+      "-diagnostic-timings"
+    ],
+    "baseline": [
+      "local-input/mock-backend.exe",
+      "-addr",
+      "127.0.0.1:51027",
+      "-node-id",
+      "mock-a",
+      "-base-latency-ms",
+      "120",
+      "-tpot-ms",
+      "8",
+      "-queue-threshold",
+      "16",
+      "-queue-slope-ms",
+      "30",
+      "-max-queue-delay-ms",
+      "800",
+      "-max-inflight",
+      "1024",
+      "-tpot-batch-threshold",
+      "6",
+      "-tpot-batch-slope",
+      "0.08",
+      "-prefix-cache-capacity",
+      "64",
+      "-prefix-cache-hit-factor",
+      "0.25",
+      "-model-name",
+      "mock",
+      "-tokens-min",
+      "20",
+      "-tokens-max",
+      "80",
+      "-error-rate",
+      "0",
+      "-overload-rate",
+      "0",
+      "-rng-seed",
+      "2026110101",
+      "-tpot-max-multiple",
+      "4",
+      "-tpot-batch-profile",
+      "legacy",
+      "-stage-timing-header",
+      "-diagnostic-timings"
+    ],
+    "gateway_arm": [
+      "local-input/mock-backend.exe",
+      "-addr",
+      "127.0.0.1:52592",
+      "-node-id",
+      "mock-a",
+      "-base-latency-ms",
+      "120",
+      "-tpot-ms",
+      "8",
+      "-queue-threshold",
+      "16",
+      "-queue-slope-ms",
+      "30",
+      "-max-queue-delay-ms",
+      "800",
+      "-max-inflight",
+      "1024",
+      "-tpot-batch-threshold",
+      "6",
+      "-tpot-batch-slope",
+      "0.08",
+      "-prefix-cache-capacity",
+      "64",
+      "-prefix-cache-hit-factor",
+      "0.25",
+      "-model-name",
+      "mock",
+      "-tokens-min",
+      "20",
+      "-tokens-max",
+      "80",
+      "-error-rate",
+      "0",
+      "-overload-rate",
+      "0",
+      "-rng-seed",
+      "2026110101",
+      "-tpot-max-multiple",
+      "4",
+      "-tpot-batch-profile",
+      "legacy",
+      "-stage-timing-header",
+      "-diagnostic-timings"
+    ],
+    "match_except_address": true,
+    "declared_template_differences": [
+      "executable replaced by frozen9ae942 portable Mock",
+      "max-inflight200->1024 equally for both arms as required by current strict protocol"
+    ],
+    "curve_parameters_unchanged_between_arms": true,
+    "deterministic_request_seed_enabled": false,
+    "shared_rng_limitation": "Same seed does not pair per-request output length when scheduling/cache-skipped calls alter PRNG call order; no new deterministic-mode change is proposed."
+  },
+  "formulae": {
+    "inflight": "I includes queue+prefill+decode whole requests; client concurrency1024 is not a measurement that every decode step has I>=44.",
+    "queue": "At admission I0: Q=0 for I0<=16; otherwise Q=min(800ms,30ms*(I0-16)+J), J in[0,30ms]. I0>=43 guarantees cap; someI0=42 cap after jitter.",
+    "prefill": "P=[120ms+floor(estimated_prompt_units/100)*30ms]*prefix_factor; factor1 or valid prefix hit0.25. Reusable prefix excludes last user message; single-message input has empty prefix. All measured NEW P_rule=120ms.",
+    "decode_step": "d(I)=8ms if I<=6, else8ms*min(4,1+0.08*(I-6)); evaluated each output step; I>=44 yields32ms requested sleep.",
+    "stream": "One sleep per modeled output unit,8 units per content event. Role-only first SSE event does not count as first body. N is20..80 for these frozen requests.",
+    "backend_first_body": "B≈Q+P+sum(first8 requested decode sleeps)+wake/handler/header/role/format overhead, measured from receipt within Mock. Saturated rule component=800+120+8*32=1176ms.",
+    "physical_mock_decode": "decode_wall_ms/N covers allN backend steps. Nominal base8 is multiplied by dynamic frozen load curve; observed approximately32ms/step is expected saturation plus wake/processing overhead.",
+    "client_delivery_tpot": "Approximately(N-8)*d/(N-1) when d constant and transport preserves timing. This is first-to-last body delivery, unlike physical decode/N. At d32,N20..80 ideal20.210526..29.164557ms/unit; actual scheduler/transport behavior adds differences.",
+    "SSE_units_warning": "Content event count, Mock output work-unit count and real-model tokenizer tokens are distinct. No unit conversion from8 to32 is being performed."
+  },
+  "source_locations": {
+    "whole_inflight_dynamic_tpot": [
+      452,
+      480
+    ],
+    "queue_rule_and_wait": [
+      617,
+      680
+    ],
+    "prefill_prefix": [
+      642,
+      653
+    ],
+    "single_message_empty_prefix": [
+      404,
+      424
+    ],
+    "8unit_chunk_and_perstep_sleep": [
+      790,
+      822
+    ],
+    "chunk_emit_loop": [
+      899,
+      922
+    ],
+    "async_stage_log_drop_boundary": [
+      366,
+      388
+    ]
+  },
+  "exact_NEW_evidence": {
+    "planned_total": 65536,
+    "planned_NEW": 32768,
+    "observed_NEW_MISS": 32768,
+    "matched_completed_NEW": 32768,
+    "missing": 0,
+    "duplicates": 0,
+    "unit_counts_match_classified": true,
+    "join": "Label NEW ID -> client UUID -> response Gateway X-Request-Id -> Mock stage request_id; no SSE-frame hit guessing.",
+    "all_mock_stage_events_in_recovery_pass": 64018,
+    "expected_scored_backend_generations_plus_primes": 64018,
+    "recorded_parameter_sets": [
+      [
+        16,
+        30,
+        800,
+        "legacy",
+        6,
+        0.08,
+        4
+      ]
+    ],
+    "derived_per_request_file": "workspace/routecache-opt-20261103-01a19fb2\\mock-curve-new-stages.jsonl.gz",
+    "derived_sha256": "6dd7f6dad266722570ac322ddc79cbc880f17a6267f1427d7c14a334c1975e59",
+    "sorted_request_chain_sha256": "c5706dbc700ab79f16f40df8a7e78751139d081ebc884cb0888f7ae458038223",
+    "stats_ms_except_named_work_unit_count": {
+      "queue_rule_ms": {
+        "n": 32768,
+        "mean": 799.6165930480958,
+        "p50": 800,
+        "p90": 800,
+        "p95": 800,
+        "p99": 800,
+        "min": 0,
+        "max": 800
+      },
+      "queue_wall_ms": {
+        "n": 32768,
+        "mean": 799.9420167541504,
+        "p50": 800.313,
+        "p90": 800.557,
+        "p95": 800.692,
+        "p99": 800.919,
+        "min": 0,
+        "max": 812.777
+      },
+      "prefill_rule_ms": {
+        "n": 32768,
+        "mean": 120.0,
+        "p50": 120,
+        "p90": 120,
+        "p95": 120,
+        "p99": 120,
+        "min": 120,
+        "max": 120
+      },
+      "prefill_wall_ms": {
+        "n": 32768,
+        "mean": 120.32344918823242,
+        "p50": 120.311,
+        "p90": 120.553,
+        "p95": 120.681,
+        "p99": 120.928,
+        "min": 120,
+        "max": 132.676
+      },
+      "first_content_elapsed_ms": {
+        "n": 32768,
+        "mean": 1179.0639353027343,
+        "p50": 1179.398,
+        "p90": 1180.315,
+        "p95": 1180.627,
+        "p99": 1181.312,
+        "min": 378.645,
+        "max": 1193.58
+      },
+      "decode_wall_ms": {
+        "n": 32768,
+        "mean": 1617.4258545532227,
+        "p50": 1617.2819999999997,
+        "p90": 2395.328,
+        "p95": 2494.3050000000003,
+        "p99": 2587.144,
+        "min": 643.705,
+        "max": 2599.786
+      },
+      "decode_sleep_sum_ms": {
+        "n": 32768,
+        "mean": 1617.3113391418458,
+        "p50": 1617.0919999999996,
+        "p90": 2395.1280000000006,
+        "p95": 2494.109,
+        "p99": 2586.953999999999,
+        "min": 643.695,
+        "max": 2599.752000000001
+      },
+      "output_work_units": {
+        "n": 32768,
+        "mean": 50.00146484375,
+        "p50": 50,
+        "p90": 74,
+        "p95": 77,
+        "p99": 80,
+        "min": 20,
+        "max": 80
+      }
+    },
+    "first8_actual_decode_wall_ms": {
+      "n": 32768,
+      "mean": 258.75363693237307,
+      "p50": 258.717,
+      "p90": 259.50800000000004,
+      "p95": 259.76800000000003,
+      "p99": 260.35500000000013,
+      "min": 256.7069999999999,
+      "max": 273.07499999999993
+    },
+    "physical_decode_wall_per_work_unit_ms": {
+      "n": 32768,
+      "mean": 32.34763349719261,
+      "p50": 32.346199999999996,
+      "p90": 32.39,
+      "p95": 32.40544117647059,
+      "p99": 32.450125,
+      "min": 29.443316455696202,
+      "max": 32.81904
+    },
+    "physical_decode_sleep_per_work_unit_ms": {
+      "n": 32768,
+      "mean": 32.34536360723294,
+      "p50": 32.344089285714276,
+      "p90": 32.38704838709677,
+      "p95": 32.402333333333324,
+      "p99": 32.44585714285714,
+      "min": 29.442835443037975,
+      "max": 32.8186
+    },
+    "sampled_mock_inflight_inside_native_active_window": {
+      "samples": 19,
+      "values_summary": {
+        "n": 19,
+        "mean": 941.578947368421,
+        "p50": 1019.0,
+        "p90": 1020.0,
+        "p95": 1021.0,
+        "p99": 1021.0,
+        "min": 266.0,
+        "max": 1021.0
+      },
+      "samples_ge44": 19,
+      "not_continuous_per_step_proof": true
+    },
+    "baseline_direct_stage_limit": "Legacy direct Mock stage records omit request_id, so no direct per-NEW stage join was invented; baseline native/independently joined SSE diagnostic decode statistics remain valid.",
+    "prefix_cache_snapshot_check": {
+      "source": "workspace/routecache-opt-20261103-01a19fb2\\round-001\\screen\\batches\\c1024-l3\\native-snapshots\\after\\mock-metrics.txt",
+      "sha256": "ff148fd2f86c7ee1ff55f2aff6b16a56445e100688f051938ac106bb837fa28d",
+      "prefix_cache_queries_total": 0,
+      "prefix_cache_hits_total": 0,
+      "scope": "Closed after snapshot; no reported reusable-prefix query in this Mock process lifetime. Source prefixOf excludes the final message. This agrees with all selected NEW prefill_rule_ms=120; no assumption that prefix factor reduced this window."
+    }
+  },
+  "retained_negative_diagnostic_result": {
+    "first_attempt": "An assertion that every clientTTFT minus same-request Mock first-content elapsed duration is nonnegative failed; no output/score was produced by that failed diagnostic attempt.",
+    "negative_residual_count": 27,
+    "minimum_negative_ms": -0.33829999999989013,
+    "residual_stats_ms": {
+      "n": 32768,
+      "mean": 11.01199856262207,
+      "p50": 1.1585000000000036,
+      "p90": 1.6248000000000502,
+      "p95": 1.8816000000001623,
+      "p99": 539.1403,
+      "min": -0.33829999999989013,
+      "max": 1557.7419999999997
+    },
+    "negative_examples": [
+      {
+        "label": "NEW-00665",
+        "gateway_request_id": "req_1793683205735_1335_a71a4a49",
+        "client_ttft_ms": 1178.6727,
+        "client_ttft_minus_mock_first_body_ms": -0.33829999999989013
+      },
+      {
+        "label": "NEW-06971",
+        "gateway_request_id": "req_1793683235067_13947_c215ca93",
+        "client_ttft_ms": 1180.171,
+        "client_ttft_minus_mock_first_body_ms": -0.21499999999991815
+      },
+      {
+        "label": "NEW-26437",
+        "gateway_request_id": "req_1793683330735_52879_e0264c46",
+        "client_ttft_ms": 1178.5138,
+        "client_ttft_minus_mock_first_body_ms": -0.21420000000011896
+      }
+    ],
+    "interpretation": "Small sub-ms timing/start/event-boundary discrepancies exist across the two process-local duration records. Do not truncate negatives or call their difference an exact nonnegative Gateway cost decomposition. No different-population P99 subtraction is used.",
+    "source_scan_accounting": "First required Mock-log pass reached the failed residual assertion. One necessary recovery pass preserved all32768 exact NEW stages in the compressed derived file. All subsequent statistics consume that file; no full raw SSE or full Gateway-log reparse."
+  },
+  "counterfactual_preserve_observed_backend_trajectory": {
+    "classification": "Trace-conditional optimistic projection/lower envelope under explicit assumptions; not an actual AIPerf result and not a universal physical bound.",
+    "construction": "Set all32768REPEAT TTFT to ideal0; retain every NEW exact Mock receipt-to-first-content duration; remove all Gateway/client/network extra cost. Compute overall65536 distribution, not subtraction of unrelated quantiles.",
+    "assumptions": [
+      "All NEW remain fresh generations with original semantics/output and no early synthetic or cached content",
+      "The already observed backend queue/prefill/decode trajectory is preserved",
+      "All REPEAT become free perfect cache replays and all external overhead vanishes",
+      "To call raw duration projection a strict client bound, compatible timing boundaries/error bounds must also hold; observed27 sub-ms negative residuals are retained as a limitation"
+    ],
+    "baseline_native_p99_ms": 1199.2011499999999,
+    "target_max_ms": 599.6005749999999,
+    "projected_linear_p99_ms": 1181.011,
+    "projected_nearest_rank_p99_ms": 1181.011,
+    "optimistic_reduction": 0.015168556167578617,
+    "NEW_backend_first_body_over_target_count": 32756,
+    "one_ms_lower_sensitivity_projected_p99_ms": 1180.011,
+    "one_ms_sensitivity_is_empirical_not_proved_global_clock_bound": true,
+    "population_order": "With REPEAT all0, full-population nearest-rankP99 is NEW order32113/32768, approximately NEWP98.",
+    "conclusion": "For this already measured backend trajectory, merely erasing Gateway extras does not bridge approximately1180ms to599.600575ms. A future mechanism that changes backend occupancy invalidates the preserved-trajectory premise and must be tested anew."
+  },
+  "more_optimistic_rule_only_same_queue_prefill_envelope": {
+    "construction": "NEW Q_rule_i+P_rule_i+8*base8ms, REPEAT0. Erase all wake/processing/transport overhead and even assume every first8 step uses unamplified base8ms.",
+    "preserved_assumption": "Per-request observed admission queue and prefill rule values remain fixed; no changed backend I0 or valid-prefix state.",
+    "projected_linear_p99_ms": 984.0,
+    "projected_nearest_rank_p99_ms": 984,
+    "optimistic_reduction": 0.17945375552716902,
+    "NEW_with_queue_rule800": 32743,
+    "not_universal_over_new_scheduling_strategies": true
+  },
+  "TPOT_boundary": {
+    "baseline_delivery_request_mean_ms": 26.942725734736925,
+    "observed_NEW_delivery_request_mean_ms": 26.93336837405023,
+    "all_REPEAT_free_singlebody_replay_overall_mean_ms": 13.466684187025114,
+    "optimistic_overall_delivery_mean_reduction": 0.5001736528215226,
+    "meaning": "20percent aggregate delivery TPOT is not proved impossible: perfect legal REPEAT replay could lower aggregate mean even if NEW unchanged. This is cache delivery, not backend generation acceleration. NEW-windowP99>=30percent remains independent."
+  },
+  "why_no_global_impossibility_claim": {
+    "isolated_rule_bestcase_prefix_miss_ms": 184,
+    "isolated_rule_bestcase_valid_prefix_hit_ms": 94,
+    "isolated_numbers_are_not_achievable_highload_guarantees": true,
+    "reason": "Actual Gateway caching/admission/routing may change backend whole-request occupancy, hence both Q and d; a tradeoff can add Gateway wait. Frozen backend parameters alone do not prove a universal tail bound for all candidate implementations.",
+    "additional_assumptions_needed_for_stronger_proof": [
+      "A formal closed-loop arrival/admission model showing at least the requisite tail fraction must incur a given backend wait or compensating Gateway wait",
+      "Per-step or admission in-flight evidence/bounds; sampled peak1024 or configured client1024 is insufficient",
+      "Original NEW facts always require fresh complete work with no answer injection, early dummy preamble, input/output reduction or start-boundary manipulation",
+      "No extra replicas/resources and no changed Mock curve, output distribution, seed selection or ignored initial/failed requests",
+      "Correct treatment of shared-RNG/output-length assignment across scheduling changes",
+      "A justified timing-boundary/error model if asserting strict client bounds from backend elapsed durations"
+    ]
+  },
+  "remaining_legal_gateway_mechanisms": [
+    {
+      "mechanism": "Improve safe REPEAT semantic reuse and reduce lookup/rejection overhead",
+      "can_affect": "HIT fraction and backend arrival/occupancy; aggregate cached delivery mean",
+      "boundary": "Must retain NEW anti-reuse and semantic/output-format correctness; fresh paired measurements."
+    },
+    {
+      "mechanism": "Gateway connection acceptance/reuse and prompt streaming flush",
+      "can_affect": "Observed client/Gateway/transport residual and initial connection tails",
+      "boundary": "Cannot release real backend content before its first8 steps or remove initial slow requests from grade."
+    },
+    {
+      "mechanism": "Admission/routing within the same frozen backend resources",
+      "can_affect": "I0 and per-step I, hence dynamic queue/decode",
+      "boundary": "Gateway queue delay still counts; no new replicas or unilateral resources; quantify tradeoffs rather than assume improvement."
+    },
+    {
+      "mechanism": "Prefix affinity for actual existing shared context",
+      "can_affect": "Valid prefill cache factor",
+      "boundary": "Current observed NEW has120ms prefill and no reusable single-message prefix. Cannot add context or alter the frozen request mix to manufacture hits."
+    }
+  ],
+  "fixed_backend_not_gateway_knobs": [
+    "base8ms/batch threshold6/slope.08/max4",
+    "queue16/30ms/cap800ms",
+    "prefill120ms input-length rule/prefix factor.25",
+    "8-unit SSE body chunking/actual20..80 work units",
+    "single frozen Mockmax-inflight1024 and seed2026110101"
+  ],
+  "disposition": {
+    "no_performance_success_claim": true,
+    "not_a_goal_blocked_basis": true,
+    "no_load_or_source_change": true,
+    "no_infinite_parameter_scan": true,
+    "next": "Use an evidence-supported small correctness fix or one legal mechanism affecting a measured Gateway residual/backend occupancy tradeoff. Do not claim a parser-only fix erases the observed fixed-backend first-body trajectory; remeasure any changed candidate and preserve all failures."
+  },
+  "sources": {
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\screen\\protocol.json": {
+      "sha256": "a9d1f17388109659dd4aa9b98f5b041b950bef1826eed3ba387ee53f6376353c",
+      "bytes": 7255
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\screen\\batches\\c1024-baseline\\artifacts\\profile_export_aiperf.json": {
+      "sha256": "704fd6571208c44cd7dc0b3f9812c1b447cc564ec84cd11767deb617b26eac48",
+      "bytes": 21094
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\screen\\batches\\c1024-l3\\artifacts\\profile_export_aiperf.json": {
+      "sha256": "6c15ff61dd116f5c3c66f464a314478b556acea8a67b20425477e99b4dc5a94a",
+      "bytes": 21160
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\screen\\batches\\c1024-l3\\independent-verification.json": {
+      "sha256": "8807871a5c343784063969cb34f38dc7c355cda333862e1f045f97b2c5a17118",
+      "bytes": 39382
+    },
+    "local-input/build-source-manifest.json": {
+      "sha256": "30b9c6b279a89075be60a67db7d61bec3067c68157a711bf216d4cb4d9b8aaa5",
+      "bytes": 210862
+    },
+    "local-input/release-manifest.json": {
+      "sha256": "91bb1f72ee4d6aaf24a789409befea1c612a39f84be0b109af6e3583f2c35f34",
+      "bytes": 90243
+    },
+    "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\prepared.json": {
+      "sha256": "7d825bdf0efb13257fa3e8b0c504da1ec2e4cc167c490f8bc03c7caf9634d5a3",
+      "bytes": 4184
+    },
+    "workspace/routecache-main-integration-20261102-5c07abf\\services\\mock-backend\\main.go": {
+      "sha256": "249dee8be2ee35164b4bfc9c1d87998e48dff118de201095ffa28a7a2411ddaa",
+      "bytes": 58628
+    },
+    "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\mock-backend.md": {
+      "sha256": "d26ed5c86f2f905efd6eaf20c7cd4123e7096e7f71d4afb87599d08d426383e9",
+      "bytes": 28936
+    },
+    "local-input/mock-backend.exe": {
+      "sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7",
+      "bytes": 6953472
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\mock-curve-new-stages.jsonl.gz": {
+      "sha256": "6dd7f6dad266722570ac322ddc79cbc880f17a6267f1427d7c14a334c1975e59",
+      "bytes": 6471230
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\screen\\batches\\c1024-l3\\classified-requests.csv": {
+      "sha256": "c504411b19fb9d29917ea8cd3689374a48ccb48c7da3344cb292084ea7a33dcc",
+      "bytes": 15647904
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\screen\\batches\\c1024-l3\\native\\mock.stderr.log.gz": {
+      "sha256": "ee72a5c303c1c890a1a48283fb01796571497be73b2a78a4eaaef67b9774a369",
+      "bytes": 4021326
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\screen\\batches\\c1024-l3\\native\\closed.json": {
+      "sha256": "dcbfe570e1b45530a1ff5a2284575af8468c88f664ad0f8b7cdaa272fa98db8e",
+      "bytes": 2663
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\screen\\native-stack\\lifecycle.jsonl": {
+      "sha256": "725c034b16b8f8771c01d7e13c19fd5cdf162d46ffa54bbf2610ccb59425d17b",
+      "bytes": 12058
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\screen\\batches\\c1024-l3\\resources.jsonl": {
+      "sha256": "b35acf806994444d00a991215dae6fd616710156369f3ba3a68781617ecbfa8f",
+      "bytes": 164079
+    }
+  }
+}

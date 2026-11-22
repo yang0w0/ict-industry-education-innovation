@@ -1,0 +1,78 @@
+{
+  "schema": "routecache-r10-result-v1",
+  "session_nonce": "36e92178dd61c1e5e6496eb8e6114a57",
+  "package": {
+    "seal_path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-seal-r10\\runs\\package-seal.json",
+    "seal_sha256": "6bf9a088d93a0fad1fcebc35d53769dcb4016d4c3d8780e336cb123cb7de953a",
+    "members": 2774,
+    "changed_vs_r8": 42,
+    "added_vs_r8": [
+      "volume/storage_inventory_v5.py"
+    ],
+    "plan_sha256": "ab0aebd5ebf46e390dc4cbb2b1f46264675c9fe2e64a6015f6b726f81e31776b",
+    "entry_sha256": "a1120cfa55a2db0ede9be64cd2f6a76da9e159676eebc9ff35b97d700698f49b",
+    "index_sha256": "b2fee30bbe2f332bf6567e06dc59756eb5c76dd0c4e0ec1afbaac977cbafe353",
+    "packet_sha256": "a77ac3fea1ec071236a74cf8a1341cb3ac477d4816e3b408e4e3d33901ad2779",
+    "pending_grant_sha256": "b85e867d687b8019178c5eb03101a993d3d3954d16161d9e3550d59c25f10c53",
+    "nine_phase_sha256": "f87aacfad0537c4a832f77db7c39e369f7e4ac552a6f88df947f5fa9f606e69e",
+    "conditional_budget_sha256": "cc90ef5e36bb87e8a1c6b1f387d73b8f95de94443d640826d521e4b754c86901",
+    "source_diff_sha256": "641a2ff85fa02befd8a920723c18773cfbee4b7c49789c1b8465127cb441a85e"
+  },
+  "budget": {
+    "transfer_seconds": 635,
+    "destinations": {
+      "unreserved": 605,
+      "C64_reserved": 30
+    },
+    "protected_before_after": [
+      11623,
+      10988
+    ],
+    "unreserved_before_after": [
+      8165,
+      8770
+    ],
+    "C64_before_after": [
+      1000,
+      1030
+    ],
+    "total_ceiling_seconds": 9800,
+    "fees": {
+      "provision": 230,
+      "diag01": 650,
+      "c32_six": 7890,
+      "c64_two": 1030
+    },
+    "if_all_consumed": {
+      "charged": 75412,
+      "unreserved": 0,
+      "protected": 10988,
+      "C64_reserved": 0
+    },
+    "conservation": [
+      "65612+9800+10988=86400",
+      "75412+10988=86400",
+      "8770+1030=9800"
+    ]
+  },
+  "t4_transfer_scenarios": "VERIFY-TRANSFER-R10.json passed=true (2026-11-08 03:33); real ledger unchanged d1c48b65.../135735B",
+  "t56_regression": "SUMMARY-T56.json passed_all=true; 26/26 modules, exit 0, independent per-module logs in test-runs-r10/",
+  "t7_entry_verify": "entry-verify-r10/ENTRY-VERIFY-R10.json passed=true (04:44 UTC); load_index readonly PASS, designated psutil PASS, foreign interpreter REJECTED, template grant REJECTED, structural gate PASS, old_request_guard PASS, marker not consumed",
+  "t10_preflight": "preflight-r10/PREFLIGHT-60S.json passed=true (single 60s readonly preflight); elapsed 58.656s <= 60s, complete, 83019 files, gate_bytes 23079968608, gate+growth 27070922592 <= 26GiB (headroom 846364832), RAM min 15436713984 >= 14495514624 over 58.6s, ledger unchanged, marker not consumed",
+  "known_deviation": "HOST-CONTROLLER.md/README.md/DECISIONS.md remain byte-identical to R8: the sealed restart_authorization.CHANGED scope does not admit doc edits, and the T7 structural gate passed on this exact state. Doc numbers are thereby frozen historical descriptions of the R8 revision round; the binding R10 numbers live in code, plans and materials (all verified).",
+  "last_session_exit": "UNKNOWN (no stdout/exit code found for the 04:29 test runs; suite re-run fresh from receipts)",
+  "formal_performance": "NOT_RUN",
+  "execution_outcome": {
+    "status": "TERMINAL_FAIL_PROVISION",
+    "detail": "execute-r10/EXECUTION-RESULT-R10.json: real 635 transfer + charge 230 + UAC/RunAs handle + VHD create/attach all succeeded; initialize blocked by PowerShell execution policy (unsigned sealed helper, E: zoned remote under RemoteSigned); clean rollback, finance closed FAIL with exactly 230; marker consumed; no retry/no auto-R11",
+    "final_balances": {
+      "charged": 65842,
+      "unreserved": 8540,
+      "protected": 10988,
+      "C64_reserved": 1030,
+      "active_reserved": 0
+    },
+    "awaiting": "user decision on remedy option A (environment policy + R11 re-seal of unchanged sources) / B (R11 package revision with -ExecutionPolicy Bypass) / C (stop); any next attempt requires a new group and a new explicit approval"
+  },
+  "execution_plan_after_approval": "provision(230) -> diag01(650) -> 6x C32(1315 each) -> 2x C64(515 each); direct-vs-gateway comparison; TTFT P99 -40% and mean TPOT -30% gates for C32 per frozen rules; failure stops without retry or replacement arms"
+}

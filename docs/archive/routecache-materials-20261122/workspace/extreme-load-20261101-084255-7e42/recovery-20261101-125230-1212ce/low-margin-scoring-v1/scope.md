@@ -1,0 +1,1 @@
+供 C 审阅的未运行脚本：仅一次流式读取已关闭 gateway-business.log.gz；不读取 native capture 或 source ledger。严格限制解码10MiB、单行2MiB、1200行、30秒（读取间检查，非操作系统强制中断），读至EOF完成CRC；校验冻结输入哈希、projection gzip绑定、gzip回执原始解码哈希、gateway进程退出和执行账本。输出仅脱敏计数和哈希；区分margin与第二/后续分数差的唯一/多义/无匹配，不从分数断言答案等价或误拒。若上限不足产生完整性失败，保留失败不得放宽或静默补读。主 agent 独占运行。

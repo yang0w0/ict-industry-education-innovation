@@ -1,0 +1,103 @@
+--- old-execution/runner/run.py
++++ shortpath/runner/run.py
+@@ -11,20 +11,22 @@
+ HERE=Path(__file__).resolve().parent
+ SUITE=HERE.parent
+ BASE=SUITE.parent
++sys.path.insert(0,str(SUITE))
++import paths
+ OLD=BASE/'c32-toolchain-fixed-20261106/runner-src'
+ DATA=BASE/'c32-long-20261106/data-plan/data'
+-CAMPAIGN=SUITE/'campaign'
++CAMPAIGN=paths.FORMAL_ROOT
+ PLAN=HERE/'plan.json'
+ ADMISSION=SUITE/'resource-admission.json'
+ RESERVATION=SUITE/'group-reservation.json'
+ LEDGER=BASE/'load-ledger.jsonl'
+-SCOPE='native_C32_DG22P_frozen_vs_online_epochs_ABBA_600s_v1'
++SCOPE='native_C32_DG22P_frozen_vs_online_epochs_ABBA_600s_v2_shortpath'
+ ORDER=('A1','B1','B2','A2')
+ CONFIGS=('A','B','B','A')
+ ACTIVE=(602694885,734273849,734273849,602694885)
+ GROUP=2924431086
+ CHARGE=1300
+-INITIAL=61562
++INITIAL=63112
+ PROTECTED=14640
+ C64=1000
+ GROUP_SECONDS=5200
+@@ -55,8 +57,7 @@
+ def forecasts():
+     return [GROUP-sum(ACTIVE[:i]) for i in range(4)]
+ def owned_root(index):
+-    if type(index) is not int or not 1<=index<=4:raise ValueError('arm index1..4 required')
+-    return CAMPAIGN/f'a{index:02d}'
++    return paths.formal_arm(index)
+
+ def prepare_observer():
+     source=OLD.parent/'observer';destination=SUITE/'observer'
+@@ -68,7 +69,7 @@
+         q=destination/p.relative_to(source);q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(p.read_bytes())
+     target=destination/'rc_native_end_observer/observer.py'
+     original=target.read_bytes();old="TASK_BASE=Path(__file__).resolve().parents[3]/'l32fx'"
+-    new="TASK_BASE=Path(__file__).resolve().parents[2]/'campaign'"
++    new="TASK_BASE=Path(__file__).resolve().parents[3]/'ep32'"
+     if original.count(old.encode())!=1:raise ValueError('Frozen observer root anchor changed')
+     target.write_bytes(original.replace(old.encode(),new.encode()))
+     changes.append({'source':str(source/'rc_native_end_observer/observer.py'),'source_sha256':sha(source/'rc_native_end_observer/observer.py'),
+@@ -116,6 +117,17 @@
+                 if role!='gateway':raise ValueError('Every ABBA arm is a full gateway')
+                 if choice=='B':self.template['routing']['decode_guard'].update(mode='online_epochs',maximum_cells=64,samples_per_cell=256)
+             def _spawn(self,name,argv,directory,ports=(),scope='dependency'):
++                if name=='qdrant':
++                    owner=self.base.parent.parent
++                    if self.base!=paths.stack_base(owner):raise RuntimeError('Actual stack path differs from shared generator')
++                    target=Path(argv[argv.index('--config-path')+1])
++                    original=self.yaml.load(target.read_text(encoding='utf-8'))
++                    paths.verify_qdrant_config(original,owner,self._ports['qdrant_http'],self._ports['qdrant_grpc'])
++                    generated=paths.write_qdrant_config(self.yaml,target,owner,self._ports['qdrant_http'],self._ports['qdrant_grpc'])
++                    save(Path(directory)/'shared-qdrant-config-binding.json',{'passed':True,'shared_factory':str(SUITE/'paths.py'),
++                        'factory_sha256':sha(SUITE/'paths.py'),'owner':str(owner),'stack_base':str(self.base),
++                        'actual_config_path':str(target),'actual_config_sha256':sha(target),'config':generated,
++                        'pre_qdrant_spawn':True,'retained_non_path_parameters_equal':True})
+                 if name=='gateway':
+                     if Path(argv[0]).resolve()!=Path(selected['path']).resolve() or sha(argv[0])!=selected['sha256']:
+                         raise RuntimeError('Actual gateway argv identity changed')
+@@ -162,7 +174,7 @@
+             records[path]=digest
+     for p in [SPEC,CANONICAL_A,SOURCE_IDENTITY,DATA/'requests.jsonl',DATA/'labels.jsonl',DATA/'workload-audit.json',
+               OLD/'run.py',OLD/'reference-parent-supervisor.txt',OLD/'lifecycle.py',OLD/'io_magic.py',
+-              BASE/'archive_replace.py',BASE/'log_capture.py',HERE/'run.py',HERE/'archive_own.py',HERE/'test_offline.py']:
++              BASE/'archive_replace.py',BASE/'log_capture.py',SUITE/'paths.py',HERE/'run.py',HERE/'archive_own.py',HERE/'test_offline.py',HERE/'test_paths.py']:
+         records[str(p)]=sha(p)
+     gate=SUITE/'resource_gate.py'
+     if gate.is_file():records[str(gate)]=sha(gate)
+@@ -189,7 +201,8 @@
+     identity=read(SOURCE_IDENTITY)
+     for record in identity['source_inputs']:
+         if sha(record['path'])!=record['sha256']:raise ValueError('Candidate source drift: '+record['path'])
+-    plan={'schema':'RouteCache_C32_online_ABBA_execution_v1','scope':SCOPE,'order':list(ORDER),'configurations':list(CONFIGS),
++    plan={'schema':'RouteCache_C32_online_ABBA_execution_v2','scope':SCOPE,'order':list(ORDER),'configurations':list(CONFIGS),
++        'paths':paths.manifest(),'shared_paths_sha256':sha(SUITE/'paths.py'),
+         'campaign':str(CAMPAIGN),'concurrency':32,'workers':4,'record_processors':2,'issue_seconds':600,'grace_seconds':120,
+         'safety_cap':48000,'initialization_requests':4,'lifecycle_seconds':1290,'arm_charge_seconds':CHARGE,
+         'group_reservation_seconds':GROUP_SECONDS,'charged_before':INITIAL,'protected_seconds':PROTECTED,'C64_reserved_seconds':C64,
+@@ -198,6 +211,7 @@
+         'normalized_config_sha256':{c:config_sha(expected_config(c)) for c in ('A','B')},
+         'roots':[str(p) for p in fixed.roots(parent)],'files':dependency_files(fixed,parent),'at_utc':utc(),
+         'no_services_started':True,'performance_activated':False,'new_charge_seconds':0}
++    save(SUITE/'physical-path-manifest.json',{**paths.manifest(),'paths_sha256':sha(SUITE/'paths.py')})
+     CAMPAIGN.mkdir()
+     for index,label in enumerate(ORDER,1):
+         root=owned_root(index);root.mkdir()
+@@ -235,7 +249,9 @@
+
+ def verify():
+     plan=read(PLAN)
+-    if plan['scope']!=SCOPE or tuple(plan['order'])!=ORDER or plan['group_projected_bytes']!=GROUP:raise ValueError('Frozen plan drift')
++    if (plan['scope']!=SCOPE or tuple(plan['order'])!=ORDER or plan['group_projected_bytes']!=GROUP
++        or plan['campaign']!=str(paths.FORMAL_ROOT) or plan['paths']!=paths.manifest()
++        or plan['shared_paths_sha256']!=sha(SUITE/'paths.py') or plan['charged_before']!=INITIAL):raise ValueError('Frozen plan drift')
+     for path,digest in plan['files'].items():
+         if sha(path)!=digest:raise ValueError('Frozen launcher dependency changed: '+path)
+     for name,record in plan['runtime'].items():

@@ -1,0 +1,47 @@
+{
+  "schema": "b24-m11-delivery-v1",
+  "at": "2026-11-04T21:27:34.4646028+08:00",
+  "source_root": "local-input/routecache-main-integration-20261102-5c07abf",
+  "A_production_source_changed": false,
+  "implementation": "B23 modular core plus local-plan selective lookup-first dispatch; execution_core=staged only",
+  "source_sha256": {
+    "internal/api/request_execution.go": "86df3e379b69097fdeac43b008e67b8d9820a3e2c35e8bfad40406911c86dbac",
+    "docs/interfaces/api.md": "6893cc5fd1c15848d6304335ea3079ee282a5ca4dd9ad9b678a2b030e2f70acf",
+    "internal/api/semantic_overlap_test.go": "9c30094d6703423680a22e53cb7269c7a3af3161dce4ff9f322b33da9cf56b71",
+    "internal/api/request_execution_staged_test.go": "46e8a801ad55a5d8ba751e5d2c490c2f19bfd5fa7241630bcec82194168b9ca9",
+    "internal/api/server.go": "7f7e583c2d154abe6c97718e57ad9c54e4c1adc483af0d5fc3bd7ec8cd4047e8"
+  },
+  "baseline": "b24-baseline",
+  "targeted_log": "b24-staged-tests-v4.log",
+  "targeted_exit_code": 0,
+  "API_log": "b24-api-tests-v1.jsonl",
+  "API_exit_code": 0,
+  "API_pass_events": 383,
+  "API_fail_events": 0,
+  "API_skip_events": 0,
+  "API_package_seconds": 3.268,
+  "failed_attempts_preserved": [
+    "b24-staged-tests-v1.log: fixture used nonexistent public Stats field",
+    "b24-staged-tests-v2.log: fixture query lacked score; escalation test wrongly required query to reach remote before headers cancellation"
+  ],
+  "coverage": [
+    "real Stage1 candidate HIT: zero adapter calls and no empty scalar attempt",
+    "candidate MISS: exactly one adapter call",
+    "real reranker HTTP500 and 10ms lookup timeout: failure-open",
+    "candidate client cancel: zero adapter calls and 499",
+    "disabled Stage1 escalation: no full-lookup wait; real work retained until response reader closes",
+    "stream error and normal completion retain cleanup",
+    "candidate helper wait holds no selection mutex",
+    "no-plan early completion and canceled-parent precedence"
+  ],
+  "source_stable": true,
+  "real_services_or_load_started": false,
+  "new_load_charge_seconds": 0,
+  "performance_claim": false,
+  "limitations": [
+    "synthetic httptest correctness only; no C64 performance scores",
+    "all-request, false-positive-candidate and closed-loop costs require new candidate measurement",
+    "old A20 and B23 results unchanged"
+  ],
+  "Minecraft": "untouched"
+}

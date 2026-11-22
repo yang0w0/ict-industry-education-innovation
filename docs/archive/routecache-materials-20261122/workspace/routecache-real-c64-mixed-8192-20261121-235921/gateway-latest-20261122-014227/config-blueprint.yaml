@@ -1,0 +1,98 @@
+# Local Compose demonstration. Supply site endpoints and credentials before production.
+gateway:
+  mode: full
+  mode_reload_ms: 1000
+  max_concurrency: 512
+server:
+  listen: "0.0.0.0:8080"
+auth:
+  allow_anonymous: true
+models:
+  - name: "mock"
+    backend_model: "mock"
+    cache_revision: "blueprint-demo-v1"
+    max_context: 32768
+    endpoints:
+      - {id: "mock-a", url: "http://mock-a:9001", weight: 1}
+      - {id: "mock-b", url: "http://mock-b:9001", weight: 1}
+logging:
+  level: "info"
+  access_log: true
+cache:
+  enabled: true
+  strict_completion: true
+  epoch: 1
+  writeback: {capacity: 2048, max_bytes: 67108864, workers: 4}
+  singleflight:
+    delivery_mode: "live_fanout"
+    shards: 256
+    max_subscribers: 128
+  l1: {shards: 256, compression: "zstd", max_bytes: 536870912, max_entry_bytes: 262144, max_entries: 65536, ttl_seconds: 600}
+  l2: {driver: "redis", redis_addr: "redis:6379", ttl_seconds: 1800, sliding_ttl: true, compression: "zstd"}
+  policy:
+    allow_non_zero_temperature: true
+    require_explicit_temperature: true
+    temperature_threshold: 0.20
+    deny_tools: true
+  l3:
+    enabled: true
+    mode: "enforce"
+    knowledge_revision: "blueprint-raw-embedding-v2"
+    single_turn_only: true
+    skip_temporal: true
+    max_temperature: 0.30
+    min_cosine: 0.85
+    fast_accept_cosine: 0.95
+    min_length_ratio: 0.80
+    max_length_ratio: 1.25
+    startup_probe_ms: 5000
+    profile_embedding_timeout_ms: 250
+    context_window_tokens: 32768
+    chunk_tokens: 2048
+    chunk_overlap_tokens: 256
+    dense_candidates: 3
+    sparse_candidates: 3
+    fused_candidates: 3
+    rerank_candidates: 3
+    query_budget_ms: 110
+    sync_budget_ms: 115
+    max_concurrent_queries: 64
+    min_stage2_budget_ms: 5
+    stage1: {enabled: false}
+    profile_queue_capacity: 1024
+    max_entries: 10000
+    ttl_seconds: 86400
+    shadow_sample_ratio: 1
+    score: {question: 0.35, evidence: 0.35, session: 0.15, slots: 0.15, threshold: 0.92, margin: 0.08}
+    embedding: {endpoint: "http://remote-host.invalid:8080/v1/embeddings", model: "BAAI/bge-small-zh-v1.5", timeout_ms: 60}
+    reranker: {endpoint: "http://l3-reranker/rerank", model: "BAAI/bge-reranker-base", timeout_ms: 40}
+    vector_store: {driver: "redis_stack", address: "redis:6379", collection: "blueprint", hnsw_ef: 40}
+routing:
+  strategy: "weighted_cost"
+  # Set to the replica's total vLLM KV token capacity in production.
+  kv_capacity_tokens: 131072
+  kv_soft_limit: 0.75
+  kv_hard_limit: 0.92
+  kv_cluster_limit: 0.90
+  max_concurrency_per_instance: 32
+  # context_mismatch scores context headroom; equally sized replicas get the same cost.
+  # Per-token prefill forecasts belong to the estimated_completion strategy.
+  weights: {gpu: 0.35, concurrency: 0, queue: 0.25, ewma_ttft: 0.20, context_mismatch: 0.20, prefix_affinity: 0.40}
+  queue:
+    enabled: true
+    input_buckets: [2048, 8192]
+    input_weights: [5, 3, 2]
+    aging_ms: 500
+prefix:
+  enabled: true
+  block_runes: 512
+  adaptive_ttl: true
+  ttl_seconds: 120
+breaker:
+  failure_threshold: 3
+  success_threshold: 3
+  cooldown_ms: 10000
+  outlier: {window_seconds: 30, min_requests: 20, error_rate: 0.15, slow_ratio: 2.5, max_cooldown_ms: 60000, keep_one: true}
+collector: {health_interval_ms: 1000, metrics_interval_ms: 200}
+retry: {enabled: true, first_chunk_timeout_ms: 3500, retry_upstream_5xx: true, budget_ratio: 0.05, budget_burst: 5}
+metrics: {enabled: true, stats_interval_ms: 1000}

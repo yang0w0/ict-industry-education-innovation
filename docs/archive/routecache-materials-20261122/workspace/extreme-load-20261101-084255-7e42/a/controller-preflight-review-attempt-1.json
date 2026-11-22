@@ -1,0 +1,47 @@
+{
+  "schema": "extreme_A_controller_preflight_review_v1",
+  "reviewer": "A",
+  "read_only": true,
+  "reviewed_path": "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\extreme_load.py",
+  "reviewed_sha256": "b0c57a3cb7f7c758bbbf7153041bf7e0ec545ece95177446f433fe256255716f",
+  "status": "block_until_qualification_admission_bound",
+  "business_requests": 0,
+  "blocking": [
+    {
+      "id": "A-CONTROL-1",
+      "location": "run_cell stage==qualification gate and CLI stage/rps/seconds/stop-after",
+      "finding": "Any arbitrary rps/duration/arm/scenario can currently be admitted by naming the stage qualification; the frozen low-flow/rejection/stop qualification whitelist is not enforced before make_plan. This allows pressure before the qualification sequence is closed.",
+      "required_fix": "Before directory creation or business activation, match qualification tuple and stop_after exactly to protocol.qualification; reject unknown stages/nonpositive rates/durations/unregistered stop-after. Nonqualification must require closed A-stage proof."
+    }
+  ],
+  "passed_observations": [
+    {
+      "area": "input identity",
+      "evidence": "make_plan derives all arms with build_workload(...warmup_rps=12), same v9 frozen data and original generator. Four source at1RPS;64warm at12RPS; global IDs unique. Each arm copies exact input SHA into plan."
+    },
+    {
+      "area": "fairness",
+      "evidence": "same seed and original Mock curve20..80, same30s request timeout, formal4096 and warm128 caps, same raw capture. G disables cache/L3/queue and uses32 original backend cap; O v9 uses16+queue. HTTP connection reuse/error/transport settings preserved."
+    },
+    {
+      "area": "denominators",
+      "evidence": "business_chat_cap=formal+68; plan written before activation; failure-aware raw guard explicitly checks actual HTTP attempts while CSV and original plan retain unstarted identities. Independent audit remains required for full missing-phase denominator handling."
+    },
+    {
+      "area": "common load",
+      "evidence": "Protocol selects highest common tested stable point<=0.9*min laststable G/O, or minimum common stable if no such tier; freezes600s x3 with alternating order and seeds; one lower-tier fallback retains original failed/unexecuted cells. No best-improvement selection."
+    }
+  ],
+  "resource_review": {
+    "source": "registered prior uses v9 O1 decoded577191279/14468 and whole-root506596512Allocation plus conservative96MiB fixed,35k/request runtime and50k/request decoded audit projections",
+    "not_a_strict_bound": true,
+    "historical_limits_unchanged": true,
+    "new_limits": "per-cell1GiB hard/768MiBearly/112MiBaudit/64MiBfinish; central32GiBhard/24GiBearly",
+    "limitation": "O-conservative forecast is applied also toD/G. A rejected full action must be resource_limited and undispatched, never interpreted as server capacity failure. If this prevents a needed finite tier, obtain same-candidate measured growth and freeze a separate new-budget supplement; do not shorten formal windows or alter oldv9 budgets."
+  },
+  "not_established": [
+    "No capacity, common-load target, lifecycle or overload measurements yet",
+    "The controller implements individual cells; parent serial decisions still must enforce the finite search, refinement counts, per-arm two-failure stop and exact formal-cell reuse",
+    "Arrival precision and actual concurrency must be independently recomputed from actual HTTP starts, not configured4096"
+  ]
+}

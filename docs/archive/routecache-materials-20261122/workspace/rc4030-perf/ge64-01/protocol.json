@@ -1,0 +1,101 @@
+{
+  "schema": "routecache-c64plus-bounded-screen-v1",
+  "stage": "higher-concurrency-screen",
+  "cells": [
+    [
+      80,
+      "OVERALL"
+    ],
+    [
+      96,
+      "OVERALL"
+    ],
+    [
+      128,
+      "OVERALL"
+    ],
+    [
+      192,
+      "OVERALL"
+    ],
+    [
+      256,
+      "OVERALL"
+    ]
+  ],
+  "windows": 10,
+  "window_seconds": 60,
+  "grace_seconds": 120,
+  "prime_per_window": 4,
+  "order": [
+    "C080_A",
+    "C080_B",
+    "C096_B",
+    "C096_A",
+    "C128_A",
+    "C128_B",
+    "C192_B",
+    "C192_A",
+    "C256_A",
+    "C256_B"
+  ],
+  "cache_pairs_per_cell": 0,
+  "screen_order": [
+    [
+      16,
+      16
+    ]
+  ],
+  "mock": {
+    "fast_nodes": 2,
+    "slow_nodes": 2,
+    "fast_base_ms": 120,
+    "slow_base_ms": 260,
+    "fast_tpot_ms": 8,
+    "slow_tpot_ms": 14,
+    "queue_threshold": 16,
+    "queue_slope_ms": 40,
+    "max_queue_delay_ms": 1500,
+    "max_inflight": 200,
+    "prefix_cache_capacity": 0,
+    "deterministic_request_seed": true,
+    "model_name": "Qwen3.8-27B",
+    "tokens_min": 128,
+    "tokens_max": 128,
+    "rng_seeds": [
+      20261114,
+      20261115,
+      20261116,
+      20261117
+    ],
+    "ports": [
+      19401,
+      19402,
+      19403,
+      19404
+    ],
+    "stage_timing_header": false
+  },
+  "input_contract": "original frozen 50% semantic REPEAT/50% NEW; full payloads and output-unit contract unchanged",
+  "safety": {
+    "threshold": 0.92,
+    "margin": 0.08,
+    "query_concurrency": 16,
+    "vector_concurrency": 16,
+    "sync_budget_ms": 100
+  },
+  "measurement": "same raw-wire nearest-rank P99/P95/P55, mean per-request TPOT including replay zeros; origin TPOT separate; native RPS",
+  "inference": "Single predeclared AB/BA pair per concurrency; descriptive screening, no CI or stability acceptance",
+  "quality": "Original protocol/source/output/NEW-reuse audits; historical Mock factual failure retained; correct semantic reuse is not certified",
+  "scope": "Current q64-01 sealed candidate and identical frozen workload/backend capacities; only client concurrency differs. No affinity change or real-model claim.",
+  "activation": "no stage auto-start or automatic winner; flags default OFF; features enable only one flag in B with both cache arms ON",
+  "failure": "stop at first failure, preserve all attempts; no --only/resume/overwrite; explicit new campaign for recovery",
+  "pairs_per_cell": 1,
+  "ranking": "First require complete zero-error/zero-NEW-reuse windows; rank minimum of P99 percent reduction / 40 and mean TPOT percent reduction / 30; report both metrics, Pareto tradeoffs, and RPS separately",
+  "authorization": "REDACTED",
+  "owner_chat": "01a1dea7-933e-7c82-b6bf-bee1f8948acc",
+  "final_acceptance": false,
+  "formal_target_remains": "C64 P99 reduction >=40% and mean TPOT reduction >=30%",
+  "existing_c64_reference": "workspace/rc4030-perf\\q64-01\\quick-result.json",
+  "reference_comparison": "Across-concurrency/round comparison is descriptive; current C64 repeated campaign remains independently owned"
+}

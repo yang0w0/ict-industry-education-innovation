@@ -1,0 +1,95 @@
+--- a/internal/cache/semantic_observation.go
++++ b/internal/cache/semantic_observation.go
+@@ -68,6 +68,7 @@
+ 	Workflow     SemanticWorkflowObservation   `json:"workflow"`
+ 	WorkflowPool SemanticPoolObservation       `json:"workflow_pool"`
+ 	RerankPool   SemanticPoolObservation       `json:"rerank_pool"`
++	SpeculativeRerankWorker *SemanticDependencyObservation `json:"speculative_rerank_worker,omitempty"`
+ }
+
+ type SemanticWorkflowObservation struct {
+--- a/internal/cache/semantic_speculation.go
++++ b/internal/cache/semantic_speculation.go
+@@ -16,6 +16,7 @@
+ 	started time.Time
+ 	// elapsed is published only by apply on the lookup goroutine.
+ 	elapsed time.Duration
++	workerObservation *SemanticDependencyObservation
+ }
+
+ type semanticSpeculativeScore struct {
+@@ -24,6 +25,7 @@
+ 	err     error
+ 	elapsed time.Duration
+ 	scores  []semanticRerankMemoScore
++	workerObservation *SemanticDependencyObservation
+ }
+
+ func (s *semanticCache) speculateRerank(ctx context.Context, query string, entry semanticEntry) *semanticRerankSpeculation {
+@@ -65,14 +67,18 @@
+ 			observation = &SemanticDependencyObservation{}
+ 		}
+ 		err := s.rerankMemo.runObserved(child, s.opts, semanticRerankQuery(query), candidates, observation, s.speculativeDependencyAdmission())
+-		s.observeStage("rerank", time.Since(started))
++		elapsed := time.Since(started)
++		s.observeStage("rerank", elapsed)
++		if observation != nil {
++			observation.Caller = SemanticObservedDuration{NS: elapsed.Nanoseconds(), Observed: true}
++		}
+ 		// The buffer permits lookup cancellation or metadata mismatch to return
+ 		// immediately without leaving a worker blocked publishing its result.
+ 		scores := make([]semanticRerankMemoScore, len(candidates))
+ 		for i, candidate := range candidates {
+ 			scores[i] = semanticRerankMemoScore{logit: candidate.logit, rerank: candidate.rerank}
+ 		}
+-		result <- semanticSpeculativeScore{logit: candidates[0].logit, rerank: candidates[0].rerank, scores: scores, err: err, elapsed: time.Since(started)}
++		result <- semanticSpeculativeScore{logit: candidates[0].logit, rerank: candidates[0].rerank, scores: scores, err: err, elapsed: time.Since(started), workerObservation: observation}
+ 	}()
+ 	return speculation
+ }
+@@ -112,6 +118,7 @@
+ 	select {
+ 	case result := <-s.result:
+ 		s.elapsed = result.elapsed
++		s.workerObservation = result.workerObservation
+ 		if err := ctx.Err(); err != nil {
+ 			return true, err
+ 		}
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -1804,6 +1804,7 @@
+ 	if !speculated {
+ 		rerankErr = s.timedRerankPoolObserved(ctx, q.Question, candidates, ranking, rerankPool)
+ 	} else if ranking != nil {
++		observation.SpeculativeRerankWorker = speculation.workerObservation
+ 		ranking.Mode = "speculative"
+ 		ranking.Caller = semanticObservedSince(applyStarted)
+ 		semanticObserveStatus(ranking, rerankErr)
+--- a/internal/cache/semantic_observation_test.go
++++ b/internal/cache/semantic_observation_test.go
+@@ -46,6 +46,14 @@
+ 		t.Fatalf("frozen-range JSON bytes=%d err=%v", len(encoded), err)
+ 	}
+ 	t.Logf("frozen 4/32/1024/1s range JSON=%dB", len(encoded))
++	full.SpeculativeRerankWorker = &phase
++	full.Embedding, full.Vector = phase, phase
++	full.Admission.Wait, full.Admission.Remaining = observed, observed
++	full.Rerank = SemanticDependencyObservation{Mode: "speculative", Caller: observed, Status: "completed"}
++	encoded, err = json.Marshal(full)
++	if err != nil || len(encoded) > 1536 {
++		t.Fatalf("speculative worker JSON bytes=%d err=%v", len(encoded), err)
++	}
+ 	for _, tc := range []struct {
+ 		d    SemanticObservedDuration
+ 		want string
+@@ -564,6 +572,10 @@
+ 		t.Fatalf("apply=%v err=%v", ok, err)
+ 	}
+ 	stats := s.slotObservations.snapshot()
++	worker := speculation.workerObservation
++	if worker == nil || worker.Mode != "new" || !worker.Caller.Observed || !worker.GateWait.Observed || !worker.Work.Observed || !worker.RPCCompleted {
++		t.Fatalf("speculative worker phase missing: %+v", worker)
++	}
+ 	got := stats.Classes[semanticSlotSpeculation]
+ 	if joined.Mode != "join" || service.calls.Load() != 1 || got.HoldStarted != 1 || got.HoldFinished != 1 || got.Active != 0 || stats.Classes[semanticSlotContinuation].AcquireCalls != 0 {
+ 		t.Fatalf("joined=%+v stats=%+v", joined, stats)

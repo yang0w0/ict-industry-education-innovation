@@ -1,0 +1,54 @@
+--- fresh-connection independent verifier
++++ seriesv1 shared-proof verifier
+@@ -12,33 +12,6 @@
+ from audit_formal_raw import header
+
+ SCOPES = ("tenant_scope", "model_scope", "revision_scope", "knowledge_scope", "constraint_scope", "prompt_scope", "extra_scope")
+-
+-
+-def validate_fresh_connections(operations, capture):
+-    identities=set()
+-    for operation in operations.values():
+-        req=operation["native_request"]
+-        res=operation["native_response"]
+-        end=operation["native_transport_closed"]
+-        require(req.get("upstream_keepalive") is False,"fresh RPC actual request policy missing")
+-        attempt=end.get("upstream_attempt")
+-        require(isinstance(attempt,dict) and attempt==res.get("upstream_attempt"),"connection evidence differs across response/close")
+-        require(type(attempt.get("attempt")) is int and attempt["attempt"]==1,"observer retried native RPC")
+-        require(attempt.get("from_pool") is False and attempt.get("idle_ns") is None
+-                and attempt.get("forwarded_connection_policy")=="close","fresh RPC reused connection or omitted close")
+-        identity=attempt.get("connection_id")
+-        require(isinstance(identity,str) and identity and identity not in identities,"native fresh connection identity reused/missing")
+-        identities.add(identity)
+-    count=len(operations)
+-    require(capture.get("upstream_connection_mode")=="fresh_per_rpc"
+-            and capture.get("upstream_connections_new")==count
+-            and capture.get("upstream_connections_reused")==0
+-            and capture.get("upstream_connections_closed")==count
+-            and capture.get("upstream_rpc_attempts")==count
+-            and capture.get("upstream_retry_count")==0,"fresh observer connection/close/attempt counts do not conserve")
+-    return dict(actual_RPCs=count,unique_actual_connection_ids=len(identities),attempts_per_RPC=1,
+-                observed_reused=0,observed_closed=count,observer_retries=0,
+-                scope="Captured native observer RPCs only, not all application TCP connections or Go refresh retries")
+
+
+ def decoded_event(event, limit=2097152):
+@@ -133,9 +106,6 @@
+         operation = operations.setdefault(event["operation_id"], {})
+         require(event["kind"] not in operation, "duplicate native operation phase")
+         operation[event["kind"]] = event
+-    connection_check=None
+-    if plan["capture_limits"].get("upstream_keepalive") is False:
+-        connection_check=validate_fresh_connections(operations,capture)
+     versions, versions_by_id, indexes, readback = {}, {}, [], []
+     for operation_id, operation in operations.items():
+         require(set(operation) == {"native_request", "native_response", "native_transport_closed"}, "native operation final watermark missing")
+@@ -220,7 +190,6 @@
+         source_audit_module_sha256=digest(Path(__file__).read_bytes()), source_policy="Frozen unique enqueue-value/seven-scope plus M8 worker path, actual native write/read/selected snapshot; no computed M8 ID or client-terminal prerequisite",
+         actual_clients=len(clients), actual_origin_enqueues=len(origins), native_operations=len(operations), native_events=len(events),
+         separately_frozen_native_decoded_limit_bytes=native_limit,business_response_limit_bytes=2097152,
+-        actual_fresh_connection_validation=connection_check,
+         full_native_submitted_versions=len(versions), actual_vector_readbacks=readback, native_keyword_receipts=indexes,
+         independently_verified_L3_hits=len(checks), shared_read_proofs=shared_read_proofs, checks=checks, raw_native_sha256=digest(event_path.read_bytes()), raw_gateway_access_sha256=digest(log_path.read_bytes()),
+         boundary="All observed selected native hits checked independently; exact/inflight provenance would require its own evidence. Original eligibility instant and unobserved session remain null/false; native UUIDs are opaque. Replay-created envelope remains separate from source created.", formal_performance_admission=False)

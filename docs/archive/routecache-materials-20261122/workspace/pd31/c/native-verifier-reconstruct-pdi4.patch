@@ -1,0 +1,60 @@
+--- indexed independent native verifier
++++ first pdi4 successful independent verifier
+@@ -87,10 +87,6 @@
+             if item["enqueues"]:
+                 require(len(item["enqueues"]) == 1 and item["status"] == "MISS", "origin enqueue is not a unique actual MISS")
+                 origins.append(item)
+-    origin_index = {}
+-    for origin in origins:
+-        enqueue=origin["enqueues"][0]
+-        origin_index.setdefault((enqueue["full_value_sha256"],canon(enqueue["queue_input_scopes"])),[]).append(origin)
+     capture = close["native_capture"]
+     event_path = Path(close["native_events_path"])
+     require(capture["capture_valid"] and capture["closed"] and capture["events_dropped"] == 0, "native capture loss/close failure")
+@@ -102,7 +98,7 @@
+         operation = operations.setdefault(event["operation_id"], {})
+         require(event["kind"] not in operation, "duplicate native operation phase")
+         operation[event["kind"]] = event
+-    versions, versions_by_id, indexes, readback = {}, {}, [], []
++    versions, indexes, readback = {}, [], []
+     for operation_id, operation in operations.items():
+         require(set(operation) == {"native_request", "native_response", "native_transport_closed"}, "native operation final watermark missing")
+         req, res, end = (operation[k] for k in ("native_request", "native_response", "native_transport_closed"))
+@@ -123,24 +119,19 @@
+             vector = point["vector"]
+             require(len(vector) == 512 and all(type(x) in (int, float) and math.isfinite(x) for x in vector) and any(vector), "submitted actual vector invalid")
+             scopes = {k: payload[k] for k in SCOPES}
+-            candidates = origin_index.get((digest(value),canon(scopes)),[])
++            candidates = [o for o in origins if o["enqueues"][0]["full_value_sha256"] == digest(value) and o["enqueues"][0]["queue_input_scopes"] == scopes]
+             require(len(candidates) == 1, "submitted source has ambiguous/absent real enqueue")
+             origin = candidates[0]
+             available = origin["enqueues"][0]["value_available_before_queue_unix_ns"]
+             require(available <= req["event_unix_ns"] and canon(body) == canon(origin["body"]), "full origin body/usage was not available before native submit")
+             key = digest(canon(dict(id=point["id"], payload=payload)))
+-            if key not in versions:
+-                version = dict(point=point, origin=origin, value_sha256=digest(value), body=body,
+-                               request_event=req["event_id"], submit_sequence=req["sequence_id"], submit_unix_ns=req["event_unix_ns"], reads=[], additional_submit_events=[])
+-                versions[key]=version
+-                versions_by_id.setdefault(point["id"],[]).append((key,version))
+-            else:
+-                versions[key]["additional_submit_events"].append(req["event_id"])
++            versions[key] = dict(point=point, origin=origin, value_sha256=digest(value), body=body,
++                                 request_event=req["event_id"], submit_sequence=req["sequence_id"], submit_unix_ns=req["event_unix_ns"], reads=[])
+         for point in points(response):
+             observed=point["payload"]
+             must_observe=set(SCOPES)|{"value","stored_at","expires_at","profile_identity_version"}
+             require(must_observe<=set(observed), "native fullvalue/seven-scope/TTL read view incomplete")
+-            matches=[(key,v) for key,v in versions_by_id.get(point["id"],[])
++            matches=[(key,v) for key,v in versions.items() if v["point"]["id"]==point["id"]
+                      and all(k in v["point"]["payload"] and canon(v["point"]["payload"][k])==canon(value) for k,value in observed.items())]
+             for key,version in matches:
+                 missing=set(version["point"]["payload"])-set(observed)
+@@ -162,7 +153,7 @@
+         require(client["layer"] == "L3" and len(client["selected"]) == 1, "non-native or unproven selected source")
+         selected = client["selected"][0]
+         require(selected["query_scopes"] == selected["selected_scopes"], "actual query/selected seven scopes differ")
+-        candidates = [(key, v) for key,v in versions_by_id.get(selected["actual_point_id"],[]) if v["value_sha256"] == selected["value_sha256"]
++        candidates = [(key, v) for key,v in versions.items() if v["point"]["id"] == selected["actual_point_id"] and v["value_sha256"] == selected["value_sha256"]
+                       and {k:v["point"]["payload"][k] for k in SCOPES} == selected["selected_scopes"]
+                       and any(r["completed_unix_ns"] <= selected["snapshot_check_unix_ns"] for r in v["reads"])]
+         require(len(candidates) == 1, "actual selected native version not uniquely read before snapshot")

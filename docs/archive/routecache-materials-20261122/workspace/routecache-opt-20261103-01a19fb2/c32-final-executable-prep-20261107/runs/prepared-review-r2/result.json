@@ -1,0 +1,442 @@
+{
+  "schema": "acceptance_preparation_review_v1",
+  "status": "NO_GO",
+  "project_complete": false,
+  "source_results": "REUSED_BUILD_RACE_CLEAN_COPY; no repeat",
+  "source_zip_repacked": false,
+  "l2_driver": "memory",
+  "redis_interoperability": "NOT_TESTED; old skip state UNKNOWN",
+  "budget": {
+    "schema": "routecache_final_finite_budget_v1",
+    "status": "DRAFT_TRANSFER_REQUIRES_USER_DECISION_NO_LEDGER_WRITE",
+    "ledger": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl",
+      "bytes": 113304,
+      "sha256": "f35d5cee7f360e89887fcd2d9473e3bd2d2c35de448073cf66b36a706da60f83"
+    },
+    "charged_before": 64912,
+    "total_ceiling": 86400,
+    "unreserved_before": 5848,
+    "protected_before": 14640,
+    "C64_reserved_before": 1000,
+    "default_B": {
+      "provision": 230,
+      "real_diagnostic": 605,
+      "C32": 7800,
+      "C64_original_reserve": 1000,
+      "all_new_charge": 9635,
+      "unreserved_needed_excluding_C64": 8635,
+      "minimum_transfer_from_protected": 2787,
+      "protected_after_transfer": 11853,
+      "charged_if_all_activated": 74547,
+      "unreserved_if_all_activated": 0
+    },
+    "alternative_A_only_if_external_volumes_explicitly_selected": {
+      "provision": 0,
+      "diagnostic": 605,
+      "C32": 7800,
+      "C64": 1000,
+      "minimum_transfer": 2557,
+      "protected_after_transfer": 12083,
+      "charged_if_all_activated": 74317
+    },
+    "old2202_lower_bound": "superseded: assumed250s standalone Qdrant-only procedure; does not include new real integration or controller provisioning",
+    "failure_allowance": "included finite cleanup40 per provision/diagnostic, original330 per C32 arm, C64 native30+services40; not retry/refund/replacement money",
+    "new_reservation": 0,
+    "new_charge": 0,
+    "prearm": {
+      "shared_seconds": 45,
+      "execution": "parallel_RAM_and_single_full_inventory",
+      "RAM_stable_min_seconds": 30,
+      "RAM_min_available_bytes": 14495514624,
+      "RAM_latest_sample_max_age_seconds_at_prearm_completed": 2,
+      "inventory_calls": 1,
+      "inventory_call_max_seconds": 45,
+      "memory_sampling": "continue through inventory completion, at least31 ordered samples, each gap<=2s",
+      "deadline": "one absolute45s deadline from budget_started_unix_ns, no sequential75s or retry",
+      "failure": "NO_GO, charge retained, no service activation, no retry/refund",
+      "diagnostic": "separately charged45 before original560; phase_started_unix_ns equals prearm_completed_unix_ns",
+      "native": "inside each original startup180; phase_started_unix_ns equals budget_started_unix_ns; all later offsets unchanged",
+      "proof_fields": [
+        "budget_started_unix_ns",
+        "prearm_completed_unix_ns",
+        "phase_started_unix_ns"
+      ]
+    },
+    "superseded_2742_transfer": "revision03 preserves prior plan; final diagnostic adds45, eight native prearms share original180 startup"
+  },
+  "growth_totals": {
+    "stock_gate_bytes": 22791610920,
+    "owned_growth_bytes": 105460104,
+    "future_growth_bytes": 3990953984,
+    "all_rows_growth_bytes": 4096414088,
+    "projected_gate_bytes": 26888025008,
+    "shortfall_bytes": 1118221233
+  },
+  "C32": {
+    "schema": "final_C32_three_independent_pair_plan_v1",
+    "status": "PREPARED_NOT_ADMITTED",
+    "phases": [
+      {
+        "phase_id": "c32-p1-d",
+        "role": "D",
+        "independent_fresh_state": true,
+        "charge_seconds": 1300,
+        "stage_seconds": {
+          "all_owned_startup": 180,
+          "native_issue": 600,
+          "native_grace": 120,
+          "native_export": 60,
+          "exceptional_cleanup": 330,
+          "accounting": 10
+        },
+        "profile": {
+          "concurrency": 32,
+          "workers": 4,
+          "record_processors": 2,
+          "cap": 48000,
+          "issue": 600,
+          "grace": 120
+        },
+        "initialization_requests": 4,
+        "measurement_denominator_excludes_initialization": true,
+        "startup_includes_prearm": {
+          "shared_seconds": 45,
+          "inventory_calls": 1,
+          "stable_memory_seconds_min": 30,
+          "concurrent": true,
+          "reset_startup_clock_after_admission": false
+        },
+        "retry": false,
+        "business_failure_refund": false
+      },
+      {
+        "phase_id": "c32-p1-g",
+        "role": "G",
+        "independent_fresh_state": true,
+        "charge_seconds": 1300,
+        "stage_seconds": {
+          "all_owned_startup": 180,
+          "native_issue": 600,
+          "native_grace": 120,
+          "native_export": 60,
+          "exceptional_cleanup": 330,
+          "accounting": 10
+        },
+        "profile": {
+          "concurrency": 32,
+          "workers": 4,
+          "record_processors": 2,
+          "cap": 48000,
+          "issue": 600,
+          "grace": 120
+        },
+        "initialization_requests": 4,
+        "measurement_denominator_excludes_initialization": true,
+        "startup_includes_prearm": {
+          "shared_seconds": 45,
+          "inventory_calls": 1,
+          "stable_memory_seconds_min": 30,
+          "concurrent": true,
+          "reset_startup_clock_after_admission": false
+        },
+        "retry": false,
+        "business_failure_refund": false
+      },
+      {
+        "phase_id": "c32-p2-g",
+        "role": "G",
+        "independent_fresh_state": true,
+        "charge_seconds": 1300,
+        "stage_seconds": {
+          "all_owned_startup": 180,
+          "native_issue": 600,
+          "native_grace": 120,
+          "native_export": 60,
+          "exceptional_cleanup": 330,
+          "accounting": 10
+        },
+        "profile": {
+          "concurrency": 32,
+          "workers": 4,
+          "record_processors": 2,
+          "cap": 48000,
+          "issue": 600,
+          "grace": 120
+        },
+        "initialization_requests": 4,
+        "measurement_denominator_excludes_initialization": true,
+        "startup_includes_prearm": {
+          "shared_seconds": 45,
+          "inventory_calls": 1,
+          "stable_memory_seconds_min": 30,
+          "concurrent": true,
+          "reset_startup_clock_after_admission": false
+        },
+        "retry": false,
+        "business_failure_refund": false
+      },
+      {
+        "phase_id": "c32-p2-d",
+        "role": "D",
+        "independent_fresh_state": true,
+        "charge_seconds": 1300,
+        "stage_seconds": {
+          "all_owned_startup": 180,
+          "native_issue": 600,
+          "native_grace": 120,
+          "native_export": 60,
+          "exceptional_cleanup": 330,
+          "accounting": 10
+        },
+        "profile": {
+          "concurrency": 32,
+          "workers": 4,
+          "record_processors": 2,
+          "cap": 48000,
+          "issue": 600,
+          "grace": 120
+        },
+        "initialization_requests": 4,
+        "measurement_denominator_excludes_initialization": true,
+        "startup_includes_prearm": {
+          "shared_seconds": 45,
+          "inventory_calls": 1,
+          "stable_memory_seconds_min": 30,
+          "concurrent": true,
+          "reset_startup_clock_after_admission": false
+        },
+        "retry": false,
+        "business_failure_refund": false
+      },
+      {
+        "phase_id": "c32-p3-d",
+        "role": "D",
+        "independent_fresh_state": true,
+        "charge_seconds": 1300,
+        "stage_seconds": {
+          "all_owned_startup": 180,
+          "native_issue": 600,
+          "native_grace": 120,
+          "native_export": 60,
+          "exceptional_cleanup": 330,
+          "accounting": 10
+        },
+        "profile": {
+          "concurrency": 32,
+          "workers": 4,
+          "record_processors": 2,
+          "cap": 48000,
+          "issue": 600,
+          "grace": 120
+        },
+        "initialization_requests": 4,
+        "measurement_denominator_excludes_initialization": true,
+        "startup_includes_prearm": {
+          "shared_seconds": 45,
+          "inventory_calls": 1,
+          "stable_memory_seconds_min": 30,
+          "concurrent": true,
+          "reset_startup_clock_after_admission": false
+        },
+        "retry": false,
+        "business_failure_refund": false
+      },
+      {
+        "phase_id": "c32-p3-g",
+        "role": "G",
+        "independent_fresh_state": true,
+        "charge_seconds": 1300,
+        "stage_seconds": {
+          "all_owned_startup": 180,
+          "native_issue": 600,
+          "native_grace": 120,
+          "native_export": 60,
+          "exceptional_cleanup": 330,
+          "accounting": 10
+        },
+        "profile": {
+          "concurrency": 32,
+          "workers": 4,
+          "record_processors": 2,
+          "cap": 48000,
+          "issue": 600,
+          "grace": 120
+        },
+        "initialization_requests": 4,
+        "measurement_denominator_excludes_initialization": true,
+        "startup_includes_prearm": {
+          "shared_seconds": 45,
+          "inventory_calls": 1,
+          "stable_memory_seconds_min": 30,
+          "concurrent": true,
+          "reset_startup_clock_after_admission": false
+        },
+        "retry": false,
+        "business_failure_refund": false
+      }
+    ],
+    "total_seconds": 7800,
+    "each_pair_numeric_gate": {
+      "TTFT_P99_min_reduction": 0.4,
+      "full_request_mean_TPOT_min_reduction": 0.3
+    },
+    "all_six_arms_reported": true,
+    "P50_policy": "Report all percentiles and affected groups; retain diagnosed tradeoff, no claim that all percentiles improve",
+    "native_identity_rule": "Same frozen Mock curve/seed/input order each arm; exact active code/config/helper identity bound; D never uses gateway",
+    "repetitions_scope": "Finite independent restarted DG/GD/DG series; no automatic extension or cherry-picking; no universal stability claim"
+  },
+  "C64": {
+    "schema": "routecache_final_C64_short_plan_v1",
+    "status": "DRAFT_OFFLINE_NOT_ADMITTED",
+    "scope": "original-purpose capacity/runtime/integrity short test; not new release numerical gate",
+    "order": [
+      "D",
+      "G"
+    ],
+    "arm_charge_seconds": 500,
+    "total_charge_seconds": 1000,
+    "uses_only_C64_reserve": true,
+    "per_arm_stages": [
+      {
+        "id": "all_owned_startup",
+        "seconds": 180
+      },
+      {
+        "id": "native_issue",
+        "seconds": 60
+      },
+      {
+        "id": "native_grace",
+        "seconds": 120
+      },
+      {
+        "id": "native_export",
+        "seconds": 60
+      },
+      {
+        "id": "native_close_and_dual_mock_drain",
+        "seconds": 30
+      },
+      {
+        "id": "all_services_common_stop",
+        "seconds": 40
+      },
+      {
+        "id": "accounting",
+        "seconds": 10
+      }
+    ],
+    "profile": {
+      "native": "AIPerf0.13.0",
+      "concurrency": 64,
+      "workers": 8,
+      "record_processors": 4,
+      "issue_seconds": 60,
+      "benchmark_grace_seconds": 120,
+      "request_safety_cap": 6000,
+      "input_rule": "same frozen unique50/50 NEW/REPEAT finite master prefixes; no looping/refill/prefix length equalization",
+      "D": "two same Mock nodes direct multi-URL round_robin; gateway/semantic services absent",
+      "G": "same Mock parameters plus final DG22+P full L1/memoryL2/L3, online_epochs absent",
+      "initialization_requests_per_arm": 4,
+      "initialization_not_in_measurement": true,
+      "fresh_independent_states_each_arm": true
+    },
+    "explicit_adapter_change": "Existing portable C32 profile defaults4workers/2processors/48000cap/600s cannot silently be used. New adapter must accept and validate8/4/6000/60 explicitly; original entry source remains untouched.",
+    "resource_gates": {
+      "prearm_stable_available_memory_bytes": 14495514624,
+      "stable_seconds": 30,
+      "immediately_pre_native_memory_bytes": 12884901888,
+      "runtime_memory_bytes": 8053063680,
+      "full_scope_inventory_required": true
+    },
+    "pass_conditions": [
+      "each full60s native issuance not stopped by6000 cap",
+      "all issued/success/error/cancel/timeout/UUID/SSE markers/record processors and actual concurrency accounted",
+      "zero unexpected request errors/cancellations/timeouts/observer failures",
+      "D never invokes gateway; G complete cache enabled with cache replay/source checks",
+      "both physical Mock nodes actual observed drained before stop",
+      "owned originalPID/create_time closure by the common phase deadline, no forced/unexited closure",
+      "all resource/capacity/HTTP provenance gates pass"
+    ],
+    "numeric_reporting": {
+      "TTFT_P99_reduction_reference": 0.4,
+      "all_request_TPOT_mean_reduction_reference": 0.3,
+      "computed_and_disclosed": true,
+      "release_numerical_gate": false,
+      "release_numeric_gate_scope": "three independent C32 600s pairs only; C64 is predeclared short capacity/runtime/integrity evidence"
+    },
+    "C32_unchanged": {
+      "pairs": [
+        [
+          "D",
+          "G"
+        ],
+        [
+          "G",
+          "D"
+        ],
+        [
+          "D",
+          "G"
+        ]
+      ],
+      "arms": 6,
+      "issue_seconds_each": 600,
+      "charge_each": 1300,
+      "charge_total": 7800,
+      "cleanup_each": 330,
+      "numeric_gate_every_pair": {
+        "TTFT_P99_reduction": 0.4,
+        "all_request_mean_TPOT_reduction": 0.3
+      },
+      "prearm_inside_original_startup180": true
+    },
+    "all_sync_operations": "exact-owned subprocess helper under absolute deadlines; any overrun/unexited state FAIL and NO_GO, no extension/retry charge",
+    "not_promised_to_pass_on_this_host": true,
+    "prearm": {
+      "shared_seconds": 45,
+      "execution": "parallel_RAM_and_single_full_inventory",
+      "RAM_stable_min_seconds": 30,
+      "RAM_min_available_bytes": 14495514624,
+      "RAM_latest_sample_max_age_seconds_at_prearm_completed": 2,
+      "inventory_calls": 1,
+      "inventory_call_max_seconds": 45,
+      "memory_sampling": "continue through inventory completion, at least31 ordered samples, each gap<=2s",
+      "deadline": "one absolute45s deadline from budget_started_unix_ns, no sequential75s or retry",
+      "failure": "NO_GO, charge retained, no service activation, no retry/refund",
+      "diagnostic": "separately charged45 before original560; phase_started_unix_ns equals prearm_completed_unix_ns",
+      "native": "inside each original startup180; phase_started_unix_ns equals budget_started_unix_ns; all later offsets unchanged",
+      "proof_fields": [
+        "budget_started_unix_ns",
+        "prearm_completed_unix_ns",
+        "phase_started_unix_ns"
+      ]
+    },
+    "prearm_inside_all_owned_startup180": true
+  },
+  "financial_provider": "IMPLEMENTED_SYNCHRONOUS_TEMPORARY_LEDGER_TESTED; real authorization absent",
+  "aggregate_early_bytes_active": 25769803776,
+  "aggregate_early_bytes_proposed_this_group": 27917287424,
+  "quota_proposal_nominal_planning_headroom_bytes": 1029262416,
+  "quota_proposal_activated": false,
+  "blockers": [
+    "METERING_CONTRACT_NOT_APPROVED",
+    "ADMIN_OPERATIONS_NOT_APPROVED",
+    "PROTECTED_BUDGET_TRANSFER_NOT_APPROVED",
+    "EXPLICIT_GROUP_QUOTA_DECISION_PENDING",
+    "FRESH_MEMORY_STABILITY_NOT_PROVEN",
+    "REAL_VOLUME_TOKEN_CONFINEMENT_NOT_RUN",
+    "NO_GO_SPACE"
+  ],
+  "volume_operations": 0,
+  "services_started": 0,
+  "HTTP_requests": 0,
+  "new_charge_seconds": 0,
+  "ledger_sha256": "f35d5cee7f360e89887fcd2d9473e3bd2d2c35de448073cf66b36a706da60f83",
+  "permission_not_substitutes": [
+    "Budget approval does not authorize disk creation",
+    "Administrator preparation does not grant ordinary bitmap handles",
+    "Memory/headroom gates still apply after both approvals"
+  ]
+}

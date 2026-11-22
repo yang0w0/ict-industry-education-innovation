@@ -1,0 +1,331 @@
+{
+  "schema": "record_end_observation_gate_v1_independent_review",
+  "at_utc": "2026-11-03T13:53:52.393499+00:00",
+  "reviewer": "local-input/new_miss_route",
+  "accepted": false,
+  "status": "REJECTED_BLOCKING_PARSE_HASH_BINDING_AND_FAILED_ARTIFACT_SCOPE",
+  "scope": "Only optional sidecar M16 postgate v1; original officialplugin/native source/metric/HTTPtrace unchanged; no service,HTTP,nativepressure or Goal completion",
+  "reviewed_gate": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\record_end_observation_gate.py",
+    "bytes": 7996,
+    "sha256": "1636361319b2b6f182c49773abf18be64876555b2fcc513d88e5b79ed28f91d9"
+  },
+  "reviewed_owner_test": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\test_record_end_observation_gate.py",
+    "bytes": 5029,
+    "sha256": "80fe39b4b2a42e8f44460f3d2572aee5355bf78715cd4d00037fb1957cad8051"
+  },
+  "plugin_freeze": {
+    "plan": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\native-record-end-observer-v1\\plan.json",
+      "bytes": 11839,
+      "sha256": "34d87b20eb9ecfa6bc68d5e4b7a61c2bf0e036ebfb4c42ba954504906bbc481c"
+    },
+    "observer": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\native-record-end-observer-v1\\rc_native_end_observer\\observer.py",
+      "bytes": 9850,
+      "sha256": "5e45fffff1e360e1e44940c5bc8b8a5b434704dd41ef55a46403cf05508aab1f"
+    },
+    "actual_model_fixture": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\native-record-end-observer-v1\\interop-fixture\\expected.json",
+      "bytes": 1587,
+      "sha256": "396b75787d003f21395939cb8e704758f953073510958d31ac681d4906a6cc40"
+    }
+  },
+  "independent_fixture": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\test_record_end_observation_gate_independent.py",
+    "bytes": 5846,
+    "sha256": "5ea94f173e770149266ba7542578abf7c982578229d62955ae0e6e6c0754260a"
+  },
+  "log": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1.log",
+    "bytes": 1071,
+    "sha256": "f9600b2a9acc42f64c367c452ea65f0259ef2263c42bacdb6fee106e5ae6dbcc"
+  },
+  "tests": {
+    "total": 6,
+    "passing_assertions": 6,
+    "duration_seconds": 0.09,
+    "interpretation": "One positive actualofficialplugin interoperability case and5negative proofs intentionally assert current erroneous acceptance. Green unittest does not accept gatev1."
+  },
+  "actual_positive_interop": {
+    "passed": true,
+    "real_official_plugin_output": "Copied original2artificial RequestRecord/ParsedResponseRecord rows, not hand-reconstructed JSON schema",
+    "Gamma_native_reader_marker_sum_ns": 600,
+    "per_request_mean_ns": 300,
+    "concurrency_peak": 2,
+    "concurrency_mean": 2,
+    "full_HTTP_return_Gamma": null,
+    "limitations": "Only an offline artificial native-model fixture; no real HTTP or collected native event evidence."
+  },
+  "findings": [
+    {
+      "id": "REGISTRY_PARSE_HASH",
+      "severity": "blocking",
+      "fact": "_small_json parses original validregistry before separate SHA call; actual file then replaced by valid:false. v1 returns passed:true and binds changed invalidregistry SHA, end rehash agrees.",
+      "proof": "registry-read-then-hash-false-positive",
+      "impact": "Reported accepted registry does not correspond to bound sourceartifact; exact closed invariant is not enforced."
+    },
+    {
+      "id": "STATUS_PARSE_HASH",
+      "severity": "blocking",
+      "fact": "After status parsedclosed:true accepted:true, replace actual status withclosed:false accepted:false before separate SHA. v1 still passed:true and binds changed unclosed status SHA.",
+      "proof": "status-read-then-hash-false-positive"
+    },
+    {
+      "id": "ROW_HASH_PARSE_ABA",
+      "severity": "blocking",
+      "fact": "Start with rowsstatus500; first realhash returns actualbadfile digest then swapsgoodstatus200 rows forparse. Before finalrealhash restoresoriginalbad500bytes. v1passed:true and its source hash matches persistedbadrows.",
+      "proof": "rows-hash-parse-ABA-false-positive",
+      "impact": "Final rehash alone cannot bind parsed bytes when initial hash was not computed from the parsed stream."
+    },
+    {
+      "id": "PENDING_FAILURE_IGNORED",
+      "severity": "blocking",
+      "fact": "Real native-end-PID.status.json.pending leftover with failure text is ignored because onlynative-end-*.jsonl filenames are enumerated; otherwisehealthyrootacceptedtrue.",
+      "proof": "pending-failure-file-ignored",
+      "impact": "An unfinished/failed status-update artifact may coexist with staleaccepted status without evidence failure. Dedicated observerdir must rejectunknown/pendingstatusartifacts."
+    },
+    {
+      "id": "NONCANONICAL_TYPES",
+      "severity": "moderate",
+      "fact": "row HTTPstatus200.0 and statusPID float equal numeric expectedvalues and v1passes; actual frozenplugin onlywrites integerstatus/PID.",
+      "proof": "float-status-PID-accepted",
+      "impact": "Parsed artifact types need strict schema consistency, not loose numeric equality."
+    }
+  ],
+  "minimum_fix_recommendation": [
+    "Do not mutate v1 or its negative proofs; create separately frozenv2.",
+    "Metadata: read one bounded bytearray once, parse exactlythosebytes and hash exactlythosebytes. Rows: boundedstreamparse with incrementalhash of exactlyreadbytes; rehash each originalpath at end forstability.",
+    "Strict actualinteger status/PID/caps/counters and finitecreate_time; timestampspositiveint and frozenrange constraints.",
+    "Dedicated observerroot enumerate complete allowedset: registry.json,registry.lock,each declaredPIDrow/status only. Rejectpending,unregisteredstatus/data,unknownfiles/reparse.",
+    "Caller must separately attest nativeclosedprocess identities,sourcefreeze and fullnativeUUIDstart mapping; gate result does not assert those facts itself.",
+    "Preserve nullfor missing markers and distinguish native postreader timing fromcallreturn/connectorrelease. Sidecar success never replacesnativeintegrity/semantic/zeroerrorgates."
+  ],
+  "proof_index": [
+    {
+      "case": "actual-official-plugin-interop",
+      "files": [
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\actual-official-plugin-interop\\expected.json",
+          "bytes": 63,
+          "sha256": "cd629c8e07c85e276249be50e2ad704575cfacd1714ce98781d0c8490d5225c5"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\actual-official-plugin-interop\\observer\\native-end-6364.jsonl",
+          "bytes": 729,
+          "sha256": "c399be5b1d2b71316f04fee3f9d823820471721e469555601f95f11a21cacca0"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\actual-official-plugin-interop\\observer\\native-end-6364.status.json",
+          "bytes": 686,
+          "sha256": "ec1d436098bcac25fc62db0c08d635f62bc5538d55652482a5e10d10520b3509"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\actual-official-plugin-interop\\observer\\registry.json",
+          "bytes": 106,
+          "sha256": "a78bc801e3ac0e2de9093a3814845538c1398df2bb104ab76ddeed04ddcae66b"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\actual-official-plugin-interop\\observer\\registry.lock",
+          "bytes": 1,
+          "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\actual-official-plugin-interop\\result.json",
+          "bytes": 1643,
+          "sha256": "ed367c85135d905a9c0705a64afe89f85e67137cf9610e214af84fc32fa79dec"
+        }
+      ]
+    },
+    {
+      "case": "float-status-PID-accepted",
+      "files": [
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\float-status-PID-accepted\\expected.json",
+          "bytes": 63,
+          "sha256": "cd629c8e07c85e276249be50e2ad704575cfacd1714ce98781d0c8490d5225c5"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\float-status-PID-accepted\\observer\\native-end-6364.jsonl",
+          "bytes": 787,
+          "sha256": "128a08c8ace34bc634b447e21026acb9a71b437ab3aa397bd5b77afd33181421"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\float-status-PID-accepted\\observer\\native-end-6364.status.json",
+          "bytes": 723,
+          "sha256": "e2b410feb9b558dbd3ca5113f6d9cda65c590b6b4c9e2ab41e6cf1d72ea51e23"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\float-status-PID-accepted\\observer\\registry.json",
+          "bytes": 106,
+          "sha256": "a78bc801e3ac0e2de9093a3814845538c1398df2bb104ab76ddeed04ddcae66b"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\float-status-PID-accepted\\observer\\registry.lock",
+          "bytes": 1,
+          "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\float-status-PID-accepted\\result.json",
+          "bytes": 1643,
+          "sha256": "a6190c6915e0b5d5109b3daebbf2ecbddcf7c8cc74ba94ffff11916aaf76303d"
+        }
+      ]
+    },
+    {
+      "case": "pending-failure-file-ignored",
+      "files": [
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\pending-failure-file-ignored\\expected.json",
+          "bytes": 63,
+          "sha256": "cd629c8e07c85e276249be50e2ad704575cfacd1714ce98781d0c8490d5225c5"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\pending-failure-file-ignored\\observer\\native-end-6364.jsonl",
+          "bytes": 729,
+          "sha256": "c399be5b1d2b71316f04fee3f9d823820471721e469555601f95f11a21cacca0"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\pending-failure-file-ignored\\observer\\native-end-6364.status.json",
+          "bytes": 686,
+          "sha256": "ec1d436098bcac25fc62db0c08d635f62bc5538d55652482a5e10d10520b3509"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\pending-failure-file-ignored\\observer\\native-end-6364.status.json.pending",
+          "bytes": 37,
+          "sha256": "9d0bb88908ffec3be7faa111e6e5bcc56f3162b80b3edd7319e4beb38d821bc2"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\pending-failure-file-ignored\\observer\\registry.json",
+          "bytes": 106,
+          "sha256": "a78bc801e3ac0e2de9093a3814845538c1398df2bb104ab76ddeed04ddcae66b"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\pending-failure-file-ignored\\observer\\registry.lock",
+          "bytes": 1,
+          "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\pending-failure-file-ignored\\result.json",
+          "bytes": 1643,
+          "sha256": "2d4eb2ffb7e5ecefd8bd517f633731132ee753665f215baf3bdbebe14da9aa84"
+        }
+      ]
+    },
+    {
+      "case": "registry-read-then-hash-false-positive",
+      "files": [
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\registry-read-then-hash-false-positive\\expected.json",
+          "bytes": 63,
+          "sha256": "cd629c8e07c85e276249be50e2ad704575cfacd1714ce98781d0c8490d5225c5"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\registry-read-then-hash-false-positive\\observer\\native-end-6364.jsonl",
+          "bytes": 729,
+          "sha256": "c399be5b1d2b71316f04fee3f9d823820471721e469555601f95f11a21cacca0"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\registry-read-then-hash-false-positive\\observer\\native-end-6364.status.json",
+          "bytes": 686,
+          "sha256": "ec1d436098bcac25fc62db0c08d635f62bc5538d55652482a5e10d10520b3509"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\registry-read-then-hash-false-positive\\observer\\registry.json",
+          "bytes": 114,
+          "sha256": "1026314f8dc2b4f9fd9a70979615ffc6f160bc4648af4ee75c48f20c9873dbb1"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\registry-read-then-hash-false-positive\\observer\\registry.lock",
+          "bytes": 1,
+          "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\registry-read-then-hash-false-positive\\result.json",
+          "bytes": 1643,
+          "sha256": "d1f71fead4a8d71f22d5328270afd1f13609bdffe60d455030ea6b460ef82cdf"
+        }
+      ]
+    },
+    {
+      "case": "rows-hash-parse-ABA-false-positive",
+      "files": [
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\rows-hash-parse-ABA-false-positive\\expected.json",
+          "bytes": 63,
+          "sha256": "cd629c8e07c85e276249be50e2ad704575cfacd1714ce98781d0c8490d5225c5"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\rows-hash-parse-ABA-false-positive\\observer\\native-end-6364.jsonl",
+          "bytes": 729,
+          "sha256": "b2ad93852a98465bc6e7ffd24f84fe27d453dddbf3b10c0a63a060f8541afcf4"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\rows-hash-parse-ABA-false-positive\\observer\\native-end-6364.status.json",
+          "bytes": 686,
+          "sha256": "ec1d436098bcac25fc62db0c08d635f62bc5538d55652482a5e10d10520b3509"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\rows-hash-parse-ABA-false-positive\\observer\\registry.json",
+          "bytes": 106,
+          "sha256": "a78bc801e3ac0e2de9093a3814845538c1398df2bb104ab76ddeed04ddcae66b"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\rows-hash-parse-ABA-false-positive\\observer\\registry.lock",
+          "bytes": 1,
+          "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\rows-hash-parse-ABA-false-positive\\result.json",
+          "bytes": 1643,
+          "sha256": "7ef62ee5a401db455176cb071d44ca1e584cbad9b553848a1ef6e382230d6475"
+        }
+      ]
+    },
+    {
+      "case": "status-read-then-hash-false-positive",
+      "files": [
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\status-read-then-hash-false-positive\\expected.json",
+          "bytes": 63,
+          "sha256": "cd629c8e07c85e276249be50e2ad704575cfacd1714ce98781d0c8490d5225c5"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\status-read-then-hash-false-positive\\observer\\native-end-6364.jsonl",
+          "bytes": 729,
+          "sha256": "c399be5b1d2b71316f04fee3f9d823820471721e469555601f95f11a21cacca0"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\status-read-then-hash-false-positive\\observer\\native-end-6364.status.json",
+          "bytes": 723,
+          "sha256": "cd75d1adc07e5c2424b17d586502fb4c429af67750d02a91c27b8abb8c93ab30"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\status-read-then-hash-false-positive\\observer\\registry.json",
+          "bytes": 106,
+          "sha256": "a78bc801e3ac0e2de9093a3814845538c1398df2bb104ab76ddeed04ddcae66b"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\status-read-then-hash-false-positive\\observer\\registry.lock",
+          "bytes": 1,
+          "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+        },
+        {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\record-end-gate-independent-v1-proofs\\status-read-then-hash-false-positive\\result.json",
+          "bytes": 1643,
+          "sha256": "b248eb26506dac0583dd9627317922a350cac15b17812e741106e858dc53e922"
+        }
+      ]
+    }
+  ],
+  "race_fixture_method": "unittest patch wraps imported SHA function only to schedule tiny realWindows file writes between independent operations; everyreturned digest is the actual currentfile SHA, not mocked fixeddata. All evidence bytes/errors/results retained in proof trees.",
+  "fixture_cleanup": "Only temporaryfixture roots resolved as strict descendants of BASE/record-end-gate-independent-fixtures before native shutil.rmtree; permanent proofs copied under separatelyownedBASEroot; originalpluginfixture untouched.",
+  "mutations": "New independenttest/log/proof/reviewfiles only; no rootgate/ownertest/plugin/native/venv/productionfile changes",
+  "unchanged_budget": {
+    "charged_seconds": 32512,
+    "formal_hold": 14640,
+    "formal_completed_pairs": 0,
+    "newpressure": false
+  }
+}

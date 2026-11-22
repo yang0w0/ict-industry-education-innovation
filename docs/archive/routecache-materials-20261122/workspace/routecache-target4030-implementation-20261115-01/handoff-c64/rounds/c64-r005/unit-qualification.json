@@ -1,0 +1,38 @@
+{
+  "schema": "c64-r005-unit-qualification-v1",
+  "status": "QUALIFIED_FOR_BOUNDED_HEURISTIC_EXPERIMENT_ONLY",
+  "evidence": "workspace/routecache-target4030-implementation-20261115-01\\handoff-c64\\rounds\\C64-R005\\signal-audit-01.json",
+  "evidence_sha256": "8ac1952babf2f34caa87c8ab51b40cd3aa21688f7a06c61bf863f5903a480092",
+  "observations": {
+    "candidate_fields": 48704,
+    "legacy_effective_tpot_invalid": 48704,
+    "instant_token_positive_valid": 47788,
+    "usage_output_units": 128,
+    "unique_completed_sample_timestamps": 9532,
+    "max_raw_valid_age_ms": 26361.115,
+    "node_signal_medians_ms": [
+      13.85795035377507,
+      13.871582972067806,
+      24.42920519108709,
+      24.53946207823246
+    ],
+    "signal_to_nearest_decode_work_median_ratios": [
+      0.926513568431115,
+      0.9272655721659393,
+      0.9717428188767733,
+      0.9734053628543653
+    ]
+  },
+  "basis": [
+    "M4 public contract fixes the token conversion from completion usage, not raw chunk milliseconds. All completed reference requests carry128 output work units; fallbackTokensPerChunk is absent/zero.",
+    "R004 preserved signal values are comparable in scale to per-node work; smooth estimates have bias and are not same-request backend timing. Timestamp nearest-neighbour joins are diagnostic only.",
+    "M7 accepts only finite positive non-derived samples with independent nonzero timestamps in0..existing20s window. Chunk fallback, derived, stale, missing, future and nonfinite samples are rejected."
+  ],
+  "limits": [
+    "Not pure backend timing, not a tokenizer-token assertion, not exact per-request prediction.",
+    "Node chunk EWMA can mix different chunk sizes; observed source/work ratio is biased and sometimes far from1. This uncertainty remains part of candidate risk, rather than a calibration factor or output modification.",
+    "Actual Pick retained values/source times, contributions and backend outcomes must be audited in the fresh experiment.",
+    "Original factual FAIL/cache-source UNKNOWN/real generation NOT_RUN remain."
+  ],
+  "task_complete": false
+}

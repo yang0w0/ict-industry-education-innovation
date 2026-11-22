@@ -1,0 +1,805 @@
+diff --git a/cmd/gateway/main.go b/cmd/gateway/main.go
+index 139d11e..d41b05b 100644
+--- a/cmd/gateway/main.go
++++ b/cmd/gateway/main.go
+@@ -394,27 +394,27 @@ func run() error {
+ 			l3AdmissionSummary = l3AdmissionDescription(l3Stage1Opts, l3TuningOpts)
+ 			evictionOpts, queryMemoOpts := semanticLifecycleOptions(l3)
+ 			cacheOpts.Semantic = &cache.SemanticOptions{
+-				Eviction:             evictionOpts,
+-				QueryMemo:            queryMemoOpts,
+-				AnswerGuard:          cache.SemanticAnswerGuardOptions{Enabled: l3.AnswerGuard.Enabled, MaxAnswerBytes: l3.AnswerGuard.MaxAnswerBytes},
+-				Enabled:              true,
+-				Mode:                 l3.Mode,
+-				KnowledgeRevision:    l3.KnowledgeRevision,
+-				ContextWindowTokens:  l3.ContextWindowTokens,
+-				ChunkTokens:          l3.ChunkTokens,
+-				ChunkOverlapTokens:   l3.ChunkOverlapTokens,
+-				DenseCandidates:      l3.DenseCandidates,
+-				SparseCandidates:     l3.SparseCandidates,
+-				FusedCandidates:      l3.FusedCandidates,
+-				RerankCandidates:     l3.RerankCandidates,
+-				QueryBudget:          time.Duration(l3.QueryBudgetMS) * time.Millisecond,
+-				CompleteLookup:       l3.CompleteLookup,
++				Eviction:                   evictionOpts,
++				QueryMemo:                  queryMemoOpts,
++				AnswerGuard:                cache.SemanticAnswerGuardOptions{Enabled: l3.AnswerGuard.Enabled, MaxAnswerBytes: l3.AnswerGuard.MaxAnswerBytes},
++				Enabled:                    true,
++				Mode:                       l3.Mode,
++				KnowledgeRevision:          l3.KnowledgeRevision,
++				ContextWindowTokens:        l3.ContextWindowTokens,
++				ChunkTokens:                l3.ChunkTokens,
++				ChunkOverlapTokens:         l3.ChunkOverlapTokens,
++				DenseCandidates:            l3.DenseCandidates,
++				SparseCandidates:           l3.SparseCandidates,
++				FusedCandidates:            l3.FusedCandidates,
++				RerankCandidates:           l3.RerankCandidates,
++				QueryBudget:                time.Duration(l3.QueryBudgetMS) * time.Millisecond,
++				CompleteLookup:             l3.CompleteLookup,
+ 				CompleteLookupMaxWorkflows: int(l3.CompleteLookupMaxWorkflows),
+-				SyncBudget:           time.Duration(l3.SyncBudgetMS) * time.Millisecond,
+-				ProfileQueueCapacity: l3.ProfileQueueCapacity,
+-				MaxEntries:           l3.MaxEntries,
+-				TTL:                  time.Duration(l3.TTLSeconds) * time.Second,
+-				ShadowSampleRatio:    l3.ShadowSampleRatio,
++				SyncBudget:                 time.Duration(l3.SyncBudgetMS) * time.Millisecond,
++				ProfileQueueCapacity:       l3.ProfileQueueCapacity,
++				MaxEntries:                 l3.MaxEntries,
++				TTL:                        time.Duration(l3.TTLSeconds) * time.Second,
++				ShadowSampleRatio:          l3.ShadowSampleRatio,
+ 				Score: cache.SemanticScoreOptions{
+ 					Question: l3.Score.Question, Evidence: l3.Score.Evidence, Session: l3.Score.Session, Slots: l3.Score.Slots,
+ 					Threshold: l3.Score.Threshold, Margin: l3.Score.Margin,
+@@ -678,6 +678,7 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
+ 	// 只有显式给出正数才覆盖。策略名走 M0 的收敛方法，
+ 	// 因此"配置里没写"等价于 weighted_cost（既有的加权评分）。
+ 	sc.Strategy = cfg.RoutingStrategy()
++	sc.FirstTokenJoint = cfg.Routing.FirstTokenJoint.WithDefaults()
+ 	if cfg.Routing.Estimate.DecodeCapacity > 0 {
+ 		sc.DecodeCapacity = cfg.Routing.Estimate.DecodeCapacity
+ 	}
+@@ -916,6 +917,11 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
+ 		adm.Fallback = cfg.Routing.Admission.Fallback
+ 	}
+ 	sc.Admission = adm
++	// Complete node budgets are authoritative when no shared cap is requested.
++	// Otherwise retain the legacy default for endpoints without a known limit.
++	if cfg.Routing.MaxConcurrencyPerInstance == 0 && allEndpointsHaveRequestBudgets(cfg.Models, adm) {
++		sc.MaxConcurrencyPerInstance = 0
++	}
+ 	sc.InputIsolation = routing.InputIsolationConfig{
+ 		Enabled:             cfg.Routing.InputIsolation.Enabled,
+ 		InputTokenThreshold: cfg.Routing.InputIsolation.InputTokenThreshold,
+@@ -1246,6 +1252,22 @@ func l3AdmissionDescription(s1 cache.Stage1Options, t cache.SemanticTuningOption
+ 		t.Breaker.FailureThreshold, t.Breaker.Open)
+ }
+
++func allEndpointsHaveRequestBudgets(models []config.ModelConfig, adm routing.AdmissionConfig) bool {
++	if !adm.Enabled {
++		return false
++	}
++	count := 0
++	for _, model := range models {
++		for _, endpoint := range model.Endpoints {
++			if adm.BudgetFor(endpoint.ID).MaxInflightRequests <= 0 {
++				return false
++			}
++			count++
++		}
++	}
++	return count > 0
++}
++
+ // gatewayQueueConfig maps queue options through the M0 effective-value contract.
+ func gatewayQueueConfig(cfg *config.Config) routing.QueueConfig {
+ 	qc := routing.DefaultQueueConfig()
+diff --git a/config/config.first-token.example.yaml b/config/config.first-token.example.yaml
+index 3d19419..24a8738 100644
+--- a/config/config.first-token.example.yaml
++++ b/config/config.first-token.example.yaml
+@@ -8,6 +8,13 @@ upstream:
+   max_idle_conns_per_host: 512
+ routing:
+   strategy: first_token
++  first_token_joint:
++    mode: off  # shadow observes; enforce only prefers jointly supported improvements
++    max_signal_age_ms: 5000
++    min_samples: 4
++    max_inflight_delta: 4
++    min_tpot_gain_ratio: 0.05
++    shared_gpu: {}  # optional instance-ID -> physical-GPU-ID map; never infer it from URLs
+   max_concurrency_per_instance: 512
+   ttft_normalize_ms: 3000
+   tie_epsilon: 0.002
+diff --git a/docs/interfaces/api.md b/docs/interfaces/api.md
+index fc23c10..0ab0d47 100644
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -37,6 +37,20 @@
+
+ ## 对外接口
+
++### First-token 双指标诊断（2026-11-18）
++
++`/debug/instances` 增加 `first_token_joint` 汇总（mode/evaluated/supported/alternatives/
++preferred_changes/shared_gpu_alternatives），各候选增加 `request_tpot_ms/valid/samples/age_ms/inflight`。
++字段只搬运 M7 结果，不在接入层重新计算 TPOT、不控制调度。无调度器时 mode=off。
++旧路径、错误码、响应头及原有 TPOT 指标语义不变。
++2026-11-18 变更：`shared_gpu_alternatives` 搬运 M7 的同卡候选改变计数，包含 shadow
++观察，不代表实际派发数或已证明的延时收益。
++
++2026-11-17 首字反馈：真实流式回源在完整 SSE 事件首次含有效可见内容时，
++调用 M4 `WorkTicket.StartDecodeObserved`，传配置 EWMA alpha 和既有
++`upstream_first_visible_ttft` 上游派发时钟。role-only、注释、无效事件、缓存回放
++不提供该样本；网关缓存/排队耗时不混入。完成成功、错误、取消及槽位释放语义不变。
++
+ ### L3 完整判定（2026-11-16）
+
+ v2：M8的独立完整workflow容量默认64，每调用计数；满额仍按现有failure-open路径回源并记录 `semantic_decision_complete=false`，不伪装已完成MISS、不新增HTTP枚举。已接纳工作等待真实模型槽，父取消/Reset/关闭可取消；M11的原请求体上限（缺省8MiB）不变。该界限约束新增L3等待，不替代HTTP/租户/上游及exact-singleflight各自的并发边界。
+@@ -1273,6 +1287,8 @@ tpot_crosscheck_consistent=true
+
+ ## 变更记录
+
++2026-11-17：首次有效可见 SSE 内容即时上报独立 TTFT 反馈；完整成功与错误统计仍在结束时更新。
++
+ 2026-11-16 v2：明确有限workflow满额未完成、已接纳查询等待模型槽与字节界限的API语义。
+
+ 2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。
+diff --git a/docs/interfaces/collector.md b/docs/interfaces/collector.md
+index be3c375..b6d34a6 100644
+--- a/docs/interfaces/collector.md
++++ b/docs/interfaces/collector.md
+@@ -21,6 +21,14 @@
+
+ ## 对外接口
+
++### 新版 vLLM 请求 TPOT（2026-11-18）
++
++M5 将同一模型过滤条件下 `vllm:request_time_per_output_token_seconds_sum/_count`
++成对传入 M4 `RequestTPOTSecondsSum/RequestTPOTSampleCount`；单边缺失或计数非法时
++两者均不可用。请求平均 TPOT 与 `inter_token_latency_seconds` 的加权方式不同，
++禁止回退/拼接 ITL 或旧 `time_per_output_token_seconds`。旧指标解析保持不变。
++增量、重置和失效处理归 M4；M5 不保存跨轮状态。新增字段不更改旧五个 decode 字段的覆盖率分母。
++
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
+
+ M5 在既有 `/metrics` HTTP 前调用同一 InstanceView 的
+diff --git a/docs/interfaces/config.md b/docs/interfaces/config.md
+index 79a627a..f37e101 100644
+--- a/docs/interfaces/config.md
++++ b/docs/interfaces/config.md
+@@ -22,6 +22,20 @@
+
+ ## 对外接口
+
++### `routing.first_token_joint`（2026-11-18，默认关闭）
++
++`FirstTokenJointConf` 的配置/默认值由 M0 唯一提供。`mode` 为 `off`（默认）、
++`shadow` 或 `enforce`，后两者仅支持 `strategy: first_token`。
++零值表示缺省：`max_signal_age_ms=5000`（有效范围 1..60000）、`min_samples=4`、
++`max_inflight_delta=4`、`min_tpot_gain_ratio=0.05`。负数和非有限值拒绝，改善比例必须在 (0,1)。
++只允许有新鲜、足量、相近负载的请求级 TPOT 样本进行双指标改选；不新增准入上限。
++`WithDefaults` 返回值副本；`Validate` 同时用于文件配置和 M7 直接构造检查。
++`shared_gpu` 默认空，显式填写实例 ID 到物理 GPU 标识的映射；不从 URL/主机名猜测。
++键和值不得为空或含首尾空白，文件配置拒绝未知实例 ID；默认化深拷贝映射。
++它只启用同卡候选偏好，不增加 GPU/节点并发配额，也不固定主副本。
++
++2026-11-18 变更：新增可选 `first_token_joint.shared_gpu`；消费者 M7，M12 沿用整段配置装配。
++
+ ### L3 完整判定（2026-11-16）
+
+ v2 冻结：`cache.l3.complete_lookup_max_workflows` 为非负整数，0/缺省由 M8 采用默认64，正值为完整模式全部已接纳调用（包括同key共享等待者）的独立有限上限；不扩充 `max_concurrent_queries` 或向量槽，也不复用后台画像队列。入口满保留未完成 overload，票据内模型等待不因2ms准入预算退出。仅完整模式把共享模型服务故障计时放在实际RPC开始后，父取消、最后等待者、Reset及关闭仍可退出等待。旧模式行为不变。
+diff --git a/docs/interfaces/gateway.md b/docs/interfaces/gateway.md
+index 27e9a7d..67cdc1c 100644
+--- a/docs/interfaces/gateway.md
++++ b/docs/interfaces/gateway.md
+@@ -30,6 +30,9 @@
+
+ ## 对外接口
+
++2026-11-18：M12 将 M0 `routing.first_token_joint.WithDefaults()` 原样装配到
++M7 `Config.FirstTokenJoint`。默认 off；保留原节点容量预算，不建立第二套默认值。
++
+ ### L3 完整判定（2026-11-16）
+
+ v2装配 `CompleteLookupMaxWorkflows`：原样把M0非负值传给M8，0采用M8默认64；不改变实际模型/向量并发、后台队列、M3超时及原HTTP请求体上限。
+@@ -165,6 +168,8 @@ CPU profile 可在受控采样期间从管理密钥保护的 `/debug/pprof/profi
+
+ ### 关键装配细节
+
++节点并发上限：当 `routing.max_concurrency_per_instance=0`、`routing.admission.enabled=true`，且每个已登记 endpoint 的有效 `max_inflight_requests` 都为正数时，M12 将 M7 的共享并发上限设为 0，仅由逐节点预算限制请求数，避免默认 64 再次截断较大节点。有效预算通过 M7 `AdmissionConfig.BudgetFor` 读取，包含 default 与 overrides 的合并。节点预算应来自对应节点的部署并发上限；当前采集器不会自动发现或刷新此上限。显式正数共享上限仍生效；未启用准入、预算覆盖不完整或无 endpoint 时保留原有默认行为。队列、原子租约和错误码保持不变。
++
+ | 位置 | 细节 |
+ | --- | --- |
+ | 上游超时 | `cfg.Upstream.ResponseHeaderTimeoutMS > 0` 时用配置值，否则用 `config.DefaultUpstreamResponseHeaderTimeout`（60s） |
+@@ -273,6 +278,8 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
+
+ ## 变更记录
+
++2026-11-17：完整逐节点请求预算接管零值共享上限，修复已声明 96 并发的节点仍被默认 64 截断的问题。装配行为测试覆盖 16/96 异构节点、显式共享上限、缺失节点预算及旧准入关闭配置。
++
+ 2026-11-16 v2：装配独立完整workflow容量，默认64，仅在完整模式生效。
+
+ 2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。
+diff --git a/docs/interfaces/registry.md b/docs/interfaces/registry.md
+index 414a27a..c665445 100644
+--- a/docs/interfaces/registry.md
++++ b/docs/interfaces/registry.md
+@@ -20,6 +20,29 @@
+
+ ## 对外接口
+
++### 请求级 TPOT 观测（2026-11-18）
++
++`BackendMetrics.RequestTPOTSecondsSum / RequestTPOTSampleCount` 是同一模型的
++`vllm:request_time_per_output_token_seconds` 累计和/请求数，独立于旧 TPOT/ITL 字段。
++`Signals.RequestTPOTMS/Valid/Samples/At/Inflight` 表示连续有效采集之间的请求 TPOT
++算术均值（ms/token）、有效位、本区间请求数、采集结束时刻和该时刻网关真实在途数。
++该负载是区间末快照，不是整个解码阶段的平均负载或因果干扰估计。
++`UpdateMetrics` 在实例锁内更新；首次采集、计数器回退、缺失/非有限值不产生观测。
++无增量不刷新时间戳；`MarkMetricsStale` 使信号和累计基线失效。
++零值不当成无限快。上游对输出不超过一个 token 的请求计零值；此指标仍保留上游
++请求加权口径，不能冒充排除短输出的客户端 TPOT，也不能与 ITL/块间隔拼接。
++旧 `BackendTPOTMS`、`EWMATPOTMS`、置信度分母及其更新行为不变。
++
++### 首字实时反馈（2026-11-17）
++
++`WorkTicket.StartDecodeObserved(alpha, ttftMS)` 在首个有效可见内容到达时调用，
++与 `StartDecode()` 共用幂等状态和 ActiveDecode 交接。ttftMS 仅为上游派发到
++首个可见内容的实测时长；有效正有限值及 (0,1] alpha 更新独立的
++`Signals.LiveTTFTMS/LiveTTFTSamples/LiveTTFTAt`。已 Finish 或重复通知不计样。
++该信号表示首字已经到达，不证明整条请求成功；后续错误或取消不撤销已发生的
++首字事实。完成成功 EWMA、错误率和熔断仍仅由原有结束路径更新。
++旧 `StartDecode()` 不产生实时 TTFT 样本，缺失测量保持未知。
++
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
+
+ `Options.CapacityObserverEnabled` 默认 false；`Registry.CapacityObserverEnabled()`
+@@ -491,6 +514,8 @@ func PureDecodeTPOTMS(pureTPOTMS float64, valid bool) (float64, bool)
+
+ ## 变更记录
+
++2026-11-17：新增上述按 WorkTicket 幂等的独立首字实时反馈；不改变完成成功统计。
++
+ 2026-11-15：decode/长度反馈不再刷新 TTFT 的 `LastSampleAt`；修复 `StartDecode` 与并发 `Finish` 间活跃解码增量晚到而残留的计数竞态。新鲜度各阶段独立，取消只保证本地闭合，远端结束无证据仍为 UNKNOWN；不增加配置或改变熔断投票。
+
+ 2026-11-15：澄清 M11 的后端 TTFT 反馈起点与不可观测排除规则；M4 接口和统计有效性不变。
+diff --git a/docs/interfaces/routing.md b/docs/interfaces/routing.md
+index e7c9df6..559331e 100644
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -33,6 +33,31 @@
+
+ ## 对外接口
+
++### First-token 双指标保护（2026-11-18，默认关闭）
++
++`Config.FirstTokenJoint` 复用 M0 `FirstTokenJointConf`，M12 装配；配置默认值仅来自 M0。
++M7 在原首字评分、同分偏好及冷/陈旧探测之后，只对非探测选择做可选改选：
++原候选和替代候选的首字信号必须新鲜；请求级 TPOT 样本均有效、足量、新鲜，且
++`abs(有效在途+本请求−采集时在途)<=max_inflight_delta`。
++替代候选必须满足 `首字成本<=原首选成本` 且 TPOT 至少改善 `min_tpot_gain_ratio`，
++再按较低 TPOT、较低首字成本、实例 ID 定序。它是观测关联保护，不是尾延迟或干扰预测保证。
++缺测、过期或负载不可比时保留原策略，不用未知值冒充零。不会绑定主副本、停用节点、
++主动等待或限制准入容量；原子预留失败仍走既有候选回退。
++`shadow` 仅计数；`off` 不读取新样本改变成本/选点；`Explain` 不推进计数或路由状态。
++`FirstTokenJointSnapshot()` 返回 mode/evaluated/supported/alternatives/preferred_changes。
++preferred_changes 是更改首选的次数，不代表原子预留后实际派发数；冷节点探测不计入。
++ScoreBreakdown 新增 RequestTPOTMS/Valid/Samples/AgeMS/Inflight，供 M11 只读投影。
++允许新增 `internal/routing/first_token_joint.go` 及对应单测；未更改旧 TPOT 字段的口径。
++
++2026-11-18 变更：显式配置 `shared_gpu` 时，在上述选择之后，对同卡候选允许按较高
++有效在途量定序，前提仍是双方首字/TPOT 观测有效、新鲜、负载可比，且替代节点的首字
++成本和请求 TPOT 均不高于此前首选；同在途量再按 TPOT、成本、ID 定序。该步不要求
++达到跨节点的最小 TPOT 改善比例，目的是避免仅为均分进程负载而增加同卡副本竞争。
++无有效样本或未显式映射时不启用；不是硬件干扰或 P99 收益保证。首选取决于实时状态，
++不绑定主副本、不禁用空闲节点、不等待；每节点原生容量及原子回退保持。
++快照增加 `shared_gpu_alternatives`（含 shadow 的同卡候选改变计数，不是实际派发次数）；
++off/shadow/Explain 的被动语义不变。映射在构造时深拷贝，调用方后续修改不影响调度。
++
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
+
+ `Decision.Capacity *registry.CapacityAdmission` 是不序列化的代次固定 handle。
+@@ -131,7 +156,15 @@ CommitRegistered桥接；保留S1旧评分、原过滤/容量门、实际完成
+
+ ### 首字优先策略 `first_token`（2026-10-29）
+
+-显式配置 `routing.strategy: first_token` 才启用；缺省 `weighted_cost` 逐位保持原行为。候选仍先经健康、熔断、上下文和容量硬过滤，随后以近期观测TTFT（沿用陈旧回退）作为毫秒成本，不再用并发/TPOT权重抵消明显的首字差异。无有效观测时回退集群中位数，再回退 `ttft_normalize_ms`，缺失值不视为零。`tie_epsilon × 最佳TTFT` 定义固定平局带，仅在该带内优先较少的有效在途量；fair-share不改写主排序。Pick与Explain使用同一成本；Decision.CostUnit为`ms`，PredictedTTFTMS是历史观测估计，不是未观测未来排队的精确预测。
++2026-11-17 变更：排序成本在历史 TTFT 基础上加入首字待处理压力：
++`weights.concurrency × ttft_normalize_ms × max(0, effective_inflight - ActiveDecode) / max(1, queue_normalize)`。
++该项包括尚未提交的预留，已进入 decode 的请求不算首字待处理；它是排序启发值，
++不是后端排队的实测耗时。固定平局带应用于加压后的成本，`PredictedTTFTMS`
++相应为启发式估值。first_token 的快照至预留串行交接，防止并发选点使用同一空闲
++快照。容量准入上限不变，不新增限流。仅该策略使用比完成样本更新、未超过既有
++陈旧窗口的 M4 `LiveTTFT*` 独立反馈；它不代表请求完整成功。其他策略不变。
++
++显式配置 `routing.strategy: first_token` 才启用；缺省 `weighted_cost` 保持原行为。候选仍先经健康、熔断、上下文和容量硬过滤。近期观测 TTFT（沿用陈旧回退）与上述待首字压力组成毫秒成本。无有效观测时使用集群中位数和 `ttft_normalize_ms` 中较大的值，缺失值不视为零，避免压力项让未经验证的中位数吸走突发。`tie_epsilon × 最佳成本` 定义固定平局带，带内优先较少有效在途；fair-share不改写主排序。Pick与Explain使用同一成本；Decision.CostUnit为`ms`，PredictedTTFTMS不是后端排队实测值。
+
+ `routing.input_isolation` 缺省关闭。打开后按 M6 估算输入长度把长请求放进 `members`，`reserved_slots` 留给长请求；`overflow=supplemental` 仅在池内节点排队后的预计首字慢于补充节点立即处理时才使用补充节点。不迁移已经发出的请求。新增忙原因 `长输入保留容量`，仍走 503/队列，不并入故障原因。`routing.admission.default.max_conns` 为 0 时不新增连接门；正数按在途请求计连接，维度 `connections`，与空闲连接池分开。满载仍返回 `ErrAllAtCapacity`，由既有队列映射 429/503，客户端取消仍为 499。
+
+diff --git a/internal/api/server.go b/internal/api/server.go
+index 93404f3..32c2a07 100644
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -3088,7 +3088,13 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 			recordUpstreamFirstVisible(fields, start, at)
+ 			observation.visible(at)
+ 			if work != nil {
+-				work.StartDecode()
++				alpha := 0.0
++				if s.reg != nil {
++					alpha = s.reg.EWMAAlpha()
++				} else if cfg := s.cfg.Load(); cfg != nil {
++					alpha = cfg.Routing.EWMAAlpha
++				}
++				work.StartDecodeObserved(alpha, upstreamFirstVisibleTTFTMS(fields))
+ 			}
+ 		}
+ 		// 可见内容事件：首条给出 TTFT 的终点，末条给出解码窗口的终点，
+@@ -3590,6 +3596,11 @@ func (s *Server) explainRouting(w http.ResponseWriter, model string) {
+ 		BudgetSource                 string                        `json:"budget_source"`
+ 		ServiceCurveSource           string                        `json:"service_curve_source"`
+ 		TPOTCaliber                  string                        `json:"tpot_caliber"`
++		RequestTPOTMS                float64                       `json:"request_tpot_ms,omitempty"`
++		RequestTPOTValid             bool                          `json:"request_tpot_valid"`
++		RequestTPOTSamples           int64                         `json:"request_tpot_samples,omitempty"`
++		RequestTPOTAgeMS             float64                       `json:"request_tpot_age_ms,omitempty"`
++		RequestTPOTInflight          int64                         `json:"request_tpot_inflight,omitempty"`
+
+ 		// 窗口运行量（共享接口冻结表 §8 要求的 per-instance 运行量，
+ 		// **纯新增字段**）。它们回答"这个数是实测的还是兜底的"：
+@@ -3761,6 +3772,11 @@ func (s *Server) explainRouting(w http.ResponseWriter, model string) {
+ 			BudgetSource:                 b.BudgetSource,
+ 			ServiceCurveSource:           b.ServiceCurveSource,
+ 			TPOTCaliber:                  b.TPOTCaliber,
++			RequestTPOTMS:                b.RequestTPOTMS,
++			RequestTPOTValid:             b.RequestTPOTValid,
++			RequestTPOTSamples:           b.RequestTPOTSamples,
++			RequestTPOTAgeMS:             b.RequestTPOTAgeMS,
++			RequestTPOTInflight:          b.RequestTPOTInflight,
+
+ 			// 窗口运行量（§8 的 per-instance 项）。
+ 			KneeConcurrency:            b.KneeConcurrency,
+@@ -4015,7 +4031,8 @@ func (s *Server) explainRouting(w http.ResponseWriter, model string) {
+ 		//
+ 		// 与 queue / capacity 同一约定：未启用 service_curve 策略时也返回
+ 		// 单元格（窗口是观测面），但会带上策略名，便于确认"这轮按哪套准则选点"。
+-		"service_curve": s.serviceCurveSnapshot(),
++		"service_curve":     s.serviceCurveSnapshot(),
++		"first_token_joint": s.firstTokenJointSnapshot(),
+ 	})
+ }
+
+diff --git a/internal/collector/adapter.go b/internal/collector/adapter.go
+index 01496dc..902bd69 100644
+--- a/internal/collector/adapter.go
++++ b/internal/collector/adapter.go
+@@ -141,6 +141,13 @@ func (a VLLMAdapter) Scrape(_ context.Context, inst registry.InstanceView, body
+ 			out.TPOTSampleCount = countMetric(cnt)
+ 		}
+ 	}
++	// Modern vLLM request-weighted TPOT; never splice it with the legacy/ITL pair.
++	if sum, ok := registry.ParsePrometheusMetric(body, "vllm:request_time_per_output_token_seconds_sum", filters); ok {
++		if cnt, valid := registry.ParsePrometheusMetric(body, "vllm:request_time_per_output_token_seconds_count", filters); valid && sum >= 0 && countMetric(cnt).Valid {
++			out.RequestTPOTSecondsSum = registry.Some(sum)
++			out.RequestTPOTSampleCount = countMetric(cnt)
++		}
++	}
+
+ 	// 前缀缓存命中与查询 token 的累计数（同源计数器）。
+ 	//
+diff --git a/internal/config/config.go b/internal/config/config.go
+index 61d356e..8c69999 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -334,6 +334,7 @@ type PrefixConf struct {
+ // 全部外置的理由：权重必须能在压测中现场调整以观察效果，
+ // 若写死在代码里，"调整算法权重"这一演示动作就需要重新编译，无法现场演示。
+ type RoutingConfig struct {
++	FirstTokenJoint FirstTokenJointConf `yaml:"first_token_joint"`
+ 	// CapacityObserver is passive evidence only; absent/false preserves R0.
+ 	CapacityObserver RoutingCapacityObserverConfig `yaml:"capacity_observer"`
+ 	// Weights 是成本函数各项权重。
+@@ -1735,7 +1736,7 @@ type SemanticCacheConfig struct {
+ 	// CompleteLookup waits for the complete semantic decision before origin.
+ 	// It disables foreground query/sync performance deadlines, not caller
+ 	// cancellation, bounded admission, dependency timeouts or background budgets.
+-	CompleteLookup      bool `yaml:"complete_lookup"`
++	CompleteLookup bool `yaml:"complete_lookup"`
+ 	// CompleteLookupMaxWorkflows bounds all admitted complete lookups, including
+ 	// shared waiters. Zero uses M8's documented default of 64; model slots do not change.
+ 	CompleteLookupMaxWorkflows CompleteWorkflowLimit `yaml:"complete_lookup_max_workflows"`
+@@ -1944,6 +1945,9 @@ func expandEnv(s string) (string, error) {
+ // Validate 校验配置的完整性。
+ func (c *Config) Validate() error {
+ 	var errs []error
++	if err := c.Routing.FirstTokenJoint.Validate(c.RoutingStrategy()); err != nil {
++		errs = append(errs, err)
++	}
+ 	if c.Upstream.MaxIdleConns < 0 {
+ 		errs = append(errs, errors.New("upstream.max_idle_conns 不能为负数"))
+ 	}
+@@ -1978,6 +1982,19 @@ func (c *Config) Validate() error {
+ 	} else {
+ 		c.Models = models
+ 	}
++	if len(c.Routing.FirstTokenJoint.SharedGPU) > 0 {
++		known := make(map[string]bool)
++		for _, model := range c.Models {
++			for _, endpoint := range model.Endpoints {
++				known[endpoint.ID] = true
++			}
++		}
++		for id := range c.Routing.FirstTokenJoint.SharedGPU {
++			if !known[id] {
++				errs = append(errs, fmt.Errorf("routing.first_token_joint.shared_gpu references unknown instance %q", id))
++			}
++		}
++	}
+
+ 	switch c.Logging.Level {
+ 	case "", "debug", "info", "warn", "error":
+diff --git a/internal/registry/registry.go b/internal/registry/registry.go
+index 6f61227..01f6f52 100644
+--- a/internal/registry/registry.go
++++ b/internal/registry/registry.go
+@@ -133,6 +133,9 @@ type BackendMetrics struct {
+ 	//	             （累计生成耗时 / 累计生成 Token 数）
+ 	TPOTSecondsSum  Optional[float64]
+ 	TPOTSampleCount Optional[int64]
++	// Request-level means are a separate metric family, not inter-output latency.
++	RequestTPOTSecondsSum  Optional[float64]
++	RequestTPOTSampleCount Optional[int64]
+
+ 	// Source 记录这批数据由哪个 adapter 产出，便于诊断"为什么这个实例
+ 	// 永远没有 GPU 信号"这类问题。
+@@ -277,8 +280,13 @@ type Signals struct {
+ 	// 它与 EWMATPOTMS 的分工：后者来自网关请求路径、始终可用且已被平滑；
+ 	// 前者是后端的权威读数，在请求路径还没有样本（例如网关刚启动、
+ 	// 只做健康探测）时作为兜底。两者都没有时按不确定处理。
+-	BackendTPOTMS    float64
+-	BackendTPOTMSVal bool
++	BackendTPOTMS       float64
++	BackendTPOTMSVal    bool
++	RequestTPOTMS       float64
++	RequestTPOTValid    bool
++	RequestTPOTSamples  int64
++	RequestTPOTAt       time.Time
++	RequestTPOTInflight int64
+
+ 	// EWMATPOTMS 是请求路径观测的每输出 Token 耗时 EWMA（毫秒）。
+ 	//
+@@ -422,6 +430,11 @@ type Signals struct {
+ 	// EWMAAvg are 指数加权移动平均，用于平滑瞬时抖动。
+ 	// EWMATTFTMS 为平均首 Token 延迟（毫秒）。
+ 	EWMATTFTMS float64
++	// LiveTTFT is first-visible feedback from streams that may still be running.
++	// It is separate from completed-success EWMA and never counts as success.
++	LiveTTFTMS      float64
++	LiveTTFTSamples int64
++	LiveTTFTAt      time.Time
+ 	// EWMAErrorRate 为错误率（0~1）。
+ 	EWMAErrorRate float64
+ 	// EWMASamples 为已积累的样本数，为 0 时上层应使用集群中位数而非 0。
+@@ -440,9 +453,12 @@ type Signals struct {
+ 	// 累计值，用于计算区间增量。它们刻意不导出：对外契约是"区间平均 TPOT"
+ 	// （BackendTPOTMS），累计值只是算它的中间量，暴露出去会诱导调用方
+ 	// 自己做一遍增量计算，从而产生第二套口径。
+-	tpotSecondsSum  float64
+-	tpotSampleCount int64
+-	tpotBaselineVal bool
++	tpotSecondsSum      float64
++	tpotSampleCount     int64
++	tpotBaselineVal     bool
++	requestTPOTSum      float64
++	requestTPOTCount    int64
++	requestTPOTBaseline bool
+ }
+
+ // Instance 是一个后端实例的完整状态。
+@@ -1231,6 +1247,7 @@ func (in *Instance) UpdateMetricsObserved(m BackendMetrics, scrape *CapacityScra
+ 		s.BackendTPOTMSVal = false
+ 	}
+
++	s.observeRequestTPOT(m, time.Now())
+ 	// 一个字段都没采到时不算"成功采集"：置信度不回升，
+ 	// 否则一个永远返回空指标的后端会因为"HTTP 200"而维持高可信度。
+ 	if valid > 0 {
+@@ -1284,6 +1301,8 @@ func (in *Instance) MarkMetricsStale(reason ...string) {
+ 	in.signals.DecodingTokensVal = false
+ 	in.signals.KVCacheUsageVal = false
+ 	in.signals.BackendTPOTMSVal = false
++	in.signals.RequestTPOTValid = false
++	in.signals.requestTPOTBaseline = false
+ 	// 置信度减半而不是归零：一次抓取失败不足以保证整份数据不可用，
+ 	// 但连续失败会迅速衰减到接近 0。
+ 	in.signals.MetricsConfidence = clampUnit(in.signals.MetricsConfidence * 0.5)
+diff --git a/internal/registry/workload.go b/internal/registry/workload.go
+index 345f8c0..18da201 100644
+--- a/internal/registry/workload.go
++++ b/internal/registry/workload.go
+@@ -12,6 +12,7 @@
+ package registry
+
+ import (
++	"math"
+ 	"sync"
+ 	"time"
+ )
+@@ -141,6 +142,12 @@ func (in *Instance) BeginWork(expectedTokens int64) *WorkTicket {
+ // 幂等：重复调用只会计一次活跃解码数。首 Token 之前调用它没有意义
+ // （那时请求还在 prefill / 排队），因此调用点必须放在"确实收到首 Token"处。
+ func (t *WorkTicket) StartDecode() {
++	t.StartDecodeObserved(0, 0)
++}
++
++// StartDecodeObserved also publishes dispatch-to-first-visible latency once.
++// This live observation does not update completed-request or error counters.
++func (t *WorkTicket) StartDecodeObserved(alpha, ttftMS float64) {
+ 	if t == nil || t.inst == nil {
+ 		return
+ 	}
+@@ -157,6 +164,16 @@ func (t *WorkTicket) StartDecode() {
+ 	// leaving the subsequent increment permanently unbalanced.
+ 	t.inst.mu.Lock()
+ 	t.inst.signals.ActiveDecode++
++	if ttftMS > 0 && !math.IsNaN(ttftMS) && !math.IsInf(ttftMS, 0) && alpha > 0 && alpha <= 1 {
++		sig := &t.inst.signals
++		if sig.LiveTTFTSamples == 0 {
++			sig.LiveTTFTMS = ttftMS
++		} else {
++			sig.LiveTTFTMS = alpha*ttftMS + (1-alpha)*sig.LiveTTFTMS
++		}
++		sig.LiveTTFTSamples++
++		sig.LiveTTFTAt = t.lastAt
++	}
+ 	t.inst.signals.UpdatedAt = time.Now()
+ 	t.inst.mu.Unlock()
+ 	t.mu.Unlock()
+diff --git a/internal/routing/first_token.go b/internal/routing/first_token.go
+index c885341..4422600 100644
+--- a/internal/routing/first_token.go
++++ b/internal/routing/first_token.go
+@@ -48,8 +48,8 @@ func applyInputFirstTokenCost(b *ScoreBreakdown, v registry.InstanceView, tokens
+ 	b.PredictedTTFTMS = b.Cost
+ }
+
+-// firstTokenPreferred only balances load inside the best latency band. A lower
+-// concurrency cannot promote a materially slower candidate above that band.
++// firstTokenPreferred breaks ties after pending-first-token pressure has already
++// entered each candidate's cost. It keeps that adjusted band fixed.
+ // Pick still rechecks all budgets atomically and tries the remaining candidates
+ // if the preferred node filled after the scoring snapshot.
+ func firstTokenPreferred(sorted []ScoreBreakdown, epsilon float64) ScoreBreakdown {
+diff --git a/internal/routing/first_token_test.go b/internal/routing/first_token_test.go
+index 3f46194..d9a760b 100644
+--- a/internal/routing/first_token_test.go
++++ b/internal/routing/first_token_test.go
+@@ -51,6 +51,95 @@ func TestFirstTokenPrefersLatencyThenFallsBackAtCapacity(t *testing.T) {
+ 	}
+ }
+
++func TestFirstTokenBurstUsesPendingReservationsBeforeResponses(t *testing.T) {
++	reg := buildRegistry(t, 32768, "a", "b", "c", "d")
++	for id, latency := range map[string]float64{"a": 185, "b": 101, "c": 109, "d": 78} {
++		inst := reg.Get(id)
++		inst.ForceHealthy()
++		inst.OnRequestStart()
++		inst.OnRequestEnd(.2, latency, false)
++	}
++	cfg := DefaultConfig()
++	cfg.Strategy = StrategyFirstToken
++	cfg.MaxConcurrencyPerInstance = 32
++	s, err := NewScheduler(cfg, reg, fakeEstimator{tokens: 10})
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(s.Close)
++	var wg sync.WaitGroup
++	var mu sync.Mutex
++	counts := map[string]int{}
++	var leases []*Lease
++	for i := 0; i < 64; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			v, _, lease, err := s.Pick("m1", nil)
++			if err != nil {
++				t.Error(err)
++				return
++			}
++			mu.Lock()
++			counts[v.ID]++
++			leases = append(leases, lease)
++			mu.Unlock()
++		}()
++	}
++	wg.Wait()
++	defer func() {
++		for _, lease := range leases {
++			lease.Cancel()
++		}
++	}()
++	for _, id := range []string{"a", "b", "c", "d"} {
++		if counts[id] < 10 || counts[id] > 22 {
++			t.Fatalf("burst concentrated before any first-token feedback: %v", counts)
++		}
++	}
++	// These are ranking preferences, not a new admission ceiling.
++	for i := 64; i < 128; i++ {
++		_, _, lease, err := s.Pick("m1", nil)
++		if err != nil {
++			t.Fatalf("node capacity was reduced at request %d: %v", i+1, err)
++		}
++		leases = append(leases, lease)
++	}
++	if _, _, _, err := s.Pick("m1", nil); !errors.Is(err, ErrAllAtCapacity) {
++		t.Fatalf("actual four-node capacity must remain 128: %v", err)
++	}
++}
++
++func TestFirstTokenUsesLiveFeedbackAndDistinguishesDecode(t *testing.T) {
++	s := firstTokenScheduler(t, 32, false)
++	inst := s.reg.Get("fast")
++	inst.OnRequestStart()
++	work := inst.BeginWork(10)
++	defer work.Finish()
++	before, _, _, _ := s.Explain("m1", nil)
++	work.StartDecodeObserved(.2, 5000)
++	after, _, _, _ := s.Explain("m1", nil)
++	for _, row := range before {
++		if row.InstanceID == "fast" && row.Cost <= 2000 {
++			t.Fatal("pending request did not affect ranking")
++		}
++	}
++	for _, row := range after {
++		if row.InstanceID == "fast" && row.Cost != 5000 {
++			t.Fatalf("live feedback or decode pressure incorrect: %+v", row)
++		}
++	}
++	view, _, lease, err := s.Pick("m1", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer lease.Cancel()
++	if view.ID != "slow" {
++		t.Fatal("selection waited for the slow stream to finish")
++	}
++	inst.OnRequestEndCanceled()
++}
++
+ func TestFirstTokenExplainAndUnknownValues(t *testing.T) {
+ 	s := firstTokenScheduler(t, 2, false)
+ 	scores, _, _, err := s.Explain("m1", nil)
+diff --git a/internal/routing/origin_first_token_test.go b/internal/routing/origin_first_token_test.go
+index 03963d7..e973f0c 100644
+--- a/internal/routing/origin_first_token_test.go
++++ b/internal/routing/origin_first_token_test.go
+@@ -14,7 +14,7 @@ func TestOriginFirstTokenBandAndFallback(t *testing.T) {
+ 		cap        int64
+ 		down, want string
+ 	}{
+-		{"latency_jitter_with_spare_fast_peer", [3]float64{200, 230, 400}, [3]int{16, 8, 0}, 0, "", "b"},
++		{"pending_first_tokens_outweigh_idle_latency_difference", [3]float64{200, 230, 400}, [3]int{16, 8, 0}, 0, "", "c"},
+ 		{"identity_a", [3]float64{200, 400, 400}, [3]int{}, 0, "", "a"},
+ 		{"identity_b", [3]float64{400, 200, 400}, [3]int{}, 0, "", "b"},
+ 		{"fast_capacity_exhausted", [3]float64{200, 400, 500}, [3]int{16, 0, 0}, 16, "", "b"},
+diff --git a/internal/routing/scheduler.go b/internal/routing/scheduler.go
+index 90331fe..59d9c84 100644
+--- a/internal/routing/scheduler.go
++++ b/internal/routing/scheduler.go
+@@ -157,8 +157,9 @@ func (w Weights) Sum() float64 {
+
+ // Config 是调度器配置。
+ type Config struct {
+-	DecodeGuard DecodeGuardConfig
+-	Weights     Weights
++	FirstTokenJoint FirstTokenJointConfig
++	DecodeGuard     DecodeGuardConfig
++	Weights         Weights
+ 	// EWMAAlpha 传递给注册中心用于更新平滑值。
+ 	EWMAAlpha float64
+ 	// MaxConcurrencyPerInstance 是单实例并发上限，超过则从候选中剔除。
+@@ -556,8 +557,13 @@ func (r Rejected) StageOrDefault() RejectStage {
+
+ // ScoreBreakdown 是一次打分的完整明细，用于决策日志与消融实验。
+ type ScoreBreakdown struct {
+-	InstanceID string
+-	Capacity   *registry.CapacityObservation `json:"capacity_observation,omitempty"`
++	RequestTPOTMS       float64 `json:"request_tpot_ms,omitempty"`
++	RequestTPOTValid    bool    `json:"request_tpot_valid,omitempty"`
++	RequestTPOTSamples  int64   `json:"request_tpot_samples,omitempty"`
++	RequestTPOTAgeMS    float64 `json:"request_tpot_age_ms,omitempty"`
++	RequestTPOTInflight int64   `json:"request_tpot_inflight,omitempty"`
++	InstanceID          string
++	Capacity            *registry.CapacityObservation `json:"capacity_observation,omitempty"`
+ 	// BackendIdentityGeneration is assigned by M4 and changes when a backend
+ 	// endpoint, backend model/revision, or registration incarnation changes.
+ 	// M7 uses it to keep completed-request residuals isolated across reloads.
+@@ -1238,6 +1244,9 @@ type AffinityFromKey interface {
+
+ // Scheduler 实现两阶段调度。
+ type Scheduler struct {
++	firstTokenPickMu     sync.Mutex // pending-work snapshot through reservation
++	firstTokenJointStats firstTokenJointCounters
++
+ 	guardPickMu  sync.Mutex // guard snapshot -> selection -> successful reservation, and registration handoff
+ 	guardStateMu sync.Mutex
+ 	decodeGuard  *decodeGuardState
+@@ -1362,6 +1371,10 @@ type Scheduler struct {
+
+ // NewScheduler 创建调度器。
+ func NewScheduler(cfg Config, reg *registry.Registry, est Estimator) (*Scheduler, error) {
++	if err := cfg.FirstTokenJoint.Validate(cfg.Strategy); err != nil {
++		return nil, err
++	}
++	cfg.FirstTokenJoint = cfg.FirstTokenJoint.WithDefaults()
+ 	if err := cfg.Weights.Validate(); err != nil {
+ 		return nil, err
+ 	}
+@@ -1674,6 +1687,10 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
+ 	cfg := s.cfg
+ 	logDecisions := s.logDecisions
+ 	s.mu.Unlock()
++	if cfg.Strategy == StrategyFirstToken {
++		s.firstTokenPickMu.Lock()
++		defer s.firstTokenPickMu.Unlock()
++	}
+ 	s.pressureOffered.Add(1)
+ 	// One consistent read of reservation and dispatch share for every candidate.
+ 	// scoreWith used to lock s.mu again for each of the 32 instances; at 5000 RPS
+@@ -2297,6 +2314,11 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
+ 			if !probe.TTFTSignalValid {
+ 				strategy = "first_token_cold_probe"
+ 			}
++		} else {
++			preferred = s.firstTokenJointPreferred(scored, preferred, cfg.FirstTokenJoint)
++			if preferred.InstanceID != best.InstanceID {
++				strategy = tieStrategy
++			}
+ 		}
+ 	} else if serviceMode {
+ 		// ---- 服务曲线模式的选择顺序（冻结，不得颠倒）----
+@@ -3895,6 +3917,7 @@ type scoreContext struct {
+ // 打包之后两个问题一起消失：加锁次数从 4 次降到 1 次，且**没有任何路径
+ // 在锁外读 `s.cfg`**。
+ type scoreConfig struct {
++	FirstTokenJoint           FirstTokenJointConfig
+ 	Strategy                  string
+ 	TPOTSignalEvidence        bool
+ 	MaxConcurrencyPerInstance int64
+@@ -3924,6 +3947,7 @@ func (s *Scheduler) scoreConfigSnapshot() scoreConfig {
+
+ func scoreConfigFrom(c Config) scoreConfig {
+ 	return scoreConfig{
++		FirstTokenJoint:           c.FirstTokenJoint,
+ 		Strategy:                  c.Strategy,
+ 		TPOTSignalEvidence:        c.PredictionGuard.Enabled && c.PredictionGuard.WeightedTPOTMaxRatio >= 1,
+ 		MaxConcurrencyPerInstance: c.MaxConcurrencyPerInstance,
+@@ -4383,7 +4407,26 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
+ 			}
+ 		}
+ 		b.CostUnit = "ms"
++		// A first-visible sample can arrive well before the stream finishes.
++		// Completed-success EWMA and failure accounting remain independent.
++		if sig := v.Signals; sig.LiveTTFTSamples > 0 && !sig.LiveTTFTAt.Before(sig.LastSampleAt) &&
++			time.Since(sig.LiveTTFTAt) < stalenessFull {
++			b.Cost = firstTokenCost(sig.LiveTTFTMS, b.Cost, scfg.TTFTNormalizeMS)
++			b.RawTTFTMS = b.Cost
++			b.TTFTSignalValid = true
++			b.TTFTSignalAgeMS = math.Max(0, float64(time.Since(sig.LiveTTFTAt))/float64(time.Millisecond))
++		}
++		if !b.TTFTSignalValid {
++			// A median is not proof that an unobserved node can absorb a burst.
++			// Keep the existing single cold probe; normal fallback stays conservative.
++			b.Cost = math.Max(b.Cost, ttftNorm)
++		}
++		// Reservations have not started decoding either. Count them immediately
++		// so simultaneous selectors cannot all consume the same idle estimate.
++		pending := max(int64(0), inflight-v.Signals.ActiveDecode)
++		b.Cost += w.Concurrency * ttftNorm * float64(pending) / math.Max(1, scfg.QueueNormalize)
+ 		b.PredictedTTFTMS = b.Cost
++		stampRequestTPOT(&b, v, scfg.FirstTokenJoint, time.Now())
+ 	}
+ 	return b
+ }

@@ -1,0 +1,169 @@
+{
+  "status": "ROUND1_OFFLINE_COMPLETE_DIAGNOSIS_FIRST_NO_NEW_OPTIMIZATION",
+  "conclusions": [
+    "历史三个R0臂慢选1791次，其中1650次(92.13%)慢节点综合成本不高于快节点，141次处于快节点平局带；已知TTFT较慢1738次，亲和全0。主因是综合成本排序不等价于首字排序，不能归因为亲和、仅冷启动或仅随机tie。",
+    "快节点本地在途<16且queue=0不等于真实余量：C16样本远端inflight17/17，可见排队P99=115.639/75.014ms；对应P99恶化3.694%、TPOT恶化9.735%、RPS下降6.779%，禁止按此直接增派。",
+    "可复用的是90002父本上的V04可信空闲候选及其测试证据，非最早trusted-fast-capacity目录；V04只补过5具名事件，不能写58/58或整组PASS。持续C32触发率与收益未知。",
+    "按最新指令只向验证成员交付冻结基线诊断观测输入；本轮无产品补丁、参数搜索或测试启动。正式同期D/G仍0对，不宣称达标。"
+  ],
+  "evidence": [
+    {
+      "file": "workspace/routecache-origin-routing-goal-20261113-01\\runs\\routing-v12-cap16-screen-02\\recomputed\\summary.json",
+      "fields": "01-G-R0,04-G-R0,05-G-R0.route_counts/decision_coverage;06-G-WC08C16.nodes"
+    },
+    {
+      "file": "workspace/routecache-origin-routing-goal-20261113-01\\analysis\\routing06-results\\PAIRED-NATIVE.json",
+      "fields": "C500.pairs;WC08C16_SINGLE_PAIR_ONLY.pairs"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\routing-capacity-observer-891-01\\POLICY-UNIT-V03-FAILED-EXECUTION-REPORT.json",
+      "fields": "actual_events;owning_cause"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\routing-capacity-observer-891-01\\POLICY-UNIT-V04-TARGETED-EXECUTION-REPORT.json",
+      "fields": "actual_oracle;scope_boundaries;source"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-routing\\offline-recomputed.json",
+      "fields": "arms;actual_tail_decision_examples;checks"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\routing\\scheduler.go",
+      "line": 558,
+      "field_or_symbol": "type ScoreBreakdown struct"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\routing\\scheduler.go",
+      "line": 949,
+      "field_or_symbol": "type DecisionInputEvidence struct"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\routing\\scheduler.go",
+      "line": 961,
+      "field_or_symbol": "type Decision struct"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4008,
+      "field_or_symbol": "b.ConcurrencyNorm ="
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4028,
+      "field_or_symbol": "b.TTFTNorm ="
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4258,
+      "field_or_symbol": "concurrency := w.Concurrency"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4259,
+      "field_or_symbol": "ttftCost := w.EWMATTFT"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4290,
+      "field_or_symbol": "b.Contribution ="
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4383,
+      "field_or_symbol": "func decisionInputsFor"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4492,
+      "field_or_symbol": "func (s *Scheduler) pickRandomAmongTiesGuarded"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\routing-capacity-observer-891-01\\trusted-fast-idle-v04-01\\source\\internal\\routing\\trusted_fast_capacity.go",
+      "line": 90,
+      "field_or_symbol": "func trustedFastActivity"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\routing-capacity-observer-891-01\\trusted-fast-idle-v04-01\\source\\internal\\routing\\trusted_fast_capacity.go",
+      "line": 132,
+      "field_or_symbol": "if p.Queue != 0"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\routing-capacity-observer-891-01\\trusted-fast-idle-v04-01\\source\\internal\\routing\\trusted_fast_capacity.go",
+      "line": 211,
+      "field_or_symbol": "func (s *Scheduler) applyTrustedFastCapacity"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\routing-capacity-observer-891-01\\trusted-fast-idle-v04-01\\source\\internal\\routing\\trusted_fast_capacity.go",
+      "line": 283,
+      "field_or_symbol": "row.TPOTMS > original.TPOTMS"
+    }
+  ],
+  "ranked_bottlenecks": [
+    {
+      "rank": 1,
+      "name": "慢节点可见回源与加权成本选择",
+      "historical_tail_count": "R0三个臂各自P99以上51条中41条为慢节点可见回源，非41条可安全改派；全部正式超线数仍UNKNOWN。",
+      "observed": "R0慢节点选择1791/5012，1650 cost<=fast，1738 known slower; strict per-arm P99 tail contributions in offline-recomputed.json",
+      "actual_sample": {
+        "file": "workspace/routecache-origin-routing-goal-20261113-01\\runs\\routing-v12-cap16-screen-02\\05-G-R0\\gateway\\instance\\gateway.log",
+        "line": 124,
+        "native_ttft_ms": 417.225,
+        "selected": "bench-0-3",
+        "slow_cost": 0.3078079307291667,
+        "fast_cost": 0.40436094107583337,
+        "slow_concurrency_contribution": 0.11,
+        "fast_concurrency_contribution": 0.22,
+        "slow_ttft_contribution": 0.02725226666666667,
+        "fast_ttft_contribution": 0.013805277013333337,
+        "interpretation": "本次慢选的并发成本优势.11超过TTFT劣势.013447，其他主要贡献相同；这是历史同请求实际分数，非当前G0权重推断。"
+      },
+      "causality_limit": "选择含HIT后取消的投机回源；1791不等于可改派数。历史实例证明分数机制，不建立当前基线全量因果或安全改派人数。",
+      "next_observation": "同周期D阈值超线的slow origin与全部候选贡献/guard/reserve/Do关联"
+    },
+    {
+      "rank": 2,
+      "name": "容量信号时效和逻辑alias漏算风险",
+      "observed": "C16 decision queue0但实际快节点排队；同址alias必须合并物理映射",
+      "causality_limit": "旧capacity candidate只提升observed idle；现证据没有持续负载可用机会率，不允许放宽门"
+    }
+  ],
+  "next_action": {
+    "owner": "member-validation",
+    "task": "先用90002冻结基线实际诊断，按diagnosis-input.json保留原生时点、超线请求分解、原候选贡献、物理Mock阶段和未知项；结果回来后再研讨",
+    "no_new_candidate_execution": true
+  },
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\analyze_offline.py",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\offline-recomputed.json",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\diagnosis-input.json",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\result.json"
+  ],
+  "validation": {
+    "ran": "python analyze_offline.py (offline CSV quantile and count recomputation; immutable source hashes and three historical per-request decision samples)",
+    "Go_tests_build_services_HTTP_native": "NOT_RUN per coordinator",
+    "checks": {
+      "all_exported_p99_match_summary": true,
+      "request_rows": 9949,
+      "decision_rows": 9949
+    },
+    "qualification": "exported CSV recompute; not independent rerun of native raw profiler"
+  },
+  "unknowns": [
+    "Same-period D/G formal threshold and feasibility",
+    "Current baseline native tail breakdown and exact instrumentation availability",
+    "V04 opportunities/after-guard actual Do/latency improvement",
+    "V04 whole-suite/API/cmd new binary combined qualification",
+    "New freeze full runtime config/argv/env/private initial banks/physical endpoint mapping"
+  ],
+  "risk_and_gain_limit": {
+    "risk": "盲目优先快节点会把拥塞迁入快节点；门控shadow也有锁/分配/日志开销，off/shadow/enforce不可混为一臂。",
+    "service_lower_bound_ms": {
+      "fast": 184,
+      "slow": 368,
+      "conditions": "frozen short-input Mock, >=8 output work units, no prefix hit, first nonempty content endpoint; must verify actual native endpoint"
+    },
+    "direct_P99_needed_for_fast_service_floor_at_40pct_ms": 306.6666666666667,
+    "qualification": "必要条件示例：若G中足够多回源使线性P99受184ms下界约束，D_P99至少306.667ms才可能40%；非对当前未测D的结论。",
+    "fixed_trace_optimistic_bound": "见offline-recomputed.json每臂；只把现slow origin全改0，其余请求固定，非可实现收益或队列因果上限。"
+  }
+}

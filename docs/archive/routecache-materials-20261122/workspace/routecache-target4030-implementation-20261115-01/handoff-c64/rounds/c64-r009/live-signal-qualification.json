@@ -1,0 +1,142 @@
+{
+  "schema": "c64-r009-live-concurrency-qualification-v1",
+  "status": "PASS_LIVE_CONSUMED_ARITHMETIC",
+  "windows": [
+    {
+      "arm": "A",
+      "requests": 128,
+      "weight": 0.25,
+      "positive_weight_sum": 1.0,
+      "counts": {
+        "non_json_lines": 7,
+        "candidates": 512,
+        "arithmetic_checks": 512,
+        "selected_candidates": 128,
+        "nonzero_contribution": 501,
+        "clamped_at_one": 245,
+        "local_timestamp_differs_backend": 512
+      },
+      "sources": {
+        "local_ledger": 1536
+      },
+      "effective_inflight_min": 0,
+      "effective_inflight_max": 17,
+      "concurrency_scale_min": 1,
+      "concurrency_scale_max": 17,
+      "distinct_dynamic_scales": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ],
+      "configured_max_concurrency_per_instance": 0,
+      "local_source_age_max_ms": 1.509,
+      "effective_minus_gateway_snapshot_min": -1,
+      "effective_minus_gateway_snapshot_max": 2,
+      "inferred_dynamic_scale_samples": 256,
+      "independent_timestamp_examples": [
+        {
+          "local": "2026-11-16T03:34:52.2578362+08:00",
+          "backend": "2026-11-16T03:34:51.6217181+08:00"
+        },
+        {
+          "local": "2026-11-16T03:34:52.2578362+08:00",
+          "backend": "2026-11-16T03:34:51.6217181+08:00"
+        }
+      ],
+      "config_sha256": "4726b517d60b2c8e1f0758fa0023ac23cd57921572a4fd0ff4480286ff1c208e",
+      "log_sha256": "4469067f61f978804921da0f854e6755041a1b20c37b003591caa5f2cd209373"
+    },
+    {
+      "arm": "B",
+      "requests": 128,
+      "weight": 0.1,
+      "positive_weight_sum": 0.85,
+      "counts": {
+        "non_json_lines": 7,
+        "candidates": 512,
+        "arithmetic_checks": 512,
+        "selected_candidates": 128,
+        "nonzero_contribution": 501,
+        "clamped_at_one": 232,
+        "local_timestamp_differs_backend": 512
+      },
+      "sources": {
+        "local_ledger": 1536
+      },
+      "effective_inflight_min": 0,
+      "effective_inflight_max": 22,
+      "concurrency_scale_min": 1,
+      "concurrency_scale_max": 22,
+      "distinct_dynamic_scales": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        21,
+        22
+      ],
+      "configured_max_concurrency_per_instance": 0,
+      "local_source_age_max_ms": 1,
+      "effective_minus_gateway_snapshot_min": 0,
+      "effective_minus_gateway_snapshot_max": 2,
+      "inferred_dynamic_scale_samples": 269,
+      "independent_timestamp_examples": [
+        {
+          "local": "2026-11-16T03:35:03.1674547+08:00",
+          "backend": "2026-11-16T03:35:02.5364651+08:00"
+        },
+        {
+          "local": "2026-11-16T03:35:03.1674547+08:00",
+          "backend": "2026-11-16T03:35:02.5367704+08:00"
+        }
+      ],
+      "config_sha256": "6036c283f7f4e1e1029e09797d835cce1d09998d447b5e466b8ebd0679d002e1",
+      "log_sha256": "206220736786df3242a23237663a8d755a0434941b6fc89aa1081deb5ef6e80f"
+    }
+  ],
+  "started_unix": 1794771287.6328964,
+  "ended_unix": 1794771310.031255,
+  "binary_sha256": "e176c2f0d4b55d993c906fb9d713c990f90f02b4e813ce8a53889a384400e980",
+  "script_sha256": "f1e354033618cf2aa758a20adc19b9b5f3e93859ea59d391f1774737e8890922",
+  "eligibility": "Finite nonnegative gateway count plus uncommitted scheduler reservations; local_ledger capture timestamp independent of backend scrape timestamp.",
+  "normalization": "weight * clamp(effective_inflight / actual dynamic concurrency_scale,0,1); dynamic shared preselection scale lower bound1; no use of admission maximum as denominator.",
+  "limits": [
+    "Snapshot timestamp is registry capture; effective numerator rereads live InFlight plus captured reservations. The numerator and denominator are not an atomic same-instant measurement.",
+    "Local count is not backend throughput, utilization, exact remaining work or proof of improved performance.",
+    "Actual Pick only; alternate-weight ranks are not actual observations."
+  ],
+  "actual_pick_only": true,
+  "counterfactual_rank_as_actual": false,
+  "performance_windows": 0,
+  "scope": "256 bounded functional requests; isolated cache disabled in both arms only during qualification.",
+  "task_complete": false
+}

@@ -1,0 +1,731 @@
+--- a/docs/interfaces/mock-backend.md
++++ b/docs/interfaces/mock-backend.md
+@@ -309,3 +309,8 @@
+ | 2026-09-20 | 首次编写。冻结契约：18 个命令行参数及其默认值；4 条 HTTP 接口 + 5 个 `/admin` 操作；暴露的 5 个 `vllm:*` 指标名（M5 的 `VLLMAdapter` 直接依赖）；`/admin/config` 必须在返回值里暴露全部曲线相关参数；`/admin/reset` 必须同时清统计与前缀缓存，且在有在途请求时返回 409；网关侧不得为 Mock 写特例分支。 |
+
+ 2026-10-13：新增 `-http2`，默认false，开启时在原端口并行接收明文HTTP/2与HTTP/1；`/admin/status` 的 `unencrypted_http2` 记录实际开关。只改变传输协议，原queue/prefill/batching规则、逐单位sleep、每事件Flush、输出单位及诊断计时均保持。
++
++
++## 2026-11-13 私有取消生命周期计量
++
++新增默认关闭的 `--lifecycle-trace` 及 `/admin/status` 的 `lifecycle_trace` / `lifecycle_recorded` / `lifecycle_dropped`。记录请求接收、取消观测、生成停止、槽位增减和工作单位；既有 sleep、容量和响应语义保持。完整时钟域、缺样本和观测边界见 [Mock 生命周期计量](mock-lifecycle-trace.md)。仅用于私有工程功能短测，不据此声明真实 GPU 成本或正式性能达标。
+--- /dev/null
++++ b/docs/interfaces/mock-lifecycle-trace.md
+@@ -0,0 +1,46 @@
++# Mock cancellation lifecycle diagnostics
++
++This opt-in diagnostic is private to the Mock/adapter measurement patch.
++`--lifecycle-trace` defaults to false. It does not interrupt existing sleeps,
++change admission capacities, resend requests, change routing, change cache
++arbitration, or affect the configured speculative dispatch delay.
++
++The terminal JSON event `mock_request_lifecycle_v1` correlates by `request_id`.
++Its separate events are request-handler receipt, slot admission, cancellation
++**observation**, generation stop, slot decrement and terminal collection. Slot
++increment/decrement timestamps bracket the atomic operation; their returned
++counter values independently expose the instantaneous Mock inflight count.
++`generation_stopped` is recorded after the decode loop/bulk full-response wait
++stops; it does not claim that the HTTP response has reached a client.
++
++Each clock stamp includes domain, ticks and frequency. The private Windows runner
++spawns the Mock locally in the same boot, so it can compare QPC stamps from the
++test adapter and Mock when domains/frequencies match. Equal or +/- one tick has
++ambiguous event ordering. Never compare across hosts/reboots or treat the
++portable process-local fallback as a shared origin. Microsoft documents the
++cross-thread/process QPC scope and one-tick ordering limit in
++[Acquiring high-resolution time stamps](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps).
++
++Cancellation observation is the earliest recorded context callback or existing
++decode cancellation check. It is not the uninstrumented instant at which the
++gateway issued context cancellation. An adapter callback may also be scheduled
++late. Preserve this distinction even with a shared clock; missing/reversed
++observations remain unknown. The test captures the lookup-release/client-cancel
++trigger separately and retains the gateway's process-relative initiation and
++local release fields.
++
++Started and completed output work-unit counts are snapshotted under the same
++mutex as cancellation observation. Completed-after-observation units include a
++unit that started before cancellation but finished its existing sleep after it;
++they are not necessarily newly started work after cancellation. Units are Mock
++modeled work, not tokenizer output or GPU compute. Non-streaming work uses one
++existing bulk wait and only has bulk unit accounting.
++
++Logging is bounded and nonblocking. `/admin/status` reports `lifecycle_trace`,
++`lifecycle_recorded` (enqueued events) and `lifecycle_dropped`. Analyzer requirements
++include request-ID uniqueness, lifecycle/stage presence, consistent counters,
++zero reported drops and ordinary process shutdown. Missing samples are separate
++from known zero work. The optional observer is joined after generation and slot
++release, before terminal collection, so observer scheduling cannot extend the
++measured slot lifetime. Diagnostic overhead still precludes using these short
++functional measurements as performance acceptance.
+--- /dev/null
++++ b/internal/api/cancellation_lifecycle_probe_test.go
+@@ -0,0 +1,215 @@
++package api
++
++import (
++	"context"
++	"encoding/json"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/backend"
++	"maas-smart-gateway/internal/cache"
++)
++
++type cancellationProbeAdapter struct {
++	inner                             *backend.HTTPAdapter
++	endpoint                          string
++	headers                           chan struct{}
++	observed                          chan struct{}
++	calls                             atomic.Int64
++	mu                                sync.Mutex
++	start, returned, canceled, closed *backend.MockTraceStamp
++}
++
++func (a *cancellationProbeAdapter) Health(ctx context.Context, id, url string) error {
++	return a.inner.Health(ctx, id, url)
++}
++
++func (a *cancellationProbeAdapter) Do(ctx context.Context, id, _ string, body []byte, stream bool) (*backend.Response, error) {
++	a.calls.Add(1)
++	dispatchStamp := backend.MockTraceClock()
++	a.start = &dispatchStamp
++	context.AfterFunc(ctx, func() {
++		stamp := backend.MockTraceClock()
++		a.mu.Lock()
++		a.canceled = &stamp
++		a.mu.Unlock()
++		close(a.observed)
++	})
++	response, err := a.inner.Do(ctx, id, a.endpoint, body, stream)
++	returnStamp := backend.MockTraceClock()
++	a.returned = &returnStamp
++	if response != nil && response.Stream != nil {
++		response.Stream = &cancellationProbeReader{ReadCloser: response.Stream, adapter: a}
++	}
++	close(a.headers)
++	return response, err
++}
++
++type cancellationProbeReader struct {
++	io.ReadCloser
++	adapter *cancellationProbeAdapter
++}
++
++func (r *cancellationProbeReader) Close() error {
++	err := r.ReadCloser.Close()
++	stamp := backend.MockTraceClock()
++	r.adapter.mu.Lock()
++	r.adapter.closed = &stamp
++	r.adapter.mu.Unlock()
++	return err
++}
++
++func cancellationProbeWaitInflight(t *testing.T, url string) {
++	t.Helper()
++	client := &http.Client{Timeout: time.Second}
++	deadline := time.Now().Add(3 * time.Second)
++	for time.Now().Before(deadline) {
++		response, err := client.Get(url + "/admin/status")
++		if err != nil {
++			t.Fatal(err)
++		}
++		var status struct {
++			Inflight int `json:"inflight"`
++		}
++		err = json.NewDecoder(response.Body).Decode(&status)
++		response.Body.Close()
++		if err != nil {
++			t.Fatal(err)
++		}
++		if status.Inflight > 0 {
++			return
++		}
++		time.Sleep(time.Millisecond)
++	}
++	t.Fatal("no Mock slot admission observed")
++}
++
++// Runs only with the private instrumented native Mock explicitly supplied by
++// the bounded window runner. No changes to production API or adapter semantics.
++func TestCancellationLifecycleNativeProbe(t *testing.T) {
++	url := os.Getenv("RC_LIFECYCLE_MOCK_URL")
++	outputPath := os.Getenv("RC_LIFECYCLE_PROBE_OUTPUT")
++	if url == "" || outputPath == "" {
++		t.Skip("private native Mock window runner required")
++	}
++	for _, scenario := range []string{"client_disconnect_prefill", "hit_cancel_decode", "lookup_failure_fallback", "late_cleanup"} {
++		t.Run(scenario, func(t *testing.T) {
++			a := &cancellationProbeAdapter{inner: backend.NewHTTPAdapterWithTimeout(3 * time.Second), endpoint: url,
++				headers: make(chan struct{}), observed: make(chan struct{})}
++			hit := scenario != "late_cleanup"
++			configure := func(options *cache.Options) {
++				if scenario == "lookup_failure_fallback" {
++					options.Semantic.Reranker.Model = "fixture-reranker-error"
++				}
++			}
++			s, lookup, release, output := overlapFixture(t, a, true, hit, configure)
++			stagedOverlapCleanup(t, release)
++			s.cfg.Load().Cache.L3.ExecutionCore = "staged"
++			ctx, cancel := context.WithCancel(context.Background())
++			defer cancel()
++			var w *httptest.ResponseRecorder
++			var done <-chan struct{}
++			var frontendResult chan error
++			if scenario == "client_disconnect_prefill" {
++				finished := make(chan struct{})
++				front := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
++					defer close(finished)
++					s.handleChatCompletions(writer, request)
++				}))
++				t.Cleanup(front.Close)
++				body, _ := json.Marshal(map[string]any{"model": "m1", "messages": []map[string]string{{"role": "user", "content": overlapQuestion}}, "stream": true, "temperature": 0, "max_tokens": 64})
++				request, err := http.NewRequestWithContext(ctx, http.MethodPost, front.URL+"/v1/chat/completions", strings.NewReader(string(body)))
++				if err != nil {
++					t.Fatal(err)
++				}
++				request.Header.Set("Authorization", "Bearer sk-test")
++				request.Header.Set("Content-Type", "application/json")
++				frontendResult = make(chan error, 1)
++				go func() {
++					response, err := (&http.Client{Timeout: 3 * time.Second}).Do(request)
++					if response != nil {
++						io.Copy(io.Discard, response.Body)
++						response.Body.Close()
++					}
++					frontendResult <- err
++				}()
++				done = finished
++			} else {
++				w, done = overlapRequest(s, ctx)
++			}
++			overlapSignal(t, lookup)
++			var trigger *backend.MockTraceStamp
++			if scenario == "client_disconnect_prefill" {
++				cancellationProbeWaitInflight(t, url)
++				stamp := backend.MockTraceClock()
++				trigger = &stamp
++				cancel()
++			} else {
++				overlapSignal(t, a.headers)
++				stamp := backend.MockTraceClock()
++				trigger = &stamp
++				close(release)
++			}
++			overlapSignal(t, done)
++			if frontendResult != nil {
++				select {
++				case err := <-frontendResult:
++					if err == nil {
++						t.Fatal("front HTTP client did not observe disconnect cancellation")
++					}
++				case <-time.After(time.Second):
++					t.Fatal("front HTTP client leaked")
++				}
++			}
++			overlapSignal(t, a.observed)
++			row := stagedRow(t, output)
++			overlapWork(t, s, 0)
++			if a.calls.Load() != 1 || row["semantic_overlap_do_calls"] != float64(1) || row["request_execution_lookup_joined"] != true {
++				t.Fatalf("single invocation/cleanup regression: %v", row)
++			}
++			switch scenario {
++			case "client_disconnect_prefill":
++				if row["status"] != float64(statusClientClosedRequest) {
++					t.Fatalf("lost client cancellation: %v", row)
++				}
++			case "hit_cancel_decode":
++				if !strings.Contains(w.Body.String(), "cached") || row["request_execution_selected_outcome"] != "cache" {
++					t.Fatalf("lost HIT: %v", row)
++				}
++			case "lookup_failure_fallback":
++				if w.Code != 200 || row["cache_status"] != "MISS" || row["semantic_failure_open"] != true {
++					t.Fatalf("lookup failure did not fall back: %v", row)
++				}
++			case "late_cleanup":
++				if w.Code != 200 || !strings.Contains(w.Body.String(), "[DONE]") || row["request_execution_selected_outcome"] != "upstream" {
++					t.Fatalf("late cleanup broke completed upstream: %v", row)
++				}
++			}
++			a.mu.Lock()
++			if a.start == nil || a.returned == nil || a.start == a.returned || a.start.Ticks >= a.returned.Ticks {
++				a.mu.Unlock()
++				t.Fatal("adapter dispatch/return stamps lost their independent values")
++			}
++			record := map[string]any{"scenario": scenario, "gateway_request_id": row["request_id"], "trigger": trigger,
++				"do_start": a.start, "do_return": a.returned, "adapter_cancel_observed": a.canceled,
++				"reader_close_return": a.closed, "gateway": row, "business_do_calls": a.calls.Load()}
++			a.mu.Unlock()
++			file, err := os.OpenFile(outputPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
++			if err != nil {
++				t.Fatal(err)
++			}
++			err = json.NewEncoder(file).Encode(record)
++			file.Close()
++			if err != nil {
++				t.Fatal(err)
++			}
++		})
++	}
++}
+--- /dev/null
++++ b/internal/backend/mock_trace_clock.go
+@@ -0,0 +1,11 @@
++package backend
++
++// MockTraceStamp is diagnostic only. Compare stamps across processes only when
++// the runner proves the same host/boot and both domain and frequency match.
++type MockTraceStamp struct {
++	Domain    string `json:"domain"`
++	Frequency int64  `json:"frequency"`
++	Ticks     int64  `json:"ticks"`
++}
++
++func MockTraceClock() MockTraceStamp { return mockTraceClock() }
+--- /dev/null
++++ b/internal/backend/mock_trace_clock_other.go
+@@ -0,0 +1,15 @@
++//go:build !windows
++
++package backend
++
++import (
++	"os"
++	"strconv"
++	"time"
++)
++
++var mockClockFallbackStart = time.Now()
++
++func mockTraceClock() MockTraceStamp {
++	return MockTraceStamp{"process-local/" + strconv.Itoa(os.Getpid()), 1e9, time.Since(mockClockFallbackStart).Nanoseconds()}
++}
+--- /dev/null
++++ b/internal/backend/mock_trace_clock_windows.go
+@@ -0,0 +1,38 @@
++//go:build windows
++
++package backend
++
++import (
++	"os"
++	"strconv"
++	"sync"
++	"syscall"
++	"time"
++	"unsafe"
++)
++
++var mockClockOnce sync.Once
++var mockClockFrequency int64
++var mockClockDomain string
++var mockQPC = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryPerformanceCounter")
++var mockClockFallbackStart = time.Now()
++
++func mockTraceClock() MockTraceStamp {
++	mockClockOnce.Do(func() {
++		proc := syscall.NewLazyDLL("kernel32.dll").NewProc("QueryPerformanceFrequency")
++		ok, _, _ := proc.Call(uintptr(unsafe.Pointer(&mockClockFrequency)))
++		if ok == 0 {
++			mockClockFrequency = 0
++		}
++		host, _ := os.Hostname()
++		mockClockDomain = "windows-qpc/" + host
++	})
++	var ticks int64
++	if mockClockFrequency > 0 {
++		ok, _, _ := mockQPC.Call(uintptr(unsafe.Pointer(&ticks)))
++		if ok != 0 {
++			return MockTraceStamp{mockClockDomain, mockClockFrequency, ticks}
++		}
++	}
++	return MockTraceStamp{"process-local/" + strconv.Itoa(os.Getpid()), 1e9, time.Since(mockClockFallbackStart).Nanoseconds()}
++}
+--- /dev/null
++++ b/services/mock-backend/lifecycle_trace.go
+@@ -0,0 +1,178 @@
++package main
++
++import (
++	"context"
++	"encoding/json"
++	"log"
++	"sync"
++
++	"maas-smart-gateway/internal/backend"
++)
++
++type mockLifecycleRecord struct {
++	Event                  string                  `json:"event"`
++	RequestID              string                  `json:"request_id"`
++	BackendID              string                  `json:"backend_id"`
++	Arrived                backend.MockTraceStamp  `json:"arrived"`
++	SlotAcquired           *backend.MockTraceStamp `json:"slot_acquired"`
++	SlotAcquireBefore      *backend.MockTraceStamp `json:"slot_acquire_before"`
++	SlotAcquireInflight    int64                   `json:"slot_acquire_inflight"`
++	CancelObserved         *backend.MockTraceStamp `json:"cancel_observed"`
++	CancelSource           string                  `json:"cancel_source,omitempty"`
++	GenerationStopped      *backend.MockTraceStamp `json:"generation_stopped"`
++	SlotReleased           *backend.MockTraceStamp `json:"slot_released"`
++	SlotReleaseBefore      *backend.MockTraceStamp `json:"slot_release_before"`
++	SlotReleaseInflight    int64                   `json:"slot_release_inflight"`
++	HandlerFinished        backend.MockTraceStamp  `json:"handler_finished"`
++	StartedUnits           int                     `json:"started_units"`
++	CompletedUnits         int                     `json:"completed_units"`
++	StartedUnitsAtCancel   *int                    `json:"started_units_at_cancel"`
++	CompletedUnitsAtCancel *int                    `json:"completed_units_at_cancel"`
++	WorkUnit               string                  `json:"work_unit"`
++}
++
++type mockLifecycle struct {
++	mu           sync.Mutex
++	ctx          context.Context
++	r            mockLifecycleRecord
++	stopObserver func() bool
++	observerDone chan struct{}
++	engine       *Engine
++}
++
++var lifecycleLogCh chan mockLifecycleRecord
++var lifecycleLogOnce sync.Once
++
++func initLifecycleLog() {
++	lifecycleLogOnce.Do(func() {
++		lifecycleLogCh = make(chan mockLifecycleRecord, 4096)
++		go func() {
++			for r := range lifecycleLogCh {
++				if b, err := json.Marshal(r); err == nil {
++					log.Print(string(b))
++				}
++			}
++		}()
++	})
++}
++
++func (e *Engine) newLifecycle(ctx context.Context, id string) *mockLifecycle {
++	if !e.lifecycleTrace {
++		return nil
++	}
++	initLifecycleLog()
++	l := &mockLifecycle{ctx: ctx, engine: e, observerDone: make(chan struct{}), r: mockLifecycleRecord{
++		Event: "mock_request_lifecycle_v1", RequestID: id, BackendID: e.nodeID,
++		Arrived: backend.MockTraceClock(), WorkUnit: "mock_output_work_unit"}}
++	l.stopObserver = context.AfterFunc(ctx, func() {
++		defer close(l.observerDone)
++		l.observeCancel("context_callback")
++	})
++	return l
++}
++
++func (l *mockLifecycle) observeCancel(source string) {
++	if l == nil {
++		return
++	}
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if l.r.CancelObserved != nil {
++		return
++	}
++	stamp := backend.MockTraceClock()
++	started, completed := l.r.StartedUnits, l.r.CompletedUnits
++	l.r.CancelObserved, l.r.CancelSource = &stamp, source
++	l.r.StartedUnitsAtCancel, l.r.CompletedUnitsAtCancel = &started, &completed
++}
++
++func (l *mockLifecycle) beforeAcquire() {
++	if l == nil {
++		return
++	}
++	stamp := backend.MockTraceClock()
++	l.r.SlotAcquireBefore = &stamp
++}
++
++func (l *mockLifecycle) acquire(inflight int64) {
++	if l == nil {
++		return
++	}
++	stamp := backend.MockTraceClock()
++	l.r.SlotAcquired = &stamp // Handler-only; callback never reads this field.
++	l.r.SlotAcquireInflight = inflight
++}
++
++func (l *mockLifecycle) beforeRelease() {
++	if l == nil {
++		return
++	}
++	stamp := backend.MockTraceClock()
++	l.r.SlotReleaseBefore = &stamp
++}
++
++func (l *mockLifecycle) release(inflight int64) {
++	if l == nil {
++		return
++	}
++	stamp := backend.MockTraceClock()
++	l.r.SlotReleased = &stamp
++	l.r.SlotReleaseInflight = inflight
++}
++
++func (l *mockLifecycle) startUnits(n int) {
++	if l == nil {
++		return
++	}
++	l.mu.Lock()
++	l.r.StartedUnits += n
++	l.mu.Unlock()
++}
++
++func (l *mockLifecycle) completeUnits(n int) {
++	if l == nil {
++		return
++	}
++	l.mu.Lock()
++	l.r.CompletedUnits += n
++	l.mu.Unlock()
++}
++
++func (l *mockLifecycle) stopped() {
++	if l == nil {
++		return
++	}
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if l.r.GenerationStopped == nil {
++		stamp := backend.MockTraceClock()
++		l.r.GenerationStopped = &stamp
++	}
++}
++
++func (l *mockLifecycle) finishRecord() mockLifecycleRecord {
++	l.stopped()
++	if l.ctx.Err() != nil {
++		l.observeCancel("terminal_context_check")
++	}
++	// Observer join happens after generation and slot release; it cannot extend
++	// either measured lifetime. It prevents callback races and false zero units.
++	if !l.stopObserver() {
++		<-l.observerDone
++	}
++	l.r.HandlerFinished = backend.MockTraceClock()
++	return l.r
++}
++
++func (l *mockLifecycle) finish() {
++	if l == nil {
++		return
++	}
++	record := l.finishRecord()
++	select {
++	case lifecycleLogCh <- record:
++		l.engine.lifecycleRecorded.Add(1)
++	default:
++		l.engine.lifecycleDropped.Add(1)
++	}
++}
+--- /dev/null
++++ b/services/mock-backend/lifecycle_trace_test.go
+@@ -0,0 +1,65 @@
++package main
++
++import (
++	"context"
++	"testing"
++
++	"maas-smart-gateway/internal/backend"
++)
++
++func TestMockLifecycleTraceDefaultOffAndNilSafe(t *testing.T) {
++	e := testEngine()
++	l := e.newLifecycle(context.Background(), "off")
++	if l != nil {
++		t.Fatal("trace must default off")
++	}
++	l.acquire(1)
++	l.startUnits(1)
++	l.completeUnits(1)
++	l.stopped()
++	l.release(0)
++	l.finish()
++	if e.lifecycleRecorded.Load() != 0 || e.lifecycleDropped.Load() != 0 {
++		t.Fatal("disabled trace emitted work")
++	}
++}
++
++func TestMockLifecycleTraceCountsInProgressUnitSeparately(t *testing.T) {
++	e := testEngine()
++	e.lifecycleTrace = true
++	ctx, cancel := context.WithCancel(context.Background())
++	l := e.newLifecycle(ctx, "unit")
++	l.acquire(1)
++	l.startUnits(1)
++	cancel()
++	<-l.observerDone
++	l.completeUnits(1)
++	l.stopped()
++	l.release(0)
++	l.finishRecord()
++	if l.r.CancelObserved == nil || *l.r.StartedUnitsAtCancel != 1 || *l.r.CompletedUnitsAtCancel != 0 || l.r.CompletedUnits != 1 {
++		t.Fatalf("in-progress unit mislabeled: %+v", l.r)
++	}
++	if l.r.SlotReleased.Ticks < l.r.GenerationStopped.Ticks || l.r.GenerationStopped.Ticks < l.r.CancelObserved.Ticks {
++		t.Fatal("lifecycle ordering invalid")
++	}
++}
++
++func TestMockLifecycleTraceCompletionDoesNotInventCancellation(t *testing.T) {
++	e := testEngine()
++	e.lifecycleTrace = true
++	l := e.newLifecycle(context.Background(), "complete")
++	l.acquire(1)
++	l.startUnits(2)
++	l.completeUnits(2)
++	l.stopped()
++	l.release(0)
++	l.finishRecord()
++	if l.r.CancelObserved != nil || l.r.StartedUnitsAtCancel != nil {
++		t.Fatal("terminal success fabricated cancellation")
++	}
++	a, b := l.r.Arrived, backend.MockTraceClock()
++	if a.Frequency <= 0 || a.Domain != b.Domain || b.Ticks < a.Ticks {
++		t.Fatal("invalid diagnostic clock")
++	}
++}
+--- a/services/mock-backend/main.go
++++ b/services/mock-backend/main.go
+@@ -58,6 +58,9 @@
+ 	nodeID                   string
+ 	diagnosticTimings        bool
+ 	stageTimingHeader        bool
++	lifecycleTrace           bool
++	lifecycleRecorded        atomic.Int64
++	lifecycleDropped         atomic.Int64
+ 	deterministicRequestSeed bool
+ 	unavailableRate          float64
+
+@@ -339,6 +342,7 @@
+ // requestStageLog uses durations relative to Mock receipt so its values share
+ // one process-local monotonic clock. It intentionally contains no request body.
+ type requestStageLog struct {
++	lifecycle               *mockLifecycle
+ 	Event                   string  `json:"event"`
+ 	RequestID               string  `json:"request_id,omitempty"`
+ 	BackendID               string  `json:"backend_id"`
+@@ -530,6 +534,8 @@
+
+ func (e *Engine) handleChat(w http.ResponseWriter, r *http.Request) {
+ 	requestStarted := time.Now()
++	lifecycle := e.newLifecycle(r.Context(), r.Header.Get("X-Request-Id"))
++	defer lifecycle.finish()
+ 	if r.Method != http.MethodPost {
+ 		writeJSONError(w, http.StatusMethodNotAllowed, "仅支持 POST")
+ 		return
+@@ -585,7 +591,11 @@
+ 		w.Header().Set("X-Request-Id", requestID)
+ 	}
+
++	if lifecycle != nil {
++		lifecycle.r.RequestID = requestID
++	}
+ 	stage := requestStageLog{
++		lifecycle: lifecycle,
+ 		RequestID: requestID, BackendID: e.nodeID,
+ 		Stream: req.Stream, Status: "in_progress", FirstContentElapsedMS: -1,
+ 		QueueThreshold: cfg.queueThreshold, QueueSlopeMS: float64(e.queueSlope.Microseconds()) / 1000,
+@@ -639,8 +649,15 @@
+ 	//     真实引擎在 KV 缓存耗尽时会拒绝新请求。若 Mock 永远接受，
+ 	//     压测就会看到"延迟无限增长但永不失败"这种现实中不存在的形态，
+ 	//     并让上游的熔断逻辑失去触发条件。
++	lifecycle.beforeAcquire()
+ 	inflight := e.inflight.Add(1)
+-	defer e.inflight.Add(-1)
++	lifecycle.acquire(inflight)
++	defer func() {
++		lifecycle.stopped()
++		lifecycle.beforeRelease()
++		remaining := e.inflight.Add(-1)
++		lifecycle.release(remaining)
++	}()
+
+ 	if e.maxInflight > 0 && inflight > int64(e.maxInflight) {
+ 		stage.Status = "capacity_rejected"
+@@ -730,7 +747,10 @@
+ 	// 生成阶段耗时。
+ 	cfg := e.runtimeConfig()
+ 	decodeStarted := time.Now()
++	stage.lifecycle.startUnits(completionTokens)
+ 	time.Sleep(time.Duration(completionTokens) * cfg.tpot)
++	stage.lifecycle.completeUnits(completionTokens)
++	stage.lifecycle.stopped()
+ 	decodeWallMS := float64(time.Since(decodeStarted).Microseconds()) / 1000
+
+ 	finish := "stop"
+@@ -781,6 +801,7 @@
+ // 关键点：每个 chunk 写完后必须 Flush，否则网关测到的 TTFT 会是整个
+ // 生成过程的时长，压测数据会完全失真。
+ func (e *Engine) streamResponse(w http.ResponseWriter, r *http.Request, req *chatRequest, promptTokens, completionTokens int, requestStarted time.Time, stage *requestStageLog) {
++	defer stage.lifecycle.stopped()
+ 	flusher, ok := w.(http.Flusher)
+ 	if !ok {
+ 		writeJSONError(w, http.StatusInternalServerError, "服务器不支持流式")
+@@ -826,9 +847,11 @@
+ 		select {
+ 		case <-r.Context().Done():
+ 			// Stop generation promptly when the client disconnects.
++			stage.lifecycle.observeCancel("decode_gate")
+ 			return false
+ 		default:
+ 		}
++		stage.lifecycle.startUnits(1)
+ 		stage.OutputWorkUnits++
+ 		if stage.DecodeStartElapsedMS == 0 {
+ 			stage.DecodeStartElapsedMS = elapsedMS(requestStarted)
+@@ -838,6 +861,7 @@
+ 			time.Sleep(d)
+ 			stage.DecodeSleepSumMS += float64(time.Since(stepStarted).Microseconds()) / 1000
+ 		}
++		stage.lifecycle.completeUnits(1)
+ 		return true
+ 	}, func(content string) bool {
+ 		if stage.FirstContentElapsedMS < 0 {
+@@ -846,6 +870,7 @@
+ 		return send(choice{Index: 0, Delta: &chatMessage{Content: content}})
+ 	})
+ 	stage.DecodeWallMS = elapsedMS(requestStarted) - stage.DecodeStartElapsedMS
++	stage.lifecycle.stopped()
+ 	if !generated {
+ 		// A canceled or failed generation is not a completed response. In
+ 		// particular, do not append usage/[DONE] that could make the gateway
+@@ -1113,6 +1138,9 @@
+ 			"deterministic_request_profile": e.requestRandomProfile(),
+ 			"down":                          e.down.Load(),
+ 			"inflight":                      e.inflight.Load(),
++			"lifecycle_trace":               e.lifecycleTrace,
++			"lifecycle_recorded":            e.lifecycleRecorded.Load(),
++			"lifecycle_dropped":             e.lifecycleDropped.Load(),
+ 			// 排队数与 decode 批次待产出 Token：与 /metrics 上的
+ 			// vllm:num_requests_waiting / vllm:num_decoding_tokens 同源，
+ 			// 便于把"网关采到的值"与"后端真实状态"直接对照。
+@@ -1308,6 +1336,7 @@
+ 		unencryptedHTTP2   = flag.Bool("http2", false, "accept unencrypted HTTP/2 alongside HTTP/1")
+ 		http2MaxStreams    = flag.Int("http2-max-streams", 0, "maximum concurrent streams per HTTP/2 connection; 0 uses the Go default")
+ 		stageTimingHeader  = flag.Bool("stage-timing-header", false, "在响应头提供 queue/prefill 实测阶段耗时，用于后续路由校准（默认关闭）")
++		lifecycleTrace     = flag.Bool("lifecycle-trace", false, "仅诊断：记录取消观测、生成停止、槽位释放及工作单位（默认关闭）")
+ 	)
+ 	flag.Parse()
+ 	if *showVersion {
+@@ -1343,6 +1372,7 @@
+ 	}
+ 	e.diagnosticTimings = *diagnosticTimings
+ 	e.stageTimingHeader = *stageTimingHeader
++	e.lifecycleTrace = *lifecycleTrace
+ 	e.kvPoolTokens = *kvPoolTokens
+ 	e.kvTokensPerRequest = *kvTokensPerRequest
+ 	if e.baseLatency, err = durationMilliseconds(strconv.Itoa(*baseLatencyMs)); err != nil {

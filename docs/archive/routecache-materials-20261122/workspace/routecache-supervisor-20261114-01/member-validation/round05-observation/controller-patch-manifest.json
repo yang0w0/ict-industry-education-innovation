@@ -1,0 +1,65 @@
+{
+  "changes": [
+    {
+      "old": "MODEL='RedHatAI/Qwen3.8-27B-INT4';START=",
+      "new": "RUNTIME_ROOT=None;GATEWAY_BINARY=None;DISPATCH_SECONDS=10\nMODEL='RedHatAI/Qwen3.8-27B-INT4';START=",
+      "matches": 1
+    },
+    {
+      "old": "    budget(240);a=R/name;a.mkdir();h.ROOT=a;h.WALL_END=END;h.PORTS=PORTS;h.children=[]",
+      "new": "    assert RUNTIME_ROOT is not None and GATEWAY_BINARY is not None,'pending handoff and native grant'\n    runtime=RUNTIME_ROOT/name;runtime.mkdir(parents=True);(runtime/'temp').mkdir()\n    budget(240);a=R/name;a.mkdir();h.ROOT=a;h.WALL_END=END;h.PORTS=PORTS;h.children=[]\n    h.RUNTIME_TEMP=str(runtime/'temp')",
+      "matches": 1
+    },
+    {
+      "old": "for x in ('logs','raw','runtime/temp'):",
+      "new": "for x in ('logs','raw'):",
+      "matches": 1
+    },
+    {
+      "old": "str(a/'runtime/temp')",
+      "new": "str(runtime/'temp')",
+      "matches": 2
+    },
+    {
+      "old": "st=a/'qdrant/storage';shutil.copytree(source,st)",
+      "new": "st=runtime/'qdrant/storage';shutil.copytree(source,st)",
+      "matches": 1
+    },
+    {
+      "old": "h.save('bank-binding.json',dict(source=str(source)",
+      "new": "h.save('bank-binding.json',dict(runtime_storage=str(st),source=str(source)",
+      "matches": 1
+    },
+    {
+      "old": "str(a/'qdrant'/v)",
+      "new": "str(runtime/'qdrant'/v)",
+      "matches": 1
+    },
+    {
+      "old": "[str(AS/'bin/gateway.exe'),'-config',str(a/'G0.json')",
+      "new": "[str(GATEWAY_BINARY),'-config',str(a/'G0.json')",
+      "matches": 1
+    },
+    {
+      "old": "st=a/'qdrant/storage';after=",
+      "new": "st=Path(read(a/'bank-binding.json')['runtime_storage']);after=",
+      "matches": 1
+    },
+    {
+      "old": "deadline=time.monotonic()+60",
+      "new": "deadline=time.monotonic()+DISPATCH_SECONDS",
+      "matches": 1
+    },
+    {
+      "change": "Removed inherited old diagnostic run/prepare CLI; library only. Prepared controller accepts prepare only until actual handoff and grant."
+    }
+  ],
+  "sha256": {
+    "base.py": "e0500e09111242234fac318b144a74baf22b2419782247d7a77a8d3e43562e70",
+    "helper.py": "242f8cc26d38a705942752803418d18d4e6f76501e5122b7afdb86b6b73628fd",
+    "owned_native.py": "1fb2ea2862d9b48395c2c56cecbab212c9e4d8e16e1da37676862e738e55a5b1",
+    "console_control_v5.py": "ce912c5fcb2149e65df546f9261d0b6f8835b0c48c8a0a4fe09bbe313e2e3d56",
+    "mock_judge.py": "e0178aa7f05f1269545c1fdb4bf5a67c74ed3f9f54b8385ec880e9f728309a14",
+    "sample_resources.py": "2aecf1e94d5a42c6c48cf837612e7febc842a122857266aa28a3be253754bbc8"
+  }
+}

@@ -1,0 +1,787 @@
+{
+  "schema": "finite18_B_same_request_bottleneck_analysis_v1",
+  "created_unix_ns": 1793502081179209700,
+  "status": "valid_old_candidate_L1_60s_screen_analysis_not_formal600_acceptance",
+  "inputs": {
+    "O_projection": {
+      "path": "b\\18-o-projection.json",
+      "bytes": 1748342,
+      "sha256": "7c7840de196e55c58a32365e5ba99800d844dd769a2f230368eea01b14dda205"
+    },
+    "D_projection": {
+      "path": "b\\18-d-projection.json",
+      "bytes": 910456,
+      "sha256": "8c644daebcb7a6319ea0457d6e9bd3babd56c2a4afcea2fd54dd6d29188699b8"
+    },
+    "O_independent_audit": {
+      "path": "batches\\f1-l1-cap-02-r1-o\\independent-review.json",
+      "bytes": 23300,
+      "sha256": "5f91ee1874f3709986c44885cc80ba5e1e9013bb38d14b70fa1d32d2b0d3d0cc"
+    },
+    "D_independent_audit": {
+      "path": "batches\\f1-l1-cap-02-r1-d\\independent-review.json",
+      "bytes": 22423,
+      "sha256": "c9c652535809c38ac3abc9096966fc4f573d7fce37fc224ba77821c150cbc36e"
+    },
+    "old12_small_summary": {
+      "path": "b\\full-range-bottleneck-readiness.json",
+      "bytes": 46301,
+      "sha256": "4992f2e89f454a2216aa471b437dc94b459f5c28b151524788542ec110b2b946"
+    },
+    "clock_correction": {
+      "path": "b\\same-request-clock-domain-correction.json",
+      "bytes": 943,
+      "sha256": "0a94906f98c7af74d2ce3fb5ba824b80e72bc06c177f7ed1a3f82ff098dfda9e"
+    }
+  },
+  "denominators": {
+    "all_business_each": 1148,
+    "formal_each": 1080,
+    "formal_NEW_each": 540,
+    "complete_success_each": 1148,
+    "failures_each": 0,
+    "undispatched_each": 0,
+    "formal_request_body_SHA_matches": 1080,
+    "per_request_actual_NEW_unit_count_matches": 14,
+    "no_equal_per_request_length_claim": true
+  },
+  "primary_DO_screen_observations": {
+    "D_TTFT_P99_ms": 1199.2263,
+    "O_TTFT_P99_ms": 248.965,
+    "TTFT_reduction_percent": 79.23953135450749,
+    "D_NEW_P99_ms_per_workunit": 29.97955569620253,
+    "O_NEW_P99_ms_per_workunit": 10.779555128205129,
+    "NEW_reduction_percent": 64.04364615193226,
+    "scope": "Ratios report the preregistered endpoint metric only; not subtraction or module causality; 60s screen not3x600s."
+  },
+  "capacity": {
+    "D": {
+      "passed": false,
+      "gates": {
+        "NEW_complete": true,
+        "NEW_window": true,
+        "TTFT": true,
+        "all_planned_complete_success": true,
+        "generator_arrival_precision": true,
+        "no_sustained_backlog": false
+      },
+      "backlog": {
+        "evaluated": true,
+        "last20_minus_first20": 7.549999999999997,
+        "mean_difference_limit": 2,
+        "outstanding_at_each_second": [
+          12,
+          14,
+          14,
+          13,
+          17,
+          19,
+          20,
+          21,
+          20,
+          19,
+          19,
+          24,
+          27,
+          29,
+          31,
+          33,
+          35,
+          35,
+          40,
+          45,
+          42,
+          46,
+          46,
+          45,
+          49,
+          45,
+          44,
+          40,
+          42,
+          45,
+          42,
+          46,
+          46,
+          46,
+          46,
+          47,
+          47,
+          45,
+          45,
+          52,
+          47,
+          48,
+          39,
+          47,
+          43,
+          48,
+          47,
+          49,
+          44,
+          48,
+          49,
+          43,
+          47,
+          50,
+          43,
+          42,
+          42,
+          44,
+          47,
+          46
+        ],
+        "passed": false,
+        "slope_limit": 0.5,
+        "slope_requests_per_second": 0.2961344537815126
+      }
+    },
+    "O": {
+      "passed": true,
+      "gates": {
+        "NEW_complete": true,
+        "NEW_window": true,
+        "TTFT": true,
+        "all_planned_complete_success": true,
+        "generator_arrival_precision": true,
+        "no_sustained_backlog": true
+      },
+      "backlog": {
+        "evaluated": true,
+        "last20_minus_first20": 0.09999999999999964,
+        "mean_difference_limit": 2,
+        "outstanding_at_each_second": [
+          7,
+          6,
+          3,
+          7,
+          5,
+          9,
+          5,
+          5,
+          5,
+          8,
+          8,
+          8,
+          7,
+          9,
+          13,
+          7,
+          5,
+          7,
+          9,
+          7,
+          7,
+          6,
+          2,
+          9,
+          9,
+          6,
+          9,
+          6,
+          8,
+          6,
+          9,
+          6,
+          7,
+          5,
+          6,
+          11,
+          10,
+          7,
+          6,
+          7,
+          8,
+          6,
+          7,
+          7,
+          6,
+          11,
+          8,
+          9,
+          10,
+          10,
+          9,
+          6,
+          5,
+          8,
+          4,
+          9,
+          8,
+          7,
+          6,
+          6
+        ],
+        "passed": true,
+        "slope_limit": 0.5,
+        "slope_requests_per_second": -0.006914765906362545
+      }
+    },
+    "interpretation": "D fails only the registered last20-minus-first20 outstanding-request mean difference7.55>2; OLS slope0.296134<0.5 passes. Full success and timing thresholds pass; do not relabel the unstable D capacity cell as stable."
+  },
+  "actual_formal_O": {
+    "native_L3_HIT": 341,
+    "physical_NEW": 540,
+    "physical_REPEAT_MISS": 199,
+    "all_physical": 739,
+    "D_physical": 1080,
+    "avoidance_fraction": 0.31574074074074077,
+    "hit_no_NEW_generation_metric": true
+  },
+  "O_NEW_same_request_domains": {
+    "n": 540,
+    "Gateway_own_clock": {
+      "semantic_query_ms": {
+        "n": 540,
+        "min": 0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 1,
+        "max": 57
+      },
+      "queue_wait_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "gateway_dispatch_started_elapsed_ms": {
+        "n": 540,
+        "min": 0,
+        "p50": 0.503,
+        "p95": 0.601,
+        "p99": 1.508,
+        "max": 57.263
+      },
+      "first_visible_ttft_ns": {
+        "n": 540,
+        "min": 185891200,
+        "p50": 195250600,
+        "p95": 216137200,
+        "p99": 221679400,
+        "max": 243647400
+      }
+    },
+    "Mock_own_clock": {
+      "queue_rule_ms": {
+        "n": 540,
+        "min": 0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0
+      },
+      "queue_wall_ms": {
+        "n": 540,
+        "min": 0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0
+      },
+      "prefill_rule_ms": {
+        "n": 540,
+        "min": 120,
+        "p50": 120,
+        "p95": 120,
+        "p99": 120,
+        "max": 120
+      },
+      "prefill_wall_ms": {
+        "n": 540,
+        "min": 120.01,
+        "p50": 120.361,
+        "p95": 120.763,
+        "p99": 123.191,
+        "max": 126.982
+      },
+      "first_content_elapsed_ms": {
+        "n": 540,
+        "min": 185.432,
+        "p50": 194.644,
+        "p95": 214.376,
+        "p99": 221.175,
+        "max": 226.442
+      },
+      "decode_wall_ms": {
+        "n": 540,
+        "min": 165.265,
+        "p50": 469.76399999999995,
+        "p95": 769.4639999999999,
+        "p99": 886.996,
+        "max": 950.4540000000001
+      },
+      "decode_sleep_sum_ms": {
+        "n": 540,
+        "min": 165.258,
+        "p50": 469.7390000000001,
+        "p95": 769.425,
+        "p99": 886.9639999999998,
+        "max": 950.4209999999997
+      }
+    },
+    "Mock_decode_wall_ms_per_actual_unit": {
+      "n": 540,
+      "min": 8.222891891891893,
+      "p50": 9.314489795918368,
+      "p95": 11.613047619047618,
+      "p99": 12.266615384615385,
+      "max": 12.87221212121212
+    },
+    "final_L3_reasons": {
+      "negation_conflict": 2,
+      "missing_slot": 4,
+      "target_mismatch": 1,
+      "low_score": 1,
+      "slot_conflict": 532
+    }
+  },
+  "O_REPEAT_MISS_same_request_domains": {
+    "n": 199,
+    "Gateway_own_clock": {
+      "semantic_query_ms": {
+        "n": 199,
+        "min": 20,
+        "p50": 25,
+        "p95": 32,
+        "p99": 57,
+        "max": 60
+      },
+      "queue_wait_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "gateway_dispatch_started_elapsed_ms": {
+        "n": 199,
+        "min": 20.489,
+        "p50": 25.798,
+        "p95": 32.736,
+        "p99": 57.371,
+        "max": 61.381
+      },
+      "first_visible_ttft_ns": {
+        "n": 199,
+        "min": 209730000,
+        "p50": 225060800,
+        "p95": 248029300,
+        "p99": 255593100,
+        "max": 278726400
+      }
+    },
+    "Mock_own_clock": {
+      "queue_rule_ms": {
+        "n": 199,
+        "min": 0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0
+      },
+      "queue_wall_ms": {
+        "n": 199,
+        "min": 0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0
+      },
+      "prefill_rule_ms": {
+        "n": 199,
+        "min": 120,
+        "p50": 120,
+        "p95": 120,
+        "p99": 120,
+        "max": 120
+      },
+      "prefill_wall_ms": {
+        "n": 199,
+        "min": 120.006,
+        "p50": 120.367,
+        "p95": 120.824,
+        "p99": 123.247,
+        "max": 123.259
+      },
+      "first_content_elapsed_ms": {
+        "n": 199,
+        "min": 186.097,
+        "p50": 198.217,
+        "p95": 218.372,
+        "p99": 226.8,
+        "max": 227.143
+      },
+      "decode_wall_ms": {
+        "n": 199,
+        "min": 176.433,
+        "p50": 501.062,
+        "p95": 822.4549999999999,
+        "p99": 917.2270000000001,
+        "max": 933.1659999999999
+      },
+      "decode_sleep_sum_ms": {
+        "n": 199,
+        "min": 176.423,
+        "p50": 501.0389999999999,
+        "p95": 822.4220000000004,
+        "p99": 917.1890000000003,
+        "max": 933.1339999999999
+      }
+    },
+    "Mock_decode_wall_ms_per_actual_unit": {
+      "n": 199,
+      "min": 8.22821875,
+      "p50": 9.790500000000002,
+      "p95": 11.97605172413793,
+      "p99": 12.384722222222221,
+      "max": 12.462195121951218
+    },
+    "final_L3_reasons": {
+      "low_margin": 199
+    }
+  },
+  "O_HIT_own_gateway_domain": {
+    "n": 341,
+    "Gateway_own_clock": {
+      "semantic_query_ms": {
+        "n": 341,
+        "min": 15,
+        "p50": 30,
+        "p95": 33,
+        "p99": 37,
+        "max": 53
+      },
+      "queue_wait_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "gateway_dispatch_started_elapsed_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "first_visible_ttft_ns": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      }
+    },
+    "Mock_own_clock": {
+      "queue_rule_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "queue_wall_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "prefill_rule_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "prefill_wall_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "first_content_elapsed_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "decode_wall_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "decode_sleep_sum_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      }
+    },
+    "Mock_decode_wall_ms_per_actual_unit": {
+      "n": 0,
+      "min": null,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "max": null
+    },
+    "final_L3_reasons": {
+      "accepted": 341
+    }
+  },
+  "D_NEW_own_Mock_raw_diagnostic": {
+    "n": 540,
+    "Gateway_own_clock": {
+      "semantic_query_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "queue_wait_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "gateway_dispatch_started_elapsed_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "first_visible_ttft_ns": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      }
+    },
+    "Mock_own_clock": {
+      "queue_rule_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "queue_wall_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "prefill_rule_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "prefill_wall_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "first_content_elapsed_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "decode_wall_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "decode_sleep_sum_ms": {
+        "n": 0,
+        "min": null,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      }
+    },
+    "Mock_decode_wall_ms_per_actual_unit": {
+      "n": 540,
+      "min": 8.915625,
+      "p50": 32.54082142857143,
+      "p95": 33.17524,
+      "p99": 33.39418181818181,
+      "max": 33.961999999999996
+    },
+    "final_L3_reasons": {}
+  },
+  "O_Mock_decode_sleep_to_decode_wall_ratio": {
+    "n": 739,
+    "min": 0.9915443105894983,
+    "p50": 0.9999523115874177,
+    "p95": 0.9999632577921986,
+    "p99": 0.9999676610882042,
+    "max": 0.9999737728730812
+  },
+  "concurrency": {
+    "D_client_HTTP_time_weighted": {
+      "definition": "HTTP-start to terminal; time weighted within formal arrival window",
+      "duration_ns_by_inflight": {
+        "0": 3700500,
+        "1": 51683400,
+        "2": 55847700,
+        "3": 54887100,
+        "4": 55980100,
+        "5": 55344700,
+        "6": 55999800,
+        "7": 57721600,
+        "8": 189499800,
+        "9": 85783300,
+        "10": 217731100,
+        "11": 334164600,
+        "12": 203900600,
+        "13": 351899100,
+        "14": 883884000,
+        "15": 861637100,
+        "16": 660639700,
+        "17": 760474600,
+        "18": 651033400,
+        "19": 869104400,
+        "20": 1516718900,
+        "21": 2331036600,
+        "22": 1049069800,
+        "23": 546376300,
+        "24": 545760600,
+        "25": 105916700,
+        "26": 110917100,
+        "27": 295577100,
+        "28": 711040300,
+        "29": 573670900,
+        "30": 315437600,
+        "31": 199660900,
+        "32": 569216500,
+        "33": 928860900,
+        "34": 735862600,
+        "35": 524445800,
+        "36": 434451200,
+        "37": 453868700,
+        "38": 441911900,
+        "39": 245923600,
+        "40": 455038500,
+        "41": 1224599900,
+        "42": 1767987300,
+        "43": 1745889100,
+        "44": 3628376100,
+        "45": 6285943300,
+        "46": 8011181700,
+        "47": 6165068200,
+        "48": 4775655300,
+        "49": 3031679800,
+        "50": 1525599800,
+        "51": 937657300,
+        "52": 524125800,
+        "53": 614637000,
+        "54": 206753800,
+        "55": 3166500
+      },
+      "mean": 38.83569198166666,
+      "p50": 45,
+      "p95": 50,
+      "p99": 53,
+      "peak": 55
+    },
+    "O_client_HTTP_time_weighted": {
+      "definition": "HTTP-start to terminal; time weighted within formal arrival window",
+      "duration_ns_by_inflight": {
+        "0": 31697700,
+        "1": 80579700,
+        "2": 254783800,
+        "3": 645914600,
+        "4": 1833319600,
+        "5": 4927712500,
+        "6": 9180991500,
+        "7": 11158499100,
+        "8": 11202112900,
+        "9": 8602441000,
+        "10": 6026859200,
+        "11": 3309571400,
+        "12": 1851217200,
+        "13": 586068800,
+        "14": 261605600,
+        "15": 46625400
+      },
+      "mean": 7.760054741666667,
+      "p50": 8,
+      "p95": 11,
+      "p99": 13,
+      "peak": 15
+    },
+    "scope": "Actual client HTTP in-flight is not a Mock/GPU utilization reading. No unsampled physical peak is asserted."
+  },
+  "why_12_and18_differ": [
+    "At12RPS the original D/G complete physical requests had zero measured Mock queue and120ms prefill rule. Endpoint TTFT was about206ms, NEW window about9.2ms. At18RPS D NEW per-request Mock diagnostic decode_wall/actual_units is now P5032.540821/P9933.394182ms per workunit. These are actual full-generation measurements in the Mock domain, not values obtained by subtracting client P99s.",
+    "The unchanged legacy Mock curve has base8ms/step, batching knee6 and max multiplier4. The observed D18 physical generation interval is consistent with the slow saturated batching regime; the raw diagnostic establishes actual generation cost, while exact per-request D queue time is unavailable in the immutable projection. No additional raw re-stream was used to fill that gap.",
+    "O18 independently verifies341 L3 cache deliveries and739 actual physical formal generations. Its540 NEW physical diagnostics are P509.314490/P9912.266615ms per unit; all739 keyed Mock stage logs show queue_rule0/queue_wall0 and prefill_rule120. This directly observes reduced physical back-end pressure under the mixed workload, without assigning a P99 difference to an individual module.",
+    "O synchronous semantic work did not disappear at18:199 REPEAT MISS are all low_margin, with Gateway semantic_query P5025/P9957ms. At old12,131 REPEAT MISS had P5026/P9951ms. The improved18 endpoint comparison accompanies a changed backend pressure regime, not proof of a universally faster semantic path.",
+    "O NEW is mostly handled by an existing cheap negative path:532 slot_conflict and8 other rejection reasons; semantic_query P99 is1ms. This differs from the REPEAT low_margin cohort. Do not replace NEW with cache hits or move first-content boundaries.",
+    "The18 mixed result does not establish all-MISS, low-end, cold, M/L, overload or recovery success. It also does not erase the valid12 short-screen TTFT/NEW double failure."
+  ],
+  "production_repair_assessment": {
+    "currently_justified_patch": null,
+    "reason": "No substantial connection/write or gateway queue bottleneck is established. Removing or predicting low_margin lookup work requires preserving the complete eligibility/quality/fence contract; stage timing alone does not authorize changing margin, cache identity, bypass policy or queue thresholds. Await an actual all-MISS/low-load negative cohort before selecting a module fix.",
+    "future_if_backend_dominated": "If the next actual all-MISS low-load cohort confirms unchanged no-queue120ms prefill plus8ms base decode dominates every required generated response, a gateway-only change cannot remove those imposed backend operations. Any real-generation-model improvement would require a distinct actual backend candidate, identical complete outputs/deadlines/resources, and fresh D/O input/output/source/correctness/latency verification. Do not tune the Mock curve or claim a universal mathematical impossibility."
+  },
+  "actions": {
+    "encoded_raw_streams": {
+      "O": 1,
+      "D": 1
+    },
+    "subsequent_analysis_inputs": "immutable projections and small independent JSON only",
+    "cross_process_timing_subtractions": 0,
+    "different_population_P99_subtractions": 0,
+    "new_business_HTTP": 0,
+    "service_starts": 0,
+    "builds": 0,
+    "production_changes": 0,
+    "frozen_tool_changes": 0
+  }
+}

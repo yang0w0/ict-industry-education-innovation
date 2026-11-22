@@ -1,0 +1,9 @@
+表格口径（35个已完成原生臂、53,869条请求；性能不得跨不同策略/源码/观测模式混池）
+ARMS.csv：35行全流量原生TTFT/RPS/ITL(平均TPOT)、正确L3数、REPEAT分母、错复用/NEW复用、HTTP/SSE、严格后台门和binarySHA。所有35臂现均有原生逐请求复算；启动失败零发压不进入性能表，另见local-arm-ledger。
+NODES.csv：140行每臂四节点。TTFT/RPS为实际可见正文来自该节点的请求，剔除缓存回放；selected_including_speculative是路由指派含事后HIT取消，不能混成可见节点TTFT。ITL列为原生MISS行平均，每token为AIPerf原生口径；Mock decode按work_unit另列，不能当真实token。decision_inflight_P99、采样最大inflight/waiting、同请求Mock实际queueP99分别报告，来源/时点不同不得互代。拒绝为Mock累计计数差，final_inflight是闭环后后端最终数。字段缺失留空，不当0。
+COHORTS.csv：416行按轮次/被选节点/NEW或REPEAT/HIT或MISS分组。正确性和cohort标签仅离线；HIT组node是本次路由选择，不能解释成命中响应由该节点新生成。只有有明确目标的批次给over/dispatch_over及比例；无同期同构建B的筛选批不将历史258ms冒作验收阈值。
+wire-error-audit.json：53,869条raw SSE独立检查，不仅看JSON/DONE，还检查显式error对象、choice错误、非法finish_reason、重复DONE、DONE后数据、传输/HTTP错误。全部实际stop且恰一次DONE，无以上错误；有错误合成反例已验证审计会报错。Mock MISS不是LLM准确率验证。
+local-arm-ledger.json：36尝试/35发压完成/名义2100秒，不是全局账本结算。33个网关臂严格门18PASS、9FAIL、6缺ack未知；2个B不适用。早期原控制器PASS不能替代pending=0。恢复R0只有后处理重建，原FAILED批和无RESULT事实保留，表标记recovered_postprocessor_only。
+脚本 tools/export_tables.py 从已完成原生样本与各批recomputed/summary.json导出。tools/summarize.py每臂只解码一次大decision日志；加权cost仅使用实际tie_epsilon，first_token的诊断weighted cost不被倒推为真实策略排名。
+
+HISTORICAL-COHORTS.csv另列用户复测03两轮24组/3312请求。dispatch_measured_n与dispatch_over_fraction_when_measured显式给时间戳覆盖分母：历史2162个MISS可测、1150个HIT未记录，HIT阶段不报零超标。同期表的HIT同样按实测覆盖留空。

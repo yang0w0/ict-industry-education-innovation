@@ -1,0 +1,260 @@
+{
+  "reviewed_at_utc": "2026-11-12T08:50:18.859903+00:00",
+  "all_checks_pass": true,
+  "scope": "Independent recount from full raw/native AIPerf records; full payload, cache answer reuse, concurrency, counters, report core numbers, closure receipts and preserved artifacts; no production code or original results modified",
+  "checks": {
+    "baseline": {
+      "raw_native_unique_one_to_one": true,
+      "unique_sessions_contiguous_prefix": true,
+      "full_payload_matches_frozen_input": true,
+      "strict_5050": true,
+      "all_success": true,
+      "no_wrong_reuse": true,
+      "summary_counts_match": true,
+      "summary_paths_match": true,
+      "peak_at_most64": true,
+      "focus_counts_match": true,
+      "receipt_complete_exit0": true,
+      "Mock_drained": true,
+      "baseline_no_reuse": true,
+      "closed_aiperf-closed.json": true,
+      "closed_instance\\closed.json": true,
+      "closed_mock-1-closed.json": true,
+      "closed_mock-2-closed.json": true,
+      "closed_mock-3-closed.json": true,
+      "closed_mock-4-closed.json": true
+    },
+    "gateway": {
+      "raw_native_unique_one_to_one": true,
+      "unique_sessions_contiguous_prefix": true,
+      "full_payload_matches_frozen_input": true,
+      "strict_5050": true,
+      "all_success": true,
+      "no_wrong_reuse": true,
+      "summary_counts_match": true,
+      "summary_paths_match": true,
+      "peak_at_most64": true,
+      "focus_counts_match": true,
+      "receipt_complete_exit0": true,
+      "Mock_drained": true,
+      "L3_lookup_count_matches_raw": true,
+      "L3_hit_count_matches_headers": true,
+      "cache_count_matches_raw": true,
+      "readonly_no_stores_promotions": true,
+      "focus_counter_deltas_match": true,
+      "closed_aiperf-closed.json": true,
+      "closed_instance\\closed.json": true,
+      "closed_mock-1-closed.json": true,
+      "closed_mock-2-closed.json": true,
+      "closed_mock-3-closed.json": true,
+      "closed_mock-4-closed.json": true
+    },
+    "final": {
+      "execution_PASS": true,
+      "summary_PASS": true,
+      "source_snapshot_unchanged": true,
+      "preserved_snapshots_unchanged": true,
+      "preserved_files_match_current": true,
+      "bank_fingerprint_unchanged": true,
+      "verifier_explicitly_unconnected": true,
+      "sleep_inhibition_released": true,
+      "REPORT_core_counts_match": true,
+      "all_12_arm_processes_exit0_no_force": true,
+      "all_3_dependencies_interrupted_without_force": true
+    }
+  },
+  "arms": {
+    "baseline": {
+      "requests": 1210,
+      "cohorts": {
+        "NEW": 605,
+        "REPEAT": 605
+      },
+      "correct_l3_hits": 0,
+      "positive_correct_hit_rate": 0.0,
+      "overall_correct_hit_rate": 0.0,
+      "wrong_reuse": 0,
+      "errors": 0,
+      "paths": {
+        "DISABLED/None": 1210
+      },
+      "application_peak": 64,
+      "L3_delta": null
+    },
+    "gateway": {
+      "requests": 1518,
+      "cohorts": {
+        "NEW": 759,
+        "REPEAT": 759
+      },
+      "correct_l3_hits": 0,
+      "positive_correct_hit_rate": 0.0,
+      "overall_correct_hit_rate": 0.0,
+      "wrong_reuse": 0,
+      "errors": 0,
+      "paths": {
+        "MISS/None": 1518
+      },
+      "application_peak": 64,
+      "L3_delta": {
+        "lookups": 1518,
+        "hits": 0,
+        "failures": 0,
+        "timeouts": 0,
+        "rejections": {
+          "dependency_error": 0,
+          "fence_conflict": 0,
+          "low_margin": 0,
+          "low_score": 0,
+          "missing_slot": 757,
+          "negation_conflict": 0,
+          "no_candidates": 0,
+          "slot_conflict": 759,
+          "stage1_no_fence_entries": 0,
+          "stage1_no_key_overlap": 0,
+          "target_mismatch": 0,
+          "timeout": 0
+        },
+        "stage_counters": {
+          "stage1_definite_miss": 1516,
+          "stage1_index_cold": 0,
+          "stage1_too_broad": 0,
+          "stage1_local_budget": 2,
+          "stage2_runs": 2,
+          "stage2_narrowed": 0,
+          "stage2_unnarrowed": 0,
+          "speculation_started": 0,
+          "speculation_reused": 0,
+          "speculation_discarded": 0,
+          "stage1_samples": 1518,
+          "embed_samples": 2,
+          "vector_samples": 0,
+          "rerank_samples": 0
+        },
+        "stage_end_percentiles": {
+          "stage1_p95_us": 10939,
+          "embed_p95_ms": 268,
+          "vector_p95_ms": 0,
+          "rerank_p95_ms": 0
+        }
+      }
+    }
+  },
+  "report_core": {
+    "baseline_requests": 1210,
+    "gateway_requests": 1518,
+    "positive_hit_count": 0,
+    "gateway_positive_denominator": 759,
+    "throughput_gain_percent": 27.581807302320627,
+    "report_core_numbers_match_raw": true
+  },
+  "process_closures": {
+    "baseline\\aiperf-closed.json": {
+      "pid": 57000,
+      "forced": false,
+      "exit_code": 0
+    },
+    "baseline\\instance\\closed.json": {
+      "pid": 28476,
+      "exit_code": 0,
+      "forced": false,
+      "interrupt_helper_exit": 0
+    },
+    "baseline\\mock-1-closed.json": {
+      "pid": 14508,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "baseline\\mock-2-closed.json": {
+      "pid": 19592,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "baseline\\mock-3-closed.json": {
+      "pid": 5728,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "baseline\\mock-4-closed.json": {
+      "pid": 9720,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "gateway\\aiperf-closed.json": {
+      "pid": 41640,
+      "forced": false,
+      "exit_code": 0
+    },
+    "gateway\\instance\\closed.json": {
+      "pid": 29392,
+      "exit_code": 0,
+      "forced": false,
+      "interrupt_helper_exit": 0
+    },
+    "gateway\\mock-1-closed.json": {
+      "pid": 10252,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "gateway\\mock-2-closed.json": {
+      "pid": 53268,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "gateway\\mock-3-closed.json": {
+      "pid": 14516,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "gateway\\mock-4-closed.json": {
+      "pid": 24232,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 0
+    },
+    "qdrant-closed.json": {
+      "pid": 23156,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 3221225786
+    },
+    "embedding-closed.json": {
+      "pid": 10000,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 3221225786
+    },
+    "reranker-closed.json": {
+      "pid": 51236,
+      "forced": false,
+      "interrupt_helper_exit": 0,
+      "exit_code": 3221225786
+    }
+  },
+  "evidence_sha256": {
+    "summary.json": "9da83bc35dc6524c941506dd76e8ab540c27b27f8b26a8e68bf670a9b12cdfbb",
+    "execution.json": "e535efd340e81eacb91e5f1b36b60ee96ee7c7e0f21d49867a0a07ae2df87e9f",
+    "REPORT.txt": "fe6fe3f0b2c1a40c70709ed1862ba6a91151f4451166038ebbce1bac30da37a5",
+    "l3-focus.json": "0afd6defb122ade8862290519b580c27065a419012a0820f2682b6fcef5bcd89",
+    "manifest.json": "daa8682e0799fb6ba7e007c7b7f94be772c6249f8754c87d7e82a7bff1abd08b",
+    "inputs.jsonl": "62af4a2b35902adcaa381db9625706380421c1c4853c93ed8140a1d5b440bb98",
+    "labels.jsonl": "8db1ce143a8fc705391ab09e6e3176306775b02cd32433103c690eddbcbf89c0"
+  },
+  "notes": [
+    "The original report core request/hit/error counts are consistent with raw records.",
+    "stage fields ending _p95_us or _p95_ms are end-of-arm percentile snapshots, not additive counter deltas; initial zero makes their subtraction numerically equal only.",
+    "Rejection totals 1516 plus two stage1_local_budget escalations describe this run; aggregate reasons do not establish per-cohort attribution or a complete terminal cause for every query.",
+    "Preserved file comparison covers exactly the eight listed prior files; source snapshots cover 790 listed files.",
+    "All successful-HIT percentile values remain null because correct-HIT sample count is zero.",
+    "The verifier remains unconnected; this run cannot measure verifier accuracy or benefit.",
+    "Previously exposed V7 positives are regression data. This is only a Mock short run, not real LLM/PPU performance or formal B24 acceptance.",
+    "Dependency Qdrant/embedding/reranker exit codes are 3221225786 (0xC000013A console-interrupt termination), with helper exit0 and forced=false. Only the 12 arm processes exited0; the report correctly claims dependency cleanup without force rather than dependency exit0."
+  ]
+}

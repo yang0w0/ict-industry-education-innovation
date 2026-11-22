@@ -1,0 +1,90 @@
+{
+  "schema": "memo-native-engineering-v1",
+  "status": "PREPARED_NOT_RUN",
+  "source_archive_sha256": "603362b119fc5b620e40009c4c5f5d0f35242573eafa22fe6107e82a6f0b66e4",
+  "comparison": "owner-frozen v8 guard-only vs memo-only, identical candidate source/binary and full config except memo.enabled; Gref is separate",
+  "order": [
+    "guard-only",
+    "memo-only",
+    "memo-only",
+    "guard-only",
+    "guard-only",
+    "memo-only"
+  ],
+  "concurrency": 32,
+  "dispatch_seconds": 60,
+  "partition": "full",
+  "answer_guard": {
+    "enabled": true,
+    "max_answer_bytes": 4096
+  },
+  "query_memo": {
+    "enabled": true,
+    "capacity": 1024,
+    "max_bytes": 16777216,
+    "hit_ttl_ms": 500,
+    "miss_ttl_ms": 100
+  },
+  "eviction_enabled": false,
+  "publication_wait": false,
+  "owner": "lifecycle-goal-20261113-exclusive",
+  "exclusive_collection": true,
+  "Gref": "OWNER_FROZEN_V8_COPY: frozen-controls-v8/Gref.json, SHA149acf59d5d54ff7b6fdc9020a5ba8ace028333fd41a456f00286241997a57dd; idle_ratio D=.30/L=.65/H=.8, guard+publication_wait, query_memo OFF; NOT G0",
+  "combination": "PENDING cache-owner frozen candidate/config/SHA; no local D/L/weight search",
+  "CPU_scope": "gateway/qdrant/embedding/reranker/judge actual process CPU sampled at 0.5s; local gateway semantic pprof lookup/background labels separately; remote lane CPU UNKNOWN",
+  "RPC_scope": "actual client invocation delta, lookup/background split; includes failed/canceled attempts; denominator all successful business requests",
+  "denominators": {
+    "memo": "delta(memo_hits+memo_misses): eligible completed probes; positive/negative separately; excludes exact/diagnostic/already-canceled/gate rejection before probe, later cancellations can still count",
+    "hit": "correct REPEAT L3/REPEAT dispatched, full reuse/all dispatched, wrong and NEW reuse absolute counts",
+    "CPU": "milliseconds CPU per successful request, report sampling boundary brackets not confidence intervals"
+  },
+  "memory": "max memo_entries<=capacity and memo_value_bytes<=max_bytes; RSS per role separately. No claim max_bytes bounds total heap",
+  "health": [
+    "zero HTTP/SSE errors",
+    "zero wrong or NEW reuse",
+    "normal owned process closure",
+    "worker_joined true, active_work_after_join=0, pending_semantic_tasks=0, forced_cancel false, elapsed_ms<=8000",
+    "no maintenance/preheat errors"
+  ],
+  "adoption": "remain off unless independent three paired units show resource benefit without correctness/health loss; preserve null/UNKNOWN for missing evidence",
+  "formal": "NOT_RUN; sameconfig concurrent direct-D/full-G three pairs TTFT-P99>=40% and meanTPOT>=30% reduction owned by routing/acceptance lines",
+  "source_directory": "source-current",
+  "functional_queue": "after replicas; explicit memo-functional-01 ticket required; performance requires a separate ticket",
+  "phases": {
+    "memo-only": {
+      "order": [
+        "guard-only",
+        "memo-only",
+        "memo-only",
+        "guard-only",
+        "guard-only",
+        "memo-only"
+      ],
+      "independent_contribution": true,
+      "eviction": false
+    },
+    "Gref-combination": {
+      "order": [
+        "Gref",
+        "Gref-memo",
+        "Gref-memo",
+        "Gref",
+        "Gref",
+        "Gref-memo"
+      ],
+      "independent_contribution": false,
+      "purpose": "isolate additional memo contribution on owner-frozen idle_ratio reference, with all eviction/safety settings identical"
+    }
+  },
+  "frozen_controls": {
+    "guard-only": {
+      "path": "frozen-controls-v8/guard-only.json",
+      "sha256": "01f80c7932fe127b1d97186a54d662d2dbc48632e32b41d824eba70a6fa29859"
+    },
+    "Gref": {
+      "path": "frozen-controls-v8/Gref.json",
+      "sha256": "149acf59d5d54ff7b6fdc9020a5ba8ace028333fd41a456f00286241997a57dd"
+    }
+  },
+  "native_support": "native-support-v8-02"
+}

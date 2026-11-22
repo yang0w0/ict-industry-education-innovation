@@ -1,0 +1,94 @@
+{
+  "schema": "C30_factorial_effective_runner_independent_review_v1",
+  "passed": true,
+  "checks": {
+    "actual_compiled_supervisor_matches_reviewed_source": true,
+    "effective_source_file_matches_compiled_text": true,
+    "all_variants_role_gateway": true,
+    "all_variants_namespace_nt": true,
+    "all_variants_native_l3": true,
+    "no_legacy_D_direct_branch": true,
+    "actual_globals_are_factorial": true,
+    "binary_and_dependencies_A": true,
+    "binary_and_dependencies_B": true,
+    "binary_and_dependencies_C": true,
+    "binary_and_dependencies_D": true,
+    "activation_requires_explicit_admission_true": true,
+    "prepare_preflight_permitted_with_nonactivation_false": true,
+    "plan_stop_blocks_activation": true,
+    "previous_recovery_requires_passed_true": true,
+    "continuous30s_prearm13_5GiB": true,
+    "native_start12GiB_runtime7_5GiB": true,
+    "full_dependency_roles_at_native_start": true,
+    "fresh_inventory_and_budget": true,
+    "dispatch_lock_before_preflight_and_charge": true,
+    "global24GiB_not_lowered": true,
+    "preregistered_fourway_order": true,
+    "preregistered_forecast_preserves_inherited_values": true
+  },
+  "effective_graphs": {
+    "A": {
+      "variant": "B24",
+      "full_cache": false,
+      "assets": 5,
+      "gateway_sha256": "8aa1304ec46cfbe4899cd64700594838aa84dc7d41f3b8d42600e009db1a4001",
+      "dependency_assets": []
+    },
+    "B": {
+      "variant": "B24",
+      "full_cache": true,
+      "assets": 9,
+      "gateway_sha256": "8aa1304ec46cfbe4899cd64700594838aa84dc7d41f3b8d42600e009db1a4001",
+      "dependency_assets": [
+        "embedding_model",
+        "llama",
+        "qdrant",
+        "reranker_model"
+      ]
+    },
+    "C": {
+      "variant": "DG22",
+      "full_cache": false,
+      "assets": 5,
+      "gateway_sha256": "8337d4dfa68ab23ee6bac1430409fa35c4d10c7c7aa32743a36155496aae09e2",
+      "dependency_assets": []
+    },
+    "D": {
+      "variant": "DG22",
+      "full_cache": true,
+      "assets": 9,
+      "gateway_sha256": "8337d4dfa68ab23ee6bac1430409fa35c4d10c7c7aa32743a36155496aae09e2",
+      "dependency_assets": [
+        "embedding_model",
+        "llama",
+        "qdrant",
+        "reranker_model"
+      ]
+    }
+  },
+  "reviewed_sha256": {
+    "workspace/routecache-opt-20261103-01a19fb2\\dg22-cache-c30-20261105\\runner\\run.py": "6b31bf6d37237a68878ef5e834f958246e08ef278bb57302c3387fce912b3f26",
+    "workspace/routecache-opt-20261103-01a19fb2\\dg22-cache-c30-20261105\\runner\\verify.py": "085ec4db89705f53396b5bb2f67192609d25ab2cf59b16290cd75713d3cf65f8",
+    "workspace/routecache-opt-20261103-01a19fb2\\dg22-cache-c30-20261105\\runner\\effective-supervisor.py": "a186e7f7a90760b2f1d9849ba3a571b556227118d62cdbdf07ff8c919abc80cf",
+    "workspace/routecache-opt-20261103-01a19fb2\\dg22-cache-c30-20261105\\runner\\preregistration.json": "c15ea614829675c6c833cd9e1636d0ad5653cf87bcba8ee9e5e2058a2419def8",
+    "workspace/routecache-opt-20261103-01a19fb2\\dg22-cache-c30-20261105\\reporting\\report.py": "540af5f346f74391ce7803f2d9a32f5e651d7f7bed240fa547cc5178a006e2a6"
+  },
+  "forecast": {
+    "bytes": 664797184,
+    "basis": "Retain already-frozen C30/w4/RP2 450MiB active/24MiB closed/16MiB report. Prior complete full-cache C30/w8/RP4 max closed10479438bytes with14MiB bound; prior off-cache C30/w4/RP2 max6583091bytes with24MiB bound. No measured DG22/full w4 upper bound supports lowering inherited24MiB. Actual live total+forecast must remain strictly below24GiB early gate.",
+    "initial_snapshot_stock_bytes": 25163426608,
+    "stock_plus_forecast_bytes": 25828223792,
+    "limit_bytes": 25769803776,
+    "initial_snapshot_shortfall_bytes": 58420016,
+    "initial_snapshot_admitted": false,
+    "scope": "Independent arithmetic on earlier snapshot; actual fresh gate remains mandatory, not an execution receipt"
+  },
+  "new_business_requests": 0,
+  "source_or_ledger_mutated": false,
+  "limitations": [
+    "Graph import inspects assembly without starting services.",
+    "Static review does not replace fresh inventory/CPU/disk/memory/MC ownership admission or runtime correctness.",
+    "HIT can select/reserve speculatively; Do=0 and no training must be observed rather than inferred from HIT label.",
+    "No measured DG22/full w4 storage upper bound justifies reducing inherited forecast. Current deficit is an admission failure; no deletion or cross-task intervention performed."
+  ]
+}

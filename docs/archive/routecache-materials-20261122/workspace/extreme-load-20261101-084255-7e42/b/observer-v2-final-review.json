@@ -1,0 +1,82 @@
+{
+  "schema": "extreme_load_B_observer_v2_final_review_v1",
+  "created_unix_ns": 1793494052846433600,
+  "tool_sha256": "f3bea4079efa44e5b7a9c27fa560ae754daab9f2ab0b87bdd4647a1a35f4fc87",
+  "old_tool_snapshot": {
+    "path": "b/extreme_load_stack-v1-1aed471f.py",
+    "sha256": "1aed471fa5da570f22fed3dcc7cb58e22f4dacf897952e6806fbbc890be2434a"
+  },
+  "failure": {
+    "batch": "qa-g1",
+    "path": "workspace/extreme-load-20261101-084255-7e42\\batches\\qa-g1\\run\\runtime-observation\\runtime-samples.jsonl",
+    "sha256": "e0694ef69338d279e31ec754a5a45fae7ac421d10468300c54d2e7734abff179",
+    "statuses": {
+      "mock_metrics": 200,
+      "gateway_queue": 404,
+      "gateway_instances": 401
+    },
+    "preserved": true,
+    "no_rejudgement": true
+  },
+  "contracts": [
+    {
+      "path": "docs/interfaces/api.md",
+      "lines": "145-158",
+      "fact": "HTTP route table gives /metrics without auth; instances is documented admin-key yet the frozen binary actually returned401."
+    },
+    {
+      "path": "docs/interfaces/api.md",
+      "lines": "1184",
+      "fact": "Existing /debug/instances?explain=<model> response documents queue object; standalone /debug/queue is referenced elsewhere but not an entry in the HTTP route table."
+    },
+    {
+      "path": "docs/interfaces/metrics.md",
+      "lines": "287-293",
+      "fact": "routecache_queue_depth gauge is refreshed at queue ingress/egress; queue metrics absent while disabled. Absent does not mean measured zero."
+    }
+  ],
+  "replacement": {
+    "endpoints": [
+      "Mock GET /metrics",
+      "G/O Gateway GET /metrics"
+    ],
+    "authentication": "none; no credential read or copied",
+    "interval_seconds": 1,
+    "default_off": true,
+    "max_bytes": 16777216,
+    "host_process_observation": "explicit observe_host_processes=True; every sample pid/name/create_time only; actual unregistered go.exe or *.test.exe -> unowned_host_heavy_work; no external process stop"
+  },
+  "limitations": [
+    "Public metrics endpoint must still pass real prebusiness qualification by root.",
+    "No debug route/auth behavior guessed or production contract repaired.",
+    "Queue metrics may be absent before first queue event; source values remain unavailable.",
+    "Protected or racing processes may have unreadable names; unknown PIDs are retained and detection covers readable names.",
+    "Full host snapshots consume evidence budget; size on current host is a measured input, not a strict upper bound."
+  ],
+  "validation": {
+    "offline_checks_passed": 10,
+    "checks": [
+      "mock_metrics_public_text_without_auth",
+      "gateway_metrics_public_text_without_auth",
+      "failed_HTTP_body_preserved",
+      "old_debug_route_denied_before_HTTP",
+      "default_off",
+      "response_cap",
+      "unowned_go_test_names_casefolded",
+      "unowned_work_fail_closed_without_process_control",
+      "registered_live_handle_exclusion",
+      "unreadable_names_retained_unknown_no_cmdline"
+    ],
+    "actual_HTTP_requests_by_B": 0,
+    "services_started_by_B": 0,
+    "production_changes": 0
+  },
+  "host_snapshot": {
+    "process_count": 520,
+    "encoded_bytes": 36562,
+    "unowned_heavy_work": [],
+    "unobserved_name_pids": [
+      384
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+--- sealed/planning_policy_trial.py
++++ staged/planning_policy_trial.py
+@@ -338,7 +338,7 @@
+
+
+ def run(phase, binary_sha, short_root, evidence_root, root, *, short_arm_env=None, summary=None, system_output=False,
+-        replay_proof=None, replay_rows=None, short_reranker=None, short_handoff=None):
++        replay_proof=None, replay_rows=None, short_reranker=None, short_handoff=None, short_reranker_lock=False):
+     import copy
+     import fcntl
+
+@@ -517,7 +517,7 @@
+                 campaign.native.run = native
+                 status("PLANNING_POLICY_ARM", phase=phase, arm=label, count=count)
+                 ranker = (nullcontext() if short_reranker is None else
+-                          short_reranker(campaign, root, source, label, case, window_config, save, capacity_guard))
++                          short_reranker(campaign, root, source, label, case, window_config, save, capacity_guard, **({"lock": lock} if short_reranker_lock else {})))
+                 with scoped_env(**{POLICY_ENV: policy, EVIDENCE_ENV: private_path, **arm_env,
+                                    "ROUTECACHE_BENCH_CONFIG": config_file}), ranker as observe_native:
+                     campaign.run_window(64, "G", tag, seconds)

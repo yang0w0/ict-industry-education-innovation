@@ -1,0 +1,97 @@
+{
+  "schema": "exact930_archive_apply_execution_code_review_v1",
+  "at_utc": "2026-11-04T07:25:08.968904+00:00",
+  "accepted": true,
+  "scope": "Independent M16 read-only code review. Accepts only exact eight-root,930-file representation replacement described by the pinned authorization. Reviewer did not execute real check/apply/restore, launch services or pressure, or edit repository/frozen evidence.",
+  "script_sha256": "8921741a595c14acf514a5afd34aa35673fe7ed3251f291bac68da21c5772197",
+  "authorization_sha256": "7200d373f7ca88e8ae382171d7519a2f73b2307c9ea8c7ded97f3fb2f745c4d2",
+  "helper_sha256": {
+    "archive_replace.py": "8c0236f3377b948997430512023c55f58881cd0a2fe54c26526244a934c8e5af",
+    "storage_inventory.py": "29f28ddbf9b9d7a0503acdd904aa90ca55e481f468f1d9323489139dbec68105",
+    "admission.py": "2fbc7704f420bd16a9ce904c01c589254d912d0f0cfacdb8cf64a9d596ff12c1",
+    "bench.py": "6d5b550fe7a2cf1050f899797a36c38c1515112bfd9b4498adf6e8402717d8d7",
+    "helpers.py": "1d5bc2cf90ca72322d8e7ad9517c867ec7d2dd49ebd2cdbc919dc9eabc4d6a7b"
+  },
+  "proposal_sha256": "8737c4c0fa653870c8e32dc73dff614e5b2692bffafbf1604c01711044617cb9",
+  "lossless_review_sha256": "64260974aa1158b25451bed7d1f695d553f75ec5f0f6ad0f416339a7b00ce01e",
+  "manifest_count": 8,
+  "exact_file_count": 930,
+  "scope_metadata_and_hash_bindings_passed": true,
+  "authorization_interpretation": "Receipt quotes the exact question and user reply. It records a scoped delegated decision, not a literal user statement saying authorization; this review does not broaden it.",
+  "checks": {
+    "default_read_only_and_exact_apply_execute_gate": true,
+    "resolved_absolute_sources_inside_authorized_eight_roots": true,
+    "archives_exact_manifested_gzip_paths": true,
+    "reparse_and_multilink_rejection": true,
+    "no_recursive_delete_or_directory_delete": true,
+    "only_locked_Win32_source_disposition_can_remove_originals": true,
+    "all_sources_full_hash_and_all_gzip_compressed_decoded_hashes_before_first_disposition": true,
+    "all_930_archive_read_locks_remain_until_cleanup_complete": true,
+    "auth_review_proposal_manifest_closure_ledger_control_and_helper_locks_span_dispositions": true,
+    "fresh_first_disposition_hash_check": true,
+    "durable_delete_intent_before_mark_and_close": true,
+    "typed_FileNotFound_required_before_confirmed": true,
+    "durable_confirmation_and_partial_attempted_confirmed_unknown_records": true,
+    "source_archive_and_control_mapping_preserves_restore_chain": true,
+    "initial_and_final_24GiB_early_line_includes_112MiB_audit_64MiB_finish_and16MiB_action": true,
+    "final_inventory_errors_cannot_be_complete": true,
+    "atomic_nonoverwriting_result_save_failure_is_caught": true,
+    "existing_journal_or_result_refuses_automatic_retry": true,
+    "failure_logs_ledgers_and_source_checkout_are_not_replacement_targets": true
+  },
+  "static_validation": "Python AST parse/compile only; no module or real executor execution by reviewer",
+  "in_memory_lifecycle_fixtures": [
+    {
+      "fault": "none",
+      "passed": true,
+      "caught": null,
+      "actual_originals_or_archives_touched": false
+    },
+    {
+      "fault": "mark",
+      "passed": true,
+      "caught": "OSError",
+      "actual_originals_or_archives_touched": false
+    },
+    {
+      "fault": "close",
+      "passed": true,
+      "caught": "OSError",
+      "actual_originals_or_archives_touched": false
+    },
+    {
+      "fault": "journal_confirm",
+      "passed": true,
+      "caught": "OSError",
+      "actual_originals_or_archives_touched": false
+    },
+    {
+      "fault": "inventory",
+      "passed": true,
+      "caught": "RuntimeError",
+      "actual_originals_or_archives_touched": false
+    },
+    {
+      "fault": "save",
+      "passed": true,
+      "caught": "OSError",
+      "actual_originals_or_archives_touched": false
+    }
+  ],
+  "initial_issues_and_resolution": [
+    "Archive verification originally released locks before removal; now both source/archive locks remain in one ExitStack.",
+    "Journal originally followed deletion; now full restore intent is fsynced first and confirmation only follows typed absence.",
+    "Final control/inventory/save failure originally escaped partial accounting; now shared failure handling preserves attempted/confirmed/unknown paths.",
+    "Helper,authorization,closure and control bindings now remain locked and are freshly rechecked before first disposition."
+  ],
+  "material_limits": [
+    "Real fresh source/archive SHA validation, original-producer exit checks,host/inventory admission and all same-hash code/helper bindings are still mandatory in the executor; this review does not replace them.",
+    "Fail-closed read locks may deny an action when another writer is present; no relaxation is authorized.",
+    "In-memory fixtures bypass checked_scope with two synthetic entries to isolate lifecycle failure ordering; exact real930-file scope was independently checked through manifests and hashes above.",
+    "This is recoverable storage representation work, not a performance improvement or new load admission."
+  ],
+  "reviewer_executed_apply": false,
+  "reviewer_executed_restore": false,
+  "reviewer_originals_modified": false,
+  "reviewer_repository_modified": false
+}

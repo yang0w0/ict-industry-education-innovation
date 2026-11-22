@@ -1,0 +1,11 @@
+--- a/tools/local_compare.py
++++ b/tools/local_compare.py
+@@ -430,7 +430,7 @@
+         raw_start,raw_end=raw_receive_interval(raw)
+         item=dict(session_id=session,sequence=label['sequence'],cohort=label['cohort'],client_request_id=client,
+             gateway_request_id=headers.get('x-request-id'),http_status=raw.get('status'),success=success,cancelled=cancelled,
+-            error=raw.get('error') or row.get('error'),invalid_delta_role_packets=decoded['invalid_delta_role_packets'],cache_status=status,cache_layer=layer,correct_l3_hit=correct_hit,
++            error=raw.get('error') or row.get('error'),cache_status=status,cache_layer=layer,correct_l3_hit=correct_hit,
+             correct_cache_hit=correct_cache_hit,correct_reuse=correct_reuse,wrong_reuse=wrong_hit,
+             generated_origin=generated,gold_answer=label['expected_answer'],prompt_sha_matches=hashlib.sha256(prompt.encode()).hexdigest()==label['prompt_sha256'],
+             http_start_ns=trace.get('request_headers_sent_ns'),http_end_ns=trace.get('response_receive_end_ns'),

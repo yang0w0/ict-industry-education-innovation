@@ -1,0 +1,282 @@
+{
+  "state": "BOUNDED_EXECUTABLE_PLAN_UNIQUE_OBSERVATION_FACTOR_NO_BEHAVIOR_CHANGE_SELECTED",
+  "conclusions": [
+    "实际阻塞已核：staged+overlap把lookupPriority设true；Do返回成功头后upstreamReturned不会选择上游，finishPendingSemantic→wait等待完整lookup；原engine早产正文不等于网关已读到正文。该等待保留正确HIT的完整机会。",
+    "49/57条具名reuse_unproved只是89/106超线请求的子集；至少需82/99条跨线。即便49/57全被修好，仍至少缺33/42条，不能据此宣称全达标。",
+    "未发现可直接采用的新通用早拒绝。evaluateReuse已在embed前做输入/上下文/AST/输出合同门，search后对围栏/TTL/原始正文/硬槽位/任务关系先过滤，无兼容候选就在rerank前返回。旧Stage1启发式不能替代新enforce证明。",
+    "本批reuse聚合no_candidates83/84、incompatible1660/1680、candidates0、verifier calls0；与已检索候选全被拒且未进入rerank一致。不能把49/57全部归因到rerank，更不能靠NEW/REPEAT或GT决定策略。",
+    "唯一下一因素：补reuse-enforce分支的请求级有限标量观测，定位embedding/search/本地过滤及最终拒绝分支；既有Observer字段在该分支没有接通，现有Diagnostic虽有阶段事件却无统一单调时间且要求test-tenant，不能为启用诊断更改现有tenant/fence。",
+    "不缩预算、不写预读器、不改lookupPriority或写入。先有同进程阶段与当前选择/首写证据，再选择保留证明的执行加速；body-ready独立事件现有路径不可知，明确UNKNOWN。"
+  ],
+  "parent_binding": {
+    "source": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source",
+    "source_zip_sha256": "724d72ab934febe7a2ec2c73d1b0faf4f4082e240cfc1c156cd663454f997985",
+    "request_execution_sha256": "e08dec8f7a3d9769100352f154b346d584463ea2cd7f4611146f6ce3af559c4c",
+    "server_sha256": "b8bdc21f6f3ee2acbdde779e9f69c92f0dca2d57cb50fefc2fdfa5ea6c202372",
+    "semantic_reuse_shadow_sha256": "531d21cf2e5038a25d7d958ea9274661c9043f85371f0e814a5fdc9bab5a32d5",
+    "semantic_go_sha256": "ea402b9a21605fcfe1c9a0c75f51a1df3bed22659191479a589b712a831d6068",
+    "baseline": "B为已接受的同质estimated私有实验基线；profile/GT/proof/1000ms/C32/128单位/写入和全部质量约束冻结，生产默认未变。",
+    "result": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-b-dg-round04\\round04-result.json",
+    "refinement": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-b-dg-round04\\largest-gap-refinement.json"
+  },
+  "actual_path_evidence": [
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\api\\server.go",
+      "lines": [
+        818,
+        822,
+        823,
+        826,
+        833,
+        834,
+        855,
+        859,
+        1459,
+        1460,
+        1463
+      ],
+      "meaning": "同次LookupSemantic在新execution中运行；staged&&overlap设置priority；Do头返回后仍先wait完整lookup再转发正文"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\api\\request_execution.go",
+      "lines": [
+        67,
+        69,
+        76,
+        78,
+        92,
+        93,
+        95,
+        119,
+        132,
+        159,
+        163,
+        186,
+        194,
+        203,
+        205,
+        207,
+        208,
+        213,
+        218
+      ],
+      "meaning": "提前派发唯一Do、合法HIT取消生成；priority=true不让headers抢占；cleanup仍join"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\cache\\semantic.go",
+      "lines": [
+        1475,
+        1522,
+        1524,
+        1525,
+        1528,
+        1529,
+        1542,
+        1543,
+        1549,
+        1550
+      ],
+      "meaning": "原sync预算；真实localplan；enforce分支不发布旧Stage1通知并直接evaluateReuse，未走普通依赖观察路径"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\cache\\semantic_reuse_shadow.go",
+      "lines": [
+        299,
+        300,
+        303,
+        307,
+        308,
+        425,
+        426,
+        433,
+        438,
+        442,
+        447,
+        458,
+        466,
+        473,
+        492,
+        494,
+        512,
+        531,
+        537,
+        538,
+        545,
+        576,
+        579,
+        581,
+        583,
+        599,
+        621,
+        626,
+        631,
+        636
+      ],
+      "meaning": "输入硬门→受限准入→embedding→search→独立候选硬门→零候选早返回→有候选才rerank/guard/verifier，完整epoch/version/finalFence保留"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\docs\\interfaces\\cache.md",
+      "line": 256,
+      "meaning": "未知AST的受限enforce入口不能用旧关键词零重合等启发式当任务不同；全证明与最终围栏必须保留"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\api\\server.go",
+      "lines": [
+        808,
+        809,
+        810,
+        811,
+        815,
+        816,
+        1749,
+        1750,
+        1751
+      ],
+      "meaning": "Diagnostic要求env1+loopback+tenant test-+model test-；Observer由phaseStats非nil挂入。不得改tenant去开诊断。"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\cache\\semantic.go",
+      "lines": [
+        151,
+        152,
+        155,
+        159,
+        162,
+        166
+      ],
+      "meaning": "现Trace只有stage字段与128事件上限，没有统一事件时间"
+    }
+  ],
+  "measured_coverage": {
+    "G1": {
+      "total": 675,
+      "over_line": 89,
+      "line_ms": 189.14623679999994,
+      "targeted": 49,
+      "lookup_mean_ms": 239.85781020408163,
+      "lookup_p50_ms": 223.0501,
+      "engine_first_p50_ms": 97.4538,
+      "firstbody_after_lookup_p50_ms": 0.5167,
+      "need_cross": 82,
+      "shortfall_after_all_targeted_fixed": 33
+    },
+    "G2": {
+      "total": 679,
+      "over_line": 106,
+      "line_ms": 182.54260259999992,
+      "targeted": 57,
+      "lookup_mean_ms": 235.17130701754385,
+      "lookup_p50_ms": 219.5156,
+      "engine_first_p50_ms": 90.218,
+      "firstbody_after_lookup_p50_ms": 0.5326,
+      "need_cross": 99,
+      "shortfall_after_all_targeted_fixed": 42
+    },
+    "upper_bound": "唯一取证点可覆盖已具名49/57的内部阶段归因，最多106个已测子路径请求，不保证任何一个跨线，不是未来机会率。其他超线HIT/启动engine/准入路径不据此声称解决。",
+    "source_category_rule": "NEW/REPEAT/GT仅用于离线解释已测结果；不得读它们来选择生产路径或采样触发。"
+  },
+  "early_rejection_review": {
+    "already_before_network": [
+      "reuseEnforceEligible: mode/unknown relation/context-free/session/evidence/question限制/有效输出合同/AST零候选且无HardReject",
+      "evaluateReuse:已知闭合任务/已知relation/context/output拒绝",
+      "begin预算并发/Reset generation/第二阶段准入"
+    ],
+    "already_before_rerank": [
+      "服务端+本地七围栏/ID/TTL",
+      "profile context-free/session/evidence",
+      "原始body contradiction",
+      "原hard slots与task relation",
+      "候选为0即返回reuse_unproved，reason不包含具体subgate"
+    ],
+    "no_new_safe_shortcut_proved": "已有localplan并不能代表新enforce整个eligible universe；不能用旧slot_conflict/关键词无交集直接挡掉未知语法。若欲构造全库安全早拒绝，必须证明同围栏完整快照、相同候选谓词与mutation/Reset一致性，当前4分钟局部检查未建立这些条件。",
+    "aggregate_runtime_evidence": {
+      "G1": {
+        "evaluated": 83,
+        "no_candidates": 83,
+        "incompatible": 1660,
+        "candidates": 0,
+        "calls_reserved": 0
+      },
+      "G2": {
+        "evaluated": 84,
+        "no_candidates": 84,
+        "incompatible": 1680,
+        "candidates": 0,
+        "calls_reserved": 0
+      }
+    },
+    "limit": "聚合不能逐条绑定49/57，仍需取证定位具体return；不能据整臂普通rerankP95推断这个独立分支的耗时。"
+  },
+  "budget_only_comparison": {
+    "potential_effect": "小于某个实际lookup时长的预算可以让MISS更早结束等待，但body-ready时刻/启动共享GPU队列及新吞吐反馈未测，不能按engine duration直接预言TTFT。",
+    "correct_hit_risk": "同预算也会裁断合法完整HIT，降低h并增加保留到完成的origin工作，all-request TPOT/ITL/吞吐可能恶化。",
+    "startup_risk": "更早采用已启动origin/更多HIT变MISS会改变同卡batch与全局活跃轨迹；不能用稳态个别快origin外推首32。",
+    "decision": "保持1000ms；没有预注册新数，当前不建议仅缩同步预算。"
+  },
+  "unique_next_observation": {
+    "name": "reuse-enforce bounded scalar stage observation",
+    "kind": "OBSERVATION_ONLY_PRIVATE_PATCH_SPEC_NOT_IMPLEMENTED",
+    "why_required": "原Observer在normal lookup有dependency结构，evaluateReuse只有trace参数，直接embedWithClient/store.Search/rerankWithClient未填已有embedding/vector/rerank观测；只开phase不保证本分支有精确分段。",
+    "minimal_edit_spec": [
+      {
+        "module": "M8",
+        "private_paths": [
+          "internal/cache/semantic_reuse_shadow.go",
+          "internal/cache/semantic_observation.go",
+          "internal/cache/semantic.go",
+          "docs/interfaces/cache.md"
+        ],
+        "change": "以可选现有Observer为门，为reuse-enforce新增小型固定枚举结束原因及embedding/search/local-filter/rerank实际起止/耗时；记录实际调用与是否执行，不加网络、重规划、重试或后台任务。普通/影子调用保持nil旁路；source不含GT/标签/正文/ID明文。"
+      },
+      {
+        "module": "M11",
+        "private_paths": [
+          "internal/api/server.go",
+          "internal/api/request_execution.go",
+          "docs/interfaces/api.md"
+        ],
+        "change": "复用同handler start及现有lookup start/done、Do start/return、缓存ttft_ns/上游first_visible_ttft_ns；仅诊断开启时保留当前selection事件时间和状态。必须等原join后导出；不改变互斥/选择/reader/取消顺序。若已有事件足够则不加M11代码。"
+      }
+    ],
+    "wire_schema_spec": {
+      "request_id": "复用外层实际gateway id",
+      "lane": "固定lookup；background仅若已有实际scope可观察，不由并发计数伪造",
+      "path": "reuse_enforce",
+      "subgate": "fixed enum: input/begin/admission/reset/embedding/search/fence/filter/no_candidate/rerank/score/guard/verifier/final_fence",
+      "stages": "只在已实际进入时记录start_elapsed_ns/end_elapsed_ns及有限状态；未发生null而非0",
+      "selection": "当前真实状态/真实发生时间，不生成反事实winner",
+      "first_write": "已有cache ttft_ns 或 upstream first_visible_ttft_ns"
+    },
+    "body_ready_boundary": "当前读流在等待lookup后才解析，独立upstream first-nonempty-body-ready时间UNKNOWN。Do返回只表示headers。不得先写预读goroutine、重复Read、额外buffer或body race来制造该事件。若现有Adapter公开接口无真实body-ready见证，观测报告继续UNKNOWN。",
+    "private_materialization_rule": "如总管选择该取证点，先在member-cache新private source/patch生成上述最小diff并同改接口文档后供复核；此4分钟交付仅精确计划，不复制整仓或修改父版，不宣称已有可编译patch。",
+    "validation_to_prepare_not_run": [
+      "M8观察开关nil时零额外路径、单调span/未发生null、已有返回/副作用不变",
+      "已拒候选不触发rerank；正确HIT仍完整proof/finalFence；Reset/取消/写入规则不变",
+      "M11原lookupPriority/单Do/reader所有权/取消join用例；不得仅因trace存在改namespace或tenant"
+    ],
+    "forbidden": [
+      "改lookupPriority为false",
+      "把headers-ready当body-ready",
+      "按NEW/REPEAT/GT采样或选择",
+      "用Stage1 heuristic冒充完整reuse rejection",
+      "readonly/删新画像/放宽proof或epoch",
+      "为达标调Mock/删首32/换分母/调目标"
+    ]
+  },
+  "validation": {
+    "static_source_and_interfaces_read": "PASS",
+    "parent_key_source_SHA_matches_refinement": true,
+    "Go_runs": 0,
+    "native": 0,
+    "HTTP": 0,
+    "service_starts": 0,
+    "product_or_config_changes": 0,
+    "old_source_writes": 0,
+    "GT_reads_for_selection": 0,
+    "new_agents": 0
+  },
+  "next_action": "先由总管和两研讨审本计划；当前唯一候选是观测，不是行为改变。若要求落地私有观测patch，在同一指定目录准备供复核，仍不启动运行。",
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\round04-cache-execution-plan.json"
+  ]
+}

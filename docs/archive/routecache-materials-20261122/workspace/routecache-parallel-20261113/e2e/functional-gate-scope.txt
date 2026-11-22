@@ -1,0 +1,9 @@
+功能门覆盖补遗：旧公共E2E与严格流式角色合同
+
+旧v11/19aa公共E2E仍为PASS：唯一run-all退出0、10套件通过、SDK13/13、79条运行检查0失败0警告；原RESULT、FINAL-RECEIPT和15项封存包SHA均核对未变。此通过只对原有断言成立，不代表逐包delta.role合同零异常。SDK流式检查内容拼接、chunk数量、finish_reason和时序，没有逐包role断言。
+
+历史wire-error-audit.json的PASS仍有效，范围是传输、JSON/error与结束/DONE序列；它不是严格角色审计。另一个严格角色审计的全量分母为53,869个请求（35已完成臂），其中35,862个去重(batch,arm,client_id)请求累计609,654个显式空delta.role包，每条17包。CSV及汇总/节点归因已交叉复算；此计数不能移作本次run-all的请求或check分母。
+
+旧Mock source中Role没有omitempty，后续content-only及结束delta的零值role因而显式输出空串；既有cache envelope在role存在时只接受字符串assistant（允许省略）。能被SDK读出文本/正确结束，与严格角色字段合规是两个维度。此补遗未逐包重解析本次公共E2E原始流，也不撤销其既有检查的通过。
+
+待新Mock修复实际封存、合入后，对带新source/Mock binary身份的新wire数据独立复查角色字段，再并列报告传输/结束与严格role结果；不为此重跑旧E2E，不改写旧日志、样本或性能分母。本次仅离线补范围说明，没有Go/native/run-all/24执行。

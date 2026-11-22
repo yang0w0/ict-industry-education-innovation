@@ -1,0 +1,127 @@
+{
+  "schema": "r004_joint_bound_independent_review_v1",
+  "accepted_for_stated_conditional_R3_domain": true,
+  "accepted_as_universal_impossibility": false,
+  "at_utc": "2026-11-03T13:37:34.339221+00:00",
+  "reviewer": "local-input/new_miss_route",
+  "scope": "Offline mathematics and frozen closed CSV only; no rawSSE/stage rescan, backend source mutation, service, pressure or ledger mutation",
+  "reviewed_files": [
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\r004-mock-feasibility-audit.py",
+      "bytes": 26415,
+      "sha256": "a7c9cb4dc1a8a5cbf86d6f7efea22c5dbfd8db10dfb8e30e36552201bcb62804"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\r004-mock-feasibility-audit.json",
+      "bytes": 26471,
+      "sha256": "45b6e13412341653eedd2eaa55dee943d46b02e6ec55521c672a52f7abb80182"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\r004-mock-feasibility-audit.md",
+      "bytes": 5112,
+      "sha256": "c9b48c8fff71f535c9b640a717c2b4733a7bc41ca87393e35ee59711f2fd6aef"
+    }
+  ],
+  "independently_streamed_NEW_length_source": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\screen\\batches\\c1024-l3\\classified-requests.csv",
+    "bytes": 15569835,
+    "sha256": "88c80069ff548128c537697097b15314d76b52c4661c798744030b6047a90cec"
+  },
+  "CSV_binding_matched_prior_projection": true,
+  "computed": {
+    "n": 65536,
+    "NEW": 32768,
+    "tau_ms": 851.281155,
+    "mu_ms": 21.559930474796445,
+    "U_ms": 20.65514141025641,
+    "K": 38,
+    "TTFT_bad_max": 656,
+    "NEW_window_bad_max": 327,
+    "joint_good_NEW_min": 31785,
+    "TTFT_good_NEW_min": 32112,
+    "NEW_units_total": 1634444,
+    "removed_656_longest_units": 52354,
+    "retained_32112_units": 1582090,
+    "Sgood_min_ms": 16510160.0,
+    "T_business_lower_seconds": 434.4778947368421,
+    "TTFT_sum_bound_ms_ifD120s": 133951121.3364,
+    "body_window_sum_bound_ms": 111623176.68410453,
+    "Gamma0_D120s_only_Lbar_upper": 565.2170133287124,
+    "Lbar1012_Gamma_required_total_ms": 194117331.45317963,
+    "Lbar1012_Gamma_required_mean_ms": 2961.9954140194645,
+    "D_ms_forLbar1012_ifGamma0": 415910.5662396031,
+    "sensitivity_Lbar_per_1s_extra_D": 1.5098581721800395
+  },
+  "rank_boundary_and_disjoint_union_fixtures_pass": true,
+  "owner_current_R3_values_recomputed_match": true,
+  "proof_conditions": [
+    "Native linear P99 pass implies at least floor(.99*(n-1))+1=64880 TTFT<=tau; bTTFT<=656. NEW nearest-rank pass implies bNEWwindow<=327; disjoint-union gives31785 joint-good NEW, not same bad population.",
+    "At least32112 NEW are TTFTgood. Winning complete backend generations, no prefix acceleration and no early independent content imply I0<=38 by Q(I0>=39)+P+first8min>=874>851.281155.",
+    "Actual M13 owner attests Q uses atomic inflight.Add(1) return, including this request. Induction at every TTFTgood NEW admission bounds all simultaneously active such winning generations<=38, even with arbitrary other requests/attempts. If I0 were before increment or deferred sample, proof changes.",
+    "Use each good generation prefix from actual backend receipt to availability of its Nth generated unit. This prefix is active and contains at least120+8Nms. Causal complete no-splicing delivery contains it in client request start-to-last-content horizon; do not require handler actual release to precede client read completion.",
+    "Removing656 longest observed NEW lengths is the most optimistic valid population relaxation for >=32112 TTFTgood NEW. Thus Sgood<=sum actual good prefix lengths<=38*T over a common finite horizon; T>=Sgood/38, no steady LittleLaw or nominalC substitution.",
+    "For complete requests with true units2<=N<=80 and nonnegative windows, sum windows=sum((N-1)*TPOT)<=79*n*mu when whole-request arithmetic mean<=mu. NEW P99 is not substituted.",
+    "For a verified per-request TTFT capD>=tau, sumTTFT<=(n-656)*tau+656D. IfD<tau, use nD. D120s is hypothetical until timer-lag and actual boundary are attested.",
+    "With a common true client start/first/last/end definition, sumduration=sumTTFT+sumwindow+Gamma, Gamma=sum(end-lastcontent), not its mean. Observed mean interval concurrency=sumduration/T exactly; combine to obtain K*(TTFTbound+windowbound+Gamma)/Sgood."
+  ],
+  "findings": [
+    {
+      "severity": "scope-critical",
+      "issue": "Gamma must remain total measured full-read tail; no independent EOF witness currently",
+      "status": "Owner correctly nulls measured bound. Gamma0 is hypothetical only. A last-content->DONE/EOF delay preserves TTFT/TPOT while increasing fullHTTPduration, disproving a Gamma-omitting identity; do not implement such wait transfer, prohibited by user."
+    },
+    {
+      "severity": "scope-critical",
+      "issue": "Configured120s timeout is not a proven hard physical duration cap",
+      "status": "Owner correctly marks unknown scheduling/drain delta. If D=120000+delta_ms, sumTTFT bound gains656delta_ms; numerical measured bound cannot be asserted with unboundeddelta."
+    },
+    {
+      "severity": "scope-critical",
+      "issue": "1012 mean concurrency is a planning value, not a frozen minimum acceptance gate",
+      "status": "Do not reject a future candidate solely because conditional upper bound is below historical1012; frozen protocol configures closed-loop1024 but does not declare new mean>=1012 criterion."
+    },
+    {
+      "severity": "scope-critical",
+      "issue": "Absolute tau/mu/U and NEW length population are R3 planning, not frozen absolutes",
+      "status": "Future same-pair direct results and actual candidate NEW lengths must be substituted. Demonstration tau1000 givesK1024, soK38 is not general."
+    },
+    {
+      "severity": "clarification",
+      "issue": "NEW U value not numerically used by occupation upper bound",
+      "status": "The31785 joint-good count is correct, but Sgood uses32112 TTFTgood NEW and meanTPOT.565.217 does not further exploit NEWP99 threshold; remains a valid looser necessary condition for all goals."
+    },
+    {
+      "severity": "minor",
+      "issue": "Parameter utility divides by zero for tau<184ms or empty service population",
+      "status": "K0_ZeroDivisionError_confirmed",
+      "impact": "R3 declared domain unaffected; add explicit impossible/unsupported-domain return before broader use; frozen owner script not changed by reviewer."
+    },
+    {
+      "severity": "scope-critical",
+      "issue": "Fullread end vs published final-response/perf timestamp definitions",
+      "status": "If one chooses observed last-response intervals instead of EOF, Gamma and Lbar must use that same boundary and be labelled observed intervals. Mixing Gateway finalize, response headers-end or trueEOF with old rawspan invalidates the equality."
+    }
+  ],
+  "nonuniversal_counterexamples_and_limits": [
+    "Removing Gamma is algebraically false even for start0,first1,last2,end102ms; body latency unchanged but requestduration102ms rather than2ms. Toy boundary example only, not a compliant optimization.",
+    "Unbounded Gamma can make the stated upper inequality permit any planningLbar. No universal infeasibility conclusion follows until Gamma is bounded and fairness/endtoend conditions included.",
+    "If admission sample were preincrement, beforeI<=38 could admit39 good active generations; actual afterincrement witness is essential.",
+    "Future NEW output lengths can change with sharedRNG/scheduling; current sum1634444 is not a universal minimum. Extra attempts can increase wholeI but do not count as new client requests or justify mixing winning streams.",
+    "Legitimate future early-known-prefix mechanisms or changed actual prefix service, if authorized and correct, require a new first-body causal premise; this bound deliberately does not exclude all such Gateway strategies."
+  ],
+  "unmeasured": {
+    "true_full_read_Gamma_ms": null,
+    "hard_timeout_lag_bound_ms": null,
+    "actual_current_candidate_full_read_mean_concurrency": null,
+    "future_same_pair_baseline_thresholds": null,
+    "future_candidate_NEW_units_distribution": null,
+    "universal_feasibility_verdict": null
+  },
+  "next_action": "Retain as conditional decision support. Before native load on a proposed strategy, name how it changes NEW/MISS actual load/queue and verify common interval endpoints, attempt identity, baseline/length applicability and no waiting transfer; not repeated parameter tuning.",
+  "unchanged_budget": {
+    "charged_seconds": 32512,
+    "formal_hold": 14640,
+    "formal_completed_pairs": 0,
+    "new_load": false
+  }
+}

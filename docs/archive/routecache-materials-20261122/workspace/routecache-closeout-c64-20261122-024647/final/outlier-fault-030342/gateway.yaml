@@ -1,0 +1,165 @@
+auth:
+  allow_anonymous: true
+breaker:
+  cooldown_ms: 10000
+  failure_threshold: 3
+  outlier:
+    error_rate: 0.15
+    keep_one: true
+    max_cooldown_ms: 60000
+    min_requests: 20
+    min_slow_ttft_ms: 800
+    slow_confirm_ticks: 2
+    slow_ratio: 2.5
+    window_seconds: 30
+  success_threshold: 3
+cache:
+  enabled: false
+  epoch: 1
+  l1:
+    compression: zstd
+    max_bytes: 536870912
+    max_entries: 65536
+    max_entry_bytes: 262144
+    shards: 256
+    ttl_seconds: 600
+  l2:
+    compression: zstd
+    driver: redis
+    redis_addr: redis:6379
+    sliding_ttl: true
+    ttl_seconds: 1800
+  l3:
+    acquire_timeout_ms: 150
+    chunk_overlap_tokens: 256
+    chunk_tokens: 2048
+    context_window_tokens: 32768
+    dense_candidates: 8
+    embedding:
+      endpoint: http://remote-host.invalid:8080/v1/embeddings
+      model: BAAI/bge-small-zh-v1.5
+      timeout_ms: 160
+    enabled: false
+    fast_accept_cosine: 0.95
+    fused_candidates: 8
+    knowledge_revision: blueprint-raw-embedding-v2
+    max_concurrent_queries: 64
+    max_entries: 10000
+    max_length_ratio: 1.25
+    max_temperature: 0.3
+    min_cosine: 0.85
+    min_length_ratio: 0.8
+    min_stage2_budget_ms: 5
+    mode: enforce
+    profile_embedding_timeout_ms: 250
+    profile_queue_capacity: 1024
+    query_budget_ms: 300
+    rerank_candidates: 3
+    reranker:
+      endpoint: http://l3-reranker/rerank
+      model: BAAI/bge-reranker-base
+      timeout_ms: 130
+    score:
+      evidence: 0.35
+      margin: 0.08
+      question: 0.35
+      session: 0.15
+      slots: 0.15
+      threshold: 0.92
+    shadow_sample_ratio: 1
+    single_turn_only: true
+    skip_temporal: true
+    sparse_candidates: 8
+    stage1:
+      enabled: false
+    startup_probe_ms: 5000
+    sync_budget_ms: 310
+    ttl_seconds: 86400
+    vector_store:
+      address: redis:6379
+      collection: blueprint
+      driver: redis_stack
+      hnsw_ef: 40
+      timeout_ms: 75
+  policy:
+    allow_non_zero_temperature: true
+    deny_tools: true
+    require_explicit_temperature: true
+    temperature_threshold: 0.2
+  singleflight:
+    delivery_mode: live_fanout
+    max_subscribers: 128
+    shards: 256
+  strict_completion: true
+  writeback:
+    capacity: 2048
+    max_bytes: 67108864
+    workers: 4
+collector:
+  health_interval_ms: 1000
+  metrics_interval_ms: 200
+gateway:
+  max_concurrency: 512
+  mode: router_only
+  mode_reload_ms: 1000
+logging:
+  access_log: true
+  level: info
+metrics:
+  enabled: true
+  stats_interval_ms: 1000
+models:
+- backend_model: mock
+  cache_revision: blueprint-demo-v1
+  endpoints:
+  - id: mock-a
+    url: http://127.0.0.1:52606
+    weight: 1
+  - id: mock-b
+    url: http://127.0.0.1:52607
+    weight: 1
+  - id: mock-c
+    url: http://127.0.0.1:52608
+    weight: 1
+  - id: mock-d
+    url: http://127.0.0.1:52609
+    weight: 1
+  max_context: 32768
+  name: mock
+prefix:
+  adaptive_ttl: true
+  block_runes: 512
+  enabled: true
+  ttl_seconds: 120
+retry:
+  budget_burst: 5
+  budget_ratio: 0.05
+  enabled: true
+  first_chunk_timeout_ms: 3500
+  retry_upstream_5xx: true
+routing:
+  kv_capacity_tokens: 131072
+  kv_cluster_limit: 0.9
+  kv_hard_limit: 0.92
+  kv_soft_limit: 0.75
+  max_concurrency_per_instance: 32
+  queue:
+    aging_ms: 500
+    enabled: true
+    input_buckets:
+    - 2048
+    - 8192
+    input_weights:
+    - 5
+    - 3
+    - 2
+  strategy: weighted_cost
+  weights:
+    concurrency: 0
+    context_mismatch: 0.2
+    ewma_ttft: 0.2
+    gpu: 0.35
+    prefix_affinity: 0.4
+    queue: 0.25
+server:
+  listen: 127.0.0.1:52610

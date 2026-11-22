@@ -1,0 +1,240 @@
+{
+  "schema": "routecache-provision-entry-candidate-r7",
+  "status": "OFFLINE_CANDIDATE_PASS_EXECUTION_CONDITIONS_NOT_MET",
+  "working_directory": "c32-final-restart-prep-20261107",
+  "candidate_dir": "runs/provision-boundary-candidate-r7",
+  "nonce": null,
+  "new_nonce_prepared": false,
+  "new_seal_prepared": false,
+  "run_as_calls": 0,
+  "volume_calls": 0,
+  "transfer_seconds": 0,
+  "business_calls": 0,
+  "aiperf": false,
+  "real_ledger": {
+    "path": "load-ledger.jsonl",
+    "bytes": 135735,
+    "sha256": "d1c48b6591c7ff08180de1a7fedb7d8b3e08452b972e4b9e17f52c4001e04e53",
+    "unchanged": true
+  },
+  "formal_sources": {
+    "executor/bootstrap_host.py": "e8b53413bed0ec9d690b8199d17dcffb2ca7666258311f172136a569aec1338d",
+    "executor/provision_supervisor.py": "edfbca77dead5b4fe5d39a88ea066912773d2659c662f72b66348c87b282b713",
+    "executor/restart_entry.py": "fe867ce11a50589d149fe8239fbc03ea11a211f3bfab5bbb04b60bf99ad7300e",
+    "unchanged_by_this_round": true
+  },
+  "candidate_patch": {
+    "path": "runs/provision-boundary-candidate-r7/PROVISION-BOUNDARY-R7.patch",
+    "target": "executor/provision_supervisor.py",
+    "patch_sha256": "9a8562a41ed315aba3ea43c6bc2f1e2e7ca3e13eba63e4492675129e151f7fbd",
+    "added_lines": 102,
+    "removed_lines": 5,
+    "candidate_supervisor_sha256": "03660633ac8d9c44bcf24af955923a1354051f03a40381ced02e06acf7477407"
+  },
+  "preserved": {
+    "permissions": "unchanged",
+    "argv": "unchanged",
+    "runas_flags": "unchanged (0x540, SW_HIDE, COM 6)",
+    "work_seconds": 180,
+    "cleanup_seconds": 220,
+    "accounting_seconds": 230,
+    "group_seconds": 9635,
+    "acceptance": "validate_terminal and financial semantics unchanged"
+  },
+  "new_evidence": {
+    "journal": "provision-launch.jsonl (append-only, fsync, 64KiB cap, thread-safe)",
+    "events": [
+      "EXECUTE_ENTER",
+      "STAGE_CHARGED",
+      "RUNTIME_BOUND",
+      "RUNAS_ARGV",
+      "RUNAS_REQUEST",
+      "RUNAS_ENTER",
+      "RUNAS_RETURNED",
+      "RUNAS_RAISED",
+      "WORK180_EXHAUSTED",
+      "ADMIN_IDENTITY",
+      "ADMIN_EXIT",
+      "ADMIN_NO_EXIT_AT220",
+      "LOCAL_MANIFEST",
+      "AUTHORITY_MANIFEST",
+      "TERMINAL_VALIDATED",
+      "AUTHORITY_VERIFIED",
+      "PROVISION_PASS",
+      "PROVISION_FAIL"
+    ],
+    "failure_stages": [
+      "PREFLIGHT",
+      "ENSURE_STAGE",
+      "RUNTIME",
+      "RUNAS",
+      "LOCAL_MANIFEST",
+      "AUTHORITY_MANIFEST",
+      "TERMINAL_VALIDATE",
+      "AUTHORITY_VERIFY",
+      "ACCOUNTING230",
+      "FINANCE_CLOSE"
+    ],
+    "pre_charge_refusal": "EXECUTE_ENTER is persisted before preflight/charge; failure means no fee"
+  },
+  "offline_tests": {
+    "candidate": {
+      "command": "python -m unittest test_provision_boundaries -v",
+      "ran": 11,
+      "result": "OK",
+      "log": "runs/provision-boundary-candidate-r7/ALL-OFFLINE-TESTS-R7.log",
+      "log_sha256": "835dab0e0c7ae04ea4ae0001ac5e6b593e1ab5bc2eb2473d840d9139ff2b8067"
+    },
+    "existing_entry_with_candidate": {
+      "command": "python run_existing_entry_tests.py",
+      "ran": 8,
+      "result": "OK",
+      "runner_sha256": "3254d0cecdcb275807bce4f31552b3b2a64ba22942c849e69215fc60c111709b",
+      "log": "runs/provision-boundary-candidate-r7/EXISTING-ENTRY-TESTS-R7.log",
+      "log_sha256": "243cf9193bb9f7e09e3f787d97b5d72633c0658b27e16de58833d9cf490a17d2"
+    },
+    "covered": [
+      "launch never returns",
+      "handle obtained but no exit at 220",
+      "late return consumes work180",
+      "nonzero exit",
+      "exit 0 with missing local manifest",
+      "exit 0 with missing authority manifest",
+      "two manifests differ",
+      "both manifests valid reach host handoff",
+      "failure charges exactly once and does not start a business phase"
+    ]
+  },
+  "budget": {
+    "current": {
+      "charged": 65612,
+      "unreserved": 8165,
+      "protected": 11623,
+      "C64_reserved": 1000,
+      "active_reserved": 0
+    },
+    "full_plan_seconds": 9635,
+    "phases": {
+      "provision": 230,
+      "diag01": 605,
+      "C32_six": 7800,
+      "C64_two": 1000
+    },
+    "non_C64_seconds": 8635,
+    "gap_seconds": 470,
+    "required_increment": {
+      "type": "PROTECTED_BUDGET_TRANSFER",
+      "seconds": 470,
+      "protected_after": 11153,
+      "unreserved_after": 8635
+    },
+    "if_all_consumed": {
+      "charged": 75247,
+      "unreserved": 0,
+      "protected": 11153,
+      "C64_reserved": 0,
+      "active_reserved": 0
+    },
+    "historical_inherited": [
+      "container_metering method change",
+      "exact 18 volumes and 16 administrator helpers",
+      "protected transfer 2787",
+      "aggregate early 26GiB"
+    ],
+    "historical_transfers": [
+      2787,
+      230
+    ]
+  },
+  "resource_admission": {
+    "last_go_is_stale": true,
+    "last_go_belongs_to": "2026-11-07 failed provision group",
+    "full_inventory_last": {
+      "stock_bytes": 22959807320,
+      "growth_upper_bound_bytes": 3990953984,
+      "total_bytes": 26950761304,
+      "early_26GiB_bytes": 27917287424,
+      "headroom_bytes": 966526120
+    },
+    "ram_last": {
+      "samples": 31,
+      "span_seconds": 30.029988,
+      "min_available_bytes": 16849395712,
+      "floor_13_5GiB_bytes": 14495514624,
+      "headroom_bytes": 2353881088
+    },
+    "disk_last": {
+      "free_bytes": 186062905344,
+      "guard_32GiB_plus_growth_bytes": 38350692352,
+      "headroom_bytes": 147712212992
+    },
+    "must_recollect_before_execution": [
+      "one fresh complete inventory over the frozen 17-root scope within 45s",
+      "31+ RAM samples spanning at least 30s with min >= 13.5GiB",
+      "disk free >= 32GiB + growth",
+      "ledger unchanged during admission",
+      "old-executor gate and no existing roots"
+    ]
+  },
+  "formal_path": {
+    "charge_origin": "provider.ensure_stage('provision') after preflight",
+    "fixed_argv": [
+      "<trusted helper python>",
+      "-E",
+      "-S",
+      "-B",
+      "<ROOT>/volume/provision.py",
+      "--plan",
+      "<provision-runtime-plan.json>",
+      "--approved-plan-sha256",
+      "<sha256>",
+      "--session-nonce",
+      "<nonce>",
+      "--execute"
+    ],
+    "runas": "bootstrap_host.Native.runas: CoInitializeEx(6) + ShellExecuteExW(runas, mask 0x540, SW_HIDE)",
+    "handle_pid_exit": "ShellExecuteExW hProcess + GetProcessId + GetProcessTimes creation + GetExitCodeProcess(259=alive)",
+    "manifests": {
+      "local": "<ROOT>/volume/runs/<nonce>/volume-manifest.json",
+      "authority": "local-input/provision-manifest.json"
+    },
+    "diag01_gate": "provision PASS_PROVISION_ONLY (exit 0, both 18-row manifests equal and valid, authority handle identity verified, financial close PASS) and host_handoff PASS_HOST_LIFECYCLE_ONLY; then diag01 may be admitted"
+  },
+  "two_failures": {
+    "first": {
+      "group": "c32-final-executable-prep-20261107",
+      "last_observed": "PROVISION_SINGLE_RUNAS_REQUEST; Thread.start return inferred; launch target/COM/ShellExecuteEx enter/return UNKNOWN; ordinary exit=1; admin creation/exit/cancel UNKNOWN"
+    },
+    "second": {
+      "group": "c32-final-restart-prep-20261107",
+      "nonce": "8afe815050d24c739fea115df1f4bdc7",
+      "charge_origin": "2026-11-07T10:29:10.522602+08:00",
+      "last_observed": "PROVISION_SINGLE_RUNAS_REQUEST + 180s exhaustion; no PROVISION_ADMIN_STARTED, no handle/PID/exit at 220s; ordinary entry session 95238 exit=1; finance FAIL closed at 220.035569s",
+      "charged_seconds": 230
+    }
+  },
+  "coordinator_named_pipe": {
+    "pipe": "\\\\.\\pipe\\RouteCacheAcceptance-<nonce>",
+    "kernel_check": "GetNamedPipeClientProcessId + exact creation FILETIME + ordinary non-restricted non-elevated same-user SID",
+    "messages": [
+      "phase_start",
+      "phase_stop",
+      "end_session"
+    ],
+    "status": "NOT_RUN",
+    "separate_from_provision": true
+  },
+  "decision": {
+    "formal_entry_ready_for_execution": false,
+    "offline_candidate_ready": true,
+    "missing_evidence": [
+      "real RunAs return/handle/PID/exit boundary under the candidate (next paid attempt records it)",
+      "fresh full inventory and 30s stable RAM GO",
+      "new nonce, seal, index and entry SHA for the changed supervisor",
+      "the 470-second protected-to-unreserved transfer",
+      "coordinator named-pipe authentication and the nine formal stages (NOT_RUN)"
+    ],
+    "user_decision_needed": "one protected transfer of 470 seconds plus one new sealed provision attempt (9635 total plan, no retry, failed charge retained)",
+    "formal_performance": "NOT_RUN"
+  }
+}

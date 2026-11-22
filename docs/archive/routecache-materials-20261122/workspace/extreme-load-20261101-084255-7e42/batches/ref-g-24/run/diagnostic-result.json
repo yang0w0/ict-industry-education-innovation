@@ -1,0 +1,104 @@
+{
+  "admitted": false,
+  "budget_scope": "entire exclusive budget root",
+  "early_stop_bytes": 805306368,
+  "first_failure": null,
+  "group": "probe",
+  "hard_limit_bytes": 1073741824,
+  "inventories": [
+    {
+      "path": "inventory/01-initial.json",
+      "sha256": "d25a339aa114d11202f1ae22b2f98c6adacf2dd449daff2c3ce72b8777b4e69d",
+      "stage": "initial"
+    },
+    {
+      "path": "inventory/02-closed_gateway_log_gzip_overlap.json",
+      "sha256": "bf05224c08203b0bfd59d6651a062194517a670ee8e157b186482ea8113fe0f5",
+      "stage": "closed_gateway_log_gzip_overlap"
+    },
+    {
+      "path": "inventory/03-before_source_audit.json",
+      "sha256": "f10506a5ec97e7449c5d62d10d1fc8596458ebb732ddd0a3b5008cfd7a0dc245",
+      "stage": "before_source_audit"
+    },
+    {
+      "path": "inventory/04-final.json",
+      "sha256": "9984f4a453474a2db254dd76b1627e6dc2acb64b6f3d670d028ff87aa28cd2ad",
+      "stage": "final"
+    }
+  ],
+  "outcome": "running",
+  "performance_admission": false,
+  "processes": [
+    {
+      "creation_filetime": 134379705977917688,
+      "exit_code": 0,
+      "exit_observed_unix_ns": 1793496997821017600,
+      "forced": false,
+      "label": "gateway-config-check",
+      "method": "already_exited",
+      "pid": 86424
+    },
+    {
+      "creation_filetime": 134379705983965219,
+      "descendants_unconfirmed": false,
+      "exit_code": 0,
+      "exit_observed_unix_ns": 1793497070567346900,
+      "forced": false,
+      "graceful_exit_confirmed": true,
+      "label": "gateway-business",
+      "method": "CTRL_BREAK_EVENT",
+      "pid": 77256
+    },
+    {
+      "creation_filetime": 134379705978321140,
+      "descendants_unconfirmed": false,
+      "exit_code": 0,
+      "exit_observed_unix_ns": 1793497070593439300,
+      "forced": false,
+      "graceful_exit_confirmed": true,
+      "label": "mock",
+      "method": "CTRL_BREAK_EVENT",
+      "pid": 51904
+    }
+  ],
+  "registered_shards": [
+    "0"
+  ],
+  "required_stages_complete": false,
+  "run_id": "ref-g-24",
+  "sample_interval_seconds": 1.0,
+  "schema": "l3_storage_diagnostic_v1",
+  "steps": [
+    {
+      "elapsed_ms": 553.2047,
+      "logical_bytes": 1355614,
+      "stage": "start_seeded_mock"
+    },
+    {
+      "elapsed_ms": 532.3733,
+      "logical_bytes": 1364390,
+      "stage": "start_business_gateway"
+    },
+    {
+      "elapsed_ms": 3733.6838,
+      "logical_bytes": 1769956,
+      "stage": "phase_source"
+    },
+    {
+      "elapsed_ms": 6107.3931,
+      "logical_bytes": 2810091,
+      "stage": "phase_warmup"
+    },
+    {
+      "elapsed_ms": 61675.1321,
+      "logical_bytes": 17769717,
+      "stage": "phase_formal"
+    },
+    {
+      "elapsed_ms": 288.0472,
+      "logical_bytes": 13990227,
+      "stage": "gzip_closed_gateway_logs"
+    }
+  ]
+}

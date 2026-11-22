@@ -1,0 +1,269 @@
+--- old891-prep/study_driver.py
++++ new893-diagnostic/study_driver.py
+@@ -10,11 +10,18 @@
+ import time
+ import traceback
+
++ROOT = Path(__file__).resolve().parent
++sys.path.insert(0, str(ROOT / "controller-kernel"))
++sys.path.insert(0, str(ROOT / "controller-kernel/support"))
++from performance_contract import copy_fresh_bank,runtime_bank_fingerprint,bind_runtime_gateway
++from performance_runtime import stop_owned_process
++from diagnostic_metrics import diagnostic_summary
++
+ from protocol import (check_bank_payloads, checked, full_request_tpot, read,
+                       readiness, require, sha,bind_diagnostic_mode)
+
+ ROOT = Path(__file__).resolve().parent
+-sys.path.insert(0, str(ROOT / 'support'))
++sys.path.insert(0, str(ROOT / 'controller-kernel/support'))
+ from json_persistence import save
+
+
+@@ -24,6 +31,7 @@
+         self.terminals = terminals
+         self.stop = threading.Event()
+         self.error = None
++        self.probes = {"attempted":0,"HTTP200":0,"HTTP_errors":0}
+         self.thread = threading.Thread(target=self.work)
+
+     def work(self):
+@@ -40,7 +48,7 @@
+                             if str(self.out) not in ' '.join(p.info['cmdline'] or []):
+                                 continue
+                             role = {'gateway.exe': 'gateway', 'qdrant.exe': 'qdrant',
+-                                    'mock-backend.exe': 'mock'}.get((p.info['name'] or '').lower())
++                                    'mock-backend.exe': 'mock', 'aiperf.exe': 'client', 'python.exe': 'client'}.get((p.info['name'] or '').lower())
+                             if role:
+                                 candidates[p.pid] = role
+                         except (psutil.NoSuchProcess, psutil.AccessDenied):
+@@ -66,17 +74,19 @@
+                     stream.flush()
+                     if time.monotonic() - last >= 1:
+                         try:
++                            self.probes["attempted"] += 1
+                             with httpx.Client(trust_env=False, timeout=.2) as client:
+                                 response = client.get(self.a.h.BASE + '/debug/cache',
+                                         headers={'Authorization': 'Bearer ' + self.a.h.KEY})
+                                 if response.status_code == 200:
++                                    self.probes["HTTP200"] += 1
+                                     value = response.json().get('semantic_l3', {})
+                                     life.write(json.dumps({'unix': time.time(), 'monotonic_ns': time.monotonic_ns(),
+                                         'lifecycle': value.get('lifecycle'), 'rpc': value.get('rpc'),
+                                         'vectorwarm': {k: v for k, v in value.items() if k.startswith('vectorwarm_')}}) + '\n')
+                                     life.flush()
+                         except httpx.HTTPError:
+-                            pass  # startup/closed HTTP is not silently called a successful observation
++                            self.probes["HTTP_errors"] += 1 # not a successful observation
+                         last = time.monotonic()
+                     if self.stop.wait(.5):
+                         break
+@@ -90,6 +100,7 @@
+     def __exit__(self, *unused):
+         self.stop.set()
+         self.thread.join(3)
++        save(self.out / 'SAMPLER-PROBES.json', {'known_subset':self.probes, 'other_setup_health_metrics_calls':'UNKNOWN_NOT_IN_THIS_COUNTER', 'excluded_from_business_requests':True, 'thread_stopped':not self.thread.is_alive(), 'sampler_error':self.error})
+         require(not self.thread.is_alive() and self.error is None, 'sampler failed: ' + str(self.error))
+
+
+@@ -113,6 +124,7 @@
+     import benchlib as b
+     a = b.a
+     a.GATEWAY, a.MOCK = checked(binding['gateway']), checked(binding['mock'])
++    a.AIPERF = checked(binding['aiperf'])
+     require(a.CONCURRENCY == 32 and a.DURATION == 60 and a.GRACE == 120, 'legacy load protocol drift')
+     output = args.out
+     wall_end = claim['entry_wall'] + plan['limits']['wall_seconds'] - plan['limits']['return_reserve_seconds']
+@@ -121,13 +133,19 @@
+     arm_mono_end = mono_end
+     dependencies, arms = [], []
+     terminals = []
+-    result = {'status': 'FAIL', 'arms': arms, 'Reset_API_calls': 0, 'source': binding['source_zip_sha256']}
++    initial_runtime_fingerprints = []
++    result = {'status': 'FAIL', 'arms': arms, 'Reset_API_calls': 0, 'source': binding['source_zip_sha256'], 'comparison': 'SAME_BUILD_DIAGNOSTIC_SWITCH_ONLY'}
+     original_close = a.close_owned
+     original_popen=a.subprocess.Popen
+     active_mode={'value':'off'}
+     def mode_popen(argv,*pargs,**kwargs):
+-        if kwargs.get('env') is not None:bind_diagnostic_mode(argv,a.GATEWAY,kwargs['env'],active_mode['value'])
+-        return original_popen(argv,*pargs,**kwargs)
++        if kwargs.get('env') is not None:
++            info=bind_runtime_gateway(argv,a.GATEWAY,plan['configs'][active_mode['value'].upper()],output,kwargs['env'],active_mode['value'])
++            if info is not None:save(Path(info['path']).parent/'actual-start-binding.json',info)
++        proc=original_popen(argv,*pargs,**kwargs)
++        try:proc._cache_native_create_time=psutil.Process(proc.pid).create_time()
++        except psutil.NoSuchProcess:proc._cache_native_create_time=None
++        return proc
+     a.subprocess.Popen=mode_popen
+
+     def time_left():
+@@ -135,40 +153,14 @@
+                    mono_end-time.monotonic(), arm_mono_end-time.monotonic())
+
+     def close_owned(proc, log, path):
+-        """Never turn the request-load120s grace into gateway shutdown time."""
+-        gateway = 'gateway' in str(path) or path.parent.name == 'instance'
+-        began = time.monotonic()
+-        closed = {'pid': proc.pid, 'forced': False, 'signal_started_unix': time.time()}
+-        try:
+-            closed['create_time'] = psutil.Process(proc.pid).create_time()
+-        except psutil.NoSuchProcess:
+-            closed['create_time'] = None
+-        try:
+-            if proc.poll() is None:
+-                closed['interrupt_helper_exit'] = a.h.owned.interrupt_owned_console(proc.pid)
+-                remaining = (8 if gateway else 10) - (time.monotonic() - began)
+-                try:
+-                    proc.wait(timeout=max(0, remaining))
+-                except a.subprocess.TimeoutExpired:
+-                    closed['forced'] = True
+-                    proc.kill()
+-                    proc.wait(timeout=2)
+-            closed['exit_code'] = proc.returncode
+-        finally:
+-            try:
+-                import win32process
+-                times = win32process.GetProcessTimes(proc._handle)
+-                closed['kernel_cpu_seconds'] = (times['UserTime'] + times['KernelTime']) / 10**7
+-            except BaseException:
+-                closed['kernel_cpu_seconds'] = None
+-            closed['role'] = {'gateway.exe': 'gateway', 'mock-backend.exe': 'mock',
+-                              'qdrant.exe': 'qdrant'}.get(Path(proc.args[0]).name.lower(), 'dependency')
+-            closed['closure_path'] = str(path)
+-            terminals.append(closed)
+-            log.close()
+-            closed['signal_to_exit_seconds'] = time.monotonic() - began
+-            save(path, closed)
+-        require(not closed['forced'] and closed['exit_code'] == 0, 'abnormal owned process shutdown: ' + str(path))
++        def kernel_cpu(process):
++            import win32process
++            times=win32process.GetProcessTimes(process._handle)
++            return (times['UserTime']+times['KernelTime'])/10**7
++        closed=stop_owned_process(proc,log,path,a.h.owned.interrupt_owned_console,save,
++            lambda pid:psutil.Process(pid).create_time(),kernel_cpu)
++        terminals.append(closed)
++
+
+     def start(folder, role, command, health, ports):
+         # Existing start/copy helpers stay immutable; cap the HTTP startup here.
+@@ -179,9 +171,9 @@
+         env.update(a.REQUIRED_ENVIRONMENT, GOMAXPROCS='4')
+         proc = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=log, stderr=subprocess.STDOUT, **a.h.owned.hidden_console())
+-        save(folder / (role + '-started.json'), {'pid': proc.pid, 'create_time': psutil.Process(proc.pid).create_time(),
+-             'command': command, 'executable_sha256': sha(command[0])})
+         try:
++            save(folder / (role + '-started.json'), {'pid': proc.pid, 'create_time': psutil.Process(proc.pid).create_time(),
++                 'command': command, 'executable_sha256': sha(command[0])})
+             end = min(time.time() + (45 if role == 'qdrant' else 90), wall_end, arm_end)
+             with httpx.Client(trust_env=False, timeout=2) as client:
+                 while time.time() < end:
+@@ -221,6 +213,9 @@
+         save(output / 'BUDGET.json', {'phase': 'initial-byte-preflight',
+              'expires_unix': min(wall_end, claim['entry_wall'] + 120),
+              'expires_monotonic': min(mono_end, claim['entry_monotonic'] + 120)})
++        for record in binding['native_external_files'].values():
++            checked(record)
++            require(time_left() > 0, 'native dependency hash exceeded signed preflight budget')
+         for relative, expected in bank_manifest.items():
+             require(sha(template / relative) == expected, 'initial template drift: ' + relative)
+             require(time_left() > 0, 'preflight exceeded total budget')
+@@ -245,26 +240,27 @@
+             q = qlog = None
+             try:
+                 bank = arm / 'bank'
+-                bank.mkdir()
+-                require(bank.resolve().is_relative_to(output.resolve()), 'bank output escape')
+-                for role in ('storage_path', 'snapshots_path', 'temp_path'):
+-                    shutil.copytree(template / role, bank / role)
+-                copied = {name: sha(bank / name) for name in bank_manifest}
+-                require(copied == bank_manifest, 'fresh bank copy mismatch')
++                copied = copy_fresh_bank(template, bank, bank_manifest, output, time_left)
+                 save(arm / 'initial-copy-sha256.json', {'files': copied, 'matched': True})
+                 b.qconfig(bank)
+                 q, qlog = b.start_q(bank)
+-                logical = check_bank_payloads(b.points(False), b.OWNER, time.time(), arm_end)
++                points = list(b.points(False))
++                logical = check_bank_payloads(points, b.OWNER, time.time(), arm_end)
++                fingerprint = runtime_bank_fingerprint(points)
++                save(arm / 'initial-runtime-bank-fingerprint.json', fingerprint)
++                initial_runtime_fingerprints.append(fingerprint['id_payload_sha256'])
++                require(len(set(initial_runtime_fingerprints)) == 1, 'initial runtime bank fingerprints differ across arms')
+                 save(arm / 'logical-bank-readiness.json', logical)
+                 for source, filename in ((inputs, 'inputs.jsonl'), (labels, 'labels.jsonl')):
+                     shutil.copyfile(source, arm / filename)
+                 config = read(checked(plan['configs'][name]))
+-                manifest = {'schema': 'canonical891-public-c32-v13', 'collection': b.COLLECTION,
++                manifest = {'schema': 'actual893-same-build-diagnostics-public-c32-v1', 'collection': b.COLLECTION,
+                     'configs': {'gateway': config}, 'nodes': plan['nodes'], 'gateway_sha256': sha(a.GATEWAY),
+                     'mock_sha256': sha(a.MOCK), 'aiperf_executable_sha256': sha(a.AIPERF),
+                     'inputs_sha256': sha(inputs), 'labels_sha256': sha(labels),
+                     'positive_queries_sha256': read(checked(binding['original_manifest']))['positive_queries_sha256'],
+-                    'partition': 'full', 'policy': name}
++                    'partition': 'full', 'policy': name, 'diagnostic_mode': active_mode['value'],
++                    'source_zip_sha256': binding['source_zip_sha256'], 'source_map_sha256': binding['source_map_sha256']}
+                 save(arm / 'manifest.json', manifest)
+                 require(time_left() >= 285, 'startup left insufficient fixed load/cleanup budget')
+                 with Sampler(arm, dependencies, b, a, terminals):
+@@ -274,6 +270,8 @@
+                 logs = [json.loads(line) for line in (arm / 'gateway/instance/gateway.log').read_text(
+                     encoding='utf-8-sig').splitlines() if line.strip().startswith('{')]
+                 shutdown = [x for x in logs if x.get('msg') == 'semantic_shutdown_drained']
++                diagnostic = diagnostic_summary(rows, logs, active_mode['value'], arm / 'gateway/instance/gateway.log')
++                save(arm / 'DIAGNOSTIC-METRICS.json', diagnostic)
+                 life = summary['cache_after'].get('semantic_l3', {}).get('lifecycle')
+                 strict = bool(shutdown) and all(x.get('drain_budget_ms') == 8000
+                     and x.get('elapsed_ms', 8001) <= 8000 and x.get('worker_joined') is True
+@@ -281,6 +279,7 @@
+                     and x.get('profile_failures_during_drain', 0) == 0
+                     and x.get('forced_cancel') is False for x in shutdown)
+                 runtime_checks = {'worker_joined_empty_within_8s': strict,
++                    'diagnostic_switch_observed': diagnostic['checks_pass'],
+                     'maintenance_errors_zero': life is None or life.get('errors', 0) == 0,
+                     'capacity_bounded': life is None or life.get('groups', 35001) <= 35000}
+                 save(arm / 'runtime-health.json', {'checks': runtime_checks,
+@@ -300,7 +299,9 @@
+                 save(arm / 'ADDITIONAL-METRICS.json', extra)
+                 row = {'arm': arm.name, 'policy': name,
+                        'checks_pass': summary['all_checks_pass'] and all(runtime_checks.values()),
+-                       'requests': len(rows), 'success': extra['success'], 'lifecycle': life}
++                       'requests': len(rows), 'success': extra['success'], 'lifecycle': life,
++                       'diagnostic_mode': active_mode['value'], 'gateway_sha256': sha(a.GATEWAY),
++                       'full_config_sha256': plan['configs'][name]['sha256']}
+                 arms.append(row)
+                 save(output / 'ARM-PROGRESS.json', result)
+                 require(row['checks_pass'], 'arm correctness/health failure; preserve and stop')
+--- old891-prep/measurement.py
++++ new893-diagnostic/measurement.py
+@@ -48,6 +48,7 @@
+     roles=['gateway','qdrant','embedding','reranker','judge']
+     cpu=dict(lower_seconds=lower,upper_seconds=upper,service_roles=roles,
+         missing_roles=missing_cpu_roles,
++        nonservice_role_cpu_seconds={role:{'lower':lower.get(role),'upper':upper.get(role)} for role in ('mock','client')},
+         service_ms_per_success_lower=None if missing_cpu_roles else 1000*sum(lower.get(role,0) for role in roles)/len(successful),
+         service_ms_per_success_upper=None if missing_cpu_roles else 1000*sum(upper.get(role,0) for role in roles)/len(successful),
+         boundary_undershoot_ms=(innerleft['monotonic_ns']-start+end-innerright['monotonic_ns'])/1e6,
+@@ -76,13 +77,23 @@
+         split_tail[name]=dict(requests=len(rows),native_ttft_ms={f'p{p}':quantile([r['native_ttft_ms'] for r in rows],p/100) for p in [50,95,99]},
+             l3_elapsed_p99_ms=quantile([r['l3_ms'] for r in rows if r.get('l3_ms') is not None],.99),
+             tail=[{k:r.get(k) for k in ['sequence','gateway_request_id','cache_status','cache_layer','native_ttft_ms','l3_ms','generated_origin','mock_stage_backend','mock_stage_status','body_origin_node','e2e_ms']} for r in tail])
++    diagnostic=b.a.read(arm/'DIAGNOSTIC-METRICS.json') if (arm/'DIAGNOSTIC-METRICS.json').exists() else None
++    additional=b.a.read(arm/'ADDITIONAL-METRICS.json')
++    rpc_per_success=None if rpc is None or not successful else {lane:{kind:count/len(successful) for kind,count in values.items() if type(count) in (int,float)} for lane,values in rpc.items()}
+     report=dict(arm=arm.name,requests=len(requests),success=len(successful),
++        diagnostic=diagnostic,
++        overhead_scope='Service CPU includes gateway logging and fixed admin polling, retrieval dependencies, Qdrant and judge; Mock/client/controller/wholeJob costs separately reported or UNKNOWN, never inferred from RPC proportions.',
++        diagnostic_comparison='Same actual893 build/fullCFG/inputs/reset, only existing diagnostic env flag changes. Engineering descriptive ABBA, not eviction optimum or formal claim.',
+         runtime_health=b.a.read(arm/'runtime-health.json') if (arm/'runtime-health.json').exists() else None,
+         native_ttft_ms={f'p{p}':quantile(ttft,p/100) for p in [50,95,99]},
+         native_export_ttft=export['time_to_first_token'],native_export_rps=export['request_throughput'],
+         native_export_observation_seconds=export['benchmark_duration'],
+         native_itl_ms=dict(count=len(itl),zeros=sum(v==0 for v in itl),missing=len(native)-len(itl),mean=sum(itl)/len(itl) if itl else None),
+         full_request_receive_tpot=full_tpot,
++        full_request_server_tpot=additional.get("server_full_request_tpot"),
++        error_cancel_timeout={k:additional.get(k) for k in ("HTTP_errors","cancelled","timeouts_observed_in_error_metadata")},
++        RPC_observed_counter_delta_per_success=rpc_per_success,
++        RPC_scope="Counter window includes business and background activity between cache-before/after; late-drain RPC remainsUNKNOWN, not a pure per-request invocation count.",
+         observation_rps=len(successful)/((end-start)/1e9),
+         observation_seconds=(end-start)/1e9,
+         cohort_hit_miss=split_tail,

@@ -1,0 +1,49 @@
+MiniMax 缓存答案复核器交付复核
+
+结论：暂不验收，先修下面4类问题。组件尚未接入生产，不能把这些问题描述为已经造成实际缓存错答。
+
+范围证据：
+- 对比V7冻结清单的787个既有文件：没有变化或丢失。
+- internal/cache中新增Go文件恰为交付的3个。
+- 本轮没有修改生产源码，三个交付文件测试前后SHA256一致。
+- 只使用外部Go overlay、httptest和模拟Transport，没有真实模型、网关或外部API调用。
+
+实际验证：
+1. 原测试：17个顶层、47个子用例PASS，包用时0.582s，Go退出0。
+2. 独立契约测试：正常响应正控PASS；10个异常输入违反预期，4个顶层测试FAIL，Go退出1。
+   失败原日志：independent-contract-tests.log；机器收据：validation.json。
+3. 本轮没有复跑全量build/vet/37秒缓存回归或race；不把MiniMax报告的这些项目冒充为本轮重测。
+
+[P2] 1. 未校验正常completion的完成状态、角色和工具调用
+位置：internal/cache/semantic_reuse_verifier_http.go:81、:198。
+当前响应结构不读取finish_reason；Role读取后不检查，tool_calls/function_call被忽略。
+独立复现：HTTP响应message.content为合法equivalent对象时，finish_reason=length/content_filter/tool_calls/function_call，或role=user，均仍返回Equivalent且err=nil。
+预期：上述响应应Unknown。
+修复：只接受正常结束的assistant纯文本completion；明确校验stop/角色/工具调用，补缺失、null、类型异常和混合内容测试。
+
+[P2] 2. 内层JSON大小写别名绕过精确字段限制
+位置：internal/cache/semantic_reuse_verifier_http.go:222。
+Go结构体JSON解码对字段名大小写不敏感，而重复键helper只拒绝精确同名键。
+独立复现：{"Decision":"equivalent"}、{"DECISION":"equivalent"}、{"decision":"different","Decision":"equivalent"}均返回Equivalent。
+预期：Unknown，唯一合法字段名只能是小写decision，且只能出现一次。
+修复：按精确键名检查浅层对象，保留重复键、单对象和无尾随内容检查；不以结构体大小写折叠作为schema验证。
+
+[P2] 3. 脱敏错误仍可解包获得敏感URL
+位置：internal/cache/semantic_reuse_verifier_http.go:101、:147。
+外层Error()虽然固定，但Unwrap返回原始url.Error。
+独立复现：errors.As能读到含api_key=REDACTED的URL，遍历错误链也能读到它。
+没有证明Authorization头泄漏；已经证明endpoint/query可通过错误链暴露。
+修复：不保留可向外解包的原始敏感cause；用安全分类保持context.Canceled、DeadlineExceeded和timeout等身份。
+
+[P2] 4. 响应读取错误可能直接回显服务端内容
+位置：internal/cache/semantic_reuse_verifier_http.go:153。
+readSemanticResponse错误未经脱敏直接返回。
+独立复现：本地httptest通过Hijack发送非法chunked trailer，Review返回Unknown，但最外层err.Error包含服务端标记review-sensitive-model-text。
+修复：body读取异常也做安全错误映射，保留响应超限/取消/超时的安全身份，禁止回显原始读错误。
+
+未作为已确认缺陷：
+- 没有发现构造后只读状态或CloseIdleConnections存在真实数据竞态；未运行race不等于并发已被证明安全。
+- 未验证标准Transport所有透明重试条件，不能宣称网络尝试严格一次，也不据此新增一个已复现问题。
+- 1MiB默认上限、模型选择、生产配置装配和真实语义准确率/延时仍属于后续评估，不在这轮私自扩范围。
+
+下一步：把MINIMAX_FIX_PROMPT.txt交给MiniMax，仅在原3个文件中修复并补正式回归测试。修后重新运行原测试及本目录现有独立overlay；不能修改外部反例的期望来让测试变绿。通过这些检查仅代表组件协议与失败路径合格，仍不代表L3命中率或真实模型语义能力已合格。

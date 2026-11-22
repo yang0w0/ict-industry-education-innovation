@@ -1,0 +1,559 @@
+{
+  "status": "RACE_UNKNOWN_MISSING_KERNEL32_EXPORTS_CONFIRMED_NO_SAFE_PATH_REPAIR",
+  "steps": [
+    {
+      "name": "effective-go-env",
+      "argv": [
+        "local-input/go.exe",
+        "env",
+        "-json",
+        "CC",
+        "CXX",
+        "CGO_ENABLED",
+        "GOROOT",
+        "GOOS",
+        "GOARCH"
+      ],
+      "cwd": "local-input/source",
+      "log": "local-input/effective-go-env.log",
+      "state": "PASS",
+      "start_seconds": 0.5779999999795109,
+      "exit_code": 0,
+      "closure": {
+        "pid": 5900,
+        "creation_filetime": 134391328600778785,
+        "exit_code": 0,
+        "forced": false,
+        "job_before": {
+          "total_processes": 2,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 0.0,
+          "cpu_kernel_seconds": 0.125,
+          "peak_private_memory_bytes": 48820224
+        },
+        "job_after": {
+          "total_processes": 2,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 0.0,
+          "cpu_kernel_seconds": 0.125,
+          "peak_private_memory_bytes": 48820224
+        },
+        "limits": {
+          "cores": 2,
+          "affinity": 3,
+          "job_private_memory_limit": 2147483648,
+          "suspended_before_assignment": true
+        }
+      },
+      "log_sha256": "a2a28a563452c8e066e91cb353694f0e21792939a705c86eda6566f1f994228e",
+      "failures": [],
+      "test_pass_events": [],
+      "package_results": {},
+      "elapsed_seconds": 0.39100000000325963
+    },
+    {
+      "name": "race-compile-only",
+      "argv": [
+        "local-input/go.exe",
+        "test",
+        "-race",
+        "-c",
+        "-x",
+        "-o",
+        "local-input/cache-race.test.exe",
+        "./internal/cache"
+      ],
+      "cwd": "local-input/source",
+      "log": "local-input/race-compile-only.log",
+      "state": "PASS",
+      "start_seconds": 0.9849999999860302,
+      "exit_code": 0,
+      "closure": {
+        "pid": 73836,
+        "creation_filetime": 134391328604779654,
+        "exit_code": 0,
+        "forced": false,
+        "job_before": {
+          "total_processes": 21,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 13.078125,
+          "cpu_kernel_seconds": 4.59375,
+          "peak_private_memory_bytes": 562221056
+        },
+        "job_after": {
+          "total_processes": 21,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 13.078125,
+          "cpu_kernel_seconds": 4.59375,
+          "peak_private_memory_bytes": 562221056
+        },
+        "limits": {
+          "cores": 2,
+          "affinity": 3,
+          "job_private_memory_limit": 2147483648,
+          "suspended_before_assignment": true
+        }
+      },
+      "log_sha256": "a84224187efd16d068602684ec46e023b94f8b503540f992749e089eb2cc98e6",
+      "failures": [],
+      "test_pass_events": [],
+      "package_results": {},
+      "elapsed_seconds": 21.98399999999674
+    }
+  ],
+  "services_HTTP_performance": "NOT_RUN",
+  "targeted_race": "NOT_RUN",
+  "source_modified": false,
+  "actual_go_environment": {
+    "CC": "local-input/gcc.EXE",
+    "CGO_ENABLED": "1",
+    "CXX": "g++",
+    "GOARCH": "amd64",
+    "GOOS": "windows",
+    "GOROOT": "local-input/contact@example.invalid-amd64"
+  },
+  "test_binary": {
+    "path": "local-input/cache-race.test.exe",
+    "sha256": "a31e3dd200b443f172e2f7db9296701ef4d67173ddd0f9936ac6a227b5e0ea24",
+    "executed": false
+  },
+  "elapsed_seconds": 224.85999999998603,
+  "within_240s": true,
+  "remaining_seconds": 129.60899999999674,
+  "no_remaining_owned_jobs": true,
+  "source_copy_unchanged": true,
+  "static_PE_resolution": {
+    "test_binary_imports": [
+      {
+        "dll": "msvcrt.dll",
+        "symbols": [
+          "memset",
+          "fwrite",
+          "exit",
+          "abort",
+          "_errno",
+          "__iob_func"
+        ]
+      },
+      {
+        "dll": "kernel32.dll",
+        "symbols": [
+          "WaitForSingleObject",
+          "SetEvent",
+          "CreateEventA",
+          "WriteFile",
+          "WideCharToMultiByte",
+          "WakeByAddressSingle",
+          "WakeByAddressAll",
+          "WaitOnAddress",
+          "VirtualQuery",
+          "VirtualProtect",
+          "VirtualFree",
+          "VirtualAlloc",
+          "TerminateProcess",
+          "Sleep",
+          "ReadFile",
+          "QueryPerformanceFrequency",
+          "QueryPerformanceCounter",
+          "OutputDebugStringA",
+          "LeaveCriticalSection",
+          "K32GetProcessMemoryInfo",
+          "IsDebuggerPresent",
+          "InitializeCriticalSection",
+          "GetSystemInfo",
+          "GetStdHandle",
+          "GetProcessId",
+          "GetNativeSystemInfo",
+          "GetModuleFileNameW",
+          "GetLastError",
+          "GetFileAttributesA",
+          "GetEnvironmentVariableA",
+          "GetCurrentThreadId",
+          "GetCurrentProcess",
+          "EnterCriticalSection",
+          "CreateFileA",
+          "CreateDirectoryA",
+          "CloseHandle",
+          "GetProcAddress",
+          "LoadLibraryExW",
+          "WriteFile",
+          "WriteConsoleW",
+          "WerSetFlags",
+          "WerGetFlags",
+          "WaitForMultipleObjects",
+          "WaitForSingleObject",
+          "VirtualQuery",
+          "VirtualFree",
+          "VirtualAlloc",
+          "TlsAlloc",
+          "SwitchToThread",
+          "SuspendThread",
+          "SetWaitableTimer",
+          "SetThreadPriority",
+          "SetProcessPriorityBoost",
+          "SetEvent",
+          "SetErrorMode",
+          "SetConsoleCtrlHandler",
+          "RtlVirtualUnwind",
+          "RtlLookupFunctionEntry",
+          "ResumeThread",
+          "RaiseFailFastException",
+          "QueryPerformanceFrequency",
+          "QueryPerformanceCounter",
+          "PostQueuedCompletionStatus",
+          "LoadLibraryExW",
+          "SetThreadContext",
+          "GetThreadContext",
+          "GetSystemInfo",
+          "GetSystemDirectoryA",
+          "GetStdHandle",
+          "GetQueuedCompletionStatusEx",
+          "GetProcessAffinityMask",
+          "GetProcAddress",
+          "GetErrorMode",
+          "GetEnvironmentStringsW",
+          "GetCurrentThreadId",
+          "GetConsoleMode",
+          "FreeEnvironmentStringsW",
+          "ExitProcess",
+          "DuplicateHandle",
+          "CreateWaitableTimerExW",
+          "CreateWaitableTimerA",
+          "CreateThread",
+          "CreateIoCompletionPort",
+          "CreateEventA",
+          "CloseHandle",
+          "AddVectoredExceptionHandler",
+          "AddVectoredContinueHandler"
+        ]
+      }
+    ],
+    "bounded_search_paths": [
+      "local-input/bin",
+      "local-input/System32",
+      "local-input/Windows",
+      "local-input/source",
+      "local-input/Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1110-778-0_26.1110.778.0_x64__3k8sg7r9htsxt\\dependencies\\native\\powershell",
+      "local-input/codex-arg0p9cZm4",
+      "local-input/Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1110-778-0_26.1110.778.0_x64__3k8sg7r9htsxt\\dependencies\\native\\libheif\\libheif\\bin",
+      "local-input/Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1110-778-0_26.1110.778.0_x64__3k8sg7r9htsxt\\dependencies\\native\\jxrlib\\jxrlib\\bin",
+      "local-input/Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1110-778-0_26.1110.778.0_x64__3k8sg7r9htsxt\\dependencies\\native\\poppler\\Library\\bin",
+      "local-input/Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1110-778-0_26.1110.778.0_x64__3k8sg7r9htsxt\\dependencies\\bin\\override",
+      "local-input/Program Files\\Eclipse Adoptium\\jdk-192.0.2.1-hotspot\\bin",
+      "local-input/Program Files\\Common Files\\Oracle\\Java\\javapath",
+      "local-input/Program Files (x86)\\Common Files\\Oracle\\Java\\java8path",
+      "local-input/Program Files (x86)\\Common Files\\Oracle\\Java\\javapath",
+      "local-input/Wbem",
+      "local-input/v1.0",
+      "local-input/OpenSSH",
+      "local-input/Program Files (x86)\\NVIDIA Corporation\\PhysX\\Common",
+      "local-input/Program Files\\dotnet",
+      "local-input/gcc.eve",
+      "local-input/bin",
+      "local-input/bin",
+      "local-input/Program Files\\NVIDIA Corporation\\NVIDIA App\\NvDLISR",
+      "local-input/Program Files\\nodejs",
+      "local-input/bin",
+      "local-input/bin",
+      "workspace/tools\\go127\\bin",
+      "C",
+      "\\Program Files\\WSL",
+      "local-input/bin",
+      "local-input/openjdk-25.0.1",
+      "local-input/Program Files (x86)\\Microsoft SQL Server\\170\\Tools\\Binn",
+      "local-input/Program Files\\Microsoft SQL Server\\170\\Tools\\Binn",
+      "local-input/Program Files\\Microsoft SQL Server\\Client SDK\\ODBC\\180\\Tools\\Binn",
+      "local-input/Program Files\\Microsoft SQL Server\\170\\DTS\\Binn",
+      "local-input/Program Files (x86)\\Windows Kits\\10\\Windows Performance Toolkit",
+      "local-input/Program Files\\Microsoft SQL Server\\Client SDK\\ODBC\\170\\Tools\\Binn",
+      "local-input/cmd",
+      "local-input/Program Files\\WSL",
+      "local-input/Program Files\\PowerShell\\7",
+      "local-input/Trae CN\\bin",
+      "local-input/bin",
+      "local-input/bin",
+      "local-input/Microsoft VS Code\\bin",
+      "local-input/IntelliJ IDEA 2026.1\\plugins\\maven\\lib\\maven3\\bin",
+      "local-input/bin",
+      "local-input/bin",
+      "local-input/codeBin",
+      "local-input/bin",
+      "local-input/Scripts",
+      "local-input/Python314",
+      "local-input/WindowsApps",
+      "local-input/bin",
+      "local-input/IntelliJ IDEA Community Edition 2025.2.6.1\\bin",
+      "local-input/python.exe",
+      "local-input/IntelliJ IDEA 2026.1\\bin",
+      "local-input/DevEco Studio\\bin",
+      "local-input/npm",
+      "local-input/tools",
+      "local-input/bin",
+      "local-input/Program Files\\JetBrains\\IntelliJ IDEA 2026.2.2\\bin",
+      "local-input/bin",
+      "local-input/DataGrip 2026.2.6.1\\bin",
+      "local-input/tools",
+      "local-input/tools",
+      "local-input/Microsoft VS Code\\bin\\copilot-shim",
+      "local-input/Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1110-778-0_26.1110.778.0_x64__3k8sg7r9htsxt\\dependencies\\bin\\fallback",
+      "local-input/Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1110-778-0_26.1110.778.0_x64__3k8sg7r9htsxt\\dependencies\\node\\bin",
+      "local-input/Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26-1110-778-0_26.1110.778.0_x64__3k8sg7r9htsxt\\dependencies\\native\\git\\cmd",
+      "local-input/Program Files\\WindowsApps\\OpenAI.Codex_26.1106.6628.0_x64__2p2nqsd0c76g0\\app\\resources"
+    ],
+    "modules": [
+      {
+        "importer": "local-input/cache-race.test.exe",
+        "dll": "msvcrt.dll",
+        "imported_symbols": [
+          "memset",
+          "fwrite",
+          "exit",
+          "abort",
+          "_errno",
+          "__iob_func"
+        ],
+        "candidates": [
+          "local-input/msvcrt.dll"
+        ],
+        "before_path": "local-input/msvcrt.dll",
+        "before_sha256": "fc1447db4e4814cbcb002179a8003a41f383fc417879f628727043cab8c25093",
+        "before_missing": [],
+        "machine": 34404
+      },
+      {
+        "importer": "local-input/cache-race.test.exe",
+        "dll": "kernel32.dll",
+        "imported_symbols": [
+          "WaitForSingleObject",
+          "SetEvent",
+          "CreateEventA",
+          "WriteFile",
+          "WideCharToMultiByte",
+          "WakeByAddressSingle",
+          "WakeByAddressAll",
+          "WaitOnAddress",
+          "VirtualQuery",
+          "VirtualProtect",
+          "VirtualFree",
+          "VirtualAlloc",
+          "TerminateProcess",
+          "Sleep",
+          "ReadFile",
+          "QueryPerformanceFrequency",
+          "QueryPerformanceCounter",
+          "OutputDebugStringA",
+          "LeaveCriticalSection",
+          "K32GetProcessMemoryInfo",
+          "IsDebuggerPresent",
+          "InitializeCriticalSection",
+          "GetSystemInfo",
+          "GetStdHandle",
+          "GetProcessId",
+          "GetNativeSystemInfo",
+          "GetModuleFileNameW",
+          "GetLastError",
+          "GetFileAttributesA",
+          "GetEnvironmentVariableA",
+          "GetCurrentThreadId",
+          "GetCurrentProcess",
+          "EnterCriticalSection",
+          "CreateFileA",
+          "CreateDirectoryA",
+          "CloseHandle",
+          "GetProcAddress",
+          "LoadLibraryExW",
+          "WriteFile",
+          "WriteConsoleW",
+          "WerSetFlags",
+          "WerGetFlags",
+          "WaitForMultipleObjects",
+          "WaitForSingleObject",
+          "VirtualQuery",
+          "VirtualFree",
+          "VirtualAlloc",
+          "TlsAlloc",
+          "SwitchToThread",
+          "SuspendThread",
+          "SetWaitableTimer",
+          "SetThreadPriority",
+          "SetProcessPriorityBoost",
+          "SetEvent",
+          "SetErrorMode",
+          "SetConsoleCtrlHandler",
+          "RtlVirtualUnwind",
+          "RtlLookupFunctionEntry",
+          "ResumeThread",
+          "RaiseFailFastException",
+          "QueryPerformanceFrequency",
+          "QueryPerformanceCounter",
+          "PostQueuedCompletionStatus",
+          "LoadLibraryExW",
+          "SetThreadContext",
+          "GetThreadContext",
+          "GetSystemInfo",
+          "GetSystemDirectoryA",
+          "GetStdHandle",
+          "GetQueuedCompletionStatusEx",
+          "GetProcessAffinityMask",
+          "GetProcAddress",
+          "GetErrorMode",
+          "GetEnvironmentStringsW",
+          "GetCurrentThreadId",
+          "GetConsoleMode",
+          "FreeEnvironmentStringsW",
+          "ExitProcess",
+          "DuplicateHandle",
+          "CreateWaitableTimerExW",
+          "CreateWaitableTimerA",
+          "CreateThread",
+          "CreateIoCompletionPort",
+          "CreateEventA",
+          "CloseHandle",
+          "AddVectoredExceptionHandler",
+          "AddVectoredContinueHandler"
+        ],
+        "candidates": [
+          "local-input/kernel32.dll"
+        ],
+        "before_path": "local-input/kernel32.dll",
+        "before_sha256": "e132eba4166256e2f414b91fe7d5386590bc5ea8626aee5af9c9738383cf2ae1",
+        "before_missing": [
+          "WaitOnAddress",
+          "WakeByAddressAll",
+          "WakeByAddressSingle"
+        ],
+        "machine": 34404
+      }
+    ],
+    "specific_missing_exports_with_existing_matching_runtime": [],
+    "no_system_scan": true,
+    "inspected_non_system_importers": 1,
+    "caveat": "Static per-target unmodified search candidates; no claim of dynamically observed pre-fix loaded modules"
+  },
+  "unusable_PATH_entries": [
+    {
+      "path": "local-input/msvcrt.dll",
+      "error": "[WinError 1920] 系统无法访问此文件。: 'local-input/msvcrt.dll'"
+    },
+    {
+      "path": "local-input/kernel32.dll",
+      "error": "[WinError 1920] 系统无法访问此文件。: 'local-input/kernel32.dll'"
+    }
+  ],
+  "static_collector_correction": "Normalize Windows environment key case; no recompile or test executable run",
+  "loaded_system_export_confirmation": [
+    {
+      "module": "kernel32.dll",
+      "actual_loaded_path": "local-input/KERNEL32.DLL",
+      "sha256": "e132eba4166256e2f414b91fe7d5386590bc5ea8626aee5af9c9738383cf2ae1",
+      "machine": 34404,
+      "symbols": [
+        {
+          "name": "WaitOnAddress",
+          "actual_GetProcAddress_present": false,
+          "static_export_present": false
+        },
+        {
+          "name": "WakeByAddressAll",
+          "actual_GetProcAddress_present": false,
+          "static_export_present": false
+        },
+        {
+          "name": "WakeByAddressSingle",
+          "actual_GetProcAddress_present": false,
+          "static_export_present": false
+        }
+      ]
+    },
+    {
+      "module": "kernelbase.dll",
+      "actual_loaded_path": "local-input/KERNELBASE.dll",
+      "sha256": "5c29b73622ce0976e1ada566f31f2197ba0f8beaea89c3ec033366126172c3d0",
+      "machine": 34404,
+      "symbols": [
+        {
+          "name": "WaitOnAddress",
+          "actual_GetProcAddress_present": true,
+          "static_export_present": true
+        },
+        {
+          "name": "WakeByAddressAll",
+          "actual_GetProcAddress_present": true,
+          "static_export_present": true
+        },
+        {
+          "name": "WakeByAddressSingle",
+          "actual_GetProcAddress_present": true,
+          "static_export_present": true
+        }
+      ]
+    }
+  ],
+  "KnownDLLs_read_only": {
+    "*kernel32": "kernel32.dll"
+  },
+  "actual_missing_imports": {
+    "importer": {
+      "path": "local-input/cache-race.test.exe",
+      "sha256": "a31e3dd200b443f172e2f7db9296701ef4d67173ddd0f9936ac6a227b5e0ea24",
+      "executed": false
+    },
+    "DLL": "local-input/KERNEL32.DLL",
+    "DLL_sha256": "e132eba4166256e2f414b91fe7d5386590bc5ea8626aee5af9c9738383cf2ae1",
+    "symbols": [
+      "WaitOnAddress",
+      "WakeByAddressAll",
+      "WakeByAddressSingle"
+    ],
+    "evidence": "Race test PE import table requests these three names from kernel32; actual loaded System32 kernel32 GetProcAddress and static exports both lack all three"
+  },
+  "loader_analysis": {
+    "status": "SPECIFIC_MISSING_SYSTEM_DLL_EXPORTS_CONFIRMED_NO_AUTHORIZED_LOCAL_REPAIR",
+    "exact_pretest_status": "0xc0000139",
+    "consistent_with_failure": true,
+    "limitation": "Original failing process loader event was not captured; symbol-level evidence is from compiled retained binary and actual loaded system exports, not a reconstructed original loader trace",
+    "existing_other_module": {
+      "module": "kernelbase.dll",
+      "actual_loaded_path": "local-input/KERNELBASE.dll",
+      "sha256": "5c29b73622ce0976e1ada566f31f2197ba0f8beaea89c3ec033366126172c3d0",
+      "machine": 34404,
+      "symbols": [
+        {
+          "name": "WaitOnAddress",
+          "actual_GetProcAddress_present": true,
+          "static_export_present": true
+        },
+        {
+          "name": "WakeByAddressAll",
+          "actual_GetProcAddress_present": true,
+          "static_export_present": true
+        },
+        {
+          "name": "WakeByAddressSingle",
+          "actual_GetProcAddress_present": true,
+          "static_export_present": true
+        }
+      ]
+    },
+    "repair_gate": "NOT_SATISFIED: kernel32 is KnownDLL, so child PATH cannot substitute kernelbase or repair its export table; no matching authorized kernel32 runtime demonstrated",
+    "not_changed": [
+      "source",
+      "test binary imports",
+      "toolchain",
+      "compiler DLLs",
+      "system DLLs",
+      "global PATH",
+      "registry",
+      "ACL",
+      "security settings"
+    ],
+    "targeted_race": "NOT_RUN_NO_PROVED_AUTHORIZED_REPAIR",
+    "data_race_result": "UNKNOWN"
+  },
+  "original_pretest_failure_preserved": true,
+  "window_state": "RETURNED"
+}

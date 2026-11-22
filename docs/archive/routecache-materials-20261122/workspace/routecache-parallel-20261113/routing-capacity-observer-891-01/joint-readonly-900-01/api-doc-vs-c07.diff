@@ -1,0 +1,39 @@
+--- C07/docs/interfaces/api.md
++++ joint900/docs/interfaces/api.md
+@@ -29,12 +29,15 @@
+ | --- | --- |
+ | `internal/api/ingress_timing.go`、`internal/api/scalar_observation.go`、`internal/api/server.go`、`request_execution.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go`、`response_commit.go` | ✅ 本模块 |
+ | `internal/api/*_test.go` | ✅ 本模块 |
++| `internal/api/ordinary_stream.go` | ✅ 隔离 ordinary-lifecycle 候选的唯一读取 pump、真实 cleanup/join/归还屏障及 request-local fixture 观察缝 |
+ | `internal/backend/`、`internal/cache/`、`internal/registry/`、`internal/routing/`、`internal/prefix/`、`internal/ratelimit/`、`internal/metrics/`、`internal/accesslog/`、`internal/estimate/` | ❌ 只通过各自接口文档描述的接口调用，**不修改** |
+ | `internal/config/` | ❌ 只读 |
+ | `cmd/gateway/` | ❌ 调用方（装配） |
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++联合离线候选（2026-11-14）：以封存891为共同基线，合入893的M8诊断、892的普通SSE生命周期与C07容量/采集观察。server.go逐处保留两侧改动，不以任一整文件覆盖另一侧。普通源stream独占pump；replay/subscriber不冒充真实Do，容量entry只在真实adapter callback提交，WroteRequest不增加Do计数。默认capacity/QueryMemo关闭；phases与完整日志边界保持C07契约。旧组件/P06资格不转移；联合源码/CFG须绑定新binary，当前NOT_BUILT且Go/build/gofmt/HTTP/native均NOT_RUN。
+
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
+
+@@ -679,6 +682,12 @@
+ **缓存流式响应**的处理在 `pipeStream` 内：命中的流式请求会按 SSE 逐条回放缓存内容；未命中时边转发边累积，完成后写入。
+
+ ### 流式转发的写出粒度（`pipeStream` 的转发循环）
++
++2026-11-13 隔离 ordinary-lifecycle 候选（NOT_RUN）：仅非 live 的源 SSE 由 `ordinarySSEPump` 独占同一 pooled buffered reader；handler 从无缓冲 rendezvous 接收独立行片段、已缓冲分隔与 ready 快照，不并发 Read/Peek。pump 最多另持有一个待交付片段，不能据此证明任意巨行堆峰值。既有直播完整帧路径不切换 pump；不增加训练、重派发或默认参数。
++
++正常 DONE 仍按既有字节/分隔写出并 MarkStreamComplete，随后停止转发读取，M3 在同一 reader 上清理。取消/写错误关闭 stop 并经 M3.Abort 非 drain 解 Read。pump 停读后调用 M3.CloseInBackground，再等待真实 Response.CleanupDone，之后才退出；handler 等 cleanup、真实 pump done 及取消 watcher 退出后执行实际 ReleaseSSEReader，各适用终态 guard/OnRequestEnd/WorkTicket.Finish/容量通知在其后。API Close 返回、cleanup、pumpJoin 与 lookupJoin 各自有真实位置；M3 drain 从不等待 pump join，故无自等。原 EOF/读错误的既有线端终态保持，写错误不新增补 DONE，不将不完整材料入缓存。Do 前 lease Commit/CommitRegistered 是预留移交，不属于此终态屏障。
++
++同包 fixture 可通过 request context 键 `ordinaryLifecycleHooksKey{}` 注入 `*ordinaryLifecycleHooks`：`Event func(ordinaryLifecycleEvent)` 仅作非阻塞观察，不能改变状态或阻塞归还；`BeforePumpExit func(*ordinarySSEPump)` 是真实 pump 在 cleanup 完成后、最外层退出前的显式 HOLD；`BeforeRead func(*ordinarySSEPump, uint64)` 位于该 pump 每次主循环 ReadBytes 调用之前，序号从1递增（不是底层 Read 次数或 M4 attempt_seq），可让 fixture 等 writerEntered 后再由同 pump 真正调用下一 Read。已缓冲 separator 的非阻塞读取不另编号。nil hooks 不增加生产先后约束，Event 不能充当门。两个有意门由 fixture 提供取消/teardown 解除能力，不另起读取者。Event 带真实 Pump/Reader/Response/Instance/Work/Guard/Lease 指针 ID，事件名和资源对应见隔离交接材料；它们不是新路由反馈/训练输入或 final 证据的替代物。实际归还入口事件在归还调用之前发出，fixture 必须独立检查资源状态，不能靠 spy 阻止早归还。
+
+ 转发循环**按 SSE 事件**写出，而不是按物理行写出——每个输出增量（`data: ...\n` 加它的结束空行）**一次 `Flush`**。
+
+@@ -1250,6 +1259,8 @@
+
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+
++
++- 2026-11-13（隔离 ordinary-lifecycle 候选，NOT_RUN）：普通源 SSE 新增唯一读取 pump；M3 提供 Abort/CleanupDone 后接入同 reader 清理、真实 pump/watcher join、池归还及终态账户偏序。live、训练、默认参数和旧异常线端语义不扩展。增加 request-local 同包 fixture 观察缝；Go/build/test/格式检查待新签票。
+
+ 2026-11-13：M11 所有 Join/JoinLive 调用绑定原 Lookup 输入；新增历史合法条目兼容、拒绝条目真实回源及 overlap 回填的定向用例。原闭环等待者用例同步传入输入。候选尚待独立 Go 窗口验证。

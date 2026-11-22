@@ -1,0 +1,262 @@
+{
+  "schema": "bounded_forecast_dispatch_delivery_v1",
+  "created_utc": "2026-11-04T15:34:32.264934+00:00",
+  "decision": "CLOSE_THIS_25MS_LOCAL_OWNERSHIP_RULE_NO_NATIVE_ADMISSION",
+  "goal_status": "active",
+  "objective_complete": false,
+  "boundary_fix": {
+    "source": "../causal-forecast-prototype/forecast-v3.go",
+    "test_receipt": "../causal-forecast-prototype/RESULT-v3.json",
+    "hypotheses": {
+      "historical_total_greater_than_current_count": "Possible remaining content: projected duration from current last content = (historicalTotal-currentCount) * max(historical mean content interval, current visible mean interval when available) + that historical sample's LastAt-to-ClosedAt tail.",
+      "historical_total_equal_to_current_count": "Possible content already ended: projected duration from current last content = that historical sample's LastAt-to-ClosedAt tail only. Current content rate does not invent an additional chunk.",
+      "historical_total_less_than_current_count": "Not applicable; exclude.",
+      "survival": "Subtract already-observed silence now-LastAt from each projected duration; retain strictly positive residuals only. Equal-length histories require historical tail > silence, not merely total >= count. Zero/exhausted/overflowed projections never mean observed DONE.",
+      "mixture": "Require MinSamples after survival filtering. Each surviving historical hypothesis has equal empirical weight. ExpectedRemaining is nearest-rank P50 of positive residuals; EmpiricalUpper remains nearest-rank P90. BodySamples and TailSamples disclose the two support counts; the model does not know the current stream's final N."
+    },
+    "fallback": "Unusable with explicit reason and nil durations for no applicable history, insufficient fresh/surviving samples, exhausted/overflowed horizon, stale progress or invalid/future inputs. Never infer completion, release capacity or report unknown remaining as zero.",
+    "earlier_results_preserved": true,
+    "top_level_tests": 12,
+    "subcases": 14,
+    "model_tuning_after_v3": false
+  },
+  "calibration": {
+    "target": "client SSE DONE only, never remote release",
+    "config": {
+      "capacity": 256,
+      "max_age_seconds": 300,
+      "min_samples": 8,
+      "progress_max_age_seconds": 1
+    },
+    "old_first_usable_MAE_ms": 514.327,
+    "first_usable": {
+      "Attempts": 1530,
+      "Usable": 1460,
+      "Fallback": 70,
+      "FallbackReasons": {
+        "historical-length-envelope-exhausted": 1,
+        "insufficient-fresh-history": 64,
+        "insufficient-surviving-history": 5
+      },
+      "Early": 733,
+      "Late": 727,
+      "AbsoluteErrorMS": {
+        "mean": 512.9671311164384,
+        "median": 515.741,
+        "p90": 916.101098,
+        "p99": 1143.295098
+      },
+      "EarlyErrorMS": {
+        "mean": 516.6315106834928,
+        "median": 515.7782,
+        "p90": 906.722,
+        "p99": 1166.7409
+      },
+      "LateErrorMS": {
+        "mean": 509.27250907702927,
+        "median": 515.741,
+        "p90": 935.208898,
+        "p99": 1134.360095
+      },
+      "UpperCoverage": 0.8863013698630137,
+      "usable_fraction": 0.954248366013072
+    },
+    "near_end_one_last_content_event_per_stream": {
+      "Attempts": 1530,
+      "Usable": 1344,
+      "Fallback": 186,
+      "FallbackReasons": {
+        "historical-length-envelope-exhausted": 3,
+        "insufficient-fresh-history": 64,
+        "insufficient-surviving-history": 117,
+        "prediction-horizon-exhausted-or-overflow": 2
+      },
+      "Early": 85,
+      "Late": 1259,
+      "AbsoluteErrorMS": {
+        "mean": 451.92332661904834,
+        "median": 484.6045,
+        "p90": 778.9721,
+        "p99": 1037.10024
+      },
+      "EarlyErrorMS": {
+        "mean": 0.06147176470588236,
+        "median": 0.0464,
+        "p90": 0.1412,
+        "p99": 0.2999
+      },
+      "LateErrorMS": {
+        "mean": 482.4302826656084,
+        "median": 493.49455,
+        "p90": 788.887399,
+        "p99": 1037.1351
+      },
+      "UpperCoverage": 0.9858630952380952,
+      "usable_fraction": 0.8784313725490196
+    },
+    "near_end_all_nonterminal_events": {
+      "Attempts": 4590,
+      "Usable": 3869,
+      "Fallback": 721,
+      "FallbackReasons": {
+        "historical-length-envelope-exhausted": 9,
+        "insufficient-fresh-history": 192,
+        "insufficient-surviving-history": 484,
+        "prediction-horizon-exhausted-or-overflow": 36
+      },
+      "Early": 102,
+      "Late": 3767,
+      "AbsoluteErrorMS": {
+        "mean": 497.82787919100605,
+        "median": 499.274642,
+        "p90": 923.752528,
+        "p99": 1038.4925
+      },
+      "EarlyErrorMS": {
+        "mean": 0.062241176470588244,
+        "median": 0.0451,
+        "p90": 0.1391,
+        "p99": 0.2393
+      },
+      "LateErrorMS": {
+        "mean": 511.3060037138312,
+        "median": 501.290724,
+        "p90": 924.767284,
+        "p99": 1038.5044
+      },
+      "UpperCoverage": 0.9935383820108555,
+      "usable_fraction": 0.8429193899782135
+    },
+    "near_end_label": "posthoc scoring subgroup only; final content count never enters forecaster",
+    "near_end_population": "1530 streams; all-events subgroup has 4590 correlated events, not 4590 independent streams",
+    "conclusion": "No material primary-MAE improvement. The larger near-end upper coverage primarily reflects late forecasts, not useful completion timing.",
+    "body_only_change_disclosed": "v3 includes equal-length tail hypotheses and projects each historical sample before P50/P90; v2 combined separate length/gap/tail quantiles, so even body-only estimates may change; no presumed MAE improvement",
+    "prefix_invariance_predictions": 7460
+  },
+  "frozen_rule": {
+    "population": "Each ready NEW/MISS immediately before its one actual adapter Do.",
+    "selected_rule_count": 1,
+    "parameter_search": false,
+    "profile": {
+      "QueueThreshold": 16,
+      "QueueSlopeMS": 30,
+      "QueueCapMS": 800,
+      "QueueOffsetUpperMS": 30,
+      "PrefillMS": 120,
+      "BaseUnitMS": 8,
+      "BatchThreshold": 6,
+      "BatchSlope": 0.08,
+      "BatchCap": 4,
+      "FirstContentUnits": 8,
+      "MaxOutputUnits": 80,
+      "TTFTTargetMS": 593.523334,
+      "NEWTargetMS": 20.765071026,
+      "MaxWaitMS": 25,
+      "MinNetGainMS": 1,
+      "MaxPredictionAgeMS": 10,
+      "MaxIntervalWidthMS": 25
+    },
+    "queue_offset": "Frozen request-dependent offset is explicitly modeled by conservative upper 30ms; v1 zero-offset arithmetic control is not the v2 evaluated rule.",
+    "plan_once": "NewRequest copies the Profile. Plan is consumed exactly once. Repeated Plan returns none, including after dispatch.",
+    "absolute_deadline": "min(PlanNowMS+MaxWaitMS, PlanNowMS+the selected conditional prediction WaitMS); it is frozen once and never extended.",
+    "live_ownership": "LiveSnapshot contains fresh actual gateway Inflight excluding this incoming request and a unique complete ActiveIDs set whose length equals Inflight. Foreign forecast IDs are excluded before conditional evaluation.",
+    "prediction_role": "Initial conditional forecast only decides whether a bounded wait can be considered. Forecast upper times are never completion events or acknowledgments of remote release.",
+    "early_actual_finish": "Before the fixed deadline, OnFinished requires an ID that was in the previous actual active set and is absent from the refreshed complete actual set. It uses refreshed actual.Inflight+1, never old-I-minus-finish-count. It evaluates constant-I TTFT/NEW proxies including initial gateway elapsed plus total now-start wait, and net gain relative to the original Plan immediate baseline.",
+    "timer": "OnTimer takes a refreshed actual snapshot. Before the fixed deadline it returns wait without treating a prediction as completion. At/after the fixed deadline it emits one Do; actual-state target proxies determine actual-targets-met versus fallback classification, never a new wait.",
+    "dispatch_once": "After one do action, every Plan/OnFinished/OnTimer returns none. A do action authorizes one actual adapter call in an embedding runtime; the prototype does not call it.",
+    "no_work_release": "No action modifies caller snapshots, real counters, Finish, or cancellation. State contains only copied ownership snapshots and one-request decision bookkeeping."
+  },
+  "rule_validation": {
+    "state_tests": 6,
+    "independent_review": "../conditional-dispatch-prototype/INDEPENDENT-REVIEW-v2.json",
+    "result": "PASS_WITH_RUNTIME_AND_EVIDENCE_LIMITS",
+    "runtime_limit": "25ms is the single fixed scheduling budget; actual callback overshoot has not been measured. The external prototype does not install production hooks or timers."
+  },
+  "bounded_value_screen": {
+    "population": {
+      "business_requests": 1990,
+      "actual_Do1_decision_proxies": 1530,
+      "HIT_Do0_excluded": 460,
+      "prime_or_nonbusiness_overlap_at_decisions": 0,
+      "one_adapter_attempt_per_Do": true,
+      "actual_local_release_known": 1530,
+      "active_DoBook_proxy_intervals_known": 1530,
+      "exact_pre_adapter_Plan_timestamp_known": 0,
+      "exact_pre_adapter_Plan_timestamp_unknown": 1530,
+      "exact_remote_inflight_unknown": 1530
+    },
+    "decision_statistics": {
+      "denominator": 1530,
+      "has_any_fresh_valid_prediction": null,
+      "conditional_wait_eligible": null,
+      "misjudgment_rate": null,
+      "rule_actual_added_wait_ms": null,
+      "selected_waits": null,
+      "unknown_decisions": 1530,
+      "observed_original_Do_timestamp_is_not_rule_added_wait": true,
+      "reason": "Rule was not executed; no exact Plan timestamp, synchronized gateway per-content prefix, runtime deadline/Do, or remote-release observation. Unknown is never zero; per-stream ever-usable coverage is not this denominator."
+    },
+    "oracle": {
+      "denominator": 1530,
+      "max_wait_ms": 25,
+      "interval_width_ms": 0,
+      "fixed_trajectory": true,
+      "future_finishes_are_scoring_labels_only": true,
+      "predictor_input": false,
+      "immediate_both_proxy_targets_low": 25,
+      "immediate_both_proxy_targets_high": 25,
+      "max_old_active_local_exits_in25ms": 6,
+      "positive_net_gain_dual_target_wait_opportunities_ignoring_new_arrivals_low": 0,
+      "positive_net_gain_dual_target_wait_opportunities_ignoring_new_arrivals_high": 0,
+      "positive_net_gain_dual_target_wait_opportunities_preserving_observed_new_arrivals_low": 0,
+      "positive_net_gain_dual_target_wait_opportunities_preserving_observed_new_arrivals_high": 0,
+      "no_GW_elapsed_optimistic_control_opportunities_low": 0,
+      "no_GW_elapsed_optimistic_control_opportunities_high": 0,
+      "gateway_elapsed_included": true,
+      "oracle_is_more_favorable_than_empirical_rule": "Perfect local release labels remove forecast error/interval uncertainty. Ignoring all new arrivals maximizes the local-proxy retirement effect. Count-only fixed rule is checked at every old-active exit tick within25ms, including zero-cost equal-decision-time releases retained by the high ordering.",
+      "caveat": "Fixed local-ownership opportunity screen only. Local release may lag remote exit, so this is not an upper bound on real remote-I benefit, not a coupled trajectory counterfactual, and not evidence of changed dispatch performance."
+    },
+    "same_tick_ambiguous_decisions": 102,
+    "conclusion": "No opportunity passing this one frozen rule on the fixed local ownership proxy, even with perfect future local exits and ignored replacement arrivals. This closes its present local-proxy net-benefit hypothesis; it is not an upper bound on true remote-I benefit or all dispatch policies.",
+    "scope": "Screening only; neither baseline-reproducing coupled simulation nor changed-policy performance experiment was performed. Constant-I proxies cannot substantiate end-to-end gains.",
+    "exact_remote_release": "unknown",
+    "minimum_missing_observation": "On one gateway monotonic clock: actual Plan timestamp/elapsed, complete owner IDs, timestamped per-content prefix and observed completed history before Plan, verified owner-finish refreshed snapshots, actual adapterDo after bounded timer. Remote physical I additionally needs remote admission/exit identity or ACK.",
+    "do_not_expand_observation_for_closed_rule": true
+  },
+  "next_direction": {
+    "new_candidate_selected": false,
+    "specific_direction": "Phase-separated backend admission that can keep not-yet-admitted phase work outside the active decode contention domain, then explicitly admit it using actual stage ownership/completion.",
+    "missing_minimum_capability_for_this_direction": "An authorized backend interface supporting separate prefill/decode admission with actual stage ownership and completion confirmation. Frozen Mock exposes whole-request Do/cancel and no per-request phase pause/resume API.",
+    "mechanism": "Change actual NEW backend contention and admission rather than waiting for a guessed client terminal or relabeling whole-handler inflight.",
+    "minimal_followup_if_prerequisite_is_authorized": "First a deterministic interface-level counterexample: delaying next-phase admission must leave current decode contention unchanged until explicit admission; measure the queued request total wait and retain full output. A later performance candidate still needs a distinct net-benefit mechanism and the original native admission gates.",
+    "current_action": "No backend changes, no extra instrumentation or repeated projection, no predictor tuning and no new native run under the current frozen scope.",
+    "scope_limit": "This is a requirement of this selected next direction, not proof that all legal gateway strategies require it or are impossible.",
+    "copy_ready_new_load_prompt": "Not provided: no new candidate with demonstrated net-benefit mechanism was selected."
+  },
+  "preservation": {
+    "B24_HIT_zero_Do_retained": true,
+    "new_load_seconds": 0,
+    "charged_seconds_unchanged": 41262,
+    "protected_hold_seconds": 14640,
+    "MC_touched": false,
+    "frozen_Mock_changed": false,
+    "old_native_evidence_or_ledger_changed": false
+  },
+  "root_validation": {
+    "decision_rows_unique": 1530,
+    "all_oracle_columns_false": true,
+    "exact_unknown_fields_not_zero": true,
+    "source_hash_bindings_checked": 34,
+    "all_equal": true,
+    "replay_counts_consistent": true
+  },
+  "evidence": {
+    "causal-forecast-prototype/RESULT-v3.json": "b55428d3447632df8f5e0af331a017c2f8b20e731067e6c49f6813f756623ad6",
+    "causal-forecast-prototype/RESULT-replay-v3.json": "759fd95e0293047cfe881227cbdd0f6c92b1789aa45b08e4389bcca467e78dee",
+    "conditional-dispatch-prototype/RESULT-v2.json": "a02b30a9097ef71a8cdf37fcd26a5061395aa61ed60b3779abc8d4e248b6b107",
+    "conditional-dispatch-prototype/INDEPENDENT-REVIEW-v2.json": "43639d7d10506abc66c34dbf70b61cdf9bd4449d928918090c8a4ee68ff04aa9",
+    "dispatch-decision-value-v1/SUMMARY.json": "81a5bdd29aeb37cbc4d34c9bd387949b7000e1cf1d6a31bd46d3dda7d0636d3b",
+    "dispatch-decision-value-v1/decisions.csv": "a77eff50b8f92b6229e8eaaf5931fe5e07feb6612ad59e1bc39a1f54fcdf9427",
+    "next-mechanism-screen/mock-timing-contract.json": "d493c0022e2c7af3c6bbbc7d04c87a8ea499aacf9904e1193ad800b88214e3e9"
+  }
+}

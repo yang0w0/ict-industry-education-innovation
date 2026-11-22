@@ -1,0 +1,112 @@
+diff --git a/tools/loadgen/acceptance_capacity_test.go b/tools/loadgen/acceptance_capacity_test.go
+--- a/tools/loadgen/acceptance_capacity_test.go
++++ b/tools/loadgen/acceptance_capacity_test.go
+@@ -2,10 +2,12 @@
+
+ import (
+ 	"context"
++	"fmt"
+ 	"io"
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"sort"
++	"strings"
+ 	"sync"
+ 	"sync/atomic"
+ 	"testing"
+@@ -55,14 +57,25 @@
+ 	if !control.snapshot().AccountingComplete {
+ 		t.Fatal("300-worker controlled accounting not closed")
+ 	}
++	for position, row := range rows {
++		if row.TraceIndex != position+1 || row.WorkerIndex != position%workers+1 || row.ClientAttempts != 1 || row.HTTPStartedAt.IsZero() || row.TerminalAt.IsZero() {
++			t.Fatalf("worker/HTTP identity missing at %d", position)
++		}
++	}
++	if _, err := reconstructedHTTPIntervalPeak(rows, workers); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func reconstructedHTTPIntervalPeak(rows []Sample, limit int) (int, error) {
+ 	type boundary struct {
+ 		at    time.Time
+ 		delta int
+ 	}
+-	events := make([]boundary, 0, records*2)
++	events := make([]boundary, 0, len(rows)*2)
+ 	for position, row := range rows {
+-		if row.TraceIndex != position+1 || row.WorkerIndex != position%workers+1 || row.ClientAttempts != 1 || row.HTTPStartedAt.IsZero() || row.TerminalAt.IsZero() {
+-			t.Fatalf("worker/HTTP identity missing at %d", position)
++		if row.TerminalAt.Before(row.HTTPStartedAt) {
++			return 0, fmt.Errorf("reversed HTTP interval at %d", position)
+ 		}
+ 		events = append(events, boundary{row.HTTPStartedAt, 1}, boundary{row.TerminalAt, -1})
+ 	}
+@@ -72,14 +85,60 @@
+ 		}
+ 		return events[i].at.Before(events[j].at)
+ 	})
+-	active := 0
+-	for _, event := range events {
+-		active += event.delta
+-		if active < 0 || active > workers {
+-			t.Fatalf("HTTP interval reconstruction exceeded cap: %d", active)
++	active, peak := 0, 0
++	for i := 0; i < len(events); {
++		// [start,end) occupancy changes once per timestamp. Keep every
++		// boundary; a zero-duration interval contributes a net change of zero.
++		at, delta := events[i].at, 0
++		for i < len(events) && events[i].at.Equal(at) {
++			delta += events[i].delta
++			i++
++		}
++		active += delta
++		if active < 0 || active > limit {
++			return peak, fmt.Errorf("HTTP interval reconstruction exceeded cap: %d", active)
++		}
++		if active > peak {
++			peak = active
+ 		}
+ 	}
+ 	if active != 0 {
+-		t.Fatal("HTTP intervals left unfinished")
++		return peak, fmt.Errorf("HTTP intervals left unfinished")
++	}
++	return peak, nil
++}
++
++func TestHTTPIntervalReconstructionBoundaries(t *testing.T) {
++	for _, tc := range []struct {
++		name      string
++		intervals [][2]int
++		peak      int
++		wantError string
++	}{
++		{"zero-only", [][2]int{{0, 0}}, 0, ""},
++		{"mixed", [][2]int{{0, 0}, {0, 2}, {1, 3}, {1, 1}}, 2, ""},
++		{"touching", [][2]int{{0, 1}, {1, 2}}, 1, ""},
++		{"overlap", [][2]int{{0, 2}, {1, 3}, {1, 2}}, 0, "exceeded cap: 3"},
++		{"invalidreverse", [][2]int{{2, 1}}, 0, "reversed"},
++		{"disjoint", [][2]int{{0, 1}, {2, 3}}, 1, ""},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			start := time.Unix(1, 0)
++			rows := make([]Sample, len(tc.intervals))
++			for i, interval := range tc.intervals {
++				rows[i].HTTPStartedAt = start.Add(time.Duration(interval[0]) * time.Second)
++				rows[i].TerminalAt = start.Add(time.Duration(interval[1]) * time.Second)
++			}
++			peak, err := reconstructedHTTPIntervalPeak(rows, 2)
++			if tc.wantError != "" {
++				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
++					t.Fatalf("peak/error=%d/%v, want %q", peak, err, tc.wantError)
++				}
++				return
++			}
++			if err != nil || peak != tc.peak {
++				t.Fatalf("peak/error=%d/%v, want %d/nil", peak, err, tc.peak)
++			}
++		})
+ 	}
+ }

@@ -1,0 +1,4797 @@
+{
+  "schema": "captured_v1_partial_valid_phase_decision_summary",
+  "at_utc": "2026-11-03T10:24:16.431336+00:00",
+  "source": {
+    "original_failed_analysis_sha256": "6e982165363344b9ab6bc2f7bc3de9b7e6d403828a6ef9b47d26fbbb5e6ea7f6",
+    "native_trace_files": {
+      "baseline": "bca8144b7c37d80d3fe4c6997f4f5bc0d2874c2559efaf538781ed2a5318672a",
+      "l3": "9d1b0ab25c9b72bb699f1e6c7abd21b8a11d285799e56cf2a6039d45b11d2e35"
+    },
+    "private_config_sha256": "c506ffbd0db6e76fbb9df62c477d3e9bf046e3ea0011585689c029652a64a837",
+    "admission_audit_sha256": "cdeaa103c63ed08a12ce718807523e50a37aafe60544ffcacad851cb99d03233"
+  },
+  "actual_configuration": {
+    "model_pool_capacity": 4,
+    "vector_pool_capacity": 32,
+    "profile_queue_capacity": 1024,
+    "query_budget_ms": 1000,
+    "acquire_timeout_effective_ms": 2,
+    "workflow_capacity_selection": "per request4 or1024 from contemporaneous embedding memo check; selected limit/active key count unobserved"
+  },
+  "groups": {
+    "baseline_all": {
+      "requests": 8192,
+      "cohorts": {
+        "REPEAT": 4096,
+        "NEW": 4096
+      },
+      "native_ttft_ms": {
+        "observed": 8192,
+        "total": 8192,
+        "missing": 0,
+        "mean": 1179.914494958496,
+        "min": 379.9704,
+        "max": 1226.3024
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 8192,
+        "total": 8192,
+        "missing": 0,
+        "mean": 26.927780680743126,
+        "min": 20.344931578947367,
+        "max": 29.57329493670886
+      },
+      "native_request_latency_ms": {
+        "observed": 8192,
+        "total": 8192,
+        "missing": 0,
+        "mean": 2535.140111853027,
+        "min": 802.0505999999999,
+        "max": 3547.9444
+      }
+    },
+    "l3_all": {
+      "requests": 8192,
+      "cohorts": {
+        "REPEAT": 4096,
+        "NEW": 4096
+      },
+      "native_ttft_ms": {
+        "observed": 8192,
+        "total": 8192,
+        "missing": 0,
+        "mean": 1126.612371044922,
+        "min": 17.7056,
+        "max": 2745.8282
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 8192,
+        "total": 8192,
+        "missing": 0,
+        "mean": 23.56872130855139,
+        "min": 0.0,
+        "max": 29.56491012658228
+      },
+      "native_request_latency_ms": {
+        "observed": 8192,
+        "total": 8192,
+        "missing": 0,
+        "mean": 2313.1097604614256,
+        "min": 17.7056,
+        "max": 5056.2217
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 8192,
+          "helper_entered_reports": 2768,
+          "eligibility_unknown": 5424,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 2768,
+              "total": 2768,
+              "missing": 0,
+              "mean": 0.5164672687861271,
+              "min": 0.0,
+              "max": 6.3307
+            },
+            "remaining_ns": {
+              "observed": 2768,
+              "total": 2768,
+              "missing": 0,
+              "mean": 998.052836018786,
+              "min": 952.4993,
+              "max": 1000.0
+            }
+          },
+          "site_reports": {
+            "workflow": 2087,
+            "": 5424,
+            "rerank": 653,
+            "embedding": 28
+          },
+          "subgate_reports": {
+            "acquired": 1404,
+            "": 5424,
+            "capacity": 683,
+            "acquire_timeout": 653,
+            "pool_full": 28
+          }
+        },
+        "embedding": {
+          "request_reports": 8192,
+          "helper_entered_reports": 2085,
+          "eligibility_unknown": 6107,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 2085,
+              "total": 2085,
+              "missing": 0,
+              "mean": 3.650776882494005,
+              "min": 0.0,
+              "max": 255.7814
+            },
+            "gate_wait_ns": {
+              "observed": 306,
+              "total": 2085,
+              "missing": 1779,
+              "mean": 0.0017150326797385623,
+              "min": 0.0,
+              "max": 0.5248
+            },
+            "shared_wait_ns": {
+              "observed": 306,
+              "total": 2085,
+              "missing": 1779,
+              "mean": 22.906098039215685,
+              "min": 0.0,
+              "max": 255.1924
+            },
+            "work_ns": {
+              "observed": 278,
+              "total": 2085,
+              "missing": 1807,
+              "mean": 25.200169064748202,
+              "min": 6.4261,
+              "max": 255.1924
+            },
+            "remaining_ns": {
+              "observed": 306,
+              "total": 2085,
+              "missing": 1779,
+              "mean": 999.9863405228758,
+              "min": 999.4574,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "memo": 1779,
+            "new": 306,
+            "": 6107
+          },
+          "status_reports": {
+            "completed": 2057,
+            "": 6107,
+            "failed": 28
+          },
+          "gate_reports": {
+            "": 7886,
+            "acquired": 278,
+            "pool_full": 28
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 2085,
+              "null_reports": 6107,
+              "total_reports": 8192,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 2085,
+              "null_reports": 6107,
+              "total_reports": 8192,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 8192,
+          "helper_entered_reports": 2057,
+          "eligibility_unknown": 6135,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 2057,
+              "total": 2057,
+              "missing": 0,
+              "mean": 1.2578378220709772,
+              "min": 0.5024,
+              "max": 10.7143
+            },
+            "gate_wait_ns": {
+              "observed": 2054,
+              "total": 2057,
+              "missing": 3,
+              "mean": 0.0010048685491723466,
+              "min": 0.0,
+              "max": 0.5235
+            },
+            "shared_wait_ns": {
+              "observed": 2054,
+              "total": 2057,
+              "missing": 3,
+              "mean": 1.2313126095423566,
+              "min": 0.0,
+              "max": 10.7143
+            },
+            "work_ns": {
+              "observed": 2054,
+              "total": 2057,
+              "missing": 3,
+              "mean": 1.2170890457643622,
+              "min": 0.0,
+              "max": 9.7144
+            },
+            "remaining_ns": {
+              "observed": 2057,
+              "total": 2057,
+              "missing": 0,
+              "mean": 999.9805597472047,
+              "min": 998.9722,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 2054,
+            "": 6135,
+            "refresh_retry": 3
+          },
+          "status_reports": {
+            "completed": 2057,
+            "": 6135
+          },
+          "gate_reports": {
+            "acquired": 2057,
+            "": 6135
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 2054,
+              "null_reports": 6138,
+              "total_reports": 8192,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 2054,
+              "null_reports": 6138,
+              "total_reports": 8192,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 8192,
+          "helper_entered_reports": 1748,
+          "eligibility_unknown": 6444,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 1748,
+              "total": 1748,
+              "missing": 0,
+              "mean": 28.51091212814645,
+              "min": 0.0,
+              "max": 245.0129
+            },
+            "gate_wait_ns": {
+              "observed": 1617,
+              "total": 1748,
+              "missing": 131,
+              "mean": 0.9382432282003711,
+              "min": 0.0,
+              "max": 6.3307
+            },
+            "shared_wait_ns": {
+              "observed": 1617,
+              "total": 1748,
+              "missing": 131,
+              "mean": 27.287802164502164,
+              "min": 2.0101,
+              "max": 245.0129
+            },
+            "work_ns": {
+              "observed": 964,
+              "total": 1748,
+              "missing": 784,
+              "mean": 44.18545394190871,
+              "min": 16.3313,
+              "max": 245.0129
+            },
+            "remaining_ns": {
+              "observed": 1617,
+              "total": 1748,
+              "missing": 131,
+              "mean": 999.0517091527521,
+              "min": 993.6693,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "speculative": 131,
+            "new": 1617,
+            "": 6444
+          },
+          "status_reports": {
+            "completed": 1095,
+            "": 6444,
+            "failed": 653
+          },
+          "gate_reports": {
+            "": 6575,
+            "acquired": 964,
+            "acquire_timeout": 653
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 1617,
+              "null_reports": 6575,
+              "total_reports": 8192,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 1617,
+              "null_reports": 6575,
+              "total_reports": 8192,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "l3_admission_observed": {
+      "requests": 2768,
+      "cohorts": {
+        "REPEAT": 2768
+      },
+      "native_ttft_ms": {
+        "observed": 2768,
+        "total": 2768,
+        "missing": 0,
+        "mean": 847.1171409682081,
+        "min": 17.7056,
+        "max": 2745.266
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 2768,
+        "total": 2768,
+        "missing": 0,
+        "mean": 17.024562364351755,
+        "min": 0.0,
+        "max": 29.528944303797466
+      },
+      "native_request_latency_ms": {
+        "observed": 2768,
+        "total": 2768,
+        "missing": 0,
+        "mean": 1704.476485368497,
+        "min": 17.7056,
+        "max": 5006.7621
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 2768,
+          "helper_entered_reports": 2768,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 2768,
+              "total": 2768,
+              "missing": 0,
+              "mean": 0.5164672687861271,
+              "min": 0.0,
+              "max": 6.3307
+            },
+            "remaining_ns": {
+              "observed": 2768,
+              "total": 2768,
+              "missing": 0,
+              "mean": 998.052836018786,
+              "min": 952.4993,
+              "max": 1000.0
+            }
+          },
+          "site_reports": {
+            "workflow": 2087,
+            "rerank": 653,
+            "embedding": 28
+          },
+          "subgate_reports": {
+            "acquired": 1404,
+            "capacity": 683,
+            "acquire_timeout": 653,
+            "pool_full": 28
+          }
+        },
+        "embedding": {
+          "request_reports": 2768,
+          "helper_entered_reports": 2085,
+          "eligibility_unknown": 683,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 2085,
+              "total": 2085,
+              "missing": 0,
+              "mean": 3.650776882494005,
+              "min": 0.0,
+              "max": 255.7814
+            },
+            "gate_wait_ns": {
+              "observed": 306,
+              "total": 2085,
+              "missing": 1779,
+              "mean": 0.0017150326797385623,
+              "min": 0.0,
+              "max": 0.5248
+            },
+            "shared_wait_ns": {
+              "observed": 306,
+              "total": 2085,
+              "missing": 1779,
+              "mean": 22.906098039215685,
+              "min": 0.0,
+              "max": 255.1924
+            },
+            "work_ns": {
+              "observed": 278,
+              "total": 2085,
+              "missing": 1807,
+              "mean": 25.200169064748202,
+              "min": 6.4261,
+              "max": 255.1924
+            },
+            "remaining_ns": {
+              "observed": 306,
+              "total": 2085,
+              "missing": 1779,
+              "mean": 999.9863405228758,
+              "min": 999.4574,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "memo": 1779,
+            "new": 306,
+            "": 683
+          },
+          "status_reports": {
+            "completed": 2057,
+            "": 683,
+            "failed": 28
+          },
+          "gate_reports": {
+            "": 2462,
+            "acquired": 278,
+            "pool_full": 28
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 2085,
+              "null_reports": 683,
+              "total_reports": 2768,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 2085,
+              "null_reports": 683,
+              "total_reports": 2768,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 2768,
+          "helper_entered_reports": 2057,
+          "eligibility_unknown": 711,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 2057,
+              "total": 2057,
+              "missing": 0,
+              "mean": 1.2578378220709772,
+              "min": 0.5024,
+              "max": 10.7143
+            },
+            "gate_wait_ns": {
+              "observed": 2054,
+              "total": 2057,
+              "missing": 3,
+              "mean": 0.0010048685491723466,
+              "min": 0.0,
+              "max": 0.5235
+            },
+            "shared_wait_ns": {
+              "observed": 2054,
+              "total": 2057,
+              "missing": 3,
+              "mean": 1.2313126095423566,
+              "min": 0.0,
+              "max": 10.7143
+            },
+            "work_ns": {
+              "observed": 2054,
+              "total": 2057,
+              "missing": 3,
+              "mean": 1.2170890457643622,
+              "min": 0.0,
+              "max": 9.7144
+            },
+            "remaining_ns": {
+              "observed": 2057,
+              "total": 2057,
+              "missing": 0,
+              "mean": 999.9805597472047,
+              "min": 998.9722,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 2054,
+            "": 711,
+            "refresh_retry": 3
+          },
+          "status_reports": {
+            "completed": 2057,
+            "": 711
+          },
+          "gate_reports": {
+            "acquired": 2057,
+            "": 711
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 2054,
+              "null_reports": 714,
+              "total_reports": 2768,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 2054,
+              "null_reports": 714,
+              "total_reports": 2768,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 2768,
+          "helper_entered_reports": 1748,
+          "eligibility_unknown": 1020,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 1748,
+              "total": 1748,
+              "missing": 0,
+              "mean": 28.51091212814645,
+              "min": 0.0,
+              "max": 245.0129
+            },
+            "gate_wait_ns": {
+              "observed": 1617,
+              "total": 1748,
+              "missing": 131,
+              "mean": 0.9382432282003711,
+              "min": 0.0,
+              "max": 6.3307
+            },
+            "shared_wait_ns": {
+              "observed": 1617,
+              "total": 1748,
+              "missing": 131,
+              "mean": 27.287802164502164,
+              "min": 2.0101,
+              "max": 245.0129
+            },
+            "work_ns": {
+              "observed": 964,
+              "total": 1748,
+              "missing": 784,
+              "mean": 44.18545394190871,
+              "min": 16.3313,
+              "max": 245.0129
+            },
+            "remaining_ns": {
+              "observed": 1617,
+              "total": 1748,
+              "missing": 131,
+              "mean": 999.0517091527521,
+              "min": 993.6693,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "speculative": 131,
+            "new": 1617,
+            "": 1020
+          },
+          "status_reports": {
+            "completed": 1095,
+            "": 1020,
+            "failed": 653
+          },
+          "gate_reports": {
+            "": 1151,
+            "acquired": 964,
+            "acquire_timeout": 653
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 1617,
+              "null_reports": 1151,
+              "total_reports": 2768,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 1617,
+              "null_reports": 1151,
+              "total_reports": 2768,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "l3_admission_unknown": {
+      "requests": 5424,
+      "cohorts": {
+        "NEW": 4096,
+        "REPEAT": 1328
+      },
+      "native_ttft_ms": {
+        "observed": 5424,
+        "total": 5424,
+        "missing": 0,
+        "mean": 1269.2456300516224,
+        "min": 385.5259,
+        "max": 2745.8282
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 5424,
+        "total": 5424,
+        "missing": 0,
+        "mean": 26.908365843496924,
+        "min": 20.331021052631577,
+        "max": 29.56491012658228
+      },
+      "native_request_latency_ms": {
+        "observed": 5424,
+        "total": 5424,
+        "missing": 0,
+        "mean": 2623.7102223820057,
+        "min": 814.5475,
+        "max": 5056.2217
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 5424,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 5424,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "site_reports": {
+            "": 5424
+          },
+          "subgate_reports": {
+            "": 5424
+          }
+        },
+        "embedding": {
+          "request_reports": 5424,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 5424,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 5424
+          },
+          "status_reports": {
+            "": 5424
+          },
+          "gate_reports": {
+            "": 5424
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 5424,
+              "total_reports": 5424,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 5424,
+              "total_reports": 5424,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 5424,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 5424,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 5424
+          },
+          "status_reports": {
+            "": 5424
+          },
+          "gate_reports": {
+            "": 5424
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 5424,
+              "total_reports": 5424,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 5424,
+              "total_reports": 5424,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 5424,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 5424,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 5424
+          },
+          "status_reports": {
+            "": 5424
+          },
+          "gate_reports": {
+            "": 5424
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 5424,
+              "total_reports": 5424,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 5424,
+              "total_reports": 5424,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "l3_NEW": {
+      "requests": 4096,
+      "cohorts": {
+        "NEW": 4096
+      },
+      "native_ttft_ms": {
+        "observed": 4096,
+        "total": 4096,
+        "missing": 0,
+        "mean": 1264.2344982421876,
+        "min": 385.5259,
+        "max": 2745.8282
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 4096,
+        "total": 4096,
+        "missing": 0,
+        "mean": 26.93516144515678,
+        "min": 20.35192631578947,
+        "max": 29.56491012658228
+      },
+      "native_request_latency_ms": {
+        "observed": 4096,
+        "total": 4096,
+        "missing": 0,
+        "mean": 2626.2628804687497,
+        "min": 814.5475,
+        "max": 5056.2217
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 4096,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 4096,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "site_reports": {
+            "": 4096
+          },
+          "subgate_reports": {
+            "": 4096
+          }
+        },
+        "embedding": {
+          "request_reports": 4096,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 4096,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 4096
+          },
+          "status_reports": {
+            "": 4096
+          },
+          "gate_reports": {
+            "": 4096
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 4096,
+              "total_reports": 4096,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 4096,
+              "total_reports": 4096,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 4096,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 4096,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 4096
+          },
+          "status_reports": {
+            "": 4096
+          },
+          "gate_reports": {
+            "": 4096
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 4096,
+              "total_reports": 4096,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 4096,
+              "total_reports": 4096,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 4096,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 4096,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 4096
+          },
+          "status_reports": {
+            "": 4096
+          },
+          "gate_reports": {
+            "": 4096
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 4096,
+              "total_reports": 4096,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 4096,
+              "total_reports": 4096,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "l3_REPEAT": {
+      "requests": 4096,
+      "cohorts": {
+        "REPEAT": 4096
+      },
+      "native_ttft_ms": {
+        "observed": 4096,
+        "total": 4096,
+        "missing": 0,
+        "mean": 988.9902438476562,
+        "min": 17.7056,
+        "max": 2745.266
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 4096,
+        "total": 4096,
+        "missing": 0,
+        "mean": 20.202281171945998,
+        "min": 0.0,
+        "max": 29.528944303797466
+      },
+      "native_request_latency_ms": {
+        "observed": 4096,
+        "total": 4096,
+        "missing": 0,
+        "mean": 1999.9566404541015,
+        "min": 17.7056,
+        "max": 5021.986199999999
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 4096,
+          "helper_entered_reports": 2768,
+          "eligibility_unknown": 1328,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 2768,
+              "total": 2768,
+              "missing": 0,
+              "mean": 0.5164672687861271,
+              "min": 0.0,
+              "max": 6.3307
+            },
+            "remaining_ns": {
+              "observed": 2768,
+              "total": 2768,
+              "missing": 0,
+              "mean": 998.052836018786,
+              "min": 952.4993,
+              "max": 1000.0
+            }
+          },
+          "site_reports": {
+            "workflow": 2087,
+            "": 1328,
+            "rerank": 653,
+            "embedding": 28
+          },
+          "subgate_reports": {
+            "acquired": 1404,
+            "": 1328,
+            "capacity": 683,
+            "acquire_timeout": 653,
+            "pool_full": 28
+          }
+        },
+        "embedding": {
+          "request_reports": 4096,
+          "helper_entered_reports": 2085,
+          "eligibility_unknown": 2011,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 2085,
+              "total": 2085,
+              "missing": 0,
+              "mean": 3.650776882494005,
+              "min": 0.0,
+              "max": 255.7814
+            },
+            "gate_wait_ns": {
+              "observed": 306,
+              "total": 2085,
+              "missing": 1779,
+              "mean": 0.0017150326797385623,
+              "min": 0.0,
+              "max": 0.5248
+            },
+            "shared_wait_ns": {
+              "observed": 306,
+              "total": 2085,
+              "missing": 1779,
+              "mean": 22.906098039215685,
+              "min": 0.0,
+              "max": 255.1924
+            },
+            "work_ns": {
+              "observed": 278,
+              "total": 2085,
+              "missing": 1807,
+              "mean": 25.200169064748202,
+              "min": 6.4261,
+              "max": 255.1924
+            },
+            "remaining_ns": {
+              "observed": 306,
+              "total": 2085,
+              "missing": 1779,
+              "mean": 999.9863405228758,
+              "min": 999.4574,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "memo": 1779,
+            "new": 306,
+            "": 2011
+          },
+          "status_reports": {
+            "completed": 2057,
+            "": 2011,
+            "failed": 28
+          },
+          "gate_reports": {
+            "": 3790,
+            "acquired": 278,
+            "pool_full": 28
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 2085,
+              "null_reports": 2011,
+              "total_reports": 4096,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 2085,
+              "null_reports": 2011,
+              "total_reports": 4096,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 4096,
+          "helper_entered_reports": 2057,
+          "eligibility_unknown": 2039,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 2057,
+              "total": 2057,
+              "missing": 0,
+              "mean": 1.2578378220709772,
+              "min": 0.5024,
+              "max": 10.7143
+            },
+            "gate_wait_ns": {
+              "observed": 2054,
+              "total": 2057,
+              "missing": 3,
+              "mean": 0.0010048685491723466,
+              "min": 0.0,
+              "max": 0.5235
+            },
+            "shared_wait_ns": {
+              "observed": 2054,
+              "total": 2057,
+              "missing": 3,
+              "mean": 1.2313126095423566,
+              "min": 0.0,
+              "max": 10.7143
+            },
+            "work_ns": {
+              "observed": 2054,
+              "total": 2057,
+              "missing": 3,
+              "mean": 1.2170890457643622,
+              "min": 0.0,
+              "max": 9.7144
+            },
+            "remaining_ns": {
+              "observed": 2057,
+              "total": 2057,
+              "missing": 0,
+              "mean": 999.9805597472047,
+              "min": 998.9722,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 2054,
+            "": 2039,
+            "refresh_retry": 3
+          },
+          "status_reports": {
+            "completed": 2057,
+            "": 2039
+          },
+          "gate_reports": {
+            "acquired": 2057,
+            "": 2039
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 2054,
+              "null_reports": 2042,
+              "total_reports": 4096,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 2054,
+              "null_reports": 2042,
+              "total_reports": 4096,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 4096,
+          "helper_entered_reports": 1748,
+          "eligibility_unknown": 2348,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 1748,
+              "total": 1748,
+              "missing": 0,
+              "mean": 28.51091212814645,
+              "min": 0.0,
+              "max": 245.0129
+            },
+            "gate_wait_ns": {
+              "observed": 1617,
+              "total": 1748,
+              "missing": 131,
+              "mean": 0.9382432282003711,
+              "min": 0.0,
+              "max": 6.3307
+            },
+            "shared_wait_ns": {
+              "observed": 1617,
+              "total": 1748,
+              "missing": 131,
+              "mean": 27.287802164502164,
+              "min": 2.0101,
+              "max": 245.0129
+            },
+            "work_ns": {
+              "observed": 964,
+              "total": 1748,
+              "missing": 784,
+              "mean": 44.18545394190871,
+              "min": 16.3313,
+              "max": 245.0129
+            },
+            "remaining_ns": {
+              "observed": 1617,
+              "total": 1748,
+              "missing": 131,
+              "mean": 999.0517091527521,
+              "min": 993.6693,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "speculative": 131,
+            "new": 1617,
+            "": 2348
+          },
+          "status_reports": {
+            "completed": 1095,
+            "": 2348,
+            "failed": 653
+          },
+          "gate_reports": {
+            "": 2479,
+            "acquired": 964,
+            "acquire_timeout": 653
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 1617,
+              "null_reports": 2479,
+              "total_reports": 4096,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 1617,
+              "null_reports": 2479,
+              "total_reports": 4096,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "reason_accepted": {
+      "requests": 1014,
+      "cohorts": {
+        "REPEAT": 1014
+      },
+      "native_ttft_ms": {
+        "observed": 1014,
+        "total": 1014,
+        "missing": 0,
+        "mean": 67.60616518737672,
+        "min": 17.7056,
+        "max": 1617.8624
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 1014,
+        "total": 1014,
+        "missing": 0,
+        "mean": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "native_request_latency_ms": {
+        "observed": 1014,
+        "total": 1014,
+        "missing": 0,
+        "mean": 67.60616518737672,
+        "min": 17.7056,
+        "max": 1617.8624
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 1014,
+          "helper_entered_reports": 1014,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 1014,
+              "total": 1014,
+              "missing": 0,
+              "mean": 0.0030705128205128205,
+              "min": 0.0,
+              "max": 0.534
+            },
+            "remaining_ns": {
+              "observed": 1014,
+              "total": 1014,
+              "missing": 0,
+              "mean": 999.3022429980275,
+              "min": 997.8996,
+              "max": 1000.0
+            }
+          },
+          "site_reports": {
+            "workflow": 1014
+          },
+          "subgate_reports": {
+            "acquired": 1014
+          }
+        },
+        "embedding": {
+          "request_reports": 1014,
+          "helper_entered_reports": 1014,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 1014,
+              "total": 1014,
+              "missing": 0,
+              "mean": 5.314129980276134,
+              "min": 0.0,
+              "max": 68.6915
+            },
+            "gate_wait_ns": {
+              "observed": 203,
+              "total": 1014,
+              "missing": 811,
+              "mean": 0.0025852216748768475,
+              "min": 0.0,
+              "max": 0.5248
+            },
+            "shared_wait_ns": {
+              "observed": 203,
+              "total": 1014,
+              "missing": 811,
+              "mean": 25.09508325123153,
+              "min": 6.4261,
+              "max": 68.174
+            },
+            "work_ns": {
+              "observed": 203,
+              "total": 1014,
+              "missing": 811,
+              "mean": 25.07725566502463,
+              "min": 6.4261,
+              "max": 68.174
+            },
+            "remaining_ns": {
+              "observed": 203,
+              "total": 1014,
+              "missing": 811,
+              "mean": 999.9820827586207,
+              "min": 999.4717,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "memo": 811,
+            "new": 203
+          },
+          "status_reports": {
+            "completed": 1014
+          },
+          "gate_reports": {
+            "": 811,
+            "acquired": 203
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 1014,
+              "null_reports": 0,
+              "total_reports": 1014,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 1014,
+              "null_reports": 0,
+              "total_reports": 1014,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 1014,
+          "helper_entered_reports": 1014,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 1014,
+              "total": 1014,
+              "missing": 0,
+              "mean": 1.2575431952662721,
+              "min": 0.5059,
+              "max": 10.7143
+            },
+            "gate_wait_ns": {
+              "observed": 1012,
+              "total": 1014,
+              "missing": 2,
+              "mean": 0.0015375494071146246,
+              "min": 0.0,
+              "max": 0.5235
+            },
+            "shared_wait_ns": {
+              "observed": 1012,
+              "total": 1014,
+              "missing": 2,
+              "mean": 1.228897628458498,
+              "min": 0.5059,
+              "max": 10.7143
+            },
+            "work_ns": {
+              "observed": 1012,
+              "total": 1014,
+              "missing": 2,
+              "mean": 1.216563833992095,
+              "min": 0.5059,
+              "max": 9.7144
+            },
+            "remaining_ns": {
+              "observed": 1014,
+              "total": 1014,
+              "missing": 0,
+              "mean": 999.9807118343195,
+              "min": 999.1034,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 1012,
+            "refresh_retry": 2
+          },
+          "status_reports": {
+            "completed": 1014
+          },
+          "gate_reports": {
+            "acquired": 1014
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 1012,
+              "null_reports": 2,
+              "total_reports": 1014,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 1012,
+              "null_reports": 2,
+              "total_reports": 1014,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 1014,
+          "helper_entered_reports": 1014,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 1014,
+              "total": 1014,
+              "missing": 0,
+              "mean": 43.24491982248521,
+              "min": 0.0,
+              "max": 245.0129
+            },
+            "gate_wait_ns": {
+              "observed": 891,
+              "total": 1014,
+              "missing": 123,
+              "mean": 0.10011896745230078,
+              "min": 0.0,
+              "max": 2.2711
+            },
+            "shared_wait_ns": {
+              "observed": 891,
+              "total": 1014,
+              "missing": 123,
+              "mean": 43.57537766554434,
+              "min": 16.3313,
+              "max": 245.0129
+            },
+            "work_ns": {
+              "observed": 891,
+              "total": 1014,
+              "missing": 123,
+              "mean": 43.46476419753086,
+              "min": 16.3313,
+              "max": 245.0129
+            },
+            "remaining_ns": {
+              "observed": 891,
+              "total": 1014,
+              "missing": 123,
+              "mean": 999.8894285072952,
+              "min": 997.7289,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "speculative": 123,
+            "new": 891
+          },
+          "status_reports": {
+            "completed": 1014
+          },
+          "gate_reports": {
+            "": 123,
+            "acquired": 891
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 891,
+              "null_reports": 123,
+              "total_reports": 1014,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 891,
+              "null_reports": 123,
+              "total_reports": 1014,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "reason_low_margin": {
+      "requests": 76,
+      "cohorts": {
+        "REPEAT": 76
+      },
+      "native_ttft_ms": {
+        "observed": 76,
+        "total": 76,
+        "missing": 0,
+        "mean": 1244.9148105263157,
+        "min": 1204.0605,
+        "max": 1339.7955
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 76,
+        "total": 76,
+        "missing": 0,
+        "mean": 26.942895252027817,
+        "min": 20.15140526315789,
+        "max": 29.462412820512817
+      },
+      "native_request_latency_ms": {
+        "observed": 76,
+        "total": 76,
+        "missing": 0,
+        "mean": 2607.411177631579,
+        "min": 1636.4776,
+        "max": 3548.8792
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 76,
+          "helper_entered_reports": 76,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 76,
+              "total": 76,
+              "missing": 0,
+              "mean": 0.014161842105263158,
+              "min": 0.0,
+              "max": 1.0763
+            },
+            "remaining_ns": {
+              "observed": 76,
+              "total": 76,
+              "missing": 0,
+              "mean": 999.1093184210526,
+              "min": 997.8688,
+              "max": 1000.0
+            }
+          },
+          "site_reports": {
+            "workflow": 76
+          },
+          "subgate_reports": {
+            "acquired": 76
+          }
+        },
+        "embedding": {
+          "request_reports": 76,
+          "helper_entered_reports": 76,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 76,
+              "total": 76,
+              "missing": 0,
+              "mean": 3.042181578947368,
+              "min": 0.0,
+              "max": 33.5222
+            },
+            "gate_wait_ns": {
+              "observed": 9,
+              "total": 76,
+              "missing": 67,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "shared_wait_ns": {
+              "observed": 9,
+              "total": 76,
+              "missing": 67,
+              "mean": 22.69402222222222,
+              "min": 13.2987,
+              "max": 33.0115
+            },
+            "work_ns": {
+              "observed": 9,
+              "total": 76,
+              "missing": 67,
+              "mean": 22.69402222222222,
+              "min": 13.2987,
+              "max": 33.0115
+            },
+            "remaining_ns": {
+              "observed": 9,
+              "total": 76,
+              "missing": 67,
+              "mean": 1000.0,
+              "min": 1000.0,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "memo": 67,
+            "new": 9
+          },
+          "status_reports": {
+            "completed": 76
+          },
+          "gate_reports": {
+            "": 67,
+            "acquired": 9
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 76,
+              "null_reports": 0,
+              "total_reports": 76,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 76,
+              "null_reports": 0,
+              "total_reports": 76,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 76,
+          "helper_entered_reports": 76,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 76,
+              "total": 76,
+              "missing": 0,
+              "mean": 1.3018526315789474,
+              "min": 0.5118,
+              "max": 2.5587
+            },
+            "gate_wait_ns": {
+              "observed": 76,
+              "total": 76,
+              "missing": 0,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "shared_wait_ns": {
+              "observed": 76,
+              "total": 76,
+              "missing": 0,
+              "mean": 1.2611513157894736,
+              "min": 0.5118,
+              "max": 2.5587
+            },
+            "work_ns": {
+              "observed": 76,
+              "total": 76,
+              "missing": 0,
+              "mean": 1.2340315789473684,
+              "min": 0.5118,
+              "max": 2.5587
+            },
+            "remaining_ns": {
+              "observed": 76,
+              "total": 76,
+              "missing": 0,
+              "mean": 999.9865157894737,
+              "min": 999.4856,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 76
+          },
+          "status_reports": {
+            "completed": 76
+          },
+          "gate_reports": {
+            "acquired": 76
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 76,
+              "null_reports": 0,
+              "total_reports": 76,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 76,
+              "null_reports": 0,
+              "total_reports": 76,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 76,
+          "helper_entered_reports": 76,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 76,
+              "total": 76,
+              "missing": 0,
+              "mean": 57.453736842105265,
+              "min": 18.5081,
+              "max": 154.5906
+            },
+            "gate_wait_ns": {
+              "observed": 69,
+              "total": 76,
+              "missing": 7,
+              "mean": 0.09673478260869564,
+              "min": 0.0,
+              "max": 2.0492
+            },
+            "shared_wait_ns": {
+              "observed": 69,
+              "total": 76,
+              "missing": 7,
+              "mean": 54.06352463768116,
+              "min": 18.5081,
+              "max": 154.5906
+            },
+            "work_ns": {
+              "observed": 69,
+              "total": 76,
+              "missing": 7,
+              "mean": 53.951588405797104,
+              "min": 18.5081,
+              "max": 154.5906
+            },
+            "remaining_ns": {
+              "observed": 69,
+              "total": 76,
+              "missing": 7,
+              "mean": 999.8956434782609,
+              "min": 997.9508,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 69,
+            "speculative": 7
+          },
+          "status_reports": {
+            "completed": 76
+          },
+          "gate_reports": {
+            "acquired": 69,
+            "": 7
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 69,
+              "null_reports": 7,
+              "total_reports": 76,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 69,
+              "null_reports": 7,
+              "total_reports": 76,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "reason_low_score": {
+      "requests": 5,
+      "cohorts": {
+        "REPEAT": 5
+      },
+      "native_ttft_ms": {
+        "observed": 5,
+        "total": 5,
+        "missing": 0,
+        "mean": 1219.76334,
+        "min": 1215.7954,
+        "max": 1222.6962999999998
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 5,
+        "total": 5,
+        "missing": 0,
+        "mean": 27.8216410340991,
+        "min": 26.174516216216215,
+        "max": 29.424566233766235
+      },
+      "native_request_latency_ms": {
+        "observed": 5,
+        "total": 5,
+        "missing": 0,
+        "mean": 2720.9246399999997,
+        "min": 2191.1533999999997,
+        "max": 3487.5353
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 5,
+          "helper_entered_reports": 5,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 5,
+              "total": 5,
+              "missing": 0,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "remaining_ns": {
+              "observed": 5,
+              "total": 5,
+              "missing": 0,
+              "mean": 998.9632600000001,
+              "min": 998.4261,
+              "max": 999.491
+            }
+          },
+          "site_reports": {
+            "workflow": 5
+          },
+          "subgate_reports": {
+            "acquired": 5
+          }
+        },
+        "embedding": {
+          "request_reports": 5,
+          "helper_entered_reports": 5,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 5,
+              "total": 5,
+              "missing": 0,
+              "mean": 0.41794000000000003,
+              "min": 0.0,
+              "max": 0.5319
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 5,
+              "missing": 5,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 5,
+              "missing": 5,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 5,
+              "missing": 5,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 5,
+              "missing": 5,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "memo": 5
+          },
+          "status_reports": {
+            "completed": 5
+          },
+          "gate_reports": {
+            "": 5
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 5,
+              "null_reports": 0,
+              "total_reports": 5,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 5,
+              "null_reports": 0,
+              "total_reports": 5,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 5,
+          "helper_entered_reports": 5,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 5,
+              "total": 5,
+              "missing": 0,
+              "mean": 0.93238,
+              "min": 0.5136,
+              "max": 1.5736
+            },
+            "gate_wait_ns": {
+              "observed": 5,
+              "total": 5,
+              "missing": 0,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "shared_wait_ns": {
+              "observed": 5,
+              "total": 5,
+              "missing": 0,
+              "mean": 0.93238,
+              "min": 0.5136,
+              "max": 1.5736
+            },
+            "work_ns": {
+              "observed": 5,
+              "total": 5,
+              "missing": 0,
+              "mean": 0.93238,
+              "min": 0.5136,
+              "max": 1.5736
+            },
+            "remaining_ns": {
+              "observed": 5,
+              "total": 5,
+              "missing": 0,
+              "mean": 1000.0,
+              "min": 1000.0,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 5
+          },
+          "status_reports": {
+            "completed": 5
+          },
+          "gate_reports": {
+            "acquired": 5
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 5,
+              "null_reports": 0,
+              "total_reports": 5,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 5,
+              "null_reports": 0,
+              "total_reports": 5,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 5,
+          "helper_entered_reports": 5,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 5,
+              "total": 5,
+              "missing": 0,
+              "mean": 36.94952,
+              "min": 31.4487,
+              "max": 39.8384
+            },
+            "gate_wait_ns": {
+              "observed": 4,
+              "total": 5,
+              "missing": 1,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "shared_wait_ns": {
+              "observed": 4,
+              "total": 5,
+              "missing": 1,
+              "mean": 36.253275,
+              "min": 31.4487,
+              "max": 39.8384
+            },
+            "work_ns": {
+              "observed": 4,
+              "total": 5,
+              "missing": 1,
+              "mean": 36.253275,
+              "min": 31.4487,
+              "max": 39.8384
+            },
+            "remaining_ns": {
+              "observed": 4,
+              "total": 5,
+              "missing": 1,
+              "mean": 1000.0,
+              "min": 1000.0,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "speculative": 1,
+            "new": 4
+          },
+          "status_reports": {
+            "completed": 5
+          },
+          "gate_reports": {
+            "": 1,
+            "acquired": 4
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 4,
+              "null_reports": 1,
+              "total_reports": 5,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 4,
+              "null_reports": 1,
+              "total_reports": 5,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "reason_missing_slot": {
+      "requests": 5106,
+      "cohorts": {
+        "NEW": 4096,
+        "REPEAT": 1010
+      },
+      "native_ttft_ms": {
+        "observed": 5106,
+        "total": 5106,
+        "missing": 0,
+        "mean": 1268.585323854289,
+        "min": 385.5259,
+        "max": 2745.8282
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 5106,
+        "total": 5106,
+        "missing": 0,
+        "mean": 26.918808860433757,
+        "min": 20.331021052631577,
+        "max": 29.56491012658228
+      },
+      "native_request_latency_ms": {
+        "observed": 5106,
+        "total": 5106,
+        "missing": 0,
+        "mean": 2625.556682256169,
+        "min": 814.5475,
+        "max": 5056.2217
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 5106,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 5106,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "site_reports": {
+            "": 5106
+          },
+          "subgate_reports": {
+            "": 5106
+          }
+        },
+        "embedding": {
+          "request_reports": 5106,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 5106,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 5106
+          },
+          "status_reports": {
+            "": 5106
+          },
+          "gate_reports": {
+            "": 5106
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 5106,
+              "total_reports": 5106,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 5106,
+              "total_reports": 5106,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 5106,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 5106,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 5106
+          },
+          "status_reports": {
+            "": 5106
+          },
+          "gate_reports": {
+            "": 5106
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 5106,
+              "total_reports": 5106,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 5106,
+              "total_reports": 5106,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 5106,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 5106,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 5106
+          },
+          "status_reports": {
+            "": 5106
+          },
+          "gate_reports": {
+            "": 5106
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 5106,
+              "total_reports": 5106,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 5106,
+              "total_reports": 5106,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "reason_no_key_overlap": {
+      "requests": 197,
+      "cohorts": {
+        "REPEAT": 197
+      },
+      "native_ttft_ms": {
+        "observed": 197,
+        "total": 197,
+        "missing": 0,
+        "mean": 1180.6776736040608,
+        "min": 1178.7735,
+        "max": 1182.8452
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 197,
+        "total": 197,
+        "missing": 0,
+        "mean": 26.664131598792494,
+        "min": 20.442736842105262,
+        "max": 29.49772658227848
+      },
+      "native_request_latency_ms": {
+        "observed": 197,
+        "total": 197,
+        "missing": 0,
+        "mean": 2475.928362436548,
+        "min": 1569.312,
+        "max": 3510.9973999999997
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 197,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 197,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "site_reports": {
+            "": 197
+          },
+          "subgate_reports": {
+            "": 197
+          }
+        },
+        "embedding": {
+          "request_reports": 197,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 197,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 197
+          },
+          "status_reports": {
+            "": 197
+          },
+          "gate_reports": {
+            "": 197
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 197,
+              "total_reports": 197,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 197,
+              "total_reports": 197,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 197,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 197,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 197
+          },
+          "status_reports": {
+            "": 197
+          },
+          "gate_reports": {
+            "": 197
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 197,
+              "total_reports": 197,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 197,
+              "total_reports": 197,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 197,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 197,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 197
+          },
+          "status_reports": {
+            "": 197
+          },
+          "gate_reports": {
+            "": 197
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 197,
+              "total_reports": 197,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 197,
+              "total_reports": 197,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "reason_slot_conflict": {
+      "requests": 121,
+      "cohorts": {
+        "REPEAT": 121
+      },
+      "native_ttft_ms": {
+        "observed": 121,
+        "total": 121,
+        "missing": 0,
+        "mean": 1441.306876859504,
+        "min": 1178.9023,
+        "max": 2734.382
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 121,
+        "total": 121,
+        "missing": 0,
+        "mean": 26.865325361904546,
+        "min": 20.371552631578947,
+        "max": 29.523010126582278
+      },
+      "native_request_latency_ms": {
+        "observed": 121,
+        "total": 121,
+        "missing": 0,
+        "mean": 2786.396191735537,
+        "min": 1632.8024,
+        "max": 4486.652
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 121,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 121,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "site_reports": {
+            "": 121
+          },
+          "subgate_reports": {
+            "": 121
+          }
+        },
+        "embedding": {
+          "request_reports": 121,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 121,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 121
+          },
+          "status_reports": {
+            "": 121
+          },
+          "gate_reports": {
+            "": 121
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 121,
+              "total_reports": 121,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 121,
+              "total_reports": 121,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 121,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 121,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 121
+          },
+          "status_reports": {
+            "": 121
+          },
+          "gate_reports": {
+            "": 121
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 121,
+              "total_reports": 121,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 121,
+              "total_reports": 121,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 121,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 121,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 121
+          },
+          "status_reports": {
+            "": 121
+          },
+          "gate_reports": {
+            "": 121
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 121,
+              "total_reports": 121,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 121,
+              "total_reports": 121,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "reason_stage2_admission_rejected": {
+      "requests": 1364,
+      "cohorts": {
+        "REPEAT": 1364
+      },
+      "native_ttft_ms": {
+        "observed": 1364,
+        "total": 1364,
+        "missing": 0,
+        "mean": 1318.5678980205278,
+        "min": 390.03839999999997,
+        "max": 2742.6335999999997
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 1364,
+        "total": 1364,
+        "missing": 0,
+        "mean": 26.861309259780047,
+        "min": 20.35322105263158,
+        "max": 29.521493670886077
+      },
+      "native_request_latency_ms": {
+        "observed": 1364,
+        "total": 1364,
+        "missing": 0,
+        "mean": 2667.582416055718,
+        "min": 1204.3096,
+        "max": 4974.6492
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 1364,
+          "helper_entered_reports": 1364,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 1364,
+              "total": 1364,
+              "missing": 0,
+              "mean": 1.0434885630498534,
+              "min": 0.0,
+              "max": 6.3307
+            },
+            "remaining_ns": {
+              "observed": 1364,
+              "total": 1364,
+              "missing": 0,
+              "mean": 996.7544189882699,
+              "min": 952.4993,
+              "max": 1000.0
+            }
+          },
+          "site_reports": {
+            "workflow": 683,
+            "rerank": 653,
+            "embedding": 28
+          },
+          "subgate_reports": {
+            "capacity": 683,
+            "acquire_timeout": 653,
+            "pool_full": 28
+          }
+        },
+        "embedding": {
+          "request_reports": 1364,
+          "helper_entered_reports": 681,
+          "eligibility_unknown": 683,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 681,
+              "total": 681,
+              "missing": 0,
+              "mean": 1.018840088105727,
+              "min": 0.0,
+              "max": 42.7754
+            },
+            "gate_wait_ns": {
+              "observed": 49,
+              "total": 681,
+              "missing": 632,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "shared_wait_ns": {
+              "observed": 49,
+              "total": 681,
+              "missing": 632,
+              "mean": 9.850959183673469,
+              "min": 0.0,
+              "max": 42.1563
+            },
+            "work_ns": {
+              "observed": 21,
+              "total": 681,
+              "missing": 660,
+              "mean": 22.98557142857143,
+              "min": 15.0831,
+              "max": 42.1563
+            },
+            "remaining_ns": {
+              "observed": 49,
+              "total": 681,
+              "missing": 632,
+              "mean": 999.9889265306123,
+              "min": 999.4574,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "": 683,
+            "memo": 632,
+            "new": 49
+          },
+          "status_reports": {
+            "": 683,
+            "completed": 653,
+            "failed": 28
+          },
+          "gate_reports": {
+            "": 1315,
+            "pool_full": 28,
+            "acquired": 21
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 681,
+              "null_reports": 683,
+              "total_reports": 1364,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 681,
+              "null_reports": 683,
+              "total_reports": 1364,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 1364,
+          "helper_entered_reports": 653,
+          "eligibility_unknown": 711,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 1.26324134762634,
+              "min": 0.5024,
+              "max": 8.4133
+            },
+            "gate_wait_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "shared_wait_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 1.2398667687595712,
+              "min": 0.0,
+              "max": 8.4133
+            },
+            "work_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 1.2198078101071974,
+              "min": 0.0,
+              "max": 8.4133
+            },
+            "remaining_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 999.9782474732006,
+              "min": 998.9722,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "": 711,
+            "new": 653
+          },
+          "status_reports": {
+            "": 711,
+            "completed": 653
+          },
+          "gate_reports": {
+            "": 711,
+            "acquired": 653
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 653,
+              "null_reports": 711,
+              "total_reports": 1364,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 653,
+              "null_reports": 711,
+              "total_reports": 1364,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 1364,
+          "helper_entered_reports": 653,
+          "eligibility_unknown": 711,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 2.198306431852986,
+              "min": 2.0101,
+              "max": 6.3307
+            },
+            "gate_wait_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 2.1765062787136293,
+              "min": 2.0101,
+              "max": 6.3307
+            },
+            "shared_wait_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 2.1796604900459418,
+              "min": 2.0101,
+              "max": 6.3307
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 653,
+              "missing": 653,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 997.8136807044409,
+              "min": 993.6693,
+              "max": 997.9899
+            }
+          },
+          "mode_reports": {
+            "": 711,
+            "new": 653
+          },
+          "status_reports": {
+            "": 711,
+            "failed": 653
+          },
+          "gate_reports": {
+            "": 711,
+            "acquire_timeout": 653
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 653,
+              "null_reports": 711,
+              "total_reports": 1364,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 653,
+              "null_reports": 711,
+              "total_reports": 1364,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "reason_target_mismatch": {
+      "requests": 309,
+      "cohorts": {
+        "REPEAT": 309
+      },
+      "native_ttft_ms": {
+        "observed": 309,
+        "total": 309,
+        "missing": 0,
+        "mean": 1220.1574093851132,
+        "min": 869.279,
+        "max": 2745.266
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 309,
+        "total": 309,
+        "missing": 0,
+        "mean": 26.855645792430625,
+        "min": 20.341989473684208,
+        "max": 29.528944303797466
+      },
+      "native_request_latency_ms": {
+        "observed": 309,
+        "total": 309,
+        "missing": 0,
+        "mean": 2586.0452161812295,
+        "min": 1568.3278,
+        "max": 5006.7621
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 309,
+          "helper_entered_reports": 309,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 309,
+              "total": 309,
+              "missing": 0,
+              "mean": 0.006709385113268608,
+              "min": 0.0,
+              "max": 0.5337
+            },
+            "remaining_ns": {
+              "observed": 309,
+              "total": 309,
+              "missing": 0,
+              "mean": 999.4097854368932,
+              "min": 998.3477,
+              "max": 1000.0
+            }
+          },
+          "site_reports": {
+            "workflow": 309
+          },
+          "subgate_reports": {
+            "acquired": 309
+          }
+        },
+        "embedding": {
+          "request_reports": 309,
+          "helper_entered_reports": 309,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 309,
+              "total": 309,
+              "missing": 0,
+              "mean": 4.194875080906149,
+              "min": 0.0,
+              "max": 255.7814
+            },
+            "gate_wait_ns": {
+              "observed": 45,
+              "total": 309,
+              "missing": 264,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "shared_wait_ns": {
+              "observed": 45,
+              "total": 309,
+              "missing": 264,
+              "mean": 27.289353333333334,
+              "min": 12.3096,
+              "max": 255.1924
+            },
+            "work_ns": {
+              "observed": 45,
+              "total": 309,
+              "missing": 264,
+              "mean": 27.289353333333334,
+              "min": 12.3096,
+              "max": 255.1924
+            },
+            "remaining_ns": {
+              "observed": 45,
+              "total": 309,
+              "missing": 264,
+              "mean": 1000.0,
+              "min": 1000.0,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 45,
+            "memo": 264
+          },
+          "status_reports": {
+            "completed": 309
+          },
+          "gate_reports": {
+            "acquired": 45,
+            "": 264
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 309,
+              "null_reports": 0,
+              "total_reports": 309,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 309,
+              "null_reports": 0,
+              "total_reports": 309,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 309,
+          "helper_entered_reports": 309,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 309,
+              "total": 309,
+              "missing": 0,
+              "mean": 1.2418262135922329,
+              "min": 0.5038,
+              "max": 6.6408
+            },
+            "gate_wait_ns": {
+              "observed": 308,
+              "total": 309,
+              "missing": 1,
+              "mean": 0.0016493506493506494,
+              "min": 0.0,
+              "max": 0.508
+            },
+            "shared_wait_ns": {
+              "observed": 308,
+              "total": 309,
+              "missing": 1,
+              "mean": 1.2186016233766233,
+              "min": 0.5038,
+              "max": 6.6408
+            },
+            "work_ns": {
+              "observed": 308,
+              "total": 309,
+              "missing": 1,
+              "mean": 1.213491883116883,
+              "min": 0.5038,
+              "max": 6.6408
+            },
+            "remaining_ns": {
+              "observed": 309,
+              "total": 309,
+              "missing": 0,
+              "mean": 999.9831676375404,
+              "min": 999.4609,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 308,
+            "refresh_retry": 1
+          },
+          "status_reports": {
+            "completed": 309
+          },
+          "gate_reports": {
+            "acquired": 309
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 308,
+              "null_reports": 1,
+              "total_reports": 309,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 308,
+              "null_reports": 1,
+              "total_reports": 309,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 309,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 309,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 309
+          },
+          "status_reports": {
+            "": 309
+          },
+          "gate_reports": {
+            "": 309
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 309,
+              "total_reports": 309,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 309,
+              "total_reports": 309,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "workflow_capacity": {
+      "requests": 683,
+      "cohorts": {
+        "REPEAT": 683
+      },
+      "native_ttft_ms": {
+        "observed": 683,
+        "total": 683,
+        "missing": 0,
+        "mean": 1366.5040180087847,
+        "min": 390.03839999999997,
+        "max": 2738.7397
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 683,
+        "total": 683,
+        "missing": 0,
+        "mean": 26.987597904538642,
+        "min": 20.35322105263158,
+        "max": 29.503
+      },
+      "native_request_latency_ms": {
+        "observed": 683,
+        "total": 683,
+        "missing": 0,
+        "mean": 2742.4255010248903,
+        "min": 1204.3096,
+        "max": 4974.6492
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 683,
+          "helper_entered_reports": 683,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 683,
+              "total": 683,
+              "missing": 0,
+              "mean": 0.0030158125915080527,
+              "min": 0.0,
+              "max": 0.5238
+            },
+            "remaining_ns": {
+              "observed": 683,
+              "total": 683,
+              "missing": 0,
+              "mean": 999.3807855051244,
+              "min": 992.1976,
+              "max": 1000.0
+            }
+          },
+          "site_reports": {
+            "workflow": 683
+          },
+          "subgate_reports": {
+            "capacity": 683
+          }
+        },
+        "embedding": {
+          "request_reports": 683,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 683,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 683
+          },
+          "status_reports": {
+            "": 683
+          },
+          "gate_reports": {
+            "": 683
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 683,
+              "total_reports": 683,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 683,
+              "total_reports": 683,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 683,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 683,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 683
+          },
+          "status_reports": {
+            "": 683
+          },
+          "gate_reports": {
+            "": 683
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 683,
+              "total_reports": 683,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 683,
+              "total_reports": 683,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 683,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 683,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 683
+          },
+          "status_reports": {
+            "": 683
+          },
+          "gate_reports": {
+            "": 683
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 683,
+              "total_reports": 683,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 683,
+              "total_reports": 683,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "rerank_acquire_timeout": {
+      "requests": 653,
+      "cohorts": {
+        "REPEAT": 653
+      },
+      "native_ttft_ms": {
+        "observed": 653,
+        "total": 653,
+        "missing": 0,
+        "mean": 1248.4886805513015,
+        "min": 1182.6915999999999,
+        "max": 2742.6335999999997
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 653,
+        "total": 653,
+        "missing": 0,
+        "mean": 26.725786843723462,
+        "min": 20.356305263157893,
+        "max": 29.521493670886077
+      },
+      "native_request_latency_ms": {
+        "observed": 653,
+        "total": 653,
+        "missing": 0,
+        "mean": 2571.0879133231238,
+        "min": 1571.577,
+        "max": 4813.0488
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 653,
+          "helper_entered_reports": 653,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 2.1765062787136293,
+              "min": 2.0101,
+              "max": 6.3307
+            },
+            "remaining_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 993.9167073506892,
+              "min": 952.4993,
+              "max": 996.4691
+            }
+          },
+          "site_reports": {
+            "rerank": 653
+          },
+          "subgate_reports": {
+            "acquire_timeout": 653
+          }
+        },
+        "embedding": {
+          "request_reports": 653,
+          "helper_entered_reports": 653,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 1.0468535987748853,
+              "min": 0.0,
+              "max": 42.7754
+            },
+            "gate_wait_ns": {
+              "observed": 21,
+              "total": 653,
+              "missing": 632,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "shared_wait_ns": {
+              "observed": 21,
+              "total": 653,
+              "missing": 632,
+              "mean": 22.98557142857143,
+              "min": 15.0831,
+              "max": 42.1563
+            },
+            "work_ns": {
+              "observed": 21,
+              "total": 653,
+              "missing": 632,
+              "mean": 22.98557142857143,
+              "min": 15.0831,
+              "max": 42.1563
+            },
+            "remaining_ns": {
+              "observed": 21,
+              "total": 653,
+              "missing": 632,
+              "mean": 1000.0,
+              "min": 1000.0,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "memo": 632,
+            "new": 21
+          },
+          "status_reports": {
+            "completed": 653
+          },
+          "gate_reports": {
+            "": 632,
+            "acquired": 21
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 653,
+              "null_reports": 0,
+              "total_reports": 653,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 653,
+              "null_reports": 0,
+              "total_reports": 653,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 653,
+          "helper_entered_reports": 653,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 1.26324134762634,
+              "min": 0.5024,
+              "max": 8.4133
+            },
+            "gate_wait_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "shared_wait_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 1.2398667687595712,
+              "min": 0.0,
+              "max": 8.4133
+            },
+            "work_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 1.2198078101071974,
+              "min": 0.0,
+              "max": 8.4133
+            },
+            "remaining_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 999.9782474732006,
+              "min": 998.9722,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 653
+          },
+          "status_reports": {
+            "completed": 653
+          },
+          "gate_reports": {
+            "acquired": 653
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 653,
+              "null_reports": 0,
+              "total_reports": 653,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 653,
+              "null_reports": 0,
+              "total_reports": 653,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 653,
+          "helper_entered_reports": 653,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 2.198306431852986,
+              "min": 2.0101,
+              "max": 6.3307
+            },
+            "gate_wait_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 2.1765062787136293,
+              "min": 2.0101,
+              "max": 6.3307
+            },
+            "shared_wait_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 2.1796604900459418,
+              "min": 2.0101,
+              "max": 6.3307
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 653,
+              "missing": 653,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 653,
+              "total": 653,
+              "missing": 0,
+              "mean": 997.8136807044409,
+              "min": 993.6693,
+              "max": 997.9899
+            }
+          },
+          "mode_reports": {
+            "new": 653
+          },
+          "status_reports": {
+            "failed": 653
+          },
+          "gate_reports": {
+            "acquire_timeout": 653
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 653,
+              "null_reports": 0,
+              "total_reports": 653,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 653,
+              "null_reports": 0,
+              "total_reports": 653,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "embedding_pool_full": {
+      "requests": 28,
+      "cohorts": {
+        "REPEAT": 28
+      },
+      "native_ttft_ms": {
+        "observed": 28,
+        "total": 28,
+        "missing": 0,
+        "mean": 1783.6164357142857,
+        "min": 1179.5272,
+        "max": 2249.8914
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 28,
+        "total": 28,
+        "missing": 0,
+        "mean": 26.94134473530963,
+        "min": 20.47451052631579,
+        "max": 29.35127631578947
+      },
+      "native_request_latency_ms": {
+        "observed": 28,
+        "total": 28,
+        "missing": 0,
+        "mean": 3092.3353892857144,
+        "min": 1763.0697,
+        "max": 4396.991599999999
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 28,
+          "helper_entered_reports": 28,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 28,
+              "total": 28,
+              "missing": 0,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "remaining_ns": {
+              "observed": 28,
+              "total": 28,
+              "missing": 0,
+              "mean": 998.869325,
+              "min": 997.4566,
+              "max": 999.4888
+            }
+          },
+          "site_reports": {
+            "embedding": 28
+          },
+          "subgate_reports": {
+            "pool_full": 28
+          }
+        },
+        "embedding": {
+          "request_reports": 28,
+          "helper_entered_reports": 28,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 28,
+              "total": 28,
+              "missing": 0,
+              "mean": 0.365525,
+              "min": 0.0,
+              "max": 1.2237
+            },
+            "gate_wait_ns": {
+              "observed": 28,
+              "total": 28,
+              "missing": 0,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "shared_wait_ns": {
+              "observed": 28,
+              "total": 28,
+              "missing": 0,
+              "mean": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 28,
+              "missing": 28,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 28,
+              "total": 28,
+              "missing": 0,
+              "mean": 999.9806214285715,
+              "min": 999.4574,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 28
+          },
+          "status_reports": {
+            "failed": 28
+          },
+          "gate_reports": {
+            "pool_full": 28
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 28,
+              "null_reports": 0,
+              "total_reports": 28,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 28,
+              "null_reports": 0,
+              "total_reports": 28,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 28,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 28,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 28
+          },
+          "status_reports": {
+            "": 28
+          },
+          "gate_reports": {
+            "": 28
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 28,
+              "total_reports": 28,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 28,
+              "total_reports": 28,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 28,
+          "helper_entered_reports": 0,
+          "eligibility_unknown": 28,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "gate_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "shared_wait_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "work_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            },
+            "remaining_ns": {
+              "observed": 0,
+              "total": 0,
+              "missing": 0,
+              "mean": null,
+              "min": null,
+              "max": null
+            }
+          },
+          "mode_reports": {
+            "": 28
+          },
+          "status_reports": {
+            "": 28
+          },
+          "gate_reports": {
+            "": 28
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 0,
+              "null_reports": 28,
+              "total_reports": 28,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 0,
+              "null_reports": 28,
+              "total_reports": 28,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    },
+    "workflow_acquired": {
+      "requests": 1404,
+      "cohorts": {
+        "REPEAT": 1404
+      },
+      "native_ttft_ms": {
+        "observed": 1404,
+        "total": 1404,
+        "missing": 0,
+        "mean": 389.0980294159544,
+        "min": 17.7056,
+        "max": 2745.266
+      },
+      "native_per_request_tpot_ms": {
+        "observed": 1404,
+        "total": 1404,
+        "missing": 0,
+        "mean": 7.4680646682234135,
+        "min": 0.0,
+        "max": 29.528944303797466
+      },
+      "native_request_latency_ms": {
+        "observed": 1404,
+        "total": 1404,
+        "missing": 0,
+        "mean": 768.8094700854701,
+        "min": 17.7056,
+        "max": 5006.7621
+      },
+      "phases": {
+        "admission": {
+          "request_reports": 1404,
+          "helper_entered_reports": 1404,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "wait_ns": {
+              "observed": 1404,
+              "total": 1404,
+              "missing": 0,
+              "mean": 0.004460826210826211,
+              "min": 0.0,
+              "max": 1.0763
+            },
+            "remaining_ns": {
+              "observed": 1404,
+              "total": 1404,
+              "missing": 0,
+              "mean": 999.3142611111111,
+              "min": 997.8688,
+              "max": 1000.0
+            }
+          },
+          "site_reports": {
+            "workflow": 1404
+          },
+          "subgate_reports": {
+            "acquired": 1404
+          }
+        },
+        "embedding": {
+          "request_reports": 1404,
+          "helper_entered_reports": 1404,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 1404,
+              "total": 1404,
+              "missing": 0,
+              "mean": 4.927378703703704,
+              "min": 0.0,
+              "max": 255.7814
+            },
+            "gate_wait_ns": {
+              "observed": 257,
+              "total": 1404,
+              "missing": 1147,
+              "mean": 0.002042023346303502,
+              "min": 0.0,
+              "max": 0.5248
+            },
+            "shared_wait_ns": {
+              "observed": 257,
+              "total": 1404,
+              "missing": 1147,
+              "mean": 25.39521011673152,
+              "min": 6.4261,
+              "max": 255.1924
+            },
+            "work_ns": {
+              "observed": 257,
+              "total": 1404,
+              "missing": 1147,
+              "mean": 25.38112840466926,
+              "min": 6.4261,
+              "max": 255.1924
+            },
+            "remaining_ns": {
+              "observed": 257,
+              "total": 1404,
+              "missing": 1147,
+              "mean": 999.9858474708171,
+              "min": 999.4717,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "memo": 1147,
+            "new": 257
+          },
+          "status_reports": {
+            "completed": 1404
+          },
+          "gate_reports": {
+            "": 1147,
+            "acquired": 257
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 1404,
+              "null_reports": 0,
+              "total_reports": 1404,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 1404,
+              "null_reports": 0,
+              "total_reports": 1404,
+              "rpc_total": null
+            }
+          }
+        },
+        "vector": {
+          "request_reports": 1404,
+          "helper_entered_reports": 1404,
+          "eligibility_unknown": 0,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 1404,
+              "total": 1404,
+              "missing": 0,
+              "mean": 1.255324643874644,
+              "min": 0.5038,
+              "max": 10.7143
+            },
+            "gate_wait_ns": {
+              "observed": 1401,
+              "total": 1404,
+              "missing": 3,
+              "mean": 0.0014732334047109208,
+              "min": 0.0,
+              "max": 0.5235
+            },
+            "shared_wait_ns": {
+              "observed": 1401,
+              "total": 1404,
+              "missing": 3,
+              "mean": 1.2273255531763025,
+              "min": 0.5038,
+              "max": 10.7143
+            },
+            "work_ns": {
+              "observed": 1401,
+              "total": 1404,
+              "missing": 3,
+              "mean": 1.2158218415417559,
+              "min": 0.5038,
+              "max": 9.7144
+            },
+            "remaining_ns": {
+              "observed": 1404,
+              "total": 1404,
+              "missing": 0,
+              "mean": 999.9816351851852,
+              "min": 999.1034,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "new": 1401,
+            "refresh_retry": 3
+          },
+          "status_reports": {
+            "completed": 1404
+          },
+          "gate_reports": {
+            "acquired": 1404
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 1401,
+              "null_reports": 3,
+              "total_reports": 1404,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 1401,
+              "null_reports": 3,
+              "total_reports": 1404,
+              "rpc_total": null
+            }
+          }
+        },
+        "rerank": {
+          "request_reports": 1404,
+          "helper_entered_reports": 1095,
+          "eligibility_unknown": 309,
+          "duration_ms": {
+            "caller_ns": {
+              "observed": 1095,
+              "total": 1095,
+              "missing": 0,
+              "mean": 44.20235643835617,
+              "min": 0.0,
+              "max": 245.0129
+            },
+            "gate_wait_ns": {
+              "observed": 964,
+              "total": 1095,
+              "missing": 131,
+              "mean": 0.09946130705394192,
+              "min": 0.0,
+              "max": 2.2711
+            },
+            "shared_wait_ns": {
+              "observed": 964,
+              "total": 1095,
+              "missing": 131,
+              "mean": 44.295703112033195,
+              "min": 16.3313,
+              "max": 245.0129
+            },
+            "work_ns": {
+              "observed": 964,
+              "total": 1095,
+              "missing": 131,
+              "mean": 44.18545394190871,
+              "min": 16.3313,
+              "max": 245.0129
+            },
+            "remaining_ns": {
+              "observed": 964,
+              "total": 1095,
+              "missing": 131,
+              "mean": 999.8903321576764,
+              "min": 997.7289,
+              "max": 1000.0
+            }
+          },
+          "mode_reports": {
+            "speculative": 131,
+            "new": 964,
+            "": 309
+          },
+          "status_reports": {
+            "completed": 1095,
+            "": 309
+          },
+          "gate_reports": {
+            "": 440,
+            "acquired": 964
+          },
+          "rpc_flag_coverage": {
+            "rpc_started": {
+              "observed_reports": 964,
+              "null_reports": 440,
+              "total_reports": 1404,
+              "rpc_total": null
+            },
+            "rpc_done": {
+              "observed_reports": 964,
+              "null_reports": 440,
+              "total_reports": 1404,
+              "rpc_total": null
+            }
+          }
+        }
+      }
+    }
+  },
+  "ideal_conditional_opportunity": {
+    "cohort": "653 current rerank acquire_timeout reports",
+    "requests": 653,
+    "fraction_of8192": 0.0797119140625,
+    "mean_tpot_contribution_ms": 2.130363624139578,
+    "meaning": "Diagnostic-only absolute ideal contribution if every653 request TPOT were reduced to measured0 and every other sample unchanged. This is not predicted gain, cache HIT count, full-range score or an authorized performance pair.",
+    "new_requests_directly_in_group": 0,
+    "recovered_hit_lower_bound": 0
+  },
+  "not_measured": {
+    "true_same_window_stage_arrival_rates_rps": null,
+    "model_slot_time_average_occupancy": null,
+    "vector_slot_time_average_occupancy": null,
+    "workflow_active_unique_keys_time_average": null,
+    "mean_workflow_unique_key_hold_ms": null,
+    "mean_model_slot_hold_ms": null,
+    "mean_vector_slot_hold_ms": null,
+    "mean_waiter_occupancy": null,
+    "unique_dependency_rpc_counts": null
+  },
+  "limits": [
+    "Means use actual observed reports and native per-request arithmetic averages, preserving measured0;5424 unknown records never enter phase means as0.",
+    "Work is admitted service-helper elapsed, not measured complete slot/key hold. Caller/shared/gate/work overlap and must not be added as exclusive TTFT stages. Modes and RPC coverage count request reports, not unique workers/RPCs.",
+    "Scalars lack phase-start/end epoch, worker/key identity, active counters and first-acquire/last-release witnesses. Completed report counts divided by whole HTTP span do not establish stationary same-window arrivals or occupancy; Little's law inference is unavailable, especially with waiters/async work.",
+    "Actual pool4/vector32 and selected-limit rule4/1024 are configuration/source facts. The contemporaneous limit or owners length at each of683 refusals is unknown.",
+    "No P99 subtraction, causal backend split, official performance score or new execution follows from this summary. Original captured-v1 checkpoint remains incomplete; corrected offline validation is a separate result."
+  ]
+}

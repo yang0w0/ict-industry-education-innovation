@@ -1,0 +1,74 @@
+func drainSignalConfig(listenAddr, l3URL, upstreamURL string) map[string]any {
+	return map[string]any{
+		"server": map[string]any{
+			"listen":                 listenAddr,
+			"read_header_timeout_ms": 5000,
+		},
+		"auth": map[string]any{
+			"api_keys":        []string{"sk-drain-test"},
+			"allow_anonymous": false,
+		},
+		"models": []any{
+			map[string]any{
+				"name":           "test-model",
+				"backend_model":  "test-model",
+				"cache_revision": "r1",
+				"max_context":    8192,
+				"endpoints": []any{
+					map[string]any{"id": "up-1", "url": upstreamURL, "weight": 1},
+				},
+			},
+		},
+		"logging": map[string]any{"level": "info", "access_log": false},
+		"routing": map[string]any{
+			"weights": map[string]any{
+				"gpu": 0.25, "concurrency": 0.25, "ewma_ttft": 0.2,
+				"queue": 0.15, "context_mismatch": 0.15, "prefix_affinity": 0.0,
+			},
+			"log_decisions": false,
+		},
+		"breaker":   map[string]any{"failure_threshold": 3, "success_threshold": 2, "cooldown_ms": 5000},
+		"collector": map[string]any{"health_interval_ms": 5000, "metrics_interval_ms": 5000},
+		"prefix":    map[string]any{"enabled": false},
+		"metrics":   map[string]any{"enabled": false},
+		"rate_limit": map[string]any{
+			"enabled": false,
+		},
+		"cache": map[string]any{
+			"enabled": true,
+			"l1":      map[string]any{"max_entries": 256, "ttl_seconds": 60},
+			"l2":      map[string]any{"driver": "memory", "ttl_seconds": 60},
+			"l3": map[string]any{
+				"enabled":                      true,
+				"mode":                         "enforce",
+				"knowledge_revision":           "k1",
+				"context_window_tokens":        32768,
+				"chunk_tokens":                 2048,
+				"chunk_overlap_tokens":         256,
+				"dense_candidates":             20,
+				"sparse_candidates":            20,
+				"fused_candidates":             10,
+				"rerank_candidates":            5,
+				"profile_queue_capacity":       128,
+				"max_entries":                  256,
+				"ttl_seconds":                  600,
+				"query_budget_ms":              1000,
+				"disable_vector_snapshot_warm": true,
+				"score": map[string]any{
+					"question": 0.35, "evidence": 0.35, "session": 0.15, "slots": 0.15,
+					"threshold": 0.7, "margin": 0.06,
+				},
+				"answer_guard": map[string]any{"enabled": true, "max_answer_bytes": 4096},
+				"eviction":     map[string]any{"enabled": false},
+				"query_memo":   map[string]any{"enabled": false},
+				"stage1": map[string]any{
+					"enabled":          true,
+					"index_refresh_ms": 30000,
+				},
+				"embedding":    map[string]any{"endpoint": l3URL + "/embed", "model": "test-embed", "timeout_ms": 2000},
+				"reranker":     map[string]any{"endpoint": l3URL + "/rerank", "model": "test-rerank", "timeout_ms": 2000},
+				"vector_store": map[string]any{"driver": "qdrant", "address": l3URL, "collection": "l3"},
+			},
+		},
+	}
+}

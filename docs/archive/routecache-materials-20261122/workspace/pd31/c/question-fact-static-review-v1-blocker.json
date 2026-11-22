@@ -1,0 +1,74 @@
+{
+  "schema": "pd31_C_question_fact_static_review_v1_blocker",
+  "created_unix_ns": 1793462713089000000,
+  "producer_freeze": {
+    "path": "workspace/pd31/b/question-fact-fix-freeze-v1.json",
+    "bytes": 3763,
+    "sha256": "20c16d44dd432d6ab7105704cc3a21ef42307a38edf219a5f020a413ab7a3ef9"
+  },
+  "source_files": [
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic.go",
+      "bytes": 162334,
+      "sha256": "b028473fe3c8a1e8802ae43d1d0da2c2cb872191141fc71928ab531d132de8d6"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_applicability_test.go",
+      "bytes": 11978,
+      "sha256": "c9edba92b2975f6418929016def191faca066540da0ebf2a8718f5ea3820c221"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\docs\\interfaces\\cache.md",
+      "bytes": 161596,
+      "sha256": "59d4d54a3b49ef105687aaac558c5867ddb8d012b9885493b3be8de8ac17f968"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_question_fact.go",
+      "bytes": 9424,
+      "sha256": "e2035d19fd02988cf5789e27835d65659b3de3d7979f6cdee78bbfca5681f93b"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_question_fact_test.go",
+      "bytes": 9312,
+      "sha256": "af503100b68e3a71614fec7ee9c6e197015ec69e21e52f8dbbea05bddf211d9b"
+    }
+  ],
+  "review_method": "Source/patch/test read only; no Go/tests/services/raw/native execution",
+  "passed_static_items": [
+    "Hybrid refreshes query and candidate facts from each actual Question before slot compatibility",
+    "Request-local target memo is bound to current q and keyed by immutable source Question/Evidence",
+    "Speculative scoring and sole semantic L3 HIT path remain behind final targets.mismatch; no global score cache can supply facts",
+    "Source/new profile facts override evidence-derived temporary facts using their own Question",
+    "Old applicability test changes only historical base-slot premise and local single-fact polar query; original MISS and strict target_mismatch final assertions remain",
+    "New facts tests retain original zzNegSame composite as Ambiguous; exact observed S1/S4 and S2/S4 pairs included",
+    "Production subject/property aliases contain no benchmark IDs or dataset intent-filter input"
+  ],
+  "blocker": {
+    "status": "open_static_counterexample_not_executed",
+    "location": "semantic_question_fact.go: semanticQuestionFactFrom len(facts)==0 nonnumerical requested-clause continue branch",
+    "query": "每条向量有多少维，本地缓存是否启用？",
+    "source": "每条向量有多少维？",
+    "reverse_clause_order": "本地缓存是否启用，每条向量有多少维？",
+    "other_real_additional_questions": [
+      "每条向量有多少维，本地缓存还有什么作用？",
+      "每条向量有多少维，本地缓存怎么样？"
+    ],
+    "reason": "One known dimension fact can survive an explicit additional requested clause with recognized subject but unsupported nonnumerical property; current branch continues and silently drops it.",
+    "required_minimal_resolution": "Uncovered actual requested clause coexisting with known fact must conservatively Ambiguous/MISS in either order; no requirement for a general multiple-question parser",
+    "courtesy_must_remain_distinct": [
+      "请予以解释。",
+      "感谢说明。",
+      "烦请解释一下。",
+      "辛苦解答一下。",
+      "请帮忙解答。"
+    ],
+    "polite_positive_regression": "每条嵌入向量有多少个坐标分量？请予以解释。感谢说明。",
+    "courtesy_boundary": "Existing frozen source/warm/formal wrappers are auxiliary requests for explanation, not extra independent requested facts; do not blanket-mark all trailing clauses."
+  },
+  "no_remaining_static_blocker": false,
+  "correctness_v8_final_not_yet_frozen": true,
+  "main_window94_status": "Running during this review; source must remain frozen until main closes it",
+  "main_window94_pass_alone_would_not_resolve_this_missing_case": true,
+  "old_results_thresholds_inputs_judges_unchanged": true,
+  "C_execution_count": 0
+}

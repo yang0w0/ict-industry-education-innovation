@@ -1,0 +1,11 @@
+--- supporting-source/source/internal/cache/semantic_source_evidence_test.go
++++ draft-v05/source/internal/cache/semantic_source_evidence_test.go
+@@ -45,7 +45,7 @@
+ 	if len(trace.Stages) != 1 || metadata["accepted"] != true || metadata["persisted"] != nil || metadata["visible"] != nil || metadata["actual_point_id"] != nil {
+ 		t.Fatalf("enqueue claims more than actual admission: %v", metadata)
+ 	}
+-	if metadata["full_value_sha256"] != semanticEvidenceHash(value) || metadata["queue_input_scopes"].(map[string]string)["tenant_scope"] != semanticScope(in.TenantID) {
++	if metadata["full_value_sha256"] != semanticEvidenceHash(value) || metadata["queue_input_scopes"].(map[string]string)["tenant_scope"] != semanticDiagnosticDigest(semanticScope(in.TenantID)) {
+ 		t.Fatal("enqueue did not bind the actual input/value")
+ 	}
+ 	value[0] = 'X'

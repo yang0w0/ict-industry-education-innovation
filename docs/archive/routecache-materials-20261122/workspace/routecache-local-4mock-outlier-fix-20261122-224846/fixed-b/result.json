@@ -1,0 +1,108 @@
+{
+  "scenario": "fixed-b",
+  "during_open": {
+    "origin-1": "closed",
+    "origin-2": "closed",
+    "origin-3": "closed",
+    "origin-0": "open"
+  },
+  "post_open_200_by_replica": {
+    "origin-3": 222,
+    "origin-1": 223,
+    "origin-2": 222
+  },
+  "final_state": {
+    "origin-0": "closed",
+    "origin-1": "closed",
+    "origin-2": "closed",
+    "origin-3": "closed"
+  },
+  "statuses": {
+    "200": 815,
+    "502": 4,
+    "500": 5
+  },
+  "live_499": 0,
+  "post_header_timeouts": 0,
+  "queue_503": 0,
+  "queue_503_reasons": {},
+  "access_failures": {
+    "none": 9
+  },
+  "healthy_ejections": [
+    {
+      "breaker": "open",
+      "healthy": true,
+      "instance": "origin-0",
+      "level": "warn",
+      "live_instances": 4,
+      "model": "mock",
+      "msg": "breaker_transition",
+      "outlier_window": {
+        "window_seconds": 30,
+        "requests": 31,
+        "failures": 15,
+        "error_rate": 0.4838709677419355,
+        "failure_reasons": {
+          "status_5xx": 7,
+          "transport": 8
+        }
+      },
+      "previous": "closed",
+      "reason": "error_rate_outlier",
+      "serving_instances": 3,
+      "ts": "2026-11-22T23:08:18.1660117+08:00"
+    }
+  ],
+  "transitions": [
+    {
+      "breaker": "open",
+      "healthy": true,
+      "instance": "origin-0",
+      "level": "warn",
+      "live_instances": 4,
+      "model": "mock",
+      "msg": "breaker_transition",
+      "outlier_window": {
+        "window_seconds": 30,
+        "requests": 31,
+        "failures": 15,
+        "error_rate": 0.4838709677419355,
+        "failure_reasons": {
+          "status_5xx": 7,
+          "transport": 8
+        }
+      },
+      "previous": "closed",
+      "reason": "error_rate_outlier",
+      "serving_instances": 3,
+      "ts": "2026-11-22T23:08:18.1660117+08:00"
+    },
+    {
+      "breaker": "half_open",
+      "healthy": true,
+      "instance": "origin-0",
+      "level": "info",
+      "live_instances": 4,
+      "model": "mock",
+      "msg": "breaker_transition",
+      "previous": "open",
+      "reason": "cooldown_elapsed",
+      "serving_instances": 3,
+      "ts": "2026-11-22T23:08:28.5661698+08:00"
+    },
+    {
+      "breaker": "closed",
+      "healthy": true,
+      "instance": "origin-0",
+      "level": "info",
+      "live_instances": 4,
+      "model": "mock",
+      "msg": "breaker_transition",
+      "previous": "half_open",
+      "reason": "inference_success",
+      "serving_instances": 4,
+      "ts": "2026-11-22T23:08:30.0458331+08:00"
+    }
+  ]
+}

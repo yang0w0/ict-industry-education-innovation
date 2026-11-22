@@ -1,0 +1,146 @@
+--- quiesce/semantic.go
++++ pre-quiesce/semantic.go
+@@ -376,23 +376,10 @@
+ 	StoredAt, ExpiresAt time.Time
+ }
+
+-// SemanticQuiesceSnapshot observes the channel backlog and admitted background
+-// units at the request instant. It does not assert that queued profiles persisted.
+-// A task already taken from the channel but awaiting admission is in neither count.
+-type SemanticQuiesceSnapshot struct {
+-	QueuedTasks int
+-	ActiveWork  int
+-}
+-
+ type semanticCache struct {
+ 	opts  SemanticOptions
+ 	store semanticStore
+ 	queue chan semanticTask
+-
+-	quiesceMu  sync.Mutex
+-	quiesceCh  chan struct{}
+-	quiescing  bool
+-	activeWork int
+
+ 	lookups, hits, shadows, wouldHits, stores, dropped, failures, timeouts atomic.Int64
+ 	rejections                                                             semanticRejections
+@@ -827,20 +814,13 @@
+ 	// 队列满时会把这次 profile 丢掉（见下），若比对放在 profile 里，丢包就等于
+ 	// 丢掉一次 self-check，而队列满恰恰是流量高峰——最需要这个信号的时候没有它。
+ 	s.checkAnswerDrift(in, value)
+-	accepted := false
+-	s.quiesceMu.Lock()
+-	if !s.quiescing {
+-		select {
+-		case s.queue <- semanticTask{in: in, value: append([]byte(nil), value...), contentType: contentType}:
+-			accepted = true
+-		default:
+-		}
+-	}
+-	s.quiesceMu.Unlock()
+-	if !accepted {
++	select {
++	case s.queue <- semanticTask{in: in, value: append([]byte(nil), value...), contentType: contentType}:
++		recordSemanticProfileEnqueue(in.Diagnostic, evidence, true)
++	default:
+ 		s.dropped.Add(1)
+-	}
+-	recordSemanticProfileEnqueue(in.Diagnostic, evidence, accepted)
++		recordSemanticProfileEnqueue(in.Diagnostic, evidence, false)
++	}
+ }
+
+ // checkAnswerDrift 在回源答案上做一次自证一致性比对。开销是一次 SHA-256（只截前
+@@ -889,65 +869,15 @@
+ 	return semanticFenceKey(q) + "\x00" + q.Question
+ }
+
+-func (s *semanticCache) semanticQuiesceSignal() <-chan struct{} {
+-	s.quiesceMu.Lock()
+-	defer s.quiesceMu.Unlock()
+-	if s.quiesceCh == nil {
+-		s.quiesceCh = make(chan struct{})
+-	}
+-	return s.quiesceCh
+-}
+-
+-func (s *semanticCache) requestSemanticQuiesce() SemanticQuiesceSnapshot {
+-	s.quiesceMu.Lock()
+-	defer s.quiesceMu.Unlock()
+-	if s.quiesceCh == nil {
+-		s.quiesceCh = make(chan struct{})
+-	}
+-	if !s.quiescing {
+-		s.quiescing = true
+-		close(s.quiesceCh)
+-	}
+-	return SemanticQuiesceSnapshot{QueuedTasks: len(s.queue), ActiveWork: s.activeWork}
+-}
+-
+-func (s *semanticCache) beginSemanticWork() bool {
+-	s.quiesceMu.Lock()
+-	defer s.quiesceMu.Unlock()
+-	if s.quiescing {
+-		return false
+-	}
+-	s.activeWork++
+-	return true
+-}
+-
+-func (s *semanticCache) endSemanticWork() {
+-	s.quiesceMu.Lock()
+-	s.activeWork--
+-	s.quiesceMu.Unlock()
+-}
+-
+-func (s *semanticCache) doSemanticWork(work func()) bool {
+-	if !s.beginSemanticWork() {
+-		return false
+-	}
+-	defer s.endSemanticWork()
+-	work()
+-	return true
+-}
+-
+ func (s *semanticCache) run(ctx context.Context) {
+ 	if s == nil {
+ 		return
+ 	}
+ 	defer s.searchFlights.clear()
+-	quiesce := s.semanticQuiesceSignal()
+ 	// 启动期把已有条目的元数据载入第一阶段索引。它是一次性的网络调用（Qdrant
+ 	// scroll / 内存遍历），**不是每请求**；失败不致命：索引保持未就绪，第一阶段
+ 	// 会持续升级到第二阶段，行为与改造前一致。
+-	if !s.doSemanticWork(func() { s.refreshIndexes(ctx) }) {
+-		return
+-	}
++	s.refreshIndexes(ctx)
+ 	refreshEvery := s.opts.Stage1.IndexRefresh / 2
+ 	if refreshEvery <= 0 {
+ 		refreshEvery = s.opts.Stage1.IndexRefresh
+@@ -956,14 +886,7 @@
+ 	defer refresh.Stop()
+ 	for {
+ 		select {
+-		case <-quiesce:
+-			return
+-		default:
+-		}
+-		select {
+ 		case <-ctx.Done():
+-			return
+-		case <-quiesce:
+ 			return
+ 		case task := <-s.queue:
+ 			release, ok := s.acquireProfileWork(ctx, refresh.C)
+@@ -978,9 +901,7 @@
+ 			// 刷新与 profile 共用同一个 worker：不额外派生 goroutine（与
+ 			// RunJanitor 的既有风格一致）。代价是刷新期间 profile 会被推迟，
+ 			// 队列满时按既有语义丢弃——`dropped` 计数会如实反映这一点。
+-			if !s.doSemanticWork(func() { s.refreshIndexes(ctx) }) {
+-				return
+-			}
++			s.refreshIndexes(ctx)
+ 		}
+ 	}
+ }

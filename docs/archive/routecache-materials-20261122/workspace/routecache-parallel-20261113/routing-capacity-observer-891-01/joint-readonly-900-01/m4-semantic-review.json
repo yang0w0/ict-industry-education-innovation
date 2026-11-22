@@ -1,0 +1,82 @@
+{
+  "status": "READ_ONLY_M4_STATIC_COMPOSITION_REVIEW_NO_NEW_M4_CONFLICT_FOUND_NOT_GO_OR_JOINT_PASS",
+  "evidence": {
+    "hash_check_sha256": "39984e491551e7586cc64f58c99cda31cb7354218460454b50bca87a837ff4d6",
+    "source_map_sha256": "a7795759ad72a2b90750b8b5b1cd10c8e89ed493acee33585b19bfe5ced57e64",
+    "source_zip_sha256": "3e875e4084101fbd877124882425898c8a2f115b3935e27da1796cc9bf96de4f",
+    "receipt_sha256": "f48521fd6919a4b114cfa923ddb7b8056114214aee8960cf146a9a55ff938297",
+    "server_sha256": "b8bdc21f6f3ee2acbdde779e9f69c92f0dca2d57cb50fefc2fdfa5ea6c202372",
+    "api_doc_sha256": "2218d7ca0745cc892f09ed399e2cc7c0dca33a4253337df7bcd8e87fed8779e0",
+    "server_LF_count": 5149,
+    "core_8_byte_identical_to_C07": {
+      "internal/config/config.go": "cdcdf8bdb70f5832c233f6ea3aaacf732d16f17ede56438fb6af1b02ec88091c",
+      "cmd/gateway/main.go": "e91c40f254e8e59303672bc031cc175a879a07933ea504d7e1bfbd39f7bb577c",
+      "internal/registry/registry.go": "6068149cd6e44c633c861cf7d72f3db90fc5cafbc05dfc4341adf3dbe0a09712",
+      "internal/registry/topology.go": "2c740f737cd20f872da08c2d848347acb7b98267d7b0b6956d12de3df90edea8",
+      "internal/registry/capacity_observer.go": "d4beacf9322a7529b5e4b4462aba20c27169466455cfc40c8bef1e7cb8331865",
+      "internal/collector/collector.go": "d46c65a81398e0bc2f5ece107921bc9d154ba49d549ed8118ecdfa23c93a6d94",
+      "internal/routing/scheduler.go": "7bf308deef657604c33610682f6d16cbf2e4ef38a4a3202c8a417c7e500acc2d",
+      "internal/api/scalar_observation.go": "0c1b8a88c74c5fcd6d3a2b55b49c82ca8756ff617da58096e2dc5c01c866ac00"
+    }
+  },
+  "cross_file_review": [
+    {
+      "point": "capacity scalar enable",
+      "source": "server.go:528-540",
+      "finding": "phases scalar path retained; capacity-only uses installed registry enable and adds existing scalar if absent. Defaults and startup-only registry wiring byte-identical to C07. No scoring/capacity/admission changes."
+    },
+    {
+      "point": "factory ctx trace actual entry",
+      "source": "server.go:1383,1397,1409; scalar_observation.go:85-123; capacity_observer.go:172-191",
+      "finding": "Each prepared attempt builds a new scalar attempt, new PrepareDoEntry and WroteRequest trace combined with parent context. recordAttempt only in callAdapter closure; entry StartDo sync.Once; duplicate notification does not add D. A true separately prepared call creates a distinct entry. Factory/ledger/scalar unchanged from C07. Opaque token remains closure-private, UNKNOWN_NOT_EXPOSED in external fixtures."
+    },
+    {
+      "point": "retry cancel noDo",
+      "source": "server.go:1371-1422 and original surrounding retry loop",
+      "finding": "Original retry loop/context/deadline retained; each iteration prepares anew. Semantic winner before callAdapter or overlap.invoke skip does not record D; choice may retain admission and no_do. Callback and WroteRequest keep separate counters. Existing API05 tests do not transfer qualification to joint900."
+    },
+    {
+      "point": "D observation boundary",
+      "source": "server.go:1397-1409",
+      "finding": "D records at real callAdapter callback entry before adapter.Do, with header/diagnostic work between. Independent adapter method-entry oracle is required to show callback/method count equality on the two covered paths; static source or D alone does not prove remote execution or every failure path."
+    },
+    {
+      "point": "ordinary stream cleanup",
+      "source": "server.go:2425-2463,3038-3046,3085-3089,3121-3170,3201-3206; ordinary_stream.go:104-119,191-203",
+      "finding": "Non-live upstream SSE gets one pump/reader; normal DONE/visible/Flush checks retained. ordinary.close joins actual Response.CleanupDone/pump/watcher and releases same reader before terminal scheduler/live-work account release. Added hooks do not touch capacity ledger or create an adapter call. A/D cumulative counts are not decremented at resource release."
+    },
+    {
+      "point": "replay subscriber",
+      "source": "cache_handler.go:426,486; server.go:2427,2492-2498",
+      "finding": "Stored replay uses existing recordCacheHit/replayAsStream; live subscriber path remains separate. Replay/delivery does not add a new D; if an upstream call genuinely happened before a later cache winner, its D remains. Therefore HIT must not be assumed to mean D=0."
+    },
+    {
+      "point": "docs and defaults",
+      "source": "docs/interfaces/api.md",
+      "finding": "Relative C07 changes add ordinary lifecycle and joint provenance/qualification boundary; existing capacity clock/epoch/UNKNOWN/noDo/multi-entry/entropy/log-cost contract retained. Both changelog entries remain. Functional configs are not G0 engineering controls."
+    }
+  ],
+  "fixture_review": {
+    "original_fixture_sha256": "766d2bd515aee3357f31878e9094b9d1bfbaaaeb2658bfec14fa414a12048f6a",
+    "formal_review": "workspace/routecache-parallel-20261113\\routing-capacity-observer-891-01\\CAP-ON-CROSS-FIXTURE-READONLY-REVIEW-01.json",
+    "formal_review_sha256": "875f4c3c428b21a62b1f10a9affa0fc592086d00fe0e0bf7315118ad583fbbb2",
+    "verdict": "Original2 oracle gaps F1 actual missing-sample preservation and F2 actual joins require sole-author new revision; do not approve from fixed true markers. No request to expose token or modify product interface."
+  },
+  "validation_required": [
+    "Fresh final joint900 full-map/config/fixture composition and new signed execution ticket; NOT_BUILT remains.",
+    "Run source-specific capacity family including explicitly unrun TestCapacityObserverScalarNoDoRetryMissingAndFrozen; record selected roots/subtests, not inherited broad PASS.",
+    "Separately run original P06 overlay family and revised capON ordinary cross root, 2 real handlers/2cases/8release entries+summary, with full actual generated/linked/missing and teardown evidence.",
+    "Default OFF/retry/noDo/replay/generation/scrape-failure/parent trace and WroteRequest idempotency are separate scopes; two new ordinary cases do not cover them.",
+    "Native engineering comparison uses one finally qualified joint binary and full verified G0-derived private configs/argv/banks, never functional DEFAULT/HANDLER/MARGINAL substitutes."
+  ],
+  "unproven": "Go format/parser/types/build/test/race; joint deadlock freedom or all abnormal lifecycle paths; actual native performance/RSS/40% goal; real HTTP/remote execution",
+  "operations": {
+    "joint_or_foreign_writes": false,
+    "Go_gofmt_build_HTTP_services_native": "NOT_RUN",
+    "product_fix_owner": "90d must issue a new revision if any product fix is needed; frozen900 stays immutable"
+  },
+  "diffs": {
+    "server_vs_C07": "81b9183d4d7497854f5df0d24a3fcedf7740b906d041322a1494ff85627f85c9",
+    "api_doc_vs_C07": "63b2076e0229bfcf1da8a09e40ea8b01e1f9bbc6d11db5d95066bf30ff1412f3"
+  }
+}

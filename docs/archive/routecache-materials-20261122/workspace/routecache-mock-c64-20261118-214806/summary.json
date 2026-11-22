@@ -1,0 +1,85 @@
+{
+  "scope": "Single local run, four Mock backends, C64. L1/L2 memory enabled, L3 and prefix caches disabled.",
+  "source_commit": "c4858c06f9aac3a03acd4326d6a4a4798a96408f",
+  "source_had_local_changes": true,
+  "requests_each": 512,
+  "input_mix": {
+    "repeat": 258,
+    "new": 254
+  },
+  "trace_arrival_span_ms": 51,
+  "trace_note": "Renumbered the generated zero-based trace to 1..512 for direct-target replay. Payloads and order unchanged.",
+  "mock_parameters": "mock-before.json and manifest.json",
+  "successful_rps_basis": "First client request start to last completion.",
+  "origin_tpot_basis": "Completed backend decode wall time per Mock output work unit. Hits and merged waiters excluded.",
+  "mock_unit_tests": "go test ./services/mock-backend passed (53 tests).",
+  "direct": {
+    "success": 512,
+    "failed": 0,
+    "peak_client_in_flight": 64,
+    "ttft_ms": {
+      "mean": 304.83788281249986,
+      "p50": 269.4558,
+      "p95": 494.09273499999995,
+      "p99": 568.502002
+    },
+    "origin_decode_tpot_ms_per_mock_unit": {
+      "mean": 14.61388027954103,
+      "n": 512,
+      "p50": 14.74215625,
+      "p99": 16.49649796875
+    },
+    "origin_client_tpot_ms_per_mock_unit_mean": 12.998687329489087,
+    "end_to_end_seconds": 9.424833,
+    "successful_rps": 54.324569995033336,
+    "cache": {
+      "bypass": 0,
+      "hit": 0,
+      "merged": 0,
+      "miss": 0
+    }
+  },
+  "gateway": {
+    "success": 512,
+    "failed": 0,
+    "peak_client_in_flight": 64,
+    "ttft_ms": {
+      "mean": 188.6422535156248,
+      "p50": 260.3292,
+      "p95": 274.6357,
+      "p99": 1050.906276
+    },
+    "origin_decode_tpot_ms_per_mock_unit": {
+      "mean": 13.907251517535984,
+      "n": 278,
+      "p50": 14.0973203125,
+      "p99": 15.421875
+    },
+    "origin_client_tpot_ms_per_mock_unit_mean": 12.369768139773894,
+    "end_to_end_seconds": 5.28135,
+    "successful_rps": 96.94490991886545,
+    "cache": {
+      "bypass": 0,
+      "hit": 206,
+      "merged": 28,
+      "miss": 278
+    },
+    "matching_reuse_fingerprints": 234,
+    "slowest_eight_cache_status": [
+      "MERGED",
+      "MERGED",
+      "MERGED",
+      "MERGED",
+      "MERGED",
+      "MERGED",
+      "MERGED",
+      "MERGED"
+    ]
+  },
+  "cache_probe": "MISS, L2 HIT, L1 HIT. Identical response content.",
+  "relative_change_pct": {
+    "ttft_p99": 84.85533424735416,
+    "origin_decode_tpot_mean": -4.835326063224321,
+    "successful_rps": 78.45499730182624
+  }
+}

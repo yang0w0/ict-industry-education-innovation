@@ -1,0 +1,9 @@
+C8/O原终态门不能从当前记录等价恢复。原checkpoint保留incomplete1/2，正式配对增加0，预算34262不变。
+
+原生导出1013完整成功且HTTP/SSE/trace/marker全人口可独立诊断；最终CreditReturn取消/错误计数仍null。record metadata.was_cancelled来自record.cancellation_perf_ns，而CreditReturn.cancelled来自CreditContext.cancelled/task.cancelled；成功record发出后仍可在return之前取消。因此两个域不能直接等同。这里没有声称本次实际发生latecancel。Allcreditscompleted位于当前安装orchestrator的finally，也不是成功断言；该source未在旧native绑定中，不冒称历史封存。
+
+实际日志第1133行只剩` completed=1,013, cancelled=0 | elapsed=60.76s`，对应官方formatter的sessions尾；缺少phase/requesterror前缀，不能补造NOTICE或拿sessioncancel当requestcreditcancel。日志损坏机制未测，不能把异步丢弃/并发覆盖写成已证。
+
+当前安装LoggingConfig仅level且extra forbid，Environment.LOGGING仅QUEUE_MAXSIZE；日志文件名固定logs/aiperf.log，reviewed child API标准FileHandler同路径append，无per-process文件参数。mainstdout无phase、stderr0，17个childstderr全0，无既有完整终态副本。其他官方sink由另一个只读子任务补查；未改native核心或启新诊断压力。
+
+JSON保留逐源SHA及旧预冻结覆盖边界，并关联cf431全量组件审计与6bc26独立counter域复核。

@@ -1,0 +1,187 @@
+--- quiesce/perf_day_stack.py
++++ pre-quiesce/perf_day_stack.py
+@@ -5,7 +5,6 @@
+ import copy
+ import hashlib
+ import json
+-import math
+ import os
+ from pathlib import Path
+ import shutil
+@@ -49,31 +48,6 @@
+         else:
+             result[key] = copy.deepcopy(value)
+     return result
+-
+-
+-def gateway_command(binary, cfg, drain_seconds):
+-    require(type(drain_seconds) is int and drain_seconds in (0, 8), "Gateway shutdown drain must be absent/0 or explicit8")
+-    argv = [binary, "-config", str(cfg)]
+-    return argv + (["-semantic-shutdown-drain", "8s"] if drain_seconds else [])
+-
+-
+-def validate_semantic_shutdown_ack(rows, returncode, drain_seconds):
+-    require(drain_seconds == 8 and type(drain_seconds) is int, "explicit8s drain required for acknowledgement")
+-    success = [row for row in rows if row.get("msg") == "semantic_shutdown_drained"]
+-    failed = [row for row in rows if row.get("msg") == "semantic_shutdown_failed"]
+-    require(type(returncode) is int and returncode == 0, "Gateway original process did not exit0")
+-    require(len(success) == 1 and not failed, "one successful semantic shutdown acknowledgement required")
+-    ack = success[0]
+-    require(ack.get("http_drained") is True and ack.get("worker_joined") is True
+-            and ack.get("fanout_cleanup_after_http") is True and ack.get("forced_cancel") is False,
+-            "semantic shutdown was not drained/joined with the declared HTTP-first cleanup order")
+-    for name in ("queued_tasks_at_request", "active_work_at_request", "pending_semantic_tasks", "active_work_after_join", "drain_budget_ms"):
+-        require(type(ack.get(name)) is int and ack[name] >= 0, "semantic shutdown count missing/invalid: " + name)
+-    require(ack["active_work_after_join"] == 0 and ack["drain_budget_ms"] == 8000, "semantic shutdown terminal state/budget differs")
+-    elapsed = ack.get("elapsed_ms")
+-    require(type(elapsed) in (int, float) and math.isfinite(elapsed) and 0 <= elapsed <= 8000,
+-            "semantic shutdown elapsed time missing/outside shared8s budget")
+-    return ack
+
+
+ def exclusive_ports(ports):
+@@ -97,11 +71,6 @@
+         self.diag, self.env, self.commands = diag, env, commands
+
+     def spawn(self, label, argv, env=None, cwd=None):
+-        requested = list(argv)
+-        expected = self.commands.get(label)
+-        if label in ("gateway-helper", "gateway-business") and expected is not None \
+-                and expected[-2:] == ["-semantic-shutdown-drain", "8s"] and argv == expected[:-2]:
+-            argv = list(expected)
+         require(argv == self.commands.get(label), "service argv differs from prepared command: " + label)
+         target = self.diag.prepare_qdrant_startup() if label == "qdrant" else None
+         with self.diag.lock:
+@@ -110,8 +79,7 @@
+             self.diag.register_process(label, proc)
+             if target is not None:
+                 self.diag.arm_qdrant_startup(label, proc, target)
+-        self.diag.event("NATIVE_STACK_SPAWN", label=label, pid=proc.pid, argv=argv,
+-                        harness_requested_argv=requested if requested != argv else None)
++        self.diag.event("NATIVE_STACK_SPAWN", label=label, pid=proc.pid, argv=argv)
+         return proc
+
+
+@@ -132,10 +100,6 @@
+         self.consumer_lock = threading.RLock()
+         self.actions, self.close_errors, self.native_summary = [], [], None
+         self.prepared = self.business = self.helper = self.stopped = None
+-        self.shutdown_drain_seconds = plan.get("gateway_shutdown_drain_seconds", 0)
+-        require(type(self.shutdown_drain_seconds) is int and self.shutdown_drain_seconds in (0, 8),
+-                "Gateway shutdown drain must be absent/0 or explicit8")
+-        self.gateway_shutdown_receipts = {}
+         self.env = dict(os.environ)
+         self.removed_qdrant_environment = sorted(k for k in self.env if k.upper().startswith("QDRANT"))
+         for key in self.removed_qdrant_environment:
+@@ -187,8 +151,8 @@
+             "embedding": [exe, "-m", self.assets["embedding_model"]["path"], *common, "--port", str(self.ports["embedding"]), "--no-webui", "-t", "4", "-ngl", "0", "--embedding", "-c", "2048", "-np", "8"],
+             "reranker": [exe, "-m", self.assets["reranker_model"]["path"], *common, "--port", str(self.ports["reranker"]), "--no-webui", "-t", "4", "-ngl", "0", "--reranking", "-c", "1024", "-np", "4"],
+             "mock": list(self.plan["mock_argv"]),
+-            "gateway-helper": gateway_command(self.assets["gateway_binary"]["path"], self.cfg_paths["native-helper"], self.shutdown_drain_seconds),
+-            "gateway-business": gateway_command(self.assets["gateway_binary"]["path"], self.cfg_paths["business"], self.shutdown_drain_seconds),
++            "gateway-helper": [self.assets["gateway_binary"]["path"], "-config", str(self.cfg_paths["native-helper"])],
++            "gateway-business": [self.assets["gateway_binary"]["path"], "-config", str(self.cfg_paths["business"])],
+         }
+         require(self.commands["mock"][0] == self.assets["mock_binary"]["path"]
+                 and self.commands["mock"][self.commands["mock"].index("-addr") + 1] == f"127.0.0.1:{self.ports['mock']}", "Mock argv address/asset differs")
+@@ -207,8 +171,7 @@
+         self.prepared = dict(schema="perf_day_native_stack_prepared_v1", commands=self.commands,
+             template=template, gateway_overrides=self.plan["gateway_overrides"],
+             configurations={name: dict(path=str(path), sha256=sha(path)) for name, path in self.cfg_paths.items()},
+-            fixed=dict(model_threads=4, gpu_layers=0, business_index_refresh_ms=3000, private_helper_index_refresh_ms=30000,
+-                       gateway_shutdown_drain_seconds=self.shutdown_drain_seconds),
++            fixed=dict(model_threads=4, gpu_layers=0, business_index_refresh_ms=3000, private_helper_index_refresh_ms=30000),
+             environment={name: self.env[name] for name in ("TEMP", "TMP", "TMPDIR", "RUN_MODE", "L3_ACCEPT_LLAMA_DEVICE", "L3_ACCEPT_LLAMA_THREADS", "GOMAXPROCS", "MAAS_GATEWAY_ENABLE_TEST_CACHE_FIXTURE")},
+             removed_qdrant_environment_keys=self.removed_qdrant_environment, ports=self.ports,
+             preparation_business_chat_count=0, native_fixture_count=0, config_check_status="pending_main_validation")
+@@ -388,14 +351,10 @@
+             raise RuntimeError("native index maintenance did not produce eight complete actual PUT receipts")
+         try:
+             return self._action("native_index_preparation", "native_preparation", prepare)
+-        except Exception as exc:
+-            if self.shutdown_drain_seconds:
+-                self.diag.fail("native_index_preparation_failed", dict(type=type(exc).__name__, detail=str(exc)))
+-            raise
+         finally:
+             for label, proc in self.group._procs:
+-                if label == "gateway-helper":
+-                    self._stop_gateway(proc, label)
++                if label == "gateway-helper" and proc.poll() is None:
++                    self.diag.stop(proc, label)
+
+     def start_business_gateway(self):
+         require(all(proc.poll() is not None for label, proc in self.group._procs if label.startswith("gateway")), "owned previous Gateway still active")
+@@ -459,54 +418,6 @@
+             compressed.write(canonical(result))
+         return dict(state="complete", count=4, artifact_path=str(self.out / "initial-native-sources.json.gz"), extra_http_calls=1)
+
+-    def _read_gateway_shutdown(self, proc, label):
+-        log = D.owned_target(self.diag.root, self.runtime / "logs" / (label + ".log"))
+-        D.reject_links(log)
+-        rows, size, digest = [], 0, hashlib.sha256()
+-        deadline = time.monotonic() + 10
+-        with log.open("rb") as stream:
+-            for raw in stream:
+-                size += len(raw)
+-                require(size <= self.plan["source_limits"]["max_artifact_bytes"] and time.monotonic() <= deadline,
+-                        "Gateway shutdown log scan exceeded frozen bound")
+-                digest.update(raw)
+-                if b"semantic_shutdown_drained" in raw or b"semantic_shutdown_failed" in raw:
+-                    row = json_value(raw)
+-                    require(isinstance(row, dict), "malformed Gateway shutdown log row")
+-                    if row.get("msg") in ("semantic_shutdown_drained", "semantic_shutdown_failed"):
+-                        rows.append(row)
+-        return dict(label=label, pid=proc.pid, returncode=proc.poll(), original_instance=self.diag.process_instances.get(id(proc)),
+-                    log_path=str(log), log_sha256=digest.hexdigest(), log_bytes=size, rows=rows)
+-
+-    def _stop_gateway(self, proc, label):
+-        key = id(proc)
+-        if key in self.gateway_shutdown_receipts:
+-            proof = self.gateway_shutdown_receipts[key]
+-            require(proof["valid"], "previous Gateway semantic shutdown acknowledgement invalid: " + label)
+-            return proof
+-        if proc.poll() is None:
+-            self.diag.stop(proc, label)
+-        if not self.shutdown_drain_seconds:
+-            return None
+-        proof = dict(label=label, pid=proc.pid, returncode=proc.poll(), valid=False)
+-        try:
+-            require(proc.poll() is not None and not getattr(proc, "_l3_cleanup_blocked", None), "Gateway original exit unconfirmed/forced")
+-            proof.update(self._read_gateway_shutdown(proc, label))
+-            proof["ack"] = validate_semantic_shutdown_ack(proof["rows"], proc.poll(), self.shutdown_drain_seconds)
+-            proof["valid"] = True
+-        except Exception as exc:
+-            proof["error"] = dict(type=type(exc).__name__, detail=str(exc))
+-        try:
+-            save_new(self.out / ("semantic-shutdown-" + label + ".json"), proof)
+-        except Exception as exc:
+-            self.diag.fail("gateway_shutdown_receipt_write_failed", dict(label=label, type=type(exc).__name__, detail=str(exc)))
+-            raise
+-        self.gateway_shutdown_receipts[key] = proof
+-        if not proof["valid"]:
+-            self.diag.fail("gateway_semantic_shutdown_unconfirmed", proof)
+-            raise RuntimeError("Gateway semantic shutdown acknowledgement invalid: " + label)
+-        return proof
+-
+     def stop(self):
+         require(self.stopped is None, "native stack already stopped")
+         for gateway_first in (True, False):
+@@ -525,9 +436,7 @@
+                 if label.startswith("gateway") != gateway_first:
+                     continue
+                 try:
+-                    if label.startswith("gateway"):
+-                        self._stop_gateway(proc, label)
+-                    elif proc.poll() is None:
++                    if proc.poll() is None:
+                         self.diag.stop(proc, label)
+                 except Exception as exc:
+                     self.close_errors.append(dict(stage="process_stop", label=label, pid=proc.pid, error=str(exc)))
+@@ -537,7 +446,6 @@
+             self.close_errors.append(dict(stage="original_instance_exit_proof", error=str(exc)))
+         self.stopped = dict(schema="perf_day_native_stack_close_v1", all_original_instances_exited=all(proc.poll() is not None for _, proc in self.group._procs) if self.group is not None else True,
+             cleanup_blocked=bool(self.close_errors) or bool(self.diag.cleanup_blocked), errors=self.close_errors,
+-            semantic_shutdown_proofs=list(self.gateway_shutdown_receipts.values()),
+             processes=[dict(label=label, pid=proc.pid, returncode=proc.poll(), identity=self.diag.process_instances.get(id(proc))) for label, proc in (self.group._procs if self.group is not None else [])],
+             native_capture=self.native_summary, native_events_path=None if self.native_proxy is None else str(self.native_proxy.paths["events"]),
+             gateway_access_logs={label: str(self.group.log_path(label)) for label, _ in (self.group._procs if self.group is not None else []) if label.startswith("gateway")},

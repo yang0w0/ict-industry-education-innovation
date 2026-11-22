@@ -1,0 +1,98 @@
+{
+  "schema": "extreme_load_A_preflight_review_v1",
+  "role": "A load and capacity",
+  "status": "input_tool_ready_no_capacity_measurements",
+  "module": {
+    "repo_relative": "tests/l3-acceptance/extreme_load_workload.py",
+    "sha256": "82297a14c6cd3f161810db3494c01378a5879d2cf7e1c69a0917e631e7618347"
+  },
+  "function": "build_workload(data_root,out,rps,seconds,scenario='mixed',generator_path=None,warmup_rps=None)",
+  "main_must_pass_warmup_rps": 12,
+  "phases": {
+    "source": {
+      "count": 4,
+      "rps": 1
+    },
+    "warmup": {
+      "count": 64,
+      "rps": 12
+    },
+    "formal": {
+      "rps": "frozen per tier",
+      "seconds": "60 screen / 600 confirmation",
+      "main_composition": "exactly 50% NEW and 50% REPEAT"
+    }
+  },
+  "identity": {
+    "v9_24x600_default_parameters_four_input_files_byte_identical": true,
+    "NEW": "original curated negatives plus independent answer-changing sum operands; all intents and prompts unique and warm/formal disjoint",
+    "REPEAT": "original real semantic paraphrase cores; source intent fixed; original independent discourse grammar without vector/model/outcome selection",
+    "extensions": "after original14400, unused grammar n903..8191 and original arithmetic n7192+pair",
+    "mixed_formal_count_limit": 131024,
+    "limitation": "finite distinct paraphrase grammar; exceed limit refuses instead of recycling into exact HIT",
+    "request_max_tokens": 512,
+    "unchanged_mock_workunits": [
+      20,
+      80
+    ]
+  },
+  "supplemental_scenarios": {
+    "miss": "formal all unique original/new arithmetic NEW, no reuse allowed",
+    "hot": "explicit four-source exact reuse; no NEW generation samples; TPOT N/A; observed workunit histogram need not match freshly generated mixture"
+  },
+  "arrival_contract_review": {
+    "open_loop": true,
+    "fixed_client_cap": 4096,
+    "actual_concurrency_required": true,
+    "lag_P99_ms": 50,
+    "lag_max_ms": 250,
+    "one_second_bucket_precision": "at least95% of buckets within max(2 requests,5% targetRPS)",
+    "classification": "arrival distortion is generator-limited, not server capacity"
+  },
+  "search": {
+    "initial_rps": [
+      12,
+      18,
+      24,
+      36,
+      48,
+      72,
+      96,
+      144,
+      192,
+      256
+    ],
+    "consecutive_capacity_failures_stop_each_arm": 2,
+    "max_bisections_each_arm": 3,
+    "extensions_if_all_gates_support": [
+      384,
+      512,
+      768,
+      1024
+    ],
+    "rps_refinement_recommendation": "even integer RPS so 60-second mixed prefix preserves exact 50/50; no response-based choice"
+  },
+  "common_load": "predeclare0.9*min(laststableG,laststableO), select largest previously stable tier at/below target (minimum12); require fresh same-tier short G/O qualification then freeze three new600-second D/G/O rounds; one preregistered lower-tier fallback preserves failed originals",
+  "baseline_configuration_recommendation": {
+    "same_gateway_binary": true,
+    "G_disable": "cache.enabled=false; routing.queue.enabled=false; routing.max_concurrency_per_instance=32 original template",
+    "O": "v9 cache/L3/writeback/graceful-refresh candidate, bounded16 backend slots with routing queue enabled",
+    "preserve_G": "HTTP reuse, backend timeouts, normal errors, Mock curve, deadline, host resources",
+    "classification": "cache+semantic+writeback controls and bounded queue/admission jointly form evaluated optimization package; report all differing keys"
+  },
+  "validation_receipts": [
+    "a/workload-validation.json",
+    "a/fixed-warmup-validation.json"
+  ],
+  "business_requests": 0,
+  "services_started": 0,
+  "builds": 0,
+  "capacity_measured": false,
+  "experiment_valid": null,
+  "capacity_passed": null,
+  "performance_target_passed": null,
+  "overload_recovery_passed": null,
+  "a_artifact_logical_bytes_before_review": 57215003,
+  "old_protocols_judges_results_modified": false,
+  "production_modified": false
+}

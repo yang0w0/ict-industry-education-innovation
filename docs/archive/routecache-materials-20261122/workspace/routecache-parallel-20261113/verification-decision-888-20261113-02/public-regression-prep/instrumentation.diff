@@ -1,0 +1,29 @@
+--- /dev/null
++++ b/internal/cache/public_regression_probe.go
+@@ -0,0 +1,26 @@
++//go:build publicregression
++
++package cache
++
++// This file is test instrumentation, excluded unless the explicit tag is set.
++// Bind before any request. It replaces test dependencies, never Join/guard logic.
++import "context"
++
++type PublicRegressionLock interface {
++	Acquire(context.Context, string, string) (bool, error)
++	Release(context.Context, string, string) error
++}
++
++func PublicRegressionBindStores(o *Orchestrator, l1, l2 Store, lock PublicRegressionLock, crossReplica bool) {
++	o.l1 = l1
++	o.l2 = l2
++	o.store = NewMultiStore(l1, l2)
++	o.lock = lock
++	o.crossReplica = crossReplica
++}
++
++func PublicRegressionActiveFlights(o *Orchestrator) int {
++	o.flight.mu.Lock()
++	defer o.flight.mu.Unlock()
++	return len(o.flight.calls)
++}

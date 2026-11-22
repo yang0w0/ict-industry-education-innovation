@@ -1,0 +1,221 @@
+{
+  "schema": "C32_online_epochs_ABBA_minimum_runner_prereview_v1",
+  "status": "SPEC_ONLY_AWAIT_ROOT_RESOURCE_AND_RACE_GATE",
+  "load_authorization": "REDACTED",
+  "scope": "native_C32_DG22P_frozen_vs_online_epochs_ABBA_600s_v1",
+  "order": [
+    "A1",
+    "B1",
+    "B2",
+    "A2"
+  ],
+  "all_arms_topology": "AIPerf -> complete gateway/cache -> same frozen fast/slow Mock pair; no direct arm",
+  "campaign_root": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-abba-20261106\\campaign",
+  "arm_layout": [
+    {
+      "index": 1,
+      "label": "A1",
+      "configuration": "A",
+      "directory": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-abba-20261106\\campaign\\a01",
+      "batch": "batches/c032-gateway",
+      "native_role": "G",
+      "fresh_owned_state": true
+    },
+    {
+      "index": 2,
+      "label": "B1",
+      "configuration": "B",
+      "directory": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-abba-20261106\\campaign\\a02",
+      "batch": "batches/c032-gateway",
+      "native_role": "G",
+      "fresh_owned_state": true
+    },
+    {
+      "index": 3,
+      "label": "B2",
+      "configuration": "B",
+      "directory": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-abba-20261106\\campaign\\a03",
+      "batch": "batches/c032-gateway",
+      "native_role": "G",
+      "fresh_owned_state": true
+    },
+    {
+      "index": 4,
+      "label": "A2",
+      "configuration": "A",
+      "directory": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-abba-20261106\\campaign\\a04",
+      "batch": "batches/c032-gateway",
+      "native_role": "G",
+      "fresh_owned_state": true
+    }
+  ],
+  "runtime_by_configuration": {
+    "A": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\dg22-parser-pair-20261105\\prepare\\builds\\gateway-P.exe",
+      "bytes": 31807488,
+      "sha256": "2721b8a0a4cd51402139a3f15e0ee435af7f9513516ce1689dece36abadebe9d"
+    },
+    "B": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-candidate-20261106\\build\\gateway-online-epochs.exe",
+      "bytes": 31862784,
+      "sha256": "943d5100e7ebb0352a390e4964083fe718c22c85442b051001c0b2b1f1cc0a7f"
+    }
+  },
+  "mock": {
+    "path": "local-input/mock-backend.exe",
+    "bytes": 6953472,
+    "sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7"
+  },
+  "required_native_layout": {
+    "concurrency": 32,
+    "workers": 4,
+    "record_processors": 2,
+    "issue_seconds": 600,
+    "grace_seconds": 120,
+    "safety_cap": 48000,
+    "initialization_requests": 4,
+    "input_sequence": "same frozen input; timed closed loop consumes different-length prefixes",
+    "mock_fast": {
+      "prefill_ms": 120,
+      "decode_ms": 8
+    },
+    "mock_slow": {
+      "prefill_ms": 240,
+      "decode_ms": 16
+    }
+  },
+  "configuration_difference_only_B": {
+    "routing.decode_guard.mode": "online_epochs",
+    "routing.decode_guard.maximum_cells": 64,
+    "routing.decode_guard.samples_per_cell": 256
+  },
+  "A_behavior": "original P binary and original frozen gateway config; no inserted online keys required in A",
+  "lifecycle": {
+    "startup_seconds": 180,
+    "native_seconds": 780,
+    "issue_seconds": 600,
+    "grace_seconds": 120,
+    "export_seconds": 60,
+    "cleanup_reserve_seconds": 330,
+    "total_seconds": 1290,
+    "charge_seconds_per_arm": 1300,
+    "total_exclusive_reservation_seconds": 5200,
+    "new_charged_seconds": 0
+  },
+  "forecast": {
+    "basis": "retained independent actual600s full-G conservative forecast, unchanged gates and zero closed-storage discount",
+    "G_active_and_retained_each_bytes": 585917669,
+    "four_gateway_arms_bytes": 2343670676,
+    "report_metadata_reserve_bytes": 25165824,
+    "single_archive_transient_bytes": 49167026,
+    "base_total_required_new_bytes": 2418003526,
+    "closed_archive_discount_bytes": 0,
+    "observer_all_writers_bound_each_bytes": 98316289,
+    "fixed_mmap_each_bytes": 15635880,
+    "observer_and_mmap_already_in_G_bound": true,
+    "B_extra_log_growth": "UNKNOWN nonnegative extra; not used to reduce inherited G forecast",
+    "empirical_forecast_is_not_mathematical_filesystem_hard_bound": true
+  },
+  "unchanged_storage_gates": {
+    "aggregate_early_bytes": 25769803776,
+    "aggregate_hard_bytes": 34359738368,
+    "arm_early_bytes": 805306368,
+    "arm_hard_bytes": 1073741824
+  },
+  "retained_mechanisms_required_before_future_activation": [
+    "reuse fixed observer/lifecycle/CLI/native completion/error/UUID/physical-Mock mapping checks",
+    "exclusive dispatch guard plus exact PID/create_time ownership, owned ports and fresh dependency/Qdrant/cache state per arm",
+    "whole-group live inventory admission before arm1; same full inventory count rules at every arm",
+    "separate5200 reservation; charge1300 before each actual activation, failures remain billed, no automatic retry",
+    "four successful drained initialization requests excluded from measured denominator",
+    "snapshot-after and stop-before-Mock-close independently prove both actual nodes inflight/waiting/decoding_tokens zero",
+    "archive only this newly closed owned arm, verified SHA roundtrip and restore map; no future compression credit",
+    "no active run until root says both race and unchanged resource gates passed",
+    "postprocess failure repairs only that arm original data; no new load or reissued input",
+    "explicit A1/B1/B2/A2 reporter; all roleG, adapt only per-arm candidate identity/config binding, preserve all population/correct HIT gates"
+  ],
+  "future_implementation_notes": [
+    "old run.graph(P) has nested original-P binary and original normalized-config checks; B requires a reviewed per-arm adapter, not changing frozen source or globally weakening checks",
+    "old archive_closed.py owns onlyl32fx/a01/a02; any future new campaign archiver must explicitly restrict these new four owned roots",
+    "old admissible charged_before+(index-1)*1300 and order length2 must be adapted under independent5200 reservation",
+    "old reporter roleD means direct; all new arms must explicitly use roleG and actual per-configuration gateway SHA",
+    "only after rootGO create launcher and freeze offline no-Popen/no-network topology/config/CLI tests before any activation"
+  ],
+  "preregistration_owner": "separate p50 agent; this spec does not redefine decision thresholds",
+  "frozen_dependencies": [
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\runner-src\\run.py",
+      "bytes": 33185,
+      "sha256": "3a435cc98846a5b0e8eb2064a27272f3a3c0ec52edfc4471e267013c5dd9d850"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\runner-src\\lifecycle.py",
+      "bytes": 6918,
+      "sha256": "93d077109b3983c864582db29a11aa12d61004ae0e8d2a75b2f86b1069cf5ba1"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\runner-src\\io_magic.py",
+      "bytes": 390,
+      "sha256": "b1298461387bf66ccb2155575c5f60ad5568f746067f975f93fbb73def447d6d"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\runner-src\\reference-parent-supervisor.txt",
+      "bytes": 15227,
+      "sha256": "627ffd0121879c5d5cd356c9fb3c2165e74b2af362f58d362f705e320fc06507"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\runner-src\\archive_closed.py",
+      "bytes": 4111,
+      "sha256": "0fe3a75170339daee78ccfcdb969c6b42920524e17a8e5a8356080d2c506f455"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\runner-src\\test-offline.py",
+      "bytes": 3960,
+      "sha256": "b1e7d4831b04cf7df431093b3f7951df8b62ef18749774eae5708f01817c26d4"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\observer\\manifest.json",
+      "bytes": 5615,
+      "sha256": "07b4230a545233a9cb3adfdad236dda9dbc6181c466a25ed22744104179312b5"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\observer\\rc_native_end_observer\\observer.py",
+      "bytes": 11114,
+      "sha256": "40d36ab2cb626fe899111bad0bf5d248d14b512e98e422b922f58f6eeb5ea531"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\reporting\\report.py",
+      "bytes": 45957,
+      "sha256": "82c7ba3fc5d9c0e4e878825f40d03c15d2a88c9565be1b9ddfbc7d5e1b44f222"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-long-20261106\\data-plan\\data\\requests.jsonl",
+      "bytes": 12877654,
+      "sha256": "51ad3cbd43a694b5a9b3590d947a1e174a6b50d371d4ef8dd915a71eadbff4ef"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-long-20261106\\data-plan\\data\\labels.jsonl",
+      "bytes": 27831093,
+      "sha256": "f2354797140e0338c021773a0aaaf5d51d86ee1332caa0da32a24f0e7bce876d"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-long-20261106\\data-plan\\data\\workload-audit.json",
+      "bytes": 2056,
+      "sha256": "e52891544bcd13b4a8b705966175a7594bca21ba7904814884413577424a0f21"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\runner-src\\plan.json",
+      "bytes": 9320,
+      "sha256": "4170a4218754f688d120988374dcf856e51cb21e8d3a17f4a99e0042be3621db"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\reporting\\forecast-audit.json",
+      "bytes": 46061,
+      "sha256": "554eab682fa00e6de4b87d2dbcd51c8a34cbab83f174c2455bef9cbb5b1411df"
+    }
+  ],
+  "services_started": 0,
+  "http_calls": 0,
+  "ledger_writes": 0,
+  "new_load_seconds": 0
+}

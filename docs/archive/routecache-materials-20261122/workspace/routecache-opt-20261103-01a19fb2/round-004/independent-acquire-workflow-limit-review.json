@@ -1,0 +1,48 @@
+{
+  "scope": "independent_tiny_workflow_capacity_contract_review",
+  "accepted": false,
+  "source_sha256": {
+    "acquire_timeout_diagnostic_runner.py": "996ca30b8a20202a81632bc962a85e5100c2912e03c143f3f30a4c97494e186d",
+    "acquire_timeout_diag_verify.py": "80e48b6438e3053a674f4149ad32ee1f9cab65b0491f97165516c7406339b9e2",
+    "acquire_timeout_diagnostic.py": "8fc370c3cc2989043b7526003c772548ef5d012190b66bc03d37712767e0767d",
+    "test_acquire_timeout_diagnostic.py": "588a8764385b3e8edb15e1d31ebf43d4e3823a022a15e42475fad50077d48ba5"
+  },
+  "exact_tested_source_copies": "workspace/routecache-opt-20261103-01a19fb2\\round-004\\acquire-workflow-limit-prechange",
+  "real_frozen_template": {
+    "model_limit": 4,
+    "profile_queue_capacity": 1024,
+    "vector_limit": 32
+  },
+  "cases": [
+    {
+      "case": "cold_model_limit",
+      "selected_limit": 4,
+      "memo_hit": false,
+      "expected_passed": true,
+      "actual_passed": false,
+      "issues": {
+        "scalar_schema:workflow:selected_resource_limit_not32": 4
+      }
+    },
+    {
+      "case": "hot_memo_limit",
+      "selected_limit": 1024,
+      "memo_hit": true,
+      "expected_passed": true,
+      "actual_passed": false,
+      "issues": {
+        "scalar_schema:workflow:selected_resource_limit_not32": 4
+      }
+    },
+    {
+      "case": "vector_capacity_is_not_workflow",
+      "selected_limit": 32,
+      "memo_hit": false,
+      "expected_passed": false,
+      "actual_passed": true,
+      "issues": {}
+    }
+  ],
+  "services_or_load_started": false,
+  "required": "Use actual model and profile-queue limits for cold/hot workflow selection; vector capacity is a separate resource. Preserve this rejection and rerun final frozen controller review."
+}

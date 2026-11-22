@@ -1,0 +1,162 @@
+{
+  "schema": "target4030-cpu-affinity-diagnostic-v2",
+  "stage": "cpu-affinity-diagnostic",
+  "cells": [
+    [
+      128,
+      "FULL_CACHE"
+    ]
+  ],
+  "windows": 4,
+  "window_seconds": 60,
+  "grace_seconds": 120,
+  "prime_per_window": 4,
+  "order": [
+    "CPU_C128_FULL_ABBA_W1_A_shared",
+    "CPU_C128_FULL_ABBA_W2_B_disjoint",
+    "CPU_C128_FULL_ABBA_W3_B_disjoint",
+    "CPU_C128_FULL_ABBA_W4_A_shared"
+  ],
+  "cache_pairs_per_cell": 2,
+  "screen_order": [
+    [
+      16,
+      16
+    ]
+  ],
+  "mock": {
+    "fast_nodes": 2,
+    "slow_nodes": 2,
+    "fast_base_ms": 120,
+    "slow_base_ms": 260,
+    "fast_tpot_ms": 8,
+    "slow_tpot_ms": 14,
+    "queue_threshold": 16,
+    "queue_slope_ms": 40,
+    "max_queue_delay_ms": 1500,
+    "max_inflight": 200,
+    "prefix_cache_capacity": 0,
+    "deterministic_request_seed": true,
+    "model_name": "Qwen3.8-27B",
+    "tokens_min": 128,
+    "tokens_max": 128,
+    "rng_seeds": [
+      20261114,
+      20261115,
+      20261116,
+      20261117
+    ],
+    "ports": [
+      19401,
+      19402,
+      19403,
+      19404
+    ],
+    "stage_timing_header": false
+  },
+  "input_contract": "original frozen 50% semantic REPEAT/50% NEW; full payloads and output-unit contract unchanged",
+  "safety": {
+    "threshold": 0.92,
+    "margin": 0.08,
+    "query_concurrency": 16,
+    "vector_concurrency": 16,
+    "sync_budget_ms": 100
+  },
+  "measurement": "same raw-wire nearest-rank P99/P95/P55, mean per-request TPOT including replay zeros; origin TPOT separate; native RPS",
+  "inference": "two adjacent shared/disjoint pairs, ABBA; descriptive diagnostic only; no stable or target certification",
+  "quality": "original complete request/output/source auditor; semantic truth UNKNOWN except independently admitted oracle evidence",
+  "scope": "new matched shared/disjoint contention diagnostic; historical unaffinitized data excluded as causal controls",
+  "activation": "root schedules after its selected slot stage; explicit --execute only; no automatic stage start",
+  "failure": "owned binding identity/mask mismatch or observed CPUs outside the planned group fails closed; unknown child sampling remains UNKNOWN",
+  "excluded_from_primary": true,
+  "excluded_from_final_8_pair_overall": true,
+  "cpu_threads": 16,
+  "parallel_slots": 16,
+  "affinity_plan_sha256": "b32f04736d9afb336c6f548222432ff484c1369a4a5f5035ef41341f327bcfdb",
+  "profiles": {
+    "shared": {
+      "semantic": "A",
+      "gateway_load": "A"
+    },
+    "disjoint": {
+      "semantic": "A",
+      "gateway_load": "B"
+    }
+  },
+  "group_budgets": {
+    "A": {
+      "mask": 89469747,
+      "core_indices": [
+        8,
+        10,
+        12,
+        14,
+        16,
+        18,
+        0,
+        2,
+        4,
+        6
+      ],
+      "classes": [
+        {
+          "efficiency_class": 0,
+          "smt_count_per_core": 1,
+          "physical_cores": 6,
+          "logical_processors": 6
+        },
+        {
+          "efficiency_class": 1,
+          "smt_count_per_core": 2,
+          "physical_cores": 4,
+          "logical_processors": 8
+        }
+      ],
+      "mask_hex": "0x5553333",
+      "physical_cores": 10,
+      "logical_processors": 14
+    },
+    "B": {
+      "mask": 178965708,
+      "core_indices": [
+        9,
+        11,
+        13,
+        15,
+        17,
+        19,
+        1,
+        3,
+        5,
+        7
+      ],
+      "classes": [
+        {
+          "efficiency_class": 0,
+          "smt_count_per_core": 1,
+          "physical_cores": 6,
+          "logical_processors": 6
+        },
+        {
+          "efficiency_class": 1,
+          "smt_count_per_core": 2,
+          "physical_cores": 4,
+          "logical_processors": 8
+        }
+      ],
+      "mask_hex": "0xaaacccc",
+      "physical_cores": 10,
+      "logical_processors": 14
+    }
+  },
+  "actual_affinity_observation": "root binding receipts plus read-only child/process mask samples; missing proof UNKNOWN",
+  "exclusive_host_cpu_claim": false,
+  "ownership_schema": "routecache-owned-affinity-v2",
+  "supersedes_failed_campaign": "workspace/rc4030-perf\\affinity01",
+  "inherited_windows": 0,
+  "retry_policy": "all four windows are new; old successful A is retained but never inherited or paired",
+  "candidate_discovery": "PPID is discovery only; exact QueryLimited GetProcessTimes birth fences every parent edge",
+  "stale_candidate_policy": "exclude only exact creation FILETIME older than its verified current parent; do not traverse its old branch; record PID/PPID/time/reason",
+  "unknown_policy": "unknown birth/rights/identity fails closed; psutil float creation time is diagnostic only",
+  "failure_evidence": "capture failures logged before authorization, including root/candidate PID/PPID, parent birth, requested rights and Win32 cause"
+}

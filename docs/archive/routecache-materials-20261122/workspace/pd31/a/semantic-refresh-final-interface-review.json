@@ -1,0 +1,115 @@
+{
+  "schema": "graceful_refresh_final_interface_review_v1",
+  "created_utc": "2026-10-31T09:28:21.0114359Z",
+  "reviewer": "A",
+  "validation_performed_by": "main/window14",
+  "A_executed_go_or_http": false,
+  "window_close": {
+    "path": "workspace/pd31\\main\\window14-close.json",
+    "sha256": "4bfee48dc25758783cffdf7308a0de75769105029860b2be94cb3fe885d919d9"
+  },
+  "results": [
+    {
+      "group": "graceful-cache-tests-1",
+      "path": "workspace/pd31\\validation\\graceful-cache-tests-1\\result.json",
+      "sha256": "52a81f2c1080227a5dc478c694b1f5a1d9e451022765cde2d840c5910eb7f1f9",
+      "passed": true,
+      "actual_exit_code": 0,
+      "source_unchanged": true,
+      "first_failure": null
+    },
+    {
+      "group": "graceful-config-tests-1",
+      "path": "workspace/pd31\\validation\\graceful-config-tests-1\\result.json",
+      "sha256": "c811633e24225bec809daed4d86dfea77c4d0155f2714ffdd3e0f2e0c7ae8c01",
+      "passed": true,
+      "actual_exit_code": 0,
+      "source_unchanged": true,
+      "first_failure": null
+    },
+    {
+      "group": "graceful-cmd-compile-1",
+      "path": "workspace/pd31\\validation\\graceful-cmd-compile-1\\result.json",
+      "sha256": "85f5898fc3818cf6458b1646ec2924998dd04b170c4c7bfa22fdbde823e0e666",
+      "passed": true,
+      "actual_exit_code": 0,
+      "source_unchanged": true,
+      "first_failure": null
+    },
+    {
+      "group": "build-gateway-refresh-1",
+      "path": "workspace/pd31\\validation\\build-gateway-refresh-1\\result.json",
+      "sha256": "f4d92c01a6728af5951e5912f61d364c1c6b184be3b12afff16f783d79cf6c53",
+      "passed": true,
+      "actual_exit_code": 0,
+      "source_unchanged": true,
+      "first_failure": null
+    }
+  ],
+  "config_pass_top": 3,
+  "config_pass_sub": 10,
+  "cache_pass_top": 354,
+  "cache_pass_sub": 249,
+  "cache_failures": 0,
+  "source_hashes": [
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\config\\config.go",
+      "sha256": "695e1a081b8098c5ffec31a754a7e8eeb09b0e067c123bb85ef9f91ea00bfa61"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\config\\semantic_refresh_config_test.go",
+      "sha256": "1e82f9bece596fdd31571432abaf292f7b2d31889c6e5c65a2af4bc7b4792b07"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\cmd\\gateway\\main.go",
+      "sha256": "eb6bc5138bc40a945740ad2cbc7ec0ea9440f1b93f50c8f2fb0f9ce14720fc05"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_search_flight.go",
+      "sha256": "c7d0b97cb97d4c69fedca097c3ced0e4726072679c998ff58524932cafac6d24"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic.go",
+      "sha256": "2ea6db5aad08273c13d8cf3b90b06b15d7e7926a0e35619445700bf6bf500107"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\docs\\interfaces\\cache.md",
+      "sha256": "ac23246522afe928ea802eb1df83eba67fc38df3127337c92b92bebb4028174b"
+    }
+  ],
+  "interface_review": [
+    {
+      "fact": "Config default false; YAML maps same-name bool only when SemanticOptions constructed",
+      "evidence": "internal/config/config.go:1680; cmd/gateway/main.go:412; default/true config tests passed"
+    },
+    {
+      "fact": "Default-off profile refresh delegates existing force refresh; empty retired map is not allocated",
+      "evidence": "internal/cache/semantic_search_flight.go:193-205"
+    },
+    {
+      "fact": "Enabled normal refresh advances generation and moves registrations to retired without cancel; new joiners use new generation",
+      "evidence": "internal/cache/semantic_search_flight.go:89-90,193-208"
+    },
+    {
+      "fact": "Old generation results never published; waiters receive ErrRefresh and existing search loop retries with original started+budget deadline",
+      "evidence": "internal/cache/semantic_search_flight.go:128-139,151-166; internal/cache/semantic.go:1369-1387"
+    },
+    {
+      "fact": "Current plus retired registrations count toward existing capacity; retired saturation returns dependency busy rather than unregistered fallback",
+      "evidence": "internal/cache/semantic_search_flight.go:85-101"
+    },
+    {
+      "fact": "Last waiter departure and force invalidation cancel retired work; work completion removes retired registration",
+      "evidence": "internal/cache/semantic_search_flight.go:161,169-181,211-224"
+    }
+  ],
+  "limits": [
+    "Static interface and main-run unit/build verification only; no successful O effect or performance target inferred.",
+    "M16 observer classification/stop, scopes, TTL, score/margin and query budgets remain unchanged.",
+    "Actual PDO1 stays failed; next G/off/on groups independently measure optional candidate."
+  ],
+  "binary_from_window_close": {
+    "path": "workspace/pd31\\bin\\gateway-refresh.exe",
+    "sha256": "00466a48a44b7372bc229512528f40160050f89c155b409912aae4e41ca86f49"
+  }
+}

@@ -1,0 +1,248 @@
+{
+  "build": {
+    "gateway_sha256": "6ec8b3881c4b85ace02f6a71855894e6fe42c76b1d8e93dac5d8a5672078d1e0",
+    "profile_sha256": "840b656eb1d2e5a5b376dfd72bfc40bad046e9182562de08c86219ba5fa9ce38",
+    "embedding_sha256": "985a5f09aa614204089ae688d0417c69dfd503c40f753a56147c5b0522824877",
+    "git_head": "c4858c06f9aac3a03acd4326d6a4a4798a96408f",
+    "source": "routecache-prefill-burst-20261122/ch15-main working tree",
+    "target": "linux/amd64; CGO_ENABLED=0; -trimpath",
+    "dataset_archive_sha256": "7cdb1a7453c6c730a261374455f2eb0cb34d13d13686446efb2d9be0b1a69ba6",
+    "workload_sha256": {
+      "requests.jsonl": "01e33ef982a00d8fc6dcc81576fcfeb923bbea81f184f3049c7db8b4e09c7383",
+      "labels.jsonl": "e7d4790316b90c0773fb1d8b02265e6a3f859420862332a82e6d37f1e2e063ec",
+      "warmup.jsonl": "ee5f17dc5fdbf606fe48d635abc7f001ecd275bc64d1ee91ee1dca09240eaa67"
+    },
+    "timeout_settings": {
+      "first_chunk_timeout_ms": 15000,
+      "queue_max_wait_ms": 10000,
+      "rerank_min_rpc_budget_ms": 80
+    },
+    "routing_admission": {
+      "gateway_concurrency_limit": 512,
+      "max_concurrency_per_instance": 32,
+      "origin_max_num_seqs": 32,
+      "origin_replicas": 4,
+      "origin_model_context_tokens": 8192
+    }
+  },
+  "gpus_before": [
+    {
+      "index": 0,
+      "name": "NVIDIA GeForce RTX 4080 SUPER",
+      "total_mib": 32760,
+      "used_mib": 1,
+      "utilization": 0
+    },
+    {
+      "index": 1,
+      "name": "NVIDIA GeForce RTX 4080 SUPER",
+      "total_mib": 32760,
+      "used_mib": 1,
+      "utilization": 0
+    },
+    {
+      "index": 2,
+      "name": "NVIDIA GeForce RTX 4080 SUPER",
+      "total_mib": 32760,
+      "used_mib": 1,
+      "utilization": 0
+    },
+    {
+      "index": 3,
+      "name": "NVIDIA GeForce RTX 4080 SUPER",
+      "total_mib": 32760,
+      "used_mib": 1,
+      "utilization": 0
+    }
+  ],
+  "aiperf_version": "0.13.0",
+  "model": {
+    "name": "DeepSeek Coder 33B Instruct",
+    "local_path": "local-input/deepseek-coder-33b-instruct-gptq",
+    "repo": "TheBloke/deepseek-coder-33B-instruct-GPTQ",
+    "repo_revision": "08372729d98dfc248f9531a412fe69e14e607027",
+    "quantization": {
+      "bits": 4,
+      "group_size": -1,
+      "damp_percent": 0.1,
+      "desc_act": true,
+      "sym": true,
+      "true_sequential": true,
+      "model_name_or_path": null,
+      "model_file_base_name": "model",
+      "quant_method": "gptq"
+    },
+    "architecture": [
+      "LlamaForCausalLM"
+    ],
+    "weight_bytes": 17399444712,
+    "weight_sha256": "e00c3c6cab74a1d6fe9a267b47a75c58c6328a4b601700ad2243a27e77abc099",
+    "eos_token_id": 32021,
+    "chat_template_sha256": "8ba1ca9a4c606d3f324a0c800a5004ae2e08eea7e917e1cb04c6b38fb5feebfc",
+    "tokenizer_sha256": "ef48ebdc8546c2d8092349d321f1d162de804a1c8900df2b615c7dc8b02ce141"
+  },
+  "topology": {
+    "replicas": 4,
+    "tensor_parallel_size": 1,
+    "max_model_len": 8192,
+    "max_num_seqs": 32,
+    "max_num_batched_tokens": 2048,
+    "gpu_memory_utilization": 0.85,
+    "dtype": "float16",
+    "served_model_name": "routecache-bench",
+    "boot_attempt": 1
+  },
+  "model_config_sha256": "9e1a60c2b22b0c22d7e5777eac3a6b7c21dd4ea4fbbcb6f589179db2eff4bde4",
+  "model_shards": {
+    "model.safetensors": 17399444712
+  },
+  "origins_ready": true,
+  "kv_capacity_tokens": [
+    42208,
+    42208,
+    42208,
+    42208
+  ],
+  "running_topology": {
+    "origins": [
+      53835,
+      51679,
+      44511,
+      48839
+    ],
+    "redis": 48603,
+    "embedding": 56239,
+    "reranker": 58243,
+    "gateway": 60671,
+    "kv_capacity": 42208,
+    "models": [
+      {
+        "object": "list",
+        "data": [
+          {
+            "id": "routecache-bench",
+            "object": "model",
+            "created": 1795336094,
+            "owned_by": "vllm",
+            "root": "local-input/deepseek-coder-33b-instruct-gptq",
+            "parent": null,
+            "max_model_len": 8192,
+            "permission": [
+              {
+                "id": "modelperm-b8ed95e37293d907",
+                "object": "model_permission",
+                "created": 1795336094,
+                "allow_create_engine": false,
+                "allow_sampling": true,
+                "allow_logprobs": true,
+                "allow_search_indices": false,
+                "allow_view": true,
+                "allow_fine_tuning": false,
+                "organization": "*",
+                "group": null,
+                "is_blocking": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "object": "list",
+        "data": [
+          {
+            "id": "routecache-bench",
+            "object": "model",
+            "created": 1795336099,
+            "owned_by": "vllm",
+            "root": "local-input/deepseek-coder-33b-instruct-gptq",
+            "parent": null,
+            "max_model_len": 8192,
+            "permission": [
+              {
+                "id": "modelperm-97f11e233ac19199",
+                "object": "model_permission",
+                "created": 1795336099,
+                "allow_create_engine": false,
+                "allow_sampling": true,
+                "allow_logprobs": true,
+                "allow_search_indices": false,
+                "allow_view": true,
+                "allow_fine_tuning": false,
+                "organization": "*",
+                "group": null,
+                "is_blocking": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "object": "list",
+        "data": [
+          {
+            "id": "routecache-bench",
+            "object": "model",
+            "created": 1795336095,
+            "owned_by": "vllm",
+            "root": "local-input/deepseek-coder-33b-instruct-gptq",
+            "parent": null,
+            "max_model_len": 8192,
+            "permission": [
+              {
+                "id": "modelperm-9d94cbeda4b51cb1",
+                "object": "model_permission",
+                "created": 1795336095,
+                "allow_create_engine": false,
+                "allow_sampling": true,
+                "allow_logprobs": true,
+                "allow_search_indices": false,
+                "allow_view": true,
+                "allow_fine_tuning": false,
+                "organization": "*",
+                "group": null,
+                "is_blocking": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "object": "list",
+        "data": [
+          {
+            "id": "routecache-bench",
+            "object": "model",
+            "created": 1795336101,
+            "owned_by": "vllm",
+            "root": "local-input/deepseek-coder-33b-instruct-gptq",
+            "parent": null,
+            "max_model_len": 8192,
+            "permission": [
+              {
+                "id": "modelperm-9153ff4885893143",
+                "object": "model_permission",
+                "created": 1795336101,
+                "allow_create_engine": false,
+                "allow_sampling": true,
+                "allow_logprobs": true,
+                "allow_search_indices": false,
+                "allow_view": true,
+                "allow_fine_tuning": false,
+                "organization": "*",
+                "group": null,
+                "is_blocking": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "backends_kv_capacity_tokens": [
+      42208,
+      42208,
+      42208,
+      42208
+    ],
+    "alias": "routecache-bench"
+  }
+}

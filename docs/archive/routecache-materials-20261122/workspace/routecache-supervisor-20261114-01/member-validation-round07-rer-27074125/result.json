@@ -1,0 +1,289 @@
+{
+  "status": "READ_ONLY_COMPATIBILITY_SUPPLEMENT_COMPLETE_NO_CC_CHANGE_NO_TEST_RUN",
+  "authorization": "REDACTED",
+  "original_audit_window": "Already RETURNED; original 224.86s receipt unchanged; no Go/race/services window reopened",
+  "original_audit_sha256": "039e870a942f4cf8ad19ba6268b6f23e158eac6acb77805833e6359a2552acb1",
+  "actual_CC": "local-input/gcc.exe",
+  "actual_CC_sha256": "c5f0953f7a71ddcdf0852e1e44a43cef9b8fe121beba4d4202bfe6d405de47c0",
+  "official_query_output": "local-input/libsynchronization.a\n",
+  "official_query_resolves_library": true,
+  "resolved_library": "local-input/libsynchronization.a",
+  "header": "local-input/_mingw_mac.h",
+  "header_sha256": "171f241fc7c87b7b0a9c8bbcd97886ccb8124c588eb1e10176e80f78bd11653a",
+  "runtime_header_macros": {
+    "MAJOR": "6",
+    "MINOR": "0",
+    "BUGFIX": "0",
+    "STATE": "\"alpha\""
+  },
+  "official_requirement": {
+    "url": "https://go.dev/doc/articles/race_detector#Requirements",
+    "checked_date": "2026-11-14",
+    "Windows_Go1_21_and_later": "C compiler incorporating mingw-w64 runtime libraries version8 or later",
+    "official_query": "--print-file-name libsynchronization.a",
+    "no_verbatim_quote": true
+  },
+  "import_libraries": [
+    {
+      "path": "local-input/libsynchronization.a",
+      "sha256": "97ef4c43b5076a48880df2f6fd290ab605195ca504a7810c2554e511b03552ea",
+      "relevant_symbol_lines": [
+        "local-input/libsynchronization.a:dspes00044.o:0000000000000000 I __imp_WaitOnAddress",
+        "local-input/libsynchronization.a:dspes00044.o:0000000000000000 T WaitOnAddress",
+        "local-input/libsynchronization.a:dspes00046.o:0000000000000000 I __imp_WakeByAddressAll",
+        "local-input/libsynchronization.a:dspes00046.o:0000000000000000 T WakeByAddressAll",
+        "local-input/libsynchronization.a:dspes00047.o:0000000000000000 I __imp_WakeByAddressSingle",
+        "local-input/libsynchronization.a:dspes00047.o:0000000000000000 T WakeByAddressSingle"
+      ]
+    },
+    {
+      "path": "local-input/libkernel32.a",
+      "sha256": "1fda6938958a80eff4e681421de9c3aa2c949f1c4d9124d846c598b8fd40110f",
+      "relevant_symbol_lines": [
+        "local-input/libkernel32.a:dqifs01464.o:0000000000000000 I __imp_WakeByAddressSingle",
+        "local-input/libkernel32.a:dqifs01464.o:0000000000000000 T WakeByAddressSingle",
+        "local-input/libkernel32.a:dqifs01463.o:0000000000000000 I __imp_WakeByAddressAll",
+        "local-input/libkernel32.a:dqifs01463.o:0000000000000000 T WakeByAddressAll",
+        "local-input/libkernel32.a:dqifs01461.o:0000000000000000 I __imp_WaitOnAddress",
+        "local-input/libkernel32.a:dqifs01461.o:0000000000000000 T WaitOnAddress"
+      ]
+    }
+  ],
+  "synchronization_import_descriptor": "api-ms-win-core-synch-l1-2-0.dll, from actual .idata$7 objdump",
+  "bounded_compiler_lookup": {
+    "PATH_directory_count": 68,
+    "PATH_compilers": [
+      {
+        "path": "local-input/gcc.exe",
+        "sha256": "c5f0953f7a71ddcdf0852e1e44a43cef9b8fe121beba4d4202bfe6d405de47c0"
+      }
+    ],
+    "known_path_checks": [
+      {
+        "path": "local-input/gcc.exe",
+        "exists": false
+      },
+      {
+        "path": "local-input/clang.exe",
+        "exists": false
+      },
+      {
+        "path": "local-input/gcc.exe",
+        "exists": false
+      },
+      {
+        "path": "local-input/clang.exe",
+        "exists": false
+      },
+      {
+        "path": "local-input/gcc.exe",
+        "exists": false
+      },
+      {
+        "path": "local-input/clang.exe",
+        "exists": false
+      },
+      {
+        "path": "local-input/gcc.exe",
+        "exists": false
+      },
+      {
+        "path": "local-input/clang.exe",
+        "exists": false
+      },
+      {
+        "path": "local-input/gcc.exe",
+        "exists": false
+      },
+      {
+        "path": "local-input/clang.exe",
+        "exists": false
+      },
+      {
+        "path": "local-input/Program Files\\LLVM\\bin\\gcc.exe",
+        "exists": false
+      },
+      {
+        "path": "local-input/Program Files\\LLVM\\bin\\clang.exe",
+        "exists": false
+      }
+    ],
+    "inaccessible_invalid_PATH_items": [
+      {
+        "path": "local-input/gcc.exe",
+        "error": "[WinError 1920] 系统无法访问此文件。: 'local-input/gcc.exe'"
+      },
+      {
+        "path": "local-input/clang.exe",
+        "error": "[WinError 1920] 系统无法访问此文件。: 'local-input/clang.exe'"
+      }
+    ],
+    "whole_system_scan": false
+  },
+  "conclusion": "Actual CC finds libsynchronization.a, but installed runtime header reports6.0.0 alpha. Do not equate full-path heuristic with a demonstrated >=8 complete runtime. Prior race PE imports three synchronization symbols from kernel32, whose actual system exports lack them. No replacement compatible compiler was found in the checked PATH/known locations; no CC change/relink/race execution performed.",
+  "qualification": "Race result remains UNKNOWN. Exact original loader event was not captured; import/header/library facts are concrete, full causal package provenance not asserted.",
+  "next_environment_gap": "An approved existing Windows amd64 compiler/runtime set demonstrated mingw-w64>=8 and valid synchronization import resolution, before any separate CC-change/race authorization; none installed or downloaded by this work",
+  "steps": [
+    {
+      "name": "actual-CC-libsynchronization",
+      "argv": [
+        "local-input/gcc.exe",
+        "--print-file-name",
+        "libsynchronization.a"
+      ],
+      "exit_code": 0,
+      "closure": {
+        "pid": 72052,
+        "creation_filetime": 134391337042443619,
+        "exit_code": 0,
+        "forced": false,
+        "job_before": {
+          "total_processes": 2,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 0.015625,
+          "cpu_kernel_seconds": 0.015625,
+          "peak_private_memory_bytes": 2203648
+        },
+        "job_after": {
+          "total_processes": 2,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 0.015625,
+          "cpu_kernel_seconds": 0.015625,
+          "peak_private_memory_bytes": 2203648
+        },
+        "limits": {
+          "cores": 2,
+          "affinity": 3,
+          "job_private_memory_limit": 2147483648,
+          "suspended_before_assignment": true
+        }
+      },
+      "log": "workspace/routecache-supervisor-20261114-01\\member-validation\\round07-rerank-observation\\race-startup-audit\\runtime-compatibility-supplement\\actual-CC-libsynchronization.log",
+      "log_sha256": "74907a7232639cd46e087cd7c25ba5cdc4286e2e097098f112b70fa1efba6192"
+    },
+    {
+      "name": "nm-libsynchronization.a",
+      "argv": [
+        "local-input/nm.exe",
+        "-A",
+        "local-input/libsynchronization.a"
+      ],
+      "exit_code": 0,
+      "closure": {
+        "pid": 73240,
+        "creation_filetime": 134391337043416400,
+        "exit_code": 0,
+        "forced": false,
+        "job_before": {
+          "total_processes": 2,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 0.015625,
+          "cpu_kernel_seconds": 0.015625,
+          "peak_private_memory_bytes": 2379776
+        },
+        "job_after": {
+          "total_processes": 2,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 0.015625,
+          "cpu_kernel_seconds": 0.015625,
+          "peak_private_memory_bytes": 2379776
+        },
+        "limits": {
+          "cores": 2,
+          "affinity": 3,
+          "job_private_memory_limit": 2147483648,
+          "suspended_before_assignment": true
+        }
+      },
+      "log": "workspace/routecache-supervisor-20261114-01\\member-validation\\round07-rerank-observation\\race-startup-audit\\runtime-compatibility-supplement\\nm-libsynchronization.a.log",
+      "log_sha256": "41a894c06159eebcadb020d849225f27d0b5de13d03a5564f63c0d10ebcfbc02"
+    },
+    {
+      "name": "nm-libkernel32.a",
+      "argv": [
+        "local-input/nm.exe",
+        "-A",
+        "local-input/libkernel32.a"
+      ],
+      "exit_code": 0,
+      "closure": {
+        "pid": 55720,
+        "creation_filetime": 134391337044448756,
+        "exit_code": 0,
+        "forced": false,
+        "job_before": {
+          "total_processes": 2,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 0.03125,
+          "cpu_kernel_seconds": 0.046875,
+          "peak_private_memory_bytes": 2646016
+        },
+        "job_after": {
+          "total_processes": 2,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 0.03125,
+          "cpu_kernel_seconds": 0.046875,
+          "peak_private_memory_bytes": 2646016
+        },
+        "limits": {
+          "cores": 2,
+          "affinity": 3,
+          "job_private_memory_limit": 2147483648,
+          "suspended_before_assignment": true
+        }
+      },
+      "log": "workspace/routecache-supervisor-20261114-01\\member-validation\\round07-rerank-observation\\race-startup-audit\\runtime-compatibility-supplement\\nm-libkernel32.a.log",
+      "log_sha256": "c6e45dc17c202f94ce2a562ff58cc4bd0ad4a144cbcd8e5d8889b31951b19866"
+    },
+    {
+      "name": "objdump-synchronization-idata7",
+      "argv": [
+        "local-input/objdump.exe",
+        "-s",
+        "-j",
+        ".idata$7",
+        "local-input/libsynchronization.a"
+      ],
+      "exit_code": 0,
+      "closure": {
+        "pid": 50136,
+        "creation_filetime": 134391337046290383,
+        "exit_code": 0,
+        "forced": false,
+        "job_before": {
+          "total_processes": 2,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 0.015625,
+          "cpu_kernel_seconds": 0.0,
+          "peak_private_memory_bytes": 2334720
+        },
+        "job_after": {
+          "total_processes": 2,
+          "active_processes": 0,
+          "terminated_processes": 0,
+          "cpu_user_seconds": 0.015625,
+          "cpu_kernel_seconds": 0.0,
+          "peak_private_memory_bytes": 2334720
+        },
+        "limits": {
+          "cores": 2,
+          "affinity": 3,
+          "job_private_memory_limit": 2147483648,
+          "suspended_before_assignment": true
+        }
+      },
+      "log": "workspace/routecache-supervisor-20261114-01\\member-validation\\round07-rerank-observation\\race-startup-audit\\runtime-compatibility-supplement\\objdump-synchronization-idata7.log",
+      "log_sha256": "3f80008d8050e29cec88f0709f9e6e117c7db251b2808d0a7abf3b642040be66"
+    }
+  ],
+  "no_remaining_owned_jobs": true,
+  "elapsed_seconds": 0.5160000000032596,
+  "Go_tests_services_HTTP_C32": "NOT_RUN"
+}

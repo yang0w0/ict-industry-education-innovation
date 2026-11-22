@@ -1,0 +1,272 @@
+{
+  "schema": "goal_completion_audit_v2",
+  "created_unix_ns": 1793532344174394200,
+  "created_utc": "2026-11-01T11:25:44.174394+00:00",
+  "created_local_asia_shanghai": "2026-11-01T19:25:44.174394+08:00",
+  "clock_source": "one real Python time.time_ns() instant converted to UTC and Asia/Shanghai; no historical clock backfilled",
+  "supersedes": {
+    "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/goal-completion-audit-v1.json",
+    "sha256": "af38c1340b2fbfc6360cd7753f2a89ed6f95243009e71b156a0e7f21dc3b84ad",
+    "reason": "v1 created_local and created_unix_ns were mutually inconsistent by 6000 s; v1 is retained unchanged"
+  },
+  "time_correction": {
+    "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/time-metadata-correction-v1.json",
+    "sha256": "306f21ccea284b3d3a4beea313507a55cbf36c6e54f9395437a1a29018a4fa49"
+  },
+  "objective_restated": [
+    "Within the original frozen matrix, time, candidate and resource limits",
+    "verify the same candidate achieves TTFT P99 reduction >= 50 percent under every mandatory non-extremely-low load condition",
+    "and Mock work-unit NEW-window P99 improvement >= 30 percent",
+    "and passes correctness, source, capacity, resource and lifecycle engineering checks"
+  ],
+  "verdict": "NOT_ACHIEVED_BLOCKED_STRUCTURAL",
+  "completion_claimed": false,
+  "checklist": [
+    {
+      "id": "C1",
+      "requirement": "within frozen matrix/time/candidate/resource limits",
+      "status": "PASS",
+      "evidence": [
+        "a/finite-matrix.json sha256 97b14b77d3616ea0080b4cd8e3bd3dcddd804f32c199937e02a2e70ab12d58ae",
+        "main/finite-policy.json sha256 77ffd297dc9ea115c559f2b958a05ddd385c816a72d7820bb35d61b9c59c2ff4",
+        "load-time charge 4450/86400 seconds; deadline 2026-11-11T09:59:26+08:00 not reached"
+      ]
+    },
+    {
+      "id": "C2",
+      "requirement": "same candidate paired D/O",
+      "status": "PASS",
+      "evidence": [
+        "l3-low D and O plans bind candidate sha256 39399ed8a187e832ba02370590f1d4d2df7873ac7632bf5a5447cc269f82d033",
+        "cov-05 D and O use candidate-1, seed 2026110101, the same frozen input manifest 3bb085055c5936c0b10b21d49b789ec20d2f55d80a26e5852c0c94f05af75633 and the same 24 RPS/60 s all-miss window",
+        "pair artifact sha256 3dcf12ba20db822da4a6042a26f1a330a576d7d20cdde7222d2f8a58612fa940"
+      ]
+    },
+    {
+      "id": "C3",
+      "requirement": "TTFT P99 reduction >= 50 percent in every mandatory non-extremely-low condition",
+      "status": "FAIL",
+      "evidence": [
+        "l3-low formal round retained: D P99 282.7978 ms, O P99 311.4907 ms, improvement -10.146 percent; threshold 141.3989 ms; 674 O rows above it",
+        "frozen rule: strictly below 1.6 RPS is extremely low; 8/5 is the lowest mandatory point",
+        "rounds 2-3 canceled by formal_sequential_stop; not retried",
+        "cov-05 O TTFT P99 2236.5311 ms against a 590.8848 ms requirement; 275 formal 503 queue rejections; coverage 80.9 percent"
+      ]
+    },
+    {
+      "id": "C3a",
+      "requirement": "candidate-side headroom in the failing novel population",
+      "status": "FAIL_UNATTAINABLE",
+      "evidence": [
+        "corrected timing v2 sha256 a19a86da995349313acbe1506fca529af380fc202b972d9dfbc9d63d65dcfba7",
+        "v1 summed a pre-origin dispatch lag with cumulative client columns and omitted gateway pre-dispatch; trace 77 gateway L3 query is 55 ms and gateway_dispatch_started is 55.122 ms, not under 1 ms",
+        "conditional bound v2 sha256 7d47018a0857098d3abd94ccde649ff1c6b0dc9aae11041e91bd41ac094f643d: for the frozen one-message input, prefix key is empty so the 0.25 hit factor cannot apply; prefill floor 120 ms + 8 work units x 8 ms = 184 ms > 141.3989 ms",
+        "observed Mock first content min 185.92 ms and client min 186.5461 ms corroborate; they are not used as the universal bound"
+      ]
+    },
+    {
+      "id": "C4",
+      "requirement": "Mock work-unit NEW-window P99 improvement >= 30 percent",
+      "status": "PARTIAL",
+      "evidence": [
+        "l3-low executed scene: +31.566 percent",
+        "cov-05 executed scene: D 29.5070 ms/workunit vs O 13.4628 ms/workunit = +54.374 percent, but coverage 0.809, 275 formal failures and an invalid evidence window",
+        "not established across all mandatory conditions; this metric is Mock work units, not real model tokens or TPOT"
+      ]
+    },
+    {
+      "id": "C5",
+      "requirement": "correctness/source/capacity/resource/lifecycle engineering checks",
+      "status": "MIXED",
+      "evidence": [
+        "static engineering review PASS; scope limited to static review",
+        "cov-05 O model was installed as the exact reviewed object, independently reviewed at its installed bytes and signed with the existing C Ed25519 credential matching the frozen anchor",
+        "the executed cov-05 O window nevertheless failed: experiment_valid false; 275 formal 503 gateway-queue rejections; 8 MiB per-decoded-entity gate bound at native capture; source-ledger missing after abort; runtime resources_valid false",
+        "audit reports frozen source identity drift, but the only two differing files are exactly the declared controller-identity overrides; extreme_load_audit.py:571 does not apply the override, so this is an audit-tool limitation, not a real source change",
+        "actual all-NEW store growth falsified the 0.8/s central estimate: segment version 1240 and 1233 complete successes imply about 20.55 stores/s, 25.7x the assumption; the 8 MiB gate correctly refused"
+      ]
+    },
+    {
+      "id": "C6",
+      "requirement": "do not lower or bypass gates",
+      "status": "PASS",
+      "evidence": [
+        "8 MiB per-decoded-entity gate unchanged at 8388608",
+        "TTFT threshold unchanged at 141.3989 ms; no retry; failed cov-05 O run retained",
+        "no header, seed, duration, arm or input modified to obtain a pass"
+      ]
+    },
+    {
+      "id": "C7",
+      "requirement": "budget and deadline",
+      "status": "PASS_WITHIN",
+      "evidence": [
+        "4450 of 86400 pure-load seconds charged; 0 diagnostic seconds used",
+        "deadline 2026-11-11T09:59:26+08:00; 1 complete candidate of 3",
+        "the consumed cov-05 O identity is not reusable; no new qualification after stop"
+      ]
+    }
+  ],
+  "decisive_finding": "The mandatory 1.6 RPS scene remains impossible for any candidate that preserves the frozen Mock and output composition: the earliest first content is at least 120 ms prefill + 8 x 8 ms decode = 184 ms, above 141.3989 ms, even with zero gateway time. The executed cov-05 O window does not overturn this: it failed capacity (275/1440 formal 503) and then the 8 MiB decoded-entity gate at native capture, with an invalid evidence window. The goal is not achieved.",
+  "executed_window_summary": {
+    "window": "f1-l1-cov-05-r1-o",
+    "window_executed": true,
+    "evidence_valid": false,
+    "capacity_pass": false,
+    "performance_pass": false,
+    "overall_goal_pass": false,
+    "formal_planned": 1440,
+    "formal_success": 1165,
+    "formal_failed": 275,
+    "undispatched": 0,
+    "resource_gate": {
+      "reason": "native_capture_reader_failed",
+      "detail": "decoded native entity exceeds bound",
+      "limit_bytes": 8388608,
+      "limit_raised": false,
+      "qdrant_segment_version": 1240,
+      "qdrant_segment_path": "workspace/extreme-load-20261101-084255-7e42/batches/f1-l1-cov-05-r1-o/run/runtime/qdrant-storage/collections/extreme_f1_l1_cov_05_r1_o/0/segments/3fc78e08-61cf-4ac6-92d4-f16bbca37610/segment.json",
+      "qdrant_segment_sha256": "cf96daebf9ebc1b1a15c0360f2c6556042487423803e0f621f4ca2cd5a932a55",
+      "per_point_decoded_mean_bytes": 6993.4538498283855,
+      "bytes_at_1200_points": 8392144.619794063,
+      "bytes_at_segment_version": 8671882.773787199,
+      "threshold_points": 1200,
+      "interpretation": "the per-entity gate binds once the scroll response covers about 1200 points; the final segment version 1240 is compatible with roughly 1233 stored successes, so the decoded scroll entity exceeds 8 MiB",
+      "not_a_direct_point_count": "segment version is an operation counter, not an exact point count; it is strong corroboration, not a measurement"
+    },
+    "audit_limitation": "known audit-tool gap for controller-supplement runs; not a real source change and not repaired by rerunning"
+  },
+  "excluded_paths": [
+    "retrying or reseeding l3-low: prohibited; failed round retained",
+    "rerunning cov-05 O: execution identity consumed; no retry to pass",
+    "raising the 8 MiB gate, lowering thresholds or adding a synthetic early body: prohibited",
+    "treating the audit controller-override false drift as a real source change: prohibited"
+  ],
+  "minimum_external_inputs": [
+    "root decision on the exact-1.6 (8/5) endpoint/target semantics, or explicit acceptance that the frozen-matrix TTFT target is unattainable",
+    "if any future all-NEW resource window is wanted: a new model must bind the actual store-rate mechanism, and a new exact window must be separately admitted and signed; this round authorizes none"
+  ],
+  "files_written_this_round_sha256": {
+    "audit_v1": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/goal-completion-audit-v1.json",
+      "sha256": "af38c1340b2fbfc6360cd7753f2a89ed6f95243009e71b156a0e7f21dc3b84ad",
+      "bytes": 6284
+    },
+    "checkpoint_v7": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/checkpoint-20261101-v7.json",
+      "sha256": "5e9fc334db47f1b3661a10dc0d62f5e13c2e89c0d17bbe141518c112271b566b",
+      "bytes": 3451
+    },
+    "time_correction": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/time-metadata-correction-v1.json",
+      "sha256": "306f21ccea284b3d3a4beea313507a55cbf36c6e54f9395437a1a29018a4fa49",
+      "bytes": 3571
+    },
+    "timing_v2_json": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/a-l3low-novel-tail-v2.json",
+      "sha256": "a19a86da995349313acbe1506fca529af380fc202b972d9dfbc9d63d65dcfba7",
+      "bytes": 35286
+    },
+    "timing_v2_py": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/a-l3low-novel-tail-v2.py",
+      "sha256": "3376521c73c85b2b19bf0d9d2aff2aaafcb062e1af7a0637d21e0ede500d3eec",
+      "bytes": 30652
+    },
+    "timing_v2_test": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/test_a_l3low_novel_tail_v2.py",
+      "sha256": "ee317e6505232763b00e1da01c5d0b7cad8d497189ae7007270b28fb966f435f",
+      "bytes": 6088
+    },
+    "unreachability_json": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/a-l3low-conditional-unreachability-v2.json",
+      "sha256": "7d47018a0857098d3abd94ccde649ff1c6b0dc9aae11041e91bd41ac094f643d",
+      "bytes": 8484
+    },
+    "unreachability_py": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/a-l3low-conditional-unreachability-v2.py",
+      "sha256": "7afd71c39ee91663ffec39f46eef1fa17d597034c93d4d9ad7e451537366bd8f",
+      "bytes": 15005
+    },
+    "pair": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/d-o-cov05-pair-v1.json",
+      "sha256": "3dcf12ba20db822da4a6042a26f1a330a576d7d20cdde7222d2f8a58612fa940",
+      "bytes": 4389
+    },
+    "closure": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/b-cov05-o-run-closure-v1.json",
+      "sha256": "aee17109283d2312926accb3938440b601027656759ee820eb86e152b9532d7c",
+      "bytes": 8990
+    },
+    "install_receipt": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/b-cov05-o-model-install-v1.json",
+      "sha256": "d5e5e65eda1e48e6492884aa57967ca5474849d72253801eed00d7df42c6b562",
+      "bytes": 2111
+    },
+    "review_receipt": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/c-cov05-o-installed-review-receipt-v1.json",
+      "sha256": "4572532943b3c6c522deec11bc79826ca4ebf8f4ff9525ae49bb2322deb3b63b",
+      "bytes": 741
+    },
+    "signing_receipt": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/c-cov05-o-signing-receipt-v1.json",
+      "sha256": "754b0942870748ac59017f8e3684ae711f01174c2bf906ac679556cf4414aa7c",
+      "bytes": 2323
+    },
+    "ownership_install": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/ownership-cov05-o-install-v1.json",
+      "sha256": "ae39317145340100a6531e1b3ab942ce3717243ca1402247bd56fc733ed575d9",
+      "bytes": 2402
+    },
+    "installed_model": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/main/growth-budget-v2-f1-l1-cov-05-r1-o.json",
+      "sha256": "1050261b481000ff62e3cea531e09564c90aada0d91ad48ab2528300befcb38a",
+      "bytes": 1100
+    },
+    "installed_review": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/c/growth-budget-review-v2-f1-l1-cov-05-r1-o.json",
+      "sha256": "a8f987ab78ba27aa7d3ded2e0852bb3d781cb39b16e886b71d0f9449342942ec",
+      "bytes": 5205
+    },
+    "approval": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/c/controller-approval-v1-f1-l1-cov-05-r1-o.json",
+      "sha256": "11d53554ad59e7f00d1e355421700eef119e49118233d1ea7effbb2522faa9e9",
+      "bytes": 896
+    },
+    "independent_review": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/batches/f1-l1-cov-05-r1-o/independent-review.json",
+      "sha256": "88b95b134867ad30dc9c351a22c61b6eb3c3ad09e7123f8c194b0392df154877",
+      "bytes": 22526
+    },
+    "runner_result": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/batches/f1-l1-cov-05-r1-o/run/formal/runner-result.json",
+      "sha256": "46f7492bb3b7f6ca582647f50ff6da17921fd54b43d7f4d85d00ea2994f5f1a3",
+      "bytes": 2272
+    },
+    "runtime_receipt": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/batches/f1-l1-cov-05-r1-o/run/runtime-receipt.json",
+      "sha256": "38f83d43216aca4a8820d2830884e6115809192b2524ffb68ad9c5faad972611",
+      "bytes": 95458
+    },
+    "d_requests": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/batches/f1-l1-cov-05-r1-d/run/formal/requests.csv",
+      "sha256": "2246dd2810d1edea5024385f018797fb9832ab55b69e114139bd19c1e8b6fcb2",
+      "bytes": 948145
+    },
+    "o_requests": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/batches/f1-l1-cov-05-r1-o/run/formal/requests.csv",
+      "sha256": "1475cf815f84002bd808918437ea100802c8ed042b3e1b4caff174bd9386b204",
+      "bytes": 997713
+    },
+    "qdrant_segment": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/batches/f1-l1-cov-05-r1-o/run/runtime/qdrant-storage/collections/extreme_f1_l1_cov_05_r1_o/0/segments/3fc78e08-61cf-4ac6-92d4-f16bbca37610/segment.json",
+      "sha256": "cf96daebf9ebc1b1a15c0360f2c6556042487423803e0f621f4ca2cd5a932a55",
+      "bytes": 240
+    }
+  },
+  "non_claims": [
+    "does not claim real-model or real-hardware performance",
+    "does not claim the objective passed on any subset",
+    "does not authorize workload",
+    "descriptive of the frozen Mock/newest population only"
+  ]
+}

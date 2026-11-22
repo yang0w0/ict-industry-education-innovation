@@ -1,0 +1,309 @@
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -121,6 +121,8 @@
+ 	Diagnostic *SemanticTrace
+ 	// Observer opts into bounded scalar diagnostics without enabling text traces.
+ 	Observer *SemanticObserver
++	// Progress optionally publishes the actual local plan before stage 2 begins.
++	Progress *SemanticLookupProgress
+ 	prepared *semanticPreparedDialogue
+ }
+
+@@ -1218,6 +1220,7 @@
+
+ 	// ---- 第一阶段：纯本地候选规划（本段内不得有任何网络调用）----
+ 	plan := s.index.plan(q)
++	in.Progress.publish(plan)
+ 	s.observeStage1(plan.Elapsed)
+ 	stage1Status := "executed"
+ 	if !s.opts.Stage1.stage1Enabled() {
+--- a/internal/cache/semantic_lookup_progress.go
++++ b/internal/cache/semantic_lookup_progress.go
+@@ -0,0 +1,58 @@
++package cache
++
++import "sync"
++
++type SemanticStage1Verdict string
++
++const (
++	SemanticStage1Candidates   SemanticStage1Verdict = "candidates"
++	SemanticStage1DefiniteMiss SemanticStage1Verdict = "definite_miss"
++	SemanticStage1Escalate     SemanticStage1Verdict = "escalate"
++)
++
++// SemanticStage1Decision reports planning, never authorization to replay an answer.
++type SemanticStage1Decision struct {
++	Verdict        SemanticStage1Verdict
++	Reason         string
++	CandidateCount int
++}
++
++// SemanticLookupProgress belongs to one lookup and must not be copied or reused.
++// Early returns before planning publish nothing; callers must also await lookup
++// completion or their context. A decision is not the lookup's final result.
++type SemanticLookupProgress struct {
++	once   sync.Once
++	stage1 chan SemanticStage1Decision
++}
++
++func NewSemanticLookupProgress() *SemanticLookupProgress {
++	return &SemanticLookupProgress{stage1: make(chan SemanticStage1Decision, 1)}
++}
++
++// Stage1 returns at most one actual local plan. The channel is never closed.
++// A nil receiver or a zero value disables progress, just like a nil input field.
++func (p *SemanticLookupProgress) Stage1() <-chan SemanticStage1Decision {
++	if p == nil {
++		return nil
++	}
++	return p.stage1
++}
++
++func (p *SemanticLookupProgress) publish(plan stage1Plan) {
++	if p == nil || p.stage1 == nil {
++		return
++	}
++	p.once.Do(func() {
++		verdict := SemanticStage1Escalate
++		switch plan.Verdict {
++		case stage1Candidates:
++			verdict = SemanticStage1Candidates
++		case stage1DefiniteMiss:
++			verdict = SemanticStage1DefiniteMiss
++		}
++		select {
++		case p.stage1 <- SemanticStage1Decision{Verdict: verdict, Reason: plan.Reason, CandidateCount: len(plan.CandidateIDs)}:
++		default:
++		}
++	})
++}
+--- a/internal/cache/semantic_lookup_progress_test.go
++++ b/internal/cache/semantic_lookup_progress_test.go
+@@ -0,0 +1,207 @@
++package cache
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"sync"
++	"testing"
++	"time"
++)
++
++func TestSemanticLookupProgressActualPlans(t *testing.T) {
++	for _, tc := range []struct {
++		name, tenant, question, reason string
++		seed, disable, hit, network    bool
++		verdict                        SemanticStage1Verdict
++	}{
++		{name: "candidates", tenant: "tenant-a", question: "退款金额上限是 100 元吗？", seed: true, hit: true, network: true, verdict: SemanticStage1Candidates},
++		{name: "definite_miss", tenant: "tenant-b", question: "退款金额上限是 100 元吗？", seed: true, verdict: SemanticStage1DefiniteMiss, reason: "no_fence_entries"},
++		{name: "cold", tenant: "tenant-a", question: "退款金额上限是 100 元吗？", network: true, verdict: SemanticStage1Escalate, reason: "index_cold"},
++		{name: "disabled", tenant: "tenant-a", question: "退款金额上限是 100 元吗？", seed: true, disable: true, hit: true, network: true, verdict: SemanticStage1Escalate, reason: "stage1_disabled"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			svc := newStage1CountingService(t)
++			defer svc.Close()
++			store := newStage1FakeStore()
++			o := newStage1TestCache(t, svc, store, func(opts *SemanticOptions) {
++				if tc.disable {
++					disabled := false
++					opts.Stage1.Enabled = &disabled
++				}
++			})
++			if tc.seed {
++				stage1Seed(t, o, "退款金额上限是 100 元吗？", "answer-100")
++			}
++			in := stage1TestInput(tc.tenant, tc.question)
++			in.Progress = NewSemanticLookupProgress()
++			// No receiver runs during lookup: the optional notification cannot
++			// become a new dependency or change the final cache decision.
++			got := o.LookupSemantic(context.Background(), in)
++			if got.Hit != tc.hit {
++				t.Fatalf("hit=%v want=%v result=%+v", got.Hit, tc.hit, got)
++			}
++			select {
++			case plan := <-in.Progress.Stage1():
++				if plan.Verdict != tc.verdict || plan.Reason != tc.reason || (plan.CandidateCount > 0) != (tc.verdict == SemanticStage1Candidates) {
++					t.Fatalf("plan=%+v want verdict=%s reason=%s", plan, tc.verdict, tc.reason)
++				}
++			default:
++				t.Fatal("actual plan was not published")
++			}
++			select {
++			case extra := <-in.Progress.Stage1():
++				t.Fatalf("extra decision: %+v", extra)
++			default:
++			}
++			embed, rerank := svc.calls()
++			search, narrow, _ := store.counts()
++			if (embed+rerank+search+narrow > 0) != tc.network {
++				t.Fatalf("network counts embed=%d rerank=%d search=%d narrow=%d", embed, rerank, search, narrow)
++			}
++		})
++	}
++}
++
++func TestSemanticLookupProgressBeforeDependency(t *testing.T) {
++	for _, fail := range []bool{false, true} {
++		t.Run(map[bool]string{false: "hit", true: "dependency_error"}[fail], func(t *testing.T) {
++			progress := NewSemanticLookupProgress()
++			first := make(chan SemanticStage1Decision, 1)
++			missing := make(chan struct{}, 1)
++			release := make(chan struct{})
++			var once, releaseOnce sync.Once
++			unblock := func() { releaseOnce.Do(func() { close(release) }) }
++			defer unblock()
++			svc := &stage1CountingService{}
++			svc.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				once.Do(func() {
++					select {
++					case plan := <-progress.Stage1():
++						first <- plan
++					default:
++						missing <- struct{}{}
++					}
++				})
++				select {
++				case <-release:
++				case <-r.Context().Done():
++					return
++				}
++				if fail {
++					http.Error(w, "dependency failed", http.StatusServiceUnavailable)
++					return
++				}
++				if r.URL.Path == "/embed" {
++					_, _ = w.Write([]byte(`{"data":[{"embedding":[1,0,0]}]}`))
++				} else {
++					_, _ = w.Write([]byte(`{"results":[{"index":0,"relevance_score":4.0}]}`))
++				}
++			}))
++			defer svc.Close()
++			defer unblock()
++			o := newStage1TestCache(t, svc, newStage1FakeStore())
++			stage1Seed(t, o, "退款金额上限是 100 元吗？", "answer-100")
++			in := stage1TestInput("tenant-a", "退款金额上限是 100 元吗？")
++			in.Progress = progress
++			done := make(chan SemanticLookupResult, 1)
++			go func() { done <- o.LookupSemantic(context.Background(), in) }()
++			select {
++			case plan := <-first:
++				if plan.Verdict != SemanticStage1Candidates || plan.CandidateCount != 1 {
++					t.Fatalf("plan before network=%+v", plan)
++				}
++			case <-missing:
++				t.Fatal("network began before the local plan was available")
++			case <-time.After(time.Second):
++				t.Fatal("no dependency request")
++			}
++			select {
++			case got := <-done:
++				t.Fatalf("plan prematurely completed lookup: %+v", got)
++			default:
++			}
++			unblock()
++			select {
++			case got := <-done:
++				if got.Hit == fail || (fail && got.Reason != "dependency_error") {
++					t.Fatalf("final result=%+v fail=%v", got, fail)
++				}
++			case <-time.After(2 * time.Second):
++				t.Fatal("lookup failed to finish")
++			}
++		})
++	}
++}
++
++func TestSemanticLookupProgressEarlyExitAndDisabled(t *testing.T) {
++	var absent *SemanticLookupProgress
++	var zero SemanticLookupProgress
++	if absent.Stage1() != nil || zero.Stage1() != nil {
++		t.Fatal("nil and zero progress must disable notification")
++	}
++	for _, progress := range []*SemanticLookupProgress{nil, &zero, NewSemanticLookupProgress()} {
++		var disabled *Orchestrator
++		got := disabled.LookupSemantic(context.Background(), SemanticInput{Progress: progress})
++		if got.Hit {
++			t.Fatal("disabled L3 hit")
++		}
++		select {
++		case plan := <-progress.Stage1():
++			t.Fatalf("early exit fabricated a plan: %+v", plan)
++		default:
++		}
++	}
++}
++
++func TestSemanticLookupProgressPreplanningExit(t *testing.T) {
++	svc := newStage1CountingService(t)
++	defer svc.Close()
++	o := newStage1TestCache(t, svc, newStage1FakeStore())
++	for _, exact := range []bool{false, true} {
++		in := stage1TestInput("tenant-a", "")
++		in.Progress = NewSemanticLookupProgress()
++		prior := LookupResult{}
++		if exact {
++			prior = LookupResult{Hit: true, Layer: "L1", Entry: &Entry{Value: []byte("answer")}}
++		}
++		got := o.LookupSemantic(context.Background(), in, prior)
++		if got.Hit != exact {
++			t.Fatalf("exact=%v result=%+v", exact, got)
++		}
++		select {
++		case plan := <-in.Progress.Stage1():
++			t.Fatalf("preplanning exit fabricated a plan: %+v", plan)
++		default:
++		}
++	}
++	if embed, rerank := svc.calls(); embed+rerank != 0 {
++		t.Fatalf("preplanning exits called dependencies: %d/%d", embed, rerank)
++	}
++}
++
++func TestSemanticLookupProgressCancellationPreserved(t *testing.T) {
++	svc := newStage1CountingService(t)
++	defer svc.Close()
++	o := newStage1TestCache(t, svc, newStage1FakeStore())
++	stage1Seed(t, o, "退款金额上限是 100 元吗？", "answer-100")
++	in := stage1TestInput("tenant-a", "退款金额上限是 100 元吗？")
++	in.Progress = NewSemanticLookupProgress()
++	ctx, cancel := context.WithCancel(context.Background())
++	cancel()
++	got := o.LookupSemantic(ctx, in)
++	if got.Hit {
++		t.Fatalf("canceled lookup hit: %+v", got)
++	}
++	select {
++	case plan := <-in.Progress.Stage1():
++		if plan.Verdict != SemanticStage1Candidates {
++			t.Fatalf("canceled lookup changed the actual local plan: %+v", plan)
++		}
++	default:
++		t.Fatal("executed local plan missing")
++	}
++	if embed, rerank := svc.calls(); embed+rerank != 0 {
++		t.Fatalf("canceled lookup called dependencies: %d/%d", embed, rerank)
++	}
++}
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -374,6 +374,8 @@
+ 已创建的空 collection 也可在 **0 chat / 0 fixture** 下取得原生索引维护请求：`RunSemantic` 启动时执行后台刷新，先加载 metadata，再有界维护 `entry_kind`、`tenant_scope`、`model_scope`、`revision_scope`、`knowledge_scope`、`constraint_scope`、`extra_scope`、`prompt_scope` 八项 keyword；后续每 `IndexRefresh/2`（默认 15 秒）刷新，重试未完成字段，无需业务活动触发。关闭 stage1 仍维护这八项。每字段请求为 `PUT /index?wait=true`，metadata 与索引维护分别使用 IndexRefresh 的有界预算、既有连接池与鉴权；权限失败计失败但不阻断已发布快照、启动或在线查询。这不保证一次启动必定完成八项，验收应在独占窗口内设置总等待上限并核验成功响应。维护只修改 schema，不写点。`profile_identity_version` 不是第九项索引。验收原生来源须保留实际 Gateway 发出的请求/响应，不能仅凭最终 schema 声称原生维护成功。
+
+ #### L3 两阶段与准入
++
++`SemanticInput.Progress *SemanticLookupProgress` 是可选、默认 nil 的请求内规划通知。调用方每次查询创建 `NewSemanticLookupProgress()`，通过 `Stage1() <-chan SemanticStage1Decision` 读取现有本地 `index.plan` 的实际结论；`SemanticStage1Decision` 含 `Verdict SemanticStage1Verdict`（`SemanticStage1Candidates` / `SemanticStage1DefiniteMiss` / `SemanticStage1Escalate`）、固定 `Reason` 与 `CandidateCount`，不含候选 ID、答案或向量。M8 在该次规划后、第二阶段准入及网络调用前，向容量 1 的通道至多非阻塞发布一次，不重复规划、不改变判分、计数或预算。`candidates` 仅表示需要继续原有完整检索，绝不是 HIT 或安全回放许可。nil receiver 与零值的 `Stage1()` 返回 nil 通道；通知对象不得复制或跨查询复用，通道不关闭。禁用 L3、精确回填、shadow 未抽样、空问题等规划前终结路径不发布通知；调用方必须同时监听完整查询完成及 context，不能只等待该通道。取消后仍可能收到已执行的本地规划，最终结果与调用方 context 始终有效。
+
+ L3 的判定分成两个**代价完全不同**的阶段。判定规则（四道门）一个字都没有改，改的只是**判定时机与代价**：注定被拒的候选不再先付三次网络往返。
+
+@@ -897,6 +899,8 @@
+ `stack_close.gateway_log_gzip` 记录 original/encoded 两组 bytes/SHA、独立 decoded bytes/SHA/CRC、原 writer 与父 actor 身份、写句柄关闭/文件稳定/明文删除证明、aggregate cap 与 CPU/wall。成功 `gateway_access_logs` 指向 `.log.gz`；source audit 必须按完整解码的原字节读取并核 SHA，不能过滤未知行、诊断、向量或失败。它不是性能优化或放宽来源规则。
+
+ ## 变更记录
++
++2026-11-04：B24 增加默认 nil 的 `SemanticInput.Progress` 与请求内 `SemanticLookupProgress.Stage1()` 通知，在现有本地规划后、任何第二阶段网络前至多非阻塞发布一次真实三态、固定原因和候选数量。供 M11 协调派发，不新增规划、等待预算或 HIT 许可；规划前终结不虚构事件，调用方同时监听完整查询及取消。原七维围栏、槽位/目标/分数/间隔与检索、学习、计数保持原语义。
+
+ 2026-11-04：修复确定MISS预筛漏掉“各候选分别违反不同必要条件”的混合集合，并在既有shortlist之后判定，避免已被原重排预算裁掉的可行候选阻止安全早退。补充enforce/shadow真实HTTP夹具验证混合必拒及shortlist必拒均为1次真实检索、0次重排，保留全竞争集合及原单原因回归。覆盖范围不等于已有19条low_margin尾部；未取得新C64端到端收益前不宣称性能改善。

@@ -1,0 +1,81 @@
+{
+  "behavior_scope": "Only normal successful profile Put -> refreshProfile(flag); warm metadata refresh remains force and no universal cancellation fix is claimed",
+  "budget_resource": [
+    "Caller original context is reused; retry deadline is bounded by original parent and search-start plus QueryBudget",
+    "Retired+active registry count is checked against existing effective capacity max(query limit, configured vector concurrency, profile queue capacity)",
+    "Opt-in retired-capacity rejection follows existing dependency-busy/fail-open accounting without a new RPC",
+    "Existing global semantic/vector admission unchanged; retired work can hold resources to its original deadline and that cost must be measured"
+  ],
+  "evidence": {
+    "workspace/pd31\\a\\semantic-refresh-config-source-freeze.json": "226696c22d4985201a60608a9b162447ab3c0af9974dc8b61ca84f0f6a526172",
+    "workspace/pd31\\b\\graceful-profile-refresh-freeze.json": "a407c099300433d59358ed3c506386e379627a145f994ddc2a8f837e540e9f19",
+    "workspace/pd31\\main\\gateway-refresh-identity.json": "71c91f35d7ddf25e32ab0eabb43845b85235d7dd7567128e8df58850817060aa",
+    "workspace/pd31\\main\\window14-close.json": "4bfee48dc25758783cffdf7308a0de75769105029860b2be94cb3fe885d919d9"
+  },
+  "files": [
+    {
+      "bytes": 159598,
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic.go",
+      "sha256": "2ea6db5aad08273c13d8cf3b90b06b15d7e7926a0e35619445700bf6bf500107"
+    },
+    {
+      "bytes": 7433,
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_search_flight.go",
+      "sha256": "c7d0b97cb97d4c69fedca097c3ced0e4726072679c998ff58524932cafac6d24"
+    },
+    {
+      "bytes": 19513,
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_search_flight_test.go",
+      "sha256": "02fa7fc4a3951dbd51fd32a4a740989296ceee79f9f7228b73c20854a4ca7d35"
+    },
+    {
+      "bytes": 3769,
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_source_evidence_test.go",
+      "sha256": "6163e9ba853a5cf1eb18fd38f11c1e136a694f991837955751404999588d4173"
+    },
+    {
+      "bytes": 152839,
+      "path": "workspace/ict-industry-education-innovation-develop\\docs\\interfaces\\cache.md",
+      "sha256": "ac23246522afe928ea802eb1df83eba67fc38df3127337c92b92bebb4028174b"
+    },
+    {
+      "bytes": 145761,
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\config\\config.go",
+      "sha256": "695e1a081b8098c5ffec31a754a7e8eeb09b0e067c123bb85ef9f91ea00bfa61"
+    },
+    {
+      "bytes": 2946,
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\config\\semantic_refresh_config_test.go",
+      "sha256": "1e82f9bece596fdd31571432abaf292f7b2d31889c6e5c65a2af4bc7b4792b07"
+    },
+    {
+      "bytes": 62837,
+      "path": "workspace/ict-industry-education-innovation-develop\\cmd\\gateway\\main.go",
+      "sha256": "eb6bc5138bc40a945740ad2cbc7ec0ea9440f1b93f50c8f2fb0f9ce14720fc05"
+    }
+  ],
+  "generation_safety": [
+    "New joiners use new generation",
+    "Worker completion checks generation and returns errSemanticSearchRefresh rather than retired results",
+    "Pointer comparison prevents old completion deleting new active call",
+    "copySemanticSearchOutcome keeps actual fence/expiry checks and deep copies"
+  ],
+  "lifecycle_safety": [
+    "Retired workers retain cancel handles",
+    "Last waiter cancels and removes retired registration",
+    "clear/force refresh cancels current and retired; worker done closes once under mutex",
+    "RunSemantic(ctx) defers clear; search captures resetEpoch so pre-reset calls cannot retry into reset state",
+    "clear remains reusable Reset semantics, not a newly introduced permanent Close state"
+  ],
+  "new_binary_sha256": "00466a48a44b7372bc229512528f40160050f89c155b409912aae4e41ca86f49",
+  "no_remaining_static_safety_blocker": true,
+  "observed_unix_ns": 1793438899895591500,
+  "ordinary_guard_changed": false,
+  "performance_or_observer_fix_proven": false,
+  "production_default": false,
+  "required_next": "Independent same-input newbinary off/on screens and strict V2 source/transport/control/resource audit; original pdo1 remains failed; no replacement of data/curve/D baseline",
+  "schema": "pd31_C_independent_graceful_refresh_safety_review_v1",
+  "source_identity_matches_frozen_AB": true,
+  "source_threshold_TTL_seven_fence_rules_changed": false,
+  "validation_scope": "Main window14 reports cache/config/cmd checks and binary build all passed with source stability; C independently inspected frozen implementation/tests and source hashes, did not rerun Go or claim full-repository CI"
+}

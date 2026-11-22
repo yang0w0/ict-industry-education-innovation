@@ -1,0 +1,171 @@
+--- before/deploy/acceptance/l3/l3ctl.py
++++ after/deploy/acceptance/l3/l3ctl.py
+@@ -143,14 +143,17 @@
+
+ def model_runtime(config):
+     values={name:config.get(name,default) for name,default in (('threads',2),('embedding_parallel',1),('reranker_parallel',1))}
++    values.update({name:config[name] for name in ('embedding_threads','reranker_threads') if name in config})
+     for name,value in values.items():
+         if type(value) is not int or value<=0:
+             raise ValueError('L3 '+name+' must be a positive integer')
+     return values
+
+
+-def configure(resources,state,anchor,port,threads=2,embedding_parallel=1,reranker_parallel=1):
+-    runtime=model_runtime({'threads':threads,'embedding_parallel':embedding_parallel,'reranker_parallel':reranker_parallel})
++def configure(resources,state,anchor,port,threads=2,embedding_parallel=1,reranker_parallel=1,embedding_threads=None,reranker_threads=None):
++    options={'threads':threads,'embedding_parallel':embedding_parallel,'reranker_parallel':reranker_parallel}
++    options.update({name:value for name,value in (('embedding_threads',embedding_threads),('reranker_threads',reranker_threads)) if value is not None})
++    runtime=model_runtime(options)
+     if not resources.is_absolute() or not state.is_absolute():raise ValueError('Absolute resource and state paths required')
+     resources=resources.resolve();state=state.resolve()
+     if not state.is_absolute() or state.exists() or state.is_relative_to(resources) or port<1024 or port>65531:raise ValueError('Use a new absolute state directory outside resources and a valid base port')
+@@ -188,14 +191,15 @@
+
+ def specs(config):
+     root=Path(config['resources']);ports=config['ports'];server=root/'native/llamacpp/llama-server'
+-    runtime=model_runtime(config);threads=str(runtime['threads'])
++    runtime=model_runtime(config)
++    embedding_threads=str(runtime.get('embedding_threads',runtime['threads']));reranker_threads=str(runtime.get('reranker_threads',runtime['threads']))
+     embedding_parallel=runtime['embedding_parallel'];reranker_parallel=runtime['reranker_parallel']
+     # llama.cpp divides total context among slots. Preserve each slot's input
+     # capacity when changing parallelism, and bound both CPU thread pools.
+     return [
+       ('qdrant',[root/'native/qdrant/qdrant','--config-path',Path(config['state_dir'])/'qdrant.yaml'],f"http://127.0.0.1:{ports['qdrant']}/readyz"),
+-      ('embedding',[server,'-m',root/'models/bge-small-zh-v1.5-f16.gguf','--host','127.0.0.1','--port',str(ports['embedding']),'--embedding','-c',str(2048*embedding_parallel),'-np',str(embedding_parallel),'-t',threads,'-tb',threads,'-ngl','0','--no-webui'],f"http://127.0.0.1:{ports['embedding']}/health"),
+-      ('reranker',[server,'-m',root/'models/bge-reranker-base-q4_k_m.gguf','--host','127.0.0.1','--port',str(ports['reranker']),'--reranking','-c',str(1024*reranker_parallel),'-np',str(reranker_parallel),'-t',threads,'-tb',threads,'-ngl','0','--no-webui'],f"http://127.0.0.1:{ports['reranker']}/health")]
++      ('embedding',[server,'-m',root/'models/bge-small-zh-v1.5-f16.gguf','--host','127.0.0.1','--port',str(ports['embedding']),'--embedding','-c',str(2048*embedding_parallel),'-np',str(embedding_parallel),'-t',embedding_threads,'-tb',embedding_threads,'-ngl','0','--no-webui'],f"http://127.0.0.1:{ports['embedding']}/health"),
++      ('reranker',[server,'-m',root/'models/bge-reranker-base-q4_k_m.gguf','--host','127.0.0.1','--port',str(ports['reranker']),'--reranking','-c',str(1024*reranker_parallel),'-np',str(reranker_parallel),'-t',reranker_threads,'-tb',reranker_threads,'-ngl','0','--no-webui'],f"http://127.0.0.1:{ports['reranker']}/health")]
+
+
+ def current(state):
+@@ -351,12 +355,13 @@
+     parser=argparse.ArgumentParser();sub=parser.add_subparsers(dest='command',required=True)
+     add=sub.add_parser('configure');add.add_argument('--resources',type=Path,required=True);add.add_argument('--state-dir',type=Path,required=True);add.add_argument('--manifest-sha256',required=True);add.add_argument('--base-port',type=int,default=18890)
+     add.add_argument('--threads',type=int,default=2);add.add_argument('--embedding-parallel',type=int,default=1);add.add_argument('--reranker-parallel',type=int,default=1)
++    add.add_argument('--embedding-threads',type=int);add.add_argument('--reranker-threads',type=int)
+     for command in ('start','stop','health','probe'):
+         item=sub.add_parser(command);item.add_argument('--state-dir',type=Path,required=True)
+     args=parser.parse_args()
+     if not args.state_dir.is_absolute():raise ValueError('Absolute state directory required')
+     state=args.state_dir.resolve()
+-    if args.command=='configure':value=configure(args.resources,state,args.manifest_sha256,args.base_port,args.threads,args.embedding_parallel,args.reranker_parallel)
++    if args.command=='configure':value=configure(args.resources,state,args.manifest_sha256,args.base_port,args.threads,args.embedding_parallel,args.reranker_parallel,args.embedding_threads,args.reranker_threads)
+     elif args.command=='start':value=start(state)
+     elif args.command=='stop':
+         with operation(state):stop_inner(state)
+--- before/deploy/acceptance/l3/test_resources.py
++++ after/deploy/acceptance/l3/test_resources.py
+@@ -45,6 +45,61 @@
+                     with self.assertRaises(ValueError):
+                         L.configure(Path('/resources'),Path('/state'),'unused',18890,**{field:invalid})
+                     verify.assert_not_called()
++
++    def test_per_service_threads_override_or_inherit_shared_threads(self):
++        base={'resources':'/owned/resources','state_dir':'/owned/state',
++              'ports':{'qdrant':18090,'embedding':18091,'reranker':18092}}
++        for settings,want in [({},(2,2)),({'threads':6},(6,6)),
++                              ({'threads':6,'embedding_threads':4},(4,6)),
++                              ({'threads':6,'reranker_threads':8},(6,8)),
++                              ({'threads':12,'embedding_threads':4,'reranker_threads':8},(4,8))]:
++            with self.subTest(settings=settings):
++                commands={name:args for name,args,_ in L.specs({**base,**settings})}
++                for name,threads,context in [('embedding',want[0],2048),('reranker',want[1],1024)]:
++                    args=commands[name]
++                    self.assertEqual(args[args.index('-t')+1],str(threads))
++                    self.assertEqual(args[args.index('-tb')+1],str(threads))
++                    self.assertEqual(args[args.index('-np')+1],'1')
++                    self.assertEqual(args[args.index('-c')+1],str(context))
++
++    def test_invalid_service_threads_fail_before_resource_or_state_changes(self):
++        for field in ('embedding_threads','reranker_threads'):
++            for invalid in (0,-1,True,1.5,'4'):
++                with self.subTest(field=field,value=invalid),mock.patch.object(L,'verify') as verify:
++                    with self.assertRaises(ValueError):
++                        L.configure(Path('/resources'),Path('/state'),'unused',18890,**{field:invalid})
++                    verify.assert_not_called()
++            # A missing optional override inherits; a malformed persisted one does not.
++            with self.assertRaises(ValueError):L.model_runtime({field:None})
++
++    def test_configure_omitted_service_threads_remain_inherited(self):
++        with tempfile.TemporaryDirectory() as temp:
++            root=Path(temp);state=root/'state'
++            manifest={'profile':'cpu-l3','source_commit':'a'*40,'assets':[]}
++            with mock.patch.object(L,'verify',return_value=manifest):
++                L.configure(root/'resources',state,'unused',18890,threads=3)
++            config=L.load(state)
++            self.assertNotIn('embedding_threads',config);self.assertNotIn('reranker_threads',config)
++            config['threads']=6
++            for name,args,_ in L.specs(config):
++                if name!='qdrant':
++                    self.assertEqual(args[args.index('-t')+1],'6')
++                    self.assertEqual(args[args.index('-tb')+1],'6')
++
++    def test_configure_cli_wires_service_threads(self):
++        with tempfile.TemporaryDirectory() as temp:
++            root=Path(temp)
++            argv=['l3ctl.py','configure','--resources',str(root/'resources'),'--state-dir',str(root/'state'),
++                  '--manifest-sha256','unused','--threads','6','--embedding-threads','4','--reranker-threads','8']
++            with mock.patch.object(sys,'argv',argv),mock.patch.object(L,'configure',return_value={}) as configure,mock.patch('sys.stdout',new_callable=io.StringIO):
++                self.assertEqual(L.main(),0)
++            configure.assert_called_once_with(root/'resources',(root/'state').resolve(),'unused',18890,6,1,1,4,8)
++            for invalid in ('1.5','true'):
++                argv[-1]=invalid
++                with mock.patch.object(sys,'argv',argv),mock.patch.object(L,'configure') as configure,mock.patch('sys.stderr',new_callable=io.StringIO):
++                    with self.assertRaises(SystemExit) as result:L.main()
++                    self.assertEqual(result.exception.code,2)
++                    configure.assert_not_called()
+
+     def test_locked_downloads_are_immutable_and_no_generation_default(self):
+         lock=json.loads((HERE/'resources.lock.json').read_text())
+@@ -204,7 +259,7 @@
+                 'assets':[{'id':name,'sha256':'a'*64} for name in ('embedding','reranker')],
+                 'files':[{'path':'program','bytes':1,'sha256':I.digest(program)}]}
+             (source/'RESOURCE-MANIFEST.json').write_text(json.dumps(manifest))
+-            state=root/'state';anchor=I.digest(source/'RESOURCE-MANIFEST.json');L.configure(source,state,anchor,18890,threads=4,embedding_parallel=3,reranker_parallel=4)
++            state=root/'state';anchor=I.digest(source/'RESOURCE-MANIFEST.json');L.configure(source,state,anchor,18890,threads=6,embedding_parallel=3,reranker_parallel=4,embedding_threads=4,reranker_threads=8)
+             overlay=json.loads((state/'gateway-l3-overlay.json').read_text())['cache']['l3']
+             self.assertEqual((overlay['score']['threshold'],overlay['score']['margin'],overlay['query_budget_ms']),(.92,.08,45))
+             qdrant=json.loads((state/'qdrant.yaml').read_text())
+@@ -215,7 +270,7 @@
+             (state/'user-data').write_text('retained')
+             dest=root/'upgrade';I.install(source,dest,anchor,upgrade_state=state)
+             updated=json.loads((state/'instance.json').read_text())
+-            self.assertEqual(L.model_runtime(updated),{'threads':4,'embedding_parallel':3,'reranker_parallel':4})
++            self.assertEqual(L.model_runtime(updated),{'threads':6,'embedding_parallel':3,'reranker_parallel':4,'embedding_threads':4,'reranker_threads':8})
+             self.assertEqual(updated['resources'],str(dest));self.assertTrue((state/'user-data').exists())
+             transition=json.loads((state/'upgrade-transition.json').read_text())
+             self.assertEqual((transition['from_resources'],transition['to_resources']),(str(source),str(dest)))
+--- before/deploy/acceptance/l3/README.md
++++ after/deploy/acceptance/l3/README.md
+@@ -16,6 +16,10 @@
+ 控制器只监听所配置的四个回环端口，启动前拒绝端口冲突。collection 与数据目录由实例 UUID 生成；不接管已有服务。`start` 只复用 PID、启动时间、可执行路径及进程组均符合本实例账本且健康的进程；未知或异常实例须先检查并明确停止。`health.json` 逐项列出 Qdrant、embedding、reranker 的缺失原因。仅模型端口健康不等于语义复用验证通过。
+
+ `configure` 可显式指定 `--threads`、`--embedding-parallel`、`--reranker-parallel`，均须为正整数，默认分别为 2、1、1。线程数同时传入 llama.cpp 的 `-t` 与 `-tb`，旧实例的 `threads` 字段也会生效；并发槽增加时总 context 同比例增加，保持 embedding 每槽 2048、reranker 每槽 1024，避免因槽数增加而缩短输入。参数保存于 `instance.json`，只在新启动的自有进程生效；改变已有实例配置须先按本实例账本停止，再启动。按实际 CPU 配额及隔离对照选择参数，不能把网关查询名额等同于模型服务并发，也不自动提高网关准入或改变评分阈值。
++
++`--embedding-threads` / `--reranker-threads` 可分别覆盖两种服务的线程数，显式值须为正整数；省略时继承 `--threads`（缺省2）。实例只保存显式覆盖的 `embedding_threads` / `reranker_threads`，因此旧实例不需要迁移，省略覆盖的新实例以后调整 `threads` 仍会对两种服务生效；已有覆盖值不被 `threads` 的变化替换。程序升级保留这些字段。`configure` 仍只创建新实例目录，拒绝覆盖已有实例或热改运行进程。
++
++资源扩展对照候选可在新实例配置时追加 `--embedding-threads 4 --reranker-threads 8 --embedding-parallel 1 --reranker-parallel 1`，分别生成 `-t 4 -tb 4` 和 `-t 8 -tb 8`，两服务保持单槽及原每槽 context。该组合是待测预算，不代表实机性能已通过；须结合容器 CPU 配额和生成服务的实际占用验证。
+
+ `gateway-l3-overlay.json` 提供新专用网关所需的依赖地址、collection、knowledge revision。必须由安装器将它合并进**本实例**网关副本并重新验证配置；不修改原生产配置。评分阈值固定 **0.92**、margin **0.08**，查询预算保留45ms；不继承旧演示的0.55开发阈值，不扩大已有网关准入/队列/Mock设置。CPU 依赖超时就如实回退，不能伪造命中或降低阈值。
+
+--- before/docs/interfaces/deploy.md
++++ after/docs/interfaces/deploy.md
+@@ -30,6 +30,8 @@
+ `deploy/acceptance/l3/` 提供独立 Linux x64 CPU 资源包：llama.cpp b7626、Qdrant 1.15.1、固定 BGE embedding/reranker 与完整 SHA256/许可证。安装、进程归属、健康/实际探测、网关 overlay、停止、升级与保留数据卸载独立验证，不借用原资源。默认语义预算/阈值不变；隔离正确性场景的较宽预算必须单列，不能当作性能达标。manifest 严格校验所有 payload 文件，Python 入口禁写 bytecode，避免运行时生成未登记文件。
+
+ `l3ctl.py configure` 增加正整数 `--threads`、`--embedding-parallel`、`--reranker-parallel`，默认 2/1/1；持久化为实例同名下划线字段。`specs` 不再写死线程数，并同时约束 `-t/-tb`；总 context 随槽数扩大，每槽 embedding 2048、reranker 1024 不变。省略新字段的旧实例保持单槽。仅作用于下一次自有进程启动，不热改正在运行的服务，不改变网关评分、预算、准入或模型身份。
++
++2026-11-17：`configure` 新增可选正整数 `--embedding-threads` / `--reranker-threads`，仅显式指定时持久化为 `embedding_threads` / `reranker_threads`。各服务以自身覆盖值优先，否则继承 `threads`（缺省2），实际同时传给 `-t/-tb`。旧实例缺字段保持原继承语义；程序升级保留显式覆盖，改变共享 `threads` 不覆盖各服务显式配置。`configure` 仍拒绝已有状态目录，运行实例不能热改。4/8线程、两服务单槽可作为独立资源对照候选，不隐式改变并发槽、每槽 context 或网关参数。
+
+ 变更记录：2026-11-17，修复 CPU L3 启动器忽略线程配置，公开模型线程与并发槽配置并校验，保持每槽输入容量；性能结论须绑定实际进程参数与同机对照，不由配置值推定。
+
+@@ -245,6 +247,8 @@
+
+ ## 变更记录
+
++- 2026-11-17：CPU L3 增加独立 embedding/reranker 线程覆盖参数，保留共享 threads 回退、旧实例与升级兼容，严格校验正整数并同步 -t/-tb；4/8线程候选尚需实机验证。
++
+ | 日期 | 变更 |
+ | --- | --- |
+ | 2026-11-12 | 最终构建入口对齐 `go.mod` 的 Go1.27.4 最低版本，允许后续正式 1.27.x patch；拒绝旧版、预发布、devel、未知格式及非 Windows/Linux amd64。新 version/candidate 为 `l3-semantic-reuse-20261112`，不继承 DG22＋P 身份或历史成绩；正式性能 pending。保留构建环境隔离和收据语义，入口单测覆盖拒绝时不编译、后续 patch 与新身份收据。 |

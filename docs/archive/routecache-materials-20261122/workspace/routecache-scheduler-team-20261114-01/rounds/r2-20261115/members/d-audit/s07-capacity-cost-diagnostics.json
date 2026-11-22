@@ -1,0 +1,94 @@
+{
+  "status": "OBSERVED_CAPACITY_AND_SAMPLED_COST_DIAGNOSTICS_ONLY",
+  "capacity": {
+    "RR": {
+      "business_origin_counts": {
+        "mock-2": 392,
+        "mock-1": 392,
+        "mock-3": 391,
+        "mock-4": 391
+      },
+      "prime_origin_counts": {
+        "mock-1": 1,
+        "mock-2": 1,
+        "mock-3": 1,
+        "mock-4": 1
+      },
+      "business_plus_prime_by_backend": {
+        "mock-2": 393,
+        "mock-1": 393,
+        "mock-3": 392,
+        "mock-4": 392
+      },
+      "request_based_per_backend_Put_upper_count": {
+        "mock-2": 393,
+        "mock-1": 393,
+        "mock-3": 392,
+        "mock-4": 392
+      },
+      "candidateW1024_per_backend_count_le1024": "NOT_APPLICABLE_RR_SC_DISABLED",
+      "aggregate_origin_plus_prime_requests": 1570,
+      "aggregate_exceeds1024": true,
+      "scope": "Actual request/origin count upper-bound check, not exact Put/admission or retained membership; tier aggregate may exceed1024, actual tier puts/membership not exposed"
+    },
+    "service_curve": {
+      "business_origin_counts": {
+        "mock-1": 502,
+        "mock-2": 505,
+        "mock-4": 305,
+        "mock-3": 308
+      },
+      "prime_origin_counts": {
+        "mock-1": 4
+      },
+      "business_plus_prime_by_backend": {
+        "mock-1": 506,
+        "mock-2": 505,
+        "mock-4": 305,
+        "mock-3": 308
+      },
+      "request_based_per_backend_Put_upper_count": {
+        "mock-1": 506,
+        "mock-2": 505,
+        "mock-4": 305,
+        "mock-3": 308
+      },
+      "candidateW1024_per_backend_count_le1024": true,
+      "aggregate_origin_plus_prime_requests": 1624,
+      "aggregate_exceeds1024": true,
+      "scope": "Actual request/origin count upper-bound check, not exact Put/admission or retained membership; tier aggregate may exceed1024, actual tier puts/membership not exposed"
+    }
+  },
+  "telemetry": {
+    "RR": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s07-runs\\S07-20261115-01\\RR\\telemetry.jsonl",
+      "sha256": "dbea222e03ea163933cd4bc7c72c6ed6dd0e208145296229191634f96c50bafc",
+      "sample_rows": 77,
+      "sample_span_seconds": 82.57850980758667,
+      "system_CPU_mean_percent": 7.890909090909091,
+      "system_CPU_max_percent": 37.4,
+      "sampled_gateway_CPU_delta_seconds": 3.8125,
+      "sampled_gateway_RSS_peak_MiB": 112.515625,
+      "sampled_all_owned_tree_RSS_peak_MiB": 3315.796875
+    },
+    "service_curve": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s07-runs\\S07-20261115-01\\service_curve\\telemetry.jsonl",
+      "sha256": "79ed3ffb096a83064b293a4e7eb734fa720f45489ffb348e29ecc05858644292",
+      "sample_rows": 74,
+      "sample_span_seconds": 79.74430918693542,
+      "system_CPU_mean_percent": 8.631081081081081,
+      "system_CPU_max_percent": 33.3,
+      "sampled_gateway_CPU_delta_seconds": 5.375,
+      "sampled_gateway_RSS_peak_MiB": 208.05078125,
+      "sampled_all_owned_tree_RSS_peak_MiB": 3405.4375
+    }
+  },
+  "coupled_scope": "Single key affects backend and tier fullcell TPOT/knee/outputshare/percentiles/baseline before freeze; not pure queue-only intervention",
+  "cost_limits": "Original nominal1s sampling during whole client lifecycle incl startup/export; sampled delta excludes CPU before first/after last sample; RSS samplemax is not guaranteed process lifetime peak. Fullcandidate vs RR combines strategy/observed/window effects; not isolated1024 fit overhead. No microbenchmark or Go/model run.",
+  "static_estimates_not_measurements": {
+    "fit": "O(n log n+n*u) existing lock",
+    "slots": "4backend+1tier approximately4MiB; slot estimate is not processRSS"
+  },
+  "historic_fit": "HOLD_NOT_IMPLEMENTED",
+  "tier_and_TTL": "1624 candidate aggregate origin+prime requests exceeds1024; actualtier updates/retention UNKNOWN. Backend observed counts<=1024 do not disableTTL or prove permanent zero-side retention."
+}

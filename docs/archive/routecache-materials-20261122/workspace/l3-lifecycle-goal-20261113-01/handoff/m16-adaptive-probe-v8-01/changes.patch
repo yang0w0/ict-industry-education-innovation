@@ -1,0 +1,178 @@
+--- a/tests/p1-routing.ps1
++++ b/tests/p1-routing.ps1
+@@ -1,10 +1,10 @@
+ # P1 动态调度验证：证明"慢节点自动降权"确实生效。
+
+ #
+
+ # 实验设计（对照实验的基本要求：只改一个变量）：
+
+-#   阶段 1 基线   : mock-a 与 mock-b 参数互换使两者接近，观察流量是否均衡
+
+-#   阶段 2 扰动   : 通过 admin 接口把 mock-a 变成慢节点（延迟 × 6）
+
+-#   阶段 3 观察   : 继续发相同请求，统计流量是否自动从 mock-a 转移到 mock-b
+
+-#   阶段 4 恢复   : 把 mock-a 恢复正常，观察流量是否自动回流
+
++#   阶段 1 基线   : mock-a 与 mock-b 参数相同，观察实际流量分布
+
++#   阶段 2 扰动   : 通过 admin 接口把基线接流较多节点变慢
+
++#   阶段 3 观察   : 继续发相同请求，统计流量是否从受扰节点转移到健康节点
+
++#   阶段 4 恢复   : 把受扰节点恢复正常，观察流量是否自动回流
+
+ #
+
+ # 判据不是"延迟变好了"（那是压测的判据），而是**流量分布的迁移**——
+
+ # 这直接对应任务书 FR-06「决策日志可解释选中原因」与验收项「慢节点自动降权」。
+
+@@ -80,24 +80,32 @@
+ Start-Sleep -Seconds 8
+
+ $r1 = Send-Batch 20 '基线'
+
+
+
+-# --- 阶段 2：把 mock-a 变成慢节点 ---
+
+-Write-Host "`n[阶段 2] 扰动：把 mock-a 的首 Token 延迟从 120ms 提到 900ms（×7.5）" -ForegroundColor Yellow
+
+-Set-Admin 9001 "baseLatencyMs=900"
+
++# Weighted cost need not split an idle baseline evenly. Perturb the node with
+
++# enough observed traffic to test a strict reduction instead of a 1/20 floor.
+
++$a1 = if ($r1.dist.ContainsKey('mock-a')) { $r1.dist['mock-a'] } else { 0 }
+
++$b1 = if ($r1.dist.ContainsKey('mock-b')) { $r1.dist['mock-b'] } else { 0 }
+
++$slowId = if ($a1 -ge $b1) { 'mock-a' } else { 'mock-b' }
+
++$healthyId = if ($slowId -eq 'mock-a') { 'mock-b' } else { 'mock-a' }
+
++$slowPort = if ($slowId -eq 'mock-a') { 9001 } else { 9002 }
+
++$slowBefore = if ($slowId -eq 'mock-a') { $a1 } else { $b1 }
+
++
+
++# --- 阶段 2：把基线流量较多的节点变慢 ---
+
++Write-Host "`n[阶段 2] 扰动：把 $($slowId) 的首 Token 延迟从 120ms 提到 900ms（×7.5）" -ForegroundColor Yellow
+
++Set-Admin $slowPort "baseLatencyMs=900"
+
+ Write-Host "  已注入。等待 EWMA 收敛与采集器刷新（10s）..."
+
+ Start-Sleep -Seconds 10
+
+-$r2 = Send-Batch 20 'mock-a 变慢后'
+
++$r2 = Send-Batch 20 "$($slowId) 变慢后"
+
+
+
+ # --- 阶段 3：判定 ---
+
+-Write-Host "`n[阶段 3] 判定：流量是否从 mock-a 转移到 mock-b" -ForegroundColor Yellow
+
+-$a1 = if ($r1.dist.ContainsKey('mock-a')) { $r1.dist['mock-a'] } else { 0 }
+
+-$a2 = if ($r2.dist.ContainsKey('mock-a')) { $r2.dist['mock-a'] } else { 0 }
+
+-$b2 = if ($r2.dist.ContainsKey('mock-b')) { $r2.dist['mock-b'] } else { 0 }
+
++Write-Host "`n[阶段 3] 判定：流量是否从 $($slowId) 转移到 $($healthyId)" -ForegroundColor Yellow
+
++$slowAfter = if ($r2.dist.ContainsKey($slowId)) { $r2.dist[$slowId] } else { 0 }
+
++$healthyAfter = if ($r2.dist.ContainsKey($healthyId)) { $r2.dist[$healthyId] } else { 0 }
+
+
+
+-$shifted = ($a2 -lt $a1)
+
+-$dominated = ($b2 -gt $a2)
+
++$shifted = ($slowAfter -lt $slowBefore)
+
++$dominated = ($healthyAfter -gt $slowAfter)
+
+
+
+-Write-Host ("      mock-a 请求数: {0} -> {1}" -f $a1, $a2)
+
+-Write-Host ("      扰动后 mock-b 请求数: {0}" -f $b2)
+
++Write-Host ("      {0} 请求数: {1} -> {2}" -f $slowId, $slowBefore, $slowAfter)
+
++Write-Host ("      扰动后 {0} 请求数: {1}" -f $healthyId, $healthyAfter)
+
+
+
+ $pass = 0; $fail = 0
+
+ if ($shifted) { Write-Host "  [PASS] 慢节点流量下降" -ForegroundColor Green; $pass++ }
+
+@@ -107,13 +115,13 @@
+ else { Write-Host "  [WARN] 健康节点未明显多承接（分差可能仍小于 tie_epsilon）" -ForegroundColor Yellow }
+
+
+
+ # --- 阶段 4：恢复 ---
+
+-Write-Host "`n[阶段 4] 恢复：把 mock-a 改回快节点，观察流量回流" -ForegroundColor Yellow
+
+-Set-Admin 9001 "baseLatencyMs=120"
+
++Write-Host "`n[阶段 4] 恢复：把 $($slowId) 改回快节点，观察流量回流" -ForegroundColor Yellow
+
++Set-Admin $slowPort "baseLatencyMs=120"
+
+ Start-Sleep -Seconds 10
+
+-$r3 = Send-Batch 20 'mock-a 恢复后'
+
+-$a3 = if ($r3.dist.ContainsKey('mock-a')) { $r3.dist['mock-a'] } else { 0 }
+
+-Write-Host ("      mock-a 请求数: {0} -> {1}（恢复后）" -f $a2, $a3)
+
+-if ($a3 -gt $a2) { Write-Host "  [PASS] 恢复后流量回流" -ForegroundColor Green; $pass++ }
+
++$r3 = Send-Batch 20 "$($slowId) 恢复后"
+
++$recovered = if ($r3.dist.ContainsKey($slowId)) { $r3.dist[$slowId] } else { 0 }
+
++Write-Host ("      {0} 请求数: {1} -> {2}（恢复后）" -f $slowId, $slowAfter, $recovered)
+
++if ($recovered -gt $slowAfter) { Write-Host "  [PASS] 恢复后流量回流" -ForegroundColor Green; $pass++ }
+
+ else { Write-Host "  [WARN] 恢复后流量未明显回流（EWMA 需要更多样本才能收敛）" -ForegroundColor Yellow }
+
+
+
+ # The three phases reuse questions. Each must reach live routing rather than
+
+--- a/docs/interfaces/tests.md
++++ b/docs/interfaces/tests.md
+@@ -27,7 +27,7 @@
+
+ ### P1 在线路由探针
+
+-`p1-routing.ps1` 三阶段使用同一组问题，但每次显式发送既有 `X-Cache-Control: no-cache`，避免将前一阶段回放的 `X-Backend-Id` 当成新路由决策。额外检查60个探针的 `X-Cache-Status` 全为 BYPASS；回放、合并、缺失状态及HTTP失败均使该门失败。原延迟扰动、等待时间和流量转移判据保持；本脚本不证明 C32 性能收益。
++`p1-routing.ps1` 三阶段使用同一组问题，但每次显式发送既有 `X-Cache-Control: no-cache`，避免将前一阶段回放的 `X-Backend-Id` 当成新路由决策。额外检查60个探针的 `X-Cache-Status` 全为 BYPASS；回放、合并、缺失状态及HTTP失败均使该门失败。选择基线流量更多的节点注入原900ms扰动，避免基线仅1/20流量的固定节点没有下降空间；等待时间、严格下降与健康承接判据保持。本脚本不证明 C32 性能收益。
+
+ ### 显式原生闲置连接池检查
+
+@@ -649,7 +649,7 @@
+
+ ## 变更记录
+
+-2026-11-13：P1重复问题显式绕过缓存并核验60次BYPASS，修复缓存回放污染路由分布的测试缺口。只改测试客户端，不改生产缓存、身份或调度行为。
++2026-11-13：P1重复问题显式绕过缓存并核验60次BYPASS；扰动基线流量更多的节点，保留原严格下降判据。修复缓存回放与基线无下降空间污染功能判定的缺口。只改测试客户端，不改生产缓存、身份或调度行为。
+
+ 2026-11-11：P3/P4 管理诊断使用独立 GATEWAY_ADMIN_KEY，业务请求继续使用 GATEWAY_KEY；新增固定 govulncheck v1.9.0 符号扫描CI，继承go.mod工具链并保留漏洞非零退出语义。P4 的故障注入未在共享环境执行。

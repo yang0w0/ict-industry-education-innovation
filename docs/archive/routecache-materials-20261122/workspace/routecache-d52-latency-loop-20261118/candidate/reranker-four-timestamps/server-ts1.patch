@@ -1,0 +1,202 @@
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -3,6 +3,7 @@
+ #include "server-http.h"
+ #include "server-task.h"
+ #include "server-queue.h"
++#include "routecache_ts1_server.h"
+
+ #include "arg.h"
+ #include "common.h"
+@@ -1164,6 +1165,9 @@
+         slot.state = slot.is_child()
+             ? SLOT_STATE_WAIT_OTHER // wait for the parent to process prompt
+             : SLOT_STATE_STARTED;
++        if (slot.task->type == SERVER_TASK_TYPE_RERANK) {
++            routecache_ts1::task_event("assigned", slot.task->id, slot.id);
++        }
+
+         SLT_INF(slot, "%s", "processing task\n");
+
+@@ -1636,6 +1640,9 @@
+                     // release slot linked with the task id
+                     for (auto & slot : slots) {
+                         if (slot.task && slot.task->id == task.id_target) {
++                            if (slot.task->type == SERVER_TASK_TYPE_RERANK) {
++                                routecache_ts1::task_event("task_terminal", slot.task->id, -1, "canceled");
++                            }
+                             slot.release();
+                             break;
+                         }
+@@ -2539,7 +2546,24 @@
+                 batch.logits   + i,
+             };
+
++            routecache_ts1::decode_scope ts1;
++            if (ts1.trace) {
++                for (int32_t token = 0; token < batch_view.n_tokens; ++token) {
++                    if (!batch_view.n_seq_id || batch_view.n_seq_id[token] != 1 || !batch_view.seq_id || !batch_view.seq_id[token]) {
++                        ts1.complete = false;
++                        continue;
++                    }
++                    const auto id = batch_view.seq_id[token][0];
++                    if (id < 0 || size_t(id) >= slots.size() || slots[id].id != id || !slots[id].task) {
++                        ts1.complete = false;
++                        continue;
++                    }
++                    ts1.add(slots[id].task->id, id);
++                }
++                ts1.start(batch_view.n_tokens);
++            }
+             const int ret = llama_decode(ctx, batch_view);
++            ts1.finish(ret);
+
+             metrics.on_decoded(slots);
+
+@@ -3673,6 +3697,7 @@
+             return res;
+         }
+
++        routecache_ts1::documents(documents.size());
+         int top_n = json_value(body, "top_n", (int)documents.size());
+
+         // create and queue the task
+@@ -3682,10 +3707,13 @@
+             std::vector<server_task> tasks;
+             tasks.reserve(documents.size());
+             for (size_t i = 0; i < documents.size(); i++) {
++                routecache_ts1::tokenize_scope ts1;
+                 auto tmp = format_prompt_rerank(ctx_server.model, ctx_server.vocab, ctx_server.mctx, query, documents[i]);
++                ts1.stop();
+                 server_task task = server_task(SERVER_TASK_TYPE_RERANK);
+                 task.id     = rd.get_new_id();
+                 task.tokens = std::move(tmp);
++                ts1.record(task.id, i, task.n_tokens());
+                 tasks.push_back(std::move(task));
+             }
+             rd.post_tasks(std::move(tasks));
+@@ -3696,6 +3724,7 @@
+
+         // collect results
+         if (all_results.is_terminated) {
++            routecache_ts1::cancel_request();
+             return res; // connection is closed
+         } else if (all_results.error) {
+             res->error(all_results.error->to_json());
+--- a/tools/server/server-http.cpp
++++ b/tools/server/server-http.cpp
+@@ -1,6 +1,7 @@
+ #include "common.h"
+ #include "server-http.h"
+ #include "server-common.h"
++#include "routecache_ts1_server.h"
+
+ #include <cpp-httplib/httplib.h>
+
+@@ -385,7 +386,17 @@
+ }
+
+ void server_http_context::post(const std::string & path, const server_http_context::handler_t & handler) const {
+-    pimpl->srv->Post(path_prefix + path, [handler](const httplib::Request & req, httplib::Response & res) {
++    const bool rerank = path == "/rerank" || path == "/v1/rerank" || path == "/reranking" || path == "/v1/reranking";
++    pimpl->srv->Post(path_prefix + path, [handler, rerank](const httplib::Request & req, httplib::Response & res) {
++        routecache_ts1::request_scope ts1;
++        if (auto * trace = rerank ? routecache_ts1::get() : nullptr) {
++            // cpp-httplib invokes this ordinary POST handler after filling req.body.
++            const auto body_at = routecache_ts1::now();
++            const auto headers = req.get_header_value_count(routecache_ts1::header);
++            if (headers != 0) {
++                ts1.begin(trace, body_at, headers, req.get_header_value(routecache_ts1::header));
++            }
++        }
+         server_http_req_ptr request = std::make_unique<server_http_req>(server_http_req{
+             get_params(req),
+             get_headers(req),
+@@ -395,6 +406,7 @@
+         });
+         server_http_res_ptr response = handler(*request);
+         process_handler_response(std::move(request), response, res);
++        ts1.response = res.status;
+     });
+ }
+
+--- a/tools/server/server-queue.cpp
++++ b/tools/server/server-queue.cpp
+@@ -1,5 +1,6 @@
+ #include "server-task.h"
+ #include "server-queue.h"
++#include "routecache_ts1_server.h"
+
+ #include "log.h"
+
+@@ -49,11 +50,17 @@
+             cleanup_pending_task(task.id_target);
+         }
+         QUE_DBG("new task, id = %d/%d, front = %d\n", task.id, (int) tasks.size(), front);
++        const bool rerank = task.type == SERVER_TASK_TYPE_RERANK;
++        const int task_id = task.id;
++        const size_t doc = task.index;
+         if (front) {
+             queue_tasks.push_front(std::move(task));
+         } else {
+             queue_tasks.push_back(std::move(task));
+         }
++        if (rerank) {
++            routecache_ts1::enqueue(task_id, doc);
++        }
+     }
+     time_last_task = ggml_time_ms();
+     condition_tasks.notify_one();
+@@ -64,6 +71,9 @@
+     std::unique_lock<std::mutex> lock(mutex_tasks);
+     QUE_DBG("defer task, id = %d\n", task.id);
+     queue_tasks_deferred.push_back(std::move(task));
++    if (queue_tasks_deferred.back().type == SERVER_TASK_TYPE_RERANK) {
++        routecache_ts1::task_event("defer", queue_tasks_deferred.back().id);
++    }
+     time_last_task = ggml_time_ms();
+     condition_tasks.notify_one();
+ }
+@@ -79,6 +89,9 @@
+     if (!queue_tasks_deferred.empty()) {
+         queue_tasks.emplace_front(std::move(queue_tasks_deferred.front()));
+         queue_tasks_deferred.pop_front();
++        if (queue_tasks.front().type == SERVER_TASK_TYPE_RERANK) {
++            routecache_ts1::task_event("requeue", queue_tasks.front().id);
++        }
+     }
+     time_last_task = ggml_time_ms();
+     condition_tasks.notify_one();
+@@ -136,6 +149,9 @@
+             }
+             server_task task = std::move(queue_tasks.front());
+             queue_tasks.pop_front();
++            if (task.type == SERVER_TASK_TYPE_RERANK) {
++                routecache_ts1::task_event("dequeue", task.id);
++            }
+             lock.unlock();
+
+             QUE_DBG("processing task, id = %d\n", task.id);
+@@ -196,7 +212,11 @@
+ void server_queue::cleanup_pending_task(int id_target) {
+     // no need lock because this is called exclusively by post()
+     auto rm_func = [id_target](const server_task & task) {
+-        return task.id == id_target;
++        const bool match = task.id == id_target;
++        if (match && task.type == SERVER_TASK_TYPE_RERANK) {
++            routecache_ts1::task_event("task_terminal", task.id, -1, "canceled");
++        }
++        return match;
+     };
+     queue_tasks.erase(
+         std::remove_if(queue_tasks.begin(),          queue_tasks.end(),          rm_func),
+@@ -303,6 +323,9 @@
+
+ void server_response::send(server_task_result_ptr && result) {
+     RES_DBG("sending result for task id = %d\n", result->id);
++    if (routecache_ts1::get() && (result->is_error() || dynamic_cast<server_task_result_rerank *>(result.get()))) {
++        routecache_ts1::task_event("task_terminal", result->id, -1, result->is_error() ? "failed" : "completed");
++    }
+
+     std::unique_lock<std::mutex> lock(mutex_results);
+     for (const auto & id_task : waiting_task_ids) {

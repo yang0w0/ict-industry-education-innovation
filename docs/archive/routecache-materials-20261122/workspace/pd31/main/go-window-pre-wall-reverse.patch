@@ -1,0 +1,23 @@
+--- go_window.py
++++ go_window.py
+@@ -7,6 +7,5 @@
+
+
+-ap=argparse.ArgumentParser();ap.add_argument('--repo',required=True);ap.add_argument('--group',required=True);ap.add_argument('--estimate-mib',type=int,required=True);ap.add_argument('--expect-exit',type=int,default=0);ap.add_argument('--expected-text');ap.add_argument('--wall-seconds',type=int,default=600);ap.add_argument('command',nargs=argparse.REMAINDER);a=ap.parse_args()
+-assert 30<=a.wall_seconds<=1200
++ap=argparse.ArgumentParser();ap.add_argument('--repo',required=True);ap.add_argument('--group',required=True);ap.add_argument('--estimate-mib',type=int,required=True);ap.add_argument('--expect-exit',type=int,default=0);ap.add_argument('--expected-text');ap.add_argument('command',nargs=argparse.REMAINDER);a=ap.parse_args()
+
+
+@@ -100,6 +99,5 @@
+
+
+-sources_before=go_sources();proc=None;error=None;exit_code=None;started=time.time_ns();work_deadline=time.monotonic()+a.wall_seconds-20;diag.begin_build_observation(a.group)
+-plan['wall_limit_seconds']=a.wall_seconds;plan['close_reserve_seconds']=20
++sources_before=go_sources();proc=None;error=None;exit_code=None;started=time.time_ns();diag.begin_build_observation(a.group)
+
+
+@@ -153,5 +151,4 @@
+
+
+-   if time.monotonic()>=work_deadline:diag.fail('owned_command_deadline',{'wall_limit_seconds':a.wall_seconds,'close_reserve_seconds':20})
+    if diag.first_failure is not None:diag.stop(proc,'go');break

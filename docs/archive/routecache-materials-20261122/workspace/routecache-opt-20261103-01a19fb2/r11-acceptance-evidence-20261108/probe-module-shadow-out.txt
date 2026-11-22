@@ -1,0 +1,20 @@
+== step 1: sealed entry order -> old_request_guard() executes OLD provision.py ==
+sys.modules["scope"] -> local-input/scope.py
+shadow MOUNT_ROOT     -> local-input/20261107
+
+== step 2: supervisor.inputs() -> `from scope import validate_plan` ==
+resolved to           -> local-input/scope.py
+plan execution_root   -> local-input/c32-final-execution-r11-20261108
+plan mount_root       -> local-input/20261108
+validate_plan(shadow) -> ValueError: Backing must be the exact approved new execution-root/disks
+
+== step 3: same plan, R11 scope module (cache cleared) ==
+resolved to           -> local-input/scope.py
+R11 MOUNT_ROOT        -> local-input/20261108
+validate_plan(R11)    -> PASS
+verify_tools(R11)     -> PASS
+
+== conclusion ==
+R11 volume-plan.json and R11 volume/scope.py are mutually consistent.
+The execute-path failure is an import-wiring defect inside the sealed package:
+the old-group guard pollutes sys.modules["scope"] before the new-group supervisor imports it.

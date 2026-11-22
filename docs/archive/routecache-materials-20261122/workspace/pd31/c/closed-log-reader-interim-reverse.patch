@@ -1,0 +1,32 @@
+--- closed-log-reader.final
++++ closed-log-reader.unexecuted-2c1a
+@@ -95,9 +95,8 @@
+             "closed log receipt incomplete")
+     require(shutdown.get("valid") is True and shutdown.get("log_bytes") == len(decoded)
+             and shutdown.get("log_sha256") == digest(decoded), "closed log differs from original shutdown log")
+-    logged = [json.loads(line) for line in decoded.splitlines() if line.startswith(b"{")
+-              and (b"semantic_shutdown_drained" in line or b"semantic_shutdown_failed" in line)]
+-    acks = [item for item in logged if item.get("msg") in ("semantic_shutdown_drained", "semantic_shutdown_failed")]
++    acks = [json.loads(line) for line in decoded.splitlines() if line.startswith(b"{")
++            and (b"semantic_shutdown_drained" in line or b"semantic_shutdown_failed" in line)]
+     require(acks == shutdown.get("rows") and len(acks) == 1 and acks[0].get("msg") == "semantic_shutdown_drained", "closed log actual shutdown ack differs")
+     ack = acks[0]
+     require(all(ack.get(k) is True for k in ("http_drained", "worker_joined", "fanout_cleanup_after_http"))
+@@ -129,7 +128,7 @@
+     require(isinstance(rows, list) and rows and len(rows) == len(labels)
+             and {row["label"] for row in rows} == labels, "closed log file labels not conserved")
+     proofs = {}
+-    require(all(type(proc.get("returncode")) is int for proc in close["processes"]), "closed log original service remains alive")
++    require(all(proc.get("returncode") is not None for proc in close["processes"]), "closed log original service remains alive")
+     for row in rows:
+         label = row["label"]
+         require(label in ("gateway-helper", "gateway-business"), "unexpected closed log writer")
+@@ -139,7 +138,7 @@
+                 and type(row.get("original_exit_code")) is int and row["original_exit_code"] == 0
+                 and all(type(original.get(k)) is int and original[k] > 0 for k in ("pid", "creation_filetime")), "closed log original writer identity/exit differs")
+         matches = [proof for proof in close["semantic_shutdown_proofs"] if proof["label"] == label and proof.get("original_instance") == original]
+-        require(len(matches) == 1 and type(matches[0].get("returncode")) is int and matches[0]["returncode"] == 0, "closed log original shutdown proof missing")
++        require(len(matches) == 1 and matches[0].get("returncode") == 0, "closed log original shutdown proof missing")
+         proofs[label] = matches[0]
+         require(Path(row["raw_path"]) == Path(matches[0]["log_path"])
+                 and Path(row["gzip_path"]) == Path(close["gateway_access_logs"][label])

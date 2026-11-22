@@ -1,0 +1,46 @@
+calibrate_v6.py is PREPARED ONLY. No live HTTP/Go/load or V5/source modifications were performed while preparing it.
+
+After root completes source repair, full M8 tests/race/review, gateway build and SOURCE-FROZEN, and confirms dependencies ready:
+  python awake_run.py python calibrate_v6.py --run
+
+Default prepare only (use a new prefix if a PLAN already exists):
+  python calibrate_v6.py --prefix v6-cal-review
+
+Optional explicit safety-only run:
+  python awake_run.py python calibrate_v6.py --run --skip-gateway-minute
+This never invents minute metrics: operating_target_reached=null and minute state=NOT_RUN_BY_EXPLICIT_FLAG. Do not run both variants into the same prefix; immutable files/cases are never overwritten and no implicit resume is implemented.
+
+Fixed profile, no grid or parameter selection:
+- pool8/wait25, rerank2, threshold.7, margin.06, EF256, query/sync1000ms.
+- staged coordinator, overlap=false, disable_vector_snapshot_warm=false.
+- Same immutable 33000 native points, m32/ef_construct256, CPU4 embedding and CPU4 reranker, GPU layers0.
+- Quality alone uses legacy/no-overlap to prevent an upstream-winning path from hiding lookup correctness. Resource, score and warm options remain identical. Selected C1 smoke and minute use the actual staged fixed profile.
+
+Preconditions:
+- epoch-v6/PROTOCOL.json registers fixed_runtime_options exactly and future_reserve_directory=fresh-v6.
+- epoch-v6/SOURCE-FROZEN.json source_frozen=true, binary_sha256, source_inventory, source_inventory_sha256; binary=bin/candidate-v6-gateway.exe.
+- New harness_v6/aiperf_v6/dependencies_v6 helpers are available; immutable console_control_v5.py is shared.
+- V6 services already owned and ready; this script does not restart/reconfigure model providers or the bank.
+- Sealed V5 delivery manifest and all reused data/helper bytes remain unchanged. Old V5 binaries/gates/selected profiles are not reused as new-binary safety qualification.
+
+Sequence:
+1. Resolve every evidence path before opening it; fresh-v6 and epoch-v6 reserve subtrees (including resolved aliases) are refused. Known failed fresh-v5 is now explicitly exposed input.
+2. Verify new binary/source inventory, sealed V5 delivery hash and matching sealed input members; x-write epoch-v6/v6-cal-PROTOCOL.json with all data/source/helper hashes before query parsing/service imports.
+3. Reuse immutable V5 pure dataset/checker definitions for old20400. Add full exposed fresh-v5 heldout3000+adversarial1000 =24400/7600positive. Validate all request body/GT hashes. Only the ten independently proved/resolved old V4 equivalents can be reused; fresh-v5 adversaries are all not_equivalent and authorize zero exceptions. NEW reuse is always forbidden.
+4. Run full24400 C1 unmasked quality once, then fixed-runtime C1 smoke400 from the original exposed probe. Wrong cached answer/NEW or non-equivalent reuse/HTTP-SSE/dependency failure/timeout/shedding/stores are strict zero; no exact cache promotions. Preserve actual config, started, closed, index-ready, vector-warm-settled and full raw result.
+5. By default run one fresh fourMock gateway-only AIPerf C64/60s diagnostic on all2000 labelled fresh-v5 positives (not filtered by observed HIT), mixed50:50 with unique NEW. Root's aiperf_v6 wrapper chooses only the new binary; score/profile options never change. Require complete native safety/count/GT/NEW/readonly/concurrency and all-REPEAT header timing (finite>=0, equality to recorded metric/group), while correct-HIT-only timing is separate. No baseline arm is run in this qualification.
+6. Only after all requested stages are safe, write epoch-v6/CALIBRATION-GATE.json, selected-profile.json and best-config.json. Gate runtime_cases contains new quality and new selected C1 smoke; AIPerf has its own full raw evidence, not fake h.evaluate rows. No prior_gate recursion to V5 is used because the binary changed.
+
+Every generated protocol, case, pool, raw AIPerf export and gate/profile is below epoch-v6. Existing V5 artifacts/source/helpers and bank payload/vectors/replies are not rewritten.
+
+Target semantics:
+- safety_qualified states zero-violation qualification, not high recall.
+- c1_target_reached reports actual full24400 C1 recall vs .9.
+- operating_target_reached reports the fixed one-minute diagnostic vs repeat .9/P95<=100/P99<=200 with complete timing, or null if explicitly skipped.
+- target_reached remains false and strict_instant_C64_measured=false because this preparation does not measure the strict instantaneous C64 qualification. It does not relabel minute success as the prior stress target.
+
+Only after root freezes this new source/binary/gate/profile may an independent author generate fresh-v6. No future question contents are parsed or used for parameter selection; the script has no tuning branch.
+
+Completed offline checks: AST syntax plus34 synthetic tests; real exposed-only data/schema/proof preflight24400/7600, full2000 minute positives, oldV4 exceptions10 and freshV5 exceptions0, request bodies/GT hashes valid. Default prepare exited0 with binary/sourcefreeze pending. No HTTP/Go occurred.
+
+Simplification: one full C1 pass +400 smoke +one minute, replacing rerank/pool/warm grids. Expect several minutes dominated by 7600 model-eligible positives; throughput is not assumed. The outer owned awake wrapper still bounds execution to30minutes and records clock gaps.

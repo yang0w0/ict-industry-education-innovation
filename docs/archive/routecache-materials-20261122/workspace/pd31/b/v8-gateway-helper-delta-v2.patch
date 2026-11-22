@@ -1,0 +1,261 @@
+--- analyze-v8-gateway-v1.py
++++ analyze-v8-gateway-v2.py
+@@ -62,32 +62,52 @@
+                 p99=values[math.ceil(n*.99)-1] if n else None)
+
+
++CATEGORIES = {"reason", "semantic_reason", "stage", "status", "verdict", "outcome",
++              "terminal_class", "transport_error_class", "cache_status", "trace_kind", "trace_family",
++              "accepted", "suppressed", "target_mismatch", "stage_timing_valid", "unexpired_at_snapshot"}
++METRICS = {"semantic_query_ms", "ttft_ms", "tpot_ms", "total_ms", "latency_ms", "elapsed_ms", "duration_ms",
++           "queue_wait_ms", "stage_queue_wait_ms", "stage_prefill_ms", "stage_decode_ms", "predicted_queue_wait_ms",
++           "queue_pressure_at_decision", "remaining_budget_ms", "candidate_count", "top1_semantic", "top1_rerank",
++           "top1_fused", "margin", "threshold", "margin_threshold", "valid_candidates", "invalid_candidates",
++           "in_flight", "completion_tokens", "output_tokens", "generated_tokens"}
++
++
++def bounded_counts(counter, limit=32):
++    pairs=counter.most_common(limit)
++    return dict(observed=sum(counter.values()),distinct=len(counter),counts=dict(pairs),
++                other_count=sum(counter.values())-sum(v for _,v in pairs))
++
++
+ def scalar_fields(objects):
+-    keys = sorted({k for o in objects for k, v in o.items()
+-                   if isinstance(v, (str, bool, int, float)) or v is None})
+-    result = {}
++    result={}
++    keys=sorted({k for obj in objects for k in obj if k in CATEGORIES or k in METRICS or (k.startswith("csv_") and k[4:] in METRICS)})
+     for key in keys:
+-        # IDs and timestamps remain in bounded raw representatives; do not create
+-        # thousands of categorical bins for identities. Every reason is retained.
+-        if key.endswith(("_id", "_sha256", "_unix_ns")) or key in ("collection", "tenant"):
+-            continue
+-        values = [o[key] for o in objects if key in o]
+-        nonnull = [v for v in values if v is not None]
+-        if nonnull and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in nonnull):
+-            finite = [v for v in nonnull if math.isfinite(v)]
+-            result[key] = distribution(finite, len(objects))
+-            result[key]["null"] = len(values)-len(nonnull)
++        values=[o[key] for o in objects if key in o]
++        if key in CATEGORIES:
++            counted=bounded_counts(collections.Counter(json.dumps(v,ensure_ascii=False,sort_keys=True) for v in values))
++            counted["missing"]=len(objects)-len(values)
++            result[key]=counted
+         else:
+-            counter = collections.Counter(json.dumps(v, ensure_ascii=False, sort_keys=True) for v in values)
+-            exact = key in ("reason", "semantic_reason", "stage", "status", "verdict", "outcome", "error",
+-                            "terminal_class", "transport_error_class", "cache_status") or key.endswith("_reason")
+-            if exact or len(counter)<=32:
+-                result[key] = dict(observed=len(values), missing=len(objects)-len(values), counts=dict(sorted(counter.items())))
+-            else:
+-                examples = counter.most_common(8)
+-                result[key] = dict(observed=len(values), missing=len(objects)-len(values), distinct=len(counter),
+-                                   most_common_counts=dict(examples), other_count=sum(counter.values())-sum(v for _,v in examples))
++            finite=[v for v in values if isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v)]
++            result[key]=distribution(finite,len(objects))
+     return result
++
++
++def family(item):
++    # NEW intent IDs can be unique per request. Preserve them only in finite
++    # representatives, never create thousands of singleton statistic tables.
++    return "NEW" if item["trace"]["kind"]=="NEW" else item["trace"]["intent_id"]
++
++
++def slim_diagnostic(event):
++    stages=[]
++    for stage in (event.get("l3_diagnostic") or {}).get("stages",[]):
++        row={k:v for k,v in stage.items() if k in CATEGORIES or k in METRICS or k=="actual_point_id"}
++        for key in ("profile_enqueue", "source_selected"):
++            if isinstance(stage.get(key),dict):
++                row[key]={k:v for k,v in stage[key].items() if k in CATEGORIES or k in METRICS or k=="actual_point_id"}
++        stages.append(row)
++    return stages
+
+
+ def numeric(value):
+@@ -100,12 +120,12 @@
+
+ def top_fields(item):
+     event, row = item["event"] or {}, item["csv"]
+-    result = {k:v for k,v in event.items() if isinstance(v,(str,bool,int,float)) or v is None}
+-    result.update(trace_intent=row["intent_id"], trace_kind=row["kind"],
++    result = {k:v for k,v in event.items() if (k in CATEGORIES or k in METRICS) and (isinstance(v,(str,bool,int,float)) or v is None)}
++    result.update(trace_family=family(item), trace_kind=row["kind"],
+                   terminal_class=row["terminal_class"], transport_error_class=row["transport_error_class"],
+                   cache_status=row["cache_status"], semantic_reason=event.get("semantic_reason", "<missing gateway>"))
+     for k,v in row.items():
+-        if k.endswith(("_ms", "_tokens")) or k in ("output_tokens", "generated_tokens", "in_flight"):
++        if k in METRICS:
+             result["csv_"+k] = numeric(v)
+     return result
+
+@@ -128,12 +148,12 @@
+             if name == "profile_enqueue":
+                 enqueue[json.dumps([stage.get("accepted"),stage.get("suppressed"),stage.get("reason")])] += 1
+             for key,value in stage.items():
+-                if isinstance(value,dict):
++                if key in ("profile_enqueue", "source_selected") and isinstance(value,dict):
+                     stages[name+"."+key].append(value)
+                     if key=="profile_enqueue":
+                         enqueue[json.dumps([value.get("accepted"),value.get("suppressed"),value.get("reason")])] += 1
+-    return dict(requests=len(items), fields=scalar_fields(top), stage_paths=dict(sorted(paths.items())),
+-                selected_actual_point_counts=dict(sources), profile_enqueue_observations=dict(enqueue),
++    return dict(requests=len(items), fields=scalar_fields(top), stage_paths=bounded_counts(paths),
++                selected_actual_points=bounded_counts(sources,12), profile_enqueue_observations=dict(enqueue),
+                 stages={name:dict(occurrences=len(values), fields=scalar_fields(values)) for name, values in sorted(stages.items())})
+
+
+@@ -156,7 +176,7 @@
+                 value=stage.get(field)
+                 if isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value):
+                     measurements[str(stage.get("stage"))+"/"+field].append(value)
+-    return dict(requests=len(items),decisions=dict(decisions),stage_reason_counts=dict(stage_counts),
++    return dict(requests=len(items),decisions=bounded_counts(decisions),stage_reason_counts=bounded_counts(stage_counts),
+                 numeric={k:distribution(v,len(items)) for k,v in measurements.items()})
+
+
+@@ -230,7 +250,7 @@
+                 if any(term in msg.lower() for term in ("expire", "stale", "refresh", "profile", "memo", "generation")):
+                     maintenance[msg] += 1
+                     if len(maintenance_examples)<CAPS["maintenance_examples_per_case"]:
+-                        maintenance_examples.append(dict(line=counts["lines"], event=event))
++                        maintenance_examples.append(dict(line=counts["lines"], event={k:v for k,v in event.items() if k in CATEGORIES or k in METRICS or k=="msg"}))
+                 continue
+             counts["request_events"] += 1
+             rid = event.get("request_id")
+@@ -263,36 +283,38 @@
+     # L1/L2 and other non-L3 paths can legitimately omit L3 diagnostics.
+     # Preserve absence in every denominator rather than inventing a stage.
+     missing_diag_set=set(missing_diagnostics)
+-    missing_diag_groups=collections.Counter(json.dumps([x["csv"]["intent_id"],x["csv"]["kind"],x["csv"]["cache_status"],(x["event"] or {}).get("semantic_reason")]) for x in items if x["csv"]["request_id"] in missing_diag_set)
++    missing_diag_groups=collections.Counter(json.dumps([family(x),x["csv"]["kind"],x["csv"]["cache_status"],(x["event"] or {}).get("semantic_reason")]) for x in items if x["csv"]["request_id"] in missing_diag_set)
+     groups = {"all":items, "before420s":[x for x in items if x["trace"]["at_ms"]<420000],
+               "tail420-600s":[x for x in items if x["trace"]["at_ms"]>=420000]}
+     compact_groups = {}
+-    for intent,kind in sorted({(x["trace"]["intent_id"],x["trace"]["kind"]) for x in items}):
+-        subset=[x for x in items if (x["trace"]["intent_id"],x["trace"]["kind"])==(intent,kind)]
++    for intent,kind in sorted({(family(x),x["trace"]["kind"]) for x in items}):
++        subset=[x for x in items if (family(x),x["trace"]["kind"])==(intent,kind)]
+         groups["intent_kind/"+intent+"/"+kind]=subset
+         for period,lo,hi in (("before420s",0,420000),("tail420-600s",420000,600000)):
+             groups[period+"/"+intent+"/"+kind]=[x for x in subset if lo<=x["trace"]["at_ms"]<hi]
++    groups["observed_slow260-340s"]=[x for x in items if 260000<=x["trace"]["at_ms"]<340000]
+     for start in range(0, 600000, 20000):
+         subset=[x for x in items if start<=x["trace"]["at_ms"]<start+20000]
+         label=f"bucket/{start//1000:03d}-{start//1000+20:03d}s"
+         groups[label]=subset
+-        for intent,kind in sorted({(x["trace"]["intent_id"],x["trace"]["kind"]) for x in subset}):
+-            compact_groups[label+"/"+intent+"/"+kind]=compact_stats([x for x in subset if (x["trace"]["intent_id"],x["trace"]["kind"])==(intent,kind)])
++        for intent,kind in sorted({(family(x),x["trace"]["kind"]) for x in subset}):
++            compact_groups[label+"/"+intent+"/"+kind]=compact_stats([x for x in subset if (family(x),x["trace"]["kind"])==(intent,kind)])
+     def representative(x):
+         return dict(request_id=x["csv"]["request_id"],trace_index=x["trace"]["i"],at_ms=x["trace"]["at_ms"],
+-                    prompt_sha256=x["template"],csv=x["csv"],gateway=x["event"])
++                    original_intent=x["trace"]["intent_id"],fields=top_fields(x),stages=slim_diagnostic(x["event"] or {}))
+     tails={}
+-    tail=[x for x in items if x["trace"]["at_ms"]>=420000 and x["trace"]["kind"]=="NEW"]
++    tail=[x for x in items if x["trace"]["kind"]=="NEW"]
+     for metric in ("ttft_ms","tpot_ms"):
+         observed=[x for x in tail if numeric(x["csv"].get(metric)) is not None]
+         tails[metric]=dict(expected=len(tail),observed=len(observed),missing=len(tail)-len(observed),
+-            rule="largest actual CSV metric among scheduled NEW420-600s; no success-only filter; global groups retain every row",
++            rule="largest actual CSV metric among all scheduled NEW0-600s; no success-only filter; all rows retained in aggregates",
+             representatives=[representative(x) for x in sorted(observed,key=lambda x:(-numeric(x["csv"][metric]),x["trace"]["i"]))[:CAPS["tail_representatives"]]])
+     result = dict(label=spec["label"], counts=dict(counts), errors=errors,
++                  input_cardinality=dict(trace_intents=len({x["trace"]["intent_id"] for x in items}),diagnostic_families=len({family(x) for x in items}),prompt_hashes=len({x["template"] for x in items}),full_stat_groups=len(groups),compact_groups=len(compact_groups)),
+                   missing_diagnostic_groups=dict(missing_diag_groups), missing_diagnostic_request_id_examples=missing_diagnostics[:12],
+                   messages=dict(messages), maintenance_messages=dict(maintenance), maintenance_examples=maintenance_examples,
+                   groups={k:stats(v) for k,v in groups.items()},compact_bucket_intent_kind=compact_groups,
+-                  tail_NEW_slow_representatives=tails,
++                  all_NEW_slow_representatives=tails,
+                   decision_key=["cache_status","terminal_class","transport_error_class","semantic_reason"],
+                   stage_reason_key=["stage","status","reason","verdict"])
+     return result, {x["trace"]["i"]:x for x in items}
+@@ -305,7 +327,6 @@
+     representative_period_counts = collections.Counter()
+     score_deltas = collections.defaultdict(list)
+     score_expected = collections.Counter()
+-    paired_scoring = []
+     for index in sorted(left):
+         a, b = left[index], right[index]
+         if a["trace"] != b["trace"]:
+@@ -313,7 +334,7 @@
+         period = "before420s" if a["trace"]["at_ms"]<420000 else "tail420-600s"
+         events = [x["event"] or {} for x in (a,b)]
+         reasons = [e.get("semantic_reason", "<missing>") for e in events]
+-        transition = (period, a["trace"]["intent_id"], a["trace"]["kind"], a["csv"]["cache_status"], b["csv"]["cache_status"], *reasons)
++        transition = (period, family(a), a["trace"]["kind"], a["csv"]["cache_status"], b["csv"]["cache_status"], *reasons)
+         transitions[json.dumps(transition, ensure_ascii=False)] += 1
+         stage_maps = []
+         for event in events:
+@@ -321,17 +342,11 @@
+             stage_maps.append({s.get("stage"):s for s in diag.get("stages",[])})
+         for stage in ("stage1", "embedding", "qdrant", "rerank", "scoring", "entry"):
+             for field in ("top1_semantic", "top1_rerank", "top1_fused", "margin", "elapsed_ms", "candidate_count", "remaining_budget_ms"):
+-                key = "/".join((period,a["trace"]["intent_id"],a["trace"]["kind"],stage,field))
++                key = "/".join((period,family(a),a["trace"]["kind"],stage,field))
+                 score_expected[key] += 1
+                 vals = [s.get(stage,{}).get(field) for s in stage_maps]
+                 if all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) for v in vals):
+                     score_deltas[key].append(vals[1]-vals[0])
+-        delta = []
+-        for field in SCORE_FIELDS[:6]:
+-            vals = [s.get("scoring",{}).get(field) for s in stage_maps]
+-            delta.append(vals[1]-vals[0] if all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) for v in vals) else None)
+-        if a["trace"]["kind"]=="REPEAT":
+-            paired_scoring.append([index, a["template"], *delta])
+         # Prefer first example of each actual transition/template/period. Keeping
+         # both unchanged and changed outcomes avoids selecting successes only.
+         signature = (transition, a["template"])
+@@ -340,13 +355,12 @@
+             representative_period_counts[period] += 1
+             reps.append(dict(trace_index=index, at_ms=a["trace"]["at_ms"], template=a["template"],
+                              O1={"request_id":a["csv"]["request_id"], "terminal_class":a["csv"]["terminal_class"],
+-                                 "cache_status":a["csv"]["cache_status"], "semantic_reason":reasons[0], "diagnostic":events[0].get("l3_diagnostic")},
++                                 "cache_status":a["csv"]["cache_status"], "semantic_reason":reasons[0], "stages":slim_diagnostic(events[0])},
+                              O2={"request_id":b["csv"]["request_id"], "terminal_class":b["csv"]["terminal_class"],
+-                                 "cache_status":b["csv"]["cache_status"], "semantic_reason":reasons[1], "diagnostic":events[1].get("l3_diagnostic")}))
+-    return dict(paired=len(left), transition_key=["period","intent_id","kind","O1_cache","O2_cache","O1_reason","O2_reason"],
+-                transitions=dict(transitions), score_delta_O2_minus_O1={k:distribution(score_deltas[k],expected) for k,expected in score_expected.items()},
+-                paired_scoring_columns=["trace_index","template_sha256",*SCORE_FIELDS[:6]], paired_scoring_delta_O2_minus_O1=paired_scoring,
+-                representatives=reps, representative_rule="first per transition/template/period, at most20 per period and40 total; raw diagnostics unmodified",
++                                 "cache_status":b["csv"]["cache_status"], "semantic_reason":reasons[1], "stages":slim_diagnostic(events[1])}))
++    return dict(paired=len(left), transition_key=["period","diagnostic_family","kind","O1_cache","O2_cache","O1_reason","O2_reason"],
++                transitions=bounded_counts(transitions,128), score_delta_O2_minus_O1={k:distribution(score_deltas[k],expected) for k,expected in score_expected.items()},
++                representatives=reps, representative_rule="first per transition/template/period, at most20 per period and40 total; bounded scalar stage summaries only; no candidate arrays or per-request full diagnostics",
+                 score_delta_note="paired only when same stage/field is observed in both; absence is not zero; intent/kind/period stage tables retain missing and failure counts")
+
+
+@@ -361,13 +375,13 @@
+         raise ValueError("frozen base and owned b output required")
+     # Reserve output before any evidence read; an existing output is never touched.
+     with args.out.open("xb") as dest:
+-        result = dict(schema="pd31_B_v8_gateway_diagnostic_v1", status="failed", errors=[],
+-                      revision=1, caps=CAPS, wall_cap_seconds=120, started_unix_ns=time.time_ns(),
++        result = dict(schema="pd31_B_v8_gateway_diagnostic_v2", status="failed", errors=[],
++                      revision=2, caps=CAPS, wall_cap_seconds=120, started_unix_ns=time.time_ns(),
+                       script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                       caveats=["diagnosis only, not formal/CI acceptance", "all14400 formal terminal outcomes retained",
+                                "20s and before/tail420s use frozen trace schedule, not inferred service timestamp",
+                                "profile_enqueue accepted does not establish persistence or visibility",
+-                               "TTL/time coincidence does not establish causation", "no native, Mock or service execution", "Gateway queue fields do not establish actual Mock active/inflight; use independently joined Mock evidence", "trace intent labels stratify diagnosis only, never production filtering", "paired scoring detail includes REPEAT only; transition and aggregate denominators include all formal requests"])
++                               "TTL/time coincidence does not establish causation", "no native, Mock or service execution", "Gateway queue fields do not establish actual Mock active/inflight; use independently joined Mock evidence", "trace intent labels stratify diagnosis only, never production filtering", "NEW singleton intents collapse to NEW diagnostic family; original labels retained only in bounded representatives; all formal denominators unchanged", "categorical counts limited32 with exact other_count and distinct count; numeric values use distributions, not value bins"])
+         exitcode = 1
+         try:
+             results, indices = [], []
+@@ -387,8 +401,12 @@
+         result.update(inputs=READS, usage=dict(USAGE), finished_unix_ns=time.time_ns(), elapsed_seconds=time.monotonic()-START)
+         raw = json.dumps(result,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")
+         if len(raw)>CAPS["output"]:
++            def serialized_size(value):
++                return len(json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8"))
++            section_bytes={k:serialized_size(v) for k,v in result.items()}
++            case_section_bytes={case["label"]:{k:serialized_size(v) for k,v in case.items()} for case in result.get("cases",[])}
+             result = dict(schema=result["schema"], status="failed", errors=["output cap exceeded; no partial success"],
+-                          attempted_output_bytes=len(raw), caps=CAPS, inputs=READS, usage=dict(USAGE))
++                          attempted_output_bytes=len(raw), section_serialized_bytes=section_bytes, case_section_serialized_bytes=case_section_bytes, caps=CAPS, inputs=READS, usage=dict(USAGE))
+             raw = json.dumps(result,ensure_ascii=False).encode("utf-8")
+             exitcode = 1
+         dest.write(raw+b"\n")

@@ -1,0 +1,142 @@
+{
+  "status": "LIMITED_OFFLINE_REVIEW_COMPLETE",
+  "conclusions": [
+    "不接受缩同步预算作为下一因素：1000ms已冻结，且正确回放仅有约2.7–3.1个百分点的TPOT损失余量；不能先丢命中再假定30%目标仍过。当前回放并非少于30%，真正门槛随回源TPOT而变。",
+    "单修49/57条reuse_unproved路径不够：当前89/106条超线；G1固定轨迹最乐观需82条跨线，G2秩必要条件99条，而落盘精确置零复算需100条。不得把49/57条覆盖写成达标机会。",
+    "固定本次回源/服务轨迹时，17/13条origin的engine首正文已超目标线，数量超过P99可保留约6–7条；只解除lookup等待仍不够。但取消/路由/到达反馈可能改变engine轨迹，故这不是所有合法策略不可达的证明。",
+    "reuse_unproved是晚期终因，尚未证明查询在embedding前就必然不可复用。只有与候选无关、原守卫必需条件的已证失败，才可合法提前拒绝；不能按REPEAT、耗时、已知GT或本轮49/57身份特判。当前未证明可覆盖多少条。",
+    "唯一下一动作：由缓存/执行负责人提交一个可审阅的查询必要条件早拒绝等价性审计及现有诊断字段映射，先不改产品或重跑性能。若原数据不能定位最早已证拒绝，再做一次短诊断取样，仅用现有Observer/Diagnostic，不新增SSE预读器。"
+  ],
+  "measured_gap": {
+    "G1": {
+      "n": 675,
+      "correct_replay_n": 227,
+      "h": 0.3362962962962963,
+      "line_ms": 189.14623679999994,
+      "over_line_n": 89,
+      "largest_reuse_unproved_subpath_n": 49,
+      "subpath_after32": 47,
+      "origin_engine_over_line_n": 17,
+      "optimistic_exact_crossings_saved": 82,
+      "count_sufficient_crossings_saved": 83
+    },
+    "G2": {
+      "n": 679,
+      "correct_replay_n": 231,
+      "h": 0.3402061855670103,
+      "line_ms": 182.54260259999992,
+      "over_line_n": 106,
+      "largest_reuse_unproved_subpath_n": 57,
+      "subpath_after32": 55,
+      "origin_engine_over_line_n": 13,
+      "rank_necessary_crossings": 99,
+      "optimistic_exact_crossings_saved": 100
+    },
+    "causal_scope": "lookup完成到首个可见正文仅约0.4/0.7ms的关联及staged lookupPriority实现共同定位等待路径；engine约90–100ms和lookup约220–240ms是同请求持续时间，不能跨进程直接相减成可节省TTFT。"
+  },
+  "TPOT_budget_counterargument": {
+    "formula": "(1-h)*r<=0.70；r=候选回源平均TPOT/同期D全请求平均TPOT。以下均固定本批n及observed origin TPOT，非新运行预测。",
+    "G1": {
+      "observed_origin_TPOT_ms": 32.77192335489314,
+      "D_mean_TPOT_ms": 32.33812121062992,
+      "minimum_h": 0.3092659041611885,
+      "minimum_correct_replay_count": 209,
+      "maximum_hit_loss_at_fixed_r": 18,
+      "observed_HIT_client_TTFT_le_target_n": 212,
+      "that_fraction_all": 0.31407407407407406
+    },
+    "G2": {
+      "observed_origin_TPOT_ms": 32.76519823361924,
+      "D_mean_TPOT_ms": 32.31275774114173,
+      "minimum_h": 0.30966599812630746,
+      "minimum_correct_replay_count": 211,
+      "maximum_hit_loss_at_fixed_r": 20,
+      "observed_HIT_client_TTFT_le_target_n": 209,
+      "that_fraction_all": 0.3078055964653903
+    },
+    "interpretation": "若粗暴丢掉所有客户端TTFT超目标线的正确HIT，G2只剩209，低于当前r所需211。不能据此断言某同步deadline必失败：客户端TTFT不是lookup完成时刻，新的回源/取消会改变r、h和n。这里只反证丢HIT没有足够安全余量的假设。"
+  },
+  "safe_early_rejection_or_acceleration": {
+    "proven_opportunity_count": "UNKNOWN",
+    "acceptable_candidate": "复用已有失败谓词/完整解析结果，把原逻辑中对所有后续候选均必然拒绝的查询必要条件检查提前；保持相同最终MISS、Reason/请求绑定、所有TTL/version/Reset/cancel/七围栏与写回约束。优先避免重复解析/已确定失败后无效RPC，禁止补证明或改变接受集合。",
+    "required_proof_before_code": [
+      "给出当前enforce调用链、该谓词原位置与可提前位置；说明所有fallback、候选和最终答案路径为何不能将该查询变成合法HIT。",
+      "区分query自身未证与候选证据缺失；未知解析或尚未执行verifier不能伪装成已证必败。若需要候选/答案才能判断，不能提前到检索前。",
+      "对可复用/不可复用/边界不明的公开样本做旧新决策等价性检查；列出49/57逐请求可判数、未判数及首次证据缺口，不以未来GT、来源bank或统计Reason写生产分支。",
+      "若改动只能覆盖49/57的一部分，明确仍需处理剩余路径和首32engine尾，不把单因子改善包装成全达标。"
+    ],
+    "execution_boundary": "本轮只审计与计划。未证明查询早拒绝等价性前，不授权关闭lookupPriority、改变1000预算、回放守卫或在headers返回时交付正文。"
+  },
+  "observation_plan_if_needed": {
+    "preflight": "先核对现有M11装配；M8接口允许Observer但不等于当前入口已经启用。现有Diagnostic由loopback+测试命名空间+默认关闭环境门控制；Memo保持OFF，记录Observer/Diagnostic本身的开关和扰动，禁止借诊断取得新复用机会。",
+    "existing_scalar_fields": [
+      "SemanticInput.Observer -> 同请求SemanticLookupResult.Observation；admission.site/subgate/wait_ns/remaining_ns",
+      "embedding/vector/rerank.mode/status/gate/caller_ns/gate_wait_ns/shared_wait_ns/work_ns/remaining_ns/rpc_started/rpc_done；Observed=false/null不得补0"
+    ],
+    "existing_provenance_fields": [
+      "l3_diagnostic.stages diagnostic_version=2；实际query scope摘要、candidate/reuse admission、payload/expiry/七围栏检查、rerank/score/margin、answer guard Allowed、verifier及final fence实际可见位置",
+      "保留reuse_gate.path和lookup分支，区分reuse_enforce与shadow；128事件/128候选截断标志、whole_scope_universe_complete=false不得改写"
+    ],
+    "needed_join": "同一request/actualDo的lookup进入/返回、最早已证拒绝事件、既有request_execution_lookup_finished_elapsed_ns及first_visible_ttft_ns；若既有事件缺最早拒绝的单调时间，明确缺口，不能通过SSE预读补成某body已经就绪。",
+    "safety": "禁止新增上游body预读器、缓存分块或修改Flush/正文时点来取证。现有worker只发布完成事实，取消不等待补齐Observation；标量的嵌套/并行段不相加成TTFT，RPC标志不逐请求求和冒充实际RPC数。",
+    "smallest_runtime_after_separate_coordinator_grant": "一个C32/10秒、原B/1000ms/原prime/原初态的短诊断，保留首32；只生成机制假设，不报性能收益、稳态机会率或开销资格。若该短窗未捕获具名REPEAT拒绝则记UNKNOWN，不自动延长或重试。真正候选仍观察OFF、原完整反序配对和全部2%/40-30门。"
+  },
+  "owner_plan_status_at_submission": {
+    "member-cache/round04-cache-execution-plan.json": "NOT_PRESENT_WHEN_CHECKED",
+    "member-routing/round04-origin-lower-bound.json": "NOT_PRESENT_WHEN_CHECKED",
+    "meaning": "限时先交有限结论；未假称审过尚未落盘的计划，不等待轮询。"
+  },
+  "evidence": [
+    {
+      "path": "../member-validation/int4-b-dg-round04/round04-result.json",
+      "fields": [
+        "pairs",
+        "diagnoses[].crossing_arithmetic",
+        "diagnoses[].observed_categories",
+        "arms[].quality",
+        "next_largest_gap"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-b-dg-round04/largest-gap-refinement.json",
+      "fields": [
+        "directions",
+        "source_behavior",
+        "limits"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-b-dg-round04/G1/G/requests-audited.json",
+      "fields": [
+        "reused",
+        "TTFT_ms",
+        "TPOT_ms",
+        "actual_stages"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-b-dg-round04/G2/G/requests-audited.json",
+      "fields": [
+        "reused",
+        "TTFT_ms",
+        "TPOT_ms",
+        "actual_stages"
+      ]
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\docs\\interfaces\\cache.md",
+      "lines": "52-60,170-178",
+      "finding": "既有Diagnostic/Observer字段和真实门控；M8快照语义，不证明现有M11运行装配已开启。"
+    }
+  ],
+  "unknowns": [
+    "可通用提前拒绝的完整必要条件及本49/57覆盖数；执行/依赖门等待与有效工作各占多少。",
+    "同批所有首32engine最小可实现时间；固定轨迹超过目标不证明全策略不可达。",
+    "精确最终写入量仍UNKNOWN；保持正常可写/画像与错误事实，G2语义timeout1不是HTTP/SSE错误0的同一分母。",
+    "estimated仿真不建立真实GPU/Qwen结论，正式pairs仍0。"
+  ],
+  "changed_files": [
+    "round04-next-review.json"
+  ],
+  "validation": "只读本round04落盘汇总/具名路径/两G审计表及M8相关接口；离线统计命中余量。未启动native、服务、HTTP、负载，未改产品，未创建代理或跨chat发送消息。"
+}

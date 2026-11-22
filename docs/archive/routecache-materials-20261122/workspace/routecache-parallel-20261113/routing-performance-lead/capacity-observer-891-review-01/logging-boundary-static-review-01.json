@@ -1,0 +1,22 @@
+{
+  "state": "READ_ONLY_SOURCE_FACTS_FOR_DIAGNOSTIC_PLAN",
+  "checked_unix": 1794600670.0284393,
+  "source_root": "workspace/routecache-parallel-20261113\\routing-capacity-observer-891-01\\collector-tested-source-c07",
+  "files": {
+    "internal/accesslog/accesslog.go": "d397f509362aeecd4aee57967807e8f69f7023ffc0a2afc96a0300464e1e84f8"
+  },
+  "facts": [
+    "Logger.Log marshals complete fields+ts/level/msg to JSON; appends newline; locks and invokes Writer.Write once",
+    "Writer.Write byte count/error are discarded; no generated/written/lost counter or request sampling in this logger",
+    "No Sync/fsync or storage media completion measurement in this logger; complete file bytes and kernel/pipe delivery are distinct from durable disk timing",
+    "JSON marshal error generates fallback error row lacking original request_id; join denominator must account for fallback/unrecognized lines",
+    "server.logAccess snapshots scalar before recordRequestMetrics and logger call; log_decisions controls full candidate detail, not arbitrary request sampling",
+    "capacity ON alone creates legacy scalar if phases were off; keep phase/legacy scalar ON both arms for marginal capacity comparison"
+  ],
+  "planning_limits": [
+    "expected client requests, terminal handler/metrics count, generated logger records, written physical lines/bytes, uniquely linked records and missing joins are distinct denominators",
+    "Do not label unmatched request IDs as proven disk-write losses; existing Write errors unobserved",
+    "External stdout log file sizes measure delivered bytes only; actual disk flush latency UNKNOWN without separate authorized instrumented evidence",
+    "No M1 production logger modifications requested or performed"
+  ]
+}

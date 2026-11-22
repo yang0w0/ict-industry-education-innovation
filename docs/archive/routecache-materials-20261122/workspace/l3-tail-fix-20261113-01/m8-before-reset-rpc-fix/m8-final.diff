@@ -1,0 +1,498 @@
+--- before/internal/cache/semantic.go
++++ after/internal/cache/semantic.go
+@@ -441,6 +441,9 @@
+ 	Value               []byte
+ 	ContentType         string
+ 	StoredAt, ExpiresAt time.Time
++	// Metadata readers hash the original session before dropping its text.
++	// Only the stage1 builder uses this private context identity.
++	indexSessionDigest [32]byte
+ }
+
+ // SemanticQuiesceSnapshot observes the channel backlog and admitted background
+@@ -1062,6 +1065,7 @@
+ 	}
+ 	refresh := time.NewTicker(refreshEvery)
+ 	defer refresh.Stop()
++	var pendingSince time.Time
+ 	for {
+ 		select {
+ 		case <-quiesce:
+@@ -1074,7 +1078,10 @@
+ 		case <-quiesce:
+ 			return
+ 		case task := <-s.queue:
+-			release, ok := s.acquireProfileWorkObserved(ctx, task.in.Observer != nil, refresh.C)
++			if pendingSince.IsZero() {
++				pendingSince = time.Now()
++			}
++			release, ok := s.acquireProfileWorkObservedSince(ctx, task.in.Observer != nil, pendingSince, refresh.C)
+ 			if !ok {
+ 				return
+ 			}
+@@ -1082,6 +1089,9 @@
+ 				defer release()
+ 				s.profile(ctx, task)
+ 			}()
++			if len(s.queue) == 0 {
++				pendingSince = time.Time{}
++			}
+ 		case <-refresh.C:
+ 			// 刷新与 profile 共用同一个 worker：不额外派生 goroutine（与
+ 			// RunJanitor 的既有风格一致）。代价是刷新期间 profile 会被推迟，
+@@ -1115,8 +1125,15 @@
+ 		s.failures.Add(1)
+ 		return
+ 	}
+-	s.index.load(entries)
++	if !s.index.loadContext(ctx, entries, s.semanticQuiesceSignal()) {
++		return
++	}
+ 	s.searchFlights.refreshIndex(s.opts.GracefulIndexSearchRefresh)
++	select {
++	case <-s.semanticQuiesceSignal():
++		return
++	default:
++	}
+ 	s.warmCacheVectors(parent)
+ }
+
+@@ -4332,12 +4349,16 @@
+ 	}
+ 	entries := make([]semanticEntry, 0, len(out.Result.Points))
+ 	for _, p := range out.Result.Points {
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
+ 		e, ok := qdrantEntry(p.Payload)
+ 		if !ok || p.ID == "" {
+ 			return nil, errors.New("semantic index snapshot contains an invalid point")
+ 		}
+ 		e.ID = p.ID
+ 		// Keep the proof, not private history, in the vector-free index input.
++		e.indexSessionDigest = sha256.Sum256([]byte(e.Session))
+ 		e.Session = ""
+ 		entries = append(entries, e)
+ 	}
+--- before/internal/cache/semantic_stage1.go
++++ after/internal/cache/semantic_stage1.go
+@@ -10,8 +10,10 @@
+ package cache
+
+ import (
++	"context"
+ 	"crypto/sha256"
+ 	"encoding/hex"
++	"encoding/json"
+ 	"sort"
+ 	"strings"
+ 	"sync"
+@@ -117,6 +119,7 @@
+ 	question        string
+ 	evidence        string
+ 	taskContextFree bool
++	sourceDigest    [32]byte
+ }
+
+ type stage1FirstSlotGroup struct {
+@@ -141,6 +144,7 @@
+ 	bySlot      map[string]map[string]struct{}
+ 	firstSlots  map[stage1FirstSlotGroup]stage1FirstSlotCounts
+ 	order       []string
++	generation  uint64
+ }
+
+ func newSemanticIndex(opts Stage1Options) *semanticIndex {
+@@ -270,7 +274,33 @@
+ 	if x == nil || e.ID == "" {
+ 		return
+ 	}
+-	entry := indexedEntry{
++	entry := semanticIndexedEntry(e)
++	x.mu.Lock()
++	defer x.mu.Unlock()
++	x.addIndexedLocked(entry)
++}
++
++func semanticIndexSourceDigest(e semanticEntry) [32]byte {
++	session := sha256.Sum256([]byte(e.Session))
++	if e.Session == "" && e.indexSessionDigest != ([32]byte{}) {
++		session = e.indexSessionDigest
++	}
++	// Frame every derivation input. Metadata readers hash the original session
++	// here before dropping its private text from the index input.
++	value, _ := json.Marshal(struct {
++		Fences             [7]string
++		Question, Evidence string
++		Session            [32]byte
++		ContextFree        bool
++		Slots              map[string]string
++	}{[7]string{e.TenantScope, e.ModelScope, e.RevisionScope, e.KnowledgeScope,
++		e.ConstraintScope, e.ExtraScope, e.PromptScope}, e.Question, e.Evidence, session,
++		e.taskContextFree, e.Slots})
++	return sha256.Sum256(value)
++}
++
++func semanticIndexedEntry(e semanticEntry) indexedEntry {
++	return indexedEntry{
+ 		id:              e.ID,
+ 		fence:           semanticFenceKey(e),
+ 		slots:           cloneStringMap(semanticEntryQuestionFactSlots(e)),
+@@ -278,9 +308,11 @@
+ 		question:        e.Question,
+ 		evidence:        e.Evidence,
+ 		taskContextFree: e.taskContextFree && e.Session == "" && e.Evidence == "",
+-	}
+-	x.mu.Lock()
+-	defer x.mu.Unlock()
++		sourceDigest:    semanticIndexSourceDigest(e),
++	}
++}
++
++func (x *semanticIndex) addIndexedLocked(entry indexedEntry) {
+ 	x.removeLocked(entry.id)
+ 	limit := x.opts.IndexMaxEntries
+ 	if limit > 0 && len(x.entries) >= limit && len(x.order) > 0 {
+@@ -354,24 +386,64 @@
+ // 的可选 Load 能力）。失败时**不**改变 ready：宁可让第一阶段持续升级到第二阶段，
+ // 也不能用一份不完整的索引去判「确定无候选」。
+ func (x *semanticIndex) load(entries []semanticEntry) {
++	x.loadContext(context.Background(), entries, nil)
++}
++
++func semanticIndexBuildStopped(ctx context.Context, stop <-chan struct{}) bool {
++	if ctx.Err() != nil {
++		return true
++	}
++	select {
++	case <-stop:
++		return true
++	default:
++		return false
++	}
++}
++
++func (x *semanticIndex) loadContext(ctx context.Context, entries []semanticEntry, stop <-chan struct{}) bool {
+ 	if x == nil {
+-		return
++		return false
+ 	}
+ 	// Build off the request path's lock, then publish one complete snapshot.
+ 	// Queries retain the old snapshot until every new posting is available.
++	x.mu.RLock()
++	generation := x.generation
++	previous := make(map[string]indexedEntry, len(x.entries))
++	for id, entry := range x.entries {
++		if semanticIndexBuildStopped(ctx, stop) {
++			x.mu.RUnlock()
++			return false
++		}
++		previous[id] = entry // published entry maps are immutable
++	}
++	x.mu.RUnlock()
+ 	next := newSemanticIndex(x.opts)
+ 	for _, e := range entries {
+-		next.add(e)
++		if semanticIndexBuildStopped(ctx, stop) {
++			return false
++		}
++		entry, unchanged := previous[e.ID]
++		if !unchanged || entry.sourceDigest != semanticIndexSourceDigest(e) {
++			entry = semanticIndexedEntry(e)
++		}
++		if entry.id != "" {
++			next.addIndexedLocked(entry)
++		}
+ 	}
+ 	// A full page can be a truncated store snapshot. Without proof that all
+ 	// entries were loaded, escalation is the only safe plan.
+ 	next.ready = x.opts.IndexMaxEntries <= 0 || len(entries) < x.opts.IndexMaxEntries
+ 	next.refreshedAt = time.Now()
+ 	x.mu.Lock()
++	defer x.mu.Unlock()
++	if semanticIndexBuildStopped(ctx, stop) || x.generation != generation {
++		return false
++	}
+ 	x.entries, x.byFence, x.byKey, x.bySlot = next.entries, next.byFence, next.byKey, next.bySlot
+ 	x.firstSlots = next.firstSlots
+ 	x.order, x.ready, x.refreshedAt = next.order, next.ready, next.refreshedAt
+-	x.mu.Unlock()
++	return true
+ }
+
+ func (x *semanticIndex) reset() {
+@@ -379,6 +451,7 @@
+ 		return
+ 	}
+ 	x.mu.Lock()
++	x.generation++
+ 	x.entries = make(map[string]indexedEntry)
+ 	x.byFence = make(map[string]map[string]struct{})
+ 	x.byKey = make(map[string]map[string]struct{})
+--- before/internal/cache/semantic_profile_priority.go
++++ after/internal/cache/semantic_profile_priority.go
+@@ -38,12 +38,17 @@
+ }
+
+ func (s *semanticCache) acquireProfileWorkObserved(ctx context.Context, observed bool, refresh ...<-chan time.Time) (func(), bool) {
++	return s.acquireProfileWorkObservedSince(ctx, observed, time.Now(), refresh...)
++}
++
++// A nonempty backlog shares its first wait window; foreground activity must
++// not impose the full maximum deferral again on every already-pending task.
++func (s *semanticCache) acquireProfileWorkObservedSince(ctx context.Context, observed bool, started time.Time, refresh ...<-chan time.Time) (func(), bool) {
+ 	var counter *semanticSlotCounter
+ 	if observed && s.sem != nil {
+ 		counter = s.slotObservations.acquireCall(semanticSlotProfile)
+ 	}
+ 	quiesce := s.semanticQuiesceSignal()
+-	started := time.Now()
+ 	maxDefer := s.opts.QueryBudget
+ 	if s.opts.Stage1.stage1Enabled() && s.opts.Stage1.IndexRefresh > maxDefer {
+ 		maxDefer = s.opts.Stage1.IndexRefresh
+--- before/internal/cache/semantic_payload_indexes.go
++++ after/internal/cache/semantic_payload_indexes.go
+@@ -16,6 +16,11 @@
+ // local snapshot first also preserves stage1 availability if indexing fails.
+ func (s *semanticCache) refreshIndexes(parent context.Context) {
+ 	s.warmIndex(parent)
++	select {
++	case <-s.semanticQuiesceSignal():
++		return
++	default:
++	}
+ 	store, ok := s.store.(*qdrantSemanticStore)
+ 	if !ok || parent.Err() != nil {
+ 		return
+--- before/internal/cache/semantic_cache_vectors.go
++++ after/internal/cache/semantic_cache_vectors.go
+@@ -153,6 +153,9 @@
+ 	}
+ 	next := &semanticCacheVectors{}
+ 	for _, entry := range entries {
++		if ctx.Err() != nil {
++			return false
++		}
+ 		next.add(entry, opts, 0)
+ 	}
+ 	c.mu.Lock()
+@@ -308,6 +311,9 @@
+ 	}
+ 	entries := make([]semanticEntry, 0, len(out.Result.Points))
+ 	for _, point := range out.Result.Points {
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
+ 		entry, ok := qdrantEntry(point.Payload)
+ 		if !ok || point.ID == "" || !validSemanticEmbeddingVector(point.Vector) {
+ 			return nil, errSemanticVectorSnapshotInvalid
+--- before/internal/cache/semantic_tail_lifecycle_test.go
++++ after/internal/cache/semantic_tail_lifecycle_test.go
+@@ -0,0 +1,172 @@
++package cache
++
++import (
++	"context"
++	"crypto/sha256"
++	"fmt"
++	"reflect"
++	"testing"
++	"time"
++)
++
++func TestSemanticProfileBacklogSharesDeferralAndPersistsUnderQueries(t *testing.T) {
++	s, service, store := profilePriorityTestCache(t)
++	s.opts.QueryBudget = 100 * time.Millisecond
++	s.opts.Tuning.MaxConcurrentQueries = 3
++	s.sem = make(chan struct{}, 3)
++	release, ok := s.admitStage2(context.Background())
++	if !ok {
++		t.Fatal("foreground work was not admitted")
++	}
++	defer release()
++	const tasks = 32
++	s.opts.ProfileQueueCapacity = tasks
++	s.queue = make(chan semanticTask, tasks)
++	for i := range tasks {
++		s.enqueue(stage1TestInput("tenant-a", fmt.Sprintf("后台完整画像任务%d", i)), []byte(fmt.Sprintf("answer %d", i)), "application/json")
++	}
++	_, done := startProfilePriorityTestWorker(t, s)
++	deadline := time.NewTimer(2 * time.Second)
++	defer deadline.Stop()
++	poll := time.NewTicker(time.Millisecond)
++	defer poll.Stop()
++	for s.stores.Load() != tasks {
++		select {
++		case <-deadline.C:
++			t.Fatalf("per-task deferral starved a nonempty backlog: stores=%d queued=%d", s.stores.Load(), len(s.queue))
++		case <-poll.C:
++		}
++	}
++	if got := s.requestSemanticQuiesce(); got.QueuedTasks != 0 {
++		t.Fatalf("successful stores did not consume the real backlog: %+v", got)
++	}
++	awaitSemanticFlightDone(t, done)
++	if s.dropped.Load() != 0 || len(s.sem) != 1 {
++		t.Fatal("learning dropped work or consumed the foreground owner's slot")
++	}
++	if calls, _ := service.calls(); calls != tasks {
++		t.Fatalf("not every real task embedded: %d", calls)
++	}
++	store.mu.Lock()
++	defer store.mu.Unlock()
++	if len(store.items) != tasks {
++		t.Fatalf("queue consumption was not real persistence: %d", len(store.items))
++	}
++}
++
++// The context schedules cancellation at an exact local build checkpoint,
++// without races against a wall-clock sleep or a test hook in production.
++type semanticIndexCheckpointContext struct {
++	context.Context
++	calls, at int
++	action    func()
++}
++
++func (c *semanticIndexCheckpointContext) Err() error {
++	c.calls++
++	if c.calls == c.at {
++		c.action()
++	}
++	return c.Context.Err()
++}
++
++func semanticTailIndexEntries(count int) []semanticEntry {
++	entries := make([]semanticEntry, count)
++	for i := range entries {
++		entries[i] = semanticEntry{ID: fmt.Sprintf("entry-%05d", i), Question: "不可由索引推出答案的完整元数据", Slots: map[string]string{"source": "original"}}
++	}
++	return entries
++}
++
++func TestSemanticIndexBuildCancellationRetainsCompleteSnapshot(t *testing.T) {
++	for _, mode := range []string{"context", "quiesce"} {
++		t.Run(mode, func(t *testing.T) {
++			x := newSemanticIndex(DefaultStage1Options())
++			x.load(semanticTailIndexEntries(1))
++			before := x.stats()
++			ctx, cancel := context.WithCancel(context.Background())
++			defer cancel()
++			stop := make(chan struct{})
++			checkpoint := &semanticIndexCheckpointContext{Context: ctx, at: 8, action: cancel}
++			if mode == "quiesce" {
++				checkpoint.action = func() { close(stop) }
++			}
++			if x.loadContext(checkpoint, semanticTailIndexEntries(33000), stop) {
++				t.Fatal("canceled 33k rebuild published an incomplete snapshot")
++			}
++			if checkpoint.calls > 9 || x.stats().Entries != before.Entries || !x.stats().Ready {
++				t.Fatal("local rebuild ignored cancellation or destroyed the old complete snapshot")
++			}
++		})
++	}
++}
++
++func TestSemanticIndexBuildResetRejectsOldGeneration(t *testing.T) {
++	x := newSemanticIndex(DefaultStage1Options())
++	x.load(semanticTailIndexEntries(1))
++	checkpoint := &semanticIndexCheckpointContext{Context: context.Background(), at: 8, action: x.reset}
++	if x.loadContext(checkpoint, semanticTailIndexEntries(16), nil) {
++		t.Fatal("pre-Reset build published into the new generation")
++	}
++	if got := x.stats(); got.Ready || got.Entries != 0 {
++		t.Fatalf("Reset resurrected a stale index: %+v", got)
++	}
++}
++
++func TestSemanticIndexRefreshReusesOnlyIdenticalDerivation(t *testing.T) {
++	base := semanticEntryFrom(stage1TestInput("tenant-a", "一段绳子长1241厘米，把它换算成毫米，只返回精确整数结果。"), "knowledge", 32768)
++	base.ID = "anchor"
++	x := newSemanticIndex(DefaultStage1Options())
++	x.load([]semanticEntry{base})
++	old := x.entries[base.ID]
++	x.load([]semanticEntry{base})
++	if fmt.Sprintf("%p", old.slots) != fmt.Sprintf("%p", x.entries[base.ID].slots) {
++		t.Fatal("unchanged complete derivation was needlessly recomputed")
++	}
++	changes := map[string]func(*semanticEntry){
++		"binder":        func(e *semanticEntry) { e.Question += "并同时说明推导过程。" },
++		"evidence":      func(e *semanticEntry) { e.Evidence = "有明确附加条件" },
++		"session":       func(e *semanticEntry) { e.Session = "不可丢弃的历史" },
++		"context_proof": func(e *semanticEntry) { e.taskContextFree = !e.taskContextFree },
++		"raw_slots":     func(e *semanticEntry) { e.Slots = cloneStringMap(e.Slots); e.Slots["extra"] = "changed" },
++		"tenant":        func(e *semanticEntry) { e.TenantScope += "changed" },
++		"model":         func(e *semanticEntry) { e.ModelScope += "changed" },
++		"revision":      func(e *semanticEntry) { e.RevisionScope += "changed" },
++		"knowledge":     func(e *semanticEntry) { e.KnowledgeScope += "changed" },
++		"constraint":    func(e *semanticEntry) { e.ConstraintScope += "changed" },
++		"extra_scope":   func(e *semanticEntry) { e.ExtraScope += "changed" },
++		"prompt_scope":  func(e *semanticEntry) { e.PromptScope += "changed" },
++	}
++	for name, change := range changes {
++		t.Run(name, func(t *testing.T) {
++			x.load([]semanticEntry{base})
++			previous := x.entries[base.ID]
++			entry := base
++			change(&entry)
++			x.load([]semanticEntry{entry})
++			got := x.entries[base.ID]
++			if got.sourceDigest == previous.sourceDigest || fmt.Sprintf("%p", got.slots) == fmt.Sprintf("%p", previous.slots) {
++				t.Fatal("changed derivation reused a published proof")
++			}
++			if !reflect.DeepEqual(got.slots, semanticEntryQuestionFactSlots(entry)) {
++				t.Fatal("rebuilt slots differ from a fresh independent derivation")
++			}
++			if !reflect.DeepEqual(old.slots, semanticEntryQuestionFactSlots(base)) {
++				t.Fatal("refresh mutated an older published proof")
++			}
++		})
++	}
++}
++
++func TestSemanticIndexRefreshRetainsOriginalSessionIdentity(t *testing.T) {
++	base := semanticTailIndexEntries(1)[0]
++	base.indexSessionDigest = sha256.Sum256([]byte("original full private session"))
++	x := newSemanticIndex(DefaultStage1Options())
++	x.load([]semanticEntry{base})
++	previous := x.entries[base.ID]
++	base.indexSessionDigest = sha256.Sum256([]byte("different full private session"))
++	x.load([]semanticEntry{base})
++	if x.entries[base.ID].sourceDigest == previous.sourceDigest {
++		t.Fatal("dropping session text erased its derivation identity")
++	}
++}
+--- before/docs/interfaces/cache.md
++++ after/docs/interfaces/cache.md
+@@ -1,4 +1,6 @@
+ # 接口文档 · M8 多级缓存
++
++2026-11-13 后台画像与索引生命周期修正：非空画像 backlog 共用首次等待的既有 `max(QueryBudget, IndexRefresh)` 窗口，不对每个已积压任务重新等待；仍为单 worker、同一依赖并发上限，并保留一个额外前台名额。队列满仍非阻塞丢弃，只有真实 Put 成功才增加 stores。索引全量刷新在原预算内逐条检查取消；quiesce 后完成已准入 RPC，但中止未发布的本地快照构建，不启动可选向量预热或后续 schema 维护。取消/Reset 后保留原完整快照，不发布半成品。已发布的派生槽位/关键词仅在 ID、原问题/证据/完整会话摘要、上下文证明、七围栏与原 slots 全部相同时复用；任一推导依赖变化重新验证，发布数据不变更。分数、画像 ID、TTL、真实查询和最终命中围栏不变。
+
+ 2026-11-11 安全与并发审查：`ExtractParams` 对已知生成参数的错误 JSON 类型、非整数整数参数及溢出返回错误，不能忽略该字段后与省略参数共用缓存键；可选数值 `null` 规范为省略，避免误当显式 0。调用方必须阻止该错误请求继续查缓存。`NormalizeMessages` 字节契约不变。内存 L1/L2 的 `Get` 在层锁内复制条目元数据作为快照，`Value` 字节仍只读共享；调用方不得修改缓存正文。L2 的 FIFO 元数据与存活条目一一对应，删除、过期和清空同步回收索引，重新插入进入新的 FIFO 位置；更新和读取既有条目仍不改变其插入顺序。
+
+@@ -930,7 +932,7 @@
+
+ ### 有界停止后台语义维护
+
+-`RequestSemanticQuiesce() SemanticQuiesceSnapshot` 是幂等、sticky、非阻塞的维护准入关闭请求；`RunSemantic(ctx)` 签名不变。请求与启动、task/tick 的准入共用锁。请求先取得资格时，延迟启动的 worker 和之后的新 unit 都不运行；已经准入的当前 unit 使用原 ctx、原各步预算收尾，因此它的链内后续 RPC 仍可能发生。profile 等待容量或 refreshTick 时会被唤醒并重新过门，不通过取消已准入 RPC 来模拟 drain。未请求 quiesce 时，原 ctx 取消的强制退出语义不变。
++`RequestSemanticQuiesce() SemanticQuiesceSnapshot` 是幂等、sticky、非阻塞的维护准入关闭请求；`RunSemantic(ctx)` 签名不变。请求与启动、task/tick 的准入共用锁。请求先取得资格时，延迟启动的 worker 和之后的新 unit 都不运行；已经准入的当前 profile 使用原 ctx、原各步预算收尾。已准入 metadata RPC 仍完成，但其未发布的本地重建在检查点中止，之后不启动可选向量预热/schema 维护；保留原完整快照，不以半成品更新 freshness。profile 等待容量或 refreshTick 时会被唤醒并重新过门，不通过取消已准入 RPC 来模拟 drain。未请求 quiesce 时，原 ctx 取消的强制退出语义不变。
+
+ Snapshot 的 `QueuedTasks` 是当时 channel 中的任务数，`ActiveWork` 是已准入的后台 unit 数。已从 channel 取出但尚在等待准入的任务不属于这两数；它们的和不是全部 accepted profile 的账本，更不证明已持久化。quiesce 不排空 backlog、不恢复 worker；新入队按既有 dropped/accepted=false 留证。原 `RunSemantic` 调用者拥有原 goroutine 的 done/join，并须让其 ctx、模型、Qdrant 与观察链一直存活到 return；超时才取消原维护 ctx，记录失败。
+
+@@ -954,7 +956,7 @@
+ | --- | --- |
+ | `RunJanitor` | 阻塞运行，由 `ctx` 控制退出。内部起 ticker，不额外派生 goroutine |
+ | `RunInvalidationSubscriber` | Redis L2 下阻塞订阅版本失效消息，`ctx` 结束时退出；内存 L2 下立即返回 |
+-| `RunSemantic` | 启用 L3 时消费有界 profile 队列；后台当前任务优先等待实时第二阶段查询连续空闲一个既有 QueryBudget 窗口；持续查询最多延后 max(QueryBudget, stage1.IndexRefresh) 后尝试占用空闲依赖名额（Stage1关闭时用QueryBudget）；空闲时立即继续，不新增配置（准入时须保留一个额外前台名额；容量为1时只在无在途工作时准入），空闲容量不足时以既有 AcquireTimeout 轮询，不排在前台查询之前。单 worker 每个画像（embedding 到向量库写入）持有一个名额，与第二阶段工作共享 MaxConcurrentQueries 上限，不新增容量或超时参数。后台准入/释放不更新时间戳、不增加查询 busy/budget 计数；用进程单调时钟记录查询准入与释放，Reset 清理记录。尚无查询或已经空闲且有名额时立即排空队列。画像 embedding 与每次 Put 的独立超时沿用原配置，但均继承 RunSemantic 的 ctx；关闭取消等待、在途模型请求和向量写入，并释放名额；等待期间仍消费同一个 worker 的索引刷新 ticker，不因延迟画像让索引过期；已开始的 profile 不抢占。服务错误只累加诊断计数，不影响请求路径。**启动时与每 `stage1.index_refresh_ms` 一次**做一次向量库**元数据**载入（Qdrant `points/scroll`，只取 payload、`with_vector:false`，**不取答案**）以补齐第一阶段本地索引；载入失败不把索引标为就绪。元数据载入成功后另行以相同查询预算加载有界 `with_vector:true` 快照，仅取第二阶段预测所需的向量与元数据，不取答案和历史会话；失败只跳过新快照，不改变实际检索。刷新复用 `RunSemantic` 自己的 ticker，**不额外派生 goroutine** |
++| `RunSemantic` | 启用 L3 时消费有界 profile 队列；后台当前任务优先等待实时第二阶段查询连续空闲一个既有 QueryBudget 窗口；持续查询时，非空 backlog 共用首次等待起算的 max(QueryBudget, stage1.IndexRefresh) 窗口，期满后各画像只等待可用空闲名额，不逐任务重置窗口（Stage1关闭时用QueryBudget，backlog 耗尽后下一批重新起算）；空闲时立即继续，不新增配置（准入时须保留一个额外前台名额；容量为1时只在无在途工作时准入），空闲容量不足时以既有 AcquireTimeout 轮询，不排在前台查询之前。单 worker 每个画像（embedding 到向量库写入）持有一个名额，与第二阶段工作共享 MaxConcurrentQueries 上限，不新增容量或超时参数。后台准入/释放不更新时间戳、不增加查询 busy/budget 计数；用进程单调时钟记录查询准入与释放，Reset 清理记录。尚无查询或已经空闲且有名额时立即排空队列。画像 embedding 与每次 Put 的独立超时沿用原配置，但均继承 RunSemantic 的 ctx；关闭取消等待、在途模型请求和向量写入，并释放名额；等待期间仍消费同一个 worker 的索引刷新 ticker，不因延迟画像让索引过期；已开始的 profile 不抢占。服务错误只累加诊断计数，不影响请求路径。**启动时与每 `stage1.index_refresh_ms` 一次**做一次向量库**元数据**载入（Qdrant `points/scroll`，只取 payload、`with_vector:false`，**不取答案**）以补齐第一阶段本地索引；载入失败不把索引标为就绪。元数据载入成功后另行以相同查询预算加载有界 `with_vector:true` 快照，仅取第二阶段预测所需的向量与元数据，不取答案和历史会话；失败只跳过新快照，不改变实际检索。刷新复用 `RunSemantic` 自己的 ticker，**不额外派生 goroutine** |
+ | `ProbeSemantic` | 启动时仅进行依赖契约校验；不会写入缓存、不会使用业务请求数据。探针要求 Qdrant 默认向量维度等于 Embedding 返回维度，防止 collection 可访问但 profile 永久写入失败。超时预算为 `embedding.timeout + reranker.timeout + query_budget`，从配置推导。 |
+ | `LookupSemantic` | 累加决策计数（`lookups` 只在**真的发起第二阶段**时累加；三条跳过路径各自进 `skips`），并可能触发一次本地索引读锁。它**不会**改变 L1/L2 的读写行为 |
+ | `Reset` | 同时清空第一阶段本地索引、负缓存与全部新增计数 |
+@@ -989,6 +991,8 @@
+ `stack_close.gateway_log_gzip` 记录 original/encoded 两组 bytes/SHA、独立 decoded bytes/SHA/CRC、原 writer 与父 actor 身份、写句柄关闭/文件稳定/明文删除证明、aggregate cap 与 CPU/wall。成功 `gateway_access_logs` 指向 `.log.gz`；source audit 必须按完整解码的原字节读取并核 SHA，不能过滤未知行、诊断、向量或失败。它不是性能优化或放宽来源规则。
+
+ ## 变更记录
++
++2026-11-13：修复在线写回后台在持续查询下的逐任务重复退让；非空 backlog 共用一次等待窗口、保留原单 worker 与前台保留名额。全库索引刷新复用完整相同推导输入的不可变已发布元数据，原会话仅保留摘要；取消、quiesce 与 Reset 代号检查覆盖本地构建及最终发布，半成品不更新 readiness/freshness。已准入 RPC 正常收尾，quiesce 后跳过可选后续维护；没有扩大预算、清空 backlog 或把失败伪记成功。
+
+ 2026-11-12：扩展数学记录式角色及时间/完整允许集合的组合语法；完整解析沿旧证明/质量路径，原canonical签名不变。局部 typed 矛盾经完整归属后硬拒，防止未知尾句把错误单位/结构关系洗回模型；新增参数化与强制 Equivalent 反例。旧循环 Mock、库、GT、阈值及 margin 不变。

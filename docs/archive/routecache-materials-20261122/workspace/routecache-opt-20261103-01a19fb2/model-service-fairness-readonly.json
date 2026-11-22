@@ -1,0 +1,224 @@
+{
+  "schema": "model_service_fairness_readonly_v1",
+  "at_utc": "2026-11-03T11:27:12.416298+00:00",
+  "owner": "model_service_fairness",
+  "scope": "Read-only source/provenance/header/closed-small-log review; no process launch, no HTTP-to-services, no pressure, no source or controller modification",
+  "conclusion": {
+    "fairness_certified": false,
+    "text_to_embedding_or_score_result_memo": "Not found in reviewed fixed upstream endpoint paths; not an exhaustive or runtime absence proof",
+    "inference_KV_reuse": "Conditional source evidence excludes prefix compute reuse for actual BERT CLS embedding and RANK reranking pooling; each request queues tasks and uses the non-splittable full-prompt path",
+    "other_cross_request_semantic_state": "Present: slot retained prompt tokens/LRU/LCP; idle prompt RAM-cache behavior in inferred upstream build. Current launcher hash does not attest DLL provenance.",
+    "decision": "Do not label shared-service comparison cache-state-free or merely weights/kernel warm. For same initial process state, use fresh identical embedding/reranker processes per role, or a separately proven complete reset. This is a proposed isolation choice, not an implementation or claim of observed result-cache HIT/speedup."
+  },
+  "frozen_startup": {
+    "native_stack": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\native_stack.py",
+      "bytes": 33806,
+      "sha256": "0b0ef5677ec2e399f1fefcf495834f58733dc1ed215d1bdd8929f0298842d807"
+    },
+    "prepared": {
+      "path": "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\prepared.json",
+      "bytes": 4184,
+      "sha256": "7d825bdf0efb13257fa3e8b0c504da1ec2e4cc167c490f8bc03c7caf9634d5a3"
+    },
+    "expected_prepared_sha256": "7d825bdf0efb13257fa3e8b0c504da1ec2e4cc167c490f8bc03c7caf9634d5a3",
+    "embedding_argv": [
+      "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+      "-m",
+      "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "48102",
+      "--no-webui",
+      "-t",
+      "4",
+      "-ngl",
+      "0",
+      "--embedding",
+      "-c",
+      "2048",
+      "-np",
+      "8"
+    ],
+    "reranker_argv": [
+      "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+      "-m",
+      "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "48103",
+      "--no-webui",
+      "-t",
+      "4",
+      "-ngl",
+      "0",
+      "--reranking",
+      "-c",
+      "1024",
+      "-np",
+      "4"
+    ],
+    "same_process_across_roles": "Current controller starts dependencies once before role loop. NativeStack changes only exe/model/owned port in prepared model argv. Four Gateway primes are per role; startup embedding probe is once per dependency start.",
+    "flags_note": "No explicit cache-off/reset flags in frozen model commands; CPU t4/GPU layers0 remain unchanged. Context/parallel embedding2048/8, reranker1024/4."
+  },
+  "closed_runtime": {
+    "embedding": {
+      "log": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-001\\native-stack\\dependencies\\embedding.stderr.log.gz",
+        "bytes": 1102,
+        "sha256": "0cbf2181288cbc6716751fba30e71d5d591699b3e20633059140091fd8e3fc87"
+      },
+      "selected_evidence": [
+        {
+          "line": 13,
+          "text": "0.00.246.113 I srv    load_model: initializing, n_slots = 8, n_ctx_slot = 256, kv_unified = 'false'"
+        },
+        {
+          "line": 16,
+          "text": "0.02.225.297 I slot get_availabl: id  7 | task -1 | selected slot by LRU, t_last = -1"
+        },
+        {
+          "line": 19,
+          "text": "0.15.989.735 I slot get_availabl: id  7 | task -1 | selected slot by LCP similarity, f_sim_best = 0.455 (> 0.100 thold), f_keep = 0.333"
+        },
+        {
+          "line": 22,
+          "text": "0.17.175.747 I slot get_availabl: id  6 | task -1 | selected slot by LRU, t_last = -1"
+        },
+        {
+          "line": 25,
+          "text": "0.17.840.380 I slot get_availabl: id  5 | task -1 | selected slot by LRU, t_last = -1"
+        },
+        {
+          "line": 28,
+          "text": "0.18.200.305 I slot get_availabl: id  5 | task -1 | selected slot by LCP similarity, f_sim_best = 0.133 (> 0.100 thold), f_keep = 0.182"
+        },
+        {
+          "line": 31,
+          "text": "0.18.806.968 I slot get_availabl: id  5 | task -1 | selected slot by LCP similarity, f_sim_best = 0.160 (> 0.100 thold), f_keep = 0.133"
+        }
+      ]
+    },
+    "reranker": {
+      "log": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-001\\native-stack\\dependencies\\reranker.stderr.log.gz",
+        "bytes": 899,
+        "sha256": "11cd28e03111384d1dfcefc1aa7be76e6c10cd365fcd8b2a65be0ff3bbff57e4"
+      },
+      "selected_evidence": [
+        {
+          "line": 14,
+          "text": "0.01.626.460 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 256, kv_unified = 'false'"
+        },
+        {
+          "line": 17,
+          "text": "0.15.568.043 I slot get_availabl: id  3 | task -1 | selected slot by LRU, t_last = -1"
+        }
+      ]
+    }
+  },
+  "lifecycle": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-001\\native-stack\\lifecycle.jsonl",
+    "bytes": 9940,
+    "sha256": "4faed5a411a68a09252d275a9dba736b378e72f42a017ce7f896937fe3e2e5e4"
+  },
+  "asset_receipt": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-001\\native-stack\\asset-verification.json",
+    "bytes": 3208,
+    "sha256": "5cdb41f4c1b0a031f19e981832e18a7c2214eccb25352e3ca63778eff31baedb"
+  },
+  "local_binary_snapshot": {
+    "llama-server.exe": {
+      "path": "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+      "bytes": 9216,
+      "sha256": "997a4cd6e70d517f51e3200ee39ece05a66b6c3b4e5aee10516ee6c5bf4ea425"
+    },
+    "llama-server-impl.dll": {
+      "path": "workspace/tools\\l3\\llamacpp-cuda\\llama-server-impl.dll",
+      "bytes": 8916992,
+      "sha256": "9441acf466a09c28afd27aedca0f9647dbd61354887280743b1ab6483e4db061"
+    },
+    "llama.dll": {
+      "path": "workspace/tools\\l3\\llamacpp-cuda\\llama.dll",
+      "bytes": 3189248,
+      "sha256": "4f999041591ff1138261138af5c9944597117174058d26e0b53c65a8386f47f6"
+    },
+    "ggml.dll": {
+      "path": "workspace/tools\\l3\\llamacpp-cuda\\ggml.dll",
+      "bytes": 79872,
+      "sha256": "5fe265c6ac55e85095f19af3007198da89a2bc7db11a402ca0da4e2978c1e456"
+    },
+    "ggml-base.dll": {
+      "path": "workspace/tools\\l3\\llamacpp-cuda\\ggml-base.dll",
+      "bytes": 795648,
+      "sha256": "f9e2921175e5e0ef1da3a2c81e390dffc176a006c306cbccb8cd39ecdab79a58"
+    }
+  },
+  "provenance_boundary": {
+    "existing_gate": "native_stack.py ASSETS pins only9216B llama-server.exe; asset receipt labels llama_dll_hash_coverage not_verified",
+    "new_readonly_hashes": "Current server implementation/core DLL bytes hashed here, not retroactive loaded-module identity or official package attestation.",
+    "embedded_commit": {
+      "dll": "llama-server-impl.dll",
+      "ascii_offset": 7800501,
+      "text": "4de092659",
+      "method": "read-only PE ASCII bytes; no --version execution"
+    },
+    "commit_url": "https://github.com/ggml-org/llama.cpp/commit/4de092659",
+    "inference": "Embedded short commit and matching log strings support consulting this upstream commit; reproducible build/source equivalence and all loaded CPU DLLs are not proven."
+  },
+  "model_header_observations": [
+    {
+      "model_path": "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+      "key": "general.architecture",
+      "offset": 32,
+      "gguf_value_type": 8,
+      "value": "bert",
+      "read_scope": "first256KiB only, no full model rehash"
+    },
+    {
+      "model_path": "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+      "key": "bert.pooling_type",
+      "offset": 426,
+      "gguf_value_type": 4,
+      "value": 2,
+      "read_scope": "first256KiB only, no full model rehash"
+    },
+    {
+      "model_path": "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+      "key": "general.architecture",
+      "offset": 32,
+      "gguf_value_type": 8,
+      "value": "bert",
+      "read_scope": "first256KiB only, no full model rehash"
+    }
+  ],
+  "fixed_upstream_review": [
+    {
+      "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/4de092659/tools/server/server-context.cpp",
+      "lines": "401-414,1238-1255,1508-1525,2180-2243,2891-2943,3105-3137,3466-3477,4684-4728,4954-4974",
+      "paraphrase": "Endpoint handlers queue fresh tasks. CLS/RANK embedding tasks cannot split; their prompt path starts at zero and recomputes input. Selected-slot RAM prompt load is limited to completion, yet idle slots can be saved. Retained prompt tokens can affect slot matching. No text-to-final-result lookup was observed in these paths."
+    },
+    {
+      "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/4de092659/tools/server/server-task.h",
+      "lines": "45-48,169-176",
+      "paraphrase": "Embedding/rerank both need embedding outputs; task default enables prompt retention."
+    },
+    {
+      "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/4de092659/common/common.h",
+      "lines": "559-572",
+      "paraphrase": "Defaults include prompt caching and idle-slot caching enabled, cache-reuse chunk size0, RAM prompt cache8192MiB. These are upstream defaults inferred from the DLL marker, not directly queried runtime settings."
+    }
+  ],
+  "possible_next_change_not_executed": {
+    "option": "Fresh identical model-service processes for both control and treatment; stop prior owned dependencies and verify exit before next start, retain same model bytes/threads/CPU flags/readiness/startup probe/four primes. Do not add cache-disable flags only to one arm.",
+    "reset_alternative": "No frozen complete embedding+reranker result/KV/slot reset contract found; merely erasing one slot or resetting counters is not established as complete.",
+    "normal_warm_state": "OS file pages, loaded weights, CPU kernels and thread pools are distinct from retained prompt state. No claim that OS cold state is reproducible."
+  },
+  "limitations": [
+    "No service requests or profiler/memory sampling performed. No live logs read.",
+    "No model/exe/DLL/controller/source changed. No performance magnitude or root cause inferred from slot-selection logs.",
+    "Current local DLL hashes do not retroactively certify all DLLs loaded in prior arms."
+  ]
+}

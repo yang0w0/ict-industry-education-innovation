@@ -1,0 +1,98 @@
+{
+  "at_utc": "2026-11-06T06:41:34.290916+00:00",
+  "read_only": true,
+  "preparation": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-shortpath-20261106\\preparation-readiness.json",
+    "bytes": 227149,
+    "sha256": "16f093a0a3ff09071974eabf8f02a6c50bb524770eb672491ac6519703c69f50"
+  },
+  "frozen_count": 682,
+  "frozen_failures": [],
+  "source_count": 453,
+  "source_failures": [],
+  "plan_dependency_count": 425,
+  "dependency_failures": [],
+  "runtime_failures": [],
+  "old_evidence_count": 217,
+  "old_evidence_failures": [],
+  "ep32_arms": [
+    {
+      "index": 1,
+      "files": [
+        "protocol.json"
+      ],
+      "protocol": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\ep32\\a01\\protocol.json",
+        "bytes": 2947,
+        "sha256": "6fcd43d7952f8bc9d18d4cd67ab3764f01536d319555a9a8cece13b9d46f1103"
+      }
+    },
+    {
+      "index": 2,
+      "files": [
+        "protocol.json"
+      ],
+      "protocol": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\ep32\\a02\\protocol.json",
+        "bytes": 2973,
+        "sha256": "887d05135d313ae6d15d51d4fce8d6a9e162537abfeb565bb7f552d7dfc090e8"
+      }
+    },
+    {
+      "index": 3,
+      "files": [
+        "protocol.json"
+      ],
+      "protocol": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\ep32\\a03\\protocol.json",
+        "bytes": 2973,
+        "sha256": "4990c9a1335ae57c6658697c36f3c5202b4b8c8f680e6f033b6f6d08561a5991"
+      }
+    },
+    {
+      "index": 4,
+      "files": [
+        "protocol.json"
+      ],
+      "protocol": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\ep32\\a04\\protocol.json",
+        "bytes": 2947,
+        "sha256": "ef849ad15866f6348b156f3d9f4318fbf1e11ea54a13d8b9887a29a795feda5e"
+      }
+    }
+  ],
+  "historical_processes_live": [],
+  "observed_relevant_processes": [
+    {
+      "cmdline": [
+        "local-input/Program Files\\PowerShell\\7\\pwsh.exe",
+        "-Command",
+        "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n$auditCode = @'\nfrom pathlib import Path\nimport hashlib,json,os,sys,time,psutil\nfrom datetime import datetime,timezone\nbase=Path(r'workspace/routecache-opt-20261103-01a19fb2');suite=base/'c32-online-epochs-shortpath-20261106'\ndef read(p):return json.loads(Path(p).read_text(encoding='utf-8-sig'))\ndef ident(p):\n p=Path(p)\n with p.open('rb') as f:d=hashlib.file_digest(f,'sha256').hexdigest()\n return {'path':str(p),'bytes':p.stat().st_size,'sha256':d}\ndef checks(rows):\n fails=[]\n for row in rows:\n  try:\n   x=ident(row['path'])\n   if x['bytes']!=row['bytes'] or x['sha256']!=row['sha256']:fails.append({'expected':row,'actual':x})\n  except Exception as e:fails.append({'path':row['path'],'error':repr(e)})\n return fails\nready=read(suite/'preparation-readiness.json');source=read(base/'c32-online-epochs-candidate-20261106/source-identity.json');plan=read(suite/'runner/plan.json')\nfrozenfail=checks(ready['frozen_artifacts']);sourcefail=checks(source['source_inputs']+[source['binary']]);deps=[]\nfor path,digest in plan['files'].items():\n try:\n  if ident(path)['sha256']!=digest:deps.append(path)\n except Exception as e:deps.append({'path':path,'error':repr(e)})\nspec=read(base/'c32-online-epochs-abba-20261106/runner/preflight-spec.json');runtimefail=checks(list(spec['runtime_by_configuration'].values())+[spec['mock']]);artifactlist=[]\nfor i in range(1,5):\n root=base/'ep32'/f'a{i:02d}'\n artifactlist.append({'index':i,'files':[str(p.relative_to(root)) for p in root.rglob('*') if p.is_file()],'protocol':ident(root/'protocol.json')})\nold=read(base/'c32-online-epochs-execution-20261106/evidence-index.json');oldfail=checks(old['artifacts']+old['references'])\ncleanup=read(suite/'postrun/process-cleanup.json');live=[]\nfor row in cleanup['processes']:\n try:\n  p=psutil.Process(row['pid'])\n  if p.is_running() and abs(p.create_time()-row['create_time'])<.001:live.append(row)\n except psutil.NoSuchProcess:pass\nprocesses=[]\nfor p in psutil.process_iter(['pid','name','create_time','cmdline']):\n try:\n  name=(p.info['name'] or '').lower();args=p.info['cmdline'] or []\n  if name in {'go.exe','compile.exe','link.exe','aiperf.exe','qdrant.exe','gateway.exe','gateway-online-epochs.exe','mock-backend.exe'} or (any('ep32' in a.lower() for a in args) and '--' not in name):processes.append(p.info)\n except (psutil.NoSuchProcess,psutil.AccessDenied):pass\nresult={'at_utc':datetime.now(timezone.utc).isoformat(),'read_only':True,'preparation':ident(suite/'preparation-readiness.json'),'frozen_count':len(ready['frozen_artifacts']),'frozen_failures':frozenfail,'source_count':len(source['source_inputs']),'source_failures':sourcefail,'plan_dependency_count':len(plan['files']),'dependency_failures':deps,'runtime_failures':runtimefail,'old_evidence_count':len(old['artifacts'])+len(old['references']),'old_evidence_failures':oldfail,'ep32_arms':artifactlist,'historical_processes_live':live,'observed_relevant_processes':processes,'plan_runtime':plan['runtime'],'paths':ident(suite/'paths.py'),'old_failed_A1_preserved':True,'new_services_started':0,'new_charge_seconds':0}\nresult['passed']=not any((frozenfail,sourcefail,deps,runtimefail,oldfail,live)) and all(x['files']==['protocol.json'] for x in artifactlist)\nfolder=base/'c32-online-epochs-resume17-20261106';folder.mkdir(exist_ok=True);dest=folder/'audit-identity.json'\nwith dest.open('x',encoding='utf-8') as f:json.dump(result,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())\nprint(json.dumps({k:result[k] for k in ('passed','frozen_count','frozen_failures','source_count','source_failures','plan_dependency_count','dependency_failures','runtime_failures','old_evidence_count','old_evidence_failures','historical_processes_live','observed_relevant_processes')},ensure_ascii=False))\n'@; $auditCode | python -B -"
+      ],
+      "name": "pwsh.exe",
+      "pid": 14520,
+      "create_time": 1793947289.8235488
+    }
+  ],
+  "plan_runtime": {
+    "A": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\dg22-parser-pair-20261105\\prepare\\builds\\gateway-P.exe",
+      "bytes": 31807488,
+      "sha256": "2721b8a0a4cd51402139a3f15e0ee435af7f9513516ce1689dece36abadebe9d"
+    },
+    "B": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-candidate-20261106\\build\\gateway-online-epochs.exe",
+      "bytes": 31862784,
+      "sha256": "943d5100e7ebb0352a390e4964083fe718c22c85442b051001c0b2b1f1cc0a7f"
+    }
+  },
+  "paths": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-shortpath-20261106\\paths.py",
+    "bytes": 2534,
+    "sha256": "1df8c120ffb3ed090933ef00893d7e779534423cacfb8469a8b1e2a74946eb23"
+  },
+  "old_failed_A1_preserved": true,
+  "new_services_started": 0,
+  "new_charge_seconds": 0,
+  "passed": true
+}

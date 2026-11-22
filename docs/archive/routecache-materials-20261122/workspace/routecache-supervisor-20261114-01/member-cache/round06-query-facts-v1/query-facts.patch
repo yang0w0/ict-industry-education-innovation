@@ -1,0 +1,280 @@
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -48,6 +48,8 @@
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++2026-11-14 私有 round06 query-facts 候选（NOT_RUN）：仅在一次 enforce lookup 内，首次实际进入原 hard-slot 检查时惰性派生该请求的原文槽位、正文量词并剥离原 task_relation 比较项，之后只读复用这份新建 map。任何更早的围栏/TTL/正文拒绝不触发准备。候选事实每次从候选当前原文重新派生；最终完整匹配及 generation/TTL/version/context 检查仍在原位置执行。无跨请求 memo、时钟/候选/store 状态缓存或新增配置/观测字段；准备仍包含于原 local_filter span。原 semanticReuseEnforceSlots wrapper 保留。该语义等价与性能尚待独立旧版 oracle/原始 fixture 和实际窗口验证。
+
+ ### reuse-enforce 有限阶段标量（2026-11-14，私有观测候选，未运行）
+
+@@ -1070,6 +1072,8 @@
+ `stack_close.gateway_log_gzip` 记录 original/encoded 两组 bytes/SHA、独立 decoded bytes/SHA/CRC、原 writer 与父 actor 身份、写句柄关闭/文件稳定/明文删除证明、aggregate cap 与 CPU/wall。成功 `gateway_access_logs` 指向 `.log.gz`；source audit 必须按完整解码的原字节读取并核 SHA，不能过滤未知行、诊断、向量或失败。它不是性能优化或放宽来源规则。
+
+ ## 变更记录
++
++2026-11-14（私有 round06 query-facts，NOT_RUN）：原 hard-slot 纯请求事实在本次 lookup 首次需要时计算一次，候选与最终活围栏照常重检；新增封存旧算法对照测试。无接口签名/判定阈值/写入/预算/选择改动。
+
+ 2026-11-14（私有 round05 观测候选，NOT_RUN）：`SemanticObserver.Origin` 与可选 `SemanticObservation.Reuse` 接通 enforce reuse 的实际 helper 起止、固定终结/最早候选拒绝枚举；未执行阶段 null。原判断、证明、围栏、预算、写入与取消不变；关闭路径不取新增观测时间。详见对外接口「reuse-enforce 有限阶段标量」。
+
+--- /dev/null
++++ b/internal/cache/semantic_reuse_query_facts_test.go
+@@ -0,0 +1,165 @@
++package cache
++
++import (
++	"encoding/json"
++	"reflect"
++	"testing"
++)
++
++// Frozen verbatim algorithm from the sealed round05 parent; this oracle does
++// not call the new wrapper, preparation, matcher or lookup-local cache.
++func round06LegacyEnforceSlots(q, e semanticEntry) bool {
++	a, b := semanticReuseOriginalSlots(q), semanticReuseOriginalSlots(e)
++	for _, side := range []struct {
++		entry semanticEntry
++		slots map[string]string
++	}{{q, a}, {e, b}} {
++		body := semanticSplitTaskOutput(side.entry.Question).Body
++		claims := extractSlots(semanticSafetyQuestion(body))
++		delete(side.slots, string(slotQuantifier))
++		if value := claims[string(slotQuantifier)]; value != "" {
++			side.slots[string(slotQuantifier)] = value
++		}
++	}
++	delete(a, string(slotTaskRelation))
++	delete(b, string(slotTaskRelation))
++	if semanticSlotMismatch(a, b) != semanticSlotMatch {
++		return false
++	}
++	for _, kind := range semanticTargetConsistencyRules {
++		av, aok := a[string(kind)]
++		bv, bok := b[string(kind)]
++		if aok != bok || av != bv {
++			return false
++		}
++	}
++	return true
++}
++
++func round06Task(question string) semanticEntry {
++	return semanticEntryFrom(semanticTestInput("tenant-a", question), "fixture-v1", 32768)
++}
++
++func TestSemanticReuseQueryFactsLegacyMatrix(t *testing.T) {
++	entries := []semanticEntry{
++		round06Task(reuseShadowQuestion), round06Task(reuseShadowCachedQuestion),
++		round06Task("把1242厘米换成毫米。请只答：换算结果为 N 毫米。"),
++		round06Task("把1241米换成毫米。请只答：换算结果为 N 毫米。"),
++		round06Task("截止日期为2026年11月14日，请报告截止日期。"),
++		round06Task("截止日期为2026年11月15日，请报告截止日期。"),
++		round06Task("共享缓存默认存活1800秒，不是3600秒。"),
++		round06Task("共享缓存默认存活3600秒，不是1800秒。"),
++		round06Task("所有节点每次只能处理一项，不得复用历史记录。"),
++		round06Task("请只答：未完整识别的输出合同。"),
++		round06Task(""), {},
++	}
++	contextual := round06Task(reuseShadowQuestion)
++	contextual.Evidence, contextual.Session = "原记录为1242厘米", "先前问题"
++	contextual.taskContextFree = false
++	entries = append(entries, contextual)
++	if !round06LegacyEnforceSlots(entries[0], entries[1]) || round06LegacyEnforceSlots(entries[0], entries[2]) {
++		t.Fatal("independent original positive/quantity-negative fixtures drifted")
++	}
++	for qi, q := range entries {
++		facts := semanticReuseQuerySlotFacts{}
++		for ei, e := range entries {
++			beforeQ, _ := json.Marshal(q.Slots)
++			beforeE, _ := json.Marshal(e.Slots)
++			want := round06LegacyEnforceSlots(q, e)
++			if got := facts.matches(q, e); got != want || semanticReuseEnforceSlots(q, e) != want {
++				t.Fatalf("original algorithm differs at query=%d candidate=%d: got=%v want=%v", qi, ei, got, want)
++			}
++			afterQ, _ := json.Marshal(q.Slots)
++			afterE, _ := json.Marshal(e.Slots)
++			if string(beforeQ) != string(afterQ) || string(beforeE) != string(afterE) {
++				t.Fatal("facts calculation mutated source slots")
++			}
++		}
++	}
++}
++
++func TestSemanticReuseQueryFactsLazyOrderedAndCandidateFresh(t *testing.T) {
++	q := round06Task(reuseShadowQuestion)
++	good := round06Task(reuseShadowCachedQuestion)
++	bad := round06Task("把1242厘米换成毫米。请只答：换算结果为 N 毫米。")
++	for _, ordered := range [][]semanticEntry{{}, {bad, good, bad}, {good, bad, good}} {
++		facts := semanticReuseQuerySlotFacts{}
++		if facts.prepared || facts.slots != nil {
++			t.Fatal("query parsed before first necessary hard-slot check")
++		}
++		firstOld, firstNew := -1, -1
++		var frozen map[string]string
++		for i, e := range ordered {
++			want, got := round06LegacyEnforceSlots(q, e), facts.matches(q, e)
++			if !want && firstOld < 0 { firstOld = i }
++			if !got && firstNew < 0 { firstNew = i }
++			if got != want { t.Fatal("candidate order/result changed") }
++			if frozen == nil {
++				frozen = make(map[string]string, len(facts.slots))
++				for k, v := range facts.slots { frozen[k] = v }
++			} else if !reflect.DeepEqual(frozen, facts.slots) {
++				t.Fatal("a candidate mutated prepared query facts")
++			}
++		}
++		if firstOld != firstNew || facts.prepared != (len(ordered) > 0) {
++			t.Fatal("first hard-slot reject or no-check laziness changed")
++		}
++	}
++	facts := semanticReuseQuerySlotFacts{}
++	if !facts.matches(q, good) { t.Fatal("original compatible fixture rejected") }
++	good.Question = bad.Question // Same candidate object changes; it must be rebuilt.
++	if facts.matches(q, good) != round06LegacyEnforceSlots(q, good) || facts.matches(q, good) {
++		t.Fatal("candidate state was cached with query facts")
++	}
++}
++
++func TestSemanticReuseQueryFactsOriginal14MissingSlotFixtures(t *testing.T) {
++	// Same independent original-text fixtures as
++	// TestSemanticReuseEnforceRetainsOtherMissingSlots; no serialized slot edits.
++	prefixes := map[semanticSlotKind]string{
++		slotAmount: "价格100元。", slotPercent: "折扣15%。", slotDuration: "等待180秒。",
++		slotQuantity: "增加99件。", slotUnit: "数量1241 gb。", slotVersion: "版本v9。",
++		slotDate: "在2026-11-12执行。", slotClock: "在12:34执行。", slotEndpoint: "访问/admin/cache。",
++		slotModel: "模型Qwen27B。", slotProduct: "产品routecache。", slotTier: "等级P1。",
++		slotLayerOrder: "先L1再L2。", slotCacheLayer: "L2缓存。",
++	}
++	for _, kind := range []semanticSlotKind{slotAmount, slotPercent, slotDuration, slotQuantity, slotUnit, slotVersion, slotDate, slotClock, slotEndpoint, slotModel, slotProduct, slotTier, slotLayerOrder, slotCacheLayer} {
++		t.Run(string(kind), func(t *testing.T) {
++			o, in, _ := reuseEnforceFixture(t, nil)
++			q := semanticEntryFrom(in, o.semantic.opts.KnowledgeRevision, o.semantic.opts.ContextWindowTokens)
++			e := o.semantic.store.(*stage1FakeStore).items["candidate-1"]
++			q.Question = prefixes[kind] + q.Question
++			if semanticReuseOriginalSlots(q)[string(kind)] == "" || round06LegacyEnforceSlots(q, e) {
++				t.Fatalf("original independent missing-slot fixture drifted: %s", kind)
++			}
++			withConstraint := e
++			withConstraint.Question = prefixes[kind] + e.Question
++			for _, ordered := range [][]semanticEntry{{e, withConstraint, e}, {withConstraint, e, withConstraint}} {
++				facts := semanticReuseQuerySlotFacts{}
++				firstOld, firstLocal := -1, -1
++				for index, candidate := range ordered {
++					beforeQ, _ := json.Marshal(q.Slots)
++					beforeE, _ := json.Marshal(candidate.Slots)
++					beforePrepared, _ := json.Marshal(facts.slots)
++					wasPrepared := facts.prepared
++					want := round06LegacyEnforceSlots(q, candidate)
++					got := facts.matches(q, candidate) // Exercise the actual lookup-local route.
++					if want != got {
++						t.Fatalf("old/local mismatch for %s candidate %d: old=%v local=%v", kind, index, want, got)
++					}
++					if !want && firstOld < 0 { firstOld = index }
++					if !got && firstLocal < 0 { firstLocal = index }
++					afterQ, _ := json.Marshal(q.Slots)
++					afterE, _ := json.Marshal(candidate.Slots)
++					afterPrepared, _ := json.Marshal(facts.slots)
++					if string(beforeQ) != string(afterQ) || string(beforeE) != string(afterE) || (wasPrepared && string(beforePrepared) != string(afterPrepared)) {
++						t.Fatalf("input/prepared map mutated for %s candidate %d", kind, index)
++					}
++				}
++				if firstOld != firstLocal || firstOld < 0 {
++					t.Fatalf("original first hard-slot rejection order changed: %s old=%d local=%d", kind, firstOld, firstLocal)
++				}
++			}
++		})
++	}
++}
+--- a/internal/cache/semantic_reuse_shadow.go
++++ b/internal/cache/semantic_reuse_shadow.go
+@@ -369,22 +369,27 @@
+ // Only the missing complete task relation is delegated to the model. Every
+ // other existing one-sided/unknown hard slot remains a rejection.
+ func semanticReuseEnforceSlots(q, e semanticEntry) bool {
+-	a, b := semanticReuseOriginalSlots(q), semanticReuseOriginalSlots(e)
++	return semanticReuseMatchHardSlotFacts(semanticReuseHardSlotFacts(q), e)
++}
++
++// Each result is a fresh map derived only from this entry's immutable task input.
++func semanticReuseHardSlotFacts(entry semanticEntry) map[string]string {
++	slots := semanticReuseOriginalSlots(entry)
+ 	// An identical validated output binder already owns output-only "only".
+ 	// Compare body quantifiers, preserving every actual task scope restriction.
+-	for _, side := range []struct {
+-		entry semanticEntry
+-		slots map[string]string
+-	}{{q, a}, {e, b}} {
+-		body := semanticSplitTaskOutput(side.entry.Question).Body
+-		claims := extractSlots(semanticSafetyQuestion(body))
+-		delete(side.slots, string(slotQuantifier))
+-		if value := claims[string(slotQuantifier)]; value != "" {
+-			side.slots[string(slotQuantifier)] = value
+-		}
+-	}
+-	delete(a, string(slotTaskRelation))
+-	delete(b, string(slotTaskRelation))
++	body := semanticSplitTaskOutput(entry.Question).Body
++	claims := extractSlots(semanticSafetyQuestion(body))
++	delete(slots, string(slotQuantifier))
++	if value := claims[string(slotQuantifier)]; value != "" {
++		slots[string(slotQuantifier)] = value
++	}
++	delete(slots, string(slotTaskRelation))
++	return slots
++}
++
++// Query facts are read-only here; every candidate is independently rebuilt.
++func semanticReuseMatchHardSlotFacts(a map[string]string, e semanticEntry) bool {
++	b := semanticReuseHardSlotFacts(e)
+ 	if semanticSlotMismatch(a, b) != semanticSlotMatch {
+ 		return false
+ 	}
+@@ -396,6 +401,21 @@
+ 		}
+ 	}
+ 	return true
++}
++
++// One value belongs to one evaluateReuse invocation. Preparation remains lazy:
++// candidates rejected by earlier live fences/TTL/body guards do not pay for it.
++type semanticReuseQuerySlotFacts struct {
++	slots map[string]string
++	prepared bool
++}
++
++func (f *semanticReuseQuerySlotFacts) matches(q, e semanticEntry) bool {
++	if !f.prepared {
++		f.slots = semanticReuseHardSlotFacts(q)
++		f.prepared = true
++	}
++	return semanticReuseMatchHardSlotFacts(f.slots, e)
+ }
+
+ func semanticReuseAnswerContract(question, answer string) bool {
+@@ -542,6 +562,7 @@
+ 	}
+ 	// Both the store and this independent path check every isolation fence.
+ 	recorder.begin("local_filter")
++	querySlotFacts := semanticReuseQuerySlotFacts{}
+ 	items := found.Items
+ 	if len(items) > limit {
+ 		items = items[:limit]
+@@ -558,7 +579,7 @@
+ 		case e.Session != "": subgate = "profile_session"
+ 		case e.Evidence != "": subgate = "profile_evidence"
+ 		case enforce && !semanticReuseUncontradictedBody(e): subgate = "body_contradiction"
+-		case enforce && !semanticReuseEnforceSlots(q, e): subgate = "hard_slots"
++		case enforce && !querySlotFacts.matches(q, e): subgate = "hard_slots"
+ 		}
+ 		if subgate != "" {
+ 			recorder.candidateReject(subgate)
+@@ -693,7 +714,7 @@
+ 		})
+ 		if enforce && decision == semanticReuseEquivalent {
+ 			r.mu.Lock()
+-			valid := !r.stats.Closed && sameSemanticFence(q, e) && semanticReuseTaskRelation(q, e) != semanticReuseIncompatible && semanticReuseUncontradictedBody(e) && semanticReuseEnforceSlots(q, e) && generation == s.reuseGeneration.Load() && e.ExpiresAt.After(time.Now()) && finalFence != nil && finalFence() && ctx.Err() == nil && parent.Err() == nil
++			valid := !r.stats.Closed && sameSemanticFence(q, e) && semanticReuseTaskRelation(q, e) != semanticReuseIncompatible && semanticReuseUncontradictedBody(e) && querySlotFacts.matches(q, e) && generation == s.reuseGeneration.Load() && e.ExpiresAt.After(time.Now()) && finalFence != nil && finalFence() && ctx.Err() == nil && parent.Err() == nil
+ 			if trace != nil { trace.Add("reuse_final_fence", map[string]any{"valid_at_check": valid, "point_id_sha256": semanticDiagnosticDigest(e.ID), "expires_unix_ns": e.ExpiresAt.UnixNano()}) }
+ 			if !valid {
+ 				r.mu.Unlock()

@@ -1,0 +1,398 @@
+diff --git a/internal/cache/answer_followup_diagnostic_test.go b/internal/cache/answer_followup_diagnostic_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/cache/answer_followup_diagnostic_test.go
+@@ -0,0 +1,393 @@
++package cache
++
++import (
++	"context"
++	"crypto/sha256"
++	"encoding/json"
++	"fmt"
++	"math"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++// All inputs below are new public development data or the previously public
++// cache interface examples. This file never loads evaluator data or GT.
++type followupFixture struct {
++	name, source, paraphrase, negative, answer string
++}
++
++func followupFixtures() []followupFixture {
++	return []followupFixture{
++		{"rectangle", "矩形长17厘米、宽23厘米，求面积，单位用平方厘米。只输出“面积为 N 平方厘米。”", "矩形长23厘米、宽17厘米，求面积，单位用平方厘米。只输出“面积为 N 平方厘米。”", "矩形长17厘米、宽24厘米，求面积，单位用平方厘米。只输出“面积为 N 平方厘米。”", "面积为 391 平方厘米。"},
++		{"unconsumed_rectangle", "为公园展板复核下面的测量说明：矩形长17厘米、宽23厘米，求面积，单位用平方厘米。只输出“面积为 N 平方厘米。”", "请替花园标牌核对这份数据：矩形长23厘米、宽17厘米，求面积，单位用平方厘米。只输出“面积为 N 平方厘米。”", "为公园展板复核下面的测量说明：矩形长17厘米、宽24厘米，求面积，单位用平方厘米。只输出“面积为 N 平方厘米。”", "面积为 391 平方厘米。"},
++		{"l2_ttl", "What is the TTL of Redis L2 cache?", "How long is Redis L2 cache valid?", "What is the TTL of Redis L1 cache?", "The configured TTL is 300 seconds."},
++		{"length", "把43厘米换算为毫米。只输出“长度为 N 毫米。”", "43厘米等于多少毫米？只输出“长度为 N 毫米。”", "把44厘米换算为毫米。只输出“长度为 N 毫米。”", "长度为 430 毫米。"},
++	}
++}
++
++type followupStore struct {
++	*stage1FakeStore
++	puts     atomic.Int64
++	searches []map[string]any
++}
++
++func (s *followupStore) Put(ctx context.Context, e semanticEntry) error {
++	s.puts.Add(1)
++	return s.stage1FakeStore.Put(ctx, e)
++}
++
++func (s *followupStore) Search(ctx context.Context, q semanticEntry, v []float64, limit int) (semanticSearchOutcome, error) {
++	out, err := s.stage1FakeStore.Search(ctx, q, v, limit)
++	s.record(q, v, out)
++	return out, err
++}
++
++func (s *followupStore) SearchWithin(ctx context.Context, q semanticEntry, v []float64, limit int, ids []string) (semanticSearchOutcome, error) {
++	out, err := s.stage1FakeStore.SearchWithin(ctx, q, v, limit, ids)
++	s.record(q, v, out)
++	return out, err
++}
++
++func (s *followupStore) record(q semanticEntry, v []float64, out semanticSearchOutcome) {
++	var candidates []map[string]any
++	for _, e := range out.Items {
++		candidates = append(candidates, map[string]any{"id": e.ID, "source_question": e.Question, "cosine": semanticDenseScore(v, e)})
++	}
++	s.searches = append(s.searches, map[string]any{"query": q.Question, "count": len(out.Items), "candidates": candidates})
++}
++
++func followupService(t *testing.T, mode string) *httptest.Server {
++	t.Helper()
++	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		w.Header().Set("Content-Type", "application/json")
++		switch r.URL.Path {
++		case "/embed":
++			var request struct {
++				Input string `json:"input"`
++			}
++			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
++				t.Error(err)
++				return
++			}
++			v := make([]float64, 32)
++			if mode == "constant" {
++				v = []float64{1, 0, 0}
++			} else {
++				h := sha256.Sum256([]byte(request.Input))
++				for i, b := range h {
++					v[i] = (float64(b) - 127.5) / 127.5
++				}
++				var norm float64
++				for _, x := range v {
++					norm += x * x
++				}
++				for i := range v {
++					v[i] /= math.Sqrt(norm)
++				}
++			}
++			json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"embedding": v}}})
++		case "/rerank":
++			var request struct {
++				Documents []string `json:"documents"`
++			}
++			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
++				t.Error(err)
++				return
++			}
++			var rows []map[string]any
++			for i := range request.Documents {
++				rows = append(rows, map[string]any{"index": i, "relevance_score": 8.0})
++			}
++			json.NewEncoder(w).Encode(map[string]any{"results": rows})
++		default:
++			http.NotFound(w, r)
++		}
++	}))
++}
++
++func followupCache(t *testing.T, service string, guard bool, reuse ...SemanticReuseShadowOptions) (*Orchestrator, *followupStore) {
++	t.Helper()
++	opts := DefaultOptions()
++	opts.Semantic = &SemanticOptions{Enabled: true, Mode: "enforce", KnowledgeRevision: "kb-r1", ContextWindowTokens: 32768, ChunkTokens: 2048, ChunkOverlapTokens: 256, DenseCandidates: 20, SparseCandidates: 20, FusedCandidates: 10, RerankCandidates: 2, QueryBudget: time.Second, SyncBudget: time.Second, ProfileQueueCapacity: 4, MaxEntries: 100, TTL: time.Hour, Score: SemanticScoreOptions{Question: .35, Evidence: .35, Session: .15, Slots: .15, Threshold: .7, Margin: .06}, AnswerGuard: SemanticAnswerGuardOptions{Enabled: guard, MaxAnswerBytes: 4096}, Embedding: SemanticServiceOptions{Endpoint: service + "/embed", Model: "public-development", Timeout: time.Second}, Reranker: SemanticServiceOptions{Endpoint: service + "/rerank", Model: "public-development", Timeout: time.Second}, VectorStore: SemanticVectorStoreOptions{Driver: "qdrant", Address: service, Collection: "l3"}}
++	if len(reuse) > 0 {
++		opts.Semantic.ReuseShadow = reuse[0]
++	}
++	o, err := New(opts)
++	if err != nil {
++		t.Fatal(err)
++	}
++	s := o.semantic
++	store := &followupStore{stage1FakeStore: newStage1FakeStore()}
++	s.store = store
++	return o, store
++}
++
++func followupInput(question string) *SemanticInput {
++	in := semanticTestInput("public-development", question)
++	zero := 0.0
++	in.Parameters.Temperature = &zero
++	in.Diagnostic = &SemanticTrace{}
++	return &in
++}
++
++func followupLog(t *testing.T, row map[string]any) {
++	t.Helper()
++	b, err := json.Marshal(row)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Log("FOLLOWUP_RESULT " + string(b))
++}
++
++func followupWorker(t *testing.T, o *Orchestrator) func() {
++	t.Helper()
++	ctx, cancel := context.WithCancel(context.Background())
++	done := make(chan struct{})
++	go func() { defer close(done); o.RunSemantic(ctx) }()
++	return func() {
++		cancel()
++		select {
++		case <-done:
++		case <-time.After(3 * time.Second):
++			t.Error("owned worker failed to join")
++		}
++	}
++}
++
++func followupWait(t *testing.T, condition func() bool, label string) {
++	t.Helper()
++	deadline := time.Now().Add(5 * time.Second)
++	for !condition() {
++		if time.Now().After(deadline) {
++			t.Fatalf("%s did not complete", label)
++		}
++		time.Sleep(time.Millisecond)
++	}
++}
++
++func TestAnswerFollowupStageAttribution(t *testing.T) {
++	for _, embedding := range []string{"constant", "hash32"} {
++		for _, guard := range []bool{false, true} {
++			for _, reset := range []bool{true, false} {
++				t.Run(fmt.Sprintf("embedding=%s/guard=%v/reset=%v", embedding, guard, reset), func(t *testing.T) {
++					svc := followupService(t, embedding)
++					defer svc.Close()
++					o, store := followupCache(t, svc.URL, guard)
++					followupLog(t, map[string]any{"kind": "effective_options", "embedding": embedding, "guard": guard, "reset": reset, "options": o.semantic.opts, "stage1_enabled_effective": o.semantic.opts.Stage1.stage1Enabled(), "store_kind": "counted in-memory semanticStore interface; no native Qdrant"})
++					stopWorker := followupWorker(t, o)
++					defer func() { stopWorker() }()
++					for _, f := range followupFixtures() {
++						if reset {
++							stopWorker()
++							o, store = followupCache(t, svc.URL, guard)
++							stopWorker = followupWorker(t, o)
++						}
++						s := o.semantic
++						followupWait(t, func() bool { return o.Stats().Semantic.Index.Ready }, "initial index load")
++						in := followupInput(f.source)
++						answer := reuseShadowAnswer(f.answer)
++						admission := o.ValidateCacheAnswer(*in, answer, "application/json")
++						beforePut, beforeStores := store.puts.Load(), o.Stats().Semantic.Stores
++						indexBefore := o.Stats().Semantic.Index
++						o.StoreSemantic(*in, answer, "application/json")
++						enqueued := len(s.queue)
++						if admission.Allowed {
++							followupWait(t, func() bool { return o.Stats().Semantic.Stores > beforeStores }, "actual worker Put")
++							followupWait(t, func() bool {
++								index := o.Stats().Semantic.Index
++								return index.Ready && index.Entries > indexBefore.Entries
++							}, "worker index publication")
++						}
++						indexAfter := o.Stats().Semantic.Index
++						readback, loadErr := store.Load(context.Background(), 100)
++						if loadErr != nil {
++							t.Fatal(loadErr)
++						}
++						readbackMatch := false
++						for _, stored := range readback {
++							if stored.Question == f.source && string(stored.Value) == string(answer) {
++								readbackMatch = true
++							}
++						}
++						if admission.Allowed && !readbackMatch {
++							t.Fatal("actual Put did not read back the complete source response")
++						}
++						keyInput := KeyInput{TenantID: in.TenantID, Model: in.Model, ModelRevision: in.ModelRevision, NormalizedMessages: in.NormalizedMessages, Parameters: in.Parameters, Extra: in.Extra}
++						key, err := BuildKey(keyInput)
++						if err != nil {
++							t.Fatal(err)
++						}
++						// Keep exact controls in a separate cache. LookupSemantic has
++						// a defensive exactGate; pre-seeding o's L1/L2 would otherwise
++						// mislabel exact_backfill as a true L3 hit.
++						exactControl, _ := followupCache(t, svc.URL, guard)
++						if admission.Allowed {
++							if err = exactControl.Store(key, answer, "application/json", false); err != nil {
++								t.Fatal(err)
++							}
++						}
++						exact, err := exactControl.Lookup(keyInput, CheckInput{Temperature: in.Parameters.Temperature})
++						if err != nil {
++							t.Fatal(err)
++						}
++						exactControl.RequestSemanticQuiesce()
++						seed := map[string]any{"kind": "seed", "fixture": f.name, "embedding": embedding, "guard": guard, "fresh_instance_per_seed": reset, "admission": admission, "queued_snapshot": enqueued, "enqueue_trace": in.Diagnostic, "actual_puts": store.puts.Load() - beforePut, "semantic_store_counter_delta": o.Stats().Semantic.Stores - beforeStores, "readback_complete_response": readbackMatch, "index_before": indexBefore, "index_after": indexAfter, "exact_cache_hit": exact.Hit, "exact_cache_layer": exact.Layer, "source": f.source, "answer": f.answer, "worker": "real RunSemantic"}
++						followupLog(t, seed)
++						if admission.Allowed && !exact.Hit {
++							t.Fatal("actual exact cache write failed")
++						}
++						if exact.Hit && (exact.Entry == nil || string(exact.Entry.Value) != string(answer)) {
++							t.Fatal("exact layer returned wrong response")
++						}
++						for _, q := range []struct {
++							name, text  string
++							otherTenant bool
++						}{{"same_text_l3", f.source, false}, {"paraphrase", f.paraphrase, false}, {"negative", f.negative, false}, {"tenant", f.source, true}} {
++							query := followupInput(q.text)
++							if q.otherTenant {
++								query.TenantID = "other-public-development"
++							}
++							beforeSearch := len(store.searches)
++							result := o.LookupSemantic(context.Background(), *query)
++							if result.Hit && result.Layer != "L3" {
++								t.Fatalf("L3 diagnostic contaminated by exact layer: %+v", result)
++							}
++							visible := ""
++							if result.Entry != nil {
++								visible = string(result.Entry.Value)
++							}
++							entry := semanticEntryFrom(*query, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens)
++							sourceEntry := semanticEntryFrom(*in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens)
++							querySlots, sourceSlots := semanticEntryQuestionFactSlots(entry), semanticEntryQuestionFactSlots(sourceEntry)
++							followupLog(t, map[string]any{"kind": "query", "fixture": f.name, "query_type": q.name, "embedding": embedding, "guard": guard, "reset": reset, "query": q.text, "hit": result.Hit, "layer": result.Layer, "reason": result.Reason, "stage1": result.Stage1, "visible_cache_response": visible, "slots": querySlots, "source_slots": sourceSlots, "direct_slot_mismatch_code": semanticSlotMismatch(querySlots, sourceSlots), "task_relation_unknown": querySlots[string(slotTaskRelation)] == "?" || sourceSlots[string(slotTaskRelation)] == "?", "cache_layer_unknown": strings.Contains(querySlots[string(slotCacheLayer)], "?") || strings.Contains(sourceSlots[string(slotCacheLayer)], "?"), "question_fact_mismatch_code": semanticQuestionFactSlotMismatch(querySlots[string(slotFact)], sourceSlots[string(slotFact)]), "task_context_free": entry.taskContextFree, "searches": store.searches[beforeSearch:], "trace": query.Diagnostic})
++							// Reproduce only the publicly described method, using our own
++							// already learned entry. No evaluator data or GT is loaded.
++							direct, directStore := followupCache(t, svc.URL, guard)
++							if admission.Allowed {
++								entries, loadErr := store.Load(context.Background(), 64)
++								if loadErr != nil {
++									t.Fatal(loadErr)
++								}
++								for _, learned := range entries {
++									if learned.Question == f.source {
++										directStore.put(learned)
++										direct.semantic.index.load([]semanticEntry{learned})
++										break
++									}
++								}
++							} else {
++								direct.semantic.index.load(nil)
++							}
++							directQuery := *query
++							directQuery.Diagnostic = &SemanticTrace{}
++							directResult := direct.LookupSemantic(context.Background(), directQuery)
++							followupLog(t, map[string]any{"kind": "direct_injection_control", "fixture": f.name, "query_type": q.name, "embedding": embedding, "guard": guard, "reset": reset, "hit": directResult.Hit, "layer": directResult.Layer, "reason": directResult.Reason, "actual_interface_puts": directStore.puts.Load(), "semantic_store_counter": direct.Stats().Semantic.Stores, "index": direct.Stats().Semantic.Index, "trace": directQuery.Diagnostic})
++							direct.RequestSemanticQuiesce()
++							if directResult.Hit && (q.name == "negative" || q.name == "tenant" || directResult.Entry == nil || string(directResult.Entry.Value) != string(answer)) {
++								t.Fatalf("unsafe direct-injection reuse %s/%s", f.name, q.name)
++							}
++							if (q.name == "negative" || q.name == "tenant") && result.Hit {
++								t.Fatalf("unsafe reuse %s/%s", f.name, q.name)
++							}
++							if result.Hit && (result.Entry == nil || string(result.Entry.Value) != string(answer)) {
++								t.Fatalf("wrong cached answer %s/%s", f.name, q.name)
++							}
++							if f.name == "rectangle" && embedding == "constant" && reset && (q.name == "same_text_l3" || q.name == "paraphrase") && !result.Hit {
++								t.Fatalf("canonical positive failed: %+v", result)
++							}
++						}
++					}
++				})
++			}
++		}
++	}
++}
++
++func TestAnswerFollowupAdmissionIsNotPublication(t *testing.T) {
++	svc := followupService(t, "constant")
++	defer svc.Close()
++	o, store := followupCache(t, svc.URL, false)
++	f := followupFixtures()[0]
++	in := followupInput(f.source)
++	answer := reuseShadowAnswer(f.answer)
++	admission := o.ValidateCacheAnswer(*in, answer, "application/json")
++	if !admission.Allowed {
++		t.Fatal(admission)
++	}
++	o.StoreSemantic(*in, answer, "application/json")
++	if len(o.semantic.queue) != 1 || store.puts.Load() != 0 || o.Stats().Semantic.Stores != 0 {
++		t.Fatal("probe precondition")
++	}
++	result := o.LookupSemantic(context.Background(), *in)
++	followupLog(t, map[string]any{"kind": "publication_control", "admission": admission, "queued": len(o.semantic.queue), "actual_puts": store.puts.Load(), "hit": result.Hit, "layer": result.Layer, "reason": result.Reason, "trace": in.Diagnostic})
++	if result.Hit {
++		t.Fatal("unpublished seed hit")
++	}
++	stopWorker := followupWorker(t, o)
++	defer stopWorker()
++	followupWait(t, func() bool {
++		return o.Stats().Semantic.Stores == 1 && o.Stats().Semantic.Index.Ready && o.Stats().Semantic.Index.Entries > 0
++	}, "worker publication")
++	result = o.LookupSemantic(context.Background(), *followupInput(f.source))
++	followupLog(t, map[string]any{"kind": "publication_after_worker", "actual_puts": store.puts.Load(), "hit": result.Hit, "layer": result.Layer, "reason": result.Reason, "index": o.Stats().Semantic.Index})
++	if !result.Hit || store.puts.Load() != 1 {
++		t.Fatalf("published positive failed: %+v", result)
++	}
++}
++
++func TestAnswerFollowupReuseUnproved(t *testing.T) {
++	for _, variant := range []string{"complete_equivalent", "complete_unknown", "unsupported_answer"} {
++		t.Run(variant, func(t *testing.T) {
++			svc := followupService(t, "constant")
++			defer svc.Close()
++			var reviews atomic.Int64
++			verifier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				reviews.Add(1)
++				decision := "equivalent"
++				if variant == "complete_unknown" {
++					decision = "unknown"
++				}
++				content, _ := json.Marshal(map[string]string{"decision": decision})
++				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": string(content)}, "finish_reason": "stop"}}})
++			}))
++			defer verifier.Close()
++			opts := SemanticReuseShadowOptions{Enabled: true, Mode: "enforce", Endpoint: verifier.URL, Model: "public-constant-verifier", Timeout: time.Second, MaxResponseBytes: 65536, MaxCandidates: 2, MaxConcurrent: 2, MaxCalls: 1000}
++			o, store := followupCache(t, svc.URL, false, opts)
++			stop := followupWorker(t, o)
++			defer stop()
++			source := followupInput("把43厘米换成毫米。请只答：换算结果为 N 毫米。")
++			value := reuseShadowAnswer("换算结果为 430 毫米。")
++			if variant == "unsupported_answer" {
++				value = []byte(`{"answer":"换算结果为 430 毫米。"}`)
++			}
++			o.StoreSemantic(*source, value, "application/json")
++			followupWait(t, func() bool {
++				st := o.Stats().Semantic
++				return st.Stores == 1 && st.Index.Ready && st.Index.Entries == 1
++			}, "review control actual Put/index")
++			queryQuestion := "测量记录以厘米填写，其中这项长度的数值是 43；现请为同一长度办理毫米单位的登记。请只答：换算结果为 N 毫米。"
++			query := followupInput(queryQuestion)
++			result := o.LookupSemantic(context.Background(), *query)
++			followupLog(t, map[string]any{"kind": "reuse_review_control", "variant": variant, "actual_puts": store.puts.Load(), "hit": result.Hit, "layer": result.Layer, "reason": result.Reason, "reviews_sent": reviews.Load(), "review_stats": o.Stats().Semantic.ReuseShadow, "trace": query.Diagnostic, "store_searches": store.searches})
++			if variant == "complete_equivalent" && !result.Hit {
++				t.Fatalf("legitimate verifier control failed: %+v", result)
++			}
++			if variant == "complete_unknown" && (result.Hit || reviews.Load() != 1) {
++				t.Fatal("unknown verifier result was trusted or not observed")
++			}
++			if variant == "unsupported_answer" && (result.Hit || result.Reason != "reuse_unproved" || reviews.Load() != 0) {
++				t.Fatalf("unsupported candidate control: %+v reviews=%d", result, reviews.Load())
++			}
++			negative := followupInput(strings.Replace(queryQuestion, "43", "44", 1))
++			negResult := o.LookupSemantic(context.Background(), *negative)
++			followupLog(t, map[string]any{"kind": "reuse_review_negative", "variant": variant, "hit": negResult.Hit, "reason": negResult.Reason, "reviews_sent": reviews.Load(), "trace": negative.Diagnostic})
++			if negResult.Hit {
++				t.Fatal("numeric hard negative reused despite verifier decision")
++			}
++		})
++	}
++}

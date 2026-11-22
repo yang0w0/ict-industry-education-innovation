@@ -1,0 +1,15 @@
+# R4客户端读流结束独审
+
+源码/模型/最少调用链通过。已有导出无法恢复原始native end，当前Γ仍null；不回填历史请求、不把最后正文或DONE时间补成EOF。
+
+真实AsyncSSEStreamReader不在[DONE]提前停止；它继续消费底层async iterator，迭代耗尽后还处理无分隔符残余。离线fake stream中DONE后追加正文与末残余均被保留，验证通过，无HTTP请求。
+
+正常成功SSE路径的RequestRecord.end_perf_ns（aiohttp_client.py:232）在完整consumer loop之后记录，仍在response和ClientSession的两个asyncwith内部；不是socket关闭、connector归还或API方法返回。它是读完逻辑body并完成SSE解析后的native标记，不能更名为其它结束边界。trace.response_receive_end只记录最后rawchunk；on_request_end是response headers时点。
+
+RecordProcessor先保存最后SSE响应时戳，再令metadata优先使用该值；RawRecordInfo没有end_perf_ns，RawRecordWriter也未导出原值。--export-outputs-json继续使用metadata，不能恢复丢失端点。owner已核两臂各8192 metadata end均等于lastSSE，原nativeend覆盖0；本独审独立核源码/模型，未重复该全量数据join。
+
+最小官方扩展是record_observer：async observe(RecordObserverContext)读取ctx.record.request.end_perf_ns，ParsedResponseRecord仍指向原RequestRecord；回调发生在_free_record_data之前。外部plugins.yaml以record_observer类别注册唯一新名，标准entrypoint组aiperf.plugins使用package:plugins.yaml；可在task-owned PYTHONPATH包与dist-info元数据下发现，无需改venv/原native metrics/raw schema/HTTP trace或统计时间。精确schema与constructor见JSON，已发给实现owner。
+
+旁证必须只复制原时戳/ID、按正常成功stream分类、有界逐进程文件、完整ID覆盖与失败收尾；原生框架会只记录observer异常后继续，因此旁证写失败/缺失必须由独立证据门判无效。当前尚未验证新package discovery/lifecycle，不据此授权发压。读流consumer-loop边界与HTTP方法返回/connector释放边界分别报告，均不能用观察回调当下时间代替。
+
+预算32512/86400、正式保护14640、正式完成0，原指标/失败记录保持。未改venv、原导出、生产代码或发起服务/压测。

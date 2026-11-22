@@ -1,0 +1,136 @@
+{
+  "schema": "warm_index_lifecycle_review_v1",
+  "created_unix_ns": 1793444370979103500,
+  "reviewer": "A",
+  "scope": "Read-only lifecycle review of pre-index-candidate code plus separately authorized config-only change",
+  "pdt1": {
+    "summary": {
+      "path": "workspace/pdt1\\run\\summary.json",
+      "bytes": 11026,
+      "sha256": "299e7b4ff823fb1c91a20fe6fc095d43cc9a149bb13ecd90f800f6af68f3425b"
+    },
+    "plan": {
+      "path": "workspace/pdt1\\run\\frozen-plan.json",
+      "bytes": 9322,
+      "sha256": "0bcc0520f0be590d47c98e6265408ed386cc53452d3e9d4d6ce70acc90b016c3"
+    },
+    "result": "35success=4source+31warm;formal0;4833undispatched;sourceinvalid;alloriginalsexited",
+    "observed_error": "downstream_write Win10053 after complete upstream200; fresh_per_rpc/drop0/retry0",
+    "actual_config": {
+      "query_budget_ms": 1000,
+      "stage1_index_refresh_ms": 3000,
+      "graceful_profile_search_refresh": true,
+      "graceful_index_search_refresh": "absent(defaultfalse)"
+    },
+    "failed_epoch_semantic_go_sha256": "2ea6db5aad08273c13d8cf3b90b06b15d7e7926a0e35619445700bf6bf500107",
+    "failed_epoch_search_flight_sha256": "c7d0b97cb97d4c69fedca097c3ced0e4726072679c998ff58524932cafac6d24"
+  },
+  "callgraph_facts": [
+    {
+      "path": "Orchestrator.RunSemantic->semanticCache.run",
+      "evidence": "orchestrator.go704-706;semantic.go868-904 (2ea6 epoch)",
+      "fact": "Startup refreshIndexes then ticker IndexRefresh/2 (actual1500ms);deferclear onworkerctxexit."
+    },
+    {
+      "path": "refreshIndexes->warmIndex->index.load->searchFlights.refresh",
+      "evidence": "semantic_payload_indexes.go17-18;semantic.go906-930 (2ea6 epoch)",
+      "fact": "Successful metadata snapshot load unconditionally invalidates/cancels current and retired flights;loaderfailure returns beforeload/refresh. Payloadindexmaintenance follows independently."
+    },
+    {
+      "path": "acquireProfileWork refreshTick->warmIndex",
+      "evidence": "semantic_profile_priority.go36-86",
+      "fact": "Profile waiting loop can refresh while foreground work is active. Cannot distinguish this actor from ordinary worker tick by network order alone."
+    },
+    {
+      "path": "profile successfulPut->refreshProfile(profileflag)",
+      "evidence": "semantic.go960-974 (2ea6 epoch)",
+      "fact": "Existingprofileflag only affects normalwrite path. It does not cover warmIndex."
+    },
+    {
+      "path": "warmIndex->warmCacheVectors->LoadVectors",
+      "evidence": "semantic.go929;semantic_cache_vectors.go161-208",
+      "fact": "Metadata read(falsevector) thenforceinvalidate thenfullvector read(truevector) is source-supported dataflow;sequence match alone is not directcancelactorproof."
+    }
+  ],
+  "forced_or_caller_paths_remaining": [
+    {
+      "reason": "warmIndexmetadatarefresh",
+      "pre_candidate": "forceinvalidate(false), cancels current+retired",
+      "candidate": "only successfulsnapshot may retire undernewindependentflag;alwaysadvancegeneration"
+    },
+    {
+      "reason": "normalprofile_refresh_when_profileflagfalse",
+      "action": "existingforce behaviorunchanged"
+    },
+    {
+      "reason": "Reset andworker/Gatewayctxexit",
+      "evidence": "semantic.go1581;run872;flight184-224",
+      "action": "clear/reset epoch andforcecancelallcurrent+retired;neveroptional"
+    },
+    {
+      "reason": "caller cancel/deadline andlastwaiter",
+      "evidence": "lookupsemantic.go1106;flight77-79,120-123,169-180",
+      "action": "callerselect ends;lastwaiter removes/cancels work;muststayforce"
+    },
+    {
+      "reason": "worker QueryBudget timeout",
+      "evidence": "flight105 WithTimeout(WithoutCancel(ctx),QueryBudget)",
+      "action": "originalboundedtimeout remains;noextend due graceful"
+    }
+  ],
+  "independent_candidate": {
+    "api": {
+      "yaml": "cache.l3.graceful_index_search_refresh",
+      "config_field": "SemanticCacheConfig.GracefulIndexSearchRefresh",
+      "semantic_field": "SemanticOptions.GracefulIndexSearchRefresh",
+      "type": "bool",
+      "default": false,
+      "independent_of": "graceful_profile_search_refresh"
+    },
+    "M8_owner": "B",
+    "config_wiring_owner": "A",
+    "docs_owner": "B/cache.md",
+    "required_behavior": [
+      "Successfulsnapshot advancesgeneration,retainsoldworkunderoriginaldeadline.",
+      "Oldresultsneverpublished;oldwaiterErrRefresh,replanwithoriginalremainingbudget.",
+      "Newjoinersnewgeneration;current+retiredshareoriginalcapacity.",
+      "Reset/workerexit/caller/timeout/forcepathsunchanged.",
+      "NoTTL/fence/scoring/margin/source/observerstop/8keywordchanges."
+    ],
+    "capacity_trap": {
+      "old_code": "flight95 retiredFull := opts.GracefulProfileSearchRefresh && len(f.retired)>0",
+      "risk": "index=true/profile=false may retireworkbutfullcapacitywouldfallthroughunregisteredRPC",
+      "required_fix": "len(f.retired)>0 (or bothflagsOR);independentindex-only capacitytestrequired"
+    },
+    "tradeoff": "RetiredworkmayholdslotsuntilcompletionandcauseexistingbusyMISS;nosuccess/latencyguarantee."
+  },
+  "direct_cancel_actor_observation_proposal": {
+    "implemented": false,
+    "necessity": "Ifnewnativefailuremustbeassignedtocancelactor,useactualcancelpathobservationratherthantimingonly.",
+    "owner": "B/cache lifecycle+flight;mainownsanynewloggingwire/assetwindow;additionalprofile_priorityownerpermissionneededifdistinguishingtickorigins",
+    "minimum_fields": [
+      "process/clock_id",
+      "flight_generation/reset_epoch",
+      "flight_digest or existingvector_sha256+candidate_ids_digest",
+      "waiterjoin request_id->flightbinding",
+      "actor enum(index_refresh_force/profile_refresh_force/reset/worker_exit/last_waiter)",
+      "cancel_requested timestamp recorded immediately before cancel()",
+      "ctx_error/completion separately",
+      "first_cancel_actor immutable perflight"
+    ],
+    "boundedness": "Useexistingboundedflightregistry andpercallertrace;nohotpathnativepoll,noallevidencewalk,nounboundedwaiterarrays,noextraHTTP.",
+    "boundary": "Naturaldeadlinehasctxerror,notinventedmanualactor. A matchingactor-eventcanstrengthencause;10053alonecannot."
+  },
+  "evidence_strength": {
+    "static_force_path": "confirmed",
+    "B_native_to_trace_match": "reported strongcode/dataflowhypothesis:trace34,136query/137metadata/140vectors/141response/142writefail;notdirectactor",
+    "specific_tick_origin": "unknown",
+    "pdt1_failure_cause": "unproved;do notdeclarewarmIndexsolecause"
+  },
+  "new_A_config_freeze": {
+    "path": "workspace/pd31\\a\\graceful-index-config-source-freeze.json",
+    "bytes": 2601,
+    "sha256": "5ba656b5c84da1991eaac50e193a6431bfcd675fbccbfc99bf44531fd4246b97"
+  },
+  "A_executed_Go_tests_build_services_HTTP": false
+}

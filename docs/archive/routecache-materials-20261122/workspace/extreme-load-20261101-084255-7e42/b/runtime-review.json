@@ -1,0 +1,201 @@
+{
+  "schema": "extreme_load_B_runtime_review_v1",
+  "created_unix_ns": 1793493166699539800,
+  "status": "preflight_identity_and_helpers_ready_no_business_executed_by_B",
+  "ownership": {
+    "source_file": "tests/l3-acceptance/extreme_load_stack.py",
+    "artifact_directory": "b/",
+    "service_or_load_execution_by_B": false,
+    "production_changes": []
+  },
+  "identity_review": {
+    "path": "workspace/extreme-load-20261101-084255-7e42\\b\\v9-identity-review.json",
+    "sha256": "125da3a23a279e3c3b06bc2072217a006f14411a0d6325d86f4bbbd0e9c92689",
+    "valid": true,
+    "build_source_count": 353,
+    "known_frozen_source_union": 370,
+    "missing": [],
+    "changed": []
+  },
+  "tool": {
+    "path": "tests/l3-acceptance/extreme_load_stack.py",
+    "sha256": "1aed471fa5da570f22fed3dcc7cb58e22f4dacf897952e6806fbbc890be2434a"
+  },
+  "arm_configuration_differences": [
+    {
+      "path": "cache.enabled",
+      "G": false,
+      "O": true,
+      "G_absent": false,
+      "O_absent": false
+    },
+    {
+      "path": "cache.l3.enabled",
+      "G": false,
+      "O": true,
+      "G_absent": false,
+      "O_absent": false
+    },
+    {
+      "path": "routing.max_concurrency_per_instance",
+      "G": 32,
+      "O": 16,
+      "G_absent": false,
+      "O_absent": false
+    },
+    {
+      "path": "routing.queue.enabled",
+      "G": false,
+      "O": true,
+      "G_absent": false,
+      "O_absent": false
+    }
+  ],
+  "inactive_flags": "G retains O graceful-refresh, ambiguity-suppression and query-count config bytes while cache/L3 are disabled; these flags have no cache request path in G.",
+  "preserved_G_controls": [
+    "same Gateway binary and source",
+    "normal backend keepalive/connection reuse",
+    "same errors/retry behavior",
+    "same request30s and native-observer10s deadlines",
+    "same4 GOMAXPROCS",
+    "no production default/threshold edits"
+  ],
+  "native_model_command": {
+    "embedding": [
+      "-t",
+      "4",
+      "-ngl",
+      "0",
+      "--embedding",
+      "-c",
+      "2048",
+      "-np",
+      "8"
+    ],
+    "reranker": [
+      "-t",
+      "4",
+      "-ngl",
+      "0",
+      "--reranking",
+      "-c",
+      "1024",
+      "-np",
+      "4"
+    ]
+  },
+  "mock_curve_argv": [
+    "-addr",
+    "127.0.0.1:48804",
+    "-node-id",
+    "mock-a",
+    "-base-latency-ms",
+    "120",
+    "-tpot-ms",
+    "8",
+    "-queue-threshold",
+    "16",
+    "-queue-slope-ms",
+    "30",
+    "-max-queue-delay-ms",
+    "800",
+    "-max-inflight",
+    "200",
+    "-tpot-batch-threshold",
+    "6",
+    "-tpot-batch-slope",
+    "0.08",
+    "-prefix-cache-capacity",
+    "64",
+    "-prefix-cache-hit-factor",
+    "0.25",
+    "-model-name",
+    "mock",
+    "-tokens-min",
+    "20",
+    "-tokens-max",
+    "80",
+    "-error-rate",
+    "0",
+    "-overload-rate",
+    "0",
+    "-rng-seed",
+    "2026103103",
+    "-tpot-max-multiple",
+    "4",
+    "-tpot-batch-profile",
+    "legacy",
+    "-stage-timing-header",
+    "-diagnostic-timings"
+  ],
+  "mock_metrics_semantics": {
+    "vllm:num_requests_running": "discrete current in-flight total INCLUDING requests in Mock queue",
+    "vllm:num_requests_waiting": "discrete real Mock queue waiting count",
+    "vllm:num_decoding_tokens": "discrete aggregate Mock decode work; not real model tokens"
+  },
+  "resource_reference": {
+    "path": "workspace/pd31\\b\\pdu15-formal-resource-gate-v1.json",
+    "sha256": "5c78fbfd39033e2367851c7e105aeefafb57c9562ecafa5c9b37d7871ab160c8",
+    "observed_formal_requests": 4800,
+    "observed_formal_seconds": 200.656070912,
+    "max_logical_bytes": 197477107,
+    "max_allocated_bytes": 213048464,
+    "native_archive_encoded_bytes": 53097235,
+    "native_events_decoded_bytes": 98482698,
+    "gateway_plain_bytes": 32990945,
+    "gateway_lossless_gzip_bytes": 2126718,
+    "source_ledger_gzip_bytes": 16360747,
+    "audit_consumed_decoded_bytes": 159283163,
+    "not_a_high_RPS_or_strict_growth_bound": true
+  },
+  "new_budget_reuse": {
+    "original_Diagnostic_hard_bytes": 1073741824,
+    "original_early_bytes": 805306368,
+    "audit_bytes": 117440512,
+    "finish_bytes": 67108864,
+    "old_caps_not_changed": true,
+    "enlargement_not_implemented": "Original Diagnostic sample/action reference module HARD_LIMIT. Changing plan/guard alone would be incorrect. A separately registered new-schema class with comprehensive preservation and negative tests is required if measured growth actually necessitates larger caps."
+  },
+  "lifecycle": {
+    "only_registered_owned_process_handles": true,
+    "D_no_gateway_and_gzip_false": true,
+    "G_without_semantic_worker_ack": "Gateway contract expressly supplies zero counters and one successful shutdown acknowledgement when no semantic worker exists. Actual process acknowledgement still required.",
+    "O_reuses_original_source_and_drain": true,
+    "drain_budget_seconds": 8,
+    "client_drain_seconds": 30,
+    "compress_only_after_original_process_exit": "Reuses NativeStack lossless gzip/decoded SHA/writer-handle/exact owned source deletion; no new delete path.",
+    "stop_sampler_before_stack_stop": true,
+    "native_CTRL_BREAK_exit_codes_may_be_nonzero": "Exited/unforced original-process proof does not imply every dependency exit0 or app graceful ACK."
+  },
+  "diagnostic_policy": {
+    "default_enabled": false,
+    "requires_protocol_registration": true,
+    "interval_seconds": 1,
+    "D_endpoints": [
+      "Mock GET /metrics"
+    ],
+    "G_O_endpoints": [
+      "Mock GET /metrics",
+      "Gateway GET /debug/queue",
+      "Gateway GET /debug/instances"
+    ],
+    "gateway_auth": "Existing rendered auth.admin_api_keys[0], never written to receipts",
+    "max_bytes": 16777216,
+    "per_response_limit_bytes": 262144,
+    "request_timeout_seconds": 2,
+    "no_retries": true,
+    "records_full_readonly_response_and_SHA": true,
+    "no_unsampled_peak_claim": true,
+    "observation_CPU_in_runner_resource_counters_not_isolated": true
+  },
+  "bottleneck_attribution": "No new-run bottleneck claimed before measurements. Compare same arm/time intervals: generator lateness/CPU, Mock running/waiting/stage timings, gateway queue/access fields, semantic CPU/RPC timings, capture backlogs/bytes/runner CPU. Do not subtract unrelated P99 populations.",
+  "validation": {
+    "import_and_live_file_hashes": "passed",
+    "offline_fake_session_assertions": 5,
+    "offline_fake_session_assertions_passed": 5,
+    "real_HTTP_requests_by_B": 0,
+    "service_starts_by_B": 0,
+    "builds_by_B": 0,
+    "old_QA_lookup_errors_preserved": "Read-only absent optional test-file lookup and console encoding errors did not run tests or business; corrected targeted reads used UTF-8."
+  }
+}

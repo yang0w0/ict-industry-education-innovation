@@ -1,0 +1,89 @@
+--- a/internal/cache/complete_replay_test.go
++++ b/internal/cache/complete_replay_test.go
+@@ -29,7 +29,19 @@
+
+ func replayEntry(answer string) *Entry {
+ 	// Deliberately no new metadata: this is the historical persistent format.
+-	return &Entry{Value: reuseShadowAnswer(answer), ContentType: "application/json"}
++	// StoredAt already belongs to that format and is needed for the store TTL.
++	return &Entry{Value: reuseShadowAnswer(answer), ContentType: "application/json", StoredAt: time.Now()}
++}
++
++func putReplayEntry(t *testing.T, store Store, key Key, entry *Entry) {
++	t.Helper()
++	if err := store.Set(key.String(), entry); err != nil {
++		t.Fatal(err)
++	}
++	got, ok := store.Get(key.String())
++	if !ok || got == nil || string(got.Value) != string(entry.Value) || got.Expired(time.Now()) {
++		t.Fatal("historical fixture was not readable before replay policy")
++	}
+ }
+
+ func TestCompleteReplayHistoricalEntries(t *testing.T) {
+@@ -46,9 +58,8 @@
+ 					if layer == "L2" {
+ 						store = o.l2
+ 					}
+-					if err := store.Set(key.String(), replayEntry(answer)); err != nil {
+-						t.Fatal(err)
+-					}
++					putReplayEntry(t, store, key, replayEntry(answer))
++					rejectedBefore := o.semantic.answerGuard.replayRejected.Load()
+ 					joined, err := o.Join(context.Background(), key, true, in)
+ 					if err != nil {
+ 						t.Fatal(err)
+@@ -57,6 +68,9 @@
+ 						if joined.Status != JoinLeader || joined.Entry != nil || o.hits.Load() != 0 {
+ 							t.Fatalf("invalid history replayed: %+v", joined)
+ 						}
++						if o.semantic.answerGuard.replayRejected.Load() <= rejectedBefore {
++							t.Fatal("bad historical answer did not reach the replay guard")
++						}
+ 						joined.Handle.Complete(reuseShadowAnswer(sample.GoldAnswer), "application/json", false)
+ 						joined, err = o.Join(context.Background(), key, true, in)
+ 						// A rejected legacy L1 must not hide the new valid L2 result.
+@@ -79,9 +93,7 @@
+
+ func TestCompleteReplayRequiresBoundInput(t *testing.T) {
+ 	o, in, key, sample := replayFixture(t, true)
+-	if err := o.l2.Set(key.String(), replayEntry(sample.GoldAnswer)); err != nil {
+-		t.Fatal(err)
+-	}
++	putReplayEntry(t, o.l2, key, replayEntry(sample.GoldAnswer))
+ 	other := in
+ 	other.TenantID = "other-tenant"
+ 	for _, inputs := range [][]KeyInput{nil, {other}, {in, in}} {
+@@ -347,3 +359,32 @@
+ 		t.Fatalf("stored hit entered leader compute: %+v shared=%v called=%v err=%v", got, shared, called, err)
+ 	}
+ }
++
++func TestCompleteReplayExpiredFixtureControl(t *testing.T) {
++	for _, layer := range []string{"L1", "L2"} {
++		t.Run(layer, func(t *testing.T) {
++			o, in, key, sample := replayFixture(t, true)
++			store := o.l1
++			if layer == "L2" {
++				store = o.l2
++			}
++			entry := replayEntry(sample.GoldAnswer)
++			// Reproduce v12-01's zero-time fixture separately from valid history.
++			entry.StoredAt = time.Time{}
++			if err := store.Set(key.String(), entry); err != nil {
++				t.Fatal(err)
++			}
++			if entry.ExpiresAt.IsZero() || !entry.ExpiresAt.Before(time.Now()) {
++				t.Fatal("store did not derive an expired deadline from zero StoredAt")
++			}
++			if got, ok := store.Get(key.String()); ok || got != nil {
++				t.Fatal("expired control was readable")
++			}
++			joined, err := o.Join(context.Background(), key, true, in)
++			if err != nil || joined.Status != JoinLeader || joined.Entry != nil || o.hits.Load() != 0 || o.semantic.answerGuard.replayRejected.Load() != 0 {
++				t.Fatalf("expired control was confused with guard rejection: %+v %v", joined, err)
++			}
++			joined.Handle.Fail(errors.New("expired control complete"))
++		})
++	}
++}

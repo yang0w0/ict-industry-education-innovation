@@ -1,0 +1,37 @@
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -151,7 +151,7 @@
+ | `GET /healthz` | **无** | 进程存活。只检查网关自身 |
+ | `GET /readyz` | **无** | 就绪检查。至少一个模型有候选实例 |
+ | `GET /debug/instances` | 业务密钥 | 实例实时信号与熔断状态；POST action=reset 另需管理密钥 |
+-| `GET /debug/cache` | 管理密钥 | 缓存分层统计 |
++| `GET /debug/cache` | 业务密钥 | 只读缓存分层统计；`POST /debug/cache?action=reset` 另需管理密钥 |
+ | `POST /__test/cache/seed` | 业务密钥；仅显式测试开关启用且 loopback | 预置单条隔离诊断缓存项；仅接受 `test-*` 租户与已配置的 `test-*` 模型 |
+ | `GET /debug/affinity` | 管理密钥 | 亲和目录统计 |
+ | `GET /debug/ratelimit` | 管理密钥 | 限流统计 |
+@@ -251,7 +251,7 @@
+
+ M11 在同一开关开启时为 `SemanticInput.Observer` 提供请求独立的 `cache.SemanticObserver`，在 `LookupSemantic` 返回后将不可变 `SemanticLookupResult.Observation` 写入 `semantic_observation`，字段、固定枚举、各段 wait/work 与共享任务来源详见 M8 `cache.md`。nil 快照缺席；不启用完整 trace、不新增 HTTP 头、不改 payload、缓存/路由判定或取消预算。共享依赖与请求等待可重叠，不能相加冒充独占阶段。
+
+-candidate14 仅扩展 M8 所有的有界 workflow/pool 标量及实际 slot hold 统计，具体 JSON 字段和单位以 M8 `cache.md` 为准。M11 不筛除新公开字段，也不重建或归零查询结果：非流式直接将完整 `semanticLookup` 传给 `StoreSemantic`，流式将同一结果随 `streamCacheCtx` 传入完整响应收尾。因此原不可变 `Observation` marker 可用于 M8 在请求所属的 speculative/profile 任务上显式继承 observer bool，无需新增 M11/M12 开关；无 marker 的 profile 不计时，不得变为实例 sticky 开关或在日志快照后回写。新增 request 字段仍只在非 nil `semantic_observation` 内可见；M8 Stats 经既有鉴权 `/debug/cache` 原样序列化，其覆盖面必须标明 `observer_workers_only`，不能冒充所有请求/后台任务或完整池生命周期。固定有界字段仍会增加单条 access JSON 与 debug Stats 字节数；M8 当前报告 Go snapshot struct 实测 504 B（不等于 JSON 大小），本轮单个 `semantic_observation` JSON 设计上界为 1536 B，须由 M8 freeze 实测证明，M11 此处不宣称大小验收已通过。该设计上界不改变既有窗口、日志总量或准入额度保护；不把缺测填零或把计数差推成完整生命周期。
++candidate14 仅扩展 M8 所有的有界 workflow/pool 标量及实际 slot hold 统计，具体 JSON 字段和单位以 M8 `cache.md` 为准。M11 不筛除新公开字段，也不重建或归零查询结果：非流式直接将完整 `semanticLookup` 传给 `StoreSemantic`，流式将同一结果随 `streamCacheCtx` 传入完整响应收尾。因此原不可变 `Observation` marker 可用于 M8 在请求所属的 speculative/profile 任务上显式继承 observer bool，无需新增 M11/M12 开关；无 marker 的 profile 不计时，不得变为实例 sticky 开关或在日志快照后回写。新增 request 字段仍只在非 nil `semantic_observation` 内可见；M8 Stats 经既有业务密钥鉴权的 `GET /debug/cache` 原样序列化，其覆盖面必须标明 `observer_workers_only`，不能冒充所有请求/后台任务或完整池生命周期。固定有界字段仍会增加单条 access JSON 与 debug Stats 字节数；M8 当前报告 Go snapshot struct 实测 504 B（不等于 JSON 大小），本轮单个 `semantic_observation` JSON 设计上界为 1536 B，须由 M8 freeze 实测证明，M11 此处不宣称大小验收已通过。该设计上界不改变既有窗口、日志总量或准入额度保护；不把缺测填零或把计数差推成完整生命周期。
+
+ 额外存储仅请求内固定事件和最多两条尝试；无每 token 时间序列、全局 map 或新增日志行。transport 回调只改独立加锁记录；live producer/subscriber 的标量记录加锁。logAccess 复制数值快照后移除私有指针，迟到回调不能修改已经输出的日志；取消不为等待观测而延长请求。
+
+@@ -304,6 +304,8 @@
+ | --- | --- |
+ | `authorize(r) *APIError` | 业务接口鉴权。`api_keys` 命中即可；`allow_anonymous` 时放行 |
+ | `authorizeAdmin(r) *APIError` | 管理接口鉴权。用 `admin_api_keys`；**默认不回落业务密钥** |
++
++`GET /debug/cache` 实际调用 `authorize`，只认业务 `api_keys`（或原有匿名条件），不是 `authorizeAdmin`。仅列在 `admin_api_keys` 的管理密钥不会自动成为业务密钥，调用该 GET 会返回 401 / `invalid_api_key`；不能据此放宽白名单或开启 admin fallback。只有 `POST /debug/cache?action=reset` 走 `authorizeAdmin`：有效业务密钥不具备该管理权限时返回 403 / `admin_forbidden`，有效管理密钥可执行 reset。只读 Stats 采集使用业务凭据，reset 保持管理凭据；两者不能互换。
+
+ **管理密钥与业务密钥必须分离**：`/admin/*` 能改模型拓扑。若与业务密钥共用白名单，任何能调推理接口的业务方都能改路由。
+
+@@ -1140,6 +1142,8 @@
+ 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
+ ## 变更记录
++
++2026-11-03 v16-doc：纠正 `GET /debug/cache` 被误写为管理密钥的文档错误，按实际 Router/handler 登记只读业务鉴权与 POST reset 管理鉴权；未改生产鉴权、白名单、fallback 或响应。业务/管理/无效凭据经隔离 overlay 的真实 Handler Router 验证。
+
+ 2026-11-03 candidate14：登记 M8 workflow/pool、observer_workers_only slot hold 的自动 JSON 可见范围和原 request marker 两路写回传递；M11 生产接线、响应、鉴权及完整 trace 边界不变。

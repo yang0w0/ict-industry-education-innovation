@@ -1,0 +1,218 @@
+{
+  "state": "PREPARED_NOT_AUTHORIZED_NOT_RUN",
+  "run_id": "cache-891-ref-abba-01",
+  "arm_order": [
+    "G0",
+    "Gref",
+    "Gref",
+    "G0"
+  ],
+  "configs": {
+    "G0": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\G0.json",
+      "sha256": "657f04d5f77b2a96c9a0fe123cf46cf7d22249433f81ecedfccef7eacfb59d79"
+    },
+    "guard-only": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\guard-only.json",
+      "sha256": "01f80c7932fe127b1d97186a54d662d2dbc48632e32b41d824eba70a6fa29859"
+    },
+    "Gref": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\Gref.json",
+      "sha256": "149acf59d5d54ff7b6fdc9020a5ba8ace028333fd41a456f00286241997a57dd"
+    },
+    "C-retention": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\C-retention.json",
+      "sha256": "fe324bf7560ac31bfb607f563cdf5ff8a45908a14f258d75acbf243059131b77"
+    },
+    "C-middle": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\C-middle.json",
+      "sha256": "2b0d848e9b6af61c7e2749583397480e2bde994958e4cd1eb4b6786e3142f1dc"
+    },
+    "C-small": {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\control-profiles-v13-891-01\\C-small.json",
+      "sha256": "35ce4f94b094b3ffad45a1f3414795276f168383ce619b5d74de4afa5854015c"
+    }
+  },
+  "limits": {
+    "wall_seconds": 2400,
+    "return_reserve_seconds": 120,
+    "cores": 4,
+    "peak_tree_rss_mib": 8192,
+    "disk_increment_mib": 16384,
+    "log_mib": 128,
+    "shared_free_reserve_mib": 4096,
+    "return_free_reserve_mib": 1024
+  },
+  "per_arm_seconds_max": 480,
+  "shared_dependency_seconds_max": 240,
+  "budget": {
+    "runtime_preflight_seconds": 120,
+    "shared_dependency_seconds": 240,
+    "four_arm_caps_seconds": 1920,
+    "verification_return_seconds": 120,
+    "overlap_rule": "Nested hard caps; total2400 overrides local caps; abort before another load if insufficient remaining time. No budget extension."
+  },
+  "ports": [
+    28090,
+    28181,
+    28182,
+    28333,
+    28334,
+    29111,
+    29112,
+    29113,
+    29114,
+    29115
+  ],
+  "dependencies": [
+    {
+      "role": "embedding",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28181",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--embedding",
+        "-c",
+        "4096",
+        "-np",
+        "8",
+        "-tb",
+        "4"
+      ],
+      "health": "http://127.0.0.1:28181/health",
+      "ports": [
+        28181
+      ]
+    },
+    {
+      "role": "reranker",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28182",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--reranking",
+        "-c",
+        "2048",
+        "-np",
+        "4",
+        "-tb",
+        "4"
+      ],
+      "health": "http://127.0.0.1:28182/health",
+      "ports": [
+        28182
+      ]
+    },
+    {
+      "role": "judge",
+      "command": [
+        "local-input/python.exe",
+        "-B",
+        "-u",
+        "workspace/l3-lifecycle-goal-20261113-01\\parameter-study-v13-891-01\\support\\mock_judge.py",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "29115",
+        "--output",
+        "<RUN>/judge-audit"
+      ],
+      "health": "http://127.0.0.1:29115/health",
+      "ports": [
+        29115
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "node_id": "mock-1",
+      "port": 29111,
+      "base_ms": 120,
+      "tpot_ms": 8,
+      "rng_seed": 20261111
+    },
+    {
+      "node_id": "mock-2",
+      "port": 29112,
+      "base_ms": 120,
+      "tpot_ms": 8,
+      "rng_seed": 20261112
+    },
+    {
+      "node_id": "mock-3",
+      "port": 29113,
+      "base_ms": 260,
+      "tpot_ms": 14,
+      "rng_seed": 20261113
+    },
+    {
+      "node_id": "mock-4",
+      "port": 29114,
+      "base_ms": 260,
+      "tpot_ms": 14,
+      "rng_seed": 20261114
+    }
+  ],
+  "bank_copy_logical_bytes": 2209557373,
+  "retained_bank_copies": 4,
+  "disk_accounting": "Stat logical baseline *all4 retained banks + actual growth hard16GiB cap; free >=cap+4GiB shared reserve+1GiB return reserve. No deletion/compression of history in this ticket.",
+  "purpose": "One contemporaneous engineeringABBA: reference maintenance/publication-wait+guard versus G0, measured tail/CPU/RPC/actual eviction/health. Not pure weights, final confirmation or formal D/G.",
+  "required_followups": {
+    "three_representatives": [
+      {
+        "candidate": "C-retention",
+        "planned_order": [
+          "Gref",
+          "C-retention",
+          "C-retention",
+          "Gref"
+        ],
+        "state": "NOT_RUN_SEPARATE_TICKET"
+      },
+      {
+        "candidate": "C-middle",
+        "planned_order": [
+          "Gref",
+          "C-middle",
+          "C-middle",
+          "Gref"
+        ],
+        "state": "NOT_RUN_SEPARATE_TICKET"
+      },
+      {
+        "candidate": "C-small",
+        "planned_order": [
+          "Gref",
+          "C-small",
+          "C-small",
+          "Gref"
+        ],
+        "state": "NOT_RUN_SEPARATE_TICKET"
+      }
+    ],
+    "rule": "All3 enter actual screening, unless actual safety rejection; no simulation-only pruning. Refinement/boundaries/twoactualplateaus/sensitivities/freshheldout/finalG0>=3ABBA remain required."
+  },
+  "readiness": "Runtime owner+expiry+group scroll, actual valid index and successful optionalwarm; warm timeout is failure evidence, not load admission. Cold heat is measured, never assumed informative for weights.",
+  "reset25_isolation": "No Reset API. Fresh process + byte-equal private storage/Qdrant per arm; drain and prove previous gateway exit and stop previous private Qdrant before port reuse/new independent physical collection. No shared data.",
+  "B_correction": "EXECUTION-READINESS-03 examined literal B config only. Actual original local_compare.run_arm adds -routing=round_robin for baseline, overriding weighted_cost. RR-B is separate from G0 and directD; no B/D arm in this ticket.",
+  "selection": "No confirmed correct-reuse/RPS/CPU regression accepted. Native raw request quantiles, ITL replay zeros, both TPOTs with fullrequest means, observationRPS, errors/cancel/heat/quota/L, and exact8s drain retained; remote laneCPU/tailRPC UNKNOWN if absent.",
+  "final_protocol": "Final chosen C vsG0 >=3 independently resetABBA blocks12arms; noise up to5blocks20arms. Formal40/30,stretch50/40 require contemporaneous samefinalD/G3pairs separately."
+}

@@ -1,0 +1,58 @@
+{
+  "schema": "A20_dispatch_handoff_cost_contract_diagnosis_v1",
+  "at_utc": "2026-11-04T10:52:55.467858+00:00",
+  "candidate_receipt_sha256": "90b71378ce1593ece0b141dcddc5d75ae3ff45f00d82c3be4f62801b54825d52",
+  "candidate_and_41_source_files_still_exact": true,
+  "frozen_native_cost_failure": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\t-01a1a60b\\a1\\batches\\c064-gateway\\overlap-cost-verification.json",
+    "sha256": "e432f715d91b8aadeeb77c93aa258765f795f27fa522914246cd1fd082c3ce95",
+    "passed": false,
+    "count_complete": false,
+    "missing_Do_stage_ID_count": 6,
+    "IDs_by_local_WroteRequest_count": {
+      "0": [
+        "req_1793789036329_214_c5339087",
+        "req_1793789057572_926_818835dc",
+        "req_1793789075130_1484_87afa13a"
+      ],
+      "1": [
+        "req_1793789050305_692_52ee4040",
+        "req_1793789066218_1204_27238451",
+        "req_1793789083205_1756_cdb101cf"
+      ]
+    },
+    "all_six_actual_remote_costs": "UNKNOWN; never backfilled as zero"
+  },
+  "local_counterexample": {
+    "uses_actual_handler": true,
+    "uses_production_HTTPAdapter": true,
+    "test_only_handoff_barrier": true,
+    "witness": "handler Do_calls=1; production HTTPAdapter entry context already canceled; local WroteRequest=0 and independently counted test-upstream HTTP arrivals=0; legitimate cached200 and work accounting returns0",
+    "scope": "Reproduces a possible post-check dispatch/cancellation interleaving; NOT a claim that any specific historic ID took this interleaving.",
+    "race_test_case_pass_events": 20,
+    "race_fail_events": 0,
+    "race_skip_events": 0,
+    "second_fixture": "Initial fixture did not consume HTTP request body, so its remote-context cancellation timing assertion failed. Failed source/log retained. Test-only v2 consumed the body and passed, including completed narrow race before root stop instruction; no further testing. This lawful HTTP fixture is not frozen-Mock behavior evidence."
+  },
+  "control_flow": "A handled HIT after grace ready=true returns before Do. The exposed window is grace expiry/not-yet-published result or post-final-ready-check handoff; the lookup worker cancels generation before publishing done. A concurrent cancellation can prevent HTTP transmission after handler Do was counted. This is not fixed by interpreting Do counts as remote HTTP requests.",
+  "minimum_next_fix": "A new candidate must distinguish invocation/dispatch intent from actual transport start and emit an explicit, validated pre-transport-abort witness when it can prove no send. Merely adding another cancellation check does not eliminate later cancellation races; WroteRequest success is local write evidence, not a remote stage/ACK. Ambiguous/missing remote work remains unknown and fails closed.",
+  "historical_result": "A20 paired cost validation invalid; preserve checkpoint incomplete1/2 and charge39762. No valid D/O or formal repetition credit; no retrospective gate change.",
+  "diagnostic_metrics_reported_by_root_only": {
+    "TTFT_P99_reduction_percent": -2.2084,
+    "all_request_TPOT_mean_reduction_percent": 23.537,
+    "NEW_generation_window_P99_reduction_percent": 0.0796,
+    "not_validated_performance_acceptance": true
+  },
+  "decision": "A20 did not meet project targets. Stop grace scans/repetitions; no new source, gate, services or load.",
+  "artifacts": {
+    "route_a_dispatch_handoff_race_test.go": "8ff722475f6783eed22c2f73b2641cb4b54e2aacfbb469e7d62ce7ca6dfd6714",
+    "overlay.json": "fa8f4c1f1c78145e8df8cf5966eb0aa883af36b50c29c31e997689c38594bcd3",
+    "diagnostic-tests-v1.log": "097aeb3a5e0dcec176b4e2608b2e39ad51d04e6e97399a98370fd2b30b564db4",
+    "route_a_dispatch_handoff_race_v2_test.go": "ebd4993d306a8f116d2c8225595f6dc08fbacb767052dc973079a1cbc14aa1c6",
+    "overlay-v2.json": "a79662a714c00a75a36b31826dab0eb658beb8967ffb30cde7cb133fcd69a8b2",
+    "diagnostic-tests-v2-single.log": "da1479cc9aa8e8be1f2590c0af842870e8e57a637b733abdd2348d14a41b9f99",
+    "diagnostic-race-v2.jsonl": "e9b6e5953d9129a92b025699afeb7f68e19cbc8e89efdd8f16c069dd6b97420d"
+  },
+  "new_load_charge_seconds": 0,
+  "all_own_commands_completed": true
+}

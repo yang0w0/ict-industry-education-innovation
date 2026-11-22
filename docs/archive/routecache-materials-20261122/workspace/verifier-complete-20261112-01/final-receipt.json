@@ -1,0 +1,102 @@
+{
+  "at_utc": "2026-11-12T08:06:08.690548+00:00",
+  "component_accepted": true,
+  "all_required_checks_pass": true,
+  "scope": "Independent verifier component only; not connected to Lookup/Store/Stage1, no true semantic-model or L3 performance acceptance.",
+  "repair_scope_files": [
+    "semantic_reuse_verifier.go",
+    "semantic_reuse_verifier_http.go",
+    "semantic_reuse_verifier_test.go"
+  ],
+  "source_before": {
+    "semantic_reuse_verifier.go": "93849896793a32942072afdcf30fb3a006e1eb1b08d6a2141b7baf087b28f060",
+    "semantic_reuse_verifier_http.go": "3dd8a8666de9481745787708f06e284bcea9f4ec4c4d2dc920ee1be12ec9efa4",
+    "semantic_reuse_verifier_test.go": "1e5fdf3fff43016fe00eb0732f5fac525ab7e38a0f76dd1b3dcbd0b028b841c4"
+  },
+  "source_after": {
+    "semantic_reuse_verifier.go": "150cd5dde11e5c511d848908a7b9a9b0dcfeb5f9bfc5a51e2be5ca2598e4e63f",
+    "semantic_reuse_verifier_http.go": "e51a42895e10e8e4a431880a1bfef4e60a29db6933f70a74d5bea8c92277349f",
+    "semantic_reuse_verifier_test.go": "65bdc0ddf15ca6cac6b9732e3285cbe839a264c96a06c7765191ecc074ae7376"
+  },
+  "v7_original_files_unchanged": 787,
+  "directed_top_tests": 26,
+  "directed_subtests": 105,
+  "verified_repairs": [
+    "Original abnormal completion and exact JSON schema bypasses remain closed.",
+    "Original endpoint/error-body disclosure probes pass.",
+    "Mixed error/completion objects and error key aliases return Unknown.",
+    "Cancellation after a complete response body cannot produce Equivalent.",
+    "URL userinfo is rejected before network activity; credentials only come from explicit APIKey.",
+    "Concurrent Review and idle-connection close are covered by the race test."
+  ],
+  "normal_checks": [
+    {
+      "name": "external-counterexamples",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "test",
+        "-p=1",
+        "-mod=readonly",
+        "-overlay",
+        "workspace/verifier-review-20261112-01\\overlay.json",
+        "./internal/cache",
+        "-run",
+        "^TestExternalVerifier",
+        "-count=1",
+        "-v"
+      ],
+      "exit_code": 0,
+      "seconds": 3.62011230000644,
+      "log": "workspace/verifier-complete-20261112-01\\external-counterexamples.log"
+    },
+    {
+      "name": "vet",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "vet",
+        "-p=1",
+        "-mod=readonly",
+        "./internal/cache"
+      ],
+      "exit_code": 0,
+      "seconds": 1.224828600010369,
+      "log": "workspace/verifier-complete-20261112-01\\vet.log"
+    },
+    {
+      "name": "cache-regression",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "test",
+        "-p=1",
+        "-mod=readonly",
+        "./internal/cache",
+        "-count=1"
+      ],
+      "exit_code": 0,
+      "seconds": 38.854639700002735,
+      "log": "workspace/verifier-complete-20261112-01\\cache-regression.log"
+    },
+    {
+      "name": "build",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "build",
+        "-p=1",
+        "-mod=readonly",
+        "./..."
+      ],
+      "exit_code": 0,
+      "seconds": 8.643910200014943,
+      "log": "workspace/verifier-complete-20261112-01\\build.log"
+    }
+  ],
+  "race": {
+    "exit_code": 0,
+    "seconds": 15.135588600009214,
+    "scope": "Only the race test executable uses the pre-existing fixed-image link flags; production build and configuration keep normal flags."
+  },
+  "initial_race_launcher_failure_preserved": true,
+  "real_model_verified": false,
+  "production_integrated": false,
+  "L3_hit_rate_improvement_measured": false
+}

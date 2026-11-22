@@ -1,0 +1,345 @@
+{
+  "state": "READY_FOR_MEMBER_VALIDATION_READ_ONLY_HANDOFF_NO_RUNTIME_EXECUTED",
+  "direction": "Per coordinator steering: diagnose actual 900-02 baseline first. No product optimization/parameter search/400ms adoption proposed in this round. Only member-validation executes Go/services/HTTP/load; old chats/workspaces stay stopped and immutable.",
+  "baseline": {
+    "source": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source",
+    "source_zip_sha256": "724d72ab934febe7a2ec2c73d1b0faf4f4082e240cfc1c156cd663454f997985",
+    "public_qualified_gateway": {
+      "path": "workspace/routecache-parallel-20261113\\e2e\\versions\\joint-public-w1r2-20261114-02\\bin\\gateway.exe",
+      "expected_sha256": "9e0eafd2d05f7e123b0a7506833bd56cc682d389a97722ce72bb2d9b25196b6b",
+      "qualification": "W1R2 public10/10 SDK13/13 only; verify current bytes and runtime config. Not a 400ms/performance qualification."
+    },
+    "historical_comparison": {
+      "binary_sha256": "d05564b1e59aecfb18ee092b2a735d7c5897767816e6ca5d6efeb563a885e996",
+      "scope": "Historical timing recomputation cannot transfer to 900-02",
+      "identity_file": "workspace/l3-lifecycle-goal-20261113-01\\sync-budget-candidate-20261114-01\\evidence\\HISTORICAL-EXECUTION-IDENTITY.json"
+    },
+    "configuration_entry": {
+      "historical_G_R0": "workspace/routecache-origin-routing-goal-20261113-01\\runs\\routing-v12-cap16-screen-02\\01-G-R0\\gateway\\instance\\config.json",
+      "G0_control": "workspace/l3-lifecycle-goal-20261113-01\\sync-budget-candidate-20261114-01\\controller\\configs\\CONTROL.json",
+      "G0_control_expected_sha256": "cdbf0f01bc3f9c09677c743b61f8c041dccab14d111d8c72e0397d37798f520f",
+      "note": "Read frozen config as evidence; materialize only in validation-owned new directory. Public regression configuration and wire functional loopback configuration do not establish physical-bank performance config admission."
+    },
+    "dependencies_from_wire_cfg_diff": {
+      "embedding": "http://127.0.0.1:28181/v1/embeddings",
+      "reranker": "http://127.0.0.1:28182/rerank",
+      "judge": "http://127.0.0.1:29115/judge",
+      "qdrant": "http://127.0.0.1:28333",
+      "collection": "opt_n11000_v4_hnsw32",
+      "origin_ports": [
+        29111,
+        29112,
+        29113,
+        29114
+      ],
+      "note": "Addresses are historical configuration facts, not proof services exist/are ready/owned now. Recheck configuration and dependencies under validation's granted scope."
+    },
+    "frozen_cache": {
+      "sync_budget_ms": 1000,
+      "query_budget_ms": 1000,
+      "execution_core": "staged",
+      "overlap_upstream": true,
+      "max_concurrent_queries": 8,
+      "acquire_timeout_ms": 25,
+      "ttl_seconds": 2592000,
+      "eviction_enabled": false,
+      "query_memo_enabled": false,
+      "score_threshold": 0.7,
+      "margin_threshold": 0.06
+    },
+    "frozen_invariants": [
+      "No proof/score/margin changes",
+      "Keep Memo OFF: frozen48K complete keys have no repeats",
+      "No future-answer prefill, pool reorder or modified delays/units",
+      "Preserve cancellation, Reset/version/7scope fences and complete replay",
+      "Keep diagnostics/phase/observer settings unchanged for baseline comparability; separate any diagnostic instrumentation comparison"
+    ]
+  },
+  "critical_observations": [
+    {
+      "priority": 1,
+      "name": "All-request first nonempty content TTFT tail",
+      "group_by": [
+        "arm",
+        "cohort",
+        "cache_status",
+        "cache_layer",
+        "semantic_reason",
+        "sequence<32 versus >=32",
+        "actual body_origin_node"
+      ],
+      "preserve": [
+        "raw profile_export.jsonl and profile_export_raw.jsonl",
+        "request_id joins with labels/accesslog/backend stages",
+        "linear P99 fixed valid denominator",
+        "failure/cancel/invalid/missing count separate",
+        "each request beyond same-period .60*D_P99 and .50*D_P99"
+      ],
+      "avoid": "400ms is a diagnostic threshold, not the formal target. Header return, role-only SSE and socket first byte are not contentTTFT."
+    },
+    {
+      "priority": 2,
+      "name": "Equal-request TPOT and effective replay fraction",
+      "preserve": [
+        "receive_tpot_ms",
+        "correct_l3_hit",
+        "correct_cache_hit",
+        "wrong_reuse",
+        "NEW reuse",
+        "complete body and terminal finish",
+        "output units",
+        "origin/server Mock decode wall separately",
+        "actual origin work and discarded speculative work",
+        "RPS/ITL and HTTP/SSE errors"
+      ],
+      "formula": "h=proven complete zero-TPOT replay / all valid business requests; r=remaining equally weighted mean TPOT / same-period D TPOT; (1-h)*r <=.70 (.60 stretch). Only independently proven replay may become0; missing origin TPOT remains invalid/unknown.",
+      "historical_h": 0.34417398244213887,
+      "historical_repeat_hit_fraction": 0.688622754491018,
+      "historical_r_required_for_30pct": 1.0673562519014297,
+      "historical_r_required_for_40pct": 0.9148767873440826
+    },
+    {
+      "priority": 3,
+      "name": "Lookup wait versus same request already-started origin",
+      "preserve": [
+        "semantic_query_observed",
+        "semantic_query_ms",
+        "semantic_reason",
+        "semantic_busy_skip",
+        "semantic_timeout",
+        "semantic_failure_open",
+        "semantic_sync_budget_ms",
+        "semantic_overlap_enabled",
+        "semantic_overlap_do_calls",
+        "semantic_overlap_attempt_backend_id",
+        "semantic_overlap_lookup_start_elapsed_ns",
+        "semantic_overlap_lookup_done_elapsed_ns",
+        "semantic_overlap_do_start_elapsed_ns",
+        "semantic_overlap_do_return_elapsed_ns",
+        "semantic_overlap_cancel_requested_elapsed_ns",
+        "semantic_overlap_response_close_elapsed_ns",
+        "semantic_overlap_work_released_elapsed_ns",
+        "semantic_overlap_returned_status",
+        "semantic_overlap_do_error",
+        "request_execution_selected_outcome",
+        "request_execution_lookup_abandoned",
+        "request_execution_cleanup_*"
+      ],
+      "causality": "Compare only timestamps with same request_id and handler monotonic origin. Do return means headers, not body. Missing event remains absent, never0; remote_end/canceled_output_units remain null absent independent backend proof."
+    },
+    {
+      "priority": 4,
+      "name": "REPEAT safe misses and lifecycle attribution",
+      "preserve": [
+        "per-reason/cohort/count partition",
+        "stage2 admission skip versus query timeout versus reuse_unproved",
+        "actual lifecycle snapshots before/after if available from authorized existing capture",
+        "ready/groups/points/confirmed_hits/write_rejected/maintenance_busy/errors",
+        "expired_groups/deleted_groups delta and cycle timestamps",
+        "vector/embedding/rerank actual RPC counts by lookup/background"
+      ],
+      "limit": "Final MISS/reuse_unproved does not prove absent anchor, expiry, eviction or a particular verifier failure. Diagnostic OFF lacks internal stages; preserve UNKNOWN rather than rerun private bank or enabling diagnostics inside timed baseline."
+    },
+    {
+      "priority": 5,
+      "name": "Errors and termination ownership",
+      "preserve": [
+        "HTTP status/error/cancelled",
+        "SSE invalid packets/role errors/DONE/finish/body identity",
+        "wrong/NEW reuse",
+        "499 classification",
+        "actual process exit codes/forced flags",
+        "semantic_shutdown_drained worker_joined active0 pending0",
+        "actual ownedJob0, thread/port cleanup and finalizer return"
+      ],
+      "stop": "Wrong reuse, identity/leak/truncation, unexpected HTTP/SSE errors, forced cleanup or unjoined work fail qualification; retain failed attempts and first causal evidence."
+    }
+  ],
+  "existing_fixture": {
+    "root": "workspace/l3-lifecycle-goal-20261113-01\\sync400-wire-functional-20261114-01",
+    "request_id": "Sync400WireGate-90002-01",
+    "entry": [
+      "local-input/python.exe",
+      "-X",
+      "utf8",
+      "-I",
+      "-B",
+      "workspace/l3-lifecycle-goal-20261113-01\\sync400-wire-functional-20261114-01\\wire_fixture.py",
+      "run",
+      "--binding",
+      "<ACTUAL_NEW_OWNED_RUNTIME_BINDING>",
+      "--binding-sha256",
+      "<ACTUAL_BINDING_SHA256>"
+    ],
+    "env": {
+      "RC_SYNC400_BINDING_SHA256": "<same actual binding SHA>",
+      "MAAS_GATEWAY_ENABLE_TEST_CACHE_FIXTURE": "1",
+      "MAAS_GATEWAY_ENABLE_L3_DIAGNOSTICS": "0",
+      "GOMAXPROCS": "2",
+      "HF_HUB_OFFLINE": "1",
+      "NO_PROXY": "127.0.0.1,localhost,::1"
+    },
+    "configs": {
+      "CONTROL": {
+        "path": "workspace/l3-lifecycle-goal-20261113-01\\sync400-wire-functional-20261114-01\\configs\\CONTROL.json",
+        "expected_sha256": "ae0ea3a237724b5004723535468140eb240e41edb2df5eac00d7f6f3b21c6e80"
+      },
+      "EXPERIMENT": {
+        "path": "workspace/l3-lifecycle-goal-20261113-01\\sync400-wire-functional-20261114-01\\configs\\EXPERIMENT.json",
+        "expected_sha256": "af1a39b747fdf4678048b4abbb4b2ee61eb793943672d2f96504f634879168d7"
+      }
+    },
+    "single_arm_difference": "/cache/l3/sync_budget_ms =1000 versus400; candidate preserved only as existing fixture, not adopted or selected for optimization",
+    "cases": [
+      [
+        "fast_paraphrase",
+        "HIT/HIT; actual complete L3 replay and enforce verifier HTTP"
+      ],
+      [
+        "late422",
+        "CONTROL HIT / EXPERIMENT timeout-MISS; same Do origin complete body and late-result fence"
+      ],
+      [
+        "late427",
+        "CONTROL HIT / EXPERIMENT timeout-MISS; same Do origin complete body and late-result fence"
+      ],
+      [
+        "changed_scenario_same_seed_answer",
+        "MISS/MISS via actual guard, not incidental timeout"
+      ],
+      [
+        "tenant_scope",
+        "MISS/MISS via authenticated scope exclusion"
+      ],
+      [
+        "body600_miss",
+        "MISS/MISS; first content>=600ms; headers ready does not guarantee400ms content"
+      ],
+      [
+        "reset_pending",
+        "MISS/MISS after real pending Reset; release stale anchor afterwards, reject stale reuse"
+      ],
+      [
+        "client_cancel_pending",
+        "real downstream cancel499, lookup joined; do not count as successful delivery"
+      ]
+    ],
+    "counts": {
+      "leaves": 16,
+      "business_attempts": 26,
+      "complete_successes": 24,
+      "intentional_cancellations": 2,
+      "extra_exact_replays": 10,
+      "seeds": 16,
+      "resets": 2
+    },
+    "limits": {
+      "wall_seconds": 420,
+      "work_seconds": 360,
+      "return_reserve_seconds": 60,
+      "per_leaf_seconds": 20,
+      "shutdown_seconds": 8,
+      "cores": 2,
+      "private_commit_mib": 3072,
+      "sampled_tree_rss_mib": 3072,
+      "disk_mib": 512,
+      "log_mib": 32,
+      "ports": [
+        48990,
+        48991
+      ]
+    },
+    "controlled_dependencies": "Same Python process supplies embedding3D/rerank score4/judge equivalent/Qdrant anchors from actual StoreSemantic profile PUT; same physical loopback dependency maps8 logical endpoints, not4 frozen Mock performance backends. Fresh gateway/bank per leaf.",
+    "execution_caveat": "Legacy driver requires immutable grant/outer claim/request+support manifests, actual direct parent HANDLE PID/FILETIME, ownedJob and externally pinned runtime-binding SHA. Existing W1R2 ticket is consumed. Do not relaunch legacy runner/chats or reuse ticket. Coordinator/member-validation must inspect and integrate a new-owned compatible runner/binding if this later functional window is selected. No gateway launch attempted here.",
+    "qualification": "Functional only; late422/427 are controlled vector hold durations, not precise historical L3 totals. Driver PASS remains pending outer normal return; no native40/30/real Qdrant or model performance claim.",
+    "references": [
+      {
+        "file": "workspace/l3-lifecycle-goal-20261113-01\\sync400-wire-functional-20261114-01\\README.md",
+        "section": "与既有W2 runner的精确接口"
+      },
+      {
+        "file": "workspace/l3-lifecycle-goal-20261113-01\\sync400-wire-functional-20261114-01\\REQUEST.json",
+        "fields": [
+          "entry",
+          "pending_gates",
+          "limits",
+          "final_success"
+        ]
+      },
+      {
+        "file": "workspace/l3-lifecycle-goal-20261113-01\\sync400-wire-functional-20261114-01\\CASES.json",
+        "fields": [
+          "cases[].id",
+          "cases[].expected"
+        ]
+      }
+    ]
+  },
+  "interface_references": [
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\docs\\interfaces\\cache.md",
+      "lines": [
+        37,
+        94,
+        96,
+        98,
+        100,
+        104,
+        478,
+        529
+      ],
+      "fields": [
+        "SyncBudget",
+        "SemanticInput.DeliveryContext",
+        "SemanticStats.Lifecycle",
+        "SemanticStats.RPC",
+        "LookupSemantic",
+        "Progress.Stage1"
+      ]
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\docs\\interfaces\\api.md",
+      "lines": [
+        5,
+        109,
+        119,
+        121,
+        338,
+        351
+      ],
+      "fields": [
+        "staged overlap semantics",
+        "semantic_overlap_*",
+        "first nonempty content"
+      ]
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\cache\\semantic.go",
+      "lines": [
+        1475,
+        2272
+      ],
+      "fields": [
+        "bindSyncBudget",
+        "Reason=timeout"
+      ],
+      "scope": "M8 own-module local check only"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\docs\\interfaces\\config.md",
+      "lines": [
+        37,
+        47,
+        90
+      ],
+      "fields": [
+        "publication_wait",
+        "query_memo",
+        "sync_budget_ms"
+      ]
+    }
+  ],
+  "next_action": "member-validation reads this file and executes only coordinator-authorized baseline diagnostic. Cache member waits for actual measurements, does not start runtime, modify product, search parameters or message other chats.",
+  "changed_product_files": [],
+  "runtime_executions": 0
+}

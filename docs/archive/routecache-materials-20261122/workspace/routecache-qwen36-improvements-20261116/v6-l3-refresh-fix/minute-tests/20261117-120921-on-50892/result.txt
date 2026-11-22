@@ -1,0 +1,26 @@
+本地 60 秒、C32 模拟短测：协议/依赖/收尾检查通过
+
+本报告不是实机性能验收，Mock 协议完整性不代表模型答案准确率。
+竞速：tail-race-on；共享模型槽 16，向量槽 32，完整查询票据 64。
+依赖负载：embedding 40ms/并行4，向量空结果查询600ms；Stage1关闭，每请求不同seed，后台画像写回保持开启。
+相同配置的 on/off 若分别执行，属于顺序运行观察，不能当作同时配对样本。
+
+请求 1375，协议成功 1375，失败 0；请求记录与终态日志计数一致：True。
+可逐条关联：True；未取得响应ID 0，未关联终态日志 0。
+窗口内完成吞吐 22.38 请求/秒；停止发压后请求排空 1.49 秒。
+成功请求 TTFT：P50 1246.80ms，P95 1492.93ms，P99 1535.06ms，最大 1606.32ms。
+全尝试 TTFT（含 0 条删失观测）P99保守下界 1535.06ms；端到端P99 1738.44ms。
+
+竞速启动 624，实际提前选择上游并放弃L3 448；Do同时在途峰值 4。
+分发原因：{"reserved": 624, "lookup_complete": 751}。
+等待竞速名额 1371 次；有耗时记录 1371 次，等待P99 1096.77ms，最大 1168.79ms。
+L3原因：{"execution_upstream_selected": 448, "no_candidates": 927}。
+Stage2 1375，向量RPC尝试 1365，模拟服务收到query 1365；每Stage2查询RPC 0.99。
+后台画像实际写入 144，队列丢弃 783；熔断跳过 0，依赖错误 0。
+连接提前关闭 448，其中可能含正常竞速取消，不能独立当作失败。
+最慢成功请求L3耗时 1419.00ms；详细分段见 slowest-access.json。
+
+协议检查：True；L3依赖检查：True；资源检查：True。
+资源详情：{"instances_idle": true, "observed_dependency_slots_idle": true, "computation_flights_waiters_idle": true, "exact_flights": 0, "observed_race_do_peak": 4, "observed_race_do_active_at_end": 0, "race_intervals_missing": 0, "owned_processes_exited": true, "dependency_active_at_stop": 0, "post_window_stable_idle": true, "gateway_hash_unchanged": true, "race_note": "Do intervals are observable upstream work, not a direct internal global-permit gauge."}。
+记录包含实际网关/Mock二进制SHA、完整配置、执行脚本、原始逐请求、日志与源码哈希清单。
+工作区源码清单本身不证明二进制构建来源；如提供构建清单，原文另行保存在 build-manifest.supplied.json。

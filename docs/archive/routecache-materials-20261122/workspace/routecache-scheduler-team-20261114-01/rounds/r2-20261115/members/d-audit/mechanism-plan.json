@@ -1,0 +1,78 @@
+{
+  "schema": "R2-Q-timing-mechanism-plan/v1",
+  "status": "PROPOSED_FOR_CONTROLLER_REVIEW_NOT_EXECUTION_AUTHORITY",
+  "controller_thread": "01a1d907-b2b5-7e43-8cdc-d985b0695553",
+  "round": "R2-20261115",
+  "purpose": "Qualify existing decode+prefill feedback-metadata switch group, provenance/units and actual cost/serviceCurve availability; no single-flag causality, performance comparison or C128 acceptance",
+  "unique_executor": "UNKNOWN_PENDING_CONTROLLER_NEW_TICKET",
+  "binary_pins": {
+    "gateway.exe": "9e0eafd2d05f7e123b0a7506833bd56cc682d389a97722ce72bb2d9b25196b6b",
+    "mock-backend.exe": "28ea7e8989df5a69216199d68466ab87065b913eb5fc9ffb084a9d7ed676681a"
+  },
+  "config": {"shared_both_arms": "mechanism-config.json", "diagnostic_diff_from_original_M7": "mechanism-config-diff.json", "rules": "Copy original report configs/M7.json; only logging.level=info, logging.access_log=true and routing.log_decisions=true in both arms. cache/prefix OFF, metrics/rate/retry/queue and M7 weights unchanged. No L3 dependencies or new fields."},
+  "arms": [
+    {"id": "Q_TIMING_OFF", "order": 1, "mock_extra_argv": [], "expected_wire": "No mock_diagnostic; target availability remains an observed fact, not assumed zero"},
+    {"id": "Q_TIMING_ON", "order": 2, "mock_extra_argv": ["-diagnostic-timings", "-stage-timing-header"], "expected_wire": "Final usage may carry measured mock_decode_v1 and response X-Mock-Stage-Timing may carry measured queue/prefill. Validate actual fields/source/units/counts; do not assume consumer acceptance"}
+  ],
+  "only_between_arm_treatment": "All four legacy Mock processes receive existing [-diagnostic-timings,-stage-timing-header] only in ON; OFF has neither. This is a feedback-metadata group functional qualification. Same shared gateway configuration, diagnostics, binaries, profile/CPU strategy, request ledger and deadlines.",
+  "requests": {
+    "input": "../../inputs/inputs.jsonl",
+    "input_sha256": "529a6e5ee9ad83886698c887e3a872b29c0c065d32d0dd97017002686e3d8e7d",
+    "labels": "../../inputs/labels.jsonl",
+    "labels_sha256": "1e091a82a39ed3baf5e11b29d215db40c10d7bc6537353dab4fd2023d93a6a08",
+    "sequence": "Exactly original frozen prefix sequence0..31/session IDs, reconstruct original request messages/model/temperature0/max_tokens128/streamtrue without changing prompt",
+    "per_arm_planned": 32,
+    "per_arm_max_dispatched": 32,
+    "maximum_concurrency": 8,
+    "output_work_units": 128,
+    "HTTP_timeout_seconds": 30,
+    "endpoint": "POST /v1/chat/completions",
+    "hidden_warmup": 0,
+    "semantic_primes": 0,
+    "qualification_only_deviation": "Fixed prefix32/C8 and no primes are explicitly a mechanism fixture, never a substitute for original C128/60s/four-prime benchmark",
+    "scheduling": "Ordered atomic ID allocation to at most8 workers; no retry, replacement input, repeated loop or extra business probe. Every planned/dispatched/not-dispatched/failed/canceled/finished ID recorded.",
+    "auth": "Same configured business key from executor environment; never log Authorization or secret values"
+  },
+  "backend_argv_template": ["-addr", "127.0.0.1:{19401+i}", "-node-id", "mock-{i+1}", "-model-name", "Qwen3.8-27B", "-base-latency-ms", "120 for i0/1 else260", "-tpot-ms", "8 for i0/1 else14", "-tokens-min", "128", "-tokens-max", "128", "-queue-threshold", "16", "-queue-slope-ms", "40", "-max-queue-delay-ms", "1500", "-max-inflight", "200", "-prefix-cache-capacity", "0", "-rng-seed", "20261114+i", "-deterministic-request-seed"],
+  "gateway_argv_template": ["-config", "frozen shared mechanism-config.json", "-routing", "dynamic", "-semantic-shutdown-drain", "8s"],
+  "environment": {"GOMAXPROCS": "4", "CPU_policy": "Original shared host policy, no affinity/priority/core-count retuning between arms", "fresh_processes": "Five new owned processes per arm; terminate and verify OFF before cold-starting ON", "no_L3": true, "no_AIPerf": "HTTP fixture only; cannot claim native benchmark RPS or P50/P99 benefit"},
+  "bounds": {
+    "global_hard_wall_seconds": 180,
+    "global_stop_new_business_by_seconds": 150,
+    "reserved_cleanup_seconds": 30,
+    "per_arm_dispatch_budget_seconds": 45,
+    "per_arm_completion_drain_seconds_max": 30,
+    "budget_rule": "All stage budgets clipped by global monotonic remaining time. No business starts when fewer than30s remain; finite drain then close original connections and account unfinished IDs. Failure or incomplete32 requests in either arm means qualification incomplete, never sample deletion.",
+    "admin_HTTP_max_per_arm": 35,
+    "admin_HTTP_breakdown": {"health": "At most5 probes for each of4Mock /health and1gateway /healthz =25", "gateway_debug_instances": "Exactly before/after =2", "mock_admin_status": "Four before and four after =8"},
+    "admin_rule": "All administrative attempts and failures counted separately; no extra warmup chat requests, pprof, polling or load. No health endpoint is an inference request."
+  },
+  "preflight": [
+    "New active sole-controller R2 ticket names unique executor, plan/config/binary/input hashes, bounds and output root; handoff alone is not authorization",
+    "Verify binary and config/input hashes, available owned output directory, same GOMAX4 and CPU policy",
+    "Read-only port availability checks for19401-19404 and19490 before any launch. If occupied, abort without connecting to/terminating unknown service; do not silently remap",
+    "Run pinned gateway -config <shared-config> -check-config as a recorded owned child; no ignored failure",
+    "Start owned Mock4/gateway and bounded health probes; no L3/Qdrant/embedding/reranker or other team processes"
+  ],
+  "artifacts_per_arm": ["frozen config/argv/env public allowlist and binary hashes", "owned process handles/PID creation identity/exit receipt", "before/after debug instances and Mock status", "all32 planned identity ledger", "raw request parameter hashes and full SSE event bytes with local monotonic timestamps", "HTTP status/actual response X-Request-Id and proposed client ID separately", "complete gateway access/decision logs and actual-RID joined mock_request_stages", "per-request target source/unit/contract/valid/count table", "administrative HTTP journal", "errors, stop/DONE/usage counts, one-Do/origin proof", "finite drain/join/Close and owned process/port cleanup receipts"],
+  "checks": [
+    "All business IDs at most one Do and exactly one joinable actual origin stage for successful origin requests; no cache HIT/MERGED or hidden retry. Client proposed ID is not substituted for actual gateway/mock RID",
+    "Validate question-fragment/vocabulary output lineage and usage128, unambiguous stop and DONE; SSE content event count is separate from work-unit count",
+    "ON wire: contractmock_decode_v1, generation_completetrue, measured finite positive decode_wall_ms, output_work_units128 equal usage, unitmock_output_work_unit. Join stage timing from same backend and request; reject missing/conflicting/noncompleted facts",
+    "Target D=backend decode_wall_ms/actualN; log source response.mock_diagnostic.decode_wall_ms and ms/mock_output_work_unit. First/last visible interval or block instant is never substituted",
+    "Record raw X-Mock-Stage-Timing and actual backend stage queue/prefill interval with provenance. Separately classify measured prefill/queue fields and whether their consumer/count basis is supported; missing OFF header is UNKNOWN, not zero. Do not turn this two-flag qualification into single-flag causal attribution",
+    "Report sample parsed/submitted/accepted and serviceCurve training/registry signal availability separately; a valid wire does not guarantee a trained cell or usable scoring input",
+    "For each cost/serviceCurve field classify value/source/unit/valid/sample_count/weight and whether it actually participates in scoring. Zero weight is not missing data; a delivery-block proxy is not backend unit TPOT",
+    "Preserve OFF missing/unsupported facts as UNKNOWN. Do not modify weights, counts, minimum samples or curve to force every field ready. Zero redirection is acceptable",
+    "Post arm: all requests accounted, no active real work/owned stream/query, debug/status and process closure checked before next cold arm"
+  ],
+  "cleanup": {
+    "ownership": "Only original created Popen/OS handles and recorded creation identity; never taskkill by arbitrary PID/name/port or kill an occupied foreign service",
+    "normal": "Stop new fixture dispatch, drain bounded owned HTTP, close original connections, graceful owned shutdown, wait and record exit",
+    "fallback": "If graceful shutdown fails within reserved budget, recheck original handle identity and terminate only that owned handle; mark non-graceful and descendant/port uncertainty explicitly. Never claim safe/graceful on force/missing witness",
+    "failure": "Retain runtime/artifacts and report failed cleanup rather than broad-kill or deleting unknown data"
+  },
+  "verdicts": ["QUALIFIED_TIMING_LINEAGE_ONLY", "INCOMPLETE_OR_INVALID_TIMING_LINEAGE", "UNKNOWN_COST_OR_CELL_SUPPORT"],
+  "forbidden_claims": ["C128 score", "P50/P99 improvement", "30 percent target achieved", "single-flag causal attribution", "real GPU/model token performance", "backend work savings from local Close only"],
+  "execution": "NOT_RUN_NO_NEW_CONTROLLER_TICKET"
+}

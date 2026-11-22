@@ -1,0 +1,52 @@
+{
+  "name": "CPU_C128_FULL_ABBA_W2_B_disjoint",
+  "concurrency": 128,
+  "scenario": "FULL_CACHE",
+  "arm": "B",
+  "mode": "dynamic",
+  "semantic": true,
+  "full": true,
+  "candidate": true,
+  "reference": "CPU_C128_FULL_ABBA_W1_A_shared",
+  "sequence_global": 2,
+  "phase": "cpu-affinity-diagnostic",
+  "module": "M14_CPU",
+  "block": "ABBA",
+  "block_index": 1,
+  "order": 2,
+  "pair_id": "CPU_C128_FULL_P1",
+  "scene_pair_index": 1,
+  "title": "C128 FULL CPU disjoint; 16 threads/16 slots; descriptive only",
+  "setting": "t16_s16",
+  "cpu_threads": 16,
+  "parallel_slots": 16,
+  "context_tokens_per_slot": 256,
+  "feature": null,
+  "semantic_flags": {
+    "canonical_rerank_order": false,
+    "coalesce_profiles": false
+  },
+  "cpu_affinity_profile": "disjoint",
+  "affinity_plan_sha256": "b32f04736d9afb336c6f548222432ff484c1369a4a5f5035ef41341f327bcfdb",
+  "affinity_tool_sha256": "244f36c3ca8d4a8b4c1b30b24d74b25da9d12f6193a3bba5df5b6e5daeabeb0d",
+  "state": "failed",
+  "started_unix": 1794744537.7163312,
+  "timings": {
+    "teardown_seconds": 0.8913200999995752,
+    "total_seconds": 2.0267837999999756
+  },
+  "error": "Traceback (most recent call last):\n  File \"workspace/routecache-rigorous-vector16-20261115-01\\run.py\", line 166, in execute\n    fast=i<2\n    \n  File \"workspace/routecache-rigorous-vector16-20261115-01\\run.py\", line 114, in dependencies\n    request(19433,'/collections/module_ablation_c128_v1',dict(vectors=dict(size=512,distance='Cosine'),\n      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-target4030-implementation-20261115-01\\perf\\screen_v2.py\", line 269, in start_with_owned_hook\n    owned_start_hook(process, role, arm)\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-target4030-implementation-20261115-01\\perf\\prepare_cpu_affinity.py\", line 152, in owned_start\n    hooks[arm.arm[\"cpu_affinity_profile\"]](process, role, arm)\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-target4030-implementation-20261115-01\\perf\\affinity_tools\\affinity.py\", line 388, in hook\n    authorization = capture_owned_popen(process, arm.processes, api, role)\n  File \"workspace/routecache-target4030-implementation-20261115-01\\perf\\affinity_tools\\affinity.py\", line 296, in capture_owned_popen\n    with api.opened(pid) as handle:\n         ~~~~~~~~~~^^^^^\n  File \"local-input/contextlib.py\", line 141, in __enter__\n    return next(self.gen)\n  File \"workspace/routecache-target4030-implementation-20261115-01\\perf\\affinity_tools\\affinity.py\", line 205, in opened\n    self.fail(\"OpenProcess\")\n    ~~~~~~~~~^^^^^^^^^^^^^^^\n  File \"workspace/routecache-target4030-implementation-20261115-01\\perf\\affinity_tools\\affinity.py\", line 197, in fail\n    raise AffinityError(f\"{operation} failed; Win32 error={ctypes.get_last_error()}\")\naffinity_tools.affinity.AffinityError: OpenProcess failed; Win32 error=5\n",
+  "finished_unix": 1794744539.743517,
+  "ports_free": [
+    19401,
+    19402,
+    19403,
+    19404,
+    19490,
+    19491,
+    19433,
+    19434,
+    19481,
+    19482
+  ]
+}

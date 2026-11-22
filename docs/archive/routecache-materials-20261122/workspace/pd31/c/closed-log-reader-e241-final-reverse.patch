@@ -1,0 +1,164 @@
+--- audit_native_sources.py.closed-log-final
++++ audit_native_sources.py.e241
+@@ -5,7 +5,6 @@
+ import io
+ import json
+ import math
+-import stat
+ from collections import Counter
+ from pathlib import Path
+
+@@ -78,135 +77,6 @@
+                 choices=[dict(index=0, message=dict(role="assistant", content=parsed["content"]), finish_reason=parsed["finish_reason"])], usage=parsed["usage"])
+
+
+-def decode_closed_gateway_log(encoded, row, shutdown, limit):
+-    require(type(limit) is int and limit > 0, "closed log decoded bound missing")
+-    for key in ("raw_bytes", "decoded_bytes", "gzip_bytes"):
+-        require(type(row.get(key)) is int and row[key] >= 0, "closed log byte count type")
+-    require(row["raw_bytes"] == row["decoded_bytes"] <= limit, "closed log decoded size exceeds bound")
+-    require(len(encoded) == row["gzip_bytes"] and digest(encoded) == row["gzip_sha256"], "closed log encoded bytes/hash mismatch")
+-    require(encoded[:3] == b"\x1f\x8b\x08" and len(encoded) >= 10 and not encoded[3] & 8
+-            and int.from_bytes(encoded[4:8], "little") == 0, "closed log gzip header policy differs")
+-    with gzip.GzipFile(fileobj=io.BytesIO(encoded)) as stream:
+-        decoded = stream.read(row["raw_bytes"] + 1)
+-        require(stream.read(1) == b"", "closed log gzip EOF missing")
+-    require(len(decoded) == row["raw_bytes"] and digest(decoded) == row["raw_sha256"] == row["decoded_sha256"], "closed log decoded original bytes/hash mismatch")
+-    require(row.get("decode_crc_eof") is True and row.get("source_stable") is True
+-            and row.get("raw_removed") is True and row.get("parent_write_handles_closed") is True,
+-            "closed log receipt incomplete")
+-    require(shutdown.get("valid") is True and shutdown.get("log_bytes") == len(decoded)
+-            and shutdown.get("log_sha256") == digest(decoded), "closed log differs from original shutdown log")
+-    logged = [json.loads(line) for line in decoded.splitlines() if line.startswith(b"{")
+-              and (b"semantic_shutdown_drained" in line or b"semantic_shutdown_failed" in line)]
+-    acks = [item for item in logged if item.get("msg") in ("semantic_shutdown_drained", "semantic_shutdown_failed")]
+-    require(acks == shutdown.get("rows") and len(acks) == 1 and acks[0].get("msg") == "semantic_shutdown_drained", "closed log actual shutdown ack differs")
+-    ack = acks[0]
+-    require(all(ack.get(k) is True for k in ("http_drained", "worker_joined", "fanout_cleanup_after_http"))
+-            and ack.get("forced_cancel") is False, "closed log actual shutdown did not drain")
+-    require(all(type(ack.get(k)) is int and ack[k] >= 0 for k in ("queued_tasks_at_request", "active_work_at_request", "pending_semantic_tasks", "active_work_after_join", "drain_budget_ms"))
+-            and ack["active_work_after_join"] == 0 and ack["drain_budget_ms"] == 8000, "closed log actual shutdown counts invalid")
+-    elapsed = ack.get("elapsed_ms")
+-    require(type(elapsed) in (int, float) and math.isfinite(elapsed) and 0 <= elapsed <= 8000, "closed log actual shutdown budget invalid")
+-    return decoded
+-
+-
+-def closed_gateway_log_manifest(plan, close):
+-    cap = 25165824
+-    require(type(plan.get("gzip_closed_gateway_logs", False)) is bool and plan.get("gzip_closed_gateway_logs") is True, "closed log compression not registered")
+-    require(type(plan.get("closed_gateway_log_gzip_limit_bytes")) is int and plan["closed_gateway_log_gzip_limit_bytes"] == cap, "closed log encoded cap differs")
+-    receipt = close["gateway_log_gzip"]
+-    require(receipt.get("schema") == "perf_day_closed_gateway_logs_gzip_v1" and receipt.get("enabled") is True
+-            and receipt.get("state") == "complete" and receipt.get("closed") is True, "closed log representation not complete")
+-    require(receipt.get("all_original_instances_exited") is True and close.get("all_original_instances_exited") is True
+-            and receipt.get("parent_write_handles_closed") is True, "closed log writers not confirmed exited/closed")
+-    require(type(receipt.get("encoded_cap_bytes")) is int and receipt["encoded_cap_bytes"] == cap
+-            and type(receipt.get("encoded_bytes")) is int and 0 <= receipt["encoded_bytes"] <= cap, "closed log total encoded bound invalid")
+-    require(all(type(receipt.get(k)) is int and receipt[k] >= 0 for k in ("cpu_ns", "wall_ns")), "closed log cost missing")
+-    actor = receipt["parent_actor"]
+-    require(all(type(actor.get(k)) is int and actor[k] > 0 for k in ("pid", "creation_filetime"))
+-            and actor["pid"] == close["native_capture"]["original_capture_pid"], "closed log parent actor differs")
+-    rows = receipt["files"]
+-    labels = set(close["gateway_access_logs"])
+-    require(isinstance(rows, list) and rows and len(rows) == len(labels)
+-            and {row["label"] for row in rows} == labels, "closed log file labels not conserved")
+-    proofs = {}
+-    require(all(type(proc.get("returncode")) is int for proc in close["processes"]), "closed log original service remains alive")
+-    for row in rows:
+-        label = row["label"]
+-        require(label in ("gateway-helper", "gateway-business"), "unexpected closed log writer")
+-        original = row["original_instance"]
+-        matches = [proc for proc in close["processes"] if proc["label"] == label and proc.get("identity") == original]
+-        require(len(matches) == 1 and type(matches[0].get("returncode")) is int and matches[0]["returncode"] == 0
+-                and type(row.get("original_exit_code")) is int and row["original_exit_code"] == 0
+-                and all(type(original.get(k)) is int and original[k] > 0 for k in ("pid", "creation_filetime")), "closed log original writer identity/exit differs")
+-        matches = [proof for proof in close["semantic_shutdown_proofs"] if proof["label"] == label and proof.get("original_instance") == original]
+-        require(len(matches) == 1 and type(matches[0].get("returncode")) is int and matches[0]["returncode"] == 0, "closed log original shutdown proof missing")
+-        proofs[label] = matches[0]
+-        require(Path(row["raw_path"]) == Path(matches[0]["log_path"])
+-                and Path(row["gzip_path"]) == Path(close["gateway_access_logs"][label])
+-                and Path(row["gzip_path"]) == Path(row["raw_path"] + ".gz"), "closed log path binding differs")
+-        require(type(row.get("gzip_bytes")) is int and row["gzip_bytes"] >= 0, "closed log encoded file size invalid")
+-    require(sum(row["gzip_bytes"] for row in rows) == receipt["encoded_bytes"], "closed log encoded total not conserved")
+-    return receipt, proofs
+-
+-
+-def owned_gateway_log_stat(root, path):
+-    root, path = Path(root).absolute(), Path(path)
+-    require(path.is_absolute() and ".." not in path.parts and path.is_relative_to(root), "closed log path escaped run")
+-    original, current = path.lstat(), path
+-    require(stat.S_ISREG(original.st_mode) and original.st_nlink == 1, "closed log not ordinary single-linked file")
+-    while True:
+-        info = current.lstat()
+-        require(not current.is_symlink() and not getattr(info, "st_file_attributes", 0) & 0x400, "closed log reparse path")
+-        if current != path:
+-            require(stat.S_ISDIR(info.st_mode), "closed log parent not ordinary directory")
+-        if current == current.parent:
+-            break
+-        current = current.parent
+-    return original.st_dev, original.st_ino, original.st_size, original.st_mtime_ns
+-
+-
+-def read_gateway_log(root, plan, close):
+-    enabled = plan.get("gzip_closed_gateway_logs", False)
+-    require(type(enabled) is bool, "closed log flag type invalid")
+-    path = Path(close["gateway_access_logs"]["gateway-business"])
+-    if not enabled:
+-        require(path.suffix != ".gz", "unregistered compressed Gateway log")
+-        raw = path.read_bytes()
+-        return raw, dict(encoding="identity", path=str(path), encoded_bytes=len(raw), decoded_bytes=len(raw), encoded_sha256=digest(raw), decoded_sha256=digest(raw))
+-    receipt, shutdowns = closed_gateway_log_manifest(plan, close)
+-    reference = plan["log_representation_supplement"]
+-    require(digest(Path(reference["path"]).read_bytes()) == reference["sha256"], "closed log supplement hash differs")
+-    actor, parent_seen = receipt["parent_actor"], False
+-    with (Path(root) / "samples.jsonl").open("rb") as samples:
+-        for line in samples:
+-            sample = json.loads(line)
+-            if any(row.get("label") == "runner" and row.get("pid") == actor["pid"] and row.get("creation_filetime") == actor["creation_filetime"] for row in sample.get("resources", {}).get("processes", [])):
+-                parent_seen = True
+-                break
+-    require(parent_seen, "closed log parent creation not in actual run samples")
+-    selected, checked, total = None, [], 0
+-    for row in receipt["files"]:
+-        source = Path(row["gzip_path"])
+-        before = owned_gateway_log_stat(root, source)
+-        require(before[2] == row["gzip_bytes"] <= receipt["encoded_cap_bytes"], "closed log actual encoded size differs")
+-        encoded = source.read_bytes()
+-        decoded = decode_closed_gateway_log(encoded, row, shutdowns[row["label"]], plan["source_limits"]["max_artifact_bytes"])
+-        require(owned_gateway_log_stat(root, source) == before, "closed log representation changed while reading")
+-        try:
+-            Path(row["raw_path"]).lstat()
+-        except FileNotFoundError:
+-            pass
+-        else:
+-            raise ValueError("closed log redundant plain representation still present")
+-        total += len(encoded)
+-        checked.append(dict(label=row["label"], path=str(source), encoded_bytes=len(encoded), encoded_sha256=digest(encoded), decoded_bytes=len(decoded), decoded_sha256=digest(decoded), CRC_EOF_verified=True))
+-        if row["label"] == "gateway-business":
+-            selected = decoded
+-    require(selected is not None and total == receipt["encoded_bytes"] <= receipt["encoded_cap_bytes"], "closed log actual total not conserved")
+-    return selected, dict(encoding="gzip", decoded_sha256=digest(selected), files=checked, encoded_total_bytes=total,
+-                         parent_actor=actor, original_writers_closed=True, producer_cpu_ns=receipt["cpu_ns"], producer_wall_ns=receipt["wall_ns"])
+-
+-
+ def audit(root):
+     root = Path(root)
+     plan = json.loads((root / "frozen-plan.json").read_bytes())
+@@ -215,8 +85,8 @@
+     summary = json.loads((root / "summary.json").read_bytes())
+     close = summary["stack_close"]
+     accesses = {}
+-    log_bytes, log_representation = read_gateway_log(root, plan, close)
+-    for line in log_bytes.splitlines():
++    log_path = Path(close["gateway_access_logs"]["gateway-business"])
++    for line in log_path.read_bytes().splitlines():
+         if not line.startswith(b"{"):
+             continue
+         row = json.loads(line)
+@@ -352,7 +222,7 @@
+         separately_frozen_native_decoded_limit_bytes=native_limit,business_response_limit_bytes=2097152,
+         actual_fresh_connection_validation=connection_check,
+         full_native_submitted_versions=len(versions), actual_vector_readbacks=readback, native_keyword_receipts=indexes,
+-        independently_verified_L3_hits=len(checks), shared_read_proofs=shared_read_proofs, checks=checks, raw_native_sha256=digest(event_path.read_bytes()), raw_gateway_access_sha256=log_representation["decoded_sha256"], gateway_log_representation=log_representation,
++        independently_verified_L3_hits=len(checks), shared_read_proofs=shared_read_proofs, checks=checks, raw_native_sha256=digest(event_path.read_bytes()), raw_gateway_access_sha256=digest(log_path.read_bytes()),
+         boundary="All observed selected native hits checked independently; exact/inflight provenance would require its own evidence. Original eligibility instant and unobserved session remain null/false; native UUIDs are opaque. Replay-created envelope remains separate from source created.", formal_performance_admission=False)

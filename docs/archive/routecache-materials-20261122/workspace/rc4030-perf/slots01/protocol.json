@@ -1,0 +1,85 @@
+{
+  "schema": "target4030-focused-screen-v1",
+  "stage": "slots",
+  "cells": [
+    [
+      32,
+      "ISO_CACHE"
+    ],
+    [
+      128,
+      "FULL_CACHE"
+    ]
+  ],
+  "windows": 6,
+  "window_seconds": 60,
+  "grace_seconds": 120,
+  "prime_per_window": 4,
+  "order": [
+    "C32_ISO_CACHE_t16_s04_S_W1_S",
+    "C128_FULL_CACHE_t16_s04_S_W1_S",
+    "C32_ISO_CACHE_t16_s08_S_W1_S",
+    "C128_FULL_CACHE_t16_s08_S_W1_S",
+    "C32_ISO_CACHE_t16_s16_S_W1_S",
+    "C128_FULL_CACHE_t16_s16_S_W1_S"
+  ],
+  "cache_pairs_per_cell": 0,
+  "screen_order": [
+    [
+      16,
+      4
+    ],
+    [
+      16,
+      8
+    ],
+    [
+      16,
+      16
+    ]
+  ],
+  "mock": {
+    "fast_nodes": 2,
+    "slow_nodes": 2,
+    "fast_base_ms": 120,
+    "slow_base_ms": 260,
+    "fast_tpot_ms": 8,
+    "slow_tpot_ms": 14,
+    "queue_threshold": 16,
+    "queue_slope_ms": 40,
+    "max_queue_delay_ms": 1500,
+    "max_inflight": 200,
+    "prefix_cache_capacity": 0,
+    "deterministic_request_seed": true,
+    "model_name": "Qwen3.8-27B",
+    "tokens_min": 128,
+    "tokens_max": 128,
+    "rng_seeds": [
+      20261114,
+      20261115,
+      20261116,
+      20261117
+    ],
+    "ports": [
+      19401,
+      19402,
+      19403,
+      19404
+    ],
+    "stage_timing_header": false
+  },
+  "input_contract": "original frozen 50% semantic REPEAT/50% NEW; full payloads and output-unit contract unchanged",
+  "safety": {
+    "threshold": 0.92,
+    "margin": 0.08,
+    "query_concurrency": 16,
+    "vector_concurrency": 16,
+    "sync_budget_ms": 100
+  },
+  "measurement": "same raw-wire nearest-rank P99/P95/P55, mean per-request TPOT including replay zeros; origin TPOT separate; native RPS",
+  "inference": "four adjacent pairs use original paired_stats.paired t95 df3; screen S windows are descriptive with no stability inference",
+  "quality": "original complete request/output/source auditor; semantic truth UNKNOWN except independently admitted oracle evidence",
+  "scope": "fixed generation Mock; no real generation-model performance claim; no CPU isolation or route-policy experiment",
+  "activation": "no stage auto-start or automatic winner; flags default OFF; features enable only one flag in B with both cache arms ON",
+  "failure": "stop at first failure, preserve all attempts; no --only/resume/overwrite; explicit new campaign for recovery"
+}

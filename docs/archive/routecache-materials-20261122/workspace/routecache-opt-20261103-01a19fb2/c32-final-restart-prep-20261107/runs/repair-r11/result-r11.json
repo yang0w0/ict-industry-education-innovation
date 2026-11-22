@@ -1,0 +1,133 @@
+{
+  "schema": "routecache-r11-result-v1",
+  "session_nonce": "95374a6d24730ce438f0fdb2ef919d84",
+  "scope_note": "User-approved offline revision/verification/sealing only (option B). No real transfer, RunAs, volume or stress action was started; system execution policies untouched.",
+  "package": {
+    "seal_path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-seal-r11\\runs\\package-seal.json",
+    "seal_sha256": "a6bae2fe289f85486ea8319755b751d0e2aa1d364640c147af20f8d00a0b580e",
+    "members": 2774,
+    "changed_vs_r10": 34,
+    "added_vs_r10": [],
+    "removed_vs_r10": [],
+    "plan_sha256": "d3eb66976e87c68219c0e4c7ba0af853dd7110011483635c0405a4b808664a50",
+    "entry_sha256": "77d74d5a048b4a5151365c43a27d97470a1e4366507e5a419183e6c622c04ae4",
+    "pending_index_sha256": "243ed75f9063cb8f1a3b78d2b6b3905072ec965a415fd42891075ce9a641d8cd",
+    "pending_grant_sha256": "b03ef98d047125d67ea9199e5d2ba0e40858cb1972a04d6d540b6727d147c9f7",
+    "packet_sha256": "76e5aa656d84ff1ef2e81dcc294262d64b76aa0cf115e46806749ac09a4bc31c",
+    "nine_phase_sha256": "4488a2e32fd0520b59c2a7d7d1b809d6635ef21b2ce4552e3eac8c08b58b35f0",
+    "conditional_budget_sha256": "8ae456107357b20ee7dcffded5a67293fbf806fa09e336df573263ce70e82718",
+    "source_diff_sha256": "548edf29ce1e81ac8c8bcf63b8edb1f01067519cc26c839f49eba62eed46b1ed",
+    "tools_digest": "0ace7cb5d34a6a5d5c52423c04976fa42391df4c3823b0a1188045b22190f447"
+  },
+  "issue1_pinned_powershell": {
+    "fix": "windows_backend.py/restricted_launcher.py: powershell_argv() pins the SystemRoot interpreter path, verifies the sealed script identity (INIT_PS1_SHA=a91b5059.../PHASE_ACL_SHA=7463e7c0...), passes exactly one process-scoped -ExecutionPolicy Bypass, and accepts only the per-site allowlisted flags (-RequestFile/-RequestJson); any other switch or NUL value is rejected before launch",
+    "stand_in_tests": "volume/test_volume.py PowershellPinnedInvocation 4/4 PASS: normal call builds the exact pinned argv and runs the echo stand-in (exit 0, STAND_IN_OK) under Bypass; replaced/tampered script and wrong-SHA real script both rejected pre-launch; -Command/-ExecutionPolicy injection and NUL parameter rejected; restricted-launcher ACL command captured with exact pinned argv, -RequestJson payload and timeout 15",
+    "actual_admin_script_success": "PENDING_VERIFICATION (offline suite cannot prove an elevated run)"
+  },
+  "issue2_new_roots_retention": {
+    "execution_root": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-execution-r11-20261108 (free, verified)",
+    "mount_root": "local-input/20261108 (parent local-input/RouteCacheAcceptanceR11 free, verified)",
+    "constraints_updated": [
+      "volume/scope.py MOUNT_ROOT+execution-root check",
+      "volume/bitmap_helper.py exec-root name",
+      "volume/seal_plan.py exec-root",
+      "volume/windows_backend.py verify_authoritative_manifest",
+      "executor/final_review.py backing/mount targets",
+      "executor/build_bindings.py manifest path + authority root",
+      "executor/build_session_review.py required_real_manifest_path",
+      "volume-plan.json 18x2 paths + roots",
+      "restart_authorization new-root require",
+      "restart_entry guard path loop"
+    ],
+    "permission_list": "volume-plan.json tool_sha256 updated for the four invocation-scope tools (scope.py 37987423..., windows_backend.py df06b9d8..., restricted_launcher.py 6a169573..., bitmap_helper.py a755c792...); other 12 helpers unchanged from R10",
+    "r10_retained_and_bound": {
+      "vhd": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-execution-20261107\\disks\\diag01-data.vhd",
+        "bytes": 267387392,
+        "sha256": "278a5affc3cca7d39be9283b72e06ec2912299298e30303a3c30a28aa4a8d9ae",
+        "present": true
+      },
+      "marker": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-seal-r10\\runs\\invocation-36e92178dd61c1e5e6496eb8e6114a57.json",
+        "sha256": "129a149b4dd2759a3705e8a3ce4bc642a1a074c78453040912470419cff5186d",
+        "consumed_retained": true
+      },
+      "mount_anchors_parent": "local-input/20261107 (present, retained)",
+      "failure_evidence": "supervisor result/failure evidence/launch journal/progress journal/stderr all retained in place (SHAs bound in ERRATUM-R10-CLOSURE.json and restart_authorization)"
+    }
+  },
+  "issue3_finance_and_erratum": {
+    "r10_closure_recomputed": {
+      "ledger_bytes": 140039,
+      "ledger_sha256": "abc24a1fc8a9cc970c3a01bb6c9e62ad38d11b6f3d34f17931eeb7801110c0fa",
+      "r10_segment": "[135735:140039] sha256 a089a2bb7ea79a9c7af6697303df2bbc99431093c964f5ac2897203b1995c79b",
+      "five_events": [
+        "transfer 635 (11623->10988; 8165->8770 605s; 1000->1030 30s)",
+        "GROUP_RESERVED provision 230",
+        "LOAD_CHARGED provision 230 total 65842",
+        "GROUP_RESERVATION_CLOSED FAIL",
+        "FINANCE_SESSION_CLOSED FAIL provision_supervisor_failure"
+      ],
+      "final_balances": {
+        "charged": 65842,
+        "unreserved": 8540,
+        "protected": 10988,
+        "C64_reserved": 1030,
+        "active_reserved": 0
+      },
+      "old_receipts_modified": false
+    },
+    "erratum": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\repair-r11\\ERRATUM-R10-CLOSURE.json",
+      "status": "APPENDED_ERRATUM_OLD_RECEIPTS_UNTOUCHED"
+    },
+    "r11_increment": {
+      "transfer_seconds": 230,
+      "destinations": {
+        "unreserved": 230,
+        "C64_reserved": 0
+      },
+      "protected": [
+        10988,
+        10758
+      ],
+      "unreserved": [
+        8540,
+        8770
+      ],
+      "C64_unchanged": 1030,
+      "plan_9800_unchanged": true
+    },
+    "conservation": [
+      "65842+9800+10758=86400",
+      "75642+10758=86400",
+      "8770+1030=9800"
+    ],
+    "temp_ledger_scenarios": "VERIFY-TRANSFER-R11.json passed=true: S1 atomic 230 single-destination transfer; S2 duplicate activation (charged 66722 once); S3 crash recovery x4 (no double charge); S4 rejected: 470/630 proposals, R10-consumed decisions, withdrawn R8 nonce, the REAL R10 grant replay, and an R10-grant-with-stale-base; S5 provision failure charged exactly 230 once (final {66072,8540,10758,1030,0}), following stages never start; real ledger byte-identical"
+  },
+  "regression": "test-runs-r11/SUMMARY-T56-R11.json: 25/25 modules exit 0 (reused unchanged-identity suites as-is; updated only the R10-numbered fixtures); changed set verified 34 members all within the declared CHANGED scope",
+  "readonly_admission": "entry-verify-r11/ENTRY-VERIFY-R11.json passed=true: load_index with the actual pending index (243ed75f...), designated venv psutil, foreign interpreter REJECTED, validate_approval(230) PASS, template grant REJECTED, full structural gate PASS (R10 terminal-FAIL bindings + erratum + retained VHD + new roots), old_request_guard PASS (a867 stale-gate, R10 helper stale-gate, retained roots present, R11 roots free), ledger 140039/abc24a1f unchanged, marker not consumed",
+  "preflight": {
+    "first_attempt_invalid": "The first preflight run failed (60.0s window exceeded, 80477 partial files) because 18,865 test-fixture files polluted the workspace; that run was performed against a non-package state and is recorded as a diagnostic, not a valid preflight.",
+    "cleanup": "1,043 fixture directories + 122 loose files removed via PowerShell manifest (0 failures); workspace restored to 2774 sealed members + 23 approved runs materials (0 missing, 0 extra).",
+    "first_valid_preflight": "preflight-r11/PREFLIGHT-60S.json passed=true: elapsed 58.656s <= 60s, complete, 86079 files, gate_bytes 23384287528 (retained R10 VHD included), gate+growth 27375241512 <= 26GiB (headroom 542045912), RAM min 18287624192 >= 14495514624 over 58.6s, ledger unchanged, marker not consumed, retained VHD SHA identical before/after"
+  },
+  "current_state": {
+    "real_ledger": {
+      "bytes": 140039,
+      "sha256": "abc24a1fc8a9cc970c3a01bb6c9e62ad38d11b6f3d34f17931eeb7801110c0fa"
+    },
+    "balances": {
+      "charged": 65842,
+      "unreserved": 8540,
+      "protected": 10988,
+      "C64_reserved": 1030,
+      "active_reserved": 0
+    },
+    "formal_performance": "NOT_RUN",
+    "real_transfers_since_approval": 0,
+    "RunAs_calls": 0,
+    "volume_operations": 0,
+    "awaiting": "one actual user approval bound to the R11 pending grant; nothing real starts before it"
+  }
+}

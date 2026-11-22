@@ -1,0 +1,62 @@
+{
+  "decision": "ACCEPT_B_AS_NEXT_PRIVATE_ESTIMATED_SCENE_BASELINE",
+  "conclusions": [
+    "接受B仅在此同质双GPU、每GPU两后端、estimated共享GPU部署中成为下一私有实验基线；不改生产默认、不推广至异构或真实Qwen/A100。原始独立复算2691条与两方向预注册门均PASS，证据足够进入下一诊断，不等于正式达标。",
+    "A1/B1的P99下降29.927%、A2/B2下降45.349%，两方向均远高于2%筛线；全/回源TPOT、ITL与RPS护栏均过。A1/B1各671条，A2/B2为674/675，未靠大量新增样本稀释启动尾。不得把一方向29.927%当作未过正式40%，因为本轮比较对象是A而非D。",
+    "启动分流支持预期机制且反驳固定GPU1劣势：A两次首32均GPU0/1=30/2，B为16/16和15/17；A1与B2的实际prime后端顺序同为3,2,3,4，仍见明显差异。prime路径由策略自身影响，不能强制配平、冷却或加prime；也不声称所有prime后采样历史完全一致。",
+    "B两次P99为386.978/303.576ms，差约83.403ms，短窗尾部仍敏感；ABBA通过证明工程候选资格，不能给出置信区间、最坏界或稳态保证。当前无同期D，历史313.509ms不得用于新40/30计分。",
+    "接受总管唯一下一动作：冻结B后跑新同期D/G及G/D，原C32/60秒+120秒、各自独立初态、原四prime排除、保留全部起始请求；不再调参。该动作能直接回答离40/30多远，当前没有更省且信息更充分的替代取证点。"
+  ],
+  "single_factor_audit": {
+    "actual_config_diff": {"pointer": "/routing/output_pools/weights/medium/gpu", "A": 0.22, "B": 0},
+    "other_config_differences": 0,
+    "A_SHA256": "71f73ef90c40f7d549e0174d60fa77bdf7249cb9647f8ac51746c453456c0e3a",
+    "B_SHA256": "d18596d659e68bd9b18796fca57f0989fd8b177393f2dc8872297f2678c86c9e",
+    "intake_pins_match_actual_config_bytes": true,
+    "semantics": "medium正权重和1→0.78、固定tie0.02导致剩余原始成本带0.0156，属于已明示且实测的单参数后果；不是只删除GPU项而假装其他最终贡献/平局语义完全不变。loggingOFF、read_only=false均由intake绑定。"
+  },
+  "sample_and_tail_audit": {
+    "arms": [
+      {"arm": "A1", "n": 671, "P99_ms": 552.2498899999989, "rank_zero_based": 663.3, "first32_GPU0_GPU1": [30, 2], "prime_backend_order": [3, 2, 3, 4]},
+      {"arm": "B1", "n": 671, "P99_ms": 386.97809999999913, "rank_zero_based": 663.3, "first32_GPU0_GPU1": [16, 16], "prime_backend_order": [2, 1, 1, 3]},
+      {"arm": "B2", "n": 675, "P99_ms": 303.57555399999984, "rank_zero_based": 667.26, "first32_GPU0_GPU1": [15, 17], "prime_backend_order": [3, 2, 3, 4]},
+      {"arm": "A2", "n": 674, "P99_ms": 555.4795779999997, "rank_zero_based": 666.27, "first32_GPU0_GPU1": [30, 2], "prime_backend_order": [4, 2, 1, 3]}
+    ],
+    "limits": "不同闭环样本数及分位邻值须逐臂报告，不汇总替代方向。这里未重读全量raw，也不据阶段汇总臆测每条自身P99尾的来源；保留候选尾部波动，后续新D/G按各自实际分位秩重算。",
+    "initial_state": "四臂完整1327文件初始manifest匹配、无硬链、后端初始零负载、stage1/vectorwarm33000、独立可写银行。只证明规定的普通独立初态，不证明OS调度、最近一秒GPU历史或prime选择完全同态。"
+  },
+  "write_unknown_verdict": {
+    "does_it_reverse_private_baseline_decision": false,
+    "reason": "当前没有错误复用、NEW复用、正文/身份/实际Do/取消/关闭回归；正常读写、画像、零profile failure及排空归零有证据。精确写入总数缺证独立保留，不从异时快照差值倒推数据损坏或PASS。",
+    "observed": [
+      {"arm": "A1", "preclose_stores": 452, "reported_postdrain_point_delta": 452},
+      {"arm": "B1", "preclose_stores": 420, "reported_postdrain_point_delta": 452, "queued_at_shutdown": 32, "active_at_shutdown": 1},
+      {"arm": "B2", "preclose_stores": 420, "reported_postdrain_point_delta": 452, "queued_at_shutdown": 32, "active_at_shutdown": 1},
+      {"arm": "A2", "preclose_stores": 441, "reported_postdrain_point_delta": 483}
+    ],
+    "remaining_unknown": "最终精确semantic store计数和每点写入/更新/去重/可见性对应关系UNKNOWN。点数增量并非写操作次数；数值相等也不能证明逐点正确。B1/B2较晚后台任务不因成功排空就推算420+32=全部精确写入。",
+    "minimal_action": "封存已知统计时点、终态事件和此UNKNOWN，不为凑等式追加服务或重跑。最终封存若出现真实写错/未闭合证据则撤回B资格；当前没有该反证。"
+  },
+  "next_action_review": {
+    "accept": true,
+    "action": "FREEZE_B_THEN_FRESH_SAME_PERIOD_DG_GD_ENGINEERING",
+    "minimal_required_changes": [
+      "只新增私有freeze/运行绑定：绑定实际B SHA、继承gateway/shared-GPU/profile/cells/input/label/GT/bank及接口映射SHA、trial03与独立回执SHA和最终封存结果；不改产品。",
+      "冻结序列D1/G1/G2/D2、C32/60秒+120秒、原四prime输入与执行流程；各臂fresh独立后端，G各自从同一初始bank复制、写入/画像开启、loggingOFF；不强制prime选点、不重排请求或删首32。",
+      "两对分别用新D计算0.60×P99与全均TPOT比，保留回放零值、有效/错误/完成分母、原生计时及身份关联；首32/after32另列归因，但总体判分保持全部测量请求。",
+      "原工程2%护栏的比较对象是A/G控制；trial03对此已过。新D/G重新报告对应质量/资源/吞吐/ITL指标，不能把相对A的资格误写为相对D的2%结论，也不能借新D改变冻结门槛。正式40/30逐新D/G对判断；尚不执行原600秒三对合同。",
+      "任何正确性、身份、协议、取消或排空异常立即停；任何预登记性能护栏失败不晋级，保留原始证据后再诊断，禁止测后换分母、追加重复或调目标。"
+    ],
+    "why_information_gain_is_high": "现已证实B优于A，但缺失相对直连D的当前目标线；一个DG/GD反序工程批次同时重建目标差距与顺序敏感性，继续重复A/B或只审写入总数不会补上该缺口。",
+    "formal_status": "formal_pairs=0；新两对短工程窗不扩展或替代冻结正式合同；真实GPU/Qwen性能仍NOT_RUN。"
+  },
+  "evidence": [
+    {"path": "../integration/trial03-independent.json", "fields": ["status", "arms", "directions", "current_same_period_D", "goal_40_30"]},
+    {"path": "../member-validation/int4-gpuweight-trial03/trial03-result.json", "fields": ["status", "arms[].prime_mapping", "arms[].first32", "arms[].after32", "arms[].independent_initial_state", "quality_all_Do_and_closure", "write_accounting_limitations", "totals"]},
+    {"path": "../member-validation/int4-gpuweight-trial03/intake.json", "fields": ["config_SHA", "single_factor_diff", "pins", "logging", "read_only", "order", "thresholds"]},
+    {"path": "../member-validation/int4-gpuweight-trial03/A.json", "fields": ["routing.output_pools.weights.medium"]},
+    {"path": "../member-validation/int4-gpuweight-trial03/B.json", "fields": ["routing.output_pools.weights.medium"]}
+  ],
+  "changed_files": ["trial03-review.json"],
+  "validation": "只读必要落盘回执及A/B配置；Python离线核对唯一配置差异与SHA。未重读全量原始SSE、未启动native/服务/HTTP/负载、未改产品或对外发消息。"
+}

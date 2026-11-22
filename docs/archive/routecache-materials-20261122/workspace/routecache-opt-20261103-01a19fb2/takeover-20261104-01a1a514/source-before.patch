@@ -1,0 +1,2087 @@
+diff --git a/docs/interfaces/api.md b/docs/interfaces/api.md
+index ac062bb..976aa20 100644
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -21,7 +21,7 @@
+
+ | 路径 | 允许读写 |
+ | --- | --- |
+-| `internal/api/ingress_timing.go`、`internal/api/server.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go` | ✅ 本模块 |
++| `internal/api/ingress_timing.go`、`internal/api/scalar_observation.go`、`internal/api/server.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go` | ✅ 本模块 |
+ | `internal/api/*_test.go` | ✅ 本模块 |
+ | `internal/backend/`、`internal/cache/`、`internal/registry/`、`internal/routing/`、`internal/prefix/`、`internal/ratelimit/`、`internal/metrics/`、`internal/accesslog/`、`internal/estimate/` | ❌ 只通过各自接口文档描述的接口调用，**不修改** |
+ | `internal/config/` | ❌ 只读 |
+@@ -151,7 +151,7 @@ func New(cfg *config.Config, log *accesslog.Logger, adapter backend.Adapter, sel
+ | `GET /healthz` | **无** | 进程存活。只检查网关自身 |
+ | `GET /readyz` | **无** | 就绪检查。至少一个模型有候选实例 |
+ | `GET /debug/instances` | 业务密钥 | 实例实时信号与熔断状态；POST action=reset 另需管理密钥 |
+-| `GET /debug/cache` | 管理密钥 | 缓存分层统计 |
++| `GET /debug/cache` | 业务密钥 | 只读缓存分层统计；`POST /debug/cache?action=reset` 另需管理密钥 |
+ | `POST /__test/cache/seed` | 业务密钥；仅显式测试开关启用且 loopback | 预置单条隔离诊断缓存项；仅接受 `test-*` 租户与已配置的 `test-*` 模型 |
+ | `GET /debug/affinity` | 管理密钥 | 亲和目录统计 |
+ | `GET /debug/ratelimit` | 管理密钥 | 限流统计 |
+@@ -237,6 +237,24 @@ M3 精确识别的本机 dial 端口/缓冲/句柄耗尽仍返回既有 HTTP 502
+
+ 业务请求访问日志保留同一个 `request_id`，并可附带 `gateway_decision_started_elapsed_ms`、`gateway_decision_completed_elapsed_ms`、`gateway_dispatch_started_elapsed_ms` 与 `gateway_dispatch_attempts_elapsed_ms`。服务曲线候选诊断还可记录每个候选的 `predicted_queue_wait_ms`、`predicted_prefill_ms`、`ttft_budget_ms`、`tpot_budget_ms`、`ttft_slack_ms`、`tpot_slack_ms`、`max_slack_ratio`、`violation_reason`、`service_curve_base_tpot_ms`、`service_curve_amplification`；queue 曲线字段 `queue_prediction_source`、`queue_model_confidence`、`queue_model_samples`、`queue_model_knee_pressure`、`queue_model_slope_ms_per_pressure`、`queue_model_valid` 与可选 `shadow_predicted_queue_wait_ms` 只读复制自 M7。同一响应阶段样本只进入后续决策的窗口，不回写当前请求。`observed_shadow` 的 `predicted_queue_wait_ms` 仍是控制选路的 legacy 预测，`shadow_predicted_queue_wait_ms` 只供对照。其他候选预测值也只读复制自 M7，预测 TPOT = 基准 TPOT × amplification。候选也可包含 `decode_load_comparison`：同一观测快照中的 `backlog_source`、有效模式下的 `backlog_output_units` / `tokens_per_stream`，历史与修正口径各自的 backlog、tokens-per-stream、load、amplification 与 `*_tpot_ms`，以及当前 prompt、预计输出、安全余量、knee 与 slope。默认/`legacy` 的选点仍使用冻结历史占比；`shadow` 只读计算两套值；仅 `output_only` 选择修正口径。它们均为网关本地从请求接收起算的单调 elapsed 毫秒或无单位比率；既有 `first_visible_content_ttft_ms` 也属于网关本地计时。字段只用于访问日志诊断，不加入业务 HTTP 响应。后端阶段由 M13 使用同一 request ID 写入 Mock 日志，客户端阶段由 loadgen 自己计时；报告须分别呈现三套计时，不能跨进程直接相减。
+
++### 有界请求标量观测（2026-11-03）
++
++复用 `metrics.latency_phases.enabled`。关闭时不创建 scalar observer、不挂新增 `httptrace`、不输出以下字段。开启时普通已鉴权 tenant/model 可观察无正文数值；原 `MAAS_GATEWAY_ENABLE_L3_DIAGNOSTICS` 的 loopback/test-* 完整 `SemanticTrace` 限制不变。
++
++每个既有 request access log 增加 `handler_enter_unix_ns`，直接取 handler 原有 `start := time.Now()` 的 UnixNano，不从日志时间或 Accept 字段推算。`gateway_observation` 是不可变快照：
++
++- `v:1`；`attempts` 最多 `maxRetries+1` 项，每项含 `adapter_dispatch`、`wrote_request_first`、`wrote_request_last`、`wrote_request_count`、`write_errors`。dispatch 表示调用 Adapter.Do 前取样，绝不表示已写上游；WroteRequest 表示 HTTP transport 请求写出回调（可能有错误/内部重试），公有 HTTPAdapter 黑盒测试验证 context trace 传播。未回调时端点为 null，count=0 不证明没有实际写出。
++- `upstream_first_visible` 复用已有完整 SSE 可见 content 事件的实际时刻，排除 role-only/usage/[DONE]，不是原始首 body 字节；`downstream_first_visible_flush_return` 表示对应 Flush 已返回，不能证明客户端接收。live subscriber 以自身真实写出后的时刻记录，producer 向 journal 的 Flush 不冒充客户端 Flush。
++- `response_terminal` 是已测终结写出/Flush 返回，`response_terminal_kind` 为 `nonstream_write_return` / `cache_response_write_return` / `sse_done_flush_return` / `live_sse_done_flush_return`；表示调用返回而非成功交付。缺少该见证时为 null/空枚举，不能用错误响应已记录推断终结写出时刻。`handler_finalize` 在公共 logAccess 入口另行取样，包含此前 drain/缓存等工作，既非网络 EOF 也非 handler 返回时刻。
++
++所有事件对象为 `{unix_ns,elapsed_ns}`：epoch 直接取该事件实际 `time.Time`，duration 使用同进程单调时钟减 handler start，真测零保留 0、缺事件为 null。非流式不伪造可见首内容；cache replay 只提供已见证的返回事件、不伪造 upstream/可见 Flush。两进程 epoch 差只能作有符号、受墙钟误差影响的辅助观测；不使用总体 P99 相减或 epoch 投影。
++
++M11 在同一开关开启时为 `SemanticInput.Observer` 提供请求独立的 `cache.SemanticObserver`，在 `LookupSemantic` 返回后将不可变 `SemanticLookupResult.Observation` 写入 `semantic_observation`，字段、固定枚举、各段 wait/work 与共享任务来源详见 M8 `cache.md`。nil 快照缺席；不启用完整 trace、不新增 HTTP 头、不改 payload、缓存/路由判定或取消预算。共享依赖与请求等待可重叠，不能相加冒充独占阶段。
++
++candidate14 仅扩展 M8 所有的有界 workflow/pool 标量及实际 slot hold 统计，具体 JSON 字段和单位以 M8 `cache.md` 为准。M11 不筛除新公开字段，也不重建或归零查询结果：非流式直接将完整 `semanticLookup` 传给 `StoreSemantic`，流式将同一结果随 `streamCacheCtx` 传入完整响应收尾。因此原不可变 `Observation` marker 可用于 M8 在请求所属的 speculative/profile 任务上显式继承 observer bool，无需新增 M11/M12 开关；无 marker 的 profile 不计时，不得变为实例 sticky 开关或在日志快照后回写。新增 request 字段仍只在非 nil `semantic_observation` 内可见；M8 Stats 经既有业务密钥鉴权的 `GET /debug/cache` 原样序列化，其覆盖面必须标明 `observer_workers_only`，不能冒充所有请求/后台任务或完整池生命周期。固定有界字段仍会增加单条 access JSON 与 debug Stats 字节数；M8 当前报告 Go snapshot struct 实测 504 B（不等于 JSON 大小），本轮单个 `semantic_observation` JSON 设计上界为 1536 B，须由 M8 freeze 实测证明，M11 此处不宣称大小验收已通过。该设计上界不改变既有窗口、日志总量或准入额度保护；不把缺测填零或把计数差推成完整生命周期。
++
++额外存储仅请求内固定事件和最多两条尝试；无每 token 时间序列、全局 map 或新增日志行。transport 回调只改独立加锁记录；live producer/subscriber 的标量记录加锁。logAccess 复制数值快照后移除私有指针，迟到回调不能修改已经输出的日志；取消不为等待观测而延长请求。
++
+ ### 请求级 TTFT/TPOT 分段归因（2026-10-29）
+
+ `metrics.latency_phases.enabled` 打开后，网关为每条请求记录一条**分段时间线**，并在访问日志里给出 `phase_segments`（各段毫秒数），`GET /debug/latency-phases` 给出聚合视图。缺省关闭：关闭时不分配样本缓冲，请求路径上不产生额外计时，行为逐位不变。
+@@ -287,6 +305,8 @@ type Principal struct {
+ | `authorize(r) *APIError` | 业务接口鉴权。`api_keys` 命中即可；`allow_anonymous` 时放行 |
+ | `authorizeAdmin(r) *APIError` | 管理接口鉴权。用 `admin_api_keys`；**默认不回落业务密钥** |
+
++`GET /debug/cache` 实际调用 `authorize`，只认业务 `api_keys`（或原有匿名条件），不是 `authorizeAdmin`。仅列在 `admin_api_keys` 的管理密钥不会自动成为业务密钥，调用该 GET 会返回 401 / `invalid_api_key`；不能据此放宽白名单或开启 admin fallback。只有 `POST /debug/cache?action=reset` 走 `authorizeAdmin`：有效业务密钥不具备该管理权限时返回 403 / `admin_forbidden`，有效管理密钥可执行 reset。只读 Stats 采集使用业务凭据，reset 保持管理凭据；两者不能互换。
++
+ **管理密钥与业务密钥必须分离**：`/admin/*` 能改模型拓扑。若与业务密钥共用白名单，任何能调推理接口的业务方都能改路由。
+
+ | 情况 | 结果 |
+@@ -1123,6 +1143,12 @@ tpot_crosscheck_consistent=true
+
+ ## 变更记录
+
++2026-11-03 v16-doc：纠正 `GET /debug/cache` 被误写为管理密钥的文档错误，按实际 Router/handler 登记只读业务鉴权与 POST reset 管理鉴权；未改生产鉴权、白名单、fallback 或响应。业务/管理/无效凭据经隔离 overlay 的真实 Handler Router 验证。
++
++2026-11-03 candidate14：登记 M8 workflow/pool、observer_workers_only slot hold 的自动 JSON 可见范围和原 request marker 两路写回传递；M11 生产接线、响应、鉴权及完整 trace 边界不变。
++
++2026-11-03：复用 latency_phases 开关新增有界、无正文的真实请求事件及 M8 immutable scalar snapshot 访问日志。默认关闭；原完整 trace 限制及所有 HTTP 响应、缓存/路由、取消和预算不变。加入 HTTPAdapter context/httptrace 公有黑盒、开关等价、缓存/非流式/错误取消、缺测与迟到回调并发测试。
++
+ 2026-11-01：流式与非流式语义写回显式传递当前请求最终查询结果，支持 M8 可选的歧义写回准入；不改 HTTP 路由、响应头、错误码及评分规则。
+
+ 2026-10-29续：新增HTTP/1入口单调计时hooks与日志字段，复用/HTTP2保持不同测量资格。
+diff --git a/docs/interfaces/cache.md b/docs/interfaces/cache.md
+index ca9aa25..ac41fad 100644
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -35,6 +35,32 @@
+
+ ## 对外接口
+
++2026-11-03（v14 occupancy 增量）：旧标量字段保持，固定快照现504B（≤512B），JSON设计上界经批准由1024B改为1536B，仅用于容纳新增事实，不扩任何资源门/窗口/8MiB读取上限。边界实测：时长最大宽度且新增项null为1064B，新增项全最大宽度为1215B，冻结4/32/1024/1s范围为1045B；旧1024B失败日志保留。不截断或省略缺测字段过门。
++
++新增JSON `workflow` 为null或 `{selected_limit,active_keys,memo_hit}`：limit/keys是uint16，转换前越界则整项null；memo_hit是准入那次真实缓存检查bool，未检查为null。active_keys在现有owners锁内、插入/增加引用前取len(owners)，与本次选定limit同时记录，不扫描keys。`workflow_pool`、`rerank_pool`各为null或 `{used,limit,continuations}`，类型int16；used/limit取len/cap，实际应满足0≤used≤limit，continuations保留负异常，转换前溢出整项null。workflow_pool在workflow决策之后顺序采共享模型池，不与owners/memo构成同锁原子快照；rerank_pool由底层实际worker在gate返回时发布，成功used含自身槽，若是continuation门则continuations含自身等待者。未观测首建worker、未完成取消或memo未入池时保持null；不能拿rerank样本冒充workflow同时刻状态。
++
++`SemanticStats.SlotObservation` 经现有 `/debug/cache` 自动出现在 `semantic_l3.slot_observation`：null或 `{epoch,coverage:"observer_workers_only",classes:[...]}`。epoch是本cache计数代uint64正整数，Reset分离旧代释放；不同进程/代不可直接差分。固定5项的身份键是`class`：embedding/continuation/speculation/profile/vector；前4的pool=model，vector的pool=vector。current独立vector32配置下continuation是前台rerank；共享vector池配置也可能包含vector continuation，不能泛称RPC计数。
++
++每项固定键为 `class,pool,acquire_calls,hold_started,hold_finished,active,hold_ns,first_acquire_call_elapsed_ns,last_acquire_call_elapsed_ns`。count与ns累计值均int64；acquire_calls按观察到的准入helper调用计（profile一次调用内部可重试），不等于请求数/worker launch/RPC；hold_started/finished仅实际取得同一槽后的拥有者计一次，分类互斥，profile整任务持槽只算profile，spec与前台共享同一worker不会重复算。hold_ns在真实释放后累计完整槽寿命，含服务、拷贝/解码/取消清理，不是原Work服务函数wall。active为当前观察到的未释放拥有者。首末acquire时刻用M8 `semanticStage2Clock`单调原点+1纳秒记录，未有该类observed call时为null，不由remaining/caller反推。字段为独立atomic读取，不保证同一快照代数恒等。
++
++finished均值只可用hold_ns/hold_finished（分母0为未定义）。同epoch前后差得到的是该段内完成拥有者的完整寿命均值，可能跨越前界；未完成右删失，必须并列前后active、started/finished及coverage，不称窗口占用积分或全池完整均值。未见marker的legacy worker保持未测；coverage永远不是all_workers。请求Observer仅显式传给本lookup投机worker；profile仅继承输入marker或本请求实际lookup非nil Observation见证，并只保留zero marker，不保留返回快照引用。没有sticky实例开关。关闭不加观测timer/counter；helper关闭分配实测0。新Stats单次示例1005B，仍服从既有body cap。actualRPC归属未扩充，不能用slot计数或query bool替代。
++
++2026-11-03（Round004 scalar observation）：`SemanticInput.Observer *SemanticObserver` 为可选请求级数值观测标记，调用方可传 `&cache.SemanticObserver{}`；nil 不增加观测 timer/map/log。`SemanticLookupResult.Observation *SemanticObservation` 是返回后不可变的固定快照（v14为504B，≤512B）；不含候选、提示词、租户、凭据或向量，不启用 `SemanticTrace`。调用方负责开关和将快照随同一 request_id 写入既有 access；默认不启用，不改变任何 HTTP 头、Reason、准入、预算、容量、模型输入、memo key、索引、排序或取消条件。进入私有 semantic lookup 前的精确命中/禁用/门控可能无快照，调用方不得补零。
++
++JSON shape：`{v:1,admission:{site,subgate,wait_ns,remaining_ns},embedding:{mode,status,gate,caller_ns,gate_wait_ns,shared_wait_ns,work_ns,remaining_ns,rpc_started,rpc_done},vector:{同embedding},rerank:{同embedding}}`。所有时长为本进程单调计时的纳秒；`SemanticObservedDuration{NS,Observed}` 在 Observed=false 时序列化为 null，真实测零为0；remaining_ns 是带 deadline 时的剩余值，可为负。admission 入口 Wait 是所标 helper 的墙钟（含workflow键计算/锁等待），内部依赖失败则复制实际 gate 等待；入口 Remaining 为门处、内部终结为 query 返回点，dep Remaining 为 worker gate 处。Caller 为该请求完整 helper 历时；SharedWait 仅进入共享 select 至其返回，new 与 join 都可能有；GateWait 为实际准入 helper 历时，不配依赖门则 null。Work 为准入后原服务调用历时，含构造、连接、上游排队、读体和解码，不等于模型 CPU。
++
++mode 固定为 `""/direct/memo/new/join/rejected/refresh_retry/speculative`；status 为 `""/completed/canceled/deadline/failed`。gate 为 `""/not_required/acquired/canceled/deadline/error/busy_unclassified/continuation_waiting/priority_race/pool_full/acquire_timeout/retired_capacity`。admission.site 为 `""/entry/workflow/query_pool/embedding/vector/rerank`；subgate 为入口 `breaker_open/min_budget`、workflow `acquired/unlimited/capacity/canceled/deadline`、query_pool `acquired/acquire_timeout/canceled/deadline`，或内部失败 gate；共享 worker 未观测时为 `busy_unobserved`。空串表示未进入/未观测，不能当作已通过。
++
++RPCObserved=false 时 rpc_started/rpc_done 为 null；已观测时为 bool：started 在真实 HTTP Do 前置位，done 表示该 attempt 返回（含失败/读体失败），不是成功标志。memo 对本次调用两值均 false；new/join 共享的 bool 描述同一底层工作，不能逐请求求和当 RPC 总数。未观测首建工作、取消前未完成的 worker、投机工作和多次 refresh/retry 的合并 worker 事实保守缺测；refresh_retry 只保留 Caller 与末次可得 Gate/Remaining。投机复用仅量 apply Caller，不能把已有投机工作 elapsed 冒充 apply 等待或 RPC。每项报告必须带 observed/eligible/total 覆盖，null 不补0；嵌套/并行段不能相加求 TTFT，分位数不能相减。worker 只发布私有完成事实，关闭 done 后请求复制；取消立即返回，不等补齐、不在快照后写接收器。现有统计、完整 trace 及其受限开关保持原义。
++
++2026-11-03（Round003 v10）：低层 `extractSlots` 与 claim 词法提取保留原始量词。仅在高层任务视图中，对完整单问句后的封闭泛化收尾（如“只需回答这一项”），再要求既有 v7 embedding 文本 helper 完整覆盖稳定配置事实；无 Evidence/Session、已知前导语/主体/属性/关系/配置范围/全部残余词都成立，才在私有 Question 解析副本中删除该收尾的精确 `only`，不扩展既有词表或事实识别。未知上下文、英文/XML 残余、引文、多行、多问句、观测与具体输出限制保守回退。query/profile 的任务量词槽位与 Stage1 posting 同步；最终 claim 仍对私有 Question 副本加原 Evidence 执行原断言流程，不以问题量词覆盖其他约束。原始 Question/Evidence/Session/Value、记录身份和实际模型输入保持原路径，Value 不新增语义判定；正文真实 only/once/总量/每次每批、其他槽位、真实检索、分数、阈值及 margin 不放宽。去掉输出 only 后仍缺少真实 once 的请求继续被最终目标门拒绝。升级需重建旧 L3 索引/缓存；离线兼容覆盖不等于 HIT 或性能验收。
++
++2026-11-03：新增仅供 embedding 计算的有界配置事实规范化。真实模型输入及对应 vector memo/profile 计算 key 使用同一 `semanticEmbeddingModelQuestion`；现有 `semanticModelQuestion`、原始 Question/Evidence、profile 存储 ID、reranker 输入及全部命中门保持原语义。仅无 Evidence/History、单一明确的稳定配置属性取值问句、完整覆盖的请求/配置前导语和属性词法、已知层级可规范化；运行期条目/向量/单次候选数量、实际观测、未明确配置/设置的当前状态，以及普通存活时长/维数之外的最大值或上限问法均保守使用旧模型输入。修饰语必须属于该主体的已知关系：非缓存主体的进程内/共享/本地等部署范围不丢弃；缓存/集合的每批、每次、每条等上限不转为总容量；向量的逐项维数只接受紧邻向量/记录的已知单位，重排不把每条候选属性转为候选总数上限。未知残余词、实体/数值/单位/版本、否定、额外条件、多问句、引文/代码/多行也保持旧模型输入。默认/当前配置及量词区分，完整输出要求后缀保留。计算 key 仍绑定服务 endpoint/model/凭据摘要与七围栏，并新增 Evidence/History 隔离；profile 计算 memo 也使用该完整身份。
++
++该变化会改变 embedding 向量及派生 dense 分数，不能声称分数数学不变；绝对门、权重、margin、真实 store 检索路径、独立原文 rerank、答案竞争、TTL/epoch/取消及资源/容量预算不放宽。既有在途真实检索仍可共享工作，但不缓存已完成候选/答案。升级须使用新二进制并重建向量/缓存状态。真实 HTTP 定向 fixture 已验证模型实际输入与计算共享，不能代替独立正确性或性能验收。
++
++2026-11-03：中文一至四级紧邻 `缓存`、`共享缓存`、`本地缓存`、`内存缓存` 或 `语义缓存` 时，整体识别完整层号，作为对应 `L1` 至 `L4` 的别名提取，不再同时作为审批等级。完整数词链中的多位、财务、传统或不支持写法，以及不定、比较、相对层级，使用内部 `cache_layer` 不确定标记 `?` 并保守拒绝语义复用；不得截取数词末位，或回退到可被同句审批等级吸收的 `tier`。这一级、那一级等指示表达不表示 L1，仅可由同一子句内紧邻的明确层级语境绑定，例如进程内那一级绑定 L1、跨副本那一级绑定 L2；另一子句不能供给层级，相对的前一级、后一级不由绝对语境直接转换。不确定层号即使与自身比较也不能证明兼容；最终复核还从原问题重新检查，防止旧序列化槽位绕过。无“第”的“一层缓存”等数量描述不映射为 L1。其他位置的中文等级仍按原审批等级比较；缓存层缺失、异层、顺序和数字冲突的拒绝语义保持。此项改变槽位提取，升级须重建旧 L3 数据或清空缓存；旧数据的 `tier` 不会自动迁移。未改变分数阈值、margin、查询预算或并发边界。
++
+ 2026-10-29 修正：同步预算取父deadline与当前预算的较早值，不能因父deadline较长而失效；MissCorpusRecord新增tenant_id、parameters（OpenAI生成参数对象）、extra，预热使用ExtractParams并保留隔离围栏；共享任务仍按既有等待者生命周期取消。
+
+ 命中后的主张校验只提取现有规则使用的 quantifier/target，复用完整槽位提取的同一实现；不再重复计算日期、数值、单位、实体等未使用维度。硬门仍完整提取所有槽位，其他类别的 `claimScopeValue` 保持完整提取。随机及固定样本对照两种路径的量词/目标结果。
+@@ -870,6 +896,20 @@ L3 调试 stage 字段 speculation_started 记录在第二阶段发起的预测
+
+ ## 变更记录
+
++2026-11-03：v14只扩占用观测：新增workflow及两时点pool标量，和observer_workers_only分类slot计数/真实hold累计；明确继承请求marker给profile/spec而非sticky开关，Reset隔离旧计数代。快照504B，JSON设计cap1536B（保留旧1024 red）；不扩fulltrace、模型池/向量池或其它资源门，不改AcquireTimeout或任何策略，2/8配置比较由调用方另行冻结。
++
++2026-11-03：Round004 增加默认关闭的固定 scalar observer，细分同一 stage2_admission_rejected 的入口/workflow/依赖子门，并观察请求 helper、准入、共享等待及已完成 worker HTTP 事实；JSON 缺测为 null。v11单快照480B（v14占用增量为504B），不扩完整文本trace，不改判定或取消。投机与未观测共享 worker 的 RPC 归属保持未测；源码词法保持v10，S4数据记录草稿未纳入。
++
++2026-11-03（Round003 v10）：保留 v9 扩展独审 69/84 的上下文拒绝证据，停止追加上下文黑名单。恢复低层原始提取，在 entry/profile/finalclaim 的高层以既有 v7 fully-covered 配置事实 guard 正向认可泛化收尾；调用图单向，低层 parser 不调用高层 helper，避免事实层级解析和模型文本 helper 的递归。其他范围保持不变，原负例及缩小后的独立验收范围继续保留；性能未验收。
++
++2026-11-03（Round003 v9）：保留 v8 独立复核 58/59 的拒绝证据；遗漏“根据上述证据”等一般上下文引用时，泛化输出收尾仍被误作可剔除量词。v9 仅扩展保守回退的指代词及上下文引入词，覆盖上述/前述/以上/先前及根据/依据/引用/参考等结构，不按完整生产句例外放行；原白名单、真实任务量词、模型输入、记录身份和判分门不扩展。未证明 v8 已发生不安全 HIT，修复验证不能追认其准入。
++
++2026-11-03（Round003 离线候选）：为封闭泛化输出收尾中的 `only` 增加量词上下文识别。query 与新 profile 的量词槽位、Stage1 posting 及最终主张视图随之改变，需重建旧状态；其他槽位、记录 ID、原文和真实检索/评分门保持。embedding 模板仍使用旧字面量词值，避免本轮解析修正顺带改变既有实际模型输入；输出指令本身完整保留。数字/JSON/结果数量/字数/第一项等输出限制与未知上下文不剔除。两条现场 S3 请求仍不得绕过缺失 `once` 的最终目标门；离线槽位覆盖不代表 HIT 或性能达标。
++
++2026-11-03：Round002 将有界配置事实规范化限定于 embedding 计算，避免改动共享 question normalizer 所影响的存储身份及重排；profile/前台计算输入统一并按服务、七围栏、Evidence/History 隔离。保留原文硬门、独立重排、不同答案 margin 及原写回策略。v5 独立复核发现 8 个配置/观测/最大值改写；v6 修复后仍有 5 个部署范围或每批/每次/每条关系碰撞，两版均拒绝准入并保留失败。v7 按主体关系收窄，未明确覆盖的范围保守回退。新增实际 HTTP 输入红绿、未知条件/格式保留、profile 预热与原文检索/重排验证；性能尚未测量。
++
++2026-11-03：修正中文非序数缓存层被误作审批等级的问题；补充邻接名词、审批混合、异层、顺序、完整数词与不定层级测试。v1 独立复核发现多位数词后缀误作 L1–L4；v2 左边界补丁仍遗漏传统数词，且未知层号回退审批等级可被混合句吸收；v3 完整数词围栏仍错误解析部分相对、指示层级，三版均不准入并保留失败证据。v4 增加相对层级拒绝与有界指示语境绑定，保留预置句的明确进程内语境。自然改写的离线槽位兼容率属于诊断结果，不是性能或语义正确性验收。
++
+ 2026-11-01（pd31 请求事实硬门）：根据每向量维数误取缓存容量、及缓存存活时长误取容量的独立来源证据，新增单事实主体/属性/层级提取与硬拒绝；计量问题关系无法可靠绑定时保守回源。新 profile 使用同一提取，检索候选及最终回放均从实际原问题复核，旧槽位与缓存/预执行重排结果不能替代事实证据。未使用 trace 序号、intent 标签或整句生产例外，未改分数、margin、TTL、输入、Mock 曲线或资源门。验证须由新的独立窗口完成，所有历史失败保留。
+
+ 2026-10-31（pd31 中文缓存层序数）：`第X层`（一至四）与既有 `第X级` / `L1`–`L4` 使用相同 `cache_layer` 取值，并复用层级跨度排除中文数量误提取。修复「第二层共享缓存」漏识别而允许复用进程内缓存答案的问题；保留缓存层的方向性缺失口径、层顺序与非序数审批等级。新增四层别名、不同层拒绝、未知层方向、审批等级及实际 Lookup 决策回归。阈值、margin、TTL、容量、输入与 Mock 曲线不变；未增加一般 TTL/容量属性判定。原失败组不由此追认，验证以新的独立窗口为准。
+diff --git a/internal/api/cache_handler.go b/internal/api/cache_handler.go
+index 9a9c460..072b9fb 100644
+--- a/internal/api/cache_handler.go
++++ b/internal/api/cache_handler.go
+@@ -20,6 +20,7 @@ import (
+ // Writes happen only in this goroutine; the upstream producer only publishes
+ // complete frames into the bounded cache journal.
+ func (s *Server) serveLiveSubscriber(w http.ResponseWriter, r *http.Request, sub *cache.LiveSubscription, fields map[string]any, start time.Time, outcome string, headersPrepared bool) {
++	observation := scalarObservationOf(fields)
+ 	defer sub.Close()
+ 	if outcome == "MERGE_WAITER" {
+ 		fields["cache_status"] = cacheStatusMerged
+@@ -137,6 +138,10 @@ func (s *Server) serveLiveSubscriber(w http.ResponseWriter, r *http.Request, sub
+ 			fields["cache_first_visible_seen"] = true
+ 			fields["cache_first_visible_unix_ns"] = at.UnixNano()
+ 			fields["first_visible_ttft_ns"] = at.Sub(start).Nanoseconds()
++			observation.flushed(at)
++		}
++		if observation != nil && bytes.Equal(bytes.TrimSpace(frame), []byte("data: [DONE]")) {
++			observation.responseTerminal(time.Now(), "live_sse_done_flush_return")
+ 		}
+ 	}
+ 	fields["sse_frame_count"] = frameCount
+@@ -503,6 +508,9 @@ func (s *Server) recordCacheHit(
+ 		}
+ 	}
+
++	if observation := scalarObservationOf(fields); observation != nil {
++		observation.responseTerminal(time.Now(), "cache_response_write_return")
++	}
+ 	fields["status"] = http.StatusOK
+ 	s.logAccess(fields, start)
+ }
+diff --git a/internal/api/server.go b/internal/api/server.go
+index 17d1f30..8c12730 100644
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -525,6 +525,8 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 	if s.phaseStats != nil {
+ 		fields[phaseTimelineField] = newPhaseTimeline(start)
++		fields[scalarObservationField] = &scalarObservation{origin: start}
++		fields["handler_enter_unix_ns"] = start.UnixNano()
+ 	}
+
+ 	if r.Method != http.MethodPost {
+@@ -753,8 +755,14 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 				}
+ 				// Pass the exact-miss result so L3 reuses its key instead of hashing
+ 				// the body again. exactGate still rechecks L1/L2 for a backfill.
++				if s.phaseStats != nil {
++					semanticIn.Observer = &cache.SemanticObserver{}
++				}
+ 				semantic := s.cache.LookupSemantic(l3ctx, semanticIn, lookup)
+ 				semanticLookup = semantic
++				if semantic.Observation != nil {
++					fields["semantic_observation"] = semantic.Observation
++				}
+ 				// L3 调用已返回 ⇒ 立即释放子上下文（不留到 handler 退出）。
+ 				// 这一步之后本函数用的是 `ctx`，不带任何 deadline。
+ 				l3cancel()
+@@ -1213,8 +1221,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 		fields["gateway_dispatch_attempts_elapsed_ms"] = append(attempts, dispatchElapsedMS)
+ 		// 派发时刻：这是"网关这一侧"与"上游那一侧"的分界线。
+ 		phases := phaseTimelineOf(fields)
+-		phases.markDispatched(time.Now())
+ 		attemptDispatchAt := time.Now()
++		phases.markDispatched(attemptDispatchAt)
++		sendCtx = scalarObservationOf(fields).attempt(sendCtx, attemptDispatchAt)
+ 		var connWait *backend.ConnWait
+ 		// 连接池等待只在需要它的时候采集：未命中诊断或分段归因任一开启即可。
+ 		// 两者都不开时保持 nil，避免每次请求都挂 httptrace。
+@@ -1446,6 +1455,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 	if _, err := w.Write(resp.Body); err != nil {
+ 		fields["error"] = "写响应失败: " + err.Error()
+ 	}
++	if observation := scalarObservationOf(fields); observation != nil {
++		observation.responseTerminal(time.Now(), "nonstream_write_return")
++	}
+
+ 	// 非流式请求拿不到真实的首 Token 时间，用总耗时作为上界。
+ 	//
+@@ -2150,6 +2162,7 @@ func bufferedSSELineReady(reader *bufio.Reader) bool {
+ }
+
+ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backend.Response, fields map[string]any, start time.Time, requestID string, endpointID string, inst *registry.Instance, decision *routing.Decision, upstreamFailed bool, reqBody []byte, streamCache streamCacheCtx, work *registry.WorkTicket) {
++	observation := scalarObservationOf(fields)
+ 	clientWriter := w
+ 	var liveDeliveryFields map[string]any
+ 	var liveWriterDone chan struct{}
+@@ -2724,6 +2737,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 			firstTokenMS = float64(at.Sub(start).Milliseconds())
+ 			fields["first_visible_ttft_ns"] = at.Sub(start).Nanoseconds()
+ 			fields["first_visible_ttft_ms"] = float64(at.Sub(start)) / float64(time.Millisecond)
++			observation.visible(at)
+ 			if work != nil {
+ 				work.StartDecode()
+ 			}
+@@ -2838,7 +2852,13 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 			}
+ 			if streamCache.liveMode || bodyFlushMS < 0 || backend.IsSSEDone(line) || !bufferedSSELineReady(reader) {
+ 				flusher.Flush()
++				if !streamCache.liveMode && observation != nil && backend.IsSSEDone(line) {
++					observation.responseTerminal(time.Now(), "sse_done_flush_return")
++				}
+ 				if bodyFlushMS < 0 && firstTokenMS >= 0 {
++					if !streamCache.liveMode && observation != nil {
++						observation.flushed(time.Now())
++					}
+ 					bodyFlushMS = float64(time.Since(start).Microseconds()) / 1000
+ 				}
+ 			}
+@@ -4497,6 +4517,10 @@ func (s *Server) writeErr(w http.ResponseWriter, requestID string, err *APIError
+ // logAccess 输出一条访问日志，并记录请求级指标。
+ // 网关内部错误同时以 error 级输出，便于在日志里快速筛出异常。
+ func (s *Server) logAccess(fields map[string]any, start time.Time) {
++	if observation := scalarObservationOf(fields); observation != nil {
++		delete(fields, scalarObservationField)
++		fields["gateway_observation"] = observation.snapshot(time.Now())
++	}
+ 	// 指标记录放在这里而不是各个返回点：logAccess 是所有路径的必经之处
+ 	// （正常、错误、取消都经过），在这里记录可以保证不漏记。
+ 	// 曾出现过"某个返回分支忘了记指标"导致监控长期偏低的教训。
+diff --git a/internal/cache/orchestrator.go b/internal/cache/orchestrator.go
+index bc86c4e..52afd6b 100644
+--- a/internal/cache/orchestrator.go
++++ b/internal/cache/orchestrator.go
+@@ -323,7 +323,8 @@ type SemanticStats struct {
+ 	Skips SemanticSkips `json:"skips"`
+ 	// Stage 是分阶段计数与延迟。`query_p95_ms` 只有总量，无法回答
+ 	// 「27ms 花在哪一段」，所以每一段各自成环。
+-	Stage SemanticStageStats `json:"stage"`
++	Stage           SemanticStageStats            `json:"stage"`
++	SlotObservation *SemanticSlotObservationStats `json:"slot_observation"`
+ 	// Index 是第一阶段本地索引的状态（就绪、条目数、新鲜度）。
+ 	Index SemanticIndexStats `json:"stage1_index"`
+ 	// BreakerState 是 L3 依赖熔断的当前状态：0 闭、1 开。
+@@ -482,6 +483,7 @@ func (o *Orchestrator) semanticStats() SemanticStats {
+ 		DroppedProfiles: s.dropped.Load(), Failures: s.failures.Load(), Timeouts: s.timeouts.Load(),
+ 		Rejections: s.rejections.snapshot(), QueryP95MS: s.latencyP95MS(),
+ 		Skips: skips, Stage: stage,
++		SlotObservation:      s.slotObservations.snapshot(),
+ 		Index:                SemanticIndexStats{Ready: idx.Ready, Entries: idx.Entries, Keys: idx.Keys, AgeMS: idx.AgeMS},
+ 		BreakerState:         s.breaker.state(time.Now()),
+ 		FalsePositives:       s.falsePositives.Load(),
+diff --git a/internal/cache/semantic.go b/internal/cache/semantic.go
+index fb791f8..d0fab96 100644
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -119,7 +119,9 @@ type SemanticInput struct {
+ 	// Diagnostic is populated only by the explicitly enabled loopback test observer.
+ 	// A nil value keeps the production request path free of per-request trace work.
+ 	Diagnostic *SemanticTrace
+-	prepared   *semanticPreparedDialogue
++	// Observer opts into bounded scalar diagnostics without enabling text traces.
++	Observer *SemanticObserver
++	prepared *semanticPreparedDialogue
+ }
+
+ type semanticPreparedDialogue struct {
+@@ -358,6 +360,7 @@ type SemanticLookupResult struct {
+ 	// Stage1 记录本次 L3 决策是否经过第一阶段（仅诊断用，不含任何原文）。
+ 	Stage1             string
+ 	Reason             string
++	Observation        *SemanticObservation
+ 	ambiguousWriteback *semanticAmbiguousWriteback
+ }
+
+@@ -463,6 +466,7 @@ type semanticCache struct {
+ 	stage2LastActivity      atomic.Int64
+ 	dependencyContinuations atomic.Int32
+ 	workflowAdmission       semanticWorkflowAdmission
++	slotObservations        semanticSlotObservations
+ 	breaker                 semanticBreaker
+ 	drift                   *answerDrift
+ 	skips                   semanticSkips
+@@ -823,15 +827,15 @@ func normalizeSemanticTuning(opts *SemanticOptions) {
+ 	}
+ }
+
+-// rememberEmbedding 记下请求路径刚算出的向量。**请求路径本身不读它**——L3 查询
+-// 的耗时是验收口径（`X-Semantic-Query-Ms`），必须如实包含一次真实的 embedding
+-// 调用；被省掉的只有异步 profile 那次重复调用。
+-func (s *semanticCache) rememberEmbedding(question string, v []float64) {
+-	question = semanticModelQuestion(question)
+-	if s == nil || question == "" || len(v) == 0 || s.opts.ProfileQueueCapacity <= 0 {
++// rememberEmbedding keeps the foreground computation for the profile worker.
++// Actual embedding input, service identity, fences, evidence and history form
++// the key; raw question/profile/answer identity is not changed.
++func (s *semanticCache) rememberEmbedding(query semanticEntry, v []float64) {
++	if s == nil || query.Question == "" || len(v) == 0 || s.opts.ProfileQueueCapacity <= 0 {
+ 		return
+ 	}
+-	key := s.opts.Embedding.Model + "\x00" + question
++	digest := semanticEmbeddingFlightKey(s.opts.Embedding, query)
++	key := hex.EncodeToString(digest[:])
+ 	s.embedMu.Lock()
+ 	defer s.embedMu.Unlock()
+ 	if s.embedMemo == nil {
+@@ -849,17 +853,16 @@ func (s *semanticCache) rememberEmbedding(question string, v []float64) {
+ 	s.embedOrder = append(s.embedOrder, key)
+ }
+
+-// embedQuestion 是 profile 用的记忆版：同一句话（同模型）刚在请求路径算过就
+-// 直接复用。请求路径为检索已经把这句话 embed 过一次，异步 profile 紧接着又要为
+-// 同一句话再算一次——输入逐字相同、模型相同，结果必然相同，第二次纯属重复占用
+-// embedding 服务。容量取 ProfileQueueCapacity：memo 需要服务的最大对象数就是可能
+-// 同时待处理的 profile 数，不引入新的可调参数。命中只省时间，不改变任何分数。
+-func (s *semanticCache) embedQuestion(ctx context.Context, question string) ([]float64, error) {
++// embedQuestion reuses only the same embedding computation identity for profile
++// work. Capacity remains ProfileQueueCapacity and cancellation still wins over
++// a memo hit. The foreground and profile worker use identical actual inputs.
++func (s *semanticCache) embedQuestion(ctx context.Context, query semanticEntry) ([]float64, error) {
+ 	if err := ctx.Err(); err != nil {
+ 		return nil, err
+ 	}
+-	question = semanticModelQuestion(question)
+-	key := s.opts.Embedding.Model + "\x00" + question
++	question := semanticEmbeddingModelQuestion(query)
++	digest := semanticEmbeddingFlightKey(s.opts.Embedding, query)
++	key := hex.EncodeToString(digest[:])
+ 	s.embedMu.Lock()
+ 	if v, ok := s.embedMemo[key]; ok {
+ 		out := append([]float64(nil), v...)
+@@ -874,6 +877,10 @@ func (s *semanticCache) enqueue(in SemanticInput, value []byte, contentType stri
+ 	if s == nil || len(value) == 0 {
+ 		return
+ 	}
++	if in.Observer == nil && len(decisions) == 1 && decisions[0].Observation != nil {
++		// Retain only the opt-in witness, never the returned snapshot itself.
++		in.Observer = &SemanticObserver{}
++	}
+ 	evidence := s.profileEnqueueEvidence(in, value)
+ 	// 回源答案与「先前回放给同一问题的答案」比对。**必须放在非阻塞入队之前**：
+ 	// 队列满时会把这次 profile 丢掉（见下），若比对放在 profile 里，丢包就等于
+@@ -1028,7 +1035,7 @@ func (s *semanticCache) run(ctx context.Context) {
+ 		case <-quiesce:
+ 			return
+ 		case task := <-s.queue:
+-			release, ok := s.acquireProfileWork(ctx, refresh.C)
++			release, ok := s.acquireProfileWorkObserved(ctx, task.in.Observer != nil, refresh.C)
+ 			if !ok {
+ 				return
+ 			}
+@@ -1087,7 +1094,7 @@ func (s *semanticCache) profile(parent context.Context, task semanticTask) {
+ 	}
+ 	ctx, cancel := context.WithTimeout(parent, s.opts.Embedding.Timeout)
+ 	defer cancel()
+-	v, err := s.embedQuestion(ctx, base.Question)
++	v, err := s.embedQuestion(ctx, base)
+ 	if err != nil || len(v) == 0 {
+ 		s.failures.Add(1)
+ 		return
+@@ -1154,10 +1161,22 @@ func (s *semanticCache) profile(parent context.Context, task semanticTask) {
+ // reason, so 误命中 and 召回 can be measured while the deployment stays in
+ // shadow.  Every failure mode is failure-open: it returns no hit, never an
+ // error, so a broken dependency can only cost a cache hit.
+-func (s *semanticCache) lookup(parent context.Context, in SemanticInput) SemanticLookupResult {
++func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result SemanticLookupResult) {
+ 	if s == nil {
+ 		return SemanticLookupResult{}
+ 	}
++	var observation *SemanticObservation
++	var admission *SemanticAdmissionObservation
++	var workflow *SemanticWorkflowObservation
++	var workflowPool, rerankPool *SemanticPoolObservation
++	var embedding, vector, ranking *SemanticDependencyObservation
++	if in.Observer != nil {
++		observation = &SemanticObservation{Version: 1}
++		admission = &observation.Admission
++		workflow, workflowPool, rerankPool = &observation.Workflow, &observation.WorkflowPool, &observation.RerankPool
++		embedding, vector, ranking = &observation.Embedding, &observation.Vector, &observation.Rerank
++		defer func() { result.Observation = observation }()
++	}
+ 	parent, cancelBudget := bindSyncBudget(parent, s.opts.SyncBudget)
+ 	defer cancelBudget()
+ 	shadow := s.opts.Mode == "shadow"
+@@ -1234,7 +1253,7 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
+ 	}
+
+ 	// ---- 第二阶段准入：熔断 / 剩余预算 / 有界并发 ----
+-	release, ok := s.admitSemanticLookup(parent, q)
++	release, ok := s.admitSemanticLookupWorkflowObserved(parent, admission, workflow, workflowPool, q)
+ 	if !ok {
+ 		reason := "stage2_admission_rejected"
+ 		if trace != nil {
+@@ -1264,14 +1283,15 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
+ 	// Predicted metadata may skip optional work, but never decide the lookup.
+ 	allowSpeculation := s.sem == nil || cap(s.sem) > 1
+ 	if allowSpeculation && plan.RerankDocument != nil && !targets.mismatch(*plan.RerankDocument) {
+-		speculation = s.speculateRerank(ctx, q.Question, *plan.RerankDocument)
++		speculation = s.speculateRerankBatchObserved(ctx, q.Question, []semanticEntry{*plan.RerankDocument}, observation != nil)
+ 		if speculation != nil {
+ 			s.stage.speculationStarted.Add(1)
+ 		}
+ 	}
+ 	embedStarted := time.Now()
+-	v, err := s.timedEmbed(ctx, q)
++	v, err := s.timedEmbedObserved(ctx, q, embedding)
+ 	if err != nil {
++		semanticObserveTerminal(observation, ctx, "embedding", embedding, err)
+ 		if trace != nil {
+ 			trace.Add("embedding", map[string]any{"status": "failed", "elapsed_ms": float64(time.Since(embedStarted).Microseconds()) / 1000, "error": safeSemanticError(err), "dimension": 0})
+ 		}
+@@ -1284,11 +1304,11 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
+ 	if trace != nil {
+ 		trace.Add("embedding", map[string]any{"status": "completed", "elapsed_ms": float64(time.Since(embedStarted).Microseconds()) / 1000, "model": s.opts.Embedding.Model, "dimension": len(v), "vector_sha256": vectorDigest(v)})
+ 	}
+-	s.rememberEmbedding(q.Question, v)
++	s.rememberEmbedding(q, v)
+ 	if allowSpeculation && speculation == nil && len(plan.CandidateIDs) > 1 {
+ 		if _, supportsNarrowing := s.store.(semanticNarrower); supportsNarrowing {
+ 			if documents := s.cacheVectors.predict(ctx, q, v, plan.CandidateIDs, s.opts); len(documents) > 0 {
+-				speculation = s.speculateRerankBatch(ctx, q.Question, documents)
++				speculation = s.speculateRerankBatchObserved(ctx, q.Question, documents, observation != nil)
+ 				if speculation != nil {
+ 					s.stage.speculationStarted.Add(1)
+ 				}
+@@ -1296,8 +1316,9 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
+ 		}
+ 	}
+ 	searchStarted := time.Now()
+-	found, err := s.search(ctx, q, v, maxInt(s.opts.DenseCandidates, s.opts.SparseCandidates), plan.CandidateIDs)
++	found, err := s.searchObserved(ctx, q, v, maxInt(s.opts.DenseCandidates, s.opts.SparseCandidates), plan.CandidateIDs, vector)
+ 	if err != nil {
++		semanticObserveTerminal(observation, ctx, "vector", vector, err)
+ 		if trace != nil {
+ 			trace.Add("qdrant", map[string]any{"status": "failed", "collection": s.opts.VectorStore.Collection, "elapsed_ms": float64(time.Since(searchStarted).Microseconds()) / 1000, "error": safeSemanticError(err)})
+ 		}
+@@ -1363,19 +1384,28 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) Semanti
+ 	if trace != nil {
+ 		trace.Add("candidate_validation", map[string]any{"status": "passed", "query_slots": q.Slots, "profiles": semanticSlotTrace(q, candidates)})
+ 	}
++	var applyStarted time.Time
++	if ranking != nil && speculation != nil {
++		applyStarted = time.Now()
++	}
+ 	speculated, rerankErr := speculation.apply(ctx, candidates)
+ 	if speculated {
+ 		speculationReused = true
+ 		s.stage.speculationReused.Add(1)
+ 	}
+ 	if !speculated {
+-		rerankErr = s.timedRerank(ctx, q.Question, candidates)
++		rerankErr = s.timedRerankPoolObserved(ctx, q.Question, candidates, ranking, rerankPool)
++	} else if ranking != nil {
++		ranking.Mode = "speculative"
++		ranking.Caller = semanticObservedSince(applyStarted)
++		semanticObserveStatus(ranking, rerankErr)
+ 	}
+ 	rerankElapsed := time.Since(rerankStarted)
+ 	if speculated {
+ 		rerankElapsed = speculation.elapsed
+ 	}
+ 	if err := rerankErr; err != nil {
++		semanticObserveTerminal(observation, ctx, "rerank", ranking, err)
+ 		errKind := safeSemanticError(err)
+ 		if trace != nil {
+ 			trace.Add("rerank", map[string]any{"status": "failed", "elapsed_ms": float64(rerankElapsed.Microseconds()) / 1000, "speculative_reuse": speculated, "timeout_ms": s.opts.Reranker.Timeout.Milliseconds(), "error": errKind, "candidates": semanticScoreTrace(candidates)})
+@@ -1471,16 +1501,36 @@ func (s *semanticCache) observeStage1(d time.Duration) {
+ }
+
+ func (s *semanticCache) timedEmbed(ctx context.Context, question semanticEntry) ([]float64, error) {
++	return s.timedEmbedObserved(ctx, question, nil)
++}
++
++func (s *semanticCache) timedEmbedObserved(ctx context.Context, question semanticEntry, observation *SemanticDependencyObservation) ([]float64, error) {
+ 	started := time.Now()
+-	v, err := s.embeddingFlights.run(ctx, s.opts, question, s.embeddingDependencyAdmission())
+-	s.observeStage("embed", time.Since(started))
++	v, err := s.embeddingFlights.runObserved(ctx, s.opts, question, observation, s.embeddingDependencyAdmission())
++	elapsed := time.Since(started)
++	s.observeStage("embed", elapsed)
++	if observation != nil {
++		observation.Caller = SemanticObservedDuration{NS: elapsed.Nanoseconds(), Observed: true}
++	}
+ 	return v, err
+ }
+
+ func (s *semanticCache) timedRerank(ctx context.Context, question string, candidates []semanticCandidate) error {
++	return s.timedRerankObserved(ctx, question, candidates, nil)
++}
++
++func (s *semanticCache) timedRerankObserved(ctx context.Context, question string, candidates []semanticCandidate, observation *SemanticDependencyObservation) error {
++	return s.timedRerankPoolObserved(ctx, question, candidates, observation, nil)
++}
++
++func (s *semanticCache) timedRerankPoolObserved(ctx context.Context, question string, candidates []semanticCandidate, observation *SemanticDependencyObservation, pool *SemanticPoolObservation) error {
+ 	started := time.Now()
+-	err := s.rerankMemo.run(ctx, s.opts, semanticRerankQuery(question), candidates, s.dependencyAdmission())
+-	s.observeStage("rerank", time.Since(started))
++	err := s.rerankMemo.runPoolObserved(ctx, s.opts, semanticRerankQuery(question), candidates, observation, pool, s.dependencyAdmission())
++	elapsed := time.Since(started)
++	s.observeStage("rerank", elapsed)
++	if observation != nil {
++		observation.Caller = SemanticObservedDuration{NS: elapsed.Nanoseconds(), Observed: true}
++	}
+ 	return err
+ }
+
+@@ -1505,8 +1555,19 @@ func (s *semanticCache) observeStage(kind string, d time.Duration) {
+ // 两条路径**都必须**计数：否则「收窄有没有生效」无法验证，而一个静默失效的
+ // 收窄会让人误以为两阶段已经省下了开销。
+ func (s *semanticCache) search(ctx context.Context, q semanticEntry, vector []float64, limit int, ids []string) (semanticSearchOutcome, error) {
++	return s.searchObserved(ctx, q, vector, limit, ids, nil)
++}
++
++func (s *semanticCache) searchObserved(ctx context.Context, q semanticEntry, vector []float64, limit int, ids []string, observation *SemanticDependencyObservation) (found semanticSearchOutcome, resultErr error) {
+ 	started := time.Now()
+-	defer func() { s.observeStage("vector", time.Since(started)) }()
++	defer func() {
++		elapsed := time.Since(started)
++		s.observeStage("vector", elapsed)
++		if observation != nil {
++			observation.Caller = SemanticObservedDuration{NS: elapsed.Nanoseconds(), Observed: true}
++			semanticObserveStatus(observation, resultErr)
++		}
++	}()
+ 	if store, ok := s.store.(*qdrantSemanticStore); ok {
+ 		if len(ids) > 0 {
+ 			s.stage.narrowed.Add(1)
+@@ -1518,7 +1579,14 @@ func (s *semanticCache) search(ctx context.Context, q semanticEntry, vector []fl
+ 			if s.searchFlights.resetEpoch() != reset {
+ 				return semanticSearchOutcome{}, context.Canceled
+ 			}
+-			found, err := s.searchFlights.run(ctx, s.opts, store, q, vector, limit, ids, s.vectorSearchAdmission())
++			found, err := s.searchFlights.runObserved(ctx, s.opts, store, q, vector, limit, ids, observation, s.vectorSearchAdmission())
++			if retrying && observation != nil {
++				// Caller wall covers all attempts; worker facts below are unknown
++				// for the combined refresh/retry chain rather than the final RPC.
++				observation.Mode = "refresh_retry"
++				observation.GateWait, observation.SharedWait, observation.Work = SemanticObservedDuration{}, SemanticObservedDuration{}, SemanticObservedDuration{}
++				observation.RPCObserved = false
++			}
+ 			if !errors.Is(err, errSemanticSearchRefresh) {
+ 				return found, err
+ 			}
+@@ -1557,21 +1625,31 @@ func (s *semanticCache) search(ctx context.Context, q semanticEntry, vector []fl
+ // 三条拒绝路径都**不是**「判定为非命中」，而是「没有执行」——它们各自有独立
+ // 计数器，且都是潜在的漏召回来源，必须能被单独看见。
+ func (s *semanticCache) admitStage2(parent context.Context) (func(), bool) {
+-	if !s.stage2Allowed(parent) {
++	return s.admitStage2Observed(parent, nil)
++}
++
++func (s *semanticCache) admitStage2Observed(parent context.Context, observation *SemanticAdmissionObservation) (func(), bool) {
++	if !s.stage2AllowedObserved(parent, observation) {
+ 		return nil, false
+ 	}
+-	return s.acquireStage2(parent, true)
++	return s.acquireStage2SlotObserved(parent, true, s.sem, s.opts.Tuning.AcquireTimeout, observation)
+ }
+
+ func (s *semanticCache) stage2Allowed(parent context.Context) bool {
++	return s.stage2AllowedObserved(parent, nil)
++}
++
++func (s *semanticCache) stage2AllowedObserved(parent context.Context, observation *SemanticAdmissionObservation) bool {
+ 	now := time.Now()
+ 	if !s.breaker.allow(now, s.opts.Tuning.Breaker) {
+ 		s.skips.breakerOpen.Add(1)
++		semanticObserveAdmission(observation, parent, "entry", "breaker_open", now)
+ 		return false
+ 	}
+ 	if s.opts.Tuning.MinStage2Budget > 0 {
+ 		if dl, ok := parent.Deadline(); ok && time.Until(dl) < s.opts.Tuning.MinStage2Budget {
+ 			s.skips.budget.Add(1)
++			semanticObserveAdmission(observation, parent, "entry", "min_budget", now)
+ 			return false
+ 		}
+ 	}
+@@ -1583,8 +1661,17 @@ func (s *semanticCache) acquireStage2(parent context.Context, countBusy bool) (f
+ }
+
+ func (s *semanticCache) acquireStage2Slot(parent context.Context, countBusy bool, slots chan struct{}, wait time.Duration) (func(), bool) {
++	return s.acquireStage2SlotObserved(parent, countBusy, slots, wait, nil)
++}
++
++func (s *semanticCache) acquireStage2SlotObserved(parent context.Context, countBusy bool, slots chan struct{}, wait time.Duration, observation *SemanticAdmissionObservation) (func(), bool) {
++	var observedStart time.Time
++	if observation != nil {
++		observedStart = time.Now()
++	}
+ 	if parent.Err() != nil {
+ 		s.skips.budget.Add(1)
++		semanticObserveAdmission(observation, parent, "query_pool", semanticObservedContext(parent), observedStart)
+ 		return nil, false
+ 	}
+ 	release := func() {
+@@ -1594,6 +1681,8 @@ func (s *semanticCache) acquireStage2Slot(parent context.Context, countBusy bool
+ 	select {
+ 	case slots <- struct{}{}:
+ 		s.recordStage2Activity()
++		release = semanticObservedContextSlotRelease(parent, release)
++		semanticObserveAdmission(observation, parent, "query_pool", "acquired", observedStart)
+ 		return release, true
+ 	default:
+ 	}
+@@ -1602,14 +1691,18 @@ func (s *semanticCache) acquireStage2Slot(parent context.Context, countBusy bool
+ 	select {
+ 	case slots <- struct{}{}:
+ 		s.recordStage2Activity()
++		release = semanticObservedContextSlotRelease(parent, release)
++		semanticObserveAdmission(observation, parent, "query_pool", "acquired", observedStart)
+ 		return release, true
+ 	case <-timer.C:
+ 		if countBusy {
+ 			s.skips.busy.Add(1)
+ 		}
++		semanticObserveAdmission(observation, parent, "query_pool", "acquire_timeout", observedStart)
+ 		return nil, false
+ 	case <-parent.Done():
+ 		s.skips.budget.Add(1)
++		semanticObserveAdmission(observation, parent, "query_pool", semanticObservedContext(parent), observedStart)
+ 		return nil, false
+ 	}
+ }
+@@ -1724,6 +1817,7 @@ func (s *semanticCache) reset() {
+ 		return
+ 	}
+ 	s.searchFlights.clear()
++	s.slotObservations.current.Store(nil)
+ 	s.store.Reset()
+ 	s.lookups.Store(0)
+ 	s.hits.Store(0)
+@@ -2103,6 +2197,8 @@ func rerank(ctx context.Context, service SemanticServiceOptions, query string, c
+ 		req.Header.Set("Authorization", "Bearer "+service.APIKey)
+ 	}
+ 	client := semanticHTTPClient(service)
++	finishObservation := semanticObserveRPC(ctx)
++	defer finishObservation()
+ 	resp, err := client.Do(req)
+ 	if err != nil {
+ 		return err
+@@ -2219,6 +2315,8 @@ func embed(ctx context.Context, service SemanticServiceOptions, input string) ([
+ 	if service.APIKey != "" {
+ 		req.Header.Set("Authorization", "Bearer "+service.APIKey)
+ 	}
++	finishObservation := semanticObserveRPC(ctx)
++	defer finishObservation()
+ 	resp, err := semanticHTTPClient(service).Do(req)
+ 	if err != nil {
+ 		return nil, err
+@@ -2258,7 +2356,9 @@ func semanticEntryFrom(in SemanticInput, knowledge string, contextTokens int) se
+ 	}
+ 	slots := extractSlots(semanticSafetyQuestion(dialogue.Question) + "\n" + dialogue.Evidence)
+ 	setSemanticQuestionFactSlot(slots, dialogue.Question)
+-	return semanticEntry{TenantScope: semanticScope(in.TenantID), ModelScope: semanticScope(in.Model), RevisionScope: semanticScope(in.ModelRevision), KnowledgeScope: semanticScope(knowledge), ConstraintScope: generationScope(in.Parameters), ExtraScope: semanticMapScope(in.Extra), PromptScope: semanticScope(dialogue.Prompt), Question: dialogue.Question, Evidence: dialogue.Evidence, Session: dialogue.Session, Slots: slots}
++	entry := semanticEntry{TenantScope: semanticScope(in.TenantID), ModelScope: semanticScope(in.Model), RevisionScope: semanticScope(in.ModelRevision), KnowledgeScope: semanticScope(knowledge), ConstraintScope: generationScope(in.Parameters), ExtraScope: semanticMapScope(in.Extra), PromptScope: semanticScope(dialogue.Prompt), Question: dialogue.Question, Evidence: dialogue.Evidence, Session: dialogue.Session, Slots: slots}
++	applySemanticTaskQuantifier(entry, slots)
++	return entry
+ }
+ func sameSemanticFence(a, b semanticEntry) bool {
+ 	return a.TenantScope == b.TenantScope && a.ModelScope == b.ModelScope && a.RevisionScope == b.RevisionScope && a.KnowledgeScope == b.KnowledgeScope && a.ConstraintScope == b.ConstraintScope && a.ExtraScope == b.ExtraScope && a.PromptScope == b.PromptScope
+@@ -2350,6 +2450,7 @@ func semanticProfileEntries(base semanticEntry, chunkTokens, overlapTokens int)
+ 		e.Evidence = evidence
+ 		e.Slots = extractSlots(semanticSafetyQuestion(e.Question) + "\n" + evidence)
+ 		setSemanticQuestionFactSlot(e.Slots, e.Question)
++		applySemanticTaskQuantifier(e, e.Slots)
+ 		out = append(out, e)
+ 	}
+ 	return out
+@@ -2798,17 +2899,25 @@ var (
+ 	cnNumeralSections   = map[rune]int64{'万': 10000, '亿': 100000000}
+ )
+
+-// 中文层级写法：第 X 级 / 第 X 层 → 缓存层；X 级 / 两道 → 审批等级。
++// Recognize whole numeral chains before binding a named cache layer. Unknown
++// numerals and indefinite/comparative levels cannot prove a replay's scope.
++const semanticCacheLevelNumerals = "零〇○一二两兩三四五六七八九十拾百佰千仟万萬亿億兆廿卅卌壹贰貳叁參肆伍陆陸柒捌玖"
++
++// 中文层级写法：第 X 级 / 第 X 层 → 缓存层；其他 X 级 / 两道 → 审批等级。
+ var (
+-	slotLevelRE        = regexp.MustCompile(`第[一二三四][级层]|[一二三四]级|两道`)
+-	slotLayerLevelTerm = map[string]string{"第一级": "l1", "第一层": "l1", "第二级": "l2", "第二层": "l2", "第三级": "l3", "第三层": "l3", "第四级": "l4", "第四层": "l4"}
+-	slotTierLevelTerm  = map[string]string{"一级": "一级", "二级": "二级", "三级": "三级", "四级": "四级", "两道": "二级"}
+-	slotLayerWordRE    = regexp.MustCompile(`进程内|本地内存|跨副本|跨实例|分布式`)
+-	slotLayerWordTerm  = map[string]string{"进程内": "l1", "本地内存": "l1", "跨副本": "l2", "跨实例": "l2", "分布式": "l2"}
+-	slotMagnitudeRE    = regexp.MustCompile(`千万|百万|十亿|百亿|万亿|亿|万|千|兆|吉`)
+-	slotMagnitudeTerm  = map[string]string{"千万": "10000000", "百万": "1000000", "十亿": "1000000000", "百亿": "10000000000", "万亿": "1000000000000", "亿": "100000000", "万": "10000", "千": "1000", "兆": "1000000", "吉": "1000000000"}
+-	slotRateRE         = regexp.MustCompile(`每秒|每分钟|每小时|每天|每周|每月`)
+-	slotRateTerm       = map[string]string{"每秒": "秒", "每分钟": "分", "每小时": "时", "每天": "天", "每周": "周", "每月": "月"}
++	slotLevelRE               = regexp.MustCompile(`第[一二三四][级层]|[一二三四]级|两道`)
++	slotNamedCacheLevelRE     = regexp.MustCompile(`(?:第)?([0-9` + semanticCacheLevelNumerals + `]+)\s*[级层]\s*(?:共享|本地|内存|语义)?缓存`)
++	slotCacheLevelQualifierRE = regexp.MustCompile(`(?:每|各|任|任意|任何|某|随便|高|低|多|少|上|下)(?:了)?$`)
++	slotCacheLevelRelativeRE  = regexp.MustCompile(`(?:前|后|次|另|另外|前面|后面|上面|下面|上方|下方|相邻|附近)(?:的)?$`)
++	slotCacheLevelDeicticRE   = regexp.MustCompile(`(?:这|那|此|该|本|同|上述|前述|下述|所述)$`)
++	slotLayerLevelTerm        = map[string]string{"第一级": "l1", "第一层": "l1", "第二级": "l2", "第二层": "l2", "第三级": "l3", "第三层": "l3", "第四级": "l4", "第四层": "l4"}
++	slotTierLevelTerm         = map[string]string{"一级": "一级", "二级": "二级", "三级": "三级", "四级": "四级", "两道": "二级"}
++	slotLayerWordRE           = regexp.MustCompile(`进程内|本地内存|跨副本|跨实例|分布式`)
++	slotLayerWordTerm         = map[string]string{"进程内": "l1", "本地内存": "l1", "跨副本": "l2", "跨实例": "l2", "分布式": "l2"}
++	slotMagnitudeRE           = regexp.MustCompile(`千万|百万|十亿|百亿|万亿|亿|万|千|兆|吉`)
++	slotMagnitudeTerm         = map[string]string{"千万": "10000000", "百万": "1000000", "十亿": "1000000000", "百亿": "10000000000", "万亿": "1000000000000", "亿": "100000000", "万": "10000", "千": "1000", "兆": "1000000", "吉": "1000000000"}
++	slotRateRE                = regexp.MustCompile(`每秒|每分钟|每小时|每天|每周|每月`)
++	slotRateTerm              = map[string]string{"每秒": "秒", "每分钟": "分", "每小时": "时", "每天": "天", "每周": "周", "每月": "月"}
+ 	// 量词强度：长词在前，避免「第一个」被拆成「第一」+「个」之类。
+ 	slotQuantifierRE   = regexp.MustCompile(`第一个|首块|首个|唯一|单一|单独|少量|少数|部分|个别|小批|大批|一次|一遍|全部|所有|全量|全都|一律|任何|任意|完整|总是|始终|从不|绝不|只|仅`)
+ 	slotQuantifierTerm = map[string]string{
+@@ -2951,13 +3060,23 @@ func extractSemanticBaseSlots(text string) map[string]string {
+ 			fn(loc[0], lower[loc[0]:loc[1]])
+ 		}
+ 	}
++	var namedCacheLevels [][]int
++	if strings.Contains(lower, "缓存") {
++		namedCacheLevels = slotNamedCacheLevelRE.FindAllStringSubmatchIndex(lower, -1)
++	}
+ 	scan(slotLevelRE, func(at int, match string) {
++		if positionCovered(at, namedCacheLevels) {
++			return
++		}
+ 		if strings.HasPrefix(match, "第") {
+ 			addLayer(at, slotLayerLevelTerm[match])
+ 			return
+ 		}
+ 		add(slotTier, slotTierLevelTerm[match])
+ 	})
++	for _, match := range namedCacheLevels {
++		addLayer(match[0], semanticNamedCacheLevel(lower, match))
++	}
+ 	scan(slotLayerWordRE, func(at int, match string) { addLayer(at, slotLayerWordTerm[match]) })
+
+ 	// 中文数词：与阿拉伯数字共用同一套归一口径（quantity / unit / duration /
+@@ -2966,6 +3085,7 @@ func extractSemanticBaseSlots(text string) map[string]string {
+ 	// 分支负责，这里必须跳过——否则「二级审批」会多出 quantity=2 + unit=级，
+ 	// 把「两道审批」与「二级审批」这类等价写法判成冲突。
+ 	levelSpans := slotLevelRE.FindAllStringIndex(lower, -1)
++	levelSpans = append(levelSpans, namedCacheLevels...)
+ 	for _, loc := range slotCNNumeralRE.FindAllStringIndex(lower, -1) {
+ 		if spanOverlapsAny(loc[0], loc[1], levelSpans) {
+ 			continue
+@@ -3068,6 +3188,51 @@ func extractSemanticBaseSlots(text string) map[string]string {
+ 	return out
+ }
+
++func semanticNamedCacheLevel(text string, match []int) string {
++	prefix := strings.TrimSpace(text[:match[0]])
++	if slotCacheLevelRelativeRE.MatchString(prefix) {
++		return "?"
++	}
++	if deictic := slotCacheLevelDeicticRE.FindStringIndex(prefix); deictic != nil {
++		// A demonstrative is a reference, not the ordinal first layer. Resolve
++		// it only from the adjacent explicit scope in the same clause.
++		if text[match[2]:match[3]] != "一" {
++			return "?"
++		}
++		context := strings.TrimSpace(strings.TrimSuffix(prefix[:deictic[0]], "的"))
++		for word, layer := range slotLayerWordTerm {
++			if strings.HasSuffix(context, word) {
++				if strings.HasPrefix(text[match[0]:], "第") && layer != "l1" {
++					return "?"
++				}
++				return layer
++			}
++		}
++		return "?"
++	}
++	if !strings.HasPrefix(text[match[0]:], "第") && !strings.HasPrefix(strings.TrimSpace(text[match[3]:]), "级") {
++		return "?"
++	}
++	if !slotCacheLevelQualifierRE.MatchString(strings.TrimSpace(text[:match[0]])) {
++		if layer := slotLayerLevelTerm["第"+text[match[2]:match[3]]+"级"]; layer != "" {
++			return layer
++		}
++	}
++	return "?"
++}
++
++func semanticUnsupportedCacheLevel(text string) bool {
++	if !strings.Contains(text, "缓存") {
++		return false
++	}
++	for _, match := range slotNamedCacheLevelRE.FindAllStringSubmatchIndex(text, -1) {
++		if semanticNamedCacheLevel(text, match) == "?" {
++			return true
++		}
++	}
++	return false
++}
++
+ // Both the full slot gate and the post-hit claim check use identical extraction.
+ // The latter needs only these two kinds, not dates, numbers, units or entities.
+ func extractSemanticClaimSlots(lower string, add func(semanticSlotKind, string)) {
+@@ -3590,6 +3755,9 @@ func semanticSlotMismatch(a, b map[string]string) int {
+ 	if a[string(slotNegation)] != b[string(slotNegation)] {
+ 		return semanticSlotNegationConflict
+ 	}
++	if strings.ContainsRune(a[string(slotCacheLayer)], '?') || strings.ContainsRune(b[string(slotCacheLayer)], '?') {
++		return semanticSlotMissing
++	}
+ 	if mismatch := semanticQuestionFactSlotMismatch(a[string(slotFact)], b[string(slotFact)]); mismatch != semanticSlotMatch {
+ 		return mismatch
+ 	}
+@@ -3646,6 +3814,9 @@ var semanticTargetConsistencyRules = []semanticSlotKind{slotQuantifier, slotTarg
+ // （存储里的 `Slots` 不做这个截断——它同时服务命中前的硬门，改它会改变候选集合并
+ // 需要重建索引；本校验是命中后独立算的一次更窄的复核。）
+ func semanticTargetMismatch(q, entry semanticEntry) bool {
++	if semanticUnsupportedCacheLevel(q.Question) || semanticUnsupportedCacheLevel(entry.Question) {
++		return true
++	}
+ 	if semanticQuestionFactMismatch(q.Question, entry.Question) != semanticSlotMatch {
+ 		return true
+ 	}
+@@ -3689,7 +3860,7 @@ func claimScopeValue(e semanticEntry, kind semanticSlotKind) string {
+ }
+
+ func claimScopeSlots(e semanticEntry) map[string]string {
+-	text := strings.ToLower(negationAssertion(semanticSafetyQuestion(e.Question) + "\n" + e.Evidence))
++	text := strings.ToLower(negationAssertion(semanticSafetyQuestion(semanticTaskQuantifierQuestion(e)) + "\n" + e.Evidence))
+ 	sets := map[semanticSlotKind]map[string]struct{}{}
+ 	extractSemanticClaimSlots(text, func(kind semanticSlotKind, value string) {
+ 		if value == "" {
+@@ -3885,6 +4056,8 @@ func (s *qdrantSemanticStore) doWithClient(ctx context.Context, client *http.Cli
+ 	if s.opts.APIKey != "" {
+ 		req.Header.Set("api-key", s.opts.APIKey)
+ 	}
++	finishObservation := semanticObserveRPC(ctx)
++	defer finishObservation()
+ 	resp, err := client.Do(req)
+ 	if err != nil {
+ 		return err
+diff --git a/internal/cache/semantic_cache_layer_test.go b/internal/cache/semantic_cache_layer_test.go
+index e4dc509..b8de3fc 100644
+--- a/internal/cache/semantic_cache_layer_test.go
++++ b/internal/cache/semantic_cache_layer_test.go
+@@ -20,6 +20,112 @@ func TestSemanticCacheLayerOrdinalAliases(t *testing.T) {
+ 	}
+ }
+
++func TestSemanticCacheLayerCardinalAliases(t *testing.T) {
++	for i, numeral := range []string{"一", "二", "三", "四"} {
++		for _, modifier := range []string{"", "共享", "本地", "内存", "语义"} {
++			text := numeral + "级" + modifier + "缓存"
++			want := map[string]string{"cache_layer": fmt.Sprintf("l%d", i+1), "negation": "false"}
++			if got := extractSlots(text); !reflect.DeepEqual(got, want) {
++				t.Errorf("%q: got %+v, want %+v", text, got, want)
++			}
++		}
++	}
++	for _, text := range []string{"二级审批缓存", "缓存需要二级审批", "二级审批后访问缓存", "二级", "两道缓存审批"} {
++		got := extractSlots(text)
++		if got["tier"] != "二级" || got["cache_layer"] != "" {
++			t.Errorf("an unrelated cache mention must not rebind approval tier: %q -> %+v", text, got)
++		}
++	}
++	got := extractSlots("一级缓存需要二级审批")
++	if got["cache_layer"] != "l1" || got["tier"] != "二级" {
++		t.Fatalf("each level must bind to its adjacent noun: %+v", got)
++	}
++	for _, tc := range []struct {
++		query, source string
++		want          int
++	}{
++		{"一级缓存", "L1缓存", semanticSlotMatch},
++		{"二级共享缓存", "跨副本缓存", semanticSlotMatch},
++		{"一级缓存", "L2缓存", semanticSlotValueConflict},
++		{"二级共享缓存", "缓存", semanticSlotMissing},
++		{"先一级缓存再二级缓存", "先L2缓存再L1缓存", semanticSlotValueConflict},
++		{"二级审批", "三级审批", semanticSlotValueConflict},
++	} {
++		if got := semanticSlotMismatch(extractSlots(tc.query), extractSlots(tc.source)); got != tc.want {
++			t.Errorf("query=%q source=%q got %d want %d", tc.query, tc.source, got, tc.want)
++		}
++	}
++}
++
++func TestSemanticCacheLayerCardinalDoesNotTruncateNumerals(t *testing.T) {
++	for _, tc := range []struct{ level, suffix string }{
++		{"十一级", "L1"}, {"二十一级", "L1"}, {"第十一级", "L1"},
++		{"十二级", "L2"}, {"十三级", "L3"}, {"二十四级", "L4"},
++		{"〇一级", "L1"},
++	} {
++		for _, noun := range []string{"缓存", "共享缓存", "本地缓存"} {
++			query, source := tc.level+noun+"的有效期是多少？", tc.suffix+"缓存的有效期是多少？"
++			q, s := extractSlots(query), extractSlots(source)
++			if q["cache_layer"] == s["cache_layer"] {
++				t.Errorf("compound numeral was truncated: %q -> %+v", query, q)
++			}
++			if semanticSlotMismatch(q, s) == semanticSlotMatch && !semanticTargetMismatch(semanticEntry{Question: query}, semanticEntry{Question: source}) {
++				t.Errorf("unsupported level must not reuse a one-digit layer: %q / %q", query, source)
++			}
++		}
++	}
++}
++
++func TestSemanticCacheLayerUnknownLevelFailsClosed(t *testing.T) {
++	for _, level := range []string{"十一级", "二十一级", "第十一级", "廿一级", "卅二级", "卌三级", "壹拾一级", "貳拾肆级", "两级", "1级", "11级", "某一级", "任意一级", "每一级", "高一级", "一层", "十一层"} {
++		for _, noun := range []string{"缓存", "共享缓存", "内存缓存"} {
++			for _, tail := range []string{"通过一级审批。", "通过一级审批，默认有效期是多少？"} {
++				query, source := level+noun+tail, "L1缓存"+tail
++				q, s := extractSlots(query), extractSlots(source)
++				if semanticSlotMismatch(q, s) == semanticSlotMatch {
++					t.Errorf("unknown cache level must fail closed despite matching approval tier: %q -> %+v", query, q)
++				}
++				if semanticSlotMismatch(q, q) == semanticSlotMatch {
++					t.Errorf("an unsupported level cannot establish semantic compatibility even with itself: %q", query)
++				}
++				if !semanticTargetMismatch(semanticEntry{Question: query}, semanticEntry{Question: source}) {
++					t.Errorf("fresh-question check must reject unknown layers even with stale serialized slots: %q", query)
++				}
++			}
++		}
++	}
++	first, second := extractSlots("十一级缓存有效期是多少？"), extractSlots("二十一级缓存有效期是多少？")
++	if semanticSlotMismatch(first, second) == semanticSlotMatch || semanticSlotMismatch(second, first) == semanticSlotMatch {
++		t.Fatal("different compound levels must not collapse to a common suffix tier")
++	}
++}
++
++func TestSemanticCacheLayerRelativeAndDeicticContext(t *testing.T) {
++	for _, level := range []string{"前一级", "后一级", "次一级", "另一级", "这一级", "那一级", "本一级", "前面一级", "后面一级", "另外一级", "上述一级"} {
++		for _, noun := range []string{"缓存", "共享缓存"} {
++			query, source := level+noun+"默认有效期是多少？", "L1缓存默认有效期是多少？"
++			if semanticSlotMismatch(extractSlots(query), extractSlots(source)) == semanticSlotMatch || !semanticTargetMismatch(semanticEntry{Question: query}, semanticEntry{Question: source}) {
++				t.Errorf("unresolved relative/deictic level reused an absolute source: %q", query)
++			}
++		}
++	}
++	for _, query := range []string{"进程内前一级缓存默认有效期是多少？", "前一级缓存，与进程内缓存无关，默认有效期是多少？", "这一级缓存。进程内缓存已配置完成。"} {
++		if semanticSlotMismatch(extractSlots(query), extractSlots("L1缓存默认有效期是多少？")) == semanticSlotMatch {
++			t.Errorf("an unrelated absolute scope must not resolve a relative/deictic level: %q", query)
++		}
++	}
++	for _, tc := range []struct{ question, layer string }{
++		{"进程内那一级缓存默认有效期是多少？", "l1"},
++		{"本地内存的这一级缓存默认有效期是多少？", "l1"},
++		{"跨副本那一级缓存默认有效期是多少？", "l2"},
++		{"跨实例的那一层共享缓存默认有效期是多少？", "l2"},
++	} {
++		if got := extractSlots(tc.question); got["cache_layer"] != tc.layer {
++			t.Errorf("an adjacent explicit context must resolve its deictic reference: %q -> %+v", tc.question, got)
++		}
++	}
++}
++
+ func TestSemanticCacheLayerOrdinalConflicts(t *testing.T) {
+ 	for _, query := range []string{"第一层缓存", "第二层缓存", "第三层缓存", "第四层缓存"} {
+ 		for _, profile := range []string{"第一级缓存", "第二级缓存", "第三级缓存", "第四级缓存"} {
+diff --git a/internal/cache/semantic_dependency_admission.go b/internal/cache/semantic_dependency_admission.go
+index 64a7a5c..f595e8f 100644
+--- a/internal/cache/semantic_dependency_admission.go
++++ b/internal/cache/semantic_dependency_admission.go
+@@ -3,6 +3,7 @@ package cache
+ import (
+ 	"context"
+ 	"errors"
++	"time"
+ )
+
+ var errSemanticDependencyBusy = errors.New("semantic dependency admission busy")
+@@ -12,21 +13,36 @@ type semanticDependencyAdmission func(context.Context) (func(), error)
+ // Qdrant lookups share external workers, not decisions. Charge the semaphore
+ // only to actual embedding/search/rerank work, never to its waiting callers.
+ func (s *semanticCache) admitSemanticLookup(ctx context.Context, query ...semanticEntry) (func(), bool) {
++	return s.admitSemanticLookupObserved(ctx, nil, query...)
++}
++
++func (s *semanticCache) admitSemanticLookupObserved(ctx context.Context, observation *SemanticAdmissionObservation, query ...semanticEntry) (func(), bool) {
++	return s.admitSemanticLookupWorkflowObserved(ctx, observation, nil, nil, query...)
++}
++
++func (s *semanticCache) admitSemanticLookupWorkflowObserved(ctx context.Context, observation *SemanticAdmissionObservation, workflow *SemanticWorkflowObservation, pool *SemanticPoolObservation, query ...semanticEntry) (func(), bool) {
+ 	if _, ok := s.store.(*qdrantSemanticStore); !ok {
+-		return s.admitStage2(ctx)
++		return s.admitStage2Observed(ctx, observation)
+ 	}
+-	if !s.stage2Allowed(ctx) {
++	if !s.stage2AllowedObserved(ctx, observation) {
+ 		return nil, false
+ 	}
+ 	if len(query) > 0 {
+ 		capacity := cap(s.sem)
+-		if s.embeddingFlights.cached(s.opts, query[0]) {
++		memo := s.embeddingFlights.cached(s.opts, query[0])
++		if workflow != nil {
++			workflow.MemoChecked, workflow.MemoHit = true, memo
++		}
++		if memo {
+ 			// Completed model work needs no embedding slot. Keep hot retrieval
+ 			// bookkeeping bounded by the existing model memo capacity; actual
+ 			// search/reranker workers still use the unchanged dependency gate.
+ 			capacity = max(capacity, s.opts.ProfileQueueCapacity)
+ 		}
+-		release, ok := s.workflowAdmission.acquire(ctx, query[0], capacity)
++		release, ok := s.workflowAdmission.acquireObserved(ctx, query[0], capacity, observation, workflow)
++		if pool != nil {
++			*pool = semanticPoolObservation(s.sem, s.dependencyContinuations.Load())
++		}
+ 		if !ok {
+ 			if ctx.Err() != nil {
+ 				s.skips.budget.Add(1)
+@@ -53,13 +69,16 @@ func (s *semanticCache) vectorSearchAdmission() semanticDependencyAdmission {
+ 		return s.dependencyAdmission()
+ 	}
+ 	return func(ctx context.Context) (func(), error) {
++		s.observeSlotCall(ctx, semanticSlotVector)
+ 		release, ok := s.acquireStage2Slot(ctx, false, s.vectorSem, s.opts.QueryBudget)
+ 		if ok {
+ 			return release, nil
+ 		}
+ 		if err := ctx.Err(); err != nil {
++			semanticObserveGate(ctx, semanticObservedContext(ctx))
+ 			return nil, err
+ 		}
++		semanticObserveGate(ctx, "acquire_timeout")
+ 		return nil, errSemanticDependencyBusy
+ 	}
+ }
+@@ -77,32 +96,43 @@ func (s *semanticCache) foregroundDependencyAdmission(continuation bool) semanti
+ 		return nil
+ 	}
+ 	return func(ctx context.Context) (func(), error) {
++		class := semanticSlotEmbedding
++		if continuation {
++			class = semanticSlotContinuation
++		}
++		s.observeSlotCall(ctx, class)
+ 		if ctx.Err() != nil {
++			semanticObserveGate(ctx, semanticObservedContext(ctx))
+ 			return nil, ctx.Err()
+ 		}
+ 		if continuation {
+ 			s.dependencyContinuations.Add(1)
+ 			defer s.dependencyContinuations.Add(-1)
++			defer func() { semanticObservePool(ctx, s.sem, s.dependencyContinuations.Load()) }()
+ 		} else {
+ 			// Never enqueue new embedding ahead of a retrieval continuation.
+ 			// Shared waiters reuse the existing worker without entering here.
+ 			if s.dependencyContinuations.Load() > 0 {
++				semanticObserveGate(ctx, "continuation_waiting")
+ 				return nil, errSemanticDependencyBusy
+ 			}
+ 			select {
+ 			case s.sem <- struct{}{}:
+-				release := func() { s.recordStage2Activity(); <-s.sem }
++				release := semanticObservedContextSlotRelease(ctx, func() { s.recordStage2Activity(); <-s.sem })
+ 				if err := ctx.Err(); err != nil {
+ 					release()
++					semanticObserveGate(ctx, semanticObservedContext(ctx))
+ 					return nil, err
+ 				}
+ 				if s.dependencyContinuations.Load() > 0 {
+ 					release()
++					semanticObserveGate(ctx, "priority_race")
+ 					return nil, errSemanticDependencyBusy
+ 				}
+ 				s.recordStage2Activity()
+ 				return release, nil
+ 			default:
++				semanticObserveGate(ctx, "pool_full")
+ 				return nil, errSemanticDependencyBusy
+ 			}
+ 		}
+@@ -111,8 +141,10 @@ func (s *semanticCache) foregroundDependencyAdmission(continuation bool) semanti
+ 			return release, nil
+ 		}
+ 		if ctx.Err() != nil {
++			semanticObserveGate(ctx, semanticObservedContext(ctx))
+ 			return nil, ctx.Err()
+ 		}
++		semanticObserveGate(ctx, "acquire_timeout")
+ 		return nil, errSemanticDependencyBusy
+ 	}
+ }
+@@ -127,12 +159,14 @@ func (s *semanticCache) speculativeDependencyAdmission() semanticDependencyAdmis
+ 		return nil
+ 	}
+ 	return func(ctx context.Context) (func(), error) {
++		s.observeSlotCall(ctx, semanticSlotSpeculation)
++		defer func() { semanticObservePool(ctx, s.sem, s.dependencyContinuations.Load()) }()
+ 		if err := ctx.Err(); err != nil {
+ 			return nil, err
+ 		}
+ 		select {
+ 		case s.sem <- struct{}{}:
+-			release := func() { s.recordStage2Activity(); <-s.sem }
++			release := semanticObservedContextSlotRelease(ctx, func() { s.recordStage2Activity(); <-s.sem })
+ 			if len(s.sem) > cap(s.sem)/2 {
+ 				release()
+ 				return nil, errSemanticDependencyBusy
+@@ -149,8 +183,29 @@ func (s *semanticCache) speculativeDependencyAdmission() semanticDependencyAdmis
+ 	}
+ }
+
+-func acquireSemanticDependency(ctx context.Context, admission []semanticDependencyAdmission) (func(), error) {
++func acquireSemanticDependency(ctx context.Context, admission []semanticDependencyAdmission) (release func(), resultErr error) {
++	w := semanticWorkObserver(ctx)
++	if w != nil {
++		started := time.Now()
++		defer func() {
++			w.phase.GateWait = semanticObservedSince(started)
++			if len(admission) == 0 || admission[0] == nil {
++				w.phase.Gate, w.phase.GateWait = "not_required", SemanticObservedDuration{}
++				return
++			}
++			if w.phase.Gate == "" {
++				w.phase.Gate = "acquired"
++				if errors.Is(resultErr, errSemanticDependencyBusy) {
++					w.phase.Gate = "busy_unclassified"
++				} else if resultErr != nil {
++					w.phase.Gate = "error"
++				}
++				w.phase.Remaining = semanticObservedRemaining(ctx)
++			}
++		}()
++	}
+ 	if ctx.Err() != nil {
++		semanticObserveGate(ctx, semanticObservedContext(ctx))
+ 		return nil, ctx.Err()
+ 	}
+ 	if len(admission) > 0 && admission[0] != nil {
+@@ -168,6 +223,10 @@ func admittedSemanticRerank(ctx context.Context, opts SemanticOptions, query str
+ 		return err
+ 	}
+ 	defer release()
++	if w := semanticWorkObserver(ctx); w != nil {
++		started := time.Now()
++		defer func() { w.phase.Work = semanticObservedSince(started) }()
++	}
+ 	return rerank(ctx, opts.Reranker, query, candidates)
+ }
+ func admittedSemanticSearch(ctx context.Context, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, admission ...semanticDependencyAdmission) (semanticSearchOutcome, error) {
+@@ -176,5 +235,9 @@ func admittedSemanticSearch(ctx context.Context, store *qdrantSemanticStore, q s
+ 		return semanticSearchOutcome{}, err
+ 	}
+ 	defer release()
++	if w := semanticWorkObserver(ctx); w != nil {
++		started := time.Now()
++		defer func() { w.phase.Work = semanticObservedSince(started) }()
++	}
+ 	return store.search(ctx, q, vector, limit, ids)
+ }
+diff --git a/internal/cache/semantic_embedding_flight.go b/internal/cache/semantic_embedding_flight.go
+index 5d988ff..0bb5593 100644
+--- a/internal/cache/semantic_embedding_flight.go
++++ b/internal/cache/semantic_embedding_flight.go
+@@ -30,11 +30,12 @@ type semanticEmbeddingMemoEntry struct {
+ type semanticEmbeddingWaiter struct{ ctx context.Context }
+
+ type semanticEmbeddingFlight struct {
+-	done    chan struct{}
+-	cancel  context.CancelFunc
+-	waiters map[*semanticEmbeddingWaiter]struct{}
+-	vector  []float64
+-	err     error
++	done        chan struct{}
++	cancel      context.CancelFunc
++	waiters     map[*semanticEmbeddingWaiter]struct{}
++	vector      []float64
++	err         error
++	observation *semanticWorkObservation
+ }
+
+ func (f *semanticEmbeddingFlights) epoch() uint64 {
+@@ -67,16 +68,24 @@ func (f *semanticEmbeddingFlights) remember(ctx context.Context, opts SemanticOp
+ }
+
+ func (f *semanticEmbeddingFlights) run(ctx context.Context, opts SemanticOptions, query semanticEntry, admission ...semanticDependencyAdmission) ([]float64, error) {
++	return f.runObserved(ctx, opts, query, nil, admission...)
++}
++
++func (f *semanticEmbeddingFlights) runObserved(ctx context.Context, opts SemanticOptions, query semanticEntry, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) (vector []float64, resultErr error) {
++	if observation != nil {
++		*observation = SemanticDependencyObservation{}
++		defer func() { semanticObserveStatus(observation, resultErr) }()
++	}
+ 	if err := ctx.Err(); err != nil {
+ 		return nil, err
+ 	}
+-	query.Question = semanticModelQuestion(query.Question)
++	query.Question = semanticEmbeddingModelQuestion(query)
+ 	budget := opts.QueryBudget
+ 	if opts.Embedding.Timeout > 0 && (budget <= 0 || opts.Embedding.Timeout < budget) {
+ 		budget = opts.Embedding.Timeout
+ 	}
+ 	if opts.ProfileQueueCapacity <= 0 || budget <= 0 {
+-		return directSemanticEmbedding(ctx, opts.Embedding, query.Question, admission...)
++		return directSemanticEmbeddingObserved(ctx, opts.Embedding, query.Question, observation, admission...)
+ 	}
+ 	key := semanticEmbeddingFlightKey(opts.Embedding, query)
+ 	f.mu.Lock()
+@@ -90,6 +99,9 @@ func (f *semanticEmbeddingFlights) run(ctx context.Context, opts SemanticOptions
+ 				if err := ctx.Err(); err != nil {
+ 					return nil, err
+ 				}
++				if observation != nil {
++					observation.Mode, observation.RPCObserved = "memo", true
++				}
+ 				return vector, nil
+ 			}
+ 			f.order.Remove(element)
+@@ -99,7 +111,7 @@ func (f *semanticEmbeddingFlights) run(ctx context.Context, opts SemanticOptions
+ 	call := f.flights[key]
+ 	if call == nil && len(f.flights) >= opts.ProfileQueueCapacity {
+ 		f.mu.Unlock()
+-		return directSemanticEmbedding(ctx, opts.Embedding, query.Question, admission...)
++		return directSemanticEmbeddingObserved(ctx, opts.Embedding, query.Question, observation, admission...)
+ 	}
+ 	var workCtx context.Context
+ 	generation := f.generation
+@@ -107,6 +119,7 @@ func (f *semanticEmbeddingFlights) run(ctx context.Context, opts SemanticOptions
+ 		var cancel context.CancelFunc
+ 		workCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), budget)
+ 		call = &semanticEmbeddingFlight{done: make(chan struct{}), cancel: cancel, waiters: make(map[*semanticEmbeddingWaiter]struct{})}
++		workCtx, call.observation = semanticObserveWork(workCtx, observation != nil)
+ 		if f.flights == nil {
+ 			f.flights = make(map[[sha256.Size]byte]*semanticEmbeddingFlight)
+ 		}
+@@ -116,13 +129,29 @@ func (f *semanticEmbeddingFlights) run(ctx context.Context, opts SemanticOptions
+ 	call.waiters[waiter] = struct{}{}
+ 	f.mu.Unlock()
+ 	if workCtx != nil {
++		if observation != nil {
++			observation.Mode = "new"
++		}
+ 		go f.work(workCtx, opts, query.Question, key, generation, call, admission...)
++	} else if observation != nil {
++		observation.Mode = "join"
+ 	}
+ 	defer f.leave(key, call, waiter)
++	var sharedStarted time.Time
++	if observation != nil {
++		sharedStarted = time.Now()
++	}
+ 	select {
+ 	case <-ctx.Done():
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
+ 		return nil, ctx.Err()
+ 	case <-call.done:
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
++		semanticCopyWork(observation, call.observation)
+ 		if err := ctx.Err(); err != nil {
+ 			return nil, err
+ 		}
+@@ -207,6 +236,10 @@ func directSemanticEmbedding(ctx context.Context, service SemanticServiceOptions
+ 		return nil, err
+ 	}
+ 	defer release()
++	if w := semanticWorkObserver(ctx); w != nil {
++		started := time.Now()
++		defer func() { w.phase.Work = semanticObservedSince(started) }()
++	}
+ 	vector, err := embed(ctx, service, question)
+ 	if err != nil {
+ 		return nil, err
+@@ -220,6 +253,15 @@ func directSemanticEmbedding(ctx context.Context, service SemanticServiceOptions
+ 	return vector, nil
+ }
+
++func directSemanticEmbeddingObserved(ctx context.Context, service SemanticServiceOptions, question string, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) ([]float64, error) {
++	if observation != nil {
++		observation.Mode = "direct"
++	}
++	ctx, worker := semanticObserveWork(ctx, observation != nil)
++	defer semanticCopyWork(observation, worker)
++	return directSemanticEmbedding(ctx, service, question, admission...)
++}
++
+ func validSemanticEmbeddingVector(vector []float64) bool {
+ 	if len(vector) == 0 {
+ 		return false
+@@ -238,10 +280,12 @@ func semanticEmbeddingFlightKey(service SemanticServiceOptions, query semanticEn
+ 	writeSemanticRerankKey(digest, service.Model)
+ 	identity := sha256.Sum256([]byte(service.APIKey))
+ 	_, _ = digest.Write(identity[:])
+-	writeSemanticRerankKey(digest, semanticModelQuestion(query.Question))
++	writeSemanticRerankKey(digest, semanticEmbeddingModelQuestion(query))
+ 	for _, scope := range []string{query.TenantScope, query.ModelScope, query.RevisionScope, query.KnowledgeScope, query.ConstraintScope, query.ExtraScope, query.PromptScope} {
+ 		writeSemanticRerankKey(digest, scope)
+ 	}
++	writeSemanticRerankKey(digest, query.Evidence)
++	writeSemanticRerankKey(digest, query.Session)
+ 	var key [sha256.Size]byte
+ 	copy(key[:], digest.Sum(nil))
+ 	return key
+diff --git a/internal/cache/semantic_profile_priority.go b/internal/cache/semantic_profile_priority.go
+index f8de9d2..72ce0fd 100644
+--- a/internal/cache/semantic_profile_priority.go
++++ b/internal/cache/semantic_profile_priority.go
+@@ -34,6 +34,14 @@ func (s *semanticCache) profileIdleDelay() time.Duration {
+ // spare dependency slot without queueing ahead of
+ // queries. The single profile worker holds that slot until the task completes.
+ func (s *semanticCache) acquireProfileWork(ctx context.Context, refresh ...<-chan time.Time) (func(), bool) {
++	return s.acquireProfileWorkObserved(ctx, false, refresh...)
++}
++
++func (s *semanticCache) acquireProfileWorkObserved(ctx context.Context, observed bool, refresh ...<-chan time.Time) (func(), bool) {
++	var counter *semanticSlotCounter
++	if observed && s.sem != nil {
++		counter = s.slotObservations.acquireCall(semanticSlotProfile)
++	}
+ 	quiesce := s.semanticQuiesceSignal()
+ 	started := time.Now()
+ 	maxDefer := s.opts.QueryBudget
+@@ -67,7 +75,7 @@ func (s *semanticCache) acquireProfileWork(ctx context.Context, refresh ...<-cha
+ 			if cap(s.sem) == 1 || cap(s.sem)-len(s.sem) > 1 {
+ 				select {
+ 				case s.sem <- struct{}{}:
+-					release := func() { <-s.sem }
++					release := semanticObservedSlotRelease(func() { <-s.sem }, counter)
+ 					if ctx.Err() != nil {
+ 						release()
+ 						return nil, false
+diff --git a/internal/cache/semantic_question_fact.go b/internal/cache/semantic_question_fact.go
+index dac44ae..f60a234 100644
+--- a/internal/cache/semantic_question_fact.go
++++ b/internal/cache/semantic_question_fact.go
+@@ -178,7 +178,7 @@ func semanticQuestionFactFrom(text string) semanticQuestionFact {
+ 				layerText = context
+ 			}
+ 			fact.Layer = extractSemanticBaseSlots(layerText)[string(slotCacheLayer)]
+-			if strings.Contains(fact.Layer, "|") {
++			if strings.ContainsAny(fact.Layer, "|?") {
+ 				return semanticQuestionFact{Ambiguous: true}
+ 			}
+ 		}
+diff --git a/internal/cache/semantic_rerank_memo.go b/internal/cache/semantic_rerank_memo.go
+index 40a9396..70ef12b 100644
+--- a/internal/cache/semantic_rerank_memo.go
++++ b/internal/cache/semantic_rerank_memo.go
+@@ -34,11 +34,12 @@ func (m *semanticRerankMemo) prime(ctx context.Context, opts SemanticOptions, qu
+ type semanticRerankWaiter struct{ ctx context.Context }
+
+ type semanticRerankFlight struct {
+-	done    chan struct{}
+-	cancel  context.CancelFunc
+-	waiters map[*semanticRerankWaiter]struct{}
+-	scores  []semanticRerankMemoScore
+-	err     error
++	done        chan struct{}
++	cancel      context.CancelFunc
++	waiters     map[*semanticRerankWaiter]struct{}
++	scores      []semanticRerankMemoScore
++	err         error
++	observation *semanticWorkObservation
+ }
+
+ type semanticRerankMemoEntry struct {
+@@ -53,10 +54,28 @@ type semanticRerankMemoScore struct {
+ }
+
+ func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, admission ...semanticDependencyAdmission) error {
++	return m.runObserved(ctx, opts, query, candidates, nil, admission...)
++}
++
++func (m *semanticRerankMemo) runObserved(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) (resultErr error) {
++	return m.runPoolObserved(ctx, opts, query, candidates, observation, nil, admission...)
++}
++
++func (m *semanticRerankMemo) runPoolObserved(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, observation *SemanticDependencyObservation, pool *SemanticPoolObservation, admission ...semanticDependencyAdmission) (resultErr error) {
++	if observation != nil {
++		*observation = SemanticDependencyObservation{}
++		defer func() { semanticObserveStatus(observation, resultErr) }()
++	}
+ 	if err := ctx.Err(); err != nil {
+ 		return err
+ 	}
+ 	if opts.ProfileQueueCapacity <= 0 || opts.TTL <= 0 || len(candidates) == 0 {
++		if observation != nil {
++			observation.Mode = "direct"
++		}
++		var worker *semanticWorkObservation
++		ctx, worker = semanticObserveWork(ctx, observation != nil)
++		defer semanticCopyWork(observation, worker, pool)
+ 		return admittedSemanticRerank(ctx, opts, query, candidates, admission...)
+ 	}
+ 	key := semanticRerankMemoKey(opts.Reranker, query, candidates)
+@@ -74,6 +93,9 @@ func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, quer
+ 				candidates[i].logit, candidates[i].rerank = score.logit, score.rerank
+ 			}
+ 			m.mu.Unlock()
++			if observation != nil {
++				observation.Mode, observation.RPCObserved = "memo", true
++			}
+ 			return nil
+ 		}
+ 		m.order.Remove(element)
+@@ -86,6 +108,12 @@ func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, quer
+ 	call := m.flights[key]
+ 	if call == nil && (budget <= 0 || len(m.flights) >= opts.ProfileQueueCapacity) {
+ 		m.mu.Unlock()
++		if observation != nil {
++			observation.Mode = "direct"
++		}
++		var worker *semanticWorkObservation
++		ctx, worker = semanticObserveWork(ctx, observation != nil)
++		defer semanticCopyWork(observation, worker, pool)
+ 		return m.runDirect(ctx, opts, query, candidates, key, generation, admission...)
+ 	}
+ 	waiter := &semanticRerankWaiter{ctx: ctx}
+@@ -95,6 +123,7 @@ func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, quer
+ 		var cancel context.CancelFunc
+ 		workCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), budget)
+ 		call = &semanticRerankFlight{done: make(chan struct{}), cancel: cancel, waiters: make(map[*semanticRerankWaiter]struct{})}
++		workCtx, call.observation = semanticObserveWork(workCtx, observation != nil)
+ 		if m.flights == nil {
+ 			m.flights = make(map[[sha256.Size]byte]*semanticRerankFlight)
+ 		}
+@@ -108,13 +137,29 @@ func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, quer
+ 	call.waiters[waiter] = struct{}{}
+ 	m.mu.Unlock()
+ 	if workCtx != nil {
++		if observation != nil {
++			observation.Mode = "new"
++		}
+ 		go m.runFlight(workCtx, opts, query, work, key, generation, call, admission...)
++	} else if observation != nil {
++		observation.Mode = "join"
+ 	}
+ 	defer m.leaveFlight(key, call, waiter)
++	var sharedStarted time.Time
++	if observation != nil {
++		sharedStarted = time.Now()
++	}
+ 	select {
+ 	case <-ctx.Done():
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
+ 		return ctx.Err()
+ 	case <-call.done:
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
++		semanticCopyWork(observation, call.observation, pool)
+ 		if err := ctx.Err(); err != nil {
+ 			return err
+ 		}
+diff --git a/internal/cache/semantic_runtime_regression_test.go b/internal/cache/semantic_runtime_regression_test.go
+index a1ccc2d..591e248 100644
+--- a/internal/cache/semantic_runtime_regression_test.go
++++ b/internal/cache/semantic_runtime_regression_test.go
+@@ -120,10 +120,10 @@ func TestSemanticRuntimeRejectedPredictionStillUsesUpdatedStore(t *testing.T) {
+
+ func TestSemanticRuntimeCanceledProfileDoesNotReuseVector(t *testing.T) {
+ 	s, _, _ := profilePriorityTestCache(t)
+-	s.rememberEmbedding("query", []float64{1, 0, 0})
++	s.rememberEmbedding(semanticEntry{Question: "query"}, []float64{1, 0, 0})
+ 	ctx, cancel := context.WithCancel(context.Background())
+ 	cancel()
+-	vector, err := s.embedQuestion(ctx, "query")
++	vector, err := s.embedQuestion(ctx, semanticEntry{Question: "query"})
+ 	if !errors.Is(err, context.Canceled) || vector != nil {
+ 		t.Fatal("canceled profiling reused a vector and continued work")
+ 	}
+diff --git a/internal/cache/semantic_search_flight.go b/internal/cache/semantic_search_flight.go
+index b85766f..7d5b5a3 100644
+--- a/internal/cache/semantic_search_flight.go
++++ b/internal/cache/semantic_search_flight.go
+@@ -32,6 +32,7 @@ type semanticSearchFlight struct {
+ 	result          semanticSearchOutcome
+ 	err             error
+ 	resetGeneration uint64
++	observation     *semanticWorkObservation
+ }
+
+ var errSemanticSearchRefresh = errors.New("semantic search metadata refreshed")
+@@ -75,11 +76,19 @@ func semanticQdrantSearchKey(store *qdrantSemanticStore, q semanticEntry, vector
+ }
+
+ func (f *semanticSearchFlights) run(ctx context.Context, opts SemanticOptions, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, admission ...semanticDependencyAdmission) (semanticSearchOutcome, error) {
++	return f.runObserved(ctx, opts, store, q, vector, limit, ids, nil, admission...)
++}
++
++func (f *semanticSearchFlights) runObserved(ctx context.Context, opts SemanticOptions, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) (result semanticSearchOutcome, resultErr error) {
++	if observation != nil {
++		*observation = SemanticDependencyObservation{}
++		defer func() { semanticObserveStatus(observation, resultErr) }()
++	}
+ 	if err := ctx.Err(); err != nil {
+ 		return semanticSearchOutcome{}, err
+ 	}
+ 	if opts.QueryBudget <= 0 || opts.Tuning.MaxConcurrentQueries <= 0 {
+-		return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
++		return observedSemanticSearch(ctx, store, q, vector, limit, ids, observation, admission...)
+ 	}
+ 	digest := semanticQdrantSearchKey(store, q, vector, limit, ids)
+ 	capacity := opts.Tuning.MaxConcurrentQueries
+@@ -95,15 +104,21 @@ func (f *semanticSearchFlights) run(ctx context.Context, opts SemanticOptions, s
+ 		retiredFull := len(f.retired) > 0
+ 		f.mu.Unlock()
+ 		if retiredFull {
++			if observation != nil {
++				observation.Mode, observation.Gate = "rejected", "retired_capacity"
++				observation.Remaining = semanticObservedRemaining(ctx)
++				observation.RPCObserved = true
++			}
+ 			return semanticSearchOutcome{}, errSemanticDependencyBusy
+ 		}
+-		return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
++		return observedSemanticSearch(ctx, store, q, vector, limit, ids, observation, admission...)
+ 	}
+ 	var workCtx context.Context
+ 	if call == nil {
+ 		var cancel context.CancelFunc
+ 		workCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), opts.QueryBudget)
+ 		call = &semanticSearchFlight{done: make(chan struct{}), cancel: cancel, resetGeneration: f.resetGeneration}
++		workCtx, call.observation = semanticObserveWork(workCtx, observation != nil)
+ 		if f.flights == nil {
+ 			f.flights = make(map[semanticSearchFlightKey]*semanticSearchFlight)
+ 		}
+@@ -112,17 +127,33 @@ func (f *semanticSearchFlights) run(ctx context.Context, opts SemanticOptions, s
+ 	call.waiters++
+ 	f.mu.Unlock()
+ 	if workCtx != nil {
++		if observation != nil {
++			observation.Mode = "new"
++		}
+ 		// Keep the worker independent of caller-owned mutable input slices/maps.
+ 		q = cloneSemanticEntry(q)
+ 		vector = append([]float64(nil), vector...)
+ 		ids = append([]string(nil), ids...)
+ 		go f.work(workCtx, store, q, vector, limit, ids, key, call, opts.QueryBudget, admission...)
++	} else if observation != nil {
++		observation.Mode = "join"
+ 	}
+ 	defer f.leave(key, call)
++	var sharedStarted time.Time
++	if observation != nil {
++		sharedStarted = time.Now()
++	}
+ 	select {
+ 	case <-ctx.Done():
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
+ 		return semanticSearchOutcome{}, ctx.Err()
+ 	case <-call.done:
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
++		semanticCopyWork(observation, call.observation)
+ 		if err := ctx.Err(); err != nil {
+ 			return semanticSearchOutcome{}, err
+ 		}
+@@ -143,6 +174,15 @@ func (f *semanticSearchFlights) run(ctx context.Context, opts SemanticOptions, s
+ 	}
+ }
+
++func observedSemanticSearch(ctx context.Context, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) (semanticSearchOutcome, error) {
++	if observation != nil {
++		observation.Mode = "direct"
++	}
++	ctx, worker := semanticObserveWork(ctx, observation != nil)
++	defer semanticCopyWork(observation, worker)
++	return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
++}
++
+ func (f *semanticSearchFlights) work(ctx context.Context, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, key semanticSearchFlightKey, call *semanticSearchFlight, budget time.Duration, admission ...semanticDependencyAdmission) {
+ 	defer call.cancel()
+ 	result, err := admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
+diff --git a/internal/cache/semantic_speculation.go b/internal/cache/semantic_speculation.go
+index 2f7c369..59dd602 100644
+--- a/internal/cache/semantic_speculation.go
++++ b/internal/cache/semantic_speculation.go
+@@ -31,6 +31,10 @@ func (s *semanticCache) speculateRerank(ctx context.Context, query string, entry
+ }
+
+ func (s *semanticCache) speculateRerankBatch(ctx context.Context, query string, entries []semanticEntry) *semanticRerankSpeculation {
++	return s.speculateRerankBatchObserved(ctx, query, entries, false)
++}
++
++func (s *semanticCache) speculateRerankBatchObserved(ctx context.Context, query string, entries []semanticEntry, observed bool) *semanticRerankSpeculation {
+ 	if s == nil || len(entries) == 0 {
+ 		return nil
+ 	}
+@@ -56,7 +60,11 @@ func (s *semanticCache) speculateRerankBatch(ctx context.Context, query string,
+ 			candidates[i].entry = entry
+ 		}
+ 		started := time.Now()
+-		err := s.rerankMemo.run(child, s.opts, semanticRerankQuery(query), candidates, s.speculativeDependencyAdmission())
++		var observation *SemanticDependencyObservation
++		if observed {
++			observation = &SemanticDependencyObservation{}
++		}
++		err := s.rerankMemo.runObserved(child, s.opts, semanticRerankQuery(query), candidates, observation, s.speculativeDependencyAdmission())
+ 		s.observeStage("rerank", time.Since(started))
+ 		// The buffer permits lookup cancellation or metadata mismatch to return
+ 		// immediately without leaving a worker blocked publishing its result.
+diff --git a/internal/cache/semantic_workflow_admission.go b/internal/cache/semantic_workflow_admission.go
+index c61efa1..5443aae 100644
+--- a/internal/cache/semantic_workflow_admission.go
++++ b/internal/cache/semantic_workflow_admission.go
+@@ -5,6 +5,7 @@ import (
+ 	"crypto/sha256"
+ 	"encoding/json"
+ 	"sync"
++	"time"
+ )
+
+ // Bound unfinished unique retrieval chains separately from external workers.
+@@ -15,17 +16,31 @@ type semanticWorkflowAdmission struct {
+ }
+
+ func (a *semanticWorkflowAdmission) acquire(ctx context.Context, q semanticEntry, capacity int) (func(), bool) {
++	return a.acquireObserved(ctx, q, capacity, nil)
++}
++
++func (a *semanticWorkflowAdmission) acquireObserved(ctx context.Context, q semanticEntry, capacity int, observation *SemanticAdmissionObservation, facts ...*SemanticWorkflowObservation) (func(), bool) {
++	var started time.Time
++	if observation != nil {
++		started = time.Now()
++	}
+ 	if ctx.Err() != nil {
++		semanticObserveAdmission(observation, ctx, "workflow", semanticObservedContext(ctx), started)
+ 		return nil, false
+ 	}
+ 	if capacity <= 0 {
++		semanticObserveAdmission(observation, ctx, "workflow", "unlimited", started)
+ 		return func() {}, true
+ 	}
+ 	input, _ := json.Marshal([]string{q.TenantScope, q.ModelScope, q.RevisionScope, q.KnowledgeScope, q.ConstraintScope, q.ExtraScope, q.PromptScope, q.Question, q.Evidence, q.Session})
+ 	key := sha256.Sum256(input)
+ 	a.mu.Lock()
++	if len(facts) > 0 && facts[0] != nil && capacity >= 0 && capacity <= 65535 && len(a.owners) <= 65535 {
++		facts[0].Limit, facts[0].ActiveKeys, facts[0].Observed = uint16(capacity), uint16(len(a.owners)), true
++	}
+ 	if a.owners[key] == 0 && len(a.owners) >= capacity {
+ 		a.mu.Unlock()
++		semanticObserveAdmission(observation, ctx, "workflow", "capacity", started)
+ 		return nil, false
+ 	}
+ 	if a.owners == nil {
+@@ -47,7 +62,9 @@ func (a *semanticWorkflowAdmission) acquire(ctx context.Context, q semanticEntry
+ 	}
+ 	if ctx.Err() != nil {
+ 		release()
++		semanticObserveAdmission(observation, ctx, "workflow", semanticObservedContext(ctx), started)
+ 		return nil, false
+ 	}
++	semanticObserveAdmission(observation, ctx, "workflow", "acquired", started)
+ 	return release, true
+ }
+diff --git a/tools/loadgen/acceptance_capacity_test.go b/tools/loadgen/acceptance_capacity_test.go
+index f43fe74..1ca8940 100644
+--- a/tools/loadgen/acceptance_capacity_test.go
++++ b/tools/loadgen/acceptance_capacity_test.go
+@@ -2,67 +2,197 @@ package main
+
+ import (
+ 	"context"
++	"fmt"
+ 	"io"
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"sort"
++	"strings"
+ 	"sync"
+ 	"sync/atomic"
+ 	"testing"
+ 	"time"
+ )
+
+-func TestAcceptanceShards300BoundActualHTTPIntervals(t *testing.T) {
+-	const workers, records = 300, 601
+-	var current, peak atomic.Int64
+-	var once sync.Once
+-	release := make(chan struct{})
+-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+-		n := current.Add(1)
+-		defer current.Add(-1)
++type acceptanceHTTPFixture struct {
++	server                  *httptest.Server
++	current, peak           atomic.Int64
++	ready, release, entered chan struct{}
++	readyOnce, releaseOnce  sync.Once
++}
++
++func newAcceptanceHTTPFixture(workers int) *acceptanceHTTPFixture {
++	f := &acceptanceHTTPFixture{ready: make(chan struct{}), release: make(chan struct{}), entered: make(chan struct{}, workers)}
++	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path == "/healthz" {
++			_, _ = w.Write([]byte("ok"))
++			return
++		}
++		n := f.current.Add(1)
++		defer f.current.Add(-1)
+ 		for {
+-			old := peak.Load()
+-			if n <= old || peak.CompareAndSwap(old, n) {
++			old := f.peak.Load()
++			if n <= old || f.peak.CompareAndSwap(old, n) {
+ 				break
+ 			}
+ 		}
+-		if n == workers {
+-			once.Do(func() { close(release) })
++		select {
++		case f.entered <- struct{}{}:
++		default:
++		}
++		if n == int64(workers) {
++			f.readyOnce.Do(func() { close(f.ready) })
+ 		}
+ 		select {
+-		case <-release:
++		case <-f.release:
+ 		case <-r.Context().Done():
+ 			return
+ 		}
+ 		w.Header().Set("Content-Type", "text/event-stream")
+ 		_, _ = w.Write([]byte(protocolTestSSE))
+ 	}))
+-	defer server.Close()
+-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+-	defer cancel()
++	return f
++}
++
++func (f *acceptanceHTTPFixture) releaseHandlers() {
++	f.releaseOnce.Do(func() { close(f.release) })
++}
++
++func (f *acceptanceHTTPFixture) waitReady(ctx context.Context) error {
++	select {
++	case <-f.ready:
++		return nil
++	case <-ctx.Done():
++		return fmt.Errorf("HTTP fixture readiness failed at peak %d: %w", f.peak.Load(), ctx.Err())
++	}
++}
++
++func (f *acceptanceHTTPFixture) close() {
++	f.releaseHandlers()
++	f.server.CloseClientConnections()
++	f.server.Close()
++}
++
++func TestAcceptanceShards300BoundActualHTTPIntervals(t *testing.T) {
++	const workers, records = 300, 601
++	fixture := newAcceptanceHTTPFixture(workers)
++	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+ 	control := newRunControl(time.Second, io.Discard)
+-	cfg := Config{BaseURL: server.URL, RunID: "acceptance-300-transport-only", Concurrency: workers, TraceSendFor: 10 * time.Second, TraceWorkerShards: true, Control: control, RequestTimeout: 12 * time.Second}
++	client := newHTTPClient()
++	defer func() {
++		fixture.releaseHandlers()
++		control.cancel(context.Canceled)
++		cancel()
++		client.CloseIdleConnections()
++		fixture.close()
++	}()
++	cfg := Config{BaseURL: fixture.server.URL, RunID: "acceptance-300-transport-only", Concurrency: workers, TraceSendFor: 10 * time.Second, TraceWorkerShards: true, Control: control, RequestTimeout: 12 * time.Second}
++	// Establish the fixture's connections before replay timing. Health requests
++	// do not enter the measured rows or the handler concurrency counters.
++	bootstrap := cfg
++	bootstrap.ConnectionWarm = workers
++	warmCtx, stopWarm := context.WithTimeout(ctx, 10*time.Second)
++	err := warmTraceConnections(warmCtx, client, bootstrap)
++	stopWarm()
++	if err != nil {
++		t.Fatalf("HTTP fixture connection bootstrap: %v", err)
++	}
+ 	recs := make([]TraceRecord, records)
+ 	for i := range recs {
+ 		recs[i] = TraceRecord{I: i + 1, Prompt: "synthetic transport test", Stream: true, MaxTokens: 2}
+ 	}
+-	client := newHTTPClient()
+-	defer client.CloseIdleConnections()
++	readyCtx, stopReady := context.WithTimeout(ctx, 10*time.Second)
++	defer stopReady()
++	readiness := make(chan error, 1)
++	go func() {
++		err := fixture.waitReady(readyCtx)
++		fixture.releaseHandlers()
++		if err != nil {
++			control.cancel(err)
++		}
++		readiness <- err
++	}()
+ 	rows := runTraceReplay(ctx, cfg, client, recs)
+-	if len(rows) != records || peak.Load() != workers {
+-		t.Fatalf("rows=%d actual HTTP peak=%d", len(rows), peak.Load())
++	if err := <-readiness; err != nil {
++		t.Fatal(err)
++	}
++	if len(rows) != records || fixture.peak.Load() != workers {
++		t.Fatalf("rows=%d actual HTTP peak=%d", len(rows), fixture.peak.Load())
+ 	}
+ 	if !control.snapshot().AccountingComplete {
+ 		t.Fatal("300-worker controlled accounting not closed")
+ 	}
++	for position, row := range rows {
++		if row.TraceIndex != position+1 || row.WorkerIndex != position%workers+1 || row.ClientAttempts != 1 || row.HTTPStartedAt.IsZero() || row.TerminalAt.IsZero() {
++			t.Fatalf("worker/HTTP identity missing at %d", position)
++		}
++	}
++	if _, err := reconstructedHTTPIntervalPeak(rows, workers); err != nil {
++		t.Fatal(err)
++	}
++	t.Logf("measured rows=%d actual HTTP peak=%d; connection bootstrap excluded", len(rows), fixture.peak.Load())
++}
++
++func TestAcceptanceCapacityFixtureMissingWorkersCloses(t *testing.T) {
++	fixture := newAcceptanceHTTPFixture(2)
++	client := fixture.server.Client()
++	ctx, cancel := context.WithCancel(context.Background())
++	defer func() {
++		cancel()
++		fixture.close()
++		client.CloseIdleConnections()
++	}()
++	requestDone := make(chan struct{})
++	go func() {
++		defer close(requestDone)
++		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, fixture.server.URL, nil)
++		response, _ := client.Do(req)
++		if response != nil {
++			_ = response.Body.Close()
++		}
++	}()
++	select {
++	case <-fixture.entered:
++	case <-time.After(2 * time.Second):
++		t.Fatal("fixture handler did not start")
++	}
++	missingCtx, stopWaiting := context.WithCancel(context.Background())
++	stopWaiting()
++	if err := fixture.waitReady(missingCtx); err == nil || fixture.peak.Load() != 1 {
++		t.Fatalf("incomplete fixture qualified: peak=%d error=%v", fixture.peak.Load(), err)
++	}
++	fixture.releaseHandlers()
++	fixture.releaseHandlers() // Cleanup and normal release may both run.
++	cancel()
++	closed := make(chan struct{})
++	go func() {
++		fixture.close()
++		close(closed)
++	}()
++	select {
++	case <-closed:
++	case <-time.After(2 * time.Second):
++		t.Fatal("incomplete fixture cleanup blocked")
++	}
++	select {
++	case <-requestDone:
++	case <-time.After(2 * time.Second):
++		t.Fatal("fixture client did not terminate")
++	}
++	if fixture.current.Load() != 0 {
++		t.Fatal("fixture handlers survived cleanup")
++	}
++}
++
++func reconstructedHTTPIntervalPeak(rows []Sample, limit int) (int, error) {
+ 	type boundary struct {
+ 		at    time.Time
+ 		delta int
+ 	}
+-	events := make([]boundary, 0, records*2)
++	events := make([]boundary, 0, len(rows)*2)
+ 	for position, row := range rows {
+-		if row.TraceIndex != position+1 || row.WorkerIndex != position%workers+1 || row.ClientAttempts != 1 || row.HTTPStartedAt.IsZero() || row.TerminalAt.IsZero() {
+-			t.Fatalf("worker/HTTP identity missing at %d", position)
++		if row.TerminalAt.Before(row.HTTPStartedAt) {
++			return 0, fmt.Errorf("reversed HTTP interval at %d", position)
+ 		}
+ 		events = append(events, boundary{row.HTTPStartedAt, 1}, boundary{row.TerminalAt, -1})
+ 	}
+@@ -72,14 +202,60 @@ func TestAcceptanceShards300BoundActualHTTPIntervals(t *testing.T) {
+ 		}
+ 		return events[i].at.Before(events[j].at)
+ 	})
+-	active := 0
+-	for _, event := range events {
+-		active += event.delta
+-		if active < 0 || active > workers {
+-			t.Fatalf("HTTP interval reconstruction exceeded cap: %d", active)
++	active, peak := 0, 0
++	for i := 0; i < len(events); {
++		// [start,end) occupancy changes once per timestamp. Keep every
++		// boundary; a zero-duration interval contributes a net change of zero.
++		at, delta := events[i].at, 0
++		for i < len(events) && events[i].at.Equal(at) {
++			delta += events[i].delta
++			i++
++		}
++		active += delta
++		if active < 0 || active > limit {
++			return peak, fmt.Errorf("HTTP interval reconstruction exceeded cap: %d", active)
++		}
++		if active > peak {
++			peak = active
+ 		}
+ 	}
+ 	if active != 0 {
+-		t.Fatal("HTTP intervals left unfinished")
++		return peak, fmt.Errorf("HTTP intervals left unfinished")
++	}
++	return peak, nil
++}
++
++func TestHTTPIntervalReconstructionBoundaries(t *testing.T) {
++	for _, tc := range []struct {
++		name      string
++		intervals [][2]int
++		peak      int
++		wantError string
++	}{
++		{"zero-only", [][2]int{{0, 0}}, 0, ""},
++		{"mixed", [][2]int{{0, 0}, {0, 2}, {1, 3}, {1, 1}}, 2, ""},
++		{"touching", [][2]int{{0, 1}, {1, 2}}, 1, ""},
++		{"overlap", [][2]int{{0, 2}, {1, 3}, {1, 2}}, 0, "exceeded cap: 3"},
++		{"invalidreverse", [][2]int{{2, 1}}, 0, "reversed"},
++		{"disjoint", [][2]int{{0, 1}, {2, 3}}, 1, ""},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			start := time.Unix(1, 0)
++			rows := make([]Sample, len(tc.intervals))
++			for i, interval := range tc.intervals {
++				rows[i].HTTPStartedAt = start.Add(time.Duration(interval[0]) * time.Second)
++				rows[i].TerminalAt = start.Add(time.Duration(interval[1]) * time.Second)
++			}
++			peak, err := reconstructedHTTPIntervalPeak(rows, 2)
++			if tc.wantError != "" {
++				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
++					t.Fatalf("peak/error=%d/%v, want %q", peak, err, tc.wantError)
++				}
++				return
++			}
++			if err != nil || peak != tc.peak {
++				t.Fatalf("peak/error=%d/%v, want %d/nil", peak, err, tc.peak)
++			}
++		})
+ 	}
+ }
+diff --git a/tools/loadgen/token_observation.go b/tools/loadgen/token_observation.go
+index 6560fd9..434f661 100644
+--- a/tools/loadgen/token_observation.go
++++ b/tools/loadgen/token_observation.go
+@@ -306,11 +306,16 @@ func (o *tokenObserver) finish(s Sample, stream bool) *tokenObservationReport {
+ 			reason = "unresolved_content_clock"
+ 		}
+ 	}
++	if reason == "" && s.CompletionTokens != *r.UsageCompletionTokens {
++		reason = "token_count_mismatch"
++	}
+ 	if reason != "" {
+ 		r.Reason = reason
+ 		return &r
+ 	}
+-	v := float64(s.LastContentElapsedNS-s.FirstContentElapsedNS) / 1e6 / float64(*r.UsageCompletionTokens-1)
++	// The stream measurement already used these content clocks and usage.
++	// Verification qualifies that value; this observer only projects it.
++	v := s.TPOTMS
+ 	if v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+ 		r.Reason = "unresolved_content_clock"
+ 		return &r
+diff --git a/tools/loadgen/token_observation_test.go b/tools/loadgen/token_observation_test.go
+index bee1292..a464d8e 100644
+--- a/tools/loadgen/token_observation_test.go
++++ b/tools/loadgen/token_observation_test.go
+@@ -25,7 +25,8 @@ func usageEvent(n int) []byte {
+ 	return b
+ }
+ func tokenSample() Sample {
+-	return Sample{StatusCode: 200, ResponseComplete: true, FirstContentObserved: true, FirstContentElapsedNS: 100_000_000, LastContentElapsedNS: 160_000_000}
++	// finish receives the populated stream measurement, never bare clocks.
++	return Sample{StatusCode: 200, ResponseComplete: true, FirstContentObserved: true, FirstContentElapsedNS: 100_000_000, LastContentElapsedNS: 160_000_000, CompletionTokens: 4, TPOTMS: 20}
+ }
+
+ func TestVerifiedUsageTokensMatchGeneratedBytesAndChunkTiming(t *testing.T) {
+@@ -44,12 +45,78 @@ func TestVerifiedTokenBytesPermitUTF8AcrossTokenBoundaries(t *testing.T) {
+ 	o.observe(observedTokenEvent("!", []int{33}))
+ 	o.observe(observedTokenEvent("中", []int{0xE4}, []int{0xB8, 0xAD}))
+ 	o.observe(usageEvent(3))
+-	r := o.finish(tokenSample(), true)
++	s := tokenSample()
++	s.CompletionTokens, s.TPOTMS = 3, 30
++	r := o.finish(s, true)
+ 	if r.State != "valid" || r.ContentBytes != 4 || r.TokenBytes != 4 || r.ContentSHA256 != r.TokenBytesSHA256 {
+ 		t.Fatal("valid partial UTF-8 tokenizer bytes rejected")
+ 	}
+ }
+
++func TestTokenObservationPreservesMeasuredStreamTPOT(t *testing.T) {
++	for _, tc := range []struct {
++		name   string
++		events [][]byte
++		reason string
++	}{
++		{"qualified", [][]byte{observedTokenEvent("a", []int{97}), observedTokenEvent("bcd", []int{98}, []int{99}, []int{100}), usageEvent(4)}, ""},
++		{"missing_usage", [][]byte{observedTokenEvent("a", []int{97}), observedTokenEvent("bcd", []int{98}, []int{99}, []int{100})}, "missing_usage"},
++		{"single_content", [][]byte{observedTokenEvent("abcd", []int{97}, []int{98}, []int{99}, []int{100}), usageEvent(4)}, "single_content_event"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			body := "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
++			for _, event := range tc.events {
++				body += "data: " + string(event) + "\n\n"
++			}
++			body += "data: [DONE]\n\n"
++			start := time.Unix(1, 0)
++			ticks := []time.Duration{10 * time.Millisecond, 100 * time.Millisecond, 160 * time.Millisecond, 900 * time.Millisecond, time.Second}
++			i := 0
++			s := Sample{StatusCode: 200, tokenObserver: newTokenObserver(verifiedTokenProfile)}
++			measureStreamWithClock(strings.NewReader(body), &s, start, func() time.Time {
++				if i >= len(ticks) {
++					t.Fatal("unexpected stream clock read")
++				}
++				at := start.Add(ticks[i])
++				i++
++				return at
++			})
++			r := s.tokenObserver.finish(s, true)
++			if s.Error != "" || !s.ResponseComplete {
++				t.Fatalf("invalid test stream: %+v", s)
++			}
++			if tc.reason != "" {
++				if r.State == "valid" || r.Reason != tc.reason || r.TPOTMS != nil {
++					t.Fatalf("unexpected qualification: %+v", r)
++				}
++				return
++			}
++			if s.TPOTMS != 20 || r.State != "valid" || r.TPOTMS == nil || *r.TPOTMS != s.TPOTMS {
++				t.Fatalf("measured TPOT=%v; observer=%+v", s.TPOTMS, r)
++			}
++		})
++	}
++}
++
++func TestTokenObservationRejectsMissingOrMismatchedMeasurement(t *testing.T) {
++	o := newTokenObserver(verifiedTokenProfile)
++	o.observe(observedTokenEvent("a", []int{97}))
++	o.observe(observedTokenEvent("bcd", []int{98}, []int{99}, []int{100}))
++	o.observe(usageEvent(4))
++	for _, value := range []float64{0, -1, math.NaN(), math.Inf(1)} {
++		s := tokenSample()
++		s.TPOTMS = value
++		if r := o.finish(s, true); r.State == "valid" || r.Reason != "unresolved_content_clock" || r.TPOTMS != nil {
++			t.Fatalf("unmeasured TPOT qualified: %+v", r)
++		}
++	}
++	s := tokenSample()
++	s.CompletionTokens = 3
++	if r := o.finish(s, true); r.State == "valid" || r.Reason != "token_count_mismatch" || r.TPOTMS != nil {
++		t.Fatalf("different usage qualified: %+v", r)
++	}
++}
++
+ func TestTokenObservationRejectsUnqualifiedCountsAndContent(t *testing.T) {
+ 	for name, tc := range map[string]struct {
+ 		events [][]byte
+@@ -129,7 +196,13 @@ func TestTokenProofDoesNotRetainPrivateContent(t *testing.T) {
+ 	o.observe(observedTokenEvent(first, b))
+ 	o.observe(observedTokenEvent("!", []int{33}))
+ 	o.observe(usageEvent(2))
+-	encoded, e := json.Marshal(o.finish(tokenSample(), true))
++	s := tokenSample()
++	s.CompletionTokens, s.TPOTMS = 2, 60
++	r := o.finish(s, true)
++	if r.State != "valid" {
++		t.Fatalf("private-content proof did not qualify: %+v", r)
++	}
++	encoded, e := json.Marshal(r)
+ 	if e != nil || strings.Contains(string(encoded), first) || strings.Contains(string(encoded), "generated") {
+ 		t.Fatal("token proof leaked output text or raw token records")
+ 	}

@@ -1,0 +1,63 @@
+--- v03/api.md
++++ v05/api.md
+@@ -37,6 +37,24 @@
+ ## 对外接口
+
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
++
++D01：每次 prepareAttempt/trace 对应一个工厂 CapacityDoEntry，实际 callback 提交，
++同 entry 重复 record 幂等且标 duplicate_entry_notification；真实第二个 Do 要重新
++prepare，拥有独立 trace/序号，不能复用第一次 WroteRequest 记录。handle 不值复制，
++必须由 M4 工厂取得，非 nil 零值不在支持契约内。父 trace 回调不在新增 observer 锁内调用。
++WroteRequest 可能在一个逻辑 Do 中多次回调，既不是 Do 计数、首字节或首正文，
++没有回调表示未观测，不表示未写字节。普通 scalar 没有新增 GotFirstResponseByte 或
++通用独立 Do-return，不能拿 visible/Flush/finalize 代填这些端点。
++scalar elapsed_ns 减本请求 handler start；capacity elapsed_ns 减所属 Registry 的
++epoch 起点，两种 elapsed 不能直接相减。A!=inflight，D!=远端物理执行；point/sample/
++choice/Do 的 Valid 独立，不能相互替代；计数、匹配覆盖和 UNKNOWN 分母分别呈现。
++maxRetries+1 项的上界不证明没有 dropped；精确 drop 数及同时发生的全部原因未证明，
++capacity_unknown 单一字段可能后因覆盖前因，不能声称完整保留多故障原因或全局内存上限。
++
++成本归因：phasesOff/capacityOff 到 phasesOff/capacityOn 是既有 scalar+capacity 整包
++新增成本。纯 capacity 增量比较必须两臂已启用相同 legacy scalar/phases、保持同一
++log_decisions 与完整其余配置/源码/输入。现组件 benchmark 两臂已有 scalar，只能说明
++组件成本，不外推 native。完整日志 JSON/global RSS 与原生端到端开销仍 UNKNOWN。
+
+ 正常 M12 入口启用 capacity observer 后，M11 复用现有
+ `scalar_observation`（即使 latency_phases 未启用），不增第二 reader/observer。
+@@ -318,17 +336,21 @@
+
+ ### 有界请求标量观测（2026-11-03）
+
+-复用 `metrics.latency_phases.enabled`。关闭时不创建 scalar observer、不挂新增 `httptrace`、不输出以下字段。开启时普通已鉴权 tenant/model 可观察无正文数值；原 `MAAS_GATEWAY_ENABLE_L3_DIAGNOSTICS` 的 loopback/test-* 完整 `SemanticTrace` 限制不变。
+-
+-每个既有 request access log 增加 `handler_enter_unix_ns`，直接取 handler 原有 `start := time.Now()` 的 UnixNano，不从日志时间或 Accept 字段推算。`gateway_observation` 是不可变快照：
+-
+-- `v:1`；`attempts` 最多 `maxRetries+1` 项，每项含 `adapter_dispatch`、`wrote_request_first`、`wrote_request_last`、`wrote_request_count`、`write_errors`。dispatch 表示调用 Adapter.Do 前取样，绝不表示已写上游；WroteRequest 表示 HTTP transport 请求写出回调（可能有错误/内部重试），公有 HTTPAdapter 黑盒测试验证 context trace 传播。未回调时端点为 null，count=0 不证明没有实际写出。
++scalar 的生效条件为 `metrics.latency_phases.enabled OR routing.capacity_observer.enabled`。
++两者均 OFF 时不创建 scalar、不挂其 httptrace、不输出 gateway_observation。
++capacity-only 会启用整个既有有界 scalar 及 capacity 扩展，不自动开启 phaseStats、
++handler_enter_unix_ns、M8 SemanticInput.Observer 或完整 log_decisions。
++普通已鉴权 tenant/model 可观察无正文数值；完整 SemanticTrace 的原 loopback/test-* 限制不变。
++
++仅 latency_phases 开启时，既有 request access log 增加 `handler_enter_unix_ns`，直接取 handler 原有 `start := time.Now()` 的 UnixNano，不从日志时间或 Accept 字段推算。`gateway_observation` 是不可变快照：
++
++- `v:1`；`attempts` 最多 `maxRetries+1` 项，每项含 `adapter_dispatch`、`wrote_request_first`、`wrote_request_last`、`wrote_request_count`、`write_errors`。dispatch 表示调用 Adapter.Do 前取样，绝不表示已写上游；WroteRequest 表示 HTTP transport 一次写请求尝试完成回调（可能有错误/内部重试），公有 HTTPAdapter 黑盒测试验证 context trace 传播。未回调时端点为 null，count=0 不证明没有实际写出。
+ - `upstream_first_visible` 复用已有完整 SSE 可见 content 事件的实际时刻，排除 role-only/usage/[DONE]，不是原始首 body 字节；`downstream_first_visible_flush_return` 表示对应 Flush 已返回，不能证明客户端接收。live subscriber 以自身真实写出后的时刻记录，producer 向 journal 的 Flush 不冒充客户端 Flush。
+ - `response_terminal` 是已测终结写出/Flush 返回，`response_terminal_kind` 为 `nonstream_write_return` / `cache_response_write_return` / `sse_done_flush_return` / `live_sse_done_flush_return`；表示调用返回而非成功交付。缺少该见证时为 null/空枚举，不能用错误响应已记录推断终结写出时刻。`handler_finalize` 在公共 logAccess 入口另行取样，包含此前 drain/缓存等工作，既非网络 EOF 也非 handler 返回时刻。
+
+ 所有事件对象为 `{unix_ns,elapsed_ns}`：epoch 直接取该事件实际 `time.Time`，duration 使用同进程单调时钟减 handler start，真测零保留 0、缺事件为 null。非流式不伪造可见首内容；cache replay 只提供已见证的返回事件、不伪造 upstream/可见 Flush。两进程 epoch 差只能作有符号、受墙钟误差影响的辅助观测；不使用总体 P99 相减或 epoch 投影。
+
+-M11 在同一开关开启时为 `SemanticInput.Observer` 提供请求独立的 `cache.SemanticObserver`，在 `LookupSemantic` 返回后将不可变 `SemanticLookupResult.Observation` 写入 `semantic_observation`，字段、固定枚举、各段 wait/work 与共享任务来源详见 M8 `cache.md`。nil 快照缺席；不启用完整 trace、不新增 HTTP 头、不改 payload、缓存/路由判定或取消预算。共享依赖与请求等待可重叠，不能相加冒充独占阶段。
++M11 仅在 `metrics.latency_phases.enabled` 开启时为 `SemanticInput.Observer` 提供请求独立的 `cache.SemanticObserver`，在 `LookupSemantic` 返回后将不可变 `SemanticLookupResult.Observation` 写入 `semantic_observation`，字段、固定枚举、各段 wait/work 与共享任务来源详见 M8 `cache.md`。nil 快照缺席；不启用完整 trace、不新增 HTTP 头、不改 payload、缓存/路由判定或取消预算。共享依赖与请求等待可重叠，不能相加冒充独占阶段。
+
+ candidate14 仅扩展 M8 所有的有界 workflow/pool 标量及实际 slot hold 统计，具体 JSON 字段和单位以 M8 `cache.md` 为准。M11 不筛除新公开字段，也不重建或归零查询结果：非流式直接将完整 `semanticLookup` 传给 `StoreSemantic`，流式将同一结果随 `streamCacheCtx` 传入完整响应收尾。因此原不可变 `Observation` marker 可用于 M8 在请求所属的 speculative/profile 任务上显式继承 observer bool，无需新增 M11/M12 开关；无 marker 的 profile 不计时，不得变为实例 sticky 开关或在日志快照后回写。新增 request 字段仍只在非 nil `semantic_observation` 内可见；M8 Stats 经既有业务密钥鉴权的 `GET /debug/cache` 原样序列化，其覆盖面必须标明 `observer_workers_only`，不能冒充所有请求/后台任务或完整池生命周期。固定有界字段仍会增加单条 access JSON 与 debug Stats 字节数；M8 当前报告 Go snapshot struct 实测 504 B（不等于 JSON 大小），本轮单个 `semantic_observation` JSON 设计上界为 1536 B，须由 M8 freeze 实测证明，M11 此处不宣称大小验收已通过。该设计上界不改变既有窗口、日志总量或准入额度保护；不把缺测填零或把计数差推成完整生命周期。
+
+@@ -1223,6 +1245,8 @@
+ 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
+ ## 变更记录
++
++2026-11-14 D01：同步 phases OR capacity 启用条件、独立 entry/trace 生命周期、WroteRequest/两类 elapsed/分母/有效位和成本归因边界；仅文档收口，API runtime 待新定向票。
+
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。

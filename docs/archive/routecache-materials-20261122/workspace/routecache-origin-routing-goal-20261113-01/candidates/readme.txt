@@ -1,0 +1,1 @@
+这些文件是完整冻结配置的覆盖项，不是可单独启动的服务配置。C500仅改routing.ttft_normalize_ms；其它容量、队列、权重、缓存、阈值、围栏、Mock和输入均取对应臂manifest/instance/config.json。独立确认仍在进行，当前未作为健康最终配置采用。R0回退覆盖项保留原weighted_cost、3000ms归一化并关闭新增推测等待。最终采用状态以REPORT.zh-CN.txt及当前严格健康门为准。

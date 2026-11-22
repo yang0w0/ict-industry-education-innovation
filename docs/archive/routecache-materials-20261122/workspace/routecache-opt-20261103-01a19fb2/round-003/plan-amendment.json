@@ -1,0 +1,27 @@
+{
+  "schema": "m8_output_only_scope_amendment_v1",
+  "at": "2026-11-03T15:10:25.4734875+08:00",
+  "parent_plan_sha256": "9bad704093021d9be945b1dd23456c29f456fbaff3b4e5be186edcd40e0acc37",
+  "additional_owned_source": "internal/cache/semantic_embedding_question.go",
+  "reason": "Existing v7 embedding template reads extractSlots.quantifier. It must retain legacy literal regex value to keep actual model input unchanged while task interpretation changes.",
+  "observable_change": [
+    "recognized generic closing only removed from query/profile quantifier slot",
+    "Stage1 quantifier postings and final claim view change together; rebuild required"
+  ],
+  "unchanged_evidence": [
+    "semanticRecordKey semantic.go:2292 does not read Slots",
+    "semanticID semantic.go:2302 hashes seven fences/raw-derived recordKey/Evidence, not Slots",
+    "semanticProfileEntries semantic.go:2350 recomputes Slots, so quantifier metadata is intentionally changed",
+    "raw Question/Evidence/Value and keyword extractor unchanged"
+  ],
+  "scope_exclusions": [
+    "no fact/row/relation/alias fixes",
+    "no data-type/count/unit/value output directive removal",
+    "no true-once/percall inferred equivalence"
+  ],
+  "baseline_overlay": [
+    "internal/cache/semantic.go",
+    "internal/cache/semantic_embedding_question.go"
+  ],
+  "parse_diagnostic": "Same frozen32768 REPEAT and4 primes; parser/Stage1/final target only; not observed HIT"
+}

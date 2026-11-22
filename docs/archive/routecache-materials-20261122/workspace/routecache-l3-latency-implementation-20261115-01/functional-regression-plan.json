@@ -1,0 +1,254 @@
+{
+  "status": "PREPARED_READ_ONLY_NOT_EXECUTED",
+  "owner": "api_latency",
+  "scope": "Only future functional regression after all 18 performance groups and owned-service shutdown; not another performance arm",
+  "execution_gate": [
+    "Root confirms all 18 benchmark windows closed and artifacts preserved",
+    "No Go/HTTP/services were run by this preparatory task",
+    "Check 9001,9002,9003 and selected gateway port are free immediately before start; occupied means reject, never stop the occupant",
+    "Create fresh functional output/runtime/temp directories, bind source/candidate gateway/mock binary SHA and record exact command/environment",
+    "Only coordinator-owned process manager may start services or invoke run-all; no parallel performance work"
+  ],
+  "run_all": {
+    "path": "tests/run-all.ps1",
+    "command": [
+      "pwsh",
+      "-NoProfile",
+      "-File",
+      "workspace/routecache-stage-delivery-20261106\\ch15-main\\tests\\run-all.ps1"
+    ],
+    "include_benchmark": false,
+    "base_url_argument": null,
+    "base_url_env": "GATEWAY_BASE",
+    "base_url_requires_no_v1_suffix": true,
+    "exit_codes": {
+      "0": "all invoked suites pass",
+      "1": "one or more suites fail"
+    },
+    "starts_or_stops_os_services_itself": false,
+    "runs_go": true,
+    "race_policy": "Runs race capability probe, may downgrade to ordinary test; report actual outcome, not race PASS when downgraded",
+    "children": [
+      "structure-gate.ps1",
+      "go vet maas-smart-gateway/...",
+      "go test [-race] -count=1 maas-smart-gateway/...",
+      "smoke-p0.ps1",
+      "p1-routing.ps1",
+      "p2-cache.ps1",
+      "p3-prefix.ps1",
+      "p2_singleflight.py",
+      "p4-reliability.ps1",
+      "contract_openai_sdk.py"
+    ]
+  },
+  "important_side_effects": [
+    {
+      "script": "tests/p1-routing.ps1",
+      "target": "fixed 127.0.0.1:9001 and :9002/admin/config",
+      "effect": "changes latency/TPOT, including mock-a baseLatencyMs=900 and later 120",
+      "base_url_does_not_isolate": true
+    },
+    {
+      "script": "tests/p3-prefix.ps1",
+      "target": "GATEWAY_BASE/debug/cache?action=reset and /debug/instances?action=reset",
+      "effect": "clears fresh fixture cache/instance state"
+    },
+    {
+      "script": "tests/p4-reliability.ps1",
+      "target": "fixed 127.0.0.1:9001/admin/down then /admin/up in finally",
+      "effect": "temporarily changes Mock availability; uses fixed TEMP filenames for curl requests/results"
+    },
+    {
+      "script": "run-all child scripts",
+      "target": "owned gateway and mocks only if exact endpoints are owned",
+      "effect": "send functional/parallel requests; fill cache and metrics; must not reuse measured benchmark stack"
+    }
+  ],
+  "fixture": {
+    "gateway_count": 1,
+    "mock_count": 3,
+    "why_three": "Existing suites include main model on mock-a/b plus down mock-small on mock-c; M15 start entry advertises two mocks and is not sufficient unchanged",
+    "gateway_port_candidate": 19590,
+    "gateway_port_may_be_reselected_before_launch": true,
+    "config": "workspace/routecache-l3-latency-implementation-20261115-01\\functional-regression.gateway.yaml",
+    "config_sha256": "5aba7b5a43dd3cc6e2b76111b2c6c1ae9e775f9991a45e19fcc25c512b195cb5",
+    "config_template": "config/config.nogate.yaml",
+    "config_changes": [
+      "listen loopback 19590 (CLI -listen may select another proven-free port)",
+      "auth.trusted_proxies loopback /32, matching existing isolated regression runner"
+    ],
+    "models": [
+      {
+        "name": "qwen2.5-14b-instruct",
+        "backend_model": "qwen2.5-14b-instruct",
+        "cache_revision": "qwen2.5-14b-instruct-r1",
+        "max_context": 32768,
+        "endpoints": [
+          {
+            "id": "mock-a",
+            "url": "http://127.0.0.1:9001",
+            "weight": 1
+          },
+          {
+            "id": "mock-b",
+            "url": "http://127.0.0.1:9002",
+            "weight": 1
+          }
+        ]
+      },
+      {
+        "name": "mock-small",
+        "backend_model": "mock-small",
+        "cache_revision": "mock-small-r1",
+        "max_context": 8192,
+        "endpoints": [
+          {
+            "id": "mock-c",
+            "url": "http://127.0.0.1:9003",
+            "weight": 1
+          }
+        ]
+      }
+    ],
+    "mock_args_template": [
+      "<owned_mock.exe>",
+      "-addr",
+      "127.0.0.1:<port>",
+      "-node-id",
+      "<node-id>",
+      "-model-name",
+      "mock",
+      "-base-latency-ms",
+      "<latency>",
+      "-tpot-ms",
+      "<tpot>",
+      "-queue-threshold",
+      "16",
+      "-max-inflight",
+      "200"
+    ],
+    "mocks": [
+      {
+        "port": 9001,
+        "node_id": "mock-a",
+        "latency_ms": 120,
+        "tpot_ms": 8
+      },
+      {
+        "port": 9002,
+        "node_id": "mock-b",
+        "latency_ms": 260,
+        "tpot_ms": 14
+      },
+      {
+        "port": 9003,
+        "node_id": "mock-c",
+        "latency_ms": 360,
+        "tpot_ms": 12,
+        "before_gateway": "POST own /admin/down only after owned health ready"
+      }
+    ],
+    "gateway_args": [
+      "<new_candidate_gateway.exe>",
+      "-config",
+      "workspace/routecache-l3-latency-implementation-20261115-01\\functional-regression.gateway.yaml",
+      "-listen",
+      "127.0.0.1:19590"
+    ],
+    "dependencies": "memory L2, L3 disabled; no Redis/Qdrant/embedding/reranker/GPU/model weights needed",
+    "performance_claim_allowed": false
+  },
+  "environment": {
+    "MAAS_GATEWAY_PROJECT_ROOT": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+    "MAAS_GATEWAY_ARTIFACTS_ROOT": "<fresh functional output>/checks",
+    "MAAS_GATEWAY_GO_BIN": "<absolute current validated go.exe>",
+    "GATEWAY_BASE": "http://127.0.0.1:<owned_gateway_port>",
+    "GATEWAY_KEY": "sk-dev-local-only",
+    "GATEWAY_MODEL": "qwen2.5-14b-instruct",
+    "CONCURRENCY": "50",
+    "TEMP": "<fresh functional runtime>/temp",
+    "TMP": "<fresh functional runtime>/temp",
+    "NO_PROXY": "127.0.0.1,localhost,::1",
+    "no_proxy": "127.0.0.1,localhost,::1",
+    "clear_in_children_only": [
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "ALL_PROXY",
+      "http_proxy",
+      "https_proxy",
+      "all_proxy"
+    ],
+    "notes": [
+      "PowerShell P1/P2/P3/P4 hardcode qwen2.5-14b-instruct; GATEWAY_MODEL alone cannot change model for all suites",
+      "All paths supplied through these environment variables must be absolute",
+      "No global environment, execution policy, services or security setting changes",
+      "Existing Go path must be on child PATH because run-all invokes bare go; MAAS_GATEWAY_GO_BIN is fallback when go absent"
+    ]
+  },
+  "dependency_readiness": {
+    "pwsh": "required PowerShell7, inherited validated runtime",
+    "go": "required existing validated toolchain, do not run while benchmark active",
+    "python": "required for two child scripts",
+    "curl.exe": "required by functional scripts",
+    "python_imports_available_now": {
+      "openai": true,
+      "httpx": true,
+      "yaml": true
+    },
+    "availability_is_not_execution_pass": true
+  },
+  "lifecycle": [
+    "Use coordinator existing owned-process handles, hidden background startup and per-process stdout/stderr logs",
+    "Verify owned listener PID/creation-time/expected exe after bind; abort on mismatch without taking over another process",
+    "Wait own /health for each mock, mark mock-c down, launch sole gateway, wait own /readyz",
+    "Invoke original tests/run-all.ps1 exactly without -IncludeBenchmark; timestamp heading/output lines externally to measure suites without editing harness",
+    "Retain exit code and all stdout/stderr, including failures/race downgrade; do not relax assertions or repeat as performance evidence",
+    "Finally signal and wait only original owned process handles using established coordinator manager; force only if handle/identity still owned; record forced state rather than claiming graceful",
+    "Check owned children exited and fixture ports free; keep all runtime logs/config/binaries/receipts, do not delete evidence or shared directories"
+  ],
+  "do_not_use_existing_isolated_runner_unmodified": {
+    "path": "tests/tail-opt/run_all_isolated.py",
+    "useful_as_reference": true,
+    "reason": "Calls reproduce.stop(), whose existing implementation uses taskkill /PID /T /F; port bind check is only before launch. Reuse config/fixture protocol with coordinator handle-based ownership, not its old cleanup implementation.",
+    "expects_binaries": [
+      "gateway.exe",
+      "mock.exe"
+    ],
+    "no_change_to_source_requested": true
+  },
+  "deploy_start_contract": {
+    "source": "docs/interfaces/deploy.md",
+    "entry": "deploy/start.ps1",
+    "documented_role": "Windows starts Mock x2 + gateway; example GatewayPort18080",
+    "documented_mock_pairs": "120/8 and 260/14, no batching/prefix args",
+    "default_dev_dependencies": "config.dev L3 expects 127.0.0.1:6333,18081,18082; not suitable for a dependency-free functional fixture",
+    "decision": "Do not run deploy/start.ps1 in current shared environment; satisfy run-all prerequisite by manually starting exclusively owned 3-Mock memory-L2 L3-off fixture",
+    "implementation_not_read_or_executed": true
+  },
+  "timing": {
+    "measured_runtime_seconds": null,
+    "fixed_sleep_lower_bound_seconds": 64,
+    "fixed_sleep_components_seconds": {
+      "p1": 35,
+      "p3": 5,
+      "p4": 24
+    },
+    "note": "At least 64 seconds fixed waits plus functional requests, compilation, vet, package tests and cleanup; interface about one minute is not an actual completion guarantee. Record real wall time and each phase in coordinator receipt."
+  },
+  "input_sha256": {
+    "docs/interfaces/tests.md": "87178878b3482e983bab700d139339f5b0ac3a38ebba3b9b986d2af1073b6814",
+    "docs/interfaces/deploy.md": "ec0c06ecece340482c14571ee8c73e15d25930bbb65186c9cf2676521dbd88e3",
+    "tests/run-all.ps1": "4988fcec364828f89906ae302a20edc0380f0314ab500f34fada1acfaae150d1",
+    "tests/structure-gate.ps1": "d1176a750b7cd54edd3b30d84600f21330f46943b1adfa0b931ea52948a0c83d",
+    "tests/smoke-p0.ps1": "178010aae184fdbe81773ce975585fb81e9eeafb83e45d7dd5dd5ccabfd6adfe",
+    "tests/p1-routing.ps1": "053d78f664762c09299cc115160359169219c4dee189bc583f1d5bd4e76e8a7a",
+    "tests/p2-cache.ps1": "a79b64f15a6751d3fc76aec91b6d7e421cfcf650bc0ccb0a46620493193cebb9",
+    "tests/p3-prefix.ps1": "b3ef0ee3db60a4d872ebe8f6b703d2a18fb490beb1679e2f385605ce90407cf1",
+    "tests/p4-reliability.ps1": "baf9eb091d04e3e05b5319aae4339d0d4f95a8ac2b29b8d478f7707b52a71cae",
+    "tests/p2_singleflight.py": "a87fb3e49259784d5a206e0bff74e6c165820d0b0f246e6a738e39fa8619430f",
+    "tests/contract_openai_sdk.py": "0a5580a5b631b3a33f58677d828bf15028e223b2789d0a4d79d879664465c466",
+    "tests/tail-opt/run_all_isolated.py": "43ef8ce4058155879e9c148caa59d257d02e3c524097b94366d50c4006f917e1",
+    "tests/tail-opt/reproduce.py": "c3de3b19350bff4d437ed1032ed4e512c4052a3dee7fbdf4ab955e8c584d807f",
+    "config/config.nogate.yaml": "903eb924727883bcc813470442276db8266cc849e2969cf9c22c76cc0b1ddbbb"
+  }
+}

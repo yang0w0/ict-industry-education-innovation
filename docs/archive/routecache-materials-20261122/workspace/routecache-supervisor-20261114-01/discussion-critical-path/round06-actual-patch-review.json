@@ -1,0 +1,95 @@
+{
+  "decision": "ACCEPT_STATIC_ONLY_PENDING_UNIQUE_VALIDATOR_WINDOW",
+  "patch_sha256": "dccec1efba201dfc5193871a1f2e141d885c3d4e093d48985cbd469602bd8018",
+  "blocking_findings": [],
+  "conclusions": [
+    "实际补丁可静态接受：只有M8 hard-slot派生抽取、单lookup局部lazy map和对应旧算法oracle/接口说明；不新增策略、预算、共享memo或外部读取。parent caller wrapper保留，每次外部调用仍新建请求/候选事实。",
+    "map归属可核准：OriginalSlots先将entry局部Slots覆盖为原始Question+Evidence的新提取map；后续事实helper或返回此新map、或另建map。新匹配器/semanticSlotMismatch及target比较只读请求map，每次候选重新派生，不别名改写调用者Slots。",
+    "准备发生在原local_filter span内且仅首个达到hard_slots分支的候选触发；早先围栏/TTL/context/body拒绝不触发。最终r.mu内仍重建候选并比较，请求纯事实复用不缓存candidate、time、generation、fence或ctx；原实时检查及位置未被移动。",
+    "169项是13×13旧算法布尔比较，另有顺序/首次拒绝索引/候选题面变更测试；独立oracle保留原算法、不调用新preparer/matcher/cache。它们不等于完整lookup结果或性能已通过，未运行不是失败。",
+    "仅接受进入后续唯一执行窗口；当前C256 DG/GD由验证成员独占，不插入编译或负载。E02的16条局部机制样本及query派生次数静态减少，不证明固定轨迹人数或全请求40/30达标。"
+  ],
+  "actual_source_review": [
+    {
+      "path": "source/internal/cache/semantic_reuse_shadow.go",
+      "scope": "semanticReuseEnforceSlots/semanticReuseHardSlotFacts/semanticReuseMatchHardSlotFacts/semanticReuseQuerySlotFacts",
+      "finding": "保留原始重提槽位、body量词替换、移除task relation键、原比较规则；局部prepared bool与私有map，不捕获候选/clock/store。"
+    },
+    {
+      "path": "source/internal/cache/semantic_reuse_shadow.go",
+      "scope": "evaluateReuseObserved local_filter与final r.mu conditional",
+      "finding": "只在原两个hard-slot调用点替换为同一lookup局部facts.matches；其余实时判定/顺序/阈值保持。"
+    },
+    {
+      "path": "source/internal/cache/semantic.go",
+      "lines": "4179-4206",
+      "finding": "semanticSlotMismatch只读取map和原固定规则，不写准备后的请求map。"
+    },
+    {
+      "path": "source/internal/cache/semantic_question_fact.go",
+      "lines": "257-278",
+      "finding": "返回entry.Slots的分支所持map已经是OriginalSlots新生成的局部map；其他分支重新提取或复制。"
+    },
+    {
+      "path": "source/internal/cache/semantic_quantifier_context.go",
+      "lines": "51-61",
+      "finding": "量词处理只作用于传入的新事实map。"
+    },
+    {
+      "path": "source/internal/cache/semantic_reuse_query_facts_test.go",
+      "scope": "两个新增测试及round06LegacyEnforceSlots",
+      "finding": "旧oracle独立算法；13×13比较、输入Slots未改、ordered结果、prepared状态及候选变化重新派生。"
+    }
+  ],
+  "coverage_limits_and_required_later_gate": [
+    "新169比较仅核布尔与输入Slots不变；不能单凭它推断来源/正文/Score/Margin、实际候选排序/截断、写入画像、Do与取消行为完整等价。原TestSemanticReuseEnforceReturnsActualHit、MarginKeepsEveryRival、UnsupportedBodyCannotBeWashed及相关原fixture必须在新绑定源码上验证。",
+    "原TestSemanticReuseEnforceFinalFences的version/reset/quiesce/cancel/expiry在真实阻塞verifier后触发，可覆盖准备已发生后的动态围栏；必须在本候选实际执行，不能沿用父版本PASS。TestSemanticReuseObservationCancelResetPreserveFence亦需保留。",
+    "原RetainsOtherMissingSlots针对14类单边key调用保留wrapper；新matrix覆盖quantity/date/negation/quantifier/context等有限输入，并非全部新cache路径独立oracle覆盖。后续至少将该原14类fixture的q/e也对lookup-local matches和旧oracle比较，确认有限覆盖补齐；无需改生产或扩大因素。",
+    "lazy单测模拟零hard-slot调用，并未原生遍历“有候选但均被先前TTL/fence/body拒绝”的lookup；当前static switch已证明lazy位置，不据此声称该HTTP情形已实跑。",
+    "后续唯一窗口执行handoff所列targeted原/新fixture及规定构建检查；记录实际源码/patch/二进制SHA，gofmt改字节后重绑。任何失败按实际错误定位，不为当前NOT_RUN标FAIL。"
+  ],
+  "validation": {
+    "actual_patch_SHA": "PASS",
+    "static_review": "ACCEPT",
+    "JSON": "PASS",
+    "Go_build": "NOT_RUN_BY_REVIEWER",
+    "Go_tests": "NOT_RUN_BY_REVIEWER",
+    "gofmt": "NOT_RUN_BY_REVIEWER",
+    "native_HTTP_services_load": "NOT_RUN",
+    "performance": "NOT_RUN"
+  },
+  "unknowns": [
+    "实际编译、169比较和原enforce/fence fixtures运行结果待唯一执行窗口。",
+    "本地83.573ms同步span并非全部重复请求解析成本，闭环收益仍未测。",
+    "当前C256结果不由本补丁静态审查推断。"
+  ],
+  "evidence": [
+    {
+      "path": "../member-cache/round06-query-facts-v1/query-facts.patch",
+      "field": "actual sealed diff"
+    },
+    {
+      "path": "../member-cache/round06-query-facts-v1/handoff.json",
+      "fields": [
+        "purity_and_scope",
+        "evidence_and_oracles",
+        "executor_only_commands"
+      ]
+    },
+    {
+      "path": "../member-cache/round06-query-facts-v1/STATIC-CHECKS.json",
+      "fields": [
+        "changes",
+        "checks"
+      ]
+    },
+    {
+      "path": "../member-cache/round06-query-facts-v1/source/internal/cache/semantic_reuse_enforce_test.go",
+      "lines": "90-160,252-267",
+      "field": "原动态围栏与14类单边槽位fixture"
+    }
+  ],
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-critical-path\\round06-actual-patch-review.json"
+  ]
+}

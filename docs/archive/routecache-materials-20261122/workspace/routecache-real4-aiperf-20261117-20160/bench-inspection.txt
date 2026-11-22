@@ -1,0 +1,792 @@
+ASSET_FILES [('analyze.py', 16755), ('core.py', 6046), ('dataset.py', 8360), ('native.py', 6893)]
+SOURCE native.py
+"""Invoke the pinned native AIPerf CLI; never implements business load generation."""
+from __future__ import annotations
+
+import importlib.metadata
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+import core
+
+
+def command(cfg, role, inputs, out, concurrency, seconds, count):
+    n = cfg['native']
+    argv = [sys.executable, '-m', 'aiperf', 'profile', '--model', cfg['model']]
+    for url in cfg['topology'][role]['urls']:
+        argv += ['--url', url]
+    return argv + ['--endpoint-type', 'chat', '--streaming', '--input-file', str(inputs),
+                   '--custom-dataset-type', 'raw_payload', '--dataset-sampling-strategy', 'sequential',
+                   '--concurrency', str(concurrency), '--request-count', str(count),
+                   '--benchmark-duration', str(seconds), '--benchmark-grace-period', str(n['grace_seconds']),
+                   '--request-timeout-seconds', str(n['timeout_seconds']), '--wait-for-model-timeout', '0',
+                   '--tokenizer', cfg['tokenizer'], '--use-server-token-count',
+                   '--random-seed', str(n['random_seed']), '--workers-max', str(n['workers']),
+                   '--record-processors', str(n['processors']), '--url-strategy', 'round_robin',
+                   '--export-level', 'raw', '--export-http-trace', '--no-gpu-telemetry', '--no-server-metrics',
+                   '--ui', 'none', '--log-level', 'WARNING', '--artifact-dir', str(out / 'artifacts')]
+
+
+def resolve(argv):
+    if importlib.metadata.version('aiperf') != '0.13.0':
+        raise ValueError('Require aiperf==0.13.0')
+    from aiperf.cli_commands.profile import app
+    from aiperf.config.flags.resolver import resolve_config
+    _, bound, unused = app.parse_args(argv[4:], exit_on_error=False, print_error=False)
+    if unused:
+        raise ValueError('Unparsed native flags')
+    cli = bound.arguments['cli_config']
+    resolved = resolve_config(cli, cli.config_file)
+    phase = resolved.benchmark.get_profiling_phases()[0]
+    data = resolved.benchmark.get_default_dataset()
+    if str(data.format) != 'raw_payload' or str(data.sampling) != 'sequential' or str(phase.type) != 'concurrency':
+        raise ValueError('Native format/sampling/load mode drift')
+    return {'concurrency':phase.concurrency, 'duration':phase.duration, 'requests':phase.requests,
+            'grace':phase.grace_period, 'format':str(data.format), 'sampling':str(data.sampling)}
+
+
+def terminate_owned(process, observed=None):
+    """Bounded exact parent + observed descendant cleanup; never touches services."""
+    import psutil
+    try:
+        children = process.children(recursive=True)
+    except psutil.NoSuchProcess:
+        children = []
+    owned = list((observed or {}).values()) + children + [process]
+    live={}
+    denied=[]
+    for item in owned:
+        try:
+            if item.is_running():
+                live[(item.pid,item.create_time())]=item
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.AccessDenied:
+            denied.append(item.pid)
+        except psutil.AccessDenied:
+            denied.append(item.pid)
+        except psutil.AccessDenied:
+            denied.append(item.pid)
+    owned=list(live.values())
+    for item in owned:
+        try:
+            item.terminate()
+        except psutil.NoSuchProcess:
+            pass
+    _, alive = psutil.wait_procs(owned, timeout=5)
+    for item in alive:
+        try:
+            item.kill()
+        except psutil.NoSuchProcess:
+            pass
+    _, alive = psutil.wait_procs(alive, timeout=5)
+    return sorted(set(denied+[p.pid for p in alive]))
+
+
+def run(cfg, role, inputs, out, concurrency, seconds, count, guard=None):
+    import psutil
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=False)
+    argv = command(cfg, role, inputs, out, concurrency, seconds, count)
+    resolved = resolve(argv)
+    core.write_json(out / 'command.json', {'argv':argv, 'resolved':resolved,
+                    'key_env':cfg['topology'][role]['key_env'], 'input_sha256':core.sha(inputs)})
+    spec = {'argv':argv, 'key_env':cfg['topology'][role]['key_env']}
+    core.write_json(out / 'child.json', spec)
+    env = os.environ.copy()
+    env.update(PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONDONTWRITEBYTECODE='1',
+               TOKENIZERS_PARALLELISM='false', AIPERF_DATASET_MMAP_CACHE_ENABLED='false',
+               AIPERF_HTTP_CONNECTION_LIMIT=str(max(256, concurrency*2)))
+    started = time.monotonic()
+    limit = seconds + cfg['native']['grace_seconds'] + cfg['native']['startup_allowance_seconds']
+    outcome = {'returncode':None, 'error':None, 'cleanup_alive':[], 'formal_acceptance':'NOT_EVALUATED'}
+    with (out / 'stdout.log').open('xb') as stdout, (out / 'stderr.log').open('xb') as stderr:
+        process = psutil.Popen([sys.executable, str(Path(__file__).resolve()), '_child', str(out/'child.json')],
+                               env=env, cwd=core.ROOT, stdout=stdout, stderr=stderr)
+        observed = {(process.pid,process.create_time()):process}
+        try:
+            while process.poll() is None:
+                try:
+                    for item in process.children(recursive=True):
+                        observed[(item.pid,item.create_time())]=item
+                except psutil.NoSuchProcess:
+                    pass
+                if time.monotonic() - started > limit:
+                    raise TimeoutError('Native process lifecycle timeout')
+                if guard:
+                    guard()
+                time.sleep(.25)
+            outcome['returncode'] = process.returncode
+        except BaseException as exc:
+            outcome['error'] = type(exc).__name__
+            outcome['cleanup_alive'] = terminate_owned(process,observed)
+            if isinstance(exc, KeyboardInterrupt):
+                raise
+        finally:
+            alive=[p for p in observed.values() if p.is_running()]
+            if alive:
+                outcome['cleanup_alive'] = terminate_owned(process,observed)
+                if outcome['error'] is None:
+                    outcome['error']='leftover_descendants'
+            outcome['elapsed_seconds'] = time.monotonic() - started
+            core.write_json(out / 'process.json', outcome)
+    return outcome
+
+
+def child(spec_path):
+    spec = json.loads(Path(spec_path).read_text(encoding='utf-8'))
+    argv = spec['argv']
+    key = os.environ.get(spec['key_env'])
+    if not key:
+        raise ValueError('Missing endpoint credential environment variable')
+    # Secret is never a process command-line argument, receipt value or shell interpolation.
+    sys.argv = ['aiperf'] + argv[3:] + ['--api-key', key]
+    from aiperf.cli import app
+    app()
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 3 or sys.argv[1] != '_child':
+        raise SystemExit('Use bench.py; this is the isolated native CLI child')
+    child(sys.argv[2])
+
+SOURCE dataset.py
+"""Deterministic synthetic facts with calculable answer oracles; no private prompts."""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import random
+from pathlib import Path
+
+import core
+
+SYSTEM = ('你是资源规划助手。只根据题目给出的数值计算，不引入外部事实。'
+          '输出一个JSON对象，result字段为计算结果整数，reason字段简要解释计算过程。'
+          '不输出Markdown围栏，不添加其它字段。')
+TASKS = [
+    ('存储预算', '每天产生{a}GB日志，保留{b}天，保存{c}份副本，总共需要多少GB存储？', lambda a,b,c: a*b*c),
+    ('请求总量', '有{a}个实例，每个实例每秒完成{b}条请求，连续运行{c}秒，总共完成多少条请求？', lambda a,b,c: a*b*c),
+    ('剩余容量', '系统总容量为{a}个槽位，已占用{b}个，又释放{c}个，当前还有多少个空闲槽位？', lambda a,b,c: a-b+c),
+    ('费用预算', '每台服务器每小时费用为{a}元，租用{b}台，连续运行{c}小时，总费用为多少元？', lambda a,b,c: a*b*c),
+]
+LEADS = ['请计算：', '帮我核算以下资源需求：', '针对下面的场景给出计算结果：', '我需要核对这项预算：',
+         '请根据这些条件回答：', '这是一道容量规划题：', '请完成以下计算任务：', '按题目条件算一下：']
+ENDS = ['请列明计算依据。', '请简述运算过程。', '请说明数值如何得到。', '请简要解释你的结果。',
+        '请在reason中解释算式。', '请用简洁的理由说明。', '请写出计算逻辑。', '请核对结果后回答。']
+
+
+def fact(index):
+    task = index % len(TASKS)
+    # Each task's operand tuple is unique. Not a repeated prompt plus a fake ID.
+    a, b, c = 80 + index * 3, 2 + index % 29, 1 + index % 7
+    name, text, compute = TASKS[task]
+    return name, text.format(a=a, b=b, c=c), compute(a,b,c)
+
+
+def build(cfg, index, intent, variant=0, kind='new'):
+    name, text, answer = fact(index)
+    if variant:
+        # Meaning-preserving presentation changes; finite pool checked before generation.
+        n = variant - 1
+        lead, end = LEADS[n % len(LEADS)], ENDS[(n // len(LEADS)) % len(ENDS)]
+        styles = ['请以整数给出result。', 'result必须为整数。', '请把答案整数放进result字段。',
+                  '将计算所得整数作为result的值。', '使用JSON中的result记录整数结果。',
+                  '最终数值写入result，类型为整数。', '答案用result整数表示。', '在result中返回计算后的整数。',
+                  'result字段填写最终整数答案。', '请返回整数类型的result。', '请确保result是计算后的整数。',
+                  '计算结果使用整数result返回。', '把最终整数结果填入result。', '用result保存最终整数。',
+                  '最后请在result给出整数答案。', 'result只填写计算得到的整数。']
+        suffix = styles[(n // (len(LEADS)*len(ENDS))) % len(styles)]
+        emphasis = ['', '请严格使用题目给出的条件。', '所有运算均以题面事实为准。', '请不要加入未给出的假设。'][n // 1024]
+        text = lead + text + end + suffix + emphasis
+    tier = index % len(cfg['output_tokens'])
+    copies = cfg['context_copies'][tier]
+    context = '\n'.join(f'规则{i+1}：此处只做{name}的给定条件算术，单位按题目，禁止猜测额外负载。' for i in range(copies))
+    payload = {'model': cfg['model'], 'messages': [{'role':'system', 'content': SYSTEM},
+               {'role':'user', 'content': context + '\n' + text}], 'temperature':0, 'top_p':1,
+               'max_tokens':cfg['output_tokens'][tier], 'stream':True, 'stream_options':{'include_usage':True}}
+    label = {'kind':kind, 'intent_id':intent, 'answer':answer, 'length_tier':tier,
+             'max_tokens':payload['max_tokens'], 'input_chars':sum(len(m['content']) for m in payload['messages'])}
+    return payload, label
+
+
+def anchors(cfg):
+    for i in range(cfg['anchor_count']):
+        yield f'anchor-{i}', build(cfg, i, f'anchor-{i}', kind='seed')
+
+
+def records(cfg, workload='main', blocks=None):
+    blocks = cfg['blocks'] if blocks is None else blocks
+    count = cfg['anchor_count']
+    if count <= 0 or blocks <= 0 or (blocks * 9 + count - 1) // count > 4096:
+        raise ValueError('Semantic variant pool exhausted; increase anchors, never cycle prompts')
+    base = dict(anchors(cfg))
+    novel=list(range(count,count+blocks*10))
+    random.Random(cfg['seed']).shuffle(novel)
+    for block in range(blocks):
+        # Every complete 20-request block has exactly 45/5/50 (or optional 50/50).
+        for slot in range(20):
+            if slot % 2 == 1:
+                idx = novel[block * 10 + slot // 2]
+                yield build(cfg, idx, f'new-{idx}', kind='new')
+            elif workload == 'exact' or slot == 18:
+                idx = (block * 10 + slot // 2) % count
+                p, label = base[f'anchor-{idx}']
+                yield p, dict(label, kind='exact')
+            else:
+                ordinal = block * 9 + slot // 2
+                idx, version = ordinal % count, ordinal // count + 1
+                yield build(cfg, idx, f'anchor-{idx}', variant=version, kind='semantic')
+
+
+def payload_hash(payload):
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def prepare(cfg, target, blocks=None):
+    target = Path(target)
+    target.mkdir(parents=True, exist_ok=False)
+    manifest = {'schema':'routecache-dataset-v1', 'config':cfg, 'classification':'synthetic-public',
+                'semantic_claim':'same supplied arithmetic facts and result, not an L3 acceptance guarantee'}
+    for name in ('seed', 'main', 'exact'):
+        rows = (item for _, item in anchors(cfg)) if name == 'seed' else records(cfg, name, blocks)
+        paths = [target / (name + '.jsonl.gz'), target / (name + '.labels.jsonl.gz')]
+        hashes = [hashlib.sha256(), hashlib.sha256()]
+        n = 0
+        # Deterministic gzip: no embedded filename or wall-clock timestamp.
+        with paths[0].open('xb') as f, paths[1].open('xb') as l:
+            with gzip.GzipFile(fileobj=f, mode='wb', mtime=0) as out, gzip.GzipFile(fileobj=l, mode='wb', mtime=0) as labels:
+                for p, label in rows:
+                    label = dict(label, payload_sha256=payload_hash(p), index=n)
+                    for stream, obj, h in ((out,p,hashes[0]), (labels,label,hashes[1])):
+                        line = (json.dumps(obj, ensure_ascii=False, separators=(',',':')) + '\n').encode()
+                        stream.write(line)
+                        h.update(line)
+                    n += 1
+        manifest[name] = {'rows':n, 'sha256':hashes[0].hexdigest(), 'labels_sha256':hashes[1].hexdigest(),
+                          'gzip_sha256':core.sha(paths[0]), 'labels_gzip_sha256':core.sha(paths[1])}
+    core.write_json(target / 'manifest.json', manifest)
+    return manifest
+
+
+def verify(target):
+    target = Path(target)
+    m = json.loads((target / 'manifest.json').read_text(encoding='utf-8'))
+    for name in ('seed','main','exact'):
+        for label in (False, True):
+            p = target / (name + ('.labels' if label else '') + '.jsonl.gz')
+            if core.sha(p) != m[name]['labels_gzip_sha256' if label else 'gzip_sha256']:
+                raise ValueError('Frozen input compressed hash mismatch: ' + p.name)
+            h = hashlib.sha256()
+            n = 0
+            with gzip.open(p,'rb') as stream:
+                for line in stream:
+                    h.update(line)
+                    n += 1
+            if n != m[name]['rows'] or h.hexdigest() != m[name]['labels_sha256' if label else 'sha256']:
+                raise ValueError('Frozen input decoded identity mismatch')
+    return True
+
+
+def unpack(source, target):
+    verify(source)
+    target = Path(target)
+    target.mkdir(parents=True, exist_ok=False)
+    for name in ('seed','main','exact'):
+        for suffix in ('.jsonl', '.labels.jsonl'):
+            with gzip.open(Path(source) / (name + suffix + '.gz'),'rb') as src, (target / (name + suffix)).open('xb') as dst:
+                while chunk := src.read(1024*1024):
+                    dst.write(chunk)
+
+CONTENTS local-input/dataset-v2 [('inputs', 4096)]
+CONTENTS local-input/dataset-v2b [('inputs', 10)]
+CONTENTS local-input/results [('vllm-a-request.json', 128), ('vllm-a-timings.txt', 40), ('vllm-gpu1-a-response.json', 634), ('vllm-gpu0-a-response.json', 634), ('backend-health.txt', 40), ('vllm-b-request.json', 128), ('vllm-b-timings.txt', 80), ('gpu1_a-response.json', 634), ('gpu0_a-response.json', 634), ('gpu0_b-response.json', 634), ('gpu1_b-response.json', 634), ('prewarm2-timings.txt', 80), ('gpu0_a-prewarm2.json', 634), ('gpu0_b-prewarm2.json', 634), ('gpu1_a-prewarm2.json', 634), ('gpu1_b-prewarm2.json', 634), ('status.txt', 6960), ('prewarm-model-alias-404-request.json', 174), ('prewarm-model-alias-404-response.json', 118), ('direct-c32', 18), ('direct-c32-localtokenizer', 4096), ('direct-c32-gpu-samples.csv', 2699), ('direct-c64-engine-cpu.txt', 12100), ('direct-c64-gpu-samples.csv', 10896), ('direct-c64', 4096), ('direct-baseline-summary.txt', 2025), ('gateway-route-only.pid', 5), ('gateway-route-only-health.json', 19), ('gateway-models.json', 159), ('gateway-route-only-models.json', 123)]
+HTTP http://127.0.0.1:18080/healthz 200 {"status":"ok","uptime_sec":2072}
+
+HTTP http://127.0.0.1:18080/readyz 200 {"endpoints_by_model":{"Qwen3.6-27B-INT4":4},"note":"P0 未做实例级健康探测，候选数来自配置","ready_models":1,"status":"ok"}
+
+HTTP http://127.0.0.1:18080/debug/cache 200 {"enabled":true,"lookups":3,"hits":0,"misses":3,"bypassed":0,"stores":3,"store_errors":0,"singleflight_merged":0,"l1_admissions":0,"l1_rejected":3,"hit_rate":0,"layer_hits":{"L1":0,"L2":0,"MERGED":0},"l1":{"Entries":0,"Hits":0,"Misses":9,"Evictions":0,"Expired":0,"Errors":0},"l2":{"Entries":0,"Hits":0,"Misses":9,"Evictions":0,"Expired":3,"Errors":0},"in_flight":0,"l1_invalidations":0,"stale_store_rejected":0,"semantic_l3":{"computation_memo":{"embedding":{"hits":0,"misses":3,"joins":0,"stores":3,"ttl_evictions":0,"capacity_evictions":0,"reset_invalidations":0,"last_waiter_cancels":0,"entries":3,"flights":0,"waiters":0},"profile_embedding":{"hits":0,"misses":3,"joins":0,"stores":0,"ttl_evictions":0,"capacity_evictions":0,"reset_invalidations":0,"last_waiter_cancels":0,"entries":0,"flights":0,"waiters":0},"rerank":{"hits":0,"misses":0,"joins":0,"stores":0,"ttl_evictions":0,"capacity_evicti
+HTTP http://127.0.0.1:18080/debug/instances 200 {"enabled":true,"instances":[{"baseline_age_ms":0,"breaker":"closed","guard_state":"normal","healthy":true,"id":"qwen-gpu0-a","max_context":4096,"model":"Qwen3.6-27B-INT4","reserved":0,"sample_count":0,"signals":{"active_decode":0,"backend_decode_queue_depth_valid":true,"backend_decode_tokens_ps_valid":false,"backend_decoding_tokens_valid":false,"backend_kv_cache_usage_valid":true,"backend_prefix_cache_hit_rate_valid":false,"backend_prefix_cache_queries":182362,"backend_prefix_cache_queries_valid":true,"backend_prefix_cached_valid":true,"backend_prompt_tokens_ps_valid":false,"backend_running_valid":true,"backend_tpot_valid":false,"baseline_age_ms":null,"confidence":1,"decode_throughput_provenance":"","decode_throughput_source":"unavailable","decode_throughput_tok_s":null,"ewma_error_rate":0,"ewma_tpot_valid":false,"ewma_ttft_ms":0,"gpu_perc":0,"gpu_valid":true,"guard_state":"normal","gua
+HTTP http://127.0.0.1:18191/health 200 {"status":"ok"}
+HTTP http://127.0.0.1:18192/health 200 {"status":"ok"}
+HTTP http://127.0.0.1:18191/metrics HTTP Error 501: Not Implemented
+HTTP http://127.0.0.1:18192/metrics HTTP Error 501: Not Implemented
+HTTP http://127.0.0.1:6333/metrics 200 # HELP app_info information about qdrant server
+# TYPE app_info gauge
+app_info{name="qdrant",version="1.15.1"} 1
+# HELP app_status_recovery_mode features enabled in qdrant server
+# TYPE app_status_recovery_mode gauge
+app_status_recovery_mode 0
+# HELP collections_total number of collections
+# TYPE collections_total gauge
+collections_total 1
+# HELP collections_vector_total total number of vectors in all collections
+# TYPE collections_vector_total gauge
+collections_vector_total 3
+# HELP cluster_enabled is cluster support enabled
+# TYPE cluster_enabled gauge
+cluster_enabled 0
+# HELP rest_responses_total total number of responses
+# TYPE rest_responses_total counter
+rest_responses_total{method="PUT",endpoint="/collections/{name}/points",status="200"} 3
+rest_responses_total{method="PUT",endpoint="/collections/{name}/index",status="200"} 8
+rest_responses_total{method="POST",endpoint="/collection
+GATEWAY_HELP Usage of local-input/gateway-latest:
+  -block-profile-rate int
+    	阻塞 profile 采样率（纳秒，0=关闭；诊断时通常设为 1）
+  -check-config
+    	仅校验配置文件后退出
+  -config string
+    	配置文件路径（推荐使用仓库相对路径；以项目根为基准解析）
+  -listen string
+    	覆盖配置中的监听地址，例如 127.0.0.1:8080
+  -mutex-profile-fraction int
+    	互斥锁 profile 采样比例（0=关闭；诊断时通常设为 1）
+  -routing string
+    	选点策略：dynamic（两阶段动态调度）或 round_robin（P0 加权轮询基线） (default "dynamic")
+  -semantic-shutdown-drain duration
+    	实验性语义维护关闭排空总预算（0=旧行为，最大 8s）
+  -version
+    	打印版本号后退出
+
+AIPERF_HELP Usage: aiperf profile [OPTIONS]
+
+Run the Profile subcommand.
+
+Benchmark generative AI models and measure performance metrics including
+throughput, latency, token statistics, and resource utilization.
+
+╭─ Endpoint ───────────────────────────────────────────────────────────────────╮
+│ --model-names --model -m      Model name(s) to be benchmarked. Can be a      │
+│                               comma-separated list or a single model name.   │
+│                               [default: []]                                  │
+│ --model-selection-strategy    When multiple models are specified, this is    │
+│                               how a specific model should be assigned to a   │
+│                               prompt. round_robin: nth prompt in the list    │
+│                               gets assigned to n-mod len(models). random:    │
+│                               assignment is uniformly random [choices:       │
+│                               round-robin, random, weighted] [default:       │
+│                               round-robin]                                   │
+│ --custom-endpoint --endpoint  Set a custom API endpoint path (e.g.,          │
+│                               /v1/custom, /my-api/chat). By default,         │
+│                               endpoints follow OpenAI-compatible paths like  │
+│                               /v1/chat/completions. Use this option to       │
+│                               override the default path for non-standard API │
+│                               implementations.                               │
+│ --endpoint-type               The API endpoint type to benchmark. Determines │
+│                               request/response format and supported          │
+│                               features. Common types: chat (multi-modal      │
+│                               conversations), embeddings (vector             │
+│                               generation), completions (text completion).    │
+│                               See enum documentation for all supported       │
+│                               endpoint types. [choices: audio-transcription, │
+│                               chat, cohere-rankings, completions, responses, │
+│                               messages, chat-embeddings, embeddings,         │
+│                               hf-tei-rankings, huggingface-generate,         │
+│                               image-generation, image-edit,                  │
+│                               video-generation, image-retrieval,             │
+│                               nim-embeddings, nim-rankings, solido-rag, raw, │
+│                               template] [default: chat]                      │
+│ --streaming                   Enable streaming responses. When enabled, the  │
+│                               server streams tokens incrementally as they    │
+│                               are generated. Automatically disabled if the   │
+│                               selected endpoint type does not support        │
+│                               streaming. Enables measurement of              │
+│                               time-to-first-token (TTFT) and inter-token     │
+│                               latency (ITL) metrics. [default: False]        │
+│ --url -u                      Base URL(s) of the API server(s) to benchmark. │
+│                               Multiple URLs can be specified for load        │
+│                               balancing across multiple instances (e.g.,     │
+│                               --url http://remote-host.invalid:8000 --url                │
+│                               http://server2:8000). The endpoint path is     │
+│                               automatically appended based on                │
+│                               --endpoint-type (e.g., /v1/chat/completions    │
+│                               for chat). URLs that do not include a scheme   │
+│                               (no ://) have http:// prepended automatically. │
+│                               [default: ['http://localhost:8000']]           │
+│ --url-strategy                Strategy for selecting URLs when multiple      │
+│                               --url values are provided. 'round_robin'       │
+│                               (default): distribute requests evenly across   │
+│                               URLs in sequential order. [choices:            │
+│                               round-robin] [default: round-robin]            │
+│ --request-timeout-seconds     Maximum time in seconds to wait for each HTTP  │
+│                               request to complete, including connection      │
+│                               establishment, request transmission, and       │
+│                               response receipt. Applies to both streaming    │
+│                               and non-streaming requests. Requests exceeding │
+│                               this timeout are cancelled and recorded as     │
+│                               failures. [default: 21600]                     │
+│ --wait-for-model-timeout      Seconds to wait for endpoint readiness before  │
+│                               benchmarking (0 = skip). Sends a real          │
+│                               inference request to verify the model is       │
+│                               loaded and can generate output. [default: 0.0] │
+│ --wait-for-model-mode         How readiness probes the endpoint: 'models'    │
+│                               checks /v1/models, 'inference' sends a canned  │
+│                               one-token inference request, and 'both' runs   │
+│                               the models check before inference. [choices:   │
+│                               models, inference, both] [default: inference]  │
+│ --wait-for-model-interval     Seconds between endpoint readiness probe       │
+│                               attempts. [default: 5.0]                       │
+│ --reset-kv-cache              Enable once-per-cell KV-cache reset via POST   │
+│                               to the endpoint. [default: False]              │
+│ --reset-kv-cache-timeout-sec  Timeout seconds for reset_kv_cache control     │
+│   onds                        requests.                                      │
+│ --reset-kv-cache-path         Relative path for reset_kv_cache (default      │
+│                               /reset_prefix_cache).                          │
+│ --server-profiler             Enable server profiler start/stop around       │
+│                               profiling phases. [default: False]             │
+│ --server-profiler-timeout-se  Timeout seconds for server_profiler control    │
+│   conds                       requests.                                      │
+│ --server-profiler-start-path  Relative path for profiler start (default      │
+│                               /start_profile).                               │
+│ --server-profiler-stop-path   Relative path for profiler stop (default       │
+│                               /stop_profile).                                │
+│ --api-key                     API authentication key for the endpoint. When  │
+│                               provided, automatically included in request    │
+│                               headers as Authorization: Bearer <api_key>.    │
+│ --transport --transport-type  Transport protocol to use for API requests. If │
+│                               not specified, auto-detected from the URL      │
+│                               scheme (http/https -> TransportType.HTTP).     │
+│                               Currently supports http transport using        │
+│                               aiohttp with connection pooling, TCP           │
+│                               optimization, and Server-Sent Events (SSE) for │
+│                               streaming. Explicit override rarely needed.    │
+│                               [choices: http]                                │
+│ --use-legacy-max-tokens       Use the legacy 'max_tokens' field instead of   │
+│                               'max_completion_tokens' in request payloads.   │
+│                               The OpenAI API now prefers                     │
+│                               'max_completion_tokens', but some older APIs   │
+│                               or implementations may require 'max_tokens'.   │
+│                               [default: False]                               │
+│ --use-server-token-count      Use server-reported token counts from API      │
+│                               usage fields instead of client-side            │
+│                               tokenization. When enabled, tokenizers are     │
+│                               still loaded (needed for dataset generation)   │
+│                               but tokenizer.encode() is not called for       │
+│                               computing metrics. Token count fields will be  │
+│                               None if the server does not provide usage      │
+│                               information. For OpenAI-compatible streaming   │
+│                               endpoints (chat/completions),                  │
+│                               stream_options.include_usage is automatically  │
+│                               configured when this flag is enabled.          │
+│                               [default: False]                               │
+│ --per-chunk-usage             Request per-chunk token usage on streaming     │
+│                               responses by setting                           │
+│                               stream_options.continuous_usage_stats, so the  │
+│                               server reports cumulative usage on every chunk │
+│                               instead of only the final one. This lets       │
+│                               inter-token latency subtract the first content │
+│                               chunk's real token count (fixing TPS/user      │
+│                               inflation when a server bundles multiple       │
+│                               tokens into the first streamed chunk).         │
+│                               Requires a server that supports                │
+│                               continuous_usage_stats (e.g. vLLM, TRT-LLM);   │
+│                               strict OpenAI rejects it. Requires             │
+│                               --use-server-token-count. [default: False]     │
+│ --connection-reuse-strategy   Transport connection reuse strategy. 'pooled'  │
+│                               (default): connections are pooled and reused   │
+│                               across all requests. 'never': new connection   │
+│                               for each request, closed after response.       │
+│                               'sticky-user-sessions': connection persists    │
+│                               across turns of a multi-turn conversation,     │
+│                               closed on final turn (enables sticky load      │
+│                               balancing). [choices: pooled, never,           │
+│                               sticky-user-sessions] [default: pooled]        │
+│ --download-video-content      For video generation endpoints, download the   │
+│                               video content after generation completes. When │
+│                               enabled, request latency includes the video    │
+│                               download time. When disabled (default), only   │
+│                               generation time is measured. [default: False]  │
+│ --request-content-type        Content type for request body serialization.   │
+│                               By default, requests are sent as               │
+│                               'application/json'. Set to                     │
+│                               'multipart/form-data' for servers that require │
+│                               form-encoded requests (e.g., vLLM video        │
+│                               generation endpoints). [choices:               │
+│                               application-json, multipart-form-data]         │
+│ --session-header              HTTP header name used to carry the per-session │
+│                               affinity identifier. When set, replaces the    │
+│                               default X-Correlation-ID header with the       │
+│                               provided name (e.g., --session-header          │
+│                               X-Session-ID).                                 │
+│ --uuid-and-strip              Enable AIPerf-managed image stripping for      │
+│                               vLLM's multimodal processor cache.             │
+│                               Dataset-authored image UUIDs, including        │
+│                               UUID-only cache references, always pass        │
+│                               through on the chat endpoint; this flag only   │
+│                               strips repeated content after AIPerf observes  │
+│                               it in the same session. Automatic stripping    │
+│                               supports only single_turn datasets with        │
+│                               session_id-grouped rows; multi_turn is         │
+│                               rejected. The server cache must cover the      │
+│                               working set, and requests in a session must    │
+│                               reach a replica that retains earlier UUIDs.    │
+│                               [default: False]                               │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Input ──────────────────────────────────────────────────────────────────────╮
+│ --extra-inputs                Additional input parameters to include in      │
+│                               every API request payload. Specify as          │
+│                               key:value pairs (e.g., --extra-inputs          │
+│                               temperature:0.7 top_p:0.9) or as JSON string   │
+│                               (e.g., '{"temperature": 0.7}'). These          │
+│                               parameters are merged with request-specific    │
+│                               inputs and sent directly to the endpoint API.  │
+│                               [default: []]                                  │
+│ --header -H                   Custom HTTP headers to include with every      │
+│                               request. Specify as Header:Value pairs (e.g.,  │
+│                               --header X-Custom-Header:value) or as JSON     │
+│                               string. Can be specified multiple times.       │
+│                               Useful for custom authentication, tracking, or │
+│                               API-specific requirements. Combined with       │
+│                               auto-generated headers (e.g., Authorization    │
+│                               from --api-key). [default: []]                 │
+│ --input-file                  Path to file or directory containing benchmark │
+│                               dataset. Required when using                   │
+│                               --custom-dataset-type. Supported formats       │
+│                               depend on dataset type: JSONL for              │
+│                               single_turn/multi_turn, JSONL for              │
+│                               mooncake_trace/bailian_trace (timestamped      │
+│                               traces), Parquet for baseten_trace,            │
+│                               directories for random_pool. File is parsed    │
+│                               according to --custom-dataset-type             │
+│                               specification.                                 │
+│ --public-dataset              Pre-configured public dataset to download and  │
+│                               use for benchmarking (e.g., sharegpt). AIPerf  │
+│                               automatically downloads and parses these       │
+│                               datasets. Mutually exclusive with              │
+│                               --custom-dataset-type. Run aiperf plugins      │
+│                               public_dataset_loader to list available        │
+│                               datasets. Use --hf-subset to override the      │
+│                               HuggingFace subset/config for HF-backed        │
+│                               datasets. [choices: exgentic-v2, exgentic,     │
+│                               sharegpt, aimo, mmstar, mmvu, vision-arena,    │
+│                               llava-onevision, aimo-aime, aimo-numina-cot,   │
+│                               aimo-numina-1-5, spec-bench, spec-al-gsm8-k,   │
+│                               spec-al-math500, spec-al-humaneval,            │
+│                               spec-al-mbpp, spec-al-mtbench, instruct-coder, │
+│                               blazedit-5-k, blazedit-10-k, librispeech,      │
+│                               voxpopuli, gigaspeech, ami, spgispeech,        │
+│                               semianalysis-cc-traces-weka,                   │
+│                               semianalysis-cc-traces-weka-no-subagents,      │
+│                               semianalysis-cc-traces-weka-with-subagents,    │
+│                               semianalysis-cc-traces-weka-with-subagents-256 │
+│                               -k,                                            │
+│                               semianalysis-cc-traces-weka-with-subagents-060 │
+│                               226,                                           │
+│                               semianalysis-cc-traces-weka-with-subagents-060 │
+│                               226-256-k,                                     │
+│                               semianalysis-cc-traces-weka-with-subagents-060 │
+│                               526,                                           │
+│                               semianalysis-cc-traces-weka-with-subagents-060 │
+│                               526-256-k,                                     │
+│                               semianalysis-cc-traces-weka-with-subagents-060 │
+│                               826,                                           │
+│                               semianalysis-cc-traces-weka-with-subagents-060 │
+│                               826-256-k, semianalysis-cc-traces-weka-061326, │
+│                               semianalysis-cc-traces-weka-061326-256-k,      │
+│                               semianalysis-cc-traces-weka-061526,            │
+│                               semianalysis-cc-traces-weka-061526-256-k,      │
+│                               semianalysis-cc-traces-weka-062126,            │
+│                               semianalysis-cc-traces-weka-062126-256-k,      │
+│                               weka-hf]                                       │
+│ --hf-subset                   HuggingFace dataset subset/config name to      │
+│                               override the plugin default (e.g. sharegpt4o). │
+│                               Only applies when using --public-dataset with  │
+│                               a HuggingFace-backed loader. Takes priority    │
+│                               over the subset defined in the plugin          │
+│                               registry.                                      │
+│ --hf-weka-dataset             HuggingFace dataset repo for the generic Weka  │
+│                               loader (e.g.                                   │
+│                               semianalysisai/cc-traces-weka-061526). Passing │
+│                               this auto-selects --public-dataset weka_hf, so │
+│                               the repo flag works on its own; setting it     │
+│                               alongside any other --public-dataset or        │
+│                               --custom-dataset-type is an error. Pinned Weka │
+│                               public dataset aliases keep their              │
+│                               registry-defined repo names.                   │
+│ --dataset-filter              Dataset-specific filter in key=value form.     │
+│                               Repeat for multiple filters. Only supported by │
+│                               public datasets that declare filter support.   │
+│                               [default: []]                                  │
+│ --custom-dataset-type         Format specification for custom dataset        │
+│                               provided via --input-file. Determines parsing  │
+│                               logic and expected file structure. Options:    │
+│                               single_turn (JSONL with single exchanges),     │
+│                               multi_turn (JSONL with conversation history),  │
+│                               tracelab (TraceLab agentic-coding corpus,      │
+│                               JSONL or gzipped JSONL),                       │
+│                               mooncake_trace/bailian_trace/baseten_trace     │
+│                               (timestamped trace files), random_pool         │
+│                               (directory of reusable prompts; when using     │
+│                               random_pool, --conversation-num defaults to    │
+│                               100 if not specified; batch sizes > 1 sample   │
+│                               each modality independently from a flat pool   │
+│                               and do not preserve per-entry associations -   │
+│                               use single_turn if paired modalities must stay │
+│                               together). Requires --input-file. Mutually     │
+│                               exclusive with --public-dataset. [choices:     │
+│                               burst-gpt-trace, bailian-trace, baseten-trace, │
+│                               mooncake-trace, raw-payload, inputs-json,      │
+│                               dag-jsonl, sagemaker-data-capture, multi-turn, │
+│                               random-pool, single-turn,                      │
+│                               speed-bench-qualitative, speed-bench-coding,   │
+│                               speed-bench-humanities, speed-bench-math,      │
+│                               speed-bench-multilingual, speed-bench-qa,      │
+│                               speed-bench-rag, speed-bench-reasoning,        │
+│                               speed-bench-roleplay, speed-bench-stem,        │
+│                               speed-bench-summarization,                     │
+│                               speed-bench-writing,                           │
+│                               speed-bench-throughput-1-k,                    │
+│                               speed-bench-throughput-2-k,                    │
+│                               speed-bench-throughput-8-k,                    │
+│                               speed-bench-throughput-16-k,                   │
+│                               speed-bench-throughput-32-k,                   │
+│                               speed-bench-throughput-1-k-low-entropy,        │
+│                               speed-bench-throughput-1-k-mixed,              │
+│                               speed-bench-throughput-1-k-high-entropy,       │
+│                               speed-bench-throughput-2-k-low-entropy,        │
+│                               speed-bench-throughput-2-k-mixed,              │
+│                               speed-bench-throughput-2-k-high-entropy,       │
+│                               speed-bench-throughput-8-k-low-entropy,        │
+│                               speed-bench-throughput-8-k-mixed,              │
+│                               speed-bench-throughput-8-k-high-entropy,       │
+│                               speed-bench-throughput-16-k-low-entropy,       │
+│                               speed-bench-throughput-16-k-mixed,             │
+│                               speed-bench-throughput-16-k-high-entropy,      │
+│                               speed-bench-throughput-32-k-low-entropy,       │
+│                               speed-bench-throughput-32-k-mixed,             │
+│                               speed-bench-throughput-32-k-high-entropy,      │
+│                               tracelab, weka-trace]                          │
+│ --ignore-trace-delays         Strip per-turn timestamps and inter-turn       │
+│                               delays from trace datasets at load time. With  │
+│                               this flag, Turn.timestamp and Turn.delay are   │
+│                               emitted as None so concurrency / request-rate  │
+│                               timing modes dispatch turns back-to-back       │
+│                               instead of reproducing the recorded user       │
+│                               think-time gaps. No effect under               │
+│                               --fixed-schedule (timestamps drive that mode   │
+│                               before they could be ignored -- combine with   │
+│                               --no-fixed-schedule if you want both           │
+│                               behaviors). [default: False]                   │
+│ --use-think-time-only         For weka_trace inputs, emit Turn.delay using   │
+│                               only the recorded per-request think_time       │
+│                               (client-side delay before each request)        │
+│                               instead of the full t_curr - t_prev            │
+│                               inter-request delta. Compresses replay wall    │
+│                               time against zero-latency mocks because the    │
+│                               recorded api_time portion of each gap is       │
+│                               dropped. Mirrors kv-cache-tester's default     │
+│                               --timing-strategy think-only. Falls back to    │
+│                               the full delta for turns whose recorded        │
+│                               think_time is null. Mutually exclusive with    │
+│                               --ignore-trace-delays. No effect on non-weka   │
+│                               trace loaders. [default: False]                │
+│ --max-context-length          Maximum peak prompt+output context length      │
+│                               (tokens) per Weka root trace. Weka loaders     │
+│                               (--custom-dataset-type weka_trace or a weka    │
+│                               --public-dataset) drop whole traces whose      │
+│                               recorded peak exceeds this ceiling at load     │
+│                               time (filter-then-cap before                   │
+│                               --num-dataset-entries). Not a DatasetManager   │
+│                               tokenize filter; rejected for non-Weka         │
+│                               formats.                                       │
+│ --dataset-sampling-strategy   Strategy for selecting entries from dataset    │
+│                               during benchmarking. sequential: Iterate       │
+│                               through dataset in order, wrapping to start    │
+│                               after end. random: Randomly sample with        │
+│                               replacement (entries may repeat before all are │
+│                               used). shuffle: Shuffle dataset and iterate    │
+│                               without replacement, re-shuffling after        │
+│                               exhaustion. Default behavior depends on        │
+│                               dataset type (e.g., sequential for traces,     │
+│                               shuffle for synthetic). [choices: random,      │
+│                               sequential, shuffle]                           │
+│ --allow-dataset-wrap          Allow weka/agentic replay to wrap (reuse       │
+│   --no-allow-dataset-wrap     distinct eligible traces across concurrency    │
+│                               lanes) when concurrency exceeds the loaded     │
+│                               pool. Defaults to False: over-subscription     │
+│                               fails unless wrapping is explicitly enabled or │
+│                               an active --cache-bust target already keeps    │
+│                               repeated-trace traffic distinct. [default:     │
+│                               False]                                         │
+│ --random-seed                 Random seed for deterministic data generation. │
+│                               When set, makes synthetic prompts, sampling,   │
+│                               delays, and other random operations            │
+│                               reproducible across runs. Essential for A/B    │
+│                               testing and debugging. Uses system entropy if  │
+│                               not specified. Initialized globally at config  │
+│                               creation.                                      │
+│ --trace-session-sample-ratio  Fraction of trace sessions to keep for replay, │
+│                               sampled whole-session to preserve multi-turn   │
+│                               integrity; deterministic when --random-seed is │
+│                               set. Only supported by the baseten_trace       │
+│                               loader.                                        │
+│ --config -f                   Path to a YAML configuration file. CLI flags   │
+│                               override values from the config file. A flag   │
+│                               that cannot be applied on top of a config file │
+│                               is rejected by name rather than ignored, so a  │
+│                               run never silently differs from what was asked │
+│                               for.                                           │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Fixed Schedule ─────────────────────────────────────────────────────────────╮
+│ --fixed-schedule              Run requests according to timestamps specified │
+│                               in the input dataset. When enabled, AIPerf     │
+│                               replays the exact timing pattern from the      │
+│                               dataset. This mode is automatically enabled    │
+│                               for trace datasets. [default: False]           │
+│ --no-fixed-schedule           Suppress the automatic switch to               │
+│                               fixed-schedule mode for trace datasets that    │
+│                               carry per-record timestamps. By default a      │
+│                               trace input (e.g. mooncake_trace) with         │
+│                               timestamps in the first record auto-promotes   │
+│                               the profiling phase to fixed_schedule. Pass    │
+│                               --no-fixed-schedule to keep the user-selected  │
+│                               timing mode (e.g. concurrency, request_rate)   │
+│                               and ignore the trace timestamps. [default:     │
+│                               False]                                         │
+│ --fixed-schedule-auto-offset  Automatically normalize timestamps in fixed    │
+│                               schedule by shifting all timestamps so the     │
+│                               first timestamp becomes 0. When enabled,       │
+│                               benchmark starts immediately with the timing   │
+│                               pattern preserved. When disabled, timestamps   │
+│                               are used as absolute offsets from benchmark    │
+│                               start. Mutually exclusive with                 │
+│                               --fixed-schedule-start-offset. [default:       │
+│                               False]                                         │
+│ --fixed-schedule-start-offse  Start offset in milliseconds for fixed         │
+│   t                           schedule replay. Skips all requests before     │
+│                               this timestamp, allowing benchmark to start    │
+│                               from a specific point in the trace. Requests   │
+│                               at exactly the start offset are included.      │
+│                               Useful for analyzing specific time windows.    │
+│                               Mutually exclusive with                        │
+│                               --fixed-schedule-auto-offset. Must be ≤        │
+│                               --fixed-schedule-end-offset if both specified. │
+│ --fixed-schedule-end-offset   End offset in milliseconds for fixed schedule  │
+│                               replay. Stops issuing requests after this      │
+│                               timestamp, allowing benchmark of specific      │
+│                               trace subsets. Requests at exactly the end     │
+│                               offset are included. Defaults to last          │
+│                               timestamp in dataset. Must be ≥                │
+│                               --fixed-schedule-start-offset if both          │
+│                               specified.                                     │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Goodput ────────────────────────────────────────────────────────────────────╮
+│ --goodput  Specify service level objectives (SLOs) for goodput as            │
+│            space-separated 'KEY:VALUE' pairs, where KEY is a metric tag and  │
+│            VALUE is a number in the metric's display unit (falls back to its │
+│            base unit if no display unit is defined). Examples:               │
+│            'request_latency:250' (ms), 'inter_token_latency:10' (ms),        │
+│            output_token_throughput_per_user:600 (tokens/s). Only metrics     │
+│            applicable to the current endpoint/config are considered. For     │
+│            more context on the definition of goodput, refer to DistServe     │
+│            paper: https://arxiv.org/pdf/2401.09670 and the blog:             │
+│            https://hao-ai-lab.github.io/blogs/distserve                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Output ─────────────────────────────────────────────────────────────────────╮
+│ --output-artifact-dir       Output directory for all benchmark artif

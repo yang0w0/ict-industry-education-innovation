@@ -1,0 +1,1246 @@
+diff --git a/internal/routing/general_decode_guard.go b/internal/routing/general_decode_guard.go
+new file mode 100644
+--- /dev/null
++++ b/internal/routing/general_decode_guard.go
+@@ -0,0 +1,576 @@
++// --- 模块边界声明 ---
++// 模块: M7 调度 (internal/routing/)
++// 职责: 默认关闭的完整候选比较与有界滚动、代次隔离的条件预测组件。
++// 接口文档: docs/interfaces/routing.md
++// ---
++package routing
++
++import (
++	"fmt"
++	"math"
++	"math/big"
++	"sort"
++	"sync"
++	"time"
++)
++
++const (
++	GeneralDecodeGuardSource = "response.mock_diagnostic.decode_wall_ms"
++	GeneralDecodeGuardUnit = "ms/mock_output_work_unit"
++	GeneralDecodeGuardEmpiricalMax = "empirical_max"
++	GeneralDecodeGuardStrictFamily = "strict_family"
++)
++
++// GeneralDecodeGuardConfig is independent of the frozen two-node DG22 trial.
++// Enabled=false is inert. M0 owns runtime options; no Pick wiring is active yet.
++type GeneralDecodeGuardConfig struct {
++	Enabled bool
++	CalibrationMode string
++	WindowMS, MaximumSampleAgeMS, OccupancyBandWidth int
++	MinimumFitSamples, MinimumCalibrationSamples int
++	FitWindowSamples, CalibrationWindowSamples, MaximumCells int
++	PromptBounds, OutputBounds []int
++	FamilyErrorRate, TradeoffMSPerDMS float64
++}
++
++func DefaultGeneralDecodeGuardConfig() GeneralDecodeGuardConfig {
++	return GeneralDecodeGuardConfig{
++		CalibrationMode: GeneralDecodeGuardEmpiricalMax,
++		WindowMS: 10000, MaximumSampleAgeMS: 60000, OccupancyBandWidth: 4,
++		MinimumFitSamples: 8, MinimumCalibrationSamples: 8,
++		FitWindowSamples: 256, CalibrationWindowSamples: 1024, MaximumCells: 256,
++		PromptBounds: []int{128, 512, 2048, 8192}, OutputBounds: []int{128, 256, 1024},
++		FamilyErrorRate: .05, TradeoffMSPerDMS: 22.2,
++	}
++}
++
++func normalizeGeneralDecodeGuardConfig(c GeneralDecodeGuardConfig) GeneralDecodeGuardConfig {
++	d := DefaultGeneralDecodeGuardConfig()
++	if c.CalibrationMode == "" { c.CalibrationMode = d.CalibrationMode }
++	for _, p := range [][2]*int{
++		{&c.WindowMS, &d.WindowMS}, {&c.MaximumSampleAgeMS, &d.MaximumSampleAgeMS},
++		{&c.OccupancyBandWidth, &d.OccupancyBandWidth},
++		{&c.MinimumFitSamples, &d.MinimumFitSamples}, {&c.MinimumCalibrationSamples, &d.MinimumCalibrationSamples},
++		{&c.FitWindowSamples, &d.FitWindowSamples}, {&c.CalibrationWindowSamples, &d.CalibrationWindowSamples},
++		{&c.MaximumCells, &d.MaximumCells},
++	} {
++		if *p[0] == 0 { *p[0] = *p[1] }
++	}
++	if c.PromptBounds == nil { c.PromptBounds = d.PromptBounds }
++	if c.OutputBounds == nil { c.OutputBounds = d.OutputBounds }
++	c.PromptBounds = append([]int(nil), c.PromptBounds...)
++	c.OutputBounds = append([]int(nil), c.OutputBounds...)
++	if c.FamilyErrorRate == 0 { c.FamilyErrorRate = d.FamilyErrorRate }
++	if c.TradeoffMSPerDMS == 0 { c.TradeoffMSPerDMS = d.TradeoffMSPerDMS }
++	return c
++}
++
++func validateGeneralDecodeGuardConfig(c GeneralDecodeGuardConfig) error {
++	if !c.Enabled { return nil }
++	const maxDurationMS = (1<<63-1) / int64(time.Millisecond)
++	if c.WindowMS < 1 || c.MaximumSampleAgeMS <= c.WindowMS ||
++		int64(c.MaximumSampleAgeMS) > maxDurationMS || c.OccupancyBandWidth < 1 ||
++		c.MinimumFitSamples < 2 || c.MinimumCalibrationSamples < 2 ||
++		c.FitWindowSamples < c.MinimumFitSamples || c.CalibrationWindowSamples < c.MinimumCalibrationSamples ||
++		c.MaximumCells < 1 || !generalPositive(c.FamilyErrorRate) || c.FamilyErrorRate >= 1 ||
++		!generalPositive(c.TradeoffMSPerDMS) ||
++		(c.CalibrationMode != GeneralDecodeGuardEmpiricalMax && c.CalibrationMode != GeneralDecodeGuardStrictFamily) {
++		return fmt.Errorf("invalid general decode guard configuration")
++	}
++	for _, bounds := range [][]int{c.PromptBounds, c.OutputBounds} {
++		last := 0
++		for _, v := range bounds {
++			if v <= last { return fmt.Errorf("general decode guard bounds must increase") }
++			last = v
++		}
++	}
++	return nil
++}
++
++func generalPositive(v float64) bool { return v > 0 && !math.IsInf(v, 0) && !math.IsNaN(v) }
++func generalFinite(v float64) bool { return !math.IsInf(v, 0) && !math.IsNaN(v) }
++
++// Candidates must be the complete original eligible set, after every hard filter.
++// These are pre-dispatch features. No completion target belongs in this type.
++type GeneralDecodeGuardCandidate struct {
++	InstanceID string
++	IdentityGeneration uint64
++	ProjectedInflight int64
++	Source, Unit string
++}
++
++type GeneralDecodeGuardRequest struct {
++	Preferred string
++	PromptTokens, ExpectedOutput int
++	Candidates []GeneralDecodeGuardCandidate
++}
++
++type GeneralDecodeGuardNode struct {
++	GeneralDecodeGuardCandidate
++	PromptBand, OutputBand int
++	OccupancyBand int64
++	ModelGeneration uint64
++	CalibrationModelGeneration uint64
++	CalibrationFrozenAt time.Time
++	CalibrationPredictionTMS, CalibrationPredictionDMS float64
++	CalibrationPredictionValid bool
++	FrozenAt, FitOldestAt, FitLatestAt, CalibrationOldestAt, CalibrationLatestAt time.Time
++	FitSamples, CalibrationSamples, CalibrationRank int
++	StrictCalibrationRank int
++	TMS, DMS, ErrorTMS, ErrorDMS float64
++	LowerDecodeSaving, UpperFirstBodyLoss, AllowedFirstBodyLoss float64
++	Supported, Feasible bool
++	EmpiricalSupported, StrictSupported bool
++	Reason string
++}
++
++// Values returned by Choose/Seal own their slices. Training never mutates them.
++type GeneralDecodeGuardDecision struct {
++	Sequence uint64
++	RoleSequence uint64
++	PredictionAt, SelectedAt time.Time
++	Original, Proposed, Chosen, SampleRole, Reason string
++	CalibrationMode, CalibrationGuarantee string
++	PromptTokens, ExpectedOutput, FamilySize int
++	PerTargetErrorRate float64
++	Redirected bool
++	Nodes []GeneralDecodeGuardNode
++}
++
++type GeneralDecodeGuardObservation struct {
++	InstanceID string
++	IdentityGeneration uint64
++	ObservedAt time.Time
++	PromptTokens, ExpectedOutput int
++	TMS, DMS float64
++	Valid bool
++	Source, Unit string
++}
++
++type generalDecodeKey struct {
++	node string
++	generation uint64
++	prompt, output int
++	occupancy int64
++	source, unit string
++}
++type generalDecodeSample struct { at time.Time; t, d float64 }
++type generalDecodeModel struct {
++	generation uint64
++	frozenAt, fitOldest, fitLatest time.Time
++	fitN int
++	t, d float64
++	cal []generalDecodeSample
++}
++type generalDecodeCell struct {
++	fit []generalDecodeSample
++	active, pending *generalDecodeModel
++	touched uint64
++	incarnation, roleSequence uint64
++	firstReserve, lastReserve time.Time
++	fitObservations, calibrationObservations uint64
++	completionDelayMS float64
++	completionDelayValid bool
++}
++type generalDecodePrediction struct {
++	key generalDecodeKey
++	modelGeneration uint64
++	t, d float64
++	valid bool
++}
++
++// An opaque ticket is owned by exactly one component and is not retained by it.
++// Seal follows successful original atomic reserve. Discard follows abandonment.
++type GeneralDecodeGuardTicket struct {
++	owner *GeneralDecodeGuard
++	decision GeneralDecodeGuardDecision
++	calibration []generalDecodePrediction
++	sealed, consumed, discarded bool
++	chosen int
++	cellIncarnation uint64
++}
++
++type GeneralDecodeGuardStats struct {
++	CalibrationMode, CalibrationGuarantee string
++	Picks, FitObservations, CalibrationObservations, RejectedObservations uint64
++	Cells, FitSamples, CalibrationSamples int
++	ModelGeneration uint64
++	ReadinessFamilySize int
++	EvictedCells uint64
++	EmpiricalSupportedCells, StrictSupportedCells int
++	CellDetails []GeneralDecodeGuardCellStats
++}
++
++// Snapshot values are copied; counters describe accepted availability, not
++// backend capacity. Counts and local times permit per-cell readiness auditing.
++type GeneralDecodeGuardCellStats struct {
++	InstanceID string
++	IdentityGeneration uint64
++	PromptBand, OutputBand int
++	OccupancyBand int64
++	Source, Unit string
++	RoleSequence uint64
++	FirstReserveAt, LastReserveAt time.Time
++	FitObservations, CalibrationObservations uint64
++	RecentFitSamples, PendingFitSamples, PendingCalibrationSamples, ActiveCalibrationSamples int
++	PendingGeneration, ActiveGeneration uint64
++	PendingFrozenAt, PendingFitOldestAt, PendingFitLatestAt, ActiveFitOldestAt time.Time
++	LatestCompletionDelayMS float64
++	CompletionDelayValid, EmpiricalSupported, StrictSupported bool
++	PendingEmpiricalSupported, PendingStrictSupported bool
++}
++
++type GeneralDecodeGuard struct {
++	mu sync.Mutex
++	cfg GeneralDecodeGuardConfig
++	now func() time.Time
++	lastAt, nextWindow time.Time
++	sequence, generation, touch, cellGeneration uint64
++	readinessFamily int
++	cells map[generalDecodeKey]*generalDecodeCell
++	stats GeneralDecodeGuardStats
++}
++
++func NewGeneralDecodeGuard(c GeneralDecodeGuardConfig) (*GeneralDecodeGuard, error) {
++	c = normalizeGeneralDecodeGuardConfig(c)
++	if err := validateGeneralDecodeGuardConfig(c); err != nil { return nil, err }
++	g := &GeneralDecodeGuard{cfg: c, now: time.Now}
++	if c.Enabled { g.cells = make(map[generalDecodeKey]*generalDecodeCell) }
++	return g, nil
++}
++
++func (g *GeneralDecodeGuard) key(n GeneralDecodeGuardCandidate, prompt, output int) generalDecodeKey {
++	occupancy := int64(-1)
++	if n.ProjectedInflight > 0 { occupancy = (n.ProjectedInflight-1)/int64(g.cfg.OccupancyBandWidth) }
++	return generalDecodeKey{n.InstanceID, n.IdentityGeneration, dgBand(prompt, g.cfg.PromptBounds),
++		dgBand(output, g.cfg.OutputBounds), occupancy, n.Source, n.Unit}
++}
++func generalCloneDecision(d GeneralDecodeGuardDecision) GeneralDecodeGuardDecision {
++	d.Nodes = append([]GeneralDecodeGuardNode(nil), d.Nodes...)
++	return d
++}
++
++func generalGuarantee(mode string) string {
++	if mode == GeneralDecodeGuardStrictFamily { return "finite_rank_requires_unverified_exchangeability" }
++	return "empirical_no_family_coverage"
++}
++
++func (g *GeneralDecodeGuard) cellForReserve(k generalDecodeKey) *generalDecodeCell {
++	cell := g.cells[k]
++	if cell == nil {
++		if len(g.cells) >= g.cfg.MaximumCells {
++			var oldest generalDecodeKey; var touched uint64; first := true
++			for key, value := range g.cells {
++				if first || value.touched < touched { oldest, touched, first = key, value.touched, false }
++			}
++			delete(g.cells, oldest); g.stats.EvictedCells++
++		}
++		g.cellGeneration++
++		cell = &generalDecodeCell{incarnation: g.cellGeneration}; g.cells[k] = cell
++	}
++	g.touch++; cell.touched = g.touch
++	return cell
++}
++func (g *GeneralDecodeGuard) fresh(m *generalDecodeModel, at time.Time) bool {
++	return m != nil && m.fitN >= g.cfg.MinimumFitSamples && m.fitLatest.Before(at) &&
++		at.Sub(m.fitOldest) <= time.Duration(g.cfg.MaximumSampleAgeMS)*time.Millisecond
++}
++func generalTrim(a []generalDecodeSample, at time.Time, ttl time.Duration) []generalDecodeSample {
++	i := 0
++	for i < len(a) && at.Sub(a[i].at) > ttl { i++ }
++	if i > 0 { copy(a, a[i:]); a = a[:len(a)-i] }
++	return a
++}
++func generalAppend(a []generalDecodeSample, v generalDecodeSample, limit int) []generalDecodeSample {
++	if len(a) == limit { copy(a, a[1:]); a[len(a)-1] = v; return a }
++	return append(a, v)
++}
++
++func generalCalibrationRank(n, family int, c GeneralDecodeGuardConfig) int {
++	if n < c.MinimumCalibrationSamples || family < 1 { return 0 }
++	if c.CalibrationMode == GeneralDecodeGuardEmpiricalMax { return n }
++	// Exact decimal arithmetic avoids rounding a finite-sample rank down.
++	familyRat := new(big.Rat).SetInt64(int64(family))
++	familyRat.Mul(familyRat, big.NewRat(2, 1))
++	tail := new(big.Rat).Quo(dgRat(c.FamilyErrorRate), familyRat)
++	rank := new(big.Rat).Sub(big.NewRat(1, 1), tail)
++	nPlusOne := new(big.Int).Add(big.NewInt(int64(n)), big.NewInt(1))
++	rank.Mul(rank, new(big.Rat).SetInt(nPlusOne))
++	whole, remainder := new(big.Int), new(big.Int)
++	whole.QuoRem(rank.Num(), rank.Denom(), remainder)
++	if remainder.Sign() != 0 { whole.Add(whole, big.NewInt(1)) }
++	if whole.Sign() <= 0 || whole.Cmp(big.NewInt(int64(n))) > 0 { return 0 }
++	return int(whole.Int64())
++}
++
++func (g *GeneralDecodeGuard) publishable(m *generalDecodeModel, at time.Time) bool {
++	if !g.fresh(m, at) || len(m.cal) == 0 { return false }
++	return m.cal[len(m.cal)-1].at.Before(at) &&
++		at.Sub(m.cal[0].at) <= time.Duration(g.cfg.MaximumSampleAgeMS)*time.Millisecond &&
++		generalCalibrationRank(len(m.cal), g.readinessFamily, g.cfg) > 0
++}
++
++// Advance only on actual availability time, never on a caller's old sample time.
++// Pending fit values and published model/residual snapshots are never refitted.
++func (g *GeneralDecodeGuard) advance(at time.Time) bool {
++	if at.IsZero() || (!g.lastAt.IsZero() && at.Before(g.lastAt)) { return false }
++	g.lastAt = at
++	if g.nextWindow.IsZero() { g.nextWindow = at.Add(time.Duration(g.cfg.WindowMS)*time.Millisecond) }
++	for _, cell := range g.cells {
++		// A newly frozen fit must not already contain almost-TTL-old targets.
++		cell.fit = generalTrim(cell.fit, at, time.Duration(g.cfg.WindowMS)*time.Millisecond)
++		if cell.pending != nil {
++			if !g.fresh(cell.pending, at) { cell.pending = nil
++			} else if g.publishable(cell.pending, at) {
++				cell.active, cell.pending = cell.pending, nil
++			}
++		}
++	}
++	if at.Before(g.nextWindow) { return true }
++	g.generation++
++	for _, cell := range g.cells {
++		// Keep incomplete calibration across boundaries. A new model may only
++		// replace a published/expired pending model, never erase partial work.
++		if cell.pending != nil { continue }
++		m := &generalDecodeModel{generation: g.generation, frozenAt: at}
++		for _, v := range cell.fit {
++			if !v.at.Before(at) { continue }
++			m.fitN++
++			m.t += (v.t-m.t)/float64(m.fitN)
++			m.d += (v.d-m.d)/float64(m.fitN)
++			if m.fitOldest.IsZero() { m.fitOldest = v.at }
++			m.fitLatest = v.at
++		}
++		if m.fitN >= g.cfg.MinimumFitSamples && generalPositive(m.t) && generalPositive(m.d) { cell.pending = m }
++	}
++	// Skipped idle windows are not invented calibration/evaluation windows.
++	g.nextWindow = at.Add(time.Duration(g.cfg.WindowMS)*time.Millisecond)
++	return true
++}
++
++func (g *GeneralDecodeGuard) prediction(n GeneralDecodeGuardCandidate, prompt, output, family int, at time.Time) (GeneralDecodeGuardNode, generalDecodePrediction) {
++	k := g.key(n, prompt, output)
++	r := GeneralDecodeGuardNode{GeneralDecodeGuardCandidate: n, PromptBand: k.prompt, OutputBand: k.output, OccupancyBand: k.occupancy, Reason: "missing_node_cell"}
++	p := generalDecodePrediction{key: k}
++	if n.InstanceID == "" || n.IdentityGeneration == 0 || n.ProjectedInflight < 1 {
++		r.Reason = "invalid_identity_or_occupancy"; return r, p
++	}
++	if n.Source != GeneralDecodeGuardSource || n.Unit != GeneralDecodeGuardUnit {
++		r.Reason = "unsupported_source_or_unit"; return r, p
++	}
++	cell := g.cells[k]
++	if cell == nil { return r, p }
++	if g.fresh(cell.pending, at) {
++		p.modelGeneration, p.t, p.d, p.valid = cell.pending.generation, cell.pending.t, cell.pending.d, true
++		r.CalibrationModelGeneration, r.CalibrationFrozenAt = cell.pending.generation, cell.pending.frozenAt
++		r.CalibrationPredictionTMS, r.CalibrationPredictionDMS, r.CalibrationPredictionValid = p.t, p.d, true
++	}
++	m := cell.active
++	if m == nil { r.Reason = "no_published_calibrated_model"; return r, p }
++	r.ModelGeneration, r.FrozenAt, r.FitSamples = m.generation, m.frozenAt, m.fitN
++	r.FitOldestAt, r.FitLatestAt, r.TMS, r.DMS = m.fitOldest, m.fitLatest, m.t, m.d
++	r.CalibrationSamples = len(m.cal)
++	if !g.fresh(m, at) { r.Reason = "expired_or_not_strictly_prior_fit"; return r, p }
++	if len(m.cal) < g.cfg.MinimumCalibrationSamples { r.Reason = "insufficient_calibration"; return r, p }
++	r.CalibrationOldestAt, r.CalibrationLatestAt = m.cal[0].at, m.cal[len(m.cal)-1].at
++	if !r.CalibrationLatestAt.Before(at) || at.Sub(r.CalibrationOldestAt) > time.Duration(g.cfg.MaximumSampleAgeMS)*time.Millisecond {
++		r.Reason = "expired_or_not_strictly_prior_calibration"; return r, p
++	}
++	r.EmpiricalSupported = true
++	strict := g.cfg; strict.CalibrationMode = GeneralDecodeGuardStrictFamily
++	r.StrictCalibrationRank = generalCalibrationRank(len(m.cal), family, strict)
++	r.StrictSupported = r.StrictCalibrationRank > 0
++	// Empirical maxima are descriptive, without family coverage. Strict mode
++	// separately requires attainable finite-sample simultaneous-error ranks.
++	r.CalibrationRank = generalCalibrationRank(len(m.cal), family, g.cfg)
++	if r.CalibrationRank == 0 { r.Reason = "insufficient_simultaneous_calibration"; return r, p }
++	ts, ds := make([]float64, len(m.cal)), make([]float64, len(m.cal))
++	for i, v := range m.cal { ts[i], ds[i] = v.t, v.d }
++	sort.Float64s(ts); sort.Float64s(ds)
++	r.ErrorTMS, r.ErrorDMS = ts[r.CalibrationRank-1], ds[r.CalibrationRank-1]
++	r.Supported, r.Reason = true, "supported_node_cell_empirical_max"
++	if g.cfg.CalibrationMode == GeneralDecodeGuardStrictFamily { r.Reason = "supported_node_cell_strict_family_rank" }
++	return r, p
++}
++
++func generalBounds(original GeneralDecodeGuardNode, n *GeneralDecodeGuardNode, ratio float64) (*big.Rat, *big.Rat) {
++	saving := new(big.Rat).Sub(dgRat(original.DMS), dgRat(n.DMS))
++	saving.Sub(saving, dgRat(original.ErrorDMS)); saving.Sub(saving, dgRat(n.ErrorDMS))
++	loss := new(big.Rat).Sub(dgRat(n.TMS), dgRat(original.TMS))
++	loss.Add(loss, dgRat(original.ErrorTMS)); loss.Add(loss, dgRat(n.ErrorTMS))
++	if loss.Sign() < 0 { loss.SetInt64(0) }
++	allowed := new(big.Rat).Mul(dgRat(ratio), saving)
++	n.LowerDecodeSaving, _ = saving.Float64(); n.UpperFirstBodyLoss, _ = loss.Float64(); n.AllowedFirstBodyLoss, _ = allowed.Float64()
++	if !generalFinite(n.LowerDecodeSaving) || !generalFinite(n.UpperFirstBodyLoss) || !generalFinite(n.AllowedFirstBodyLoss) {
++		n.LowerDecodeSaving, n.UpperFirstBodyLoss, n.AllowedFirstBodyLoss = 0, 0, 0
++		n.Reason = "nonfinite_comparison_bound"; return nil, nil
++	}
++	if saving.Sign() <= 0 { n.Reason = "no_positive_lower_decode_saving"; return nil, nil }
++	if loss.Cmp(allowed) > 0 { n.Reason = "first_body_loss_exceeds_tradeoff"; return nil, nil }
++	n.Feasible, n.Reason = true, "feasible_supported_alternative"
++	return saving, loss
++}
++
++func (g *GeneralDecodeGuard) Choose(r GeneralDecodeGuardRequest) (GeneralDecodeGuardDecision, *GeneralDecodeGuardTicket) {
++	d := GeneralDecodeGuardDecision{Original: r.Preferred, Proposed: r.Preferred,
++		PromptTokens: r.PromptTokens, ExpectedOutput: r.ExpectedOutput, FamilySize: len(r.Candidates), Reason: "disabled"}
++	if g == nil || !g.cfg.Enabled { return d, nil }
++	g.mu.Lock(); defer g.mu.Unlock()
++	at := g.now(); d.PredictionAt = at
++	d.CalibrationMode, d.CalibrationGuarantee = g.cfg.CalibrationMode, generalGuarantee(g.cfg.CalibrationMode)
++	if len(r.Candidates) > 0 { g.readinessFamily = len(r.Candidates) }
++	if !g.advance(at) { d.Reason = "clock_regressed"; return d, nil }
++	if len(r.Candidates) == 0 { d.Reason = "no_eligible_candidates"; return d, nil }
++	if r.PromptTokens < 0 || r.ExpectedOutput < 1 { d.Reason = "invalid_request_lengths"; return d, nil }
++	seen := make(map[string]bool, len(r.Candidates)); original := -1
++	for i, n := range r.Candidates {
++		if n.InstanceID == "" || seen[n.InstanceID] { d.Reason = "duplicate_or_empty_candidate"; return d, nil }
++		seen[n.InstanceID] = true
++		if n.InstanceID == r.Preferred { original = i }
++	}
++	if original < 0 { d.Reason = "preferred_not_eligible"; return d, nil }
++	g.sequence++; g.stats.Picks++
++	d.Sequence, d.SampleRole = g.sequence, "unassigned_until_reserve"
++	if g.cfg.CalibrationMode == GeneralDecodeGuardStrictFamily { d.PerTargetErrorRate = g.cfg.FamilyErrorRate/(2*float64(len(r.Candidates))) }
++	t := &GeneralDecodeGuardTicket{owner: g, chosen: -1}
++	for _, n := range r.Candidates {
++		row, cal := g.prediction(n, r.PromptTokens, r.ExpectedOutput, len(r.Candidates), at)
++		d.Nodes = append(d.Nodes, row); t.calibration = append(t.calibration, cal)
++	}
++	d.Reason = "preferred_prediction_unsupported"
++	if d.Nodes[original].Supported {
++		d.Reason = "no_feasible_alternative"
++		var bestSaving, bestLoss *big.Rat
++		for i := range d.Nodes {
++			if i == original || !d.Nodes[i].Supported { continue }
++			saving, loss := generalBounds(d.Nodes[original], &d.Nodes[i], g.cfg.TradeoffMSPerDMS)
++			if saving == nil { continue }
++			if bestSaving == nil || saving.Cmp(bestSaving) > 0 || (saving.Cmp(bestSaving) == 0 && loss.Cmp(bestLoss) < 0) {
++				bestSaving, bestLoss, d.Proposed = saving, loss, d.Nodes[i].InstanceID
++			}
++		}
++		if bestSaving != nil { d.Reason = "best_feasible_lower_decode_saving" }
++	}
++	t.decision = generalCloneDecision(d)
++	return d, t
++}
++
++// Seal records the ACTUAL successful original reservation, including fallback.
++// It reserves/releases nothing and cannot authorize a backend dispatch itself.
++func (g *GeneralDecodeGuard) Seal(t *GeneralDecodeGuardTicket, chosen string) (GeneralDecodeGuardDecision, bool) {
++	if g == nil { return GeneralDecodeGuardDecision{}, false }
++	g.mu.Lock(); defer g.mu.Unlock()
++	if t == nil || t.owner != g || t.sealed || t.consumed || t.discarded { return GeneralDecodeGuardDecision{}, false }
++	at := g.now()
++	if !g.advance(at) || at.Before(t.decision.PredictionAt) { return GeneralDecodeGuardDecision{}, false }
++	for i, n := range t.decision.Nodes {
++		if n.InstanceID != chosen { continue }
++		t.chosen, t.sealed = i, true
++		t.decision.SelectedAt, t.decision.Chosen = at, chosen
++		t.decision.Redirected = chosen != t.decision.Original && chosen == t.decision.Proposed
++		if chosen != t.decision.Proposed { t.decision.Reason = "atomic_reservation_fallback" }
++		// Local counters cannot lock phase with a global node round robin.
++		// The final reserve fixes the role before any completion is visible.
++		t.decision.SampleRole = "unsupported_identity_or_provenance"
++		if n.IdentityGeneration > 0 && n.ProjectedInflight > 0 && n.Source == GeneralDecodeGuardSource && n.Unit == GeneralDecodeGuardUnit {
++			cell := g.cellForReserve(t.calibration[i].key)
++			if cell.firstReserve.IsZero() { cell.firstReserve = at }; cell.lastReserve = at
++			cell.roleSequence++; t.cellIncarnation = cell.incarnation
++			t.decision.RoleSequence, t.decision.SampleRole = cell.roleSequence, "fit"
++			if cell.roleSequence%2 == 0 { t.decision.SampleRole = "calibration" }
++		}
++		return generalCloneDecision(t.decision), true
++	}
++	return GeneralDecodeGuardDecision{}, false
++}
++
++func (g *GeneralDecodeGuard) Discard(t *GeneralDecodeGuardTicket) {
++	if g == nil { return }
++	g.mu.Lock(); defer g.mu.Unlock()
++	if t != nil && t.owner == g { t.discarded = true }
++}
++
++func (g *GeneralDecodeGuard) Observe(t *GeneralDecodeGuardTicket, o GeneralDecodeGuardObservation) (bool, string) {
++	if g == nil || !g.cfg.Enabled { return false, "disabled" }
++	g.mu.Lock(); defer g.mu.Unlock()
++	reject := func(why string) (bool, string) { g.stats.RejectedObservations++; return false, why }
++	if t == nil || t.owner != g { return reject("foreign_or_missing_ticket") }
++	if t.consumed { return reject("duplicate_observation") }
++	t.consumed = true
++	if !t.sealed || t.discarded || t.chosen < 0 { return reject("unsealed_or_discarded_ticket") }
++	at := g.now()
++	if !g.advance(at) { return reject("clock_regressed") }
++	d, n := t.decision, t.decision.Nodes[t.chosen]
++	if !o.Valid || o.InstanceID != n.InstanceID || o.IdentityGeneration != n.IdentityGeneration ||
++		o.PromptTokens != d.PromptTokens || o.ExpectedOutput != d.ExpectedOutput ||
++		o.Source != n.Source || o.Unit != n.Unit || o.Source != GeneralDecodeGuardSource || o.Unit != GeneralDecodeGuardUnit ||
++		n.IdentityGeneration == 0 || n.ProjectedInflight < 1 || !generalPositive(o.TMS) || !generalPositive(o.DMS) ||
++		o.ObservedAt.IsZero() || !d.SelectedAt.Before(o.ObservedAt) || o.ObservedAt.After(at) ||
++		at.Sub(d.SelectedAt) > time.Duration(g.cfg.MaximumSampleAgeMS)*time.Millisecond {
++		return reject("invalid_or_incompatible_completion")
++	}
++	p := t.calibration[t.chosen]
++	cell := g.cells[p.key]
++	if cell == nil || cell.incarnation != t.cellIncarnation { return reject("ticket_cell_evicted_or_replaced") }
++	if d.SampleRole == "fit" {
++		cell.fit = generalAppend(cell.fit, generalDecodeSample{at, o.TMS, o.DMS}, g.cfg.FitWindowSamples)
++		g.touch++; cell.touched = g.touch; g.stats.FitObservations++; cell.fitObservations++
++		cell.completionDelayMS, cell.completionDelayValid = float64(at.Sub(d.SelectedAt))/float64(time.Millisecond), true
++		return true, "fit_accepted"
++	}
++	if !p.valid || cell == nil || cell.pending == nil || cell.pending.generation != p.modelGeneration ||
++		!g.fresh(cell.pending, d.PredictionAt) || d.PredictionAt.Before(cell.pending.frozenAt) {
++		return reject("calibration_snapshot_missing_expired_or_replaced")
++	}
++	cell.pending.cal = generalAppend(cell.pending.cal, generalDecodeSample{at, math.Abs(o.TMS-p.t), math.Abs(o.DMS-p.d)}, g.cfg.CalibrationWindowSamples)
++	g.touch++; cell.touched = g.touch; g.stats.CalibrationObservations++; cell.calibrationObservations++
++	cell.completionDelayMS, cell.completionDelayValid = float64(at.Sub(d.SelectedAt))/float64(time.Millisecond), true
++	return true, "calibration_accepted"
++}
++
++func (g *GeneralDecodeGuard) Snapshot() GeneralDecodeGuardStats {
++	if g == nil { return GeneralDecodeGuardStats{} }
++	g.mu.Lock(); defer g.mu.Unlock()
++	at := g.now()
++	if g.cfg.Enabled { g.advance(at) }
++	r := g.stats; r.Cells, r.ModelGeneration, r.ReadinessFamilySize = len(g.cells), g.generation, g.readinessFamily
++	r.CalibrationMode, r.CalibrationGuarantee = g.cfg.CalibrationMode, generalGuarantee(g.cfg.CalibrationMode)
++	for k, c := range g.cells {
++		r.FitSamples += len(c.fit)
++		if c.active != nil { r.CalibrationSamples += len(c.active.cal) }
++		if c.pending != nil { r.CalibrationSamples += len(c.pending.cal) }
++		detail := GeneralDecodeGuardCellStats{InstanceID: k.node, IdentityGeneration: k.generation,
++			PromptBand: k.prompt, OutputBand: k.output, OccupancyBand: k.occupancy, Source: k.source, Unit: k.unit,
++			RoleSequence: c.roleSequence, FirstReserveAt: c.firstReserve, LastReserveAt: c.lastReserve,
++			FitObservations: c.fitObservations, CalibrationObservations: c.calibrationObservations,
++			RecentFitSamples: len(c.fit), LatestCompletionDelayMS: c.completionDelayMS, CompletionDelayValid: c.completionDelayValid}
++		if m := c.pending; m != nil {
++			detail.PendingGeneration, detail.PendingFrozenAt, detail.PendingFitSamples, detail.PendingCalibrationSamples = m.generation, m.frozenAt, m.fitN, len(m.cal)
++			detail.PendingFitOldestAt, detail.PendingFitLatestAt = m.fitOldest, m.fitLatest
++			if g.fresh(m, at) && len(m.cal) >= g.cfg.MinimumCalibrationSamples && m.cal[len(m.cal)-1].at.Before(at) && at.Sub(m.cal[0].at) <= time.Duration(g.cfg.MaximumSampleAgeMS)*time.Millisecond {
++				detail.PendingEmpiricalSupported = true
++				strict := g.cfg; strict.CalibrationMode = GeneralDecodeGuardStrictFamily
++				detail.PendingStrictSupported = generalCalibrationRank(len(m.cal), g.readinessFamily, strict) > 0
++			}
++		}
++		if m := c.active; m != nil {
++			detail.ActiveGeneration, detail.ActiveFitOldestAt, detail.ActiveCalibrationSamples = m.generation, m.fitOldest, len(m.cal)
++			if g.fresh(m, at) && len(m.cal) >= g.cfg.MinimumCalibrationSamples && m.cal[len(m.cal)-1].at.Before(at) && at.Sub(m.cal[0].at) <= time.Duration(g.cfg.MaximumSampleAgeMS)*time.Millisecond {
++				detail.EmpiricalSupported = true; r.EmpiricalSupportedCells++
++				strict := g.cfg; strict.CalibrationMode = GeneralDecodeGuardStrictFamily
++				if generalCalibrationRank(len(m.cal), g.readinessFamily, strict) > 0 { detail.StrictSupported = true; r.StrictSupportedCells++ }
++			}
++		}
++		r.CellDetails = append(r.CellDetails, detail)
++	}
++	sort.Slice(r.CellDetails, func(i, j int) bool {
++		a, b := r.CellDetails[i], r.CellDetails[j]
++		if a.InstanceID != b.InstanceID { return a.InstanceID < b.InstanceID }
++		if a.IdentityGeneration != b.IdentityGeneration { return a.IdentityGeneration < b.IdentityGeneration }
++		if a.PromptBand != b.PromptBand { return a.PromptBand < b.PromptBand }
++		if a.OutputBand != b.OutputBand { return a.OutputBand < b.OutputBand }
++		if a.OccupancyBand != b.OccupancyBand { return a.OccupancyBand < b.OccupancyBand }
++		if a.Source != b.Source { return a.Source < b.Source }; return a.Unit < b.Unit
++	})
++	return r
++}
+diff --git a/internal/routing/general_decode_guard_test.go b/internal/routing/general_decode_guard_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/routing/general_decode_guard_test.go
+@@ -0,0 +1,476 @@
++// --- 模块边界声明 ---
++// 模块: M7 调度 (internal/routing/)
++// 职责: 完整N候选、模型代次、样本可见性和原租约兼容的定向测试草案。
++// 接口文档: docs/interfaces/routing.md
++// ---
++package routing
++
++import (
++	"fmt"
++	"math"
++	"reflect"
++	"sync"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/registry"
++)
++
++func generalTestGuard(t *testing.T, change func(*GeneralDecodeGuardConfig)) (*GeneralDecodeGuard, *time.Time) {
++	t.Helper()
++	c := DefaultGeneralDecodeGuardConfig(); c.Enabled = true
++	if change != nil { change(&c) }
++	g, err := NewGeneralDecodeGuard(c)
++	if err != nil { t.Fatal(err) }
++	at := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
++	g.now = func() time.Time { return at }
++	return g, &at
++}
++
++func generalTestNodes(n int) []GeneralDecodeGuardCandidate {
++	r := make([]GeneralDecodeGuardCandidate, n)
++	for i := range r {
++		r[i] = GeneralDecodeGuardCandidate{InstanceID: fmt.Sprintf("node-%d", i), IdentityGeneration: 1,
++			ProjectedInflight: 1, Source: GeneralDecodeGuardSource, Unit: GeneralDecodeGuardUnit}
++	}
++	return r
++}
++
++func generalTestRequest(nodes []GeneralDecodeGuardCandidate, id string) GeneralDecodeGuardRequest {
++	return GeneralDecodeGuardRequest{Preferred: id, PromptTokens: 100, ExpectedOutput: 96, Candidates: nodes}
++}
++
++func generalTestTicket(t *testing.T, g *GeneralDecodeGuard, nodes []GeneralDecodeGuardCandidate, id, role string) (GeneralDecodeGuardDecision, *GeneralDecodeGuardTicket) {
++	t.Helper()
++	for i := 0; i < 2; i++ {
++		d, ticket := g.Choose(generalTestRequest(nodes, id))
++		if ticket == nil { t.Fatalf("no ticket: %+v", d) }
++		sealed, ok := g.Seal(ticket, id)
++		if !ok { t.Fatal("cannot seal eligible original reserve") }
++		if sealed.SampleRole == role {
++			return sealed, ticket
++		}
++		g.Discard(ticket)
++	}
++	t.Fatal("role assignment failed")
++	return GeneralDecodeGuardDecision{}, nil
++}
++
++func TestGeneralDecodeGuardLocalRolesDoNotLockWithFourNodeRoundRobin(t *testing.T) {
++	g, at := generalTestGuard(t, nil); nodes := generalTestNodes(4); start := *at
++	roles := make(map[string]map[string]int)
++	for cycle := 0; cycle < 32; cycle++ {
++		for i, n := range nodes {
++			_, token := g.Choose(generalTestRequest(nodes, n.InstanceID))
++			d, ok := g.Seal(token, n.InstanceID)
++			if !ok { t.Fatal("seal") }
++			if roles[n.InstanceID] == nil { roles[n.InstanceID] = make(map[string]int) }
++			roles[n.InstanceID][d.SampleRole]++
++			if d.RoleSequence != uint64(cycle+1) { t.Fatal("role count depended on other nodes") }
++			*at = at.Add(time.Millisecond)
++			o := GeneralDecodeGuardObservation{InstanceID: n.InstanceID, IdentityGeneration: 1, ObservedAt: *at,
++				PromptTokens: 100, ExpectedOutput: 96, TMS: 100, DMS: 100-float64(i)*10,
++				Valid: true, Source: GeneralDecodeGuardSource, Unit: GeneralDecodeGuardUnit}
++			g.Observe(token, o)
++			*at = at.Add(time.Millisecond)
++		}
++	}
++	for _, n := range nodes {
++		if roles[n.InstanceID]["fit"] != 16 || roles[n.InstanceID]["calibration"] != 16 { t.Fatalf("node locked to one role: %+v", roles) }
++	}
++	*at = start.Add(10*time.Second); g.Snapshot(); *at = at.Add(time.Millisecond)
++	// Continue the exact 1,2,3,4 order. No dropped-role helper is used here.
++	for cycle := 0; cycle < 16; cycle++ {
++		for i, n := range nodes {
++			_, token := g.Choose(generalTestRequest(nodes, n.InstanceID)); d, ok := g.Seal(token, n.InstanceID)
++			if !ok { t.Fatal("seal") }; *at = at.Add(time.Millisecond)
++			o := GeneralDecodeGuardObservation{InstanceID: n.InstanceID, IdentityGeneration: 1, ObservedAt: *at,
++				PromptTokens: 100, ExpectedOutput: 96, TMS: 100, DMS: 100-float64(i)*10,
++				Valid: true, Source: GeneralDecodeGuardSource, Unit: GeneralDecodeGuardUnit}
++			accepted, why := g.Observe(token, o)
++			if d.SampleRole == "calibration" && !accepted { t.Fatalf("round robin cal rejected: %s", why) }
++			*at = at.Add(time.Millisecond)
++		}
++	}
++	d, token := g.Choose(generalTestRequest(nodes, nodes[0].InstanceID)); g.Discard(token)
++	for _, n := range d.Nodes { if !n.Supported { t.Fatalf("node never became evaluable: %+v", n) } }
++}
++
++func generalTestComplete(t *testing.T, g *GeneralDecodeGuard, at *time.Time, nodes []GeneralDecodeGuardCandidate, index int, role string, tms, dms float64) {
++	t.Helper()
++	n := nodes[index]
++	d, ticket := generalTestTicket(t, g, nodes, n.InstanceID, role)
++	*at = at.Add(time.Millisecond)
++	o := GeneralDecodeGuardObservation{InstanceID: n.InstanceID, IdentityGeneration: n.IdentityGeneration, ObservedAt: *at,
++		PromptTokens: d.PromptTokens, ExpectedOutput: d.ExpectedOutput, TMS: tms, DMS: dms,
++		Valid: true, Source: n.Source, Unit: n.Unit}
++	if ok, reason := g.Observe(ticket, o); !ok { t.Fatalf("%s rejected: %s", role, reason) }
++	*at = at.Add(time.Millisecond)
++}
++
++func generalTestTargets(n int) [][2]float64 {
++	r := make([][2]float64, n)
++	for i := range r { r[i] = [2]float64{110, 30+float64(i)} }
++	if n > 0 { r[0] = [2]float64{100, 100} }
++	if n > 1 { r[1] = [2]float64{110, 10} }
++	return r
++}
++
++func generalTestTrain(t *testing.T, g *GeneralDecodeGuard, at *time.Time, nodes []GeneralDecodeGuardCandidate, targets [][2]float64, calibration int) {
++	t.Helper()
++	start := *at
++	for i := range nodes {
++		for j := 0; j < g.cfg.MinimumFitSamples; j++ { generalTestComplete(t, g, at, nodes, i, "fit", targets[i][0], targets[i][1]) }
++	}
++	*at = start.Add(time.Duration(g.cfg.WindowMS)*time.Millisecond)
++	g.Snapshot()
++	*at = at.Add(time.Millisecond)
++	for i := range nodes {
++		for j := 0; j < calibration; j++ { generalTestComplete(t, g, at, nodes, i, "calibration", targets[i][0], targets[i][1]) }
++	}
++	*at = at.Add(time.Millisecond)
++}
++
++func TestGeneralDecodeGuardCandidateCounts(t *testing.T) {
++	for _, n := range []int{0, 1, 2, 3, 4, 8} {
++		t.Run(fmt.Sprint(n), func(t *testing.T) {
++			g, at := generalTestGuard(t, nil); nodes := generalTestNodes(n)
++			if n > 0 { generalTestTrain(t, g, at, nodes, generalTestTargets(n), 8) }
++			d, ticket := g.Choose(generalTestRequest(nodes, "node-0")); g.Discard(ticket)
++			if len(d.Nodes) != n || d.FamilySize != n { t.Fatal("candidate was dropped or invented") }
++			want := "node-0"; if n > 1 { want = "node-1" }
++			if d.Proposed != want { t.Fatalf("got %s want %s: %+v", d.Proposed, want, d) }
++			if n == 0 && ticket != nil { t.Fatal("empty set has no reservable ticket") }
++			if n > 0 && d.CalibrationGuarantee != "empirical_no_family_coverage" { t.Fatal("empirical mode claimed formal coverage") }
++			if n > 0 && (!d.Nodes[0].EmpiricalSupported || d.Nodes[0].StrictSupported) { t.Fatal("empirical and strict support conflated") }
++		})
++	}
++}
++
++func TestGeneralDecodeGuardConservativeLossBounds(t *testing.T) {
++	original := GeneralDecodeGuardNode{TMS: 100, DMS: 100, ErrorTMS: 1, ErrorDMS: 2}
++	for _, tc := range []struct { name string; node GeneralDecodeGuardNode; ratio float64; want bool }{
++		{"closed_loss_boundary", GeneralDecodeGuardNode{TMS: 111, DMS: 90, ErrorTMS: 1, ErrorDMS: 3}, 2.6, true},
++		{"above_loss_boundary", GeneralDecodeGuardNode{TMS: math.Nextafter(111, math.Inf(1)), DMS: 90, ErrorTMS: 1, ErrorDMS: 3}, 2.6, false},
++		{"zero_lower_saving", GeneralDecodeGuardNode{TMS: 100, DMS: 95, ErrorDMS: 3}, 22.2, false},
++		{"overflow_bound", GeneralDecodeGuardNode{TMS: 100, DMS: 1}, math.MaxFloat64, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			n := tc.node; saving, _ := generalBounds(original, &n, tc.ratio)
++			if (saving != nil) != tc.want { t.Fatalf("wrong strict/closed rational boundary: %+v", n) }
++			if !generalFinite(n.AllowedFirstBodyLoss) { t.Fatal("nonfinite audit bound") }
++		})
++	}
++}
++
++func TestGeneralDecodeGuardRejectsFastestWhenFirstBodyLossIsInfeasible(t *testing.T) {
++	g, at := generalTestGuard(t, nil); nodes := generalTestNodes(4); targets := generalTestTargets(4)
++	targets[1] = [2]float64{10000, 1}; targets[2] = [2]float64{110, 20}; targets[3] = [2]float64{110, 40}
++	generalTestTrain(t, g, at, nodes, targets, 8)
++	d, token := g.Choose(generalTestRequest(nodes, nodes[0].InstanceID)); g.Discard(token)
++	if d.Proposed != nodes[2].InstanceID || d.Nodes[1].Feasible { t.Fatal("raw fastest decode bypassed first-body constraint") }
++}
++
++func TestGeneralDecodeGuardBestIsNotLastAndTiesAreStable(t *testing.T) {
++	g, at := generalTestGuard(t, nil); nodes := generalTestNodes(4); targets := generalTestTargets(4)
++	targets[2] = targets[1]
++	generalTestTrain(t, g, at, nodes, targets, 8)
++	for _, order := range [][]GeneralDecodeGuardCandidate{nodes, {nodes[0], nodes[2], nodes[1], nodes[3]}} {
++		for i := 0; i < 10; i++ {
++			d, ticket := g.Choose(generalTestRequest(order, nodes[0].InstanceID)); g.Discard(ticket)
++			if d.Proposed != order[1].InstanceID || !d.Nodes[1].Feasible || !d.Nodes[2].Feasible { t.Fatalf("unstable tie or last-alternative overwrite: %+v", d) }
++		}
++	}
++}
++
++func TestGeneralDecodeGuardCannotReintroduceFilteredCandidate(t *testing.T) {
++	g, at := generalTestGuard(t, nil); nodes := generalTestNodes(4)
++	generalTestTrain(t, g, at, nodes, generalTestTargets(4), 8)
++	eligible := []GeneralDecodeGuardCandidate{nodes[0], nodes[2], nodes[3]}
++	d, ticket := g.Choose(generalTestRequest(eligible, nodes[0].InstanceID)); g.Discard(ticket)
++	if len(d.Nodes) != 3 || d.Proposed != nodes[2].InstanceID { t.Fatal("filtered fastest node re-entered eligible set") }
++	missing, token := g.Choose(generalTestRequest(eligible, nodes[1].InstanceID))
++	if token != nil || missing.Reason != "preferred_not_eligible" { t.Fatal("unfiltered preferred was accepted") }
++}
++
++func TestGeneralDecodeGuardMissingAndIncompatibleCellsStayUnknown(t *testing.T) {
++	g, at := generalTestGuard(t, nil); nodes := generalTestNodes(2)
++	generalTestTrain(t, g, at, nodes, generalTestTargets(2), 8)
++	for _, kind := range []string{"new_node", "generation", "zero_generation", "occupancy", "invalid_occupancy", "source", "unit", "prompt", "output", "preferred_missing"} {
++		t.Run(kind, func(t *testing.T) {
++			copyNodes := append([]GeneralDecodeGuardCandidate(nil), nodes...)
++			r := generalTestRequest(copyNodes, nodes[0].InstanceID)
++			switch kind {
++			case "new_node": copyNodes[1].InstanceID = "untrained"
++			case "generation": copyNodes[1].IdentityGeneration++
++			case "zero_generation": copyNodes[1].IdentityGeneration = 0
++			case "occupancy": copyNodes[1].ProjectedInflight = 5
++			case "invalid_occupancy": copyNodes[1].ProjectedInflight = 0
++			case "source": copyNodes[1].Source = "client_tpot"
++			case "unit": copyNodes[1].Unit = "ms/token"
++			case "prompt": r.PromptTokens = 512
++			case "output": r.ExpectedOutput = 256
++			case "preferred_missing": copyNodes[0].IdentityGeneration++
++			}
++			d, token := g.Choose(r); g.Discard(token)
++			if d.Proposed != r.Preferred { t.Fatalf("unknown sample won: %+v", d) }
++		})
++	}
++}
++
++func TestGeneralDecodeGuardFiniteRankRequirements(t *testing.T) {
++	c := DefaultGeneralDecodeGuardConfig(); c.CalibrationMode = GeneralDecodeGuardStrictFamily
++	for _, n := range []int{1, 2, 4, 8} {
++		minimum := 40*n-1
++		if generalCalibrationRank(minimum-1, n, c) != 0 || generalCalibrationRank(minimum, n, c) != minimum { t.Fatalf("wrong finite rank for N=%d", n) }
++	}
++	g, at := generalTestGuard(t, func(c *GeneralDecodeGuardConfig) { c.CalibrationMode = GeneralDecodeGuardStrictFamily })
++	nodes := generalTestNodes(4)
++	generalTestTrain(t, g, at, nodes, generalTestTargets(4), 8)
++	d, token := g.Choose(generalTestRequest(nodes, nodes[0].InstanceID)); g.Discard(token)
++	if d.Proposed != d.Original || d.Nodes[0].Supported || d.PerTargetErrorRate != .05/8 { t.Fatal("strict rank was clamped to small calibration set") }
++}
++
++func TestGeneralDecodeGuardRetainsUnreadyCalibrationAcrossWindows(t *testing.T) {
++	g, at := generalTestGuard(t, func(c *GeneralDecodeGuardConfig) { c.CalibrationMode = GeneralDecodeGuardStrictFamily })
++	nodes := generalTestNodes(2); targets := generalTestTargets(2); start := *at
++	generalTestTrain(t, g, at, nodes, targets, 12)
++	key := g.key(nodes[0], 100, 96); generation := g.cells[key].pending.generation
++	*at = start.Add(20*time.Second); g.Snapshot()
++	if len(g.cells[key].pending.cal) != 12 || g.cells[key].pending.generation != generation { t.Fatal("window erased incomplete calibration") }
++	for i := range nodes { for j := 0; j < 20; j++ { generalTestComplete(t, g, at, nodes, i, "calibration", targets[i][0], targets[i][1]) } }
++	*at = start.Add(40*time.Second); g.Snapshot()
++	for i := range nodes { for j := 0; j < 47; j++ { generalTestComplete(t, g, at, nodes, i, "calibration", targets[i][0], targets[i][1]) } }
++	d, token := g.Choose(generalTestRequest(nodes, nodes[0].InstanceID)); g.Discard(token)
++	if d.Proposed != nodes[1].InstanceID || d.Nodes[0].ModelGeneration != generation || d.Nodes[0].CalibrationSamples != 79 { t.Fatalf("retained strict model did not become ready: %+v", d) }
++}
++
++func TestGeneralDecodeGuardSnapshotsAndResidualsDoNotReadFutureTargets(t *testing.T) {
++	g, at := generalTestGuard(t, nil); nodes := generalTestNodes(1); start := *at
++	before, ticket := g.Choose(generalTestRequest(nodes, nodes[0].InstanceID)); g.Discard(ticket)
++	immutable := generalCloneDecision(before)
++	for i := 0; i < 8; i++ { generalTestComplete(t, g, at, nodes, 0, "fit", 100, 100) }
++	*at = start.Add(10*time.Second); g.Snapshot(); *at = at.Add(time.Millisecond)
++	d, cal := generalTestTicket(t, g, nodes, nodes[0].InstanceID, "calibration")
++	d.Nodes[0].DMS = 99999; d.Nodes[0].Source = "tampered"
++	for i := 0; i < 8; i++ { generalTestComplete(t, g, at, nodes, 0, "fit", 900, 900) }
++	*at = at.Add(time.Millisecond)
++	o := GeneralDecodeGuardObservation{InstanceID: nodes[0].InstanceID, IdentityGeneration: 1, ObservedAt: *at,
++		PromptTokens: 100, ExpectedOutput: 96, TMS: 120, DMS: 120, Valid: true, Source: GeneralDecodeGuardSource, Unit: GeneralDecodeGuardUnit}
++	if ok, why := g.Observe(cal, o); !ok { t.Fatal(why) }
++	cell := g.cells[g.key(nodes[0], 100, 96)]
++	if len(cell.pending.cal) != 1 || cell.pending.cal[0].t != 20 || cell.pending.cal[0].d != 20 { t.Fatal("residual used later fit or mutable exported prediction") }
++	if !reflect.DeepEqual(before, immutable) { t.Fatal("completion rewrote an earlier decision") }
++}
++
++func TestGeneralDecodeGuardRollingBeyond60SecondsAndExpiryRecovery(t *testing.T) {
++	g, at := generalTestGuard(t, nil); nodes := generalTestNodes(2); start := *at
++	var first GeneralDecodeGuardDecision
++	for round := 0; round < 6; round++ {
++		*at = start.Add(time.Duration(round)*20*time.Second)
++		generalTestTrain(t, g, at, nodes, generalTestTargets(2), 8)
++		d, token := g.Choose(generalTestRequest(nodes, nodes[0].InstanceID)); g.Discard(token)
++		if d.Proposed != nodes[1].InstanceID || !d.Nodes[0].Supported { t.Fatalf("round %d lost rolling support: %+v", round, d) }
++		if round == 0 { first = generalCloneDecision(d) }
++		if round > 0 && !first.Nodes[0].FitLatestAt.Before(d.Nodes[0].FitLatestAt) { t.Fatal("new active generation reused frozen first fit") }
++	}
++	*at = at.Add(61*time.Second)
++	d, token := g.Choose(generalTestRequest(nodes, nodes[0].InstanceID)); g.Discard(token)
++	if d.Proposed != nodes[0].InstanceID || d.Nodes[0].Supported { t.Fatal("expired fit/cal still redirected") }
++	generalTestTrain(t, g, at, nodes, generalTestTargets(2), 8)
++	d, token = g.Choose(generalTestRequest(nodes, nodes[0].InstanceID)); g.Discard(token)
++	if d.Proposed != nodes[1].InstanceID { t.Fatal("fresh rolling data did not recover after TTL") }
++}
++
++func TestGeneralDecodeGuardRejectsInvalidDuplicateAndForeignObservations(t *testing.T) {
++	for _, kind := range []string{"invalid", "node", "generation", "prompt", "output", "source", "unit", "nan", "infinity", "zero", "future", "simultaneous", "unsealed", "discarded", "foreign", "valid"} {
++		t.Run(kind, func(t *testing.T) {
++			g, at := generalTestGuard(t, nil); nodes := generalTestNodes(1)
++			_, ticket := g.Choose(generalTestRequest(nodes, nodes[0].InstanceID))
++			if kind != "unsealed" { if _, ok := g.Seal(ticket, nodes[0].InstanceID); !ok { t.Fatal("seal") } }
++			selected := *at; *at = at.Add(time.Second)
++			o := GeneralDecodeGuardObservation{InstanceID: nodes[0].InstanceID, IdentityGeneration: 1, ObservedAt: *at,
++				PromptTokens: 100, ExpectedOutput: 96, TMS: 100, DMS: 10, Valid: true, Source: GeneralDecodeGuardSource, Unit: GeneralDecodeGuardUnit}
++			switch kind {
++			case "invalid": o.Valid = false
++			case "node": o.InstanceID = "other"
++			case "generation": o.IdentityGeneration++
++			case "prompt": o.PromptTokens++
++			case "output": o.ExpectedOutput++
++			case "source": o.Source = "configured_latency"
++			case "unit": o.Unit = "ms/token"
++			case "nan": o.DMS = math.NaN()
++			case "infinity": o.TMS = math.Inf(1)
++			case "zero": o.DMS = 0
++			case "future": o.ObservedAt = at.Add(time.Second)
++			case "simultaneous": o.ObservedAt = selected
++			case "discarded": g.Discard(ticket)
++			case "foreign": other, _ := generalTestGuard(t, nil); if ok, _ := other.Observe(ticket, o); ok { t.Fatal("foreign ticket accepted") }; return
++			}
++			ok, _ := g.Observe(ticket, o)
++			if ok != (kind == "valid") { t.Fatalf("unexpected completion accepted=%v", ok) }
++			if again, _ := g.Observe(ticket, o); again { t.Fatal("observation consumed twice") }
++		})
++	}
++}
++
++func TestGeneralDecodeGuardAvailabilityUsesReceiptAndLateCalibrationIsRejected(t *testing.T) {
++	g, at := generalTestGuard(t, nil); nodes := generalTestNodes(1); start := *at
++	d, fit := generalTestTicket(t, g, nodes, nodes[0].InstanceID, "fit")
++	*at = at.Add(5*time.Second)
++	o := GeneralDecodeGuardObservation{InstanceID: nodes[0].InstanceID, IdentityGeneration: 1,
++		ObservedAt: d.SelectedAt.Add(time.Millisecond), PromptTokens: 100, ExpectedOutput: 96,
++		TMS: 100, DMS: 10, Valid: true, Source: GeneralDecodeGuardSource, Unit: GeneralDecodeGuardUnit}
++	if ok, why := g.Observe(fit, o); !ok { t.Fatal(why) }
++	cell := g.cells[g.key(nodes[0], 100, 96)]
++	if !cell.fit[0].at.Equal(*at) { t.Fatal("backdated source time became past availability") }
++	for i := 0; i < 7; i++ { generalTestComplete(t, g, at, nodes, 0, "fit", 100, 10) }
++	*at = start.Add(10*time.Second); g.Snapshot(); *at = at.Add(time.Millisecond)
++	_, late := generalTestTicket(t, g, nodes, nodes[0].InstanceID, "calibration")
++	for i := 0; i < 8; i++ { generalTestComplete(t, g, at, nodes, 0, "calibration", 100, 10) }
++	*at = at.Add(time.Millisecond); g.Snapshot()
++	o.ObservedAt = *at
++	if ok, why := g.Observe(late, o); ok || why != "calibration_snapshot_missing_expired_or_replaced" { t.Fatalf("late completion updated a published/replaced model: %v %s", ok, why) }
++}
++
++func TestGeneralDecodeGuardSealDoesNotUpgradeEarlierCalibrationSnapshot(t *testing.T) {
++	g, at := generalTestGuard(t, nil); nodes := generalTestNodes(1); start := *at
++	before, ticket := g.Choose(generalTestRequest(nodes, nodes[0].InstanceID))
++	for i := 0; i < 8; i++ { generalTestComplete(t, g, at, nodes, 0, "fit", 100, 10) }
++	*at = start.Add(10*time.Second); g.Snapshot(); *at = at.Add(time.Millisecond)
++	sealed, ok := g.Seal(ticket, nodes[0].InstanceID)
++	if !ok || sealed.SampleRole != "calibration" { t.Fatal("fixture local cal role") }
++	if sealed.Nodes[0].CalibrationPredictionValid || !reflect.DeepEqual(before.Nodes, sealed.Nodes) { t.Fatal("Seal recomputed an earlier prediction using later completed targets") }
++	*at = at.Add(time.Millisecond)
++	o := GeneralDecodeGuardObservation{InstanceID: nodes[0].InstanceID, IdentityGeneration: 1, ObservedAt: *at,
++		PromptTokens: 100, ExpectedOutput: 96, TMS: 100, DMS: 10, Valid: true, Source: GeneralDecodeGuardSource, Unit: GeneralDecodeGuardUnit}
++	if accepted, _ := g.Observe(ticket, o); accepted { t.Fatal("retroactive calibration model accepted") }
++}
++
++func TestGeneralDecodeGuardUnreadyPendingExpiresAndRecovers(t *testing.T) {
++	g, at := generalTestGuard(t, func(c *GeneralDecodeGuardConfig) { c.CalibrationMode = GeneralDecodeGuardStrictFamily })
++	nodes := generalTestNodes(2); start := *at
++	generalTestTrain(t, g, at, nodes, generalTestTargets(2), 12)
++	*at = start.Add(71*time.Second); g.Snapshot()
++	if g.cells[g.key(nodes[0], 100, 96)].pending != nil { t.Fatal("unready expired pending survived") }
++	generalTestTrain(t, g, at, nodes, generalTestTargets(2), 79)
++	d, ticket := g.Choose(generalTestRequest(nodes, nodes[0].InstanceID)); g.Discard(ticket)
++	if d.Proposed != nodes[1].InstanceID || !d.Nodes[0].StrictSupported { t.Fatal("expired strict pending failed to recover") }
++}
++
++func TestGeneralDecodeGuardMemoryAndWindowBuffersAreBounded(t *testing.T) {
++	g, at := generalTestGuard(t, func(c *GeneralDecodeGuardConfig) {
++		c.MaximumCells = 2; c.FitWindowSamples = 8; c.CalibrationWindowSamples = 8
++		c.CalibrationMode = GeneralDecodeGuardStrictFamily
++	})
++	start := *at
++	for i := 0; i < 20; i++ {
++		nodes := generalTestNodes(1); nodes[0].InstanceID = fmt.Sprint(i)
++		for j := 0; j < 12; j++ { generalTestComplete(t, g, at, nodes, 0, "fit", 100, 10) }
++	}
++	r := g.Snapshot()
++	if r.Cells != 2 || r.FitSamples > 16 { t.Fatalf("fit state grew beyond caps: %+v", r) }
++	nodes := generalTestNodes(1); nodes[0].InstanceID = "19"
++	*at = start.Add(10*time.Second); g.Snapshot(); *at = at.Add(time.Millisecond)
++	for i := 0; i < 20; i++ { generalTestComplete(t, g, at, nodes, 0, "calibration", 100, 10) }
++	r = g.Snapshot()
++	if r.Cells > 2 || r.CalibrationSamples > 2*2*8 || len(g.cells[g.key(nodes[0], 100, 96)].pending.cal) != 8 { t.Fatal("calibration buffer unbounded") }
++}
++
++func TestGeneralDecodeGuardReserveCancelUsesExistingSettlement(t *testing.T) {
++	g, at := generalTestGuard(t, nil)
++	reg := buildRegistry(t, 32768, "node-0"); reg.Get("node-0").ForceHealthy()
++	cfg := DefaultConfig(); cfg.MaxConcurrencyPerInstance = 1
++	s, err := NewScheduler(cfg, reg, fakeEstimator{tokens: 100})
++	if err != nil { t.Fatal(err) }; defer s.Close()
++	nodes := generalTestNodes(1); nodes[0].IdentityGeneration = reg.Get("node-0").Snapshot().IdentityGeneration
++	_, ticket := g.Choose(generalTestRequest(nodes, "node-0"))
++	view, _, lease, err := s.Pick("m1", nil)
++	if err != nil { t.Fatal(err) }
++	if _, ok := g.Seal(ticket, view.ID); !ok { t.Fatal("final original reservation not sealed") }
++	lease.Cancel(); lease.Cancel(); g.Discard(ticket)
++	if lease.CommitRegistered(func() { t.Error("canceled reserve dispatched") }) || s.totalReserved() != 0 || reg.Get(view.ID).InFlight() != 0 { t.Fatal("cancel leaked or double-settled capacity") }
++	*at = at.Add(time.Second)
++	o := GeneralDecodeGuardObservation{InstanceID: view.ID, IdentityGeneration: nodes[0].IdentityGeneration, ObservedAt: *at,
++		PromptTokens: 100, ExpectedOutput: 96, TMS: 100, DMS: 10, Valid: true, Source: GeneralDecodeGuardSource, Unit: GeneralDecodeGuardUnit}
++	if ok, _ := g.Observe(ticket, o); ok { t.Fatal("canceled reserve trained") }
++	_, _, next, err := s.Pick("m1", nil)
++	if err != nil { t.Fatal("cancel did not restore capacity", err) }; next.Cancel()
++}
++
++func TestGeneralDecodeGuardReserveCommitAndRealRelease(t *testing.T) {
++	g, _ := generalTestGuard(t, nil)
++	reg := buildRegistry(t, 32768, "node-0"); reg.Get("node-0").ForceHealthy()
++	cfg := DefaultConfig(); cfg.MaxConcurrencyPerInstance = 1
++	s, err := NewScheduler(cfg, reg, fakeEstimator{tokens: 100})
++	if err != nil { t.Fatal(err) }; defer s.Close()
++	nodes := generalTestNodes(1); nodes[0].IdentityGeneration = reg.Get("node-0").Snapshot().IdentityGeneration
++	_, ticket := g.Choose(generalTestRequest(nodes, "node-0"))
++	view, _, lease, err := s.Pick("m1", nil)
++	if err != nil { t.Fatal(err) }; defer lease.Cancel()
++	if _, ok := g.Seal(ticket, view.ID); !ok { t.Fatal("seal") }
++	var work *registry.WorkTicket; calls := 0
++	if !lease.CommitRegistered(func() { calls++; reg.Get(view.ID).OnRequestStart(); work = reg.Get(view.ID).BeginWork(lease.RequiredTokens()) }) { t.Fatal("register") }
++	if lease.CommitRegistered(func() { calls++ }) || calls != 1 { t.Fatal("registered more than once") }
++	lease.Cancel()
++	if s.totalReserved() != 0 || reg.Get(view.ID).InFlight() != 1 { t.Fatal("commit/cancel released real work early") }
++	reg.Get(view.ID).OnRequestEnd(.2, 100, false); s.FinishWork(work, view.ID, OutputClassShort)
++	if reg.Get(view.ID).InFlight() != 0 || reg.Get(view.ID).TokensInflight() != 0 { t.Fatal("actual completion leaked capacity") }
++}
++
++func TestGeneralDecodeGuardOffAndUnfrozenEnable(t *testing.T) {
++	cfg := DefaultGeneralDecodeGuardConfig()
++	if cfg.Enabled || DefaultConfig().GeneralDecodeGuard.Enabled { t.Fatal("new candidate is enabled by default") }
++	cfg.WindowMS = -1
++	g, err := NewGeneralDecodeGuard(cfg)
++	if err != nil { t.Fatal("off mode read invalid option", err) }
++	d, ticket := g.Choose(generalTestRequest(generalTestNodes(2), "node-0"))
++	if ticket != nil || d.Proposed != "node-0" || g.Snapshot().Picks != 0 { t.Fatal("disabled candidate acquired state") }
++	reg := buildRegistry(t, 32768, "node-0")
++	sc := DefaultConfig(); sc.GeneralDecodeGuard = cfg
++	s, err := NewScheduler(sc, reg, nil)
++	if err != nil { t.Fatal("disabled scheduler changed", err) }; s.Close()
++	sc.GeneralDecodeGuard.Enabled = true
++	if _, err := NewScheduler(sc, reg, nil); err == nil { t.Fatal("unfrozen active wiring silently enabled") }
++}
++
++func TestGeneralDecodeGuardConfigRejectsInvalidEnabledValues(t *testing.T) {
++	for _, change := range []func(*GeneralDecodeGuardConfig){
++		func(c *GeneralDecodeGuardConfig) { c.WindowMS = -1 },
++		func(c *GeneralDecodeGuardConfig) { c.MaximumSampleAgeMS = c.WindowMS },
++		func(c *GeneralDecodeGuardConfig) { c.MaximumCells = -1 },
++		func(c *GeneralDecodeGuardConfig) { c.MinimumFitSamples = 1 },
++		func(c *GeneralDecodeGuardConfig) { c.CalibrationWindowSamples = 1 },
++		func(c *GeneralDecodeGuardConfig) { c.CalibrationMode = "unregistered" },
++		func(c *GeneralDecodeGuardConfig) { c.FamilyErrorRate = 1 },
++		func(c *GeneralDecodeGuardConfig) { c.FamilyErrorRate = math.NaN() },
++		func(c *GeneralDecodeGuardConfig) { c.TradeoffMSPerDMS = math.Inf(1) },
++		func(c *GeneralDecodeGuardConfig) { c.PromptBounds = []int{128, 128} },
++	} {
++		c := DefaultGeneralDecodeGuardConfig(); c.Enabled = true; change(&c)
++		if _, err := NewGeneralDecodeGuard(c); err == nil { t.Fatal("invalid enabled option accepted") }
++	}
++}
++
++func TestGeneralDecodeGuardConcurrentTickets(t *testing.T) {
++	c := DefaultGeneralDecodeGuardConfig(); c.Enabled = true
++	g, err := NewGeneralDecodeGuard(c)
++	if err != nil { t.Fatal(err) }
++	nodes := generalTestNodes(4)
++	var wg sync.WaitGroup
++	for i := 0; i < 32; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for j := 0; j < 10; j++ {
++				_, ticket := g.Choose(generalTestRequest(nodes, nodes[0].InstanceID))
++				if _, ok := g.Seal(ticket, nodes[0].InstanceID); !ok { t.Error("concurrent seal failed"); return }
++				o := GeneralDecodeGuardObservation{InstanceID: nodes[0].InstanceID, IdentityGeneration: 1, ObservedAt: time.Now(),
++					PromptTokens: 100, ExpectedOutput: 96, TMS: 100, DMS: 10, Valid: true, Source: GeneralDecodeGuardSource, Unit: GeneralDecodeGuardUnit}
++				g.Observe(ticket, o); g.Discard(ticket); g.Snapshot()
++			}
++		}()
++	}
++	wg.Wait()
++	if g.Snapshot().Picks != 320 { t.Fatal("lost concurrent decision sequence") }
++}
+diff --git a/internal/routing/scheduler.go b/internal/routing/scheduler.go
+index 36719e5..4aba5de 100644
+--- a/internal/routing/scheduler.go
++++ b/internal/routing/scheduler.go
+@@ -157,6 +157,8 @@ func (w Weights) Sum() float64 {
+
+ // Config 是调度器配置。
+ type Config struct {
++	// Independent candidate, inactive until controller-frozen M0/M11/M12 wiring.
++	GeneralDecodeGuard GeneralDecodeGuardConfig
+ 	DecodeGuard DecodeGuardConfig
+ 	Weights     Weights
+ 	// EWMAAlpha 传递给注册中心用于更新平滑值。
+@@ -1390,6 +1392,9 @@ func NewScheduler(cfg Config, reg *registry.Registry, est Estimator) (*Scheduler
+ 	if cfg.Strategy == "" {
+ 		cfg.Strategy = StrategyWeightedCost
+ 	}
++	if cfg.GeneralDecodeGuard.Enabled {
++		return nil, fmt.Errorf("general decode guard scheduler wiring is not frozen")
++	}
+ 	cfg.DecodeGuard = normalizeDecodeGuardConfig(cfg.DecodeGuard)
+ 	if err := validateDecodeGuardConfig(cfg.DecodeGuard, cfg.Strategy); err != nil {
+ 		return nil, err
+diff --git a/docs/interfaces/routing.md b/docs/interfaces/routing.md
+index 7c41313..b4bf8ae 100644
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -32,6 +32,147 @@
+
+ ## 对外接口
+
++### 独立 general-N 滚动组件（2026-11-14，组件冻结，活动接线未冻结）
++
++新增 `general_decode_guard_v1` 研究候选，与下方原 S1-DG22 分离。
++`Config.GeneralDecodeGuard GeneralDecodeGuardConfig` 零值关闭；本阶段
++`NewScheduler` 对显式启用返回 `general decode guard scheduler wiring is not frozen`，
++防止配置显示启用而实际未执行。普通选点、原 DG22 默认与阈值、过滤原因、reserve、
++lease 与真实容量结算不变。组件已实现，Go/gofmt/build/test/race/HTTP **未运行**；
++源码与测试草案不是运行验收或性能证据。
++
++精确 Go API（均在 `routing` 包，返回的值/slice 为独立快照）：
++
++```go
++func DefaultGeneralDecodeGuardConfig() GeneralDecodeGuardConfig
++func NewGeneralDecodeGuard(GeneralDecodeGuardConfig) (*GeneralDecodeGuard, error)
++func (*GeneralDecodeGuard) Choose(GeneralDecodeGuardRequest) (GeneralDecodeGuardDecision, *GeneralDecodeGuardTicket)
++func (*GeneralDecodeGuard) Seal(*GeneralDecodeGuardTicket, string) (GeneralDecodeGuardDecision, bool)
++func (*GeneralDecodeGuard) Discard(*GeneralDecodeGuardTicket)
++func (*GeneralDecodeGuard) Observe(*GeneralDecodeGuardTicket, GeneralDecodeGuardObservation) (bool, string)
++func (*GeneralDecodeGuard) Snapshot() GeneralDecodeGuardStats
++```
++
++`Choose` 的候选必须是原全部硬过滤（含健康、熔断、上下文、容量、池约束）后的
++完整集合；每项 `GeneralDecodeGuardCandidate` 含 `InstanceID string`、
++`IdentityGeneration uint64`、`ProjectedInflight int64`、`Source, Unit string`。
++不截成两项，不补回已过滤节点。请求另含 `Preferred string`、
++`PromptTokens, ExpectedOutput int`，只取选点前可见的原请求特征。
++`Choose` 不 reserve、不释放、不调后端；只输出 `Proposed`，
++`Chosen/SelectedAt` 在实际原子 reserve 成功后的 `Seal(ticket, actualChosen)` 才填写。
++未成功 reserve 的 ticket 丢弃；同一 ticket 不重复 Seal。`Seal` 不代表业务派发。
++`Seal` 内部取一次本地单调 `time.Now()`，这是最终 reserve 成功后、Pick 返回前的
++固定选择时刻。未来 M7 接线必须将返回记录的 `SelectedAt` 原样赋给原
++`Decision.DecidedAt`，两者复用同一个 timestamp；M11 只消费该值，不另造起点。
++`Seal` 虽可推进窗口维护，但不重算 `Choose` 已保存的决策/校准预测；期间完成的
++数据不能升级旧 ticket。每节点另记录当时可见的 `CalibrationModelGeneration`、
++`CalibrationFrozenAt`、`CalibrationPredictionTMS/DMS` 和有效位，与 active 选点模型分开。
++
++`GeneralDecodeGuardTicket` 是 owner-bound 不透明 handle；不保存在组件的全局表，
++由请求持有。`Seal` 按最终 chosen node × M4 身份代次 × prompt/output 档 ×
++总占用档 × 来源/单位的局部成功 reserve 计数固定 fit/cal 角色（奇 fit、偶 cal）。
++角色固定在任何目标可见之前，不能按完成先后分配。`Sequence` 仅为全局审计，
++不参与角色；`RoleSequence` 是局部计数。取消消耗角色且不训练，不复用 ticket。
++cell 淘汰有独立 incarnation fence，旧 ticket 不进入重建后的同名 cell。
++这避免全局奇偶与节点 1/2/3/4 轮转锁相导致每节点只有一种角色。
++
++配置字段与本候选默认（仅由 M0 在后续冻结时映射，不读取旧 DG22 配置）：
++
++| Go 字段 | 默认 / 语义 |
++| --- | --- |
++| `Enabled` | `false` |
++| `CalibrationMode` | `empirical_max`；另可显式 `strict_family`，不自动降级 |
++| `WindowMS` | `10000`，最近 fit 可见窗口及最短新模型冻结间隔 |
++| `MaximumSampleAgeMS` | `60000`，使用的全部 fit/cal 样本年龄上限 |
++| `OccupancyBandWidth` | `4`，`(ProjectedInflight-1)/width` |
++| `MinimumFitSamples, MinimumCalibrationSamples` | 各 `8`，不足保留原选点 |
++| `FitWindowSamples, CalibrationWindowSamples, MaximumCells` | `256, 1024, 256`，有界 FIFO / cell 上限 |
++| `PromptBounds, OutputBounds` | `[128,512,2048,8192]` / `[128,256,1024]`，独立复制 |
++| `FamilyErrorRate` | `.05`，仅 strict 模式使用，不是经验模式覆盖水平 |
++| `TradeoffMSPerDMS` | `22.2`，独立新候选首字损失换算；不修改 DG22 |
++
++启用时拒绝负值、非有限或非正误差/比例、最小样本小于 2、容量小于最小样本、
++非递增边界、未知模式、`maxAge <= window` 或溢出 `time.Duration` 的时长。
++零值补上述默认；关闭时不校验未使用参数。只支持已明确计量的 Mock 来源
++`GeneralDecodeGuardSource="response.mock_diagnostic.decode_wall_ms"` 与
++`GeneralDecodeGuardUnit="ms/mock_output_work_unit"`。
++来源或单位不一致、身份代次零或占用非正均为 UNKNOWN，不借其他节点/cell 的样本。
++T 为网关最终选点至首个可见正文的毫秒；D 为完成契约的纯解码毫秒/Mock 工作单位。
++本组件不按实际输出长度、URL、日志名称或 Mock 公式预测。
++
++每 cell 的 fit FIFO 仅保留最近 `WindowMS` 内、已在网关可见的 fit 角色观测。
++窗口边界冻结均值为 immutable pending 模型；cal 必须来自冻结之后才选点、
++且选点时已捕获该 pending 预测的独立 cal 角色请求。残差配对这一不可变预测，
++绝不用后来完成的 fit 重新计算旧预测。未 ready 的 pending 跨窗保留，不每 10 秒
++清空；达到选定模式要求时由下一次读写发布 active，或在 fit 真正过期时丢弃。
++active 不再追加残差，与下一 pending 分离。旧代次/已发布模型的迟到 cal 被拒绝。
++完成可见时刻取组件实际收到事实的本地单调时刻；外部 `ObservedAt` 不能回填到过去，
++未来或同时于 SelectedAt 的观测拒绝。读取只使用严格早于本次预测的 fit/cal。
++无 goroutine、后台轮询或持久化。内存受 `MaximumCells * (FitWindowSamples +
++2*CalibrationWindowSamples)` 数量级约束；请求持有的 ticket 随真实在途生命周期结束。
++
++`empirical_max` 对同一模型的独立 cal T/D 绝对残差各取已见最大值，只是经验筛选。
++决策与快照都明确 `CalibrationGuarantee=empirical_no_family_coverage`，
++`PerTargetErrorRate=0`；不声称预测置信度、family 覆盖或因果收益。
++`strict_family` 独立使用 `alpha/(2*N)` 与有限样本秩
++`ceil((n+1)*(1-alpha/(2*N)))`，用十进制有理数计算；秩大于 n 时 UNKNOWN，
++不夹到 n，不回退经验模式。N 是本次完整 eligible 集合；在 alpha=.05 时
++N=2/4/8 每 cell 至少 79/159/319 条 cal。`EmpiricalSupported`、
++`StrictSupported` 与 `StrictCalibrationRank` 分开记录，`Supported` 只遵循已选模式。
++自适应选点、序列相关与漂移下 exchangeability 未获证明；strict 标签为
++`finite_rank_requires_unverified_exchangeability`，仍不能直接宣称自适应覆盖。
++后续验收需按 N 与最终 chosen 路径测独立覆盖/误差/选择偏差，不能用 pairwise P95
++声称 best-of-N 保障。
++
++当原首选可支持时，逐个检查全部可比替代：
++`lowerSaving=D原-D替代-E_D原-E_D替代 > 0` 且
++`max(0,T替代-T原+E_T原+E_T替代) <= tradeoff*lowerSaving`。
++使用十进制有理比较，先取最大 lowerSaving，再取较小首字损失，再保留候选原顺序。
++不在循环中只保留最后一个替代。原首选缺样本、所有替代未知/不满足、N=0/1，
++或非有限比较界都保留原首选；均质流量零改选可以正确。
++
++`GeneralDecodeGuardObservation` 含 `InstanceID string`、`IdentityGeneration uint64`、
++`ObservedAt time.Time`、`PromptTokens, ExpectedOutput int`、`TMS, DMS float64`、
++`Valid bool`、`Source, Unit string`。`Observe` 返回 `(accepted, reason)`；false
++只表示未训练，不表示业务失败。每 ticket 一次，错误、取消、重试、HIT/MERGED、
++非完整成功回源、长度/节点/代次/来源/单位不一致都不能训练；其中回源/重试/缓存
++真实性由 M11 调用边界负责验证，本组件不读取 HTTP 或猜测这些事实。
++
++`GeneralDecodeGuardDecision` 记录 global/local 序号、预测/成功 reserve 时间、
++Original/Proposed/Chosen、角色、模式/保障声明、完整 N、strict per-target alpha、
++所有节点的身份/cell/模型代次、fit/cal 数及时间、误差界、可行性与原因。
++`Seal` 的返回值是实际 chosen 的最终独立记录；不能把预测阶段的值冒充实际派发。
++`GeneralDecodeGuardStats` 除全局计数外包含模式标签、两种支持数、cell 淘汰数、
++最近非空请求 family 大小及独立 `CellDetails`。每 cell 记录局部角色计数、首次/最后
++reserve 时刻、accepted fit/cal 数、fit/cal 窗口数、pending/active 代次、fit 可见年龄
++与实际 `receiptAt-SelectedAt` 完成可见延迟/有效位，供计算自然样本率和有效校准时限。
++pending 也单列 `PendingEmpiricalSupported/PendingStrictSupported`，避免把未发布的
++经验支持误称为 strict 支持；这不会触发模式回退。
++快照计数不代表后端吞吐能力，不含提示词/URL。
++
++本轮来源/身份接线提案：M4 `InstanceView.IdentityGeneration` 已有契约，M7 原
++`ScoreBreakdown.BackendIdentityGeneration` 来自同一 view，M11 已约定原样回传该次
++pick/attempt 的代次；不能用 1、零、URL hash 或完成时最新注册信息补值。
++M12 只注入原 Registry/配置，不生成代次。后续 M7 活动接线须在原 preferred 确定后、
++原 reserve 前持原 guardPickMu 收集完整真实在途+未交接预留+本请求快照并 Choose；
++原 reserve 成功后 Seal，容量竞态沿原顺序回退。M11 对新 guard 也使用原
++`Lease.CommitRegistered` 的真实 OnRequestStart/BeginWork 登记桥接，随后原 Commit/
++Cancel/FinishWork 仍负责结算。**本阶段尚未添加上述活动调用，也不消费 M0 YAML。**
++
++可达性不是静态代码 PASS：当前参考 RPS≈7.56、N4、局部两角色各半且全部单 cell
++的理想 rate≈0.945/cell/s；若完整目标约 4 秒后才可见，首个 10 秒窗口只约 5.67
++条已完成 fit，20 秒窗口才可能冻结足量模型，冻结后再选 cal 约 8.47 秒加 4 秒完成
++延迟，约 32.5 秒只是流体算术估计，不能承诺 live ready。strict N4 需要约 168 秒
++cal，TTL60 内不可达。N8 默认 fit10s 甚至不足最小 fit；改窗口/TTL/置信设置必须
++显式登记，不自动调优。所有实际 rates、cell 分散和完成延迟仍需后续工单验证。
++
++共享 GPU 资源组仅登记后续需求：可信配置/后端 metadata 提供 resource_group_id、
++代次、容量计量来源/单位及 group 实测剩余工作/在途，再讨论组成本。本轮无 metadata
++时保持 UNKNOWN，不从 URL、实例名或日志猜分组，不修改 Mock 时延或容量。
++
++变更记录：2026-11-14，新增独立 general-N 滚动组件与测试草案；组件接口按团队
++CONTRACT-03-M7 冻结，活动 M0/M11/M12 接线未冻结；所有运行验证 NOT_RUN。
++
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
+
+ `Decision.Capacity *registry.CapacityAdmission` 是不序列化的代次固定 handle。
+@@ -2215,6 +2356,10 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
+
+ ## 变更记录
+
++- 2026-11-14：新增缺省关闭 `GeneralDecodeGuardConfig`、独立 Choose/Seal/Observe
++  组件与全候选/双模式/局部角色/有界滚动契约；NewScheduler 显式阻止未冻结接线。
++  原 DG22 与原租约路径保持；运行验证等待团队工单。
++
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。

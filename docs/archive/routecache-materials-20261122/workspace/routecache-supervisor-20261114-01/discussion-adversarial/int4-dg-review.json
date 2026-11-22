@@ -1,0 +1,64 @@
+{
+  "status": "NEW_INT4_SCENE_OFFLINE_REVIEW_COMPLETE",
+  "conclusions": [
+    "本次未达40/30：P99恶化65.227%，等均TPOT降低32.777%。仅estimated共享GPU仿真，不是实机INT4/A100成绩。不得混入旧固定延时结果。",
+    "首批分流是强诊断线索：D首32实际Do为GPU0/1各16，G为4/28（mock1/2各2、mock3/4各14，含回放后取消的Do）。尾7全在GPU1不能独立当显著性证明；路由反馈相关，不能套独立公平掷币或称GPU1永久更慢。",
+    "四prime输入相同且D/G各覆盖四后端一次，但顺序D=1,2,3,4、G=4,1,2,3，最后prime至测量首发间隔12.657/5.229ms。启动零负载证据在prime之前；没有测量起点的M5历史/后台画像/同请求评分全快照，故不能声称prime后完全同态，也不能直接断言prime遗留在途导致集中。",
+    "反证缓存1000ms主因：尾7语义查询仅2–11ms，M13首正文491–640ms。固定本次路由/时序，把HIT置0且回源客户端TTFT降到其M13首正文，P99仍477.961ms；这只是固定轨迹敏感性，不是新策略或实机硬下界。窗口外差值不能直接命名缓存开销。",
+    "最便宜下一步为一次原策略C32/10秒、仅log_decisionsON的启动诊断，完整保留四prime和首32，不报性能收益；先找prime后同快照评分如何把28次Do导向GPU1。不要直接调权重、扫参数或加prime/拉长窗口稀释启动尾。后续真实优化仍loggingOFF完整反序配对。"
+  ],
+  "observed_metrics": {
+    "D": {"n": 480, "P99_ms": 313.5085859999996, "mean_TPOT_ms": 32.58593916994751, "linear_rank": 474.21, "P99_neighbors_ms": [309.5508, 328.3974], "after32_P99_ms": 147.85376599999995},
+    "G": {"n": 681, "P99_ms": 518.0011200000012, "mean_TPOT_ms": 21.90529126920809, "origin_mean_TPOT_ms": 33.297998558773905, "correct_replay_n": 233, "linear_rank": 673.2, "P99_neighbors_ms": [512.8506, 538.6032], "after32_P99_ms": 263.55315999999993},
+    "all_request_TPOT_ratio": 0.6722313926557108,
+    "origin_TPOT_ratio_to_D": 1.0218517374967389,
+    "interpretation": "零值回放使全均TPOT过30%目标，剩余回源平均TPOT比D高2.185%。这是D/G诊断量，不冒充某优化候选相对原G的2%回归判据。"
+  },
+  "initial_state_audit": {
+    "proven": ["D/G共享后端进程各自fresh，prime前inflight/running/waiting/context/KV及completed/cancelled/failed为0；最终也排空。", "G独立复制冻结源bank，初始33000点，cache-before业务lookups/hits/stores为0；read_only=false且正常写/画像。", "四prime逐次完整成功、未复用；输入及非model参数相同；D/G各后端各一次，GPU总次数均2/2。", "prime与测量分别落raw/primes.json和raw/requests.jsonl；prime对象虽prime字段为false，实际独立统计文件仍排除了四条，不据该flag误计。"],
+    "not_proven": ["post-prime测量起点的远端所有瞬时状态、M5采样顺序/年龄/值、每节点EWMA、collector/registry历史、未完成后台画像相同。", "G依赖服务就绪/预热相对后端启动的时间和D不同；OS缓存、CPU调度及模型服务热态不能由fresh进程推定相同。"],
+    "prime_route_order": {"D": ["mock-1", "mock-2", "mock-3", "mock-4"], "G": ["mock-4", "mock-1", "mock-2", "mock-3"]},
+    "last_prime_end_to_first_measured_send_ms": {"D": 12.6569, "G": 5.2289},
+    "prime_residue_assessment": "每后端均已完成一次prime，反驳了某后端完全未被prime；但顺序与近期信号不同，可影响后续选择。当前没有同起点快照证明GPU1因残留在途或错误EWMA被选，保留UNKNOWN。"
+  },
+  "closed_loop_and_quantile": {
+    "closed_loop": "两臂均C32、60秒闭环，回放提前释放客户端槽使G发681而D480；相同前480输入不意味着同到达时刻或同GPU并发轨迹。不能把不同分位秩的P99差直接解释为逐请求网关开销。全量指标仍按冻结定义报告；共同前缀/首32仅作归因，不替换分母。",
+    "first32_fraction": {"D": 0.06666666666666667, "G": 0.04698972099853157},
+    "rank_effect": "D/G P99分别取第475/476与674/675个有序样本插值，各自尾部5/7条均在首32。样本数不同且启动占比不同，单对短窗不能证明稳定差异；延长窗口或删除首32来过线均不允许。",
+    "reference_line_ms": 188.10515159999974,
+    "G_over_reference": {"total": 39, "first32_origin": 18, "first32_HIT": 6, "after32_origin": 8, "after32_HIT": 7},
+    "fixed_n_crossings": {"rank_necessary_for_possibility": 32, "count_sufficient": 33, "best_P99_if_only32_overline_samples_moved_below_all_others_ms": 188.98490000000058, "exact_minimum_if_only_overline_values_can_improve": 33},
+    "startup_zero_only_sensitivity": {"P99_ms": 262.1162000000002, "remaining_over_reference_n": 15},
+    "interpretation": "即便把首32客户端TTFT不可能地全置0、其他样本不变，仍过不了188.105ms；启动分流修复必要但单独不充分。改善会改变闭环派发、分母及同期D参考线，不能把固定n跨线数当实际所需改派数。"
+  },
+  "feasibility": {
+    "cache_only_counterexample": {"definition": "本轨迹回放置0，所有回源取同次M13 first_content_elapsed_ms", "n": 681, "P99_ms": 477.96106000000077, "over_reference_n": 25},
+    "lower_bound_verdict": "已测结果排除了仅减窗口外等待即可达标的固定轨迹解释，但没有证明冻结场景40/30物理不可达：路由分流、共享GPU调度轨迹、到达反馈均可能变化；无新策略可实现下界、真实GPU测量或反序同条件证据。after32对比也不能把差额直接分配给缓存CPU；只能说明启动外仍有尾部需要逐请求定位。"
+  },
+  "next_factor": {
+    "kind": "observation_only",
+    "field": "routing.log_decisions",
+    "control_current": false,
+    "diagnostic_value": true,
+    "proposed_scope": "一次fresh G，原四prime/原输入前缀、C32/10秒及原排空；只切日志，冻结模型/alias、GT、profile cells、权重、normalizer、硬件映射和写入/画像。所有首32和失败保留。",
+    "preflight": "静态确认既有开关实际装配、同次Pick候选快照和日志字节预算足够；若字段不全先报告，不能付负载后才用另一次Explain补成证据。",
+    "required_fields": ["四prime实际Do及完整远端终态；最后prime与首测量的单调时间关联；既有采样历史的M5时间/有效性与后台任务状态，不额外warm/Reset或清统计。", "首32每次Pick所有候选cost/贡献、medium有效权重、EWMA值/来源/年龄/缺失回退、GPU/running/queue、raw/reserved/effective inflight、共同归一化量、tie集合、原首选及guard后实际Do。", "按冻结GPU映射合并的全部Do（包括正确回放后取消）；选择/入站/首正文/远端完成或取消的可观测同请求时间，缺失不补0。", "after32超线的语义阶段与实际M13首正文分别保留；窗口外差额保持未归因，不强行贴缓存CPU标签。"],
+    "what_it_can_falsify": "若GPU1集中与较低陈旧/未训练延迟分或某一贡献/tie集合一致，可选一个既有配置因素做后续OFF完整配对；若不复现集中，先承认单次启动随机/时序敏感，禁止硬编码GPU1降权。",
+    "what_it_cannot_claim": "10秒不是稳态、性能配对或观察开销资格；仅一次复现也不能估计启动集中概率或安全改派容量。旧D可作参考，不能当后续候选的同期D。",
+    "after_diagnosis": "真正优化只改单因素，loggingOFF、相同60秒/初态做完整正反序控制/候选；再用同期D/G判40/30，保留首32与四prime的原统计规则。全/回源TPOT及原ITL退化>2%或RPS下降>2%不晋级；任何正确性/隔离/身份/取消/排空回归即停。观察常开或引用带观察性能时另做开销资格。"
+  },
+  "evidence": [
+    {"path": "../integration/int4-dg-independent.json", "fields": ["arms", "same_messages_and_nonmodel_body_common_requests", "reductions"]},
+    {"path": "../member-validation/int4-dg-diagnostic01/diagnosis.json", "fields": ["arms", "G_tail", "phase_proof", "cache_before", "limitations"]},
+    {"path": "../member-validation/int4-dg-diagnostic01/G-tail.json", "fields": ["sequence", "semantic_query_ms", "actual_stages", "engine_first_content_ms"]},
+    {"path": "../member-validation/int4-dg-diagnostic01/G-over-reference-line.json", "fields": ["sequence", "reused", "TTFT_ms"]},
+    {"path": "../member-validation/int4-dg-diagnostic01/controller.py", "lines": "148,163-171,250-270", "finding": "zero-backend/cache proofs precede sequential4primes; measured ThreadPool32 starts immediately after; settle after measured arm."},
+    {"path": "../member-validation/int4-dg-diagnostic01/D/raw/primes.json", "fields": ["sequence", "headers", "start_perf_ns", "end_perf_ns", "success"]},
+    {"path": "../member-validation/int4-dg-diagnostic01/G/raw/primes.json", "fields": ["sequence", "headers", "start_perf_ns", "end_perf_ns", "success"]},
+    {"path": "../member-validation/int4-dg-diagnostic01/D/requests-recomputed.json", "fields": ["sequence", "TTFT_ms", "actual_stages"]},
+    {"path": "../member-validation/int4-dg-diagnostic01/G/requests-recomputed.json", "fields": ["sequence", "TTFT_ms", "reused", "actual_stages"]}
+  ],
+  "unknowns": ["GPU1集中是否复现、是否由prime近期信号或初始评分驱动；不从单次28/32估计iid概率。", "prime后同起点完整快照、实际Do-entry和未选节点反事实容量。", "after32长尾的缓存各阶段/CPU排队与网络/交付因果拆分。", "正式三对、反序优化证据及真实GPU性能均NOT_RUN。"],
+  "changed_files": ["int4-dg-review.json"],
+  "validation": "仅指定新INT4场景的汇总、prime、首32、重算逐请求表及局部controller读取；Python离线分位秩/固定轨迹敏感性复算。无新测试、服务、HTTP、负载或产品修改。"
+}

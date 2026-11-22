@@ -1,0 +1,538 @@
+{
+  "frozen_workload": {
+    "scope": "M8 model HTTP workers and scheduler only; no gateway HTTP, Qdrant search, real-model TTFT/TPOT or quality claim",
+    "duration_seconds": 60,
+    "concurrency": 64,
+    "pool_arms": [
+      4,
+      16
+    ],
+    "service_parallelism_each": 1,
+    "embedding_ms": 40,
+    "rerank_ms": 80,
+    "service_limits": [
+      0,
+      0
+    ],
+    "service_http_timeout_ms": 1000,
+    "gomaxprocs": 4,
+    "mix": "alternating unique embedding-only / embedding+rerank (50/50 by dispatch ID)",
+    "harness_sha256": "18d9d1d0bdc2ac7b41f912994bc49749b5df27d848aea3f1f6bec2f06610ba0f",
+    "binary_sha256": "103d85aa6991651b75b8d8e6ceb813aab0ae3c2f97369fe476733219c257d383",
+    "source_hashes": {
+      "internal/cache/admission.go": "0b990f378ecbf46e02a8c5cda86596f460966f0da463f351ece8b4ef43a873a5",
+      "internal/cache/admission_test.go": "123bed36cae2a92907d08dcfb367d94fbbcd7e2ed53a6ff8f6688dd3b5179794",
+      "internal/cache/audit_cache_regression_test.go": "0b403f1c52df33cf8ff754516141982616593af0b4e6715e9897935eb0c94a91",
+      "internal/cache/cache_test.go": "57a17cfa5eeec3d24569f77ab78a4ce3b1b9f6e4ef521bac406f99781d273f6b",
+      "internal/cache/complete_replay.go": "ef7d135bc367f7ebddb290809ed2c2f662f111dd372f37553f5fc46d04a9d6a7",
+      "internal/cache/complete_replay_test.go": "73151a91000bfe8eeefb06d371da3da4e149be48225946b6cf46b75d9d42d563",
+      "internal/cache/distlock.go": "2ca314875ca6f0c8addce7f88a6985c86f7578913ac2ccbb5df53e6868d38e0b",
+      "internal/cache/invalidation.go": "b5ab696b05e263adbcd25ea46c3779e65ee3d3d0f75083094d0b64ae3c5b15f6",
+      "internal/cache/invalidation_test.go": "e73baa0b730c6f15bf0cb87f3dfb34b3aa3ae10261bbbe49697c315165134d58",
+      "internal/cache/join_lifecycle_test.go": "45e3d53b6b9d813c60b2449f65a6ec50ca80c1a65499ca2664ce3f67183b03db",
+      "internal/cache/key.go": "7745248081acd1c9926146056c3b7a82ce62cc25235d965331de7f49c3cc2133",
+      "internal/cache/key_test.go": "ac08354a47bee202ee96bcf92ad73c4d84020af396f49705aef8d1bc4306aed9",
+      "internal/cache/live_fanout.go": "a0ca0964db252e2b1e55943d29c2079dd8320ce8f6a2435d9172b68eaa63c8d0",
+      "internal/cache/live_fanout_test.go": "32c9d5a1145957e84188ad03f95ceb16fccbc0d9c499669eea476f07dbd5886b",
+      "internal/cache/miss_convert.go": "d3dd5f7141f7eeeeb421ddf3cd83b3a20c181a719e81f8f7edf295144375c57a",
+      "internal/cache/orchestrator.go": "5a469db78c70034eedf0ae6a27b11664003befe676b87947695c73a415afa732",
+      "internal/cache/policy.go": "a70de9cd1b9aafa232673b474789f3cebe9a29d98245052c32c30e036fe68e73",
+      "internal/cache/policy_unicode_test.go": "d2e439d54d1633188eb6df9851c9045b2662fed05410ea04a5c38d0ae7c1a5cd",
+      "internal/cache/promotion_experiment_test.go": "81ffca664c7e467e1dc2de141e90b4bd14bc2a85dcdecd5b0bc21aa8233d81e4",
+      "internal/cache/read_only_test.go": "1b310aa00e2c2d405718ff4bf355090c56d783feeb13c53160f90ded7cccd3ce",
+      "internal/cache/redis_namespace_test.go": "15b56f88f118d072b6dec446184a4cf5ecedb04cdc1afd266f3a7d28d093e5cc",
+      "internal/cache/redis_test.go": "0cdb7f1f09f651b7725f708743a2054f6b32f538f620a6f4dadc8c9314a95d16",
+      "internal/cache/reset_test.go": "26ab4217114b5fbb25336d2b8ad8d5bbb98b117310742b62e1f6289f0d59092f",
+      "internal/cache/semantic.go": "337eb420fc6715c03ab1e5a217f4caea46960e48d188b150b9d46786c62d8cf1",
+      "internal/cache/semantic_ambiguous_writeback_test.go": "3d7e0f0d57c145141358b49b4ceddb4f55be27d28b57cbc96e656c10e185a6a1",
+      "internal/cache/semantic_answer_equivalence.go": "3d4a82be99c822dfcfb08370d79c2f798036b11198cad123a771f4e02cc5f13b",
+      "internal/cache/semantic_answer_equivalence_test.go": "8c33a50e765070c3aa0ba763e05a4ec5f08855ab19c3cc4d5e98bdb6504c5039",
+      "internal/cache/semantic_answer_guard.go": "4d3e082a48c4c6a3dac5554d9e7bc8e7efe7ccba382f3762eaebaee16f0567eb",
+      "internal/cache/semantic_answer_guard_test.go": "d2bbe4d5d6f579b51fd3831a7ec25ea0b16d203c9800553657e0cfa9825bd6cf",
+      "internal/cache/semantic_answer_identity.go": "9d4afacd2d81bd669af334c5a0c1483d4313f773ecac9dad9b21e51bd73c8769",
+      "internal/cache/semantic_answer_identity_test.go": "8d27578d65655d17b2e447a954ff82ee526bef01dc747331ea90fb4fa56a1649",
+      "internal/cache/semantic_answer_integer_development_test.go": "5826ed927a08ec43e136d6a9a766b5dc8b40d61cb30eb4dc899bd216f7ce9270",
+      "internal/cache/semantic_applicability.go": "cb7c2fec6ffe8c1ef58616747c65a179f072cd2752d70342de5739105b32e5bc",
+      "internal/cache/semantic_applicability_test.go": "c9edba92b2975f6418929016def191faca066540da0ebf2a8718f5ea3820c221",
+      "internal/cache/semantic_cache_layer_test.go": "b46c446dc1d1a8235ad28008de4bedfdd88a8373f1fd17cf69f7c6a4e4c69e47",
+      "internal/cache/semantic_cache_vectors.go": "6a6d9fca093442fdf9e05c61e11a422e239aca20911d62a12f62a5030ba9a2c2",
+      "internal/cache/semantic_cache_vectors_test.go": "027d2118452288ab784a758f27926d8bc22e62c2236bc7f650518a532c865a3e",
+      "internal/cache/semantic_candidate_order_test.go": "e6629f47449bff9de1cde044356bc756a9d917200744662ce6482f1ed6de920b",
+      "internal/cache/semantic_candidates.go": "6ee401e7cac4cf7e58813074f0fa89e122e0d6c74185595f5a2ab532fec0072b",
+      "internal/cache/semantic_client.go": "777045699c6a1231226f3f427b89f507afb66cfc0cda4c150b8321a239c80ed0",
+      "internal/cache/semantic_closed_interval_test.go": "37412d5654eab53852d29ddf95604cef99246641837eca52e13ad883ee3ad0f4",
+      "internal/cache/semantic_complete_dependency.go": "8ec0677ecbfbeb2d4670047b7a2d28e49461712795104af8811943e6963346d2",
+      "internal/cache/semantic_complete_dependency_test.go": "63d4c8c569745c3fda5a516dadf0362f456f30508c66286bebf394be6f2dab3a",
+      "internal/cache/semantic_complete_lookup.go": "67783ce8d1b2fc12ec756afc103a618654b5bba47832537af5d213b0a4317d75",
+      "internal/cache/semantic_complete_lookup_test.go": "bc98cd0a7a28a2bea1d0062801531da7cdf8beb0093391d2e70e661fa4c6650f",
+      "internal/cache/semantic_complete_workflow_test.go": "e2cca087e046f55591fd3a3bd0ffb1ff3b6702c83b949aacfe45492227faa1d6",
+      "internal/cache/semantic_compute_test.go": "31a7b91da2f0477115c4f15d8c6d2860317381b855286513d460a5692612f9a4",
+      "internal/cache/semantic_corpus_audit_test.go": "88ce804df46de585b2ba536c7b3ca7254ae925c0ac6aef096a398d7e9addceb2",
+      "internal/cache/semantic_demo_regression_test.go": "f3d6b97fe9a520a003dc1e06ccc4a6c8888327823a6b887e5a10e483d5b5f468",
+      "internal/cache/semantic_dependency_admission.go": "9471063cd4d41b223be4a941da1a34b6897a94b1ab65b1a0e31a0cb7b95782cf",
+      "internal/cache/semantic_dependency_admission_test.go": "176d80f5a180abdf04cedac2324f965b55fa707330accfd281db5f5f2330e94d",
+      "internal/cache/semantic_dependency_workers_test.go": "694177a70c19ea2e00b265fd83b56779c5c3cc6d2b75f63e14d904e7bbf828d4",
+      "internal/cache/semantic_diagnostic_v13.go": "b5e4196ade7cef31b7741719d22a5c2b62396db7503193cf6ce9f079822275ef",
+      "internal/cache/semantic_diagnostic_v13_test.go": "e662553c4acb4c2fb6e0b69d070829acb7ca252eb6ab2271381eedcaf4a13a12",
+      "internal/cache/semantic_dialogue.go": "f765d9c32ece24d893aa11d80d0d0568e272c3fe7b3160c0ace2b87b066130a2",
+      "internal/cache/semantic_drain_test.go": "ea44a9dbac95e10f08148b5be6741d27da5ec721719a4de4f1c18d061783f4a2",
+      "internal/cache/semantic_embedding_flight.go": "c210e50a725b782db4d9991d3350893c0bb9a2d7334e81a7429c9c7fc5e76df5",
+      "internal/cache/semantic_embedding_flight_test.go": "c217319e52ef6b976244e7e1bf5e28e69a1282fdb0972223bf1af4a27f71d14f",
+      "internal/cache/semantic_embedding_memo_test.go": "5ad66504a05937f56f4ab2f9855bb21515552f2c27b819c634cec62623c5e3a0",
+      "internal/cache/semantic_embedding_question.go": "ccc83befea432909f6492da9dd3b7a59c66ef6cc39d6ec6a3e271c68e5a011b9",
+      "internal/cache/semantic_embedding_question_test.go": "669bf1dd8d6b449697c864e3ccbe32de763a797e396e23fa5ad44ded3a247525",
+      "internal/cache/semantic_enabled_test.go": "9fee2df8f36e416195d691305c5ec760b121638b0b2e9ab6aa809211c2799f78",
+      "internal/cache/semantic_eviction.go": "521b8a110d1ff45d0cd49b1e852dcdfd3ba7c61dbf6c545c7c0eceeac25e3c88",
+      "internal/cache/semantic_eviction_search_test.go": "f2a0d9e6fa338a22f6392b9d8e9d890db557798a8685225209f4429237c47447",
+      "internal/cache/semantic_eviction_test.go": "cc5e3d65970f359f84b721970dfa811aa1c8e4a768dde7f9d35d1995cff4c178",
+      "internal/cache/semantic_eviction_waterline_test.go": "be0f8a927f6c4ad4c968ac0f2793724b723c59dd627175ef51aa62d0e5a44f05",
+      "internal/cache/semantic_gate_failure_test.go": "594d496ef3b5f73ba98f1fb0525ca5c9f07002aaa0c2f98ce1cfe5e330a3f67a",
+      "internal/cache/semantic_guard.go": "2f374c8b7905014444554193301509e115fbed00960ed3220911484baf965f16",
+      "internal/cache/semantic_guard_test.go": "32696a080b44e33692f7b749d4141b1005eb17eabb18900680c8e4761336fdf3",
+      "internal/cache/semantic_guarded_integer_task.go": "f80c3bf82e760331afb87aa336c304439cf7dacfc74a53a9b8125ea4686ee38f",
+      "internal/cache/semantic_history_benchmark_test.go": "9e7af225bd8870b777a9f7659e5650e0000bf193e802b05cfce08f6ffc5ec40a",
+      "internal/cache/semantic_hnsw_ef_test.go": "c656451d644f0e8f8f990ec0b0628b33e1abf370ff4a34f02b9033f28b583a9a",
+      "internal/cache/semantic_hot_admission_test.go": "fb548455d9e377cfb6ea752caca13935c1abc71f9984c89cd90f3f904face8fc",
+      "internal/cache/semantic_index_refresh_test.go": "37136469e8cec1291103c5924305209fc0262309aad0676e0949234a992939d7",
+      "internal/cache/semantic_integer_reuse_test.go": "f8c4b3e0840e2c4e78045274b365240d69b9ae46b1e11de9c3f605df6dc32bff",
+      "internal/cache/semantic_latency_ring_test.go": "592aa1eceb4f1f94cc9a9e62a659a10d4e42da3ae4272b939d7c23d040fd84d7",
+      "internal/cache/semantic_lifecycle.go": "5f1a5831b810f411bd658327b6abcc0aefa41d4b510a739ca5fbff0387cd4c1f",
+      "internal/cache/semantic_lifecycle_qdrant.go": "84c22a52f844a34e793a8a4ade5699045f423e7a68ce922d70d4c9122c242f17",
+      "internal/cache/semantic_lifecycle_qdrant_test.go": "b9e534ec3411ce48bb522c1d5fa710d51e994c7292194a31d3cf0f0676663dc8",
+      "internal/cache/semantic_lifecycle_read_gate.go": "13b671a9057644bdf8f6f89a6cb5723b46573406aed0cbced5fc0ef3bfbfb0f6",
+      "internal/cache/semantic_lifecycle_read_gate_test.go": "b762a115bc6b21418ee9c9b61ac1c2a8275e00e01517fc7d483326b1d8525a4d",
+      "internal/cache/semantic_lifecycle_test.go": "bac722929a7c3b182011169af5df33255ff4163a2f9e46c834e978880f0687dc",
+      "internal/cache/semantic_lookup_progress.go": "a369d3f918dd6e9010b83a50379bbc0c773425f0e68dcbf655e1ad09d2bc6d95",
+      "internal/cache/semantic_lookup_progress_test.go": "d41c00dfefde4aece285b81612bd17b6f8c25e2df1085ec5c65614b47e832697",
+      "internal/cache/semantic_margin_audit.go": "e42c9f6b64542185c14b12b34f25db2e0d6e3ccf895e3f4f838a4dedf3517d3e",
+      "internal/cache/semantic_memo_stats.go": "06d0a788fc391663250fd0e9667fea4ee704f42157dedadc8b98692ea5c34d58",
+      "internal/cache/semantic_memo_stats_test.go": "cf1c8918fca1136b7f10164862db53121698daa38fe806d3532e913e731d58dd",
+      "internal/cache/semantic_message_text_test.go": "5dd0cf5cd517fa1c3a32b96a0f5ba1efd9748b3f59f4ece72c2b4cca5bc761e8",
+      "internal/cache/semantic_model_question.go": "22f998939b5b6630fd3de6ddc866879faef9a5697d93212c86c276d79c6f3a0b",
+      "internal/cache/semantic_model_question_test.go": "4202b8b856da2adb5d4fca583a6e3294f627563c3e994534a713e309f88a3ce1",
+      "internal/cache/semantic_negation_window_test.go": "13e4e271e579341206a6e1faca03ff5f61ab25719f9a2ea4fdfca59d61f68645",
+      "internal/cache/semantic_numeric_guard_test.go": "0636b4f3339d4e5c47d0e82a6dabb98b44bc2993eafe0e8492bc9dc001031eaf",
+      "internal/cache/semantic_observation.go": "dd8b000aefc8f9d68fb7f8c06896f9a7060a88b61ad6c22731f5f81b3243848c",
+      "internal/cache/semantic_observation_test.go": "cd9506f7651adb8498a83072d54e1e188445166df91ef871b978140ba366751f",
+      "internal/cache/semantic_payload_indexes.go": "78318bee02c7035610cfacd74876c64416c99ad27b93001002083ae10a8e0308",
+      "internal/cache/semantic_payload_indexes_test.go": "0ddec6eb6e42c1392b222c7b3e7aa07f682f58751c23860f2165be11203457f3",
+      "internal/cache/semantic_performance_test.go": "ef1c376a4c47433e5b5bc774865299e004dbf48ee89e39cd2524084f236918fd",
+      "internal/cache/semantic_prepared_test.go": "a58abf8d84bc69c0167975c662d92f0491a991815907bb2d645332136c35cf73",
+      "internal/cache/semantic_profile.go": "d82cd9af4806ea976308194e3bc2fd0f28789d6dd40e77f78403e978cfebc374",
+      "internal/cache/semantic_profile_coalesce.go": "9ae19162040398d94a4defac18538bf703c8d45c97d43705e2b00880436f0658",
+      "internal/cache/semantic_profile_coalesce_test.go": "bae341a8faedd7a704483b36a285c3e30201a5b41957354d638119791f381fe6",
+      "internal/cache/semantic_profile_identity_test.go": "cbac1df97f82fca3a4c50d7e689bff086a50ec0b1bf81b5ff0d92157da5b8df5",
+      "internal/cache/semantic_profile_identity_v2_test.go": "78ec641c219e44d51b356e902d1086e5439a362335480e1071abeb353b52138a",
+      "internal/cache/semantic_profile_model_memo_test.go": "843483593e228a3055044f6cfba8b4add20adae54bb603df185dd33a1affb803",
+      "internal/cache/semantic_profile_priority.go": "a373d528900fdec73c562b5a746ebdbd6c6a658a9d116b46af82559c031cb154",
+      "internal/cache/semantic_profile_priority_test.go": "76417716e5e9fdf40b23fc06fda4939269a17e56d3954b83e32599179afd1906",
+      "internal/cache/semantic_qdrant_connection_limit_test.go": "aa97e7382375a0cede3e3a66b405176462305c71d6ed09d148527d60fa29d7f2",
+      "internal/cache/semantic_qdrant_pool_test.go": "a085725d4fb3c3407d9228ec1d558c27a4310a9902e286c7c4975a363ca4e052",
+      "internal/cache/semantic_quantifier_context.go": "de32599ef7d7abcef58457977ee722144dd57d01dd036bd6b35405e5f94ed4d8",
+      "internal/cache/semantic_quantifier_context_test.go": "99950b4d12752c8533748d7c27dd0b23e516d4eee4747b0b5b28f73cfdc46209",
+      "internal/cache/semantic_quantifier_coverage_test.go": "64b9fd1c43077e3a65f9d563a9d72435cf4f0d6f65316afd51c2d75cd3fc89b3",
+      "internal/cache/semantic_query_budget_test.go": "30230bfb4d7b5b74ac1e01c304315685cabaa461daabdae9eee1cb9e0521d228",
+      "internal/cache/semantic_query_memo.go": "13807277c2d8d0120aec312d9109c8c443f80756bcc0e432021c42ece73ef72a",
+      "internal/cache/semantic_query_memo_contract_test.go": "1f2e555efef47b701e1c8d6520d3483d878c4846aa05d9dd4566f7c089bdda94",
+      "internal/cache/semantic_query_memo_test.go": "04531ea2cf1daac7be5fa2f607cf1901f3d8b340515dc349b7220d005a3f9028",
+      "internal/cache/semantic_question_fact.go": "4b639df38b0c3182b1929867be116927413a6af059a92a31443c3ef0675ff0b9",
+      "internal/cache/semantic_question_fact_corpus_test.go": "6b869d27c832928791c5c1e6dccb8f1834b497b6dc8df8c43f66fd0bdf983f79",
+      "internal/cache/semantic_question_fact_test.go": "837dcd5bad6723a03a2764afddc9ad28d03e5f97e4cb6c27f631e40f33cbec0e",
+      "internal/cache/semantic_quiesce_test.go": "b6cfb9a8c86815dec911d753cdc5bd6addadb401fa7c13a66b6f43759522e431",
+      "internal/cache/semantic_ranking.go": "b6f0cb106c52fbcdcec3c6bacda98746166538cfb8741e98309da4332011220e",
+      "internal/cache/semantic_ranking_test.go": "d4b244f1cac5f947a41ed97cbbd0e177abe2cdbda6113b6c10d39783b92c871b",
+      "internal/cache/semantic_recall_fixture_test.go": "02d51184b534e1d60652b02bf77d5a6047eba695f1d32c88689b784809ba9739",
+      "internal/cache/semantic_record_identity_test.go": "3fec5b56a004ee235b3122806192165746fddf04950812cb1f1c35948daab779",
+      "internal/cache/semantic_rectangle_relation.go": "acb3e0c71d298c6464f68f7249030245ee590ef33b432390e094ac120eef89a8",
+      "internal/cache/semantic_rectangle_relation_test.go": "5cc605769d7a975dcd6de63051c1d4becc013586214adee62afb5e1d881b9151",
+      "internal/cache/semantic_redirect_test.go": "7b856912ea2b125e83fe8e73597c89be0dac7e83a7284ea8dee5251b76cf2fec",
+      "internal/cache/semantic_refresh_test.go": "5e6575a53d2b301f8701bbf567559daa8c887101820e73ce6ae3de3aa1efaa34",
+      "internal/cache/semantic_rerank_flight_test.go": "e021b00454ddecd9d577c09b9c663842640329df80909a9c343567de4cc057fc",
+      "internal/cache/semantic_rerank_memo.go": "886d84725d076f1ce976f5f52777e980807f5c8d9c8b4ff2eaa6d35911ec9fe7",
+      "internal/cache/semantic_rerank_memo_test.go": "65b48edda6fb39bd131b709b183f8af4928d13aca42ff1a93d7240c5954bc579",
+      "internal/cache/semantic_rerank_order.go": "46e49c301a76bd9dc6a3f78cf4dd65c0fd5d61ba3ab40de523cbdc96a6c41f85",
+      "internal/cache/semantic_rerank_order_test.go": "784f761a871003b28fb290c80ebc9de63283d3a2f174e8f1a9d2afd10f7ea386",
+      "internal/cache/semantic_rerank_query.go": "f2b6d77477875d035e948ee2e54e60574e98084c30c3a1dc3e74e4bfb007d112",
+      "internal/cache/semantic_rerank_query_test.go": "0d458f3896131afc88d16e2f46ff354bc433dc8eab55f2dca41a6e95690997b0",
+      "internal/cache/semantic_rerank_scores.go": "213a987cf36b53d4bd4b1613cec9cf9b13a37f554006b27952df3d69132a9203",
+      "internal/cache/semantic_rerank_scores_test.go": "90bebfeac81aab12d7556c6f60e4673343fc653313d176951206041c2d851fcd",
+      "internal/cache/semantic_rerank_shortlist_test.go": "2a076b1bd53fe50b9fb7e0a5f6c4e09da893d8c49cd9de1c342f800b1c2fc993",
+      "internal/cache/semantic_response_limit.go": "529c12115b949fee28b90697171c248dc10cd537576eb3d33330b25a265280b0",
+      "internal/cache/semantic_response_limit_test.go": "f53521580580777e62411c51107380955ac83ef4c5508e0b3dcf45f2e754c5df",
+      "internal/cache/semantic_reuse_enforce_test.go": "8aac8765e9122a620b9d2521962001635b9841033fa579b4c716a225799bd790",
+      "internal/cache/semantic_reuse_shadow.go": "0996187cc9cbf0ab423dc7fb87f67eb07e514531d59343a610fd1fed1e82104a",
+      "internal/cache/semantic_reuse_shadow_test.go": "acf511310d2910394f14c8145a17ac64d6a42caed605f08fd6e65b02c03153cf",
+      "internal/cache/semantic_reuse_verifier.go": "150cd5dde11e5c511d848908a7b9a9b0dcfeb5f9bfc5a51e2be5ca2598e4e63f",
+      "internal/cache/semantic_reuse_verifier_http.go": "e51a42895e10e8e4a431880a1bfef4e60a29db6933f70a74d5bea8c92277349f",
+      "internal/cache/semantic_reuse_verifier_test.go": "65bdc0ddf15ca6cac6b9732e3285cbe839a264c96a06c7765191ecc074ae7376",
+      "internal/cache/semantic_rpc_stats.go": "47436dd7f6f391a257847b4c3ff9da77ee8e40b6a180ecd43a3788fedf7a9df5",
+      "internal/cache/semantic_rpc_stats_test.go": "6429006ffaf2cc373fb67beeac15d8bdc257258962b2fdf6cfe1f9868b2099a6",
+      "internal/cache/semantic_runtime.go": "ba15a1670402f9585cdbe95aef8b5d8f19a43793a3a2feede5490ed097ad870b",
+      "internal/cache/semantic_runtime_regression_test.go": "ff31cb84c726ca536cbf12374a95275d2812c370f9cb82c02f38b24a5ac79573",
+      "internal/cache/semantic_search_flight.go": "d7a5ac5377504a9f39f63ed4ec2412765d202858dc6b6655b87e4a037f3e535d",
+      "internal/cache/semantic_search_flight_test.go": "c3adcfe64a4d2b574b8b32e48105d4c65c0dfb5829b5953a060c491477be3cf1",
+      "internal/cache/semantic_service_admission.go": "5121570282a0f67286d810df03d819a13837a13156d85fbe4548317d9bc77bbc",
+      "internal/cache/semantic_service_admission_test.go": "4df9cc3d434e06d46d9ff0441056a79760053546ff80be2d43715e7e323ba42d",
+      "internal/cache/semantic_shared_budget.go": "fd6c1c4bd574b6276eb1df1af0871ff8a1f0297116e099d0dd32605e21b3693d",
+      "internal/cache/semantic_shared_budget_test.go": "fb8da2c9a28c2d37d740137d5b02d035191bfbb7b9b90eaf3f125a2a91324be7",
+      "internal/cache/semantic_slot_prefilter.go": "44880cba6e7619f38b9eb237be8686829055e12933dd7d83807d48992ffe10f1",
+      "internal/cache/semantic_slot_prefilter_test.go": "576eebc10eafae20e66685a5d7296a233681cd45d531834fb7d541d5b04a193c",
+      "internal/cache/semantic_slots.go": "5337d51b00418c3d5eb90a6bde699a81791d2d8abf1d9158ad585ff0c96abbf9",
+      "internal/cache/semantic_source_evidence_test.go": "4bd1564e9312bd7be9e3012c0a9e8c9bf8f19b10c7c56b4c1b3138f7990b0eb8",
+      "internal/cache/semantic_spare_admission_test.go": "12f5065dca593198ce854645f6aa631a6c46762e8a9acc94400e04a0413f5ed4",
+      "internal/cache/semantic_speculation.go": "e511ee4992cce400d1db0418bab59f9d364f59046fd2d03594642333db88b223",
+      "internal/cache/semantic_speculation_batch_test.go": "f53c09a98bd5e6c6938c8768ea8a11b74f1f4a3a21008dd4ba85bec9e29a1afd",
+      "internal/cache/semantic_speculation_test.go": "43002c0836efa975bcc3d557c082a37a0d83261095d8160b660e6f3c2950610a",
+      "internal/cache/semantic_stage1.go": "9e83b8e054283db1a5c04a1d50378b5d9ce5e3d64c7ce44e567cc1976b97e984",
+      "internal/cache/semantic_stage1_counts_test.go": "ba279f69d8d49043d97a821a41748d2f7fb1516d8c33f71abcb0d0616322f64f",
+      "internal/cache/semantic_stage1_intersection_test.go": "ec56a5ab106f446da1a6a909ef06c08bd69e3911dbdba1ff46ada9f2be4c0e21",
+      "internal/cache/semantic_stage1_quantity_test.go": "2ae2d7b5d2fbaa2f61935b2968afaadfeb224b3a24bbf26dd05b6a9ba9479ffb",
+      "internal/cache/semantic_stage1_test.go": "1e880e6d192cf60a0c48a1a33509e0d8df90e0fced2aa86b238dd4b97cfaab2c",
+      "internal/cache/semantic_stage_samples_test.go": "b429dba8461a92c320fae394a15afe5bd1dc111ac84df53c1548035995a78050",
+      "internal/cache/semantic_store.go": "6a67ea36fa027cf73b2e9b23cc4b119bf0a3d940d55cab1ed9f04f42001cb3af",
+      "internal/cache/semantic_strict5050_diagnostic_test.go": "81dc2aa78042d7c77b376b3e37f71f5653988773d41e1ec1022414c0a103eb5f",
+      "internal/cache/semantic_summary_request.go": "2597bf8f5169a3724b24eba645562948b27d40ecdcd7adfe9d682deea8658983",
+      "internal/cache/semantic_summary_request_test.go": "f35f2d3874552d35e13c4bc4aee11a3a311fce0c537674b0833c13436878ebe2",
+      "internal/cache/semantic_sync_budget_test.go": "2a7e024cbb98859f43cf12c930c90b77ce9f71b1727ff5a00cdebfc71aa4de6f",
+      "internal/cache/semantic_tail_lifecycle_test.go": "1ea419074d3c17e9c8a889a60ebf86be51ba855b6145fade123d9a5e3bc0459f",
+      "internal/cache/semantic_tariff_relation.go": "b6a74e1473777d5d14383c024d47e4a2264ad27ec7b5d944a0bff421159265af",
+      "internal/cache/semantic_task_ast.go": "518703a99ab85c52d554d5d4e49363c027169ad613bef73dbd07281bb0877ffe",
+      "internal/cache/semantic_task_ast_logic.go": "72d5676399ef19fbe2da571fde9e7eeb8d262db6dda45833690472264461aef7",
+      "internal/cache/semantic_task_ast_logic_test.go": "b816e204143870055c1db1cb7f5aafe07172f3b957cd9f73948d5ed527751077",
+      "internal/cache/semantic_task_ast_math.go": "c38be29ad04110ffa7bde95988b7a234caf51994a3a656b103aa27fcc99c82ad",
+      "internal/cache/semantic_task_ast_math_records.go": "2616794a1ac4cb0b20c2692f6492dd98efc7f68388efad6df772e0246c5b018c",
+      "internal/cache/semantic_task_ast_math_records_test.go": "9f23e74898ca305883721b05bf8efbc050601ab4dd69ba5f24562c3495d0537d",
+      "internal/cache/semantic_task_ast_math_test.go": "978173c0ca91ab61be7af31a28db71c89a02de66e5dde7aa93931e6b9dd82e03",
+      "internal/cache/semantic_task_ast_records_logic.go": "136a7cfa85219f2e04267c48dcc7ab657c73f0bd927a520589c354c93f785747",
+      "internal/cache/semantic_task_ast_records_logic_test.go": "a28cf38a52953a16e796b6e58b196322db46ef76285b65f1cdd5716305ac4ff1",
+      "internal/cache/semantic_task_ast_test.go": "4027e97a61a6d75b5152ed31ff7a4b3deaa16682787e5764880adaaca9e36e1e",
+      "internal/cache/semantic_task_body.go": "5b92e0e686ce9b0063342bfe5a48642538a071e60711b5718ceb8005bdfe47b4",
+      "internal/cache/semantic_task_body_test.go": "643dbb2db7e9c1a0c14a67c808674d2ed81b7f74d6caee3676738a6662ce9485",
+      "internal/cache/semantic_task_lexical.go": "55ca7541c24984a6df943908d8bea0d5b074c53d1beedda7000e589f1b1ba0c5",
+      "internal/cache/semantic_task_lexical_logic.go": "2b0de73c083655b402067aa1f63e95c6baef218bd0087c79a78f4551ce56a12f",
+      "internal/cache/semantic_task_lexical_math.go": "fb89bacbafab450499e5a97582294704ae7daa3497de9b467cfe30b0b3c27fc3",
+      "internal/cache/semantic_task_lexical_math_test.go": "27e02ff1865a7a81057ae32fdb0c8108751ebf810ea78b5913db79b4ad74b06f",
+      "internal/cache/semantic_task_lexical_test.go": "f9d65c9b9f46ef807384fed2a776e429286a7569a38eedb0c19c1a203d1a0ee8",
+      "internal/cache/semantic_task_output.go": "3d1491ed01dbd1b214e03059521d2192a040a5f50dc30090f771b808b5539f68",
+      "internal/cache/semantic_task_output_test.go": "5327306140e5ababb70a074b72b70dad6b27ec04752a96a79a55e4e02c0e7b23",
+      "internal/cache/semantic_task_relation.go": "7833696acc1b07f8542419a71e14f2ec8a5149465fc9e473519265eef7ebd779",
+      "internal/cache/semantic_task_relation_test.go": "f59659c48410f123690587d2f65631ffc18f704a10f274222c8656f23ef9e201",
+      "internal/cache/semantic_task_view.go": "8c7c63e14914ed54fabee15c4d82b0be454c402a54ace21c07984483d59e4abe",
+      "internal/cache/semantic_task_view_test.go": "36c39556ad060fe4b5c9ee5d260f6758c9f5dc8ad9427a62808215530334f3d2",
+      "internal/cache/semantic_test.go": "9cdc3995fc1c5a298993233cc3c2ebdd80b1e4311d57c451b70c265498dc317d",
+      "internal/cache/semantic_text_memo_test.go": "159bceb0da3dbf7b2cba33341129deabb9d221a295dda95e47962ee25da8934d",
+      "internal/cache/semantic_trace.go": "766945d9c1264a364f562c54693cce1c8685111392bb4ef60da0c93a95123b3f",
+      "internal/cache/semantic_types.go": "e1ae360cce42d687b5ee3c2074fa8b8ef1720c26022b80393a270e55509f9c7e",
+      "internal/cache/semantic_vector_admission_test.go": "ff4a18c8facfb8eedf92bfc5176f26cf0be4e41dbb92e6ba103b0be685ab9b2a",
+      "internal/cache/semantic_vector_paging_test.go": "af9ecc691117e3da793326f58aa17dbc00570c504da3da3a90e46df5ed529e7f",
+      "internal/cache/semantic_vector_warm_test.go": "1330f9f2a490144c86f11f97404d16430f87999d9047d78369d982fd9c1ad0b3",
+      "internal/cache/semantic_workflow_admission.go": "20e7310f96df0edf237eaba5c47944bf4367a4cbde6058706d3eb9573ddffa33",
+      "internal/cache/semantic_workflow_admission_test.go": "6c620fcbdceb6b2f3c00bf7a368adacc37a52d91c235c2afe90a3e5c93ad4409",
+      "internal/cache/singleflight.go": "6997e1e1fc53851115791386960808e5e8bb7bd4592ad81483665d8614277bbb",
+      "internal/cache/store_lru.go": "832f4a67032b1af07fcfe8b5ead87ae469909f4c84fc375c2255fc0d05fc2fdf",
+      "internal/cache/store_memory.go": "b3e01a5bab99903afb407613de94213555b5ccef013ef1f4a3d7a8ae90b906f3",
+      "internal/cache/store_redis.go": "562250a304da75891b702ab95fc24eb634004aff96d032f4f6efb8d819b668cf",
+      "internal/cache/store_redis_options_test.go": "b52d3778cd9cfa48cf08ea3cb77f2b2e3c7dafd141547b259a2a37d8d99f5f3b",
+      "internal/cache/sync_budget.go": "da4c689f605be89b03f20a35b3f5df130cc351a9f196b79ccde7b3f18f7da5a0",
+      "internal/cache/tail_opt_test.go": "edc7797e324542ebcca78577b670625fc322164707c33b497aa35fd5247f76c7"
+    },
+    "source_unchanged_during_build": true,
+    "command": [
+      "go",
+      "test",
+      "-c",
+      "-overlay",
+      "workspace/routecache-qwen36-improvements-20261116\\v4-resources\\validation-agent\\overlay.json",
+      "-o",
+      "workspace/routecache-qwen36-improvements-20261116\\v4-resources\\validation-agent\\pool.test.exe",
+      "./internal/cache"
+    ]
+  },
+  "runs": [
+    {
+      "pool": 4,
+      "folder": "20261117-104638-pool-4",
+      "summary": {
+        "completed_including_drain": 1545,
+        "completed_qps_in_window": 24.683333333333334,
+        "concurrency": 64,
+        "drain_seconds": 2.6114109000000028,
+        "duration_seconds": 60,
+        "embedding_http_calls": 1545,
+        "errors": 0,
+        "incomplete_observations": 0,
+        "mix": "alternating embedding_only / embedding_rerank",
+        "model_capacity": 4,
+        "p50_workflow_ms": 2572.2596,
+        "p95_workflow_ms": 2664.1662,
+        "p99_workflow_ms": 2811.2416,
+        "passed": true,
+        "peak_model_slots": 4,
+        "peak_queued_workers": 60,
+        "peak_simulated_rpc_work": 2,
+        "remaining_continuations": 0,
+        "remaining_embedding_slots": 0,
+        "remaining_queue": 0,
+        "remaining_rerank_slots": 0,
+        "remaining_slots": 0,
+        "rerank_http_calls": 773,
+        "scope": "L3 production model HTTP workers and dependency scheduler; synthetic HTTP services; no gateway HTTP, Qdrant search, real model, TTFT or TPOT",
+        "service_http_timeout_ms": 1000,
+        "service_limits_enabled": false,
+        "started": 1545,
+        "successful_in_window": 1481,
+        "synthetic_embedding_ms": 40,
+        "synthetic_rerank_ms": 80,
+        "synthetic_service_parallelism_each": 1,
+        "unique_inputs": true
+      },
+      "groups": {
+        "embedding_only": {
+          "all_terminal": {
+            "n": 772,
+            "mean_ms": 2466.3383284974093,
+            "p50_ms": 2514.3484000000003,
+            "p95_ms": 2552.4328,
+            "p99_ms": 2612.5903
+          },
+          "success_only": {
+            "n": 772,
+            "mean_ms": 2466.3383284974093,
+            "p50_ms": 2514.3484000000003,
+            "p95_ms": 2552.4328,
+            "p99_ms": 2612.5903
+          },
+          "errors": 0
+        },
+        "embedding_rerank": {
+          "all_terminal": {
+            "n": 773,
+            "mean_ms": 2611.252257309185,
+            "p50_ms": 2650.6354,
+            "p95_ms": 2670.3183,
+            "p99_ms": 2852.1635
+          },
+          "success_only": {
+            "n": 773,
+            "mean_ms": 2611.252257309185,
+            "p50_ms": 2650.6354,
+            "p95_ms": 2670.3183,
+            "p99_ms": 2852.1635
+          },
+          "errors": 0
+        }
+      },
+      "phases": {
+        "embedding": {
+          "modes": {
+            "new": 100,
+            "direct": 1445
+          },
+          "statuses": {
+            "completed": 1545
+          },
+          "gate_wait_ns": {
+            "n": 1545,
+            "mean_ms": 2368.0130062783173,
+            "p99_ms": 2570.1156
+          },
+          "work_ns": {
+            "n": 1545,
+            "mean_ms": 108.64744822006473,
+            "p99_ms": 123.6582
+          },
+          "caller_ns": {
+            "n": 1545,
+            "mean_ms": 2476.679543430421,
+            "p99_ms": 2614.9377
+          }
+        },
+        "rerank": {
+          "modes": {
+            "new": 773
+          },
+          "statuses": {
+            "completed": 773
+          },
+          "gate_wait_ns": {
+            "n": 773,
+            "mean_ms": 17.902068564036224,
+            "p99_ms": 40.5344
+          },
+          "work_ns": {
+            "n": 773,
+            "mean_ms": 106.31339715394567,
+            "p99_ms": 240.6545
+          },
+          "caller_ns": {
+            "n": 773,
+            "mean_ms": 124.21813764553687,
+            "p99_ms": 272.315
+          }
+        }
+      },
+      "all_terminal_latency": {
+        "n": 1545,
+        "mean_ms": 2538.842190614887,
+        "p50_ms": 2572.2596,
+        "p95_ms": 2664.1662,
+        "p99_ms": 2811.2416
+      },
+      "error_messages": {},
+      "requests_sha256": "1e36245500125ff0412e30d2c59e8e7ec58cba3244905450f3ce6aae8983ad59",
+      "observed_peak_concurrency": 64,
+      "integrity_verified": true
+    },
+    {
+      "pool": 16,
+      "folder": "20261117-104822-pool-16",
+      "summary": {
+        "completed_including_drain": 1547,
+        "completed_qps_in_window": 24.716666666666665,
+        "concurrency": 64,
+        "drain_seconds": 2.5885067999999976,
+        "duration_seconds": 60,
+        "embedding_http_calls": 1547,
+        "errors": 0,
+        "incomplete_observations": 0,
+        "mix": "alternating embedding_only / embedding_rerank",
+        "model_capacity": 16,
+        "p50_workflow_ms": 2545.3075,
+        "p95_workflow_ms": 2660.838,
+        "p99_workflow_ms": 2667.4793,
+        "passed": true,
+        "peak_model_slots": 16,
+        "peak_queued_workers": 49,
+        "peak_simulated_rpc_work": 2,
+        "remaining_continuations": 0,
+        "remaining_embedding_slots": 0,
+        "remaining_queue": 0,
+        "remaining_rerank_slots": 0,
+        "remaining_slots": 0,
+        "rerank_http_calls": 774,
+        "scope": "L3 production model HTTP workers and dependency scheduler; synthetic HTTP services; no gateway HTTP, Qdrant search, real model, TTFT or TPOT",
+        "service_http_timeout_ms": 1000,
+        "service_limits_enabled": false,
+        "started": 1547,
+        "successful_in_window": 1483,
+        "synthetic_embedding_ms": 40,
+        "synthetic_rerank_ms": 80,
+        "synthetic_service_parallelism_each": 1,
+        "unique_inputs": true
+      },
+      "groups": {
+        "embedding_only": {
+          "all_terminal": {
+            "n": 773,
+            "mean_ms": 2473.8695689521346,
+            "p50_ms": 2520.3846,
+            "p95_ms": 2544.7816,
+            "p99_ms": 2547.9015
+          },
+          "success_only": {
+            "n": 773,
+            "mean_ms": 2473.8695689521346,
+            "p50_ms": 2520.3846,
+            "p95_ms": 2544.7816,
+            "p99_ms": 2547.9015
+          },
+          "errors": 0
+        },
+        "embedding_rerank": {
+          "all_terminal": {
+            "n": 774,
+            "mean_ms": 2595.7543431524546,
+            "p50_ms": 2645.6155,
+            "p95_ms": 2664.0262999999995,
+            "p99_ms": 2668.5406000000003
+          },
+          "success_only": {
+            "n": 774,
+            "mean_ms": 2595.7543431524546,
+            "p50_ms": 2645.6155,
+            "p95_ms": 2664.0262999999995,
+            "p99_ms": 2668.5406000000003
+          },
+          "errors": 0
+        }
+      },
+      "phases": {
+        "embedding": {
+          "modes": {
+            "new": 100,
+            "direct": 1447
+          },
+          "statuses": {
+            "completed": 1547
+          },
+          "gate_wait_ns": {
+            "n": 1547,
+            "mean_ms": 1883.1004520361992,
+            "p99_ms": 1973.1911
+          },
+          "work_ns": {
+            "n": 1547,
+            "mean_ms": 599.0610115707822,
+            "p99_ms": 610.1998
+          },
+          "caller_ns": {
+            "n": 1547,
+            "mean_ms": 2482.1663110536524,
+            "p99_ms": 2551.1211
+          }
+        },
+        "rerank": {
+          "modes": {
+            "new": 774
+          },
+          "statuses": {
+            "completed": 774
+          },
+          "gate_wait_ns": {
+            "n": 774,
+            "mean_ms": 15.983267312661498,
+            "p99_ms": 40.8279
+          },
+          "work_ns": {
+            "n": 774,
+            "mean_ms": 89.30947377260982,
+            "p99_ms": 160.0249
+          },
+          "caller_ns": {
+            "n": 774,
+            "mean_ms": 105.29722338501293,
+            "p99_ms": 196.6169
+          }
+        }
+      },
+      "all_terminal_latency": {
+        "n": 1547,
+        "mean_ms": 2534.851349967679,
+        "p50_ms": 2545.3075,
+        "p95_ms": 2660.838,
+        "p99_ms": 2667.4793
+      },
+      "error_messages": {},
+      "requests_sha256": "a496b9ad38eb44c1f3079514be9f6eaee52eb460c6d8ed209d182850e47fcdb6",
+      "observed_peak_concurrency": 64,
+      "integrity_verified": true
+    }
+  ],
+  "delta_16_vs_4": {
+    "successful_window_qps_change_pct": 0.13504388926399713,
+    "success_only_p99_change_pct": -5.113836534006888,
+    "new_errors": 0
+  },
+  "formal_performance_acceptance": false,
+  "review": {
+    "capacity_enforced": "shared buffered channel remains hard 16; service limits0 do not create separate pools",
+    "fairness": "pool-sized continuation burst increases from4 to16; embedding progresses after16 queued continuations, so time fairness is not preserved",
+    "speculation": "optional rerank admission may use half the shared pool; expanding4to16 also changes its allowance2to8; this harness does not exercise speculation",
+    "cancellation": "cap16 parent cancel and quiesce tests preserve16 unrelated owners; remaining queue/counters zero",
+    "timeout": "both arms use1000ms HTTP timeout matching old real configuration; request overall watchdog12s and test100s unchanged",
+    "resource_interpretation": "same model services each parallel1; pool expansion only admits more HTTP work and cannot manufacture service throughput"
+  },
+  "limits": "single60-second windows in fixed4-then16 order; synthetic sleeps not CPU model execution; module latency is not gateway TTFT/TPOT; do not infer real-machine safety or improvement",
+  "post_run_cache_source_unchanged": true,
+  "post_run_changed_files": []
+}

@@ -1,0 +1,113 @@
+DOWNLOAD {
+  "repository": "GotoAI-Inc/Qwen3.6-27B-W4A16",
+  "revision": "60e136a88dd52cb1a47958d91e5f4ae3624def24",
+  "directory": "local-input/qwen36-27b-int4",
+  "status": "DOWNLOADING",
+  "started_unix": 1794839589.779582,
+  "expected_bytes": 19440937331,
+  "completed_ranges": 1039,
+  "downloaded_bytes": 17184617136,
+  "verified_files": [],
+  "total_ranges": 1179,
+  "updated_unix": 1794839601.2712786,
+  "parallel_workers": 128
+}
+SETUP {
+  "stage": "WAITING_VERIFIED_MODEL",
+  "updated_unix": 1794837878.6349607,
+  "model": "qwen3.6-27b-int4"
+}
+RECENT_LOG RANGES 800 1179 GiB 12.344
+RANGES 832 1179 GiB 12.833
+RANGES 864 1179 GiB 13.333
+RANGES 896 1179 GiB 13.821
+RANGES 928 1179 GiB 14.321
+RANGES 960 1179 GiB 14.81
+RANGES 992 1179 GiB 15.283
+RANGES 1024 1179 GiB 15.77
+CONFIG_SUMMARY {"server": {"listen": "127.0.0.1:18093"}, "model_names": ["test-l3-isolated", "qwen3.5-27b-fp8"], "routing_strategy": null, "latency_aware": null, "cache_l3_enabled": true}
+GATEWAY 5659 local-input/gateway cwd local-input/l3-enabled-20261116 stdout local-input/gateway.log
+CAMPAIGN_RUNTIME def runtime():
+    original = json.loads(ORIGINAL_CONFIG.read_text())
+    env = os.environ.copy()
+    found = False
+    for p in pathlib.Path("/proc").iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            if (p / "comm").read_text().strip() != "gateway":
+                continue
+            if str(ORIGINAL_CONFIG).encode() not in (p / "cmdline").read_bytes():
+                continue
+            prior = dict(x.split("=", 1) for x in (p / "environ").read_bytes().decode().split("\0") if "=" in x)
+            env.update(prior)
+            found = True
+            break
+        except OSError:
+            pass
+    if not found:
+        raise RuntimeError("Original gateway credential environment unavailable")
+    key = expand(original["auth"]["api_keys"][0], env)
+    env.update(GOMAXPROCS="4", PYTHONDONTWRITEBYTECODE="1", TOKENIZERS_PARALLELISM="false", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", Q36_BENCH_KEY=key, TMPDIR="local-input/routecache-tmp")
+    return original, env, key
+
+
+def engine_metrics():
+    data = {}
+    for port in range(19001, 19005):
+        _, raw = request("http://127.0.0.1:" + str(port) + "/metrics", timeout=5)
+        data[str(port)] = raw.decode()
+    return data
+
+
+def drained(timeout=200):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        snapshots = engine_metrics()
+        active = 0
+        for text in snapshots.values():
+            for line in text.splitlines():
+                if any(line.startswith(n + "{") or line.startswith(n + " ") for n in ["vllm:num_requests_running", "vllm:num_requests_waiting"]):
+                    active += float(line.split()[-1])
+        if active == 0:
+            return snapshots
+        time.sleep(2)
+    raise TimeoutError("Four backends did not drain")
+
+
+def reset_prefix():
+    for port in range(19001, 19005):
+        request("http://127.0.0.1:" + str(port) + "/reset_prefix_cache", {}, method="POST", timeout=20)
+
+
+def verify_engines():
+    engines = json.loads((ROOT / "engines.json").read_text())
+    if len(engines) != 4:
+        raise RuntimeError("Exactly four replicas required")
+    for row in engines:
+        p = pathlib.Path("/proc") / str(row["pid"])
+        stat = (p / "stat").read_text().split(") ", 1)[1].split()
+        if stat[0] == "Z" or stat[19] != row["start_ticks"]:
+            raise RuntimeError("Engine process identity changed")
+        request("http://127.0.0.1:" + str(row["port"]) + "/health")
+    if hashlib.sha256(GATEWAY.read_bytes()).hexdigest() != EXPECTED_GATEWAY:
+        raise RuntimeError("Gateway binary changed during comparison")
+    return engines
+
+
+CAMPAIGN_LAUNCH import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+root = pathlib.Path("local-input/qwen36-int4-c32-c1024-20261116")
+mode = sys.argv[1] if len(sys.argv) > 1 else "main"
+args = ["local-input/python", "-u", str(root / "campaign.py")]
+if mode == "smoke":
+    args.append("smoke")
+proc = subprocess.Popen(args, cwd=root, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, stdout=(root / ("smoke.log" if mode == "smoke" else "campaign.log")).open("ab"), stderr=subprocess.STDOUT, start_new_session=True)
+row = {"pid": proc.pid, "mode": mode, "argv": args, "started_unix": time.time(), "start_ticks": pathlib.Path("/proc", str(proc.pid), "stat").read_text().split(") ", 1)[1].split()[19]}
+(root / (mode + "-process.json")).write_text(json.dumps(row, indent=2))
+print(json.dumps(row), flush=True)

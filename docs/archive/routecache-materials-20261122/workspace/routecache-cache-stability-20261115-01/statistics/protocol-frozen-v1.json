@@ -1,0 +1,151 @@
+{
+  "schema": "cache-stability-statistics-v1",
+  "frozen_at": "2026-11-15T12:57:20.407911+08:00",
+  "scope": "Same frozen binary A/B cache toggle only; fixed Mock performance stability, not new routing/prefill changes or real-model qualification",
+  "candidate_sha256": "f1b33051abfc803544414f19569c7169795e216a9184540adf4949006f4aaaf2",
+  "design": {
+    "concurrency": [
+      32,
+      128
+    ],
+    "scenarios": [
+      "ISO",
+      "FULL"
+    ],
+    "scenario_definitions": {
+      "ISO": "RR; all non-cache optional modules off; cache subtree identical to FULL",
+      "FULL": "other main modules fixed on, weighted_cost fixed"
+    },
+    "arms": {
+      "A": "cache.enabled=false;cache.l3.enabled=false",
+      "B": "cache.enabled=true;cache.l3.enabled=true"
+    },
+    "l3_frozen": {
+      "execution_core": "staged",
+      "overlap_upstream": true,
+      "sync_budget_ms": 100,
+      "max_concurrent_queries": 4,
+      "stage1_enabled": true,
+      "score": 0.92,
+      "margin": 0.08
+    },
+    "blocks": [
+      "ABBA",
+      "BAAB"
+    ],
+    "pairs_per_cell": 4,
+    "windows_per_arm_per_cell": 4,
+    "total_windows": 32,
+    "dispatch_seconds": 60,
+    "pairing": "Adjacent windows 1/2 and 3/4 within each block, retaining actual A/B arm; ABBA_P1,ABBA_P2,BAAB_P1,BAAB_P2"
+  },
+  "metrics": {
+    "ttft_p99": {
+      "direction": "lower",
+      "role": "core",
+      "unit": "ms"
+    },
+    "ttft_p95": {
+      "direction": "lower",
+      "role": "diagnostic_guardrail",
+      "unit": "ms"
+    },
+    "ttft_p55": {
+      "direction": "lower",
+      "role": "diagnostic_guardrail",
+      "unit": "ms"
+    },
+    "tpot_all": {
+      "direction": "lower",
+      "role": "core",
+      "unit": "ms per Mock work unit; cached replay zero values retained"
+    },
+    "tpot_origin": {
+      "direction": "lower",
+      "role": "diagnostic_guardrail",
+      "unit": "ms per Mock work unit; successful origin requests only"
+    },
+    "rps": {
+      "direction": "higher",
+      "role": "core",
+      "unit": "native requests/s"
+    }
+  },
+  "paired_statistics": {
+    "analysis_unit": "one independent complete 60-second window; four adjacent A/B window pairs per cell",
+    "gain_percent": "lower:100*(A-B)/A; higher:100*(B-A)/A",
+    "interval": "two-sided Student t 95% interval of 4 paired percent gains, df=3, t critical=3.182446305284263",
+    "interval_assumption": "paired window gains approximately iid normal; n=4 is small and assumption cannot be established",
+    "small_n": true,
+    "not_permitted": [
+      "request-level bootstrap for inference",
+      "pooling four cells as independent cache-only effects",
+      "averaging quantiles and calling the result pooled",
+      "comparing to an older binary or old slow L3 run"
+    ],
+    "metric_status": {
+      "STABLE_GAIN": "all four paired gains >0 and t95 lower bound >0",
+      "REGRESSION": "t95 upper bound <0",
+      "NOT_DEMONSTRATED": "all other outcomes, including intervals spanning zero"
+    },
+    "block_analysis": "Report arithmetic mean of window metrics per block/arm, label means of window quantiles explicitly; report A baseline first/last and block-to-block drift without arbitrary percent gates",
+    "native_sensitivity_guard": "Primary decision remains pre-frozen raw-wire NR. Native TTFT P99/P95 are separate per-window paired sensitivity: opposite gain direction or demonstrated gain/regression only in one basis downgrades an otherwise supported TTFT performance conclusion to NOT_DEMONSTRATED; native P55 missing remains unavailable."
+  },
+  "pooling": {
+    "primary_quantile": "nearest-rank: sorted[ceil(N*q)-1] from all successful raw_ttft_ms (raw wire) samples in a cell+arm; recompute each window and cross-check windows.json",
+    "quantile_sensitivity": "linear interpolation at (N-1)*q, separately labelled",
+    "tpot": "arithmetic mean of all per-request values; origin-only separate, no missing->zero substitution",
+    "native_rps": "sum(native_request_count)/sum(native_request_count/native_request_rps)",
+    "success_rps": "sum(success_request_count)/the same summed native elapsed seconds",
+    "causal_limit": "Pooled descriptive metrics do not replace four-window paired uncertainty",
+    "native_separate": "native_ttft_p99/p95/p55 from native exports, if present; native per-request ttft_ms NR descriptive pool is separate from raw wire primary and native aggregate exports; never mix these gains"
+  },
+  "validity_gate": {
+    "receipt": "statistics-ready.json status=COMPLETE,groups=32,closed=true,all_audits_pass=true; final receipt only",
+    "required_zero": [
+      "errors",
+      "new_reuse",
+      "payload_mismatch",
+      "origin_mock_echo_mismatch"
+    ],
+    "required_input": "32 windows, 4 A and 4 B in each cell; full ABBA/BAAB order; native count equals audited request rows; finite raw metrics; frozen source/bin/input/config identities verified by final auditor",
+    "no_silent_exclusion": "Any failed request, missing timing, missing terminal coverage, or config/source mismatch must remain visible and block unsupported claims",
+    "candidate_key": "statistics-ready.candidate_binary_sha256 must equal frozen candidate; verify manifest/windows/summary and each request digest against final receipt"
+  },
+  "reuse_and_cost": {
+    "layers": [
+      "L1",
+      "L2",
+      "L3",
+      "UNKNOWN"
+    ],
+    "denominators": [
+      "all successful requests",
+      "REPEAT successful requests",
+      "NEW successful requests"
+    ],
+    "evidence_classes": [
+      "HIT with observed upstream Do=0: no upstream dispatch",
+      "HIT with observed Do>=1 and matched actual canceled Mock terminal with output units <128: avoids complete Mock output, while retaining observed queue/prefill/decode work",
+      "HIT with missing dispatch/terminal evidence: UNKNOWN upstream avoidance"
+    ],
+    "zero_hit_rule": "No observed HIT means no cache reuse evidence even if metric differences are positive",
+    "zero_output_rule": "output units=0 is not zero cost; retain measured queue/prefill and unknown remote/GPU cost",
+    "extra_origin": "Report absolute and per-1000 completed-request Do counts/rates and Mock work coverage, never infer remote release or FLOPs from local Close"
+  },
+  "decisions": {
+    "performance_status": "REGRESSION if any core metric has a clearly negative interval; PASS_MOCK_PERFORMANCE_STABILITY only if all three core metrics show STABLE_GAIN, diagnostic guardrails show no clearly negative interval, validity passes, and reuse/avoidance evidence exists; P99_ONLY_SUPPORTED if only P99 is stable and no core regression; otherwise NOT_DEMONSTRATED",
+    "global_status": "All four cells must PASS_MOCK_PERFORMANCE_STABILITY to support fixed-Mock cache performance stability. Semantic quality and real business correctness remain separate UNKNOWN.",
+    "semantic_quality": "REPEAT semantic answer correctness/wrong_reuse remain UNKNOWN unless a separately verified ground-truth oracle exists; no real-model correctness or real-GPU claim",
+    "scope_label": "PASS_MOCK_PERFORMANCE_STABILITY is only frozen Mock performance repetition. No true semantic quality PASS, production/general cache claim, formal qualification, or real GPU claim."
+  },
+  "limitations": [
+    "Four window pairs are a small sample, not a long-term production guarantee.",
+    "Multiple metrics/cells are exploratory; intervals are individual 95% intervals, not simultaneous family-wise guarantees.",
+    "Fixed-concurrency closed-loop consumes different prefix lengths; preserve NEW/REPEAT/HIT/MISS cohort counts and baseline drift.",
+    "A posthoc common-prefix comparison is sensitivity only and cannot replace the primary window analysis.",
+    "Mock work units are not real tokenizer tokens; canceled Mock output avoidance is not a GPU FLOPs or financial estimate."
+  ],
+  "execution": "Prepare protocol and scripts before runner completes. Do not read growing logs or raw rows. Run analyze_stability.py only after root notifies completion and final statistics-ready receipt exists.",
+  "schema_alignment": "Before any result inspection, runner clarified raw_ttft_ms is the primary raw wire TTFT; ttft_ms is older native per-request basis. Do fields are do_calls/do_calls_observed; mock_terminal_status records actual terminal."
+}

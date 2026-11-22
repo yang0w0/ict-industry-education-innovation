@@ -1,0 +1,50 @@
+{
+  "group": "m10-quota-integrity",
+  "toolchain": "go version go1.27.4 windows/amd64",
+  "command": [
+    "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+    "test",
+    "-v",
+    "-overlay",
+    "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\m10-quota-integrity\\overlay.json",
+    "./internal/ratelimit",
+    "-run",
+    "^(?:TestRejectedTenantDoesNotSpendGlobalQPS|TestConcurrencyRejectionDoesNotSpendTenantQPS|TestReleaseUnknownTenantDoesNotFreeGlobalCapacity|TestGlobalOnlyLimitRetainsInflightTenantDuringPurge)$",
+    "-count=1"
+  ],
+  "cwd": "workspace/routecache-final-engineering-20261106",
+  "environment": {
+    "GOCACHE": "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\gocache",
+    "GOTMPDIR": "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\tmp",
+    "GOTOOLCHAIN": "local",
+    "GOENV": "off"
+  },
+  "exit_code": 1,
+  "duration_seconds": 1.289,
+  "expected_failing_tests": [
+    "TestRejectedTenantDoesNotSpendGlobalQPS",
+    "TestConcurrencyRejectionDoesNotSpendTenantQPS",
+    "TestReleaseUnknownTenantDoesNotFreeGlobalCapacity",
+    "TestGlobalOnlyLimitRetainsInflightTenantDuringPurge"
+  ],
+  "observed_failing_tests": [
+    "TestRejectedTenantDoesNotSpendGlobalQPS",
+    "TestConcurrencyRejectionDoesNotSpendTenantQPS",
+    "TestReleaseUnknownTenantDoesNotFreeGlobalCapacity",
+    "TestGlobalOnlyLimitRetainsInflightTenantDuringPurge"
+  ],
+  "missing_assertion_messages": [],
+  "original_defect_assertion_failure_verified": true,
+  "originals": [
+    {
+      "path": "internal/ratelimit/limiter.go",
+      "snapshot_sha256": "db25922e36d6547dc0f18ece6b578d637ef72d20f4d1959fa80a383ad155d9e6"
+    }
+  ],
+  "test_file": "internal/ratelimit/quota_integrity_test.go",
+  "test_sha256_before": "e086f36454a984fd7619f7f50eca4a5af8e66e21fb687549b86282d687edb501",
+  "test_sha256_after": "e086f36454a984fd7619f7f50eca4a5af8e66e21fb687549b86282d687edb501",
+  "stdout_sha256": "492ec14ae4d04505b2def91c1e3c12b978453b020951694c862bc7dddf615f07",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "scope": "Snapshot originals overlaid on frozen working tree; only named regression tests executed. No working source modified."
+}

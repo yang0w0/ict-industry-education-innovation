@@ -1,0 +1,47 @@
+--- v02/internal/registry/capacity_observer.go
++++ v03/internal/registry/capacity_observer.go
+@@ -145,8 +145,28 @@
+ 	Valid bool `json:"valid"`
+ 	Unknown string `json:"unknown,omitempty"`
+ }
+
++// CapacityDoEntry belongs to exactly one prepared adapter entry/trace. Repeated
++// notification is idempotent; a separate real Do must prepare a separate entry.
++type CapacityDoEntry struct {
++	once sync.Once
++	admission *CapacityAdmission
++	result CapacityDoSnapshot
++}
++
++func (a *CapacityAdmission) PrepareDoEntry() *CapacityDoEntry {
++	if a == nil { return nil }
++	return &CapacityDoEntry{admission: a}
++}
++
++func (entry *CapacityDoEntry) StartDo() *CapacityDoSnapshot {
++	if entry == nil { return nil }
++	entry.once.Do(func() { entry.result = *entry.admission.startDo() })
++	result := entry.result
++	return &result
++}
++
+ func (v InstanceView) PrepareCapacityAdmission() *CapacityAdmission {
+ 	if v.capacityLedger == nil || v.Capacity == nil { return nil }
+ 	return &CapacityAdmission{ledger: v.capacityLedger, observation: *v.Capacity}
+ }
+@@ -177,12 +197,11 @@
+ 	}
+ 	return out
+ }
+
+-// StartDo counts actual adapter callback entry, including errors/cancellation.
+-// A second invocation of the same choice counts again but is not a unique join.
+-func (a *CapacityAdmission) StartDo() *CapacityDoSnapshot {
+-	if a == nil { return nil }
++// startDo counts a new actual-entry identity, including errors/cancellation.
++// Only CapacityDoEntry.StartDo can call it, once per independent prepared trace.
++func (a *CapacityAdmission) startDo() *CapacityDoSnapshot {
+ 	a.mu.Lock()
+ 	defer a.mu.Unlock()
+ 	l := a.ledger
+ 	l.mu.Lock()

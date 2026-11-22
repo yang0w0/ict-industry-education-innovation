@@ -1,0 +1,13 @@
+--- 001-failed-generated-runner
++++ 002-repaired-generated-runner
+@@ -156,8 +156,8 @@
+                         cpu = child.cpu_times()
+                         roles = {record['pid']: record['name'] for record in stack.processes}
+                         for owned in stack.processes:
+-                            for child in owned.get('children',[]):
+-                                roles[child['pid']]=owned['name']+'_owned_child'
++                            for owned_descendant in owned.get('children',[]):
++                                roles[owned_descendant['pid']]=owned['name']+'_owned_child'
+                         sample['processes'].append({'pid': pid, 'rss': child.memory_info().rss,
+                             'cpu_seconds': cpu.user + cpu.system, 'create_time': child.create_time(),
+                             'ownership': _OWNERSHIP(stack,proc.pid,native_created,children,pid,child.create_time(),os.getpid(),controller_created),

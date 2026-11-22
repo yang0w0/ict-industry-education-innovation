@@ -1,0 +1,49 @@
+--- 891/internal/api/server.go
++++ reviewed-draft/internal/api/server.go
+@@ -528,8 +528,13 @@
+ 	if s.phaseStats != nil {
+ 		fields[phaseTimelineField] = newPhaseTimeline(start)
+ 		fields[scalarObservationField] = &scalarObservation{origin: start}
+ 		fields["handler_enter_unix_ns"] = start.UnixNano()
++	}
++	if s.reg.CapacityObserverEnabled() {
++		observation := scalarObservationOf(fields)
++		if observation == nil { observation = &scalarObservation{origin: start}; fields[scalarObservationField] = observation }
++		observation.capacityEnabled = true
+ 	}
+
+ 	if r.Method != http.MethodPost {
+ 		fields["status"] = http.StatusMethodNotAllowed
+@@ -1365,9 +1370,11 @@
+ 		}
+ 		phases := phaseTimelineOf(fields)
+ 		attemptDispatchAt := time.Time{}
+ 		var connWait *backend.ConnWait
+-		sendCtx, recordAttempt := scalarObservationOf(fields).prepareAttempt(sendCtx)
++		var capacityChoice *registry.CapacityAdmission
++		if decision != nil { capacityChoice = decision.Capacity }
++		sendCtx, recordAttempt := scalarObservationOf(fields).prepareAttempt(sendCtx, capacityChoice)
+ 		if s.missTail != nil || s.phaseStats != nil {
+ 			connWait = &backend.ConnWait{}
+ 			sendCtx = backend.WithConnWait(sendCtx, connWait)
+ 		}
+@@ -4809,8 +4816,9 @@
+ func (s *Server) recordDecisionEvidence(fields map[string]any, dec *routing.Decision, selected string) {
+ 	if dec == nil || selected == "" || dec.DecidedAt.IsZero() {
+ 		return
+ 	}
++	scalarObservationOf(fields).capacityChoice(dec.Capacity)
+ 	if dec.DecodeGuard != nil {
+ 		fields["decode_guard_decision"] = dec.DecodeGuard
+ 	}
+ 	// Preserve the selected backend's decision-time prediction for completion
+@@ -4894,8 +4902,9 @@
+ 			"prediction_guard_capacity_valid":             c.PredictionGuardCapacityValid,
+ 			"prediction_guard_mode":                       c.PredictionGuardMode,
+ 			"prediction_guard_reason":                     c.PredictionGuardReason,
+ 		})
++		if c.Capacity != nil { scores[len(scores)-1]["capacity_observation"] = *c.Capacity }
+ 		for _, in := range c.DecisionInputs {
+ 			ageMS := any(nil)
+ 			var sampleAt any
+ 			if !in.SourceSampleAt.IsZero() {

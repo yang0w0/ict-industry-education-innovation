@@ -1,0 +1,32 @@
+{
+  "utc": "2026-10-31T03:06:35.8684930Z",
+  "failed_group": "validation/go-green",
+  "raw_log_sha256": "a51963514b4a18c1f6a51a8e2ece46e0cd4abc548b1783c4653cc3efc948e254",
+  "top_level_total": 28,
+  "top_level_pass": 27,
+  "top_level_fail": [
+    "TestSemanticProfileIdentityLegacyCoexistenceAndFences"
+  ],
+  "classification": "A new test had an incorrect Stage1 TTL-filtering expectation; test failed permanently, not promoted to pass",
+  "source_evidence": [
+    "semantic_stage1.go indexedEntry/add stores ID, fence, slots, keys, question and Evidence, not expiration",
+    "semantic_stage1.go load iterates add without TTL filtering",
+    "semantic.go qdrant search still rejects expired after decode and before local fence/answer publication",
+    "semantic_cache_vectors.go add refuses expired metadata"
+  ],
+  "observed_before_failed_assertion": "Search returned2 compatible live points, FenceRejected8 and ExpiredRejected1; Stage1 then returned exactly same-fence legacy,v2,expired IDs",
+  "not_executed_after_fatal": [
+    "old group vector cache assertion below the failed Stage1 assertion"
+  ],
+  "new_assertion": "Stage1 must retain exactly3 IDs legacy,v2,same-fence expired; all wrong scopes/missingExtra excluded. SearchWithin must return only2 live points and retain FenceRejected8/ExpiredRejected1. Vector prediction must accept live2 IDs and reject each wrong/expired pair.",
+  "changed_files": [
+    "internal/cache/semantic_profile_identity_v2_test.go"
+  ],
+  "production_changed": false,
+  "contract_changed": false,
+  "original_red_changed": false,
+  "selection_changed": false,
+  "new_manifest": "a/source-freeze-v2.json",
+  "new_manifest_sha256": "36cc1323fb6a3bac90bca921fcc5fc8f3940e7010a85ce42b6c08cc09d9b8f72",
+  "new_group_pending": "validation/go-green2; A has not run Go"
+}

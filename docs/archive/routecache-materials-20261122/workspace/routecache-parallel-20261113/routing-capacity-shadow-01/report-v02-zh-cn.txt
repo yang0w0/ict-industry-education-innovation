@@ -1,0 +1,47 @@
+容量影子离线报告：现有日志完成部分及严格缺失边界
+范围仅旧C500两臂和旧WC08两臂。所有源码/配置/评分/服务不改，0Go/gofmt/build/test/fixture/服务/新采集。891仅静态字段挂点证据，旧a78/909d运行不是891动态证明。
+
+一、覆盖与逐行交付
+共6298个profiled请求，各有1次真实Do和1条同ID同后端Mock阶段记录，重试/多attempt为0，未Do为0；6298实际派发行、25192候选行，18894未选候选的潜在队列一律UNKNOWN。行键loggedDo0是本次离线索引，不冒充运行时attempt_seq。所有同ID队列阶段完成参照均有明确source/witness，生成取消和首正文缺失仍分开。取消/回放胜出仍保留实际Do。
+每臂实际派发 / 完成可见回源 / 回放胜出部分取消 / 有队列快照 / 有可评分队列参照：
+C500 06-R1: 1687 / 1102 / 585 / 0 / 1687
+C500 07-R1: 1689 / 1103 / 586 / 0 / 1689
+WC08 02-G-WC08: 1317 / 861 / 456 / 1317 / 1317
+WC08 03-G-WC08: 1605 / 1049 / 556 / 1605 / 1605
+
+results-v01先保守排除全部取消零参照，原文件保留。v02按同ID prefill_end>0且queue_end=prefill_start验证队列阶段已完成，并核原封存Mock与891的queue/prefill控制流字节相同；这些取消零值因独立阶段证据可评价已发生的queue=0，并非由“取消”推断。缺阶段完成证据仍UNKNOWN。首正文若未发出或未有实际同后端记录则UNKNOWN；Mock-relative发射阶段与网关可见/客户端TTFT分别标记，不相减冒充纯网关停留。
+
+二、旧741差距只用旧C500，不混native06
+旧C500两臂3376请求，2205可见MISS=731慢+1474快，1171回放胜出均仍有真实Do。731慢MISS=570NEW+161REPEAT，全部实际queue=0，prefill最低260.005ms，均超过当批同期B阈值258.3390486ms；这是慢节点固有首字路径，不能归为慢节点排队。
+同期1474快MISS按实际选中本地projected负载：整体min1/max10/p50=9/p95=10/p99=10；不是此前731慢派发时未选快节点的max11，两个对象不可替换。
+逐臂快MISS负载和首正文：
+06-R1 n=734: projected mean=8.927793,p50=9.0,p95=10.0,max=10; nativeTTFT mean=206.332634ms,p99=240.884749ms; Mock首正文 mean=203.979020ms,p99=209.944530ms; actual queue全部0。
+07-R1 n=740: projected mean=9.014865,p50=9.0,p95=10.0,max=10; nativeTTFT mean=205.912651ms,p99=230.361850ms; Mock首正文 mean=203.761136ms,p99=211.051870ms; actual queue全部0。
+旧C500为lean日志：3376次都没有完整队列值/有效位/年龄和候选score，不能拿queue_pressure_at_decision=0或FitSamples=0当实际队列/TTFT。选中/未选本地projected可读，但远端真实剩余容量UNKNOWN。
+native06的33个语义超时及60慢尾仅在参考索引标注，不混入本批3376/741/731/1474或WC08分母。
+
+三、WC08队列读零风险与假阳性/假阴性
+这里定义一个诊断指示位：有效的派发前已发布QueueDepth>0。与该次实际派发到相同后端的queue_wall>0比较，称TP/FP/FN/TN；不把它宣称为已校准生产预测器。采样时队列为0而到达后排队并不证明原scrape错误，只说明陈旧值不能保证到达时无队列。
+快节点、可见完整MISS、queue有效=0、age 2000<=x<3000ms：
+02-G-WC08: actual queue>0 88/161=54.658385%。这是条件风险，非FN/(全部实际排队)的漏报率，不是所有Do/所有候选分母。
+03-G-WC08: actual queue>0 3/289=1.038062%。这是条件风险，非FN/(全部实际排队)的漏报率，不是所有Do/所有候选分母。
+全臂快节点可见回源的混淆矩阵，按各自实际参照分母：
+02-G-WC08 fast n=593: TP=11,FP=44,FN=182,TN=356,unknown=0; queue0条件风险=182/538。
+02-G-WC08 slow n=268: TP=0,FP=0,FN=2,TN=266,unknown=0; queue0条件风险=2/268。
+03-G-WC08 fast n=855: TP=0,FP=0,FN=5,TN=850,unknown=0; queue0条件风险=5/855。
+03-G-WC08 slow n=194: TP=0,FP=0,FN=0,TN=194,unknown=0; queue0条件风险=0/194。
+快节点02的FN182/实际排队193=94.3005%，FP44/实际不排队400=11%；03的FN5/5=100%，FP0/850=0。它们不是88/161、3/289，不能串分母。慢节点与取消参照另表完整保留；取消零值只有独立队列阶段完成证据才能入分母，未证者保持UNKNOWN。
+
+四、冷启动、样本年龄与最小缺失
+AGE-STRATA按0–1/1–2/2–3/3s+及UNKNOWN分层；COLD-STRATA按各臂全部决策min时间锚的0–2/2–5/5–15/15s+窗口和所选TTFT有效/回退/UNKNOWN分层。窗口早不自动等于TTFT无样本；C500无该字段就留UNKNOWN，不能以FitSamples=0补成冷启动。
+仅使用在派发前已有的decisionInputs/guard局部快照；实际queue、firstcontent、cancel、cache/NEW/REPEAT均为事后评价列，不进入任何shadow输入。没有用未来峰值、未选后端结果、请求结束排序或当前新registry代际回填。
+需要的scrape_seq、scrape generation、同代累计准入在scrape和Do处计数、实际attempt_seq、跨请求单调时钟原点均缺。6298次纠正到达队列预测全部UNKNOWN；不能从已知真实Do总数生成当时可用的同代累计准入账本。详细最小信息及来源见MISSING-MINIMUM-v02.json、SOURCE-891-v02.json。
+
+五、891字段与申请边界
+891实有代际、QueueDepth/Val、BackendRunning/Val、MetricsScrapedAt、M7本地live+reserved与guard projected=live+reserved+1、age_at_decision和actualDo callback挂点均逐源行引用。MetricsScrapedAt是Registry接收至少一个有效field时的发布时间，不是远端采样序号或每字段独立generation。guard.sequence是选点诊断顺序，不是actualDo累计准入。
+现有日志能完成的已完成，不需重跑负载证明88/161等事实。确需新采集的是无法重建的累计准入/采样绑定及观察开销；COLLECTION-REQUEST-NOT-RUN-v02.json给OFF/ON/ON/OFF、C32/60秒、相同私有初始库、同891-derived构建与开销口径，但目前观察开关/实现和冻结命令不存在，ready=false，不伪造可直接运行的CLI/票。先独立实现/审查/封存最小标量观察后才能形成实际执行请求；本任务不做这些实现。申请方案是可填写/冻结的执行协议，当前不能称可直接执行或已获票，缺实现/选项/runner证据不得硬编CLI。
+后续开/关只测observer开销与字段覆盖，不改R0/评分、不证明容量算法或40%全量目标。未选节点的潜在排队仍UNKNOWN；任何新候选/全量目标由协调员独立裁定。
+
+六、复算
+& 'workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\venv\Scripts\python.exe' -B 'workspace/routecache-parallel-20261113\routing-capacity-shadow-01\analyze_v02.py' --out 'workspace/routecache-parallel-20261113\routing-capacity-shadow-01\review-new-01'
+out必须为本目录内尚不存在的新目录。actual-dispatches.csv/jsonl逐Do，candidate-snapshots.csv/jsonl逐候选，ARM-COVERAGE/COVERAGE-CONFUSION/AGE-STRATA/COLD-STRATA含完整分母。INPUTS-SHA256记录24项原始/原生输入；source挂点独立封存。本分析没有新服务或测试执行。

@@ -1,0 +1,225 @@
+{
+  "schema": "FINAL888_CONTROLLER_REVIEW_PLAN_V1",
+  "status": "REVIEW_ONLY_NOT_ADMITTED",
+  "phases": [
+    {
+      "phase_id": "diag01",
+      "role": "DIAG",
+      "binding": "bindings/diag01.json",
+      "independent_fresh_state": true,
+      "legacy_reference_fee_seconds": 650,
+      "current_authorized_fee_seconds": null,
+      "concurrency": null,
+      "issue_seconds": null,
+      "retry": false
+    },
+    {
+      "phase_id": "c32-p1-d",
+      "role": "D",
+      "binding": "bindings/c32-p1-d.json",
+      "independent_fresh_state": true,
+      "legacy_reference_fee_seconds": 1315,
+      "current_authorized_fee_seconds": null,
+      "concurrency": 32,
+      "issue_seconds": 600,
+      "retry": false
+    },
+    {
+      "phase_id": "c32-p1-g",
+      "role": "G",
+      "binding": "bindings/c32-p1-g.json",
+      "independent_fresh_state": true,
+      "legacy_reference_fee_seconds": 1315,
+      "current_authorized_fee_seconds": null,
+      "concurrency": 32,
+      "issue_seconds": 600,
+      "retry": false
+    },
+    {
+      "phase_id": "c32-p2-g",
+      "role": "G",
+      "binding": "bindings/c32-p2-g.json",
+      "independent_fresh_state": true,
+      "legacy_reference_fee_seconds": 1315,
+      "current_authorized_fee_seconds": null,
+      "concurrency": 32,
+      "issue_seconds": 600,
+      "retry": false
+    },
+    {
+      "phase_id": "c32-p2-d",
+      "role": "D",
+      "binding": "bindings/c32-p2-d.json",
+      "independent_fresh_state": true,
+      "legacy_reference_fee_seconds": 1315,
+      "current_authorized_fee_seconds": null,
+      "concurrency": 32,
+      "issue_seconds": 600,
+      "retry": false
+    },
+    {
+      "phase_id": "c32-p3-d",
+      "role": "D",
+      "binding": "bindings/c32-p3-d.json",
+      "independent_fresh_state": true,
+      "legacy_reference_fee_seconds": 1315,
+      "current_authorized_fee_seconds": null,
+      "concurrency": 32,
+      "issue_seconds": 600,
+      "retry": false
+    },
+    {
+      "phase_id": "c32-p3-g",
+      "role": "G",
+      "binding": "bindings/c32-p3-g.json",
+      "independent_fresh_state": true,
+      "legacy_reference_fee_seconds": 1315,
+      "current_authorized_fee_seconds": null,
+      "concurrency": 32,
+      "issue_seconds": 600,
+      "retry": false
+    },
+    {
+      "phase_id": "c64-d",
+      "role": "D",
+      "binding": "bindings/c64-d.json",
+      "independent_fresh_state": true,
+      "legacy_reference_fee_seconds": 515,
+      "current_authorized_fee_seconds": null,
+      "concurrency": 64,
+      "issue_seconds": 60,
+      "retry": false
+    },
+    {
+      "phase_id": "c64-g",
+      "role": "G",
+      "binding": "bindings/c64-g.json",
+      "independent_fresh_state": true,
+      "legacy_reference_fee_seconds": 515,
+      "current_authorized_fee_seconds": null,
+      "concurrency": 64,
+      "issue_seconds": 60,
+      "retry": false
+    }
+  ],
+  "C32_order": [
+    "D",
+    "G",
+    "G",
+    "D",
+    "D",
+    "G"
+  ],
+  "C32_pairs": [
+    [
+      "c32-p1-d",
+      "c32-p1-g"
+    ],
+    [
+      "c32-p2-d",
+      "c32-p2-g"
+    ],
+    [
+      "c32-p3-d",
+      "c32-p3-g"
+    ]
+  ],
+  "topology": {
+    "direct_urls": [
+      "http://127.0.0.1:19001",
+      "http://127.0.0.1:19002"
+    ],
+    "gateway_url": "http://127.0.0.1:18090",
+    "D_starts_only": [
+      "mock-a",
+      "mock-b"
+    ],
+    "G_starts": [
+      "qdrant",
+      "embedding",
+      "reranker",
+      "mock-a",
+      "mock-b",
+      "gateway"
+    ],
+    "same_mock_flags_seed_curves": true,
+    "B_gateway_is_not_D": true
+  },
+  "C32": {
+    "concurrency": 32,
+    "issue_seconds": 600,
+    "grace_seconds": 120,
+    "workers": 4,
+    "record_processors": 2,
+    "request_cap": 48000,
+    "independently_restarted": true,
+    "prime_requests_per_arm": 4,
+    "primes_outside_measured_denominator": true
+  },
+  "clocks_from_actual_legacy_worker": {
+    "C32": {
+      "startup": 195,
+      "native_full_end": 975,
+      "dual_drain_end": 1265,
+      "stop_end": 1305
+    },
+    "C64": {
+      "startup": 195,
+      "native_full_end": 435,
+      "dual_drain_end": 465,
+      "stop_end": 505
+    },
+    "diag": {
+      "prearm_separate": 60,
+      "volume_bind_end": 10,
+      "qdrant_end": 240,
+      "stack_end": 420,
+      "functions_end": 540,
+      "stop_end": 580
+    }
+  },
+  "legacy_reference_budget": {
+    "provision": 230,
+    "diag": 650,
+    "C32": 7890,
+    "C64_special": 1030,
+    "total": 9800,
+    "actual_current_fees_and_transfers": "UNKNOWN_NOT_AUTHORIZED"
+  },
+  "gates": {
+    "per_pair_minimum": {
+      "TTFT_P99_reduction": 0.4,
+      "all_request_mean_TPOT_reduction": 0.3
+    },
+    "per_pair_stretch": {
+      "TTFT_P99_reduction": 0.5,
+      "all_request_mean_TPOT_reduction": 0.4
+    },
+    "percentile": "native per-request linear p50/p95/p99",
+    "TPOT": "all-request arithmetic mean in ms per Mock unit; replay zeros retained",
+    "every_pair_required": true,
+    "pooled_cannot_replace_pair": true,
+    "all_six_reported": true
+  },
+  "failure_policy": {
+    "stop_first": true,
+    "no_retry": true,
+    "no_replacement": true,
+    "no_refund": true,
+    "shared_first_close_deadline": true,
+    "never_reset_startup_or_cleanup_clock": true
+  },
+  "actual_runtime_roots": "UNBOUND; concrete paths inside this review are proposals only, not protected-volume admission",
+  "reporting": {
+    "primary": "every pair native all-request TTFTP99 and arithmetic all-request meanTPOT including replayzeros",
+    "secondary": [
+      "origin-only TPOT mean (not target denominator)",
+      "replay count/share",
+      "nativeP50/P95/P99/mean per arm",
+      "errors/timeouts/cancellations/wrongreuse",
+      "per-node queue/work/resources and stop proofs"
+    ],
+    "no_online_Reset_for_fresh_baseline": true,
+    "source_review_tables_23_25_26": "followup only, not declared fixed or tested"
+  }
+}

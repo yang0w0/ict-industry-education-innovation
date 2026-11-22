@@ -1,0 +1,192 @@
+{
+  "schema": "P2P3_zero_load_online_feature_identifiability_review_v1",
+  "passed_read_only_review": true,
+  "arms": [
+    {
+      "arm": 2,
+      "counts": {
+        "all_native_requests": 2377,
+        "no_origin_guard_context": 828,
+        "actual_origin_requests": 1549,
+        "phase_fit": 279,
+        "phase_calibration": 266,
+        "phase_evaluation": 1004,
+        "both_supported_decisions": 712,
+        "other_lower_TMS_mean_than_current_Chosen": 0,
+        "other_lower_DMS_mean_than_current_Chosen": 0,
+        "other_TMS_residual_bands_strictly_separated_lower": 0,
+        "other_DMS_residual_bands_strictly_separated_lower": 0
+      },
+      "phase_by_supported_node_count": [
+        {
+          "phase": "fit",
+          "supported_nodes": 0,
+          "requests": 279
+        },
+        {
+          "phase": "calibration",
+          "supported_nodes": 0,
+          "requests": 266
+        },
+        {
+          "phase": "evaluation",
+          "supported_nodes": 2,
+          "requests": 712
+        },
+        {
+          "phase": "evaluation",
+          "supported_nodes": 1,
+          "requests": 284
+        },
+        {
+          "phase": "evaluation",
+          "supported_nodes": 0,
+          "requests": 8
+        }
+      ],
+      "logged_vs_independently_derived_width4_band_disagreements_by_phase": {
+        "fit": 542,
+        "calibration": 532,
+        "evaluation": 0
+      },
+      "supported_snapshot_checks": {
+        "supported_node_snapshots_with_prior_wall_sample_times_and_age60s": 1708
+      },
+      "scope": "Actual final Chosen of this P request, not O-arm choice or an oracle. No policy decisions or expected performance computed."
+    },
+    {
+      "arm": 3,
+      "counts": {
+        "all_native_requests": 2222,
+        "no_origin_guard_context": 672,
+        "actual_origin_requests": 1550,
+        "phase_fit": 280,
+        "phase_calibration": 261,
+        "phase_evaluation": 1009,
+        "both_supported_decisions": 713,
+        "other_lower_TMS_mean_than_current_Chosen": 0,
+        "other_lower_DMS_mean_than_current_Chosen": 0,
+        "other_TMS_residual_bands_strictly_separated_lower": 0,
+        "other_DMS_residual_bands_strictly_separated_lower": 0
+      },
+      "phase_by_supported_node_count": [
+        {
+          "phase": "fit",
+          "supported_nodes": 0,
+          "requests": 280
+        },
+        {
+          "phase": "calibration",
+          "supported_nodes": 0,
+          "requests": 261
+        },
+        {
+          "phase": "evaluation",
+          "supported_nodes": 2,
+          "requests": 713
+        },
+        {
+          "phase": "evaluation",
+          "supported_nodes": 1,
+          "requests": 290
+        },
+        {
+          "phase": "evaluation",
+          "supported_nodes": 0,
+          "requests": 6
+        }
+      ],
+      "logged_vs_independently_derived_width4_band_disagreements_by_phase": {
+        "fit": 545,
+        "calibration": 522,
+        "evaluation": 0
+      },
+      "supported_snapshot_checks": {
+        "supported_node_snapshots_with_prior_wall_sample_times_and_age60s": 1716
+      },
+      "scope": "Actual final Chosen of this P request, not O-arm choice or an oracle. No policy decisions or expected performance computed."
+    }
+  ],
+  "all4599_request_denominator_retained": true,
+  "allowed_current_feature_sources": [
+    "Actual request Decision.PromptTokens and ExpectedOutput, not completed output length.",
+    "Both node raw_inflight/reserved/projected_inflight from the same recorded immutable guard snapshot; projected already includes the current request.",
+    "Evaluation node TMS/DMS/Error/count/sample timestamps only when supported; these were available at selection although access log was emitted later."
+  ],
+  "visibility_distinctions": {
+    "decision_model_snapshot": "Online captured immutable state before reserve/dispatch; valid existing feature witness.",
+    "current_request_first_body_or_DMS_target": "Future outcome at this request decision, forbidden as selector input.",
+    "historical_first_body_in_HTTP_access_log": "Request-local event happened earlier, but a shared online history consumer was not observed. Completed-history reconstruction is hypothetical unless actual observer visibility is evidenced.",
+    "M11_observation_at": "Actual callback fact-available time passed to M7; submitted means invoked, not accepted. Do not substitute first-body time for this currently implemented completion observer.",
+    "max_logts_finalize_history": "Conservative ex-post/log-observer simulation; not a description of when the existing M7 model must wait until. Serialized wall timestamp ordering is auxiliary, not exported Go monotonic ordering."
+  },
+  "fit_calibration_conclusion": "Published predictors are unavailable in fit/cal; default0 is neither a zero latency prediction nor proof of zero accepted history. The existing frozen interface alone cannot prove the other node better there.",
+  "current_model_opportunities": "Both-supported evaluation snapshots contain zero other-node lower TMS or DMS versus actual final Chosen. This is a capability audit, not proof that every hypothetical estimator has no opportunity.",
+  "leakage_denied": [
+    "O-arm decisions/outcomes",
+    "Node fast/slow labels or Mock latency coefficients",
+    "Tail membership/reference threshold as rule input",
+    "Current request complete response/first body/actual output length",
+    "Future fitted/calibrated models or observations after the decision"
+  ],
+  "counterfactual_and_pressure_limits": [
+    "Historical node-cell association does not identify this same request on the unchosen node under the same cache/queue/training state.",
+    "Empirical calibration P95 absolute errors are not certified confidence bounds for a counterfactual P99 or post-routing workload.",
+    "Static remapping can count proposed incoming jobs per node under the fixed recorded origin-job set; it cannot update all later inflight/reservations or regenerate completion times/cache outcomes.",
+    "Observed raw+reserved+1 describes baseline-world projected pressure only. After earlier reroutes it is not the new world state, and arrivals alone do not imply concurrent occupancy without service assumptions.",
+    "TTFT first-body evidence cannot guarantee delivery mean TPOT. DMS=Mock decode_wall/N differs from delivery TPOT=(last-first)/(N-1), including zero replay and changed cache/load composition."
+  ],
+  "posthoc_reference_budget": {
+    "scope": "User-selected old B24-full references only, posthoc; never selector inputs and no contemporaneous-control claim.",
+    "arms": [
+      {
+        "P_arm": 2,
+        "old_B_full_arm": 2,
+        "all_requests": 2377,
+        "old_B_native_P99_ms": 757.1924859999999,
+        "TTFT_reference_times_0_6_ms": 454.3154915999999,
+        "current_P_native_P99_ms": 482.8772199999998,
+        "reference_P99_met_by_current_trace": false,
+        "posthoc_above_reference_count": 68,
+        "old_B_all_mean_TPOT": 13.085275026045943,
+        "TPOT_reference_times_0_8_ms_per_Mock_unit": 10.468220020836755,
+        "current_P_all_mean_TPOT": 9.928658870206663,
+        "TPOT_mean_margin_ms_per_Mock_unit_per_request": 0.5395611506300924,
+        "current_trace_TPOT_reference_met": true,
+        "unmeasured_static_reroute_TTFT_P99_and_TPOT": "UNKNOWN; recorded reference coverage is not counterfactual performance"
+      },
+      {
+        "P_arm": 3,
+        "old_B_full_arm": 7,
+        "all_requests": 2222,
+        "old_B_native_P99_ms": 786.9491790000001,
+        "TTFT_reference_times_0_6_ms": 472.16950740000004,
+        "current_P_native_P99_ms": 491.51227399999993,
+        "reference_P99_met_by_current_trace": false,
+        "posthoc_above_reference_count": 34,
+        "old_B_all_mean_TPOT": 13.346308670364524,
+        "TPOT_reference_times_0_8_ms_per_Mock_unit": 10.67704693629162,
+        "current_P_all_mean_TPOT": 10.669301188433543,
+        "TPOT_mean_margin_ms_per_Mock_unit_per_request": 0.007745747858075802,
+        "current_trace_TPOT_reference_met": true,
+        "unmeasured_static_reroute_TTFT_P99_and_TPOT": "UNKNOWN; recorded reference coverage is not counterfactual performance"
+      }
+    ],
+    "source_SHA256": {
+      "workspace/routecache-opt-20261103-01a19fb2\\dg22-cache-c30-infra2-20261105\\results-recovery-01\\SUMMARY.json": "c0e005d285ff32a060fadc672608c4aac3fd6ee6679f4c1f71faead90a45aceb",
+      "workspace/routecache-opt-20261103-01a19fb2\\dg22-parser-pair-20261105\\interim\\after-arm-04\\SUMMARY.json": "fa3d4b7e019fcc70abaaef61c15366a7f27f1e66dcef22b70c0ed22301dedd04"
+    }
+  },
+  "source_contract_docs_SHA256": {
+    "local-input/routing.md": "bb405823e083530c3df7f5a3f05e4154c4541a9050cfccca259a5515f092c1b6",
+    "local-input/api.md": "7ddd055e33b3a97bc63df99ebc66ceeca01cb2ffa1f6f9656dd68c2fcdbbbac4",
+    "local-input/backend.md": "7c4c7977e4d26e347288892bee598834ac930e0191ae5ffc56124b600f8deebb",
+    "local-input/mock-backend.md": "d26ed5c86f2f905efd6eaf20c7cd4123e7096e7f71d4afb87599d08d426383e9"
+  },
+  "native_log_SHA256": {
+    "workspace/routecache-opt-20261103-01a19fb2\\dp30v3\\a02\\batches\\c030-gateway\\native\\gateway.stdout.log.gz": "0154ecde9f49b675d691cf283ddc0910593ba5c2dada446f589b5d06dba974f3",
+    "workspace/routecache-opt-20261103-01a19fb2\\dp30v3\\a03\\batches\\c030-gateway\\native\\gateway.stdout.log.gz": "46dc2345b1c7a65be5d1d59ce26e90473f70f84754d02d8c149d9a2524bf4af0"
+  },
+  "no_new_rule_or_performance_claim": true,
+  "new_services_RPC_Go_load_threshold_model_or_ledger_changes": 0
+}

@@ -1,0 +1,114 @@
+{
+  "schema": "C32_a01_independent_direct_closed_audit_v2",
+  "passed_join": true,
+  "complete_issued_count": 11820,
+  "actual_mock_stage_by_node": {
+    "mock-a": 5910,
+    "mock-b": 5910
+  },
+  "cohorts_by_node": {
+    "mock-a": {
+      "NEW": 2887,
+      "REPEAT": 3023
+    },
+    "mock-b": {
+      "NEW": 3023,
+      "REPEAT": 2887
+    }
+  },
+  "output_work_by_node": {
+    "mock-a": 295137,
+    "mock-b": 293997
+  },
+  "RR_absolute_count_delta": 0,
+  "observed_payload_to_canonical_parity_disagreements": 0,
+  "unmatched_stage_counts": {
+    "mock-a": {
+      "completed": 2
+    },
+    "mock-b": {
+      "completed": 2
+    }
+  },
+  "Unmatched_stage_IDs": [
+    "2a148113e5b4b6879273b4f491ff05ca",
+    "95ac10d18ea9f359b840768eddf61c41",
+    "06c165ea1abd516278bb3794a2289f16",
+    "8a52d62700d1f97065de3a3d54cc067a"
+  ],
+  "note": "All native request UUIDs, actual HTTP remote peers, response identities, physical Mock stages, frozen input prefix and four prime exceptions are bound.",
+  "evidence": [
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\l32ab\\a01\\batches\\c032-direct\\artifacts\\profile_export_raw.jsonl",
+      "bytes": 5080374,
+      "sha256": "5f1fe3a8d8f128f9c904e170cef079f9f74aa0cc885f20078f55ccf771d4bafa"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\l32ab\\a01\\batches\\c032-direct\\native\\mock.stderr.log.gz",
+      "bytes": 387954,
+      "sha256": "52884b5d71ab8c5d2448d69a11666abcff4d40e5d5df719a90a02b13d7e7e5dd"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\l32ab\\a01\\batches\\c032-direct\\native\\mock-slow.stderr.log.gz",
+      "bytes": 536486,
+      "sha256": "4722561b0d18d80cd5261189f3599900518c37ce31aa62b4465c4a6b5d91beb2"
+    }
+  ],
+  "source_unchanged": true,
+  "passed": true,
+  "actual_http_remote_ports": {
+    "52046": 5910,
+    "52050": 5910
+  },
+  "actual_response_header_node_counts": {
+    "mock-a": 5910,
+    "mock-b": 5910
+  },
+  "no_gateway_on_actual_request_path": true,
+  "owned_backend_process_names": [
+    "mock",
+    "mock-slow"
+  ],
+  "actual_closed_owner_set_verified": true,
+  "all_unmatched_stages_explained_by_frozen_four_primes": true,
+  "primes": [
+    {
+      "source_i": 1,
+      "intent_id": "S1",
+      "request_id": "2a148113e5b4b6879273b4f491ff05ca",
+      "node": "mock-a",
+      "response_verified": true
+    },
+    {
+      "source_i": 2,
+      "intent_id": "S2",
+      "request_id": "06c165ea1abd516278bb3794a2289f16",
+      "node": "mock-b",
+      "response_verified": true
+    },
+    {
+      "source_i": 3,
+      "intent_id": "S3",
+      "request_id": "95ac10d18ea9f359b840768eddf61c41",
+      "node": "mock-a",
+      "response_verified": true
+    },
+    {
+      "source_i": 4,
+      "intent_id": "S4",
+      "request_id": "8a52d62700d1f97065de3a3d54cc067a",
+      "node": "mock-b",
+      "response_verified": true
+    }
+  ],
+  "unexplained_mock_stages": 0,
+  "global_cohorts": {
+    "NEW": 5910,
+    "REPEAT": 5910
+  },
+  "baseline_scope": "Direct native round_robin against the exact two Mock endpoints, without gateway or cache. This compares a complete gateway package against direct RR, not isolated cache/parser/scheduler effects.",
+  "closed_loop_population_caveat": "600s closed-loop fixed concurrency: arms consume the same ordered input file but may finish different prefix lengths. Whole-arm latency and throughput are legitimate own-population metrics; different totals are not request-matched effects. Add common-prefix/per-minute/NEW-REPEAT/HIT-MISS views without replacing whole denominators. Only one D/G pair: repeatability/stability across arms is not established.",
+  "concurrency_note": "Native effective_concurrency max33 is retained. Separate native-basic-verification.json reports exact start_perf_ns-to-reader-finish peak32; this audit does not independently recalculate that peak.",
+  "no_load": true,
+  "original_helper_preserved": true
+}

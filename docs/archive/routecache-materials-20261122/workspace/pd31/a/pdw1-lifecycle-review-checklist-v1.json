@@ -1,0 +1,63 @@
+{
+  "schema": "pd31_A_single_source_failure_lifecycle_review_v1",
+  "scope": "Preparation from small summary and frozen interface/protocol only. No raw/native/ledger reading, tests or analysis-script execution.",
+  "inputs": [
+    "workspace/pdw1/run/summary.json",
+    "workspace/pd31/c/formal-protocol-v2.json",
+    "workspace/ict-industry-education-innovation-develop/docs/interfaces/cache.md"
+  ],
+  "observed": {
+    "actual_responses": 14468,
+    "valid_generation": 10016,
+    "valid_native_source": 4451,
+    "source_validation_failed": 1,
+    "raw_evidence_failures": 0,
+    "run_complete": false,
+    "source_failure_classification": "unknown_pending_C_and_B_unique_failure_extract"
+  },
+  "freeze": {
+    "prior_run_remains_failed": true,
+    "D2_must_not_start_before_failure_closure": true,
+    "formal_qualified_rounds_unchanged": 0,
+    "no_performance_improvement_computed": true,
+    "production_source_configuration_unchanged": true
+  },
+  "if_unique_failure_is_TTL_or_concurrency_related": [
+    {
+      "check": "Identify the exact observed request, opaque native point ID and selected version, full raw-value SHA, seven actual scopes and unique normal enqueue producer.",
+      "reject": "No derived UUID, later point overwrite, future snapshot, same-answer coincidence or client HIT can establish the original source."
+    },
+    {
+      "check": "Place native query/read, Gateway source_selected and original expires_at on their recorded clocks/units. Preserve missing or precision-limited times and the original frozen source cutoff.",
+      "reject": "Replay-created envelope is not source creation or expiry. Do not shift a cutoff to make the failed row pass."
+    },
+    {
+      "check": "Preserve query admission time, original caller deadline and effective SyncBudget=min(existing deadline, budget), including waits, retired-generation completion and any refresh replan.",
+      "reject": "A natural completion of an old graceful query is not permission to use its old-generation candidates or restart the budget."
+    },
+    {
+      "check": "Old graceful-profile/index waiters must receive ErrRefresh and replan only within their original remaining budget. Reset, clear, caller cancellation, TTL and force-exit semantics remain in force.",
+      "reject": "Source expiry, scope fences or capacity cannot be waived because the final HTTP response succeeded."
+    },
+    {
+      "check": "Separate an observed stale/wrong selected version from missing provenance proof. Source_unproven alone does not establish definite wrong reuse; either state prevents formal qualification.",
+      "reject": "Do not conflate output correctness, source validity and metrics or shrink the successful/planned denominator."
+    },
+    {
+      "check": "If implementation repair is warranted, propose the smallest owning-module change and boundary checks immediately before, exactly at and after expiry, including a refresh/wait boundary and unchanged caller budget.",
+      "reject": "No implementation edits or tests until main assigns files and a new serial window; any new native group/series must have a separate immutable identity."
+    }
+  ],
+  "interface_basis": {
+    "SyncBudget": "cache interface line17 and line32: the earlier of parent deadline and configured total budget",
+    "GracefulProfileSearchRefresh": "cache interface line786: old results invalid, ErrRefresh, replan on original remaining caller budget",
+    "GracefulIndexSearchRefresh": "cache interface line792: only successful complete warmIndex publication changes generation behavior; existing budget and refresh semantics remain",
+    "source_policy": "Frozen v2 source_policy: actually selected version and source cutoff, seven scopes/TTL, unique enqueue fullValueSHA plus actual native write/read/selection"
+  },
+  "unproven": [
+    "Whether the unique failure is TTL related",
+    "Exact native producer or generation causing the failure",
+    "Any OS cancellation actor",
+    "Any formal performance target result"
+  ]
+}

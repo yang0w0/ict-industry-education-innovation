@@ -1,0 +1,19 @@
+# STOP：离线门失败
+
+观测验收契约已经先行冻结。这是方法修订，旧WinError5反例及FAIL仍保留，不表示旧的绝对非干扰要求已修复。v5源码已实现，尚未通过离线验收，不具备进入归档、真实专项或新ABBA的条件。
+
+唯一canonical套件计划54项，执行20项：19通过、1失败、34未运行，回执耗时0.8130000000237487秒。这是小型离线套件耗时，不是全范围扫描或45秒重采集证明。
+
+失败项为test_stable_inventory_ancestor_identity_change_is_rejected。受控writer一次完成祖先目录rename和原名mkdir；实际捕获live_inventory_history_byte_budget，预期live_inventory_directory_identity_changed。该用例显式将历史日志上限设置为65536字节；正式契约仍为8388608字节。当前保留日志1739字节、仅含policy，扫描快照追加被拒绝。不能据此宣布正式8MiB口径下祖先身份验收通过。
+
+还有证据缺口：测试helper在保存last_snapshot前先断言reason，因此本次被拒绝的原扫描快照和序列化长度未持久保存。保留原trace、日志、writer结果及失败fixture，不重建、不补跑、不伪造快照；下轮必须修复这个取证顺序。
+
+已通过的19项覆盖普通文件删除后原名重建、同名替换、混合生命周期、硬链接/同记录统计、权限/共享/reparse/类型/历史混合拒绝、可选temp_segments首次创建及出生后固定身份等已测场景。其余核心用例，以及归档、覆盖观察器、诊断协议、正式日志门和v3回归的后续测试未运行；不能称54项通过或综合验收通过。
+
+全范围静态对照、单波完整重采集均NOT_RUN；全范围耗时及45秒可行性未验证。精确六份仅完成授权与工具准备，归档0、源移除0、实际净释放0。真实Qdrant和新ABBA均NOT_RUN，没有四臂指标或候选性能裁决。新增工具及失败证据会占库存；当前完整ABBA空间准入UNKNOWN，不沿用旧约106MB预测余量。
+
+整份账本SHA256仍为2192753f80ffbe3aa2b049033d92ff562679822cf7b815a9a6476e71d12dca4f。累计64662/86400秒，未预留6098秒；本轮新增预留和计费均0，当前授权链最多5450秒全部未花。保护14640秒、C64预留1000秒、全部旧失败费用保持。86项冻结源码/准备证据复核未变。
+
+按失败即停结束本轮：不修后重跑、不归档、不启动服务或负载。B24、MC、其他任务及全部历史证据保留，不推送或部署。候选性能NOT_EVALUATED。
+
+证据：CONTRACT-FREEZE.json、OFFLINE-SOURCE-FREEZE.json、unit-result.json、unit-result.log、failure-stop-audit.json；下一步提案见NEXT-PROMPT.md，提案不构成执行授权。

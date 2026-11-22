@@ -1,0 +1,1633 @@
+{
+  "schema": "routecache_profile_metadata_audit_v1",
+  "at_utc": "2026-11-03T06:26:53.191129+00:00",
+  "production_source_changed": false,
+  "source_sha256_before": {
+    "internal/cache/semantic.go": "183f569828baba34305de9260a9e738fc32d6a95eedbf3e7a1d4ebbe8f12ae27",
+    "internal/cache/semantic_cache_layer_test.go": "b46c446dc1d1a8235ad28008de4bedfdd88a8373f1fd17cf69f7c6a4e4c69e47",
+    "internal/cache/semantic_strict5050_diagnostic_test.go": "81dc2aa78042d7c77b376b3e37f71f5653988773d41e1ec1022414c0a103eb5f",
+    "docs/interfaces/cache.md": "9b7a6eda41a8264f2c1a31b4a612b21538a501821be91354a7af453ca708fa3f",
+    "internal/cache/semantic_question_fact.go": "e3cd438fedc3221d2bfbbfd4b163d4d501becd9efa2af7bae787b1ac84361a9c",
+    "internal/cache/semantic_embedding_flight.go": "568e8934dee85579cefd081ab2b337109586241116a613d6b66884e27299dba3",
+    "internal/cache/semantic_runtime_regression_test.go": "81be9ec94d1f98f17187e6121eb12e44c13afa957a80eb2f524c716467af8887",
+    "internal/cache/semantic_embedding_question.go": "46b26a051c62ecdc449fed7f6dcb7465243962e1ffd939d3ad94cd4646b83ae8",
+    "internal/cache/semantic_embedding_question_test.go": "669bf1dd8d6b449697c864e3ccbe32de763a797e396e23fa5ad44ded3a247525"
+  },
+  "source_sha256_after": {
+    "internal/cache/semantic.go": "183f569828baba34305de9260a9e738fc32d6a95eedbf3e7a1d4ebbe8f12ae27",
+    "internal/cache/semantic_cache_layer_test.go": "b46c446dc1d1a8235ad28008de4bedfdd88a8373f1fd17cf69f7c6a4e4c69e47",
+    "internal/cache/semantic_strict5050_diagnostic_test.go": "81dc2aa78042d7c77b376b3e37f71f5653988773d41e1ec1022414c0a103eb5f",
+    "docs/interfaces/cache.md": "9b7a6eda41a8264f2c1a31b4a612b21538a501821be91354a7af453ca708fa3f",
+    "internal/cache/semantic_question_fact.go": "e3cd438fedc3221d2bfbbfd4b163d4d501becd9efa2af7bae787b1ac84361a9c",
+    "internal/cache/semantic_embedding_flight.go": "568e8934dee85579cefd081ab2b337109586241116a613d6b66884e27299dba3",
+    "internal/cache/semantic_runtime_regression_test.go": "81be9ec94d1f98f17187e6121eb12e44c13afa957a80eb2f524c716467af8887",
+    "internal/cache/semantic_embedding_question.go": "46b26a051c62ecdc449fed7f6dcb7465243962e1ffd939d3ad94cd4646b83ae8",
+    "internal/cache/semantic_embedding_question_test.go": "669bf1dd8d6b449697c864e3ccbe32de763a797e396e23fa5ad44ded3a247525"
+  },
+  "v4_reconstruction": {
+    "method": "Reverse only the v7 incremental patch in independent fixture copies; production source is untouched",
+    "semantic_go_sha256": "97065f767f5c0fffcce38d31b7228d2dc358430d222b659c1ee35deb64200ad9",
+    "matches_parent_v4_receipt": true
+  },
+  "unchanged_functions": {
+    "semanticEntryFrom": true,
+    "semanticProfileEntries": true,
+    "semanticRecordKey": true,
+    "semanticID": true,
+    "qdrantSemanticStore.Put": true
+  },
+  "validation": {
+    "v4": {
+      "argv": [
+        "workspace/tools\\go127\\bin\\go.exe",
+        "test",
+        "-overlay",
+        "workspace/routecache-opt-20261103-01a19fb2\\round-002\\profile-metadata-fixture\\overlay-v4.json",
+        "./internal/cache",
+        "-run",
+        "^TestIndependentProfileMetadataAudit$",
+        "-count=1",
+        "-json",
+        "-timeout",
+        "60s"
+      ],
+      "exit_code": 0,
+      "stdout": "profile-metadata-fixture\\validation-v4.jsonl",
+      "stdout_sha256": "1d4e45ecbf723a2f6cb64743a81a9d774ce5d1061a497606bf9924af994e54fd",
+      "stderr": "",
+      "cases": 6
+    },
+    "v7": {
+      "argv": [
+        "workspace/tools\\go127\\bin\\go.exe",
+        "test",
+        "-overlay",
+        "workspace/routecache-opt-20261103-01a19fb2\\round-002\\profile-metadata-fixture\\overlay-v7.json",
+        "./internal/cache",
+        "-run",
+        "^TestIndependentProfileMetadataAudit$",
+        "-count=1",
+        "-json",
+        "-timeout",
+        "60s"
+      ],
+      "exit_code": 0,
+      "stdout": "profile-metadata-fixture\\validation-v7.jsonl",
+      "stdout_sha256": "c1b3fa0816c11f1474a84be20356f0c900cc8bd62650dd7a91a555e61632d7e5",
+      "stderr": "",
+      "cases": 6
+    }
+  },
+  "comparisons": [
+    {
+      "case": "ttl_preamble_a",
+      "profile_metadata_equal": true,
+      "profile_count": 1,
+      "model_input_changed": true,
+      "v4_actual_model_input": "请说明，按这项服务的设置，三级缓存条目的默认存活时长是多少？",
+      "v7_actual_model_input": "默认配置中L3缓存的存活时长是多少？语义限定=。"
+    },
+    {
+      "case": "ttl_preamble_b",
+      "profile_metadata_equal": true,
+      "profile_count": 1,
+      "model_input_changed": true,
+      "v4_actual_model_input": "我想了解，关于这套系统的配置值，第三级缓存里的记录默认有效期有多长？",
+      "v7_actual_model_input": "默认配置中L3缓存的存活时长是多少？语义限定=。"
+    },
+    {
+      "case": "dimension",
+      "profile_metadata_equal": true,
+      "profile_count": 1,
+      "model_input_changed": true,
+      "v4_actual_model_input": "嵌入向量的维数是多少？",
+      "v7_actual_model_input": "配置中嵌入向量的维数是多少？语义限定=。"
+    },
+    {
+      "case": "deployment_fallback",
+      "profile_metadata_equal": true,
+      "profile_count": 1,
+      "model_input_changed": false,
+      "v4_actual_model_input": "进程内重排接口单次输入候选数量上限是多少？",
+      "v7_actual_model_input": "进程内重排接口单次输入候选数量上限是多少？"
+    },
+    {
+      "case": "evidence_chunks",
+      "profile_metadata_equal": true,
+      "profile_count": 6,
+      "model_input_changed": false,
+      "v4_actual_model_input": "第三级缓存条目的默认有效期是多少？",
+      "v7_actual_model_input": "第三级缓存条目的默认有效期是多少？"
+    },
+    {
+      "case": "history_fallback",
+      "profile_metadata_equal": true,
+      "profile_count": 1,
+      "model_input_changed": false,
+      "v4_actual_model_input": "第三级缓存条目的默认有效期是多少？",
+      "v7_actual_model_input": "第三级缓存条目的默认有效期是多少？"
+    }
+  ],
+  "observed_profiles": {
+    "v4": {
+      "ttl_preamble_a": {
+        "actual_model_input": "请说明，按这项服务的设置，三级缓存条目的默认存活时长是多少？",
+        "case": "ttl_preamble_a",
+        "profile_count": 1,
+        "records": [
+          {
+            "id": "98b6185b-9484-f40a-ed47-559e21aaa0b9",
+            "index_evidence": "",
+            "index_keys": [
+              "c:三级",
+              "c:务的",
+              "c:多少",
+              "c:存条",
+              "c:存活",
+              "c:按这",
+              "c:时长",
+              "c:是多",
+              "c:服务",
+              "c:条目",
+              "c:活时",
+              "c:的设",
+              "c:的默",
+              "c:目的",
+              "c:级缓",
+              "c:缓存",
+              "c:认存",
+              "c:设置",
+              "c:说明",
+              "c:请说",
+              "c:这项",
+              "c:长是",
+              "c:项服",
+              "c:默认"
+            ],
+            "index_question": "请说明，按这项服务的设置，三级缓存条目的默认存活时长是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "请说明，按这项服务的设置，三级缓存条目的默认存活时长是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci10dGxfcHJlYW1ibGVfYQ=="
+            },
+            "record_key": "请说明，按这项服务的设置，三级缓存条目的默认存活时长是多少？",
+            "rerank_query": "请说明，按这项服务的设置，三级缓存条目的默认存活时长是多少？"
+          }
+        ]
+      },
+      "ttl_preamble_b": {
+        "actual_model_input": "我想了解，关于这套系统的配置值，第三级缓存里的记录默认有效期有多长？",
+        "case": "ttl_preamble_b",
+        "profile_count": 1,
+        "records": [
+          {
+            "id": "7438ad6a-8ad1-a629-057a-df33d0eced11",
+            "index_evidence": "",
+            "index_keys": [
+              "c:三级",
+              "c:了解",
+              "c:于这",
+              "c:关于",
+              "c:多长",
+              "c:套系",
+              "c:存里",
+              "c:录默",
+              "c:想了",
+              "c:我想",
+              "c:效期",
+              "c:有多",
+              "c:有效",
+              "c:期有",
+              "c:的记",
+              "c:的配",
+              "c:第三",
+              "c:系统",
+              "c:级缓",
+              "c:统的",
+              "c:缓存",
+              "c:置值",
+              "c:认有",
+              "c:记录",
+              "c:这套",
+              "c:配置",
+              "c:里的",
+              "c:默认"
+            ],
+            "index_question": "我想了解，关于这套系统的配置值，第三级缓存里的记录默认有效期有多长？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "我想了解，关于这套系统的配置值，第三级缓存里的记录默认有效期有多长？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci10dGxfcHJlYW1ibGVfYg=="
+            },
+            "record_key": "我想了解，关于这套系统的配置值，第三级缓存里的记录默认有效期有多长？",
+            "rerank_query": "我想了解，关于这套系统的配置值，第三级缓存里的记录默认有效期有多长？"
+          }
+        ]
+      },
+      "dimension": {
+        "actual_model_input": "嵌入向量的维数是多少？",
+        "case": "dimension",
+        "profile_count": 1,
+        "records": [
+          {
+            "id": "8b215a1e-9cc3-e50c-3cbb-161f6e1dc617",
+            "index_evidence": "",
+            "index_keys": [
+              "c:入向",
+              "c:向量",
+              "c:多少",
+              "c:嵌入",
+              "c:数是",
+              "c:是多",
+              "c:的维",
+              "c:维数",
+              "c:量的"
+            ],
+            "index_question": "嵌入向量的维数是多少？",
+            "index_slots": {
+              "negation": "false",
+              "question_fact": "embedding_vector//dimension"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "嵌入向量的维数是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "negation": "false",
+                "question_fact": "embedding_vector//dimension"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1kaW1lbnNpb24="
+            },
+            "record_key": "嵌入向量的维数是多少？",
+            "rerank_query": "嵌入向量的维数是多少？"
+          }
+        ]
+      },
+      "deployment_fallback": {
+        "actual_model_input": "进程内重排接口单次输入候选数量上限是多少？",
+        "case": "deployment_fallback",
+        "profile_count": 1,
+        "records": [
+          {
+            "id": "c1b47c2e-d22e-7eb3-bd17-5b6fab3fb016",
+            "index_evidence": "",
+            "index_keys": [
+              "c:上限",
+              "c:候选",
+              "c:入候",
+              "c:内重",
+              "c:单次",
+              "c:口单",
+              "c:多少",
+              "c:排接",
+              "c:接口",
+              "c:数量",
+              "c:是多",
+              "c:次输",
+              "c:程内",
+              "c:输入",
+              "c:进程",
+              "c:选数",
+              "c:重排",
+              "c:量上",
+              "c:限是"
+            ],
+            "index_question": "进程内重排接口单次输入候选数量上限是多少？",
+            "index_slots": {
+              "cache_layer": "l1",
+              "negation": "false",
+              "question_fact": "reranker//input_candidate_limit"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "进程内重排接口单次输入候选数量上限是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l1",
+                "negation": "false",
+                "question_fact": "reranker//input_candidate_limit"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1kZXBsb3ltZW50X2ZhbGxiYWNr"
+            },
+            "record_key": "进程内重排接口单次输入候选数量上限是多少？",
+            "rerank_query": "进程内重排接口单次输入候选数量上限是多少？"
+          }
+        ]
+      },
+      "evidence_chunks": {
+        "actual_model_input": "第三级缓存条目的默认有效期是多少？",
+        "case": "evidence_chunks",
+        "profile_count": 6,
+        "records": [
+          {
+            "id": "816a2381-793c-2c17-2a95-9f18863cbd3f",
+            "index_evidence": "独立证据保留配置名称及条件。独立证据保留配置名称及条件。独立证据",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "独立证据保留配置名称及条件。独立证据保留配置名称及条件。独立证据",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          },
+          {
+            "id": "c9d824d6-89d7-a9f4-7a28-afb558ce55ca",
+            "index_evidence": "及条件。独立证据保留配置名称及条件。独立证据保留配置名称及条件。",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "及条件。独立证据保留配置名称及条件。独立证据保留配置名称及条件。",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          },
+          {
+            "id": "a6d67349-dbae-1c0a-a89f-d609d6440173",
+            "index_evidence": "配置名称及条件。独立证据保留配置名称及条件。独立证据保留配置名称",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "配置名称及条件。独立证据保留配置名称及条件。独立证据保留配置名称",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          },
+          {
+            "id": "e17f8c64-93cd-5f84-568d-099a610cb264",
+            "index_evidence": "证据保留配置名称及条件。独立证据保留配置名称及条件。独立证据保留",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "证据保留配置名称及条件。独立证据保留配置名称及条件。独立证据保留",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          },
+          {
+            "id": "6c0a1400-7532-f667-d0ea-66b6b33dbb8d",
+            "index_evidence": "件。独立证据保留配置名称及条件。独立证据保留配置名称及条件。独立",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "件。独立证据保留配置名称及条件。独立证据保留配置名称及条件。独立",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          },
+          {
+            "id": "5fb39245-2300-4b33-78ba-1adc7b7d704c",
+            "index_evidence": "名称及条件。独立证据保留配置名称及条件。",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "名称及条件。独立证据保留配置名称及条件。",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          }
+        ]
+      },
+      "history_fallback": {
+        "actual_model_input": "第三级缓存条目的默认有效期是多少？",
+        "case": "history_fallback",
+        "profile_count": 1,
+        "records": [
+          {
+            "id": "2ad45b2e-b0ac-4d2b-b6df-be66aa329117",
+            "index_evidence": "",
+            "index_keys": [
+              "c:三级",
+              "c:多少",
+              "c:存条",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条目",
+              "c:的默",
+              "c:目的",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:认有",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "assistant:上一轮要求保留原始配置范围。",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1oaXN0b3J5X2ZhbGxiYWNr"
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          }
+        ]
+      }
+    },
+    "v7": {
+      "ttl_preamble_a": {
+        "actual_model_input": "默认配置中L3缓存的存活时长是多少？语义限定=。",
+        "case": "ttl_preamble_a",
+        "profile_count": 1,
+        "records": [
+          {
+            "id": "98b6185b-9484-f40a-ed47-559e21aaa0b9",
+            "index_evidence": "",
+            "index_keys": [
+              "c:三级",
+              "c:务的",
+              "c:多少",
+              "c:存条",
+              "c:存活",
+              "c:按这",
+              "c:时长",
+              "c:是多",
+              "c:服务",
+              "c:条目",
+              "c:活时",
+              "c:的设",
+              "c:的默",
+              "c:目的",
+              "c:级缓",
+              "c:缓存",
+              "c:认存",
+              "c:设置",
+              "c:说明",
+              "c:请说",
+              "c:这项",
+              "c:长是",
+              "c:项服",
+              "c:默认"
+            ],
+            "index_question": "请说明，按这项服务的设置，三级缓存条目的默认存活时长是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "请说明，按这项服务的设置，三级缓存条目的默认存活时长是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci10dGxfcHJlYW1ibGVfYQ=="
+            },
+            "record_key": "请说明，按这项服务的设置，三级缓存条目的默认存活时长是多少？",
+            "rerank_query": "请说明，按这项服务的设置，三级缓存条目的默认存活时长是多少？"
+          }
+        ]
+      },
+      "ttl_preamble_b": {
+        "actual_model_input": "默认配置中L3缓存的存活时长是多少？语义限定=。",
+        "case": "ttl_preamble_b",
+        "profile_count": 1,
+        "records": [
+          {
+            "id": "7438ad6a-8ad1-a629-057a-df33d0eced11",
+            "index_evidence": "",
+            "index_keys": [
+              "c:三级",
+              "c:了解",
+              "c:于这",
+              "c:关于",
+              "c:多长",
+              "c:套系",
+              "c:存里",
+              "c:录默",
+              "c:想了",
+              "c:我想",
+              "c:效期",
+              "c:有多",
+              "c:有效",
+              "c:期有",
+              "c:的记",
+              "c:的配",
+              "c:第三",
+              "c:系统",
+              "c:级缓",
+              "c:统的",
+              "c:缓存",
+              "c:置值",
+              "c:认有",
+              "c:记录",
+              "c:这套",
+              "c:配置",
+              "c:里的",
+              "c:默认"
+            ],
+            "index_question": "我想了解，关于这套系统的配置值，第三级缓存里的记录默认有效期有多长？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "我想了解，关于这套系统的配置值，第三级缓存里的记录默认有效期有多长？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci10dGxfcHJlYW1ibGVfYg=="
+            },
+            "record_key": "我想了解，关于这套系统的配置值，第三级缓存里的记录默认有效期有多长？",
+            "rerank_query": "我想了解，关于这套系统的配置值，第三级缓存里的记录默认有效期有多长？"
+          }
+        ]
+      },
+      "dimension": {
+        "actual_model_input": "配置中嵌入向量的维数是多少？语义限定=。",
+        "case": "dimension",
+        "profile_count": 1,
+        "records": [
+          {
+            "id": "8b215a1e-9cc3-e50c-3cbb-161f6e1dc617",
+            "index_evidence": "",
+            "index_keys": [
+              "c:入向",
+              "c:向量",
+              "c:多少",
+              "c:嵌入",
+              "c:数是",
+              "c:是多",
+              "c:的维",
+              "c:维数",
+              "c:量的"
+            ],
+            "index_question": "嵌入向量的维数是多少？",
+            "index_slots": {
+              "negation": "false",
+              "question_fact": "embedding_vector//dimension"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "嵌入向量的维数是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "negation": "false",
+                "question_fact": "embedding_vector//dimension"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1kaW1lbnNpb24="
+            },
+            "record_key": "嵌入向量的维数是多少？",
+            "rerank_query": "嵌入向量的维数是多少？"
+          }
+        ]
+      },
+      "deployment_fallback": {
+        "actual_model_input": "进程内重排接口单次输入候选数量上限是多少？",
+        "case": "deployment_fallback",
+        "profile_count": 1,
+        "records": [
+          {
+            "id": "c1b47c2e-d22e-7eb3-bd17-5b6fab3fb016",
+            "index_evidence": "",
+            "index_keys": [
+              "c:上限",
+              "c:候选",
+              "c:入候",
+              "c:内重",
+              "c:单次",
+              "c:口单",
+              "c:多少",
+              "c:排接",
+              "c:接口",
+              "c:数量",
+              "c:是多",
+              "c:次输",
+              "c:程内",
+              "c:输入",
+              "c:进程",
+              "c:选数",
+              "c:重排",
+              "c:量上",
+              "c:限是"
+            ],
+            "index_question": "进程内重排接口单次输入候选数量上限是多少？",
+            "index_slots": {
+              "cache_layer": "l1",
+              "negation": "false",
+              "question_fact": "reranker//input_candidate_limit"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "进程内重排接口单次输入候选数量上限是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l1",
+                "negation": "false",
+                "question_fact": "reranker//input_candidate_limit"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1kZXBsb3ltZW50X2ZhbGxiYWNr"
+            },
+            "record_key": "进程内重排接口单次输入候选数量上限是多少？",
+            "rerank_query": "进程内重排接口单次输入候选数量上限是多少？"
+          }
+        ]
+      },
+      "evidence_chunks": {
+        "actual_model_input": "第三级缓存条目的默认有效期是多少？",
+        "case": "evidence_chunks",
+        "profile_count": 6,
+        "records": [
+          {
+            "id": "816a2381-793c-2c17-2a95-9f18863cbd3f",
+            "index_evidence": "独立证据保留配置名称及条件。独立证据保留配置名称及条件。独立证据",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "独立证据保留配置名称及条件。独立证据保留配置名称及条件。独立证据",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          },
+          {
+            "id": "c9d824d6-89d7-a9f4-7a28-afb558ce55ca",
+            "index_evidence": "及条件。独立证据保留配置名称及条件。独立证据保留配置名称及条件。",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "及条件。独立证据保留配置名称及条件。独立证据保留配置名称及条件。",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          },
+          {
+            "id": "a6d67349-dbae-1c0a-a89f-d609d6440173",
+            "index_evidence": "配置名称及条件。独立证据保留配置名称及条件。独立证据保留配置名称",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "配置名称及条件。独立证据保留配置名称及条件。独立证据保留配置名称",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          },
+          {
+            "id": "e17f8c64-93cd-5f84-568d-099a610cb264",
+            "index_evidence": "证据保留配置名称及条件。独立证据保留配置名称及条件。独立证据保留",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "证据保留配置名称及条件。独立证据保留配置名称及条件。独立证据保留",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          },
+          {
+            "id": "6c0a1400-7532-f667-d0ea-66b6b33dbb8d",
+            "index_evidence": "件。独立证据保留配置名称及条件。独立证据保留配置名称及条件。独立",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "件。独立证据保留配置名称及条件。独立证据保留配置名称及条件。独立",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          },
+          {
+            "id": "5fb39245-2300-4b33-78ba-1adc7b7d704c",
+            "index_evidence": "名称及条件。独立证据保留配置名称及条件。",
+            "index_keys": [
+              "c:三级",
+              "c:保留",
+              "c:及条",
+              "c:名称",
+              "c:多少",
+              "c:存条",
+              "c:据保",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条件",
+              "c:条目",
+              "c:独立",
+              "c:留配",
+              "c:的默",
+              "c:目的",
+              "c:称及",
+              "c:立证",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:置名",
+              "c:认有",
+              "c:证据",
+              "c:配置",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "名称及条件。独立证据保留配置名称及条件。",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1ldmlkZW5jZV9jaHVua3M="
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          }
+        ]
+      },
+      "history_fallback": {
+        "actual_model_input": "第三级缓存条目的默认有效期是多少？",
+        "case": "history_fallback",
+        "profile_count": 1,
+        "records": [
+          {
+            "id": "2ad45b2e-b0ac-4d2b-b6df-be66aa329117",
+            "index_evidence": "",
+            "index_keys": [
+              "c:三级",
+              "c:多少",
+              "c:存条",
+              "c:效期",
+              "c:是多",
+              "c:有效",
+              "c:期是",
+              "c:条目",
+              "c:的默",
+              "c:目的",
+              "c:第三",
+              "c:级缓",
+              "c:缓存",
+              "c:认有",
+              "c:默认"
+            ],
+            "index_question": "第三级缓存条目的默认有效期是多少？",
+            "index_slots": {
+              "cache_layer": "l3",
+              "negation": "false",
+              "question_fact": "cache/l3/lifetime",
+              "target": "有效期"
+            },
+            "payload": {
+              "constraint_scope": "535983538129ecf0f4986524c48bf455",
+              "content_type": "application/json",
+              "entry_kind": "routecache_semantic",
+              "evidence": "",
+              "extra_scope": "8a57d0f5a2fd9a2c2c3e943f051be6c1",
+              "knowledge_scope": "43ec7b01f4789ab87aa4a5c039c1a19a",
+              "model_scope": "2a97516c354b68848cdbd8f54a226a0a",
+              "profile_identity_version": "v2",
+              "prompt_scope": "ec73ddd6d36b695387ad3c30da19a3fd",
+              "question": "第三级缓存条目的默认有效期是多少？",
+              "revision_scope": "82f3e9c695dc6b8d1b11818d5701919e",
+              "session": "assistant:上一轮要求保留原始配置范围。",
+              "slots": {
+                "cache_layer": "l3",
+                "negation": "false",
+                "question_fact": "cache/l3/lifetime",
+                "target": "有效期"
+              },
+              "tenant_scope": "fc1807cd2fa394bc34455ffb8f104e3e",
+              "value": "YW5zd2VyLWZvci1oaXN0b3J5X2ZhbGxiYWNr"
+            },
+            "record_key": "第三级缓存条目的默认有效期是多少？",
+            "rerank_query": "第三级缓存条目的默认有效期是多少？"
+          }
+        ]
+      }
+    }
+  },
+  "metadata_pollution_found": false,
+  "limits": "Actual profile HTTP Put and index mutation captured against local synthetic embedding/Qdrant handlers; no real BGE, real Qdrant service or load campaign. Runtime log attribution is delegated separately.",
+  "stage1_unchanged_from_head": true,
+  "question_fact_slots_unchanged_from_v4": true,
+  "source_evidence": [
+    {
+      "path": "internal/cache/semantic.go",
+      "lines": [
+        855,
+        869
+      ],
+      "finding": "embedQuestion receives semanticEntry by value; its question local is used only for the actual embedding request. It returns a vector, not rewritten metadata."
+    },
+    {
+      "path": "internal/cache/semantic_embedding_flight.go",
+      "lines": [
+        69,
+        114
+      ],
+      "finding": "run rewrites only its local by-value query.Question, and passes only model-input text to embedding workers. It does not write the caller's semanticEntry or index."
+    },
+    {
+      "path": "internal/cache/semantic.go",
+      "lines": [
+        1076,
+        1116
+      ],
+      "finding": "profile builds base from raw SemanticInput (1082), obtains vector separately (1089), creates raw metadata profiles (1095), attaches only Vector/Value/timestamps/ID and writes Put (1105); index.add receives the same raw profile (1115)."
+    },
+    {
+      "path": "internal/cache/semantic.go",
+      "lines": [
+        2246,
+        2260
+      ],
+      "finding": "semanticEntryFrom retains dialogue.Question/Evidence/Session and extracts safety/fact Slots from the existing raw-question path."
+    },
+    {
+      "path": "internal/cache/semantic.go",
+      "lines": [
+        2341,
+        2352
+      ],
+      "finding": "semanticProfileEntries copies base, chunks only Evidence, and derives Slots from raw Question plus the evidence chunk. No embedding helper call."
+    },
+    {
+      "path": "internal/cache/semantic.go",
+      "lines": [
+        4092,
+        4094
+      ],
+      "finding": "Qdrant payload stores raw e.Question/Evidence/Session/Slots; vectors are a separate points field. There is no stored Keywords field."
+    },
+    {
+      "path": "internal/cache/semantic_stage1.go",
+      "lines": [
+        268,
+        302
+      ],
+      "finding": "Index metadata clones e.Slots and builds keyword keys from e.Question plus e.Evidence (276); indexed Question/Evidence remain raw (277-278)."
+    },
+    {
+      "path": "internal/cache/semantic_stage1.go",
+      "lines": [
+        419,
+        502
+      ],
+      "finding": "Plan first checks ready/freshness (426), fence bucket, then mandatory slot intersections (442-480), and only then raw lexical overlap (483-502)."
+    },
+    {
+      "path": "internal/cache/semantic_stage1.go",
+      "lines": [
+        544,
+        586
+      ],
+      "finding": "When a slot intersection becomes empty, rejection cause is the dominant tally over the then-surviving candidate subset. Candidate composition can switch slot_conflict versus missing_slot without changing extraction."
+    },
+    {
+      "path": "internal/cache/semantic.go",
+      "lines": [
+        1200,
+        1236
+      ],
+      "finding": "Stage1 planning and definite-MISS return precede admitSemanticLookup. More Stage1 rejections can mechanically reduce requests exposed to admission."
+    },
+    {
+      "path": "internal/cache/semantic_dependency_admission.go",
+      "lines": [
+        14,
+        36
+      ],
+      "finding": "Hot embedding memo also selects the existing bounded hot workflow capacity; separating this effect from earlier Stage1 exits requires per-request branch evidence."
+    }
+  ],
+  "v4_to_v7_incremental_semantic_go_scope": "Only rememberEmbedding and embedQuestion signatures/memo identities, profile's embedQuestion argument and foreground's rememberEmbedding argument differ. The five inspected metadata/identity/payload functions are byte-identical after LF reconstruction; the reconstructed v4 semantic.go SHA matches its sealed receipt.",
+  "causal_interpretation": [
+    "The suspected canonical embedding text flowing into stored Question, Slots, lexical keys or candidate index is excluded by inspected call flow and the six-case actual HTTP profile/Put/index comparison (11 profile writes per version).",
+    "For the same raw query, identical complete fresh metadata snapshot and sufficient local budget, the unchanged Stage1 implementation sees the same inputs; embedding canonicalization is not called on this path.",
+    "Embedding vectors/dense ranks and retrieval results can change. Different HIT/MISS history changes which raw requests later enqueue profiles, while changed computation timing can alter profile completion, refresh visibility, TTL age and which snapshot a request sees. These are plausible indirect paths, not established causes for this run.",
+    "Stage1 no_key_overlap is measured only after mandatory slot intersections. Its count depends on the raw lexical keys of that surviving subset, not the whole collection or total point count. slot_conflict/missing_slot similarly depend on the candidate subset and majority attribution.",
+    "Index readiness/freshness and index truncation/eviction can switch local rejection to escalation; subsequent admission/embedding/search branches then contribute different terminal counters.",
+    "A smaller admission counter is not independently proof of faster admission or higher useful reuse, because Stage1 exits occur first. Aggregate end-of-run point counts alone cannot establish per-request candidate identity, learning distribution or snapshot timing. RID/intent/timing attribution remains with the separate diagnosis agent."
+  ],
+  "conclusion": "No production correction is justified for the suspected profile-metadata contamination. Preserve the frozen source and negative Round002 result; use the separately joined per-request evidence to distinguish indirect learning/snapshot/candidate effects. Offline fixtures do not establish real-model quality or performance acceptance."
+}

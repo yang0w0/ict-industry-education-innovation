@@ -1,0 +1,1526 @@
+{
+  "status": "S07_FILE_ONLY_SAME_RID_PHASE_DISTRIBUTIONS",
+  "sources": [
+    {
+      "arm": "RR",
+      "audit_path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s07-runs\\S07-20261115-01\\RR\\audit.json",
+      "audit_sha256": "dce53dab2a03f1ac1c690c6b26bf40f2da68ffa93b7de5c7ef616e14e3ce6275",
+      "rows": 1566,
+      "post_sha256": "4fa78f43119711d969ab5c765117fa4e42f2809aefb17bcc3dbc16a73554a126"
+    },
+    {
+      "arm": "service_curve",
+      "audit_path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s07-runs\\S07-20261115-01\\service_curve\\audit.json",
+      "audit_sha256": "6458626ade04d9b9d2f5054c61a3c74687373c0cb975537bb87d400546d7cf69",
+      "rows": 1620,
+      "post_sha256": "ea7725e2e41e75601aa3e3712b0e20b3e36eeabc14eea9e0c69474c925543ecb"
+    }
+  ],
+  "sealed_manifest": {
+    "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\S07-result-seal-v1.json",
+    "sha256": "e9a0279f652d9be971985f669afb291241fb769f67ee2dc560f02330c7f3676a",
+    "input_hashes_match_sealed": true,
+    "modified": false
+  },
+  "derived_records": {
+    "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\S07-sameRID-phase-records-v1.jsonl",
+    "sha256": "9aceeaa66ac5c18f04e0f5e50fcaa251dd886bfd5d83fc51f75a9d12ab2d7160",
+    "rows": 3186
+  },
+  "method": {
+    "population": "All3186 complete business rows, each bound by actualRID+backend to its own origin stage. Prime requests excluded from business phase populations; original8 primes remain sealed. No S06 rows or old controls used.",
+    "near_P50": "Independently within each arm: stable sort by integer clientTTFTns, use inclusive one-based ceil(.45N)..ceil(.55N). No matched-prefix trimming or equal-count subsampling.",
+    "quantiles": "Nearest rank ceil(p*N), separate for every metric; Fraction arithmetic from exact integer TTFTns and JSON decimal origin milliseconds. No quantile subtraction or sum of marginal quantiles.",
+    "definitions": {
+      "queue_wait_ms": "origin.queue_wall_ms, measured; not queue_rule_ms",
+      "prefill_ms": "origin.prefill_wall_ms, measured; not prefill_rule_ms",
+      "prefill_end_to_first_content_ms": "Per same request: origin.first_content_elapsed_ms - origin.prefill_end_elapsed_ms",
+      "client_TTFT_minus_origin_first_content_ms": "Per same request: client ttft_ns/1e6 - origin.first_content_elapsed_ms; distinct elapsed anchors, not pure network/gateway latency",
+      "origin_prefix_boundary_other_ms": "origin.prefill_end_elapsed_ms - measured queuewall - measured prefillwall; preserve exact residual, do not force zero"
+    },
+    "accounting": "clientTTFT = queuewall + prefillwall + (firstcontent-prefillend) + (clientTTFT-originfirst) + origin_prefix_boundary_other, for every RID.",
+    "comparisons": "Only differences of means are shown. They describe these separate same-condition arms and selected cohorts, not causal effects or a decomposition of the TTFT median difference."
+  },
+  "arms": {
+    "RR": {
+      "all": {
+        "n": 1566,
+        "backend_counts": {
+          "mock-2": 392,
+          "mock-1": 392,
+          "mock-3": 391,
+          "mock-4": 391
+        },
+        "queue_wait_zero_n": 721,
+        "queue_wait_positive_n": 845,
+        "statistics": {
+          "queue_wait_ms": {
+            "n": 1566,
+            "mean_ms": 692.3476206896552,
+            "P50_ms": 270.501,
+            "P95_ms": 1500.584,
+            "mean_exact_ms_fraction": "20078081/29000"
+          },
+          "prefill_ms": {
+            "n": 1566,
+            "mean_ms": 190.30580204342274,
+            "P50_ms": 123.27,
+            "P95_ms": 260.647,
+            "mean_exact_ms_fraction": "149009443/783000"
+          },
+          "prefill_end_to_first_content_ms": {
+            "n": 1566,
+            "mean_ms": 269.27318135376754,
+            "P50_ms": 203.064,
+            "P95_ms": 451.826,
+            "mean_exact_ms_fraction": "210840901/783000"
+          },
+          "client_TTFT_minus_origin_first_content_ms": {
+            "n": 1566,
+            "mean_ms": 1.904445019157088,
+            "P50_ms": 0.4691,
+            "P95_ms": 17.6077,
+            "mean_exact_ms_fraction": "9941203/5220000"
+          },
+          "client_TTFT_ms": {
+            "n": 1566,
+            "mean_ms": 1153.8559603448275,
+            "P50_ms": 628.9471,
+            "P95_ms": 2213.1392,
+            "mean_exact_ms_fraction": "669236457/580000"
+          },
+          "origin_first_content_ms": {
+            "n": 1566,
+            "mean_ms": 1151.9515153256705,
+            "P50_ms": 609.367,
+            "P95_ms": 2212.659,
+            "mean_exact_ms_fraction": "601318691/522000"
+          },
+          "origin_prefix_boundary_other_ms": {
+            "n": 1566,
+            "mean_ms": 0.024911238825031927,
+            "P50_ms": 0.0,
+            "P95_ms": 0.001,
+            "mean_exact_ms_fraction": "39011/1566000"
+          }
+        }
+      },
+      "near_P50_rank45_to55": {
+        "n": 158,
+        "backend_counts": {
+          "mock-1": 43,
+          "mock-2": 37,
+          "mock-3": 39,
+          "mock-4": 39
+        },
+        "queue_wait_zero_n": 32,
+        "queue_wait_positive_n": 126,
+        "statistics": {
+          "queue_wait_ms": {
+            "n": 158,
+            "mean_ms": 314.04653797468353,
+            "P50_ms": 270.501,
+            "P95_ms": 833.116,
+            "mean_exact_ms_fraction": "49619353/158000"
+          },
+          "prefill_ms": {
+            "n": 158,
+            "mean_ms": 189.5727151898734,
+            "P50_ms": 121.502,
+            "P95_ms": 260.82,
+            "mean_exact_ms_fraction": "29952489/158000"
+          },
+          "prefill_end_to_first_content_ms": {
+            "n": 158,
+            "mean_ms": 260.1806392405063,
+            "P50_ms": 203.064,
+            "P95_ms": 451.137,
+            "mean_exact_ms_fraction": "41108541/158000"
+          },
+          "client_TTFT_minus_origin_first_content_ms": {
+            "n": 158,
+            "mean_ms": 11.628206329113924,
+            "P50_ms": 15.269,
+            "P95_ms": 24.8761,
+            "mean_exact_ms_fraction": "9186283/790000"
+          },
+          "client_TTFT_ms": {
+            "n": 158,
+            "mean_ms": 775.4562253164557,
+            "P50_ms": 628.9471,
+            "P95_ms": 1546.3881,
+            "mean_exact_ms_fraction": "306305209/395000"
+          },
+          "origin_first_content_ms": {
+            "n": 158,
+            "mean_ms": 763.8280189873418,
+            "P50_ms": 609.367,
+            "P95_ms": 1545.064,
+            "mean_exact_ms_fraction": "120684827/158000"
+          },
+          "origin_prefix_boundary_other_ms": {
+            "n": 158,
+            "mean_ms": 0.028126582278481013,
+            "P50_ms": 0.0,
+            "P95_ms": 0.001,
+            "mean_exact_ms_fraction": "1111/39500"
+          }
+        }
+      },
+      "near_P50_selection": {
+        "rank1_low_inclusive": 705,
+        "rank1_high_inclusive": 862,
+        "lower_client_TTFT_ms": 397.7502,
+        "upper_client_TTFT_ms": 1647.7799,
+        "tie_breaker": "raw_index, deterministic; no trimming to another arm"
+      },
+      "backend_cohorts": {
+        "mock-1": {
+          "n": 392,
+          "backend_counts": {
+            "mock-1": 392
+          },
+          "queue_wait_zero_n": 343,
+          "queue_wait_positive_n": 49,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 392,
+              "mean_ms": 37.942125,
+              "P50_ms": 0.0,
+              "P95_ms": 307.718,
+              "mean_exact_ms_fraction": "303537/8000"
+            },
+            "prefill_ms": {
+              "n": 392,
+              "mean_ms": 120.38704336734693,
+              "P50_ms": 120.368,
+              "P95_ms": 120.725,
+              "mean_exact_ms_fraction": "47191721/392000"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 392,
+              "mean_ms": 96.65116326530612,
+              "P50_ms": 82.117,
+              "P95_ms": 199.806,
+              "mean_exact_ms_fraction": "4735907/49000"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 392,
+              "mean_ms": 1.9386579081632653,
+              "P50_ms": 0.442,
+              "P95_ms": 17.6077,
+              "mean_exact_ms_fraction": "7599539/3920000"
+            },
+            "client_TTFT_ms": {
+              "n": 392,
+              "mean_ms": 256.9378875,
+              "P50_ms": 202.9282,
+              "P95_ms": 585.4566,
+              "mean_exact_ms_fraction": "20555031/80000"
+            },
+            "origin_first_content_ms": {
+              "n": 392,
+              "mean_ms": 254.99922959183672,
+              "P50_ms": 202.549,
+              "P95_ms": 584.827,
+              "mean_exact_ms_fraction": "49979849/196000"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 392,
+              "mean_ms": 0.018897959183673468,
+              "P50_ms": 0.0,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "463/24500"
+            }
+          }
+        },
+        "mock-2": {
+          "n": 392,
+          "backend_counts": {
+            "mock-2": 392
+          },
+          "queue_wait_zero_n": 346,
+          "queue_wait_positive_n": 46,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 392,
+              "mean_ms": 33.48342857142857,
+              "P50_ms": 0.0,
+              "P95_ms": 276.721,
+              "mean_exact_ms_fraction": "29298/875"
+            },
+            "prefill_ms": {
+              "n": 392,
+              "mean_ms": 120.40408418367348,
+              "P50_ms": 120.355,
+              "P95_ms": 120.813,
+              "mean_exact_ms_fraction": "47198401/392000"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 392,
+              "mean_ms": 96.44831632653062,
+              "P50_ms": 82.2,
+              "P95_ms": 199.807,
+              "mean_exact_ms_fraction": "1890387/19600"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 392,
+              "mean_ms": 1.884775255102041,
+              "P50_ms": 0.4375,
+              "P95_ms": 17.8851,
+              "mean_exact_ms_fraction": "7388319/3920000"
+            },
+            "client_TTFT_ms": {
+              "n": 392,
+              "mean_ms": 252.2491323979592,
+              "P50_ms": 203.066,
+              "P95_ms": 541.404,
+              "mean_exact_ms_fraction": "988816599/3920000"
+            },
+            "origin_first_content_ms": {
+              "n": 392,
+              "mean_ms": 250.36435714285713,
+              "P50_ms": 202.679,
+              "P95_ms": 540.923,
+              "mean_exact_ms_fraction": "3505101/14000"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 392,
+              "mean_ms": 0.028528061224489795,
+              "P50_ms": 0.0,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "11183/392000"
+            }
+          }
+        },
+        "mock-3": {
+          "n": 391,
+          "backend_counts": {
+            "mock-3": 391
+          },
+          "queue_wait_zero_n": 16,
+          "queue_wait_positive_n": 375,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 391,
+              "mean_ms": 1351.0201074168797,
+              "P50_ms": 1500.272,
+              "P95_ms": 1500.728,
+              "mean_exact_ms_fraction": "264124431/195500"
+            },
+            "prefill_ms": {
+              "n": 391,
+              "mean_ms": 260.39396930946293,
+              "P50_ms": 260.364,
+              "P95_ms": 260.776,
+              "mean_exact_ms_fraction": "50907021/195500"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 391,
+              "mean_ms": 442.45296163682866,
+              "P50_ms": 450.955,
+              "P95_ms": 452.113,
+              "mean_exact_ms_fraction": "43249777/97750"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 391,
+              "mean_ms": 1.8775,
+              "P50_ms": 0.5023,
+              "P95_ms": 15.9006,
+              "mean_exact_ms_fraction": "751/400"
+            },
+            "client_TTFT_ms": {
+              "n": 391,
+              "mean_ms": 2055.768773657289,
+              "P50_ms": 2211.9288,
+              "P95_ms": 2213.6148,
+              "mean_exact_ms_fraction": "1607611181/782000"
+            },
+            "origin_first_content_ms": {
+              "n": 391,
+              "mean_ms": 2053.891273657289,
+              "P50_ms": 2211.542,
+              "P95_ms": 2213.024,
+              "mean_exact_ms_fraction": "100383936/48875"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 391,
+              "mean_ms": 0.02423529411764706,
+              "P50_ms": 0.0,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "103/4250"
+            }
+          }
+        },
+        "mock-4": {
+          "n": 391,
+          "backend_counts": {
+            "mock-4": 391
+          },
+          "queue_wait_zero_n": 16,
+          "queue_wait_positive_n": 375,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 391,
+              "mean_ms": 1350.303567774936,
+              "P50_ms": 1500.251,
+              "P95_ms": 1500.653,
+              "mean_exact_ms_fraction": "105593739/78200"
+            },
+            "prefill_ms": {
+              "n": 391,
+              "mean_ms": 260.3957084398977,
+              "P50_ms": 260.364,
+              "P95_ms": 260.776,
+              "mean_exact_ms_fraction": "50907361/195500"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 391,
+              "mean_ms": 442.4237800511509,
+              "P50_ms": 450.896,
+              "P95_ms": 452.145,
+              "mean_exact_ms_fraction": "86493849/195500"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 391,
+              "mean_ms": 1.9168097186700768,
+              "P50_ms": 0.4989,
+              "P95_ms": 17.7772,
+              "mean_exact_ms_fraction": "3747363/1955000"
+            },
+            "client_TTFT_ms": {
+              "n": 391,
+              "mean_ms": 2055.0678557544757,
+              "P50_ms": 2211.8876,
+              "P95_ms": 2213.598,
+              "mean_exact_ms_fraction": "2008828829/977500"
+            },
+            "origin_first_content_ms": {
+              "n": 391,
+              "mean_ms": 2053.151046035806,
+              "P50_ms": 2211.515,
+              "P95_ms": 2212.976,
+              "mean_exact_ms_fraction": "802782059/391000"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 391,
+              "mean_ms": 0.027989769820971868,
+              "P50_ms": 0.0,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "1368/48875"
+            }
+          }
+        }
+      },
+      "near_P50_backend_cohorts": {
+        "mock-1": {
+          "n": 43,
+          "backend_counts": {
+            "mock-1": 43
+          },
+          "queue_wait_zero_n": 0,
+          "queue_wait_positive_n": 43,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 43,
+              "mean_ms": 333.03972093023253,
+              "P50_ms": 294.432,
+              "P95_ms": 628.185,
+              "mean_exact_ms_fraction": "3580177/10750"
+            },
+            "prefill_ms": {
+              "n": 43,
+              "mean_ms": 120.39406976744186,
+              "P50_ms": 120.405,
+              "P95_ms": 120.787,
+              "mean_exact_ms_fraction": "1035389/8600"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 43,
+              "mean_ms": 155.01297674418603,
+              "P50_ms": 140.914,
+              "P95_ms": 201.22,
+              "mean_exact_ms_fraction": "3332779/21500"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 43,
+              "mean_ms": 8.089216279069767,
+              "P50_ms": 0.8124,
+              "P95_ms": 25.8032,
+              "mean_exact_ms_fraction": "3478363/430000"
+            },
+            "client_TTFT_ms": {
+              "n": 43,
+              "mean_ms": 616.5619837209302,
+              "P50_ms": 566.9304,
+              "P95_ms": 916.3462,
+              "mean_exact_ms_fraction": "265121653/430000"
+            },
+            "origin_first_content_ms": {
+              "n": 43,
+              "mean_ms": 608.4727674418605,
+              "P50_ms": 566.595,
+              "P95_ms": 912.702,
+              "mean_exact_ms_fraction": "26164329/43000"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 43,
+              "mean_ms": 0.026,
+              "P50_ms": 0.001,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "13/500"
+            }
+          }
+        },
+        "mock-2": {
+          "n": 37,
+          "backend_counts": {
+            "mock-2": 37
+          },
+          "queue_wait_zero_n": 0,
+          "queue_wait_positive_n": 37,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 37,
+              "mean_ms": 332.88262162162164,
+              "P50_ms": 284.445,
+              "P95_ms": 645.71,
+              "mean_exact_ms_fraction": "12316657/37000"
+            },
+            "prefill_ms": {
+              "n": 37,
+              "mean_ms": 120.43035135135135,
+              "P50_ms": 120.294,
+              "P95_ms": 121.502,
+              "mean_exact_ms_fraction": "4455923/37000"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 37,
+              "mean_ms": 158.23710810810812,
+              "P50_ms": 145.988,
+              "P95_ms": 202.628,
+              "mean_exact_ms_fraction": "5854773/37000"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 37,
+              "mean_ms": 8.440632432432432,
+              "P50_ms": 0.9521,
+              "P95_ms": 24.8761,
+              "mean_exact_ms_fraction": "1561517/185000"
+            },
+            "client_TTFT_ms": {
+              "n": 37,
+              "mean_ms": 620.0645513513514,
+              "P50_ms": 545.0303,
+              "P95_ms": 974.3504,
+              "mean_exact_ms_fraction": "57355971/92500"
+            },
+            "origin_first_content_ms": {
+              "n": 37,
+              "mean_ms": 611.6239189189189,
+              "P50_ms": 544.431,
+              "P95_ms": 951.337,
+              "mean_exact_ms_fraction": "4526017/7400"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 37,
+              "mean_ms": 0.07383783783783784,
+              "P50_ms": 0.001,
+              "P95_ms": 0.597,
+              "mean_exact_ms_fraction": "683/9250"
+            }
+          }
+        },
+        "mock-3": {
+          "n": 39,
+          "backend_counts": {
+            "mock-3": 39
+          },
+          "queue_wait_zero_n": 16,
+          "queue_wait_positive_n": 23,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 39,
+              "mean_ms": 294.285358974359,
+              "P50_ms": 176.799,
+              "P95_ms": 899.076,
+              "mean_exact_ms_fraction": "11477129/39000"
+            },
+            "prefill_ms": {
+              "n": 39,
+              "mean_ms": 260.57520512820514,
+              "P50_ms": 260.412,
+              "P95_ms": 261.437,
+              "mean_exact_ms_fraction": "10162433/39000"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 39,
+              "mean_ms": 366.50715384615387,
+              "P50_ms": 348.184,
+              "P95_ms": 451.638,
+              "mean_exact_ms_fraction": "4764593/13000"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 39,
+              "mean_ms": 14.803594871794871,
+              "P50_ms": 15.9006,
+              "P95_ms": 23.4131,
+              "mean_exact_ms_fraction": "2886701/195000"
+            },
+            "client_TTFT_ms": {
+              "n": 39,
+              "mean_ms": 936.1862102564103,
+              "P50_ms": 800.2948,
+              "P95_ms": 1612.3548,
+              "mean_exact_ms_fraction": "182556311/195000"
+            },
+            "origin_first_content_ms": {
+              "n": 39,
+              "mean_ms": 921.3826153846154,
+              "P50_ms": 784.76,
+              "P95_ms": 1611.03,
+              "mean_exact_ms_fraction": "5988987/6500"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 39,
+              "mean_ms": 0.014897435897435897,
+              "P50_ms": 0.0,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "581/39000"
+            }
+          }
+        },
+        "mock-4": {
+          "n": 39,
+          "backend_counts": {
+            "mock-4": 39
+          },
+          "queue_wait_zero_n": 16,
+          "queue_wait_positive_n": 23,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 39,
+              "mean_ms": 294.9963846153846,
+              "P50_ms": 199.625,
+              "P95_ms": 913.824,
+              "mean_exact_ms_fraction": "3834953/13000"
+            },
+            "prefill_ms": {
+              "n": 39,
+              "mean_ms": 260.440717948718,
+              "P50_ms": 260.412,
+              "P95_ms": 260.848,
+              "mean_exact_ms_fraction": "2539297/9750"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 39,
+              "mean_ms": 366.5238717948718,
+              "P50_ms": 348.316,
+              "P95_ms": 451.579,
+              "mean_exact_ms_fraction": "14294431/39000"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 39,
+              "mean_ms": 15.378889743589744,
+              "P50_ms": 17.7772,
+              "P95_ms": 25.7148,
+              "mean_exact_ms_fraction": "5997767/390000"
+            },
+            "client_TTFT_ms": {
+              "n": 39,
+              "mean_ms": 937.3401974358974,
+              "P50_ms": 823.7099,
+              "P95_ms": 1626.956,
+              "mean_exact_ms_fraction": "365562677/390000"
+            },
+            "origin_first_content_ms": {
+              "n": 39,
+              "mean_ms": 921.9613076923077,
+              "P50_ms": 807.206,
+              "P95_ms": 1624.971,
+              "mean_exact_ms_fraction": "11985497/13000"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 39,
+              "mean_ms": 0.0003333333333333333,
+              "P50_ms": 0.0,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "1/3000"
+            }
+          }
+        }
+      },
+      "actual_nearest_rank_P50_request": {
+        "arm": "RR",
+        "raw_index": 56,
+        "sequence": 62,
+        "cohort": "NEW",
+        "actual_RID": "req_1794695855092_55_c6c5a153",
+        "client_RID": "71d57b3a-d4db-479d-9729-7742fd7d99ca",
+        "backend": "mock-3",
+        "ttft_ns": 628947100,
+        "phase_ms": {
+          "queue_wait_ms": 0.0,
+          "prefill_ms": 260.412,
+          "prefill_end_to_first_content_ms": 348.57,
+          "client_TTFT_minus_origin_first_content_ms": 19.9651,
+          "client_TTFT_ms": 628.9471,
+          "origin_first_content_ms": 608.982,
+          "origin_prefix_boundary_other_ms": 0.0
+        },
+        "phase_exact_ms_fraction": {
+          "queue_wait_ms": "0",
+          "prefill_ms": "65103/250",
+          "prefill_end_to_first_content_ms": "34857/100",
+          "client_TTFT_minus_origin_first_content_ms": "199651/10000",
+          "client_TTFT_ms": "6289471/10000",
+          "origin_first_content_ms": "304491/500",
+          "origin_prefix_boundary_other_ms": "0"
+        }
+      },
+      "all_rows_preserved": true,
+      "same_RID_backend_binding": "PASS_ALL_ROWS",
+      "per_request_stage_sum_identity": "EXACT_FRACTION_ALL_ROWS"
+    },
+    "service_curve": {
+      "all": {
+        "n": 1620,
+        "backend_counts": {
+          "mock-1": 502,
+          "mock-2": 505,
+          "mock-4": 305,
+          "mock-3": 308
+        },
+        "queue_wait_zero_n": 64,
+        "queue_wait_positive_n": 1556,
+        "statistics": {
+          "queue_wait_ms": {
+            "n": 1620,
+            "mean_ms": 619.5449753086419,
+            "P50_ms": 685.46,
+            "P95_ms": 763.864,
+            "mean_exact_ms_fraction": "50183143/81000"
+          },
+          "prefill_ms": {
+            "n": 1620,
+            "mean_ms": 173.3574487654321,
+            "P50_ms": 120.525,
+            "P95_ms": 260.586,
+            "mean_exact_ms_fraction": "280839067/1620000"
+          },
+          "prefill_end_to_first_content_ms": {
+            "n": 1620,
+            "mean_ms": 254.21937160493826,
+            "P50_ms": 211.126,
+            "P95_ms": 339.222,
+            "mean_exact_ms_fraction": "205917691/810000"
+          },
+          "client_TTFT_minus_origin_first_content_ms": {
+            "n": 1620,
+            "mean_ms": 1.9698516049382715,
+            "P50_ms": 0.6615,
+            "P95_ms": 15.3999,
+            "mean_exact_ms_fraction": "7977899/4050000"
+          },
+          "client_TTFT_ms": {
+            "n": 1620,
+            "mean_ms": 1049.1235713580247,
+            "P50_ms": 1071.856,
+            "P95_ms": 1211.7675,
+            "mean_exact_ms_fraction": "265559404/253125"
+          },
+          "origin_first_content_ms": {
+            "n": 1620,
+            "mean_ms": 1047.1537197530863,
+            "P50_ms": 1070.952,
+            "P95_ms": 1211.47,
+            "mean_exact_ms_fraction": "848194513/810000"
+          },
+          "origin_prefix_boundary_other_ms": {
+            "n": 1620,
+            "mean_ms": 0.03192407407407408,
+            "P50_ms": 0.0,
+            "P95_ms": 0.505,
+            "mean_exact_ms_fraction": "17239/540000"
+          }
+        }
+      },
+      "near_P50_rank45_to55": {
+        "n": 163,
+        "backend_counts": {
+          "mock-1": 79,
+          "mock-3": 10,
+          "mock-2": 68,
+          "mock-4": 6
+        },
+        "queue_wait_zero_n": 0,
+        "queue_wait_positive_n": 163,
+        "statistics": {
+          "queue_wait_ms": {
+            "n": 163,
+            "mean_ms": 716.1757484662577,
+            "P50_ms": 740.21,
+            "P95_ms": 750.643,
+            "mean_exact_ms_fraction": "116736647/163000"
+          },
+          "prefill_ms": {
+            "n": 163,
+            "mean_ms": 134.10637423312883,
+            "P50_ms": 120.364,
+            "P95_ms": 260.39,
+            "mean_exact_ms_fraction": "21859339/163000"
+          },
+          "prefill_end_to_first_content_ms": {
+            "n": 163,
+            "mean_ms": 220.87452147239264,
+            "P50_ms": 210.308,
+            "P95_ms": 325.229,
+            "mean_exact_ms_fraction": "36002547/163000"
+          },
+          "client_TTFT_minus_origin_first_content_ms": {
+            "n": 163,
+            "mean_ms": 0.674780981595092,
+            "P50_ms": 0.6958,
+            "P95_ms": 1.2453,
+            "mean_exact_ms_fraction": "1099893/1630000"
+          },
+          "client_TTFT_ms": {
+            "n": 163,
+            "mean_ms": 1071.8496214723925,
+            "P50_ms": 1071.856,
+            "P95_ms": 1079.1819,
+            "mean_exact_ms_fraction": "1747114883/1630000"
+          },
+          "origin_first_content_ms": {
+            "n": 163,
+            "mean_ms": 1071.1748404907976,
+            "P50_ms": 1071.145,
+            "P95_ms": 1078.438,
+            "mean_exact_ms_fraction": "174601499/163000"
+          },
+          "origin_prefix_boundary_other_ms": {
+            "n": 163,
+            "mean_ms": 0.01819631901840491,
+            "P50_ms": 0.001,
+            "P95_ms": 0.001,
+            "mean_exact_ms_fraction": "1483/81500"
+          }
+        }
+      },
+      "near_P50_selection": {
+        "rank1_low_inclusive": 729,
+        "rank1_high_inclusive": 891,
+        "lower_client_TTFT_ms": 1063.4247,
+        "upper_client_TTFT_ms": 1080.045,
+        "tie_breaker": "raw_index, deterministic; no trimming to another arm"
+      },
+      "backend_cohorts": {
+        "mock-1": {
+          "n": 502,
+          "backend_counts": {
+            "mock-1": 502
+          },
+          "queue_wait_zero_n": 16,
+          "queue_wait_positive_n": 486,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 502,
+              "mean_ms": 663.4987470119522,
+              "P50_ms": 714.93,
+              "P95_ms": 770.45,
+              "mean_exact_ms_fraction": "333076371/502000"
+            },
+            "prefill_ms": {
+              "n": 502,
+              "mean_ms": 120.38487848605578,
+              "P50_ms": 120.364,
+              "P95_ms": 120.746,
+              "mean_exact_ms_fraction": "60433209/502000"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 502,
+              "mean_ms": 207.16928884462152,
+              "P50_ms": 209.839,
+              "P95_ms": 212.04,
+              "mean_exact_ms_fraction": "103998983/502000"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 502,
+              "mean_ms": 1.6944770916334662,
+              "P50_ms": 0.6499,
+              "P95_ms": 11.2692,
+              "mean_exact_ms_fraction": "340251/200800"
+            },
+            "client_TTFT_ms": {
+              "n": 502,
+              "mean_ms": 992.778220119522,
+              "P50_ms": 1043.9516,
+              "P95_ms": 1104.6934,
+              "mean_exact_ms_fraction": "996749333/1004000"
+            },
+            "origin_first_content_ms": {
+              "n": 502,
+              "mean_ms": 991.0837430278884,
+              "P50_ms": 1043.254,
+              "P95_ms": 1102.312,
+              "mean_exact_ms_fraction": "497524039/502000"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 502,
+              "mean_ms": 0.030828685258964143,
+              "P50_ms": 0.0,
+              "P95_ms": 0.505,
+              "mean_exact_ms_fraction": "3869/125500"
+            }
+          }
+        },
+        "mock-2": {
+          "n": 505,
+          "backend_counts": {
+            "mock-2": 505
+          },
+          "queue_wait_zero_n": 16,
+          "queue_wait_positive_n": 489,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 505,
+              "mean_ms": 695.3714118811881,
+              "P50_ms": 716.078,
+              "P95_ms": 793.291,
+              "mean_exact_ms_fraction": "351162563/505000"
+            },
+            "prefill_ms": {
+              "n": 505,
+              "mean_ms": 120.38414653465347,
+              "P50_ms": 120.357,
+              "P95_ms": 120.762,
+              "mean_exact_ms_fraction": "30396997/252500"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 505,
+              "mean_ms": 208.44902772277229,
+              "P50_ms": 208.77,
+              "P95_ms": 215.678,
+              "mean_exact_ms_fraction": "105266759/505000"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 505,
+              "mean_ms": 1.6672015841584158,
+              "P50_ms": 0.6927,
+              "P95_ms": 11.8763,
+              "mean_exact_ms_fraction": "1052421/631250"
+            },
+            "client_TTFT_ms": {
+              "n": 505,
+              "mean_ms": 1025.9045837623762,
+              "P50_ms": 1045.0387,
+              "P95_ms": 1124.7549,
+              "mean_exact_ms_fraction": "1295204537/1262500"
+            },
+            "origin_first_content_ms": {
+              "n": 505,
+              "mean_ms": 1024.2373821782178,
+              "P50_ms": 1044.425,
+              "P95_ms": 1123.928,
+              "mean_exact_ms_fraction": "258619939/252500"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 505,
+              "mean_ms": 0.032796039603960395,
+              "P50_ms": 0.0,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "8281/252500"
+            }
+          }
+        },
+        "mock-3": {
+          "n": 308,
+          "backend_counts": {
+            "mock-3": 308
+          },
+          "queue_wait_zero_n": 16,
+          "queue_wait_positive_n": 292,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 308,
+              "mean_ms": 525.8656525974026,
+              "P50_ms": 562.072,
+              "P95_ms": 637.112,
+              "mean_exact_ms_fraction": "161966621/308000"
+            },
+            "prefill_ms": {
+              "n": 308,
+              "mean_ms": 260.3607077922078,
+              "P50_ms": 260.352,
+              "P95_ms": 260.721,
+              "mean_exact_ms_fraction": "40095549/154000"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 308,
+              "mean_ms": 330.9907077922078,
+              "P50_ms": 330.579,
+              "P95_ms": 348.565,
+              "mean_exact_ms_fraction": "50972569/154000"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 308,
+              "mean_ms": 2.4612025974025973,
+              "P50_ms": 0.6711,
+              "P95_ms": 18.0297,
+              "mean_exact_ms_fraction": "947563/385000"
+            },
+            "client_TTFT_ms": {
+              "n": 308,
+              "mean_ms": 1119.7197967532468,
+              "P50_ms": 1153.747,
+              "P95_ms": 1237.1248,
+              "mean_exact_ms_fraction": "1724368487/1540000"
+            },
+            "origin_first_content_ms": {
+              "n": 308,
+              "mean_ms": 1117.258594155844,
+              "P50_ms": 1152.578,
+              "P95_ms": 1236.264,
+              "mean_exact_ms_fraction": "344115647/308000"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 308,
+              "mean_ms": 0.04152597402597403,
+              "P50_ms": 0.0,
+              "P95_ms": 0.514,
+              "mean_exact_ms_fraction": "1279/30800"
+            }
+          }
+        },
+        "mock-4": {
+          "n": 305,
+          "backend_counts": {
+            "mock-4": 305
+          },
+          "queue_wait_zero_n": 16,
+          "queue_wait_positive_n": 289,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 305,
+              "mean_ms": 516.2534590163934,
+              "P50_ms": 550.411,
+              "P95_ms": 627.891,
+              "mean_exact_ms_fraction": "31491461/61000"
+            },
+            "prefill_ms": {
+              "n": 305,
+              "mean_ms": 260.3959540983607,
+              "P50_ms": 260.396,
+              "P95_ms": 260.765,
+              "mean_exact_ms_fraction": "39710383/152500"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 305,
+              "mean_ms": 329.9164,
+              "P50_ms": 329.64,
+              "P95_ms": 348.038,
+              "mean_exact_ms_fraction": "824791/2500"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 305,
+              "mean_ms": 2.4280160655737704,
+              "P50_ms": 0.6217,
+              "P95_ms": 17.7605,
+              "mean_exact_ms_fraction": "7405449/3050000"
+            },
+            "client_TTFT_ms": {
+              "n": 305,
+              "mean_ms": 1109.0164160655738,
+              "P50_ms": 1136.5173,
+              "P95_ms": 1220.229,
+              "mean_exact_ms_fraction": "3382500069/3050000"
+            },
+            "origin_first_content_ms": {
+              "n": 305,
+              "mean_ms": 1106.5884,
+              "P50_ms": 1136.591,
+              "P95_ms": 1218.541,
+              "mean_exact_ms_fraction": "2766471/2500"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 305,
+              "mean_ms": 0.02258688524590164,
+              "P50_ms": 0.0,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "6889/305000"
+            }
+          }
+        }
+      },
+      "near_P50_backend_cohorts": {
+        "mock-1": {
+          "n": 79,
+          "backend_counts": {
+            "mock-1": 79
+          },
+          "queue_wait_zero_n": 0,
+          "queue_wait_positive_n": 79,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 79,
+              "mean_ms": 741.0688101265823,
+              "P50_ms": 740.601,
+              "P95_ms": 751.972,
+              "mean_exact_ms_fraction": "14636109/19750"
+            },
+            "prefill_ms": {
+              "n": 79,
+              "mean_ms": 120.39369620253164,
+              "P50_ms": 120.383,
+              "P95_ms": 120.692,
+              "mean_exact_ms_fraction": "4755551/39500"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 79,
+              "mean_ms": 209.66962025316457,
+              "P50_ms": 210.227,
+              "P95_ms": 211.693,
+              "mean_exact_ms_fraction": "165639/790"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 79,
+              "mean_ms": 0.6471240506329113,
+              "P50_ms": 0.6672,
+              "P95_ms": 1.2453,
+              "mean_exact_ms_fraction": "127807/197500"
+            },
+            "client_TTFT_ms": {
+              "n": 79,
+              "mean_ms": 1071.8034658227848,
+              "P50_ms": 1071.2451,
+              "P95_ms": 1079.7081,
+              "mean_exact_ms_fraction": "423362369/395000"
+            },
+            "origin_first_content_ms": {
+              "n": 79,
+              "mean_ms": 1071.1563417721518,
+              "P50_ms": 1070.728,
+              "P95_ms": 1079.01,
+              "mean_exact_ms_fraction": "84621351/79000"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 79,
+              "mean_ms": 0.02421518987341772,
+              "P50_ms": 0.001,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "1913/79000"
+            }
+          }
+        },
+        "mock-2": {
+          "n": 68,
+          "backend_counts": {
+            "mock-2": 68
+          },
+          "queue_wait_zero_n": 0,
+          "queue_wait_positive_n": 68,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 68,
+              "mean_ms": 741.2860147058824,
+              "P50_ms": 741.113,
+              "P95_ms": 750.643,
+              "mean_exact_ms_fraction": "50407449/68000"
+            },
+            "prefill_ms": {
+              "n": 68,
+              "mean_ms": 120.32473529411764,
+              "P50_ms": 120.292,
+              "P95_ms": 120.644,
+              "mean_exact_ms_fraction": "4091041/34000"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 68,
+              "mean_ms": 209.26448529411763,
+              "P50_ms": 210.043,
+              "P95_ms": 215.188,
+              "mean_exact_ms_fraction": "2845997/13600"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 68,
+              "mean_ms": 0.7217014705882353,
+              "P50_ms": 0.763,
+              "P95_ms": 1.2674,
+              "mean_exact_ms_fraction": "490757/680000"
+            },
+            "client_TTFT_ms": {
+              "n": 68,
+              "mean_ms": 1071.6123044117646,
+              "P50_ms": 1072.2007,
+              "P95_ms": 1078.2708,
+              "mean_exact_ms_fraction": "728696367/680000"
+            },
+            "origin_first_content_ms": {
+              "n": 68,
+              "mean_ms": 1070.8906029411764,
+              "P50_ms": 1071.271,
+              "P95_ms": 1077.682,
+              "mean_exact_ms_fraction": "72820561/68000"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 68,
+              "mean_ms": 0.01536764705882353,
+              "P50_ms": 0.001,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "209/13600"
+            }
+          }
+        },
+        "mock-3": {
+          "n": 10,
+          "backend_counts": {
+            "mock-3": 10
+          },
+          "queue_wait_zero_n": 0,
+          "queue_wait_positive_n": 10,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 10,
+              "mean_ms": 484.6875,
+              "P50_ms": 482.629,
+              "P95_ms": 493.546,
+              "mean_exact_ms_fraction": "7755/16"
+            },
+            "prefill_ms": {
+              "n": 10,
+              "mean_ms": 260.3583,
+              "P50_ms": 260.281,
+              "P95_ms": 260.956,
+              "mean_exact_ms_fraction": "2603583/10000"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 10,
+              "mean_ms": 327.1898,
+              "P50_ms": 325.988,
+              "P95_ms": 331.711,
+              "mean_exact_ms_fraction": "1635949/5000"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 10,
+              "mean_ms": 0.53581,
+              "P50_ms": 0.4317,
+              "P95_ms": 1.0478,
+              "mean_exact_ms_fraction": "53581/100000"
+            },
+            "client_TTFT_ms": {
+              "n": 10,
+              "mean_ms": 1072.77191,
+              "P50_ms": 1073.6977,
+              "P95_ms": 1079.8172,
+              "mean_exact_ms_fraction": "107277191/100000"
+            },
+            "origin_first_content_ms": {
+              "n": 10,
+              "mean_ms": 1072.2361,
+              "P50_ms": 1073.265,
+              "P95_ms": 1079.606,
+              "mean_exact_ms_fraction": "10722361/10000"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 10,
+              "mean_ms": 0.0005,
+              "P50_ms": 0.0,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "1/2000"
+            }
+          }
+        },
+        "mock-4": {
+          "n": 6,
+          "backend_counts": {
+            "mock-4": 6
+          },
+          "queue_wait_zero_n": 0,
+          "queue_wait_positive_n": 6,
+          "statistics": {
+            "queue_wait_ms": {
+              "n": 6,
+              "mean_ms": 489.6478333333333,
+              "P50_ms": 490.737,
+              "P95_ms": 495.228,
+              "mean_exact_ms_fraction": "2937887/6000"
+            },
+            "prefill_ms": {
+              "n": 6,
+              "mean_ms": 260.4286666666667,
+              "P50_ms": 260.399,
+              "P95_ms": 260.765,
+              "mean_exact_ms_fraction": "390643/1500"
+            },
+            "prefill_end_to_first_content_ms": {
+              "n": 6,
+              "mean_ms": 322.794,
+              "P50_ms": 321.676,
+              "P95_ms": 329.409,
+              "mean_exact_ms_fraction": "161397/500"
+            },
+            "client_TTFT_minus_origin_first_content_ms": {
+              "n": 6,
+              "mean_ms": 0.7387833333333333,
+              "P50_ms": 0.559,
+              "P95_ms": 1.8094,
+              "mean_exact_ms_fraction": "44327/60000"
+            },
+            "client_TTFT_ms": {
+              "n": 6,
+              "mean_ms": 1073.6097833333333,
+              "P50_ms": 1072.9318,
+              "P95_ms": 1078.161,
+              "mean_exact_ms_fraction": "64416587/60000"
+            },
+            "origin_first_content_ms": {
+              "n": 6,
+              "mean_ms": 1072.871,
+              "P50_ms": 1072.65,
+              "P95_ms": 1077.364,
+              "mean_exact_ms_fraction": "1072871/1000"
+            },
+            "origin_prefix_boundary_other_ms": {
+              "n": 6,
+              "mean_ms": 0.0005,
+              "P50_ms": 0.0,
+              "P95_ms": 0.001,
+              "mean_exact_ms_fraction": "1/2000"
+            }
+          }
+        }
+      },
+      "actual_nearest_rank_P50_request": {
+        "arm": "service_curve",
+        "raw_index": 938,
+        "sequence": 306,
+        "cohort": "NEW",
+        "actual_RID": "req_1794695958127_311_9f3c2291",
+        "client_RID": "7503d20f-96b5-4694-bee9-b4ae80875d64",
+        "backend": "mock-1",
+        "ttft_ns": 1071856000,
+        "phase_ms": {
+          "queue_wait_ms": 740.225,
+          "prefill_ms": 120.19,
+          "prefill_end_to_first_content_ms": 211.268,
+          "client_TTFT_minus_origin_first_content_ms": 0.172,
+          "client_TTFT_ms": 1071.856,
+          "origin_first_content_ms": 1071.684,
+          "origin_prefix_boundary_other_ms": 0.001
+        },
+        "phase_exact_ms_fraction": {
+          "queue_wait_ms": "29609/40",
+          "prefill_ms": "12019/100",
+          "prefill_end_to_first_content_ms": "52817/250",
+          "client_TTFT_minus_origin_first_content_ms": "43/250",
+          "client_TTFT_ms": "133982/125",
+          "origin_first_content_ms": "267921/250",
+          "origin_prefix_boundary_other_ms": "1/1000"
+        }
+      },
+      "all_rows_preserved": true,
+      "same_RID_backend_binding": "PASS_ALL_ROWS",
+      "per_request_stage_sum_identity": "EXACT_FRACTION_ALL_ROWS"
+    }
+  },
+  "differences_of_means_only": {
+    "all": {
+      "queue_wait_ms": {
+        "SC_minus_RR_mean_ms": -72.80264538101319,
+        "exact_ms_fraction": "-85506707/1174500"
+      },
+      "prefill_ms": {
+        "SC_minus_RR_mean_ms": -16.948353277990634,
+        "exact_ms_fraction": "-796233637/46980000"
+      },
+      "prefill_end_to_first_content_ms": {
+        "SC_minus_RR_mean_ms": -15.05380974882929,
+        "exact_ms_fraction": "-353613991/23490000"
+      },
+      "client_TTFT_minus_origin_first_content_ms": {
+        "SC_minus_RR_mean_ms": 0.06540658578118348,
+        "exact_ms_fraction": "15364007/234900000"
+      },
+      "client_TTFT_ms": {
+        "SC_minus_RR_mean_ms": -104.73238898680289,
+        "exact_ms_fraction": "-24601638173/234900000"
+      },
+      "origin_first_content_ms": {
+        "SC_minus_RR_mean_ms": -104.79779557258408,
+        "exact_ms_fraction": "-1230850109/11745000"
+      },
+      "origin_prefix_boundary_other_ms": {
+        "SC_minus_RR_mean_ms": 0.007012835249042146,
+        "exact_ms_fraction": "36607/5220000"
+      }
+    },
+    "near_P50_rank45_to55": {
+      "queue_wait_ms": {
+        "SC_minus_RR_mean_ms": 402.1292104915741,
+        "exact_ms_fraction": "10356435687/25754000"
+      },
+      "prefill_ms": {
+        "SC_minus_RR_mean_ms": -55.46634095674458,
+        "exact_ms_fraction": "-285696029/5150800"
+      },
+      "prefill_end_to_first_content_ms": {
+        "SC_minus_RR_mean_ms": -39.306117768113694,
+        "exact_ms_fraction": "-1012289757/25754000"
+      },
+      "client_TTFT_minus_origin_first_content_ms": {
+        "SC_minus_RR_mean_ms": -10.953425347518833,
+        "exact_ms_fraction": "-705236291/64385000"
+      },
+      "client_TTFT_ms": {
+        "SC_minus_RR_mean_ms": 296.39339615593695,
+        "exact_ms_fraction": "38166577623/128770000"
+      },
+      "origin_first_content_ms": {
+        "SC_minus_RR_mean_ms": 307.34682150345577,
+        "exact_ms_fraction": "7915410041/25754000"
+      },
+      "origin_prefix_boundary_other_ms": {
+        "SC_minus_RR_mean_ms": -0.009930263260076105,
+        "exact_ms_fraction": "-15984/1609625"
+      }
+    }
+  },
+  "post_decode_exposure": {
+    "RR": {
+      "post_path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s07-runs\\S07-20261115-01\\RR\\post-run-model-state.json",
+      "post_sha256": "4fa78f43119711d969ab5c765117fa4e42f2809aefb17bcc3dbc16a73554a126",
+      "capture_status": "CAPTURED_API_RESPONSE",
+      "explicit_exposure_coverage_selection_fields": [],
+      "decode_exposure_coverage": "UNKNOWN_NOT_EXPOSED",
+      "actual_request_decode_selection": "UNKNOWN_NO_EXPLICIT_SELECTION_OR_DECISION_HISTORY",
+      "related_raw_fields_NOT_coverage_or_selection_proof": {
+        "candidates": [],
+        "cells": {}
+      },
+      "limits": "Terminal nil-body Explain only; candidate default256 projection is not actual128 or historical selected decode exposure. RR response scheduler disabled has no SC fields."
+    },
+    "service_curve": {
+      "post_path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s07-runs\\S07-20261115-01\\service_curve\\post-run-model-state.json",
+      "post_sha256": "ea7725e2e41e75601aa3e3712b0e20b3e36eeabc14eea9e0c69474c925543ecb",
+      "capture_status": "CAPTURED_API_RESPONSE",
+      "explicit_exposure_coverage_selection_fields": [],
+      "decode_exposure_coverage": "UNKNOWN_NOT_EXPOSED",
+      "actual_request_decode_selection": "UNKNOWN_NO_EXPLICIT_SELECTION_OR_DECISION_HISTORY",
+      "related_raw_fields_NOT_coverage_or_selection_proof": {
+        "candidates": [
+          {
+            "instance": "mock-1",
+            "tpot_caliber": "token",
+            "predicted_tpot_ms": 19.69375012422797,
+            "service_curve_source": "config",
+            "service_curve_provenance": "m7_service_curve_fallback_ewma",
+            "instant_sample_count": 2511,
+            "instant_gate": 0,
+            "instant_tpot_valid": false,
+            "instant_tpot_ms": 0,
+            "decode_signal_age_ms": 411,
+            "decode_pressure_valid": false,
+            "decode_throughput_source": "unavailable",
+            "decode_throughput_provenance": ""
+          },
+          {
+            "instance": "mock-2",
+            "tpot_caliber": "token",
+            "predicted_tpot_ms": 21.617457634835944,
+            "service_curve_source": "config",
+            "service_curve_provenance": "m7_service_curve_fallback_ewma",
+            "instant_sample_count": 2518,
+            "instant_gate": 0,
+            "instant_tpot_valid": false,
+            "instant_tpot_ms": 0,
+            "decode_signal_age_ms": 411,
+            "decode_pressure_valid": false,
+            "decode_throughput_source": "unavailable",
+            "decode_throughput_provenance": ""
+          },
+          {
+            "instance": "mock-3",
+            "tpot_caliber": "token",
+            "predicted_tpot_ms": 31.530928410250027,
+            "service_curve_source": "config",
+            "service_curve_provenance": "m7_service_curve_fallback_ewma",
+            "instant_sample_count": 2445,
+            "instant_gate": 0,
+            "instant_tpot_valid": false,
+            "instant_tpot_ms": 0,
+            "decode_signal_age_ms": 411,
+            "decode_pressure_valid": false,
+            "decode_throughput_source": "unavailable",
+            "decode_throughput_provenance": ""
+          },
+          {
+            "instance": "mock-4",
+            "tpot_caliber": "token",
+            "predicted_tpot_ms": 31.88105940510485,
+            "service_curve_source": "config",
+            "service_curve_provenance": "m7_service_curve_fallback_ewma",
+            "instant_sample_count": 2421,
+            "instant_gate": 0,
+            "instant_tpot_valid": false,
+            "instant_tpot_ms": 0,
+            "decode_signal_age_ms": 411,
+            "decode_pressure_valid": false,
+            "decode_throughput_source": "unavailable",
+            "decode_throughput_provenance": ""
+          }
+        ],
+        "cells": {
+          "mock-1|medium": {
+            "tpot_samples": 470,
+            "pure_decode_tpot_ms": 25.918494032579805,
+            "baseline_pure_decode_tpot_ms": 14.175742187500001,
+            "pure_decode_tpot_p99_ms": 26.82589296875,
+            "active_decode_streams": 20.34468085106383,
+            "output_share": 0.7468297378339604,
+            "legacy_output_share": 0.7468297378339604,
+            "output_only_output_share": 0.42719432023964937
+          },
+          "mock-2|medium": {
+            "tpot_samples": 473,
+            "pure_decode_tpot_ms": 26.075269886363625,
+            "baseline_pure_decode_tpot_ms": 20.152453125,
+            "pure_decode_tpot_p99_ms": 26.866046875,
+            "active_decode_streams": 18.22832980972516,
+            "output_share": 0.7440183914380958,
+            "legacy_output_share": 0.7440183914380958,
+            "output_only_output_share": 0.42626522711972087
+          },
+          "mock-3|medium": {
+            "tpot_samples": 308,
+            "pure_decode_tpot_ms": 41.562439351663976,
+            "baseline_pure_decode_tpot_ms": 21.5935546875,
+            "pure_decode_tpot_p99_ms": 43.507079921875,
+            "active_decode_streams": 17.12012987012987,
+            "output_share": 0.7690314669778611,
+            "legacy_output_share": 0.7690314669778611,
+            "output_only_output_share": 0.4343960793719077
+          },
+          "mock-4|medium": {
+            "tpot_samples": 305,
+            "pure_decode_tpot_ms": 41.32515120389345,
+            "baseline_pure_decode_tpot_ms": 21.600804687500002,
+            "pure_decode_tpot_p99_ms": 43.505529062499996,
+            "active_decode_streams": 16.34426229508197,
+            "output_share": 0.7686219524283658,
+            "legacy_output_share": 0.7686219524283658,
+            "output_only_output_share": 0.43423977923579166
+          }
+        }
+      },
+      "limits": "Terminal nil-body Explain only; candidate default256 projection is not actual128 or historical selected decode exposure. RR response scheduler disabled has no SC fields."
+    }
+  },
+  "limits": [
+    "Origin elapsed durations and client TTFT have different start anchors; their residual cannot isolate gateway/network components.",
+    "Near-P50 conditioning changes cohort mix; neither its mean deltas nor separate metric quantiles attribute a causal share of the TTFT median difference.",
+    "Terminal poststate cannot fill historical selected sources, exposure coverage or actual128 decode selection; no new field/log/source audit."
+  ],
+  "native": "NOT_RUN",
+  "shared_lease": "NOT_READ_OR_MODIFIED",
+  "sealed92files": "NOT_MODIFIED"
+}

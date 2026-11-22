@@ -1,0 +1,18 @@
+本轮在途重复回源筛查关闭：未发现安全可合并的完整同键请求，不新增实现或压测。
+
+完整键：直接调用与B24封存commit逐字节一致的原NormalizeMessages、ExtractParams、BuildKey，结合实际raw.payload、实际访问日志tenant/model及哈希绑定配置，重建1990个完整Key.String。保留租户、模型、cache_revision、全部上下文/消息、所有生成参数、max_ctx命名空间隔离；未以REPEAT、提示词或语义相近选同伴。1990个完整键全部唯一，Policy.Check全部允许。完整键是重建值，原日志未直接记录；raw payload不是TCP抓包。
+
+现有SingleFlight：staged/L3前已经执行Join；相同完整键共享既有flight，不需要另加一层。实际cache_role=leader来自现有JoinLeader分支，但leader不等于Do1，已逐requestID关联：
+NEW/MISS：995条，leader，outcome=MISS，每条Do=1。
+REPEAT/HIT：460条，leader，outcome=STORED_HIT，每条Do=0。
+REPEAT/MISS：535条，leader，outcome=MISS，每条Do=1。
+
+分类：完整键不同、没有安全同键同伴1990条；同键但无时间重叠0条；安全同键重叠0条；已合并0条；遗漏重复Do0条。460个STORED_HIT来自L3缓存，不是MERGE_WAITER，不算在途合并。
+
+时间：逐条关联了1990个实际handler_enter→handler_finalize请求包络和1530个adapter_Do→本地work_release区间，均为同一网关时钟。leader的精确Join起点未记录，仍未知；没有waiter Join enter/wake记录。请求包络不是精确flight所有权区间，本地work_release也不是远端释放。没有任何完整同键候选对，因此精确Join边界缺失不会改变本轮“无安全同键重叠”的结论。
+
+有界收益：安全可合并请求0，理论可少发Do0；等待leader的人群为空，均值/P99不适用，未填成0ms。全部complete_replay标签均为leader，没有MERGED；真实complete_replay follower若存在，等待leader完整结果的全部成本必须进入其TTFT。没有新后端实验，实际后端净收益未测，不能把理论少发次数或MERGED标签当NEW生成提速。
+
+去向：关闭本轮完整同键合并方向；没有复现现有SingleFlight遗漏，不写第二层合并器、不修改已有链路、不调预测器、不重复B24。分阶段后端接口仅保留为特定方向的外部依赖，本轮不改冻结Mock或扩大测试范围。没有新候选，因此不提供新压测执行提示。
+
+验证：原模块Go重建核查通过；1990条Join/区间/Do关联断言通过；owner副本匹配封存commit，原输入与源码哈希未变。新增负载0秒，共享累计41262秒、保护14640秒不变，MC未触碰。Goal保持active，原三项性能目标尚未全部完成。

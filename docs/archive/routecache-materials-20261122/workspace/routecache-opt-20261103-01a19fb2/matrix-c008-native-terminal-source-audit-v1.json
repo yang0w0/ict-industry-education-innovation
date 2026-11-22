@@ -1,0 +1,189 @@
+{
+  "schema": "C8_closed_native_terminal_source_audit_v1",
+  "at_utc": "2026-11-03T16:34:53.078293+00:00",
+  "original_protocol_terminal_recoverable": false,
+  "original_failed_window_or_checkpoint_promoted": false,
+  "client_complete_component_diagnostic_passed": true,
+  "original_checkpoint": "incomplete1/2",
+  "formal_pairs_added": 0,
+  "load_charge_observed": 34262,
+  "new_native_windows_or_charge": 0,
+  "native_complete_notice": null,
+  "native_final_credit_request_cancelled_count": null,
+  "native_final_credit_request_error_count": null,
+  "client_record_was_cancelled_false_coverage": {
+    "numerator": 1013,
+    "denominator": 1013
+  },
+  "client_record_error_count": 0,
+  "source_counter_domain_proof": {
+    "record_metadata_source": "record_processor_service.py:476-503 maps RequestRecord.cancellation_perf_ns to metadata.was_cancelled",
+    "credit_cancel_source": "worker.py:1372-1385 and1441-1485 use CreditContext.cancelled or task.cancelled for CreditReturn.cancelled",
+    "record_can_precede_credit_return": "worker.py:1731-1735 emits inference record and marks record_emitted; enclosing async method returns credit only in later finally. An async cancellation can happen after emit and before return. This is a source counterexample to unconditional equality, not evidence that it happened in C8.",
+    "credit_classification": "credit_counter.py:377-402 counts cancelled returns separately from completed; noncancel errors also complete and increment error counter",
+    "All_credits_completed_scope": "phase_orchestrator.py:351-360 emits in finally. Source currently read, not pre-frozen under the old native bindings. It is not a success assertion.",
+    "native_export_count_scope": "CompletedRequestCountMetric derives successes+errors; RecordsManager is_complete uses incomplete_reason/cancelled aggregation outcome. These do not serialize final credit cancellation totals."
+  },
+  "actual_native_export": {
+    "is_complete": true,
+    "was_cancelled": false,
+    "request_count": {
+      "unit": "requests",
+      "avg": 1013.0
+    },
+    "completed_request_count": {
+      "unit": "requests",
+      "avg": 1013.0
+    },
+    "request_error_rate": {
+      "unit": "%",
+      "avg": 0.0
+    },
+    "error_summary": [],
+    "benchmark_duration": {
+      "unit": "sec",
+      "avg": 60.74171648
+    }
+  },
+  "actual_native_top_level_phase_cancel_keys": [
+    "was_cancelled",
+    "credit_to_start_latency"
+  ],
+  "line1133_fragment": {
+    "line": 1133,
+    "raw_ascii": " completed=1,013, cancelled=0 | elapsed=60.76s",
+    "scope": "Matches only the sessions/completed/cancelled elapsed suffix of the official completion formatter. Missing phase prefix/request errors are never reconstructed."
+  },
+  "logging_existing_capability": {
+    "LoggingConfig_fields": [
+      "level"
+    ],
+    "LoggingConfig_extra": "forbid",
+    "Environment_LOGGING_fields": [
+      "QUEUE_MAXSIZE"
+    ],
+    "default_relative_file": "logs/aiperf.log",
+    "per_process_destination_option_in_reviewed_installed_config": false,
+    "actual_per_process_option_model_validation": "per_process_log=True rejected with ValidationError",
+    "handler": "common/logging.py:185-190 and227-243 gives every child standardlogging FileHandler to same artifact path, default append; no process-specific filename argument in this interface",
+    "mechanism_of_partial_line_loss": null,
+    "main_stdout_phase_count": 0,
+    "main_stderr_bytes": 0,
+    "child_stderr_files": 17,
+    "child_stderr_nonempty": 0,
+    "additional_official_sink_review": "Delegated to miss_pool_projection; no claim that every external plugin capability is exhausted."
+  },
+  "component_audit_path": "workspace/routecache-opt-20261103-01a19fb2\\matrix-c008-gateway-closed-independent-component-audit-v1.json",
+  "component_audit_sha256": "cf4315034163dbc83460ce2452ae44af5acdaf1893bf5305edc8f9752fb2743c",
+  "independent_native_scope_path": "workspace/routecache-opt-20261103-01a19fb2\\matrix-c008-native-terminal-scope-independent-v1.json",
+  "independent_native_scope_sha256": "6bc26f57cf9428fe68865aefb20fdeda8558490f92217e917f52a3ce256787b8",
+  "native_source_evidence": {
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\workers\\worker.py": {
+      "sha256_now": "4b84d4c251a9e1a0366fde196b93a42c77ec1cf00b6ae4095b51e3b2d799e5c6",
+      "pre_frozen_expected_sha256": "4b84d4c251a9e1a0366fde196b93a42c77ec1cf00b6ae4095b51e3b2d799e5c6",
+      "matches_pre_frozen_binding": true,
+      "provenance": "Pre-frozen source binding checked against current bytes"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\credit\\structs.py": {
+      "sha256_now": "45af3b69b47795a149400131ba3babd0108022083db966f0a3f458476e0ee03b",
+      "pre_frozen_expected_sha256": null,
+      "matches_pre_frozen_binding": null,
+      "provenance": "Current installed source read only; no retrospective frozen identity claim"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\credit\\callback_handler.py": {
+      "sha256_now": "a4861e82c3bb5bf222ec7a2e73f9199a3a3fc3aed71cc3053450f0937debb314",
+      "pre_frozen_expected_sha256": "a4861e82c3bb5bf222ec7a2e73f9199a3a3fc3aed71cc3053450f0937debb314",
+      "matches_pre_frozen_binding": true,
+      "provenance": "Pre-frozen source binding checked against current bytes"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\timing\\phase\\credit_counter.py": {
+      "sha256_now": "e7ac5689e630f6eec9b8b6d5ae1e0846ce45d6db5a9116cab2b80c96df1382fd",
+      "pre_frozen_expected_sha256": "e7ac5689e630f6eec9b8b6d5ae1e0846ce45d6db5a9116cab2b80c96df1382fd",
+      "matches_pre_frozen_binding": true,
+      "provenance": "Pre-frozen source binding checked against current bytes"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\timing\\phase\\progress_tracker.py": {
+      "sha256_now": "fb36d4cb18f68666bd12e9f18d7e65249a22347e2179690a3cb01baf05c57471",
+      "pre_frozen_expected_sha256": "fb36d4cb18f68666bd12e9f18d7e65249a22347e2179690a3cb01baf05c57471",
+      "matches_pre_frozen_binding": true,
+      "provenance": "Pre-frozen source binding checked against current bytes"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\timing\\phase\\runner.py": {
+      "sha256_now": "2fedd89e7c81cb209865e6e8196560c7b12b4ea1d2b27f39533afc382fa6c730",
+      "pre_frozen_expected_sha256": "2fedd89e7c81cb209865e6e8196560c7b12b4ea1d2b27f39533afc382fa6c730",
+      "matches_pre_frozen_binding": true,
+      "provenance": "Pre-frozen source binding checked against current bytes"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\timing\\phase_orchestrator.py": {
+      "sha256_now": "37f0d8e5e99ca37d3cd9acda829961066e615584c3c9963912139cfddc35b5ff",
+      "pre_frozen_expected_sha256": null,
+      "matches_pre_frozen_binding": null,
+      "provenance": "Current installed source read only; no retrospective frozen identity claim"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\records\\record_processor_service.py": {
+      "sha256_now": "fbcf266650c0b3604d0f605f2f3c105f07bc59519943a882257a1b71a58c399d",
+      "pre_frozen_expected_sha256": "fbcf266650c0b3604d0f605f2f3c105f07bc59519943a882257a1b71a58c399d",
+      "matches_pre_frozen_binding": true,
+      "provenance": "Pre-frozen source binding checked against current bytes"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\records\\records_tracker.py": {
+      "sha256_now": "b32b6b27b25f247983143e4cab6caf72cd13827549989ba297a46d6b89130ced",
+      "pre_frozen_expected_sha256": null,
+      "matches_pre_frozen_binding": null,
+      "provenance": "Current installed source read only; no retrospective frozen identity claim"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\records\\records_manager.py": {
+      "sha256_now": "03b9b193bb5744df74f6685f0ac935572abe25949d0fd42d40a51c87c3d10c9e",
+      "pre_frozen_expected_sha256": null,
+      "matches_pre_frozen_binding": null,
+      "provenance": "Current installed source read only; no retrospective frozen identity claim"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\metrics\\types\\request_count_metric.py": {
+      "sha256_now": "a95c091669b054dab486cbfa175476931d3d463bd5b1293001ecd7c37afb67da",
+      "pre_frozen_expected_sha256": null,
+      "matches_pre_frozen_binding": null,
+      "provenance": "Current installed source read only; no retrospective frozen identity claim"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\metrics\\types\\completed_request_count_metric.py": {
+      "sha256_now": "a69546eb9853cfd117afca9b3a4b01a58892192114c210e5ddd35334d415394e",
+      "pre_frozen_expected_sha256": "a69546eb9853cfd117afca9b3a4b01a58892192114c210e5ddd35334d415394e",
+      "matches_pre_frozen_binding": true,
+      "provenance": "Pre-frozen source binding checked against current bytes"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\logging.py": {
+      "sha256_now": "a5a3e32d64e6a861510072d0648c088906f054ee5eca2bb9d84448803ac97d05",
+      "pre_frozen_expected_sha256": null,
+      "matches_pre_frozen_binding": null,
+      "provenance": "Current installed source read only; no retrospective frozen identity claim"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\config\\logging.py": {
+      "sha256_now": "b599df623d1bb3464996ddfe9f4100bea8e012c87f0288c3f646a580d152d909",
+      "pre_frozen_expected_sha256": null,
+      "matches_pre_frozen_binding": null,
+      "provenance": "Current installed source read only; no retrospective frozen identity claim"
+    },
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\config\\artifacts.py": {
+      "sha256_now": "5f39b3a2652f0cea5b62d61ce1fbf961913183fa58a5b2ca6d5aed9c9a809e82",
+      "pre_frozen_expected_sha256": null,
+      "matches_pre_frozen_binding": null,
+      "provenance": "Current installed source read only; no retrospective frozen identity claim"
+    }
+  },
+  "original_artifact_sha256": {
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c008-gateway\\artifacts\\logs\\aiperf.log": "18318f388403b7d0a99d3d174b02d35d2c406e262371dee4d4b7081d7cb133b9",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c008-gateway\\artifacts\\profile_export_aiperf.json": "263534008e21aade223f836af7298687e7f2cf0611e45968a193d2fb3ca3ceb9",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c008-gateway\\artifacts\\profile_export_raw.jsonl.gz": "233e29f3f9a4b039eb985fa3884abee9504e6e774d7da6d3d2adea5a791816c3",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c008-gateway\\artifacts\\profile_export.jsonl.gz": "6e42886e8cc57abb24dd521b2ee13816628aeb7c7e5726d3e59c097a0ebf659b",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c008-gateway\\window.json": "4cedf31307ed4e2ca71c71e7d7104be16975d8024bfe30e3d26e3d9a6e9bea82",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c008-gateway\\matrix-integrity-verification.json": "e7fdc1c41b9b4af21c8013426b38f82bfb0d5e7f314e8fc34fad2ba68e04f5b6",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\checkpoint-c008.json": "2509af4945a2bb15a98d9bd5275ac3ace78232a74942e97e980392dde04d6037",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\dispatch-c008.json": "6ee02657a1f6f7e86fc7ea5136f435cfb807ade0c4a905ec85671223fa0983be"
+  },
+  "limitations": [
+    "No NOTICE is fabricated. Session cancellation fragment is not a direct requestcredit cancellation counter.",
+    "Full1013 success supports only end-to-end client record diagnostics with exact population and SSE/usage/header/cache/source/marker proof provided by the independent component audit.",
+    "No claim that asyncdrop, interleavedwrites or latecreditcancellation is the observed cause; logger loss mechanism and final credit counters remain unmeasured.",
+    "No native library, time/statistical code, old verification, dispatch, failed checkpoint, budget or data was modified.",
+    "Future protocol must retain complete credit counter evidence or a separately authorized source-equivalent durable native path; this audit does not silently weaken that gate."
+  ]
+}

@@ -1,0 +1,91 @@
+<div id="rc-module-latency">
+  <h2>TTFT P99 与平均 TPOT</h2>
+  <div class="viz-controls rc-controls">
+    <label class="form-label">并发
+      <select class="form-select" id="rc-latency-concurrency">
+        <option value="32">32</option><option value="128">128</option>
+      </select>
+    </label>
+    <label class="form-label">成绩范围
+      <select class="form-select" id="rc-latency-view">
+        <option value="repair">基线 / 修复前 / 修复后</option>
+        <option value="modules">全部模块原始独测</option>
+        <option value="stability">最新缓存重复验证</option>
+      </select>
+    </label>
+  </div>
+  <div class="text-small rc-caption">固定 Mock · 两快两慢 · 50% 语义重复 / 50% 新请求 · 每窗口发压 60 秒</div>
+  <div class="text-small rc-caption">TPOT：ms/Mock 输出工作单元，含单帧缓存回放零值；非真实模型解码性能。</div>
+  <div class="text-small rc-caption" id="rc-latency-method"></div>
+  <div id="rc-latency-results" aria-live="polite"></div>
+  <div class="text-small rc-caption" id="rc-latency-scope"></div>
+  <script type="application/json" id="rc-latency-data">__COMPARISON_DATA__</script>
+</div>
+<style>
+#rc-module-latency { color:var(--foreground); }
+#rc-module-latency .rc-controls { margin-top:calc(var(--font-size-base) * .5); }
+#rc-module-latency .rc-caption { margin-top:calc(var(--font-size-base) * .5); }
+#rc-module-latency .rc-table { margin-top:calc(var(--font-size-base) * .5); }
+#rc-module-latency .rc-number { display:block; font-variant-numeric:tabular-nums; white-space:nowrap; }
+#rc-module-latency details { margin-top:calc(var(--font-size-base) * 1); }
+#rc-module-latency summary { color:var(--foreground); }
+</style>
+<script>
+(() => {
+  const root = document.getElementById('rc-module-latency');
+  const data = JSON.parse(root.querySelector('#rc-latency-data').textContent);
+  const concurrency = root.querySelector('#rc-latency-concurrency');
+  const view = root.querySelector('#rc-latency-view');
+  const results = root.querySelector('#rc-latency-results');
+  const method = root.querySelector('#rc-latency-method');
+  const scope = root.querySelector('#rc-latency-scope');
+  const esc = x => String(x).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmt = x => Number(x).toLocaleString('zh-CN', {minimumFractionDigits:3, maximumFractionDigits:3, useGrouping:false});
+  const signed = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${fmt(Math.abs(x))}`;
+  const value = m => m === null ? '未单独复测' : `<span class="rc-number">${fmt(m.ttft_p99_ms)}</span><span class="rc-number">${fmt(m.avg_tpot_ms)}</span><span class="text-small">N=${m.requests}</span>`;
+  const diff = d => ['ttft_p99_ms','avg_tpot_ms'].map(k => `<span class="rc-number">${signed(d[k].ms)} ms</span>`).join('');
+  const table = (heads, rows, caption) => `<div class="table-responsive rc-table"><table class="table table-sm"><caption class="sr-only">${esc(caption)}</caption><thead><tr>${heads.map(h=>`<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+  const row = (label, cells) => `<tr><th scope="row">${esc(label)}</th>${cells.map(c=>`<td class="text-end">${c}</td>`).join('')}</tr>`;
+  const scoreHead = title => `${title}<br><span class="text-small">P99 / 平均 TPOT</span>`;
+  function render() {
+    const c = concurrency.value;
+    if (view.value === 'repair') {
+      method.textContent = '同批修复对照 · P99：AIPerf 原生 · 数值单位 ms（每格上 P99，下平均 TPOT）· 差值为修后−修前，负值更快';
+      const rows = data.repair[c].map(r => row(r.label, [value(r.baseline), value(r.before), value(r.after), diff(r.after_minus_before)]));
+      results.innerHTML = table(['范围',scoreHead('基线'),scoreHead('修复前'),scoreHead('修复后'),'修后−修前<br><span class="text-small">P99 / TPOT</span>'],rows,`并发${c}三阶段成绩`) +
+        '<details><summary>网关全开时，仅关闭 L3 的起止控制</summary>' +
+        table(['条件',scoreHead('成绩')], data.l3_off_controls[c].map((m,i)=>row(['起始：仅关闭 L3','修复后：L3 开启','结束：仅关闭 L3'][i],[value(m)])), '全开网关的 L3 条件控制') + '</details>';
+      scope.textContent = '基线：可选模块全关 / RR。L3 独测：旧串行→staged+overlap+100ms，Stage1=false；全开：原 staged→staged+overlap+100ms，Stage1=true。前后含代码与配置变化。';
+    } else if (view.value === 'modules') {
+      method.textContent = '原始模块消融批次 · P99：AIPerf 原生 · 数值单位 ms（每格上 P99，下平均 TPOT）';
+      const rows = data.modules[c].map(r => row(r.label, [`<span class="text-small">${esc(r.reference)}</span>${value(r.baseline)}`,value(r.before),value(r.after)]));
+      results.innerHTML = table(['模块',scoreHead('对照基线'),scoreHead('修复前'),scoreHead('修复后')],rows,`并发${c}全部模块实测和缺测`) +
+        '<details><summary>原始直连、网关及结束基线</summary>' +
+        table(['控制组',scoreHead('成绩')], data.baselines[c].map(m=>row(m.arm,[value(m)])), '原始基线及结束漂移检查') + '</details>';
+      scope.textContent = '修后独测缺失均保留空缺；L3 完整修复对照见三阶段视图。M9 依赖 M7，非严格单模块。精确缓存/前缀/重试分别没有精确重复/适用前缀/故障。';
+    } else {
+      method.textContent = 'ABBA + BAAB · A/B 各 4 个 60 秒窗口 · 合并原始请求 nearest-rank P99 · 单位 ms（每格上 P99，下平均 TPOT）';
+      const rows = data.stability[c].map(r => row(r.label, [value(r.baseline),value(r.after),diff(r.after_minus_baseline)]));
+      const interval = p => `<span class="rc-number">${signed(p.mean_paired_gain_percent)}%</span><span class="rc-number text-small">[${signed(p.ci95_percent[0])}, ${signed(p.ci95_percent[1])}]</span>`;
+      results.innerHTML = table(['场景',scoreHead('A 所有缓存关'),scoreHead('B 修后缓存开'),'B−A<br><span class="text-small">P99 / TPOT</span>'], rows, `并发${c}最新缓存开关合并成绩`) +
+        '<details><summary>四对窗口的提升率与 95% 区间（正值更快）</summary>' +
+        table(['场景','P99 提升率 [CI]','TPOT 提升率 [CI]'],data.stability[c].map(r=>row(r.id,[interval(r.paired_p99),interval(r.paired_tpot)])),'配对提升率及小样本不确定性')+'</details>';
+      scope.textContent = '整体稳定提升：未证明。此处 A 关闭整个缓存，区别于仅关闭 L3 的控制；Stage1=true，区别于三阶段 L3 独测。平均 TPOT 包含缓存单帧零值，非真实模型解码性能。';
+    }
+  }
+  function apply(saved) {
+    const state = saved?.modelContent;
+    if (state && ['32','128'].includes(String(state.concurrency))) concurrency.value = String(state.concurrency);
+    if (state && ['repair','modules','stability'].includes(state.view)) view.value = state.view;
+    render();
+  }
+  function update() {
+    render();
+    if (window.openai?.setWidgetState) window.openai.setWidgetState({modelContent:{concurrency:Number(concurrency.value),view:view.value},privateContent:null}).catch(()=>{});
+  }
+  concurrency.addEventListener('change', update);
+  view.addEventListener('change', update);
+  window.addEventListener('openai:set_globals', event => apply(event.detail?.globals?.widgetState));
+  apply(window.openai?.widgetState);
+})();
+</script>

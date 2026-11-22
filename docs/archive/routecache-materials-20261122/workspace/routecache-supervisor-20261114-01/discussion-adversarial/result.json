@@ -1,0 +1,183 @@
+{
+  "role": "independent_adversarial_review",
+  "status": "PAUSED_BY_COORDINATOR_AFTER_INITIAL_EVIDENCE_READ",
+  "scope": "Offline evidence only; interrupted before full feasibility review or experiment design. No tests, Go, services, HTTP or load started. No legacy files changed.",
+  "conclusions": [
+    "正式成绩仍为0/3对；历史G/G工程臂不能证明正式D/G达标。",
+    "当前protocol.goals.formal写四个Mock后端；所引用正式冻结合同/PLAN却绑定同一对Mock。正式可比性需总管在诊断后统一，不能默默沿用历史绑定。",
+    "400ms候选的历史直接目标仅16/5012请求，覆盖51条本臂P99尾请求中的16条，全部在首批32条。05-G-R0没有目标超时，P99仍416.796ms，因此不能把400ms视为全部尾部的解法。",
+    "可信快节点策略尚不能凭历史可见零队列或eligible计数推断实际改派收益；其当前工作负载覆盖率和反事实排队仍待诊断。",
+    "冻结文档要求首个非空正文TTFT；正式适配器止点、同期D、拓扑和当前配置未核实，尚不能判定40%/30%目标可达或不可达。"
+  ],
+  "evidence": [
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\protocol.json",
+      "fields": [
+        "goals.formal",
+        "baseline.formal_pairs_completed",
+        "iteration_rules"
+      ],
+      "finding": "Four frozen Mock backends stated; formal pairs 0; stage1 offline only."
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\TTFT-P99-首轮三方裁定.md",
+      "section": "正式工作负载与判定",
+      "finding": "D direct and G gateway use same pair; C32 600s plus120s grace; four primes excluded; DG/GD/DG; per-pair native linear P99 >=40% reduction and equally weighted all-request TPOT >=30% reduction."
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\TTFT-P99-第二轮三方裁定.md",
+      "section": "正式验收与可达性",
+      "finding": "Document states unprefixed eight-output-unit fast/slow first-content service lower bounds184/368ms, conditional on verifying native timer endpoint; TPOT condition (1-h)r<=0.70, stretch<=0.60. Not independently recomputed before pause."
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\verification-decision-888-20261113-02\\CANDIDATE-FREEZE.json",
+      "fields": [
+        "topology",
+        "source_zip_sha256",
+        "gateway_sha256",
+        "mock_sha256"
+      ],
+      "finding": "Historical formal freeze binds two Mock endpoints19001/19002 and old888 source/binary, not current900-02 candidate."
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\verification-decision-888-20261113-02\\authority-resources-controller\\controller-review\\PLAN.json",
+      "fields": [
+        "topology",
+        "C32",
+        "gates",
+        "reporting",
+        "official_nonce"
+      ],
+      "finding": "D starts mock-a/mock-b only; G starts same mocks plus dependencies; B gateway is not D; each pair required; pooled results cannot replace pairs; nonce unissued proposal."
+    },
+    {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\sync-budget-candidate-20261114-01\\evidence\\SUMMARY.json",
+      "fields": [
+        "all_requests",
+        "all_P99_tail_requests",
+        "target_timeouts",
+        "target_fraction_of_tail",
+        "target_all_in_initial_dispatch32",
+        "historical_correct_hit_opportunities_after400",
+        "limits",
+        "arms[2]"
+      ],
+      "values": {
+        "all_requests": 5012,
+        "all_P99_tail_requests": 51,
+        "target_timeouts": 16,
+        "target_fraction_of_tail": 0.3137254901960784,
+        "target_fraction_all": 0.0031923383878691143,
+        "target_all_in_initial_dispatch32": true,
+        "correct_hits": 1725,
+        "historical_correct_hit_opportunities_after400": 2,
+        "05_G_R0_target_requests": 0,
+        "05_G_R0_native_P99_ms": 416.796188,
+        "05_G_R0_NEW_MISS_P99_ms": 416.368498
+      },
+      "limits": "Headers ready125.7801..311.3837ms does not prove content ready at400ms. Two late correct hits422/427ms are opportunity risks, not predicted measured hit loss. No counterfactual benefit measured."
+    },
+    {
+      "path": "workspace/routecache-origin-routing-goal-20261113-01\\analysis\\routing06-results\\ARMS.json",
+      "fields": [
+        "[0]",
+        "[1]",
+        "[2]",
+        "[3]",
+        "[4]",
+        "[5]"
+      ],
+      "finding": "Six G arms only; no same-period D in this table. 01/04/05 R0 P99=416.446543/426.245516/416.796188ms. WC08C16 arm P99=432.190919ms, TPOT=8.313424ms, RPS=25.282100; this alone cannot qualify current trusted policy or formal goals."
+    },
+    {
+      "path": "workspace/routecache-origin-routing-goal-20261113-01\\runs\\routing-v12-cap16-screen-02\\recomputed\\summary.json",
+      "fields": [
+        "01-G-R0.groups",
+        "01-G-R0.route_counts",
+        "01-G-R0.nodes",
+        "01-G-R0.backend_work"
+      ],
+      "finding": "01-G-R0 contains301 slow-node NEW/MISS and94 slow-node REPEAT/MISS; these are all cohort requests, not counts over a formal cutoff. route_counts reports607 slow_selected/fast_eligible_below_queue_knee and590 known_slower_at_decision, which are not equivalent to trusted-policy-qualified opportunities. All four selected-node actual queue summaries in this arm are zero; no unselected-node counterfactual proven."
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\routing-capacity-observer-891-01\\trusted-fast-capacity-01\\OWNER.json",
+      "fields": [
+        "parent",
+        "scope",
+        "Go"
+      ],
+      "finding": "Independent defaultOFF experimental preference; not sealed joint900; owner file Go=NOT_RUN. Later validation directories exist but were not inspected before pause, so this owner field is not treated as current final qualification."
+    },
+    {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\sync400-wire-functional-20261114-01\\README.md",
+      "sections": [
+        "当前事实",
+        "实物与场景",
+        "配置及证明范围"
+      ],
+      "finding": "Document states wire execution0, 16 planned functional leaves; body-delayed600ms case explicitly distinguishes headers from first content. Controlled dependencies do not prove physical33000-bank/native performance qualification."
+    }
+  ],
+  "ranked_bottlenecks": [
+    {
+      "rank": 1,
+      "name": "Slow-node origin service path remaining without lookup timeouts",
+      "evidence": "SUMMARY.json arms[2].cohort_final_status.NEW/MISS; recomputed summary01-G-R0.groups",
+      "observed": "05-G-R0 NEW/MISS P99=416.368498ms with target_timeouts0; 01-G-R0 slow-origin MISS cohort395/1668.",
+      "formal_over_threshold_count": "UNKNOWN",
+      "causal_limit": "No same-period D target line or current trusted-policy eligibility reconstruction; cohort counts do not establish salvageable tail count."
+    },
+    {
+      "rank": 2,
+      "name": "Startup synchronous lookup wait",
+      "evidence": "cache_budget SUMMARY.json target_timeouts/target_all_in_initial_dispatch32",
+      "observed": "16/5012 overall,16/51 per-arm P99 tail union; all initial dispatch32.",
+      "formal_over_threshold_count": "UNKNOWN",
+      "causal_limit": "400ms benefit not measured; header readiness insufficient; could lose2 historical correct-hit opportunities and alter receive TPOT/ITL."
+    },
+    {
+      "rank": 0,
+      "name": "Measurement/comparability prerequisite",
+      "evidence": "protocol.goals.formal versus CANDIDATE-FREEZE.topology/PLAN.topology",
+      "observed": "Four-backend unified goal versus two-backend historical formal binding; engineering arms are G/G and source/build differs.",
+      "causal_limit": "Resolve before any formal feasibility or pass claim; this is a measurement blocker, not a product latency cause."
+    }
+  ],
+  "next_action": {
+    "state": "PAUSED_WAITING_COORDINATOR_DIAGNOSTIC_EVIDENCE",
+    "instruction": "Do not run tests/services/load or continue discussion. Coordinator will resume cross-review after diagnosis and clarification of 东街测试.",
+    "experiment_design": "NOT_COMPLETED_BEFORE_COORDINATOR_PAUSE"
+  },
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-adversarial\\result.json"
+  ],
+  "validation": {
+    "performed": [
+      "PowerShell read-only targeted Get-Content/Get-Item/Get-ChildItem",
+      "rg targeted documentation lookup",
+      "ConvertFrom-Json -AsHashtable for evidence field inspection"
+    ],
+    "not_run": [
+      "Go",
+      "build",
+      "tests",
+      "native performance",
+      "HTTP",
+      "services",
+      "load",
+      "formal pairs",
+      "new raw request recomputation"
+    ],
+    "read_error": "Initial ConvertFrom-Json without-AsHashtable rejected an empty JSON property; subsequent-AsHashtable read succeeded.",
+    "reason": "Stage1 offline-only restriction, then coordinator immediate pause."
+  },
+  "unknowns": [
+    "Final frozen topology: four physical endpoints or original two; same profiles, aliases, capacity and flags for D/G.",
+    "Actual current formal native adapter first-nonempty-content endpoint and TPOT output-unit denominator.",
+    "Same-period direct D P99/TPOT and all dispatch/completion/error/invalid denominators.",
+    "Current trusted-policy-qualified opportunity count over formal threshold, real fast-node capacity after redirection, and current final validation status.",
+    "400ms current-build complete-content delivery, cancellation/fencing and paired TTFT/TPOT/ITL/throughput effects.",
+    "Combined feasibility, missing high-impact legal alternatives, selected high-information experiment and stopping criteria were intentionally not completed after pause.",
+    "Real PPU/Qwen performance remains untested."
+  ]
+}

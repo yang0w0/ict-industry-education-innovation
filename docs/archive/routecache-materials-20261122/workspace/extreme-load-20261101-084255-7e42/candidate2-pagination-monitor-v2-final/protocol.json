@@ -1,0 +1,253 @@
+{
+  "arms": [
+    "D",
+    "O"
+  ],
+  "capacity": {
+    "arrival_lag_max_ms": 250,
+    "arrival_lag_p99_ms": 50,
+    "backlog": {
+      "exclude_first_seconds": 10,
+      "mean_last20_minus_first20_max": "max(2,0.1*RPS)",
+      "ols_slope_max": "max(0.5,0.02*RPS)"
+    },
+    "bucket_tolerance": "max(2 requests,0.05*RPS)",
+    "consecutive_failures_to_stop": 2,
+    "extension_once_if_256_stable": [],
+    "internal_experiment_criteria_not_product_SLA": true,
+    "new_window_p99_ms_per_workunit": 35,
+    "per_second_bucket_pass_fraction": 0.95,
+    "probe_seconds": 60,
+    "reference_scope": "highest valid shortstable D point, not600s capacity confirmation",
+    "refinement": "even midpoint between last stable and first failure; no repeated cell",
+    "refinements_max_per_arm": null,
+    "refinements_max_total": 2,
+    "stable": "all planned business complete successful; no failed or undispatched",
+    "steps": [
+      12,
+      18,
+      24,
+      36,
+      48,
+      72,
+      96,
+      144,
+      192,
+      256
+    ],
+    "ttft_p99_ms": 1500
+  },
+  "configuration_differences": [
+    {
+      "G": false,
+      "G_absent": false,
+      "O": true,
+      "O_absent": false,
+      "path": "cache.enabled"
+    },
+    {
+      "G": false,
+      "G_absent": false,
+      "O": true,
+      "O_absent": false,
+      "path": "cache.l3.enabled"
+    },
+    {
+      "G": 32,
+      "G_absent": false,
+      "O": 16,
+      "O_absent": false,
+      "path": "routing.max_concurrency_per_instance"
+    },
+    {
+      "G": false,
+      "G_absent": false,
+      "O": true,
+      "O_absent": false,
+      "path": "routing.queue.enabled"
+    }
+  ],
+  "created_unix_ns": 1793538824538069600,
+  "diagnostics": {
+    "all_observer_cost_included": true,
+    "budget": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\main\\observer-budget.json",
+      "sha256": "ed85b5e7f909a221399c4ca3f7496f7da349345ef92c4e60aac00a3283930e0c"
+    },
+    "enabled": true,
+    "endpoints": [
+      "Mock /metrics",
+      "O /metrics"
+    ],
+    "interval_seconds": 1
+  },
+  "finite": {
+    "execution_manifest_sha256": "7f707f3055cabeb05812ec53c4fa43e7ff39cde718ec7740a2351f7aac9e062c",
+    "observer_budget_sha256": "ed85b5e7f909a221399c4ca3f7496f7da349345ef92c4e60aac00a3283930e0c",
+    "policy_sha256": "778a5b72084bb4d4c0497d0b962ef3eac80879f3decab0b30b199df63d4132c0",
+    "protocol_id": "finite-ten-day-v1"
+  },
+  "fixed_low_boundary": "8/5",
+  "formal_failure_stop": "first valid performance failure cancels remaining scene rounds; never remove failed round",
+  "grades": {
+    "formal": 600,
+    "retest": 180,
+    "screen": 60
+  },
+  "legacy_protocol": {
+    "path": "workspace/extreme-load-20261101-084255-7e42\\main\\before-finite-activation-v1\\protocol.json",
+    "sha256": "d12e3838f8648756aa4de1c369760ebdbda12c9fbd9a5fc0c0a4c499024f0624"
+  },
+  "limits": "finite coverage only; missing/N/A/insufficient/failed not passed; Mock not real generating model performance",
+  "metadata_output_fix": {
+    "HTTP_started": 0,
+    "candidate_unchanged": true,
+    "current_entry_sha256": "858163717361126ac259fca20c0d223d8c7798329f4ba345374e5310408f5cf3",
+    "error": "TypeError: Object of type Decimal is not JSON serializable",
+    "failed_artifact": "main/verdict-l1-cap-01-incomplete.json",
+    "previous_entry_sha256": "cef00d35eac93a950fcb4c43fac666c70e824a3ded3f4db3f3c51d6e3630bc30",
+    "prior_protocol_sha256": "c77db880ae46f1b50f736366d473f6cbf2ac6ce2b26d73bd456bc8599d19cdaf",
+    "scope": "offline small-verdict Decimal serialization only; no runtime/load strategy change",
+    "services_started": 0
+  },
+  "metrics": {
+    "NEW": "pre-registered novel only; (last-first)/(actual units-1)",
+    "actual_concurrency": "HTTP start/end event sweep; time-weighted distribution and peak",
+    "effective_throughput": "complete success; planned TTFT<=1500ms; NEWwindow<=35 when applicable; within30s deadline",
+    "failures": "all planned retained; reject429/503,504,status0,transport,cancel,incomplete200,undispatched separate",
+    "planned_ttft": "dispatch_lag_ns + first_content_elapsed_ns",
+    "quantiles": "nearest-rank using actual registered N",
+    "ttft": "first nonempty body minus original StartedAt; original nanoseconds"
+  },
+  "optimization_pack": [
+    "L1/L2/L3 and request coalescing",
+    "v9 semantic policy",
+    "routing concurrency 32 to 16 and queue enabled",
+    "candidate-2 bounded complete pagination for stage1 metadata/vector scroll"
+  ],
+  "ordinary_performance_entry_enabled": false,
+  "ports": {
+    "embedding": 48102,
+    "gateway": 48105,
+    "mock": 48104,
+    "native_proxy": 48106,
+    "qdrant_grpc": 48101,
+    "qdrant_http": 48100,
+    "reranker": 48103
+  },
+  "primary_comparison": "D/O",
+  "protocol_id": "finite-ten-day-v1",
+  "resource_revision": {
+    "candidate_changed": false,
+    "previous_protocol_sha256": "fd3f9b18c8c76fc6cc4a70d26ad671d4d14ea73263eb7133d22ac31d32755d0b",
+    "review_sha256": "5f32eec2648541735205b1c2de713b304eabbc7cd5ee3197d14b1cf8e6ec672e",
+    "scope": "only future individually approved windows; historical source identities retained",
+    "window_mutation": false
+  },
+  "roles": {
+    "D": "direct unchanged seeded Mock, no Gateway",
+    "G": "archived necessary reference/diagnostics only, not an added primary arm",
+    "O": "candidate-2 unchanged v9 gateway plus the single bounded complete pagination factor"
+  },
+  "scenario_selection": {
+    "path": "workspace/extreme-load-20261101-084255-7e42\\a\\finite-matrix.json",
+    "sha256": "97b14b77d3616ea0080b4cd8e3bd3dcddd804f32c199937e02a2e70ab12d58ae"
+  },
+  "schema": "finite_DO_time_limited_protocol_v2",
+  "source_manifest_sha256": "053f498bc515f7364258129ed8dbbae9b723905c8a5c9f27cb757a05eecd05a8",
+  "status": "candidate2_monitor_v2_supplement_pending_admission",
+  "stops": [
+    "source/correctness invalid",
+    "source or asset hash drift",
+    "resource gate",
+    "control/lifecycle unconfirmed",
+    "generator arrival invalid stops that arm capacity search",
+    "unexpected observation failure"
+  ],
+  "timebox": {
+    "path": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\main\\ten-day-timebox-v1.json",
+    "sha256": "e586afd49039a1bd6f0366269daf99d3c5401b0c30d2a00c5077a3ade177fad0"
+  },
+  "unchanged": [
+    "gateway/backend transport and connection reuse",
+    "error handling",
+    "request deadline30s",
+    "native transport10s/noRetry",
+    "Mock curve and20-80units",
+    "GOMAXPROCS4",
+    "CPU semantic model threads4",
+    "raw response capture on all arms"
+  ],
+  "v9_root": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\v9",
+  "workload": {
+    "construction": "immutable v9 prefix; only original unused grammar/arithmetic slots when expanded",
+    "data_root": "workspace/pd31\\c\\formal-data-v2",
+    "finite_case_input_manifest_required": true,
+    "formal_concurrency_limit": 4096,
+    "generator": "workspace/pd31\\c\\build_formal_data.py",
+    "main": "mixed",
+    "mixed_NEW_fraction": 0.5,
+    "output_units": "Mock work units, not real tokens",
+    "per_request_equal_output_units_not_guaranteed": true,
+    "scenarios": [
+      "mixed",
+      "miss",
+      "hot"
+    ],
+    "source_requests": 4,
+    "source_rps": 1,
+    "warmup_concurrency_limit": 128,
+    "warmup_requests": 64,
+    "warmup_rps": 12
+  },
+  "tool_revision": {
+    "schema": "m16_monitor_tool_binding_v1",
+    "scope": "storage-diagnostic retry timing only; not a runtime candidate factor",
+    "monitor": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\tools\\m16\\storage_diagnostic.py",
+      "sha256": "413a7215cfc5eea806f68f85f90779f2964a99ba0dafc1818d4ad523612b43d2",
+      "bytes": 105301
+    },
+    "entry": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\entry\\run_with_m16_v2.py",
+      "sha256": "b9886b18e748fd934ff50c2188a3ba635487e7b7094524a94942ab0d5bc40787",
+      "bytes": 5606
+    },
+    "tests": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\tools\\m16\\test_storage_diagnostic_v2.py",
+      "sha256": "0f07a5655398a2df1c07e3ef3a503ce3535e5cf9ad500a51b286d8aa3210159a",
+      "bytes": 13627
+    },
+    "audit": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\tests\\l3-acceptance\\extreme_load_audit.py",
+      "sha256": "0cda77a7140088790339d4d1ab9131d4c17ca370ccba8a87fe5988e72aed6707",
+      "bytes": 20669
+    },
+    "interface": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\tools\\m16\\interface-v2.md",
+      "sha256": "9c85502efd3635322842498280a84dff2e2296167bdca0b3859b50a9052e0b90",
+      "bytes": 5092
+    },
+    "identity": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\tools\\m16\\identity-v1.json",
+      "sha256": "b2da912a434355e60e8b7be1ae64a3589133f20e838ce807befd44dd4e81145c",
+      "bytes": 2794
+    },
+    "tool_version": "m16-storage-diagnostic-v2",
+    "policy_version": "m16_v2_wait_budget_plus_bounded_rescan_wall",
+    "old_cumulative_limit_preserved": false,
+    "runtime_unchanged": {
+      "gateway_binary_sha256": "816dce665843ff093fa2420c58bb00ce6c5c42d6392ded84c5686eb3fbce3ebb",
+      "overlay_files_sha256": [
+        "390c610cae27ce1d1b13b614d23a6a45ab27d40aaad32ebb702aad2099053502",
+        "b9c2e32ee7cffe3d29675a72da719f7b0b709aa2d1900c4257ec2e7dacb4d50e",
+        "8bbe3e54108f5791ad814112bd7b0a25d79027623b4dfa1327d131538a036f4c"
+      ],
+      "queue": "routing.queue.enabled true / max_concurrency_per_instance 16 unchanged",
+      "mock": "pd31 mock-seeded.exe 4665941a... unchanged",
+      "inputs": "l1-cov-05 all-miss 24 RPS 60 s unchanged",
+      "seed": 2026111101,
+      "thresholds": "TTFT 1500 ms, NEW 35 ms/unit, early 768 MiB, hard 1 GiB, 8 MiB page gate unchanged"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+--- draft-v04/test_export_offline.py
++++ draft-v05/test_export_offline.py
+@@ -1,5 +1,6 @@
+ """Exporter data contracts only, no assertion of Go product behavior."""
+-import unittest
++import unittest,json
++from pathlib import Path
+ from export_trace import convert,summarize,SCOPES,COMMON_STEPS,BRANCH_STEPS
+
+ def event(stage,**fields):
+@@ -137,4 +138,11 @@
+                 self.assertEqual(row['actual_branch'],'UNKNOWN')
+                 self.assertIn('UNKNOWN',row['trace_status'])
+
++    def test_frozen_public_synthetic_export_fixture_outputs(self):
++        path=Path(__file__).resolve().parent/'fixtures/exporter/controls.json'
++        for case in json.loads(path.read_text(encoding='utf-8-sig'))['cases']:
++            with self.subTest(case=case['name']):
++                result=convert(case['name'],'f'*64,case['stages'])
++                for field,want in case['expected'].items():self.assertEqual(result[field],want)
++
+ if __name__=='__main__':unittest.main()

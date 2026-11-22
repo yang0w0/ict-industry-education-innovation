@@ -1,0 +1,219 @@
+diff --git a/docs/interfaces/collector.md b/docs/interfaces/collector.md
+index 5c250a7..23fba56 100644
+--- a/docs/interfaces/collector.md
++++ b/docs/interfaces/collector.md
+@@ -102,7 +102,7 @@ M5 在既有 7 个核心字段之外，另外采集 5 个 decode 负载字段，
+
+ | 字段 | 单位 | vLLM 来源 | llama.cpp 来源（b11050 实测） | Mock |
+ | --- | --- | --- | --- | --- |
+-| `DecodeQueue` | 个 | `vllm:num_requests_waiting` | `llamacpp:requests_deferred` | ✅ 同 vLLM（**真实排队数，非恒 0**） |
++| `DecodeQueue` | 个 | `vllm:num_requests_waiting` | `llamacpp:requests_deferred` | ✅ 同指标名；Mock 为合成 queue sleep 阶段的请求数，并非 decode 准入队列 |
+ | `DecodingTokens` | 个 | **无**（无此 gauge） | **无** | ✅ `vllm:num_decoding_tokens`（见下方说明） |
+ | `KVCacheUsage` | 0~1 | `vllm:kv_cache_usage_perc` / `vllm:gpu_cache_usage_perc` | **无** | ✅ 同 vLLM（Mock 两者都暴露） |
+ | `TPOTSecondsSum` + `TPOTSampleCount` | 秒 / 个（累计） | `vllm:time_per_output_token_seconds_sum` / `_count` | `llamacpp:tokens_predicted_seconds_total` / `tokens_predicted_total` | **无** |
+@@ -112,8 +112,8 @@ M5 在既有 7 个核心字段之外，另外采集 5 个 decode 负载字段，
+ 1. **缺失时必须保持未知，绝不清零。** 未采到的 decode 字段一律用 `registry.None[T]()`，语义与既有 7 个字段完全相同。清零的具体后果是：一个忙碌实例的 decode 队列被写成 0，调度器会认为它是「decode 最空闲的节点」并立刻灌入全部流量。
+ 2. **成对读取。** TPOT 的两个累计量必须**同时**采到才写入，单份数据换算不出「每输出 Token 耗时」。区间增量由 M4 计算，M5 不自己存跨轮状态（adapter 是无状态的）。
+ 3. **`DecodeQueue` 与 `QueueDepth` 在常见引擎上同源。** vLLM 的 `num_requests_waiting`、llama.cpp 的 `requests_deferred` 同时被写进 `Waiting`（→ `QueueDepth`）与 `DecodeQueue`。这是事实而非缺陷，但意味着**两者同时给非 0 权重等于把同一个物理量计入两次**；M0 的样例配置把队列权重拆成 `queue` 与 `decode_queue` 两项，就是为此留出的调节手段。
+-4. **`DecodingTokens` 在真机后端上不存在。** 实测确认：vLLM 只有 `gpu_cache_usage_perc` 这个比例（没有绝对 Token 量），llama.cpp b11050 没有 KV token 计数。因此该字段在真机后端上恒为无效位，M7 按「不确定」处理。管道与语义先就位，一旦引擎补上该指标，只需在 adapter 里加一行解析。
+-   **Mock 例外（本地可验证性）**：`services/mock-backend` 额外暴露 `vllm:num_decoding_tokens`（在途请求尚未产出的输出 Token 总数），vLLM adapter 会解析它。这不是官方 vLLM 的既有指标名——它的唯一目的是让 M5 → M4 → M7 的 decode_tokens 管道**在本地能被端到端验证**；真机上该字段仍然是无效位，不会被 0 冒充。
++4. **已核对的 vLLM / llama.cpp 接口不提供 `DecodingTokens` gauge。** 缺失时保持无效位，M7 按「不确定」处理；不能用 KV 使用率代替绝对输出量。
++   **Mock 扩展（本地可验证性）**：`services/mock-backend` 额外暴露 `vllm:num_decoding_tokens`，值为**已过 prefill 且 handler 尚未返回的请求的初始计划输出单位数之和**。每请求在 prefill 后一次加上全量 N，handler 返回时一次减去全量 N，生成过程中不递减；其中可包含已生成但 handler 尚未退出的工作。它不是剩余输出量、decode 流数或完成时间预测，也不控制 Mock 的逐单位延迟。vLLM adapter 按标签过滤后原样解析为 `BackendMetrics.DecodingTokens`，M4 原样保存数值与有效位；缺失时保持未知。这是 Mock 扩展指标，不是官方 vLLM 的既有指标名；Mock 工作单位也不等同于真实模型 token。
+
+ **为什么 decode 字段不计入「指标有效率」。** 把「引擎不暴露 decode 信号」计进总有效率，会让「真实后端指标有效率 > 99%」这条验收口径整体失真，把一个**引擎能力问题**伪装成**采集器缺陷**。因此 decode 字段的有效率由 `DecodeFieldStats()` 单独统计，需要时在报告里单列——与「llama.cpp 没有 GPU 指标」的处理方式一致。
+
+@@ -212,6 +212,7 @@ vLLM 已知实例的后端模型名时，GPU、运行数、队列及全部前缀
+
+ | 日期 | 变更 |
+ | --- | --- |
++| 2026-11-04 | 更正 Mock `DecodingTokens` 的说明：统计已过 prefill 且 handler 未返回请求的初始计划输出量，不随生成进度递减；M5 原样透传，不能当作剩余输出量或完成时间预测。同时区分 Mock 合成 queue sleep 与 decode 准入队列。仅修正文档与注释，不改变解析、指标名、有效位或采集行为。 |
+ | 2026-09-20 | 首次编写。冻结契约：健康探测与负载采集为两条独立循环且失败后果不同；`Run` 阻塞且立即先跑一轮；`Run` 前必须用 `SetModelName` / `SetMetricsSource` 登记；adapter 解析顺序为实例级 → 全局 → auto 探测；解析不出的字段不得写成 0 而必须用 `registry.None[T]()` 的无效位；采集失败保留旧值并降置信度、按实例去重告警一次；`MetricsFieldStats` 为字段级累计计数且部分字段永久无效属预期；`DefaultConfig` 的 3s/5s/2s/2s/1MiB 取值。 |
+ | 2026-09-23 | 校准 vLLM 前缀缓存真实信号：成对采集同源 hits / queries counter，已知模型时所有 vLLM 指标严格按 `model_name` 过滤；计数器重置由 M4 的增量命中率语义处理。 |
+ | 2026-09-25 | **新增 decode 负载采集**（TPOT 感知路由的数据源）：`BackendMetrics` 新增 `DecodeQueue` / `DecodingTokens` / `KVCacheUsage` / `TPOTSecondsSum` / `TPOTSampleCount` 五个字段，vLLM 与 llama.cpp adapter 分别解析；新增 `DecodeFieldStats()`，decode 字段不计入既有「指标有效率」口径；新增 `MetricsFieldCount` 之外的有效位语义说明与「缺失绝不清零」的硬约束。**未改动任何既有字段、adapter 名称或采集周期。** 实测记录：本机 Mock 暴露 `vllm:num_requests_running` / `num_requests_waiting` / `gpu_cache_usage_perc` / `prefix_cache_hits_total` / `prefix_cache_queries_total` / `gpu_prefix_cache_hit_rate`；llama.cpp b11050 暴露 `prompt_tokens_total` / `prompt_tokens_cached_total` / `prompt_seconds_total` / `tokens_predicted_total` / `tokens_predicted_seconds_total` / `n_decode_total` / `n_tokens_max` / `spec_decode_*` / `prompt_tokens_seconds` / `predicted_tokens_seconds` / `requests_processing` / `requests_deferred` / `n_busy_slots_per_decode`——**两者都不暴露 TPOT 直方图与「当前生成 Token 总数」**，因此 TPOT 的主来源是网关请求路径（M11 → M4），M5 采集的后端 TPOT 只作兜底。 |
+diff --git a/docs/interfaces/mock-backend.md b/docs/interfaces/mock-backend.md
+index 08f4702..42256f3 100644
+--- a/docs/interfaces/mock-backend.md
++++ b/docs/interfaces/mock-backend.md
+@@ -204,7 +204,9 @@ Mock 的默认标签值是 `mock`，而 `config/config.dev.yaml` 里那个模型
+ | 指标 | 计算 | 说明 |
+ | --- | --- | --- |
+ | `vllm:kv_cache_usage_perc` | `在途请求数 × -kv-tokens-per-req ÷ -kv-pool-tokens`，上限 0.99 | 按 **token 容量**算，回答"KV 还能装多少上下文"；与 `gpu_cache_usage_perc`（并发/32 的算力水位代理）数值不同，才有独立信息量 |
+-| `vllm:num_decoding_tokens` | 在途请求**尚未产出**的输出 Token 总数（进入 decode 阶段时累加、返回时释放） | 代表 decode 批次上还压着的工作量，不是累计值也不是每秒值 |
++| `vllm:num_decoding_tokens` | prefill 结束后一次加入本请求整条 `completionTokens`，handler 返回时一次扣除；生成过程中不逐步扣减 | Mock 输出工作单位的锁存总量，可作一般负载代理；不是尚未产出的余量、活跃 decoder 数、累计值或每秒值 |
++
++该 gauge 可能包含已经产出的单位，也持续覆盖响应写出阶段；不能把它直接换算为精确剩余工作量或完成时间。M5/M4 原样传递其值和有效位。M7 的一般负载评分与网关 `WorkTicket` 的进度估计是不同来源，后者不由这个 gauge 生成。本项只澄清现有实现，不修改 Mock 指标名、计算、服务曲线或 SSE。
+
+ **命名说明（不得含糊）**：`vllm:num_decoding_tokens` **不是官方 vLLM 的既有指标**
+ （真实 vLLM 与 llama.cpp b11050 都不暴露"当前正在生成的 Token 总数"，
+@@ -263,6 +265,8 @@ Mock 的默认标签值是 `mock`，而 `config/config.dev.yaml` 里那个模型
+
+ ## 变更记录
+
++2026-11-04：澄清 `num_decoding_tokens` 为 prefill 后加入、handler 返回时释放的整条输出单位锁存量，纠正旧“尚未产出”描述；它不是剩余工作或 ETA。仅修订契约说明，冻结 Mock 实现与运行参数不变。
++
+ 2026-10-14：新增可选 HTTP/2 单连接流上限及实际状态字段，未更改Mock服务曲线或输出/Flush次数。
+
+ | 日期 | 变更 |
+diff --git a/docs/interfaces/registry.md b/docs/interfaces/registry.md
+index c4ac4df..2d1fae7 100644
+--- a/docs/interfaces/registry.md
++++ b/docs/interfaces/registry.md
+@@ -85,7 +85,7 @@ M11 现有 `OnPrefillSample(alpha, ttftMS, promptTokens)` 接口签名保持不
+
+ **为什么需要这一组状态**：既有的 EWMA TPOT 只在**请求结束**时更新，对 256 Token 的长请求反应太慢——一个实例正被三条长请求压着时，在 EWMA 上仍然显示着"上一轮的 8ms"。把调度对象升级为"剩余 Token 工作量与预计完成时间"的前提，是先能在请求**进行中**看见"还剩多少 Token 要做"。
+
+-这一组状态**全部来自网关请求路径**，不依赖后端 `/metrics`。后端一个 decode 指标都不暴露时（本机 Mock 就是这种情况），它依然完整可用。
++这一组状态**全部来自网关请求路径**，不依赖后端 `/metrics`。后端不暴露 decode 指标时，它依然完整可用；它与 Mock 的 `DecodingTokens` gauge 是独立链路，后者不提供剩余输出量。
+
+ | 方法 | 谁调用 | 语义 |
+ | --- | --- | --- |
+@@ -176,7 +176,7 @@ func None[T any]() Optional[T]     // 未知值
+ | 字段 | 单位 | 说明 |
+ | --- | --- | --- |
+ | `DecodeQueue` | 个 | 等待被调度进 decode 的请求数。vLLM 取 `num_requests_waiting`，llama.cpp 取 `requests_deferred`。**在常见引擎上与 `Waiting` 同源** |
+-| `DecodingTokens` | 个 | 当前正在生成的 Token 总数。⚠️ 三种后端实测都不暴露，因此通常为未知 |
++| `DecodingTokens` | 来源定义的输出单位数 | 后端 decode 负载 gauge，M4 原样保存。Mock 为已过 prefill 且 handler 未返回请求的初始计划输出量之和，不逐步递减，不能当作剩余输出量或完成时间预测；已核对的 vLLM / llama.cpp 接口缺失时为未知 |
+ | `KVCacheUsage` | 0~1 | KV Cache 使用率。vLLM 取 `gpu_cache_usage_perc`；写入时裁剪到 0~1 |
+ | `TPOTSecondsSum` | 秒（累计） | decode 阶段的累计耗时 |
+ | `TPOTSampleCount` | 个（累计） | 与上者同源的累计输出 Token 数 |
+@@ -303,7 +303,7 @@ type TopologyDiff struct {
+ | `EWMAErrorRate` | 0~1 | 错误率 |
+ | `EWMASamples` | 个 | **为 0 时上层必须用集群中位数，不能用 0 当延迟** |
+ | `DecodeQueueDepth` + `DecodeQueueDepthVal` | 个 | 等待被调度进 decode 的请求数（后端采集） |
+-| `DecodingTokens` + `DecodingTokensVal` | 个 | 当前正在生成的 Token 总数（后端采集）。三种后端实测都不暴露，通常为无效 |
++| `DecodingTokens` + `DecodingTokensVal` | 来源定义的输出单位数 | 原样保存后端 gauge 与有效位；Mock 统计已过 prefill 且 handler 未返回请求的初始计划输出量，随 handler 退出整笔扣除，不是剩余输出量。缺失或采集失败时值保留、有效位 false |
+ | `KVCacheUsage` + `KVCacheUsageVal` | 0~1 | KV Cache 使用率（后端采集） |
+ | `BackendTPOTMS` + `BackendTPOTMSVal` | **毫秒** | **后端自报**的每输出 Token 耗时，由两次有效采集的区间增量得到 |
+ | `EWMATPOTMS` | **毫秒/backend output token** | 请求完成后由 M11 使用有效的 `response.timings.predicted_per_token_ms` 更新；缺少明确后端计时不更新。⚠️ M11 传给 M2 前要 `/1000`。它不等同于首可见内容到流末的兼容交付窗口值 |
+@@ -431,6 +431,7 @@ func PureDecodeTPOTMS(pureTPOTMS float64, valid bool) (float64, bool)
+
+ | 日期 | 变更 |
+ | --- | --- |
++| 2026-11-04 | 更正 `DecodingTokens` 来源说明及 Mock 不提供该指标的过时表述：M4 原样保存后端 gauge，Mock 的初始计划输出量锁存至 handler 返回，不是剩余输出量；与请求路径 `WorkTicket` 估计独立。仅修正文档与注释，不改变字段、有效位、新鲜度或算法。 |
+ | 2026-10-10 | `Instances` 批量分配独占 TPOT 历史缓冲，并在拓扑读锁内完成遍历；保留各历史切片修改/append 隔离和逐实例一致性。缓冲按实际历史长度分配，不按配置的最大窗口预分配。 |
+ | 2026-10-09 | 新增逐块观测用 DecodeLoadSnapshot：一次锁读取实时计数/有效位/阶段新鲜度，不复制 TPOT/上下文窗口，不改变完整 Snapshot 或信号口径。 |
+ | 2026-10-08 | 新增 `LiveWorkCounters` / `Instance.LiveWorkSnapshot()`：一次锁读取三个实时准入计数，供 M7 原子预留复用；计数、生命周期、保护阈值与既有单项接口不变。 |
+diff --git a/docs/interfaces/routing.md b/docs/interfaces/routing.md
+index 2285bdd..e57ad56 100644
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -489,10 +489,12 @@ type AffinityProvider interface {
+ | `prefix_hit_tokens` | token | **counter** | 越大越好 | Mock ✅ `vllm:prefix_cache_hits_total`（真零）；llama.cpp ✅ `llamacpp:prompt_tokens_cached_total`（实测 1.019e6）；**逐请求**口径见下 |
+ | `active_decode_streams` | stream | gauge | 越大越差 | Mock ✅ `vllm:num_requests_running`；llama.cpp ✅ `llamacpp:requests_processing`（`n_busy_slots_per_decode` 是**批宽均值**不是流数） |
+ | `inflight_prompt_tokens` | token | gauge | 越大越差 | 两者均 ❌（llama.cpp 的 `prompt_tokens_total` 是**已完成**请求的累计值） |
+-| `inflight_output_tokens` | token | gauge | 越大越差 | Mock ✅ `vllm:num_decoding_tokens`；llama.cpp ❌ |
++| `inflight_output_tokens` | token | gauge | 越大越差 | Mock ✅ `vllm:num_decoding_tokens`，是已过 prefill 且 handler 未返回请求的完整计划输出 N 之和，非剩余量；llama.cpp ❌ |
+ | `waiting_requests` | request | gauge | 越大越差 | Mock ✅ `vllm:num_requests_waiting`（真零）；llama.cpp ✅ `llamacpp:requests_deferred` |
+ | `expert_pressure` | 0~1 | gauge | 越大越差 | **可选信号**，两者均 ❌（本机三种后端都非 MoE、无专家维度指标） |
+
++`inflight_output_tokens` 的口径必须结合来源读取：Mock 在 prefill 后一次累加完整计划输出量，直到 handler 返回才释放，不逐步扣减；它可以作为一般负载代理，不能直接当作剩余输出量或完成时间预测。`ProjectRegistrySignals` 则读取网关侧 `Signals.TokensInflight`（按可见进度更新的预计剩余量），不是上述 Mock gauge。加权成本的 `decode_tokens` 项仅对后端 `Signals.DecodingTokens` 做归一化和权重相乘；预计完成时间与 Token 准入预算使用独立的网关工作量估计。
++
+ #### 「缺席 ≠ 0」怎么被强制执行
+
+ 不是靠评审，是靠**类型**：
+@@ -2135,6 +2137,7 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
+
+ ## 变更记录
+
++- 2026-11-04：更正 Mock `decoding_tokens` 及 `inflight_output_tokens` 的来源口径：已过 prefill 请求的完整计划输出量锁存到 handler 返回，非逐步剩余量；区分网关侧 `TokensInflight` 估计。仅修正文案，不改评分、选点、准入、配置或阈值。
+ - 2026-10-13：为加权首字软保护加入可关闭的 TPOT 相对预算和在途上限；未知与陈旧信号不作为慢样本，首字池全部超解码软预算时保留首字保护与原成本优先级。残差完成路径改为增量分位数，稳态零分配。
+ - 2026-10-12：将完成请求 TTFT 校准用于显式启用的加权路由成本平局软选择；复用原配置与窗口，不增加硬过滤或容量拒绝。
+ - 2026-10-12：增加默认 0 的 `WeightedCostMaxDelta`；只在足够可信的尾差出现时扩大成本平局范围，全部容量与回退仍生效。
+diff --git a/internal/collector/adapter.go b/internal/collector/adapter.go
+index eb3b751..1e6a0cd 100644
+--- a/internal/collector/adapter.go
++++ b/internal/collector/adapter.go
+@@ -103,13 +103,10 @@ func (a VLLMAdapter) Scrape(_ context.Context, inst registry.InstanceView, body
+ 		out.DecodeQueue = registry.Some(int64(v))
+ 	}
+
+-	// 当前 decode 批次的待产出 Token 总数。
+-	//
+-	// 三种后端里只有 Mock 暴露它：vLLM 与 llama.cpp 实测都没有
+-	// "当前正在生成的 Token 总数"这一类 gauge（见 docs/interfaces/collector.md
+-	// 的 decode 字段表）。这里仍然解析，是为了让 M5 → M4 → M7 的
+-	// decode_tokens 管道在本地**可被端到端验证**；真机上它自然是无效位，
+-	// 调度按"不确定"处理，绝不会被 0 冒充成"没有在生成的 Token"。
++	// 后端 decode 负载 gauge，按来源语义原样透传。
++	// Mock 的值是已过 prefill 且 handler 尚未返回的请求的初始计划输出量之和：
++	// 不逐步扣减，不能当作剩余输出量或完成时间预测。
++	// 已核对的 vLLM / llama.cpp 接口不提供该 gauge；缺失时保持无效位。
+ 	if v, ok := registry.ParsePrometheusMetric(body, "vllm:num_decoding_tokens", filters); ok {
+ 		out.DecodingTokens = registry.Some(int64(v))
+ 	}
+diff --git a/internal/registry/registry.go b/internal/registry/registry.go
+index fdbd35a..fb89f6b 100644
+--- a/internal/registry/registry.go
++++ b/internal/registry/registry.go
+@@ -99,7 +99,7 @@ type BackendMetrics struct {
+ 	//
+ 	// 这一组是"这个实例的 decode 阶段有多忙"的直接观测。它们与上面七个
+ 	// 核心字段的区别在于**可得性**：vLLM 只提供其中一部分，llama.cpp 提供
+-	// 另一部分，Mock 几乎都不提供。因此必须逐字段带有效位，
++	// 另一部分，Mock 也有自己的扩展 gauge。因此必须逐字段带有效位，
+ 	// 让"某个后端不暴露它"成为一等公民而不是错误。
+
+ 	// DecodeQueue 是后端自报的"等待被调度进 decode 的请求数"。
+@@ -108,12 +108,10 @@ type BackendMetrics struct {
+ 	// 注意：它与 Waiting（QueueDepth）在常见引擎版本上**同源**，
+ 	// 因此两者同时给非 0 权重等于把同一个物理量计入两次。
+ 	DecodeQueue Optional[int64]
+-	// DecodingTokens 是后端自报的"当前正在生成的 Token 总数"。
+-	//
+-	// 这是唯一一个**当前三种后端都不暴露**的信号（实测：vLLM 只有
+-	// gpu_cache_usage_perc 这个比例、llama.cpp b11050 没有 KV token 计数）。
+-	// 保留它是为了让管道与语义先就位：一旦引擎补上该指标，
+-	// 只需在 adapter 里加一行解析，无需改动 M4/M7/M2。
++	// DecodingTokens 原样保存后端自报的 decode 负载 gauge，具体语义由来源定义。
++	// Mock 为已过 prefill 且 handler 未返回请求的初始计划输出量之和，
++	// 不随生成进度递减，不是剩余输出量。已核对的 vLLM / llama.cpp 接口
++	// 不提供该 gauge；缺失时保持未知。
+ 	DecodingTokens Optional[int64]
+ 	// KVCacheUsage 是 KV Cache 使用率，0~1。
+ 	//
+@@ -174,7 +172,7 @@ func (m BackendMetrics) ValidFields() (valid, total int) {
+ // ValidDecodeFields 返回（有效的 decode 负载字段数, 总数）。
+ //
+ // 单独统计的理由见 BackendMetricsFieldCount。某些字段恒为无效是**预期**的
+-// （DecodingTokens 在当前三种后端上都不存在），应当在报告里单列，
++// （DecodingTokens 在已核对的 vLLM / llama.cpp 接口中不存在，Mock 扩展提供），应当在报告里单列，
+ // 而不是当成采集器缺陷去"修"。
+ func (m BackendMetrics) ValidDecodeFields() (valid, total int) {
+ 	total = BackendMetricsDecodeFieldCount
+@@ -259,10 +257,9 @@ type Signals struct {
+ 	DecodeQueueDepth    int64
+ 	DecodeQueueDepthVal bool
+
+-	// DecodingTokens 是后端自报的"当前正在生成的 Token 总数"。
+-	//
+-	// 当前三种后端（vLLM / llama.cpp b11050 / Mock）实测都不暴露该指标，
+-	// 因此它通常是无效的。调度器据此按"不确定"处理，而不是当成 0。
++	// DecodingTokens 是原样保存的后端 decode 负载 gauge。
++	// Mock 为已过 prefill 且 handler 未返回请求的初始计划输出量之和，
++	// 不逐步递减，不能当作剩余输出量。缺失时值保留、有效位为 false。
+ 	DecodingTokens    int64
+ 	DecodingTokensVal bool
+
+diff --git a/internal/routing/capability.go b/internal/routing/capability.go
+index 2abb8e0..c779911 100644
+--- a/internal/routing/capability.go
++++ b/internal/routing/capability.go
+@@ -93,7 +93,8 @@ const (
+ 	// ⚠️ 本机三种后端**都不发布**这个量（llama.cpp 的 `prompt_tokens_total` 是
+ 	// 已完成请求的累计值，vLLM/Mock 只有请求数没有 token 数）⇒ 实测为 unavailable。
+ 	SignalInflightPromptTokens SignalID = "inflight_prompt_tokens"
+-	// SignalInflightOutputTokens 是在途请求尚未产出的输出 token 数，越低越好。
++	// SignalInflightOutputTokens 是在途输出负载，越低越好，具体口径由来源说明。
++	// Mock 锁存已过 prefill 请求的完整计划输出量；网关投影则是预计剩余量。
+ 	SignalInflightOutputTokens SignalID = "inflight_output_tokens"
+ 	// SignalWaitingRequests 是等待被调度（排队）的请求数，越低越好。
+ 	SignalWaitingRequests SignalID = "waiting_requests"
+@@ -174,7 +175,7 @@ var signalSpecs = map[SignalID]SignalSpec{
+ 	SignalInflightPromptTokens: {SignalInflightPromptTokens, "token", KindGauge, true,
+ 		"在途未处理完的 prompt token 数。实测：三种后端都不发布 ⇒ unavailable（llama.cpp 的 prompt_tokens_total 是**已完成**请求的累计值）"},
+ 	SignalInflightOutputTokens: {SignalInflightOutputTokens, "token", KindGauge, true,
+-		"在途未产出的输出 token 数。实测：Mock 发布 vllm:num_decoding_tokens（= /admin/status.decoding_tokens）；llama.cpp 与真 vLLM 都不发布 ⇒ unavailable"},
++		"在途输出负载。Mock 的 vllm:num_decoding_tokens（= /admin/status.decoding_tokens）在 prefill 后累加完整计划输出 N，直到 handler 返回才释放，不随进度扣减，不能当作剩余量或完成时间；网关投影来自 TokensInflight 的预计剩余量，须区分来源。llama.cpp 与真 vLLM 不发布该后端 gauge ⇒ unavailable"},
+ 	SignalWaitingRequests: {SignalWaitingRequests, "request", KindGauge, true,
+ 		"等待调度的请求数。实测：Mock 发布 vllm:num_requests_waiting（真实排队数）；llama.cpp 发布 llamacpp:requests_deferred"},
+ 	SignalExpertPressure: {SignalExpertPressure, "0~1", KindGauge, true,

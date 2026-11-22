@@ -1,0 +1,13 @@
+# 历史归档临时分配空间预测修正
+
+尚未生成实际proposal、压缩或归档。修订前工具逐字节保存为plan-space-review-01.py，原SHA为7f20b1966619576f28ccac7c8f69b537a007ced0fe3ddad251c8c6ede863000b。
+
+旧16份archive-completion已有held-open allocation大于after-close allocation的记录，例如7,340,032与7,217,152字节。因此候选compressed_bytes按4KiB向上取整只能用于条件终态closed预测，不能作为正在写入/持有句柄阶段的分配上界。
+
+未来若获得逐文件追加归档授权，须在工具实际实现并验证每个目标64MiB的held-open allocation上限：逐块读取同一目标句柄metadata，超过上限保留当前原件与全部证据并停止，不能事后加量。64MiB是预注册的可执行停止门，不声称NTFS天然不会超过它。
+
+Batch整批结束前会保护之前已完成目标，故每一步临时allocated预测保留所有已创建目标各64MiB；当前原件在归档SHA/长度、完整解压SHA/长度、恢复映射/回执持久化完成之前不得减除。logical分别按所有目标实际预期压缩长度累加，所有尚未核验移除的原文仍保留。每步用max(logical,allocated)检查原24GiB门；整批关闭之后才应用候选expected-safe净节省。真正归档完成仍须实际closed geometry和fresh全部库存准入，不直接套用预测。
+
+此历史归档阶段与未来ABBA中已包含的49,167,026字节临时副本是不同动作；后者仍只在完整ABBA预测2,924,431,086中计一次。未来专项256MiB、报告32MiB、流式封存4MiB（无raw磁盘副本）、v4余留16MiB和归档映射2MiB共325,058,560字节不变。
+
+NONINTERFERENCE_BLOCKED仍独立存在，实际申请条件False。任何空间条件计算都不授权归档、真实专项或发压；本任务没有修改源文件、清单、缓存或账本。

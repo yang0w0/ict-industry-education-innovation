@@ -1,0 +1,7 @@
+M11 独立回归：7 个顶层测试 / 13 个工况全部通过，exit 0。
+修改仅 internal/api/tail_race_test.go。
+发现并经根代理修复：预读 UnexpectedEOF 被后来的缓存 HIT 掩盖；early / after_abort 两组回归均通过。
+覆盖默认关闭、快 HIT、慢 HIT 清理屏障、真实本地 HTTP 首正文胜出、容量/名额不足、父取消 499、缓冲上限、500/503 单次 Do、非 SSE 与完整 MISS。
+终态 work / token / decode / route / race 计数闭合；慢 HIT 在独立 CleanupDone 屏障释放前保持真实工作及全局竞速名额。
+所有命令与源码哈希见 review.json，原始日志保留。
+服务器保持 OFF；未连接服务器、未压测，不构成真机性能结论。

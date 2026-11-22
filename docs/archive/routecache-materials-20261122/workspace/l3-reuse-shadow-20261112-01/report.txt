@@ -1,0 +1,54 @@
+RouteCache 答案复核影子接入验收（2026-11-12）
+结论：已实现默认关闭的影子接入；按用户选择使用Mock判定模型，编译、回归、竞态与三态HTTP黑盒通过。
+未开启新的缓存放行路径；模型Equivalent仅为影子意见，不改变原Hit、Entry、Score、Margin或原拒绝。
+
+实现范围：
+1. M0：reuse_shadow配置、有效默认、严格有界校验、默认关闭样例。
+2. M8：完整证明/明确冲突/未能证明三态；仅允许通过硬围栏的未知单问进入有界影子检索、重排、三文本复核。
+3. M12：有效参数逐字段装配，保持原运行模式与鉴权。
+4. 明确数值/单位/否定/所求/输出合同冲突、历史/证据/上下文及七围栏/TTL异常不送模型放宽。
+5. 总时限、最多2候选、非等待并发槽、进程调用预留上限、取消与Quiesce回收；新增出站无环境代理/重试/重定向。
+6. Stats只含计数与延时，关闭时新增快照缺席；不记录完整正文、答案、密钥、模型响应或敏感URL。
+
+实际验证：
+  structure: exit 0, 0.62s
+  test-all: exit 0, 89.11s
+  build-all: exit 0, 5.16s
+  vet: exit 0, 2.73s
+  gateway-build: exit 0, 3.26s
+  race: exit 0, 13.95s
+  假模型HTTP黑盒：默认关闭时判定调用0；启用时完整问题/候选原问题/完整答案进入判定，Equivalent计数增加，但用户仍收到原MISS及原origin测试正文。
+  Mock分别返回Equivalent、Different、Unknown，各自独立进程中对应计数+1、其余不增，真实主路径均保持原MISS和origin正文。
+  三轮共6个测试网关均退出0、无强杀；所有自有PID和监听端口已清理。
+  该黑盒使用自有回环假服务和memory向量库、原生HTTP seed；不伪称真实BGE/LLM或真实向量召回质量测试。
+  独立审查发现并关闭：Qdrant锁对象复制、直构配置校验差异、未知任务中明确所求冲突遗漏；另补禁用L3但启用影子的直构拒绝。
+  race仅测试映像沿用已验证的Windows固定image链接兼容参数，生产构建保持普通参数。
+  全仓测试前后源码SHA一致；此前4Mock压测126份封存文件哈希一致。
+
+当前限制：
+  本轮按用户要求使用受控Mock判定，不运行真实判定模型；真实准确率、抗注入能力、候选召回及命中/延时收益均NOT_RUN。
+  BGE embedding/reranker不是三文本判定模型。httptest或黑盒Equivalent不证明语义正确率。
+  staged核可提前取消父调用，影子也随之取消；离线评估可显式用legacy，不剥离请求取消。
+  MaxCalls为单进程调用预留上限，取消可消耗名额而没有HTTP出站；不能当实际出站计数。
+  同步影子具有真实计算与等待成本，本轮未做真实性能对照。
+  本轮没有改知识库、旧测试数据或既有阈值；没有实际缓存放行、真实模型质量或正式B24性能验收。
+
+既有文件改动：
+  cmd/gateway/main.go
+  config/config.example.yaml
+  docs/interfaces/cache.md
+  docs/interfaces/config.md
+  docs/interfaces/gateway.md
+  internal/cache/orchestrator.go
+  internal/cache/semantic.go
+  internal/config/config.go
+新增源码：
+  cmd/gateway/semantic_reuse_shadow.go
+  cmd/gateway/semantic_reuse_shadow_test.go
+  internal/cache/semantic_reuse_shadow.go
+  internal/cache/semantic_reuse_shadow_test.go
+  internal/config/semantic_reuse_shadow.go
+  internal/config/semantic_reuse_shadow_test.go
+
+证据：checks-01/checks.json、independent-review.json、blackbox-01/receipt.json、各原始日志与before源码备份。
+后续执行提示词见NEXT-STEP.txt。

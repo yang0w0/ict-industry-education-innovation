@@ -1,0 +1,1367 @@
+--- a/config/config.example.yaml
++++ b/config/config.example.yaml
+@@ -102,6 +102,8 @@
+     mode: "enforce"
+     # 仅抑制本请求最终 enforce low_margin MISS 的新语义记录/Profile 入队，默认关闭。
+     suppress_ambiguous_writeback: false
++    # 研究开关：语义判断与唯一上游并行；命中也可能产生真实取消工作，默认关闭。
++    overlap_upstream: false
+     knowledge_revision: '${ROUTECACHE_L3_KNOWLEDGE_REVISION}'
+     context_window_tokens: 32768
+     chunk_tokens: 2048
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -29,6 +29,16 @@
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++2026-11-04：`cache.l3.overlap_upstream` 缺省 `false`。显式开启时，仅 L3 已启用、流式、complete-replay 且 `Join` 已确认 leader 的精确 MISS 可以把 L3 查询与唯一上游等待重叠；live-fanout、非流式、非 leader 和默认关闭路径保持串行。查询仍使用原 L3 预算，独立子 context 只取消未采用的生成；MISS 继续使用同一个上游响应，不重复派发。缓存结论未决前不向客户端输出任何正文、不启动第二次重试；上游选点失败也必须先接收已启动的 L3 结论，合法 HIT 可成功。相同精确键的 leader 在缓存 HIT 后用完整条目完成 Join，不能用 Fail 导致等待者再次生成。
++
++HIT 选择会真实取消生成 context，等待同步 `Adapter.Do` 返回，并同步 `Response.Close`（若有响应），之后才中立释放在途与 WorkTicket，再回放缓存。缓存选择前已经发生的真实上游错误保留上游失败归因；缓存胜出引起的取消不记后端错误、客户端 499 或完成生成样本。不增加 HTTP 路由、响应头名或 M2 标签。`X-Backend-Id`/`X-Route-Strategy` 在最终缓存回放前删除，物理尝试单列访问日志，缓存来源不代表零后台成本。
++
++取消中立必须同时满足本请求生成 context 的 cause 为缓存胜出，且返回错误匹配 `context.Canceled` 或该缓存取消 cause（含包装）；并发返回的 `UnexpectedEOF` 等非取消故障仍保留真实失败归因。响应所有权 defer 在首个 Do 之前注册，保证已经得到响应后发生语义 panic、客户端取消或重试时，真实 `Close` 返回先于 WorkTicket 与实例在途释放；不能只用 context cause 证明上游无故障，也不能只用 panic helper 的测试代替实际 handler 的收口验证。
++
++新增无正文访问标量 `semantic_overlap_enabled`、`semantic_overlap_do_calls`、`semantic_overlap_attempt_backend_id`、`semantic_overlap_lookup_start_elapsed_ns`/`lookup_done_elapsed_ns`、`semantic_overlap_cancel_requested_elapsed_ns`、`semantic_overlap_do_return_elapsed_ns`、`semantic_overlap_response_close_elapsed_ns`、`semantic_overlap_work_released_elapsed_ns`、`semantic_overlap_returned_status`、可选 `semantic_overlap_do_error` 与 `semantic_overlap_upstream_failed_before_cache_selection`。elapsed 均为本请求 handler 单调起点到真实事件；未发生的事件不填 0。`semantic_overlap_remote_end_elapsed_ns` 和 `semantic_overlap_canceled_output_work_units` 保持 `null`：Do 返回/Close 返回只证明本地 RPC/读流所有权闭合，不是远端物理停止 ACK，也不提供取消工作量。Mock 的完整已解析请求阶段日志可另按 request ID 核查实际取消和已执行 Mock 单位，不得从 HIT 推断未生成。
++
++重叠路径仍测量真实 `semantic_query_ms` 独立 span；`phase_segments` 中不把这个与选路/上游重叠的 span 再作为可加 `cache_semantic` 段累加。原串行分段口径不变。并行的缓存/上游等待、取消及同步清理均计入客户端端到端时间。
+
+ ### 可选HTTP/1入口计时（2026-10-29续）
+
+@@ -1142,6 +1152,10 @@
+ 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
+ ## 变更记录
++
++2026-11-04 candidate19-r2：独立 overlay 在冻结 v19 实际 handler 上复现三项缺口：语义 panic 漏 Response.Close、客户端取消时 Close 未结束即释放在途、缓存 cause 掩盖非取消故障。保留 v19 六源与原始失败；r2 提前登记响应所有权 defer，未采用响应先 Close 再归账，并收紧取消错误判定。协议无新增阈值、路由、头名或指标标签。
++
++2026-11-04 candidate19：新增默认关闭的 L3/唯一上游等待重叠；只对流式 complete-replay Join leader 生效。保留唯一上游、先收完被取消的 Do/Close 再释放真实工作、独立取消成本/未知远端工作及原错误归因；平行 semantic span 不重复进入可加分段。访问行新增本地 `semantic_overlap_do_start_elapsed_ns` 到 Do-return 的调用区间，returned-status 在无响应时为 null；均不代表远端执行时钟。
+
+ 2026-11-03 v16-doc：纠正 `GET /debug/cache` 被误写为管理密钥的文档错误，按实际 Router/handler 登记只读业务鉴权与 POST reset 管理鉴权；未改生产鉴权、白名单、fallback 或响应。业务/管理/无效凭据经隔离 overlay 的真实 Handler Router 验证。
+
+--- a/docs/interfaces/config.md
++++ b/docs/interfaces/config.md
+@@ -189,6 +189,7 @@
+ | `enabled` | 配置缺失时 `false`；正式样例为 `true` | L3 总开关；启用时必须同时 `cache.enabled: true`。离线开发样例可显式关闭，生产样例不得关闭。 |
+ | `mode` | `shadow` / `enforce`；启用时必填 | `shadow` 只记录候选、分数与评估，**绝不返回缓存答案**；`enforce` 才允许经全部安全门控后返回答案。 |
+ | `suppress_ambiguous_writeback` | 布尔值，缺省 `false` | M8 消费，M12 映射到 `SemanticOptions.SuppressAmbiguousWriteback`。开启时仅对本请求最终 `enforce` 模式的 `low_margin` MISS 阻止新语义记录/Profile 入队；保留 `checkAnswerDrift`、后端响应、L1/L2、原评分和 TTL。不额外限制模式或启用状态，不会隐式启用 L3。 |
++| `overlap_upstream` | 布尔值，缺省 `false` | M11 直接消费。仅 L3 已启用、流式、完整回放且已确定 singleflight leader 的请求可将语义判断与唯一上游等待并行；live fanout 及其他路径沿用串行。命中时可能已有真实上游工作，必须取消并关闭本地响应后才释放真实工作凭据，不能记为零后台成本；MISS 采用同一请求，不重复派发。此开关不改变安全阈值、输入或查询预算，不隐式启用 L3；远端停止时刻未获证明时保持未知。 |
+ | `knowledge_revision` | 启用时必填，非空字符串 | 检索语料、系统提示词或知识快照的版本边界；变更时必须更新，避免跨版本命中。 |
+ | `context_window_tokens` | 启用时正整数；样例 32768 | 标定上下文窗口，单位 token；不应由实现写死。 |
+ | `chunk_tokens` / `chunk_overlap_tokens` | 正整数 / 非负整数，且 overlap < chunk；样例 2048 / 256 | Context Profile 的分块长度与重叠量，单位 token。 |
+@@ -659,6 +660,8 @@
+
+ 2026-11-01：新增 `cache.l3.suppress_ambiguous_writeback` 布尔契约及 M12 原样映射，缺省 `false`；仅抑制本请求最终 enforce low_margin MISS 的新语义写回入队。
+
++2026-11-04：新增缺省关闭的 `cache.l3.overlap_upstream`，仅由 M11 编排消费；唯一上游、singleflight、实际取消工作与计数释放边界见上方契约。工程候选开关，不代表已测收益。
++
+ 2026-10-14：新增非负 `server.http2_max_concurrent_streams`，0保持默认，供M12设置单连接流上限。
+
+ - 2026-10-13：增加默认关闭的加权首字保护 TPOT 比例预算与在途软上限；校验非有限、负数和 `(0,1)` TPOT 比例，旧配置行为不变。
+--- a/internal/api/cache_handler.go
++++ b/internal/api/cache_handler.go
+@@ -468,7 +468,7 @@
+ 	setUnixTimeHeader(w.Header(), "X-Cache-Join-Enter-Unix-Ns", fields["cache_join_enter_unix_ns"])
+ 	setUnixTimeHeader(w.Header(), "X-Cache-Join-Wake-Unix-Ns", fields["cache_join_wake_unix_ns"])
+ 	setUnixTimeHeader(w.Header(), "X-Cache-Leader-Complete-Unix-Ns", fields["cache_leader_complete_unix_ns"])
+-	w.Header().Set("X-Cache-Layer", lookup.Layer) // 命中即代表"零后端开销"，把缓存年龄一并回传，便于调用方判断新鲜度。
++	w.Header().Set("X-Cache-Layer", lookup.Layer) // 表达交付来源；显式 overlap 路径可能另有已取消的上游工作。
+ 	w.Header().Set("Age", itoa64(int64(time.Since(lookup.Entry.StoredAt).Seconds())))
+
+ 	// 命中路径不经过后端，因此不设置 X-Backend-Id：
+--- a/internal/api/latency_phases.go
++++ b/internal/api/latency_phases.go
+@@ -114,6 +114,9 @@
+ 	markHeaders  time.Time
+ 	markFirst    time.Time
+ 	markLast     time.Time
++	// A semantic lookup overlapping routing/upstream is reported separately in
++	// the access row; its full span is not an additive TTFT phase.
++	semanticParallel bool
+
+ 	// 外部观测值：只有真的观测到才写，缺失保持 0 且 observed=false。
+ 	connWaitMS       float64
+@@ -317,7 +320,7 @@
+ 	add(phaseGatewayAuth, elapsedMS(p.origin, p.markAuth), !p.markAuth.IsZero())
+ 	add(phaseGatewayParse, elapsedMS(p.markAuth, p.markParse), !p.markParse.IsZero())
+ 	add(phaseCacheExact, elapsedMS(p.markParse, p.markCache), !p.markCache.IsZero())
+-	add(phaseCacheSemantic, elapsedMS(p.markCache, p.markSemantic), !p.markSemantic.IsZero())
++	add(phaseCacheSemantic, elapsedMS(p.markCache, p.markSemantic), !p.markSemantic.IsZero() && !p.semanticParallel)
+ 	// 排队段：入队到出队。没排过队就是"未观测"，不是 0 毫秒。
+ 	add(phaseQueueWait, elapsedMS(p.markQueue, p.markQueueEnd), !p.markQueue.IsZero() && !p.markQueueEnd.IsZero())
+ 	// 派发段：从选点结束（或出队）到真正发出上游请求。
+--- /dev/null
++++ b/internal/api/semantic_overlap.go
+@@ -0,0 +1,167 @@
++// --- 模块边界声明 ---
++// 模块: M11 接入层 (internal/api/)
++// 职责: 显式可选的语义查询与唯一上游等待重叠，不拥有缓存或调度实现。
++// 允许修改: internal/api/ 下的文件。
++// 禁止修改: M0/M3/M7/M8 源码；仅使用对应接口契约。
++// 接口文档: docs/interfaces/api.md
++// ---
++package api
++
++import (
++	"context"
++	"errors"
++	"net/http"
++	"time"
++
++	"maas-smart-gateway/internal/cache"
++	"maas-smart-gateway/internal/metrics"
++)
++
++var errSemanticCacheWon = errors.New("semantic cache selected; cancel unused upstream")
++var errSemanticLookupPanic = errors.New("semantic lookup panicked; cancel unused upstream")
++
++// A canceled context does not turn an independently returned upstream fault
++// into cancellation. HTTP transports may wrap ctx.Err() or its actual cause.
++func semanticCacheCancellation(ctx context.Context, err error) bool {
++	return context.Cause(ctx) == errSemanticCacheWon &&
++		(errors.Is(err, context.Canceled) || errors.Is(err, errSemanticCacheWon))
++}
++
++type semanticOverlapResult struct {
++	lookup   cache.SemanticLookupResult
++	finished time.Time
++	canceled time.Time
++	panicked any
++}
++
++// Only the lookup goroutine writes the buffered result. The handler alone owns
++// fields, response writes, Join completion and upstream accounting.
++type semanticOverlap struct {
++	ctx      context.Context
++	cancel   context.CancelCauseFunc
++	l3cancel context.CancelFunc
++	done     chan semanticOverlapResult
++	result   *semanticOverlapResult
++}
++
++func newSemanticOverlap(ctx context.Context, lookup func() cache.SemanticLookupResult, cancel context.CancelFunc) *semanticOverlap {
++	generation, generationCancel := context.WithCancelCause(ctx)
++	o := &semanticOverlap{ctx: generation, cancel: generationCancel, l3cancel: cancel, done: make(chan semanticOverlapResult, 1)}
++	go func() {
++		result := semanticOverlapResult{}
++		defer func() {
++			if rec := recover(); rec != nil {
++				result.panicked = rec
++				result.finished = time.Now()
++				generationCancel(errSemanticLookupPanic)
++			}
++			cancel()
++			o.done <- result
++		}()
++		result.lookup = lookup()
++		result.finished = time.Now()
++		if result.lookup.Hit {
++			result.canceled = time.Now()
++			generationCancel(errSemanticCacheWon)
++		}
++	}()
++	return o
++}
++
++func (o *semanticOverlap) ready() bool {
++	if o.result != nil {
++		return true
++	}
++	select {
++	case result := <-o.done:
++		o.result = &result
++		return true
++	default:
++		return false
++	}
++}
++
++func (o *semanticOverlap) wait() semanticOverlapResult {
++	if !o.ready() {
++		result := <-o.done
++		o.result = &result
++	}
++	return *o.result
++}
++
++func (o *semanticOverlap) close() {
++	o.cancel(context.Canceled)
++	o.l3cancel()
++	o.wait()
++}
++
++func (s *Server) overlapJoin(ctx context.Context, lookup cache.LookupResult, fields map[string]any,
++	w http.ResponseWriter, requestID string, start time.Time) (*cache.JoinHandle, bool) {
++	entered := time.Now()
++	joined, err := s.cache.Join(ctx, lookup.Key, true)
++	if err != nil {
++		return nil, false
++	}
++	switch joined.Status {
++	case cache.JoinLeader:
++		fields["cache_role"] = "leader"
++		fields["cache_delivery_mode"] = joined.DeliveryMode
++		fields["delivery_mode"] = joined.DeliveryMode
++		return joined.Handle, false
++	case cache.JoinStoredHit, cache.JoinWaiter:
++		fields["cache_delivery_mode"] = joined.DeliveryMode
++		fields["delivery_mode"] = joined.DeliveryMode
++		outcome := "STORED_HIT"
++		if joined.Status == cache.JoinWaiter {
++			outcome = "MERGE_WAITER"
++			fields["cache_join_enter_unix_ns"] = entered.UnixNano()
++			fields["cache_join_wake_unix_ns"] = time.Now().UnixNano()
++			if joined.Entry != nil {
++				fields["cache_leader_complete_unix_ns"] = joined.Entry.StoredAt.UnixNano()
++			}
++		}
++		s.recordCacheHit(fields, cache.LookupResult{Hit: true, Entry: joined.Entry, Layer: joined.Layer,
++			Key: lookup.Key, Decision: lookup.Decision}, start, w, requestID, true, outcome)
++		return nil, true
++	default:
++		return nil, false
++	}
++}
++
++func (s *Server) observeSemanticResult(fields map[string]any, w http.ResponseWriter, requestID string,
++	semantic cache.SemanticLookupResult, started, finished time.Time, trace *cache.SemanticTrace) {
++	if semantic.Observation != nil {
++		fields["semantic_observation"] = semantic.Observation
++	}
++	if trace != nil {
++		fields["l3_diagnostic"] = map[string]any{"request_id": requestID, "stages": trace.Stages}
++	}
++	phaseTimelineOf(fields).markCacheSemanticDone(finished)
++	l3MS := l3LatencyMS(finished.Sub(started))
++	fields["semantic_query_ms"] = int64(l3MS)
++	fields["semantic_query_observed"] = true
++	if semantic.Reason != "" {
++		fields["semantic_reason"] = semantic.Reason
++	}
++	if semantic.TimedOut {
++		fields["semantic_timeout"] = true
++	}
++	if semantic.Reason == "stage2_admission_rejected" {
++		fields["semantic_busy_skip"] = true
++	}
++	if cfg := s.cfg.Load(); cfg != nil && cfg.Cache.L3 != nil && cfg.Cache.L3.SyncBudgetMS > 0 {
++		fields["semantic_sync_budget_ms"] = cfg.Cache.L3.SyncBudgetMS
++	}
++	w.Header().Set(headerSemanticQueryMS, itoa64(int64(l3MS)))
++	if s.metrics != nil {
++		s.metrics.ObserveL3QueryLatency(metrics.L3StageTotal, l3MS)
++	}
++	if semantic.Shadow {
++		fields["semantic_shadow"] = true
++		fields["semantic_score"] = semantic.Score
++		fields["semantic_margin"] = semantic.Margin
++	}
++	if semantic.Failed {
++		fields["semantic_failure_open"] = true
++	}
++}
+--- /dev/null
++++ b/internal/api/semantic_overlap_test.go
+@@ -0,0 +1,475 @@
++package api
++
++import (
++	"bytes"
++	"context"
++	"encoding/base64"
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/accesslog"
++	"maas-smart-gateway/internal/backend"
++	"maas-smart-gateway/internal/cache"
++	"maas-smart-gateway/internal/config"
++	"maas-smart-gateway/internal/routing"
++)
++
++const overlapQuestion = "跨副本共享缓存层里的条目，默认会保留多长时间？"
++
++type overlapTestAdapter struct {
++	started          chan struct{}
++	cancelSeen       chan struct{}
++	release          chan struct{}
++	stream           io.ReadCloser
++	waitCancel       bool
++	fail             error
++	failOnCancel     error
++	responseOnCancel bool
++	calls            atomic.Int64
++}
++
++func (a *overlapTestAdapter) Do(ctx context.Context, id, _ string, _ []byte, wantStream bool) (*backend.Response, error) {
++	if a.calls.Add(1) == 1 {
++		close(a.started)
++	}
++	if a.fail != nil {
++		return nil, a.fail
++	}
++	if !wantStream {
++		return &backend.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: []byte(`{"choices":[{"message":{"content":"upstream"}}]}`), EndpointID: id}, nil
++	}
++	if a.waitCancel {
++		<-ctx.Done()
++		if a.cancelSeen != nil {
++			close(a.cancelSeen)
++		}
++		if a.release != nil {
++			<-a.release
++		}
++		cancelErr := ctx.Err()
++		if a.failOnCancel != nil {
++			cancelErr = a.failOnCancel
++		}
++		if a.responseOnCancel {
++			return &backend.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Stream: a.stream, EndpointID: id}, cancelErr
++		}
++		return nil, cancelErr
++	}
++	stream := a.stream
++	if stream == nil {
++		stream = io.NopCloser(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"upstream\"}}]}\n\ndata: [DONE]\n\n"))
++	}
++	return &backend.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Stream: stream, EndpointID: id}, nil
++}
++func (*overlapTestAdapter) Health(context.Context, string, string) error { return nil }
++
++type overlapDrain struct {
++	entered, release chan struct{}
++	once             sync.Once
++	closed           atomic.Bool
++}
++
++func (r *overlapDrain) Read([]byte) (int, error) {
++	r.once.Do(func() { close(r.entered) })
++	<-r.release
++	return 0, io.EOF
++}
++func (r *overlapDrain) Close() error { r.closed.Store(true); return nil }
++
++func overlapSignal(t *testing.T, ch <-chan struct{}) {
++	t.Helper()
++	select {
++	case <-ch:
++	case <-time.After(3 * time.Second):
++		t.Fatal("barrier timed out")
++	}
++}
++
++func overlapFixture(t *testing.T, adapter backend.Adapter, enabled, hit bool) (*Server, chan struct{}, chan struct{}, *bytes.Buffer) {
++	t.Helper()
++	entered, release := make(chan struct{}), make(chan struct{})
++	var once sync.Once
++	deps := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		w.Header().Set("Content-Type", "application/json")
++		switch r.URL.Path {
++		case "/embed":
++			fmt.Fprint(w, `{"data":[{"embedding":[1,0,0],"index":0}]}`)
++		case "/rerank":
++			fmt.Fprint(w, `{"results":[{"index":0,"relevance_score":4}]}`)
++		case "/collections/l3/points/query":
++			var q struct {
++				Filter struct {
++					Must []struct {
++						Key   string `json:"key"`
++						Match struct {
++							Value any `json:"value"`
++						} `json:"match"`
++					} `json:"must"`
++				} `json:"filter"`
++			}
++			if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
++				t.Error(err)
++				return
++			}
++			once.Do(func() { close(entered) })
++			select {
++			case <-release:
++			case <-r.Context().Done():
++				return
++			}
++			points := []map[string]any{}
++			if hit {
++				value := []byte(`{"choices":[{"message":{"role":"assistant","content":"cached"}}]}`)
++				payload := map[string]any{"entry_kind": "routecache_semantic", "profile_identity_version": "v2",
++					"question": overlapQuestion, "evidence": "", "session": "",
++					"slots": map[string]string{"negation": "false", "cache_layer": "l2", "question_fact": "cache/l2/lifetime"},
++					"value": base64.StdEncoding.EncodeToString(value), "content_type": "application/json",
++					"stored_at": time.Now().Add(-time.Minute).Unix(), "expires_at": time.Now().Add(time.Hour).Unix()}
++				for _, condition := range q.Filter.Must {
++					if strings.HasSuffix(condition.Key, "_scope") {
++						payload[condition.Key] = condition.Match.Value
++					}
++				}
++				points = append(points, map[string]any{"id": "candidate-0", "score": 1, "payload": payload})
++			}
++			_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"points": points}, "status": "ok"})
++		default:
++			t.Errorf("unexpected dependency: %s", r.URL.Path)
++			w.WriteHeader(404)
++		}
++	}))
++	t.Cleanup(deps.Close)
++	stage1 := false
++	opts := cache.DefaultOptions()
++	opts.Semantic = &cache.SemanticOptions{Enabled: true, Mode: "enforce", KnowledgeRevision: "kb", QueryBudget: time.Second,
++		ContextWindowTokens: 128, ChunkTokens: 64, ProfileQueueCapacity: 4, MaxEntries: 4, TTL: time.Hour,
++		DenseCandidates: 2, SparseCandidates: 2, FusedCandidates: 2, RerankCandidates: 2,
++		Stage1: cache.Stage1Options{Enabled: &stage1}, Score: cache.SemanticScoreOptions{Question: 1, Threshold: .55, Margin: .05},
++		Embedding:   cache.SemanticServiceOptions{Endpoint: deps.URL + "/embed", Model: "fixture-embedding", Timeout: time.Second},
++		Reranker:    cache.SemanticServiceOptions{Endpoint: deps.URL + "/rerank", Model: "fixture-reranker", Timeout: time.Second},
++		VectorStore: cache.SemanticVectorStoreOptions{Driver: "qdrant", Address: deps.URL, Collection: "l3"}}
++	o, err := cache.New(opts)
++	if err != nil {
++		t.Fatal(err)
++	}
++	s, _ := queueTestServer(t, adapter, func(q *routing.QueueConfig) { q.Enabled = false }, nil)
++	s.cfg.Load().Cache.L3 = &config.SemanticCacheConfig{Enabled: true, Mode: "enforce", QueryBudgetMS: 1000, OverlapUpstream: enabled}
++	s.EnableCache(o)
++	var output bytes.Buffer
++	s.log = accesslog.New(&output, accesslog.LevelInfo)
++	return s, entered, release, &output
++}
++
++func overlapRequest(s *Server, ctx context.Context) (*httptest.ResponseRecorder, <-chan struct{}) {
++	return overlapRequestStream(s, ctx, true)
++}
++
++type overlapResponseWriter struct{ *httptest.ResponseRecorder }
++
++func (*overlapResponseWriter) SetWriteDeadline(time.Time) error { return nil }
++
++func overlapRequestStream(s *Server, ctx context.Context, stream bool) (*httptest.ResponseRecorder, <-chan struct{}) {
++	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":"m1","messages":[{"role":"user","content":%q}],"stream":%t,"temperature":0,"max_tokens":64}`, overlapQuestion, stream))).WithContext(ctx)
++	r.Header.Set("Authorization", "Bearer sk-test")
++	w, done := httptest.NewRecorder(), make(chan struct{})
++	go func() { defer close(done); s.handleChatCompletions(&overlapResponseWriter{w}, r) }()
++	return w, done
++}
++
++func overlapWork(t *testing.T, s *Server, expected int64) {
++	t.Helper()
++	var work int64
++	for _, id := range []string{"a", "b"} {
++		work += s.reg.Get(id).LiveWorkSnapshot().Concurrency
++	}
++	if work != expected {
++		t.Fatalf("actual concurrency=%d want=%d", work, expected)
++	}
++}
++
++func TestSemanticOverlapMissUsesOnlyOriginalUpstreamAndDefaultStaysSerial(t *testing.T) {
++	for _, enabled := range []bool{false, true} {
++		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
++			a := &overlapTestAdapter{started: make(chan struct{})}
++			s, lookup, release, output := overlapFixture(t, a, enabled, false)
++			w, done := overlapRequest(s, context.Background())
++			overlapSignal(t, lookup)
++			if enabled {
++				overlapSignal(t, a.started)
++				select {
++				case <-done:
++					t.Fatal("wrote/finished before semantic verdict")
++				default:
++				}
++			} else {
++				select {
++				case <-a.started:
++					t.Fatal("default started upstream before semantic verdict")
++				default:
++				}
++			}
++			close(release)
++			overlapSignal(t, done)
++			if a.calls.Load() != 1 || w.Code != 200 || !strings.Contains(w.Body.String(), "upstream") {
++				t.Fatalf("calls=%d code=%d body=%s log=%s", a.calls.Load(), w.Code, w.Body, output)
++			}
++			overlapWork(t, s, 0)
++		})
++	}
++}
++
++func TestSemanticOverlapHitWaitsForDoOrResponseCloseBeforeWorkRelease(t *testing.T) {
++	for _, headers := range []bool{false, true} {
++		t.Run(fmt.Sprint(headers), func(t *testing.T) {
++			a := &overlapTestAdapter{started: make(chan struct{}), waitCancel: !headers, cancelSeen: make(chan struct{}), release: make(chan struct{})}
++			drain := &overlapDrain{entered: make(chan struct{}), release: make(chan struct{})}
++			if headers {
++				a.stream = drain
++			}
++			s, lookup, release, output := overlapFixture(t, a, true, true)
++			w, done := overlapRequest(s, context.Background())
++			overlapSignal(t, lookup)
++			overlapSignal(t, a.started)
++			close(release)
++			if headers {
++				overlapSignal(t, drain.entered)
++			} else {
++				overlapSignal(t, a.cancelSeen)
++			}
++			overlapWork(t, s, 1)
++			select {
++			case <-done:
++				t.Fatal("released response before RPC/Close completed")
++			default:
++			}
++			if headers {
++				close(drain.release)
++			} else {
++				close(a.release)
++			}
++			overlapSignal(t, done)
++			if w.Code != 200 || w.Header().Get("X-Cache-Status") != "HIT" || w.Header().Get("X-Backend-Id") != "" || !strings.Contains(w.Body.String(), "cached") {
++				t.Fatalf("cache response: code=%d header=%v body=%s log=%s", w.Code, w.Header(), w.Body, output)
++			}
++			if headers && !drain.closed.Load() {
++				t.Fatal("actual upstream not closed")
++			}
++			if a.calls.Load() != 1 {
++				t.Fatal("duplicate upstream")
++			}
++			overlapWork(t, s, 0)
++			for _, id := range []string{"a", "b"} {
++				view := s.reg.Get(id).Snapshot()
++				if view.Signals.EWMAErrorRate != 0 || view.Signals.EWMASamples != 0 {
++					t.Fatalf("cache cancel trained backend: %+v", view.Signals)
++				}
++			}
++		})
++	}
++}
++
++func TestSemanticOverlapCacheHitCanSurviveRouteFailure(t *testing.T) {
++	a := &overlapTestAdapter{started: make(chan struct{})}
++	s, lookup, release, output := overlapFixture(t, a, true, true)
++	saturate(t, s, s.reg)
++	w, done := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	close(release)
++	overlapSignal(t, done)
++	if w.Code != 200 || !strings.Contains(w.Body.String(), "cached") || a.calls.Load() != 0 {
++		t.Fatalf("code=%d calls=%d body=%s log=%s", w.Code, a.calls.Load(), w.Body, output)
++	}
++}
++
++func TestSemanticOverlapClientCancelDrainsBothTasks(t *testing.T) {
++	a := &overlapTestAdapter{started: make(chan struct{}), waitCancel: true}
++	s, lookup, release, output := overlapFixture(t, a, true, false)
++	ctx, cancel := context.WithCancel(context.Background())
++	w, done := overlapRequest(s, ctx)
++	overlapSignal(t, lookup)
++	overlapSignal(t, a.started)
++	cancel()
++	close(release)
++	overlapSignal(t, done)
++	_ = w // A disconnected client has no response status to receive.
++	var event map[string]any
++	if err := json.Unmarshal(bytes.TrimSpace(output.Bytes()), &event); err != nil || event["status"] != float64(statusClientClosedRequest) || event["terminal"] != "client_canceled" {
++		t.Fatalf("cancellation attribution: err=%v log=%s", err, output)
++	}
++	overlapWork(t, s, 0)
++}
++
++func TestSemanticOverlapHitPreservesEarlierRealUpstreamFailure(t *testing.T) {
++	a := &overlapTestAdapter{started: make(chan struct{}), fail: io.ErrUnexpectedEOF}
++	s, lookup, release, output := overlapFixture(t, a, true, true)
++	w, done := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	overlapSignal(t, a.started)
++	close(release)
++	overlapSignal(t, done)
++	if w.Code != 200 || !strings.Contains(w.Body.String(), "cached") {
++		t.Fatalf("cached response lost: %s log=%s", w.Body, output)
++	}
++	var errors float64
++	for _, id := range []string{"a", "b"} {
++		errors += s.reg.Get(id).Snapshot().Signals.EWMAErrorRate
++	}
++	if errors == 0 || !bytes.Contains(output.Bytes(), []byte(`"semantic_overlap_upstream_failed_before_cache_selection":true`)) {
++		t.Fatalf("real upstream error hidden: %s", output)
++	}
++	overlapWork(t, s, 0)
++}
++
++func TestSemanticOverlapSameKeyHasOneLeaderUpstream(t *testing.T) {
++	a := &overlapTestAdapter{started: make(chan struct{}), waitCancel: true}
++	s, lookup, release, _ := overlapFixture(t, a, true, true)
++	first, firstDone := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	overlapSignal(t, a.started)
++	replies := []*httptest.ResponseRecorder{first}
++	done := []<-chan struct{}{firstDone}
++	for range 5 {
++		w, closed := overlapRequest(s, context.Background())
++		replies = append(replies, w)
++		done = append(done, closed)
++	}
++	close(release)
++	for i, closed := range done {
++		overlapSignal(t, closed)
++		if replies[i].Code != 200 || !strings.Contains(replies[i].Body.String(), "cached") {
++			t.Fatalf("waiter%d lost entry: %s", i, replies[i].Body)
++		}
++	}
++	if a.calls.Load() != 1 {
++		t.Fatalf("same-key upstream calls=%d", a.calls.Load())
++	}
++	overlapWork(t, s, 0)
++}
++
++func TestSemanticOverlapLookupPanicIsReturnedToHandlerOwner(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	o := newSemanticOverlap(ctx, func() cache.SemanticLookupResult { panic("fixture panic") }, cancel)
++	defer o.close()
++	result := o.wait()
++	if result.panicked != "fixture panic" || context.Cause(o.ctx) != errSemanticLookupPanic {
++		t.Fatalf("lookup panic lost: %+v", result)
++	}
++}
++
++type overlapRetryAdapter struct {
++	probeAdapter
++	first chan struct{}
++	once  sync.Once
++}
++
++func (a *overlapRetryAdapter) Do(ctx context.Context, id, url string, body []byte, stream bool) (*backend.Response, error) {
++	resp, err := a.probeAdapter.Do(ctx, id, url, body, stream)
++	a.once.Do(func() { close(a.first) })
++	return resp, err
++}
++
++func TestSemanticOverlapMissRetryIsAfterVerdictAndNeverOverlaps(t *testing.T) {
++	a := &overlapRetryAdapter{probeAdapter: probeAdapter{status: map[string]int{"a": 503}}, first: make(chan struct{})}
++	s, lookup, release, output := overlapFixture(t, a, true, false)
++	preferNodeA(t, s.reg)
++	w, done := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	overlapSignal(t, a.first)
++	_, events := a.snapshot()
++	if len(events) != 1 {
++		t.Fatalf("retry before semantic verdict: %+v", events)
++	}
++	close(release)
++	overlapSignal(t, done)
++	peak, events := a.snapshot()
++	if w.Code != 200 || len(events) != 2 || peak != 1 || events[1].Start.Before(events[0].End) {
++		t.Fatalf("retry overlaps/lost response: events=%+v code=%d log=%s", events, w.Code, output)
++	}
++	overlapWork(t, s, 0)
++}
++
++func TestSemanticOverlapParallelSpanIsNotAddedTwice(t *testing.T) {
++	p, origin := testTimeline()
++	p.semanticParallel = true
++	p.markCacheSemanticDone(origin.Add(time.Second))
++	for _, phase := range p.phaseValues() {
++		if phase.name == phaseCacheSemantic {
++			t.Fatal("parallel lookup double counted as additive latency")
++		}
++	}
++}
++
++func TestSemanticOverlapCacheCancelDoesNotHideNonCancellationError(t *testing.T) {
++	a := &overlapTestAdapter{started: make(chan struct{}), waitCancel: true, failOnCancel: io.ErrUnexpectedEOF}
++	s, lookup, release, output := overlapFixture(t, a, true, true)
++	w, done := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	overlapSignal(t, a.started)
++	close(release)
++	overlapSignal(t, done)
++	if w.Code != 200 || !strings.Contains(w.Body.String(), "cached") {
++		t.Fatalf("cache winner lost: %s", output)
++	}
++	var failureRate float64
++	for _, id := range []string{"a", "b"} {
++		failureRate += s.reg.Get(id).Snapshot().Signals.EWMAErrorRate
++	}
++	if failureRate == 0 {
++		t.Fatalf("cache-won context cause hid a non-cancellation fault: %s", output)
++	}
++	overlapWork(t, s, 0)
++}
++
++func TestSemanticOverlapClientCancelResponseClosesBeforeInflightRelease(t *testing.T) {
++	drain := &overlapDrain{entered: make(chan struct{}), release: make(chan struct{})}
++	a := &overlapTestAdapter{started: make(chan struct{}), waitCancel: true, responseOnCancel: true, stream: drain}
++	s, lookup, release, _ := overlapFixture(t, a, true, false)
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	_, done := overlapRequest(s, ctx)
++	overlapSignal(t, lookup)
++	overlapSignal(t, a.started)
++	cancel()
++	close(release)
++	overlapSignal(t, drain.entered)
++	overlapWork(t, s, 1)
++	close(drain.release)
++	overlapSignal(t, done)
++	if !drain.closed.Load() {
++		t.Fatal("returned canceled response not closed")
++	}
++	overlapWork(t, s, 0)
++}
++
++func TestSemanticOverlapIneligiblePathsStaySerial(t *testing.T) {
++	for _, live := range []bool{false, true} {
++		t.Run(fmt.Sprint("live=", live), func(t *testing.T) {
++			a := &overlapTestAdapter{started: make(chan struct{})}
++			s, lookup, release, output := overlapFixture(t, a, true, false)
++			if live {
++				s.cfg.Load().Cache.Singleflight.DeliveryMode = "live_fanout"
++			}
++			w, done := overlapRequestStream(s, context.Background(), live)
++			overlapSignal(t, lookup)
++			select {
++			case <-a.started:
++				t.Fatal("ineligible request started upstream before semantic lookup returned")
++			default:
++			}
++			close(release)
++			overlapSignal(t, done)
++			if w.Code != 200 || !strings.Contains(w.Body.String(), "upstream") || bytes.Contains(output.Bytes(), []byte(`"semantic_overlap_enabled":true`)) {
++				t.Fatalf("fallback changed: code=%d body=%s log=%s", w.Code, w.Body, output)
++			}
++			overlapWork(t, s, 0)
++		})
++	}
++}
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -710,15 +710,37 @@
+ 	// 命中时完全不需要调度器介入，也就不必消耗后端信号；若先选点，
+ 	// 缓存命中就白做了一次调度计算，还会因在途计数增减污染负载信号。
+ 	var (
+-		cacheKey       cache.Key
+-		cacheState     = cacheStatusDisabled
+-		bypassOnly     bool
+-		joinHandle     *cache.JoinHandle
+-		liveSub        *cache.LiveSubscription
+-		liveMode       bool
+-		semanticIn     cache.SemanticInput
+-		semanticLookup cache.SemanticLookupResult
++		cacheKey              cache.Key
++		cacheState            = cacheStatusDisabled
++		bypassOnly            bool
++		joinHandle            *cache.JoinHandle
++		liveSub               *cache.LiveSubscription
++		liveMode              bool
++		semanticIn            cache.SemanticInput
++		semanticLookup        cache.SemanticLookupResult
++		overlap               *semanticOverlap
++		finishPendingSemantic func() bool
++		releaseOverlapWork    func()
++		actualDoFailure       bool
++		actualDoStatus        int
++		actualDoError         error
++		resp                  *backend.Response
++		sendErr               error
++		endpointID            string
++		endpointURL           string
++		decision              *routing.Decision
++		inst                  *registry.Instance
++		lease                 *routing.Lease
+ 	)
++	closeCurrentResponse := func() {
++		if resp != nil {
++			resp.Close()
++			resp = nil
++			if overlap != nil {
++				fields["semantic_overlap_response_close_elapsed_ns"] = time.Since(start).Nanoseconds()
++			}
++		}
++	}
+ 	if s.cache != nil && s.cache.Enabled() {
+ 		lookup, lerr := s.buildLookup(req.Model, modelCfg, body, req, r)
+ 		// 精确缓存查询段结束（含 L1/L2 命中判定）。
+@@ -742,6 +764,18 @@
+ 				// L3 is intentionally evaluated only after an exact miss. A
+ 				// semantic dependency failure is failure-open and does not alter
+ 				// the ordinary L1/L2 miss path.
++				overlapEligible := req.Stream && s.cache.SemanticEnabled() && cfg.Cache.L3 != nil &&
++					cfg.Cache.L3.OverlapUpstream && cfg.Cache.SingleflightSettings().DeliveryMode != "live_fanout"
++				if overlapEligible {
++					var handled bool
++					joinHandle, handled = s.overlapJoin(ctx, lookup, fields, w, requestID, start)
++					if handled {
++						return
++					}
++					if joinHandle != nil {
++						defer func() { joinHandle.Fail(errJoinAborted) }()
++					}
++				}
+ 				semanticStarted := time.Now()
+ 				// Budget only this semantic lookup. Body reads and the exact-cache
+ 				// path must not expire it before any semantic work has started.
+@@ -758,145 +792,177 @@
+ 				if s.phaseStats != nil {
+ 					semanticIn.Observer = &cache.SemanticObserver{}
+ 				}
+-				semantic := s.cache.LookupSemantic(l3ctx, semanticIn, lookup)
+-				semanticLookup = semantic
+-				if semantic.Observation != nil {
+-					fields["semantic_observation"] = semantic.Observation
+-				}
+-				// L3 调用已返回 ⇒ 立即释放子上下文（不留到 handler 退出）。
+-				// 这一步之后本函数用的是 `ctx`，不带任何 deadline。
+-				l3cancel()
+-				if l3Trace != nil {
+-					fields["l3_diagnostic"] = map[string]any{"request_id": requestID, "stages": l3Trace.Stages}
+-				}
+-				semanticElapsed := time.Since(semanticStarted)
+-				// L3 语义查询段结束。
+-				phaseTimelineOf(fields).markCacheSemanticDone(time.Now())
+-				// 三处取**同一个** l3LatencyMS(semanticElapsed)：访问日志字段、
+-				// 响应头、Prometheus 直方图。分别取整会让三者各差一毫秒，
+-				// 而"响应头说 12ms、指标里最近的样本是 11ms"无法归因到任何一处。
+-				l3MS := l3LatencyMS(semanticElapsed)
+-				fields["semantic_query_ms"] = int64(l3MS)
+-				fields["semantic_query_observed"] = true
+-				if semantic.Reason != "" {
+-					fields["semantic_reason"] = semantic.Reason
+-				}
+-				if semantic.TimedOut {
+-					fields["semantic_timeout"] = true
+-				}
+-				if semantic.Reason == "stage2_admission_rejected" {
+-					fields["semantic_busy_skip"] = true
+-				}
+-				if cfg := s.cfg.Load(); cfg != nil && cfg.Cache.L3 != nil && cfg.Cache.L3.SyncBudgetMS > 0 {
+-					fields["semantic_sync_budget_ms"] = cfg.Cache.L3.SyncBudgetMS
+-				}
+-				w.Header().Set(headerSemanticQueryMS, itoa64(int64(l3MS)))
+-				// 冻结 §7：L3 查询延迟直方图。此前探针延迟**只**存在于访问日志
+-				// 字段与响应头，/metrics 上没有任何 L3 查询延迟。
+-				if s.metrics != nil {
+-					s.metrics.ObserveL3QueryLatency(metrics.L3StageTotal, l3MS)
+-				}
+-				if semantic.Hit {
+-					s.recordCacheHit(fields, cache.LookupResult{Hit: true, Entry: semantic.Entry, Layer: semantic.Layer, Key: cacheKey, Decision: lookup.Decision}, start, w, requestID, req.Stream, "STORED_HIT")
+-					return
+-				}
+-				if semantic.Shadow {
+-					fields["semantic_shadow"] = true
+-					fields["semantic_score"] = semantic.Score
+-					fields["semantic_margin"] = semantic.Margin
+-				}
+-				if semantic.Failed {
+-					fields["semantic_failure_open"] = true
++				if overlapEligible && joinHandle != nil {
++					overlap = newSemanticOverlap(ctx, func() cache.SemanticLookupResult {
++						return s.cache.LookupSemantic(l3ctx, semanticIn, lookup)
++					}, l3cancel)
++					defer overlap.close()
++					ctx = overlap.ctx
++					if timeline := phaseTimelineOf(fields); timeline != nil {
++						timeline.semanticParallel = true
++					}
++					fields["semantic_overlap_enabled"] = true
++					fields["semantic_overlap_do_calls"] = 0
++					fields["semantic_overlap_lookup_start_elapsed_ns"] = semanticStarted.Sub(start).Nanoseconds()
++					fields["semantic_overlap_remote_end_elapsed_ns"] = nil
++					fields["semantic_overlap_canceled_output_work_units"] = nil
++					applied := false
++					finishPendingSemantic = func() bool {
++						if applied {
++							return false
++						}
++						result := overlap.wait()
++						applied = true
++						if result.panicked != nil {
++							panic(result.panicked)
++						}
++						semanticLookup = result.lookup
++						s.observeSemanticResult(fields, w, requestID, result.lookup, semanticStarted, result.finished, l3Trace)
++						fields["semantic_overlap_lookup_done_elapsed_ns"] = result.finished.Sub(start).Nanoseconds()
++						if !result.canceled.IsZero() {
++							fields["semantic_overlap_cancel_requested_elapsed_ns"] = result.canceled.Sub(start).Nanoseconds()
++						}
++						if !result.lookup.Hit || r.Context().Err() != nil {
++							if s.metrics != nil {
++								s.recordCacheLookupMetric(cacheStatusMiss, "")
++							}
++							return false
++						}
++						// Do has returned (or was never called). Close the actual
++						// response before releasing either real-work account.
++						closeCurrentResponse()
++						if lease != nil {
++							lease.Cancel()
++						}
++						if actualDoFailure && !backend.IsLocalResourceError(actualDoError) {
++							s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
++							guard.doneMark()
++							if s.metrics != nil && inst != nil {
++								s.metrics.RecordUpstreamFailure(inst.ID, upstreamFailureKind(actualDoStatus, actualDoError))
++							}
++							fields["semantic_overlap_upstream_failed_before_cache_selection"] = true
++						} else {
++							guard.release()
++							if backend.IsLocalResourceError(actualDoError) {
++								fields["upstream_failure_scope"] = "gateway_local"
++							}
++						}
++						if releaseOverlapWork != nil {
++							releaseOverlapWork()
++						}
++						joinHandle.Complete(result.lookup.Entry.Value, result.lookup.Entry.ContentType, bypassOnly)
++						// These headers describe response provenance, not the
++						// separate canceled attempt retained in the access row.
++						w.Header().Del("X-Backend-Id")
++						w.Header().Del("X-Route-Strategy")
++						cacheState = cacheStatusHit
++						s.recordCacheHit(fields, cache.LookupResult{Hit: true, Entry: result.lookup.Entry,
++							Layer: result.lookup.Layer, Key: cacheKey, Decision: lookup.Decision},
++							start, w, requestID, req.Stream, "STORED_HIT")
++						return true
++					}
++				} else {
++					semantic := s.cache.LookupSemantic(l3ctx, semanticIn, lookup)
++					semanticLookup = semantic
++					l3cancel()
++					s.observeSemanticResult(fields, w, requestID, semantic, semanticStarted, time.Now(), l3Trace)
++					if semantic.Hit {
++						s.recordCacheHit(fields, cache.LookupResult{Hit: true, Entry: semantic.Entry, Layer: semantic.Layer,
++							Key: cacheKey, Decision: lookup.Decision}, start, w, requestID, req.Stream, "STORED_HIT")
++						return
++					}
+ 				}
+ 				// 未命中且可缓存：尝试并入已有调用。
+ 				//
+ 				// 这一步是防击穿的关键。若不做合并，N 个并发相同请求会各自
+ 				// 打出一次推理，缓存刚写入就已被同一批请求全部穿透——
+ 				// 表现为"缓存看起来完全无效"，但根因不在缓存层。
+-				joinEnteredAt := time.Now()
+-				var joined cache.JoinResult
+-				var jerr error
+-				liveSettings := cfg.Cache.SingleflightSettings()
+-				_, supportsFlush := w.(http.Flusher)
+-				if req.Stream && supportsFlush && liveSettings.DeliveryMode == "live_fanout" {
+-					joined, jerr = s.cache.JoinLive(ctx, cacheKey, true, cache.FanoutOptions{
+-						MaxJournalBytes:         liveSettings.MaxJournalBytes,
+-						MaxSubscribers:          liveSettings.MaxSubscribers,
+-						MaxSubscriberQueueBytes: liveSettings.MaxSubscriberQueueBytes,
+-						MaxTotalQueueBytes:      liveSettings.MaxTotalQueueBytes,
+-						MaxActiveFlights:        liveSettings.MaxActiveFlights,
+-					})
+-					liveMode = joined.Subscription != nil
+-				} else {
+-					joined, jerr = s.cache.Join(ctx, cacheKey, true)
+-				}
+-				if jerr == nil {
+-					switch joined.Status {
+-					case cache.JoinWaiter:
+-						cacheState = cacheStatusMerged
+-						fields["cache_delivery_mode"] = joined.DeliveryMode
+-						fields["delivery_mode"] = joined.DeliveryMode
+-						joinWokeAt := time.Now()
+-						fields["cache_join_enter_unix_ns"] = joinEnteredAt.UnixNano()
+-						fields["cache_join_wake_unix_ns"] = joinWokeAt.UnixNano()
+-						if joined.Subscription != nil {
+-							fields["cache_delivery_mode"] = "live_fanout"
+-							fields["delivery_mode"] = "live_fanout"
+-							fields["cache_join_enter_unix_ns"] = joinEnteredAt.UnixNano()
+-							fields["cache_join_wake_unix_ns"] = time.Now().UnixNano()
+-							s.serveLiveSubscriber(w, r, joined.Subscription, fields, start, "MERGE_WAITER", false)
+-							s.logAccess(fields, start)
+-							return
+-						}
+-						if joined.Entry != nil {
+-							fields["cache_leader_complete_unix_ns"] = joined.Entry.StoredAt.UnixNano()
+-						}
+-						s.recordCacheHit(fields, cache.LookupResult{
+-							Hit:      true,
+-							Entry:    joined.Entry,
+-							Layer:    "merge",
+-							Key:      cacheKey,
+-							Decision: lookup.Decision,
+-						}, start, w, requestID, req.Stream, "MERGE_WAITER")
+-						return
+-					case cache.JoinStoredHit:
+-						cacheState = cacheStatusHit
+-						fields["cache_delivery_mode"] = "complete_replay"
+-						s.recordCacheHit(fields, cache.LookupResult{Hit: true, Entry: joined.Entry, Layer: joined.Layer, Key: cacheKey, Decision: lookup.Decision}, start, w, requestID, req.Stream, "STORED_HIT")
+-						return
+-					case cache.JoinLeader:
+-						joinHandle = joined.Handle
+-						liveSub = joined.Subscription
+-						liveMode = liveSub != nil
+-						fields["cache_role"] = "leader"
+-						if liveMode {
+-							fields["cache_delivery_mode"] = "live_fanout"
+-							fields["delivery_mode"] = "live_fanout"
+-						} else {
++				if joinHandle == nil {
++					joinEnteredAt := time.Now()
++					var joined cache.JoinResult
++					var jerr error
++					liveSettings := cfg.Cache.SingleflightSettings()
++					_, supportsFlush := w.(http.Flusher)
++					if req.Stream && supportsFlush && liveSettings.DeliveryMode == "live_fanout" {
++						joined, jerr = s.cache.JoinLive(ctx, cacheKey, true, cache.FanoutOptions{
++							MaxJournalBytes:         liveSettings.MaxJournalBytes,
++							MaxSubscribers:          liveSettings.MaxSubscribers,
++							MaxSubscriberQueueBytes: liveSettings.MaxSubscriberQueueBytes,
++							MaxTotalQueueBytes:      liveSettings.MaxTotalQueueBytes,
++							MaxActiveFlights:        liveSettings.MaxActiveFlights,
++						})
++						liveMode = joined.Subscription != nil
++					} else {
++						joined, jerr = s.cache.Join(ctx, cacheKey, true)
++					}
++					if jerr == nil {
++						switch joined.Status {
++						case cache.JoinWaiter:
++							cacheState = cacheStatusMerged
+ 							fields["cache_delivery_mode"] = joined.DeliveryMode
+ 							fields["delivery_mode"] = joined.DeliveryMode
++							joinWokeAt := time.Now()
++							fields["cache_join_enter_unix_ns"] = joinEnteredAt.UnixNano()
++							fields["cache_join_wake_unix_ns"] = joinWokeAt.UnixNano()
++							if joined.Subscription != nil {
++								fields["cache_delivery_mode"] = "live_fanout"
++								fields["delivery_mode"] = "live_fanout"
++								fields["cache_join_enter_unix_ns"] = joinEnteredAt.UnixNano()
++								fields["cache_join_wake_unix_ns"] = time.Now().UnixNano()
++								s.serveLiveSubscriber(w, r, joined.Subscription, fields, start, "MERGE_WAITER", false)
++								s.logAccess(fields, start)
++								return
++							}
++							if joined.Entry != nil {
++								fields["cache_leader_complete_unix_ns"] = joined.Entry.StoredAt.UnixNano()
++							}
++							s.recordCacheHit(fields, cache.LookupResult{
++								Hit:      true,
++								Entry:    joined.Entry,
++								Layer:    "merge",
++								Key:      cacheKey,
++								Decision: lookup.Decision,
++							}, start, w, requestID, req.Stream, "MERGE_WAITER")
++							return
++						case cache.JoinStoredHit:
++							cacheState = cacheStatusHit
++							fields["cache_delivery_mode"] = "complete_replay"
++							s.recordCacheHit(fields, cache.LookupResult{Hit: true, Entry: joined.Entry, Layer: joined.Layer, Key: cacheKey, Decision: lookup.Decision}, start, w, requestID, req.Stream, "STORED_HIT")
++							return
++						case cache.JoinLeader:
++							joinHandle = joined.Handle
++							liveSub = joined.Subscription
++							liveMode = liveSub != nil
++							fields["cache_role"] = "leader"
++							if liveMode {
++								fields["cache_delivery_mode"] = "live_fanout"
++								fields["delivery_mode"] = "live_fanout"
++							} else {
++								fields["cache_delivery_mode"] = joined.DeliveryMode
++								fields["delivery_mode"] = joined.DeliveryMode
++							}
++
++							// 兜底：成为 leader 之后，这条请求路径上还有若干条
++							// **提前返回**的分支——选点失败、请求体改写失败、
++							// 上游返回 4xx、客户端取消等。
++							//
++							// 没有这个兜底时，这些分支直接 return，joinHandle
++							// 永远不会被 Complete 或 Fail，于是所有合并进来的
++							// 等待者只能一直阻塞到超时。表现是"偶发的一批请求
++							// 集体变慢"，而且只在并发相同请求时才复现。
++							//
++							// Complete / Fail 是原子互斥的（见 claimFinish），
++							// 因此正常路径上先 Complete、再执行这个 defer 也不会
++							// 重复通知或重复写缓存。
++							defer func() {
++								joinHandle.Fail(errJoinAborted)
++							}()
++							if liveSub != nil {
++								defer liveSub.Close()
++							}
++						default:
++							fields["cache_role"] = "solo"
+ 						}
+-
+-						// 兜底：成为 leader 之后，这条请求路径上还有若干条
+-						// **提前返回**的分支——选点失败、请求体改写失败、
+-						// 上游返回 4xx、客户端取消等。
+-						//
+-						// 没有这个兜底时，这些分支直接 return，joinHandle
+-						// 永远不会被 Complete 或 Fail，于是所有合并进来的
+-						// 等待者只能一直阻塞到超时。表现是"偶发的一批请求
+-						// 集体变慢"，而且只在并发相同请求时才复现。
+-						//
+-						// Complete / Fail 是原子互斥的（见 claimFinish），
+-						// 因此正常路径上先 Complete、再执行这个 defer 也不会
+-						// 重复通知或重复写缓存。
+-						defer func() {
+-							joinHandle.Fail(errJoinAborted)
+-						}()
+-						if liveSub != nil {
+-							defer liveSub.Close()
+-						}
+-					default:
+-						fields["cache_role"] = "solo"
+ 					}
+ 				}
+ 			}
+@@ -926,20 +992,13 @@
+ 	}
+ 	w.Header().Set("X-Cache-Status", cacheState)
+ 	w.Header().Set("X-Cache-Outcome", fields["cache_outcome"].(string))
+-	if s.metrics != nil {
++	if s.metrics != nil && overlap == nil {
+ 		s.recordCacheLookupMetric(cacheState, "")
+ 	}
+
+ 	// ---------- 选点 ----------
+ 	// P1 路径：两阶段动态调度（硬过滤 + 成本评分）。
+ 	// P0 路径：加权轮询，保留用于对照实验。
+-	var (
+-		endpointID  string
+-		endpointURL string
+-		decision    *routing.Decision
+-		inst        *registry.Instance
+-		lease       *routing.Lease
+-	)
+
+ 	decisionStarted := time.Now()
+ 	fields["gateway_decision_started_elapsed_ms"] = float64(decisionStarted.Sub(start).Microseconds()) / 1000
+@@ -984,6 +1043,9 @@
+ 			}
+ 		}
+ 		if err != nil {
++			if finishPendingSemantic != nil && finishPendingSemantic() {
++				return
++			}
+ 			switch {
+ 			case errors.Is(err, routing.ErrQueueFull):
+ 				// 429：网关队列满，属于**限流**而不是过载。
+@@ -1062,6 +1124,9 @@
+ 	} else {
+ 		candidates := s.candidatesFor(req.Model)
+ 		if len(candidates) == 0 {
++			if finishPendingSemantic != nil && finishPendingSemantic() {
++				return
++			}
+ 			fields["status"] = http.StatusBadGateway
+ 			s.writeErr(w, requestID, ErrNoAvailableBackend(req.Model))
+ 			s.logAccess(fields, start)
+@@ -1069,6 +1134,9 @@
+ 		}
+ 		picked, reason, err := s.selector.Pick(req.Model, candidates)
+ 		if err != nil {
++			if finishPendingSemantic != nil && finishPendingSemantic() {
++				return
++			}
+ 			fields["status"] = http.StatusBadGateway
+ 			s.writeErr(w, requestID, ErrNoAvailableBackend(req.Model))
+ 			s.logAccess(fields, start)
+@@ -1097,6 +1165,9 @@
+ 	// 改写 model 字段为后端真实模型名，其余字段原样保留。
+ 	upstreamBody, err := rewriteModel(body, modelCfg.BackendModel)
+ 	if err != nil {
++		if finishPendingSemantic != nil && finishPendingSemantic() {
++			return
++		}
+ 		fields["status"] = http.StatusInternalServerError
+ 		s.writeErr(w, requestID, ErrGatewayInternal("改写请求体失败: "+err.Error()))
+ 		s.logAccess(fields, start)
+@@ -1133,12 +1204,22 @@
+ 	// 而它本来可以在这一次释放的瞬间就被唤醒。
+ 	var work *registry.WorkTicket
+ 	releaseCurrentWork := func() {
++		if overlap != nil {
++			overlap.cancel(context.Canceled)
++		}
+ 		if work != nil {
+ 			s.releaseWork(work, endpointID, decision)
+ 			work = nil
+-		}
+-	}
++			if overlap != nil {
++				fields["semantic_overlap_work_released_elapsed_ns"] = time.Since(start).Nanoseconds()
++			}
++		}
++	}
++	releaseOverlapWork = releaseCurrentWork
+ 	defer releaseCurrentWork()
++	// Own any returned response before the first Do. In particular a semantic
++	// panic must close it before the later WorkTicket/outer inflight defers run.
++	defer closeCurrentResponse()
+
+ 	// ---------- 发送（含一次跨节点重试） ----------
+ 	//
+@@ -1150,8 +1231,6 @@
+ 	// 未在流式/非流式之间区分：无论哪种，这里的重试都发生在写首字节之前。
+ 	attempted := make(map[string]bool, 2)
+ 	var (
+-		resp         *backend.Response
+-		sendErr      error
+ 		retryReason  string
+ 		retriedCount int
+ 	)
+@@ -1214,6 +1293,9 @@
+ 		sendCtx := ctx
+ 		if liveMode && joinHandle != nil {
+ 			sendCtx = backend.WithRequestID(joinHandle.Context(), requestID)
++		}
++		if overlap != nil && overlap.ready() && finishPendingSemantic() {
++			return
+ 		}
+ 		dispatchElapsedMS := float64(time.Since(start).Microseconds()) / 1000
+ 		fields["gateway_dispatch_started_elapsed_ms"] = dispatchElapsedMS
+@@ -1231,7 +1313,29 @@
+ 			connWait = &backend.ConnWait{}
+ 			sendCtx = backend.WithConnWait(sendCtx, connWait)
+ 		}
++		if overlap != nil {
++			calls, _ := fields["semantic_overlap_do_calls"].(int)
++			fields["semantic_overlap_do_calls"] = calls + 1
++			fields["semantic_overlap_attempt_backend_id"] = endpointID
++			fields["semantic_overlap_do_start_elapsed_ns"] = time.Since(start).Nanoseconds()
++		}
+ 		resp, sendErr = s.adapter.Do(sendCtx, endpointID, endpointURL, upstreamBody, req.Stream)
++		if overlap != nil {
++			actualDoStatus = 0
++			if resp != nil {
++				actualDoStatus = resp.StatusCode
++			}
++			actualDoError = sendErr
++			actualDoFailure = (sendErr != nil && !semanticCacheCancellation(sendCtx, sendErr) && r.Context().Err() == nil) || actualDoStatus >= 500
++			fields["semantic_overlap_do_return_elapsed_ns"] = time.Since(start).Nanoseconds()
++			fields["semantic_overlap_returned_status"] = nil
++			if resp != nil {
++				fields["semantic_overlap_returned_status"] = actualDoStatus
++			}
++			if sendErr != nil {
++				fields["semantic_overlap_do_error"] = sendErr.Error()
++			}
++		}
+ 		// 收到上游响应头：此后到首字之间的时间都属于上游。
+ 		phases.markHeadersReceived(time.Now())
+ 		if connWait != nil && connWait.Observed.Load() {
+@@ -1248,6 +1352,10 @@
+ 			}
+ 		}
+
++		// Decide cache provenance before writing any body or considering a retry.
++		if finishPendingSemantic != nil && finishPendingSemantic() {
++			return
++		}
+ 		// 成功且状态码不需要重试：跳出。
+ 		status := 0
+ 		if resp != nil {
+@@ -1266,14 +1374,11 @@
+ 		// 与 `AGENTS.md` 红线点名的那条完全一致：每轮压测收尾的取消
+ 		// 都会变成服务端失败，连续几条就能把一个健康实例熔断。
+ 		if r.Context().Err() != nil {
+-			guard.release()
+ 			// resp 可能已经拿到响应头（"上游回了一个可重试的状态码、
+ 			// 同时客户端断开"这一种组合）：不关掉它会泄漏连接，
+ 			// 而这条路径原来根本走不到这里（它会掉进 5xx 分支）。
+-			if resp != nil {
+-				resp.Close()
+-				resp = nil
+-			}
++			closeCurrentResponse()
++			guard.release()
+ 			fields["status"] = statusClientClosedRequest
+ 			fields["terminal"] = "client_canceled"
+ 			if s.metrics != nil {
+@@ -1301,6 +1406,7 @@
+ 		// 失败的那次尝试确实发生过了，它的耗时与失败都应当计入该实例的
+ 		// EWMA 与错误率；否则一个持续失败的节点会因为在"重试成功"的
+ 		// 请求里从不被记账而长期保持健康假象。
++		closeCurrentResponse()
+ 		if backend.IsLocalResourceError(sendErr) {
+ 			fields["upstream_failure_scope"] = "gateway_local"
+ 			guard.release()
+@@ -1313,10 +1419,6 @@
+ 		// 这里是"尝试过但失败了"这一事实的归属点。
+ 		if s.metrics != nil && inst != nil {
+ 			s.metrics.RecordUpstreamFailure(inst.ID, upstreamFailureKind(status, sendErr))
+-		}
+-		if resp != nil {
+-			resp.Close()
+-			resp = nil
+ 		}
+ 		if s.metrics != nil {
+ 			s.metrics.RecordRetry(req.Model, "attempted")
+@@ -1361,6 +1463,7 @@
+ 	}
+
+ 	if sendErr != nil {
++		closeCurrentResponse()
+ 		// 关键分支：先区分"客户端离开"与"后端真的坏了"。
+ 		//
+ 		// ctx 直接派生自 r.Context()（见上方 ctx 的构造），中间没有
+@@ -1421,7 +1524,6 @@
+ 		s.logAccess(fields, start)
+ 		return
+ 	}
+-	defer resp.Close()
+
+ 	// 上游返回 5xx 同样计入该实例的失败，供被动熔断使用。
+ 	upstreamFailed := resp.StatusCode >= 500
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -1678,6 +1678,9 @@
+
+ 	// SuppressAmbiguousWriteback 仅阻止本请求最终 enforce low_margin MISS 的新语义记录/Profile 入队；缺省 false。
+ 	SuppressAmbiguousWriteback bool `yaml:"suppress_ambiguous_writeback"`
++
++	// OverlapUpstream 允许 M11 将完整回放 leader 的流式语义判断与唯一上游请求并行；缺省 false。
++	OverlapUpstream bool `yaml:"overlap_upstream"`
+
+ 	// GracefulProfileSearchRefresh 让正常 Profile 写回刷新等待旧查询结束后再重试；缺省 false 保持原取消行为。
+ 	GracefulProfileSearchRefresh bool `yaml:"graceful_profile_search_refresh"`
+--- /dev/null
++++ b/internal/config/semantic_overlap_config_test.go
+@@ -0,0 +1,38 @@
++package config
++
++import "testing"
++
++func TestSemanticOverlapConfigCompatibility(t *testing.T) {
++	for _, tc := range []struct {
++		name, input string
++		overlap     bool
++	}{
++		{"legacy", validConfig, false},
++		{"enabled_l3_default_off", semanticRefreshEnabledConfig, false},
++		{"explicit_off", semanticRefreshEnabledConfig + "    overlap_upstream: false\n", false},
++		{"explicit_on", semanticRefreshEnabledConfig + "    overlap_upstream: true\n", true},
++		{"does_not_enable_l3", validConfig + "\ncache:\n  l3:\n    overlap_upstream: true\n", true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			cfg, err := Load(writeTemp(t, tc.input))
++			if err != nil {
++				t.Fatal(err)
++			}
++			got := cfg.Cache.L3 != nil && cfg.Cache.L3.OverlapUpstream
++			if got != tc.overlap {
++				t.Fatalf("overlap=%v, want %v", got, tc.overlap)
++			}
++			if tc.name == "does_not_enable_l3" && cfg.Cache.L3.Enabled {
++				t.Fatal("overlap must not implicitly enable semantic caching")
++			}
++		})
++	}
++}
++
++func TestSemanticOverlapConfigRejectsInvalidType(t *testing.T) {
++	for _, value := range []string{"7", "not-a-bool", "[]", "{}"} {
++		if _, err := Load(writeTemp(t, semanticRefreshEnabledConfig+"    overlap_upstream: "+value+"\n")); err == nil {
++			t.Fatalf("non-boolean overlap config accepted: %s", value)
++		}
++	}
++}

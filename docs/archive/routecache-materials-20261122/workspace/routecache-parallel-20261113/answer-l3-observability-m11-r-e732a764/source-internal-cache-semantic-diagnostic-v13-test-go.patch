@@ -1,0 +1,52 @@
+--- draft-v01/source/internal/cache/semantic_diagnostic_v13_test.go
++++ draft-v06/source/internal/cache/semantic_diagnostic_v13_test.go
+@@ -20,8 +20,49 @@
+ 	if event["actual_point_id"] != nil || event["actual_point_id_sha256"] != semanticDiagnosticDigest("public-opaque-id") { t.Fatal("digest mislabeled as actual point ID") }
+ 	body, err := json.Marshal(event)
+ 	if err != nil || strings.Contains(string(body), "RAW_MODEL_Y") || strings.Contains(string(body), "RAW_CONTEXT_X") { t.Fatal("opaque diagnostic JSON leaked or failed") }
++	for _, rawID := range []string{strings.Repeat("a", 64), "123e4567-e89b-12d3-a456-426614174000", "public-raw-point"} {
++		ids := &SemanticTrace{}
++		keptDigest := strings.Repeat("f", 64)
++		ids.Add("scoring", map[string]any{"top1_id": rawID, "top2_id": rawID, "profile_id": rawID,
++			"actual_point_id": rawID, "id": rawID, "point_id_sha256": keptDigest,
++			"tenant_scope": keptDigest, "stage1_has_id": []string{rawID}, "status": "completed"})
++		e := ids.Stages[0]
++		for _, field := range []string{"top1_id", "top2_id", "profile_id"} {
++			if e[field] != semanticDiagnosticDigest(rawID) { t.Fatalf("raw ID field %s not force-digested", field) }
++		}
++		if e["actual_point_id"] != nil || e["id"] != nil || e["actual_point_id_sha256"] != semanticDiagnosticDigest(rawID) || e["id_sha256"] != semanticDiagnosticDigest(rawID) { t.Fatal("actual/raw ID labels changed") }
++		if e["stage1_has_id"] != nil || e["stage1_has_id_sha256"].([]string)[0] != semanticDiagnosticDigest(rawID) { t.Fatal("raw narrowing ID not digested") }
++		if e["point_id_sha256"] != keptDigest || e["tenant_scope"] != keptDigest || e["status"] != "completed" { t.Fatal("declared digest/scope/code reinterpreted") }
++		encoded, err := json.Marshal(e)
++		if err != nil || strings.Contains(string(encoded), rawID) { t.Fatal("raw point ID in actual serialized trace") }
++	}
++	empty := &SemanticTrace{}
++	empty.Add("scoring", map[string]any{"top1_id": "", "top2_id": nil})
++	if empty.Stages[0]["top1_id"] != "" || empty.Stages[0]["top2_id"] != nil { t.Fatal("empty/null raw ID semantics changed") }
++	if _, exists := empty.Stages[0]["profile_id"]; exists { t.Fatal("absent raw ID fabricated") }
+ 	for i := 0; i < semanticDiagnosticWireLimit+2; i++ { trace.Add("candidate", map[string]any{"rank": i}) }
+ 	if len(trace.Stages) != semanticDiagnosticWireLimit || trace.Stages[len(trace.Stages)-1]["truncated"] != true { t.Fatal("diagnostic wire limit not explicit/bounded") }
++}
++
++func TestV13DiagnosticBranchOwnership(t *testing.T) {
++	for _, tc := range []struct { name, main, auxiliary string; enforce bool }{
++		{"normal_with_shadow", "normal", "reuse_shadow", false},
++		{"enforce", "reuse_enforce", "reuse_enforce", true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			o, in, calls := reuseShadowFixture(t, nil)
++			q := semanticEntryFrom(in, o.semantic.opts.KnowledgeRevision, o.semantic.opts.ContextWindowTokens)
++			q.Session = "public-history-early-reject"
++			trace := &SemanticTrace{}
++			trace.Add("lookup_branch", map[string]any{"path": tc.main})
++			trace.Add("final", map[string]any{"outcome": "MISS", "reason": "fixture_main_terminal"})
++			q.diagnostic, q.diagnosticPath = trace, tc.main
++			if tc.enforce { _ = o.semantic.evaluateReuse(context.Background(), q, true, trace, func() bool { return true }) } else { o.semantic.observeReuseShadow(context.Background(), q) }
++			if calls.Load() != 0 { t.Fatal("early reject reached reviewer") }
++			if trace.Stages[0]["path"] != tc.main || trace.Stages[1]["outcome"] != "MISS" { t.Fatal("auxiliary diagnostic overwrote main branch/terminal") }
++			if len(trace.Stages) != 3 || trace.Stages[2]["stage"] != "reuse_gate" || trace.Stages[2]["path"] != tc.auxiliary || trace.Stages[2]["outcome"] != "REJECT" || trace.Stages[2]["subgate"] != "context_or_NoContext_proof" { t.Fatal("reuse raw diagnostic path mislabeled") }
++		})
++	}
+ }
+
+ // Nine real memory-store cases plus three real guard cases implement twelve

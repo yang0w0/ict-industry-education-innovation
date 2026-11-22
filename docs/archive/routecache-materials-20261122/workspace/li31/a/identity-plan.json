@@ -1,0 +1,74 @@
+{
+  "utc": "2026-10-31T02:43:41.580687+00:00",
+  "status": "main approved; implementation waits for preserved red result",
+  "red_command": [
+    "go",
+    "test",
+    "-count=1",
+    "-timeout=90s",
+    "-run",
+    "^TestSemanticProfileExtraScopeWritesCoexist$",
+    "./internal/cache"
+  ],
+  "red_test_sha256": "cbac1df97f82fca3a4c50d7e689bff086a50ec0b1bf81b5ff0d92157da5b8df5",
+  "unchanged_implementation_sha256": "a2978acfce8b17bca68ec626d49e9b4d8dad513879b1f2f04c6d283aab16a803",
+  "environment_assigned_by_main": {
+    "TMPDIR": "workspace/li31\\temp\\go-env",
+    "TEMP": "workspace/li31\\temp\\go-env",
+    "TMP": "workspace/li31\\temp\\go-env",
+    "GOTMPDIR": "workspace/li31\\temp\\go-work",
+    "GOCACHE": "workspace/li31\\temp\\go-cache",
+    "GOFLAGS": "-p=2",
+    "GOPROXY": "off",
+    "GOSUMDB": "off"
+  },
+  "native_identity": {
+    "version": "v2",
+    "domain": "routecache/semantic-profile/v2",
+    "framing": "Go encoding/json Marshal ordered string array",
+    "ordered_input": [
+      "domain",
+      "TenantScope",
+      "ModelScope",
+      "RevisionScope",
+      "KnowledgeScope",
+      "ConstraintScope",
+      "ExtraScope",
+      "PromptScope",
+      "semanticRecordKey(e)",
+      "e.Evidence"
+    ],
+    "digest": "SHA256 truncated to first128bits, existing UUID text grouping",
+    "new_payload_marker": {
+      "profile_identity_version": "v2"
+    },
+    "uuid_version_bits_unchanged": true,
+    "unchanged_semantics": [
+      "existing semanticRecordKey normalization and maximum discriminator",
+      "Evidence clipping/chunk splitting",
+      "seven scope derivation and query/local equality gates",
+      "answer/vector/times excluded from identity",
+      "exact keys/NormalizeMessages/prefix/scoring/TTL/policy/default configuration"
+    ]
+  },
+  "read_compatibility": {
+    "legacy": "only absent marker; ID stays opaque original",
+    "v2": "marker exact string v2; read actual stored ID",
+    "unsupported": "any present null/nonstring/empty/other version rejected uniformly by qdrantEntry",
+    "gates": "existing server seven filters + local full fence equality + expiration + source/target/answer gates; no relaxed extra scope",
+    "metadata": "Load and LoadVectors request marker then preserve actual ID; refresh never calls Put or recomputes ID",
+    "new_old_coexistence": "possible duplicate candidates/low_margin safe MISS; no candidate/score/dedup tuning"
+  },
+  "migration": {
+    "performed": false,
+    "startup_scan": "no new scan or migration; existing bounded metadata refresh only",
+    "future_shared_store": "separate reviewed ownership/budget/inventory/backfill plan; opt-in new collection preferred",
+    "lost_covered_content": "not reconstructable from overwritten old point",
+    "rollback": "disable/shadow L3 or isolate collection before old binary; direct old writer can reintroduce collision"
+  },
+  "resource_estimate": {
+    "cold_go_cache_MiB": "150-350 operational estimate, not proven bound",
+    "run_seconds_after_compile": "1-5 narrow selection estimate",
+    "main_owns_budget_adapter_and_all_Go_processes": true
+  }
+}

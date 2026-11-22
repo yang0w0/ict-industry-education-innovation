@@ -1,0 +1,34 @@
+# Set MAAS_GATEWAY_API_KEY before starting. Match admission to measured backend capacity.
+server:
+  listen: "127.0.0.1:8080"
+auth:
+  api_keys: ["${MAAS_GATEWAY_API_KEY}"]
+upstream:
+  max_conns_per_host: 512
+  max_idle_conns_per_host: 512
+routing:
+  strategy: first_token
+  first_token_joint:
+    mode: off  # shadow observes; enforce only prefers jointly supported improvements
+    max_signal_age_ms: 5000
+    min_samples: 4
+    max_inflight_delta: 4
+    min_tpot_gain_ratio: 0.05
+    shared_gpu: {}  # optional instance-ID -> physical-GPU-ID map; never infer it from URLs
+  max_concurrency_per_instance: 512
+  ttft_normalize_ms: 3000
+  tie_epsilon: 0.002
+  queue:
+    enabled: true
+    short_capacity: 2048
+    long_capacity: 2048
+    max_wait_ms: 2000
+    retry_interval_ms: 1
+models:
+  - name: mock
+    backend_model: mock
+    endpoints:
+      - {id: node-1, url: "http://127.0.0.1:9001", weight: 1}
+      - {id: node-2, url: "http://127.0.0.1:9002", weight: 1}
+      - {id: node-3, url: "http://127.0.0.1:9003", weight: 1}
+      - {id: node-4, url: "http://127.0.0.1:9004", weight: 1}

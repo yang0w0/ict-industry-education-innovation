@@ -1,0 +1,228 @@
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -732,6 +732,15 @@
+ 		inst                  *registry.Instance
+ 		lease                 *routing.Lease
+ 	)
++	closeCurrentResponse := func() {
++		if resp != nil {
++			resp.Close()
++			resp = nil
++			if overlap != nil {
++				fields["semantic_overlap_response_close_elapsed_ns"] = time.Since(start).Nanoseconds()
++			}
++		}
++	}
+ 	if s.cache != nil && s.cache.Enabled() {
+ 		lookup, lerr := s.buildLookup(req.Model, modelCfg, body, req, r)
+ 		// 精确缓存查询段结束（含 L1/L2 命中判定）。
+@@ -821,10 +830,9 @@
+ 						}
+ 						// Do has returned (or was never called). Close the actual
+ 						// response before releasing either real-work account.
+-						if resp != nil {
+-							resp.Close()
+-							resp = nil
+-							fields["semantic_overlap_response_close_elapsed_ns"] = time.Since(start).Nanoseconds()
++						closeCurrentResponse()
++						if lease != nil {
++							lease.Cancel()
+ 						}
+ 						if actualDoFailure && !backend.IsLocalResourceError(actualDoError) {
+ 							s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
+@@ -1209,6 +1217,9 @@
+ 	}
+ 	releaseOverlapWork = releaseCurrentWork
+ 	defer releaseCurrentWork()
++	// Own any returned response before the first Do. In particular a semantic
++	// panic must close it before the later WorkTicket/outer inflight defers run.
++	defer closeCurrentResponse()
+
+ 	// ---------- 发送（含一次跨节点重试） ----------
+ 	//
+@@ -1315,7 +1326,7 @@
+ 				actualDoStatus = resp.StatusCode
+ 			}
+ 			actualDoError = sendErr
+-			actualDoFailure = (sendErr != nil && context.Cause(sendCtx) != errSemanticCacheWon && r.Context().Err() == nil) || actualDoStatus >= 500
++			actualDoFailure = (sendErr != nil && !semanticCacheCancellation(sendCtx, sendErr) && r.Context().Err() == nil) || actualDoStatus >= 500
+ 			fields["semantic_overlap_do_return_elapsed_ns"] = time.Since(start).Nanoseconds()
+ 			fields["semantic_overlap_returned_status"] = nil
+ 			if resp != nil {
+@@ -1363,14 +1374,11 @@
+ 		// 与 `AGENTS.md` 红线点名的那条完全一致：每轮压测收尾的取消
+ 		// 都会变成服务端失败，连续几条就能把一个健康实例熔断。
+ 		if r.Context().Err() != nil {
+-			guard.release()
+ 			// resp 可能已经拿到响应头（"上游回了一个可重试的状态码、
+ 			// 同时客户端断开"这一种组合）：不关掉它会泄漏连接，
+ 			// 而这条路径原来根本走不到这里（它会掉进 5xx 分支）。
+-			if resp != nil {
+-				resp.Close()
+-				resp = nil
+-			}
++			closeCurrentResponse()
++			guard.release()
+ 			fields["status"] = statusClientClosedRequest
+ 			fields["terminal"] = "client_canceled"
+ 			if s.metrics != nil {
+@@ -1398,6 +1406,7 @@
+ 		// 失败的那次尝试确实发生过了，它的耗时与失败都应当计入该实例的
+ 		// EWMA 与错误率；否则一个持续失败的节点会因为在"重试成功"的
+ 		// 请求里从不被记账而长期保持健康假象。
++		closeCurrentResponse()
+ 		if backend.IsLocalResourceError(sendErr) {
+ 			fields["upstream_failure_scope"] = "gateway_local"
+ 			guard.release()
+@@ -1410,10 +1419,6 @@
+ 		// 这里是"尝试过但失败了"这一事实的归属点。
+ 		if s.metrics != nil && inst != nil {
+ 			s.metrics.RecordUpstreamFailure(inst.ID, upstreamFailureKind(status, sendErr))
+-		}
+-		if resp != nil {
+-			resp.Close()
+-			resp = nil
+ 		}
+ 		if s.metrics != nil {
+ 			s.metrics.RecordRetry(req.Model, "attempted")
+@@ -1458,6 +1463,7 @@
+ 	}
+
+ 	if sendErr != nil {
++		closeCurrentResponse()
+ 		// 关键分支：先区分"客户端离开"与"后端真的坏了"。
+ 		//
+ 		// ctx 直接派生自 r.Context()（见上方 ctx 的构造），中间没有
+@@ -1518,7 +1524,6 @@
+ 		s.logAccess(fields, start)
+ 		return
+ 	}
+-	defer resp.Close()
+
+ 	// 上游返回 5xx 同样计入该实例的失败，供被动熔断使用。
+ 	upstreamFailed := resp.StatusCode >= 500
+--- a/internal/api/semantic_overlap.go
++++ b/internal/api/semantic_overlap.go
+@@ -19,6 +19,13 @@
+
+ var errSemanticCacheWon = errors.New("semantic cache selected; cancel unused upstream")
+ var errSemanticLookupPanic = errors.New("semantic lookup panicked; cancel unused upstream")
++
++// A canceled context does not turn an independently returned upstream fault
++// into cancellation. HTTP transports may wrap ctx.Err() or its actual cause.
++func semanticCacheCancellation(ctx context.Context, err error) bool {
++	return context.Cause(ctx) == errSemanticCacheWon &&
++		(errors.Is(err, context.Canceled) || errors.Is(err, errSemanticCacheWon))
++}
+
+ type semanticOverlapResult struct {
+ 	lookup   cache.SemanticLookupResult
+--- a/internal/api/semantic_overlap_test.go
++++ b/internal/api/semantic_overlap_test.go
+@@ -25,13 +25,15 @@
+ const overlapQuestion = "跨副本共享缓存层里的条目，默认会保留多长时间？"
+
+ type overlapTestAdapter struct {
+-	started    chan struct{}
+-	cancelSeen chan struct{}
+-	release    chan struct{}
+-	stream     io.ReadCloser
+-	waitCancel bool
+-	fail       error
+-	calls      atomic.Int64
++	started          chan struct{}
++	cancelSeen       chan struct{}
++	release          chan struct{}
++	stream           io.ReadCloser
++	waitCancel       bool
++	fail             error
++	failOnCancel     error
++	responseOnCancel bool
++	calls            atomic.Int64
+ }
+
+ func (a *overlapTestAdapter) Do(ctx context.Context, id, _ string, _ []byte, wantStream bool) (*backend.Response, error) {
+@@ -52,7 +54,14 @@
+ 		if a.release != nil {
+ 			<-a.release
+ 		}
+-		return nil, ctx.Err()
++		cancelErr := ctx.Err()
++		if a.failOnCancel != nil {
++			cancelErr = a.failOnCancel
++		}
++		if a.responseOnCancel {
++			return &backend.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Stream: a.stream, EndpointID: id}, cancelErr
++		}
++		return nil, cancelErr
+ 	}
+ 	stream := a.stream
+ 	if stream == nil {
+@@ -398,6 +407,48 @@
+ 	}
+ }
+
++func TestSemanticOverlapCacheCancelDoesNotHideNonCancellationError(t *testing.T) {
++	a := &overlapTestAdapter{started: make(chan struct{}), waitCancel: true, failOnCancel: io.ErrUnexpectedEOF}
++	s, lookup, release, output := overlapFixture(t, a, true, true)
++	w, done := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	overlapSignal(t, a.started)
++	close(release)
++	overlapSignal(t, done)
++	if w.Code != 200 || !strings.Contains(w.Body.String(), "cached") {
++		t.Fatalf("cache winner lost: %s", output)
++	}
++	var failureRate float64
++	for _, id := range []string{"a", "b"} {
++		failureRate += s.reg.Get(id).Snapshot().Signals.EWMAErrorRate
++	}
++	if failureRate == 0 {
++		t.Fatalf("cache-won context cause hid a non-cancellation fault: %s", output)
++	}
++	overlapWork(t, s, 0)
++}
++
++func TestSemanticOverlapClientCancelResponseClosesBeforeInflightRelease(t *testing.T) {
++	drain := &overlapDrain{entered: make(chan struct{}), release: make(chan struct{})}
++	a := &overlapTestAdapter{started: make(chan struct{}), waitCancel: true, responseOnCancel: true, stream: drain}
++	s, lookup, release, _ := overlapFixture(t, a, true, false)
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	_, done := overlapRequest(s, ctx)
++	overlapSignal(t, lookup)
++	overlapSignal(t, a.started)
++	cancel()
++	close(release)
++	overlapSignal(t, drain.entered)
++	overlapWork(t, s, 1)
++	close(drain.release)
++	overlapSignal(t, done)
++	if !drain.closed.Load() {
++		t.Fatal("returned canceled response not closed")
++	}
++	overlapWork(t, s, 0)
++}
++
+ func TestSemanticOverlapIneligiblePathsStaySerial(t *testing.T) {
+ 	for _, live := range []bool{false, true} {
+ 		t.Run(fmt.Sprint("live=", live), func(t *testing.T) {
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -33,6 +33,8 @@
+ 2026-11-04：`cache.l3.overlap_upstream` 缺省 `false`。显式开启时，仅 L3 已启用、流式、complete-replay 且 `Join` 已确认 leader 的精确 MISS 可以把 L3 查询与唯一上游等待重叠；live-fanout、非流式、非 leader 和默认关闭路径保持串行。查询仍使用原 L3 预算，独立子 context 只取消未采用的生成；MISS 继续使用同一个上游响应，不重复派发。缓存结论未决前不向客户端输出任何正文、不启动第二次重试；上游选点失败也必须先接收已启动的 L3 结论，合法 HIT 可成功。相同精确键的 leader 在缓存 HIT 后用完整条目完成 Join，不能用 Fail 导致等待者再次生成。
+
+ HIT 选择会真实取消生成 context，等待同步 `Adapter.Do` 返回，并同步 `Response.Close`（若有响应），之后才中立释放在途与 WorkTicket，再回放缓存。缓存选择前已经发生的真实上游错误保留上游失败归因；缓存胜出引起的取消不记后端错误、客户端 499 或完成生成样本。不增加 HTTP 路由、响应头名或 M2 标签。`X-Backend-Id`/`X-Route-Strategy` 在最终缓存回放前删除，物理尝试单列访问日志，缓存来源不代表零后台成本。
++
++取消中立必须同时满足本请求生成 context 的 cause 为缓存胜出，且返回错误匹配 `context.Canceled` 或该缓存取消 cause（含包装）；并发返回的 `UnexpectedEOF` 等非取消故障仍保留真实失败归因。响应所有权 defer 在首个 Do 之前注册，保证已经得到响应后发生语义 panic、客户端取消或重试时，真实 `Close` 返回先于 WorkTicket 与实例在途释放；不能只用 context cause 证明上游无故障，也不能只用 panic helper 的测试代替实际 handler 的收口验证。
+
+ 新增无正文访问标量 `semantic_overlap_enabled`、`semantic_overlap_do_calls`、`semantic_overlap_attempt_backend_id`、`semantic_overlap_lookup_start_elapsed_ns`/`lookup_done_elapsed_ns`、`semantic_overlap_cancel_requested_elapsed_ns`、`semantic_overlap_do_return_elapsed_ns`、`semantic_overlap_response_close_elapsed_ns`、`semantic_overlap_work_released_elapsed_ns`、`semantic_overlap_returned_status`、可选 `semantic_overlap_do_error` 与 `semantic_overlap_upstream_failed_before_cache_selection`。elapsed 均为本请求 handler 单调起点到真实事件；未发生的事件不填 0。`semantic_overlap_remote_end_elapsed_ns` 和 `semantic_overlap_canceled_output_work_units` 保持 `null`：Do 返回/Close 返回只证明本地 RPC/读流所有权闭合，不是远端物理停止 ACK，也不提供取消工作量。Mock 的完整已解析请求阶段日志可另按 request ID 核查实际取消和已执行 Mock 单位，不得从 HIT 推断未生成。
+
+@@ -1150,6 +1152,8 @@
+ 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
+ ## 变更记录
++
++2026-11-04 candidate19-r2：独立 overlay 在冻结 v19 实际 handler 上复现三项缺口：语义 panic 漏 Response.Close、客户端取消时 Close 未结束即释放在途、缓存 cause 掩盖非取消故障。保留 v19 六源与原始失败；r2 提前登记响应所有权 defer，未采用响应先 Close 再归账，并收紧取消错误判定。协议无新增阈值、路由、头名或指标标签。
+
+ 2026-11-04 candidate19：新增默认关闭的 L3/唯一上游等待重叠；只对流式 complete-replay Join leader 生效。保留唯一上游、先收完被取消的 Do/Close 再释放真实工作、独立取消成本/未知远端工作及原错误归因；平行 semantic span 不重复进入可加分段。访问行新增本地 `semantic_overlap_do_start_elapsed_ns` 到 Do-return 的调用区间，returned-status 在无响应时为 null；均不代表远端执行时钟。

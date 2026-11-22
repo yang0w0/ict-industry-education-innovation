@@ -1,0 +1,169 @@
+{
+  "schema": "routecache-zero-business-probe-r2-package-v1",
+  "status": "READY_FOR_ONE_ZERO_BUSINESS_PROBE_DECISION_NOT_EXECUTED",
+  "nonce": "8a4b4143e68e039a7c4edbb4f684b8ca",
+  "plan": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe-package-r2-8a4b4143e68e039a7c4edbb4f684b8ca\\PROBE-PLAN.json",
+    "bytes": 7965,
+    "sha256": "cedf6071a34e8e5fe2f44d69d2d0ec41e55dd6856cb8f7b50e7412e87124212c"
+  },
+  "files": {
+    "probe_parent.py": {
+      "sha256": "02a0618abdef2b3be84e3f3b126f097036e02d2dc9d6017bdcfac0fea377035a"
+    },
+    "probe_helper.py": {
+      "sha256": "40d5c17bad37df647c7bbc1ef60e0b10cd46b081a10d5af2c61c57315bfbbe05"
+    },
+    "boundary_journal.py": {
+      "sha256": "13aa5f8326ce9b0fd95cb5e581f0b43b806201b8d8cc945d8bff3a7852ab8a2b"
+    },
+    "traced_native.py": {
+      "sha256": "5b819e24043022c1f23dc6b15cd4bc76e01e99acc3baa1f764f8be24adca778f"
+    },
+    "probe_chain.py": {
+      "sha256": "ddab47731b5eb84d2e518c42f3efca554763a81d3ce2c833f25824e2bb6fcc7f"
+    },
+    "probe_chain_live.py": {
+      "sha256": "5559fed73c5275cb0b701e93025a38c3a52cba3b6c64ac9e7c7e0c0c4f4b728e"
+    },
+    "probe_finance.py": {
+      "sha256": "456ef88c1951f23d2a632cf3a93b36aeb0d684f1e7e1782a35412b4c0ebd2f1a"
+    },
+    "record_probe_approval.py": {
+      "sha256": "a56b98b8e83f2a5c9b6fe9bf8c9a38f8ccb90c20fb8569f60196d1b5ee3271c4"
+    }
+  },
+  "working_directory": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\volume",
+  "trusted_python": {
+    "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\python.exe",
+    "sha256": "a1c74ce956ecc412b5a33a94bcca3fb295d0b7526718ed15348830aa4938174c"
+  },
+  "entry": "probe_parent.py",
+  "dry_command": "python -X utf8 -B probe_parent.py --plan PROBE-PLAN.json --approved-plan-sha256 cedf6071a34e8e5fe2f44d69d2d0ec41e55dd6856cb8f7b50e7412e87124212c",
+  "dry_result": {
+    "status": "DRY_PREPARED_NOT_APPROVED",
+    "RunAs_calls": 0,
+    "WinDLL_calls": 0,
+    "ledger_writes": 0
+  },
+  "approval_dry_command": "python -X utf8 -B record_probe_approval.py --plan PROBE-PLAN.json --approved-plan-sha256 cedf6071a34e8e5fe2f44d69d2d0ec41e55dd6856cb8f7b50e7412e87124212c",
+  "approval_dry_result": {
+    "status": "DRY_NO_PROBE_APPROVAL_CREATED",
+    "RunAs_calls": 0,
+    "ledger_writes": 0
+  },
+  "record_command_template": "python -X utf8 -B record_probe_approval.py --plan PROBE-PLAN.json --approved-plan-sha256 <plan-sha> --reply <actual-reply.json> --approved-reply-sha256 <actual-reply-sha> --record-actual-reply",
+  "execute_command_template": "python -X utf8 -B probe_parent.py --plan PROBE-PLAN.json --approved-plan-sha256 <plan-sha> --approval actual-probe-approval-8a4b4143e68e039a7c4edbb4f684b8ca/actual-user-decision.json --approved-approval-sha256 <approval-sha> --approved-script-sha256 <probe_parent.py-sha> --execute",
+  "offline_tests": {
+    "total": "43/43 OK",
+    "r2_chain_and_fixture": "27/27 OK",
+    "live_observer": "12/12 OK",
+    "full_entry": "4/4 OK",
+    "logs": [
+      "ALL-OFFLINE-TESTS.log",
+      "LIVE-OFFLINE-TESTS.log",
+      "LIVE-ENTRY-TESTS.log"
+    ],
+    "full_entry_cases": {
+      "legal_pair": "chain CHAIN_VERIFIED; helper exit 0 attested; legacy terminal FAIL",
+      "access_denied": "chain CHILD_OPEN_DENIED; helper exit unattested; terminal FAIL",
+      "timeout": "chain TIMEOUT; no release; terminal TIMEOUT or FAIL",
+      "duplicate_activation": "second execute rejected before second prepare; prepare_calls=1"
+    }
+  },
+  "snapshot_policy": {
+    "max_snapshots": 1,
+    "after": "VALID_HELPER_RECEIPT_CONTRACT",
+    "deadline": "original_work",
+    "second_snapshot": false,
+    "retained_fields": [
+      "row_count",
+      "truncated",
+      "launcher_children.pid",
+      "launcher_children.parent_pid",
+      "launcher_children.exe_name"
+    ]
+  },
+  "child_read_mask": {
+    "hex": "0x00101400",
+    "previous_hex": "0x00101000",
+    "added_hex": "0x00000400",
+    "meaning": "SYNCHRONIZE | PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION"
+  },
+  "verdict_policy": {
+    "independent_axes": [
+      "parent_child_chain",
+      "helper_exit",
+      "legacy_terminal"
+    ],
+    "legal_pair_may_be": "CHAIN_VERIFIED + helper exit 0 + legacy FAIL",
+    "chain_statuses": [
+      "CHAIN_VERIFIED",
+      "PARENT_CHAIN_MISMATCH",
+      "PARENT_CHAIN_UNKNOWN",
+      "CHILD_OPEN_DENIED",
+      "CHILD_OPEN_FAILED",
+      "CHILD_NOT_OBSERVED",
+      "RECEIPT_CONTRACT_FAIL",
+      "SNAPSHOT_FAILED",
+      "TIMEOUT"
+    ],
+    "helper_exit_statuses": [
+      "ATTESTED",
+      "UNKNOWN"
+    ],
+    "legacy_terminal_statuses": [
+      "PASS",
+      "FAIL",
+      "TIMEOUT"
+    ]
+  },
+  "time_and_fee": {
+    "fee_seconds": 60,
+    "work_seconds": 40,
+    "observe_seconds": 50,
+    "account_seconds": 60,
+    "additional_transfer_seconds": 0,
+    "volume_calls": 0,
+    "business_calls": 0,
+    "AIPerf": false
+  },
+  "balances": {
+    "current": {
+      "charged": 65432,
+      "unreserved": 8345,
+      "protected": 11623,
+      "C64_reserved": 1000,
+      "active_reserved": 0
+    },
+    "proposed_after_charge": {
+      "charged": 65492,
+      "unreserved": 8285,
+      "protected": 11623,
+      "C64_reserved": 1000,
+      "active_reserved": 0
+    }
+  },
+  "ledger": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl",
+    "bytes": 125103,
+    "sha256": "d2c3bc0488bf7abbfc41b990678a472a5380ff10b3d0cb5103b3204e5e076dad",
+    "events_after_base": 0
+  },
+  "current_state": {
+    "actual_RunAs": 0,
+    "actual_ledger_writes": 0,
+    "output_root_exists": false,
+    "actual_approval": false,
+    "real_probe_executed": false
+  },
+  "preserved": {
+    "old_probe_FAIL": true,
+    "two_volume_failures": true,
+    "B24": true,
+    "all_WIP": true,
+    "engineering_validation": "REUSED; no Go build/race/clean-copy/B24 rerun"
+  },
+  "pending_decision": "执行一次该零业务探针",
+  "decision_note": "This package is reviewable now. No real RunAs has been executed. A new explicit user reply is required before recording the actual approval and running the single probe."
+}

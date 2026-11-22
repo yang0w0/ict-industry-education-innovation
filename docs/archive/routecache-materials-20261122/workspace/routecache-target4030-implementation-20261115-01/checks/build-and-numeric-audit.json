@@ -1,0 +1,188 @@
+{
+  "timestamp": "2026-11-15T19:01:54.067716+08:00",
+  "source_seal_sha256": "2b2a36e02f58442b6b9096588d37a23048dc459a9c451fbc7b2e355c48fd31e4",
+  "source_files": 1430,
+  "source_drift": [],
+  "candidate": "workspace/routecache-target4030-implementation-20261115-01\\bin\\gateway.exe",
+  "candidate_sha256": "3a05ad8e10d4e9f3867066ac8cc242d8ea350f8a0af08ff3e3a06a37a9268bad",
+  "stages": {
+    "m4-focus": {
+      "stage": "m4-focus",
+      "command": [
+        "workspace/tools\\go127\\bin\\go.EXE",
+        "test",
+        "./internal/registry",
+        "-run",
+        "TestOnRequestDecode|TestRequestFeedbackFreshness|TestWorkTicket|TestClientCancel|TestCancel",
+        "-count=1",
+        "-timeout=90s",
+        "-json"
+      ],
+      "repo": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+      "exit_code": 0,
+      "elapsed_seconds": 2.2014864000000216,
+      "timestamp": "2026-11-15T18:49:49.995612+08:00",
+      "log": "workspace/routecache-target4030-implementation-20261115-01\\logs\\m4-focus.log"
+    },
+    "m7-focus": {
+      "stage": "m7-focus",
+      "command": [
+        "workspace/tools\\go127\\bin\\go.EXE",
+        "test",
+        "./internal/routing",
+        "-run",
+        "TestServiceCellCachedAggregateExpiresWithoutNewObservations|TestServiceObservationTTFTScope|TestFirstToken|TestConcurrencyScale|TestConcurrentPickNeverExceedsLimit|TestLease",
+        "-count=1",
+        "-timeout=90s",
+        "-json"
+      ],
+      "repo": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+      "exit_code": 0,
+      "elapsed_seconds": 3.87531110000009,
+      "timestamp": "2026-11-15T18:51:07.202515+08:00",
+      "log": "workspace/routecache-target4030-implementation-20261115-01\\logs\\m7-focus.log"
+    },
+    "m3-focus": {
+      "stage": "m3-focus",
+      "command": [
+        "workspace/tools\\go127\\bin\\go.EXE",
+        "test",
+        "./internal/backend",
+        "-run",
+        "TestResponseAbortCleanupWaitsForReaderAndStreamOwner|TestResponseCleanupTimerAbortAndReadErrorShareOneOwner|TestHTTPAdapterAbortedStreamDoesNotCancelNextRequest",
+        "-count=1",
+        "-timeout=90s",
+        "-json"
+      ],
+      "repo": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+      "exit_code": 0,
+      "elapsed_seconds": 3.3777591999999004,
+      "timestamp": "2026-11-15T18:51:38.489450+08:00",
+      "log": "workspace/routecache-target4030-implementation-20261115-01\\logs\\m3-focus.log"
+    },
+    "m8-focus": {
+      "stage": "m8-focus",
+      "command": [
+        "workspace/tools\\go127\\bin\\go.EXE",
+        "test",
+        "./internal/cache",
+        "-run",
+        "TestSemantic(AnswerIdentity|MarginIgnores|ProfileReusesCompletedEmbedding|EmbeddingCompleted|MarginAudit|ProfileEmbeddingMemo|CanonicalRerank|ProfileCoalesc|RerankFlight|EmbeddingFlight|SyncBudget)",
+        "-count=1",
+        "-timeout=90s",
+        "-json"
+      ],
+      "repo": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+      "exit_code": 0,
+      "elapsed_seconds": 7.9724529999998595,
+      "timestamp": "2026-11-15T18:56:19.254417+08:00",
+      "log": "workspace/routecache-target4030-implementation-20261115-01\\logs\\m8-focus.log"
+    },
+    "m8-package": {
+      "stage": "m8-package",
+      "command": [
+        "workspace/tools\\go127\\bin\\go.EXE",
+        "test",
+        "./internal/cache",
+        "-count=1",
+        "-timeout=180s",
+        "-json"
+      ],
+      "repo": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+      "exit_code": 0,
+      "elapsed_seconds": 47.86891769999988,
+      "timestamp": "2026-11-15T18:57:52.320050+08:00",
+      "log": "workspace/routecache-target4030-implementation-20261115-01\\logs\\m8-package.log"
+    },
+    "m11-focus-fixed": {
+      "stage": "m11-focus-fixed",
+      "command": [
+        "workspace/tools\\go127\\bin\\go.EXE",
+        "test",
+        "./internal/api",
+        "-run",
+        "TestRetry|TestRequestExecutionCompletedHitNeverInvokesAdapter|TestRequestExecutionUnresolvedLookupDoesNotDelayInvocation|TestRequestExecutionInvoke",
+        "-count=1",
+        "-timeout=90s",
+        "-json"
+      ],
+      "repo": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+      "exit_code": 0,
+      "elapsed_seconds": 2.869263799999999,
+      "timestamp": "2026-11-15T18:58:24.943978+08:00",
+      "log": "workspace/routecache-target4030-implementation-20261115-01\\logs\\m11-focus-fixed.log"
+    },
+    "repository-tests": {
+      "stage": "repository-tests",
+      "command": [
+        "workspace/tools\\go127\\bin\\go.EXE",
+        "test",
+        "./...",
+        "-count=1",
+        "-timeout=180s",
+        "-json"
+      ],
+      "repo": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+      "exit_code": 0,
+      "elapsed_seconds": 50.627631199999996,
+      "timestamp": "2026-11-15T18:59:22.685033+08:00",
+      "log": "workspace/routecache-target4030-implementation-20261115-01\\logs\\repository-tests.log"
+    },
+    "repository-vet": {
+      "stage": "repository-vet",
+      "command": [
+        "workspace/tools\\go127\\bin\\go.EXE",
+        "vet",
+        "./..."
+      ],
+      "repo": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+      "exit_code": 0,
+      "elapsed_seconds": 3.269352700000127,
+      "timestamp": "2026-11-15T18:59:46.777356+08:00",
+      "log": "workspace/routecache-target4030-implementation-20261115-01\\logs\\repository-vet.log"
+    },
+    "repository-build": {
+      "stage": "repository-build",
+      "command": [
+        "workspace/tools\\go127\\bin\\go.EXE",
+        "build",
+        "./..."
+      ],
+      "repo": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+      "exit_code": 0,
+      "elapsed_seconds": 3.385967300000175,
+      "timestamp": "2026-11-15T19:00:54.710598+08:00",
+      "log": "workspace/routecache-target4030-implementation-20261115-01\\logs\\repository-build.log"
+    },
+    "gateway-candidate-build": {
+      "stage": "gateway-candidate-build",
+      "command": [
+        "workspace/tools\\go127\\bin\\go.EXE",
+        "build",
+        "-o",
+        "workspace/routecache-target4030-implementation-20261115-01\\bin\\gateway.exe",
+        "./cmd/gateway"
+      ],
+      "repo": "workspace/routecache-stage-delivery-20261106\\ch15-main",
+      "exit_code": 0,
+      "elapsed_seconds": 2.0368516000003183,
+      "timestamp": "2026-11-15T19:01:15.599902+08:00",
+      "log": "workspace/routecache-target4030-implementation-20261115-01\\logs\\gateway-candidate-build.log"
+    }
+  },
+  "numerical_audit": {
+    "script": "workspace/routecache-target4030-implementation-20261115-01\\minimax-numeric-audit\\audit.py",
+    "script_sha256": "6db510db79050945a481f774113c2fe69191080e19fd9fc8fec60a4d570f418e",
+    "report_sha256": "f69e7815e27fcf0fa137cac1b62b667d2aba2e675d9cde484052aefe922680b1",
+    "exit_code": 0,
+    "elapsed_seconds": 0.12643959999968502,
+    "input_sha256": {
+      "workspace/routecache-rigorous-vector16-20261115-01\\paired-analysis.json": "733bb0ab0010d2da1147cee82f87670749977a9f31a2715023d11d04591b2394",
+      "workspace/routecache-target4030-implementation-20261115-01\\contract-freeze-v1.json": "896e5637c75e6926cb38a0837a51e92f60a4d647c02c6932c1d3c53d4bb43db2"
+    },
+    "inputs_unchanged": true,
+    "stdout_log": "workspace/routecache-target4030-implementation-20261115-01\\logs\\numeric-audit-root.log"
+  },
+  "first_m11_failure_preserved": "workspace/routecache-target4030-implementation-20261115-01\\logs\\m11-focus-receipt.json",
+  "pass": true
+}

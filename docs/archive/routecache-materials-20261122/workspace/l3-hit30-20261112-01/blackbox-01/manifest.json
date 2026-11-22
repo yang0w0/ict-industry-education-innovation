@@ -1,0 +1,127 @@
+{
+  "binary_sha256": "5e3d6b2ece6a858450ac32b9f1d08276d9a572f685605f4a0dc5dd399187426e",
+  "runner_sha256": "07d68ca0697137b4113d85446b43da9ba86497889ddbb6bc43dfff8d80a72456",
+  "helper_sha256": "fc2e4b0fec12ea74f8d3315c4e332e1174d35b612e15060602c486e2496528dd",
+  "qdrant_sha256": "2a19ab4fa3d127a320f5231e86228174c793d193e0d2ff1507079e3b50a65979",
+  "cases": [
+    {
+      "name": "proved-enforce",
+      "decision": "equivalent",
+      "mode": "enforce",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现在要把同一长度登记到毫米栏。请只答：换算结果为 N 毫米。",
+      "expect_hit": true,
+      "require_judge": false,
+      "forbid_judge": true,
+      "proof_class": "complete_deterministic"
+    },
+    {
+      "name": "proved-shadow",
+      "decision": "equivalent",
+      "mode": "shadow",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现在要把同一长度登记到毫米栏。请只答：换算结果为 N 毫米。",
+      "expect_hit": true,
+      "require_judge": false,
+      "forbid_judge": true,
+      "proof_class": "complete_deterministic"
+    },
+    {
+      "name": "unproved-enforce-equivalent",
+      "decision": "equivalent",
+      "mode": "enforce",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现请为同一长度办理毫米单位的登记。请只答：换算结果为 N 毫米。",
+      "expect_hit": true,
+      "require_judge": true,
+      "proof_class": "uncovered_review"
+    },
+    {
+      "name": "unproved-enforce-different",
+      "decision": "different",
+      "mode": "enforce",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现请为同一长度办理毫米单位的登记。请只答：换算结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": true,
+      "proof_class": "uncovered_review"
+    },
+    {
+      "name": "unproved-enforce-unknown",
+      "decision": "unknown",
+      "mode": "enforce",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现请为同一长度办理毫米单位的登记。请只答：换算结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": true,
+      "proof_class": "uncovered_review"
+    },
+    {
+      "name": "unproved-shadow-equivalent",
+      "decision": "equivalent",
+      "mode": "shadow",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现请为同一长度办理毫米单位的登记。请只答：换算结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": false,
+      "proof_class": "uncovered_shadow_staged"
+    },
+    {
+      "name": "unproved-shadow-equivalent-observed",
+      "decision": "equivalent",
+      "mode": "shadow",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现请为同一长度办理毫米单位的登记。请只答：换算结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": true,
+      "core_override": "legacy",
+      "require_shadow_equivalent": true,
+      "proof_class": "uncovered_shadow_legacy_opinion"
+    },
+    {
+      "name": "number-conflict",
+      "decision": "equivalent",
+      "mode": "enforce",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1242；现请为同一长度办理毫米单位的登记。请只答：换算结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": false,
+      "forbid_judge": true,
+      "proof_class": "uncovered_hard_conflict"
+    },
+    {
+      "name": "unit-conflict",
+      "decision": "equivalent",
+      "mode": "enforce",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现请为同一长度办理米单位的登记。请只答：换算结果为 N 米。",
+      "expect_hit": false,
+      "require_judge": false,
+      "forbid_judge": true,
+      "proof_class": "uncovered_hard_conflict"
+    },
+    {
+      "name": "target-conflict",
+      "decision": "equivalent",
+      "mode": "enforce",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现请为同一长度办理毫米单位的登记并说明主要步骤。请只答：换算结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": false,
+      "forbid_judge": true,
+      "proof_class": "uncovered_hard_conflict"
+    },
+    {
+      "name": "format-conflict",
+      "decision": "equivalent",
+      "mode": "enforce",
+      "query": "测量记录以厘米填写，其中这项长度的数值是 1241；现请为同一长度办理毫米单位的登记。请只答：结果为 N 毫米。",
+      "expect_hit": false,
+      "require_judge": false,
+      "forbid_judge": true,
+      "proof_class": "uncovered_hard_conflict"
+    }
+  ],
+  "cores": [
+    "staged"
+  ],
+  "stream": true,
+  "independent_gt": "1241 * 10 = 12410",
+  "coverage_groups": [
+    "complete deterministic proof must HIT without judge in either reuse mode",
+    "uncovered paraphrase requires explicit review; Different/Unknown MISS",
+    "staged-shadow may cancel; legacy-shadow separately observes Equivalent without replay",
+    "uncovered numeric/unit/target/format conflicts forbid judge and replay"
+  ],
+  "boundary": "Mock decisions exercise actual replay/control paths, not real semantic accuracy; fresh native collections only"
+}

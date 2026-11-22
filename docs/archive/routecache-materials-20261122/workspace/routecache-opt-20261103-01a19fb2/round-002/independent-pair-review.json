@@ -1,0 +1,365 @@
+{
+  "schema": "routecache_round002_independent_closed_pair_review_v1",
+  "at_utc": "2026-11-03T06:29:18.219485+00:00",
+  "evidence_consistency_passed": true,
+  "performance_targets_passed": false,
+  "checks": {
+    "both_full_raw_verifications_pass": true,
+    "both_success65536_zero_errors": true,
+    "producer_sampled_values_match": true,
+    "both_final_resources_pass": true,
+    "reviewed_inputs_unchanged": true,
+    "candidate_receipt_protocol_binding": true,
+    "sealed_patch_matches_candidate": true,
+    "sealed_binary_matches_candidate": true,
+    "actual_gateway_prepared_uses_sealed_v7": true,
+    "runtime_config_file_matches_binding": true,
+    "offline_source_review_passed": true,
+    "all_real_l3_hit_sources_match_same_intent": true,
+    "new_no_reuse_no_pollution": true
+  },
+  "gates": {
+    "native_ttft_p99": {
+      "baseline_ms": 1198.338055,
+      "candidate_ms": 1722.0712200000003,
+      "reduction_percent": -43.704959782821916,
+      "required_reduction_percent": 50,
+      "maximum_candidate_ms": 599.1690275,
+      "gap_ms": 1122.9021925000002,
+      "passed": false
+    },
+    "raw_ttft_p99": {
+      "baseline_ms": 1198.3383,
+      "candidate_ms": 1722.1002,
+      "reduction_percent": -43.707348751183225,
+      "required_reduction_percent": 50,
+      "maximum_candidate_ms": 599.16915,
+      "gap_ms": 1122.9310500000001,
+      "passed": false
+    },
+    "all_request_tpot_mean": {
+      "baseline_ms": 26.941609138013373,
+      "candidate_ms": 25.81731620980876,
+      "reduction_percent": 4.1730726715142215,
+      "required_reduction_percent": 20,
+      "maximum_candidate_ms": 21.5532873104107,
+      "gap_ms": 4.26402889939806,
+      "passed": false
+    },
+    "new_request_tpot_window_p99": {
+      "baseline_ms": 29.497178205128204,
+      "candidate_ms": 29.488156962025318,
+      "reduction_percent": 0.030583410522022625,
+      "required_reduction_percent": 30,
+      "maximum_candidate_ms": 20.64802474358974,
+      "gap_ms": 8.840132218435578,
+      "passed": false
+    }
+  },
+  "new_window_definition": {
+    "owning_source": "workspace/cl10-20261102-7e42\\protocol.json.measurement.new_window",
+    "formula": "(last nonempty content-first nonempty content)/(usage Mock output work units-1), NEW only; nearest-rank request P99",
+    "not_new_ttft_or_http_start_to_last": true,
+    "primary_tpot_still_all_request_arithmetic_mean": true
+  },
+  "candidate": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\round-002\\gateway-cgo0-v7.exe",
+    "sha256": "ea4613b15ab78ad2b17c698e49b56989648c35eae6eae8352d6d4211bc3ce6a6",
+    "bytes": 31524864
+  },
+  "producer_checks": {
+    "baseline": {
+      "native_export_matches_independent_original": true,
+      "native_ttft_p99_matches": true,
+      "native_tpot_mean_matches": true,
+      "csv_count_matches": true,
+      "csv_mean_tpot_matches_independent": true,
+      "new_window_nr_p99_matches_csv": true,
+      "producer_identity_trace_evidence_complete": true
+    },
+    "l3": {
+      "native_export_matches_independent_original": true,
+      "native_ttft_p99_matches": true,
+      "native_tpot_mean_matches": true,
+      "csv_count_matches": true,
+      "csv_mean_tpot_matches_independent": true,
+      "new_window_nr_p99_matches_csv": true,
+      "producer_identity_trace_evidence_complete": true
+    }
+  },
+  "arms": {
+    "baseline": {
+      "counts": {
+        "raw_records": 65536,
+        "successful_complete": 65536,
+        "output_bytes": 28088854,
+        "output_characters": 10348630,
+        "content_events": 436582,
+        "completion_units": 3270999,
+        "direct_or_miss_delivery_units": 3270999,
+        "backend_new_mock_work_units_observed": 3270999,
+        "backend_generation_diagnostic_requests": 65536
+      },
+      "request_error_classification": {},
+      "native_ttft_ms": {
+        "unit": "ms",
+        "avg": 1181.3808952407837,
+        "p1": 1178.22816,
+        "p5": 1178.7310499999999,
+        "p10": 1178.9921,
+        "p25": 1179.4293,
+        "p50": 1179.9244999999999,
+        "p75": 1180.466,
+        "p90": 1181.041,
+        "p95": 1181.512,
+        "p99": 1198.338055,
+        "min": 380.7733,
+        "max": 1708.5305999999998,
+        "std": 31.76822896060382,
+        "count": 65536,
+        "sum": 77422978.3505
+      },
+      "native_tpot_ms": {
+        "unit": "ms",
+        "avg": 26.94160913801337,
+        "p1": 20.44926236842105,
+        "p5": 21.659039285714286,
+        "p10": 23.031924999999998,
+        "p25": 25.67563970588235,
+        "p50": 27.73454081632653,
+        "p75": 28.840050586080583,
+        "p90": 29.27543152536098,
+        "p95": 29.400420333333333,
+        "p99": 29.498935,
+        "min": 20.31396842105263,
+        "max": 29.76219615384615,
+        "std": 2.367365894348349,
+        "count": 65536,
+        "sum": 1765645.2964688442
+      },
+      "new_tpot_window_ms": {
+        "n": 32768,
+        "mean": 26.937766412119203,
+        "p50": 27.744816326530614,
+        "p90": 29.274105479452057,
+        "p95": 29.397611842105263,
+        "p99": 29.497178205128204,
+        "min": 20.313968421052632,
+        "max": 29.762196153846155
+      },
+      "new_window_p99_postpair_source": "Recomputed from full producer per-request classified CSV; formula inherited/frozen, full-request TPOT mean independently verified from all raw SSE. No additional raw pass performed.",
+      "observed_http_concurrency": {
+        "count": 65536,
+        "peak": 1024,
+        "average": 1012.0775039197539,
+        "span_seconds": 164.3511985,
+        "thresholds": {
+          "1000": {
+            "duration_seconds": 161.2114711,
+            "fraction_of_full_span": 0.9808962305802716,
+            "longest_continuous_seconds": 161.2114711
+          },
+          "1024": {
+            "duration_seconds": 108.9814197,
+            "fraction_of_full_span": 0.6631008516801293,
+            "longest_continuous_seconds": 0.7144449
+          }
+        },
+        "definition": "Half-open raw start_perf_ns to final received response perf_ns; includes connection establishment. This is observed HTTP-operation lifetime, not socket occupancy or proof of sustained1024."
+      },
+      "repeat_l3_hit_rate": {
+        "hits": 0,
+        "denominator": 32768,
+        "percent": 0.0
+      },
+      "path_counts": {
+        "DIRECT_MOCK": 65536
+      },
+      "native_duration_seconds": 164.35179955200002,
+      "resource_check": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\round-002\\screen\\batches\\c1024-baseline\\final-resource-check.json",
+        "sha256": "6ddc85909bf74a10492b049108a81b64b0824a92cc4f781f5222761d116dff53",
+        "passed": true
+      }
+    },
+    "l3": {
+      "counts": {
+        "raw_records": 65536,
+        "successful_complete": 65536,
+        "output_bytes": 27887667,
+        "output_characters": 10281473,
+        "content_events": 421354,
+        "completion_units": 3247484,
+        "cache_delivery_units": 110689,
+        "direct_or_miss_delivery_units": 3136795,
+        "backend_new_mock_work_units_observed": 3136795,
+        "backend_generation_diagnostic_requests": 62834
+      },
+      "request_error_classification": {},
+      "native_ttft_ms": {
+        "unit": "ms",
+        "avg": 1151.5374441726683,
+        "p1": 49.65714,
+        "p5": 1179.106975,
+        "p10": 1179.6770999999999,
+        "p25": 1180.2376,
+        "p50": 1180.883,
+        "p75": 1181.9708,
+        "p90": 1190.892,
+        "p95": 1251.939525,
+        "p99": 1722.0712200000003,
+        "min": 19.4026,
+        "max": 2761.2255,
+        "std": 248.8243183849339,
+        "count": 65536,
+        "sum": 75467157.94129999
+      },
+      "native_tpot_ms": {
+        "unit": "ms",
+        "avg": 25.817316209808755,
+        "p1": 0.0,
+        "p5": 20.432434210526317,
+        "p10": 22.072104545454547,
+        "p25": 25.241353125,
+        "p50": 27.598891666666663,
+        "p75": 28.790444921875,
+        "p90": 29.251756534616803,
+        "p95": 29.383063486842104,
+        "p99": 29.48324575949367,
+        "min": 0.0,
+        "max": 30.0078582278481,
+        "std": 5.834098919756966,
+        "count": 65536,
+        "sum": 1691963.6351260266
+      },
+      "new_tpot_window_ms": {
+        "n": 32768,
+        "mean": 26.930862732813114,
+        "p50": 27.72293469387755,
+        "p90": 29.268779452054794,
+        "p95": 29.39284025974026,
+        "p99": 29.488156962025318,
+        "min": 20.099968421052633,
+        "max": 30.007858227848104
+      },
+      "new_window_p99_postpair_source": "Recomputed from full producer per-request classified CSV; formula inherited/frozen, full-request TPOT mean independently verified from all raw SSE. No additional raw pass performed.",
+      "observed_http_concurrency": {
+        "count": 65536,
+        "peak": 1024,
+        "average": 1010.9374536974763,
+        "span_seconds": 158.9540788,
+        "thresholds": {
+          "1000": {
+            "duration_seconds": 155.7803167,
+            "fraction_of_full_span": 0.9800334654891536,
+            "longest_continuous_seconds": 155.7803167
+          },
+          "1024": {
+            "duration_seconds": 74.1548895,
+            "fraction_of_full_span": 0.4665176890069209,
+            "longest_continuous_seconds": 0.3183186
+          }
+        },
+        "definition": "Half-open raw start_perf_ns to final received response perf_ns; includes connection establishment. This is observed HTTP-operation lifetime, not socket occupancy or proof of sustained1024."
+      },
+      "repeat_l3_hit_rate": {
+        "hits": 2702,
+        "denominator": 32768,
+        "percent": 8.245849609375
+      },
+      "path_counts": {
+        "L3_HIT": 2702,
+        "MISS": 62834
+      },
+      "native_duration_seconds": 158.953861632,
+      "resource_check": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\round-002\\screen\\batches\\c1024-l3\\final-resource-check.json",
+        "sha256": "ced4569dbc65047a3b59c872dae9a879b6e1fb26b33dd8e8c119d86834226d3c",
+        "passed": true
+      }
+    }
+  },
+  "formal_independent_paired_repeats_completed": 0,
+  "this_screen_pair_count": 1,
+  "formal_long_stability_completed": false,
+  "official_acceptance_claimed": false,
+  "disposition": "Performance not qualified. Retain v4 safety correction and v7 only as a limited, offline-reviewed optimization candidate with modest observed delivery benefit. Continue bounded diagnosis; no threshold relaxation or formal completion claim.",
+  "observed_safety_evidence": {
+    "new_count": 32768,
+    "new_actual_reuse": 0,
+    "l1_l2_or_merged_pollution": 0,
+    "real_l3_hit_count": 2702,
+    "same_intent_hit_source_count": 2702,
+    "answer_arithmetic_or_real_model_factual_correctness": "not measured"
+  },
+  "cause_update": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\round-002\\cause-update.json",
+    "sha256": "7b3e148b9d4e93471b76e7d6de14d16528a714cc6004002dd62a570e5482906f"
+  },
+  "sealed_collection_bindings": {
+    "workspace/routecache-opt-20261103-01a19fb2\\round-002\\candidate-v7.json": {
+      "sha256": "0aa5afac576c10827003f0a5365530e21b6066a94f63fe2a9fb6c214036ec46b",
+      "bytes": 4704
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-002\\independent-review-v7.json": {
+      "sha256": "214ff8fb9da9687e364f4ef594843d36ca7fd8a4d94317992b04e96097bb34db",
+      "bytes": 44514
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-002\\screen\\protocol.json": {
+      "sha256": "6f49ec531573ee4145887913f0c503539d25b5d14cb4d1b2a2593541cea8fae4",
+      "bytes": 7255
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-002\\screen\\batches\\c1024-baseline\\launch.json": {
+      "sha256": "9a321c93be9ce32076626a55ae2846e28177bae2790355be9070371792a19531",
+      "bytes": 1423
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-002\\screen\\batches\\c1024-l3\\launch.json": {
+      "sha256": "fd51580bbfe2e84088c2f81e53c320a91dc4a417cee7bd5d876c52380ed93f23",
+      "bytes": 1417
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-002\\screen\\native-stack\\lifecycle.jsonl": {
+      "sha256": "b0efc4aac1aa7ff8d096088f578fa0327c2f706b7015c837a9690ca832a04ca7",
+      "bytes": 12059
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\m8-patch-v4.diff": {
+      "sha256": "949a651e9b8e3059be96ae2884675163f6c14c2e26665a523cbaa6568c2be09d",
+      "bytes": 23507
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-002\\m8-patch-v7.diff": {
+      "sha256": "e3f267019266c3f40576341a530696b0f6fd76782e49273ad3cb42fe33c961f7",
+      "bytes": 33521
+    }
+  },
+  "runtime_config_binding": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\round-002\\screen\\batches\\c1024-l3\\native\\gateway-config-binding.json",
+    "sha256": "e1f4c5207de748e20b45c84a50b66636fb69b472f8612f881b99191274593a4c",
+    "config_sha256": "6252f8c8007a2c9173fa6b70f441da11ed8476875645ac28370ef498f4034d9c"
+  },
+  "runtime_hit_response_intent_verification": {
+    "passed": true,
+    "hit_count": 2702,
+    "counts": {
+      "prime": 1141,
+      "intent_verified_same": 2702,
+      "measured_miss_prior": 1561
+    },
+    "source": "workspace/routecache-opt-20261103-01a19fb2\\round-002\\screen\\batches\\c1024-l3\\independent-verification.json",
+    "field": "l3_hit_response_source_intent.per_hit_records",
+    "not_redecoded": true
+  },
+  "unmet_analysis": {
+    "ttft": "Native P99 worsens43.705%;719TTFT>=1500ms all initial1024 with TCPconnect>=100ms. Backend and Gateway processing remain separately measured; socket/accept cause unproven.",
+    "tpot": "Full request mean improves4.173%, below20%;2702/65536 measured replay deliveries alone cannot establish the full target, and replay is not backend generation acceleration.",
+    "semantic": "REPEAT postscore terminal decisions+1860, truehits+1180; rejected paths still30066/32768. noKey growth is real, but profile metadata pollution is excluded only within separately documented source audit/fixtures; underlying changed candidate/index history unmeasured.",
+    "new_additional_gate": "NEW delivery-window P99 remains near29.49ms vs required20.65ms;0.0306% improvement does not meet30%.",
+    "hypothesis_supported": "Some desired aggregate effects observed; precise embedding memo/admission mechanism not measured.",
+    "next_action": "Continue with controlled diagnosis of initial connection tail and candidate/index/admission subcauses; any next source/config must be rebuilt and separately sealed."
+  },
+  "limitations": [
+    "No repeat full SSE decode in postpair review; controlled entrypoint already ran independent raw+trace+access+HIT-source validation for every request.",
+    "NEW supplemental P99 was recomputed from all producer CSV rows and compared with summary; independent all-raw verifier checks per-request TPOT and overall mean but does not export NEW TPOT P99.",
+    "Separate Round001/Round002 candidates are not independent repeated qualifications of one candidate. Both short arms are under600s, formal repeated pairs remain0.",
+    "No official acceptance, real-model token speed, unseen-domain semantic correctness or long stability is established.",
+    "Later authorized source edits must not be mistaken for drift of sealed historical collection evidence."
+  ]
+}

@@ -1,0 +1,9 @@
+默认关闭的PhaseRunner原生日志旁证，安装点为标准库LogRecordFactory；不改native类/函数、计时或统计。新shim保留旧sitecustomize逐字节前缀和artifact_gzip_io原件字节。
+
+开启需ROUTECACHE_NATIVE_PHASE_LOG_V1=1与原AIPERF_ARTIFACT_GZIP_ROOT，并将此io_shim_v2放到nativechild PYTHONPATH最前。只旁录原record.msg完整三事件，原record对象/dict/handler/输出保持不变。正向每PID仅JSONL+status，两文件稳定FileId，无pending/rename。
+
+父门必须确认真实nativePID+ctime关闭、source/hash/3原始完整事件及直接信用计数、所有原SSE/usage/资源等门。ready不等于进程关闭，不依赖可能被SIGKILL阻断的atexit。失败为stickyinvalid；截空status或额外.invalid须拒绝；安装失败缺证据也拒绝，不能凭nativeexit0接受。
+
+8项无HTTP实际Windows/真实nativeformatter/2spawn测试通过。全部5次微基准中三条完整loggingcall新增32.26–43.40ms，中位34.77ms，含row/statusfsync；install不含moduleimport3.39–3.90ms。普通非phase日志filter交错试验差值带噪声，不宣0开销或加速；启动冷导入与真实发压影响未测。原始全部测量见overhead.json。
+
+当前仅离线owner验证，未nativeprofile、未扣load账；独立审查与新原生小功能probe由root另准入。旧C8仍invalid，旧source/Go二进制/旧失败不变。

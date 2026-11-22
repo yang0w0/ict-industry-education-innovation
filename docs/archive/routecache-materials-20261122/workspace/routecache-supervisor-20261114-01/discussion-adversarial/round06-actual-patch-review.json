@@ -1,0 +1,45 @@
+{
+  "decision": "ACCEPT_STATIC",
+  "scope": "实际封存补丁的有限M8静态审查通过；运行、编译与性能结论均未建立，不影响唯一验证成员当前C256窗口。",
+  "patch_sha256": "dccec1efba201dfc5193871a1f2e141d885c3d4e093d48985cbd469602bd8018",
+  "findings": [
+    "已读完整query-facts.patch、handoff、STATIC-CHECKS和必要纯函数。实际只改M8实现/新增测试/接口文档三文件；请求侧map与prepared bool在一次evaluateReuseObserved的local_filter内局部创建，首次原hard-slot调用才派生；无跨请求缓存、时钟/context/store/candidate状态或新配置。",
+    "semanticReuseOriginalSlots先把值形参entry.Slots替换为extractSlots的新解析结果；后续semanticEntryQuestionFactSlots要么返回该新图，要么再创建新图。新helper只在自有map上替换量词并删除task_relation；不修改调用者q.Slots或候选序列化Slots。比较函数及semanticSlotMismatch仅查询map，不回写请求facts。",
+    "每次匹配均调用semanticReuseHardSlotFacts(e)重建当前候选；原semanticReuseEnforceSlots wrapper保留，外部调用仍每次新派生。lookup中的两个替换点共享同一只读q事实，但最终r.mu内候选重建、generation、现时TTL、finalFence、ctx与parent取消判断保持原先顺序及位置。",
+    "派生采用原有字符串/固定语法表达式；请求q在本函数中固定，缓存不包含候选、ExpiresAt、epoch或取消状态。解析器的一次性固定语法初始化不是请求缓存；本审查没有把整个语法系统重新审计成全量纯性证明。",
+    "169组为13×13固定fixture的旧算法对照；oracle复制旧算法且不调用新wrapper/preparer/matcher/cache，能检验这次拆分与复用是否等价。它仍共用未改的基础解析器，不能证明原解析器自身正确或覆盖完整语法。手工明确断言的正/负fixture目前仅兼容与数量差两项，其他条目主要是回归等价比较。",
+    "没有静态阻塞项。prepared为空/零值与未准备状态明确分离；准备仍在原local_filter观测span内。无reader、Do、客户端、写回、proof/GT/预算或候选次序变动。未运行测试属于待验证，不是已失败。"
+  ],
+  "map_and_dynamic_boundary": {
+    "ownership_chain": "extractSemanticBaseSlots的局部set派生新槽位 -> semanticReuseOriginalSlots值形参重绑定 -> semanticEntryQuestionFactSlots返回新图或拷贝 -> helper只修改该图 -> lookup局部只读复用。",
+    "query_dependencies": "原entry中的Question/Evidence/Session/任务上下文及固定任务投影标记；没有把原entry本体、候选或共享map放入缓存。",
+    "candidate_freshness": "每个过滤比较及最终live fence均重新派生e，不缓存candidate判定。",
+    "caller_behavior": "旧wrapper签名与每次调用的新派生语义保留；仅一个lookup内部的原两个调用点替换成局部matches。该局部对象不得在未来被提升为通用跨q复用对象：它第一次准备后不检查新q身份，安全性依赖当前明确的单lookup固定q作用域。",
+    "timing": "准备与候选解析顺序在纯表达式拆分中改变，但未引入时钟读取或挪出计时span；节省计算可能自然改变deadline触发轨迹，必须以原动态门和实际测试判定，不能要求墙钟完全相等或据此跳过取消。"
+  },
+  "coverage_assessment": {
+    "new_tests_present": ["TestSemanticReuseQueryFactsLegacyMatrix：169旧算法比较、wrapper/局部复用一致、输入Slots不变。", "TestSemanticReuseQueryFactsLazyOrderedAndCandidateFresh：零调用不准备、候选排列/首次hard-slot拒绝位置不变、query map只读、候选原文变动重新解析。"],
+    "original_fence_fixture_inspected": "TestSemanticReuseEnforceFinalFences以真实阻塞verifier，在其释放前切version/Reset/quiesce/cancel或等待expiry；这些原fixture会在新实现中先准备facts再到最终动态门，适合验证此次复用未绕过原围栏。",
+    "not_established": ["169组和旧fixture目前均NOT_RUN，未证明编译或runtime PASS。", "空ordered列表只证明局部对象零调用状态，不等于已通过完整Lookup中零候选/全部候选在更早fence、TTL、正文门拒绝时准备零次的动态验证。", "原围栏fixture覆盖verifier期间的动态变化，不覆盖所有解析/准备途中取消时点；若后续结果暴露该边界，须限定结论而不宣称全取消时点穷尽。", "没有实际CPU/分配/P99收益；16条观测样本与旧C32覆盖不得外推为当前C256机会率或40/30达标。"]
+  },
+  "required_next_executor_gate": [
+    "在后续唯一执行窗口运行handoff中两项新测试、既有enforce实际HIT/其他缺槽/边际竞争者/不支持正文及FinalFences的version/reset/quiesce/cancel/expiry具名叶项，保留真实命中与最终拒绝证据。",
+    "执行原round05观测早退/Reset取消边界回归，确认相同事件语义与预计算仍在local_filter内；不得用微基准替代业务正确性。",
+    "对完整lookup的零候选和先于hard-slot拒绝路径，补一个最小可观察断言或用实际源级支配关系加既有具名fixture明确列证；不要将当前空列表测试写成该集成路径已实测。",
+    "编译及规定检查通过后绑定实际源码、格式化后patch与binary/buildinfo；gofmt改变字节须重新封存，不能将当前SHA贴到新字节上。",
+    "候选后续性能只能由总管按最新C256要求分配，控制/候选同源且观测开关一致，冻结B/profile/GT/proof/预算/写入/原prime及质量门。当前静态ACCEPT不授予编译、服务或负载权限，也不把当前未跑候选判失败。"
+  ],
+  "blocking_changes": [],
+  "evidence": [
+    {"path": "../member-cache/round06-query-facts-v1/query-facts.patch", "sections": ["semantic_reuse_shadow.go", "semantic_reuse_query_facts_test.go", "docs/interfaces/cache.md"]},
+    {"path": "../member-cache/round06-query-facts-v1/source/internal/cache/semantic_reuse_shadow.go", "lines": "261-265,371-418,563-582,716-717"},
+    {"path": "../member-cache/round06-query-facts-v1/source/internal/cache/semantic.go", "lines": "3389-3406,4179-4206"},
+    {"path": "../member-cache/round06-query-facts-v1/source/internal/cache/semantic_question_fact.go", "lines": "218-222,257-282"},
+    {"path": "../member-cache/round06-query-facts-v1/source/internal/cache/semantic_quantifier_context.go", "lines": "51-61"},
+    {"path": "../member-cache/round06-query-facts-v1/source/internal/cache/semantic_reuse_enforce_test.go", "lines": "90-154"},
+    {"path": "../member-cache/round06-query-facts-v1/handoff.json", "fields": ["purity_and_scope", "evidence_and_oracles", "coverage_and_limits"]},
+    {"path": "../member-cache/round06-query-facts-v1/STATIC-CHECKS.json", "fields": ["changes", "checks", "patch_sha256"]}
+  ],
+  "changed_files": ["round06-actual-patch-review.json"],
+  "validation": {"static_review": "ACCEPT", "Go_build_tests_gofmt": "NOT_RUN", "native_HTTP_services_performance": "NOT_RUN", "product_changes_by_reviewer": 0, "new_agents_or_external_messages": 0}
+}

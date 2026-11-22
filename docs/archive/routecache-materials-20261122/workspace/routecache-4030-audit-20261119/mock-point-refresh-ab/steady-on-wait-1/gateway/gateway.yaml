@@ -1,0 +1,142 @@
+server:
+  listen: 127.0.0.1:56385
+auth:
+  api_keys: ['sk-test-local-four-mock']
+  allow_anonymous: false
+  key_tenants:
+    'sk-test-local-four-mock': test-routecache
+logging:
+  level: info
+  access_log: true
+metrics:
+  enabled: true
+  latency_phases:
+    enabled: true
+    capacity: 16384
+    slow_fraction: 0.05
+  accept_timing:
+    enabled: true
+    capacity: 16384
+    backlog_sample_interval_ms: 0
+routing:
+  strategy: first_token
+  max_concurrency_per_instance: 0
+  queue:
+    enabled: true
+    short_capacity: 256
+    long_capacity: 256
+    max_wait_ms: 60000
+    retry_interval_ms: 10
+    max_redispatch_attempts: 0
+  admission:
+    enabled: true
+    fallback: 'off'
+    overrides:
+      qwen-gpu0-a:
+        max_inflight_requests: 32
+      qwen-gpu0-b:
+        max_inflight_requests: 32
+      qwen-gpu1-a:
+        max_inflight_requests: 32
+      qwen-gpu1-b:
+        max_inflight_requests: 32
+  first_token_joint:
+    mode: enforce
+    steady_gpu_groups:
+      qwen-gpu0-a: mock-gpu-0
+      qwen-gpu0-b: mock-gpu-1
+      qwen-gpu1-a: mock-gpu-2
+      qwen-gpu1-b: mock-gpu-3
+    cold_gpu_groups:
+      qwen-gpu0-a: mock-gpu-0
+      qwen-gpu0-b: mock-gpu-1
+      qwen-gpu1-a: mock-gpu-2
+      qwen-gpu1-b: mock-gpu-3
+    prefill_cohort: false
+models:
+- name: test-routecache-planning
+  backend_model: test-routecache-planning
+  cache_revision: joint4030-latency-loop-ts2-capture
+  max_context: 32768
+  endpoints:
+  - id: qwen-gpu0-a
+    url: http://127.0.0.1:56379
+    weight: 1
+  - id: qwen-gpu0-b
+    url: http://127.0.0.1:56380
+    weight: 1
+  - id: qwen-gpu1-a
+    url: http://127.0.0.1:56381
+    weight: 1
+  - id: qwen-gpu1-b
+    url: http://127.0.0.1:56382
+    weight: 1
+cache:
+  enabled: true
+  l1:
+    max_entries: 10000
+    ttl_seconds: 600
+  l2:
+    driver: memory
+    ttl_seconds: 600
+  singleflight:
+    delivery_mode: complete_replay
+  l3:
+    enabled: true
+    mode: enforce
+    execution_core: staged
+    overlap_upstream: false
+    complete_lookup: true
+    complete_lookup_max_workflows: 64
+    query_budget_ms: 1000
+    sync_budget_ms: 0
+    coalesce_profiles: false
+    canonical_rerank_order: false
+    max_concurrent_queries: 16
+    acquire_timeout_ms: 2
+    knowledge_revision: joint4030-20261117-latency-loop-ts2-capture
+    context_window_tokens: 32768
+    chunk_tokens: 256
+    chunk_overlap_tokens: 32
+    dense_candidates: 20
+    sparse_candidates: 20
+    fused_candidates: 10
+    rerank_candidates: 5
+    profile_queue_capacity: 1024
+    max_entries: 10000
+    ttl_seconds: 86400
+    score:
+      question: 0.35
+      evidence: 0.35
+      session: 0.15
+      slots: 0.15
+      threshold: 0.92
+      margin: 0.08
+    stage1:
+      enabled: true
+      index_refresh_ms: 240000
+      local_budget_us: 10000
+    embedding:
+      endpoint: http://127.0.0.1:56384/v1/embeddings
+      model: bge-small-zh-v1.5
+      api_key: ''
+      timeout_ms: 1000
+    vector_store:
+      driver: qdrant
+      search_concurrency: 16
+      address: http://127.0.0.1:56386
+      collection: local_r3_ab
+      api_key: ''
+    reranker:
+      endpoint: http://127.0.0.1:56384/rerank
+      model: bge-reranker-base
+      api_key: ''
+      timeout_ms: 1000
+    source_corroboration: true
+prefix:
+  enabled: true
+  ttl_seconds: 300
+  max_instances_per_prefix: 8
+collector:
+  metrics_label_filters:
+  - model_name=test-routecache-planning

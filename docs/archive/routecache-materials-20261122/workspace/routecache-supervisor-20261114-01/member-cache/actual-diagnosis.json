@@ -1,0 +1,314 @@
+{
+  "state": "ACTUAL_ATTEMPT02_OFFLINE_CACHE_CAUSAL_REVIEW_COMPLETE_NO_RUNTIME_NO_PRODUCT_CHANGE",
+  "scope": "本次四Mock/C32/60s D968/G1653工程诊断；正式两Mock成绩仍未测。未重算历史批。",
+  "conclusions": [
+    "复核410条超D×0.6(269.9240142ms)：慢节点387(94.39%)、快节点17、HIT6。当前G自身P99尾17条中HIT5、慢节点12、快节点0。",
+    "HIT6全部accepted/完整正确L3回放，无timeout；查询402.255–831.986ms，TTFT403.901–850.318ms。5条首批32，另1条sequence33；缓存选择后取消/释放0–0.519ms，不支持把长尾归因于取消清理。",
+    "快节点17全部REPEAT/reuse_unproved，无timeout；查询262.220–380.507ms，Do头返回后继续等141.210–257.690ms，查询完成后网关首正文0–2.067ms。缓存结论等待是可见贡献，但不是等满1000ms。",
+    "实际1000ms timeout只有1条，sequence5/mock-4/TTFT1009.7705ms。400ms不截断上述快17的原查询；仅7次查询超过400ms，包含6次正确HIT及该1次timeout。",
+    "缓存局部等待值得保留，但不足以成为本轮首改：即将HIT6+快17的TTFT全部理想化为0，固定分母G P99仅430.36844→427.330916ms(0.706%)；再把唯一timeout置0也仅426.912932ms(0.803%)。这只做秩敏感性，不预测新运行、吞吐或间接负载收益。",
+    "首轮继续优先由路由成员证明慢转快资格/物理容量，再由其归口实施单一因素；缓存1000ms、证明阈值、MemoOFF保持冻结。未提出直接采用400ms或放宽安全拒绝。"
+  ],
+  "evidence": [
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-cache\\actual-measurements.json",
+      "fields": [
+        "groups",
+        "overline23_details",
+        "timeout_details",
+        "G_own_p99_tail_source",
+        "lookup_over400",
+        "inputs_sha256"
+      ],
+      "method": "同批raw X-Request-Id→网关request_id→Mock request_id逐条唯一连接；含全部23条逐请求毫秒测量和原始行号"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\raw\\G.jsonl",
+      "lines_for_HIT6": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "fields": [
+        "sequence",
+        "headers.X-Request-Id",
+        "ttft_ms",
+        "cache_status",
+        "replay_zero_proof",
+        "success",
+        "answer_correct",
+        "wrong_reuse",
+        "new_reuse"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\logs\\G-gateway.log",
+      "lines_for_HIT6": [
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+      ],
+      "fields": [
+        "semantic_reason",
+        "semantic_query_ms",
+        "semantic_overlap_lookup_done_elapsed_ns",
+        "semantic_overlap_cancel_requested_elapsed_ns",
+        "semantic_overlap_response_close_elapsed_ns",
+        "semantic_overlap_work_released_elapsed_ns"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\raw\\G.jsonl",
+      "lines_for_fast17": [
+        9,
+        12,
+        57,
+        246,
+        267,
+        276,
+        285,
+        585,
+        626,
+        672,
+        718,
+        832,
+        976,
+        982,
+        1013,
+        1307,
+        1319
+      ],
+      "fields": [
+        "sequence",
+        "headers.X-Request-Id",
+        "ttft_ms",
+        "cache_status"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\logs\\G-gateway.log",
+      "lines_for_fast17": [
+        26,
+        29,
+        74,
+        264,
+        285,
+        294,
+        303,
+        604,
+        645,
+        691,
+        737,
+        851,
+        995,
+        1001,
+        1033,
+        1328,
+        1340
+      ],
+      "fields": [
+        "semantic_reason=reuse_unproved",
+        "semantic_overlap_lookup_done_elapsed_ns",
+        "semantic_overlap_do_return_elapsed_ns",
+        "first_visible_ttft_ns"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\raw\\G.jsonl",
+      "line": 33,
+      "fields": [
+        "sequence=5",
+        "ttft_ms=1009.7705"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\logs\\G-gateway.log",
+      "line": 50,
+      "fields": [
+        "semantic_reason=timeout",
+        "semantic_timeout=true",
+        "semantic_query_ms=1000",
+        "semantic_overlap_lookup_done_elapsed_ns=1000434000"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\logs\\judge.log",
+      "line": 2,
+      "fields": [
+        "counters.received=0",
+        "counters.completed=0",
+        "request_log_bytes=0"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\G0.json",
+      "fields": [
+        "cache.l3.sync_budget_ms=1000",
+        "cache.l3.overlap_upstream=true",
+        "cache.l3.execution_core=staged",
+        "cache.l3.reuse_shadow.enabled=true",
+        "cache.l3.reuse_shadow.mode=enforce",
+        "cache.l3.reuse_shadow.endpoint",
+        "cache.l3.eviction.enabled=false",
+        "cache.l3.query_memo.enabled=false"
+      ]
+    }
+  ],
+  "causal_attribution": {
+    "HIT6": {
+      "n": 6,
+      "initial32": 5,
+      "sequences": [
+        13,
+        9,
+        11,
+        7,
+        17,
+        33
+      ],
+      "lookup_ms_range": [
+        402.2552,
+        831.986
+      ],
+      "client_ttft_ms_range": [
+        403.9012,
+        850.3175
+      ],
+      "lookup_wait_after_headers_ms_range": [
+        280.4937,
+        690.2231
+      ],
+      "selected_cache_to_work_release_ms_range": [
+        0,
+        0.5188
+      ],
+      "backend_status": "6/6 cancelled_or_incomplete; speculative content was produced, not zero work",
+      "interpretation": "当前staged overlap在完整合法HIT前不交付回源，cache winner等待确有贡献。1000ms是允许等待的上限，不是6条耗时值，也不是6次timeout。"
+    },
+    "fast17": {
+      "n": 17,
+      "initial32": 2,
+      "steady": 15,
+      "cohort": "17/17 REPEAT",
+      "reason": "17/17 reuse_unproved",
+      "lookup_ms_range": [
+        262.2197,
+        380.5069
+      ],
+      "client_ttft_ms_range": [
+        270.0039,
+        401.6133
+      ],
+      "lookup_wait_after_headers_ms_range": [
+        141.2101,
+        257.6898
+      ],
+      "lookup_done_to_gateway_first_content_ms_range": [
+        0,
+        2.0666
+      ],
+      "backend_content_elapsed_ms_range": [
+        195.982,
+        203.975
+      ],
+      "backend_queue_wall_ms": 0,
+      "interpretation": "同一网关时钟显示完整MISS后立即可见正文；独立Mock日志显示同请求快节点较早产生content且queue0。支持缓存结论门控贡献，不把跨进程绝对时间直接相减，也不声称全部TTFT差额都来自M8。"
+    },
+    "timeout": {
+      "n": 1,
+      "sequence": 5,
+      "source": "mock-4",
+      "lookup_ms": 1000.434,
+      "client_ttft_ms": 1009.7705,
+      "headers_to_lookup_done_ms": 727.7444,
+      "lookup_done_to_gateway_content_ms": 0.503
+    },
+    "slow387": {
+      "share_of_overline": 0.9439024390243902,
+      "backend_content_elapsed_ms_range": [
+        380.57,
+        409.418
+      ],
+      "engineering_target_ms": 269.92401420000004,
+      "backend_queue_wall_ms": 0,
+      "lookup_ms_p50": 11.1844,
+      "interpretation": "387个现有慢节点来源全部超目标，Mock首content本身已高于该工程目标。并不证明387次都能合法/无代价迁到快节点；实际资格/容量必须由路由成员核实。"
+    },
+    "judge": {
+      "configured_enforce": true,
+      "actual_received": 0,
+      "actual_completed": 0,
+      "interpretation": "本批被配端点HTTP judge没有接到请求，不能把6HIT/17MISS延时归因于该judge网络排队；也不能推断本地复用证明未执行。"
+    },
+    "expiry_eviction": {
+      "eviction_enabled": false,
+      "query_memo_enabled": false,
+      "interpretation": "现有记录不支持将本23条归因于过期/淘汰；未记录的bank内部状态继续UNKNOWN。"
+    }
+  },
+  "missing_signals": [
+    {
+      "signal": "M8各阶段分解",
+      "missing": "这23条没有请求关联的Stage1/embedding/vector/rerank/local proof/最终fence时间和实际候选拒绝原因。semantic_reason=reuse_unproved只能说明最终保守结论。",
+      "capture": "若之后确需二级定位，使用单独功能诊断窗默认关闭的SemanticInput.Diagnostic/SemanticTrace及已有scalar Observer；不能静默打开到性能对照臂。"
+    },
+    {
+      "signal": "HIT网关首正文内部时间",
+      "missing": "这6个超线HIT的first_visible_ttft_ns均缺失/空；其首正文证据来自客户端content TTFT，同请求网关侧另有lookup/取消/释放等事件。",
+      "capture": "保留客户端首非空content时间；不能填0、用Do头返回冒充content，或把客户端与网关不同计时起点直接相减。"
+    },
+    {
+      "signal": "依赖HTTP分请求关联",
+      "missing": "embedding/reranker日志有slot/task执行时间，但没有本网关request_id到依赖task的已证连接；judge则明确0请求。",
+      "capture": "以后如归因服务排队，应保留可脱敏的同请求依赖入队/执行/结束及caller关联；现阶段不靠总服务忙碌推断23条具体阻塞阶段。"
+    },
+    {
+      "signal": "间接效应与正式可达性",
+      "missing": "本批顺序D/G和固定分母置0均不证明调度/负载/CPU反事实，也不证明正式两Mock配对成绩。",
+      "capture": "候选仅按总管新窗口做同条件反向配对，并继续保留正确HIT占比、TPOT/ITL/RPS/全请求失败与清理。"
+    }
+  ],
+  "next_single_factor": {
+    "priority": "先处理有资格且有容量证据的慢节点选择；缓存暂不改。",
+    "owner_boundary": "实际候选/改派政策由M7 routing负责人依据M4 registry接口判断；若改物理容量需M4归口。缓存成员只维护M8，不跨改M7/M4/M11/M0。",
+    "cache_controls_to_freeze": [
+      "cache.l3.sync_budget_ms=1000",
+      "query_budget_ms=1000",
+      "score.threshold=.7",
+      "score.margin=.06",
+      "full reuse proof and seven fences",
+      "query_memo.enabled=false",
+      "same bank/workload/delays and output units",
+      "same staged overlap execution"
+    ],
+    "if_cache_is_later_selected": "先独立补足实际M8阶段归因再选一个因素；若试图改为回源首正文就绪优先，属于M11协调器状态/reader所有权与取消接口，必须M11归口，不能由M8缓存成员越界或用headers-ready替代body-ready。任何400ms试验是单独后续候选，不与路由因素同时改变。",
+    "acceptance": "每方向保留全请求contentTTFT P99/同批D目标超线源分布/正确回放数/等请求TPOT/ITL/RPS/真实上游工作/错误及正常清理；不得以23条局部改善替代387条与正式目标证据。"
+  },
+  "validation": {
+    "offline_command": "local-input/python.exe -X utf8 -I -B workspace/routecache-supervisor-20261114-01\\member-cache\\actual_review.py",
+    "status": "PASS",
+    "checks": [
+      "D/G原始文件SHA与总管独立诊断一致；D968/G1653",
+      "1653个G请求id唯一、网关请求日志无重复、Mock阶段按同请求id唯一连接",
+      "正确HIT按answer_correct，回源按origin_mock_body_valid验证；wrong_reuse/NEW reuse均0；1653查询join均true",
+      "复算269.9240142目标、HIT6/快17/慢387、G P99430.36844及纯秩敏感性"
+    ],
+    "Go_runs": 0,
+    "HTTP_calls": 0,
+    "services_started": 0,
+    "native_loads": 0,
+    "product_changes": 0,
+    "config_changes": 0
+  },
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\actual_review.py",
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\actual-measurements.json",
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\actual-diagnosis.json"
+  ]
+}

@@ -1,0 +1,535 @@
+{
+  "schema": "c_cov05_o_window_review_v2",
+  "created_unix_ns": 1793528217893925800,
+  "reviewer": "delegated independent reviewer C (not the producing agent A, not the plan generator)",
+  "review_scope": "read-only offline verification of the O exact-window resource prediction for f1-l1-cov-05-r1-o; every number below was recomputed from the raw bound JSONs; no service start, no HTTP, no load, no plan generation, no native-capture decompression, no git, no private key read or use, no approval file created",
+  "approved": false,
+  "approved_note": "A runner-accepted review must bind an INSTALLED model at main/growth-budget-v2-f1-l1-cov-05-r1-o.json and an installed review at c/growth-budget-review-v2-f1-l1-cov-05-r1-o.json, and a C Ed25519 approval at c/controller-approval-v1-f1-l1-cov-05-r1-o.json. None of the three exists, and all three are outside this round's single-file write whitelist. Setting approved=true here would assert a binding that does not exist.",
+  "candidate_verdict": "PASS_CONDITIONAL_ON_INSTALL_AND_SIGNATURE",
+  "reviewed_files": {
+    "artifact": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/a-cov05-o-exact-window-v2.json",
+      "sha256": "fe4c9f6dcf4828117ae78e7a5345d2c3316eac0b15149f9698e34d6e79b2cd4c",
+      "bytes": 14585
+    },
+    "generator": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/a-cov05-o-exact-window-v2.py",
+      "sha256": "7ee6eda08ea348af71722f9e92af649d6761ee8cd39e3c2f07576b600ee0c7a6",
+      "bytes": 25956
+    },
+    "frozen_runner": {
+      "path": "workspace/ict-industry-education-innovation-develop/tests/l3-acceptance/extreme_load.py",
+      "sha256_recomputed_equals_controller_identity_new_sha256": true,
+      "controller_identity_new_sha256": "af26019e7d23905fb12decdc8c6d020b8dce33b1cf44cd39e777759b671e4f13"
+    }
+  },
+  "runner_contract": {
+    "GROWTH_COMPONENTS": [
+      "fixed_native",
+      "qdrant_storage",
+      "native_capture",
+      "gateway_logs",
+      "runtime_observer",
+      "source_ledger",
+      "decoded_audit",
+      "finish_reserve"
+    ],
+    "ALLOCATED_COMPONENTS": "GROWTH_COMPONENTS minus decoded_audit and finish_reserve (6 keys)",
+    "AUDIT_RESERVE_BYTES": 117440512,
+    "FINISH_RESERVE_BYTES": 67108864,
+    "model_schema": "finite_window_growth_v2",
+    "model_kind": "observed_growth_v2",
+    "protocol_binding": "model.protocol_sha256 == sha256(root/protocol.json)",
+    "scope_keys_exact": [
+      "window_name",
+      "window_sha256",
+      "arm",
+      "seconds",
+      "profile",
+      "cache_state",
+      "input_length",
+      "hit_condition"
+    ],
+    "scope_source": "window file name/arm/seconds/window sha plus the workload manifest profile, cache_state, real_input_length, hit_condition; compared as an exact dict",
+    "component_validation": "components is a dict whose key set equals GROWTH_COMPONENTS, every value an int >= 0; fixed_bytes, per_request_bytes, decoded_per_request_bytes are ints > 0; basis is a non-empty string",
+    "reserve_validation": "components['runtime_observer'] >= observer_cap(seconds) AND components['finish_reserve'] >= 64 MiB, evaluated with requests = 0 at load time",
+    "formula": "allocated = sum(6 allocated components); formula = fixed_bytes + requests*per_request_bytes + observer_cap; prediction = max(allocated, formula) + 112 MiB + components['finish_reserve']; decoded = max(requests*decoded_per_request_bytes, components['decoded_audit'])",
+    "requests_used_by_runner": "plan['business_chat_cap'] = formal + source + warmup",
+    "observer_cap_rule": "main/observer-budget.json caps_by_seconds[str(seconds)] (fallback cap_bytes); requires policy.protocol_id == protocol.finite.protocol_id, sha256(policy) == protocol.finite.observer_budget_sha256, c/observer-budget-review.json budget_sha256 == sha256(policy) and approved is True, 16 MiB <= cap <= 128 MiB",
+    "gate_rule": "resource-limited if prediction >= 768 MiB, or decoded >= source_limits.max_artifact_bytes, or max(aggregate logical, aggregate allocated) + prediction >= 24 GiB",
+    "per_window_model_path": "main/growth-budget-v2-<name>.json",
+    "per_window_review_path": "c/growth-budget-review-v2-<name>.json",
+    "review_validation": "review.schema == finite_window_growth_review_v2, approved is True, model_sha256 == sha256(model file), scope == the same exact scope dict, protocol_sha256 == sha256(protocol.json)",
+    "approval_path": "c/controller-approval-v1-<name>.json",
+    "approval_payload_keys_exact": [
+      "schema",
+      "key_id",
+      "controller_identity_sha256",
+      "historical_manifest_sha256",
+      "finite_admission_sha256",
+      "window_name",
+      "window_sha256",
+      "growth_model_sha256",
+      "growth_review_sha256",
+      "not_before_unix",
+      "expires_unix"
+    ],
+    "approval_message": "b'routecache-finite-controller-approval-v1\\x00' + json.dumps(payload, sort_keys=True, separators=(',',':'), ensure_ascii=False, allow_nan=False).encode('utf-8'), Ed25519-verified against C_ED25519_PUBLIC_KEY_HEX e6b8da23d3e719e5f06f2e6c7a00d71f427e6782dd9f2d52312573ccdeb07770 with key_id finite-controller-c-ed25519-v1; floats forbidden",
+    "artifact_growth_model_candidate_conforms": true,
+    "conformance_evidence": {
+      "component_key_set_equals_runner_set": true,
+      "component_values_are_non_negative_ints": true,
+      "protocol_sha256_recomputed": "60d35636eded652392e80adde9bcc58fa8eb65c0a04517bb8a387f42e66d148d",
+      "protocol_sha256_matches_file": true,
+      "scope_keys_exact_match": true,
+      "scope_values_recomputed_from_window_and_manifest": {
+        "window_name": "f1-l1-cov-05-r1-o",
+        "window_sha256": "e8c00dcced25932ab0b235af50678bcdace9d002744f1fb83ba96374d089160b",
+        "arm": "O",
+        "seconds": 60,
+        "profile": "steady",
+        "cache_state": "warm",
+        "input_length": "short",
+        "hit_condition": "all-miss"
+      },
+      "scope_values_match_artifact": true,
+      "runtime_observer_equals_observer_cap": true,
+      "finish_reserve_equals_64mib": true,
+      "fixed_per_request_decoded": [
+        100663296,
+        35000,
+        50000
+      ],
+      "fixed_per_request_decoded_equal_frozen_d_forecast": true
+    }
+  },
+  "input_binding": {
+    "method": "sha256 recomputed for every path bound in target.* and inputs.* (22 records); A's stated digest and byte count compared",
+    "records_checked": 22,
+    "digest_mismatches": 0,
+    "byte_mismatches": 0,
+    "missing_inputs": 0,
+    "result": "PASS"
+  },
+  "independent_recomputations": {
+    "store_rate": {
+      "cap03_formal_put_point_responses": 48,
+      "cap03_formal_seconds": 60,
+      "cap03_rate_per_s": 0.8,
+      "cap03_novel_denominator_formal": 720,
+      "l3low_formal_put_point_responses": 485,
+      "l3low_formal_seconds": 600,
+      "l3low_rate_per_s": 0.8083333333333333,
+      "l3low_novel_denominator_formal": 480,
+      "measured_max_rate_per_s": 0.8083333333333333,
+      "interpretation": "cap03 is the decisive throughput evidence: 720 pre-registered novel prompts at 24 RPS produced only 48 single-point PUTs in 60 s, so storing is queue/worker-drained at about 0.8/s, not request-path or novelty-bound. l3low's 485 PUTs over 600 s coincide with its 480 novel prompts (arrival-limited) and therefore do not by themselves prove a ceiling; the artifact's max() is harmless because the two rates are within 1 percent and cap03 is at the exact target 24 RPS.",
+      "artifact_values_match": true
+    },
+    "per_point_decoded_size": {
+      "vector_scroll_responses": 400,
+      "vector_points_sum": 113044,
+      "vector_points_max": 522,
+      "vector_decoded_bytes_sum": 790567997,
+      "vector_decoded_bytes_max": 3649868,
+      "vector_wire_bytes_sum": 328078203,
+      "vector_wire_bytes_max": 1509914,
+      "per_point_decoded_mean_bytes": 6993.4538498283855,
+      "per_point_decoded_max_response_bytes": 6992.08429118774,
+      "wire_to_decoded_ratio": 0.4149904932212934,
+      "metadata_responses": 400,
+      "metadata_points_sum": 113044,
+      "metadata_decoded_bytes_sum": 75315028,
+      "metadata_decoded_bytes_max": 347077,
+      "per_point_metadata_mean_bytes": 666.2452496373094,
+      "artifact_values_match": true,
+      "structural_note": "same frozen gateway template (C_semantic_enforce.json sha256 584ffc82..., bge-small-zh dense plus sparse, model test-model-a) is used by cap03 O, l3-low O and the cov-05 preview and D plan, so the measured per-point response encoding transfers to the same collection configuration"
+    },
+    "point_growth": {
+      "base_points": 68,
+      "base_points_derivation": "source 4 + warmup 64, i.e. every producer/preheat request is assumed to become one stored point before formal",
+      "base_points_cross_check": "largest cap03 formal scroll body 185364 B at 2902.2 wire bytes/point implies about 63.8 points at the end of formal, so 68 is a slight over-estimate (conservative)",
+      "prediction_multiple": 2,
+      "predicted_formal_stores": 97,
+      "predicted_points_at_formal_end": 165,
+      "drain_seconds": 30,
+      "drain_basis": "runner passes '-drain 30s' to the loadgen and ControlledClient(drain_seconds=30); 60 + 30 = 90 s of refreshes",
+      "predicted_points_at_shutdown": 214,
+      "refresh_rounds_formal_measured": 41,
+      "refresh_rounds_formal_measured_basis": "82 formal scroll responses / 2 scrolls per round",
+      "refresh_rounds_formal_plus_drain": 61,
+      "point_rounds_formal_plus_drain": 8601,
+      "artifact_values_match": true
+    },
+    "decoded_entity_gate": {
+      "limit_bytes": 8388608,
+      "max_vector_scroll_decoded_bytes": 1497624,
+      "max_vector_scroll_wire_bytes": 621500,
+      "max_metadata_scroll_decoded_bytes": 143601,
+      "max_entity_fraction_of_limit": 0.17853069305419922,
+      "limit_over_max_entity": 5.601277757300898,
+      "threshold_points_first_crossing": 1200,
+      "threshold_points_exact": 1199.3478730407044,
+      "bytes_at_1199_points": 8386176,
+      "bytes_at_1200_points": 8393169,
+      "threshold_sustained_rate_per_s": 12.577777777777778,
+      "measured_max_rate_multiple_needed": 15.560137457044673,
+      "multiple_beyond_the_model_own_2x_uplift": 7.780068728522337,
+      "full_population_1508_points_decoded_bytes": 10547153,
+      "full_population_exceeds_limit": true,
+      "total_scroll_decoded_bytes_formal_plus_drain": 60150697,
+      "total_scroll_wire_bytes_formal_plus_drain": 24961968,
+      "robustness_if_per_point_size_doubled": {
+        "per_point_bytes": 13986.9,
+        "threshold_points": 600,
+        "required_rate_per_s": 5.911111111111111,
+        "multiple_of_measured_max": 7.312714776632303
+      },
+      "artifact_values_match": true
+    },
+    "disk_prediction_runner_formula": {
+      "requests": 1508,
+      "components_bytes": {
+        "fixed_native": 16777216,
+        "qdrant_storage": 96000000,
+        "native_capture": 26000000,
+        "gateway_logs": 16000000,
+        "runtime_observer": 20971520,
+        "source_ledger": 8000000,
+        "decoded_audit": 75400000,
+        "finish_reserve": 67108864
+      },
+      "observer_cap_bytes": 20971520,
+      "allocated_component_sum": 183748736,
+      "formula_bytes": 174414816,
+      "prediction_bytes": 368298112,
+      "decoded_prediction_bytes": 75400000,
+      "audit_reserve_bytes": 117440512,
+      "finish_reserve_bytes": 67108864,
+      "early_stop_bytes": 805306368,
+      "hard_limit_bytes": 1073741824,
+      "headroom_to_early_bytes": 437008256,
+      "prediction_fraction_of_early": 0.4573391278584798,
+      "aggregate_check_bytes": {
+        "last_observed_aggregate_allocated": 1677385512,
+        "plus_prediction": 2045683624,
+        "aggregate_early_limit": 25769803776,
+        "passes": true
+      },
+      "artifact_values_match": true
+    },
+    "component_traceability": [
+      {
+        "component": "fixed_native",
+        "value": 16777216,
+        "measured_baseline": null,
+        "uplift": null,
+        "classification": "UNSUPPORTED_AS_MEASURED_BUT_CONSERVATIVE",
+        "note": "16 MiB flat service allowance; the script's cited 2.3 MB 'no_extension' anchor is Qdrant WAL/index files (open-1/open-2 1 MiB each plus LOG/OPTIONS/MANIFEST/IDENTITY/CURRENT), which qdrant_storage already excludes, so the citation is misattributed. Removing the component entirely changes the prediction to 358964192 (formula then dominates) and still passes."
+      },
+      {
+        "component": "qdrant_storage",
+        "value": 96000000,
+        "measured_baseline": 86047321,
+        "second_baseline": 86087457,
+        "uplift_factor": 1.1157,
+        "classification": "TRACEABLE_WITH_UNMODELLED_CONSERVATIVE_UPLIFT",
+        "note": "measured .dat+.mmap+.sst+.versions+.mappings+.info sums are 86047321 (cap03) and 86087457 (l3-low); the +9.95 MB has no measured mechanism (the two 32 MiB preallocations are fixed size and the variable index part grew only about 40 KB between the two windows), but the direction is conservative"
+      },
+      {
+        "component": "native_capture",
+        "value": 26000000,
+        "measured_baseline": 13946880,
+        "uplift_factor": 1.8642,
+        "stated_uplift": "2.01x query count",
+        "classification": "CENTRAL_ESTIMATE_NOT_CONSERVATIVE",
+        "note": "1.864x is below the stated 2.01x; an independent raw-byte reconstruction of the all-miss 60 s window (queries 724 to about 1508, scroll bodies scaling with about 214 points, capture gzip ratio 13946635/27975784 = 0.4985) lands near 25-30 MB, so 26 MB is a central estimate rather than an upper bound. Immaterial: the capture artifact cap is 536870912 and even a 2x capture leaves the disk prediction at about 394 MB against the 768 MiB early gate"
+      },
+      {
+        "component": "gateway_logs",
+        "value": 16000000,
+        "measured_baseline": 10805248,
+        "uplift_factor": 1.4808,
+        "classification": "TRACEABLE_CONSERVATIVE",
+        "note": "measured gateway-business.log plus .gz overlap in cap03; per-RPC scaling would be about 1.32x, per-request scaling 1.0x, so 1.48x is conservative; gateway-helper raw+gzip 8 KB excluded"
+      },
+      {
+        "component": "runtime_observer",
+        "value": 20971520,
+        "measured_baseline": 7110656,
+        "classification": "TRACEABLE_TO_FROZEN_CAP",
+        "note": "equals the currently frozen 60 s observer cap; the cap is validated by the runner's own observer rule and is C-reviewed. The cap03 run itself used the earlier 18874368 cap, so equality with today's cap is a policy value, not a measurement"
+      },
+      {
+        "component": "source_ledger",
+        "value": 8000000,
+        "measured_baseline": 4857856,
+        "second_baseline": 6180864,
+        "uplift_factor": 1.6468,
+        "classification": "TRACEABLE_CONSERVATIVE",
+        "note": "l3-low shows the ledger grows with run duration rather than with scroll payload (only 1.27x larger for a 10x scroll count), so 1.65x for a 2x query count is conservative"
+      },
+      {
+        "component": "decoded_audit",
+        "value": 75400000,
+        "measured_baseline_per_request": 30961.0,
+        "frozen_constant": 50000,
+        "classification": "TRACEABLE_TO_FROZEN_CONSTANT",
+        "note": "1508 x 50000 = 75400000 equals the frozen D forecast constant used by the admitted cap-03 and l3-low plans; same-shape measured value is 46689565 (30961 B/request), so 1.62x conservative. l3-low consumed 486735870 (473 KB/request) but over 600 s, which does not transfer to 60 s"
+      },
+      {
+        "component": "finish_reserve",
+        "value": 67108864,
+        "classification": "TRACEABLE_TO_FROZEN_RESERVE",
+        "note": "equals the runner's FINISH_RESERVE_BYTES and budget-plan per_batch_finish_reserve_bytes"
+      }
+    ],
+    "component_sum_sanity": {
+      "sum_of_six_allocated_components": 183748736,
+      "measured_cap03_final_batch_allocated_bytes": 121978760,
+      "ratio": 1.506399442001214,
+      "double_counting": "none inside the component sum (the six components map to disjoint file groups); the competing frozen forecast fixed_bytes=100663296 plus 35000/request is combined with max(), so no double count between components and formula",
+      "artifact_values_match": true
+    },
+    "l3low_performance_failure_arithmetic": {
+      "required_d_ttft_p99_ms_for_50pct": 385.6446,
+      "two_times_o_order_statistic_floor_ms": 385.6446,
+      "o_order_statistic_floor_ms": 192.8223,
+      "observed_d_ttft_max_ms": 334.6363,
+      "observed_d_ttft_p99_ms": 282.7978,
+      "margin_ms": -51.0083,
+      "ttft_threshold_ms": 141.3989,
+      "rank951_rows_above_threshold_allowed": 9,
+      "observed_rows_above_threshold": 674,
+      "of_which_novel": 480,
+      "of_which_rewrite_miss": 190,
+      "of_which_rewrite_hit": 4,
+      "source": "b-candidate2-mechanism-v2.json (unavoidable_o_p99_ms 192.8223, required_D_p99_for_50pct_ms 385.6446, D max 334.6363, count_form 674) and c-independent-review-v2.json (check 5 two_times_floor_ms 385.6446, d_max_minus_two_times_floor_ms -51.0083; check 4/correction C3 674 = 480 + 190 + 4, rank-951 permits at most 9)",
+      "result": "arithmetic verified; no native capture reopened"
+    }
+  },
+  "checks": [
+    {
+      "id": 1,
+      "name": "runner_contract_schema_scope_components_reserves",
+      "result": "PASS",
+      "evidence": "extreme_load.py GROWTH_COMPONENTS has exactly the 8 keys the candidate uses; schema finite_window_growth_v2, model_kind observed_growth_v2, protocol_sha256 60d35636... recomputed from protocol.json; the 8-key scope rederived from main/finite-windows/f1-l1-cov-05-r1-o.json plus main/finite-inputs/l1-cov-05/manifest.json equals the candidate scope exactly; values int and non-negative; runtime_observer 20971520 == observer cap and finish_reserve 67108864 == 64 MiB satisfy the reserve preconditions evaluated with requests=0"
+    },
+    {
+      "id": 2,
+      "name": "runner_contract_observer_cap_and_paths",
+      "result": "PASS",
+      "evidence": "caps_by_seconds['60'] = 20971520 within 16..128 MiB; policy protocol_id finite-ten-day-v1 equals protocol.finite.protocol_id; policy sha ed85b5e7... equals protocol.finite.observer_budget_sha256; c/observer-budget-review.json approved true with budget_sha256 equal to the policy sha. Model path main/growth-budget-v2-<name>.json and review path c/growth-budget-review-v2-<name>.json match the artifact's blockers; approval path c/controller-approval-v1-<name>.json matches"
+    },
+    {
+      "id": 3,
+      "name": "input_hash_binding",
+      "result": "PASS",
+      "evidence": "22 of 22 bound paths exist with the stated sha256 and byte count"
+    },
+    {
+      "id": 4,
+      "name": "measured_anchors_o24_same_shape",
+      "result": "PASS",
+      "evidence": "native-o24-distribution.json recomputed: formal PUT /points responses 48 (0.8/s at 60 s), formal scroll responses 82 with body max 185364, formal query requests 724, query request bytes sum 8367532 (max 11686, mean 11557.3646), query response mean 1269.0746, warmup PUT 40, source PUT 4; cap03 plan rps 24 / formal_seconds 60; inventory 06-final qdrant 86047321, capture gzip 13946880, gateway raw+gzip 10805248, ledger 4857856, source audit 46689565"
+    },
+    {
+      "id": 5,
+      "name": "measured_anchors_l3low_o600",
+      "result": "PASS",
+      "evidence": "native-o600-distribution.json: formal PUT responses 485 (485/600 = 0.80833/s), scroll responses 800, query requests 487; plan rps 8/5 and formal_seconds 600; inventory 10-final qdrant 86087457, capture 355381248, gateway raw+gzip 7319552, ledger 6180864, source audit 486735870"
+    },
+    {
+      "id": 6,
+      "name": "measured_anchors_decoded_scroll",
+      "result": "PASS",
+      "evidence": "ledger-scroll-v2.json phase_formal recomputed: vector 400 responses / 113044 points / max 522 / decoded sum 790567997 / decoded max 3649868 / wire sum 328078203 / wire max 1509914, per-point 6993.4538, per-point max-response 6992.0843, wire/decoded 0.41499; metadata 400 / 113044 / max 522 / decoded 75315028 / max 347077, per-point 666.2452; the file's own cross-check (800 responses, 335260007 body bytes) closes"
+    },
+    {
+      "id": 7,
+      "name": "qdrant_fixed_allocation_recompute",
+      "result": "PASS",
+      "evidence": ".dat+.mmap+.sst+.versions+.mappings+.info by_type sums are 86047321 (cap03 04 and 06, identical) and 86087457 (l3-low 08 and 10, identical). Label caveat: by_type sums are logical bytes; the true per-file allocated sums are 86119384 and 86200808 (about 71 KB higher), so the artifact's field name 'allocated' is imprecise but the value is conservative-low by under 0.1 percent and is subsumed by the 96000000 component"
+    },
+    {
+      "id": 8,
+      "name": "disk_prediction_runner_formula_exact",
+      "result": "PASS",
+      "evidence": "allocated 183748736, formula 174414816, prediction 183748736 + 117440512 + 67108864 = 368298112, decoded 75400000, headroom 437008256; every printed value reproduces the A artifact to the byte"
+    },
+    {
+      "id": 9,
+      "name": "component_traceability_and_uplift_justification",
+      "result": "PASS",
+      "evidence": "six of eight components trace to a measured same-shape or longer-window inventory, two trace to frozen limits (observer cap, finish reserve); no unstated global safety multiplier, no historical-max-only anchor (both O windows are used), no double counting (max() between components and formula). Flagged: fixed_native has no measured baseline and is conservative; qdrant uplift has no measured mechanism and is conservative; native_capture is a central estimate and could be optimistic by tens of MB. None of these changes pass/fail: the prediction is 45.7 percent of the early gate and stays below it even if native_capture doubles (about 394 MB) or if fixed_native is dropped (358964192)"
+    },
+    {
+      "id": 10,
+      "name": "eight_mib_entity_gate_prediction",
+      "result": "PASS",
+      "evidence": "max decoded entity recomputed as ceil(214 x 6993.45385) + 1024 = 1497624 (17.9 percent of 8388608, 5.60x headroom); wire 621500; metadata entity 143601. Binding requires 1200 points, i.e. 12.5778 stores/s sustained over 90 s, 15.56x the measured max 0.80833/s and 7.78x beyond the model's own 2x uplift; measured cap03 shows 720 novel prompts at 24 RPS yield only 48 stores, which is the evidence that makes this a conservative prediction rather than a guess. Robust to a doubling of the per-point size (threshold 600 points, 7.31x). Conditionally disclosed: if all 1508 requests were stored, the entity would be 10547153 bytes and would bind"
+    },
+    {
+      "id": 11,
+      "name": "thresholds_unchanged",
+      "result": "PASS",
+      "evidence": "8,388,608 is present identically in the cov-05 O preview capture_limits.max_body_bytes, in the already-executed cov-05 D plan capture_limits/source_limits, and in source_limits.max_body_bytes; early 805306368, hard 1073741824, audit 117440512, finish 67108864 match budget-plan.json and the runner constants; the artifact writes only its own file, so no policy, plan or threshold file was modified; gates.thresholds_lowered=false is accurate"
+    },
+    {
+      "id": 12,
+      "name": "execution_gate_state",
+      "result": "PASS",
+      "evidence": "c/controller-approval-v1-f1-l1-cov-05-r1-o.json absent (no controller-approval* file at all); main/growth-budget-v2-* and c/growth-budget-review-v2-* absent (no growth-budget* file at all); batches/f1-l1-cov-05-r1-o absent; main/controller-reservation-v1-f1-l1-cov-05-r1-o.json and main/controller-dispatch-v1.lock absent; main/execution-ledger.jsonl contains zero rows whose name is f1-l1-cov-05-r1-o (event kinds present: FREEZE_COMPLETE, FINITE_FREEZE_COMPLETE, CELL_PLANNED, CELL_ACTIVATED, CELL_CLOSED, FINITE_PAIR_CLOSED); c/finite-admission.json approved true with allowed_windows['f1-l1-cov-05-r1-o'] = e8c00dcc... matching the window file; execution manifest entry l1-cov-05-r1-o status planned_pending_individual_admission matches the window. Execution is impossible without a new C Ed25519 signature and without installing the model and review"
+    },
+    {
+      "id": 13,
+      "name": "b_index_performance_failure_structural_claim",
+      "result": "PASS",
+      "evidence": "2 x 192.8223 = 385.6446 > 334.6363 (margin -51.0083) and a rank-951 pass permits at most 9 rows above 141.3989 ms while O has 674 (480 novel + 190 rewrite MISS + 4 rewrite HIT); both numbers and the count decomposition reconcile with b-candidate2-mechanism-v2.json and c-independent-review-v2.json"
+    },
+    {
+      "id": 14,
+      "name": "artifact_non_claims_and_scope",
+      "result": "PASS",
+      "evidence": "executed=false, load_started=false, admission_granted=false; the generator's only write target is the recovery folder artifact; no service, HTTP, load, plan, ledger or policy write; the read-only claim is consistent with the observed untouched tree state"
+    }
+  ],
+  "defects": [
+    {
+      "id": "D1",
+      "severity": "minor",
+      "type": "label",
+      "where": "measured_anchors.*.qdrant_fixed_allocated_bytes",
+      "detail": "by_type sums are logical bytes; the per-file allocated sums are 86119384 (cap03) and 86200808 (l3-low). Under 0.1 percent and subsumed by the 96000000 component.",
+      "affects_verdict": false
+    },
+    {
+      "id": "D2",
+      "severity": "minor",
+      "type": "unsupported_component",
+      "where": "components_bytes.fixed_native and the generator comment",
+      "detail": "16 MiB has no measured baseline in the bound artifacts; the cited 2.3 MB 'no_extension' anchor is Qdrant WAL/index content (open-1/open-2 2 MiB, LOG/OPTIONS/MANIFEST/IDENTITY) that qdrant_storage already excludes, so the citation is misattributed. Conservation direction, and the prediction stays at 358964192 even if the component is removed.",
+      "affects_verdict": false
+    },
+    {
+      "id": "D3",
+      "severity": "minor",
+      "type": "unmodelled_uplift",
+      "where": "components_bytes.qdrant_storage 96000000",
+      "detail": "+11.6 percent over both measured inventories with no measured growth mechanism; the 32 MiB payload page and 32 MiB vector mmap are fixed preallocations and the index part moved only about 40 KB between a 60 s and a 600 s window. Conservative.",
+      "affects_verdict": false
+    },
+    {
+      "id": "D4",
+      "severity": "moderate_non_material",
+      "type": "optimism_risk",
+      "where": "components_bytes.native_capture 26000000",
+      "detail": "1.864x measured, below the artifact's own stated 2.01x uplift; an independent reconstruction of raw capture bytes for the all-miss window gives about 25-30 MB gzip, so this is a central estimate, not an upper bound. It cannot change the conclusion: the capture artifact cap is 536870912 and the disk gate keeps about 437 MB of headroom (about 394 MB prediction if capture doubles).",
+      "affects_verdict": false
+    },
+    {
+      "id": "D5",
+      "severity": "info",
+      "type": "argument_gap",
+      "where": "measured_anchors.store_rate",
+      "detail": "The artifact takes max(0.8, 0.80833) without noting that the l3-low rate is novelty/arrival-limited (480 novel prompts over 600 s yield 485 stores) and therefore is not a throughput measurement. The 0.8/s ceiling at 24 RPS is established by cap03 alone (720 novel candidates, 48 stores, queue capacity 1024, no overflow), and cap03 is the exact target rate, so the conclusion survives, but the artifact should cite that contrast explicitly.",
+      "affects_verdict": false
+    },
+    {
+      "id": "D6",
+      "severity": "info",
+      "type": "label",
+      "where": "point_growth_prediction.one_point_per_short_prompt",
+      "detail": "Better read as one point per stored prompt: cap03 stored 48 points for 720 novel prompts, and every PUT body is 12727 bytes or less, consistent with one 512-dim point (10734-10825 byte vector JSON) per request. The model itself does not assume 1:1 novelty-to-store.",
+      "affects_verdict": false
+    },
+    {
+      "id": "D7",
+      "severity": "info",
+      "type": "inferred_constant",
+      "where": "point_growth_prediction.refresh_every_ms 1500",
+      "detail": "The frozen template sets stage1.index_refresh_ms 3000; the effective round cadence is inferred from 82 scroll responses in 60 s (1.463 s) and 800 in 600 s (1.5 s). Using 61 rounds for 90 s instead of the measured-cadence 61.5 rounds understates total scroll exposure by about 1.6 percent; the per-entity gate does not depend on it.",
+      "affects_verdict": false
+    },
+    {
+      "id": "D8",
+      "severity": "info",
+      "type": "conservative_assumption",
+      "where": "point_growth_prediction.base_points 68",
+      "detail": "Assumes all 4 source plus 64 warmup requests become points before formal; cap03's own largest scroll implies about 63.8 points at the end of formal and cap03 recorded 40 warmup PUTs, so 68 is an over-estimate in the safe direction.",
+      "affects_verdict": false
+    },
+    {
+      "id": "D9",
+      "severity": "info",
+      "type": "wording",
+      "where": "growth_model_candidate.basis",
+      "detail": "'2.01x all-NEW query count' is the total ratio 1508/749 = 2.0134; the formal-only ratio is 1440/724 = 1.989. One-percent label imprecision.",
+      "affects_verdict": false
+    }
+  ],
+  "fatal_defects": [],
+  "limitations": [
+    "The entity result is an evidence-based conservative prediction, not a strict upper bound. It becomes false if the profile/store worker throughput jumps by more than about 15.6x, or by about 7.8x on top of the model's own 2x allowance.",
+    "Per-point decoded size is measured only on the l3-low O formal phase (same frozen gateway template and model, 512-dim bge-small dense plus sparse, up to 522 points per response). It transfers to an identically configured collection but not to a different vector or payload schema.",
+    "No native capture was decompressed. The decoded scroll figures come from the already-derived ledger-scroll-v2.json, whose own phase attribution assumes the runner and capture monotonic clocks are comparable; that assumption is inherited.",
+    "The preview is non-executable and is not a runtime config. The effective config identity used here is the preview's canonical sha, not an observed run.",
+    "The decoded source-audit volume (50000 B/request constant) is not a bound: l3-low consumed 473 KB per request over 600 s. For 60 s the same-shape measurement is 30961 B/request, and the 805306368 source cap leaves more than 10x headroom.",
+    "The observer cap for 60 s is 20971520 today, while the cap03 run itself used 18874368; the model follows the current C-reviewed policy, which is a policy value rather than a measurement of this window.",
+    "This file is a review of the A artifact. It is not the installed c/growth-budget-review-v2-f1-l1-cov-05-r1-o.json that the runner requires, and its own bytes cannot be substituted for that file, because the runner binds review.model_sha256 to the installed model and the approval binds both sha256 values.",
+    "Nothing was executed, so no measured growth exists for this window; the frozen policy still requires actual measured growth for any later calibration or larger group."
+  ],
+  "required_binding_steps": [
+    {
+      "step": 1,
+      "action": "install_model",
+      "path": "workspace/extreme-load-20261101-084255-7e42/main/growth-budget-v2-f1-l1-cov-05-r1-o.json",
+      "content": "exactly the growth_model_candidate object from the reviewed A artifact (schema finite_window_growth_v2, model_kind observed_growth_v2, protocol_sha256 60d35636eded652392e80adde9bcc58fa8eb65c0a04517bb8a387f42e66d148d, the 8-key scope as recomputed above, components_bytes with the 8 values above, fixed_bytes 100663296, per_request_bytes 35000, decoded_per_request_bytes 50000, non-empty basis). Do not copy the whole A document; it has schema a_cov05_o_exact_window_v2 and would fail model.get('schema')",
+      "outputs": "model sha256 M",
+      "outside_this_whitelist": true
+    },
+    {
+      "step": 2,
+      "action": "install_independent_review",
+      "path": "workspace/extreme-load-20261101-084255-7e42/c/growth-budget-review-v2-f1-l1-cov-05-r1-o.json",
+      "content": "schema finite_window_growth_review_v2, approved true, model_sha256 = M, scope equal to the same 8-key scope dict, protocol_sha256 = 60d35636eded652392e80adde9bcc58fa8eb65c0a04517bb8a387f42e66d148d. This must be a genuine C review of the installed bytes; this output file is not it",
+      "outputs": "review sha256 R",
+      "outside_this_whitelist": true
+    },
+    {
+      "step": 3,
+      "action": "C_ed25519_approval",
+      "path": "workspace/extreme-load-20261101-084255-7e42/c/controller-approval-v1-f1-l1-cov-05-r1-o.json",
+      "content": "payload with exactly {schema: finite_controller_approval_v1, key_id: finite-controller-c-ed25519-v1, controller_identity_sha256: 936a98771aca95615d627959509f30b222388cfc46733034cd761cf23cd5db20, historical_manifest_sha256: 053f498bc515f7364258129ed8dbbae9b723905c8a5c9f27cb757a05eecd05a8, finite_admission_sha256: 9a1cc270acb33e6f0f3f81e02519da82611f621c668487fa1c2a740caa1c9c44, window_name: f1-l1-cov-05-r1-o, window_sha256: e8c00dcced25932ab0b235af50678bcdace9d002744f1fb83ba96374d089160b, growth_model_sha256: M, growth_review_sha256: R, not_before_unix: <int>, expires_unix: <int>} with no float values; message = b'routecache-finite-controller-approval-v1\\x00' + json.dumps(payload, sort_keys=True, separators=(',',':'), ensure_ascii=False, allow_nan=False).encode('utf-8'); signature by the C private key matching public key e6b8da23d3e719e5f06f2e6c7a00d71f427e6782dd9f2d52312573ccdeb07770; file = {payload, signature_base64} with standard base64 (b64decode validate=True)",
+      "note": "The private key was not searched for, read or used by this review, and no approval file was created",
+      "outside_this_whitelist": true
+    },
+    {
+      "step": 4,
+      "action": "precondition_recheck_at_consume_time",
+      "content": "All currently true and must remain byte-identical: sha256(protocol.json) 60d35636...; sha256(source-manifest.json) 053f498b... with 426 sources and 0 drift; controller identity 936a9877... (changes/added sets and old/new digests all verified true now, so check_frozen passes); frozen-input-bindings.json 9/9 files match; c/protocol-review.json qualification_admitted true with protocol and bindings shas current; c/finite-admission.json 9a1cc270... approved true with allowed_windows containing the window sha, allowed_tiers [1,3], allowed_input_admissions [warm-short-steady]; main/finite-execution-manifest.json entry l1-cov-05-r1-o still planned_pending_individual_admission; batches/f1-l1-cov-05-r1-o, main/controller-reservation-v1-f1-l1-cov-05-r1-o.json and main/controller-dispatch-v1.lock absent; no main/execution-ledger.jsonl row with this name; ten-day timebox open (last new load 2026-11-10T21:59:26+08, deadline 2026-11-11T09:59:26+08, now 2026-11-01); load-time budget 1970 + 2410 + 70 = 4450 s of 86400 s"
+    },
+    {
+      "step": 5,
+      "action": "dispatch",
+      "content": "python tests/l3-acceptance/extreme_load.py --root workspace/extreme-load-20261101-084255-7e42 cell --name f1-l1-cov-05-r1-o --arm O --rps 24 --seconds 60 --scenario miss --stage screen --seed 2026110101 (tier 1 forces stage screen and 60 s; --stop-after must be omitted)",
+      "note": "Any later byte change to the model, the review or any signed input invalidates the signature because the runner re-hashes all of them immediately before consumption"
+    }
+  ],
+  "execution_gate": {
+    "a_controller_approval_exists": false,
+    "b_growth_model_exists": false,
+    "b_growth_review_exists": false,
+    "c_batch_dir_exists": false,
+    "d_execution_ledger_events_for_window": [],
+    "d_reservation_or_lock_exists": false,
+    "e_finite_admission_includes_window": true,
+    "e_finite_admission_sha256": "9a1cc270acb33e6f0f3f81e02519da82611f621c668487fa1c2a740caa1c9c44",
+    "executable_now": false,
+    "conclusion": "Execution is not possible. run_cell calls _signed_window_preflight first, which reads c/controller-approval-v1-f1-l1-cov-05-r1-o.json and therefore fails immediately; even with a signature, _window_growth would fail because neither the per-window model nor the per-window review exists. A new C Ed25519 signature plus the two installs are both required."
+  },
+  "verdict": {
+    "approved": false,
+    "candidate_verdict": "PASS_CONDITIONAL_ON_INSTALL_AND_SIGNATURE",
+    "statement": "The prediction is arithmetically exact under the frozen runner formula (368298112 bytes, 45.7 percent of the 768 MiB early gate, 437008256 bytes of headroom), every measured anchor reproduces from the raw inventories and derived distributions, the model candidate is schema and scope conformant with extreme_load.py, the 8 MiB per-decoded-entity gate is preserved at 8388608 and is not expected to bind (1497624 predicted, 1200 points or 15.56x the measured store rate required, 10547153 if the full 1508 requests were stored), and execution is correctly blocked. Defects D2, D3 and D4 concern component traceability and conservatism but cannot flip the pass. The model passed as a candidate only: it is not installed, the required C review of the installed bytes does not exist, and no Ed25519 approval binds the window, so approved is false."
+  }
+}

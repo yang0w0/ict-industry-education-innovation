@@ -1,0 +1,530 @@
+{
+  "plan": {
+    "collection": "opt_n11000_v4",
+    "expected_points": 33000,
+    "query_count": 64,
+    "query_file": "workspace/l3-retrieval-opt-20261111-01\\qdrant-30k\\attempt-20261111T155238918771Z\\queries.vectors.jsonl",
+    "query_file_sha256": "a95979435badf2cd952810796c8ef62f012e7257c28dfe3e1f9cf51df2100971",
+    "top_k": 20,
+    "exact": {
+      "requests": 64,
+      "concurrency": 1,
+      "params": {
+        "exact": true,
+        "quantization": {
+          "ignore": true
+        }
+      }
+    },
+    "auto": {
+      "requests": 64,
+      "concurrency": 64,
+      "params": {},
+      "hnsw_ef_wire_field": "OMITTED"
+    },
+    "recall_gate": 0.99,
+    "filter_mode": "eight exact scopes; no has_id; dense worst-case auxiliary",
+    "fresh_v4_files_read": false,
+    "answers_read": false,
+    "heldout_files_read": false,
+    "embedding_requests": 0,
+    "mutation_requests": 0,
+    "proxy_policy": "http.client direct; environment proxy ignored",
+    "performance_limitation": "single pass over 64 queries is a narrow correctness check, not stable throughput or latency selection",
+    "helper_sha256": "44f9c877fb671c0db7655cd50c64380ef12c27c90198ee7c456c17f2daf53489",
+    "script_sha256": "e2373c1ec5ea04b06cf601aee86eb4a02ff7c1343a54ebc82e326e6269851999"
+  },
+  "technical_recall_gate_pass": false,
+  "all_calls_success_scope_count_config_correct": true,
+  "mean_recall_at_20": 0.946875,
+  "worst_query_recall_at_20": 0.0,
+  "gold_intent_coverage": {
+    "exact": {
+      "queries": 64,
+      "gold_intent_covered": 60,
+      "uncovered_query_ids": [
+        "69ab17a0-61c1-5c86-94b1-33ea3d9c99d8",
+        "5c1ee097-ba71-508c-92a0-ca1b21f6cc5e",
+        "163c82f2-6053-5f02-8913-5607ef56962f",
+        "121abfb0-a705-5a7c-9103-1748778cab05"
+      ]
+    },
+    "auto": {
+      "queries": 64,
+      "gold_intent_covered": 57,
+      "uncovered_query_ids": [
+        "69ab17a0-61c1-5c86-94b1-33ea3d9c99d8",
+        "5c1ee097-ba71-508c-92a0-ca1b21f6cc5e",
+        "163c82f2-6053-5f02-8913-5607ef56962f",
+        "121abfb0-a705-5a7c-9103-1748778cab05",
+        "2d16f540-35ef-51cb-8302-972afac7f564",
+        "6dab57d2-eab6-5fc3-9e56-5f4d5daed419",
+        "a54ceea1-dc6f-50d7-b08d-5f253d3d2955"
+      ]
+    }
+  },
+  "oracle_matches_frozen_query_sha": true,
+  "exact": {
+    "plan": {
+      "mode": "read_only_exact_oracle",
+      "will_send_http": true,
+      "base_url": "http://127.0.0.1:28333",
+      "collection": "opt_n11000_v4",
+      "queries": 64,
+      "query_file_sha256": "a95979435badf2cd952810796c8ef62f012e7257c28dfe3e1f9cf51df2100971",
+      "top_k": 20,
+      "params": {
+        "exact": true,
+        "quantization": {
+          "ignore": true
+        }
+      },
+      "concurrency": 1,
+      "requests": 64,
+      "payload_projection": [
+        "entry_kind",
+        "tenant_scope",
+        "model_scope",
+        "revision_scope",
+        "knowledge_scope",
+        "constraint_scope",
+        "extra_scope",
+        "prompt_scope"
+      ],
+      "generation_or_semantic_replay_accuracy": "NOT_MEASURED_BY_NATIVE_VECTOR_BENCH"
+    },
+    "elapsed_s": 0.3758153,
+    "requests": 64,
+    "success": 64,
+    "errors": 0,
+    "success_rps": 170.29641954438787,
+    "client_rpc_ms": {
+      "count": 64,
+      "avg": 5.831521875,
+      "min": 4.7733,
+      "max": 25.9216,
+      "p50": 5.4865,
+      "p95": 6.3099,
+      "p99": 25.9216
+    },
+    "server_reported_ms": {
+      "count": 64,
+      "avg": 5.3802984375,
+      "min": 4.382099999999999,
+      "max": 24.0298,
+      "p50": 5.04,
+      "p95": 5.8728,
+      "p99": 24.0298
+    },
+    "recall_at_k": {
+      "count": 0,
+      "avg": null,
+      "min": null,
+      "max": null,
+      "p50": null,
+      "p95": null,
+      "p99": null
+    },
+    "fence_violations": 0,
+    "unexpected_hits_on_empty_oracle": 0,
+    "observed_peak_client_rpc_concurrency": 1,
+    "collection_points_initial_final": [
+      33000,
+      33000
+    ],
+    "collection_config_unchanged": true,
+    "collection_info_initial": {
+      "status": "green",
+      "optimizer_status": "ok",
+      "indexed_vectors_count": 28416,
+      "points_count": 33000,
+      "segments_count": 2,
+      "config": {
+        "params": {
+          "vectors": {
+            "size": 512,
+            "distance": "Cosine",
+            "on_disk": false
+          },
+          "shard_number": 1,
+          "replication_factor": 1,
+          "write_consistency_factor": 1,
+          "on_disk_payload": true
+        },
+        "hnsw_config": {
+          "m": 16,
+          "ef_construct": 100,
+          "full_scan_threshold": 10000,
+          "max_indexing_threads": 1,
+          "on_disk": false
+        },
+        "optimizer_config": {
+          "deleted_threshold": 0.2,
+          "vacuum_min_vector_number": 1000,
+          "default_segment_number": 1,
+          "max_segment_size": null,
+          "memmap_threshold": null,
+          "indexing_threshold": 10000,
+          "flush_interval_sec": 5,
+          "max_optimization_threads": 1
+        },
+        "wal_config": {
+          "wal_capacity_mb": 1,
+          "wal_segments_ahead": 0
+        },
+        "quantization_config": null,
+        "strict_mode_config": {
+          "enabled": false
+        }
+      },
+      "payload_schema": {
+        "knowledge_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "extra_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "model_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "tenant_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "constraint_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "revision_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "entry_kind": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "prompt_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        }
+      }
+    },
+    "collection_info_final": {
+      "status": "green",
+      "optimizer_status": "ok",
+      "indexed_vectors_count": 28416,
+      "points_count": 33000,
+      "segments_count": 2,
+      "config": {
+        "params": {
+          "vectors": {
+            "size": 512,
+            "distance": "Cosine",
+            "on_disk": false
+          },
+          "shard_number": 1,
+          "replication_factor": 1,
+          "write_consistency_factor": 1,
+          "on_disk_payload": true
+        },
+        "hnsw_config": {
+          "m": 16,
+          "ef_construct": 100,
+          "full_scan_threshold": 10000,
+          "max_indexing_threads": 1,
+          "on_disk": false
+        },
+        "optimizer_config": {
+          "deleted_threshold": 0.2,
+          "vacuum_min_vector_number": 1000,
+          "default_segment_number": 1,
+          "max_segment_size": null,
+          "memmap_threshold": null,
+          "indexing_threshold": 10000,
+          "flush_interval_sec": 5,
+          "max_optimization_threads": 1
+        },
+        "wal_config": {
+          "wal_capacity_mb": 1,
+          "wal_segments_ahead": 0
+        },
+        "quantization_config": null,
+        "strict_mode_config": {
+          "enabled": false
+        }
+      },
+      "payload_schema": {
+        "tenant_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "prompt_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "revision_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "extra_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "knowledge_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "constraint_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "entry_kind": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "model_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        }
+      }
+    },
+    "cold_warm_policy": "no hidden warmup; connection-start cost included; caller must prescribe identical external warmup",
+    "notes": [
+      "Only vector-search RPC timings; embedding, reranker, M8 admission/memo/has_id planning not measured.",
+      "Exact oracle IDs must come from the same frozen corpus; same point count does not prove equal vector content.",
+      "HNSW presence does not prove every filtered query traversed it; check Qdrant search telemetry/cardinality."
+    ]
+  },
+  "auto": {
+    "plan": {
+      "mode": "read_only_benchmark",
+      "will_send_http": true,
+      "base_url": "http://127.0.0.1:28333",
+      "collection": "opt_n11000_v4",
+      "queries": 64,
+      "query_file_sha256": "a95979435badf2cd952810796c8ef62f012e7257c28dfe3e1f9cf51df2100971",
+      "top_k": 20,
+      "params": {},
+      "concurrency": 64,
+      "requests": 64,
+      "payload_projection": [
+        "entry_kind",
+        "tenant_scope",
+        "model_scope",
+        "revision_scope",
+        "knowledge_scope",
+        "constraint_scope",
+        "extra_scope",
+        "prompt_scope"
+      ],
+      "generation_or_semantic_replay_accuracy": "NOT_MEASURED_BY_NATIVE_VECTOR_BENCH"
+    },
+    "elapsed_s": 0.0314934,
+    "requests": 64,
+    "success": 64,
+    "errors": 0,
+    "success_rps": 2032.1718201273918,
+    "client_rpc_ms": {
+      "count": 64,
+      "avg": 15.4870140625,
+      "min": 4.2902,
+      "max": 29.6083,
+      "p50": 15.8419,
+      "p95": 23.1837,
+      "p99": 29.6083
+    },
+    "server_reported_ms": {
+      "count": 64,
+      "avg": 1.885784375,
+      "min": 0.8569,
+      "max": 3.5739,
+      "p50": 1.8962,
+      "p95": 2.9639,
+      "p99": 3.5739
+    },
+    "recall_at_k": {
+      "count": 64,
+      "avg": 0.946875,
+      "min": 0.0,
+      "max": 1.0,
+      "p50": 1.0,
+      "p95": 1.0,
+      "p99": 1.0
+    },
+    "fence_violations": 0,
+    "unexpected_hits_on_empty_oracle": 0,
+    "observed_peak_client_rpc_concurrency": 64,
+    "collection_points_initial_final": [
+      33000,
+      33000
+    ],
+    "collection_config_unchanged": true,
+    "collection_info_initial": {
+      "status": "green",
+      "optimizer_status": "ok",
+      "indexed_vectors_count": 28416,
+      "points_count": 33000,
+      "segments_count": 2,
+      "config": {
+        "params": {
+          "vectors": {
+            "size": 512,
+            "distance": "Cosine",
+            "on_disk": false
+          },
+          "shard_number": 1,
+          "replication_factor": 1,
+          "write_consistency_factor": 1,
+          "on_disk_payload": true
+        },
+        "hnsw_config": {
+          "m": 16,
+          "ef_construct": 100,
+          "full_scan_threshold": 10000,
+          "max_indexing_threads": 1,
+          "on_disk": false
+        },
+        "optimizer_config": {
+          "deleted_threshold": 0.2,
+          "vacuum_min_vector_number": 1000,
+          "default_segment_number": 1,
+          "max_segment_size": null,
+          "memmap_threshold": null,
+          "indexing_threshold": 10000,
+          "flush_interval_sec": 5,
+          "max_optimization_threads": 1
+        },
+        "wal_config": {
+          "wal_capacity_mb": 1,
+          "wal_segments_ahead": 0
+        },
+        "quantization_config": null,
+        "strict_mode_config": {
+          "enabled": false
+        }
+      },
+      "payload_schema": {
+        "prompt_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "revision_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "extra_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "tenant_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "model_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "entry_kind": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "constraint_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "knowledge_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        }
+      }
+    },
+    "collection_info_final": {
+      "status": "green",
+      "optimizer_status": "ok",
+      "indexed_vectors_count": 28416,
+      "points_count": 33000,
+      "segments_count": 2,
+      "config": {
+        "params": {
+          "vectors": {
+            "size": 512,
+            "distance": "Cosine",
+            "on_disk": false
+          },
+          "shard_number": 1,
+          "replication_factor": 1,
+          "write_consistency_factor": 1,
+          "on_disk_payload": true
+        },
+        "hnsw_config": {
+          "m": 16,
+          "ef_construct": 100,
+          "full_scan_threshold": 10000,
+          "max_indexing_threads": 1,
+          "on_disk": false
+        },
+        "optimizer_config": {
+          "deleted_threshold": 0.2,
+          "vacuum_min_vector_number": 1000,
+          "default_segment_number": 1,
+          "max_segment_size": null,
+          "memmap_threshold": null,
+          "indexing_threshold": 10000,
+          "flush_interval_sec": 5,
+          "max_optimization_threads": 1
+        },
+        "wal_config": {
+          "wal_capacity_mb": 1,
+          "wal_segments_ahead": 0
+        },
+        "quantization_config": null,
+        "strict_mode_config": {
+          "enabled": false
+        }
+      },
+      "payload_schema": {
+        "prompt_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "extra_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "constraint_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "tenant_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "revision_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "entry_kind": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "knowledge_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        },
+        "model_scope": {
+          "data_type": "keyword",
+          "points": 33000
+        }
+      }
+    },
+    "cold_warm_policy": "no hidden warmup; connection-start cost included; caller must prescribe identical external warmup",
+    "notes": [
+      "Only vector-search RPC timings; embedding, reranker, M8 admission/memo/has_id planning not measured.",
+      "Exact oracle IDs must come from the same frozen corpus; same point count does not prove equal vector content.",
+      "HNSW presence does not prove every filtered query traversed it; check Qdrant search telemetry/cardinality."
+    ]
+  }
+}

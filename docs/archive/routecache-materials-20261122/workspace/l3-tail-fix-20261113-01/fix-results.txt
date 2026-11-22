@@ -1,0 +1,23 @@
+L3 tail / background lifecycle fix — 2026-11-13
+
+Implemented: overlap-enabled staged requests start the one upstream call in parallel while preserving complete cache arbitration; shared bounded background defer; cancellable complete index publication and unchanged-source derivation reuse.
+Correctness follow-ups: metadata RPC captures Reset epoch before Load; live-fanout cancellation remains subscriber-owned; CPU build follows the owned work context while the original network timeout remains unchanged.
+No change to threshold0.7, margin0.06, seven fences, final TTL/version/Reset/cancel checks, the frozen full profile, dataset or 8s shutdown budget.
+
+Validation: full Go tests/build/vet/structure plus cache/API race PASS; both module independent reviews PASS. Source files=803, existing changed=9, new=2.
+C32/60s x4, ABBA two rounds: 5252 requests; main HTTP/wrong reuse/NEW reuse=0/0/0. All 24 arm processes exit0 without force; five native dependencies closed with allowed normal codes.
+G1/G2 stores=1080/1082; queue/active at shutdown=0/0, worker joined, forced_cancel=false, dropped_profiles=0.
+Correct L3 hits=1150/3312 all requests (34.72%); 1150/1655 REPEAT (69.49%).
+
+Pooled native comparisons (positive improvement is better):
+TTFT P50 ms: 209.871100 -> 199.843700; improvement=4.7779%
+TTFT P95 ms: 428.180740 -> 401.042860; improvement=6.3379%
+TTFT P99 ms: 430.099912 -> 420.157032; improvement=2.3118%
+AIPerf TPOT/ITL mean ms (replay=0): 13.442224 -> 7.526355; improvement=44.0096%
+RPS: 15.617232 -> 26.689828; improvement=70.8999%
+
+Important limits: pooled P99 improvement is only 2.31%, round1=-3.02% and round2=+3.38%; the 40% competition target has not been achieved.
+Optional vector warm-up: G1/G2 errors=12/12, ready=false. These were not hidden or repaired by disabling the feature.
+See the benchmark REPORT.md for both per-round native values and separately labelled full-request / origin-only Mock work-unit TPOT.
+Original failed candidates, rejected checks01, earlier runs and immutable source bank remain retained. No real-model or sustained-performance claim.
+Post-test workspace drift: three configuration files changed after measurement. They were not overwritten or retested. Exact tested source (803 files) is archived with every SHA verified in tested-source-49bb5caf.zip; published Git blobs restored only the archive bytes for the three known files.

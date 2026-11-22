@@ -1,0 +1,19 @@
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -463,7 +463,7 @@
+ | `rate` | `每秒` / `每分钟` / `每小时` | `秒` / `分` / `时` |
+ | `polarity` | ~~`只` / `少量` 对 `全部` / `任何`~~ → 见 `quantifier` | — |
+ | `quantifier` | `只` / `少量` / `首块` 对 `全部` / `完整` / `任何` / `一次` / `一大批` | 强度值集合，`only\|some` / `all` / `complete` / `once` / `many` |
+-| `cache_layer` | `L1` / `L2` / `第二级` / `第二层` / `进程内` / `跨副本` | `第X级` 与 `第X层`（一至四）统一为 `l1`–`l4`；序数不另产数量槽位 |
++| `cache_layer` | `L1` / `L2` / `第二级` / `进程内` / `跨副本` | 小写，`l1` |
+ | `layer_order` | `先 L1 再 L2` | 出现顺序，`l1>l2` |
+ | `version` | `v2` / `version 2` / `2.1.4` / `1.27` | 去尾零并加 `v`，`v2` / `v2.1.4` |
+ | `date` | `2025-01-01` / `2025年1月1日` | `2025-01-01` |
+@@ -854,8 +854,6 @@
+ `stack_close.gateway_log_gzip` 记录 original/encoded 两组 bytes/SHA、独立 decoded bytes/SHA/CRC、原 writer 与父 actor 身份、写句柄关闭/文件稳定/明文删除证明、aggregate cap 与 CPU/wall。成功 `gateway_access_logs` 指向 `.log.gz`；source audit 必须按完整解码的原字节读取并核 SHA，不能过滤未知行、诊断、向量或失败。它不是性能优化或放宽来源规则。
+
+ ## 变更记录
+-
+-2026-10-31（pd31 中文缓存层序数）：`第X层`（一至四）与既有 `第X级` / `L1`–`L4` 使用相同 `cache_layer` 取值，并复用层级跨度排除中文数量误提取。修复「第二层共享缓存」漏识别而允许复用进程内缓存答案的问题；保留缓存层的方向性缺失口径、层顺序与非序数审批等级。新增四层别名、不同层拒绝、未知层方向、审批等级及实际 Lookup 决策回归。阈值、margin、TTL、容量、输入与 Mock 曲线不变；未增加一般 TTL/容量属性判定。原失败组不由此追认，验证以新的独立窗口为准。
+
+ 2026-10-31（M16 已关闭日志表示）：新增默认关闭的 post-stop gzip 表示与完整 decoded SHA 验证；仅处理新组原 writer 已退出的日志，缓存/来源判定和测量期接收不变。实际验证以独立 window55 回执为准，本文不预称通过。

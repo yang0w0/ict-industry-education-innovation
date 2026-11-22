@@ -1,0 +1,1775 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 24cdc48..0e7480f 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,12 @@
+ # Changelog
+
++## [Unreleased] — 2026-11-15 L3 latency isolation
++
++- M11 将客户端 TTFT 与实际回源首内容反馈分开，重试归属最终真实派发节点；并行查询遮挡首内容、非流式和取消不补造后端延迟样本。
++- M7 显式识别回源派发口径，避免在服务曲线中重复扣除网关等待；旧调用方兼容。
++- M8 总预算覆盖生命周期发布等锁，后续查询继承剩余预算；不改变默认或复用安全门槛。该生命周期分支未在本轮主压测中开启。
++- 新增显式选择的 staged/overlap/100ms 预算配置样例；100ms 是实验候选，性能与真实模型结论按独立证据报告。
++
+ ## [Unreleased] — 2026-11-14 engineering source sync
+
+ - 同步封存联合候选的流式缓存守卫、L3 生命周期与正常停止排空、请求级检索及容量诊断、Mock SSE 修复，以及对应测试和接口契约。
+diff --git a/cmd/gateway/main.go b/cmd/gateway/main.go
+index 86202d2..44c4577 100644
+--- a/cmd/gateway/main.go
++++ b/cmd/gateway/main.go
+@@ -424,6 +424,8 @@ func run() error {
+ 				Tuning:      l3TuningOpts,
+
+ 				SuppressAmbiguousWriteback:   l3.SuppressAmbiguousWriteback,
++				CoalesceProfiles:             l3.CoalesceProfiles,
++				CanonicalRerankOrder:         l3.CanonicalRerankOrder,
+ 				GracefulProfileSearchRefresh: l3.GracefulProfileSearchRefresh,
+ 				GracefulIndexSearchRefresh:   l3.GracefulIndexSearchRefresh,
+ 				DisableVectorSnapshotWarm:    l3.DisableVectorSnapshotWarm,
+diff --git a/docs/interfaces/api.md b/docs/interfaces/api.md
+index cc875f0..7757594 100644
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -27,7 +27,7 @@
+
+ | 路径 | 允许读写 |
+ | --- | --- |
+-| `internal/api/ingress_timing.go`、`internal/api/scalar_observation.go`、`internal/api/server.go`、`request_execution.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go`、`response_commit.go` | ✅ 本模块 |
++| `internal/api/ingress_timing.go`、`internal/api/scalar_observation.go`、`internal/api/upstream_timing.go`、`internal/api/server.go`、`request_execution.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go`、`response_commit.go` | ✅ 本模块 |
+ | `internal/api/*_test.go` | ✅ 本模块 |
+ | `internal/api/ordinary_stream.go` | ✅ 隔离 ordinary-lifecycle 候选的唯一读取 pump、真实 cleanup/join/归还屏障及 request-local fixture 观察缝 |
+ | `internal/backend/`、`internal/cache/`、`internal/registry/`、`internal/routing/`、`internal/prefix/`、`internal/ratelimit/`、`internal/metrics/`、`internal/accesslog/`、`internal/estimate/` | ❌ 只通过各自接口文档描述的接口调用，**不修改** |
+@@ -37,6 +37,16 @@
+
+ ## 对外接口
+
++2026-11-15 重试工作归属收口：失败尝试沿原顺序同步关闭实际响应、结算该实例的在途与失败，再用该次 `endpointID` / `Decision.OutputClass` 调用 M7 `FinishWork`；必须在重新 `PickExcluding` 和替换实例身份之前完成。下一次选点不读取已结束尝试的 Token 工作量，容量释放事件也不借用重试目标身份。凭据清空后，终态与兜底不得再次发布该次工作释放。重试仍最多一次，缓存裁决、普通未决查询的重叠派发、HTTP 契约及远端结束 UNKNOWN 边界保持。
++
++旧响应 Close 期间的客户端取消，在 Close 与真实归账完成后、重选前重新检查，按既有 499 收口，不创建第二次 Do。重选失败直接按既有 M7 错误映射返回 502（无可用实例）或 503 + `Retry-After`（容量满），不再使用已关闭响应或重复结算旧尝试。只有成功获得重试目标才增加重试尝试计数；该计数仍不替代实际 adapter callback 的 Do 观测。
++
++`retries` / `retry_final_backend` 在真实重试 adapter callback 进入时记录，保留循环内取消/错误直接返回的实际重试身份；只有重选而未进入 callback 时不创建这两个真实重试字段。`retried_to` 继续表示重选目标，三者不混用。
++
++2026-11-15 后端首字反馈与客户端时钟分离：客户端 `ttft_ms`、`ttft_ns`、`first_visible_ttft_*` 与 TTFT 指标保持原有端到端口径。每次真正进入 adapter callback 时记录 `upstream_attempt_dispatch_elapsed_ns`（相对 handler 入口的单调纳秒），并将 `backend_id` 更新为该次实际派发实例；重试覆盖锚点与实际实例，之前失败尝试不混入最终后端样本。仅完整的首个可见内容事件产生 `upstream_first_visible_ttft_ns` / `upstream_first_visible_ttft_ms`，定义为该事件与当前真实派发的差；role、空 delta、usage 和 DONE 都不能创建样本。该差用于 M4 `OnRequestEnd` 的延迟样本、成功完整流的 M7 TTFT 预测残差和 `ServiceObservation.TTFTMS`；后者设置 `TTFTFromUpstreamDispatch=true`，`QueueWaitMS` 继续独立报告网关排队，遵循 M7 新契约避免重复扣减。纯 prefill 仍只消费后端有效阶段实测，不从首字总时长推导。
++
++非流式完整响应不证明首字时间，写 `upstream_ttft_unobserved_reason=nonstream_response`，不再把完整耗时作为后端首字训练。显式 staged overlap 在上游响应返回后仍有未决查询时，M11 尚未读取正文，不能确定后端何时已有首字：写 `upstream_ttft_unobserved_reason=semantic_lookup_after_headers` 并跳过后端首字训练，不从等待时长估算修正值；原客户端计时与 lookup 优先级不变，仍须使用既有查询/同步预算限制等待。这些未知场景不创建 `upstream_first_visible_ttft_*`，传给 M4 的 0 只表示不采样，健康与并发记账照常。HIT、失败、客户端取消和不完整流不创建预测残差；普通流客户端写失败或取消通过 `OnRequestEndCanceled` 释放在途，不写后端延迟或 prefill 样本。真正完成的 live-fanout producer 保留其独立生命周期。没有新配置、默认值、安全阈值、HTTP 枚举或 M2 指标名/标签变更。
++
+ 联合离线候选（2026-11-14）：以封存891为共同基线，合入893的M8诊断、892的普通SSE生命周期与C07容量/采集观察。server.go逐处保留两侧改动，不以任一整文件覆盖另一侧。普通源stream独占pump；replay/subscriber不冒充真实Do，容量entry只在真实adapter callback提交，WroteRequest不增加Do计数。默认capacity/QueryMemo关闭；phases与完整日志边界保持C07契约。旧组件/P06资格不转移；联合源码/CFG须绑定新binary，当前NOT_BUILT且Go/build/gofmt/HTTP/native均NOT_RUN。
+
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
+@@ -1255,6 +1265,10 @@ tpot_crosscheck_consistent=true
+
+ ## 变更记录
+
++2026-11-15：修正重试工作释放晚于实例身份替换的归属错误，改为旧响应真实 Close 后、重选前按旧身份释放；补齐 Close 期间客户端取消与重选失败的直接终态，防止额外 Do、已清空响应解引用或旧实例重复归账。新增 a→b、三节点 a→c 的成功、取消、传输错误和不完整流对点覆盖，以及已完成 HIT 不派发、未决查询不增加派发等待的边界测试。无新配置或默认变更，尚待统一执行测试。
++
++- 2026-11-15：将后端 EWMA/预测残差与客户端端到端 TTFT 分离，真实 callback 记录最终 attempt 锚点与实例；服务曲线采用 M7 `TTFTFromUpstreamDispatch` 契约。非流式与查询优先等待后的未读正文首字保持未知，取消不喂延迟；增加串行 L3、重试、元数据帧、写取消、非流式与同步预算 overlap 回归。
++
+ 2026-11-14 D01：同步 phases OR capacity 启用条件、独立 entry/trace 生命周期、WroteRequest/两类 elapsed/分母/有效位和成本归因边界；仅文档收口，API runtime 待新定向票。
+
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+diff --git a/docs/interfaces/cache.md b/docs/interfaces/cache.md
+index 40d7548..2014a67 100644
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -49,6 +49,18 @@ embedding、reranker、Qdrant 共享 HTTP 客户端均禁止自动重定向，3x
+
+ ## 对外接口
+
++### 4030 对点实验与计算复用观测（2026-11-15）
++
++`SemanticOptions.CoalesceProfiles bool` 对应 `cache.l3.coalesce_profiles`，`CanonicalRerankOrder bool` 对应 `cache.l3.canonical_rerank_order`；均默认 false，由 M12 原样映射，独立启用/测试。前者只与最近一个实际成功入队且仍在排队的任务合并，完整请求 SHA-256、答案字节、ContentType 与 Reset 代须完全相同；任何其他成功入队结束旧合并资格，保留跨改写共享存储身份时的 A/B/A 顺序，内容、版本或上下文变化不得合并；出队立即解除，失败后重试不被已出队工作抑制。仍沿原容量、单 worker、前台优先、Reset 与停机所有权。`coalesced_profiles` 单独计数，随原 profile 统计 Reset，不冒充 dropped 或真实 stores；诊断标为 accepted:false/coalesced:true，未观测持久化/可见时间仍为空。后者必须先对实际 HTTP 文档及其七围栏稳定排序，再建立精确模型输入 memo/flight，并逆映射分数；保留重复文档与全部竞争项，文本、数字、单位、否定及阈值不改。不能只规范 memo key 后复用不同有序输入。
++
++`SemanticStats.ComputationMemo`/JSON `computation_memo` 含 `embedding`、`profile_embedding`、`rerank`，分别导出累计 `hits/misses/joins/stores/ttl_evictions/capacity_evictions/reset_invalidations/last_waiter_cancels` 与当前 `entries/flights/waiters`。misses 为启用计算复用后的未命中 probe（含 join），joins 是其中共享已有任务的次数；驱逐按发生原因计数。旧前台到画像的独立 FIFO 向量 memo 计入 profile_embedding，其既有容量/Reset 失效语义保持，原实现无 TTL，不与 completed embedding 的分母及驻留量混合。计数跨 Reset 累计，驻留量按当前状态；last_waiter_cancels 仅证明最后等待者离开时发出本地取消，不证明远端物理停止，不等同答案缓存命中或节省的生成量。不记录正文、ID、URL，不新增 M2 指标。后台可复用已有、未过期且完整身份相同的 completed embedding；不在已持有依赖槽位时等待另一个 flight。
++
++`flights/waiters` 是当前可共享任务及其已登记 waiter，不是远端物理执行数，已取消后待远端关闭的请求可能已移出共享表。`margin_audit` 仅在既有 Diagnostic 非空且实际 low_margin 时记录 top2 的七围栏、任务事实摘要、原答案/规范答案摘要、分数及首个真实不同答案的 rank；独立业务答案真值始终标未观测。审计不增网络调用、不改排序/命中。严格识别的完整 chat.completion 答案身份进一步忽略 JSON 对象成员排列差异；数组次序、数字/字符串原 token、所有字段及真实答案冲突保留，重复键/未知封套/无效对象键仍回退原字节比较。
++
++### 同步查询总预算
++
++`SemanticOptions.SyncBudget > 0` 从 L3 生命周期决策入口开始计时，包含可选 publication read-gate 等待及后续本地规划、准入、embedding、向量检索和 rerank；进入实际查询不得重新获得一份总预算。既有父 deadline、`QueryBudget` 与同步总预算取较早截止，`SyncBudget=0` 保留原行为。等锁超时仍保留 `lifecycle_mutation` / read-wait-canceled 口径，不伪报依赖故障。子查询取消不取消请求父 context；共享依赖仍由存活 waiter/worker 的原所有权管理。
++
+ ### 请求级不透明候选诊断 v13（默认关闭，2026-11-14）
+
+ 复用 `SemanticInput.Diagnostic` / `SemanticTrace`，不新增配置或网络请求。M11 既有 loopback 与测试命名空间门、默认环境开关关闭保持不变；未提供 Diagnostic 时不创建导出对象。`l3_diagnostic.stages` 新事件含 `diagnostic_version=2`，普通与 reuse_enforce 分支独立记录。
+@@ -151,7 +163,7 @@ v4 Qdrant payload 增加可选 JSON boolean `closed_context_free`：true 只表
+
+ `SemanticVectorStoreOptions.HNSWEF int` 对应 `cache.l3.vector_store.hnsw_ef`：0 省略 Qdrant 查询 `params`，保留原生默认和原请求字节；正数经 `params.hnsw_ef` 传入全部普通/收窄原生查询，并进入检索共享身份；负数或非 Qdrant 的正数配置拒绝。它仅调节近似检索搜索广度，不改变候选数、过滤器、判分或安全阈值。collection 的 HNSW 建库参数不由该字段配置。
+
+-2026-11-11 答案身份修正：`semanticMargin` 仍在原有完整重排候选批次内比较最佳项与首个不同答案的融合分差。原始 `Entry.Value` 相同先走原快路；只有严格识别的完整 `chat.completion` JSON 可忽略顶层 `id`、`created`、`usage` 后比较，其余字段（含 `model`、`system_fingerprint`、全部 choice/message/tool/refusal/finish/结构化内容）保留。顶层未知字段、重复 JSON 键、非法或非约定形态回退原字节；数字不经过 float64。实际回放正文、profile ID、候选批次、槽位/目标/七围栏和双分数阈值、margin 阈值不变。M11 传入原始完整 JSON；SSE 由 M11 重建成完整 JSON 再交 M8，详见 M11 缓存值契约。验证须包含真实 SSE 重建夹具，以及内容、数值、工具、拒绝、finish 和未知格式的反例；仅能消除可证的传输元数据差异，不能把相近含义当成相同答案。
++2026-11-11 答案身份修正（2026-11-15 补齐对象成员排列等价）：`semanticMargin` 仍在原有完整重排候选批次内比较最佳项与首个不同答案的融合分差。原始 `Entry.Value` 相同先走原快路；只有严格识别的完整 `chat.completion` JSON 可忽略顶层 `id`、`created`、`usage` 后比较，其余字段（含 `model`、`system_fingerprint`、全部 choice/message/tool/refusal/finish/结构化内容）保留。JSON 对象成员顺序规范化，数组次序和 primitive token 保留；顶层未知字段、重复 JSON 键、非法或非约定形态回退原字节；数字不经过 float64。实际回放正文、profile ID、候选批次、槽位/目标/七围栏和双分数阈值、margin 阈值不变。M11 传入原始完整 JSON；SSE 由 M11 重建成完整 JSON 再交 M8，详见 M11 缓存值契约。验证须包含真实 SSE 重建夹具，以及内容、数值、工具、拒绝、finish 和未知格式的反例；仅能消除可证的传输元数据差异，不能把相近含义当成相同答案。
+
+ 2026-11-11：`SemanticServiceOptions.MaxResponseBytes`（embedding/reranker）和 `SemanticVectorStoreOptions.MaxResponseBytes` 为单个依赖响应字节上限；0 为 `DefaultSemanticResponseMaxBytes = 64 << 20`，负数与 `MaxInt64` 非法。各依赖拒绝自动跳转，错误文本脱敏且保留错误链。内存 `Get` 返回元数据快照，正文只读共享；`ExtractParams` 错误类型返回错误，调用方须绕过缓存。细节及持久化缓存升级要求见文首审查记录。
+
+@@ -1055,6 +1067,10 @@ L3 调试 stage 字段 speculation_started 记录在第二阶段发起的预测
+
+ ## 变更记录
+
++2026-11-15 4030 候选：补齐严格完整答案的对象成员排列等价，新增 opt-in low_margin 脱敏证据；后台画像复用完整身份相同且未过期的 completed embedding，增加计算 memo 命中/合并/驱逐/失效/最后等待者取消及驻留标量。默认关闭的 CoalesceProfiles 只合并完全相同的排队任务；CanonicalRerankOrder 对实际 HTTP 文档排序后精确复用并逆映射分数。保留重复文档、真实竞争答案、.92/.08 实验门槛、完整请求、TTL/版本/Reset/取消及单 worker 边界。对点回归与现有正确性/停机回归须由本轮统一执行；尚不声明命中率、CPU、数据新鲜度或 40/30 性能目标达标。
++
++2026-11-15：修复可选生命周期 publication 等锁只受 QueryBudget 限制、绕过较短 SyncBudget 的缺口；总预算前移且继承到后续实际查询。新增等锁、准入、慢依赖取消、预算不重置及本地提前 MISS 回归；默认配置与安全门槛不变。该生命周期选项未在本轮 C32 全开压测中启用，本修复不构成该慢尾的提速归因。
++
+ 2026-11-13 完整回放候选：Join/JoinLive 新增可选 KeyInput 请求绑定；封闭旧存储、并发回填、本地完成态及远端轮询的守卫/版本绕行。兼容旧合法条目与关闭守卫的旧调用；新增 M8/M11 定向回归。候选静态准备不等于已编译或运行验收。
+
+ 2026-11-13：修复有界周期在跌破 H 后提前终止、未到 L 的清理状态缺口；新增跨周期/到 L 后不抖动/保护期/Reset 回归和同构仿真。答案守卫补充独立整数输出格式检查，数值事实证明仍仅限原范围。
+diff --git a/docs/interfaces/config.md b/docs/interfaces/config.md
+index 9699598..25c20fb 100644
+--- a/docs/interfaces/config.md
++++ b/docs/interfaces/config.md
+@@ -22,6 +22,33 @@
+
+ ## 对外接口
+
++### L3 成本控制实验开关（2026-11-15）
++
++`cache.l3.coalesce_profiles` 与 `cache.l3.canonical_rerank_order` 均为 bool，
++缺省/显式 false 保持原行为，彼此独立，不隐式启用缓存或 L3，也不修改
++0.92/0.08 等评分约束。M12 分别映射到 M8 `SemanticOptions.CoalesceProfiles`
++与 `CanonicalRerankOrder`；M0 不执行运行时合并或排序。
++
++前者只合并仍在队列中的完整请求身份、原答案字节、ContentType 和 Reset 代
++完全相同的任务；变化内容/版本仍独立处理。后者先规范真实发往重排服务的完整
++候选文档顺序，再按同一输入 memo 并将分数逆映射到原候选；不得仅排序缓存键。
++候选内部顺序、数值、单位、否定和隔离约束不删除。样例默认关闭，对点胜出后才
++显式组合启用；开启不代表已获性能或正确性资格。
++
++### L3 首字延迟实验配置（2026-11-15）
++
++`config/config.l3-latency.example.yaml` 组合已有 `execution_core: staged`、
++`overlap_upstream: true` 和 `sync_budget_ms: 100`，将 L3 模型查询准入并发设为 16，保留
++0.92/0.08 安全门槛。100ms 是显式实验候选，不是默认或最优值。
++不新增配置字段、不改变缺省行为；预算覆盖整次查询，超时仅取消语义查询，
++不得取消父请求或伪称已释放远端计算。并行回源仍可能产生实际后端工作。
++依赖 endpoint/model/collection 通过现有环境变量提供；该样例不安装或启动依赖。
++
++2026-11-15 追加：该样例将 `max_concurrent_queries` 与
++`vector_store.search_concurrency` 均显式设为 16，分别限制 L3 模型准入和独立
++Qdrant 检索池。外置重排服务另配 16 槽；该样例不启动或调整外置模型进程。
++历史压测配置不覆盖，16 并发尚无性能或命中率结论。
++
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
+
+ 该开关仅在注册中心构造时采纳，热加载不在线切换；改变后需重启。OFF 保持原 R0 业务语义，并非声称结构增大及空操作检查带来零开销。
+@@ -721,6 +748,8 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
+
+ ## 变更记录
+
++2026-11-15：新增显式选择的 L3 首字延迟实验样例，复用 staged/overlap/sync_budget 配置；保留全局默认、查询并发与安全门槛，100ms 尚非已证明最优值。
++
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+
+
+diff --git a/docs/interfaces/gateway.md b/docs/interfaces/gateway.md
+index 41d074f..1c3c48f 100644
+--- a/docs/interfaces/gateway.md
++++ b/docs/interfaces/gateway.md
+@@ -1,5 +1,10 @@
+ # 接口文档 · M12 进程装配
+
++2026-11-15 成本开关装配：M12 将 M0 `cache.l3.coalesce_profiles` 与
++`cache.l3.canonical_rerank_order` 原样传至 M8 `SemanticOptions.CoalesceProfiles`
++与 `CanonicalRerankOrder`。缺省 false 不变；组合根不合并任务、不重排文档，
++不改评分、安全围栏或服务线程数。
++
+ 2026-11-13 生命周期配置装配：新增 `semantic_lifecycle.go` 的 `semanticLifecycleOptions`，将 M0 的 eviction/query_memo 字段原样映射到 M8 同名 Options，仅将毫秒转为 time.Duration。零权重和关闭开关保持原样，不在组合根默认化、筛选候选或执行删除。所有后台维护仍由原 RunSemantic worker 拥有。
+
+ 同轮在 `semanticDependencyOptions` 中原样传递 `vector_store.scroll_page_size`；0 的后台分页默认值由 M8 收敛。保持三依赖响应预算、前台查询预算与停止预算的装配值。
+diff --git a/docs/interfaces/registry.md b/docs/interfaces/registry.md
+index 24579d7..414a27a 100644
+--- a/docs/interfaces/registry.md
++++ b/docs/interfaces/registry.md
+@@ -163,6 +163,8 @@ ticket.Advance(generatedTokens)            // 扣减剩余 + 更新瞬时 TPOT
+
+ **`Finish` 必须覆盖全部结束路径，尤其是客户端断开。** 断开是最容易漏掉的一条：用户按一次停止按钮就取消连接，若不扣减，实例的 `tokens_inflight` 会永久保留这个请求的预计输出量，于是它越来越"像过载"，最终被调度器的三级过载门长期剔除——而它其实是健康的、甚至已经空闲。这是**自我维持的降级**（`TestWorkTicketDisconnectReleasesInflight` 守着这条）。
+
++`StartDecode` 的 ticket 状态与实例活跃解码增量在同一次 ticket 锁范围内交接；并发 `Finish` 不会在增量登记前完成结算。这里的 Finish、取消和计数归零只表示网关本地账本闭合，不能证明远端物理生成已经终止；缺少后端终态证据时远端状态仍为 UNKNOWN。
++
+ **进度单位是「输出增量块」而不是精确 token**：OpenAI 兼容实现（含本仓库的 Mock）每个 chunk 携带一个 token 的增量文本，但网关不对输出做分词——在流式路径上跑分词器会给每个请求叠加毫秒级开销，直接冲击「未命中网关开销 P50 ≤10ms」。这个量用于进度扣减与区间 TPOT（比值），对常数偏移不敏感。**不得把它当作对外宣称的精确 token 数。**
+
+ #### 瞬时 TPOT 与 prefill 样本
+@@ -200,6 +202,11 @@ OnRequestEnd(alpha float64, ttftMS float64, failed bool)
+
+ `ttftMS == 0` 表示「本次没有有效的延迟样本」，只更新错误率与在途数，不动延迟 EWMA。
+
++2026-11-15 调用口径：M11 仅将当前真实回源 attempt 的派发到首可见内容作为
++后端 TTFT 反馈，排除派发前 L3、选点和网关准入等待。若并行语义决策阻碍首内容
++观测、非流式仅有完整响应时间，或请求取消，不虚构首字样本；客户端完整 TTFT
++独立保留。M4 的方法签名、错误记账和无样本规则不变。
++
+ #### `UpdateMetrics` 的「有效位」语义
+
+ `BackendMetrics` 的每个字段都是 `Optional[T]`，**未采到的字段不会被写成 0**：
+@@ -269,7 +276,7 @@ OnRequestDecode(alpha float64, tpotMS float64, completionTokens int)
+ - **可得性**。后端 TPOT 指标只在部分引擎上存在（vLLM 有直方图，llama.cpp 只有累计计数，Mock 没有），而「长输出请求优先发给 TPOT 低的实例」这条策略必须在所有后端上都能工作；
+ - **不产生第二套口径**。网关本来就在请求结束时算出了 TPOT（用于 M2 的 `tpot_seconds` 直方图），再解析一遍同一物理量的后端指标只会让两条来源悄悄漂移。
+
+-**TPOT 新鲜度必须与 TTFT 分开判断。** `LastDecodeSampleAt` 与 `LastSampleAt` 是两个字段：非流式请求会更新后者，却不产生任何 TPOT 样本。若共用一个时间戳，一批非流式流量就会把一个早已过期的 TPOT 观测刷成「新鲜」，于是按陈旧值做出的调度判断持续自我强化，而表面上一切正常。
++**TPOT 新鲜度必须与 TTFT 分开判断。** `LastDecodeSampleAt` 只在有效 TPOT 样本到达时刷新；`LastSampleAt` 只在 `OnRequestEnd` 收到有效 TTFT 样本时刷新。仅输出长度、TPOT、首字不可观测的成功完结或取消均不刷新 TTFT 时间戳；长度观测只刷新自身统计和 `UpdatedAt`。因此其他阶段的流量不能把过期 TTFT 刷成「新鲜」。纯 Prefill、瞬时 TPOT 继续各用自己的时间戳。
+
+ ### `BreakerConfig` 与熔断状态机
+
+@@ -366,7 +373,7 @@ type TopologyDiff struct {
+ | `LastDecodeSampleAt` | 时刻 | 最近一次收到 **decode 阶段样本**的时刻。与 `LastSampleAt` 分开，理由见上文 |
+ | `LongRequestRatio` | 0~1 | 长输出请求占比（EWMA）。阈值来自 `longOutputTokens` |
+ | `LongRequestSamples` | 个 | 为 0 时占比无效 |
+-| `LastSampleAt` | 时刻 | 用于识别「信号饥饿」：长时间没收到请求的实例，EWMA 停留在很久前的观测上 |
++| `LastSampleAt` | 时刻 | 最近有效 TTFT 样本时刻，用于识别该阶段信号饥饿；不由 decode/长度反馈刷新 |
+ | `UpdatedAt` | 时刻 | 配合 `WithElapsed()` 判断数据是否过期 |
+
+ **剩余 Token 工作量与 prefill（本次新增，全部来自网关请求路径）**：
+@@ -484,6 +491,10 @@ func PureDecodeTPOTMS(pureTPOTMS float64, valid bool) (float64, bool)
+
+ ## 变更记录
+
++2026-11-15：decode/长度反馈不再刷新 TTFT 的 `LastSampleAt`；修复 `StartDecode` 与并发 `Finish` 间活跃解码增量晚到而残留的计数竞态。新鲜度各阶段独立，取消只保证本地闭合，远端结束无证据仍为 UNKNOWN；不增加配置或改变熔断投票。
++
++2026-11-15：澄清 M11 的后端 TTFT 反馈起点与不可观测排除规则；M4 接口和统计有效性不变。
++
+ 2026-11-14 D01/C04：公开 entry 工厂/幂等与 opaque 前提，分开有效位和累计分母，限定实际 Go 1.27.4 熵失败为 fatal 的范围；不改变产品路径。v4 仅 config/registry 子集已测，M11/路由/采集/性能仍待独立票验证。
+
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+diff --git a/docs/interfaces/routing.md b/docs/interfaces/routing.md
+index 590f185..82e6920 100644
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -151,6 +151,8 @@ Pick/Explain 按同一次配置与调度预留/派发份额快照评分，准入
+
+ `weighted_cost` 的并发因子使用本次完整模型快照的最大有效在途（`Concurrency + 未提交预留`，下限 1）作为所有候选共享的分母；不再以未触发的单实例硬上限稀释当前负载差。分子沿用实时在途加本次预留快照，归一化仍截顶到 1。`ScoreBreakdown.ConcurrencyScale` 与 `DecisionInputs.concurrency_scale` 记录实际分母。硬过滤、原子预留、租约与其他策略原有归一化保持不变；不把该相对负载因子解释为后端利用率或剩余工作预测。
+
++M4 `Signals.LastSampleAt` 只表示最近有效 TTFT 样本的时刻；TPOT、仅输出长度、首字不可观测的完结及取消均不刷新它。M7 的 TTFT 陈旧回退和 `first_token` 单次陈旧探测以此判断 TTFT 新鲜度；decode 与纯 Prefill 继续使用各自时间戳，不用其他阶段的流量证明 TTFT 仍然新鲜。
++
+ ### TTFT 排队阶段模型（登记需求，2026-10-02）
+
+ 新增需求：在 `service_curve` 策略下，首字排队等待与纯 Prefill 分开预测。M11 只能在所选实例的响应结束阶段观测到后端返回的实际 queue/prefill 阶段毫秒，并通过 `ServiceObservation` 回传；该样本只允许更新后续请求的校准状态，严禁回写或影响产生该样本的当前请求决策。M7 线上输入仅限当前候选的有效等待压力、网关预留账本、已完成响应阶段样本和现有输入长度估计；不得读取 Mock 场景、seed、profile、未来 trace 或离线 stage 日志。
+@@ -259,6 +261,21 @@ Cost(i) = w_gpu·GPU(i) + w_conc·Concurrency(i) + w_ttft·EWMA_TTFT(i)
+
+ `TPOTNorm` 的取值来源按优先级回退，来源记在 `ScoreBreakdown.TPOTSource`：
+
++仅 `weighted_cost` 且本次有效权重 `TPOT > 0` 时，先尝试 M4 的
++`InstantTPOTTokenMS`：样本数为正、值有限且为正、`InstantTPOTTokenDerived=false`，
++独立 `InstantTPOTTokenAt` 非零且年龄在 `[0, stalenessFull]` 内才可用。
++复用 `pickInstantTPOT` 的 Token 来源，但不接受其块口径 `instant` 或配置折算来源。
++合格时 `TPOTSource=instant_token`，按既有 `TPOTNormalizeMS` 归一化；否则继续下表
++原有 EWMA / backend / cluster / none 顺序，`TPOTTokenFallbackReason` 记录拒用原因。
++权重为零和其他策略沿用原评分、排序与诊断；不改变 ETA 的既有来源规则。
++
++该信号是块间隔 EWMA 经完成请求 usage 比值换算的输出单位估计，包含流式交付与
++平滑误差，不是独立 backend timing 或精确未来 decode 预测。Mock 的 usage 输出数
++表示 Mock 工作单位；不得据此声称真实模型 tokenizer TPOT 或纯后端计时收益。
++`DecisionInputs.effective_tpot_ms` 使用所选 Token 值及其独立样本时间，来源仍为
++`request_path_ewma`；`instant_tpot_token_ms.participated=true` 标明其实际参与。
++拒用时 effective 字段的 fallback 原因同时保留 Token 拒用原因和原回退来源。
++
+ | 来源 | 条件 | 说明 |
+ | --- | --- | --- |
+ | `ewma` | `Signals.EWMATPOTSamples > 0` | 网关请求路径的 EWMA TPOT。**所有后端都可得**，是主来源 |
+@@ -429,7 +446,8 @@ type Decision struct {
+ | `TPOTNorm` / `DecodeQueueNorm` / `DecodeTokensNorm` / `LongRequestNorm` | decode 负载四项的归一化取值（越高越差）；信号缺失时取 **0.5** |
+ | `RawTPOTMS` / `RawDecodeQueue` / `RawDecodingTokens` / `RawLongRequest` | 对应的原始值，便于人工核对「这个归一化值是怎么来的」 |
+ | `TPOTValid` / `DecodeQueueValid` / `DecodeTokensValid` / `LongRequestValid` | 该信号本次是否有效。**与数值同等重要**：false 表示按「不确定」参与打分 |
+-| `TPOTSource` | TPOT 取值的来源：`ewma` / `backend` / `cluster` / `none`。只看一个数字无法判断「TPOT 项为什么没起作用」——是没开权重，还是没有信号 |
++| `TPOTSource` | TPOT 取值的来源：`instant_token` / `ewma` / `backend` / `cluster` / `none`。`instant_token` 仅用于显式非零 TPOT 权重的 weighted_cost，条件见上；来源不等于纯后端计时 |
++| `TPOTTokenFallbackReason` | 显式启用的 weighted_cost Token 来源被拒用的原因；权重零与其他策略为空；不改变原回退分数 |
+ | `TopFactors(n int) []string` | 取贡献最大的 n 个因子，用于日志摘要 |
+
+ `ScoreBreakdown` 在本次改动中新增的字段：
+@@ -1828,7 +1846,7 @@ prefill_queue_wait = max(0, projected_active_streams − knee) × predicted_tpot
+ predicted_decode_finish = (decode_backlog + expected_output_tokens) × predicted_tpot / parallelism
+ ```
+
+-`predicted_ttft` 的阶段定义是**请求到首个可见生成内容**。TTFT 服务曲线样本与后端 TTFT EWMA 必须使用该阶段；仅含 `delta.role` 等元数据的 SSE 帧不代表首内容，也不得开始 M7 TTFT/纯 decode 观测。访问日志中的兼容字段 `ttft_ms` 仍保留首 SSE 数据帧口径，比较预测时应使用 `first_visible_ttft_ms`。
++`predicted_ttft` 的阶段终点是**首个可见生成内容**；仅含 `delta.role` 等元数据的 SSE 帧不代表首内容，也不得开始 M7 TTFT/纯 decode 观测。M11 提供后端反馈时，起点为当前实际回源 attempt 的 adapter callback 派发，排除 L3、选点和网关准入等待，并设置 `ServiceObservation.TTFTFromUpstreamDispatch=true`。此时 `TTFTMS` 不包含独立的 `QueueWaitMS`，M7 不得再次相减。旧调用方未设置该标记时沿用含网关排队的兼容口径。后端首内容不可观测时不以零时延训练；客户端 `first_visible_ttft_ms` 仍为完整请求到可见内容，不能与后端反馈混称。访问日志中的兼容字段 `ttft_ms` 仍保留首 SSE 数据帧口径。
+
+ 四条不能改的语义：
+
+@@ -1968,6 +1986,7 @@ prefix saving 只在第 ④ 步（同一集合内部）参与定序。
+ | --- | --- |
+ | `StrategyServiceCurve` | 策略名常量 `"service_curve"`。**开关就是这个值**，本结构没有 `Enabled` |
+ | `ServiceObservation` | **M7 的窗口入参**（M11 在完整流结束时上报的事实）。服务曲线 TPOT 的字段不再复用交付窗口 `DecodeObservation`：M11 仅在后端 `timings.predicted_per_token_ms` 与 `predicted_n` 明确有效、且存在 usage 时计数一致时填入 `DecodeMS` / `CompletionTokens` / `TPOTPureMS` / `TPOTValid`；否则 `TPOTValid=false` 并保留排除原因于访问日志。SSE 聚合与 `GeneratedChunks` 不参与分母。 |
++| `ServiceObservation.TTFTFromUpstreamDispatch` | 布尔值，缺省 false 保留旧调用方的含网关排队 TTFT。true 表示 `TTFTMS` 是当前实际回源派发至首可见内容，`QueueWaitMS` 仍独立记录网关排队，纯 Prefill 兼容估计不得再次扣除它。`TTFTMS<=0` 仍表示没有首字样本；真实后端阶段头的独立校准不受影响。 |
+ | `Scheduler.ObserveDecode(obs ServiceObservation)` | 写入 `{后端 × 输出档位}` 窗口。只写 M7 自己的状态；未启用本策略时也照常采集（窗口是观测面） |
+ | `Scheduler.ServiceCurveConfig()` | 当前生效配置（只读快照） |
+ | `Scheduler.ServiceCellFor(instanceID, class) (ServiceCell, bool)` | 单个单元格的实时汇总 |
+@@ -1975,6 +1994,8 @@ prefix saving 只在第 ④ 步（同一集合内部）参与定序。
+ | `ServiceCell` | 单元格读数（见下） |
+ | `ViolationReasonForFilter(FilterReason) string` | 既有剔除原因 → `violation_reason` 的唯一映射 |
+
++服务曲线聚合缓存按最早有效样本的 `window_ttl_ms` 到期时间失效；即使该后端/输出档位没有新观测，再次读取也必须剔除超期样本。全部样本超期时 `ServiceCellFor` 返回 `ok=false`，由既有缺测回退处理，不把零值当作快速后端；原始环形样本保留到被覆盖。`window_ttl_ms: 0` 仍表示不按年龄过期。
++
+ `ServiceCell` 字段：`TTFTMS` / `PurePrefillMSPerToken` / `PureDecodeTPOTMS`
+ （窗口**均值**）/ `BaselinePureDecodeTPOTMS`（曲线**基准**）/ `QueueWaitMS` /
+ `ActiveDecodeStreams` / `InflightRequests` / `InflightOutputTokens` /
+@@ -2215,6 +2236,18 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
+
+ ## 变更记录
+
++2026-11-16：仅在 weighted_cost 的有效 TPOT 权重非零时优先消费新鲜、有限、非配置
++折算的 Token 口径进度信号；拒绝无时刻/未来/陈旧/缺失/非法与块口径替代，保留
++原 EWMA/backend/cluster/none 回退。同步选用值的来源时刻、参与位与拒用原因；
++权重零及其他策略评分逐位不变。固定 Mock 的输出单位估计与纯 backend timing
++分别报告；配置键、默认权重、M4/M11 实现与 FilterReason 字符串不变。
++
++2026-11-15：同步 M4 `LastSampleAt` 为有效 TTFT 专属新鲜度；M7 沿现有时间戳读取，不新增评分或探测策略。
++
++2026-11-15：修复服务曲线聚合缓存无新写入时不执行 TTL 的缺陷；按最早有效样本到期时间重聚合，未到期读取复用缓存，原始样本与现有配置/评分策略保持。
++
++2026-11-15：增加 `ServiceObservation.TTFTFromUpstreamDispatch`，让 M11 显式区分后端派发到首可见内容与客户端完整 TTFT；新口径不再重复扣除网关排队。缺省 false 兼容旧调用方，不改评分、配置或显式后端阶段采样。
++
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+
+
+diff --git a/docs/interfaces/tests.md b/docs/interfaces/tests.md
+index 83dd305..ff455d8 100644
+--- a/docs/interfaces/tests.md
++++ b/docs/interfaces/tests.md
+@@ -431,6 +431,8 @@ pwsh -File tests/run-all.ps1 -IncludeBenchmark  # 外加压测资产（约 10
+
+ **前提**：`deploy/start.ps1` 已在另一个终端启动服务（或手动启动 mock + gateway）。
+
++`p3-prefix.ps1` 与 `p4-reliability.ps1` 使用 `GATEWAY_KEY` 调用业务接口，管理 GET `/debug/affinity`、`/debug/ratelimit` 必须显式提供独立的 `GATEWAY_ADMIN_KEY`；缺失、空白或与业务密钥相同立即失败，不回落业务密钥。`tests/tail-opt/run_all_isolated.py` 仅在自有测试配置中注入独立的 `admin_api_keys` 并传递该环境变量，保留 `allow_admin_with_api_key=false` 的生产默认及全部原判据。
++
+ **为什么压测资产默认不跑**：它们会重启网关、改后端参数、清空缓存，属于「有副作用的实验」而不是「功能回归」。混在一起会让「跑一遍确认没坏」变得又慢又不可预期。
+
+ **退出码**：全部通过 → 0；任一失败 → 1。汇总表逐项打印 `[PASS]` / `[FAIL]`。
+@@ -655,6 +657,8 @@ C 的原生八 keyword 由独占零 chat/零 fixture helper 经 Gateway 既有
+
+ ## 变更记录
+
++2026-11-16：修复 P3/P4 管理只读 GET 错用业务凭据；增加显式独立的 `GATEWAY_ADMIN_KEY`，自有 run-all fixture 配置单独测试管理密钥。M0/M11 实现、生产鉴权默认、run-all 退出码与原断言保持不变；仅属功能回归修复，不构成 C64 性能或事实答案质量验收。
++
+ 2026-11-12：三个独立候选验收工作流（L3、本地模型、桌面）的 Go 固定版本统一为 1.27.4，与 go.mod 的最低补丁版本一致；保留 GOTOOLCHAIN=local 及原触发、权限、验收、超时和产物逻辑。repository-hygiene 继续从 go.mod 读取版本。本次静态核对不代表 hosted CI 已运行通过。
+
+ 2026-11-02（0.2.0）：登记原生桌面验收候选的首功能分支 push/PR 构建入口、只读 hosted runner 边界、完整源码包 v2 谱系与无 `.git` 重建校验、针对性测试源码及大包/小回执分离。实际候选 `5c07abf` 已取得三条隔离 CI 回执；本次 main 集成另记验证，不改正式压测协议，不把 Mock 功能或 UI 场景通过写成正式性能验收。
+diff --git a/internal/api/audit_observability_test.go b/internal/api/audit_observability_test.go
+index 3d4fed4..ea841fa 100644
+--- a/internal/api/audit_observability_test.go
++++ b/internal/api/audit_observability_test.go
+@@ -111,7 +111,7 @@ func TestNonStreamCacheWritePropagatesWriteError(t *testing.T) {
+ }
+
+ func TestTTFTPredictionResidualIsCompletionOnlyAndKeepsSign(t *testing.T) {
+-	fields := map[string]any{"status": 200, "cache_status": "MISS", "predicted_ttft_ms": float64(100), "ttft_ns": int64(140 * time.Millisecond)}
++	fields := map[string]any{"status": 200, "stream": true, "backend_generation_complete": true, "cache_status": "MISS", "predicted_ttft_ms": float64(100), "upstream_first_visible_ttft_ns": int64(140 * time.Millisecond)}
+ 	addTTFTPredictionResidual(fields)
+ 	if fields["ttft_prediction_residual_valid"] != true || fields["ttft_prediction_residual_ms"] != float64(40) {
+ 		t.Fatalf("underprediction residual=%v valid=%v", fields["ttft_prediction_residual_ms"], fields["ttft_prediction_residual_valid"])
+@@ -120,7 +120,8 @@ func TestTTFTPredictionResidualIsCompletionOnlyAndKeepsSign(t *testing.T) {
+ 		"status": 200, "stream": true, "backend_generation_complete": true,
+ 		"cache_status": "MISS", "ttft_metric_backend_id": "cache", "backend_id": "backend-a",
+ 		"predicted_ttft_ms": float64(100), "ttft_ns": int64(5 * time.Millisecond),
+-		"first_visible_ttft_ns": int64(145 * time.Millisecond),
++		"first_visible_ttft_ns":          int64(345 * time.Millisecond),
++		"upstream_first_visible_ttft_ns": int64(145 * time.Millisecond),
+ 	}
+ 	addTTFTPredictionResidual(streaming)
+ 	if streaming["ttft_prediction_residual_ms"] != float64(45) {
+@@ -128,7 +129,7 @@ func TestTTFTPredictionResidualIsCompletionOnlyAndKeepsSign(t *testing.T) {
+ 	}
+
+ 	for _, status := range []string{"HIT", "MERGED", "STORED_HIT", "MERGE_WAITER"} {
+-		fields := map[string]any{"status": 200, "cache_status": status, "predicted_ttft_ms": float64(100), "ttft_ns": int64(140 * time.Millisecond)}
++		fields := map[string]any{"status": 200, "stream": true, "backend_generation_complete": true, "cache_status": status, "predicted_ttft_ms": float64(100), "upstream_first_visible_ttft_ns": int64(140 * time.Millisecond)}
+ 		addTTFTPredictionResidual(fields)
+ 		if _, ok := fields["ttft_prediction_residual_ms"]; ok {
+ 			t.Fatalf("cache replay %s must not create a backend prediction residual", status)
+@@ -144,7 +145,7 @@ func TestTTFTPredictionResidualIsCompletionOnlyAndKeepsSign(t *testing.T) {
+
+ func TestCacheWriteClockAloneDoesNotTrainBackendResidual(t *testing.T) {
+ 	fields := map[string]any{
+-		"status":       200,
++		"status": 200, "stream": true, "backend_generation_complete": true,
+ 		"cache_status": "MISS", "ttft_metric_backend_id": "cache",
+ 		"predicted_ttft_ms": float64(100), "ttft_ns": int64(145 * time.Millisecond),
+ 	}
+@@ -170,7 +171,7 @@ func TestTTFTResidualRejectsUnfinishedAndFailedGeneration(t *testing.T) {
+ 		t.Run(tc.name, func(t *testing.T) {
+ 			fields := map[string]any{"status": tc.status, "terminal": tc.terminal,
+ 				"stream": true, "backend_generation_complete": tc.complete,
+-				"predicted_ttft_ms": float64(100), "first_visible_ttft_ns": int64(80 * time.Millisecond)}
++				"predicted_ttft_ms": float64(100), "upstream_first_visible_ttft_ns": int64(80 * time.Millisecond)}
+ 			addTTFTPredictionResidual(fields)
+ 			if fields["ttft_prediction_residual_valid"] == true {
+ 				t.Fatalf("incomplete generation trained residual: %#v", fields)
+@@ -178,7 +179,7 @@ func TestTTFTResidualRejectsUnfinishedAndFailedGeneration(t *testing.T) {
+ 		})
+ 	}
+ 	fields := map[string]any{"status": 200, "stream": true, "backend_generation_complete": true,
+-		"predicted_ttft_ms": float64(100), "first_visible_ttft_ns": int64(80 * time.Millisecond)}
++		"predicted_ttft_ms": float64(100), "upstream_first_visible_ttft_ns": int64(80 * time.Millisecond)}
+ 	addTTFTPredictionResidual(fields)
+ 	if fields["ttft_prediction_residual_ms"] != float64(-20) {
+ 		t.Fatalf("signed successful residual lost: %#v", fields)
+diff --git a/internal/api/observability.go b/internal/api/observability.go
+index c0a05fb..e4cf194 100644
+--- a/internal/api/observability.go
++++ b/internal/api/observability.go
+@@ -93,8 +93,8 @@ func (s *Server) recordRequestMetrics(fields map[string]any, start time.Time) {
+ 			// 用 0 当实际值会画出一条贴着 y=x 的假直线，
+ 			// 而那正是"预测很准"的图形特征——一个会导致错误结论的假象。
+ 			if tier, ok := metrics.NormalizeTier(decisionTier(fields)); ok {
+-				if predicted, ok := fields["predicted_ttft_ms"].(float64); ok {
+-					observePredictionError(s.metrics, metrics.KindTTFT, tier, predicted, float64(ttftDuration.Milliseconds()), true)
++				if predicted, ok := fields["predicted_ttft_ms"].(float64); ok && fields["ttft_prediction_residual_valid"] == true {
++					observePredictionError(s.metrics, metrics.KindTTFT, tier, predicted, upstreamFirstVisibleTTFTMS(fields), true)
+ 				}
+ 			}
+ 		}
+@@ -114,10 +114,8 @@ func addTTFTPredictionResidual(fields map[string]any) {
+ 	if status < 200 || status >= 300 || terminal != "" {
+ 		return
+ 	}
+-	if stream, _ := fields["stream"].(bool); stream {
+-		if complete, _ := fields["backend_generation_complete"].(bool); !complete {
+-			return
+-		}
++	if stream, _ := fields["stream"].(bool); !stream || fields["backend_generation_complete"] != true {
++		return
+ 	}
+ 	cacheStatus, _ := fields["cache_status"].(string)
+ 	if cacheStatus == "HIT" || cacheStatus == "MERGED" || cacheStatus == "STORED_HIT" || cacheStatus == "MERGE_WAITER" {
+@@ -127,18 +125,7 @@ func addTTFTPredictionResidual(fields map[string]any) {
+ 	if !predictedOK || predicted <= 0 || math.IsNaN(predicted) || math.IsInf(predicted, 0) {
+ 		return
+ 	}
+-	actual := 0.0
+-	// Streaming backend requests expose first_visible_ttft_ns. `ttft_ns` on
+-	// the cache tee is the first cache write, which may precede visible text.
+-	if ns, ok := fields["first_visible_ttft_ns"].(int64); ok && ns > 0 {
+-		actual = float64(ns) / float64(time.Millisecond)
+-	} else if metricBackend, _ := fields["ttft_metric_backend_id"].(string); metricBackend != "cache" {
+-		if ns, ok := fields["ttft_ns"].(int64); ok && ns > 0 {
+-			actual = float64(ns) / float64(time.Millisecond)
+-		} else if ms, ok := fields["ttft_ms"].(int64); ok && ms > 0 {
+-			actual = float64(ms)
+-		}
+-	}
++	actual := upstreamFirstVisibleTTFTMS(fields)
+ 	if actual <= 0 {
+ 		return
+ 	}
+diff --git a/internal/api/request_execution_invoke_test.go b/internal/api/request_execution_invoke_test.go
+index c1d3e72..ff57c27 100644
+--- a/internal/api/request_execution_invoke_test.go
++++ b/internal/api/request_execution_invoke_test.go
+@@ -8,8 +8,48 @@ import (
+ 	"time"
+
+ 	"maas-smart-gateway/internal/backend"
++	"maas-smart-gateway/internal/cache"
+ )
+
++func TestRequestExecutionCompletedHitNeverInvokesAdapter(t *testing.T) {
++	core := newRequestExecutionWithLookupPriority(context.Background(), func() cache.SemanticLookupResult {
++		return cache.SemanticLookupResult{Hit: true}
++	}, func() {}, true)
++	defer core.close()
++	if !core.wait().lookup.Hit {
++		t.Fatal("fixture did not complete a legal cache decision")
++	}
++	calls := 0
++	_, err, called := core.invoke(core.generationContext(), func() (*backend.Response, error) {
++		calls++
++		return nil, nil
++	})
++	if calls != 0 || called || !errors.Is(err, context.Canceled) || preAdapterSkipCause(core.generationContext(), context.Background()) != "cache_won" {
++		t.Fatalf("completed HIT dispatched: calls=%d called=%t err=%v", calls, called, err)
++	}
++}
++
++func TestRequestExecutionUnresolvedLookupDoesNotDelayInvocation(t *testing.T) {
++	release := make(chan struct{})
++	core := newRequestExecutionWithLookupPriority(context.Background(), func() cache.SemanticLookupResult {
++		<-release
++		return cache.SemanticLookupResult{Reason: "no_candidate"}
++	}, func() {}, true)
++	defer core.close()
++	defer close(release)
++	_, err, called := core.invoke(core.generationContext(), func() (*backend.Response, error) {
++		select {
++		case <-core.done:
++			t.Fatal("fixture unexpectedly completed lookup before dispatch")
++		default:
++		}
++		return nil, nil
++	})
++	if !called || err != nil {
++		t.Fatalf("unresolved ordinary lookup delayed dispatch: called=%t err=%v", called, err)
++	}
++}
++
+ func TestRequestExecutionInvokeChecksFinalSendContext(t *testing.T) {
+ 	core := &requestExecution{ctx: context.Background()}
+ 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, errSemanticCacheWon, errors.New("private cause must not be logged")} {
+diff --git a/internal/api/server.go b/internal/api/server.go
+index a0bda84..f65df99 100644
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -1308,14 +1308,6 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 	for attempt := 0; ; attempt++ {
+ 		attempted[endpointID] = true
+
+-		// 上一次失败尝试的工作量先归还：那个实例已经被放弃，
+-		// 保留它的工作量会让它在我们重试到别处时"替别人背债"。
+-		// 归还同时发布容量释放事件，排队中的请求能立刻看到这份容量。
+-		if work != nil {
+-			s.releaseWork(work, endpointID, decision)
+-			work = nil
+-		}
+-
+ 		registerWork := func() {
+ 			if inst == nil {
+ 				return
+@@ -1388,11 +1380,20 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 		adapterCalled = false
+ 		callAdapter := func() (*backend.Response, error) {
+ 			adapterCalled = true
++			fields["backend_id"] = endpointID
++			if attempt > 0 {
++				// A retry may terminate inside this loop (for example client
++				// cancellation). Retain its identity at actual callback entry.
++				fields["retries"] = attempt
++				fields["retry_final_backend"] = endpointID
++			}
+ 			dispatchElapsedMS := float64(time.Since(start).Microseconds()) / 1000
+ 			fields["gateway_dispatch_started_elapsed_ms"] = dispatchElapsedMS
+ 			attempts, _ := fields["gateway_dispatch_attempts_elapsed_ms"].([]float64)
+ 			fields["gateway_dispatch_attempts_elapsed_ms"] = append(attempts, dispatchElapsedMS)
+ 			attemptDispatchAt = time.Now()
++			fields["upstream_attempt_dispatch_elapsed_ns"] = attemptDispatchAt.Sub(start).Nanoseconds()
++			delete(fields, "upstream_ttft_unobserved_reason")
+ 			phases.markDispatched(attemptDispatchAt)
+ 			recordAttempt(attemptDispatchAt)
+ 			w.Header().Set("X-Backend-Id", endpointID)
+@@ -1459,6 +1460,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 		if overlap != nil && sendErr == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+ 			overlap.upstreamReturned()
+ 		}
++		if core, ok := overlap.(*requestExecution); ok && adapterCalled && sendErr == nil && resp != nil && resp.Stream != nil && core.lookupPriority && !core.ready() {
++			// The body is not read until proof resolves. Its eventual first read
++			// cannot establish when the backend made that content available.
++			fields["upstream_ttft_unobserved_reason"] = "semantic_lookup_after_headers"
++		}
+ 		// Decide cache provenance before writing any body or considering a retry.
+ 		if finishPendingSemantic != nil && finishPendingSemantic() {
+ 			return
+@@ -1532,16 +1538,19 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 			s.finishRequestWithElapsed(inst, 0, time.Since(start), true)
+ 			guard.doneMark()
+ 		}
++		// Settle the failed attempt while endpointID and decision still own
++		// its ticket. The retry must see the released work, and the capacity
++		// notification must name the instance that actually finished.
++		if work != nil {
++			s.releaseWork(work, endpointID, decision)
++			work = nil
++		}
+ 		// 上游失败计数（`upstream_failures_total`）：**此前已定义但生产
+ 		// 零调用者**，于是"上游到底失败了多少、是哪一类"在指标上恒为空。
+ 		// 这里是"尝试过但失败了"这一事实的归属点。
+ 		if s.metrics != nil && inst != nil {
+ 			s.metrics.RecordUpstreamFailure(inst.ID, upstreamFailureKind(status, sendErr))
+ 		}
+-		if s.metrics != nil {
+-			s.metrics.RecordRetry(req.Model, "attempted")
+-		}
+-		retriedCount++
+ 		// 重试段：本次失败尝试所耗的时间。
+ 		//
+ 		// 它必须单独计时：重试会把"第一次尝试的耗时"整体搬进 TTFT，
+@@ -1554,21 +1563,47 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 		}
+
+ 		// ---- 换一个实例再试 ----
++		// Closing the failed response can block. Recheck the client after
++		// that real ownership barrier, before reserving or invoking a retry.
++		if r.Context().Err() != nil {
++			fields["status"] = statusClientClosedRequest
++			fields["terminal"] = "client_canceled"
++			if s.metrics != nil {
++				s.metrics.RecordClientCancelled(req.Model, metrics.CancelStageSending)
++			}
++			if joinHandle != nil {
++				joinHandle.Fail(r.Context().Err())
++			}
++			s.logAccess(fields, start)
++			return
++		}
+ 		nextID, nextURL, nextInst, nextDecision, nextLease, perr := s.pickForRetry(req.Model, body, attempted)
+ 		if perr != nil {
+-			retryReason = "重新选点失败: " + perr.Error()
+-			break
++			// The failed response and its accounting are already settled.
++			// Do not fall through to resp.StatusCode or settle it a second time.
++			fields["retry_skipped_reason"] = "重新选点失败: " + perr.Error()
++			phaseTimelineOf(fields).setInstance(endpointID)
++			apiErr := ErrNoAvailableBackend(req.Model)
++			if errors.Is(perr, routing.ErrAllAtCapacity) {
++				apiErr = ErrBackendOverloaded(req.Model)
++				fields["overload"] = true
++				w.Header().Set("Retry-After", "1")
++			}
++			fields["status"] = apiErr.HTTPStatus()
++			s.writeErr(w, requestID, apiErr)
++			s.logAccess(fields, start)
++			return
+ 		}
++		if s.metrics != nil {
++			s.metrics.RecordRetry(req.Model, "attempted")
++		}
++		retriedCount++
+ 		endpointID, endpointURL = nextID, nextURL
+ 		inst, decision, lease = nextInst, nextDecision, nextLease
+ 		s.recordDecisionEvidence(fields, nextDecision, nextID)
+ 		fields["retried_to"] = nextID
+ 	}
+
+-	if retriedCount > 0 {
+-		fields["retries"] = retriedCount
+-		fields["retry_final_backend"] = endpointID
+-	}
+ 	// 最终生效的实例：慢尾按实例集中度统计时用它。
+ 	phaseTimelineOf(fields).setInstance(endpointID)
+ 	if retryReason != "" {
+@@ -1737,7 +1772,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 		joinHandle.Fail(errors.New("上游返回 HTTP " + strconv.Itoa(resp.StatusCode)))
+ 	}
+
+-	s.finishRequestWithElapsed(inst, float64(elapsed.Milliseconds()), elapsed, upstreamFailed)
++	// A complete JSON response does not expose a first-token observation.
++	fields["upstream_ttft_unobserved_reason"] = "nonstream_response"
++	if r.Context().Err() != nil {
++		guard.release()
++	} else {
++		s.finishRequest(inst, 0, upstreamFailed)
++	}
+ 	guard.doneMark()
+ 	if decision != nil {
+ 		fields["route_explain"] = decision.Explain()
+@@ -2167,15 +2208,16 @@ func (s *Server) reportDecodeObservation(
+ 	}
+
+ 	obs := routing.ServiceObservation{
+-		InstanceID:       inst.ID,
+-		Class:            class,
+-		TTFTMS:           ttftMS,
+-		QueueWaitMS:      queueWaitMS,
+-		PromptTokens:     decision.PromptTokens,
+-		ExpectedOutput:   decision.ExpectedOutputTokens,
+-		DecodeMS:         trainingTPOT.DecodeMS,
+-		CompletionTokens: trainingTPOT.Output,
+-		GeneratedChunks:  chunks,
++		InstanceID:               inst.ID,
++		Class:                    class,
++		TTFTMS:                   ttftMS,
++		TTFTFromUpstreamDispatch: true,
++		QueueWaitMS:              queueWaitMS,
++		PromptTokens:             decision.PromptTokens,
++		ExpectedOutput:           decision.ExpectedOutputTokens,
++		DecodeMS:                 trainingTPOT.DecodeMS,
++		CompletionTokens:         trainingTPOT.Output,
++		GeneratedChunks:          chunks,
+ 		// 服务曲线只训练后端明确报告的生成速度。交付窗口观测仍由
+ 		// DecodeObservation 维护并兼容输出，但其输出分母跨越了首内容前
+ 		// 已生成的数据，不能代表这个时间窗口里的服务速度。
+@@ -2440,7 +2482,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 	// releaseSchedulerSlot 归还实例在途槽。成功路径在上游正文读完后就调用，
+ 	// 缓存写入和指标整理不再占着并发上限；finish 再调用是空操作。
+ 	slotReleased := false
+-	releaseSchedulerSlot := func(ttft float64, failed bool) {
++	releaseSchedulerSlot := func(_ float64, failed bool) {
+ 		if slotReleased {
+ 			return
+ 		}
+@@ -2452,7 +2494,13 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 		streamCache.guard.doneMark()
+ 		traceAccount("guard_mark_returned")
+ 		traceAccount("inflight_end_enter")
+-		s.finishRequest(inst, ttft, failed)
++		if !streamCache.liveMode && (r.Context().Err() != nil || fields["terminal"] == "client_canceled") {
++			if inst != nil {
++				inst.OnRequestEndCanceled()
++			}
++		} else {
++			s.finishRequest(inst, upstreamFirstVisibleTTFTMS(fields), failed)
++		}
+ 		traceAccount("inflight_end_returned")
+ 		traceAccount("work_finish_enter")
+ 		if streamCache.releaseWork != nil {
+@@ -2596,7 +2644,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 		// 两条来源悄悄漂移——这正是本仓库在 TPOT 上避免过的问题。
+ 		stageValid, _ := fields["stage_timing_valid"].(bool)
+ 		stagePrefill, _ := fields["stage_prefill_ms"].(float64)
+-		if inst != nil && !failed && stageValid && stagePrefill >= 0 && decision != nil && decision.PromptTokens > 0 {
++		if inst != nil && !failed && (streamCache.liveMode || r.Context().Err() == nil && fields["terminal"] != "client_canceled") && stageValid && stagePrefill >= 0 && decision != nil && decision.PromptTokens > 0 {
+ 			alpha := 0.2
+ 			if s.reg != nil {
+ 				alpha = s.reg.EWMAAlpha()
+@@ -2976,7 +3024,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 		// `int(obs.CompletionTokens)` 的窄化是安全的：它来自单次响应的流末
+ 		// usage 分片或末块 `timings.predicted_n`，量级是单请求输出 Token 数，
+ 		// 远不会溢出 int。
+-		s.reportDecodeObservation(inst, decision, ttft, trainingTPOT, decodeExposure.Finish(time.Now()), chunks, fields)
++		s.reportDecodeObservation(inst, decision, upstreamFirstVisibleTTFTMS(fields), trainingTPOT, decodeExposure.Finish(time.Now()), chunks, fields)
+ 		s.reportDecodeGuardObservation(decision, firstTokenAt, trainingTPOT, fields)
+ 	}
+
+@@ -2991,7 +3039,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 	// handleClientGone 收尾"写给客户端失败"这一条路径。
+ 	//
+ 	// 客户端断开是正常现象（用户取消、压测停止），记录但不告警。
+-	// TTFT 仍然有效（首 Token 已产出），因此照常写入 EWMA。
++	// 客户端计时保留，取消请求不贡献后端延迟样本。
+ 	//
+ 	// 刻意不写缓存：客户端断开意味着上游响应可能被截断，
+ 	// 缓存一份残缺答案的代价远大于少一次命中。
+@@ -3023,6 +3071,7 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 			firstTokenMS = float64(at.Sub(start).Milliseconds())
+ 			fields["first_visible_ttft_ns"] = at.Sub(start).Nanoseconds()
+ 			fields["first_visible_ttft_ms"] = float64(at.Sub(start)) / float64(time.Millisecond)
++			recordUpstreamFirstVisible(fields, start, at)
+ 			observation.visible(at)
+ 			if work != nil {
+ 				work.StartDecode()
+diff --git a/internal/api/weighted_prediction_feedback_test.go b/internal/api/weighted_prediction_feedback_test.go
+index 0a849ea..2880e0d 100644
+--- a/internal/api/weighted_prediction_feedback_test.go
++++ b/internal/api/weighted_prediction_feedback_test.go
+@@ -32,7 +32,8 @@ func TestWeightedTTFTFeedbackSurvivesMetricsWithDecisionLogsDisabled(t *testing.
+ 			t.Fatal(err)
+ 		}
+ 		fields := map[string]any{"status": 200, "stream": true, "cache_status": "MISS", "backend_id": view.ID,
+-			"backend_generation_complete": true, "first_visible_ttft_ns": int64(60 * time.Millisecond)}
++			"backend_generation_complete": true, "first_visible_ttft_ns": int64(260 * time.Millisecond),
++			"upstream_first_visible_ttft_ns": int64(60 * time.Millisecond)}
+ 		s.recordDecisionEvidence(fields, dec, view.ID)
+ 		s.recordDecisionMetrics("m1", dec, fields)
+ 		s.recordRequestMetrics(fields, time.Now())
+diff --git a/internal/cache/orchestrator.go b/internal/cache/orchestrator.go
+index 23fd7fd..a3fe5db 100644
+--- a/internal/cache/orchestrator.go
++++ b/internal/cache/orchestrator.go
+@@ -315,9 +315,10 @@ type CacheOutcomes struct {
+ // SemanticStats contains only counters and never prompts, answers, tenant
+ // identifiers, API keys, or external service URLs.
+ type SemanticStats struct {
+-	AnswerGuard *SemanticAnswerGuardStats `json:"answer_guard,omitempty"`
+-	RPC         SemanticRPCStats          `json:"rpc"`
+-	Lifecycle   *SemanticLifecycleStats   `json:"lifecycle,omitempty"`
++	ComputationMemo SemanticComputationMemoStats `json:"computation_memo"`
++	AnswerGuard     *SemanticAnswerGuardStats    `json:"answer_guard,omitempty"`
++	RPC             SemanticRPCStats             `json:"rpc"`
++	Lifecycle       *SemanticLifecycleStats      `json:"lifecycle,omitempty"`
+ 	// ReuseShadow observes only; nil means the optional path is disabled.
+ 	ReuseShadow      *SemanticReuseShadowStats `json:"reuse_shadow,omitempty"`
+ 	Enabled          bool                      `json:"enabled"`
+@@ -329,11 +330,12 @@ type SemanticStats struct {
+ 	// shadow nothing is replayed, so this is the only way to measure what
+ 	// enforce would have done — and therefore the only way to compare a
+ 	// candidate judgment against the acceptance set without switching modes.
+-	ShadowWouldHit  int64 `json:"shadow_would_hit"`
+-	Stores          int64 `json:"stores"`
+-	DroppedProfiles int64 `json:"dropped_profiles"`
+-	Failures        int64 `json:"failures"`
+-	Timeouts        int64 `json:"timeouts"`
++	ShadowWouldHit    int64 `json:"shadow_would_hit"`
++	Stores            int64 `json:"stores"`
++	DroppedProfiles   int64 `json:"dropped_profiles"`
++	CoalescedProfiles int64 `json:"coalesced_profiles"`
++	Failures          int64 `json:"failures"`
++	Timeouts          int64 `json:"timeouts"`
+ 	// Rejections breaks "no L3 hit" down into one terminal reason per lookup.
+ 	// It stays inside M8's own Stats: the Prometheus namespace belongs to M2,
+ 	// and adding a metric name or label there is a cross-module change.
+@@ -512,13 +514,15 @@ func (o *Orchestrator) semanticStats() SemanticStats {
+ 		RepeatMiss:      s.skips.repeatMiss.Load(),
+ 	}
+ 	return SemanticStats{
+-		AnswerGuard: s.answerGuardSnapshot(),
+-		RPC:         s.rpc.snapshot(),
+-		ReuseShadow: s.reuseShadow.snapshot(),
+-		Enabled:     true, Shadow: s.opts.Mode == "shadow", Lookups: s.lookups.Load(), Hits: s.hits.Load(),
++		ComputationMemo: SemanticComputationMemoStats{Embedding: s.embeddingFlights.snapshot(), ProfileEmbedding: s.profileEmbeddingMemoSnapshot(), Rerank: s.rerankMemo.snapshot()},
++		AnswerGuard:     s.answerGuardSnapshot(),
++		RPC:             s.rpc.snapshot(),
++		ReuseShadow:     s.reuseShadow.snapshot(),
++		Enabled:         true, Shadow: s.opts.Mode == "shadow", Lookups: s.lookups.Load(), Hits: s.hits.Load(),
+ 		ShadowCandidates: s.shadows.Load(), ShadowWouldHit: s.wouldHits.Load(), Stores: s.stores.Load(),
+ 		DroppedProfiles: s.dropped.Load(), Failures: s.failures.Load(), Timeouts: s.timeouts.Load(),
+-		Rejections: s.rejections.snapshot(), QueryP95MS: s.latencyP95MS(),
++		CoalescedProfiles: s.coalescedProfiles.Load(),
++		Rejections:        s.rejections.snapshot(), QueryP95MS: s.latencyP95MS(),
+ 		Skips: skips, Stage: stage,
+ 		SlotObservation:      s.slotObservations.snapshot(),
+ 		Index:                SemanticIndexStats{Ready: idx.Ready, Entries: idx.Entries, Keys: idx.Keys, AgeMS: idx.AgeMS},
+diff --git a/internal/cache/semantic.go b/internal/cache/semantic.go
+index c08fda9..0ca1678 100644
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -75,6 +75,12 @@ type SemanticOptions struct {
+ 	// SuppressAmbiguousWriteback skips new profiles only for an explicitly
+ 	// supplied, input-bound final enforce low-margin MISS. False preserves learning.
+ 	SuppressAmbiguousWriteback bool
++	// CoalesceProfiles merges only equivalent pending profile writes. Disabled
++	// by default; changed answers, complete inputs or versions never merge.
++	CoalesceProfiles bool
++	// CanonicalRerankOrder sorts actual model documents before score memo/flight
++	// lookup, then maps scores back to each original candidate. Default false.
++	CanonicalRerankOrder bool
+ 	// ReuseShadow observes unproved task pairs without changing cache decisions.
+ 	ReuseShadow SemanticReuseShadowOptions
+ }
+@@ -492,6 +498,10 @@ type semanticCache struct {
+ 	profileGeneration atomic.Uint64
+ 	profileGate       sync.Mutex // Linearizes publication with Reset even without lifecycle.
+
++	pendingProfileKeys   map[[sha256.Size]byte]*semanticPendingProfile // Protected by quiesceMu; queued work only.
++	latestPendingProfile *semanticPendingProfile                      // Only adjacent enqueues merge; preserves A/B/A order across rewrites.
++	coalescedProfiles    atomic.Int64
++
+ 	lookups, hits, shadows, wouldHits, stores, dropped, failures, timeouts atomic.Int64
+ 	rejections                                                             semanticRejections
+ 	latencyMu                                                              sync.Mutex
+@@ -528,6 +538,7 @@ type semanticCache struct {
+ 	// ProfileQueueCapacity：memo 需要服务的最大对象数就是可能同时待处理的 profile
+ 	// 数，不引入新的可调参数。
+ 	embedMu          sync.Mutex
++	profileMemoStats semanticMemoCounters
+ 	embedMemo        map[string][]float64
+ 	embedOrder       []string
+ 	rerankMemo       semanticRerankMemo
+@@ -625,6 +636,7 @@ type semanticTask struct {
+ 	value       []byte
+ 	contentType string
+ 	generation  uint64
++	pending     *semanticPendingProfile
+ }
+
+ type semanticStore interface {
+@@ -933,9 +945,11 @@ func (s *semanticCache) rememberEmbedding(query semanticEntry, v []float64) {
+ 		oldest := s.embedOrder[0]
+ 		s.embedOrder = s.embedOrder[1:]
+ 		delete(s.embedMemo, oldest)
++		s.profileMemoStats.capacityEvictions.Add(1)
+ 	}
+ 	s.embedMemo[key] = append([]float64(nil), v...)
+ 	s.embedOrder = append(s.embedOrder, key)
++	s.profileMemoStats.stores.Add(1)
+ }
+
+ // embedQuestion reuses only the same embedding computation identity for profile
+@@ -951,10 +965,17 @@ func (s *semanticCache) embedQuestion(ctx context.Context, query semanticEntry)
+ 	s.embedMu.Lock()
+ 	if v, ok := s.embedMemo[key]; ok {
+ 		out := append([]float64(nil), v...)
++		s.profileMemoStats.hits.Add(1)
+ 		s.embedMu.Unlock()
+ 		return out, nil
+ 	}
++	if s.opts.ProfileQueueCapacity > 0 {
++		s.profileMemoStats.misses.Add(1)
++	}
+ 	s.embedMu.Unlock()
++	if vector, ok := s.embeddingFlights.completed(ctx, s.opts, query); ok {
++		return vector, nil
++	}
+ 	return embed(ctx, s.opts.Embedding, question)
+ }
+
+@@ -982,29 +1003,59 @@ func (s *semanticCache) enqueue(in SemanticInput, value []byte, contentType stri
+ 	// 丢掉一次 self-check，而队列满恰恰是流量高峰——最需要这个信号的时候没有它。
+ 	s.checkAnswerDrift(in, value)
+ 	suppress := s.suppressAmbiguousWriteback(in, decisions)
++	generation := s.profileGeneration.Load()
++	var pendingKey [sha256.Size]byte
++	var pendingKeyOK bool
++	if s.opts.CoalesceProfiles && !suppress {
++		pendingKey, pendingKeyOK = semanticPendingProfileKey(in, value, contentType, generation)
++	}
+ 	accepted := false
+ 	suppressed := false
++	coalesced := false
+ 	s.quiesceMu.Lock()
+ 	if !s.quiescing && !s.draining {
+ 		if suppress {
+ 			suppressed = true
+ 		} else {
+-			select {
+-			case s.queue <- semanticTask{in: in, value: append([]byte(nil), value...), contentType: contentType, generation: s.profileGeneration.Load()}:
+-				s.pendingProfiles++
+-				accepted = true
+-			default:
++			task := semanticTask{in: in, contentType: contentType, generation: s.profileGeneration.Load()}
++			if pendingKeyOK && generation == task.generation {
++				if latest := s.latestPendingProfile; latest != nil && latest.key == pendingKey && s.pendingProfileKeys[pendingKey] == latest {
++					coalesced = true
++					s.coalescedProfiles.Add(1)
++				} else {
++					task.pending = &semanticPendingProfile{key: pendingKey}
++				}
++			}
++			if !coalesced {
++				task.value = append([]byte(nil), value...)
++				select {
++				case s.queue <- task:
++					s.pendingProfiles++
++					accepted = true
++					s.latestPendingProfile = task.pending
++					if task.pending != nil {
++						if s.pendingProfileKeys == nil {
++							s.pendingProfileKeys = make(map[[sha256.Size]byte]*semanticPendingProfile)
++						}
++						s.pendingProfileKeys[pendingKey] = task.pending
++					}
++				default:
++				}
+ 			}
+ 		}
+ 	}
+ 	s.quiesceMu.Unlock()
+-	if !accepted && !suppressed {
++	if !accepted && !suppressed && !coalesced {
+ 		s.dropped.Add(1)
+ 	}
+ 	if suppressed && evidence != nil {
+ 		evidence["suppressed"] = true
+ 		evidence["reason"] = "ambiguous_writeback_suppressed"
+ 	}
++	if coalesced && evidence != nil {
++		evidence["coalesced"] = true
++		evidence["reason"] = "identical_profile_pending"
++	}
+ 	recordSemanticProfileEnqueue(in.Diagnostic, evidence, accepted)
+ }
+
+@@ -1158,6 +1209,7 @@ func (s *semanticCache) drainQueuedProfiles(ctx context.Context) {
+ 		}
+ 		select {
+ 		case task := <-s.queue:
++			s.forgetPendingProfile(task)
+ 			s.trackPoppedPending(1)
+ 			release, ok := s.acquireProfileWorkForDrain(ctx, task.in.Observer != nil)
+ 			if !ok {
+@@ -1234,6 +1286,7 @@ func (s *semanticCache) runWorker(ctx context.Context) {
+ 				return
+ 			}
+ 		case task := <-s.queue:
++			s.forgetPendingProfile(task)
+ 			s.trackPoppedPending(1)
+ 			if pendingSince.IsZero() {
+ 				pendingSince = time.Now()
+@@ -1476,8 +1529,16 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
+ 	defer cancelBudget()
+ 	shadow := s.opts.Mode == "shadow"
+ 	trace := in.Diagnostic
+-	if trace != nil && admission == nil { admission = &SemanticAdmissionObservation{}; workflow = &SemanticWorkflowObservation{}; workflowPool = &SemanticPoolObservation{} }
+-	if trace != nil { defer func() { trace.Add("lookup_return", map[string]any{"observed": true, "hit": result.Hit, "reason": result.Reason, "failed": result.Failed, "timed_out": result.TimedOut}) }() }
++	if trace != nil && admission == nil {
++		admission = &SemanticAdmissionObservation{}
++		workflow = &SemanticWorkflowObservation{}
++		workflowPool = &SemanticPoolObservation{}
++	}
++	if trace != nil {
++		defer func() {
++			trace.Add("lookup_return", map[string]any{"observed": true, "hit": result.Hit, "reason": result.Reason, "failed": result.Failed, "timed_out": result.TimedOut})
++		}()
++	}
+ 	remaining := time.Duration(0)
+ 	if d, ok := parent.Deadline(); ok {
+ 		remaining = time.Until(d)
+@@ -1502,7 +1563,9 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
+ 	s.lookups.Add(1)
+ 	q := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens, s.opts.AnswerGuard.Enabled)
+ 	q.diagnostic = trace
+-	if trace != nil { trace.Add("query_scopes", map[string]any{"query_scope_values": semanticEvidenceScopes(q), "slots_sha256": semanticDiagnosticDigest(q.Slots), "session_sha256": semanticDiagnosticDigest(q.Session), "evidence_sha256": semanticDiagnosticDigest(q.Evidence), "session_empty": q.Session == "", "evidence_empty": q.Evidence == "", "task_context_free": q.taskContextFree}) }
++	if trace != nil {
++		trace.Add("query_scopes", map[string]any{"query_scope_values": semanticEvidenceScopes(q), "slots_sha256": semanticDiagnosticDigest(q.Slots), "session_sha256": semanticDiagnosticDigest(q.Session), "evidence_sha256": semanticDiagnosticDigest(q.Evidence), "session_empty": q.Session == "", "evidence_empty": q.Evidence == "", "task_context_free": q.taskContextFree})
++	}
+ 	targets := semanticTargetMemo{query: q}
+ 	if s.reuseShadow != nil && s.reuseShadow.opts.Mode == "shadow" {
+ 		defer s.observeReuseShadow(parent, q)
+@@ -1772,6 +1835,9 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
+ 	}
+ 	if trace != nil {
+ 		trace.Add("scoring", map[string]any{"candidates": semanticScoreTrace(candidates), "top1_id": best.entry.ID, "top2_id": semanticSecondID(candidates), "top1_fused": best.score, "top1_semantic": best.semantic, "top1_rerank": best.rerank, "margin": margin, "threshold": s.opts.Score.Threshold, "margin_threshold": s.opts.Score.Margin, "threshold_unit": "probability", "target_mismatch": targetMismatch, "accepted": allowed})
++		if !allowed && !targetMismatch && semanticDecisionReason(best, margin, s.opts.Score, false) == "low_margin" {
++			trace.Add("margin_audit", semanticMarginAudit(q, candidates))
++		}
+ 	}
+ 	if shadow {
+ 		s.shadows.Add(1)
+@@ -2180,6 +2246,7 @@ func (s *semanticCache) reset() {
+ 	s.wouldHits.Store(0)
+ 	s.stores.Store(0)
+ 	s.dropped.Store(0)
++	s.coalescedProfiles.Store(0)
+ 	s.failures.Store(0)
+ 	s.timeouts.Store(0)
+ 	for i := range s.rejections {
+@@ -2190,6 +2257,7 @@ func (s *semanticCache) reset() {
+ 	s.latencyNext = 0
+ 	s.latencyMu.Unlock()
+ 	s.embedMu.Lock()
++	s.profileMemoStats.resetInvalidations.Add(int64(len(s.embedMemo)))
+ 	s.embedMemo = make(map[string][]float64)
+ 	s.embedOrder = nil
+ 	s.embedMu.Unlock()
+diff --git a/internal/cache/semantic_answer_identity.go b/internal/cache/semantic_answer_identity.go
+index 105e394..fc86e04 100644
+--- a/internal/cache/semantic_answer_identity.go
++++ b/internal/cache/semantic_answer_identity.go
+@@ -5,6 +5,7 @@ import (
+ 	"encoding/json"
+ 	"io"
+ 	"strconv"
++	"strings"
+ 	"unicode/utf8"
+ )
+
+@@ -105,14 +106,62 @@ func semanticAnswerIdentity(value []byte) ([]byte, bool) {
+ 		if len(message) == 1 {
+ 			return nil, false
+ 		}
+-		// These fields remain byte-for-byte JSON values in the identity. Do not
+-		// normalize nested IDs, arguments, refusal text or structured content.
++		// Preserve every answer field, array order and primitive JSON token.
+ 	}
+ 	delete(response, "id")
+ 	delete(response, "created")
+ 	delete(response, "usage")
+ 	identity, err := json.Marshal(response)
+-	return identity, err == nil
++	if err != nil {
++		return nil, false
++	}
++	return semanticAnswerObjectOrder(identity)
++}
++
++// JSON object member order has no answer meaning. Normalize only that order:
++// numbers never pass through float64, strings (including tool arguments) keep
++// their original JSON tokens, and arrays retain their positions. Unsupported
++// escaped object keys remain byte-identified rather than decoding lossily.
++func semanticAnswerObjectOrder(raw json.RawMessage) ([]byte, bool) {
++	raw = bytes.TrimSpace(raw)
++	if len(raw) == 0 {
++		return nil, false
++	}
++	switch raw[0] {
++	case '{':
++		var object map[string]json.RawMessage
++		if json.Unmarshal(raw, &object) != nil {
++			return nil, false
++		}
++		for key, value := range object {
++			if strings.ContainsRune(key, utf8.RuneError) {
++				return nil, false
++			}
++			ordered, ok := semanticAnswerObjectOrder(value)
++			if !ok {
++				return nil, false
++			}
++			object[key] = ordered
++		}
++		ordered, err := json.Marshal(object)
++		return ordered, err == nil
++	case '[':
++		var array []json.RawMessage
++		if json.Unmarshal(raw, &array) != nil {
++			return nil, false
++		}
++		for i, value := range array {
++			ordered, ok := semanticAnswerObjectOrder(value)
++			if !ok {
++				return nil, false
++			}
++			array[i] = ordered
++		}
++		ordered, err := json.Marshal(array)
++		return ordered, err == nil
++	default:
++		return raw, true
++	}
+ }
+
+ func semanticJSONString(raw json.RawMessage, expected string) bool {
+diff --git a/internal/cache/semantic_answer_identity_test.go b/internal/cache/semantic_answer_identity_test.go
+index 20e56a4..4d69b4c 100644
+--- a/internal/cache/semantic_answer_identity_test.go
++++ b/internal/cache/semantic_answer_identity_test.go
+@@ -108,3 +108,42 @@ func TestSemanticAnswerIdentityFallsBackOnUnsupportedResponses(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestSemanticAnswerIdentityObjectOrderOnly(t *testing.T) {
++	first := semanticIdentityTestResponse(`[{"index":0,"message":{"role":"assistant","content":[{"type":"text","value":9007199254740993},{"type":"text","value":"否定条件不变"}]},"finish_reason":"stop"}]`)
++	second := semanticIdentityTestResponse(`[{"finish_reason":"stop","message":{"content":[{"value":9007199254740993,"type":"text"},{"value":"否定条件不变","type":"text"}],"role":"assistant"},"index":0}]`)
++	left, leftOK := semanticAnswerIdentity(first)
++	right, rightOK := semanticAnswerIdentity(second)
++	if !leftOK || !rightOK || !bytes.Equal(left, right) {
++		t.Fatal("equivalent object member order still creates an answer competitor")
++	}
++	for _, changed := range [][]byte{
++		bytes.Replace(second, []byte("9007199254740993"), []byte("9007199254740992"), 1),
++		bytes.Replace(second, []byte("9007199254740993"), []byte("9007199254740993.0"), 1),
++		bytes.Replace(second, []byte("否定条件不变"), []byte("否定条件已变"), 1),
++		semanticIdentityTestResponse(`[{"index":0,"message":{"role":"assistant","content":[{"type":"text","value":"否定条件不变"},{"type":"text","value":9007199254740993}]},"finish_reason":"stop"}]`),
++	} {
++		identity, ok := semanticAnswerIdentity(changed)
++		if !ok || bytes.Equal(left, identity) {
++			t.Fatal("object ordering discarded answer data or array position")
++		}
++	}
++	candidates := []semanticCandidate{{score: .98, entry: semanticEntry{Value: first}}, {score: .97, entry: semanticEntry{Value: second}}, {score: .80, entry: semanticEntry{Value: []byte("different answer")}}}
++	if margin := semanticMargin(candidates); margin < .17 || margin > .19 {
++		t.Fatalf("different answer competitor disappeared: %v", margin)
++	}
++}
++
++func TestSemanticAnswerIdentityKeepsPrimitiveTokensAndInvalidKeys(t *testing.T) {
++	message := func(content string) []byte {
++		return semanticIdentityTestResponse(`[{"index":0,"message":{"role":"assistant","content":` + content + `},"finish_reason":"stop"}]`)
++	}
++	first, ok := semanticAnswerIdentity(message(`"A"`))
++	second, otherOK := semanticAnswerIdentity(message(`"\u0041"`))
++	if !ok || !otherOK || bytes.Equal(first, second) {
++		t.Fatal("primitive token normalization went beyond member ordering")
++	}
++	if _, ok := semanticAnswerIdentity(message(`[{"\ud800":1}]`)); ok {
++		t.Fatal("lossy object key decoding must retain raw answer identity")
++	}
++}
+diff --git a/internal/cache/semantic_embedding_flight.go b/internal/cache/semantic_embedding_flight.go
+index 0bb5593..e9e480e 100644
+--- a/internal/cache/semantic_embedding_flight.go
++++ b/internal/cache/semantic_embedding_flight.go
+@@ -15,12 +15,40 @@ import (
+ // current vector store and applies all acceptance gates.
+ type semanticEmbeddingFlights struct {
+ 	mu         sync.Mutex
++	stats      semanticMemoCounters
+ 	generation uint64
+ 	flights    map[[sha256.Size]byte]*semanticEmbeddingFlight
+ 	entries    map[[sha256.Size]byte]*list.Element
+ 	order      *list.List
+ }
+
++// completed is a non-admitting probe for the single background worker. It must
++// not join an in-flight dependency while that worker already owns its slot.
++func (f *semanticEmbeddingFlights) completed(ctx context.Context, opts SemanticOptions, query semanticEntry) ([]float64, bool) {
++	if ctx.Err() != nil || opts.TTL <= 0 || opts.ProfileQueueCapacity <= 0 {
++		return nil, false
++	}
++	key := semanticEmbeddingFlightKey(opts.Embedding, query)
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	if ctx.Err() != nil {
++		return nil, false
++	}
++	if element := f.entries[key]; element != nil {
++		entry := element.Value.(semanticEmbeddingMemoEntry)
++		if time.Now().Before(entry.expiresAt) {
++			f.order.MoveToFront(element)
++			f.stats.hits.Add(1)
++			return append([]float64(nil), entry.vector...), true
++		}
++		f.order.Remove(element)
++		delete(f.entries, key)
++		f.stats.ttlEvictions.Add(1)
++	}
++	f.stats.misses.Add(1)
++	return nil, false
++}
++
+ type semanticEmbeddingMemoEntry struct {
+ 	key       [sha256.Size]byte
+ 	vector    []float64
+@@ -95,6 +123,7 @@ func (f *semanticEmbeddingFlights) runObserved(ctx context.Context, opts Semanti
+ 			if time.Now().Before(entry.expiresAt) {
+ 				f.order.MoveToFront(element)
+ 				vector := append([]float64(nil), entry.vector...)
++				f.stats.hits.Add(1)
+ 				f.mu.Unlock()
+ 				if err := ctx.Err(); err != nil {
+ 					return nil, err
+@@ -106,9 +135,14 @@ func (f *semanticEmbeddingFlights) runObserved(ctx context.Context, opts Semanti
+ 			}
+ 			f.order.Remove(element)
+ 			delete(f.entries, key)
++			f.stats.ttlEvictions.Add(1)
+ 		}
+ 	}
++	f.stats.misses.Add(1)
+ 	call := f.flights[key]
++	if call != nil {
++		f.stats.joins.Add(1)
++	}
+ 	if call == nil && len(f.flights) >= opts.ProfileQueueCapacity {
+ 		f.mu.Unlock()
+ 		return directSemanticEmbeddingObserved(ctx, opts.Embedding, query.Question, observation, admission...)
+@@ -189,6 +223,7 @@ func (f *semanticEmbeddingFlights) work(ctx context.Context, opts SemanticOption
+ }
+
+ func (f *semanticEmbeddingFlights) storeLocked(key [sha256.Size]byte, vector []float64, opts SemanticOptions) {
++	f.stats.stores.Add(1)
+ 	if f.entries == nil {
+ 		f.entries = make(map[[sha256.Size]byte]*list.Element)
+ 		f.order = list.New()
+@@ -204,6 +239,7 @@ func (f *semanticEmbeddingFlights) storeLocked(key [sha256.Size]byte, vector []f
+ 		oldest := f.order.Back()
+ 		delete(f.entries, oldest.Value.(semanticEmbeddingMemoEntry).key)
+ 		f.order.Remove(oldest)
++		f.stats.capacityEvictions.Add(1)
+ 	}
+ }
+
+@@ -214,6 +250,7 @@ func (f *semanticEmbeddingFlights) leave(key [sha256.Size]byte, call *semanticEm
+ 	if len(call.waiters) == 0 {
+ 		if f.flights[key] == call {
+ 			delete(f.flights, key)
++			f.stats.lastWaiterCancels.Add(1)
+ 		}
+ 		call.cancel()
+ 	}
+@@ -222,6 +259,7 @@ func (f *semanticEmbeddingFlights) leave(key [sha256.Size]byte, call *semanticEm
+ func (f *semanticEmbeddingFlights) clear() {
+ 	f.mu.Lock()
+ 	f.generation++
++	f.stats.resetInvalidations.Add(int64(len(f.entries)))
+ 	for _, call := range f.flights {
+ 		call.cancel()
+ 	}
+diff --git a/internal/cache/semantic_lifecycle.go b/internal/cache/semantic_lifecycle.go
+index 9976ca7..296d27e 100644
+--- a/internal/cache/semantic_lifecycle.go
++++ b/internal/cache/semantic_lifecycle.go
+@@ -323,6 +323,10 @@ func (s *semanticCache) lookupLifecycleDecision(ctx context.Context, in Semantic
+ 	if l == nil {
+ 		return s.lookup(ctx, in)
+ 	}
++	// Publication waiting is part of the same synchronous lookup budget. The
++	// inner lookup inherits this deadline instead of restarting it after the gate.
++	ctx, cancelSyncBudget := bindSyncBudget(ctx, s.opts.SyncBudget)
++	defer cancelSyncBudget()
+ 	if s.opts.QueryBudget > 0 {
+ 		var cancel context.CancelFunc
+ 		ctx, cancel = context.WithTimeout(ctx, s.opts.QueryBudget)
+diff --git a/internal/cache/semantic_rerank_memo.go b/internal/cache/semantic_rerank_memo.go
+index 70ef12b..77fedf9 100644
+--- a/internal/cache/semantic_rerank_memo.go
++++ b/internal/cache/semantic_rerank_memo.go
+@@ -16,6 +16,7 @@ import (
+ // the vector store and applies every semantic acceptance gate.
+ type semanticRerankMemo struct {
+ 	mu         sync.Mutex
++	stats      semanticMemoCounters
+ 	entries    map[[sha256.Size]byte]*list.Element
+ 	order      *list.List
+ 	generation uint64
+@@ -25,6 +26,13 @@ type semanticRerankMemo struct {
+ // prime runs synchronously in an already admitted profile worker. It must not
+ // create a detached flight that can outlive that worker's dependency slot.
+ func (m *semanticRerankMemo) prime(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate) error {
++	if opts.CanonicalRerankOrder {
++		ordered, order := semanticCanonicalRerankCandidates(candidates)
++		opts.CanonicalRerankOrder = false
++		err := m.prime(ctx, opts, query, ordered)
++		semanticRestoreRerankScores(candidates, ordered, order)
++		return err
++	}
+ 	m.mu.Lock()
+ 	generation := m.generation
+ 	m.mu.Unlock()
+@@ -62,6 +70,13 @@ func (m *semanticRerankMemo) runObserved(ctx context.Context, opts SemanticOptio
+ }
+
+ func (m *semanticRerankMemo) runPoolObserved(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, observation *SemanticDependencyObservation, pool *SemanticPoolObservation, admission ...semanticDependencyAdmission) (resultErr error) {
++	if opts.CanonicalRerankOrder {
++		ordered, order := semanticCanonicalRerankCandidates(candidates)
++		opts.CanonicalRerankOrder = false
++		err := m.runPoolObserved(ctx, opts, query, ordered, observation, pool, admission...)
++		semanticRestoreRerankScores(candidates, ordered, order)
++		return err
++	}
+ 	if observation != nil {
+ 		*observation = SemanticDependencyObservation{}
+ 		defer func() { semanticObserveStatus(observation, resultErr) }()
+@@ -89,6 +104,7 @@ func (m *semanticRerankMemo) runPoolObserved(ctx context.Context, opts SemanticO
+ 				return err
+ 			}
+ 			m.order.MoveToFront(element)
++			m.stats.hits.Add(1)
+ 			for i, score := range entry.scores {
+ 				candidates[i].logit, candidates[i].rerank = score.logit, score.rerank
+ 			}
+@@ -100,12 +116,17 @@ func (m *semanticRerankMemo) runPoolObserved(ctx context.Context, opts SemanticO
+ 		}
+ 		m.order.Remove(element)
+ 		delete(m.entries, key)
++		m.stats.ttlEvictions.Add(1)
+ 	}
++	m.stats.misses.Add(1)
+ 	budget := opts.QueryBudget
+ 	if opts.Reranker.Timeout > 0 && (budget <= 0 || opts.Reranker.Timeout < budget) {
+ 		budget = opts.Reranker.Timeout
+ 	}
+ 	call := m.flights[key]
++	if call != nil {
++		m.stats.joins.Add(1)
++	}
+ 	if call == nil && (budget <= 0 || len(m.flights) >= opts.ProfileQueueCapacity) {
+ 		m.mu.Unlock()
+ 		if observation != nil {
+@@ -201,6 +222,7 @@ func (m *semanticRerankMemo) runDirect(ctx context.Context, opts SemanticOptions
+ }
+
+ func (m *semanticRerankMemo) storeLocked(key [sha256.Size]byte, scores []semanticRerankMemoScore, opts SemanticOptions) {
++	m.stats.stores.Add(1)
+ 	if m.entries == nil {
+ 		m.entries = make(map[[sha256.Size]byte]*list.Element)
+ 		m.order = list.New()
+@@ -216,6 +238,7 @@ func (m *semanticRerankMemo) storeLocked(key [sha256.Size]byte, scores []semanti
+ 		oldest := m.order.Back()
+ 		delete(m.entries, oldest.Value.(semanticRerankMemoEntry).key)
+ 		m.order.Remove(oldest)
++		m.stats.capacityEvictions.Add(1)
+ 	}
+ }
+
+@@ -256,6 +279,7 @@ func (m *semanticRerankMemo) leaveFlight(key [sha256.Size]byte, call *semanticRe
+ 	if len(call.waiters) == 0 {
+ 		if m.flights[key] == call {
+ 			delete(m.flights, key)
++			m.stats.lastWaiterCancels.Add(1)
+ 		}
+ 		call.cancel()
+ 	}
+@@ -264,6 +288,7 @@ func (m *semanticRerankMemo) leaveFlight(key [sha256.Size]byte, call *semanticRe
+ func (m *semanticRerankMemo) clear() {
+ 	m.mu.Lock()
+ 	m.generation++
++	m.stats.resetInvalidations.Add(int64(len(m.entries)))
+ 	for _, call := range m.flights {
+ 		call.cancel()
+ 	}
+diff --git a/internal/config/config.go b/internal/config/config.go
+index 5275962..4549d3b 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -1702,6 +1702,10 @@ type SemanticCacheConfig struct {
+
+ 	// SuppressAmbiguousWriteback 仅阻止本请求最终 enforce low_margin MISS 的新语义记录/Profile 入队；缺省 false。
+ 	SuppressAmbiguousWriteback bool `yaml:"suppress_ambiguous_writeback"`
++	// CoalesceProfiles only merges identical queued profile work; default false.
++	CoalesceProfiles bool `yaml:"coalesce_profiles"`
++	// CanonicalRerankOrder canonicalizes actual reranker inputs before memoization; default false.
++	CanonicalRerankOrder bool `yaml:"canonical_rerank_order"`
+
+ 	// OverlapUpstream 允许 M11 将完整回放 leader 的流式语义判断与唯一上游请求并行；缺省 false。
+ 	OverlapUpstream bool `yaml:"overlap_upstream"`
+diff --git a/internal/registry/decode_signals_test.go b/internal/registry/decode_signals_test.go
+index 329b687..1ac522f 100644
+--- a/internal/registry/decode_signals_test.go
++++ b/internal/registry/decode_signals_test.go
+@@ -2,6 +2,7 @@ package registry
+
+ import (
+ 	"testing"
++	"time"
+
+ 	"maas-smart-gateway/internal/config"
+ )
+@@ -105,6 +106,7 @@ func TestOnRequestDecodeTracksLongRequestRatio(t *testing.T) {
+ func TestOnRequestDecodeDoesNotTouchTTFTSignals(t *testing.T) {
+ 	inst := &Instance{ID: "e1"}
+ 	inst.OnRequestEnd(0.5, 120, false)
++	inst.SetLastSampleAtForTest(time.Now().Add(-time.Hour))
+
+ 	before := inst.Snapshot().Signals
+ 	inst.OnRequestDecode(0.5, 9, 300)
+@@ -116,6 +118,55 @@ func TestOnRequestDecodeDoesNotTouchTTFTSignals(t *testing.T) {
+ 	if after.EWMAErrorRate != before.EWMAErrorRate {
+ 		t.Errorf("decode 观测不得改动错误率：before=%v after=%v", before.EWMAErrorRate, after.EWMAErrorRate)
+ 	}
++	if !after.LastSampleAt.Equal(before.LastSampleAt) {
++		t.Errorf("decode 观测不得把过期 TTFT 刷新：before=%v after=%v", before.LastSampleAt, after.LastSampleAt)
++	}
++}
++
++func TestRequestFeedbackFreshnessTracksOnlyObservedPhase(t *testing.T) {
++	for _, tc := range []struct {
++		name       string
++		tpot       float64
++		completion int
++		canceled   bool
++	}{
++		{name: "decode_and_length", tpot: 9, completion: 300},
++		{name: "decode_only", tpot: 9},
++		{name: "length_only", completion: 300},
++		{name: "no_phase_sample"},
++		{name: "canceled", canceled: true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			inst := &Instance{ID: "e1"}
++			inst.OnRequestEnd(0.5, 120, false)
++			old := time.Now().Add(-time.Hour)
++			inst.SetLastSampleAtForTest(old)
++			inst.SetLastDecodeSampleAtForTest(old)
++			inst.OnRequestStart()
++			if tc.canceled {
++				inst.OnRequestEndCanceled()
++			} else {
++				// Successful completion alone does not observe first content.
++				inst.OnRequestEnd(0.5, 0, false)
++				inst.OnRequestDecode(0.5, tc.tpot, tc.completion)
++			}
++			after := inst.Snapshot().Signals
++			if !after.LastSampleAt.Equal(old) || after.EWMATTFTMS != 120 || after.EWMASamples != 1 {
++				t.Fatalf("unobserved TTFT became fresh: %+v", after)
++			}
++			if got := after.LastDecodeSampleAt.After(old); got != (tc.tpot > 0) {
++				t.Fatalf("decode freshness changed without its phase sample: %+v", after)
++			}
++			if after.Concurrency != 0 {
++				t.Fatalf("request completion leaked local inflight: %+v", after)
++			}
++		})
++	}
++	inst := &Instance{ID: "cold"}
++	inst.OnRequestDecodeUnit(0.5, 9, 300, 1, 0)
++	if !inst.Snapshot().Signals.LastSampleAt.IsZero() {
++		t.Fatal("decode feedback cannot invent a first TTFT observation")
++	}
+ }
+
+ // ---- decode 负载信号：后端采集与区间增量 ----
+diff --git a/internal/registry/registry.go b/internal/registry/registry.go
+index e56568a..6f61227 100644
+--- a/internal/registry/registry.go
++++ b/internal/registry/registry.go
+@@ -426,7 +426,7 @@ type Signals struct {
+ 	EWMAErrorRate float64
+ 	// EWMASamples 为已积累的样本数，为 0 时上层应使用集群中位数而非 0。
+ 	EWMASamples int64
+-	// LastSampleAt 是最近一次收到业务请求样本的时刻。
++	// LastSampleAt 是最近一次收到有效 TTFT 样本的时刻。
+ 	//
+ 	// 这个字段用于识别"信号饥饿"：一个实例如果长时间没收到请求，
+ 	// 它的 EWMA 会停留在最后一次观测上，而那次观测可能来自很久以前、
+@@ -897,7 +897,6 @@ func (in *Instance) OnRequestDecode(alpha float64, tpotMS float64, completionTok
+ 		}
+ 		s.EWMATPOTSamples++
+ 		s.LastDecodeSampleAt = time.Now()
+-		s.LastSampleAt = time.Now()
+ 	}
+
+ 	// --- 长请求占比 EWMA ---
+@@ -916,7 +915,6 @@ func (in *Instance) OnRequestDecode(alpha float64, tpotMS float64, completionTok
+ 			s.LongRequestRatio = alpha*sample + (1-alpha)*s.LongRequestRatio
+ 		}
+ 		s.LongRequestSamples++
+-		s.LastSampleAt = time.Now()
+ 	}
+
+ 	s.UpdatedAt = time.Now()
+diff --git a/internal/registry/workload.go b/internal/registry/workload.go
+index 71e03f5..345f8c0 100644
+--- a/internal/registry/workload.go
++++ b/internal/registry/workload.go
+@@ -151,12 +151,15 @@ func (t *WorkTicket) StartDecode() {
+ 	}
+ 	t.started = true
+ 	t.lastAt = time.Now()
+-	t.mu.Unlock()
+
++	// Keep the ticket locked until its real decode count is registered.
++	// Otherwise Finish can settle started=true before ActiveDecode is added,
++	// leaving the subsequent increment permanently unbalanced.
+ 	t.inst.mu.Lock()
+ 	t.inst.signals.ActiveDecode++
+ 	t.inst.signals.UpdatedAt = time.Now()
+ 	t.inst.mu.Unlock()
++	t.mu.Unlock()
+ }
+
+ // Advance 上报一次进度：已生成输出块数的**绝对值**。
+diff --git a/internal/routing/scheduler.go b/internal/routing/scheduler.go
+index 36719e5..ab6e8aa 100644
+--- a/internal/routing/scheduler.go
++++ b/internal/routing/scheduler.go
+@@ -602,10 +602,12 @@ type ScoreBreakdown struct {
+ 	LongRequestValid  bool
+
+ 	// TPOTSource 说明本次 TPOT 取值来自哪条链路：
+-	// "ewma"（网关请求路径）/ "backend"（后端指标）/ "cluster"（集群中位数）/ "none"。
++	// "instant_token"（新鲜且非折算的输出单位信号）/ "ewma"（网关请求路径）/
++	// "backend"（后端指标）/ "cluster"（集群中位数）/ "none"。
+ 	// 分开暴露的理由与前缀门控一致：只看一个数字无法判断
+ 	// "TPOT 项为什么没起作用"——是没开权重、还是没有信号。
+ 	TPOTSource                   string
++	TPOTTokenFallbackReason      string  `json:"tpot_token_fallback_reason,omitempty"`
+ 	TPOTSignalAgeMS              float64 `json:"tpot_signal_age_ms,omitempty"`
+ 	TPOTSignalValid              bool    `json:"tpot_signal_valid,omitempty"`
+ 	WeightedDecodeBudgetFallback bool    `json:"weighted_decode_budget_fallback,omitempty"`
+@@ -4069,7 +4071,42 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
+ 	// 只用**新鲜**样本：与 applyStalenessDecay 解决的问题同源——
+ 	// 一个很久没被采样的实例，它的 EWMA 停在过去的观测上，
+ 	// 把它当作当前速度会让倾斜自我强化（详细分析见 applyStalenessDecay）。
++	// Only the explicitly enabled weighted TPOT term consumes token-unit
++	// progress observations. Never substitute the helper's chunk-unit fallback.
++	var tokenTPOT float64
++	var tokenTPOTValid bool
++	if scfg.Strategy == StrategyWeightedCost && w.TPOT > 0 {
++		sig := v.Signals
++		switch {
++		case sig.InstantTPOTTokenSamples <= 0:
++			b.TPOTTokenFallbackReason = "no token-unit TPOT sample"
++		case sig.InstantTPOTTokenDerived:
++			b.TPOTTokenFallbackReason = "token-unit TPOT uses configured chunk conversion"
++		case sig.InstantTPOTTokenMS <= 0 || math.IsNaN(sig.InstantTPOTTokenMS) || math.IsInf(sig.InstantTPOTTokenMS, 0):
++			b.TPOTTokenFallbackReason = "invalid token-unit TPOT value"
++		case sig.InstantTPOTTokenAt.IsZero():
++			b.TPOTTokenFallbackReason = "token-unit TPOT timestamp missing"
++		case time.Since(sig.InstantTPOTTokenAt) < 0 || time.Since(sig.InstantTPOTTokenAt) > stalenessFull:
++			b.TPOTTokenFallbackReason = "token-unit TPOT timestamp outside freshness window"
++		default:
++			value, valid, source := s.pickInstantTPOT(v, stats)
++			if valid && source == "instant_token" {
++				tokenTPOT, tokenTPOTValid = value, true
++			} else {
++				b.TPOTTokenFallbackReason = "token-unit TPOT expired before selection"
++			}
++		}
++	}
+ 	switch {
++	case tokenTPOTValid:
++		b.RawTPOTMS = tokenTPOT
++		b.TPOTSource = "instant_token"
++		b.TPOTValid = true
++		b.TPOTNorm = clamp01(tokenTPOT / tpotNormMS)
++		if scfg.TPOTSignalEvidence {
++			b.TPOTSignalValid = true
++			b.TPOTSignalAgeMS = math.Max(0, time.Since(v.Signals.InstantTPOTTokenAt).Seconds()*1000)
++		}
+ 	case v.Signals.EWMATPOTSamples > 0:
+ 		tpot := s.applyDecodeStalenessDecay(v.Signals.EWMATPOTMS, stats.MedianTPOTMS, v.Signals)
+ 		b.RawTPOTMS = tpot
+@@ -4426,6 +4463,8 @@ func decisionInputsFor(v registry.InstanceView, b ScoreBreakdown) []DecisionInpu
+ 	add("ewma_ttft_ms", b.RawTTFTMS, s.EWMASamples > 0, true, ttftSource, ttftAt, ttftFallback)
+ 	tpotSource, tpotAt, tpotFallback := "request_path_ewma", s.LastDecodeSampleAt, ""
+ 	switch b.TPOTSource {
++	case "instant_token":
++		tpotAt = s.InstantTPOTTokenAt
+ 	case "backend":
+ 		tpotSource = "backend_scrape"
+ 		tpotAt = backendAt
+@@ -4439,6 +4478,12 @@ func decisionInputsFor(v registry.InstanceView, b ScoreBreakdown) []DecisionInpu
+ 		tpotAt = time.Time{}
+ 		tpotFallback = "no TPOT source available"
+ 	}
++	if b.TPOTTokenFallbackReason != "" {
++		if tpotFallback != "" {
++			tpotFallback += "; "
++		}
++		tpotFallback += b.TPOTTokenFallbackReason
++	}
+ 	add("effective_tpot_ms", b.RawTPOTMS, b.TPOTSource != "none", true, tpotSource, tpotAt, tpotFallback)
+ 	longUsed := b.LongRequestValid || b.Contribution["long_request"] != 0
+ 	longFallback := ""
+@@ -4447,7 +4492,7 @@ func decisionInputsFor(v registry.InstanceView, b ScoreBreakdown) []DecisionInpu
+ 	}
+ 	add("long_request_ratio", s.LongRequestRatio, s.LongRequestSamples > 0, longUsed, "request_path_ewma", s.LastDecodeSampleAt, longFallback)
+ 	add("prefill_ms_per_token", s.EWMAPrefillMSPerToken, s.PrefillSamples > 0, b.ServiceCurveSource == "request_path_ewma", "request_path_ewma", s.LastPrefillSampleAt, "")
+-	add("instant_tpot_token_ms", s.InstantTPOTTokenMS, s.InstantTPOTTokenSamples > 0, b.ServiceCurveSource == "request_path_ewma", "request_path_ewma", s.InstantTPOTTokenAt, "")
++	add("instant_tpot_token_ms", s.InstantTPOTTokenMS, s.InstantTPOTTokenSamples > 0, b.ServiceCurveSource == "request_path_ewma" || b.TPOTSource == "instant_token", "request_path_ewma", s.InstantTPOTTokenAt, "")
+ 	curveSource := "fallback"
+ 	curveAt := time.Time{}
+ 	curveFallback := "service-curve source is recorded on the candidate score; no underlying sample timestamp is exposed by this source"
+diff --git a/internal/routing/servicecurve.go b/internal/routing/servicecurve.go
+index 2627019..1777b18 100644
+--- a/internal/routing/servicecurve.go
++++ b/internal/routing/servicecurve.go
+@@ -466,8 +466,12 @@ type ServiceObservation struct {
+ 	// Class 是本次请求的输出长度档位（M7 的纯分类）。
+ 	Class OutputClass
+
+-	// TTFTMS 是首 Token 延迟，**含网关排队**（毫秒）。<= 0 表示无样本。
++	// TTFTMS is time to first visible content in milliseconds. Legacy callers
++	// include gateway wait; TTFTFromUpstreamDispatch selects the backend scope.
++	// Values <= 0 mean no sample.
+ 	TTFTMS float64
++	// TTFTFromUpstreamDispatch excludes pre-dispatch gateway/L3 waiting.
++	TTFTFromUpstreamDispatch bool
+ 	// QueueWaitMS 是本次在网关等待队列里的停留时长（毫秒）。
+ 	QueueWaitMS float64
+ 	// Stage values are actual backend measurements returned after this request was routed.
+@@ -688,6 +692,10 @@ type serviceCellState struct {
+ 	count int
+ 	dirty bool
+ 	agg   serviceCellAgg
++	// Cached aggregates expire with their oldest still-valid sample even when
++	// no new observation arrives for this backend/output class.
++	aggTTL    time.Duration
++	expiresAt time.Time
+
+ 	// lastPrefixHitTokens 是最近一次从 M4 读到的前缀命中累计值。
+ 	lastPrefixHitTokens float64
+@@ -802,11 +810,13 @@ func (st *serviceCellState) read(now time.Time, cfg ServiceCurveConfig) (service
+ 		ttl = time.Duration(cfg.WindowTTLMS) * time.Millisecond
+ 	}
+
+-	if st.dirty || len(st.ring) != window {
++	if st.dirty || len(st.ring) != window || st.aggTTL != ttl ||
++		(!st.expiresAt.IsZero() && now.After(st.expiresAt)) {
+ 		agg := serviceCellAgg{
+ 			prefixHitTokens: st.lastPrefixHitTokens,
+ 			prefixHitValid:  st.lastPrefixHitValid,
+ 		}
++		var expiresAt time.Time
+ 		var (
+ 			sumTTFT, sumTPOT, sumPrefill, sumQueue float64
+ 			sumStreams, sumReqs, sumTokens         float64
+@@ -822,6 +832,12 @@ func (st *serviceCellState) read(now time.Time, cfg ServiceCurveConfig) (service
+ 			if !s.at.IsZero() && ttl > 0 && now.Sub(s.at) > ttl {
+ 				continue
+ 			}
++			if !s.at.IsZero() && ttl > 0 {
++				at := s.at.Add(ttl)
++				if expiresAt.IsZero() || at.Before(expiresAt) {
++					expiresAt = at
++				}
++			}
+ 			agg.samples++
+ 			sumStreams += s.streams
+ 			sumReqs += s.reqs
+@@ -899,6 +915,7 @@ func (st *serviceCellState) read(now time.Time, cfg ServiceCurveConfig) (service
+ 			agg.baseTPOTMS = 0
+ 		}
+ 		st.agg = agg
++		st.aggTTL, st.expiresAt = ttl, expiresAt
+ 		st.dirty = false
+ 	}
+ 	return st.agg, st.agg.samples > 0
+@@ -1363,7 +1380,10 @@ func (s *Scheduler) ObserveDecode(obs ServiceObservation) {
+ 	} else if ttftQueueMode != "observed" && ttftQueueMode != "observed_shadow" && obs.TTFTMS > 0 && obs.PromptTokens > 0 {
+ 		// Preserve the frozen legacy path only. The observed model never treats
+ 		// end-to-first-content as a pure Prefill sample.
+-		prefill := obs.TTFTMS - obs.QueueWaitMS
++		prefill := obs.TTFTMS
++		if !obs.TTFTFromUpstreamDispatch {
++			prefill -= obs.QueueWaitMS
++		}
+ 		if prefill > 0 {
+ 			sample.prefillMS = prefill / float64(obs.PromptTokens)
+ 		}
+diff --git a/tests/p3-prefix.ps1 b/tests/p3-prefix.ps1
+index 4e67697..c0faf56 100644
+--- a/tests/p3-prefix.ps1
++++ b/tests/p3-prefix.ps1
+@@ -20,6 +20,10 @@
+ $ErrorActionPreference = 'Stop'
+ $Base = if ($env:GATEWAY_BASE) { $env:GATEWAY_BASE } else { 'http://127.0.0.1:8080' }
+ $Key = if ($env:GATEWAY_KEY) { $env:GATEWAY_KEY } else { 'sk-dev-local-only' }
++$AdminKey = $env:GATEWAY_ADMIN_KEY
++if ([string]::IsNullOrWhiteSpace($AdminKey) -or $AdminKey -eq $Key) {
++    throw 'GATEWAY_ADMIN_KEY must be set to a separate management key.'
++}
+ $Model = 'qwen2.5-14b-instruct'
+
+ $pass = 0
+@@ -96,7 +100,7 @@ Start-Sleep -Seconds 2
+ # --- 前置：确认亲和目录已启用 ---
+ Write-Host "`n[0] 前置检查：亲和目录是否启用" -ForegroundColor Yellow
+ try {
+-    $aff = Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10
++    $aff = Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10
+     if ($aff.enabled) {
+         Check "前缀亲和已启用" $true ""
+         Write-Host ("       TTL={0}s  单前缀实例上限={1}" -f $aff.stats.ttl_seconds, $aff.stats.max_instances_per_prefix)
+@@ -123,7 +127,7 @@ Write-Host ("       分布: " + (($baseline.GetEnumerator() | ForEach-Object { "
+ # test. Verify successful requests here; directory reuse below proves affinity.
+ $baselineTotal = ($baseline.Values | Measure-Object -Sum).Sum
+ Check "基线阶段请求全部成功" ($baselineTotal -eq 20) "成功 $baselineTotal / 20"
+-$affinityHitsBefore = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10).stats.hits
++$affinityHitsBefore = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10).stats.hits
+
+ # --- 阶段 2：固定一个长 System Prompt，反复请求不同问题 ---
+ Write-Host "`n[阶段 2] 固定长 System Prompt，发送 30 个不同问题" -ForegroundColor Yellow
+@@ -141,7 +145,7 @@ for ($i = 0; $i -lt 30; $i++) {
+ }
+ Write-Host ("       分布: " + (($dist.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', '))
+ Write-Host ("       前 6 次选点: " + ($firstFew -join ' -> '))
+-$affinityHitsAfter = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10).stats.hits
++$affinityHitsAfter = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10).stats.hits
+ Check "共享前缀实际触发亲和目录命中" ($affinityHitsAfter -gt $affinityHitsBefore) "hits: $affinityHitsBefore -> $affinityHitsAfter"
+
+ # --- 阶段 3：判定 ---
+@@ -173,7 +177,7 @@ try {
+ }
+ Start-Sleep -Seconds 3
+ $multi = @{}
+-$multiBefore = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10).stats
++$multiBefore = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10).stats
+ for ($p = 0; $p -lt 4; $p++) {
+     $sysP = "多前缀均衡验证之第 $p 组系统提示词。" +
+         ("这是用于构造足够长前缀的填充内容，确保超过短提示词阈值。" * 10)
+@@ -187,7 +191,7 @@ $mTop = ($multi.Values | Measure-Object -Maximum).Maximum
+ $mShare = if ($mTotal -gt 0) { $mTop / $mTotal } else { 0 }
+ Write-Host ("       整体分布: " + (($multi.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', '))
+ Write-Host ("       最大份额 = {0:P0}" -f $mShare)
+-$multiAfter = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10).stats
++$multiAfter = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10).stats
+ Check "不同前缀的32次请求均成功" ($mTotal -eq 32) "成功 $mTotal / 32"
+ Check "四个不同前缀有独立目录记录" ($multiAfter.prefixes -ge 4) "prefixes=$($multiAfter.prefixes)"
+ Check "多个前缀实际产生目录复用" ($multiAfter.hits -gt $multiBefore.hits) "hits: $($multiBefore.hits) -> $($multiAfter.hits)"
+@@ -195,7 +199,7 @@ Check "多个前缀实际产生目录复用" ($multiAfter.hits -gt $multiBefore.
+ # --- 阶段 4：目录统计 ---
+ Write-Host "`n[阶段 4] 亲和目录统计" -ForegroundColor Yellow
+ try {
+-    $aff = Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10
++    $aff = Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10
+     $s = $aff.stats
+     Write-Host ("       前缀数={0} 实例数={1} 记录数={2}" -f $s.prefixes, $s.instances, $s.records)
+     Write-Host ("       查询={0} 命中={1} 命中率={2:P1} 已清理={3}" -f $s.lookups, $s.hits, $s.hit_rate, $s.pruned)
+diff --git a/tests/p4-reliability.ps1 b/tests/p4-reliability.ps1
+index 668af76..ccbc51f 100644
+--- a/tests/p4-reliability.ps1
++++ b/tests/p4-reliability.ps1
+@@ -13,6 +13,10 @@
+ $ErrorActionPreference = 'Stop'
+ $Base = if ($env:GATEWAY_BASE) { $env:GATEWAY_BASE } else { 'http://127.0.0.1:8080' }
+ $Key = if ($env:GATEWAY_KEY) { $env:GATEWAY_KEY } else { 'sk-dev-local-only' }
++$AdminKey = $env:GATEWAY_ADMIN_KEY
++if ([string]::IsNullOrWhiteSpace($AdminKey) -or $AdminKey -eq $Key) {
++    throw 'GATEWAY_ADMIN_KEY must be set to a separate management key.'
++}
+ $Model = 'qwen2.5-14b-instruct'
+
+ $pass = 0
+@@ -273,7 +277,7 @@ Check "指标行数在合理上界内（< 3000）" ($totalSeries -lt 3000) "行
+ # --- 8. 限流统计接口 ---
+ Write-Host "`n[8] /debug/ratelimit 接口" -ForegroundColor Yellow
+ try {
+-    $rl = Invoke-RestMethod -Uri "$Base/debug/ratelimit" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10
++    $rl = Invoke-RestMethod -Uri "$Base/debug/ratelimit" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10
+     Write-Host ("       启用={0} 放行={1} 拒绝={2} 活跃租户={3} 全局在途={4}" -f `
+         $rl.enabled, $rl.allowed, $rl.rejected, $rl.active_tenants, $rl.global_inflight)
+     Check "限流已启用" ($rl.enabled -eq $true) "enabled=$($rl.enabled)"
+diff --git a/tests/tail-opt/run_all_isolated.py b/tests/tail-opt/run_all_isolated.py
+index 8e4f55b..275bbd9 100644
+--- a/tests/tail-opt/run_all_isolated.py
++++ b/tests/tail-opt/run_all_isolated.py
+@@ -28,11 +28,12 @@ def main():
+     while gp in [9001, 9002, 9003]:
+         gp = base.free_port()
+     cfg = (base.ROOT / "config/config.nogate.yaml").read_text(encoding="utf-8")
+-    cfg = cfg.replace("  allow_anonymous: false", "  trusted_proxies: [127.0.0.1/32]\n  allow_anonymous: false", 1)
++    cfg = cfg.replace("  allow_anonymous: false", "  admin_api_keys: [sk-test-admin-local-only]\n  trusted_proxies: [127.0.0.1/32]\n  allow_anonymous: false", 1)
+     config = out / "gateway.yaml"
+     config.write_text(cfg, encoding="utf-8")
+     env = dict(MAAS_GATEWAY_PROJECT_ROOT=str(base.ROOT), MAAS_GATEWAY_ARTIFACTS_ROOT=str(out / "checks"),
+-        GATEWAY_BASE=f"http://127.0.0.1:{gp}", GATEWAY_KEY="sk-dev-local-only", GATEWAY_MODEL="qwen2.5-14b-instruct")
++        GATEWAY_BASE=f"http://127.0.0.1:{gp}", GATEWAY_KEY="sk-dev-local-only", GATEWAY_ADMIN_KEY="sk-test-admin-local-only",
++        GATEWAY_MODEL="qwen2.5-14b-instruct")
+     owned = []
+     result = dict(state="starting", gateway_port=gp, mock_ports=[9001,9002,9003])
+     try:

@@ -1,0 +1,90 @@
+{
+  "status": "OFFLINE_PREPARED_NATIVE_TICKET_REQUIRED",
+  "source_archive_sha256": "19aa363e39ae6f3fe3fc8e27f64799022147b7590a0979b9d2974776810680b4",
+  "binary_sha256": "0f3556c2c24f1bcafff311b8a7f4971e8dd419fa230cde2e4acde09fa49ebeaa",
+  "owner": "lifecycle-goal-20261113-exclusive",
+  "query_memo": {
+    "enabled": true,
+    "capacity": 1024,
+    "max_bytes": 16777216,
+    "hit_ttl_ms": 500,
+    "miss_ttl_ms": 100
+  },
+  "frozen_controls": {
+    "guard-only": {
+      "path": "native-plan-v11-01/controls/guard-only-base.json",
+      "sha256": "91a5d4773356583b3afd25de3d278fe2c536875df388dbbcb40c5e6c4c3d300c"
+    },
+    "Gref": {
+      "path": "native-plan-v11-01/controls/Gref-base.json",
+      "sha256": "29a0d0f7caed5ec9b3686707636201de698e5d751b87aee78092a57b79a0c52e"
+    }
+  },
+  "effective_configs": {
+    "guard-only": {
+      "path": "native-plan-v11-01/controls/guard-only.json",
+      "sha256": "91a5d4773356583b3afd25de3d278fe2c536875df388dbbcb40c5e6c4c3d300c"
+    },
+    "memo-only": {
+      "path": "native-plan-v11-01/controls/memo-only.json",
+      "sha256": "53dc1ed25e7e9dd303c51d3f28444ec249e87817c483dbe6bf9038a0ec27b2c7"
+    },
+    "Gref": {
+      "path": "native-plan-v11-01/controls/Gref.json",
+      "sha256": "29a0d0f7caed5ec9b3686707636201de698e5d751b87aee78092a57b79a0c52e"
+    },
+    "Gref-memo": {
+      "path": "native-plan-v11-01/controls/Gref-memo.json",
+      "sha256": "0800a9182ddb5ed60dc9b308a6f72e475aba822a28f390703f3d6a55ad45fddc"
+    }
+  },
+  "parent_control_manifest_sha256": "e75533890916765089b6010a151641fad37eab75bf42f5b1d18f362406b9db25",
+  "phases": {
+    "pilot4": {
+      "order": [
+        "guard-only",
+        "memo-only",
+        "Gref",
+        "Gref-memo"
+      ],
+      "purpose": "One pair per comparison, opportunity/health diagnosis only, not repeated acceptance",
+      "dispatch_seconds_per_arm": 60,
+      "concurrency": 32
+    },
+    "confirm8": {
+      "order": [
+        "Gref-memo",
+        "Gref",
+        "memo-only",
+        "guard-only",
+        "guard-only",
+        "memo-only",
+        "Gref",
+        "Gref-memo"
+      ],
+      "purpose": "Only after independent additional grant; completes 3 reversed pairs per comparison together with unchanged pilot4",
+      "dispatch_seconds_per_arm": 60,
+      "concurrency": 32
+    }
+  },
+  "runtime_ports": [
+    28090,
+    28181,
+    28182,
+    28333,
+    28334,
+    29111,
+    29112,
+    29113,
+    29114,
+    29115
+  ],
+  "original_pool_unchanged": true,
+  "resource_scope": "RPC lookup/background actual client attempts; service CPU by role and load-window bounds per successful business request; remote lane CPU UNKNOWN; zero replay TPOT preserved",
+  "expected_time_minutes": {
+    "pilot4": 20,
+    "confirm8": 35,
+    "hard_ETAs_are_not_grants": true
+  },
+  "identifiability": "Full-pool duplicate excess46.948%, but minimum exact revisit4000 rows and first4000 unique. Actual timestamps/exact-cache/memo probe/invalidations decide opportunity."
+}

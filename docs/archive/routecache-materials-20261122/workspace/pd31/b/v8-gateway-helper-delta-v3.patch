@@ -1,0 +1,64 @@
+--- analyze-v8-gateway-v2.py
++++ analyze-v8-gateway-v3.py
+@@ -96,7 +96,12 @@
+ def family(item):
+     # NEW intent IDs can be unique per request. Preserve them only in finite
+     # representatives, never create thousands of singleton statistic tables.
+-    return "NEW" if item["trace"]["kind"]=="NEW" else item["trace"]["intent_id"]
++    if item["trace"]["kind"]=="novel":
++        return "NEW"
++    intent=item["trace"]["intent_id"]
++    if intent not in ("S1","S2","S3","S4"):
++        raise ValueError("non-novel intent outside frozen S1-S4 families")
++    return intent
+
+
+ def slim_diagnostic(event):
+@@ -284,6 +289,9 @@
+     # Preserve absence in every denominator rather than inventing a stage.
+     missing_diag_set=set(missing_diagnostics)
+     missing_diag_groups=collections.Counter(json.dumps([family(x),x["csv"]["kind"],x["csv"]["cache_status"],(x["event"] or {}).get("semantic_reason")]) for x in items if x["csv"]["request_id"] in missing_diag_set)
++    family_counts=collections.Counter(family(x) for x in items)
++    if family_counts!={"S1":1800,"S2":1800,"S3":1800,"S4":1800,"NEW":7200}:
++        raise ValueError("frozen family denominator mismatch: "+str(dict(family_counts)))
+     groups = {"all":items, "before420s":[x for x in items if x["trace"]["at_ms"]<420000],
+               "tail420-600s":[x for x in items if x["trace"]["at_ms"]>=420000]}
+     compact_groups = {}
+@@ -299,18 +307,24 @@
+         groups[label]=subset
+         for intent,kind in sorted({(family(x),x["trace"]["kind"]) for x in subset}):
+             compact_groups[label+"/"+intent+"/"+kind]=compact_stats([x for x in subset if (family(x),x["trace"]["kind"])==(intent,kind)])
++    if len(groups)>49 or len(compact_groups)>150:
++        raise ValueError("finite family/group cardinality exceeded")
+     def representative(x):
+         return dict(request_id=x["csv"]["request_id"],trace_index=x["trace"]["i"],at_ms=x["trace"]["at_ms"],
+                     original_intent=x["trace"]["intent_id"],fields=top_fields(x),stages=slim_diagnostic(x["event"] or {}))
+     tails={}
+-    tail=[x for x in items if x["trace"]["kind"]=="NEW"]
++    tail=[x for x in items if x["trace"]["kind"]=="novel"]
++    if len(tail)!=7200:
++        raise ValueError("novel NEW denominator must be7200")
+     for metric in ("ttft_ms","tpot_ms"):
+         observed=[x for x in tail if numeric(x["csv"].get(metric)) is not None]
++        if len(observed)!=7200:
++            raise ValueError("novel NEW metric coverage must be7200: "+metric)
+         tails[metric]=dict(expected=len(tail),observed=len(observed),missing=len(tail)-len(observed),
+             rule="largest actual CSV metric among all scheduled NEW0-600s; no success-only filter; all rows retained in aggregates",
+             representatives=[representative(x) for x in sorted(observed,key=lambda x:(-numeric(x["csv"][metric]),x["trace"]["i"]))[:CAPS["tail_representatives"]]])
+     result = dict(label=spec["label"], counts=dict(counts), errors=errors,
+-                  input_cardinality=dict(trace_intents=len({x["trace"]["intent_id"] for x in items}),diagnostic_families=len({family(x) for x in items}),prompt_hashes=len({x["template"] for x in items}),full_stat_groups=len(groups),compact_groups=len(compact_groups)),
++                  input_cardinality=dict(family_counts=dict(family_counts),trace_intents=len({x["trace"]["intent_id"] for x in items}),diagnostic_families=len({family(x) for x in items}),prompt_hashes=len({x["template"] for x in items}),full_stat_groups=len(groups),compact_groups=len(compact_groups)),
+                   missing_diagnostic_groups=dict(missing_diag_groups), missing_diagnostic_request_id_examples=missing_diagnostics[:12],
+                   messages=dict(messages), maintenance_messages=dict(maintenance), maintenance_examples=maintenance_examples,
+                   groups={k:stats(v) for k,v in groups.items()},compact_bucket_intent_kind=compact_groups,
+@@ -375,8 +389,8 @@
+         raise ValueError("frozen base and owned b output required")
+     # Reserve output before any evidence read; an existing output is never touched.
+     with args.out.open("xb") as dest:
+-        result = dict(schema="pd31_B_v8_gateway_diagnostic_v2", status="failed", errors=[],
+-                      revision=2, caps=CAPS, wall_cap_seconds=120, started_unix_ns=time.time_ns(),
++        result = dict(schema="pd31_B_v8_gateway_diagnostic_v3", status="failed", errors=[],
++                      revision=3, caps=CAPS, wall_cap_seconds=120, started_unix_ns=time.time_ns(),
+                       script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                       caveats=["diagnosis only, not formal/CI acceptance", "all14400 formal terminal outcomes retained",
+                                "20s and before/tail420s use frozen trace schedule, not inferred service timestamp",

@@ -1,0 +1,33 @@
+    def runas(self,args):
+        import ctypes as c
+        from ctypes import wintypes as w
+        ole=c.WinDLL('ole32',use_last_error=True)
+        ole.CoInitializeEx.argtypes=[c.c_void_p,w.DWORD];ole.CoInitializeEx.restype=c.c_long
+        ole.CoUninitialize.argtypes=[];ole.CoUninitialize.restype=None
+        hr=ole.CoInitializeEx(None,6) # APARTMENTTHREADED | DISABLE_OLE1DDE, on this calling thread.
+        if hr<0:raise OSError('CoInitializeEx failed HRESULT 0x%08x'%(hr&0xffffffff))
+        try:
+            class Execute(c.Structure):
+                _fields_=[('size',w.DWORD),('mask',w.ULONG),('window',w.HWND),('verb',w.LPCWSTR),('file',w.LPCWSTR),('parameters',w.LPCWSTR),
+                    ('directory',w.LPCWSTR),('show',c.c_int),('instance',w.HINSTANCE),('idlist',c.c_void_p),('class_name',w.LPCWSTR),
+                    ('class_key',w.HKEY),('hotkey',w.DWORD),('icon',w.HANDLE),('process',w.HANDLE)]
+            shell=c.WinDLL('shell32',use_last_error=True);shell.ShellExecuteExW.argtypes=[c.POINTER(Execute)]
+            item=Execute();item.size=c.sizeof(item);item.mask=0x40|0x400|0x100;item.verb='runas';item.file=args[0]
+            item.parameters=subprocess.list2cmdline(args[1:]);item.directory=str(PACKAGE/'volume');item.show=0
+            if not shell.ShellExecuteExW(c.byref(item)):raise c.WinError(c.get_last_error())
+            require(item.process,'RunAs returned no retained coordinator process handle')
+            k=c.WinDLL('kernel32',use_last_error=True);k.GetProcessId.argtypes=[w.HANDLE];k.GetProcessId.restype=w.DWORD
+            k.GetExitCodeProcess.argtypes=[w.HANDLE,c.POINTER(w.DWORD)];k.CloseHandle.argtypes=[w.HANDLE]
+            pid=k.GetProcessId(item.process)
+            if not pid:
+                error=c.get_last_error();k.CloseHandle(item.process);raise c.WinError(error)
+            class Admin:
+                def __init__(self):self.handle=item.process;self.pid=pid
+                def poll(self):
+                    code=w.DWORD()
+                    if not k.GetExitCodeProcess(self.handle,c.byref(code)):raise c.WinError(c.get_last_error())
+                    return None if code.value==259 else code.value
+                def close(self):
+                    if self.handle:k.CloseHandle(self.handle);self.handle=None
+            return Admin()
+        finally:ole.CoUninitialize()

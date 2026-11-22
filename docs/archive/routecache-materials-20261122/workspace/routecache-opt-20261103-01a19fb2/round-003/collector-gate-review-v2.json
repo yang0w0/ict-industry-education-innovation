@@ -1,0 +1,348 @@
+{
+  "schema": "routecache_collector_closed_window_gate_independent_review_v2",
+  "at_utc": "2026-11-03T07:42:19.252286+00:00",
+  "accepted": true,
+  "acceptance_scope": "Offline M16 collector closed-window completion guard only; no load/screen dispatch or performance acceptance.",
+  "checks": {
+    "before_bytes_sha_preserved": true,
+    "new_collector_expected_sha": true,
+    "new_test_expected_sha": true,
+    "only_five_line_guard_changed_after_newline_normalization": true,
+    "native_statistical_checks_identical": true,
+    "protected_old_controller_review_pilot_protocol_window_unchanged": true,
+    "candidate_receipt_unchanged": true,
+    "candidate_source12_unchanged": true,
+    "candidate_binary_unchanged": true,
+    "fresh_rebuild_binary_hash_matches": true,
+    "fresh_rebuild_attestation_exit0_same_environment": true,
+    "independent_fixture_suite8_passed": true,
+    "fresh_rebuild_actual_bytes_identical": true,
+    "real001_failed_after_capture": true,
+    "realR3pilot_normal16": true,
+    "real002_baseline_normal2048": true,
+    "real002_l3_normal2048": true,
+    "real001_capture_error_complete_reconstruction_rejected_before_missing_native": true,
+    "independent_strict_type_null_variants_rejected": true,
+    "all_bound_inputs_unchanged": true,
+    "controlled_candidate_binding_still_passes": true
+  },
+  "scope": "Only five precondition lines in bench.native_complete. Require complete window, failure/snapshot_failure None, exit_code exact integer0 BEFORE native statistics. All previous native counts/error/completion checks and all other controller code are identical after newline normalization.",
+  "before_collector": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\collector-gate-v1.before.py",
+    "sha256": "9b33c57e1ee54b6e494c2e115269f2f2e239da834fd02fa574f639a5a66c5fd5",
+    "bytes": 17651
+  },
+  "collector": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\bench.py",
+    "sha256": "6d5b550fe7a2cf1050f899797a36c38c1515112bfd9b4498adf6e8402717d8d7",
+    "bytes": 18042
+  },
+  "new_test": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\test_native_window_gate.py",
+    "sha256": "8518c1689c6344920018d73b9b18ac5acbea7313066e18631534bd3c5ea12f85",
+    "bytes": 4389
+  },
+  "validation": {
+    "independent_owner_fixture_rerun": {
+      "command": "python -B -m unittest test_native_window_gate -v",
+      "tests": 8,
+      "failures": 0,
+      "exit_code": 0,
+      "log": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\collector-gate-independent-fixtures-v2.log",
+        "sha256": "3d0d7648c631b06b6791560e4ae5fc283527667c7301cd82765c90d5a2bf5ac3",
+        "bytes": 1295
+      }
+    },
+    "real_closed_windows": [
+      {
+        "name": "real001_failed_after_capture",
+        "batch": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001\\batches\\connection-l3",
+        "controller_state": "failed",
+        "controller_exit": 0,
+        "snapshot_failure": "RuntimeError('Bounded debug capture failed; raw/partial failure retained')",
+        "legacy_native_statistics_would_pass": true,
+        "expected": "reject",
+        "actual": "reject",
+        "result": null,
+        "error": "Controller window incomplete/failed; native success cannot override it"
+      },
+      {
+        "name": "realR3pilot_normal16",
+        "batch": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\pilot\\batches\\pilot-l3",
+        "controller_state": "complete",
+        "controller_exit": 0,
+        "snapshot_failure": null,
+        "legacy_native_statistics_would_pass": true,
+        "expected": "accept",
+        "actual": "accept",
+        "result": {
+          "request_count": 16.0,
+          "completed_request_count": 16.0,
+          "request_error_rate": 0.0,
+          "is_complete": true,
+          "was_cancelled": false,
+          "error_summary": []
+        },
+        "error": null
+      },
+      {
+        "name": "real002_baseline_normal2048",
+        "batch": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-baseline",
+        "controller_state": "complete",
+        "controller_exit": 0,
+        "snapshot_failure": null,
+        "legacy_native_statistics_would_pass": true,
+        "expected": "accept",
+        "actual": "accept",
+        "result": {
+          "request_count": 2048.0,
+          "completed_request_count": 2048.0,
+          "request_error_rate": 0.0,
+          "is_complete": true,
+          "was_cancelled": false,
+          "error_summary": []
+        },
+        "error": null
+      },
+      {
+        "name": "real002_l3_normal2048",
+        "batch": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-l3",
+        "controller_state": "complete",
+        "controller_exit": 0,
+        "snapshot_failure": null,
+        "legacy_native_statistics_would_pass": true,
+        "expected": "accept",
+        "actual": "accept",
+        "result": {
+          "request_count": 2048.0,
+          "completed_request_count": 2048.0,
+          "request_error_rate": 0.0,
+          "is_complete": true,
+          "was_cancelled": false,
+          "error_summary": []
+        },
+        "error": null
+      }
+    ],
+    "real_capture_failure_reconstruction": {
+      "source": "Closed real001 snapshot_failure copied into temporary COMPLETE/exit0 window; no native statistics file written.",
+      "snapshot_failure": "RuntimeError('Bounded debug capture failed; raw/partial failure retained')",
+      "controller_gate_fired_before_native": true,
+      "error": "Controller window incomplete/failed; native success cannot override it",
+      "real001_files_unchanged": true
+    },
+    "extra_strict_variants": [
+      {
+        "field": "exit_code",
+        "value": 0.0,
+        "type": "float",
+        "rejected_before_native": true
+      },
+      {
+        "field": "exit_code",
+        "value": true,
+        "type": "bool",
+        "rejected_before_native": true
+      },
+      {
+        "field": "failure",
+        "value": false,
+        "type": "bool",
+        "rejected_before_native": true
+      },
+      {
+        "field": "failure",
+        "value": 0,
+        "type": "int",
+        "rejected_before_native": true
+      },
+      {
+        "field": "snapshot_failure",
+        "value": false,
+        "type": "bool",
+        "rejected_before_native": true
+      },
+      {
+        "field": "snapshot_failure",
+        "value": 0,
+        "type": "int",
+        "rejected_before_native": true
+      }
+    ],
+    "old_archive_executed": false,
+    "original84_source_tests_rerun": false,
+    "reason84_not_rerun": "Go source12 and candidate binary unchanged; only controller closed-window guard changed."
+  },
+  "go_candidate_binding": {
+    "candidate_receipt": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\candidate-v10.json",
+      "sha256": "50beb21c564cb66fb1be36a68d6cdd5cf44d53ebe24e331c3e90d180e9b836d0",
+      "bytes": 5527
+    },
+    "source_files": {
+      "internal/cache/semantic.go": "62b17120835b7250aa1b4e2ddea9d80874a42ba815c12775cedb269a105982dd",
+      "internal/cache/semantic_cache_layer_test.go": "b46c446dc1d1a8235ad28008de4bedfdd88a8373f1fd17cf69f7c6a4e4c69e47",
+      "internal/cache/semantic_strict5050_diagnostic_test.go": "81dc2aa78042d7c77b376b3e37f71f5653988773d41e1ec1022414c0a103eb5f",
+      "docs/interfaces/cache.md": "b3f38605d2389a9275c9f603f7543436befe3990f565081efa66b27b0c8a6393",
+      "internal/cache/semantic_question_fact.go": "e3cd438fedc3221d2bfbbfd4b163d4d501becd9efa2af7bae787b1ac84361a9c",
+      "internal/cache/semantic_embedding_flight.go": "568e8934dee85579cefd081ab2b337109586241116a613d6b66884e27299dba3",
+      "internal/cache/semantic_runtime_regression_test.go": "81be9ec94d1f98f17187e6121eb12e44c13afa957a80eb2f524c716467af8887",
+      "internal/cache/semantic_embedding_question.go": "548d747fffbf3231551138a469d35e5ca5f98d3d585191a592c590cb768eaa77",
+      "internal/cache/semantic_embedding_question_test.go": "669bf1dd8d6b449697c864e3ccbe32de763a797e396e23fa5ad44ded3a247525",
+      "internal/cache/semantic_quantifier_context.go": "de32599ef7d7abcef58457977ee722144dd57d01dd036bd6b35405e5f94ed4d8",
+      "internal/cache/semantic_quantifier_context_test.go": "99950b4d12752c8533748d7c27dd0b23e516d4eee4747b0b5b28f73cfdc46209",
+      "internal/cache/semantic_quantifier_coverage_test.go": "64b9fd1c43077e3a65f9d563a9d72435cf4f0d6f65316afd51c2d75cd3fc89b3"
+    },
+    "candidate_binary": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\gateway-cgo0-v10.exe",
+      "sha256": "e818c6b4f7d9dc21e649211d16cc11d3a986cd17042726e34b3d0cfd7ab5d06b",
+      "bytes": 31532544
+    },
+    "fresh_rebuild": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\gateway-cgo0-v10-collector-rebuild.exe",
+      "sha256": "e818c6b4f7d9dc21e649211d16cc11d3a986cd17042726e34b3d0cfd7ab5d06b"
+    },
+    "fresh_rebuild_attestation": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\collector-rebuild-v10.json",
+      "sha256": "97359a7608d9a97296702bfc754d0f624e5a73e8e20e9472aa35ebc98df62619",
+      "bytes": 2776
+    },
+    "actual_rebuild_bytes_equal": true,
+    "controlled_bench_verify_candidate_passed": true
+  },
+  "protocol_boundary": {
+    "old_pilot_protocol": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\pilot\\protocol.json",
+      "sha256": "60317a71065c602ea5d47161113d811bbc2b838bfe5ab717e63e4f51844ac3c3",
+      "bytes": 7246
+    },
+    "old_pilot_bench_sha256": "9b33c57e1ee54b6e494c2e115269f2f2e239da834fd02fa574f639a5a66c5fd5",
+    "new_bench_sha256": "6d5b550fe7a2cf1050f899797a36c38c1515112bfd9b4498adf6e8402717d8d7",
+    "old_controller_review": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\controller-review.json",
+      "sha256": "d84bdc9e24efa62f3b1a28b9901ebaaf55e33a65ffa38a72453b0f1a6e282d13",
+      "bytes": 13574
+    },
+    "old_protocol_review_window_retained": true,
+    "required_new_screen_record": "Both arms must bind this same new bench.py SHA6d5b550f... in the fresh screen protocol; do not retroactively edit old pilot or controller-review. This receipt supplements that explicit collector revision."
+  },
+  "semantic_effect": "Closed-window controller failure now vetoes native success. No AIPerf command, request/fixture bytes, scheduler, concurrency, server config, native metric serialization, score, Gateway source or binary changes. Both future arms use the same function.",
+  "load_services_started": false,
+  "budget_observed_seconds": 27792,
+  "failure_or_negative_evidence_retained": true,
+  "findings": [],
+  "inputs": {
+    "workspace/routecache-opt-20261103-01a19fb2\\round-003\\collector-gate-v1.before.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\collector-gate-v1.before.py",
+      "sha256": "9b33c57e1ee54b6e494c2e115269f2f2e239da834fd02fa574f639a5a66c5fd5",
+      "bytes": 17651
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\bench.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\bench.py",
+      "sha256": "6d5b550fe7a2cf1050f899797a36c38c1515112bfd9b4498adf6e8402717d8d7",
+      "bytes": 18042
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\test_native_window_gate.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\test_native_window_gate.py",
+      "sha256": "8518c1689c6344920018d73b9b18ac5acbea7313066e18631534bd3c5ea12f85",
+      "bytes": 4389
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-003\\collector-gate-v1.scope.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\collector-gate-v1.scope.json",
+      "sha256": "9cfb55559e22a990050144c807cb85037d0a5e5f148d0df342a5c61aba28ade1",
+      "bytes": 1073
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-003\\collector-rebuild-v10.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\collector-rebuild-v10.json",
+      "sha256": "97359a7608d9a97296702bfc754d0f624e5a73e8e20e9472aa35ebc98df62619",
+      "bytes": 2776
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-003\\candidate-v10.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\candidate-v10.json",
+      "sha256": "50beb21c564cb66fb1be36a68d6cdd5cf44d53ebe24e331c3e90d180e9b836d0",
+      "bytes": 5527
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-003\\independent-review-v10.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\independent-review-v10.json",
+      "sha256": "ccb0712ebd1e2cb997da9255b2af56905f731b7758df2f6cc2e1a67a380012b7",
+      "bytes": 18797
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\controller-review.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\controller-review.json",
+      "sha256": "d84bdc9e24efa62f3b1a28b9901ebaaf55e33a65ffa38a72453b0f1a6e282d13",
+      "bytes": 13574
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-003\\pilot\\protocol.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\pilot\\protocol.json",
+      "sha256": "60317a71065c602ea5d47161113d811bbc2b838bfe5ab717e63e4f51844ac3c3",
+      "bytes": 7246
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-003\\collector-gate-independent-fixtures-v2.log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\collector-gate-independent-fixtures-v2.log",
+      "sha256": "3d0d7648c631b06b6791560e4ae5fc283527667c7301cd82765c90d5a2bf5ac3",
+      "bytes": 1295
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001\\batches\\connection-l3\\window.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001\\batches\\connection-l3\\window.json",
+      "sha256": "97e2612f114717fca5231a822652affcb40849776469392985e76ba32d99250c",
+      "bytes": 2272
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001\\batches\\connection-l3\\native\\closed.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001\\batches\\connection-l3\\native\\closed.json",
+      "sha256": "74c22823a5182b76c4e41b1db5d2ee318ade4bee153dce0f9def4224d702a091",
+      "bytes": 2721
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001\\batches\\connection-l3\\artifacts\\profile_export_aiperf.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001\\batches\\connection-l3\\artifacts\\profile_export_aiperf.json",
+      "sha256": "04e66d3b9486c72a82b917857288f3f6aa4533a0e5548ab1596ab2487b9a8176",
+      "bytes": 21027
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-003\\pilot\\batches\\pilot-l3\\window.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\pilot\\batches\\pilot-l3\\window.json",
+      "sha256": "a1f50f8007619e24d593616b32e88474e7c3927e04c1913e83672de8393a7665",
+      "bytes": 2028
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-003\\pilot\\batches\\pilot-l3\\native\\closed.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\pilot\\batches\\pilot-l3\\native\\closed.json",
+      "sha256": "472dfba53a941e3adbf8bd79ea2f92d1507b196e9e4eb4d769f3f3fe02aee9b7",
+      "bytes": 2650
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\round-003\\pilot\\batches\\pilot-l3\\artifacts\\profile_export_aiperf.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-003\\pilot\\batches\\pilot-l3\\artifacts\\profile_export_aiperf.json",
+      "sha256": "37394b22fd96b071c684670075973982db20be56f84bc563ecd1de1cb17c1571",
+      "bytes": 20588
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-baseline\\window.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-baseline\\window.json",
+      "sha256": "2e5981ef0f398a7691c6bd37b1d40ad58f6ad8a0b816749f7982e0ca93fe4aa4",
+      "bytes": 2147
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-baseline\\native\\closed.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-baseline\\native\\closed.json",
+      "sha256": "09ede3bf2fb3aba36f3e6cde7d75670f9e0a10f64405733fef598afefdd2c0c0",
+      "bytes": 1438
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-baseline\\artifacts\\profile_export_aiperf.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-baseline\\artifacts\\profile_export_aiperf.json",
+      "sha256": "54936507d18003cd41e90fd808933c080fcef5b850c513557be4e271070391bf",
+      "bytes": 21078
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-l3\\window.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-l3\\window.json",
+      "sha256": "03cd597fdc7dd944224fcbc13cc4fcb8cb1ad7ee7d1086fb424c417b69516ab8",
+      "bytes": 2080
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-l3\\native\\closed.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-l3\\native\\closed.json",
+      "sha256": "f0865531b041a00dcc312959468def85642899a01916d835bce9a1edb8d66849",
+      "bytes": 2721
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-l3\\artifacts\\profile_export_aiperf.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-002\\batches\\connection-l3\\artifacts\\profile_export_aiperf.json",
+      "sha256": "b488df033a3c340281c2f6997d22c24d623e278ea89139e0e598ce2a044b7bde",
+      "bytes": 21013
+    }
+  },
+  "recommendation": "Collector guard accepted for exact bound script revision. Root still owns fresh admission/resources/protocol freeze and any screen activation."
+}

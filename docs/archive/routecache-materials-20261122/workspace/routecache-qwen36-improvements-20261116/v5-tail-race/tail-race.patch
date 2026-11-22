@@ -1,0 +1,1703 @@
+--- a/config/config.l3-c32-resource.example.yaml
++++ b/config/config.l3-c32-resource.example.yaml
+@@ -36,6 +36,11 @@
+     execution_core: staged
+     overlap_upstream: false
+     complete_lookup: true
++    tail_race:
++      enabled: false # Opt-in only; disabled preserves complete L3 waiting.
++      delay_ms: 250
++      max_concurrent: 4
++      max_buffer_bytes: 65536
+     complete_lookup_max_workflows: 64 # remains bounded while model slots increase
+     query_budget_ms: 1000
+     sync_budget_ms: 0 # ignored for foreground complete_lookup; no performance deadline
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -72,6 +72,32 @@
+ 可选日志 latency_early_observation 为 confirmed/withdrawn；仍只有原 reader、票据和队列。
+
+ ### L3 完整判定（2026-11-16）
++
++2026-11-17 可选尾延迟竞速：M11 消费 M0 `cache.l3.tail_race` / `EffectiveTailRace()`，默认关闭。
++仅 complete_lookup、可缓存流式精确 MISS、complete_replay 唯一 leader 且有 M7/M4 时适用。
++从实际 L3 查询开始累计 `delay_ms`（默认250ms）；到时仍未完成才尝试一次全局名额（默认4），
++再用 M7 `Pick` 原子预留现有准入容量，拒绝 `FallbackBypassedGates`，不进入网关等待队列。
++这只证明网关准入余量，不代表 GPU 内部没有排队；未取得名额/租约继续等完整 L3。
++普通 fallback 的原有队列语义保持。额外回源名额持有到真实响应清理和 work 释放，不在首正文时归还。
++
++该显式开关是下述 complete_lookup 禁止提前回源规则的唯一例外：完整验证 HIT 与上游完整 SSE
++正文事件在同一选择锁下竞争；响应头、role、reasoning、usage、空 delta、工具调用和 DONE 都不能赢。
++上游胜出后取消独立 L3 context，保留真实查询终态并在请求收尾 join；取消查询记 abandoned，
++`semantic_decision_complete=false`，不伪装完整 MISS、不写回被放弃的语义结果。缓存胜出先取消生成，
++Abort/加入唯一预读任务、同 reader 清理并等待 CleanupDone，再释放 work/名额、完成 Join 与回放。
++未决期间不发正文。已派发的竞速只允许一次 Do，失败、非 SSE、读错或预读到达上限都等真实 L3
++结论后复用同一响应/错误，不重试。非流式/无法成为 leader/live_fanout 保留原路径。
++
++预读原始前缀受 `max_buffer_bytes` 限制（默认64KiB，加一个固定 SSE reader 缓冲），逐字节保留，
++不会把超限前缀当成首正文。读取任务退出后才将前缀和原 reader 串行交给 ordinary pump，
++不替换 Response.Stream，不产生并发 reader；已观察的 EOF/读错在前缀之后如实重放。
++父请求取消仍按499中立归账；首正文前真实读错即使随后缓存胜出也保留上游失败归因，
++写 `semantic_tail_race_read_failed=true`，不将其抹成中立取消。
++新增脱敏标量 `semantic_tail_race_enabled/dispatch/started/buffer_limit/content_selected/first_content_elapsed_ns`；
++dispatch 区分 lookup_complete、limit_reached、no_headroom、reserved。
++客户端 TTFT/首可见正文口径不变；预读流标记 `upstream_ttft_unobserved_reason=semantic_tail_prefetch`，
++不把前缀重放时刻训练为后端产字时间。HTTP 路由、响应头、状态枚举、M2 指标及缓存验证门槛均不变。
++实现文件：`tail_race.go`（准入与选择）、`tail_race_probe.go`（有界预读与交接），由 M11 统一收口。
+
+ v2：M8的独立完整workflow容量默认64，每调用计数；满额仍按现有failure-open路径回源并记录 `semantic_decision_complete=false`，不伪装已完成MISS、不新增HTTP枚举。已接纳工作等待真实模型槽，父取消/Reset/关闭可取消；M11的原请求体上限（缺省8MiB）不变。该界限约束新增L3等待，不替代HTTP/租户/上游及exact-singleflight各自的并发边界。
+
+@@ -1306,6 +1332,8 @@
+ 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
+ ## 变更记录
++
++- 2026-11-17：新增默认关闭的 L3 尾延迟竞速；有界慢查询触发与 M7 原子预留、完整首正文选择、唯一 Do、同 reader 预读交接与取消清理；配置由 M0 提供。实机性能尚未验证。
+
+ 2026-11-16：首正文实际写出后可选提交可撤销反馈，正常完成确认，失败/取消/截断/panic 撤销。
+ 缓存及不可观测重叠回源不采样，交付 TPOT 与后端解码 TPOT 继续分离。
+--- a/docs/interfaces/config.md
++++ b/docs/interfaces/config.md
+@@ -10,6 +10,7 @@
+ | --- | --- |
+ | `internal/config/config.go` | ✅ 本模块 |
+ | `internal/config/semantic_reuse_shadow.go` | ✅ 本模块：复核配置生效值与校验 |
++| `internal/config/semantic_tail_race.go` | ✅ 本模块：慢 L3 回源竞速配置、生效值与校验 |
+ | `internal/config/*_test.go` | ✅ 本模块 |
+ | `config/*.yaml` | ✅ 本模块（配置样例与各场景配置） |
+ | `.env.example` | ✅ 本模块 |
+@@ -55,7 +56,11 @@
+
+ ### L3 完整判定（2026-11-16）
+
+-2026-11-17 资源候选：`config/config.l3-c32-resource.example.yaml` 仅使用既有字段，显式共享模型槽16、完整查询票据64、向量槽32、服务附加限制0/0；与原真机共享槽4做对照。样例使用Mock模型占位，真实模型复测必须保留原模型、鉴权、评分及故障预算。它不修改生产默认值，也不代表16槽已经取得性能资格。
++2026-11-17 慢查询回源竞速：新增 `cache.l3.tail_race`（`SemanticTailRaceConfig`），`enabled` 缺省 false。`delay_ms` / `max_concurrent` / `max_buffer_bytes` 是严格 YAML 整数，0/缺省分别采用250ms、4、65536字节；非零范围分别为1..60000、1..64、1024..1048576，负值、小数及越界即使关闭也拒绝。`(*SemanticCacheConfig).EffectiveTailRace() SemanticTailRaceOptions` 返回 `Enabled bool` 与普通 `int` 字段 `DelayMS/MaxConcurrent/MaxBufferBytes`；nil 接收者返回关闭及上述默认值，不修改原配置。启用要求 cache/L3 均开启、`complete_lookup=true`、singleflight 为 `complete_replay`（包含既有缺省），拒绝 `live_fanout`。
++
++M11 直接读取生效值，M12 不新增装配。仅流式且已获 Join leader 的请求可以使用；默认关闭保留完整等待。等待达到 delay 后可启动有界的唯一上游候选；并行名额必须持有至真实上游响应关闭、工作释放，不按客户端看见首字提前归还。缓冲仅受 max_buffer_bytes 限制；响应头、空正文及超限缓冲不能伪造“可交付首正文”胜出。超限时等待完整 L3 判定后复用同一次上游 Do，不再派发第二次；合法缓存 HIT 仍必须经过全部原评分/围栏检查。M0 只校验参数与前置条件，首正文裁决、取消及工作归属由 M11 实现和验证；该选项不代表未实测的 TTFT 收益。资源候选样例显式保持关闭。
++
++2026-11-17 资源候选：`config/config.l3-c32-resource.example.yaml` 的资源参数仅使用既有字段，显式共享模型槽16、完整查询票据64、向量槽32、服务附加限制0/0；与原真机共享槽4做对照。样例使用Mock模型占位，真实模型复测必须保留原模型、鉴权、评分及故障预算。它不修改生产默认值，也不代表16槽已经取得性能资格。
+
+ 2026-11-17：`cache.l3.embedding.max_concurrent_requests` / `reranker.max_concurrent_requests` 为非负整数，0/缺省保留原共享模型闸门，正值额外限制对应服务的在途请求；仅支持 complete_lookup + qdrant。每项可单独启用，不新增模型并发预算，所有实际模型工作仍受 max_concurrent_queries 总上限约束。值应依据服务实际并行能力设置，不能当作提高算力的参数。M8 先取得服务名额再占总槽，服务排队不占总槽；前台等待保留父取消/停机，投机不等待，后台画像按相同服务限制参与。字段不更改评分或完整查询票据上限。
+
+@@ -789,6 +794,8 @@
+
+ ## 变更记录
+
++- 2026-11-17：新增默认关闭的 `tail_race`、严格整数边界、完整查询/complete-replay 前置校验及 `EffectiveTailRace`；M11直接消费，M12不新增接线。
++
+ - 2026-11-17：新增 C32 资源候选独立样例，共享模型槽4→16，保留既有字段语义、默认值和质量门限。
+
+ - 2026-11-17：增加 embedding/reranker 可选服务并发限制，默认0，校验完整模式及 Qdrant 约束；总模型容量不增加。
+--- a/internal/api/chat_completions.go
++++ b/internal/api/chat_completions.go
+@@ -329,6 +329,10 @@
+ 		semanticLookup        cache.SemanticLookupResult
+ 		semanticAbandoned     bool
+ 		overlap               semanticExecution
++		tailCore              *requestExecution
++		tailReservation       *tailRaceReservation
++		tailProbe             *tailRaceProbe
++		tailStarted           time.Time
+ 		stagedDispatch        func() (string, bool)
+ 		finishPendingSemantic func() bool
+ 		releaseOverlapWork    func()
+@@ -344,7 +348,26 @@
+ 		inst                  *registry.Instance
+ 		lease                 *routing.Lease
+ 	)
++	observeTailReadFailure := func() {
++		if tailProbe == nil {
++			return
++		}
++		select {
++		case <-tailProbe.done:
++			if err := tailProbe.err; err != nil && !errors.Is(err, io.EOF) &&
++				!semanticCacheCancellation(ctx, err) && !errors.Is(err, context.Canceled) && r.Context().Err() == nil {
++				actualDoError, actualDoFailure = err, true
++				fields["semantic_tail_race_read_failed"] = true
++			}
++		default:
++		}
++	}
+ 	closeCurrentResponse := func() {
++		if tailProbe != nil {
++			tailProbe.close()
++			observeTailReadFailure()
++			tailProbe = nil
++		}
+ 		if resp != nil {
+ 			resp.Close()
+ 			resp = nil
+@@ -379,8 +402,10 @@
+ 				staged := cfg.Cache.L3 != nil && cfg.Cache.L3.ExecutionCore == "staged"
+ 				modular := cfg.Cache.L3 != nil && (cfg.Cache.L3.ExecutionCore == "modular" || staged)
+ 				completeLookup := cfg.Cache.L3 != nil && cfg.Cache.L3.CompleteLookup
+-				overlapEligible := !completeLookup && req.Stream && s.cache.SemanticEnabled() && cfg.Cache.L3 != nil &&
+-					(cfg.Cache.L3.OverlapUpstream || modular) && cfg.Cache.SingleflightSettings().DeliveryMode != "live_fanout"
++				tailEligible := completeLookup && cfg.Cache.L3.EffectiveTailRace().Enabled && req.Stream && s.cache.SemanticEnabled() &&
++					s.sched != nil && s.reg != nil && cfg.Cache.SingleflightSettings().DeliveryMode != "live_fanout"
++				overlapEligible := tailEligible || (!completeLookup && req.Stream && s.cache.SemanticEnabled() && cfg.Cache.L3 != nil &&
++					(cfg.Cache.L3.OverlapUpstream || modular) && cfg.Cache.SingleflightSettings().DeliveryMode != "live_fanout")
+ 				joinBeforeLookup := overlapEligible || (completeLookup && req.Stream && s.cache.SemanticEnabled() && cfg.Cache.SingleflightSettings().DeliveryMode != "live_fanout")
+ 				if joinBeforeLookup {
+ 					var handled bool
+@@ -398,6 +423,11 @@
+ 				// path must not expire it before any semantic work has started.
+ 				// The original request context still owns fallback and generation.
+ 				l3ctx, l3cancel := l3CallContext(ctx, semanticStarted, s.l3LookupBudget(cfg))
++				if tailEligible {
++					// Complete lookup has no performance deadline, but the losing
++					// query still needs its own cancellation when content wins.
++					l3ctx, l3cancel = context.WithCancel(l3ctx)
++				}
+ 				var l3Trace *cache.SemanticTrace
+ 				if l3DiagnosticsAllowed(r, semanticIn.TenantID, semanticIn.Model) {
+ 					l3Trace = &cache.SemanticTrace{}
+@@ -416,13 +446,17 @@
+ 					lookupSemantic := func() cache.SemanticLookupResult {
+ 						return s.cache.LookupSemantic(l3ctx, semanticIn, lookup)
+ 					}
+-					if modular {
+-						core := newRequestExecutionWithLookupPriority(ctx, lookupSemantic, l3cancel, staged && cfg.Cache.L3.OverlapUpstream)
++					if modular || tailEligible {
++						core := newRequestExecutionWithLookupPriority(ctx, lookupSemantic, l3cancel, tailEligible || (staged && cfg.Cache.L3.OverlapUpstream))
+ 						core.trace = l3Trace
+ 						overlap = core
+ 						fields[requestExecutionField] = core
+ 						fields["request_execution_core"] = "modular"
+-						if staged {
++						if tailEligible {
++							tailCore, tailStarted = core, semanticStarted
++							fields["request_execution_core"] = "tail_race"
++							fields["semantic_tail_race_enabled"] = true
++						} else if staged {
+ 							fields["request_execution_core"] = "staged"
+ 							if cfg.Cache.L3.OverlapUpstream {
+ 								fields["request_execution_staged_overlap"] = true
+@@ -650,6 +684,20 @@
+ 	if s.metrics != nil && overlap == nil {
+ 		s.recordCacheLookupMetric(cacheState, "")
+ 	}
++	if tailCore != nil {
++		tailReservation = s.reserveTailRace(r.Context(), tailCore, tailStarted, cfg.Cache.L3.EffectiveTailRace(), req.Model, body, fields)
++		if tailReservation != nil {
++			defer tailReservation.lease.Cancel()
++			defer tailReservation.release()
++		} else if finishPendingSemantic() {
++			return
++		}
++		if r.Context().Err() != nil {
++			fields["status"], fields["terminal"] = statusClientClosedRequest, "client_canceled"
++			s.logAccess(fields, start)
++			return
++		}
++	}
+ 	if stagedDispatch != nil {
+ 		waitStarted := time.Now()
+ 		verdict, ready := stagedDispatch()
+@@ -673,7 +721,15 @@
+ 	decisionStarted := time.Now()
+ 	fields["gateway_decision_started_elapsed_ms"] = float64(decisionStarted.Sub(start).Microseconds()) / 1000
+ 	if s.sched != nil && s.reg != nil {
+-		view, dec, l, err := s.sched.Pick(req.Model, body)
++		var view registry.InstanceView
++		var dec *routing.Decision
++		var l *routing.Lease
++		var err error
++		if tailReservation != nil {
++			view, dec, l = tailReservation.view, tailReservation.decision, tailReservation.lease
++		} else {
++			view, dec, l, err = s.sched.Pick(req.Model, body)
++		}
+ 		if err != nil {
+ 			if dec != nil {
+ 				fields["route_reject"] = summarizeRejections(dec)
+@@ -884,6 +940,9 @@
+ 				fields["semantic_overlap_work_released_elapsed_ns"] = time.Since(start).Nanoseconds()
+ 			}
+ 		}
++		if tailReservation != nil {
++			tailReservation.release()
++		}
+ 	}
+ 	releaseOverlapWork = releaseCurrentWork
+ 	defer releaseCurrentWork()
+@@ -1060,10 +1119,18 @@
+ 			}
+ 		}
+
+-		if overlap != nil && sendErr == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
++		if tailReservation != nil && sendErr == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 && resp.Stream != nil {
++			tailProbe = newTailRaceProbe(resp, cfg.Cache.L3.EffectiveTailRace().MaxBufferBytes)
++			fields["semantic_tail_race_started"] = true
++			// Replay time is client delivery time, not the backend's first read.
++			fields["upstream_ttft_unobserved_reason"] = "semantic_tail_prefetch"
++			awaitTailRaceProbe(r.Context(), tailCore, tailProbe, fields, start)
++			// A real body failure remains attributable even if cache wins next.
++			observeTailReadFailure()
++		} else if overlap != nil && sendErr == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+ 			overlap.upstreamReturned()
+ 		}
+-		if core, ok := overlap.(*requestExecution); ok && adapterCalled && sendErr == nil && resp != nil && resp.Stream != nil && core.lookupPriority && !core.ready() {
++		if core, ok := overlap.(*requestExecution); ok && tailCore == nil && adapterCalled && sendErr == nil && resp != nil && resp.Stream != nil && core.lookupPriority && !core.ready() {
+ 			// The body is not read until proof resolves. Its eventual first read
+ 			// cannot establish when the backend made that content available.
+ 			fields["upstream_ttft_unobserved_reason"] = "semantic_lookup_after_headers"
+@@ -1121,6 +1188,10 @@
+ 			return
+ 		}
+
++		if tailReservation != nil {
++			retryReason = "semantic_tail_race_single_attempt"
++			break
++		}
+ 		remaining := s.instancesRemaining(req.Model, attempted)
+ 		if rerr := s.shouldRetry(attempt, r, attempted, remaining, sendErr, status); rerr != nil {
+ 			retryReason = rerr.Error()
+@@ -1289,6 +1360,7 @@
+
+ 	if resp.Stream != nil {
+ 		s.pipeStream(w, r, resp, fields, start, requestID, endpointID, inst, decision, upstreamFailed, body, streamCacheCtx{
++			tailProbe:         tailProbe,
+ 			key:               cacheKey,
+ 			state:             cacheState,
+ 			bypassOnly:        bypassOnly,
+--- a/internal/api/request_execution.go
++++ b/internal/api/request_execution.go
+@@ -210,6 +210,23 @@
+ 	e.mu.Unlock()
+ }
+
++// Only a complete, deliverable content event may call this in tail-race mode.
++// Selection shares the lookup completion lock, so a late HIT cannot cancel
++// generation after its content has won. Finished MISS/failure is not abandoned.
++func (e *requestExecution) upstreamContentReady() bool {
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	if e.ctx.Err() != nil || e.selection == executionCache {
++		return false
++	}
++	if !e.finished && e.selection == executionPending {
++		e.selection = executionUpstream
++		e.result = semanticOverlapResult{lookup: cache.SemanticLookupResult{Reason: "execution_upstream_selected"}, finished: time.Now()}
++		e.l3cancel()
++	}
++	return true
++}
++
+ func (e *requestExecution) close() {
+ 	e.closeOnce.Do(func() {
+ 		e.cleanupAt = time.Now()
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -123,8 +123,10 @@
+
+ 	// 累计请求数，供 /metrics 的 gauge 与自检使用。
+ 	requests atomic.Int64
+-	missTail *MissTail
+-	flow     flowAccount
++	// Conditional L3 races retain this permit until actual upstream cleanup.
++	tailRaces atomic.Int64
++	missTail  *MissTail
++	flow      flowAccount
+
+ 	// phaseStats 是请求级分段归因的有界样本缓冲。为 nil 表示未启用。
+ 	//
+--- a/internal/api/stream.go
++++ b/internal/api/stream.go
+@@ -32,6 +32,7 @@
+ // 流式转发的参数已经很多，继续平铺会让调用点难以阅读，
+ // 而且这几项在语义上是"缓存相关"的一组，聚合后意图更清晰。
+ type streamCacheCtx struct {
++	tailProbe         *tailRaceProbe
+ 	key               cache.Key
+ 	state             string
+ 	bypassOnly        bool
+@@ -179,9 +180,18 @@
+ 	var ordinary *ordinarySSEPump
+ 	var reader *bufio.Reader
+ 	if !streamCache.liveMode {
+-		reader = backend.NewSSEReader(resp.Stream)
++		if streamCache.tailProbe != nil {
++			reader = streamCache.tailProbe.handoffReader()
++		} else {
++			reader = backend.NewSSEReader(resp.Stream)
++		}
+ 		ordinary = newOrdinarySSEPump(r.Context(), resp, reader)
+-		defer ordinary.close(true)
++		defer func() {
++			ordinary.close(true)
++			if streamCache.tailProbe != nil {
++				streamCache.tailProbe.close()
++			}
++		}()
+ 	}
+ 	traceAccount := func(kind string) {
+ 		if ordinary != nil {
+@@ -200,6 +210,9 @@
+ 		}
+ 		if ordinary != nil {
+ 			ordinary.close(true)
++			if streamCache.tailProbe != nil {
++				streamCache.tailProbe.close()
++			}
+ 		}
+ 		slotReleased = true
+ 		traceAccount("guard_mark_enter")
+--- /dev/null
++++ b/internal/api/tail_race.go
+@@ -0,0 +1,101 @@
++// M11: bounded conditional dispatch and first-content selection.
++// Contract: docs/interfaces/api.md. M7 owns all capacity decisions.
++package api
++
++import (
++	"context"
++	"sync"
++	"time"
++
++	"maas-smart-gateway/internal/config"
++	"maas-smart-gateway/internal/registry"
++	"maas-smart-gateway/internal/routing"
++)
++
++type tailRaceReservation struct {
++	view     registry.InstanceView
++	decision *routing.Decision
++	lease    *routing.Lease
++	release  func()
++}
++
++func (s *Server) tryTailRace(limit int) func() {
++	for limit > 0 {
++		n := s.tailRaces.Load()
++		if n >= int64(limit) {
++			return nil
++		}
++		if s.tailRaces.CompareAndSwap(n, n+1) {
++			var once sync.Once
++			return func() { once.Do(func() { s.tailRaces.Add(-1) }) }
++		}
++	}
++	return nil
++}
++
++// Try exactly once after measured lookup delay. A normal M7 lease proves
++// gateway admission headroom; it does not prove the GPU has no internal queue.
++// No speculative request enters the gateway queue or bypasses admission gates.
++func (s *Server) reserveTailRace(ctx context.Context, core *requestExecution, started time.Time, opts config.SemanticTailRaceOptions, model string, body []byte, fields map[string]any) *tailRaceReservation {
++	timer := time.NewTimer(time.Until(started.Add(time.Duration(opts.DelayMS) * time.Millisecond)))
++	defer timer.Stop()
++	select {
++	case <-ctx.Done():
++		return nil
++	case <-core.done:
++		fields["semantic_tail_race_dispatch"] = "lookup_complete"
++		return nil
++	case <-timer.C:
++	}
++	if core.ready() || ctx.Err() != nil {
++		return nil
++	}
++	release := s.tryTailRace(opts.MaxConcurrent)
++	if release == nil {
++		fields["semantic_tail_race_dispatch"] = "limit_reached"
++		return nil
++	}
++	view, decision, lease, err := s.sched.Pick(model, body)
++	if err != nil || decision == nil || lease == nil || decision.FallbackBypassedGates || ctx.Err() != nil || core.ready() {
++		if lease != nil {
++			lease.Cancel()
++		}
++		release()
++		fields["semantic_tail_race_dispatch"] = "no_headroom"
++		return nil
++	}
++	fields["semantic_tail_race_dispatch"] = "reserved"
++	return &tailRaceReservation{view: view, decision: decision, lease: lease, release: release}
++}
++
++// The caller owns response close and all work accounting. A cache win leaves
++// the active probe for closeCurrentResponse to abort, join and clean up before
++// replay. A MISS keeps the same Do/reader; it never issues another generation.
++func awaitTailRaceProbe(ctx context.Context, core *requestExecution, probe *tailRaceProbe, fields map[string]any, start time.Time) {
++	select {
++	case <-ctx.Done():
++		core.l3cancel()
++		probe.close()
++		return
++	case <-core.done:
++		result := core.wait()
++		if result.lookup.Hit || result.panicked != nil {
++			return
++		}
++	case <-probe.done:
++	}
++	select {
++	case <-ctx.Done():
++		core.l3cancel()
++		probe.close()
++		return
++	case <-probe.done:
++	}
++	fields["semantic_tail_race_buffer_limit"] = probe.limitReached
++	if probe.visible {
++		fields["semantic_tail_race_first_content_elapsed_ns"] = probe.visibleAt.Sub(start).Nanoseconds()
++		fields["semantic_tail_race_content_selected"] = core.upstreamContentReady()
++	}
++	// An invalid/oversized/empty/error prelude cannot win. Wait for the real
++	// semantic result, with the original parent cancellation still in force.
++}
+--- /dev/null
++++ b/internal/api/tail_race_probe.go
+@@ -0,0 +1,153 @@
++// --- 模块边界声明 ---
++// 模块: M11 接入层 (internal/api/)
++// 职责: 尾延迟竞速的有界首正文预读、原字节交接及同 reader 回收。
++// 允许修改: 本模块；M3 能力只经 docs/interfaces/backend.md 调用。
++// 接口文档: docs/interfaces/api.md
++// ---
++
++package api
++
++import (
++	"bufio"
++	"bytes"
++	"io"
++	"sync"
++	"time"
++
++	"maas-smart-gateway/internal/backend"
++)
++
++// Result fields and prefix are immutable after done closes. Only this probe
++// reads the original reader before handoff; the ordinary pump owns it after.
++type tailRaceProbe struct {
++	done         chan struct{}
++	visible      bool
++	visibleAt    time.Time
++	limitReached bool
++	err          error
++
++	resp   *backend.Response
++	reader *bufio.Reader
++	prefix []byte
++
++	mu        sync.Mutex
++	handedOff bool
++	closed    bool
++	closeOnce sync.Once
++}
++
++func newTailRaceProbe(resp *backend.Response, maxBytes int) *tailRaceProbe {
++	p := &tailRaceProbe{resp: resp, done: make(chan struct{})}
++	if resp == nil || resp.Stream == nil {
++		p.err = io.EOF
++		close(p.done)
++		return p
++	}
++	p.reader = backend.NewSSEReader(resp.Stream)
++	// M0 validates the public range. Invalid internal calls must not allocate
++	// an unbounded prefix or consume bytes before falling back to forwarding.
++	if maxBytes <= 0 || maxBytes > 1<<20 {
++		p.limitReached = true
++		close(p.done)
++		return p
++	}
++	// ReadSlice can consume one fixed-size fragment across the budget. Retain
++	// that whole fragment; never discard already consumed upstream bytes. This
++	// stable allocation also keeps the observer's borrowed data lines valid.
++	p.prefix = make([]byte, 0, maxBytes+p.reader.Size())
++	go p.run(maxBytes)
++	return p
++}
++
++func (p *tailRaceProbe) run(maxBytes int) {
++	defer close(p.done)
++	observer := sseVisibilityObserver{limit: maxBytes}
++	lineStart := 0
++	for {
++		fragment, err := p.reader.ReadSlice('\n')
++		p.prefix = append(p.prefix, fragment...)
++		if err != nil && err != bufio.ErrBufferFull {
++			p.err = err
++		}
++		if len(p.prefix) > maxBytes {
++			p.limitReached = true
++			return
++		}
++		if err != bufio.ErrBufferFull && len(fragment) > 0 {
++			if visible, at := observer.Observe(p.prefix[lineStart:]); visible {
++				p.visible, p.visibleAt = true, at
++				return
++			}
++			lineStart = len(p.prefix)
++		}
++		if len(p.prefix) == maxBytes {
++			p.limitReached = true
++			return
++		}
++		if err != nil && err != bufio.ErrBufferFull {
++			return
++		}
++	}
++}
++
++// handoffReader transfers ownership once, after the probe has joined. The
++// caller must run/close the ordinary pump before close; it owns the outer
++// pooled reader. No caller may replace Response.Stream or read it separately.
++func (p *tailRaceProbe) handoffReader() *bufio.Reader {
++	<-p.done
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	if p.closed || p.handedOff {
++		return nil
++	}
++	var tail io.Reader = p.reader
++	if p.err != nil {
++		terminal := &tailRaceProbeErrorReader{err: p.err}
++		if p.err == io.EOF {
++			// MultiReader would swallow EOF and resume the source if the
++			// original reader followed this terminal reader.
++			tail = terminal
++		} else {
++			// Replay the error before allowing M3's later cleanup to drain
++			// the original reader. Ordinary forwarding stops at this error.
++			tail = io.MultiReader(terminal, p.reader)
++		}
++	}
++	p.handedOff = true
++	return backend.NewSSEReader(io.MultiReader(bytes.NewReader(p.prefix), tail))
++}
++
++func (p *tailRaceProbe) close() {
++	if p == nil {
++		return
++	}
++	p.closeOnce.Do(func() {
++		p.mu.Lock()
++		p.closed = true
++		handedOff := p.handedOff
++		p.mu.Unlock()
++		if !handedOff {
++			p.resp.Abort()
++			<-p.done
++			p.resp.CloseWithReader(p.reader)
++		}
++		// For handed-off streams the pump owns cleanup and the outer reader.
++		// In particular, do not Abort a normally completed handed-off stream.
++		<-p.resp.CleanupDone()
++		backend.ReleaseSSEReader(p.reader)
++	})
++}
++
++type tailRaceProbeErrorReader struct{ err error }
++
++func (r *tailRaceProbeErrorReader) Read(b []byte) (int, error) {
++	if len(b) == 0 {
++		return 0, nil
++	}
++	if r.err != nil {
++		err := r.err
++		r.err = nil
++		return 0, err
++	}
++	return 0, io.EOF
++}
+--- /dev/null
++++ b/internal/api/tail_race_probe_test.go
+@@ -0,0 +1,415 @@
++package api
++
++import (
++	"bufio"
++	"bytes"
++	"context"
++	"errors"
++	"io"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/backend"
++)
++
++const tailProbeVisible = "data: {\"choices\":[{\"delta\":{\"content\":\"visible\"}}]}\n\n"
++
++type tailProbeTrackedBody struct {
++	reader     io.Reader
++	closeRead  func() error
++	active     atomic.Int32
++	concurrent atomic.Bool
++	reads      atomic.Int32
++	closes     atomic.Int32
++	entered    chan int32
++}
++
++func (b *tailProbeTrackedBody) Read(dst []byte) (int, error) {
++	if b.active.Add(1) != 1 {
++		b.concurrent.Store(true)
++	}
++	defer b.active.Add(-1)
++	seq := b.reads.Add(1)
++	select {
++	case b.entered <- seq:
++	default:
++	}
++	if b.closes.Load() != 0 {
++		return 0, io.ErrClosedPipe
++	}
++	return b.reader.Read(dst)
++}
++
++func (b *tailProbeTrackedBody) Close() error {
++	b.closes.Add(1)
++	if b.closeRead != nil {
++		return b.closeRead()
++	}
++	return nil
++}
++
++func tailProbeWait(t *testing.T, done <-chan struct{}) {
++	t.Helper()
++	select {
++	case <-done:
++	case <-time.After(3 * time.Second):
++		t.Fatal("tail probe operation did not finish")
++	}
++}
++
++func tailProbePending(t *testing.T, done <-chan struct{}) {
++	t.Helper()
++	select {
++	case <-done:
++		t.Fatal("tail probe operation finished before its barrier")
++	default:
++	}
++}
++
++func tailProbeWaitRead(t *testing.T, body *tailProbeTrackedBody, want int32) {
++	t.Helper()
++	timer := time.NewTimer(3 * time.Second)
++	defer timer.Stop()
++	for {
++		select {
++		case n := <-body.entered:
++			if n >= want {
++				return
++			}
++		case <-timer.C:
++			t.Fatalf("probe did not reach read %d", want)
++		}
++	}
++}
++
++func tailProbeFixture(t *testing.T, source io.Reader, closeRead func() error, limit int) (*tailRaceProbe, *tailProbeTrackedBody) {
++	t.Helper()
++	body := &tailProbeTrackedBody{reader: source, closeRead: closeRead, entered: make(chan int32, 16)}
++	probe := newTailRaceProbe(&backend.Response{Stream: body}, limit)
++	t.Cleanup(probe.close)
++	return probe, body
++}
++
++func tailProbeReader(t *testing.T, probe *tailRaceProbe) *bufio.Reader {
++	t.Helper()
++	reader := probe.handoffReader()
++	if reader == nil {
++		t.Fatal("probe did not hand off its reader")
++	}
++	// Failure cleanup must interrupt an incomplete pipe before joining. Each
++	// test's assertions run before this fallback; it cannot make them pass.
++	t.Cleanup(func() {
++		probe.resp.Abort()
++		probe.resp.CloseWithReader(reader)
++		<-probe.resp.CleanupDone()
++		backend.ReleaseSSEReader(reader)
++	})
++	return reader
++}
++
++func TestTailRaceProbeWaitsForCompleteVisibleEvent(t *testing.T) {
++	for _, tc := range []struct {
++		name, nl  string
++		multiline bool
++	}{{"LF", "\n", false}, {"LF-multiline", "\n", true}, {"CRLF-multiline", "\r\n", true}} {
++		t.Run(tc.name, func(t *testing.T) {
++			source, writer := io.Pipe()
++			t.Cleanup(func() { _ = writer.Close() })
++			probe, body := tailProbeFixture(t, source, source.Close, 4096)
++			tailProbeWaitRead(t, body, 1)
++			tailProbePending(t, probe.done) // A response/header alone cannot win.
++			prelude := ": comment" + tc.nl + tc.nl +
++				`data: {"choices":[{"delta":{"role":"assistant"}}]}` + tc.nl + tc.nl +
++				`data: {"choices":[],"usage":{"completion_tokens":1}}` + tc.nl + tc.nl +
++				`data: {"choices":[{"delta":{}}]}` + tc.nl + tc.nl +
++				`data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}` + tc.nl + tc.nl
++			if _, err := io.WriteString(writer, prelude); err != nil {
++				t.Fatal(err)
++			}
++			tailProbeWaitRead(t, body, 2)
++			tailProbePending(t, probe.done)
++			first := `data: {"choices":[{"delta":{"content":"visible"}}]}` + tc.nl
++			second := ""
++			if tc.multiline {
++				first = `data: {"choices":[{"delta":{"content":` + tc.nl
++				second = `data: "visible"}}]}` + tc.nl
++			}
++			if _, err := io.WriteString(writer, first); err != nil {
++				t.Fatal(err)
++			}
++			tailProbeWaitRead(t, body, 3)
++			tailProbePending(t, probe.done)
++			if second != "" {
++				if _, err := io.WriteString(writer, second); err != nil {
++					t.Fatal(err)
++				}
++				tailProbeWaitRead(t, body, 4)
++				tailProbePending(t, probe.done)
++			}
++			boundary := time.Now()
++			if _, err := io.WriteString(writer, tc.nl); err != nil {
++				t.Fatal(err)
++			}
++			tailProbeWait(t, probe.done)
++			if !probe.visible || probe.visibleAt.Before(boundary) || probe.limitReached || probe.err != nil {
++				t.Fatalf("complete event was not selected correctly: visible=%v at=%v limit=%v err=%v", probe.visible, probe.visibleAt, probe.limitReached, probe.err)
++			}
++			reader := tailProbeReader(t, probe)
++			if probe.handoffReader() != nil {
++				t.Fatal("probe handed its reader off twice")
++			}
++			tail := "data: [DONE]" + tc.nl + tc.nl
++			go func() { _, _ = io.WriteString(writer, tail); _ = writer.Close() }()
++			got, err := io.ReadAll(reader)
++			if err != nil || string(got) != prelude+first+second+tc.nl+tail {
++				t.Fatalf("handoff changed raw SSE bytes: got=%q err=%v", got, err)
++			}
++			if probe.resp.Stream != body || body.concurrent.Load() {
++				t.Fatal("stream identity changed or multiple readers overlapped")
++			}
++		})
++	}
++}
++
++func TestTailRaceProbeNonContentEOF(t *testing.T) {
++	for name, raw := range map[string]string{
++		"role":       "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n",
++		"usage":      "data: {\"choices\":[],\"usage\":{\"completion_tokens\":5}}\n\n",
++		"empty":      "data: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n\n",
++		"reasoning":  "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hidden\"}}]}\n\n",
++		"tool-only":  "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{}]}}]}\n\n",
++		"done":       "data: [DONE]\n\n",
++		"incomplete": strings.TrimSuffix(tailProbeVisible, "\n"),
++		"invalid":    strings.TrimSuffix(tailProbeVisible, "\n") + "data: invalid\n\n",
++	} {
++		t.Run(name, func(t *testing.T) {
++			probe, body := tailProbeFixture(t, strings.NewReader(raw), nil, 1024)
++			tailProbeWait(t, probe.done)
++			if probe.visible || !probe.visibleAt.IsZero() || probe.limitReached || probe.err != io.EOF {
++				t.Fatalf("non-content EOF became visible: visible=%v limit=%v err=%v", probe.visible, probe.limitReached, probe.err)
++			}
++			got, err := io.ReadAll(tailProbeReader(t, probe))
++			if err != nil || string(got) != raw || body.concurrent.Load() {
++				t.Fatalf("EOF handoff changed bytes: got=%q err=%v", got, err)
++			}
++		})
++	}
++}
++
++func TestTailRaceProbeLongLineIsBoundedAndLossless(t *testing.T) {
++	for _, limit := range []int{1024, 64 << 10, (64 << 10) + 1, 1 << 20} {
++		raw := "data: " + strings.Repeat("x", limit+2*(64<<10)) + "\n\n" + tailProbeVisible
++		probe, body := tailProbeFixture(t, strings.NewReader(raw), nil, limit)
++		tailProbeWait(t, probe.done)
++		if probe.visible || !probe.limitReached || probe.err != nil {
++			t.Fatalf("long line did not stop at budget %d: visible=%v limit=%v err=%v", limit, probe.visible, probe.limitReached, probe.err)
++		}
++		if len(probe.prefix) > limit+probe.reader.Size() || cap(probe.prefix) > limit+probe.reader.Size() {
++			t.Fatalf("prefix exceeded byte/reader bound: len=%d cap=%d limit=%d", len(probe.prefix), cap(probe.prefix), limit)
++		}
++		got, err := io.ReadAll(tailProbeReader(t, probe))
++		if err != nil || string(got) != raw || body.concurrent.Load() {
++			t.Fatalf("long line lost bytes at limit %d: got=%d want=%d err=%v", limit, len(got), len(raw), err)
++		}
++	}
++}
++
++func TestTailRaceProbeExactBudgetBoundary(t *testing.T) {
++	for _, limit := range []int{len(tailProbeVisible) - 2, len(tailProbeVisible) - 1, len(tailProbeVisible)} {
++		probe, _ := tailProbeFixture(t, strings.NewReader(tailProbeVisible), nil, limit)
++		tailProbeWait(t, probe.done)
++		wantVisible := limit == len(tailProbeVisible)
++		if probe.visible != wantVisible || probe.limitReached == wantVisible {
++			t.Fatalf("incorrect event boundary at cap %d: visible=%v limit=%v", limit, probe.visible, probe.limitReached)
++		}
++		got, err := io.ReadAll(tailProbeReader(t, probe))
++		if err != nil || string(got) != tailProbeVisible {
++			t.Fatalf("exact-cap replay changed bytes: got=%q err=%v", got, err)
++		}
++	}
++}
++
++type tailProbeTerminalSource struct {
++	data []byte
++	err  error
++	tail io.Reader
++}
++
++func (r *tailProbeTerminalSource) Read(dst []byte) (int, error) {
++	if r.err != nil {
++		n := copy(dst, r.data)
++		r.data = r.data[n:]
++		if len(r.data) != 0 {
++			return n, nil
++		}
++		err := r.err
++		r.err = nil
++		return n, err
++	}
++	return r.tail.Read(dst)
++}
++
++func TestTailRaceProbeReplaysObservedTerminalError(t *testing.T) {
++	failure := errors.New("upstream read failed")
++	for _, tc := range []struct {
++		name, raw string
++		err       error
++		limit     int
++	}{
++		{"error", "data: {\"choices\":[]}\n\npartial", failure, 1024},
++		{"EOF", "data: {\"choices\":[]}\n\npartial", io.EOF, 1024},
++		{"error-at-cap", strings.Repeat("x", 2048), failure, 1024},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			source := &tailProbeTerminalSource{data: []byte(tc.raw), err: tc.err, tail: strings.NewReader(tailProbeVisible)}
++			probe, body := tailProbeFixture(t, source, nil, tc.limit)
++			tailProbeWait(t, probe.done)
++			if probe.visible || probe.err != tc.err {
++				t.Fatalf("terminal error was not recorded: visible=%v err=%v", probe.visible, probe.err)
++			}
++			readsBefore := body.reads.Load()
++			got, err := io.ReadAll(tailProbeReader(t, probe))
++			wantErr := tc.err
++			if wantErr == io.EOF {
++				wantErr = nil // io.ReadAll returns nil for an ordinary EOF.
++			}
++			if string(got) != tc.raw || err != wantErr || body.reads.Load() != readsBefore {
++				t.Fatalf("handoff hid an error or resumed upstream: got=%q err=%v reads=%d/%d", got, err, body.reads.Load(), readsBefore)
++			}
++		})
++	}
++}
++
++type tailProbeGate struct {
++	ch   chan struct{}
++	once sync.Once
++}
++
++func (g *tailProbeGate) release() { g.once.Do(func() { close(g.ch) }) }
++
++type tailProbeHeldBody struct {
++	entered, closed, exitAllowed, exited, ownerDone tailProbeGate
++	active                                          atomic.Int32
++	concurrent                                      atomic.Bool
++	closes                                          atomic.Int32
++}
++
++func (b *tailProbeHeldBody) Read([]byte) (int, error) {
++	if b.active.Add(1) != 1 {
++		b.concurrent.Store(true)
++	}
++	defer b.active.Add(-1)
++	b.entered.release()
++	<-b.closed.ch
++	<-b.exitAllowed.ch
++	b.exited.release()
++	return 0, io.ErrClosedPipe
++}
++
++func (b *tailProbeHeldBody) Close() error {
++	b.closes.Add(1)
++	b.closed.release()
++	return nil
++}
++
++func (b *tailProbeHeldBody) StreamCleanupDone() <-chan struct{} { return b.ownerDone.ch }
++
++func TestTailRaceProbeCloseJoinsReaderAndCleanupOwner(t *testing.T) {
++	body := &tailProbeHeldBody{}
++	for _, gate := range []*tailProbeGate{&body.entered, &body.closed, &body.exitAllowed, &body.exited, &body.ownerDone} {
++		gate.ch = make(chan struct{})
++	}
++	probe := newTailRaceProbe(&backend.Response{Stream: body}, 1024)
++	t.Cleanup(probe.close)
++	t.Cleanup(body.exitAllowed.release)
++	t.Cleanup(body.ownerDone.release)
++	tailProbeWait(t, body.entered.ch)
++	closed := make(chan struct{})
++	go func() { probe.close(); close(closed) }()
++	tailProbeWait(t, body.closed.ch)
++	tailProbePending(t, probe.done)
++	tailProbePending(t, closed)
++	body.exitAllowed.release()
++	tailProbeWait(t, body.exited.ch)
++	tailProbeWait(t, probe.done)
++	tailProbePending(t, closed)
++	tailProbePending(t, probe.resp.CleanupDone())
++	body.ownerDone.release()
++	tailProbeWait(t, closed)
++	tailProbeWait(t, probe.resp.CleanupDone())
++	probe.close()
++	if body.closes.Load() != 1 || body.concurrent.Load() || probe.handoffReader() != nil {
++		t.Fatal("close was not joined/idempotent or a closed reader was handed off")
++	}
++}
++
++type tailProbeNotifyBody struct {
++	*tailProbeTrackedBody
++	ownerDone <-chan struct{}
++}
++
++func (b *tailProbeNotifyBody) StreamCleanupDone() <-chan struct{} { return b.ownerDone }
++
++func TestTailRaceProbeHandoffCloseWaitsForPumpWithoutAbort(t *testing.T) {
++	owner := &tailProbeGate{ch: make(chan struct{})}
++	tracked := &tailProbeTrackedBody{reader: strings.NewReader(tailProbeVisible + "data: [DONE]\n\n")}
++	body := &tailProbeNotifyBody{tailProbeTrackedBody: tracked, ownerDone: owner.ch}
++	resp := &backend.Response{Stream: body}
++	probe := newTailRaceProbe(resp, 1024)
++	t.Cleanup(probe.close)
++	t.Cleanup(owner.release)
++	tailProbeWait(t, probe.done)
++	outer := probe.handoffReader()
++	if outer == nil {
++		t.Fatal("missing pump reader")
++	}
++	pump := newOrdinarySSEPump(context.Background(), resp, outer)
++	t.Cleanup(func() { owner.release(); pump.close(true) })
++	probeClosed := make(chan struct{})
++	go func() { probe.close(); close(probeClosed) }()
++	deadline := time.Now().Add(3 * time.Second)
++	for {
++		probe.mu.Lock()
++		waiting := probe.closed
++		probe.mu.Unlock()
++		if waiting {
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("probe close did not start")
++		}
++		time.Sleep(time.Millisecond)
++	}
++	tailProbePending(t, probeClosed)
++	if tracked.closes.Load() != 0 {
++		t.Fatal("handoff close aborted a normal stream")
++	}
++	var delivered bytes.Buffer
++	for {
++		part := pump.next()
++		delivered.Write(part.line)
++		delivered.Write(part.separator)
++		if isSSEDoneLine(part.line) {
++			pump.markComplete()
++			break
++		}
++		if part.err != nil {
++			t.Fatalf("ordinary pump failed after handoff: %v", part.err)
++		}
++	}
++	if !strings.HasPrefix(delivered.String(), tailProbeVisible) {
++		t.Fatalf("pump lost prefetched content: %q", delivered.String())
++	}
++	pumpClosed := make(chan struct{})
++	go func() { pump.close(false); close(pumpClosed) }()
++	tailProbePending(t, probeClosed)
++	owner.release()
++	tailProbeWait(t, pumpClosed)
++	tailProbeWait(t, probeClosed)
++	if tracked.closes.Load() != 1 || tracked.concurrent.Load() || resp.Stream != body {
++		t.Fatal("handoff cleanup violated reader or response ownership")
++	}
++}
+--- /dev/null
++++ b/internal/api/tail_race_selection_test.go
+@@ -0,0 +1,66 @@
++package api
++
++import (
++	"context"
++	"sync"
++	"testing"
++
++	"maas-smart-gateway/internal/cache"
++)
++
++func TestTailRaceContentAndCacheSelectionAtomic(t *testing.T) {
++	for n := 0; n < 100; n++ {
++		lookupCtx, cancelLookup := context.WithCancel(context.Background())
++		start := make(chan struct{})
++		e := newRequestExecutionWithLookupPriority(context.Background(), func() cache.SemanticLookupResult {
++			<-start
++			return cache.SemanticLookupResult{Hit: true}
++		}, cancelLookup, true)
++		var wg sync.WaitGroup
++		wg.Add(1)
++		go func() { defer wg.Done(); <-start; e.upstreamContentReady() }()
++		close(start)
++		wg.Wait()
++		<-e.done
++		result := e.wait()
++		if result.lookup.Hit != (context.Cause(e.generationContext()) == errSemanticCacheWon) {
++			t.Fatal("winner and generation cancellation disagree")
++		}
++		if lookupCtx.Err() == nil {
++			t.Fatal("lookup cancellation not retained")
++		}
++		e.close()
++	}
++}
++
++func TestTailRacePermitBoundAndIdempotentRelease(t *testing.T) {
++	s := &Server{}
++	start, release := make(chan struct{}), make(chan struct{})
++	var acquired sync.WaitGroup
++	var workers sync.WaitGroup
++	acquired.Add(64)
++	workers.Add(64)
++	for n := 0; n < 64; n++ {
++		go func() {
++			defer workers.Done()
++			<-start
++			done := s.tryTailRace(4)
++			acquired.Done()
++			<-release
++			if done != nil {
++				done()
++				done()
++			}
++		}()
++	}
++	close(start)
++	acquired.Wait()
++	if got := s.tailRaces.Load(); got != 4 {
++		t.Errorf("permits=%d want4", got)
++	}
++	close(release)
++	workers.Wait()
++	if got := s.tailRaces.Load(); got != 0 {
++		t.Fatalf("permit leaked: %d", got)
++	}
++}
+--- /dev/null
++++ b/internal/api/tail_race_test.go
+@@ -0,0 +1,344 @@
++package api
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/backend"
++	"maas-smart-gateway/internal/cache"
++	"maas-smart-gateway/internal/config"
++)
++
++const tailRaceContent = "data: {\"choices\":[{\"delta\":{\"content\":\"upstream\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
++const tailRaceRole = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
++
++type tailRaceTestAdapter struct {
++	started chan struct{}
++	calls   atomic.Int64
++	once    sync.Once
++	do      func(context.Context, string) (*backend.Response, error)
++}
++
++func (a *tailRaceTestAdapter) Health(context.Context, string, string) error { return nil }
++func (a *tailRaceTestAdapter) Do(ctx context.Context, id, _ string, _ []byte, _ bool) (*backend.Response, error) {
++	a.calls.Add(1)
++	a.once.Do(func() { close(a.started) })
++	return a.do(ctx, id)
++}
++
++func tailRaceResponse(stream io.ReadCloser) *backend.Response {
++	return &backend.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Stream: stream}
++}
++
++func tailRaceFixture(t *testing.T, adapter backend.Adapter, hit bool) (*Server, chan struct{}, chan struct{}, *bytes.Buffer) {
++	t.Helper()
++	s, entered, release, output := stagedCandidateFixture(t, &overlapTestAdapter{started: make(chan struct{})}, hit,
++		func(opts *cache.Options) { opts.Semantic.CompleteLookup = true })
++	s.adapter = adapter
++	s.cfg.Load().Cache.L3.CompleteLookup = true
++	s.cfg.Load().Cache.L3.TailRace = config.SemanticTailRaceConfig{Enabled: true, DelayMS: 1, MaxConcurrent: 1, MaxBufferBytes: 1024}
++	stagedOverlapCleanup(t, release)
++	return s, entered, release, output
++}
++
++func tailRaceRow(t *testing.T, output *bytes.Buffer) map[string]any {
++	t.Helper()
++	var row map[string]any
++	if err := json.Unmarshal(bytes.TrimSpace(output.Bytes()), &row); err != nil {
++		t.Fatalf("access row: %v: %s", err, output)
++	}
++	return row
++}
++
++func tailRaceIdle(t *testing.T, s *Server) {
++	t.Helper()
++	for _, id := range []string{"a", "b"} {
++		work := s.reg.Get(id).LiveWorkSnapshot()
++		if work.Concurrency != 0 || work.TokensInflight != 0 || work.ActiveDecode != 0 {
++			t.Fatalf("instance %s leaked work: %+v", id, work)
++		}
++	}
++	if s.tailRaces.Load() != 0 || s.sched.TotalReserved() != 0 {
++		t.Fatalf("leaked tail/route reservation: %d/%d", s.tailRaces.Load(), s.sched.TotalReserved())
++	}
++}
++
++// Close immediately interrupts Read, but resource completion has an independent
++// owner/barrier. This distinguishes real CleanupDone from the Close API return.
++type tailRaceHeldStream struct {
++	prefix, content           *strings.Reader
++	blocked, deliver, closed  chan struct{}
++	closeEntered, cleanupDone chan struct{}
++	blockedOnce, closeOnce    sync.Once
++	closes                    atomic.Int64
++}
++
++func newTailRaceHeldStream(t *testing.T, holdCleanup bool) *tailRaceHeldStream {
++	t.Helper()
++	r := &tailRaceHeldStream{prefix: strings.NewReader(tailRaceRole), content: strings.NewReader(tailRaceContent),
++		blocked: make(chan struct{}), deliver: make(chan struct{}), closed: make(chan struct{}),
++		closeEntered: make(chan struct{}), cleanupDone: make(chan struct{})}
++	if !holdCleanup {
++		close(r.cleanupDone)
++	}
++	stagedOverlapCleanup(t, r.deliver, r.cleanupDone)
++	t.Cleanup(func() { _ = r.Close() })
++	return r
++}
++
++func (r *tailRaceHeldStream) Read(p []byte) (int, error) {
++	if r.prefix.Len() != 0 {
++		return r.prefix.Read(p)
++	}
++	r.blockedOnce.Do(func() { close(r.blocked) })
++	select {
++	case <-r.closed:
++		return 0, context.Canceled
++	case <-r.deliver:
++		return r.content.Read(p)
++	}
++}
++func (r *tailRaceHeldStream) Close() error {
++	r.closeOnce.Do(func() {
++		r.closes.Add(1)
++		close(r.closed)
++		close(r.closeEntered)
++	})
++	return nil
++}
++func (r *tailRaceHeldStream) StreamCleanupDone() <-chan struct{} { return r.cleanupDone }
++
++func TestTailRaceFastHitAndDefaultOffDoNotDispatch(t *testing.T) {
++	for _, enabled := range []bool{false, true} {
++		t.Run(map[bool]string{false: "default_off", true: "fast_hit"}[enabled], func(t *testing.T) {
++			a := &overlapTestAdapter{started: make(chan struct{})}
++			s, lookup, release, output := tailRaceFixture(t, a, true)
++			s.cfg.Load().Cache.L3.TailRace.Enabled = enabled
++			if enabled {
++				s.cfg.Load().Cache.L3.TailRace.DelayMS = 1000
++			}
++			w, done := overlapRequest(s, context.Background())
++			overlapSignal(t, lookup)
++			if !enabled {
++				select {
++				case <-a.started:
++					t.Fatal("default-off lookup started upstream")
++				case <-time.After(20 * time.Millisecond):
++				}
++			}
++			close(release)
++			overlapSignal(t, done)
++			row := tailRaceRow(t, output)
++			if a.calls.Load() != 0 || w.Code != 200 || !strings.Contains(w.Body.String(), "cached") || row["semantic_decision_complete"] != true {
++				t.Fatalf("fast/full HIT changed: calls=%d body=%s row=%v", a.calls.Load(), w.Body.String(), row)
++			}
++			tailRaceIdle(t, s)
++		})
++	}
++}
++
++func TestTailRaceSlowHitWaitsForRealCleanup(t *testing.T) {
++	stream := newTailRaceHeldStream(t, true)
++	a := &overlapTestAdapter{started: make(chan struct{}), stream: stream}
++	s, lookup, release, output := tailRaceFixture(t, a, true)
++	w, done := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	overlapSignal(t, a.started)
++	overlapSignal(t, stream.blocked)
++	// Headers and a role-only event have arrived; the full HIT remains eligible.
++	close(release)
++	overlapSignal(t, stream.closeEntered)
++	overlapWork(t, s, 1)
++	if s.tailRaces.Load() != 1 {
++		t.Fatal("released global race permit before real response cleanup")
++	}
++	select {
++	case <-done:
++		t.Fatal("HIT replay escaped the CleanupDone barrier")
++	default:
++	}
++	if w.Body.Len() != 0 {
++		t.Fatalf("unselected upstream or early HIT escaped: %s", w.Body.String())
++	}
++	close(stream.cleanupDone)
++	overlapSignal(t, done)
++	row := tailRaceRow(t, output)
++	if a.calls.Load() != 1 || stream.closes.Load() != 1 || !strings.Contains(w.Body.String(), "cached") || strings.Contains(w.Body.String(), "upstream") || row["request_execution_selected_outcome"] != "cache" || row["request_execution_lookup_abandoned"] != false {
++		t.Fatalf("slow HIT provenance/ownership changed: %v", row)
++	}
++	if row["semantic_tail_race_content_selected"] == true {
++		t.Fatal("role-only event was accepted as content")
++	}
++	tailRaceIdle(t, s)
++}
++
++func TestTailRaceRealHTTPContentWinsAndCancelsLookup(t *testing.T) {
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		w.Header().Set("Content-Type", "text/event-stream")
++		_, _ = io.WriteString(w, tailRaceRole+tailRaceContent)
++	}))
++	defer upstream.Close()
++	a := &requestExecutionHandoffHTTP{inner: backend.NewHTTPAdapterWithTimeout(time.Second), endpoint: upstream.URL, entered: make(chan context.Context, 2), wrote: make(chan struct{})}
++	s, lookup, _, output := tailRaceFixture(t, a, true)
++	w, done := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	// The vector-query barrier stays closed. Completion proves its cancellation
++	// was joined; response headers alone do not provide a body to this fixture.
++	overlapSignal(t, done)
++	row := tailRaceRow(t, output)
++	if a.calls.Load() != 1 || a.writes.Load() != 1 || w.Code != 200 || !strings.Contains(w.Body.String(), "upstream") || strings.Contains(w.Body.String(), "cached") || row["semantic_tail_race_content_selected"] != true || row["request_execution_lookup_abandoned"] != true || row["request_execution_lookup_joined"] != true || row["semantic_decision_complete"] == true {
++		t.Fatalf("first content failed to select/cancel lookup: %v", row)
++	}
++	tailRaceIdle(t, s)
++}
++
++func TestTailRaceNoHeadroomDoesNotDispatchOrQueue(t *testing.T) {
++	for _, full := range []string{"capacity", "global_limit"} {
++		t.Run(full, func(t *testing.T) {
++			a := &overlapTestAdapter{started: make(chan struct{})}
++			s, lookup, release, output := tailRaceFixture(t, a, true)
++			releaseLimit := func() {}
++			wantReason := "no_headroom"
++			if full == "capacity" {
++				saturate(t, s, s.reg)
++			} else {
++				releaseLimit = s.tryTailRace(1)
++				t.Cleanup(releaseLimit)
++				wantReason = "limit_reached"
++			}
++			reserved := s.sched.TotalReserved()
++			w, done := overlapRequest(s, context.Background())
++			overlapSignal(t, lookup)
++			select {
++			case <-a.started:
++				t.Fatal("busy speculation issued a Do")
++			case <-time.After(20 * time.Millisecond):
++			}
++			close(release)
++			overlapSignal(t, done)
++			releaseLimit()
++			row := tailRaceRow(t, output)
++			if a.calls.Load() != 0 || w.Code != 200 || !strings.Contains(w.Body.String(), "cached") || row["semantic_tail_race_dispatch"] != wantReason || s.sched.TotalReserved() != reserved || s.tailRaces.Load() != 0 {
++				t.Fatalf("busy race did not stay lookup-only: %v", row)
++			}
++			overlapWork(t, s, 0)
++		})
++	}
++}
++
++func TestTailRaceParentCancellationIs499(t *testing.T) {
++	stream := newTailRaceHeldStream(t, false)
++	a := &overlapTestAdapter{started: make(chan struct{}), stream: stream}
++	s, lookup, _, output := tailRaceFixture(t, a, true)
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	_, done := overlapRequest(s, ctx)
++	overlapSignal(t, lookup)
++	overlapSignal(t, stream.blocked)
++	cancel()
++	overlapSignal(t, done)
++	row := tailRaceRow(t, output)
++	if a.calls.Load() != 1 || row["status"] != float64(499) || row["terminal"] != "client_canceled" || row["semantic_overlap_upstream_failed_before_cache_selection"] == true {
++		t.Fatalf("parent cancellation became backend failure: %v", row)
++	}
++	tailRaceIdle(t, s)
++}
++
++func TestTailRaceMissAndNonWinningPreludeReuseOnlyDo(t *testing.T) {
++	for _, kind := range []string{"buffer_limit", "upstream_500", "retryable_503", "non_sse"} {
++		t.Run(kind, func(t *testing.T) {
++			raw := ":" + strings.Repeat("p", 1100) + "\n\n" + tailRaceContent
++			a := &tailRaceTestAdapter{started: make(chan struct{})}
++			a.do = func(context.Context, string) (*backend.Response, error) {
++				switch kind {
++				case "upstream_500", "retryable_503":
++					status := http.StatusInternalServerError
++					if kind == "retryable_503" {
++						status = http.StatusServiceUnavailable
++					}
++					return &backend.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: []byte(`{"error":"upstream failure"}`)}, nil
++				case "non_sse":
++					return &backend.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: []byte(`{"choices":[{"message":{"content":"upstream"}}]}`)}, nil
++				default:
++					return tailRaceResponse(io.NopCloser(strings.NewReader(raw))), nil
++				}
++			}
++			s, lookup, release, output := tailRaceFixture(t, a, false)
++			w, done := overlapRequest(s, context.Background())
++			overlapSignal(t, lookup)
++			overlapSignal(t, a.started)
++			select {
++			case <-done:
++				t.Fatal("nonwinning prelude bypassed complete L3 decision")
++			case <-time.After(15 * time.Millisecond):
++			}
++			close(release)
++			overlapSignal(t, done)
++			row := tailRaceRow(t, output)
++			if a.calls.Load() != 1 || row["semantic_decision_complete"] != true || row["request_execution_lookup_abandoned"] != false || row["request_execution_selected_outcome"] != "upstream" {
++				t.Fatalf("full MISS retried/abandoned: calls=%d row=%v", a.calls.Load(), row)
++			}
++			if kind == "buffer_limit" && (row["semantic_tail_race_buffer_limit"] != true || w.Body.String() != raw) {
++				t.Fatalf("bounded probe lost raw bytes or selected early: len=%d want=%d row=%v", w.Body.Len(), len(raw), row)
++			}
++			if kind == "upstream_500" && w.Code != 500 {
++				t.Fatalf("500 changed: status=%d", w.Code)
++			}
++			if kind == "retryable_503" && (w.Code != 503 || row["retry_skipped_reason"] != "semantic_tail_race_single_attempt") {
++				t.Fatalf("503 retry not suppressed: status=%d reason=%v", w.Code, row["retry_skipped_reason"])
++			}
++			tailRaceIdle(t, s)
++		})
++	}
++}
++
++type tailRaceFaultReader struct {
++	read, closeGate chan struct{}
++	once, closeOnce sync.Once
++}
++
++func (r *tailRaceFaultReader) Read([]byte) (int, error) {
++	r.once.Do(func() { close(r.read) })
++	if r.closeGate != nil {
++		<-r.closeGate
++	}
++	return 0, io.ErrUnexpectedEOF
++}
++func (r *tailRaceFaultReader) Close() error {
++	if r.closeGate != nil {
++		r.closeOnce.Do(func() { close(r.closeGate) })
++	}
++	return nil
++}
++
++func TestTailRaceReadFailureBeforeHitRemainsBackendFailure(t *testing.T) {
++	for _, timing := range []string{"early", "after_abort"} {
++		t.Run(timing, func(t *testing.T) {
++			reader := &tailRaceFaultReader{read: make(chan struct{})}
++			if timing == "after_abort" {
++				reader.closeGate = make(chan struct{})
++			}
++			a := &overlapTestAdapter{started: make(chan struct{}), stream: reader}
++			s, lookup, release, output := tailRaceFixture(t, a, true)
++			w, done := overlapRequest(s, context.Background())
++			overlapSignal(t, lookup)
++			overlapSignal(t, reader.read)
++			close(release)
++			overlapSignal(t, done)
++			row := tailRaceRow(t, output)
++			if a.calls.Load() != 1 || w.Code != 200 || !strings.Contains(w.Body.String(), "cached") || row["semantic_overlap_upstream_failed_before_cache_selection"] != true || row["semantic_tail_race_read_failed"] != true {
++				t.Fatalf("real stream fault hidden by cache HIT: code=%d calls=%d failed=%v read_failed=%v", w.Code, a.calls.Load(), row["semantic_overlap_upstream_failed_before_cache_selection"], row["semantic_tail_race_read_failed"])
++			}
++			tailRaceIdle(t, s)
++		})
++	}
++}
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -1691,6 +1691,8 @@
+ 	Eviction    SemanticEvictionConfig    `yaml:"eviction"`
+ 	QueryMemo   SemanticQueryMemoConfig   `yaml:"query_memo"`
+ 	AnswerGuard SemanticAnswerGuardConfig `yaml:"answer_guard"`
++	// TailRace is an opt-in, bounded M11 response race for slow complete L3 lookups.
++	TailRace SemanticTailRaceConfig `yaml:"tail_race"`
+ 	// ReuseShadow defaults to observation; explicit enforce selects reviewed reuse.
+ 	ReuseShadow SemanticReuseShadowConfig `yaml:"reuse_shadow"`
+ 	// MaxResponseBytes bounds one HTTP response from embedding, reranking or vectors.
+@@ -2043,6 +2045,9 @@
+ 		}
+ 	}
+ 	if l3 := c.Cache.L3; l3 != nil {
++		if err := l3.validateTailRace(c.Cache.Enabled, c.Cache.SingleflightSettings().DeliveryMode); err != nil {
++			errs = append(errs, err)
++		}
+ 		for _, limit := range []SemanticServiceLimit{l3.Embedding.MaxConcurrentRequests, l3.Reranker.MaxConcurrentRequests} {
+ 			if limit < 0 || (limit > 0 && (!l3.CompleteLookup || l3.VectorStore.Driver != "qdrant")) {
+ 				errs = append(errs, errors.New("cache.l3 service max_concurrent_requests must be nonnegative and requires complete_lookup with qdrant"))
+--- /dev/null
++++ b/internal/config/semantic_tail_race.go
+@@ -0,0 +1,110 @@
++package config
++
++import (
++	"fmt"
++
++	"gopkg.in/yaml.v3"
++)
++
++// SemanticTailRaceInteger rejects lossy YAML float-to-integer conversion.
++type SemanticTailRaceInteger int
++
++func (value *SemanticTailRaceInteger) UnmarshalYAML(node *yaml.Node) error {
++	if node.Kind != yaml.ScalarNode || node.Tag != "!!int" {
++		return fmt.Errorf("cache.l3.tail_race values must be integers")
++	}
++	var decoded int
++	if err := node.Decode(&decoded); err != nil {
++		return err
++	}
++	*value = SemanticTailRaceInteger(decoded)
++	return nil
++}
++
++// SemanticTailRaceConfig leaves complete lookup behavior unchanged by default.
++// Zero numeric fields select the bounded defaults in EffectiveTailRace.
++type SemanticTailRaceConfig struct {
++	Enabled        bool                    `yaml:"enabled"`
++	DelayMS        SemanticTailRaceInteger `yaml:"delay_ms"`
++	MaxConcurrent  SemanticTailRaceInteger `yaml:"max_concurrent"`
++	MaxBufferBytes SemanticTailRaceInteger `yaml:"max_buffer_bytes"`
++}
++
++func (c *SemanticTailRaceConfig) UnmarshalYAML(node *yaml.Node) error {
++	if node.Kind != yaml.MappingNode {
++		return fmt.Errorf("cache.l3.tail_race must be a mapping")
++	}
++	for i := 0; i < len(node.Content); i += 2 {
++		key, value := node.Content[i].Value, node.Content[i+1]
++		switch key {
++		case "enabled":
++		case "delay_ms", "max_concurrent", "max_buffer_bytes":
++			// yaml.v3 otherwise treats null as absent without calling the integer
++			// unmarshaler. Explicit values must remain integers.
++			if value.Kind != yaml.ScalarNode || value.Tag != "!!int" {
++				return fmt.Errorf("cache.l3.tail_race.%s must be an integer", key)
++			}
++		default:
++			return fmt.Errorf("unknown cache.l3.tail_race field %q", key)
++		}
++	}
++	type plain SemanticTailRaceConfig
++	return node.Decode((*plain)(c))
++}
++
++// SemanticTailRaceOptions is the effective, plain-integer M11 contract.
++type SemanticTailRaceOptions struct {
++	Enabled        bool
++	DelayMS        int
++	MaxConcurrent  int
++	MaxBufferBytes int
++}
++
++func (l3 *SemanticCacheConfig) EffectiveTailRace() SemanticTailRaceOptions {
++	effective := SemanticTailRaceOptions{DelayMS: 250, MaxConcurrent: 4, MaxBufferBytes: 65536}
++	if l3 == nil {
++		return effective
++	}
++	effective.Enabled = l3.TailRace.Enabled
++	if l3.TailRace.DelayMS != 0 {
++		effective.DelayMS = int(l3.TailRace.DelayMS)
++	}
++	if l3.TailRace.MaxConcurrent != 0 {
++		effective.MaxConcurrent = int(l3.TailRace.MaxConcurrent)
++	}
++	if l3.TailRace.MaxBufferBytes != 0 {
++		effective.MaxBufferBytes = int(l3.TailRace.MaxBufferBytes)
++	}
++	return effective
++}
++
++func (l3 *SemanticCacheConfig) validateTailRace(cacheEnabled bool, deliveryMode string) error {
++	if l3 == nil {
++		return nil
++	}
++	for _, bound := range []struct {
++		name            string
++		value, min, max int
++	}{
++		{"delay_ms", int(l3.TailRace.DelayMS), 1, 60000},
++		{"max_concurrent", int(l3.TailRace.MaxConcurrent), 1, 64},
++		{"max_buffer_bytes", int(l3.TailRace.MaxBufferBytes), 1024, 1048576},
++	} {
++		if bound.value != 0 && (bound.value < bound.min || bound.value > bound.max) {
++			return fmt.Errorf("cache.l3.tail_race.%s must be zero (default) or in %d..%d", bound.name, bound.min, bound.max)
++		}
++	}
++	if !l3.TailRace.Enabled {
++		return nil
++	}
++	if !cacheEnabled || !l3.Enabled {
++		return fmt.Errorf("cache.l3.tail_race requires cache.enabled and cache.l3.enabled")
++	}
++	if !l3.CompleteLookup {
++		return fmt.Errorf("cache.l3.tail_race requires complete_lookup")
++	}
++	if deliveryMode != "complete_replay" {
++		return fmt.Errorf("cache.l3.tail_race requires complete_replay singleflight")
++	}
++	return nil
++}
+--- /dev/null
++++ b/internal/config/semantic_tail_race_test.go
+@@ -0,0 +1,126 @@
++package config
++
++import (
++	"fmt"
++	"strings"
++	"testing"
++)
++
++func TestSemanticTailRaceEffectiveDefaults(t *testing.T) {
++	want := SemanticTailRaceOptions{DelayMS: 250, MaxConcurrent: 4, MaxBufferBytes: 65536}
++	var absent *SemanticCacheConfig
++	if got := absent.EffectiveTailRace(); got != want {
++		t.Fatalf("nil config: got %+v, want %+v", got, want)
++	}
++	for name, suffix := range map[string]string{
++		"absent": "",
++		"zero":   "    tail_race:\n      enabled: false\n      delay_ms: 0\n      max_concurrent: 0\n      max_buffer_bytes: 0\n",
++	} {
++		t.Run(name, func(t *testing.T) {
++			cfg, err := Load(writeTemp(t, stage1CfgBase+suffix))
++			if err != nil {
++				t.Fatal(err)
++			}
++			before := cfg.Cache.L3.TailRace
++			if got := cfg.Cache.L3.EffectiveTailRace(); got != want {
++				t.Fatalf("got %+v, want %+v", got, want)
++			}
++			if cfg.Cache.L3.TailRace != before || before != (SemanticTailRaceConfig{}) {
++				t.Fatalf("effective defaults mutated raw config: %+v", cfg.Cache.L3.TailRace)
++			}
++		})
++	}
++}
++
++func TestSemanticTailRaceEnabledLoad(t *testing.T) {
++	for _, mode := range []string{"", "complete_replay"} {
++		t.Run("delivery_"+mode, func(t *testing.T) {
++			yamlText := stage1CfgBase + "    complete_lookup: true\n    tail_race:\n      enabled: true\n      delay_ms: 500\n      max_concurrent: 8\n      max_buffer_bytes: 131072\n"
++			if mode != "" {
++				yamlText = strings.Replace(yamlText, "  l3:\n", "  singleflight:\n    delivery_mode: "+mode+"\n  l3:\n", 1)
++			}
++			cfg, err := Load(writeTemp(t, yamlText))
++			if err != nil {
++				t.Fatal(err)
++			}
++			before := cfg.Cache.L3.TailRace
++			want := SemanticTailRaceOptions{Enabled: true, DelayMS: 500, MaxConcurrent: 8, MaxBufferBytes: 131072}
++			if got := cfg.Cache.L3.EffectiveTailRace(); got != want {
++				t.Fatalf("got %+v, want %+v", got, want)
++			}
++			if cfg.Cache.L3.TailRace != before {
++				t.Fatal("effective options mutated raw config")
++			}
++		})
++	}
++}
++
++func TestSemanticTailRaceNumericBounds(t *testing.T) {
++	for _, field := range []struct {
++		name     string
++		min, max int
++	}{
++		{"delay_ms", 1, 60000},
++		{"max_concurrent", 1, 64},
++		{"max_buffer_bytes", 1024, 1048576},
++	} {
++		for _, value := range []int{0, field.min, field.max, -1, field.max + 1} {
++			t.Run(fmt.Sprintf("%s_%d", field.name, value), func(t *testing.T) {
++				_, err := Load(writeTemp(t, stage1CfgBase+fmt.Sprintf("    tail_race:\n      enabled: false\n      %s: %d\n", field.name, value)))
++				valid := value == 0 || value >= field.min && value <= field.max
++				if valid && err != nil || !valid && (err == nil || !strings.Contains(err.Error(), "tail_race."+field.name)) {
++					t.Fatalf("value=%d valid=%v: %v", value, valid, err)
++				}
++			})
++		}
++	}
++	if _, err := Load(writeTemp(t, stage1CfgBase+"    tail_race:\n      max_buffer_bytes: 1023\n")); err == nil {
++		t.Fatal("subminimum buffer accepted")
++	}
++}
++
++func TestSemanticTailRaceStrictYAML(t *testing.T) {
++	for _, field := range []string{"delay_ms", "max_concurrent", "max_buffer_bytes"} {
++		for _, value := range []string{"1.5", `"4"`, "true", "null", "[]", "{}", "9223372036854775808"} {
++			t.Run(field+"_"+value, func(t *testing.T) {
++				if _, err := Load(writeTemp(t, stage1CfgBase+fmt.Sprintf("    tail_race:\n      %s: %s\n", field, value))); err == nil {
++					t.Fatalf("non-integer or overflowing value %q accepted", value)
++				}
++			})
++		}
++	}
++	for name, fragment := range map[string]string{
++		"unknown_field": "    tail_race:\n      delay_mss: 250\n",
++		"duplicate":     "    tail_race:\n      delay_ms: 250\n      delay_ms: 500\n",
++		"non_mapping":   "    tail_race: []\n",
++	} {
++		t.Run(name, func(t *testing.T) {
++			if _, err := Load(writeTemp(t, stage1CfgBase+fragment)); err == nil {
++				t.Fatal("invalid tail race YAML accepted")
++			}
++		})
++	}
++}
++
++func TestSemanticTailRacePrerequisites(t *testing.T) {
++	base := stage1CfgBase + "    complete_lookup: true\n    tail_race:\n      enabled: true\n"
++	for _, tc := range []struct {
++		name, old, replacement, want string
++	}{
++		{"cache_off", "cache:\n  enabled: true", "cache:\n  enabled: false", "requires cache.enabled and cache.l3.enabled"},
++		{"l3_off", "  l3:\n    enabled: true", "  l3:\n    enabled: false", "requires cache.enabled and cache.l3.enabled"},
++		{"incomplete", "complete_lookup: true", "complete_lookup: false", "requires complete_lookup"},
++		{"live_fanout", "  l3:\n", "  singleflight:\n    delivery_mode: live_fanout\n  l3:\n", "requires complete_replay"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			_, err := Load(writeTemp(t, strings.Replace(base, tc.old, tc.replacement, 1)))
++			if err == nil || !strings.Contains(err.Error(), "cache.l3.tail_race "+tc.want) {
++				t.Fatalf("unsafe enabled configuration accepted or wrong error: %v", err)
++			}
++		})
++	}
++	legacy := strings.Replace(stage1CfgBase, "  l3:\n", "  singleflight:\n    delivery_mode: live_fanout\n  l3:\n", 1)
++	if _, err := Load(writeTemp(t, legacy+"    tail_race:\n      enabled: false\n")); err != nil {
++		t.Fatalf("disabled option changed legacy delivery: %v", err)
++	}
++}

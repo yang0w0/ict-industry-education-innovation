@@ -1,0 +1,380 @@
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -66,10 +66,6 @@
+ 	// GracefulIndexSearchRefresh independently retires work after a complete
+ 	// background metadata load; false preserves forced index refresh.
+ 	GracefulIndexSearchRefresh bool
+-
+-	// SuppressAmbiguousWriteback skips new profiles only for an explicitly
+-	// supplied, input-bound final enforce low-margin MISS. False preserves learning.
+-	SuppressAmbiguousWriteback bool
+ }
+
+ // SemanticScoreOptions is the M8-side scoring contract.  The four weight names
+@@ -356,56 +352,8 @@
+ 	// 回放，并且**不得**把它记成语义命中。
+ 	Promoted bool
+ 	// Stage1 记录本次 L3 决策是否经过第一阶段（仅诊断用，不含任何原文）。
+-	Stage1             string
+-	Reason             string
+-	ambiguousWriteback *semanticAmbiguousWriteback
+-}
+-
+-// Immutable, request-local proof issued only by the final public lookup path.
+-// It is not a cache-key blacklist and is independent of optional diagnostics.
+-type semanticAmbiguousWriteback struct {
+-	owner *semanticCache
+-	input [sha256.Size]byte
+-}
+-
+-func semanticWritebackFingerprint(in SemanticInput) ([sha256.Size]byte, bool) {
+-	raw, err := json.Marshal(struct {
+-		TenantID, Model, ModelRevision string
+-		NormalizedMessages             []byte
+-		Parameters                     GenerationParams
+-		Extra                          map[string]string
+-	}{in.TenantID, in.Model, in.ModelRevision, in.NormalizedMessages, in.Parameters, in.Extra})
+-	if err != nil {
+-		return [sha256.Size]byte{}, false
+-	}
+-	return sha256.Sum256(raw), true
+-}
+-
+-func semanticAmbiguousMiss(result SemanticLookupResult) bool {
+-	return !result.Hit && !result.Shadow && !result.Failed && !result.TimedOut && !result.Promoted && result.Reason == "low_margin"
+-}
+-
+-func (s *semanticCache) bindAmbiguousWriteback(in SemanticInput, result SemanticLookupResult) SemanticLookupResult {
+-	if !s.opts.SuppressAmbiguousWriteback || s.opts.Mode != "enforce" || !semanticAmbiguousMiss(result) {
+-		return result
+-	}
+-	if fingerprint, ok := semanticWritebackFingerprint(in); ok {
+-		result.ambiguousWriteback = &semanticAmbiguousWriteback{owner: s, input: fingerprint}
+-	}
+-	return result
+-}
+-
+-func (s *semanticCache) suppressAmbiguousWriteback(in SemanticInput, decisions []SemanticLookupResult) bool {
+-	if !s.opts.SuppressAmbiguousWriteback || s.opts.Mode != "enforce" || len(decisions) != 1 {
+-		return false
+-	}
+-	result := decisions[0]
+-	bound := result.ambiguousWriteback
+-	if bound == nil || bound.owner != s || !semanticAmbiguousMiss(result) {
+-		return false
+-	}
+-	fingerprint, ok := semanticWritebackFingerprint(in)
+-	return ok && fingerprint == bound.input
++	Stage1 string
++	Reason string
+ }
+
+ type semanticEntry struct {
+@@ -870,7 +818,7 @@
+ 	return embed(ctx, s.opts.Embedding, question)
+ }
+
+-func (s *semanticCache) enqueue(in SemanticInput, value []byte, contentType string, decisions ...SemanticLookupResult) {
++func (s *semanticCache) enqueue(in SemanticInput, value []byte, contentType string) {
+ 	if s == nil || len(value) == 0 {
+ 		return
+ 	}
+@@ -879,28 +827,18 @@
+ 	// 队列满时会把这次 profile 丢掉（见下），若比对放在 profile 里，丢包就等于
+ 	// 丢掉一次 self-check，而队列满恰恰是流量高峰——最需要这个信号的时候没有它。
+ 	s.checkAnswerDrift(in, value)
+-	suppress := s.suppressAmbiguousWriteback(in, decisions)
+ 	accepted := false
+-	suppressed := false
+ 	s.quiesceMu.Lock()
+ 	if !s.quiescing {
+-		if suppress {
+-			suppressed = true
+-		} else {
+-			select {
+-			case s.queue <- semanticTask{in: in, value: append([]byte(nil), value...), contentType: contentType}:
+-				accepted = true
+-			default:
+-			}
++		select {
++		case s.queue <- semanticTask{in: in, value: append([]byte(nil), value...), contentType: contentType}:
++			accepted = true
++		default:
+ 		}
+ 	}
+ 	s.quiesceMu.Unlock()
+-	if !accepted && !suppressed {
++	if !accepted {
+ 		s.dropped.Add(1)
+-	}
+-	if suppressed && evidence != nil {
+-		evidence["suppressed"] = true
+-		evidence["reason"] = "ambiguous_writeback_suppressed"
+ 	}
+ 	recordSemanticProfileEnqueue(in.Diagnostic, evidence, accepted)
+ }
+--- a/internal/cache/orchestrator.go
++++ b/internal/cache/orchestrator.go
+@@ -634,7 +634,7 @@
+ 		}
+ 		return promoted
+ 	}
+-	return o.semantic.bindAmbiguousWriteback(in, o.semantic.lookup(ctx, in))
++	return o.semantic.lookup(ctx, in)
+ }
+
+ // exactGate 复检精确层。返回 ok=true 表示本次调用已经在精确层得到结论，
+@@ -693,14 +693,11 @@
+ // StoreSemantic queues Context Profile construction after a successful origin
+ // response. Queue saturation is intentionally non-blocking: L3 must never add
+ // backpressure to a model response.
+-// Pass this request's final LookupSemantic result unchanged to opt into the
+-// configured ambiguous-writeback policy. Missing or unbound results retain
+-// legacy behavior; the exact L1/L2 Store path is independent.
+-func (o *Orchestrator) StoreSemantic(in SemanticInput, value []byte, contentType string, lookup ...SemanticLookupResult) {
++func (o *Orchestrator) StoreSemantic(in SemanticInput, value []byte, contentType string) {
+ 	if o == nil || o.semantic == nil {
+ 		return
+ 	}
+-	o.semantic.enqueue(in, value, contentType, lookup...)
++	o.semantic.enqueue(in, value, contentType)
+ }
+
+ // RunSemantic runs L3's bounded profile worker and exits with ctx.
+--- a/internal/cache/semantic_ambiguous_writeback_test.go
++++ /dev/null
+@@ -1,213 +0,0 @@
+-package cache
+-
+-import (
+-	"context"
+-	"net/http"
+-	"net/http/httptest"
+-	"testing"
+-	"time"
+-)
+-
+-func ambiguousWritebackTestCache(t *testing.T, enabled bool) (*Orchestrator, SemanticInput) {
+-	t.Helper()
+-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+-		switch r.URL.Path {
+-		case "/embed":
+-			_, _ = w.Write([]byte(`{"data":[{"embedding":[1,0,0]}]}`))
+-		case "/rerank":
+-			_, _ = w.Write([]byte(`{"results":[{"index":0,"relevance_score":4},{"index":1,"relevance_score":4}]}`))
+-		default:
+-			http.NotFound(w, r)
+-		}
+-	}))
+-	t.Cleanup(server.Close)
+-	store := newStage1FakeStore()
+-	o := newStage1TestCache(t, &stage1CountingService{Server: server}, store, func(opts *SemanticOptions) {
+-		disabled := false
+-		opts.Stage1.Enabled = &disabled
+-		opts.SuppressAmbiguousWriteback = enabled
+-		opts.Score.Threshold = .55
+-	})
+-	in := stage1TestInput("tenant-a", "Explain route cache")
+-	entry := semanticEntryFrom(in, o.semantic.opts.KnowledgeRevision, o.semantic.opts.ContextWindowTokens)
+-	entry.Vector, entry.DenseScore = []float64{1, 0, 0}, 1
+-	entry.StoredAt, entry.ExpiresAt = time.Now(), time.Now().Add(time.Hour)
+-	entry.ID, entry.Value = "first", []byte(`{"answer":"first response"}`)
+-	store.put(entry)
+-	entry.ID, entry.Value = "second", []byte(`{"answer":"different response"}`)
+-	store.put(entry)
+-	return o, in
+-}
+-
+-func ambiguousWritebackLookup(t *testing.T, o *Orchestrator, in SemanticInput) SemanticLookupResult {
+-	t.Helper()
+-	result := o.LookupSemantic(context.Background(), in)
+-	if result.Hit || result.Failed || result.TimedOut || result.Shadow || result.Reason != "low_margin" {
+-		t.Fatalf("expected real low-margin MISS: %+v", result)
+-	}
+-	return result
+-}
+-
+-func TestSemanticAmbiguousWritebackDefaultAndDiagnosticIndependent(t *testing.T) {
+-	for _, enabled := range []bool{false, true} {
+-		o, in := ambiguousWritebackTestCache(t, enabled)
+-		result := ambiguousWritebackLookup(t, o, in)
+-		value := []byte(`{"answer":"origin"}`)
+-		o.StoreSemantic(in, value, "application/json", result)
+-		want := 1
+-		if enabled {
+-			want = 0
+-		}
+-		if len(o.semantic.queue) != want || o.semantic.dropped.Load() != 0 {
+-			t.Fatalf("enabled=%v queued=%d dropped=%d", enabled, len(o.semantic.queue), o.semantic.dropped.Load())
+-		}
+-		if string(value) != `{"answer":"origin"}` {
+-			t.Fatal("origin response mutated")
+-		}
+-	}
+-}
+-
+-func TestSemanticAmbiguousWritebackPreservesDriftAndEvidence(t *testing.T) {
+-	o, in := ambiguousWritebackTestCache(t, true)
+-	in.Diagnostic = &SemanticTrace{}
+-	result := ambiguousWritebackLookup(t, o, in)
+-	view := in.Diagnostic.Stages
+-	query := semanticEntryFrom(in, o.semantic.opts.KnowledgeRevision, o.semantic.opts.ContextWindowTokens)
+-	o.semantic.rememberReplay(query, []byte(`{"answer":"earlier replay"}`))
+-	o.StoreSemantic(in, []byte(`{"answer":"changed origin"}`), "application/json", result)
+-	if o.semantic.falsePositives.Load() != 1 || o.semantic.answerDrift.Load() != 1 {
+-		t.Fatal("suppression skipped the existing answer-drift self-check")
+-	}
+-	var evidence map[string]any
+-	for _, stage := range view {
+-		if stage["stage"] == "final" {
+-			evidence, _ = stage["profile_enqueue"].(map[string]any)
+-		}
+-	}
+-	if evidence["accepted"] != false || evidence["suppressed"] != true || evidence["reason"] != "ambiguous_writeback_suppressed" || evidence["persisted"] != nil || evidence["visible"] != nil {
+-		t.Fatalf("incorrect suppression evidence: %v", evidence)
+-	}
+-	if len(o.semantic.queue) != 0 || o.semantic.dropped.Load() != 0 {
+-		t.Fatal("suppression was queued or mislabeled as a queue drop")
+-	}
+-}
+-
+-func TestSemanticAmbiguousWritebackRequiresActualFinalResult(t *testing.T) {
+-	o, in := ambiguousWritebackTestCache(t, true)
+-	actual := ambiguousWritebackLookup(t, o, in)
+-	variants := map[string][]SemanticLookupResult{
+-		"missing":    nil,
+-		"fabricated": {{Reason: "low_margin"}},
+-		"multiple":   {actual, actual},
+-	}
+-	for _, reason := range []string{"accepted", "target_mismatch", "no_fence_entries", "repeat_miss", "stage2_admission_rejected", "low_semantic", "low_rerank"} {
+-		result := actual
+-		result.Reason = reason
+-		variants[reason] = []SemanticLookupResult{result}
+-	}
+-	for _, name := range []string{"hit", "shadow", "failed", "timeout", "promoted"} {
+-		result := actual
+-		switch name {
+-		case "hit":
+-			result.Hit = true
+-		case "shadow":
+-			result.Shadow = true
+-		case "failed":
+-			result.Failed = true
+-		case "timeout":
+-			result.TimedOut = true
+-		case "promoted":
+-			result.Promoted = true
+-		}
+-		variants[name] = []SemanticLookupResult{result}
+-	}
+-	for name, results := range variants {
+-		t.Run(name, func(t *testing.T) {
+-			o.StoreSemantic(in, []byte("origin"), "text/plain", results...)
+-			if len(o.semantic.queue) != 1 {
+-				t.Fatal("legacy writeback incorrectly suppressed")
+-			}
+-			<-o.semantic.queue
+-		})
+-	}
+-	other, otherInput := ambiguousWritebackTestCache(t, true)
+-	other.StoreSemantic(otherInput, []byte("origin"), "text/plain", actual)
+-	if len(other.semantic.queue) != 1 {
+-		t.Fatal("a different cache instance accepted the private binding")
+-	}
+-}
+-
+-func TestSemanticAmbiguousWritebackBindsEveryInputDimension(t *testing.T) {
+-	o, in := ambiguousWritebackTestCache(t, true)
+-	actual := ambiguousWritebackLookup(t, o, in)
+-	floatValue, intValue, seedValue := .25, 17, int64(42)
+-	changes := map[string]func(*SemanticInput){
+-		"tenant":   func(x *SemanticInput) { x.TenantID += " other" },
+-		"model":    func(x *SemanticInput) { x.Model += " other" },
+-		"revision": func(x *SemanticInput) { x.ModelRevision += " other" },
+-		"messages": func(x *SemanticInput) {
+-			x.NormalizedMessages = append(append([]byte(nil), x.NormalizedMessages...), ' ')
+-		},
+-		"extra":           func(x *SemanticInput) { x.Extra = map[string]string{"other": "fence"} },
+-		"temperature":     func(x *SemanticInput) { x.Parameters.Temperature = &floatValue },
+-		"top_p":           func(x *SemanticInput) { x.Parameters.TopP = &floatValue },
+-		"max_tokens":      func(x *SemanticInput) { x.Parameters.MaxTokens = &intValue },
+-		"stop":            func(x *SemanticInput) { x.Parameters.Stop = []string{"stop"} },
+-		"presence":        func(x *SemanticInput) { x.Parameters.PresencePenalty = &floatValue },
+-		"frequency":       func(x *SemanticInput) { x.Parameters.FrequencyPenalty = &floatValue },
+-		"seed":            func(x *SemanticInput) { x.Parameters.Seed = &seedValue },
+-		"tools":           func(x *SemanticInput) { x.Parameters.Tools = []byte(`[]`) },
+-		"response_format": func(x *SemanticInput) { x.Parameters.ResponseFormat = []byte(`{}`) },
+-		"n":               func(x *SemanticInput) { x.Parameters.N = &intValue },
+-		"parameter_extra": func(x *SemanticInput) { x.Parameters.Extra = []byte(`{"x":1}`) },
+-	}
+-	for name, change := range changes {
+-		t.Run(name, func(t *testing.T) {
+-			changed := in
+-			change(&changed)
+-			o.StoreSemantic(changed, []byte("origin"), "text/plain", actual)
+-			if len(o.semantic.queue) != 1 {
+-				t.Fatal("changed input incorrectly inherited suppression")
+-			}
+-			<-o.semantic.queue
+-		})
+-	}
+-	other := stage1TestInput("other-tenant", "Explain route cache")
+-	_ = o.LookupSemantic(context.Background(), other)
+-	copyOfInput, copyOfResult := in, actual
+-	o.StoreSemantic(copyOfInput, []byte("origin"), "text/plain", copyOfResult)
+-	if len(o.semantic.queue) != 0 {
+-		t.Fatal("another request overwrote the original request-local binding")
+-	}
+-}
+-
+-func TestSemanticAmbiguousWritebackPreservesQuiesceAndQueueDrops(t *testing.T) {
+-	o, in := ambiguousWritebackTestCache(t, true)
+-	result := ambiguousWritebackLookup(t, o, in)
+-	o.RequestSemanticQuiesce()
+-	o.StoreSemantic(in, []byte("origin"), "text/plain", result)
+-	if len(o.semantic.queue) != 0 || o.semantic.dropped.Load() != 1 {
+-		t.Fatal("quiesce drop behavior changed")
+-	}
+-	o, in = ambiguousWritebackTestCache(t, false)
+-	for len(o.semantic.queue) < cap(o.semantic.queue) {
+-		o.semantic.queue <- semanticTask{}
+-	}
+-	o.StoreSemantic(in, []byte("origin"), "text/plain")
+-	if len(o.semantic.queue) != cap(o.semantic.queue) || o.semantic.dropped.Load() != 1 {
+-		t.Fatal("ordinary full-queue drop behavior changed")
+-	}
+-}
+-
+-func TestSemanticAmbiguousWritebackShadowDoesNotIssueBinding(t *testing.T) {
+-	o, in := ambiguousWritebackTestCache(t, true)
+-	o.semantic.opts.Mode = "shadow"
+-	result := o.LookupSemantic(context.Background(), in)
+-	if result.Hit || !result.Shadow || result.Reason != "low_margin" || result.ambiguousWriteback != nil {
+-		t.Fatalf("shadow issued suppression proof or changed lookup: %+v", result)
+-	}
+-	o.StoreSemantic(in, []byte("origin"), "text/plain", result)
+-	if len(o.semantic.queue) != 1 {
+-		t.Fatal("shadow writeback changed")
+-	}
+-}
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -1,10 +1,4 @@
+ # 接口文档 · M8 多级缓存
+-
+-2026-11-01：新增默认 false 的 `cache.l3.suppress_ambiguous_writeback`（`SemanticOptions.SuppressAmbiguousWriteback`）。`StoreSemantic` 可选接收本请求实际最终 `SemanticLookupResult`；开启后仅 enforce 模式、最终 `low_margin` MISS 且非 Hit/Shadow/Failed/TimedOut/Promoted、私有缓存实例与完整输入 SHA-256 绑定均匹配时，不再入队新的语义 profile。保留成功回源的答案漂移检查，backend 响应与独立 L1/L2 写入不变。此项改变后续学习，未证明质量中性或性能达标；不改变候选、评分、margin、TTL 或其他 MISS 的写回。
+-
+-调用方须把同一请求最终 `LookupSemantic` 返回值原样传入对应的流式或非流式 `StoreSemantic`，不能重建、从日志推断或复用另一请求的结果。绑定由 M8 私有字段签发，覆盖 `TenantID`、`Model`、`ModelRevision`、完整 `NormalizedMessages`、全部 `GenerationParams` 和 `Extra` 的确定性 JSON SHA-256；可选 `Diagnostic` 和解析缓存不参与。无参数、多个参数、未绑定结果、其他缓存实例、输入修改、指纹编码失败或其他最终结果均保留旧入队行为。绑定是不可变请求值，不使用全局 map、按 key 的黑名单或可变 `SemanticInput` 状态；直接构造 `SemanticInput` 的调用者也可通过公开 lookup 获得绑定。
+-
+-抑制路径仍先执行 `checkAnswerDrift`，并进入原有 quiesce 互斥校验；已 quiesce 时沿原停机丢弃路径，不伪装为策略抑制。实际抑制不增加队列饱和的 `dropped` 计数。诊断开启时原 `final.profile_enqueue` 保留完整响应哈希与七围栏，明确 `accepted:false`、`suppressed:true`、`reason:"ambiguous_writeback_suppressed"`；`persisted`/`visible`/`actual_point_id` 仍为未观测值。关闭诊断时策略完全相同。
+
+ ## 职责与边界
+
+@@ -297,7 +291,7 @@
+ | `(Orchestrator) RunInvalidationSubscriber(ctx)` | **阻塞**同步 Redis 跨副本版本围栏；内存 L2 下立即返回 |
+ | `(Orchestrator) WarmupKeys(limit int) []string` | 返回热键，用于预热 |
+ | `(Orchestrator) LookupSemantic(ctx, in)` | 精确未命中后的可选 L3 查询；租户、模型、模型/知识版本、生成参数、`Extra` 与 **System Prompt 作用域**必须同围栏；类型化槽位冲突、**命中后的目标一致性不一致**、绝对相关度不足、间隔不足、依赖异常或超时一律回源 |
+-| `(Orchestrator) StoreSemantic(in, value, contentType, lookup ...SemanticLookupResult)` | 非阻塞入队，异步生成 profile；队列满时丢弃，不阻塞推理响应。可选传入本请求实际最终结果，支持默认关闭的歧义写回抑制 |
++| `(Orchestrator) StoreSemantic(in, value, contentType)` | 非阻塞入队，异步生成 profile；队列满时丢弃，不阻塞推理响应 |
+ | `(Orchestrator) RunSemantic(ctx)` | 阻塞消费 L3 profile 队列；未启用时立即返回，由 M12 用根 `ctx` 启动 |
+ | `(Orchestrator) ProbeSemantic(ctx)` | 启动前以无租户、无用户提示词的固定探针依次校验 Embedding、向量库 collection（**含向量维度**）与重排服务；不写入索引。失败必须阻止服务监听，运行期依赖异常仍按既定 failure-open 回源。 |

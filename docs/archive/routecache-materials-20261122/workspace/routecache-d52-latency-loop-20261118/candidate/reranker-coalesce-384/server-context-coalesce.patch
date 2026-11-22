@@ -1,0 +1,112 @@
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -3,6 +3,7 @@
+ #include "server-http.h"
+ #include "server-task.h"
+ #include "server-queue.h"
++#include "rerank-coalesce-384.h"
+
+ #include "arg.h"
+ #include "common.h"
+@@ -15,6 +16,8 @@
+
+ #include <cstddef>
+ #include <cinttypes>
++#include <cstdlib>
++#include <cstring>
+ #include <memory>
+ #include <unordered_set>
+ #include <filesystem>
+@@ -507,6 +510,9 @@
+ //
+
+ struct server_context_impl {
++    bool rerank_coalesce_384 = false;
++    bool rerank_coalesce_split_logged = false;
++
+     friend struct server_context;
+
+ public:
+@@ -801,6 +807,14 @@
+         {
+             const int32_t n_batch = llama_n_batch(ctx);
+             batch = llama_batch_init(std::max(n_batch, params_base.n_parallel), 0, 1);
++            const auto n_ubatch = llama_n_ubatch(ctx);
++            const char * flag = std::getenv("ROUTECACHE_RERANK_COALESCE_384");
++            rerank_coalesce_384 = flag && std::strcmp(flag, "1") == 0
++                && n_batch == routecache_rerank_coalesce::native_tokens
++                && n_ubatch == routecache_rerank_coalesce::native_tokens
++                && llama_pooling_type(ctx) == LLAMA_POOLING_TYPE_RANK;
++            SRV_INF("routecache_rerank_coalesce_384: enabled=%d n_batch=%d n_ubatch=%u\n",
++                    int(rerank_coalesce_384), n_batch, n_ubatch);
+         }
+
+         if (params_base.cache_ram_mib != 0) {
+@@ -2523,11 +2537,44 @@
+             llama_set_embeddings(ctx, slot_batched->need_embd());
+         }
+
++        routecache_rerank_coalesce::plan coalesce;
++        if (rerank_coalesce_384 && slot_batched && slot_batched->task
++                && slot_batched->task->type == SERVER_TASK_TYPE_RERANK
++                && batch.token && batch.pos && batch.logits && batch.n_seq_id && batch.seq_id) {
++            // Validate complete unshared documents before creating any narrower decode view.
++            coalesce = routecache_rerank_coalesce::split(batch.n_tokens,
++                [&](int32_t token) -> llama_seq_id {
++                    return batch.n_seq_id[token] == 1 && batch.seq_id[token] ? batch.seq_id[token][0] : -1;
++                },
++                [&](llama_seq_id sequence, int32_t begin, int32_t end) -> bool {
++                    if (sequence >= static_cast<llama_seq_id>(slots.size())) {
++                        return false;
++                    }
++                    const auto & slot = slots[sequence];
++                    const int32_t tokens = end - begin;
++                    if (slot.id != sequence || slot.state != SLOT_STATE_DONE_PROMPT || !slot.task
++                            || slot.task->type != SERVER_TASK_TYPE_RERANK || slot.task->id_parent >= 0
++                            || slot.task->n_children || slot.task->tokens.has_mtmd
++                            || slot.task->n_tokens() != tokens || slot.n_prompt_tokens_processed != tokens
++                            || slot.i_batch != end - 1) {
++                        return false;
++                    }
++                    for (int32_t token = 0; token < tokens; ++token) {
++                        if (batch.pos[begin + token] != token || !batch.logits[begin + token]
++                                || batch.token[begin + token] != slot.task->tokens[token]) {
++                            return false;
++                        }
++                    }
++                    return true;
++                });
++        }
++
+         int32_t i_next = 0;
+
+         // process the created batch of tokens
+         for (int32_t i = 0; i < batch.n_tokens; i = i_next) {
+-            const int32_t n_tokens = std::min(n_batch, batch.n_tokens - i);
++            const int32_t native_tokens = std::min(n_batch, batch.n_tokens - i);
++            const int32_t n_tokens = coalesce.tokens_at(i, native_tokens);
+
+             llama_batch batch_view = {
+                 n_tokens,
+@@ -2544,6 +2591,8 @@
+             metrics.on_decoded(slots);
+
+             if (ret != 0) {
++                // An unsuccessful native decode follows the original retry path.
++                coalesce = {};
+                 {
+                     std::string err;
+
+@@ -2590,6 +2639,12 @@
+                 SRV_WRN("failed to find free space in the KV cache, retrying with smaller batch size, i = %d, n_batch = %d, ret = %d\n", i, n_batch, ret);
+
+                 continue; // continue loop of n_batch
++            }
++
++            if (i == 0 && coalesce.count > 1 && n_tokens == coalesce.ends[0] && !rerank_coalesce_split_logged) {
++                SRV_INF("routecache_rerank_coalesce_384: first_split tokens=%d slices=%d first=%d\n",
++                        batch.n_tokens, coalesce.count, n_tokens);
++                rerank_coalesce_split_logged = true;
+             }
+
+             // move the head of the batch forward with the number of tokens we just processed

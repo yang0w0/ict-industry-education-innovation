@@ -1,0 +1,28 @@
+{
+  "schema": "A-M13-independent-static-review/v1",
+  "owner": "D-audit",
+  "verdict": "ACCEPT_FOR_NARROW_TEST",
+  "runtime_correctness": "UNKNOWN_NOT_RUN",
+  "received_manifest": "../A-M13/CHANGES.json",
+  "received_patch_sha256": "276c264e14423b203a4eba7478144f4fa67b0c6421a5fb8a4c7550f167f046fd",
+  "contract": "../../CONTRACT-02-TIMING.json",
+  "scope": "Only coordinator-designated delivery files, declared changed files and relevant unchanged context within those files were reviewed. No changes to A, baseline, production or other members.",
+  "integrity_receipt": "A-DELIVERY-INTEGRITY.json",
+  "findings": [
+    {"item": "Default false and publication", "result": "NO_STATIC_BLOCKER", "evidence": "main.go:23 bool flag defaults false; main.go:52 freezes cluster flag before handler/listener publication and Start. diagnostic.go:14-15 returns immediately when off; http diagnostic branches remain opt-in.", "limit": "No dynamic old/new byte equality or timing/branch-overhead measurement."},
+    {"item": "Decode interval and actual units", "result": "NO_STATIC_BLOCKER", "evidence": "Existing engine.go:325-326 sets decodeStarted before runGPU clock.Wait at448. commitLocked:410 increments generated only on executed step; last successfully enqueued step calls finishLocked at418; finished uses same c.clock at219. diagnostic.go snapshots those existing scalars and requires terminal/noerror/generated>0/generated==output/positive interval.", "limit": "Window includes intervening shared-GPU scheduling/recomputation after first decode plan. This is actual simulated decode residence per work unit, not dedicated GPU busy time or real model token TPOT."},
+    {"item": "Short lock and no I/O", "result": "NO_STATIC_BLOCKER", "evidence": "diagnostic.go:17-21 holds c.mu only for scalar copies. Validation, betweenMS and response object creation follow unlock; JSON/HTTP operations occur in http.go. No added Clock.Now in patch.", "limit": "New diagnostic lock/encoding overhead remains unqualified."},
+    {"item": "Cancellation and final commit", "result": "NO_STATIC_BLOCKER_FOR_NARROW_TEST", "evidence": "Unchanged Cancel/commitLocked share c.mu: cancel-before-final leaves terminal error and skips final generation; final commit first leaves immutable terminal success. Enabled HTTP branch checks cancelled context after Result and before SSE diagnostic final event. Consumer must independently exclude incomplete/cancelled delivery.", "limit": "Transport cancellation can race any write; backend generation_complete cannot promise client receipt. Missing DONE must remain excluded by B. No dynamic/race proof."},
+    {"item": "SSE/nonstream wire", "result": "NO_STATIC_BLOCKER", "evidence": "Enabled SSE adds mock_diagnostic only to existing final choices:[] usage frame; stop/content/role frame construction and DONE order retained. Nonstream adds object at top level. Both use generated count from immutable terminal result. No llama timings name reuse.", "limit": "DONE WriteString errors remain existing behavior, not a successful-receipt ACK. M11 must require full successful stream and own cancellation/error status."},
+    {"item": "No scheduling/profile/capacity change", "result": "NO_STATIC_BLOCKER_IN_DECLARED_DIFF", "evidence": "engine.go declared diff is only startup-frozen bool field/comment. The other production changes are flag plumbing and final response serialization; no profile/capacity/Wait/plan/commit count formula changes in the seven-file patch.", "limit": "This review checks the declared patch and listed files, not an unrequested full source-tree inventory."},
+    {"item": "Test drafts", "result": "MEANINGFUL_DRAFTS_NOT_RUN", "evidence": "Eight TestDiagnostic drafts cover default bytes, N1/N128 final event/usage, first step and shared-card wait, cancel/final commit both orders, failures/missing windows, HTTP incomplete/writer failure, engine failure and concurrent publication.", "limit": "Go name resolution, compile, golden correctness, race and handler behavior remain UNKNOWN. Synthetic timing fixtures cannot establish genuine shared-GPU wire qualification."}
+  ],
+  "blocking_findings": [],
+  "narrow_ticket_proposal": {
+    "status": "NOT_AUTHORIZED_BY_REVIEW",
+    "cwd": "../A-M13/source",
+    "commands": ["gofmt -d services/mock-backend/shared-gpu/diagnostic.go services/mock-backend/shared-gpu/diagnostic_test.go", "go test ./services/mock-backend/shared-gpu -run '^TestDiagnostic' -count=1", "go test -race ./services/mock-backend/shared-gpu -run '^TestDiagnostic(SnapshotConcurrentPublication|CancelFinalStepLinearization|HTTPIncompleteDeliveryHasNoCompletion)$' -count=1"],
+    "then": "P1a bounded actual A/B chain under a distinct controller ticket; no dependency on C statistical strategy or future group scoring. Verify default-off wire and opt-in provenance without changing original profile."
+  },
+  "execution": {"Go": "NOT_RUN", "gofmt": "NOT_RUN", "build": "NOT_RUN", "unit_tests": "NOT_RUN", "race": "NOT_RUN", "native": "NOT_RUN", "HTTP": "NOT_RUN", "load": "NOT_RUN", "real_GPU": "NOT_RUN"}
+}

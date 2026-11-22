@@ -1,0 +1,108 @@
+{
+  "schema": "routecache_complete_candidate_budget_scope_audit_v1",
+  "at_utc": "2026-11-03T05:39:00.913239+00:00",
+  "conclusion": "No frozen operational definition establishes that a production-source/binary-changing v5 can reuse registered slot3 after v4 business screening. A new runtime candidate identity is required; whether it consumes a fourth complete-candidate allowance is undefined in the cited authorization. User clarification is required before Round002 load; offline implementation/tests/builds remain permitted.",
+  "user_source_key_quotes": [
+    {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\main\\user-time-scale-revision.txt",
+      "lines": [
+        14,
+        17
+      ],
+      "quote": "14: 第一级：短筛与容量探测，最多64个格子，每格D/O各一次，默认正式负载60秒。来源建立、预热、排空单独记录。用于发现拐点、明显退化和风险场景。短测通过只能写“短筛通过”，不能称十分钟稳定或正式达标。\n15: 第二级：边界与反例复测，从短筛选最多12个关键格子，每格D/O各一次180秒。优先疑似瓶颈、临界容量、全MISS、冷态和突发退化。明显失败最多增加一次有明确目的的复现，不反复重试到偶然通过，不自动增加三轮重复。\n16: 第三级：正式验收，最多4个关键场景，每场景D/O三轮独立配对，每臂600秒，只有这层使用赛题十分钟正式口径。\n17: 正式场景优先：非极低负载区间低端或中低段；中等负载；接近基线稳定容量边界；前两级最差可比场景。选择规则开测前冻结，不选改善最好点。同条件已有格子可复用，不重复计新轮。"
+    },
+    {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\main\\user-time-scale-revision.txt",
+      "lines": [
+        25,
+        27
+      ],
+      "quote": "25: 某正式场景一轮已出现有效性能失败，不再机械完成余两轮证明同一候选不能3/3。保留失败和未派发数量，转瓶颈定位。\n26: 测量工具错误先按预登记证明错误及影响范围，再修工具，不能看到差成绩随意宣布无效。\n27: 纯文档或不影响测量的离线元数据修正不一律重跑600秒；运行逻辑、策略、关键配置变化才按影响范围建新候选重验。禁止删除败轮重新凑三通过。"
+    },
+    {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\main\\user-time-scale-revision.txt",
+      "lines": [
+        29,
+        36
+      ],
+      "quote": "29: 五、复用有效证据\n30: v9原结果封存。源码、二进制、有效配置、关键runner、输入、指标、作用域均匹配时复用检查，不重跑同任务。\n31: 不同候选有利格不能拼全场景通过，最终正式归同候选。\n32: 同一不可变原始物证仅做必要完整审计，后续优先SHA和小审计结果，不重复解压大文件或生成相同报告。不复制审计链，不为同问题连续新建多轮准备文档。\n33: \n34: 六、优化真正影响覆盖的瓶颈\n35: 先取得当前候选短筛失利分布再改动，优先共同瓶颈。小修先相关单测和最短有效负载淘汰，不每改一处重跑全矩阵。\n36: 最多3次完整候选验收预留，纯负载总预算默认不超过24小时。新增完整轮次先证总时间、资源、证据预算能容纳，不能自动扩张。"
+    }
+  ],
+  "frozen_maximum_complete_candidates": 3,
+  "definition_findings": {
+    "complete_candidate_operational_definition_found": false,
+    "family_exception_explicitly_authorized": false,
+    "count_trigger_defined_as_first_screen_or_first_formal_or_full_matrix_completion": false,
+    "short_test_iteration_is_generally_supported_by_line35": true,
+    "line35_defines_unlimited_binary_changes_within_same_registered_slot": false,
+    "failed_or_incomplete_matrix_releases_slot": false,
+    "family_is_only_agent_written_registration_metadata": true
+  },
+  "current_registered_history": {
+    "prior_registered_slots": 2,
+    "current_slot": 3,
+    "current_family_metadata": "controlled-c1024-optimization",
+    "current_first_binary_sha256": "eb0a5eaa13a638d419fafed2c943deec222a33d5fbc4f80e23637448e85ffcc7",
+    "registration_complete_field": false,
+    "current_complete_screen_pairs": 1,
+    "current_formal_independent_pairs": 0,
+    "current_formal_long_stability_completed": false,
+    "identity_registered_before_screen": true,
+    "runtime_version_count_and_complete_campaign_count_must_not_be_conflated": true
+  },
+  "historical_candidate2_precedent": {
+    "packages": [
+      "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-v1\\candidate-package-v1.json",
+      "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\candidate-package-v1.json",
+      "workspace/cl10-20261102-7e42\\candidate-package-v1.json"
+    ],
+    "binary_sha256_all_three_packages": "816dce665843ff093fa2420c58bb00ce6c5c42d6392ded84c5686eb3fbce3ebb",
+    "same_slot": 2,
+    "runtime_binary_changed": false,
+    "explicit_monitor_non_runtime_factor": true,
+    "explicit_nonclaims": [
+      "does not reuse or repair the consumed r1 O window",
+      "does not change the candidate binary, pagination overlay, queue, Mock, inputs, seed or thresholds",
+      "does not widen the disappearance/ENOENT classifier",
+      "does not authorize queue optimization in this window"
+    ],
+    "cl10_nonclaims": [
+      "does not reuse any old window or approval",
+      "does not change the candidate binary, overlay, queue, Mock, inputs, seed or thresholds"
+    ],
+    "precedent_supports": "Monitor/measurement package revisions and concurrency sampling changes while the candidate binary and runtime factor stay fixed.",
+    "precedent_does_not_support": "Changing the semantic-cache implementation/binary and automatically keeping a slot based on a family string."
+  },
+  "proposed_v5": {
+    "runtime_source_and_binary_change": "Stated in root follow-up task; v5 not inspected/sealed by this audit",
+    "different_candidate_identity_required": true,
+    "same_final_candidate_performance_evidence_as_v4": false,
+    "reuse_slot3_authorized_by_existing_evidence": null,
+    "new_load_allowed_before_scope_clarification": false,
+    "offline_tests_and_builds_allowed": true,
+    "fourth_complete_candidate_claim": "Not asserted as a fact: the complete-candidate counting operation is undefined. Under a binary-identity counting interpretation it would exceed3; under a complete-campaign reservation interpretation a screening-only iteration might differ, but that exception has no explicit frozen definition."
+  },
+  "required_user_clarification": "Does the3 complete-candidate allowance count each runtime candidate once it receives business screening (v4 already registered slot3), or may new runtime versions be separately identified as screening-only development iterations before a final fixed slot3 acceptance campaign? If the former, explicitly authorize an additional candidate before v5 business load.",
+  "gate_decision": {
+    "new_round002_load_gate_open": false,
+    "candidate_registration_changed": false,
+    "slot_released_or_reset": false,
+    "historical_or_current_load_ledger_changed": false,
+    "new_load_or_reservation_created": false,
+    "goal_blocked_status_set": false
+  },
+  "source_sha256": {
+    "workspace/extreme-load-20261101-084255-7e42\\main\\user-time-scale-revision.txt": "2c56f4357554e398a5da68e894e2361b64ddcaac18dae57a4285f9193dbe043f",
+    "workspace/extreme-load-20261101-084255-7e42\\main\\user-full-range-requirement.txt": "7ba1ab60c5f3fcae0cfd898a57be210191514e6b566c42f86c4c7f5582d05110",
+    "workspace/extreme-load-20261101-084255-7e42\\main\\ten-day-timebox-v1.json": "e586afd49039a1bd6f0366269daf99d3c5401b0c30d2a00c5077a3ade177fad0",
+    "workspace/extreme-load-20261101-084255-7e42\\main\\finite-policy.json": "77ffd297dc9ea115c559f2b958a05ddd385c816a72d7820bb35d61b9c59c2ff4",
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-v1\\candidate-package-v1.json": "016dafd327c7b81eca3ac15ffe71d48eb7387e0d9a2943cf3e14013d2010ad69",
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\candidate-package-v1.json": "7311296d041c9d6ec02cbcc189c4a3cb30a9b87743cc90bd3d6849e45a9401f7",
+    "workspace/cl10-20261102-7e42\\candidate-package-v1.json": "428db3396ad67e2d26f4eab50d397393e8c80789abc274a1be58ebc8be2cd9d0",
+    "workspace/routecache-opt-20261103-01a19fb2\\candidate-registration.json": "3701fcbe7361e1dc662af614c3aa2fd7acd5b638b8b2f7e531a069450edd7380",
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\screen\\protocol.json": "a9d1f17388109659dd4aa9b98f5b041b950bef1826eed3ba387ee53f6376353c",
+    "workspace/routecache-opt-20261103-01a19fb2\\round-001\\independent-pair-review.json": "47b9ab409f8bf555e89fa195f276147e24ae6638f72ed96349f653d98ed13375",
+    "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl": "bfde6ecc1c71a24351d7919750a47bfb070204e0d0a315ea390d745021c542a7",
+    "workspace/routecache-opt-20261103-01a19fb2\\bench.py": "9b33c57e1ee54b6e494c2e115269f2f2e239da834fd02fa574f639a5a66c5fd5"
+  }
+}

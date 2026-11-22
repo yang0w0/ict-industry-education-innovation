@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "status": "FAIL",
+  "scope": "Independent read-only review of frozen M8 tail lifecycle repair",
+  "source": "workspace/routecache-final-engineering-20261106",
+  "diff": "workspace/l3-tail-fix-20261113-01\\m8-final.diff",
+  "freeze": "workspace/l3-tail-fix-20261113-01\\m8-freeze.json",
+  "source_hashes_match": true,
+  "before_hashes_match": true,
+  "tests_run_by_reviewer": false,
+  "services_touched": false,
+  "findings": [
+    {
+      "id": "M8-RESET-LOAD-EPOCH",
+      "priority": "P1",
+      "file": "internal/cache/semantic.go",
+      "line": 1123,
+      "related_locations": [
+        "internal/cache/semantic.go:1128",
+        "internal/cache/semantic_stage1.go:411",
+        "internal/cache/semantic_stage1.go:440",
+        "internal/cache/semantic.go:1932"
+      ],
+      "title": "Metadata Load started before Reset can publish into the new generation",
+      "detail": "warmIndex starts loader.Load before capturing any index generation. If Load has obtained the old snapshot and Reset completes while the RPC is still outstanding, loadContext subsequently captures the new generation at line 411 and its final equality check passes. Old entries are then installed and ready/refreshedAt updated after Reset. The new guard correctly rejects Reset during local build, but does not cover Reset during the preceding metadata read. This exposure existed before the patch; the stated Reset lifecycle gate remains incomplete.",
+      "required_action": "Capture the reset generation before metadata loading, carry that exact token through the local build and final publication, and reject old completion. Add a deterministic held-Load / Reset / release-Load regression; do not change budgets or thresholds.",
+      "basis": "Static control-flow review; no new test execution."
+    }
+  ],
+  "verified_nonblocking": [
+    "Full source and before-backup SHA256 values match frozen manifest for every listed file.",
+    "Reuse digest covers original Question and Evidence, full Session digest, context proof, all seven fences, and raw Slots; previous entries are selected by exact ID.",
+    "Entry slot/key maps are reused read-only and the final local-build publication is atomic under the index lock.",
+    "Single worker and reserved foreground dependency-slot admission remain unchanged.",
+    "stores is still incremented only after successful real store.Put; no queue purge or fabricated completion was introduced.",
+    "Profile embedding and Put contexts still inherit RunSemantic context, and local rebuild checkpoints reject cancellation/quiesce.",
+    "No score, margin, TTL, candidate, profile-ID, concurrency-capacity, or timeout changes appear in the reviewed diff."
+  ],
+  "limitations": [
+    "Runtime and race checks were not rerun because qualification was active and the task explicitly prohibited tests/services.",
+    "This is a source review, not qualification or performance acceptance."
+  ]
+}

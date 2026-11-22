@@ -1,0 +1,817 @@
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -35,7 +35,17 @@
+
+ ## 对外接口
+
+-2026-11-03（Round004 scalar observation）：`SemanticInput.Observer *SemanticObserver` 为可选请求级数值观测标记，调用方可传 `&cache.SemanticObserver{}`；nil 不增加观测 timer/map/log。`SemanticLookupResult.Observation *SemanticObservation` 是返回后不可变的固定快照（480B）；不含候选、提示词、租户、凭据或向量，不启用 `SemanticTrace`。调用方负责开关和将快照随同一 request_id 写入既有 access；默认不启用，不改变任何 HTTP 头、Reason、准入、预算、容量、模型输入、memo key、索引、排序或取消条件。进入私有 semantic lookup 前的精确命中/禁用/门控可能无快照，调用方不得补零。
++2026-11-03（v14 occupancy 增量）：旧标量字段保持，固定快照现504B（≤512B），JSON设计上界经批准由1024B改为1536B，仅用于容纳新增事实，不扩任何资源门/窗口/8MiB读取上限。边界实测：时长最大宽度且新增项null为1064B，新增项全最大宽度为1215B，冻结4/32/1024/1s范围为1045B；旧1024B失败日志保留。不截断或省略缺测字段过门。
++
++新增JSON `workflow` 为null或 `{selected_limit,active_keys,memo_hit}`：limit/keys是uint16，转换前越界则整项null；memo_hit是准入那次真实缓存检查bool，未检查为null。active_keys在现有owners锁内、插入/增加引用前取len(owners)，与本次选定limit同时记录，不扫描keys。`workflow_pool`、`rerank_pool`各为null或 `{used,limit,continuations}`，类型int16；used/limit取len/cap，实际应满足0≤used≤limit，continuations保留负异常，转换前溢出整项null。workflow_pool在workflow决策之后顺序采共享模型池，不与owners/memo构成同锁原子快照；rerank_pool由底层实际worker在gate返回时发布，成功used含自身槽，若是continuation门则continuations含自身等待者。未观测首建worker、未完成取消或memo未入池时保持null；不能拿rerank样本冒充workflow同时刻状态。
++
++`SemanticStats.SlotObservation` 经现有 `/debug/cache` 自动出现在 `semantic_l3.slot_observation`：null或 `{epoch,coverage:"observer_workers_only",classes:[...]}`。epoch是本cache计数代uint64正整数，Reset分离旧代释放；不同进程/代不可直接差分。固定5项的身份键是`class`：embedding/continuation/speculation/profile/vector；前4的pool=model，vector的pool=vector。current独立vector32配置下continuation是前台rerank；共享vector池配置也可能包含vector continuation，不能泛称RPC计数。
++
++每项固定键为 `class,pool,acquire_calls,hold_started,hold_finished,active,hold_ns,first_acquire_call_elapsed_ns,last_acquire_call_elapsed_ns`。count与ns累计值均int64；acquire_calls按观察到的准入helper调用计（profile一次调用内部可重试），不等于请求数/worker launch/RPC；hold_started/finished仅实际取得同一槽后的拥有者计一次，分类互斥，profile整任务持槽只算profile，spec与前台共享同一worker不会重复算。hold_ns在真实释放后累计完整槽寿命，含服务、拷贝/解码/取消清理，不是原Work服务函数wall。active为当前观察到的未释放拥有者。首末acquire时刻用M8 `semanticStage2Clock`单调原点+1纳秒记录，未有该类observed call时为null，不由remaining/caller反推。字段为独立atomic读取，不保证同一快照代数恒等。
++
++finished均值只可用hold_ns/hold_finished（分母0为未定义）。同epoch前后差得到的是该段内完成拥有者的完整寿命均值，可能跨越前界；未完成右删失，必须并列前后active、started/finished及coverage，不称窗口占用积分或全池完整均值。未见marker的legacy worker保持未测；coverage永远不是all_workers。请求Observer仅显式传给本lookup投机worker；profile仅继承输入marker或本请求实际lookup非nil Observation见证，并只保留zero marker，不保留返回快照引用。没有sticky实例开关。关闭不加观测timer/counter；helper关闭分配实测0。新Stats单次示例1005B，仍服从既有body cap。actualRPC归属未扩充，不能用slot计数或query bool替代。
++
++2026-11-03（Round004 scalar observation）：`SemanticInput.Observer *SemanticObserver` 为可选请求级数值观测标记，调用方可传 `&cache.SemanticObserver{}`；nil 不增加观测 timer/map/log。`SemanticLookupResult.Observation *SemanticObservation` 是返回后不可变的固定快照（v14为504B，≤512B）；不含候选、提示词、租户、凭据或向量，不启用 `SemanticTrace`。调用方负责开关和将快照随同一 request_id 写入既有 access；默认不启用，不改变任何 HTTP 头、Reason、准入、预算、容量、模型输入、memo key、索引、排序或取消条件。进入私有 semantic lookup 前的精确命中/禁用/门控可能无快照，调用方不得补零。
+
+ JSON shape：`{v:1,admission:{site,subgate,wait_ns,remaining_ns},embedding:{mode,status,gate,caller_ns,gate_wait_ns,shared_wait_ns,work_ns,remaining_ns,rpc_started,rpc_done},vector:{同embedding},rerank:{同embedding}}`。所有时长为本进程单调计时的纳秒；`SemanticObservedDuration{NS,Observed}` 在 Observed=false 时序列化为 null，真实测零为0；remaining_ns 是带 deadline 时的剩余值，可为负。admission 入口 Wait 是所标 helper 的墙钟（含workflow键计算/锁等待），内部依赖失败则复制实际 gate 等待；入口 Remaining 为门处、内部终结为 query 返回点，dep Remaining 为 worker gate 处。Caller 为该请求完整 helper 历时；SharedWait 仅进入共享 select 至其返回，new 与 join 都可能有；GateWait 为实际准入 helper 历时，不配依赖门则 null。Work 为准入后原服务调用历时，含构造、连接、上游排队、读体和解码，不等于模型 CPU。
+
+@@ -886,7 +896,9 @@
+
+ ## 变更记录
+
+-2026-11-03：Round004 增加默认关闭的固定 scalar observer，细分同一 stage2_admission_rejected 的入口/workflow/依赖子门，并观察请求 helper、准入、共享等待及已完成 worker HTTP 事实；JSON 缺测为 null。单快照480B，不扩完整文本trace，不改判定或取消。投机与未观测共享 worker 的 RPC 归属保持未测；源码词法保持v10，S4数据记录草稿未纳入。
++2026-11-03：v14只扩占用观测：新增workflow及两时点pool标量，和observer_workers_only分类slot计数/真实hold累计；明确继承请求marker给profile/spec而非sticky开关，Reset隔离旧计数代。快照504B，JSON设计cap1536B（保留旧1024 red）；不扩fulltrace、模型池/向量池或其它资源门，不改AcquireTimeout或任何策略，2/8配置比较由调用方另行冻结。
++
++2026-11-03：Round004 增加默认关闭的固定 scalar observer，细分同一 stage2_admission_rejected 的入口/workflow/依赖子门，并观察请求 helper、准入、共享等待及已完成 worker HTTP 事实；JSON 缺测为 null。v11单快照480B（v14占用增量为504B），不扩完整文本trace，不改判定或取消。投机与未观测共享 worker 的 RPC 归属保持未测；源码词法保持v10，S4数据记录草稿未纳入。
+
+ 2026-11-03（Round003 v10）：保留 v9 扩展独审 69/84 的上下文拒绝证据，停止追加上下文黑名单。恢复低层原始提取，在 entry/profile/finalclaim 的高层以既有 v7 fully-covered 配置事实 guard 正向认可泛化收尾；调用图单向，低层 parser 不调用高层 helper，避免事实层级解析和模型文本 helper 的递归。其他范围保持不变，原负例及缩小后的独立验收范围继续保留；性能未验收。
+
+--- a/internal/cache/orchestrator.go
++++ b/internal/cache/orchestrator.go
+@@ -323,7 +323,8 @@
+ 	Skips SemanticSkips `json:"skips"`
+ 	// Stage 是分阶段计数与延迟。`query_p95_ms` 只有总量，无法回答
+ 	// 「27ms 花在哪一段」，所以每一段各自成环。
+-	Stage SemanticStageStats `json:"stage"`
++	Stage           SemanticStageStats            `json:"stage"`
++	SlotObservation *SemanticSlotObservationStats `json:"slot_observation"`
+ 	// Index 是第一阶段本地索引的状态（就绪、条目数、新鲜度）。
+ 	Index SemanticIndexStats `json:"stage1_index"`
+ 	// BreakerState 是 L3 依赖熔断的当前状态：0 闭、1 开。
+@@ -482,6 +483,7 @@
+ 		DroppedProfiles: s.dropped.Load(), Failures: s.failures.Load(), Timeouts: s.timeouts.Load(),
+ 		Rejections: s.rejections.snapshot(), QueryP95MS: s.latencyP95MS(),
+ 		Skips: skips, Stage: stage,
++		SlotObservation:      s.slotObservations.snapshot(),
+ 		Index:                SemanticIndexStats{Ready: idx.Ready, Entries: idx.Entries, Keys: idx.Keys, AgeMS: idx.AgeMS},
+ 		BreakerState:         s.breaker.state(time.Now()),
+ 		FalsePositives:       s.falsePositives.Load(),
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -466,6 +466,7 @@
+ 	stage2LastActivity      atomic.Int64
+ 	dependencyContinuations atomic.Int32
+ 	workflowAdmission       semanticWorkflowAdmission
++	slotObservations        semanticSlotObservations
+ 	breaker                 semanticBreaker
+ 	drift                   *answerDrift
+ 	skips                   semanticSkips
+@@ -876,6 +877,10 @@
+ 	if s == nil || len(value) == 0 {
+ 		return
+ 	}
++	if in.Observer == nil && len(decisions) == 1 && decisions[0].Observation != nil {
++		// Retain only the opt-in witness, never the returned snapshot itself.
++		in.Observer = &SemanticObserver{}
++	}
+ 	evidence := s.profileEnqueueEvidence(in, value)
+ 	// 回源答案与「先前回放给同一问题的答案」比对。**必须放在非阻塞入队之前**：
+ 	// 队列满时会把这次 profile 丢掉（见下），若比对放在 profile 里，丢包就等于
+@@ -1030,7 +1035,7 @@
+ 		case <-quiesce:
+ 			return
+ 		case task := <-s.queue:
+-			release, ok := s.acquireProfileWork(ctx, refresh.C)
++			release, ok := s.acquireProfileWorkObserved(ctx, task.in.Observer != nil, refresh.C)
+ 			if !ok {
+ 				return
+ 			}
+@@ -1162,10 +1167,13 @@
+ 	}
+ 	var observation *SemanticObservation
+ 	var admission *SemanticAdmissionObservation
++	var workflow *SemanticWorkflowObservation
++	var workflowPool, rerankPool *SemanticPoolObservation
+ 	var embedding, vector, ranking *SemanticDependencyObservation
+ 	if in.Observer != nil {
+ 		observation = &SemanticObservation{Version: 1}
+ 		admission = &observation.Admission
++		workflow, workflowPool, rerankPool = &observation.Workflow, &observation.WorkflowPool, &observation.RerankPool
+ 		embedding, vector, ranking = &observation.Embedding, &observation.Vector, &observation.Rerank
+ 		defer func() { result.Observation = observation }()
+ 	}
+@@ -1245,7 +1253,7 @@
+ 	}
+
+ 	// ---- 第二阶段准入：熔断 / 剩余预算 / 有界并发 ----
+-	release, ok := s.admitSemanticLookupObserved(parent, admission, q)
++	release, ok := s.admitSemanticLookupWorkflowObserved(parent, admission, workflow, workflowPool, q)
+ 	if !ok {
+ 		reason := "stage2_admission_rejected"
+ 		if trace != nil {
+@@ -1275,7 +1283,7 @@
+ 	// Predicted metadata may skip optional work, but never decide the lookup.
+ 	allowSpeculation := s.sem == nil || cap(s.sem) > 1
+ 	if allowSpeculation && plan.RerankDocument != nil && !targets.mismatch(*plan.RerankDocument) {
+-		speculation = s.speculateRerank(ctx, q.Question, *plan.RerankDocument)
++		speculation = s.speculateRerankBatchObserved(ctx, q.Question, []semanticEntry{*plan.RerankDocument}, observation != nil)
+ 		if speculation != nil {
+ 			s.stage.speculationStarted.Add(1)
+ 		}
+@@ -1300,7 +1308,7 @@
+ 	if allowSpeculation && speculation == nil && len(plan.CandidateIDs) > 1 {
+ 		if _, supportsNarrowing := s.store.(semanticNarrower); supportsNarrowing {
+ 			if documents := s.cacheVectors.predict(ctx, q, v, plan.CandidateIDs, s.opts); len(documents) > 0 {
+-				speculation = s.speculateRerankBatch(ctx, q.Question, documents)
++				speculation = s.speculateRerankBatchObserved(ctx, q.Question, documents, observation != nil)
+ 				if speculation != nil {
+ 					s.stage.speculationStarted.Add(1)
+ 				}
+@@ -1386,7 +1394,7 @@
+ 		s.stage.speculationReused.Add(1)
+ 	}
+ 	if !speculated {
+-		rerankErr = s.timedRerankObserved(ctx, q.Question, candidates, ranking)
++		rerankErr = s.timedRerankPoolObserved(ctx, q.Question, candidates, ranking, rerankPool)
+ 	} else if ranking != nil {
+ 		ranking.Mode = "speculative"
+ 		ranking.Caller = semanticObservedSince(applyStarted)
+@@ -1512,8 +1520,12 @@
+ }
+
+ func (s *semanticCache) timedRerankObserved(ctx context.Context, question string, candidates []semanticCandidate, observation *SemanticDependencyObservation) error {
++	return s.timedRerankPoolObserved(ctx, question, candidates, observation, nil)
++}
++
++func (s *semanticCache) timedRerankPoolObserved(ctx context.Context, question string, candidates []semanticCandidate, observation *SemanticDependencyObservation, pool *SemanticPoolObservation) error {
+ 	started := time.Now()
+-	err := s.rerankMemo.runObserved(ctx, s.opts, semanticRerankQuery(question), candidates, observation, s.dependencyAdmission())
++	err := s.rerankMemo.runPoolObserved(ctx, s.opts, semanticRerankQuery(question), candidates, observation, pool, s.dependencyAdmission())
+ 	elapsed := time.Since(started)
+ 	s.observeStage("rerank", elapsed)
+ 	if observation != nil {
+@@ -1669,6 +1681,7 @@
+ 	select {
+ 	case slots <- struct{}{}:
+ 		s.recordStage2Activity()
++		release = semanticObservedContextSlotRelease(parent, release)
+ 		semanticObserveAdmission(observation, parent, "query_pool", "acquired", observedStart)
+ 		return release, true
+ 	default:
+@@ -1678,6 +1691,7 @@
+ 	select {
+ 	case slots <- struct{}{}:
+ 		s.recordStage2Activity()
++		release = semanticObservedContextSlotRelease(parent, release)
+ 		semanticObserveAdmission(observation, parent, "query_pool", "acquired", observedStart)
+ 		return release, true
+ 	case <-timer.C:
+@@ -1803,6 +1817,7 @@
+ 		return
+ 	}
+ 	s.searchFlights.clear()
++	s.slotObservations.current.Store(nil)
+ 	s.store.Reset()
+ 	s.lookups.Store(0)
+ 	s.hits.Store(0)
+--- a/internal/cache/semantic_dependency_admission.go
++++ b/internal/cache/semantic_dependency_admission.go
+@@ -17,6 +17,10 @@
+ }
+
+ func (s *semanticCache) admitSemanticLookupObserved(ctx context.Context, observation *SemanticAdmissionObservation, query ...semanticEntry) (func(), bool) {
++	return s.admitSemanticLookupWorkflowObserved(ctx, observation, nil, nil, query...)
++}
++
++func (s *semanticCache) admitSemanticLookupWorkflowObserved(ctx context.Context, observation *SemanticAdmissionObservation, workflow *SemanticWorkflowObservation, pool *SemanticPoolObservation, query ...semanticEntry) (func(), bool) {
+ 	if _, ok := s.store.(*qdrantSemanticStore); !ok {
+ 		return s.admitStage2Observed(ctx, observation)
+ 	}
+@@ -25,13 +29,20 @@
+ 	}
+ 	if len(query) > 0 {
+ 		capacity := cap(s.sem)
+-		if s.embeddingFlights.cached(s.opts, query[0]) {
++		memo := s.embeddingFlights.cached(s.opts, query[0])
++		if workflow != nil {
++			workflow.MemoChecked, workflow.MemoHit = true, memo
++		}
++		if memo {
+ 			// Completed model work needs no embedding slot. Keep hot retrieval
+ 			// bookkeeping bounded by the existing model memo capacity; actual
+ 			// search/reranker workers still use the unchanged dependency gate.
+ 			capacity = max(capacity, s.opts.ProfileQueueCapacity)
+ 		}
+-		release, ok := s.workflowAdmission.acquireObserved(ctx, query[0], capacity, observation)
++		release, ok := s.workflowAdmission.acquireObserved(ctx, query[0], capacity, observation, workflow)
++		if pool != nil {
++			*pool = semanticPoolObservation(s.sem, s.dependencyContinuations.Load())
++		}
+ 		if !ok {
+ 			if ctx.Err() != nil {
+ 				s.skips.budget.Add(1)
+@@ -58,6 +69,7 @@
+ 		return s.dependencyAdmission()
+ 	}
+ 	return func(ctx context.Context) (func(), error) {
++		s.observeSlotCall(ctx, semanticSlotVector)
+ 		release, ok := s.acquireStage2Slot(ctx, false, s.vectorSem, s.opts.QueryBudget)
+ 		if ok {
+ 			return release, nil
+@@ -84,6 +96,11 @@
+ 		return nil
+ 	}
+ 	return func(ctx context.Context) (func(), error) {
++		class := semanticSlotEmbedding
++		if continuation {
++			class = semanticSlotContinuation
++		}
++		s.observeSlotCall(ctx, class)
+ 		if ctx.Err() != nil {
+ 			semanticObserveGate(ctx, semanticObservedContext(ctx))
+ 			return nil, ctx.Err()
+@@ -91,6 +108,7 @@
+ 		if continuation {
+ 			s.dependencyContinuations.Add(1)
+ 			defer s.dependencyContinuations.Add(-1)
++			defer func() { semanticObservePool(ctx, s.sem, s.dependencyContinuations.Load()) }()
+ 		} else {
+ 			// Never enqueue new embedding ahead of a retrieval continuation.
+ 			// Shared waiters reuse the existing worker without entering here.
+@@ -100,7 +118,7 @@
+ 			}
+ 			select {
+ 			case s.sem <- struct{}{}:
+-				release := func() { s.recordStage2Activity(); <-s.sem }
++				release := semanticObservedContextSlotRelease(ctx, func() { s.recordStage2Activity(); <-s.sem })
+ 				if err := ctx.Err(); err != nil {
+ 					release()
+ 					semanticObserveGate(ctx, semanticObservedContext(ctx))
+@@ -141,12 +159,14 @@
+ 		return nil
+ 	}
+ 	return func(ctx context.Context) (func(), error) {
++		s.observeSlotCall(ctx, semanticSlotSpeculation)
++		defer func() { semanticObservePool(ctx, s.sem, s.dependencyContinuations.Load()) }()
+ 		if err := ctx.Err(); err != nil {
+ 			return nil, err
+ 		}
+ 		select {
+ 		case s.sem <- struct{}{}:
+-			release := func() { s.recordStage2Activity(); <-s.sem }
++			release := semanticObservedContextSlotRelease(ctx, func() { s.recordStage2Activity(); <-s.sem })
+ 			if len(s.sem) > cap(s.sem)/2 {
+ 				release()
+ 				return nil, errSemanticDependencyBusy
+--- a/internal/cache/semantic_observation.go
++++ b/internal/cache/semantic_observation.go
+@@ -5,6 +5,7 @@
+ 	"encoding/json"
+ 	"errors"
+ 	"strconv"
++	"sync/atomic"
+ 	"time"
+ )
+
+@@ -59,11 +60,52 @@
+ }
+
+ type SemanticObservation struct {
+-	Version   int                           `json:"v"`
+-	Admission SemanticAdmissionObservation  `json:"admission"`
+-	Embedding SemanticDependencyObservation `json:"embedding"`
+-	Vector    SemanticDependencyObservation `json:"vector"`
+-	Rerank    SemanticDependencyObservation `json:"rerank"`
++	Version      int                           `json:"v"`
++	Admission    SemanticAdmissionObservation  `json:"admission"`
++	Embedding    SemanticDependencyObservation `json:"embedding"`
++	Vector       SemanticDependencyObservation `json:"vector"`
++	Rerank       SemanticDependencyObservation `json:"rerank"`
++	Workflow     SemanticWorkflowObservation   `json:"workflow"`
++	WorkflowPool SemanticPoolObservation       `json:"workflow_pool"`
++	RerankPool   SemanticPoolObservation       `json:"rerank_pool"`
++}
++
++type SemanticWorkflowObservation struct {
++	Limit, ActiveKeys              uint16
++	Observed, MemoChecked, MemoHit bool
++}
++
++func (o SemanticWorkflowObservation) MarshalJSON() ([]byte, error) {
++	if !o.Observed {
++		return []byte("null"), nil
++	}
++	var memo *bool
++	if o.MemoChecked {
++		memo = &o.MemoHit
++	}
++	return json.Marshal(struct {
++		Limit uint16 `json:"selected_limit"`
++		Keys  uint16 `json:"active_keys"`
++		Memo  *bool  `json:"memo_hit"`
++	}{o.Limit, o.ActiveKeys, memo})
++}
++
++// A sequential sample at gate return, before this continuation unregisters.
++// Used includes a successfully acquired token; Continuations includes self.
++type SemanticPoolObservation struct {
++	Used, Limit, Continuations int16
++	Observed                   bool
++}
++
++func (o SemanticPoolObservation) MarshalJSON() ([]byte, error) {
++	if !o.Observed {
++		return []byte("null"), nil
++	}
++	return json.Marshal(struct {
++		Used          int16 `json:"used"`
++		Limit         int16 `json:"limit"`
++		Continuations int16 `json:"continuations"`
++	}{o.Used, o.Limit, o.Continuations})
+ }
+
+ func semanticObservedSince(started time.Time) SemanticObservedDuration {
+@@ -113,6 +155,8 @@
+ 		GateWait, Work, Remaining             SemanticObservedDuration
+ 		RPCStarted, RPCCompleted, RPCObserved bool
+ 	}
++	pool SemanticPoolObservation
++	slot *semanticSlotCounter
+ }
+
+ type semanticWorkObservationKey struct{}
+@@ -137,11 +181,144 @@
+ 	}
+ }
+
+-func semanticCopyWork(o *SemanticDependencyObservation, w *semanticWorkObservation) {
++func semanticCopyWork(o *SemanticDependencyObservation, w *semanticWorkObservation, pool ...*SemanticPoolObservation) {
+ 	if o != nil && w != nil {
+ 		o.Gate, o.GateWait, o.Work, o.Remaining = w.phase.Gate, w.phase.GateWait, w.phase.Work, w.phase.Remaining
+ 		o.RPCStarted, o.RPCCompleted, o.RPCObserved = w.phase.RPCStarted, w.phase.RPCCompleted, w.phase.RPCObserved
+-	}
++		if len(pool) > 0 && pool[0] != nil {
++			*pool[0] = w.pool
++		}
++	}
++}
++
++func semanticObservePool(ctx context.Context, slots chan struct{}, continuations int32) {
++	if w := semanticWorkObserver(ctx); w != nil {
++		w.pool = semanticPoolObservation(slots, continuations)
++	}
++}
++
++func semanticPoolObservation(slots chan struct{}, continuations int32) SemanticPoolObservation {
++	if slots == nil || cap(slots) > 32767 || continuations < -32768 || continuations > 32767 {
++		return SemanticPoolObservation{}
++	}
++	return SemanticPoolObservation{Used: int16(len(slots)), Limit: int16(cap(slots)), Continuations: int16(continuations), Observed: true}
++}
++
++const (
++	semanticSlotEmbedding = iota
++	semanticSlotContinuation
++	semanticSlotSpeculation
++	semanticSlotProfile
++	semanticSlotVector
++	semanticSlotClasses
++)
++
++type semanticSlotCounter struct {
++	calls, started, finished, active, holdNS atomic.Int64
++	firstCall, lastCall                      atomic.Int64
++}
++
++type semanticSlotEpoch struct {
++	id      uint64
++	classes [semanticSlotClasses]semanticSlotCounter
++}
++
++type semanticSlotObservations struct {
++	sequence atomic.Uint64
++	current  atomic.Pointer[semanticSlotEpoch]
++}
++
++// Counts only explicitly observed gate calls/real slot owners, not requests,
++// model RPCs or every worker launch. Reset detaches old releases from new data.
++func (o *semanticSlotObservations) acquireCall(class int) *semanticSlotCounter {
++	for {
++		epoch := o.current.Load()
++		if epoch == nil {
++			fresh := &semanticSlotEpoch{id: o.sequence.Add(1)}
++			if !o.current.CompareAndSwap(nil, fresh) {
++				continue
++			}
++			epoch = fresh
++		}
++		counter := &epoch.classes[class]
++		counter.calls.Add(1)
++		stamp := time.Since(semanticStage2Clock).Nanoseconds() + 1
++		counter.firstCall.CompareAndSwap(0, stamp)
++		for last := counter.lastCall.Load(); last < stamp; last = counter.lastCall.Load() {
++			if counter.lastCall.CompareAndSwap(last, stamp) {
++				break
++			}
++		}
++		return counter
++	}
++}
++
++func (s *semanticCache) observeSlotCall(ctx context.Context, class int) {
++	if w := semanticWorkObserver(ctx); w != nil {
++		w.slot = s.slotObservations.acquireCall(class)
++	}
++}
++
++func semanticObservedSlotRelease(release func(), counter *semanticSlotCounter) func() {
++	if counter == nil {
++		return release
++	}
++	started := time.Now()
++	counter.started.Add(1)
++	counter.active.Add(1)
++	var recorded atomic.Bool
++	return func() {
++		release()
++		if recorded.CompareAndSwap(false, true) {
++			counter.holdNS.Add(time.Since(started).Nanoseconds())
++			counter.active.Add(-1)
++			counter.finished.Add(1)
++		}
++	}
++}
++
++func semanticObservedContextSlotRelease(ctx context.Context, release func()) func() {
++	if w := semanticWorkObserver(ctx); w != nil {
++		return semanticObservedSlotRelease(release, w.slot)
++	}
++	return release
++}
++
++type SemanticSlotClassStats struct {
++	Class        string                   `json:"class"`
++	Pool         string                   `json:"pool"`
++	AcquireCalls int64                    `json:"acquire_calls"`
++	HoldStarted  int64                    `json:"hold_started"`
++	HoldFinished int64                    `json:"hold_finished"`
++	Active       int64                    `json:"active"`
++	HoldNS       int64                    `json:"hold_ns"`
++	FirstCall    SemanticObservedDuration `json:"first_acquire_call_elapsed_ns"`
++	LastCall     SemanticObservedDuration `json:"last_acquire_call_elapsed_ns"`
++}
++
++type SemanticSlotObservationStats struct {
++	Epoch    uint64                                      `json:"epoch"`
++	Coverage string                                      `json:"coverage"`
++	Classes  [semanticSlotClasses]SemanticSlotClassStats `json:"classes"`
++}
++
++func (o *semanticSlotObservations) snapshot() *SemanticSlotObservationStats {
++	epoch := o.current.Load()
++	if epoch == nil {
++		return nil
++	}
++	result := &SemanticSlotObservationStats{Epoch: epoch.id, Coverage: "observer_workers_only"}
++	names := [...]string{"embedding", "continuation", "speculation", "profile", "vector"}
++	for i := range result.Classes {
++		c := &epoch.classes[i]
++		pool := "model"
++		if i == semanticSlotVector {
++			pool = "vector"
++		}
++		first, last := c.firstCall.Load(), c.lastCall.Load()
++		result.Classes[i] = SemanticSlotClassStats{Class: names[i], Pool: pool, AcquireCalls: c.calls.Load(), HoldStarted: c.started.Load(), HoldFinished: c.finished.Load(), Active: c.active.Load(), HoldNS: c.holdNS.Load(), FirstCall: SemanticObservedDuration{NS: first, Observed: first != 0}, LastCall: SemanticObservedDuration{NS: last, Observed: last != 0}}
++	}
++	return result
+ }
+
+ func semanticObserveRPC(ctx context.Context) func() {
+--- a/internal/cache/semantic_observation_test.go
++++ b/internal/cache/semantic_observation_test.go
+@@ -22,10 +22,30 @@
+ 	phase := SemanticDependencyObservation{Mode: "refresh_retry", Status: "completed", Gate: "continuation_waiting", Caller: observed, GateWait: observed, SharedWait: observed, Work: observed, Remaining: observed, RPCObserved: true, RPCStarted: true, RPCCompleted: true}
+ 	full := SemanticObservation{Version: 1, Admission: SemanticAdmissionObservation{Site: "embedding", Subgate: "continuation_waiting", Wait: observed, Remaining: observed}, Embedding: phase, Vector: phase, Rerank: phase}
+ 	encoded, err := json.Marshal(full)
+-	if err != nil || len(encoded) > 1024 {
++	if err != nil || len(encoded) > 1536 {
+ 		t.Fatalf("snapshot JSON bytes=%d err=%v: %s", len(encoded), err, encoded)
+ 	}
+ 	t.Logf("snapshot=%dB, max-width scalar JSON=%dB", unsafe.Sizeof(full), len(encoded))
++	full.Workflow = SemanticWorkflowObservation{Limit: 65535, ActiveKeys: 65535, Observed: true, MemoChecked: true}
++	full.WorkflowPool = SemanticPoolObservation{Used: 32767, Limit: 32767, Continuations: -32768, Observed: true}
++	full.RerankPool = full.WorkflowPool
++	encoded, err = json.Marshal(full)
++	if err != nil || len(encoded) > 1536 {
++		t.Fatalf("occupancy max JSON bytes=%d err=%v", len(encoded), err)
++	}
++	t.Logf("max-width occupancy JSON=%dB worker facts=%dB", len(encoded), unsafe.Sizeof(semanticWorkObservation{}))
++	frozenDuration := SemanticObservedDuration{NS: int64(time.Second), Observed: true}
++	frozenPhase := SemanticDependencyObservation{Mode: "refresh_retry", Status: "completed", Gate: "continuation_waiting", Caller: frozenDuration, GateWait: frozenDuration, SharedWait: frozenDuration, Work: frozenDuration, Remaining: frozenDuration, RPCObserved: true}
++	full.Admission.Wait, full.Admission.Remaining = frozenDuration, frozenDuration
++	full.Embedding, full.Vector, full.Rerank = frozenPhase, frozenPhase, frozenPhase
++	full.Workflow = SemanticWorkflowObservation{Limit: 1024, ActiveKeys: 1024, Observed: true, MemoChecked: true, MemoHit: true}
++	full.WorkflowPool = SemanticPoolObservation{Used: 4, Limit: 4, Continuations: 1024, Observed: true}
++	full.RerankPool = full.WorkflowPool
++	encoded, err = json.Marshal(full)
++	if err != nil || len(encoded) > 1536 {
++		t.Fatalf("frozen-range JSON bytes=%d err=%v", len(encoded), err)
++	}
++	t.Logf("frozen 4/32/1024/1s range JSON=%dB", len(encoded))
+ 	for _, tc := range []struct {
+ 		d    SemanticObservedDuration
+ 		want string
+@@ -345,3 +365,186 @@
+ 		t.Fatalf("off=%+v on=%+v", off, on)
+ 	}
+ }
++
++func TestSemanticObservationWorkflowWitnessWithIdlePool(t *testing.T) {
++	s := &semanticCache{sem: make(chan struct{}, 4), opts: SemanticOptions{TTL: time.Hour, ProfileQueueCapacity: 1024}, store: &qdrantSemanticStore{}}
++	ctx := context.Background()
++	for _, q := range []string{"one", "two", "three", "four"} {
++		release, ok := s.workflowAdmission.acquire(ctx, semanticEntry{Question: q}, 4)
++		if !ok {
++			t.Fatal("seed workflow rejected")
++		}
++		defer release()
++	}
++	query := semanticEmbeddingTestQuery()
++	var admission SemanticAdmissionObservation
++	var workflow SemanticWorkflowObservation
++	var pool SemanticPoolObservation
++	_, ok := s.admitSemanticLookupWorkflowObserved(ctx, &admission, &workflow, &pool, query)
++	if ok || workflow.Limit != 4 || workflow.ActiveKeys != 4 || !workflow.MemoChecked || workflow.MemoHit || !workflow.Observed || !pool.Observed || pool.Used != 0 || pool.Limit != 4 {
++		t.Fatalf("admission=%+v workflow=%+v pool=%+v", admission, workflow, pool)
++	}
++	s.embeddingFlights.remember(ctx, s.opts, query, []float64{1}, s.embeddingFlights.epoch())
++	release, ok := s.admitSemanticLookupWorkflowObserved(ctx, &admission, &workflow, &pool, query)
++	if !ok {
++		t.Fatalf("hot workflow rejected: %+v", admission)
++	}
++	defer release()
++	if workflow.Limit != 1024 || workflow.ActiveKeys != 4 || !workflow.MemoHit || pool.Used != 0 {
++		t.Fatalf("workflow=%+v pool=%+v", workflow, pool)
++	}
++	if semanticPoolObservation(make(chan struct{}, 32768), 0).Observed || semanticPoolObservation(s.sem, 32768).Observed {
++		t.Fatal("overflow must be unknown")
++	}
++	if got := semanticPoolObservation(s.sem, -1); !got.Observed || got.Continuations != -1 {
++		t.Fatalf("signed anomaly lost: %+v", got)
++	}
++}
++
++func TestSemanticObservationSlotsProfileAndContinuation(t *testing.T) {
++	s := &semanticCache{sem: make(chan struct{}, 4), store: &qdrantSemanticStore{}}
++	profile, ok := s.acquireProfileWorkObserved(context.Background(), true)
++	if !ok {
++		t.Fatal("profile admission failed")
++	}
++	workCtx, w := semanticObserveWork(context.Background(), true)
++	rank, err := acquireSemanticDependency(workCtx, []semanticDependencyAdmission{s.dependencyAdmission()})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !w.pool.Observed || w.pool.Used != 2 || w.pool.Limit != 4 || w.pool.Continuations != 1 {
++		t.Fatalf("pool=%+v", w.pool)
++	}
++	before := s.slotObservations.snapshot()
++	if before == nil || before.Classes[semanticSlotProfile].Active != 1 || before.Classes[semanticSlotContinuation].Active != 1 {
++		t.Fatalf("%+v", before)
++	}
++	rank()
++	profile()
++	after := s.slotObservations.snapshot()
++	for _, class := range []int{semanticSlotProfile, semanticSlotContinuation} {
++		got := after.Classes[class]
++		if got.AcquireCalls != 1 || got.HoldStarted != 1 || got.HoldFinished != 1 || got.Active != 0 || !got.FirstCall.Observed || got.LastCall.NS < got.FirstCall.NS || got.HoldNS < 0 {
++			t.Fatalf("%+v", got)
++		}
++	}
++	if before.Classes[semanticSlotProfile].Active != 1 {
++		t.Fatal("published stats mutated")
++	}
++	encoded, _ := json.Marshal(after)
++	t.Logf("slot Stats JSON=%dB", len(encoded))
++}
++
++func TestSemanticObservationSlotCounterResetAndDefaultOff(t *testing.T) {
++	var counters semanticSlotObservations
++	old := counters.acquireCall(semanticSlotEmbedding)
++	oldRelease := semanticObservedSlotRelease(func() {}, old)
++	counters.current.Store(nil)
++	fresh := counters.acquireCall(semanticSlotEmbedding)
++	freshRelease := semanticObservedSlotRelease(func() {}, fresh)
++	oldRelease()
++	got := counters.snapshot()
++	if got.Classes[semanticSlotEmbedding].HoldFinished != 0 || got.Classes[semanticSlotEmbedding].Active != 1 {
++		t.Fatalf("old owner contaminated reset: %+v", got)
++	}
++	freshRelease()
++	if got.Classes[semanticSlotEmbedding].Active != 1 {
++		t.Fatal("snapshot mutated")
++	}
++	s := &semanticCache{}
++	noop := func() {}
++	allocs := testing.AllocsPerRun(100, func() {
++		ctx, w := semanticObserveWork(context.Background(), false)
++		if w != nil {
++			panic("off worker observation")
++		}
++		s.observeSlotCall(ctx, semanticSlotEmbedding)
++		semanticObservedSlotRelease(noop, nil)()
++	})
++	if allocs != 0 || s.slotObservations.snapshot() != nil {
++		t.Fatalf("off helper allocs=%v stats=%+v", allocs, s.slotObservations.snapshot())
++	}
++	t.Logf("off observation helpers allocations/run=%v", allocs)
++}
++
++func TestSemanticObservationProfileMarkerDoesNotRetainSnapshot(t *testing.T) {
++	s := &semanticCache{queue: make(chan semanticTask, 2)}
++	in := stage1TestInput("tenant-a", "第二层共享缓存默认保留多长时间？")
++	before := semanticEntryFrom(in, "knowledge", 1024)
++	returned := &SemanticObservation{Version: 1}
++	s.enqueue(in, []byte("answer"), "text/plain", SemanticLookupResult{Observation: returned})
++	task := <-s.queue
++	if task.in.Observer == nil {
++		t.Fatal("actual result witness lost")
++	}
++	after := semanticEntryFrom(task.in, "knowledge", 1024)
++	if !reflect.DeepEqual(before, after) || semanticID(before) != semanticID(after) || semanticEmbeddingModelQuestion(before) != semanticEmbeddingModelQuestion(after) {
++		t.Fatal("marker changed semantic input/identity")
++	}
++	returned.Workflow.Limit = 99
++	s.enqueue(in, []byte("answer"), "text/plain")
++	if plain := <-s.queue; plain.in.Observer != nil {
++		t.Fatal("observation became sticky")
++	}
++}
++
++func TestSemanticObservationSpeculationOwnsOneSlotForSharedRequests(t *testing.T) {
++	service := newSemanticFlightTestService(t)
++	opts := rerankMemoTestOptions(service.server)
++	opts.QueryBudget = time.Second
++	s := &semanticCache{sem: make(chan struct{}, 4), store: &qdrantSemanticStore{}, opts: opts}
++	candidates := rerankMemoTestCandidates()
++	entries := []semanticEntry{candidates[0].entry, candidates[1].entry}
++	speculation := s.speculateRerankBatchObserved(context.Background(), "query", entries, true)
++	if speculation == nil {
++		t.Fatal("speculation did not start")
++	}
++	defer speculation.cancel()
++	request := service.next(t)
++	var joined SemanticDependencyObservation
++	done := make(chan error, 1)
++	go func() {
++		done <- s.timedRerankObserved(context.Background(), "query", rerankMemoTestCandidates(), &joined)
++	}()
++	waitSemanticFlightWaiters(t, &s.rerankMemo, opts, "query", 2)
++	request.respond(semanticFlightTestScores)
++	if err := <-done; err != nil {
++		t.Fatal(err)
++	}
++	if ok, err := speculation.apply(context.Background(), candidates); !ok || err != nil {
++		t.Fatalf("apply=%v err=%v", ok, err)
++	}
++	stats := s.slotObservations.snapshot()
++	got := stats.Classes[semanticSlotSpeculation]
++	if joined.Mode != "join" || service.calls.Load() != 1 || got.HoldStarted != 1 || got.HoldFinished != 1 || got.Active != 0 || stats.Classes[semanticSlotContinuation].AcquireCalls != 0 {
++		t.Fatalf("joined=%+v stats=%+v", joined, stats)
++	}
++}
++
++func TestSemanticObservationCanceledWorkerReleasesObservedSlot(t *testing.T) {
++	service := newSemanticEmbeddingTestService(t)
++	s := &semanticCache{opts: semanticEmbeddingTestOptions(service), sem: make(chan struct{}, 4), store: &qdrantSemanticStore{}}
++	query := semanticEmbeddingTestQuery()
++	ctx, cancel := context.WithCancel(context.Background())
++	var phase SemanticDependencyObservation
++	result := make(chan error, 1)
++	go func() { _, err := s.timedEmbedObserved(ctx, query, &phase); result <- err }()
++	_ = service.next(t)
++	done := semanticEmbeddingTestDone(s, query)
++	if got := s.slotObservations.snapshot().Classes[semanticSlotEmbedding]; got.Active != 1 || got.HoldStarted != 1 || got.HoldFinished != 0 {
++		t.Fatalf("before cancel=%+v", got)
++	}
++	cancel()
++	if err := <-result; !errors.Is(err, context.Canceled) {
++		t.Fatal(err)
++	}
++	frozen := phase
++	awaitSemanticFlightDone(t, done)
++	got := s.slotObservations.snapshot().Classes[semanticSlotEmbedding]
++	if got.HoldStarted != 1 || got.HoldFinished != 1 || got.Active != 0 || len(s.sem) != 0 {
++		t.Fatalf("cleanup=%+v pool=%d", got, len(s.sem))
++	}
++	if !reflect.DeepEqual(phase, frozen) {
++		t.Fatal("cleanup backfilled canceled snapshot")
++	}
++}
+--- a/internal/cache/semantic_profile_priority.go
++++ b/internal/cache/semantic_profile_priority.go
+@@ -34,6 +34,14 @@
+ // spare dependency slot without queueing ahead of
+ // queries. The single profile worker holds that slot until the task completes.
+ func (s *semanticCache) acquireProfileWork(ctx context.Context, refresh ...<-chan time.Time) (func(), bool) {
++	return s.acquireProfileWorkObserved(ctx, false, refresh...)
++}
++
++func (s *semanticCache) acquireProfileWorkObserved(ctx context.Context, observed bool, refresh ...<-chan time.Time) (func(), bool) {
++	var counter *semanticSlotCounter
++	if observed && s.sem != nil {
++		counter = s.slotObservations.acquireCall(semanticSlotProfile)
++	}
+ 	quiesce := s.semanticQuiesceSignal()
+ 	started := time.Now()
+ 	maxDefer := s.opts.QueryBudget
+@@ -67,7 +75,7 @@
+ 			if cap(s.sem) == 1 || cap(s.sem)-len(s.sem) > 1 {
+ 				select {
+ 				case s.sem <- struct{}{}:
+-					release := func() { <-s.sem }
++					release := semanticObservedSlotRelease(func() { <-s.sem }, counter)
+ 					if ctx.Err() != nil {
+ 						release()
+ 						return nil, false
+--- a/internal/cache/semantic_rerank_memo.go
++++ b/internal/cache/semantic_rerank_memo.go
+@@ -58,6 +58,10 @@
+ }
+
+ func (m *semanticRerankMemo) runObserved(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) (resultErr error) {
++	return m.runPoolObserved(ctx, opts, query, candidates, observation, nil, admission...)
++}
++
++func (m *semanticRerankMemo) runPoolObserved(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, observation *SemanticDependencyObservation, pool *SemanticPoolObservation, admission ...semanticDependencyAdmission) (resultErr error) {
+ 	if observation != nil {
+ 		*observation = SemanticDependencyObservation{}
+ 		defer func() { semanticObserveStatus(observation, resultErr) }()
+@@ -71,7 +75,7 @@
+ 		}
+ 		var worker *semanticWorkObservation
+ 		ctx, worker = semanticObserveWork(ctx, observation != nil)
+-		defer semanticCopyWork(observation, worker)
++		defer semanticCopyWork(observation, worker, pool)
+ 		return admittedSemanticRerank(ctx, opts, query, candidates, admission...)
+ 	}
+ 	key := semanticRerankMemoKey(opts.Reranker, query, candidates)
+@@ -109,7 +113,7 @@
+ 		}
+ 		var worker *semanticWorkObservation
+ 		ctx, worker = semanticObserveWork(ctx, observation != nil)
+-		defer semanticCopyWork(observation, worker)
++		defer semanticCopyWork(observation, worker, pool)
+ 		return m.runDirect(ctx, opts, query, candidates, key, generation, admission...)
+ 	}
+ 	waiter := &semanticRerankWaiter{ctx: ctx}
+@@ -155,7 +159,7 @@
+ 		if observation != nil {
+ 			observation.SharedWait = semanticObservedSince(sharedStarted)
+ 		}
+-		semanticCopyWork(observation, call.observation)
++		semanticCopyWork(observation, call.observation, pool)
+ 		if err := ctx.Err(); err != nil {
+ 			return err
+ 		}
+--- a/internal/cache/semantic_speculation.go
++++ b/internal/cache/semantic_speculation.go
+@@ -31,6 +31,10 @@
+ }
+
+ func (s *semanticCache) speculateRerankBatch(ctx context.Context, query string, entries []semanticEntry) *semanticRerankSpeculation {
++	return s.speculateRerankBatchObserved(ctx, query, entries, false)
++}
++
++func (s *semanticCache) speculateRerankBatchObserved(ctx context.Context, query string, entries []semanticEntry, observed bool) *semanticRerankSpeculation {
+ 	if s == nil || len(entries) == 0 {
+ 		return nil
+ 	}
+@@ -56,7 +60,11 @@
+ 			candidates[i].entry = entry
+ 		}
+ 		started := time.Now()
+-		err := s.rerankMemo.run(child, s.opts, semanticRerankQuery(query), candidates, s.speculativeDependencyAdmission())
++		var observation *SemanticDependencyObservation
++		if observed {
++			observation = &SemanticDependencyObservation{}
++		}
++		err := s.rerankMemo.runObserved(child, s.opts, semanticRerankQuery(query), candidates, observation, s.speculativeDependencyAdmission())
+ 		s.observeStage("rerank", time.Since(started))
+ 		// The buffer permits lookup cancellation or metadata mismatch to return
+ 		// immediately without leaving a worker blocked publishing its result.
+--- a/internal/cache/semantic_workflow_admission.go
++++ b/internal/cache/semantic_workflow_admission.go
+@@ -19,7 +19,7 @@
+ 	return a.acquireObserved(ctx, q, capacity, nil)
+ }
+
+-func (a *semanticWorkflowAdmission) acquireObserved(ctx context.Context, q semanticEntry, capacity int, observation *SemanticAdmissionObservation) (func(), bool) {
++func (a *semanticWorkflowAdmission) acquireObserved(ctx context.Context, q semanticEntry, capacity int, observation *SemanticAdmissionObservation, facts ...*SemanticWorkflowObservation) (func(), bool) {
+ 	var started time.Time
+ 	if observation != nil {
+ 		started = time.Now()
+@@ -35,6 +35,9 @@
+ 	input, _ := json.Marshal([]string{q.TenantScope, q.ModelScope, q.RevisionScope, q.KnowledgeScope, q.ConstraintScope, q.ExtraScope, q.PromptScope, q.Question, q.Evidence, q.Session})
+ 	key := sha256.Sum256(input)
+ 	a.mu.Lock()
++	if len(facts) > 0 && facts[0] != nil && capacity >= 0 && capacity <= 65535 && len(a.owners) <= 65535 {
++		facts[0].Limit, facts[0].ActiveKeys, facts[0].Observed = uint16(capacity), uint16(len(a.owners)), true
++	}
+ 	if a.owners[key] == 0 && len(a.owners) >= capacity {
+ 		a.mu.Unlock()
+ 		semanticObserveAdmission(observation, ctx, "workflow", "capacity", started)

@@ -1,0 +1,820 @@
+{
+  "schema": "routecache_legacy_reservation_resolution_v1",
+  "at_utc": "2026-11-03T04:54:13.850544+00:00",
+  "scope": "Read-only resolution of previously unresolved historical reservation status; no ledger, seed, original receipt, reservation ticket or original source file modified",
+  "resolution": {
+    "status": "resolved_from_closed_and_explicit_carryover_sources",
+    "active_unconsumed_legacy_window_reservation_seconds": 0,
+    "active_unconsumed_legacy_window_reservations": [],
+    "unmatched_controller_tickets": [],
+    "controller_ticket_count_reconciled": 34,
+    "preserved_formal_planning_hold_seconds": 14640,
+    "effective_outstanding_protected_hold_seconds": 14640,
+    "new_reservation_release_or_refund_events": 0,
+    "initial_seed_unresolved_is_preserved_as_prior_knowledge_snapshot": true,
+    "admission_may_use_this_later_resolution_without_rewriting_seed": true
+  },
+  "charge_chain_without_double_counting": [
+    {
+      "component": "finite candidate1 prior checkpoint",
+      "seconds": 1970,
+      "cumulative_seconds": 1970
+    },
+    {
+      "component": "finite candidate1 immutable load ledger net",
+      "seconds": 2480,
+      "cumulative_seconds": 4450
+    },
+    {
+      "component": "candidate2 r1 D and O two consumed70s arms",
+      "seconds": 140,
+      "cumulative_seconds": 4590
+    },
+    {
+      "component": "candidate2 supplement net70s, closed; frozen historical refund already included in source net",
+      "seconds": 70,
+      "cumulative_seconds": 4660
+    },
+    {
+      "component": "cl9 carryover incremental5670s only; prior4660s not added twice",
+      "seconds": 5670,
+      "cumulative_seconds": 10330
+    },
+    {
+      "component": "cl10 thirty consumed70s arms including activated setup/resource failures",
+      "seconds": 2100,
+      "cumulative_seconds": 12430
+    },
+    {
+      "component": "later101 diagnostic receipts charged by budget-inheritance;10 imported baseline aliases not recharged",
+      "seconds": 9972,
+      "cumulative_seconds": 22402
+    }
+  ],
+  "reasoning": [
+    {
+      "finding": "Controller-reservation JSON files contain one-use name/creation identity, not an additional monetary/time balance. Every34 inspected ticket has a corresponding positive net charge plus CELL_ACTIVATED and CELL_CLOSED. Count each charge once.",
+      "source": "workspace/cl10-20261102-7e42\\entry\\closed_loop_load_v300.py",
+      "source_lines": [
+        152,
+        165,
+        431,
+        440
+      ],
+      "ticket_details_field": "reconciled_controller_tickets"
+    },
+    {
+      "finding": "cl9 was explicitly sealed; c191-o remained plan-only NOT_ACTIVATED and never charged. Its stale dispatch lock was deliberately preserved. Neither deleting the lock nor refunding a charge is needed or performed.",
+      "source": "workspace/cl10-20261102-7e42\\main\\retirement-cl9.json",
+      "json_fields": [
+        "tail.c191_o",
+        "tail.stale_lock",
+        "ledger"
+      ]
+    },
+    {
+      "finding": "cl10 explicitly freezes no unspent old reservation and refuses reuse of cl9 leftovers; this is source evidence of zero inherited open financial reservation, not a new release decision.",
+      "source": "workspace/cl10-20261102-7e42\\protocol.json",
+      "source_lines": [
+        7,
+        30
+      ],
+      "additional_source": "workspace/cl10-20261102-7e42\\budget-plan.json",
+      "additional_line": 45
+    },
+    {
+      "finding": "Candidate2 pagination r1 reserved140s was consumed by two closed70s arms. The monitor-v2 proposal and final package identify the same supplement window, whose net70s charge was consumed and closed; proposal and final must not be counted as two reservations.",
+      "source": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\c\\finite-admission.json",
+      "json_field": "pure_load_charge.source"
+    },
+    {
+      "finding": "One frozen historical pre-activation +70/-70 cancellation exists, followed by a new +70 activated closed supplement. This audit merely reports those pre-existing records; it neither repeats a refund nor resurrects the canceled first attempt as an open reservation.",
+      "source": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\main\\load-time-ledger.jsonl",
+      "source_lines": [
+        1,
+        3
+      ]
+    },
+    {
+      "finding": "Old Cartesian aliases and G reference third round were explicitly not dispatched after plan revision. Low-formal rounds2/3 were stopped without issued C admission. These are unexecuted plans, not extra activated charges or transferable unused reservations.",
+      "sources": [
+        "workspace/extreme-load-20261101-084255-7e42\\main\\plan-revision-status.json",
+        "workspace/extreme-load-20261101-084255-7e42\\main\\l3-low-round-stop.json"
+      ]
+    },
+    {
+      "finding": "The preserved14640s formal figure is an earmarked planning hold (24 future600+10 arms), not an already active per-window execution reservation. It remains protected and is not refunded or silently released. Any future use must consume the earmark once with exact identity.",
+      "source": "workspace/cl10-20261102-7e42\\budget-plan.json",
+      "json_field": "formal"
+    }
+  ],
+  "ledger_groups": [
+    {
+      "root": "workspace/extreme-load-20261101-084255-7e42",
+      "ledger_rows": 20,
+      "net_ledger_delta_seconds": 2480,
+      "last_charged_total_seconds": 4450,
+      "ticket_count": 1,
+      "activated_execution_names": 42,
+      "unclosed_activations": 0
+    },
+    {
+      "root": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-v1",
+      "ledger_rows": 2,
+      "net_ledger_delta_seconds": 140,
+      "last_charged_total_seconds": 4590,
+      "ticket_count": 2,
+      "activated_execution_names": 2,
+      "unclosed_activations": 0
+    },
+    {
+      "root": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final",
+      "ledger_rows": 3,
+      "net_ledger_delta_seconds": 70,
+      "last_charged_total_seconds": 4660,
+      "ticket_count": 1,
+      "activated_execution_names": 3,
+      "unclosed_activations": 0
+    },
+    {
+      "root": "workspace/cl10-20261102-7e42",
+      "ledger_rows": 31,
+      "net_ledger_delta_seconds": 7770,
+      "last_charged_total_seconds": 12430,
+      "ticket_count": 30,
+      "activated_execution_names": 30,
+      "unclosed_activations": 0
+    }
+  ],
+  "reconciled_controller_tickets": [
+    {
+      "ticket": "workspace/extreme-load-20261101-084255-7e42\\main\\controller-reservation-v1-f1-l1-cov-05-r1-o.json",
+      "window": "f1-l1-cov-05-r1-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793531770558975300
+      ],
+      "closed_unix_ns": [
+        1793531879206606100
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-v1\\main\\controller-reservation-v1-c2-l1-cov-05-r1-d.json",
+      "window": "c2-l1-cov-05-r1-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793539162539316500
+      ],
+      "closed_unix_ns": [
+        1793539253385674700
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-v1\\main\\controller-reservation-v1-c2-l1-cov-05-r1-o.json",
+      "window": "c2-l1-cov-05-r1-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793539298504833300
+      ],
+      "closed_unix_ns": [
+        1793539464015762900
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\main\\controller-reservation-v1-c2-l1-cov-05-r2-o.json",
+      "window": "c2-l1-cov-05-r2-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793544285750899700
+      ],
+      "closed_unix_ns": [
+        1793544305477949600
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c020-d.json",
+      "window": "c020-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793604130535929900
+      ],
+      "closed_unix_ns": [
+        1793604209124652000
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c020-o.json",
+      "window": "c020-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793604234357589000
+      ],
+      "closed_unix_ns": [
+        1793604241819553800
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c040-d.json",
+      "window": "c040-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793603772015234900
+      ],
+      "closed_unix_ns": [
+        1793603850097160900
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c040-o.json",
+      "window": "c040-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793603868804318500
+      ],
+      "closed_unix_ns": [
+        1793603876771071000
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c060-d.json",
+      "window": "c060-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793603386884381400
+      ],
+      "closed_unix_ns": [
+        1793603463960336400
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c060-o.json",
+      "window": "c060-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793603487301739200
+      ],
+      "closed_unix_ns": [
+        1793603537514156400
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c080-d.json",
+      "window": "c080-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793603140407010400
+      ],
+      "closed_unix_ns": [
+        1793603217349864200
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c080-o.json",
+      "window": "c080-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793603233950944500
+      ],
+      "closed_unix_ns": [
+        1793603364251079000
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c100-d.json",
+      "window": "c100-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793602908601670600
+      ],
+      "closed_unix_ns": [
+        1793602985499755600
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c100-o.json",
+      "window": "c100-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793603000471449600
+      ],
+      "closed_unix_ns": [
+        1793603123043209700
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c120-d.json",
+      "window": "c120-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793602668625824800
+      ],
+      "closed_unix_ns": [
+        1793602746765290200
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c120-o.json",
+      "window": "c120-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793602763914171100
+      ],
+      "closed_unix_ns": [
+        1793602891351889900
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c140-d.json",
+      "window": "c140-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793602440668209700
+      ],
+      "closed_unix_ns": [
+        1793602518965351500
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c140-o.json",
+      "window": "c140-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793602531629118800
+      ],
+      "closed_unix_ns": [
+        1793602653852113400
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c160-d.json",
+      "window": "c160-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793602126539471800
+      ],
+      "closed_unix_ns": [
+        1793602204967290600
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c160-o.json",
+      "window": "c160-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793602217428435000
+      ],
+      "closed_unix_ns": [
+        1793602262674191700
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c180-d.json",
+      "window": "c180-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793601907264276500
+      ],
+      "closed_unix_ns": [
+        1793601985612439800
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c180-o.json",
+      "window": "c180-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793601996703306500
+      ],
+      "closed_unix_ns": [
+        1793602113186788000
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c200-d.json",
+      "window": "c200-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793601676566021500
+      ],
+      "closed_unix_ns": [
+        1793601755608221500
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c200-o.json",
+      "window": "c200-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793601766011654200
+      ],
+      "closed_unix_ns": [
+        1793601894873278800
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c220-d.json",
+      "window": "c220-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793601445146598900
+      ],
+      "closed_unix_ns": [
+        1793601523330285400
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c220-o.json",
+      "window": "c220-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793601532711503300
+      ],
+      "closed_unix_ns": [
+        1793601665475734000
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c240-d.json",
+      "window": "c240-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793601222649329700
+      ],
+      "closed_unix_ns": [
+        1793601300977217400
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c240-o.json",
+      "window": "c240-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793601308433281300
+      ],
+      "closed_unix_ns": [
+        1793601434306804100
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c260-d.json",
+      "window": "c260-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793601001525271300
+      ],
+      "closed_unix_ns": [
+        1793601080092106400
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c260-o.json",
+      "window": "c260-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793601087390070900
+      ],
+      "closed_unix_ns": [
+        1793601213454328500
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c280-d.json",
+      "window": "c280-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793600780279837400
+      ],
+      "closed_unix_ns": [
+        1793600862051987300
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c280-o.json",
+      "window": "c280-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793600866933721200
+      ],
+      "closed_unix_ns": [
+        1793600993466365500
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c300-d.json",
+      "window": "c300-d",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793600534509778100
+      ],
+      "closed_unix_ns": [
+        1793600613771568700
+      ],
+      "financial_status": "already_charged_and_closed"
+    },
+    {
+      "ticket": "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c300-o.json",
+      "window": "c300-o",
+      "recorded_charge_net_seconds": 70,
+      "activation_unix_ns": [
+        1793600642811728300
+      ],
+      "closed_unix_ns": [
+        1793600772766365600
+      ],
+      "financial_status": "already_charged_and_closed"
+    }
+  ],
+  "historical_refund_record_preserved": [
+    {
+      "name": "c2-l1-cov-05-r2-o",
+      "reserved_seconds": -70,
+      "reason": "pre-activation package path failure; zero services, zero HTTP, zero batch, zero CELL_ACTIVATED; explicit refund under the resource-denied pattern",
+      "refund_of_unix_ns": 1793544127837191800,
+      "unix_ns": 1793544219996401900
+    }
+  ],
+  "budget_for_next_pair": {
+    "limit_seconds": 86400,
+    "charged_seconds": 22402,
+    "remaining_before_holds_seconds": 63998,
+    "legacy_active_unconsumed_reservation_seconds": 0,
+    "preserved_formal_hold_seconds": 14640,
+    "spendable_after_protected_holds_seconds": 49358,
+    "new_pair_required_reserve_seconds": 1820,
+    "has_budget_for_next_pair": true,
+    "remaining_after_pair_and_formal_hold_seconds": 47538,
+    "new_pair_reserved_by_this_audit": false,
+    "load_admitted_by_this_audit": false
+  },
+  "extra_conservative_sensitivity_bound": {
+    "status": "deliberately_double_counted_stress_scenario_not_an_actual_open_reservation",
+    "assumption": "Retain the entire legacy47300s registered proposal as an additional pending amount on top of already charged22402s and separately protected14640s formal hold. Protocol calls47300 an estimate, not the hard cap; it is not a newly discovered actual liability.",
+    "extra_legacy_estimate_seconds": 47300,
+    "total_before_new_pair_seconds": 84342,
+    "remaining_before_new_pair_seconds": 2058,
+    "has_budget_for_new1820s_pair_even_under_this_scenario": true,
+    "remaining_after_new_pair_seconds": 238,
+    "not_a_universal_upper_bound_on_unknown_unregistered_work": true
+  },
+  "remaining_nonbudget_gates": [
+    "Exact candidate/config/workload/entry/source freeze and independent review",
+    "Historical source ownership approval and resource inventory recovery",
+    "Fresh memory/disk/evidence forecast and actual per-arm reserve before activation"
+  ],
+  "source_receipts": {
+    "workspace/extreme-load-20261101-084255-7e42\\main\\load-time-ledger.jsonl": {
+      "sha256": "18b1bc8c1037403491b730da57d815a94be972283f70b3c99f952d125b6eab99",
+      "bytes": 4838
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\main\\execution-ledger.jsonl": {
+      "sha256": "fc0490155f7d36d8f04751f4903a45ab314734f08c3ac639e825a3742ddc64c3",
+      "bytes": 37384
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\main\\controller-reservation-v1-f1-l1-cov-05-r1-o.json": {
+      "sha256": "d00e23c945431b6e5ab9930f925381f9a0da38bcfde63b4e68ac1d198de038b3",
+      "bytes": 127
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-v1\\main\\load-time-ledger.jsonl": {
+      "sha256": "efd29ed3dbbf296801dc0e1ed39bc1372c1685febec4228871e9b580ac7a53ff",
+      "bytes": 484
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-v1\\main\\execution-ledger.jsonl": {
+      "sha256": "f0c94fb59c3ad7161c756b22e7425f7f073124a1d7badbbfac52c08a6852fd80",
+      "bytes": 4191
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-v1\\main\\controller-reservation-v1-c2-l1-cov-05-r1-d.json": {
+      "sha256": "dae86dc9a223d1065ff8dc90e7f96a2bed1182734291ca2f4d3b5b3dc99b3d41",
+      "bytes": 127
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-v1\\main\\controller-reservation-v1-c2-l1-cov-05-r1-o.json": {
+      "sha256": "57fe799c45afddcb57236cfb49617cb01e13eedcc78464760d0193252954d3a5",
+      "bytes": 127
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\main\\load-time-ledger.jsonl": {
+      "sha256": "b4f8b502d19a0b8624f3ded16c8a816ed514d420388d95c2161f05630ba7c04e",
+      "bytes": 764
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\main\\execution-ledger.jsonl": {
+      "sha256": "4ecc8c64a48a97a9ac15e90f189496ddc82b4483ff549bdb34feb81d83e5294d",
+      "bytes": 5165
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\main\\controller-reservation-v1-c2-l1-cov-05-r2-o.json": {
+      "sha256": "76db810f9f5bad8424c94ad74291e30eb15900b54b1ae11dacc9d2429d048620",
+      "bytes": 127
+    },
+    "workspace/cl10-20261102-7e42\\main\\load-time-ledger.jsonl": {
+      "sha256": "867f2678d51336515a82138555b181fd885c96b81a5f1368fbe3f4e80b3568d1",
+      "bytes": 8675
+    },
+    "workspace/cl10-20261102-7e42\\main\\execution-ledger.jsonl": {
+      "sha256": "a19d317e11f1f432fa80c9003b77a1ac7f3391deca009a6689d2e5cea2e59116",
+      "bytes": 21335
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c020-d.json": {
+      "sha256": "74d62e27421c9ea549b34bbd33e3b8780fb22fd092ca5b278959ab9dbc1ab068",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c020-o.json": {
+      "sha256": "a693360985018376f8c1c30bb71b0710278593171edd6573f4e93cc95eb39195",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c040-d.json": {
+      "sha256": "791fc09a77e01ff8efbba426f885235e232fb832ff014458f04be955459dbe04",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c040-o.json": {
+      "sha256": "661092905b1c5b342561995d572f808c41b60808541afec27e8da5d98240c0b6",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c060-d.json": {
+      "sha256": "2ade6bf3ebed65283d4c503b619871c1fe51355bdd6ff9704321e56787b8b757",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c060-o.json": {
+      "sha256": "9bdd7a79eb8985c67f38de305974d129f7d261bb1096673f634a7894463c3197",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c080-d.json": {
+      "sha256": "a214e94c7cc10466160f54d8a1767bf8d6a7a06decbf5ebe3a49aaa2cbc39090",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c080-o.json": {
+      "sha256": "d96a04b34bcdb2e0002e5cf85540277088988828a66d7bcd9df45173ab707f38",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c100-d.json": {
+      "sha256": "1a0a1d856059d88efd41ef5a3fcce6e8327e1285577dbeb67073dc54e47303ad",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c100-o.json": {
+      "sha256": "c5f28670d7dd5bea3e5947d67a6b1a343f64a52c74b31a7c4233c076bc3dc27b",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c120-d.json": {
+      "sha256": "d90279ae234520575ec782db36234c36c93e2f4c807e78c3516de98d7f1884a8",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c120-o.json": {
+      "sha256": "677858ccdfc97fc329d6ea6636caf5a6ca71be46807106825e228e5f78907799",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c140-d.json": {
+      "sha256": "72af68a465a774e2b9d9103d4970d1af1a52bd292276101ba0d8a637d8a29243",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c140-o.json": {
+      "sha256": "1d8963479895c9b09d045d86a315fb909298b994c709223fb9b83e23becc6bc6",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c160-d.json": {
+      "sha256": "1d0d0372853f3ab08e3b26472fa7088ebf643f43d559472d0c71735918f7284c",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c160-o.json": {
+      "sha256": "46c7622f09555e8e56f1673d842a4700a0b613da2912a3aca6eebf9cf14f14c4",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c180-d.json": {
+      "sha256": "5d7ec1688d9b8f12af960a977e629b6ee2ebd8947362d6a83a9b58117082db2e",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c180-o.json": {
+      "sha256": "362f87039997f5293fa8726e8a22441fbded2efed8f79c246c93751111635c78",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c200-d.json": {
+      "sha256": "582e148888fd410da3ea083865ed4626e8bb60bb92642a36f3334aeb6e261588",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c200-o.json": {
+      "sha256": "f962f51ae45f56a45c62fc686390949650050c715b925c6959555ac1c53048f5",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c220-d.json": {
+      "sha256": "8f36dca6763431fabd51ff28fe07de7b5cfa3b5de425167de07f059d519c1627",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c220-o.json": {
+      "sha256": "5ce74dffcda7f77d5cb993e34686c65a743598bc498a816d98fa0ac5f8d64fbf",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c240-d.json": {
+      "sha256": "8e9ce00185668eda0e19d33a24475618fb77c4efd4f1d82ef14907ef64b0ce3c",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c240-o.json": {
+      "sha256": "e6e813e1ca0989ec8d18fbd9111935b6e62504c7cdd22cf5acf1f4ff8adba156",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c260-d.json": {
+      "sha256": "9f3db479265c09e444fa767961762fabce753993faa130691997ab28ab3b1003",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c260-o.json": {
+      "sha256": "8abc368728d3cb2f402098f1978f272c4820d92e8c0d1b54bb90d07d2f1eecfc",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c280-d.json": {
+      "sha256": "51d385cd16f92b28a2f29078ead4f320d6d3270804c03d590c2ac11940bb8bc6",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c280-o.json": {
+      "sha256": "acbb6d3608ecfaa10395ce6b39ea0cffe1721f2b763345a6db6b683448fe7923",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c300-d.json": {
+      "sha256": "fd78e1a7835384f828240589f0324d98b31c1c9efa32059c22867ce17c108e3b",
+      "bytes": 121
+    },
+    "workspace/cl10-20261102-7e42\\main\\controller-reservation-v1-c300-o.json": {
+      "sha256": "307a3527b55cadfe007a8e27e974fa3c206dbf5244da51c394a6adeed9f0aafd",
+      "bytes": 121
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\main\\finite-policy.json": {
+      "sha256": "77ffd297dc9ea115c559f2b958a05ddd385c816a72d7820bb35d61b9c59c2ff4",
+      "bytes": 2511
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-v1\\main\\finite-policy.json": {
+      "sha256": "a8a9dbf23d4530fbbc4625dfbd016cf7c98cd71c69bdc11f73f4348bbd8a2c05",
+      "bytes": 2015
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2-final\\c\\finite-admission.json": {
+      "sha256": "ef0beed550d4917ab6696b9c67c5c8e6d015fa7a50a84eb25e1cf5a8b83fbc3e",
+      "bytes": 2246
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\candidate2-pagination-monitor-v2\\c\\finite-admission.json": {
+      "sha256": "10c268604b9e2f0220dab0276ed4e83aa19fa85315e3b98b931dab4f7fc7b868",
+      "bytes": 2246
+    },
+    "workspace/cl10-20261102-7e42\\protocol.json": {
+      "sha256": "ee418366d6cb39a0fbd3b911741dce6e329710a29638b7b2819362a89d946884",
+      "bytes": 9547
+    },
+    "workspace/cl10-20261102-7e42\\budget-plan.json": {
+      "sha256": "2c11da26aa3861debe6920f171077385a89f4a8a40cca4a65919f0ec67df2b9b",
+      "bytes": 1510
+    },
+    "workspace/cl10-20261102-7e42\\main\\retirement-cl9.json": {
+      "sha256": "3ed1bb8e86f155d0aa2f435674fbe99142fd3ce8a7c5c19ef7a876dcd416d1fe",
+      "bytes": 2484
+    },
+    "workspace/cl10-20261102-7e42\\main\\final-delivery-v1.json": {
+      "sha256": "f2b110fb94007fa640d9f60fd47d9ed2b500182a9f1825c2e9220ccaba0f66b6",
+      "bytes": 17138
+    },
+    "workspace/cl10-20261102-7e42\\main\\sampling-summary-v1.json": {
+      "sha256": "efcfb1759b45c3e97a20a86871fcd2bb9222a4d2b73e6d0953914bf2c2eb70ad",
+      "bytes": 1336
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\main\\plan-revision-status.json": {
+      "sha256": "a4cb0cde0a7f7c050948915aa841e9c8bec191b61d38c85d56a4e2d55d0e9e60",
+      "bytes": 1523
+    },
+    "workspace/extreme-load-20261101-084255-7e42\\main\\l3-low-round-stop.json": {
+      "sha256": "3a6079c813dd68e5148921578ce304fb037719a44d0b54398c56bfb862170e1f",
+      "bytes": 1497
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\budget-inheritance.json": {
+      "sha256": "1491f642db868413e76a7eec88b616e295af8a80162368e8266719d01a94cd42",
+      "bytes": 55382
+    },
+    "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl": {
+      "sha256": "3da4a4a49af05ddd15d2aead2a1ba5dc50e831fc6964a954159c8e6551da92d6",
+      "bytes": 1007
+    }
+  },
+  "new_load_events_created": 0,
+  "old_ledger_and_seed_mutations": 0
+}

@@ -1,0 +1,10 @@
+# 执行前独立审查修正03
+
+在prepare冻结或任何真实诊断之前，独立审查发现两个风险。修订前版本、验证01/02均保留，不将这些测试通过解释为真实专项完成。
+
+1. 原Runtime.start在创建self.record的表达式内先调用psutil查询create_time。若元数据查询抛错，Popen已经创建而self.record仍为None，使继承的停止逻辑无法执行其明确的原Popen句柄兜底。现在先保存pid/create_time=None及records，再查询身份；离线注入元数据异常，直接调用原probe.Runtime.stop验证kill/wait针对原Popen对象完成，forced=True保留为验收失败，不冒充正常清理。
+2. 原最终覆盖门只检查全流程turnover，可能两个fullscan期间完全静态而之后出现变化仍PASS。现在另要求至少一完整fullscan区间观测到created_then_disappeared；只有全流程变化而无区间覆盖的离线负例必须失败。自然retry仍单独报告；没有自然触发不能声称真实retry覆盖。
+
+固定24epochs、83业务+1health、2fullscan、256MiB、200+40秒和250秒计费均未改变。没覆盖则终态失败，不再probe。
+
+文件观察器的普通文件类型判定改用同一lstat结果的stat.S_ISREG，不再在身份取样后另调is_file产生第二次路径访问。取样前已消失的文件只跳过这一观察样本，不虚补turnover；此改动不改变正式collector的错误、身份和重试规则。

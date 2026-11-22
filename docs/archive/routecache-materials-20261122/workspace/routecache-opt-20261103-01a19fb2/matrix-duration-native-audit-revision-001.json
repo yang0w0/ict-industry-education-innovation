@@ -1,0 +1,878 @@
+{
+  "schema": "matrix_duration_native_audit_v1",
+  "state": "OFFLINE_ONLY_NOT_LOAD_ADMISSION",
+  "native_version": "0.13.0",
+  "native_command_changes": {
+    "benchmark_duration": 600,
+    "benchmark_grace_period": 120,
+    "concurrency": [
+      1,
+      4,
+      8,
+      16,
+      32,
+      64
+    ],
+    "workers": "min(C,16), same D/O",
+    "record_processors": 4,
+    "request_count": "6000*C safety cap, not target",
+    "log_level": "NOTICE proposed identically both arms for native phase events"
+  },
+  "semantics": {
+    "start": "Phase lifecycle starts after strategy setup and worker readiness; duration uses perf_counter_ns.",
+    "duration": "600 seconds stops new issuance, not in-flight requests. Count/session/duration conditions are OR: first reached wins.",
+    "grace": "Explicit120 means phase start+600+120 deadline for returns; on expiry native cancels all credits and may force completion after cancel drain. Such windows are invalid. Request timeout120 is not successful-drain guarantee.",
+    "metrics_population": "All issued complete requests, including normal response tail after600, are retained. No trimming failures, odd tail or late responses within valid drain.",
+    "sampler": "SequentialSampler wraps indefinitely. Finite unique input length must be >=request_count; every actual issued ID must be unique and exactly match its frozen prefix. CLI existence validation does not certify input size.",
+    "closed_loop": "Concurrency phase maps to REQUEST_RATE with CONCURRENCY_BURST, immediate replenishment when credits return; no fixed schedule or extra request rate.",
+    "native_benchmark_duration": "Maximum response timestamp minus minimum request timestamp; includes tail/drain, and is not proof of600 seconds issuance.",
+    "old_start_span_gate": "first-request-start to last-request-start >=600 is incompatible with native stop-issuing-at600. New protocol must explicitly use600 native phase and separately report first/last starts, native span and drain; never fill600 with last response.",
+    "duration_evidence": "Configuration600, count<cap, no sessions/other stopping condition, native complete/noncancelled/error0 plus native NOTICE phase events. Capture direct phase timestamps if present; otherwise distinguish source-bound duration from directly measured sent_end. Duration timeout flag is not request timeout. Grace timeout always invalid.",
+    "timed_populations": "D/O share immutable master/labels/parameters, but may consume different finite prefixes when counts differ. Retain whole populations; shared-prefix diagnostic cannot replace primary metrics.",
+    "odd_tail": "Native duration is single-request granular and has no even-pair stopping primitive. Actual alternating prefix can be odd. Do not trim or append unscored requests. Exact50/50 versus difference<=1 needs explicit authorization resolution before dispatch.",
+    "concurrency": "Verify0<observed marker peak<=C, report mean/span/sustained and occupancy. Never require peak==configuredC or call read-marker fullHTTP-return.",
+    "observer": "Official post-SSE-loop marker remains before HTTP response/session context exit. Gamma and occupancy must share this scope; full HTTP return remains null. Missing timing never0."
+  },
+  "finite_data": {
+    "caps": {
+      "1": 6000,
+      "4": 24000,
+      "8": 48000,
+      "16": 96000,
+      "32": 192000,
+      "64": 384000
+    },
+    "initial_pool": "C1/C4/C8 can read the existing frozen65536 master without copying; cap<dataset length prevents dispatched wrap. C16+ need a separately frozen semantically audited finite expansion before admission.",
+    "conditional_bound": "With all NEW genuine generation, Mock>=120ms prefill+20*8ms work, each completed NEW occupies a credit>=.280s. Alternation gives conservative sent bound2*C*(600/.280+1)+1 (about4288*C), below6000*C. This is conditional safety sizing, not score or universal feasibility proof.",
+    "new_master_generated": false,
+    "cap_trigger": "sent>=cap is conservatively invalid, even if simultaneous with duration; cannot count a fixed-request early completion as600s score."
+  },
+  "observer_capacity": {
+    "current_revision": 2,
+    "perPID_records": 8192,
+    "perPID_bytes": 8388608,
+    "maxPID": 4,
+    "C1": "6000 total fits worst-case singlePID; no mean division needed.",
+    "C4_plus": "Current perPID cap is not sufficient for worst-case complete population. Need new owned capacity revision, corresponding gate, source freeze and forecast; never assume four-way equal distribution or silently drop coverage. No capacity changed here."
+  },
+  "budget": {
+    "charged_seconds": 32762,
+    "limit_seconds": 86400,
+    "protected_hold_seconds": 14640,
+    "arm_outer_seconds": 900,
+    "arm_precharge_seconds": 910,
+    "matrix_arms": 12,
+    "matrix_planned_charge_seconds": 10920,
+    "matrix_nominal_scoring_seconds": 7200,
+    "after_matrix_if_fully_charged_seconds": 43682,
+    "arithmetic_remaining_after_original_hold_seconds": 28078,
+    "wall": "Dependencies/prime/startup/export/verification/drain wall forecast separately;900 outer still bounds client lifecycle. Hitting any resource/time limit invalidates and preserves evidence, no extension/refund.",
+    "hold": "Root/resource owner must reconcile original longsteady and proposed C32/C64 each3formal pairs before finalization; no hold released here.",
+    "admission_or_reservation": false
+  },
+  "preserved_offline_failures": [
+    {
+      "error": "CLI input_file validation rejected nonexistent inputs.jsonl",
+      "resolution": "Correct existing filename requests.jsonl; no profile or HTTP started"
+    },
+    {
+      "error": "AttributeError RuntimeConfig.log_level after NOTICE parse accepted",
+      "resolution": "Read cli.log_level in final fixture; no profile or HTTP started"
+    },
+    {
+      "error": "Large inline report-generator tool call rejected by automatic tool policy",
+      "resolution": "No process or file mutation occurred; switched to smaller owned apply_patch and bounded offline calls"
+    }
+  ],
+  "unchanged": [
+    "Go source",
+    "candidatev16 binary",
+    "venv/native source",
+    "all old protocols and failed windows",
+    "ledger and protected hold",
+    "all resource thresholds/deadlines/candidate slots",
+    "TTFT50/wholemeanTPOT20/NEWwindowP9930 targets"
+  ],
+  "not_performed": [
+    "profile",
+    "HTTP",
+    "services",
+    "build",
+    "preflight",
+    "load charge",
+    "dataset generation",
+    "formal acceptance"
+  ],
+  "sources": [
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\config\\flags\\cli_config.py",
+      "sha256": "2be937b185ddfe3a19e8090aa4411f1015a2e00899d29db3055d3f7e19bdd42b",
+      "bytes": 172773,
+      "line_references": [
+        [
+          2100,
+          2131
+        ],
+        [
+          2211,
+          2234
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\config\\flags\\_converter_profiling.py",
+      "sha256": "99c3fe587437a4a38a46cf9ea8f36644a0523f2c547d372d997bc5be41e0280a",
+      "bytes": 33949,
+      "line_references": [
+        [
+          789,
+          825
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\config\\phases.py",
+      "sha256": "cd1c47e92c3b8ece357fc6365273a8c978aa53a5ea5aa1988f7ee9fa708e9168",
+      "bytes": 26477,
+      "line_references": [
+        [
+          450,
+          462
+        ],
+        [
+          631,
+          650
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\config\\flags\\resolver.py",
+      "sha256": "b90b876cc9d66783cc8c3ac99a7c19273fd823b2c3f66d8438823290ed545e1f",
+      "bytes": 70450,
+      "line_references": [
+        [
+          1080,
+          1092
+        ],
+        [
+          1220,
+          1237
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\dataset\\dataset_samplers.py",
+      "sha256": "0dc279ebb553e1aed58f35007fb099cd5efeeeb088dd60aeb8bd19756fe621fb",
+      "bytes": 3149,
+      "line_references": [
+        [
+          46,
+          63
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\timing\\config.py",
+      "sha256": "d8b1711a32bf697805068ddfe7d927851eb326b682b5801aded5c7cacdf9706b",
+      "bytes": 31040,
+      "line_references": [
+        [
+          50,
+          72
+        ],
+        [
+          665,
+          706
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\timing\\phase\\stop_conditions.py",
+      "sha256": "8a06632f9b532d3f96e47e148a9b185e88a9ef8fde6fd9124b4e4038da5f0538",
+      "bytes": 13585,
+      "line_references": [
+        [
+          151,
+          163
+        ],
+        [
+          204,
+          247
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\timing\\phase\\lifecycle.py",
+      "sha256": "b6c482ee6286dea09b4ccff3074bd00a4f4a8748d3e0b06cb09188b777f32853",
+      "bytes": 7488,
+      "line_references": [
+        [
+          103,
+          126
+        ],
+        [
+          153,
+          178
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\timing\\phase\\runner.py",
+      "sha256": "2fedd89e7c81cb209865e6e8196560c7b12b4ea1d2b27f39533afc382fa6c730",
+      "bytes": 60260,
+      "line_references": [
+        [
+          635,
+          680
+        ],
+        [
+          925,
+          987
+        ],
+        [
+          1066,
+          1105
+        ],
+        [
+          1110,
+          1227
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\timing\\phase\\progress_tracker.py",
+      "sha256": "fb36d4cb18f68666bd12e9f18d7e65249a22347e2179690a3cb01baf05c57471",
+      "bytes": 12146,
+      "line_references": [
+        [
+          243,
+          285
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\timing\\strategies\\request_rate.py",
+      "sha256": "046155d303937b306fb45171f4ada7b1c49134aff4f77ec6b646fc4168595e8f",
+      "bytes": 20857,
+      "line_references": [
+        [
+          233,
+          328
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\credit\\issuer.py",
+      "sha256": "1f6831a25b3411a303a3c73f68d0af62b1bc959a9048fea4891bd2fa2cd17954",
+      "bytes": 30364,
+      "line_references": [
+        [
+          250,
+          337
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\models\\credit_models.py",
+      "sha256": "f544fabe9fb138a2adbe0ce256ba72c4068a7c58fa249a6c519af1daad0d5dd6",
+      "bytes": 12764,
+      "line_references": [
+        [
+          31,
+          91
+        ],
+        [
+          123,
+          139
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\metrics\\types\\benchmark_duration_metric.py",
+      "sha256": "474a6b8f72d8f1489949f9c97fa08413049b05c6953016bd227c1940f258472f",
+      "bytes": 1683,
+      "line_references": [
+        [
+          13,
+          59
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\metrics\\types\\max_response_metric.py",
+      "sha256": "fed4c562b8830d6ea032c90ba79ae9312af66bfd2c502ac41c470036292ec177",
+      "bytes": 1863,
+      "line_references": [
+        [
+          1,
+          100
+        ]
+      ]
+    },
+    {
+      "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\exporters\\exporter_manager.py",
+      "sha256": "da16040196be952b53c8c4be523640a898636142cafdeb4148a07aff518438d7",
+      "bytes": 26621,
+      "line_references": [
+        [
+          220,
+          294
+        ]
+      ]
+    }
+  ],
+  "actual_offline_parse": [
+    {
+      "C": 1,
+      "passed": true,
+      "argv_no_run": [
+        "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\aiperf.exe",
+        "profile",
+        "--model",
+        "DeepSeek33BV3",
+        "--url",
+        "http://127.0.0.1:1",
+        "--endpoint-type",
+        "chat",
+        "--api-key",
+        "<task-local-redacted>",
+        "--streaming",
+        "--input-file",
+        "workspace/routecache-opt-20261103-01a19fb2\\native-end-pilot-001\\requests.jsonl",
+        "--custom-dataset-type",
+        "mooncake_trace",
+        "--no-fixed-schedule",
+        "--dataset-sampling-strategy",
+        "sequential",
+        "--concurrency",
+        "1",
+        "--request-count",
+        "6000",
+        "--request-timeout-seconds",
+        "120",
+        "--wait-for-model-timeout",
+        "0",
+        "--tokenizer",
+        "builtin",
+        "--use-server-token-count",
+        "--use-legacy-max-tokens",
+        "--random-seed",
+        "2026110303",
+        "--workers-max",
+        "1",
+        "--record-processors",
+        "4",
+        "--ui",
+        "none",
+        "--no-gpu-telemetry",
+        "--log-level",
+        "NOTICE",
+        "--export-level",
+        "raw",
+        "--export-http-trace",
+        "--artifact-dir",
+        "workspace/routecache-opt-20261103-01a19fb2\\NO-RUN\\artifacts",
+        "--benchmark-duration",
+        "600",
+        "--benchmark-grace-period",
+        "120"
+      ],
+      "resolved_phase": {
+        "adaptive_scale": false,
+        "adaptive_min_completed_requests": 1,
+        "adaptive_control_variable": "concurrency",
+        "adaptive_control_min": 1.0,
+        "adaptive_scale_strategy_type": "ramp_until_fail",
+        "adaptive_scale_step_policy": "sla_margin",
+        "adaptive_scale_base_step": 10,
+        "adaptive_scale_max_step_multiplier": 4,
+        "adaptive_scale_step_percent": 25.0,
+        "name": "profiling",
+        "kind": "profiling",
+        "type": "concurrency",
+        "exclude_from_results": false,
+        "requests": 6000,
+        "duration": 600.0,
+        "concurrency": 1,
+        "grace_period": 120.0,
+        "sla": [],
+        "seamless": false,
+        "trajectory_start_min_ratio": 0.25,
+        "trajectory_start_max_ratio": 0.75,
+        "burst_phase_starts": false
+      },
+      "workers": 1,
+      "record_processors": 4,
+      "log_level": "NOTICE",
+      "no_HTTP_or_profile": true,
+      "input_file64_used_for_parse_only": true
+    },
+    {
+      "C": 4,
+      "passed": true,
+      "argv_no_run": [
+        "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\aiperf.exe",
+        "profile",
+        "--model",
+        "DeepSeek33BV3",
+        "--url",
+        "http://127.0.0.1:1",
+        "--endpoint-type",
+        "chat",
+        "--api-key",
+        "<task-local-redacted>",
+        "--streaming",
+        "--input-file",
+        "workspace/routecache-opt-20261103-01a19fb2\\native-end-pilot-001\\requests.jsonl",
+        "--custom-dataset-type",
+        "mooncake_trace",
+        "--no-fixed-schedule",
+        "--dataset-sampling-strategy",
+        "sequential",
+        "--concurrency",
+        "4",
+        "--request-count",
+        "24000",
+        "--request-timeout-seconds",
+        "120",
+        "--wait-for-model-timeout",
+        "0",
+        "--tokenizer",
+        "builtin",
+        "--use-server-token-count",
+        "--use-legacy-max-tokens",
+        "--random-seed",
+        "2026110303",
+        "--workers-max",
+        "4",
+        "--record-processors",
+        "4",
+        "--ui",
+        "none",
+        "--no-gpu-telemetry",
+        "--log-level",
+        "NOTICE",
+        "--export-level",
+        "raw",
+        "--export-http-trace",
+        "--artifact-dir",
+        "workspace/routecache-opt-20261103-01a19fb2\\NO-RUN\\artifacts",
+        "--benchmark-duration",
+        "600",
+        "--benchmark-grace-period",
+        "120"
+      ],
+      "resolved_phase": {
+        "adaptive_scale": false,
+        "adaptive_min_completed_requests": 1,
+        "adaptive_control_variable": "concurrency",
+        "adaptive_control_min": 1.0,
+        "adaptive_scale_strategy_type": "ramp_until_fail",
+        "adaptive_scale_step_policy": "sla_margin",
+        "adaptive_scale_base_step": 10,
+        "adaptive_scale_max_step_multiplier": 4,
+        "adaptive_scale_step_percent": 25.0,
+        "name": "profiling",
+        "kind": "profiling",
+        "type": "concurrency",
+        "exclude_from_results": false,
+        "requests": 24000,
+        "duration": 600.0,
+        "concurrency": 4,
+        "grace_period": 120.0,
+        "sla": [],
+        "seamless": false,
+        "trajectory_start_min_ratio": 0.25,
+        "trajectory_start_max_ratio": 0.75,
+        "burst_phase_starts": false
+      },
+      "workers": 4,
+      "record_processors": 4,
+      "log_level": "NOTICE",
+      "no_HTTP_or_profile": true,
+      "input_file64_used_for_parse_only": true
+    },
+    {
+      "C": 8,
+      "passed": true,
+      "argv_no_run": [
+        "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\aiperf.exe",
+        "profile",
+        "--model",
+        "DeepSeek33BV3",
+        "--url",
+        "http://127.0.0.1:1",
+        "--endpoint-type",
+        "chat",
+        "--api-key",
+        "<task-local-redacted>",
+        "--streaming",
+        "--input-file",
+        "workspace/routecache-opt-20261103-01a19fb2\\native-end-pilot-001\\requests.jsonl",
+        "--custom-dataset-type",
+        "mooncake_trace",
+        "--no-fixed-schedule",
+        "--dataset-sampling-strategy",
+        "sequential",
+        "--concurrency",
+        "8",
+        "--request-count",
+        "48000",
+        "--request-timeout-seconds",
+        "120",
+        "--wait-for-model-timeout",
+        "0",
+        "--tokenizer",
+        "builtin",
+        "--use-server-token-count",
+        "--use-legacy-max-tokens",
+        "--random-seed",
+        "2026110303",
+        "--workers-max",
+        "8",
+        "--record-processors",
+        "4",
+        "--ui",
+        "none",
+        "--no-gpu-telemetry",
+        "--log-level",
+        "NOTICE",
+        "--export-level",
+        "raw",
+        "--export-http-trace",
+        "--artifact-dir",
+        "workspace/routecache-opt-20261103-01a19fb2\\NO-RUN\\artifacts",
+        "--benchmark-duration",
+        "600",
+        "--benchmark-grace-period",
+        "120"
+      ],
+      "resolved_phase": {
+        "adaptive_scale": false,
+        "adaptive_min_completed_requests": 1,
+        "adaptive_control_variable": "concurrency",
+        "adaptive_control_min": 1.0,
+        "adaptive_scale_strategy_type": "ramp_until_fail",
+        "adaptive_scale_step_policy": "sla_margin",
+        "adaptive_scale_base_step": 10,
+        "adaptive_scale_max_step_multiplier": 4,
+        "adaptive_scale_step_percent": 25.0,
+        "name": "profiling",
+        "kind": "profiling",
+        "type": "concurrency",
+        "exclude_from_results": false,
+        "requests": 48000,
+        "duration": 600.0,
+        "concurrency": 8,
+        "grace_period": 120.0,
+        "sla": [],
+        "seamless": false,
+        "trajectory_start_min_ratio": 0.25,
+        "trajectory_start_max_ratio": 0.75,
+        "burst_phase_starts": false
+      },
+      "workers": 8,
+      "record_processors": 4,
+      "log_level": "NOTICE",
+      "no_HTTP_or_profile": true,
+      "input_file64_used_for_parse_only": true
+    },
+    {
+      "C": 16,
+      "passed": true,
+      "argv_no_run": [
+        "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\aiperf.exe",
+        "profile",
+        "--model",
+        "DeepSeek33BV3",
+        "--url",
+        "http://127.0.0.1:1",
+        "--endpoint-type",
+        "chat",
+        "--api-key",
+        "<task-local-redacted>",
+        "--streaming",
+        "--input-file",
+        "workspace/routecache-opt-20261103-01a19fb2\\native-end-pilot-001\\requests.jsonl",
+        "--custom-dataset-type",
+        "mooncake_trace",
+        "--no-fixed-schedule",
+        "--dataset-sampling-strategy",
+        "sequential",
+        "--concurrency",
+        "16",
+        "--request-count",
+        "96000",
+        "--request-timeout-seconds",
+        "120",
+        "--wait-for-model-timeout",
+        "0",
+        "--tokenizer",
+        "builtin",
+        "--use-server-token-count",
+        "--use-legacy-max-tokens",
+        "--random-seed",
+        "2026110303",
+        "--workers-max",
+        "16",
+        "--record-processors",
+        "4",
+        "--ui",
+        "none",
+        "--no-gpu-telemetry",
+        "--log-level",
+        "NOTICE",
+        "--export-level",
+        "raw",
+        "--export-http-trace",
+        "--artifact-dir",
+        "workspace/routecache-opt-20261103-01a19fb2\\NO-RUN\\artifacts",
+        "--benchmark-duration",
+        "600",
+        "--benchmark-grace-period",
+        "120"
+      ],
+      "resolved_phase": {
+        "adaptive_scale": false,
+        "adaptive_min_completed_requests": 1,
+        "adaptive_control_variable": "concurrency",
+        "adaptive_control_min": 1.0,
+        "adaptive_scale_strategy_type": "ramp_until_fail",
+        "adaptive_scale_step_policy": "sla_margin",
+        "adaptive_scale_base_step": 10,
+        "adaptive_scale_max_step_multiplier": 4,
+        "adaptive_scale_step_percent": 25.0,
+        "name": "profiling",
+        "kind": "profiling",
+        "type": "concurrency",
+        "exclude_from_results": false,
+        "requests": 96000,
+        "duration": 600.0,
+        "concurrency": 16,
+        "grace_period": 120.0,
+        "sla": [],
+        "seamless": false,
+        "trajectory_start_min_ratio": 0.25,
+        "trajectory_start_max_ratio": 0.75,
+        "burst_phase_starts": false
+      },
+      "workers": 16,
+      "record_processors": 4,
+      "log_level": "NOTICE",
+      "no_HTTP_or_profile": true,
+      "input_file64_used_for_parse_only": true
+    },
+    {
+      "C": 32,
+      "passed": true,
+      "argv_no_run": [
+        "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\aiperf.exe",
+        "profile",
+        "--model",
+        "DeepSeek33BV3",
+        "--url",
+        "http://127.0.0.1:1",
+        "--endpoint-type",
+        "chat",
+        "--api-key",
+        "<task-local-redacted>",
+        "--streaming",
+        "--input-file",
+        "workspace/routecache-opt-20261103-01a19fb2\\native-end-pilot-001\\requests.jsonl",
+        "--custom-dataset-type",
+        "mooncake_trace",
+        "--no-fixed-schedule",
+        "--dataset-sampling-strategy",
+        "sequential",
+        "--concurrency",
+        "32",
+        "--request-count",
+        "192000",
+        "--request-timeout-seconds",
+        "120",
+        "--wait-for-model-timeout",
+        "0",
+        "--tokenizer",
+        "builtin",
+        "--use-server-token-count",
+        "--use-legacy-max-tokens",
+        "--random-seed",
+        "2026110303",
+        "--workers-max",
+        "16",
+        "--record-processors",
+        "4",
+        "--ui",
+        "none",
+        "--no-gpu-telemetry",
+        "--log-level",
+        "NOTICE",
+        "--export-level",
+        "raw",
+        "--export-http-trace",
+        "--artifact-dir",
+        "workspace/routecache-opt-20261103-01a19fb2\\NO-RUN\\artifacts",
+        "--benchmark-duration",
+        "600",
+        "--benchmark-grace-period",
+        "120"
+      ],
+      "resolved_phase": {
+        "adaptive_scale": false,
+        "adaptive_min_completed_requests": 1,
+        "adaptive_control_variable": "concurrency",
+        "adaptive_control_min": 1.0,
+        "adaptive_scale_strategy_type": "ramp_until_fail",
+        "adaptive_scale_step_policy": "sla_margin",
+        "adaptive_scale_base_step": 10,
+        "adaptive_scale_max_step_multiplier": 4,
+        "adaptive_scale_step_percent": 25.0,
+        "name": "profiling",
+        "kind": "profiling",
+        "type": "concurrency",
+        "exclude_from_results": false,
+        "requests": 192000,
+        "duration": 600.0,
+        "concurrency": 32,
+        "grace_period": 120.0,
+        "sla": [],
+        "seamless": false,
+        "trajectory_start_min_ratio": 0.25,
+        "trajectory_start_max_ratio": 0.75,
+        "burst_phase_starts": false
+      },
+      "workers": 16,
+      "record_processors": 4,
+      "log_level": "NOTICE",
+      "no_HTTP_or_profile": true,
+      "input_file64_used_for_parse_only": true
+    },
+    {
+      "C": 64,
+      "passed": true,
+      "argv_no_run": [
+        "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\aiperf.exe",
+        "profile",
+        "--model",
+        "DeepSeek33BV3",
+        "--url",
+        "http://127.0.0.1:1",
+        "--endpoint-type",
+        "chat",
+        "--api-key",
+        "<task-local-redacted>",
+        "--streaming",
+        "--input-file",
+        "workspace/routecache-opt-20261103-01a19fb2\\native-end-pilot-001\\requests.jsonl",
+        "--custom-dataset-type",
+        "mooncake_trace",
+        "--no-fixed-schedule",
+        "--dataset-sampling-strategy",
+        "sequential",
+        "--concurrency",
+        "64",
+        "--request-count",
+        "384000",
+        "--request-timeout-seconds",
+        "120",
+        "--wait-for-model-timeout",
+        "0",
+        "--tokenizer",
+        "builtin",
+        "--use-server-token-count",
+        "--use-legacy-max-tokens",
+        "--random-seed",
+        "2026110303",
+        "--workers-max",
+        "16",
+        "--record-processors",
+        "4",
+        "--ui",
+        "none",
+        "--no-gpu-telemetry",
+        "--log-level",
+        "NOTICE",
+        "--export-level",
+        "raw",
+        "--export-http-trace",
+        "--artifact-dir",
+        "workspace/routecache-opt-20261103-01a19fb2\\NO-RUN\\artifacts",
+        "--benchmark-duration",
+        "600",
+        "--benchmark-grace-period",
+        "120"
+      ],
+      "resolved_phase": {
+        "adaptive_scale": false,
+        "adaptive_min_completed_requests": 1,
+        "adaptive_control_variable": "concurrency",
+        "adaptive_control_min": 1.0,
+        "adaptive_scale_strategy_type": "ramp_until_fail",
+        "adaptive_scale_step_policy": "sla_margin",
+        "adaptive_scale_base_step": 10,
+        "adaptive_scale_max_step_multiplier": 4,
+        "adaptive_scale_step_percent": 25.0,
+        "name": "profiling",
+        "kind": "profiling",
+        "type": "concurrency",
+        "exclude_from_results": false,
+        "requests": 384000,
+        "duration": 600.0,
+        "concurrency": 64,
+        "grace_period": 120.0,
+        "sla": [],
+        "seamless": false,
+        "trajectory_start_min_ratio": 0.25,
+        "trajectory_start_max_ratio": 0.75,
+        "burst_phase_starts": false
+      },
+      "workers": 16,
+      "record_processors": 4,
+      "log_level": "NOTICE",
+      "no_HTTP_or_profile": true,
+      "input_file64_used_for_parse_only": true
+    }
+  ],
+  "native_component_fixtures": [
+    {
+      "name": "open",
+      "native_result": true,
+      "expected": true,
+      "passed": true
+    },
+    {
+      "name": "duration_boundary",
+      "native_result": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "count_boundary",
+      "native_result": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "cancelled",
+      "native_result": false,
+      "expected": false,
+      "passed": true
+    },
+    {
+      "name": "native_sequential_wraps",
+      "actual": [
+        "NEW-0",
+        "REPEAT-0",
+        "NEW-0"
+      ],
+      "passed": true
+    }
+  ],
+  "ledger_binding": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl",
+    "bytes": 11655,
+    "sha256": "0a45cbc60837c9391711817fb5f1d1e73bc6148fc717251ba9f84886c9a17452",
+    "changed": false
+  },
+  "sealed_at_utc": "2026-11-03T14:39:39.507979+00:00"
+}

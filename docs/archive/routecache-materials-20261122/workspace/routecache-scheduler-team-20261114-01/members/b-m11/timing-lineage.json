@@ -1,0 +1,20 @@
+{
+  "contract": "completed_generation_v2",
+  "wire_contract": "mock_decode_v1",
+  "producer_source": "Controller-relayed M13 contract only; no producer source inspection or new runtime observation",
+  "producer_interval": "Existing same-engine-clock decodeStarted before first decode Wait through finished after last successful commit; includes first of N completed simulated work units.",
+  "consumer_source": "response.mock_diagnostic.decode_wall_ms",
+  "target": "decode_wall_ms / output_work_units",
+  "target_unit": "ms/mock_output_work_unit",
+  "count_proof": "usage present and completion_tokens == output_work_units > 1; no event/chunk count denominator",
+  "identity": "Existing handler request_id, actual backend_id and DecodeGuard.Chosen binding; request PromptTokens/ExpectedOutput unchanged",
+  "first_visible_interval": "firstTokenAt - DecodeGuard.SelectedAt, gateway process monotonic time; role/usage-only events excluded by existing visibility observer",
+  "fact_visible_at": "time.Now() immediately before existing ObserveDecodeGuard callback, after full stream completion/cleanup on existing path; no future observations",
+  "one_call_ownership": "One existing recordStreamMetrics completion path; missing-anchor branch emits rejection diagnostics then returns, never trains or falls through",
+  "not_measured": [
+    "Remote real GPU/model token timings",
+    "Client delivery interval as backend decode target",
+    "Cross-process epoch differences"
+  ],
+  "V2_callback": "UNKNOWN_UNFROZEN_NOT_WIRED"
+}

@@ -1,0 +1,161 @@
+{
+  "schema": "minimum_route_independent_result_audit_v1",
+  "passed": true,
+  "actual_route_acceptance_passed": false,
+  "decision": "CONTRACT_CONFLICT",
+  "status": "BLOCKED",
+  "route_must_stop": true,
+  "at_utc": "2026-11-06T10:03:26.242999+00:00",
+  "case_summary": [
+    {
+      "case_id": "01-nohandle",
+      "mode": "none",
+      "writer_attempts": 1,
+      "writer_completed": true,
+      "winerror": null,
+      "attempt_duration_ns": 456900,
+      "managed_observer_handles": 0,
+      "ordinary_file_handles": 0,
+      "actual_enumeration_records": 0,
+      "event_order_verified": true,
+      "cross_thread_writer_verified": true
+    },
+    {
+      "case_id": "02-target-self-enum",
+      "mode": "target_directory_enum",
+      "writer_attempts": 1,
+      "writer_completed": true,
+      "winerror": null,
+      "attempt_duration_ns": 529700,
+      "managed_observer_handles": 1,
+      "ordinary_file_handles": 0,
+      "actual_enumeration_records": 2,
+      "event_order_verified": true,
+      "cross_thread_writer_verified": true
+    },
+    {
+      "case_id": "03-parent-root-enum",
+      "mode": "parent_directory_enum",
+      "writer_attempts": 1,
+      "writer_completed": true,
+      "winerror": null,
+      "attempt_duration_ns": 395300,
+      "managed_observer_handles": 1,
+      "ordinary_file_handles": 0,
+      "actual_enumeration_records": 1,
+      "event_order_verified": true,
+      "cross_thread_writer_verified": true
+    },
+    {
+      "case_id": "04-child-file",
+      "mode": "child_file",
+      "writer_attempts": 1,
+      "writer_completed": false,
+      "winerror": 5,
+      "attempt_duration_ns": 590300,
+      "managed_observer_handles": 1,
+      "ordinary_file_handles": 1,
+      "actual_enumeration_records": 0,
+      "event_order_verified": true,
+      "cross_thread_writer_verified": true
+    },
+    {
+      "case_id": "05-child-directory-enum",
+      "mode": "child_directory_enum",
+      "writer_attempts": 1,
+      "writer_completed": false,
+      "winerror": 5,
+      "attempt_duration_ns": 564900,
+      "managed_observer_handles": 1,
+      "ordinary_file_handles": 0,
+      "actual_enumeration_records": 1,
+      "event_order_verified": true,
+      "cross_thread_writer_verified": true
+    }
+  ],
+  "decisive": {
+    "case_id": "05-child-directory-enum",
+    "ordinary_file_handles": 0,
+    "held_child_directory_enumeration_handles": 1,
+    "actual_nonempty_bulk_enum_records": 1,
+    "actual_API20_then19_verified": true,
+    "one_legal_ancestor_UUID_rename_attempt": true,
+    "writer_WinError": 5,
+    "attempt_done_before_close": true,
+    "no_writer_retry": true,
+    "target_identity_preserved": true,
+    "meaning": "Actual necessary child-directory enumeration alone provides a counterexample to requiring every legal ancestor rotation to succeed while observation handles are held. Successful nohandle/targetself/parent controls do not override it."
+  },
+  "harness_history": {
+    "initial_attempt": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-route-feasibility-20261106\\probe-result.json",
+      "bytes": 3047,
+      "sha256": "b485974e7f4cbaac53e81aa97e520cb071c5b06accaaf6b7cd62a515e2d4fdb2"
+    },
+    "initial_decision": "HARNESS_OR_CONTROL_FAILURE",
+    "initial_writer_attempts": 0,
+    "initial_logger_argument_collision": true,
+    "not_an_OS_counterexample": true,
+    "repair": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-route-feasibility-20261106\\harness-repair02.json",
+      "bytes": 1538,
+      "sha256": "2d6861096f5841fd7c9f62c620ce68b6a3f5d18041017d7f874ef3c6c8a4c206"
+    },
+    "source_difference_reconstructed_exactly": true,
+    "allowed_differences": [
+      "logger local parameter name",
+      "02 source/plan/result/start-marker/fixture paths"
+    ],
+    "no_case_or_operation_contract_change": true,
+    "actual_writer_matrix_runs": 1
+  },
+  "preregistration": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-route-feasibility-20261106\\PREREGISTRATION02.json",
+    "bytes": 4671,
+    "sha256": "30b6373652ef6359df65a28ad099d42725b94ff196a3a2104e8ca3e75f44d943"
+  },
+  "actual_result": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-route-feasibility-20261106\\probe-result02.json",
+    "bytes": 46001,
+    "sha256": "8ab9fb3fdb101d598522cf8eb8403b03af9708acc5f4d28b8efe113e3b99bfc1"
+  },
+  "producer_verdict": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-route-feasibility-20261106\\MINIMAL-VERDICT.md",
+    "bytes": 3495,
+    "sha256": "6fb561ea184b5cb445270d6182dd106bc402cbc1e73bf6f33a7caf853686ff5b"
+  },
+  "initial_audit": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-route-feasibility-20261106\\initial-audit.json",
+    "bytes": 11227,
+    "sha256": "add1e8d6bb075526db95db3e4f0a5ec0bd5867f64867dcaa3868d08c32bdc549"
+  },
+  "old22_refs_and_original15_unchanged": true,
+  "budget": {
+    "whole_ledger": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl",
+      "bytes": 111684,
+      "sha256": "2192753f80ffbe3aa2b049033d92ff562679822cf7b815a9a6476e71d12dca4f"
+    },
+    "charged_total_seconds": 64662,
+    "unreserved_seconds": 6098,
+    "new_charge_seconds": 0,
+    "new_reserved_seconds": 0
+  },
+  "post_failure_steps": {
+    "v5_implementation": "NOT_RUN",
+    "optimization": "NOT_RUN",
+    "profiling": "NOT_RUN",
+    "new_static_comparison": "NOT_RUN",
+    "single_wave_full_scope_benchmark": "NOT_RUN",
+    "real_Qdrant": "NOT_RUN",
+    "GW": "NOT_RUN",
+    "AIPerf": "NOT_RUN",
+    "ABBA": "NOT_RUN"
+  },
+  "limits": [
+    "This experiment establishes a counterexample for the tested Windows handle/enumeration primitive and writer contract, not impossibility of every potential observation mechanism.",
+    "Ordinary filehandle0 is the decisive case condition; the separately preregistered child-file negative control intentionally held one filehandle.",
+    "A different observation mechanism or modified writer acceptance contract needs explicit user decision and separate design/permissions evaluation.",
+    "This independent audit did not execute another probe, test, full-root scan, source change, service, archive or ledger action."
+  ]
+}

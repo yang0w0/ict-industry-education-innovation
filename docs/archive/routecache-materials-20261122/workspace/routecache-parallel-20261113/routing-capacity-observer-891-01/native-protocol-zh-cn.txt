@@ -1,0 +1,34 @@
+本候选是容量观察补全，不是路由改进候选；R0 保留。Go/机器测试均 NOT_RUN。
+
+准备：唯一 canonical891 父 ZIP/hash 及逐文件清单见 OWNER/PARENT-FILES-SHA256；
+代码、配置、日志、Go cache/temp、服务数据、初始向量库均在本独立根。不得借用
+他线进程/端口/collection；取得唯一协调员新票后才创建本机服务与发压。
+先按 GO-COMMANDS 完成格式化/定向测试、相关包回归、race(可用时)、build/结构检查；
+保留命令、exit、stdout、源码前后 SHA、二进制 SHA、进程清单和排空回执。
+这些步骤尚未执行，窗口请求 READY 不是授权。
+
+开销问题：同一构建 O0 routing.capacity_observer.enabled=false，O1=true。
+缓存/证明阈值/围栏/请求池、Mock 延迟、C32、调度 weighted_cost 参数及其余配置完全相同。
+先冻结未来运行具体 workload/hash、891 配置映射、初始库快照/逐臂私有库、端口清单、
+机器 CPU/RAM/OS/Go 版本及采集开关。未给出这些实物前不得声称 native 已 ready/pass。
+OFF→ON→ON→OFF 串行，每臂 C32 发压60秒，真实后台 ACK/Store/Put 等排空后换臂；
+固定唯一请求序列并记录到每臂，反向顺序配对；冻结后独立顺序或留出请求重复一组。
+每臂采集 CPU 时间/墙钟、工作集、可归因分配数与字节、日志行数/字节、collector 请求数、
+全请求原生 TTFT/TPOT/ITL/RPS、拒绝/超时/HTTP/SSE、正确复用分母/错复用/NEW 复用。
+collector 请求数对照应无新增；原 score/准入/流式取消功能要通过定向检查。
+不能期待并发两臂逐请求 winner 完全一致；ON 时间扰动本身可能改变调度，必须实测代价。
+
+新日志复算：python -B recompute_capacity.py --input <own-access.jsonl> --output <own-result.json>
+join 只用同一 choice/attempt 冻结的 identity、采集/选点/实际Do点，不读最终 backend、GT、
+NEW/REPEAT、命中或完成状态来回填在线输入。缺失/过代/乱序/多attempt/noDo/溢出全保留 UNKNOWN。
+采集区间只是 exporter 内部样本时刻的外部界限；admitted/DoStarted 不是远端完成数，
+可加入样本新鲜度/到达量诊断，不能直接证明真实远端排队或空闲容量。
+
+路由增益与40%目标仍分开：只有之后形成并冻结的单因素策略 R1 才与同构建 R0 做
+C32x60s AB/BA + 独立重复；O0/O1 只是开销对照。本 observer 不作 R1 通过证明。
+比赛判据另需同期同构建、缓存关闭 round_robin B，原生逐请求合并样本重算 P99，
+验证 P99(R1)<=0.60*P99(B)。历史258ms仅作旧负载诊断，不能代替新 B。
+与 L3 优化线各自报告；未经联合构建/联合测试不能叠加收益。Mock仅限本地工程结论。
+
+回退：正常配置省略 capacity_observer 或 enabled=false；同构建回原 R0，
+原冻结源码不变。新候选不部署、不改外部服务；旧34材料与所有历史回执保持封存。

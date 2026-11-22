@@ -1,0 +1,71 @@
+{
+  "schema": "routecache-probe-launcher-helper-readonly-audit-v1",
+  "scope": "No process, WinDLL, RunAs, token, lock or financial action; filesystem reads and new evidence file only",
+  "identity_values": {
+    "launcher_pid": 46400,
+    "launcher_creation_filetime_decimal": "134384966152163241",
+    "helper_pid": 25988,
+    "helper_creation_filetime_decimal": "134384966153004627",
+    "difference_100ns": "841386",
+    "difference_seconds": "0.0841386",
+    "exact_integer_method": "Raw JSON decimal strings + BigInt; JSON Number is not used for FILETIME"
+  },
+  "actual_failure": {
+    "source": "probe_parent.py line123 exact PID and creation equality",
+    "kind": "REAL_DIFFERENT_IDENTITIES_NOT_MISSING_FIELD",
+    "verdict": "FAIL remains correct under the approved exact-process identity gate",
+    "helper_parent_pid": "NOT_RECORDED; lineage not proven"
+  },
+  "raw_evidence": {
+    "GetProcessId": "{\"cleanup_only\":false,\"deadline_unix_ns\":1794023040344658200,\"details\":{},\"error_domain\":\"N/A\",\"event\":\"RETURN\",\"hresult\":null,\"kind\":\"DWORD_NONZERO\",\"late\":false,\"monotonic_ns\":386527133176100,\"nonce\":\"a49b7c4725854e72826d7763258b1829\",\"previous_sha256\":\"9e6708c029823bba55d81b3d37f63f599e6371e5eb264d210e15387469879e40\",\"record_sha256\":\"3dc77cbedc148214981e6d78c44eb6fa5c7f1a0ab6205d1d1ecb80ea466dbf03\",\"result\":46400,\"role\":\"worker\",\"schema\":\"routecache-launch-boundary-v1\",\"seq\":23,\"stage\":\"Adapter:GetProcessId\",\"thread_id\":54752,\"wall_ns\":1794023015271196000,\"winerror\":null,\"winerror_applicable\":false}",
+    "GetProcessTimes": "{\"cleanup_only\":true,\"deadline_unix_ns\":1794023040344658200,\"details\":{\"creation_filetime_100ns\":134384966152163241},\"error_domain\":\"N/A\",\"event\":\"RETURN\",\"hresult\":null,\"kind\":\"BOOL\",\"late\":false,\"monotonic_ns\":386527145109200,\"nonce\":\"a49b7c4725854e72826d7763258b1829\",\"previous_sha256\":\"d815fdec2af5f91274a7b7c377ed713ed3b14085e8ff09fa392e32455ab3baa0\",\"record_sha256\":\"85c6cc04024336b1932c0c37a4950e83f14914efb864cf3357e5c9e1995b9ffd\",\"result\":true,\"role\":\"worker\",\"schema\":\"routecache-launch-boundary-v1\",\"seq\":28,\"stage\":\"Adapter:GetProcessTimes\",\"thread_id\":54752,\"wall_ns\":1794023015283129100,\"winerror\":null,\"winerror_applicable\":false}",
+    "WaitForSingleObject": "{\"cleanup_only\":false,\"deadline_unix_ns\":1794023040344658200,\"details\":{\"signalled\":true,\"timed_out\":false,\"wait_milliseconds\":25059},\"error_domain\":\"N/A\",\"event\":\"RETURN\",\"hresult\":null,\"kind\":\"WAIT_RESULT\",\"late\":false,\"monotonic_ns\":386527547606000,\"nonce\":\"a49b7c4725854e72826d7763258b1829\",\"previous_sha256\":\"08fae5fc402ed712faf2f03a2cbdfcf33fa5a94e871529e2bf76b4736006c9f9\",\"record_sha256\":\"6c7c895fdccb532dd5307c986d2bf3bab8b5617f8b843dae3729c7b26dcab460\",\"result\":0,\"role\":\"worker\",\"schema\":\"routecache-launch-boundary-v1\",\"seq\":30,\"stage\":\"Adapter:WaitForSingleObject\",\"thread_id\":54752,\"wall_ns\":1794023015685625100,\"winerror\":null,\"winerror_applicable\":false}",
+    "GetExitCodeProcess": "{\"cleanup_only\":true,\"deadline_unix_ns\":1794023040344658200,\"details\":{\"exit_code\":0,\"still_active\":false},\"error_domain\":\"N/A\",\"event\":\"RETURN\",\"hresult\":null,\"kind\":\"BOOL\",\"late\":false,\"monotonic_ns\":386527552215900,\"nonce\":\"a49b7c4725854e72826d7763258b1829\",\"previous_sha256\":\"95d88dc18ed91c99dad8f6da0a0c1ea4c1f1725feb8967188ff2773407bcd172\",\"record_sha256\":\"c896ed33ebb75aaa0eefba6a2b2f4ceeb85bf9c84b347606d117713edd0f4dd3\",\"result\":true,\"role\":\"worker\",\"schema\":\"routecache-launch-boundary-v1\",\"seq\":32,\"stage\":\"Adapter:GetExitCodeProcess\",\"thread_id\":54752,\"wall_ns\":1794023015690235700,\"winerror\":null,\"winerror_applicable\":false}",
+    "helper_result": "{\"actual_exit_not_self_attested\": true, \"at_ns\": 1794023015663463100, \"business_imports\": 0, \"identity\": {\"creation_filetime_100ns\": 134384966153004627, \"elevated\": true, \"pid\": 25988, \"session_id\": 3, \"sid\": \"S-1-5-21-579795416-3976474933-1047004540-1001\"}, \"network_calls\": 0, \"nonce\": \"a49b7c4725854e72826d7763258b1829\", \"status\": \"IDENTITY_RECEIPT_READY_TO_EXIT\", \"volume_API_calls\": 0}\n"
+  },
+  "trusted_executable": {
+    "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\python.exe",
+    "bytes": 45568,
+    "sha256": "a1c74ce956ecc412b5a33a94bcca3fb295d0b7526718ed15348830aa4938174c",
+    "matches_approved_sha": true,
+    "PE_ASCII_matches": [
+      ": uv trampoline failed to spawn Python child processuv trampoline failed to close Python child process thread handlepyvenv.cfguv trampoline failed to determine executable pathuv trampoline failed to load trampoline kind from resourcesuv trampoline failed to load Python path from resourcesuv trampoline failed to canonicalize script pathuv trampoline child command line is not correctly null terminated",
+      "  Caused by: uv trampoline failed to set control handler",
+      "  Caused by: os error uv trampoline failed to create job objectFailed to set cwd to temp dir",
+      "uv trampoline failed to assign child process to job object",
+      "uv trampoline executable path has no parent directory__PYVENV_LAUNCHER__uv trampoline failed to get exit code of child process",
+      "CreateProcessA",
+      "local-input/python.exe"
+    ]
+  },
+  "pyvenv": {
+    "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c/venv/pyvenv.cfg",
+    "bytes": 176,
+    "sha256": "a8ef19a1439cf0ba90be3206aa188267330cb0015809af556481d3b338b70be7",
+    "raw_utf8": "home = local-input/cpython-3.12-windows-x86_64-none\nimplementation = CPython\nuv = 0.12.10\nversion_info = 3.12\ninclude-system-site-packages = false\n"
+  },
+  "inference": "The approved binary declares uv-trampoline child-spawn/wait/exit-code behavior and embeds base Python; launcher46400/helper25988 is consistent with that topology. The actual parent-child relationship and child kernel exit remain unproven, so no acceptance change.",
+  "references": {
+    "worker": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2/c32-final-restart-prep-20261107/runs/launch-diagnosis-20261107/probe-run-a49b7c4725854e72826d7763258b1829/worker.jsonl",
+      "bytes": 21320,
+      "sha256": "27131fd8f96e8d4bd20bb6f422dd8100ca4b06be748643f4b024265a325683bc"
+    },
+    "helper": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2/c32-final-restart-prep-20261107/runs/launch-diagnosis-20261107/probe-run-a49b7c4725854e72826d7763258b1829/helper-result.json",
+      "bytes": 391,
+      "sha256": "00d76662c6a95b2377018e165f6ef9e97014da92b6036f9303711ec60bd4e181"
+    },
+    "parent_terminal": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2/c32-final-restart-prep-20261107/runs/launch-diagnosis-20261107/probe-run-a49b7c4725854e72826d7763258b1829/parent-terminal.json",
+      "bytes": 1101,
+      "sha256": "6531f88f2be2c43a5879e094f755d4ec4db6b07d2378c71c07b97d23da1021e4"
+    },
+    "plan": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2/c32-final-restart-prep-20261107/runs/launch-diagnosis-20261107/PROBE-PLAN.json",
+      "bytes": 5628,
+      "sha256": "dbe813f11e8ec30c158abfd9fa2686f0bae9c2f249d113cfbf9e3faf2387794c"
+    }
+  },
+  "minimal_offline_fix": "Keep launcher observation separate from helper validation error; record helper PPID only as declaration; keep exact identity failure and do not relax comparisons."
+}

@@ -1,0 +1,52 @@
+--- a/internal/routing/queue.go
++++ b/internal/routing/queue.go
+@@ -1259,7 +1259,13 @@
+ // 调度器锁；释放预留的路径是"持调度器锁 → 拿队列锁"，因此这里必须
+ // 反过来把队列锁放掉，否则构成自锁死。
+ func (q *Queue) redispatch(w *queueWaiter) {
++	q.mu.Lock()
++	if w.state == waiterAbandoned {
++		q.mu.Unlock()
++		return
++	}
+ 	w.attempts++
++	q.mu.Unlock()
+ 	view, dec, lease, err := w.dispatch()
+
+ 	q.mu.Lock()
+@@ -1274,6 +1280,10 @@
+ 		return
+ 	}
+ 	q.redispatchFailed++
++	if w.state == waiterAbandoned {
++		q.mu.Unlock()
++		return
++	}
+ 	if dec != nil {
+ 		w.reason, w.detail = dominantCapacityReason(dec)
+ 	}
+@@ -1343,6 +1353,7 @@
+ // 复检得到的租约），也可能已经被放行（此时放行已经发生，无法撤回，
+ // 只损失一次放行机会，不会造成超卖）。
+ func (q *Queue) abandon(w *queueWaiter) bool {
++	var cancelLease *Lease
+ 	q.mu.Lock()
+ 	live := w.state == waiterPending || w.state == waiterDispatching
+ 	switch w.state {
+@@ -1359,12 +1370,14 @@
+ 		case <-w.ch:
+ 		default:
+ 		}
+-		if w.grant.Lease != nil {
+-			w.grant.Lease.Cancel()
+-		}
++		cancelLease = w.grant.Lease
+ 	}
+ 	w.state = waiterAbandoned
+ 	q.mu.Unlock()
++	// Cancel 会发布容量事件并重新取 q.mu，必须在队列锁外归还。
++	if cancelLease != nil {
++		cancelLease.Cancel()
++	}
+ 	return live
+ }

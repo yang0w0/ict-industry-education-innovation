@@ -1,0 +1,50 @@
+RouteCache 4 Mock 中断续跑结果（2026-11-12）
+结论：完成当前源码下的基线/网关各60秒AIPerf短测，重点核对L3命中。
+网关正确L3命中仍为0/759；L3命中问题尚未解决。
+64并发；4 Mock两快两慢；NEW/REPEAT交替50/50；每条回源128个Mock输出工作单位。
+基线：同一当前源码二进制，缓存关闭、round_robin；网关：原V7路由及只读L3参数。
+正例来自已公开的独立V7数据；没有筛选命中样本、重新调参或改库。
+复核器组件仍未接入L3。本轮不验证新复核器的真实语义准确率或收益。
+两臂按闭环吞吐消费不同长度的同一冻结输入前缀；每臂分别核对50/50。
+
+基线：
+  请求1210，REPEAT 605，NEW 605。
+  正例正确L3命中率：0/605 = 0.000%；整体正确L3命中 0/1210。
+  错误0；误复用0；应用请求/输出区间峰值并发64。
+  吞吐 19.092 请求/秒。
+  首正文TTFT avg/P50/P95/P99：574.538 / 252.980 / 1034.016 / 1059.434 ms。
+  AIPerf TTFT avg/P50/P95/P99：574.538 / 252.980 / 1034.016 / 1059.434 ms。
+  E2E avg/P50/P95/P99：3264.798 / 2028.078 / 5504.538 / 5542.414 ms。
+  REPEAT L3查询 avg/P50/P95/P99：UNKNOWN（无样本） / UNKNOWN（无样本） / UNKNOWN（无样本） / UNKNOWN（无样本） ms。
+  成功L3 HIT延时：UNKNOWN（无成功命中样本）
+  L3计数增量（stage的*_p95_*为结束快照）：{"lookups": null, "hits": null, "failures": null, "timeouts": null, "rejections": null, "skips": null, "stage": null}
+
+网关：
+  请求1518，REPEAT 759，NEW 759。
+  正例正确L3命中率：0/759 = 0.000%；整体正确L3命中 0/1518。
+  错误0；误复用0；应用请求/输出区间峰值并发64。
+  吞吐 24.358 请求/秒。
+  首正文TTFT avg/P50/P95/P99：343.624 / 291.221 / 485.105 / 606.000 ms。
+  AIPerf TTFT avg/P50/P95/P99：343.624 / 291.220 / 485.105 / 606.000 ms。
+  E2E avg/P50/P95/P99：2569.462 / 2083.478 / 3608.236 / 3708.941 ms。
+  REPEAT L3查询 avg/P50/P95/P99：7.744 / 4.000 / 12.000 / 18.000 ms。
+  成功L3 HIT延时：UNKNOWN（无成功命中样本）
+  L3计数增量（stage的*_p95_*为结束快照）：{"lookups": 1518, "hits": 0, "failures": 0, "timeouts": 0, "rejections": {"dependency_error": 0, "fence_conflict": 0, "low_margin": 0, "low_score": 0, "missing_slot": 757, "negation_conflict": 0, "no_candidates": 0, "slot_conflict": 759, "stage1_no_fence_entries": 0, "stage1_no_key_overlap": 0, "target_mismatch": 0, "timeout": 0}, "skips": {"budget": 0, "busy": 0, "breaker_open": 0, "shadow_unsampled": 0, "repeat_miss": 0}, "stage": {"stage1_definite_miss": 1516, "stage1_index_cold": 0, "stage1_too_broad": 0, "stage1_local_budget": 2, "stage2_runs": 2, "stage2_narrowed": 0, "stage2_unnarrowed": 0, "speculation_started": 0, "speculation_reused": 0, "speculation_discarded": 0, "stage1_p95_us": 10939, "embed_p95_ms": 268, "vector_p95_ms": 0, "rerank_p95_ms": 0, "stage1_samples": 1518, "embed_samples": 2, "vector_samples": 0, "rerank_samples": 0}}
+
+性能变化（网关相对基线）：
+  吞吐变化 27.582%。
+  首正文TTFT均值降低 40.191%。
+  首正文TTFT P50降低 -15.116%（负数表示退化）；P95降低 53.085%。
+  E2E均值降低 21.298%。
+  E2E P50降低 -2.732%（负数表示退化）；P95降低 34.450%。
+  本轮全部为MISS，整体网关收益不能归因为L3命中或复核器。
+
+核验：两臂原始请求、响应、Mock completion、并发区间及缓存计数检查均通过；只读零写入、无L1/L2提升。
+源码所列790文件前后SHA一致；所列8个旧封存输入/入口文件SHA一致；33,000条向量的ID/载荷/float32指纹前后一致。
+两臂AIPerf/网关/8个Mock共12份关闭收据均退出0、无强杀；3个依赖均回收、无强杀；临时睡眠抑制已释放。
+边界：聚合拒绝计数不能逐请求归因；本轮NEW是独立整数任务，不是完整安全反例集。
+这是一轮Mock短测；不证明真实LLM/PPU性能、任意问法泛化、零误命中保证或正式B24验收通过。
+单轮顺序运行不能确定性能变化的长期稳定性；未重复运行或给出置信区间。
+缓存回放、Mock输出工作单位和真实生成token不同，混合token吞吐不能作为模型加速证据。
+原始证据：summary.json、各臂analysis.json/requests-audited.json、AIPerf raw导出、telemetry与Mock日志。
+后续实施提示词见NEXT-STEP.txt；该提示词不构成本轮继续修改生产代码的授权。

@@ -1,0 +1,3413 @@
+{
+  "state": "OFFLINE_INT4_STARTUP_CAUSAL_AUDIT_ONLY_NO_CHANGE",
+  "one_screen_summary": [
+    "D prime GPUs=['gpu-0', 'gpu-0', 'gpu-1', 'gpu-1']; lastprime→firstdispatch 12.6569ms; first32span 10.6959ms; ALLDo={'gpu-0': 16, 'gpu-1': 16}; terminals={'gpu-0/completed': 16, 'gpu-1/completed': 16}.",
+    "G prime GPUs=['gpu-1', 'gpu-0', 'gpu-0', 'gpu-1']; lastprime→firstdispatch 5.2289ms; first32span 9.8408ms; ALLDo={'gpu-1': 28, 'gpu-0': 4}; terminals={'gpu-1/completed': 23, 'gpu-1/cancelled_or_incomplete': 5, 'gpu-0/completed': 3, 'gpu-0/cancelled_or_incomplete': 1}.",
+    "G首32可见origin26/HIT取消6；guard本地GPU0在途median2/max3，GPU1 median13.5/max28，原guard未改派。",
+    "G最差7条均首32/GPU1；真实engine firstcontent迟到已证，coldbusy/随机tie各自贡献未证。",
+    "完整评分、首批gpu_busy采样值/年龄缺失；已有M5dump仅压后，不能回填首批。建议先用现有10slogON补证；仅提出prime后fresh-idle采样门一个可反证因素，不执行。"
+  ],
+  "arms": {
+    "D": {
+      "primes": [
+        {
+          "sequence": 0,
+          "client_request_id": "int4-D-prime-0",
+          "actual_request_id": "int4-D-prime-0",
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "status": "completed",
+          "start_perf_ns": 363094597977600,
+          "end_perf_ns": 363096457394500,
+          "firstcontent_ms": 29.6676,
+          "stage_log_line": 2
+        },
+        {
+          "sequence": 1,
+          "client_request_id": "int4-D-prime-1",
+          "actual_request_id": "int4-D-prime-1",
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "status": "completed",
+          "start_perf_ns": 363096459465600,
+          "end_perf_ns": 363098316597500,
+          "firstcontent_ms": 28.828,
+          "stage_log_line": 3
+        },
+        {
+          "sequence": 2,
+          "client_request_id": "int4-D-prime-2",
+          "actual_request_id": "int4-D-prime-2",
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "status": "completed",
+          "start_perf_ns": 363098319066400,
+          "end_perf_ns": 363100179284700,
+          "firstcontent_ms": 28.8072,
+          "stage_log_line": 4
+        },
+        {
+          "sequence": 3,
+          "client_request_id": "int4-D-prime-3",
+          "actual_request_id": "int4-D-prime-3",
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "status": "completed",
+          "start_perf_ns": 363100182479700,
+          "end_perf_ns": 363102042607800,
+          "firstcontent_ms": 28.6201,
+          "stage_log_line": 5
+        }
+      ],
+      "prime_GPU_distribution": {
+        "gpu-0": 2,
+        "gpu-1": 2
+      },
+      "prime_replica_distribution": {
+        "mock-1": 1,
+        "mock-2": 1,
+        "mock-3": 1,
+        "mock-4": 1
+      },
+      "last_prime_gpu": "gpu-1",
+      "prime_end_to_first32_dispatch_ms": {
+        "n": 32,
+        "min": 12.6569,
+        "p50": 17.7609,
+        "p95": 22.867235,
+        "p99": 23.265411,
+        "max": 23.3528
+      },
+      "first32_dispatch_span_ms": 10.6959,
+      "first32": {
+        "all_Do_n": 32,
+        "by_gpu": {
+          "gpu-0": 16,
+          "gpu-1": 16
+        },
+        "by_replica": {
+          "mock-1": 8,
+          "mock-2": 8,
+          "mock-3": 8,
+          "mock-4": 8
+        },
+        "terminal_by_gpu_status": {
+          "gpu-0/completed": 16,
+          "gpu-1/completed": 16
+        },
+        "HITcancel_by_gpu": {},
+        "visible_origin_by_gpu_replica": {
+          "gpu-0/mock-1": 8,
+          "gpu-0/mock-2": 8,
+          "gpu-1/mock-3": 8,
+          "gpu-1/mock-4": 8
+        },
+        "engine_first_content_ms_by_gpu": {
+          "gpu-0": {
+            "n": 16,
+            "min": 49.2325,
+            "p50": 191.0659,
+            "p95": 339.168725,
+            "p99": 348.838145,
+            "max": 351.2555
+          },
+          "gpu-1": {
+            "n": 16,
+            "min": 66.3554,
+            "p50": 192.8847,
+            "p95": 317.46389999999997,
+            "p99": 333.88086,
+            "max": 337.9851
+          }
+        },
+        "queue_wall_ms_by_gpu": {
+          "gpu-0": {
+            "n": 16,
+            "min": 0,
+            "p50": 14.03915,
+            "p95": 31.010199999999998,
+            "p99": 32.26972,
+            "max": 32.5846
+          },
+          "gpu-1": {
+            "n": 16,
+            "min": 0,
+            "p50": 12.743749999999999,
+            "p95": 49.076499999999996,
+            "p99": 50.29594,
+            "max": 50.6008
+          }
+        },
+        "prefill_wall_ms_by_gpu": {
+          "gpu-0": {
+            "n": 16,
+            "min": 14.6155,
+            "p50": 16.034599999999998,
+            "p95": 40.299025,
+            "p99": 40.412845,
+            "max": 40.4413
+          },
+          "gpu-1": {
+            "n": 16,
+            "min": 13.8439,
+            "p50": 16.3172,
+            "p95": 38.45785,
+            "p99": 39.785889999999995,
+            "max": 40.1179
+          }
+        }
+      },
+      "initial_backend_zero_state": [
+        {
+          "replica_id": "mock-1",
+          "gpu_id": "gpu-0",
+          "gpu_busy_ratio_last_second": 0,
+          "running": 0,
+          "waiting": 0,
+          "inflight": 0,
+          "cache_used_bytes": 0,
+          "completed": 0,
+          "cancelled": 0
+        },
+        {
+          "replica_id": "mock-2",
+          "gpu_id": "gpu-0",
+          "gpu_busy_ratio_last_second": 0,
+          "running": 0,
+          "waiting": 0,
+          "inflight": 0,
+          "cache_used_bytes": 0,
+          "completed": 0,
+          "cancelled": 0
+        },
+        {
+          "replica_id": "mock-3",
+          "gpu_id": "gpu-1",
+          "gpu_busy_ratio_last_second": 0,
+          "running": 0,
+          "waiting": 0,
+          "inflight": 0,
+          "cache_used_bytes": 0,
+          "completed": 0,
+          "cancelled": 0
+        },
+        {
+          "replica_id": "mock-4",
+          "gpu_id": "gpu-1",
+          "gpu_busy_ratio_last_second": 0,
+          "running": 0,
+          "waiting": 0,
+          "inflight": 0,
+          "cache_used_bytes": 0,
+          "completed": 0,
+          "cancelled": 0
+        }
+      ],
+      "first32_per_request": [
+        {
+          "sequence": 0,
+          "client_request_id": "int4-D-000000",
+          "actual_request_id": "int4-D-000000",
+          "start_perf_ns": 363102055264700,
+          "ms_after_lastprime_end": 12.6569,
+          "native_TTFT_ms": 358.8003,
+          "reused": false,
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 335.1398,
+          "queue_wall_ms": 13.5331,
+          "prefill_wall_ms": 16.0248,
+          "output_work_units": 128,
+          "stage_log_line": 36
+        },
+        {
+          "sequence": 1,
+          "client_request_id": "int4-D-000001",
+          "actual_request_id": "int4-D-000001",
+          "start_perf_ns": 363102055522600,
+          "ms_after_lastprime_end": 12.9148,
+          "native_TTFT_ms": 342.4677,
+          "reused": false,
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 318.6653,
+          "queue_wall_ms": 28.1486,
+          "prefill_wall_ms": 40.4413,
+          "output_work_units": 128,
+          "stage_log_line": 35
+        },
+        {
+          "sequence": 2,
+          "client_request_id": "int4-D-000002",
+          "actual_request_id": "int4-D-000002",
+          "start_perf_ns": 363102055844900,
+          "ms_after_lastprime_end": 13.2371,
+          "native_TTFT_ms": 67.5607,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 66.3554,
+          "queue_wall_ms": 0,
+          "prefill_wall_ms": 13.8439,
+          "output_work_units": 128,
+          "stage_log_line": 6
+        },
+        {
+          "sequence": 3,
+          "client_request_id": "int4-D-000003",
+          "actual_request_id": "int4-D-000003",
+          "start_perf_ns": 363102056175900,
+          "ms_after_lastprime_end": 13.5681,
+          "native_TTFT_ms": 86.005,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 85.2022,
+          "queue_wall_ms": 13.3409,
+          "prefill_wall_ms": 37.9045,
+          "output_work_units": 128,
+          "stage_log_line": 7
+        },
+        {
+          "sequence": 4,
+          "client_request_id": "int4-D-000004",
+          "actual_request_id": "int4-D-000004",
+          "start_perf_ns": 363102056725700,
+          "ms_after_lastprime_end": 14.1179,
+          "native_TTFT_ms": 50.2217,
+          "reused": false,
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 49.2325,
+          "queue_wall_ms": 0,
+          "prefill_wall_ms": 15.0949,
+          "output_work_units": 128,
+          "stage_log_line": 9
+        },
+        {
+          "sequence": 5,
+          "client_request_id": "int4-D-000005",
+          "actual_request_id": "int4-D-000005",
+          "start_perf_ns": 363102056987900,
+          "ms_after_lastprime_end": 14.3801,
+          "native_TTFT_ms": 70.2754,
+          "reused": false,
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 68.4723,
+          "queue_wall_ms": 14.5452,
+          "prefill_wall_ms": 19.5221,
+          "output_work_units": 128,
+          "stage_log_line": 10
+        },
+        {
+          "sequence": 6,
+          "client_request_id": "int4-D-000006",
+          "actual_request_id": "int4-D-000006",
+          "start_perf_ns": 363102057189100,
+          "ms_after_lastprime_end": 14.5813,
+          "native_TTFT_ms": 100.4182,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 99.4872,
+          "queue_wall_ms": 50.6008,
+          "prefill_wall_ms": 14.607,
+          "output_work_units": 128,
+          "stage_log_line": 8
+        },
+        {
+          "sequence": 7,
+          "client_request_id": "int4-D-000007",
+          "actual_request_id": "int4-D-000007",
+          "start_perf_ns": 363102057532800,
+          "ms_after_lastprime_end": 14.925,
+          "native_TTFT_ms": 119.1599,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 118.3869,
+          "queue_wall_ms": 12.1466,
+          "prefill_wall_ms": 19.3498,
+          "output_work_units": 128,
+          "stage_log_line": 11
+        },
+        {
+          "sequence": 8,
+          "client_request_id": "int4-D-000008",
+          "actual_request_id": "int4-D-000008",
+          "start_perf_ns": 363102057864900,
+          "ms_after_lastprime_end": 15.2571,
+          "native_TTFT_ms": 299.5115,
+          "reused": false,
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 278.5376,
+          "queue_wall_ms": 13.5331,
+          "prefill_wall_ms": 16.0444,
+          "output_work_units": 128,
+          "stage_log_line": 34
+        },
+        {
+          "sequence": 9,
+          "client_request_id": "int4-D-000009",
+          "actual_request_id": "int4-D-000009",
+          "start_perf_ns": 363102058354900,
+          "ms_after_lastprime_end": 15.7471,
+          "native_TTFT_ms": 103.8864,
+          "reused": false,
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 102.4136,
+          "queue_wall_ms": 13.0625,
+          "prefill_wall_ms": 19.7895,
+          "output_work_units": 128,
+          "stage_log_line": 16
+        },
+        {
+          "sequence": 10,
+          "client_request_id": "int4-D-000010",
+          "actual_request_id": "int4-D-000010",
+          "start_perf_ns": 363102058773200,
+          "ms_after_lastprime_end": 16.1654,
+          "native_TTFT_ms": 132.8298,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 131.8989,
+          "queue_wall_ms": 48.5684,
+          "prefill_wall_ms": 14.9296,
+          "output_work_units": 128,
+          "stage_log_line": 13
+        },
+        {
+          "sequence": 11,
+          "client_request_id": "int4-D-000011",
+          "actual_request_id": "int4-D-000011",
+          "start_perf_ns": 363102058992200,
+          "ms_after_lastprime_end": 16.3844,
+          "native_TTFT_ms": 153.6635,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 152.1458,
+          "queue_wall_ms": 10.6639,
+          "prefill_wall_ms": 19.4494,
+          "output_work_units": 128,
+          "stage_log_line": 14
+        },
+        {
+          "sequence": 12,
+          "client_request_id": "int4-D-000012",
+          "actual_request_id": "int4-D-000012",
+          "start_perf_ns": 363102059195100,
+          "ms_after_lastprime_end": 16.5873,
+          "native_TTFT_ms": 82.7417,
+          "reused": false,
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 82.155,
+          "queue_wall_ms": 32.5846,
+          "prefill_wall_ms": 14.6155,
+          "output_work_units": 128,
+          "stage_log_line": 12
+        },
+        {
+          "sequence": 13,
+          "client_request_id": "int4-D-000013",
+          "actual_request_id": "int4-D-000013",
+          "start_perf_ns": 363102059555900,
+          "ms_after_lastprime_end": 16.9481,
+          "native_TTFT_ms": 370.3975,
+          "reused": false,
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 351.2555,
+          "queue_wall_ms": 28.1486,
+          "prefill_wall_ms": 40.1277,
+          "output_work_units": 128,
+          "stage_log_line": 37
+        },
+        {
+          "sequence": 14,
+          "client_request_id": "int4-D-000014",
+          "actual_request_id": "int4-D-000014",
+          "start_perf_ns": 363102059883300,
+          "ms_after_lastprime_end": 17.2755,
+          "native_TTFT_ms": 167.1891,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 166.0497,
+          "queue_wall_ms": 47.6124,
+          "prefill_wall_ms": 14.9947,
+          "output_work_units": 128,
+          "stage_log_line": 15
+        },
+        {
+          "sequence": 15,
+          "client_request_id": "int4-D-000015",
+          "actual_request_id": "int4-D-000015",
+          "start_perf_ns": 363102060280400,
+          "ms_after_lastprime_end": 17.6726,
+          "native_TTFT_ms": 186.9998,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 186.4968,
+          "queue_wall_ms": 9.7079,
+          "prefill_wall_ms": 20.2469,
+          "output_work_units": 128,
+          "stage_log_line": 17
+        },
+        {
+          "sequence": 16,
+          "client_request_id": "int4-D-000016",
+          "actual_request_id": "int4-D-000016",
+          "start_perf_ns": 363102060457000,
+          "ms_after_lastprime_end": 17.8492,
+          "native_TTFT_ms": 116.4674,
+          "reused": false,
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 115.1463,
+          "queue_wall_ms": 30.4854,
+          "prefill_wall_ms": 15.1654,
+          "output_work_units": 128,
+          "stage_log_line": 18
+        },
+        {
+          "sequence": 17,
+          "client_request_id": "int4-D-000017",
+          "actual_request_id": "int4-D-000017",
+          "start_perf_ns": 363102060671400,
+          "ms_after_lastprime_end": 18.0636,
+          "native_TTFT_ms": 156.6611,
+          "reused": false,
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 154.8947,
+          "queue_wall_ms": 10.4601,
+          "prefill_wall_ms": 20.2586,
+          "output_work_units": 128,
+          "stage_log_line": 20
+        },
+        {
+          "sequence": 18,
+          "client_request_id": "int4-D-000018",
+          "actual_request_id": "int4-D-000018",
+          "start_perf_ns": 363102061086000,
+          "ms_after_lastprime_end": 18.4782,
+          "native_TTFT_ms": 328.3974,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 310.6235,
+          "queue_wall_ms": 29.5169,
+          "prefill_wall_ms": 16.0248,
+          "output_work_units": 128,
+          "stage_log_line": 31
+        },
+        {
+          "sequence": 19,
+          "client_request_id": "int4-D-000019",
+          "actual_request_id": "int4-D-000019",
+          "start_perf_ns": 363102062043200,
+          "ms_after_lastprime_end": 19.4354,
+          "native_TTFT_ms": 241.802,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 240.9582,
+          "queue_wall_ms": 8.0615,
+          "prefill_wall_ms": 20.4471,
+          "output_work_units": 128,
+          "stage_log_line": 21
+        },
+        {
+          "sequence": 20,
+          "client_request_id": "int4-D-000020",
+          "actual_request_id": "int4-D-000020",
+          "start_perf_ns": 363102062290100,
+          "ms_after_lastprime_end": 19.6823,
+          "native_TTFT_ms": 170.1644,
+          "reused": false,
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 169.2177,
+          "queue_wall_ms": 29.1855,
+          "prefill_wall_ms": 14.8319,
+          "output_work_units": 128,
+          "stage_log_line": 22
+        },
+        {
+          "sequence": 21,
+          "client_request_id": "int4-D-000021",
+          "actual_request_id": "int4-D-000021",
+          "start_perf_ns": 363102062526100,
+          "ms_after_lastprime_end": 19.9183,
+          "native_TTFT_ms": 184.7154,
+          "reused": false,
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 184.0537,
+          "queue_wall_ms": 9.6634,
+          "prefill_wall_ms": 40.2516,
+          "output_work_units": 128,
+          "stage_log_line": 24
+        },
+        {
+          "sequence": 22,
+          "client_request_id": "int4-D-000022",
+          "actual_request_id": "int4-D-000022",
+          "start_perf_ns": 363102062877100,
+          "ms_after_lastprime_end": 20.2693,
+          "native_TTFT_ms": 200.4318,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 199.2726,
+          "queue_wall_ms": 44.3983,
+          "prefill_wall_ms": 14.8599,
+          "output_work_units": 128,
+          "stage_log_line": 19
+        },
+        {
+          "sequence": 23,
+          "client_request_id": "int4-D-000023",
+          "actual_request_id": "int4-D-000023",
+          "start_perf_ns": 363102063380400,
+          "ms_after_lastprime_end": 20.7726,
+          "native_TTFT_ms": 278.1916,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 276.8903,
+          "queue_wall_ms": 5.9899,
+          "prefill_wall_ms": 40.1179,
+          "output_work_units": 128,
+          "stage_log_line": 25
+        },
+        {
+          "sequence": 24,
+          "client_request_id": "int4-D-000024",
+          "actual_request_id": "int4-D-000024",
+          "start_perf_ns": 363102063629200,
+          "ms_after_lastprime_end": 21.0214,
+          "native_TTFT_ms": 199.7167,
+          "reused": false,
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 198.0781,
+          "queue_wall_ms": 27.22,
+          "prefill_wall_ms": 15.1197,
+          "output_work_units": 128,
+          "stage_log_line": 26
+        },
+        {
+          "sequence": 25,
+          "client_request_id": "int4-D-000025",
+          "actual_request_id": "int4-D-000025",
+          "start_perf_ns": 363102064037000,
+          "ms_after_lastprime_end": 21.4292,
+          "native_TTFT_ms": 220.9726,
+          "reused": false,
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 219.714,
+          "queue_wall_ms": 7.6979,
+          "prefill_wall_ms": 14.836,
+          "output_work_units": 128,
+          "stage_log_line": 28
+        },
+        {
+          "sequence": 26,
+          "client_request_id": "int4-D-000026",
+          "actual_request_id": "int4-D-000026",
+          "start_perf_ns": 363102064308800,
+          "ms_after_lastprime_end": 21.701,
+          "native_TTFT_ms": 255.302,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 254.4899,
+          "queue_wall_ms": 43.2038,
+          "prefill_wall_ms": 15.9899,
+          "output_work_units": 128,
+          "stage_log_line": 23
+        },
+        {
+          "sequence": 27,
+          "client_request_id": "int4-D-000027",
+          "actual_request_id": "int4-D-000027",
+          "start_perf_ns": 363102064582400,
+          "ms_after_lastprime_end": 21.9746,
+          "native_TTFT_ms": 309.5508,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 308.0088,
+          "queue_wall_ms": 4.7431,
+          "prefill_wall_ms": 21.7098,
+          "output_work_units": 128,
+          "stage_log_line": 29
+        },
+        {
+          "sequence": 28,
+          "client_request_id": "int4-D-000028",
+          "actual_request_id": "int4-D-000028",
+          "start_perf_ns": 363102064939600,
+          "ms_after_lastprime_end": 22.3318,
+          "native_TTFT_ms": 236.1185,
+          "reused": false,
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 234.698,
+          "queue_wall_ms": 26.1596,
+          "prefill_wall_ms": 15.9899,
+          "output_work_units": 128,
+          "stage_log_line": 30
+        },
+        {
+          "sequence": 29,
+          "client_request_id": "int4-D-000029",
+          "actual_request_id": "int4-D-000029",
+          "start_perf_ns": 363102065308400,
+          "ms_after_lastprime_end": 22.7006,
+          "native_TTFT_ms": 276.1969,
+          "reused": false,
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 275.1393,
+          "queue_wall_ms": 6.6375,
+          "prefill_wall_ms": 21.6359,
+          "output_work_units": 128,
+          "stage_log_line": 32
+        },
+        {
+          "sequence": 30,
+          "client_request_id": "int4-D-000030",
+          "actual_request_id": "int4-D-000030",
+          "start_perf_ns": 363102065678700,
+          "ms_after_lastprime_end": 23.0709,
+          "native_TTFT_ms": 291.7409,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 291.1641,
+          "queue_wall_ms": 42.1434,
+          "prefill_wall_ms": 16.2939,
+          "output_work_units": 128,
+          "stage_log_line": 27
+        },
+        {
+          "sequence": 31,
+          "client_request_id": "int4-D-000031",
+          "actual_request_id": "int4-D-000031",
+          "start_perf_ns": 363102065960600,
+          "ms_after_lastprime_end": 23.3528,
+          "native_TTFT_ms": 339.2312,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 337.9851,
+          "queue_wall_ms": 3.6171,
+          "prefill_wall_ms": 16.3405,
+          "output_work_units": 128,
+          "stage_log_line": 33
+        }
+      ],
+      "evidence": {
+        "prime_raw": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\D\\raw\\primes.json",
+        "nonprime_raw": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\D\\raw\\requests.jsonl",
+        "audit": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\D\\requests-audited.json",
+        "stages": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\D\\stages.json",
+        "input_SHA": {
+          "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\D\\raw\\primes.json": "6776689cf06f514d65cc341aa896f2f6bda3456ccc341f77f9f213a6fc5a9473",
+          "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\D\\raw\\requests.jsonl": "36b5b57e1cc685b49fda8e995118d439fcd0dff8d15a4d172ea4eb80953cc503"
+        }
+      }
+    },
+    "G": {
+      "primes": [
+        {
+          "sequence": 0,
+          "client_request_id": "int4-G-prime-0",
+          "actual_request_id": "req_1794626840147_1_4db48736",
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "status": "completed",
+          "start_perf_ns": 363194251334300,
+          "end_perf_ns": 363196113065900,
+          "firstcontent_ms": 29.6381,
+          "stage_log_line": 2
+        },
+        {
+          "sequence": 1,
+          "client_request_id": "int4-G-prime-1",
+          "actual_request_id": "req_1794626842033_2_275048a0",
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "status": "completed",
+          "start_perf_ns": 363196115212500,
+          "end_perf_ns": 363197996035900,
+          "firstcontent_ms": 28.321,
+          "stage_log_line": 3
+        },
+        {
+          "sequence": 2,
+          "client_request_id": "int4-G-prime-2",
+          "actual_request_id": "req_1794626843906_3_234bff66",
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "status": "completed",
+          "start_perf_ns": 363197998845900,
+          "end_perf_ns": 363199872337900,
+          "firstcontent_ms": 28.4876,
+          "stage_log_line": 4
+        },
+        {
+          "sequence": 3,
+          "client_request_id": "int4-G-prime-3",
+          "actual_request_id": "req_1794626845773_4_868ef0bc",
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "status": "completed",
+          "start_perf_ns": 363199876084100,
+          "end_perf_ns": 363201728557600,
+          "firstcontent_ms": 28.1447,
+          "stage_log_line": 5
+        }
+      ],
+      "prime_GPU_distribution": {
+        "gpu-1": 2,
+        "gpu-0": 2
+      },
+      "prime_replica_distribution": {
+        "mock-4": 1,
+        "mock-1": 1,
+        "mock-2": 1,
+        "mock-3": 1
+      },
+      "last_prime_gpu": "gpu-1",
+      "prime_end_to_first32_dispatch_ms": {
+        "n": 32,
+        "min": 5.2289,
+        "p50": 10.0917,
+        "p95": 14.545399999999999,
+        "p99": 14.971616,
+        "max": 15.0697
+      },
+      "first32_dispatch_span_ms": 9.8408,
+      "first32": {
+        "all_Do_n": 32,
+        "by_gpu": {
+          "gpu-1": 28,
+          "gpu-0": 4
+        },
+        "by_replica": {
+          "mock-3": 14,
+          "mock-4": 14,
+          "mock-1": 2,
+          "mock-2": 2
+        },
+        "terminal_by_gpu_status": {
+          "gpu-1/completed": 23,
+          "gpu-1/cancelled_or_incomplete": 5,
+          "gpu-0/completed": 3,
+          "gpu-0/cancelled_or_incomplete": 1
+        },
+        "HITcancel_by_gpu": {
+          "gpu-1": 5,
+          "gpu-0": 1
+        },
+        "visible_origin_by_gpu_replica": {
+          "gpu-1/mock-3": 11,
+          "gpu-1/mock-4": 12,
+          "gpu-0/mock-1": 2,
+          "gpu-0/mock-2": 1
+        },
+        "engine_first_content_ms_by_gpu": {
+          "gpu-0": {
+            "n": 4,
+            "min": 46.7613,
+            "p50": 52.6596,
+            "p95": 61.326834999999996,
+            "p99": 61.898886999999995,
+            "max": 62.0419
+          },
+          "gpu-1": {
+            "n": 27,
+            "min": 67.6298,
+            "p50": 342.1179,
+            "p95": 612.17784,
+            "p99": 633.6654839999999,
+            "max": 639.8331
+          }
+        },
+        "queue_wall_ms_by_gpu": {
+          "gpu-0": {
+            "n": 4,
+            "min": 0,
+            "p50": 6.8283,
+            "p95": 17.36696,
+            "p99": 18.471632,
+            "max": 18.7478
+          },
+          "gpu-1": {
+            "n": 28,
+            "min": 0,
+            "p50": 23.69045,
+            "p95": 49.765229999999995,
+            "p99": 51.400047,
+            "max": 51.636
+          }
+        },
+        "prefill_wall_ms_by_gpu": {
+          "gpu-0": {
+            "n": 4,
+            "min": 14.123,
+            "p50": 14.44685,
+            "p95": 18.694025,
+            "p99": 19.291925,
+            "max": 19.4414
+          },
+          "gpu-1": {
+            "n": 28,
+            "min": 14.1338,
+            "p50": 20.868299999999998,
+            "p95": 40.06171,
+            "p99": 41.887593,
+            "max": 42.5529
+          }
+        },
+        "selection_strategy_counts": {
+          "lowest_cost": 9,
+          "tie_break_weighted_random": 17,
+          "null": 6
+        },
+        "guard_redirected_n": 0,
+        "guard_local_gpu_load": {
+          "gpu-0": {
+            "n": 32,
+            "min": 0,
+            "p50": 2.0,
+            "p95": 2.0,
+            "p99": 2.6900000000000013,
+            "max": 3
+          },
+          "gpu-1": {
+            "n": 32,
+            "min": 0,
+            "p50": 13.5,
+            "p95": 27.45,
+            "p99": 28.0,
+            "max": 28
+          }
+        },
+        "selected_queue_pressure_scalar_counts": {
+          "0": 32
+        },
+        "full_decision_rows_n": 0
+      },
+      "initial_backend_zero_state": [
+        {
+          "replica_id": "mock-1",
+          "gpu_id": "gpu-0",
+          "gpu_busy_ratio_last_second": 0,
+          "running": 0,
+          "waiting": 0,
+          "inflight": 0,
+          "cache_used_bytes": 0,
+          "completed": 0,
+          "cancelled": 0
+        },
+        {
+          "replica_id": "mock-2",
+          "gpu_id": "gpu-0",
+          "gpu_busy_ratio_last_second": 0,
+          "running": 0,
+          "waiting": 0,
+          "inflight": 0,
+          "cache_used_bytes": 0,
+          "completed": 0,
+          "cancelled": 0
+        },
+        {
+          "replica_id": "mock-3",
+          "gpu_id": "gpu-1",
+          "gpu_busy_ratio_last_second": 0,
+          "running": 0,
+          "waiting": 0,
+          "inflight": 0,
+          "cache_used_bytes": 0,
+          "completed": 0,
+          "cancelled": 0
+        },
+        {
+          "replica_id": "mock-4",
+          "gpu_id": "gpu-1",
+          "gpu_busy_ratio_last_second": 0,
+          "running": 0,
+          "waiting": 0,
+          "inflight": 0,
+          "cache_used_bytes": 0,
+          "completed": 0,
+          "cancelled": 0
+        }
+      ],
+      "first32_per_request": [
+        {
+          "sequence": 0,
+          "client_request_id": "int4-G-000000",
+          "actual_request_id": "req_1794626847631_7_618fd782",
+          "start_perf_ns": 363201733786500,
+          "ms_after_lastprime_end": 5.2289,
+          "native_TTFT_ms": 70.84,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 67.6298,
+          "queue_wall_ms": 0,
+          "prefill_wall_ms": 14.1338,
+          "output_work_units": 128,
+          "stage_log_line": 18,
+          "gateway_log_line": 30,
+          "route_strategy": "lowest_cost",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-3 (cost=0.1174, 策略=lowest_cost)",
+          "semantic_query_ms": 10,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.631636+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 0,
+            "gpu-1": 1
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 1,
+          "client_request_id": "int4-G-000001",
+          "actual_request_id": "req_1794626847631_6_f2034045",
+          "start_perf_ns": 363201734017400,
+          "ms_after_lastprime_end": 5.4598,
+          "native_TTFT_ms": 205.2211,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 185.466,
+          "queue_wall_ms": 16.5423,
+          "prefill_wall_ms": 38.5376,
+          "output_work_units": 128,
+          "stage_log_line": 24,
+          "gateway_log_line": 36,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-3 (cost=0.3371, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 202,
+          "gateway_dispatch_started_elapsed_ms": 11.411,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.642532+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 0,
+            "gpu-1": 6
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 3,
+              "reserved": 0,
+              "projected_inflight": 4
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 3,
+              "reserved": 0,
+              "projected_inflight": 4
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 2,
+          "client_request_id": "int4-G-000002",
+          "actual_request_id": "req_1794626847631_5_706696d2",
+          "start_perf_ns": 363201734219900,
+          "ms_after_lastprime_end": 5.6623,
+          "native_TTFT_ms": 84.2888,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 82.236,
+          "queue_wall_ms": 14.1338,
+          "prefill_wall_ms": 14.3836,
+          "output_work_units": 128,
+          "stage_log_line": 19,
+          "gateway_log_line": 31,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.1168, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 10,
+          "gateway_dispatch_started_elapsed_ms": 0.515,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.631636+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 0,
+            "gpu-1": 0
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 3,
+          "client_request_id": "int4-G-000003",
+          "actual_request_id": "req_1794626847631_8_e99671a4",
+          "start_perf_ns": 363201734770800,
+          "ms_after_lastprime_end": 6.2132,
+          "native_TTFT_ms": 155.0576,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 96.678,
+          "queue_wall_ms": 23.0357,
+          "prefill_wall_ms": 39.1124,
+          "output_work_units": 128,
+          "stage_log_line": 20,
+          "gateway_log_line": 32,
+          "route_strategy": "lowest_cost",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-3 (cost=0.1172, 策略=lowest_cost)",
+          "semantic_query_ms": 153,
+          "gateway_dispatch_started_elapsed_ms": 4.901,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6365379+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 0,
+            "gpu-1": 2
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 4,
+          "client_request_id": "int4-G-000004",
+          "actual_request_id": "req_1794626847636_9_3c5229bf",
+          "start_perf_ns": 363201734971000,
+          "ms_after_lastprime_end": 6.4134,
+          "native_TTFT_ms": 142.7133,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 107.6011,
+          "queue_wall_ms": 4.8168,
+          "prefill_wall_ms": 14.6062,
+          "output_work_units": 128,
+          "stage_log_line": 21,
+          "gateway_log_line": 33,
+          "route_strategy": "lowest_cost",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.2268, 策略=lowest_cost)",
+          "semantic_query_ms": 11,
+          "gateway_dispatch_started_elapsed_ms": 0.515,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6370535+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 0,
+            "gpu-1": 3
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 2,
+              "reserved": 0,
+              "projected_inflight": 3
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 5,
+          "client_request_id": "int4-G-000005",
+          "actual_request_id": "req_1794626847637_10_f5c0c5de",
+          "start_perf_ns": 363201735616100,
+          "ms_after_lastprime_end": 7.0585,
+          "native_TTFT_ms": 494.3669,
+          "reused": true,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "cancelled_or_incomplete",
+          "engine_first_content_ms": 146.1387,
+          "queue_wall_ms": 19.2004,
+          "prefill_wall_ms": 19.9237,
+          "output_work_units": 8,
+          "stage_log_line": 10,
+          "gateway_log_line": 22,
+          "route_strategy": null,
+          "selected_total_cost_text_NOT_full_scores": null,
+          "semantic_query_ms": 488,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6370535+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 0,
+            "gpu-1": 4
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 2,
+              "reserved": 0,
+              "projected_inflight": 3
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 2,
+              "reserved": 0,
+              "projected_inflight": 3
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 6,
+          "client_request_id": "int4-G-000006",
+          "actual_request_id": "req_1794626847640_11_a84c3ea4",
+          "start_perf_ns": 363201736000900,
+          "ms_after_lastprime_end": 7.4433,
+          "native_TTFT_ms": 176.1273,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 165.484,
+          "queue_wall_ms": 3.7517,
+          "prefill_wall_ms": 14.7584,
+          "output_work_units": 128,
+          "stage_log_line": 23,
+          "gateway_log_line": 35,
+          "route_strategy": "lowest_cost",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.2634, 策略=lowest_cost)",
+          "semantic_query_ms": 11,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6403678+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 0,
+            "gpu-1": 5
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 3,
+              "reserved": 0,
+              "projected_inflight": 4
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 2,
+              "reserved": 0,
+              "projected_inflight": 3
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 7,
+          "client_request_id": "int4-G-000007",
+          "actual_request_id": "req_1794626847642_12_a7ee7c99",
+          "start_perf_ns": 363201736330900,
+          "ms_after_lastprime_end": 7.7733,
+          "native_TTFT_ms": 448.3684,
+          "reused": true,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "cancelled_or_incomplete",
+          "engine_first_content_ms": 200.6184,
+          "queue_wall_ms": 2.1587,
+          "prefill_wall_ms": 20.4104,
+          "output_work_units": 5,
+          "stage_log_line": 9,
+          "gateway_log_line": 20,
+          "route_strategy": null,
+          "selected_total_cost_text_NOT_full_scores": null,
+          "semantic_query_ms": 436,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.642532+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 0,
+            "gpu-1": 7
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 4,
+              "reserved": 0,
+              "projected_inflight": 5
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 3,
+              "reserved": 0,
+              "projected_inflight": 4
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 8,
+          "client_request_id": "int4-G-000008",
+          "actual_request_id": "req_1794626847643_13_43df2b26",
+          "start_perf_ns": 363201736536400,
+          "ms_after_lastprime_end": 7.9788,
+          "native_TTFT_ms": 59.6847,
+          "reused": false,
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 48.0444,
+          "queue_wall_ms": 0,
+          "prefill_wall_ms": 14.4348,
+          "output_work_units": 128,
+          "stage_log_line": 15,
+          "gateway_log_line": 27,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-1 (cost=0.3375, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 11,
+          "gateway_dispatch_started_elapsed_ms": 0.518,
+          "guard_original": "bench-0-1",
+          "guard_chosen": "bench-0-1",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6436075+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 0,
+            "gpu-1": 8
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 4,
+              "reserved": 0,
+              "projected_inflight": 5
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 4,
+              "reserved": 0,
+              "projected_inflight": 5
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 9,
+          "client_request_id": "int4-G-000009",
+          "actual_request_id": "req_1794626847645_14_b13891b4",
+          "start_perf_ns": 363201736844700,
+          "ms_after_lastprime_end": 8.2871,
+          "native_TTFT_ms": 224.0666,
+          "reused": true,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "cancelled_or_incomplete",
+          "engine_first_content_ms": -1,
+          "queue_wall_ms": 12.1726,
+          "prefill_wall_ms": 21.575,
+          "output_work_units": 0,
+          "stage_log_line": 6,
+          "gateway_log_line": 18,
+          "route_strategy": null,
+          "selected_total_cost_text_NOT_full_scores": null,
+          "semantic_query_ms": 211,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.645261+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 1,
+            "gpu-1": 8
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 4,
+              "reserved": 0,
+              "projected_inflight": 5
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 4,
+              "reserved": 0,
+              "projected_inflight": 5
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 10,
+          "client_request_id": "int4-G-000010",
+          "actual_request_id": "req_1794626847647_15_0d5d1652",
+          "start_perf_ns": 363201737059500,
+          "ms_after_lastprime_end": 8.5019,
+          "native_TTFT_ms": 269.3188,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 252.9858,
+          "queue_wall_ms": 50.7621,
+          "prefill_wall_ms": 15.1524,
+          "output_work_units": 128,
+          "stage_log_line": 27,
+          "gateway_log_line": 39,
+          "route_strategy": "lowest_cost",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.2928, 策略=lowest_cost)",
+          "semantic_query_ms": 10,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6479774+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 1,
+            "gpu-1": 9
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 5,
+              "reserved": 0,
+              "projected_inflight": 6
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 4,
+              "reserved": 0,
+              "projected_inflight": 5
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 11,
+          "client_request_id": "int4-G-000011",
+          "actual_request_id": "req_1794626847648_16_e071611b",
+          "start_perf_ns": 363201737245300,
+          "ms_after_lastprime_end": 8.6877,
+          "native_TTFT_ms": 493.134,
+          "reused": true,
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "stage_status": "cancelled_or_incomplete",
+          "engine_first_content_ms": 57.2748,
+          "queue_wall_ms": 9.5422,
+          "prefill_wall_ms": 19.4414,
+          "output_work_units": 14,
+          "stage_log_line": 11,
+          "gateway_log_line": 23,
+          "route_strategy": null,
+          "selected_total_cost_text_NOT_full_scores": null,
+          "semantic_query_ms": 476,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-2",
+          "guard_chosen": "bench-0-2",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6484947+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 1,
+            "gpu-1": 10
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 0,
+              "reserved": 0,
+              "projected_inflight": 1
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 5,
+              "reserved": 0,
+              "projected_inflight": 6
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 5,
+              "reserved": 0,
+              "projected_inflight": 6
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 12,
+          "client_request_id": "int4-G-000012",
+          "actual_request_id": "req_1794626847651_17_e4779d39",
+          "start_perf_ns": 363201737591200,
+          "ms_after_lastprime_end": 9.0336,
+          "native_TTFT_ms": 284.2164,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 265.9841,
+          "queue_wall_ms": 8.9722,
+          "prefill_wall_ms": 17.1712,
+          "output_work_units": 128,
+          "stage_log_line": 28,
+          "gateway_log_line": 40,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-3 (cost=0.3374, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 11,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6510778+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 10
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 5,
+              "reserved": 0,
+              "projected_inflight": 6
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 5,
+              "reserved": 0,
+              "projected_inflight": 6
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 13,
+          "client_request_id": "int4-G-000013",
+          "actual_request_id": "req_1794626847651_18_0d3a536d",
+          "start_perf_ns": 363201737935800,
+          "ms_after_lastprime_end": 9.3782,
+          "native_TTFT_ms": 394.883,
+          "reused": true,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "cancelled_or_incomplete",
+          "engine_first_content_ms": 284.6873,
+          "queue_wall_ms": 45.4616,
+          "prefill_wall_ms": 40.0888,
+          "output_work_units": 3,
+          "stage_log_line": 7,
+          "gateway_log_line": 19,
+          "route_strategy": null,
+          "selected_total_cost_text_NOT_full_scores": null,
+          "semantic_query_ms": 376,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6516951+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 11
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 6,
+              "reserved": 0,
+              "projected_inflight": 7
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 5,
+              "reserved": 0,
+              "projected_inflight": 6
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 14,
+          "client_request_id": "int4-G-000014",
+          "actual_request_id": "req_1794626847651_19_f864ee93",
+          "start_perf_ns": 363201738194800,
+          "ms_after_lastprime_end": 9.6372,
+          "native_TTFT_ms": 326.5983,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 306.2022,
+          "queue_wall_ms": 6.3492,
+          "prefill_wall_ms": 15.6758,
+          "output_work_units": 128,
+          "stage_log_line": 29,
+          "gateway_log_line": 41,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-3 (cost=0.3374, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 11,
+          "gateway_dispatch_started_elapsed_ms": 0.552,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.652248+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 12
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 6,
+              "reserved": 0,
+              "projected_inflight": 7
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 6,
+              "reserved": 0,
+              "projected_inflight": 7
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 15,
+          "client_request_id": "int4-G-000015",
+          "actual_request_id": "req_1794626847654_20_6712ff0e",
+          "start_perf_ns": 363201738538700,
+          "ms_after_lastprime_end": 9.9811,
+          "native_TTFT_ms": 355.4554,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 329.7122,
+          "queue_wall_ms": 40.1777,
+          "prefill_wall_ms": 21.3262,
+          "output_work_units": 128,
+          "stage_log_line": 31,
+          "gateway_log_line": 43,
+          "route_strategy": "lowest_cost",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.3052, 策略=lowest_cost)",
+          "semantic_query_ms": 4,
+          "gateway_dispatch_started_elapsed_ms": 0.594,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6543181+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 13
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 7,
+              "reserved": 0,
+              "projected_inflight": 8
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 6,
+              "reserved": 0,
+              "projected_inflight": 7
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 16,
+          "client_request_id": "int4-G-000016",
+          "actual_request_id": "req_1794626847658_21_82e137b3",
+          "start_perf_ns": 363201738759900,
+          "ms_after_lastprime_end": 10.2023,
+          "native_TTFT_ms": 391.7761,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 363.0362,
+          "queue_wall_ms": 36.5113,
+          "prefill_wall_ms": 28.7939,
+          "output_work_units": 128,
+          "stage_log_line": 33,
+          "gateway_log_line": 45,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.3367, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 10,
+          "gateway_dispatch_started_elapsed_ms": 0.522,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6590819+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 14
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 7,
+              "reserved": 0,
+              "projected_inflight": 8
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 7,
+              "reserved": 0,
+              "projected_inflight": 8
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 17,
+          "client_request_id": "int4-G-000017",
+          "actual_request_id": "req_1794626847659_22_a0eb97d9",
+          "start_perf_ns": 363201739110100,
+          "ms_after_lastprime_end": 10.5525,
+          "native_TTFT_ms": 445.4571,
+          "reused": true,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "cancelled_or_incomplete",
+          "engine_first_content_ms": 342.1179,
+          "queue_wall_ms": 51.636,
+          "prefill_wall_ms": 21.5149,
+          "output_work_units": 2,
+          "stage_log_line": 8,
+          "gateway_log_line": 21,
+          "route_strategy": null,
+          "selected_total_cost_text_NOT_full_scores": null,
+          "semantic_query_ms": 420,
+          "gateway_dispatch_started_elapsed_ms": 0.52,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.659602+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 15
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 7,
+              "reserved": 0,
+              "projected_inflight": 8
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 8,
+              "reserved": 0,
+              "projected_inflight": 9
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 18,
+          "client_request_id": "int4-G-000018",
+          "actual_request_id": "req_1794626847662_23_db211a13",
+          "start_perf_ns": 363201739433500,
+          "ms_after_lastprime_end": 10.8759,
+          "native_TTFT_ms": 418.102,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 386.7266,
+          "queue_wall_ms": 47.9139,
+          "prefill_wall_ms": 15.5536,
+          "output_work_units": 128,
+          "stage_log_line": 34,
+          "gateway_log_line": 46,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-3 (cost=0.3374, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 11,
+          "gateway_dispatch_started_elapsed_ms": 0.518,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6632684+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 16
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 8,
+              "reserved": 0,
+              "projected_inflight": 9
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 8,
+              "reserved": 0,
+              "projected_inflight": 9
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 19,
+          "client_request_id": "int4-G-000019",
+          "actual_request_id": "req_1794626847663_24_222a6d2e",
+          "start_perf_ns": 363201739713800,
+          "ms_after_lastprime_end": 11.1562,
+          "native_TTFT_ms": 457.5456,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 427.3547,
+          "queue_wall_ms": 33.9244,
+          "prefill_wall_ms": 21.4368,
+          "output_work_units": 128,
+          "stage_log_line": 35,
+          "gateway_log_line": 47,
+          "route_strategy": "lowest_cost",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.3122, 策略=lowest_cost)",
+          "semantic_query_ms": 2,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6632684+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 17
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 9,
+              "reserved": 0,
+              "projected_inflight": 10
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 8,
+              "reserved": 0,
+              "projected_inflight": 9
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 20,
+          "client_request_id": "int4-G-000020",
+          "actual_request_id": "req_1794626847665_25_07c2aa8b",
+          "start_perf_ns": 363201739952900,
+          "ms_after_lastprime_end": 11.3953,
+          "native_TTFT_ms": 481.5763,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 435.3252,
+          "queue_wall_ms": 40.5656,
+          "prefill_wall_ms": 26.894,
+          "output_work_units": 128,
+          "stage_log_line": 37,
+          "gateway_log_line": 49,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-3 (cost=0.3374, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 11,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6658553+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 18
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 9,
+              "reserved": 0,
+              "projected_inflight": 10
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 9,
+              "reserved": 0,
+              "projected_inflight": 10
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 21,
+          "client_request_id": "int4-G-000021",
+          "actual_request_id": "req_1794626847665_26_1b01d513",
+          "start_perf_ns": 363201740326900,
+          "ms_after_lastprime_end": 11.7693,
+          "native_TTFT_ms": 489.1083,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 451.4352,
+          "queue_wall_ms": 25.9594,
+          "prefill_wall_ms": 40.0114,
+          "output_work_units": 128,
+          "stage_log_line": 38,
+          "gateway_log_line": 50,
+          "route_strategy": "lowest_cost",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.3144, 策略=lowest_cost)",
+          "semantic_query_ms": 4,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6658553+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 19
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 10,
+              "reserved": 0,
+              "projected_inflight": 11
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 9,
+              "reserved": 0,
+              "projected_inflight": 10
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 22,
+          "client_request_id": "int4-G-000022",
+          "actual_request_id": "req_1794626847670_27_7c2adabb",
+          "start_perf_ns": 363201740524200,
+          "ms_after_lastprime_end": 11.9666,
+          "native_TTFT_ms": 512.8506,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 474.6902,
+          "queue_wall_ms": 39.9919,
+          "prefill_wall_ms": 15.9355,
+          "output_work_units": 128,
+          "stage_log_line": 40,
+          "gateway_log_line": 52,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-3 (cost=0.3374, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 11,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6705957+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 20
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 10,
+              "reserved": 0,
+              "projected_inflight": 11
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 10,
+              "reserved": 0,
+              "projected_inflight": 11
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 23,
+          "client_request_id": "int4-G-000023",
+          "actual_request_id": "req_1794626847670_28_592cab7d",
+          "start_perf_ns": 363201740748200,
+          "ms_after_lastprime_end": 12.1906,
+          "native_TTFT_ms": 664.7635,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 616.1115,
+          "queue_wall_ms": 29.5609,
+          "prefill_wall_ms": 42.5529,
+          "output_work_units": 128,
+          "stage_log_line": 48,
+          "gateway_log_line": 60,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-3 (cost=0.3372, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 3,
+          "gateway_dispatch_started_elapsed_ms": 11.111,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6817068+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 26
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 13,
+              "reserved": 0,
+              "projected_inflight": 14
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 13,
+              "reserved": 0,
+              "projected_inflight": 14
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 24,
+          "client_request_id": "int4-G-000024",
+          "actual_request_id": "req_1794626847673_29_b1bf6701",
+          "start_perf_ns": 363201741095300,
+          "ms_after_lastprime_end": 12.5377,
+          "native_TTFT_ms": 538.6032,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 491.0445,
+          "queue_wall_ms": 24.3452,
+          "prefill_wall_ms": 16.11,
+          "output_work_units": 128,
+          "stage_log_line": 41,
+          "gateway_log_line": 53,
+          "route_strategy": "lowest_cost",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.3167, 策略=lowest_cost)",
+          "semantic_query_ms": 11,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6738203+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 21
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 11,
+              "reserved": 0,
+              "projected_inflight": 12
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 10,
+              "reserved": 0,
+              "projected_inflight": 11
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 25,
+          "client_request_id": "int4-G-000025",
+          "actual_request_id": "req_1794626847674_30_c261ae41",
+          "start_perf_ns": 363201741505100,
+          "ms_after_lastprime_end": 12.9475,
+          "native_TTFT_ms": 572.9325,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 532.0418,
+          "queue_wall_ms": 22.2847,
+          "prefill_wall_ms": 17.3948,
+          "output_work_units": 128,
+          "stage_log_line": 44,
+          "gateway_log_line": 56,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.3367, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 2,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6749127+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 22
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 11,
+              "reserved": 0,
+              "projected_inflight": 12
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 11,
+              "reserved": 0,
+              "projected_inflight": 12
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 26,
+          "client_request_id": "int4-G-000026",
+          "actual_request_id": "req_1794626847676_32_42156ce0",
+          "start_perf_ns": 363201741858300,
+          "ms_after_lastprime_end": 13.3007,
+          "native_TTFT_ms": 645.8042,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 602.9993,
+          "queue_wall_ms": 19.1954,
+          "prefill_wall_ms": 25.4185,
+          "output_work_units": 128,
+          "stage_log_line": 47,
+          "gateway_log_line": 59,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.3367, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 10,
+          "gateway_dispatch_started_elapsed_ms": 0.513,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.677495+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 24
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 12,
+              "reserved": 0,
+              "projected_inflight": 13
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 12,
+              "reserved": 0,
+              "projected_inflight": 13
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 27,
+          "client_request_id": "int4-G-000027",
+          "actual_request_id": "req_1794626847676_31_afac22fa",
+          "start_perf_ns": 363201742185600,
+          "ms_after_lastprime_end": 13.628,
+          "native_TTFT_ms": 546.1922,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 503.534,
+          "queue_wall_ms": 33.8016,
+          "prefill_wall_ms": 23.8287,
+          "output_work_units": 128,
+          "stage_log_line": 43,
+          "gateway_log_line": 55,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-3 (cost=0.3190, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 2,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6769814+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 23
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 11,
+              "reserved": 0,
+              "projected_inflight": 12
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 12,
+              "reserved": 0,
+              "projected_inflight": 13
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 28,
+          "client_request_id": "int4-G-000028",
+          "actual_request_id": "req_1794626847679_33_90cc4f02",
+          "start_perf_ns": 363201742673700,
+          "ms_after_lastprime_end": 14.1161,
+          "native_TTFT_ms": 613.4502,
+          "reused": false,
+          "replica": "mock-3",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 569.3395,
+          "queue_wall_ms": 31.6357,
+          "prefill_wall_ms": 17.6393,
+          "output_work_units": 128,
+          "stage_log_line": 45,
+          "gateway_log_line": 57,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-3 (cost=0.3205, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 11,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-3",
+          "guard_chosen": "bench-0-3",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6795533+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 25
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 12,
+              "reserved": 0,
+              "projected_inflight": 13
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 13,
+              "reserved": 0,
+              "projected_inflight": 14
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 29,
+          "client_request_id": "int4-G-000029",
+          "actual_request_id": "req_1794626847682_34_99f42c61",
+          "start_perf_ns": 363201742932900,
+          "ms_after_lastprime_end": 14.3753,
+          "native_TTFT_ms": 685.7588,
+          "reused": false,
+          "replica": "mock-4",
+          "gpu": "gpu-1",
+          "stage_status": "completed",
+          "engine_first_content_ms": 639.8331,
+          "queue_wall_ms": 14.9547,
+          "prefill_wall_ms": 31.4939,
+          "output_work_units": 128,
+          "stage_log_line": 50,
+          "gateway_log_line": 62,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-4 (cost=0.3209, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 2,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-4",
+          "guard_chosen": "bench-0-4",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.6827502+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 27
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 14,
+              "reserved": 0,
+              "projected_inflight": 15
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 13,
+              "reserved": 0,
+              "projected_inflight": 14
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 30,
+          "client_request_id": "int4-G-000030",
+          "actual_request_id": "req_1794626847684_36_7082f700",
+          "start_perf_ns": 363201743310900,
+          "ms_after_lastprime_end": 14.7533,
+          "native_TTFT_ms": 115.7487,
+          "reused": false,
+          "replica": "mock-1",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 62.0419,
+          "queue_wall_ms": 18.7478,
+          "prefill_wall_ms": 14.4589,
+          "output_work_units": 128,
+          "stage_log_line": 17,
+          "gateway_log_line": 29,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-1 (cost=0.3532, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 11,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-1",
+          "guard_chosen": "bench-0-1",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.684825+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 3,
+            "gpu-1": 28
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 2,
+              "reserved": 0,
+              "projected_inflight": 3
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 14,
+              "reserved": 0,
+              "projected_inflight": 15
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 14,
+              "reserved": 0,
+              "projected_inflight": 15
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        },
+        {
+          "sequence": 31,
+          "client_request_id": "int4-G-000031",
+          "actual_request_id": "req_1794626847684_35_8113924f",
+          "start_perf_ns": 363201743627300,
+          "ms_after_lastprime_end": 15.0697,
+          "native_TTFT_ms": 95.4576,
+          "reused": false,
+          "replica": "mock-2",
+          "gpu": "gpu-0",
+          "stage_status": "completed",
+          "engine_first_content_ms": 46.7613,
+          "queue_wall_ms": 4.1144,
+          "prefill_wall_ms": 14.123,
+          "output_work_units": 128,
+          "stage_log_line": 16,
+          "gateway_log_line": 28,
+          "route_strategy": "tie_break_weighted_random",
+          "selected_total_cost_text_NOT_full_scores": "选中 bench-0-2 (cost=0.3531, 策略=tie_break_weighted_random)",
+          "semantic_query_ms": 2,
+          "gateway_dispatch_started_elapsed_ms": 0,
+          "guard_original": "bench-0-2",
+          "guard_chosen": "bench-0-2",
+          "guard_reason": "fit_or_calibration_preserve_S1",
+          "guard_redirected": false,
+          "guard_snapshot_at": "2026-11-14T11:27:27.684825+08:00",
+          "guard_local_gpu_inflight_sum": {
+            "gpu-0": 2,
+            "gpu-1": 28
+          },
+          "guard_nodes": [
+            {
+              "logical_id": "bench-0-1",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-2",
+              "gpu": "gpu-0",
+              "raw_inflight": 1,
+              "reserved": 0,
+              "projected_inflight": 2
+            },
+            {
+              "logical_id": "bench-0-3",
+              "gpu": "gpu-1",
+              "raw_inflight": 14,
+              "reserved": 0,
+              "projected_inflight": 15
+            },
+            {
+              "logical_id": "bench-0-4",
+              "gpu": "gpu-1",
+              "raw_inflight": 14,
+              "reserved": 0,
+              "projected_inflight": 15
+            }
+          ],
+          "selected_queue_pressure_scalar": 0,
+          "queue_scalar_limit": "selected scalar no captured backendvalid/sampletimestamp; not proofinstantM5queue",
+          "has_full_decision_fields": false
+        }
+      ],
+      "evidence": {
+        "prime_raw": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\raw\\primes.json",
+        "nonprime_raw": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\raw\\requests.jsonl",
+        "audit": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\requests-audited.json",
+        "stages": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\stages.json",
+        "input_SHA": {
+          "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\raw\\primes.json": "6d2bda364e398a4e4b1ede0605ff0083f70729fbe613d666fa4f6c8f21421dbf",
+          "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\raw\\requests.jsonl": "4c8ea84c323d2492fcb78651a55eaae017525093cf1174eb3092d4a5dd2eb1fa"
+        }
+      }
+    }
+  },
+  "worst7": [
+    {
+      "sequence": 29,
+      "nativeTTFT_ms": 685.7588,
+      "engine_firstcontent_ms": 639.8331,
+      "gpu": "gpu-1",
+      "replica": "mock-4",
+      "semantic_query_ms": 2,
+      "route_strategy": "tie_break_weighted_random",
+      "gateway_log_line": 62
+    },
+    {
+      "sequence": 23,
+      "nativeTTFT_ms": 664.7635,
+      "engine_firstcontent_ms": 616.1115,
+      "gpu": "gpu-1",
+      "replica": "mock-3",
+      "semantic_query_ms": 3,
+      "route_strategy": "tie_break_weighted_random",
+      "gateway_log_line": 60
+    },
+    {
+      "sequence": 26,
+      "nativeTTFT_ms": 645.8042,
+      "engine_firstcontent_ms": 602.9993,
+      "gpu": "gpu-1",
+      "replica": "mock-4",
+      "semantic_query_ms": 10,
+      "route_strategy": "tie_break_weighted_random",
+      "gateway_log_line": 59
+    },
+    {
+      "sequence": 28,
+      "nativeTTFT_ms": 613.4502,
+      "engine_firstcontent_ms": 569.3395,
+      "gpu": "gpu-1",
+      "replica": "mock-3",
+      "semantic_query_ms": 11,
+      "route_strategy": "tie_break_weighted_random",
+      "gateway_log_line": 57
+    },
+    {
+      "sequence": 25,
+      "nativeTTFT_ms": 572.9325,
+      "engine_firstcontent_ms": 532.0418,
+      "gpu": "gpu-1",
+      "replica": "mock-4",
+      "semantic_query_ms": 2,
+      "route_strategy": "tie_break_weighted_random",
+      "gateway_log_line": 56
+    },
+    {
+      "sequence": 27,
+      "nativeTTFT_ms": 546.1922,
+      "engine_firstcontent_ms": 503.534,
+      "gpu": "gpu-1",
+      "replica": "mock-3",
+      "semantic_query_ms": 2,
+      "route_strategy": "tie_break_weighted_random",
+      "gateway_log_line": 55
+    },
+    {
+      "sequence": 24,
+      "nativeTTFT_ms": 538.6032,
+      "engine_firstcontent_ms": 491.0445,
+      "gpu": "gpu-1",
+      "replica": "mock-4",
+      "semantic_query_ms": 11,
+      "route_strategy": "lowest_cost",
+      "gateway_log_line": 53
+    }
+  ],
+  "M5_existing_snapshot": [
+    {
+      "logical_id": "bench-0-1",
+      "signals": {
+        "backend_decode_queue_depth_valid": true,
+        "backend_kv_cache_usage": 0.075670515,
+        "backend_kv_cache_usage_valid": true,
+        "backend_running": 7,
+        "backend_running_valid": true,
+        "baseline_age_ms": 51,
+        "baseline_age_source": "live",
+        "gpu_perc": 0.9994959,
+        "gpu_valid": true,
+        "instant_sample_count": 866,
+        "long_request_samples": 108,
+        "metrics_confidence": 1,
+        "metrics_confidence_provenance": "m4_metrics_confidence",
+        "metrics_confidence_source": "live",
+        "metrics_scrape_age_ms": 1148,
+        "metrics_scrape_success": true,
+        "metrics_scraped_at_unix_ms": 1794626908447,
+        "queue_depth_valid": true,
+        "sample_count": 0,
+        "samples": 108,
+        "signal_age_ms": 51,
+        "updated_ts_ms": 1794626909543
+      },
+      "current_real_inflight": 0,
+      "snapshot_scope": "post-workload /debug/instances only; not first32 decision-time observation",
+      "queue_depth_value": "UNKNOWN_NOT_EXPOSED_IN_THIS_DUMP"
+    },
+    {
+      "logical_id": "bench-0-2",
+      "signals": {
+        "backend_decode_queue_depth_valid": true,
+        "backend_kv_cache_usage": 0.075975691,
+        "backend_kv_cache_usage_valid": true,
+        "backend_running": 7,
+        "backend_running_valid": true,
+        "baseline_age_ms": 95,
+        "baseline_age_source": "live",
+        "gpu_perc": 0.9994959,
+        "gpu_valid": true,
+        "instant_sample_count": 848,
+        "long_request_samples": 106,
+        "metrics_confidence": 1,
+        "metrics_confidence_provenance": "m4_metrics_confidence",
+        "metrics_confidence_source": "live",
+        "metrics_scrape_age_ms": 1148,
+        "metrics_scrape_success": true,
+        "metrics_scraped_at_unix_ms": 1794626908447,
+        "queue_depth_valid": true,
+        "sample_count": 0,
+        "samples": 106,
+        "signal_age_ms": 95,
+        "updated_ts_ms": 1794626909500
+      },
+      "current_real_inflight": 0,
+      "snapshot_scope": "post-workload /debug/instances only; not first32 decision-time observation",
+      "queue_depth_value": "UNKNOWN_NOT_EXPOSED_IN_THIS_DUMP"
+    },
+    {
+      "logical_id": "bench-0-3",
+      "signals": {
+        "backend_decode_queue_depth_valid": true,
+        "backend_kv_cache_usage": 0.075831822,
+        "backend_kv_cache_usage_valid": true,
+        "backend_running": 7,
+        "backend_running_valid": true,
+        "baseline_age_ms": 90,
+        "baseline_age_source": "live",
+        "gpu_perc": 1,
+        "gpu_valid": true,
+        "instant_sample_count": 962,
+        "long_request_samples": 119,
+        "metrics_confidence": 1,
+        "metrics_confidence_provenance": "m4_metrics_confidence",
+        "metrics_confidence_source": "live",
+        "metrics_scrape_age_ms": 1148,
+        "metrics_scrape_success": true,
+        "metrics_scraped_at_unix_ms": 1794626908447,
+        "queue_depth_valid": true,
+        "sample_count": 0,
+        "samples": 119,
+        "signal_age_ms": 90,
+        "updated_ts_ms": 1794626909505
+      },
+      "current_real_inflight": 0,
+      "snapshot_scope": "post-workload /debug/instances only; not first32 decision-time observation",
+      "queue_depth_value": "UNKNOWN_NOT_EXPOSED_IN_THIS_DUMP"
+    },
+    {
+      "logical_id": "bench-0-4",
+      "signals": {
+        "backend_decode_queue_depth_valid": true,
+        "backend_kv_cache_usage": 0.086752755,
+        "backend_kv_cache_usage_valid": true,
+        "backend_running": 8,
+        "backend_running_valid": true,
+        "baseline_age_ms": 219,
+        "baseline_age_source": "live",
+        "gpu_perc": 1,
+        "gpu_valid": true,
+        "instant_sample_count": 962,
+        "long_request_samples": 119,
+        "metrics_confidence": 1,
+        "metrics_confidence_provenance": "m4_metrics_confidence",
+        "metrics_confidence_source": "live",
+        "metrics_scrape_age_ms": 1148,
+        "metrics_scrape_success": true,
+        "metrics_scraped_at_unix_ms": 1794626908447,
+        "queue_depth_valid": true,
+        "sample_count": 0,
+        "samples": 119,
+        "signal_age_ms": 219,
+        "updated_ts_ms": 1794626909375
+      },
+      "current_real_inflight": 0,
+      "snapshot_scope": "post-workload /debug/instances only; not first32 decision-time observation",
+      "queue_depth_value": "UNKNOWN_NOT_EXPOSED_IN_THIS_DUMP"
+    },
+    {
+      "logical_id": "bench-1-1",
+      "signals": {
+        "backend_decode_queue_depth_valid": true,
+        "backend_kv_cache_usage": 0.075670515,
+        "backend_kv_cache_usage_valid": true,
+        "backend_running": 7,
+        "backend_running_valid": true,
+        "baseline_age_ms": null,
+        "gpu_perc": 0.9994959,
+        "gpu_valid": true,
+        "instant_sample_count": 0,
+        "long_request_samples": 0,
+        "metrics_confidence": 1,
+        "metrics_confidence_provenance": "m4_metrics_confidence",
+        "metrics_confidence_source": "live",
+        "metrics_scrape_age_ms": 1148,
+        "metrics_scrape_success": true,
+        "metrics_scraped_at_unix_ms": 1794626908447,
+        "queue_depth_valid": true,
+        "sample_count": 0,
+        "samples": 0,
+        "signal_age_ms": 1148,
+        "updated_ts_ms": 1794626908447
+      },
+      "current_real_inflight": 0,
+      "snapshot_scope": "post-workload /debug/instances only; not first32 decision-time observation",
+      "queue_depth_value": "UNKNOWN_NOT_EXPOSED_IN_THIS_DUMP"
+    },
+    {
+      "logical_id": "bench-1-2",
+      "signals": {
+        "backend_decode_queue_depth_valid": true,
+        "backend_kv_cache_usage": 0.075975691,
+        "backend_kv_cache_usage_valid": true,
+        "backend_running": 7,
+        "backend_running_valid": true,
+        "baseline_age_ms": null,
+        "gpu_perc": 0.9994959,
+        "gpu_valid": true,
+        "instant_sample_count": 0,
+        "long_request_samples": 0,
+        "metrics_confidence": 1,
+        "metrics_confidence_provenance": "m4_metrics_confidence",
+        "metrics_confidence_source": "live",
+        "metrics_scrape_age_ms": 1148,
+        "metrics_scrape_success": true,
+        "metrics_scraped_at_unix_ms": 1794626908447,
+        "queue_depth_valid": true,
+        "sample_count": 0,
+        "samples": 0,
+        "signal_age_ms": 1148,
+        "updated_ts_ms": 1794626908447
+      },
+      "current_real_inflight": 0,
+      "snapshot_scope": "post-workload /debug/instances only; not first32 decision-time observation",
+      "queue_depth_value": "UNKNOWN_NOT_EXPOSED_IN_THIS_DUMP"
+    },
+    {
+      "logical_id": "bench-1-3",
+      "signals": {
+        "backend_decode_queue_depth_valid": true,
+        "backend_kv_cache_usage": 0.075831822,
+        "backend_kv_cache_usage_valid": true,
+        "backend_running": 7,
+        "backend_running_valid": true,
+        "baseline_age_ms": null,
+        "gpu_perc": 1,
+        "gpu_valid": true,
+        "instant_sample_count": 0,
+        "long_request_samples": 0,
+        "metrics_confidence": 1,
+        "metrics_confidence_provenance": "m4_metrics_confidence",
+        "metrics_confidence_source": "live",
+        "metrics_scrape_age_ms": 1148,
+        "metrics_scrape_success": true,
+        "metrics_scraped_at_unix_ms": 1794626908447,
+        "queue_depth_valid": true,
+        "sample_count": 0,
+        "samples": 0,
+        "signal_age_ms": 1148,
+        "updated_ts_ms": 1794626908447
+      },
+      "current_real_inflight": 0,
+      "snapshot_scope": "post-workload /debug/instances only; not first32 decision-time observation",
+      "queue_depth_value": "UNKNOWN_NOT_EXPOSED_IN_THIS_DUMP"
+    },
+    {
+      "logical_id": "bench-1-4",
+      "signals": {
+        "backend_decode_queue_depth_valid": true,
+        "backend_kv_cache_usage": 0.086752755,
+        "backend_kv_cache_usage_valid": true,
+        "backend_running": 8,
+        "backend_running_valid": true,
+        "baseline_age_ms": null,
+        "gpu_perc": 1,
+        "gpu_valid": true,
+        "instant_sample_count": 0,
+        "long_request_samples": 0,
+        "metrics_confidence": 1,
+        "metrics_confidence_provenance": "m4_metrics_confidence",
+        "metrics_confidence_source": "live",
+        "metrics_scrape_age_ms": 1148,
+        "metrics_scrape_success": true,
+        "metrics_scraped_at_unix_ms": 1794626908447,
+        "queue_depth_valid": true,
+        "sample_count": 0,
+        "samples": 0,
+        "signal_age_ms": 1148,
+        "updated_ts_ms": 1794626908447
+      },
+      "current_real_inflight": 0,
+      "snapshot_scope": "post-workload /debug/instances only; not first32 decision-time observation",
+      "queue_depth_value": "UNKNOWN_NOT_EXPOSED_IN_THIS_DUMP"
+    }
+  ],
+  "M5_limit": "No periodic preprime/postprime/preburst M5 debug/collector sample trace in supplied artifacts. Full route_decision_evidence absent on first32. Cannot recover decision-time gpu_usage/sourceSampleAt/queueValid/age from post-workload dump. decode_load_exposure waiting histogram is lifetime sampling, not a substitute for at-Pick queue.",
+  "causal_findings": {
+    "proved": [
+      "ActualDo28:4 skew exists including6HITcancels(5GPU1/1GPU0); nativeworst7 allGPU1mock3/4 first32; engine scheduler event firstcontent itself late so direct shared-resource scheduling delay is real within estimated simulator.",
+      "Fourprime distribution/ordering and shortperf gaps tabulated; all requestcounts includeexactlytheirintendeddenominator.",
+      "Guard logicalGPU occupancy catches accumulatedlocalwork; guard didnotredirect; fullscorecomponents absent.",
+      "GPUbusy metric is last1second history, not currentqueue/capacity; bothsiblings repeatoneGPUbusy,source timestamp age required."
+    ],
+    "plausible_not_proved": [
+      "Prime order plus 1-second busy window and asynchronouscollector scrape may leave differenthistoricalGPU readings and directchoices; exact sampledvalues notcaptured.",
+      "route_strategy=tie means somecandidatepoollottery,not proofallGPUsscores equal or GPU1 choice causedonlyrandomness.",
+      "TwoGPU serializedresourcearbitration can amplify28:4burst within simulator; no per-iterationtrace proves exact wait attribution for eachrequest."
+    ],
+    "invalid_inferences": [
+      "Never infer fullscoringmechanism from selected totalcosttext.",
+      "Do not subtract engine scheduler clock interval from client/gateway interval and callcachecost; starts and eventstopoints differ.",
+      "Final idle backendstatus or M5postrun snapshot doesnotprove GPU0capacity atburst.",
+      "No claimrealA100measuredperformance; allresourcecellsestimated."
+    ]
+  },
+  "existing_logON10s_can_add": {
+    "yes": [
+      "sameactualPickALLcandidatecost+predivisionContribution vectors",
+      "decisionInputs gpu_usage/backend_running/queue_depth/effective_inflight/concurrency_scale/ewma_ttft_ms withvalid/sourceSampleAt/fallback; computeageagainstdecision timestamp with clockprecision caveat",
+      "fixedknownmediumweights+Sum tocheckGPUterm vs TTFT/concurrency and derivecandidate tiedpool underfrozenpredictionguardOFF",
+      "guard-before/after/finalDo+terminal joins peractualrequest includingreplaycancel"
+    ],
+    "no": [
+      "No archived pastM5values for currentfinishedrun",
+      "No simulator periterationarbitration/acceptedarrival precise timeline or realGPUcapacity",
+      "No currentper-GPUqueuefield bydefault; aggregate localcounts/physicalmapping separately",
+      "No normalizedTTFT directserialization guarantee; derive from loggedusedRawTTFT andsealednormalize wherepresent"
+    ],
+    "scope": "One boundedobservational intake only ascoordinator permits; observerONtimings notcomparedasoptimizationperformance toOFF."
+  },
+  "single_minimal_falsifiable_factor": {
+    "factor": "post-prime idle-settle protocol (not policy/efficiency/timing cell change)",
+    "proposed_test_only": "After identicalfourprimes, waituntilallreplicasrunning/waiting/inflight0 AND same2GPUs eachhavetwoconsecutiveM5scrapes withvalidqueue0 andlast1sbusy==0 onbothGPUs (exactidle observation,not latencytuning),recordsource timestamps; applysamecriteriontoD/G,thenunchangedC32first32burst. Runtimecontroller owns gate; fixedupperwait/timeout recordedbeforeanyrun.",
+    "hypothesis": "Ifasymmetricprimehistoricalbusy/agedscrape drivesinitial28:4,beginningwithrecordedfreshidleprovenance shouldremoveorsubstantiallyreduceGPU1skew; ifsamecosttermsprovenneutralbutskewpersists,thismechanismisfalsifiedandtie/arbitermustbeexamined.",
+    "why_single_factor": "Onlyboundaryinitializationobservationstatechanges; all4excludedprime payloads andworkload,cache,profile,binary,weights,strategy stayfrozen. Do not addextra primerequests toforceGPUbalance or changefactor duringrun.",
+    "required_before_choice": "10slogONstaticcoverage alreadyreviewed; actualobservedcandidatefields mustverifywhichGPUs wereeligibleandtied. Thisisproposalonly,noaddedruntimeauthorization.",
+    "measurement": "first32ALLDoGPUcounts,visibleorigins,HITcancels,decision-timebusycontribution/age,guardlocalinflight,enginefirstcontentdistribution. Not standalonepromotionorformalperformanceclaim."
+  },
+  "validation": {
+    "ran": "Pythonofflinecurrent-runprime/raw/audit/stage/logjoins andsource-provenanceinspection only",
+    "newGo_HTTP_services_load": "NOT_RUN",
+    "product_config_profile_changes": 0
+  },
+  "prime_identity_note": "raw/primes.json rows carry prime:false despite prime request IDs; identify excluded4 from dedicatedprimefile and -prime-IDs,never booleanalone.",
+  "M5_final_snapshot_caveat": "At post-workload dump, first4primarylogicalnodes gpu_perc about.9995/1 and metrics_scrape_age_ms1148,while local currentinflight0. This illustrates history/collectionlag but doesnotprove samevalueattheinitialburst. Missingqueuevalue mustremainUNKNOWN despitevalidbit."
+}

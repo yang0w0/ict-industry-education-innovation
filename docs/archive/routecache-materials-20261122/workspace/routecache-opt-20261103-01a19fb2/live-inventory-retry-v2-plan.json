@@ -1,0 +1,52 @@
+{
+  "schema": "live_inventory_retry_v2_plan",
+  "created_at_utc": "2026-11-03T13:06:41.354226+00:00",
+  "status": "frozen_owner_tests_pass_pending_independent_review",
+  "files_sha256": {
+    "live_inventory_retry_v2.py": "22658666d8c2c64168ec6edcf7fc3c4f7851e2bea2c63c7cd1e8a584828a4b1a",
+    "test_live_inventory_retry_v2.py": "a9bbe7799063d5366e9d9421867712c5d528cde330b6a517d8dec89246d34a0c",
+    "live_inventory_retry.py": "04cc808abb3b3b2fe2efa86a2dcb4c32a8f5655eb3658e65db3236a76fd9f834",
+    "test_live_inventory_retry.py": "ea5ec81fca3a0acb1101c0adfd98fad4f7f9b8ddc03b9d977827f83bfd09d8e4",
+    "live-inventory-retry-plan.json": "11709ac44dcd62d1c0213bf4ae4d9cb94c1c34a16ccfa00647b2bee5f43cf931",
+    "storage_inventory.py": "29f28ddbf9b9d7a0503acdd904aa90ca55e481f468f1d9323489139dbec68105",
+    "admission.py": "2fbc7704f420bd16a9ce904c01c589254d912d0f0cfacdb8cf64a9d596ff12c1",
+    "bench.py": "6d5b550fe7a2cf1050f899797a36c38c1515112bfd9b4498adf6e8402717d8d7",
+    "acquire_timeout_diagnostic_v3.py": "999bfb915469ab4e9af16e13a81f812cf435943a55759b43e763054cec1b74d8",
+    "acquire_timeout_diagnostic_runner_v3.py": "6f2aa244935e9b12ced3c59e047c1a78f78ba7b01f3c584513685cda253eb198"
+  },
+  "changes": [
+    "New default-deny wrapper only; old rejected wrapper, tests, plan, frozen collector, controller and native AIPerf unchanged.",
+    "Caller explicitly authorizes only currently active single Qdrant storage root; current owner/process closure is caller responsibility.",
+    "Only witnessed regular file at collections/<id>/<decimal shard>/wal/.atomicwrite<nonempty suffix>, still absent with all same plain directory identities, may retry. Unknown file type and new post-witness creations fail closed.",
+    "set_allowed_retry_roots durably records policy change without resetting poll/high-water/history.",
+    "Three attempts,45 seconds checked around synchronous OS calls; no preemptive OS-call timeout. History maximum8MiB; failures never dropped to return success.",
+    "Every original failed scan is flushed/fsync before another attempt; complete fresh inventory is mandatory; partial/prior-complete high water survives all polls and role switches.",
+    "Caller must refresh actual elapsed/RAM/disk after collect and apply all original resource gates; no integration or pressure authorized by this plan."
+  ],
+  "limitations": [
+    "A temp file created after pre-scan witness collection remains unknown and causes a protective stop if it disappears during inventory.",
+    "Completed scans remain non-atomic; high-water is conservative and not an occupancy integral.",
+    "If history cannot be durably written, collection raises and must stop; no claim original error was persisted."
+  ],
+  "validation": {
+    "python": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\python.exe",
+    "command": "python -B test_live_inventory_retry_v2.py -v",
+    "test_count": 14,
+    "errors": 0,
+    "failures": 0,
+    "duration_seconds": 0.345,
+    "fixtures_root": "workspace/routecache-opt-20261103-01a19fb2\\live-inventory-v2-owned-fixtures",
+    "fixture_cleanup": "Each resolved absolute target must be strict descendant of owned fixture root before recursive removal. Root retained empty.",
+    "real_windows_file_disappearance": true,
+    "ordinary_evidence_and_closed_tree_rejection": true,
+    "whole_wal_directory_rejection": true,
+    "services_or_aiperf": false
+  },
+  "unchanged_budget": {
+    "charged_seconds": 32012,
+    "formal_hold": 14640,
+    "formal_completed_pairs": 0,
+    "refund": false,
+    "old_003_pair_invalid": true
+  }
+}

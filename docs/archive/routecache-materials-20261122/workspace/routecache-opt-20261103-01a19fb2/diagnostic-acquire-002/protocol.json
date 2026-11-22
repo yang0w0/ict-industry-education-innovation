@@ -1,0 +1,510 @@
+{
+  "schema": "native_acquire_timeout_diagnostic_v2",
+  "scope": "nonscore_acquire_timeout_diagnostic",
+  "at_utc": "2026-11-03T11:46:35.895220+00:00",
+  "requests_per_arm": 8192,
+  "capacity": 1024,
+  "concurrency": 1024,
+  "workers": 16,
+  "roles": {
+    "control-2ms": 2,
+    "treatment-8ms": 8
+  },
+  "sequence": [
+    "control-2ms",
+    "treatment-8ms"
+  ],
+  "both_transports": "l3_gateway",
+  "role_stack_names": {
+    "control-2ms": "native-stack-control2",
+    "treatment-8ms": "native-stack-treatment8"
+  },
+  "dependency_initial_state": "Each role gets a new sequential NativeStack: fresh embedding/reranker/Qdrant processes and data dirs; previous set fully closed before next. Same model/GGUF/flags/CPU4/GPU0, one instance each, startup dimension probe and same four primes.",
+  "model_state_audit": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\model-service-fairness-readonly.json",
+    "sha256": "78384fbe489f37dda0da00f76f231b0fa512b50b50cf3aa3da43a903ca4f7615"
+  },
+  "auxiliary_wall_forecast_seconds": 4000,
+  "role_wall_forecast_seconds": {
+    "dependency_startup": 400,
+    "mock_gateway_startup": 400,
+    "four_prime_and_convergence": 240,
+    "pre_post_snapshots": 160,
+    "native_and_client_cleanup": 300,
+    "owned_close_with_retry": 400,
+    "hash_inventory_other": 100
+  },
+  "preregistered_guards": {
+    "errors": 0,
+    "NEW_reuse": 0,
+    "L1_L2_MERGED": 0
+  },
+  "preregistered_observations": "Real L3 HIT, TTFT, all-request arithmetic mean TPOT, valid Mock output units/observed span, NEW subgroup, backend running/completed/failed/rejected and selected M8 Stats. Queue transfer alone is not improvement.",
+  "score_eligible": false,
+  "formal_acceptance": false,
+  "screen_replacement": false,
+  "planned_cohorts": {
+    "NEW": 4096,
+    "REPEAT": 4096
+  },
+  "input_file": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\requests.jsonl",
+  "labels_file": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\labels.jsonl",
+  "input_sha256": "fc0ccf5cf58a861489249da1ffc1bf039845b0974cdbc2661fb42c76dc4d857d",
+  "workload_sha256": "fc0ccf5cf58a861489249da1ffc1bf039845b0974cdbc2661fb42c76dc4d857d",
+  "labels_sha256": "dea46327738c57fdd5688720911a86d479a60f846d4c75453dee9e7461f71ded",
+  "prefix_selection": "Mechanical first8192 original binary lines; same order/bytes, no shuffle, duration, pool or recycle",
+  "parent_full_input_sha256": "52140fa5d4f63fe08c4b50f1caed05c9c436bae0b05926c5148da381d3a86f25",
+  "parent_full_labels_sha256": "f457404f694e76052573705cc493b4710e3e396e10c72ec3db148f7e24678700",
+  "candidate": {
+    "candidate": {
+      "candidate_receipt_sha256": "0bfdd2dc27e4d8cee6d16f939c0adcd2e26fa06afcf6f0a695ae45eff7646dcb",
+      "independent_review_sha256": "2f680f907cca0329f823aa255d2f9e47d9a75734a80a2466a2469da2385251df",
+      "binary": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\round-004\\gateway-cgo0-v16.exe",
+        "sha256": "c69242dd757d9b34fec30930e96110441c6a071e93e88f5036e65d9f8a58c16e",
+        "bytes": 31625728
+      },
+      "source_commit": "2c4bdebb1a6efdbe46070e05ae35f86b4d6475ac",
+      "configuration_difference": {
+        "runtime": "No Go/runtime change; API contract documents actual business-key GET/cache and admin-only reset",
+        "planned_nonscore_comparison": "same runtime, acquire_timeout_ms control2/treatment8; no dispatch admission"
+      }
+    },
+    "revision": 16,
+    "candidate_folder": "workspace/routecache-opt-20261103-01a19fb2\\round-004",
+    "diagnostic_binary": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-004\\gateway-cgo0-v16.exe",
+      "sha256": "c69242dd757d9b34fec30930e96110441c6a071e93e88f5036e65d9f8a58c16e",
+      "bytes": 31625728
+    },
+    "build_receipt_sha256": "2a09328497555c144a77fe3cfe75df00188b36f3dbe74a1812b16cbae536bc10",
+    "source_files": {
+      "docs/interfaces/api.md": "af0d138d642d5e976caad577da483f95891ccb2007605c5efc6dacadda2b0b1c",
+      "docs/interfaces/cache.md": "e53ca406eea6d278c890a2a1b5a42df84a10694a79dd9dd498b07cdcefc838f8",
+      "internal/api/cache_handler.go": "c651765f7180e06f7a98be977f1cdb1fe4a723af3002a02d59e7a48e4f4fd69a",
+      "internal/api/scalar_observation.go": "44fa669b516648d79878c5fa9ae7b2005287d2b4210a3306dcd0c8731111c8a8",
+      "internal/api/scalar_observation_integration_test.go": "849c9da08467c7161a0fc31b3c2d3466cdc087874e044fae938aba872dab45ed",
+      "internal/api/scalar_observation_test.go": "212ffa0412b0e1b7586e3615de2c3989a709acdfc3bbba8615e4d011e3e8845f",
+      "internal/api/server.go": "07f502a63bb8f58bf36e7cb5dd6255461156445f1da0147c1cc419e47fa19358",
+      "internal/cache/orchestrator.go": "d08384bdc21e7bdc20ab506329206da38fd3988ba6acbf86d343c3c50b547c84",
+      "internal/cache/semantic.go": "be4992b00bddc9ceb07dd7e19cf39d7e7b2a51ad1d8e8e0202ded86a8ccd7655",
+      "internal/cache/semantic_cache_layer_test.go": "b46c446dc1d1a8235ad28008de4bedfdd88a8373f1fd17cf69f7c6a4e4c69e47",
+      "internal/cache/semantic_dependency_admission.go": "13d278be86ebb30eaad4d97fee527398e71fe7af6d9bb22226c4b87f36c7ec9c",
+      "internal/cache/semantic_embedding_flight.go": "cda123d887a128825bf480094fa85540554a227163aa72e700febaaa2341af06",
+      "internal/cache/semantic_embedding_question.go": "548d747fffbf3231551138a469d35e5ca5f98d3d585191a592c590cb768eaa77",
+      "internal/cache/semantic_embedding_question_test.go": "669bf1dd8d6b449697c864e3ccbe32de763a797e396e23fa5ad44ded3a247525",
+      "internal/cache/semantic_observation.go": "dd8b000aefc8f9d68fb7f8c06896f9a7060a88b61ad6c22731f5f81b3243848c",
+      "internal/cache/semantic_observation_test.go": "cd9506f7651adb8498a83072d54e1e188445166df91ef871b978140ba366751f",
+      "internal/cache/semantic_profile_priority.go": "c4a241d02144e5e77a62cd26c56fb3c8384cdfc4b9fcfb1eef3890d1d99a1cf8",
+      "internal/cache/semantic_quantifier_context.go": "de32599ef7d7abcef58457977ee722144dd57d01dd036bd6b35405e5f94ed4d8",
+      "internal/cache/semantic_quantifier_context_test.go": "99950b4d12752c8533748d7c27dd0b23e516d4eee4747b0b5b28f73cfdc46209",
+      "internal/cache/semantic_quantifier_coverage_test.go": "64b9fd1c43077e3a65f9d563a9d72435cf4f0d6f65316afd51c2d75cd3fc89b3",
+      "internal/cache/semantic_question_fact.go": "e3cd438fedc3221d2bfbbfd4b163d4d501becd9efa2af7bae787b1ac84361a9c",
+      "internal/cache/semantic_rerank_memo.go": "7d17788de7a950cedb0372fa852f64033424002a45360e084e01889b1a4b9689",
+      "internal/cache/semantic_runtime_regression_test.go": "81be9ec94d1f98f17187e6121eb12e44c13afa957a80eb2f524c716467af8887",
+      "internal/cache/semantic_search_flight.go": "62cb51c97e9e34e373cd056b4c3d9e4b614ab4ca40a7663753f9815f151981e8",
+      "internal/cache/semantic_speculation.go": "e511ee4992cce400d1db0418bab59f9d364f59046fd2d03594642333db88b223",
+      "internal/cache/semantic_strict5050_diagnostic_test.go": "81dc2aa78042d7c77b376b3e37f71f5653988773d41e1ec1022414c0a103eb5f",
+      "internal/cache/semantic_workflow_admission.go": "20e7310f96df0edf237eaba5c47944bf4367a4cbde6058706d3eb9573ddffa33",
+      "tools/loadgen/acceptance_capacity_test.go": "22399aab94cdf216e0c5f1a3d380aa474c75862105289edc15c36679f2435ae3",
+      "tools/loadgen/token_observation.go": "9cf6d628326081e23d6f940a484304cfab58d893ee073b67313e6ea283a2da1e",
+      "tools/loadgen/token_observation_test.go": "b72cc6c3122f4c91df56870a402e671897577cb2e692b44aae538f9aebb774ac"
+    },
+    "source_commit": "2c4bdebb1a6efdbe46070e05ae35f86b4d6475ac",
+    "source_root": "workspace/routecache-main-integration-20261102-5c07abf"
+  },
+  "configuration_overlay": {
+    "metrics": {
+      "accept_timing": {
+        "enabled": true,
+        "capacity": 4096,
+        "backlog_sample_interval_ms": 0
+      },
+      "latency_phases": {
+        "enabled": true,
+        "capacity": 4096,
+        "slow_fraction": 0.01
+      }
+    },
+    "cache.l3.acquire_timeout_ms_by_role": {
+      "control-2ms": 2,
+      "treatment-8ms": 8
+    }
+  },
+  "native_cli": [
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\aiperf.exe",
+    "profile",
+    "--model",
+    "DeepSeek33BV3",
+    "--url",
+    "http://127.0.0.1:1",
+    "--endpoint-type",
+    "chat",
+    "--api-key",
+    "<offline>",
+    "--streaming",
+    "--input-file",
+    "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\requests.jsonl",
+    "--custom-dataset-type",
+    "mooncake_trace",
+    "--no-fixed-schedule",
+    "--dataset-sampling-strategy",
+    "sequential",
+    "--concurrency",
+    "1024",
+    "--request-count",
+    "8192",
+    "--request-timeout-seconds",
+    "120",
+    "--wait-for-model-timeout",
+    "0",
+    "--tokenizer",
+    "builtin",
+    "--use-server-token-count",
+    "--use-legacy-max-tokens",
+    "--random-seed",
+    "2026110303",
+    "--workers-max",
+    "16",
+    "--record-processors",
+    "4",
+    "--ui",
+    "none",
+    "--no-gpu-telemetry",
+    "--log-level",
+    "WARNING",
+    "--export-level",
+    "raw",
+    "--export-http-trace",
+    "--artifact-dir",
+    "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\batches\\acquire-control-2ms\\artifacts"
+  ],
+  "native_cli_resolved": {
+    "phase": {
+      "adaptive_scale": false,
+      "adaptive_min_completed_requests": 1,
+      "adaptive_control_variable": "concurrency",
+      "adaptive_control_min": 1.0,
+      "adaptive_scale_strategy_type": "ramp_until_fail",
+      "adaptive_scale_step_policy": "sla_margin",
+      "adaptive_scale_base_step": 10,
+      "adaptive_scale_max_step_multiplier": 4,
+      "adaptive_scale_step_percent": 25.0,
+      "name": "profiling",
+      "kind": "profiling",
+      "type": "concurrency",
+      "exclude_from_results": false,
+      "requests": 8192,
+      "concurrency": 1024,
+      "sla": [],
+      "seamless": false,
+      "trajectory_start_min_ratio": 0.25,
+      "trajectory_start_max_ratio": 0.75,
+      "burst_phase_starts": false
+    },
+    "workers": 16,
+    "format": "mooncake_trace",
+    "sampling": "sequential",
+    "offline_only": true
+  },
+  "script_sha256": {
+    "strict_runner.py": "ab93226d22190320822ade35db7c047a76b1a5a2e8378f66158e51f9285f6f5c",
+    "native_stack.py": "0b0ef5677ec2e399f1fefcf495834f58733dc1ed215d1bdd8929f0298842d807",
+    "log_capture.py": "8c5a81762d0674d38cecb83b325c580a042abab03f317f837c1591f3c8862159",
+    "admission.py": "2fbc7704f420bd16a9ce904c01c589254d912d0f0cfacdb8cf64a9d596ff12c1",
+    "storage_inventory.py": "29f28ddbf9b9d7a0503acdd904aa90ca55e481f468f1d9323489139dbec68105",
+    "artifact_storage.py": "8c569b355c7472a2e97b89eba635f902f18213d483298192d816b379af7aa144",
+    "io_shim/artifact_gzip_io.py": "d48c0682aff0a0b79ecb3758cbc7b0db9183c02c06a90bdae98bab140cb82bfe",
+    "io_shim/sitecustomize.py": "6fb2a1568d712e33de6578f0da4102c6c5187c8d31a631350bbf5d6a94626c63",
+    "helpers.py": "1d5bc2cf90ca72322d8e7ad9517c867ec7d2dd49ebd2cdbc919dc9eabc4d6a7b",
+    "scheduler_audit.py": "addb25615c5bc381faffaf99c572fb5b4c4dd027eb58bd4f153b451403aafc8f",
+    "evidence_io.py": "d8a9a2ce9bd3c5b4a8bcede3f834aee17a1d9e0e930b8a1261c210b56380123b",
+    "independent_verify.py": "9b0eff297b556e3b697f982768d4842f9e309ddaa7ff1db7465045a6498f021b",
+    "bench.py": "6d5b550fe7a2cf1050f899797a36c38c1515112bfd9b4498adf6e8402717d8d7",
+    "acquire_timeout_diagnostic_v2.py": "d6bc242eb69081f88ba583307eaf2f49f0514f646d9eb09c1ffe9af1202c1b5d",
+    "acquire_timeout_diagnostic_runner_v2.py": "6f2aa244935e9b12ced3c59e047c1a78f78ba7b01f3c584513685cda253eb198",
+    "acquire_timeout_diag_verify_v2.py": "c241aa82a2a451f2e7df3a1e6c175b87d9b713b06d4013c0872ac0a179befc82",
+    "test_acquire_timeout_diagnostic_v2.py": "d4c8d886597181a51bed7e5ea34ba9e7b592d23479fb13cb621613a54498d75e",
+    "connection_diagnostic.py": "c23fb5539edbd34f60add57c2ef08931ded43bc4288a189c9174e1a95102eed3",
+    "diagnostic_runner.py": "7c2c2dc9b67bf6399f5d8619c5c04dd2aecb7440e0c744c3e8dbe9379859e163"
+  },
+  "native_export_source_sha256": {
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\post_processors\\raw_record_writer_processor.py": "672b8e78114cc69cc40f5e43945d57b1da2f4f60461439e58e5131f10c92324a",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\post_processors\\record_export_jsonl_writer.py": "2b60b24882511990837fce450b435d6b562cdcc62b42158ef2bd2937a4efc1ea",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\mixins\\buffered_jsonl_writer_mixin.py": "aeba49cb748edf7c548e68f4bd863ab65570dd02762d918d599ef02866697a16",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\config\\artifacts.py": "5f39b3a2652f0cea5b62d61ce1fbf961913183fa58a5b2ca6d5aed9c9a809e82"
+  },
+  "aiperf_version": "0.13.0",
+  "limits": {
+    "memory_floor_bytes": 7516192768,
+    "next_action_memory_reserve_bytes": 536870912,
+    "prestart_memory_floor_bytes": 8589934592,
+    "disk_floor_bytes": 34359738368,
+    "arm_early_bytes": 805306368,
+    "arm_hard_bytes": 1073741824,
+    "aggregate_early_bytes": 25769803776,
+    "aggregate_hard_bytes": 34359738368,
+    "audit_reserve_bytes": 117440512,
+    "finish_reserve_bytes": 67108864,
+    "load_limit_seconds": 86400,
+    "outer_timeout_seconds": 900,
+    "request_timeout_seconds": 120,
+    "complete_candidates_max": 3
+  },
+  "prediction_bytes_per_arm": 402653184,
+  "pair_charge_seconds": 500,
+  "formal_hold_seconds": 14640,
+  "source_snapshot": "Same four frozen primes, fresh dependency/Gateway/Mock processes and Qdrant data/collection per role, control2ms then treatment8ms, no pool prewarm; OS weight/kernel caches are not claimed cold",
+  "native_limits": {
+    "http_connection_limit_per_worker": 384,
+    "zmq_callback_limit": 1024,
+    "configured_limits_are_not_observed_sustained_concurrency": true
+  },
+  "assets": {
+    "qdrant": {
+      "path": "workspace/tools\\l3\\qdrant\\qdrant.exe",
+      "sha256": "2a19ab4fa3d127a320f5231e86228174c793d193e0d2ff1507079e3b50a65979"
+    },
+    "llama": {
+      "path": "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+      "sha256": "997a4cd6e70d517f51e3200ee39ece05a66b6c3b4e5aee10516ee6c5bf4ea425"
+    },
+    "embedding_model": {
+      "path": "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+      "sha256": "ab9b81d9cd329c712eee379cf0068eabe6a5e2a01d0def61535eba9384085e2c"
+    },
+    "reranker_model": {
+      "path": "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+      "sha256": "81d6607342e05c28f2f80019bd889d90e2145918b9766f1146f4785c961b401a"
+    },
+    "gateway": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-004\\gateway-cgo0-v16.exe",
+      "sha256": "c69242dd757d9b34fec30930e96110441c6a071e93e88f5036e65d9f8a58c16e"
+    },
+    "mock": {
+      "path": "local-input/mock-backend.exe",
+      "sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7"
+    },
+    "business_template": {
+      "path": "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\business.yaml",
+      "sha256": "709887e61bf248202cf981c6d49b420c8f5cc88b6459f654985edd34a7688a04"
+    },
+    "prepared": {
+      "path": "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\prepared.json",
+      "sha256": "7d825bdf0efb13257fa3e8b0c504da1ec2e4cc167c490f8bc03c7caf9634d5a3"
+    },
+    "source_trace": {
+      "path": "workspace/cl10-20261102-7e42\\main\\inputs\\c020\\source-trace.jsonl",
+      "sha256": "fbf15681c383b570bc90cce55a67d09cd624265112d55ee7be4ed1e311c70df5"
+    }
+  },
+  "debug_capture": {
+    "scope": "pre_and_post",
+    "timing_auth": "business",
+    "cache_stats_auth": "owned_business_key_actual_GET_route",
+    "body_cap_bytes": 8388608
+  },
+  "mock_counter_poll": "Same existing metrics HTTP read; running/completed/failed/rejected + begin/end epoch. Missing null; no arrival inference before counter semantics verified.",
+  "scalar_marker_schema": {
+    "v": 1,
+    "switch": "metrics.latency_phases.enabled",
+    "max_attempts": 2,
+    "semantic_snapshot_bytes": 504,
+    "max_semantic_compact_json_bytes": 1536,
+    "handler_enter_unix_ns": "mandatory actual handler-start UnixNano integer>=0",
+    "event": {
+      "unix_ns": "actual event UnixNano integer>=0",
+      "elapsed_ns": "handler-local monotonic ns integer>=0"
+    },
+    "event_null": "unobserved; measured zero remains zero; epochs are auxiliary, never projected or subtracted as causal segments",
+    "gateway_observation": {
+      "v": 1,
+      "attempts": "null or list of at most2 attempts; preserve null",
+      "attempt_fields": [
+        "adapter_dispatch",
+        "wrote_request_first",
+        "wrote_request_last",
+        "wrote_request_count",
+        "write_errors"
+      ],
+      "attempt_events": [
+        "adapter_dispatch",
+        "wrote_request_first",
+        "wrote_request_last"
+      ],
+      "attempt_counts": "wrote_request_count/write_errors integer>=0; count0 does not prove no actual writes",
+      "events": [
+        "upstream_first_visible",
+        "downstream_first_visible_flush_return",
+        "response_terminal",
+        "handler_finalize"
+      ],
+      "handler_finalize": "mandatory actual event; not handler return or EOF",
+      "response_terminal_kind": [
+        "",
+        "nonstream_write_return",
+        "cache_response_write_return",
+        "sse_done_flush_return",
+        "live_sse_done_flush_return"
+      ]
+    },
+    "semantic_observation": {
+      "v": 1,
+      "admission": {
+        "site": [
+          "",
+          "entry",
+          "workflow",
+          "query_pool",
+          "embedding",
+          "vector",
+          "rerank"
+        ],
+        "subgate": [
+          "",
+          "acquire_timeout",
+          "acquired",
+          "breaker_open",
+          "busy_unclassified",
+          "busy_unobserved",
+          "canceled",
+          "capacity",
+          "continuation_waiting",
+          "deadline",
+          "error",
+          "min_budget",
+          "not_required",
+          "pool_full",
+          "priority_race",
+          "retired_capacity",
+          "unlimited"
+        ],
+        "wait_ns": "integer>=0|null",
+        "remaining_ns": "signed integer|null"
+      },
+      "dependencies": [
+        "embedding",
+        "vector",
+        "rerank"
+      ],
+      "dependency": {
+        "mode": [
+          "",
+          "direct",
+          "memo",
+          "new",
+          "join",
+          "rejected",
+          "refresh_retry",
+          "speculative"
+        ],
+        "status": [
+          "",
+          "completed",
+          "canceled",
+          "deadline",
+          "failed"
+        ],
+        "gate": [
+          "",
+          "not_required",
+          "acquired",
+          "canceled",
+          "deadline",
+          "error",
+          "busy_unclassified",
+          "continuation_waiting",
+          "priority_race",
+          "pool_full",
+          "acquire_timeout",
+          "retired_capacity"
+        ],
+        "caller_ns": "integer>=0|null",
+        "gate_wait_ns": "integer>=0|null",
+        "shared_wait_ns": "integer>=0|null",
+        "work_ns": "integer>=0|null",
+        "remaining_ns": "signed integer|null",
+        "rpc_started": "bool|null",
+        "rpc_done": "bool|null"
+      },
+      "null": "allowed before private lookup: exact hits/disabled/gated; no fabricated zero",
+      "eligibility": {
+        "known": "L3 HIT or semantic_reason in admission_rejected/stage2_admission_rejected/missing_slot/low_margin requires a snapshot with observed facts; admission rejection also requires site/subgate witnesses, while unobserved durations/RPC remain null",
+        "unknown": "Other paths without a snapshot remain eligible_unknown; whole-arm absence fails activation"
+      },
+      "workflow": {
+        "nullable": true,
+        "selected_limit": "uint16",
+        "active_keys": "uint16",
+        "memo_hit": "bool|null"
+      },
+      "workflow_pool": {
+        "nullable": true,
+        "used": "0..limit",
+        "limit": "0..32767",
+        "continuations": "int16; negative anomaly preserved"
+      },
+      "rerank_pool": {
+        "nullable": true,
+        "used": "0..limit",
+        "limit": "0..32767",
+        "continuations": "int16; negative anomaly preserved"
+      }
+    },
+    "coverage": "Every scalar reports observed/eligible/total and eligible_unknown; request reports, not unique worker counts",
+    "activation": "Whole-arm absent snapshots or v1 snapshots containing only empty/null facts fail; measured0 andFalse are observed",
+    "unobserved_shared_worker": "refresh_retry keeps caller/status/gate/remaining, worker durations and RPC stay null; speculative keeps mode/status/caller only, gate empty and other durations/RPC null; missing optional segment endpoints remain eligible_unknown",
+    "overlap": "caller/shared_wait/gate_wait/work may nest or overlap; new/join RPC flags describe shared work and are never summed as RPC totals",
+    "forbidden": "full SemanticTrace, candidate/body/vector payloads; no opaque-ID timing or logger.ts-duration; no P99 subtraction"
+  },
+  "slot_stats_schema": {
+    "path": "semantic_l3.slot_observation",
+    "nullable": true,
+    "epoch": "uint64>0; same cache instance only",
+    "coverage": "observer_workers_only",
+    "classes": [
+      "embedding",
+      "continuation",
+      "speculation",
+      "profile",
+      "vector"
+    ],
+    "counters": [
+      "acquire_calls",
+      "hold_started",
+      "hold_finished",
+      "active",
+      "hold_ns"
+    ],
+    "clocks": [
+      "first_acquire_call_elapsed_ns",
+      "last_acquire_call_elapsed_ns"
+    ],
+    "unit": "slot acquire/hold facts, never request or RPC totals; independently atomic fields"
+  },
+  "scalar_schema_bindings": {
+    "owner_receipts": {
+      "m11-v16-auth-contract-review.json": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\m11-v16-auth-contract-review.json",
+        "sha256": "de608f5771ad57ce23902852949fb19602f5bb8884171ac11338f4476cf61ef6"
+      },
+      "round-004/m8-observer-freeze-v15.json": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\round-004\\m8-observer-freeze-v15.json",
+        "sha256": "bb7467045418fef6f16fe84ef3a4016c6565c538c99817acfa75b9c03636bd24"
+      }
+    },
+    "contracts": {
+      "docs/interfaces/api.md": {
+        "path": "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\api.md",
+        "sha256": "af0d138d642d5e976caad577da483f95891ccb2007605c5efc6dacadda2b0b1c"
+      },
+      "docs/interfaces/cache.md": {
+        "path": "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\cache.md",
+        "sha256": "e53ca406eea6d278c890a2a1b5a42df84a10694a79dd9dd498b07cdcefc838f8"
+      }
+    }
+  },
+  "full_semantic_trace": "Existing disabled/test-only gate unchanged; scalar observers only",
+  "no_new_client_hook_or_http_headers_or_payload_changes": true,
+  "statistics": "Native+independent integrity only; actual HTTP avg/peak/span remain observed; no score/target comparison"
+}

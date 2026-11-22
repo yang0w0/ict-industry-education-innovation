@@ -1,0 +1,574 @@
+--- /dev/null
++++ after/internal/api/tail_race_probe.go
+@@ -0,0 +1,153 @@
++// --- 模块边界声明 ---
++// 模块: M11 接入层 (internal/api/)
++// 职责: 尾延迟竞速的有界首正文预读、原字节交接及同 reader 回收。
++// 允许修改: 本模块；M3 能力只经 docs/interfaces/backend.md 调用。
++// 接口文档: docs/interfaces/api.md
++// ---
++
++package api
++
++import (
++	"bufio"
++	"bytes"
++	"io"
++	"sync"
++	"time"
++
++	"maas-smart-gateway/internal/backend"
++)
++
++// Result fields and prefix are immutable after done closes. Only this probe
++// reads the original reader before handoff; the ordinary pump owns it after.
++type tailRaceProbe struct {
++	done         chan struct{}
++	visible      bool
++	visibleAt    time.Time
++	limitReached bool
++	err          error
++
++	resp   *backend.Response
++	reader *bufio.Reader
++	prefix []byte
++
++	mu        sync.Mutex
++	handedOff bool
++	closed    bool
++	closeOnce sync.Once
++}
++
++func newTailRaceProbe(resp *backend.Response, maxBytes int) *tailRaceProbe {
++	p := &tailRaceProbe{resp: resp, done: make(chan struct{})}
++	if resp == nil || resp.Stream == nil {
++		p.err = io.EOF
++		close(p.done)
++		return p
++	}
++	p.reader = backend.NewSSEReader(resp.Stream)
++	// M0 validates the public range. Invalid internal calls must not allocate
++	// an unbounded prefix or consume bytes before falling back to forwarding.
++	if maxBytes <= 0 || maxBytes > 1<<20 {
++		p.limitReached = true
++		close(p.done)
++		return p
++	}
++	// ReadSlice can consume one fixed-size fragment across the budget. Retain
++	// that whole fragment; never discard already consumed upstream bytes. This
++	// stable allocation also keeps the observer's borrowed data lines valid.
++	p.prefix = make([]byte, 0, maxBytes+p.reader.Size())
++	go p.run(maxBytes)
++	return p
++}
++
++func (p *tailRaceProbe) run(maxBytes int) {
++	defer close(p.done)
++	observer := sseVisibilityObserver{limit: maxBytes}
++	lineStart := 0
++	for {
++		fragment, err := p.reader.ReadSlice('\n')
++		p.prefix = append(p.prefix, fragment...)
++		if err != nil && err != bufio.ErrBufferFull {
++			p.err = err
++		}
++		if len(p.prefix) > maxBytes {
++			p.limitReached = true
++			return
++		}
++		if err != bufio.ErrBufferFull && len(fragment) > 0 {
++			if visible, at := observer.Observe(p.prefix[lineStart:]); visible {
++				p.visible, p.visibleAt = true, at
++				return
++			}
++			lineStart = len(p.prefix)
++		}
++		if len(p.prefix) == maxBytes {
++			p.limitReached = true
++			return
++		}
++		if err != nil && err != bufio.ErrBufferFull {
++			return
++		}
++	}
++}
++
++// handoffReader transfers ownership once, after the probe has joined. The
++// caller must run/close the ordinary pump before close; it owns the outer
++// pooled reader. No caller may replace Response.Stream or read it separately.
++func (p *tailRaceProbe) handoffReader() *bufio.Reader {
++	<-p.done
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	if p.closed || p.handedOff {
++		return nil
++	}
++	var tail io.Reader = p.reader
++	if p.err != nil {
++		terminal := &tailRaceProbeErrorReader{err: p.err}
++		if p.err == io.EOF {
++			// MultiReader would swallow EOF and resume the source if the
++			// original reader followed this terminal reader.
++			tail = terminal
++		} else {
++			// Replay the error before allowing M3's later cleanup to drain
++			// the original reader. Ordinary forwarding stops at this error.
++			tail = io.MultiReader(terminal, p.reader)
++		}
++	}
++	p.handedOff = true
++	return backend.NewSSEReader(io.MultiReader(bytes.NewReader(p.prefix), tail))
++}
++
++func (p *tailRaceProbe) close() {
++	if p == nil {
++		return
++	}
++	p.closeOnce.Do(func() {
++		p.mu.Lock()
++		p.closed = true
++		handedOff := p.handedOff
++		p.mu.Unlock()
++		if !handedOff {
++			p.resp.Abort()
++			<-p.done
++			p.resp.CloseWithReader(p.reader)
++		}
++		// For handed-off streams the pump owns cleanup and the outer reader.
++		// In particular, do not Abort a normally completed handed-off stream.
++		<-p.resp.CleanupDone()
++		backend.ReleaseSSEReader(p.reader)
++	})
++}
++
++type tailRaceProbeErrorReader struct{ err error }
++
++func (r *tailRaceProbeErrorReader) Read(b []byte) (int, error) {
++	if len(b) == 0 {
++		return 0, nil
++	}
++	if r.err != nil {
++		err := r.err
++		r.err = nil
++		return 0, err
++	}
++	return 0, io.EOF
++}
+--- /dev/null
++++ after/internal/api/tail_race_probe_test.go
+@@ -0,0 +1,415 @@
++package api
++
++import (
++	"bufio"
++	"bytes"
++	"context"
++	"errors"
++	"io"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/backend"
++)
++
++const tailProbeVisible = "data: {\"choices\":[{\"delta\":{\"content\":\"visible\"}}]}\n\n"
++
++type tailProbeTrackedBody struct {
++	reader     io.Reader
++	closeRead  func() error
++	active     atomic.Int32
++	concurrent atomic.Bool
++	reads      atomic.Int32
++	closes     atomic.Int32
++	entered    chan int32
++}
++
++func (b *tailProbeTrackedBody) Read(dst []byte) (int, error) {
++	if b.active.Add(1) != 1 {
++		b.concurrent.Store(true)
++	}
++	defer b.active.Add(-1)
++	seq := b.reads.Add(1)
++	select {
++	case b.entered <- seq:
++	default:
++	}
++	if b.closes.Load() != 0 {
++		return 0, io.ErrClosedPipe
++	}
++	return b.reader.Read(dst)
++}
++
++func (b *tailProbeTrackedBody) Close() error {
++	b.closes.Add(1)
++	if b.closeRead != nil {
++		return b.closeRead()
++	}
++	return nil
++}
++
++func tailProbeWait(t *testing.T, done <-chan struct{}) {
++	t.Helper()
++	select {
++	case <-done:
++	case <-time.After(3 * time.Second):
++		t.Fatal("tail probe operation did not finish")
++	}
++}
++
++func tailProbePending(t *testing.T, done <-chan struct{}) {
++	t.Helper()
++	select {
++	case <-done:
++		t.Fatal("tail probe operation finished before its barrier")
++	default:
++	}
++}
++
++func tailProbeWaitRead(t *testing.T, body *tailProbeTrackedBody, want int32) {
++	t.Helper()
++	timer := time.NewTimer(3 * time.Second)
++	defer timer.Stop()
++	for {
++		select {
++		case n := <-body.entered:
++			if n >= want {
++				return
++			}
++		case <-timer.C:
++			t.Fatalf("probe did not reach read %d", want)
++		}
++	}
++}
++
++func tailProbeFixture(t *testing.T, source io.Reader, closeRead func() error, limit int) (*tailRaceProbe, *tailProbeTrackedBody) {
++	t.Helper()
++	body := &tailProbeTrackedBody{reader: source, closeRead: closeRead, entered: make(chan int32, 16)}
++	probe := newTailRaceProbe(&backend.Response{Stream: body}, limit)
++	t.Cleanup(probe.close)
++	return probe, body
++}
++
++func tailProbeReader(t *testing.T, probe *tailRaceProbe) *bufio.Reader {
++	t.Helper()
++	reader := probe.handoffReader()
++	if reader == nil {
++		t.Fatal("probe did not hand off its reader")
++	}
++	// Failure cleanup must interrupt an incomplete pipe before joining. Each
++	// test's assertions run before this fallback; it cannot make them pass.
++	t.Cleanup(func() {
++		probe.resp.Abort()
++		probe.resp.CloseWithReader(reader)
++		<-probe.resp.CleanupDone()
++		backend.ReleaseSSEReader(reader)
++	})
++	return reader
++}
++
++func TestTailRaceProbeWaitsForCompleteVisibleEvent(t *testing.T) {
++	for _, tc := range []struct {
++		name, nl  string
++		multiline bool
++	}{{"LF", "\n", false}, {"LF-multiline", "\n", true}, {"CRLF-multiline", "\r\n", true}} {
++		t.Run(tc.name, func(t *testing.T) {
++			source, writer := io.Pipe()
++			t.Cleanup(func() { _ = writer.Close() })
++			probe, body := tailProbeFixture(t, source, source.Close, 4096)
++			tailProbeWaitRead(t, body, 1)
++			tailProbePending(t, probe.done) // A response/header alone cannot win.
++			prelude := ": comment" + tc.nl + tc.nl +
++				`data: {"choices":[{"delta":{"role":"assistant"}}]}` + tc.nl + tc.nl +
++				`data: {"choices":[],"usage":{"completion_tokens":1}}` + tc.nl + tc.nl +
++				`data: {"choices":[{"delta":{}}]}` + tc.nl + tc.nl +
++				`data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}` + tc.nl + tc.nl
++			if _, err := io.WriteString(writer, prelude); err != nil {
++				t.Fatal(err)
++			}
++			tailProbeWaitRead(t, body, 2)
++			tailProbePending(t, probe.done)
++			first := `data: {"choices":[{"delta":{"content":"visible"}}]}` + tc.nl
++			second := ""
++			if tc.multiline {
++				first = `data: {"choices":[{"delta":{"content":` + tc.nl
++				second = `data: "visible"}}]}` + tc.nl
++			}
++			if _, err := io.WriteString(writer, first); err != nil {
++				t.Fatal(err)
++			}
++			tailProbeWaitRead(t, body, 3)
++			tailProbePending(t, probe.done)
++			if second != "" {
++				if _, err := io.WriteString(writer, second); err != nil {
++					t.Fatal(err)
++				}
++				tailProbeWaitRead(t, body, 4)
++				tailProbePending(t, probe.done)
++			}
++			boundary := time.Now()
++			if _, err := io.WriteString(writer, tc.nl); err != nil {
++				t.Fatal(err)
++			}
++			tailProbeWait(t, probe.done)
++			if !probe.visible || probe.visibleAt.Before(boundary) || probe.limitReached || probe.err != nil {
++				t.Fatalf("complete event was not selected correctly: visible=%v at=%v limit=%v err=%v", probe.visible, probe.visibleAt, probe.limitReached, probe.err)
++			}
++			reader := tailProbeReader(t, probe)
++			if probe.handoffReader() != nil {
++				t.Fatal("probe handed its reader off twice")
++			}
++			tail := "data: [DONE]" + tc.nl + tc.nl
++			go func() { _, _ = io.WriteString(writer, tail); _ = writer.Close() }()
++			got, err := io.ReadAll(reader)
++			if err != nil || string(got) != prelude+first+second+tc.nl+tail {
++				t.Fatalf("handoff changed raw SSE bytes: got=%q err=%v", got, err)
++			}
++			if probe.resp.Stream != body || body.concurrent.Load() {
++				t.Fatal("stream identity changed or multiple readers overlapped")
++			}
++		})
++	}
++}
++
++func TestTailRaceProbeNonContentEOF(t *testing.T) {
++	for name, raw := range map[string]string{
++		"role":       "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n",
++		"usage":      "data: {\"choices\":[],\"usage\":{\"completion_tokens\":5}}\n\n",
++		"empty":      "data: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n\n",
++		"reasoning":  "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hidden\"}}]}\n\n",
++		"tool-only":  "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{}]}}]}\n\n",
++		"done":       "data: [DONE]\n\n",
++		"incomplete": strings.TrimSuffix(tailProbeVisible, "\n"),
++		"invalid":    strings.TrimSuffix(tailProbeVisible, "\n") + "data: invalid\n\n",
++	} {
++		t.Run(name, func(t *testing.T) {
++			probe, body := tailProbeFixture(t, strings.NewReader(raw), nil, 1024)
++			tailProbeWait(t, probe.done)
++			if probe.visible || !probe.visibleAt.IsZero() || probe.limitReached || probe.err != io.EOF {
++				t.Fatalf("non-content EOF became visible: visible=%v limit=%v err=%v", probe.visible, probe.limitReached, probe.err)
++			}
++			got, err := io.ReadAll(tailProbeReader(t, probe))
++			if err != nil || string(got) != raw || body.concurrent.Load() {
++				t.Fatalf("EOF handoff changed bytes: got=%q err=%v", got, err)
++			}
++		})
++	}
++}
++
++func TestTailRaceProbeLongLineIsBoundedAndLossless(t *testing.T) {
++	for _, limit := range []int{1024, 64 << 10, (64 << 10) + 1, 1 << 20} {
++		raw := "data: " + strings.Repeat("x", limit+2*(64<<10)) + "\n\n" + tailProbeVisible
++		probe, body := tailProbeFixture(t, strings.NewReader(raw), nil, limit)
++		tailProbeWait(t, probe.done)
++		if probe.visible || !probe.limitReached || probe.err != nil {
++			t.Fatalf("long line did not stop at budget %d: visible=%v limit=%v err=%v", limit, probe.visible, probe.limitReached, probe.err)
++		}
++		if len(probe.prefix) > limit+probe.reader.Size() || cap(probe.prefix) > limit+probe.reader.Size() {
++			t.Fatalf("prefix exceeded byte/reader bound: len=%d cap=%d limit=%d", len(probe.prefix), cap(probe.prefix), limit)
++		}
++		got, err := io.ReadAll(tailProbeReader(t, probe))
++		if err != nil || string(got) != raw || body.concurrent.Load() {
++			t.Fatalf("long line lost bytes at limit %d: got=%d want=%d err=%v", limit, len(got), len(raw), err)
++		}
++	}
++}
++
++func TestTailRaceProbeExactBudgetBoundary(t *testing.T) {
++	for _, limit := range []int{len(tailProbeVisible) - 2, len(tailProbeVisible) - 1, len(tailProbeVisible)} {
++		probe, _ := tailProbeFixture(t, strings.NewReader(tailProbeVisible), nil, limit)
++		tailProbeWait(t, probe.done)
++		wantVisible := limit == len(tailProbeVisible)
++		if probe.visible != wantVisible || probe.limitReached == wantVisible {
++			t.Fatalf("incorrect event boundary at cap %d: visible=%v limit=%v", limit, probe.visible, probe.limitReached)
++		}
++		got, err := io.ReadAll(tailProbeReader(t, probe))
++		if err != nil || string(got) != tailProbeVisible {
++			t.Fatalf("exact-cap replay changed bytes: got=%q err=%v", got, err)
++		}
++	}
++}
++
++type tailProbeTerminalSource struct {
++	data []byte
++	err  error
++	tail io.Reader
++}
++
++func (r *tailProbeTerminalSource) Read(dst []byte) (int, error) {
++	if r.err != nil {
++		n := copy(dst, r.data)
++		r.data = r.data[n:]
++		if len(r.data) != 0 {
++			return n, nil
++		}
++		err := r.err
++		r.err = nil
++		return n, err
++	}
++	return r.tail.Read(dst)
++}
++
++func TestTailRaceProbeReplaysObservedTerminalError(t *testing.T) {
++	failure := errors.New("upstream read failed")
++	for _, tc := range []struct {
++		name, raw string
++		err       error
++		limit     int
++	}{
++		{"error", "data: {\"choices\":[]}\n\npartial", failure, 1024},
++		{"EOF", "data: {\"choices\":[]}\n\npartial", io.EOF, 1024},
++		{"error-at-cap", strings.Repeat("x", 2048), failure, 1024},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			source := &tailProbeTerminalSource{data: []byte(tc.raw), err: tc.err, tail: strings.NewReader(tailProbeVisible)}
++			probe, body := tailProbeFixture(t, source, nil, tc.limit)
++			tailProbeWait(t, probe.done)
++			if probe.visible || probe.err != tc.err {
++				t.Fatalf("terminal error was not recorded: visible=%v err=%v", probe.visible, probe.err)
++			}
++			readsBefore := body.reads.Load()
++			got, err := io.ReadAll(tailProbeReader(t, probe))
++			wantErr := tc.err
++			if wantErr == io.EOF {
++				wantErr = nil // io.ReadAll returns nil for an ordinary EOF.
++			}
++			if string(got) != tc.raw || err != wantErr || body.reads.Load() != readsBefore {
++				t.Fatalf("handoff hid an error or resumed upstream: got=%q err=%v reads=%d/%d", got, err, body.reads.Load(), readsBefore)
++			}
++		})
++	}
++}
++
++type tailProbeGate struct {
++	ch   chan struct{}
++	once sync.Once
++}
++
++func (g *tailProbeGate) release() { g.once.Do(func() { close(g.ch) }) }
++
++type tailProbeHeldBody struct {
++	entered, closed, exitAllowed, exited, ownerDone tailProbeGate
++	active                                          atomic.Int32
++	concurrent                                      atomic.Bool
++	closes                                          atomic.Int32
++}
++
++func (b *tailProbeHeldBody) Read([]byte) (int, error) {
++	if b.active.Add(1) != 1 {
++		b.concurrent.Store(true)
++	}
++	defer b.active.Add(-1)
++	b.entered.release()
++	<-b.closed.ch
++	<-b.exitAllowed.ch
++	b.exited.release()
++	return 0, io.ErrClosedPipe
++}
++
++func (b *tailProbeHeldBody) Close() error {
++	b.closes.Add(1)
++	b.closed.release()
++	return nil
++}
++
++func (b *tailProbeHeldBody) StreamCleanupDone() <-chan struct{} { return b.ownerDone.ch }
++
++func TestTailRaceProbeCloseJoinsReaderAndCleanupOwner(t *testing.T) {
++	body := &tailProbeHeldBody{}
++	for _, gate := range []*tailProbeGate{&body.entered, &body.closed, &body.exitAllowed, &body.exited, &body.ownerDone} {
++		gate.ch = make(chan struct{})
++	}
++	probe := newTailRaceProbe(&backend.Response{Stream: body}, 1024)
++	t.Cleanup(probe.close)
++	t.Cleanup(body.exitAllowed.release)
++	t.Cleanup(body.ownerDone.release)
++	tailProbeWait(t, body.entered.ch)
++	closed := make(chan struct{})
++	go func() { probe.close(); close(closed) }()
++	tailProbeWait(t, body.closed.ch)
++	tailProbePending(t, probe.done)
++	tailProbePending(t, closed)
++	body.exitAllowed.release()
++	tailProbeWait(t, body.exited.ch)
++	tailProbeWait(t, probe.done)
++	tailProbePending(t, closed)
++	tailProbePending(t, probe.resp.CleanupDone())
++	body.ownerDone.release()
++	tailProbeWait(t, closed)
++	tailProbeWait(t, probe.resp.CleanupDone())
++	probe.close()
++	if body.closes.Load() != 1 || body.concurrent.Load() || probe.handoffReader() != nil {
++		t.Fatal("close was not joined/idempotent or a closed reader was handed off")
++	}
++}
++
++type tailProbeNotifyBody struct {
++	*tailProbeTrackedBody
++	ownerDone <-chan struct{}
++}
++
++func (b *tailProbeNotifyBody) StreamCleanupDone() <-chan struct{} { return b.ownerDone }
++
++func TestTailRaceProbeHandoffCloseWaitsForPumpWithoutAbort(t *testing.T) {
++	owner := &tailProbeGate{ch: make(chan struct{})}
++	tracked := &tailProbeTrackedBody{reader: strings.NewReader(tailProbeVisible + "data: [DONE]\n\n")}
++	body := &tailProbeNotifyBody{tailProbeTrackedBody: tracked, ownerDone: owner.ch}
++	resp := &backend.Response{Stream: body}
++	probe := newTailRaceProbe(resp, 1024)
++	t.Cleanup(probe.close)
++	t.Cleanup(owner.release)
++	tailProbeWait(t, probe.done)
++	outer := probe.handoffReader()
++	if outer == nil {
++		t.Fatal("missing pump reader")
++	}
++	pump := newOrdinarySSEPump(context.Background(), resp, outer)
++	t.Cleanup(func() { owner.release(); pump.close(true) })
++	probeClosed := make(chan struct{})
++	go func() { probe.close(); close(probeClosed) }()
++	deadline := time.Now().Add(3 * time.Second)
++	for {
++		probe.mu.Lock()
++		waiting := probe.closed
++		probe.mu.Unlock()
++		if waiting {
++			break
++		}
++		if time.Now().After(deadline) {
++			t.Fatal("probe close did not start")
++		}
++		time.Sleep(time.Millisecond)
++	}
++	tailProbePending(t, probeClosed)
++	if tracked.closes.Load() != 0 {
++		t.Fatal("handoff close aborted a normal stream")
++	}
++	var delivered bytes.Buffer
++	for {
++		part := pump.next()
++		delivered.Write(part.line)
++		delivered.Write(part.separator)
++		if isSSEDoneLine(part.line) {
++			pump.markComplete()
++			break
++		}
++		if part.err != nil {
++			t.Fatalf("ordinary pump failed after handoff: %v", part.err)
++		}
++	}
++	if !strings.HasPrefix(delivered.String(), tailProbeVisible) {
++		t.Fatalf("pump lost prefetched content: %q", delivered.String())
++	}
++	pumpClosed := make(chan struct{})
++	go func() { pump.close(false); close(pumpClosed) }()
++	tailProbePending(t, probeClosed)
++	owner.release()
++	tailProbeWait(t, pumpClosed)
++	tailProbeWait(t, probeClosed)
++	if tracked.closes.Load() != 1 || tracked.concurrent.Load() || resp.Stream != body {
++		t.Fatal("handoff cleanup violated reader or response ownership")
++	}
++}

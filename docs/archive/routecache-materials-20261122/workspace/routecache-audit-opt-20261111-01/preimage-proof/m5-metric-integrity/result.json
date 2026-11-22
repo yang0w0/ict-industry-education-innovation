@@ -1,0 +1,62 @@
+{
+  "group": "m5-metric-integrity",
+  "toolchain": "go version go1.27.4 windows/amd64",
+  "command": [
+    "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+    "test",
+    "-v",
+    "-overlay",
+    "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\m5-metric-integrity\\overlay.json",
+    "./internal/collector",
+    "-run",
+    "^(?:TestOversizedMetricsDoesNotPublishTruncatedPrefix|TestSidecarDoesNotAcceptPrefixAfterReadFailure|TestGPUUsageRejectsNonFiniteValues|TestVLLMCountSamplesMustFitNonnegativeIntegers|TestCollectorDoesNotFollowBackendRedirects|TestMetricsUsesItsOwnTimeoutBudget)$",
+    "-count=1"
+  ],
+  "cwd": "workspace/routecache-final-engineering-20261106",
+  "environment": {
+    "GOCACHE": "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\gocache",
+    "GOTMPDIR": "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\tmp",
+    "GOTOOLCHAIN": "local",
+    "GOENV": "off"
+  },
+  "exit_code": 1,
+  "duration_seconds": 5.903,
+  "expected_failing_tests": [
+    "TestOversizedMetricsDoesNotPublishTruncatedPrefix",
+    "TestSidecarDoesNotAcceptPrefixAfterReadFailure",
+    "TestGPUUsageRejectsNonFiniteValues",
+    "TestVLLMCountSamplesMustFitNonnegativeIntegers",
+    "TestCollectorDoesNotFollowBackendRedirects",
+    "TestMetricsUsesItsOwnTimeoutBudget"
+  ],
+  "observed_failing_tests": [
+    "TestOversizedMetricsDoesNotPublishTruncatedPrefix",
+    "TestSidecarDoesNotAcceptPrefixAfterReadFailure",
+    "TestGPUUsageRejectsNonFiniteValues",
+    "TestVLLMCountSamplesMustFitNonnegativeIntegers",
+    "TestCollectorDoesNotFollowBackendRedirects",
+    "TestMetricsUsesItsOwnTimeoutBudget"
+  ],
+  "missing_assertion_messages": [],
+  "original_defect_assertion_failure_verified": true,
+  "originals": [
+    {
+      "path": "internal/collector/collector.go",
+      "snapshot_sha256": "de8af21a7c938608c2098f41b2d7d94d09301f1641116e6ef954215980adff13"
+    },
+    {
+      "path": "internal/collector/adapter.go",
+      "snapshot_sha256": "1ac3feae83dd7788efee420c555978d007f22a5058863f63b9cde3df21a2ba90"
+    },
+    {
+      "path": "internal/registry/registry.go",
+      "snapshot_sha256": "8eda2c7309be803ebc72cd5ec59d3409a08dd4b8a15035cccd8de9abf140d902"
+    }
+  ],
+  "test_file": "internal/collector/metric_integrity_test.go",
+  "test_sha256_before": "7f882b71e0f60139200bc49d0ae5cd2527cb04269d7aa839e20e9d51e07a249c",
+  "test_sha256_after": "7f882b71e0f60139200bc49d0ae5cd2527cb04269d7aa839e20e9d51e07a249c",
+  "stdout_sha256": "803fbc3b26239702fcd8c7d4d3880d4994608cb85b2b957585643009c4aa01a4",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "scope": "Snapshot originals overlaid on frozen working tree; only named regression tests executed. No working source modified."
+}

@@ -1,0 +1,243 @@
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -48,6 +48,16 @@
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++### 单次 entry 派生内复用已得 closed-task 投影（round08 私有候选，未运行）
++
++`semanticEntryQuestionFactSlots(entry)` 仍每次从当前 entry 的原始 Question、Evidence、Session、taskContextFree、guardedIntegerProof 与 Slots 派生。只在本次函数内保留第一次 `semanticClosedTaskProjection(entry)` 的局部只读 view；投影成功时，跳过原本结果必被 `!projected` 否定的 raw-question proof 解析，并把同一 view 交给 `applySemanticClosedTaskViewSlots`。投影失败时仍按原样、原 raw Question 调 `semanticClosedTaskProof(entry.Question)`，不把 raw 与 semanticSafetyQuestion 合并、不把 recognized=false 与 recognized=true/task=nil 合并。原 history/context/evidence/session/guarded-integer 门顺序保持。
++
++新 apply helper 只读 view（包括其私有 structured.facts），只改调用方 slots；投影路径仍新建 slots map，不返回 view.facts、也不与输入 Slots 共用新可变 map。既有未投影 early-return 的原 map/nil/empty 语义不变。原 `applySemanticClosedTaskSlots` 入口仍每次从当前 entry 新做 projection，再交同一 helper，其他调用方不跳过证明。
++
++没有缓存对象、全局/lookup/request memo、跨 candidate/snapshot/version 复用、计数器或新增观测。每个当前候选和最终返回的原 proof/fence 调用仍照常执行，只消去其中单次纯派生函数内的重复解析；不缓存整项 reuse/proof 裁决。TTL/epoch/version/最终 fence、Question、安全变换、renderer 绑定、context、score/margin、输入输出/GT、写入/只读/Memo/eviction/Mock 均不改。round06 hard-slot query-facts 未带入，semantic_reuse_shadow.go 保持父本字节不变。
++
++这是由 R07 全进程 CPU 采样选出的单一因素：TaskV5Proof/entryQuestionFactSlots/AST 的累计采样嵌套不可相加，包含启动；本候选不删 warmIndex 或任何业务启动请求。预期降低重复解析次数不等于已测 CPU/P99 收益；Go/native/性能均 NOT_RUN，待独立评审及资格票。
+
+ ### normal rerank 同进程有限边界（2026-11-14，round07 私有观测实现，Go NOT_RUN）
+
+@@ -1281,3 +1291,5 @@
+ 2026-11-14（round07 私有 rerank 观测，Go NOT_RUN）：基于 round05 父本；发布原已完成 speculative worker 快照及同 goroutine HTTP 构建/Do/read/decode/end 边界，固定两槽、默认 OFF、未观测 null；caller/trace elapsed 原义不变，不引入 query-facts 或性能策略。
+
+ 2026-11-14（round07 零elapsed观测修复，Go NOT_RUN）：worker result 单独保留原 elapsed；观测0不当缺失，WorkerRun不再借用apply后的回退跨度。保留精确等式断言，新增独立整数/零值/秒边界用例与数值诊断；业务、选择与trace回退均不改。
++
++2026-11-14（round08 私有 entry 投影复用，Go NOT_RUN）：仅单次 semanticEntryQuestionFactSlots 局部复用已得纯投影，并安全短路必丢弃的 raw proof 解析；保留所有 fresh candidate/final fence 与原 map 输入输出语义。
+--- /dev/null
++++ b/internal/cache/semantic_entry_projection_test.go
+@@ -0,0 +1,163 @@
++package cache
++
++import (
++	"reflect"
++	"strings"
++	"testing"
++)
++
++func round08Entry(question string) semanticEntry {
++	return semanticEntry{Question: question, taskContextFree: true, Slots: map[string]string{
++		string(slotFact): "stale", string(slotTaskRelation): "stale", string(slotQuantity): "999", "unrelated": "keep",
++	}}
++}
++
++func round08Compare(t *testing.T, entry semanticEntry) {
++	t.Helper()
++	before := cloneStringMap(entry.Slots)
++	if entry.Slots != nil && before == nil {
++		before = map[string]string{}
++	}
++	want := round08LegacyEntryQuestionFactSlots(entry)
++	got := semanticEntryQuestionFactSlots(entry)
++	if !reflect.DeepEqual(got, want) {
++		t.Fatalf("projection mismatch: question=%q got=%v want=%v", entry.Question, got, want)
++	}
++	if !reflect.DeepEqual(before, entry.Slots) {
++		t.Fatal("input slots mutated")
++	}
++}
++
++func TestRound08EntryProjectionLegacyEquivalence(t *testing.T) {
++	questions := []string{"", "你好。", "普通配置问题，没有封闭数值任务。", "请概括「防火墙维护与日志审计」的七个关键要点。"}
++	for _, pair := range semanticV5TaskPairs {
++		questions = append(questions, pair.source, pair.query, pair.source+"必须给出完整推导。", pair.source+"`")
++	}
++	for _, pair := range closedTaskViewPairs {
++		questions = append(questions, pair.source, pair.paraphrase, pair.opposite)
++	}
++	for _, question := range questions {
++		entry := round08Entry(question)
++		round08Compare(t, entry)
++		entry.Slots = nil
++		round08Compare(t, entry)
++		entry.Slots = map[string]string{}
++		round08Compare(t, entry)
++	}
++}
++
++func TestRound08EntryProjectionFreshInputAndContextGates(t *testing.T) {
++	question := semanticV5TaskPairs[0].source
++	base := round08Entry(question)
++	if _, projected := semanticClosedTaskProjection(base); !projected {
++		t.Fatal("positive fixture not projected")
++	}
++	// No call-local value is retained for the next question/candidate/final
++	// proof call. Exercise every projection/slot-derivation input separately.
++	mutations := []struct {
++		name   string
++		change func(*semanticEntry)
++	}{
++		{"question", func(e *semanticEntry) { e.Question = strings.Replace(e.Question, "37", "38", 1) }},
++		{"renderer", func(e *semanticEntry) { e.Question = strings.Replace(e.Question, "N 毫米", "N 米", 1) }},
++		{"context", func(e *semanticEntry) { e.taskContextFree = false }},
++		{"evidence", func(e *semanticEntry) { e.Evidence = "额外约束：只能按另一规则处理。" }},
++		{"session", func(e *semanticEntry) { e.Session = "prior-history" }},
++		{"guardedInteger", func(e *semanticEntry) { e.guardedIntegerProof = true }},
++		{"storedSlots", func(e *semanticEntry) {
++			e.Slots = map[string]string{string(slotTaskRelation): "borrowed", string(slotFact): "?"}
++		}},
++	}
++	for _, mutation := range mutations {
++		t.Run(mutation.name, func(t *testing.T) {
++			_ = semanticEntryQuestionFactSlots(base)
++			entry := base
++			entry.Slots = cloneStringMap(base.Slots)
++			mutation.change(&entry)
++			round08Compare(t, entry)
++			if mutation.name == "context" || mutation.name == "evidence" || mutation.name == "session" {
++				if got := semanticEntryQuestionFactSlots(entry); got[string(slotTaskRelation)] != "?" {
++					t.Fatalf("structured raw-question context gate lost: %v", got)
++				}
++			}
++			round08Compare(t, base)
++		})
++	}
++}
++
++func TestRound08EntryProjectionRecognizedAndSafetyDistinctions(t *testing.T) {
++	unknown := "你好。"
++	invalid := strings.Replace(semanticV5TaskPairs[0].source, "N 毫米", "N 米", 1)
++	if task, recognized := semanticTaskV5Proof(unknown); recognized || task != nil {
++		t.Fatal("unrecognized fixture changed")
++	}
++	if task, recognized := semanticTaskV5Proof(invalid); !recognized || task != nil {
++		t.Fatal("recognized-but-invalid fixture changed")
++	}
++	summary := "请概括「防火墙维护与日志审计」的七个关键要点。"
++	if semanticSafetyQuestion(summary) == summary {
++		t.Fatal("safety-normalization fixture did not transform")
++	}
++	for _, question := range []string{unknown, invalid, summary, semanticV5TaskPairs[0].source} {
++		round08Compare(t, round08Entry(question))
++		entry := round08Entry(question)
++		entry.taskContextFree = false
++		round08Compare(t, entry)
++	}
++}
++
++func TestRound08EntryProjectionOwnsOutputAndReadsViewOnly(t *testing.T) {
++	entry := round08Entry(semanticV5TaskPairs[0].source)
++	before := cloneStringMap(entry.Slots)
++	view, ok := semanticClosedTaskProjection(entry)
++	if !ok || view.structured == nil {
++		t.Fatal("structured fixture not projected")
++	}
++	facts := cloneStringMap(view.structured.facts)
++	slots := cloneStringMap(entry.Slots)
++	applySemanticClosedTaskViewSlots(view, slots)
++	if !reflect.DeepEqual(view.structured.facts, facts) {
++		t.Fatal("view facts mutated while applying slots")
++	}
++	first := semanticEntryQuestionFactSlots(entry)
++	delete(first, string(slotTaskRelation)) // Same destructive usage as hard-slot callers.
++	first["unrelated"] = "changed"
++	if !reflect.DeepEqual(entry.Slots, before) {
++		t.Fatal("projected output aliased entry slots")
++	}
++	round08Compare(t, entry)
++	view.structured.facts["test-only"] = "poison"
++	fresh, ok := semanticClosedTaskProjection(entry)
++	if !ok || fresh.structured.facts["test-only"] != "" {
++		t.Fatal("proof facts escaped into another derivation")
++	}
++}
++
++// Frozen498 parent body: independent old control flow, not the new helper.
++func round08LegacyEntryQuestionFactSlots(entry semanticEntry) map[string]string {
++	value := semanticQuestionFactValue(entry.Question)
++	relation := semanticTaskRelationValue(semanticSafetyQuestion(entry.Question) + "\n" + entry.Evidence)
++	_, projected := semanticClosedTaskProjection(entry)
++	if _, structured := semanticClosedTaskProof(entry.Question); structured && !projected {
++		// Never inherit stored v4 projection when history was not loaded or the
++		// original task had context. Rebuild raw slots and fail closed explicitly.
++		slots := extractSlots(semanticSafetyQuestion(entry.Question) + "\n" + entry.Evidence)
++		setSemanticQuestionFactSlot(slots, entry.Question)
++		slots[string(slotTaskRelation)] = "?"
++		return slots
++	}
++	if !projected && entry.Slots[string(slotFact)] == value && entry.Slots[string(slotTaskRelation)] == relation {
++		return entry.Slots
++	}
++	slots := make(map[string]string, len(entry.Slots)+2)
++	for key, item := range entry.Slots {
++		slots[key] = item
++	}
++	setSemanticQuestionFactSlot(slots, entry.Question)
++	delete(slots, string(slotTaskRelation))
++	if relation != "" {
++		slots[string(slotTaskRelation)] = relation
++	}
++	applySemanticClosedTaskSlots(entry, slots)
++	return slots
++}
+--- a/internal/cache/semantic_question_fact.go
++++ b/internal/cache/semantic_question_fact.go
+@@ -257,14 +257,16 @@
+ func semanticEntryQuestionFactSlots(entry semanticEntry) map[string]string {
+ 	value := semanticQuestionFactValue(entry.Question)
+ 	relation := semanticTaskRelationValue(semanticSafetyQuestion(entry.Question) + "\n" + entry.Evidence)
+-	_, projected := semanticClosedTaskProjection(entry)
+-	if _, structured := semanticClosedTaskProof(entry.Question); structured && !projected {
+-		// Never inherit stored v4 projection when history was not loaded or the
+-		// original task had context. Rebuild raw slots and fail closed explicitly.
+-		slots := extractSlots(semanticSafetyQuestion(entry.Question) + "\n" + entry.Evidence)
+-		setSemanticQuestionFactSlot(slots, entry.Question)
+-		slots[string(slotTaskRelation)] = "?"
+-		return slots
++	projection, projected := semanticClosedTaskProjection(entry)
++	if !projected {
++		if _, structured := semanticClosedTaskProof(entry.Question); structured {
++			// Never inherit stored v4 projection when history was not loaded or the
++			// original task had context. Rebuild raw slots and fail closed explicitly.
++			slots := extractSlots(semanticSafetyQuestion(entry.Question) + "\n" + entry.Evidence)
++			setSemanticQuestionFactSlot(slots, entry.Question)
++			slots[string(slotTaskRelation)] = "?"
++			return slots
++		}
+ 	}
+ 	if !projected && entry.Slots[string(slotFact)] == value && entry.Slots[string(slotTaskRelation)] == relation {
+ 		return entry.Slots
+@@ -278,6 +280,8 @@
+ 	if relation != "" {
+ 		slots[string(slotTaskRelation)] = relation
+ 	}
+-	applySemanticClosedTaskSlots(entry, slots)
++	if projected {
++		applySemanticClosedTaskViewSlots(projection, slots)
++	}
+ 	return slots
+ }
+--- a/internal/cache/semantic_task_view.go
++++ b/internal/cache/semantic_task_view.go
+@@ -87,6 +87,12 @@
+ 	if !ok {
+ 		return
+ 	}
++	applySemanticClosedTaskViewSlots(view, slots)
++}
++
++// The view is local to one derivation of the same entry. It is read only;
++// callers retain ownership of slots. No proof decision survives this call.
++func applySemanticClosedTaskViewSlots(view semanticClosedTaskView, slots map[string]string) {
+ 	if view.structured != nil {
+ 		applySemanticTaskV5Slots(view.structured, slots)
+ 		return

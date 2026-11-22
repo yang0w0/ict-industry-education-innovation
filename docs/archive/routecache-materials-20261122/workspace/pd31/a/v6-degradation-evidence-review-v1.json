@@ -1,0 +1,91 @@
+{
+  "schema": "pd31_A_v6_degradation_evidence_review_v1",
+  "evidence": {
+    "path": "v6-degradation-csv-mock-attempt-2.json",
+    "bytes": 1332398,
+    "sha256": "dd4281ba2bdf39d18f89cfbc03ee557f82d55b6a87aff8faececf001b820b3f8",
+    "main_window": 118,
+    "read_scope": "Only this existing diagnostic JSON and its filesystem identity. No CSV/log/native reread, tests, services or source edits.",
+    "attempt1_window117": "Root argument produced /run/run and zero completed cases; failed attempt retained, not converted into a successful execution."
+  },
+  "metric_and_population_checks": {
+    "errors": [],
+    "same_trace": true,
+    "same_NEW_identity": true,
+    "all_metrics_match_existing_C": true,
+    "formal_each": 14400,
+    "preregistered_NEW_each": 7200,
+    "NEW_each_all_MISS_and_valid_generation": true,
+    "v6_O1_Mock_ID_joined_MISS": 9867,
+    "v6_O2_Mock_ID_joined_MISS": 10226,
+    "missing_Mock_joins": 0,
+    "finding": "The degradation survives exact full-population recomputation. No metric/denominator correction can remove it. HIT zero delivery was never included in generated-window metrics."
+  },
+  "per_intent_cache_outcomes": {
+    "population_each_intent": 1800,
+    "v6_O1": {"S1": {"HIT": 933, "MISS": 867}, "S2": {"HIT": 1800, "MISS": 0}, "S3": {"HIT": 1800, "MISS": 0}, "S4": {"HIT": 0, "MISS": 1800}},
+    "v6_O2": {"S1": {"HIT": 574, "MISS": 1226}, "S2": {"HIT": 1800, "MISS": 0}, "S3": {"HIT": 1800, "MISS": 0}, "S4": {"HIT": 0, "MISS": 1800}},
+    "v5_O2_source_invalid_conditional": {"S1": {"HIT": 575, "MISS": 1225}, "S2": {"HIT": 1796, "MISS": 4}, "S3": {"HIT": 1800, "MISS": 0}, "S4": {"HIT": 0, "MISS": 1800}},
+    "finding": "All359 additional v6 O2 formal MISS are S1. S2/S3 retain perfect observed hits, S4 remains an unchanged1800-MISS coverage gap. This distinguishes the new regression from the existing S4 limitation."
+  },
+  "time_localization": {
+    "bucket_basis": "Original scheduled at_ms; fixed20s intervals; no completion-time regrouping or exclusion of failures.",
+    "periods": [
+      {"from_s": 0, "to_s_exclusive": 340, "O1_MISS": 5593, "O2_MISS": 5614, "O1_S1_MISS": 494, "O2_S1_MISS": 515, "O1_queue_positive": 749, "O2_queue_positive": 1263, "O1_queue_cap": 0, "O2_queue_cap": 0},
+      {"from_s": 340, "to_s_exclusive": 420, "O1_MISS": 1312, "O2_MISS": 1403, "O1_S1_MISS": 105, "O2_S1_MISS": 196, "O1_queue_positive": 310, "O2_queue_positive": 479, "O1_queue_cap": 0, "O2_queue_cap": 0},
+      {"from_s": 420, "to_s_exclusive": 600, "O1_MISS": 2962, "O2_MISS": 3209, "O1_S1_MISS": 268, "O2_S1_MISS": 515, "O1_queue_positive": 371, "O2_queue_positive": 3209, "O1_queue_cap": 0, "O2_queue_cap": 2296}
+    ],
+    "S1_extra_MISS_before340": 21,
+    "S1_extra_MISS_from340": 338,
+    "late_MISS_requests_per_second": {"O1_420_to600": 16.455555555555556, "O2_420_to600": 17.82777777777778, "difference": 1.3722222222222222},
+    "first_persistent_S1_divergence_bucket": "340-360s: S1 MISS26→45; every later bucket also has more S1 MISS in O2.",
+    "first_queue_cap_bucket": "420-440s; O2 has131 capped calls. Every subsequent20s bucket through600s has capped calls and all its MISS calls have positive Mock queue_rule_ms.",
+    "late_bucket_P99_ranges": {
+      "O1_TTFT_ms": [276.3292, 530.2284],
+      "O2_TTFT_ms": [1215.0635, 1229.3984],
+      "O1_NEW_window_ms_per_workunit": [12.546597333333334, 16.686384057971015],
+      "O2_NEW_window_ms_per_workunit": [28.968613513513514, 29.50301772151899]
+    },
+    "finding": "The average additional0.5983 generations/s masks a larger late increase of1.3722/s. Sustained S1 hit loss precedes the first observed capped20s bucket by about80s at this coarse resolution. The report does not establish an exact request-level causal onset."
+  },
+  "service_observations": {
+    "v6_O1": {"queue_positive": 1430, "queue_at800ms_cap": 0, "queue_rule_P99_ms": 224.543, "queue_wall_P99_ms": 224.915, "decode_wall_P99_ms": 1243.884, "decode_sleep_per_output_unit_P99_ms": 18.822066666666665, "prefill_wall_P99_ms": 120.864},
+    "v6_O2": {"queue_positive": 4951, "queue_at800ms_cap": 2296, "queue_rule_P99_ms": 800.0, "queue_wall_P99_ms": 800.689, "decode_wall_P99_ms": 2492.763, "decode_sleep_per_output_unit_P99_ms": 32.388827586206894, "prefill_wall_P99_ms": 120.868},
+    "v5_O2_source_invalid_conditional": {"queue_positive": 5058, "queue_at800ms_cap": 2497, "queue_rule_P99_ms": 800.0, "queue_wall_P99_ms": 800.786, "decode_wall_P99_ms": 2505.737, "decode_sleep_per_output_unit_P99_ms": 32.45730882352942, "prefill_wall_P99_ms": 121.11},
+    "v6_O1_vs_O2_client_P99_ms": {
+      "HIT_first_content": [58.5895, 61.3485],
+      "MISS_first_content": [499.9821, 1215.9527],
+      "NEW_first_content": [494.4402, 1181.054],
+      "REPEAT_first_content": [438.2535, 1216.8372],
+      "connection_wait": [0.0, 0.0],
+      "dispatch_lag": [0.912, 0.8878]
+    },
+    "observed_active_or_inflight": null,
+    "finding": "The slowdown is visible in actual request-ID-joined Mock queue wall time and decode sleep/wall time, affecting both NEW and repeated MISS. Prefill and client connection/scheduling tails do not exhibit a comparable increase. Queue cap visits are observed, but active concurrency is absent and must not be manufactured from queue formulas.",
+    "metric_limit": "Mock sleep per output unit is a diagnostic of service work; it is not the official first-to-last-content NEW metric and is not real-token TPOT. Marginal P99s are not additive per-request time attribution."
+  },
+  "causal_judgment": {
+    "supported": [
+      "A real later-phase Mock queuing/decode slowdown explains where much of the observed tail is spent; it is not a P99 population artifact.",
+      "The extra request volume is specifically S1 cache misses, concentrated after340s; existing S4 misses supply unchanged background generation load.",
+      "A hit-loss/load/queue-feedback explanation is consistent with the ordering and actual service diagnostics, with an observed late load increase larger than its full-run average.",
+      "The same seed04 historical v5 O2 shows a closely similar late queue-cap regime, so the new fact repair alone is not a sufficient explanation. Old v5 O2 nevertheless remains source-invalid."
+    ],
+    "not_established": [
+      "Why S1 loses hits: this report contains no requested-fact mismatch, candidate ranking, TTL, profile generation/visibility or exact model-admission cause.",
+      "That the semantic model four-slot semaphore was saturated, that all admission failures mean that semaphore, or that increasing it would restore S1 hits.",
+      "That the additional359 requests alone are a sufficient causal trigger; seeds, per-request work and feedback histories differ, and O2 already has more queued requests before340s.",
+      "The exact active/inflight trajectory, an operating-system scheduler cause, or a particular code defect."
+    ]
+  },
+  "next_action_boundary": {
+    "supports_4_to8_change_now": false,
+    "reason": "Observed saturation is in Mock generation/queue behavior, not proof of a four-slot semantic-admission bottleneck. This evidence does not justify selecting8 as a remedial setting.",
+    "supports_a_different_code_fix_now": false,
+    "single_evidence_driven_focus": "Use already captured, bounded Gateway decision/source-lifetime metadata for the S1 requests around320-440s to identify the precise reason for the lost hits. Distinguish admission rejection stages from fact/rank/TTL/source-visibility failure; preserve unknowns. Only a demonstrated actionable cause should select one minimal repair or controlled candidate.",
+    "no_multi_candidate_search": true,
+    "no_Mock_curve_input_label_threshold_or_denominator_change": true,
+    "no_new_execution_by_A": true,
+    "series": "v6 round1 remains historically qualified; round2 remains evidence-valid but performance-failed. D3/O3 stay paused by main. No round1 splicing into a new candidate."
+  }
+}

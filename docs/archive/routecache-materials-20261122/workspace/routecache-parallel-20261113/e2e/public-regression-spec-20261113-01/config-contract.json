@@ -1,0 +1,37 @@
+{
+  "status": "DRAFT_NOT_RUN_NOT_A_DEPLOYABLE_CONFIG",
+  "common_required": {
+    "cache.enabled": true,
+    "cache.l3.enabled": true,
+    "cache.l3.mode": "enforce",
+    "cache.l3.execution_core": "legacy",
+    "cache.singleflight.delivery_mode": "complete_replay"
+  },
+  "guarded_short_cases": {
+    "cache.l3.answer_guard.enabled": true,
+    "cache.l3.answer_guard.max_answer_bytes": 4096
+  },
+  "ordinary": {
+    "cache.l3.overlap_upstream": false
+  },
+  "overlap": {
+    "cache.l3.overlap_upstream": true,
+    "request.stream": true
+  },
+  "large_content_cases": {
+    "cache.l3.answer_guard.enabled": false,
+    "reason": "isolate collector cap; do not claim answer_guard=4096 accepts >1MiB answer"
+  },
+  "unchanged": [
+    "score",
+    "margin",
+    "query budgets",
+    "collector limit=1048576"
+  ],
+  "requirements": [
+    "field spelling checked in owning docs/interfaces/config.md; freeze actual assembled effective config before implementation",
+    "declare max_response_bytes >= largest public wire fixture; do not silently lower collector cap",
+    "use private namespace and synthetic-only dependencies; record final effective config SHA",
+    "do not enable live_fanout with answer_guard; no real backend or blind/private corpus"
+  ]
+}

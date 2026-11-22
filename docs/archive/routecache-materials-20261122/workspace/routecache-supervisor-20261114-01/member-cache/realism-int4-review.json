@@ -1,0 +1,364 @@
+{
+  "state": "STATIC_INT4_RESOURCE_SCENARIO_REVIEW_COMPLETE_WIRE_INTEGRATION_NOT_READY",
+  "scope": "M13独立只读审查；M8/M11/M12/策略/负载/校准状态均未改。无Go/HTTP/native服务执行。未生成任何新延时数或校准cells。",
+  "conclusions": [
+    "用户确认的是27B INT4；Qwen3.8只是已有代表checkpoint，不能当成用户限定版本。2×名义80GB A100、每卡2个TP1副本、vLLM+FlashAttention2均为待确认的估算场景假设。",
+    "现有profile的显存账在其假设下闭合：每卡2×(19,452,788,048权重+2GiB运行时+14GiB缓存)=73,265,314,464字节，余6,734,685,536字节。INT4不等于全模型每参数恰好0.5字节，文件大小也不等于已测显存。",
+    "模型更真实之处是显式KV/recurrent增长、连续batch、长输入分块prefill和同卡副本iteration串行仲裁；timing cells仍由roofline+假定效率生成，estimated标签/SHA/内存可装入均不能证明Qwen/A100真实延时。",
+    "旧120/260ms基础项、8/14ms每Mock工作单位不能直接解释为27B真实token速度，也不能与新cells直接比较。旧首非空正文还受首段decode聚合、batch和queue影响；目前证据只能证明旧模型未校准，不能定量判它必然快了多少。",
+    "已有独立Go命令与窄功能测试源码；在已核的M13目录/本团队attempt-02固定bin中未识别到共享GPU已构建并绑定的独立exe。旧mock-backend.exe不可当作新shared-gpu包的二进制。",
+    "现有shared-gpu尚非旧压测的直接替代：精确HF model检查、占位x正文、一工作单位一content事件、可用端点/指标差异会破坏既有模型别名、origin正文oracle及缓存证明链。先由M13实施负责人在新私有目录交付最小兼容方案，再由唯一执行成员做真实wire功能；不能直接沿用旧成绩。"
+  ],
+  "candidate_profile": {
+    "baseline_file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\profiles\\qwen38-27b-2xa100-int4.json",
+    "staged_by_owner": "workspace/routecache-supervisor-20261114-01\\member-routing\\realism-int4-v1\\profiles\\qwen38-27b-2xa100-int4.json",
+    "profile_sha256": "d1dc03b16cd2543bf2b3e31035953a76ef2eae8d4a231753c4a5691493a967e8",
+    "owner_status": "workspace/routecache-supervisor-20261114-01\\member-routing\\realism-int4-v1\\status.json",
+    "schema_version": "shared-gpu-mock-v1",
+    "calibration_status": "estimated",
+    "model": {
+      "id": "RedHatAI/Qwen3.8-27B-INT4",
+      "revision": "e45c27e8f463817db788d141a73a3c235a0a7c0c",
+      "quantization": "compressed-tensors GPTQ W4A16 group128",
+      "engine": "vLLM",
+      "engine_version": "UNMEASURED; no GPU engine executed",
+      "attention_backend": "FlashAttention-2 planning target"
+    },
+    "hardware_unconfirmed": {
+      "physical_gpus": 2,
+      "nominal_memory_bytes_each": 80000000000,
+      "logical_replicas": 4,
+      "replicas_per_gpu": 2,
+      "tensor_parallel_per_replica": 1,
+      "board_variant": "UNKNOWN",
+      "gpu_memory_bandwidth_planning_bytes_per_s": 1935000000000,
+      "dense_bf16_peak_flops_per_s": 312000000000000
+    },
+    "planning_assumptions": {
+      "compute_efficiency": 0.6,
+      "HBM_efficiency": 0.75,
+      "dispatch_overhead_us": 100,
+      "runtime_bytes_per_replica": 2147483648,
+      "cache_bytes_per_replica": 15032385536
+    },
+    "user_scope": "INT4已确认；模型版本/真实板型/实际引擎/是否就是两卡四副本仍不能由此静态profile自行确认。",
+    "provenance": "本审查验证本地四项evidence SHA；模型/硬件外部原始事实沿用绑定材料的声明，没有将本地元数据当作实测。routing负责人status另载其已核NVIDIA来源，仍非服务曲线。"
+  },
+  "memory_recomputation": {
+    "checkpoint_file_bytes_per_replica": 19452788048,
+    "runtime_bytes_per_replica": 2147483648,
+    "cache_bytes_per_replica": 15032385536,
+    "reserved_bytes_per_replica": 36632657232,
+    "reserved_bytes_per_gpu": 73265314464,
+    "headroom_bytes_per_gpu": 6734685536,
+    "KV_dtype": "BF16;不借用checkpoint里的FP8校准折扣",
+    "KV_bytes_per_context_unit": 65536,
+    "KV_formula": "16 full-attention layers *2(K,V)*4KVheads*256dim*2bytes",
+    "recurrent_state_dtype": "FP32 temporal/BF16 convolution",
+    "recurrent_bytes_per_active_sequence": 153944064,
+    "recurrent_formula": "48*(48*128*128*4 +10240*3*2)",
+    "replica_max_sequences": 32,
+    "replica_max_context_units": 16384,
+    "recurrent_bytes_at32": 4926210048,
+    "remaining_aggregate_context_units_after32_recurrent": 154208,
+    "max_simultaneous_full16384_context_sequences_by_budget_only": 12,
+    "interpretation": "32序列与16384上下文是各自上限，非32条满上下文同时可驻留的承诺；12也只按简化账计算，非真实引擎可运行并发保证。",
+    "omitted_or_unmeasured": [
+      "真实权重驻留/混合精度tensor工作集和MTP是否使用",
+      "allocator/block/padding/CUDA graph/碎片与驱动开销",
+      "实测recurrent dtype与vLLM具体版本状态布局",
+      "BGE embedding/reranker若与目标卡共驻的资源成本",
+      "checkpoint改变后架构/量化/缓存字节账需要重新冻结"
+    ]
+  },
+  "timing_and_topology": {
+    "existing_cells": 770,
+    "cells_per_gpu": 385,
+    "prefill_upper_axes": [
+      0,
+      1,
+      16,
+      32,
+      64,
+      128,
+      256,
+      512
+    ],
+    "decode_sequence_upper_axes": [
+      0,
+      1,
+      2,
+      4,
+      8,
+      16,
+      32
+    ],
+    "participating_context_upper_axes": [
+      1024,
+      4096,
+      16384,
+      65536,
+      262144,
+      524288,
+      1048576
+    ],
+    "no_new_timing_numbers_generated": true,
+    "formula_source": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\profiles\\MODEL.md",
+    "formula": "duration=max(FLOPs/(312e12*.60),bytes/(1935e9*.75))+100us;2P dense work+full-attention proxy; checkpoint traffic shared within one engine batch but not across replica batches.",
+    "input_effect": "更多输入增加prefill工作/分块iteration数和context资源；每iteration至多一条序列prefill，受512块和512 batchprefill上限约束。",
+    "output_effect": "逐decode步推进，每步生成一个模拟工作单位；输出增长KV、后续参与context与iteration数；不是真实tokenizer或量化质量模拟。",
+    "concurrency_effect": "每副本独立queue/continuous batch/cache；batch decode序列数和总context决定桶，容量不足会等待或重算preempt；不能用单条固定TPOT乘并发推断系统吞吐。",
+    "shared_gpu_arbitration": "每物理GPU一个runGPU循环、同卡replica round-robin选一个action并Wait其duration；两卡循环可重叠。同卡两副本不各拿完整卡速度、也不合并权重/batch/cache。不是CUDA并发核/公平调度实测复现。",
+    "lookup": "profile.go295-311按同GPU且三轴均覆盖选最小覆盖体积，体积同则选较小duration；超覆盖直接错误，不外推。",
+    "approximation_limits": [
+      "使用总参与context作为prefill序列上下文代理，混合batch可过度计费",
+      "roofline忽略详细反量化/算子/host/网络/内核干扰",
+      "同卡串行可偏离真实CUDA重叠，不能宣称保证更快/更慢的真实上下界",
+      "prefix/KV前缀复用、speculative decode、CUDA graph未标定",
+      "真实单位数/长上下文分布及并发轨迹仍需单独冻结，不可从profile单独推出来"
+    ],
+    "global_concurrency": "profile不设置全局并发。每副本32不等于全局128实际并发；README所说64由客户端控制。当前C32不应因profile存在而自动改成64。",
+    "state_ownership": "请求取消/完成释放副本账；已经开始的GPU action由cluster context等待，不等于每条取消能追回整批GPU成本；stage日志使用同request_id并可非阻塞丢日志，必须核dropped_stage_logs。"
+  },
+  "entry_readiness": {
+    "source_command_dir": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\shared-gpu",
+    "independent_command_package": true,
+    "identified_pinned_shared_gpu_binary": "NONE_IN_INSPECTED_M13_DIR_OR_TEAM_ATTEMPT02_BIN",
+    "inspected_existing_legacy_binary": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\bin\\mock-backend.exe",
+    "binary_limit": "未全盘搜索或运行任何exe；不能断言机器上绝无其他副本，但当前未取得可执行成员直接消费的shared-gpu二进制SHA/buildinfo。",
+    "non_listening_cli_after_executor_build": {
+      "argv": [
+        "<new-owned-built-shared-gpu.exe>",
+        "-profile",
+        "workspace/routecache-supervisor-20261114-01\\member-routing\\realism-int4-v1\\profiles\\qwen38-27b-2xa100-int4.json",
+        "-mode",
+        "check",
+        "-allow-estimated"
+      ],
+      "effects": "源码main.go在check/plan分支先返回Encode(plan)，未newCluster/Listen/Start；必须读ServeReady/Missing，不只看exit0；本轮未运行。"
+    },
+    "narrowest_existing_functional_source_tests": [
+      {
+        "command": "go test ./services/mock-backend/shared-gpu -run '^TestHTTPStreamingEmitsOneContentEventPerCompletedWorkUnit$'",
+        "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\shared-gpu\\http_test.go",
+        "line": 28,
+        "proves": "真实handler通过httptest.ResponseRecorder，synthetic-test-only/1ns测试cells，验证SSE identity/content/usage/finish/DONE；不是socket wire或INT4估算profile验证"
+      },
+      {
+        "command": "go test ./services/mock-backend/shared-gpu -run '^TestSameGPUReplicasShareCapacityAndOtherGPUCanOverlap$'",
+        "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\shared-gpu\\engine_test.go",
+        "line": 114,
+        "proves": "virtualClock仲裁状态机控制验证，非真实GPU或真实HTTP时间"
+      },
+      {
+        "command": "go test ./services/mock-backend/shared-gpu -run '^TestProfileGatesUnknownEstimatedSyntheticAndCapacity$'",
+        "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\shared-gpu\\engine_test.go",
+        "line": 76,
+        "proves": "估算/未测/测试状态与容量门，非实测资源"
+      }
+    ],
+    "minimum_real_wire_later": "授权执行成员在新owned目录构建单独package，保存binarySHA/buildinfo/profile与evidence哈希，先check，再serve -allow-estimated并只发最小stream+取消/释放请求；四个固定profile端口19101–19104由同一个进程监听。需要端口/Job/退出/日志完整证据。这里只定位入口，不启动或扩大测试。",
+    "HTTP_interfaces": [
+      "/health",
+      "/metrics",
+      "/admin/status",
+      "/v1/chat/completions"
+    ],
+    "not_equivalent_to_old_admin": "未注册旧/admin/config、/admin/reset、/admin/down/up；旧runner若依赖它们不能直接替换。",
+    "estimated_not_measured": "即使CLI/handler/socket功能通过，仍是estimated场景，不改变calibration_status，不等于加载Qwen权重或真实GPU性能。"
+  },
+  "compatibility_and_minimum_adaptations": [
+    {
+      "priority": 1,
+      "area": "model id / metrics labels",
+      "current_fact": "http.go92要求req.Model==profile.Model.ID；engine.go524 labels model_name=该HFid。旧backend_model/test-retrieval-opt不匹配会400或采集过滤失败。",
+      "minimum": "M13profile实施者与配置归口冻结一致的模型身份/alias及四endpoint映射；校验M5公开model过滤契约；不能偷偷重写旧配置或把模型改名当真实加载。"
+    },
+    {
+      "priority": 2,
+      "area": "body oracle / cache proof",
+      "current_fact": "http.go192每步发content=x，非流式为x重复generated次；无法满足旧origin_mock_body_valid按旧Mock正文识别的检查，也不能证明真实问题答案正确。",
+      "minimum": "M13先交付兼容现有已冻正文/单位身份的明确实现契约，或由总管批准新的隔离功能fixture；保留原gold、完整复用证明和错误检测，不能把oracle改成接受任意x、预填未来答案或放宽proof来获取HIT。"
+    },
+    {
+      "priority": 3,
+      "area": "SSE and units",
+      "current_fact": "共享引擎一生成步一个正文content，首步后可见；role/stop/usage/DONE格式具备。旧Mock工作单位和content事件可聚合，二者不能互换。",
+      "minimum": "执行层按usage真实工作单位N及首末正文window/N-1计TPOT，单独记录event ITL和server decode；明示新场景first-content机制，禁止把8/14ms或新unit叫真实token性能。先验证完整SSE/identity/terminal/cancel，不能沿用旧事件数断言。"
+    },
+    {
+      "priority": 4,
+      "area": "input length / limits",
+      "current_fact": "必须正max_tokens；文本1MiB，messages.content为string，max_completion_tokens/tool/multimodal不在此HTTP结构内；省mock_input_units时采用rune+wrapper近似。",
+      "minimum": "现有文本短请求可先静态对齐；保持已冻输入不改，明示近似单位。若未来引入mock_input_units，必须另核M11透传/M8键或Extra作用域契约，不得私加字段后声称真实token计数。超context输出按413保留错误分母。"
+    },
+    {
+      "priority": 5,
+      "area": "cached source/model revision",
+      "current_fact": "新模型身份/占位输出及资源拓扑不同，旧缓存bank与校准证据不能自动迁移。",
+      "minimum": "旧bank/校准状态继续只读冻结；未来新场景需总管明确冻结命名空间/版本/初态并保留同条件D/G。不得直接复用旧收益、修改旧热度/清理状态或用新标签追认旧答案准确。"
+    },
+    {
+      "priority": 6,
+      "area": "runner / telemetry / shared capacity",
+      "current_fact": "四端口由单进程两GPU-loop拥有；reported GPU/cache指标是模拟账；stage queue/prefill/decode语义及admin端点不同。",
+      "minimum": "执行层将其视为一个owned进程四endpoint，按gpu_id区分两物理资源；检查metrics字段过滤、stage字段缺失/-1/dropped日志；不能同时再开4个相互独立shared-gpu进程而意外模拟8张卡。"
+    }
+  ],
+  "evidence": [
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\profiles\\MODEL.md",
+      "sections": [
+        "Frozen target and provenance",
+        "Memory and admission",
+        "Timing estimate",
+        "Generate and inspect"
+      ]
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\shared-gpu\\README.md",
+      "sections": [
+        "两卡四副本共享资源 Mock"
+      ],
+      "meaning": "旧命令独立、两个物理GPU/四逻辑endpoint、estimated限制"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\docs\\interfaces\\mock-backend.md",
+      "lines": [
+        35,
+        37,
+        39,
+        41,
+        43,
+        45
+      ],
+      "meaning": "共享模型接口与估算边界"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\shared-gpu\\main.go",
+      "lines": [
+        19,
+        20,
+        21,
+        30,
+        34,
+        38,
+        41,
+        44,
+        62,
+        76
+      ],
+      "meaning": "check/plan不监听；serve显式ready gate；单process多listener"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+      "lines": [
+        248,
+        253,
+        262,
+        278,
+        288,
+        300,
+        305,
+        311,
+        328,
+        334,
+        349,
+        351,
+        356,
+        379,
+        388,
+        395,
+        408,
+        424,
+        446,
+        457,
+        510,
+        512,
+        514,
+        524,
+        531
+      ],
+      "meaning": "资源账、分块/one-prefill、共享仲裁、逐步输出与状态/metric"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\shared-gpu\\http.go",
+      "lines": [
+        83,
+        92,
+        98,
+        105,
+        108,
+        111,
+        124,
+        133,
+        142,
+        152,
+        153,
+        154,
+        182,
+        188,
+        192,
+        206,
+        208,
+        211,
+        214,
+        218
+      ],
+      "meaning": "输入/身份/模型/SSE/占位内容/估算标记"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\services\\mock-backend\\shared-gpu\\profile.go",
+      "lines": [
+        130,
+        142,
+        145,
+        234,
+        260,
+        270,
+        295,
+        299,
+        302,
+        309
+      ],
+      "meaning": "状态/证据SHA/覆盖cell门"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-routing\\realism-int4-v1\\status.json",
+      "fields": [
+        "version_scope",
+        "profile_sha256",
+        "profile_byte_identical_to_parent",
+        "remaining"
+      ],
+      "meaning": "独立M13实施者已stage同字节profile，运行仍NOT_RUN"
+    },
+    {
+      "evidence_sha_checks": {
+        "int4_checkpoint_metadata": true,
+        "official_checkpoint_metadata": true,
+        "estimate_assumptions": true,
+        "roofline_estimator": true
+      },
+      "meaning": "本轮只核现有绑定文件SHA，没运行生成器或刷新旧证据"
+    }
+  ],
+  "next_action": "仅交付静态结果给总管与唯一执行成员读取。M13profile实施仍由member-routing唯一负责；先收口模型/正文/单位/runner最小兼容缺口，再串行选择真实功能入口。硬件/模型版本未确认前只能称显式估算场景，不新造延时。",
+  "validation": {
+    "offline_memory_arithmetic": "PASS",
+    "profile_json_read": "PASS",
+    "staged_profile_sha256": "PASS",
+    "four_bound_evidence_hashes": "PASS",
+    "Go_runs": 0,
+    "HTTP_calls": 0,
+    "native_started": 0,
+    "model_downloads": 0,
+    "new_latency_numbers_generated": 0,
+    "product_changes": 0,
+    "config_changes": 0,
+    "old_workspace_writes": 0
+  },
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\realism-int4-review.json"
+  ]
+}

@@ -1,0 +1,173 @@
+diff --git a/deploy/final/README.md b/deploy/final/README.md
+index 586046c..0b24d52 100644
+--- a/deploy/final/README.md
++++ b/deploy/final/README.md
+@@ -1,4 +1,4 @@
+-# DG22＋P 工程候选入口
++# L3 语义复用工程候选入口
+
+ ## 2026-11-09 Windows 便携交付修复
+
+@@ -8,17 +8,17 @@
+
+ 从便携包根执行 `start.cmd`，另开窗口执行 `request-demo.cmd` 或 `status.cmd`，结束执行 `stop.cmd`；`verify.cmd` 校验发布清单，`state/` 的新增运行数据不影响静态文件核验。源码修改后应重新构建，不能把旧运行收据转移到新生产源码。实际解压运行验证范围以随包 `materials/validation/` 的本次回执为准。
+
+-状态：**NOT_ACCEPTED**。最终源码已恢复为完整源集；新构建尚未完成正式性能、运行资源及停止时延验收。`online_epochs` 不包含在本源集中。默认候选配置为 `config/config.final.acceptance.yaml`，完整 L1/L2/L3 缓存开启；前缀亲和与上游重叠按历史受测配置关闭。
++状态：**NOT_ACCEPTED（正式性能及部署验收）**。当前候选为 `l3-semantic-reuse-20261112`；新构建的正式性能、运行资源及停止时延验收仍为 pending。受控 Mock 结果见 [L3 命中率报告](../../docs/experiments/l3-semantic-hit-20261112.md)，不转移 B24/DG22＋P 历史成绩。`online_epochs` 不包含在本源集中。默认候选配置为 `config/config.final.acceptance.yaml`，完整 L1/L2/L3 缓存开启；前缀亲和与上游重叠按历史受测配置关闭。
+
+ ## 构建及身份
+
+-依赖 Go **1.27.1**、Python 3.13/3.14；Go 依赖版本及校验固定在根目录 `go.mod`/`go.sum`。从仓库根运行：
++依赖 Windows/Linux amd64 的正式 Go **1.27.x（patch ≥4）**、Python 3.13/3.14；拒绝 prerelease、devel、未知版本格式及其他 minor。Go 最低版本及依赖校验固定在根目录 `go.mod`/`go.sum`。从仓库根运行：
+
+ ```sh
+ python deploy/final/build.py --output output/final-build
+ ```
+
+-输出目录必须全新。构建版本为 `routecache-final-dg22p-20261106-pending`。收据绑定生产源码、脱敏配置、工具链版本、目标、构建参数及两份二进制 SHA256。无 Git 元数据仍可构建；不使用 Go overlay 或本机未提交文件。配置文件为合法 JSON/YAML，演示密钥只用于回环本地部署。
++输出目录必须全新。构建版本与收据 candidate 均为 `l3-semantic-reuse-20261112`。收据绑定生产源码、脱敏配置、工具链版本、目标、构建参数及两份二进制 SHA256，`historical_performance_transfer=false`。无 Git 元数据仍可构建；不使用 Go overlay 或本机未提交文件。配置文件为合法 JSON/YAML，演示密钥只用于回环本地部署。
+
+ ## 本地完整依赖部署
+
+@@ -58,4 +58,4 @@ pwsh -File deploy/final/race.ps1 -ToolchainRoot <ascii-gcc16-root>
+ python deploy/final/rollback.py <new-outside-directory>
+ ```
+
+-只在一个全新的独立目录恢复 B24 比较源，按 [B24回退清单](../../docs/releases/b24/rollback.json)校验资产；不覆盖本候选目录。B24 的原始46文件 seal 保留。生产133项冻结输入和 P overlay 来源见 [恢复收据](../../docs/releases/final-engineering-20261106/recovery.json)。历史源码一致不能把历史性能成绩转移给新二进制。
++只在一个全新的独立目录恢复 B24 比较源，按 [B24回退清单](../../docs/releases/b24/rollback.json)校验资产；不覆盖本候选目录。B24 的原始46文件 seal 保留。历史 DG22＋P 的生产133项冻结输入和 P overlay 来源见 [恢复收据](../../docs/releases/final-engineering-20261106/recovery.json)。历史源码一致不能把历史性能成绩转移给新二进制。
+diff --git a/deploy/final/build.py b/deploy/final/build.py
+index 3994f57..741df69 100644
+--- a/deploy/final/build.py
++++ b/deploy/final/build.py
+@@ -1,14 +1,15 @@
+-"""Portable, immutable build receipt for the DG22+P engineering candidate."""
++"""Portable, immutable build receipt for the L3 semantic reuse candidate."""
+ import argparse
+ import datetime as dt
+ import hashlib
+ import json
+ import os
+ from pathlib import Path
++import re
+ import subprocess
+
+ ROOT = Path(__file__).resolve().parents[2]
+-VERSION = 'routecache-final-dg22p-20261106-pending'
++VERSION = 'l3-semantic-reuse-20261112'
+
+
+ def sha(path):
+@@ -37,8 +38,9 @@ def main():
+                GOOS='windows' if os.name == 'nt' else 'linux', GOARCH='amd64',
+                GOAMD64='v1', GOFLAGS='', GOEXPERIMENT='')
+     version = subprocess.check_output([args.go, 'version'], cwd=ROOT, env=env, text=True).strip()
+-    if not version.startswith('go version go1.27.1 '):
+-        raise SystemExit('This candidate is pinned to Go 1.27.1')
++    release = re.fullmatch(r'go version go1\.27\.(0|[1-9][0-9]*) (?:windows|linux)/amd64', version)
++    if release is None or int(release.group(1)) < 4:
++        raise SystemExit('This candidate requires a released Go 1.27.x toolchain >= 1.27.4 (Windows/Linux amd64)')
+     commands = []
+     status = 'FAIL'
+     try:
+@@ -57,7 +59,7 @@ def main():
+             raise RuntimeError('Compiler inputs changed during build')
+         status = 'PASS'
+     finally:
+-        receipt = {'candidate':'DG22+P', 'version':VERSION, 'status':status, 'go':version,
++        receipt = {'candidate':VERSION, 'version':VERSION, 'status':status, 'go':version,
+                    'environment':{key:env[key] for key in ('CGO_ENABLED','GOWORK','GOTOOLCHAIN','GOMAXPROCS','GOENV','GOOS','GOARCH','GOAMD64','GOFLAGS','GOEXPERIMENT')},
+                    'source_sha256':before, 'commands':commands,
+                    'binaries_sha256':{p.name:sha(p) for p in output.iterdir() if p.name in ('gateway','gateway.exe','mock-backend','mock-backend.exe')},
+diff --git a/deploy/final/test_entrypoints.py b/deploy/final/test_entrypoints.py
+index 8a274ea..a0f9099 100644
+--- a/deploy/final/test_entrypoints.py
++++ b/deploy/final/test_entrypoints.py
+@@ -115,7 +115,7 @@ class EntryContracts(unittest.TestCase):
+             with patch.dict(os.environ,{'GOOS':'plan9','GOARCH':'arm64','GOENV':'foreign-env','GOFLAGS':'-overlay=foreign'}), \
+                  patch.object(sys,'argv',['build.py','--output',str(output)]), \
+                  patch.object(build_module,'source_identity',return_value={}), \
+-                 patch.object(build_module.subprocess,'check_output',return_value='go version go1.27.1 windows/amd64'), \
++                 patch.object(build_module.subprocess,'check_output',return_value='go version go1.27.4 windows/amd64'), \
+                  patch.object(build_module.subprocess,'run',side_effect=compile_stub):
+                 build_module.main()
+             for env in environments:
+@@ -126,6 +126,42 @@ class EntryContracts(unittest.TestCase):
+             receipt=json.loads((output/'build-receipt.json').read_text())
+             self.assertEqual(receipt['environment']['GOENV'],'off')
+
++    def test_build_rejects_unsafe_or_unknown_go_before_compiling(self):
++        versions=('go version go1.27.1 windows/amd64','go version go1.27.3 linux/amd64',
++                  'go version go1.26.9 windows/amd64','go version go1.28.0 linux/amd64',
++                  'go version go1.27.4rc1 windows/amd64','go version devel go1.27-abcdef linux/amd64',
++                  'go version go1.27.04 linux/amd64','go version go1.27.4 darwin/amd64',
++                  'go version go1.27.4 linux/arm64','unknown')
++        for version in versions:
++            with self.subTest(version=version), tempfile.TemporaryDirectory() as directory:
++                with patch.object(sys,'argv',['build.py','--output',str(Path(directory)/'build')]), \
++                     patch.object(build_module,'source_identity',return_value={}), \
++                     patch.object(build_module.subprocess,'check_output',return_value=version), \
++                     patch.object(build_module.subprocess,'run') as compile:
++                    with self.assertRaisesRegex(SystemExit,'>= 1.27.4'):
++                        build_module.main()
++                    compile.assert_not_called()
++
++    def test_build_accepts_later_go_127_patch(self):
++        with tempfile.TemporaryDirectory() as directory:
++            output=Path(directory)/'build'
++            def compile_stub(command,**kwargs):
++                Path(command[command.index('-o')+1]).write_bytes(b'fake-test-output')
++                return subprocess.CompletedProcess(command,0)
++            with patch.object(sys,'argv',['build.py','--output',str(output)]), \
++                 patch.object(build_module,'source_identity',return_value={}), \
++                 patch.object(build_module.subprocess,'check_output',return_value='go version go1.27.15 linux/amd64'), \
++                 patch.object(build_module.subprocess,'run',side_effect=compile_stub):
++                build_module.main()
++            receipt=json.loads((output/'build-receipt.json').read_text())
++            self.assertEqual(receipt['status'],'PASS')
++            self.assertEqual(receipt['go'],'go version go1.27.15 linux/amd64')
++            self.assertEqual(receipt['candidate'],'l3-semantic-reuse-20261112')
++            self.assertEqual(receipt['version'],'l3-semantic-reuse-20261112')
++            self.assertIn('-buildvcs=false',receipt['commands'][0]['flags'])
++            self.assertIn('-ldflags=-X main.version='+build_module.VERSION,receipt['commands'][0]['flags'])
++            self.assertFalse(receipt['historical_performance_transfer'])
++
+     def test_close_sends_interrupt_once_and_retains_first_receipt(self):
+         with tempfile.TemporaryDirectory() as directory:
+             stack=stack_module.Stack.__new__(stack_module.Stack)
+diff --git a/docs/interfaces/deploy.md b/docs/interfaces/deploy.md
+index 5c0e9f1..5443ccf 100644
+--- a/docs/interfaces/deploy.md
++++ b/docs/interfaces/deploy.md
+@@ -34,13 +34,13 @@ Linux 默认配置/数据/程序分别为 `/etc/routecache-acceptance`、`/var/l
+
+ 变更记录：2026-11-02，新增独立桌面验收打包契约；本候选尚未实际构建或安装，见 `docs/desktop-acceptance/validation-status.json`。
+
+-### 最终工程候选入口（2026-11-06，未正式验收）
++### 最终工程构建入口（2026-11-12，正式性能未验收）
+
+ 2026-11-09 便携交付修复：Qdrant 配置文件必须为 `qdrant.yaml`；存储、快照和临时目录归本轮独立工作目录所有。Windows 通过 `GetShortPathNameW` 获取已存在目录的系统别名，不能再 resolve 为长路径；其他平台使用相对路径。未启用短文件名的 Windows 卷应使用较浅解压目录。`Stack(..., stop_requested=None)` 的可选本地停止回调在启动各角色及健康等待时检查，停止后关闭本轮自有进程，不改变网关协议。
+
+ `portable.py start/stop/status/demo/verify [--package <目录>]` 用于 `source/`、`runtime/`、`materials/` 布局的 Windows x64 便携包。包根由源文件位置或显式参数解析，运行数据只在本包 `state/run-<12位hex>/`；`state/active.json` 用原子替换记录 starting/ready/stopping/stopped/failed。系统字节锁拒绝第二个管理器，进程退出自动释放锁；stop 只向验证过目录归属的活动轮次写 `stop.requested`，不按名称/PID关闭外部服务。启动中也可请求停止。verify 逐项核验 manifest.json 的静态文件，运行数据不要求与发布清单相同；默认加载真实 CPU L3 和双 Mock。便携包启动通过不表示桌面、Redis、GPU生成或正式性能验收通过。
+
+-`deploy/final/build.py` 为 DG22＋P 完整源集构建入口，要求 Go1.27.1，固定CGO=0、实际宿主Windows/Linux amd64、GOAMD64=v1、空GOFLAGS/GOEXPERIMENT和GOWORK=off，禁止继承外部交叉目标制造错误产物；收据绑定生产源码、配置、目标、参数和二进制SHA。候选版本标识含pending，不能视为正式发布。
++`deploy/final/build.py` 构建候选 `l3-semantic-reuse-20261112`，收据 candidate/version 与网关版本标识均绑定该新身份，仅接受正式 Go1.27.x（patch ≥4），拒绝 prerelease、devel、未知版本格式及其他 minor，固定CGO=0、实际宿主Windows/Linux amd64、GOAMD64=v1、空GOFLAGS/GOEXPERIMENT和GOWORK=off，禁止继承外部交叉目标制造错误产物；收据绑定生产源码、配置、目标、参数和二进制SHA。`historical_performance_transfer=false`，正式性能及部署验收仍为 pending；受控 Mock 结果不转移 B24/DG22＋P 历史成绩。
+
+ `config/config.final.acceptance.yaml`保留历史受测业务参数，仅使用脱敏演示身份、固定回环端口和独立collection名；L1/L2/L3开启，L2为memory，前缀亲和及upstream overlap沿用历史关闭值。`local_stack.py`默认只生成计划，显式`--run`才启真实CPU embedding/reranker、Qdrant、双Mock和网关；`--direct`只启双Mock。外部资产目录和构建目录由参数提供，资产可获取来源及全部exe/GGUF/DLL SHA见`deploy/final/assets.json`，不静默下载或替代。
+
+@@ -167,7 +167,7 @@ pwsh -File deploy/start.ps1 -GatewayPort 18080
+
+ 两个脚本都会在使用前检查路径来源：显式设置的 `MAAS_GATEWAY_PROJECT_ROOT`、`MAAS_GATEWAY_ARTIFACTS_ROOT` 和 `MAAS_GATEWAY_GO_BIN` 必须本来就是绝对路径；配置文件参数可为绝对路径，也可为仓库相对路径，后者一律相对项目根解析并禁止越界。Windows 启动器通过 `ProcessStartInfo.ArgumentList` 传参，项目根目录、配置文件路径包含空格时不会被拆分。
+
+-**Go 版本提示**：两个脚本都提示 **Go 1.27+**，与 `go.mod` 的 `go 1.27` 一致（此前提示 1.24+，已更正）。
++**Go 版本要求**：`go.mod` 的最低版本为 **Go 1.27.4**；`deploy/final/build.py` 仅接受 Windows/Linux amd64 的正式 Go1.27.x（patch ≥4）。本地启动脚本的 1.27+ 提示不替代这一构建校验。
+
+ 两者的参数口径一致（用于保持「同一实验在两个平台可比」）：
+
+@@ -248,6 +248,7 @@ docker compose -f deploy/docker-compose.review.yml up -d --build --wait
+
+ | 日期 | 变更 |
+ | --- | --- |
++| 2026-11-12 | 最终构建入口对齐 `go.mod` 的 Go1.27.4 最低版本，允许后续正式 1.27.x patch；拒绝旧版、预发布、devel、未知格式及非 Windows/Linux amd64。新 version/candidate 为 `l3-semantic-reuse-20261112`，不继承 DG22＋P 身份或历史成绩；正式性能 pending。保留构建环境隔离、收据及便携控制器语义，入口单测覆盖拒绝时不编译、后续 patch 与新身份收据。 |
+ | 2026-11-09 | 修复原生 Qdrant 配置扩展名与深层绝对存储路径；新增便携包 start/stop/status/demo/verify 控制器、启动中取消、系统锁及仅本轮停止标记。新增回归测试；实际最终 ZIP 的解压、完整 L3 启动、请求和关闭验证另记交付回执，不转移为正式性能结论。 |
+ | 2026-10-30 | **评审入口的鉴权说明按实现收窄，并给新增鉴权偏差重新编号（只改文档，未改 M11 鉴权实现）**：① `docs/INTERFACES.md` 的新增鉴权偏差由 D12 改为 **D13**——原 D12 是 TPOT 解码窗口双扣排队，其编号与全部历史引用**原样保留**，历史编号未重排；`CHANGELOG.md`、`deploy/README.md`、`docs/interfaces/tests.md`、`tests/review-smoke.ps1` 的引用同步更新。② `deploy/docker-compose.review.yml` 与 `config/config.review.yaml` 的注释改为按**已验证的实现行为**描述：`/debug/cache` 等**只读视图**走**业务密钥** `sk-review-demo`；写操作（`?action=reset`）与 `/debug/pprof/*` 走**管理密钥** `sk-review-admin-only`；`/admin/*` 走管理密钥——**不把结论扩大为"所有 `/debug/*` 用业务密钥"**。③ `docs/interfaces/api.md` 路由表是本偏差的比对基准，**未改**。⚠️ 本条**只登记文档修正**：评审编排的镜像构建、容器启动、健康检查与容器内真实 Redis 路径**在该轮未实测**（当时的判断是"本机仅有 Docker CLI、无 Docker Engine/Desktop"——**该判断后被证伪，见下条**）；A 静态解析通过，B 本地二进制冒烟为上一轮结果。 |
+ | 2026-10-30 | **新增评审编排 `deploy/docker-compose.review.yml`（评审默认入口，Mock 功能演示，L3 关闭）**：项目名 `routecache-review`，容器名不固定（与 `routecache-gateway` 项目隔离，可同时存在），镜像 `routecache-review-gateway:latest`（与严格编排分开 tag），**复用同一个 `deploy/Dockerfile` 与同一批二进制，不复制源码**；默认服务只有 `redis` / `mock-a` / `mock-b` / `gateway`，Prometheus 与 Grafana 移到 `monitoring` 可选 profile；宿主端口 `18090`（监控 `19090` / `13000`），与严格编排错开；网关 `depends_on` 三个依赖全部 `condition: service_healthy`；**刻意不设 `restart: unless-stopped`**，让启动失败停在 `failed` 并把原因留在日志里。新增 6 个 `ROUTECACHE_REVIEW_*` 环境变量（业务/管理演示密钥、两个 Mock 地址、L2 驱动与 Redis 地址），**不注入任何 `ROUTECACHE_L3_*`**。配套新增 M0 样例 `config/config.review.yaml`（L3 关闭）。**未改动严格编排 `docker-compose.yml` 的任何必填校验**：它仍然要求 7 个 `ROUTECACHE_L3_*` 变量，未被静默降级。 |

@@ -1,0 +1,529 @@
+{
+  "schema": "routecache_optimization_constraints_audit_v1",
+  "at_utc": "2026-11-03T04:43:44.188063+00:00",
+  "owner": "local-input/constraints",
+  "mutations": [
+    "exclusive creation of this audit file only"
+  ],
+  "historical_sources_modified": false,
+  "services_started": false,
+  "targets": {
+    "ttft_p99_reduction_min": 0.5,
+    "request_tpot_arithmetic_mean_reduction_min": 0.2,
+    "historical_new_window_p99_reduction_min": 0.3,
+    "comparison": "D direct backend / O optimized gateway",
+    "primary_tpot_definition": "For each complete request: (last real nonempty content - first real nonempty content)/(usage output work units - 1); arithmetic mean over full planned complete-request population; missing timestamps not zero-filled; single-body replay may be zero",
+    "unit": "synthetic Mock work units; cache delivery distinct from backend generation; not real-model tokens",
+    "official_numeric_thresholds": {
+      "ttft_p99": 0.3,
+      "tpot": 0.2
+    },
+    "official_tpot_aggregation": "unspecified in supplied official PDF",
+    "local_pass_is_official_acceptance": false,
+    "official_source": {
+      "path": "workspace/ict-industry-education-innovation-develop\\docs\\reference\\competition-problem-07-maas-smart-routing-and-multilevel-cache.pdf",
+      "pages": [
+        7,
+        8
+      ]
+    },
+    "higher_authorization_source": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\main\\user-time-scale-revision.txt",
+      "lines": [
+        20,
+        22
+      ]
+    }
+  },
+  "screen_protocol": {
+    "tool": "AIPerf native pressure, metrics, HTTP trace",
+    "concurrency": 1024,
+    "requests_each_arm": 65536,
+    "new_each": 32768,
+    "repeat_each": 32768,
+    "serial_arms": true,
+    "fixed_single_pass": true,
+    "historical_workload_sha256": "52140fa5d4f63fe08c4b50f1caed05c9c436bae0b05926c5148da381d3a86f25",
+    "historical_labels_sha256": "f457404f694e76052573705cc493b4710e3e396e10c72ec3db148f7e24678700",
+    "strict_protocol_source": "workspace/aiperf-strict5050-c1024-20261103-120039\\protocol.json",
+    "new_prompt_supersedes_old_concurrency_cap300": true
+  },
+  "formal_acceptance": {
+    "minimum_independent_paired_repetitions": 3,
+    "each_arm_continuous_measured_seconds_min": 600,
+    "same_candidate_required": true,
+    "pre_frozen_holdout_required": true,
+    "fixed_65536_screen_is_formal_acceptance": false,
+    "formal_request_count_and_holdout": "must be frozen before business; enough unique 50/50 workload for continuous600s; current65536 screen duration160s is insufficient",
+    "source": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\main\\user-time-scale-revision.txt",
+      "lines": [
+        16,
+        22,
+        25,
+        27
+      ]
+    }
+  },
+  "timebox": {
+    "start_asia_shanghai": "2026-11-01T09:59:26+08:00",
+    "deadline_asia_shanghai": "2026-11-11T09:59:26+08:00",
+    "no_new_scenarios_or_complete_candidates_after_asia_shanghai": "2026-11-10T09:59:26+08:00",
+    "last_new_load_asia_shanghai": "2026-11-10T21:59:26+08:00",
+    "resets_with_new_goal": false,
+    "source": "workspace/cl10-20261102-7e42\\main\\timebox.json"
+  },
+  "candidate_slots": {
+    "complete_candidates_max": 3,
+    "historical_latest_registered_slot": 2,
+    "historical_candidate_id": "candidate-2",
+    "historical_binary_sha256": "816dce665843ff093fa2420c58bb00ce6c5c42d6392ded84c5686eb3fbce3ebb",
+    "remaining_complete_slots_upper_bound": 1,
+    "subsequent_diagnostics_are_not_completed_formal_candidates": true,
+    "source": "workspace/cl10-20261102-7e42\\candidate-package-v1.json"
+  },
+  "resource_limits": {
+    "min_available_memory_bytes_live": 7516192768,
+    "next_action_extra_memory_reserve_bytes": 536870912,
+    "min_free_disk_bytes": 34359738368,
+    "per_window_early_bytes": 805306368,
+    "per_window_hard_bytes": 1073741824,
+    "audit_reserve_bytes": 117440512,
+    "finish_reserve_bytes": 67108864,
+    "aggregate_early_bytes": 25769803776,
+    "aggregate_hard_bytes": 34359738368,
+    "gate_bytes": "max(logical_bytes, FILE_STANDARD_INFO.AllocationSize) + next full action forecast including audit/finish",
+    "aggregate_scope_for_current_recovery": "Conservative union of inherited campaign and successor diagnostic evidence roots, deduplicated by physical file ID; dependency caches excluded; no directory/Goal reset",
+    "source": {
+      "path": "workspace/cl10-20261102-7e42\\protocol.json",
+      "lines": [
+        153,
+        166
+      ]
+    },
+    "actual_gate_source": {
+      "path": "workspace/cl10-20261102-7e42\\entry\\closed_loop_load_v300.py",
+      "lines": [
+        415,
+        429
+      ]
+    },
+    "ntfs_transparent_compression_can_restore_gate_headroom": false,
+    "strict_4GiB_per_arm_24GiB_disk_4GiB_memory_is_relaxation_authorized_by_current_prompt": false,
+    "outer_timeout_seconds": 900,
+    "outer_timeout_source": "workspace/aiperf-strict5050-c1024-20261103-120039\\protocol.json",
+    "decoded_response_cap_bytes": 8388608
+  },
+  "budget": {
+    "limit_seconds": 86400,
+    "historical_cl10_charged_total_seconds": 12430,
+    "historical_ledger_source": "workspace/cl10-20261102-7e42\\main\\load-time-ledger.jsonl",
+    "successor_diagnostic_conservative_charged_seconds": 9972,
+    "charged_total_seconds_with_conservative_diagnostics": 22402,
+    "remaining_seconds_before_future_reservations": 63998,
+    "rule": "Every unique later window charged ceil(max(planned,observed full per-window wall)+10), includes failed/stopped/attempts/pilot; standalone runner wall similarly charged. JMeter cumulative campaign timestamps not summed per window. Imported baselines identified by same original timestamps+case charged once. This is conservative accounting, not measured pure business duration. Historical ledgers untouched.",
+    "unobserved_other_work": "No claim beyond named existing diagnostic roots; any newly discovered load must be debited before activation. This does not release pending formal reservations.",
+    "unique_receipt_count": 101,
+    "window_charge_table_sha256": "f8a7727c459294b90eca2b6398af14f8c1fd42b8f72d06588abdb9ceb5cbba7c",
+    "per_root_conservative_charges": [
+      {
+        "unique_execution_receipts": 29,
+        "conservative_seconds": 3516,
+        "receipt_groups": {
+          "main": 24,
+          "attempts": 5
+        },
+        "failed_receipts": 2,
+        "root_name": "aiperf-baseline-l3-c2-4096-20261103-100101"
+      },
+      {
+        "unique_execution_receipts": 1,
+        "conservative_seconds": 106,
+        "receipt_groups": {
+          "main": 1
+        },
+        "failed_receipts": 0,
+        "root_name": "aiperf-gateway-c32-60s-20261103-083242-8c73b1"
+      },
+      {
+        "unique_execution_receipts": 1,
+        "conservative_seconds": 122,
+        "receipt_groups": {
+          "main": 1
+        },
+        "failed_receipts": 0,
+        "root_name": "aiperf-mock-c200-60s-20261103-002925-0bb14c"
+      },
+      {
+        "unique_execution_receipts": 17,
+        "conservative_seconds": 1792,
+        "receipt_groups": {
+          "main": 12,
+          "attempts": 5
+        },
+        "failed_receipts": 5,
+        "root_name": "aiperf-openloop-r128-4096-20261103-111500"
+      },
+      {
+        "unique_execution_receipts": 3,
+        "conservative_seconds": 490,
+        "receipt_groups": {
+          "main": 2,
+          "pilot": 1
+        },
+        "failed_receipts": 0,
+        "root_name": "aiperf-strict5050-c1024-20261103-120039"
+      },
+      {
+        "unique_execution_receipts": 20,
+        "conservative_seconds": 1584,
+        "receipt_groups": {
+          "main": 20
+        },
+        "failed_receipts": 0,
+        "root_name": "jmeter-mock-l3-c2-1024-20261103-081504-73b6da"
+      },
+      {
+        "unique_execution_receipts": 20,
+        "conservative_seconds": 1561,
+        "receipt_groups": {
+          "main": 20
+        },
+        "failed_receipts": 0,
+        "root_name": "jmeter-mock-l3-cap2048-20261103-092532-v3"
+      },
+      {
+        "unique_execution_receipts": 10,
+        "conservative_seconds": 801,
+        "receipt_groups": {
+          "main": 10
+        },
+        "failed_receipts": 0,
+        "root_name": "jmeter-mock-l3-wait120s-20261103-085016-v2"
+      }
+    ],
+    "duplicate_imports_not_recharged_count": 10,
+    "duplicate_import_receipt_source": "workspace/jmeter-mock-l3-wait120s-20261103-085016-v2\\baseline-reuse.json"
+  },
+  "evidence_inventory": {
+    "at_utc": "2026-11-03T04:43:44.185683+00:00",
+    "logical_bytes_lower_bound": 30211068821,
+    "allocated_bytes": 30237724384,
+    "gate_lower_bound_bytes": 30237724384,
+    "above_aggregate_early_line": true,
+    "above_aggregate_hard_line": false,
+    "scan_is_atomic": false,
+    "exclusions": [
+      "venv",
+      "tiktoken-cache",
+      "uv-cache"
+    ],
+    "deduplication": "Unique physical file IDs (st_dev,st_ino) counted once across roots. Logical and AllocationSize both measured for these unique files. Path-sum totals retained separately. Hardlink aliases from imported JMeter baselines are not charged twice as physical storage. New owned diagnostic roots still must not introduce hardlinks.",
+    "hardlink_alias_count": 110,
+    "hardlink_alias_logical_bytes": 475655224,
+    "errors": [],
+    "roots": [
+      {
+        "root": "workspace/aiperf-baseline-l3-c2-4096-20261103-100101",
+        "logical_path_sum_bytes": 10966510239,
+        "allocated_path_sum_bytes": 10969446736,
+        "unique_file_logical_bytes": 10966510239,
+        "unique_file_allocated_bytes": 10969446736,
+        "files": 3426,
+        "mutable": false
+      },
+      {
+        "root": "workspace/aiperf-gateway-c32-60s-20261103-083242-8c73b1",
+        "logical_path_sum_bytes": 30017163,
+        "allocated_path_sum_bytes": 30082240,
+        "unique_file_logical_bytes": 30017163,
+        "unique_file_allocated_bytes": 30082240,
+        "files": 64,
+        "mutable": false
+      },
+      {
+        "root": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c",
+        "logical_path_sum_bytes": 33605926,
+        "allocated_path_sum_bytes": 33661608,
+        "unique_file_logical_bytes": 33605926,
+        "unique_file_allocated_bytes": 33661608,
+        "files": 61,
+        "mutable": false
+      },
+      {
+        "root": "workspace/aiperf-openloop-r128-4096-20261103-111500",
+        "logical_path_sum_bytes": 3886302281,
+        "allocated_path_sum_bytes": 3888015608,
+        "unique_file_logical_bytes": 3886302281,
+        "unique_file_allocated_bytes": 3888015608,
+        "files": 2218,
+        "mutable": false
+      },
+      {
+        "root": "workspace/aiperf-strict5050-c1024-20261103-120039",
+        "logical_path_sum_bytes": 1762464035,
+        "allocated_path_sum_bytes": 1762822184,
+        "unique_file_logical_bytes": 1762464035,
+        "unique_file_allocated_bytes": 1762822184,
+        "files": 410,
+        "mutable": false
+      },
+      {
+        "root": "workspace/jmeter-mock-l3-c2-1024-20261103-081504-73b6da",
+        "logical_path_sum_bytes": 3611468355,
+        "allocated_path_sum_bytes": 3613070808,
+        "unique_file_logical_bytes": 3611468355,
+        "unique_file_allocated_bytes": 3613070808,
+        "files": 1674,
+        "mutable": false
+      },
+      {
+        "root": "workspace/jmeter-mock-l3-cap2048-20261103-092532-v3",
+        "logical_path_sum_bytes": 1254076175,
+        "allocated_path_sum_bytes": 1255828792,
+        "unique_file_logical_bytes": 1254076175,
+        "unique_file_allocated_bytes": 1255828792,
+        "files": 1739,
+        "mutable": false
+      },
+      {
+        "root": "workspace/jmeter-mock-l3-wait120s-20261103-085016-v2",
+        "logical_path_sum_bytes": 3416490843,
+        "allocated_path_sum_bytes": 3418111832,
+        "unique_file_logical_bytes": 2940835619,
+        "unique_file_allocated_bytes": 2942260496,
+        "files": 1537,
+        "mutable": false
+      },
+      {
+        "root": "workspace/extreme-load-20261101-084255-7e42",
+        "logical_path_sum_bytes": 2714490423,
+        "allocated_path_sum_bytes": 2724598720,
+        "unique_file_logical_bytes": 2714490423,
+        "unique_file_allocated_bytes": 2724598720,
+        "files": 5893,
+        "mutable": false
+      },
+      {
+        "root": "workspace/cl10-20261102-7e42",
+        "logical_path_sum_bytes": 2896077778,
+        "allocated_path_sum_bytes": 2902651176,
+        "unique_file_logical_bytes": 2896077778,
+        "unique_file_allocated_bytes": 2902651176,
+        "files": 4053,
+        "mutable": false
+      },
+      {
+        "root": "workspace/routecache-opt-20261103-01a19fb2",
+        "logical_path_sum_bytes": 115220827,
+        "allocated_path_sum_bytes": 115286016,
+        "unique_file_logical_bytes": 115220827,
+        "unique_file_allocated_bytes": 115286016,
+        "files": 32,
+        "mutable": true
+      }
+    ],
+    "strict_existing_arm_sizes": [
+      {
+        "arm": "c1024-baseline",
+        "logical_bytes": 638147120
+      },
+      {
+        "arm": "c1024-l3",
+        "logical_bytes": 892625234
+      }
+    ],
+    "inventory_self_size_note": "Includes old larger audit before replacement; therefore current root has an additional conservative few MiB counted until next authoritative scan."
+  },
+  "load_admission": {
+    "admitted": false,
+    "reason": "Deduplicated inherited evidence max(logical,allocated) exceeds24GiB early line; strict L3 is851.274MiB >768MiB early. Offline implementation may continue, load requires reviewed resource recovery.",
+    "offline_diagnosis_minimal_code_and_builds_may_continue_with_own_resource_headroom": true,
+    "not_a_goal_blocked_status": true
+  },
+  "ownership": {
+    "historical_dirty_and_untracked_files": "read-only absent verified transfer; no reset/clean/broad staging",
+    "historical_whitelist_source": "workspace/extreme-load-20261101-084255-7e42\\ownership.md",
+    "historical_root_no_production_authorization_is_superseded_by_current_user_optimization_authorization": true,
+    "historical_existing_file_ownership_is_not_implicitly_transferred": true,
+    "new_isolated_worktree": "current user explicitly permits suitable isolated worktree if needed; existing checkout should be preserved",
+    "historical_budgets_and_ledgers": "immutable",
+    "ordinary_performance_entry": "historically disabled; any new AIPerf controlled entry must preserve inherited gates and independent review; no legacy entry bypass"
+  },
+  "compression_plan_preparation_only": {
+    "mutation_authorized": false,
+    "owners_verified_for_historical_mutation": false,
+    "historical_bytes_changed": false,
+    "method": "Lossless gzip stream of closed raw evidence, keeping all original decoded bytes and existing SHA, compressed/decompressed SHA receipt, original->archive mapping, reversible restoration path and consumer update/review. No deleting failed records, no ledger change. Source replacement/removal only after ownership/approval and exact full verify; dual copy alone cannot recover logical headroom. NTFS attribute compression alone does not reduce logical gate.",
+    "scope": "Concrete largest20 closed-file candidates from30 sampled large files; no original payload modified",
+    "projected_next_screen_window_with_reserves_bytes": 1073741824,
+    "reclaim_required_for_24GiB_plus_1GiB_projected_window_bytes": 5541662433,
+    "sample_estimations_are_not_admission_evidence": true,
+    "candidates": [
+      {
+        "path": "workspace/aiperf-baseline-l3-c2-4096-20261103-100101\\batches\\c4096-l3\\artifacts\\profile_export_raw.jsonl",
+        "bytes": 801002181,
+        "existing_manifest_sha256": "28b1d5422967c1b9b957256af5b396eed3b8fc3544e12849771e608a8ab00a73",
+        "sample_zlib_level1_ratio": 0.1264,
+        "estimated_reclaim_bytes": 699757541
+      },
+      {
+        "path": "workspace/aiperf-baseline-l3-c2-4096-20261103-100101\\batches\\c4096-l3\\artifacts\\profile_export.jsonl",
+        "bytes": 770163442,
+        "existing_manifest_sha256": "892072e8c56810fad8e79a51507b00dd3daa83f871ef7244b791ab0ee8b50af5",
+        "sample_zlib_level1_ratio": 0.18125,
+        "estimated_reclaim_bytes": 630568629
+      },
+      {
+        "path": "workspace/aiperf-baseline-l3-c2-4096-20261103-100101\\batches\\c2048-l3\\artifacts\\profile_export_raw.jsonl",
+        "bytes": 557924018,
+        "existing_manifest_sha256": "a45045f1ae8204bb87d7ff9b44c7301c147f92cfad96421ddd7f11ae62afe2f1",
+        "sample_zlib_level1_ratio": 0.11981,
+        "estimated_reclaim_bytes": 491078768
+      },
+      {
+        "path": "workspace/aiperf-baseline-l3-c2-4096-20261103-100101\\batches\\c2048-l3\\artifacts\\profile_export.jsonl",
+        "bytes": 531820771,
+        "existing_manifest_sha256": "20fdc04468811ea40eced0624a9d1a64a7beb544515e0585a5830ae0478b72d1",
+        "sample_zlib_level1_ratio": 0.19442,
+        "estimated_reclaim_bytes": 428422381
+      },
+      {
+        "path": "workspace/aiperf-baseline-l3-c2-4096-20261103-100101\\batches\\c1024-l3\\artifacts\\profile_export_raw.jsonl",
+        "bytes": 477156036,
+        "existing_manifest_sha256": "e63aad55e5d9dd999f8dfdb3bd56347e7efc1115172991c1ae560fd1f178ec33",
+        "sample_zlib_level1_ratio": 0.11884,
+        "estimated_reclaim_bytes": 420450443
+      },
+      {
+        "path": "workspace/aiperf-baseline-l3-c2-4096-20261103-100101\\attempts\\c4096-baseline-unbounded\\artifacts\\profile_export_raw.jsonl",
+        "bytes": 470810651,
+        "existing_manifest_sha256": "131ca2f3956362012a8f98a7cfd243e636db857b85de68c400290afba78dc1db",
+        "sample_zlib_level1_ratio": 0.1041,
+        "estimated_reclaim_bytes": 421799627
+      },
+      {
+        "path": "workspace/aiperf-baseline-l3-c2-4096-20261103-100101\\batches\\c4096-baseline\\artifacts\\profile_export_raw.jsonl",
+        "bytes": 469041768,
+        "existing_manifest_sha256": "734e0ca6f79a222fb8f056e5e12fbe17466ee005a96fe4f0e16811e21a8bd56e",
+        "sample_zlib_level1_ratio": 0.10408,
+        "estimated_reclaim_bytes": 420224572
+      },
+      {
+        "path": "workspace/aiperf-openloop-r128-4096-20261103-111500\\batches\\c4096-baseline\\artifacts\\profile_export_raw.jsonl",
+        "bytes": 454548785,
+        "existing_manifest_sha256": null,
+        "sample_zlib_level1_ratio": 0.09882,
+        "estimated_reclaim_bytes": 409627493
+      },
+      {
+        "path": "workspace/aiperf-baseline-l3-c2-4096-20261103-100101\\batches\\c1024-l3\\artifacts\\profile_export.jsonl",
+        "bytes": 454157074,
+        "existing_manifest_sha256": "857c47594a2f685f6c50a3474b600825ba2c42c3079b9ddb2d65e4fbc04bb4af",
+        "sample_zlib_level1_ratio": 0.19626,
+        "estimated_reclaim_bytes": 365023843
+      },
+      {
+        "path": "workspace/jmeter-mock-l3-c2-1024-20261103-081504-73b6da\\batches\\c0128-l3\\native\\gateway.stdout.log",
+        "bytes": 385057800,
+        "existing_manifest_sha256": null,
+        "sample_zlib_level1_ratio": 0.05576,
+        "estimated_reclaim_bytes": 363585682
+      },
+      {
+        "path": "workspace/aiperf-baseline-l3-c2-4096-20261103-100101\\batches\\c4096-l3\\native\\gateway.stdout.log",
+        "bytes": 382799089,
+        "existing_manifest_sha256": "b5ca2a71180b68251eb1487d5675ba26285109033602957fd29354f14bd9c4ea",
+        "sample_zlib_level1_ratio": 0.06767,
+        "estimated_reclaim_bytes": 356893370
+      },
+      {
+        "path": "workspace/jmeter-mock-l3-wait120s-20261103-085016-v2\\batches\\c0512-l3\\native\\gateway.stdout.log",
+        "bytes": 372438772,
+        "existing_manifest_sha256": "bee94160be3715872a897887b263cc664e165a96d1bf960a0392b649312d9814",
+        "sample_zlib_level1_ratio": 0.05718,
+        "estimated_reclaim_bytes": 351143087
+      },
+      {
+        "path": "workspace/jmeter-mock-l3-wait120s-20261103-085016-v2\\batches\\c1024-l3\\native\\gateway.stdout.log",
+        "bytes": 366951165,
+        "existing_manifest_sha256": "d17b5d413f043bcc7a060e3fdbfa34a9d9633311e27e174f83bb3e9ff11146b7",
+        "sample_zlib_level1_ratio": 0.05616,
+        "estimated_reclaim_bytes": 346341356
+      },
+      {
+        "path": "workspace/jmeter-mock-l3-c2-1024-20261103-081504-73b6da\\batches\\c0256-l3\\native\\gateway.stdout.log",
+        "bytes": 347712394,
+        "existing_manifest_sha256": null,
+        "sample_zlib_level1_ratio": 0.05616,
+        "estimated_reclaim_bytes": 328182193
+      },
+      {
+        "path": "workspace/jmeter-mock-l3-c2-1024-20261103-081504-73b6da\\batches\\c0512-l3\\native\\gateway.stdout.log",
+        "bytes": 335780580,
+        "existing_manifest_sha256": null,
+        "sample_zlib_level1_ratio": 0.05543,
+        "estimated_reclaim_bytes": 317167740
+      },
+      {
+        "path": "workspace/jmeter-mock-l3-wait120s-20261103-085016-v2\\batches\\c0256-l3\\native\\gateway.stdout.log",
+        "bytes": 327559493,
+        "existing_manifest_sha256": "92834bc4af4b3dba16546440b3dc348e662b41f2b93e19469dd71a42cce31a3d",
+        "sample_zlib_level1_ratio": 0.05811,
+        "estimated_reclaim_bytes": 308525471
+      },
+      {
+        "path": "workspace/jmeter-mock-l3-wait120s-20261103-085016-v2\\batches\\c0128-l3\\native\\gateway.stdout.log",
+        "bytes": 315712906,
+        "existing_manifest_sha256": "206bc69d6483195d69f4e0c3a7ba7da45a336e29b9b2fd9400cebd8030be15fa",
+        "sample_zlib_level1_ratio": 0.05957,
+        "estimated_reclaim_bytes": 296904364
+      },
+      {
+        "path": "workspace/aiperf-strict5050-c1024-20261103-120039\\batches\\c1024-baseline\\artifacts\\profile_export_raw.jsonl",
+        "bytes": 313933263,
+        "existing_manifest_sha256": null,
+        "sample_zlib_level1_ratio": 0.1039,
+        "estimated_reclaim_bytes": 281313888
+      },
+      {
+        "path": "workspace/aiperf-strict5050-c1024-20261103-120039\\batches\\c1024-l3\\artifacts\\profile_export_raw.jsonl",
+        "bytes": 306981086,
+        "existing_manifest_sha256": null,
+        "sample_zlib_level1_ratio": 0.10762,
+        "estimated_reclaim_bytes": 273943757
+      },
+      {
+        "path": "workspace/aiperf-baseline-l3-c2-4096-20261103-100101\\batches\\c2048-l3\\native\\gateway.stdout.log",
+        "bytes": 273896053,
+        "existing_manifest_sha256": "c6f807e015347cde3f6cbefeed3d66d95e941c9d219316b4e47615cee2650aff",
+        "sample_zlib_level1_ratio": 0.06903,
+        "estimated_reclaim_bytes": 254987601
+      }
+    ],
+    "required_before_mutation": [
+      "Verify authorizing ownership for exact paths",
+      "Freeze concrete original/archive/restore mapping and full decoded SHA",
+      "Confirm no active process is writing each source",
+      "Obtain required approval for altering unowned historical source paths",
+      "Compress streaming under frozen memory/disk budgets; preserve all bytes; fail closed on mismatch",
+      "Recompute max(logical,allocated), aggregate projection, per-window forecast, disk and memory before load"
+    ],
+    "all30_sample_estimated_reclaim_bytes": 9816006177,
+    "existing_manifest_hashes_independently_rehashed": false,
+    "selected_path_ownership_transferred": false,
+    "sample_bytes_each_file": 3145728,
+    "all_selected_samples_stat_stable": true,
+    "selected_sample_estimated_reclaim_bytes": 7765941806
+  },
+  "path_encoding_validation": {
+    "all_absolute_source_paths_exist": true,
+    "checked_path_count": 51,
+    "missing": [],
+    "json_ensure_ascii": true,
+    "workspace_utf16_codepoints": [
+      "0x7ade",
+      "0x8d5b"
+    ]
+  }
+}

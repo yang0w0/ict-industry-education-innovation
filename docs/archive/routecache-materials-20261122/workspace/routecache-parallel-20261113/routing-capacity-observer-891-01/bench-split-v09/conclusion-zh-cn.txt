@@ -1,0 +1,52 @@
+本包仅离线审阅，不是机器票或native已就绪声明。产品Go零变化；C07的897个父文件逐字节不动，
+仅新增一个M11 bench test文件，原 BenchmarkCapacityObserverScalar 所在文件SHA cb86870d...完全不变。
+
+08已实测组件中位：OFF1581/ON7835 ns/op，+6254 ns；1281/5585 B/op，+4304 B；
+13/20 allocs/op，+7；376/1822 scalar JSON bytes/op，+1446。它包含准入/choice/entry/trace/
+快照/JSON，不能归因成“编码开销”，不能外推原生P99或完整日志上界。
+
+拆测代码：新增Capture和MarshalSnapshot两项OFF/ON，连同原整段校准共18行预期结果。
+构造、随机epoch、原型生成/语义与编码比对、两份预制期望JSON写出均在timer外。
+Capture保留真实时钟与累积counter，记录last snapshot bytes而非假称平均日志bytes/op。
+Marshal每臂使用同一完整不可变原型，含原UNKNOWN/missing_sample；不同臂实际epoch/时间数值
+允许不同但不删字段、不补零，单臂所有循环须编码为同一份期望JSON。
+两项之和不强制拟合整段（sinks、时钟、counter位数、GC可不同）。当前只有字面平衡检查，
+Go/gofmt/benchmark均NOT_RUN；精确命令和输出单位在SPLIT-BENCH-COMMAND.json，controller待审后另绑。
+
+请求数：已读本机AIPerf源码，--request-count真实存在且duration/count先达者停止；warmup count
+要求>0，不能虚构--warmup-request-count0。拟每臂C32/60s、配置request-count2048，omit warmup flags；
+必须核effective config无warmup，并确认wire计数及不触发cap。提前触cap或资源guard就不是完整60秒，
+不能等待空闲凑时长称通过。当前实际N、bench-shape等效操作F和完整记录上界均UNKNOWN。
+例如F=2048时仅组件增量算术为12,808,192 ns、8,814,592 B allocation traffic、14,336 allocs、
+2,961,408 scalar JSON bytes；实际native重试/四候选snapshot/队列复检/抓取/日志封装不等同F=N。
+allocation traffic不是RSS峰值，也不加进磁盘预算。
+
+现有采样能力：access日志无逐请求sampler，启用info/access时拟100%；两个arm的旧scalar/phases
+均ON、log_decisions均false（固定不输出完整candidate，并非随机采样）。A/D/时钟/抓取仍逐次，
+不以采样省计数。phase slow_fraction是聚合缓冲口径，不能冒充access日志采样。
+
+日志分母：client应发/实际wire、native完成/失败导出、gateway终结/metrics、logger生成、
+文件完整行/字节、唯一ID关联、fallback/no-ID/partial/duplicate分别记。
+当前M1不计生成/写入/丢失，忽略Write的n/error，无Sync/fsync；logger生成与精确drop、持久落盘
+耗时UNKNOWN。缺join不能判成磁盘丢日志，stdout文件字节也不是物理flush延迟。
+最小取证是同binary的小fixture捕获完整M1 envelope与最长输入/错误/重试/取消/过代记录，报告
+经验最大值而非硬上界；再审变量字段约束、绑外部字节/文件数/余量guard，才能排native。
+
+磁盘：根已核现有payload607,291,316B含cache304,220,336B/modcache38,317,270B，
+E free22,731,694,080B已反映所有既有目录，不能再扣一次。未来每份tagged bank逻辑2,209,557,373B。
+拟raw保留8臂各一次、零raw副本、零压缩节省；16文件slots/臂*16MiB仅为待落实的2GiB envelope，
+实际完整文件manifest和Writer overshoot尚未界定。另含cache到既定1GiB差额769,521,488B、
+两源码副本约56.8MB、128MiB构建/包envelope和512MiB合计临时上限。
+四份未来bank+这些envelope后约余10,248,591,692B，高于8GiB仅1,658,657,100B，仍有未知DB增长/
+文件系统allocation，不能宣称安全。若他线四份+本线一份=五份，约余8,039,034,319B，低门槛
+550,900,273B；八份保留则更不足。外部模板/已有copies是否已占用必须按物理路径清点避免双算。
+不自提限额、不删别人数据；可审方案是协调同时新增/保留bank总数，自己的单working clone串行
+排空/取证后重置，不额外留每臂live DB；即使如此四份他线与一份本线共存仍不能开测。
+
+Native冻图：同891派生单binary R0，仅capacity OFF/ON；OFF/ON/ON/OFF后独立反序ON/OFF/OFF/ON。
+完整G0 reference CFG两份已生成，唯一pair diff为capacity flag，phases均true/log_decisions均false。
+它们含未重绑旧服务/库引用，仅reference-only，不能启动；893 G0与handler草案也非同配置。
+容差提案在看native结果前固定为全请求P99/meanTPOT/meanITL<=OFF*1.02、RPS>=OFF*.98，
+正确性/错误及分母另核；这是诊断非劣性提案，不是40%比赛判据。实际初始库兼容/私有库、
+workload/labels/hash、ports、完整runtime CFG、binary、runner、GC与日志边界均待就绪。
+不把893代码合并进891；新joint只有指定作者写入，本线等最终两交叉文件/全图SHA后只读审。

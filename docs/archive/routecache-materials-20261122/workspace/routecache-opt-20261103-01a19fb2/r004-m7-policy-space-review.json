@@ -1,0 +1,227 @@
+{
+  "schema": "r004_m7_policy_space_readonly_review_v1",
+  "at_utc": "2026-11-03T13:32:15.214614+00:00",
+  "reviewer": "local-input/resource_resume",
+  "decision": "offline_only_no_justified_native_pair",
+  "universal_impossibility_claim": false,
+  "services_started": false,
+  "builds_run": false,
+  "source_or_config_changes": false,
+  "pressure_started": false,
+  "ledger_mutations": false,
+  "module_read_boundary": "M7 implementation only; other modules interface documents and existing frozen receipts. M13 formula supplied and confirmed by source owner; no M4/M11/M13 implementation was read.",
+  "frozen_payload_population": {
+    "requests": 8192,
+    "NEW": 4096,
+    "REPEAT": 4096,
+    "model": "DeepSeek33BV3",
+    "max_tokens": 512,
+    "temperature": 0,
+    "stream": true,
+    "message_roles": [
+      "user"
+    ],
+    "M7_predicted_output_class": "long",
+    "actual_future_Mock_output_units": "20..80 from shared RNG; unavailable to production scheduler",
+    "natural_shared_prefix": "empty per M9/M13 contract; no messages inserted"
+  },
+  "current_controls": {
+    "physical_endpoints_for_model": 1,
+    "max_concurrency_per_instance": 1024,
+    "queue_enabled": true,
+    "short_capacity": 1024,
+    "long_capacity": 1024,
+    "queue_max_wait_ms": 120000,
+    "prefix_enabled": false,
+    "output_pools_enabled": false,
+    "admission_adaptive_fairshare_strategy": "not explicitly configured; disabled/defaultweighted_cost per frozen contract, not runtime occupancy observation"
+  },
+  "counter_boundaries": {
+    "temporary_reservation": "tryReserveLocked atomic live+reserved check; commit handoff immediately releases reserved",
+    "real_work": "Start/BeginWork/Commit, complete WorkTicket kept through real termination/reader cleanup; FinishWork calls work.Finish before capacity-release event",
+    "waiting_dimension": "live - ActiveDecode + reserved, floored0",
+    "decode_dimension": "ActiveDecode + reserved",
+    "first_visible_decode_boundary": "Gateway StartDecode only after first visible body (Mock first8 output units); not physical backend decode start",
+    "proxy_warnings": [
+      "adapter_dispatch is before Adapter.Do, not server receipt",
+      "response_terminal is write/Flush return, not EOF",
+      "handler_finalize is logAccess sample, not handler return, FinishWork or reader close",
+      "M4 live and Mock wholeI have distinct networking/cleanup boundaries"
+    ]
+  },
+  "Mock_source_owner_attestation": {
+    "owner": "local-input/inventory_fix",
+    "source_main_go_sha256": "249dee8be2ee35164b4bfc9c1d87998e48dff118de201095ffa28a7a2411ddaa",
+    "runtime_exe_sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7",
+    "scope": "Owner matched source build manifest and actual released binary; not a newly reproduced build",
+    "entry": "inflight Add1 before capacity check; deferred release after whole handler return",
+    "queue": "I0<=16 =>0, else min(800,30*(I0-16)+J), J0..30; sampled once at entry and not revoked",
+    "decode": "Each output unit independently samples current wholeI:8*min(4,1+.08*max(0,I-6))ms; already scheduled sleep unchanged",
+    "first_body": "after8 output units; remaining flush every8 or final remainder",
+    "P_current_ms": 120,
+    "N": "shared RNG20..80, dispatch-dependent assignment",
+    "prefix_confirmation": "prefixOf excludes last message; singleuser input has empty prefix; inserting messages changes frozen input"
+  },
+  "observed_NEW": {
+    "control_handler_dispatch_mean_ms": 0.346041552734375,
+    "treatment_handler_dispatch_mean_ms": 0.342557177734375,
+    "control_dispatch_visible_mean_ms": 1177.049288354492,
+    "treatment_dispatch_visible_mean_ms": 1176.763211352539,
+    "control_NEW_window_P99_ms": 29.473669620253162,
+    "treatment_NEW_window_P99_ms": 29.472501265822785,
+    "NEW_client_starts_first_point1_second_each_arm": 513,
+    "client_start_is_not_backend_arrival": true,
+    "retained_MISS_whole_mean_TPOT_contribution_drop_ms": 0.0027370342015833205
+  },
+  "fixed_K_dimension_example": {
+    "not_dynamic_bound_or_measurement": true,
+    "N": 50,
+    "prefill_ms": 120,
+    "jitter_mean_ms": 15,
+    "K28": {
+      "unit_step_ms": 22.08,
+      "queue_mean_ms": 375,
+      "service_ms": 1599,
+      "toy_requests_per_second": 17.51094434021263,
+      "N80_window_ms": 20.123544303797466
+    },
+    "K1024": {
+      "unit_step_ms": 32,
+      "queue_ms": 800,
+      "service_ms": 2520,
+      "toy_requests_per_second": 406.3492063492063
+    }
+  },
+  "dynamic_wave_counterexample": {
+    "status": "offline illustrative trajectory, not frozen input or candidate",
+    "dispatch_at_t0": 64,
+    "N_vector": {
+      "first": 80,
+      "following63": 20
+    },
+    "jitter_ms": 0,
+    "prefill_ms": 120,
+    "queue_entry_order_I0": "1..64",
+    "event_tie_rule": "sort by (time,request index); completion decrements I only on last output unit, next unit resamples I",
+    "all_finished_before_next_wave": true,
+    "first_request_body_ms": 376,
+    "first_request_finish_ms": 1718.72,
+    "first_request_window_ms": 16.996455696202528,
+    "wave_TTFT_over_R3_reference851_281155_ms": 33,
+    "wave_complete_requests_per_second": 37.237013591509964,
+    "production_N_or_label_oracle": false,
+    "supports_universal_fixed_K_rejection": false,
+    "supports_next_native_pair": false,
+    "limitations": [
+      "Exact chosen length mixture is not frozen workload and must never replace it",
+      "Later wave Gateway wait must be added to TTFT and complete-request latency",
+      "TTFT and NEW-window failing1pct populations may differ; full arithmetic mean and120s timeout remain required"
+    ]
+  },
+  "conditional_low_K_start_population_bound": {
+    "scope": "Keeps only observed004 first0.1s client arrivals; not a new arrival model or full65536 P99 proof",
+    "NEW_client_arrivals": 513,
+    "strict_whole_I_cap": 28,
+    "optimistic_all_service_minimum_ms": 280,
+    "optimistic_first_body_minimum_ms": 184,
+    "absolute_deadline_seconds": 0.951281155,
+    "max_any_work_first_bodies_by_deadline": 84,
+    "cannot_generalize_to_all_schedules_or_full_screen": true
+  },
+  "excluded_strategies": [
+    "First-body FinishWork or early real-resource release",
+    "Artificial wait after DONE/EOF/reader cleanup/end to hold closed-loop client outside TTFT/first-last TPOT",
+    "Changing Mock/output/input or adding endpoints/resources",
+    "NEW reuse or oracle routing by labels/future actualN",
+    "Reporting local TPOT improvement without queue/throughput/full e2e accounting"
+  ],
+  "minimal_missing_observations": [
+    "same-request reserve acquired, actual BeginWork registration, Commit handoff, dispatch, firstbody, upstreamDONE, reader cleanup complete, true FinishWork/resource release and cause",
+    "At gate/wait boundaries: actual live whole work, reserved, ActiveDecode, queue depth/age; bounded occupancy/hold aggregates specifically while waiters exist",
+    "Actual backend work entry/return population linked by request ID, with independent process-clock limits retained",
+    "Actual same-window stage arrival rate and mean hold time, not nominalC, P50 or completed/client duration"
+  ],
+  "next_action": "No automatic pressure or parameter sweep. Root may select a bounded new M7 comparison only after a mechanism, count/time benefit estimate and complete e2e/zeroerror/throughput/TPOT/NEW criteria are pre-frozen and source/controller/resource gates pass.",
+  "source_bindings": [
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\internal\\routing\\scheduler.go",
+      "bytes": 223280,
+      "sha256": "faec4370e1447312a5b820f47ddcdfcb998e4297ee8b17f0709fd4e2eb3de9a4"
+    },
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\internal\\routing\\queue.go",
+      "bytes": 60804,
+      "sha256": "4f1305e37da76bf7731c97a15efed0c7755c8cdb38fe106e363acd4c2f35ceb3"
+    },
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\internal\\routing\\output_pool.go",
+      "bytes": 15517,
+      "sha256": "fabeea5f12cf122eba4ebf1adb2be2dcf6d1f0106fe97ed163da4903eb375212"
+    },
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\internal\\routing\\control.go",
+      "bytes": 92983,
+      "sha256": "04643ada98e165d52dcfda2ddba3e611df64aef242f63ac309167bbfecf4b0a9"
+    },
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\routing.md",
+      "bytes": 284642,
+      "sha256": "1c8303b95a7a0ae0d0dd33193e943580d781c27330ac8e07c1b12f423e81a155"
+    },
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\registry.md",
+      "bytes": 48465,
+      "sha256": "180aa04b193d999baae621f93da8ea5b2d212e62a2981ed1ec17ed636ef04c43"
+    },
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\api.md",
+      "bytes": 193132,
+      "sha256": "af0d138d642d5e976caad577da483f95891ccb2007605c5efc6dacadda2b0b1c"
+    },
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\prefix.md",
+      "bytes": 12175,
+      "sha256": "1be497744c227d1f4c945bf04330fa87d803ced5e34512da3f4b79b867521cf8"
+    },
+    {
+      "path": "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\mock-backend.md",
+      "bytes": 28936,
+      "sha256": "d26ed5c86f2f905efd6eaf20c7cd4123e7096e7f71d4afb87599d08d426383e9"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-004\\pair-summary.json",
+      "bytes": 361802,
+      "sha256": "e70ca3b07397dc9535e06d48d487f186a6382576d7bdc524e99389708f74f25a"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-004\\cohort-transition-analysis.json",
+      "bytes": 10657655,
+      "sha256": "584e366f85212650b0dc1ce46d3f23fe2d0070823cc9bb3403332496b51eb893"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-004\\cohort-transition-analysis.md",
+      "bytes": 6478,
+      "sha256": "7c900126b4318f5faf095e8c12f699c739d3663dad37e18c3d2c5480120c3b77"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-004\\batches\\acquire-control-2ms\\native\\gateway-config-redacted.json",
+      "bytes": 6481,
+      "sha256": "3cd7d2e771e0ad0b51e605ae7a015b33c26b87b3658c7664a48636244d69f2e8"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\current-lifecycle-m11-calls.md",
+      "bytes": 2983,
+      "sha256": "0d7f1e369e37c4e169475e2ca6e0340fb86475db7bd36947c6afd331bf998df1"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\round-004\\candidate-v16.json",
+      "bytes": 9891,
+      "sha256": "0bfdd2dc27e4d8cee6d16f939c0adcd2e26fa06afcf6f0a695ae45eff7646dcb"
+    }
+  ],
+  "detailed_report": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\r004-m7-policy-space-review.md",
+    "bytes": 9828,
+    "sha256": "33fe77890e910d8fbe57f5c12cd697d44aee35c326f0a87570f1fe19d51729a9"
+  }
+}

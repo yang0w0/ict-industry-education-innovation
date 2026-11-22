@@ -1,0 +1,637 @@
+{
+  "scope": "Sequential local C32 60-second simulations; fixed dependency capacity, cold initial embedding, all MISS; not real-model acceptance",
+  "matched_fields": [
+    "duration_seconds",
+    "concurrency",
+    "mock_sha256",
+    "embedding_ms",
+    "embedding_service_parallelism",
+    "vector_query_ms",
+    "model_slots",
+    "vector_slots",
+    "complete_workflows",
+    "mock_replicas",
+    "mock_base_latency_ms",
+    "mock_tpot_ms",
+    "mock_output_work_units",
+    "mock_prefix_cache_capacity",
+    "unique_seed_per_request",
+    "prompt",
+    "gomaxprocs",
+    "initial_burst_retained",
+    "embedding_cold_at_window_start",
+    "smoke_prompt",
+    "dependency_tcp_backlog"
+  ],
+  "baseline": {
+    "directory": "workspace/routecache-embedding-input-reuse-20261117\\minute-tests\\20261117-132048-off-19064",
+    "plan": {
+      "kind": "local simulated L3 MISS + Mock generation; no real-model quality/performance claim",
+      "duration_seconds": 60.0,
+      "concurrency": 32,
+      "gateway_sha256": "8da31f319166725d0d7db187b51bc3be970eb95fccea5cfa6ede9fd13b8e2fc3",
+      "mock_sha256": "3c6831d2e1cc6c9e9fc728bfa078a779fd6f0fd7bd5f53e742e348792978520c",
+      "source_manifest_sha256": "bcba9e6f2c15459e7efa5a2c18148030f29b8a314cda6077b1b5ee540d9fac74",
+      "tail_race": {
+        "enabled": false,
+        "max_concurrent": 0,
+        "supported": false
+      },
+      "model_slots": 16,
+      "complete_workflows": 64,
+      "vector_slots": 32,
+      "embedding_ms": 40,
+      "embedding_service_parallelism": 4,
+      "vector_query_ms": 20,
+      "vector_result": "empty (all complete misses)",
+      "rerank_ms": 80,
+      "rerank_expected_calls": 0,
+      "dependency_tcp_backlog": 64,
+      "mock_replicas": 4,
+      "mock_base_latency_ms": 120,
+      "mock_tpot_ms": 8,
+      "mock_output_work_units": 32,
+      "mock_prefix_cache_capacity": 0,
+      "unique_seed_per_request": true,
+      "prompt": "跨副本共享缓存层里的条目，默认会保留多长时间？",
+      "gomaxprocs": 4,
+      "initial_burst_retained": true,
+      "comparison_arm": "baseline",
+      "embedding_cold_at_window_start": true,
+      "smoke_prompt": "readiness-only: separate embedding input",
+      "socket_timeout_seconds": 10,
+      "processes": [
+        {
+          "name": "mock-0",
+          "pid": 26456,
+          "command": [
+            "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional\\mock-backend.exe",
+            "-addr",
+            "127.0.0.1:51272",
+            "-node-id",
+            "node-1",
+            "-rng-seed",
+            "1801",
+            "-base-latency-ms",
+            "120",
+            "-tpot-ms",
+            "8",
+            "-tokens-min",
+            "32",
+            "-tokens-max",
+            "32",
+            "-prefix-cache-capacity",
+            "0"
+          ]
+        },
+        {
+          "name": "mock-1",
+          "pid": 38544,
+          "command": [
+            "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional\\mock-backend.exe",
+            "-addr",
+            "127.0.0.1:51273",
+            "-node-id",
+            "node-2",
+            "-rng-seed",
+            "1802",
+            "-base-latency-ms",
+            "120",
+            "-tpot-ms",
+            "8",
+            "-tokens-min",
+            "32",
+            "-tokens-max",
+            "32",
+            "-prefix-cache-capacity",
+            "0"
+          ]
+        },
+        {
+          "name": "mock-2",
+          "pid": 29708,
+          "command": [
+            "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional\\mock-backend.exe",
+            "-addr",
+            "127.0.0.1:51274",
+            "-node-id",
+            "node-3",
+            "-rng-seed",
+            "1803",
+            "-base-latency-ms",
+            "120",
+            "-tpot-ms",
+            "8",
+            "-tokens-min",
+            "32",
+            "-tokens-max",
+            "32",
+            "-prefix-cache-capacity",
+            "0"
+          ]
+        },
+        {
+          "name": "mock-3",
+          "pid": 48632,
+          "command": [
+            "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional\\mock-backend.exe",
+            "-addr",
+            "127.0.0.1:51275",
+            "-node-id",
+            "node-4",
+            "-rng-seed",
+            "1804",
+            "-base-latency-ms",
+            "120",
+            "-tpot-ms",
+            "8",
+            "-tokens-min",
+            "32",
+            "-tokens-max",
+            "32",
+            "-prefix-cache-capacity",
+            "0"
+          ]
+        },
+        {
+          "name": "gateway",
+          "pid": 12528,
+          "command": [
+            "workspace/routecache-retest-baseline-89594e7-20261117\\gateway.exe",
+            "-config",
+            "workspace/routecache-embedding-input-reuse-20261117\\minute-tests\\20261117-132048-off-19064\\gateway.json"
+          ]
+        }
+      ],
+      "historical_workload_reproduction": false,
+      "config_overrides": "Stage1 off; unique seed; profiles64; vector slots32; vector latency set by --vector-query-ms; not the historical 50% REPEAT truth workload",
+      "source_manifest_note": "frozen Go-resolved production files verified against supplied build manifest",
+      "command": [
+        "workspace/routecache-embedding-input-reuse-20261117\\minute_probe.py",
+        "--repo",
+        "local-input/ch15-main",
+        "--gateway",
+        "workspace/routecache-retest-baseline-89594e7-20261117\\gateway.exe",
+        "--mock",
+        "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional\\mock-backend.exe",
+        "--source-manifest",
+        "workspace/routecache-retest-baseline-89594e7-20261117\\build-receipt.json",
+        "--source-root",
+        "workspace/routecache-embedding-input-reuse-20261117\\baseline-source",
+        "--arm",
+        "baseline",
+        "--seconds",
+        "60",
+        "--concurrency",
+        "32"
+      ],
+      "supplied_build_manifest_sha256": "73c07ad73f9649a951524a58b123bb6734665a3a20b9feade132dd3fbc7d0aba"
+    },
+    "attempts": 4022,
+    "errors": 0,
+    "passed": true,
+    "rps": 66.5,
+    "groups": {
+      "all": {
+        "ttft_ms": {
+          "count": 4022,
+          "p50": 260.4818999825511,
+          "p99": 300.0995000184048,
+          "max": 543.3816000004299
+        },
+        "embedding": {
+          "caller_ms": {
+            "count": 4022,
+            "p50": 41.227,
+            "p99": 80.2191,
+            "max": 317.1058
+          },
+          "gate_wait_ms": {
+            "count": 4022,
+            "p50": 0.0,
+            "p99": 0.0,
+            "max": 155.5667
+          },
+          "work_ms": {
+            "count": 4022,
+            "p50": 41.0916,
+            "p99": 80.005,
+            "max": 162.3297
+          }
+        },
+        "embedding_modes": {
+          "new": 4022
+        }
+      },
+      "initial_32": {
+        "ttft_ms": {
+          "count": 32,
+          "p50": 382.27940001524985,
+          "p99": 543.3816000004299,
+          "max": 543.3816000004299
+        },
+        "embedding": {
+          "caller_ms": {
+            "count": 32,
+            "p50": 158.3036,
+            "p99": 317.1058,
+            "max": 317.1058
+          },
+          "gate_wait_ms": {
+            "count": 32,
+            "p50": 0.5678,
+            "p99": 155.5667,
+            "max": 155.5667
+          },
+          "work_ms": {
+            "count": 32,
+            "p50": 157.7913,
+            "p99": 162.3297,
+            "max": 162.3297
+          }
+        },
+        "embedding_modes": {
+          "new": 32
+        }
+      },
+      "after_initial_32": {
+        "ttft_ms": {
+          "count": 3990,
+          "p50": 260.367100010626,
+          "p99": 294.3078999815043,
+          "max": 342.10150002036244
+        },
+        "embedding": {
+          "caller_ms": {
+            "count": 3990,
+            "p50": 41.2161,
+            "p99": 69.4371,
+            "max": 120.7582
+          },
+          "gate_wait_ms": {
+            "count": 3990,
+            "p50": 0.0,
+            "p99": 0.0,
+            "max": 1.0051
+          },
+          "work_ms": {
+            "count": 3990,
+            "p50": 41.0787,
+            "p99": 69.4371,
+            "max": 120.7582
+          }
+        },
+        "embedding_modes": {
+          "new": 3990
+        }
+      }
+    },
+    "e2e_ms": {
+      "count": 4022,
+      "p50": 476.15630002110265,
+      "p95": 501.8450999923516,
+      "p99": 517.7621000038926,
+      "max": 752.7995000127703
+    },
+    "tpot_mock_unit_ms": {
+      "count": 4022,
+      "p50": 6.870851612597283,
+      "p95": 7.2297838708055355,
+      "p99": 7.354135483300554,
+      "max": 7.446835483161492
+    },
+    "lookup_embedding_rpc": 4022,
+    "profile_embedding_rpc": 1392,
+    "l3": {
+      "scope": "cache counter deltas after smoke through post-window drain; access reasons exclude smoke",
+      "lookups": 4022,
+      "stage2_runs": 4022,
+      "vector_rpc_attempts": 5802,
+      "query_rpc_per_stage2_run": 1.4425658876181005,
+      "dependency_http_query_received": 5797,
+      "profile_stores": 1414,
+      "profile_dropped": 2609,
+      "breaker_skips": 0,
+      "dependency_errors": 0,
+      "timeouts": 0,
+      "admission_rejected": 0,
+      "peer_closed": 1739,
+      "lookup_rerank_rpc": 0
+    },
+    "resource_checks": {
+      "instances_idle": true,
+      "observed_dependency_slots_idle": true,
+      "computation_flights_waiters_idle": true,
+      "exact_flights": 0,
+      "observed_race_do_peak": 0,
+      "observed_race_do_active_at_end": 0,
+      "race_intervals_missing": 0,
+      "owned_processes_exited": true,
+      "dependency_active_at_stop": 0,
+      "post_window_stable_idle": true,
+      "gateway_hash_unchanged": true,
+      "race_note": "Do intervals are observable upstream work, not a direct internal global-permit gauge."
+    }
+  },
+  "candidate": {
+    "directory": "workspace/routecache-embedding-input-reuse-20261117\\minute-tests\\20261117-133521-off-688",
+    "plan": {
+      "kind": "local simulated L3 MISS + Mock generation; no real-model quality/performance claim",
+      "duration_seconds": 60.0,
+      "concurrency": 32,
+      "gateway_sha256": "2a20e741a95552ca9c9e6ea2cf6b48e36bc6c524cc182493de2d6291fa6da12b",
+      "mock_sha256": "3c6831d2e1cc6c9e9fc728bfa078a779fd6f0fd7bd5f53e742e348792978520c",
+      "source_manifest_sha256": "35cdd40547e64927c253c2678314cf5ee127662399a8db39b9b9774a1ddb7d40",
+      "tail_race": {
+        "enabled": false,
+        "max_concurrent": 0,
+        "supported": false
+      },
+      "model_slots": 16,
+      "complete_workflows": 64,
+      "vector_slots": 32,
+      "embedding_ms": 40,
+      "embedding_service_parallelism": 4,
+      "vector_query_ms": 20,
+      "vector_result": "empty (all complete misses)",
+      "rerank_ms": 80,
+      "rerank_expected_calls": 0,
+      "dependency_tcp_backlog": 64,
+      "mock_replicas": 4,
+      "mock_base_latency_ms": 120,
+      "mock_tpot_ms": 8,
+      "mock_output_work_units": 32,
+      "mock_prefix_cache_capacity": 0,
+      "unique_seed_per_request": true,
+      "prompt": "跨副本共享缓存层里的条目，默认会保留多长时间？",
+      "gomaxprocs": 4,
+      "initial_burst_retained": true,
+      "comparison_arm": "candidate",
+      "embedding_cold_at_window_start": true,
+      "smoke_prompt": "readiness-only: separate embedding input",
+      "socket_timeout_seconds": 10,
+      "processes": [
+        {
+          "name": "mock-0",
+          "pid": 20436,
+          "command": [
+            "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional\\mock-backend.exe",
+            "-addr",
+            "127.0.0.1:49321",
+            "-node-id",
+            "node-1",
+            "-rng-seed",
+            "1801",
+            "-base-latency-ms",
+            "120",
+            "-tpot-ms",
+            "8",
+            "-tokens-min",
+            "32",
+            "-tokens-max",
+            "32",
+            "-prefix-cache-capacity",
+            "0"
+          ]
+        },
+        {
+          "name": "mock-1",
+          "pid": 28128,
+          "command": [
+            "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional\\mock-backend.exe",
+            "-addr",
+            "127.0.0.1:49322",
+            "-node-id",
+            "node-2",
+            "-rng-seed",
+            "1802",
+            "-base-latency-ms",
+            "120",
+            "-tpot-ms",
+            "8",
+            "-tokens-min",
+            "32",
+            "-tokens-max",
+            "32",
+            "-prefix-cache-capacity",
+            "0"
+          ]
+        },
+        {
+          "name": "mock-2",
+          "pid": 40496,
+          "command": [
+            "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional\\mock-backend.exe",
+            "-addr",
+            "127.0.0.1:49323",
+            "-node-id",
+            "node-3",
+            "-rng-seed",
+            "1803",
+            "-base-latency-ms",
+            "120",
+            "-tpot-ms",
+            "8",
+            "-tokens-min",
+            "32",
+            "-tokens-max",
+            "32",
+            "-prefix-cache-capacity",
+            "0"
+          ]
+        },
+        {
+          "name": "mock-3",
+          "pid": 52668,
+          "command": [
+            "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional\\mock-backend.exe",
+            "-addr",
+            "127.0.0.1:49324",
+            "-node-id",
+            "node-4",
+            "-rng-seed",
+            "1804",
+            "-base-latency-ms",
+            "120",
+            "-tpot-ms",
+            "8",
+            "-tokens-min",
+            "32",
+            "-tokens-max",
+            "32",
+            "-prefix-cache-capacity",
+            "0"
+          ]
+        },
+        {
+          "name": "gateway",
+          "pid": 16216,
+          "command": [
+            "workspace/routecache-embedding-input-reuse-20261117\\gateway.exe",
+            "-config",
+            "workspace/routecache-embedding-input-reuse-20261117\\minute-tests\\20261117-133521-off-688\\gateway.json"
+          ]
+        }
+      ],
+      "historical_workload_reproduction": false,
+      "config_overrides": "Stage1 off; unique seed; profiles64; vector slots32; vector latency set by --vector-query-ms; not the historical 50% REPEAT truth workload",
+      "source_manifest_note": "workspace Go-source hashes at probe startup; not independent proof of binary build provenance",
+      "command": [
+        "workspace/routecache-embedding-input-reuse-20261117\\minute_probe.py",
+        "--repo",
+        "local-input/ch15-main",
+        "--gateway",
+        "workspace/routecache-embedding-input-reuse-20261117\\gateway.exe",
+        "--mock",
+        "workspace/routecache-qwen36-improvements-20261116\\v5-tail-race\\local-functional\\mock-backend.exe",
+        "--source-manifest",
+        "workspace/routecache-embedding-input-reuse-20261117\\build-receipt.json",
+        "--arm",
+        "candidate",
+        "--seconds",
+        "60",
+        "--concurrency",
+        "32"
+      ],
+      "supplied_build_manifest_sha256": "c023abab5a0dedef18a028cf5d8b8b5c833e8218540e8b372cf5e15aec13230e"
+    },
+    "attempts": 4288,
+    "errors": 0,
+    "passed": true,
+    "rps": 70.93333333333334,
+    "groups": {
+      "all": {
+        "ttft_ms": {
+          "count": 4288,
+          "p50": 218.87780001270585,
+          "p99": 227.1967999986373,
+          "max": 272.1077000023797
+        },
+        "embedding": {
+          "caller_ms": {
+            "count": 4288,
+            "p50": 0.0,
+            "p99": 1.4664,
+            "max": 43.6455
+          },
+          "gate_wait_ms": {
+            "count": 32,
+            "p50": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "work_ms": {
+            "count": 32,
+            "p50": 40.7801,
+            "p99": 40.7801,
+            "max": 40.7801
+          }
+        },
+        "embedding_modes": {
+          "new": 1,
+          "join": 31,
+          "memo": 4256
+        }
+      },
+      "initial_32": {
+        "ttft_ms": {
+          "count": 32,
+          "p50": 267.86280001397245,
+          "p99": 272.1077000023797,
+          "max": 272.1077000023797
+        },
+        "embedding": {
+          "caller_ms": {
+            "count": 32,
+            "p50": 40.356,
+            "p99": 43.6455,
+            "max": 43.6455
+          },
+          "gate_wait_ms": {
+            "count": 32,
+            "p50": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "work_ms": {
+            "count": 32,
+            "p50": 40.7801,
+            "p99": 40.7801,
+            "max": 40.7801
+          }
+        },
+        "embedding_modes": {
+          "new": 1,
+          "join": 31
+        }
+      },
+      "after_initial_32": {
+        "ttft_ms": {
+          "count": 4256,
+          "p50": 218.87109999079257,
+          "p99": 224.60830002091825,
+          "max": 233.09799999697134
+        },
+        "embedding": {
+          "caller_ms": {
+            "count": 4256,
+            "p50": 0.0,
+            "p99": 1.0457,
+            "max": 1.6425
+          },
+          "gate_wait_ms": null,
+          "work_ms": null
+        },
+        "embedding_modes": {
+          "memo": 4256
+        }
+      }
+    },
+    "e2e_ms": {
+      "count": 4288,
+      "p50": 449.62759999907576,
+      "p95": 456.4505000016652,
+      "p99": 472.01950001181103,
+      "max": 507.9307999985758
+    },
+    "tpot_mock_unit_ms": {
+      "count": 4288,
+      "p50": 7.422629033117706,
+      "p95": 7.533116129061748,
+      "p99": 7.944632257755485,
+      "max": 7.99900645131035
+    },
+    "lookup_embedding_rpc": 1,
+    "profile_embedding_rpc": 0,
+    "l3": {
+      "scope": "cache counter deltas after smoke through post-window drain; access reasons exclude smoke",
+      "lookups": 4288,
+      "stage2_runs": 4288,
+      "vector_rpc_attempts": 4288,
+      "query_rpc_per_stage2_run": 1.0,
+      "dependency_http_query_received": 4288,
+      "profile_stores": 2925,
+      "profile_dropped": 1364,
+      "breaker_skips": 0,
+      "dependency_errors": 0,
+      "timeouts": 0,
+      "admission_rejected": 0,
+      "peer_closed": 0,
+      "lookup_rerank_rpc": 0
+    },
+    "resource_checks": {
+      "instances_idle": true,
+      "observed_dependency_slots_idle": true,
+      "computation_flights_waiters_idle": true,
+      "exact_flights": 0,
+      "observed_race_do_peak": 0,
+      "observed_race_do_active_at_end": 0,
+      "race_intervals_missing": 0,
+      "owned_processes_exited": true,
+      "dependency_active_at_stop": 0,
+      "post_window_stable_idle": true,
+      "gateway_hash_unchanged": true,
+      "race_note": "Do intervals are observable upstream work, not a direct internal global-permit gauge."
+    }
+  }
+}

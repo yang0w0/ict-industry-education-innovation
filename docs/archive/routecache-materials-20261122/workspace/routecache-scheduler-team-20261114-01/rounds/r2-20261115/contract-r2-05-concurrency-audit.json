@@ -1,0 +1,23 @@
+{
+  "status": "FROZEN_CLARIFICATION_OF_ORIGINAL_MONOTONIC_PROTOCOL",
+  "controller_thread": "01a1d907-b2b5-7e43-8cdc-d985b0695553",
+  "scope": "Auditor endpoint fix only,no workload/quality/latency threshold change",
+  "original_source": {
+    "path": "workspace/routecache-module-ablation-c128-20261114-01\\analyze.py",
+    "sha256": "c8cbee91e9af9ab227657f6de0138305b059a73d448249b0885773e90ed36ce0",
+    "original_evidence_pin_matches": true,
+    "lines": "103-117 separate raw wire peak and metadata epoch peak;142 gates raw wire peak128"
+  },
+  "concurrency_gate": {
+    "clock": "raw monotonic perf_ns",
+    "start": "raw.start_perf_ns",
+    "end": "max(raw.responses[].perf_ns)",
+    "interval": "start inclusive,end exclusive; equal-time ends before starts",
+    "required_peak": 128,
+    "required_drained_count": 0,
+    "all_rows": "Every emitted raw record; missing/failed/invalid response disqualifies,never filter to make128",
+    "diagnostic": "Keep metadata epoch and native exported trace epoch peaks/overlap durations separately. Do not rename converted epoch values raw perf or suppress129."
+  },
+  "regression_fixture": "Immutable S01 RR1 raw128/metadata129/exportedtrace129;full1566 prefix retained.",
+  "next": "Separate versioned auditor/runner and new complete4arm S02 ticket. Preserve S01 failed evidence and never assemble candidate pair with S01 control."
+}

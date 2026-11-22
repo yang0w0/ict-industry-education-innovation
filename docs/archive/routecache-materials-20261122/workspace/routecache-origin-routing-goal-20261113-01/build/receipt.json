@@ -1,0 +1,50 @@
+{
+  "go": "go version go1.27.4 windows/amd64",
+  "commands": [
+    {
+      "name": "routing-tests",
+      "args": [
+        "test",
+        "-p",
+        "2",
+        "-count=1",
+        "./internal/routing/..."
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "gateway",
+      "args": [
+        "build",
+        "-trimpath",
+        "-buildvcs=false",
+        "-p",
+        "2",
+        "-mod=readonly",
+        "-o",
+        "workspace/routecache-origin-routing-goal-20261113-01\\build\\gateway.exe",
+        "./cmd/gateway"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "mock",
+      "args": [
+        "build",
+        "-trimpath",
+        "-buildvcs=false",
+        "-p",
+        "2",
+        "-mod=readonly",
+        "-o",
+        "workspace/routecache-origin-routing-goal-20261113-01\\build\\mock-backend.exe",
+        "./services/mock-backend"
+      ],
+      "exit_code": 0
+    }
+  ],
+  "binaries": {
+    "gateway.exe": "0206565fc62952b15cf831543070ae52cd06abca50df00c025554a5ad64876ac",
+    "mock-backend.exe": "0d31b83b006b2830c8631bc0b60654cec58813d03de655ce23cbaacc59309490"
+  }
+}

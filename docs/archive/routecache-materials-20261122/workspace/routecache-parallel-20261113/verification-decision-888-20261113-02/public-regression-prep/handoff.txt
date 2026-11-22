@@ -1,0 +1,32 @@
+独立定向回归测试准备（源码交付；NOT_COMPILED / NOT_RUN）
+
+本目录独立于已验收的原38用例规格和原888。生产修复仍归总协调分派的缓存/路由拥有者。本次未编译、未执行Go/native、HTTP或服务，未重跑原E2E，未访问792或v3私有题根。只从已封存源码ZIP取出原清单888项，并叠加测试文件与公开夹具。原888文件逐项保持SHA一致，没有原文件替换。
+
+可审阅入口
+IMPLEMENTATION-MAP.json逐行对应原38用例，FUNCTION-INDEX.json列13个真实函数、文件、行号和SHA。12个函数调用真实产品API/Orchestrator/collector；1个函数是L05账项负例，不能算产品HTTP测试。全部仅为AUTHORED，类型检查与运行未知。旧规格DRAFT命令不再作为本派生源码入口，准确argv在NATIVE-COMMANDS.json。
+SOURCE-SEAL.json绑定原源包cee94168…、原888清单cc28d8ca…与本派生树SHA。private-source是新私有测试副本。overlay中3个Go文件（2个api测试，1个cache测试观察文件）仅在publicregression标签下生效；测试数据另列。原888字节未变不等于本注入版具备原888二进制资格。
+BINDINGS.json记录G配置e657f10f…、原网关d05564b1…、Mock28ea7e89…、同双Mock/DeepSeek33BV3准备引用与实际Go1.27.4工具文件SHA。e657是配置SHA。PATH的Go1.27.1没有用于本入口。实际测试exe尚未产生，SHA为UNKNOWN。
+FIXTURE-CONFIG.json说明本组件夹具使用既有m1/b1注册、程序内公开源桩和回环L3依赖。复制的G保持原字节，但没有由这些单测加载；不声称原G、DeepSeek33BV3实跑或真实Redis兼容已被验证。
+
+固定分母与源码覆盖
+原38行、49逻辑ID及14原始SSE夹具不变。L05在原触发中明确是漏行审计负例；故49逻辑ID=48 HTTP请求+1账项负例，不能虚构第49个HTTP。两组collector断言共22条unit观测，不进入HTTP分母。另有good-source/wrong-source两份小SSE，由公开原夹具确定性派生，派生操作与SHA见FIXTURE-DERIVATION.json。
+J01-J08：普通/overlap、首个Join quiet读与取得lease后的第二次quiet读，真实Store委托和调用栈spy在读前设barrier，然后注入历史原字节。真实原请求buildLookup的KeyInput/Key与注入key匹配；原题数学证明预置条件独立检查。有效条目保留零回源正例，错误/畸形不得以HIT/MERGED返回。
+J09-J10：源61原样交付，借完全委托的Context.Done观察真实followComplete已进入，随后释放leader；要求waiter真正重试源60，probe只复用60。实际RunSemantic/RequestSemanticDrain处理队列，核查错误源没有被学习。
+R01-R05：两个真实Server/Orchestrator、独立L1/flight、共享生产内存Store；测试锁只提供可审计lease语义。先持A lease，再确认B已进入真实waitForRemote，然后raw-publish历史条目。R05两个独立ID分别检查畸形与finish=null。它验证产品远端分支，不能替代Redis网络/故障语义验收。
+R06：真实A源缺DONE，不发布完整条目；B保持产品原30秒远端等待后独立回源。没有缩短常量或用模拟时钟。R07仅改真实鉴权租户映射，借实际buildLookup证明除TenantID外输入一致、key不同。R08取消B远端等待，A独立lease保留，健康B不同key请求完成。
+S01-S11：直接调用原newStreamCollector/Write/ExtractChatCompletion，完整回放与usage/timings分为两个函数，API有11个真实请求。S11包含多data行事件、单次超大Write及碎片Write。S07/S08缺DONE、S09重复DONE、S10非法role分别保留原文、元数据和不可回放断言。数据checker不代替这些产品测试。
+C01-C03：源headers前、可见内容后、usage后DONE前的实际context-aware barrier；保存源端ACK、客户端内容与已知/未知usage，健康邻居独立ID。C04由真实StoreSemantic/worker发布公开60，再用回环反向代理只门控真实语义query，等待真实上游已启动后放开查询；验证cache-won精确cause、源取消ACK和健康请求。独立I/O错误的负控制调用原semanticCacheCancellation。
+L01-L04：生产API、guard关闭以隔离collector，公开128×8192 ASCII单位。源产生、源实际发送、客户端交付、provider报告与网关观测分列，单位不是BPE。L02截断、L03源64但报告128、L04客户端writer在64单位后明确失败。L03的源合同失败必须保留，源==客户端时不归咎网关；metrics解析成功不能消除正文短输出。L05只验证漏行不缩49分母，不伪造HTTP响应。
+
+观察与校验
+授权运行后，Go测试通过PUBLIC_REGRESSION_OBSERVATIONS逐条O_EXCL写原始JSON，包含实际PID、test_name、来源seal、请求/响应、source attempt父ID、原文或原文SHA、client/usage/trace/存储/lease与退出状态。真实断言失败也写观测，不能把原888预期失败改记通过。某个fixture前置失败没有HTTP行时，固定分母审计必须拒绝缺行。
+每server最多一个真实语义worker，归属由sync.Once保证，排空使用原RequestSemanticDrain与8秒有界join，原依赖保持至worker返回。观测记录前保存真实队列/active和flight状态。HTTP依赖由testing cleanup关闭，最终实际进程/端口/forced与原生退出仍须独立归还证明，不能由本数据校验器认证授权。
+check_observations.py --self-check只验证账项合同负例。没有原始运行文件时普通入口返回NOT_RUN/exit2。将来必须提供真实--observations、--go-json、--receipt，分开核49逻辑项、48 HTTP、1账项及22 collector单元。所有parent_request_id和attempt_id保留，重试不增加逻辑分母。
+verify_prep.py --seal核私有915文件、原888、原规格SHA、14夹具、13函数、映射、工具与G/二进制绑定，并写清单；--verify仅核封存。Go检查仅为注释/字面量屏蔽后的定界符和函数名词法复核，未做Go AST、类型检查或编译。缺少离线AST库，未安装依赖或绕过机器票执行Go parser。
+
+准确观察边界
+此准备通过真实响应、原tier Get/Set、真实waiter重试、guard统计与真实worker状态核行为；不声称有完整生产逐调用guard原因或Complete调用spy。原始KeyInput由实际buildLookup预置观测取得并在目标存储key处对齐；不是全生产请求的新增trace接口。源端ACK只证明当前程序内源桩，不证明远端真实模型计算停止。尚无编译结果、实际测试exe SHA、真实执行观测、真实Redis或G兼容结果。表17宽范围回放兼容及23/25/26仍只保留未来NOT_RUN待办，未增当前38行。
+
+具体下一步
+TICKET-REQUEST.json是未签发compile-only提案，没有nonce/批准/消费。提案窗口240秒：Go编译硬上限180秒、归还60秒；2编译并行、RAM4GiB及私有cache2GiB仅为未实测资源预算。由组长合并向唯一签票总协调申请；先核真实独占资源与准确Go/SOURCE-SEAL/argv。phase1仅go test -c，不执行test exe、不起HTTP。成功后交实际exe SHA、源pre/post和原始日志，才形成新的phase2精确票；phase2的13函数/120秒命令已写实，但当前仍未授权、未执行。
+复核完整目录与JSON后，可复制NEXT-STEP-PROMPT.txt推进。批准应针对这些具体源/命令和实际资源，不得复用旧窗口或把此交付当机器票。

@@ -1,0 +1,164 @@
+{
+  "status": "FROZEN_Q06_FUNCTIONAL_ONLY",
+  "controller_thread": "01a1d907-b2b5-7e43-8cdc-d985b0695553",
+  "round": "R2-20261115",
+  "action": "R2_Q06_DECODE_EXPOSURE_FUNCTIONAL136",
+  "candidate": "Q06_R2_14_existing_decode_exposure_proxy_W1024",
+  "max_wall_seconds": 120,
+  "business_max": 136,
+  "C_max": 128,
+  "waves": [
+    128,
+    8
+  ],
+  "original_prefix_indices": [
+    0,
+    135
+  ],
+  "output_work_units": 128,
+  "generation_warmup": 0,
+  "generation_primes": 0,
+  "min_samples": 8,
+  "warmup_samples": 32,
+  "cell_window": 1024,
+  "cell_TTL_seconds": 60,
+  "cleanup_reserve_seconds": 15,
+  "business_timeout_seconds_max": 30,
+  "snapshot_names": [
+    "before0",
+    "after128fullydrained",
+    "after136fullydrained"
+  ],
+  "admin": {
+    "max_calls": 64,
+    "plain_instances": "/debug/instances",
+    "explain": {
+      "schema_frozen": true,
+      "path": "/debug/instances?explain=Qwen3.8-27B",
+      "auth": "business",
+      "all_cells_path": [
+        "service_curve",
+        "cells"
+      ],
+      "cell_key": "<backend>|<observed_class>",
+      "cell_fields": [
+        "backend",
+        "class",
+        "samples",
+        "tpot_samples",
+        "confidence",
+        "signal_at",
+        "pure_decode_tpot_ms",
+        "baseline_pure_decode_tpot_ms",
+        "ttft_ms",
+        "queue_model_samples"
+      ],
+      "cost_warning": "nil-body Explain defaults256;do not use those candidate costs as actual128 request projection;use actualRID route_decision_evidence[].candidate_scores[] and observed output_class"
+    }
+  },
+  "wire_target_unit": "ms/mock_output_work_unit",
+  "startup": "Original eachMock start->health200;all4ready before gateway start/healthz;no extra business probes",
+  "mock_extra_flags_all4": [
+    "-diagnostic-timings",
+    "-stage-timing-header"
+  ],
+  "logging": {
+    "level": "info",
+    "access_log": true,
+    "routing.log_decisions": true
+  },
+  "runtime": "Existing qualified3b63/28ea with R2-14 proxy configuration; new owned Q06 ticket still required.",
+  "verdict_rules": "Invalid business/wire/cleanup/force fails;missing/low/provisional/fallbackSTORE/PREDICT/USE remainHOLD,notM4/guardcountsubstitution. No allnode readiness assumption.",
+  "forbidden_claims": [
+    "C128score",
+    "P99/P50improvement",
+    "30pctacceptance",
+    "realGPU",
+    "semanticGT"
+  ],
+  "files": {
+    "mock": {
+      "path": "workspace/routecache-module-ablation-c128-20261114-01\\bin\\mock-backend.exe",
+      "sha256": "28ea7e8989df5a69216199d68466ab87065b913eb5fc9ffb084a9d7ed676681a"
+    },
+    "inputs": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\inputs\\inputs.jsonl",
+      "sha256": "529a6e5ee9ad83886698c887e3a872b29c0c065d32d0dd97017002686e3d8e7d"
+    },
+    "labels": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\inputs\\labels.jsonl",
+      "sha256": "1e091a82a39ed3baf5e11b29d215db40c10d7bc6537353dab4fd2023d93a6a08"
+    },
+    "python": {
+      "path": "local-input/python.exe",
+      "sha256": "7ca24f26d6e3f463419ee4f537ddd3acd312c38fe45e678cce08572f26a8bd1a"
+    },
+    "config": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\q06-decode-exposure-config-v2.json",
+      "sha256": "32fb91302e0e7e036a6c4bb877a836d2ed588901da47207cc4303c217abda1d6"
+    },
+    "config_diff": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\q06-config-diff-v2.json",
+      "sha256": "156e96855b58de682346cabe2d90f7f2f2f6bdaaf7fc3520b16f877c1c61d7a2"
+    },
+    "a03_candidate": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\A-routing\\configs\\a03-service-curve.json",
+      "sha256": "84b209543c600600896d8322f6c10954f8dfb853ae9b9f7006f11c623fceba48"
+    },
+    "gateway": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\queue-axis-02\\run\\gateway.exe",
+      "sha256": "3b63c5d394a1419b39032f096acab58ccffae1bc558dc3db43cf5fe625636621"
+    },
+    "q05_protocol_reference": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\CONTRACT-R2-12-OBSERVED-FUNCTIONAL136.json",
+      "sha256": "bf6dfe1ffc5e2065b254f9c79f7049216298e04f67bea6cb0baca01d27b8f8fc"
+    },
+    "contract": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\CONTRACT-R2-14-DECODE-EXPOSURE-PROXY.json",
+      "sha256": "c1171cc0c5fae24400469de238b063b742e43c1b456834f75dc4e02d5d4e1051"
+    }
+  },
+  "expected_runtime_defaults": {
+    "TTL_ms": 60000,
+    "amplification_slope": 0.08,
+    "tie_epsilon": 0.02,
+    "window_samples": 1024
+  },
+  "purpose": "Function/provenance only: original136/C128drainthen8/C8/120s/no primes. No performance comparison or next pair authority.",
+  "candidate_source_directory": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\queue-axis-02",
+  "runtime_override": "R2-14 frozen proxy consumer contract; new exclusive owned120s Q06 ticket and root review required. No performance authorization.",
+  "build_qualification": {
+    "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\queue-axis-02\\qualification.json",
+    "sha256": "f9de9997ce35acfa54a89e372c4ffdb162016fd0f237c7d64b151ae3415cea1a",
+    "result_path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\queue-axis-02\\run\\result.json",
+    "result_sha256": "01f5312a7b4cfdf1805f3a6d5a461231325d0a8761226bccd8b922dea277bae6",
+    "performance": "NOT_RUN_BUILD_ONLY"
+  },
+  "mode_delta": "RelativeQ05 only existing window_samples1024 and decode_exposure_trainingtrue; relativeS07 mechanism only latter, logging/workload differ.",
+  "independent_candidate_prediction_x": "UNKNOWN_MANUAL_MAP_NOT_PROJECTED_NO_EQUIVALENCE_PASS",
+  "STORE_rule": "Raw submitted proxy eligibility separate from actualaccepted samples/currentfit/historicalUSE; no count-only or generic-source fullhist qualification.",
+  "USE_gate": "Existing original wire/scalar/waves/lineage/cleanup gates; all exposure fit/source/last8selection analysis diagnostic post-run, missing UNKNOWN. No performance permission.",
+  "observability": {
+    "existing_scalar": "Each136finitepositive availability;not independent x equality",
+    "candidate_x_equation": "UNKNOWN_NOT_PROJECTED_NO_EQUIVALENCE_PASS",
+    "source_Go_proof": "Rootqualified1077 routing/api/gateway source+unit cases,separatefromruntime",
+    "last8_limit": "Mayonlyobservezero-predictionbranch;high-pressurepredictionaccuracyNOT_TESTED",
+    "decode_exposure": "Raw existing log fields retained; diagnostic parser deferred until after actual run/cleanup. Submitted proxy and actualhist are not backendcounter/fullwall coverage."
+  },
+  "runtime_authority": {
+    "final_consumer_contract": "CONTRACT-R2-14-DECODE-EXPOSURE-PROXY",
+    "native": "NEW_ROOT_TICKET_REQUIRED_NOT_AUTHORIZED_YET",
+    "source_pin": "Qualified3b63 unchanged; no new producer/app/logger/clock"
+  },
+  "evidence_preservation": {
+    "raw": "Existing full INFO gateway.log/request records and original snapshots are retained unchanged; decode_load_exposure raw object+RID/trace/selection source remain in those logs. No new parser/logger/HTTP.",
+    "postrun": "After actual executor/Job/ports return, file-only sameRID diagnostics may read actualhist, inner duration_ms/all_inflight_valid_ms (never top-level request duration), trainingTPOT and selected candidate fields. Missing UNKNOWN.",
+    "coverage": "AllValidMS/DurationMS uses submitted floor-ms segments only; 80% is not complete backenddecodewall coverage. Hist has33bins, final32+; preserve original fields.",
+    "fit_USE": "Flag verified by boundconfig/M12static; description does not expose bool. With flag separately proven, terminalcell knee_source=estimated may show currentfullhist fit; config means fallback. Generic service_cell/high/tpot_samples alone cannot. Historical per-sample accepted/contribution ACK remains UNKNOWN.",
+    "runtime_snapshot": "Always save full original snapshot before runtime-description failure; no exposurebool expected in description."
+  },
+  "comparison": "Functional136/C128then8/C8 has different conditions from S07 performance pair; no paired performance or median/tail claim.",
+  "decode_load_mode": "legacy_default_unchanged",
+  "coverage_contract": "AllValidMS/DurationMS >=80% where DurationMS sums submitted floor-ms segments. Not complete backend decode wall coverage, not backendcounter match.",
+  "postrun_same_axis_diagnostic": "OnlyQ06 exposuretrue: actualselected projected_active_streams and accessqueue_pressure_at_decision may be compared finitepositive/equal under A+pending+1. No new field, no retroQ05 TTFTx proof, no exposurecoverage or sampleACK inference."
+}

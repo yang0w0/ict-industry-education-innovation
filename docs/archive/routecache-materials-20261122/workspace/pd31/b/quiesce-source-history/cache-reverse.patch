@@ -1,0 +1,18 @@
+--- quiesce/cache.md
++++ pre-quiesce/cache.md
+@@ -792,16 +792,6 @@
+ `cache.l3.graceful_index_search_refresh`（`SemanticOptions.GracefulIndexSearchRefresh`）独立默认 false，不启用 profile 选项。仅在 `warmIndex` 完整 metadata 载入成功并发布索引后，true 让旧查询沿原 deadline 自然结束；false 保留原强制取消。失败、截断或关闭 stage1 的载入不触发该刷新。周期刷新与 profile worker 等待期间的 metadata 刷新都经过同一入口；向量快照的获取方式、刷新频率与预算保持原样。
+
+ 索引选项复用原退休登记机制：新 join 使用新 generation，旧代即使成功也只返回 `errSemanticSearchRefresh`，在原 caller 剩余预算内重新规划，不交付旧候选。无论由哪项开关产生，current 与 retired 总容量始终合计；退休满额走既有 busy/完整回源，不发额外未登记查询。Clear/Reset、worker 退出、最后 caller 取消与原 deadline 仍可终止在途工作。该候选可能延长旧查询占用，收益与容量成本必须实测；不放宽 TTL、围栏、评分、来源、错误或停止门。PDT1 的 metadata/query 时间顺序与冻结强制刷新代码相符，但并未直接观察到 OS 中止者；新候选或后续成功不能改写旧失败或证明其唯一原因。
+-
+-### 有界停止后台语义维护
+-
+-`RequestSemanticQuiesce() SemanticQuiesceSnapshot` 是幂等、sticky、非阻塞的维护准入关闭请求；`RunSemantic(ctx)` 签名不变。请求与启动、task/tick 的准入共用锁。请求先取得资格时，延迟启动的 worker 和之后的新 unit 都不运行；已经准入的当前 unit 使用原 ctx、原各步预算收尾，因此它的链内后续 RPC 仍可能发生。profile 等待容量或 refreshTick 时会被唤醒并重新过门，不通过取消已准入 RPC 来模拟 drain。未请求 quiesce 时，原 ctx 取消的强制退出语义不变。
+-
+-Snapshot 的 `QueuedTasks` 是当时 channel 中的任务数，`ActiveWork` 是已准入的后台 unit 数。已从 channel 取出但尚在等待准入的任务不属于这两数；它们的和不是全部 accepted profile 的账本，更不证明已持久化。quiesce 不排空 backlog、不恢复 worker；新入队按既有 dropped/accepted=false 留证。原 `RunSemantic` 调用者拥有原 goroutine 的 done/join，并须让其 ctx、模型、Qdrant 与观察链一直存活到 return；超时才取消原维护 ctx，记录失败。
+-
+-Gateway 的显式 `-semantic-shutdown-drain 8s` 模式采用一个总 deadline：先停止 HTTP 准入并完成原 HTTP drain，再清理剩余 fanout，发 quiesce 请求并等待原 worker。默认 0 保留旧路径。M16 仅在 plan 明确 `gateway_shutdown_drain_seconds=8` 时给 helper/business 的实际冻结 argv 追加该参数；共享 8 秒低于原 Popen stop 的 10 秒等待，不为每段另给 8 秒。
+-
+-新模式须有原实例 exit0 与恰一条实际 `semantic_shutdown_drained` JSON ack。`http_drained`、`fanout_cleanup_after_http`、`worker_joined` 必须 true，`forced_cancel` 必须 false，`active_work_after_join` 必须为整数 0，`drain_budget_ms` 为整数 8000；请求时计数与 `pending_semantic_tasks` 为非负整数，`elapsed_ms` 为有限的非负数且不超共享预算。pending 允许大于 0，仍只表示 channel 快照。缺失、重复、失败 ack、非零退出、超时、输出失败或任何原生 transport 失败都使新组无效；不能以随机等 idle、上游写入 200 或进程正常退出替代该证明，也不追改 PDU4 等旧失败。
+
+ ### 可选来源元数据

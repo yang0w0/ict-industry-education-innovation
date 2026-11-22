@@ -1,0 +1,166 @@
+diff --git a/docs/interfaces/routing.md b/docs/interfaces/routing.md
+index 82e6920..571cbc1 100644
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -136,6 +136,8 @@ CommitRegistered桥接；保留S1旧评分、原过滤/容量门、实际完成
+
+ 已知慢节点的旧观测不会因回退到中位数而被乐观降低。复用既有20秒陈旧窗口：空闲、已有样本且位于最佳延迟带外的陈旧节点允许一次探测；该探测原子并发上限为1，防止并发选点把整个突发灌给陈旧节点。新样本更新后重新参与排序，未增加后台探测goroutine。
+
++2026-11-17：空闲且尚无有效 TTFT 样本的候选优先获得一次真实请求采样，策略记为 `first_token_cold_probe`，复用同一个原子单并发探测。固定首字平局带内优先有实测 TTFT 的候选，再在同类候选中比较在途量，避免将中位数填充值当作已知速度。已有节点均有样本后仍按原延迟与陈旧探测排序；探测抢占失败后按既有容量规则尝试其他候选，实际选择不同节点时记为 `first_token_capacity_fallback`。未知节点不永久隔离，不新增后台流量或配置字段，其他策略不变。
++
+ 全部候选的原子准入失败后复用既有 `Queue.Enqueue`；容量释放后复用 `FinishWork`/租约事件唤醒，并在任何字节发给后端前重新选点。快节点满而慢节点有容量时允许回退慢节点，不移动已执行推理、不新增第二套队列。连接池与单节点准入应按实际后端能力匹配配置；本策略不自动扩大容量，也不保证任意负载下P99达标。此版不预测“等满载快节点一个槽位”相对“立即发慢节点”的精确收益，仅在已有容量内优先，全部忙时才进入共享队列。
+
+ 变更记录：2026-10-29，新增可选首字优先排序及共享队列释放唤醒回归测试，旧策略及FilterReason取值不变。
+diff --git a/internal/routing/first_token.go b/internal/routing/first_token.go
+index 769817d..c885341 100644
+--- a/internal/routing/first_token.go
++++ b/internal/routing/first_token.go
+@@ -59,14 +59,18 @@ func firstTokenPreferred(sorted []ScoreBreakdown, epsilon float64) ScoreBreakdow
+ 		if candidate.Cost > limit {
+ 			break
+ 		}
+-		if candidate.EffectiveInflight < best.EffectiveInflight {
++		// An imputed latency is not evidence that an unknown peer is equally
++		// fast. Its first sample is obtained through the bounded probe below.
++		if (!best.TTFTSignalValid && candidate.TTFTSignalValid) ||
++			(candidate.TTFTSignalValid == best.TTFTSignalValid && candidate.EffectiveInflight < best.EffectiveInflight) {
+ 			best = candidate
+ 		}
+ 	}
+ 	return best
+ }
+
+-// Probe only an idle, previously observed node outside the best latency band.
++// Probe idle unknown nodes before their imputed latency attracts normal traffic.
++// Previously observed nodes are probed only when stale and outside the best band.
+ // Pick caps this particular reservation at one, including concurrent selectors.
+ // A stale slow estimate cannot attract a burst merely by decaying to the median.
+ func firstTokenProbe(sorted []ScoreBreakdown, epsilon float64) (ScoreBreakdown, bool) {
+@@ -74,7 +78,13 @@ func firstTokenProbe(sorted []ScoreBreakdown, epsilon float64) (ScoreBreakdown,
+ 	var oldest ScoreBreakdown
+ 	found := false
+ 	for _, candidate := range sorted {
+-		if candidate.Cost <= limit || !candidate.TTFTSignalValid || candidate.EffectiveInflight != 0 ||
++		if candidate.EffectiveInflight != 0 {
++			continue
++		}
++		if !candidate.TTFTSignalValid {
++			return candidate, true
++		}
++		if candidate.Cost <= limit ||
+ 			candidate.TTFTSignalAgeMS < float64(stalenessFull/time.Millisecond) {
+ 			continue
+ 		}
+diff --git a/internal/routing/first_token_test.go b/internal/routing/first_token_test.go
+index c903c49..3f46194 100644
+--- a/internal/routing/first_token_test.go
++++ b/internal/routing/first_token_test.go
+@@ -159,3 +159,84 @@ func TestFirstTokenStaleProbeIsAtomicAndCanRecover(t *testing.T) {
+ 	}
+ 	lease.Cancel()
+ }
++
++func TestFirstTokenColdProbeDiscoversEachIdleNode(t *testing.T) {
++	reg := buildRegistry(t, 32768, "a", "b", "c", "d")
++	for _, id := range []string{"a", "b", "c", "d"} {
++		reg.Get(id).ForceHealthy()
++	}
++	cfg := DefaultConfig()
++	cfg.Strategy = StrategyFirstToken
++	s, err := NewScheduler(cfg, reg, fakeEstimator{tokens: 10})
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(s.Close)
++	seen := map[string]bool{}
++	for i := 0; i < 4; i++ {
++		view, decision, lease, err := s.Pick("m1", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		lease.Cancel()
++		if seen[view.ID] || decision.Strategy != "first_token_cold_probe" {
++			t.Fatalf("idle unknown node must get a real sample before another warm-node pick: %s, %s", view.ID, decision.Strategy)
++		}
++		seen[view.ID] = true
++		reg.Get(view.ID).OnRequestStart()
++		reg.Get(view.ID).OnRequestEnd(.2, 200+float64(i)*100, false)
++	}
++	_, decision, lease, err := s.Pick("m1", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	lease.Cancel()
++	if decision.Strategy == "first_token_cold_probe" {
++		t.Fatal("observed nodes must return to normal latency ordering")
++	}
++}
++
++func TestFirstTokenColdProbeIsAtomicWithKnownCapacity(t *testing.T) {
++	reg := buildRegistry(t, 32768, "known", "unknown")
++	for _, id := range []string{"known", "unknown"} {
++		reg.Get(id).ForceHealthy()
++	}
++	reg.Get("known").OnRequestStart()
++	reg.Get("known").OnRequestEnd(.2, 200, false)
++	cfg := DefaultConfig()
++	cfg.Strategy = StrategyFirstToken
++	cfg.MaxConcurrencyPerInstance = 64
++	s, err := NewScheduler(cfg, reg, fakeEstimator{tokens: 10})
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(s.Close)
++	var wg sync.WaitGroup
++	var mu sync.Mutex
++	var leases []*Lease
++	probes := 0
++	for i := 0; i < 32; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			view, _, lease, err := s.Pick("m1", nil)
++			if err != nil {
++				t.Error(err)
++				return
++			}
++			mu.Lock()
++			leases = append(leases, lease)
++			if view.ID == "unknown" {
++				probes++
++			}
++			mu.Unlock()
++		}()
++	}
++	wg.Wait()
++	for _, lease := range leases {
++		lease.Cancel()
++	}
++	if probes != 1 {
++		t.Fatalf("known node has capacity; unknown node should receive one probe, got %d", probes)
++	}
++}
+diff --git a/internal/routing/scheduler.go b/internal/routing/scheduler.go
+index ab6e8aa..90331fe 100644
+--- a/internal/routing/scheduler.go
++++ b/internal/routing/scheduler.go
+@@ -2294,6 +2294,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
+ 		if probe, ok := firstTokenProbe(scored, epsilon); ok {
+ 			preferred, firstTokenProbeID = probe, probe.InstanceID
+ 			strategy = "first_token_stale_probe"
++			if !probe.TTFTSignalValid {
++				strategy = "first_token_cold_probe"
++			}
+ 		}
+ 	} else if serviceMode {
+ 		// ---- 服务曲线模式的选择顺序（冻结，不得颠倒）----
+@@ -2471,6 +2474,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
+ 			decision.Cost = c.Cost
+ 			decision.Strategy = strategy
+ 			if firstTokenMode {
++				if firstTokenProbeID != "" && c.InstanceID != firstTokenProbeID {
++					decision.Strategy = "first_token_capacity_fallback"
++				}
+ 				decision.PredictedTTFTMS = c.PredictedTTFTMS
+ 			}
+ 			// 服务曲线：把**实际派发对象**的预测/预算/松弛读数写到决策层。

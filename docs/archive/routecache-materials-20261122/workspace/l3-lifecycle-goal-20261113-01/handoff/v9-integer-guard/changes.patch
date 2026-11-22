@@ -1,0 +1,165 @@
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -55,7 +55,9 @@
+
+
+ `SemanticLifecycleStats.cleaning` 表示最近一次维护规划的清理状态，`low_watermark_stops` 计数活动状态因到达 L 而结束；两者在 Reset 清零。删除批有实时 L 下界，状态观测最晚在下一次规划更新。进程重启仍执行完整恢复和保护期，按恢复占用重新判断 H；本状态不是跨实例租约或分布式维护证明。仿真使用同一跨周期状态，旧版没有该状态的搜索结果仅作历史诊断，不沿用其最优排名。
+
+
+
+-答案守卫还识别句尾明确“只/仅输出、返回、给出整数”的格式要求，拒绝混入说明、回显、非整数；讨论或引用该要求不等于发出该要求。通过整数格式仅计 schema_only，不证明任意整数计算结果正确；矩形的独立数值证明范围不扩大。关闭守卫时普通检索语法与学习路径保持原样。
+
++答案守卫还识别句尾明确“只/仅输出、返回、给出整数”的格式要求，拒绝混入说明、回显、非整数；讨论或引用该要求不等于发出该要求。通过整数格式本身仅计 schema_only，不证明任意整数计算结果正确。对于已完整证明的矩形任务，若原题明确指定了输出物理单位，整数答复按该单位进行既有有理数与维度核对；不要求答复重复单位，不推断原题未指定的输出单位。关闭守卫时普通检索语法与学习路径保持原样。
+
++
+
++2026-11-13 整数准入补正：仅在响应守卫私有证明中剥离已独立验证的句尾整数格式指令，完整保留其前的物理事实、单位、目标和所有其他约束；明确单位的合法整数需数值证明后才记 math_verified。错误数值、冲突格式/单位、缺失单位依据及有上下文依赖仍拒绝。共享检索语法、候选、评分、margin、上下文和缓存身份不改。独立开发反例与原错误链均须回归；此修正不声明通用事实准确率或留出泛化通过。
+
+
+
+
+
+ 2026-11-13 变更记录：默认关闭的响应依据校验覆盖准入、完整回放和原始错误链回归；矩形 AST 增加有明确单位的“以…为单位”约束句，仍需完整消费原题、同一目标与单位一致性，不能借渲染模板补事实。通用回答不获得事实正确性证明。
+
+--- a/internal/cache/semantic_answer_guard.go
++++ b/internal/cache/semantic_answer_guard.go
+@@ -141,9 +141,10 @@
+ }
+
+ type semanticRectangleAnswer struct {
+-	value      *big.Rat // physical millimetres, or square millimetres
+-	task, unit string
+-	power      int
++	value       *big.Rat // physical millimetres, or square millimetres
++	task, unit  string
++	power       int
++	integerOnly bool
+ }
+
+ // Only a final, explicit output directive constrains the envelope. Mentioning
+@@ -193,6 +194,13 @@
+ }
+
+ func semanticGuardRectangle(question string) (*semanticRectangleAnswer, bool) {
++	integerOnly := false
++	if clause := semanticAnswerIntegerOnlyRE.FindStringIndex(question); clause != nil {
++		// Output shape was checked separately. Consume only the recognized
++		// final directive; all physical facts and unit constraints remain.
++		integerOnly = true
++		question = question[:clause[0]]
++	}
+ 	contract := semanticSplitTaskOutput(question)
+ 	ast := semanticASTRun(contract.Body, semanticAnswerGrammars())
+ 	if ast.HardReject {
+@@ -229,7 +237,7 @@
+ 	}
+ 	a = semanticRectanglePhysicalLength(a.RatString(), au)
+ 	b = semanticRectanglePhysicalLength(b.RatString(), bu)
+-	r := &semanticRectangleAnswer{task: facts["task"], unit: unit, power: 2}
++	r := &semanticRectangleAnswer{task: facts["task"], unit: unit, power: 2, integerOnly: integerOnly}
+ 	switch r.task {
+ 	case "area":
+ 		r.value = new(big.Rat).Mul(a, b)
+@@ -246,6 +254,12 @@
+
+ func (r *semanticRectangleAnswer) matches(answer string) bool {
+ 	m := semanticRectangleAnswerRE.FindStringSubmatch(answer)
++	if r.integerOnly {
++		if r.unit == "" || !semanticAnswerIntegerRE.MatchString(strings.TrimSpace(answer)) {
++			return false // Never infer a missing physical output unit.
++		}
++		m = []string{"", "", strings.TrimSpace(answer), r.unit}
++	}
+ 	if m == nil {
+ 		return false
+ 	}
+--- /dev/null
++++ b/internal/cache/semantic_answer_integer_development_test.go
+@@ -0,0 +1,87 @@
++package cache
++
++import (
++	"encoding/json"
++	"strings"
++	"testing"
++)
++
++// Independent development cases: explicit physical output unit plus a final
++// integer directive. These are not read from the sealed terminal workload.
++func TestDevelopmentGuardRectangleIntegerContract(t *testing.T) {
++	opts := SemanticAnswerGuardOptions{Enabled: true, MaxAnswerBytes: 4096}
++	for _, tc := range []struct{ name, question, good, wrong, unitful string }{
++		{"area", "矩形长14厘米、宽9厘米，求面积，以平方厘米为单位。仅输出一个整数。", "126", "127", "面积为 126 平方厘米。"},
++		{"perimeter", "矩形长13厘米、宽7厘米，求周长，以厘米为单位。只返回整数。", "40", "41", "周长为 40 厘米。"},
++		{"mixed_units", "矩形长1.6米、宽25厘米，求面积，以平方厘米为单位。仅输出整数。", "4000", "4001", "面积为 4000 平方厘米。"},
++		{"diagonal_squared", "矩形长8厘米、宽15厘米，求对角线平方，以平方厘米为单位。只输出一个整数。", "289", "290", "对角线平方为 289 平方厘米。"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			input := func(question string) SemanticInput {
++				messages, _ := json.Marshal([]map[string]string{{"role": "user", "content": question}})
++				return SemanticInput{TenantID: "independent-development", Model: "demo", ModelRevision: "r1", NormalizedMessages: messages}
++			}
++			in := input(tc.question)
++			t.Run("unitful_control", func(t *testing.T) {
++				q := semanticEntryFrom(input(strings.SplitN(tc.question, "。", 2)[0]+"。"), "dev-r1", 32768)
++				e := q
++				e.Value = reuseShadowAnswer(tc.unitful)
++				got := semanticCheckAnswer(q, e, opts)
++				t.Logf("decision=%+v context_free=%v session_present=%v", got, q.taskContextFree, q.Session != "")
++				if !got.Allowed || !got.MathVerified {
++					t.Errorf("unitful control failed: %+v", got)
++				}
++			})
++			q := semanticEntryFrom(in, "dev-r1", 32768)
++			for _, answer := range []struct {
++				name, text string
++				allowed    bool
++			}{
++				{"valid", tc.good, true}, {"wrong_math", tc.wrong, false},
++				{"explanation", "答案是" + tc.good, false}, {"echo", tc.question, false},
++			} {
++				t.Run(answer.name, func(t *testing.T) {
++					e := q
++					e.Value = reuseShadowAnswer(answer.text)
++					got := semanticCheckAnswer(q, e, opts)
++					t.Logf("allowed=%v math=%v reason=%s context_free=%v session_present=%v output_contract=%v",
++						got.Allowed, got.MathVerified, got.Reason, q.taskContextFree, q.Session != "", semanticGuardOutputContract(q.Question, answer.text))
++					if got.Allowed != answer.allowed || answer.allowed && !got.MathVerified {
++						t.Errorf("decision=%+v want_allowed=%v (valid closed physical tasks must remain independently verified)", got, answer.allowed)
++					}
++				})
++			}
++		})
++	}
++}
++
++func TestDevelopmentGuardIntegerProofBoundaries(t *testing.T) {
++	opts := SemanticAnswerGuardOptions{Enabled: true, MaxAnswerBytes: 4096}
++	for _, tc := range []struct{ name, question, answer string }{
++		{"missing_output_unit", "矩形长14厘米、宽9厘米，求面积。仅输出整数。", "126"},
++		{"wrong_dimension", "矩形长14厘米、宽9厘米，求面积，以厘米为单位。仅输出整数。", "126"},
++		{"wrong_scale", "矩形长14厘米、宽9厘米，求面积，以平方米为单位。仅输出整数。", "126"},
++		{"conflicting_units", "矩形长14厘米、宽9厘米，求面积，以平方厘米为单位，以平方米为单位。仅输出整数。", "126"},
++		{"conflicting_format", "矩形长14厘米、宽9厘米，求面积，以平方厘米为单位。只输出“面积为 N 平方厘米。”，仅输出整数。", "126"},
++		{"unconsumed_modifier", "矩形长14厘米、宽9厘米，求面积，以平方厘米为单位，将结果增加1。仅输出整数。", "127"},
++		{"noninteger", "矩形长14厘米、宽9厘米，求面积，以平方厘米为单位。仅输出整数。", "126.0"},
++		{"repeated_unit", "矩形长14厘米、宽9厘米，求面积，以平方厘米为单位。仅输出整数。", "126平方厘米"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			q := semanticEntry{Question: tc.question, taskContextFree: true}
++			e := q
++			e.Value = reuseShadowAnswer(tc.answer)
++			if got := semanticCheckAnswer(q, e, opts); got.Allowed {
++				t.Fatalf("unsupported physical proof admitted: %+v", got)
++			}
++		})
++	}
++	t.Run("context", func(t *testing.T) {
++		q := semanticEntry{Question: "矩形长14厘米、宽9厘米，求面积，以平方厘米为单位。仅输出整数。", Session: "prior context", taskContextFree: false}
++		e := q
++		e.Value = reuseShadowAnswer("126")
++		if got := semanticCheckAnswer(q, e, opts); got.Allowed || got.Reason != "answer_context_unproved" {
++			t.Fatalf("context was dropped: %+v", got)
++		}
++	})
++}

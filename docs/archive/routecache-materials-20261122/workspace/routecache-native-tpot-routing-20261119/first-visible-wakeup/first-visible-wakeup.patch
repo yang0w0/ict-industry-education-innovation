@@ -1,0 +1,154 @@
+--- a/internal/routing/scheduler.go
++++ b/internal/routing/scheduler.go
+@@ -3172,6 +3172,23 @@
+ 	Finish()
+ }
+
++// StartWorkDecode records the first visible token before waking waiters for a
++// pending request slot. A pending slot can serve either output lane.
++func (s *Scheduler) StartWorkDecode(work *registry.WorkTicket, instanceID string) {
++	if work == nil {
++		return
++	}
++	work.StartDecode()
++	q := s.Queue()
++	if instanceID == "" || q == nil || !q.Enabled() || !q.hasWaiters() {
++		return
++	}
++	admission := s.AdmissionConfig()
++	if admission.Enabled && admission.BudgetFor(instanceID).MaxWaitingRequests > 0 {
++		s.publishCapacityRelease(instanceID, LaneUnspecified)
++	}
++}
++
+ // FinishWork 是 M7 侧**唯一的请求结束入口**（缺陷 F11 的修复）。
+ //
+ // 它在**一次调用**里完成两件事，且顺序不可颠倒：
+--- a/internal/routing/queue_release_test.go
++++ b/internal/routing/queue_release_test.go
+@@ -333,6 +333,49 @@
+ 	}
+ }
+
++func TestQueuePendingCapacityWakesAtFirstVisibleToken(t *testing.T) {
++	reg := buildRegistry(t, 32768, "e1")
++	instance := reg.Get("e1")
++	instance.ForceHealthy()
++	cfg := DefaultConfig()
++	cfg.Strategy = StrategyFirstToken
++	cfg.MaxConcurrencyPerInstance = 4
++	cfg.Admission.Enabled = true
++	cfg.Admission.Default.MaxWaitingRequests = 1
++	cfg.Queue.Enabled = true
++	cfg.Queue.MaxWaitMS = 2000
++	cfg.Queue.RetryIntervalMS = 1000
++	s := newSchedulerFromConfig(t, cfg, reg, 100)
++	instance.OnRequestStart()
++	defer instance.OnRequestEnd(0, 0, false)
++	work := instance.BeginWork(100)
++	defer work.Finish()
++	body := []byte(`{"max_tokens":64}`)
++	if _, _, _, err := s.Pick("m1", body); !errors.Is(err, ErrAllAtCapacity) {
++		t.Fatalf("waiting slot should be full before decode: %v", err)
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	q := s.Queue()
++	done := make(chan EnqueueOutcome, 1)
++	go func() {
++		done <- q.Enqueue(ctx, OutputClassShort, func() (registry.InstanceView, *Decision, *Lease, error) {
++			return s.Pick("m1", body)
++		})
++	}()
++	waitUntil(t, "queued before first visible token", func() bool { return q.Depth(LaneShort) == 1 })
++	s.StartWorkDecode(work, "e1")
++	select {
++	case outcome := <-done:
++		if outcome.Err != nil || outcome.Grant.Lease == nil || outcome.RedispatchAttempts != 1 {
++			t.Fatalf("first visible token must release a usable waiting slot: %+v", outcome)
++		}
++		outcome.Grant.Lease.Cancel()
++	case <-time.After(500 * time.Millisecond):
++		t.Fatal("released pending capacity did not wake the queue before its fallback interval")
++	}
++}
++
+ // TestQueueReleaseOrderPrecedesWakeup 锁定共享契约 §6 的**释放顺序**：
+ // 复检被唤醒时，释放的可见计数必须**已经**减掉。
+ //
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -3097,7 +3097,7 @@
+ 			recordUpstreamFirstVisible(fields, start, at)
+ 			observation.visible(at)
+ 			if work != nil {
+-				work.StartDecode()
++				s.sched.StartWorkDecode(work, endpointID)
+ 			}
+ 		}
+ 		// 可见内容事件：首条给出 TTFT 的终点，末条给出解码窗口的终点，
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -345,8 +345,9 @@
+ | `TokenBucketSnapshot() map[string]float64` | **各实例 Token 速率桶的剩余额度**（第 6 项新增）。未配置速率时为空 map |
+ | `Queue() *Queue` | **网关等待队列**（第 6 项新增）。未启用时返回的对象 `Enabled()` 为 false |
+ | `Enqueue(ctx, class, dispatch) EnqueueOutcome` | **一次入队 + 唤醒即原子复检**（`Queue` 的方法）。入队**只允许一次**。合并释放事件唤醒后串行复检，成功才继续补槽，首次失败即停止；每批最多处理开始时的等待者数。长档保底、老化、原子租约和单请求复检上限不变。入队通知只启动兜底计时，不触发盲重试，也不重置已启动的计时。旧 `Wait` 路径仍每次只放行一个 |
+-| `publishRelease(CapacityRelease)`（**不导出**） | **发布一次容量释放事件**（第 6 步新增）。按 `(instance, lane)` **合并唤醒**；只唤醒对应 lane/tier。⚠️ 修复 F11 后**收回包内**：包外模块无法独立发布事件，只能走 `FinishWork`，否则"只唤醒不释放"会以新的名字复活 |
++| `publishRelease(CapacityRelease)`（**不导出**） | **发布一次容量释放事件**。按 `(instance, lane)` 合并唤醒。`FinishWork` 和 `StartWorkDecode` 先更新相应的在途计数，再通知队列原子复检。 |
+ | `FinishWork(work WorkFinisher, instanceID, class)` | **M7 唯一的请求结束入口**（修复 F11 新增）。**一次调用**内先 `work.Finish()`（减少 inflight / Token / decode 计数）再发布释放事件，顺序写死在实现里。`WorkFinisher` 是 `interface{ Finish() }`，由 `*registry.WorkTicket` 直接满足（M7 不 import M4 类型） |
++| `StartWorkDecode(work *registry.WorkTicket, instanceID string)` | 上游首次出现可见正文时调用一次。先将工作凭据转入解码，随后在该实例启用待首字上限、队列已启用且有等候请求时发布通用容量事件。短、长两档均可用刚释放的待首字名额，由 `Pick` 原子复检。nil 凭据为空操作，nil 调度器仍登记有效凭据的解码开始。 |
+ | `NotifyCapacityRelease(instanceID, class)` | **Deprecated**（第 6 步引入、修复 F11 后保留的兼容入口）。它没有工作凭据 ⇒ 结构上无法保证"先减后发"。**新调用方一律用 `FinishWork`**；一旦 M11 改完，本方法应删除 |
+ | `ObservePrefixHit(instanceID string, tt PerRequestTimings) (float64, bool)` | **接收一次逐请求前缀命中计时**（修复 A4 的前置缺陷新增）。单价经 `TimingPolicy` 判定：`prompt_n` 低于下限且无聚合单价 ⇒ 返回 `(0,false)` 并**清掉**该实例的旧读数。`ok=false` 表示"单价不可估计"，不是"收益为 0" |
+ | `TimingPolicy() TimingPolicy` | **当前生效的单价策略**（只读快照），供启动日志与诊断确认下限 |
+@@ -2263,6 +2264,7 @@
+ ## 变更记录
+
+ - 2026-11-19 启用默认并发上限的装配可按实例读取严格准入预算。已配置的实例可获得较大的上限，新加入且无专属请求预算的实例继续使用默认 64。同一实例上限用于候选过滤、预留、池容量与排队反馈。
++- 2026-11-19 待首字准入在上游第一次输出正文并进入解码后发出队列唤醒，复用合并释放、原子排队复检与定时兜底。
+
+ - 2026-11-17：新增 `internal/routing/adaptive_queue.go` 有界排队反馈控制器和回归测试；启用条件、既有配置复用、硬上限、预填充准入及只读诊断语义见「动态并发控制」。专用 tail/amplification guard 与关闭面维持旧策略。
+
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -537,10 +537,10 @@
+ | 放行是否检查容量 | 不检查（放行后由调用方再 `Pick`） | **放行前替等待者原子复检**，成功才交付租约 |
+ | 503 的可归因性 | 只有 `queue_reject=wait_timeout` | 追加 `queue_capacity_reason`（M7 的准入维度） |
+
+-**容量释放事件由本模块发布**：`Server.releaseWork` 在 M4 的 `WorkTicket.Finish`
+-**之后紧接着**调用 `Scheduler.NotifyCapacityRelease(instanceID, class)`；
+-顺序是共享契约（capacity-release）：先减可见计数、再唤醒。释放同时发生在
+-M7 的 `Lease.Commit` / `Lease.Cancel` 上（那条路径由 M7 自己发布）。
++**容量释放遵循共享契约（capacity-release）**。首条可见 SSE 内容调用
++`Scheduler.StartWorkDecode(work, instanceID)`，先将工作记为解码中，再由 M7 在准入和队列启用时通知队列重新检查待首字槽位。
++`Server.releaseWork` 在 M4 的 `WorkTicket.Finish` 之后调用 `Scheduler.NotifyCapacityRelease(instanceID, class)`。
++M7 的 `Lease.Commit` / `Lease.Cancel` 也按先更新计数、再通知队列的顺序发布事件。
+
+ **429 与 503 的分工**：队列满 = 请求根本没进队列（限流，退避可恢复）；排队超时 = 请求排了队但后端确实腾不出容量（过载，要扩容或降载）。`Retry-After` 两种情况都给 `1`。
+
+@@ -868,7 +868,7 @@
+ | 环节 | 调用 | 说明 |
+ | --- | --- | --- |
+ | 登记 | `inst.BeginWork(dec.RequiredTokens)` | 工作量取自 `Decision.RequiredTokens`，与 M7 准入时做 Token 预算预占的值一致。两边各算一遍会让"预占了 1200、实际登记 1000"这类偏移悄悄积累 |
+-| 首 Token | `work.StartDecode()` | `ActiveDecode++` 并开始 TPOT 采样 |
++| 首条可见内容 | `s.sched.StartWorkDecode(work, endpointID)` | `ActiveDecode++` 并开始 TPOT 采样。准入和队列启用时通知等待者重新检查待首字槽位。调度器为 nil 时仍登记解码。 |
+ | 进度 | `work.Advance(progressChunks)` | 每个 `routing.progress.chunk_interval` 个输出增量块，或每 `interval_ms` 毫秒（**取先到者**）更新一次 |
+ | 收尾 | `work.Finish()` | **正常结束、上游失败、客户端断开都必须调用**（defer 兜底） |
+
+@@ -1282,6 +1282,8 @@
+ 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
+ ## 变更记录
++
++2026-11-19：首条可见 SSE 内容通过 M7 登记解码，在准入和队列启用时通知等待者重新检查待首字槽位。
+
+ 2026-11-19：把源端协议完成校验推广到默认缓存写回。已知错误、畸形、截断或取消的产物不进入精确缓存、完成态合并或语义入队。正常源端响应和实时 fanout 继续按原 HTTP 规则交付。
+
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -7,6 +7,7 @@
+ - 完整响应校验进入正常缓存路径。新增默认关闭的上游首事件和流空闲超时。Redis 精确查找继承请求预算，坏值比较删除，Qdrant 共享失败按物理调用计入熔断。
+ - Redis 跨副本合并在发现远端租约已结束时复查缓存并结束等待，避免坏响应被拒写后仍阻塞同键流量。
+ - 修复前缀共享扫描完成状态和连接纳秒诊断。真模型 30/20 验证可从封存的原生 AIPerf 导出核对首遍账本，桌面关闭报告自检检查控制收据。
++- 上游首次输出正文并进入解码后，待首字准入主动通知有等待者的队列复检。
+
+ ## [Unreleased] — 2026-11-16 sealed L3 and truth benchmark publication

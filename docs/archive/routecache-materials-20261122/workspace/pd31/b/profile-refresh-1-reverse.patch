@@ -1,0 +1,78 @@
+--- candidate/semantic_search_flight.go
++++ pre-candidate/semantic_search_flight.go
+@@ -17,7 +17,6 @@
+ 	generation      uint64
+ 	resetGeneration uint64
+ 	flights         map[semanticSearchFlightKey]*semanticSearchFlight
+-	retired         map[*semanticSearchFlight]struct{}
+ }
+
+ type semanticSearchFlightKey struct {
+@@ -91,12 +90,8 @@
+ 	f.mu.Lock()
+ 	key := semanticSearchFlightKey{digest: digest, generation: f.generation}
+ 	call := f.flights[key]
+-	if call == nil && len(f.flights)+len(f.retired) >= capacity {
+-		retiredFull := opts.GracefulProfileSearchRefresh && len(f.retired) > 0
++	if call == nil && len(f.flights) >= capacity {
+ 		f.mu.Unlock()
+-		if retiredFull {
+-			return semanticSearchOutcome{}, errSemanticDependencyBusy
+-		}
+ 		return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
+ 	}
+ 	var workCtx context.Context
+@@ -158,7 +153,6 @@
+ 	if f.flights[key] == call {
+ 		delete(f.flights, key)
+ 	}
+-	delete(f.retired, call)
+ 	if err == nil {
+ 		call.result = result
+ 	}
+@@ -174,7 +168,6 @@
+ 		if f.flights[key] == call {
+ 			delete(f.flights, key)
+ 		}
+-		delete(f.retired, call)
+ 		call.cancel()
+ 	}
+ }
+@@ -185,26 +178,6 @@
+
+ func (f *semanticSearchFlights) refresh() {
+ 	f.invalidate(false)
+-}
+-
+-// Only normal profile writes opt in. New callers use a new generation while
+-// old workers retain their original deadline and remain cancelable by Reset,
+-// force refresh, or the last departing caller. No retired result is published.
+-func (f *semanticSearchFlights) refreshProfile(graceful bool) {
+-	if !graceful {
+-		f.refresh()
+-		return
+-	}
+-	f.mu.Lock()
+-	f.generation++
+-	for _, call := range f.flights {
+-		if f.retired == nil {
+-			f.retired = make(map[*semanticSearchFlight]struct{})
+-		}
+-		f.retired[call] = struct{}{}
+-	}
+-	f.flights = nil
+-	f.mu.Unlock()
+ }
+
+ func (f *semanticSearchFlights) invalidate(reset bool) {
+@@ -216,11 +189,7 @@
+ 	for _, call := range f.flights {
+ 		call.cancel()
+ 	}
+-	for call := range f.retired {
+-		call.cancel()
+-	}
+ 	f.flights = nil
+-	f.retired = nil
+ 	f.mu.Unlock()
+ }

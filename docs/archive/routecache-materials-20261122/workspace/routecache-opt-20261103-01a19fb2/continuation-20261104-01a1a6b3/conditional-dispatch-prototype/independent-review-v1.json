@@ -1,0 +1,136 @@
+{
+  "schema": "conditional-dispatch-independent-review-v1",
+  "scope": "Independent arithmetic, read-only source review and narrow offline Go checks. No native run, load, runtime HTTP, Mock/service/config/ledger/old-raw mutation or MC action.",
+  "reviewed_files": [
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch.go",
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch_test.go"
+  ],
+  "evidence_files": [
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\next-mechanism-screen\\mock-timing-contract.json",
+    "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\RESULT-replay-v1.json"
+  ],
+  "conclusion": {
+    "pure_conditional_screen": "PASS_WITH_EXPLICIT_LIMITS",
+    "new_native_admission": false,
+    "performance_qualification": false,
+    "reason": "A mathematically possible toy placement exists, but there is no trustworthy remote-release input, complete aligned actual-I/active-ID/progress replay, or implemented runtime caller proving cumulative budget and wake-up recheck. Constant-I arithmetic is not the Mock's coupled trajectory."
+  },
+  "required_arithmetic": {
+    "scope": "Queue offset zero is the simplified ideal case; the frozen timing contract also contains a request-dependent queue offset. No transport/scheduler overhead is included.",
+    "formulas": {
+      "queue_ms": "min(max(I-16,0)*30,800)",
+      "unit_ms": "8*min(1+0.08*max(I-6,0),4)",
+      "constant_I_TTFT_ms": "queue+120+8*unit; total client TTFT additionally includes all prior gateway elapsed and new waiting",
+      "constant_I_client_window_ms_per_mock_unit": "(N-8)*unit/(N-1), N in [20,80]; largest factor is 72/79 at N=80",
+      "exact_future_N_required": false
+    },
+    "saturated_drop_one": {
+      "I64": {
+        "queue_ms": 800,
+        "unit_ms": 32,
+        "ttft_ms": 1176
+      },
+      "I63": {
+        "queue_ms": 800,
+        "unit_ms": 32,
+        "ttft_ms": 1176
+      },
+      "rule_benefit_ms": 0,
+      "note": "With Snapshot.Inflight excluding the undispatched request, immediate I65 versus one-retirement I64 is likewise capped and unhelpful."
+    },
+    "existing_I32_eight_retire_in_20ms": {
+      "immediate_admission_I": 33,
+      "immediate_ttft_ms": 832.24,
+      "immediate_client_window_N80_ms": 23.04,
+      "hypothetical_admission_I": 25,
+      "wait_ms": 20,
+      "queue_ms": 270,
+      "unit_ms": 20.16,
+      "profile_ttft_ms": 551.28,
+      "wait_inclusive_ttft_ms": 571.28,
+      "client_window_N80_ms": 18.37367088607595,
+      "ideal_net_gain_ms": 260.96,
+      "ttft_target_margin_ms": 22.243334
+    },
+    "same_case_with_50ms_already_elapsed": {
+      "total_ttft_ms": 621.28,
+      "target_excess_ms": 27.756666,
+      "required_decision": "dispatch-now fallback"
+    },
+    "explicit_queue_offset_upper_30ms": {
+      "eight_retirements_total_ttft_ms": 601.28,
+      "eight_retirements_must_wait": false,
+      "nine_retirements_admission_I": 24,
+      "nine_retirements_total_ttft_ms": 566.16,
+      "note": "Nine-retirement result remains only a conditional idealized screen, not measured dynamic performance."
+    }
+  },
+  "implementation_checks": {
+    "all_parameters_caller_supplied": true,
+    "includes_already_elapsed_gateway_time": true,
+    "includes_proposed_additional_wait": true,
+    "unique_nonempty_ID_filter": true,
+    "stale_future_expired_nonfinite_interval_and_budget_filters": true,
+    "retirement_events_sorted_by_observed_at_plus_upper_minus_now": true,
+    "both_proxy_targets_and_positive_minimum_net_gain_required": true,
+    "predictions_mutate_real_counters": false,
+    "modifies_caller_inputs": false,
+    "Upper_is_empirical_not_guaranteed": true,
+    "fixed_I_profile_marked_as_proxy": true,
+    "cold_or_invalid_predictions_dispatch_now": true,
+    "exact_future_N_used": false,
+    "important_boundaries": [
+      "CompletionUpper ID membership in the actual active set is a caller obligation, not checked against a real active-ID registry by v1.",
+      "MaxWaitMS means caller-supplied remaining additional-wait budget. Cumulative deadline across repeated calls belongs to the caller.",
+      "Decide returns a hypothetical suggestion only. It does not implement actual dispatch, wait, finish, resource release, wake-up reread or the caller's single fallback Do.",
+      "An expired old prediction with unchanged actual I32 falls back and keeps assumed admission I33; a timer firing cannot itself prove resource release.",
+      "Already admitted queue/prefill requests continue contributing to real whole-request I until actual handler exit; no synthetic queue shortening or early real-work release is justified."
+    ]
+  },
+  "forecast_evidence": {
+    "target": "client-observed SSE terminal, not remote physical release",
+    "first_usable_streams": 1455,
+    "total_streams": 1530,
+    "fallback_streams": 75,
+    "absolute_error_mean_ms": 514.3267808508589,
+    "absolute_error_p99_ms": 1151.23332,
+    "empirical_upper_coverage": 0.9567010309278351,
+    "review": "These retrospective stream-progress statistics neither certify 20ms retirement timing nor coverage at the actual gateway dispatch decision. Width is a heuristic, not known error."
+  },
+  "validation": {
+    "command": "workspace/tools\\go127\\bin\\go.exe test -count=1 -v <dispatch.go absolute path> <dispatch_test.go absolute path>",
+    "result": "PASS",
+    "top_level_tests": 6,
+    "named_subtests": 14,
+    "elapsed_go_report_seconds": 0.019,
+    "independent_test_file_created": false,
+    "checked_counterexamples": [
+      "saturated caps retain no benefit",
+      "low load/no gain",
+      "50ms prior gateway elapsed",
+      "no forecast and insufficient remaining budget",
+      "minimum-gain and NEW-target rejection",
+      "offset-upper30 rejects eight retirements",
+      "duplicates/future/stale/expired/wide/out-of-budget/nonfinite/empty/negative/invalid intervals",
+      "aged prediction and unsorted necessary-last retirement",
+      "unchanged actual I32 after wait with expired predictions",
+      "invalid profiles, clocks and inconsistent active counts"
+    ]
+  },
+  "native_gate_missing_evidence": [
+    "Causally available forecasts at each actual ready-adapter decision, rather than per-stream ever-usable coverage.",
+    "Active membership and actual remote completion evidence spanning queued, prefill, decoding and response-write lifetime.",
+    "One-plan runtime rule with frozen remaining/cumulative budget, actual-state wake-up recheck and exactly one fallback dispatch.",
+    "Aligned decision/event clocks and full actual whole-request I trajectory including competing arrivals and replacements.",
+    "Dynamic per-output-unit feedback evidence; independent constant-I profiles cannot establish coupled latency or P99."
+  ],
+  "actions": {
+    "new_native_started": false,
+    "new_load_started": false,
+    "services_started": false,
+    "runtime_http_called": false,
+    "source_mock_config_modified": false,
+    "ledger_or_old_raw_modified": false,
+    "mc_touched": false
+  }
+}

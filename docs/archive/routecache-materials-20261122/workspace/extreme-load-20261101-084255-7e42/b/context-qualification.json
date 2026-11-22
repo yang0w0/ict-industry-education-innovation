@@ -1,0 +1,355 @@
+{
+  "schema": "extreme_load_B_context_qualification_v1",
+  "created_unix_ns": 1793500382342136200,
+  "status": "actual_256_slot_context_observed_new_M_L_not_runtime_qualified",
+  "evidence": [
+    {
+      "batch": "qa-o2",
+      "service": "embedding",
+      "log": {
+        "path": "batches\\qa-o2\\run\\runtime\\logs\\embedding.log",
+        "bytes": 25369,
+        "sha256": "4693e0ae7b61bdb8f8dba89d68dd6d0a421c0768c0910749ce65c6e45607d8d2"
+      },
+      "prepared": {
+        "path": "batches\\qa-o2\\run\\native-stack\\prepared.json",
+        "bytes": 4100,
+        "sha256": "ac21f12440d86106cd9eebd99571e1d4ff0b1d96e4b36f2a54b3725caf68a917"
+      },
+      "argv": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "48102",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--embedding",
+        "-c",
+        "2048",
+        "-np",
+        "8"
+      ],
+      "effective_slot_context": [
+        {
+          "line": 13,
+          "text": "0.00.243.430 I srv    load_model: initializing, n_slots = 8, n_ctx_slot = 256, kv_unified = 'false'",
+          "n_slots": 8,
+          "n_ctx_slot": 256
+        }
+      ],
+      "effective_batch_adjustment": [
+        {
+          "line": 3,
+          "text": "0.00.108.870 W srv  llama_server: embeddings enabled with n_batch (2048) > n_ubatch (512)"
+        },
+        {
+          "line": 4,
+          "text": "0.00.108.873 W srv  llama_server: setting n_batch = n_ubatch = 512 to avoid assertion failure"
+        }
+      ],
+      "effective_threads": [
+        {
+          "line": 10,
+          "text": "0.00.230.342 I cmn          init: llama threadpool init, n_threads = 4"
+        }
+      ],
+      "literal_n_ctx_per_seq_lines": [],
+      "actual_release_samples": 77,
+      "maximum_n_tokens_observed": 57,
+      "nonzero_truncated_count": 0,
+      "release_boundary_examples": [
+        {
+          "line": 18,
+          "n_tokens": 10,
+          "truncated": 0
+        },
+        {
+          "line": 45,
+          "n_tokens": 57,
+          "truncated": 0
+        }
+      ]
+    },
+    {
+      "batch": "qa-o2",
+      "service": "reranker",
+      "log": {
+        "path": "batches\\qa-o2\\run\\runtime\\logs\\reranker.log",
+        "bytes": 11242,
+        "sha256": "0da34ef21700f17832e0b873930e67dd93ca94c4b0bab72c75cee4647b7b47e4"
+      },
+      "prepared": {
+        "path": "batches\\qa-o2\\run\\native-stack\\prepared.json",
+        "bytes": 4100,
+        "sha256": "ac21f12440d86106cd9eebd99571e1d4ff0b1d96e4b36f2a54b3725caf68a917"
+      },
+      "argv": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "48103",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--reranking",
+        "-c",
+        "1024",
+        "-np",
+        "4"
+      ],
+      "effective_slot_context": [
+        {
+          "line": 14,
+          "text": "0.01.820.151 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 256, kv_unified = 'false'",
+          "n_slots": 4,
+          "n_ctx_slot": 256
+        }
+      ],
+      "effective_batch_adjustment": [
+        {
+          "line": 3,
+          "text": "0.00.109.153 W srv  llama_server: embeddings enabled with n_batch (2048) > n_ubatch (512)"
+        },
+        {
+          "line": 4,
+          "text": "0.00.109.155 W srv  llama_server: setting n_batch = n_ubatch = 512 to avoid assertion failure"
+        }
+      ],
+      "effective_threads": [
+        {
+          "line": 11,
+          "text": "0.01.781.301 I cmn          init: llama threadpool init, n_threads = 4"
+        }
+      ],
+      "literal_n_ctx_per_seq_lines": [],
+      "actual_release_samples": 32,
+      "maximum_n_tokens_observed": 61,
+      "nonzero_truncated_count": 0,
+      "release_boundary_examples": [
+        {
+          "line": 21,
+          "n_tokens": 15,
+          "truncated": 0
+        },
+        {
+          "line": 55,
+          "n_tokens": 61,
+          "truncated": 0
+        }
+      ]
+    },
+    {
+      "batch": "b-o-12",
+      "service": "embedding",
+      "log": {
+        "path": "batches\\b-o-12\\run\\runtime\\logs\\embedding.log",
+        "bytes": 144938,
+        "sha256": "e3e6742c63bbf4fcd28cdb93c29d339b6cbc3617a0d2bf9af45bc7614d69646c"
+      },
+      "prepared": {
+        "path": "batches\\b-o-12\\run\\native-stack\\prepared.json",
+        "bytes": 4109,
+        "sha256": "9c75350c534a06d297a049aa3a75e135868d0d055bcae07375d85f8168e59830"
+      },
+      "argv": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "48102",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--embedding",
+        "-c",
+        "2048",
+        "-np",
+        "8"
+      ],
+      "effective_slot_context": [
+        {
+          "line": 13,
+          "text": "0.00.210.118 I srv    load_model: initializing, n_slots = 8, n_ctx_slot = 256, kv_unified = 'false'",
+          "n_slots": 8,
+          "n_ctx_slot": 256
+        }
+      ],
+      "effective_batch_adjustment": [
+        {
+          "line": 3,
+          "text": "0.00.102.513 W srv  llama_server: embeddings enabled with n_batch (2048) > n_ubatch (512)"
+        },
+        {
+          "line": 4,
+          "text": "0.00.102.515 W srv  llama_server: setting n_batch = n_ubatch = 512 to avoid assertion failure"
+        }
+      ],
+      "effective_threads": [
+        {
+          "line": 10,
+          "text": "0.00.200.412 I cmn          init: llama threadpool init, n_threads = 4"
+        }
+      ],
+      "literal_n_ctx_per_seq_lines": [],
+      "actual_release_samples": 451,
+      "maximum_n_tokens_observed": 58,
+      "nonzero_truncated_count": 0,
+      "release_boundary_examples": [
+        {
+          "line": 18,
+          "n_tokens": 10,
+          "truncated": 0
+        },
+        {
+          "line": 525,
+          "n_tokens": 58,
+          "truncated": 0
+        }
+      ]
+    },
+    {
+      "batch": "b-o-12",
+      "service": "reranker",
+      "log": {
+        "path": "batches\\b-o-12\\run\\runtime\\logs\\reranker.log",
+        "bytes": 171215,
+        "sha256": "9b5e9db885781355be0b50cf08d2f2c5ba6b5d24dcc62a0a2e380d5fb38b9d79"
+      },
+      "prepared": {
+        "path": "batches\\b-o-12\\run\\native-stack\\prepared.json",
+        "bytes": 4109,
+        "sha256": "9c75350c534a06d297a049aa3a75e135868d0d055bcae07375d85f8168e59830"
+      },
+      "argv": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "48103",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--reranking",
+        "-c",
+        "1024",
+        "-np",
+        "4"
+      ],
+      "effective_slot_context": [
+        {
+          "line": 14,
+          "text": "0.01.440.863 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 256, kv_unified = 'false'",
+          "n_slots": 4,
+          "n_ctx_slot": 256
+        }
+      ],
+      "effective_batch_adjustment": [
+        {
+          "line": 3,
+          "text": "0.00.091.367 W srv  llama_server: embeddings enabled with n_batch (2048) > n_ubatch (512)"
+        },
+        {
+          "line": 4,
+          "text": "0.00.091.369 W srv  llama_server: setting n_batch = n_ubatch = 512 to avoid assertion failure"
+        }
+      ],
+      "effective_threads": [
+        {
+          "line": 11,
+          "text": "0.01.422.208 I cmn          init: llama threadpool init, n_threads = 4"
+        }
+      ],
+      "literal_n_ctx_per_seq_lines": [],
+      "actual_release_samples": 559,
+      "maximum_n_tokens_observed": 69,
+      "nonzero_truncated_count": 0,
+      "release_boundary_examples": [
+        {
+          "line": 21,
+          "n_tokens": 15,
+          "truncated": 0
+        },
+        {
+          "line": 490,
+          "n_tokens": 69,
+          "truncated": 0
+        }
+      ]
+    }
+  ],
+  "verified_conclusion": {
+    "embedding": "Both closed original instances actually report n_slots8/n_ctx_slot256 with kv_unified=false; -c2048/-np8 is also preserved in original argv. This is a runtime field, not division inferred solely from CLI.",
+    "reranker": "Both closed original instances actually report n_slots4/n_ctx_slot256 with kv_unified=false; -c1024/-np4 is also preserved in original argv.",
+    "batching": "Both services log setting n_batch=n_ubatch=512, overriding initial n_batch2048.",
+    "field_naming": "No literal n_ctx_per_seq line exists at the saved verbosity; report actual n_ctx_slot by its own name. The logs do not by themselves establish all API rejection/truncation/chunking behavior.",
+    "old_observed_tokens": "qa-o2 embedding max57/reranker61; b-o-12 embedding58/reranker69. All observed release truncated flags0. These are short-input observations, not a test of the256 boundary or M/L."
+  },
+  "new_corpus_identity": {
+    "A_validation": {
+      "path": "a\\inventory-length-validation.json",
+      "bytes": 1984,
+      "sha256": "aad1ec73d3321ba826355a21aad900f161f9409a2344ab6005ce99d748bf75ef"
+    },
+    "medium_chars": [
+      281,
+      286
+    ],
+    "medium_UTF8_bytes": [
+      771,
+      776
+    ],
+    "long_chars": [
+      821,
+      826
+    ],
+    "long_UTF8_bytes": [
+      2131,
+      2136
+    ],
+    "actual_tokenization_or_embedding_qualification": false,
+    "do_not_infer_tokens_from_characters_or_bytes": true
+  },
+  "remaining_qualification": [
+    "Root-owned controlled qualification must preserve exact serialized M/L text SHA and the actual text sent to the embedding service; tokenizing the user prompt alone is insufficient if M8 sends a normalized/question/profile form.",
+    "Under unchanged actual model/binary/threads/context/parallel settings, obtain actual /tokenize counts with matching special-token policy, then one bounded real /v1/embeddings result for each registered length representative; preserve HTTP status/full response, vector dimension, any usage count and exact service log release n_tokens/truncated evidence. A tokenize200 alone is not an embedding acceptance proof.",
+    "For reranking, use the actual query/document pair serialization. Input token budget concerns the combined pair plus model separators/special tokens; a query-only token count does not prove pair fit. Preserve original full rerank request/response and correlated processing/truncation evidence.",
+    "If the all-MISS fast path bypasses synchronous embedding/reranking, a successful business response does not qualify the service context. Background producer/profile embedding and future real semantic reuse need their own actual source evidence.",
+    "Retain original1s semantic RPC timeouts and30s client deadline, no retry, no truncation, no text shortening or fact deletion for a pass. Source/dependency failures are not valid semantic-length passes.",
+    "If a new unified service context configuration is necessary, root must freeze its distinct source/config/binary/resource identity before testing; do not silently change existing settings or splice old results."
+  ],
+  "qualified_now": {
+    "actual_runtime_slot256": true,
+    "new_medium_embedding": false,
+    "new_long_embedding": false,
+    "new_medium_rerank_pair": false,
+    "new_long_rerank_pair": false,
+    "context_boundary_API_behavior": false
+  },
+  "actions": {
+    "business_HTTP_requests_by_B": 0,
+    "service_starts_by_B": 0,
+    "builds_by_B": 0,
+    "frozen_code_changes": 0,
+    "production_config_changes": 0,
+    "old_logs_modified": false
+  }
+}

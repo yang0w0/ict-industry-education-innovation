@@ -1,0 +1,37 @@
+{
+  "utc": "2026-11-12T05:12:26.258442+00:00",
+  "role": "non-author independent logic-domain review",
+  "all_checks_pass": true,
+  "unresolved_blockers": 0,
+  "production_files_written": [],
+  "source_hashes_unchanged": true,
+  "source_hashes": {
+    "internal/cache/semantic_task_ast_logic.go": "5b1c9946ef7d4e82390ae05f207705290d2e01ede07a03cdf5a45d4214b378bc",
+    "internal/cache/semantic_task_ast_logic_test.go": "b816e204143870055c1db1cb7f5aafe07172f3b957cd9f73948d5ed527751077",
+    "internal/cache/semantic_task_ast.go": "238a9f696c888b9af074d9c984995ad73120bf450caffd03f10873b1b6a1445c",
+    "internal/cache/semantic_task_body.go": "5b92e0e686ce9b0063342bfe5a48642538a071e60711b5718ceb8005bdfe47b4",
+    "internal/cache/semantic_task_output.go": "3d1491ed01dbd1b214e03059521d2192a040a5f50dc30090f771b808b5539f68",
+    "internal/cache/semantic_task_view.go": "0269f972ccebee59db3ceea963d12750f4e99b631cf920a43e1bb4a48a897772"
+  },
+  "validation": {
+    "command": "go test -p=1 -mod=readonly -overlay <logic/overlay.json> ./internal/cache -run '^TestIndependentV7Logic' -count=1 -v",
+    "exit": 0,
+    "seconds": 0.138,
+    "top_level_tests": 6,
+    "pass_lines": 23,
+    "log": "unit-final.log"
+  },
+  "known_false_negative": {
+    "severity": "recall limitation; no false reuse",
+    "description": "Account forward implication with comma separating predicate and consequent is unsupported, although equivalent no-comma/时 consequent is accepted.",
+    "preserved_first_run": "unit-first-false-negative.log",
+    "first_run_exit": 1,
+    "first_run_seconds": 0.143,
+    "production_fix_requested": false
+  },
+  "limits": [
+    "Finite adversarial tests and static source review do not prove arbitrary natural-language equivalence or zero-error universally.",
+    "No HTTP/model/retrieval load; no future fresh-v7 data read or generated.",
+    "Context/metadata reader unchanged files were hash-bound, not independently revalidated by this domain review."
+  ]
+}

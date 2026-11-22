@@ -1,0 +1,115 @@
+{
+  "schema": "aiperf-full-c32-abba-v1",
+  "frozen_utc": "2026-11-12T16:25:50.268120+00:00",
+  "runner_sha256": "b6835c8657cf975d326f10e92c7f149e4323ec8ae5dd6c6b78444e132830eb36",
+  "local_compare_sha256": "0afc34e616c1c2c147909194c5d5de7702fa9683ca5bd6385e720caa2ac22b30",
+  "profile_sha256": "99e678278777885614efff9c8c44ca184c635ecdf1fdfea98de1fd69ff202fd1",
+  "binary_sha256": "5e3d6b2ece6a858450ac32b9f1d08276d9a572f685605f4a0dc5dd399187426e",
+  "source_inventory_sha256": "69237a27de884e85f47907d45ece33aad5e68643f1305f1fa467bf4f03716bd7",
+  "mock_judge_sha256": "e0178aa7f05f1269545c1fdb4bf5a67c74ed3f9f54b8385ec880e9f728309a14",
+  "judge_script": "workspace/l3-retrieval-opt-20261111-01\\aiperf-hit30-c64-20261112-01\\mock_judge.py",
+  "qdrant_template_sha256": "c0f925a8638df02df8a6baef096b012457ecd7079ec1b56babff0cd4a1b35d5a",
+  "qdrant_copy_receipt_sha256": "8e360781794353190503661125be14cb5427945c6c275b433529a21c892c4191",
+  "concurrency": 32,
+  "dispatch_seconds": 60,
+  "grace_seconds": 120,
+  "order": [
+    "baseline_r1",
+    "gateway_r1",
+    "gateway_r2",
+    "baseline_r2"
+  ],
+  "display_order": [
+    "B1",
+    "G1",
+    "G2",
+    "B2"
+  ],
+  "arm_directories": {
+    "baseline_r1": "r1/baseline",
+    "gateway_r1": "r1/gateway",
+    "gateway_r2": "r2/gateway",
+    "baseline_r2": "r2/baseline"
+  },
+  "frozen_manifests": {
+    "r1": "851cfc6483af57e7abaaf25e66b88610f5a5804220a2477ce05f18ebee917be9",
+    "r2": "227b6b17b929f50926679c017a7c30cf428dd34f5d9362b123fe4050f5a2716a"
+  },
+  "dependency_commands": [
+    {
+      "role": "embedding",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28181",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--embedding",
+        "-c",
+        "4096",
+        "-np",
+        "8",
+        "-tb",
+        "4"
+      ]
+    },
+    {
+      "role": "reranker",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28182",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--reranking",
+        "-c",
+        "2048",
+        "-np",
+        "4",
+        "-tb",
+        "4"
+      ]
+    },
+    {
+      "role": "judge",
+      "command": [
+        "local-input/python.exe",
+        "-B",
+        "-u",
+        "workspace/l3-retrieval-opt-20261111-01\\aiperf-hit30-c64-20261112-01\\mock_judge.py",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "29115",
+        "--output",
+        "workspace/l3-retrieval-opt-20261111-01\\aiperf-full-c32-2round-20261113-01\\judge"
+      ]
+    }
+  ],
+  "full_profile": "workspace/l3-retrieval-opt-20261111-01\\aiperf-full-c32-2round-20261113-01\\full-profile.json",
+  "qdrant_template": "workspace/l3-retrieval-opt-20261111-01\\aiperf-full-c32-2round-20261113-01\\isolated\\qdrant-template.json",
+  "baseline": "same qualified gateway, all cache disabled and round_robin CLI; not direct backend",
+  "gateway": "frozen full profile; fresh gateway/L1/L2 and independent writable cloned Qdrant per G arm",
+  "judge_mode": "original received-order cyclic E/D/U with 20/35/50ms; no semantic or GT decisions",
+  "boundaries": [
+    "C32/60s authorized short comparison, not old C32/600s formal acceptance",
+    "BGE/judge shared own processes across ABBA; warm state and judge phase carry between arms",
+    "full profile differs from old read-only hit30 run; all HIT/MERGED answers audited against frozen exact GT",
+    "overlap may perform discarded/canceled origin work, accounted separately from primary HTTP errors",
+    "different-length sequential prefixes remain family balanced; no pool filtering or threshold tuning"
+  ]
+}

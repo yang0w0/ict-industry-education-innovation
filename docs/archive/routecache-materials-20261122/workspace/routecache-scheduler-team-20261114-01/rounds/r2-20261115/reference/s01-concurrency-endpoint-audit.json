@@ -1,0 +1,41 @@
+{
+  "status": "ORIGINAL_MONOTONIC_CONCURRENCY_PROTOCOL_CONFIRMED",
+  "source_run": "members/D-audit/sched-runs/S01-20261115-01/RR1",
+  "rows": 1566,
+  "raw_IO": {
+    "clock": "perf_ns",
+    "peak": 128,
+    "above128_ns": 0
+  },
+  "metadata_epoch": {
+    "peak": 129,
+    "episodes_above128": 5,
+    "total_above128_ns": 1147400
+  },
+  "native_trace_export_epoch": {
+    "peak": 129,
+    "episodes_above128": 6,
+    "total_above128_ns": 1248900
+  },
+  "source_contract": {
+    "path": "workspace/routecache-module-ablation-c128-20261114-01\\analyze.py",
+    "sha256": "c8cbee91e9af9ab227657f6de0138305b059a73d448249b0885773e90ed36ce0",
+    "original_evidence_pin_matches": true,
+    "lines": "103-117 separate raw wire peak and metadata epoch peak;142 gates raw wire peak128"
+  },
+  "trace_clock_source": {
+    "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\models\\trace_models.py",
+    "lines": "465-481 perf-to-wall conversion;504-505 reference fields omitted;507-523 exported trace timestamps converted to wall clock",
+    "limit": "Epoch trace is not an independent retained perf-clock series; exact reason for excess epoch overlap is not proven from exported references."
+  },
+  "witness": {
+    "prior_session": "REPEAT-00126",
+    "next_session": "REPEAT-00159",
+    "metadata_overlap_ns": 68900,
+    "raw_positive_gap_ns": 785200,
+    "prior_raw_last_perf_ns": 416230053129200,
+    "next_raw_start_perf_ns": 416230053914400
+  },
+  "decision": "Restore original monotonic raw_IO gate,retain both129 diagnostics. Immutable S01 stillFAILED; candidate armsNOT_RUN; new full S02 after minimum audit fix,not reuse oldRR1 aspaired control.",
+  "limits": "This is endpoint/protocol qualification,not a hardware instantaneous-atomic admission proof or performance gain."
+}

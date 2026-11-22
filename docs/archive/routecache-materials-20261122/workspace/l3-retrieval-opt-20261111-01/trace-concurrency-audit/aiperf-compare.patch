@@ -1,0 +1,88 @@
+--- aiperf_compare.v3-executed.py
++++ aiperf_compare.py
+@@ -319,15 +319,32 @@
+         receive_tpot_ms=(last-first)/1e6/(units-1) if events>=2 and finite(units) and units>1 else None)
+
+
+-def peak(intervals):
++def peak(intervals,basis='half-open request intervals'):
+     changes=Counter();invalid=0
+     for start,end in intervals:
+         if not isinstance(start,int) or not isinstance(end,int) or end<start:invalid+=1;continue
+         changes[start]+=1;changes[end]-=1
+     active=maximum=0
+-    for _,change in sorted(changes.items()):active+=change;maximum=max(active,maximum)
++    over64=[];events=sorted(changes.items())
++    for index,(at,change) in enumerate(events):
++        active+=change;maximum=max(active,maximum)
++        if active>64 and index+1<len(events) and events[index+1][0]>at:
++            over64.append(dict(start_ns=at,end_ns=events[index+1][0],active=active))
+     return dict(peak=maximum if changes else None,terminal_active=active,invalid_intervals=invalid,
+-        basis='all-worker half-open request-header-sent to response-receive-end trace intervals')
++        basis=basis,over64_segments=over64,over64_duration_ns=sum(row['end_ns']-row['start_ns'] for row in over64))
++
++
++def raw_receive_interval(raw):
++    # Same-host perf_counter_ns is shared across worker processes. Keep the
++    # pre-dispatch start, which conservatively precedes header/body writes;
++    # the final SSE [DONE] timestamp follows receiving the complete payload.
++    start=raw.get('start_perf_ns');responses=raw.get('responses') or []
++    times=[response.get('perf_ns') for response in responses]
++    done=bool(responses) and any(packet.get('value')=='[DONE]' for packet in responses[-1].get('packets') or [])
++    if type(start) is not int or not times or not all(type(value) is int for value in times) or not done:
++        return None,None
++    if times!=sorted(times) or times[0]<start:return None,None
++    return start,times[-1]
+
+
+ def mock_stage_index(folder):
+@@ -372,11 +389,13 @@
+         units=stage.get('output_work_units');wall=stage.get('decode_wall_ms')
+         server_tpot=wall/units if generated and stage.get('status')=='completed' and finite(wall) and finite(units) and units>0 else None
+         payload=raw.get('payload') or {};prompt=''.join(message.get('content','') for message in payload.get('messages',[]) if message.get('role')=='user')
++        raw_start,raw_end=raw_receive_interval(raw)
+         item=dict(session_id=session,sequence=label['sequence'],cohort=label['cohort'],client_request_id=client,
+             gateway_request_id=headers.get('x-request-id'),http_status=raw.get('status'),success=success,cancelled=cancelled,
+             error=raw.get('error') or row.get('error'),cache_status=status,cache_layer=layer,correct_l3_hit=correct_hit,wrong_reuse=wrong_hit,
+             generated_origin=generated,gold_answer=label['expected_answer'],prompt_sha_matches=hashlib.sha256(prompt.encode()).hexdigest()==label['prompt_sha256'],
+             http_start_ns=trace.get('request_headers_sent_ns'),http_end_ns=trace.get('response_receive_end_ns'),
++            http_start_perf_ns=raw_start,http_end_perf_ns=raw_end,
+             l3_ms=float(headers['x-semantic-query-ms']) if headers.get('x-semantic-query-ms') else None,
+             native_ttft_ms=(row.get('metrics',{}).get('time_to_first_token') or {}).get('value'),
+             e2e_ms=(row.get('metrics',{}).get('request_latency') or {}).get('value'),mock_decode_wall_per_work_unit_ms=server_tpot,
+@@ -394,7 +413,11 @@
+             e2e_ms=metrics(row['e2e_ms'] for row in complete),l3_ms=metrics(row['l3_ms'] for row in complete),
+             mock_decode_wall_per_work_unit_ms=metrics(row['mock_decode_wall_per_work_unit_ms'] for row in complete if row['generated_origin']),
+             origin_receive_tpot_ms=metrics(row['receive_tpot_ms'] for row in complete if row['generated_origin']))
+-    cohorts=Counter(row['cohort'] for row in records);http=peak([(row['http_start_ns'],row['http_end_ns']) for row in records])
++    cohorts=Counter(row['cohort'] for row in records)
++    http=peak([(row['http_start_perf_ns'],row['http_end_perf_ns']) for row in records],
++        basis='all-worker same-host monotonic application request/output interval: raw pre-dispatch start to final SSE [DONE] receive; not packet/EOF instrumentation')
++    trace_http=peak([(row['http_start_ns'],row['http_end_ns']) for row in records],
++        basis='diagnostic only: independently wall-anchored request-header callback to last body-chunk trace intervals')
+     dispatched=sorted(row['sequence'] for row in records)
+     cache=read(folder/'cache-after.json')
+     manifest=read(root/'manifest.json')
+@@ -408,8 +431,8 @@
+         contiguous_dispatched_workload_prefix=dispatched==list(range(len(records))),strict_5050_with_odd_tail=abs(cohorts['NEW']-cohorts['REPEAT'])<=1,
+         all_requests_successful=all(row['success'] for row in records),no_wrong_reuse=not any(row['wrong_reuse'] for row in records),
+         no_NEW_reuse=not any(row['cohort']=='NEW' and row['cache_status'] in ('HIT','MERGED') for row in records),
+-        valid_http_intervals=http['invalid_intervals']==0 and http['terminal_active']==0,
+-        actual_http_peak_at_most64=http['peak'] is not None and http['peak']<=64,
++        valid_application_intervals=http['invalid_intervals']==0 and http['terminal_active']==0,
++        actual_application_peak_at_most64=http['peak'] is not None and http['peak']<=64,
+         raw_count_matches_export=len(records)==export.get('request_count',{}).get('avg'),
+         complete_count_matches_export=sum(row['success'] for row in records)==export.get('completed_request_count',{}).get('avg'),
+         no_duplicate_mock_stage_ids=stage_duplicates==0,
+@@ -425,7 +448,10 @@
+     else:checks['baseline_no_reuse']=not any(row['cache_status'] in ('HIT','MERGED') for row in records)
+     summary=dict(face=face,aiperf_version=export.get('aiperf_version'),cohorts=dict(cohorts),groups=groups,
+         positive_correct_l3_hit_rate=groups['REPEAT']['correct_l3_hits']/groups['REPEAT']['dispatched'] if groups['REPEAT']['dispatched'] else None,
+-        http_concurrency=http,checks=checks,all_checks_pass=all(checks.values()),cache_after=cache,
++        http_concurrency=http,http_concurrency_trace_wall_diagnostic=trace_http,
++        check_migrations={'valid_http_intervals':'valid_application_intervals',
++            'actual_http_peak_at_most64':'actual_application_peak_at_most64; measures application request/output intervals, not wire/EOF activity'},
++        checks=checks,all_checks_pass=all(checks.values()),cache_after=cache,
+         backend_completed_deltas=backend_deltas,observed_origin_distribution=dict(observed_origins),
+         native={key:export.get(key) for key in ('request_throughput','request_count','completed_request_count','request_error_rate',
+             'benchmark_duration','time_to_first_token','request_latency','output_token_throughput','inter_token_latency')},

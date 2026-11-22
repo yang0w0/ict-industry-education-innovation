@@ -1,0 +1,42 @@
+{
+  "status": "REJECT_NORMALIZE300_NEXT_OBSERVE_ONLY",
+  "conclusions": [
+    "维持3000。normalize300正/反方向P99收益3.0313%/1.5349%，第二方向未过预注册2%，不得平均、追加重复或改筛线补过。四臂正确性、TPOT/ITL/RPS与排空通过不改变此裁定。",
+    "效应不足以消除主瓶颈：慢源A1/B1为392/367，A2/B2为390/368；B1/B2各自17条P99尾中仍16/15条是慢源。该结果反证了单改normalize足以接近目标，尚不能区分有效medium权重、clamp、并发成本或tie带中的哪项阻力最大。",
+    "下一轮只切现有routing.log_decisions OFF/ON，按OFF/ON、ON/OFF测开销，再用ON臂的同请求完整候选分数离线归因。没有证据充分且成本更低的合法优化因素；继续扫normalize、weight20、tie或切first_token均会再猜一次。",
+    "先做字段静态预检：现有开关必须能给出同一次实际选择的完整候选证据；若只能输出选中总分或另一次Explain快照，不付四臂成本冒充已补齐。缺字段先报告总管，不在测试中新增产品改动。"
+  ],
+  "next_single_factor": {
+    "field": "routing.log_decisions",
+    "control": false,
+    "candidate": true,
+    "unchanged": "已测90002二进制、normalize3000、原六权重、medium配置、tie0.02、decode guard、缓存预算/守卫、四Mock参数与八逻辑映射、输入/初态/计时。",
+    "paired_design": "OFF/ON/ON/OFF串行独立重启，同C32/60s及原宽限、每臂四prime排除；观察器资格与优化收益分开。只建议，不在本轮执行。"
+  },
+  "required_same_decision_fields": [
+    "arm/request_id/实际attempt-Do关联、模型/修订/后端代际、选择时刻、output_class=medium及最终实际Do后端；原首选、guard后选点/原因分别保留",
+    "完整候选及拒绝项、各候选总cost和全部贡献、正权重和、输出池应用后的实际有效权重；不能只记录全局配置权重",
+    "每候选原始EWMA TTFT、有效位/来源/样本时刻/年龄/中位数或陈旧回退；normalizer、归一化前值和clamp后的TTFTNorm，缺失明确UNKNOWN",
+    "每候选raw inflight/reserved/effective inflight、共同concurrency_scale、GPU/queue/context/prefix等原值与归一化/贡献；不把逻辑ID当独立物理容量",
+    "最佳候选、各候选距最佳cost差、tie_epsilon/实际tie集合、随机或lowest_cost选择；score-snapshot必须与该次Pick绑定",
+    "实际所选Do的Mock queue/prefill/first-content/decode/输出单位与完整或取消终态，原生首正文TTFT/TPOT/ITL；未选后端反事实排队保持UNKNOWN"
+  ],
+  "gates": {
+    "pre_load": "负责人静态确认既有log_decisions确实提供上述关键字段、请求/Do与同快照标识及既有日志预算；不为观察轮同时改observer或产品源码。",
+    "observer_overhead": "每方向ON/OFF全请求P99、全请求及回源平均TPOT、原有平均ITL比值均<=1.02，RPS比>=0.98；零正确性/身份/协议/截断/取消/排空回归。两方向分别判定，不要求观察器产生>2%收益。",
+    "data_quality": "逐臂报告派发/完成/错误/记录丢失、完整评分覆盖率、缺字段及原因；保存所有实际Do含回放后取消。覆盖缺口若集中于慢源或关键候选，不得以有记录子集选下一优化因素。CPU/内存/日志量及排空开销单列并满足既有资源界限。",
+    "stop": "任一正确性/闭合异常或开销护栏失败即不晋级；记录采集不足也不晋级。保留OFF控制，不把观察扰动后数据外推为OFF精确反事实。",
+    "after_pass": "仅离线按同快照分解slow与best-fast差：若慢仅因tie获选，量化移出tie可覆盖的请求；若慢本身最低cost，找最大抵消贡献；若medium实际权重或clamp压低TTFT区分，量化对应覆盖。然后只选最大阻力的一个因素，不按候选总分臆测额外容量。"
+  },
+  "goal_reporting": "观察轮不是优化验收。保持正式每对P99>=40%和全均TPOT>=30%及原护栏；没有新同期D则同期40/30判定UNKNOWN，旧attempt02 D只能标历史工程参考。四Mock工程臂仍不替代正式两Mock三对。",
+  "evidence": [
+    {"path": "../member-validation/routing-normalize-round02/round02-result.json", "fields": ["status", "pairs[].P99_reduction", "pairs[].checks", "comparability_all_pass", "conclusions", "next_action"]},
+    {"path": "../member-validation/routing-normalize-round02/A1/summary.json", "fields": ["origins", "checks", "own_P99_tail"]},
+    {"path": "../member-validation/routing-normalize-round02/B1/summary.json", "fields": ["origins", "checks", "own_P99_tail"]},
+    {"path": "../member-validation/routing-normalize-round02/B2/summary.json", "fields": ["origins", "checks", "own_P99_tail"]},
+    {"path": "../member-validation/routing-normalize-round02/A2/summary.json", "fields": ["origins", "checks", "own_P99_tail"]}
+  ],
+  "unknowns": ["同请求完整候选评分、medium有效权重、EWMA有效性和clamp频率仍缺失。", "log_decisions关键字段完整性及OFF/ON真实开销尚未验证。", "额外改派后的物理容量、取消残留和解码代价尚未证明。"],
+  "changed_files": ["round02-review.json"],
+  "validation": "只读本轮汇总及四臂summary；未重读原始全量、未新复算四臂、未启动测试/负载、未改产品或配置。"
+}

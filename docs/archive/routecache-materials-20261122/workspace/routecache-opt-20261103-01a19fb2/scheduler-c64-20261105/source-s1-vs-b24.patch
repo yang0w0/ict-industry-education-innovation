@@ -1,0 +1,409 @@
+--- a/internal/routing/scheduler.go
++++ b/internal/routing/scheduler.go
+@@ -565,10 +565,12 @@
+ 	// 各归一化后的因子取值（0~1，亲和度为 0~1 的奖励）
+ 	GPUNorm         float64
+ 	ConcurrencyNorm float64
+-	TTFTNorm        float64
+-	QueueNorm       float64
+-	ContextNorm     float64
+-	AffinityNorm    float64
++	// ConcurrencyScale is the shared denominator used for ConcurrencyNorm.
++	ConcurrencyScale float64 `json:"concurrency_scale"`
++	TTFTNorm         float64
++	QueueNorm        float64
++	ContextNorm      float64
++	AffinityNorm     float64
+
+ 	// ContextRatio 是"请求需要的上下文 / 实例上限"，用于解释 ContextNorm
+ 	// 为什么高：是"容量浪费"（ratio 很小）还是"逼近上限"（ratio 接近 0.9）。
+@@ -1666,6 +1668,9 @@
+ 	load := s.captureSchedLoad()
+
+ 	views := s.reg.Instances(model)
++	if cfg.Strategy == StrategyWeightedCost {
++		load.setConcurrencyScale(views)
++	}
+ 	clusterViews := views
+ 	if len(exclude) > 0 {
+ 		kept := make([]registry.InstanceView, 0, len(views))
+@@ -3329,13 +3334,26 @@
+ // Pick 会在这把锁上排成队。这里在决策开始时读一次，本轮候选共用。
+ // tryReserve 与租约释放仍读实时表，快照不参与准入提交。
+ type schedLoad struct {
+-	maxConc        int64
+-	reserved       map[string]int
+-	reservedTokens map[string]int64
+-	totalReserved  int
+-	dispatches     map[string]float64
+-	dispatchTotal  float64
+-	margin         float64
++	maxConc          int64
++	concurrencyScale int64
++	reserved         map[string]int
++	reservedTokens   map[string]int64
++	totalReserved    int
++	dispatches       map[string]float64
++	dispatchTotal    float64
++	margin           float64
++}
++
++// setConcurrencyScale uses one common pre-selection snapshot for all nodes.
++// Include uncommitted reservations so a burst remains visible before BeginWork.
++// The admission ceiling is a safety limit, not the scale of current demand.
++func (load *schedLoad) setConcurrencyScale(views []registry.InstanceView) {
++	load.concurrencyScale = 1
++	for _, v := range views {
++		if n := v.Signals.Concurrency + int64(load.reserved[v.ID]); n > load.concurrencyScale {
++			load.concurrencyScale = n
++		}
++	}
+ }
+
+ // dispatchShare 与 Scheduler.dispatchShare 同一口径，只是不再加锁。
+@@ -3421,6 +3439,9 @@
+ 	views := s.reg.Instances(model)
+ 	if len(views) == 0 {
+ 		return nil, registry.ClusterStats{}, nil, ErrNoEndpoint
++	}
++	if cfg.Strategy == StrategyWeightedCost {
++		load.setConcurrencyScale(views)
+ 	}
+
+ 	stats := registry.StatsFromViews(views)
+@@ -3932,16 +3953,21 @@
+ 	}
+
+ 	// --- 并发占比 ---
+-	// 归一化基准取"集群当前最大并发"与"实例上限"中的较大者，
+-	// 避免所有实例都空闲时归一化基准为 0 导致除零。
++	// Weighted cost compares current demand; a loose safety ceiling must not
++	// erase the effect of locally added work between backend scrapes. Other
++	// strategies retain their original diagnostic/fallback normalization.
+ 	denom := float64(stats.MaxConcurrency)
+-	maxConc := float64(scfg.MaxConcurrencyPerInstance)
+-	if maxConc > denom {
++	if scfg.Strategy == StrategyWeightedCost {
++		if sc.Load != nil {
++			denom = float64(sc.Load.concurrencyScale)
++		}
++	} else if maxConc := float64(scfg.MaxConcurrencyPerInstance); maxConc > denom {
+ 		denom = maxConc
+ 	}
+ 	if denom <= 0 {
+ 		denom = 1
+ 	}
++	b.ConcurrencyScale = denom
+ 	b.ConcurrencyNorm = clamp01(float64(inflight) / denom)
+
+ 	// --- EWMA TTFT ---
+@@ -4349,6 +4375,7 @@
+ 	backend("backend_prefix_hit_rate", s.BackendPrefixCacheHitRate, s.BackendPrefixCacheHitRateVal, false)
+ 	add("gateway_concurrency", s.Concurrency, true, true, "local_ledger", localAt, "")
+ 	add("effective_inflight", b.EffectiveInflight, true, true, "local_ledger", localAt, "")
++	add("concurrency_scale", b.ConcurrencyScale, true, b.Contribution["concurrency"] != 0, "local_ledger", localAt, "")
+ 	add("tokens_inflight", s.TokensInflight, true, true, "local_ledger", localAt, "")
+ 	add("active_decode", s.ActiveDecode, true, true, "local_ledger", localAt, "")
+ 	ttftSource, ttftAt, ttftFallback := "request_path_ewma", s.LastSampleAt, ""
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -70,6 +70,8 @@
+ `AffinityFromKey` 是可选扩展接口：`AffinityFromKey(model, instanceID, prefixKey string) float64`。支持它的亲和提供方可复用同一决策中由 `PrefixKeyProvider` 生成的前缀键；不支持或键为空时回退既有 `Affinity(body)`。前缀定义仍由M9决定。关闭热点份额控制时只为既有亲和查询复用键，不启用热点控制。
+
+ Pick/Explain 按同一次配置与调度预留/派发份额快照评分，准入提交仍检查实时计数。M4 `StatsFromViews` 聚合完整模型快照；PickExcluding 只排除候选，不改变集群统计口径。
++
++`weighted_cost` 的并发因子使用本次完整模型快照的最大有效在途（`Concurrency + 未提交预留`，下限 1）作为所有候选共享的分母；不再以未触发的单实例硬上限稀释当前负载差。分子沿用实时在途加本次预留快照，归一化仍截顶到 1。`ScoreBreakdown.ConcurrencyScale` 与 `DecisionInputs.concurrency_scale` 记录实际分母。硬过滤、原子预留、租约与其他策略原有归一化保持不变；不把该相对负载因子解释为后端利用率或剩余工作预测。
+
+ ### TTFT 排队阶段模型（登记需求，2026-10-02）
+
+@@ -2135,6 +2137,7 @@
+
+ ## 变更记录
+
++- 2026-11-05：S1 候选仅修改 `weighted_cost` 并发归一化：共享完整模型的最大有效在途快照（包含未提交预留，下限 1），单实例硬上限仍只保护准入；新增 `ConcurrencyScale` 及其决策输入证据。评分权重、后端遥测、延迟回退、探索、租约与其他策略不变；是否保留由独立受控验证决定。
+ - 2026-10-13：为加权首字软保护加入可关闭的 TPOT 相对预算和在途上限；未知与陈旧信号不作为慢样本，首字池全部超解码软预算时保留首字保护与原成本优先级。残差完成路径改为增量分位数，稳态零分配。
+ - 2026-10-12：将完成请求 TTFT 校准用于显式启用的加权路由成本平局软选择；复用原配置与窗口，不增加硬过滤或容量拒绝。
+ - 2026-10-12：增加默认 0 的 `WeightedCostMaxDelta`；只在足够可信的尾差出现时扩大成本平局范围，全部容量与回退仍生效。
+--- /dev/null
++++ b/internal/routing/concurrency_scale_test.go
+@@ -0,0 +1,213 @@
++package routing
++
++import (
++	"math"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/registry"
++)
++
++func scaleScheduler(t *testing.T, cap int64) (*Scheduler, *registry.Registry) {
++	t.Helper()
++	r := buildRegistry(t, 32768, "a", "b")
++	for _, id := range []string{"a", "b"} {
++		r.Get(id).ForceHealthy()
++	}
++	c := DefaultConfig()
++	c.MaxConcurrencyPerInstance = cap
++	c.TieEpsilon, c.HysteresisBonus, c.ExplorationBonus = 0, 0, 0
++	c.Weights = Weights{Concurrency: .25, EWMATTFT: .2, TPOT: .2}
++	s, err := NewScheduler(c, r, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(s.Close)
++	return s, r
++}
++
++func scaleObservation(r *registry.Registry, id string, ttft, tpot float64, inflight int) {
++	i := r.Get(id)
++	i.OnRequestStart()
++	i.OnRequestEnd(.2, ttft, false)
++	i.OnRequestDecode(.2, tpot, 50)
++	for n := 0; n < inflight; n++ {
++		i.OnRequestStart()
++	}
++}
++
++func scaleRows(t *testing.T, s *Scheduler) map[string]ScoreBreakdown {
++	t.Helper()
++	rows, _, _, err := s.Explain("m1", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	out := map[string]ScoreBreakdown{}
++	for _, row := range rows {
++		out[row.InstanceID] = row
++	}
++	return out
++}
++
++// Changing a nonbinding admission ceiling must not erase the effect of a
++// burst that arrived after the last external telemetry sample.
++func TestConcurrencyScaleLooseCeilingDoesNotHideCurrentLoad(t *testing.T) {
++	var previous map[string]ScoreBreakdown
++	for _, cap := range []int64{64, 1024, 4096} {
++		s, r := scaleScheduler(t, cap)
++		scaleObservation(r, "a", 120, 8, 48)
++		scaleObservation(r, "b", 240, 16, 16)
++		rows := scaleRows(t, s)
++		if rows["a"].Cost <= rows["b"].Cost {
++			t.Fatalf("current imbalance was hidden by ceiling %d: a=%g b=%g", cap, rows["a"].Cost, rows["b"].Cost)
++		}
++		if previous != nil {
++			for id, row := range rows {
++				if row.Cost != previous[id].Cost || row.ConcurrencyNorm != previous[id].ConcurrencyNorm {
++					t.Fatalf("nonbinding ceiling changed %s score", id)
++				}
++			}
++		}
++		previous = rows
++	}
++}
++
++func TestConcurrencyScalePreservesMeasuredSpeedPreference(t *testing.T) {
++	for _, faster := range []string{"a", "b"} {
++		s, r := scaleScheduler(t, 1024)
++		for _, id := range []string{"a", "b"} {
++			ttft, tpot := 240.0, 16.0
++			if id == faster {
++				ttft, tpot = 120, 8
++			}
++			scaleObservation(r, id, ttft, tpot, 16)
++		}
++		chosen, _, lease, err := s.Pick("m1", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		lease.Cancel()
++		if chosen.ID != faster {
++			t.Fatalf("speed preference followed ID instead of observation: want %s got %s", faster, chosen.ID)
++		}
++	}
++}
++
++func TestConcurrencyScaleUncommittedBurstAndCancel(t *testing.T) {
++	s, _ := scaleScheduler(t, 1024)
++	s.cfg.Weights = Weights{Concurrency: 1}
++	var leases []*Lease
++	for n := 0; n < 64; n++ {
++		_, _, lease, err := s.Pick("m1", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		leases = append(leases, lease)
++	}
++	rows := scaleRows(t, s)
++	if math.Abs(float64(rows["a"].EffectiveInflight-rows["b"].EffectiveInflight)) > 1 {
++		t.Fatal("uncommitted work was invisible during the burst")
++	}
++	for _, row := range rows {
++		if row.ConcurrencyScale != 32 || row.ConcurrencyNorm != 1 {
++			t.Fatalf("reservation scale missing: %+v", row)
++		}
++	}
++	for _, lease := range leases {
++		lease.Cancel()
++		lease.Cancel()
++	}
++	if s.TotalReserved() != 0 {
++		t.Fatal("cancellation leaked reservations")
++	}
++	for _, row := range scaleRows(t, s) {
++		if row.ConcurrencyScale != 1 || row.ConcurrencyNorm != 0 {
++			t.Fatal("cancellation did not restore idle state")
++		}
++	}
++}
++
++func TestConcurrencyScaleCommitKeepsRealWorkVisible(t *testing.T) {
++	s, r := scaleScheduler(t, 1024)
++	chosen, _, lease, err := s.Pick("m1", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	before := scaleRows(t, s)[chosen.ID]
++	i := r.Get(chosen.ID)
++	i.OnRequestStart()
++	work := i.BeginWork(lease.RequiredTokens())
++	lease.Commit()
++	lease.Commit()
++	lease.Cancel()
++	after := scaleRows(t, s)[chosen.ID]
++	if before.EffectiveInflight != 1 || after.EffectiveInflight != 1 || before.ConcurrencyNorm != after.ConcurrencyNorm || s.TotalReserved() != 0 {
++		t.Fatal("reservation-to-real-work handoff changed occupancy")
++	}
++	i.OnRequestEndCanceled()
++	s.FinishWork(work, chosen.ID, OutputClassShort)
++	for _, row := range scaleRows(t, s) {
++		if row.EffectiveInflight != 0 || row.ConcurrencyNorm != 0 {
++			t.Fatal("completed work remained in score")
++		}
++	}
++}
++
++func TestConcurrencyScaleKeepsMissingAndStaleSignalsUnknown(t *testing.T) {
++	s, r := scaleScheduler(t, 1024)
++	scaleObservation(r, "b", 240, 16, 4)
++	r.Get("a").OnRequestStart()
++	unknown := scaleRows(t, s)["a"]
++	if unknown.RawTTFTMS != 240 || unknown.RawTPOTMS != 16 || unknown.GPUNorm != .5 || unknown.QueueNorm != .5 || unknown.DecodeQueueNorm != .5 || unknown.DecodeTokensNorm != .5 {
++		t.Fatal("missing external metrics were treated as idle/fast")
++	}
++	r.Get("a").OnRequestEnd(.2, 1, false)
++	r.Get("a").OnRequestDecode(.2, 1, 50)
++	r.Get("a").SetLastSampleAtForTest(time.Now().Add(-time.Minute))
++	r.Get("a").SetLastDecodeSampleAtForTest(time.Now().Add(-time.Minute))
++	stale := scaleRows(t, s)["a"]
++	if stale.RawTTFTMS != 240 || stale.RawTPOTMS != 16 || !stale.TTFTStale {
++		t.Fatal("stale historical speed bypassed existing fallback")
++	}
++}
++
++func TestConcurrencyScalePickAndExplainAgree(t *testing.T) {
++	s, r := scaleScheduler(t, 1024)
++	scaleObservation(r, "a", 120, 8, 10)
++	scaleObservation(r, "b", 240, 16, 5)
++	s.reserve("a")
++	defer s.Release("a")
++	explained := scaleRows(t, s)
++	_, d, lease, err := s.Pick("m1", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	lease.Cancel()
++	for _, row := range d.Candidates {
++		want := explained[row.InstanceID]
++		if row.Cost != want.Cost || row.ConcurrencyScale != 11 || row.ConcurrencyScale != want.ConcurrencyScale {
++			t.Fatal("Pick and Explain used different scale")
++		}
++		found := false
++		for _, in := range row.DecisionInputs {
++			if in.Field == "concurrency_scale" && in.Valid && in.Value == row.ConcurrencyScale {
++				found = true
++			}
++		}
++		if !found {
++			t.Fatal("decision omitted scale evidence")
++		}
++	}
++}
++
++func TestConcurrencyScaleOtherStrategyNormalizationUnchanged(t *testing.T) {
++	s, r := scaleScheduler(t, 1024)
++	s.cfg.Strategy = StrategyEstimatedCompletion
++	scaleObservation(r, "a", 120, 8, 10)
++	scaleObservation(r, "b", 240, 16, 5)
++	for _, row := range scaleRows(t, s) {
++		if row.ConcurrencyScale != 1024 || row.ConcurrencyNorm != float64(row.EffectiveInflight)/1024 {
++			t.Fatal("non-weighted strategy normalization changed")
++		}
++	}
++}
+--- /dev/null
++++ b/internal/routing/concurrency_scale_benchmark_test.go
+@@ -0,0 +1,64 @@
++package routing
++
++import (
++	"fmt"
++	"testing"
++
++	"maas-smart-gateway/internal/config"
++	"maas-smart-gateway/internal/registry"
++)
++
++// Offline selection only: no network, backend work or throughput claim.
++func BenchmarkConcurrencyScalePick(b *testing.B) {
++	benchmarkConcurrencyScale(b, false)
++}
++
++func BenchmarkConcurrencyScaleExplain(b *testing.B) {
++	benchmarkConcurrencyScale(b, true)
++}
++
++func benchmarkConcurrencyScale(b *testing.B, explain bool) {
++	for _, nodes := range []int{2, 8, 32, 128} {
++		b.Run(fmt.Sprintf("nodes_%d", nodes), func(b *testing.B) {
++			eps := make([]config.EndpointConfig, nodes)
++			for i := range eps {
++				eps[i] = config.EndpointConfig{ID: fmt.Sprintf("n%03d", i), URL: "http://backend.invalid", Weight: 1}
++			}
++			reg := registry.New(&config.Config{Models: []config.ModelConfig{{Name: "m1", BackendModel: "m1", MaxContext: 32768, Endpoints: eps}}}, registry.Options{})
++			for _, ep := range eps {
++				inst := reg.Get(ep.ID)
++				inst.ForceHealthy()
++				inst.OnRequestDecode(.2, 12, 50)
++				inst.OnRequestStart()
++			}
++			cfg := DefaultConfig()
++			cfg.MaxConcurrencyPerInstance = 1024
++			s, err := NewScheduler(cfg, reg, fakeEstimator{tokens: 100})
++			if err != nil {
++				b.Fatal(err)
++			}
++			defer s.Close()
++			s.SetLogDecisions(true)
++			body := []byte(`{"model":"m1","max_tokens":64,"stream":true}`)
++			b.ReportAllocs()
++			b.ResetTimer()
++			for b.Loop() {
++				if explain {
++					rows, _, _, err := s.Explain("m1", body)
++					if err != nil || len(rows) != nodes {
++						b.Fatalf("Explain: %v, rows=%d", err, len(rows))
++					}
++					continue
++				}
++				_, decision, lease, err := s.Pick("m1", body)
++				if err != nil {
++					b.Fatal(err)
++				}
++				if len(decision.Candidates) != nodes || len(decision.Candidates[0].DecisionInputs) == 0 {
++					b.Fatal("missing decision evidence")
++				}
++				lease.Cancel()
++			}
++		})
++	}
++}

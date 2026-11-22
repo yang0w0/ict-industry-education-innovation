@@ -1,0 +1,259 @@
+{
+  "status": "ALL_NOT_RUN_OFFLINE_DIRECTED_PLAN_ONLY",
+  "base_matrix": {
+    "path": "workspace/routecache-parallel-20261113\\speculation\\cancellation-observability-01\\analysis\\bounded-stream-next\\MINIMAL-VALIDATION-MATRIX.md",
+    "sha256": "ee460bb0e56c767d420cac649e38411e5e6016dc190b45aa2883beab9182b63b",
+    "cases": 20
+  },
+  "common_control_evidence": {
+    "path": "CONTROL-EVIDENCE-v02.json",
+    "sha256": "ac5a1512c03f842b8a0388cae1cdc34df07ed24fed8501eaa9b404204b9ef10c",
+    "historical_offline_recomputation_is_not_candidate_execution": true
+  },
+  "future_correctness_gates": {
+    "correct_hit_controls_preserved": 24,
+    "wrong_reuse_count": 0,
+    "business_Do_per_attempt_max": 1,
+    "origin_reader_per_attempt_max": 1,
+    "close_join_and_release_invariants": "NO_EARLY_RELEASE_NO_DOUBLE_READ_NO_DOUBLE_RELEASE"
+  },
+  "cases": [
+    {
+      "id": "V01",
+      "reuse_parent_matrix_id": "V01",
+      "focus": "完整正文/非正文和exactly-once",
+      "owner_boundary": "M11 reader + M4 final qualifier",
+      "falsifiable_oracles": [
+        "headers/role/comment/heartbeat/usage/finish-only不是O",
+        "同attempt一次first-result、一次final-result；多个正文不重复发布"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V02",
+      "reuse_parent_matrix_id": "V02",
+      "focus": "多data/CRLF/UTF8任意片界",
+      "owner_boundary": "M11 framing",
+      "falsifiable_oracles": [
+        "原字节顺序/hash一致；事件边界前不确认O",
+        "按完整SSE多data规则判JSON，不逐片UTF8转换"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V03",
+      "reuse_parent_matrix_id": "V03",
+      "focus": "首data合法、后续data破坏整个JSON",
+      "owner_boundary": "M11 framing",
+      "falsifiable_oracles": [
+        "原始流仍透传；不能用首行提前O",
+        "坏JSON不当正文，后续有效事件不受污染"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V04",
+      "reuse_parent_matrix_id": "V04",
+      "focus": "E边界与超E恢复",
+      "owner_boundary": "reader observer",
+      "falsifiable_oracles": [
+        "event cap<=64KiB；超限直到真实空行有界跳过",
+        "首次性不可判则UNKNOWN；后续尾metadata继续恢复，业务字节不丢"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V05",
+      "reuse_parent_matrix_id": "V05",
+      "focus": "B边界+跨界尾usage/timings",
+      "owner_boundary": "reader replay/metadata",
+      "falsifiable_oracles": [
+        "replay cap<=1MiB；BYPASS不创建replay",
+        "跨界及后续事件仍扫描；不能以半份replay判完整cache"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V06",
+      "reuse_parent_matrix_id": "V06",
+      "focus": "巨合法长行分段",
+      "owner_boundary": "M11 ByteSink待签",
+      "falsifiable_oracles": [
+        "片段cap<=64KiB，不拼任意整行；scratch/allocated cap单列",
+        "直接ByteSink原字节无损；当前live全帧不得据此通过"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V07",
+      "reuse_parent_matrix_id": "V07",
+      "focus": "正文可读、下一chunk gate阻塞",
+      "owner_boundary": "M11 sink",
+      "falsifiable_oracles": [
+        "写出不等待JSON分类/未来chunk/新分隔符",
+        "只合并已有buffered separator；W可以早于完整事件O"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V08",
+      "reuse_parent_matrix_id": "V08",
+      "focus": "staged仲裁等待期间独立O、MISS/lookup失败",
+      "owner_boundary": "M11 arbiter + reader",
+      "falsifiable_oracles": [
+        "原选择策略不变；O可在C前发布，C前origin零泄露",
+        "单Do/单reader；按原winner交付，错误复用数0"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V09",
+      "reuse_parent_matrix_id": "V09",
+      "focus": "Q满/lookup停顿/下游反压",
+      "owner_boundary": "M11 queue + reader",
+      "falsifiable_oracles": [
+        "raw queue allocated cap<=128KiB，满时停读不丢片段",
+        "首次前背压为censored/unknown；暂停区间完整；取消唤醒所有等待"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V10",
+      "reuse_parent_matrix_id": "V10",
+      "focus": "24正确HIT headers先到反控、request C无origin",
+      "owner_boundary": "M11 arbiter correctness oracle",
+      "falsifiable_oracles": [
+        "使用共同24对arm/request与冻结语义fixture构造等价调度",
+        "仅header领先不能填O/更改原HIT winner；保留24正确HIT，错误复用数0",
+        "原request C可早于dispatch或无attempt；不造attempt/O"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V11",
+      "reuse_parent_matrix_id": "V11",
+      "focus": "HIT在Do前/headers后/pump读与queue阻塞竞态",
+      "owner_boundary": "M11 cancellation owner",
+      "falsifiable_oracles": [
+        "未实际Do不造attempt；已Do至多1，实际reader至多1",
+        "origin不得泄露；Cancel/Close解除阻塞，pump+lookup join后归还，最终取消资格拒绝"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V12",
+      "reuse_parent_matrix_id": "V12",
+      "focus": "客户端断开/Write失败/DONE竞态",
+      "owner_boundary": "M11 lifecycle",
+      "falsifiable_oracles": [
+        "499与上游失败分开；body/reader/账户结算次数可复算且无双读双释放",
+        "本地Close完成不等于远端停止；原cleanup/join边界不提前"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V13",
+      "reuse_parent_matrix_id": "V13",
+      "focus": "DONE/EOF/半JSON/读错与trailer gate",
+      "owner_boundary": "M11 existing891 mapping未验",
+      "falsifiable_oracles": [
+        "原DONE补空行及EOF warning/failed分支不变",
+        "同reader drain/Close后才可归还；补DONE不证明源完整；不另开drain reader"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V14",
+      "reuse_parent_matrix_id": "V14",
+      "focus": "尾metadata与未知末事件",
+      "owner_boundary": "reader metadata + M4 caliber",
+      "falsifiable_oracles": [
+        "真实usage缺失为null，不以chunk/0/估算填充",
+        "Mock与llama分槽；被未知事件遮蔽的最终timings完整性为UNKNOWN"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V15",
+      "reuse_parent_matrix_id": "V15",
+      "focus": "重试/迟到generation/45冷dispatch反控",
+      "owner_boundary": "M4身份/反馈主责，reader供immutable快照",
+      "falsifiable_oracles": [
+        "dispatch冻结attempt/backend generation+registry epoch；同ID换代不接迟到样本",
+        "45个历史cold dispatch的selected及记录候选TTFT仍valid=false，timestamp null；不可把fallback0当历史样本",
+        "不能用后来完成的O倒灌派发前资格，跨重启session不可比较"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V16",
+      "reuse_parent_matrix_id": "V16",
+      "focus": "ReadSlice buffer复用/marker耗尽/晚分类",
+      "owner_boundary": "reader ownership",
+      "falsifiable_oracles": [
+        "不读取复用别名；marker<=256槽×96B，固定字段预算另列",
+        "记录真实O与publication；marker缺失W/F为UNKNOWN，不阻塞业务/填0"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V17",
+      "reuse_parent_matrix_id": "V17",
+      "focus": "同进程origin/ns、缺probe/跨域/重启",
+      "owner_boundary": "M4单位合同 + M11采集",
+      "falsifiable_oracles": [
+        "clock_domain含process session、monotonic origin、ns、转换来源",
+        "只同域同起点相减；R缺probe为null，F不等于R，node emitted无打点为UNKNOWN"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V18",
+      "reuse_parent_matrix_id": "V18",
+      "focus": "live慢followers/latejoin/巨事件",
+      "owner_boundary": "M11产品oracle未解决，协调员转独立审查",
+      "falsifiable_oracles": [
+        "先签A/B、S_max/N_max/J_live_max、完整边界/拒绝join/显式失败语义后才可执行",
+        "不静默丢有效会话字节；无时间上界时UNKNOWN；每subscriber单独W/R/F",
+        "latejoin不制造origin O/新Do/重复M4更新，当前整链有界不得PASS"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V19",
+      "reuse_parent_matrix_id": "V19",
+      "focus": "已provisional但最终下游失败/无正文终止",
+      "owner_boundary": "M4资格 + M11 finalize",
+      "falsifiable_oracles": [
+        "first-result与final-result分别一次；非成功最终拒绝，不提前OnRequestEnd/work/lease释放",
+        "absent与unknown分开且O null，不造0ms或训练成功样本"
+      ],
+      "execution": "NOT_RUN"
+    },
+    {
+      "id": "V20",
+      "reuse_parent_matrix_id": "V20",
+      "focus": "pending先终止、scratch/深度超预算、锁顺序",
+      "owner_boundary": "M11 lifecycle + reader parser",
+      "falsifiable_oracles": [
+        "资源/selection/delivery三维分离；终止pending不提前释放/丢MISS待交付字节",
+        "J<=128KiB/深度<=64为待实现上界；超预算仅观察UNKNOWN",
+        "selection锁内无Close/Join/等待/外部回调"
+      ],
+      "execution": "NOT_RUN"
+    }
+  ],
+  "preconditions_before_any_execution": [
+    "Lead merges M4/reader immutable contract then coordinator obtains M11 independent product/891 lifecycle review",
+    "M11 provides frozen expected-answer/request matching oracle for correctHIT and wrong-reuse counts; historical accepted label alone is not new runtime oracle",
+    "M11 resolves live product A/B, queue/journal/latejoin/follower limits; V18 blocked until signed",
+    "A new coordinator-signed narrow ticket explicitly authorizes any Go/native; none exists in this stage"
+  ],
+  "out_of_scope": [
+    "Go code",
+    "native/service/C32",
+    "891 mutation",
+    "performance/whole-chain bounded PASS"
+  ],
+  "created_unix": 1794577676.0043733
+}

@@ -1,0 +1,88 @@
+{
+  "schema": "matrix_finite_input_v1",
+  "at_utc": "2026-11-03T16:31:24.848173+00:00",
+  "passed": true,
+  "requests": 6000,
+  "planned_cohorts": {
+    "NEW": 3000,
+    "REPEAT": 3000
+  },
+  "repeat_intents": {
+    "S1": 750,
+    "S2": 750,
+    "S3": 750,
+    "S4": 750
+  },
+  "novel_operations": {
+    "addition": 750,
+    "subtraction": 750,
+    "multiplication": 750,
+    "division": 750
+  },
+  "seed": 2026110304,
+  "max_master_requests": 6000,
+  "cap_by_concurrency": {
+    "1": 600,
+    "4": 2400,
+    "8": 4800,
+    "16": 6000,
+    "32": 6000,
+    "64": 6000
+  },
+  "input_sha256": "0aa63348e1e0d492c07f4fb01d1ba94b1d109834813a5066f978b5bd55210f08",
+  "labels_sha256": "c2ab0de6542f5c36dfd65b45105c741f8471dccf28e25c299819806c00bef0da",
+  "generator_sha256": "d267ca7fd51271b740707ff5f84bd02db3aa2dad04d3f123b1f4e338b1aff476",
+  "original_natural_grammar_sha256": "1be7d77222256ed7e3f36da2207410c844ec9244c7e6e25fd1983eecd9cfd870",
+  "four_prime_source_sha256": "fbf15681c383b570bc90cce55a67d09cd624265112d55ee7be4ed1e311c70df5",
+  "python_version": "3.12.14",
+  "order": "NEW then REPEAT; independently seeded per-family random permutations without replacement; native sequential only",
+  "NEW_source_index_range": [
+    1000000,
+    1002999
+  ],
+  "text_unicode_codepoints": {
+    "n": 6000,
+    "min": 30,
+    "mean": 42.49283333333333,
+    "p50": 43,
+    "p95": 50,
+    "p99": 52,
+    "max": 55,
+    "quantiles": "nearest_rank"
+  },
+  "text_utf8_bytes": {
+    "n": 6000,
+    "min": 74,
+    "mean": 108.8545,
+    "p50": 108,
+    "p95": 147,
+    "p99": 156,
+    "max": 165,
+    "quantiles": "nearest_rank"
+  },
+  "payload": {
+    "model_alias": "DeepSeek33BV3",
+    "temperature": 0,
+    "max_tokens": 512,
+    "stream": true,
+    "messages": "one user message; original text unpadded; no UUID/nonce in prompt"
+  },
+  "runtime_tokenizer": "native builtin with use-server-token-count; not a verified Qwen tokenizer",
+  "real_Qwen_input_token_length": null,
+  "context_limit_not_input_length": true,
+  "actual_Mock_output_units": {
+    "minimum": 20,
+    "maximum": 80,
+    "SSE_body_unit_group": 8,
+    "units_are_real_model_tokens": false
+  },
+  "timed_window": "60s native issuance + separately reported drain; request count is a safety cap, never an early-pass condition",
+  "actual_cohort_ratio": "report every issued/completed category; do not trim, refill or equalize timed tails",
+  "limitations": [
+    "This is a finite Mock matrix pool, not the independent formal holdout.",
+    "50/50 planned input is not50% observed HIT; NEW mistaken reuse independently fails correctness.",
+    "Arithmetic labels identify distinct facts; Mock responses are not asserted arithmetically correct.",
+    "Native first-reached request cap before60s makes the window invalid; never cycle the pool.",
+    "Counts and actual output lengths can differ between timed D/O arms."
+  ]
+}

@@ -1,0 +1,120 @@
+{
+  "status": "REVIEW_COMPLETE_NO_RUNTIME_OR_PRODUCT_CHANGE",
+  "decision": "优先一次针对M8拒绝路径的同请求分阶段取证，再选安全早拒绝或等价执行加速；不先改M11等待策略，不试预算值。",
+  "conclusions": [
+    "最大已测子路径成立：G1/G2有49/57条REPEAT回源最终reuse_unproved，lookup均值239.86/235.17ms、首正文紧随lookup完成；47/55条在首32后。源码已证lookupPriority会等lookup完成，但engine耗时与gateway elapsed不同窗口，不能相减当作已可省时间。",
+    "49/57只覆盖89/106超线请求的55.1%/53.8%，即便全跨线仍余40/49条。线性秩必要界82/99，独立读取排名复算的最乐观置零实际要求为82/100；第二方向99条置零P99仍182.7191ms，高于182.5426ms线。不可说修该群即可40/30。",
+    "1000ms上限不是这批220–240ms等待的主因；400ms对G1该49条完全不触发，不能复用旧预算候选。更短等待上限或抢先转回源可能丢正确HIT、增加GPU工作，并因首正文更早使接收TPOT窗口变长，不能以proof没放宽推断TPOT已保留。",
+    "最有信息价值的唯一下一动作：固定B/1000ms/原proof与写入行为，先复用现有trace做拒绝路径细分；现存字段不足时，只安排一次C32/10s诊断取样核准最早确定拒绝点及其前后耗时，不做四臂观察、不改策略。若无可证明提前失败或等价冗余，就明确UNKNOWN，不选猜测参数。"
+  ],
+  "coverage": {
+    "G1": {
+      "n": 675,
+      "rank": 667.26,
+      "D_target_ms": 189.14623679999994,
+      "over_line": 89,
+      "largest_path": 49,
+      "rank_necessary_crossings": 82,
+      "count_sufficient": 83,
+      "exact_zero_oracle_minimum": 82,
+      "oracle_p99_zero82": 189.056886,
+      "remaining_if_all49_cross": 40
+    },
+    "G2": {
+      "n": 679,
+      "rank": 671.22,
+      "D_target_ms": 182.54260259999992,
+      "over_line": 106,
+      "largest_path": 57,
+      "rank_necessary_crossings": 99,
+      "count_sufficient": 100,
+      "exact_zero_oracle_minimum": 100,
+      "oracle_p99_zero99": 182.719072,
+      "oracle_p99_zero100": 182.476934,
+      "remaining_if_all57_cross": 49
+    },
+    "limit": "原n且其余值固定的数学机会界，非可安全改善请求数；新臂必须重新算分母、分位支点和同期D目标线。"
+  },
+  "single_next_action": {
+    "kind": "M8_rejection_path_causal_evidence",
+    "purpose": "分清检索/重排/判定哪段主导，以及reuse_unproved究竟何时已被当前守卫确定；只在真实最早失败或等价重复点提出一个M8优化。",
+    "minimum_fields": [
+      "request/attempt ID、cohort、实际Do/gpu/取消终态；REPEAT/HIT、REPEAT/reuse_unproved及NEW控制分别列分母",
+      "M8每阶段开始/结束：stage1、embedding、vector、rerank、reuse proof；候选数与最早必要条件失败的具名reason、发生时刻，区分unknown与确定拒绝",
+      "M11同一请求单调时钟的lookup开始/完成、Do开始/header返回、选择完成、首正文交付、取消/cleanup；不存在上游首正文ready事件就保留UNKNOWN，不另起reader改变行为",
+      "实际proof版本、scope/fence/条目版本与命中结果；最终nativeTTFT/等权TPOT/ITL与完整响应；正常写入/画像副作用保持"
+    ],
+    "execution_gate": "先离线核现有trace是否足够；不足只准备最小观测缺口交原owner，不越界改产品。若需要取样由总管单独授予，一次C32/10s固定B/预算1000/同初态/四prime流程，原grace闭合；不外推机会率、未选容量或性能。",
+    "later_product_gate": "只有原守卫已确定的必要失败可提前返回；结果及写入画像、副作用、单Do、隔离、取消/Reset/Join一致，方可选一处M8等价加速做loggingOFF完整反序工程配对。缺证明则不能把粗终因当作早拒绝许可。"
+  },
+  "budget_policy_disposition": {
+    "test_now": false,
+    "reason": "既定上限1000未约束最大群；没有证明安全正文ready或正确HIT保留率，不能用时长相减定新上限。",
+    "if_later_reconsidered": [
+      "必须先有同请求同钟的正文可交付/完整provenance与lookup竞态证据；不新建第二Do、不混合两来源正文、不把lookup未知当已证明拒绝。",
+      "保持所有复用proof/fence、严格GT与NEW零复用；测正确HIT损失、所有投机输出/取消和写入画像，不以最终点数减快照估精确写入。",
+      "全请求等权TPOT保留真实首末正文窗口，仅已证回放记零；原全/回源TPOT、ITL、RPS的2%工程护栏与同期D40/30全部维持。",
+      "若只覆盖49/57群，不宣称全目标；若实测超线净减少被快/HIT尾抵消、任一方向无>2%P99收益或原护栏失败，停止该因素，不继续扫预算。"
+    ]
+  },
+  "other_owner_plans": {
+    "cache_plan": "在本次4分钟窗口检索时尚未落盘，未等待其结果或虚称已合并。",
+    "routing_lower_bound": "在本次窗口检索时尚未落盘；路由/engine原生下界不由本评审跨进程相减构造。"
+  },
+  "evidence": [
+    {
+      "path": "../member-validation/int4-b-dg-round04/round04-result.json",
+      "fields": [
+        "pairs",
+        "diagnoses.crossing_arithmetic",
+        "next_largest_gap"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-b-dg-round04/largest-gap-refinement.json",
+      "fields": [
+        "directions",
+        "source_behavior",
+        "source_evidence",
+        "limits"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-b-dg-round04/{G1,G2}/P99-rank.json",
+      "fields": [
+        "ascending",
+        "linear_index_zero_based"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-b-dg-round04/{G1,G2}/requests-joined.json",
+      "fields": [
+        "gateway_observation",
+        "stages",
+        "Do_started"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-b-dg-round04/window-return.json",
+      "fields": [
+        "all_ports_free",
+        "completed_arms",
+        "closures"
+      ]
+    }
+  ],
+  "validation": {
+    "performed": "只读本轮具名结果、路径细分与已存排名/请求关联表；Python复算82/99/100边界，无完整raw重跑。",
+    "new_native_services_http_code_changes": 0,
+    "formal_pairs": 0,
+    "real_GPU": "NOT_RUN"
+  },
+  "unknowns": [
+    "最早可安全终止reuse_unproved的具体守卫与时间尚缺。",
+    "实际上游正文ready相对lookup结束时刻及可安全省时量未证实。",
+    "加速后的闭环GPU负载、回放机会和TPOT影响均未测。"
+  ],
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-critical-path\\round04-next-review.json"
+  ]
+}

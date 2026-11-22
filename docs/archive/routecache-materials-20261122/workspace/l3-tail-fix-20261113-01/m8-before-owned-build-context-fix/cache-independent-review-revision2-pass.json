@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "status": "PASS",
+  "scope": "Independent read-only revision 2 re-review of frozen M8 tail lifecycle repair",
+  "source": "workspace/routecache-final-engineering-20261106",
+  "diff": "workspace/l3-tail-fix-20261113-01\\m8-final.diff",
+  "freeze": "workspace/l3-tail-fix-20261113-01\\m8-freeze.json",
+  "source_hashes_match": true,
+  "before_hashes_match": true,
+  "tests_run_by_reviewer": false,
+  "services_touched": false,
+  "findings": [],
+  "verified_nonblocking": [
+    "Full source and before-backup SHA256 values match frozen manifest for every listed file.",
+    "Reuse digest covers original Question and Evidence, full Session digest, context proof, all seven fences, and raw Slots; previous entries are selected by exact ID.",
+    "Entry slot/key maps are reused read-only and the final local-build publication is atomic under the index lock.",
+    "Single worker and reserved foreground dependency-slot admission remain unchanged.",
+    "stores is still incremented only after successful real store.Put; no queue purge or fabricated completion was introduced.",
+    "Profile embedding and Put contexts still inherit RunSemantic context, and local rebuild checkpoints reject cancellation/quiesce.",
+    "No score, margin, TTL, candidate, profile-ID, concurrency-capacity, or timeout changes appear in the reviewed diff."
+  ],
+  "limitations": [
+    "No tests or services were run by the independent reviewer.",
+    "Current revision 2 source SHA256 values match all seven freeze entries.",
+    "PASS applies to the reviewed M8 repair; unified qualification and performance remeasurement remain separate pending gates."
+  ],
+  "revision": 2,
+  "previous_report": "workspace/l3-tail-fix-20261113-01\\m8-before-reset-rpc-fix\\cache-independent-review.revision1.FAIL.json",
+  "closed_findings": [
+    {
+      "id": "M8-RESET-LOAD-EPOCH",
+      "status": "CLOSED",
+      "evidence": [
+        "internal/cache/semantic.go:1123 captures the index epoch before loader.Load at line 1124.",
+        "internal/cache/semantic.go:1129 passes the exact pre-RPC generation to loadContextGeneration.",
+        "internal/cache/semantic_stage1.go:426 rejects an old generation at build entry; line 458 rechecks the same token under the final publication lock.",
+        "TestSemanticIndexRefreshResetDuringLoadRejectsOldRPC holds Load, calls actual s.reset(), optionally publishes a new-generation complete snapshot, releases the old RPC, and verifies entries/readiness/freshness are preserved.",
+        "Both new_snapshot_false and new_snapshot_true are PASS in the supplied m8-reset-rpc-targeted.log and m8-reset-rpc-race.log. These logs were read, not rerun."
+      ],
+      "assessment": "Original P1 is closed; no new material blocker found in the revision 2 delta."
+    }
+  ],
+  "supplied_check_evidence": [
+    "m8-reset-rpc-targeted.log:27-32 and package PASS, 2.345s",
+    "m8-reset-rpc-race.log:27-32 and package PASS, 4.193s"
+  ]
+}

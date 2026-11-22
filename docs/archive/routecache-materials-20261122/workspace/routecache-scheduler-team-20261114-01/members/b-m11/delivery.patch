@@ -1,0 +1,540 @@
+diff --git a/internal/api/decode_observation.go b/internal/api/decode_observation.go
+--- a/internal/api/decode_observation.go
++++ b/internal/api/decode_observation.go
+@@ -233,15 +233,29 @@
+ 	Unit     string
+ 	Valid    bool
+ 	Reason   string
++	Detail   string
+ }
+
+ const serviceCurveTPOTContract = "completed_generation_v2"
++
++// Details are fixed access-log values, never metric labels or backend text.
++const (
++	tpotDetailOK         = "ok"
++	tpotDetailMissing    = "missing"
++	tpotDetailContract   = "contract"
++	tpotDetailCount      = "count"
++	tpotDetailUnit       = "unit"
++	tpotDetailIncomplete = "incomplete"
++	tpotDetailSource     = "source"
++	tpotDetailTiming     = "timing"
++)
+
+ func newServiceCurveTPOTSample(t routing.PerRequestTimings, timingsKnown, usageSeen bool, usageOutput int) serviceCurveTPOTSample {
+ 	s := serviceCurveTPOTSample{
+ 		Source: "none",
+ 		Unit:   "ms/backend_output_token",
+ 		Reason: "backend_timing_unavailable",
++		Detail: tpotDetailMissing,
+ 	}
+ 	if !timingsKnown {
+ 		return s
+@@ -254,10 +268,12 @@
+ 	s.Output = t.PredictedN
+ 	if t.PredictedN <= 1 {
+ 		s.Reason = "output_units_le_1"
++		s.Detail = tpotDetailCount
+ 		return s
+ 	}
+ 	if t.PredictedPerTokenMS <= 0 || math.IsNaN(t.PredictedPerTokenMS) || math.IsInf(t.PredictedPerTokenMS, 0) {
+ 		s.Reason = "backend_timing_invalid"
++		s.Detail = tpotDetailTiming
+ 		return s
+ 	}
+ 	if t.PredictedMSOk {
+@@ -265,58 +281,120 @@
+ 		if t.PredictedMS <= 0 || math.IsNaN(t.PredictedMS) || math.IsInf(t.PredictedMS, 0) ||
+ 			math.Abs(t.PredictedMS-windowFromPerToken)/windowFromPerToken > 0.05 {
+ 			s.Reason = "backend_timing_window_mismatch"
++			s.Detail = tpotDetailTiming
+ 			return s
+ 		}
+ 	}
+ 	if usageSeen && int64(usageOutput) != t.PredictedN {
+ 		s.Reason = "output_units_mismatch"
++		s.Detail = tpotDetailCount
+ 		return s
+ 	}
+ 	s.TPOTMS = t.PredictedPerTokenMS
+ 	s.DecodeMS = t.PredictedPerTokenMS * float64(t.PredictedN-1)
+ 	s.Valid = true
+ 	s.Reason = "ok"
++	s.Detail = tpotDetailOK
+ 	return s
+ }
+
+ type mockDiagnosticTiming struct {
+-	Contract           string  `json:"contract"`
+-	GenerationComplete bool    `json:"generation_complete"`
+-	DecodeWallMS       float64 `json:"decode_wall_ms"`
+-	OutputWorkUnits    int64   `json:"output_work_units"`
+-	OutputWorkUnit     string  `json:"output_work_unit"`
++	Contract           *string  `json:"contract"`
++	GenerationComplete *bool    `json:"generation_complete"`
++	DecodeWallMS       *float64 `json:"decode_wall_ms"`
++	OutputWorkUnits    *int64   `json:"output_work_units"`
++	OutputWorkUnit     *string  `json:"output_work_unit"`
+ }
+
+ func newMockDiagnosticTPOTSample(payload []byte, usageSeen bool, usageOutput int) serviceCurveTPOTSample {
+-	s := serviceCurveTPOTSample{Source: "none", Unit: "ms/mock_output_work_unit", Reason: "mock_diagnostic_unavailable"}
++	s := serviceCurveTPOTSample{Source: "none", Unit: "ms/mock_output_work_unit", Reason: "mock_diagnostic_unavailable", Detail: tpotDetailMissing}
+ 	var env struct {
+ 		MockDiagnostic *mockDiagnosticTiming `json:"mock_diagnostic"`
+ 	}
+-	if len(payload) == 0 || json.Unmarshal(payload, &env) != nil || env.MockDiagnostic == nil {
++	if len(payload) == 0 {
++		return s
++	}
++	if json.Unmarshal(payload, &env) != nil {
++		s.Detail = tpotDetailContract
++		return s
++	}
++	if env.MockDiagnostic == nil {
+ 		return s
+ 	}
+ 	m := *env.MockDiagnostic
+ 	s.Source = "response.mock_diagnostic.decode_wall_ms"
+-	if m.Contract != "mock_decode_v1" || m.OutputWorkUnit != "mock_output_work_unit" || !m.GenerationComplete {
++	if m.Contract == nil || m.GenerationComplete == nil || m.OutputWorkUnit == nil {
+ 		s.Reason = "mock_diagnostic_contract_mismatch"
+ 		return s
+ 	}
+-	if m.OutputWorkUnits <= 1 || m.DecodeWallMS <= 0 || math.IsNaN(m.DecodeWallMS) || math.IsInf(m.DecodeWallMS, 0) {
++	if *m.Contract != "mock_decode_v1" {
++		s.Reason, s.Detail = "mock_diagnostic_contract_mismatch", tpotDetailContract
++		return s
++	}
++	if *m.OutputWorkUnit != "mock_output_work_unit" {
++		s.Reason, s.Detail = "mock_diagnostic_contract_mismatch", tpotDetailUnit
++		return s
++	}
++	if !*m.GenerationComplete {
++		s.Reason, s.Detail = "mock_diagnostic_contract_mismatch", tpotDetailIncomplete
++		return s
++	}
++	if m.OutputWorkUnits == nil || m.DecodeWallMS == nil {
+ 		s.Reason = "backend_timing_invalid"
+ 		return s
+ 	}
+-	if usageSeen && int64(usageOutput) != m.OutputWorkUnits {
+-		s.Reason = "output_units_mismatch"
+-		return s
+-	}
+-	s.Output = m.OutputWorkUnits
+-	s.DecodeMS = m.DecodeWallMS
++	if *m.OutputWorkUnits <= 1 {
++		s.Reason, s.Detail = "backend_timing_invalid", tpotDetailCount
++		return s
++	}
++	if *m.DecodeWallMS <= 0 || math.IsNaN(*m.DecodeWallMS) || math.IsInf(*m.DecodeWallMS, 0) {
++		s.Reason, s.Detail = "backend_timing_invalid", tpotDetailTiming
++		return s
++	}
++	if !usageSeen {
++		s.Reason = "backend_timing_or_output_missing"
++		return s
++	}
++	if int64(usageOutput) != *m.OutputWorkUnits {
++		s.Reason, s.Detail = "output_units_mismatch", tpotDetailCount
++		return s
++	}
++	s.Output = *m.OutputWorkUnits
++	s.DecodeMS = *m.DecodeWallMS
+ 	// Mock's own contract times every modeled work unit, including the first;
+ 	// unlike llama.cpp, its measured window therefore contains N units.
+-	s.TPOTMS = m.DecodeWallMS / float64(m.OutputWorkUnits)
++	s.TPOTMS = s.DecodeMS / float64(s.Output)
++	if s.TPOTMS <= 0 || math.IsNaN(s.TPOTMS) || math.IsInf(s.TPOTMS, 0) {
++		s.Reason, s.Detail = "backend_timing_invalid", tpotDetailTiming
++		return s
++	}
+ 	s.Valid = true
+-	s.Reason = "ok"
++	s.Reason, s.Detail = "ok", tpotDetailOK
+ 	return s
++}
++
++// Mock completion eligibility applies before its target reaches M4/M7. It does not
++// change delivery metrics, routing, retries, upstream reads or cache decisions.
++func completedOriginTPOTSample(sample serviceCurveTPOTSample, fields map[string]any, canceled bool) serviceCurveTPOTSample {
++	status, _ := fields["status"].(int)
++	cacheState, _ := fields["cache_status"].(string)
++	reason := ""
++	switch {
++	case canceled || fields["terminal"] == "client_canceled":
++		reason = "client_canceled"
++	case fields["stream"] != true || fields["backend_generation_complete"] != true ||
++		status < 200 || status >= 300 || fields["terminal"] != nil && fields["terminal"] != "" ||
++		(cacheState != cacheStatusDisabled && cacheState != cacheStatusMiss):
++		reason = "not_complete_successful_backend_stream"
++	case fields["retries"] != nil && fields["retries"] != 0:
++		reason = "retried_request"
++	}
++	if reason != "" {
++		sample.Valid = false
++		sample.TPOTMS = 0
++		sample.Reason, sample.Detail = reason, tpotDetailIncomplete
++	}
++	return sample
+ }
+
+ func serviceCurveTPOTUnavailableReason(stream, complete, canceled, cacheReplay bool) string {
+@@ -477,6 +555,7 @@
+ 	)
+ 	fields["service_curve_tpot_reason"] = reason
+ 	fields["service_curve_tpot_exclusion_reason"] = reason
++	fields["service_curve_tpot_detail"] = tpotDetailIncomplete
+ }
+
+ // ------------------------------------------------------------------ 被冻结 §1 取代的旧计算点
+diff --git a/internal/api/decode_guard.go b/internal/api/decode_guard.go
+--- a/internal/api/decode_guard.go
++++ b/internal/api/decode_guard.go
+@@ -33,10 +33,23 @@
+ 		fields["decode_guard_observation_exclusion"] = "retried_request"
+ 		return
+ 	}
+-	if !sample.Valid || sample.Unit != "ms/mock_output_work_unit" ||
+-		sample.Source != "response.mock_diagnostic.decode_wall_ms" || sample.TPOTMS <= 0 ||
+-		math.IsNaN(sample.TPOTMS) || math.IsInf(sample.TPOTMS, 0) {
++	timingDetail := ""
++	switch {
++	case !sample.Valid:
++		timingDetail = sample.Detail
++		if timingDetail == "" || timingDetail == tpotDetailOK {
++			timingDetail = tpotDetailMissing
++		}
++	case sample.Unit != "ms/mock_output_work_unit":
++		timingDetail = tpotDetailUnit
++	case sample.Source != "response.mock_diagnostic.decode_wall_ms":
++		timingDetail = tpotDetailSource
++	case sample.TPOTMS <= 0 || math.IsNaN(sample.TPOTMS) || math.IsInf(sample.TPOTMS, 0):
++		timingDetail = tpotDetailTiming
++	}
++	if timingDetail != "" {
+ 		fields["decode_guard_observation_exclusion"] = "backend_timing_unavailable_or_unit_mismatch"
++		fields["decode_guard_observation_detail"] = timingDetail
+ 		return
+ 	}
+ 	selectedAt := decision.DecodeGuard.SelectedAt
+@@ -57,4 +70,7 @@
+ 	fields["decode_guard_observed_d_ms"] = sample.TPOTMS
+ 	fields["decode_guard_observation_source"] = sample.Source
+ 	fields["decode_guard_observation_unit"] = sample.Unit
++	fields["decode_guard_observation_contract"] = serviceCurveTPOTContract
++	fields["decode_guard_observed_decode_ms"] = sample.DecodeMS
++	fields["decode_guard_observed_output_units"] = sample.Output
+ }
+diff --git a/internal/api/server.go b/internal/api/server.go
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -2756,6 +2756,7 @@
+ 			// Explicit Mock contract wins only when present. Invalid Mock metadata
+ 			// remains unavailable; it is never reinterpreted as llama.cpp timings.
+ 			trainingTPOT = newMockDiagnosticTPOTSample(collector.mockDiagnosticChunk, collector.usageSeen, collector.completionTokens)
++			trainingTPOT = completedOriginTPOTSample(trainingTPOT, fields, r.Context().Err() != nil)
+ 		} else {
+ 			trainingTPOT = newServiceCurveTPOTSample(timings, timingsKnown, collector.usageSeen, collector.completionTokens)
+ 		}
+@@ -2764,6 +2765,7 @@
+ 		fields["service_curve_tpot_unit"] = trainingTPOT.Unit
+ 		fields["service_curve_tpot_valid"] = trainingTPOT.Valid
+ 		fields["service_curve_tpot_reason"] = trainingTPOT.Reason
++		fields["service_curve_tpot_detail"] = trainingTPOT.Detail
+ 		if trainingTPOT.Valid {
+ 			fields["service_curve_tpot_ms"] = trainingTPOT.TPOTMS
+ 			fields["service_curve_output_units"] = trainingTPOT.Output
+@@ -2833,6 +2835,7 @@
+ 				LastTokenSeen:  false,
+ 			})
+ 			s.publishDecodeObservation(fields, obs, model, className, inst)
++			s.reportDecodeGuardObservation(decision, firstTokenAt, trainingTPOT, fields)
+ 			return
+ 		}
+ 		fields["decode_anchor"] = anchorSource
+diff --git a/internal/api/completed_generation_bridge_test.go b/internal/api/completed_generation_bridge_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/api/completed_generation_bridge_test.go
+@@ -0,0 +1,254 @@
++// --- 模块边界声明 ---
++// 模块: M11 接入层 (internal/api/)
++// 职责: 验证已有 SSE 收集链到 completed_generation_v2 和调度观测的严格桥接。
++// 接口文档: docs/interfaces/api.md
++// ---
++package api
++
++import (
++	"context"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/backend"
++	"maas-smart-gateway/internal/routing"
++)
++
++const completedBridgeDiagnostic = `{"contract":"mock_decode_v1","generation_complete":true,"decode_wall_ms":160,"output_work_units":16,"output_work_unit":"mock_output_work_unit"}`
++
++func completedBridgeWire(diagnostic, usage, eol string, done bool) string {
++	lines := []string{
++		": comment before content",
++		`data: {"choices":[{"delta":{"role":"assistant"}}]}`,
++		"",
++		`data: {"choices":[{"delta":{"content":`,
++		`data: "fixture"}}]}`,
++		"",
++		`data: {"choices":[],`,
++		`data: "usage":` + usage + `,`,
++		`data: "mock_diagnostic":` + diagnostic + `}`,
++		"", "",
++	}
++	wire := strings.Join(lines, eol)
++	if done {
++		wire += "data: [DONE]" + eol + eol
++	}
++	return wire
++}
++
++func TestCompletedGenerationBridgeSSEEventFragmentation(t *testing.T) {
++	for _, eol := range []string{"\n", "\r\n"} {
++		wire := completedBridgeWire(completedBridgeDiagnostic, `{"completion_tokens":16}`, eol, true)
++		for _, width := range []int{1, 2, 7, len(wire)} {
++			collector := newStreamCollector(len(wire))
++			for start := 0; start < len(wire); start += width {
++				collector.Write([]byte(wire[start:min(start+width, len(wire))]))
++			}
++			sample := newMockDiagnosticTPOTSample(collector.mockDiagnosticChunk, collector.usageSeen, collector.completionTokens)
++			if !sample.Valid || sample.TPOTMS != 10 || sample.DecodeMS != 160 || sample.Output != 16 ||
++				sample.Source != "response.mock_diagnostic.decode_wall_ms" || sample.Unit != "ms/mock_output_work_unit" {
++				t.Fatalf("eol=%q width=%d: completed event lost measurement/provenance: %+v", eol, width, sample)
++			}
++		}
++	}
++	collector := newStreamCollector(1 << 20)
++	collector.Write([]byte("data: {\"usage\":{\"completion_tokens\":16},\"mock_diagnostic\":" + completedBridgeDiagnostic + "}\n"))
++	if collector.usageSeen || len(collector.mockDiagnosticChunk) != 0 {
++		t.Fatal("a data line without its event delimiter became a completed event")
++	}
++}
++
++func TestCompletedGenerationBridgeStrictDiagnosticDetails(t *testing.T) {
++	for _, tc := range []struct {
++		name, payload, detail string
++		usageSeen             bool
++		usage                 int
++	}{
++		{"valid", `{"mock_diagnostic":` + completedBridgeDiagnostic + `}`, tpotDetailOK, true, 16},
++		{"no diagnostic", `{}`, tpotDetailMissing, true, 16},
++		{"missing usage", `{"mock_diagnostic":` + completedBridgeDiagnostic + `}`, tpotDetailMissing, false, 0},
++		{"count mismatch", `{"mock_diagnostic":` + completedBridgeDiagnostic + `}`, tpotDetailCount, true, 15},
++		{"zero usage", `{"mock_diagnostic":` + completedBridgeDiagnostic + `}`, tpotDetailCount, true, 0},
++		{"null timing", `{"mock_diagnostic":` + strings.Replace(completedBridgeDiagnostic, `"decode_wall_ms":160`, `"decode_wall_ms":null`, 1) + `}`, tpotDetailMissing, true, 16},
++		{"missing measured timing", `{"mock_diagnostic":` + strings.Replace(completedBridgeDiagnostic, `"decode_wall_ms":160,`, "", 1) + `}`, tpotDetailMissing, true, 16},
++		{"wrong timing field", `{"mock_diagnostic":` + strings.Replace(completedBridgeDiagnostic, "decode_wall_ms", "decode_wall_us", 1) + `}`, tpotDetailMissing, true, 16},
++		{"wrong contract", `{"mock_diagnostic":` + strings.Replace(completedBridgeDiagnostic, "mock_decode_v1", "mock_decode_v2", 1) + `}`, tpotDetailContract, true, 16},
++		{"wrong unit", `{"mock_diagnostic":` + strings.Replace(completedBridgeDiagnostic, "mock_output_work_unit", "token", 1) + `}`, tpotDetailUnit, true, 16},
++		{"incomplete generation", `{"mock_diagnostic":` + strings.Replace(completedBridgeDiagnostic, "true", "false", 1) + `}`, tpotDetailIncomplete, true, 16},
++		{"zero window", `{"mock_diagnostic":` + strings.Replace(completedBridgeDiagnostic, "160", "0", 1) + `}`, tpotDetailTiming, true, 16},
++		{"negative window", `{"mock_diagnostic":` + strings.Replace(completedBridgeDiagnostic, "160", "-160", 1) + `}`, tpotDetailTiming, true, 16},
++		{"underflow window", `{"mock_diagnostic":` + strings.Replace(completedBridgeDiagnostic, "160", "5e-324", 1) + `}`, tpotDetailTiming, true, 16},
++		{"nonfinite window", `{"mock_diagnostic":` + strings.Replace(completedBridgeDiagnostic, "160", "1e999", 1) + `}`, tpotDetailContract, true, 16},
++		{"fractional count", `{"mock_diagnostic":` + strings.Replace(completedBridgeDiagnostic, `"output_work_units":16`, `"output_work_units":16.5`, 1) + `}`, tpotDetailContract, true, 16},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			sample := newMockDiagnosticTPOTSample([]byte(tc.payload), tc.usageSeen, tc.usage)
++			if sample.Detail != tc.detail || sample.Valid != (tc.detail == tpotDetailOK) || !sample.Valid && sample.TPOTMS != 0 {
++				t.Fatalf("unverified diagnostic became a training target: %+v", sample)
++			}
++		})
++	}
++}
++
++func TestCompletedGenerationBridgeOriginEligibility(t *testing.T) {
++	for _, name := range []string{"valid", "failed", "incomplete", "canceled", "retry", "hit", "merged", "nonstream"} {
++		t.Run(name, func(t *testing.T) {
++			sample := newMockDiagnosticTPOTSample([]byte(`{"mock_diagnostic":`+completedBridgeDiagnostic+`}`), true, 16)
++			fields := map[string]any{"status": 200, "stream": true, "backend_generation_complete": true, "cache_status": cacheStatusDisabled}
++			switch name {
++			case "failed":
++				fields["status"] = 502
++			case "incomplete":
++				fields["backend_generation_complete"] = false
++			case "retry":
++				fields["retries"] = 1
++			case "hit":
++				fields["cache_status"] = cacheStatusHit
++			case "merged":
++				fields["cache_status"] = cacheStatusMerged
++			case "nonstream":
++				fields["stream"] = false
++			}
++			got := completedOriginTPOTSample(sample, fields, name == "canceled")
++			if got.Valid != (name == "valid") || !got.Valid && (got.TPOTMS != 0 || got.Detail != tpotDetailIncomplete) {
++				t.Fatalf("%s completion eligibility: %+v", name, got)
++			}
++		})
++	}
++}
++
++type completedBridgeCountingAdapter struct {
++	backend.Adapter
++	calls atomic.Int64
++}
++
++func (a *completedBridgeCountingAdapter) Do(ctx context.Context, endpoint, base string, body []byte, stream bool) (*backend.Response, error) {
++	a.calls.Add(1)
++	return a.Adapter.Do(ctx, endpoint, base, body, stream)
++}
++
++// These are real HTTPAdapter + handler tests. They are drafts until the team's
++// controller grants a test ticket; their synthetic timings are protocol data.
++func TestCompletedGenerationBridgeHTTPHandler(t *testing.T) {
++	for _, name := range []string{"valid-LF", "valid-CRLF", "missing-wire", "missing-usage", "wrong-unit", "count-mismatch", "mixed-real-timing", "incomplete-generation", "incomplete-stream", "retry"} {
++		t.Run(name, func(t *testing.T) {
++			var requests atomic.Int64
++			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++				request := requests.Add(1)
++				if name == "retry" && request == 5 {
++					w.WriteHeader(http.StatusServiceUnavailable)
++					return
++				}
++				eol, diagnostic, usage, done := "\n", completedBridgeDiagnostic, `{"completion_tokens":16}`, true
++				if request >= 5 {
++					switch name {
++					case "valid-CRLF":
++						eol = "\r\n"
++					case "missing-usage":
++						usage = "null"
++					case "wrong-unit", "mixed-real-timing":
++						diagnostic = strings.Replace(diagnostic, "mock_output_work_unit", "token", 1)
++					case "count-mismatch":
++						usage = `{"completion_tokens":15}`
++					case "incomplete-generation":
++						diagnostic = strings.Replace(diagnostic, "true", "false", 1)
++					case "incomplete-stream":
++						done = false
++					}
++				}
++				w.Header().Set("Content-Type", "text/event-stream")
++				time.Sleep(3 * time.Millisecond)
++				wire := completedBridgeWire(diagnostic, usage, eol, done)
++				if request >= 5 && name == "missing-wire" {
++					wire = strings.Replace(wire, `data: "mock_diagnostic":`+diagnostic+`}`, `data: "padding":true}`, 1)
++				}
++				if request >= 5 && name == "mixed-real-timing" {
++					// A valid real timing envelope cannot rescue explicit invalid
++					// Mock metadata or enter the Mock-unit training history.
++					wire = strings.Replace(wire, "data: [DONE]", `data: {"timings":{"predicted_n":16,"predicted_ms":150,"predicted_per_token_ms":10}}`+eol+eol+"data: [DONE]", 1)
++				}
++				// Flush arbitrary three-byte writes to cross HTTP framing and SSE
++				// data/CRLF boundaries. Never create a second upstream reader.
++				for start := 0; start < len(wire); start += 3 {
++					_, _ = io.WriteString(w, wire[start:min(start+3, len(wire))])
++					w.(http.Flusher).Flush()
++				}
++			}))
++			defer upstream.Close()
++			adapter := &completedBridgeCountingAdapter{Adapter: &redirectedHTTPAdapter{base: upstream.URL, a: backend.NewHTTPAdapter()}}
++			s, _ := queueTestServer(t, adapter, func(q *routing.QueueConfig) { q.Enabled = false }, func(c *routing.Config) { c.DecodeGuard.Enabled = true })
++			for i := 0; i < 4; i++ {
++				if rec := doChat(t, s, decodeGuardChatBody); rec.Code != http.StatusOK {
++					t.Fatalf("initialization status=%d", rec.Code)
++				}
++			}
++			before := s.sched.DecodeGuardSnapshot()
++			rec := doChat(t, s, decodeGuardChatBody)
++			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"fixture"`) || name != "missing-wire" && !strings.Contains(rec.Body.String(), `"mock_diagnostic"`) {
++				t.Fatalf("diagnostic eligibility changed business response: status=%d body=%s", rec.Code, rec.Body.String())
++			}
++			after := s.sched.DecodeGuardSnapshot()
++			wantFits := int64(0)
++			if strings.HasPrefix(name, "valid-") {
++				wantFits = 1
++			}
++			if int64(after.FitObservations)-int64(before.FitObservations) != wantFits || after.CalibrationObservations != before.CalibrationObservations {
++				t.Fatalf("completed target trained an unexpected number of times: before=%+v after=%+v", before, after)
++			}
++			if wantFits == 1 && after.RejectedObservations != before.RejectedObservations {
++				t.Fatal("valid callback was rejected or submitted repeatedly")
++			}
++			wantCalls := int64(5)
++			if name == "retry" {
++				wantCalls++
++			}
++			if adapter.calls.Load() != wantCalls || requests.Load() != wantCalls {
++				t.Fatalf("unexpected Do/HTTP duplication: Do=%d HTTP=%d want=%d", adapter.calls.Load(), requests.Load(), wantCalls)
++			}
++			var curveSamples int64
++			for _, cell := range s.sched.ServiceCurveSnapshot() {
++				curveSamples += int64(cell.TPOTSamples)
++				if cell.TPOTSamples > 0 && cell.PureDecodeTPOTMS != 10 {
++					t.Fatalf("Mock N denominator or timing source changed: %+v", cell)
++				}
++			}
++			if curveSamples != 4+wantFits {
++				t.Fatalf("invalid or duplicate target entered service curve: samples=%d want=%d", curveSamples, 4+wantFits)
++			}
++			for _, view := range s.reg.AllInstances() {
++				if view.Signals.Concurrency != 0 || view.Signals.TokensInflight != 0 || view.Signals.ActiveDecode != 0 {
++					t.Fatalf("completed response leaked real work: %+v", view.Signals)
++				}
++			}
++		})
++	}
++}
++
++func TestCompletedGenerationBridgeGuardExclusionDetails(t *testing.T) {
++	for _, tc := range []struct{ name, detail string }{{"missing", tpotDetailMissing}, {"unit", tpotDetailUnit}, {"source", tpotDetailSource}, {"contract", tpotDetailContract}, {"count", tpotDetailCount}} {
++		t.Run(tc.name, func(t *testing.T) {
++			s := decodeGuardTestServer(t, &decodeGuardMockAdapter{})
++			selected := time.Now()
++			decision := &routing.Decision{DecodeGuard: &routing.DecodeGuardDecision{SelectedAt: selected, Chosen: "a"}}
++			fields := map[string]any{"status": 200, "stream": true, "cache_status": cacheStatusDisabled, "backend_generation_complete": true, "backend_id": "a"}
++			sample := serviceCurveTPOTSample{Valid: false, Detail: tc.detail}
++			if tc.name == "source" || tc.name == "unit" {
++				sample.Valid, sample.Unit, sample.Source, sample.TPOTMS = true, "ms/mock_output_work_unit", "response.mock_diagnostic.decode_wall_ms", 10
++				if tc.name == "source" {
++					sample.Source = "response.timings.predicted_per_token_ms"
++				} else {
++					sample.Unit = "ms/backend_output_token"
++				}
++			}
++			s.reportDecodeGuardObservation(decision, selected.Add(time.Millisecond), sample, fields)
++			if fields["decode_guard_observation_submitted"] != false || fields["decode_guard_observation_exclusion"] != "backend_timing_unavailable_or_unit_mismatch" || fields["decode_guard_observation_detail"] != tc.detail {
++				t.Fatalf("legacy exclusion/detail contract changed: %#v", fields)
++			}
++		})
++	}
++}
+diff --git a/docs/interfaces/api.md b/docs/interfaces/api.md
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -378,6 +378,12 @@
+ 拖尾倍率是**每 token 值**与该实例 TPOT 基线之比（分子分母同量纲）；拿解码窗口除以每 token 基线会把输出长度混进"慢"的判断，因此不采用。
+
+ ### 服务曲线 TPOT 训练契约
++
++2026-11-14（独立调度团队 M11，离线候选，Go/HTTP NOT_RUN）：复用原 `streamCollector` 的完整 SSE 事件聚合、原单一 reader 和流式收尾，不新增 Do、reader 或训练回路。Mock 样本必须有可校验的 usage；缺失或 null 字段不能被零值当作完成事实，`output_work_units > 1` 的既有样本门保持，且必须等于 `usage.completion_tokens`。只有完整成功的真实回源流、缓存状态 `DISABLED`/`MISS`、无取消/重试/终态错误时，该 Mock 目标才可进入 M4/M7；检查只影响学习样本，不改业务响应、发送、重试、缓存或旧非 Mock 分支的可用性判断。缺 usage 时仍记录不可用样本及 DG22 排除诊断，不因末 Token 锚点缺失而漏掉诊断。
++
++新增访问日志 `service_curve_tpot_detail`，取固定枚举 `ok` / `missing` / `contract` / `count` / `unit` / `incomplete` / `source` / `timing`；细因不来自后端文本，也不进入 M2 指标标签。原 `service_curve_tpot_reason` 与 DG22 `backend_timing_unavailable_or_unit_mismatch` 排除值保持兼容；后者增加 `decode_guard_observation_detail` 区分不可用来源。成功上报另保留 `decode_guard_observation_contract=completed_generation_v2`、`decode_guard_observed_decode_ms` 与 `decode_guard_observed_output_units`，连同既有 backend/decision 身份、来源/单位和实际 `decode_guard_observation_at` 核对 N 分母及事实可见边界。submitted 仍仅表示调用已有 M7 接口，不证明被其接受；新 V2 回调尚未冻结，此候选不引用任何新字段。
++
++旧 sharedGPU 两臂合计 960 条业务响应留存包中，`usage` 和 `[DONE]` 各 960 条，`mock_diagnostic` 与 `timings` 均为 0 条；实际消费结果为 source=`none`、reason=`backend_timing_unavailable`。根因是 wire 缺少后端实测计时，不能据通用排除字段断言已有单位冲突，也不能从 `mock_simulation.output_unit`、客户端交付间隔或配置常数拼出计时。M13 需按已冻结 `mock_decode_v1` 在最终 usage 事件提供同钟、完整生成后的实测字段。通用真实引擎的新增接入需另行冻结 typed adapter 的引擎/schema、实测起止、身份、单位和分母契约；此轮不做猜测映射，也不合并 Mock 与真实输出单位的训练历史。
+
+ 训练契约标识为 `completed_generation_v2`。只有完整结束的流式请求（读到上游 `[DONE]`）可以训练；缓存回放/合并、取消、不完整流和非流式响应均不可用，不写入服务曲线窗口。训练输出计量保留来源与单位：真实后端 llama.cpp 使用 `response.timings.predicted_n`（输出 Token 数）与 `predicted_per_token_ms`（实测毫秒/解码 step），按官方 N−1 decode step 定义；只有 `timings` 缺失时仍不可训练，除非该适配器另有明确计时契约。Mock 可选的 `response.mock_diagnostic` 是独立格式，必须满足 `contract=mock_decode_v1`、`generation_complete=true`、`output_work_unit=mock_output_work_unit`，且其实际工作单位数须与 `usage.completion_tokens` 一致；Mock 实测窗口含首个模拟工作步骤，按 N 个 Mock 工作单位折算。该样本单位为 `mock_output_work_unit`，不得称为模型 Token 或跨 Mock/真实后端合并比较。
+
+@@ -1256,6 +1262,8 @@
+ 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
+ ## 变更记录
++
++2026-11-14（独立调度团队 B-M11，NOT_RUN）：复用既有 SSE 聚合与 completed_generation_v2，只收紧 Mock 缺 usage、缺字段及完整回源样本可用性，保留旧 exclusion 并增加固定 detail 和 N 分母证据。补 LF/CRLF、任意分块、多 data 行、缺字段/计数/单位/来源混合、不完整/重试及真实 HTTPAdapter→handler→既有 M7 窗口的正反例草案。未改 reader/Do/选点/缓存/业务协议，未接尚未冻结的 V2；Go/gofmt/测试/HTTP 按团队 HOLD 未执行。
+
+ 2026-11-14（私有 round05 观测候选，NOT_RUN）：沿既有 latency phases/Observer 门仅传 handler 原始单调起点，已有返回/join后访问日志导出 M8 可选 reuse 标量，包括独立的首候选拒绝和 lookup 确定停止时点。未发生为 null，不能以最终 End/Reason 推算。无新开关/路由/头/错误码，不改选择或读流，不声称独立 body-ready 可见。

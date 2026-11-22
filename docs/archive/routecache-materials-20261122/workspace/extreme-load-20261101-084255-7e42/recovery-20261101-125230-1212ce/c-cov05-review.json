@@ -1,0 +1,49 @@
+{
+  "schema": "independent_cov05_o_resource_review_v1",
+  "created_utc": "2026-11-01T05:06:03.125048+00:00",
+  "reviewer": "C independent review",
+  "verdict": "UNKNOWN",
+  "approved": false,
+  "scope": "f1-l1-cov-05-r1-o; candidate-1; 24 RPS; 60 seconds; warm short steady miss; 1508 business planned",
+  "bindings": {
+    "budget_report": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\a\\cov-05-o-resource-bound-review-20261101.md",
+      "sha256": "cf444b0f96e720ff9c033798c2af223daf66331cf334cb297889eaaf5b86acba"
+    },
+    "o24_distribution": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\recovery-20261101-125230-1212ce\\native-o24-distribution.json",
+      "sha256": "f4727cf00c039115a3494b227b3c55ed4196844045732e2090f8a5dcb7ee50ab"
+    },
+    "o600_distribution": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\recovery-20261101-125230-1212ce\\native-o600-distribution.json",
+      "sha256": "10026306e7176f0bf944746aa6a7a159127e7d3249547436f1ebcf328df54539"
+    },
+    "window": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\main\\finite-windows\\f1-l1-cov-05-r1-o.json",
+      "sha256": "e8c00dcced25932ab0b235af50678bcdace9d002744f1fb83ba96374d089160b"
+    },
+    "protocol": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\protocol.json",
+      "sha256": "60d35636eded652392e80adde9bcc58fa8eb65c0a04517bb8a387f42e66d148d"
+    },
+    "gate_prototype": {
+      "path": "workspace/extreme-load-20261101-084255-7e42\\recovery-20261101-125230-1212ce\\cov05_gate.py",
+      "sha256": "6af04c36995685ab7572b2703f3b8a413934cc92283ebf037e641ee6677516bd"
+    }
+  },
+  "findings": [
+    "The old growth forecast was contradicted and does not establish the target window bound.",
+    "Available O24 and O600 native distributions are mixed-workload observations, not upper bounds for formal all-NEW target; response sizes and operation counts differ substantially.",
+    "No defensible complete target-window maximum allocated storage, decoded audit footprint, memory, and concurrent finish/observer overhead has been established.",
+    "The target plan and applicable artifact limits require exact binding and independent review. Prior approval and runtime stop gates do not substitute for fresh per-window resource admission.",
+    "Current disk, memory, aggregate headroom and time gates remain unverified and must be checked at action time.",
+    "cov05_gate.py is a disabled self-consistency verification prototype, not an authorization or dispatch mechanism; do not use it to dispatch. The old runner remains directly callable outside the prototype; bypass is a known limitation.",
+    "The disabled status is a static inspection of this exact gate SHA: main immediately raises SystemExit; no code was executed."
+  ],
+  "required_before_admission": [
+    "Establish and independently approve a window-specific evidence-backed bound with full storage, native capture, Qdrant, logs, observer, decoded audit and finish reserves under consistent accounting.",
+    "Bind candidate, precise window, input, configuration, source identity and any approved forecast to the actual controlled execution chain; review its trust anchor and bypass limitations.",
+    "Confirm fresh live storage, disk, memory, time and lifecycle gates without relaxing frozen limits; preserve all planned failures and original evidence."
+  ],
+  "actions": "Read-only inspection; no load, services, tests, or raw decompression."
+}

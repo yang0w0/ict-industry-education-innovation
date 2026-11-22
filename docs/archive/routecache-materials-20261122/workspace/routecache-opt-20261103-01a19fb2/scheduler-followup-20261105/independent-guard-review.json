@@ -1,0 +1,114 @@
+{
+  "schema": "independent_S1_DG22_guard_review_v1",
+  "at_utc": "2026-11-05T05:16:08.033132+00:00",
+  "status": "PASS_DIAGNOSTIC_SCREEN_SCOPE_ONLY",
+  "source_freeze_sha256": "b9bc78f32f31119801e44945a2629b6921915c252f595deef6888472e893fad2",
+  "source_and_artifact_sha256": {
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-followup-20261105\\guard-screen.py": "7b7b4f7a52e91cac46d1948ef5aa9d38ee5f8a624470e1ddf430fc7e97c7eb4b",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-followup-20261105\\test-guard-screen.py": "e033b81cb42ab7b756757cbc35a8895335b17a922088d2c2f0bfc6110588b6e8",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-followup-20261105\\preregistration.json": "5d99c133e2323192a07163700f741628fcee002496c319593cc91bc68c53c308",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-followup-20261105\\reconstruction.json": "bb51c3b2b5669d695645b74c8f0a621c3b007c555c4c7ec80bf8a9ed216882ed",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-followup-20261105\\guard-source-freeze.json": "b9bc78f32f31119801e44945a2629b6921915c252f595deef6888472e893fad2",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-followup-20261105\\guard-screen.json": "8fb0fa72cad6c3e3315d59045100716b84f5040e70b7f389aff1ce09d5a1782b",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-followup-20261105\\guard-decisions.jsonl.gz": "ec83e84e957fb4cd78f41217c4bcdd265fd5faf4796b1bc35c85c0237e337e2d",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-followup-20261105\\guard-cells.json": "f69b379c762181650a56d1c2df4217e47227f1e7a6a0713565aa3f5096df8b43"
+  },
+  "original_source_SHA_matches": {
+    "scheduler-c64-20261105-infra2/arm-02/requests.csv": true,
+    "scheduler-c64-20261105-infra2/arm-02/switch-decisions.jsonl.gz": true,
+    "scheduler-c64-20261105-infra2/arm-02/switch-boundaries.jsonl.gz": true,
+    "scheduler-c64-20261105-infra2/arm-02/switch-summary.json": true,
+    "sc64i2/a02/batches/c064-gateway/native/gateway.stdout.log.gz": true,
+    "sc64i2/a02/batches/c064-gateway/native/gateway-config-redacted.json": true,
+    "scheduler-c64-20261105-infra2/arm-03/requests.csv": true,
+    "scheduler-c64-20261105-infra2/arm-03/switch-decisions.jsonl.gz": true,
+    "scheduler-c64-20261105-infra2/arm-03/switch-boundaries.jsonl.gz": true,
+    "scheduler-c64-20261105-infra2/arm-03/switch-summary.json": true,
+    "sc64i2/a03/batches/c064-gateway/native/gateway.stdout.log.gz": true,
+    "sc64i2/a03/batches/c064-gateway/native/gateway-config-redacted.json": true
+  },
+  "recomputed_checks": {
+    "fit_cells_recomputed": 39,
+    "node_cell_P95_recomputed": 8,
+    "decisions_independently_recomputed": 2088
+  },
+  "arms": [
+    {
+      "arm": 2,
+      "native": 1615,
+      "fit_completed": 244,
+      "calibration": 193,
+      "counts": {
+        "evaluation": 1050,
+        "fully_supported": 1049,
+        "redirects": 384
+      },
+      "directions": {
+        "mock-b -> mock-a": 384
+      },
+      "full_frozen_original_concentration": {
+        "longest": 34,
+        "switches": 769
+      },
+      "full_frozen_modified_concentration": {
+        "longest": 685,
+        "switches": 269
+      },
+      "signal_gate_pass": true
+    },
+    {
+      "arm": 3,
+      "native": 1597,
+      "fit_completed": 238,
+      "calibration": 193,
+      "counts": {
+        "evaluation": 1038,
+        "fully_supported": 1037,
+        "redirects": 380
+      },
+      "directions": {
+        "mock-b -> mock-a": 380
+      },
+      "full_frozen_original_concentration": {
+        "longest": 31,
+        "switches": 734
+      },
+      "full_frozen_modified_concentration": {
+        "longest": 750,
+        "switches": 256
+      },
+      "signal_gate_pass": true
+    }
+  ],
+  "code_findings": {
+    "cell": "per node x visible prompt/expected output band x projected effective total inflight band; no active-decode substitute",
+    "time_split": "10s completed fit,10..20s decision+completion-before20 per-cell calibration,post20 diagnostic only. Frozen first10 fit never updated by calibration/diagnostic outcomes. Clock uncertainty crossing excluded/retained UNKNOWN. No future outcome features.",
+    "P95": "independent nearest-rank P95 absolute residual per node/identical cell; no peer error borrowing; all samples age checked",
+    "guard": "strict positive error-subtracted D saving, conservative nonnegative T loss,loss<=22.2*saving,at most one redirect; missing preserves actual S1 choice",
+    "actual_choice": "actual selected backend independently matched original requests.csv. Does not reexecute missing RNG/reservation state or replace original choice with argmin",
+    "concentration": "independently confirmed original full longest34/31 and frozen-state altered685/750; describes timestamp-ordered original states, not a dynamically feasible counterfactual",
+    "unknown": "per-step exposure/causal R irrelevant to this independent decision-state association model, not resurrected or guessed"
+  },
+  "limitations": [
+    "All data already viewed; diagnostic split is not independent acceptance evidence.",
+    "P95 residual sums are empirical margins, not guaranteed joint confidence bounds.",
+    "Changed choices do not update later inflight/history/RNG/reservations; long altered runs show concentration risk but cannot predict actual resulting queue or TPOT.",
+    "Online original S1 pick,selection/reservation,guard fallback,real cancellation/retry/release not implemented or validated by this screen.",
+    "Native TTFT/TPOT/resource/error metrics UNKNOWN; no performance pass."
+  ],
+  "disposition": {
+    "cross_arm_signal_gate_pass": true,
+    "candidate": "S1-DG22",
+    "old_S2": "CLOSED separately; unchanged",
+    "baseline": "B24",
+    "next_authorized_stage": "online integration and lifecycle tests under root owner; native admission requires explicit root check and frozen source/config/resources/budget",
+    "new_load_issued_by_reviewer": 0,
+    "performance_pass": false
+  },
+  "validation": {
+    "command": "python test-guard-screen.py",
+    "exit_code": 0,
+    "tests_passed": 10,
+    "independent_recount": "39 fit cells,8 per-node/cell calibration quantiles,2088 decisions,all source SHA and original selected-backend matches"
+  }
+}

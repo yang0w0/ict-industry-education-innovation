@@ -1,0 +1,43 @@
+--- perf_day_sources.py-current
++++ perf_day_sources.py-previous
+@@ -1337,10 +1337,9 @@
+     receipt = stack_receipt or {}
+     def check():
+         require(time.monotonic() < deadline, "source audit time bound exceeded")
+-    def records(path, compressed, raw_proof=None):
++    def records(path, compressed):
+         nonlocal consumed
+         opener = gzip.open if compressed else open
+-        digest, decoded_bytes = hashlib.sha256(), 0
+         with opener(path, "rb") as source:
+             while True:
+                 check()
+@@ -1348,27 +1347,15 @@
+                 if not line:
+                     break
+                 consumed += len(line)
+-                if raw_proof is not None:
+-                    digest.update(line); decoded_bytes += len(line)
+                 require(len(line) <= (bounds.max_body_bytes + 65536) * 2
+                         and consumed <= bounds.max_artifact_bytes, "audit raw bytes/record exceeds frozen bound")
+                 if not line.strip():
+                     continue
+                 yield line
+-        if raw_proof is not None:
+-            require(decoded_bytes == raw_proof["raw_bytes"] and digest.hexdigest() == raw_proof["raw_sha256"],
+-                    "Gateway gzip decoded original bytes/hash differ")
+     for label, path in receipt.get("gateway_access_logs", {}).items():
+         if label != "gateway-business":
+             continue
+-        compressed, raw_proof = str(path).endswith(".log.gz"), None
+-        if compressed:
+-            log_receipt = receipt.get("gateway_log_gzip") or {}
+-            matches = [row for row in log_receipt.get("files", []) if row.get("label") == label and row.get("gzip_path") == str(path)]
+-            require(plan.get("gzip_closed_gateway_logs") is True and log_receipt.get("state") == "complete"
+-                    and len(matches) == 1 and matches[0].get("raw_removed") is True, "Gateway gzip representation receipt missing")
+-            raw_proof = matches[0]
+-        for line in records(path, compressed, raw_proof):
++        for line in records(path, False):
+             if not line.lstrip().startswith(b"{"):
+                 continue
+             try:

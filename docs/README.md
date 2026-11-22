@@ -1,5 +1,7 @@
 # Documentation Map
 
+网关相关报告、手册与实验记录见 [RouteCache 网关资料归档](archive/routecache-materials-20261122/README.md)。
+
 | 目录 | 内容 | 提交规则 |
 | --- | --- | --- |
 | `INTERFACES.md` | **模块边界与接口文档总纲**（改任何模块前先读它） | 与模块接口文档同步更新 |

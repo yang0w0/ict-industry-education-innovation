@@ -1,0 +1,28 @@
+--- perf_day_stack.py-current
++++ perf_day_stack.py-previous
+@@ -301,23 +301,14 @@
+             self.resource_floor(name)
+             return callback()
+         started = time.monotonic_ns()
+-        observed_create = name == "create_empty_collection" and self.plan.get("qdrant_wal_open_tmp_rescan", False) is True
+-        armed = complete = False
+-        try:
+-            if observed_create:
+-                self.diag.begin_wal_open_tmp_create_scope()
+-                armed = True
+-            result = self.diag.action(name, estimates[estimate_key], checked, full=observed_create)
+-            complete = True
++        try:
++            result = self.diag.action(name, estimates[estimate_key], checked, full=False)
+             self.actions.append(dict(stage=name, start_monotonic_ns=started, end_monotonic_ns=time.monotonic_ns(), ready=True, state="complete"))
+             return result
+         except Exception as exc:
+             self.actions.append(dict(stage=name, start_monotonic_ns=started, end_monotonic_ns=time.monotonic_ns(), ready=False, state="failed", error=str(exc)))
+             self.diag.fail("native_stack_action_failed", dict(stage=name, type=type(exc).__name__, error=str(exc)))
+             raise
+-        finally:
+-            if armed:
+-                self.diag.end_wal_open_tmp_create_scope(complete)
+
+     def start_dependencies(self):
+         require(self.prepared is not None and not self.group._procs, "dependencies already started/unprepared")

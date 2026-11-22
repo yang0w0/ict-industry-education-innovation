@@ -1,0 +1,9 @@
+# P1: reranker batch-thread qualification
+
+This performance route is separate from the inactive Stage1 safety fix. Frozen receipts/logs use the same CPU reranker with four threads, four slots, total context1024 and actual per-slot context256. Recorded business-window process-group CPU averages are3.28/3.37/3.26 logical cores for staged/serial/diagnostic arms. These counters and task wall intervals include waiting/overhead; neither establishes pure evaluation CPU or scaling.
+
+Proposed single change: append `--threads-batch 8` to the frozen reranker argv, keeping `-t4 -np4 -c1024 -ngl0`, model/binary/input/order/quality gates and every other service unchanged. The [official server parameter reference](https://raw.githubusercontent.com/ggml-org/llama.cpp/master/tools/server/README.md) describes batch threads and the inherited default. It is current upstream documentation; support/effective values and score schema for the pinned binary remain qualification requirements, not verified facts.
+
+performance-proposal.json is concrete but UNFROZEN/NOT_RUN. Verify identical complete model inputs, per-slot context, finite complete raw score vectors and original decisions before any performance test. The initial score check is exact; a difference cannot be accepted using an invented tolerance. The companion offline checker only validates supplied replay results; it makes no HTTP calls and has not received real qualification data. Semantic factual GT remains UNKNOWN even if computational scores match.
+
+Do not combine idle-polling, parallel-slot, M8 concurrency, context, query simplification or candidate reduction changes into this probe. Report all executed-query/skip/busy/background denominators. Final P99>=30% and P50 goals still require the controller's qualified contemporary paired runs.

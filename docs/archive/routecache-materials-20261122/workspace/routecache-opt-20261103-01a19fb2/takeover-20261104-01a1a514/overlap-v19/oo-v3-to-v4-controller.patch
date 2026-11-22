@@ -1,0 +1,113 @@
+--- overlap_oo_controller_v3.py
++++ overlap_oo_controller_v4.py
+@@ -20,14 +20,14 @@
+ import overlap_cost_gate_v2 as cost
+ import overlap_oo_verifier_v2 as gate
+
+-ROOT=BASE/'t-01a1a514/o3'
+-PLAN=HERE/'oo-plan-v19-r2-v3.json'
+-SCOPE='nonscore_c064_native60_semantic_overlap_OO_v19_r2_v3'
++ROOT=BASE/'t-01a1a514/o4'
++PLAN=HERE/'oo-plan-v19-r2-v4.json'
++SCOPE='nonscore_c064_native60_semantic_overlap_OO_v19_r2_v4'
+ HEADROOM=12*1024**3
+-OWN=('overlap_oo_controller_v3.py','overlap_oo_verifier_v2.py','overlap_cost_gate_v2.py','test_overlap_oo_v3.py','oo-independent-regression-fixtures.py','oo-freshness-execution-fixture.py')
+-AUX=(HERE.parent/'wrapper_verifier.py',HERE.parent/'veto_scalar_gate.py',HERE/'OO-COST-RED-v1.json',HERE/'OO-INDEPENDENT-ADVERSARIAL-001.json',HERE/'OO-V2-DEPLOYMENT-DIAGNOSIS-v3.json',HERE/'oo-freshness-v2-001.json',HERE/'oo-freshness-v3-freeze-001.json',HERE/'oo-v3-offline-fixtures-002.log',HERE/'oo-v3-independent-regression-green-001.log')
++OWN=('overlap_oo_controller_v4.py','overlap_oo_verifier_v2.py','overlap_cost_gate_v2.py','test_overlap_oo_v3.py','oo-independent-regression-fixtures.py','oo-freshness-execution-fixture.py','oo-freshness-execution-fixture-v4.py')
++AUX=(HERE.parent/'wrapper_verifier.py',HERE.parent/'veto_scalar_gate.py',HERE/'OO-COST-RED-v1.json',HERE/'OO-INDEPENDENT-ADVERSARIAL-001.json',HERE/'OO-V2-DEPLOYMENT-DIAGNOSIS-v3.json',HERE/'oo-freshness-v2-001.json',HERE/'oo-freshness-v4-freeze-001.json',HERE/'oo-v3-offline-fixtures-002.log',HERE/'oo-v3-independent-regression-green-001.log')
+ CONTRACT=HERE/'frozen-mock-cost-contract-v1.json'
+-INHERITED=38012
++INHERITED=38262
+ QUIET={'seconds':10,'poll_seconds':.1,'arm_outer_seconds':240}
+
+
+@@ -35,7 +35,7 @@
+
+
+ def short_root_binding():
+-    expected=BASE/'t-01a1a514/o3'
++    expected=BASE/'t-01a1a514/o4'
+     if ROOT!=expected:raise ValueError('Only explicitly owned short chat namespace')
+     ROOT.resolve().relative_to(BASE.resolve(strict=True))
+     for p in (ROOT.parent,ROOT):
+@@ -52,15 +52,25 @@
+     return {'path':str(path),'sha256':parent.sha(path),'retained_activated_failure_charge_seconds':250,'refunded_seconds':0}
+
+
++def failed_v3_binding():
++    old=BASE/'t-01a1a514/o3';batch=old/'batches/c064-control'
++    receipt=HERE/'OO-V3-NATIVE-HEADROOM-FAILURE-INDEPENDENT.json';value=parent.read(receipt)
++    if value['budget']['charged_total_after_failure_seconds']!=38262 or value['complete_native_windows']!=0 or value['startup_and_initialization']['four_prime_requests_actually_occurred'] is not True:raise RuntimeError('Original v3 failure boundary drift')
++    paths=[HERE/'overlap_oo_controller_v3.py',HERE/'oo-plan-v19-r2-v3.json',old/'protocol-c064-overlap-oo-v19-r2-v3.json',old/'checkpoint-c064-overlap-oo-v19-r2-v3.json',receipt]
++    paths += [batch/name for name in ('native-start-headroom.json','window.json','aiperf.stdout.log','aiperf.stderr.log','resources.jsonl')]
++    paths += [batch/'native/prime'/name for name in ('result.json','profile-convergence.json',*(f'source-{i:02d}.json' for i in range(1,5)),*(f'source-{i:02d}-response.sse.gz' for i in range(1,5)))]
++    return {'evidence_sha256':{relative(p):parent.sha(p) for p in paths},'retained_activated_failure_charge_seconds':250,'refunded_seconds':0,'native_windows':0,'actual_prime_requests':4,'semantic_drained':'unverified','complete_backend_cost_claimed':False}
++
++
+ def adapted_source():
+     source=sealed.adapted_source()
+     changes={"ROOT=BASE/'matrix-w8-001'":"ROOT=BASE/"+repr(relative(ROOT)),
+         "PLAN=BASE/'matrix-timed-v5-plan.json'":"PLAN=BASE/"+repr(relative(PLAN)),
+         "ROLES=('direct','gateway')":"ROLES=('control','treatment')",
+-        "return f'c{c:03d}-workers8-v5'":"return f'c{c:03d}-overlap-oo-v19-r2-v3'",
+-        'HOLD,CHARGE,INHERITED=14640,250,36262':'HOLD,CHARGE,INHERITED=14640,250,38012',
++        "return f'c{c:03d}-workers8-v5'":"return f'c{c:03d}-overlap-oo-v19-r2-v4'",
++        'HOLD,CHARGE,INHERITED=14640,250,36262':'HOLD,CHARGE,INHERITED=14640,250,38262',
+         'from matrix_timed_verify_v5 import verify':'from overlap_oo_verifier_v2 import verify',
+-        'matrix_native_timed_tier_v5':'semantic_overlap_native_OO_v19_r2_v3',
++        'matrix_native_timed_tier_v5':'semantic_overlap_native_OO_v19_r2_v4',
+         "base_name='nc' if role=='direct' else 'nt'":"base_name='nc' if role=='control' else 'nt'",
+         "'score_eligible':False,'formal_acceptance':False,'candidate':identity":"'score_eligible':False,'formal_acceptance':False,'performance_valid':False,'formal_pairs_added':0,'candidate':identity",
+         "if role=='gateway':save(batch/'configuration-verification.json',g.acquire.verify_actual_config(batch,'control-2ms'))":"save(batch/'configuration-verification.json',_VERIFY_CONFIG(g.acquire,batch,role))"}
+@@ -89,7 +99,7 @@
+
+ def verify_plan():
+     old=sealed.verify_plan();plan=parent.read(PLAN)
+-    expected={'schema':'semantic_overlap_OO_plan_v19_r2_v3','scope':SCOPE,'root':str(ROOT),'tier':c.tier(64),
++    expected={'schema':'semantic_overlap_OO_plan_v19_r2_v4','scope':SCOPE,'root':str(ROOT),'tier':c.tier(64),
+         'roles':['control','treatment'],'new_native_arms':['control','treatment'],'expected_windows':2,
+         'overlap_upstream_by_role':{'control':False,'treatment':True},'arm_prediction_bytes':450*1024**2,
+         'pair_prediction_bytes':900*1024**2,'arm_charge_seconds':250,'pair_charge_seconds':500,
+@@ -98,7 +108,7 @@
+         'formal_pairs_added':0,'performance_valid':False,'fair_D_O':False,
+         'parent_plan_sha256':parent.sha(sealed.PLAN),'value_gates':gate.VALUE_GATES,'quiescence':QUIET,
+         'Mock_cost_contract':contract_binding(),'adapted_prime_metadata_sha256':hashlib.sha256(prime_source().encode()).hexdigest(),
+-        'short_namespace':short_root_binding(),'retained_v2_failure':failed_v2_binding()}
++        'short_namespace':short_root_binding(),'retained_v2_failure':failed_v2_binding(),'retained_v3_failure':failed_v3_binding()}
+     if any(plan.get(k)!=v for k,v in expected.items()):raise RuntimeError('O/O frozen scope/resource identity drift')
+     for name in ('native_source_sha256','common_source_plan','real_functional_probe'):
+         if plan.get(name)!=old[name]:raise RuntimeError('Original capture qualification changed')
+@@ -242,13 +252,13 @@
+
+ def prepare():
+     old=sealed.verify_plan()
+-    short_root_binding();failed_v2_binding()
++    short_root_binding();failed_v2_binding();failed_v3_binding()
+     if ROOT.exists() or PLAN.exists():raise FileExistsError('Never overwrite/retry frozen O/O namespace')
+     ledger=parent.sha(BASE/'load-ledger.jsonl');candidate=parent.read(HERE/'candidate-v19.json')
+     b={'candidate_sha256':parent.sha(HERE/'candidate-v19.json'),'binary_sha256':candidate['binary']['sha256'],
+        'build_receipt_sha256':parent.sha(HERE/'build-receipt-v19.json'),'independent_review_sha256':parent.sha(HERE/'independent-review-v19.json')}
+     g=configure_graph(_graph(),b)
+-    if g.bench.charged()!=INHERITED:raise RuntimeError('Expected inherited38012 before prospective freeze')
++    if g.bench.charged()!=INHERITED:raise RuntimeError('Expected inherited38262 before prospective freeze')
+     g.acquire.verify_identity(HERE,HERE)
+     if not g.acquire.build_temp_state(HERE)['empty_or_cleaned']:raise RuntimeError('Canonical build staging not empty')
+     for path in [*(HERE/n for n in OWN),*AUX,CONTRACT]:
+@@ -258,7 +268,7 @@
+         source=sealed.ROOT/'data/c064'/name;target=data/name
+         with target.open('xb') as f:f.write(source.read_bytes())
+         if parent.sha(source)!=parent.sha(target):raise RuntimeError('Frozen finite input copy changed')
+-    plan={'schema':'semantic_overlap_OO_plan_v19_r2_v3','state':'prospective_source_frozen_no_execution_admission',
++    plan={'schema':'semantic_overlap_OO_plan_v19_r2_v4','state':'prospective_source_frozen_no_execution_admission',
+         'scope':SCOPE,'root':str(ROOT),'tier':c.tier(64),'roles':['control','treatment'],
+         'new_native_arms':['control','treatment'],'expected_windows':2,'overlap_upstream_by_role':{'control':False,'treatment':True},
+         'parent_plan_sha256':parent.sha(sealed.PLAN),'candidate_binding':b,
+@@ -271,7 +281,7 @@
+         'arm_prediction_bytes':450*1024**2,'pair_prediction_bytes':900*1024**2,'arm_charge_seconds':250,'pair_charge_seconds':500,
+         'outer_seconds':240,'protected_hold_seconds':14640,'backend_capacity':1024,'inherited_charge_floor_seconds':INHERITED,
+         'native_start_headroom_bytes':HEADROOM,'value_gates':gate.VALUE_GATES,'quiescence':QUIET,'Mock_cost_contract':contract_binding(),
+-        'short_namespace':short_root_binding(),'retained_v2_failure':failed_v2_binding(),
++        'short_namespace':short_root_binding(),'retained_v2_failure':failed_v2_binding(),'retained_v3_failure':failed_v3_binding(),
+         'formal_pairs_added':0,'performance_valid':False,'fair_D_O':False,'prepare_runs_load_or_live_admission':False,
+         'cost_scope':'Separate all-backend attempt/unit accounting, not old delivery-selected diagnostic count. Unknown Do-only work stays null and fails count completeness; exact remote lifetime remains independently unknown.',
+         'limits':'Original per-arm/global/RAM/disk/live/source/cleanup gates unchanged. No archival refund or new candidate slot. Pair must obtain fresh full900MiB admission.'}

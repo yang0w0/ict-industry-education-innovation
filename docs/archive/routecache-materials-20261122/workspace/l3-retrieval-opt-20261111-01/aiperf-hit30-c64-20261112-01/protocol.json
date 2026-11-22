@@ -1,0 +1,133 @@
+{
+  "frozen_utc": "2026-11-12T11:21:50.339464+00:00",
+  "runner_sha256": "0d315352d19977609816388176d5fbb42501b75f6cd531cb44b0a76fb1520e12",
+  "mock_judge_sha256": "e0178aa7f05f1269545c1fdb4bf5a67c74ed3f9f54b8385ec880e9f728309a14",
+  "binary_sha256": "5e3d6b2ece6a858450ac32b9f1d08276d9a572f685605f4a0dc5dd399187426e",
+  "source_inventory_sha256": "69237a27de884e85f47907d45ece33aad5e68643f1305f1fa467bf4f03716bd7",
+  "concurrency": 64,
+  "dispatch_seconds": 60,
+  "grace_seconds": 120,
+  "order": [
+    "candidate_enforce"
+  ],
+  "all_gateway_cores": "legacy",
+  "acceptance": {
+    "minimum_positive_correct_l3_hit_rate": 0.3,
+    "denominator": "all dispatched REPEAT requests, including errors and cancellations",
+    "require_zero_wrong_reuse": true,
+    "require_zero_main_http_errors": true
+  },
+  "comparison": "single frozen candidate; old baseline not rerun",
+  "four_mock_settings": [
+    {
+      "node_id": "mock-1",
+      "port": 29111,
+      "base_ms": 120,
+      "tpot_ms": 8,
+      "rng_seed": 20261111
+    },
+    {
+      "node_id": "mock-2",
+      "port": 29112,
+      "base_ms": 120,
+      "tpot_ms": 8,
+      "rng_seed": 20261112
+    },
+    {
+      "node_id": "mock-3",
+      "port": 29113,
+      "base_ms": 260,
+      "tpot_ms": 14,
+      "rng_seed": 20261113
+    },
+    {
+      "node_id": "mock-4",
+      "port": 29114,
+      "base_ms": 260,
+      "tpot_ms": 14,
+      "rng_seed": 20261114
+    }
+  ],
+  "frozen_manifests": {
+    "on": "9f7e9a772a5f56fccb12ef2f1db422b07a345aa271dc52106aedb82b80b18f20"
+  },
+  "dependency_commands": [
+    {
+      "role": "qdrant",
+      "command": [
+        "workspace/tools\\l3\\qdrant\\qdrant.exe",
+        "--config-path",
+        "workspace/l3-retrieval-opt-20261111-01\\dependencies\\qdrant.yaml",
+        "--disable-telemetry"
+      ]
+    },
+    {
+      "role": "embedding",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28181",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--embedding",
+        "-c",
+        "4096",
+        "-np",
+        "8",
+        "-tb",
+        "4"
+      ]
+    },
+    {
+      "role": "reranker",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28182",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--reranking",
+        "-c",
+        "2048",
+        "-np",
+        "4",
+        "-tb",
+        "4"
+      ]
+    },
+    {
+      "role": "judge",
+      "command": [
+        "local-input/python.exe",
+        "-u",
+        "workspace/l3-retrieval-opt-20261111-01\\aiperf-hit30-c64-20261112-01\\mock_judge.py",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "29115",
+        "--output",
+        "workspace/l3-retrieval-opt-20261111-01\\aiperf-hit30-c64-20261112-01\\judge"
+      ]
+    }
+  ],
+  "judge_mode": "received-order cyclic E/D/U with 20/35/50ms delay; no semantic/GT decision",
+  "limits": [
+    "single sequential run; different balanced-length prefixes; shared dependency warm-state",
+    "Mock judgments are scripted test opinions; actual HIT requires independent gates and is audited against frozen GT",
+    "legacy current arms are not direct repeats of previous staged measurements"
+  ]
+}

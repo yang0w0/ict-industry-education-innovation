@@ -1,0 +1,408 @@
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -79,6 +79,8 @@
+ 维护在同一个 WorkBudget 发起窗口内先尝试过期/容量删除，再用剩余窗口批量持久化热度；热度失败不得阻止后续周期尝试删除。WorkBudget 到期或 quiesce 后不再发起下一批；已准入的最后一批沿原 Qdrant HTTP/QueryBudget 完成，不因发起窗口结束而人为制造可能已提交的超时，整次 owned context 上限为 WorkBudget+QueryBudget，8 秒停止预算不变。真实 RPC 超时/错误仍记录失败。只有改变候选库集合的操作占用查询发布 gate，单纯热度写回不占用该 gate，写回快照按 revision 和 Reset 代复核，不能清除其间发生的新命中或替代组。`vector_search` 同时覆盖 Qdrant `/points/query` 和 `/points/search` 的实际 client 调用。
+
+ `SemanticInput.DeliveryContext context.Context` 表示整次 HTTP 请求生命周期，与查询预算 context 独立，不参与请求指纹、评分或序列化。受管理条目被选中后，结果 Entry 带私有的单次交付回执，交付期间不能被本地维护选中。M11 在完整缓存响应写入后调用 `Entry.CompleteSemanticDelivery(true)`，写失败、未选用或异常路径调用 false，HTTP context 结束会释放遗留回执。调用幂等，精确条目为空操作。缺少可结束的 DeliveryContext 时，受管理 HIT 保守回源，原因 delivery_context_unavailable。成功交付是服务端完整 Write 成功的观测，不声称证明远端客户端已处理。
++
++新增查询 memo 观测：`memo_positive_hits`/`memo_negative_hits` 拆分成功 probe 返回的正/负决策，其和为 `memo_hits`；probe 分母为 `memo_hits+memo_misses`，不包含精确层提前返回、诊断绕过、probe 前已取消或 mutation gate 提前返回；probe 后才取消的请求仍可能计入，最终交付另受取消/版本门约束。`memo_entries` 与 `memo_value_bytes` 是当前驻留条目数和答案正文总字节，分别受 capacity/max_bytes 限制；后者不是进程堆总量或容器/字符串/瞬时 clone 开销。计数与原 memo/RPC 一样跨 Reset 累计，驻留量 Reset 归零。CPU profile 增加固定标签 `routecache_semantic_lane=lookup/background`，覆盖 M8 查询/唯一后台 worker 及其继承 context 的子任务；标签只归属本进程 CPU 样本，外部 embedding/rerank/Qdrant 的 CPU 仍须分别采样，不能按 RPC 次数推定。
+
+ 查询 memo 使用完整输入 SHA-256 和实例库发布代，按条目数及答案正文总字节双重限额，TTL 不超过答案本身 TTL。发布/删除/Reset 使旧代失效；不能缓存取消、依赖故障、预算/并发跳过或 Unknown 复核结果。完整 trace 和标量 observer 请求绕过 memo，以保留实际依赖观测。库 mutation 与读决策发布串行协调，mutation 期间新查询保守回源并在 lifecycle 中计数；已开始的查询不会跨 mutation 发布旧决策。缓存复用仍经过精确层和当前模型版本终态复核。所有新特性关闭时保持既有 lookup 路径。
+
+@@ -1204,3 +1206,6 @@
+ 2026-10-11：真实向量检索并完成围栏/槽位验证后，若完整候选全部本地语义分数低于门限，或全部主张目标不一致，直接返回确定MISS，不执行重排、不伪造Score/Margin（均为0，诊断标注scores_measured=false）。shadow同样计为已评估候选，但不记录would_hit；拒绝归因提前到必要硬条件而非未测模型结果。任何可命中候选存在时原完整竞争集合与margin校验不变，单独不合格候选不被删除。单候选预测元数据目标不匹配只跳过可选投机；仍进行真实检索，不能据此判MISS，真实数据更新后可正常命中。保留总容量大于1时embedding与单候选重排并行；单名额时串行。
+
+ 2026-10-13：Qdrant独立检索池启用时，用独立 Transport 限制拨号中、活动及空闲连接合计为 `SearchConcurrency+1`；额外1条供既有单后台worker画像/完整快照读取。空闲池同步覆盖该上限，避免32/64检索池仍受16条空闲容量限制而持续关闭连接。克隆HTTP客户端/Transport，不改共享embedding/reranker池；等待受既有调用预算限制，检索工作准入、真实评分、TTL和围栏不变。共享池模式保持原行为。已补齐真实HTTP并发上限和排队取消回归。
++
++
++2026-11-13 memo 专线变更：增加正/负 memo 命中、驻留条目/正文字节观测与固定的 M8 CPU lane 标签；不改变 memo 开关默认值、评分、安全门或独占 collection 前提。
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -1083,7 +1083,7 @@
+ 	return true
+ }
+
+-func (s *semanticCache) run(ctx context.Context) {
++func (s *semanticCache) runWorker(ctx context.Context) {
+ 	if s == nil {
+ 		return
+ 	}
+--- a/internal/cache/semantic_lifecycle.go
++++ b/internal/cache/semantic_lifecycle.go
+@@ -44,6 +44,10 @@
+ 	MemoHits          int64 `json:"memo_hits"`
+ 	MemoMisses        int64 `json:"memo_misses"`
+ 	MemoInvalidations int64 `json:"memo_invalidations"`
++	MemoPositiveHits  int64 `json:"memo_positive_hits"`
++	MemoNegativeHits  int64 `json:"memo_negative_hits"`
++	MemoEntries       int   `json:"memo_entries"`
++	MemoValueBytes    int64 `json:"memo_value_bytes"`
+ }
+
+ type semanticLifecycle struct {
+@@ -277,6 +281,8 @@
+ 	if memo != nil {
+ 		memo.mu.Lock()
+ 		stats.MemoHits, stats.MemoMisses, stats.MemoInvalidations = memo.hits, memo.misses, memo.invalidations
++		stats.MemoPositiveHits, stats.MemoNegativeHits = memo.positiveHits, memo.negativeHits
++		stats.MemoEntries, stats.MemoValueBytes = len(memo.entries), memo.bytes
+ 		memo.mu.Unlock()
+ 	}
+ 	return &stats
+@@ -311,7 +317,7 @@
+ 	_ = l.initialize(ctx, s.opts.MaxEntries)
+ }
+
+-func (s *semanticCache) lookupWithLifecycle(ctx context.Context, in SemanticInput) SemanticLookupResult {
++func (s *semanticCache) lookupLifecycleDecision(ctx context.Context, in SemanticInput) SemanticLookupResult {
+ 	ctx = s.rpcContext(ctx, false)
+ 	l := s.lifecycle
+ 	if l == nil {
+--- a/internal/cache/semantic_query_memo.go
++++ b/internal/cache/semantic_query_memo.go
+@@ -33,6 +33,7 @@
+ 	entries                     map[[sha256.Size]byte]*list.Element
+ 	order                       list.List
+ 	hits, misses, invalidations int64
++	positiveHits, negativeHits  int64
+ }
+
+ func (o SemanticQueryMemoOptions) validate() error {
+@@ -82,6 +83,11 @@
+ 		if entry.generation == m.generation && entry.expires.After(now) && (!entry.result.Hit || (entry.result.Entry != nil && entry.result.Entry.ExpiresAt.After(now))) {
+ 			m.order.MoveToFront(element)
+ 			m.hits++
++			if entry.result.Hit {
++				m.positiveHits++
++			} else {
++				m.negativeHits++
++			}
+ 			return cloneSemanticDecision(entry.result), true
+ 		}
+ 		delete(m.entries, key)
+--- a/internal/cache/semantic_query_memo_contract_test.go
++++ b/internal/cache/semantic_query_memo_contract_test.go
+@@ -0,0 +1,293 @@
++package cache
++
++import (
++	"context"
++	"crypto/sha256"
++	"errors"
++	"fmt"
++	"reflect"
++	"sync"
++	"testing"
++	"time"
++)
++
++// The real HTTP embedding/rerank/Qdrant clients are used. This is an engineering
++// fixture, not a performance or real-model correctness workload.
++func queryMemoHTTPFixture(t *testing.T, enabled, seeded bool) (*Orchestrator, SemanticInput) {
++	t.Helper()
++	svc := semanticTestService(t)
++	t.Cleanup(svc.Close)
++	o := newStage1TestCache(t, &stage1CountingService{Server: svc}, nil, func(opts *SemanticOptions) {
++		off := false
++		opts.Stage1.Enabled = &off
++		opts.QueryMemo = SemanticQueryMemoOptions{Enabled: enabled, Capacity: 16, MaxBytes: 4096, HitTTL: time.Minute, MissTTL: time.Minute}
++		opts.Eviction.Owner, opts.Eviction.ExclusiveCollection = "memo-test", true
++	})
++	s := o.semantic
++	s.store = newQdrantSemanticStore(s.opts.VectorStore, s.opts.QueryBudget)
++	in := stage1TestInput("tenant-a", "退款金额上限是 100 元吗？")
++	if seeded {
++		e := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens)
++		e.ID, e.Vector, e.Value, e.ContentType = semanticID(e), []float64{1, 0, 0}, []byte("answer-100"), "application/json"
++		e.StoredAt, e.ExpiresAt = time.Now(), time.Now().Add(time.Hour)
++		if err := s.store.Put(s.rpcContext(context.Background(), true), e); err != nil {
++			t.Fatal(err)
++		}
++	}
++	return o, in
++}
++
++func TestSemanticQueryMemoPublicPathRPC(t *testing.T) {
++	for _, seeded := range []bool{false, true} {
++		for _, enabled := range []bool{false, true} {
++			t.Run(fmt.Sprintf("hit_%t_memo_%t", seeded, enabled), func(t *testing.T) {
++				o, in := queryMemoHTTPFixture(t, enabled, seeded)
++				for i := 0; i < 4; i++ {
++					r := o.LookupSemantic(context.Background(), in)
++					if r.Hit != seeded || r.Failed || r.TimedOut || (seeded && string(r.Entry.Value) != "answer-100") {
++						t.Fatalf("lookup %d: %+v", i, r)
++					}
++				}
++				stats := o.Stats().Semantic
++				wantSearch := int64(4)
++				if enabled {
++					wantSearch = 1
++					m := stats.Lifecycle
++					if m.MemoHits != 3 || m.MemoMisses != 1 || m.MemoEntries != 1 || m.MemoHits != m.MemoPositiveHits+m.MemoNegativeHits {
++						t.Fatalf("memo denominator mismatch: %+v", m)
++					}
++					if seeded && (m.MemoPositiveHits != 3 || m.MemoValueBytes != int64(len("answer-100"))) {
++						t.Fatalf("positive accounting: %+v", m)
++					}
++					if !seeded && (m.MemoNegativeHits != 3 || m.MemoValueBytes != 0) {
++						t.Fatalf("negative accounting: %+v", m)
++					}
++				}
++				if stats.RPC.Lookup.VectorSearch != wantSearch || stats.RPC.Background.VectorSearch != 0 || stats.RPC.Background.VectorPut != boolInt64(seeded) {
++					t.Fatalf("actual HTTP lanes: %+v", stats.RPC)
++				}
++			})
++		}
++	}
++}
++
++func boolInt64(v bool) int64 {
++	if v {
++		return 1
++	}
++	return 0
++}
++
++func TestSemanticQueryMemoPublicFencesAndBypass(t *testing.T) {
++	o, in := queryMemoHTTPFixture(t, true, true)
++	if r := o.LookupSemantic(context.Background(), in); !r.Hit {
++		t.Fatalf("seed: %+v", r)
++	}
++	before := o.Stats().Semantic.RPC.Lookup.VectorSearch
++	for _, mode := range []string{"trace", "observer"} {
++		q := in
++		if mode == "trace" {
++			q.Diagnostic = &SemanticTrace{}
++		} else {
++			q.Observer = &SemanticObserver{}
++		}
++		if r := o.LookupSemantic(context.Background(), q); !r.Hit {
++			t.Fatalf("%s: %+v", mode, r)
++		}
++	}
++	if after := o.Stats().Semantic; after.Lifecycle.MemoHits != 0 || after.RPC.Lookup.VectorSearch != before+2 {
++		t.Fatalf("diagnostics reused memo: %+v", after)
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	cancel()
++	if r := o.LookupSemantic(ctx, in); r.Hit {
++		t.Fatal("canceled request reused")
++	}
++	o.ActivateModelVersion(in.Model, "r2")
++	if r := o.LookupSemantic(context.Background(), in); r.Hit || r.Stage1 != "version_fence" {
++		t.Fatalf("retired revision: %+v", r)
++	}
++	q := in
++	q.ModelRevision = "r2"
++	if r := o.LookupSemantic(context.Background(), q); r.Hit {
++		t.Fatal("new revision reused old answer")
++	}
++	o.ActivateModelVersion(in.Model, "r1")
++	if r := o.LookupSemantic(context.Background(), in); !r.Hit {
++		t.Fatal("rollback to current revision lost valid answer")
++	}
++	beforeRPC := o.Stats().Semantic.RPC
++	o.Reset()
++	if r := o.LookupSemantic(context.Background(), in); r.Hit {
++		t.Fatal("Reset resurrected memo answer")
++	}
++	if after := o.Stats().Semantic; after.Lifecycle.MemoPositiveHits != 1 || after.RPC.Lookup.VectorSearch <= beforeRPC.Lookup.VectorSearch {
++		t.Fatalf("Reset changed cumulative memo/RPC contract: %+v", after)
++	}
++}
++
++func TestSemanticQueryMemoPublicationRevealsMiss(t *testing.T) {
++	o, in := queryMemoHTTPFixture(t, true, false)
++	if r := o.LookupSemantic(context.Background(), in); r.Hit {
++		t.Fatal("empty store hit")
++	}
++	s := o.semantic
++	s.profile(s.rpcContext(context.Background(), true), semanticTask{in: in, value: []byte("published-answer"), contentType: "application/json"})
++	if r := o.LookupSemantic(context.Background(), in); !r.Hit || string(r.Entry.Value) != "published-answer" {
++		t.Fatalf("publication retained negative memo: %+v", r)
++	}
++	if n := o.Stats().Semantic.Lifecycle.MemoInvalidations; n < 2 {
++		t.Fatalf("publication invalidations=%d", n)
++	}
++}
++
++func TestSemanticQueryMemoCompleteFingerprint(t *testing.T) {
++	in := stage1TestInput("tenant-a", "original question")
++	key, ok := semanticWritebackFingerprint(in)
++	if !ok {
++		t.Fatal("invalid fixture")
++	}
++	changes := map[string]func(*SemanticInput){
++		"tenant":   func(q *SemanticInput) { q.TenantID = "other" },
++		"model":    func(q *SemanticInput) { q.Model = "other" },
++		"revision": func(q *SemanticInput) { q.ModelRevision = "r2" },
++		"history_role_question": func(q *SemanticInput) {
++			q.NormalizedMessages = []byte(`[{"role":"assistant","content":"original question"}]`)
++		},
++		"extra": func(q *SemanticInput) { q.Extra = map[string]string{"context_window": "256"} },
++	}
++	// Every current GenerationParams field must affect the memo identity.
++	params := reflect.TypeOf(in.Parameters)
++	for i := 0; i < params.NumField(); i++ {
++		field := i
++		changes[params.Field(i).Name] = func(q *SemanticInput) {
++			v := reflect.ValueOf(&q.Parameters).Elem().Field(field)
++			if v.Kind() == reflect.Pointer {
++				v.Set(reflect.New(v.Type().Elem()))
++			} else {
++				v.Set(reflect.MakeSlice(v.Type(), 1, 1))
++			}
++		}
++	}
++	for name, mutate := range changes {
++		t.Run(name, func(t *testing.T) {
++			q := in
++			mutate(&q)
++			got, valid := semanticWritebackFingerprint(q)
++			if !valid || got == key {
++				t.Fatal("dimension omitted from memo key")
++			}
++		})
++	}
++	a, b := in, in
++	a.Extra, b.Extra = map[string]string{"b": "2", "a": "1"}, map[string]string{"a": "1", "b": "2"}
++	ka, _ := semanticWritebackFingerprint(a)
++	kb, _ := semanticWritebackFingerprint(b)
++	if ka != kb {
++		t.Fatal("map insertion order changed identity")
++	}
++}
++
++func TestSemanticQueryMemoConcurrentClearAndBounds(t *testing.T) {
++	var m semanticQueryMemo
++	opts := SemanticQueryMemoOptions{Enabled: true, Capacity: 8, MaxBytes: 64, HitTTL: time.Second, MissTTL: time.Second}
++	ctx := context.Background()
++	now := time.Now()
++	var wg sync.WaitGroup
++	for g := 0; g < 12; g++ {
++		wg.Add(1)
++		go func(g int) {
++			defer wg.Done()
++			for n := 0; n < 100; n++ {
++				if g == 0 {
++					m.clear()
++					continue
++				}
++				key := sha256.Sum256([]byte(fmt.Sprintf("%d/%d", g, n%16)))
++				r := SemanticLookupResult{Hit: true, Layer: "L3", Entry: &Entry{Value: []byte("12345678"), ExpiresAt: now.Add(time.Second)}}
++				m.put(ctx, key, m.epoch(), now, r, opts)
++				m.get(ctx, key, now)
++				m.mu.Lock()
++				bounded := len(m.entries) <= opts.Capacity && m.bytes <= opts.MaxBytes
++				m.mu.Unlock()
++				if !bounded {
++					t.Error("concurrent capacity exceeded")
++					return
++				}
++			}
++		}(g)
++	}
++	wg.Wait()
++	m.clear()
++	if m.bytes != 0 || len(m.entries) != 0 || m.order.Len() != 0 {
++		t.Fatal("clear retained entries")
++	}
++}
++
++func TestSemanticQueryMemoExactTTLBoundaryAndDeliveryClone(t *testing.T) {
++	var m semanticQueryMemo
++	opts := SemanticQueryMemoOptions{Enabled: true, Capacity: 2, MaxBytes: 1024, HitTTL: time.Second, MissTTL: time.Second}
++	now := time.Now()
++	key := sha256.Sum256([]byte("key"))
++	ctx := context.Background()
++	r := SemanticLookupResult{Hit: true, Layer: "L3", Entry: &Entry{Value: []byte("a"), ExpiresAt: now.Add(time.Millisecond), semanticDelivery: &semanticDelivery{}}}
++	m.put(ctx, key, m.epoch(), now, r, opts)
++	if got, ok := m.get(ctx, key, now); !ok || got.Entry.semanticDelivery != nil {
++		t.Fatal("delivery receipt shared")
++	}
++	if _, ok := m.get(ctx, key, now.Add(time.Millisecond)); ok {
++		t.Fatal("source TTL boundary reused")
++	}
++	m.put(ctx, key, m.epoch(), now, SemanticLookupResult{Reason: "no_candidates"}, opts)
++	if _, ok := m.get(ctx, key, now.Add(time.Second)); ok {
++		t.Fatal("miss TTL boundary reused")
++	}
++}
++
++func TestSemanticQueryMemoFinalFenceAndMutation(t *testing.T) {
++	o, in := queryMemoHTTPFixture(t, true, true)
++	if r := o.LookupSemantic(context.Background(), in); !r.Hit {
++		t.Fatalf("seed: %+v", r)
++	}
++	s := o.semantic
++	in.reuseFinalFence = func() bool { return false }
++	if r := s.lookupWithLifecycle(context.Background(), in); r.Hit || r.Reason != "lifecycle_final_fence" {
++		t.Fatalf("memo skipped final fence: %+v", r)
++	}
++	in.reuseFinalFence = nil
++	before := s.lifecycle.snapshot(s.queryMemo)
++	s.lifecycle.gate.Lock()
++	r := s.lookupWithLifecycle(context.Background(), in)
++	s.lifecycle.unlockGate()
++	if r.Hit || r.Reason != "lifecycle_mutation" || s.lifecycle.snapshot(s.queryMemo).MemoHits != before.MemoHits {
++		t.Fatal("memo crossed active mutation")
++	}
++}
++
++func TestSemanticQueryMemoDeleteInvalidatesAllDecisions(t *testing.T) {
++	for _, failed := range []bool{false, true} {
++		t.Run(fmt.Sprint(failed), func(t *testing.T) {
++			s, store := lifecycleTestCache(t)
++			if failed {
++				store.deleteErr = errors.New("ambiguous commit")
++			}
++			now := time.Now()
++			ctx := context.Background()
++			opts := SemanticQueryMemoOptions{Enabled: true, Capacity: 2, MaxBytes: 1024, HitTTL: time.Second, MissTTL: time.Second}
++			positive, negative := sha256.Sum256([]byte("positive")), sha256.Sum256([]byte("negative"))
++			generation := s.queryMemo.epoch()
++			s.queryMemo.put(ctx, positive, generation, now, SemanticLookupResult{Hit: true, Layer: "L3", Entry: &Entry{Value: []byte("answer"), ExpiresAt: now.Add(time.Hour)}}, opts)
++			s.queryMemo.put(ctx, negative, generation, now, SemanticLookupResult{Reason: "no_candidates"}, opts)
++			s.maintainLifecycle(ctx)
++			for _, key := range [][sha256.Size]byte{positive, negative} {
++				if _, ok := s.queryMemo.get(ctx, key, now); ok {
++					t.Fatal("delete retained old decision")
++				}
++			}
++			s.queryMemo.put(ctx, negative, generation, now, SemanticLookupResult{Reason: "no_candidates"}, opts)
++			if _, ok := s.queryMemo.get(ctx, negative, now); ok {
++				t.Fatal("old in-flight decision republished after delete")
++			}
++		})
++	}
++}
+--- a/internal/cache/semantic_rpc_stats.go
++++ b/internal/cache/semantic_rpc_stats.go
+@@ -2,6 +2,7 @@
+
+ import (
+ 	"context"
++	"runtime/pprof"
+ 	"strings"
+ 	"sync/atomic"
+ )
+@@ -41,6 +42,19 @@
+ type semanticRPCContext struct {
+ 	counters   *semanticRPCCounters
+ 	background bool
++}
++
++// Labels attribute sampled in-process CPU. Remote service CPU remains a
++// separate process measurement; RPC counts are not estimates of remote CPU.
++func (s *semanticCache) lookupWithLifecycle(ctx context.Context, in SemanticInput) (result SemanticLookupResult) {
++	pprof.Do(ctx, pprof.Labels("routecache_semantic_lane", "lookup"), func(ctx context.Context) {
++		result = s.lookupLifecycleDecision(ctx, in)
++	})
++	return result
++}
++
++func (s *semanticCache) run(ctx context.Context) {
++	pprof.Do(ctx, pprof.Labels("routecache_semantic_lane", "background"), s.runWorker)
+ }
+
+ func (s *semanticCache) rpcContext(ctx context.Context, background bool) context.Context {

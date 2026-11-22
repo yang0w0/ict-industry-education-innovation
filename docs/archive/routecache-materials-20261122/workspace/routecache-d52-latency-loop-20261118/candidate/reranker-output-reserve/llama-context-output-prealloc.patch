@@ -1,0 +1,37 @@
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -10,6 +10,7 @@
+
+ #include <cinttypes>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ #include <limits>
+ #include <stdexcept>
+@@ -230,10 +231,24 @@
+
+         // graph outputs buffer
+         {
+-            // resized during inference when a batch uses more outputs
+-            if (output_reserve(params.n_seq_max) < params.n_seq_max) {
++            // Resized during inference when a batch uses more outputs.
++            const char * flag = std::getenv("ROUTECACHE_RERANK_OUTPUT_PREALLOC");
++            const bool requested = flag && std::strcmp(flag, "1") == 0;
++            const bool rank = cparams.pooling_type == LLAMA_POOLING_TYPE_RANK;
++            const bool enabled = requested && rank && cparams.n_batch > params.n_seq_max
++                && cparams.n_batch <= static_cast<uint32_t>(std::numeric_limits<int32_t>::max());
++            const uint32_t requested_rows = enabled ? cparams.n_batch : params.n_seq_max;
++            const uint32_t reserved_rows = output_reserve(requested_rows);
++            // The original reserve restores logical output sizes and pointers without shrinking the buffer.
++            if (reserved_rows < requested_rows || (enabled && output_reserve(params.n_seq_max) < params.n_seq_max)) {
+                 throw std::runtime_error("failed to reserve initial output buffer");
+             }
++
++            LLAMA_LOG_INFO("%s: routecache_rerank_output_prealloc: requested=%d rank=%d enabled=%d "
++                           "n_batch=%u initial_rows=%u requested_rows=%u reserved_rows=%u bytes=%zu buffer=%s\n",
++                    __func__, int(requested), int(rank), int(enabled), cparams.n_batch, params.n_seq_max,
++                    requested_rows, reserved_rows, ggml_backend_buffer_get_size(buf_output.get()),
++                    ggml_backend_buffer_name(buf_output.get()));
+
+             LLAMA_LOG_INFO("%s: %10s  output buffer size = %8.2f MiB\n", __func__,
+                     ggml_backend_buffer_name    (buf_output.get()),

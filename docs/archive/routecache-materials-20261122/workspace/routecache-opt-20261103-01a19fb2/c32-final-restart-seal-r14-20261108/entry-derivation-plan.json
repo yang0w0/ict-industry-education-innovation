@@ -1,0 +1,15 @@
+{
+  "at_utc": "2026-11-08T11:42:54.721294+00:00",
+  "note": "The four SHA in the application bind the PREPARATION package. The post-approval derivation receipt must cite them, so the approval cannot be silently retargeted.",
+  "reason": "The R13 entry binds its session nonce in source constants. To execute the next group, the approved preparation package must first be derived into a final execution package: set the NEW nonce in restart_entry.py and restart_authorization.py, append the R13 nonce/seal to the historical lists, recompute CHANGED/ADDED against the R13 seal, reseal, rebuild bindings and re-run one targeted composition regression.",
+  "schema": "routecache-next-group-entry-derivation-plan-v1",
+  "status": "POST_APPROVAL_ONLY_NOT_STARTED",
+  "steps": [
+    "derive new-group entry from the unchanged R13 sources with the new nonce",
+    "recompute CHANGED/ADDED and package-seal over the new package",
+    "rebuild bindings, packet, index and plan with the new nonce",
+    "run one targeted composition regression using the archived fixtures if needed",
+    "issue a final-execution-identity receipt citing THIS application and its four SHA"
+  ],
+  "this_turn_authorization": "REDACTED"
+}

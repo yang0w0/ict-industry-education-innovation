@@ -1,0 +1,115 @@
+{
+  "schema": "pd31_C_semantic_quiesce_final_static_receipt_v1",
+  "observed_unix_ns": 1793446959621871300,
+  "evidence": [
+    {
+      "path": "workspace/pd31\\b\\semantic-quiesce-candidate-freeze.json",
+      "bytes": 5393,
+      "sha256": "df9afa94f05f421a735425201d18706f7ecdcaae8df85cccc6a03ce4dfe64eb4"
+    },
+    {
+      "path": "workspace/pd31\\a\\semantic-shutdown-drain-source-freeze-v1.json",
+      "bytes": 5692,
+      "sha256": "23ca0fa39ddbf7ee62bebc78a4b4463ebc9ec2787937fd3969a1407ff63327c7"
+    },
+    {
+      "path": "workspace/pd31\\c\\series-lifecycle-supplement-v4-1.json",
+      "bytes": 5775,
+      "sha256": "1aa4eff3c26a98153e507bd1a40683b0432de20a7dc840ea7923b8d75bc72466"
+    }
+  ],
+  "all11_frozen_source_bytes_SHA256_match": true,
+  "files": [
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\orchestrator.go",
+      "bytes": 54434,
+      "sha256": "ef697f3319604660a1268f366dd3068ce1c7c9ed011a6ea71932c8e95a511291"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic.go",
+      "bytes": 161472,
+      "sha256": "83fc4666a148a2852027a5f7276c61d48a78e98728f062269ead1f58205fe28e"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_profile_priority.go",
+      "bytes": 2853,
+      "sha256": "3102af94b65997446bd7caf668d3917e7a3a89b2f138a1df96fe7e51ccb238cd"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_quiesce_test.go",
+      "bytes": 9974,
+      "sha256": "b6cfb9a8c86815dec911d753cdc5bd6addadb401fa7c13a66b6f43759522e431"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\perf_day_stack.py",
+      "bytes": 34813,
+      "sha256": "1366ffa936df2734d445f4eb5656194813da248cf791a2ccbff8b0c1ccff4678"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\test_perf_day_stack_shutdown.py",
+      "bytes": 6722,
+      "sha256": "aa22d5c7f258e7ed8791066cdfccac2184ce8084c420efff9ee056ba6f35d869"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\docs\\interfaces\\cache.md",
+      "bytes": 156447,
+      "sha256": "e1ee401c436b3d98d41df36b101270fa1aadf00eb4e07b6f09f21d30af44ff56"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\cmd\\gateway\\main.go",
+      "bytes": 63708,
+      "sha256": "68509667b1676a3c8246ee07e0fcfe07afa657ce40148cd7e585689e23f77ced"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\cmd\\gateway\\semantic_shutdown_drain.go",
+      "bytes": 5047,
+      "sha256": "2510cd00e61a008d45a90bce783490bc10ea4b329ce6633d50e4884d91019210"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\cmd\\gateway\\semantic_shutdown_drain_test.go",
+      "bytes": 10781,
+      "sha256": "1bc6ed90275d94605c66a88fbfff32328573a0335659c531146591ab934ae3c6"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\docs\\interfaces\\gateway.md",
+      "bytes": 41139,
+      "sha256": "ab69c01706fcc4f74921f258dd8d1787bdbe685e19db729cc7d338259cae3a26"
+    }
+  ],
+  "no_remaining_static_blocker_for_main_window38": true,
+  "reviewed_safety": [
+    "RequestSemanticQuiesce is idempotent/sticky and observes snapshots under the same mutex as new background-unit admission and enqueue gating.",
+    "Already-admitted work keeps original step context/budgets; startup/tick/profile-admission waiting cannot start a new RPC unit after quiesce. Last caller/Reset/forced context cancellation retain their original behavior.",
+    "QueuedTasks is only channel length; ActiveWork only admitted units. A dequeued waiting task is not counted. Neither pending0 nor accepted implies persistence or visibility.",
+    "Explicit8s mode detaches only the original semantic worker from signal cancellation; main retains the original done channel. Default0 stays on the legacy signal/order path.",
+    "Opt-in ordering is HTTP success, orphan-fanout cleanup, sticky request, original worker join, final snapshot and final shared-deadline check. No renewed8s per phase.",
+    "Failure/timeout forces worker/fanout, logs failure and returns an error; no successful acknowledgement is emitted. Unobserved final counts remain null.",
+    "Stack actual helper/business argv explicitly contains8s; original process exit0 plus exactly one strict successful ack is mandatory. HTTP/fanout/worker booleans must be true, maintenance-force false, active0, typed nonnegative counts, budget8000 and finite elapsed<=8000.",
+    "Stack scans original owned logs, stores original-instance/creation evidence and raw-log SHA, persists the receipt and permanently diag.fail on missing/duplicate/bad acknowledgement or receipt-write error. Other registered processes still receive independent stop attempts.",
+    "Strict native transport/source/resource/control gates and original selected-source snapshot cutoffs remain unchanged; post-formal writes cannot repair earlier source evidence."
+  ],
+  "tests_status": {
+    "main_planned_cache_top": 16,
+    "cache_new_top": 6,
+    "cache_existing_top": 10,
+    "main_planned_gateway_top": 11,
+    "gateway_duration_sub": 7,
+    "main_planned_Python_pure_top": 7,
+    "C_executed_Go_tests_build_HTTP_or_framework_tests": false,
+    "synthetic64_is_planning_cap_not_observed_count": true
+  },
+  "resolved_review_findings": [
+    "Initial opt-in CancelFlights before HTTP corrected before execution; fanout cleanup now separately recorded after HTTP.",
+    "C initial no-dequeue policy corrected to work-admission guarantee with explicit incomplete-backlog snapshot semantics."
+  ],
+  "historical_pdu4_source_invalid_preserved": true,
+  "source_or_performance_qualification_granted": false,
+  "C_critical_bindings": {
+    "workspace/pd31\\c\\audit_formal_raw.py": "c4c14aa6b425b6e0e6325eddaa85a9a62c0e804b8b60a720d807978e0484e1d4",
+    "workspace/pd31\\c\\audit_native_sources.py": "e241e9167d01551544ddca88a74afbb3c46a443ba88fd294f8240c92605a0359",
+    "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\perf_day.py": "4dea09d98d6b61fd75ea9166ce1a4edfe2562ed2f7eb8a88340f0659b908c782",
+    "workspace/pd31\\c\\series-lifecycle-supplement-v4-1.json": "1aa4eff3c26a98153e507bd1a40683b0432de20a7dc840ea7923b8d75bc72466",
+    "workspace/ict-industry-education-innovation-develop\\tests\\l3-acceptance\\perf_day_sources.py": "4e9fc69be25016bdd18492c819c8d1fb24dbb2cb70603e73ad74cc941e457c02"
+  },
+  "limitation": "Static code/identity receipt only. Main window38 tests/build and fresh independent actual native group remain necessary; no full-repository CI or zero-cancellation guarantee is claimed."
+}

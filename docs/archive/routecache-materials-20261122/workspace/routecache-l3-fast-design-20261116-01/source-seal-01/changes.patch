@@ -1,0 +1,460 @@
+diff --git a/cmd/gateway/main.go b/cmd/gateway/main.go
+index 44c4577..ca63db2 100644
+--- a/cmd/gateway/main.go
++++ b/cmd/gateway/main.go
+@@ -408,6 +408,7 @@ func run() error {
+ 				FusedCandidates:      l3.FusedCandidates,
+ 				RerankCandidates:     l3.RerankCandidates,
+ 				QueryBudget:          time.Duration(l3.QueryBudgetMS) * time.Millisecond,
++				CompleteLookup:       l3.CompleteLookup,
+ 				SyncBudget:           time.Duration(l3.SyncBudgetMS) * time.Millisecond,
+ 				ProfileQueueCapacity: l3.ProfileQueueCapacity,
+ 				MaxEntries:           l3.MaxEntries,
+diff --git a/docs/interfaces/api.md b/docs/interfaces/api.md
+index 7757594..577e752 100644
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -37,6 +37,12 @@
+
+ ## 对外接口
+
++### L3 完整判定（2026-11-16）
++
++2026-11-16 完整 L3 判定：显式 `cache.l3.complete_lookup=true` 时，前台调用不添加 SyncBudget/QueryBudget 性能 deadline，父请求取消保持；该模式覆盖 `execution_core` 与 `overlap_upstream` 的提前回源行为。支持 complete-replay 的流式精确 MISS 先 Join，再由唯一 leader 完整查 L3；HIT 完成并唤醒原 flight 后回放，MISS/故障才进入既有唯一上游链。非流式与 live-fanout 保持原串行语义查找/合并行为。HTTP 路由、状态码、缓存头枚举不变。
++
++仅该模式新增无正文标量 `semantic_complete_lookup=true`、`semantic_performance_budget_ms=0`、`semantic_decision_complete`。最后一项来自 M8 的真实完成事实或已完成 HIT；false 包含未观测/错误/取消/资源拒绝，不能计为完整语义 MISS。旧 `semantic_reason/semantic_timeout/semantic_failure_open` 保留，`semantic_sync_budget_ms` 不再把未生效的配置值当成实际预算。现有按请求启用的 Observer 与阶段统计继续可用。
++
+ 2026-11-15 重试工作归属收口：失败尝试沿原顺序同步关闭实际响应、结算该实例的在途与失败，再用该次 `endpointID` / `Decision.OutputClass` 调用 M7 `FinishWork`；必须在重新 `PickExcluding` 和替换实例身份之前完成。下一次选点不读取已结束尝试的 Token 工作量，容量释放事件也不借用重试目标身份。凭据清空后，终态与兜底不得再次发布该次工作释放。重试仍最多一次，缓存裁决、普通未决查询的重叠派发、HTTP 契约及远端结束 UNKNOWN 边界保持。
+
+ 旧响应 Close 期间的客户端取消，在 Close 与真实归账完成后、重选前重新检查，按既有 499 收口，不创建第二次 Do。重选失败直接按既有 M7 错误映射返回 502（无可用实例）或 503 + `Retry-After`（容量满），不再使用已关闭响应或重复结算旧尝试。只有成功获得重试目标才增加重试尝试计数；该计数仍不替代实际 adapter callback 的 Do 观测。
+@@ -1265,6 +1271,8 @@ tpot_crosscheck_consistent=true
+
+ ## 变更记录
+
++2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。
++
+ 2026-11-15：修正重试工作释放晚于实例身份替换的归属错误，改为旧响应真实 Close 后、重选前按旧身份释放；补齐 Close 期间客户端取消与重选失败的直接终态，防止额外 Do、已清空响应解引用或旧实例重复归账。新增 a→b、三节点 a→c 的成功、取消、传输错误和不完整流对点覆盖，以及已完成 HIT 不派发、未决查询不增加派发等待的边界测试。无新配置或默认变更，尚待统一执行测试。
+
+ - 2026-11-15：将后端 EWMA/预测残差与客户端端到端 TTFT 分离，真实 callback 记录最终 attempt 锚点与实例；服务曲线采用 M7 `TTFTFromUpstreamDispatch` 契约。非流式与查询优先等待后的未读正文首字保持未知，取消不喂延迟；增加串行 L3、重试、元数据帧、写取消、非流式与同步预算 overlap 回归。
+diff --git a/docs/interfaces/cache.md b/docs/interfaces/cache.md
+index 2014a67..606048d 100644
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -49,6 +49,12 @@ embedding、reranker、Qdrant 共享 HTTP 客户端均禁止自动重定向，3x
+
+ ## 对外接口
+
++### L3 完整判定（2026-11-16）
++
++2026-11-16 完整判定候选：`SemanticOptions.CompleteLookup` 默认 false。开启后前台 `lookup`、生命周期发布等待、真实检索 refresh retry 与共享 embedding/rerank/search 工作者不再使用 QueryBudget/SyncBudget 作为性能截止；依赖自己的服务超时仍有效，Qdrant HTTP I/O 保护仍由构造时 QueryBudget 提供。共享工作始终保留最后等待者/Reset/关闭取消，已准入查询等待独立 vector 槽位时仍受父取消与有界 workflow 数约束。入口资源准入、背景画像/写入/索引/维护的预算保持。
++
++完整判定模式的普通查询路径在得到本地充分拒绝或真实检索/评分结论后设置 `SemanticLookupResult.DecisionComplete=true`；错误、取消、准入拒绝及未观测分支保持 false。false 不等于已完成 MISS；未启用完整模式时此字段未观测。调用方仍应分别读取 `Hit/Promoted/Shadow/Failed/TimedOut/Reason`。现有批次投机、实际检索、全部评分/答案/围栏门与可关闭 `SemanticObserver` 分段计时直接复用，未增加命中捷径或常驻诊断。
++
+ ### 4030 对点实验与计算复用观测（2026-11-15）
+
+ `SemanticOptions.CoalesceProfiles bool` 对应 `cache.l3.coalesce_profiles`，`CanonicalRerankOrder bool` 对应 `cache.l3.canonical_rerank_order`；均默认 false，由 M12 原样映射，独立启用/测试。前者只与最近一个实际成功入队且仍在排队的任务合并，完整请求 SHA-256、答案字节、ContentType 与 Reset 代须完全相同；任何其他成功入队结束旧合并资格，保留跨改写共享存储身份时的 A/B/A 顺序，内容、版本或上下文变化不得合并；出队立即解除，失败后重试不被已出队工作抑制。仍沿原容量、单 worker、前台优先、Reset 与停机所有权。`coalesced_profiles` 单独计数，随原 profile 统计 Reset，不冒充 dropped 或真实 stores；诊断标为 accepted:false/coalesced:true，未观测持久化/可见时间仍为空。后者必须先对实际 HTTP 文档及其七围栏稳定排序，再建立精确模型输入 memo/flight，并逆映射分数；保留重复文档与全部竞争项，文本、数字、单位、否定及阈值不改。不能只规范 memo key 后复用不同有序输入。
+@@ -1067,6 +1073,8 @@ L3 调试 stage 字段 speculation_started 记录在第二阶段发起的预测
+
+ ## 变更记录
+
++2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。
++
+ 2026-11-15 4030 候选：补齐严格完整答案的对象成员排列等价，新增 opt-in low_margin 脱敏证据；后台画像复用完整身份相同且未过期的 completed embedding，增加计算 memo 命中/合并/驱逐/失效/最后等待者取消及驻留标量。默认关闭的 CoalesceProfiles 只合并完全相同的排队任务；CanonicalRerankOrder 对实际 HTTP 文档排序后精确复用并逆映射分数。保留重复文档、真实竞争答案、.92/.08 实验门槛、完整请求、TTL/版本/Reset/取消及单 worker 边界。对点回归与现有正确性/停机回归须由本轮统一执行；尚不声明命中率、CPU、数据新鲜度或 40/30 性能目标达标。
+
+ 2026-11-15：修复可选生命周期 publication 等锁只受 QueryBudget 限制、绕过较短 SyncBudget 的缺口；总预算前移且继承到后续实际查询。新增等锁、准入、慢依赖取消、预算不重置及本地提前 MISS 回归；默认配置与安全门槛不变。该生命周期选项未在本轮 C32 全开压测中启用，本修复不构成该慢尾的提速归因。
+diff --git a/docs/interfaces/config.md b/docs/interfaces/config.md
+index 25c20fb..2b33ede 100644
+--- a/docs/interfaces/config.md
++++ b/docs/interfaces/config.md
+@@ -22,6 +22,10 @@
+
+ ## 对外接口
+
++### L3 完整判定（2026-11-16）
++
++2026-11-16 完整判定候选：新增 `cache.l3.complete_lookup`（`SemanticCacheConfig.CompleteLookup`，默认 `false`）。开启时 M11 等待完整语义查询后决定回放/回源，覆盖 `execution_core`/`overlap_upstream` 的提前回源行为；M8/M11 不给前台查询添加 `sync_budget_ms` 或 `query_budget_ms` 性能截止。父请求取消、有限准入、依赖服务独立故障超时、后台画像/索引/维护预算保持。`query_budget_ms` 仍须是合法正值，用于后台和向量服务 I/O 保护；0 不表示完整判定模式。评分、围栏、TTL 与 HTTP 枚举不变。样例见 `config/config.l3-complete.example.yaml`。
++
+ ### L3 成本控制实验开关（2026-11-15）
+
+ `cache.l3.coalesce_profiles` 与 `cache.l3.canonical_rerank_order` 均为 bool，
+@@ -748,6 +752,8 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
+
+ ## 变更记录
+
++2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。
++
+ 2026-11-15：新增显式选择的 L3 首字延迟实验样例，复用 staged/overlap/sync_budget 配置；保留全局默认、查询并发与安全门槛，100ms 尚非已证明最优值。
+
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+diff --git a/docs/interfaces/gateway.md b/docs/interfaces/gateway.md
+index 1c3c48f..1a7d0f1 100644
+--- a/docs/interfaces/gateway.md
++++ b/docs/interfaces/gateway.md
+@@ -30,6 +30,10 @@
+
+ ## 对外接口
+
++### L3 完整判定（2026-11-16）
++
++2026-11-16 完整判定装配：将 M0 `cache.l3.complete_lookup` 原样映射为 M8 `SemanticOptions.CompleteLookup`，默认 false。QueryBudget/SyncBudget 数值仍原样传递，前台豁免由 M8/M11 执行，不能在组合根清零后台或依赖故障预算。GPU 推理服务独立配置与验证，不在网关装配中隐式下载、替换模型或分配设备。
++
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
+
+ 此开关仅在启动构造 Registry 时生效；热加载不在线切换，需要重启。
+@@ -267,6 +271,8 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
+
+ ## 变更记录
+
++2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。
++
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+
+
+diff --git a/internal/api/semantic_overlap.go b/internal/api/semantic_overlap.go
+index c9391a8..fb5a633 100644
+--- a/internal/api/semantic_overlap.go
++++ b/internal/api/semantic_overlap.go
+@@ -140,6 +140,11 @@ func (s *Server) observeSemanticResult(fields map[string]any, w http.ResponseWri
+ 	l3MS := l3LatencyMS(finished.Sub(started))
+ 	fields["semantic_query_ms"] = int64(l3MS)
+ 	fields["semantic_query_observed"] = true
++	if cfg := s.cfg.Load(); cfg != nil && cfg.Cache.L3 != nil && cfg.Cache.L3.CompleteLookup {
++		fields["semantic_complete_lookup"] = true
++		fields["semantic_decision_complete"] = semantic.DecisionComplete || semantic.Hit
++		fields["semantic_performance_budget_ms"] = 0
++	}
+ 	if semantic.Reason != "" {
+ 		fields["semantic_reason"] = semantic.Reason
+ 	}
+@@ -149,7 +154,7 @@ func (s *Server) observeSemanticResult(fields map[string]any, w http.ResponseWri
+ 	if semantic.Reason == "stage2_admission_rejected" {
+ 		fields["semantic_busy_skip"] = true
+ 	}
+-	if cfg := s.cfg.Load(); cfg != nil && cfg.Cache.L3 != nil && cfg.Cache.L3.SyncBudgetMS > 0 {
++	if cfg := s.cfg.Load(); cfg != nil && cfg.Cache.L3 != nil && !cfg.Cache.L3.CompleteLookup && cfg.Cache.L3.SyncBudgetMS > 0 {
+ 		fields["semantic_sync_budget_ms"] = cfg.Cache.L3.SyncBudgetMS
+ 	}
+ 	w.Header().Set(headerSemanticQueryMS, itoa64(int64(l3MS)))
+diff --git a/internal/api/server.go b/internal/api/server.go
+index f65df99..93404f3 100644
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -465,6 +465,9 @@ func (s *Server) l3LookupBudget(cfg *config.Config) time.Duration {
+ 	if s == nil || cfg == nil || cfg.Cache.L3 == nil || !cfg.Cache.L3.Enabled {
+ 		return 0
+ 	}
++	if cfg.Cache.L3.CompleteLookup {
++		return 0
++	}
+ 	if ms := cfg.Cache.L3.SyncBudgetMS; ms > 0 {
+ 		return time.Duration(ms) * time.Millisecond
+ 	}
+@@ -786,9 +789,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 				// the ordinary L1/L2 miss path.
+ 				staged := cfg.Cache.L3 != nil && cfg.Cache.L3.ExecutionCore == "staged"
+ 				modular := cfg.Cache.L3 != nil && (cfg.Cache.L3.ExecutionCore == "modular" || staged)
+-				overlapEligible := req.Stream && s.cache.SemanticEnabled() && cfg.Cache.L3 != nil &&
++				completeLookup := cfg.Cache.L3 != nil && cfg.Cache.L3.CompleteLookup
++				overlapEligible := !completeLookup && req.Stream && s.cache.SemanticEnabled() && cfg.Cache.L3 != nil &&
+ 					(cfg.Cache.L3.OverlapUpstream || modular) && cfg.Cache.SingleflightSettings().DeliveryMode != "live_fanout"
+-				if overlapEligible {
++				joinBeforeLookup := overlapEligible || (completeLookup && req.Stream && s.cache.SemanticEnabled() && cfg.Cache.SingleflightSettings().DeliveryMode != "live_fanout")
++				if joinBeforeLookup {
+ 					var handled bool
+ 					joinHandle, handled = s.overlapJoin(ctx, lookup, fields, w, requestID, start)
+ 					if handled {
+@@ -918,7 +923,16 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+ 					semanticLookup = semantic
+ 					l3cancel()
+ 					s.observeSemanticResult(fields, w, requestID, semantic, semanticStarted, time.Now(), l3Trace)
++					if completeLookup && r.Context().Err() != nil {
++						fields["cache_status"], fields["cache_outcome"] = cacheState, cacheState
++						fields["status"], fields["terminal"] = statusClientClosedRequest, "client_canceled"
++						s.logAccess(fields, start)
++						return
++					}
+ 					if semantic.Hit {
++						if joinHandle != nil {
++							joinHandle.Complete(semantic.Entry.Value, semantic.Entry.ContentType, bypassOnly)
++						}
+ 						s.recordCacheHit(fields, cache.LookupResult{Hit: true, Entry: semantic.Entry, Layer: semantic.Layer,
+ 							Key: cacheKey, Decision: lookup.Decision}, start, w, requestID, req.Stream, "STORED_HIT")
+ 						return
+diff --git a/internal/cache/semantic.go b/internal/cache/semantic.go
+index 0ca1678..23e13ce 100644
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -45,6 +45,9 @@ type SemanticOptions struct {
+ 	FusedCandidates     int
+ 	RerankCandidates    int
+ 	QueryBudget         time.Duration
++	// CompleteLookup disables foreground performance deadlines only.
++	// Caller cancellation, dependency timeouts and background budgets remain.
++	CompleteLookup      bool
+ 	// SyncBudget is an optional ceiling for the whole synchronous lookup.
+ 	// Zero leaves query_budget behavior unchanged. It is not a tuned optimum.
+ 	SyncBudget           time.Duration
+@@ -381,6 +384,9 @@ type SemanticLookupResult struct {
+ 	Margin   float64
+ 	Failed   bool
+ 	TimedOut bool
++	// DecisionComplete is observed only in CompleteLookup mode. False also
++	// covers unobserved/skipped/failed work; it must not be counted as a MISS.
++	DecisionComplete bool
+ 	// Promoted 表示这次命中的是**精确层**（L1/L2），只是它是在 L3 查询之前
+ 	// 由 M8 自己复检发现的（并发的回写、另一副本的回填）。调用方应按 Layer
+ 	// 回放，并且**不得**把它记成语义命中。
+@@ -1525,8 +1531,14 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
+ 		embedding, vector, ranking = &observation.Embedding, &observation.Vector, &observation.Rerank
+ 		defer func() { result.Observation = observation }()
+ 	}
+-	parent, cancelBudget := bindSyncBudget(parent, s.opts.SyncBudget)
++	parent, cancelBudget := bindSyncBudget(parent, s.opts.lookupSyncBudget())
+ 	defer cancelBudget()
++	decisionComplete := false
++	if s.opts.CompleteLookup {
++		defer func() {
++			result.DecisionComplete = decisionComplete && parent.Err() == nil && !result.Failed && !result.TimedOut
++		}()
++	}
+ 	shadow := s.opts.Mode == "shadow"
+ 	trace := in.Diagnostic
+ 	if trace != nil && admission == nil {
+@@ -1615,6 +1627,7 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
+ 	switch plan.Verdict {
+ 	case stage1DefiniteMiss:
+ 		s.stage.definiteMiss.Add(1)
++		decisionComplete = true
+ 		s.rejections.add(plan.ReasonCode)
+ 		if trace != nil {
+ 			trace.Add("final", map[string]any{"outcome": "MISS", "reason": plan.Reason})
+@@ -1631,6 +1644,7 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
+ 		}
+ 	}
+ 	if s.repeatMissHit(q) {
++		decisionComplete = true
+ 		s.skips.repeatMiss.Add(1)
+ 		if trace != nil {
+ 			trace.Add("final", map[string]any{"outcome": "MISS", "reason": "repeat_miss"})
+@@ -1654,7 +1668,7 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
+ 	defer release()
+ 	s.stage.stage2Runs.Add(1)
+
+-	ctx, cancel := context.WithTimeout(parent, s.opts.QueryBudget)
++	ctx, cancel := bindSyncBudget(parent, s.opts.lookupQueryBudget())
+ 	defer cancel()
+ 	var speculation *semanticRerankSpeculation
+ 	speculationReused := false
+@@ -1724,6 +1738,7 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
+ 	}
+ 	if len(found.Items) == 0 {
+ 		s.breaker.succeed()
++		decisionComplete = true
+ 		s.rememberRepeatMiss(q)
+ 		s.rejections.add(semanticReasonForEmptySearch(found))
+ 		reason := semanticReasonNames[semanticReasonForEmptySearch(found)]
+@@ -1736,6 +1751,7 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
+ 	if trace != nil { trace.Add("normal_hybrid_set", map[string]any{"candidate_count": len(candidates), "candidate_ids_sha256": semanticDiagnosticCandidateIDs(candidates), "slot_rejections": slotTally, "individual_drop_subgate_known": false}) }
+ 	if len(candidates) == 0 {
+ 		s.breaker.succeed()
++		decisionComplete = true
+ 		s.rememberRepeatMiss(q)
+ 		s.rejections.add(dominantRejectReason(slotTally))
+ 		reason := semanticReasonNames[dominantRejectReason(slotTally)]
+@@ -1756,6 +1772,7 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
+ 	// local hit condition. Candidates outside this batch cannot win the lookup.
+ 	// Never remove individual competitors: they still determine the margin.
+ 	if reason := semanticCertainRejection(q, candidates, s.opts.Score.Threshold, targets.mismatch); reason != 0 {
++		decisionComplete = true
+ 		if ranking != nil {
+ 			ranking.Mode = semanticRejectionVetoMode(q, fullCandidates, s.opts.Score.Threshold, targets.mismatch)
+ 		}
+@@ -1819,6 +1836,7 @@ func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result
+ 	}
+ 	s.breaker.succeed()
+ 	finalizeCandidates(candidates)
++	decisionComplete = true
+ 	best := candidates[0]
+ 	margin := semanticMargin(candidates)
+ 	allowed := best.semantic >= s.opts.Score.Threshold &&
+@@ -1993,9 +2011,9 @@ func (s *semanticCache) searchObserved(ctx context.Context, q semanticEntry, vec
+ 			if !errors.Is(err, errSemanticSearchRefresh) {
+ 				return found, err
+ 			}
+-			if !retrying && s.opts.QueryBudget > 0 {
++			if !retrying && s.opts.lookupQueryBudget() > 0 {
+ 				var cancel context.CancelFunc
+-				ctx, cancel = context.WithDeadline(ctx, started.Add(s.opts.QueryBudget))
++				ctx, cancel = context.WithDeadline(ctx, started.Add(s.opts.lookupQueryBudget()))
+ 				defer cancel()
+ 				retrying = true
+ 			}
+@@ -2067,7 +2085,7 @@ func (s *semanticCache) acquireStage2Slot(parent context.Context, countBusy bool
+ 	return s.acquireStage2SlotObserved(parent, countBusy, slots, wait, nil)
+ }
+
+-func (s *semanticCache) acquireStage2SlotObserved(parent context.Context, countBusy bool, slots chan struct{}, wait time.Duration, observation *SemanticAdmissionObservation) (func(), bool) {
++func (s *semanticCache) acquireStage2SlotObserved(parent context.Context, countBusy bool, slots chan struct{}, wait time.Duration, observation *SemanticAdmissionObservation, untilCancel ...bool) (func(), bool) {
+ 	var observedStart time.Time
+ 	if observation != nil {
+ 		observedStart = time.Now()
+@@ -2089,15 +2107,21 @@ func (s *semanticCache) acquireStage2SlotObserved(parent context.Context, countB
+ 		return release, true
+ 	default:
+ 	}
+-	timer := time.NewTimer(wait)
+-	defer timer.Stop()
++	// An already admitted complete lookup may wait for its bounded vector
++	// worker without a new performance deadline. Its parent still cancels it.
++	var expired <-chan time.Time
++	if len(untilCancel) == 0 || !untilCancel[0] {
++		timer := time.NewTimer(wait)
++		defer timer.Stop()
++		expired = timer.C
++	}
+ 	select {
+ 	case slots <- struct{}{}:
+ 		s.recordStage2Activity()
+ 		release = semanticObservedContextSlotRelease(parent, release)
+ 		semanticObserveAdmission(observation, parent, "query_pool", "acquired", observedStart)
+ 		return release, true
+-	case <-timer.C:
++	case <-expired:
+ 		if countBusy {
+ 			s.skips.busy.Add(1)
+ 		}
+diff --git a/internal/cache/semantic_dependency_admission.go b/internal/cache/semantic_dependency_admission.go
+index f595e8f..db4a8ac 100644
+--- a/internal/cache/semantic_dependency_admission.go
++++ b/internal/cache/semantic_dependency_admission.go
+@@ -70,7 +70,7 @@ func (s *semanticCache) vectorSearchAdmission() semanticDependencyAdmission {
+ 	}
+ 	return func(ctx context.Context) (func(), error) {
+ 		s.observeSlotCall(ctx, semanticSlotVector)
+-		release, ok := s.acquireStage2Slot(ctx, false, s.vectorSem, s.opts.QueryBudget)
++		release, ok := s.acquireStage2SlotObserved(ctx, false, s.vectorSem, s.opts.QueryBudget, nil, s.opts.CompleteLookup)
+ 		if ok {
+ 			return release, nil
+ 		}
+diff --git a/internal/cache/semantic_embedding_flight.go b/internal/cache/semantic_embedding_flight.go
+index e9e480e..a46e5ae 100644
+--- a/internal/cache/semantic_embedding_flight.go
++++ b/internal/cache/semantic_embedding_flight.go
+@@ -108,7 +108,7 @@ func (f *semanticEmbeddingFlights) runObserved(ctx context.Context, opts Semanti
+ 		return nil, err
+ 	}
+ 	query.Question = semanticEmbeddingModelQuestion(query)
+-	budget := opts.QueryBudget
++	budget := opts.lookupQueryBudget()
+ 	if opts.Embedding.Timeout > 0 && (budget <= 0 || opts.Embedding.Timeout < budget) {
+ 		budget = opts.Embedding.Timeout
+ 	}
+@@ -200,7 +200,7 @@ func (f *semanticEmbeddingFlights) work(ctx context.Context, opts SemanticOption
+ 	defer call.cancel()
+ 	vector, err := directSemanticEmbedding(ctx, opts.Embedding, question, admission...)
+ 	f.mu.Lock()
+-	err = semanticSharedBudgetError(ctx, err, opts.QueryBudget, opts.Embedding.Timeout)
++	err = semanticSharedBudgetError(ctx, err, opts.lookupQueryBudget(), opts.Embedding.Timeout)
+ 	if generation != f.generation {
+ 		err = context.Canceled
+ 	}
+diff --git a/internal/cache/semantic_lifecycle.go b/internal/cache/semantic_lifecycle.go
+index 296d27e..0727b83 100644
+--- a/internal/cache/semantic_lifecycle.go
++++ b/internal/cache/semantic_lifecycle.go
+@@ -325,11 +325,11 @@ func (s *semanticCache) lookupLifecycleDecision(ctx context.Context, in Semantic
+ 	}
+ 	// Publication waiting is part of the same synchronous lookup budget. The
+ 	// inner lookup inherits this deadline instead of restarting it after the gate.
+-	ctx, cancelSyncBudget := bindSyncBudget(ctx, s.opts.SyncBudget)
++	ctx, cancelSyncBudget := bindSyncBudget(ctx, s.opts.lookupSyncBudget())
+ 	defer cancelSyncBudget()
+-	if s.opts.QueryBudget > 0 {
++	if budget := s.opts.lookupQueryBudget(); budget > 0 {
+ 		var cancel context.CancelFunc
+-		ctx, cancel = context.WithTimeout(ctx, s.opts.QueryBudget)
++		ctx, cancel = context.WithTimeout(ctx, budget)
+ 		defer cancel()
+ 	}
+ 	if ctx.Err() != nil {
+diff --git a/internal/cache/semantic_rerank_memo.go b/internal/cache/semantic_rerank_memo.go
+index 77fedf9..aefe00f 100644
+--- a/internal/cache/semantic_rerank_memo.go
++++ b/internal/cache/semantic_rerank_memo.go
+@@ -119,7 +119,7 @@ func (m *semanticRerankMemo) runPoolObserved(ctx context.Context, opts SemanticO
+ 		m.stats.ttlEvictions.Add(1)
+ 	}
+ 	m.stats.misses.Add(1)
+-	budget := opts.QueryBudget
++	budget := opts.lookupQueryBudget()
+ 	if opts.Reranker.Timeout > 0 && (budget <= 0 || opts.Reranker.Timeout < budget) {
+ 		budget = opts.Reranker.Timeout
+ 	}
+@@ -245,7 +245,7 @@ func (m *semanticRerankMemo) storeLocked(key [sha256.Size]byte, scores []semanti
+ func (m *semanticRerankMemo) runFlight(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, key [sha256.Size]byte, generation uint64, call *semanticRerankFlight, admission ...semanticDependencyAdmission) {
+ 	defer call.cancel()
+ 	err := admittedSemanticRerank(ctx, opts, query, candidates, admission...)
+-	err = semanticSharedBudgetError(ctx, err, opts.QueryBudget, opts.Reranker.Timeout)
++	err = semanticSharedBudgetError(ctx, err, opts.lookupQueryBudget(), opts.Reranker.Timeout)
+ 	// Preserve partial-response behavior for existing waiters without memoizing
+ 	// missing scores or errors for subsequent requests.
+ 	scores, complete := semanticRerankMemoScores(candidates)
+@@ -256,7 +256,7 @@ func (m *semanticRerankMemo) runFlight(ctx context.Context, opts SemanticOptions
+ 		}
+ 	}
+ 	m.mu.Lock()
+-	err = semanticSharedBudgetError(ctx, err, opts.QueryBudget, opts.Reranker.Timeout)
++	err = semanticSharedBudgetError(ctx, err, opts.lookupQueryBudget(), opts.Reranker.Timeout)
+ 	if m.flights[key] == call {
+ 		delete(m.flights, key)
+ 		live := false
+diff --git a/internal/cache/semantic_reuse_shadow.go b/internal/cache/semantic_reuse_shadow.go
+index 28f7203..1606423 100644
+--- a/internal/cache/semantic_reuse_shadow.go
++++ b/internal/cache/semantic_reuse_shadow.go
+@@ -452,7 +452,7 @@ func (s *semanticCache) evaluateReuse(parent context.Context, q semanticEntry, e
+ 	queryParent := parent
+ 	if enforce {
+ 		var cancel context.CancelFunc
+-		queryParent, cancel = context.WithTimeout(parent, s.opts.QueryBudget)
++		queryParent, cancel = bindSyncBudget(parent, s.opts.lookupQueryBudget())
+ 		defer cancel()
+ 	}
+ 	ctx, finish, ok := r.begin(queryParent)
+diff --git a/internal/cache/semantic_search_flight.go b/internal/cache/semantic_search_flight.go
+index d8309b9..1761290 100644
+--- a/internal/cache/semantic_search_flight.go
++++ b/internal/cache/semantic_search_flight.go
+@@ -121,7 +121,7 @@ func (f *semanticSearchFlights) runObserved(ctx context.Context, opts SemanticOp
+ 	var workCtx context.Context
+ 	if call == nil {
+ 		var cancel context.CancelFunc
+-		workCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), opts.QueryBudget)
++		workCtx, cancel = semanticWorkContext(context.WithoutCancel(ctx), opts.lookupQueryBudget())
+ 		call = &semanticSearchFlight{done: make(chan struct{}), cancel: cancel, resetGeneration: f.resetGeneration}
+ 		workCtx, call.observation = semanticObserveWork(workCtx, observation != nil)
+ 		if f.flights == nil {
+@@ -139,7 +139,7 @@ func (f *semanticSearchFlights) runObserved(ctx context.Context, opts SemanticOp
+ 		q = cloneSemanticEntry(q)
+ 		vector = append([]float64(nil), vector...)
+ 		ids = append([]string(nil), ids...)
+-		go f.work(workCtx, store, q, vector, limit, ids, key, call, opts.QueryBudget, admission...)
++		go f.work(workCtx, store, q, vector, limit, ids, key, call, opts.lookupQueryBudget(), admission...)
+ 	} else if observation != nil {
+ 		observation.Mode = "join"
+ 	}
+diff --git a/internal/config/config.go b/internal/config/config.go
+index 4549d3b..68b71ed 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -1732,6 +1732,10 @@ type SemanticCacheConfig struct {
+ 	FusedCandidates     int `yaml:"fused_candidates"`
+ 	RerankCandidates    int `yaml:"rerank_candidates"`
+ 	QueryBudgetMS       int `yaml:"query_budget_ms"`
++	// CompleteLookup waits for the complete semantic decision before origin.
++	// It disables foreground query/sync performance deadlines, not caller
++	// cancellation, bounded admission, dependency timeouts or background budgets.
++	CompleteLookup      bool `yaml:"complete_lookup"`
+ 	// SyncBudgetMS 是整条同步查询的可选总预算（毫秒），覆盖等槽、stage1、embedding、
+ 	// 向量检索和 rerank。0 = 不启用，继续只使用 query_budget_ms。它是实验候选，不是最优值。
+ 	SyncBudgetMS         int                       `yaml:"sync_budget_ms"`

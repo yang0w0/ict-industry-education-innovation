@@ -1,0 +1,16 @@
+--- index-candidate/cache.md
++++ profile-candidate/cache.md
+@@ -785,13 +785,7 @@
+
+ `cache.l3.graceful_profile_search_refresh`（`SemanticOptions.GracefulProfileSearchRefresh`）默认 false。false 保留 profile 写入成功后立即取消旧代向量查询的行为。显式 true 时，仅普通 profile 写入成功触发的刷新让已经登记的旧查询沿原 deadline 自然结束；新调用立即使用新 generation。旧查询的返回结果仍全部作废，旧 waiter 收到既有 `errSemanticSearchRefresh`，按原 caller 剩余预算重新规划与查询，不返回旧代候选，不重置预算。
+
+-旧查询在独立的 retired 集合保留取消登记，current 与 retired 合计沿用原注册容量。启用时若 retired 占用使总容量已满，返回既有 dependency busy 并走完整回源，计入现有 busy 统计；不能另发未登记 RPC，也不能把这类 MISS 排除出性能分母。旧 worker 完成或最后 waiter 离开时释放 retired；调用者取消、原 deadline、clear/Close/Reset 与未启用独立索引选项时的 metadata warmIndex 刷新仍会取消，未增加队列或后台 goroutine。此选项可能让慢旧查询多占用名额，必须以独立配置消融实测，不承诺消除其他原因的取消或提高命中率。来源/TTL/七围栏/评分/margin 与普通性能入口门禁不变。
+-
+-### 可选的索引查询刷新方式
+-
+-`cache.l3.graceful_index_search_refresh`（`SemanticOptions.GracefulIndexSearchRefresh`）独立默认 false，不启用 profile 选项。仅在 `warmIndex` 完整 metadata 载入成功并发布索引后，true 让旧查询沿原 deadline 自然结束；false 保留原强制取消。失败、截断或关闭 stage1 的载入不触发该刷新。周期刷新与 profile worker 等待期间的 metadata 刷新都经过同一入口；向量快照的获取方式、刷新频率与预算保持原样。
+-
+-索引选项复用原退休登记机制：新 join 使用新 generation，旧代即使成功也只返回 `errSemanticSearchRefresh`，在原 caller 剩余预算内重新规划，不交付旧候选。无论由哪项开关产生，current 与 retired 总容量始终合计；退休满额走既有 busy/完整回源，不发额外未登记查询。Clear/Reset、worker 退出、最后 caller 取消与原 deadline 仍可终止在途工作。该候选可能延长旧查询占用，收益与容量成本必须实测；不放宽 TTL、围栏、评分、来源、错误或停止门。PDT1 的 metadata/query 时间顺序与冻结强制刷新代码相符，但并未直接观察到 OS 中止者；新候选或后续成功不能改写旧失败或证明其唯一原因。
++旧查询在独立的 retired 集合保留取消登记，current 与 retired 合计沿用原注册容量。启用时若 retired 占用使总容量已满，返回既有 dependency busy 并走完整回源，计入现有 busy 统计；不能另发未登记 RPC，也不能把这类 MISS 排除出性能分母。旧 worker 完成或最后 waiter 离开时释放 retired；调用者取消、原 deadline、clear/Close/Reset 与普通 metadata warmIndex 强制刷新仍会取消，未增加队列或后台 goroutine。此选项可能让慢旧查询多占用名额，必须以独立配置消融实测，不承诺消除其他原因的取消或提高命中率。来源/TTL/七围栏/评分/margin 与普通性能入口门禁不变。
+
+ ### 可选来源元数据

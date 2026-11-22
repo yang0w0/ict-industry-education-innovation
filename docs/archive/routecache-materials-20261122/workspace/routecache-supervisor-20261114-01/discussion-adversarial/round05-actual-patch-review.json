@@ -1,0 +1,31 @@
+{
+  "decision": "ACCEPT",
+  "scope": "对封存patch的有限实际静态审查通过；只接受进入唯一验证成员的编译及规定检查，不授予服务/HTTP/样本权限。",
+  "patch_sha256": "78f5260dc82b94fe6c7b56953b13b361edc7af7da1dc5409844c00cfd957fa92",
+  "findings": [
+    "已读完整observation.patch、handoff、STATIC-CHECKS及总管独立回执。实际8文件变更与声明一致：M11仅为原Observer传Origin=start；M8仅传原Observer/Observation及增加记录器/调用点；未见新reader、Do、网络、锁、goroutine、命名空间或业务分支。",
+    "nil/无Observation/非enforce在构造器time.Now前返回；begin/end/stop/candidateReject均先判nil，finish只在非nil recorder的defer里调用。旧evaluateReuse仍通过nil参数走包装，normal/shadow不发布新reuse对象。静态关闭旁路成立，0分配及实际开销尚未实测。",
+    "Origin保留同进程handler单调时钟；独立M8零Origin显式lookup局部时钟。stop_elapsed_ns与first_candidate_reject_elapsed_ns在真实首次事件采样、后续不覆盖；finish只写End/ResultReason，不补造拒绝时间。未进入阶段Marshal为null，缺事件时间亦为null。",
+    "first_candidate_reject仅是本次实际扫描/后续候选检查的首个不合格事件，可能同时存在最终合法HIT；不是整库最早拒绝、Search内部拒绝或lookup整体失败。stop还包含verified_hit，不能将所有stop归为失败。",
+    "enforce候选循环显式index>0即break，因此verifier_error后的continue及verifier_not_equivalent后的循环结束在当前业务体中已确定不再尝试另一候选；其stop采样没有当前语义下的假终结问题。首次事件与最终result_reason仍须分别分析。",
+    "512B约束仅覆盖旧基础SemanticObservation结构（新增指针亦纳入既有unsafe.Sizeof测试）；指向的Reuse对象、分配和日志另计。原无reuse JSON1536B测试保留，新组合3072B为测试目标，不能把512B称为总堆/JSON上限。当前两项均不得预报PASS。",
+    "导出字段为固定枚举、数值及既有结果Reason，未见答案/问题/向量/原始候选ID/租户或错误正文写入新对象。既有latency_phases门和原受限Diagnostic门保留，不需要改tenant或开启完整Diagnostic。body-ready、远端成功/出站及背景CPU仍无此记录证明。"
+  ],
+  "blocking_changes": [],
+  "remaining_validation_gates": [
+    "唯一验证成员完成已规定编译/定向测试与必要仓库检查，并绑定实际源码、buildinfo与二进制SHA；本审查未运行这些命令。gofmt若改变字节，须重新封存patch/8文件SHA，不沿用本SHA代表格式化后的源。",
+    "实际执行六个新观测测试及既有512B/1536B界限测试，确认3072B、nil0分配、OFF/ON完整HIT与零候选不rerank、Reset/取消和快照不可变；未覆盖错误/拒绝子门须明列缺口，不拿fixture通过宣称所有分支已测。",
+    "构建通过不自动获得样本权限；之后由总管另给短诊断窗口。保持B、1000ms、原proof/fences、profile/GT/prime/输入/写入和原资源界限，不将观测ON性能当优化收益。"
+  ],
+  "evidence": [
+    {"path": "../member-cache/round05-observation-v1/observation.patch", "sections": ["internal/api/server.go", "internal/cache/semantic.go", "internal/cache/semantic_observation.go", "internal/cache/semantic_reuse_observation.go", "internal/cache/semantic_reuse_shadow.go", "internal/cache/semantic_reuse_observation_test.go", "docs/interfaces/cache.md", "docs/interfaces/api.md"]},
+    {"path": "../member-cache/round05-observation-v1/source/internal/cache/semantic_reuse_shadow.go", "lines": "635-638,674-682,712-718", "finding": "核准当前enforce单候选循环及实际stop/return语义。"},
+    {"path": "../member-cache/round05-observation-v1/source/internal/cache/semantic_observation_test.go", "lines": "14-28", "finding": "基础512B和旧无reuse JSON1536B断言仍存在，未执行。"},
+    {"path": "../member-cache/round05-observation-v1/observation-handoff.json", "fields": ["existing_export_gate", "export_schema", "prepared_tests", "review_and_validation"]},
+    {"path": "../member-cache/round05-observation-v1/STATIC-CHECKS.json", "fields": ["patch_sha256", "changed_files", "checks"]},
+    {"path": "../integration/round05-static-review.json", "fields": ["business_body_restored_exactly", "request_execution_parent_bytes_unchanged", "files"]}
+  ],
+  "unknowns": ["Go编译、gofmt、定向/规定测试、race、实际3072B/512B与分配界限、观测开销均未由本审查运行或验证。", "原49/57路径的阶段耗时及首次真实整体停止原因仍待授权诊断；补丁本身不是因果或性能证据。"],
+  "changed_files": ["round05-actual-patch-review.json"],
+  "validation": {"static": "ACCEPT", "Go_build": "NOT_RUN", "Go_tests": "NOT_RUN", "native_HTTP_services": "NOT_RUN", "product_changes_by_reviewer": 0, "new_agents_or_cross_chat_messages": 0}
+}

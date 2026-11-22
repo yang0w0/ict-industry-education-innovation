@@ -1,0 +1,157 @@
+{
+  "status": "READY_FOR_MEMBER_VALIDATION_ACTUAL_CHECK_CONFIG_AND_SERIAL_ABBA_ONLY",
+  "authorization": "REDACTED",
+  "parent_CFG": {
+    "path": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\G0.json",
+    "sha256": "443804fec26dfd62945da9f448b56d4c3d5c4b77054bf21147ebe0255c24af28",
+    "bytes": 7298
+  },
+  "control_A": {
+    "path": "workspace/routecache-supervisor-20261114-01\\member-routing\\control-ttft3000.json",
+    "sha256": "443804fec26dfd62945da9f448b56d4c3d5c4b77054bf21147ebe0255c24af28",
+    "bytes": 7298,
+    "byte_identical_to_parent": true,
+    "ttft_normalize_ms": 3000
+  },
+  "candidate_B": {
+    "path": "workspace/routecache-supervisor-20261114-01\\member-routing\\candidate-ttft300.json",
+    "sha256": "34e81c1a0482236da27382d8e18faac762676be3d5e3fb21cf41d036fe1843dc",
+    "bytes": 7297,
+    "ttft_normalize_ms": 300
+  },
+  "JSONPointer_differences": [
+    {
+      "pointer": "/routing/ttft_normalize_ms",
+      "old": 3000,
+      "new": 300
+    }
+  ],
+  "minimal_change_proof": {
+    "one_exact_text_replacement": true,
+    "removed_one_ascii_zero_byte_only": true,
+    "restoring_one_value_restores_full_semantic_parent": true,
+    "no_other_semantic_difference": true,
+    "json_patch": "workspace/routecache-supervisor-20261114-01\\member-routing\\ttft-normalize.patch.json",
+    "unified_diff": "workspace/routecache-supervisor-20261114-01\\member-routing\\ttft-normalize.diff"
+  },
+  "parameter_explanation": {
+    "purpose": "Test whether TTFT normalization suppresses fast/slow latency separation in existing weighted_cost ranking. Hypothesis only.",
+    "effective_M7_path": [
+      "M0 existing routing.ttft_normalize_ms numeric field -> M12 existing routing.Config.TTFTNormalizeMS binding (owning assembly confirmation/runtime validation belongs executor)",
+      "NewScheduler keeps positive300 (<=0 would default3000)",
+      "scoreConfigFrom copies c.TTFTNormalizeMS into immutable score snapshot",
+      "scoreWith uses ttftNorm=scfg.TTFTNormalizeMS then TTFTNorm=clamp01(ttft/ttftNorm)",
+      "effective output-class EWMATTFT weight multiplies TTFTNorm; original weight-sum normalization/tie/guard/atomic reserve stay active"
+    ],
+    "getter_note": "No new getter added; M7 owns existing Config scalar -> scoreConfigFrom snapshot -> scoreWith consumer. Does not depend on top-level weight override applicability.",
+    "clipping": ">=300ms all clip to1; under300 slope10x, >=300ms not10x and loses slow-vs-slower distinction.",
+    "example_only": {
+      "fast200_slow400_prior_TTFT_score_gap_if_weight_point2_sum1": 0.013333333333333334,
+      "candidate_gap": 0.06666666666666668
+    },
+    "tie": "weighted_cost epsilon remains absolute.02 after normalized cost; unchanged. No prediction_guard/strategy changes.",
+    "not_capacity_proof": true
+  },
+  "M0_validation": {
+    "existing_schema": "Parent G0 already contains /routing/ttft_normalize_ms numeric3000; candidate type remains integer with positive300. No new field or schema.",
+    "static_M7": "positive300 is retained; finite numeric value no constructor fallback.",
+    "M0_contract": "Only M0 interface was read; full legacy ttft_normalize scalar bounds are not exhaustively enumerated there. No cross-module implementation read. Do not label full Load/Validate PASS before actual execution.",
+    "actual_check_config": "NOT_RUN_BY_ROUTING; member-validation must run same frozen90002 gateway -config each runtime A/B -check-config before loads, preserve actual argv/env/stdout/stderr/exitcode. Require both accepted or stop without loading."
+  },
+  "executor_contract": {
+    "sole_executor": "member-validation",
+    "order": [
+      "A1",
+      "B1",
+      "B2",
+      "A2"
+    ],
+    "conditions_source": "workspace/routecache-supervisor-20261114-01\\iteration-02-decision.json",
+    "runtime_relocations": "Do not edit these sealed A/B files. Generate isolated per-arm runtime configs via identical relocation rules for listen/endpoints/dependency/cache directories/ports, record every pointer old/new in controller manifest. With relocations normalized, A/B semantic diff must remain exactly the one pointer. Any other policy/timeouts/weights/cache/Mock/input/logging/timing change stops intake.",
+    "identical_factors": [
+      "same90002 binary and buildinfo",
+      "same frozen workload/labels and4 excludedprime",
+      "C32 60s dispatch120s grace",
+      "cache1000 andQueryMemoOFF",
+      "fresh identical bank and restarted Mock/dependency state",
+      "same gateway/native logging/timing",
+      "same Mock delay/output/work-unit/capacity parameters"
+    ],
+    "first_pair_gate": "After complete A1/B1 stop expansion on any correctness failure, guardrail failure or P99 screen failure per decision; no within-arm instruction changes.",
+    "formal": "Not formal two-Mock600s result; old attempt02 D only historical engineering reference"
+  },
+  "references": [
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\scheduler.go",
+      "line": 169,
+      "field_or_symbol": "TTFTNormalizeMS float64"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\scheduler.go",
+      "line": 1366,
+      "field_or_symbol": "if cfg.TTFTNormalizeMS <= 0"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\scheduler.go",
+      "line": 3922,
+      "field_or_symbol": "TTFTNormalizeMS:           c.TTFTNormalizeMS"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4024,
+      "field_or_symbol": "ttftNorm := scfg.TTFTNormalizeMS"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4028,
+      "field_or_symbol": "b.TTFTNorm = clamp01"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4259,
+      "field_or_symbol": "ttftCost := w.EWMATTFT"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4285,
+      "field_or_symbol": "if sum := w.Sum(); sum > 0"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\scheduler.go",
+      "line": 2268,
+      "field_or_symbol": "epsilon := cfg.TieEpsilon"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\docs\\interfaces\\config.md",
+      "line": 76,
+      "field_or_symbol": "`Load`"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\docs\\interfaces\\routing.md",
+      "line": 181,
+      "field_or_symbol": "NewScheduler(sc Config"
+    }
+  ],
+  "validation": {
+    "ran": [
+      "Python JSON parse",
+      "recursive full-document semantic diff",
+      "byte-identical control comparison",
+      "exact one-byte deletion check",
+      "restore-value full semantic equality",
+      "SHA256 manifest and unified diff generation"
+    ],
+    "Go_check_config_HTTP_services_load": "NOT_RUN",
+    "product_source_changes": 0,
+    "production_default_changes": 0,
+    "weight20_candidate_generated": false
+  },
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\prepare_ttft_handoff.py",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\control-ttft3000.json",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\candidate-ttft300.json",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\ttft-normalize.patch.json",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\ttft-normalize.diff",
+    "workspace/routecache-supervisor-20261114-01\\member-routing\\config-handoff.json"
+  ]
+}

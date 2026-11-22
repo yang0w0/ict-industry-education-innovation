@@ -1,0 +1,230 @@
+{
+  "arms": [
+    "D",
+    "O"
+  ],
+  "budget": {
+    "carryover_note": "seeded from the cl9 final ledger line charged_total_seconds=10330; the incremental 5670 seconds are always counted and nothing is refunded",
+    "carryover_seconds": 5670,
+    "charge_rule": "each arm reserves seconds+10 before activation; activated failures are charged; no retry to pass",
+    "formal": {
+      "arms": 2,
+      "levels_max": 4,
+      "reserved_seconds": 14640,
+      "rounds": 3,
+      "seconds": 600,
+      "setup_reserve_seconds": 10
+    },
+    "legacy_note": "47300 was the prior two-ended campaign estimate; it is not the hard budget. The hard check is charged + reserved <= 86400",
+    "legacy_registered_estimate_seconds": 47300,
+    "limit_seconds": 86400,
+    "prior_charged_seconds": 4660,
+    "registered_estimate_seconds": 21400,
+    "screen": {
+      "arms": 2,
+      "levels": 15,
+      "reserved_seconds": 2100,
+      "seconds": 60,
+      "setup_reserve_seconds": 10
+    },
+    "unspent_old_reservation": "none; cl9 leftovers are not reused"
+  },
+  "campaign_goal": "descending equidistant sampling of 15 points C=300,280,...,20 (step 20) in the range C=20..300, with one 60 s screen D/O pair per point; find valid success points and the approximate success distribution; do not claim an integer global minimum or maximum over 1..300",
+  "created": {
+    "asia_shanghai": "2026-11-02T14:07:50+08:00",
+    "unix_ns": 1793599670602485400,
+    "utc": "2026-11-02T06:07:50Z"
+  },
+  "created_unix_ns": 1793599670602485400,
+  "evidence_accounting": {
+    "client_concurrency_cap": "300 is the CLIENT concurrency cap (worker limit), NOT a gateway queue capacity; gateway instance admission, queue capacity and wait times follow their own frozen configurations and are not derived from this number",
+    "failure_attribution": "causes are recorded separately: real 429 queue full, real 503 wait timeout, client timeout/cancel, host resource gate, monitoring or close-chain failure, source/identity/control accounting error",
+    "http_failure_statistics": "a measured-phase gate failure retains the full success/failure capacity statistics; evidence validity, capacity results and metric results are reported separately",
+    "invalid_insufficient_untested": "levels with INVALID, INSUFFICIENT or missing status are retained and are never treated as excluded tiers",
+    "mock_frozen_capacity": "the frozen Mock max-inflight=200 is a backend capacity parameter and is not changed; D 503 above it is real capacity evidence",
+    "null_metrics": "invalid or uncomputed metrics are written as null, never as 0",
+    "old_receipts": "cl4..cl9 receipts are frozen history and are never rewritten",
+    "real_granted": "granted, success and failure counts come from the raw records; a missing audit value is written null and is never described as zero granted",
+    "sampled_extremes_only": "the extremes reported are only the minimum and maximum among the 15 tested points; unsampled integers are untested and no monotonicity is assumed",
+    "schema": "closed_loop_evidence_accounting_v1",
+    "screen_not_formal": "a 60 s screen is not a 600 s three-round formal acceptance",
+    "status_single_reader": "sampler rows carry one normalized status field; numeric statuses are never mixed",
+    "wal_open_rotation": "the wal/open-N rotation ENOENT is qualified only with owned path, registered live qdrant identity, frozen binary hash and successor evidence, inside the bounded rescan budget; every other ENOENT stays fatal"
+  },
+  "inputs": {
+    "cap_rule": "min(14400, 2048*C*seconds/60); every sampled point uses the frozen 14400 formal prefix, so all 15 workload manifests carry identical formal bytes and the same seed",
+    "cohort": {
+      "NEW": "frozen novel",
+      "REPEAT": "frozen semantic_rewrite",
+      "target_fraction": 0.5
+    },
+    "construction": "frozen v9 phase bodies copied in order; only at_ms reset to 0; formal frozen prefix only; no extension, recycling or cloning",
+    "data_root": "workspace/pd31\\c\\formal-data-v2",
+    "equal_prefix_rule": "largest prefix with equal REPEAT and NEW counts that is a complete per-worker prefix in both arms",
+    "generator": "workspace/pd31\\c\\build_formal_data.py",
+    "input_seed": 2026103107,
+    "mock_rng_seed": 2026110101,
+    "population_check": "formal population 14400 rows (7200 REPEAT + 7200 NEW) supports every planned 60 s window; no run-time extension or selective request choice",
+    "source": "all 4 frozen source records, closed-loop concurrency 1",
+    "warmup": "all 64 frozen warmup records, closed-loop concurrency min(C,8)"
+  },
+  "load_model": {
+    "actual_http_inflight": "reconstructed from real HTTP start and terminal intervals; peak <= C and <= 300",
+    "cap_validation": "worker count C <= 300; actual HTTP in-flight peak <= C and <= 300; 301 is rejected by the CLI, the window scope check and the audit",
+    "client_concurrency_cap": 300,
+    "concurrencies": [
+      300,
+      280,
+      260,
+      240,
+      220,
+      200,
+      180,
+      160,
+      140,
+      120,
+      100,
+      80,
+      60,
+      40,
+      20
+    ],
+    "mock_frozen_capacity": "the D arm connects to the frozen Mock, whose max-inflight stays 200; at C>200 the D arm can receive real 503 above that frozen cap. This is a real capacity result, not a tooling failure, and Mock capacity is never raised to manufacture a ratio",
+    "per_worker_sequence": "record position p is sent by worker p%C+1 in position order",
+    "rps_input": 0,
+    "throughput_disclosure": "D and O may complete different total counts at the same C; the analyzed population is the largest equal REPEAT/NEW complete per-worker prefix common to both arms; unpaired and faster-worker tails are retained",
+    "type": "closed_loop_client_workers",
+    "worker_count_is_actual_concurrency": false,
+    "worker_limit": 300
+  },
+  "measurement": {
+    "diagnostics_only": [
+      "all-miss",
+      "hot"
+    ],
+    "drain_seconds": 30,
+    "formal_levels_max": 4,
+    "formal_rounds": 3,
+    "formal_seconds": 600,
+    "minimum_samples": {
+      "formal": {
+        "new": 100,
+        "total": 200
+      },
+      "screen": {
+        "new": 20,
+        "total": 40
+      }
+    },
+    "new_window": "(last content - first content)/(Mock work units - 1), ms per Mock work unit, NEW only",
+    "output_units": "Mock work units, not real-model tokens or TPOT",
+    "quantiles": "nearest-rank using actual registered N",
+    "screen_rounds": 1,
+    "screen_seconds": 60,
+    "thresholds": {
+      "new_p99_reduction": 0.3,
+      "ttft_p99_reduction": 0.5
+    },
+    "ttft": "first nonempty body minus HTTP request start, ms",
+    "window_origin": "client replay start"
+  },
+  "non_claims": [
+    "a complete 15-point 60 s screen is not a 15-point 600 s three-round formal pass",
+    "worker configuration is not actual HTTP concurrency evidence",
+    "D/O total request counts may differ; the measured prefix is the paired comparison",
+    "no failure, missing level, insufficient sample or invalid evidence is a pass",
+    "Mock work units are not real-model token TPOT",
+    "equidistant points do not prove a continuous success interval or monotonicity",
+    "INVALID tiers do not exclude untested tiers"
+  ],
+  "ordinary_performance_entry_enabled": false,
+  "ports": {
+    "embedding": 48102,
+    "gateway": 48105,
+    "mock": 48104,
+    "native_proxy": 48106,
+    "qdrant_grpc": 48101,
+    "qdrant_http": 48100,
+    "reranker": 48103
+  },
+  "primary_comparison": "paired D/O at the same fixed concurrency",
+  "protocol_id": "cl-sampling-v2",
+  "resources": {
+    "aggregate_early_bytes": 25769803776,
+    "aggregate_hard_bytes": 34359738368,
+    "audit_reserve_bytes": 117440512,
+    "finish_reserve_bytes": 67108864,
+    "min_available_memory_bytes": 7516192768,
+    "min_free_disk_bytes": 34359738368,
+    "next_action_memory_reserve_bytes": 536870912,
+    "page_gate_bytes": 8388608,
+    "path_budget": {
+      "hard_limit": 260,
+      "recommended_max": 252
+    },
+    "per_batch_early_bytes": 805306368,
+    "per_batch_hard_bytes": 1073741824
+  },
+  "sampling": {
+    "arms_per_point": 2,
+    "order": [
+      300,
+      280,
+      260,
+      240,
+      220,
+      200,
+      180,
+      160,
+      140,
+      120,
+      100,
+      80,
+      60,
+      40,
+      20
+    ],
+    "points": 15,
+    "retest_rule": "a point already measured in any prior root may be measured once here under the new identity; no old receipt is overwritten or reused",
+    "rounds": 1,
+    "seconds": 60,
+    "serial": true,
+    "stage": "screen",
+    "step": 20,
+    "windows": 30
+  },
+  "schema": "closed_loop_concurrency_protocol_v1",
+  "source_manifest_sha256": "896cc324f0adcc2cc38fd0806b7b7e3f7320fda6c7fc40dbf9f0f66530392477",
+  "status": "frozen_before_business",
+  "stops": [
+    "source/correctness invalid at a level is retained as that arm's INVALID; it does not stop other points",
+    "source or asset hash drift stops the stage",
+    "resource gate denial is recorded as NOT_ACTIVATED for that window; thresholds are never lowered and the gate is never bypassed",
+    "control/lifecycle unconfirmed (ownership, stack close, process exit) stops the stage",
+    "actual in-flight exceeding C or 300 stops the stage",
+    "any failed or incomplete granted request invalidates that arm and is retained",
+    "a valid failed pair does not stop other sampling points",
+    "absolute cutoff/deadline or total budget reached stops the stage"
+  ],
+  "timebox": {
+    "complete_candidates_max": 3,
+    "deadline_asia_shanghai": "2026-11-11T09:59:26+08:00",
+    "hours_limit": 240,
+    "last_new_load_asia_shanghai": "2026-11-10T21:59:26+08:00",
+    "milestone_hours": [
+      24,
+      72,
+      144,
+      192,
+      216,
+      228,
+      240
+    ],
+    "pure_load_budget_hours": 24
+  },
+  "v9_plan": {
+    "path": "workspace/pd31\\main\\pdh901-plan.json",
+    "sha256": "2040feccdce940ea558edc2a018acd908e791058cd0619fdae81a3257a4467f1"
+  },
+  "v9_root": "workspace/cl10-20261102-7e42\\audit"
+}

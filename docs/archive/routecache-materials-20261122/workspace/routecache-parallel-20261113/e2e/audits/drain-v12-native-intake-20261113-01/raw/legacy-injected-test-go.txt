@@ -1,0 +1,387 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type drainE2EMockDeps struct {
+	mu            sync.Mutex
+	putIDs        map[string]struct{}
+	putCalls      atomic.Int64
+	embedDelayNS  atomic.Int64
+	firstEmbedHit chan struct{}
+	embedOnce     sync.Once
+}
+
+func newDrainE2EDeps() *drainE2EMockDeps {
+	return &drainE2EMockDeps{
+		putIDs:        make(map[string]struct{}),
+		firstEmbedHit: make(chan struct{}),
+	}
+}
+
+func TestGatewaySemanticShutdownDrainsBacklogOnSignal(t *testing.T) {
+	deps := newDrainE2EDeps()
+	l3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/embed":
+			if d := time.Duration(deps.embedDelayNS.Load()); d > 0 {
+				deps.embedOnce.Do(func() { close(deps.firstEmbedHit) })
+				time.Sleep(d)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"embedding":[1,0,0]}]}`))
+		case "/rerank":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"results":[{"index":0,"relevance_score":4.0}]}`))
+		case "/collections/l3":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"result":{"config":{"params":{"vectors":{"size":3}}}},"status":"green"}`))
+		case "/collections/l3/points/scroll":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"result":{"points":[],"next_page_offset":null},"status":"ok"}`))
+		case "/collections/l3/index":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/collections/l3/points":
+			var body struct {
+				Points []struct {
+					ID string `json:"id"`
+				} `json:"points"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			deps.mu.Lock()
+			for _, p := range body.Points {
+				deps.putIDs[p.ID] = struct{}{}
+			}
+			deps.mu.Unlock()
+			deps.putCalls.Add(int64(len(body.Points)))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"result":{"status":"completed"},"status":"ok"}`))
+		case "/collections/l3/points/query":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"result":{"points":[]},"status":"ok"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer l3Srv.Close()
+
+	upstreamSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health", "/v1/models":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/metrics":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(""))
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"up-1","object":"chat.completion","model":"test-model","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"answer"}}],"usage":{"prompt_tokens":8,"completion_tokens":4,"total_tokens":12}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstreamSrv.Close()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve listen port: %v", err)
+	}
+	listenAddr := ln.Addr().String()
+	_ = ln.Close()
+
+	tmpDir := t.TempDir()
+	binPath := filepath.Join(tmpDir, "gateway.exe")
+	if sealed := os.Getenv("MAAS_GATEWAY_TEST_BINARY"); sealed != "" {
+		raw, err := os.ReadFile(sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		actual := fmt.Sprintf("%x", sha256.Sum256(raw))
+		if actual != os.Getenv("MAAS_GATEWAY_TEST_BINARY_SHA256") {
+			t.Fatal("sealed binary SHA mismatch")
+		}
+		if err := os.WriteFile(binPath, raw, 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("actual_gateway_sha256=%s", actual)
+	} else {
+		buildCmd := exec.Command("go", "build", "-o", binPath, ".")
+		if out, err := buildCmd.CombinedOutput(); err != nil {
+			t.Fatalf("go build gateway failed: %v\n%s", err, string(out))
+		}
+	}
+
+	cfg := map[string]any{
+		"server": map[string]any{
+			"listen":                 listenAddr,
+			"read_header_timeout_ms": 5000,
+		},
+		"auth": map[string]any{
+			"api_keys":        []string{"sk-drain-test"},
+			"allow_anonymous": false,
+		},
+		"models": []any{
+			map[string]any{
+				"name":           "test-model",
+				"backend_model":  "test-model",
+				"cache_revision": "r1",
+				"max_context":    8192,
+				"endpoints": []any{
+					map[string]any{"id": "up-1", "url": upstreamSrv.URL, "weight": 1},
+				},
+			},
+		},
+		"logging": map[string]any{"level": "info", "access_log": false},
+		"routing": map[string]any{
+			"weights": map[string]any{
+				"gpu": 0.25, "concurrency": 0.25, "ewma_ttft": 0.2,
+				"queue": 0.15, "context_mismatch": 0.15, "prefix_affinity": 0.0,
+			},
+			"log_decisions": false,
+		},
+		"breaker":   map[string]any{"failure_threshold": 3, "success_threshold": 2, "cooldown_ms": 5000},
+		"collector": map[string]any{"health_interval_ms": 5000, "metrics_interval_ms": 5000},
+		"prefix":    map[string]any{"enabled": false},
+		"metrics":   map[string]any{"enabled": false},
+		"rate_limit": map[string]any{
+			"enabled": false,
+		},
+		"cache": map[string]any{
+			"enabled": true,
+			"l1":      map[string]any{"max_entries": 256, "ttl_seconds": 60},
+			"l2":      map[string]any{"driver": "memory", "ttl_seconds": 60},
+			"l3": map[string]any{
+				"enabled":                      true,
+				"mode":                         "enforce",
+				"knowledge_revision":           "k1",
+				"context_window_tokens":        32768,
+				"chunk_tokens":                 2048,
+				"chunk_overlap_tokens":         256,
+				"dense_candidates":             20,
+				"sparse_candidates":            20,
+				"fused_candidates":             10,
+				"rerank_candidates":            5,
+				"profile_queue_capacity":       128,
+				"max_entries":                  256,
+				"ttl_seconds":                  600,
+				"query_budget_ms":              1000,
+				"disable_vector_snapshot_warm": true,
+				"score": map[string]any{
+					"question": 0.35, "evidence": 0.35, "session": 0.15, "slots": 0.15,
+					"threshold": 0.7, "margin": 0.06,
+				},
+				"answer_guard": map[string]any{"enabled": true, "max_answer_bytes": 4096},
+				"eviction":     map[string]any{"enabled": false},
+				"query_memo":   map[string]any{"enabled": false},
+				"stage1": map[string]any{
+					"enabled":          true,
+					"index_refresh_ms": 30000,
+				},
+				"embedding":    map[string]any{"endpoint": l3Srv.URL + "/embed", "model": "test-embed", "timeout_ms": 2000},
+				"reranker":     map[string]any{"endpoint": l3Srv.URL + "/rerank", "model": "test-rerank", "timeout_ms": 2000},
+				"vector_store": map[string]any{"driver": "qdrant", "address": l3Srv.URL, "collection": "l3"},
+			},
+		},
+	}
+	cfgBytes, _ := json.MarshalIndent(cfg, "", "  ")
+	cfgPath := filepath.Join(tmpDir, "config.json")
+	if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	logPath := filepath.Join(tmpDir, "gateway.log")
+	if root := os.Getenv("MAAS_GATEWAY_ARTIFACTS_ROOT"); root != "" {
+		target := filepath.Join(root, t.Name())
+		if err := os.MkdirAll(target, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"gateway.exe", "config.json"} {
+			raw, err := os.ReadFile(filepath.Join(tmpDir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(target, name), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(func() {
+			raw, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if err := os.WriteFile(filepath.Join(target, "gateway.log"), raw, 0600); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		t.Fatalf("create gateway log: %v", err)
+	}
+
+	gwCmd := exec.Command(binPath, "-config", cfgPath, "-routing", "round_robin", "-semantic-shutdown-drain", "8s")
+	gwCmd.Stdout = logFile
+	gwCmd.Stderr = logFile
+	gwCmd.SysProcAttr = gatewayProcessAttr()
+	if err := gwCmd.Start(); err != nil {
+		_ = logFile.Close()
+		t.Fatalf("start gateway: %v", err)
+	}
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- gwCmd.Wait()
+	}()
+	t.Cleanup(func() {
+		if gwCmd.Process != nil && gwCmd.ProcessState == nil {
+			_ = gwCmd.Process.Kill()
+		}
+		_ = logFile.Close()
+	})
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	readyURL := fmt.Sprintf("http://%s/readyz", listenAddr)
+	deadline := time.Now().Add(10 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		select {
+		case earlyErr := <-waitDone:
+			_ = logFile.Close()
+			rawLog, _ := os.ReadFile(logPath)
+			t.Fatalf("gateway exited early (%v):\n%s", earlyErr, string(rawLog))
+		default:
+		}
+		resp, err := client.Get(readyURL)
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !ready {
+		_ = logFile.Close()
+		rawLog, _ := os.ReadFile(logPath)
+		t.Fatalf("gateway never became ready:\n%s", string(rawLog))
+	}
+
+	// Wait briefly so initial background index warm completes before delayed profiling starts.
+	time.Sleep(100 * time.Millisecond)
+	deps.embedDelayNS.Store(int64(45 * time.Millisecond))
+
+	const totalRequests = 12
+	chatURL := fmt.Sprintf("http://remote-host.invalid/v1/chat/completions", listenAddr)
+	for i := range totalRequests {
+		payload, _ := json.Marshal(map[string]any{
+			"model": "test-model",
+			"messages": []map[string]string{
+				{"role": "user", "content": fmt.Sprintf("Unique drain question number %d please answer briefly?", i)},
+			},
+			"temperature": 0,
+			"max_tokens":  16,
+			"stream":      false,
+		})
+		req, _ := http.NewRequest(http.MethodPost, chatURL, bytes.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer REDACTED")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("chat request %d failed: %v", i, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("chat request %d status=%d body=%s", i, resp.StatusCode, string(body))
+		}
+	}
+
+	// Ensure the background profile worker is actively mid-queue when shutdown arrives.
+	select {
+	case <-deps.firstEmbedHit:
+	case <-time.After(3 * time.Second):
+		t.Fatal("background profile worker never started processing queued tasks")
+	}
+	if got := deps.putCalls.Load(); got >= totalRequests {
+		t.Fatalf("test fixture drained too fast before signal (%d/%d)", got, totalRequests)
+	}
+
+	sendGatewayShutdownSignal(t, gwCmd.Process.Pid)
+
+	var exitErr error
+	select {
+	case exitErr = <-waitDone:
+	case <-time.After(15 * time.Second):
+		t.Fatal("gateway did not exit within timeout")
+	}
+	_ = logFile.Close()
+	rawLog, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read gateway log: %v", err)
+	}
+	if exitErr != nil {
+		t.Fatalf("gateway exited with error: %v\nlog:\n%s", exitErr, string(rawLog))
+	}
+
+	var drainEvent map[string]any
+	for _, line := range strings.Split(string(rawLog), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var evt map[string]any
+		if json.Unmarshal([]byte(line), &evt) == nil && evt["msg"] == "semantic_shutdown_drained" {
+			drainEvent = evt
+		}
+	}
+	if drainEvent == nil {
+		t.Fatalf("missing semantic_shutdown_drained event in gateway log:\n%s", string(rawLog))
+	}
+	if drainEvent["http_drained"] != true || drainEvent["worker_joined"] != true || drainEvent["forced_cancel"] != false {
+		t.Fatalf("unexpected drain flags: %+v", drainEvent)
+	}
+	if queuedAtReq, _ := drainEvent["queued_tasks_at_request"].(float64); queuedAtReq <= 0 {
+		t.Fatalf("expected non-empty queue at shutdown request, got queued_tasks_at_request=%v (%+v)", drainEvent["queued_tasks_at_request"], drainEvent)
+	}
+	if pending, _ := drainEvent["pending_semantic_tasks"].(float64); pending != 0 {
+		t.Fatalf("shutdown left %v pending semantic tasks undrained (drain_event=%+v)", pending, drainEvent)
+	}
+	if actAfter, _ := drainEvent["active_work_after_join"].(float64); actAfter != 0 {
+		t.Fatalf("active_work_after_join=%v, want 0", actAfter)
+	}
+	if elapsed, ok := drainEvent["elapsed_ms"].(float64); !ok || elapsed > 8000 {
+		t.Fatalf("shared8second budget not met: %+v", drainEvent)
+	}
+	if failures, ok := drainEvent["profile_failures_during_drain"].(float64); !ok || failures != 0 {
+		t.Fatalf("dependency failures during successful drain: %+v", drainEvent)
+	}
+
+	deps.mu.Lock()
+	uniquePuts := len(deps.putIDs)
+	deps.mu.Unlock()
+	if uniquePuts != totalRequests {
+		t.Fatalf("persisted %d unique vector puts, want %d (tasks dropped or not drained)", uniquePuts, totalRequests)
+	}
+	t.Logf("drain_event=%+v unique_puts=%d", drainEvent, uniquePuts)
+}

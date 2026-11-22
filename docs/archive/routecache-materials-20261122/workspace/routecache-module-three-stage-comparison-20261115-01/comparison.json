@@ -1,0 +1,1562 @@
+{
+  "schema": "module-three-stage-comparison-v1",
+  "date": "2026-11-15",
+  "sources": {
+    "ablation32": {
+      "path": "workspace/routecache-module-ablation-c32-20261115-01\\summary.json",
+      "sha256": "3ae5030190aac72284544187d6ee38266551f531a705ce5302dba66abe5fb248"
+    },
+    "ablation128": {
+      "path": "workspace/routecache-module-ablation-c128-20261114-01\\summary.json",
+      "sha256": "ced0a95939ad7df6df3a8fd3d3dfcef6cecb4228092989ed11fa67faf06cf8c1"
+    },
+    "repair": {
+      "path": "workspace/routecache-l3-latency-implementation-20261115-01\\bench-combined\\summary.json",
+      "sha256": "52188b84f665f06c37e617a36400c7a672d40e8f2fbbdbf0c07bf6b0dfc89341"
+    },
+    "stability": {
+      "path": "workspace/routecache-cache-stability-20261115-01\\statistics\\analysis.json",
+      "sha256": "5bec1a8042be2448973b89f5ffcced12f26a274028c5de303bd13c566e00d8b1"
+    },
+    "stability_windows": {
+      "path": "workspace/routecache-cache-stability-20261115-01\\summary.json",
+      "sha256": "7178030fc127a04f38573fb0bfb3aba40c306e89253f0e2a11b33c56a4e5bcd7"
+    }
+  },
+  "repair": {
+    "32": [
+      {
+        "id": "L3",
+        "label": "L3 单独开启",
+        "baseline": {
+          "source": "repair",
+          "arm": "C32_ISO_B0",
+          "requests": 960,
+          "successes": 960,
+          "errors": 0,
+          "ttft_p99_ms": 434.21934699999997,
+          "avg_tpot_ms": 13.584186065452757,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "repair",
+          "arm": "C32_ISO_ORIG_L3_ONLY",
+          "requests": 959,
+          "successes": 959,
+          "errors": 0,
+          "ttft_p99_ms": 799.9313219999998,
+          "avg_tpot_ms": 12.956941028630544,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "cache",
+            "cache.l3"
+          ]
+        },
+        "after": {
+          "source": "repair",
+          "arm": "C32_ISO_CAND_L3_BOUNDED_OVERLAP",
+          "requests": 962,
+          "successes": 962,
+          "errors": 0,
+          "ttft_p99_ms": 438.94246899999996,
+          "avg_tpot_ms": 13.509426274002651,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "cache",
+            "cache.l3"
+          ]
+        },
+        "after_minus_before": {
+          "ttft_p99_ms": {
+            "ms": -360.98885299999984,
+            "percent": -45.127480706399936
+          },
+          "avg_tpot_ms": {
+            "ms": 0.5524852453721074,
+            "percent": 4.264009878190378
+          }
+        },
+        "after_minus_baseline": {
+          "ttft_p99_ms": {
+            "ms": 4.723121999999989,
+            "percent": 1.0877272126706972
+          },
+          "avg_tpot_ms": {
+            "ms": -0.0747597914501057,
+            "percent": -0.5503442833445504
+          }
+        }
+      },
+      {
+        "id": "FULL",
+        "label": "网关全开",
+        "baseline": {
+          "source": "repair",
+          "arm": "C32_ISO_B0",
+          "requests": 960,
+          "successes": 960,
+          "errors": 0,
+          "ttft_p99_ms": 434.21934699999997,
+          "avg_tpot_ms": 13.584186065452757,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "repair",
+          "arm": "C32_ORIG_FULL_STAGED",
+          "requests": 1155,
+          "successes": 1155,
+          "errors": 0,
+          "ttft_p99_ms": 882.7458920000004,
+          "avg_tpot_ms": 10.705219514606128,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "logging",
+            "metrics",
+            "routing",
+            "registry_collector_required",
+            "cache.l1",
+            "cache.l2",
+            "cache.singleflight",
+            "cache.l3",
+            "cache.l1.admission",
+            "cache.l3.stage1",
+            "prefix",
+            "rate_limit",
+            "retry"
+          ]
+        },
+        "after": {
+          "source": "repair",
+          "arm": "C32_CAND_BOUNDED_OVERLAP",
+          "requests": 1111,
+          "successes": 1111,
+          "errors": 0,
+          "ttft_p99_ms": 413.94369000000006,
+          "avg_tpot_ms": 11.591665471980267,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "logging",
+            "metrics",
+            "routing",
+            "registry_collector_required",
+            "cache.l1",
+            "cache.l2",
+            "cache.singleflight",
+            "cache.l3",
+            "cache.l1.admission",
+            "cache.l3.stage1",
+            "prefix",
+            "rate_limit",
+            "retry"
+          ]
+        },
+        "after_minus_before": {
+          "ttft_p99_ms": {
+            "ms": -468.8022020000003,
+            "percent": -53.107265210586796
+          },
+          "avg_tpot_ms": {
+            "ms": 0.8864459573741392,
+            "percent": 8.280502386379629
+          }
+        },
+        "after_minus_baseline": {
+          "ttft_p99_ms": {
+            "ms": -20.27565699999991,
+            "percent": -4.669450391854579
+          },
+          "avg_tpot_ms": {
+            "ms": -1.9925205934724897,
+            "percent": -14.667942443308101
+          }
+        }
+      }
+    ],
+    "128": [
+      {
+        "id": "L3",
+        "label": "L3 单独开启",
+        "baseline": {
+          "source": "repair",
+          "arm": "C128_ISO_B0",
+          "requests": 1558,
+          "successes": 1558,
+          "errors": 0,
+          "ttft_p99_ms": 2224.5909819999997,
+          "avg_tpot_ms": 31.744211284404596,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "repair",
+          "arm": "C128_ISO_ORIG_L3_ONLY",
+          "requests": 1557,
+          "successes": 1557,
+          "errors": 0,
+          "ttft_p99_ms": 2761.2657040000004,
+          "avg_tpot_ms": 31.115668152463602,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "cache",
+            "cache.l3"
+          ]
+        },
+        "after": {
+          "source": "repair",
+          "arm": "C128_ISO_CAND_L3_BOUNDED_OVERLAP",
+          "requests": 1562,
+          "successes": 1562,
+          "errors": 0,
+          "ttft_p99_ms": 2216.628789,
+          "avg_tpot_ms": 31.63830878492141,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "cache",
+            "cache.l3"
+          ]
+        },
+        "after_minus_before": {
+          "ttft_p99_ms": {
+            "ms": -544.6369150000005,
+            "percent": -19.724176279415396
+          },
+          "avg_tpot_ms": {
+            "ms": 0.5226406324578079,
+            "percent": 1.679670286676549
+          }
+        },
+        "after_minus_baseline": {
+          "ttft_p99_ms": {
+            "ms": -7.962192999999843,
+            "percent": -0.3579171660959224
+          },
+          "avg_tpot_ms": {
+            "ms": -0.10590249948318586,
+            "percent": -0.33361200419936843
+          }
+        }
+      },
+      {
+        "id": "FULL",
+        "label": "网关全开",
+        "baseline": {
+          "source": "repair",
+          "arm": "C128_ISO_B0",
+          "requests": 1558,
+          "successes": 1558,
+          "errors": 0,
+          "ttft_p99_ms": 2224.5909819999997,
+          "avg_tpot_ms": 31.744211284404596,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "repair",
+          "arm": "C128_ORIG_FULL_STAGED",
+          "requests": 1641,
+          "successes": 1641,
+          "errors": 0,
+          "ttft_p99_ms": 1693.5488799999996,
+          "avg_tpot_ms": 29.480265145124683,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "logging",
+            "metrics",
+            "routing",
+            "registry_collector_required",
+            "cache.l1",
+            "cache.l2",
+            "cache.singleflight",
+            "cache.l3",
+            "cache.l1.admission",
+            "cache.l3.stage1",
+            "prefix",
+            "rate_limit",
+            "retry"
+          ]
+        },
+        "after": {
+          "source": "repair",
+          "arm": "C128_CAND_BOUNDED_OVERLAP",
+          "requests": 1643,
+          "successes": 1643,
+          "errors": 0,
+          "ttft_p99_ms": 1575.084592,
+          "avg_tpot_ms": 29.591569619622256,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "logging",
+            "metrics",
+            "routing",
+            "registry_collector_required",
+            "cache.l1",
+            "cache.l2",
+            "cache.singleflight",
+            "cache.l3",
+            "cache.l1.admission",
+            "cache.l3.stage1",
+            "prefix",
+            "rate_limit",
+            "retry"
+          ]
+        },
+        "after_minus_before": {
+          "ttft_p99_ms": {
+            "ms": -118.46428799999967,
+            "percent": -6.995032112683974
+          },
+          "avg_tpot_ms": {
+            "ms": 0.11130447449757241,
+            "percent": 0.37755588000869533
+          }
+        },
+        "after_minus_baseline": {
+          "ttft_p99_ms": {
+            "ms": -649.5063899999998,
+            "percent": -29.19666560079581
+          },
+          "avg_tpot_ms": {
+            "ms": -2.1526416647823403,
+            "percent": -6.781210109447255
+          }
+        }
+      }
+    ]
+  },
+  "modules": {
+    "32": [
+      {
+        "id": "M1",
+        "label": "M1 日志",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation32",
+          "arm": "B0",
+          "requests": 966,
+          "successes": 966,
+          "errors": 0,
+          "ttft_p99_ms": 432.241005,
+          "avg_tpot_ms": 13.467247313379305,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation32",
+          "arm": "M1",
+          "requests": 966,
+          "successes": 966,
+          "errors": 0,
+          "ttft_p99_ms": 430.39761999999996,
+          "avg_tpot_ms": 13.460382796987334,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "logging"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M2",
+        "label": "M2 指标采集",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation32",
+          "arm": "B0",
+          "requests": 966,
+          "successes": 966,
+          "errors": 0,
+          "ttft_p99_ms": 432.241005,
+          "avg_tpot_ms": 13.467247313379305,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation32",
+          "arm": "M2",
+          "requests": 966,
+          "successes": 966,
+          "errors": 0,
+          "ttft_p99_ms": 431.48159,
+          "avg_tpot_ms": 13.466034450856686,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "metrics"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M7",
+        "label": "M7 动态调度",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation32",
+          "arm": "B0",
+          "requests": 966,
+          "successes": 966,
+          "errors": 0,
+          "ttft_p99_ms": 432.241005,
+          "avg_tpot_ms": 13.467247313379305,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation32",
+          "arm": "M7",
+          "requests": 1099,
+          "successes": 1099,
+          "errors": 0,
+          "ttft_p99_ms": 413.57235599999996,
+          "avg_tpot_ms": 11.78473960508121,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "routing",
+            "collector_required"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M8_exact",
+        "label": "M8 精确缓存组（L1/L2/请求合并）",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation32",
+          "arm": "B0",
+          "requests": 966,
+          "successes": 966,
+          "errors": 0,
+          "ttft_p99_ms": 432.241005,
+          "avg_tpot_ms": 13.467247313379305,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation32",
+          "arm": "M8_exact",
+          "requests": 970,
+          "successes": 970,
+          "errors": 0,
+          "ttft_p99_ms": 430.488934,
+          "avg_tpot_ms": 13.445508434126145,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "cache"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M8_serial",
+        "label": "M8 L3 旧串行模式",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation32",
+          "arm": "B0",
+          "requests": 966,
+          "successes": 966,
+          "errors": 0,
+          "ttft_p99_ms": 432.241005,
+          "avg_tpot_ms": 13.467247313379305,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation32",
+          "arm": "M8_serial",
+          "requests": 979,
+          "successes": 979,
+          "errors": 0,
+          "ttft_p99_ms": 644.330094000001,
+          "avg_tpot_ms": 12.950668549781634,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "cache",
+            "cache.l3"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M8_semantic",
+        "label": "M8 L3 原 staged 模式",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation32",
+          "arm": "B0",
+          "requests": 966,
+          "successes": 966,
+          "errors": 0,
+          "ttft_p99_ms": 432.241005,
+          "avg_tpot_ms": 13.467247313379305,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation32",
+          "arm": "M8_semantic",
+          "requests": 988,
+          "successes": 988,
+          "errors": 0,
+          "ttft_p99_ms": 438.915105,
+          "avg_tpot_ms": 13.183146908572157,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "cache",
+            "cache.l3"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M9_dependency",
+        "label": "M9 前缀亲和（依赖 M7）",
+        "reference": "M7",
+        "baseline": {
+          "source": "ablation32",
+          "arm": "M7",
+          "requests": 1099,
+          "successes": 1099,
+          "errors": 0,
+          "ttft_p99_ms": 413.57235599999996,
+          "avg_tpot_ms": 11.78473960508121,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "routing",
+            "collector_required"
+          ]
+        },
+        "before": {
+          "source": "ablation32",
+          "arm": "M9_dependency",
+          "requests": 1125,
+          "successes": 1125,
+          "errors": 0,
+          "ttft_p99_ms": 404.120496,
+          "avg_tpot_ms": 11.489239599650043,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "routing_required",
+            "collector_required",
+            "prefix"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M10",
+        "label": "M10 限流放行路径",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation32",
+          "arm": "B0",
+          "requests": 966,
+          "successes": 966,
+          "errors": 0,
+          "ttft_p99_ms": 432.241005,
+          "avg_tpot_ms": 13.467247313379305,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation32",
+          "arm": "M10",
+          "requests": 970,
+          "successes": 970,
+          "errors": 0,
+          "ttft_p99_ms": 431.726595,
+          "avg_tpot_ms": 13.44993956733501,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "rate_limit"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M11_retry",
+        "label": "M11 重试开关（零故障）",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation32",
+          "arm": "B0",
+          "requests": 966,
+          "successes": 966,
+          "errors": 0,
+          "ttft_p99_ms": 432.241005,
+          "avg_tpot_ms": 13.467247313379305,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation32",
+          "arm": "M11_retry",
+          "requests": 970,
+          "successes": 970,
+          "errors": 0,
+          "ttft_p99_ms": 430.26532699999996,
+          "avg_tpot_ms": 13.434607897556619,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "retry"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      }
+    ],
+    "128": [
+      {
+        "id": "M1",
+        "label": "M1 日志",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation128",
+          "arm": "B0",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.677185,
+          "avg_tpot_ms": 31.579724610070294,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation128",
+          "arm": "M1",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.438995,
+          "avg_tpot_ms": 31.563851259540833,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "logging"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M2",
+        "label": "M2 指标采集",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation128",
+          "arm": "B0",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.677185,
+          "avg_tpot_ms": 31.579724610070294,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation128",
+          "arm": "M2",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.460725,
+          "avg_tpot_ms": 31.562629784495325,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "metrics"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M7",
+        "label": "M7 动态调度",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation128",
+          "arm": "B0",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.677185,
+          "avg_tpot_ms": 31.579724610070294,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation128",
+          "arm": "M7",
+          "requests": 1624,
+          "successes": 1624,
+          "errors": 0,
+          "ttft_p99_ms": 1551.7480309999999,
+          "avg_tpot_ms": 30.1054227027656,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "routing",
+            "collector_required"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M8_exact",
+        "label": "M8 精确缓存组（L1/L2/请求合并）",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation128",
+          "arm": "B0",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.677185,
+          "avg_tpot_ms": 31.579724610070294,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation128",
+          "arm": "M8_exact",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.190255,
+          "avg_tpot_ms": 31.553289467121207,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "cache"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M8_serial",
+        "label": "M8 L3 旧串行模式",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation128",
+          "arm": "B0",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.677185,
+          "avg_tpot_ms": 31.579724610070294,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation128",
+          "arm": "M8_serial",
+          "requests": 1558,
+          "successes": 1558,
+          "errors": 0,
+          "ttft_p99_ms": 2757.509037,
+          "avg_tpot_ms": 31.047825511709945,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "cache",
+            "cache.l3"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M8_semantic",
+        "label": "M8 L3 原 staged 模式",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation128",
+          "arm": "B0",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.677185,
+          "avg_tpot_ms": 31.579724610070294,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation128",
+          "arm": "M8_semantic",
+          "requests": 1586,
+          "successes": 1586,
+          "errors": 0,
+          "ttft_p99_ms": 2214.950465,
+          "avg_tpot_ms": 31.156322731876354,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "cache",
+            "cache.l3"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M9_dependency",
+        "label": "M9 前缀亲和（依赖 M7）",
+        "reference": "M7",
+        "baseline": {
+          "source": "ablation128",
+          "arm": "M7",
+          "requests": 1624,
+          "successes": 1624,
+          "errors": 0,
+          "ttft_p99_ms": 1551.7480309999999,
+          "avg_tpot_ms": 30.1054227027656,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "routing",
+            "collector_required"
+          ]
+        },
+        "before": {
+          "source": "ablation128",
+          "arm": "M9_dependency",
+          "requests": 1641,
+          "successes": 1641,
+          "errors": 0,
+          "ttft_p99_ms": 1566.3494999999996,
+          "avg_tpot_ms": 29.99113547049763,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "routing_required",
+            "collector_required",
+            "prefix"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M10",
+        "label": "M10 限流放行路径",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation128",
+          "arm": "B0",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.677185,
+          "avg_tpot_ms": 31.579724610070294,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation128",
+          "arm": "M10",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.009705,
+          "avg_tpot_ms": 31.555577094458016,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "rate_limit"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      },
+      {
+        "id": "M11_retry",
+        "label": "M11 重试开关（零故障）",
+        "reference": "B0",
+        "baseline": {
+          "source": "ablation128",
+          "arm": "B0",
+          "requests": 1566,
+          "successes": 1566,
+          "errors": 0,
+          "ttft_p99_ms": 2213.677185,
+          "avg_tpot_ms": 31.579724610070294,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": []
+        },
+        "before": {
+          "source": "ablation128",
+          "arm": "M11_retry",
+          "requests": 1558,
+          "successes": 1558,
+          "errors": 0,
+          "ttft_p99_ms": 2230.5388909999997,
+          "avg_tpot_ms": 31.80091508344031,
+          "quantile": "AIPerf native single-window P99",
+          "enabled": [
+            "retry"
+          ]
+        },
+        "after": null,
+        "after_status": "NOT_TESTED_ISOLATED"
+      }
+    ]
+  },
+  "baselines": {
+    "32": [
+      {
+        "source": "ablation32",
+        "arm": "D0",
+        "requests": 966,
+        "successes": 966,
+        "errors": 0,
+        "ttft_p99_ms": 431.198445,
+        "avg_tpot_ms": 13.481445283741706,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": []
+      },
+      {
+        "source": "ablation32",
+        "arm": "B0",
+        "requests": 966,
+        "successes": 966,
+        "errors": 0,
+        "ttft_p99_ms": 432.241005,
+        "avg_tpot_ms": 13.467247313379305,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": []
+      },
+      {
+        "source": "ablation32",
+        "arm": "B1",
+        "requests": 970,
+        "successes": 970,
+        "errors": 0,
+        "ttft_p99_ms": 430.45144,
+        "avg_tpot_ms": 13.440078637064696,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": []
+      },
+      {
+        "source": "ablation32",
+        "arm": "B2",
+        "requests": 966,
+        "successes": 966,
+        "errors": 0,
+        "ttft_p99_ms": 431.06415,
+        "avg_tpot_ms": 13.482970884889388,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": []
+      }
+    ],
+    "128": [
+      {
+        "source": "ablation128",
+        "arm": "D0",
+        "requests": 1566,
+        "successes": 1566,
+        "errors": 0,
+        "ttft_p99_ms": 2213.2306599999997,
+        "avg_tpot_ms": 31.568514767550607,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": []
+      },
+      {
+        "source": "ablation128",
+        "arm": "B0",
+        "requests": 1566,
+        "successes": 1566,
+        "errors": 0,
+        "ttft_p99_ms": 2213.677185,
+        "avg_tpot_ms": 31.579724610070294,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": []
+      },
+      {
+        "source": "ablation128",
+        "arm": "B1",
+        "requests": 1552,
+        "successes": 1552,
+        "errors": 0,
+        "ttft_p99_ms": 2224.869976,
+        "avg_tpot_ms": 31.994534594427304,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": []
+      },
+      {
+        "source": "ablation128",
+        "arm": "B2",
+        "requests": 1562,
+        "successes": 1562,
+        "errors": 0,
+        "ttft_p99_ms": 2216.366564,
+        "avg_tpot_ms": 31.667352118725233,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": []
+      }
+    ]
+  },
+  "l3_off_controls": {
+    "32": [
+      {
+        "source": "repair",
+        "arm": "C32_FULL_NO_L3",
+        "requests": 1116,
+        "successes": 1116,
+        "errors": 0,
+        "ttft_p99_ms": 423.8878549999999,
+        "avg_tpot_ms": 11.566062733892135,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": [
+          "logging",
+          "metrics",
+          "routing",
+          "registry_collector_required",
+          "cache.l1",
+          "cache.l2",
+          "cache.singleflight",
+          "cache.l1.admission",
+          "cache.l3.stage1",
+          "prefix",
+          "rate_limit",
+          "retry"
+        ]
+      },
+      {
+        "source": "repair",
+        "arm": "C32_CAND_BOUNDED_OVERLAP",
+        "requests": 1111,
+        "successes": 1111,
+        "errors": 0,
+        "ttft_p99_ms": 413.94369000000006,
+        "avg_tpot_ms": 11.591665471980267,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": [
+          "logging",
+          "metrics",
+          "routing",
+          "registry_collector_required",
+          "cache.l1",
+          "cache.l2",
+          "cache.singleflight",
+          "cache.l3",
+          "cache.l1.admission",
+          "cache.l3.stage1",
+          "prefix",
+          "rate_limit",
+          "retry"
+        ]
+      },
+      {
+        "source": "repair",
+        "arm": "C32_FULL_NO_L3_END",
+        "requests": 1105,
+        "successes": 1105,
+        "errors": 0,
+        "ttft_p99_ms": 419.97285600000004,
+        "avg_tpot_ms": 11.667579763423236,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": [
+          "logging",
+          "metrics",
+          "routing",
+          "registry_collector_required",
+          "cache.l1",
+          "cache.l2",
+          "cache.singleflight",
+          "cache.l1.admission",
+          "cache.l3.stage1",
+          "prefix",
+          "rate_limit",
+          "retry"
+        ]
+      }
+    ],
+    "128": [
+      {
+        "source": "repair",
+        "arm": "C128_FULL_NO_L3",
+        "requests": 1631,
+        "successes": 1631,
+        "errors": 0,
+        "ttft_p99_ms": 1458.07402,
+        "avg_tpot_ms": 30.188963479725977,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": [
+          "logging",
+          "metrics",
+          "routing",
+          "registry_collector_required",
+          "cache.l1",
+          "cache.l2",
+          "cache.singleflight",
+          "cache.l1.admission",
+          "cache.l3.stage1",
+          "prefix",
+          "rate_limit",
+          "retry"
+        ]
+      },
+      {
+        "source": "repair",
+        "arm": "C128_CAND_BOUNDED_OVERLAP",
+        "requests": 1643,
+        "successes": 1643,
+        "errors": 0,
+        "ttft_p99_ms": 1575.084592,
+        "avg_tpot_ms": 29.591569619622256,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": [
+          "logging",
+          "metrics",
+          "routing",
+          "registry_collector_required",
+          "cache.l1",
+          "cache.l2",
+          "cache.singleflight",
+          "cache.l3",
+          "cache.l1.admission",
+          "cache.l3.stage1",
+          "prefix",
+          "rate_limit",
+          "retry"
+        ]
+      },
+      {
+        "source": "repair",
+        "arm": "C128_FULL_NO_L3_END",
+        "requests": 1641,
+        "successes": 1641,
+        "errors": 0,
+        "ttft_p99_ms": 1579.4635799999992,
+        "avg_tpot_ms": 29.977675544487468,
+        "quantile": "AIPerf native single-window P99",
+        "enabled": [
+          "logging",
+          "metrics",
+          "routing",
+          "registry_collector_required",
+          "cache.l1",
+          "cache.l2",
+          "cache.singleflight",
+          "cache.l1.admission",
+          "cache.l3.stage1",
+          "prefix",
+          "rate_limit",
+          "retry"
+        ]
+      }
+    ]
+  },
+  "stability": {
+    "32": [
+      {
+        "id": "ISO",
+        "label": "其他模块关闭 / RR",
+        "status": "TRADEOFF_NOT_OVERALL_STABLE",
+        "windows_per_arm": 4,
+        "paired_p99": {
+          "a": [
+            430.4517,
+            430.1553,
+            430.4488,
+            431.6246
+          ],
+          "b": [
+            447.7219,
+            490.9511,
+            437.6423,
+            518.6269
+          ],
+          "paired_gain_percent": [
+            -4.012110998748521,
+            -14.133453661968126,
+            -1.6711627492050092,
+            -20.156937301534715
+          ],
+          "mean_paired_gain_percent": -9.993416177864093,
+          "ci95_percent": [
+            -23.788289599151604,
+            3.8014572434234193
+          ],
+          "direction_counts": {
+            "gain": 0,
+            "tie": 0,
+            "regression": 4
+          },
+          "status": "NOT_DEMONSTRATED",
+          "n_independent_pairs": 4,
+          "degrees_of_freedom": 3,
+          "small_n": true
+        },
+        "paired_tpot": {
+          "a": [
+            13.440984742268041,
+            13.445201876775712,
+            13.438821963633412,
+            13.44759793814433
+          ],
+          "b": [
+            13.09993841474041,
+            13.004834792125983,
+            13.251944845843912,
+            12.976327310195398
+          ],
+          "paired_gain_percent": [
+            2.5373611685990345,
+            3.275273132271729,
+            1.3905766316065884,
+            3.504496714704458
+          ],
+          "mean_paired_gain_percent": 2.6769269117954524,
+          "ci95_percent": [
+            1.1625969145159405,
+            4.191256909074964
+          ],
+          "direction_counts": {
+            "gain": 4,
+            "tie": 0,
+            "regression": 0
+          },
+          "status": "STABLE_GAIN",
+          "n_independent_pairs": 4,
+          "degrees_of_freedom": 3,
+          "small_n": true
+        },
+        "baseline": {
+          "source": "stability",
+          "arm": "C32_ISO_A_pooled",
+          "requests": 3880,
+          "ttft_p99_ms": 430.6419,
+          "avg_tpot_ms": 13.443151630205373,
+          "quantile": "nearest-rank pooled raw requests; 4 windows per arm"
+        },
+        "after": {
+          "source": "stability",
+          "arm": "C32_ISO_B_pooled",
+          "requests": 3980,
+          "ttft_p99_ms": 456.8496,
+          "avg_tpot_ms": 13.082435088434297,
+          "quantile": "nearest-rank pooled raw requests; 4 windows per arm"
+        },
+        "after_minus_baseline": {
+          "ttft_p99_ms": {
+            "ms": 26.20769999999999,
+            "percent": 6.085729233500037
+          },
+          "avg_tpot_ms": {
+            "ms": -0.36071654177107604,
+            "percent": -2.683273622835458
+          }
+        }
+      },
+      {
+        "id": "FULL",
+        "label": "其他模块开启 / weighted_cost",
+        "status": "NOT_DEMONSTRATED",
+        "windows_per_arm": 4,
+        "paired_p99": {
+          "a": [
+            397.3208,
+            409.7682,
+            397.525,
+            404.8956
+          ],
+          "b": [
+            400.0159,
+            407.9743,
+            407.044,
+            413.7667
+          ],
+          "paired_gain_percent": [
+            -0.6783183764856932,
+            0.43778409354360615,
+            -2.3945663794729906,
+            -2.190959842487795
+          ],
+          "mean_paired_gain_percent": -1.206515126225718,
+          "ci95_percent": [
+            -3.3340998713248924,
+            0.9210696188734564
+          ],
+          "direction_counts": {
+            "gain": 1,
+            "tie": 0,
+            "regression": 3
+          },
+          "status": "NOT_DEMONSTRATED",
+          "n_independent_pairs": 4,
+          "degrees_of_freedom": 3,
+          "small_n": true
+        },
+        "paired_tpot": {
+          "a": [
+            11.507693186808575,
+            11.698097718609423,
+            11.483367498280629,
+            11.548562781917886
+          ],
+          "b": [
+            11.223706043152626,
+            11.511692862721919,
+            11.44404807121455,
+            11.419877112255378
+          ],
+          "paired_gain_percent": [
+            2.4678025304105904,
+            1.5934629746763884,
+            0.34240328084916255,
+            1.1143002994623423
+          ],
+          "mean_paired_gain_percent": 1.379492271349621,
+          "ci95_percent": [
+            -0.036631682293992274,
+            2.795616224993234
+          ],
+          "direction_counts": {
+            "gain": 4,
+            "tie": 0,
+            "regression": 0
+          },
+          "status": "NOT_DEMONSTRATED",
+          "n_independent_pairs": 4,
+          "degrees_of_freedom": 3,
+          "small_n": true
+        },
+        "baseline": {
+          "source": "stability",
+          "arm": "C32_FULL_A_pooled",
+          "requests": 4469,
+          "ttft_p99_ms": 403.9835,
+          "avg_tpot_ms": 11.558737248904526,
+          "quantile": "nearest-rank pooled raw requests; 4 windows per arm"
+        },
+        "after": {
+          "source": "stability",
+          "arm": "C32_FULL_B_pooled",
+          "requests": 4523,
+          "ttft_p99_ms": 405.0091,
+          "avg_tpot_ms": 11.398883699063926,
+          "quantile": "nearest-rank pooled raw requests; 4 windows per arm"
+        },
+        "after_minus_baseline": {
+          "ttft_p99_ms": {
+            "ms": 1.0255999999999972,
+            "percent": 0.2538717546632485
+          },
+          "avg_tpot_ms": {
+            "ms": -0.15985354984059974,
+            "percent": -1.3829672428599449
+          }
+        }
+      }
+    ],
+    "128": [
+      {
+        "id": "ISO",
+        "label": "其他模块关闭 / RR",
+        "status": "NOT_DEMONSTRATED",
+        "windows_per_arm": 4,
+        "paired_p99": {
+          "a": [
+            2214.8937,
+            2220.0921,
+            2218.0035,
+            2221.7968
+          ],
+          "b": [
+            2215.4204,
+            2215.42,
+            2215.382,
+            2215.2967
+          ],
+          "paired_gain_percent": [
+            -0.023779922259921166,
+            0.210446224280505,
+            0.11819187841677174,
+            0.2925605077836192
+          ],
+          "mean_paired_gain_percent": 0.1493546720552437,
+          "ci95_percent": [
+            -0.06646352226990374,
+            0.36517286638039115
+          ],
+          "direction_counts": {
+            "gain": 3,
+            "tie": 0,
+            "regression": 1
+          },
+          "status": "NOT_DEMONSTRATED",
+          "n_independent_pairs": 4,
+          "degrees_of_freedom": 3,
+          "small_n": true
+        },
+        "paired_tpot": {
+          "a": [
+            31.64973490595485,
+            31.700298558278806,
+            31.77318879075093,
+            31.811875439944203
+          ],
+          "b": [
+            31.55709253728341,
+            31.59797083690403,
+            31.493933890365614,
+            31.541287771140674
+          ],
+          "paired_gain_percent": [
+            0.2927113574465073,
+            0.3227973427021676,
+            0.8789010829992765,
+            0.8505869743968906
+          ],
+          "mean_paired_gain_percent": 0.5862491893862105,
+          "ci95_percent": [
+            0.073843272157333,
+            1.098655106615088
+          ],
+          "direction_counts": {
+            "gain": 4,
+            "tie": 0,
+            "regression": 0
+          },
+          "status": "STABLE_GAIN",
+          "n_independent_pairs": 4,
+          "degrees_of_freedom": 3,
+          "small_n": true
+        },
+        "baseline": {
+          "source": "stability",
+          "arm": "C128_ISO_A_pooled",
+          "requests": 6245,
+          "ttft_p99_ms": 2218.8208,
+          "avg_tpot_ms": 31.733691173537252,
+          "quantile": "nearest-rank pooled raw requests; 4 windows per arm"
+        },
+        "after": {
+          "source": "stability",
+          "arm": "C128_ISO_B_pooled",
+          "requests": 6264,
+          "ttft_p99_ms": 2215.3698,
+          "avg_tpot_ms": 31.54750482409167,
+          "quantile": "nearest-rank pooled raw requests; 4 windows per arm"
+        },
+        "after_minus_baseline": {
+          "ttft_p99_ms": {
+            "ms": -3.451000000000022,
+            "percent": -0.15553306513080845
+          },
+          "avg_tpot_ms": {
+            "ms": -0.1861863494455811,
+            "percent": -0.586715073350319
+          }
+        }
+      },
+      {
+        "id": "FULL",
+        "label": "其他模块开启 / weighted_cost",
+        "status": "NOT_DEMONSTRATED",
+        "windows_per_arm": 4,
+        "paired_p99": {
+          "a": [
+            1467.2858,
+            1530.1264,
+            1546.5904,
+            1571.334
+          ],
+          "b": [
+            1691.8613,
+            1589.6486,
+            1754.6327,
+            1609.8649
+          ],
+          "paired_gain_percent": [
+            -15.305504898909259,
+            -3.8900184978182115,
+            -13.451674082549593,
+            -2.452113936311438
+          ],
+          "mean_paired_gain_percent": -8.774827853897126,
+          "ci95_percent": [
+            -19.183288684383314,
+            1.6336329765890643
+          ],
+          "direction_counts": {
+            "gain": 0,
+            "tie": 0,
+            "regression": 4
+          },
+          "status": "NOT_DEMONSTRATED",
+          "n_independent_pairs": 4,
+          "degrees_of_freedom": 3,
+          "small_n": true
+        },
+        "paired_tpot": {
+          "a": [
+            30.070198247489706,
+            30.022823973977335,
+            30.272122791731558,
+            30.188126152153774
+          ],
+          "b": [
+            29.943266107000973,
+            30.083362826535094,
+            29.86903102400779,
+            29.88729412300334
+          ],
+          "paired_gain_percent": [
+            0.4221194002248722,
+            -0.20164276555140728,
+            1.3315609562533495,
+            0.996524354092683
+          ],
+          "mean_paired_gain_percent": 0.6371404862548744,
+          "ci95_percent": [
+            -0.4346905329439248,
+            1.7089715054536736
+          ],
+          "direction_counts": {
+            "gain": 3,
+            "tie": 0,
+            "regression": 1
+          },
+          "status": "NOT_DEMONSTRATED",
+          "n_independent_pairs": 4,
+          "degrees_of_freedom": 3,
+          "small_n": true
+        },
+        "baseline": {
+          "source": "stability",
+          "arm": "C128_FULL_A_pooled",
+          "requests": 6540,
+          "ttft_p99_ms": 1526.547,
+          "avg_tpot_ms": 30.13816572648029,
+          "quantile": "nearest-rank pooled raw requests; 4 windows per arm"
+        },
+        "after": {
+          "source": "stability",
+          "arm": "C128_FULL_B_pooled",
+          "requests": 6562,
+          "ttft_p99_ms": 1668.6765,
+          "avg_tpot_ms": 29.945599220278048,
+          "quantile": "nearest-rank pooled raw requests; 4 windows per arm"
+        },
+        "after_minus_baseline": {
+          "ttft_p99_ms": {
+            "ms": 142.1295,
+            "percent": 9.310522375007135
+          },
+          "avg_tpot_ms": {
+            "ms": -0.19256650620224036,
+            "percent": -0.638945674232072
+          }
+        }
+      }
+    ]
+  },
+  "performance_stability_status": "NOT_DEMONSTRATED",
+  "candidate_sha256": "f1b33051abfc803544414f19569c7169795e216a9184540adf4949006f4aaaf2"
+}

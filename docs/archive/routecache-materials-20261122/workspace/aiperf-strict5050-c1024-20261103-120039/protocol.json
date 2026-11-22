@@ -1,0 +1,88 @@
+{
+  "schema": "strict_labelled_5050_c1024_v1",
+  "at_utc": "2026-11-03T04:04:52.070468+00:00",
+  "capacity": 1024,
+  "client_concurrency": 1024,
+  "planned_requests_per_arm": 65536,
+  "new_requests": 32768,
+  "repeat_requests": 32768,
+  "duration_policy": "fixed count single pass, actual elapsed reported; no timed sampling loop",
+  "arms": [
+    "baseline",
+    "l3"
+  ],
+  "baseline": "direct Mock",
+  "l3": "full Gateway L1/L2/L3",
+  "workload_file": "workspace/aiperf-strict5050-c1024-20261103-120039\\requests.jsonl",
+  "labels_file": "workspace/aiperf-strict5050-c1024-20261103-120039\\labels.jsonl",
+  "workload_sha256": "52140fa5d4f63fe08c4b50f1caed05c9c436bae0b05926c5148da381d3a86f25",
+  "labels_sha256": "f457404f694e76052573705cc493b4710e3e396e10c72ec3db148f7e24678700",
+  "input_order": "NEW then REPEAT for each pair; same sequence and IDs for both arms; completion order may differ",
+  "planned_ratio_is_not_observed_hit_ratio": true,
+  "prime_requests_each": 4,
+  "cache_initial_state": "new process and Qdrant collection each arm; same4source primes",
+  "workers": 16,
+  "record_processors": 4,
+  "http_connection_limit_per_worker": 384,
+  "callback_concurrency": 1024,
+  "export_http_trace": true,
+  "dataset_mmap_cache_enabled": false,
+  "metrics": [
+    "time_to_first_token.p99",
+    "inter_token_latency.avg"
+  ],
+  "unit": "ms per Mock work unit; cached replay included in aggregate delivery TPOT, not real-model generation",
+  "resource_limits": {
+    "memory_floor_GiB": 4,
+    "prestart_memory_floor_GiB": 8,
+    "disk_free_floor_GiB": 24,
+    "arm_evidence_limit_GiB": 4,
+    "outer_timeout_s": 900
+  },
+  "source_assets": {
+    "qdrant": {
+      "path": "workspace/tools\\l3\\qdrant\\qdrant.exe",
+      "sha256": "2a19ab4fa3d127a320f5231e86228174c793d193e0d2ff1507079e3b50a65979"
+    },
+    "llama": {
+      "path": "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+      "sha256": "997a4cd6e70d517f51e3200ee39ece05a66b6c3b4e5aee10516ee6c5bf4ea425"
+    },
+    "embedding_model": {
+      "path": "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+      "sha256": "ab9b81d9cd329c712eee379cf0068eabe6a5e2a01d0def61535eba9384085e2c"
+    },
+    "reranker_model": {
+      "path": "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+      "sha256": "81d6607342e05c28f2f80019bd889d90e2145918b9766f1146f4785c961b401a"
+    },
+    "gateway": {
+      "path": "local-input/gateway.exe",
+      "sha256": "094c3676580a3a2ee54f7fcfc2bf19b0e0ba5be03589e9921d793ae0f4697381"
+    },
+    "mock": {
+      "path": "local-input/mock-backend.exe",
+      "sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7"
+    },
+    "business_template": {
+      "path": "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\business.yaml",
+      "sha256": "709887e61bf248202cf981c6d49b420c8f5cc88b6459f654985edd34a7688a04"
+    },
+    "prepared": {
+      "path": "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\prepared.json",
+      "sha256": "7d825bdf0efb13257fa3e8b0c504da1ec2e4cc167c490f8bc03c7caf9634d5a3"
+    },
+    "source_trace": {
+      "path": "workspace/cl10-20261102-7e42\\main\\inputs\\c020\\source-trace.jsonl",
+      "sha256": "fbf15681c383b570bc90cce55a67d09cd624265112d55ee7be4ed1e311c70df5"
+    }
+  },
+  "script_sha256": {
+    "strict_runner.py": "ae0d5c86c61f9a15813ce8f25b0c67a2a33fc5854524b17707e14383fd7d3423",
+    "helpers.py": "1d5bc2cf90ca72322d8e7ad9517c867ec7d2dd49ebd2cdbc919dc9eabc4d6a7b",
+    "native_stack.py": "46c0d9cf68594bac87ea5664e7957ac9a67a2d84bcebad83851adb85d090d497",
+    "scheduler_audit.py": "addb25615c5bc381faffaf99c572fb5b4c4dd027eb58bd4f153b451403aafc8f",
+    "workload.py": "1be7d77222256ed7e3f36da2207410c844ec9244c7e6e25fd1983eecd9cfd870"
+  },
+  "historical_campaign": "unchanged; standalone user-authorized diagnostic"
+}

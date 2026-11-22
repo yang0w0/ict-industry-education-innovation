@@ -1,0 +1,2212 @@
+diff --git a/docs/interfaces/api.md b/docs/interfaces/api.md
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -21,7 +21,7 @@
+
+ | 路径 | 允许读写 |
+ | --- | --- |
+-| `internal/api/ingress_timing.go`、`internal/api/server.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go` | ✅ 本模块 |
++| `internal/api/ingress_timing.go`、`internal/api/scalar_observation.go`、`internal/api/server.go`、`errors.go`、`retry.go`、`cache_handler.go`、`observability.go`、`affinity.go`、`admin_models.go`、`test_fixture.go` | ✅ 本模块 |
+ | `internal/api/*_test.go` | ✅ 本模块 |
+ | `internal/backend/`、`internal/cache/`、`internal/registry/`、`internal/routing/`、`internal/prefix/`、`internal/ratelimit/`、`internal/metrics/`、`internal/accesslog/`、`internal/estimate/` | ❌ 只通过各自接口文档描述的接口调用，**不修改** |
+ | `internal/config/` | ❌ 只读 |
+@@ -236,6 +236,22 @@
+ `routing.log_decisions: false` 不构造完整 `route_decision_evidence` 候选明细；未配置或 true 保留。选中节点的 identity、输出档位与完成校准所需预测标量始终保留，调度、指标及完成观测照常执行。
+
+ 业务请求访问日志保留同一个 `request_id`，并可附带 `gateway_decision_started_elapsed_ms`、`gateway_decision_completed_elapsed_ms`、`gateway_dispatch_started_elapsed_ms` 与 `gateway_dispatch_attempts_elapsed_ms`。服务曲线候选诊断还可记录每个候选的 `predicted_queue_wait_ms`、`predicted_prefill_ms`、`ttft_budget_ms`、`tpot_budget_ms`、`ttft_slack_ms`、`tpot_slack_ms`、`max_slack_ratio`、`violation_reason`、`service_curve_base_tpot_ms`、`service_curve_amplification`；queue 曲线字段 `queue_prediction_source`、`queue_model_confidence`、`queue_model_samples`、`queue_model_knee_pressure`、`queue_model_slope_ms_per_pressure`、`queue_model_valid` 与可选 `shadow_predicted_queue_wait_ms` 只读复制自 M7。同一响应阶段样本只进入后续决策的窗口，不回写当前请求。`observed_shadow` 的 `predicted_queue_wait_ms` 仍是控制选路的 legacy 预测，`shadow_predicted_queue_wait_ms` 只供对照。其他候选预测值也只读复制自 M7，预测 TPOT = 基准 TPOT × amplification。候选也可包含 `decode_load_comparison`：同一观测快照中的 `backlog_source`、有效模式下的 `backlog_output_units` / `tokens_per_stream`，历史与修正口径各自的 backlog、tokens-per-stream、load、amplification 与 `*_tpot_ms`，以及当前 prompt、预计输出、安全余量、knee 与 slope。默认/`legacy` 的选点仍使用冻结历史占比；`shadow` 只读计算两套值；仅 `output_only` 选择修正口径。它们均为网关本地从请求接收起算的单调 elapsed 毫秒或无单位比率；既有 `first_visible_content_ttft_ms` 也属于网关本地计时。字段只用于访问日志诊断，不加入业务 HTTP 响应。后端阶段由 M13 使用同一 request ID 写入 Mock 日志，客户端阶段由 loadgen 自己计时；报告须分别呈现三套计时，不能跨进程直接相减。
++
++### 有界请求标量观测（2026-11-03）
++
++复用 `metrics.latency_phases.enabled`。关闭时不创建 scalar observer、不挂新增 `httptrace`、不输出以下字段。开启时普通已鉴权 tenant/model 可观察无正文数值；原 `MAAS_GATEWAY_ENABLE_L3_DIAGNOSTICS` 的 loopback/test-* 完整 `SemanticTrace` 限制不变。
++
++每个既有 request access log 增加 `handler_enter_unix_ns`，直接取 handler 原有 `start := time.Now()` 的 UnixNano，不从日志时间或 Accept 字段推算。`gateway_observation` 是不可变快照：
++
++- `v:1`；`attempts` 最多 `maxRetries+1` 项，每项含 `adapter_dispatch`、`wrote_request_first`、`wrote_request_last`、`wrote_request_count`、`write_errors`。dispatch 表示调用 Adapter.Do 前取样，绝不表示已写上游；WroteRequest 表示 HTTP transport 请求写出回调（可能有错误/内部重试），公有 HTTPAdapter 黑盒测试验证 context trace 传播。未回调时端点为 null，count=0 不证明没有实际写出。
++- `upstream_first_visible` 复用已有完整 SSE 可见 content 事件的实际时刻，排除 role-only/usage/[DONE]，不是原始首 body 字节；`downstream_first_visible_flush_return` 表示对应 Flush 已返回，不能证明客户端接收。live subscriber 以自身真实写出后的时刻记录，producer 向 journal 的 Flush 不冒充客户端 Flush。
++- `response_terminal` 是已测终结写出/Flush 返回，`response_terminal_kind` 为 `nonstream_write_return` / `cache_response_write_return` / `sse_done_flush_return` / `live_sse_done_flush_return`；表示调用返回而非成功交付。缺少该见证时为 null/空枚举，不能用错误响应已记录推断终结写出时刻。`handler_finalize` 在公共 logAccess 入口另行取样，包含此前 drain/缓存等工作，既非网络 EOF 也非 handler 返回时刻。
++
++所有事件对象为 `{unix_ns,elapsed_ns}`：epoch 直接取该事件实际 `time.Time`，duration 使用同进程单调时钟减 handler start，真测零保留 0、缺事件为 null。非流式不伪造可见首内容；cache replay 只提供已见证的返回事件、不伪造 upstream/可见 Flush。两进程 epoch 差只能作有符号、受墙钟误差影响的辅助观测；不使用总体 P99 相减或 epoch 投影。
++
++M11 在同一开关开启时为 `SemanticInput.Observer` 提供请求独立的 `cache.SemanticObserver`，在 `LookupSemantic` 返回后将不可变 `SemanticLookupResult.Observation` 写入 `semantic_observation`，字段、固定枚举、各段 wait/work 与共享任务来源详见 M8 `cache.md`。nil 快照缺席；不启用完整 trace、不新增 HTTP 头、不改 payload、缓存/路由判定或取消预算。共享依赖与请求等待可重叠，不能相加冒充独占阶段。
++
++额外存储仅请求内固定事件和最多两条尝试；无每 token 时间序列、全局 map 或新增日志行。transport 回调只改独立加锁记录；live producer/subscriber 的标量记录加锁。logAccess 复制数值快照后移除私有指针，迟到回调不能修改已经输出的日志；取消不为等待观测而延长请求。
+
+ ### 请求级 TTFT/TPOT 分段归因（2026-10-29）
+
+@@ -1122,6 +1138,8 @@
+ 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
+ ## 变更记录
++
++2026-11-03：复用 latency_phases 开关新增有界、无正文的真实请求事件及 M8 immutable scalar snapshot 访问日志。默认关闭；原完整 trace 限制及所有 HTTP 响应、缓存/路由、取消和预算不变。加入 HTTPAdapter context/httptrace 公有黑盒、开关等价、缓存/非流式/错误取消、缺测与迟到回调并发测试。
+
+ 2026-11-01：流式与非流式语义写回显式传递当前请求最终查询结果，支持 M8 可选的歧义写回准入；不改 HTTP 路由、响应头、错误码及评分规则。
+
+diff --git a/docs/interfaces/cache.md b/docs/interfaces/cache.md
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -34,6 +34,14 @@
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++2026-11-03（Round004 scalar observation）：`SemanticInput.Observer *SemanticObserver` 为可选请求级数值观测标记，调用方可传 `&cache.SemanticObserver{}`；nil 不增加观测 timer/map/log。`SemanticLookupResult.Observation *SemanticObservation` 是返回后不可变的固定快照（480B）；不含候选、提示词、租户、凭据或向量，不启用 `SemanticTrace`。调用方负责开关和将快照随同一 request_id 写入既有 access；默认不启用，不改变任何 HTTP 头、Reason、准入、预算、容量、模型输入、memo key、索引、排序或取消条件。进入私有 semantic lookup 前的精确命中/禁用/门控可能无快照，调用方不得补零。
++
++JSON shape：`{v:1,admission:{site,subgate,wait_ns,remaining_ns},embedding:{mode,status,gate,caller_ns,gate_wait_ns,shared_wait_ns,work_ns,remaining_ns,rpc_started,rpc_done},vector:{同embedding},rerank:{同embedding}}`。所有时长为本进程单调计时的纳秒；`SemanticObservedDuration{NS,Observed}` 在 Observed=false 时序列化为 null，真实测零为0；remaining_ns 是带 deadline 时的剩余值，可为负。admission 入口 Wait 是所标 helper 的墙钟（含workflow键计算/锁等待），内部依赖失败则复制实际 gate 等待；入口 Remaining 为门处、内部终结为 query 返回点，dep Remaining 为 worker gate 处。Caller 为该请求完整 helper 历时；SharedWait 仅进入共享 select 至其返回，new 与 join 都可能有；GateWait 为实际准入 helper 历时，不配依赖门则 null。Work 为准入后原服务调用历时，含构造、连接、上游排队、读体和解码，不等于模型 CPU。
++
++mode 固定为 `""/direct/memo/new/join/rejected/refresh_retry/speculative`；status 为 `""/completed/canceled/deadline/failed`。gate 为 `""/not_required/acquired/canceled/deadline/error/busy_unclassified/continuation_waiting/priority_race/pool_full/acquire_timeout/retired_capacity`。admission.site 为 `""/entry/workflow/query_pool/embedding/vector/rerank`；subgate 为入口 `breaker_open/min_budget`、workflow `acquired/unlimited/capacity/canceled/deadline`、query_pool `acquired/acquire_timeout/canceled/deadline`，或内部失败 gate；共享 worker 未观测时为 `busy_unobserved`。空串表示未进入/未观测，不能当作已通过。
++
++RPCObserved=false 时 rpc_started/rpc_done 为 null；已观测时为 bool：started 在真实 HTTP Do 前置位，done 表示该 attempt 返回（含失败/读体失败），不是成功标志。memo 对本次调用两值均 false；new/join 共享的 bool 描述同一底层工作，不能逐请求求和当 RPC 总数。未观测首建工作、取消前未完成的 worker、投机工作和多次 refresh/retry 的合并 worker 事实保守缺测；refresh_retry 只保留 Caller 与末次可得 Gate/Remaining。投机复用仅量 apply Caller，不能把已有投机工作 elapsed 冒充 apply 等待或 RPC。每项报告必须带 observed/eligible/total 覆盖，null 不补0；嵌套/并行段不能相加求 TTFT，分位数不能相减。worker 只发布私有完成事实，关闭 done 后请求复制；取消立即返回，不等补齐、不在快照后写接收器。现有统计、完整 trace 及其受限开关保持原义。
+
+ 2026-11-03（Round003 v10）：低层 `extractSlots` 与 claim 词法提取保留原始量词。仅在高层任务视图中，对完整单问句后的封闭泛化收尾（如“只需回答这一项”），再要求既有 v7 embedding 文本 helper 完整覆盖稳定配置事实；无 Evidence/Session、已知前导语/主体/属性/关系/配置范围/全部残余词都成立，才在私有 Question 解析副本中删除该收尾的精确 `only`，不扩展既有词表或事实识别。未知上下文、英文/XML 残余、引文、多行、多问句、观测与具体输出限制保守回退。query/profile 的任务量词槽位与 Stage1 posting 同步；最终 claim 仍对私有 Question 副本加原 Evidence 执行原断言流程，不以问题量词覆盖其他约束。原始 Question/Evidence/Session/Value、记录身份和实际模型输入保持原路径，Value 不新增语义判定；正文真实 only/once/总量/每次每批、其他槽位、真实检索、分数、阈值及 margin 不放宽。去掉输出 only 后仍缺少真实 once 的请求继续被最终目标门拒绝。升级需重建旧 L3 索引/缓存；离线兼容覆盖不等于 HIT 或性能验收。
+
+@@ -877,6 +885,8 @@
+ `stack_close.gateway_log_gzip` 记录 original/encoded 两组 bytes/SHA、独立 decoded bytes/SHA/CRC、原 writer 与父 actor 身份、写句柄关闭/文件稳定/明文删除证明、aggregate cap 与 CPU/wall。成功 `gateway_access_logs` 指向 `.log.gz`；source audit 必须按完整解码的原字节读取并核 SHA，不能过滤未知行、诊断、向量或失败。它不是性能优化或放宽来源规则。
+
+ ## 变更记录
++
++2026-11-03：Round004 增加默认关闭的固定 scalar observer，细分同一 stage2_admission_rejected 的入口/workflow/依赖子门，并观察请求 helper、准入、共享等待及已完成 worker HTTP 事实；JSON 缺测为 null。单快照480B，不扩完整文本trace，不改判定或取消。投机与未观测共享 worker 的 RPC 归属保持未测；源码词法保持v10，S4数据记录草稿未纳入。
+
+ 2026-11-03（Round003 v10）：保留 v9 扩展独审 69/84 的上下文拒绝证据，停止追加上下文黑名单。恢复低层原始提取，在 entry/profile/finalclaim 的高层以既有 v7 fully-covered 配置事实 guard 正向认可泛化收尾；调用图单向，低层 parser 不调用高层 helper，避免事实层级解析和模型文本 helper 的递归。其他范围保持不变，原负例及缩小后的独立验收范围继续保留；性能未验收。
+
+diff --git a/internal/api/cache_handler.go b/internal/api/cache_handler.go
+--- a/internal/api/cache_handler.go
++++ b/internal/api/cache_handler.go
+@@ -20,6 +20,7 @@
+ // Writes happen only in this goroutine; the upstream producer only publishes
+ // complete frames into the bounded cache journal.
+ func (s *Server) serveLiveSubscriber(w http.ResponseWriter, r *http.Request, sub *cache.LiveSubscription, fields map[string]any, start time.Time, outcome string, headersPrepared bool) {
++	observation := scalarObservationOf(fields)
+ 	defer sub.Close()
+ 	if outcome == "MERGE_WAITER" {
+ 		fields["cache_status"] = cacheStatusMerged
+@@ -137,6 +138,10 @@
+ 			fields["cache_first_visible_seen"] = true
+ 			fields["cache_first_visible_unix_ns"] = at.UnixNano()
+ 			fields["first_visible_ttft_ns"] = at.Sub(start).Nanoseconds()
++			observation.flushed(at)
++		}
++		if observation != nil && bytes.Equal(bytes.TrimSpace(frame), []byte("data: [DONE]")) {
++			observation.responseTerminal(time.Now(), "live_sse_done_flush_return")
+ 		}
+ 	}
+ 	fields["sse_frame_count"] = frameCount
+@@ -503,6 +508,9 @@
+ 		}
+ 	}
+
++	if observation := scalarObservationOf(fields); observation != nil {
++		observation.responseTerminal(time.Now(), "cache_response_write_return")
++	}
+ 	fields["status"] = http.StatusOK
+ 	s.logAccess(fields, start)
+ }
+diff --git a/internal/api/scalar_observation.go b/internal/api/scalar_observation.go
+--- /dev/null
++++ b/internal/api/scalar_observation.go
+@@ -0,0 +1,147 @@
++// --- 模块边界声明 ---
++// 模块: M11 接入层。仅记录有界、无正文的请求观测；不改变传输与取消。
++// 接口文档: docs/interfaces/api.md
++package api
++
++import (
++	"context"
++	"net/http/httptrace"
++	"sync"
++	"time"
++)
++
++const scalarObservationField = "_scalar_observation"
++
++type scalarEvent struct {
++	UnixNS    int64 `json:"unix_ns"`
++	ElapsedNS int64 `json:"elapsed_ns"`
++}
++
++type scalarAttemptSnapshot struct {
++	Dispatch    scalarEvent  `json:"adapter_dispatch"`
++	FirstWrite  *scalarEvent `json:"wrote_request_first"`
++	LastWrite   *scalarEvent `json:"wrote_request_last"`
++	Writes      int64        `json:"wrote_request_count"`
++	WriteErrors int64        `json:"write_errors"`
++}
++
++type scalarSnapshot struct {
++	Version          int                     `json:"v"`
++	Attempts         []scalarAttemptSnapshot `json:"attempts"`
++	FirstVisible     *scalarEvent            `json:"upstream_first_visible"`
++	FirstFlush       *scalarEvent            `json:"downstream_first_visible_flush_return"`
++	ResponseTerminal *scalarEvent            `json:"response_terminal"`
++	TerminalKind     string                  `json:"response_terminal_kind"`
++	Finalize         scalarEvent             `json:"handler_finalize"`
++}
++
++// Request-local state can be shared by a live producer/subscriber. Transport
++// callbacks own separate records; neither callbacks nor snapshots touch fields.
++type scalarObservation struct {
++	origin                             time.Time
++	mu                                 sync.Mutex
++	attempts                           [maxRetries + 1]*scalarAttemptObservation
++	count                              int
++	firstVisible, firstFlush, terminal time.Time
++	terminalKind                       string
++}
++
++type scalarAttemptObservation struct {
++	mu                              sync.Mutex
++	dispatch, firstWrite, lastWrite time.Time
++	writes, writeErrors             int64
++}
++
++func scalarObservationOf(fields map[string]any) *scalarObservation {
++	o, _ := fields[scalarObservationField].(*scalarObservation)
++	return o
++}
++
++func (o *scalarObservation) event(at time.Time) *scalarEvent {
++	if at.IsZero() {
++		return nil
++	}
++	return &scalarEvent{UnixNS: at.UnixNano(), ElapsedNS: at.Sub(o.origin).Nanoseconds()}
++}
++
++func (o *scalarObservation) attempt(ctx context.Context, at time.Time) context.Context {
++	if o == nil {
++		return ctx
++	}
++	a := &scalarAttemptObservation{dispatch: at}
++	o.mu.Lock()
++	if o.count == len(o.attempts) {
++		o.mu.Unlock()
++		return ctx
++	}
++	o.attempts[o.count] = a
++	o.count++
++	o.mu.Unlock()
++	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: a.wroteRequest})
++}
++
++func (a *scalarAttemptObservation) wroteRequest(info httptrace.WroteRequestInfo) {
++	at := time.Now()
++	a.mu.Lock()
++	defer a.mu.Unlock()
++	if a.writes == 0 || at.Before(a.firstWrite) {
++		a.firstWrite = at
++	}
++	if a.writes == 0 || at.After(a.lastWrite) {
++		a.lastWrite = at
++	}
++	a.writes++
++	if info.Err != nil {
++		a.writeErrors++
++	}
++}
++
++func (o *scalarObservation) visible(at time.Time) {
++	if o == nil {
++		return
++	}
++	o.mu.Lock()
++	defer o.mu.Unlock()
++	if o.firstVisible.IsZero() {
++		o.firstVisible = at
++	}
++}
++
++func (o *scalarObservation) flushed(at time.Time) {
++	if o == nil {
++		return
++	}
++	o.mu.Lock()
++	defer o.mu.Unlock()
++	if o.firstFlush.IsZero() {
++		o.firstFlush = at
++	}
++}
++
++func (o *scalarObservation) responseTerminal(at time.Time, kind string) {
++	if o == nil {
++		return
++	}
++	o.mu.Lock()
++	defer o.mu.Unlock()
++	if o.terminal.IsZero() {
++		o.terminal, o.terminalKind = at, kind
++	}
++}
++
++// Snapshot contains only values and newly allocated event copies. Late
++// transport callbacks cannot mutate a snapshot already handed to the logger.
++func (o *scalarObservation) snapshot(at time.Time) scalarSnapshot {
++	o.mu.Lock()
++	defer o.mu.Unlock()
++	out := scalarSnapshot{Version: 1, Attempts: make([]scalarAttemptSnapshot, 0, o.count),
++		FirstVisible: o.event(o.firstVisible), FirstFlush: o.event(o.firstFlush),
++		ResponseTerminal: o.event(o.terminal), TerminalKind: o.terminalKind, Finalize: *o.event(at)}
++	for _, a := range o.attempts[:o.count] {
++		a.mu.Lock()
++		out.Attempts = append(out.Attempts, scalarAttemptSnapshot{Dispatch: *o.event(a.dispatch),
++			FirstWrite: o.event(a.firstWrite), LastWrite: o.event(a.lastWrite), Writes: a.writes, WriteErrors: a.writeErrors})
++		a.mu.Unlock()
++	}
++	return out
++}
+diff --git a/internal/api/scalar_observation_integration_test.go b/internal/api/scalar_observation_integration_test.go
+--- /dev/null
++++ b/internal/api/scalar_observation_integration_test.go
+@@ -0,0 +1,295 @@
++package api
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"net/http/httptrace"
++	"reflect"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/accesslog"
++	"maas-smart-gateway/internal/backend"
++	"maas-smart-gateway/internal/cache"
++	"maas-smart-gateway/internal/config"
++)
++
++const scalarSSEBody = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"real\"}}]}\n\ndata: [DONE]\n\n"
++
++// Uses only M3's public HTTPAdapter to establish actual context trace delivery.
++func TestScalarHTTPAdapterPropagatesWroteRequest(t *testing.T) {
++	for _, stream := range []bool{false, true} {
++		t.Run(map[bool]string{false: "json", true: "sse"}[stream], func(t *testing.T) {
++			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				if r.Header.Get("X-Request-Id") != "scalar-id" {
++					t.Error("request ID not propagated")
++				}
++				_, _ = io.Copy(io.Discard, r.Body)
++				if stream {
++					w.Header().Set("Content-Type", "text/event-stream")
++					_, _ = io.WriteString(w, scalarSSEBody)
++				} else {
++					_, _ = io.WriteString(w, `{"ok":true}`)
++				}
++			}))
++			defer up.Close()
++			var writes atomic.Int64
++			ctx := backend.WithRequestID(context.Background(), "scalar-id")
++			ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
++				if info.Err != nil {
++					t.Errorf("unexpected request write error: %v", info.Err)
++				}
++				writes.Add(1)
++			}})
++			wait := &backend.ConnWait{}
++			ctx = backend.WithConnWait(ctx, wait)
++			resp, err := backend.NewHTTPAdapter().Do(ctx, "e", up.URL, []byte(`{"model":"m","messages":[]}`), stream)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if resp.Stream != nil {
++				_, _ = io.Copy(io.Discard, resp.Stream)
++			}
++			resp.Close()
++			if writes.Load() != 1 {
++				t.Fatalf("public adapter lost or repeated WroteRequest: %d", writes.Load())
++			}
++			if !wait.Observed.Load() {
++				t.Fatal("existing connection-wait trace was lost")
++			}
++		})
++	}
++}
++
++type scalarStaticAdapter struct{ stream, noVisible bool }
++
++func (a *scalarStaticAdapter) Do(ctx context.Context, id, _ string, _ []byte, _ bool) (*backend.Response, error) {
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
++	r := &backend.Response{StatusCode: 200, Header: make(http.Header), EndpointID: id}
++	if a.stream {
++		r.Header.Set("Content-Type", "text/event-stream")
++		body := scalarSSEBody
++		if a.noVisible {
++			body = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\ndata: [DONE]\n\n"
++		}
++		r.Stream = io.NopCloser(strings.NewReader(body))
++	} else {
++		r.Body = []byte(`{"choices":[{"message":{"content":"real"}}]}`)
++	}
++	return r, nil
++}
++func (*scalarStaticAdapter) Health(context.Context, string, string) error { return nil }
++
++type scalarAccessRecord struct {
++	Message      string          `json:"msg"`
++	HandlerEnter int64           `json:"handler_enter_unix_ns"`
++	Observation  *scalarSnapshot `json:"gateway_observation"`
++	VisibleNS    int64           `json:"first_visible_ttft_ns"`
++	Status       int             `json:"status"`
++}
++
++func scalarHandle(t *testing.T, enabled bool, adapter backend.Adapter, cancel, unauthorized bool) (*httptest.ResponseRecorder, scalarAccessRecord) {
++	t.Helper()
++	s := phaseTestServer(t, adapter, enabled)
++	var log bytes.Buffer
++	s.log = accesslog.New(&log, accesslog.LevelInfo)
++	r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(streamChatBody))
++	if !unauthorized {
++		r.Header.Set("Authorization", "Bearer sk-test")
++	}
++	if cancel {
++		ctx, stop := context.WithCancel(r.Context())
++		stop()
++		r = r.WithContext(ctx)
++	}
++	w := httptest.NewRecorder()
++	s.handleChatCompletions(w, r)
++	var out scalarAccessRecord
++	count := 0
++	for _, line := range bytes.Split(log.Bytes(), []byte{'\n'}) {
++		if len(line) == 0 {
++			continue
++		}
++		var record scalarAccessRecord
++		if err := json.Unmarshal(line, &record); err != nil {
++			t.Fatal(err)
++		}
++		if record.Message == "request" {
++			out = record
++			count++
++		}
++	}
++	if count != 1 {
++		t.Fatalf("request must be logged once: count=%d", count)
++	}
++	return w, out
++}
++
++func TestScalarEnabledOffResponseEquivalence(t *testing.T) {
++	for _, stream := range []bool{false, true} {
++		off, a := scalarHandle(t, false, &scalarStaticAdapter{stream: stream}, false, false)
++		on, b := scalarHandle(t, true, &scalarStaticAdapter{stream: stream}, false, false)
++		if a.Observation != nil || a.HandlerEnter != 0 {
++			t.Fatal("disabled observer emitted fields")
++		}
++		if b.Observation == nil || b.HandlerEnter <= 0 {
++			t.Fatal("enabled observer missing")
++		}
++		off.Header().Del("X-Request-Id")
++		on.Header().Del("X-Request-Id")
++		if off.Code != on.Code || off.Body.String() != on.Body.String() || !reflect.DeepEqual(off.Header(), on.Header()) {
++			t.Fatal("observer changed HTTP response")
++		}
++		o := b.Observation
++		if len(o.Attempts) != 1 || o.Attempts[0].Writes != 0 || o.Attempts[0].FirstWrite != nil {
++			t.Fatal("stub adapter writes must remain unmeasured")
++		}
++		if o.ResponseTerminal == nil || o.Finalize.ElapsedNS < o.ResponseTerminal.ElapsedNS {
++			t.Fatal("missing terminal/finalize ordering")
++		}
++		if stream {
++			if o.FirstVisible == nil || o.FirstFlush == nil || o.FirstVisible.ElapsedNS != b.VisibleNS || o.FirstFlush.ElapsedNS < o.FirstVisible.ElapsedNS {
++				t.Fatalf("visible read/flush not measured: %+v", o)
++			}
++		} else if o.FirstVisible != nil || o.FirstFlush != nil {
++			t.Fatal("nonstream fabricated first visible")
++		}
++	}
++}
++
++func TestScalarErrorCancelAndNoVisible(t *testing.T) {
++	for _, tc := range []struct {
++		name                            string
++		cancel, unauthorized, noVisible bool
++		status                          int
++	}{
++		{"auth", false, true, false, 401}, {"cancel", true, false, false, 499}, {"role_only", false, false, true, 200},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			_, r := scalarHandle(t, true, &scalarStaticAdapter{stream: true, noVisible: tc.noVisible}, tc.cancel, tc.unauthorized)
++			if r.Status != tc.status || r.Observation == nil || r.HandlerEnter <= 0 {
++				t.Fatalf("missing terminal record: %+v", r)
++			}
++			if r.Observation.FirstVisible != nil || r.Observation.FirstFlush != nil {
++				t.Fatal("unobserved visible event fabricated")
++			}
++			if tc.unauthorized && (len(r.Observation.Attempts) != 0 || r.Observation.ResponseTerminal != nil) {
++				t.Fatal("early error fabricated dispatch/response witness")
++			}
++		})
++	}
++}
++
++func TestScalarCacheReplayHasNoUpstreamEvents(t *testing.T) {
++	for _, stream := range []bool{false, true} {
++		var output bytes.Buffer
++		s := &Server{log: accesslog.New(&output, accesslog.LevelInfo)}
++		start := time.Now()
++		fields := map[string]any{"request_id": "cache-request", scalarObservationField: &scalarObservation{origin: start}, "handler_enter_unix_ns": start.UnixNano()}
++		w := httptest.NewRecorder()
++		s.recordCacheHit(fields, cache.LookupResult{Entry: &cache.Entry{Value: []byte(`{"choices":[{"message":{"content":"cached"}}]}`), ContentType: "application/json", StoredAt: start}, Layer: "L2"}, start, w, "cache-request", stream, "STORED_HIT")
++		var r scalarAccessRecord
++		if err := json.Unmarshal(bytes.TrimSpace(output.Bytes()), &r); err != nil {
++			t.Fatal(err)
++		}
++		if r.Observation == nil || len(r.Observation.Attempts) != 0 || r.Observation.FirstVisible != nil || r.Observation.FirstFlush != nil || r.Observation.ResponseTerminal == nil {
++			t.Fatalf("cache path invented upstream/visible events: %+v", r.Observation)
++		}
++	}
++}
++
++func TestScalarLiveSubscriberRecordsOnlyItsDelivery(t *testing.T) {
++	cacheStore, err := cache.New(cache.DefaultOptions())
++	if err != nil {
++		t.Fatal(err)
++	}
++	key, err := cache.BuildKey(cache.KeyInput{TenantID: "tenant", Model: "model", ModelRevision: "r", NormalizedMessages: []byte(`[{"role":"user","content":"live"}]`)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	joined, err := cacheStore.JoinLive(context.Background(), key, true, cache.FanoutOptions{MaxJournalBytes: 1024, MaxSubscribers: 2, MaxSubscriberQueueBytes: 1024, MaxTotalQueueBytes: 2048})
++	if err != nil || joined.Status != cache.JoinLeader {
++		t.Fatalf("join: %+v %v", joined, err)
++	}
++	if !joined.Handle.PublishSSE([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"live\"}}]}\n\n")) || !joined.Handle.PublishSSE([]byte("data: [DONE]\n\n")) {
++		t.Fatal("publish failed")
++	}
++	joined.Handle.Complete([]byte(`{"ok":true}`), "application/json", false)
++	start := time.Now()
++	obs := &scalarObservation{origin: start}
++	fields := map[string]any{scalarObservationField: obs}
++	s := New(&config.Config{}, nil, nil, nil)
++	s.serveLiveSubscriber(&deadlineResponseWriter{}, httptest.NewRequest("GET", "/", nil), joined.Subscription, fields, start, "MERGE_WAITER", false)
++	snap := obs.snapshot(time.Now())
++	if snap.FirstVisible != nil || snap.FirstFlush == nil || snap.ResponseTerminal == nil || snap.TerminalKind != "live_sse_done_flush_return" || len(snap.Attempts) != 0 {
++		t.Fatalf("subscriber observation mixed with producer: %+v", snap)
++	}
++}
++
++func TestScalarSemanticSnapshotOrdinaryScopeAndDefaultOff(t *testing.T) {
++	t.Setenv("MAAS_GATEWAY_ENABLE_L3_DIAGNOSTICS", "")
++	for _, enabled := range []bool{false, true} {
++		var calls atomic.Int64
++		deps := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			calls.Add(1)
++			w.Header().Set("Content-Type", "application/json")
++			switch r.URL.Path {
++			case "/embed":
++				_, _ = io.WriteString(w, `{"data":[{"embedding":[1,0]}]}`)
++			case "/collections/l3/points/query":
++				_, _ = io.WriteString(w, `{"result":{"points":[]},"status":"ok"}`)
++			default:
++				t.Errorf("unexpected dependency call: %s", r.URL.Path)
++				w.WriteHeader(500)
++			}
++		}))
++		stage1 := false
++		opts := cache.DefaultOptions()
++		opts.Semantic = &cache.SemanticOptions{Enabled: true, Mode: "enforce", KnowledgeRevision: "kb", QueryBudget: time.Second,
++			ContextWindowTokens: 128, ChunkTokens: 64, ProfileQueueCapacity: 4, MaxEntries: 4, TTL: time.Hour,
++			DenseCandidates: 2, SparseCandidates: 2, FusedCandidates: 2, RerankCandidates: 2,
++			Stage1: cache.Stage1Options{Enabled: &stage1}, Score: cache.SemanticScoreOptions{Question: 1, Threshold: .55, Margin: .05},
++			Embedding:   cache.SemanticServiceOptions{Endpoint: deps.URL + "/embed", Model: "embedding", Timeout: time.Second},
++			Reranker:    cache.SemanticServiceOptions{Endpoint: deps.URL + "/rerank", Model: "reranker", Timeout: time.Second},
++			VectorStore: cache.SemanticVectorStoreOptions{Driver: "qdrant", Address: deps.URL, Collection: "l3"}}
++		orch, err := cache.New(opts)
++		if err != nil {
++			deps.Close()
++			t.Fatal(err)
++		}
++		s := phaseTestServer(t, &scalarStaticAdapter{stream: true}, enabled)
++		s.cfg.Load().Cache.L3 = &config.SemanticCacheConfig{Enabled: true, Mode: "enforce", QueryBudgetMS: 1000}
++		s.EnableCache(orch)
++		var output bytes.Buffer
++		s.log = accesslog.New(&output, accesslog.LevelInfo)
++		w := doChat(t, s, `{"model":"m1","messages":[{"role":"user","content":"What is the cache lifetime?"}],"stream":true,"temperature":0}`)
++		deps.Close()
++		if w.Code != 200 {
++			t.Fatalf("response changed: %d", w.Code)
++		}
++		var r map[string]json.RawMessage
++		if err := json.Unmarshal(bytes.TrimSpace(output.Bytes()), &r); err != nil {
++			t.Fatal(err)
++		}
++		if got := len(r["semantic_observation"]) > 0; got != enabled {
++			t.Fatalf("scalar opt-in=%t observation=%s", enabled, r["semantic_observation"])
++		}
++		if len(r["l3_diagnostic"]) != 0 {
++			t.Fatal("full trace was widened")
++		}
++		if calls.Load() != 2 {
++			t.Fatalf("observation altered dependency work: %d", calls.Load())
++		}
++		if enabled && (bytes.Contains(r["semantic_observation"], []byte("lifetime")) || !bytes.Contains(r["semantic_observation"], []byte("embedding"))) {
++			t.Fatalf("invalid scalar payload: %s", r["semantic_observation"])
++		}
++	}
++}
+diff --git a/internal/api/scalar_observation_test.go b/internal/api/scalar_observation_test.go
+--- /dev/null
++++ b/internal/api/scalar_observation_test.go
+@@ -0,0 +1,102 @@
++package api
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"net/http/httptrace"
++	"sync"
++	"testing"
++	"time"
++)
++
++func TestScalarObservationMissingZeroAndLateCallbacks(t *testing.T) {
++	origin := time.Now()
++	o := &scalarObservation{origin: origin}
++	ctx := o.attempt(context.Background(), origin)
++	trace := httptrace.ContextClientTrace(ctx)
++	o.visible(origin)
++	snap := o.snapshot(origin)
++	if snap.FirstVisible == nil || snap.FirstVisible.ElapsedNS != 0 || snap.FirstFlush != nil || snap.ResponseTerminal != nil {
++		t.Fatalf("measured zero and missing events conflated: %+v", snap)
++	}
++	before, _ := json.Marshal(snap)
++	trace.WroteRequest(httptrace.WroteRequestInfo{Err: errors.New("private error must not be logged")})
++	o.flushed(time.Now())
++	after, _ := json.Marshal(snap)
++	if string(before) != string(after) {
++		t.Fatal("late callback mutated emitted snapshot")
++	}
++	latest := o.snapshot(time.Now())
++	if latest.Attempts[0].Writes != 1 || latest.Attempts[0].WriteErrors != 1 || latest.Attempts[0].FirstWrite == nil {
++		t.Fatalf("missing callback observation: %+v", latest.Attempts)
++	}
++	if string(before) == "" {
++		t.Fatal("empty snapshot")
++	}
++}
++
++func TestScalarObservationConcurrentSnapshotsAndBoundedAttempts(t *testing.T) {
++	o := &scalarObservation{origin: time.Now()}
++	ctx := o.attempt(context.Background(), time.Now())
++	trace := httptrace.ContextClientTrace(ctx)
++	var wg sync.WaitGroup
++	for i := 0; i < 8; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for j := 0; j < 50; j++ {
++				trace.WroteRequest(httptrace.WroteRequestInfo{})
++				o.visible(time.Now())
++				o.flushed(time.Now())
++				snap := o.snapshot(time.Now())
++				if _, err := json.Marshal(snap); err != nil {
++					t.Error(err)
++				}
++			}
++		}()
++	}
++	wg.Wait()
++	for i := 0; i < maxRetries+3; i++ {
++		o.attempt(context.Background(), time.Now())
++	}
++	snap := o.snapshot(time.Now())
++	if len(snap.Attempts) != maxRetries+1 || snap.Attempts[0].Writes != 400 {
++		t.Fatalf("unbounded attempts or lost callbacks: %+v", snap.Attempts)
++	}
++	if snap.Attempts[0].FirstWrite.ElapsedNS > snap.Attempts[0].LastWrite.ElapsedNS {
++		t.Fatal("callback endpoints out of order")
++	}
++}
++
++func TestScalarObservationDisabledPreservesContext(t *testing.T) {
++	ctx := context.Background()
++	if scalarObservationOf(nil).attempt(ctx, time.Time{}) != ctx {
++		t.Fatal("disabled observer changed context")
++	}
++	var o *scalarObservation
++	o.visible(time.Time{})
++	o.flushed(time.Time{})
++	o.responseTerminal(time.Time{}, "")
++}
++
++func TestScalarObservationAttemptCallbacksStayIndependent(t *testing.T) {
++	origin := time.Now()
++	o := &scalarObservation{origin: origin}
++	base := context.Background()
++	first := o.attempt(base, origin)
++	second := o.attempt(base, origin.Add(time.Millisecond))
++	httptrace.ContextClientTrace(second).WroteRequest(httptrace.WroteRequestInfo{})
++	snap := o.snapshot(time.Now())
++	if snap.Attempts[0].Writes != 0 || snap.Attempts[1].Writes != 1 {
++		t.Fatalf("attempt callbacks mixed: %+v", snap.Attempts)
++	}
++	httptrace.ContextClientTrace(first).WroteRequest(httptrace.WroteRequestInfo{})
++	if snap.Attempts[0].FirstWrite != nil || snap.Attempts[1].Writes != 1 {
++		t.Fatal("late first attempt changed copied snapshot")
++	}
++	latest := o.snapshot(time.Now())
++	if latest.Attempts[0].Writes != 1 || latest.Attempts[1].Writes != 1 {
++		t.Fatal("missing independent attempt callbacks")
++	}
++}
+diff --git a/internal/api/server.go b/internal/api/server.go
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -525,6 +525,8 @@
+ 	}
+ 	if s.phaseStats != nil {
+ 		fields[phaseTimelineField] = newPhaseTimeline(start)
++		fields[scalarObservationField] = &scalarObservation{origin: start}
++		fields["handler_enter_unix_ns"] = start.UnixNano()
+ 	}
+
+ 	if r.Method != http.MethodPost {
+@@ -753,8 +755,14 @@
+ 				}
+ 				// Pass the exact-miss result so L3 reuses its key instead of hashing
+ 				// the body again. exactGate still rechecks L1/L2 for a backfill.
++				if s.phaseStats != nil {
++					semanticIn.Observer = &cache.SemanticObserver{}
++				}
+ 				semantic := s.cache.LookupSemantic(l3ctx, semanticIn, lookup)
+ 				semanticLookup = semantic
++				if semantic.Observation != nil {
++					fields["semantic_observation"] = semantic.Observation
++				}
+ 				// L3 调用已返回 ⇒ 立即释放子上下文（不留到 handler 退出）。
+ 				// 这一步之后本函数用的是 `ctx`，不带任何 deadline。
+ 				l3cancel()
+@@ -1213,8 +1221,9 @@
+ 		fields["gateway_dispatch_attempts_elapsed_ms"] = append(attempts, dispatchElapsedMS)
+ 		// 派发时刻：这是"网关这一侧"与"上游那一侧"的分界线。
+ 		phases := phaseTimelineOf(fields)
+-		phases.markDispatched(time.Now())
+ 		attemptDispatchAt := time.Now()
++		phases.markDispatched(attemptDispatchAt)
++		sendCtx = scalarObservationOf(fields).attempt(sendCtx, attemptDispatchAt)
+ 		var connWait *backend.ConnWait
+ 		// 连接池等待只在需要它的时候采集：未命中诊断或分段归因任一开启即可。
+ 		// 两者都不开时保持 nil，避免每次请求都挂 httptrace。
+@@ -1445,6 +1454,9 @@
+ 	w.WriteHeader(resp.StatusCode)
+ 	if _, err := w.Write(resp.Body); err != nil {
+ 		fields["error"] = "写响应失败: " + err.Error()
++	}
++	if observation := scalarObservationOf(fields); observation != nil {
++		observation.responseTerminal(time.Now(), "nonstream_write_return")
+ 	}
+
+ 	// 非流式请求拿不到真实的首 Token 时间，用总耗时作为上界。
+@@ -2150,6 +2162,7 @@
+ }
+
+ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backend.Response, fields map[string]any, start time.Time, requestID string, endpointID string, inst *registry.Instance, decision *routing.Decision, upstreamFailed bool, reqBody []byte, streamCache streamCacheCtx, work *registry.WorkTicket) {
++	observation := scalarObservationOf(fields)
+ 	clientWriter := w
+ 	var liveDeliveryFields map[string]any
+ 	var liveWriterDone chan struct{}
+@@ -2724,6 +2737,7 @@
+ 			firstTokenMS = float64(at.Sub(start).Milliseconds())
+ 			fields["first_visible_ttft_ns"] = at.Sub(start).Nanoseconds()
+ 			fields["first_visible_ttft_ms"] = float64(at.Sub(start)) / float64(time.Millisecond)
++			observation.visible(at)
+ 			if work != nil {
+ 				work.StartDecode()
+ 			}
+@@ -2838,7 +2852,13 @@
+ 			}
+ 			if streamCache.liveMode || bodyFlushMS < 0 || backend.IsSSEDone(line) || !bufferedSSELineReady(reader) {
+ 				flusher.Flush()
++				if !streamCache.liveMode && observation != nil && backend.IsSSEDone(line) {
++					observation.responseTerminal(time.Now(), "sse_done_flush_return")
++				}
+ 				if bodyFlushMS < 0 && firstTokenMS >= 0 {
++					if !streamCache.liveMode && observation != nil {
++						observation.flushed(time.Now())
++					}
+ 					bodyFlushMS = float64(time.Since(start).Microseconds()) / 1000
+ 				}
+ 			}
+@@ -4497,6 +4517,10 @@
+ // logAccess 输出一条访问日志，并记录请求级指标。
+ // 网关内部错误同时以 error 级输出，便于在日志里快速筛出异常。
+ func (s *Server) logAccess(fields map[string]any, start time.Time) {
++	if observation := scalarObservationOf(fields); observation != nil {
++		delete(fields, scalarObservationField)
++		fields["gateway_observation"] = observation.snapshot(time.Now())
++	}
+ 	// 指标记录放在这里而不是各个返回点：logAccess 是所有路径的必经之处
+ 	// （正常、错误、取消都经过），在这里记录可以保证不漏记。
+ 	// 曾出现过"某个返回分支忘了记指标"导致监控长期偏低的教训。
+diff --git a/internal/cache/semantic.go b/internal/cache/semantic.go
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -119,7 +119,9 @@
+ 	// Diagnostic is populated only by the explicitly enabled loopback test observer.
+ 	// A nil value keeps the production request path free of per-request trace work.
+ 	Diagnostic *SemanticTrace
+-	prepared   *semanticPreparedDialogue
++	// Observer opts into bounded scalar diagnostics without enabling text traces.
++	Observer *SemanticObserver
++	prepared *semanticPreparedDialogue
+ }
+
+ type semanticPreparedDialogue struct {
+@@ -358,6 +360,7 @@
+ 	// Stage1 记录本次 L3 决策是否经过第一阶段（仅诊断用，不含任何原文）。
+ 	Stage1             string
+ 	Reason             string
++	Observation        *SemanticObservation
+ 	ambiguousWriteback *semanticAmbiguousWriteback
+ }
+
+@@ -1153,9 +1156,18 @@
+ // reason, so 误命中 and 召回 can be measured while the deployment stays in
+ // shadow.  Every failure mode is failure-open: it returns no hit, never an
+ // error, so a broken dependency can only cost a cache hit.
+-func (s *semanticCache) lookup(parent context.Context, in SemanticInput) SemanticLookupResult {
++func (s *semanticCache) lookup(parent context.Context, in SemanticInput) (result SemanticLookupResult) {
+ 	if s == nil {
+ 		return SemanticLookupResult{}
++	}
++	var observation *SemanticObservation
++	var admission *SemanticAdmissionObservation
++	var embedding, vector, ranking *SemanticDependencyObservation
++	if in.Observer != nil {
++		observation = &SemanticObservation{Version: 1}
++		admission = &observation.Admission
++		embedding, vector, ranking = &observation.Embedding, &observation.Vector, &observation.Rerank
++		defer func() { result.Observation = observation }()
+ 	}
+ 	parent, cancelBudget := bindSyncBudget(parent, s.opts.SyncBudget)
+ 	defer cancelBudget()
+@@ -1233,7 +1245,7 @@
+ 	}
+
+ 	// ---- 第二阶段准入：熔断 / 剩余预算 / 有界并发 ----
+-	release, ok := s.admitSemanticLookup(parent, q)
++	release, ok := s.admitSemanticLookupObserved(parent, admission, q)
+ 	if !ok {
+ 		reason := "stage2_admission_rejected"
+ 		if trace != nil {
+@@ -1269,8 +1281,9 @@
+ 		}
+ 	}
+ 	embedStarted := time.Now()
+-	v, err := s.timedEmbed(ctx, q)
++	v, err := s.timedEmbedObserved(ctx, q, embedding)
+ 	if err != nil {
++		semanticObserveTerminal(observation, ctx, "embedding", embedding, err)
+ 		if trace != nil {
+ 			trace.Add("embedding", map[string]any{"status": "failed", "elapsed_ms": float64(time.Since(embedStarted).Microseconds()) / 1000, "error": safeSemanticError(err), "dimension": 0})
+ 		}
+@@ -1295,8 +1308,9 @@
+ 		}
+ 	}
+ 	searchStarted := time.Now()
+-	found, err := s.search(ctx, q, v, maxInt(s.opts.DenseCandidates, s.opts.SparseCandidates), plan.CandidateIDs)
++	found, err := s.searchObserved(ctx, q, v, maxInt(s.opts.DenseCandidates, s.opts.SparseCandidates), plan.CandidateIDs, vector)
+ 	if err != nil {
++		semanticObserveTerminal(observation, ctx, "vector", vector, err)
+ 		if trace != nil {
+ 			trace.Add("qdrant", map[string]any{"status": "failed", "collection": s.opts.VectorStore.Collection, "elapsed_ms": float64(time.Since(searchStarted).Microseconds()) / 1000, "error": safeSemanticError(err)})
+ 		}
+@@ -1362,19 +1376,28 @@
+ 	if trace != nil {
+ 		trace.Add("candidate_validation", map[string]any{"status": "passed", "query_slots": q.Slots, "profiles": semanticSlotTrace(q, candidates)})
+ 	}
++	var applyStarted time.Time
++	if ranking != nil && speculation != nil {
++		applyStarted = time.Now()
++	}
+ 	speculated, rerankErr := speculation.apply(ctx, candidates)
+ 	if speculated {
+ 		speculationReused = true
+ 		s.stage.speculationReused.Add(1)
+ 	}
+ 	if !speculated {
+-		rerankErr = s.timedRerank(ctx, q.Question, candidates)
++		rerankErr = s.timedRerankObserved(ctx, q.Question, candidates, ranking)
++	} else if ranking != nil {
++		ranking.Mode = "speculative"
++		ranking.Caller = semanticObservedSince(applyStarted)
++		semanticObserveStatus(ranking, rerankErr)
+ 	}
+ 	rerankElapsed := time.Since(rerankStarted)
+ 	if speculated {
+ 		rerankElapsed = speculation.elapsed
+ 	}
+ 	if err := rerankErr; err != nil {
++		semanticObserveTerminal(observation, ctx, "rerank", ranking, err)
+ 		errKind := safeSemanticError(err)
+ 		if trace != nil {
+ 			trace.Add("rerank", map[string]any{"status": "failed", "elapsed_ms": float64(rerankElapsed.Microseconds()) / 1000, "speculative_reuse": speculated, "timeout_ms": s.opts.Reranker.Timeout.Milliseconds(), "error": errKind, "candidates": semanticScoreTrace(candidates)})
+@@ -1470,16 +1493,32 @@
+ }
+
+ func (s *semanticCache) timedEmbed(ctx context.Context, question semanticEntry) ([]float64, error) {
++	return s.timedEmbedObserved(ctx, question, nil)
++}
++
++func (s *semanticCache) timedEmbedObserved(ctx context.Context, question semanticEntry, observation *SemanticDependencyObservation) ([]float64, error) {
+ 	started := time.Now()
+-	v, err := s.embeddingFlights.run(ctx, s.opts, question, s.embeddingDependencyAdmission())
+-	s.observeStage("embed", time.Since(started))
++	v, err := s.embeddingFlights.runObserved(ctx, s.opts, question, observation, s.embeddingDependencyAdmission())
++	elapsed := time.Since(started)
++	s.observeStage("embed", elapsed)
++	if observation != nil {
++		observation.Caller = SemanticObservedDuration{NS: elapsed.Nanoseconds(), Observed: true}
++	}
+ 	return v, err
+ }
+
+ func (s *semanticCache) timedRerank(ctx context.Context, question string, candidates []semanticCandidate) error {
++	return s.timedRerankObserved(ctx, question, candidates, nil)
++}
++
++func (s *semanticCache) timedRerankObserved(ctx context.Context, question string, candidates []semanticCandidate, observation *SemanticDependencyObservation) error {
+ 	started := time.Now()
+-	err := s.rerankMemo.run(ctx, s.opts, semanticRerankQuery(question), candidates, s.dependencyAdmission())
+-	s.observeStage("rerank", time.Since(started))
++	err := s.rerankMemo.runObserved(ctx, s.opts, semanticRerankQuery(question), candidates, observation, s.dependencyAdmission())
++	elapsed := time.Since(started)
++	s.observeStage("rerank", elapsed)
++	if observation != nil {
++		observation.Caller = SemanticObservedDuration{NS: elapsed.Nanoseconds(), Observed: true}
++	}
+ 	return err
+ }
+
+@@ -1504,8 +1543,19 @@
+ // 两条路径**都必须**计数：否则「收窄有没有生效」无法验证，而一个静默失效的
+ // 收窄会让人误以为两阶段已经省下了开销。
+ func (s *semanticCache) search(ctx context.Context, q semanticEntry, vector []float64, limit int, ids []string) (semanticSearchOutcome, error) {
++	return s.searchObserved(ctx, q, vector, limit, ids, nil)
++}
++
++func (s *semanticCache) searchObserved(ctx context.Context, q semanticEntry, vector []float64, limit int, ids []string, observation *SemanticDependencyObservation) (found semanticSearchOutcome, resultErr error) {
+ 	started := time.Now()
+-	defer func() { s.observeStage("vector", time.Since(started)) }()
++	defer func() {
++		elapsed := time.Since(started)
++		s.observeStage("vector", elapsed)
++		if observation != nil {
++			observation.Caller = SemanticObservedDuration{NS: elapsed.Nanoseconds(), Observed: true}
++			semanticObserveStatus(observation, resultErr)
++		}
++	}()
+ 	if store, ok := s.store.(*qdrantSemanticStore); ok {
+ 		if len(ids) > 0 {
+ 			s.stage.narrowed.Add(1)
+@@ -1517,7 +1567,14 @@
+ 			if s.searchFlights.resetEpoch() != reset {
+ 				return semanticSearchOutcome{}, context.Canceled
+ 			}
+-			found, err := s.searchFlights.run(ctx, s.opts, store, q, vector, limit, ids, s.vectorSearchAdmission())
++			found, err := s.searchFlights.runObserved(ctx, s.opts, store, q, vector, limit, ids, observation, s.vectorSearchAdmission())
++			if retrying && observation != nil {
++				// Caller wall covers all attempts; worker facts below are unknown
++				// for the combined refresh/retry chain rather than the final RPC.
++				observation.Mode = "refresh_retry"
++				observation.GateWait, observation.SharedWait, observation.Work = SemanticObservedDuration{}, SemanticObservedDuration{}, SemanticObservedDuration{}
++				observation.RPCObserved = false
++			}
+ 			if !errors.Is(err, errSemanticSearchRefresh) {
+ 				return found, err
+ 			}
+@@ -1556,21 +1613,31 @@
+ // 三条拒绝路径都**不是**「判定为非命中」，而是「没有执行」——它们各自有独立
+ // 计数器，且都是潜在的漏召回来源，必须能被单独看见。
+ func (s *semanticCache) admitStage2(parent context.Context) (func(), bool) {
+-	if !s.stage2Allowed(parent) {
++	return s.admitStage2Observed(parent, nil)
++}
++
++func (s *semanticCache) admitStage2Observed(parent context.Context, observation *SemanticAdmissionObservation) (func(), bool) {
++	if !s.stage2AllowedObserved(parent, observation) {
+ 		return nil, false
+ 	}
+-	return s.acquireStage2(parent, true)
++	return s.acquireStage2SlotObserved(parent, true, s.sem, s.opts.Tuning.AcquireTimeout, observation)
+ }
+
+ func (s *semanticCache) stage2Allowed(parent context.Context) bool {
++	return s.stage2AllowedObserved(parent, nil)
++}
++
++func (s *semanticCache) stage2AllowedObserved(parent context.Context, observation *SemanticAdmissionObservation) bool {
+ 	now := time.Now()
+ 	if !s.breaker.allow(now, s.opts.Tuning.Breaker) {
+ 		s.skips.breakerOpen.Add(1)
++		semanticObserveAdmission(observation, parent, "entry", "breaker_open", now)
+ 		return false
+ 	}
+ 	if s.opts.Tuning.MinStage2Budget > 0 {
+ 		if dl, ok := parent.Deadline(); ok && time.Until(dl) < s.opts.Tuning.MinStage2Budget {
+ 			s.skips.budget.Add(1)
++			semanticObserveAdmission(observation, parent, "entry", "min_budget", now)
+ 			return false
+ 		}
+ 	}
+@@ -1582,8 +1649,17 @@
+ }
+
+ func (s *semanticCache) acquireStage2Slot(parent context.Context, countBusy bool, slots chan struct{}, wait time.Duration) (func(), bool) {
++	return s.acquireStage2SlotObserved(parent, countBusy, slots, wait, nil)
++}
++
++func (s *semanticCache) acquireStage2SlotObserved(parent context.Context, countBusy bool, slots chan struct{}, wait time.Duration, observation *SemanticAdmissionObservation) (func(), bool) {
++	var observedStart time.Time
++	if observation != nil {
++		observedStart = time.Now()
++	}
+ 	if parent.Err() != nil {
+ 		s.skips.budget.Add(1)
++		semanticObserveAdmission(observation, parent, "query_pool", semanticObservedContext(parent), observedStart)
+ 		return nil, false
+ 	}
+ 	release := func() {
+@@ -1593,6 +1669,7 @@
+ 	select {
+ 	case slots <- struct{}{}:
+ 		s.recordStage2Activity()
++		semanticObserveAdmission(observation, parent, "query_pool", "acquired", observedStart)
+ 		return release, true
+ 	default:
+ 	}
+@@ -1601,14 +1678,17 @@
+ 	select {
+ 	case slots <- struct{}{}:
+ 		s.recordStage2Activity()
++		semanticObserveAdmission(observation, parent, "query_pool", "acquired", observedStart)
+ 		return release, true
+ 	case <-timer.C:
+ 		if countBusy {
+ 			s.skips.busy.Add(1)
+ 		}
++		semanticObserveAdmission(observation, parent, "query_pool", "acquire_timeout", observedStart)
+ 		return nil, false
+ 	case <-parent.Done():
+ 		s.skips.budget.Add(1)
++		semanticObserveAdmission(observation, parent, "query_pool", semanticObservedContext(parent), observedStart)
+ 		return nil, false
+ 	}
+ }
+@@ -2102,6 +2182,8 @@
+ 		req.Header.Set("Authorization", "Bearer "+service.APIKey)
+ 	}
+ 	client := semanticHTTPClient(service)
++	finishObservation := semanticObserveRPC(ctx)
++	defer finishObservation()
+ 	resp, err := client.Do(req)
+ 	if err != nil {
+ 		return err
+@@ -2218,6 +2300,8 @@
+ 	if service.APIKey != "" {
+ 		req.Header.Set("Authorization", "Bearer "+service.APIKey)
+ 	}
++	finishObservation := semanticObserveRPC(ctx)
++	defer finishObservation()
+ 	resp, err := semanticHTTPClient(service).Do(req)
+ 	if err != nil {
+ 		return nil, err
+@@ -3957,6 +4041,8 @@
+ 	if s.opts.APIKey != "" {
+ 		req.Header.Set("api-key", s.opts.APIKey)
+ 	}
++	finishObservation := semanticObserveRPC(ctx)
++	defer finishObservation()
+ 	resp, err := client.Do(req)
+ 	if err != nil {
+ 		return err
+diff --git a/internal/cache/semantic_dependency_admission.go b/internal/cache/semantic_dependency_admission.go
+--- a/internal/cache/semantic_dependency_admission.go
++++ b/internal/cache/semantic_dependency_admission.go
+@@ -3,6 +3,7 @@
+ import (
+ 	"context"
+ 	"errors"
++	"time"
+ )
+
+ var errSemanticDependencyBusy = errors.New("semantic dependency admission busy")
+@@ -12,10 +13,14 @@
+ // Qdrant lookups share external workers, not decisions. Charge the semaphore
+ // only to actual embedding/search/rerank work, never to its waiting callers.
+ func (s *semanticCache) admitSemanticLookup(ctx context.Context, query ...semanticEntry) (func(), bool) {
++	return s.admitSemanticLookupObserved(ctx, nil, query...)
++}
++
++func (s *semanticCache) admitSemanticLookupObserved(ctx context.Context, observation *SemanticAdmissionObservation, query ...semanticEntry) (func(), bool) {
+ 	if _, ok := s.store.(*qdrantSemanticStore); !ok {
+-		return s.admitStage2(ctx)
+-	}
+-	if !s.stage2Allowed(ctx) {
++		return s.admitStage2Observed(ctx, observation)
++	}
++	if !s.stage2AllowedObserved(ctx, observation) {
+ 		return nil, false
+ 	}
+ 	if len(query) > 0 {
+@@ -26,7 +31,7 @@
+ 			// search/reranker workers still use the unchanged dependency gate.
+ 			capacity = max(capacity, s.opts.ProfileQueueCapacity)
+ 		}
+-		release, ok := s.workflowAdmission.acquire(ctx, query[0], capacity)
++		release, ok := s.workflowAdmission.acquireObserved(ctx, query[0], capacity, observation)
+ 		if !ok {
+ 			if ctx.Err() != nil {
+ 				s.skips.budget.Add(1)
+@@ -58,8 +63,10 @@
+ 			return release, nil
+ 		}
+ 		if err := ctx.Err(); err != nil {
++			semanticObserveGate(ctx, semanticObservedContext(ctx))
+ 			return nil, err
+ 		}
++		semanticObserveGate(ctx, "acquire_timeout")
+ 		return nil, errSemanticDependencyBusy
+ 	}
+ }
+@@ -78,6 +85,7 @@
+ 	}
+ 	return func(ctx context.Context) (func(), error) {
+ 		if ctx.Err() != nil {
++			semanticObserveGate(ctx, semanticObservedContext(ctx))
+ 			return nil, ctx.Err()
+ 		}
+ 		if continuation {
+@@ -87,6 +95,7 @@
+ 			// Never enqueue new embedding ahead of a retrieval continuation.
+ 			// Shared waiters reuse the existing worker without entering here.
+ 			if s.dependencyContinuations.Load() > 0 {
++				semanticObserveGate(ctx, "continuation_waiting")
+ 				return nil, errSemanticDependencyBusy
+ 			}
+ 			select {
+@@ -94,15 +103,18 @@
+ 				release := func() { s.recordStage2Activity(); <-s.sem }
+ 				if err := ctx.Err(); err != nil {
+ 					release()
++					semanticObserveGate(ctx, semanticObservedContext(ctx))
+ 					return nil, err
+ 				}
+ 				if s.dependencyContinuations.Load() > 0 {
+ 					release()
++					semanticObserveGate(ctx, "priority_race")
+ 					return nil, errSemanticDependencyBusy
+ 				}
+ 				s.recordStage2Activity()
+ 				return release, nil
+ 			default:
++				semanticObserveGate(ctx, "pool_full")
+ 				return nil, errSemanticDependencyBusy
+ 			}
+ 		}
+@@ -111,8 +123,10 @@
+ 			return release, nil
+ 		}
+ 		if ctx.Err() != nil {
++			semanticObserveGate(ctx, semanticObservedContext(ctx))
+ 			return nil, ctx.Err()
+ 		}
++		semanticObserveGate(ctx, "acquire_timeout")
+ 		return nil, errSemanticDependencyBusy
+ 	}
+ }
+@@ -149,8 +163,29 @@
+ 	}
+ }
+
+-func acquireSemanticDependency(ctx context.Context, admission []semanticDependencyAdmission) (func(), error) {
++func acquireSemanticDependency(ctx context.Context, admission []semanticDependencyAdmission) (release func(), resultErr error) {
++	w := semanticWorkObserver(ctx)
++	if w != nil {
++		started := time.Now()
++		defer func() {
++			w.phase.GateWait = semanticObservedSince(started)
++			if len(admission) == 0 || admission[0] == nil {
++				w.phase.Gate, w.phase.GateWait = "not_required", SemanticObservedDuration{}
++				return
++			}
++			if w.phase.Gate == "" {
++				w.phase.Gate = "acquired"
++				if errors.Is(resultErr, errSemanticDependencyBusy) {
++					w.phase.Gate = "busy_unclassified"
++				} else if resultErr != nil {
++					w.phase.Gate = "error"
++				}
++				w.phase.Remaining = semanticObservedRemaining(ctx)
++			}
++		}()
++	}
+ 	if ctx.Err() != nil {
++		semanticObserveGate(ctx, semanticObservedContext(ctx))
+ 		return nil, ctx.Err()
+ 	}
+ 	if len(admission) > 0 && admission[0] != nil {
+@@ -168,6 +203,10 @@
+ 		return err
+ 	}
+ 	defer release()
++	if w := semanticWorkObserver(ctx); w != nil {
++		started := time.Now()
++		defer func() { w.phase.Work = semanticObservedSince(started) }()
++	}
+ 	return rerank(ctx, opts.Reranker, query, candidates)
+ }
+ func admittedSemanticSearch(ctx context.Context, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, admission ...semanticDependencyAdmission) (semanticSearchOutcome, error) {
+@@ -176,5 +215,9 @@
+ 		return semanticSearchOutcome{}, err
+ 	}
+ 	defer release()
++	if w := semanticWorkObserver(ctx); w != nil {
++		started := time.Now()
++		defer func() { w.phase.Work = semanticObservedSince(started) }()
++	}
+ 	return store.search(ctx, q, vector, limit, ids)
+ }
+diff --git a/internal/cache/semantic_embedding_flight.go b/internal/cache/semantic_embedding_flight.go
+--- a/internal/cache/semantic_embedding_flight.go
++++ b/internal/cache/semantic_embedding_flight.go
+@@ -30,11 +30,12 @@
+ type semanticEmbeddingWaiter struct{ ctx context.Context }
+
+ type semanticEmbeddingFlight struct {
+-	done    chan struct{}
+-	cancel  context.CancelFunc
+-	waiters map[*semanticEmbeddingWaiter]struct{}
+-	vector  []float64
+-	err     error
++	done        chan struct{}
++	cancel      context.CancelFunc
++	waiters     map[*semanticEmbeddingWaiter]struct{}
++	vector      []float64
++	err         error
++	observation *semanticWorkObservation
+ }
+
+ func (f *semanticEmbeddingFlights) epoch() uint64 {
+@@ -67,6 +68,14 @@
+ }
+
+ func (f *semanticEmbeddingFlights) run(ctx context.Context, opts SemanticOptions, query semanticEntry, admission ...semanticDependencyAdmission) ([]float64, error) {
++	return f.runObserved(ctx, opts, query, nil, admission...)
++}
++
++func (f *semanticEmbeddingFlights) runObserved(ctx context.Context, opts SemanticOptions, query semanticEntry, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) (vector []float64, resultErr error) {
++	if observation != nil {
++		*observation = SemanticDependencyObservation{}
++		defer func() { semanticObserveStatus(observation, resultErr) }()
++	}
+ 	if err := ctx.Err(); err != nil {
+ 		return nil, err
+ 	}
+@@ -76,7 +85,7 @@
+ 		budget = opts.Embedding.Timeout
+ 	}
+ 	if opts.ProfileQueueCapacity <= 0 || budget <= 0 {
+-		return directSemanticEmbedding(ctx, opts.Embedding, query.Question, admission...)
++		return directSemanticEmbeddingObserved(ctx, opts.Embedding, query.Question, observation, admission...)
+ 	}
+ 	key := semanticEmbeddingFlightKey(opts.Embedding, query)
+ 	f.mu.Lock()
+@@ -90,6 +99,9 @@
+ 				if err := ctx.Err(); err != nil {
+ 					return nil, err
+ 				}
++				if observation != nil {
++					observation.Mode, observation.RPCObserved = "memo", true
++				}
+ 				return vector, nil
+ 			}
+ 			f.order.Remove(element)
+@@ -99,7 +111,7 @@
+ 	call := f.flights[key]
+ 	if call == nil && len(f.flights) >= opts.ProfileQueueCapacity {
+ 		f.mu.Unlock()
+-		return directSemanticEmbedding(ctx, opts.Embedding, query.Question, admission...)
++		return directSemanticEmbeddingObserved(ctx, opts.Embedding, query.Question, observation, admission...)
+ 	}
+ 	var workCtx context.Context
+ 	generation := f.generation
+@@ -107,6 +119,7 @@
+ 		var cancel context.CancelFunc
+ 		workCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), budget)
+ 		call = &semanticEmbeddingFlight{done: make(chan struct{}), cancel: cancel, waiters: make(map[*semanticEmbeddingWaiter]struct{})}
++		workCtx, call.observation = semanticObserveWork(workCtx, observation != nil)
+ 		if f.flights == nil {
+ 			f.flights = make(map[[sha256.Size]byte]*semanticEmbeddingFlight)
+ 		}
+@@ -116,13 +129,29 @@
+ 	call.waiters[waiter] = struct{}{}
+ 	f.mu.Unlock()
+ 	if workCtx != nil {
++		if observation != nil {
++			observation.Mode = "new"
++		}
+ 		go f.work(workCtx, opts, query.Question, key, generation, call, admission...)
++	} else if observation != nil {
++		observation.Mode = "join"
+ 	}
+ 	defer f.leave(key, call, waiter)
++	var sharedStarted time.Time
++	if observation != nil {
++		sharedStarted = time.Now()
++	}
+ 	select {
+ 	case <-ctx.Done():
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
+ 		return nil, ctx.Err()
+ 	case <-call.done:
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
++		semanticCopyWork(observation, call.observation)
+ 		if err := ctx.Err(); err != nil {
+ 			return nil, err
+ 		}
+@@ -207,6 +236,10 @@
+ 		return nil, err
+ 	}
+ 	defer release()
++	if w := semanticWorkObserver(ctx); w != nil {
++		started := time.Now()
++		defer func() { w.phase.Work = semanticObservedSince(started) }()
++	}
+ 	vector, err := embed(ctx, service, question)
+ 	if err != nil {
+ 		return nil, err
+@@ -218,6 +251,15 @@
+ 		return nil, errors.New("embedding 响应缺少有限向量")
+ 	}
+ 	return vector, nil
++}
++
++func directSemanticEmbeddingObserved(ctx context.Context, service SemanticServiceOptions, question string, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) ([]float64, error) {
++	if observation != nil {
++		observation.Mode = "direct"
++	}
++	ctx, worker := semanticObserveWork(ctx, observation != nil)
++	defer semanticCopyWork(observation, worker)
++	return directSemanticEmbedding(ctx, service, question, admission...)
+ }
+
+ func validSemanticEmbeddingVector(vector []float64) bool {
+diff --git a/internal/cache/semantic_observation.go b/internal/cache/semantic_observation.go
+--- /dev/null
++++ b/internal/cache/semantic_observation.go
+@@ -0,0 +1,163 @@
++package cache
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"strconv"
++	"time"
++)
++
++// SemanticObserver opts one lookup into bounded scalar observations. It holds no
++// shared state; the returned snapshot belongs only to that lookup.
++type SemanticObserver struct{}
++
++type SemanticObservedDuration struct {
++	NS       int64
++	Observed bool
++}
++
++func (d SemanticObservedDuration) MarshalJSON() ([]byte, error) {
++	if !d.Observed {
++		return []byte("null"), nil
++	}
++	return strconv.AppendInt(nil, d.NS, 10), nil
++}
++
++type SemanticAdmissionObservation struct {
++	Site      string                   `json:"site"`
++	Subgate   string                   `json:"subgate"`
++	Wait      SemanticObservedDuration `json:"wait_ns"`
++	Remaining SemanticObservedDuration `json:"remaining_ns"`
++}
++
++type SemanticDependencyObservation struct {
++	Mode         string                   `json:"mode"`
++	Status       string                   `json:"status"`
++	Gate         string                   `json:"gate"`
++	Caller       SemanticObservedDuration `json:"caller_ns"`
++	GateWait     SemanticObservedDuration `json:"gate_wait_ns"`
++	SharedWait   SemanticObservedDuration `json:"shared_wait_ns"`
++	Work         SemanticObservedDuration `json:"work_ns"`
++	Remaining    SemanticObservedDuration `json:"remaining_ns"`
++	RPCStarted   bool                     `json:"-"`
++	RPCCompleted bool                     `json:"-"`
++	RPCObserved  bool                     `json:"-"`
++}
++
++func (d SemanticDependencyObservation) MarshalJSON() ([]byte, error) {
++	type scalar SemanticDependencyObservation
++	var started, completed *bool
++	if d.RPCObserved {
++		started, completed = &d.RPCStarted, &d.RPCCompleted
++	}
++	return json.Marshal(struct {
++		scalar
++		Started   *bool `json:"rpc_started"`
++		Completed *bool `json:"rpc_done"`
++	}{scalar(d), started, completed})
++}
++
++type SemanticObservation struct {
++	Version   int                           `json:"v"`
++	Admission SemanticAdmissionObservation  `json:"admission"`
++	Embedding SemanticDependencyObservation `json:"embedding"`
++	Vector    SemanticDependencyObservation `json:"vector"`
++	Rerank    SemanticDependencyObservation `json:"rerank"`
++}
++
++func semanticObservedSince(started time.Time) SemanticObservedDuration {
++	return SemanticObservedDuration{NS: time.Since(started).Nanoseconds(), Observed: true}
++}
++
++func semanticObservedRemaining(ctx context.Context) SemanticObservedDuration {
++	if deadline, ok := ctx.Deadline(); ok {
++		return SemanticObservedDuration{NS: time.Until(deadline).Nanoseconds(), Observed: true}
++	}
++	return SemanticObservedDuration{}
++}
++
++func semanticObservedContext(ctx context.Context) string {
++	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
++		return "deadline"
++	}
++	return "canceled"
++}
++
++func semanticObserveAdmission(o *SemanticAdmissionObservation, ctx context.Context, site, subgate string, started time.Time) {
++	if o != nil {
++		o.Site, o.Subgate = site, subgate
++		o.Wait, o.Remaining = semanticObservedSince(started), semanticObservedRemaining(ctx)
++	}
++}
++
++func semanticObserveStatus(o *SemanticDependencyObservation, err error) {
++	if o == nil {
++		return
++	}
++	o.Status = "completed"
++	if errors.Is(err, context.Canceled) {
++		o.Status = "canceled"
++	} else if isSemanticTimeout(err) || errors.Is(err, errSemanticSharedBudget) {
++		o.Status = "deadline"
++	} else if err != nil {
++		o.Status = "failed"
++	}
++}
++
++// A worker owns these facts. Only completed callers copy them, after done has
++// closed; no shared worker ever retains a query's mutable observation receiver.
++type semanticWorkObservation struct {
++	phase struct {
++		Gate                                  string
++		GateWait, Work, Remaining             SemanticObservedDuration
++		RPCStarted, RPCCompleted, RPCObserved bool
++	}
++}
++
++type semanticWorkObservationKey struct{}
++
++func semanticObserveWork(ctx context.Context, enabled bool) (context.Context, *semanticWorkObservation) {
++	if !enabled {
++		return ctx, nil
++	}
++	w := &semanticWorkObservation{}
++	w.phase.RPCObserved = true
++	return context.WithValue(ctx, semanticWorkObservationKey{}, w), w
++}
++
++func semanticWorkObserver(ctx context.Context) *semanticWorkObservation {
++	w, _ := ctx.Value(semanticWorkObservationKey{}).(*semanticWorkObservation)
++	return w
++}
++
++func semanticObserveGate(ctx context.Context, gate string) {
++	if w := semanticWorkObserver(ctx); w != nil {
++		w.phase.Gate, w.phase.Remaining = gate, semanticObservedRemaining(ctx)
++	}
++}
++
++func semanticCopyWork(o *SemanticDependencyObservation, w *semanticWorkObservation) {
++	if o != nil && w != nil {
++		o.Gate, o.GateWait, o.Work, o.Remaining = w.phase.Gate, w.phase.GateWait, w.phase.Work, w.phase.Remaining
++		o.RPCStarted, o.RPCCompleted, o.RPCObserved = w.phase.RPCStarted, w.phase.RPCCompleted, w.phase.RPCObserved
++	}
++}
++
++func semanticObserveRPC(ctx context.Context) func() {
++	if w := semanticWorkObserver(ctx); w != nil {
++		w.phase.RPCObserved, w.phase.RPCStarted = true, true
++		return func() { w.phase.RPCCompleted = true }
++	}
++	return func() {}
++}
++
++func semanticObserveTerminal(o *SemanticObservation, ctx context.Context, site string, phase *SemanticDependencyObservation, err error) {
++	if o != nil && errors.Is(err, errSemanticDependencyBusy) {
++		gate := phase.Gate
++		if gate == "" {
++			gate = "busy_unobserved"
++		}
++		o.Admission = SemanticAdmissionObservation{Site: site, Subgate: gate, Wait: phase.GateWait, Remaining: semanticObservedRemaining(ctx)}
++	}
++}
+diff --git a/internal/cache/semantic_observation_test.go b/internal/cache/semantic_observation_test.go
+--- /dev/null
++++ b/internal/cache/semantic_observation_test.go
+@@ -0,0 +1,347 @@
++package cache
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"reflect"
++	"sync"
++	"testing"
++	"time"
++	"unsafe"
++)
++
++func TestSemanticObservationBoundedJSONAndMissing(t *testing.T) {
++	if size := unsafe.Sizeof(SemanticObservation{}); size > 512 {
++		t.Fatalf("snapshot bytes=%d >512", size)
++	}
++	if size := unsafe.Sizeof(semanticWorkObservation{}); size > 128 {
++		t.Fatalf("worker facts bytes=%d >128", size)
++	}
++	observed := SemanticObservedDuration{NS: 9223372036854775807, Observed: true}
++	phase := SemanticDependencyObservation{Mode: "refresh_retry", Status: "completed", Gate: "continuation_waiting", Caller: observed, GateWait: observed, SharedWait: observed, Work: observed, Remaining: observed, RPCObserved: true, RPCStarted: true, RPCCompleted: true}
++	full := SemanticObservation{Version: 1, Admission: SemanticAdmissionObservation{Site: "embedding", Subgate: "continuation_waiting", Wait: observed, Remaining: observed}, Embedding: phase, Vector: phase, Rerank: phase}
++	encoded, err := json.Marshal(full)
++	if err != nil || len(encoded) > 1024 {
++		t.Fatalf("snapshot JSON bytes=%d err=%v: %s", len(encoded), err, encoded)
++	}
++	t.Logf("snapshot=%dB, max-width scalar JSON=%dB", unsafe.Sizeof(full), len(encoded))
++	for _, tc := range []struct {
++		d    SemanticObservedDuration
++		want string
++	}{{SemanticObservedDuration{}, "null"}, {SemanticObservedDuration{Observed: true}, "0"}} {
++		got, _ := json.Marshal(tc.d)
++		if string(got) != tc.want {
++			t.Fatalf("duration=%s want %s", got, tc.want)
++		}
++	}
++	encoded, _ = json.Marshal(SemanticDependencyObservation{})
++	var decoded map[string]any
++	if err := json.Unmarshal(encoded, &decoded); err != nil {
++		t.Fatal(err)
++	}
++	for _, key := range []string{"caller_ns", "gate_wait_ns", "shared_wait_ns", "work_ns", "remaining_ns", "rpc_started", "rpc_done"} {
++		if decoded[key] != nil {
++			t.Fatalf("missing %s=%v", key, decoded[key])
++		}
++	}
++}
++
++func TestSemanticObservationAdmissionSubgates(t *testing.T) {
++	ctx := context.Background()
++	query := semanticEntry{Question: "query"}
++	t.Run("workflow_capacity_and_cancel", func(t *testing.T) {
++		var a semanticWorkflowAdmission
++		var o SemanticAdmissionObservation
++		release, ok := a.acquireObserved(ctx, query, 1, &o)
++		if !ok || o.Subgate != "acquired" || !o.Wait.Observed || o.Remaining.Observed {
++			t.Fatalf("%+v", o)
++		}
++		defer release()
++		_, ok = a.acquireObserved(ctx, semanticEntry{Question: "other"}, 1, &o)
++		if ok || o.Subgate != "capacity" {
++			t.Fatalf("%+v", o)
++		}
++		canceled, cancel := context.WithCancel(ctx)
++		cancel()
++		_, ok = a.acquireObserved(canceled, query, 1, &o)
++		if ok || o.Subgate != "canceled" {
++			t.Fatalf("%+v", o)
++		}
++	})
++	t.Run("budget", func(t *testing.T) {
++		s := &semanticCache{opts: SemanticOptions{Tuning: SemanticTuningOptions{MinStage2Budget: time.Hour}}}
++		deadline, cancel := context.WithTimeout(ctx, time.Second)
++		defer cancel()
++		var o SemanticAdmissionObservation
++		if s.stage2AllowedObserved(deadline, &o) || o.Subgate != "min_budget" || !o.Remaining.Observed {
++			t.Fatalf("%+v", o)
++		}
++	})
++	t.Run("breaker", func(t *testing.T) {
++		s := &semanticCache{opts: SemanticOptions{Tuning: SemanticTuningOptions{Breaker: SemanticBreakerOptions{FailureThreshold: 1, Open: time.Hour}}}}
++		s.breaker.fail(time.Now(), s.opts.Tuning.Breaker)
++		var o SemanticAdmissionObservation
++		if s.stage2AllowedObserved(ctx, &o) || o.Subgate != "breaker_open" {
++			t.Fatalf("%+v", o)
++		}
++	})
++	t.Run("query_pool_timeout_and_cancel", func(t *testing.T) {
++		s := &semanticCache{sem: make(chan struct{}, 1)}
++		s.sem <- struct{}{}
++		var o SemanticAdmissionObservation
++		if _, ok := s.acquireStage2SlotObserved(ctx, true, s.sem, time.Millisecond, &o); ok || o.Subgate != "acquire_timeout" {
++			t.Fatalf("%+v", o)
++		}
++		canceled, cancel := context.WithCancel(ctx)
++		cancel()
++		if _, ok := s.acquireStage2SlotObserved(canceled, true, s.sem, time.Second, &o); ok || o.Subgate != "canceled" {
++			t.Fatalf("%+v", o)
++		}
++	})
++	for _, tc := range []struct {
++		name     string
++		priority bool
++		vector   bool
++		gate     string
++	}{
++		{"embedding_priority", true, false, "continuation_waiting"},
++		{"embedding_pool", false, false, "pool_full"},
++		{"vector_pool", false, true, "acquire_timeout"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			s := &semanticCache{sem: make(chan struct{}, 1), opts: SemanticOptions{QueryBudget: time.Millisecond}, store: &qdrantSemanticStore{}}
++			s.sem <- struct{}{}
++			if tc.priority {
++				s.dependencyContinuations.Store(1)
++			}
++			admission := s.embeddingDependencyAdmission()
++			if tc.vector {
++				s.vectorSem = make(chan struct{}, 1)
++				s.vectorSem <- struct{}{}
++				admission = s.vectorSearchAdmission()
++			}
++			workCtx, w := semanticObserveWork(ctx, true)
++			_, err := acquireSemanticDependency(workCtx, []semanticDependencyAdmission{admission})
++			if !errors.Is(err, errSemanticDependencyBusy) || w.phase.Gate != tc.gate || !w.phase.GateWait.Observed || w.phase.RPCStarted {
++				t.Fatalf("err=%v phase=%+v", err, w.phase)
++			}
++		})
++	}
++	t.Run("continuation_timeout", func(t *testing.T) {
++		s := &semanticCache{sem: make(chan struct{}, 1), opts: SemanticOptions{Tuning: SemanticTuningOptions{AcquireTimeout: time.Millisecond}}, store: &qdrantSemanticStore{}}
++		s.sem <- struct{}{}
++		workCtx, w := semanticObserveWork(ctx, true)
++		_, err := acquireSemanticDependency(workCtx, []semanticDependencyAdmission{s.dependencyAdmission()})
++		if !errors.Is(err, errSemanticDependencyBusy) || w.phase.Gate != "acquire_timeout" || s.dependencyContinuations.Load() != 0 {
++			t.Fatalf("err=%v %+v", err, w.phase)
++		}
++	})
++}
++
++func TestSemanticObservationDirectResetAndRetiredCapacity(t *testing.T) {
++	service := newSemanticEmbeddingTestService(t)
++	s := &semanticCache{opts: semanticEmbeddingTestOptions(service)}
++	query := semanticEmbeddingTestQuery()
++	s.opts.ProfileQueueCapacity = 0
++	var direct SemanticDependencyObservation
++	done := make(chan error, 1)
++	go func() { _, err := s.timedEmbedObserved(context.Background(), query, &direct); done <- err }()
++	service.next(t).respond(semanticEmbeddingTestVector)
++	if err := <-done; err != nil || direct.Mode != "direct" || direct.SharedWait.Observed || !direct.Work.Observed || !direct.RPCStarted {
++		t.Fatalf("err=%v %+v", err, direct)
++	}
++	s.opts.ProfileQueueCapacity, s.opts.TTL = 8, time.Hour
++	var reset SemanticDependencyObservation
++	go func() { _, err := s.timedEmbedObserved(context.Background(), query, &reset); done <- err }()
++	_ = service.next(t)
++	s.embeddingFlights.clear()
++	if err := <-done; !errors.Is(err, context.Canceled) {
++		t.Fatalf("reset err=%v", err)
++	}
++	if reset.Status != "canceled" {
++		t.Fatalf("%+v", reset)
++	}
++	s.embeddingFlights.mu.Lock()
++	memo := len(s.embeddingFlights.entries)
++	s.embeddingFlights.mu.Unlock()
++	if memo != 0 {
++		t.Fatal("reset published stale memo")
++	}
++
++	f := semanticSearchFlights{retired: map[*semanticSearchFlight]struct{}{new(semanticSearchFlight): {}}}
++	var vector SemanticDependencyObservation
++	_, err := f.runObserved(context.Background(), SemanticOptions{QueryBudget: time.Second, Tuning: SemanticTuningOptions{MaxConcurrentQueries: 1}}, &qdrantSemanticStore{}, query, []float64{1}, 1, nil, &vector)
++	if !errors.Is(err, errSemanticDependencyBusy) || vector.Gate != "retired_capacity" || vector.RPCStarted || !vector.RPCObserved {
++		t.Fatalf("err=%v %+v", err, vector)
++	}
++}
++
++func TestSemanticObservationRerankSharingMemo(t *testing.T) {
++	service := newSemanticFlightTestService(t)
++	opts := rerankMemoTestOptions(service.server)
++	opts.QueryBudget = time.Second
++	var memo semanticRerankMemo
++	var first, joined, cached SemanticDependencyObservation
++	done := make(chan error, 2)
++	go func() {
++		done <- memo.runObserved(context.Background(), opts, "query", rerankMemoTestCandidates(), &first)
++	}()
++	request := service.next(t)
++	go func() {
++		done <- memo.runObserved(context.Background(), opts, "query", rerankMemoTestCandidates(), &joined)
++	}()
++	waitSemanticFlightWaiters(t, &memo, opts, "query", 2)
++	request.respond(semanticFlightTestScores)
++	for range 2 {
++		if err := <-done; err != nil {
++			t.Fatal(err)
++		}
++	}
++	if first.Mode != "new" || joined.Mode != "join" || !joined.Work.Observed || !joined.RPCCompleted || service.calls.Load() != 1 {
++		t.Fatalf("first=%+v join=%+v", first, joined)
++	}
++	if err := memo.runObserved(context.Background(), opts, "query", rerankMemoTestCandidates(), &cached); err != nil || cached.Mode != "memo" || cached.Work.Observed || !cached.RPCObserved || cached.RPCStarted {
++		t.Fatalf("err=%v %+v", err, cached)
++	}
++}
++
++func TestSemanticObservationVectorSharing(t *testing.T) {
++	service := newSemanticSearchTestService(t)
++	s := service.cache
++	var first, joined SemanticDependencyObservation
++	done := make(chan error, 2)
++	query := semanticEmbeddingTestQuery()
++	go func() {
++		_, err := s.searchObserved(context.Background(), query, []float64{1}, 1, nil, &first)
++		done <- err
++	}()
++	request := service.next(t)
++	go func() {
++		_, err := s.searchObserved(context.Background(), query, []float64{1}, 1, nil, &joined)
++		done <- err
++	}()
++	waitSemanticFlightTest(t, func() bool {
++		s.searchFlights.mu.Lock()
++		defer s.searchFlights.mu.Unlock()
++		for _, call := range s.searchFlights.flights {
++			if call.waiters == 2 {
++				return true
++			}
++		}
++		return false
++	})
++	close(request.release)
++	for range 2 {
++		if err := <-done; err != nil {
++			t.Fatal(err)
++		}
++	}
++	if first.Mode != "new" || joined.Mode != "join" || !joined.SharedWait.Observed || joined.GateWait.Observed || joined.Gate != "not_required" || !joined.Work.Observed || !joined.RPCCompleted || !joined.Caller.Observed || service.calls.Load() != 1 {
++		t.Fatalf("first=%+v join=%+v", first, joined)
++	}
++}
++
++func TestSemanticObservationEmbeddingSharingAndCancellation(t *testing.T) {
++	service := newSemanticEmbeddingTestService(t)
++	s := &semanticCache{opts: semanticEmbeddingTestOptions(service)}
++	s.opts.TTL = time.Hour
++	query := semanticEmbeddingTestQuery()
++	var first, joined SemanticDependencyObservation
++	doneFirst := make(chan error, 1)
++	doneJoined := make(chan error, 1)
++	go func() { _, err := s.timedEmbedObserved(context.Background(), query, &first); doneFirst <- err }()
++	request := service.next(t)
++	go func() { _, err := s.timedEmbedObserved(context.Background(), query, &joined); doneJoined <- err }()
++	waitSemanticEmbeddingWaiters(t, s, query, 2)
++	request.respond(semanticEmbeddingTestVector)
++	if err := <-doneFirst; err != nil {
++		t.Fatal(err)
++	}
++	if err := <-doneJoined; err != nil {
++		t.Fatal(err)
++	}
++	if first.Mode != "new" || joined.Mode != "join" || service.calls.Load() != 1 || !joined.SharedWait.Observed || joined.GateWait.Observed || joined.Gate != "not_required" || !joined.Work.Observed || !joined.RPCStarted || !joined.RPCCompleted {
++		t.Fatalf("first=%+v joined=%+v", first, joined)
++	}
++	var memo SemanticDependencyObservation
++	if _, err := s.timedEmbedObserved(context.Background(), query, &memo); err != nil || memo.Mode != "memo" || !memo.Caller.Observed || memo.Work.Observed || memo.GateWait.Observed || !memo.RPCObserved || memo.RPCStarted || service.calls.Load() != 1 {
++		t.Fatalf("err=%v memo=%+v", err, memo)
++	}
++
++	query.Question = "canceled question"
++	ctx, cancel := context.WithCancel(context.Background())
++	var canceled SemanticDependencyObservation
++	doneCanceled := make(chan error, 1)
++	go func() { _, err := s.timedEmbedObserved(ctx, query, &canceled); doneCanceled <- err }()
++	_ = service.next(t)
++	workerDone := semanticEmbeddingTestDone(s, query)
++	cancel()
++	if err := <-doneCanceled; !errors.Is(err, context.Canceled) {
++		t.Fatal(err)
++	}
++	snapshot := canceled
++	if snapshot.RPCObserved || snapshot.Work.Observed || snapshot.Status != "canceled" || !snapshot.SharedWait.Observed {
++		t.Fatalf("partial=%+v", snapshot)
++	}
++	awaitSemanticFlightDone(t, workerDone)
++	if !reflect.DeepEqual(snapshot, canceled) {
++		t.Fatal("worker changed returned receiver")
++	}
++	var wg sync.WaitGroup
++	for range 8 {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for range 50 {
++				if _, err := json.Marshal(snapshot); err != nil {
++					t.Error(err)
++				}
++			}
++		}()
++	}
++	wg.Wait()
++}
++
++func TestSemanticObservationUnobservedSharedWorkStaysUnknown(t *testing.T) {
++	service := newSemanticEmbeddingTestService(t)
++	s := &semanticCache{opts: semanticEmbeddingTestOptions(service)}
++	query := semanticEmbeddingTestQuery()
++	plain := startSemanticEmbeddingTest(s, context.Background(), query)
++	request := service.next(t)
++	var observed SemanticDependencyObservation
++	done := make(chan error, 1)
++	go func() { _, err := s.timedEmbedObserved(context.Background(), query, &observed); done <- err }()
++	waitSemanticEmbeddingWaiters(t, s, query, 2)
++	request.respond(semanticEmbeddingTestVector)
++	if got := awaitSemanticEmbeddingTest(t, plain); got.err != nil {
++		t.Fatal(got.err)
++	}
++	if err := <-done; err != nil {
++		t.Fatal(err)
++	}
++	if observed.Mode != "join" || !observed.SharedWait.Observed || observed.Work.Observed || observed.RPCObserved {
++		t.Fatalf("%+v", observed)
++	}
++}
++
++func TestSemanticObservationLookupOffOnEquivalent(t *testing.T) {
++	service := newStage1CountingService(t)
++	defer service.Close()
++	o := newStage1TestCache(t, service, newStage1FakeStore())
++	stage1Seed(t, o, "解释语义缓存", "verified answer")
++	input := stage1TestInput("tenant-a", "解释语义缓存")
++	off := o.semantic.lookup(context.Background(), input)
++	if off.Observation != nil {
++		t.Fatal("off allocated snapshot")
++	}
++	input.Observer = &SemanticObserver{}
++	on := o.semantic.lookup(context.Background(), input)
++	if on.Observation == nil || !on.Observation.Embedding.Caller.Observed {
++		t.Fatalf("%+v", on)
++	}
++	on.Observation = nil
++	if !reflect.DeepEqual(off, on) {
++		t.Fatalf("off=%+v on=%+v", off, on)
++	}
++}
+diff --git a/internal/cache/semantic_rerank_memo.go b/internal/cache/semantic_rerank_memo.go
+--- a/internal/cache/semantic_rerank_memo.go
++++ b/internal/cache/semantic_rerank_memo.go
+@@ -34,11 +34,12 @@
+ type semanticRerankWaiter struct{ ctx context.Context }
+
+ type semanticRerankFlight struct {
+-	done    chan struct{}
+-	cancel  context.CancelFunc
+-	waiters map[*semanticRerankWaiter]struct{}
+-	scores  []semanticRerankMemoScore
+-	err     error
++	done        chan struct{}
++	cancel      context.CancelFunc
++	waiters     map[*semanticRerankWaiter]struct{}
++	scores      []semanticRerankMemoScore
++	err         error
++	observation *semanticWorkObservation
+ }
+
+ type semanticRerankMemoEntry struct {
+@@ -53,10 +54,24 @@
+ }
+
+ func (m *semanticRerankMemo) run(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, admission ...semanticDependencyAdmission) error {
++	return m.runObserved(ctx, opts, query, candidates, nil, admission...)
++}
++
++func (m *semanticRerankMemo) runObserved(ctx context.Context, opts SemanticOptions, query string, candidates []semanticCandidate, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) (resultErr error) {
++	if observation != nil {
++		*observation = SemanticDependencyObservation{}
++		defer func() { semanticObserveStatus(observation, resultErr) }()
++	}
+ 	if err := ctx.Err(); err != nil {
+ 		return err
+ 	}
+ 	if opts.ProfileQueueCapacity <= 0 || opts.TTL <= 0 || len(candidates) == 0 {
++		if observation != nil {
++			observation.Mode = "direct"
++		}
++		var worker *semanticWorkObservation
++		ctx, worker = semanticObserveWork(ctx, observation != nil)
++		defer semanticCopyWork(observation, worker)
+ 		return admittedSemanticRerank(ctx, opts, query, candidates, admission...)
+ 	}
+ 	key := semanticRerankMemoKey(opts.Reranker, query, candidates)
+@@ -74,6 +89,9 @@
+ 				candidates[i].logit, candidates[i].rerank = score.logit, score.rerank
+ 			}
+ 			m.mu.Unlock()
++			if observation != nil {
++				observation.Mode, observation.RPCObserved = "memo", true
++			}
+ 			return nil
+ 		}
+ 		m.order.Remove(element)
+@@ -86,6 +104,12 @@
+ 	call := m.flights[key]
+ 	if call == nil && (budget <= 0 || len(m.flights) >= opts.ProfileQueueCapacity) {
+ 		m.mu.Unlock()
++		if observation != nil {
++			observation.Mode = "direct"
++		}
++		var worker *semanticWorkObservation
++		ctx, worker = semanticObserveWork(ctx, observation != nil)
++		defer semanticCopyWork(observation, worker)
+ 		return m.runDirect(ctx, opts, query, candidates, key, generation, admission...)
+ 	}
+ 	waiter := &semanticRerankWaiter{ctx: ctx}
+@@ -95,6 +119,7 @@
+ 		var cancel context.CancelFunc
+ 		workCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), budget)
+ 		call = &semanticRerankFlight{done: make(chan struct{}), cancel: cancel, waiters: make(map[*semanticRerankWaiter]struct{})}
++		workCtx, call.observation = semanticObserveWork(workCtx, observation != nil)
+ 		if m.flights == nil {
+ 			m.flights = make(map[[sha256.Size]byte]*semanticRerankFlight)
+ 		}
+@@ -108,13 +133,29 @@
+ 	call.waiters[waiter] = struct{}{}
+ 	m.mu.Unlock()
+ 	if workCtx != nil {
++		if observation != nil {
++			observation.Mode = "new"
++		}
+ 		go m.runFlight(workCtx, opts, query, work, key, generation, call, admission...)
++	} else if observation != nil {
++		observation.Mode = "join"
+ 	}
+ 	defer m.leaveFlight(key, call, waiter)
++	var sharedStarted time.Time
++	if observation != nil {
++		sharedStarted = time.Now()
++	}
+ 	select {
+ 	case <-ctx.Done():
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
+ 		return ctx.Err()
+ 	case <-call.done:
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
++		semanticCopyWork(observation, call.observation)
+ 		if err := ctx.Err(); err != nil {
+ 			return err
+ 		}
+diff --git a/internal/cache/semantic_search_flight.go b/internal/cache/semantic_search_flight.go
+--- a/internal/cache/semantic_search_flight.go
++++ b/internal/cache/semantic_search_flight.go
+@@ -32,6 +32,7 @@
+ 	result          semanticSearchOutcome
+ 	err             error
+ 	resetGeneration uint64
++	observation     *semanticWorkObservation
+ }
+
+ var errSemanticSearchRefresh = errors.New("semantic search metadata refreshed")
+@@ -75,11 +76,19 @@
+ }
+
+ func (f *semanticSearchFlights) run(ctx context.Context, opts SemanticOptions, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, admission ...semanticDependencyAdmission) (semanticSearchOutcome, error) {
++	return f.runObserved(ctx, opts, store, q, vector, limit, ids, nil, admission...)
++}
++
++func (f *semanticSearchFlights) runObserved(ctx context.Context, opts SemanticOptions, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) (result semanticSearchOutcome, resultErr error) {
++	if observation != nil {
++		*observation = SemanticDependencyObservation{}
++		defer func() { semanticObserveStatus(observation, resultErr) }()
++	}
+ 	if err := ctx.Err(); err != nil {
+ 		return semanticSearchOutcome{}, err
+ 	}
+ 	if opts.QueryBudget <= 0 || opts.Tuning.MaxConcurrentQueries <= 0 {
+-		return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
++		return observedSemanticSearch(ctx, store, q, vector, limit, ids, observation, admission...)
+ 	}
+ 	digest := semanticQdrantSearchKey(store, q, vector, limit, ids)
+ 	capacity := opts.Tuning.MaxConcurrentQueries
+@@ -95,15 +104,21 @@
+ 		retiredFull := len(f.retired) > 0
+ 		f.mu.Unlock()
+ 		if retiredFull {
++			if observation != nil {
++				observation.Mode, observation.Gate = "rejected", "retired_capacity"
++				observation.Remaining = semanticObservedRemaining(ctx)
++				observation.RPCObserved = true
++			}
+ 			return semanticSearchOutcome{}, errSemanticDependencyBusy
+ 		}
+-		return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
++		return observedSemanticSearch(ctx, store, q, vector, limit, ids, observation, admission...)
+ 	}
+ 	var workCtx context.Context
+ 	if call == nil {
+ 		var cancel context.CancelFunc
+ 		workCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), opts.QueryBudget)
+ 		call = &semanticSearchFlight{done: make(chan struct{}), cancel: cancel, resetGeneration: f.resetGeneration}
++		workCtx, call.observation = semanticObserveWork(workCtx, observation != nil)
+ 		if f.flights == nil {
+ 			f.flights = make(map[semanticSearchFlightKey]*semanticSearchFlight)
+ 		}
+@@ -112,17 +127,33 @@
+ 	call.waiters++
+ 	f.mu.Unlock()
+ 	if workCtx != nil {
++		if observation != nil {
++			observation.Mode = "new"
++		}
+ 		// Keep the worker independent of caller-owned mutable input slices/maps.
+ 		q = cloneSemanticEntry(q)
+ 		vector = append([]float64(nil), vector...)
+ 		ids = append([]string(nil), ids...)
+ 		go f.work(workCtx, store, q, vector, limit, ids, key, call, opts.QueryBudget, admission...)
++	} else if observation != nil {
++		observation.Mode = "join"
+ 	}
+ 	defer f.leave(key, call)
++	var sharedStarted time.Time
++	if observation != nil {
++		sharedStarted = time.Now()
++	}
+ 	select {
+ 	case <-ctx.Done():
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
+ 		return semanticSearchOutcome{}, ctx.Err()
+ 	case <-call.done:
++		if observation != nil {
++			observation.SharedWait = semanticObservedSince(sharedStarted)
++		}
++		semanticCopyWork(observation, call.observation)
+ 		if err := ctx.Err(); err != nil {
+ 			return semanticSearchOutcome{}, err
+ 		}
+@@ -143,6 +174,15 @@
+ 	}
+ }
+
++func observedSemanticSearch(ctx context.Context, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, observation *SemanticDependencyObservation, admission ...semanticDependencyAdmission) (semanticSearchOutcome, error) {
++	if observation != nil {
++		observation.Mode = "direct"
++	}
++	ctx, worker := semanticObserveWork(ctx, observation != nil)
++	defer semanticCopyWork(observation, worker)
++	return admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
++}
++
+ func (f *semanticSearchFlights) work(ctx context.Context, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, key semanticSearchFlightKey, call *semanticSearchFlight, budget time.Duration, admission ...semanticDependencyAdmission) {
+ 	defer call.cancel()
+ 	result, err := admittedSemanticSearch(ctx, store, q, vector, limit, ids, admission...)
+diff --git a/internal/cache/semantic_workflow_admission.go b/internal/cache/semantic_workflow_admission.go
+--- a/internal/cache/semantic_workflow_admission.go
++++ b/internal/cache/semantic_workflow_admission.go
+@@ -5,6 +5,7 @@
+ 	"crypto/sha256"
+ 	"encoding/json"
+ 	"sync"
++	"time"
+ )
+
+ // Bound unfinished unique retrieval chains separately from external workers.
+@@ -15,10 +16,20 @@
+ }
+
+ func (a *semanticWorkflowAdmission) acquire(ctx context.Context, q semanticEntry, capacity int) (func(), bool) {
++	return a.acquireObserved(ctx, q, capacity, nil)
++}
++
++func (a *semanticWorkflowAdmission) acquireObserved(ctx context.Context, q semanticEntry, capacity int, observation *SemanticAdmissionObservation) (func(), bool) {
++	var started time.Time
++	if observation != nil {
++		started = time.Now()
++	}
+ 	if ctx.Err() != nil {
++		semanticObserveAdmission(observation, ctx, "workflow", semanticObservedContext(ctx), started)
+ 		return nil, false
+ 	}
+ 	if capacity <= 0 {
++		semanticObserveAdmission(observation, ctx, "workflow", "unlimited", started)
+ 		return func() {}, true
+ 	}
+ 	input, _ := json.Marshal([]string{q.TenantScope, q.ModelScope, q.RevisionScope, q.KnowledgeScope, q.ConstraintScope, q.ExtraScope, q.PromptScope, q.Question, q.Evidence, q.Session})
+@@ -26,6 +37,7 @@
+ 	a.mu.Lock()
+ 	if a.owners[key] == 0 && len(a.owners) >= capacity {
+ 		a.mu.Unlock()
++		semanticObserveAdmission(observation, ctx, "workflow", "capacity", started)
+ 		return nil, false
+ 	}
+ 	if a.owners == nil {
+@@ -47,7 +59,9 @@
+ 	}
+ 	if ctx.Err() != nil {
+ 		release()
++		semanticObserveAdmission(observation, ctx, "workflow", semanticObservedContext(ctx), started)
+ 		return nil, false
+ 	}
++	semanticObserveAdmission(observation, ctx, "workflow", "acquired", started)
+ 	return release, true
+ }
+diff --git a/tools/loadgen/token_observation.go b/tools/loadgen/token_observation.go
+--- a/tools/loadgen/token_observation.go
++++ b/tools/loadgen/token_observation.go
+@@ -306,11 +306,16 @@
+ 			reason = "unresolved_content_clock"
+ 		}
+ 	}
++	if reason == "" && s.CompletionTokens != *r.UsageCompletionTokens {
++		reason = "token_count_mismatch"
++	}
+ 	if reason != "" {
+ 		r.Reason = reason
+ 		return &r
+ 	}
+-	v := float64(s.LastContentElapsedNS-s.FirstContentElapsedNS) / 1e6 / float64(*r.UsageCompletionTokens-1)
++	// The stream measurement already used these content clocks and usage.
++	// Verification qualifies that value; this observer only projects it.
++	v := s.TPOTMS
+ 	if v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+ 		r.Reason = "unresolved_content_clock"
+ 		return &r
+diff --git a/tools/loadgen/token_observation_test.go b/tools/loadgen/token_observation_test.go
+--- a/tools/loadgen/token_observation_test.go
++++ b/tools/loadgen/token_observation_test.go
+@@ -25,7 +25,8 @@
+ 	return b
+ }
+ func tokenSample() Sample {
+-	return Sample{StatusCode: 200, ResponseComplete: true, FirstContentObserved: true, FirstContentElapsedNS: 100_000_000, LastContentElapsedNS: 160_000_000}
++	// finish receives the populated stream measurement, never bare clocks.
++	return Sample{StatusCode: 200, ResponseComplete: true, FirstContentObserved: true, FirstContentElapsedNS: 100_000_000, LastContentElapsedNS: 160_000_000, CompletionTokens: 4, TPOTMS: 20}
+ }
+
+ func TestVerifiedUsageTokensMatchGeneratedBytesAndChunkTiming(t *testing.T) {
+@@ -44,9 +45,75 @@
+ 	o.observe(observedTokenEvent("!", []int{33}))
+ 	o.observe(observedTokenEvent("中", []int{0xE4}, []int{0xB8, 0xAD}))
+ 	o.observe(usageEvent(3))
+-	r := o.finish(tokenSample(), true)
++	s := tokenSample()
++	s.CompletionTokens, s.TPOTMS = 3, 30
++	r := o.finish(s, true)
+ 	if r.State != "valid" || r.ContentBytes != 4 || r.TokenBytes != 4 || r.ContentSHA256 != r.TokenBytesSHA256 {
+ 		t.Fatal("valid partial UTF-8 tokenizer bytes rejected")
++	}
++}
++
++func TestTokenObservationPreservesMeasuredStreamTPOT(t *testing.T) {
++	for _, tc := range []struct {
++		name   string
++		events [][]byte
++		reason string
++	}{
++		{"qualified", [][]byte{observedTokenEvent("a", []int{97}), observedTokenEvent("bcd", []int{98}, []int{99}, []int{100}), usageEvent(4)}, ""},
++		{"missing_usage", [][]byte{observedTokenEvent("a", []int{97}), observedTokenEvent("bcd", []int{98}, []int{99}, []int{100})}, "missing_usage"},
++		{"single_content", [][]byte{observedTokenEvent("abcd", []int{97}, []int{98}, []int{99}, []int{100}), usageEvent(4)}, "single_content_event"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			body := "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
++			for _, event := range tc.events {
++				body += "data: " + string(event) + "\n\n"
++			}
++			body += "data: [DONE]\n\n"
++			start := time.Unix(1, 0)
++			ticks := []time.Duration{10 * time.Millisecond, 100 * time.Millisecond, 160 * time.Millisecond, 900 * time.Millisecond, time.Second}
++			i := 0
++			s := Sample{StatusCode: 200, tokenObserver: newTokenObserver(verifiedTokenProfile)}
++			measureStreamWithClock(strings.NewReader(body), &s, start, func() time.Time {
++				if i >= len(ticks) {
++					t.Fatal("unexpected stream clock read")
++				}
++				at := start.Add(ticks[i])
++				i++
++				return at
++			})
++			r := s.tokenObserver.finish(s, true)
++			if s.Error != "" || !s.ResponseComplete {
++				t.Fatalf("invalid test stream: %+v", s)
++			}
++			if tc.reason != "" {
++				if r.State == "valid" || r.Reason != tc.reason || r.TPOTMS != nil {
++					t.Fatalf("unexpected qualification: %+v", r)
++				}
++				return
++			}
++			if s.TPOTMS != 20 || r.State != "valid" || r.TPOTMS == nil || *r.TPOTMS != s.TPOTMS {
++				t.Fatalf("measured TPOT=%v; observer=%+v", s.TPOTMS, r)
++			}
++		})
++	}
++}
++
++func TestTokenObservationRejectsMissingOrMismatchedMeasurement(t *testing.T) {
++	o := newTokenObserver(verifiedTokenProfile)
++	o.observe(observedTokenEvent("a", []int{97}))
++	o.observe(observedTokenEvent("bcd", []int{98}, []int{99}, []int{100}))
++	o.observe(usageEvent(4))
++	for _, value := range []float64{0, -1, math.NaN(), math.Inf(1)} {
++		s := tokenSample()
++		s.TPOTMS = value
++		if r := o.finish(s, true); r.State == "valid" || r.Reason != "unresolved_content_clock" || r.TPOTMS != nil {
++			t.Fatalf("unmeasured TPOT qualified: %+v", r)
++		}
++	}
++	s := tokenSample()
++	s.CompletionTokens = 3
++	if r := o.finish(s, true); r.State == "valid" || r.Reason != "token_count_mismatch" || r.TPOTMS != nil {
++		t.Fatalf("different usage qualified: %+v", r)
+ 	}
+ }
+
+@@ -129,7 +196,13 @@
+ 	o.observe(observedTokenEvent(first, b))
+ 	o.observe(observedTokenEvent("!", []int{33}))
+ 	o.observe(usageEvent(2))
+-	encoded, e := json.Marshal(o.finish(tokenSample(), true))
++	s := tokenSample()
++	s.CompletionTokens, s.TPOTMS = 2, 60
++	r := o.finish(s, true)
++	if r.State != "valid" {
++		t.Fatalf("private-content proof did not qualify: %+v", r)
++	}
++	encoded, e := json.Marshal(r)
+ 	if e != nil || strings.Contains(string(encoded), first) || strings.Contains(string(encoded), "generated") {
+ 		t.Fatal("token proof leaked output text or raw token records")
+ 	}

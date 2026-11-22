@@ -1,0 +1,53 @@
+{
+  "at_utc": "2026-11-12T07:11:53.362460+00:00",
+  "results": [
+    {
+      "name": "submitted-tests",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "test",
+        "-p=1",
+        "-mod=readonly",
+        "./internal/cache",
+        "-run",
+        "^TestSemanticReuse",
+        "-count=1",
+        "-v"
+      ],
+      "exit_code": 0,
+      "seconds": 5.714157899987185,
+      "log": "workspace/verifier-review-20261112-01\\submitted-tests.log"
+    },
+    {
+      "name": "independent-contract-tests",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "test",
+        "-p=1",
+        "-mod=readonly",
+        "-overlay",
+        "workspace/verifier-review-20261112-01\\overlay.json",
+        "./internal/cache",
+        "-run",
+        "^TestExternalVerifier",
+        "-count=1",
+        "-v"
+      ],
+      "exit_code": 1,
+      "seconds": 5.15498639998259,
+      "log": "workspace/verifier-review-20261112-01\\independent-contract-tests.log"
+    }
+  ],
+  "source_before": {
+    "workspace/routecache-final-engineering-20261106\\internal\\cache\\semantic_reuse_verifier.go": "107acfa1ac70218614c43d4f059670390f2f653342559748bf932e0f2f0b5030",
+    "workspace/routecache-final-engineering-20261106\\internal\\cache\\semantic_reuse_verifier_http.go": "bd36e87f28624b5d1ef14370f2e2e77c3ade72366a9abfe8c5fd545a619c41cb",
+    "workspace/routecache-final-engineering-20261106\\internal\\cache\\semantic_reuse_verifier_test.go": "0952eb9c55e9bdb455a5215b28b584816bb20a2b834abe802649e25c5efd9777"
+  },
+  "source_after": {
+    "workspace/routecache-final-engineering-20261106\\internal\\cache\\semantic_reuse_verifier.go": "107acfa1ac70218614c43d4f059670390f2f653342559748bf932e0f2f0b5030",
+    "workspace/routecache-final-engineering-20261106\\internal\\cache\\semantic_reuse_verifier_http.go": "bd36e87f28624b5d1ef14370f2e2e77c3ade72366a9abfe8c5fd545a619c41cb",
+    "workspace/routecache-final-engineering-20261106\\internal\\cache\\semantic_reuse_verifier_test.go": "0952eb9c55e9bdb455a5215b28b584816bb20a2b834abe802649e25c5efd9777"
+  },
+  "source_unchanged": true,
+  "scope": "Read-only production review; external overlay, local httptest and no real model/network API. Failed independent assertions retained as findings."
+}

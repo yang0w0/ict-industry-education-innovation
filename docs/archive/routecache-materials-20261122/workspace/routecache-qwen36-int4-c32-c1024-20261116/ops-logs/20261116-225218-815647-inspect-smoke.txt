@@ -1,0 +1,46 @@
+SMOKE_FOLDER=smoke-D-1794840566
+native/stderr.log=
+native/stdout.log=benchmark-20261116/lib/python3.12/site-packages/aiperf/dataset/dataset_manager.py", line 244, in _do_profile_configure
+    await self._configure_dataset_locked()
+  File "local-input/dataset_manager.py", line 273, in _configure_dataset_locked
+    await self._configure_tokenizer()
+  File "local-input/dataset_manager.py", line 376, in _configure_tokenizer
+    self.tokenizer = await asyncio.to_thread(
+                     ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "local-input/threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "local-input/thread.py", line 58, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "local-input/tokenizer.py", line 541, in from_pretrained
+    raise TokenizerError(
+aiperf.common.exceptions.TokenizerError: Failed to load tokenizer 'local-input/qwen36-27b-int4': HFValidationError: Repo id must be in the form 'repo_name' or 'namespace/repo_name': 'local-input/qwen36-27b-int4'. Use `repo_type` argument if needed.
+22:49:30.611 ERROR    Failed to handle command profile_configure: Failed to load tokenizer 'local-input/qwen36-27b-int4': HFValidationError: Repo id must be in the form 'repo_name' or 'namespace/repo_name': 'local-input/qwen36-27b-int4'. Use `repo_type` argument if needed. (base_component_service.py:522)
+22:49:30.613 ERROR    Received dataset configuration failed notification from dataset_manager: TokenizerError: Failed to load tokenizer 'local-input/qwen36-27b-int4': HFValidationError: Repo id must be in the form 'repo_name' or 'namespace/repo_name': 'local-input/qwen36-27b-int4'. Use `repo_type` argument if needed. (manager.py:139)
+22:49:30.613 ERROR    Failed to handle command profile_configure: Dataset configuration failed: TokenizerError: Failed to load tokenizer 'local-input/qwen36-27b-int4': HFValidationError: Repo id must be in the form 'repo_name' or 'namespace/repo_name': 'local-input/qwen36-27b-int4'. Use `repo_type` argument if needed. (base_component_service.py:522)
+22:49:30.613 ERROR    Error running Hook(func=<bound method SystemController._start_services of <SystemController system_controller (state=starting)>>, params=None) hook for SystemController: Failed to perform operation 'Configure Profiling' (aiperf_lifecycle_mixin.py:153)
+22:49:30.614 ERROR    Failed for SystemController (id=system_controller): SystemController._start_services: Failed to perform operation 'Configure Profiling' (aiperf_lifecycle_mixin.py:354)
+
+╭─ AIPerf System Exit Errors ──────────────────────────────────────────────────╮
+│ • Service: dataset_manager                                                   │
+│    Operation: Configure Profiling                                            │
+│    Error: CommandError                                                       │
+│    Reason: Failed to load tokenizer 'local-input/routecache-            │
+│            models/qwen36-27b-int4': HFValidationError: Repo id               │
+│            must be in the form 'repo_name' or                                │
+│            'namespace/repo_name': 'local-input/routecache-              │
+│            models/qwen36-27b-int4'. Use `repo_type` argument if              │
+│            needed.                                                           │
+│                                                                              │
+│ • Service: system_controller                                                 │
+│    Operation: Starting                                                       │
+│    Error: HookError                                                          │
+│    Reason: HookError("SystemController._start_services: Failed to perform    │
+│            operation 'Configure Profiling'")                                 │
+│    Cause: LifecycleOperationError("Failed to perform operation 'Configure    │
+│            Profiling'")                                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+Log File:
+local-input/arti
+facts/logs/aiperf.log

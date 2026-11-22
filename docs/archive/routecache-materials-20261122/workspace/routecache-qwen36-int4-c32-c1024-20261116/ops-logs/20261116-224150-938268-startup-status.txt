@@ -1,0 +1,29 @@
+engine-0.log=(APIServer pid=21858)   File "local-input/async_llm.py", line 217, in from_vllm_config
+(APIServer pid=21858)     return cls(
+(APIServer pid=21858)            ^^^^
+(APIServer pid=21858)   File "local-input/async_llm.py", line 146, in __init__
+(APIServer pid=21858)     self.engine_core = EngineCoreClient.make_async_mp_client(
+(APIServer pid=21858)                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=21858)   File "local-input/otel.py", line 178, in sync_wrapper
+(APIServer pid=21858)     return func(*args, **kwargs)
+(APIServer pid=21858)            ^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=21858)   File "local-input/core_client.py", line 131, in make_async_mp_client
+(APIServer pid=21858)     return AsyncMPClient(*client_args)
+(APIServer pid=21858)            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=21858)   File "local-input/otel.py", line 178, in sync_wrapper
+(APIServer pid=21858)     return func(*args, **kwargs)
+(APIServer pid=21858)            ^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=21858)   File "local-input/core_client.py", line 948, in __init__
+(APIServer pid=21858)     super().__init__(
+(APIServer pid=21858)   File "local-input/core_client.py", line 570, in __init__
+(APIServer pid=21858)     with launch_core_engines(
+(APIServer pid=21858)   File "local-input/contextlib.py", line 144, in __exit__
+(APIServer pid=21858)     next(self.gen)
+(APIServer pid=21858)   File "local-input/utils.py", line 1190, in launch_core_engines
+(APIServer pid=21858)     wait_for_engine_startup(
+(APIServer pid=21858)   File "local-input/utils.py", line 1249, in wait_for_engine_startup
+(APIServer pid=21858)     raise RuntimeError(
+(APIServer pid=21858) RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}
+
+GPU=memory.used [MiB], memory.free [MiB], utilization.gpu [%]
+0 MiB, 97252 MiB, 0 %

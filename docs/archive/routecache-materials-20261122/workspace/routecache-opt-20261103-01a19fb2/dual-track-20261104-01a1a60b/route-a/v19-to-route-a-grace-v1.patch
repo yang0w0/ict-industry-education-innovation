@@ -1,0 +1,317 @@
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -996,6 +996,25 @@
+ 		s.recordCacheLookupMetric(cacheState, "")
+ 	}
+
++	// Grace holds neither a scheduler reservation nor real backend work. Cheap
++	// local MISSes leave it immediately; it never extends the lookup deadline.
++	if overlap != nil && cfg.Cache.L3.OverlapLaunchGraceMS > 0 {
++		grace := time.Duration(cfg.Cache.L3.OverlapLaunchGraceMS) * time.Millisecond
++		graceStarted := time.Now()
++		ready := overlap.awaitLaunchGrace(r.Context(), grace)
++		fields["semantic_overlap_launch_grace_ns"] = time.Since(graceStarted).Nanoseconds()
++		fields["semantic_overlap_launch_grace_ready"] = ready
++		if ready && finishPendingSemantic() {
++			return
++		}
++		if r.Context().Err() != nil {
++			fields["status"] = statusClientClosedRequest
++			fields["terminal"] = "client_canceled"
++			s.logAccess(fields, start)
++			return
++		}
++	}
++
+ 	// ---------- 选点 ----------
+ 	// P1 路径：两阶段动态调度（硬过滤 + 成本评分）。
+ 	// P0 路径：加权轮询，保留用于对照实验。
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -1681,6 +1681,8 @@
+
+ 	// OverlapUpstream 允许 M11 将完整回放 leader 的流式语义判断与唯一上游请求并行；缺省 false。
+ 	OverlapUpstream bool `yaml:"overlap_upstream"`
++	// OverlapLaunchGraceMS 仅为已运行语义判断预留上游派发宽限；0保持立即重叠。
++	OverlapLaunchGraceMS int `yaml:"overlap_launch_grace_ms"`
+
+ 	// GracefulProfileSearchRefresh 让正常 Profile 写回刷新等待旧查询结束后再重试；缺省 false 保持原取消行为。
+ 	GracefulProfileSearchRefresh bool `yaml:"graceful_profile_search_refresh"`
+@@ -2035,6 +2037,9 @@
+ 		default:
+ 			errs = append(errs, fmt.Errorf("cache.l3.mode 取值非法: %q（可选 shadow / enforce）", l3.Mode))
+ 		}
++		if int64(l3.OverlapLaunchGraceMS) > int64(time.Duration(1<<63-1)/time.Millisecond) {
++			errs = append(errs, errors.New("cache.l3.overlap_launch_grace_ms 超出 time.Duration 范围"))
++		}
+ 		if l3.Enabled && !c.Cache.Enabled {
+ 			errs = append(errs, errors.New("cache.l3.enabled=true 时必须同时启用 cache.enabled"))
+ 		}
+@@ -2051,6 +2056,7 @@
+ 			{"cache.l3.rerank_candidates", l3.RerankCandidates},
+ 			{"cache.l3.query_budget_ms", l3.QueryBudgetMS},
+ 			{"cache.l3.sync_budget_ms", l3.SyncBudgetMS},
++			{"cache.l3.overlap_launch_grace_ms", l3.OverlapLaunchGraceMS},
+ 			{"cache.l3.profile_queue_capacity", l3.ProfileQueueCapacity},
+ 			{"cache.l3.max_entries", l3.MaxEntries},
+ 			{"cache.l3.ttl_seconds", l3.TTLSeconds},
+--- a/config/config.example.yaml
++++ b/config/config.example.yaml
+@@ -104,6 +104,8 @@
+     suppress_ambiguous_writeback: false
+     # 研究开关：语义判断与唯一上游并行；命中也可能产生真实取消工作，默认关闭。
+     overlap_upstream: false
++    # 仅重叠路径：上游派发前给已有查询的宽限，命中/MISS即结束；0保持立即派发。
++    overlap_launch_grace_ms: 0
+     knowledge_revision: '${ROUTECACHE_L3_KNOWLEDGE_REVISION}'
+     context_window_tokens: 32768
+     chunk_tokens: 2048
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -29,6 +29,8 @@
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++2026-11-04（路线 A）：`cache.l3.overlap_launch_grace_ms>0` 仅在既有 overlap leader 路径、选点之前给已运行的语义查询一个有界派发宽限。查询完成即结束宽限，HIT 不创建后端预留或工作凭据，MISS 立即进入原派发链；宽限届满复用同一上游，不发第二次请求。客户端取消优先检查，沿 499 归因结束。等待使用原客户端上下文，避免 HIT 提前取消 generation context 时误走取消路径。查询总 deadline、实际 response Close/工作计数释放、SingleFlight、安全门及输出完整性仍使用原实现。新增访问日志 `semantic_overlap_launch_grace_ns` 为实际单调等待，`semantic_overlap_launch_grace_ready` 为宽限结束时是否取得查询结果；它们不表示远端工作被省去。默认 0 不进入宽限 helper，保留 v19 的立即重叠行为。这是工程候选，尚无 AIPerf 性能结论。
+
+ 2026-11-04：`cache.l3.overlap_upstream` 缺省 `false`。显式开启时，仅 L3 已启用、流式、complete-replay 且 `Join` 已确认 leader 的精确 MISS 可以把 L3 查询与唯一上游等待重叠；live-fanout、非流式、非 leader 和默认关闭路径保持串行。查询仍使用原 L3 预算，独立子 context 只取消未采用的生成；MISS 继续使用同一个上游响应，不重复派发。缓存结论未决前不向客户端输出任何正文、不启动第二次重试；上游选点失败也必须先接收已启动的 L3 结论，合法 HIT 可成功。相同精确键的 leader 在缓存 HIT 后用完整条目完成 Join，不能用 Fail 导致等待者再次生成。
+
+@@ -1152,6 +1154,8 @@
+ 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
+ ## 变更记录
++
++2026-11-04 路线 A：新增默认 0 的重叠上游派发宽限；等待发生在调度预留和真实工作登记之前，完成的 MISS 不消耗剩余宽限，取消不派发，届满后沿用原唯一上游及实际 Close/释放生命周期。新增定向 handler、超时、取消、延迟 HIT 和默认兼容回归。
+
+ 2026-11-04 candidate19-r2：独立 overlay 在冻结 v19 实际 handler 上复现三项缺口：语义 panic 漏 Response.Close、客户端取消时 Close 未结束即释放在途、缓存 cause 掩盖非取消故障。保留 v19 六源与原始失败；r2 提前登记响应所有权 defer，未采用响应先 Close 再归账，并收紧取消错误判定。协议无新增阈值、路由、头名或指标标签。
+
+--- a/docs/interfaces/config.md
++++ b/docs/interfaces/config.md
+@@ -190,6 +190,7 @@
+ | `mode` | `shadow` / `enforce`；启用时必填 | `shadow` 只记录候选、分数与评估，**绝不返回缓存答案**；`enforce` 才允许经全部安全门控后返回答案。 |
+ | `suppress_ambiguous_writeback` | 布尔值，缺省 `false` | M8 消费，M12 映射到 `SemanticOptions.SuppressAmbiguousWriteback`。开启时仅对本请求最终 `enforce` 模式的 `low_margin` MISS 阻止新语义记录/Profile 入队；保留 `checkAnswerDrift`、后端响应、L1/L2、原评分和 TTL。不额外限制模式或启用状态，不会隐式启用 L3。 |
+ | `overlap_upstream` | 布尔值，缺省 `false` | M11 直接消费。仅 L3 已启用、流式、完整回放且已确定 singleflight leader 的请求可将语义判断与唯一上游等待并行；live fanout 及其他路径沿用串行。命中时可能已有真实上游工作，必须取消并关闭本地响应后才释放真实工作凭据，不能记为零后台成本；MISS 采用同一请求，不重复派发。此开关不改变安全阈值、输入或查询预算，不隐式启用 L3；远端停止时刻未获证明时保持未知。 |
++| `overlap_launch_grace_ms` | 非负整数，缺省 `0`，不得超出 `time.Duration` 毫秒范围 | 仅对已启用的 overlap 路径生效，在调度预留与真实工作计数之前等待已有语义判断至该上限。HIT 或 MISS 已完成则立即结束等待；客户端取消时不派发。0 精确保留立即重叠行为，不隐式启用 L3/overlap，不延长语义预算；所有实际等待仍计入客户端延迟。 |
+ | `knowledge_revision` | 启用时必填，非空字符串 | 检索语料、系统提示词或知识快照的版本边界；变更时必须更新，避免跨版本命中。 |
+ | `context_window_tokens` | 启用时正整数；样例 32768 | 标定上下文窗口，单位 token；不应由实现写死。 |
+ | `chunk_tokens` / `chunk_overlap_tokens` | 正整数 / 非负整数，且 overlap < chunk；样例 2048 / 256 | Context Profile 的分块长度与重叠量，单位 token。 |
+@@ -662,6 +663,8 @@
+
+ 2026-11-04：新增缺省关闭的 `cache.l3.overlap_upstream`，仅由 M11 编排消费；唯一上游、singleflight、实际取消工作与计数释放边界见上方契约。工程候选开关，不代表已测收益。
+
++2026-11-04：新增缺省 0 的 `cache.l3.overlap_launch_grace_ms`，用于限制立即重叠引入的无收益上游派发；只改变派发前协调，不改变依赖准入等待或安全门。
++
+ 2026-10-14：新增非负 `server.http2_max_concurrent_streams`，0保持默认，供M12设置单连接流上限。
+
+ - 2026-10-13：增加默认关闭的加权首字保护 TPOT 比例预算与在途软上限；校验非有限、负数和 `(0,1)` TPOT 比例，旧配置行为不变。
+--- /dev/null
++++ b/internal/api/route_a_launch_grace.go
+@@ -0,0 +1,36 @@
++// --- 模块边界声明 ---
++// 模块: M11 接入层 (internal/api/)
++// 职责: 在任何后端预留或真实工作登记之前，给已有语义查询一个可取消的派发宽限。
++// 接口文档: docs/interfaces/api.md
++// ---
++package api
++
++import (
++	"context"
++	"time"
++)
++
++// awaitLaunchGrace does not start, stop or extend the semantic lookup. A
++// completed MISS ends the grace immediately; only an unfinished lookup waits.
++// The caller owns result application and must check parent cancellation before
++// scheduling. It must use the original request context, since a cache HIT
++// cancels o.ctx before publishing its result.
++func (o *semanticOverlap) awaitLaunchGrace(parent context.Context, grace time.Duration) bool {
++	if grace <= 0 {
++		return false
++	}
++	if o.ready() {
++		return true
++	}
++	timer := time.NewTimer(grace)
++	defer timer.Stop()
++	select {
++	case result := <-o.done:
++		o.result = &result
++		return true
++	case <-parent.Done():
++		return false
++	case <-timer.C:
++		return o.ready()
++	}
++}
+--- /dev/null
++++ b/internal/api/route_a_launch_grace_test.go
+@@ -0,0 +1,134 @@
++package api
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"strings"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/cache"
++)
++
++func TestRouteALaunchGraceResultAndCancellation(t *testing.T) {
++	for _, terminal := range []string{"hit", "miss", "canceled"} {
++		t.Run(terminal, func(t *testing.T) {
++			parent, cancel := context.WithCancel(context.Background())
++			defer cancel()
++			o := &semanticOverlap{done: make(chan semanticOverlapResult, 1)}
++			got := make(chan bool, 1)
++			go func() { got <- o.awaitLaunchGrace(parent, time.Hour) }()
++			if terminal == "canceled" {
++				cancel()
++			} else {
++				o.done <- semanticOverlapResult{lookup: cache.SemanticLookupResult{Hit: terminal == "hit"}}
++			}
++			select {
++			case ready := <-got:
++				if ready != (terminal != "canceled") {
++					t.Fatal("result was not consumed or cancellation ignored")
++				}
++			case <-time.After(time.Second):
++				t.Fatal("terminal event waited out the grace")
++			}
++		})
++	}
++}
++
++func TestRouteALaunchGraceZeroPreservesPendingResult(t *testing.T) {
++	o := &semanticOverlap{done: make(chan semanticOverlapResult, 1)}
++	o.done <- semanticOverlapResult{}
++	if o.awaitLaunchGrace(context.Background(), 0) || o.result != nil || len(o.done) != 1 {
++		t.Fatal("zero grace changed the legacy path")
++	}
++}
++
++func TestRouteALaunchGraceHitAvoidsAnyBackendWork(t *testing.T) {
++	a := &overlapTestAdapter{started: make(chan struct{})}
++	s, lookup, release, output := overlapFixture(t, a, true, true)
++	s.cfg.Load().Cache.L3.OverlapLaunchGraceMS = 10000
++	w, done := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	overlapWork(t, s, 0)
++	close(release)
++	overlapSignal(t, done)
++	if a.calls.Load() != 0 || w.Code != 200 || !strings.Contains(w.Body.String(), "cached") || w.Header().Get("X-Backend-Id") != "" {
++		t.Fatalf("cache hit dispatched backend work: calls=%d code=%d log=%s", a.calls.Load(), w.Code, output)
++	}
++	overlapWork(t, s, 0)
++}
++
++func TestRouteALaunchGraceMissEndsBeforeDeadline(t *testing.T) {
++	a := &overlapTestAdapter{started: make(chan struct{})}
++	s, lookup, release, output := overlapFixture(t, a, true, false)
++	s.cfg.Load().Cache.L3.OverlapLaunchGraceMS = 10000
++	w, done := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	overlapWork(t, s, 0)
++	close(release)
++	overlapSignal(t, a.started)
++	overlapSignal(t, done)
++	if a.calls.Load() != 1 || w.Code != 200 || !strings.Contains(w.Body.String(), "upstream") {
++		t.Fatalf("MISS did not dispatch exactly once: calls=%d code=%d log=%s", a.calls.Load(), w.Code, output)
++	}
++	overlapWork(t, s, 0)
++}
++
++func TestRouteALaunchGraceExpiryRetainsOriginalUpstream(t *testing.T) {
++	a := &overlapTestAdapter{started: make(chan struct{})}
++	s, lookup, release, _ := overlapFixture(t, a, true, false)
++	s.cfg.Load().Cache.L3.OverlapLaunchGraceMS = 5
++	_, done := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	overlapSignal(t, a.started)
++	overlapWork(t, s, 1)
++	close(release)
++	overlapSignal(t, done)
++	if a.calls.Load() != 1 {
++		t.Fatal("grace expiry duplicated the upstream")
++	}
++	overlapWork(t, s, 0)
++}
++
++func TestRouteALaunchGraceClientCancelDoesNotDispatch(t *testing.T) {
++	a := &overlapTestAdapter{started: make(chan struct{})}
++	s, lookup, release, output := overlapFixture(t, a, true, true)
++	s.cfg.Load().Cache.L3.OverlapLaunchGraceMS = 10000
++	ctx, cancel := context.WithCancel(context.Background())
++	_, done := overlapRequest(s, ctx)
++	overlapSignal(t, lookup)
++	cancel()
++	close(release)
++	overlapSignal(t, done)
++	var row map[string]any
++	if err := json.Unmarshal(bytes.TrimSpace(output.Bytes()), &row); err != nil || a.calls.Load() != 0 || row["status"] != float64(statusClientClosedRequest) {
++		t.Fatalf("cancel crossed dispatch boundary: calls=%d row=%v log=%s", a.calls.Load(), row, output)
++	}
++	overlapWork(t, s, 0)
++}
++
++func TestRouteALaunchGraceLateHitRetainsRealWorkUntilDoReturns(t *testing.T) {
++	a := &overlapTestAdapter{started: make(chan struct{}), waitCancel: true,
++		cancelSeen: make(chan struct{}), release: make(chan struct{})}
++	s, lookup, release, output := overlapFixture(t, a, true, true)
++	s.cfg.Load().Cache.L3.OverlapLaunchGraceMS = 5
++	w, done := overlapRequest(s, context.Background())
++	overlapSignal(t, lookup)
++	overlapSignal(t, a.started)
++	overlapWork(t, s, 1)
++	close(release)
++	overlapSignal(t, a.cancelSeen)
++	overlapWork(t, s, 1)
++	select {
++	case <-done:
++		t.Fatal("late HIT released real work before canceled Do returned")
++	default:
++	}
++	close(a.release)
++	overlapSignal(t, done)
++	if a.calls.Load() != 1 || w.Code != 200 || !strings.Contains(w.Body.String(), "cached") {
++		t.Fatalf("late cache HIT lost or retried: calls=%d code=%d log=%s", a.calls.Load(), w.Code, output)
++	}
++	overlapWork(t, s, 0)
++}
+--- /dev/null
++++ b/internal/config/route_a_launch_grace_test.go
+@@ -0,0 +1,31 @@
++package config
++
++import "testing"
++
++func TestRouteALaunchGraceConfig(t *testing.T) {
++	for _, tc := range []struct {
++		value string
++		want  int
++		valid bool
++	}{
++		{"", 0, true}, {"0", 0, true}, {"30", 30, true},
++		{"-1", 0, false}, {"9223372036855", 0, false}, {"false", 0, false},
++	} {
++		t.Run(tc.value, func(t *testing.T) {
++			input := semanticRefreshEnabledConfig
++			if tc.value != "" {
++				input += "    overlap_launch_grace_ms: " + tc.value + "\n"
++			}
++			cfg, err := Load(writeTemp(t, input))
++			if !tc.valid {
++				if err == nil {
++					t.Fatal("invalid grace accepted")
++				}
++				return
++			}
++			if err != nil || cfg.Cache.L3.OverlapLaunchGraceMS != tc.want || cfg.Cache.L3.OverlapUpstream {
++				t.Fatalf("grace changed a default or failed: %v %+v", err, cfg)
++			}
++		})
++	}
++}

@@ -1,0 +1,29 @@
+calibrate_v5.py is prepared, not load-executed.
+
+Default command (no HTTP/services/Go/future data):
+  python calibrate_v5.py --prefix v5-cal-prepare-final
+
+After source is frozen, all required tests pass and owned dependencies are restarted:
+  python awake_run.py python calibrate_v5.py --run --source-inventory epoch-v5/source-after.json
+
+--run preconditions:
+- epoch-v5/SOURCE-FROZEN.json: source_frozen=true, binary_sha256 and source_inventory_sha256.
+- bin/candidate-v5-gateway.exe matches that binary hash; current source files match inventory.
+- Native opt_n11000_v4_hnsw32 stays 33000 immutable points; real BGE/rerank/Qdrant and tiny origin are ready.
+- Initial metadata plus optional warm client terminal readiness is handled by harness_v5.install().
+- No prior v5-cal-* runtime directories or v5-cal-PROTOCOL, final gate/selection/config files. No implicit retry/overwrite.
+
+Flow:
+1. Lock binary/source/input/helper/script/format-audit hashes to epoch-v5/v5-cal-PROTOCOL.json before loading query rows or service imports.
+2. Exposed-only 20400 rows (5600 positives); 600-row stratified screen, rerank order 2/4/4/2. Rerank1 is forbidden to preserve competing-answer protection.
+3. Full C1 legacy/no-overlap 20400 once: zero wrong cached answer, NEW/non-equivalent reuse, HTTP/SSE error, foreground dependency failure/timeout and shedding.
+4. Fresh four-Mock C64 pool matrix: (4,2)/(8,25)/(16,50)/(32,100), 400 alternating unique NEW/repeat rows; positive pool is 100 old +100 V4 evenly balanced by family.
+5. Chosen pool optional warm ABBA false/true/true/false, 1200 each. true means disable_vector_snapshot_warm. NEW operands remain unique within and across ABBA rounds.
+6. Disable full warm only if disabled worst recall >= default worst recall AND disabled max P95 <= default min P95-5ms. Otherwise retain default=false. Then selected runtime C1 smoke400 with strict zero failure/shedding.
+7. Only all correctness stages passing can write epoch-v5/CALIBRATION-GATE.json, selected-profile.json and best-config.json. Goal attainment remains separate and requires full C1 recall plus both selected warm rounds meeting .9/100/200 with complete positive timing.
+
+All helpers/runtime/proofs are hashed in final evidence_files. Runtime case paths/result_file/gateway_folder are OUT-relative, including vector-warm-settled.json. Actual Mock status/seed/parameters and fresh counters are checked every performance round.
+
+V4 actual raw labels are preserved: NEW kind=unseen_fact, adversarial kind=hard_negative; screen uses file partitions. All NEW (new or unseen_fact) HIT/MERGED are rejected, even if numeric answer collides. The only ten negative reuse exceptions bind independent semantic proof query/answer hashes to previously resolved actual native points. No serving-path whitelist exists.
+
+Actual validations completed before any load: AST +38 synthetic checks; exposed-only real-data/schema/hash/proof preflight 20400/5600, screen600/200, positive pool200, semantic exceptions10. No future reserve read, no service helper imports, no HTTP or Go.

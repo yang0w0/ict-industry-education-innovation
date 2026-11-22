@@ -1,0 +1,145 @@
+{
+  "schema": "passive_native_phase_log_record_factory_plan_v1",
+  "at_utc": "2026-11-03T16:53:41.215520+00:00",
+  "state": "offline_owner_tests_passed_independent_review_pending_no_native_profile",
+  "source_sha256": {
+    "phase-log-tap-v1\\io_shim_v2\\native_phase_log_tap.py": "e0fca856eaeb3922f05a054b491cf8df685976728a37c0c4bc52cf7f1c3af79b",
+    "phase-log-tap-v1\\io_shim_v2\\sitecustomize.py": "5c8114f5b3dcd588098a33bd27ceedde4a09ca6e70442bc2d18ba4fed32b22ee",
+    "phase-log-tap-v1\\io_shim_v2\\artifact_gzip_io.py": "d48c0682aff0a0b79ecb3758cbc7b0db9183c02c06a90bdae98bab140cb82bfe",
+    "phase-log-tap-v1\\test_phase_log_tap_v1.py": "1f3b98ef50b9635caa259d73c7358098364fe6a191dd3ce301bc7feb193d9fb2",
+    "phase-log-tap-v1\\benchmark_phase_log_tap_v1.py": "3e5c8e5223dfb650eebf814e4fa64ac219a22709fd76bb3ff467b264c678f569"
+  },
+  "original_shim_source_sha256": {
+    "io_shim\\sitecustomize.py": "6fb2a1568d712e33de6578f0da4102c6c5187c8d31a631350bbf5d6a94626c63",
+    "io_shim\\artifact_gzip_io.py": "d48c0682aff0a0b79ecb3758cbc7b0db9183c02c06a90bdae98bab140cb82bfe"
+  },
+  "new_sitecustomize_keeps_original_prefix_exact": true,
+  "new_artifact_gzip_logic_bytes_identical": true,
+  "native_and_stdlib_source_sha256": {
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\logging.py": "a5a3e32d64e6a861510072d0648c088906f054ee5eca2bb9d84448803ac97d05",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\aiperf_logger.py": "aaf69f9bd3379df7f209a5eb7a6de896da15c77f19f6ec536a260d3c29524787",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\mixins\\aiperf_logger_mixin.py": "1d4d4874fe5f14d11c25869733957e4f2ed3015460ac09b1199a757a6cd56699",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\timing\\phase\\runner.py": "2fedd89e7c81cb209865e6e8196560c7b12b4ea1d2b27f39533afc382fa6c730",
+    "local-input/__init__.py": "43f86bbc08fdd5c7b6e697abffe1381f534a92bb32e1f1aee8360d6a142592a1"
+  },
+  "native_factory_reset_found_in_reviewed_AIPerf_python_sources": false,
+  "API": "logging.getLogRecordFactory/setLogRecordFactory; wraps prior factory and returns identical originalrecord without mutatingdict/handlers/nativeoutput",
+  "default_off": true,
+  "activation_environment": {
+    "ROUTECACHE_NATIVE_PHASE_LOG_V1": "1",
+    "AIPERF_ARTIFACT_GZIP_ROOT": "parent-selected absolute owned artifacts directory"
+  },
+  "supported_host": "Windows GetProcessTimes exactFILETIME plusderived create_time; parent observedPID/time1ms identity gate mandatory",
+  "sidecars": {
+    "directory": "artifacts/native-phase-log-v1",
+    "rows": "phase-log-{pid}-{creation_filetime}.jsonl",
+    "status": "rows_path.with_suffix('.status.json')",
+    "creation": "lazy only firstmatching PhaseRunnerNOTICE, not everychild",
+    "positive_files_per_emitter": 2,
+    "pid_file_ids_stable": true,
+    "pending_or_rename_used": false,
+    "row_fields": [
+      "v",
+      "pid",
+      "create_time",
+      "creation_filetime",
+      "logger",
+      "levelno",
+      "msg",
+      "seq",
+      "event"
+    ],
+    "seq": [
+      1,
+      2,
+      3
+    ],
+    "events": [
+      "started",
+      "sending_complete",
+      "complete"
+    ],
+    "logger": "PhaseRunner",
+    "levelno": 25,
+    "message_source": "record.msg untouched original fullstr; arguments flagunexpected; no synthesize/reformat/retime",
+    "caps": {
+      "records": 3,
+      "bytes": 65536,
+      "line": 8192,
+      "status_bytes": 4096
+    },
+    "status_fields": [
+      "v",
+      "pid",
+      "create_time",
+      "creation_filetime",
+      "records_seen",
+      "records_written",
+      "bytes_written",
+      "errors",
+      "ready_for_parent_closed_gate",
+      "factory_is_current",
+      "overhead_ns_sum",
+      "overhead_ns_max",
+      "overhead_scope",
+      "caps"
+    ]
+  },
+  "durability_and_failure": {
+    "row_and_status_fsync": true,
+    "pre_event_status_invalidation": true,
+    "sticky_errors": true,
+    "write_failure_best_effort_status_truncate0": true,
+    "failure_fallback": "samebase.invalid unknownchild makesparentfail; onlyfailurepath",
+    "atexit_required": false,
+    "ready_is_not_process_closed": "TimingManager canbe terminated in normal native teardown; parentmust prove actual PID+ctime exited aftercapture",
+    "all_observation_exceptions_do_not_escape_to_native_record_pipeline": true,
+    "missing_evidence_on_install_failure": "Parent mandatory exact3events/source/PID/cardinality gate rejects; native process/output not altered."
+  },
+  "parent_acceptance_requirements": [
+    "All native producers actuallyclosed with correct observedPID/creationtime; never trust a PID or ready status alone.",
+    "Exact sourceSHA/newshim path/opt-in env in launch; artifacts contained under ownedBASE with no reparse.",
+    "Exactly one matchingnative PhaseRunneremitter with threefullmsg events/seq1..3; no duplicates/unknownchild/overflow/invalidmarker/emptybadstatus.",
+    "Read/hash sameclosed bytes and stableFileId/dir; strictnumerictypes/caps/counts/bytes and event-from-msg consistency.",
+    "Parse nativeoriginal msgs with protocolspecifictimed60 or functionalcount-only gate; nativecancel/errors counters directfromfullcompletedmessage, never derived or filled.",
+    "OriginalSSE/usage/UUID/header/cache/provenance/resource/marker gates remainmandatory."
+  ],
+  "owner_validation": {
+    "tests": 8,
+    "passed": 8,
+    "actual_Windows_and_spawn": true,
+    "real_native_CreditPhaseStats_and_PhaseRunner_formatter": true,
+    "real_native_setup_child_process_logging_factory_survival": true,
+    "record_identity_dict_handler_output_byte_equivalence": true,
+    "negative_missing_duplicate_4th_oversize_IO_final_fsync": true,
+    "log_path": "workspace/routecache-opt-20261103-01a19fb2\\phase-log-tap-v1-owner-fixtures-v1.log",
+    "log_sha256": "140ab065d361d05386a95fee2af15404a9faf3f41d88d7156f3ee6ec4e08ba3c"
+  },
+  "overhead": {
+    "raw_measurements_path": "workspace/routecache-opt-20261103-01a19fb2\\phase-log-tap-v1\\overhead.json",
+    "raw_measurements_sha256": "796c4e34b32030fe5cd14fa30665948745fb5963b3f85daf1215cf2f4bb49ca8",
+    "three_event_full_call_increment_ns_all_trials": [
+      43397700,
+      34774800,
+      34810900,
+      33584600,
+      32257900
+    ],
+    "median_three_event_full_call_increment_ns": 34774800,
+    "max_three_event_full_call_increment_ns": 43397700,
+    "scope": "Synthetic NullHandlerbaseline+realmsgs; includes row/status fsync; not HTTP/profile throughput. Selfreportedstatus overhead excludes its finalpersist; externalmeasure coverswholecall.",
+    "module_import_and_native_loaded_timing_effect": "unmeasured; no zero-overhead claim",
+    "all_samples_preserved": true
+  },
+  "no_native_core_classes_functions_time_stats_or_old_shim_modified": true,
+  "Go_candidate_binary_changed": false,
+  "existing_C8_invalid_unchanged": true,
+  "native_profile_or_HTTP_run_by_owner": false,
+  "new_load_charge_seconds": 0,
+  "limitations": [
+    "Sourcebound currentnative setupdoesnotresetfactory; no guarantee for unknown future thirdparty factory replacement. Parentexactevents/factory/source gates remainmandatory.",
+    "If allstorage media operations permanentlyfail, no software can guarantee a durablefailuremarker; best-efforttruncate/unknownmarker plus frozen actualproducerdomain is the operational scope, not power-loss attestation.",
+    "Only threeprofilingnotices arecaptured; this is not a general native-message subscription or alternative performance metric.",
+    "DefaultOFF preserves oldexport shimlogic. Future activation is newdeclared collectionconfig appliedidentically to botharms and requiresindependentreview/nativefunctionalprobe."
+  ]
+}

@@ -1,0 +1,687 @@
+{
+  "decision": "VALID_ENGINEERING_DIAGNOSIS_WITH_ATTRIBUTION_LIMITS_NO_OPTIMIZATION_SCORE",
+  "conclusions": [
+    "未发现足以invalidate本轮raw计量、C32/四prime分母、严格质量或关闭证据的具体问题；三臂单顺序、观察扰动与普通宿主漂移不可分，因此没有ON/OFF收益或正式40/30结论。",
+    "G0最慢7中5条accepted HIT（53/59/65/67/71）的lookup385.935–519.650ms可确认；phaseOFF没有依赖阶段，embedding/rerank/服务CPU及队列归因均UNKNOWN。G1、旧E02或R07不能替这5条补造数据。",
+    "G0五个慢HIT虽sequence>32，实际仅在首发后4.4–4.6秒，不能视为稳态或排除首波/第二波重叠；两G虽各227命中，命中身份在5/9/13/69不同。",
+    "G1尾部3条after32 reuse_unproved的local_filter235.739–281.275ms且rerank=null，可定位到现有本地候选检查/排序包络；first_candidate_reject=hard_slots不等于所有候选此时已拒绝。重复q派生存在于源码，但其CPU份额、总耗时占比和可达收益未被本轮证明。",
+    "M11 staged+overlap明确保留lookupPriority，headers返回不赢取选择；原finishPendingSemantic等待最终lookup后再转发。它解释lookup为何门控首正文，不证明上游body在何时ready或能无风险省下两个不同起点duration之差。",
+    "G1另外4条首32 origin的lookup0.557–4.259ms，M13首正文324.269–372.040ms，主要已在模拟器内发生。每GPU轮转两replica、每action至多prefill一个sequence的结构支持首波累积等待解释，不能未经逐请求iteration映射就报唯一根因或把改Mock调度当网关收益。",
+    "唯一最小下一动作是补清慢accepted normal-HIT的同请求RPC-owner完成/Do/headers/read/decode边界；仅定义取证缺口，原B/模型输入/proof/GT/预算/调度不变，不提出优化参数，也不实施旧round07任务。",
+    "补充复核：三份request-phases-v2只改依赖单位键；analysis-v2另加三项说明元数据，指标数值不变；D0首波每GPU16个prefill/18迭代且无后续业务到达，计划等待主导，可确认冻结模拟器的首波结构来源，不能把改Mock当网关优化。"
+  ],
+  "metrics": {
+    "D0": {
+      "n": 480,
+      "P99_ms": 316.0439519999997,
+      "RPS": 7.57991075912083,
+      "TPOT_ms": 32.37788746883202,
+      "correct_replays": 0,
+      "tail_top1pct_n": 5,
+      "tail_first32": 5,
+      "tail_HIT": 0
+    },
+    "G0": {
+      "n": 675,
+      "P99_ms": 380.57476999999983,
+      "RPS": 10.912769839696066,
+      "TPOT_ms": 22.01459965470983,
+      "correct_replays": 227,
+      "tail_top1pct_n": 7,
+      "tail_first32": 2,
+      "tail_HIT": 5
+    },
+    "G1": {
+      "n": 675,
+      "P99_ms": 306.84582800000004,
+      "RPS": 10.958417744875264,
+      "TPOT_ms": 21.899337720618256,
+      "correct_replays": 227,
+      "tail_top1pct_n": 7,
+      "tail_first32": 4,
+      "tail_HIT": 0
+    }
+  },
+  "raw_native_timer_check": {
+    "checked_n": 19,
+    "all_match": true,
+    "rows": [
+      {
+        "arm": "D0",
+        "sequence": 21,
+        "native_ms": 363.0129,
+        "record_ms": 363.0129,
+        "match": true
+      },
+      {
+        "arm": "D0",
+        "sequence": 28,
+        "native_ms": 345.1796,
+        "record_ms": 345.1796,
+        "match": true
+      },
+      {
+        "arm": "D0",
+        "sequence": 31,
+        "native_ms": 342.9124,
+        "record_ms": 342.9124,
+        "match": true
+      },
+      {
+        "arm": "D0",
+        "sequence": 29,
+        "native_ms": 329.1987,
+        "record_ms": 329.1987,
+        "match": true
+      },
+      {
+        "arm": "D0",
+        "sequence": 30,
+        "native_ms": 327.7132,
+        "record_ms": 327.7132,
+        "match": true
+      },
+      {
+        "arm": "G0",
+        "sequence": 53,
+        "native_ms": 521.5736,
+        "record_ms": 521.5736,
+        "match": true
+      },
+      {
+        "arm": "G0",
+        "sequence": 59,
+        "native_ms": 467.9811,
+        "record_ms": 467.9811,
+        "match": true
+      },
+      {
+        "arm": "G0",
+        "sequence": 65,
+        "native_ms": 433.8028,
+        "record_ms": 433.8028,
+        "match": true
+      },
+      {
+        "arm": "G0",
+        "sequence": 67,
+        "native_ms": 411.1199,
+        "record_ms": 411.1199,
+        "match": true
+      },
+      {
+        "arm": "G0",
+        "sequence": 29,
+        "native_ms": 408.6147,
+        "record_ms": 408.6147,
+        "match": true
+      },
+      {
+        "arm": "G0",
+        "sequence": 71,
+        "native_ms": 402.7605,
+        "record_ms": 402.7605,
+        "match": true
+      },
+      {
+        "arm": "G0",
+        "sequence": 24,
+        "native_ms": 395.2967,
+        "record_ms": 395.2967,
+        "match": true
+      },
+      {
+        "arm": "G1",
+        "sequence": 30,
+        "native_ms": 390.6463,
+        "record_ms": 390.6463,
+        "match": true
+      },
+      {
+        "arm": "G1",
+        "sequence": 23,
+        "native_ms": 377.8511,
+        "record_ms": 377.8511,
+        "match": true
+      },
+      {
+        "arm": "G1",
+        "sequence": 20,
+        "native_ms": 363.4968,
+        "record_ms": 363.4968,
+        "match": true
+      },
+      {
+        "arm": "G1",
+        "sequence": 25,
+        "native_ms": 344.7692,
+        "record_ms": 344.7692,
+        "match": true
+      },
+      {
+        "arm": "G1",
+        "sequence": 441,
+        "native_ms": 325.6527,
+        "record_ms": 325.6527,
+        "match": true
+      },
+      {
+        "arm": "G1",
+        "sequence": 101,
+        "native_ms": 315.1227,
+        "record_ms": 315.1227,
+        "match": true
+      },
+      {
+        "arm": "G1",
+        "sequence": 443,
+        "native_ms": 307.4843,
+        "record_ms": 307.4843,
+        "match": true
+      }
+    ]
+  },
+  "root_cause_boundaries": {
+    "G0_HIT": {
+      "confirmed": [
+        {
+          "sequence": 53,
+          "request_id": "req_1794655418735_58_f694bc10",
+          "TTFT_ms": 521.5736,
+          "lookup_ms": 519.6495
+        },
+        {
+          "sequence": 59,
+          "request_id": "req_1794655418804_65_239cc255",
+          "TTFT_ms": 467.9811,
+          "lookup_ms": 450.07559999999995
+        },
+        {
+          "sequence": 65,
+          "request_id": "req_1794655418893_70_d3a3ce07",
+          "TTFT_ms": 433.8028,
+          "lookup_ms": 399.732
+        },
+        {
+          "sequence": 67,
+          "request_id": "req_1794655418902_72_63e3a5a5",
+          "TTFT_ms": 411.1199,
+          "lookup_ms": 391.781
+        },
+        {
+          "sequence": 71,
+          "request_id": "req_1794655418952_76_4a1ab021",
+          "TTFT_ms": 402.7605,
+          "lookup_ms": 385.9345
+        }
+      ],
+      "cannot_confirm": [
+        "embedding或rerank各自耗时",
+        "RPC内部排队/模型eval/CPU调度",
+        "是否同某个G1请求具有相同stage分配"
+      ],
+      "reason": "normal_phase_present=false，依赖字段均null；accepted是正确回放终因，不是依赖热点标签。"
+    },
+    "G1_reuse_rejection": {
+      "confirmed": [
+        {
+          "sequence": 441,
+          "request_id": "req_1794655575137_447_891393b5",
+          "TTFT_ms": 325.6527,
+          "lookup_ms": 302.2452,
+          "local_filter_ms": 281.2748,
+          "rerank_entered": false,
+          "engine_first_content_ms": [
+            134.1544
+          ],
+          "lookup_done_to_upstream_visible_ms": 0.0
+        },
+        {
+          "sequence": 101,
+          "request_id": "req_1794655544735_106_33bcb3be",
+          "TTFT_ms": 315.1227,
+          "lookup_ms": 290.946,
+          "local_filter_ms": 235.7391,
+          "rerank_entered": false,
+          "engine_first_content_ms": [
+            117.8901
+          ],
+          "lookup_done_to_upstream_visible_ms": 0.5164999999999509
+        },
+        {
+          "sequence": 443,
+          "request_id": "req_1794655575183_449_696dc4fa",
+          "TTFT_ms": 307.4843,
+          "lookup_ms": 290.0209,
+          "local_filter_ms": 267.1611,
+          "rerank_entered": false,
+          "engine_first_content_ms": [
+            120.2376
+          ],
+          "lookup_done_to_upstream_visible_ms": 0.5244999999999891
+        }
+      ],
+      "source_facts": "R05 evaluateReuseObserved原候选循环逐候选执行live fence/ID/TTL/NoContext/body/hard-slot及task-relation检查；semanticReuseEnforceSlots会派生q/e原文facts。local_filter也包含候选处理、排序和裁剪；本轮无逐谓词CPU或调用成本记录。",
+      "counterargument": "不能从span236–281ms断言全部在query重复解析，不能自动复活已被拒queryfacts因素，也不能把减少一次first_candidate_reject当整体拒绝提前。"
+    },
+    "M11_gating": {
+      "confirmed": "原90002 request_execution.upstreamReturned仅在!lookupPriority时让headers赢取upstream；server以staged&&OverlapUpstream构造priority，finishPendingSemantic调用overlap.wait。G1三拒绝请求lookup完成到upstream可见0/0.5165/0.5245ms，与门控关联一致。",
+      "not_confirmed": "独立body-ready、可安全取消lookup的时点、在不丢正确HIT下的TTFT节省；不建议关lookupPriority或预读SSE。"
+    },
+    "G1_firstwave_origin": {
+      "confirmed": [
+        {
+          "sequence": 30,
+          "TTFT_ms": 390.6463,
+          "lookup_ms": 0.5574,
+          "engine_first_content_ms": [
+            372.0402
+          ]
+        },
+        {
+          "sequence": 23,
+          "TTFT_ms": 377.8511,
+          "lookup_ms": 4.2591,
+          "engine_first_content_ms": [
+            354.4668
+          ]
+        },
+        {
+          "sequence": 20,
+          "TTFT_ms": 363.4968,
+          "lookup_ms": 2.1905,
+          "engine_first_content_ms": [
+            340.7862
+          ]
+        },
+        {
+          "sequence": 25,
+          "TTFT_ms": 344.7692,
+          "lookup_ms": 3.0571,
+          "engine_first_content_ms": [
+            324.2687
+          ]
+        }
+      ],
+      "source_structure": "M13 engine.go320–375：一个action可包含已有decode序列，但prefill循环成功加入一个sequence即break；388–401：每GPU从next轮转replica；404–430：首decode commit才记firstToken并发Event。",
+      "limit": "D0首波总体结构现已由同钟timeline确认；仍不能将D0每GPU总账替代G1每个请求的完整action因果分摊或外推真实GPU。"
+    }
+  },
+  "clock_missing_and_observer_review": {
+    "same_process_gateway": "reuse.clock_basis=handler的stage起止、semantic_overlap_lookup_done_elapsed_ns和gateway_observation point以同handler单调原点比较；lookup_ms本身是end-start时长，不可把该时长当handler绝对elapsed再减。已核seq441：lookup start0.521ms、end302.7662ms、duration302.2452ms，upstream visible302.7662ms，报告delta0正确。",
+    "cross_process": "M13 diag_*与iterations同一M13单调原点可以互联；不能减client/gateway的相对ns。客户端TTFT原始SSE止点已独立核对19条尾请求。",
+    "normal_vs_reuse": "G1 reuse三条的普通embedding/vector/rerank为null不代表未执行embedding/search；实际见证在observation.reuse子对象。反之normal accepted HIT不能用reuse过滤span填充。",
+    "phaseON_OFF": "D0/G0/G1只有一个顺序；G1比G0 P99低19.373%且尾构成变化，不能排除观察扰动、宿主波动或初始历史差别。675对675不保证相同到达/取消/依赖轨迹；不作优化分。 已独立核对hit集合的对称差为seq5/9/13/69，不能以总命中数相同声称业务路径同态。",
+    "startup": "独立fresh bank/backend和四prime是规定初态，不等于prime后EWMA/最近busy/后台任务/OS缓存同态；保留首32。G1首32normal HIT仅2条，不能代表所有启动正命中。 独立raw核对这五条在首发后4.4–4.6秒；after32是序号分组，不是稳态时间段。",
+    "trace_resolution": "iteration无丢记录不等于无测量误差；initial_lock/plan/relock/commit的0是当前时钟分辨率下取值，不能升级为无锁等待/无CPU开销。",
+    "resource_affinity": "G1-live-affinity-snapshot仅shared-GPU成功查询mask3/2 eligible CPU；其余依赖已关闭、error87，不是运行期亲和证据。不能从配置线程数或宿主28逻辑CPU推导逐请求CPU竞争。",
+    "invalidation_verdict": "未发现足以否定本轮原生计量的具体证据；对照资格/因果与资源归属有实质限制，必须保留，不能以quality0当所有性能归因已验证。"
+  },
+  "M13_trace": {
+    "binary_sha256": "0cbe844fa69d089281ff8bdffda4cd0f05098efb30edd08d36fdad42239be277",
+    "engine_sha256": "c85331fd9bea2fefc984f84e35597ca20780c13c39731e59b26c55eafcc3cd82",
+    "summary": {
+      "D0": {
+        "gpu-0": {
+          "n": 4136,
+          "planned_ms": {
+            "n": 4136,
+            "mean": 15.567970289893617,
+            "p50": 15.247994,
+            "p95": 15.461593,
+            "p99": 39.625446,
+            "max": 40.457854
+          },
+          "wait_overrun_ms": {
+            "n": 4136,
+            "mean": 0.6649339170696325,
+            "p50": 0.499406,
+            "p95": 1.376681,
+            "p99": 3.6750984000000035,
+            "max": 31.541798
+          },
+          "lock_wait_ms": {
+            "n": 4136,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          }
+        },
+        "gpu-1": {
+          "n": 4172,
+          "planned_ms": {
+            "n": 4172,
+            "mean": 15.426412449424737,
+            "p50": 15.247994,
+            "p95": 15.461593,
+            "p99": 21.013343,
+            "max": 40.457854
+          },
+          "wait_overrun_ms": {
+            "n": 4172,
+            "mean": 0.6465794729146692,
+            "p50": 0.508329,
+            "p95": 1.3702311499999995,
+            "p99": 2.903218609999995,
+            "max": 22.170598
+          },
+          "lock_wait_ms": {
+            "n": 4172,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          }
+        }
+      },
+      "G1": {
+        "gpu-0": {
+          "n": 3810,
+          "planned_ms": {
+            "n": 3810,
+            "mean": 15.637730995275591,
+            "p50": 15.247994,
+            "p95": 15.461593,
+            "p99": 39.625446,
+            "max": 40.457854
+          },
+          "wait_overrun_ms": {
+            "n": 3810,
+            "mean": 0.8915811569553805,
+            "p50": 0.6427925,
+            "p95": 1.5013061499999998,
+            "p99": 8.370010999999916,
+            "max": 52.340557
+          },
+          "lock_wait_ms": {
+            "n": 3810,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          }
+        },
+        "gpu-1": {
+          "n": 4075,
+          "planned_ms": {
+            "n": 4075,
+            "mean": 15.60882872417178,
+            "p50": 15.247994,
+            "p95": 16.945586,
+            "p99": 39.625446,
+            "max": 40.457854
+          },
+          "wait_overrun_ms": {
+            "n": 4075,
+            "mean": 0.8668344414723926,
+            "p50": 0.628606,
+            "p95": 1.4492678999999997,
+            "p99": 7.779226019999996,
+            "max": 48.023107
+          },
+          "lock_wait_ms": {
+            "n": 4075,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          }
+        }
+      }
+    },
+    "missing_for_unique_firstwave_cause": "首波总体结构及计划等待主导已确认；单请求的每action成员/关键等待分摊仍缺，不能把全部并行请求窗口相加或全分给一个请求。",
+    "updated_attribution": "已独立从D0同源trace与diagNs复算：每GPU首波16请求、16个prefill/18个总迭代，区间内无后续业务到达；计划等待占各窗约97.2%/96.6%。结合单prefill+轮询源码，可确认该冻结模拟器的首波结构来源，反驳必须由后续业务挤占或全部由额外sleep延误造成的说法。不能因此宣称真实GPU机制、每个请求细分份额或可删这些等待获得网关收益。"
+  },
+  "unique_minimal_next_action": {
+    "type": "MISSING_OBSERVATION_ONLY_NOT_IMPLEMENTATION",
+    "focus": "accepted normal-HIT真实RPC owner而非reuse fallback",
+    "minimum_fields": [
+      "同request、caller模式与起止；spec已完成worker的原结果同步及不可变快照",
+      "同一真实RPC owner的构建/Do-enter/headers/read/decode/end；mismatch/未接收/未完成保持null",
+      "服务enqueue/eval若无现成可证明桥仍UNKNOWN；不拿headers或caller_ns冒充eval",
+      "只读取得真正存活时的PID/FILETIME/affinity若要讨论资源；本次已关闭的依赖不补测推断"
+    ],
+    "gate": "不改变模型输入/分数/候选/proof/tenant/fence/lookupPriority/原1000预算/写入/Do或reader。先由唯一owner/验证窗口完成必要观测资格，原工况受限取样；不在本审查启动，也不将新观察拼入G0计分。不修改Mock调度/容量/计时来制造网关收益。"
+  },
+  "evidence": [
+    {
+      "file": "findings.json",
+      "fields": [
+        "control_slow_correct_HIT",
+        "observed_slow_rejected_lookup",
+        "observed_first32_slow_origin",
+        "limitations"
+      ]
+    },
+    {
+      "file": "analysis.json",
+      "fields": [
+        "arms.G0.tail_top1pct",
+        "arms.G1.tail_top1pct",
+        "arms.G1.trace_summary"
+      ]
+    },
+    {
+      "file": "G0-request-phases.json",
+      "sequences": [
+        53,
+        59,
+        65,
+        67,
+        71
+      ]
+    },
+    {
+      "file": "G1-request-phases.json",
+      "sequences": [
+        20,
+        23,
+        25,
+        30,
+        101,
+        441,
+        443
+      ]
+    },
+    {
+      "file": "run.py",
+      "lines": "32,39,44-51"
+    },
+    {
+      "file": "G1-live-affinity-snapshot.json",
+      "fields": [
+        "processes",
+        "changed_affinity"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-cache\\round05-observation-v1\\source\\internal\\cache\\semantic_reuse_shadow.go",
+      "lines": "544-604,369-402"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\api\\request_execution.go",
+      "lines": "119-132,203-212"
+    },
+    {
+      "file": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\internal\\api\\server.go",
+      "lines": "826,855-859"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\source\\engine.go",
+      "lines": "21-31,320-375,388-430,433-516"
+    },
+    {
+      "file": "workspace/routecache-c256-timing-20261114-01\\build-result.json",
+      "fields": [
+        "binary_sha256",
+        "source_sha256"
+      ]
+    },
+    {
+      "file": "review-own/arrival-and-outcome-audit.json",
+      "fields": [
+        "D0",
+        "G0",
+        "G1",
+        "gateway_comparability"
+      ]
+    },
+    {
+      "file": "review-own/M13-first-wave-timeline.json",
+      "fields": [
+        "gpu-0",
+        "gpu-1"
+      ]
+    },
+    {
+      "file": "analysis-v2.json",
+      "finding": "派生依赖单位键名修正，数值不变"
+    }
+  ],
+  "validation": {
+    "performed": "只读本批JSON/raw/audit/trace和最窄M8/M11/M13契约及源码；离线核对19条尾请求原生计时。",
+    "Go_native_HTTP_services": "NOT_RUN",
+    "source_or_raw_edits": 0,
+    "new_agents_or_cross_chat_messages": 0,
+    "unit_metadata_check": "三请求v2纯键名重标；analysis-v2除三项显式元数据外亦为纯键名重标；所有数值及原observer数据未变。"
+  },
+  "changed_files": [
+    "review-adversarial/RESULT.json",
+    "review-adversarial/短意见.md"
+  ],
+  "independent_arrival_and_outcome_check": {
+    "G0_slow_HIT_dispatch": [
+      {
+        "sequence": 53,
+        "dispatch_seconds_after_first": 4.3998474,
+        "reused": true
+      },
+      {
+        "sequence": 59,
+        "dispatch_seconds_after_first": 4.4531512,
+        "reused": true
+      },
+      {
+        "sequence": 65,
+        "dispatch_seconds_after_first": 4.5261348,
+        "reused": true
+      },
+      {
+        "sequence": 67,
+        "dispatch_seconds_after_first": 4.5484061,
+        "reused": true
+      },
+      {
+        "sequence": 71,
+        "dispatch_seconds_after_first": 4.6014179,
+        "reused": true
+      }
+    ],
+    "HIT_set_symmetric_difference": [
+      5,
+      9,
+      13,
+      69
+    ],
+    "G0_only_HIT": [
+      9,
+      13
+    ],
+    "G1_only_HIT": [
+      5,
+      69
+    ],
+    "same_total_replays": true
+  },
+  "unit_label_correction_audit": {
+    "files": [
+      {
+        "old": "analysis.json",
+        "v2": "analysis-v2.json",
+        "exact_dependencies_key_rename_only": false,
+        "old_sha256": "11c3b413b70153e812f49ee913a99263ab528a4645bb459ed3e82244d9ead4ee",
+        "v2_sha256": "7982de63aefdf60ff2f4e91cc1ca5758629db0ae6200d8e1b40ee85797651db6"
+      },
+      {
+        "old": "D0-request-phases.json",
+        "v2": "D0-request-phases-v2.json",
+        "exact_dependencies_key_rename_only": true,
+        "old_sha256": "3371ff87040ed8108e55f4f7ba5b2d52f165e373f86b01983aab4c0e1c47029f",
+        "v2_sha256": "2c179f278e38c690f8893ce477233575158a9e935774eb7838cbd62cbccacd09"
+      },
+      {
+        "old": "G0-request-phases.json",
+        "v2": "G0-request-phases-v2.json",
+        "exact_dependencies_key_rename_only": true,
+        "old_sha256": "e8438222424d52a86a4bc5814d57ab6c9c3d893d99e2dfb88c627a0b6b38dff6",
+        "v2_sha256": "8425ea4e9d402ad670ee2e31240cc0a2de64cb8eafe46c5f21eddb3334440c24"
+      },
+      {
+        "old": "G1-request-phases.json",
+        "v2": "G1-request-phases-v2.json",
+        "exact_dependencies_key_rename_only": true,
+        "old_sha256": "e6ab1c185f8fb67e7e62958098e2bf90c8a8c7bb0a6ff921fb36d78a20c31314",
+        "v2_sha256": "ee3f8ce157d5289a845ab369da078216745d61b8546fbea613f0a8d6c1e86fb9"
+      }
+    ],
+    "all_exact_key_rename_only": false,
+    "impact": "旧派生dependencies的*_ns值已除1e6为ms，标签可使按ns解释的消费者误差1000000倍。三份request-phases-v2严格只改依赖键名；analysis-v2还新增schema_version/corrects/derived_dependency_units三项说明。其余数值/语义字段不变，原manifest的analysis/analyze/result与三臂raw pin均匹配；原生计分不受影响。",
+    "raw_pins": [
+      {
+        "arm": "D0",
+        "match_analysis_pin": true
+      },
+      {
+        "arm": "G0",
+        "match_analysis_pin": true
+      },
+      {
+        "arm": "G1",
+        "match_analysis_pin": true
+      }
+    ],
+    "analysis_v2_additional_metadata": {
+      "schema_version": 2,
+      "derived_dependency_units": "milliseconds; raw observation fields retain original nanoseconds",
+      "corrects": "documents the original derived unit-label mistake"
+    },
+    "analysis_v2_after_removing_three_metadata_fields_is_exact_key_rename": true,
+    "all_numeric_and_existing_semantic_fields_unchanged": true,
+    "original_manifest_selected_pins": {
+      "analysis.json": true,
+      "analyze.py": true,
+      "result.json": true
+    }
+  },
+  "independent_D0_first_wave_timeline": {
+    "gpu-0": {
+      "first_wave_requests": 16,
+      "window_start_ns": 8084145900,
+      "window_end_ns": 8452570800,
+      "engine_window_ms": 368.4249,
+      "prefill_iterations": 16,
+      "all_iterations": 18,
+      "programmed_wait_ms": 358.058734,
+      "wait_overrun_ms": 9.862866,
+      "other_ms": 0.5033,
+      "later_business_already_arrived": false
+    },
+    "gpu-1": {
+      "first_wave_requests": 16,
+      "window_start_ns": 8084649200,
+      "window_end_ns": 8436109000,
+      "engine_window_ms": 351.4598,
+      "prefill_iterations": 16,
+      "all_iterations": 18,
+      "programmed_wait_ms": 339.446631,
+      "wait_overrun_ms": 11.509769,
+      "other_ms": 0.5034,
+      "later_business_already_arrived": false
+    }
+  }
+}

@@ -1,0 +1,80 @@
+diff --git a/tools/bench.py b/tools/bench.py
+--- a/tools/bench.py
++++ b/tools/bench.py
+@@ -46,6 +46,9 @@
+     d=acknowledgements[0]
+     assert all(d.get(k) is True for k in ['http_drained','fanout_cleanup_after_http','worker_joined'])
+     assert d.get('forced_cancel') is False and d.get('active_work_after_join')==0 and d.get('drain_budget_ms')==8000
++    for key in ('queued_tasks_at_request','active_work_at_request','pending_semantic_tasks','active_work_after_join'):
++        val=d.get(key)
++        assert isinstance(val,int) and not isinstance(val,bool) and val>=0, f'invalid ack field {key}={val!r}'
+     assert 0<=d['elapsed_ms']<=8000
+     return d
+
+@@ -202,14 +205,24 @@
+         if face=='gateway':
+             ack=shutdown_ack(arm/face)
+             save(arm/'semantic-shutdown-ack.json',ack)
+-            if cache_stage and ack.get('pending_semantic_tasks')!=0:
+-                raise RuntimeError('integrated stage failed strict zero-queue stop gate')
++            l3_enabled=bool((config.get('cache',{}).get('l3') or {}).get('enabled'))
++            if l3_enabled and ack.get('pending_semantic_tasks')!=0:
++                raise RuntimeError(f"gateway failed strict zero-queue stop gate: pending_semantic_tasks={ack.get('pending_semantic_tasks')}")
++            origin_dispatched=(summary.get('groups',{}).get('origin_only') or {}).get('dispatched',0)
++            l3_stores=((summary.get('cache_after') or {}).get('semantic_l3') or {}).get('stores',0)
++            if l3_enabled and origin_dispatched>0 and l3_stores==0 and ack.get('pending_semantic_tasks')==0:
++                raise RuntimeError('semantic writeback unexercised (0 L3 stores despite origin misses); zero pending queue is masked')
+         save(arm/'RESULT.json',dict(policy=policy,all_checks_pass=True,
+              ttft=summary['native']['time_to_first_token'],rps=summary['native']['request_throughput'],
+              correct_l3=summary['correct_l3_hits']))
+         print(json.dumps(dict(arm=arm.name,p99=summary['native']['time_to_first_token']['p99'],
+                               rps=summary['native']['request_throughput']['avg'],n=summary['groups']['ALL']['dispatched'])),flush=True)
+     finally:
++        if face=='gateway' and (arm/face/'instance/gateway.log').is_file() and not (arm/'semantic-shutdown-ack.json').is_file():
++            try:
++                save(arm/'semantic-shutdown-ack.json',shutdown_ack(arm/face))
++            except BaseException as e:
++                save(arm/'semantic-shutdown-ack-error.json',dict(error=repr(e)))
+         cleanup_errors=[]
+         if q:
+             try:
+diff --git a/tools/local_compare.py b/tools/local_compare.py
+--- a/tools/local_compare.py
++++ b/tools/local_compare.py
+@@ -256,6 +256,8 @@
+         receipt['aiperf_exit_code']=client.returncode
+         export=read(folder/'aiperf/profile_export_aiperf.json');receipt['export_complete']=export.get('is_complete') is True
+         receipt['final_status']=cluster.status();receipt['finished_unix']=time.time();receipt['state']='finished'
++        receipt['cache_after_snapshot_phase']='pre_shutdown_http_poll'
++        receipt['cache_after_captured_unix']=time.time()
+         cache=gateway.stats();save(folder/'cache-after.json',cache)
+         response=gateway.client.get(h.BASE+'/metrics');response.raise_for_status();(folder/'metrics-after.txt').write_text(response.text,encoding='utf-8')
+         save(folder/'receipt.json',receipt)
+@@ -480,8 +482,26 @@
+     closures=[read(folder/'aiperf-closed.json'),read(folder/'instance/closed.json'),
+               *[read(folder/f'mock-{index}-closed.json') for index in range(1,5)]]
+     checks['all_arm_processes_closed_normally']=all(not row['forced'] and row['exit_code']==0 for row in closures)
+-    checks['no_semantic_shutdown_failure']=not any('semantic_shutdown_failed' in line for line in (folder/'instance/gateway.log').open(encoding='utf-8-sig'))
++    log_lines=[line.strip() for line in (folder/'instance/gateway.log').open(encoding='utf-8-sig') if line.strip().startswith('{')]
++    drain_events=[]
++    for line in log_lines:
++        try:
++            obj=json.loads(line)
++        except ValueError:
++            continue
++        if obj.get('msg')=='semantic_shutdown_drained':
++            drain_events.append(obj)
++    checks['no_semantic_shutdown_failure']=not any('semantic_shutdown_failed' in line for line in log_lines)
+     if face=='gateway':
++        l3_enabled=bool(((manifest.get('configs') or {}).get(face,{}).get('cache',{}).get('l3') or {}).get('enabled'))
++        checks['semantic_shutdown_drained_present']=len(drain_events)==1
++        checks['semantic_shutdown_zero_pending']=(not l3_enabled) or (
++            len(drain_events)==1
++            and drain_events[0].get('worker_joined') is True
++            and drain_events[0].get('forced_cancel') is False
++            and drain_events[0].get('active_work_after_join')==0
++            and drain_events[0].get('pending_semantic_tasks')==0
++        )
+         checks['cache_hit_layers_known']=all(row['cache_layer'] in ('L1','L2','L3') for row in records if row['cache_status']=='HIT')
+     else:checks['baseline_no_reuse']=not any(row['cache_status'] in ('HIT','MERGED') for row in records)
+     summary=dict(face=face,aiperf_version=export.get('aiperf_version'),cohorts=dict(cohorts),groups=groups,

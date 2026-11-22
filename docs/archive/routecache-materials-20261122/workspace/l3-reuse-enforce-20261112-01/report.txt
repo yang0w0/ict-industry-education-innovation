@@ -1,0 +1,32 @@
+RouteCache L3 实际命中修复验收（2026-11-12）
+结论：已修复“复核只计数、不返回缓存”的路径缺口，并通过真实HTTP与原池压测。
+
+修复内容：
+- 新增 reuse_shadow.mode：默认shadow保持兼容；显式enforce在L3 enforce模式中允许真实HIT。
+- 仅对完整任务语法未证、其余资格完整的请求启动新路径；AST硬拒、完整AST输出绑定失败和已知冲突不被模型覆盖。
+- 原七围栏、上下文、TTL、双绝对分数阈值及不同答案margin保留。margin全扫描竞争答案，未重排候选使用保守上界。
+- staged待复核时不提前发布旧MISS；最终取消、版本、Reset代、quiesce、TTL复查后复制完整Entry并返回HIT/L3。
+- 实际HIT与终结拒绝不重复计数；异常、Different、Unknown、忙和预算不足继续回源。
+
+实际验证：
+- 全仓 go test ./...、go build ./...、定向vet、structurecheck、SemanticReuse定向race全部退出0；测试前后源码SHA一致。
+- blackbox-02为真实非流式HTTP，16个配置用例通过；其中staged配置因stream=false实际回退legacy，不作为staged覆盖。
+- blackbox-03为真正stream=true的staged，8/8通过；访问日志证明实际执行核心。Equivalent得到完整正确SSE、HIT/L3且origin0；Different/Unknown回源一次；四类冲突全程judge0。
+- 黑盒使用独立真实Qdrant集合，原生HTTP导入后只读查询，ID/payload/FP32前后指纹一致，所有进程与端口清理通过。
+- blackbox-01仅基础设施启动失败，未执行业务case；旧日志保留，不计入通过。Qdrant配置扩展名修正仅在测试脚本。
+- 原33000向量库、原请求池、原阈值和margin未改。4Mock、64并发、50/50、各臂60秒，baseline/Shadow/Enforce顺序运行。
+- Shadow正确命中0/754；Enforce真实正确HIT 15/760（1.9737%正例，15/1520=0.9868%全部请求）。15条完整答案逐条匹配冻结GT。
+- 主HTTP错误0、误复用0、NEW复用0；raw HIT、semantic_l3.hits、outcomes.semantic_hit_l3均为15。
+- Enforce实际判定44次：15 Equivalent、15 Different、14 Unknown；判定错误/取消0。Shadow实际判定108次，辅助errors2/canceled2，主请求仍完整成功，不能称所有层错误均0。
+- Enforce相对Shadow吞吐+1.003%、E2E均值降低0.753%；首正文TTFT均值增加0.976%，其余分位与原始数据详见独立压测报告，不宣称全指标改善。
+
+当前边界：
+- 这是用户选择的Mock判定模拟，循环意见与GT无关；真实缓存返回及答案已验，但不证明真实模型语义准确率或任意自然语言零误命中。
+- 覆盖仍低：Enforce有203次忙跳过、513次候选/质量过滤，另有29次Different/Unknown；具体阶段和优化需保持硬门独立验证。
+- 原池为已暴露V7回归数据，单轮顺序/共享暖态/不同长度平衡前缀不能证明长期稳定性能；正式B24与真实模型质量均未验收。
+- 默认配置继续shadow；本轮实际测试配置已显式mode=enforce，位置为压测目录on/gateway/instance/config.json。
+
+证据入口：
+checks-01/checks.json、independent-review.json、blackbox-02/COVERAGE.txt、blackbox-03/receipt.json与execution-proof.json。
+压测详细报告位于相邻 l3-retrieval-opt-20261111-01/aiperf-enforce-c64-20261112-01/REPORT.txt。
+源码修改范围、SHA及原始日志均保留；before/为修改前备份。

@@ -1,0 +1,61 @@
+{
+  "version": "v3-content-or-DONE-tail-boundary-fix",
+  "kind": "external_offline_causal_forecast_feasibility_prototype",
+  "production_candidate": false,
+  "performance_candidate": false,
+  "units": "visible content chunks and nanosecond durations; never tokens",
+  "inputs": "Current now/FirstAt/LastAt/VisibleChunks, explicit Config, and valid closed historical samples. Current final N and backend DecodingTokens are never inputs.",
+  "history_gate": "Only ClosedAt <= now and closure age <= MaxAge, limited to newest Capacity. Require explicit MinSamples. Invalid/future observation, no first content, or progress age > ProgressMaxAge remains Unusable.",
+  "hypotheses": {
+    "historical_total_greater_than_current_count": "Possible remaining content: projected duration from current last content = (historicalTotal-currentCount) * max(historical mean content interval, current visible mean interval when available) + that historical sample's LastAt-to-ClosedAt tail.",
+    "historical_total_equal_to_current_count": "Possible content already ended: projected duration from current last content = that historical sample's LastAt-to-ClosedAt tail only. Current content rate does not invent an additional chunk.",
+    "historical_total_less_than_current_count": "Not applicable; exclude.",
+    "survival": "Subtract already-observed silence now-LastAt from each projected duration; retain strictly positive residuals only. Equal-length histories require historical tail > silence, not merely total >= count. Zero/exhausted/overflowed projections never mean observed DONE.",
+    "mixture": "Require MinSamples after survival filtering. Each surviving historical hypothesis has equal empirical weight. ExpectedRemaining is nearest-rank P50 of positive residuals; EmpiricalUpper remains nearest-rank P90. BodySamples and TailSamples disclose the two support counts; the model does not know the current stream's final N."
+  },
+  "fallback": "Unusable with explicit reason and nil durations for no applicable history, insufficient fresh/surviving samples, exhausted/overflowed horizon, stale progress or invalid/future inputs. Never infer completion, release capacity or report unknown remaining as zero.",
+  "scope_difference_from_v2": "This boundary fix includes equal-length DONE-tail hypotheses and conditions every projected residual on observed silence. To mix body and tail cases coherently, it now projects each historical sample before taking P50/P90; v2 combined separately computed length/interval/tail quantiles. Thus body-only estimates can also change. This is documented model behavior, not a claim of improved MAE, upper coverage, latency or throughput.",
+  "empirical_upper_is_statistical_guarantee": false,
+  "expected_remaining_is_calibrated_conditional_mean": false,
+  "validation": {
+    "working_directory": "workspace/",
+    "command": "workspace/tools\\go127\\bin\\go.exe test -v -count=1 workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\forecast-v3.go workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\forecast-v3_test.go",
+    "exit_code": 0,
+    "top_level_tests_passed": 12,
+    "subcases_passed": 14,
+    "log": "go-test-v3.log",
+    "scope": "Only the two absolute v3 Go files; earlier version files coexist and remain unchanged.",
+    "boundary_examples": [
+      "Three closed 4-chunk histories with tails 2/3/4 seconds; current 4 chunks, silence 1 second: usable, P50=2s and P90=3s, BodySamples=0/TailSamples=3.",
+      "Same histories, silence 3 seconds: only tail 4s survives, fewer than MinSamples, unknown with nil durations; silence 4 seconds: all exhausted, unknown; zero-tail histories also never imply DONE.",
+      "Mixed body/tail histories produce conditional P50/P90 from both positive residual populations; historical total below current count is excluded."
+    ]
+  },
+  "preservation": {
+    "v2_baseline": "v2-baseline/forecast.go and forecast_test.go are byte copies taken before v3 creation; v2-baseline/SHA256.json binds them and the seven protected previous files.",
+    "earlier_v1_reconstruction": "Unchanged; remains reconstructed-not-byte-verified, never original evidence.",
+    "protected_files_unchanged_sha256_verified": {
+      "forecast.go": true,
+      "forecast_test.go": true,
+      "RESULT.json": true,
+      "go-test.log": true,
+      "RESULT-v2.json": true,
+      "go-test-v2.log": true,
+      "RESULT-replay-v1.json": true
+    }
+  },
+  "waiting": {
+    "implemented": false,
+    "admission_or_early_release_implemented": false,
+    "end_to_end_added_wait_measured": false,
+    "end_to_end_added_wait_ns": null
+  },
+  "evidence_limits": "Synthetic boundary and regression tests only. No replay rerun or further calibration in this step. No service, load test, MC action or production/frozen-Mock/B24 sealed/raw/ledger mutation.",
+  "minimum_next_step": "Separately replay causal history against unchanged original evidence and calibrate v3 errors, usable/fallback rates and empirical P90 misses, including body-only, tail-only and mixed support. End-to-end added-wait validation remains required before any performance conclusion or new C64. No model expansion or further tuning is authorized by this receipt.",
+  "source_sha256": {
+    "forecast-v3.go": "6A247000DBBE7A7A721229EFF4C63B7B79F90E519C3F34AF3F07E67FCE03BAF0",
+    "forecast-v3_test.go": "278D8105C9A6F27F5FFC8F65EB8C6DC13E48A642A95BDB464915B4524088C11E"
+  },
+  "log_sha256": "EDD5D7CACEE40313E236EEE7CDFF92C8D25B263D91FA33D2D2B002FBA470ABDE",
+  "implementation_lines": 144
+}

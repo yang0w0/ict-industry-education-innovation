@@ -1,0 +1,86 @@
+{
+  "schema": "c_pagination_overlay_review_v1",
+  "created_unix_ns": 1793536673214096500,
+  "created_utc": "2026-11-01T12:37:53.214096+00:00",
+  "created_local_asia_shanghai": "2026-11-01T20:37:53.214096+08:00",
+  "reviewer": "C independent review role (separate review script; not the overlay writer)",
+  "code_review_pass": true,
+  "execution_approved": false,
+  "execution_refusal": [
+    "no candidate-2 source/binary/config identity is admitted in the current finite admission",
+    "no new exact candidate-2 window exists; old cov-05 O is consumed and may not be reused",
+    "the resource prediction passes on paper but has not been exercised on a new isolated native run",
+    "diagnostic budget is 0/300 s, but a runtime-strategy change requires a new candidate window, not a free diagnostic substitution"
+  ],
+  "reviewed": {
+    "candidate_identity": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/candidate2-pagination-overlay-v1/candidate-identity-v1.json",
+      "sha256": "df30a891266bf279da9e21f1c3797f8c8a5f89f99d7d6c7d6cde8bcc6e1365d0"
+    },
+    "resource_prediction": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/b-pagination-resource-prediction-v1.json",
+      "sha256": "95b84a3240eb824ac0d5aea89bbfa3dca11ac5aaf20af1825d59313b3e6af5ef"
+    },
+    "overlay_semantic": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/candidate2-pagination-overlay-v1/internal/cache/semantic.go",
+      "sha256": "390c610cae27ce1d1b13b614d23a6a45ab27d40aaad32ebb702aad2099053502"
+    },
+    "overlay_vectors": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/candidate2-pagination-overlay-v1/internal/cache/semantic_cache_vectors.go",
+      "sha256": "b9c2e32ee7cffe3d29675a72da719f7b0b709aa2d1900c4257ec2e7dacb4d50e"
+    },
+    "tests": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/candidate2-pagination-overlay-v1/internal/cache/semantic_scroll_pagination_test.go",
+      "sha256": "8bbe3e54108f5791ad814112bd7b0a25d79027623b4dfa1327d131538a036f4c"
+    },
+    "binary": {
+      "path": "workspace/extreme-load-20261101-084255-7e42/recovery-20261101-125230-1212ce/candidate2-pagination-overlay-v1/bin/gateway-pagination-v1.exe",
+      "sha256": "816dce665843ff093fa2420c58bb00ce6c5c42d6392ded84c5686eb3fbce3ebb",
+      "bytes": 31499776,
+      "build": "go1.27.1, -trimpath, GOARCH=amd64, CGO_ENABLED=1, vcs revision bee26deaca437bf11022a231c8bd12c6e2ec087d+dirty"
+    }
+  },
+  "checks": {
+    "base_repo_unmodified": true,
+    "overlay_semantic_matches_identity": true,
+    "overlay_vectors_matches_identity": true,
+    "binary_matches_identity": true,
+    "page_size_declared_512": true,
+    "page_bound_declared_64": true,
+    "count_filtered_exact": true,
+    "duplicate_id_rejected": true,
+    "missing_id_rejected": true,
+    "empty_page_offset_rejected": true,
+    "repeated_offset_rejected": true,
+    "multi_page_count_mismatch_rejected": true,
+    "load_uses_pagination": true,
+    "load_vectors_uses_pagination": true,
+    "tests_cover_multi_page": true,
+    "tests_cover_empty_and_boundary": true,
+    "tests_cover_anomalies": true,
+    "tests_cover_cancel_and_deadline": true,
+    "tests_cover_page_fit": true,
+    "prediction_page_under_gate": true,
+    "prediction_disk_under_gate": true,
+    "no_candidate2_window": true,
+    "no_candidate2_admission": true
+  },
+  "hard_failures": [],
+  "test_evidence": {
+    "command": "go test -overlay candidate2-pagination-overlay-v1/overlay.json ./internal/cache/ -count=1",
+    "result": "PASS, 35.172 s (full package), plus focused pagination tests PASS",
+    "scope": "offline Go package tests and overlay binary build; no service, HTTP business load, Qdrant run or capture"
+  },
+  "page_bound": {
+    "page_size": 512,
+    "page_decoded_bound_bytes": 3580648.3711121334,
+    "eight_mib_gate_bytes": 8388608,
+    "headroom_bytes": 4807959.628887867
+  },
+  "conclusion": "code review passes for the overlay candidate; execution is not approved because no new candidate identity/window/admission exists. The old failed window remains retained and unchanged.",
+  "non_claims": [
+    "does not approve execution",
+    "does not replace A's measured prediction",
+    "does not alter the old audit"
+  ]
+}

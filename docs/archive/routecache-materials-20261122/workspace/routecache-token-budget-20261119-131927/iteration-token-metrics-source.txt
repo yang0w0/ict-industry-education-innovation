@@ -1,0 +1,116 @@
+vLLM v0.19.1+cu130 installed sources for iteration token counts
+v1/metrics/loggers.py
+   682	        # api_server counts which uses prometheus mp.
+   683	        # See: https://github.com/vllm-project/vllm/pull/18053
+   684	        histogram_iteration_tokens = self._histogram_cls(
+   685	            name="vllm:iteration_tokens_total",
+   686	            documentation="Histogram of number of tokens per engine_step.",
+   687	            buckets=[1, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384],
+   688	            labelnames=labelnames,
+   689	        )
+   690	        self.histogram_iteration_tokens = create_metric_per_engine(
+   691	            histogram_iteration_tokens, per_engine_labelvalues
+   692	        )
+  1126	        self.counter_generation_tokens[engine_idx].inc(
+  1127	            iteration_stats.num_generation_tokens
+  1128	        )
+  1129	        self.histogram_iteration_tokens[engine_idx].observe(
+  1130	            iteration_stats.num_prompt_tokens + iteration_stats.num_generation_tokens
+  1131	        )
+v1/metrics/stats.py
+   268	    total: int = 0
+   269
+   270	    def update_from_output(
+   271	        self,
+   272	        num_cached_tokens: int,
+   273	        num_external_computed_tokens: int,
+   274	        prompt_len: int,
+   275	    ) -> None:
+   276	        """Update stats from a prefill output."""
+   277	        # When all tokens are cached, the scheduler reduces num_cached_tokens
+   278	        # by 1 to force the model to recompute the last token, since the model
+   279	        # needs at least one input token to run a forward pass.
+   280	        recomputed = 1 if (num_cached_tokens + 1 == prompt_len) else 0
+   281
+   282	        self.computed += prompt_len - num_cached_tokens
+   283	        self.external_kv_transfer += num_external_computed_tokens
+   284	        # FIXME(yifan): local_cache_hit can go negative after preemption.
+   285	        # num_cached_tokens is a one-time snapshot from first scheduling and
+   286	        # is never reset on preemption, while num_external_computed_tokens is
+   287	        # overwritten on re-scheduling. If CPU offload finds more tokens on
+   288	        # the second pass than the original total, the subtraction underflows.
+   289	        # A fundamental fix is to track the first-time num_external_computed_tokens
+   290	        # as a separate metric rather than reusing num_external_computed_tokens
+   291	        # for metric directly.
+   292	        self.local_cache_hit += max(
+   293	            0, (num_cached_tokens + recomputed - num_external_computed_tokens)
+   294	        )
+   295	        self.cached_tokens += num_cached_tokens
+   296	        self.recomputed_tokens += recomputed
+   297	        self.total += prompt_len
+   298
+   299	    def get_by_source(self, source: str) -> int:
+   310
+   311	class IterationStats:
+   312	    """Stats associated with a single set of EngineCoreOutputs."""
+   313
+   314	    def __init__(self):
+   315	        self.iteration_timestamp = time.time()
+   316	        self.num_generation_tokens = 0
+   317	        self.prompt_token_stats = PromptTokenStats()
+   318	        self.num_preempted_reqs = 0
+   319	        self.finished_requests: list[FinishedRequestStats] = []
+   320	        self.max_num_generation_tokens_iter: list[int] = []
+   321	        self.n_params_iter: list[int] = []
+   322	        self.time_to_first_tokens_iter: list[float] = []
+   323	        self.inter_token_latencies_iter: list[float] = []
+   324	        self.num_corrupted_reqs: int = 0
+   325
+   326	    def __repr__(self) -> str:
+   327	        field_to_value_str = ", ".join(f"{k}={v}" for k, v in vars(self).items())
+   328	        return f"{self.__class__.__name__}({field_to_value_str})"
+   329
+   330	    @property
+   331	    def num_prompt_tokens(self) -> int:
+   332	        """Total prompt tokens (for backward compatibility)."""
+   333	        return self.prompt_token_stats.total
+   339	    def update_from_output(
+   340	        self,
+   341	        output: "EngineCoreOutput",
+   342	        engine_core_timestamp: float,
+   343	        is_prefilling: bool,
+   344	        prompt_len: int,
+   345	        req_stats: RequestStateStats,
+   346	        lora_states: "LoRARequestStates",
+   347	        lora_name: str | None,
+   348	    ):
+   349	        num_new_generation_tokens = len(output.new_token_ids)
+   350
+   351	        self.num_generation_tokens += num_new_generation_tokens
+   352	        if is_prefilling:
+   353	            self.prompt_token_stats.update_from_output(
+   354	                num_cached_tokens=output.num_cached_tokens,
+   355	                num_external_computed_tokens=output.num_external_computed_tokens,
+   356	                prompt_len=prompt_len,
+   357	            )
+   358
+   359	            first_token_latency = self._time_since(req_stats.arrival_time)
+   360	            self.time_to_first_tokens_iter.append(first_token_latency)
+   361	            req_stats.first_token_latency = first_token_latency
+   362
+   428	        # Queued interval is from first QUEUED event to first SCHEDULED
+   429	        queued_time = req_stats.scheduled_ts - req_stats.queued_ts
+   430
+   431	        # Prefill interval is from first SCHEDULED to first NEW_TOKEN
+   432	        # Any preemptions during prefill is included in the interval
+   433	        prefill_time = req_stats.first_token_ts - req_stats.scheduled_ts
+   434
+   435	        # Decode interval is from first NEW_TOKEN to last NEW_TOKEN
+   436	        # Any preemptions during decode are included
+v1/core/sched/scheduler.py
+106:        self.max_num_scheduled_tokens = (
+107:            self.scheduler_config.max_num_scheduled_tokens
+108:            if self.scheduler_config.max_num_scheduled_tokens
+367:        token_budget = self.max_num_scheduled_tokens
+370:            token_budget = 0
+854:        assert total_num_scheduled_tokens <= self.max_num_scheduled_tokens

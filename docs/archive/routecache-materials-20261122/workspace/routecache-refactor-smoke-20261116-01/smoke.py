@@ -1,0 +1,135 @@
+"""One owned 60-second C64 AIPerf regression window; existing evidence is read-only."""
+import copy, hashlib, importlib.util, json, os, shutil, subprocess, sys, time, traceback, types
+from pathlib import Path
+import psutil
+
+sys.dont_write_bytecode = True
+R = Path(__file__).resolve().parent
+W = R.parent
+OLD = W / 'rc4030-perf/long01'
+FIXTURE = W / 'routecache-l3-fast-design-20261116-01/long-round-06'
+SOURCE = Path(sys.argv[1]).resolve(strict=True)
+CUDA = FIXTURE.parent / 'gpu-runtime/b11175-cuda124/llama-server.exe'
+
+def read(p): return json.loads(Path(p).read_text(encoding='utf-8-sig'))
+def sha(p):
+    with Path(p).open('rb') as stream: return hashlib.file_digest(stream, 'sha256').hexdigest()
+def save(name, obj): (R/name).write_bytes((json.dumps(obj,ensure_ascii=False,indent=2)+'\n').encode('utf-8'))
+def load(name,path):
+    spec=importlib.util.spec_from_file_location(name,path)
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
+def replace_one(text, old, new):
+    assert text.count(old)==1,(old,text.count(old))
+    return text.replace(old,new)
+def source_files():
+    paths=subprocess.check_output(['git','ls-files','-co','--exclude-standard','-z'],cwd=SOURCE).split(b'\0')
+    names=sorted({p.decode('utf-8') for p in paths if p})
+    return {n:sha(SOURCE/n) for n in names if n.startswith(('cmd/','internal/','services/mock-backend/')) or n in ('go.mod','go.sum')}
+
+def main():
+    assert not (R/'manifest.json').exists(), 'Do not overwrite an earlier attempt'
+    original=read(OLD/'manifest.json')
+    arm=copy.deepcopy(next(a for a in original['arms'] if a['name']=='C64B'))
+    arm.update(name='C64R',gateway_binary=str(R/'bin/gateway.exe'),reference=None,sequence_global=1,
+               order=1,block='single',block_index=1,pair_id='REFACTOR_SMOKE',phase='refactor-regression',
+               title='Current refactored source, full gateway, 60 seconds')
+    shutil.copyfile(OLD/'configs/C64B.json',R/'configs/C64R.json')
+    shutil.copyfile(OLD/'runtimes/gateway_full.json',R/'reranker-runtime.json')
+    runner_text=(FIXTURE/'effective-runner.py').read_text(encoding='utf-8')
+    for old,new in [("'--benchmark-duration','600'","'--benchmark-duration','60'"),
+                    ("+' 600s START'","+' 60s START'"),('deadline=time.monotonic()+900','deadline=time.monotonic()+260'),
+                    ('AIPerf execution cap 900s','AIPerf execution cap 260s')]:
+        runner_text=replace_one(runner_text,old,new)
+    (R/'effective-runner.py').write_bytes(runner_text.encode('utf-8'))
+    analyzer_text=(FIXTURE/'effective-analyzer.py').read_text(encoding='utf-8')
+    for old,new in [('configured_dispatch_seconds=600','configured_dispatch_seconds=60'),
+                    ('receive_seconds-600','receive_seconds-60'),('dispatch_rps=len(rows)/600','dispatch_rps=len(rows)/60')]:
+        analyzer_text=replace_one(analyzer_text,old,new)
+    (R/'effective-analyzer.py').write_bytes(analyzer_text.encode('utf-8'))
+    prep=types.ModuleType('prepare')
+    values=dict(R=R,W=W,SOURCE=Path(original['source']),CLIENT=Path(original['client']),
+                INPUT=FIXTURE/'inputs.jsonl',LABELS=FIXTURE/'labels.jsonl',PRIMES=Path(original['primes_path']),
+                BIN=Path(original['bin']),gateway_for=lambda a:Path(a['gateway_binary']),save=save,sha=sha)
+    for k,v in values.items(): setattr(prep,k,v)
+    sys.modules['prepare']=prep
+    runner=load('refactor_smoke_runner',R/'effective-runner.py')
+    original_start=runner.Arm.start
+    def start(owned_arm,role,command):
+        command=list(command)
+        if role=='embedding':
+            command[0]=str(CUDA);command[command.index('-ngl')+1]='99';command.extend(['--device','CUDA0'])
+        if role.startswith('mock-'):
+            command[0]=str(R/'bin/mock-backend.exe')
+            command.extend(['-answer-fixture',str(FIXTURE/'answers.json'),'-answer-fixture-miss','reject'])
+        return original_start(owned_arm,role,command)
+    runner.Arm.start=start
+    before=source_files()
+    env=dict(os.environ,PYTHONUTF8='1',CGO_ENABLED='0',TEMP=str(R/'temp'),TMP=str(R/'temp'))
+    with (R/'build.log').open('xb') as log:
+        for binary,package in [('gateway.exe','./cmd/gateway'),('mock-backend.exe','./services/mock-backend')]:
+            subprocess.run(['go','build','-o',str(R/'bin'/binary),package],cwd=SOURCE,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
+    assert before==source_files(), 'Source changed while building'
+    version=subprocess.check_output([str(prep.CLIENT/'venv/Scripts/python.exe'),'-c',"import importlib.metadata;print(importlib.metadata.version('aiperf'))"],text=True).strip()
+    assert version=='0.13.0',version
+    manifest=dict(schema='refactor-c64-smoke-v1',authorization='User requested a one-minute regression test after refactoring',
+                  created_unix=time.time(),source=str(SOURCE),base_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=SOURCE,text=True).strip(),
+                  source_files=before,gateway_sha256=sha(R/'bin/gateway.exe'),mock_sha256=sha(R/'bin/mock-backend.exe'),
+                  aiperf_version=version,arm=arm,window_seconds=60,concurrency=64,grace_seconds=120,
+                  config_sha256=sha(R/'configs/C64R.json'),config_identical_to='long01/C64B',
+                  fixture_sha256=sha(FIXTURE/'answers.json'),input_sha256=sha(prep.INPUT),labels_sha256=sha(prep.LABELS),
+                  oracle_sha256=sha(FIXTURE/'oracle.jsonl'),prime_sha256=sha(prep.PRIMES),
+                  runtime_sha256=sha(R/'reranker-runtime.json'),runner_sha256=sha(R/'effective-runner.py'),
+                  analyzer_sha256=sha(R/'effective-analyzer.py'),harness_sha256=sha(__file__),
+                  owned_controller_sha256=sha(prep.SOURCE/'deploy/final/local_stack.py'),
+                  baseline_window=False,final_acceptance=False,scope='Fixed truth Mock; real GPU embedding and rerank, no real generation-model claim')
+    assert manifest['config_sha256']==original['config_sha256']['C64B']
+    assert manifest['fixture_sha256']==original['truth_fixture_sha256']
+    assert manifest['input_sha256']==original['inputs_sha256'] and manifest['labels_sha256']==original['labels_sha256']
+    save('manifest.json',manifest)
+    assert runner.free_ports()==runner.PORTS,'Occupied ports; existing processes untouched'
+    assert psutil.virtual_memory().available>12*2**30 and psutil.disk_usage(str(R)).free>25*2**30,'Insufficient resource headroom'
+    lock=W/'routecache-performance-runtime.lock.json'
+    owner=dict(pid=os.getpid(),root=str(R),created_unix=time.time(),request=manifest['authorization'])
+    started=time.monotonic();held=[];instance=None;complete=False
+    try:
+        for path in [lock,R/'runtime.lock.json']:
+            with path.open('x',encoding='utf-8') as stream:json.dump(owner,stream)
+            held.append(path)
+        save('admission.json',dict(owner=owner,ports_free=runner.free_ports(),memory_available=psutil.virtual_memory().available,disk_free=psutil.disk_usage(str(R)).free))
+        print('FROZEN: current source, C64, full gateway, 60 seconds, original truth fixture',flush=True)
+        instance=runner.Arm(arm)
+        assert instance.execute(),'Infrastructure failure; attempt retained'
+        assert before==source_files(),'Source changed during test'
+        analyzer=load('refactor_smoke_analyzer',R/'effective-analyzer.py')
+        truth=load('refactor_smoke_truth',FIXTURE.parent/'truth-round-05/make_fixture.py')
+        analyzer.truth_request_key=truth.key
+        analyzer.truth_fixture_sha256=manifest['fixture_sha256']
+        analyzer.truth_oracle={x['session_id']:x for x in analyzer.lines(FIXTURE/'oracle.jsonl')}
+        labels={x['session_id']:x for x in analyzer.lines(prep.LABELS)}
+        inputs=list(analyzer.lines(prep.INPUT))
+        summary,rows=analyzer.analyze_arm(arm,labels,inputs)
+        hits=[x for x in rows if x['cached'] and x['truth_correct']]
+        summary.update(correct_hits=len(hits),correct_hit_rate=len(hits)/len(rows),
+                       correct_repeat_hit_rate=len(hits)/summary['cohort_counts']['REPEAT'],
+                       current_binary_sha256=manifest['gateway_sha256'],source_unchanged=True)
+        integrity=(summary['status']=='PASS' and 59<=summary['timings']['request_dispatch_span_seconds']<=61 and summary['requests']<131072)
+        summary['smoke_pass']=integrity
+        save('results.json',summary)
+        print(json.dumps(dict(status=summary['status'],smoke_pass=integrity,requests=summary['requests'],errors=summary['errors'],
+                              correct_hits=len(hits),hit_rate=summary['correct_hit_rate'],repeat_hit_rate=summary['correct_repeat_hit_rate'],
+                              ttft=summary['raw_wire_ttft_ms'],tpot=summary['all']['tpot_ms'],rps=summary['native_request_rps'],
+                              audit=summary['audit']),ensure_ascii=False),flush=True)
+        complete=integrity
+    except BaseException:
+        save('failure.json',dict(error=traceback.format_exc(),elapsed_seconds=time.monotonic()-started));raise
+    finally:
+        for path in reversed(held):
+            if path.exists() and read(path)==owner:path.unlink()
+        live=[] if instance is None else [dict(role=n,pid=p.pid) for n,p,_ in instance.processes if p.poll() is None]
+        save('closed.json',dict(complete=complete,elapsed_seconds=time.monotonic()-started,remaining_owned_processes=live,
+                               ports_free=runner.free_ports(),global_lease_released=not lock.exists(),
+                               owned_process_count=0 if instance is None else len(instance.processes)))
+        assert not live and runner.free_ports()==runner.PORTS,'Owned resources not fully closed'
+    if not complete:raise SystemExit(2)
+
+if __name__=='__main__':main()

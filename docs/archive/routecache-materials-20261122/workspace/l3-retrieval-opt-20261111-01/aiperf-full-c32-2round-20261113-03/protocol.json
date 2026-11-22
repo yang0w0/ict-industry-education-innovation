@@ -1,0 +1,118 @@
+{
+  "schema": "aiperf-full-c32-abba-v1",
+  "frozen_utc": "2026-11-12T23:32:12.470993+00:00",
+  "runner_sha256": "2914b4d6bcfeddb921ea8f1ded4ee04704a0a8c995a8b9d9a69bb52e5a4f4a43",
+  "local_compare_sha256": "9ddf72fa41eeeb5402ee7499afce8dffe7e2143d7b673bc405fd2afa2c98a03b",
+  "profile_sha256": "99e678278777885614efff9c8c44ca184c635ecdf1fdfea98de1fd69ff202fd1",
+  "binary_sha256": "49bb5caf3d7fe4afe635c0b5bcc23d6123014581c1d77333057a9f2b9d49c16f",
+  "source_inventory_sha256": "65b28e894a0af5a4392312b1768f8f9e5414ffb29931304fd9d2b8cde792ab87",
+  "mock_judge_sha256": "e0178aa7f05f1269545c1fdb4bf5a67c74ed3f9f54b8385ec880e9f728309a14",
+  "judge_script": "workspace/l3-retrieval-opt-20261111-01\\aiperf-full-c32-2round-20261113-03\\mock_judge.py",
+  "original_judge_sha256": "e0178aa7f05f1269545c1fdb4bf5a67c74ed3f9f54b8385ec880e9f728309a14",
+  "judge_preflight_sha256": "c8357e289fa747ea9ae39575acf476b6bcc9fb992b43ba748ebd055620e4cfb1",
+  "qdrant_template_sha256": "6f10c5e3f1f50fbbf96aecc7f94f0e572a3b4c17a895280b06f47d23a85ec18e",
+  "qdrant_copy_receipt_sha256": "5405bcf9ab33c61c1c15cb50edaa7e1d9f29a7844f98a66d9bbec8d0dcbae514",
+  "concurrency": 32,
+  "dispatch_seconds": 60,
+  "grace_seconds": 120,
+  "order": [
+    "baseline_r1",
+    "gateway_r1",
+    "gateway_r2",
+    "baseline_r2"
+  ],
+  "display_order": [
+    "B1",
+    "G1",
+    "G2",
+    "B2"
+  ],
+  "arm_directories": {
+    "baseline_r1": "r1/baseline",
+    "gateway_r1": "r1/gateway",
+    "gateway_r2": "r2/gateway",
+    "baseline_r2": "r2/baseline"
+  },
+  "frozen_manifests": {
+    "r1": "f5b87e206bc3a03e006e50a4c82b000a38aa497742c3cffc1e77eeee4c3386bf",
+    "r2": "d364468b30011618a26338af2c1d291f7690edf7e1e1c678662eecbfc2d5317f"
+  },
+  "dependency_commands": [
+    {
+      "role": "embedding",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28181",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--embedding",
+        "-c",
+        "4096",
+        "-np",
+        "8",
+        "-tb",
+        "4"
+      ]
+    },
+    {
+      "role": "reranker",
+      "command": [
+        "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "-m",
+        "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "28182",
+        "--no-webui",
+        "-t",
+        "4",
+        "-ngl",
+        "0",
+        "--reranking",
+        "-c",
+        "2048",
+        "-np",
+        "4",
+        "-tb",
+        "4"
+      ]
+    },
+    {
+      "role": "judge",
+      "command": [
+        "local-input/python.exe",
+        "-B",
+        "-u",
+        "workspace/l3-retrieval-opt-20261111-01\\aiperf-full-c32-2round-20261113-03\\mock_judge.py",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "29115",
+        "--output",
+        "workspace/l3-retrieval-opt-20261111-01\\aiperf-full-c32-2round-20261113-03\\judge"
+      ]
+    }
+  ],
+  "full_profile": "workspace/l3-retrieval-opt-20261111-01\\aiperf-full-c32-2round-20261113-03\\full-profile.json",
+  "qdrant_template": "workspace/l3-retrieval-opt-20261111-01\\aiperf-full-c32-2round-20261113-03\\isolated\\qdrant-template.json",
+  "baseline": "same qualified gateway, all cache disabled and round_robin CLI; not direct backend",
+  "strict_arm_shutdown_gate": "all AIPerf/gateway/Mock processes must exit0 without OS force; semantic_shutdown_failed rejects the arm",
+  "gateway": "frozen full profile; fresh gateway/L1/L2 and independent writable cloned Qdrant per G arm",
+  "judge_mode": "original received-order cyclic E/D/U with 20/35/50ms; no semantic or GT decisions",
+  "boundaries": [
+    "C32/60s authorized short comparison, not old C32/600s formal acceptance",
+    "BGE/judge shared own processes across ABBA; warm state and judge phase carry between arms",
+    "full profile differs from old read-only hit30 run; all HIT/MERGED answers audited against frozen exact GT",
+    "overlap may perform discarded/canceled origin work, accounted separately from primary HTTP errors",
+    "different-length sequential prefixes remain family balanced; no pool filtering or threshold tuning"
+  ]
+}

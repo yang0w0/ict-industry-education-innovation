@@ -1,0 +1,203 @@
+{
+  "aiperf_version": "0.13.0",
+  "pyzmq_ipc_path_max_len": 107,
+  "expected_tmpdir": "local-input/tmp",
+  "random_name_length": 8,
+  "expected_longest_paths_bytes": {
+    "local-input/dataset_manager_proxy_backend.ipc": 101,
+    "local-input/dataset_manager_proxy_frontend.ipc": 102
+  },
+  "limit": 107,
+  "preflight_passed": true,
+  "source_lines": [
+    [
+      "aiperf/common/bootstrap.py",
+      378,
+      "f\"{tempfile.gettempdir()}{os.sep}\""
+    ],
+    [
+      "aiperf/common/bootstrap.py",
+      452,
+      "pattern = os.path.join(tempfile.gettempdir(), \"aiperf_child_*_stderr.log\")"
+    ],
+    [
+      "aiperf/common/enums/enums.py",
+      63,
+      "DATASET_MANAGER_PROXY_FRONTEND = \"dataset_manager_proxy_frontend\""
+    ],
+    [
+      "aiperf/common/enums/enums.py",
+      66,
+      "DATASET_MANAGER_PROXY_BACKEND = \"dataset_manager_proxy_backend\""
+    ],
+    [
+      "aiperf/common/environment.py",
+      1762,
+      "# Windows does not support ipc://). Per-endpoint ports are derived"
+    ],
+    [
+      "aiperf/common/environment.py",
+      1772,
+      "\"``base + (sha256_hash mod range)``. No-op on POSIX where ipc:// \""
+    ],
+    [
+      "aiperf/common/environment.py",
+      1818,
+      "No-op on POSIX where ipc:// is used and these fields are dead. The"
+    ],
+    [
+      "aiperf/common/tokenizer.py",
+      285,
+      "cache_dir = os.path.join(tempfile.gettempdir(), \"data-gym-cache\")"
+    ],
+    [
+      "aiperf/config/comm/__init__.py",
+      25,
+      "from aiperf.config.comm.ipc import ZMQIPCConfig, ZMQIPCProxyConfig"
+    ],
+    [
+      "aiperf/config/comm/build.py",
+      24,
+      "from aiperf.config.comm.ipc import ZMQIPCConfig"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      11,
+      "from aiperf.config.comm.ipc import ("
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      74,
+      "Returns ``ipc://...`` on POSIX and ``tcp://127.0.0.1:<port>`` on"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      75,
+      "Windows (pyzmq there lacks ``ipc://`` support). Callers must NOT"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      76,
+      "assume an ``ipc://`` prefix; see ``build_socket_address`` for the"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      80,
+      "self.ipc_path, f\"{self.name}_{endpoint}.ipc\", self._collision_salt"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      200,
+      "(\"records_push_pull\", ipc_filename(\"records_push_pull.ipc\")),"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      201,
+      "(\"credit_router\", ipc_filename(\"credit_router.ipc\")),"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      202,
+      "(\"credit_return_router\", ipc_filename(\"credit_return_router.ipc\")),"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      203,
+      "(\"credit_return_push_pull\", ipc_filename(\"credit_return_push_pull.ipc\")),"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      204,
+      "(\"control\", ipc_filename(\"control.ipc\")),"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      205,
+      "(\"group_lifecycle\", ipc_filename(\"group_lifecycle.ipc\")),"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      209,
+      "p.ipc_path, f\"{p.name}_{endpoint}.ipc\", salt"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      296,
+      "Returns ``ipc://...`` on POSIX and ``tcp://127.0.0.1:<port>`` on"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      297,
+      "Windows (pyzmq there lacks ``ipc://`` support). Raises ``ValueError``"
+    ],
+    [
+      "aiperf/config/comm/dual_bind.py",
+      307,
+      "return build_socket_address(self.ipc_path, f\"{name}.ipc\", self._collision_salt)"
+    ],
+    [
+      "aiperf/config/comm/ipc.py",
+      16,
+      "# Windows fallback: ZMQ does not support ipc:// on Windows. Use TCP loopback"
+    ],
+    [
+      "aiperf/config/comm/ipc.py",
+      47,
+      "On Linux/macOS: returns ipc://{path}/{ipc_filename} (Unix domain socket)."
+    ],
+    [
+      "aiperf/config/comm/ipc.py",
+      50,
+      "ZMQ does not support ipc://. Path is required on every platform so"
+    ],
+    [
+      "aiperf/config/comm/ipc.py",
+      89,
+      "return f\"ipc://{path / ipc_filename}\""
+    ],
+    [
+      "aiperf/config/comm/ipc.py",
+      97,
+      "POSIX (returns ``None``) where ipc:// addresses cannot collide on port."
+    ],
+    [
+      "aiperf/config/comm/ipc.py",
+      130,
+      "f\"because pyzmq there lacks ipc:// support.\""
+    ],
+    [
+      "aiperf/config/comm/ipc.py",
+      150,
+      "POSIX, where ``compute_addresses(salt)`` produces ipc:// addresses"
+    ],
+    [
+      "aiperf/config/comm/ipc.py",
+      198,
+      "\"\"\"Build an address for the given endpoint (ipc:// on POSIX, tcp:// on Windows).\"\"\""
+    ],
+    [
+      "aiperf/config/comm/ipc.py",
+      200,
+      "self.path, f\"{self.name}_{endpoint}.ipc\", self._collision_salt"
+    ],
+    [
+      "aiperf/config/comm/ipc.py",
+      282,
+      "(\"records_push_pull\", ipc_filename(\"records_push_pull.ipc\")),"
+    ]
+  ],
+  "original_evidence_preserved": {
+    "latency-loop-rerank-numa1": true,
+    "latency-loop-rerank-numa1-initial-stop": true
+  },
+  "job_new": true,
+  "ports_free": {
+    "18193": true,
+    "28093": true
+  },
+  "lock_free": true,
+  "free_bytes": {
+    "local-input/routecache-c64-trials": 3446964224,
+    "local-input/autodl-tmp": 3579449344
+  }
+}

@@ -1,0 +1,123 @@
+{
+  "state": "ACTUAL_OLD_PUBLIC_REQUESTS_RECOMPUTED_NO_NEW_NATIVE",
+  "factor": "cache.l3.sync_budget_ms",
+  "control_ms": 1000,
+  "single_prespecified_candidate_ms": 400,
+  "arms": [
+    {
+      "arm": "01-G-R0",
+      "requests": 1668,
+      "success": 1668,
+      "native_TTFT_P99_ms": 416.44654299999996,
+      "P99_tail_requests": 17,
+      "target_requests": 8,
+      "correct_L3_hits": 572,
+      "correct_L3_hit_max_elapsed_ms": 427.0,
+      "correct_L3_hits_after400": 2,
+      "cohort_final_status": {
+        "REPEAT/MISS": {
+          "requests": 262,
+          "TTFT_p99_ms": 1005.1582759999999,
+          "L3_ms_p99": 1000.0
+        },
+        "NEW/MISS": {
+          "requests": 834,
+          "TTFT_p99_ms": 416.31607099999997,
+          "L3_ms_p99": 30.66999999999996
+        },
+        "REPEAT/HIT": {
+          "requests": 572,
+          "TTFT_p99_ms": 205.88309999999979,
+          "L3_ms_p99": 196.63999999999942
+        }
+      },
+      "non_JSON_gateway_lines": 8
+    },
+    {
+      "arm": "04-G-R0",
+      "requests": 1665,
+      "success": 1665,
+      "native_TTFT_P99_ms": 426.24551599999984,
+      "P99_tail_requests": 17,
+      "target_requests": 8,
+      "correct_L3_hits": 570,
+      "correct_L3_hit_max_elapsed_ms": 136.0,
+      "correct_L3_hits_after400": 0,
+      "cohort_final_status": {
+        "NEW/MISS": {
+          "requests": 833,
+          "TTFT_p99_ms": 419.5808519999998,
+          "L3_ms_p99": 30.39999999999975
+        },
+        "REPEAT/MISS": {
+          "requests": 262,
+          "TTFT_p99_ms": 1014.560794,
+          "L3_ms_p99": 1000.0
+        },
+        "REPEAT/HIT": {
+          "requests": 570,
+          "TTFT_p99_ms": 109.94770199999955,
+          "L3_ms_p99": 106.61999999999989
+        }
+      },
+      "non_JSON_gateway_lines": 8
+    },
+    {
+      "arm": "05-G-R0",
+      "requests": 1679,
+      "success": 1679,
+      "native_TTFT_P99_ms": 416.79618800000003,
+      "P99_tail_requests": 17,
+      "target_requests": 0,
+      "correct_L3_hits": 583,
+      "correct_L3_hit_max_elapsed_ms": 204.0,
+      "correct_L3_hits_after400": 0,
+      "cohort_final_status": {
+        "REPEAT/HIT": {
+          "requests": 583,
+          "TTFT_p99_ms": 147.16596599999917,
+          "L3_ms_p99": 135.53999999999985
+        },
+        "NEW/MISS": {
+          "requests": 840,
+          "TTFT_p99_ms": 416.368498,
+          "L3_ms_p99": 26.610000000000014
+        },
+        "REPEAT/MISS": {
+          "requests": 256,
+          "TTFT_p99_ms": 429.91264499999994,
+          "L3_ms_p99": 176.34999999999997
+        }
+      },
+      "non_JSON_gateway_lines": 8
+    }
+  ],
+  "all_requests": 5012,
+  "all_P99_tail_requests": 51,
+  "target_timeouts": 16,
+  "target_fraction_of_tail": 0.3137254901960784,
+  "target_fraction_all": 0.0031923383878691143,
+  "target_all_in_initial_dispatch32": true,
+  "upstream_headers_return_ms_relative_semantic_start_range": [
+    125.7801,
+    311.3837
+  ],
+  "headers_to_lookup_completion_ms_range": [
+    689.1071,
+    874.641
+  ],
+  "correct_L3_hits": 1725,
+  "historical_correct_hit_opportunities_after400": 2,
+  "mechanism": "Candidate ends lookup wait earlier so an already-started/returned upstream can be selected/delivered earlier; does not move recorded RPC start earlier.",
+  "value_rationale": "400ms lies above all16 observed response-header returns (max311.384ms) and below all3 observedP99 cutoffs(min416.447ms); one round value is preregistered, no parameter sweep. Two correcthits422/427ms are explicit opportunity risks.",
+  "limits": [
+    "All16 targets are early dispatch indices<32; startup/generalization risk retained.",
+    "05 tail17 has no target; all tail causes/40-30 target cannot be solved/inferred from this group.",
+    "Header readiness is observed; body readiness at400 and new-source scheduling/cancellation effects UNKNOWN.",
+    "No counterfactual TTFT/TPOT/RPS fabricated. Earlier unbuffered delivery may increase receiveTPOT/ITL while serverTPOT unchanged.",
+    "Correct-hit opportunity risk2/1725 is not predicted new-run loss; origin work/CPU and cancelled work must be measured.",
+    "Historical source/build differs from joint900/next900-02. No runtime PASS or benefit transfers.",
+    "Old161 unknown internal stages remain UNKNOWN; no semantic bank/model/private792/future answers read."
+  ],
+  "new_Go_HTTP_native": 0
+}

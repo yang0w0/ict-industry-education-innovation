@@ -1,0 +1,310 @@
+{
+  "schema": "pd31_A_readonly_sources_v1",
+  "observed_unix_ns": 1793432148909738600,
+  "repo": "workspace/ict-industry-education-innovation-develop",
+  "git_head": "ad596493cc9cd3300fc58230fc8cf911d55eb20c",
+  "method": "Public contracts plus existing reports, physical file line excerpts; hashes only for M7 Go; no M7 implementation behavior asserted from these hashes.",
+  "historical_reports_raw_recomputed": false,
+  "native_or_HTTP": 0,
+  "sources": [
+    {
+      "repo_path": "docs/interfaces/tooling.md",
+      "bytes": 177732,
+      "sha256": "37ed3cf23cfc5164d4201e794e10345d515fdd5c82063b2447d5b52eba5d74cb",
+      "excerpts": [
+        {
+          "physical_first_line": 196,
+          "physical_last_line": 215,
+          "normalized_excerpt_sha256": "d7c9c5c055c78b052a6c0b410a683358060b36e16ce580835cd3c4250ff7627d",
+          "text": "### 精确重复对照（2026-10-10）\n\n`tools/loadgen/run-exact-comparison.py --out <新目录> --fleet <自有Grok32目录名>` 使用现有冻结32节点服务曲线与原生 loadgen。默认5000 RPS、60秒、3轮交替顺序；`--seconds` / `--rounds` 可缩小诊断规模，`--gateway` / `--loadgen` 指定二进制，`--profile tpot` 显式测试按实测量级调权的候选（不修改生产默认配置）。运行前须等待 `owned-fleet.ps1 -Action Start` 成功结束。轨迹严格50%逐字节精确重复、50%唯一算术请求，两侧输入一致且共享长system前缀；不插入会话nonce。两侧预开1024条连接、1600条100 RPS推理预热，均不计入成绩。L3两侧关闭；基线关闭结果缓存/亲和并采用轮询，优化侧启用L1/L2与动态路由。仅复位通过身份校验且无在途请求的自有后端，最终只终止自己的网关进程。\n\n原生loadgen新增 `-connection-warm`（默认0，范围0..4096）：仅用于网关轨迹回放，不能与直接多后端回放混用；每批128个 `GET /healthz`，持有响应体直到全部连接打开，再drain/close归还连接池，准备期限30秒。请求失败或非200时不开始回放；CSV旁单独保存 `.connection-warm.json`，manifest登记请求数。零值保持原行为，既有时延/输出指标定义不变。\n\n容量诊断可显式使用 `--nodes 16 --admission 40 --upstream-conns 264 --concurrency 8192 --connection-warm 4096`；默认32节点，单节点准入40、上游连接48、客户端并发/预连接2048。两侧使用相同节点集合和连接预算，改变节点数必须作为独立工况登记，不能把16节点的收益推广到32节点。脚本所有相对文件参数从仓库根解析。稳态成功完成RPS使用计量窗口扣除首尾各5秒的逐秒完成数；原生summary的trace `qps`是派发速率，不能直接当成功吞吐。有效性门另要求派发迟到P99≤10ms、稳态成功完成均值≥4950 RPS、优化侧重复响应指纹与预热相同、新请求无HIT/MERGED；`dual_50_mean_and_p99` 要求全部有效性门及TTFT、客户端TPOT、回源Mock TPOT的均值/P99均降低至少50%。\n\n输出 `plan.json`、配置、原始CSV/manifest、全部失败与 `comparison.json`。TTFT及客户端TPOT同时保留均值/P99；HIT/MERGED不填零混入TPOT，Mock生成TPOT独立统计。零失败、完整32工作单位、输入哈希一致、派发不少于4950 RPS只是对照有效性门，不自动认证50%收益或真实模型性能。\n\n最终TPOT对照仅使用双方相同的 `kind=new` 轨迹身份；既有混合generation统计保留在原文件，独立复算保存 `paired-cohort-audit.json`，不覆盖原始CSV/summary。TTFT仍统计完整50/50总体。稳态完成数按计划计量起点和预登记秒数建桶，双方使用相同的内部时间窗。\n\n### M14 审计准备（2026-10-04）\n\n新增 `tools/loadgen/protocol.go`、`protocol_test.go` 属本模块允许读写范围。接口测试只能认证映射、期限、取消、drain 和记录语义；扰动、基线资格与收益空间分别待运行裁定。\n\n| 参数 | 默认值 | 契约 |\n| --- | --- | --- |\n| `-direct-targets` | 空 | 逗号分隔的有序 HTTP(S) 后端 URL，仅用于固定轨迹；为空时仍调用 `-url`，不得自动将该入口认定为 D0 或 G0 |\n| `-direct-phase` | 0 | 计量段初相位，范围 `[0,n)` |\n"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/interfaces/routing.md",
+      "bytes": 286837,
+      "sha256": "b538d13237a6d26b9dc83c133dfe090011fb2ccfbad811762e016c97ee051840",
+      "excerpts": [
+        {
+          "physical_first_line": 35,
+          "physical_last_line": 61,
+          "normalized_excerpt_sha256": "52290ede0b21aa366a5920e8973473336277ef66c25274e89c591df1cda87fd1",
+          "text": "### TTFT / TPOT 双池切分 `routing.pools`（2026-10-29）\n\n`routing.pools` 缺省关闭。关闭时候选集合、评分、准入与引入该段之前**逐位一致**：调度器不读池字段，`Decision.PoolClass` 为空串，也不产生任何池相关剔除原因。\n\n打开后按**预计输出长度**把请求分到两个池：`预计输出 ≥ tpot_output_token_threshold` 归 TPOT 池（体验由逐 token 速度决定），其余归 TTFT 池（体验由首字决定）。分类是纯函数（`PoolClassOf`），与 `OutputClass` 正交：后者用于权重与 Token 配额，前者用于资源隔离。\n\n每个池在**自己的成员实例**上保留 `reserved_slots` 个并发槽位，该容量对另一类别不可消费：外池请求最多只能占用该实例 `max_concurrency_per_instance - reserved_slots` 个槽位，达到上限即以新忙原因 `跨池保留容量` 剔除（仍走 503/队列，不并入故障原因）。本池成员不因保留容量而不可用——保留容量本来就是给它留的。\n\n`overflow` 三选一：`shared`（默认，允许跨池借用，但归属池的保留槽位受保护）、`reject`（池外实例一律剔除，原因 `跨池溢出`）、`supplemental`（同 `shared`，但本池实例排在池外实例之前）。两个池不能共用成员实例；同一台机器无法同时为两类请求保留容量。\n\n池归属是**实例的属性**，不是请求的属性：归属池由 `members` 唯一确定。归属池保留容量的占用在预留阶段记账，请求真正开始后由真实在途计数接管——与 `routing.input_isolation` 的长输入保留槽同一口径。\n\n不迁移已派发的请求；满载仍返回 `ErrAllAtCapacity`，由既有队列映射 429/503，客户端取消仍为 499。\n\n2026-10-29：仅first_token且input_isolation启用时，以max(0,观测TTFT−同源prefill均值)+当前估算输入×每token-prefill校正输入长度；无新鲜独立阶段样本保留原观测。Pick/Explain与补充池使用同一校正，不把残差冒充纯队列阶段。\n\n2026-10-29 修正：短请求保留槽检查扣除已持有长请求租约，避免重复扣减；已有可用预留槽不再虚构一整个prefill等待。池成员满时仍由既有容量过滤/补充池和队列处理，不迁移在途。\n\n### 首字优先策略 `first_token`（2026-10-29）\n\n显式配置 `routing.strategy: first_token` 才启用；缺省 `weighted_cost` 逐位保持原行为。候选仍先经健康、熔断、上下文和容量硬过滤，随后以近期观测TTFT（沿用陈旧回退）作为毫秒成本，不再用并发/TPOT权重抵消明显的首字差异。无有效观测时回退集群中位数，再回退 `ttft_normalize_ms`，缺失值不视为零。`tie_epsilon × 最佳TTFT` 定义固定平局带，仅在该带内优先较少的有效在途量；fair-share不改写主排序。Pick与Explain使用同一成本；Decision.CostUnit为`ms`，PredictedTTFTMS是历史观测估计，不是未观测未来排队的精确预测。\n\n`routing.input_isolation` 缺省关闭。打开后按 M6 估算输入长度把长请求放进 `members`，`reserved_slots` 留给长请求；`overflow=supplemental` 仅在池内节点排队后的预计首字慢于补充节点立即处理时才使用补充节点。不迁移已经发出的请求。新增忙原因 `长输入保留容量`，仍走 503/队列，不并入故障原因。`routing.admission.default.max_conns` 为 0 时不新增连接门；正数按在途请求计连接，维度 `connections`，与空闲连接池分开。满载仍返回 `ErrAllAtCapacity`，由既有队列映射 429/503，客户端取消仍为 499。\n\n已知慢节点的旧观测不会因回退到中位数而被乐观降低。复用既有20秒陈旧窗口：空闲、已有样本且位于最佳延迟带外的陈旧节点允许一次探测；该探测原子并发上限为1，防止并发选点把整个突发灌给陈旧节点。新样本更新后重新参与排序，未增加后台探测goroutine。\n\n全部候选的原子准入失败后复用既有 `Queue.Enqueue`；容量释放后复用 `FinishWork`/租约事件唤醒，并在任何字节发给后端前重新选点。快节点满而慢节点有容量时允许回退慢节点，不移动已执行推理、不新增第二套队列。连接池与单节点准入应按实际后端能力匹配配置；本策略不自动扩大容量，也不保证任意负载下P99达标。此版不预测“等满载快节点一个槽位”相对“立即发慢节点”的精确收益，仅在已有容量内优先，全部忙时才进入共享队列。\n"
+        },
+        {
+          "physical_first_line": 1516,
+          "physical_last_line": 1558,
+          "normalized_excerpt_sha256": "5622f61d4d29ef1f0ad4fead79ed01969eec7c628be413239cc779359e4d30ef",
+          "text": "### 一次入队 + 容量释放精准唤醒（第 6 步）\n\n**问题**：改造前的形态是 M11 在 `queue.Wait` 之后**反复**调用 `Pick`——被放行一次就重入一次，失败就重新入队，直到等待窗口耗尽。两个后果：\n\n1. `queue_reentries` 随等待时长线性增长（放行 5 次就是 5 次重入），\"高频重入\"成为常态；\n2. **放行本身不检查容量**：一次容量释放把等待者唤醒，它去 `Pick` 才发现名额早被抢走了，这次唤醒纯粹是空转——而空转的代价是一次完整的两阶段决策。\n\n**做法**：把\"放行\"与\"复检\"合成**同一步**，并且请求**只入队一次**。\n\n```text\nPick 因容量不足失败\n  → Queue.Enqueue(ctx, class, dispatch)     ← 只调用一次，拿到返回值即终态\n      ├─ 队列满              → ErrQueueFull（429）\n      ├─ 等待上限到          → ErrQueueWaitTimeout（503 + 容量原因）\n      ├─ 客户端离开          → ctx.Err()（499）\n      └─ 容量释放事件到达    → 队列自己执行 dispatch() = Scheduler.Pick\n                               ├─ 成功 ⇒ 交付**新 Lease**（reentries = 1）\n                               └─ 复检次数用尽 ⇒ ErrQueueRedispatch（503 + 容量原因）\n```\n\n**释放顺序是契约，不得颠倒**（共享接口冻结 §6）：\n\n```text\nLease.Commit / Cancel（或 WorkTicket.Finish）\n  → 真正减少 inflight / token / decode 计数（可见状态已更新）\n  → 发布 capacity-release 事件（实例 + lane/tier + 释放额度）\n  → dispatcher 被唤醒后【原子复检】→ 发放新 Lease\n```\n\n实现上由 `releaseReservation` 保证：计数在同一把锁内先减完、**出锁之后**才发布事件（出锁还有一个必要理由：复检会回调 `Pick` 去拿调度器锁，持锁发布就构成 `s.mu → q.mu → s.mu` 的自锁死）。**禁止先唤醒后释放**：被唤醒的那次复检必然落空，既烧掉一次复检额度又虚增唤醒次数。`TestQueueReleaseOrderPrecedesWakeup` 在复检回调里读 `ReservedSnapshot()`，断言它已经是 0。\n\n**合并唤醒（coalesced wakeup）**：事件按 `(instance, lane)` 合并——同一实例同一档位的多次释放，如果上一次还没被消费就并成一条（`merged++`），**不产生第二次唤醒**。没有这一步，一次长请求的每个 decode 进度回调都会变成一次完整的两阶段决策，而它们指向的是同一份刚腾出来的容量。不同实例、不同档位**不得**合并（否则一台实例的释放会去唤醒另一台的等待者）。\n\n**只唤醒对应的 lane/tier**：放行顺序里事件定向的优先级高于\"短优先 + 长保底\"，因此**长档的释放先放行长请求**（否则 `longCredit` 只有 0.2 < 1，既有顺序一定先放短请求）。\n\n**事件定向是偏好而不是过滤**（work-conserving）：指定的档位为空时**回退**到另一档放行。空闲容量不允许因为有档位偏好而空等。`QueueStats.TargetedGrants` / `FallbackGrants` 把两者分开计数：前者非零证明定向生效，后者非零证明没有空等。\n\n**一次入队 / 次数有界**：复检次数上限是 `routing.queue.max_redispatch_attempts`（默认 3）。因此\n\n```text\n一次请求的 Pick 调用次数 ≤ 1 + max_redispatch_attempts      ← 正式判据\nqueue_reentries ∈ {0, 1}          （\"入队后有没有发生过重新派发\"）\n```\n"
+        },
+        {
+          "physical_first_line": 1699,
+          "physical_last_line": 1730,
+          "normalized_excerpt_sha256": "52d99bd67f26b9161f52a4994a8d0aed96aa70817cbe5562428d5991de249205",
+          "text": "### 解码工作量口径与受控切换\n\n`projected_decode_load` 是放大器的**输出工作量**，与 TPOT 的“毫秒/输出 Token”口径一致。默认 `decode_load_mode: legacy` 严格保留冻结源码中的历史观测占比和评分行为：\n\n```text\nlegacy_output_share = completion_tokens / (prompt_estimate + completion_tokens)\nlegacy_decode_backlog = window_mean(tokens_inflight × legacy_output_share) # frozen legacy scorer\nlegacy_tokens_per_stream = legacy_decode_backlog / active_decode_streams\nlegacy_load = legacy_decode_backlog + prompt_tokens + expected_output_tokens + context_safety_margin\n\noutput_only_share = min(completion_tokens, expected_output_tokens)\n                   / (prompt_estimate + expected_output_tokens + context_safety_margin)\noutput_only_decode_backlog = round((live_gateway_tokens + uncommitted_M7_reservations) × output_only_share)\noutput_only_tokens_per_stream = output_only_decode_backlog / active_decode_streams\noutput_only_load = output_only_decode_backlog + expected_output_tokens\n```\n\n未开始的 pending 流由实时 gateway 在途数减去 active decode 数估计，并与新鲜 backend waiting 数取较大值；两者重叠，不相加。后端指标超过 M7 新鲜期或标记陈旧时忽略。解码放大仍按模式选择历史或 output-only 投影；**所有模式的 TTFT 首字队列预测都用 `active_decode + pending + 本请求`**，避免 legacy 忽略尚未进入 decode 的 prefill/等待请求。这个投影仍用 service-curve decode knee 与预测 TPOT 作为单步等待估计；独立的 TTFT queue knee/slope 校准尚未实现，需以真实线上观测另行评估。\n\n`routing.service_curve.decode_load_mode` 默认为空（等同 `legacy`），提供独立实验开关：\n\n`decode_exposure_training` 是独立于 `decode_load_mode` 的校准开关。默认关闭；启用后，TPOT 拐点/斜率拟合直接使用 M11 请求解码期间的完整毫秒加权全部在途负载分布，且有效暴露须覆盖该请求解码墙钟的至少 80%。P95 仅作诊断读数。不足覆盖、陈旧/缺失的等待或 Prefill 信号分别保持无效；不得用请求完成时的在途快照替代。暴露记录为固定 0..31 与 32+ 直方图，按毫秒分段，携带各字段来源、阶段及起止时间，无请求正文或可变标签。启用时 `service_curve` 的 TPOT 预测也改用同单位的投影在途请求数；`weighted_cost` 与候选拥塞成本不变。\n\n| 模式 | 评分和选点 | 诊断 | 训练 |\n| --- | --- | --- | --- |\n| `legacy`（默认） | 历史占比、tokens-per-stream 和旧负载公式不变 | 现有字段 | 不变 |\n| `shadow` | 完全按 legacy 历史占比、tokens-per-stream 和评分选点 | 同一条窗口样本同时保留新旧占比；并列记录新旧 backlog、tokens-per-stream、负载、放大、最终 TPOT 预测及来源 | 每请求只写一次窗口，不重复训练或预留 |\n| `output_only` | 使用修正占比、tokens-per-stream 和 `output_only_load` | 保留完整新旧公式对照 | 每请求只写一次窗口 |\n\n`prompt_tokens` 与 `context_safety_margin` 在 `legacy` 下保持历史评分行为；在 `output_only` 的解码放大负载中不计入，但它们继续影响上下文容量、KV/准入工作量和 prefill/TTFT。M4 只提供包含输入、预计输出、安全余量的总在途工作量，窗口每条观测因此同时存储冻结历史占比 `completion/(prompt+completion)` 和修正占比 `min(completion,expectedOutput)/(promptEstimate+expectedOutput+safetyMargin)`。读取窗口或进入 shadow 不会追加观测。当前请求在 `Pick` 前尚未进入该窗口，因此只在相应负载里计一次输出估计。没有可用历史占比时积压按 0 处理；tokens-per-stream 没有有效在途流时回退到当前预计输出。shadow 的对照只读同一历史样本，不更新统计状态、不重复预留，也不改变选点。\n\n切换为 `output_only` 是独立的受控路由实验，默认关闭。它只替换解码放大器的历史分摊、每流工作量和工作量输入，不修改 knee、slope、并发、候选集合、缓存或 prediction guard。TTFT 队列流数另按上文统一投影。\n"
+        },
+        {
+          "physical_first_line": 1995,
+          "physical_last_line": 2014,
+          "normalized_excerpt_sha256": "3efa47b1b6accd5bd43594183e76a9c79baeda7c26e7534daacc1d5ce7fac65e",
+          "text": "#### 服务曲线的 TPOT 口径限制（不要扩回退链）\n\n服务曲线的基准 TPOT 只从**每输出 Token 口径**的三档回退链取\n（`pureTPOTFromSignals`）：\n\n```text\newma     请求路径 EWMA —— 第 1 步之后即**纯 decode** 口径（唯一 DecodeObservation）\nbackend  后端自报的区间 TPOT（Δsum/Δcount）\ncluster  集群中位数（只统计新鲜样本）\n```\n\n**刻意不读**：`Signals.InstantTPOTMS`（块口径，逐档可差 10 倍）与\n`Signals.InstantTPOTTokenMS`（M4 的第二处折算点，与\"唯一 TPOT 源\"冲突）。\n因此 `ScoreBreakdown.TPOTCaliber` 在本模式下恒为 `token` 或 `\"\"`。\n\n**为什么这条限制是硬的**：预测值要与**按档基线**（`baseline_pure_tpot_p99(tier)`）\n比大小。块口径的尺子随档位变化，拿它去比一个固定基线，得到的违约判定本身就错了。\n\n`estimated_completion` 策略的 `pickInstantTPOT`（含块口径回退）**语义一字未改**，\n两条路径刻意不共用取值器——共用就会把块口径重新引回需要与基线比较的那条路上。\n"
+        },
+        {
+          "physical_first_line": 2023,
+          "physical_last_line": 2044,
+          "normalized_excerpt_sha256": "d5b63935630d1d690ac6a8bb33239811bb01839f10829185ef9b89255f65f894",
+          "text": "### 完成请求校准的 TTFT 尾保护（shadow / enforce）\n\nM7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `OutputClass` 残差窗口。M11 在后端请求完成后调用\n`Scheduler.ObserveTTFTResidual(backendID, identityGeneration, class, actualMinusPredictedMS)`；正值表示预测低估。\n`identityGeneration` 来自 M4 `InstanceView`，并随本次已选候选的决策证据保留到完成日志。M7 在候选评分前同步当前代次：代次改变时删除该 backend ID 的旧窗口；迟到的旧代次完成样本会被丢弃，不会重新创建旧窗口或训练新身份。相同 URL / 后端模型 / revision 的 reload 保持 M4 代次，因此窗口继续有效；删除再注册会获取新代次，即使 ID 与配置文字相同也不复用历史窗口。\n窗口有样本数与 TTL 上限，分位数仅使用已完成请求；缓存回放、合并等待、无效实测值和缺失预测不构成样本。\n完成时计算分位数；路由读取未过期窗口为 O(1) 且不分配，只有最旧样本过期时才清理和重算。\n完成路径增量维护有序残差值，满窗删除被覆盖样本并插入新值；窗口初始化后不分配数组、不重复全量排序。时间戳在窗口锁内取得，保证 TTL 清理按观测顺序推进。分位数、样本容量、TTL、身份隔离与有符号误差语义不变。\n\n每个候选的 `ScoreBreakdown` / `route_decision_evidence.candidate_scores` 可记录预测 TTFT、保守 TTFT、\n信号来源/年龄/有效性、残差分位数/样本数/来源、陈旧惩罚、不确定性范围及 near-best 原因。\n保守 TTFT = `predicted TTFT + max(0, 历史低估误差分位数) + 陈旧信号惩罚`。\n样本不足时使用 `fallback_underestimate_ms`；信号无效或陈旧时使用配置惩罚。该值是候选选点估计，不是系统 P99。\n\n`mode: shadow` 时 near-best 只打标，原成本与调度选择不变。显式 `mode: enforce` 时，保守 TTFT 进入现有服务曲线 TTFT 预算和比值；服务曲线自身的候选池、TPOT 约束与现有准入租约保持生效，不新增准入拒绝。\n只有服务曲线 tie 集合里且保守 TTFT 差小于不确定范围的候选才进入容量分配；分配权重取现有容量接口的 per-backend 有效 Token/s（仅 `fresh` / 未过期 `last`），缺失/陈旧时回退到确定性原排序。它不硬编码 50/50、固定流量上限或另一个 AIMD；当前实现是一个可关闭受控候选，尚无性能收益证据。\n决策证据同时记录该容量值、来源、有效位、`backend_identity_generation`、`selected_by_scheduler`、档位和服务曲线策略，便于还原真实落点。\n残差只记录有限标量与实例/档位标识，不包含提示词或密钥。\n\n`weighted_cost` 也支持该开关：使用既有请求路径 EWMA TTFT 作为预测基准，复用 identity × 输出档位的完成请求残差。enforce 只缩小原成本平局集合：具有足够完成样本且新鲜的候选，其保守 TTFT 必须处于同集合最佳有效值加 `uncertainty_ms` 内；缺失、样本不足、陈旧候选保持可选。保留原成本权重随机抽取、全部候选证据、原子容量预留与容量失败后的完整回退集合，DRR 仍可覆盖软偏好。关闭/shadow 的随机选择不变，不改变 `round_robin`。该估计不能视为系统 P99。\n`PredictionGuardConfig.WeightedCostMaxDelta`（默认 0）允许显式有限放宽成本平局范围：在该范围内发现有效残差窗口中预测基准与保守 TTFT 的差异均超过 `UncertaintyMS`，才将本次 tie 扩大到配置分差；随后仍用上述保守 TTFT 软偏好与原成本权重抽取。无明显尾差、未知信号、关闭/shadow 或 0 值不扩大原 tie，Explain 使用相同规则。\n加权保护同时要求预测基准差超过 `UncertaintyMS`，避免把冷缓存造成的残差差异当成同质节点变慢。允许未过期的已校准历史参与判断差异；实际 near-best 仍由新鲜候选确定。陈旧、已校准的慢节点空闲时保持可探测，观测到 `EffectiveInflight>0` 时先避开重复软偏好；未知节点仍可选，完整容量回退不变。这是选择上的抑制，不承诺探测请求的原子并发上限。\n"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/interfaces/registry.md",
+      "bytes": 48913,
+      "sha256": "2bd6803fac1a6db34ffb02306843f4ff7f34cd08f78561630ba355a8330cbb7e",
+      "excerpts": [
+        {
+          "physical_first_line": 113,
+          "physical_last_line": 127,
+          "normalized_excerpt_sha256": "ca19dc3279ba829e86c778cc1c393ab3b2519169b748c2334f7ee5e32cd36c79",
+          "text": "#### 瞬时 TPOT 与 prefill 样本\n\n| 方法 | 谁调用 | 语义 |\n| --- | --- | --- |\n| `OnPrefillSample(alpha float64, ttftMS float64, promptTokens int)` | M11（仅有效阶段遥测） | 记录一次纯 prefill 观测，更新 `EWMAPrefillMSPerToken = EWMA(PurePrefillMS / M6估算promptTokens)`。无有效阶段数据不调用 |\n\n`OnPrefillSample` 只接受明确分阶段的纯 Prefill ms；客户端首字总耗时不得直接当成纯 Prefill 样本。\n\n平滑口径与 `OnRequestEnd` / `OnRequestDecode` **逐一对应**：同一个 alpha（非法值兜底 0.2）、首个样本直接作为初值、样本数为 0 时上层不得把值当成 0 使用。\n\n实时读接口（并发安全，供 M7 与诊断接口使用）：`TokensInflight() int64`、`ActiveDecode() int64`、`InstantTPOTMS() (float64, bool)`。\n\n`LiveWorkSnapshot() LiveWorkCounters` 在**一次实例读锁**内读取 `Concurrency`、`TokensInflight`、`ActiveDecode`（均为 `int64`）。M7 在持有准入预留锁时调用它，取得同一时刻的实时计数；不复制观测窗口、不跨决策缓存、不修改任何计数。既有三个单项读接口保留。\n\n**为什么需要实时读接口而不是只用快照**：Token 预算的准入判断必须用当下这一刻的值。快照是 `Pick` 开始时取的，一批并发决策若都基于同一份过期快照，会一起通过预算检查然后一起涌进同一个实例。\n"
+        },
+        {
+          "physical_first_line": 284,
+          "physical_last_line": 327,
+          "normalized_excerpt_sha256": "96b92efc2ade6b02e218accb968a22b8852c488accc1da9c47af4cca4423ddaa",
+          "text": "### `Signals` 字段表（`InstanceView.Signals`）\n\n这是调度打分的数据源，**单位与有效位必须严格对应**。\n\n| 字段 | 单位 / 值域 | 说明 |\n| --- | --- | --- |\n| `GPUUsage` + `GPUValid` | 0~1 + 布尔 | 显存/计算占用率 |\n| `Concurrency` | 个 | **网关侧统计的在途数，权威值，始终有效**（无 `Valid` 字段） |\n| `BackendRunning` + `BackendRunningVal` | 个 | 后端自报在处理数，用于与网关计数**交叉校验** |\n| `QueueDepth` + `QueueDepthVal` | 个 | 后端自报排队数 |\n| `BackendPromptTokensPS` + `...Val` | tokens/s | prefill 吞吐。用途是**校准**而不是展示 |\n| `BackendDecodeTokensPS` + `...Val` | tokens/s | decode 吞吐 |\n| `BackendPrefixCachedTokens` + `...Val` | 累计 token 数 | 前缀缓存命中的真实值（计数器语义） |\n| `BackendPrefixCacheQueries` + `...Val` | 累计 token 数 | 与命中计数**同引擎、同标签序列**的前缀查询值；缺任一方时不产生真实命中率 |\n| `BackendPrefixCacheHitRate` + `...Val` | 0~1 | 两次有效采集间的 `Δhits / Δqueries`；首次、`Δqueries == 0` 或任一计数器重置时无效，下一轮重新建立基线 |\n| `BackendPrefixCachedAt` | 时刻 | 最近一次读到前缀计数器的时刻 |\n| `MetricsConfidence` | 0~1 | 负载信号可信度 |\n| `MetricsStaleReason` | 字符串 | 最近一次采集失败原因 |\n| `EWMATTFTMS` | **毫秒** | 平均首 Token 延迟。⚠️ M11 传给 M2 前要 `/1000` |\n| `EWMAErrorRate` | 0~1 | 错误率 |\n| `EWMASamples` | 个 | **为 0 时上层必须用集群中位数，不能用 0 当延迟** |\n| `DecodeQueueDepth` + `DecodeQueueDepthVal` | 个 | 等待被调度进 decode 的请求数（后端采集） |\n| `DecodingTokens` + `DecodingTokensVal` | 个 | 当前正在生成的 Token 总数（后端采集）。三种后端实测都不暴露，通常为无效 |\n| `KVCacheUsage` + `KVCacheUsageVal` | 0~1 | KV Cache 使用率（后端采集） |\n| `BackendTPOTMS` + `BackendTPOTMSVal` | **毫秒** | **后端自报**的每输出 Token 耗时，由两次有效采集的区间增量得到 |\n| `EWMATPOTMS` | **毫秒/backend output token** | 请求完成后由 M11 使用有效的 `response.timings.predicted_per_token_ms` 更新；缺少明确后端计时不更新。⚠️ M11 传给 M2 前要 `/1000`。它不等同于首可见内容到流末的兼容交付窗口值 |\n| `EWMATPOTSamples` | 个 | **为 0 时上层不得把 `EWMATPOTMS` 当成 0 用**——那等于「每 Token 零耗时」= 无限快 |\n| `LastDecodeSampleAt` | 时刻 | 最近一次收到 **decode 阶段样本**的时刻。与 `LastSampleAt` 分开，理由见上文 |\n| `LongRequestRatio` | 0~1 | 长输出请求占比（EWMA）。阈值来自 `longOutputTokens` |\n| `LongRequestSamples` | 个 | 为 0 时占比无效 |\n| `LastSampleAt` | 时刻 | 用于识别「信号饥饿」：长时间没收到请求的实例，EWMA 停留在很久前的观测上 |\n| `UpdatedAt` | 时刻 | 配合 `WithElapsed()` 判断数据是否过期 |\n\n**剩余 Token 工作量与 prefill（本次新增，全部来自网关请求路径）**：\n\n| 字段 | 单位 / 值域 | 说明 |\n| --- | --- | --- |\n| `TokensInflight` | 个 | 所有活跃请求的**预计剩余 Token 总量**。与 `Concurrency` 一样是网关侧**权威值、始终有效**：0 表示此刻确实没有在途工作量，而不是\"不知道\"。随流式进度下降，请求结束或断开时立即扣除 |\n| `ActiveDecode` | 个 | 当前处于 decode 阶段（已收到首 Token）的活跃请求数。与 `TokensInflight` 一起构成 decode 压力的两个维度：并发流数与总工作量 |\n| `InstantTPOTMS` | **毫秒/输出块** | **流式进行中**观测到的瞬时 TPOT（EWMA）。与 `EWMATPOTMS` 的分工：前者在请求进行中更新、反应快；后者在请求结束后更新、口径稳定。两者都保留——只看瞬时值会被抖动带偏，只看结束值则对长请求反应太慢 |\n| `InstantTPOTSamples` | 个 | 为 0 时上层不得把 `InstantTPOTMS` 当成 0 用（那等于\"每块零耗时\"= 无限快） |\n| `InstantTPOTAt` | 时刻 | 瞬时 TPOT 的新鲜度时间戳，与 `LastSampleAt` / `LastDecodeSampleAt` 分开 |\n| `RecentTPOTMS` | `[]float64` | 最近若干次进度窗口的原始 TPOT。窗口长度来自配置。存在的理由是\"连续多个窗口 TPOT 恶化\"这条判据：单次抖动很常见，连续多次才是在持续变慢。**`Snapshot()` 会对它做深拷贝**，否则快照与实例共享底层数组 |\n| `EWMAPrefillMSPerToken` | **毫秒/输入 Token** | prefill 阶段的每输入 Token 耗时 EWMA，来自 `TTFT / prompt_tokens`。用途是把\"输入有多长\"换算成时间。⚠️ 输入 token 用的是 M6 的**保守偏大**估算，因此该值偏小，方向上让长输入请求的预计完成时间偏乐观 |\n"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/interfaces/collector.md",
+      "bytes": 19792,
+      "sha256": "804a5d1569539f0cbbfb61889168a62fed5c840f80a2f45d03a9dd377c4b343a",
+      "excerpts": [
+        {
+          "physical_first_line": 99,
+          "physical_last_line": 120,
+          "normalized_excerpt_sha256": "1ca873bfd291a409ce21c8d7110b1a67e0151657d7bd4346c1f383631674909f",
+          "text": "### decode 负载信号的采集与缺失语义\n\nM5 在既有 7 个核心字段之外，另外采集 5 个 decode 负载字段，供 M7 的 TPOT 感知路由打分使用：\n\n| 字段 | 单位 | vLLM 来源 | llama.cpp 来源（b11050 实测） | Mock |\n| --- | --- | --- | --- | --- |\n| `DecodeQueue` | 个 | `vllm:num_requests_waiting` | `llamacpp:requests_deferred` | ✅ 同 vLLM（**真实排队数，非恒 0**） |\n| `DecodingTokens` | 个 | **无**（无此 gauge） | **无** | ✅ `vllm:num_decoding_tokens`（见下方说明） |\n| `KVCacheUsage` | 0~1 | `vllm:kv_cache_usage_perc` / `vllm:gpu_cache_usage_perc` | **无** | ✅ 同 vLLM（Mock 两者都暴露） |\n| `TPOTSecondsSum` + `TPOTSampleCount` | 秒 / 个（累计） | `vllm:time_per_output_token_seconds_sum` / `_count` | `llamacpp:tokens_predicted_seconds_total` / `tokens_predicted_total` | **无** |\n\n关于上表的四条硬约束：\n\n1. **缺失时必须保持未知，绝不清零。** 未采到的 decode 字段一律用 `registry.None[T]()`，语义与既有 7 个字段完全相同。清零的具体后果是：一个忙碌实例的 decode 队列被写成 0，调度器会认为它是「decode 最空闲的节点」并立刻灌入全部流量。\n2. **成对读取。** TPOT 的两个累计量必须**同时**采到才写入，单份数据换算不出「每输出 Token 耗时」。区间增量由 M4 计算，M5 不自己存跨轮状态（adapter 是无状态的）。\n3. **`DecodeQueue` 与 `QueueDepth` 在常见引擎上同源。** vLLM 的 `num_requests_waiting`、llama.cpp 的 `requests_deferred` 同时被写进 `Waiting`（→ `QueueDepth`）与 `DecodeQueue`。这是事实而非缺陷，但意味着**两者同时给非 0 权重等于把同一个物理量计入两次**；M0 的样例配置把队列权重拆成 `queue` 与 `decode_queue` 两项，就是为此留出的调节手段。\n4. **`DecodingTokens` 在真机后端上不存在。** 实测确认：vLLM 只有 `gpu_cache_usage_perc` 这个比例（没有绝对 Token 量），llama.cpp b11050 没有 KV token 计数。因此该字段在真机后端上恒为无效位，M7 按「不确定」处理。管道与语义先就位，一旦引擎补上该指标，只需在 adapter 里加一行解析。\n   **Mock 例外（本地可验证性）**：`services/mock-backend` 额外暴露 `vllm:num_decoding_tokens`（在途请求尚未产出的输出 Token 总数），vLLM adapter 会解析它。这不是官方 vLLM 的既有指标名——它的唯一目的是让 M5 → M4 → M7 的 decode_tokens 管道**在本地能被端到端验证**；真机上该字段仍然是无效位，不会被 0 冒充。\n\n**为什么 decode 字段不计入「指标有效率」。** 把「引擎不暴露 decode 信号」计进总有效率，会让「真实后端指标有效率 > 99%」这条验收口径整体失真，把一个**引擎能力问题**伪装成**采集器缺陷**。因此 decode 字段的有效率由 `DecodeFieldStats()` 单独统计，需要时在报告里单列——与「llama.cpp 没有 GPU 指标」的处理方式一致。\n\n**采集失败时的语义**（`MarkMetricsStale` 路径）：由后端采集的 decode 字段转无效位、值保留、置信度减半。**由网关请求路径观测的 EWMA TPOT 与长请求占比不受影响**——它们是两条互不相干的链路，exporter 挂掉不应该顺带废掉 TPOT 感知路由。这两项由 M11 与 M4 负责，见 `api.md` 与 `registry.md`。\n"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/interfaces/mock-backend.md",
+      "bytes": 24827,
+      "sha256": "4bb256e1a1f67b0d134b90a9cd9b4bd88672ac2504ed8105317680d4fdfdb8d0",
+      "excerpts": [
+        {
+          "physical_first_line": 30,
+          "physical_last_line": 58,
+          "normalized_excerpt_sha256": "b36cecd202d8fffdca0952d94820cab852609896f1a9da6c8297cfb11dac3e1d",
+          "text": "### 指标口径：Mock 延迟的分位数与单位边界（2026-10-30 登记）\n\n**Mock 请求延迟可以统计 P99。** 分位数是 Mock 仿真协议下的**有效观测量**，不是\n「Mock 测不出分位数」。口径固定如下：\n\n| 量 | 口径 | 单位 |\n| --- | --- | --- |\n| TTFT | 客户端收到**首个非空正文**的时刻（首字节另报，不与 TTFT 混用） | 毫秒 |\n| TPOT | 同一请求内首末正文窗口 ÷（输出单位数 − 1）；分母与 `usage.completion_tokens` 一致 | **毫秒 / Mock 输出工作单位** |\n| Mock decode 墙钟 | Mock 自身 decode 循环的实测墙钟 | 毫秒 / Mock 输出工作单位 |\n| 分位数算法 | 仓库统一的**最近秩**（nearest-rank） | — |\n\n**结论边界**：分位数结论**只适用于该仿真协议**（后端参数、轨迹、负载档位、请求\n组成、缓存初始状态）。其中任一项改变，结论须重新测量，不得沿用旧数字，也不得\n覆盖其他协议下的历史基线。\n\n**单位必须区分的三件事**：\n\n1. **Mock 输出工作单位**（`mock_output_work_unit`）：Mock 自己的生成步计数，是\n   Mock TPOT 的分母。它**不是** tokenizer token。\n2. **SSE 内容事件**：一次可见正文推送，可能聚合多个工作单位（Mock 的首个正文前\n   会先走若干步）。事件数与工作单位数**不是**同一个量。\n3. **真实模型 token**：真实推理引擎的计数口径（llama.cpp 用 `predicted_n`，官方\n   decode step 定义为 N−1）。**不得**与前两者互换或合并比较。\n\n因此：**Mock 的 TPOT 只能表述为「毫秒 / Mock 输出工作单位」上的 TPOT**，不能称为\n「真实模型 token 性能」；同时**不得**把「Mock 耗时不能统计 P99」当作免责理由——\n能统计，只是单位与协议受限。**缓存回放（HIT / MERGED）不计入生成 TPOT**，\n缓存交付更快**不等于** decode 加速，两件事必须分开陈述。\n"
+        },
+        {
+          "physical_first_line": 64,
+          "physical_last_line": 98,
+          "normalized_excerpt_sha256": "c5dcf3d11bc060527639a318716b326fcd8140c6996d06c6741496434ffd52e2",
+          "text": "### 命令行参数\n\n| 参数 | 默认值 | 语义 |\n| --- | --- | --- |\n| `-addr` | `127.0.0.1:9001` | 监听地址 |\n| `-node-id` | `mock-1` | 节点标识，写入日志与指标标签 |\n| `-model-name` | `mock` | **写入 `vllm:*` 指标 `model_name` 标签的模型名**。默认值与历史标签值一致；需与配置里的 `backend_model` 对齐才能被 M5 的默认过滤口径采到（见下文「标签对齐」） |\n| `-base-latency-ms` | 120 | prefill 基础系数，不等于最终 TTFT。当前规则为 `base + floor(estimated_prompt_tokens/100) * base/4`，再应用前缀命中系数；实际 TTFT 还包含 queue、首个正文事件的 decode 步和传输等待。长输入实验必须测量首个可见正文的 TTFT。 |\n| `-tpot-ms` | 8 | 每个输出 Token 的耗时 |\n| `-tpot-duration` | `0s` | 可选精确等待时间（如 `3.1ms`）；正值覆盖 `-tpot-ms`，0 保留原设置，负值启动失败。实际墙钟 TPOT 仍须测量，不能直接把配置值当成绩。`/admin/status` 与 `/admin/config` 的新增 `tpot_duration_ns` 返回当前精确配置；原 `tpot_ms` 保留整数毫秒语义。在线修改 `tpotMs` 仍按原整数规则覆盖当前值。 |\n| `-tokens-min` / `-tokens-max` | 20 / 80 | 每次生成的 Token 数范围 |\n| `-error-rate` | 0 | 返回错误状态码的概率（0~1） |\n| `-error-status` | 500 | `error-rate` 命中时返回的状态码。**503 用于验证跨节点重试，500 用于验证熔断与错误率** |\n| `-overload-rate` | 0 | 返回 429 的概率（0~1） |\n| `-queue-threshold` | **16** | 并发超过该值后开始出现排队延迟 |\n| `-queue-slope-ms` | 40 | 每超出一个并发增加的排队延迟 |\n| `-max-queue-delay-ms` | 1500 | 排队延迟上限。真实引擎不会无界排队 |\n| `-max-inflight` | **200** | 并发硬上限，超过返回 503（模拟 KV 缓存耗尽后的拒绝） |\n| `-tpot-batch-threshold` | 6 | 在途超过该值后 TPOT 随批大小上升（0 关闭该效应） |\n| `-tpot-batch-slope` | 0.08 | 每超出一个在途，TPOT 相对增加的比例 |\n| `-tpot-max-multiple` | 4.0 | TPOT 最大放大倍数 |\n| `-tpot-batch-profile` | `legacy` | 选用具名敏感性曲线；支持 `none`、`weak`、`legacy`、`alternative-knee` |\n| `-prefix-cache-capacity` | 64 | 单实例可记住的前缀数量（**0 关闭前缀缓存，用于消融**） |\n| `-prefix-cache-hit-factor` | 0.25 | 命中前缀缓存后 prefill 延迟的保留比例 |\n| `-kv-pool-tokens` | 65536 | KV 池容量（token），`vllm:kv_cache_usage_perc` 的分母。**只影响指标读数，不影响延迟** |\n| `-kv-tokens-per-req` | 512 | 每个在途请求占用的上下文 token 估算值，`vllm:kv_cache_usage_perc` 的分子。**只影响指标读数，不影响延迟** |\n| `-down` | false | 启动时即处于下线状态（用于故障演练） |\n| `-diagnostic-timings` | false | 请求完整生成后，在最终响应事件增加 Mock 专用实测字段 `mock_diagnostic`；字段单位固定为 `mock_output_work_unit`，默认不改变响应契约 |\n| `-stage-timing-header` | false | 可选响应头 `X-Mock-Stage-Timing` 回传 queue/prefill 实测墙钟毫秒；不写入 body，不改变延迟与资源参数 |\n\n**Mock 输出长度语义**：`completion_tokens` 是 Mock 声明的模拟输出 Token 单位数，不是真实 tokenizer 计数。流式响应对每个模拟输出 Token 执行一次模拟 decode step；每个 SSE content event 可以汇总多个 decode step，事件数不代表 token 数。usage 中的 `completion_tokens` 等于本次模拟输出 Token 数。非流式响应同样以该数量生成模拟输出单位并报告 usage。\n\n**诊断请求阶段记录**：每个已解析且通过基础请求校验的推理请求会向标准输出写一个 `mock_request_stages` JSON 记录，使用上游传入的 `X-Request-Id` 关联网关日志和 loadgen CSV。字段记录 Mock 收到请求后的排队规则值、实际排队墙钟时间、prefill 规则值与墙钟时间、首个可见内容写出、decode 起止与墙钟时间、decode sleep 累计、完成状态、实际执行的 `mock_output_work_unit` 数，以及当时生效的 queue/batching profile 参数。所有 elapsed 值以 Mock 接收时刻为同一进程内单调计时起点；不得与网关或客户端绝对时钟相减。日志不含请求正文。它是诊断日志，不改变 HTTP 响应或延迟模型。错误、取消和不完整响应以不同 `status` 留痕；只有已执行的模拟 decode step 计入 `output_work_units`。\n\n启用 `-diagnostic-timings` 时，完整响应额外包含 `mock_diagnostic: {contract:\"mock_decode_v1\", generation_complete:true, decode_wall_ms, output_work_units, output_work_unit:\"mock_output_work_unit\"}`。`decode_wall_ms` 是本次请求完成后的实际墙钟测量（Mock decode 循环起至生成阶段完成），不是 `-tpot-ms` 配置值；它只在完整生成成功时出现。该独立字段绝不借用 llama.cpp 的 `timings` / `predicted_*` 字段名。Mock 循环对 N 个工作单位执行 N 个生成步骤，测量窗口包含首个步骤，因此 Mock TPOT 使用 `decode_wall_ms/N`；llama.cpp 的输出 Token 与 decode step 定义不同，仍按官方 N−1 分母处理。输出单位数来自已完成的模拟生成工作单位，必须与 Mock usage 中的 `completion_tokens` 一致。诊断字段不进入默认 Mock HTTP 响应，也不改变排队、prefill、batching、SSE 聚合或输出规律。\n"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/interfaces/api.md",
+      "bytes": 186167,
+      "sha256": "d4e586a4a50d1c0c779bd1126d166bc4bdb9e31b696fa3c634ab26e25951054a",
+      "excerpts": [
+        {
+          "physical_first_line": 232,
+          "physical_last_line": 256,
+          "normalized_excerpt_sha256": "7e5a26187ee1649e51eda3757184290893c36b9180ee1d5ec56db3365a962bda",
+          "text": "`routing.log_decisions: false` 不构造完整 `route_decision_evidence` 候选明细；未配置或 true 保留。选中节点的 identity、输出档位与完成校准所需预测标量始终保留，调度、指标及完成观测照常执行。\n\n业务请求访问日志保留同一个 `request_id`，并可附带 `gateway_decision_started_elapsed_ms`、`gateway_decision_completed_elapsed_ms`、`gateway_dispatch_started_elapsed_ms` 与 `gateway_dispatch_attempts_elapsed_ms`。服务曲线候选诊断还可记录每个候选的 `predicted_queue_wait_ms`、`predicted_prefill_ms`、`ttft_budget_ms`、`tpot_budget_ms`、`ttft_slack_ms`、`tpot_slack_ms`、`max_slack_ratio`、`violation_reason`、`service_curve_base_tpot_ms`、`service_curve_amplification`；queue 曲线字段 `queue_prediction_source`、`queue_model_confidence`、`queue_model_samples`、`queue_model_knee_pressure`、`queue_model_slope_ms_per_pressure`、`queue_model_valid` 与可选 `shadow_predicted_queue_wait_ms` 只读复制自 M7。同一响应阶段样本只进入后续决策的窗口，不回写当前请求。`observed_shadow` 的 `predicted_queue_wait_ms` 仍是控制选路的 legacy 预测，`shadow_predicted_queue_wait_ms` 只供对照。其他候选预测值也只读复制自 M7，预测 TPOT = 基准 TPOT × amplification。候选也可包含 `decode_load_comparison`：同一观测快照中的 `backlog_source`、有效模式下的 `backlog_output_units` / `tokens_per_stream`，历史与修正口径各自的 backlog、tokens-per-stream、load、amplification 与 `*_tpot_ms`，以及当前 prompt、预计输出、安全余量、knee 与 slope。默认/`legacy` 的选点仍使用冻结历史占比；`shadow` 只读计算两套值；仅 `output_only` 选择修正口径。它们均为网关本地从请求接收起算的单调 elapsed 毫秒或无单位比率；既有 `first_visible_content_ttft_ms` 也属于网关本地计时。字段只用于访问日志诊断，不加入业务 HTTP 响应。后端阶段由 M13 使用同一 request ID 写入 Mock 日志，客户端阶段由 loadgen 自己计时；报告须分别呈现三套计时，不能跨进程直接相减。\n\n### 请求级 TTFT/TPOT 分段归因（2026-10-29）\n\n`metrics.latency_phases.enabled` 打开后，网关为每条请求记录一条**分段时间线**，并在访问日志里给出 `phase_segments`（各段毫秒数），`GET /debug/latency-phases` 给出聚合视图。缺省关闭：关闭时不分配样本缓冲，请求路径上不产生额外计时，行为逐位不变。\n\n**口径（全部在网关进程内用单调时钟测量，禁止跨进程相减）**：\n\nTTFT 的**可加**构成（自请求进入 handler 起算）：`gateway_auth`（鉴权+限流）、`gateway_parse`（读体+解析+校验）、`cache_exact`（L1/L2 精确查询）、`cache_semantic`（L3 语义查询）、`queue_wait`（网关排队）、`dispatch`（选点完成→发出上游，**已扣除重试段**）、`retry`（失败尝试耗时）、`upstream_headers`（发出上游→收到上游响应头）、`first_token`（上游响应头→首个可见内容）。\n\n`upstream_headers` 的**内部**构成（子段，不与顶层相加）：`conn_wait`（连接池等待）、`backend_queue` 与 `prefill`（上游自报，仅回传阶段计时的上游可得）、`upstream_other`（余量）。\n\nTPOT 侧是**解码窗口**（首可见内容→末可见内容）的内部量，不做可加分解：`batch_wait`（间隙显著大于自身中位间隔的部分，判据是\"等 batch 轮转\"）、`prefill_interference`（解码窗口与同实例其它请求 TTFT 窗口的重叠，判据是\"被 prefill 插队\"）。两者是**代理量**，只能横向比较，不是上游内部耗时。\n\n**未观测到的段一律缺席，不以 0 充数**。真实上游不回传阶段计时时 `prefill`/`backend_queue` 就是未观测；填 0 会让\"prefill 占多少\"永远得到\"占 0%\"这个假答案。聚合视图给出 `coverage_ratio`（已计入部分占实测值的比例），覆盖不足时占比不可单独定论。\n\n拖尾倍率是**每 token 值**与该实例 TPOT 基线之比（分子分母同量纲）；拿解码窗口除以每 token 基线会把输出长度混进\"慢\"的判断，因此不采用。\n\n### 服务曲线 TPOT 训练契约\n\n训练契约标识为 `completed_generation_v2`。只有完整结束的流式请求（读到上游 `[DONE]`）可以训练；缓存回放/合并、取消、不完整流和非流式响应均不可用，不写入服务曲线窗口。训练输出计量保留来源与单位：真实后端 llama.cpp 使用 `response.timings.predicted_n`（输出 Token 数）与 `predicted_per_token_ms`（实测毫秒/解码 step），按官方 N−1 decode step 定义；只有 `timings` 缺失时仍不可训练，除非该适配器另有明确计时契约。Mock 可选的 `response.mock_diagnostic` 是独立格式，必须满足 `contract=mock_decode_v1`、`generation_complete=true`、`output_work_unit=mock_output_work_unit`，且其实际工作单位数须与 `usage.completion_tokens` 一致；Mock 实测窗口含首个模拟工作步骤，按 N 个 Mock 工作单位折算。该样本单位为 `mock_output_work_unit`，不得称为模型 Token 或跨 Mock/真实后端合并比较。\n\nllama.cpp 官方源码把 `predicted_ms` 映射到 `t_gen_ms`：起点是 prompt 处理结束、终点是生成结束，单位毫秒；注释明确首个输出 Token 来自 prompt 最后一次 logits，不计作 decode step，因此 `predicted_n=N` 的 `predicted_per_token_ms` 使用 `N−1` 个解码 step。字段序列化来自同一 `server_slot_stats::to_json()`，流式会在终止结果事件出现、非流式会在完整 JSON 响应出现；物理计量定义相同。网关此版本只从完整 SSE 完成路径训练，非流式仍不可用。参考：[llama.cpp 官方 timing 定义](https://raw.githubusercontent.com/ggml-org/llama.cpp/master/tools/server/server-common.h)、[官方响应字段序列化](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/server-common.cpp) 与 [官方 `timings_per_token` 选项说明](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)。网关只对这组字段做一致性校验，不从字段名推断未知后端。`usage` 缺失时，llama.cpp `predicted_n` 可作为输出计数；两者都缺失、计数不符或字段无效均不可用。格式识别按 SSE 完整事件聚合，支持多行 data、LF/CRLF 与任意传输分块。契约变更时旧窗口须随进程重启清空；服务曲线窗口不持久化。\n"
+        },
+        {
+          "physical_first_line": 400,
+          "physical_last_line": 412,
+          "normalized_excerpt_sha256": "71613717816aee0652f9fb900d27bfdf6d878ba8975dc1971048d826f61a0543",
+          "text": "**日志字段**（全部为**新增**字段，未改动既有字段名或含义）：\n\n| 字段 | 含义 |\n| --- | --- |\n| `queue_wait_ms` | 本次在网关队列里的总等待时长（毫秒） |\n| `queue_class` | 本次的输出档位名（`short`/`medium`/`long`/`xlong`） |\n| `queue_lane` | 队列档位（`short`/`long`） |\n| `queue_reentries` | 入队后是否发生过重新派发（**恒为 0 或 1**；第 6 步起语义由\"重新入队次数\"改为\"是否重新派发\"——因为新路径上入队只有一次，\"重新入队\"这件事在结构上不可能发生） |\n| `queue_reject` | 拒绝原因：`queue_full` / `wait_timeout` / `closed` / `client_canceled`（**取值集合不变**） |\n| `queue_pick_calls` | 本次请求一共调了几次 `Pick`（第 6 步新增）：恒为 `1 + queue_redispatch_attempts` |\n| `queue_redispatch_attempts` | 队列内执行的\"原子复检 + 选点\"次数（第 6 步新增），不超过 `routing.queue.max_redispatch_attempts` |\n| `queue_capacity_reason` | 503 的**明确容量原因**（第 6 步新增，M7 的 `FilterReason`，如 `已达并发上限` / `实例准入容量预算已满`） |\n| `queue_capacity_admission_reason` | 同一原因的稳定枚举形态（第 6 步新增）：`admission_request_budget` / `admission_token_budget` / `admission_decode_slots` / `admission_token_rate` |\n"
+        },
+        {
+          "physical_first_line": 870,
+          "physical_last_line": 883,
+          "normalized_excerpt_sha256": "cd78b83c09e7adc55e272f87605639ca94cc6bfae8d9874b034fedf1e298bf23",
+          "text": "\n在 M11 的**流式收尾阶段构造一次、不可变**（`internal/api/decode_observation.go` 的 `newDecodeObservation`），**同一个对象**写入兼容观测面：\n\n| # | 投影面 | 落点 |\n| --- | --- | --- |\n| ① | 访问日志 | `decode_observation`（结构化同一对象）+ 扁平字段 `decode_ms` / `tpot_pure_ms` |\n| ② | Prometheus | `ObserveDecodeObservation`（`decode_seconds` + `decode_tpot_seconds`）与 `RecordDecodeObservation`（`decode_observation_total{reason}`） |\n| ③ | Registry（→ 调度器 EWMA） | `inst.OnRequestDecodeUnit(alpha, …)`。TPOT EWMA 使用独立 `backend_timing_v1` 样本；无有效 backend timing 时跳过 TPOT 更新，长度/块计数仍照常处理 |\n| ④ | `?explain=` 近期信号 | 候选行的 `decode_observation` / `decode_observation_age_ms` |\n| ⑤ | 基于 M4 EWMA 的其他调度信号 | 与 ③ 同一路；该链路不作为 M7 服务曲线 TPOT 样本 |\n\n服务曲线 TPOT 是独立训练契约 `backend_timing_v1`：M11 只把有效的后端 timings 样本传给 `Scheduler.ObserveDecode`，也用同一来源更新 M4 的 TPOT EWMA（它是 M7 服务曲线冷启动回退来源）。因此 M7 服务曲线与 EWMA 都不再消费上表的 `DecodeObservation` 交付窗口值。\n\n流式 MISS/BYPASS 的服务曲线观测还携带有界 `DecodeLoadExposure`：可见内容到达时读取网关实时在途/Decode 计数，并在后续可见内容间按毫秒分段；等待与 Prefill 单独使用不超过 5 秒的新鲜 backend metrics，否则保留为无效。记录不含正文。命中与合并回放不采样。\n"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/interfaces/tests.md",
+      "bytes": 120276,
+      "sha256": "9eb1aa05a191e0aa6691d8910c43aeec8babc79187bc525f3e035b532dd5240b",
+      "excerpts": [
+        {
+          "physical_first_line": 238,
+          "physical_last_line": 244,
+          "normalized_excerpt_sha256": "ef8387b985a0a60e3812ac24c4e8fe5aeb76751dd07f72302e47830b130e6bb7",
+          "text": "| **A** `direct_rr` | 赛题 Baseline 口径的**直连后端** | loadgen `-direct-targets` 静态轮询直接访问**同样四个 Mock**，中间没有任何代理进程（协议清单记为 `direct_static_round_robin`） |\n| **C** `gateway_delivery` | 当前版本网关 | 交付配置模板 ＋ 已登记标定 → 同一组四个 Mock |\n\n**公平性条件**：两臂**同实例数、同后端参数、同资源限制**（四个 Mock，`-max-inflight 512`，GOMAXPROCS=1），\n同一份冻结轨迹与同一份预热轨迹，每轮**新起** Mock 集合与网关进程，臂顺序逐轮轮换。\n多节点基线的分发方式明确为 **loadgen 静态轮询（按全局 trace 序号）**，不是「挑一个节点直连」。\n\n"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/experiments/baseline-ledger-corrected-20261029.md",
+      "bytes": 4153,
+      "sha256": "59f389de7e4d157412d658507f981e7b16922f33399cfa57c0144c16b8ee04df",
+      "excerpts": [
+        {
+          "physical_first_line": 3,
+          "physical_last_line": 43,
+          "normalized_excerpt_sha256": "fdaf8cc09af40382c9b22ab9e4dd9162a831427c3def826ceff2598ca0346b87",
+          "text": "日期：2026-10-29。作者角色：实验复核。状态：内部复核，不是性能达标声明。\n\n来源：`baseline-ledger-20261029-180506` 的三轮原始 CSV、网关访问日志与 Mock 阶段日志。修正产物独立保存于证据目录 `baseline-ledger-corrected-20261029`，原始报告和原始数据保留。\n\n## 撤回与保留\n\n撤回“网关可归因段 5.53% 就是优化上限”和“TPOT 网关残差严格为零”。旧算法以最慢 1% 的阶段均值除以客户端 P99，不能解释为 P99 的可加分解；客户端全体 P99 减客户端尾部子集中 Mock 的 P99，也不能用于因果归因。\n\n直接转发开销与间接负载杠杆必须分别检验。后者包括路由、准入、缓存和资源隔离对后端等待及 decode 负载的影响。耗时发生在后端，不代表网关无法影响。\n\n当前可保留的结论：固定全冷条件受 prefill 下界约束，不能验证 50% TTFT；30% TPOT 尚缺有效验证依据，网关优化空间未被证伪。\n\n## 可复算的 TTFT 下界\n\n条件固定为原轨迹、全 miss、前缀复用关闭、后端参数不变。假设所有请求都进入最快节点，其他延迟全部归零。每请求下界使用 Mock 固定公式：\n\n`438 + floor(prompt_tokens / 100) × 438 / 4` ms。\n\n先对每请求计算下界，再取 nearest-rank P99；不对阶段分位数求和。每请求真实 TTFT 不小于其下界，因此同一请求集合的 P99 也不小于下界 P99。\n\n| 轮 | 请求数 | 客户端 TTFT P99 ms | 最快节点 prefill P99 下界 ms | 乐观下降上限 |\n| --- | ---: | ---: | ---: | ---: |\n| 1 | 11953 | 4763.8496 | 3613.5 | 24.1475% |\n| 2 | 11948 | 4768.6187 | 3613.5 | 24.2233% |\n| 3 | 11889 | 4765.8361 | 3613.5 | 24.1791% |\n\n上限为 `1 − 下界P99 / 实测P99`。新增有效缓存、前缀复用、更快后端或改变输入后，该上限须重算。\n\n## 节点分布与 TPOT 窗口\n\n三轮均表现为两个快节点各约 498 在途、接近 512 的准入上限，两个慢节点各不足 1。集群在途除以配置上限仅是槽占比，不能称为 GPU 利用率或排队论服务利用率。修正分析按真实采样时间裁剪稳态，并同时展示逐节点数据；缺少完整四节点采样时不虚构集群占比。\n\n客户端 TPOT 与 Mock TPOT 保留各自完整有效样本，分别展示。新诊断在同一请求内比较两个首末正文窗口，然后计算差值分布，保留负值与缺测。\n\n| 轮 | 配对覆盖率 | 正文窗口差值 P99 ms |\n| --- | ---: | ---: |\n| 1 | 100% | 108.2605 |\n| 2 | 100% | 109.2101 |\n| 3 | 100% | 266.6105 |\n\n客户端窗口为首末正文接收；Mock 窗口为首正文写出前至末次正文写出后的 decode 循环结束。边界存在序列化、写出、网络及背压影响，不是精确同事件计时，也不是纯网关开销。禁止把这些窗口差值称为已确认的因果残差或换算成可承诺提升点数。\n"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/experiments/tail-fixes-20261029.md",
+      "bytes": 9668,
+      "sha256": "472da179e6656a8200a46687e4d1150c7e3c91720ab02478117ce57db5c29990",
+      "excerpts": [
+        {
+          "physical_first_line": 51,
+          "physical_last_line": 63,
+          "normalized_excerpt_sha256": "b330f720cb261d07dceacade760d2c10f6fcfa5a26b57b5c346b31c3c9a0e373",
+          "text": "## 结论与采用策略\n\n本轮实现和测量缺陷已修正，完成的12个正式一分钟组共60159条请求，失败0；NEW错误命中0、缓存答案来源不匹配0，成功请求交付TPOT覆盖完整，计量吞吐差值与客户端一致。\n\n输入隔离校正后的P99为4871.6742ms，相对同一二进制首字优先组4732.5790ms增加2.94%；它消除了第一阶段隔离组8037.07ms的明显慢尾，但本轮仍没有证明其具有稳定的P99增量收益。**继续默认关闭，不能因为已实现而全量启用。** 其慢节点承接约8%的回源，主要体现按输入区分后的补充容量使用，不是固定比例。\n\n20ms预算相对L3原预算组，P99增加0.47%、平均TPOT增加0.04%，本轮没有净性能收益；保留开关与取消保障，不把20ms认定为最优值。\n\n预热组L3命中从89增加至218；命中占全部请求比例由约1.75%升至4.18%，平均TPOT相对L3原预算组降低2.48%，P99增加0.53%。这验证了安全预热能转换部分可复用MISS，也说明转化不保证P99改善。\n\n组合组相对同一二进制L3原预算组，P99降低0.68%、平均TPOT降低2.25%；相对新路由L3关闭组，P99增加6.16%、平均TPOT降低3.78%。**本轮没有证明达到30%/20%的正式性能门槛。** 小幅差异来自单轮顺序实验，不认定为稳定统计收益。\n\n50%语义重复没有变成50%命中。严格围栏、候选判定、忙碌跳过和预算仍然生效，不能靠放宽正确性规则或填零提升成绩。缓存快速回放的交付TPOT可为0，不代表模型现场生成耗时为0。\n"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/experiments/mock-attribution-20261029.md",
+      "bytes": 9413,
+      "sha256": "1e49e829847d6ba9df5b41f7c102cea0ec85beffc27acacd09a2ccf743b0dea3",
+      "excerpts": [
+        {
+          "physical_first_line": 77,
+          "physical_last_line": 86,
+          "normalized_excerpt_sha256": "65ce9a2b98ab44e0feb1982b6b720ea6a24c63ef9ba541c4b986c2bb3fb19bc0",
+          "text": "证据 `tail-attribution-pools-20261029` 与 `tail-pools-shared-control-20261029`。同一64/512输出预算轨迹，各5000请求；四组均为10000成功、0错误、0超时、0缓存命中。每池包含一个快节点和一个慢节点、保留64槽。\n\n| 组 | 溢出模式 | TTFT P99 ms | 客户端 TPOT P99 ms | Mock完整decode TPOT P99 ms/工作单位 |\n| --- | --- | ---: | ---: | ---: |\n| gateway_first | 关闭 | 4193.02 | 20.197 | 20.719 |\n| pools_256 | supplemental | 4193.59 | 20.069 | 20.630 |\n| pools_distribution | supplemental | 4173.10 | 19.230 | 19.513 |\n| pools_shared_256 | shared | 4200.99 | 20.302 | 21.153 |\n\n阈值256与分布中点288对64/512分类完全相同，第三组是等价重复。它们的数值差异不能当作阈值优化收益。shared默认溢出控制也未显示50/30收益，当前证据不支持仅为追求目标而打开分池。\n"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/experiments/gateway-runtime-reproduction-20261030.md",
+      "bytes": 12681,
+      "sha256": "73186b00a8eaa5abe6b76349fc6fda41c202a64e89ca95f8f17e3cc7ff4cb4b4",
+      "excerpts": [
+        {
+          "physical_first_line": 3,
+          "physical_last_line": 5,
+          "normalized_excerpt_sha256": "32ff19ca05103fb2528f0306e0fd5279d5b250b4e2589494325f028309797be7",
+          "text": "日期：2026-10-30（北京时间）。范围：仅 Mock；本轮只修改 M16 runner、证据审计与文档，未修改 Go、Mock、路由、连接池、并行度或系统网络设置。\n\n**结果：数量契约已修正；120 RPS / GOMAXPROCS=1 的三轮各 10000 请求全部成功，旧秒级异常未复现。根因未确认，没有实施性能修复，没有 50/30 验收结论。按预注册的三轮上限停止。**\n"
+        },
+        {
+          "physical_first_line": 76,
+          "physical_last_line": 86,
+          "normalized_excerpt_sha256": "fc7eea3edf90da820e523de227942ba8202ade9b685d9fe0ef63395ef6e608c7",
+          "text": "TPOT 两个窗口分开报告，Mock 单位不是 tokenizer token。没有对照臂，因此表中差别不是优化收益。\n\n网关日志本轮没有进入 `queue_wait` 的测量字段，也无队列拒绝；该字段保持未进入，不伪造为测得零。节点在途/等待保留于全量时间序列，以下仅作采样峰值摘要（四节点顺序为 node-1..4）：\n\n| 轮 | 每节点在途峰值 | 每节点 waiting 峰值 |\n| ---: | --- | --- |\n| 1 | 512 / 512 / 512 / 512 | 29 / 48 / 30 / 43 |\n| 2 | 512 / 511 / 512 / 512 | 49 / 40 / 49 / 48 |\n| 3 | 512 / 508 / 512 / 512 | 48 / 41 / 48 / 48 |\n\n在途峰值不是平均服务利用率，各节点峰值也不一定发生于同一时刻；waiting 不等同网关排队。\n"
+        },
+        {
+          "physical_first_line": 110,
+          "physical_last_line": 118,
+          "normalized_excerpt_sha256": "defe8a5133110bbcd780709cf57f50b9b4d9b5c33ffa306bf6cb4ea64827af9b",
+          "text": "这些是连接级跨进程墙钟代理量，**不是内核驻留时间**；零差不代表零排队。Accept→ConnContext 仍只表示接收循环同步间隔，Accept→StateActive 包含读取等处理，均不能独立测出连接 goroutine 调度。\n\n## 6. 为什么停止，以及下一阶段只做什么\n\n预注册上限为三轮，三轮已全部执行且身份审计通过，没有复现原秒级异常。按协议停止，不追加其他 RPS、不做路由消融、不调连接池、不扩大 backlog，不将“当前没有出现”描述为“已经修复”。\n\n仍未排除：历史宿主 socket/IO 状态、输出背压、瞬时运行时停顿、系统调度及网络栈因素；Windows 内核队列深度和连接 goroutine 的独立调度等待也没有直接证据。\n\n**下一阶段的一项最小实验建议：仅对照输出接收方式（本轮管道精简 vs 原直接文件输出），保持修正后二进制、CPU、Mock、轨迹和其余观测相同。** 理由是这是本轮已知且明确登记的运行差异，会影响背压；不是认定日志导致旧异常。直接文件臂需提前安排测后就地精简和瞬时空间预算，不能创建备份。本轮没有执行该对照，也不建议先改生产性能实现。\n"
+        }
+      ]
+    }
+  ],
+  "routing_go_sources_sha256": {
+    "internal/routing/admission.go": "a83c32362b0620cbb3f2da59b1ae9a0cc3e3dc532cbd3e0c0b3bd7c8b139a313",
+    "internal/routing/admission_allocation_test.go": "27edf089e0a43d32ce6f03ad67eea919df35d15aa91967892a5a36c7285aaca5",
+    "internal/routing/affinity_override.go": "744582e7cd2aab74d180542cb9456bd7aeb0b9cc2b27ae263d02587abf5b1ebf",
+    "internal/routing/affinity_override_test.go": "496b9cd9f0df9b5e201cadbd34fc58ec12329729f6797586213ce288d4d0362b",
+    "internal/routing/affinity_test.go": "870d94e35e932b8f1575d1be6bdc143389a66075b1e169eda6752250906ce690",
+    "internal/routing/aging_reserved_test.go": "e338f54f50a833db88d8b7ec18d3015b454dd629b5c5c18fc47e45f5508ac283",
+    "internal/routing/amplification_guard_test.go": "f694fac80d73ec829a8b4fe40d768a625798d97f18635e818f551b15bc0d40b4",
+    "internal/routing/b14_ranking_queue_test.go": "294fa902f73c3c39d0a12a19608cbf5869ab9efe3cb5579874d800183b8d69a9",
+    "internal/routing/balance_test.go": "825a326ae4ddbaaaebfe23d2cbf67b7b515028c156c78474a16eba3460475282",
+    "internal/routing/capability.go": "a7b0ed165f833947ad8e50a0cbccf4d740493cd45a10994756e638faa5dbc900",
+    "internal/routing/capability_adapters.go": "f0f2c8d48be8cdc020a465506b5e112ff1eba3753d000b3663e4c77136dfff4f",
+    "internal/routing/capability_test.go": "b8c84175f48b60f86d613b28c159e5e720aa5f7d1c6a54c274ac9298ec0fea21",
+    "internal/routing/capability_timings.go": "3cef332582955a219f7f5c2900fca556b3c74804bf96cbeb0e65d3223e1b9a93",
+    "internal/routing/capacity.go": "f35fd71c84d5a32b7ba06d68d8d63bdfb5e8e50937c7b26c2cab16af53ff7c5a",
+    "internal/routing/capacity_admission_test.go": "8e7a40ee883af0307b4faf180cfd01f8fffa01c1f9e48b09dbd3a35d72ede4ae",
+    "internal/routing/control.go": "04643ada98e165d52dcfda2ddba3e611df64aef242f63ac309167bbfecf4b0a9",
+    "internal/routing/control_bounded_hold_test.go": "fe6726cab09762d66931c3bbd0033071ab32a0be130bc68c9548a34d153386ea",
+    "internal/routing/control_exit_test.go": "37eba45cc9176623fa34a789c806c12b14b2cc153d2192cf4d20e6a220488ebc",
+    "internal/routing/control_test.go": "2ac927ae332ab5d2c5482ef5bc299b5fdc557d258ad68341c6649305e98e73f1",
+    "internal/routing/decision_logging_test.go": "3e0bc50b1f9fce8c8c725037b51b5474270a25249cf2a94385337c6e721ad73b",
+    "internal/routing/decode_load_exposure.go": "7ee77cef3ab201b3b20ae2a9e50c1125f1f99efd533323567d61fc3d690715c6",
+    "internal/routing/decode_load_exposure_test.go": "78e03314fc42c99709b370032a1334731458484e36e60319204a8527a41d1ce8",
+    "internal/routing/decode_load_projection.go": "b541710de19c0d6a16fbfff772ec6e944d89cbef28ce7ec2770c7afc4fc158c3",
+    "internal/routing/decode_load_projection_test.go": "6afd7c3b10391a96b55299b65f697503d2165c7ce93345b65893fa20a457f3cc",
+    "internal/routing/decode_load_test.go": "5f49e3be88ca58e04e5c6347b3220eebcb7cbe0f2562c104d557841a74f78680",
+    "internal/routing/dispatchshare_test.go": "0341a89fe1ae85f6fa9864472816905ce80ebc8d09983ec26e53c430066d9ba8",
+    "internal/routing/eta.go": "7d002cf439ef01e3fdba7fab6e686dca737217e7b5a00da334f8603567c243b4",
+    "internal/routing/eta_overload_test.go": "76188ba76c549f6d421dc635f4597c9944c823f9a2b33f40b1e9cc8255fa6afd",
+    "internal/routing/fairshare.go": "42b1ee602434e7eea2a1043171e9083eb6e6e4540fda52a4418fb06fcf00dca2",
+    "internal/routing/fairshare_test.go": "8ee87e95e1e10809765258240db4f4cc12864b522eacd0f3c80f2f6bfe7f8d99",
+    "internal/routing/first_token.go": "735f5a46a69ecd38dbf8824f6b4b3f5f93de8722f1b6ca88631b7915114d3568",
+    "internal/routing/first_token_test.go": "d9a1724955cffa587595abe926bf97045ab0792bb2066f8d200ede6a090b6656",
+    "internal/routing/hotpath_5000_benchmark_test.go": "62344862ca3207cd6ff55fa789c66d7ebfce0e91605c2168cfd14a397bea67a2",
+    "internal/routing/hotpath_benchmark_test.go": "455a18c2005aad46929a306bf7378e197311474734597f8b5aedfe6cf868ec15",
+    "internal/routing/input_isolation.go": "0f3811cbde78473699e24a08dc038f47cd0d80ed9aee8f01b412417a20eb64c7",
+    "internal/routing/input_isolation_test.go": "5f033129e5c4d655f9b2bf0185c5877d1e01e32645dda72b517e01ded1c5bdd5",
+    "internal/routing/instant_tpot_unit_test.go": "f99b61bd0678d26a39d6133716b2dc485d8aadaa22179b1f43455527c03f30f6",
+    "internal/routing/json_top.go": "3a3f3b89dfa600db701da32f84f6f4c73b8836a044d85b869af7d78c8f2a98aa",
+    "internal/routing/knee.go": "46cf1a08d85f7a32ec6236e46c386ab87b07271ea399d1d10a706feb4c82e36c",
+    "internal/routing/knee_admission_test.go": "30d7d4b6992fda2ca1d51188690627ce65d5a23bcd4a9b3ab379589468d62498",
+    "internal/routing/lease_context_test.go": "8065fd0faaba0ae421bb8f509da1d31f5f077f19de30f00ed5c2e213188082b1",
+    "internal/routing/m7_fix_verification_test.go": "24be37899b91e0c00e82c155d0ac2c71cd62851f423f01d5d3b7ec0be5a63759",
+    "internal/routing/median_allocation_test.go": "3ac1084e2d7abbdbf837897946e1054ce54e1c083d0e5388bcb80f88528ba6fe",
+    "internal/routing/output_pool.go": "fabeea5f12cf122eba4ebf1adb2be2dcf6d1f0106fe97ed163da4903eb375212",
+    "internal/routing/output_pool_test.go": "9e0f8362124ee04e4550124053a62cff27ad829f7820a89c046720cb708f2606",
+    "internal/routing/overload_test.go": "f5f2ac17c774395d02608d4d3756ff118b51253de1c62458edcd669522dc2c18",
+    "internal/routing/pools.go": "2a2aaac20dee4b9b9f8750f98dae86acac9ecfc5e656176ffca716c7189ce2af",
+    "internal/routing/pools_scheduler_test.go": "cf6e00e8b3e52c4f1b6b53bc37627a24b43491deff87c43527a2193e0afb7268",
+    "internal/routing/pools_test.go": "31d2a84881e6a3f62b006feb15b9a930901b4e6e5171584597a8ca1af57b41f8",
+    "internal/routing/prediction_guard.go": "5fe7f3a29980309758684b804efdb325a8c60315badff68ca15cdb7b47f2d219",
+    "internal/routing/prediction_guard_test.go": "83e7b2cf7291273a9a935a9ef944e79a7271228fcff89d5198fd267e666e3623",
+    "internal/routing/prefix_benefit.go": "5f88c02ee306e4c1b1c1eb58b382f0d9cf333533f8272eadfd1d00c869e71e5f",
+    "internal/routing/prefix_benefit_test.go": "30f998fd45f46eb8e3937c476fec4e75fbc3bc024aba1194a97c22ee374ebc12",
+    "internal/routing/queue.go": "4f1305e37da76bf7731c97a15efed0c7755c8cdb38fe106e363acd4c2f35ceb3",
+    "internal/routing/queue_release_test.go": "ce3035b4bb1c0098f8de838c19fd7f390fae3ac3bd4608c40f824d992b79228e",
+    "internal/routing/queue_test.go": "9f7f923fd38659d39313c839bad2367aebe4f7912ee3174271b42dfc072989b5",
+    "internal/routing/reservation_snapshot_test.go": "c697f77884d95a49241235de8f235df79a0ab5fd97b665eed14c85a1219c92b4",
+    "internal/routing/scheduler.go": "faec4370e1447312a5b820f47ddcdfcb998e4297ee8b17f0709fd4e2eb3de9a4",
+    "internal/routing/scheduler_test.go": "3170b0735952d327c191ebe3226979d394826ef4e628541b3b64a48ef6436811",
+    "internal/routing/score_snapshot_test.go": "165a0f24c518135a7d6a48553ab12f892a7229c8befc36c9dc075054fdcba937",
+    "internal/routing/score_sort_test.go": "f52c47e58df14b3da970e81c623c55972e3d929fd8dd3d33cc4a857f7848930f",
+    "internal/routing/selector.go": "68e9f01aec774f6fd7dddeb8fea6dd9b2e70dbbeaec089bc7bfcb4a80e163037",
+    "internal/routing/selector_test.go": "ed406f0794859fedf17b3c8892d597d1235a63b6aacd0c873eea9c8b64f22f6e",
+    "internal/routing/servicecurve.go": "e90f1edf5677c25039797d9efb6a9f9af316a1a39fccd68a5fb3f04a7a7c7847",
+    "internal/routing/servicecurve_test.go": "f100e34d1fe291daa77dd02f73a8f69fdb51a0b5a31c25c9559a964c171b7919",
+    "internal/routing/staleness_test.go": "17818dc78a1d529092c2704397605d369c6f34591cc039f2b0000e9961b2c5e4",
+    "internal/routing/tiebreak_test.go": "aa6b560021da8e04cc9c2a0470e519d679f2eeced2683b8d866c50935ae7b6cb",
+    "internal/routing/weighted_decode_guard_test.go": "53310930c291b46d357731313d4a73536bcecb95ee0e6b8e65df6b8c4ad5836b",
+    "internal/routing/weighted_prediction_guard_test.go": "4ab909a99ee5839ec56d9dd028bff86949a28f02c9fae04c10864738e1121513"
+  },
+  "routing_go_source_count": 69,
+  "main_current_source_manifest": {
+    "path": "workspace/pd31\\main\\loadgen-evidence-identity.json",
+    "bytes": 36493,
+    "sha256": "d220d879740d1b01b282b32901fd08280ace4b1c2e6dd516be0dfb3585469d0a"
+  },
+  "routing_hashes_match_main_manifest": true,
+  "binary_binding_limit": "Main manifest covers workspace Go source; hashing M7 does not imply loadgen links M7 or that a new Gateway was built.",
+  "loadgen_identity_reference": {
+    "path": "workspace/pd31\\bin\\loadgen-evidence.exe",
+    "bytes": 11335168,
+    "sha256": "1b0f25927f865d649df9c8ab8c26fe41e034f23da49187d093361d303187cc09",
+    "direct_targets_present": true,
+    "new_raw_flag_present": true
+  },
+  "bm80_reference": {
+    "path": "workspace/bm80\\a\\actual-source-review.json",
+    "bytes": 16538,
+    "sha256": "95e5e0333ae189a7ba5e15e259482e9a74e51375bffb0841ba7eef7a2efef747",
+    "business": 0,
+    "native_sources": 0,
+    "versions": 0,
+    "undispatched": 80
+  },
+  "bm80_reference_limit": "Historical zero attempt only; no current native source or latency evidence."
+}

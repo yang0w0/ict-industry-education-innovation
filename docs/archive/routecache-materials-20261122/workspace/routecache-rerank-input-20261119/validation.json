@@ -1,0 +1,237 @@
+{
+  "config": {
+    "sha256": "a31296b6d8e46d66474da5a7b3faa77bce8edd82456c2cc021b8aaef0326463f",
+    "mode": "shadow",
+    "shadow_sample_ratio": 1,
+    "rerank_candidates": 3,
+    "threshold": 0.92,
+    "margin": 0.08
+  },
+  "archive_corpus": {
+    "input_sha256": {
+      "seed.jsonl": "38913d4b710b9eb94e796955801483846268ec959a785fc016243f4fb7b0a782",
+      "seed.labels.jsonl": "1e7f417a18d44d4d3daaf9c0c115c1785f2202b7de2adb985e02d61a3ff1480e",
+      "main.jsonl": "991f2c4dc5905900577ef7e7e4ef491a3923e4f8c97f16b6b711650a464229f9",
+      "main.labels.jsonl": "4f9c2b8dcdc0f024f56b688366060c3c1df573389bf6c73db872dba0ce362c16"
+    },
+    "roles_in_full_input": {
+      "system": 20064,
+      "user": 20064
+    },
+    "rows_by_kind_tier_in_full_input": {
+      "new/0": 10000,
+      "seed/0": 64,
+      "semantic/0": 10000
+    },
+    "sample_queries_by_kind": {
+      "semantic": 256,
+      "new": 256
+    },
+    "sample_seeds": 64,
+    "simulated_warm_entries": 256,
+    "sample_seed": 64
+  },
+  "archived_score_subset": {
+    "rk2-parity.safe.json": {
+      "scored_http_responses": 16,
+      "documents_per_response": [
+        4
+      ],
+      "raw_rerank_top1_was_index_3": 0
+    },
+    "rk2-holdout.safe.json": {
+      "scored_http_responses": 48,
+      "documents_per_response": [
+        4
+      ],
+      "raw_rerank_top1_was_index_3": 0
+    },
+    "reranker-position-score-parity.json": {
+      "scored_http_responses": 16,
+      "documents_per_response": [
+        4
+      ],
+      "raw_rerank_top1_was_index_3": 0
+    }
+  },
+  "archive_score_scope": "Four-document parity probes cover logits by document index. The rk3 workload handoff files cover timing events. Neither supplies per-request top-five semantic scores and answer equivalence for shortlist replay.",
+  "evidence_fields": {
+    "source_roles": [
+      "tool",
+      "function"
+    ],
+    "d52_payloads_with_truncatable_evidence": 0,
+    "candidate_token_savings_from_evidence_truncation": 0,
+    "archived_prompt_done_logged_batch_tokens": {
+      "n": 3808,
+      "min": 141.0,
+      "median": 301.0,
+      "max": 491.0
+    },
+    "archived_complete_task_tokens_min_max": [
+      141,
+      165
+    ]
+  },
+  "local_replay": {
+    "d52-stratified": {
+      "identity": {
+        "config_sha256": "a31296b6d8e46d66474da5a7b3faa77bce8edd82456c2cc021b8aaef0326463f",
+        "repo_head": "c4858c06f9aac3a03acd4326d6a4a4798a96408f",
+        "models_sha256": {
+          "bge-small-zh-v1.5-f16.gguf": "ab9b81d9cd329c712eee379cf0068eabe6a5e2a01d0def61535eba9384085e2c",
+          "bge-reranker-base-q4_k_m.gguf": "81d6607342e05c28f2f80019bd889d90e2145918b9766f1146f4785c961b401a"
+        },
+        "dataset_sha256": "6ae5b33ccabdcfa000023b2434f7aa831682db70841a22b8342f4ed7594d8734"
+      },
+      "queries": 512,
+      "positive_queries": 256,
+      "eligible_by_batch_size": {
+        "1": 256
+      },
+      "paired_requests_actual_3_vs_4_or_5": 0,
+      "documents_before": 256,
+      "documents_after": 256,
+      "scoring_outcomes_before_answer_guard": {
+        "full_decision": {
+          "correct_pass": 256,
+          "wrong_pass": 0,
+          "rejected": 256
+        },
+        "top3_replay_decision": {
+          "correct_pass": 256,
+          "wrong_pass": 0,
+          "rejected": 256
+        },
+        "top3_actual_decision": {
+          "correct_pass": 256,
+          "wrong_pass": 0,
+          "rejected": 256
+        }
+      },
+      "offline_prefix_verdict_flips": 0,
+      "actual_prefix_verdict_flips": 0,
+      "winner_id_flips_in_actual_paired_calls": 0,
+      "observed_competing_answers_in_full_reranks": 0,
+      "sequential_local_rerank_http_ms": {
+        "full": null,
+        "short": null
+      }
+    },
+    "d52-warmed": {
+      "identity": {
+        "config_sha256": "a31296b6d8e46d66474da5a7b3faa77bce8edd82456c2cc021b8aaef0326463f",
+        "repo_head": "c4858c06f9aac3a03acd4326d6a4a4798a96408f",
+        "models_sha256": {
+          "bge-small-zh-v1.5-f16.gguf": "ab9b81d9cd329c712eee379cf0068eabe6a5e2a01d0def61535eba9384085e2c",
+          "bge-reranker-base-q4_k_m.gguf": "81d6607342e05c28f2f80019bd889d90e2145918b9766f1146f4785c961b401a"
+        },
+        "dataset_sha256": "0e6e98b27ba15d78843fb6e29b1399ceea6ac9f1bcdf46208f6e15e4986f59fb"
+      },
+      "queries": 512,
+      "positive_queries": 256,
+      "eligible_by_batch_size": {
+        "2": 43,
+        "3": 48,
+        "4": 77,
+        "5": 88
+      },
+      "paired_requests_actual_3_vs_4_or_5": 165,
+      "documents_before": 978,
+      "documents_after": 725,
+      "scoring_outcomes_before_answer_guard": {
+        "full_decision": {
+          "correct_pass": 256,
+          "wrong_pass": 0,
+          "rejected": 256
+        },
+        "top3_replay_decision": {
+          "correct_pass": 256,
+          "wrong_pass": 0,
+          "rejected": 256
+        },
+        "top3_actual_decision": {
+          "correct_pass": 256,
+          "wrong_pass": 0,
+          "rejected": 256
+        }
+      },
+      "offline_prefix_verdict_flips": 0,
+      "actual_prefix_verdict_flips": 0,
+      "winner_id_flips_in_actual_paired_calls": 0,
+      "observed_competing_answers_in_full_reranks": 0,
+      "sequential_local_rerank_http_ms": {
+        "full": {
+          "mean": 19.753333333333334,
+          "p50": 17.76,
+          "p99": 90.724
+        },
+        "short": {
+          "mean": 14.724230303030303,
+          "p50": 12.443,
+          "p99": 79.135
+        }
+      }
+    },
+    "echo32-acceptance": {
+      "identity": {
+        "config_sha256": "a31296b6d8e46d66474da5a7b3faa77bce8edd82456c2cc021b8aaef0326463f",
+        "repo_head": "c4858c06f9aac3a03acd4326d6a4a4798a96408f",
+        "models_sha256": {
+          "bge-small-zh-v1.5-f16.gguf": "ab9b81d9cd329c712eee379cf0068eabe6a5e2a01d0def61535eba9384085e2c",
+          "bge-reranker-base-q4_k_m.gguf": "81d6607342e05c28f2f80019bd889d90e2145918b9766f1146f4785c961b401a"
+        },
+        "dataset_sha256": "84d3e095082834cb2f4be81b8f3cc59a9cd5c43edc7da9ef1286b10541c45b19"
+      },
+      "queries": 468,
+      "positive_queries": 216,
+      "eligible_by_batch_size": {
+        "1": 3
+      },
+      "paired_requests_actual_3_vs_4_or_5": 0,
+      "documents_before": 3,
+      "documents_after": 3,
+      "scoring_outcomes_before_answer_guard": {
+        "full_decision": {
+          "correct_pass": 3,
+          "wrong_pass": 0,
+          "rejected": 465
+        },
+        "top3_replay_decision": {
+          "correct_pass": 3,
+          "wrong_pass": 0,
+          "rejected": 465
+        },
+        "top3_actual_decision": {
+          "correct_pass": 3,
+          "wrong_pass": 0,
+          "rejected": 465
+        }
+      },
+      "offline_prefix_verdict_flips": 0,
+      "actual_prefix_verdict_flips": 0,
+      "winner_id_flips_in_actual_paired_calls": 0,
+      "observed_competing_answers_in_full_reranks": 0,
+      "sequential_local_rerank_http_ms": {
+        "full": null,
+        "short": null
+      }
+    }
+  },
+  "quality_scope": "Source Go hybrid candidate, target gate, rerank, fusion and margin logic; local embed and reranker weights. The D52 warmed fixture gives each original intent up to four additional correct-answer paraphrase entries from the archived inputs, disjoint from measured queries. Integer labels stand for answer identity. Measurements end before answer guard and delivery. Local HTTP calls were sequential and pair order alternated.",
+  "archived_reranker_weights_sha256": "954e09a08ae26f39497aad78ede79349dd2097cd7887dc68124df9dc6e8d1ac6",
+  "local_reranker_weights_are_identical_to_archive": false,
+  "fourth_candidate_competitor": {
+    "example": "TestOfflineRerankFourthCandidateMargin",
+    "winner_changed": false,
+    "full_margin": 0.02985,
+    "full_verdict": "low_margin",
+    "top3_margin": 0.98508,
+    "top3_verdict": "accepted"
+  },
+  "validation": {
+    "gateway_check_config": "passed",
+    "focused_cache_tests": 106,
+    "focused_cache_command": "go test ./internal/cache -run 'ShortlistForRerank|TestSemantic.*(Rerank|AnswerGuard)|RerankSpeculation' -count=1"
+  }
+}

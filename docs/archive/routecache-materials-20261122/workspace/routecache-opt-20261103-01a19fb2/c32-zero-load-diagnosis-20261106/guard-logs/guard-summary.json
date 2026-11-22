@@ -1,0 +1,804 @@
+{
+  "schema": "C32_zero_load_guard_log_analysis_v1",
+  "measured_requests": 20028,
+  "measured_MISS": 16282,
+  "measured_HIT": 3746,
+  "initialization_requests_separate": 4,
+  "log_messages": {
+    "routing_strategy_mode": 1,
+    "metrics_enabled": 1,
+    "rate_limit_enabled": 1,
+    "metrics_scrape_failed": 4,
+    "cache_enabled": 1,
+    "gateway_started": 1,
+    "request": 20032,
+    "stream_timing": 51,
+    "gateway_stopping": 1,
+    "semantic_shutdown_drained": 1,
+    "gateway_stopped": 1
+  },
+  "metrics_scrape_warnings_observed": [
+    {
+      "log_line": 4,
+      "ts": "2026-11-06T09:55:35.9858643+08:00",
+      "msg": "metrics_scrape_failed"
+    },
+    {
+      "log_line": 5,
+      "ts": "2026-11-06T09:55:35.9858643+08:00",
+      "msg": "metrics_scrape_failed"
+    },
+    {
+      "log_line": 6,
+      "ts": "2026-11-06T09:55:35.9858643+08:00",
+      "msg": "metrics_scrape_failed"
+    },
+    {
+      "log_line": 7,
+      "ts": "2026-11-06T09:55:35.9858643+08:00",
+      "msg": "metrics_scrape_failed"
+    }
+  ],
+  "config": {
+    "enabled": true,
+    "fit_window_ms": 10000,
+    "calibration_end_ms": 20000,
+    "occupancy_band_width": 4,
+    "minimum_fit_samples": 8,
+    "minimum_calibration_samples": 8,
+    "maximum_sample_age_ms": 60000,
+    "prompt_bounds": [
+      128,
+      512,
+      2048,
+      8192
+    ],
+    "output_bounds": [
+      128,
+      256,
+      1024
+    ],
+    "error_quantile": 0.95,
+    "tradeoff_ms_per_d_ms": 22.2,
+    "initialization_requests": 4
+  },
+  "first_credit": "2026-11-06T09:56:03.128780100+08:00",
+  "anchor": "2026-11-06T09:56:03.135959200+08:00",
+  "anchor_minus_first_credit_ms": 7.1791,
+  "fit_end_source_derived": "2026-11-06T09:56:13.135959200+08:00",
+  "calibration_end_source_derived": "2026-11-06T09:56:23.135959200+08:00",
+  "phase_counts": {
+    "fit": 283,
+    "calibration": 263,
+    "evaluation": 15736
+  },
+  "reason_counts": {
+    "fit_or_calibration_preserve_S1": 546,
+    "original_not_predicted_decode_slower": 7,
+    "one_supported_error_exceeding_redirect": 733,
+    "both_node_T_D_and_calibration_not_supported": 14996
+  },
+  "coverage_ladder": {
+    "evaluation_MISS": 15736,
+    "both_nodes_have_nonempty_fit_model": 15546,
+    "both_nodes_reach_fit_and_calibration_minimum_before_age_checks": 15328,
+    "both_nodes_supported": 740,
+    "guard_passes_redirect_condition": 733,
+    "actually_redirected_to_different_backend": 733,
+    "atomic_reservation_fallback": 0
+  },
+  "observation_subphases_source_derived_measured_only": {
+    "fit_observed_before_fit_end_accepted": 253,
+    "fit_selected_but_completion_crossed_fit_end_rejected": 30,
+    "calibration_selected_and_completed_in_window_accepted": 231,
+    "observed_at_or_after_calibration_end_rejected": 15768
+  },
+  "observed_at_duplicate_timestamp_values_including_initialization": 287,
+  "feature_bands_observed": {
+    "prompt_bands": [
+      0
+    ],
+    "expected_output_bands": [
+      2
+    ],
+    "expected_outputs": [
+      512
+    ],
+    "node_ids": [
+      "mock-a",
+      "mock-b"
+    ],
+    "backend_identity_generations": [
+      1,
+      2
+    ],
+    "backend_identity_generations_per_node": {
+      "mock-a": [
+        1
+      ],
+      "mock-b": [
+        2
+      ]
+    }
+  },
+  "support_counts": [
+    {
+      "phase": "calibration",
+      "supported_nodes": 0,
+      "MISS": 263
+    },
+    {
+      "phase": "evaluation",
+      "supported_nodes": 0,
+      "MISS": 14831
+    },
+    {
+      "phase": "evaluation",
+      "supported_nodes": 1,
+      "MISS": 165
+    },
+    {
+      "phase": "evaluation",
+      "supported_nodes": 2,
+      "MISS": 740
+    },
+    {
+      "phase": "fit",
+      "supported_nodes": 0,
+      "MISS": 283
+    }
+  ],
+  "node_reason_mix": [
+    {
+      "node_reasons": [
+        "registered_maximum_sample_age_exceeded",
+        "registered_maximum_sample_age_exceeded"
+      ],
+      "MISS": 14570
+    },
+    {
+      "node_reasons": [
+        "supported_local_total_occupancy_cell",
+        "supported_local_total_occupancy_cell"
+      ],
+      "MISS": 740
+    },
+    {
+      "node_reasons": [
+        "",
+        ""
+      ],
+      "MISS": 546
+    },
+    {
+      "node_reasons": [
+        "fit_samples_below_registered_minimum",
+        "missing_node_total_occupancy_length_fit_cell"
+      ],
+      "MISS": 190
+    },
+    {
+      "node_reasons": [
+        "fit_samples_below_registered_minimum",
+        "supported_local_total_occupancy_cell"
+      ],
+      "MISS": 147
+    },
+    {
+      "node_reasons": [
+        "fit_samples_below_registered_minimum",
+        "registered_maximum_sample_age_exceeded"
+      ],
+      "MISS": 71
+    },
+    {
+      "node_reasons": [
+        "registered_maximum_sample_age_exceeded",
+        "supported_local_total_occupancy_cell"
+      ],
+      "MISS": 18
+    }
+  ],
+  "observation_acceptance_source_derived_including_four_primes": {
+    "rejected_initial_validation": 4,
+    "accepted_fit_source_derived": 253,
+    "rejected_outside_startup_update_windows_source_derived": 15798,
+    "accepted_calibration_source_derived": 231
+  },
+  "accepted_history_vs_all_evaluation_snapshot_mismatches": 0,
+  "measured_observation_submitted_observed": 16282,
+  "boundaries": {
+    "first_measured_guard": {
+      "request_id": "req_1793930163135_10_07fbe0cd",
+      "input_id": "MX1-NEW-000013",
+      "log_line": 98,
+      "snapshot_at": "2026-11-06T09:56:03.1359592+08:00",
+      "selected_at": "2026-11-06T09:56:03.1359592+08:00",
+      "seconds_from_anchor": 0.0,
+      "seconds_from_first_credit": 0.0071791,
+      "phase": "fit",
+      "reason": "fit_or_calibration_preserve_S1",
+      "Original": "mock-b",
+      "Chosen": "mock-b",
+      "redirected": false,
+      "nodes": [
+        {
+          "instance_id": "mock-a",
+          "raw_inflight": 0,
+          "reserved": 0,
+          "projected_inflight": 1,
+          "occupancy_band": 0,
+          "FitSamples": 0,
+          "CalibrationSamples": 0,
+          "TMS": 0,
+          "DMS": 0,
+          "ErrorTMS": 0,
+          "ErrorDMS": 0,
+          "FitOldestAt": "0001-01-01T00:00:00Z",
+          "FitLatestAt": "0001-01-01T00:00:00Z",
+          "CalibrationOldestAt": "0001-01-01T00:00:00Z",
+          "CalibrationLatestAt": "0001-01-01T00:00:00Z",
+          "supported": false,
+          "reason": ""
+        },
+        {
+          "instance_id": "mock-b",
+          "raw_inflight": 0,
+          "reserved": 0,
+          "projected_inflight": 1,
+          "occupancy_band": 0,
+          "FitSamples": 0,
+          "CalibrationSamples": 0,
+          "TMS": 0,
+          "DMS": 0,
+          "ErrorTMS": 0,
+          "ErrorDMS": 0,
+          "FitOldestAt": "0001-01-01T00:00:00Z",
+          "FitLatestAt": "0001-01-01T00:00:00Z",
+          "CalibrationOldestAt": "0001-01-01T00:00:00Z",
+          "CalibrationLatestAt": "0001-01-01T00:00:00Z",
+          "supported": false,
+          "reason": ""
+        }
+      ]
+    },
+    "first_calibration": {
+      "request_id": "req_1793930173128_433_8e77132c",
+      "input_id": "MX1-REPEAT-000214",
+      "log_line": 476,
+      "snapshot_at": "2026-11-06T09:56:13.1379385+08:00",
+      "selected_at": "2026-11-06T09:56:13.1379385+08:00",
+      "seconds_from_anchor": 10.0019793,
+      "seconds_from_first_credit": 10.0091584,
+      "phase": "calibration",
+      "reason": "fit_or_calibration_preserve_S1",
+      "Original": "mock-a",
+      "Chosen": "mock-a",
+      "redirected": false,
+      "nodes": [
+        {
+          "instance_id": "mock-a",
+          "raw_inflight": 16,
+          "reserved": 0,
+          "projected_inflight": 17,
+          "occupancy_band": 0,
+          "FitSamples": 0,
+          "CalibrationSamples": 0,
+          "TMS": 0,
+          "DMS": 0,
+          "ErrorTMS": 0,
+          "ErrorDMS": 0,
+          "FitOldestAt": "0001-01-01T00:00:00Z",
+          "FitLatestAt": "0001-01-01T00:00:00Z",
+          "CalibrationOldestAt": "0001-01-01T00:00:00Z",
+          "CalibrationLatestAt": "0001-01-01T00:00:00Z",
+          "supported": false,
+          "reason": ""
+        },
+        {
+          "instance_id": "mock-b",
+          "raw_inflight": 14,
+          "reserved": 0,
+          "projected_inflight": 15,
+          "occupancy_band": 0,
+          "FitSamples": 0,
+          "CalibrationSamples": 0,
+          "TMS": 0,
+          "DMS": 0,
+          "ErrorTMS": 0,
+          "ErrorDMS": 0,
+          "FitOldestAt": "0001-01-01T00:00:00Z",
+          "FitLatestAt": "0001-01-01T00:00:00Z",
+          "CalibrationOldestAt": "0001-01-01T00:00:00Z",
+          "CalibrationLatestAt": "0001-01-01T00:00:00Z",
+          "supported": false,
+          "reason": ""
+        }
+      ]
+    },
+    "first_evaluation": {
+      "request_id": "req_1793930183161_805_248cacd5",
+      "input_id": "MX1-NEW-000400",
+      "log_line": 850,
+      "snapshot_at": "2026-11-06T09:56:23.1614887+08:00",
+      "selected_at": "2026-11-06T09:56:23.1614887+08:00",
+      "seconds_from_anchor": 20.0255295,
+      "seconds_from_first_credit": 20.0327086,
+      "phase": "evaluation",
+      "reason": "original_not_predicted_decode_slower",
+      "Original": "mock-a",
+      "Chosen": "mock-a",
+      "redirected": false,
+      "nodes": [
+        {
+          "instance_id": "mock-a",
+          "raw_inflight": 16,
+          "reserved": 0,
+          "projected_inflight": 17,
+          "occupancy_band": 4,
+          "FitSamples": 125,
+          "CalibrationSamples": 137,
+          "TMS": 311.35602,
+          "DMS": 15.635202083342207,
+          "ErrorTMS": 38.06202000000002,
+          "ErrorDMS": 0.3208512499911258,
+          "FitOldestAt": "2026-11-06T09:56:05.2046846+08:00",
+          "FitLatestAt": "2026-11-06T09:56:13.1261701+08:00",
+          "CalibrationOldestAt": "2026-11-06T09:56:13.7888351+08:00",
+          "CalibrationLatestAt": "2026-11-06T09:56:23.0799804+08:00",
+          "supported": true,
+          "reason": "supported_local_total_occupancy_cell"
+        },
+        {
+          "instance_id": "mock-b",
+          "raw_inflight": 15,
+          "reserved": 0,
+          "projected_inflight": 16,
+          "occupancy_band": 3,
+          "FitSamples": 66,
+          "CalibrationSamples": 73,
+          "TMS": 455.81519393939374,
+          "DMS": 26.990906313975586,
+          "ErrorTMS": 11.63009393939376,
+          "ErrorDMS": 0.704571946893978,
+          "FitOldestAt": "2026-11-06T09:56:04.2161002+08:00",
+          "FitLatestAt": "2026-11-06T09:56:13.1282126+08:00",
+          "CalibrationOldestAt": "2026-11-06T09:56:14.6506294+08:00",
+          "CalibrationLatestAt": "2026-11-06T09:56:22.8931329+08:00",
+          "supported": true,
+          "reason": "supported_local_total_occupancy_cell"
+        }
+      ]
+    },
+    "first_evaluation_unsupported": {
+      "request_id": "req_1793930183354_816_cd667aa9",
+      "input_id": "MX1-NEW-000405",
+      "log_line": 859,
+      "snapshot_at": "2026-11-06T09:56:23.3540988+08:00",
+      "selected_at": "2026-11-06T09:56:23.3540988+08:00",
+      "seconds_from_anchor": 20.2181396,
+      "seconds_from_first_credit": 20.2253187,
+      "phase": "evaluation",
+      "reason": "both_node_T_D_and_calibration_not_supported",
+      "Original": "mock-b",
+      "Chosen": "mock-b",
+      "redirected": false,
+      "nodes": [
+        {
+          "instance_id": "mock-a",
+          "raw_inflight": 20,
+          "reserved": 0,
+          "projected_inflight": 21,
+          "occupancy_band": 5,
+          "FitSamples": 0,
+          "CalibrationSamples": 0,
+          "TMS": 0,
+          "DMS": 0,
+          "ErrorTMS": 0,
+          "ErrorDMS": 0,
+          "FitOldestAt": "0001-01-01T00:00:00Z",
+          "FitLatestAt": "0001-01-01T00:00:00Z",
+          "CalibrationOldestAt": "0001-01-01T00:00:00Z",
+          "CalibrationLatestAt": "0001-01-01T00:00:00Z",
+          "supported": false,
+          "reason": "missing_node_total_occupancy_length_fit_cell"
+        },
+        {
+          "instance_id": "mock-b",
+          "raw_inflight": 11,
+          "reserved": 0,
+          "projected_inflight": 12,
+          "occupancy_band": 2,
+          "FitSamples": 6,
+          "CalibrationSamples": 0,
+          "TMS": 478.08113333333336,
+          "DMS": 28.766824957801713,
+          "ErrorTMS": 0,
+          "ErrorDMS": 0,
+          "FitOldestAt": "2026-11-06T09:56:04.3011779+08:00",
+          "FitLatestAt": "2026-11-06T09:56:08.8831093+08:00",
+          "CalibrationOldestAt": "0001-01-01T00:00:00Z",
+          "CalibrationLatestAt": "0001-01-01T00:00:00Z",
+          "supported": false,
+          "reason": "fit_samples_below_registered_minimum"
+        }
+      ]
+    },
+    "first_age_failure": {
+      "request_id": "req_1793930224223_2273_df297b2d",
+      "input_id": "MX1-NEW-001134",
+      "log_line": 2308,
+      "snapshot_at": "2026-11-06T09:57:04.2234955+08:00",
+      "selected_at": "2026-11-06T09:57:04.2234955+08:00",
+      "seconds_from_anchor": 61.0875363,
+      "seconds_from_first_credit": 61.0947154,
+      "phase": "evaluation",
+      "reason": "both_node_T_D_and_calibration_not_supported",
+      "Original": "mock-b",
+      "Chosen": "mock-b",
+      "redirected": false,
+      "nodes": [
+        {
+          "instance_id": "mock-a",
+          "raw_inflight": 19,
+          "reserved": 0,
+          "projected_inflight": 20,
+          "occupancy_band": 4,
+          "FitSamples": 125,
+          "CalibrationSamples": 137,
+          "TMS": 311.35602,
+          "DMS": 15.635202083342207,
+          "ErrorTMS": 38.06202000000002,
+          "ErrorDMS": 0.3208512499911258,
+          "FitOldestAt": "2026-11-06T09:56:05.2046846+08:00",
+          "FitLatestAt": "2026-11-06T09:56:13.1261701+08:00",
+          "CalibrationOldestAt": "2026-11-06T09:56:13.7888351+08:00",
+          "CalibrationLatestAt": "2026-11-06T09:56:23.0799804+08:00",
+          "supported": true,
+          "reason": "supported_local_total_occupancy_cell"
+        },
+        {
+          "instance_id": "mock-b",
+          "raw_inflight": 12,
+          "reserved": 0,
+          "projected_inflight": 13,
+          "occupancy_band": 3,
+          "FitSamples": 66,
+          "CalibrationSamples": 73,
+          "TMS": 455.81519393939374,
+          "DMS": 26.990906313975586,
+          "ErrorTMS": 0,
+          "ErrorDMS": 0,
+          "FitOldestAt": "2026-11-06T09:56:04.2161002+08:00",
+          "FitLatestAt": "2026-11-06T09:56:13.1282126+08:00",
+          "CalibrationOldestAt": "2026-11-06T09:56:14.6506294+08:00",
+          "CalibrationLatestAt": "2026-11-06T09:56:22.8931329+08:00",
+          "supported": false,
+          "reason": "registered_maximum_sample_age_exceeded"
+        }
+      ]
+    },
+    "last_redirect": {
+      "request_id": "req_1793930224189_2271_3c1e070f",
+      "input_id": "MX1-REPEAT-001133",
+      "log_line": 2301,
+      "snapshot_at": "2026-11-06T09:57:04.2070626+08:00",
+      "selected_at": "2026-11-06T09:57:04.2070626+08:00",
+      "seconds_from_anchor": 61.0711034,
+      "seconds_from_first_credit": 61.0782825,
+      "phase": "evaluation",
+      "reason": "one_supported_error_exceeding_redirect",
+      "Original": "mock-b",
+      "Chosen": "mock-a",
+      "redirected": true,
+      "nodes": [
+        {
+          "instance_id": "mock-a",
+          "raw_inflight": 19,
+          "reserved": 0,
+          "projected_inflight": 20,
+          "occupancy_band": 4,
+          "FitSamples": 125,
+          "CalibrationSamples": 137,
+          "TMS": 311.35602,
+          "DMS": 15.635202083342207,
+          "ErrorTMS": 38.06202000000002,
+          "ErrorDMS": 0.3208512499911258,
+          "FitOldestAt": "2026-11-06T09:56:05.2046846+08:00",
+          "FitLatestAt": "2026-11-06T09:56:13.1261701+08:00",
+          "CalibrationOldestAt": "2026-11-06T09:56:13.7888351+08:00",
+          "CalibrationLatestAt": "2026-11-06T09:56:23.0799804+08:00",
+          "supported": true,
+          "reason": "supported_local_total_occupancy_cell"
+        },
+        {
+          "instance_id": "mock-b",
+          "raw_inflight": 12,
+          "reserved": 0,
+          "projected_inflight": 13,
+          "occupancy_band": 3,
+          "FitSamples": 66,
+          "CalibrationSamples": 73,
+          "TMS": 455.81519393939374,
+          "DMS": 26.990906313975586,
+          "ErrorTMS": 11.63009393939376,
+          "ErrorDMS": 0.704571946893978,
+          "FitOldestAt": "2026-11-06T09:56:04.2161002+08:00",
+          "FitLatestAt": "2026-11-06T09:56:13.1282126+08:00",
+          "CalibrationOldestAt": "2026-11-06T09:56:14.6506294+08:00",
+          "CalibrationLatestAt": "2026-11-06T09:56:22.8931329+08:00",
+          "supported": true,
+          "reason": "supported_local_total_occupancy_cell"
+        }
+      ]
+    },
+    "continuous_unsupported_start": {
+      "request_id": "req_1793930224223_2273_df297b2d",
+      "input_id": "MX1-NEW-001134",
+      "log_line": 2308,
+      "snapshot_at": "2026-11-06T09:57:04.2234955+08:00",
+      "selected_at": "2026-11-06T09:57:04.2234955+08:00",
+      "seconds_from_anchor": 61.0875363,
+      "seconds_from_first_credit": 61.0947154,
+      "phase": "evaluation",
+      "reason": "both_node_T_D_and_calibration_not_supported",
+      "Original": "mock-b",
+      "Chosen": "mock-b",
+      "redirected": false,
+      "nodes": [
+        {
+          "instance_id": "mock-a",
+          "raw_inflight": 19,
+          "reserved": 0,
+          "projected_inflight": 20,
+          "occupancy_band": 4,
+          "FitSamples": 125,
+          "CalibrationSamples": 137,
+          "TMS": 311.35602,
+          "DMS": 15.635202083342207,
+          "ErrorTMS": 38.06202000000002,
+          "ErrorDMS": 0.3208512499911258,
+          "FitOldestAt": "2026-11-06T09:56:05.2046846+08:00",
+          "FitLatestAt": "2026-11-06T09:56:13.1261701+08:00",
+          "CalibrationOldestAt": "2026-11-06T09:56:13.7888351+08:00",
+          "CalibrationLatestAt": "2026-11-06T09:56:23.0799804+08:00",
+          "supported": true,
+          "reason": "supported_local_total_occupancy_cell"
+        },
+        {
+          "instance_id": "mock-b",
+          "raw_inflight": 12,
+          "reserved": 0,
+          "projected_inflight": 13,
+          "occupancy_band": 3,
+          "FitSamples": 66,
+          "CalibrationSamples": 73,
+          "TMS": 455.81519393939374,
+          "DMS": 26.990906313975586,
+          "ErrorTMS": 0,
+          "ErrorDMS": 0,
+          "FitOldestAt": "2026-11-06T09:56:04.2161002+08:00",
+          "FitLatestAt": "2026-11-06T09:56:13.1282126+08:00",
+          "CalibrationOldestAt": "2026-11-06T09:56:14.6506294+08:00",
+          "CalibrationLatestAt": "2026-11-06T09:56:22.8931329+08:00",
+          "supported": false,
+          "reason": "registered_maximum_sample_age_exceeded"
+        }
+      ]
+    },
+    "last_measured_guard": {
+      "request_id": "req_1793930763043_20032_09e330ee",
+      "input_id": "MX1-REPEAT-010013",
+      "log_line": 20083,
+      "snapshot_at": "2026-11-06T10:06:03.0715963+08:00",
+      "selected_at": "2026-11-06T10:06:03.0715963+08:00",
+      "seconds_from_anchor": 599.9356371,
+      "seconds_from_first_credit": 599.9428162,
+      "phase": "evaluation",
+      "reason": "both_node_T_D_and_calibration_not_supported",
+      "Original": "mock-a",
+      "Chosen": "mock-a",
+      "redirected": false,
+      "nodes": [
+        {
+          "instance_id": "mock-a",
+          "raw_inflight": 16,
+          "reserved": 0,
+          "projected_inflight": 17,
+          "occupancy_band": 4,
+          "FitSamples": 125,
+          "CalibrationSamples": 137,
+          "TMS": 311.35602,
+          "DMS": 15.635202083342207,
+          "ErrorTMS": 0,
+          "ErrorDMS": 0,
+          "FitOldestAt": "2026-11-06T09:56:05.2046846+08:00",
+          "FitLatestAt": "2026-11-06T09:56:13.1261701+08:00",
+          "CalibrationOldestAt": "2026-11-06T09:56:13.7888351+08:00",
+          "CalibrationLatestAt": "2026-11-06T09:56:23.0799804+08:00",
+          "supported": false,
+          "reason": "registered_maximum_sample_age_exceeded"
+        },
+        {
+          "instance_id": "mock-b",
+          "raw_inflight": 15,
+          "reserved": 0,
+          "projected_inflight": 16,
+          "occupancy_band": 3,
+          "FitSamples": 66,
+          "CalibrationSamples": 73,
+          "TMS": 455.81519393939374,
+          "DMS": 26.990906313975586,
+          "ErrorTMS": 0,
+          "ErrorDMS": 0,
+          "FitOldestAt": "2026-11-06T09:56:04.2161002+08:00",
+          "FitLatestAt": "2026-11-06T09:56:13.1282126+08:00",
+          "CalibrationOldestAt": "2026-11-06T09:56:14.6506294+08:00",
+          "CalibrationLatestAt": "2026-11-06T09:56:22.8931329+08:00",
+          "supported": false,
+          "reason": "registered_maximum_sample_age_exceeded"
+        }
+      ]
+    }
+  },
+  "continuous_unsupported": {
+    "MISS": 14659,
+    "actual_redirects": 0,
+    "chosen_equals_S1_original": 14659,
+    "node_counts": {
+      "mock-b": 4864,
+      "mock-a": 9795
+    },
+    "route_strategy": {
+      "lowest_cost": 4187,
+      "tie_break_weighted_random": 10472
+    },
+    "route_evidence_selected_equals_chosen": 14659,
+    "route_evidence_backend_match_true": 14659,
+    "HIT_handler_started_after_boundary": 3101,
+    "HIT_boundary_scope": "handler_enter >= first continuous unsupported snapshot (MISS uses snapshot boundary; separate scopes explicit)"
+  },
+  "minute_counts": [
+    {
+      "minute_from_first_credit": 1,
+      "requests": 2228,
+      "HIT": 635,
+      "MISS": 1593,
+      "redirects": 711,
+      "phase_fit": 283,
+      "reason_fit_or_calibration_preserve_S1": 546,
+      "backend_mock-b": 513,
+      "submitted": 1593,
+      "backend_mock-a": 1080,
+      "phase_calibration": 263,
+      "phase_evaluation": 1047,
+      "reason_original_not_predicted_decode_slower": 7,
+      "both_supported": 718,
+      "reason_one_supported_error_exceeding_redirect": 711,
+      "reason_both_node_T_D_and_calibration_not_supported": 329
+    },
+    {
+      "minute_from_first_credit": 2,
+      "requests": 2080,
+      "HIT": 424,
+      "MISS": 1656,
+      "redirects": 22,
+      "phase_evaluation": 1656,
+      "reason_both_node_T_D_and_calibration_not_supported": 1634,
+      "backend_mock-b": 546,
+      "submitted": 1656,
+      "both_supported": 22,
+      "reason_one_supported_error_exceeding_redirect": 22,
+      "backend_mock-a": 1110
+    },
+    {
+      "minute_from_first_credit": 3,
+      "requests": 1996,
+      "HIT": 385,
+      "MISS": 1611,
+      "redirects": 0,
+      "phase_evaluation": 1611,
+      "reason_both_node_T_D_and_calibration_not_supported": 1611,
+      "backend_mock-a": 1072,
+      "submitted": 1611,
+      "both_supported": 0,
+      "backend_mock-b": 539
+    },
+    {
+      "minute_from_first_credit": 4,
+      "requests": 2019,
+      "HIT": 387,
+      "MISS": 1632,
+      "redirects": 0,
+      "phase_evaluation": 1632,
+      "reason_both_node_T_D_and_calibration_not_supported": 1632,
+      "backend_mock-a": 1095,
+      "submitted": 1632,
+      "both_supported": 0,
+      "backend_mock-b": 537
+    },
+    {
+      "minute_from_first_credit": 5,
+      "requests": 1977,
+      "HIT": 337,
+      "MISS": 1640,
+      "redirects": 0,
+      "phase_evaluation": 1640,
+      "reason_both_node_T_D_and_calibration_not_supported": 1640,
+      "backend_mock-a": 1110,
+      "submitted": 1640,
+      "both_supported": 0,
+      "backend_mock-b": 530
+    },
+    {
+      "minute_from_first_credit": 6,
+      "requests": 1974,
+      "HIT": 342,
+      "MISS": 1632,
+      "redirects": 0,
+      "phase_evaluation": 1632,
+      "reason_both_node_T_D_and_calibration_not_supported": 1632,
+      "backend_mock-a": 1083,
+      "submitted": 1632,
+      "both_supported": 0,
+      "backend_mock-b": 549
+    },
+    {
+      "minute_from_first_credit": 7,
+      "requests": 1957,
+      "HIT": 334,
+      "MISS": 1623,
+      "redirects": 0,
+      "phase_evaluation": 1623,
+      "reason_both_node_T_D_and_calibration_not_supported": 1623,
+      "backend_mock-b": 543,
+      "submitted": 1623,
+      "both_supported": 0,
+      "backend_mock-a": 1080
+    },
+    {
+      "minute_from_first_credit": 8,
+      "requests": 1921,
+      "HIT": 294,
+      "MISS": 1627,
+      "redirects": 0,
+      "phase_evaluation": 1627,
+      "reason_both_node_T_D_and_calibration_not_supported": 1627,
+      "backend_mock-a": 1084,
+      "submitted": 1627,
+      "both_supported": 0,
+      "backend_mock-b": 543
+    },
+    {
+      "minute_from_first_credit": 9,
+      "requests": 1939,
+      "HIT": 307,
+      "MISS": 1632,
+      "redirects": 0,
+      "phase_evaluation": 1632,
+      "reason_both_node_T_D_and_calibration_not_supported": 1632,
+      "backend_mock-a": 1089,
+      "submitted": 1632,
+      "both_supported": 0,
+      "backend_mock-b": 543
+    },
+    {
+      "minute_from_first_credit": 10,
+      "requests": 1937,
+      "HIT": 301,
+      "MISS": 1636,
+      "redirects": 0,
+      "phase_evaluation": 1636,
+      "reason_both_node_T_D_and_calibration_not_supported": 1636,
+      "backend_mock-b": 542,
+      "submitted": 1636,
+      "both_supported": 0,
+      "backend_mock-a": 1094
+    }
+  ],
+  "evidence_levels": {
+    "observed": "request decision snapshots and post-completion submitted/target fields, trace credit/input identity",
+    "source_derived": "accepted/rejected classifications replay frozen ObserveDecodeGuard branches; every evaluation fit/cal count and timestamp matches logs",
+    "UNKNOWN": "Registry internal lock ordering at sub-timestamp resolution; no online accepted event is directly logged. No future completion target was used as a decision feature."
+  }
+}

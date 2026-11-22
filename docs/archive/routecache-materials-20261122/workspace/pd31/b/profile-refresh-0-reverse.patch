@@ -1,0 +1,31 @@
+--- candidate/semantic.go
++++ pre-candidate/semantic.go
+@@ -58,10 +58,6 @@
+ 	Stage1 Stage1Options
+ 	// Tuning 配置第二阶段的准入（有界并发、预算门、熔断）与诊断留档容量。
+ 	Tuning SemanticTuningOptions
+-
+-	// GracefulProfileSearchRefresh lets retired retrievals finish before retry;
+-	// stale generations remain unusable. False preserves immediate cancellation.
+-	GracefulProfileSearchRefresh bool
+ }
+
+ // SemanticScoreOptions is the M8-side scoring contract.  The four weight names
+@@ -188,7 +184,7 @@
+ 	return map[string]any{"full_value_sha256": semanticEvidenceHash(value), "value_bytes": len(value),
+ 		"value_available_before_queue_unix_ns": observed.UnixNano(), "queue_input_scopes": semanticEvidenceScopes(input),
+ 		"scope_provenance": "submitted input via existing semanticEntryFrom; not a persisted profile",
+-		"accepted":         nil, "persisted": nil, "visible": nil, "actual_point_id": nil}
++		"accepted": nil, "persisted": nil, "visible": nil, "actual_point_id": nil}
+ }
+
+ func recordSemanticProfileEnqueue(trace *SemanticTrace, evidence map[string]any, accepted bool) {
+@@ -971,7 +967,7 @@
+ 			s.index.add(e)
+ 			s.cacheVectors.add(e, s.opts, vectorGeneration)
+ 		}
+-		s.searchFlights.refreshProfile(s.opts.GracefulProfileSearchRefresh)
++		s.searchFlights.refresh()
+ 		// 新条目落库是负缓存唯一可能漏掉命中的时刻，整体清空是保守选择。
+ 		s.clearRepeatMiss()
+ 		// The profile worker already owns a dependency slot. Prime exact model

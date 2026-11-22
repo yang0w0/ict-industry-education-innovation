@@ -1,0 +1,13 @@
+--- a/internal/api/semantic_writeback_admission_test.go
++++ b/internal/api/semantic_writeback_admission_test.go
+@@ -94,8 +94,8 @@
+ 					DenseCandidates: 2, SparseCandidates: 2, FusedCandidates: 2, RerankCandidates: 2,
+ 					Stage1:      cache.Stage1Options{Enabled: &stage1},
+ 					Score:       cache.SemanticScoreOptions{Question: 1, Threshold: .55, Margin: .05},
+-					Embedding:   cache.SemanticServiceOptions{Endpoint: deps.URL + "/embed", Model: "fixture-embedding", Timeout: time.Second},
+-					Reranker:    cache.SemanticServiceOptions{Endpoint: deps.URL + "/rerank", Model: "fixture-reranker", Timeout: time.Second},
++					Embedding:   cache.SemanticServiceOptions{Endpoint: deps.URL + "/embed", Timeout: time.Second},
++					Reranker:    cache.SemanticServiceOptions{Endpoint: deps.URL + "/rerank", Timeout: time.Second},
+ 					VectorStore: cache.SemanticVectorStoreOptions{Driver: "qdrant", Address: deps.URL, Collection: "l3"},
+ 				}
+ 				o, err := cache.New(opts)

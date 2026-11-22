@@ -1,0 +1,119 @@
+{
+  "schema": "m11_v19_independent_pre_review",
+  "at_utc": "2026-11-04T07:17:56.855163+00:00",
+  "accepted": false,
+  "source_freeze": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\m11-source-freeze-v19.json",
+    "sha256": "880721449fa99d20c1e3a7d9e4d42b2dbcf2675d8b99d4f9156000829112bddd"
+  },
+  "reviewed_v19_source_files": {
+    "internal/api/server.go": "dbd90100559768bda042c3072ba8ebe78fe8824b4fee74f5b08aeb287aa09ccb",
+    "internal/api/cache_handler.go": "c84358056e56e59530d6149f4239e57ba41f6e83e51afb65b7a526a7b393ad7b",
+    "internal/api/latency_phases.go": "7bac87aff3a1d94800e88f44c8b8464766f1ee276b4f66a7744c1f08a8639f5d",
+    "internal/api/semantic_overlap.go": "880ff8af2ca554a5c6ab3591f1a283434f2d6d383886b34c30bf9a1f280b4627",
+    "internal/api/semantic_overlap_test.go": "5ed20fd8284ce75314e068cb1dcd5a859f506e7a48ce06a1e4cb44bd8e12b433",
+    "docs/interfaces/api.md": "072ce676dd5b6d7cf2859e732d7bfda331b0c035a720d622b162a3b34f6a2cb3"
+  },
+  "incremental_patch": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\m11-v18-to-v19.patch",
+    "sha256": "7b1171a1d4b5da45016e9a108069aae2f9ac56891aa1f6fd1dc9ee6ebd659893"
+  },
+  "findings": [
+    {
+      "priority": 1,
+      "id": "panic_response_cleanup",
+      "file": "internal/api/server.go",
+      "line": 807,
+      "trigger": "Unique Do returns a real streaming Response, then pending semantic lookup panics before semantic verdict is applied",
+      "evidence": "Independent actual-handler overlay test returns after panic with response.closed=false; handler rethrows at807 before registering final defer resp.Close at1521, then WorkTicket/inflight defers release",
+      "required_fix": "Establish ownership cleanup for every actual Do response before a semantic panic can escape; synchronize Close before releasing real work/inflight on panic",
+      "test": "TestIndependentOverlapPanicClosesOwnedResponseBeforeRelease"
+    },
+    {
+      "priority": 1,
+      "id": "client_cancel_early_inflight_release",
+      "file": "internal/api/server.go",
+      "line": 1366,
+      "trigger": "Client cancels while Do returns both a response and a cancellation error; actual Response.Close remains blocked",
+      "evidence": "Independent Close-barrier test observed concurrency0 while tokens192 and Close still blocked; this advertises reusable concurrency before response cleanup completes",
+      "required_fix": "For overlap response ownership, finish actual Close before guard.release/finish accounting on client cancellation and all discarded-attempt paths",
+      "test": "TestIndependentOverlapClientCancelHoldsInflightUntilCloseReturns"
+    },
+    {
+      "priority": 1,
+      "id": "real_transport_fault_masked_by_cache_cause",
+      "file": "internal/api/server.go",
+      "line": 1318,
+      "trigger": "Adapter has an independent io.ErrUnexpectedEOF failure and returns it after a legitimate HIT cancels generation",
+      "evidence": "Barrier test returns cached200 but EWMAErrorRate remains0; broad cause==cache-won test masks all sendErr values, including non-context errors",
+      "required_fix": "Only neutralize cancellation errors causally matching the cache-won cancellation; preserve unrelated actual transport errors even when generation cause is cache-won",
+      "test": "TestIndependentOverlapNonCancelFaultNotHiddenByCacheWonCause"
+    }
+  ],
+  "nonblocking_static_checks": {
+    "singleflight_join_before_async_lookup": true,
+    "handler_exclusive_map_response_join_work_ownership": true,
+    "worker_only_publishes_immutable_result_through_buffered_channel": true,
+    "MISS_reuses_first_response_and_retry_waits_semantic_verdict": true,
+    "normal_HIT_waits_Do_and_Close_before_release": true,
+    "cache_HIT_can_survive_route_failure": true,
+    "defaultoff_nonstream_livefanout_stay_serial": true,
+    "semantic_parallel_span_excluded_from_additive_phase": true,
+    "remote_end_and_canceled_units_remain_unknown": true
+  },
+  "M0_review": {
+    "accepted_config_scope_only": true,
+    "source_sha256": {
+      "internal/config/config.go": "3e2c20a33734993d662125ac3c6bf091d11a8c012b557e06662cfc2ee9ed2d12",
+      "internal/config/semantic_overlap_config_test.go": "c53f3b3e9b8565b1e022d9ee27684e41a03c812bf3d1f75a74d0c158257e33e2",
+      "config/config.example.yaml": "1fce15440f9d496450d599411c80399c51cfbf760ac2683412fc8924b679a495",
+      "docs/interfaces/config.md": "e30d65319a9e099404217a3a9f52ab827d9d739b52a3857e952df5d72aff82dc"
+    },
+    "semantics": "bool overlap_upstream defaultsfalse, explicit true/off and invalid types covered; does not implicitly enableL3; samplefalse and contract explicit",
+    "observed_module_test": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\config-module-tests.log",
+      "sha256": "bd4a2ab066b838ea8e523626d67b338b247ef56de6715b6fddfe212e6b7d1dae",
+      "result": "PASS0.757s; owner-run log read"
+    }
+  },
+  "independent_reproduction": {
+    "overlay": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\independent-overlay-red-v19\\overlay.json",
+      "sha256": "29fa5edb50d1ef7cad2b3dabaa220df0046c41fe1b562300900470e307b5e2de"
+    },
+    "fixture": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\independent-overlay-red-v19\\independent_overlap_review_test.go",
+      "sha256": "9f3925750f2ce1b984045cfa96e2a4a50978e4f218e72a8a564f9b5e2e3eb321"
+    },
+    "binding": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\independent-overlay-red-v19\\SOURCE-BINDING.json",
+      "sha256": "c69d10ca58b7b7bed6c66a9edc35bb2c7726136b446ba7ddf0a9805a3e5d8481"
+    },
+    "injection_scope": "Only the lookup callback for newSemanticOverlap can be test-overridden to force a handler panic; frozen v19 six-source overlay otherwise unchanged. Noncancel-fault and clientcancel fixtures use normal real HTTP L3 lookup and custom public Adapter responses. No repository source file changed.",
+    "command": "CGO_ENABLED=0 GOMAXPROCS=4 go test -p4 -overlay=<overlay.json> ./internal/api -run ^TestIndependentOverlap -count=1 -timeout=15s -v",
+    "result": "3 FAIL/0.104s; meaningful negative evidence, not build/setup error",
+    "log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\independent-overlay-red-v19\\go-test-002.log",
+      "sha256": "4094a7b75aeceb8052d534548d1e7c38225b817f4e10c856ee495fe9a253dbfd"
+    },
+    "preserved_initial_command_error": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\takeover-20261104-01a1a514\\overlap-v19\\independent-overlay-red-v19\\go-test.log",
+      "sha256": "89463d6e04a0a332e798b5f107deec92d178c66c0d445adaf7420c5b8eda5bd8",
+      "reason": "Reviewer initially misspelled -timeout15s; corrected as -timeout=15s without changing test or production source"
+    }
+  },
+  "owner_test_artifacts_verified": {
+    "test-failure-001.log": "967c2624934d8e86d9cb1136776452d5328520251a62ff08f9c12e8c7698cf5f",
+    "test-failure-001.json": "5e1ff90c4b556c3e82463923b6673e966e903799a954240c89b851faa030a0b2",
+    "targeted-test-003.log": "f900dc1381dc923284ad5255c19e3c4486d715e701c7e9ae3c7cfc76a0822cf8",
+    "api-package-test-004.log": "fe66505a4f9803a1a8c38268090fcfbffcd3946eac2a7a86acdd4aee71307b83",
+    "api-package-test-005.log": "d220c7159584cd11cb03cb8f29d154764a7f366aa85c26a7c1a5815268d80ac7",
+    "api-race-test-006.log": "6642be0fc40db56109419e83a85f1e1427c5c6a882a800efe9a1e6b5d0712617"
+  },
+  "race_status": "Execution error0xc0000139 retained; not a pass. Root investigating toolchain PATH separately.",
+  "required_next_step": "Preserve v19 source and all failures; implement bounded r2 correction and rerun narrow independent barriers plus package/race checks as feasible; final candidate must bind corrected source/build anew",
+  "performance_valid": false,
+  "formal_pairs_added": 0,
+  "services_or_native_load_started": false,
+  "archive_replacement_action_by_reviewer": false
+}

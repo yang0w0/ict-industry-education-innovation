@@ -1,0 +1,57 @@
+{
+  "status": "PASS_LOCAL",
+  "baseline_binary_sha256": "5359a28005cb223ddf19b1a4a53c378588d969c6a06982eb7f626364a1a13040",
+  "baseline_reference_receipt_sha256": "8609408ed58594d380ece95bd8a4dc2c6dbaf93b4e9290d3d1796383ad654186",
+  "candidate_binary": "gateway-cold-vector-immediate",
+  "candidate_binary_sha256": "e51f0a8693aaa704515fa1ab39ad3d2c2ed06a5799ea05e32d70a63d297bc01e",
+  "candidate_binary_bytes": 33112227,
+  "frozen_source_files": {
+    "semantic_stage1.go": "9e83b8e054283db1a5c04a1d50378b5d9ce5e3d64c7ce44e567cc1976b97e984",
+    "semantic.go": "5a02b2c2ce3ee5088827e175762604c69ac54045d4e7e8d9a8637bd661756cff",
+    "semantic_search_flight.go": "9beb4877d171cfaa74172eb842715c5162b5bf125d86bbe269c15010db33c680"
+  },
+  "overlay_source_files": {
+    "semantic_stage1.go": "d80e4a4f47a3cafece6550ff5ce466b522df44927238a8306a9305250ee6ae75",
+    "semantic.go": "dd2fde2f8481c5e08111b26f3b39b69cf553cce5f4b7ce5dfb30fd571e9e10d0",
+    "semantic_search_flight.go": "37ba2c0f001ca7a5a623e89fc7c716de546df26242472f414a30590e55924900"
+  },
+  "validation_artifacts": {
+    "semantic_vector_immediate_ab_test.go": "b5deb137d400e989a3bbffb8ece733ca4a68ffd2bc89cf3357bc5718f0e0e74b",
+    "semantic_vector_immediate_test.go": "c585e1f8760265cb648c075e29c38fc3cf9e9fa7a88fa2d69053d0c5dad619c5",
+    "gcc-relative.py": "4a2331f50718061552d42783182a90708566e445ffd34654f38067658a9e1d39",
+    "ab-frozen.log": "3a009df70a5fa7aa49d5093137a03a96f4d0788549a3d6de92ab86b943225dd9",
+    "ab-proposed.log": "ad13c98c38e8fa543bc527203510dce0c4a84f7cc04748d7de05265ab5d2ee82",
+    "repeat-tests.log": "01b408bbc522ef04c0f24e89afc7bcc4d9c6aeb474a491769459df9ebd9dcf95",
+    "race-tests.log": "a73b93982075be9016276c9520016e04bc18ce1731459eedefd4378c7d85dbb9",
+    "go-build-info.log": "be7faa6f3413871ca8cc5a94463c8b2b89f7ebaf774ab3e89d84b5b75a9f53ad",
+    "prepare_overlay.py": "62966f375fd37a276511dc1f260d403a3d8ad498482ba29fe41a4ca9702bc21c",
+    "reproduce.py": "d86bd22947853aacfd31b95458a0ae2c04ca40bfcc0524850f6b538553252ed0"
+  },
+  "go": "go version go1.27.4 windows/amd64",
+  "gcc": "gcc.exe (MinGW-W64 x86_64-ucrt-posix-seh, built by Brecht Sanders, r3) 16.2.0",
+  "build": [
+    "go",
+    "build",
+    "-trimpath",
+    "./cmd/gateway"
+  ],
+  "build_environment": {
+    "GOOS": "linux",
+    "GOARCH": "amd64",
+    "GOAMD64": "v1",
+    "CGO_ENABLED": "0"
+  },
+  "regression_filter": "^(TestVectorImmediate.*|TestStage1(CompleteEmptySnapshotAndLocalWrites|TruncatedSnapshotAndEvictionEscalate|LocalWriteDoesNotRefreshGlobalSnapshot|RefreshPublishesCompleteSnapshotAtomically)|TestSemanticIndexBuild(CancellationRetainsCompleteSnapshot|ResetRejectsOldGeneration)|TestSemanticSearchDeliveryExpiryFenceAndDeepCopy|TestSemanticEmbeddingFlightKeyPreservesIdentityQuestionAndContext)$",
+  "regression_repetitions": 20,
+  "race_repetitions": 5,
+  "race_link_flag": "-ldflags=-extldflags=-Wl,--disable-high-entropy-va,--disable-dynamicbase,--image-base,0x400000",
+  "race_cgo_ldflags": "-BE:/routecache-audit-gcc16-20261111/lib/gcc/x86_64-w64-mingw32/16.2.0/ -BE:/routecache-audit-gcc16-20261111/x86_64-w64-mingw32/lib/",
+  "ab_repetitions_each": 5,
+  "ab_vector_http_calls": {
+    "frozen": 2,
+    "proposed": 1
+  },
+  "ab_identical_result": "source=07cbe61f-5d9c-e3ba-712c-9746bef0e0e8 answer_sha256=0db52f4076c082518412afd3dd3576e2cb0c63703fd7fed5e23ade60efef31d9 score=0.9096948313812756 margin=0.9096948313812756",
+  "sockets": 0,
+  "live_qdrant_or_gateway_measurement": false
+}

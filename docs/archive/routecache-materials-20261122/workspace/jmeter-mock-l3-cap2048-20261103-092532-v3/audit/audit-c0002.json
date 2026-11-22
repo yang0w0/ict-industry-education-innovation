@@ -1,0 +1,110 @@
+{
+  "schema": "independent-c0002-audit-v1",
+  "scope": "offline evidence only; no HTTP or process control",
+  "formal_qualification": false,
+  "arms": {
+    "baseline": {
+      "checks": {
+        "identity": true,
+        "request_identity_index": true,
+        "body_hash_matches_bound_workload": true,
+        "workload_hash_binding": true,
+        "complete_denominator": true,
+        "status_totals_match": true,
+        "mock_capacity_2048": true
+      },
+      "counts": {
+        "started": 219,
+        "successful": 219,
+        "failed": 0,
+        "statuses": {
+          "200": 219
+        },
+        "cohorts": {
+          "NEW": 110,
+          "REPEAT": 109
+        }
+      },
+      "measured_mock_running_peak": 2.0,
+      "evidence_sha256": {
+        "sampler-start.json": "e358763af645868f16c68c37a34c1891447380496521952f6068982021286c16",
+        "sampler-final.json": "fa63b8413756ee266150ee8e4dd0bbd02ab9d702e35f39cff97dba98a92f56df",
+        "launch.json": "74f73be7f86bb64ceb391ef5e16ceae3bf01aa91498268c0500fcf6f848451d7",
+        "requests.jtl": "be79d13d1f14865ce3f0213decc041c65f54aca68183dac71cc575e1eaad7913",
+        "result.json": "aaa489e4ab33010bd078cdeaacf6e3b854837733f0bfa4bec33981b3edf6ec2d"
+      }
+    },
+    "l3": {
+      "checks": {
+        "identity": true,
+        "request_identity_index": true,
+        "body_hash_matches_bound_workload": true,
+        "workload_hash_binding": true,
+        "complete_denominator": true,
+        "status_totals_match": true,
+        "mock_capacity_2048": true
+      },
+      "counts": {
+        "started": 328,
+        "successful": 328,
+        "failed": 0,
+        "statuses": {
+          "200": 328
+        },
+        "cohorts": {
+          "NEW": 164,
+          "REPEAT": 164
+        }
+      },
+      "measured_mock_running_peak": 2.0,
+      "evidence_sha256": {
+        "sampler-start.json": "bf7d316501ec972b4e5c1e545cc659324440e355a1d0309525316013ea963b20",
+        "sampler-final.json": "e0bca7d7ae8bcde4ac5f439500bd3151db94c43dd04136a00a612777b5ca9d93",
+        "launch.json": "74050b7196731a3bc3c1d6e6f418a0b92b4e1780de620868ccc6b6023bbcc1e9",
+        "requests.jtl": "ad18a3aca2e777df515330fd84b8a29ac571f0b1d559f2643419a569c8a4b5c7",
+        "result.json": "f6cd4137c9cd62af36c38e966a7307d6be4ea6d179876f69a1087ed4e370f20a"
+      }
+    }
+  },
+  "checks": {
+    "gateway_capacity_and_wait": true,
+    "native_l3_exercised": true,
+    "paired_common_body_hashes": true
+  },
+  "l3_evidence": {
+    "capacities": {
+      "gateway": 2048,
+      "short_queue": 2048,
+      "long_queue": 2048,
+      "max_wait_ms": 120000
+    },
+    "l3_hits": 120,
+    "new_l3_hits": 0,
+    "repeat_l3_hits": 120,
+    "qdrant_rest_counter_deltas": {
+      "rest_responses_total{method=\"POST\",endpoint=\"/collections/{name}/points/scroll\",status=\"200\"}": 88,
+      "rest_responses_total{method=\"PUT\",endpoint=\"/collections/{name}/points\",status=\"200\"}": 174,
+      "rest_responses_total{method=\"POST\",endpoint=\"/collections/{name}/points/query\",status=\"200\"}": 155,
+      "rest_responses_total{method=\"PUT\",endpoint=\"/collections/{name}/index\",status=\"200\"}": 0
+    },
+    "native_model_task_evidence": {
+      "embedding": {
+        "task_launches_in_c2_l3_measurement_interval": 181,
+        "first": [
+          "1.25.574.748 I slot launch_slot_: id  6 | task 12 | processing task, is_child = 0"
+        ],
+        "time_binding": "process create_time plus log monotonic relative prefix; approximate startup-origin offset"
+      },
+      "reranker": {
+        "task_launches_in_c2_l3_measurement_interval": 207,
+        "first": [
+          "1.25.082.890 I slot launch_slot_: id  2 | task 2 | processing task, is_child = 0"
+        ],
+        "time_binding": "process create_time plus log monotonic relative prefix; approximate startup-origin offset"
+      }
+    },
+    "collection": 178
+  },
+  "paired_common_requests": 219,
+  "verified": true
+}

@@ -1,0 +1,66 @@
+{
+  "schema": "m8_early_reject_independent_pre_review_v1",
+  "at_utc": "2026-11-04T05:51:54.1318784Z",
+  "candidate_frozen": false,
+  "scope": "New takeover M8 diff against m8-early-reject/before only; inherited WIP preserved",
+  "core_logic_review_accepted": true,
+  "source_sha256": {
+    "internal/cache/semantic.go": "993dba93720da78942356bda740109b9b56802038a26a647518c9f3b47337487",
+    "internal/cache/semantic_cache_vectors.go": "9c40a9a5460a7804c27789f54cfe567002e913e323a608d938c83b5fd737cd61",
+    "docs/interfaces/cache.md": "3044bbeb3b189f8fc8d51b7a07066843b1d2136d95083eda2272809f95df87e8",
+    "internal/cache/semantic_runtime_regression_test.go": "ff31cb84c726ca536cbf12374a95275d2812c370f9cb82c02f38b24a5ac79573"
+  },
+  "findings": [],
+  "safety_proof": [
+    "Every current rerank-shortlist candidate must violate semantic threshold or target compatibility for early rejection; any potentially eligible candidate keeps original entire batch",
+    "Shortlist is the same pre-existing top-k slice; moving it before all-candidate veto introduces no new winner or pruning of within-batch low-score/wrong-target competitors",
+    "Fusion, reranker threshold, target consistency and different-answer margin logic are unchanged",
+    "Semantic score NaN is treated conservatively by !(score<threshold), preventing incomplete proof from rejecting a potential candidate",
+    "Prediction veto only skips optional speculation; fresh vector retrieval remains authoritative before lookup decision",
+    "Early MISS returns Score/Margin zero as unmeasured; no manufactured rerank measurement or cache answer",
+    "No threshold/config/Mock/output/scoring boundary changes observed"
+  ],
+  "lifecycle_review": [
+    "Early return remains inside existing lookup defer chain: speculation.cancel(), cancel query budget, release workflow admission",
+    "Speculation result channel remains buffered1; worker can publish after caller leaves without blocking",
+    "Dependency/memo worker ownership/release code unchanged; no early sem token release introduced",
+    "Optional speculation may already have started before foreground veto, so skip count is not automatically saved RPC count"
+  ],
+  "tests_observed": {
+    "module_result": "ok maas-smart-gateway/internal/cache 34.979s",
+    "targeted_result": "CertainRejection/MixedCertainRejection/LowScoreCompetitor PASS observed; tests run by M8 owner, not rerun by reviewer",
+    "module_log": "m8-early-reject/module-tests.log",
+    "targeted_log": "m8-early-reject/targeted-tests.log"
+  },
+  "pending_before_runtime_admission": [
+    "Freeze candidate-v18 and build/source/config provenance then recheck source hashes",
+    "New rerank mode mixed_veto/shortlist_veto requires exact collector validator whitelist/shape and fixture updates; unknown time/RPC fields stay null",
+    "Native diagnostic remains C64/60s and requires independent source/resource/budget admission",
+    "No empirical evidence yet that historical19 low_margin tail requests are covered; no causal endpoint benefit claimed"
+  ],
+  "limitations": [
+    "Read-only static review plus existing logs; no reviewer-run test/load",
+    "Full backend HTTP resource release remains unmeasured",
+    "No fair D/O result or formal pair added"
+  ],
+  "early_veto_observation_contract": {
+    "rpc_started": null,
+    "restrict_modes_to": "rerank only; exact-null shape, other dependency gates unchanged",
+    "work_ns": null,
+    "optional_speculation_RPC_work": "unknown; may have started before veto",
+    "cancellation": "lookup defer calls stop before caller returns, but shared worker/service termination and HTTP release are not observed",
+    "gate_wait_ns": null,
+    "shared_wait_ns": null,
+    "modes": [
+      "mixed_veto",
+      "shortlist_veto"
+    ],
+    "gate": "",
+    "rpc_done": null,
+    "foreground_rerank_not_executed": true,
+    "status": "",
+    "caller_ns": null,
+    "valid_count_interpretation": "veto invocation count only, not canceled/completed/saved RPC count",
+    "remaining_ns": null
+  }
+}

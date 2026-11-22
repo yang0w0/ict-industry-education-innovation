@@ -1,0 +1,33 @@
+Traceback (most recent call last):
+  File "workspace/routecache-stage-delivery-20261106\ch15-main\tests\tail-opt\run_all_isolated.py", line 78, in <module>
+    main()
+    ~~~~^^
+  File "workspace/routecache-stage-delivery-20261106\ch15-main\tests\tail-opt\run_all_isolated.py", line 40, in main
+    proc = base.spawn([str(binaries / "mock.exe"), "-addr", f"127.0.0.1:{9000+index}",
+        "-node-id", f"mock-{chr(96+index)}", "-model-name", "mock",
+        "-base-latency-ms", str(latency), "-tpot-ms", str(tpot),
+        "-queue-threshold", "16", "-max-inflight", "200"], out / f"mock-{index}.log", env)
+  File "workspace/routecache-stage-delivery-20261106\ch15-main\tests\tail-opt\reproduce.py", line 61, in spawn
+    return subprocess.Popen(cmd, cwd=ROOT, env=merged, stdout=handle, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+           ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "local-input/subprocess.py", line 1039, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                        pass_fds, cwd, env,
+                        ^^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+                        gid, gids, uid, umask,
+                        ^^^^^^^^^^^^^^^^^^^^^^
+                        start_new_session, process_group)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "local-input/subprocess.py", line 1553, in _execute_child
+    hp, ht, pid, tid = _winapi.CreateProcess(executable, args,
+                       ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+                             # no special security
+                             ^^^^^^^^^^^^^^^^^^^^^
+    ...<4 lines>...
+                             cwd,
+                             ^^^^
+                             startupinfo)
+                             ^^^^^^^^^^^^
+FileNotFoundError: [WinError 2] 系统找不到指定的文件。

@@ -1,0 +1,23 @@
+C32 全功能配置说明（2026-11-13）
+
+基线定义：同一候选网关二进制，cache.enabled=false、L3=false、prefix=false，CLI -routing=round_robin；不是直连Mock。
+网关定义：weighted_cost；L1准入、L2 memory、L3 enforce、reuse enforce全部启用，cache.read_only=false；prefix、staged、overlap_upstream、Stage1与向量快照预热启用，graceful index/profile refresh及歧义写回抑制保留。
+L3 score.threshold=0.7、margin=0.06、查询并发8、原候选数/服务时限/查询预算/HNSW EF256及复核并发2/候选2/调用名额50000不变。判定模型仍是原EDU循环20/35/50ms的本机模拟服务，不按GT给意见。
+
+兼容的路由附加项：
+- output_pools=true：128/256/1024公开默认阈值，各桶继承原权重，xlong不加端点限制或额外Token配额；原池max_tokens=128，不能宣称四个输出桶都充分覆盖。
+- affinity_override=true：reduce=1.2、break=1.5、floor=0.2、break_on_overload=true，配合prefix；不修改原路由权重。
+- decode_guard=true：weighted_cost兼容，使用公开DG22有效默认值；fit10秒、calibration20秒，必须报告实际训练/回退状态，不能把enabled当已经产生收益。
+
+机制边界：
+staged本身拥有流式complete_replay请求协调；overlap_upstream=true保留，但旧legacy overlap不是同时额外运行的第二个执行核心。singleflight保留complete_replay；互斥live_fanout不启用。固定stream=true后，访问日志/实际请求应证明staged适用。
+vectorwarm以disable_vector_snapshot_warm=false启用。等待初次操作终态并报告vectorwarm_ready/result；关闭开关的反值不能误当关闭。L2使用memory，不是Redis跨副本验证。
+未盲目开启主动拒绝限流/overload/admission、需要独立成员分组的TTFT/TPOT或input-isolation池、service_curve专用预测/尾部/放大路径、miss-conversion语料、诊断或测试fixture。MAAS_GATEWAY_ENABLE_TEST_CACHE_FIXTURE和MAAS_GATEWAY_ENABLE_L3_DIAGNOSTICS均固定0。
+
+数据与验收：
+G的__OWNED_QDRANT_URL__必须替换为本臂自有storage复制服务；collection名仍opt_n11000_v4_hnsw32，复制必须保持原生ID/payload/vector，不写原33000库。每个G臂独立复制，在线缓存写入仅发生在自己的克隆中。
+旧readonly压测的stores==0、无L1准入/提升断言不再适用；需报告真实分层HIT/MERGED、写入和克隆变化，并保留全部实际REPEAT分母、GT精确答案、零NEW复用与错误检查。Mock回源不是数学正确性来源，不能因是Mock就忽略其被缓存后产生的错误复用。
+仍需独立统计HIT/MERGED时可能发生的投机上游、取消与completed账目，不能假设HIT一定没有生成工作。L1/L2/prefix开关启用不保证原始语义重复池会产生足够精确/前缀复用；不改原池制造命中。
+AIPerf本轮32并发、发压60秒、grace120秒，使用原冻结50/50顺序输入。TPOT须区分缓存回放与回源Mock单位，不当成真实模型token生成速度。
+
+纯配置校验：按官方-check-config接口使用5e3候选binary，两face均exit0；占位仅在临时验证cfg替换loopback28333，未构造服务。原冻结profile字节未改，命令/配置/log/exit见profile-validation/receipt.json。

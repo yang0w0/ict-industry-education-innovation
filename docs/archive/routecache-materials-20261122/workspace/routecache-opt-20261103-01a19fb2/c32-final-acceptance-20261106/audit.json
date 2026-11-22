@@ -1,0 +1,520 @@
+{
+  "schema": "routecache_final_requirements_budget_evidence_audit_v1",
+  "date": "2026-11-06 Asia/Shanghai",
+  "scope": "finite current-user completion checklist; read-only historical evidence reuse",
+  "project_complete": false,
+  "services_started": 0,
+  "load_started": 0,
+  "budget": {
+    "seed": 22402,
+    "new_ledger_charges_sum": 42510,
+    "charge_count": 116,
+    "charge_chain_errors": [],
+    "charged_total": 64912,
+    "total_ceiling": 86400,
+    "protected": 14640,
+    "C64_reserved": 1000,
+    "unreserved": 5848,
+    "ledger": {
+      "path": "load-ledger.jsonl",
+      "bytes": 113304,
+      "sha256": "f35d5cee7f360e89887fcd2d9473e3bd2d2c35de448073cf66b36a706da60f83"
+    }
+  },
+  "requirements": [
+    {
+      "id": "E01",
+      "class": "工程必须",
+      "requirement": "完整可构建源码",
+      "final_implementation": "恢复冻结DG22源码+P两个parser文件；online_epochs关闭；B24独立固定回退",
+      "existing_valid_evidence": "baseline-identity验证133生产输入、P物化；历史受测binary=2721b8a0…debe9d",
+      "gap": "最终便携源码、构建收据与默认入口尚待收口",
+      "completion_condition": "干净副本按文档构建；源文件/工具链/参数/binary/config身份绑定",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "E02",
+      "class": "工程必须",
+      "requirement": "依赖、脱敏配置、部署",
+      "final_implementation": "固定Go/module和全部外部服务版本；L1/L2/L3全开最终配置",
+      "existing_valid_evidence": "已有go.mod/go.sum、脱敏快照、实际服务资产绑定",
+      "gap": "旧绝对路径、未提交输入、缺二进制不能作为最终入口",
+      "completion_condition": "无个人绝对路径依赖；可取回依赖；一键基本运行与原生AIPerf入口",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "F01",
+      "class": "功能必须",
+      "requirement": "OpenAI核心请求链",
+      "final_implementation": "鉴权、模型列表/接入、非流式/流式、错误与重试语义",
+      "existing_valid_evidence": "历史有效D/G共31835请求，0请求错误；其他功能单测须按最终源码核对",
+      "gap": "不能由历史README功能勾选代替最终验收",
+      "completion_condition": "最终源码对应单测+必要真实HTTP集成；流式正文和DONE完整",
+      "status": "PENDING_FINAL_BINDING"
+    },
+    {
+      "id": "F02",
+      "class": "功能必须",
+      "requirement": "结束、取消、错误、释放",
+      "final_implementation": "SSE结束读尽；客户端取消不误熔断；连接和租约正确释放",
+      "existing_valid_evidence": "历史新组结束marker全覆盖、双节点停止前排空；旧G缺3713仍FAIL",
+      "gap": "最终源码并发与取消交错、真实停止时延待验证",
+      "completion_condition": "定向单测/race/集成；无悬挂连接/并发计数；所有已发请求终态保留",
+      "status": "PENDING_FINAL_BINDING"
+    },
+    {
+      "id": "F03",
+      "class": "功能必须",
+      "requirement": "缓存隔离、正确回放、回源",
+      "final_implementation": "租户/模型/请求参数隔离；L1/L2/L3与singleflight；安全SSE回放",
+      "existing_valid_evidence": "历史3746 SAFE_REPLAY HIT、HIT Do=0、16282 MISS实际回源",
+      "gap": "最终源码对应隔离与缓存层端到端覆盖待绑定",
+      "completion_condition": "隔离负例、正确回放和回源数逐项匹配；完整缓存全开",
+      "status": "PENDING_FINAL_BINDING"
+    },
+    {
+      "id": "F04",
+      "class": "功能必须",
+      "requirement": "调度及并发状态",
+      "final_implementation": "S1+冻结DG22 guard；信号陈旧保护、原子准入、回退",
+      "existing_valid_evidence": "历史快/慢分配10897/5385；guard第3分钟后不改派；已有根因诊断",
+      "gap": "近同速、多节点、公平/饥饿、陈旧和开销须对应最终源码",
+      "completion_condition": "受控状态/时钟及并发测试；必要HTTP小场景；报告份额/等待/开销，不以Mock断言硬件收益",
+      "status": "PENDING_FINAL_BINDING"
+    },
+    {
+      "id": "F05",
+      "class": "功能必须",
+      "requirement": "构建、单测与race",
+      "final_implementation": "使用最终交付输入验证核心模块",
+      "existing_valid_evidence": "候选普通并发非race；曾有0xc0000139环境失败记录",
+      "gap": "须完成最终源码对应检查，不能宣称历史race失败为PASS",
+      "completion_condition": "build和必要单测通过；race成功或保留明确外部阻断",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "R01",
+      "class": "运行必须",
+      "requirement": "连续写数据库库存与容量",
+      "final_implementation": "一个同时解决动态取样和256MiB allocated证明的最小机制",
+      "existing_valid_evidence": "v5 poll8三次失败：1.125s次数耗尽；后两次非原子partial高于门",
+      "gap": "活跃期完整同刻容量合规UNKNOWN；现方法NO_GO",
+      "completion_condition": "完整范围含临时文件；有效同刻计量/有证明的硬界；不得拼接/加门/停库替代",
+      "status": "BLOCKED_METHOD"
+    },
+    {
+      "id": "R02",
+      "class": "运行必须",
+      "requirement": "停止补丁绑定及真实停止",
+      "final_implementation": "复用stop_control共享停止、首错锁存、归属校验和共同40s清理期限",
+      "existing_valid_evidence": "最终13/13仅假Runtime/假collector离线通过，未部署",
+      "gap": "新绑定与真实退出时延、取消后无后续HTTP/扫描待验证",
+      "completion_condition": "失败注入首次锁存；先停服务再等观察；确认原PID退出并记录真实时延/forced/退出码",
+      "status": "PENDING_REAL_RUN"
+    },
+    {
+      "id": "R03",
+      "class": "运行必须",
+      "requirement": "资源准入和证据完整性",
+      "final_implementation": "13根范围、24GiB门、历史内存门及MC保护",
+      "existing_valid_evidence": "历史c32资源完整；23归档与恢复映射必须保留",
+      "gap": "当前可用RAM约9.4GiB低于12GiB原生启动门（主控观测）",
+      "completion_condition": "服务前和native前新准入；不动MC/他人进程/缓存/归档；采样峰值明确标注",
+      "status": "BLOCKED_MEMORY"
+    },
+    {
+      "id": "P01",
+      "class": "性能必须",
+      "requirement": "最终C32同期直连D/G",
+      "final_implementation": "原生AIPerf0.13.0，C32，每臂600s，同后端/输入规则，全开G",
+      "existing_valid_evidence": "历史固定Mock单组49.59%/38.93%，D确实不经过网关",
+      "gap": "最终源码/配置/观测变更不能直接继承历史数值",
+      "completion_condition": "预冻结计划；每对TTFT P99降低≥40%、全请求平均TPOT降低≥30%；保留全分母",
+      "status": "BLOCKED_ADMISSION"
+    },
+    {
+      "id": "P02",
+      "class": "性能必须",
+      "requirement": "独立重复和顺序",
+      "final_implementation": "3独立重启配对D/G、G/D、D/G；不自动追加或挑选成功",
+      "existing_valid_evidence": "历史只1组D→G；baseline drift和跨轮稳定未验证",
+      "gap": "6最终臂7800s超过未预留5848s",
+      "completion_condition": "所有3配对均完整并逐对达到40%/30%；报告每轮和方向；仅称该有限系列稳定性",
+      "status": "BLOCKED_BUDGET"
+    },
+    {
+      "id": "P03",
+      "class": "性能必须",
+      "requirement": "C64必要容量/运行验证",
+      "final_implementation": "只按原用途使用1000s C64预留；最终独立计划先绑定生命周期",
+      "existing_valid_evidence": "历史C64其他实现/短测不等于最终DG22+P验收",
+      "gap": "最终C64计划、资源门及实际对照未完成",
+      "completion_condition": "保留完整D/G指标与并发；短测单独标记，不替代C32长测/跨轮/真实模型",
+      "status": "BLOCKED_ADMISSION"
+    },
+    {
+      "id": "P04",
+      "class": "性能必须",
+      "requirement": "P50诊断与取舍",
+      "final_implementation": "核查可修复缺陷；保留已诊断的调度/Mock负载取舍",
+      "existing_valid_evidence": "快→快MISS3077条确实变慢；队列和legacy inflight缩放机制；非纯排序假象",
+      "gap": "最终版本需完整披露并检验是否有实际可修缺陷",
+      "completion_condition": "TTFT/TPOT全均值/P50/P95/P99；不宣称所有延迟改善；不事后新增/放宽门",
+      "status": "DIAGNOSIS_REUSABLE"
+    },
+    {
+      "id": "P05",
+      "class": "性能必须",
+      "requirement": "全量指标与正确统计",
+      "final_implementation": "请求成功/错/超时/取消全分母；HIT/MISS、节点份额、等待、回源、吞吐与资源",
+      "existing_valid_evidence": "历史SUMMARY和all-native-metrics字段完整；11807/20028请求无筛选",
+      "gap": "最终组尚未运行；TPOT仅ms/Mock单位且含HIT零值",
+      "completion_condition": "逐组基线/G/改善率；原生RPS分母含drain；不能混短测/回放/单测/长测",
+      "status": "PENDING_FINAL_RUN"
+    },
+    {
+      "id": "D01",
+      "class": "交付必须",
+      "requirement": "双仓库最终同步",
+      "final_implementation": "yang noooow；ch15 main；不强推、不夹带WIP/敏感配置",
+      "existing_valid_evidence": "上阶段文档提交56ab0049…与bdd0cfca…仅为文档",
+      "gap": "完整必需验收尚未全通过，不能发布为最终完成",
+      "completion_condition": "最终源码/配置/入口/证据+README一致；远端提交、链接和干净副本构建运行核验",
+      "status": "PENDING_ALL_MANDATORY"
+    },
+    {
+      "id": "X01",
+      "class": "可淘汰候选",
+      "requirement": "online_epochs",
+      "final_implementation": "默认关闭；无需为其无限补验收",
+      "existing_valid_evidence": "离线状态可用；真实Qdrant专项FAIL；ABBA NOT_RUN；性能UNKNOWN",
+      "gap": "不得混入最终默认或宣称候选性能REJECT/收益",
+      "completion_condition": "明确关闭/淘汰并保存全部失败与身份；不阻塞最小DG22+P源码交付",
+      "status": "EXCLUDED_FROM_DEFAULT"
+    },
+    {
+      "id": "X02",
+      "class": "本轮范围外",
+      "requirement": "真实PPU/Qwen硬件",
+      "final_implementation": "此前明确排除的硬件测试保持范围外",
+      "existing_valid_evidence": "用户已确认无合格真实后端；原题p7为真实PPU/Qwen验收条件",
+      "gap": "不得用Mock替代官方真实模型证据",
+      "completion_condition": "本地工程可推进；正式真实模型资格仍BLOCKED，需已授权且可用端点；不调用新付费服务",
+      "status": "OUT_OF_SCOPE_EXTERNAL_BLOCKER"
+    }
+  ],
+  "historical_fixed_Mock_only": {
+    "source_binary_sha256": "2721b8a0a4cd51402139a3f15e0ee435af7f9513516ce1689dece36abadebe9d",
+    "source": "frozen DG22 + parser P full cache, not B24",
+    "metrics": [
+      {
+        "metric": "TTFT均值",
+        "unit": "ms",
+        "D": 553.5263725671211,
+        "G": 301.4560061663671,
+        "improvement_percent": 45.538998481989715
+      },
+      {
+        "metric": "TTFT P50",
+        "unit": "ms",
+        "D": 245.786,
+        "G": 320.52835,
+        "improvement_percent": -30.409522918311044
+      },
+      {
+        "metric": "TTFT P95",
+        "unit": "ms",
+        "D": 966.64203,
+        "G": 481.54158499999994,
+        "improvement_percent": 50.18408365711142
+      },
+      {
+        "metric": "TTFT P99",
+        "unit": "ms",
+        "D": 990.8606880000002,
+        "G": 499.496855,
+        "improvement_percent": 49.58959810907345
+      },
+      {
+        "metric": "全请求TPOT均值",
+        "unit": "ms/Mock工作单位",
+        "D": 21.37896737168799,
+        "G": 13.05602193888288,
+        "improvement_percent": 38.930530591609056
+      },
+      {
+        "metric": "全请求TPOT P50",
+        "unit": "ms/Mock工作单位",
+        "D": 12.333480392156863,
+        "G": 13.60778434371524,
+        "improvement_percent": -10.33207100542954
+      },
+      {
+        "metric": "全请求TPOT P95",
+        "unit": "ms/Mock工作单位",
+        "D": 38.910631585972844,
+        "G": 23.996452351449275,
+        "improvement_percent": 38.32931676159192
+      },
+      {
+        "metric": "全请求TPOT P99",
+        "unit": "ms/Mock工作单位",
+        "D": 39.532704094808935,
+        "G": 24.450756643023645,
+        "improvement_percent": 38.15055862511998
+      },
+      {
+        "metric": "成功RPS",
+        "unit": "请求/s",
+        "D": 19.6154418329579,
+        "G": 33.29801127802212,
+        "improvement_percent": 69.75407213145078
+      },
+      {
+        "metric": "原生输出吞吐",
+        "unit": "Mock工作单位/s",
+        "D": 977.5773347541219,
+        "G": 1688.7451853185912,
+        "improvement_percent": 72.74798885791891
+      }
+    ],
+    "denominators": [
+      {
+        "role": "D",
+        "issued": 11807,
+        "success": 11807,
+        "errors": 0,
+        "timeouts": 0,
+        "cancelled": 0,
+        "observer_failures": 0,
+        "origins_excluding_primes": 11807,
+        "all_request_HIT_rate": 0.0,
+        "REPEAT_internal_HIT_rate": 0.0
+      },
+      {
+        "role": "G",
+        "issued": 20028,
+        "success": 20028,
+        "errors": 0,
+        "timeouts": 0,
+        "cancelled": 0,
+        "observer_failures": 0,
+        "origins_excluding_primes": 16282,
+        "all_request_HIT_rate": 0.18703814659476733,
+        "REPEAT_internal_HIT_rate": 0.37407629318953467
+      }
+    ],
+    "all_native_fields": "c32-toolchain-fixed-20261106/reporting/results/all-native-metrics.json",
+    "request_evidence": {
+      "D": {
+        "native_aggregate": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a01\\batches\\c032-direct\\artifacts\\profile_export_aiperf.json",
+        "native_raw": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a01\\batches\\c032-direct\\artifacts\\profile_export_raw.jsonl",
+        "raw_trace": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a01\\batches\\c032-direct\\artifacts\\profile_export.jsonl",
+        "layout": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a01\\native-basic-verification.json",
+        "backend_cost": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a01\\native-basic-verification.json",
+        "window": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a01\\batches\\c032-direct\\window.json",
+        "launch": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a01\\batches\\c032-direct\\launch.json",
+        "source_SSE_scope": "Mock work units; all issued, successful single-event cached delivery may be 0"
+      },
+      "G": {
+        "native_aggregate": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a02\\batches\\c032-gateway\\artifacts\\profile_export_aiperf.json",
+        "native_raw": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a02\\batches\\c032-gateway\\artifacts\\profile_export_raw.jsonl",
+        "raw_trace": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a02\\batches\\c032-gateway\\artifacts\\profile_export.jsonl",
+        "layout": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a02\\native-basic-verification.json",
+        "backend_cost": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a02\\native-basic-verification.json",
+        "window": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a02\\batches\\c032-gateway\\window.json",
+        "launch": "workspace/routecache-opt-20261103-01a19fb2\\l32fx\\a02\\batches\\c032-gateway\\launch.json",
+        "source_SSE_scope": "Mock work units; all issued, successful single-event cached delivery may be 0"
+      }
+    },
+    "limitations": [
+      "one fixedMock D/G pair only",
+      "different-length issuedprefixes of identicalfiniteinput; not identicalrequestpaired causal attribution",
+      "TTFT P50 andTPOT P50 worsened; allobservations retained",
+      "guard redirection ceased afterminute2 with unsupportedprediction fallback",
+      "nativeeffective_concurrency differs from exactSSEloop marker boundary"
+    ],
+    "not_new_final_acceptance": true
+  },
+  "finite_plan": {
+    "status": "REVIEWABLE_NOT_ADMITTED_NOT_RESERVED",
+    "order": [
+      "finish_portable_source_and_offline_checks",
+      "resolve_resource_contract_and_actual_admission",
+      "one_bound_real_function_stop_procedure",
+      "C32_pair1_D_G",
+      "C32_pair2_G_D",
+      "C32_pair3_D_G",
+      "separate_C64_original_purpose",
+      "clean_copy_and_remote_delivery"
+    ],
+    "single_service_load_controller": true,
+    "C32": {
+      "independent_pairs": 3,
+      "order": [
+        [
+          "D",
+          "G"
+        ],
+        [
+          "G",
+          "D"
+        ],
+        [
+          "D",
+          "G"
+        ]
+      ],
+      "concurrency": 32,
+      "workers": 4,
+      "record_processors": 2,
+      "issue_seconds_per_arm": 600,
+      "startup_seconds": 180,
+      "native_seconds_including_grace_export": 780,
+      "cleanup_seconds": 330,
+      "accounting_seconds": 10,
+      "precharge_seconds_per_arm": 1300,
+      "total_precharge_seconds": 7800,
+      "min_TTFT_P99_reduction": 0.4,
+      "min_all_request_mean_TPOT_reduction": 0.3,
+      "each_pair_must_pass": true,
+      "all_request_and_failure_denominators_required": true,
+      "old_single_pair_counts_as_new_final_repeat": false
+    },
+    "real_function_stop": {
+      "charge_seconds": 250,
+      "work_seconds": 200,
+      "cleanup_seconds": 40,
+      "accounting_seconds": 10,
+      "condition": "One frozen real volume/cancellation/Qdrant101-request business/readback procedure must fit inside this lifecycle. Short final-source HTTP/scheduler integration belongs to engineering Go integration tests, not a performance claim.",
+      "otherwise": "NO_GO; no automatic enlargement, reattempt or extra diagnostic activation"
+    },
+    "C64": {
+      "reserved_ceiling_seconds": 1000,
+      "source": "existing C64 purpose retained",
+      "native_issue_reference_seconds": 60,
+      "duration_class": "short capacity/runtime validation; not C32 600-second replacement",
+      "detailed_lifecycle_bound": false,
+      "state": "BLOCKED until final original-purpose plan fits reserve and resources"
+    },
+    "scheduler": {
+      "controlled_offline_cases": [
+        "equal_or_near_equal_nodes",
+        "multi_node_share_and_starvation",
+        "stale_signal_fallback",
+        "concurrent_admission_release",
+        "bounded_scheduling_overhead"
+      ],
+      "short_http_integration": "engineering Go integration/httptest against final source; preserve cases and results; not an added standalone performance arm",
+      "microbenchmark_is_long_test": false
+    },
+    "failure_policy": "Any integrity/resource/service gate failure closes group, preserves full charge and artifacts; no automatic replacement/retry. A valid performance failure remains failure, never an invitation to select another run. Cleanup allowance is already included in every arm; no retry money is assumed.",
+    "memory_gates_bytes": {
+      "prearm_stable": 14495514624,
+      "stable_seconds": 30,
+      "native_start": 12884901888,
+      "runtime": 8053063680
+    },
+    "budget": {
+      "C32": 7800,
+      "real_procedure_lower_bound": 250,
+      "unreserved_required_lower_bound": 8050,
+      "unreserved_available": 5848,
+      "minimum_gap_seconds": 2202,
+      "C64_separate_reserved": 1000,
+      "protected_untouched": 14640,
+      "new_reservation": 0,
+      "new_charge": 0
+    },
+    "activation_blockers": [
+      "resource measurement/capacity contract unresolved",
+      "current RAM below preserved native-start threshold",
+      "at least2202 seconds unreserved budget deficit",
+      "final source/config/build/observer identities and exact bounded functional/C64 lifecycle not sealed"
+    ],
+    "not_a_universal_stability_proof": "Three independent runs test this finite fixed-Mock series and both orders; they do not prove arbitrary times, loads, models or hardware."
+  },
+  "source_identities": [
+    {
+      "path": "load-ledger.jsonl",
+      "bytes": 113304,
+      "sha256": "f35d5cee7f360e89887fcd2d9473e3bd2d2c35de448073cf66b36a706da60f83"
+    },
+    {
+      "path": "budget-inheritance.json",
+      "bytes": 55382,
+      "sha256": "1491f642db868413e76a7eec88b616e295af8a80162368e8266719d01a94cd42"
+    },
+    {
+      "path": "c32-toolchain-fixed-20261106/RESULT.md",
+      "bytes": 12725,
+      "sha256": "7f02d3c502e16873c089450b4c3702a8cfaf1c7f9ce1e109a9d7980255ef46aa"
+    },
+    {
+      "path": "c32-toolchain-fixed-20261106/reporting/results/SUMMARY.json",
+      "bytes": 80411,
+      "sha256": "a5da9718adc91791149b39602f899b22bbb17010dc8ccde14f2f0992c903e67f"
+    },
+    {
+      "path": "c32-toolchain-fixed-20261106/reporting/results/acceptance-result.json",
+      "bytes": 1660,
+      "sha256": "3aa15d81a85597a6b6bfc97a1482cb4a7f071fdc736472bb43f3baa2346612e8"
+    },
+    {
+      "path": "c32-toolchain-fixed-20261106/reporting/results/all-native-metrics.json",
+      "bytes": 46152,
+      "sha256": "f46938e404067cffe48b321927e791d8792bad93714735e4673cc8b6b73758e3"
+    },
+    {
+      "path": "c32-toolchain-fixed-20261106/evidence-index.json",
+      "bytes": 132317,
+      "sha256": "18e0b664c343191dab236674221f22e758c25132ade9ef0945713a70a1c38857"
+    },
+    {
+      "path": "c32-toolchain-fixed-20261106/runner-src/plan.json",
+      "bytes": 9320,
+      "sha256": "4170a4218754f688d120988374dcf856e51cb21e8d3a17f4a99e0042be3621db"
+    },
+    {
+      "path": "c32-zero-load-diagnosis-20261106/DIAGNOSIS.md",
+      "bytes": 13658,
+      "sha256": "152f2f244763afdfb87ee1b1136e0699587dcfc221960827e0fac0724a573e6d"
+    },
+    {
+      "path": "c32-online-epochs-candidate-20261106/IMPLEMENTATION.md",
+      "bytes": 10531,
+      "sha256": "f48cb99ced66d3d402e02d662046339f5feccce50a44ac6b907829203b4bdc89"
+    },
+    {
+      "path": "c32-inventory-offline-repair-20261106/RESULT.md",
+      "bytes": 3135,
+      "sha256": "a570158b3aa93c9a2e53031d6b0d8222544398613f3034809f16b9f3370f70e9"
+    },
+    {
+      "path": "c32-online-execution-v5-20261106/RESULT.md",
+      "bytes": 5686,
+      "sha256": "ffa6297da1b5d7f642461dae73d4ec686b4843e261059617ed91dbfc2bc07654"
+    },
+    {
+      "path": "c32-online-execution-v5-20261106/final/budget-final.json",
+      "bytes": 2927,
+      "sha256": "30de0b129472e6ffa605d66d56202e7ffc84d7dce1d91f0aaaf04a328509e361"
+    },
+    {
+      "path": "c32-stop-control-repair-20261106/RESULT.md",
+      "bytes": 7384,
+      "sha256": "2bf41c4f82a4a9398d2646f23e2f3f325f16e857dd66b6e5ef8a0cc8b22c8671"
+    },
+    {
+      "path": "execution-scope-c64-only-v1.json",
+      "bytes": 2155,
+      "sha256": "9b83908739587919aa4229071c1a0650551228374b67b2742d1853397db4c1a6"
+    }
+  ],
+  "validation": {
+    "ledger_chain_and_receipt": "PASS",
+    "historical_metrics_denominators_and_acceptance_crosscheck": "PASS",
+    "whole_raw_historical_evidence_rehash": "NOT_RUN; this audit hashes listed owning results, not every archive/raw object",
+    "final_source_runtime": "owned by source/controller agents; not run here"
+  }
+}

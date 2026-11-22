@@ -1,0 +1,11 @@
+--- v01/internal/registry/capacity_observer.go
++++ v02/internal/registry/capacity_observer.go
+@@ -275,8 +275,9 @@
+ 	case !sample.Receive.Valid: sample.Valid, sample.Unknown = false, sample.Receive.Unknown
+ 	case !sample.Publish.Valid: sample.Valid, sample.Unknown = false, sample.Publish.Unknown
+ 	case sample.Start.ElapsedNS > sample.Receive.ElapsedNS || sample.Receive.ElapsedNS > sample.Publish.ElapsedNS: sample.Valid, sample.Unknown = false, "invalid_interval"
+ 	case !sample.QueueValid || !sample.RunningValid: sample.Valid, sample.Unknown = false, "missing_capacity_metric"
++	case sample.Queue < 0 || sample.Running < 0: sample.Valid, sample.Unknown = false, "invalid_capacity_metric"
+ 	}
+ 	l.latest = sample
+ }

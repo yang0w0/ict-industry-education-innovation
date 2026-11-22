@@ -1,0 +1,148 @@
+{
+  "schema": "routecache-zero-business-probe-r2-package-v2",
+  "status": "READY_FOR_ONE_ZERO_BUSINESS_PROBE_DECISION_NOT_EXECUTED",
+  "nonce": "8a4b4143e68e039a7c4edbb4f684b8ca",
+  "supersedes_plan": {
+    "path": "PROBE-PLAN.pre-release-deadline-fix.json",
+    "sha256": "cedf6071a34e8e5fe2f44d69d2d0ec41e55dd6856cb8f7b50e7412e87124212c",
+    "status": "SUSPENDED_NOT_EXECUTED_ARCHIVED"
+  },
+  "plan": {
+    "path": "PROBE-PLAN.json",
+    "bytes": 7965,
+    "sha256": "84f941a773c3a7fd2929a8c437189905715467bf0e1dd26abc215ccfba65338a"
+  },
+  "files": {
+    "probe_parent.py": {
+      "sha256": "02a0618abdef2b3be84e3f3b126f097036e02d2dc9d6017bdcfac0fea377035a"
+    },
+    "probe_helper.py": {
+      "sha256": "40d5c17bad37df647c7bbc1ef60e0b10cd46b081a10d5af2c61c57315bfbbe05"
+    },
+    "boundary_journal.py": {
+      "sha256": "13aa5f8326ce9b0fd95cb5e581f0b43b806201b8d8cc945d8bff3a7852ab8a2b"
+    },
+    "traced_native.py": {
+      "sha256": "5b819e24043022c1f23dc6b15cd4bc76e01e99acc3baa1f764f8be24adca778f"
+    },
+    "probe_chain.py": {
+      "sha256": "ddab47731b5eb84d2e518c42f3efca554763a81d3ce2c833f25824e2bb6fcc7f"
+    },
+    "probe_chain_live.py": {
+      "sha256": "9f890576560a10e38c8f621e2d68ac73966f7cab02988bfd2c015f194ceec594"
+    },
+    "probe_finance.py": {
+      "sha256": "456ef88c1951f23d2a632cf3a93b36aeb0d684f1e7e1782a35412b4c0ebd2f1a"
+    },
+    "record_probe_approval.py": {
+      "sha256": "a56b98b8e83f2a5c9b6fe9bf8c9a38f8ccb90c20fb8569f60196d1b5ee3271c4"
+    }
+  },
+  "working_directory": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\volume",
+  "trusted_python": {
+    "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\python.exe",
+    "sha256": "a1c74ce956ecc412b5a33a94bcca3fb295d0b7526718ed15348830aa4938174c"
+  },
+  "entry": "probe_parent.py",
+  "pre_release_deadline_gate": {
+    "location": "probe_chain_live.py common SELF/PAIR release point",
+    "check": "wall and monotonic original deadline immediately before helper-release.json",
+    "on_expiry": "TIMEOUT; close owned handles; keep selected/parent_chain/snapshot observations; release skipped; helper exit UNKNOWN",
+    "reason": "ORIGINAL_DEADLINE_EXPIRED_BEFORE_RELEASE"
+  },
+  "offline_tests": {
+    "total": "44/44 OK",
+    "r2_chain_and_fixture": "27/27 OK",
+    "live_observer": "13/13 OK",
+    "full_entry": "4/4 OK",
+    "logs": [
+      "ALL-OFFLINE-TESTS-v2.log",
+      "PRE-RELEASE-RED.log",
+      "PRE-RELEASE-GREEN.log"
+    ],
+    "new_regression": "test_parent_query_late_before_release_is_timeout",
+    "red": "old live code returned CHAIN_VERIFIED_EXIT_UNKNOWN and wrote release",
+    "green": "revised live code returned TIMEOUT, no release, helper exit UNKNOWN"
+  },
+  "dry_command": "python -X utf8 -B probe_parent.py --plan PROBE-PLAN.json --approved-plan-sha256 84f941a773c3a7fd2929a8c437189905715467bf0e1dd26abc215ccfba65338a",
+  "dry_result": {
+    "status": "DRY_PREPARED_NOT_APPROVED",
+    "RunAs_calls": 0,
+    "WinDLL_calls": 0,
+    "ledger_writes": 0
+  },
+  "approval_dry_command": "python -X utf8 -B record_probe_approval.py --plan PROBE-PLAN.json --approved-plan-sha256 84f941a773c3a7fd2929a8c437189905715467bf0e1dd26abc215ccfba65338a",
+  "approval_dry_result": {
+    "status": "DRY_NO_PROBE_APPROVAL_CREATED",
+    "RunAs_calls": 0,
+    "ledger_writes": 0
+  },
+  "execute_command_template": "python -X utf8 -B probe_parent.py --plan PROBE-PLAN.json --approved-plan-sha256 84f941a773c3a7fd2929a8c437189905715467bf0e1dd26abc215ccfba65338a --approval actual-probe-approval-8a4b4143e68e039a7c4edbb4f684b8ca/actual-user-decision.json --approved-approval-sha256 <approval-sha> --approved-script-sha256 02a0618abdef2b3be84e3f3b126f097036e02d2dc9d6017bdcfac0fea377035a --execute",
+  "snapshot_policy": {
+    "max_snapshots": 1,
+    "after": "VALID_HELPER_RECEIPT_CONTRACT",
+    "deadline": "original_work",
+    "second_snapshot": false
+  },
+  "child_read_mask": {
+    "hex": "0x00101400",
+    "previous_hex": "0x00101000",
+    "added_hex": "0x00000400"
+  },
+  "verdict_policy": {
+    "independent_axes": [
+      "parent_child_chain",
+      "helper_exit",
+      "legacy_terminal"
+    ],
+    "legal_pair_may_be": "CHAIN_VERIFIED + helper exit 0 + legacy FAIL"
+  },
+  "time_and_fee": {
+    "fee_seconds": 60,
+    "work_seconds": 40,
+    "observe_seconds": 50,
+    "account_seconds": 60,
+    "additional_transfer_seconds": 0,
+    "volume_calls": 0,
+    "business_calls": 0,
+    "AIPerf": false
+  },
+  "balances": {
+    "current": {
+      "charged": 65432,
+      "unreserved": 8345,
+      "protected": 11623,
+      "C64_reserved": 1000,
+      "active_reserved": 0
+    },
+    "proposed_after_charge": {
+      "charged": 65492,
+      "unreserved": 8285,
+      "protected": 11623,
+      "C64_reserved": 1000,
+      "active_reserved": 0
+    }
+  },
+  "ledger": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl",
+    "bytes": 125103,
+    "sha256": "d2c3bc0488bf7abbfc41b990678a472a5380ff10b3d0cb5103b3204e5e076dad",
+    "events_after_base": 0
+  },
+  "current_state": {
+    "actual_RunAs": 0,
+    "actual_ledger_writes": 0,
+    "output_root_exists": false,
+    "actual_approval": false,
+    "real_probe_executed": false
+  },
+  "preserved": {
+    "old_probe_FAIL": true,
+    "two_volume_failures": true,
+    "B24": true,
+    "all_WIP": true,
+    "r2_offline_copy_protection": true
+  },
+  "pending_decision": "执行一次该零业务探针",
+  "decision_note": "No real RunAs has been executed. A new explicit user reply is required before recording the actual approval and running the single probe."
+}

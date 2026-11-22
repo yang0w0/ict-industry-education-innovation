@@ -1,0 +1,150 @@
+--- index-candidate/semantic_search_flight_test.go
++++ profile-candidate/semantic_search_flight_test.go
+@@ -505,147 +505,3 @@
+ 		t.Fatal("deadline left a live generation")
+ 	}
+ }
+-
+-func TestSemanticIndexRefreshRetiresWithoutPublishingOldResult(t *testing.T) {
+-	s := newSemanticSearchTestService(t)
+-	s.cache.opts.GracefulIndexSearchRefresh = true
+-	old := startSemanticProfileFlight(s, context.Background())
+-	oldRequest := s.next(t)
+-	s.cache.searchFlights.refreshIndex(s.cache.opts.GracefulIndexSearchRefresh)
+-	if active, retired := semanticProfileFlightCounts(s); active != 0 || retired != 1 {
+-		t.Fatalf("index-only retirement lost old work: active=%d retired=%d", active, retired)
+-	}
+-	select {
+-	case <-oldRequest.canceled:
+-		t.Fatal("index-only refresh actively canceled old HTTP")
+-	default:
+-	}
+-	fresh := startSemanticProfileFlight(s, context.Background())
+-	freshRequest := s.next(t)
+-	close(oldRequest.release)
+-	if got := awaitSemanticSearchTest(t, old); !errors.Is(got.err, errSemanticSearchRefresh) || len(got.result.Items) != 0 {
+-		t.Fatalf("old successful index generation escaped: %+v", got)
+-	}
+-	if active, retired := semanticProfileFlightCounts(s); active != 1 || retired != 0 {
+-		t.Fatalf("old work removed the new generation: active=%d retired=%d", active, retired)
+-	}
+-	close(freshRequest.release)
+-	if got := awaitSemanticSearchTest(t, fresh); got.err != nil || len(got.result.Items) != 1 {
+-		t.Fatalf("new generation could not complete: %+v", got)
+-	}
+-	if active, retired := semanticProfileFlightCounts(s); active+retired != 0 {
+-		t.Fatal("index generations leaked after completion")
+-	}
+-}
+-
+-func TestSemanticIndexRefreshCapacityCountsRetiredAcrossGenerations(t *testing.T) {
+-	s := newSemanticSearchTestService(t)
+-	s.cache.opts.GracefulIndexSearchRefresh = true
+-	s.cache.opts.Tuning.MaxConcurrentQueries = 1
+-	if s.cache.opts.GracefulProfileSearchRefresh {
+-		t.Fatal("index-only case enabled the profile flag")
+-	}
+-	old := startSemanticProfileFlight(s, context.Background())
+-	request := s.next(t)
+-	for i := 0; i < 4; i++ {
+-		s.cache.searchFlights.refreshIndex(true)
+-		got := awaitSemanticSearchTest(t, startSemanticProfileFlight(s, context.Background()))
+-		if !errors.Is(got.err, errSemanticDependencyBusy) || len(got.result.Items) != 0 || s.calls.Load() != 1 {
+-			t.Fatalf("index-only full retirement started unregistered RPC: %+v, HTTP=%d", got, s.calls.Load())
+-		}
+-		if active, retired := semanticProfileFlightCounts(s); active != 0 || retired != 1 {
+-			t.Fatalf("total capacity grew across index generations: active=%d retired=%d", active, retired)
+-		}
+-		if result := s.cache.lookupFailure(context.Background(), got.err, "candidates"); result.Reason != "stage2_admission_rejected" {
+-			t.Fatalf("capacity cost bypassed existing fail-open: %+v", result)
+-		}
+-	}
+-	if s.cache.skips.busy.Load() != 4 {
+-		t.Fatal("index capacity loss disappeared from busy accounting")
+-	}
+-	close(request.release)
+-	if got := awaitSemanticSearchTest(t, old); !errors.Is(got.err, errSemanticSearchRefresh) {
+-		t.Fatal("retired index result was accepted")
+-	}
+-	fresh := startSemanticProfileFlight(s, context.Background())
+-	close(s.next(t).release)
+-	if got := awaitSemanticSearchTest(t, fresh); got.err != nil || len(got.result.Items) != 1 {
+-		t.Fatal("completed retirement did not release capacity")
+-	}
+-	if active, retired := semanticProfileFlightCounts(s); active+retired != 0 {
+-		t.Fatal("index capacity test left registered work")
+-	}
+-}
+-
+-func TestSemanticIndexRefreshRetiredCancellation(t *testing.T) {
+-	for _, mode := range []string{"caller", "clear", "force_refresh", "worker_budget", "run_exit"} {
+-		t.Run(mode, func(t *testing.T) {
+-			s := newSemanticSearchTestService(t)
+-			s.cache.opts.GracefulIndexSearchRefresh = true
+-			ctx, cancel := context.WithCancel(context.Background())
+-			defer cancel()
+-			old := startSemanticProfileFlight(s, ctx)
+-			request := s.next(t)
+-			s.cache.searchFlights.refreshIndex(true)
+-			expected := context.Canceled
+-			switch mode {
+-			case "caller":
+-				cancel()
+-			case "clear":
+-				s.cache.searchFlights.clear()
+-			case "force_refresh":
+-				s.cache.searchFlights.refresh()
+-				expected = errSemanticSearchRefresh
+-			case "worker_budget":
+-				expected = errSemanticSearchRefresh
+-			case "run_exit":
+-				s.cache.opts.Stage1.IndexRefresh = time.Hour
+-				runCtx, stop := context.WithCancel(context.Background())
+-				stop()
+-				s.cache.run(runCtx)
+-			}
+-			if got := awaitSemanticSearchTest(t, old); !errors.Is(got.err, expected) || len(got.result.Items) != 0 {
+-				t.Fatalf("index retirement ignored cancellation/budget: %+v", got)
+-			}
+-			select {
+-			case <-request.canceled:
+-			case <-time.After(time.Second):
+-				t.Fatal("original HTTP was not canceled by lifecycle/caller/budget")
+-			}
+-			if active, retired := semanticProfileFlightCounts(s); active+retired != 0 {
+-				t.Fatal("index retirement leaked after cancellation")
+-			}
+-			if s.calls.Load() != 1 {
+-				t.Fatal("lifecycle cancellation launched an unexpected HTTP request")
+-			}
+-		})
+-	}
+-}
+-
+-func TestSemanticIndexRefreshRetryKeepsOriginalCallerDeadline(t *testing.T) {
+-	s := newSemanticSearchTestService(t)
+-	s.cache.opts.GracefulIndexSearchRefresh = true
+-	s.cache.opts.QueryBudget = 5 * time.Second
+-	deadline := time.Now().Add(time.Second)
+-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+-	defer cancel()
+-	result := startSemanticSearchTest(s, ctx, semanticEmbeddingTestQuery())
+-	old := s.next(t)
+-	s.cache.searchFlights.refreshIndex(true)
+-	timer := time.NewTimer(time.Until(deadline.Add(-300 * time.Millisecond)))
+-	defer timer.Stop()
+-	<-timer.C
+-	close(old.release)
+-	retry := s.next(t)
+-	if got := awaitSemanticSearchTest(t, result); !errors.Is(got.err, context.DeadlineExceeded) || len(got.result.Items) != 0 || ctx.Err() != context.DeadlineExceeded {
+-		t.Fatalf("index replan extended the original deadline: %+v", got)
+-	}
+-	select {
+-	case <-retry.canceled:
+-	case <-time.After(time.Second):
+-		t.Fatal("last original caller did not cancel retry HTTP")
+-	}
+-	if active, retired := semanticProfileFlightCounts(s); active+retired != 0 {
+-		t.Fatal("index deadline left active or retired work")
+-	}
+-}

@@ -1,0 +1,140 @@
+{
+  "state": "ACTUAL_UNIT03_FAILED_CONSUMED_NATURAL_RETURN_NO_RETRY",
+  "ticket": "routing-trusted-policy-unit-03-b524229aa0",
+  "input_map_sha256": "a1972e05828019e32a3d631b4db28ff6f914867deee87909b9e32961481e4c6a",
+  "input903_unchanged": true,
+  "tested903_map_sha256": "5e80db948d066bd717e4f1ad9839a086a36d630d9696f1749cdc1a60bbcce311",
+  "tested903_actual_tree_verified": true,
+  "gofmt_delta_files": [
+    "internal/api/server.go",
+    "internal/routing/scheduler.go",
+    "internal/routing/trusted_fast_capacity.go",
+    "internal/routing/trusted_fast_capacity_interaction_test.go",
+    "internal/routing/trusted_fast_capacity_test.go"
+  ],
+  "actual_commands": [
+    {
+      "name": "format",
+      "exit_code": 0,
+      "worker_pid": 70932,
+      "natural_job_active_after": 0,
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "policy_unit",
+      "exit_code": 1,
+      "worker_pid": 64412,
+      "natural_job_active_after": null,
+      "log_sha256": "ffdad1cd5b17d9925a04faa4fe580d3325ebfa2109d9aaf9bea345ff826a6d34"
+    }
+  ],
+  "events": {
+    "expected_exact_roots": 17,
+    "runs": 58,
+    "passes": 55,
+    "test_fail_events": 3,
+    "all_expected_run_once": true,
+    "all_have_exactly_one_outcome": true,
+    "test_skips": 0,
+    "failed": [
+      "TestTrustedFastCapacitySpeedSwapAndFallback",
+      "TestTrustedFastCapacitySpeedSwapAndFallback/speed_swap",
+      "TestTrustedFastCapacitySpeedSwapAndFallback/tpot_worse"
+    ],
+    "package_outcomes": [
+      [
+        "maas-smart-gateway/internal/routing",
+        "fail"
+      ],
+      [
+        "maas-smart-gateway/internal/api",
+        "pass"
+      ],
+      [
+        "maas-smart-gateway/cmd/gateway",
+        "pass"
+      ]
+    ],
+    "new_guard_and_atomic_interactions": "4 exact run/pass events PASS on this tested source",
+    "previously_unrun_NoDo_API_root": "actualPASS on this903 source; not inherited previous API05"
+  },
+  "cause": {
+    "classification": "TEST_FIXTURE_EXPECTATIONS_NOT_REACHED_BY_ACTUAL_EWMA_INPUTS",
+    "owning_source": "internal/registry/registry.go:878-899",
+    "owning_source_sha256": "6068149cd6e44c633c861cf7d72f3db90fc5cafbc05dfc4341adf3dbe0a09712",
+    "rule": "OnRequestDecode alpha<=0 or >=1 falls back0.2; firstsample raw, subsequent EWMA. OnRequestEnd alpha1 separately updates TTFT directly.",
+    "speed_swap": {
+      "actual_TTFT_left_right": [
+        260,
+        120
+      ],
+      "actual_TPOT_left_right": [
+        9.200000000000001,
+        12.8
+      ],
+      "predicate": "right TPOT worse, so no strict dominance despite lower TTFT",
+      "actual_selection": "R0left -> left; no preference applied"
+    },
+    "tpot_worse": {
+      "actual_TTFT_left_right": [
+        120,
+        260
+      ],
+      "actual_TPOT_left_right": [
+        10.4,
+        14
+      ],
+      "predicate": "left still TPOT not worse; gate correctly applies fasterleft",
+      "actual_selection": "R0right -> left"
+    },
+    "review_gap": "root prewindow static review missed alpha1 fallback; real Go failure retained",
+    "next": "new immutable fixture-only revision with actual EWMA/sample-count preconditions plus one-feedback controls; minimal changed-case Go scope on fresh ticket; production predicate unchanged"
+  },
+  "return": {
+    "prepared_sha256": "34ba184dcb450c06745fb267309920fc16d2aa8e8e183aca1a2f63286f405dac",
+    "outer_sha256": "22ddd5b4c483e55723fc90b605e974d897da9f8b61fbe4f2567c3d380ad69a8f",
+    "original_python_pid": 59568,
+    "original_python_creation_filetime_100ns": 134390833450419210,
+    "original_python_exit_code": 1,
+    "retained_handle_observed_exited": true,
+    "job_active": 0,
+    "forced": false,
+    "observer_handle": "CLOSED",
+    "job_handle_closed": true,
+    "elapsed_seconds": 30.8257037,
+    "within_effective_deadline": true,
+    "inner_resources": {
+      "log_bytes": {
+        "format.log": 0,
+        "policy_unit.log": 59731
+      },
+      "go_cache_bytes": 379918544,
+      "go_tmp_plus_tmp_bytes": 0,
+      "valid": true
+    },
+    "outer_resources_valid": true,
+    "current_PID_probes": [
+      {
+        "pid": 59568,
+        "OpenProcess_error": 87,
+        "original_exit_authority": "retained external handle / reaped worker result"
+      },
+      {
+        "pid": 70932,
+        "OpenProcess_error": 87,
+        "original_exit_authority": "retained external handle / reaped worker result"
+      },
+      {
+        "pid": 64412,
+        "OpenProcess_error": 87,
+        "original_exit_authority": "retained external handle / reaped worker result"
+      }
+    ],
+    "original_exec_session": "68831 owner to report exact tool terminal",
+    "coordinator_consumed_return_sha256": "e0e52ee71f5ad1225a3c629b9f750b7f9b21c90d1f7a2cad9616f2ce2a69c8ab",
+    "second_return": "NOT_REQUIRED_ALREADY_CONSUMED"
+  },
+  "raw_log_sha256": "ffdad1cd5b17d9925a04faa4fe580d3325ebfa2109d9aaf9bea345ff826a6d34",
+  "native_and_40_30": "NOT_RUN_NO_NEW_PERFORMANCE_QUALIFICATION",
+  "checked_unix": 1794610021.0830848
+}

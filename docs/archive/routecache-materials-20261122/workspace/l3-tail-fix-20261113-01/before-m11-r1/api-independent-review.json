@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "at_utc": "2026-11-12T23:15:16.3543721Z",
+  "module": "M11",
+  "status": "FAIL",
+  "review_kind": "independent_static_review",
+  "source_frozen": true,
+  "reviewed_against": "l3-tail-fix-20261113-01/before",
+  "tests_run": false,
+  "tests_not_run_reason": "Root explicitly owns unified qualification; no duplicate tests, services, or workloads were started.",
+  "production_files_modified": false,
+  "reviewed_source_sha256": {
+    "internal/api/request_execution.go": "e08dec8f7a3d9769100352f154b346d584463ea2cd7f4611146f6ce3af559c4c",
+    "internal/api/server.go": "1680eeca2a58e2256630fcc25f3a1a031c403eec1957b7f9847b93d1a2e35c53",
+    "internal/api/request_execution_staged_overlap_test.go": "e1ce85a62bd8ed86a517269f039578c9b5a8f8db83736fcd753e846b1022176c",
+    "docs/interfaces/api.md": "1ab481c429af5cc7b51ad536bf8e9bfa0f9d2637b3ec76382ef38f757a29a9c7"
+  },
+  "findings": [
+    {
+      "id": "M11-R1",
+      "severity": "P1",
+      "file": "internal/api/server.go",
+      "line_start": 1459,
+      "line_end": 1472,
+      "title": "Unconditional early parent cancellation aborts live-fanout producer still owned by other subscribers",
+      "trigger": "live_fanout leader starts Do using JoinHandle.Context(); another subscriber remains; leader HTTP context is canceled before Do successfully returns SSE headers.",
+      "before": "The successful nonretryable response exits the retry loop before the parent-cancel block, enters pipeStream, and publishes frames to surviving subscribers.",
+      "after": "The newly moved r.Context().Err() branch runs before successful-response exit, synchronously closes/discards the healthy producer response, releases work, and calls joinHandle.Fail. All surviving subscribers lose their response even though the producer context remains active.",
+      "evidence": [
+        "server.go:1359-1360 explicitly passes joinHandle.Context() to Do for liveMode",
+        "server.go:1459-1472 newly checks the leader context before success exit and calls closeCurrentResponse plus joinHandle.Fail",
+        "server.go:1485-1491 successful-response exit now occurs after that cancellation branch",
+        "server.go:2381-2415 pipeStream separates producer writer from the canceled leader subscriber",
+        "server.go:3135 explicitly excludes liveMode from leader-cancel handling",
+        "docs/interfaces/cache.md:745 specifies producer context ends only after the last subscriber leaves or gateway shutdown"
+      ],
+      "required_resolution": "Scope the newly early cancellation handling to the intended staged-overlap path, or otherwise preserve producer-context ownership for live_fanout. Add a deterministic handler regression with leader cancellation before successful Do return and a surviving waiter.",
+      "blocking": true
+    }
+  ],
+  "checks": {
+    "target_path_scope": "PASS: lookupPriority is set only for staged plus explicit OverlapUpstream and existing streaming/leader/complete-replay eligibility",
+    "cache_proof_priority": "PASS: successful headers do not abandon the original bounded lookup for the target path",
+    "early_failure_rescue": "PASS: completion of actual lookup remains before retry/error output, and actual upstream failure attribution is retained",
+    "winner_and_body": "PASS: one lookup, one selection lock, applied result guard, no pending-lookup body output; HIT cancels generation and closes before work release/replay",
+    "stage1": "PASS: only real progress values are consumed, absent progress remains unknown",
+    "ttl_fences_scores_and_budget": "PASS within M11 boundary: unchanged call to full LookupSemantic with the original semantic context and original complete result; no direct Stage1 replay or changed TTL/score/fence path",
+    "non_target_semantics": "FAIL: unconditional relocation of parent-cancel handling affects live_fanout and all successful Do paths; stated unchanged non-target semantics is not true",
+    "cancellation_and_cleanup": "Target path statically closes and joins; no dynamic/race claim is made",
+    "retry": "Target lookup is resolved before retry logic. The existing retry loop may still send a second Do only after a failed/retryable first attempt; no duplicate speculative dispatch found."
+  },
+  "limitations": [
+    "Static review only, no tests run by this reviewer.",
+    "No M8/M3 implementation code was read; cross-module behavior was assessed from interface contracts.",
+    "The existing directed-test receipt is not independent qualification and does not cover the live-fanout regression trigger."
+  ],
+  "recommendation": "Do not accept M11 as unchanged outside the target path until M11-R1 is resolved and the new frozen source identity is requalified."
+}

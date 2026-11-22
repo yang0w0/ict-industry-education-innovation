@@ -1,0 +1,749 @@
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -48,6 +48,19 @@
+ | 其他一切路径 | ❌ 越界 |
+
+
+
+ ## 对外接口
+
++
+
++### 请求级不透明候选诊断 v13（默认关闭，2026-11-14）
+
++
+
++复用 `SemanticInput.Diagnostic` / `SemanticTrace`，不新增配置或网络请求。M11 既有 loopback 与测试命名空间门、默认环境开关关闭保持不变；未提供 Diagnostic 时不创建导出对象。`l3_diagnostic.stages` 新事件含 `diagnostic_version=2`，普通与 reuse_enforce 分支独立记录。
+
++
+
++导出保存七项实际 query scope 不透明值、候选 ID 摘要、server response ordinal、payload 解码/expiry/七围栏逐项检查、local candidate/reuse admission observer、rerank/score/margin、answer guard Allowed、verifier及最终 fence 的实际可见位置。字符串默认摘要，只有代码枚举、既有64位摘要及数字/布尔测量保留；正文、答案、tenant/model/revision/context/constraints明文不导出。完整生成参数、Extra.max_ctx、system/developer prompt 和 Session/Evidence/NoContext 不是同一概念。
+
++
+
++固定 wire 上限128事件/128候选；截断显式记录。eligible_returned_pointset_sha256 仅覆盖本次返回并通过客户端过滤的已捕获候选；whole_scope_universe_complete 恒为false，截断时 pointset_complete 为false。不得冒充整库 eligible 集合或未返回候选的排名。旧 FenceRejected 仍可能包含 payload decode failure；原计数/策略不变。
+
++
+
++诊断原始 ID 字段按字段语义强制摘要，即使原值已是64位十六进制。top1_id/top2_id/profile_id 为兼容诊断字段，非空值一律是原ID的摘要；空值、null及缺失分别保持。id/actual_point_id 仍为null并配 *_sha256；stage1_has_id 的逐项原ID同样摘要。已声明 *_sha256/scope 摘要不重复处理。reuse_gate.path 来自本次实际 evaluateReuse 模式，normal 主链的 shadow 辅助事件标为 reuse_shadow，不得标为 reuse_enforce；主 lookup_branch/最终返回不变。
+
++
+
++M11 接口增量仅为默认关闭诊断内容版本，不新增HTTP路由/响应头或调用能力；完整字段评审见交付目录 INTERFACE-DELTA.json。本源未修改M11实现。关闭诊断的性能等价、实际反控、编译、race与新公开门均须另测，旧891 Gate不能替代。
+
++
+
+
+
+ ### H 到 L 的跨周期清理状态（2026-11-13）
+
+
+
+@@ -1226,3 +1239,9 @@
+ 2026-11-13 memo 专线变更：增加正/负 probe 命中、驻留条目/正文字节观测与固定 M8 CPU lane 标签；评分、安全门、独占 collection 前提及默认关闭保持。
+
+
+
+ Drain 的 `ProfileFailures` 是独立且单调的后台 profile 失败总数；仅 embedding/Put 失败递增，保留原 failures，并在 Reset 时保留该累积计数。最终 `profile_failures_during_drain` 为首尾差值，非零必须发送 `semantic_shutdown_failed`。`semantic_shutdown_drain_requested` 在有效首快照后、等待 worker 前记录 queued/active/profile_failures 基线，耗时仍计入共享 8 秒。已接受任务绑定 Reset 代号，并在开始处理和落库前复检；publication 与 Reset 共用门，失效任务计 dropped 后收尾，防止旧队列或在途 embedding 在 Reset 后重建旧数据。
+
++
+
++2026-11-14 变更记录：v13 请求级旁路诊断脱敏与两条检索链可观测性；TTL、七围栏、guard、score .7/margin .06、实际查询/预算和默认配置不变更。新增公开12反控及跨review expiry定向Go测试，当前Go产品oracle均NOT_RUN。
+
++
+
++v13 导出补充：source_selected 的 actual_point_id 保持null，实际ID摘要另列 actual_point_id_sha256；原有id/has_id的摘要字段也显式标名。纳秒整数不经float64转换，非有限数值标UNKNOWN。候选集摘要绑定ID与本次profile payload快照；未返回向量时vector digest未知。普通hybrid/shortlist输出集合可比，逐ID hybrid丢弃细因仍UNKNOWN，不由汇总slot计数补造。正常准入与reuse准入分别记录既有有界observer，不改变其判定顺序。
+
++
+
++2026-11-14 诊断契约校正：raw point ID按字段语义摘要，shadow/enforce路径分开；enqueue scope断言与opaque wire契约对齐。只增加观测控制，不改复用策略。
+
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -156,8 +156,11 @@
+ 	if t == nil {
+ 		return
+ 	}
+-	event := map[string]any{"stage": stage}
+-	for k, v := range fields {
++	if len(t.Stages) >= semanticDiagnosticWireLimit {
++		if len(t.Stages) > 0 { t.Stages[len(t.Stages)-1]["truncated"] = true }; return
++	}
++	event := map[string]any{"stage": stage, "diagnostic_version": 2}
++	for k, v := range semanticDiagnosticFields(fields) {
+ 		event[k] = v
+ 	}
+ 	t.Stages = append(t.Stages, event)
+@@ -224,6 +227,7 @@
+ 	}
+ 	evidence["accepted"] = accepted
+ 	evidence["queue_result_observed_unix_ns"] = time.Now().UnixNano()
++	evidence = semanticDiagnosticFields(evidence)
+ 	// M11 already holds a slice view from LookupSemantic. Update an existing
+ 	// request-local map so the later synchronous Store observation is visible
+ 	// without changing that view's length. Background workers never write here.
+@@ -440,6 +444,8 @@
+ 	Question, Evidence, Session string
+ 	// Proof from original fields; missing metadata is never known empty history.
+ 	taskContextFree bool
++	diagnostic *SemanticTrace
++	diagnosticPath string
+ 	// Instance-local proof capability, never trusted from vector-store payloads.
+ 	guardedIntegerProof bool
+ 	Slots               map[string]string
+@@ -674,7 +680,10 @@
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+ 	out := semanticSearchOutcome{Items: make([]semanticEntry, 0, limit)}
++	var diagnosticRows []map[string]any
++	diagnosticReturned := 0
+ 	for id, e := range s.items {
++		if q.diagnostic != nil && (allow == nil || func() bool { _, ok := allow[id]; return ok }()) { diagnosticReturned++; if len(diagnosticRows) < semanticDiagnosticWireLimit { row := semanticDiagnosticCandidate(q, e, id, 0, true, now); row["profile_payload_sha256"] = semanticDiagnosticDigest(e); row["vector_digest_known"] = len(e.Vector) > 0; diagnosticRows = append(diagnosticRows, row) } }
+ 		if !e.ExpiresAt.After(now) {
+ 			delete(s.items, id)
+ 			out.ExpiredRejected++
+@@ -691,6 +700,7 @@
+ 		}
+ 		out.Items = append(out.Items, cloneSemanticEntry(e))
+ 	}
++	semanticDiagnosticSearch(q, diagnosticRows, diagnosticReturned, "memory_iteration_not_ANN_rank", now)
+ 	return out, nil
+ }
+
+@@ -1466,6 +1476,8 @@
+ 	defer cancelBudget()
+ 	shadow := s.opts.Mode == "shadow"
+ 	trace := in.Diagnostic
++	if trace != nil && admission == nil { admission = &SemanticAdmissionObservation{}; workflow = &SemanticWorkflowObservation{}; workflowPool = &SemanticPoolObservation{} }
++	if trace != nil { defer func() { trace.Add("lookup_return", map[string]any{"observed": true, "hit": result.Hit, "reason": result.Reason, "failed": result.Failed, "timed_out": result.TimedOut}) }() }
+ 	remaining := time.Duration(0)
+ 	if d, ok := parent.Deadline(); ok {
+ 		remaining = time.Until(d)
+@@ -1489,6 +1501,8 @@
+ 	defer func() { s.observeLatency(time.Since(started)) }()
+ 	s.lookups.Add(1)
+ 	q := semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens, s.opts.AnswerGuard.Enabled)
++	q.diagnostic = trace
++	if trace != nil { trace.Add("query_scopes", map[string]any{"query_scope_values": semanticEvidenceScopes(q), "slots_sha256": semanticDiagnosticDigest(q.Slots), "session_sha256": semanticDiagnosticDigest(q.Session), "evidence_sha256": semanticDiagnosticDigest(q.Evidence), "session_empty": q.Session == "", "evidence_empty": q.Evidence == "", "task_context_free": q.taskContextFree}) }
+ 	targets := semanticTargetMemo{query: q}
+ 	if s.reuseShadow != nil && s.reuseShadow.opts.Mode == "shadow" {
+ 		defer s.observeReuseShadow(parent, q)
+@@ -1506,6 +1520,7 @@
+
+ 	// ---- 第一阶段：纯本地候选规划（本段内不得有任何网络调用）----
+ 	plan := s.index.plan(q)
++	if trace != nil { n := min(len(plan.CandidateIDs), semanticDiagnosticWireLimit); ids := make([]string, n); for i := range ids { ids[i] = semanticDiagnosticDigest(plan.CandidateIDs[i]) }; trace.Add("stage1_ids", map[string]any{"candidate_ids_sha256": ids, "candidate_count": len(plan.CandidateIDs), "captured_count": n, "truncated": n < len(plan.CandidateIDs), "global_rank_known": false}) }
+ 	reuseEnforce := s.reuseEnforceEligible(q)
+ 	if plan.Verdict == stage1DefiniteMiss && plan.ReasonCode == semanticReasonNoFenceEntries {
+ 		reuseEnforce = false
+@@ -1521,6 +1536,9 @@
+ 	if trace != nil {
+ 		trace.Add("stage1", map[string]any{"status": stage1Status, "verdict": stage1VerdictName(plan.Verdict), "reason": plan.Reason, "candidate_count": len(plan.CandidateIDs), "elapsed_ms": float64(plan.Elapsed.Microseconds()) / 1000})
+ 	}
++	q.diagnosticPath = "normal"
++	if reuseEnforce { q.diagnosticPath = "reuse_enforce" }
++	if trace != nil { trace.Add("lookup_branch", map[string]any{"path": q.diagnosticPath, "observed": true}) }
+ 	if reuseEnforce {
+ 		result = s.evaluateReuse(parent, q, true, trace, in.reuseFinalFence)
+ 		result.Stage1 = plan.Reason
+@@ -1559,6 +1577,7 @@
+
+ 	// ---- 第二阶段准入：熔断 / 剩余预算 / 有界并发 ----
+ 	release, ok := s.admitSemanticLookupWorkflowObserved(parent, admission, workflow, workflowPool, q)
++	if trace != nil { trace.Add("normal_admission", map[string]any{"accepted": ok, "admission": admission, "workflow": workflow, "workflow_pool": workflowPool}) }
+ 	if !ok {
+ 		reason := "stage2_admission_rejected"
+ 		if trace != nil {
+@@ -1651,6 +1670,7 @@
+ 		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason, Reason: reason}
+ 	}
+ 	candidates, slotTally := hybridCandidates(q, v, found.Items, s.opts)
++	if trace != nil { trace.Add("normal_hybrid_set", map[string]any{"candidate_count": len(candidates), "candidate_ids_sha256": semanticDiagnosticCandidateIDs(candidates), "slot_rejections": slotTally, "individual_drop_subgate_known": false}) }
+ 	if len(candidates) == 0 {
+ 		s.breaker.succeed()
+ 		s.rememberRepeatMiss(q)
+@@ -1668,6 +1688,7 @@
+ 	if len(candidates) > s.opts.RerankCandidates {
+ 		candidates = shortlistForRerank(candidates, s.opts.RerankCandidates)
+ 	}
++	if trace != nil { trace.Add("normal_shortlist", map[string]any{"candidate_count": len(candidates), "candidate_ids_sha256": semanticDiagnosticCandidateIDs(candidates)}) }
+ 	// Only skip scoring if no shortlisted candidate can pass every necessary
+ 	// local hit condition. Candidates outside this batch cannot win the lookup.
+ 	// Never remove individual competitors: they still determine the margin.
+@@ -4545,8 +4566,10 @@
+ 	}
+ 	result := semanticSearchOutcome{Items: make([]semanticEntry, 0, len(out.Result.Points))}
+ 	now := time.Now()
+-	for _, p := range out.Result.Points {
++	var diagnosticRows []map[string]any
++	for rank, p := range out.Result.Points {
+ 		e, ok := qdrantEntry(p.Payload)
++		if q.diagnostic != nil && len(diagnosticRows) < semanticDiagnosticWireLimit { row := semanticDiagnosticCandidate(q, e, p.ID, rank+1, ok, now); row["profile_payload_sha256"] = semanticDiagnosticDigest(p.Payload); row["dense_score"] = p.Score; row["vector_digest_known"] = false; diagnosticRows = append(diagnosticRows, row) }
+ 		if !ok {
+ 			result.FenceRejected++
+ 			continue
+@@ -4563,6 +4586,7 @@
+ 		e.DenseScore = p.Score
+ 		result.Items = append(result.Items, e)
+ 	}
++	semanticDiagnosticSearch(q, diagnosticRows, len(out.Result.Points), "server_response_order", now)
+ 	return result, nil
+ }
+
+--- /dev/null
++++ b/internal/cache/semantic_diagnostic_v13.go
+@@ -0,0 +1,199 @@
++package cache
++
++import (
++	"bytes"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"math"
++	"sort"
++	"time"
++)
++
++// This is a diagnostic wire-format truncation bound, not a cache/query budget.
++const semanticDiagnosticWireLimit = 128
++
++func semanticDiagnosticDigest(value any) string {
++	body, err := json.Marshal(value)
++	if err != nil {
++		body = []byte("UNKNOWN_UNENCODABLE")
++	}
++	sum := sha256.Sum256(body)
++	return hex.EncodeToString(sum[:])
++}
++
++func semanticDiagnosticCode(value string) bool {
++	if len(value) == 0 || len(value) > 80 {
++		return false
++	}
++	for _, r := range value {
++		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-' && r != '.' {
++			return false
++		}
++	}
++	return true
++}
++
++func semanticDiagnosticOpaque(value any, key string, private bool) any {
++	switch key {
++	case "top1_id", "top2_id", "profile_id", "id", "actual_point_id":
++		if value == nil { return nil }
++		if text, ok := value.(string); ok && text == "" { return "" }
++		return semanticDiagnosticDigest(value)
++	case "stage1_has_id":
++		if value == nil { return nil }
++		ids, ok := value.([]string)
++		if !ok { return map[string]any{"status": "UNKNOWN_ID_LIST", "observed": false} }
++		n := min(len(ids), semanticDiagnosticWireLimit)
++		out := make([]string, n)
++		for i := range out { if ids[i] != "" { out[i] = semanticDiagnosticDigest(ids[i]) } }
++		if n < len(ids) { return map[string]any{"items": out, "truncated": true, "omitted": len(ids)-n} }
++		return out
++	case "tenant", "model", "model_revision", "knowledge_revision", "collection", "embedding_model", "slots", "question", "answer", "evidence", "session", "context":
++		private = true
++	}
++	if private {
++		return semanticDiagnosticDigest(value)
++	}
++	switch v := value.(type) {
++	case nil, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, json.Number:
++		return value
++	case float64:
++		if math.IsNaN(v) || math.IsInf(v, 0) { return map[string]any{"status": "UNKNOWN_NONFINITE", "observed": false} }
++		return v
++	case float32:
++		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) { return map[string]any{"status": "UNKNOWN_NONFINITE", "observed": false} }
++		return v
++	case string:
++		if v == "" { return v }
++		if len(v) == 64 {
++			if _, err := hex.DecodeString(v); err == nil {
++				return v
++			}
++		}
++		switch key {
++		case "stage", "status", "outcome", "reason", "site", "subgate", "path", "kind", "verdict", "mode", "raw_order_kind":
++			if semanticDiagnosticCode(v) {
++				return v
++			}
++		}
++		return semanticDiagnosticDigest(v)
++	case map[string]string:
++		out := make(map[string]string, len(v))
++		for k, item := range v {
++			out[k] = semanticDiagnosticOpaque(item, k, false).(string)
++		}
++		return out
++	case map[string]any:
++		out := make(map[string]any, len(v))
++		for k, item := range v {
++			if k == "actual_point_id" || k == "id" {
++				if text, ok := item.(string); ok { out[k+"_sha256"] = semanticDiagnosticDigest(text); out[k] = nil; continue }
++			}
++			if k == "stage1_has_id" {
++				out["stage1_has_id_sha256"] = semanticDiagnosticOpaque(item, k, false); out[k] = nil; continue
++			}
++			out[k] = semanticDiagnosticOpaque(item, k, false)
++		}
++		return out
++	case []map[string]any:
++		items := make([]any, min(len(v), semanticDiagnosticWireLimit))
++		for i := range items { items[i] = v[i] }
++		out := semanticDiagnosticOpaque(items, key, false)
++		if len(items) < len(v) { return map[string]any{"items": out, "truncated": true, "omitted": len(v)-len(items)} }
++		return out
++	case []string:
++		items := make([]any, min(len(v), semanticDiagnosticWireLimit))
++		for i := range items { items[i] = v[i] }
++		out := semanticDiagnosticOpaque(items, key, false)
++		if len(items) < len(v) { return map[string]any{"items": out, "truncated": true, "omitted": len(v)-len(items)} }
++		return out
++	case []any:
++		n := len(v)
++		if n > semanticDiagnosticWireLimit {
++			n = semanticDiagnosticWireLimit
++		}
++		out := make([]any, n)
++		for i := range out {
++			out[i] = semanticDiagnosticOpaque(v[i], key, false)
++		}
++		if n < len(v) {
++			return map[string]any{"items": out, "truncated": true, "omitted": len(v) - n}
++		}
++		return out
++	default:
++		body, err := json.Marshal(value)
++		if err != nil { return map[string]any{"status": "UNKNOWN_UNENCODABLE", "observed": false} }
++		decoder := json.NewDecoder(bytes.NewReader(body))
++		decoder.UseNumber()
++		var normalized any
++		if decoder.Decode(&normalized) != nil { return map[string]any{"status": "UNKNOWN_UNENCODABLE", "observed": false} }
++		return semanticDiagnosticOpaque(normalized, key, false)
++	}
++}
++
++func semanticDiagnosticFields(fields map[string]any) map[string]any {
++	return semanticDiagnosticOpaque(fields, "", false).(map[string]any)
++}
++
++func semanticDiagnosticCandidate(q, e semanticEntry, id string, rank int, decoded bool, now time.Time) map[string]any {
++	row := map[string]any{"point_id_sha256": semanticDiagnosticDigest(id), "raw_rank": rank,
++		"raw_rank_known": rank > 0, "payload_decoded": decoded, "eligible": false}
++	if !decoded {
++		row["status"] = "payload_decode_rejected"
++		row["expiry_pass"], row["seven_scope_match"] = nil, nil
++		return row
++	}
++	checks := map[string]bool{"tenant_scope": q.TenantScope == e.TenantScope, "model_scope": q.ModelScope == e.ModelScope,
++		"revision_scope": q.RevisionScope == e.RevisionScope, "knowledge_scope": q.KnowledgeScope == e.KnowledgeScope,
++		"constraint_scope": q.ConstraintScope == e.ConstraintScope, "extra_scope": q.ExtraScope == e.ExtraScope,
++		"prompt_scope": q.PromptScope == e.PromptScope}
++	row["seven_scope_match"], row["profile_scope_values"] = checks, semanticEvidenceScopes(e)
++	row["expiry_pass"] = e.ExpiresAt.After(now)
++	row["seven_scope_check_executed"] = e.ExpiresAt.After(now)
++	row["expires_unix_ns"] = e.ExpiresAt.UnixNano()
++	row["slots_sha256"] = semanticDiagnosticDigest(e.Slots)
++	row["profile_session_empty"], row["profile_evidence_empty"], row["profile_task_context_free"] = e.Session == "", e.Evidence == "", e.taskContextFree
++	row["status"] = "eligible_returned"
++	if !e.ExpiresAt.After(now) {
++		row["status"] = "expired_rejected"
++		row["seven_scope_match"] = nil
++	} else if !sameSemanticFence(q, e) {
++		row["status"] = "fence_rejected"
++	} else {
++		row["eligible"] = true
++	}
++	return row
++}
++
++func semanticDiagnosticSearch(q semanticEntry, rows []map[string]any, returned int, order string, now time.Time) {
++	if q.diagnostic == nil {
++		return
++	}
++	ids := make([]string, 0, len(rows))
++	for _, row := range rows {
++		if row["eligible"] == true {
++			ids = append(ids, semanticDiagnosticDigest(map[string]any{"point_id_sha256": row["point_id_sha256"], "profile_payload_sha256": row["profile_payload_sha256"]}))
++		}
++	}
++	sort.Strings(ids)
++	q.diagnostic.Add("store_candidates", map[string]any{"path": q.diagnosticPath,
++		"query_scope_values": semanticEvidenceScopes(q), "as_of_unix_ns": now.UnixNano(),
++		"raw_order_kind": order, "raw_returned_count": returned, "captured_count": len(rows), "truncated": returned > len(rows), "candidates": rows,
++		"global_unfiltered_rank_known": false,
++		"eligible_returned_point_count": len(ids), "eligible_returned_pointset_sha256": semanticDiagnosticDigest(ids),
++		"eligible_returned_pointset_complete": returned == len(rows),
++		"whole_scope_universe_complete": false, "fence_rejected_counter_includes_payload_decode": true})
++}
++
++func semanticDiagnosticReject(trace *SemanticTrace, path, subgate string) {
++	if trace != nil {
++		trace.Add("reuse_gate", map[string]any{"path": path, "outcome": "REJECT", "site": "evaluateReuse", "subgate": subgate})
++	}
++}
++
++func semanticDiagnosticCandidateIDs(candidates []semanticCandidate) []string {
++	ids := make([]string, min(len(candidates), semanticDiagnosticWireLimit))
++	for i := range ids { ids[i] = semanticDiagnosticDigest(candidates[i].entry.ID) }
++	return ids
++}
+--- /dev/null
++++ b/internal/cache/semantic_diagnostic_v13_test.go
+@@ -0,0 +1,156 @@
++package cache
++
++import (
++	"context"
++	"encoding/json"
++	"math"
++	"net/http"
++	"strings"
++	"testing"
++	"time"
++)
++
++func TestV13DiagnosticWirePrivacyAndPrecision(t *testing.T) {
++	trace := &SemanticTrace{}
++	stamp := int64(1700000000000000123)
++	trace.Add("entry", map[string]any{"model": "RAW_MODEL_Y", "slots": map[string]string{"fact": "RAW_CONTEXT_X"},
++		"snapshot_unix_ns": stamp, "score": math.NaN(), "actual_point_id": "public-opaque-id"})
++	event := trace.Stages[0]
++	if event["snapshot_unix_ns"] != stamp { t.Fatal("nanosecond integer precision/type lost") }
++	if event["actual_point_id"] != nil || event["actual_point_id_sha256"] != semanticDiagnosticDigest("public-opaque-id") { t.Fatal("digest mislabeled as actual point ID") }
++	body, err := json.Marshal(event)
++	if err != nil || strings.Contains(string(body), "RAW_MODEL_Y") || strings.Contains(string(body), "RAW_CONTEXT_X") { t.Fatal("opaque diagnostic JSON leaked or failed") }
++	for _, rawID := range []string{strings.Repeat("a", 64), "123e4567-e89b-12d3-a456-426614174000", "public-raw-point"} {
++		ids := &SemanticTrace{}
++		keptDigest := strings.Repeat("f", 64)
++		ids.Add("scoring", map[string]any{"top1_id": rawID, "top2_id": rawID, "profile_id": rawID,
++			"actual_point_id": rawID, "id": rawID, "point_id_sha256": keptDigest,
++			"tenant_scope": keptDigest, "stage1_has_id": []string{rawID}, "status": "completed"})
++		e := ids.Stages[0]
++		for _, field := range []string{"top1_id", "top2_id", "profile_id"} {
++			if e[field] != semanticDiagnosticDigest(rawID) { t.Fatalf("raw ID field %s not force-digested", field) }
++		}
++		if e["actual_point_id"] != nil || e["id"] != nil || e["actual_point_id_sha256"] != semanticDiagnosticDigest(rawID) || e["id_sha256"] != semanticDiagnosticDigest(rawID) { t.Fatal("actual/raw ID labels changed") }
++		if e["stage1_has_id"] != nil || e["stage1_has_id_sha256"].([]string)[0] != semanticDiagnosticDigest(rawID) { t.Fatal("raw narrowing ID not digested") }
++		if e["point_id_sha256"] != keptDigest || e["tenant_scope"] != keptDigest || e["status"] != "completed" { t.Fatal("declared digest/scope/code reinterpreted") }
++		encoded, err := json.Marshal(e)
++		if err != nil || strings.Contains(string(encoded), rawID) { t.Fatal("raw point ID in actual serialized trace") }
++	}
++	empty := &SemanticTrace{}
++	empty.Add("scoring", map[string]any{"top1_id": "", "top2_id": nil})
++	if empty.Stages[0]["top1_id"] != "" || empty.Stages[0]["top2_id"] != nil { t.Fatal("empty/null raw ID semantics changed") }
++	if _, exists := empty.Stages[0]["profile_id"]; exists { t.Fatal("absent raw ID fabricated") }
++	for i := 0; i < semanticDiagnosticWireLimit+2; i++ { trace.Add("candidate", map[string]any{"rank": i}) }
++	if len(trace.Stages) != semanticDiagnosticWireLimit || trace.Stages[len(trace.Stages)-1]["truncated"] != true { t.Fatal("diagnostic wire limit not explicit/bounded") }
++}
++
++func TestV13DiagnosticBranchOwnership(t *testing.T) {
++	for _, tc := range []struct { name, main, auxiliary string; enforce bool }{
++		{"normal_with_shadow", "normal", "reuse_shadow", false},
++		{"enforce", "reuse_enforce", "reuse_enforce", true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			o, in, calls := reuseShadowFixture(t, nil)
++			q := semanticEntryFrom(in, o.semantic.opts.KnowledgeRevision, o.semantic.opts.ContextWindowTokens)
++			q.Session = "public-history-early-reject"
++			trace := &SemanticTrace{}
++			trace.Add("lookup_branch", map[string]any{"path": tc.main})
++			trace.Add("final", map[string]any{"outcome": "MISS", "reason": "fixture_main_terminal"})
++			q.diagnostic, q.diagnosticPath = trace, tc.main
++			if tc.enforce { _ = o.semantic.evaluateReuse(context.Background(), q, true, trace, func() bool { return true }) } else { o.semantic.observeReuseShadow(context.Background(), q) }
++			if calls.Load() != 0 { t.Fatal("early reject reached reviewer") }
++			if trace.Stages[0]["path"] != tc.main || trace.Stages[1]["outcome"] != "MISS" { t.Fatal("auxiliary diagnostic overwrote main branch/terminal") }
++			if len(trace.Stages) != 3 || trace.Stages[2]["stage"] != "reuse_gate" || trace.Stages[2]["path"] != tc.auxiliary || trace.Stages[2]["outcome"] != "REJECT" || trace.Stages[2]["subgate"] != "context_or_NoContext_proof" { t.Fatal("reuse raw diagnostic path mislabeled") }
++		})
++	}
++}
++
++// Nine real memory-store cases plus three real guard cases implement twelve
++// public controls. These are M8 typed-input tests, not HTTP/BuildKey claims.
++func TestV13DiagnosticPublicControls(t *testing.T) {
++	base := semanticEntry{ID: "public-point", TenantScope: "private-tenant-test", ModelScope: "private-model-test",
++		RevisionScope: "private-revision-test", KnowledgeScope: "private-knowledge-test", ConstraintScope: "generation-test",
++		ExtraScope: "extra-test", PromptScope: "system-test", StoredAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
++	for _, tc := range []struct {
++		name string
++		change func(*semanticEntry)
++		want int
++	}{
++		{"positive", func(*semanticEntry) {}, 1},
++		{"tenant", func(q *semanticEntry) { q.TenantScope += "-other" }, 0},
++		{"model", func(q *semanticEntry) { q.ModelScope += "-other" }, 0},
++		{"revision", func(q *semanticEntry) { q.RevisionScope += "-other" }, 0},
++		{"knowledge", func(q *semanticEntry) { q.KnowledgeScope += "-other" }, 0},
++		{"generation", func(q *semanticEntry) { q.ConstraintScope += "-other" }, 0},
++		{"extra_max_ctx", func(q *semanticEntry) { q.ExtraScope += "-other" }, 0},
++		{"system_prompt", func(q *semanticEntry) { q.PromptScope += "-other" }, 0},
++		{"expiry", func(q *semanticEntry) { q.ExpiresAt = time.Now().Add(-time.Second) }, 0},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			query, entry := base, base
++			if tc.name == "expiry" { tc.change(&entry) } else { tc.change(&query) }
++			store := &semanticMemoryStore{items: map[string]semanticEntry{entry.ID: entry}}
++			query.diagnostic = &SemanticTrace{}
++			query.diagnosticPath = "normal"
++			found, err := store.Search(context.Background(), query, nil, 20)
++			if err != nil || len(found.Items) != tc.want { t.Fatalf("count=%d err=%v", len(found.Items), err) }
++			encoded, err := json.Marshal(query.diagnostic.Stages)
++			if err != nil || len(query.diagnostic.Stages) == 0 { t.Fatal("missing diagnostic evidence") }
++			for _, secret := range []string{base.TenantScope, base.ModelScope, base.RevisionScope, base.KnowledgeScope} {
++				if strings.Contains(string(encoded), secret) { t.Fatal("raw scope escaped opaque export") }
++			}
++		})
++	}
++	for _, kind := range []string{"history", "tool_evidence"} {
++		t.Run(kind, func(t *testing.T) {
++			o, in, calls := reuseShadowFixture(t, nil)
++			q := semanticEntryFrom(in, o.semantic.opts.KnowledgeRevision, o.semantic.opts.ContextWindowTokens)
++			if kind == "history" { q.Session = "public-history-fixture" } else { q.Evidence = "public-tool-fixture" }
++			trace := &SemanticTrace{}
++			result := o.semantic.evaluateReuse(context.Background(), q, true, trace, func() bool { return true })
++			if result.Hit || calls.Load() != 0 { t.Fatal("context-bearing source reached reuse reviewer") }
++			found := false
++			for _, stage := range trace.Stages { if stage["subgate"] == "context_or_NoContext_proof" { found = true } }
++			if !found { t.Fatal("missing actual early context gate observation") }
++		})
++	}
++	t.Run("same_answer_different_fact", func(t *testing.T) {
++		a := semanticEntryFrom(semanticTestInput("public", "矩形长14厘米、宽9厘米，求面积，以平方厘米为单位。仅输出一个整数。"), "public-knowledge", 32768, true)
++		b := semanticEntryFrom(semanticTestInput("public", "矩形长21厘米、宽6厘米，求面积，以平方厘米为单位。仅输出一个整数。"), "public-knowledge", 32768, true)
++		target := semanticTargetMemo{query: a}
++		if !target.mismatch(b) { t.Fatal("equal arithmetic output merged different source facts") }
++	})
++}
++
++// Explicitly enter the reviewer before expiry, then expire the same local
++// candidate across that network boundary. A pre-review rejection cannot pass.
++func TestV13DiagnosticExpiryAfterReview(t *testing.T) {
++	entered, release := make(chan struct{}), make(chan struct{})
++	o, in, _ := reuseShadowFixture(t, func(w http.ResponseWriter, r *http.Request) {
++		close(entered)
++		select { case <-release: case <-r.Context().Done(): return }
++		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"decision\":\"equivalent\"}"},"finish_reason":"stop"}]}`))
++	})
++	q := semanticEntryFrom(in, o.semantic.opts.KnowledgeRevision, o.semantic.opts.ContextWindowTokens)
++	found, err := o.semantic.store.Search(context.Background(), q, []float64{1,0,0}, 20)
++	if err != nil || len(found.Items) != 1 { t.Fatal("missing fixture entry") }
++	e := found.Items[0]
++	e.ExpiresAt = time.Now().Add(300 * time.Millisecond)
++	o.semantic.store.(*stage1FakeStore).put(e)
++	trace := &SemanticTrace{}
++	q.diagnostic, q.diagnosticPath = trace, "reuse_enforce"
++	done := make(chan SemanticLookupResult, 1)
++	go func() { done <- o.semantic.evaluateReuse(context.Background(), q, true, trace, func() bool { return true }) }()
++	select {
++	case <-entered:
++	case <-time.After(time.Second): close(release); t.Fatal("reviewer was not entered before expiry")
++	}
++	timer := time.NewTimer(time.Until(e.ExpiresAt) + time.Millisecond)
++	<-timer.C
++	close(release)
++	select {
++	case result := <-done:
++		if result.Hit { t.Fatal("candidate expired across reviewer boundary was reused") }
++	case <-time.After(time.Second): t.Fatal("reuse did not return after reviewer release")
++	}
++}
+--- a/internal/cache/semantic_reuse_shadow.go
++++ b/internal/cache/semantic_reuse_shadow.go
+@@ -424,22 +424,28 @@
+
+ func (s *semanticCache) evaluateReuse(parent context.Context, q semanticEntry, enforce bool, trace *SemanticTrace, finalFence func() bool) SemanticLookupResult {
+ 	miss := SemanticLookupResult{Reason: "reuse_unproved"}
++	if trace != nil { q.diagnostic = trace }; if q.diagnostic != nil { trace = q.diagnostic; if enforce { q.diagnosticPath = "reuse_enforce" } else { q.diagnosticPath = "reuse_shadow" } }
+ 	r := s.reuseShadow
+ 	if r == nil || q.Question == "" {
++		semanticDiagnosticReject(trace, q.diagnosticPath, "missing_reuse_or_question")
+ 		return miss
+ 	}
+ 	// Known complete tasks keep their existing path; no extra model call.
+ 	if _, proved := semanticClosedTaskProjection(q); proved {
++		semanticDiagnosticReject(trace, q.diagnosticPath, "known_closed_task")
+ 		return miss
+ 	}
+ 	if q.Slots[string(slotTaskRelation)] != "?" {
++		semanticDiagnosticReject(trace, q.diagnosticPath, "known_task_relation")
+ 		return miss
+ 	}
+ 	if !q.taskContextFree || q.Evidence != "" || q.Session != "" {
++		semanticDiagnosticReject(trace, q.diagnosticPath, "context_or_NoContext_proof")
+ 		r.update(func(st *SemanticReuseShadowStats) { st.ContextRejected++ })
+ 		return miss
+ 	}
+ 	if !semanticSplitTaskOutput(q.Question).Valid {
++		semanticDiagnosticReject(trace, q.diagnosticPath, "output_contract")
+ 		r.update(func(st *SemanticReuseShadowStats) { st.Incompatible++ })
+ 		return miss
+ 	}
+@@ -451,16 +457,21 @@
+ 	}
+ 	ctx, finish, ok := r.begin(queryParent)
+ 	if !ok {
++		semanticDiagnosticReject(trace, q.diagnosticPath, "reuse_begin_subgate_UNKNOWN")
+ 		return miss
+ 	}
+ 	defer finish()
++	if trace != nil { trace.Add("reuse_gate", map[string]any{"path": q.diagnosticPath, "outcome": "PASS", "subgate": "preconditions_and_begin"}) }
+ 	generation := s.reuseGeneration.Load()
+ 	if enforce && generation%2 != 0 {
+ 		miss.Reason = "reuse_reset_in_progress"
+ 		return miss
+ 	}
+ 	if enforce {
+-		release, ok := s.admitStage2(ctx)
++		var diagnosticAdmission *SemanticAdmissionObservation
++		if trace != nil { diagnosticAdmission = &SemanticAdmissionObservation{} }
++		release, ok := s.admitStage2Observed(ctx, diagnosticAdmission)
++		if trace != nil { trace.Add("reuse_admission", map[string]any{"site": "admitStage2", "accepted": ok, "observation": diagnosticAdmission}) }
+ 		if !ok {
+ 			miss.Reason = "reuse_admission_rejected"
+ 			return miss
+@@ -479,8 +490,10 @@
+ 	}
+ 	// Explicit private HTTP client has no environment proxy or redirects.
+ 	embedCtx, cancelEmbed := context.WithTimeout(ctx, s.opts.Embedding.Timeout)
++	if trace != nil { trace.Add("reuse_embedding", map[string]any{"status": "entered"}) }
+ 	vector, err := embedWithClient(embedCtx, s.opts.Embedding, semanticEmbeddingModelQuestion(q), r.verifier.client)
+ 	cancelEmbed()
++	if trace != nil { trace.Add("reuse_embedding", map[string]any{"status": "returned", "failed": err != nil, "canceled": ctx.Err() != nil}) }
+ 	if err != nil || ctx.Err() != nil {
+ 		fail()
+ 		if enforce {
+@@ -495,7 +508,9 @@
+ 		store = &qdrantSemanticStore{opts: original.opts, client: &client, timeout: original.timeout}
+ 	}
+ 	limit := maxInt(s.opts.DenseCandidates, s.opts.SparseCandidates)
++	if trace != nil { trace.Add("reuse_search", map[string]any{"status": "entered", "limit": limit}) }
+ 	found, err := store.Search(ctx, q, vector, limit)
++	if trace != nil { trace.Add("reuse_search", map[string]any{"status": "returned", "failed": err != nil, "canceled": ctx.Err() != nil, "returned_count": len(found.Items), "rejected_expired": found.ExpiredRejected, "legacy_fence_or_decode_rejected": found.FenceRejected}) }
+ 	if err != nil || ctx.Err() != nil {
+ 		fail()
+ 		if enforce {
+@@ -510,15 +525,30 @@
+ 	}
+ 	candidates := make([]semanticCandidate, 0, len(items))
+ 	for _, e := range items {
+-		if !sameSemanticFence(q, e) || e.ID == "" || !e.ExpiresAt.After(time.Now()) || !e.taskContextFree || e.Session != "" || e.Evidence != "" || (enforce && (!semanticReuseUncontradictedBody(e) || !semanticReuseEnforceSlots(q, e))) {
++		if trace != nil { trace.Add("reuse_candidate", map[string]any{"point_id_sha256": semanticDiagnosticDigest(e.ID), "profile_task_context_free": e.taskContextFree, "profile_session_empty": e.Session == "", "profile_evidence_empty": e.Evidence == ""}) }
++		subgate := ""
++		switch {
++		case !sameSemanticFence(q, e): subgate = "fence"
++		case e.ID == "": subgate = "empty_id"
++		case !e.ExpiresAt.After(time.Now()): subgate = "expired"
++		case !e.taskContextFree: subgate = "profile_NoContext_unproved"
++		case e.Session != "": subgate = "profile_session"
++		case e.Evidence != "": subgate = "profile_evidence"
++		case enforce && !semanticReuseUncontradictedBody(e): subgate = "body_contradiction"
++		case enforce && !semanticReuseEnforceSlots(q, e): subgate = "hard_slots"
++		}
++		if subgate != "" {
++			if trace != nil { trace.Add("reuse_candidate_filter", map[string]any{"outcome": "REJECT", "subgate": subgate, "point_id_sha256": semanticDiagnosticDigest(e.ID)}) }
+ 			r.update(func(st *SemanticReuseShadowStats) { st.Incompatible++ })
+ 			continue
+ 		}
+ 		switch semanticReuseTaskRelation(q, e) {
+ 		case semanticReuseIncompatible:
++			if trace != nil { trace.Add("reuse_candidate_filter", map[string]any{"outcome": "REJECT", "subgate": "task_relation_incompatible", "point_id_sha256": semanticDiagnosticDigest(e.ID)}) }
+ 			r.update(func(st *SemanticReuseShadowStats) { st.Incompatible++ })
+ 			continue
+ 		case semanticReuseCompatible:
++			if trace != nil { trace.Add("reuse_candidate_filter", map[string]any{"status": "known_compatible_not_reuse_candidate", "point_id_sha256": semanticDiagnosticDigest(e.ID)}) }
+ 			r.update(func(st *SemanticReuseShadowStats) { st.Compatible++ })
+ 			continue
+ 		default:
+@@ -526,6 +556,7 @@
+ 		}
+ 		candidates = append(candidates, semanticCandidate{entry: e, semantic: semanticSignalScore(q, e, vector, s.opts)})
+ 	}
++	if trace != nil { ids := make([]string, len(candidates)); for i, candidate := range candidates { ids[i] = semanticDiagnosticDigest(map[string]any{"id": candidate.entry.ID, "profile": semanticDiagnosticDigest(candidate.entry)}) }; sort.Strings(ids); trace.Add("reuse_local_eligible_set", map[string]any{"point_count": len(ids), "pointset_sha256": semanticDiagnosticDigest(ids), "whole_scope_universe_complete": false}) }
+ 	sort.SliceStable(candidates, func(i, j int) bool {
+ 		if candidates[i].semantic == candidates[j].semantic {
+ 			return candidates[i].entry.ID < candidates[j].entry.ID
+@@ -541,13 +572,17 @@
+ 		unranked = candidates[maxCandidates:]
+ 		candidates = candidates[:maxCandidates]
+ 	}
++	if trace != nil { trace.Add("reuse_candidate_validation", map[string]any{"returned": len(items), "accepted": len(candidates), "unranked": len(unranked)}) }
+ 	if len(candidates) == 0 {
++		semanticDiagnosticReject(trace, q.diagnosticPath, "no_compatible_candidate")
+ 		r.update(func(st *SemanticReuseShadowStats) { st.NoCandidates++ })
+ 		return miss
+ 	}
+ 	rerankCtx, cancelRerank := context.WithTimeout(ctx, s.opts.Reranker.Timeout)
++	if trace != nil { trace.Add("reuse_rerank", map[string]any{"status": "entered", "candidate_count": len(candidates)}) }
+ 	err = rerankWithClient(rerankCtx, s.opts.Reranker, q.Question, candidates, r.verifier.client)
+ 	cancelRerank()
++	if trace != nil { trace.Add("reuse_rerank", map[string]any{"status": "returned", "failed": err != nil, "canceled": ctx.Err() != nil}) }
+ 	if err != nil || ctx.Err() != nil {
+ 		fail()
+ 		if enforce {
+@@ -560,6 +595,7 @@
+ 	}
+ 	finalizeCandidates(candidates)
+ 	margin := semanticReuseMargin(candidates, unranked)
++	if trace != nil { trace.Add("reuse_scoring", map[string]any{"semantic": candidates[0].semantic, "rerank": candidates[0].rerank, "margin": margin, "point_id_sha256": semanticDiagnosticDigest(candidates[0].entry.ID)}) }
+ 	if enforce && (!semanticReuseFinite(candidates[0].semantic) || !semanticReuseFinite(candidates[0].rerank) || candidates[0].semantic < s.opts.Score.Threshold || candidates[0].rerank < s.opts.Score.Threshold || margin < s.opts.Score.Margin) {
+ 		miss.Reason = "reuse_score_or_margin"
+ 		return miss
+@@ -586,15 +622,19 @@
+ 			miss.Reason = "reuse_answer_contract"
+ 			return miss
+ 		}
+-		if enforce && !s.guardAnswer(q, e, false).Allowed {
+-			miss.Reason = "answer_unproved"
+-			return miss
++		if enforce {
++			guardDecision := s.guardAnswer(q, e, false)
++			if trace != nil { trace.Add("reuse_answer_guard", map[string]any{"allowed": guardDecision.Allowed, "math_verified": guardDecision.MathVerified, "reason": guardDecision.Reason, "point_id_sha256": semanticDiagnosticDigest(e.ID)}) }
++			if !guardDecision.Allowed { miss.Reason = "answer_unproved"; return miss }
+ 		}
+ 		r.update(func(st *SemanticReuseShadowStats) { st.Candidates++ })
+ 		if !r.reserve(ctx) {
++			semanticDiagnosticReject(trace, q.diagnosticPath, "verifier_reserve_subgate_UNKNOWN")
+ 			return miss
+ 		}
++		if trace != nil { trace.Add("reuse_verifier", map[string]any{"status": "entered", "point_id_sha256": semanticDiagnosticDigest(e.ID)}) }
+ 		decision, err := r.verifier.Review(ctx, semanticReuseReview{CurrentQuestion: q.Question, CachedQuestion: e.Question, CachedAnswer: answer})
++		if trace != nil { trace.Add("reuse_verifier", map[string]any{"status": decision.String(), "failed": err != nil, "canceled": ctx.Err() != nil}) }
+ 		if err != nil || ctx.Err() != nil {
+ 			fail()
+ 			if enforce {
+@@ -617,6 +657,7 @@
+ 		if enforce && decision == semanticReuseEquivalent {
+ 			r.mu.Lock()
+ 			valid := !r.stats.Closed && sameSemanticFence(q, e) && semanticReuseTaskRelation(q, e) != semanticReuseIncompatible && semanticReuseUncontradictedBody(e) && semanticReuseEnforceSlots(q, e) && generation == s.reuseGeneration.Load() && e.ExpiresAt.After(time.Now()) && finalFence != nil && finalFence() && ctx.Err() == nil && parent.Err() == nil
++			if trace != nil { trace.Add("reuse_final_fence", map[string]any{"valid_at_check": valid, "point_id_sha256": semanticDiagnosticDigest(e.ID), "expires_unix_ns": e.ExpiresAt.UnixNano()}) }
+ 			if !valid {
+ 				r.mu.Unlock()
+ 				miss.Reason = "reuse_final_fence"
+--- a/internal/cache/semantic_source_evidence_test.go
++++ b/internal/cache/semantic_source_evidence_test.go
+@@ -18,10 +18,10 @@
+ 		t.Fatalf("stages=%v", trace.Stages)
+ 	}
+ 	event := trace.Stages[0]
+-	if event["actual_point_id"] != selected.ID || event["value_sha256"] != semanticEvidenceHash(before) || event["stored_at_unix_ns"] != selected.StoredAt.UnixNano() {
++	if event["actual_point_id"] != nil || event["actual_point_id_sha256"] != semanticDiagnosticDigest(selected.ID) || event["value_sha256"] != semanticEvidenceHash(before) || event["stored_at_unix_ns"] != selected.StoredAt.UnixNano() {
+ 		t.Fatalf("wrong actual source metadata: %v", event)
+ 	}
+-	if event["query_scopes"].(map[string]string)["tenant_scope"] != "query-tenant" || event["selected_scopes"].(map[string]string)["extra_scope"] != "se" {
++	if event["query_scopes"].(map[string]string)["tenant_scope"] != semanticDiagnosticDigest("query-tenant") || event["selected_scopes"].(map[string]string)["extra_scope"] != semanticDiagnosticDigest("se") {
+ 		t.Fatal("query and selected scopes were not retained separately")
+ 	}
+ 	if event["selected_session_observed"] != false || event["selected_session_sha256"] != nil || event["eligibility_checked_at_unix_ns"] != nil {
+@@ -45,7 +45,7 @@
+ 	if len(trace.Stages) != 1 || metadata["accepted"] != true || metadata["persisted"] != nil || metadata["visible"] != nil || metadata["actual_point_id"] != nil {
+ 		t.Fatalf("enqueue claims more than actual admission: %v", metadata)
+ 	}
+-	if metadata["full_value_sha256"] != semanticEvidenceHash(value) || metadata["queue_input_scopes"].(map[string]string)["tenant_scope"] != semanticScope(in.TenantID) {
++	if metadata["full_value_sha256"] != semanticEvidenceHash(value) || metadata["queue_input_scopes"].(map[string]string)["tenant_scope"] != semanticDiagnosticDigest(semanticScope(in.TenantID)) {
+ 		t.Fatal("enqueue did not bind the actual input/value")
+ 	}
+ 	value[0] = 'X'

@@ -1,0 +1,354 @@
+--- parent/controller.py
++++ controller-kernel/controller.py
+@@ -12,7 +12,7 @@
+ import sys
+ import traceback
+
+-from protocol import OWNER, checked, read, require, sha, validate_ticket, verify_package
++from protocol import OWNER, SIGNER, checked, read, require, sha, validate_ticket, verify_package
+
+ ROOT = Path(__file__).resolve().parent
+ sys.path.insert(0, str(ROOT / 'support'))
+@@ -20,8 +20,54 @@
+ from runtime_safety import Budget, exhaust_cleanup
+
+
+-def leases(binding, active=False, run_id=None):
++def verify_registration(binding, context, phase):
++    """Read-only coordinator register, immutable from admission through actual return."""
++    require(phase in ('entry','running','finalize'),'unknown registration phase')
++    descriptor=binding.get('coordinator_registration')
++    require(descriptor and context,'coordinator registration/context required')
++    path=Path(descriptor['path'])
++    require(path.resolve() not in {Path(p).resolve() for p in binding['lease_paths']},
++            'coordinator registration incorrectly classified as peer')
++    require(sha(path)==context['registration_sha256'],'coordinator registration changed or withdrawn')
++    registry=read(path)
++    require(registry.get('state')==descriptor['states'][phase]=='GRANTED',
++            'coordinator registration not granted in '+phase)
++    grant=Path(context['grant_path'])
++    require(sha(grant)==context['ticket_sha256'],'external signed grant SHA changed')
++    ticket=read(grant)
++    require(ticket.get('state')=='GRANTED','grant withdrawn')
++    for field,want in (('granted_by_thread',SIGNER),('owner_thread',OWNER),
++            ('run_id',context['run_id']),('owner',context['owner']),
++            ('nonce',context['nonce']),('ticket_id',context['ticket_id'])):
++        require(ticket.get(field)==want and isinstance(want,str) and bool(want),
++                'wrong signed grant '+field)
++    for field,want in (('granted_by_thread',SIGNER),('owner_thread',OWNER),
++            ('owner',context['owner']),('ticket_id',context['ticket_id']),
++            ('grant_sha256',context['ticket_sha256'])):
++        require(registry.get(field)==want,'wrong coordinator registration '+field)
++    require(context['owner']==context['run_id']
++            and registry.get('run_id',registry.get('owner'))==context['run_id'],'wrong registered run_id')
++    require(Path(registry.get('grant','')).resolve()==grant.resolve(),'wrong registered grant path')
++    if 'nonce' in registry:require(registry['nonce']==context['nonce'],'wrong registered nonce')
++    # Re-read after validation; never accept a torn read or a concurrent replacement.
++    require(sha(path)==context['registration_sha256'] and sha(grant)==context['ticket_sha256'],
++            'registration/grant changed during validation')
++    return {'path':str(path),'sha256':context['registration_sha256'],'state':registry['state'],'phase':phase,
++            'grant':str(grant),'grant_sha256':context['ticket_sha256'],'ticket_id':context['ticket_id']}
++
++
++def registration_context(binding,ticket,grant,ticket_sha):
++    context={'registration_sha256':sha(Path(binding['coordinator_registration']['path'])),
++        'grant_path':str(Path(grant).resolve()),'ticket_sha256':ticket_sha,
++        **{k:ticket.get(k) for k in ('owner','run_id','nonce','ticket_id')}}
++    verify_registration(binding,context,'entry')
++    return context
++
++
++def leases(binding, active=False, run_id=None, ticket_context=None, phase='entry'):
+     rows = []
++    if binding.get('coordinator_registration'):
++        rows.append(verify_registration(binding,ticket_context,phase))
+     idle = {'RELEASED', 'IDLE', 'NOT_RUN', 'REQUESTED', 'READY',
+             'WAITING_FOR_GRANTED_HANDOFF', 'READY_FOR_REVIEW_NOT_AUTHORIZED'}
+     for value in binding['lease_paths']:
+@@ -30,8 +76,17 @@
+             rows.append({'path': str(path), 'state': 'ABSENT'})
+             continue
+         entry = read(path)
+-        own = (active and path == Path(binding['root_lease'])
++        local=path.resolve()==Path(binding['root_lease']).resolve()
++        own = (active and local and entry.get('state')=='ACTIVE'
+                and entry.get('run_id') == run_id and entry.get('pid') == os.getpid())
++        if own and ticket_context:
++            own=(entry.get('thread_id')==OWNER and entry.get('ticket_sha256')==ticket_context['ticket_sha256'])
++        if phase=='finalize' and local and ticket_context:
++            own=(entry.get('state')=='HELD_FOR_CONTROLLER_EXIT' and entry.get('thread_id')==OWNER
++                 and entry.get('ticket_sha256')==ticket_context['ticket_sha256']
++                 and entry.get('run_id')==ticket_context['run_id']
++                 and entry.get('pid')==ticket_context['actor_pid']
++                 and entry.get('create_time')==ticket_context['actor_create_time'])
+         require(own or (entry.get('state') in idle
+                         and (entry.get('state') == 'RELEASED' or not entry.get('pid'))),
+                 'unreturned peer lease: ' + str(path))
+@@ -92,7 +147,7 @@
+     save(ROOT / 'performance-window.json', value)
+
+
+-def claim_once(ticket, ticket_sha, out, manifest_sha):
++def claim_once(ticket, ticket_sha, out, manifest_sha, ticket_context=None):
+     directory = ROOT / 'claims'
+     directory.mkdir(exist_ok=True)
+     nonce = hashlib.sha256(ticket['nonce'].encode()).hexdigest()
+@@ -103,6 +158,8 @@
+              'actor_pid': os.getpid(), 'actor_create_time': psutil.Process().create_time(),
+              'output': str(out), 'claimed_unix': time.time(),
+              'entry_wall': ENTRY_WALL, 'entry_monotonic': ENTRY_MONO}
++    if ticket_context:value['ticket_context']=dict(ticket_context,actor_pid=value['actor_pid'],
++                                                  actor_create_time=value['actor_create_time'])
+     with path.open('x', encoding='utf-8') as stream:
+         json.dump(value, stream, ensure_ascii=False, indent=2)
+     return path, value
+@@ -118,13 +175,15 @@
+     validate_ticket(ticket, request, ROOT, time.time())
+     budget = Budget(ENTRY_WALL, ENTRY_MONO, plan['limits']['wall_seconds'], ticket['expires_unix'])
+     require(budget.remaining() > plan['limits']['return_reserve_seconds'], 'entry budget already exhausted')
+-    previous = leases(binding)
++    context=registration_context(binding,ticket,args.grant,args.grant_sha256) if binding.get('coordinator_registration') else None
++    previous = leases(binding,ticket_context=context)
+     resources = passive_resources(plan, run=True)
+     require_no_foreign_heavy()
+     free_ports(plan['ports'])
+     out = ROOT / 'runs' / request['run_id']
+     require(not out.exists(), 'run output already exists; do not retry/overwrite')
+-    claim_path, claim = claim_once(ticket, args.grant_sha256, out, sha(ROOT / 'FILES-SHA256.json'))
++    claim_path, claim = claim_once(ticket, args.grant_sha256, out, sha(ROOT / 'FILES-SHA256.json'),context)
++    context=claim.get('ticket_context')
+     out.mkdir(parents=True, exist_ok=False)
+     (out / 'logs').mkdir()
+     save(out / 'CLAIM.json', claim)
+@@ -141,12 +200,13 @@
+               'budget_origin': {'wall_start': ENTRY_WALL, 'mono_start': ENTRY_MONO,
+                   'seconds': plan['limits']['wall_seconds'], 'wall_expiry': ticket['expires_unix']},
+               'resources_before': resources, 'leases_before': previous,
+-              'controller_native_start_count': 0, 'goal_complete': False, 'adoption': 'NONE'}
++              'controller_native_start_count': 0, 'goal_complete': False, 'adoption': 'NONE',
++              'coordinator_registration_context':context}
+     engine = None
+     try:
+         from owned_job import Engine
+         def monitor_guard():
+-            leases(binding, True, request['run_id'])
++            leases(binding, True, request['run_id'],context,'running')
+             budget_file = out / 'BUDGET.json'
+             if budget_file.exists():
+                 phase = read(budget_file)
+@@ -160,6 +220,7 @@
+         save(out / 'PREFLIGHT.json', {'actor': engine.actor, 'resources': resources,
+                                     'kernel_limits': engine.limits_readback, 'ports': plan['ports']})
+         result['controller_native_start_count'] = 1
++        leases(binding,True,request['run_id'],context,'running')
+         engine.run('study-driver', [sys.executable, '-B', str(ROOT / 'study_driver.py'),
+                                    '--out', str(out), '--claim', str(claim_path)], ROOT, env=env)
+         driver = read(out / 'DRIVER-RESULT.json')
+@@ -189,11 +250,15 @@
+         except OSError:
+             result['ports_free'] = False
+         runtime = result['runtime']
++        if context:
++            try:result['leases_after_work']=leases(binding,True,request['run_id'],context,'running')
++            except BaseException:result['registration_or_peer_error']=traceback.format_exc()
+         healthy = (result['status'] == 'WORK_COMPLETE_PENDING_RETURN'
+                    and runtime.get('all_job_processes_terminal') is True
+                    and runtime.get('all_started_roots_terminal') is True
+                    and not runtime.get('job_forced_at_any_time')
+-                   and runtime.get('first_failure') is None and result['ports_free'])
++                   and runtime.get('first_failure') is None and result['ports_free']
++                   and not result.get('registration_or_peer_error'))
+         result['status'] = complete_status if healthy else 'FAIL'
+         result['finished_unix'] = time.time()
+         result['actual_elapsed_seconds'] = time.monotonic() - ENTRY_MONO
+@@ -229,6 +294,11 @@
+     require(held.get('state') == 'HELD_FOR_CONTROLLER_EXIT'
+             and held.get('run_id') == request['run_id']
+             and held.get('result_sha256') == sha(out / 'RESULT.json'), 'held result drift')
++    context=claim.get('ticket_context')
++    if binding.get('coordinator_registration'):
++        require(context and context['ticket_sha256']==args.grant_sha256,'return registration context mismatch')
++        require(context==result.get('coordinator_registration_context'),'claim/result registration context drift')
++        leases(binding,run_id=request['run_id'],ticket_context=context,phase='finalize')
+     try:
+         actor = psutil.Process(claim['actor_pid'])
+         require(actor.create_time() != claim['actor_create_time'] or not actor.is_running(),
+@@ -260,27 +330,32 @@
+                 'ports_free': request['ports'], 'measurement_result': result['status'],
+                 'within_signed_total_budget': None,
+                 'released_unix': time.time(), 'coordinator_consumption': 'PENDING; executor never edits signed grant'}
++    if context:returned['coordinator_registration_at_return']=verify_registration(binding,context,'finalize')
+     cpu=psutil.Process().cpu_times()
+     returned['finalizer_actor_cpu_seconds_at_return']=cpu.user+cpu.system
+     require(not (out / 'WINDOW-RETURN.json').exists(), 'actual return already finalized')
+     try:
+         # Recheck after actual return writes too: serialization/hashes/finalize are not free time.
++        if context:verify_registration(binding,context,'finalize')
+         returned['return_budget_snapshot']=budget.snapshot()
+         returned['within_signed_total_budget']=budget.remaining()>=0
+         if not returned['within_signed_total_budget']:returned['measurement_result']='FAIL_TOTAL_BUDGET'
+         save(out / 'WINDOW-RETURN.json', returned)
++        if context:verify_registration(binding,context,'finalize')
+         publish(binding, returned)
+         returned['after_return_write_budget_snapshot']=budget.snapshot()
+         if budget.remaining()<0:
+             returned.update(within_signed_total_budget=False,measurement_result='FAIL_TOTAL_BUDGET')
+         returned['finalizer_exit']='PENDING_EXTERNAL_COORDINATOR_OBSERVATION; consume only after actual finalizer session exit and expiry check'
+         save(out / 'WINDOW-RETURN.json', returned)
++        if context:verify_registration(binding,context,'finalize')
+         publish(binding, returned)
+         if budget.remaining()<0 and returned['within_signed_total_budget'] is not False:
+             returned.update(within_signed_total_budget=False,measurement_result='FAIL_TOTAL_BUDGET',
+                             final_write_crossed_deadline=True)
+             save(out / 'WINDOW-RETURN.json', returned)
+             publish(binding, returned)
++        if context:verify_registration(binding,context,'finalize')
+     except BaseException:
+         exhaust_cleanup([('return failure keeps held',lambda:publish(binding,{'state':'BLOCKED_CLEANUP',
+             'thread_id':OWNER,'run_id':request['run_id'],'ticket_sha256':args.grant_sha256,
+--- parent/protocol.py
++++ controller-kernel/protocol.py
+@@ -103,7 +103,7 @@
+                 'arm_order', 'concurrency', 'dispatch_seconds_per_arm', 'request_drain_seconds',
+                 'gateway_stop_seconds', 'limits', 'ports', 'full_cfg_sha256'):
+         require(ticket.get(key) == request[key], 'ticket scope mismatch: ' + key)
+-    for key in ('run_kind','step_order','diagnostic_modes'):
++    for key in ('run_kind','step_order','diagnostic_modes','owner'):
+         if key in request:require(ticket.get(key)==request[key],'ticket step-kind mismatch: '+key)
+     for key, filename in [('plan_sha256', 'PLAN.json'), ('bindings_sha256', 'BINDINGS.json'),
+                           ('package_manifest_sha256', 'FILES-SHA256.json'),
+--- /dev/null
++++ controller-kernel/test_registration_offline.py
+@@ -0,0 +1,132 @@
++"""Actual registration/peer code with fake files only; no Job/Go/socket/ticket use."""
++import copy,json,os,tempfile,unittest
++from pathlib import Path
++from unittest.mock import patch
++import controller
++from protocol import read,sha
++
++class RegistrationContract(unittest.TestCase):
++    def setUp(self):
++        base=Path(__file__).resolve().parent/'offline-registration-temp'
++        base.mkdir(exist_ok=True)
++        self.temp=tempfile.TemporaryDirectory(dir=base)
++        self.root=Path(self.temp.name).resolve()
++        assert self.root.is_relative_to(base.resolve())
++        self.addCleanup(self.temp.cleanup)
++        fixtures=Path(__file__).resolve().parent.parent/'fixtures/registration'
++        self.ticket=read(fixtures/'grant.template.json')
++        self.registry=read(fixtures/'registration.template.json')
++        self.grant=self.root/'grant.json';self.registration=self.root/'delegated-window.json'
++        self.local=self.root/'performance-window.json';self.peer=self.root/'peer.json'
++        self.write(self.grant,self.ticket)
++        self.registry.update(grant=str(self.grant),grant_sha256=sha(self.grant))
++        self.write(self.registration,self.registry)
++        self.write(self.local,{'state':'RELEASED'});self.write(self.peer,{'state':'RELEASED'})
++        self.binding={'root_lease':str(self.local),'lease_paths':[str(self.local),str(self.peer)],
++            'coordinator_registration':{'path':str(self.registration),
++                'states':{p:'GRANTED' for p in ('entry','running','finalize')}}}
++
++    def write(self,path,data):path.write_text(json.dumps(data,indent=2)+'\n',encoding='utf-8')
++
++    def context(self):
++        return controller.registration_context(self.binding,self.ticket,self.grant,sha(self.grant))
++
++    def check(self,context,phase):
++        return controller.leases(self.binding,phase=='running',self.ticket['run_id'],context,phase)
++
++    def test_same_ticket_entry_running_finalize_keep_register_read_only(self):
++        before=self.registration.read_bytes()
++        context=self.context()
++        self.assertEqual(self.check(context,'entry')[0]['state'],'GRANTED')
++        context.update(actor_pid=os.getpid(),actor_create_time=12.25)
++        local={'state':'ACTIVE','thread_id':controller.OWNER,'run_id':self.ticket['run_id'],
++            'pid':os.getpid(),'create_time':12.25,'ticket_sha256':sha(self.grant)}
++        self.write(self.local,local)
++        self.assertEqual(self.check(context,'running')[0]['phase'],'running')
++        local['state']='HELD_FOR_CONTROLLER_EXIT';self.write(self.local,local)
++        self.assertEqual(self.check(context,'finalize')[0]['phase'],'finalize')
++        self.assertEqual(self.registration.read_bytes(),before)
++
++    def test_other_registered_owner_ticket_signer_run_or_path_refused(self):
++        for field,value in [('owner','other-run'),('owner_thread','other-owner'),
++                ('ticket_id','other-ticket'),('granted_by_thread','other-signer'),
++                ('run_id','other-run'),('grant',str(self.root/'other-grant.json')),
++                ('grant_sha256','0'*64),('nonce','other-nonce')]:
++            with self.subTest(field=field):
++                altered=dict(self.registry,**{field:value});self.write(self.registration,altered)
++                with self.assertRaises(ValueError):self.context()
++        self.write(self.registration,self.registry)
++
++    def test_external_grant_SHA_mismatch_refused(self):
++        with self.assertRaisesRegex(ValueError,'external signed grant SHA'):
++            controller.registration_context(self.binding,self.ticket,self.grant,'0'*64)
++
++    def test_signed_owner_signer_ID_nonce_and_withdrawal_refused(self):
++        for field,value in [('owner_thread','other-owner'),('owner','other-run'),('run_id','other-run'),
++                ('granted_by_thread','other-signer'),('ticket_id',''),('nonce',''),('state','REVOKED')]:
++            with self.subTest(field=field):
++                altered=dict(self.ticket,**{field:value});self.write(self.grant,altered)
++                registry=dict(self.registry,grant_sha256=sha(self.grant))
++                # Even a matching registration cannot authorize a foreign signer/owner or empty unique ID.
++                for key in ('owner','owner_thread','ticket_id','granted_by_thread'):
++                    registry[key]=altered[key]
++                self.write(self.registration,registry)
++                with self.assertRaises(ValueError):
++                    controller.registration_context(self.binding,altered,self.grant,sha(self.grant))
++
++    def test_context_unique_ID_nonce_or_ticket_SHA_mismatch_refused(self):
++        for key,value in [('ticket_id','different'),('nonce','different'),('ticket_sha256','0'*64)]:
++            with self.subTest(key=key):
++                context=self.context();context[key]=value
++                with self.assertRaises(ValueError):self.check(context,'running')
++
++    def test_running_registration_change_and_withdrawal_always_refused(self):
++        context=self.context()
++        for phase in ('running','finalize'):
++            for change in ({'state':'RELEASED'},{'state':'REVOKED'},{'owner':'other'},
++                           {'ticket_id':'other'},{'timestamp_unix':123}):
++                with self.subTest(phase=phase,change=change):
++                    self.write(self.registration,dict(self.registry,**change))
++                    with self.assertRaisesRegex(ValueError,'registration changed or withdrawn'):
++                        self.check(context,phase)
++                    self.write(self.registration,self.registry)
++
++    def test_running_grant_mutation_or_missing_registration_refused(self):
++        context=self.context();self.write(self.grant,dict(self.ticket,state='REVOKED'))
++        with self.assertRaises(ValueError):self.check(context,'running')
++        self.registration.unlink()
++        with self.assertRaises(FileNotFoundError):self.check(context,'running')
++
++    def test_peer_GRANTED_and_ACTIVE_refused_in_all_phases(self):
++        context=self.context()
++        for phase in ('entry','running','finalize'):
++            for state in ('GRANTED','ACTIVE'):
++                with self.subTest(phase=phase,state=state):
++                    self.write(self.peer,{'state':state,'pid':os.getpid(),
++                        'owner_thread':controller.OWNER,'run_id':self.ticket['run_id']})
++                    with self.assertRaisesRegex(ValueError,'unreturned peer lease'):self.check(context,phase)
++
++    def test_registry_cannot_be_added_to_peers_or_accepted_without_context(self):
++        context=self.context();self.binding['lease_paths'].append(str(self.registration))
++        with self.assertRaisesRegex(ValueError,'classified as peer'):self.check(context,'entry')
++        self.binding['lease_paths'].pop()
++        with self.assertRaisesRegex(ValueError,'context required'):self.check(None,'entry')
++
++    def test_preexisting_released_registry_and_wrong_local_ticket_refused(self):
++        self.write(self.registration,dict(self.registry,state='RELEASED'))
++        with self.assertRaisesRegex(ValueError,'not granted'):self.context()
++        self.write(self.registration,self.registry);context=self.context()
++        self.write(self.local,{'state':'ACTIVE','thread_id':controller.OWNER,'run_id':self.ticket['run_id'],
++            'pid':os.getpid(),'ticket_sha256':'wrong'})
++        with self.assertRaisesRegex(ValueError,'unreturned peer lease'):self.check(context,'running')
++
++    def test_registration_replacement_during_validation_refused(self):
++        context=self.context();real_sha=controller.sha
++        def changed_during_read(path):
++            value=real_sha(path)
++            if Path(path)==self.grant:self.write(self.registration,dict(self.registry,state='REVOKED'))
++            return value
++        with patch.object(controller,'sha',side_effect=changed_during_read):
++            with self.assertRaisesRegex(ValueError,'changed during validation'):self.check(context,'running')
++
++if __name__=='__main__':unittest.main()

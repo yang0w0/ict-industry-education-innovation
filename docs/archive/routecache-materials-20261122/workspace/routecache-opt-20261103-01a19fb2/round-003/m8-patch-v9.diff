@@ -1,0 +1,411 @@
+diff --git a/internal/cache/semantic.go b/internal/cache/semantic.go
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -3134,7 +3134,11 @@
+ // Both the full slot gate and the post-hit claim check use identical extraction.
+ // The latter needs only these two kinds, not dates, numbers, units or entities.
+ func extractSemanticClaimSlots(lower string, add func(semanticSlotKind, string)) {
++	outputStart, outputEnd := semanticOutputOnlyClosingSpan(lower)
+ 	for _, loc := range slotQuantifierRE.FindAllStringIndex(lower, -1) {
++		if loc[0] >= outputStart && loc[1] <= outputEnd && slotQuantifierTerm[lower[loc[0]:loc[1]]] == "only" {
++			continue
++		}
+ 		add(slotQuantifier, slotQuantifierTerm[lower[loc[0]:loc[1]]])
+ 	}
+ 	// 名词性目标词：只服务命中后的目标一致性复核（见 semanticTargetConsistencyRules），
+diff --git a/docs/interfaces/cache.md b/docs/interfaces/cache.md
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -34,6 +34,8 @@
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++2026-11-03：量词提取仅排除单一完整问句后的封闭泛化收尾（如“只需回答这一项”“我只需要了解这一配置”）里的 `only`；原始问题、模型输入和输出指令不删除。仅匹配完整终结句式，引文、代码、多行、历史/上下文转述、多个问句和未知输出要求保留原提取。只返回数字/JSON、结果数量、字数、第一项等具体输出约束不适用。正文真实 `only`、`once`、总量、每次/每批范围、否定及其他槽位、候选、分数、阈值与 margin 不放宽；Stage1 和最终主张复核使用同一量词提取。只去除输出 `only` 后仍缺少真实 `once` 的请求继续按最终目标门拒绝。此项会改变量词槽位，升级必须重建旧 L3 索引/缓存；尚无性能验收结论。
+
+ 2026-11-03：新增仅供 embedding 计算的有界配置事实规范化。真实模型输入及对应 vector memo/profile 计算 key 使用同一 `semanticEmbeddingModelQuestion`；现有 `semanticModelQuestion`、原始 Question/Evidence、profile 存储 ID、reranker 输入及全部命中门保持原语义。仅无 Evidence/History、单一明确的稳定配置属性取值问句、完整覆盖的请求/配置前导语和属性词法、已知层级可规范化；运行期条目/向量/单次候选数量、实际观测、未明确配置/设置的当前状态，以及普通存活时长/维数之外的最大值或上限问法均保守使用旧模型输入。修饰语必须属于该主体的已知关系：非缓存主体的进程内/共享/本地等部署范围不丢弃；缓存/集合的每批、每次、每条等上限不转为总容量；向量的逐项维数只接受紧邻向量/记录的已知单位，重排不把每条候选属性转为候选总数上限。未知残余词、实体/数值/单位/版本、否定、额外条件、多问句、引文/代码/多行也保持旧模型输入。默认/当前配置及量词区分，完整输出要求后缀保留。计算 key 仍绑定服务 endpoint/model/凭据摘要与七围栏，并新增 Evidence/History 隔离；profile 计算 memo 也使用该完整身份。
+
+@@ -875,6 +877,10 @@
+ `stack_close.gateway_log_gzip` 记录 original/encoded 两组 bytes/SHA、独立 decoded bytes/SHA/CRC、原 writer 与父 actor 身份、写句柄关闭/文件稳定/明文删除证明、aggregate cap 与 CPU/wall。成功 `gateway_access_logs` 指向 `.log.gz`；source audit 必须按完整解码的原字节读取并核 SHA，不能过滤未知行、诊断、向量或失败。它不是性能优化或放宽来源规则。
+
+ ## 变更记录
++
++2026-11-03（Round003 v9）：保留 v8 独立复核 58/59 的拒绝证据；遗漏“根据上述证据”等一般上下文引用时，泛化输出收尾仍被误作可剔除量词。v9 仅扩展保守回退的指代词及上下文引入词，覆盖上述/前述/以上/先前及根据/依据/引用/参考等结构，不按完整生产句例外放行；原白名单、真实任务量词、模型输入、记录身份和判分门不扩展。未证明 v8 已发生不安全 HIT，修复验证不能追认其准入。
++
++2026-11-03（Round003 离线候选）：为封闭泛化输出收尾中的 `only` 增加量词上下文识别。query 与新 profile 的量词槽位、Stage1 posting 及最终主张视图随之改变，需重建旧状态；其他槽位、记录 ID、原文和真实检索/评分门保持。embedding 模板仍使用旧字面量词值，避免本轮解析修正顺带改变既有实际模型输入；输出指令本身完整保留。数字/JSON/结果数量/字数/第一项等输出限制与未知上下文不剔除。两条现场 S3 请求仍不得绕过缺失 `once` 的最终目标门；离线槽位覆盖不代表 HIT 或性能达标。
+
+ 2026-11-03：Round002 将有界配置事实规范化限定于 embedding 计算，避免改动共享 question normalizer 所影响的存储身份及重排；profile/前台计算输入统一并按服务、七围栏、Evidence/History 隔离。保留原文硬门、独立重排、不同答案 margin 及原写回策略。v5 独立复核发现 8 个配置/观测/最大值改写；v6 修复后仍有 5 个部署范围或每批/每次/每条关系碰撞，两版均拒绝准入并保留失败。v7 按主体关系收窄，未明确覆盖的范围保守回退。新增实际 HTTP 输入红绿、未知条件/格式保留、profile 预热与原文检索/重排验证；性能尚未测量。
+
+diff --git a/internal/cache/semantic_embedding_question.go b/internal/cache/semantic_embedding_question.go
+--- a/internal/cache/semantic_embedding_question.go
++++ b/internal/cache/semantic_embedding_question.go
+@@ -104,6 +104,9 @@
+ 		}
+ 	}
+ 	slots := extractSlots(query.Question)
++	if quantifier := semanticRawQuantifierValue(query.Question); quantifier != "" {
++		slots[string(slotQuantifier)] = quantifier
++	}
+ 	if slots[string(slotNegation)] != "false" {
+ 		return original
+ 	}
+diff --git a/internal/cache/semantic_quantifier_context.go b/internal/cache/semantic_quantifier_context.go
+new file mode 100644
+--- /dev/null
++++ b/internal/cache/semantic_quantifier_context.go
+@@ -0,0 +1,53 @@
++package cache
++
++import (
++	"regexp"
++	"strings"
++	"unicode/utf8"
++)
++
++// Only these complete, generic closing requests do not quantify the task.
++// Formatting, units, value/answer counts and unknown output constraints stay raw.
++var semanticOutputOnlyClosingRE = regexp.MustCompile(`^(?:(?:请)?(?:只需|仅需)回答(?:这一项|该配置问题|这一配置问题)|我(?:只|仅)需要了解(?:这一|这项|该)配置)$`)
++
++func semanticOutputOnlyClosingSpan(text string) (start, end int) {
++	trimmed := strings.TrimSpace(text)
++	if !strings.Contains(trimmed, "只需") && !strings.Contains(trimmed, "仅需") && !strings.Contains(trimmed, "只需要") && !strings.Contains(trimmed, "仅需要") {
++		return -1, -1
++	}
++	if strings.ContainsAny(trimmed, "\n\r`\"'“”‘’「」『』《》«»：:") {
++		return -1, -1
++	}
++	for _, marker := range []string{"历史", "上下文", "上文", "前文", "上一轮", "原文", "引文", "字符串", "日志", "文案", "示例", "转述",
++		"上述", "前述", "下述", "以上", "以下", "此前", "先前", "刚才", "方才", "上次", "前次", "前面", "上面",
++		"根据", "依据", "依照", "引用", "参考", "参照", "结合"} {
++		if strings.Contains(trimmed, marker) {
++			return -1, -1
++		}
++	}
++	question := strings.IndexAny(text, "?？")
++	if question < 0 || strings.TrimSpace(text[:question]) == "" {
++		return -1, -1
++	}
++	_, width := utf8.DecodeRuneInString(text[question:])
++	start = question + width
++	if strings.ContainsAny(text[start:], "?？") {
++		return -1, -1
++	}
++	closing := strings.TrimSpace(text[start:])
++	closing = strings.TrimRight(closing, "。.!！")
++	if !semanticOutputOnlyClosingRE.MatchString(closing) {
++		return -1, -1
++	}
++	return start, len(text)
++}
++
++// The embedding template retains its existing literal model input even when
++// task-quantifier interpretation excludes a generic output-only closing.
++func semanticRawQuantifierValue(text string) string {
++	values := make(map[string]struct{})
++	for _, loc := range slotQuantifierRE.FindAllStringIndex(text, -1) {
++		values[slotQuantifierTerm[text[loc[0]:loc[1]]]] = struct{}{}
++	}
++	return joinSortedSet(values)
++}
+diff --git a/internal/cache/semantic_quantifier_context_test.go b/internal/cache/semantic_quantifier_context_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/cache/semantic_quantifier_context_test.go
+@@ -0,0 +1,126 @@
++package cache
++
++import (
++	"context"
++	"encoding/json"
++	"strings"
++	"testing"
++)
++
++func TestSemanticOutputOnlyQuantifierContext(t *testing.T) {
++	for _, closing := range []string{"只需回答这一项。", "我只需要了解这一配置。", "仅需回答该配置问题。", "我仅需要了解该配置。"} {
++		question := "L2缓存的默认有效期是多少？" + closing
++		in := stage1TestInput("tenant-a", question)
++		entry := semanticEntryFrom(in, "kb-r1", 128)
++		if entry.Question != question || entry.Slots[string(slotQuantifier)] != "" || claimScopeValue(entry, slotQuantifier) != "" {
++			t.Fatalf("generic output closing changed raw text or leaked into task claim: %+v", entry)
++		}
++		if semanticRawQuantifierValue(question) != "only" || !strings.Contains(semanticEmbeddingModelQuestion(entry), closing) {
++			t.Fatal("model/output input must retain the original output request")
++		}
++	}
++}
++
++func TestSemanticOutputOnlyKeepsTaskConstraints(t *testing.T) {
++	for _, tc := range []struct{ question, want string }{
++		{"半开阶段只允许少量探测请求吗？只需回答这一项。", "only|some"},
++		{"重排一次最多能输入多少条候选？只需回答这一项。", "once"},
++		{"全部实例都不可用时只允许探测一次吗？只需回答这一项。", "all|once|only"},
++		{"每次重排仅接收部分候选吗？仅需回答该配置问题。", "only|some"},
++		{"L2缓存默认多久过期？只返回数字。", "only"},
++		{"L2缓存默认多久过期？仅输出JSON。", "only"},
++		{"L2缓存默认多久过期？只给一个结果。", "only"},
++		{"L2缓存默认多久过期？仅用三个字。", "only"},
++		{"L2缓存默认多久过期？仅返回第一项。", "only"},
++		{"L2缓存默认多久过期？只返回名字且不带单位。", "only"},
++		{"L2缓存默认多久过期？不只需回答这一项。", "only"},
++		{"L2缓存默认多久过期？“只需回答这一项。”", "only"},
++		{"L2缓存默认多久过期？只需回答这一项。\n附加上下文", "only"},
++		{"历史记录中的L2缓存默认多久过期？只需回答这一项。", "only"},
++		{"根据上一轮的设置，L2缓存默认多久过期？只需回答这一项。", "only"},
++		{"根据上述证据，调用重排接口时，一次最多会带上多少条候选？只需回答这一项。", "once|only"},
++		{"参照先前材料，重排一次最多能输入多少条候选？仅需回答该配置问题。", "once|only"},
++		{"引用以上论述，全部实例都不可用时只允许探测一次吗？只需回答这一项。", "all|once|only"},
++		{"下述信息中的L2缓存默认多久过期？我仅需要了解该配置。", "only"},
++		{"L2缓存默认多久过期？只需回答这一项。L1呢？", "only"},
++		{"请问：L2缓存默认多久过期？只需回答这一项。", "only"},
++		{"只需回答这一项。", "only"},
++		{"？只需回答这一项。", "only"},
++	} {
++		if got := extractSlots(tc.question)[string(slotQuantifier)]; got != tc.want {
++			t.Errorf("%q: quantifier=%q want=%q", tc.question, got, tc.want)
++		}
++	}
++	for _, body := range []string{"当前配置的L2缓存只保存部分条目吗？", "L2缓存总是只缓存一部分请求吗？", "每批重排只允许处理部分候选吗？"} {
++		if extractSlots(body)[string(slotQuantifier)] != extractSlots(body + "只需回答这一项。")[string(slotQuantifier)] {
++			t.Errorf("task qualifier changed: %q", body)
++		}
++	}
++	withEvidence := semanticEntryFrom(stage1TestInput("tenant-a", "L2缓存默认多久过期？只需回答这一项。"), "kb-r1", 128)
++	withEvidence.Evidence = "历史文案只需回答这一项。"
++	if got := claimScopeValue(withEvidence, slotQuantifier); got != "only" {
++		t.Fatalf("evidence/context must retain conservative interpretation: %q", got)
++	}
++	if extractSlots("不允许仅回放缓存结果吗？只需回答这一项。")[string(slotNegation)] != "true" {
++		t.Fatal("negation must remain")
++	}
++}
++
++func TestSemanticOutputOnlyObservedS3StillFailsFinalGate(t *testing.T) {
++	const prime = "调用重排接口时，一次最多会带上多少条候选？"
++	for _, question := range []string{
++		"想确认一下，针对这里正在使用的设置，调用重排接口时一批最多能提交多少条候选？只需回答这一项。",
++		"想确认一下，针对这里正在使用的设置，重排接口一批处理的候选数量最多是多少？我只需要了解这一配置。",
++	} {
++		t.Run(question, func(t *testing.T) {
++			svc := newStage1CountingService(t)
++			defer svc.Close()
++			store := newStage1FakeStore()
++			o := newStage1TestCache(t, svc, store)
++			defer o.RequestSemanticQuiesce()
++			source := stage1Seed(t, o, prime, "verified-source")
++			in := stage1TestInput("tenant-a", question)
++			query := semanticEntryFrom(in, o.semantic.opts.KnowledgeRevision, o.semantic.opts.ContextWindowTokens)
++			if query.Slots[string(slotQuantifier)] != "" || source.Slots[string(slotQuantifier)] != "once" || !semanticTargetMismatch(query, source) {
++				t.Fatalf("must retain missing true-once distinction: query=%+v source=%+v", query.Slots, source.Slots)
++			}
++			result := o.LookupSemantic(context.Background(), in)
++			if result.Hit || result.Reason != "target_mismatch" {
++				t.Fatalf("output-only change must not manufacture S3 HIT: %+v", result)
++			}
++		})
++	}
++}
++
++func TestSemanticOutputOnlyEquivalentOnceFixture(t *testing.T) {
++	svc := newStage1CountingService(t)
++	defer svc.Close()
++	o := newStage1TestCache(t, svc, newStage1FakeStore(), func(opts *SemanticOptions) { opts.Score.Threshold = .55 })
++	defer o.RequestSemanticQuiesce()
++	const body = "每次重排接口一次最多能输入多少条候选文档？"
++	stage1Seed(t, o, body, "verified-source")
++	result := o.LookupSemantic(context.Background(), stage1TestInput("tenant-a", body+"仅需回答该配置问题。"))
++	if !result.Hit || result.Entry == nil || string(result.Entry.Value) != "verified-source" {
++		t.Fatalf("equal true-once task with generic closing must still traverse full lookup: %+v", result)
++	}
++	embedCalls, rankCalls := svc.calls()
++	search, narrow, _ := o.semantic.store.(*stage1FakeStore).counts()
++	if embedCalls == 0 || rankCalls == 0 || search+narrow == 0 {
++		t.Fatalf("fixture bypassed a real dependency stage: embed=%d rank=%d search=%d", embedCalls, rankCalls, search+narrow)
++	}
++}
++
++func TestSemanticOutputOnlyHistoryAndModelInputRemain(t *testing.T) {
++	const question = "L2缓存默认多久过期？只需回答这一项。"
++	raw, _ := json.Marshal([]map[string]string{{"role": "user", "content": "只允许少量探测一次。"}, {"role": "assistant", "content": "保留该限制。"}, {"role": "user", "content": question}})
++	in := stage1TestInput("tenant-a", question)
++	in.NormalizedMessages = raw
++	entry := semanticEntryFrom(in, "kb-r1", 128)
++	if entry.Session == "" || entry.Question != question || semanticEmbeddingModelQuestion(entry) != semanticModelQuestion(question) {
++		t.Fatal("history or contextual model-input guard changed")
++	}
++	plain := semanticEntryFrom(stage1TestInput("tenant-a", question), "kb-r1", 128)
++	if normalized := semanticEmbeddingModelQuestion(plain); normalized != semanticModelQuestion(question) && !strings.Contains(normalized, "语义限定=only。") {
++		t.Fatalf("existing embedding template's literal qualifier changed: %q", normalized)
++	}
++}
+diff --git a/internal/cache/semantic_quantifier_coverage_test.go b/internal/cache/semantic_quantifier_coverage_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/cache/semantic_quantifier_coverage_test.go
+@@ -0,0 +1,166 @@
++package cache
++
++import (
++	"bufio"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"fmt"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++// Optional offline parsing diagnostic: no dependency calls or model scores.
++// The same test can run with archived v7 source overlays and current source.
++func TestSemanticOutputOnlyFrozenParseCoverage(t *testing.T) {
++	labelsPath, primeDir, reportPath := os.Getenv("MAAS_GATEWAY_QUANTIFIER_LABELS"), os.Getenv("MAAS_GATEWAY_QUANTIFIER_PRIME_DIR"), os.Getenv("MAAS_GATEWAY_QUANTIFIER_REPORT")
++	if labelsPath == "" || primeDir == "" || reportPath == "" {
++		t.Skip("optional frozen-input parse diagnostic is not configured")
++	}
++	for _, path := range []string{labelsPath, primeDir, reportPath} {
++		if !filepath.IsAbs(path) {
++			t.Fatal("diagnostic paths must be absolute")
++		}
++	}
++	type group struct {
++		Total           int              `json:"total"`
++		QuantifierSlots int              `json:"quantifier_directional_compatible"`
++		QuantifierClaim int              `json:"quantifier_claim_compatible"`
++		FullSlots       int              `json:"full_slots_compatible"`
++		FinalTarget     int              `json:"final_target_compatible"`
++		Both            int              `json:"full_slots_and_target_compatible"`
++		Stage1AndBoth   int              `json:"stage1_own_prime_and_both_compatible"`
++		Stage1Reasons   map[string]int   `json:"stage1_reasons"`
++		Examples        []map[string]any `json:"changed_quantifier_full_compatible_examples"`
++	}
++	groups := map[string]*group{}
++	primes := map[string]semanticEntry{}
++	var entries []semanticEntry
++	identity := sha256.New()
++	quantifiers := sha256.New()
++	appendIdentity := func(id string, e semanticEntry) {
++		slots := cloneStringMap(e.Slots)
++		delete(slots, string(slotQuantifier))
++		value, err := json.Marshal([]any{id, semanticID(e), e.Question, e.Evidence, e.Session, slots, stage1IndexKeys(e.Question + "\n" + e.Evidence), semanticModelQuestion(e.Question), semanticEmbeddingModelQuestion(e), semanticRerankQuery(e.Question)})
++		if err != nil {
++			t.Fatal(err)
++		}
++		_, _ = identity.Write(append(value, '\n'))
++		value, _ = json.Marshal([]string{id, e.Slots[string(slotQuantifier)], claimScopeValue(e, slotQuantifier)})
++		_, _ = quantifiers.Write(append(value, '\n'))
++	}
++	for i := 1; i <= 4; i++ {
++		var source struct {
++			Intent  string `json:"intent_id"`
++			Request struct {
++				Messages []struct {
++					Role, Content string
++				} `json:"messages"`
++			} `json:"request"`
++		}
++		data, err := os.ReadFile(filepath.Join(primeDir, fmt.Sprintf("source-%02d.json", i)))
++		if err != nil || json.Unmarshal(data, &source) != nil || len(source.Request.Messages) != 1 || source.Request.Messages[0].Role != "user" {
++			t.Fatalf("invalid prime %d: %v", i, err)
++		}
++		e := semanticEntryFrom(stage1TestInput("tenant-a", source.Request.Messages[0].Content), "kb-r1", 4096)
++		e.ID = semanticID(e)
++		primes[source.Intent] = e
++		entries = append(entries, e)
++		groups[source.Intent] = &group{Stage1Reasons: map[string]int{}}
++		appendIdentity(source.Intent, e)
++	}
++	opts := DefaultStage1Options()
++	opts.LocalBudget = 0 // deterministic offline parsing, never a load result
++	index := newSemanticIndex(opts)
++	index.load(entries)
++	file, err := os.Open(labelsPath)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer file.Close()
++	scanner := bufio.NewScanner(file)
++	scanner.Buffer(make([]byte, 4096), 1024*1024)
++	total := 0
++	for scanner.Scan() {
++		var label struct {
++			SessionID string `json:"session_id"`
++			Cohort    string `json:"cohort"`
++			Intent    string `json:"prime_intent_id"`
++			Prompt    string `json:"prompt"`
++			Sequence  int    `json:"sequence_index"`
++		}
++		if err := json.Unmarshal(scanner.Bytes(), &label); err != nil {
++			t.Fatal(err)
++		}
++		if label.Cohort != "REPEAT" {
++			continue
++		}
++		prime, ok := primes[label.Intent]
++		if !ok {
++			t.Fatalf("unknown labelled prime %q", label.Intent)
++		}
++		query := semanticEntryFrom(stage1TestInput("tenant-a", label.Prompt), "kb-r1", 4096)
++		appendIdentity(label.SessionID, query)
++		g := groups[label.Intent]
++		g.Total++
++		total++
++		q, p := query.Slots[string(slotQuantifier)], prime.Slots[string(slotQuantifier)]
++		if q == "" || (p != "" && q == p) {
++			g.QuantifierSlots++
++		}
++		if claimScopeValue(query, slotQuantifier) == claimScopeValue(prime, slotQuantifier) {
++			g.QuantifierClaim++
++		}
++		full := semanticSlotMismatch(query.Slots, prime.Slots) == semanticSlotMatch
++		target := !semanticTargetMismatch(query, prime)
++		if full {
++			g.FullSlots++
++		}
++		if target {
++			g.FinalTarget++
++		}
++		if full && target {
++			g.Both++
++		}
++		plan := index.plan(query)
++		reason := plan.Reason
++		if reason == "" {
++			reason = "candidates"
++		}
++		g.Stage1Reasons[reason]++
++		for _, id := range plan.CandidateIDs {
++			if id == prime.ID && full && target {
++				g.Stage1AndBoth++
++			}
++		}
++		var literalValues = map[string]struct{}{}
++		for _, value := range slotQuantifierRE.FindAllString(label.Prompt, -1) {
++			literalValues[slotQuantifierTerm[value]] = struct{}{}
++		}
++		literal := joinSortedSet(literalValues)
++		if literal != q && full && target && len(g.Examples) < 2 {
++			g.Examples = append(g.Examples, map[string]any{"session_id": label.SessionID, "sequence_index": label.Sequence, "literal_quantifier": literal, "task_quantifier": q, "prime_quantifier": p, "stage1_reason": reason})
++		}
++	}
++	if err := scanner.Err(); err != nil {
++		t.Fatal(err)
++	}
++	if total != 32768 {
++		t.Fatalf("expected all frozen32768 REPEAT, got %d", total)
++	}
++	for intent, g := range groups {
++		if g.Total != 8192 {
++			t.Fatalf("%s expected8192 REPEAT, got%d", intent, g.Total)
++		}
++	}
++	report := map[string]any{"schema": "frozen_output_only_parse_coverage_v1", "revision": os.Getenv("MAAS_GATEWAY_QUANTIFIER_REVISION"), "total_repeat": total, "groups": groups, "identity_nonquantifier_keywords_and_actual_model_input_chain_sha256": hex.EncodeToString(identity.Sum(nil)), "quantifier_chain_sha256": hex.EncodeToString(quantifiers.Sum(nil)), "scope": "Four primed raw questions in identical synthetic test fences; no learned profiles. Real parser, Stage1 and final target only; LocalBudget=0 for deterministic parsing. No embedding/vector/rerank calls, score, margin, HIT, actual-window candidate provenance or performance inference."}
++	data, err := json.MarshalIndent(report, "", "  ")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(reportPath, append(data, '\n'), 0600); err != nil {
++		t.Fatal(err)
++	}
++	t.Logf("parse-only coverage saved: %s", reportPath)
++}

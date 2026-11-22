@@ -1,0 +1,104 @@
+{
+  "schema": "routecache-r8-sample-ab-summary-v1",
+  "answers": {
+    "slow_point": "directory enumeration: 1.06-1.09 ms per successful GetFileInformationByHandleEx (75 calls, 81.5 ms); canonical 447-463 us x 198 = 88.5 ms; open 357-371 us x 198 = 70.6 ms. FileId 6.3 us and Basic 3.3 us are fast; the earlier 'metadata' aggregate mostly reflected enumeration calls.",
+    "small_sample_reproduces": "YES for high canonical/open latency; NO for multi-buffer enumeration (the fixed sample has one successful enum call per directory). The sample is a screening instrument, not a full-scan GO.",
+    "measured_sample_saving": {
+      "baseline_median_ms": 274.1264,
+      "candidate_median_ms": 247.9972,
+      "saved_ms": 26.1292,
+      "saved_percent": 9.5318
+    },
+    "estimated_full_saving_seconds": {
+      "prior_full_bulk_dirs_18214": 3.1403,
+      "latest_partial_bulk_dirs_17305": 2.9836
+    },
+    "full_inventory_within_45s": "NO. No new full scan was run because the only safe single-variable candidate saves about 3 seconds, insufficient to close the >45s gap. The last full read-only recheck remains NO_GO."
+  },
+  "sample": {
+    "roots": [
+      "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\artifacts",
+      "workspace/routecache-opt-20261103-01a19fb2\\q25r2\\a04\\c064\\nt\\dependencies\\qdrant-storage\\collections\\jm_c064_gateway_91ec2de75b49",
+      "workspace/routecache-opt-20261103-01a19fb2\\q25r2\\a04\\c064\\nt\\dependencies\\qdrant-storage"
+    ],
+    "exclusions": [
+      "venv",
+      "tiktoken-cache",
+      "uv-cache"
+    ],
+    "files": 258,
+    "bulk_directories": 75,
+    "runs": 3,
+    "files_stable": true,
+    "calls_stable": true,
+    "scanner_sha256": "96d97a8fd637420fbe214728e1cc68b2222440f8ddb09b982e0b6db849d80e7e",
+    "baseline_split": {
+      "fileid_us_per_call": 6.3,
+      "basic_us_per_call": 3.3,
+      "enum_us_per_call": 1057.1,
+      "enum_end_us_per_call": 172.4,
+      "open_us_per_call": 365.1,
+      "canonical_us_per_call": 454.2,
+      "close_us_per_call": 11.9
+    }
+  },
+  "candidate": {
+    "variable": "short-buffer enumeration termination instead of extra ERROR_NO_MORE_FILES call",
+    "only_changed": "storage_inventory_v5_probe candidate _enumerate() termination; all other code unchanged",
+    "baseline_enum_end_calls": 75,
+    "candidate_enum_end_calls": 0,
+    "equivalence": {
+      "roots_equal": true,
+      "files_equal": true,
+      "hardlink_aliases_equal": true,
+      "complete": true,
+      "integrity_passed": true,
+      "errors_empty": true
+    },
+    "reproducible": true,
+    "gain_sufficient": false,
+    "decision": "INSUFFICIENT_GAIN_STOP",
+    "full_recheck_run": false,
+    "reason": "~3.0-3.1 s estimated full saving is far below the >10-15 s needed to move the last 45 s partial scan to a complete 45 s scan; do not repeat a full inventory on this candidate."
+  },
+  "runner_identity": {
+    "success_group": {
+      "python": "UNKNOWN",
+      "argv": "UNKNOWN",
+      "entry_pid": 50428,
+      "entry_creation_filetime_100ns": 134384921092529166,
+      "sid": "S-1-5-21-579795416-3976474933-1047004540-1001"
+    },
+    "failure_recheck": {
+      "python": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\python.exe",
+      "argv": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-seal-r7\\runs\\offline-tests\\fresh_admission_recheck.py",
+      "pid": "UNKNOWN",
+      "creation_filetime_100ns": "UNKNOWN",
+      "sid": "UNKNOWN"
+    },
+    "sample_probe": {
+      "python": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\python.exe",
+      "argv": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\inventory-probe-r8\\probe_sample.py",
+      "note": "identity captured in SAMPLE-BASELINE.json runner_identity"
+    }
+  },
+  "preserved": {
+    "45s_cap": true,
+    "roots_0_16": true,
+    "exclusions": true,
+    "hardlink_dedup": true,
+    "pre_post_identity_and_path_checks": true,
+    "change_detection": true,
+    "restart_entry_execute": false,
+    "marker_consumed": false,
+    "real_ledger_sha256": "d1c48b6591c7ff08180de1a7fedb7d8b3e08452b972e4b9e17f52c4001e04e53",
+    "real_ledger_bytes": 135735
+  },
+  "evidence": {
+    "baseline_json": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\inventory-probe-r8\\SAMPLE-BASELINE.json",
+    "candidate_json": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\inventory-probe-r8\\SAMPLE-CANDIDATE.json",
+    "baseline_log": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\inventory-probe-r8\\SAMPLE-BASELINE.log",
+    "candidate_log": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\inventory-probe-r8\\SAMPLE-CANDIDATE.log"
+  },
+  "formal_performance": "NOT_RUN"
+}

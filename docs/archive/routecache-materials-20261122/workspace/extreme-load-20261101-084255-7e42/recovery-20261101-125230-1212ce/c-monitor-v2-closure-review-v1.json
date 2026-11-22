@@ -1,0 +1,94 @@
+{
+ "schema": "c_monitor_v2_closure_review_v1",
+ "created_unix_ns": 1793544853153580400,
+ "reviewer": "C independent review role (separate from the closure writer)",
+ "closure_sha256": "0b6a2bb7e7a92edd008a1a177a3e988e0bc3b17ec6054180bbf5c4498b5122d1",
+ "checks": {
+  "old_atomic_child_below_260": true,
+  "new_atomic_child_above_260": true,
+  "root_delta_is_14": true,
+  "qdrant_os_error_3_logged": true,
+  "first_failure_is_stage_failed": true,
+  "stage_failed_event_matches": true,
+  "gzip_preserved_first_failure": true,
+  "no_business_phases": true,
+  "samples_all_v2": true,
+  "no_retry_events": true,
+  "budget_net_4660": true,
+  "budget_rows_preserve_failed_attempt_and_refund": true,
+  "only_r2_o_batch": true,
+  "audit_v3_invalid": true,
+  "audit_v3_tool_close_false_positive_present": true,
+  "audit_v4_fixes_false_positive": true,
+  "audit_v4_first_failure_matches_events": true,
+  "old_v1_package_retained": true,
+  "old_v1_failure_retained": true,
+  "closure_verdict_matches": true
+ },
+ "path_length": {
+  "old_max_atomicwrite_child": 257,
+  "new_max_atomicwrite_child": 264,
+  "root_delta": 14,
+  "limit": 260
+ },
+ "failure_classification": {
+  "infrastructure_path_length": true,
+  "monitor_or_candidate_failure": false,
+  "business_load_started": false,
+  "m16_v2_executed_and_bound": true
+ },
+ "budget": {
+  "prior": 4590,
+  "net": 4660,
+  "rows": [
+   {
+    "name": "c2-l1-cov-05-r2-o",
+    "tier": 1,
+    "arm": "O",
+    "formal_seconds": 60,
+    "setup_offered_seconds_reserved": 10,
+    "reserved_seconds": 70,
+    "charged_total_seconds": 4660,
+    "conservative_full_window_charge": true,
+    "unix_ns": 1793544127837191800
+   },
+   {
+    "name": "c2-l1-cov-05-r2-o",
+    "reserved_seconds": -70,
+    "reason": "pre-activation package path failure; zero services, zero HTTP, zero batch, zero CELL_ACTIVATED; explicit refund under the resource-denied pattern",
+    "refund_of_unix_ns": 1793544127837191800,
+    "unix_ns": 1793544219996401900
+   },
+   {
+    "name": "c2-l1-cov-05-r2-o",
+    "tier": 1,
+    "arm": "O",
+    "formal_seconds": 60,
+    "setup_offered_seconds_reserved": 10,
+    "reserved_seconds": 70,
+    "charged_total_seconds": 4660,
+    "conservative_full_window_charge": true,
+    "unix_ns": 1793544285162258000
+   }
+  ]
+ },
+ "verdict": {
+  "closure_correct": true,
+  "evidence_valid": false,
+  "goal_status": "NOT_ACHIEVED",
+  "stop_new_load": true,
+  "retry_new_window_or_queue_authorized": false,
+  "third_candidate_consumed": false
+ },
+ "next_offline_only": [
+  "short package root with path margin",
+  "path-length budget check",
+  "audit v4 binding in any future package"
+ ],
+ "non_claims": [
+  "does not make r2-o valid",
+  "does not authorize a new window, retry or queue factor",
+  "does not erase the failed dispatch or refund"
+ ],
+ "approval": true
+}

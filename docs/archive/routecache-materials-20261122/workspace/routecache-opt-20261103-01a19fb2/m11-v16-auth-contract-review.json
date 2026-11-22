@@ -1,0 +1,166 @@
+{
+  "schema": "routecache_m11_v16_doc_auth_contract_review_v1",
+  "at_utc": "2026-11-03T11:13:04.5134358Z",
+  "owner": "m11_accept",
+  "source_revision_request": "v16-doc",
+  "only_candidate_source_change": "docs/interfaces/api.md",
+  "production_auth_changed": false,
+  "whitelists_changed": false,
+  "allow_admin_fallback_changed": false,
+  "document": {
+    "before_copy": "workspace/routecache-opt-20261103-01a19fb2\\round004\\m11-v16-doc\\api-before-v15.md",
+    "before_sha256": "83ba1b74fb0e718f1f8651981306efe255ca209917211146704262b52da36a7b",
+    "after_sha256": "af0d138d642d5e976caad577da483f95891ccb2007605c5efc6dacadda2b0b1c",
+    "changes": [
+      "GET /debug/cache route table corrected admin to business",
+      "explicit GET authorize versus POST reset authorizeAdmin explanation",
+      "M8 Stats delegation explicitly business-authenticated GET",
+      "v16-doc change record"
+    ]
+  },
+  "candidate15_manifest": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\round-004\\candidate-v15.json",
+    "sha256": "063a8324d2b8290c92f9ae1e4d6e8e4339b05707928169e7853ce298935bc76e",
+    "source_files": 30,
+    "candidate_go_files": 28,
+    "all_candidate_go_bytes_match": true,
+    "go_comparison_path": "workspace/routecache-opt-20261103-01a19fb2\\round004\\m11-v16-doc\\go-source-v15-comparison.json",
+    "go_comparison_sha256": "724a68e277ad3403ec7326e427d1f1cf7f7e392699d6132c264f80fe7c154cbb",
+    "m11_runtime_and_tests_5": [
+      {
+        "path": "internal/api/cache_handler.go",
+        "expected": "c651765f7180e06f7a98be977f1cdb1fe4a723af3002a02d59e7a48e4f4fd69a",
+        "actual": "c651765f7180e06f7a98be977f1cdb1fe4a723af3002a02d59e7a48e4f4fd69a",
+        "matches": true
+      },
+      {
+        "path": "internal/api/scalar_observation.go",
+        "expected": "44fa669b516648d79878c5fa9ae7b2005287d2b4210a3306dcd0c8731111c8a8",
+        "actual": "44fa669b516648d79878c5fa9ae7b2005287d2b4210a3306dcd0c8731111c8a8",
+        "matches": true
+      },
+      {
+        "path": "internal/api/scalar_observation_integration_test.go",
+        "expected": "849c9da08467c7161a0fc31b3c2d3466cdc087874e044fae938aba872dab45ed",
+        "actual": "849c9da08467c7161a0fc31b3c2d3466cdc087874e044fae938aba872dab45ed",
+        "matches": true
+      },
+      {
+        "path": "internal/api/scalar_observation_test.go",
+        "expected": "212ffa0412b0e1b7586e3615de2c3989a709acdfc3bbba8615e4d011e3e8845f",
+        "actual": "212ffa0412b0e1b7586e3615de2c3989a709acdfc3bbba8615e4d011e3e8845f",
+        "matches": true
+      },
+      {
+        "path": "internal/api/server.go",
+        "expected": "07f502a63bb8f58bf36e7cb5dd6255461156445f1da0147c1cc419e47fa19358",
+        "actual": "07f502a63bb8f58bf36e7cb5dd6255461156445f1da0147c1cc419e47fa19358",
+        "matches": true
+      }
+    ],
+    "scope_note": "all .go entries of candidate15 source_files, not a speculative whole-repository scan"
+  },
+  "actual_auth": {
+    "router": "server.go:265-272 Handler registers /debug/cache",
+    "handler": "server.go:392-400 POST?action=reset authorizeAdmin; other requests including GET authorize",
+    "business": "server.go:4424-4438 checks APIKeys/anonOK",
+    "admin": "server.go:4449-4465 checks AdminAPIKeys and existing explicit fallback",
+    "result_matrix": [
+      {
+        "method": "GET",
+        "path": "/debug/cache",
+        "credential_class": "business",
+        "status": 200,
+        "code": ""
+      },
+      {
+        "method": "GET",
+        "path": "/debug/cache",
+        "credential_class": "admin_only",
+        "status": 401,
+        "code": "invalid_api_key"
+      },
+      {
+        "method": "GET",
+        "path": "/debug/cache",
+        "credential_class": "invalid",
+        "status": 401,
+        "code": "invalid_api_key"
+      },
+      {
+        "method": "GET",
+        "path": "/debug/cache",
+        "credential_class": "missing",
+        "status": 401,
+        "code": "missing_api_key"
+      },
+      {
+        "method": "POST",
+        "path": "/debug/cache?action=reset",
+        "credential_class": "business",
+        "status": 403,
+        "code": "admin_forbidden"
+      },
+      {
+        "method": "POST",
+        "path": "/debug/cache?action=reset",
+        "credential_class": "admin",
+        "status": 200,
+        "code": ""
+      },
+      {
+        "method": "POST",
+        "path": "/debug/cache?action=reset",
+        "credential_class": "invalid",
+        "status": 403,
+        "code": "admin_forbidden"
+      }
+    ],
+    "credentials_in_evidence": "synthetic fixture labels only; no private keys"
+  },
+  "overlay": {
+    "source": "workspace/routecache-opt-20261103-01a19fb2\\round004\\m11-v16-doc\\auth-router-overlay_test.go",
+    "source_sha256": "12e84c7ef37bc3c188c739ee27ea96a6ac2fbd316331f3be3b89232416f0fe05",
+    "config": "workspace/routecache-opt-20261103-01a19fb2\\round004\\m11-v16-doc\\overlay.json",
+    "config_sha256": "13d441cda137ebba66bb56919df9d83e1bb2fa41ee96ab9f04dc4369bc420821",
+    "repository_test_source_changed": false,
+    "router": "Server.Handler().ServeHTTP with enabled memory cache",
+    "fallback": false,
+    "anonymous": false
+  },
+  "validation": [
+    {
+      "command": "go test -overlay=<overlay.json> ./internal/api -run '^(TestV16DebugCacheRouterAuth|TestAuthorize|TestAdminRequiresSeparateKey|TestAdminDisabledWithoutKeys|TestAdminFallbackIsExplicit|TestDebugResetRequiresAdminKey|TestDebugResetClosedWithoutAdminKeys)$' -count=1 -v",
+      "exit_code": 0,
+      "top_level_tests": 7,
+      "subtests": 15,
+      "log": "workspace/routecache-opt-20261103-01a19fb2\\round004\\m11-v16-doc\\auth-router-tests.log",
+      "log_sha256": "18c41464a5f8a4b92906faba565351bb7510c9db541e9a1c3f44b0e8d2f78776"
+    },
+    {
+      "command": "go run ./tools/structurecheck -root <checkout>",
+      "exit_code": 0,
+      "log": "workspace/routecache-opt-20261103-01a19fb2\\round004\\m11-v16-doc\\structure.log"
+    },
+    {
+      "command": "git diff --check -- docs/interfaces/api.md",
+      "exit_code": 0
+    }
+  ],
+  "previous_failure": {
+    "attempt": "diagnostic-acquire001",
+    "reported_failure": "before GET /debug/cache used private admin-only Bearer and received 401 invalid_api_key",
+    "original_artifacts_and_charge_untouched": true,
+    "no_failure_promoted_to_success": true
+  },
+  "reused_validation": {
+    "root_may_reuse_unaffected_v15_go_checks": true,
+    "all_28_candidate_go_hashes_match": true,
+    "full_suite_mechanically_rerun": false
+  },
+  "final_gateway_build": false,
+  "binary_identity_claimed": false,
+  "pressure_started": false,
+  "windows_started": 0,
+  "new_failures": []
+}

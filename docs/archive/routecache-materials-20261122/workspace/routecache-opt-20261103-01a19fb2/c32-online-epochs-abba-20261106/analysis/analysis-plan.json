@@ -1,0 +1,33 @@
+{
+  "schema": "ABBA_gateway_analysis_preparation_v1",
+  "status": "PREPARED_NOT_RUN",
+  "arms": [
+    {"label": "A1", "configuration": "A", "path": "campaign/a01", "profile": "G", "batch": "batches/c032-gateway"},
+    {"label": "B1", "configuration": "B", "path": "campaign/a02", "profile": "G", "batch": "batches/c032-gateway"},
+    {"label": "B2", "configuration": "B", "path": "campaign/a03", "profile": "G", "batch": "batches/c032-gateway"},
+    {"label": "A2", "configuration": "A", "path": "campaign/a04", "profile": "G", "batch": "batches/c032-gateway"}
+  ],
+  "pairs": [["A1", "B1"], ["A2", "B2"]],
+  "runtime_gateway_sha256": {
+    "A": "2721b8a0a4cd51402139a3f15e0ee435af7f9513516ce1689dece36abadebe9d",
+    "B": "943d5100e7ebb0352a390e4964083fe718c22c85442b051001c0b2b1f1cc0a7f"
+  },
+  "input_policy": "gzip identified by magic; read closed archives in place; no raw duplication; no same-name workspace assumptions",
+  "population_policy": "all issued requests retained, separate four initialization requests; full raw/native/UUID/SSE/backend closure before numerical adjudication",
+  "analysis_policy": {
+    "native": "retain all native metric fields and values; reconstruct TTFT/TPOT P50/P95/P99 and all-request arithmetic mean TPOT",
+    "groups": "NEW/REPEAT, HIT/MISS, fast/slow node, fast-node MISS with count/share/mean/P50/P95/P99; correct HIT and Do=0 provenance",
+    "common_inputs": "same session and identical payload digest; same-node MISS, fast-to-slow, slow-to-fast, HIT transitions and both-arm extra prefixes; diagnostic only, no causal claim",
+    "backend": "actual node per physical request_id, output work units, queue/prefill/decode stages; no decoding_tokens-as-remaining-work inference",
+    "guard": "20s actual-time epoch bins; submitted and accepted separate; support/model/calibration/redirect vs final actual choice separate; A legacy missing acceptance field is UNKNOWN, not false; distinguish node/version age/expiry/fallback",
+    "resources": "retain per-role RSS/CPU, exact SSE loop peak and original native effective concurrency separately; no performance conclusion from shadow replay"
+  },
+  "reuse": [
+    "c32-toolchain-fixed-20261106/reporting/report.py: magic I/O, native rows, stage join, SAFE_REPLAY proof helpers; adapt arm-label and per-configuration binary identity gates only",
+    "c32-zero-load-diagnosis-20261106/p50/analyze_p50.py: full-population per-request/native quantile checks and grouping; replace hardcoded D/direct and fixed counts with explicit four-G arm metadata"
+  ],
+  "seven_metric_output_contract": "adjudication/adjudicate.py input.arms[label].integrity_passed plus metrics keys in rules-v2.json, decimal strings preserved",
+  "no_run_policy": "If race/resource admission fails, do not create arm metric JSON, numerical verdict, performance report or fake zero-valued observations. Deliver preparation and gate failure only.",
+  "new_load_seconds": 0,
+  "new_budget_charge": 0
+}

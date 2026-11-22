@@ -1,0 +1,589 @@
+{
+  "schema": "pinned_Mock_source_counter_sampling_audit_v1",
+  "closed_evidence_only": true,
+  "source_lifecycle": {
+    "wholeI": "main.go617 Add(1) includes self;618 defer Add(-1), covers backend artificialqueue/prefill/decode/finish/usage/DONE and handler return defers, not active decode only. It excludes early down/injection/JSON/method validation paths before617.",
+    "metrics": "955 reads inflight atomically once;974 exports that wholeI as vllm:num_requests_running. waiting is overlapping subset, never add them. Other counters1000/1002/1004 are separate later atomic loads, not joint snapshot.",
+    "completed": "Stream863 increments after final usage/DONE writes+flush856–860, before handler release618. fullresponse736 increments separately. A completion may temporarily still be inside wholeI; successful-write status/client receipt not guaranteed by this counter alone.",
+    "failed_rejected": "down532 and injected586/592/598 incrementfailed before Add1; capacity622/623 increments rejected AND failed after Add1. Rejected is subset, not disjoint additive total. Streaming cancel/writefailure823–829 can exit without any completed/failed/rejected increment.",
+    "reset": "1138 rejects if sampled inflight!=0, then1143–1147 sequentially zeros counters and clears prefix cache1154–1157. It does not Store(0) inflight and is not a transaction against new arrivals: requires external quiescent control. No observed cumulative decrease in these retained polls is not proof no reset between polls.",
+    "prime": "All4 arms explicit prime/result success=true/source_requests4 excluded business traffic. Last counter=full raw-generation population+4, zero lastfailed/rejected, finalI0; this verifies closed population consistency, not interval arrivals.",
+    "arrivals": "No general identity A=deltaI+deltaCompleted+deltaFailed(+deltaRejected): pre-entryfailed, rejected overlap, cancelled uncounted exit, completed-before-release and non-atomic read times break it. Under additional success-only/no-reset/no-unmatchedattempt premises, boundary completion-release pending terms and staggered reads remain unknown; exact interval arrivals/rate staysnull."
+  },
+  "wall_and_sampling_scope": [
+    "Tap rows expose process create_time, not event LogRecord.created. Nativefile formatter uses stdlib logging %(asctime)s.%(msecs)03d; exact same3 tap messages are uniquely matched to original file lines; millisecond event wall times are therefore rendered LogRecord.created, assuming host Asia/Shanghai UTC+08.",
+    "Resources poll begin/end and native record wall clocks come from same host but different processes; measured cross-process skew/clockstep is unknown. No skew correction; fully enclosed poll classification conditional on same OS wall epoch/no jump, with ms log quantization.",
+    "Each gauge is a truthful atomic point inside HTTPpoll interval, not sustained/mean HTTPconcurrency or decode occupancy. Poll gaps leave unobserved spikes/transitions. Arithmetic sample means are not time means; continuous coverage and actual in-flight average/peak not inferred.",
+    "Original resource mock_arrival_semantics text stays untouched; this derived source audit clarifies only source-backed gauge and counter semantics. No count/clientduration arrival rate, no asynchronous requestlog timestamp inversion."
+  ],
+  "arms": [
+    {
+      "root": "matrix-001",
+      "C": 32,
+      "role": "direct",
+      "resource_rows": 43,
+      "valid_counter_poll_samples": 43,
+      "invalid_or_missing_sample_indices": [],
+      "phase_local_log_created_wall_ns_under_UTC8_assumption": {
+        "started": 1793749449084000000,
+        "sending_complete": 1793749509068000000,
+        "complete": 1793749510581000000
+      },
+      "phase_start_to_complete_seconds": 61.497,
+      "send60_phase": {
+        "fully_enclosed_polls": 30,
+        "wholeI_sample_distribution": {
+          "31.0": 1,
+          "32.0": 29
+        },
+        "wholeI_point_sample_summary": {
+          "n": 30,
+          "min": 31.0,
+          "max": 32.0,
+          "arithmetic_sample_mean": 31.966666666666665,
+          "median": 32.0
+        },
+        "poll_duration_ms": {
+          "n": 30,
+          "min": 0.3273,
+          "max": 27.7555,
+          "arithmetic_sample_mean": 13.895046666666667,
+          "median": 17.0184
+        },
+        "midpoint_gap_seconds": {
+          "n": 29,
+          "min": 1.04478765,
+          "max": 10.15448415,
+          "arithmetic_sample_mean": 1.684897824137931,
+          "median": 1.06298225
+        },
+        "first_poll_begin_offset_seconds": 3.5723112,
+        "last_poll_end_to_phase_end_seconds": 7.5340334,
+        "point_sample_span_seconds": 48.8620369,
+        "continuous_coverage_fraction": null,
+        "true_time_mean_or_peak_I": null
+      },
+      "including_drain_phase": {
+        "fully_enclosed_polls": 30,
+        "wholeI_sample_distribution": {
+          "31.0": 1,
+          "32.0": 29
+        },
+        "wholeI_point_sample_summary": {
+          "n": 30,
+          "min": 31.0,
+          "max": 32.0,
+          "arithmetic_sample_mean": 31.966666666666665,
+          "median": 32.0
+        },
+        "poll_duration_ms": {
+          "n": 30,
+          "min": 0.3273,
+          "max": 27.7555,
+          "arithmetic_sample_mean": 13.895046666666667,
+          "median": 17.0184
+        },
+        "midpoint_gap_seconds": {
+          "n": 29,
+          "min": 1.04478765,
+          "max": 10.15448415,
+          "arithmetic_sample_mean": 1.684897824137931,
+          "median": 1.06298225
+        },
+        "first_poll_begin_offset_seconds": 3.5723112,
+        "last_poll_end_to_phase_end_seconds": 9.0470334,
+        "point_sample_span_seconds": 48.8620369,
+        "continuous_coverage_fraction": null,
+        "true_time_mean_or_peak_I": null
+      },
+      "all_polls_wholeI": {
+        "n": 43,
+        "min": 0.0,
+        "max": 32.0,
+        "arithmetic_sample_mean": 22.302325581395348,
+        "median": 32.0
+      },
+      "all_polls_midpoint_gap_seconds": {
+        "n": 42,
+        "min": 1.04031735,
+        "max": 10.20747725,
+        "arithmetic_sample_mean": 1.9056213095238097,
+        "median": 1.0598804
+      },
+      "first_poll_counters": {
+        "index": 0,
+        "begin": 1793749432988471900,
+        "end": 1793749433003148400,
+        "I": 0.0,
+        "completed": 4.0,
+        "failed": 0.0,
+        "rejected": 0.0
+      },
+      "last_poll_counters": {
+        "index": 42,
+        "begin": 1793749513027144100,
+        "end": 1793749513036666200,
+        "I": 0.0,
+        "completed": 1047.0,
+        "failed": 0.0,
+        "rejected": 0.0
+      },
+      "observed_cumulative_completed_non_decreasing": true,
+      "full_population_consistency_only": {
+        "generated_client_requests": 1043,
+        "native_completed_client_requests": 1043,
+        "excluded_prime_requests_in_same_Mock_counter": 4,
+        "final_mock_completed": 1047.0,
+        "generated_plus4_equals_final": true
+      },
+      "exact_interval_arrivals": null,
+      "exact_backend_arrival_rate": null,
+      "exact_per_request_entry_or_release": null
+    },
+    {
+      "root": "matrix-001",
+      "C": 32,
+      "role": "gateway",
+      "resource_rows": 43,
+      "valid_counter_poll_samples": 43,
+      "invalid_or_missing_sample_indices": [],
+      "phase_local_log_created_wall_ns_under_UTC8_assumption": {
+        "started": 1793749598267000000,
+        "sending_complete": 1793749658241000000,
+        "complete": 1793749659718000000
+      },
+      "phase_start_to_complete_seconds": 61.451,
+      "send60_phase": {
+        "fully_enclosed_polls": 30,
+        "wholeI_sample_distribution": {
+          "31.0": 3,
+          "32.0": 27
+        },
+        "wholeI_point_sample_summary": {
+          "n": 30,
+          "min": 31.0,
+          "max": 32.0,
+          "arithmetic_sample_mean": 31.9,
+          "median": 32.0
+        },
+        "poll_duration_ms": {
+          "n": 30,
+          "min": 1.004,
+          "max": 24.437,
+          "arithmetic_sample_mean": 7.01458,
+          "median": 2.0909
+        },
+        "midpoint_gap_seconds": {
+          "n": 29,
+          "min": 1.04878815,
+          "max": 10.30113705,
+          "arithmetic_sample_mean": 1.6994138465517241,
+          "median": 1.0664628
+        },
+        "first_poll_begin_offset_seconds": 4.3733268,
+        "last_poll_end_to_phase_end_seconds": 6.3065208,
+        "point_sample_span_seconds": 49.28300155,
+        "continuous_coverage_fraction": null,
+        "true_time_mean_or_peak_I": null
+      },
+      "including_drain_phase": {
+        "fully_enclosed_polls": 30,
+        "wholeI_sample_distribution": {
+          "31.0": 3,
+          "32.0": 27
+        },
+        "wholeI_point_sample_summary": {
+          "n": 30,
+          "min": 31.0,
+          "max": 32.0,
+          "arithmetic_sample_mean": 31.9,
+          "median": 32.0
+        },
+        "poll_duration_ms": {
+          "n": 30,
+          "min": 1.004,
+          "max": 24.437,
+          "arithmetic_sample_mean": 7.01458,
+          "median": 2.0909
+        },
+        "midpoint_gap_seconds": {
+          "n": 29,
+          "min": 1.04878815,
+          "max": 10.30113705,
+          "arithmetic_sample_mean": 1.6994138465517241,
+          "median": 1.0664628
+        },
+        "first_poll_begin_offset_seconds": 4.3733268,
+        "last_poll_end_to_phase_end_seconds": 7.7835208,
+        "point_sample_span_seconds": 49.28300155,
+        "continuous_coverage_fraction": null,
+        "true_time_mean_or_peak_I": null
+      },
+      "all_polls_wholeI": {
+        "n": 43,
+        "min": 0.0,
+        "max": 32.0,
+        "arithmetic_sample_mean": 22.25581395348837,
+        "median": 32.0
+      },
+      "all_polls_midpoint_gap_seconds": {
+        "n": 42,
+        "min": 1.04878815,
+        "max": 11.2076002,
+        "arithmetic_sample_mean": 1.925590032142857,
+        "median": 1.06854665
+      },
+      "first_poll_counters": {
+        "index": 0,
+        "begin": 1793749581787224300,
+        "end": 1793749581788791900,
+        "I": 0.0,
+        "completed": 4.0,
+        "failed": 0.0,
+        "rejected": 0.0
+      },
+      "last_poll_counters": {
+        "index": 42,
+        "begin": 1793749662650114300,
+        "end": 1793749662675464600,
+        "I": 0.0,
+        "completed": 1047.0,
+        "failed": 0.0,
+        "rejected": 0.0
+      },
+      "observed_cumulative_completed_non_decreasing": true,
+      "full_population_consistency_only": {
+        "generated_client_requests": 1043,
+        "native_completed_client_requests": 1255,
+        "excluded_prime_requests_in_same_Mock_counter": 4,
+        "final_mock_completed": 1047.0,
+        "generated_plus4_equals_final": true
+      },
+      "exact_interval_arrivals": null,
+      "exact_backend_arrival_rate": null,
+      "exact_per_request_entry_or_release": null
+    },
+    {
+      "root": "matrix-w8-001",
+      "C": 64,
+      "role": "direct",
+      "resource_rows": 42,
+      "valid_counter_poll_samples": 42,
+      "invalid_or_missing_sample_indices": [],
+      "phase_local_log_created_wall_ns_under_UTC8_assumption": {
+        "started": 1793751493747000000,
+        "sending_complete": 1793751553742000000,
+        "complete": 1793751555666000000
+      },
+      "phase_start_to_complete_seconds": 61.919,
+      "send60_phase": {
+        "fully_enclosed_polls": 31,
+        "wholeI_sample_distribution": {
+          "63.0": 2,
+          "64.0": 29
+        },
+        "wholeI_point_sample_summary": {
+          "n": 31,
+          "min": 63.0,
+          "max": 64.0,
+          "arithmetic_sample_mean": 63.935483870967744,
+          "median": 64.0
+        },
+        "poll_duration_ms": {
+          "n": 31,
+          "min": 0.5054,
+          "max": 24.1333,
+          "arithmetic_sample_mean": 8.94086129032258,
+          "median": 11.1899
+        },
+        "midpoint_gap_seconds": {
+          "n": 30,
+          "min": 1.0367579,
+          "max": 10.12594245,
+          "arithmetic_sample_mean": 1.8466713916666668,
+          "median": 1.0526554
+        },
+        "first_poll_begin_offset_seconds": 0.3264719,
+        "last_poll_end_to_phase_end_seconds": 4.2671837,
+        "point_sample_span_seconds": 55.40014175,
+        "continuous_coverage_fraction": null,
+        "true_time_mean_or_peak_I": null
+      },
+      "including_drain_phase": {
+        "fully_enclosed_polls": 31,
+        "wholeI_sample_distribution": {
+          "63.0": 2,
+          "64.0": 29
+        },
+        "wholeI_point_sample_summary": {
+          "n": 31,
+          "min": 63.0,
+          "max": 64.0,
+          "arithmetic_sample_mean": 63.935483870967744,
+          "median": 64.0
+        },
+        "poll_duration_ms": {
+          "n": 31,
+          "min": 0.5054,
+          "max": 24.1333,
+          "arithmetic_sample_mean": 8.94086129032258,
+          "median": 11.1899
+        },
+        "midpoint_gap_seconds": {
+          "n": 30,
+          "min": 1.0367579,
+          "max": 10.12594245,
+          "arithmetic_sample_mean": 1.8466713916666668,
+          "median": 1.0526554
+        },
+        "first_poll_begin_offset_seconds": 0.3264719,
+        "last_poll_end_to_phase_end_seconds": 6.1911837,
+        "point_sample_span_seconds": 55.40014175,
+        "continuous_coverage_fraction": null,
+        "true_time_mean_or_peak_I": null
+      },
+      "all_polls_wholeI": {
+        "n": 42,
+        "min": 0.0,
+        "max": 64.0,
+        "arithmetic_sample_mean": 47.19047619047619,
+        "median": 64.0
+      },
+      "all_polls_midpoint_gap_seconds": {
+        "n": 41,
+        "min": 1.0367579,
+        "max": 10.12594245,
+        "arithmetic_sample_mean": 1.7991936524390246,
+        "median": 1.05232505
+      },
+      "first_poll_counters": {
+        "index": 0,
+        "begin": 1793751484602022800,
+        "end": 1793751484626098200,
+        "I": 0.0,
+        "completed": 4.0,
+        "failed": 0.0,
+        "rejected": 0.0
+      },
+      "last_poll_counters": {
+        "index": 41,
+        "begin": 1793751558380609100,
+        "end": 1793751558381391400,
+        "I": 0.0,
+        "completed": 1544.0,
+        "failed": 0.0,
+        "rejected": 0.0
+      },
+      "observed_cumulative_completed_non_decreasing": true,
+      "full_population_consistency_only": {
+        "generated_client_requests": 1540,
+        "native_completed_client_requests": 1540,
+        "excluded_prime_requests_in_same_Mock_counter": 4,
+        "final_mock_completed": 1544.0,
+        "generated_plus4_equals_final": true
+      },
+      "exact_interval_arrivals": null,
+      "exact_backend_arrival_rate": null,
+      "exact_per_request_entry_or_release": null
+    },
+    {
+      "root": "matrix-w8-001",
+      "C": 64,
+      "role": "gateway",
+      "resource_rows": 41,
+      "valid_counter_poll_samples": 41,
+      "invalid_or_missing_sample_indices": [],
+      "phase_local_log_created_wall_ns_under_UTC8_assumption": {
+        "started": 1793751641673000000,
+        "sending_complete": 1793751701646000000,
+        "complete": 1793751703435000000
+      },
+      "phase_start_to_complete_seconds": 61.762,
+      "send60_phase": {
+        "fully_enclosed_polls": 30,
+        "wholeI_sample_distribution": {
+          "63.0": 8,
+          "64.0": 22
+        },
+        "wholeI_point_sample_summary": {
+          "n": 30,
+          "min": 63.0,
+          "max": 64.0,
+          "arithmetic_sample_mean": 63.733333333333334,
+          "median": 64.0
+        },
+        "poll_duration_ms": {
+          "n": 30,
+          "min": 0.5899,
+          "max": 25.8789,
+          "arithmetic_sample_mean": 11.798536666666667,
+          "median": 14.2208
+        },
+        "midpoint_gap_seconds": {
+          "n": 29,
+          "min": 1.0509533,
+          "max": 10.22612945,
+          "arithmetic_sample_mean": 1.6652332206896552,
+          "median": 1.06825775
+        },
+        "first_poll_begin_offset_seconds": 8.4153516,
+        "last_poll_end_to_phase_end_seconds": 3.2645837,
+        "point_sample_span_seconds": 48.2917634,
+        "continuous_coverage_fraction": null,
+        "true_time_mean_or_peak_I": null
+      },
+      "including_drain_phase": {
+        "fully_enclosed_polls": 30,
+        "wholeI_sample_distribution": {
+          "63.0": 8,
+          "64.0": 22
+        },
+        "wholeI_point_sample_summary": {
+          "n": 30,
+          "min": 63.0,
+          "max": 64.0,
+          "arithmetic_sample_mean": 63.733333333333334,
+          "median": 64.0
+        },
+        "poll_duration_ms": {
+          "n": 30,
+          "min": 0.5899,
+          "max": 25.8789,
+          "arithmetic_sample_mean": 11.798536666666667,
+          "median": 14.2208
+        },
+        "midpoint_gap_seconds": {
+          "n": 29,
+          "min": 1.0509533,
+          "max": 10.22612945,
+          "arithmetic_sample_mean": 1.6652332206896552,
+          "median": 1.06825775
+        },
+        "first_poll_begin_offset_seconds": 8.4153516,
+        "last_poll_end_to_phase_end_seconds": 5.0535837,
+        "point_sample_span_seconds": 48.2917634,
+        "continuous_coverage_fraction": null,
+        "true_time_mean_or_peak_I": null
+      },
+      "all_polls_wholeI": {
+        "n": 41,
+        "min": 0.0,
+        "max": 64.0,
+        "arithmetic_sample_mean": 46.63414634146341,
+        "median": 64.0
+      },
+      "all_polls_midpoint_gap_seconds": {
+        "n": 40,
+        "min": 1.0509533,
+        "max": 11.07275135,
+        "arithmetic_sample_mean": 1.95594243625,
+        "median": 1.06749015
+      },
+      "first_poll_counters": {
+        "index": 0,
+        "begin": 1793751631208687100,
+        "end": 1793751631222737400,
+        "I": 0.0,
+        "completed": 4.0,
+        "failed": 0.0,
+        "rejected": 0.0
+      },
+      "last_poll_counters": {
+        "index": 40,
+        "begin": 1793751709444084500,
+        "end": 1793751709462734900,
+        "I": 0.0,
+        "completed": 1534.0,
+        "failed": 0.0,
+        "rejected": 0.0
+      },
+      "observed_cumulative_completed_non_decreasing": true,
+      "full_population_consistency_only": {
+        "generated_client_requests": 1530,
+        "native_completed_client_requests": 1981,
+        "excluded_prime_requests_in_same_Mock_counter": 4,
+        "final_mock_completed": 1534.0,
+        "generated_plus4_equals_final": true
+      },
+      "exact_interval_arrivals": null,
+      "exact_backend_arrival_rate": null,
+      "exact_per_request_entry_or_release": null
+    }
+  ],
+  "fixed_NEW_conditional_projections": [
+    {
+      "root": "matrix-001",
+      "C": 32,
+      "actual_gateway_population": 1255,
+      "NEW_count": 628,
+      "REPEAT_count": 627,
+      "actual_gateway_native_P99_ms": 858.41325,
+      "same_pair_direct_native_P99_ms": 832.4449119999999,
+      "same_pair_direct_half_target_ms": 416.22245599999997,
+      "fixed_NEW_actual_TTFT_REPEATS_instant0_conditional_ALL_P99_ms": 829.843838,
+      "gap_above_same_pair_half_target_ms": 413.62138200000004,
+      "conditional_pass": false,
+      "method": "Local linear position(n-1)*0.99; reproduces both original native D/O P99 from every exported scalar to<1e-6ms. No official aggregation definition asserted.",
+      "limitation": "Only REPEAT is counterfactually replaced by0; all actual NEW times stay unchanged; no missing NEW time filled. Closed-loop real refill changes backend load/trajectory, so this is not a universal legal-policy limit."
+    },
+    {
+      "root": "matrix-w8-001",
+      "C": 64,
+      "actual_gateway_population": 1981,
+      "NEW_count": 991,
+      "REPEAT_count": 990,
+      "actual_gateway_native_P99_ms": 1215.26244,
+      "same_pair_direct_native_P99_ms": 1184.545287,
+      "same_pair_direct_half_target_ms": 592.2726435,
+      "fixed_NEW_actual_TTFT_REPEATS_instant0_conditional_ALL_P99_ms": 1182.54242,
+      "gap_above_same_pair_half_target_ms": 590.2697765,
+      "conditional_pass": false,
+      "method": "Local linear position(n-1)*0.99; reproduces both original native D/O P99 from every exported scalar to<1e-6ms. No official aggregation definition asserted.",
+      "limitation": "Only REPEAT is counterfactually replaced by0; all actual NEW times stay unchanged; no missing NEW time filled. Closed-loop real refill changes backend load/trajectory, so this is not a universal legal-policy limit."
+    }
+  ],
+  "initial_harness_failure": "First run asserted prime.success==4; actual frozen schema is source_requests=4/success=true. Assertion failed before writing outputs; prior source snapshot retained, no evidence/source benchmark modified.",
+  "decision": "Observed wholeI at32/64 can substantiate backend saturation at sampled points despite semantic hits. Need complete phase-matched occupancy/queue+per-request stage mapping for any new route; existing finite cap family is not supported for an extra native comparison. No new Gateway strategy is approved by aggregate samples alone.",
+  "source_sha256": {
+    "workspace/routecache-main-integration-20261102-5c07abf\\services\\mock-backend\\main.go": "249dee8be2ee35164b4bfc9c1d87998e48dff118de201095ffa28a7a2411ddaa",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-direct\\resources.jsonl": "133b25966a655b40a06468a8b0eba3c8ca456a4e06d0dea33758a0b9aa5e129d",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-direct\\matrix-integrity-verification.json": "4a8d2cd18e00112adb07d238c1450249004e3b33d4755d057bb7f567490c7e23",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-direct\\artifacts\\native-phase-log-v1\\phase-log-47504-134382230293632985.jsonl": "84ffd264602b03cd456bdcc3124fbc38715566218aff1fe509b1fa1dac9dca68",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-direct\\artifacts\\logs\\aiperf.log": "bd217ac549dd94914eea88d190f584474183d3e4c81d3e7b05fab04aea151385",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-direct\\native\\prime\\result.json": "0f548ac3ff28744f3222826de44a60f66612add77f1077bf72ac0dbbaf293c32",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-direct\\launch.json": "08fbaa455b663efd3d88f93dbebcb89738f5c45be559d1782943cffb7f10992c",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-direct\\native\\closed.json": "7f6efd4935f7b60228959b23eb8992ffacc2852645d393678d8f3efd118e4fc1",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-gateway\\resources.jsonl": "6782f8f275d8811ae69cd26c181861c57ba032b11fff02fd4443ba16d1c69d00",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-gateway\\matrix-integrity-verification.json": "7bd03dfffaed5c8a044fa895c0bfb10e999f86288be7164d1b88928cf8274122",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-gateway\\artifacts\\native-phase-log-v1\\phase-log-54696-134382231772032202.jsonl": "c6ec81e400c731e64bacd11ee8ddc2c5ea4af0be5d88109b57dfba4692481ff0",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-gateway\\artifacts\\logs\\aiperf.log": "2b06a8803bfa60baf0fa552ff37d8dec10cc677ec8ec520d6e9e5ab810db4b56",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-gateway\\native\\prime\\result.json": "ae9b59261edda335b96c7cfbb7b06477424ae4f4af1fd3282531d10bd95fe8cf",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-gateway\\launch.json": "da52ca81abb7e888b37c023da67ee5bff6b0ba7f8d6b05bfc50237f4778663a5",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-gateway\\native\\closed.json": "62e9cae60e605f85a7f043261c0d65664f9751bb61910d591d41be1f2b1e756e",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-direct\\resources.jsonl": "3e56fba2e1a6560fdc082fae6b27c9f2d3b362b96336f27c7aed000fa803d93d",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-direct\\matrix-integrity-verification.json": "f5b89a6e33fbcaa8a066113919c44a2a475bafc5d479da78e377cede1524196c",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-direct\\artifacts\\native-phase-log-v1\\phase-log-2616-134382250793949958.jsonl": "5e8f470b433371f9adb698c7396416e0f8fcbf6a149544f3c6477d8d23aeab92",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-direct\\artifacts\\logs\\aiperf.log": "50ea1df0096a406ec5fae1b310c283ff00ad1fd5a671751b1ee584f8e28d0b0f",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-direct\\native\\prime\\result.json": "0f548ac3ff28744f3222826de44a60f66612add77f1077bf72ac0dbbaf293c32",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-direct\\launch.json": "78755edf6d47038730d46016a4099cd74ef07a4ff64e27fa941243eaee5378b2",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-direct\\native\\closed.json": "2c520c5cb0f4749cde1d4c237fae045cbe403e0f1633b8aa818e29bb351cb220",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-gateway\\resources.jsonl": "8d34cd594336143f8a6560c4130fdcaf82678e6422aa92a5cd2586ffa868432d",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-gateway\\matrix-integrity-verification.json": "8d422da0312a70ceb20041b43c101bf82209d9208c71d698fdab42fdcdbac243",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-gateway\\artifacts\\native-phase-log-v1\\phase-log-41184-134382252270464167.jsonl": "d21978ce625eeca387981c65df9af26417a21adb073469970225dd8b1a8422b6",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-gateway\\artifacts\\logs\\aiperf.log": "4f9fbacef7fef60a46cce42f055a02da3cf6fbe98eae0c271223a1ad75b957b8",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-gateway\\native\\prime\\result.json": "f9b972c040dbf600505ea5bd29098303c5177b0503a45b2bd2b98f30195305c9",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-gateway\\launch.json": "087b0114dd1d8f995ccbe56f3a3d4ee798ce06336bf4e77bc45171414391980b",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-gateway\\native\\closed.json": "8cdff907fb31999655e6f2bcc2ca3b03dbd42ddea6817606b9783dabe1053ee5",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-direct\\artifacts\\profile_export.jsonl.gz": "3ef6548d530b3d4a2aeaedb8bd5775d12d9b20c868a3b47a5787df29e3bf63c6",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-direct\\artifacts\\profile_export_aiperf.json": "40f5a8c2fa35d0e6bd0b964926623ce218909b9b6c9f6e504e2b8ab592fd16a3",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-gateway\\artifacts\\profile_export.jsonl.gz": "74f14f48f837f64252e5df7f47c7d24c06bde1b0e2da25bb25e00e78403709e6",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\batches\\c032-gateway\\artifacts\\profile_export_aiperf.json": "a33df8531cf1c81159a79b43b47f1e3a8c26fd2e3976e5c852cbe96ce7c0f23f",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-001\\data\\c032\\labels.jsonl": "c2ab0de6542f5c36dfd65b45105c741f8471dccf28e25c299819806c00bef0da",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-direct\\artifacts\\profile_export.jsonl.gz": "2b7c6b2dd2630c9a897b0d0161130e3cb465c0b7d3103804fd2ab0e8b3110a4e",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-direct\\artifacts\\profile_export_aiperf.json": "8c5035c1dac6e039dd2ebd4a99ba5451425d7ae9c9443186edbfe799cb0781f9",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-gateway\\artifacts\\profile_export.jsonl.gz": "46559548d15b25fa4d2aec51a866963b48d19da3eea33121fb4076feccfc55fb",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\batches\\c064-gateway\\artifacts\\profile_export_aiperf.json": "07a189385c58552ac80eec0f32995c94e0fa3503163777bd74b2aa3543bac4a5",
+    "workspace/routecache-opt-20261103-01a19fb2\\matrix-w8-001\\data\\c064\\labels.jsonl": "c2ab0de6542f5c36dfd65b45105c741f8471dccf28e25c299819806c00bef0da"
+  },
+  "elapsed_seconds": 0.4095720000041183
+}

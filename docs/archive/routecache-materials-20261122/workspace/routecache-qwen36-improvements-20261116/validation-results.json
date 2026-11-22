@@ -1,0 +1,26 @@
+[
+  {
+    "check": "linux-l3-tests",
+    "command": "wsl -d Ubuntu --cd <source> -- python3 -B -m unittest discover -s deploy/acceptance/l3 -p test_resources.py",
+    "exit_code": 0,
+    "passed": 17,
+    "log": "linux-l3-tests.log"
+  },
+  {
+    "check": "quality-gate-tests",
+    "command": "python -B -m unittest test_seed_quality test_campaign_quality",
+    "exit_code": 0,
+    "passed": 5,
+    "log": "quality-gate-tests.log"
+  },
+  {
+    "check": "diff-check",
+    "exit_code": 0
+  },
+  {
+    "check": "structurecheck",
+    "command": "go run ./tools/structurecheck -root <source>",
+    "exit_code": 0,
+    "modules": 19
+  }
+]

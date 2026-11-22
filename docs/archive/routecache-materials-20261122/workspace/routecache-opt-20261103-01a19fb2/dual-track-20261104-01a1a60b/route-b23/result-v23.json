@@ -1,0 +1,93 @@
+{
+  "schema": "route_b23_offline_delivery_v1",
+  "candidate": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\dual-track-20261104-01a1a60b\\route-b23\\candidate-v23.json",
+    "sha256": "b02af19267fc4a1d7824785e705764feaf1ecd5f5651a6c10dd6de1c086ed647"
+  },
+  "build_receipt": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\dual-track-20261104-01a1a60b\\route-b23\\build-receipt-v23.json",
+    "sha256": "b07e767dc35558fe2e061b4301f43b81272105bff452049e429a4eaffcd273d6"
+  },
+  "binary": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\dual-track-20261104-01a1a60b\\route-b23\\gateway-cgo0-v23.exe",
+    "sha256": "a4f842a56472d3b62a9a2807ecc9f2f97445223a362ad03f13749b3231846c14",
+    "bytes": 31701504
+  },
+  "source_root": "local-input/routecache-main-integration-20261102-5c07abf",
+  "changed_vs_parent_v21": {
+    "docs/interfaces/api.md": "3cbd225b7428e92c9537a9c20871e12b3922e392afda8b0237a41ba1fd6cf34b",
+    "internal/api/request_execution.go": "ca345eba86e79c5633db9955c8e0bffb5ff5db05c4e8b50072d1fdc6bf3c692e",
+    "internal/api/request_execution_http_handoff_test.go": "f8c30861e702828664717aa75a89facb2ae824759e425bb4889423918e917cef",
+    "internal/api/request_execution_invoke_test.go": "ccd7763ab2de081e713075033f6e4a62c605ebc021ca8ff1b47868f92a94694a",
+    "internal/api/scalar_observation.go": "be08f66d4b6f8bc6e8d1e222b82e7892d37bb28c4604e4dad0b95ad62c6c3b4e",
+    "internal/api/server.go": "a5393aec7c704ae43a723ee1a860f7288257889874d2ff686f74cc4feb623c3e"
+  },
+  "parent_v21_sha256": "27ad437b2c1ffd84766a3c5e0a8d450f10059a60bc2a739ec3a992e0ad3c9ea7",
+  "api_json_events": {
+    "pass": 367
+  },
+  "api_test_events_excluding_package_summary": {
+    "pass": 366
+  },
+  "owner_validation": {
+    "api_package": true,
+    "structure": true,
+    "gateway_build": true,
+    "diff_check": true,
+    "whole_repository_repeated": false,
+    "independent_race": "pending; verify owns it"
+  },
+  "new_interface": "semanticExecution.invoke(sendCtx, callback) (*backend.Response,error,called bool)",
+  "behavior": "modular checks the final WithRequestID/scalar-trace/ConnWait context; canceled before callback entry returns called=false; legacy always calls once; callback entry commits dispatch and Do observations; later cancellation/errors/panic remain actual invocation",
+  "skip_witness": {
+    "fields": [
+      "request_execution_pre_adapter_skips",
+      "request_execution_pre_adapter_skip_elapsed_ns",
+      "request_execution_pre_adapter_skip_cause",
+      "request_execution_pre_adapter_callback_entered"
+    ],
+    "causes": [
+      "cache_won",
+      "client_canceled",
+      "deadline_exceeded",
+      "context_canceled"
+    ],
+    "no_filled_Do_or_dispatch_or_header_events": true,
+    "upstream_failure_vote_on_no_RPC": false,
+    "scope": "One skipped callback, not a claim about earlier attempts or any historic request"
+  },
+  "owner_handler_overlay": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\dual-track-20261104-01a1a60b\\route-b23\\invoke-before-adapter-overlay.json",
+    "actual_handler_and_core": true,
+    "test_only_pause_before_invoke": true,
+    "cases": [
+      "cache_won",
+      "client_canceled",
+      "context_canceled"
+    ],
+    "ordinary_result": "PASS as observed; go test package0.062s; no production test hook",
+    "verified": [
+      "callback0",
+      "independently counted httptest HTTP arrivals0",
+      "no Do-start/Do-return/dispatch events",
+      "work returns0",
+      "backend EWMA failures/samples0"
+    ]
+  },
+  "reused_HTTP_counterexamples": {
+    "source": "../route-a/new-race-diagnosis/route_a_dispatch_handoff_race_v2_test.go",
+    "new_tests": "internal/api/request_execution_http_handoff_test.go",
+    "owner_regular_result": "PASS",
+    "post_callback_cancel": "Do1 can coexist with production HTTPAdapter HTTP0; it is not a pre-adapter skip",
+    "written_request": "Do1/WroteRequest1/HTTP arrival1 can have application stage0; remote costs remain unknown"
+  },
+  "limitations": [
+    "No guarantee for cancellation after invoke check or after callback entry.",
+    "No change to M3, old cost gates, missing-stage policy, or six historic unknown-cost IDs.",
+    "No native/real dependency/function probe or actual30s RAM sample; only Go unit-test httptest servers.",
+    "No measured TTFT/TPOT/NEW-window benefit, no D/O pair or independent performance repeat."
+  ],
+  "authorization": "REDACTED",
+  "new_load_charge_seconds": 0,
+  "entire_Goal_complete": false
+}

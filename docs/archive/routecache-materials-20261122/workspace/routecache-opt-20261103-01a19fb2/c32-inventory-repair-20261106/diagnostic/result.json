@@ -1,0 +1,42 @@
+{
+  "passed": false,
+  "scope": "qdrant_payload_index_dynamic_inventory_v3_single_v1",
+  "state": "failed",
+  "no_performance_load": true,
+  "failure": "LiveInventoryFailure('live_inventory_nonretryable_error')",
+  "traceback": "Traceback (most recent call last):\n  File \"workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-repair-20261106\\diagnostic.py\", line 220, in execute\n    procedure(rt,m,p,collector);result.update(passed=True,state='complete')\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-repair-20261106\\diagnostic.py\", line 177, in procedure\n    m.checked_rpc(rt,'PUT',base+'/points?wait=true',dict(points=points(epoch,p['required_keyword_indexes'])),True)\n  File \"workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-shortpath-20261106\\qdrant-check\\probe.py\", line 54, in checked_rpc\n    status,value=rt.rpc(method,path,body)\n                 ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\c32-online-epochs-shortpath-20261106\\qdrant-check\\probe.py\", line 144, in rpc\n    self.monitor();remaining=self.deadline.remaining(until=until);payload=b'' if body is None else rawjson(body)\n    ^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-repair-20261106\\diagnostic.py\", line 97, in monitor\n    stock=collect_bounded(self.storage_collector,self.deadline,getattr(self,'_cleanup',False));self.monitored=time.monotonic()\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-repair-20261106\\diagnostic.py\", line 32, in collect_bounded\n    value=collector.collect()\n          ^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\live_inventory_retry_v3.py\", line 277, in collect\n    fail('live_inventory_nonretryable_error', attempt)\n  File \"workspace/routecache-opt-20261103-01a19fb2\\live_inventory_retry_v3.py\", line 210, in fail\n    raise LiveInventoryFailure(reason, attempts, self.high_water, last)\n_qdrant_inventory_v3_collector.LiveInventoryFailure: live_inventory_nonretryable_error\n",
+  "wall_seconds": 63.06199999997625,
+  "new_charge_seconds": 250,
+  "charged_total_seconds": 64662,
+  "remaining_reserved_seconds": 0,
+  "physical_owner": "workspace/routecache-opt-20261103-01a19fb2\\ir32\\d01",
+  "data_retained": true,
+  "processes": [
+    {
+      "index": 0,
+      "pid": 63716,
+      "create_time": 1793951419.322405,
+      "argv": [
+        "workspace/tools\\l3\\qdrant\\qdrant.exe",
+        "--config-path",
+        "workspace/routecache-opt-20261103-01a19fb2\\ir32\\d01\\c032\\nt\\dependencies\\qdrant.yaml"
+      ],
+      "stopped": true,
+      "descendants": [
+        {
+          "pid": 41144,
+          "create_time": 1793951419.3488367,
+          "state": "original_exited"
+        }
+      ],
+      "ctrl_break_helper_exit": 0,
+      "exit_code": 3221225786,
+      "forced": false,
+      "close_reason": "outer_finally"
+    }
+  ],
+  "HTTP_calls": 70,
+  "HTTP_nonhealth_calls": 69,
+  "HTTP_capture_bytes": 15450129,
+  "peak_owned_storage_bytes": 119803744
+}

@@ -1,0 +1,105 @@
+{
+  "schema": "pd31_C_i8230_final_source_review_v1",
+  "created_unix_ns": 1793470338875764000,
+  "scope": "Existing305014-byte result and retained native/SSE snippets only; no large archive replay, test or service. Native entity content-encoding honored when checking retained snippets.",
+  "evidence": {
+    "path": "workspace/pd31\\c\\i8230-provenance-attempt-1.json",
+    "bytes": 305014,
+    "sha256": "2cb807173575611132fb975f098da5f3ee3b52a63d936a1039f18eac155a553b",
+    "script_sha256": "615dd39f53f66279672d28ad09de82f0ecbd11f69e60628eeaa8dbbb29a16b11",
+    "manifest": {
+      "bytes": 4977,
+      "path": "workspace/pd31\\c\\i8230-provenance-inputs-v1.json",
+      "sha256": "fcfa1686572b66505926218411bb63b349cfdbb0228be218c2760debf85960a0"
+    }
+  },
+  "review_passed": true,
+  "actual_four_point_chain_verified": true,
+  "points": [
+    {
+      "point_id": "4b2f316d-aeae-a263-ef86-9ad7488569d0",
+      "producer_trace_index": 1,
+      "producer_request_id": "req_1793467926144_1_b247b86c",
+      "producer_final_reason": "no_fence_entries",
+      "normal_enqueue_accepted": true,
+      "full_value_sha256": "8bec425436dda5f083bf34b5b17c31fa833f1e52ec0c7032b0e8c8a6815df66e",
+      "original_question": "跨副本共享缓存层里的条目，默认会保留多长时间？",
+      "prior_PUT_complete": true,
+      "ttl_seconds": 86400,
+      "enqueue_result_to_PUT_submit_seconds": 0.0055451,
+      "enqueue_result_to_PUT_complete_seconds": 0.0125358
+    },
+    {
+      "point_id": "919f6ccb-882d-f9a8-c056-532895b64ba4",
+      "producer_trace_index": 74,
+      "producer_request_id": "req_1793467934945_74_4dc3daaa",
+      "producer_final_reason": "target_mismatch",
+      "normal_enqueue_accepted": true,
+      "full_value_sha256": "db0ba4d3282529a39ddadcaf70f96b40cdacc84dde70999aab8c5e19ad138d1a",
+      "original_question": "向量库连不上的那种情况下，跨副本缓存的默认存活时长会变成多少？",
+      "prior_PUT_complete": true,
+      "ttl_seconds": 86400,
+      "enqueue_result_to_PUT_submit_seconds": 5.9283546,
+      "enqueue_result_to_PUT_complete_seconds": 5.9529711
+    },
+    {
+      "point_id": "1e4a952a-2674-7152-0042-e21505d534f7",
+      "producer_trace_index": 242,
+      "producer_request_id": "req_1793467941944_242_a51c23d0",
+      "producer_final_reason": "low_margin",
+      "normal_enqueue_accepted": true,
+      "full_value_sha256": "282c760d7ee754017f4a30c358dd8b5887420a71e367094570a0f8670212924a",
+      "original_question": "想请教一下，围绕该项配置，跨副本的那份缓存，它的默认失效窗口是多长？希望能了解。感谢帮忙。",
+      "prior_PUT_complete": true,
+      "ttl_seconds": 86400,
+      "enqueue_result_to_PUT_submit_seconds": 325.8860025,
+      "enqueue_result_to_PUT_complete_seconds": 325.9128272
+    },
+    {
+      "point_id": "7b2cca62-8c78-40d6-cc3f-479dc0ad034d",
+      "producer_trace_index": 249,
+      "producer_request_id": "req_1793467942237_249_1919e250",
+      "producer_final_reason": "low_margin",
+      "normal_enqueue_accepted": true,
+      "full_value_sha256": "230cf90f5de3bd6a3364e907a2a438d8e66e36d81618548a0949bf09435b2fda",
+      "original_question": "想请教一下，就配置本身而言，跨副本的那份缓存，它的默认失效窗口是多长？请予以解释。感谢帮忙。",
+      "prior_PUT_complete": true,
+      "ttl_seconds": 86400,
+      "enqueue_result_to_PUT_submit_seconds": 331.8655797,
+      "enqueue_result_to_PUT_complete_seconds": 331.8747356
+    }
+  ],
+  "six_pairwise_checks": {
+    "full_Value_bytes_all_different": true,
+    "answer_content_all_different": true,
+    "exact_Question_all_different": true,
+    "courtesy_only_Question_all_different": true,
+    "seven_scopes_equal": true,
+    "TTL_duration_equal_86400_seconds": true,
+    "validity_windows_different": true
+  },
+  "finding": "Both new competing points are traceably ordinary persisted writes from final low_margin MISS producers242/249. Full-value SHA, scopes, original SSE body and actual completed PUT establish the specific source chain. They are not demonstrated answer aliases or byte-identical duplicates.",
+  "time_boundary": "The requests enqueue at about7.2/7.5s of the formal schedule, while PUTs occur hundreds of seconds later before i8230. This observes delayed background persistence; it does not identify the worker scheduling cause.",
+  "limits": [
+    "Four-point provenance does not prove all359 additional MISS have this cause or that blocking these writes restores performance.",
+    "No exact native-read RPC-to-i8230 correlation is claimed beyond retained Gateway candidate identities and prior native versions.",
+    "Courtesy-only identity hypothesis is not a general Go summary parser or semantic-equivalence oracle.",
+    "Original conditional question74 and output/explanation wording remain intact. Content differences cannot be erased as if they were only ID/created metadata."
+  ],
+  "candidate_review_boundary": {
+    "main_authorized_single_implementation": true,
+    "implementation_quality_performance_passed": false,
+    "candidate": "cache.l3.suppress_ambiguous_writeback defaultfalse, typed request-local final Lookup outcome and same-input binding; suppress only new profile enqueue for enforce low_margin MISS.",
+    "must_preserve": [
+      "Backend response and L1/L2/SingleFlight completion.",
+      "OtherMISS reasons including no_fence_entries and target_mismatch.",
+      "checkAnswerDrift even on suppressed writes.",
+      "Original fact/target/scenario/fence/quality/margin/TTL and source qualification checks.",
+      "Suppression distinctly recorded; no fabricated queue-full or successful persistence."
+    ],
+    "cross_module_boundary": "M0/M12 flag/mapping frozen byA; M8 typed decision/store owned byB; main ownsM11 local result and both stream/nonstream propagation. Old no-result callers retain old behavior and are not falsely described as covered.",
+    "risk": "Reduced persisted candidate diversity changes future learning/recall and margins. Numeric gate preservation alone is not proof of unchanged answer quality; unchanged correctness/source audits and new-candidate full formal evidence are still required."
+  },
+  "next": "Independent static review of the actual frozen A/B/main implementation; no production edits byC.",
+  "series": "v6 remains failed with2 valid protocol rounds/1 qualified historical round; no result splicing."
+}

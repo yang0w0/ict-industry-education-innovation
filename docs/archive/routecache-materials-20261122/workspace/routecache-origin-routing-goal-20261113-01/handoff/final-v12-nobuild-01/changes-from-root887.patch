@@ -1,0 +1,154 @@
+--- a/docs/interfaces/mock-backend.md
++++ b/docs/interfaces/mock-backend.md
+@@ -309,3 +309,5 @@
+ | 2026-09-20 | 首次编写。冻结契约：18 个命令行参数及其默认值；4 条 HTTP 接口 + 5 个 `/admin` 操作；暴露的 5 个 `vllm:*` 指标名（M5 的 `VLLMAdapter` 直接依赖）；`/admin/config` 必须在返回值里暴露全部曲线相关参数；`/admin/reset` 必须同时清统计与前缀缓存，且在有在途请求时返回 409；网关侧不得为 Mock 写特例分支。 |
+
+ 2026-10-13：新增 `-http2`，默认false，开启时在原端口并行接收明文HTTP/2与HTTP/1；`/admin/status` 的 `unencrypted_http2` 记录实际开关。只改变传输协议，原queue/prefill/batching规则、逐单位sleep、每事件Flush、输出单位及诊断计时均保持。
++
++2026-11-13：流式 `delta` 使用独立结构：首帧显式发送 `role: "assistant"`，后续正文及结束帧省略 `role`，不发送空字符串；正文帧保留实际文本，`stop` 结束帧的 `delta` 为空对象。普通非流响应与请求的完整 `message` 结构保持不变。该修复仅纠正 SSE 字段序列化，不改变输出正文、模拟工作单位数（冻结实验仍为 128）、decode 步骤、延时、排队或容量参数；生产缓存的空角色拒绝规则保留。
+--- a/services/mock-backend/main.go
++++ b/services/mock-backend/main.go
+@@ -295,6 +295,13 @@
+ 	Content any    `json:"content"`
+ }
+
++// streamDelta omits empty role/content fields on SSE delta chunks so OpenAI SSE
++// validators (such as gateway cacheStreamEnvelope) do not reject `"role":""`.
++type streamDelta struct {
++	Role    string `json:"role,omitempty"`
++	Content any    `json:"content,omitempty"`
++}
++
+ type chatRequest struct {
+ 	Model       string        `json:"model"`
+ 	Messages    []chatMessage `json:"messages"`
+@@ -312,7 +319,7 @@
+ type choice struct {
+ 	Index        int          `json:"index"`
+ 	Message      *chatMessage `json:"message,omitempty"`
+-	Delta        *chatMessage `json:"delta,omitempty"`
++	Delta        *streamDelta `json:"delta,omitempty"`
+ 	FinishReason *string      `json:"finish_reason"`
+ }
+
+@@ -814,7 +821,7 @@
+ 	}
+
+ 	// 首个 chunk：只带 role，与 OpenAI 行为一致。
+-	if !send(choice{Index: 0, Delta: &chatMessage{Role: "assistant"}}) {
++	if !send(choice{Index: 0, Delta: &streamDelta{Role: "assistant"}}) {
+ 		return
+ 	}
+
+@@ -843,7 +850,7 @@
+ 		if stage.FirstContentElapsedMS < 0 {
+ 			stage.FirstContentElapsedMS = elapsedMS(requestStarted)
+ 		}
+-		return send(choice{Index: 0, Delta: &chatMessage{Content: content}})
++		return send(choice{Index: 0, Delta: &streamDelta{Content: content}})
+ 	})
+ 	stage.DecodeWallMS = elapsedMS(requestStarted) - stage.DecodeStartElapsedMS
+ 	if !generated {
+@@ -856,7 +863,7 @@
+ 	}
+
+ 	finish := "stop"
+-	_ = send(choice{Index: 0, Delta: &chatMessage{}, FinishReason: &finish})
++	_ = send(choice{Index: 0, Delta: &streamDelta{}, FinishReason: &finish})
+
+ 	// usage 与结束标记。
+ 	finalResponse := chatResponse{
+--- a/services/mock-backend/stream_envelope_test.go
++++ b/services/mock-backend/stream_envelope_test.go
+@@ -0,0 +1,91 @@
++package main
++
++import (
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"reflect"
++	"strings"
++	"testing"
++	"time"
++)
++
++// The same test can run against the original source as a negative control.
++// It inspects actual emitted SSE, modeled work and text, not just struct tags.
++func TestMockStreamEnvelopeKeepsRoleAndPayloadSeparate(t *testing.T) {
++	e := newEngine("envelope-test")
++	before := e.runtimeConfig()
++	req := &chatRequest{Model: "mock", Messages: []chatMessage{{Role: "user", Content: "describe a test cache"}}, Stream: true}
++	rec := httptest.NewRecorder()
++	stage := &requestStageLog{FirstContentElapsedMS: -1}
++	e.streamResponse(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil), req, 8, 9, time.Now(), stage)
++	var text strings.Builder
++	roles, finishes, done := 0, 0, 0
++	for _, line := range strings.Split(rec.Body.String(), "\n") {
++		if !strings.HasPrefix(line, "data:") {
++			continue
++		}
++		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
++		if payload == "[DONE]" {
++			done++
++			continue
++		}
++		var body struct {
++			Choices []struct {
++				Delta map[string]json.RawMessage `json:"delta"`
++				Finish *string `json:"finish_reason"`
++			} `json:"choices"`
++		}
++		if err := json.Unmarshal([]byte(payload), &body); err != nil {
++			t.Fatal(err)
++		}
++		for _, choice := range body.Choices {
++			if raw, ok := choice.Delta["role"]; ok {
++				var role string
++				if err := json.Unmarshal(raw, &role); err != nil || role != "assistant" {
++					t.Fatalf("explicit invalid/empty SSE role: %s", raw)
++				}
++				roles++
++			}
++			if raw, ok := choice.Delta["content"]; ok {
++				var content string
++				if err := json.Unmarshal(raw, &content); err != nil {
++					t.Fatalf("content must be actual text, got %s", raw)
++				}
++				text.WriteString(content)
++			}
++			if choice.Finish != nil {
++				if *choice.Finish != "stop" || len(choice.Delta) != 0 {
++					t.Fatalf("terminal delta must be empty with stop: %s", payload)
++				}
++				finishes++
++			}
++		}
++	}
++	if roles != 1 || finishes != 1 || done != 1 {
++		t.Fatalf("role/stop/DONE counts = %d/%d/%d", roles, finishes, done)
++	}
++	if want := strings.Join(e.makeOutputTokens(req, 9), ""); text.String() != want {
++		t.Fatal("transport repair changed deterministic output text")
++	}
++	if stage.OutputWorkUnits != 9 || !reflect.DeepEqual(before, e.runtimeConfig()) {
++		t.Fatal("transport repair changed modeled work or runtime timing configuration")
++	}
++}
++
++func TestMockNonstreamMessageSchemaUnchanged(t *testing.T) {
++	b, err := json.Marshal(chatMessage{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	var fields map[string]json.RawMessage
++	if err := json.Unmarshal(b, &fields); err != nil {
++		t.Fatal(err)
++	}
++	if _, ok := fields["role"]; !ok {
++		t.Fatal("nonstream/request role schema changed")
++	}
++	if _, ok := fields["content"]; !ok {
++		t.Fatal("nonstream/request content schema changed")
++	}
++}

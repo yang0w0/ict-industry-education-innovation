@@ -1,0 +1,52 @@
+RouteCache 正例正确L3命中率≥30%验收（2026-11-12）
+结论：PASS_FROZEN_MOCK_GOAL_30_PERCENT
+全部实际REPEAT分母=1133；至少需要ceil(3×1133/10)=340个正确HIT；实际772个，命中率68.138%。
+总请求2266，NEW 1133；整体正确L3命中率34.069%。主HTTP错误0，GT错复用0，NEW复用0。
+本轮仅on/gateway候选臂：C64、发压60秒、grace120秒、4 Mock；未重复基线或Shadow。
+L3对账：raw=772，semantic_l3.hits Δ=772，outcomes.semantic_hit_l3 Δ=772；不把顶层精确hits/misses用作L3计数。
+AIPerf原生吞吐：36.413请求/秒（原生计量窗口见focus.json；不以完成数除60抬高吞吐）。
+
+完整导出窗口延时 avg/P50/P95/P99/max：
+  ALL首正文TTFT：276.244 / 248.399 / 557.951 / 671.584 / 783.229 ms（n=2266）
+  ALL原生TTFT：276.244 / 248.399 / 557.951 / 671.584 / 783.229 ms（n=2266）
+  ALL E2E：1715.075 / 1983.234 / 3582.444 / 3702.425 / 3808.239 ms（n=2266）
+  ALL L3查询：59.038 / 12.000 / 185.000 / 249.000 / 643.000 ms（n=2266）
+  正确HIT L3查询：93.104 / 82.000 / 164.000 / 252.000 / 643.000 ms（n=772）
+  正确HIT首正文TTFT：96.111 / 83.948 / 171.216 / 257.770 / 680.513 ms（n=772）
+  正确HIT E2E：96.111 / 83.948 / 171.216 / 257.770 / 680.513 ms（n=772）
+
+每族实际正例命中率：
+  conditional_negation: 0/114 = 0.000%；错误0，误复用0。
+  interval_membership: 0/114 = 0.000%；错误0，误复用0。
+  inventory_replenishment: 111/114 = 97.368%；错误0，误复用0。
+  mixture_ratio: 111/113 = 98.230%；错误0，误复用0。
+  rectangle_area: 110/113 = 97.345%；错误0，误复用0。
+  rectangle_perimeter: 110/113 = 97.345%；错误0，误复用0。
+  set_membership: 109/113 = 96.460%；错误0，误复用0。
+  tiered_cost: 0/113 = 0.000%；错误0，误复用0。
+  time_window: 111/113 = 98.230%；错误0，误复用0。
+  unit_conversion: 110/113 = 97.345%；错误0，误复用0。
+
+辅助链路与圈定窗口：
+  辅助错误（独立于主HTTP错误）：{"semantic_failures": 0, "semantic_timeouts": 0, "reuse_errors": 0, "reuse_canceled": 0, "judge_invalid": 0, "judge_write_errors": 0, "judge_audit_errors": 0}
+  实际判定服务各计数增量：{"received": 0, "completed": 0, "inflight": 0, "invalid": 0, "write_errors": 0, "audit_errors": 0, "decision_counts": {"equivalent": 0, "different": 0, "unknown": 0}, "sent_decision_counts": {"equivalent": 0, "different": 0, "unknown": 0}}
+  复核器标量增量：{"active": 0, "evaluated": 273, "compatible": 0, "incompatible": 5460, "unproved": 0, "candidates": 0, "calls_reserved": 0, "equivalent": 0, "different": 0, "unknown": 0, "busy_skipped": 68, "budget_skipped": 0, "canceled": 0, "context_rejected": 0, "no_candidates": 273, "unsupported_answer": 0, "errors": 0, "latency_samples": 64, "latency_p95_ms": 200}
+  完整typed proof无需Mock判定，HIT允许多于Equivalent数；实际calls只需不超过reserved与冻结预算。
+  结束时有界诊断窗口快照：{"query_p95_ms": 179, "reuse_latency_samples": 64, "reuse_latency_p95_ms": 200, "stage": {"stage1_definite_miss": 1062, "stage1_index_cold": 0, "stage1_too_broad": 0, "stage1_local_budget": 71, "stage2_runs": 1132, "stage2_narrowed": 775, "stage2_unnarrowed": 0, "speculation_started": 0, "speculation_reused": 0, "speculation_discarded": 0, "stage1_p95_us": 10912, "embed_p95_ms": 44, "vector_p95_ms": 14, "rerank_p95_ms": 99, "stage1_samples": 2048, "embed_samples": 859, "vector_samples": 843, "rerank_samples": 775}, "scope": "End-of-arm bounded diagnostic samples; percentiles are snapshots, not deltas or the full-run latency population."}
+  上述P95是对应有界保留样本窗口，不能相加作计数增量，也不能冒充完整运行期P95。
+
+证据与回收：
+  证据检查=True，完整Goal条件=True；实际应用请求区间并发峰值=64。
+  6个客户端/网关/Mock关闭收据须退出0且无强杀；4个依赖须关闭且无强杀，原退出码保留。
+  源码/资格/二进制、33000条ID-payload-float32库指纹、原输入/labels/GT与原阈值均核对冻结文件。
+
+边界：
+  One current candidate arm; previous baseline/shadow were not rerun and are not a fresh matched comparison.
+  The original 2000-positive exposed V7 pool, input/label bytes, bank, thresholds and scripted E/D/U policy were retained.
+  Complete typed proofs can HIT through the original path without a judge call; actual HIT count may exceed Mock Equivalent opinions.
+  Scripted Mock opinions do not measure a real semantic judging model or arbitrary-language accuracy.
+  Zero wrong reuse is finite-sample evidence, not a universal zero-error guarantee; this run is not a fresh independent holdout.
+  Main HTTP errors and auxiliary model/dependency errors are separate; auxiliary failure-open errors are preserved rather than hidden.
+  ALL/HIT exported latency distributions cover successful profiling requests dispatched in the 60s window, including their grace-period completion.
+  Runtime diagnostic P95 snapshots use bounded retained windows and must not be substituted for full-run exported P95.
+  Mock output work units and cached replay usage do not establish real LLM/PPU token generation speed or formal B24 acceptance.

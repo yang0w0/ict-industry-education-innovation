@@ -1,0 +1,81 @@
+{
+  "profile": {
+    "run": "c64-b216-mtp3-kv45-20261118-a",
+    "repeat": 2,
+    "concurrency": 64,
+    "model": "Qwen3.6-27B-INT4",
+    "mtp_draft_tokens": 3,
+    "kv_gpu_fraction": 0.45,
+    "gpu_count": 2,
+    "replicas": 4,
+    "native_slots_per_replica": 32,
+    "jit_warnings": {
+      "D": 0,
+      "G": 0
+    }
+  },
+  "request_coverage": {
+    "D": {
+      "measured": 1683,
+      "real_origin": 1683,
+      "unique_matching_http_and_sse_id": 1683,
+      "first_5s_real_origin": 167,
+      "first_5s_client_first_content": 167,
+      "first_5s_complete_engine_gpu_timeline": 0
+    },
+    "G": {
+      "measured": 2221,
+      "real_origin": 1861,
+      "unique_matching_http_and_sse_id": 1861,
+      "first_5s_real_origin": 186,
+      "first_5s_client_first_content": 186,
+      "first_5s_complete_engine_gpu_timeline": 0
+    }
+  },
+  "observations": {
+    "cohort_definition": "Measured native requests with client issue time less than five seconds after the arm's first measured issue. Successful origin only. Cache HIT and MERGED omitted.",
+    "identity": "Joined native raw and metric exports in each measured arm. Verified one upstream SSE chat completion id per successful origin against X-Request-Id on the direct outbound HTTP request or the gateway response, including the first visible content event. Installed vLLM builds the external chat ID from the header, then adds an internal request-id suffix. No engine event ledger was recorded.",
+    "native_stats": "Installed vLLM tracks request-side QUEUED and SCHEDULED events, first occurrence of SCHEDULED, and a batch EngineCoreOutputs timestamp for first output. The native prefill statistic is scheduled-to-first-output elapsed. No absolute per-request GPU prefill boundary, individual first sampled token, or upstream writer timestamp appears in either archived arm.",
+    "execute_to_sample": "Installed GPUModelRunner holds the exact SchedulerOutput in ExecuteModelState and unpacks it in sample_tokens. The source provides a potential observation point. No captured ledger binds that state to actual request rows, target CUDA and sampler CUDA ranges, and first HTTP content on a bounded common clock.",
+    "prior_cuda": "Earlier MTP2/.41 Kineto pairs CPU/GPU forward through External id; it does not supply matching request rows or a verified sampler range. The MTP3/.45 single-layer capture had M=1327 (1323 prefill rows, 4 generation rows); it has no same-request opening or turnover chain.",
+    "warm_gateway_tail": {
+      "slowest_requests": 23,
+      "headers_to_first_content_dominant": 23,
+      "mean_headers_to_first_content_ms": 1207.5419606086957,
+      "over_ttft_threshold_total": 97,
+      "over_ttft_threshold_first_second": 62,
+      "ttft_threshold_ms": 767.538665712
+    }
+  },
+  "closure": {
+    "new_workload_started": false,
+    "instrumentation_started": false,
+    "performance_lock_busy": false,
+    "gpu_memory_used_mib": [
+      0,
+      0
+    ],
+    "benchmark_ports_listening": []
+  },
+  "decision": "No new benchmark. The archive proves request identity at the network boundary and delimits the slowest interval. The request-to-GPU-step and sampling clock chain is not established. No specific internal change is supported for the slowest group.",
+  "sources": [
+    "results/c64-b216-mtp3-kv45-20261118-a/C64-c64-b216-mtp3-kv45-20261118-a-r2-{D,G}/analysis.json",
+    "analysis/c32-c64-b216-mtp3-kv45-r2-ttft-attribution.json",
+    "analysis/c64-b216-mtp3-kv45-20261118-a-r2-engine-stages.json",
+    "analysis/c64-b216-mtp3-kv45-20261118-a-jit.json",
+    "results/opening-c64-query-close-20261118-a/trace-transfer.json",
+    "engine-decode/c64-native-down-shadow-receipt.json"
+  ],
+  "installed_source": [
+    "entrypoints/openai/engine/serving.py:387",
+    "entrypoints/openai/chat_completion/serving.py:256",
+    "v1/engine/input_processor.py:223",
+    "v1/core/sched/scheduler.py:828",
+    "v1/core/sched/scheduler.py:1823",
+    "v1/metrics/stats.py:396",
+    "v1/metrics/stats.py:418",
+    "v1/engine/output_processor.py:728",
+    "v1/worker/gpu_model_runner.py:4347",
+    "v1/worker/gpu_model_runner.py:4398"
+  ]
+}

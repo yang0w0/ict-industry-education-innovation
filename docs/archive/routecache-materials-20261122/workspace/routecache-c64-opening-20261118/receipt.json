@@ -1,0 +1,451 @@
+{
+  "inputs": {
+    "base_commit": "c4858c06f9aac3a03acd4326d6a4a4798a96408f",
+    "source_delta_sha256": "7c14cf6d178084f62c8ee11dd89f3ac04000c846c766df3b43c52180678f78a3",
+    "source_manifest_sha256": "92616da4a26e8f17f46020bb9c0cc3c3312c64a9b7d94e03771f2dc362039e14",
+    "candidate_linux_sha256": "d6de101255d4d66a8dc32bd4434d3dcfa2bece44bcd62424119d00ebdc5337f0",
+    "candidate_bundle_sha256": "6689c053f74068f41abd8922cffbbab4019478df2a659be6630e3f7493fa2e08",
+    "joint_enforce_sha256": "b73e304eac99e4e6b5e12c2784f1abc8a512c3c2ac7bcd8257a08b55670d4932",
+    "validation_yaml_sha256": "41c52edfb1a58d9a6cf57765ec772eabf429591968d7ccfe60e76ad4e5a4e074",
+    "workload_sha256": "991f2c4dc5905900577ef7e7e4ef491a3923e4f8c97f16b6b711650a464229f9",
+    "d52_tail_sha256": "f8e852d6a9f5b06a8813cd40631bbad18463dee11bd6a879634e538152e04dae",
+    "d52_topology_sha256": "2f441dd756e54d58c13ce090e9a4129862b5be48274832a6508bdc524c507250",
+    "source_delta_files": 28
+  },
+  "diagnostic_sha256": {
+    "opening_test.go": "31b92e192660c5c2128afe6ede360147643f75e5242dee5448e1d113484b51e6",
+    "opening_observer.go": "fc86db0af68c58a329c1b224f3388bafac6ddec0808a1491f7671e3dcc3e5013",
+    "replay.py": "a701e6c825449c617dbfc4e35dfa77f07dfe9e0d8a3f02b4c01115ab7093bec3"
+  },
+  "go_toolchain": "go1.27.4",
+  "topology": {
+    "qwen-gpu0-a": "GPU-549a7198-85c3-248c-9f75-5b8d5ff146f4",
+    "qwen-gpu0-b": "GPU-549a7198-85c3-248c-9f75-5b8d5ff146f4",
+    "qwen-gpu1-a": "GPU-99f61334-20f8-98ba-9d34-0652775d31df",
+    "qwen-gpu1-b": "GPU-99f61334-20f8-98ba-9d34-0652775d31df"
+  },
+  "node_slots": 32,
+  "real_d52": [
+    {
+      "window": "C64-r1-enforce-G",
+      "opening": 64,
+      "backend_counts": {
+        "qwen-gpu0-a": 16,
+        "qwen-gpu1-a": 16,
+        "qwen-gpu1-b": 16,
+        "qwen-gpu0-b": 16
+      },
+      "tail": 25,
+      "tail_sent_in_first_second": 24
+    },
+    {
+      "window": "C64-r2-enforce-G",
+      "opening": 64,
+      "backend_counts": {
+        "qwen-gpu1-b": 16,
+        "qwen-gpu0-b": 16,
+        "qwen-gpu1-a": 16,
+        "qwen-gpu0-a": 16
+      },
+      "tail": 21,
+      "tail_sent_in_first_second": 21
+    },
+    {
+      "window": "C64-r3-enforce-G",
+      "opening": 64,
+      "backend_counts": {
+        "qwen-gpu1-a": 16,
+        "qwen-gpu1-b": 16,
+        "qwen-gpu0-a": 16,
+        "qwen-gpu0-b": 16
+      },
+      "tail": 22,
+      "tail_sent_in_first_second": 22
+    }
+  ],
+  "protocol": {
+    "workload_rows": "main.jsonl 1..64 in file order",
+    "issued_step_ms": 10,
+    "first_token_events_in_burst": 0,
+    "releases_in_burst": 0,
+    "seed_tpot_ms": 50,
+    "tpot_samples_per_delta": 10,
+    "equal_ttft_ms": 1000,
+    "offset_ttft_a_b_ms": [
+      1000,
+      1050
+    ],
+    "signal_max_age_ms": 5000,
+    "tpot_max_inflight_delta": 4,
+    "tpot_min_samples": 4,
+    "stale_seed_age_ms": 6000,
+    "scoped_test_command": [
+      "go",
+      "test",
+      "-count=1",
+      "-tags=c64diagnostic",
+      "-run",
+      "^(TestC64OpeningDiagnostic|TestNodeConcurrencyLimitsDriveAdmission|TestFirstTokenJointKeepsNativeCapacityAndExplainReadOnly|TestSharedGPUPreferenceReachesPickAndShadowIsPassive)$",
+      "./cmd/gateway",
+      "./internal/routing"
+    ]
+  },
+  "trace_rows": 640,
+  "trace_sha256": "af59e2c3258554040a9eab6d4a8d6a43d4b917341b1ade25ce3bd606bbcf0b0c",
+  "identical_independent_runs": 2,
+  "tests": [
+    "TestC64OpeningDiagnostic",
+    "TestNodeConcurrencyLimitsDriveAdmission",
+    "TestFirstTokenJointKeepsNativeCapacityAndExplainReadOnly",
+    "TestSharedGPUPreferenceReachesPickAndShadowIsPassive"
+  ],
+  "scenarios": {
+    "cold": {
+      "original": {
+        "admitted": {
+          "qwen-gpu0-a": 16,
+          "qwen-gpu0-b": 16,
+          "qwen-gpu1-a": 16,
+          "qwen-gpu1-b": 16
+        },
+        "actual_redirects": 0,
+        "first_redirect": null,
+        "redirect_picks": [],
+        "outcomes": {
+          "first_token_cold_probe": 4,
+          "no_map": 60
+        },
+        "joint_evaluated": 60
+      },
+      "mapped": {
+        "admitted": {
+          "qwen-gpu0-a": 16,
+          "qwen-gpu0-b": 16,
+          "qwen-gpu1-a": 16,
+          "qwen-gpu1-b": 16
+        },
+        "actual_redirects": 0,
+        "first_redirect": null,
+        "redirect_picks": [],
+        "outcomes": {
+          "first_token_cold_probe": 4,
+          "missing": 60
+        },
+        "joint_evaluated": 60
+      },
+      "sequence_diff_count": 0,
+      "sequence_diff_picks": [],
+      "first_sequence_diff": null,
+      "sequence_diff_without_actual_redirect": [],
+      "actual_redirect_without_sequence_diff": []
+    },
+    "stale": {
+      "original": {
+        "admitted": {
+          "qwen-gpu0-a": 16,
+          "qwen-gpu0-b": 16,
+          "qwen-gpu1-a": 16,
+          "qwen-gpu1-b": 16
+        },
+        "actual_redirects": 0,
+        "first_redirect": null,
+        "redirect_picks": [],
+        "outcomes": {
+          "no_map": 64
+        },
+        "joint_evaluated": 64
+      },
+      "mapped": {
+        "admitted": {
+          "qwen-gpu0-a": 16,
+          "qwen-gpu0-b": 16,
+          "qwen-gpu1-a": 16,
+          "qwen-gpu1-b": 16
+        },
+        "actual_redirects": 0,
+        "first_redirect": null,
+        "redirect_picks": [],
+        "outcomes": {
+          "stale": 64
+        },
+        "joint_evaluated": 64
+      },
+      "sequence_diff_count": 0,
+      "sequence_diff_picks": [],
+      "first_sequence_diff": null,
+      "sequence_diff_without_actual_redirect": [],
+      "actual_redirect_without_sequence_diff": []
+    },
+    "fresh_equal": {
+      "original": {
+        "admitted": {
+          "qwen-gpu0-a": 16,
+          "qwen-gpu0-b": 16,
+          "qwen-gpu1-a": 16,
+          "qwen-gpu1-b": 16
+        },
+        "actual_redirects": 0,
+        "first_redirect": null,
+        "redirect_picks": [],
+        "outcomes": {
+          "no_map": 64
+        },
+        "joint_evaluated": 64
+      },
+      "mapped": {
+        "admitted": {
+          "qwen-gpu0-a": 16,
+          "qwen-gpu0-b": 16,
+          "qwen-gpu1-a": 16,
+          "qwen-gpu1-b": 16
+        },
+        "actual_redirects": 0,
+        "first_redirect": null,
+        "redirect_picks": [],
+        "outcomes": {
+          "peer_not_busier": 32,
+          "peer_higher_ttft_cost": 32
+        },
+        "joint_evaluated": 64
+      },
+      "sequence_diff_count": 0,
+      "sequence_diff_picks": [],
+      "first_sequence_diff": null,
+      "sequence_diff_without_actual_redirect": [],
+      "actual_redirect_without_sequence_diff": []
+    },
+    "seed_offset": {
+      "original": {
+        "admitted": {
+          "qwen-gpu0-a": 16,
+          "qwen-gpu0-b": 16,
+          "qwen-gpu1-a": 16,
+          "qwen-gpu1-b": 16
+        },
+        "actual_redirects": 0,
+        "first_redirect": null,
+        "redirect_picks": [],
+        "outcomes": {
+          "no_map": 64
+        },
+        "joint_evaluated": 64
+      },
+      "mapped": {
+        "admitted": {
+          "qwen-gpu0-a": 16,
+          "qwen-gpu0-b": 16,
+          "qwen-gpu1-a": 16,
+          "qwen-gpu1-b": 16
+        },
+        "actual_redirects": 6,
+        "first_redirect": 3,
+        "redirect_picks": [
+          3,
+          5,
+          7,
+          9,
+          11,
+          13
+        ],
+        "outcomes": {
+          "peer_not_busier": 2,
+          "redirect": 6,
+          "peer_higher_ttft_cost": 4,
+          "tpot_load_gap": 52
+        },
+        "joint_evaluated": 64
+      },
+      "sequence_diff_count": 12,
+      "sequence_diff_picks": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "first_sequence_diff": 3,
+      "sequence_diff_without_actual_redirect": [
+        4,
+        6,
+        8,
+        10,
+        12,
+        14
+      ],
+      "actual_redirect_without_sequence_diff": []
+    },
+    "fresh_offset": {
+      "original": {
+        "admitted": {
+          "qwen-gpu0-a": 16,
+          "qwen-gpu0-b": 16,
+          "qwen-gpu1-a": 16,
+          "qwen-gpu1-b": 16
+        },
+        "actual_redirects": 0,
+        "first_redirect": null,
+        "redirect_picks": [],
+        "outcomes": {
+          "no_map": 64
+        },
+        "joint_evaluated": 64
+      },
+      "mapped": {
+        "admitted": {
+          "qwen-gpu0-a": 17,
+          "qwen-gpu0-b": 16,
+          "qwen-gpu1-a": 16,
+          "qwen-gpu1-b": 15
+        },
+        "actual_redirects": 31,
+        "first_redirect": 3,
+        "redirect_picks": [
+          3,
+          5,
+          7,
+          9,
+          11,
+          13,
+          15,
+          17,
+          19,
+          21,
+          23,
+          25,
+          27,
+          29,
+          31,
+          33,
+          35,
+          37,
+          39,
+          41,
+          43,
+          45,
+          47,
+          49,
+          51,
+          53,
+          55,
+          57,
+          59,
+          61,
+          63
+        ],
+        "outcomes": {
+          "peer_not_busier": 2,
+          "redirect": 31,
+          "peer_higher_ttft_cost": 31
+        },
+        "joint_evaluated": 64
+      },
+      "sequence_diff_count": 62,
+      "sequence_diff_picks": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+        64
+      ],
+      "first_sequence_diff": 3,
+      "sequence_diff_without_actual_redirect": [
+        4,
+        6,
+        8,
+        10,
+        12,
+        14,
+        16,
+        18,
+        20,
+        22,
+        24,
+        26,
+        28,
+        30,
+        32,
+        34,
+        36,
+        38,
+        40,
+        42,
+        44,
+        46,
+        48,
+        50,
+        52,
+        54,
+        56,
+        58,
+        60,
+        62,
+        64
+      ],
+      "actual_redirect_without_sequence_diff": []
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "schema": "routecache_route_b_delivery_v1",
+  "at_utc": "2026-11-04T10:36:51.960913+00:00",
+  "candidate_revision": 21,
+  "candidate_receipt": "candidate-v21.json",
+  "candidate_receipt_sha256": "27ad437b2c1ffd84766a3c5e0a8d450f10059a60bc2a739ec3a992e0ad3c9ea7",
+  "source_root": "local-input/routecache-main-integration-20261102-5c07abf",
+  "source_files_changed_from_parent_seed": {
+    "config/config.example.yaml": "0caa17b017647170fcf1ee5f12e25230fbcf882cde1965826d12320cd8f5bc3b",
+    "docs/interfaces/api.md": "04069ca9c4920171545f453de9a8fc3cdffe92c631f0954f1f335354c2846b1e",
+    "docs/interfaces/config.md": "8e5235a50429a8387a1f3d990822bd44dda6f768eb02b2158cddb959c821aa87",
+    "internal/api/request_execution.go": "463cc8fc8193f6cb9523a689f1b8c62aee1a02f3a4832284207b946db80da299",
+    "internal/api/request_execution_test.go": "4ce97c5601bec6232c8157e5cb721a3aa9b512475235bfe810a4602ebe107423",
+    "internal/api/server.go": "894330ecf4badd1f07245d3d54c55a6988317e7c24cb20264569b8844621f7f1",
+    "internal/config/config.go": "3007462b0b6a8013f342dba39ffe4e2bee4871cec1285e0d5e792c342ce232c2",
+    "internal/config/request_execution_config_test.go": "d4989f3af6f29831771409c3075ac85f3dd423bf74aef1422783cb054cea8c96"
+  },
+  "binary": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\dual-track-20261104-01a1a60b\\route-b\\gateway-cgo0-v21.exe",
+    "sha256": "50c93df0e392478b510a04a79c3f2e0ba1e7a1f2d15ea27b259ccea55c6e581d",
+    "bytes": 31689216
+  },
+  "parent_source": "../seed.json plus parent v19-r2 frozen source; 38 initial dirty files preserved",
+  "module": "M11 internal/api/request_execution.go",
+  "interface": [
+    "generationContext",
+    "cancelGeneration",
+    "ready",
+    "wait",
+    "upstreamReturned",
+    "close"
+  ],
+  "ownership": "one semantic task, one generation context, atomic cache/upstream selection, cancellation and terminal join; response/work release remains reused transport lifecycle",
+  "reused": {
+    "protocol_and_streaming": "M11 existing parser/rewriteModel/pipeStream/reader-close and v19-r2 stream lifecycle tests",
+    "backend": "M3 Adapter.Do and Response.Close/CloseWithReader; unchanged implementation",
+    "cache": "M8 exact lookup/LookupSemantic/Join/StoreSemantic and unchanged safety/score/margin/fence rules",
+    "work_and_admission": "M4 WorkTicket and M7 lease commit/cancel/FinishWork; unchanged implementations",
+    "metrics_and_native_load": "existing counters/phase observations and native AIPerf; no new load implementation"
+  },
+  "entry": {
+    "command": "gateway-cgo0-v21.exe -config <absolute frozen yaml>",
+    "modular_yaml": "cache.l3.execution_core: modular",
+    "legacy_yaml": "cache.l3.execution_core: legacy (or omitted); overlap_upstream retains existing meaning",
+    "eligibility": "enabled L3, stream=true, complete-replay, exact MISS, Join leader; other paths reused unchanged"
+  },
+  "behavior": "successful upstream headers before unfinished lookup select upstream and cancel lookup; a late HIT cannot cancel that response; headers never release generation work",
+  "known_semantic_learning_tradeoff": "A lookup abandoned in favor of upstream causes no new semantic profile write for that request. Exact L1/L2 and Join completion remain. Future learning/hit-rate effects are unmeasured. No synthetic coordinator result is passed to StoreSemantic.",
+  "validation": {
+    "owner_required_engineering": "build-receipt-v21.json: full build/full tests/structure and actual -version PASS, 41 source files stable",
+    "owner_api_race": "api-race-all-v21.json: full API race PASS; 9.452s package runtime",
+    "new_top_level_tests": {
+      "api": 11,
+      "config": 1
+    },
+    "independent": "verify agent reports overlay and narrow race PASS; final binding owned by verify, not by this result",
+    "writeback_negative_overlay": "writeback-regression-red.json/log retained: restoring unconditional StoreSemantic branch fails test via missing skip marker; actual final.profile_enqueue was not observed. Not a reproduction of real low_margin enqueue or full L3 writeback regression.",
+    "earlier_test_iterations": "Initial abandoned-writeback test failed before skip fix. Initial stream-error expectation incorrectly forbade existing error+DONE framing and was corrected without production protocol changes."
+  },
+  "native_tooling_limit": "Sealed candidate-v21.json lacks legacy bench.verify_candidate patch metadata. Existing source-v21.patch/source snapshot are preserved. A future native run must add separately reviewed canonical wrapper, without overwriting this sealed candidate.",
+  "headers_branch_coverage": "unmeasured; prior closed scalar records lack upstream headers, so cannot infer from first visible body",
+  "performance_measured": false,
+  "D_O_pairs": 0,
+  "independent_performance_repetitions": 0,
+  "load_seconds_charged_by_B": 0,
+  "targets_satisfied": false,
+  "backend_work_trajectory_improvement": "unmeasured; this module does not establish NEW backend acceleration or any performance target",
+  "remaining": "select evidence-supported performance mechanism; native identity wrapper if B chosen for load; fresh shared resource admission; matched C64 D/O and same-candidate three independent repetitions"
+}

@@ -1,0 +1,66 @@
+{
+  "schema": "B23_offline_dispatch_boundary_delivery_v1",
+  "at_utc": "2026-11-04T11:42:47.445083+00:00",
+  "goal_status": "active",
+  "objective_complete": false,
+  "phase": "offline_only_user_requested",
+  "load_authorized": false,
+  "Minecraft": "No close/pause/working-set manipulation; protected per user",
+  "previous_goal_turn_classification": "progress: B22 actual partial run, resource stop, stronger offline guard and owned cleanup",
+  "current_goal_turn_classification": "progress: isolated runnable B23 source change and independent validation",
+  "source_root": "local-input/routecache-main-integration-20261102-5c07abf",
+  "entry": "gateway -config <frozen-yaml>; cache.l3.execution_core=modular; legacy default preserved",
+  "candidate": "route-b23/candidate-v23.json",
+  "binary": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\dual-track-20261104-01a1a60b\\route-b23\\gateway-cgo0-v23.exe",
+    "sha256": "a4f842a56472d3b62a9a2807ecc9f2f97445223a362ad03f13749b3231846c14",
+    "bytes": 31701504
+  },
+  "source_files": 43,
+  "changes_from_runtime21": [
+    "docs/interfaces/api.md",
+    "internal/api/request_execution.go",
+    "internal/api/request_execution_http_handoff_test.go",
+    "internal/api/request_execution_invoke_test.go",
+    "internal/api/scalar_observation.go",
+    "internal/api/server.go"
+  ],
+  "behavior": [
+    "Coordinator invokes adapter callback only if actual final sendCtx is not already canceled",
+    "Legacy invokes callback once even for canceled sendCtx, preserving existing behavior",
+    "Do count/start/return and scalar dispatch only recorded for actual callback entry",
+    "Pre-adapter skip uses explicit bounded cause; no upstream failure vote for uncalled adapter",
+    "Callback-entry cancellation or panic remains actual invocation; lack of WroteRequest or Mock stage does not prove zero remote work",
+    "Terminal lookup join, Close-before-work-release, exact once cleanup, and real upstream fault accounting retained"
+  ],
+  "offline_validation": {
+    "owner_API_package": "PASS;367 pass events including package summary, nofail/noskip",
+    "structure": "PASS",
+    "gateway_build": "PASS",
+    "independent_ordinary_and_narrow_race": "PASS;19 pass events,0fail/0skip",
+    "independent_review": "route-b23/independent-review-v23.json",
+    "source_before_after": "43 stable",
+    "old_source21_22_preserved": true,
+    "handler_barrier": "independently verified owner overlay differs only one test synchronization line"
+  },
+  "not_proven": [
+    "B23 nativeC64 performance or headers-abandon coverage",
+    "TTFT P99 reduction>=50%",
+    "NEW windowP99 reduction>=30%",
+    "All3 performance targets on a valid single candidate",
+    "3 independent same-candidate qualified pairs",
+    "Zero remote cost for any of6 historical unknown requestIDs",
+    "Post-callback transport/admission ACK or exact remote lifetime"
+  ],
+  "historical_cost_unknown_unchanged": true,
+  "cost_gate_modified": false,
+  "Mock_curve_changed": false,
+  "performance_results_inherited": false,
+  "new_pressure_services_resource_samples": 0,
+  "load_budget_charged_seconds": 40262,
+  "formal_hold_seconds": 14640,
+  "new_charge_seconds": 0,
+  "valid_pairs_this_goal": 0,
+  "formal_pairs_completed": 0,
+  "next_step": "No pressure while user restriction remains; candidate remains unmeasured. Do not substitute this engineering improvement for the50/20/30 goal."
+}

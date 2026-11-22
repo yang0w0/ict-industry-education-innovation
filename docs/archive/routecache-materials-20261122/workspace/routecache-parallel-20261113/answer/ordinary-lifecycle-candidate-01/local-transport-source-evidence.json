@@ -1,0 +1,29 @@
+{
+  "kind": "LOCAL_PRIMARY_SOURCE_INSPECTION_ONLY_NO_GO_OR_HTTP_RUN",
+  "toolchain_file": "workspace/tools\\go127\\src\\net\\http\\transport.go",
+  "sha256": "b3c0ef6ea21d8bfa3d8ee4d6f53e3f5e5982c5d6bfcd14536437adeb214a6933",
+  "ranges": [
+    {
+      "first": 2427,
+      "last": 2440,
+      "text": "2427: func maybeDrainBody(body io.Reader) bool {\n2428: \tdrainedCh := make(chan bool, 1)\n2429: \tgo func() {\n2430: \t\tif _, err := io.CopyN(io.Discard, body, maxPostCloseReadBytes+1); err == io.EOF {\n2431: \t\t\tdrainedCh <- true\n2432: \t\t} else {\n2433: \t\t\tdrainedCh <- false\n2434: \t\t}\n2435: \t}()\n2436: \tselect {\n2437: \tcase drained := <-drainedCh:\n2438: \t\treturn drained\n2439: \tcase <-time.After(maxPostCloseReadTime):\n2440: \t\treturn false"
+    },
+    {
+      "first": 2562,
+      "last": 2568,
+      "text": "2562: \t\twaitForBodyRead := make(chan bool, 2)\n2563: \t\tbody := &bodyEOFSignal{\n2564: \t\t\tbody: resp.Body,\n2565: \t\t\tearlyCloseFn: func() error {\n2566: \t\t\t\twaitForBodyRead <- false\n2567: \t\t\t\t<-eofc // will be closed by deferred call at the end of the function\n2568: \t\t\t\treturn nil"
+    },
+    {
+      "first": 2604,
+      "last": 2616,
+      "text": "2604: \t\tcase bodyEOF := <-waitForBodyRead:\n2605: \t\t\ttryDrain := !bodyEOF && resp.ContentLength <= maxPostCloseReadBytes\n2606: \t\t\tif tryDrain {\n2607: \t\t\t\teofc <- struct{}{}\n2608: \t\t\t\tbodyEOF = maybeDrainBody(body.body)\n2609: \t\t\t}\n2610: \t\t\talive = alive &&\n2611: \t\t\t\tbodyEOF &&\n2612: \t\t\t\t!pc.sawEOF &&\n2613: \t\t\t\tpc.wroteRequest() &&\n2614: \t\t\t\ttryPutIdleConn(rc.treq)\n2615: \t\t\tif !tryDrain && bodyEOF {\n2616: \t\t\t\teofc <- struct{}{}"
+    }
+  ],
+  "post_close_bound_declaration": [
+    {
+      "line": 2425,
+      "text": "const maxPostCloseReadTime = 50 * time.Millisecond"
+    }
+  ],
+  "inference": "raw Close can precede internal asynchronous transport cleanup; exceptional Abort must cancel retained upstream context before body Close; no runtime SLA inferred"
+}

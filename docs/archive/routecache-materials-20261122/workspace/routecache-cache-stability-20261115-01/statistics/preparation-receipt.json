@@ -1,0 +1,34 @@
+{
+  "schema": "statistics-preparation-v1",
+  "prepared_at": "2026-11-15T13:06:20.492470+08:00",
+  "status": "PREPARED_SYNTHETIC_TESTS_PASS_WAITING_FOR_RUN_COMPLETE",
+  "files_sha256": {
+    "protocol.json": "c85ac09735c48f48e14561fd8d9e807aba24a7e921f3b570db4b3da0141aecc3",
+    "analyze_stability.py": "e8ebdb93e774fc096c1aa669babe30c45b3f90184d3c7e07633f54d2d788fdc1",
+    "self_test.py": "068837f37003f0874a6537e70dcdbffae0531da3cb14c928d524c7b3dc5ef555",
+    "self-test-result.json": "92b84d7d1088588a3c38fe6938fc9f31308f5dce9eb8e925f65878ed893b6f45"
+  },
+  "runner_results_read": false,
+  "source_modified": false,
+  "services_or_go_started": false,
+  "actual_analysis": "NOT_RUN; requires root completion notification and verified statistics-ready.json",
+  "usage": "python -B statistics/analyze_stability.py --completion-receipt statistics-ready.json",
+  "path_resolution": "Script defaults to its own parent run root and accepts final receipt inside that root; outputs only statistics/.",
+  "outputs_after_completion": [
+    "statistics/analysis.json",
+    "statistics/paired-metrics.csv",
+    "statistics/pooled-metrics.csv"
+  ],
+  "prior_selftest_failure": {
+    "reason": "All-HIT synthetic pool had no origin TPOT samples; descriptive gain attempted subtraction from None.",
+    "resolution": "Missing origin-only descriptive values remain None, never zero. Synthetic test passes. No real results read or affected."
+  },
+  "decision_review": [
+    "Four adjacent paired windows per cell, t95 df3 and small_n.",
+    "Three core metrics P99/full TPOT/RPS all four pairs positive and lower CI>0; no diagnostic regression; validity and reuse/avoidance evidence required for fixed-Mock PASS.",
+    "NR raw_ttft_ms primary; native exported TTFT P99/P95 separate sensitivity, disagreement or one-basis-only significance downgrades supported claims.",
+    "All four C32/C128 x ISO/FULL cells must pass to support this run cache performance stability.",
+    "HIT Do0 and matched canceled partial Mock output are separate evidence; queue/prefill costs retained; unknowns never zeroed.",
+    "Semantic correctness/wrong_reuse UNKNOWN; no real-model or formal qualification claim."
+  ]
+}

@@ -1,0 +1,47 @@
+package api
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+
+	"maas-smart-gateway/internal/cache"
+)
+
+// Use the same stream collector and extraction modes as answer_guard_archive_replay.py.
+func TestPlanningL3ArchiveReplay(t *testing.T) {
+	if os.Getenv("ROUTECACHE_ARCHIVE_REPLAY") != "1" {
+		t.Fatal("replay mode not enabled")
+	}
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 64<<10), 16<<20)
+	out := json.NewEncoder(os.Stdout)
+	for scanner.Scan() {
+		var row cache.ArchivedPlanningRow
+		if err := json.Unmarshal(scanner.Bytes(), &row); err != nil {
+			t.Fatal("invalid archive input")
+		}
+		collector := newStreamCollector(1 << 20)
+		if row.RawSSE != "" {
+			collector.Write([]byte(row.RawSSE))
+		}
+		for _, event := range row.Events {
+			for _, line := range strings.Split(event, "\n") {
+				collector.Write([]byte("data: " + line + "\n"))
+			}
+			collector.Write([]byte("\n"))
+		}
+		envelopes := map[string][]byte{
+			"strict":          collector.ExtractChatCompletion(true),
+			"origin_metadata": collector.extractChatCompletion(true, true),
+		}
+		if err := out.Encode(cache.CheckArchivedPlanning(row, envelopes)); err != nil {
+			t.Fatal("could not emit archive verdict")
+		}
+	}
+	if scanner.Err() != nil {
+		t.Fatal("archive input could not be read")
+	}
+}

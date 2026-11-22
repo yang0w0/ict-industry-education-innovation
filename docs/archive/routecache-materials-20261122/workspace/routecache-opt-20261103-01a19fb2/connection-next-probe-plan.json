@@ -1,0 +1,94 @@
+{
+  "schema": "routecache_m12_connection_next_probe_plan_v1",
+  "date": "2026-11-03",
+  "status": "design_only_not_executed",
+  "conclusion": "Existing AcceptTiming/native trace locate an ingress window but cannot alone distinguish handshake/backlog delay from late client callbacks. First enable existing server fields, then bounded client-loop and independent kernel TCP timestamps if needed. Neither cause is established; no listener repair selected.",
+  "scope": {
+    "source": "M12 main.go/Go1.27.1 stdlib only; cross-module interface contracts",
+    "source_freeze": "No repo changes; v7 embedding-only owned by root/M8",
+    "execution": "Root owns admission/execution; no service, load, test or profiler started",
+    "artifact": "connection-next-probe-plan.json only; no active raw/log files read",
+    "evidence_read": ["round-001/cause-update.json targeted initial_tcp_connect_stats_ms section", "connection-diagnosis.json closed historical summary"],
+    "evidence_limit": "Older strict summary counts do not substitute for Round001/v7"
+  },
+  "grounding": {
+    "round001_from_root": "65536 per arm complete/zero error; 715 TTFT>=1500ms all initial1024 with connect>=100ms. Direct/Gateway connecting mean174.72/592.61ms, P99521.28/1537.97ms; later64512 keepalive. Callback durations do not prove handshake/SYN-retry duration.",
+    "actual_client_limits_root_verified": {
+      "global_closed_loop_concurrency_upper_bound": 1024,
+      "workers": 16,
+      "AIPERF_HTTP_CONNECTION_LIMIT_per_worker": 384,
+      "AIPERF_ZMQ_PULL_MAX_CONCURRENCY_callbacks": 1024,
+      "interpretation": "Limits are not sustained HTTP concurrency/TCP credits. No verified128 credits/worker rule; historical C128 inapplicable. Derive actual in-flight intervals/new connections from trace."
+    },
+    "m12": "cmd/gateway/main.go:497-499 installs hooks for latency_phases OR accept_timing; 527-539 selects net.Listen + Wrap + Serve when enabled, otherwise ListenAndServe.",
+    "stdlib": "Go1.27.1 net/http/server.go:3551-3581: Accept -> synchronous ConnContext -> newConn/StateNew -> go serve. accept_to_connctx excludes connection-goroutine scheduling. net/sock_windows.go:13-17 returns SOMAXCONN, not demonstrated fixed128.",
+    "resource": "Historical Go1.27.1/windows/amd64/CGO0, GOMAXPROCS4. Keep admitted resources; shared-P competition remains hypothetical."
+  },
+  "existing_config_probe": {
+    "owner": "M0 reviews external diagnostic overlay; M12 existing wiring, M11 observation semantics. No new configuration key needed.",
+    "overlay": {
+      "metrics.accept_timing.enabled": true,
+      "metrics.accept_timing.capacity": 4096,
+      "metrics.accept_timing.backlog_sample_interval_ms": 0,
+      "metrics.latency_phases.enabled": true,
+      "metrics.latency_phases.capacity": 4096,
+      "metrics.latency_phases.slow_fraction": 0.01
+    },
+    "why": "Use current M0/M11 contract fields. Windows kernel_accept_queue.supported=false; interval0 avoids a sampler that cannot supply a queue measurement. A null/unavailable queue is not an empty queue.",
+    "bounds": "No startup HTTP polling; snapshot after traffic and identify control/health connections. Ring4096 cannot retain65536 phase samples: use durable per-request phase_segments; report missing/overwritten samples and Accept ring overflow/coverage.",
+    "observer_effect": "Clocks/locks/hooks add overhead; diagnostics cannot certify uninstrumented performance. Direct Mock gains no symmetric AcceptTiming; no direct-server Accept comparison is available."
+  },
+  "minimum_execution_sequence": [
+    "Root closes/verifies Round002, preserves all failures and binds source/config/binary hashes before any follow-up. The new result may supersede the startup-tail hypothesis.",
+    "If startup tail persists and resource admission passes, run one labeled diagnostic D/O pair through the controlled entrypoint: frozen65536 sequence/priming/counting. No excluded1024 warmup, changed DONE, Mock curves, output units, limits or CPU allocation.",
+    "Enable only the existing gateway observations above; retain native trace and request-ID mapping. Record startup accept_timing log and effective config. Collect a bounded client probe during the first3seconds only if M16 can add it without moving native timer/tokenizer boundaries; otherwise explicitly mark it unavailable.",
+    "Root/M16 joins new-connection first requests separately from startup ordinals. Compare completed uninstrumented v7, retaining order/drift/observer-effect uncertainty.",
+    "Unresolved100ms-scale windows may justify admitted bounded kernel TCP capture: validated timestamps/tuples on this Windows loopback route, not established-state snapshots. Ambiguity does not authorize listener changes."
+  ],
+  "join_and_clock_contract": {
+    "identity": "Join existing client UUID/session-to-gateway request_id mapping, never embedded epoch digits. OS join: protocol + both socket tuples + process + lifetime (ports reused). Accept fields occur once per connection, on first HTTP/1 request; reuse is missing, not zero.",
+    "native_root_verified": ["trace_type=aiohttp", "request_send_start_ns", "request_headers_sent_ns", "request_send_end_ns", "tcp_connect_start_ns", "tcp_connect_end_ns", "response_headers_received_ns", "response_receive_start_ns", "response_receive_end_ns", "connecting_ns", "sending_ns", "waiting_ns", "receiving_ns", "duration_ns", "local_ip", "local_port", "remote_ip", "remote_port"],
+    "native_clock": "Root verified closed Round001: absolute *_ns are Unix epoch ns converted from native performance clock. Durations are callback windows. request_send_start precedes connect, not on-wire start; headers_sent is send proxy. tcp_connect_end is not an independent kernel timestamp.",
+    "server_clock": "gateway_accept_return_unix_ns is an auxiliary cross-process wall timestamp. gateway_accept_wait_ns, gateway_accept_gap_ns, gateway_accept_to_connctx_ns, gateway_accept_return_to_active_ns, gateway_accept_to_active_ns and gateway_active_to_handler_ns are server-local monotonic durations. phase_segments are server-local ms from handler onward.",
+    "comparability": "Validate anchors/conversion/units and retain clock resolution/skew, negative differences, genuine zero and missing values. No Mock relative elapsed minus absolute clocks.",
+    "coverage": "Report connect starts/ends, first-request joins, duplicate/missing IDs, reconnects, initial1024 ordinals and connection IDs separately. Histogram connect/callback/headers/responses per worker/global10ms; reconstruct actual HTTP intervals."
+  },
+  "derived_windows": [
+    {"name": "client_connection_callback_window", "formula": "tcp_connect_end_ns - tcp_connect_start_ns", "meaning": "Native connection construction/callback duration; may contain kernel networking and delayed event-loop resumption."},
+    {"name": "accept_minus_client_connect_end_signed", "formula": "gateway_accept_return_unix_ns - tcp_connect_end_ns", "meaning": "Signed first-request auxiliary difference. Negative beyond skew is compatible with earlier Accept/late callback. Positive is not kernel-queue residence; neither sign alone proves cause."},
+    {"name": "accept_minus_client_connect_start_signed", "formula": "gateway_accept_return_unix_ns - tcp_connect_start_ns", "meaning": "Auxiliary wallclock ordering from client connect callback start to server application accept; not a handshake measurement."},
+    {"name": "headers_minus_connect_end", "formula": "request_headers_sent_ns - tcp_connect_end_ns", "meaning": "Same-native-clock delay after connection callback end; large values locate additional client send scheduling work. Small values cannot rule out an earlier stalled connect-end callback."},
+    {"name": "accept_to_first_active", "formula": "gateway_accept_return_to_active_ns", "meaning": "Composite of Serve-loop work, connection-goroutine start/scheduling, request bytes arrival/read/parse. Cannot distinguish these components without extra timestamps."},
+    {"name": "connctx_to_first_active", "formula": "gateway_accept_to_active_ns", "meaning": "Composite after ConnContext. Difference from return_to_active approximates accept_to_connctx on matched first requests."},
+    {"name": "active_to_handler", "formula": "gateway_active_to_handler_ns", "meaning": "Server-local Active to handler-entry delay. A large value locates server work after request bytes arrived; a small value does not clear earlier scheduler/backlog/client windows."},
+    {"name": "handler_to_first_visible", "formula": "Observed phase_segments and first_visible_ttft_ns/ms", "meaning": "M11 local timing; conn_wait is gateway-to-backend, not ingress. Missing phases stay missing; cache replay has no backend generation phases."}
+  ],
+  "client_probe_request_to_m16": {
+    "purpose": "Test B without changing the measured request or timer boundaries; export separate diagnostic events only.",
+    "bounded": "Per worker first3s:10ms expected/actual monotonic wake, cap512 samples. Timestamp initial new-connection callbacks, first tokenizer init/call enter/exit and first content-callback enter/exit, with process/worker IDs and perf/wall anchors. No payloads, sleeps, pacing or deferred DONE.",
+    "interpretation": "Wake lag shows worker resumption delay, not whether CPU/GC/OS/callbacks caused it. Tokenizer enter/exit overlap localizes synchronous stalls; record initialization per process. A first-request label alone cannot establish B.",
+    "existing_data_first": "M16 audits existing exporter/tokenizer events first. Keep native connecting_ns definition; do not relabel as handshake time."
+  },
+  "discriminating_patterns_and_counterexamples": [
+    {"pattern": "Server Accept is early relative to a much later native tcp_connect_end, and kernel connection completion is independently early; affected worker shows a matching loop/callback/tokenizer stall.", "supports": "B contributes delayed application completion callbacks, rather than the whole native connection duration being TCP handshake delay.", "counterexample": "Early Accept alone may overlap client transport finishing, OS scheduling or clock skew. It does not prove tokenizer is the blocker, and other connections may still have real kernel delays."},
+    {"pattern": "Independent kernel TCP capture shows delayed handshake completion or retransmission for the affected tuple, before native tcp_connect_end.", "supports": "A real kernel/network connection-establishment component exists.", "counterexample": "Retransmissions alone do not prove the gateway backlog caused them. Need kernel queue/accept availability evidence and retain Windows/network explanations; native500ms bands alone are insufficient."},
+    {"pattern": "Kernel connection is already complete, client callback is prompt, but server Accept is late with repeated large Accept-return gaps under pending connections.", "supports": "Server-side accept/service delay; identifies a candidate A window.", "counterexample": "Accept wait/gap aggregates alone lack pending-connection timing. Cannot name backlog exhaustion or Go scheduler as root cause without independent pending/kernel and scheduling evidence."},
+    {"pattern": "Accept and client headers are early; accept-to-active or active-to-handler is large, while handler phases are short.", "supports": "Server post-Accept ingress delay is material, inconsistent with attributing this entire request tail to a pure client callback stall.", "counterexample": "accept-to-active includes request read/parse and scheduling; accept-to-connctx near zero does not clear connection-goroutine scheduling. Late client headers can produce the same large composite."},
+    {"pattern": "Early HIT callback/tokenizer work overlaps later connects only on the same worker, with loop lag and early independent kernel completion; other workers remain prompt.", "supports": "B becomes testable as a worker-specific causal candidate.", "counterexample": "Early HIT plus later slow callbacks alone is temporal correlation. Shared host scheduling may affect workers/server together; A and B can coexist."}
+  ],
+  "owner_handoff_if_more_evidence_needed": {
+    "M12_current": "No change: main.go:497-539 wiring; gateway.md:27-41 contract.",
+    "M11_observation_gap": "Owner only: internal/api/ingress_timing.go, server.go/observability.go and AcceptTiming implementation path to be identified by M11; docs/interfaces/api.md. Only if timestamp/identity exports are missing. M12 read no implementation.",
+    "M16_native_probe": "Controlled harness/native aiohttp exporter owner; root supplies current path. Audit callbacks/UUID join, then bounded side events if admitted. M12 read no client code.",
+    "M13_symmetric_accept": "M13 services/mock-backend/main.go + mock-backend.md if symmetric Accept needed. Current contract has request stages only. Curve/output unchanged.",
+    "M0_new_switch": "Any new probe/prefetch capacity/timeout setting requires M0 internal/config/config.go, config examples and docs/interfaces/config.md first. Existing observation overlay requires no new key."
+  },
+  "bounded_prefetch_contingency_not_selected": {
+    "entry_condition": "Only after measured server accept-loop work/pending acceptance delay is material, client callback-only explanation is insufficient, and a bounded queue can be admitted. A stalled four-P scheduler may also starve an accept pump; no guaranteed improvement.",
+    "shape": "One accept pump, bounded net.Conn queue: capacity queued + one pump-held. Keep GOMAXPROCS4/counted cold requests. Shifts sockets from OS to application; changes behavior.",
+    "timing_layer": "Real inner listener -> existing AcceptTiming.Wrap -> optional prefetch listener -> http.Server.Serve, preserving original timed connection object. Wrapping outside the prefetch queue would stamp dequeue as Accept and hide queue residence. Export a distinct measured prefetch wait if implemented.",
+    "required_semantics": "Bound FDs, preserve optional Conn interfaces, expose errors/no spin, unblock Accept, close undelivered sockets, prevent shutdown races. ReadHeaderTimeout starts at HTTP serving: preaccepted wait must not silently evade protection. Verify keepalive/HTTP1/HTTP2/cancel/shutdown/errors before full pair.",
+    "files_if_approved": ["M12 cmd/gateway/main.go", "M12 new cmd/gateway/accept-prefetch.go and focused tests", "M12 docs/interfaces/gateway.md", "M0 internal/config/config.go + config examples + docs/interfaces/config.md", "M11 docs/interfaces/api.md only if observation contract changes; M11 owner implements any logging change"],
+    "decision_now": "Do not implement, rebuild or preselect this candidate. Next main hypothesis depends on the completed v7 pair and new discriminating evidence."
+  }
+}

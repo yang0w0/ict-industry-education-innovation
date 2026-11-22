@@ -1,0 +1,173 @@
+{
+  "schema": "semantic_shutdown_quiesce_review_v1",
+  "created_unix_ns": 1793446040531018700,
+  "owner": "A",
+  "scope": "read-only design; production ownership not yet assigned; no tests/build/services",
+  "pdu4_actual": {
+    "formal_planned": 4800,
+    "formal_granted": 4800,
+    "not_dispatched": 0,
+    "client_performance_valid": true,
+    "outputs_finalized": {
+      "wall_utc": "2026-10-31T11:21:04.0101226Z",
+      "elapsed_ns": 200917791800
+    },
+    "gateway_stop_request": {
+      "sequence_id": 80,
+      "event": "PROCESS_STOP_REQUESTED",
+      "unix_ns": 1793445664599969700,
+      "monotonic_ns": 126809543939200,
+      "pid": 89276,
+      "label": "gateway-business"
+    },
+    "source_valid": false,
+    "overall_complete": false,
+    "native_first_failure": {
+      "phase": "downstream_write",
+      "type": "ConnectionAbortedError",
+      "detail": "[WinError 10053] 你的主机中的软件中止了一个已建立的连接。",
+      "discovered_monotonic_ns": 126809548128800
+    },
+    "all_original_instances_exited": true,
+    "B_reported_native_operation": {
+      "method": "PUT",
+      "path_suffix": "/points?wait=true",
+      "operation_id": "35df8fc85373401e9dc446aec7661c92",
+      "request_event": 8665,
+      "response_event": 8666,
+      "response": "complete200/resultcompleted",
+      "error_event": 8667,
+      "request_started_UTC": "2026-10-31T11:21:04.5978875Z",
+      "error_UTC": "2026-10-31T11:21:04.6041711Z",
+      "relation": "approx4.2msafterstop;activeprofilePut,notquery/index"
+    }
+  },
+  "current_lifecycle_facts": [
+    {
+      "evidence": "cmd/gateway/main.go155",
+      "fact": "signal.NotifyContext(context.Background()) is the root; ctx cancellation occurs at signal, before main enters HTTP shutdown sequence."
+    },
+    {
+      "evidence": "cmd/gateway/main.go433",
+      "fact": "Bare go orch.RunSemantic(ctx) uses same root. No done channel or workerjoin is retained."
+    },
+    {
+      "evidence": "cmd/gateway/main.go535-550",
+      "fact": "Signal branch logs stopping, CancelFlights, creates fresh10sHTTP shutdowncontext, waits srv.Shutdown then logsstopped/returns."
+    },
+    {
+      "evidence": "internal/cache/orchestrator.go1303-1316",
+      "fact": "CancelFlights affects live fanout producers only; not the semantic backgroundworker."
+    },
+    {
+      "evidence": "internal/cache/semantic.go872-908,profile/warmIndex childcontexts",
+      "fact": "RunSemantic calls blocking semantic.run, parent cancellation interrupts current profile/refresh RPC;run defer searchFlights.clear forcecancels registry. HTTP Shutdown does not join thisgoroutine."
+    }
+  ],
+  "finding": {
+    "status": "confirmed_shutdown_order_and_missing_worker_join",
+    "causal_boundary": "ObservedStop/error ordering and currentctxdataflow strongly support shutdown interruption as hypothesis. 10053alone is not proof ofexactcancelactor, and sourceinvalid remainsfailed despiteclient4800success/process0."
+  },
+  "agreed_M8_API": {
+    "name": "RequestSemanticQuiesce()",
+    "type": "Orchestrator public idempotent sticky nonblocking request",
+    "nil_or_disabled": "no-op",
+    "join_owner": "main wraps the existing single RunSemantic goroutine with done channel; M8 does not add a second WaitGroup orworker",
+    "semantics": [
+      "Stop admitting new maintenance units; do not drain queued backlog.",
+      "Startup/task/tick admission must share lock/check ofstickyquiesce toclose selectraces.",
+      "Profile wait must observequiesce and recheck afterrefreshTick/slot acquisition; do notstart a newunit afterward.",
+      "Unit already admitted beforequiesce may issue its remaining chainRPC under its original stepbudgets; do notpromise zeroRPC afterrequest.",
+      "ReturnfromRunSemantic closes main done only after currentunit exits. Leavependingcounts; queuedaccepted doesnotmeanpersisted.",
+      "Reset/caller/deadline/forcedcancellation stillwork;stickyquiesce isnotimplicitlyreopened byReset."
+    ]
+  },
+  "recommended_main_opt_in": {
+    "proposal": "-semantic-shutdown-grace=<duration>",
+    "default": "0=legacy/off;negative rejected",
+    "positive": "One shared totalbudget covers HTTPdrain,RequestSemanticQuiesce,RunSemanticjoin and cleanup coordination. Proposed registeredbatchvalue8s leaves margin below existingD.Stop10s; not yet approved/frozen.",
+    "startup": "Onlyopt-in gives semanticworker separate cancellablectx preservingparentvalues but detached fromsignal cancellation; create done wrapper atlaunch. Defaultoff keepsoldrootctx andshutdownorder.",
+    "normal_shutdown": [
+      "Start one absolute boundedshutdowncontext atsignal handling.",
+      "HTTP Shutdown first; do notpre-cancel activeproducers/semanticworker inthenormalquiescebranch.",
+      "AfterHTTPdrain requestsemanticquiesce,then wait originaldone withsame remainingbudget.",
+      "Afterconfirmedjoin cancel remainingindependentctx andclosecleanup;recordstageproof beforemainreturns."
+    ],
+    "failure_shutdown": "OnHTTPdrain/join timeout or startup/listenerror,forcecancel ownedsemanticctx andliveflights; boundedwait only, non-zero/error, preserveuncertainjoin/sourceinvalid. Neverreturn0becauseprocesscanexitwithlivegoroutines.",
+    "controller_constraint": "No independent10s perstage; wholebudget mustfit controllergrace inclsignal/outputmargin. Applyregisteredpolicy to eachGatewaywhose nativeRPCsarecaptured(helper/business), nothotswap midgroup."
+  },
+  "minimal_observation_fields": [
+    "shutdown_mode/total_deadline",
+    "http_drain_start/end/error",
+    "semantic_quiesce_requested_time",
+    "semantic_worker_done_time/joined",
+    "pending_profiles_without_persistclaim",
+    "forced_cancel bool/reason",
+    "remaining_budget at eachstage"
+  ],
+  "necessary_test_contracts": [
+    "off preserveslegacy ordering/timeout",
+    "on keepssemanticctx alive duringHTTPdrain; currentPut completes beforedone",
+    "quiescebeforeworkerstart issuesno startupmetadata",
+    "task/tick simultaneousready+quiesce cannotadmitnewunit; profilewaiting refreshTick/slotcases",
+    "currentunit mayfinish boundedchain;queuedbacklog untouched/pending",
+    "deadline forcesoriginalctx andreturnsfailure; nooptimisticjoin",
+    "startup/listenerror cleanupcancel+boundedjoin",
+    "nil/L3disabled/idempotentquiesce areboundedno-op"
+  ],
+  "source_and_measurement_invariants": [
+    "No SSEprojection/body/usage/IDs/scopes/TTL/score/margin orquerybudgetchanges.",
+    "No extraHTTPfixture/native source fabrication orposthocdenominator changes.",
+    "No transport reclassification/ignored10053; anyforce/unknownjoin/failedclosure remainsinvalid.",
+    "No fixedidle sleep; wait actualcompletion. Cleanupdelay stays outside requestTTFT/TPOT but allnative/observer/resource costs remainrecorded.",
+    "pdu4/source-invalid result staysfailed. Newimplementation requiresmain exactscope/newasset/tests/newbatch; noformal qualification fromdesign."
+  ],
+  "inputs": [
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\cmd\\gateway\\main.go",
+      "bytes": 62902,
+      "sha256": "5d486e856dad8972dda3ae4a744c6e8e55d0864a8d72d0a91b983c3ecba3454a"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\orchestrator.go",
+      "bytes": 54002,
+      "sha256": "09c88c805b2f589ce563054d8f10557b1957338108821239c066bd689e3ee5ee"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic.go",
+      "bytes": 159813,
+      "sha256": "e40bb1f1bd42aa26d4b9b049eecc9d8f872e77ee9154cc9011807cb9a5491ebd"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_profile_priority.go",
+      "bytes": 2440,
+      "sha256": "5d29585feba6be18437294db2aec0f6c56f9b820a6baab63083540ca35106f81"
+    },
+    {
+      "path": "workspace/ict-industry-education-innovation-develop\\internal\\cache\\semantic_search_flight.go",
+      "bytes": 7665,
+      "sha256": "6ca7cc7a6eca1692e4deaf9c0ea3763e72e97a2e8484f2b16bfa9d0668a6dfad"
+    },
+    {
+      "path": "workspace/pdu4\\run\\summary.json",
+      "bytes": 12562,
+      "sha256": "153fb4c328c569da12677332cf893e739b4cff9ce056f22c388069547d30193d"
+    },
+    {
+      "path": "workspace/pdu4\\run\\frozen-plan.json",
+      "bytes": 9369,
+      "sha256": "c2235d7836a6b3bce9685c1d6e13cf21ef324c151549d3a5c892b9458de77b19"
+    },
+    {
+      "path": "workspace/pdu4\\run\\events.jsonl",
+      "bytes": 29278,
+      "sha256": "ffd2f98f01c7db3a527484ce7816d23c1103d4ecc17518184e0915b2b0b6a7e3"
+    },
+    {
+      "path": "workspace/pdu4\\run\\formal\\requests_control.json",
+      "bytes": 1484,
+      "sha256": "90af9f10232a89b5baf61e88909801ea31eae5d4f06e5866d6924f408997548f"
+    }
+  ],
+  "A_source_changes_tests_Go_services_HTTP": false
+}

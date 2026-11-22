@@ -1,0 +1,128 @@
+{
+  "schema": "s2_independent_core_review_v1",
+  "at_utc": "2026-11-05T04:15:28.584725+00:00",
+  "status": "PASS_OFFLINE_SCOPE_ONLY",
+  "review_scope": "Independent source inspection and narrow offline core tests; no gateway/Mock/AIPerf activation",
+  "source_sha256": {
+    "local-input/s2_policy.go": "f8f5a841c0b928486df8d7ff3affe4fd98953136c4d323639185c55631ed0e72",
+    "local-input/s2_policy_test.go": "17d1cbfd1ddf557db18e0a51409bedf3d94eb0274663636f2ab8e5cc394a5b7e",
+    "local-input/s2_replay_test.go": "c97c312924c605eb6b8e5771b29b8dfa4a4b5a40eb6425f1bd880db5571287f6",
+    "local-input/routing.md": "8b4b8f3a0da8f955cd69a3dc1dff262a770bde9b92156144cd685ed7e5a9726d",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-s2-20261105\\preregistration.json": "0421617e31a0fbb4b5191ee635e3cb5c840948ad20d12cf96d861b424bc393c7",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-s2-20261105\\prepare-replay.py": "4776c54aff4100781824a4fa36d3e11a0a208dbb96c2d2f120aecc1a8c160553",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-s2-20261105\\replay-input.json.gz": "2c46f455fe2209880c0bf0f3a47e237be87fc9edb48b8787a7817443f7957086",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-s2-20261105\\replay-preparation.json": "e24abac024e718c676de23f854381bca303bc35ff18fec821481cfebded34390",
+    "workspace/routecache-opt-20261103-01a19fb2\\scheduler-s2-20261105\\closeout.py": "9dfd26c2f1be5795723d936a5497ec0a6bf8eb69f73a94dbf8f9420d58f45f2f"
+  },
+  "validation": {
+    "command": "go test ./internal/routing -run ^TestS2 -count=1",
+    "exit_code": 0,
+    "output": "Go test: 14 passed in 1 packages",
+    "historical_replay": "Independently inspected final inputs/events, complete original source SHA and all4155 saved comparisons; recomputed score arithmetic, populations, unknown and difference counts, actual-selected holdout MAE. No performance requests issued.",
+    "race": "Original retained race-core.log: exit status0xc0000139/FAIL, not successfully executed, not PASS",
+    "owning_full_build": "routing-final/build-final/structure-final retained; root reports exit0; this reviewer did not duplicate those full checks"
+  },
+  "findings": [
+    {
+      "id": "future_sample_visibility",
+      "status": "PASS_FOR_CURRENT_STREAMED_REPLAY",
+      "evidence": "eligibleHistory excludes ObservedAt after snapshot and beyondTTL; replay observes only completion log times before cutoff, ordered decisions before equal-time observations. Postcutoff observations never retrain; prior map supplies predictions made before observed historical selected-node completion.",
+      "limit": "Current replay ordering is historical per-gateway epoch, not proof of monotonic global atomic snapshot. Core preloading of future samples can evict older history due bounded retention, so streamed chronology remains required."
+    },
+    {
+      "id": "heterogeneous_R_pooling",
+      "status": "PASS_FOR_CURRENT_SCOPE",
+      "evidence": "risk fits each node separately from stable exact exposure samples; cluster fallback combines per-node marginal values with median, never pools raw D/load from fast/slow nodes.",
+      "limit": "Cluster marginal is transferable prior, not measured marginal effect for sparse target node; whole-request TPOT with <=20% other exposure remains an approximation, not causal identification."
+    },
+    {
+      "id": "unknown_is_not_zero",
+      "status": "PASS",
+      "evidence": "Unobserved risk has Valid=false, numeric prior0.25, Fallback=true, U=1; idle without existing work alone gets known zero. Pending/prefill without active decode returns unknown. Cold T/D carry unknown prior and invalid bit."
+    },
+    {
+      "id": "R_exact_bucket_input_validation",
+      "status": "RESOLVED_FOR_FROZEN_CONFIGURATION",
+      "evidence": "Frozen MaxPreciseDecodeLoad31 plus integer check rejects fractional or32+ load if supplied as precise; overflow=true is explicitly excluded from risk fitting. Added precise-bucket test passes.",
+      "impact": "Frozen current configuration and replay avoid overflow as exact neighborhood. Different future interface/bucket conventions require new registration and validation."
+    },
+    {
+      "id": "reservation_and_snapshot_atomicity",
+      "status": "NOT_IMPLEMENTED_ONLINE",
+      "evidence": "S2Ledger Reserve/Commit/Cancel/Finish are independent mutex-protected lifecycle APIs. Decide consumes caller snapshot and does not consume/update ledger atomically. scheduler.go and api/server.go have no S2 call sites.",
+      "limit": "Tests cover isolated idempotence/capacity accounting/1024 lifecycles; they do not prove real gateway Pick+reserve atomicity, WorkTicket lifecycle, retry/cancel integration or HIT zero origin."
+    },
+    {
+      "id": "scoring_and_same_state_recipe_comparison",
+      "status": "PASS_FOR_CORE",
+      "evidence": "45/30/20/5 and50/25/20/5 share predictor outputs and sequence; Decide advances same state; scales unbounded, crossed1ms D at22.222ms/16.667ms T tested. Candidate filtering precedes shared fallback."
+    },
+    {
+      "id": "uncertainty_and_causal_scope",
+      "status": "LIMITED_OFFLINE_ESTIMATOR",
+      "evidence": "T/D incorporate temporal prediction residuals; R has no residual error model. Isotonic smoothing is nonnegative within-node observational fit.",
+      "limit": "Unknown R or near-total fallback cannot support performance claim; one new request vs all pending work externality and actual no-wait behavior remain unverified online."
+    }
+  ],
+  "stop_decision": {
+    "gateway_integration_completed": false,
+    "native_load_admitted": false,
+    "retained_baseline": "B24",
+    "required": "If R signal/offline gates fail, no gateway installation or native pressure. Keep isolated candidate/evidence and do not claim TTFT/TPOT improvement, integrated routing implementation, or performance rejection from unrun arms.",
+    "reason": "User explicitly prohibited native pressure with unavailable/duplicated R or near-total fallback. No proven atomic gateway adapter exists.",
+    "performance_pass": false,
+    "performance_fail": false
+  },
+  "finalization_requirement": "Final core/offline metadata and control SHA verified against source-candidate.json. Any later source mutation invalidates this review until re-audited. Review intentionally does not certify online integration, atomic Pick+reserve, HIT0-origin, new C64 metrics, or original competition target attainment.",
+  "final_source_seal_sha256": "f3adfc1f180681536dadd4ce8d6fee601c695d037a9ac3194a63a2a47b4e6f2a",
+  "final_artifact_sha256": {
+    "offline-replay.json": "84603afb7b229213db0b07fc773b3ceea954595049bbc926e12982503d515b77",
+    "recipe-decisions.jsonl.gz": "fb1c635169a069409cd07f3bada4b00eecef6d34390eff0347ad009a81092fdf",
+    "replay-preparation.json": "e24abac024e718c676de23f854381bca303bc35ff18fec821481cfebded34390",
+    "race-core.log": "c67fe4e133487f31a9e84574f2177594ac2ca0dde9cd0550b4142b95414017a4",
+    "routing-final.log": "47670d93fa0ff443c23d3b28cca4d11fe17c2dbbddcb89d07e1c0d4274d7dc19",
+    "build-final.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "structure-final.log": "cfa629767b533908430513e5b476821aa096ffb8c05b65ff0453185c8ef09c6f",
+    "s2-routing.test.exe": "820ccd268da8cd3abfcfaea0678057d13da25a947314c42d1144ad64a29e61c5"
+  },
+  "source_hash_seal_matches": true,
+  "final_replay_independent_recount": {
+    "decisions": 4155,
+    "different": 64,
+    "fully_evaluable": 0,
+    "different_fully_evaluable": 0,
+    "candidate_predictions": 8310,
+    "R_unknown": 7286,
+    "busy": 7286,
+    "busy_R_unknown": 7286,
+    "unknown_R_zero": 0,
+    "invalid_score_arithmetic": 0
+  },
+  "final_selected_historical_holdout_error_recount": {
+    "count": 4155,
+    "T_MAE_ms": 69.55345310147024,
+    "D_MAE_ms_per_Mock_unit": 2.918980516265013
+  },
+  "training_and_evaluation": {
+    "total_decisions": 6387,
+    "calibration_observations": 1976,
+    "evaluation_decisions": 4155,
+    "stable_decode_samples_before_any_overflow_exclusion": 119,
+    "stable_decode_samples_after_any_overflow_exclusion": 118,
+    "calibration_stable_decode_samples": 40,
+    "full_population": 6387,
+    "postcutoff_outcomes_train": false,
+    "unselected_counterfactual": "UNKNOWN"
+  },
+  "offline_admission": {
+    "fully_evaluable_fraction": 0.0,
+    "required_minimum": 0.8,
+    "busy_R_unknown_fraction": 1.0,
+    "stop_threshold": 0.95,
+    "choice_differences": 64,
+    "choice_differences_all_candidates_evaluable": 0,
+    "first_failed_gate": "insufficient_fully_evaluable_decisions / unavailable_R",
+    "admitted": false,
+    "decision": "Retain B24; stop current S2 before gateway integration/native load; reject current operational candidate admission, not measured performance."
+  }
+}

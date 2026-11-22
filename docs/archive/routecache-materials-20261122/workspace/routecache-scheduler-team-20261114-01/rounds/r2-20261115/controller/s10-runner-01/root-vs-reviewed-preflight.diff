@@ -1,0 +1,29 @@
+--- Dpreflight
++++ Rootfinal
+@@ -13,7 +13,7 @@
+ from pathlib import Path
+
+ HERE = Path(__file__).resolve().parent
+-REUSE = HERE.parent
++REUSE = HERE.parents[1] / 'members/D-audit'
+ sys.path.insert(0, str(REUSE))
+
+ from mechanism_controller_v2 import Runner as FixtureRunner
+@@ -70,7 +70,7 @@
+
+
+ def load_plan(require_binary=False):
+-    path = HERE / "s10-plan-pending-v1.json"
++    path = HERE / "s10-plan-v1.json"
+     plan = read(path)
+     if plan["sequence"] != list(ORDER) or plan["max_wall_seconds"] != 1200 or plan["max_arms"] != 2:
+         raise ValueError("Frozen finite plan differs")
+@@ -87,7 +87,7 @@
+     for name, path in (("script", Path(__file__).resolve()), ("audit", REUSE / "s04_audit_v2.py"),
+                        ("reused_controller", REUSE / "mechanism_controller_v2.py"), ("windows_helper", REUSE / "mechanism_windows_v2.py")):
+         bindings[name] = {"path": str(path), "sha256": sha(path)}
+-    if read(HERE / "s10-bindings-pending-v1.json") != bindings or Path(sys.executable).resolve() != Path(plan["files"]["python"]["path"]):
++    if read(HERE / "s10-bindings-v1.json") != bindings or Path(sys.executable).resolve() != Path(plan["files"]["python"]["path"]):
+         raise ValueError("Reviewed scripts/runtime bindings differ")
+     base = read(plan["files"]["rr_config"]["path"])
+     if "ttft_quantile_targets" in base["routing"].get("service_curve", {}):

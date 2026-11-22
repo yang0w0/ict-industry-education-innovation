@@ -1,0 +1,30 @@
+{
+  "schema": "c_candidate2_stale_reservation_review_v1",
+  "created_unix_ns": 1793539130949036100,
+  "created_utc": "2026-11-01T13:18:50.949036+00:00",
+  "created_local_asia_shanghai": "2026-11-01T21:18:50.949036+08:00",
+  "reservation_path": "workspace/extreme-load-20261101-084255-7e42/candidate2-pagination-v1/main/controller-reservation-v1-c2-l1-cov-05-r1-d.json",
+  "reservation": {
+    "created_unix_ns": 1793539076701473200,
+    "name": "c2-l1-cov-05-r1-d",
+    "schema": "finite_controller_reservation_v1"
+  },
+  "facts": {
+    "batch_dir_exists": false,
+    "load_time_ledger_exists": false,
+    "execution_ledger_size": 0,
+    "dispatch_lock_exists": false,
+    "services_started": 0,
+    "business_HTTP": 0,
+    "charge_seconds": 0,
+    "failure": "FileNotFoundError on missing main/execution-ledger.jsonl before make_plan and before any load",
+    "activation_event": "none",
+    "old_candidate1_untouched": true
+  },
+  "decision": "remove only this stale pre-activation reservation so the same new candidate/window identity can make its first real attempt; retain this review and the reservation bytes in the recovery record",
+  "non_claims": [
+    "does not reuse an old consumed window",
+    "does not change any budget charge",
+    "does not delete a failed run"
+  ]
+}

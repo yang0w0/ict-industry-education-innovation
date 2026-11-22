@@ -1,0 +1,1 @@
+源码推断：profile Put 可与公开 Orchestrator.Reset 并发；Reset 删除后旧 Put 可完成。fixture 用内存 fake store 在真实 profile Put 前 barrier 阻塞，调用真实 Orchestrator.Reset 后放行，观察 store/index 与向量代际；RoundTripper 仅内存返回，不监听或拨号。直接调用 profile 模拟已在途 worker，不验证 worker 排程；fake store 与 Qdrant 不等价，不能宣称真实服务已复现。测试未运行，须 C 审阅后由主 agent 串行执行；不含修复。

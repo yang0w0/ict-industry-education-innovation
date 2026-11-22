@@ -1,0 +1,197 @@
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -1359,9 +1359,17 @@
+ 		}
+ 		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason, Reason: reason}
+ 	}
+-	// Only skip scoring if no candidate can pass a necessary hit condition.
++	fullCandidates := candidates
++	if len(candidates) > s.opts.RerankCandidates {
++		candidates = shortlistForRerank(candidates, s.opts.RerankCandidates)
++	}
++	// Only skip scoring if no shortlisted candidate can pass every necessary
++	// local hit condition. Candidates outside this batch cannot win the lookup.
+ 	// Never remove individual competitors: they still determine the margin.
+ 	if reason := semanticCertainRejection(q, candidates, s.opts.Score.Threshold, targets.mismatch); reason != 0 {
++		if ranking != nil {
++			ranking.Mode = semanticRejectionVetoMode(q, fullCandidates, s.opts.Score.Threshold, targets.mismatch)
++		}
+ 		s.breaker.succeed()
+ 		s.rejections.add(reason)
+ 		if shadow {
+@@ -1376,9 +1384,6 @@
+ 			trace.Add("final", map[string]any{"outcome": "MISS", "reason": name, "scores_measured": false})
+ 		}
+ 		return SemanticLookupResult{Shadow: shadow, Stage1: plan.Reason, Reason: name}
+-	}
+-	if len(candidates) > s.opts.RerankCandidates {
+-		candidates = shortlistForRerank(candidates, s.opts.RerankCandidates)
+ 	}
+ 	rerankStarted := time.Now()
+ 	if trace != nil {
+@@ -2075,25 +2080,43 @@
+ 	if len(candidates) == 0 {
+ 		return 0
+ 	}
+-	allLow, allMismatch := true, true
++	allLow, possible := true, false
+ 	mismatch := func(entry semanticEntry) bool { return semanticTargetMismatch(q, entry) }
+ 	if len(target) > 0 {
+ 		mismatch = target[0]
+ 	}
+ 	for _, candidate := range candidates {
+ 		allLow = allLow && candidate.semantic < threshold
+-		allMismatch = allMismatch && mismatch(candidate.entry)
+-		if !allLow && !allMismatch {
++		possible = possible || !(candidate.semantic < threshold) && !mismatch(candidate.entry)
++		if possible {
+ 			return 0
+ 		}
+ 	}
+ 	if allLow {
+ 		return semanticReasonLowScore
+ 	}
+-	if allMismatch {
++	if !possible {
+ 		return semanticReasonTargetMismatch
+ 	}
+ 	return 0
++}
++
++// Only observed early returns inspect the pre-shortlist pool. These tags
++// distinguish newly skipped foreground scoring from the former uniform veto;
++// optional speculation may already have started and is still canceled normally.
++func semanticRejectionVetoMode(q semanticEntry, candidates []semanticCandidate, threshold float64, mismatch func(semanticEntry) bool) string {
++	allLow, allMismatch := true, true
++	for _, candidate := range candidates {
++		allLow = allLow && candidate.semantic < threshold
++		allMismatch = allMismatch && mismatch(candidate.entry)
++	}
++	if allLow || allMismatch {
++		return ""
++	}
++	if semanticCertainRejection(q, candidates, threshold, mismatch) != 0 {
++		return "mixed_veto"
++	}
++	return "shortlist_veto"
+ }
+
+ // dominantRejectReason picks the slot-gate cause that removed the most
+--- a/internal/cache/semantic_cache_vectors.go
++++ b/internal/cache/semantic_cache_vectors.go
+@@ -139,12 +139,12 @@
+ 		items = items[:limit]
+ 	}
+ 	candidates, _ := hybridCandidates(query, vector, items, opts)
++	candidates = shortlistForRerank(candidates, opts.RerankCandidates)
+ 	// Do not occupy a model slot for a prediction that cannot pass the real
+ 	// lookup's existing veto. Actual remote retrieval is still required.
+ 	if semanticCertainRejection(query, candidates, opts.Score.Threshold) != 0 {
+ 		return nil
+ 	}
+-	candidates = shortlistForRerank(candidates, opts.RerankCandidates)
+ 	if ctx.Err() != nil || len(candidates) == 0 {
+ 		return nil
+ 	}
+--- a/internal/cache/semantic_runtime_regression_test.go
++++ b/internal/cache/semantic_runtime_regression_test.go
+@@ -4,6 +4,7 @@
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"fmt"
+ 	"io"
+ 	"net/http"
+ 	"net/http/httptest"
+@@ -88,9 +89,71 @@
+ 	q := semanticEntry{Question: "半开阶段不会把流量全放过吧？"}
+ 	good := semanticCandidate{entry: q, semantic: .9}
+ 	bad := semanticCandidate{entry: semanticEntry{Question: "流式响应不会被完整缓存下来，对吗？"}, semantic: 1}
+-	for _, candidates := range [][]semanticCandidate{nil, {good}, {good, bad}, {{entry: q, semantic: .89}, bad}} {
++	for _, candidates := range [][]semanticCandidate{nil, {good}, {good, bad}, {{entry: q, semantic: .89}, bad, good}} {
+ 		if reason := semanticCertainRejection(q, candidates, .9); reason != 0 {
+ 			t.Fatalf("incomplete proof rejected candidates: %d", reason)
++		}
++	}
++}
++
++func TestSemanticRuntimeMixedCertainRejectionSkipsModel(t *testing.T) {
++	for _, mode := range []string{"enforce", "shadow"} {
++		for _, shortlist := range []bool{false, true} {
++			for _, observed := range []bool{false, true} {
++				t.Run(fmt.Sprintf("%s/shortlist=%t/observed=%t", mode, shortlist, observed), func(t *testing.T) {
++					service := newStage1CountingService(t)
++					defer service.Close()
++					store := newStage1FakeStore()
++					o := newStage1TestCache(t, service, store, func(opts *SemanticOptions) {
++						disabled := false
++						opts.Stage1.Enabled = &disabled
++						opts.Mode = mode
++						opts.Tuning.MaxConcurrentQueries = 1
++						if shortlist {
++							opts.RerankCandidates = 1
++						}
++					})
++					const question = "半开阶段不会把流量全放过吧？"
++					stage1Seed(t, o, "流式响应不会被完整缓存下来，对吗？", "wrong target")
++					compatible := stage1Seed(t, o, question, "compatible answer")
++					if shortlist {
++						compatible.Vector = []float64{.95, .3122498999, 0}
++					} else {
++						compatible.Vector = []float64{.85, .5267826876, 0}
++					}
++					store.put(compatible)
++					input := stage1TestInput("tenant-a", question)
++					if observed {
++						input.Observer = &SemanticObserver{}
++					}
++					result := o.semantic.lookup(context.Background(), input)
++					if result.Hit || result.Failed || result.Reason != "target_mismatch" || result.Score != 0 || result.Margin != 0 {
++						t.Fatalf("certain mixed miss was not returned honestly: %+v", result)
++					}
++					if observed {
++						wantMode := "mixed_veto"
++						if shortlist {
++							wantMode = "shortlist_veto"
++						}
++						if result.Observation == nil || result.Observation.Rerank.Mode != wantMode {
++							t.Fatalf("missing early-veto provenance: %+v", result.Observation)
++						}
++						rank := result.Observation.Rerank
++						if rank.Caller.Observed || rank.Work.Observed || rank.GateWait.Observed || rank.SharedWait.Observed || rank.RPCObserved {
++							t.Fatalf("unexecuted rerank acquired invented facts: %+v", rank)
++						}
++					} else if result.Observation != nil {
++						t.Fatal("disabled observer unexpectedly returned a snapshot")
++					}
++					if embed, rerank := service.calls(); embed != 1 || rerank != 0 {
++						t.Fatalf("unnecessary model work: embedding=%d rerank=%d", embed, rerank)
++					}
++					search, _, _ := store.counts()
++					if search != 1 || o.semantic.wouldHits.Load() != 0 || len(o.semantic.sem) != 0 {
++						t.Fatal("miss skipped actual retrieval, promoted shadow hit, or leaked capacity")
++					}
++				})
++			}
+ 		}
+ 	}
+ }
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -34,6 +34,8 @@
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++2026-11-04：确定MISS预筛以既有semantic top-k重排批次为范围；只有每个批次候选都至少违反本地语义绝对门或主张目标门时，才省略重排。全低分仍报告`low_score`；存在高分候选但全部高分候选目标不兼容时报告`target_mismatch`，`Score/Margin`为0，不冒充已测重排终态。任何潜在可命中候选存在时，完整批次（含低分或目标不兼容竞争者）仍参加原重排、融合和margin。向量预测采用同一必要条件仅跳过可选投机，真实检索、全部命中门、阈值和容量不变。Observer开启时，仅复用`rerank.mode`增加`mixed_veto`（原完整候选集已分别违反不同必要门）及`shortlist_veto`（完整集有潜在可行项，但原top-k批次无可行项）；原全低分/全目标不符预筛的mode保持空串。这两值证明真实检索后的本地早退和最终前台重排helper未调用，不证明此前未启动可选投机/RPC；投机仍按原生命周期取消，真实工作及清理未知时保持null，Caller/Work/GateWait/SharedWait/RPC不补0。Observer关闭不做分支归因、不返回快照。
+
+ 2026-11-03（v14 occupancy 增量）：旧标量字段保持，固定快照现504B（≤512B），JSON设计上界经批准由1024B改为1536B，仅用于容纳新增事实，不扩任何资源门/窗口/8MiB读取上限。边界实测：时长最大宽度且新增项null为1064B，新增项全最大宽度为1215B，冻结4/32/1024/1s范围为1045B；旧1024B失败日志保留。不截断或省略缺测字段过门。
+
+@@ -895,6 +897,8 @@
+ `stack_close.gateway_log_gzip` 记录 original/encoded 两组 bytes/SHA、独立 decoded bytes/SHA/CRC、原 writer 与父 actor 身份、写句柄关闭/文件稳定/明文删除证明、aggregate cap 与 CPU/wall。成功 `gateway_access_logs` 指向 `.log.gz`；source audit 必须按完整解码的原字节读取并核 SHA，不能过滤未知行、诊断、向量或失败。它不是性能优化或放宽来源规则。
+
+ ## 变更记录
++
++2026-11-04：修复确定MISS预筛漏掉“各候选分别违反不同必要条件”的混合集合，并在既有shortlist之后判定，避免已被原重排预算裁掉的可行候选阻止安全早退。补充enforce/shadow真实HTTP夹具验证混合必拒及shortlist必拒均为1次真实检索、0次重排，保留全竞争集合及原单原因回归。覆盖范围不等于已有19条low_margin尾部；未取得新C64端到端收益前不宣称性能改善。
+
+ 2026-11-03：v14只扩占用观测：新增workflow及两时点pool标量，和observer_workers_only分类slot计数/真实hold累计；明确继承请求marker给profile/spec而非sticky开关，Reset隔离旧计数代。快照504B，JSON设计cap1536B（保留旧1024 red）；不扩fulltrace、模型池/向量池或其它资源门，不改AcquireTimeout或任何策略，2/8配置比较由调用方另行冻结。

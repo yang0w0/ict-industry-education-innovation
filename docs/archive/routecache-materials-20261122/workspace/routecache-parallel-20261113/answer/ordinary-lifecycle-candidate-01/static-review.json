@@ -1,0 +1,59 @@
+{
+  "status": "SOURCE_INSPECTION_AND_ARTIFACT_HASH_ONLY_NOT_COMPILED_NOT_RUN",
+  "implementation_checks": [
+    {
+      "item": "M3 completion",
+      "source_reason": "cleanupDone closed at outermost drain defer after body/optional notifier/timer callback join/lifecycle, not Close API return; exceptional Abort first cancels actual retained upstream lifecycle/context"
+    },
+    {
+      "item": "M3 idempotent body Close",
+      "source_reason": "Response-level bodyCloseOnce shared by Abort, drain, timer; Stop(false) joins timerDone"
+    },
+    {
+      "item": "M3 constructor/literal compatibility",
+      "source_reason": "lazy cleanupInit used by close/done getters; nil Response returns completed channel, nil Stream completes without async task;28 lexical literals inventory"
+    },
+    {
+      "item": "single reader",
+      "source_reason": "ordinary handler receives owned line/separator/ready snapshots; M3 gets same reader only after forwarding loop stops"
+    },
+    {
+      "item": "lifecycle order",
+      "source_reason": "ordinary.close waits cleanup, pump.done, watcherDone before actual pool return; every releaseSchedulerSlot calls close first; panic defer closes before outer accounts"
+    },
+    {
+      "item": "no self join",
+      "source_reason": "pump waits only M3 cleanup, M3 never waits pump; handler alone waits pump/watcher and returns reader/accounts"
+    },
+    {
+      "item": "strict ORD02 controlled schedule",
+      "source_reason": "real pump BeforeRead gate can await actual writerEntered; underlying Raw Read must independently confirm entered/block; no production nil-hook order claim"
+    },
+    {
+      "item": "original delivery and cache policy",
+      "source_reason": "only lifecycle/read ownership changed; existing nonlive writer error/cancel/EOF/terminal/cache branches retained; no new Do/live/M4 training/default config changes"
+    }
+  ],
+  "known_limits": [
+    "Go syntax/type/format/build unverified by execution",
+    "fixture/runner/config/payload/spies/teardown not yet supplied or admitted",
+    "ordinary malformed writer n<len err=nil still follows891 err-only handling; must not claim shortwrite coverage",
+    "raw body must support Close unblocking Read; asynchronous body must provide genuine nonnil StreamCleanupDone independent of M3/pump/account completion",
+    "fixture Event callback must not block; two explicit gates must always teardown",
+    "metadata queues/epoch/token/new observer/feedback not implemented",
+    "giant ReadBytes allocation, global RSS/N_owner, arbitrary Write/Join/cleanup/remote stop SLA UNKNOWN",
+    "six legacy M3 tests retained but NOT_RUN; selected test source compiles other test files, exactregex limits executions only",
+    "CleanupDone scope is M3 owner/body+available notifier/timer/lifecycle, not all netHTTP internal transport tasks; actual HTTP reuse/abort regression NOT_RUN"
+  ],
+  "runtime_execution": {
+    "Go": 0,
+    "tests": 0,
+    "build": 0,
+    "format": 0,
+    "fixture": 0,
+    "services": 0,
+    "HTTP": 0,
+    "native": 0,
+    "load": 0
+  }
+}

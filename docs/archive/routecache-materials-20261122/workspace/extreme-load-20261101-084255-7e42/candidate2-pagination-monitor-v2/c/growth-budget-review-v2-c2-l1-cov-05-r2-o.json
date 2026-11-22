@@ -1,0 +1,67 @@
+{
+ "schema": "finite_window_growth_review_v2",
+ "created_unix_ns": 1793543570198676400,
+ "reviewer": "C independent resource review role (separate script; not the model writer)",
+ "approved": true,
+ "model_sha256": "9f0978f286025961b5d503f38e1ea303f12504cc2fb59c196035090477a47ab1",
+ "window_sha256": "f9b63a3da616d1b296e1dee9a40f3f0f6d30296e978c054b3d83cc5de4965b24",
+ "protocol_sha256": "4c651877b703bf5cf5b51af8cbdab0a37bedc27e3fd820c30845239f19debade",
+ "scope": {
+  "window_name": "c2-l1-cov-05-r2-o",
+  "window_sha256": "f9b63a3da616d1b296e1dee9a40f3f0f6d30296e978c054b3d83cc5de4965b24",
+  "arm": "O",
+  "seconds": 60,
+  "profile": "steady",
+  "cache_state": "warm",
+  "input_length": "short",
+  "hit_condition": "all-miss"
+ },
+ "measured": {
+  "capture_gzip_file_bytes": 105351272,
+  "capture_gzip_sha256": "14387d0ffc52d52ffac3988626bd32eda604dcb2cdd07e220f0e04e4931834c2",
+  "capture_allocated_bytes": 105353216,
+  "capture_raw_canonical_bytes": 152682782,
+  "capture_events": 4572,
+  "source_ledger_allocated_bytes": 7401472,
+  "final_inventory_logical_bytes": 224957979,
+  "final_inventory_allocated_bytes": 225139848
+ },
+ "raw_allocation_separation": {
+  "raw_is_not_disk_allocation": true,
+  "capture_component_is_worst_case_incompressible_gzip": true,
+  "raw_bound_formula": "max(raw*1.10 + 1 MiB, raw + max vector page + max metadata page + 1 MiB) + 4096",
+  "raw_bound_bytes": 168999636,
+  "component_bytes": 169003732,
+  "old_round_up_105_to_110_rejected": true
+ },
+ "prediction": {
+  "allocated_components_bytes": 331252468,
+  "formula_bytes": 174414816,
+  "with_audit_and_finish_bytes": 515801844,
+  "decoded_prediction_bytes": 169003732,
+  "early_gate_bytes": 805306368,
+  "hard_limit_bytes": 1073741824,
+  "margin_to_early_bytes": 289504524,
+  "margin_fraction": 0.359496
+ },
+ "coverage": {
+  "scan_and_rescan": "read-only; the 10 s wall + one in-flight scan adds no disk allocation; C M16 review approved",
+  "capture": "gzip file + allocation cluster + raw worst-case incompressible bound",
+  "log_compression_overlap": "16 MB covers plaintext plus compressed destination; cap-05 reference 5.94 KB/request",
+  "audit": "112 MiB audit reserve is added outside the components",
+  "finish": "64 MiB finish reserve unchanged",
+  "observer": "20 MiB cap unchanged"
+ },
+ "hard_gates_unchanged": {
+  "early": 805306368,
+  "hard": 1073741824,
+  "page": 8388608,
+  "audit_reserve": 117440512,
+  "finish_reserve": 67108864
+ },
+ "non_claims": [
+  "does not make the r1 O window valid",
+  "does not raise any gate",
+  "does not authorize a new D window or a queue factor"
+ ]
+}

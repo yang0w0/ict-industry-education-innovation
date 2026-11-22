@@ -1,0 +1,1938 @@
+--- before/CHANGELOG.md
++++ after/CHANGELOG.md
+@@ -12,6 +12,11 @@
+ - 小型同步后端覆盖正常、运行中停止、截止取消、重复停止、失败与中止并存、模拟预算端到端；不启动 L3/Qdrant。50/50 回放继续禁用，512 MiB 存储预算仍为独立待决条件；历史 468 条失败与证据不改。
+
+ ## [Unreleased]
++
++### L3 task contracts and large-bank prefetch — 2026-11-12
++
++- 完整闭合任务采用组件式正文证明与独立输出契约，绑定数值角色、单位、字面标签、回显和全部条件分支；区分必要条件与充要条件，未知格式或附加条件继续拒绝。原问题、Profile ID、嵌入及消息规范化字节不变。
++- 增加默认 false 的 `cache.l3.disable_vector_snapshot_warm`，仅跳过可选整库预测向量预热，保留元数据刷新、前台检索与质量门；新增脱敏预热状态及独立计数，不计入前台依赖失败。性能收益由单独实验确认。
+
+ ### L3 retrieval optimization — 2026-11-11
+
+--- before/cmd/gateway/main.go
++++ after/cmd/gateway/main.go
+@@ -422,6 +422,7 @@
+ 				SuppressAmbiguousWriteback:   l3.SuppressAmbiguousWriteback,
+ 				GracefulProfileSearchRefresh: l3.GracefulProfileSearchRefresh,
+ 				GracefulIndexSearchRefresh:   l3.GracefulIndexSearchRefresh,
++				DisableVectorSnapshotWarm:    l3.DisableVectorSnapshotWarm,
+ 			}
+ 		}
+
+--- before/config/config.example.yaml
++++ after/config/config.example.yaml
+@@ -116,6 +116,8 @@
+     sparse_candidates: 20
+     fused_candidates: 10
+     rerank_candidates: 5
++    # 仅跳过可选整库向量预测预热，不关闭元数据刷新或原生检索；默认 false。
++    disable_vector_snapshot_warm: false
+     query_budget_ms: 45
+     # 每个 embedding/rerank/vector HTTP 响应上限；0 使用 64MiB，超限拒绝部分结果。
+     max_response_bytes: 67108864
+--- before/docs/interfaces/cache.md
++++ after/docs/interfaces/cache.md
+@@ -44,6 +44,14 @@
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++2026-11-12 v5 完整任务与输出契约：在已证明原 Evidence/Session 均为空的前提下，正文按有界的角色、关系和请求子句分别解析，必须覆盖完整剩余文本；输出格式独立解析并绑定同侧正文事实。只有两侧各自完整证明后，才能以同一 typed task-view 规范词面数值、单位、否定、量词、误生的 `question_fact=?` 和最终目标。`task_relation` 同时保留全部角色事实与完整 renderer（字面文本、结果占位、单位、回显值和所有分支），不以答案相同、ID、标签或其他候选补全输入。必要条件、充分条件与充要条件严格区分，格式分支不能补正文缺失的充分性。未知条件、多个任务、额外解释/推导、未知格式、冲突的回显/阈值和未支持的换算保守拒绝，具体配置事实不删除。
++
++v5 范围仍为有限语法：长度换算、矩形面积/周长/对角线平方、红蓝体积比例、库存目标补齐、线性超额资费、闭区间/完整允许集合判断、明确充要账户与额度规则、相对日 24 小时制时间。矩形 renderer 仅支持与两条输入边相同单位的对应维度；资费 renderer 仅支持 kg/CNY；时间 renderer 为整数分钟和明确起点第 0 天。不存在显式输出契约时保留原语法路径。旧 payload 从原 Question 独立重派生，原 Question/ID/向量、七围栏、key-overlap、评分、候选数、阈值与 margin 不变，不需重导向量。该语法覆盖不构成一般自然语言理解或数学安全保证；已暴露 v4 数据仅作诊断/回归，新的独立问法必须在本次源码冻结后另行生成。
++
++`SemanticOptions.DisableVectorSnapshotWarm bool` 对应 `cache.l3.disable_vector_snapshot_warm`，默认 false。显式 true 仅跳过可选的整库向量快照预热；不抑制 metadata/stage1 刷新、真实检索、profile 本地更新或任何质量门。`SemanticStats` 新增固定 JSON 字段 `vectorwarm_enabled`、`vectorwarm_ready`、`vectorwarm_entries`、`vectorwarm_attempts`、`vectorwarm_success`、`vectorwarm_errors`、`vectorwarm_result`。ready 仅表示本 Reset 代完整快照发布（空库可 true），local add 不置 ready；entries 为当前驻留数，不证明完整或有效条数。失败保留原快照和 ready；optional warm 失败不进入前台 failures/timeouts/breaker。Reset 清状态/计数并隔离旧代完成。
++
++`vectorwarm_result` 固定值为 `not_started/disabled/loading/ready/timeout/canceled/too_large/incomplete/invalid/error/superseded`；L3 未构造时 Stats 为零值且 result 为空。禁用不计 attempt；无 loader/容量不能启动时可保持 not_started，旧代/作废任务不承诺 attempts 等于 success+errors。等待 stage1 ready 不能证明 full vector warm 完成；若启用，首个 warm 已终结可由 attempts>0 且 result 非 loading 判断，但不代表成功。改变开关不使不存在的预测快照成为完整快照，不宣称质量或延迟收益已验证。
+
+ 2026-11-12 v4：低层原始槽位解析与 `NormalizeMessages` 不变。在各侧原始完整问题独立证明单一封闭任务、且明确证明原画像无 Evidence/Session 后，高层 task-view 才可规范角色数值、任务内量词作用域及误生的 `question_fact=?`；具体配置事实不删除。query、writer、旧 payload reader、stage1、hybrid 与最终 target 共用该投影，旧 relation 字符串未变化也重算，按 copy-on-write 不修改共享旧槽位。不能先删限制词再证明完整性，额外输出格式、推导要求、多条件/多任务、未知语法保守拒绝。
+
+@@ -941,6 +949,8 @@
+ `stack_close.gateway_log_gzip` 记录 original/encoded 两组 bytes/SHA、独立 decoded bytes/SHA/CRC、原 writer 与父 actor 身份、写句柄关闭/文件稳定/明文删除证明、aggregate cap 与 CPU/wall。成功 `gateway_access_logs` 指向 `.log.gz`；source audit 必须按完整解码的原字节读取并核 SHA，不能过滤未知行、诊断、向量或失败。它不是性能优化或放宽来源规则。
+
+ ## 变更记录
++
++2026-11-12 v5：新增完整正文角色 proof 与绑定输出契约的高层视图，统一 writer/reader/stage1/hybrid/最终目标的词面误拒处理；保留未知/上下文/必要充分/额外条件与所有质量门。增加默认关闭的整库向量预热禁用选项与固定状态快照，原始请求、银行与向量不变。v4 全集自此为暴露回归，不能作为 v5 独立验收。
+
+ 2026-11-12 v4：按冻结 v3 的外部 overlay 槽位差分修复完整任务内部的数量/作用域误拒及配置属性误分类；必要与充分分离，未知关系/上下文拒绝。补上下文证明运输、metadata正文不保留、memo历史隔离及stored projection不能绕前提回归；旧库可实际字段证明后派生，无须重新生成向量。v3 只作诊断/回归，后续未读问法必须在 v4 freeze 后独立生成，不能将 v3 重测称为独立验收。
+
+--- before/docs/interfaces/config.md
++++ after/docs/interfaces/config.md
+@@ -210,6 +210,7 @@
+ | `context_window_tokens` | 启用时正整数；样例 32768 | 标定上下文窗口，单位 token；不应由实现写死。 |
+ | `chunk_tokens` / `chunk_overlap_tokens` | 正整数 / 非负整数，且 overlap < chunk；样例 2048 / 256 | Context Profile 的分块长度与重叠量，单位 token。 |
+ | `dense_candidates` / `sparse_candidates` / `fused_candidates` / `rerank_candidates` | 正整数；样例 20 / 20 / 10 / 5 | Dense、BM25、RRF 融合和交叉重排的候选上限；必须满足 `fused <= dense + sparse` 且 `rerank <= fused`。 |
++| `disable_vector_snapshot_warm` | 布尔值，默认 `false` | 显式跳过可选整库向量预测快照预热；元数据索引刷新、原生向量查询、质量门与 TTL 保持原行为。用于单独衡量大库后台预取成本；启用后的收益须通过实测确认，不等于关闭 L3。 |
+ | `query_budget_ms` | 启用时正整数；样例 **45**（本契约改动前为 80；`config.dev.yaml` 由 3000 收紧） | 查询侧检索、融合与重排共享的延迟预算，超时必须 failure-open 回源。**它必须小于安全门禁的硬门槛「L3 查询 P95 ≤ 50 ms」**（该 P95 取自 `X-Semantic-Query-Ms`），否则预算内的慢查询会被门禁直接判 FAIL；45 留 5ms 给计数、时钟与 JSON 抖动。 |
+ | `profile_queue_capacity` | 启用时正整数；样例 1024 | 异步 Context Profile 队列容量；满时丢弃本次 profile，而不是阻塞请求主链路。 |
+ | `max_entries` / `ttl_seconds` | 启用时正整数；样例 10000 / 86400 | L3 元数据条目上限与保留时长（秒）。实际索引驱动的淘汰细节由 M8 实现，但不得忽略这两个上界。 |
+--- before/docs/interfaces/gateway.md
++++ after/docs/interfaces/gateway.md
+@@ -23,6 +23,8 @@
+ 2026-11-11 静态知识库装配：`Config.Cache.ReadOnly` 原样映射至 M8 `Options.ReadOnly`，不在 M12 改变查询或写入策略。
+
+ 2026-11-11 检索调优装配：`cache.l3.vector_store.hnsw_ef` 原样传入 M8 `SemanticVectorStoreOptions.HNSWEF`，0 的省略语义及检索共享身份由 M8 负责，不在 M12 修改搜索结果。
++
++2026-11-12 大库预热装配：`cache.l3.disable_vector_snapshot_warm` 原样传至 M8 `SemanticOptions.DisableVectorSnapshotWarm`，默认 false。该开关仅针对可选整库预测快照，不改变元数据刷新或前台检索。
+
+ 2026-11-11 资源上限装配：`Config.Prefix.MaxEntries` / `MaxSharedPublishes` 原样传入 M9 `Options`，默认值及软提示丢弃语义由 M9 负责，M12 不另建无界发布工作者。
+
+--- before/internal/cache/orchestrator.go
++++ after/internal/cache/orchestrator.go
+@@ -331,7 +331,14 @@
+ 	Stage           SemanticStageStats            `json:"stage"`
+ 	SlotObservation *SemanticSlotObservationStats `json:"slot_observation"`
+ 	// Index 是第一阶段本地索引的状态（就绪、条目数、新鲜度）。
+-	Index SemanticIndexStats `json:"stage1_index"`
++	Index              SemanticIndexStats `json:"stage1_index"`
++	VectorWarmEnabled  bool               `json:"vectorwarm_enabled"`
++	VectorWarmReady    bool               `json:"vectorwarm_ready"`
++	VectorWarmEntries  int                `json:"vectorwarm_entries"`
++	VectorWarmAttempts int64              `json:"vectorwarm_attempts"`
++	VectorWarmSuccess  int64              `json:"vectorwarm_success"`
++	VectorWarmErrors   int64              `json:"vectorwarm_errors"`
++	VectorWarmResult   string             `json:"vectorwarm_result"`
+ 	// BreakerState 是 L3 依赖熔断的当前状态：0 闭、1 开。
+ 	BreakerState int `json:"breaker_state"`
+ 	// FalsePositives 是**可自证**的误命中次数：同一围栏、同一问题先被 L3 回放，
+@@ -472,6 +479,7 @@
+ 	}
+ 	s.stage.mu.Unlock()
+ 	idx := s.index.stats()
++	warm := s.cacheVectors.warmStats(s.opts.DisableVectorSnapshotWarm)
+ 	s.fpMu.Lock()
+ 	samples := append([]SemanticSample(nil), s.fpSamples...)
+ 	s.fpMu.Unlock()
+@@ -490,6 +498,13 @@
+ 		Skips: skips, Stage: stage,
+ 		SlotObservation:      s.slotObservations.snapshot(),
+ 		Index:                SemanticIndexStats{Ready: idx.Ready, Entries: idx.Entries, Keys: idx.Keys, AgeMS: idx.AgeMS},
++		VectorWarmEnabled:    !s.opts.DisableVectorSnapshotWarm,
++		VectorWarmReady:      warm.Ready,
++		VectorWarmEntries:    warm.Entries,
++		VectorWarmAttempts:   warm.Attempts,
++		VectorWarmSuccess:    warm.Success,
++		VectorWarmErrors:     warm.Errors,
++		VectorWarmResult:     warm.Result,
+ 		BreakerState:         s.breaker.state(time.Now()),
+ 		FalsePositives:       s.falsePositives.Load(),
+ 		FalsePositiveSamples: samples,
+--- before/internal/cache/semantic.go
++++ after/internal/cache/semantic.go
+@@ -65,6 +65,9 @@
+ 	// GracefulIndexSearchRefresh independently retires work after a complete
+ 	// background metadata load; false preserves forced index refresh.
+ 	GracefulIndexSearchRefresh bool
++	// DisableVectorSnapshotWarm skips optional full-vector background loads.
++	// Native retrieval, local-profile vector metadata and all HIT gates remain.
++	DisableVectorSnapshotWarm bool
+
+ 	// SuppressAmbiguousWriteback skips new profiles only for an explicitly
+ 	// supplied, input-bound final enforce low-margin MISS. False preserves learning.
+@@ -3902,6 +3905,16 @@
+ 	if semanticQuestionFactSlotMismatch(querySlots[string(slotFact)], entrySlots[string(slotFact)]) != semanticSlotMatch {
+ 		return true
+ 	}
++	queryTask, queryClosed := semanticClosedTaskProjection(q)
++	entryTask, entryClosed := semanticClosedTaskProjection(entry)
++	queryStructured := queryClosed && queryTask.structured != nil
++	entryStructured := entryClosed && entryTask.structured != nil
++	if queryStructured || entryStructured {
++		// Complete typed tasks already bind their request, claim scope, all
++		// conditions and renderer independently. A lexical target reparsing of
++		// format branches would mistake output text for an additional claim.
++		return !queryStructured || !entryStructured || queryTask.structured.relation != entryTask.structured.relation
++	}
+ 	querySummary, queryIsSummary := semanticSummaryRequest(q.Question)
+ 	entrySummary, entryIsSummary := semanticSummaryRequest(entry.Question)
+ 	if queryIsSummary != entryIsSummary {
+--- before/internal/cache/semantic_cache_vectors.go
++++ after/internal/cache/semantic_cache_vectors.go
+@@ -19,10 +19,90 @@
+ }
+
+ type semanticCacheVectors struct {
+-	mu         sync.Mutex
+-	generation uint64
+-	entries    map[string]*list.Element
+-	order      *list.List
++	mu           sync.Mutex
++	generation   uint64
++	entries      map[string]*list.Element
++	order        *list.List
++	warmReady    bool
++	warmAttempts int64
++	warmSuccess  int64
++	warmErrors   int64
++	warmResult   string
++}
++
++// These counters describe only optional full-snapshot warming. Entries is the
++// current resident metadata count, including local profile additions; ready
++// proves publication of a complete warm snapshot in this reset generation.
++type semanticVectorWarmStats struct {
++	Ready    bool
++	Entries  int
++	Attempts int64
++	Success  int64
++	Errors   int64
++	Result   string
++}
++
++var (
++	errSemanticVectorSnapshotIncomplete = errors.New("semantic vector snapshot is incomplete")
++	errSemanticVectorSnapshotInvalid    = errors.New("semantic vector snapshot contains an invalid point")
++)
++
++func (c *semanticCacheVectors) warmStats(disabled bool) semanticVectorWarmStats {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	result := c.warmResult
++	if result == "" {
++		result = "not_started"
++	}
++	ready := c.warmReady
++	if disabled {
++		ready, result = false, "disabled"
++	}
++	return semanticVectorWarmStats{Ready: ready, Entries: len(c.entries), Attempts: c.warmAttempts,
++		Success: c.warmSuccess, Errors: c.warmErrors, Result: result}
++}
++
++func (c *semanticCacheVectors) beginWarm() (uint64, int64) {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.warmAttempts++
++	c.warmResult = "loading"
++	return c.generation, c.warmAttempts
++}
++
++func (c *semanticCacheVectors) finishWarm(generation uint64, attempt int64, published bool, err error) {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	if generation != c.generation {
++		return
++	}
++	if err != nil {
++		c.warmErrors++
++	} else if published {
++		c.warmSuccess++
++	}
++	// A completed older attempt must not replace the latest attempt's status.
++	if attempt != c.warmAttempts {
++		return
++	}
++	switch {
++	case errors.Is(err, context.DeadlineExceeded):
++		c.warmResult = "timeout"
++	case errors.Is(err, context.Canceled):
++		c.warmResult = "canceled"
++	case errors.Is(err, errSemanticResponseTooLarge):
++		c.warmResult = "too_large"
++	case errors.Is(err, errSemanticVectorSnapshotIncomplete):
++		c.warmResult = "incomplete"
++	case errors.Is(err, errSemanticVectorSnapshotInvalid):
++		c.warmResult = "invalid"
++	case err != nil:
++		c.warmResult = "error"
++	case published:
++		c.warmResult = "ready"
++	default:
++		c.warmResult = "superseded"
++	}
+ }
+
+ func (c *semanticCacheVectors) epoch() uint64 {
+@@ -67,9 +147,9 @@
+ 	}
+ }
+
+-func (c *semanticCacheVectors) load(ctx context.Context, entries []semanticEntry, opts SemanticOptions, generation uint64) {
++func (c *semanticCacheVectors) load(ctx context.Context, entries []semanticEntry, opts SemanticOptions, generation uint64) bool {
+ 	if ctx.Err() != nil {
+-		return
++		return false
+ 	}
+ 	next := &semanticCacheVectors{}
+ 	for _, entry := range entries {
+@@ -79,7 +159,10 @@
+ 	defer c.mu.Unlock()
+ 	if ctx.Err() == nil && generation == c.generation {
+ 		c.entries, c.order = next.entries, next.order
+-	}
++		c.warmReady = true
++		return true
++	}
++	return false
+ }
+
+ func (c *semanticCacheVectors) clear() {
+@@ -87,6 +170,9 @@
+ 	defer c.mu.Unlock()
+ 	c.generation++
+ 	c.entries, c.order = nil, nil
++	c.warmReady = false
++	c.warmAttempts, c.warmSuccess, c.warmErrors = 0, 0, 0
++	c.warmResult = ""
+ }
+
+ func (c *semanticCacheVectors) predict(ctx context.Context, query semanticEntry, vector []float64, ids []string, opts SemanticOptions) []semanticEntry {
+@@ -159,17 +245,26 @@
+ }
+
+ func (s *semanticCache) warmCacheVectors(parent context.Context) {
++	if s.opts.DisableVectorSnapshotWarm {
++		return
++	}
+ 	loader, ok := s.store.(semanticVectorLoader)
+ 	if !ok || semanticVectorCapacity(s.opts) <= 0 {
+ 		return
+ 	}
+-	generation := s.cacheVectors.epoch()
++	generation, attempt := s.cacheVectors.beginWarm()
+ 	ctx, cancel := context.WithTimeout(parent, s.opts.QueryBudget)
+ 	defer cancel()
+ 	entries, err := loader.LoadVectors(ctx, semanticVectorCapacity(s.opts))
++	published := false
+ 	if err == nil {
+-		s.cacheVectors.load(ctx, entries, s.opts, generation)
+-	}
++		published = s.cacheVectors.load(ctx, entries, s.opts, generation)
++		if !published {
++			err = ctx.Err()
++		}
++	}
++	// Optional warm failures never alter lookup failures, timeouts or breakers.
++	s.cacheVectors.finishWarm(generation, attempt, published, err)
+ }
+
+ func (s *semanticMemoryStore) LoadVectors(ctx context.Context, limit int) ([]semanticEntry, error) {
+@@ -209,13 +304,13 @@
+ 		return nil, err
+ 	}
+ 	if offset := bytes.TrimSpace(out.Result.NextPageOffset); len(offset) > 0 && !bytes.Equal(offset, []byte("null")) {
+-		return nil, errors.New("semantic vector snapshot is incomplete")
++		return nil, errSemanticVectorSnapshotIncomplete
+ 	}
+ 	entries := make([]semanticEntry, 0, len(out.Result.Points))
+ 	for _, point := range out.Result.Points {
+ 		entry, ok := qdrantEntry(point.Payload)
+ 		if !ok || point.ID == "" || !validSemanticEmbeddingVector(point.Vector) {
+-			return nil, errors.New("semantic vector snapshot contains an invalid point")
++			return nil, errSemanticVectorSnapshotInvalid
+ 		}
+ 		entry.ID, entry.Vector = point.ID, point.Vector
+ 		entries = append(entries, semanticVectorMetadata(entry))
+--- before/internal/cache/semantic_task_body.go
++++ after/internal/cache/semantic_task_body.go
+@@ -0,0 +1,539 @@
++package cache
++
++import (
++	"encoding/json"
++	"math/big"
++	"regexp"
++	"sort"
++	"strconv"
++	"strings"
++	"unicode"
++)
++
++// The v5 view is a proof of a complete, context-free task AND its output
++// contract. Clauses are parsed independently (including role bindings), so
++// their order and harmless object descriptions need not be identical. Every
++// remaining token must belong to the bounded grammar; an unconsumed condition,
++// number, unit or instruction invalidates the whole proof.
++type semanticTaskV5View struct {
++	kind, relation string
++	facts          map[string]string
++}
++
++type semanticTaskBody struct {
++	rest  string
++	facts map[string]string
++	valid bool
++}
++
++func semanticV5RE(text string) *regexp.Regexp { return regexp.MustCompile(text) }
++
++func semanticV5Body(text string) *semanticTaskBody {
++	return &semanticTaskBody{rest: text, facts: map[string]string{}, valid: true}
++}
++
++func (p *semanticTaskBody) set(key, value string) {
++	if value == "" {
++		p.valid = false
++		return
++	}
++	if old, exists := p.facts[key]; exists && old != value {
++		p.valid = false
++	}
++	p.facts[key] = value
++}
++
++func (p *semanticTaskBody) take(re *regexp.Regexp, defaults ...string) int {
++	matches := re.FindAllStringSubmatchIndex(p.rest, -1)
++	if len(matches) > 64 {
++		p.valid = false
++		return 0
++	}
++	var out strings.Builder
++	start := 0
++	for _, match := range matches {
++		out.WriteString(p.rest[start:match[0]])
++		out.WriteByte(' ')
++		for i, name := range re.SubexpNames() {
++			if name != "" && match[2*i] >= 0 {
++				p.set(name, p.rest[match[2*i]:match[2*i+1]])
++			}
++		}
++		for i := 0; i < len(defaults); i += 2 {
++			p.set(defaults[i], defaults[i+1])
++		}
++		start = match[1]
++	}
++	if len(matches) != 0 {
++		out.WriteString(p.rest[start:])
++		p.rest = out.String()
++	}
++	return len(matches)
++}
++
++func (p *semanticTaskBody) numeric(keys ...string) bool {
++	for _, key := range keys {
++		value := semanticRelationNumeric(p.facts[key])
++		if value == "" {
++			return false
++		}
++		p.facts[key] = value
++	}
++	return p.valid
++}
++
++func (p *semanticTaskBody) complete(re *regexp.Regexp, required ...string) bool {
++	if !p.valid || !re.MatchString(p.rest) {
++		return false
++	}
++	for _, key := range required {
++		if p.facts[key] == "" {
++			return false
++		}
++	}
++	return true
++}
++
++func semanticV5Remainder(terms ...string) *regexp.Regexp {
++	// Longest first is only an efficiency choice; the anchored regexp still
++	// has to account for the entire remainder. No wildcard Chinese text.
++	sort.SliceStable(terms, func(i, j int) bool { return len(terms[i]) > len(terms[j]) })
++	for i := range terms {
++		terms[i] = regexp.QuoteMeta(terms[i])
++	}
++	return semanticV5RE(`^(?:[\s，,。；;：:、？！?!“”"（）()\[\]]|` + strings.Join(terms, "|") + `)*$`)
++}
++
++func semanticTaskV5Proof(question string) (*semanticTaskV5View, bool) {
++	if len(question) > 16384 || strings.ContainsAny(question, "\r\n`") || semanticRelationSplitNumberRE.MatchString(question) {
++		return nil, false
++	}
++	contract := semanticSplitTaskOutput(question)
++	if !contract.Present {
++		return nil, false
++	}
++	body := strings.Map(func(r rune) rune {
++		if unicode.IsSpace(r) {
++			return -1
++		}
++		return r
++	}, contract.Body)
++	kind := semanticV5TaskKind(body)
++	if kind == "" {
++		return nil, false
++	}
++	if !contract.Valid {
++		return nil, true
++	}
++	p := semanticV5Body(body)
++	var ok bool
++	switch kind {
++	case "length_conversion":
++		ok = semanticV5LengthBody(p)
++	case "rectangle":
++		ok = semanticV5RectangleBody(p)
++	case "inventory":
++		ok = semanticV5InventoryBody(p)
++	case "volume_ratio":
++		ok = semanticV5RatioBody(p)
++	case "linear_tariff":
++		ok = semanticV5TariffBody(p)
++	case "elapsed_time":
++		ok = semanticV5TimeBody(p)
++	case "account_and_quota":
++		ok = semanticV5AccountBody(p)
++	case "set_membership":
++		ok = semanticV5SetBody(p)
++	case "interval_membership":
++		ok = semanticV5IntervalBody(p)
++	}
++	if !ok {
++		return nil, true
++	}
++	renderer, ok := semanticBindTaskOutput(contract, kind, p.facts)
++	if !ok {
++		return nil, true
++	}
++	fields, err := json.Marshal(p.facts) // string map keys are deterministically sorted
++	if err != nil {
++		return nil, true
++	}
++	return &semanticTaskV5View{kind: kind, facts: p.facts, relation: semanticRelationSignature("closed_task_v5", kind, string(fields), renderer)}, true
++}
++
++func semanticV5TaskKind(body string) string {
++	// Detection is deliberately wider than the accepted grammars. Related but
++	// incomplete tasks are UNKNOWN, rather than escaping a one-sided hard gate.
++	if !semanticRelationNumericProbeRE.MatchString(body) {
++		return ""
++	}
++	kinds := make([]string, 0, 2)
++	add := func(kind string, found bool) {
++		if found {
++			kinds = append(kinds, kind)
++		}
++	}
++	add("rectangle", semanticRelationHasAny(body, "矩形", "长方形"))
++	add("inventory", semanticRelationHasAny(body, "补货", "库存", "现货", "货架", "这批货"))
++	add("volume_ratio", semanticRelationHasAny(body, "颜料", "配色", "调色"))
++	add("linear_tariff", semanticTariffTaskDetected(body) || (strings.Contains(body, "基础费") && strings.Contains(body, "元/")) || (strings.Contains(body, "运价") && strings.Contains(body, "每")))
++	add("elapsed_time", semanticRelationHasAny(body, "分钟", "小时") && semanticRelationHasAny(body, "开始", "启动", "起点", "开工", "完成", "结束"))
++	add("account_and_quota", strings.Contains(body, "账户") && strings.Contains(body, "额度"))
++	add("interval_membership", semanticRelationHasAny(body, "闭区间", "读数", "至少") && semanticRelationHasAny(body, "区间", "至多", "不大于", "边界", "端点", "范围"))
++	add("set_membership", semanticRelationListProbeRE.MatchString(body) && semanticRelationHasAny(body, "集合", "白名单", "取值", "中的一个", "中的值"))
++	add("length_conversion", semanticRelationHasAny(body, "厘米", "毫米", "千米", "线段", "长度单位") && semanticRelationHasAny(body, "换", "改用", "单位表示", "统一以"))
++	if len(kinds) != 1 {
++		if len(kinds) != 0 {
++			return "?"
++		}
++		return ""
++	}
++	return kinds[0]
++}
++
++var (
++	v5LengthDirectRE      = semanticV5RE(`(?:把|将)?(?P<value>` + semanticRelationNumber + `)(?P<source_unit>` + semanticRelationLength + `)(?:换算|转换|折合|折算|换)(?:为|成)(?P<target_unit>` + semanticRelationLength + `)`)
++	v5LengthValueRE       = semanticV5RE(`(?:长度(?:用(?P<source_unit>厘米|毫米|千米|米)(?:记录|填写))?(?:为|是)|长度表里填的是|原始数据是|一个)(?P<value>` + semanticRelationNumber + `)(?P<source_unit2>` + semanticRelationLength + `)?(?:长的线段)?`)
++	v5LengthTargetRE      = semanticV5RE(`(?:(?:同一长度)?(?:改用|若统一以|以)|目标单位是|换(?:算)?成)(?P<target_unit>` + semanticRelationLength + `)(?:为单位表示|表示|填写|以后)?`)
++	v5LengthScalarRE      = semanticV5RE(`(?:有一个)?长度数值(?P<value>` + semanticRelationNumber + `)[，,]它的单位是(?P<source_unit>` + semanticRelationLength + `)`)
++	v5LengthRequestRE     = semanticV5RE(`(?:换算后的长度数值|这个数值|应填|是多少|多少)(?:是多少|应填多少)?[？?]?`)
++	v5LengthRemainder     = semanticV5Remainder("请做长度单位换算", "长度单位换算", "一个", "长度", "换算结果", "以", "为单位表示", "应填", "这个数值", "它", "同一", "请", "若", "后", "是", "为", "多少")
++	v5InventoryStockRE    = semanticV5RE(`(?:仓库现有|库存盘点数为|货架目前存放|这批货还剩|目前只有|当前只有|现货数量是|现有库存|当前库存|目前库存|已有库存)(?P<stock>` + semanticRelationNumber + `)件(?:商品|货)?`)
++	v5InventoryTargetRE   = semanticV5RE(`(?:补货后要达到|目标库存(?:设为|是)|这次将总数补至|计划补足到总共|补货目标是让库存总量达到|要补到总库存|要补到|目标为)(?P<target>` + semanticRelationNumber + `)件`)
++	v5InventoryRequestRE  = semanticV5RE(`(?:需要补进几件|求从现有数量补足到目标的差额|请算补货量|补进的数量应是多少|还差多少件需要补上|应该新增几件货|需要补货多少件|还需补多少件|应再补多少件)`)
++	v5InventoryRemainder  = semanticV5Remainder("而", "请", "计算")
++	v5RectangleLengthRE   = semanticV5RE(`(?:长度|长)(?:为|是|量得)?(?P<a>` + semanticRelationNumber + `)(?P<a_unit>` + semanticRelationLength + `)`)
++	v5RectangleWidthRE    = semanticV5RE(`(?:宽度|宽)(?:为|是|量得)?(?P<b>` + semanticRelationNumber + `)(?P<b_unit>` + semanticRelationLength + `)`)
++	v5RectangleAdjacentRE = semanticV5RE(`(?:两条邻边|两条相邻边|相邻的两边|两(?:条)?边)(?:的长度)?分别(?:长|为|是)?(?P<a>` + semanticRelationNumber + `)(?P<a_unit>` + semanticRelationLength + `)(?:和|、|，|,)(?P<b>` + semanticRelationNumber + `)(?P<b_unit>` + semanticRelationLength + `)`)
++	v5RectangleTaskRE     = semanticV5RE(`(?:对角线(?:长度)?的平方|对角线平方|面积|周长|边框一周的长度|四边总长|边界总长|沿它的边界绕一整圈有多长)`)
++	v5RectangleRemainder  = semanticV5Remainder("已知一张", "已知", "一个", "一块", "这块", "这张", "这个", "请把", "请计算", "请给出", "算出来", "求", "计算", "对", "矩形", "长方形", "纸板", "边框", "薄片", "区域", "所占的", "围成它的", "它的", "的", "其", "是多少", "有多大")
++)
++
++func semanticV5LengthBody(p *semanticTaskBody) bool {
++	p.take(v5LengthDirectRE)
++	p.take(v5LengthScalarRE)
++	p.take(v5LengthValueRE)
++	p.take(v5LengthTargetRE)
++	p.take(v5LengthRequestRE)
++	if p.facts["source_unit2"] != "" {
++		if p.facts["source_unit"] != "" && semanticLengthUnit(p.facts["source_unit"]) != semanticLengthUnit(p.facts["source_unit2"]) {
++			return false
++		}
++		p.facts["source_unit"] = p.facts["source_unit2"]
++		delete(p.facts, "source_unit2")
++	}
++	if !p.complete(v5LengthRemainder, "value", "source_unit", "target_unit") || !p.numeric("value") {
++		return false
++	}
++	p.facts["source_unit"], p.facts["target_unit"] = semanticLengthUnit(p.facts["source_unit"]), semanticLengthUnit(p.facts["target_unit"])
++	return p.facts["source_unit"] != "" && p.facts["target_unit"] != ""
++}
++
++func semanticV5InventoryBody(p *semanticTaskBody) bool {
++	p.take(v5InventoryStockRE)
++	p.take(v5InventoryTargetRE)
++	asked := p.take(v5InventoryRequestRE)
++	return asked > 0 && p.complete(v5InventoryRemainder, "stock", "target") && p.numeric("stock", "target")
++}
++
++func semanticV5RectangleBody(p *semanticTaskBody) bool {
++	// Mark adjacency before consuming dimensions so an equal unlabeled pair
++	// cannot silently become a square. Unequal physical sides prove adjacency
++	// in a rectangle; equal sides need explicit adjacency or length/width.
++	adjacent := semanticRelationHasAny(p.rest, "邻边", "相邻")
++	paired := p.take(v5RectangleAdjacentRE) > 0
++	p.take(v5RectangleLengthRE)
++	p.take(v5RectangleWidthRE)
++	tasks := v5RectangleTaskRE.FindAllString(p.rest, -1)
++	if len(tasks) != 1 {
++		return false
++	}
++	task := ""
++	switch tasks[0] {
++	case "面积":
++		task = "area"
++	case "周长", "边框一周的长度", "四边总长", "边界总长", "沿它的边界绕一整圈有多长":
++		task = "perimeter"
++	default:
++		task = "diagonal_squared"
++	}
++	p.take(v5RectangleTaskRE)
++	if !p.complete(v5RectangleRemainder, "a", "b", "a_unit", "b_unit") || !p.numeric("a", "b") || strings.HasPrefix(p.facts["a"], "-") || strings.HasPrefix(p.facts["b"], "-") || p.facts["a"] == "0" || p.facts["b"] == "0" {
++		return false
++	}
++	p.facts["a_unit"], p.facts["b_unit"] = semanticLengthUnit(p.facts["a_unit"]), semanticLengthUnit(p.facts["b_unit"])
++	if p.facts["a_unit"] == "" || p.facts["b_unit"] == "" || (paired && !adjacent && semanticRectanglePhysicalLength(p.facts["a"], p.facts["a_unit"]).Cmp(semanticRectanglePhysicalLength(p.facts["b"], p.facts["b_unit"])) == 0) {
++		return false
++	}
++	if p.facts["a"]+"\x00"+p.facts["a_unit"] > p.facts["b"]+"\x00"+p.facts["b_unit"] {
++		p.facts["a"], p.facts["b"] = p.facts["b"], p.facts["a"]
++		p.facts["a_unit"], p.facts["b_unit"] = p.facts["b_unit"], p.facts["a_unit"]
++	}
++	p.set("task", task)
++	return true
++}
++
++const v5Color = `(?:红色颜料|蓝色颜料|红颜料|蓝颜料|红色部分|蓝色部分|红色那份|蓝色那份|红色|蓝色|红|蓝)`
++
++var (
++	v5RatioMultipleRE = semanticV5RE(`(?P<right>` + v5Color + `)(?:的)?(?:体积|用量|体积应|的体积应)?(?:应等于|等于|规定为|规定是|必须是|取|是|为)(?P<left>` + v5Color + `)(?:体积|用量)?的(?P<right_n>` + semanticRelationNumber + `)倍`)
++	v5RatioQuotientRE = semanticV5RE(`(?P<right>` + v5Color + `)(?:用量|体积)除以(?P<left>` + v5Color + `)(?:用量|体积)等于(?P<right_n>` + semanticRelationNumber + `)`)
++	v5RatioPerRE      = semanticV5RE(`每(?:用)?(?P<left_n>` + semanticRelationNumber + `)(?P<ratio_unit>` + semanticRelationVolume + `)(?P<left>` + v5Color + `)[，,]?(?:就要配|需配|需要|要配)(?P<right_n>` + semanticRelationNumber + `)(?P<ratio_unit2>` + semanticRelationVolume + `)(?P<right>` + v5Color + `)`)
++	v5RatioPairRE     = semanticV5RE(`(?P<left>红)[、，,](?P<right>蓝)颜料按体积(?P<left_n>` + semanticRelationNumber + `)[∶:：比](?P<right_n>` + semanticRelationNumber + `)(?:配合|混合)`)
++	v5RatioKnownRE    = semanticV5RE(`(?P<known_role>` + v5Color + `)(?:量取|已经量取|用了|有|是|为)(?P<known_n>` + semanticRelationNumber + `)(?P<known_unit>` + semanticRelationVolume + `)`)
++	v5RatioAskA       = semanticV5RE(`(?:需要|需|要配|要加)(?:多少)?(?P<ask_unit>` + semanticRelationVolume + `)?(?P<ask_role>` + v5Color + `)(?:的用量|用量)?`)
++	v5RatioAskB       = semanticV5RE(`(?P<ask_role>` + v5Color + `)(?:该用|该量|应是|用量是)(?:多少)(?P<ask_unit>` + semanticRelationVolume + `)?`)
++	v5RatioAskC       = semanticV5RE(`求相配的(?P<ask_role>` + v5Color + `)用量`)
++	v5RatioRemainder  = semanticV5Remainder("调色规则规定", "调配时", "配方中", "一份配色要求", "现在", "所需", "若", "后", "请", "要", "的体积应", "多少")
++	v5TariffBaseA     = semanticV5RE(`(?:不超过|首段|前)(?P<base>` + semanticRelationNumber + `)(?P<unit>` + semanticTariffUnit + `)(?:以内)?(?:统一付|统一|一共收费|收)(?P<fee>` + semanticRelationNumber + `)元`)
++	v5TariffBaseB     = semanticV5RE(`(?:基础费)(?P<fee>` + semanticRelationNumber + `)元包含前(?P<base>` + semanticRelationNumber + `)(?P<unit>` + semanticTariffUnit + `)`)
++	v5TariffBaseC     = semanticV5RE(`(?P<fee>` + semanticRelationNumber + `)元可寄不超过(?P<base>` + semanticRelationNumber + `)(?P<unit>` + semanticTariffUnit + `)的包裹`)
++	v5TariffBaseD     = semanticV5RE(`(?P<base>` + semanticRelationNumber + `)(?P<unit>` + semanticTariffUnit + `)以内统一(?P<fee>` + semanticRelationNumber + `)元`)
++	v5TariffExtraA    = semanticV5RE(`(?:超出部分|超出的|超出这一重量的部分|仅超出部分)(?:按)?每(?P<rate_unit>` + semanticTariffUnit + `)(?:再收|另付|加|另收|再加收)?(?P<rate>` + semanticRelationNumber + `)元(?:再加收)?`)
++	v5TariffExtraB    = semanticV5RE(`超过这部分的重量另按(?P<rate>` + semanticRelationNumber + `)元/(?P<rate_unit>` + semanticTariffUnit + `)收费`)
++	v5TariffExtraC    = semanticV5RE(`超过(?P<base_echo>` + semanticRelationNumber + `)(?P<base_echo_unit>` + semanticTariffUnit + `)时[，,]每多一(?P<rate_unit>` + semanticTariffUnit + `)另计(?P<rate>` + semanticRelationNumber + `)元`)
++	v5TariffUsageRE   = semanticV5RE(`(?:包裹重|本件实际重量为|包裹重量|实际重|重|一件)(?P<usage>` + semanticRelationNumber + `)(?P<usage_unit>` + semanticTariffUnit + `)(?:的(?:这件)?包裹)?`)
++	v5TariffRequestRE = semanticV5RE(`(?:求总运费|总共应付多少运费|应收多少|请算运费|请核算运费|运费多少|总运费是多少)`)
++	v5TariffRemainder = semanticV5Remainder("寄件运费规则是", "运价规定", "收费办法为", "按如下标准计费", "的包裹", "本件", "这件", "包裹", "重量", "请", "计算")
++	v5TimeOriginRE    = semanticV5RE(`(?:把开始当天记作第|以开工那天作为第)(?P<day>` + semanticRelationNumber + `)天`)
++	v5TimeClockRE     = semanticV5RE(`(?:第(?P<day>` + semanticRelationNumber + `)天|当天|开工钟点是)(?P<hour>\d{1,2})[:：](?P<minute>\d{2})`)
++	v5TimeDurationRE  = semanticV5RE(`(?:连续进行|起经过|经过|用时|要运行|持续|耗时|运行)(?P<duration>` + semanticRelationNumber + `)(?P<duration_unit>分钟|小时)`)
++	v5TimeGivenRE     = semanticV5RE(`(?:开始|启动|起点为|工作从|开工钟点是)`)
++	v5TimeAskRE       = semanticV5RE(`(?:求完成时刻|请算届时是哪天几点|请推算任务的结束时间|到哪一天的什么时刻才完成|何时结束|请计算完成的天数与钟点|完成时间)`)
++	v5TimeRemainder   = semanticV5Remainder("任务在", "任务", "的任务", "的工作", "工作从", "工作", "开始", "启动", "后完成", "后", "从", "起点为", "请", "使用24小时制并", "结束时间")
++)
++
++func semanticV5Color(value string) string {
++	if strings.HasPrefix(value, "红") {
++		return "red"
++	}
++	if strings.HasPrefix(value, "蓝") {
++		return "blue"
++	}
++	return ""
++}
++
++func semanticV5RatioBody(p *semanticTaskBody) bool {
++	rules := p.take(v5RatioMultipleRE, "left_n", "1") + p.take(v5RatioQuotientRE, "left_n", "1") + p.take(v5RatioPerRE) + p.take(v5RatioPairRE)
++	p.take(v5RatioKnownRE)
++	asks := p.take(v5RatioAskC) + p.take(v5RatioAskB) + p.take(v5RatioAskA)
++	if rules != 1 || asks != 1 || !p.complete(v5RatioRemainder, "left", "right", "left_n", "right_n", "known_role", "known_n", "known_unit", "ask_role") || !p.numeric("left_n", "right_n", "known_n") {
++		return false
++	}
++	for _, key := range []string{"left", "right", "known_role", "ask_role"} {
++		p.facts[key] = semanticV5Color(p.facts[key])
++		if p.facts[key] == "" {
++			return false
++		}
++	}
++	if p.facts["left"] == p.facts["right"] || p.facts["left_n"] == "0" || p.facts["right_n"] == "0" || strings.HasPrefix(p.facts["left_n"], "-") || strings.HasPrefix(p.facts["right_n"], "-") {
++		return false
++	}
++	p.facts["known_unit"] = semanticVolumeUnit(p.facts["known_unit"])
++	if p.facts["ask_unit"] == "" {
++		p.facts["ask_unit"] = p.facts["known_unit"]
++	} else {
++		p.facts["ask_unit"] = semanticVolumeUnit(p.facts["ask_unit"])
++	}
++	if p.facts["known_unit"] == "" || p.facts["ask_unit"] == "" {
++		return false
++	}
++	if p.facts["ratio_unit"] != "" {
++		if semanticVolumeUnit(p.facts["ratio_unit"]) != semanticVolumeUnit(p.facts["ratio_unit2"]) {
++			return false
++		}
++		delete(p.facts, "ratio_unit")
++		delete(p.facts, "ratio_unit2")
++	}
++	if p.facts["left"] > p.facts["right"] {
++		p.facts["left"], p.facts["right"] = p.facts["right"], p.facts["left"]
++		p.facts["left_n"], p.facts["right_n"] = p.facts["right_n"], p.facts["left_n"]
++	}
++	return true
++}
++
++func semanticV5TariffBody(p *semanticTaskBody) bool {
++	bases := p.take(v5TariffBaseA) + p.take(v5TariffBaseB) + p.take(v5TariffBaseC) + p.take(v5TariffBaseD)
++	extras := p.take(v5TariffExtraA) + p.take(v5TariffExtraB) + p.take(v5TariffExtraC)
++	p.take(v5TariffUsageRE)
++	asks := p.take(v5TariffRequestRE)
++	if bases != 1 || extras != 1 || asks != 1 || !p.complete(v5TariffRemainder, "base", "fee", "rate", "usage", "unit", "rate_unit", "usage_unit") || !p.numeric("base", "fee", "rate", "usage") {
++		return false
++	}
++	p.facts["unit"] = semanticTariffCanonicalUnit(p.facts["unit"])
++	if p.facts["unit"] != semanticTariffCanonicalUnit(p.facts["rate_unit"]) || p.facts["unit"] != semanticTariffCanonicalUnit(p.facts["usage_unit"]) {
++		return false
++	}
++	if p.facts["base_echo"] != "" && (semanticRelationNumeric(p.facts["base_echo"]) != p.facts["base"] || semanticTariffCanonicalUnit(p.facts["base_echo_unit"]) != p.facts["unit"]) {
++		return false
++	}
++	for _, key := range []string{"rate_unit", "usage_unit", "base_echo", "base_echo_unit"} {
++		delete(p.facts, key)
++	}
++	p.set("money", "cny")
++	return true
++}
++
++func semanticV5TimeBody(p *semanticTaskBody) bool {
++	origin := p.take(v5TimeOriginRE)
++	clocks := p.take(v5TimeClockRE)
++	durations := p.take(v5TimeDurationRE)
++	asks := p.take(v5TimeAskRE)
++	given := p.take(v5TimeGivenRE)
++	if origin+given == 0 || clocks != 1 || durations != 1 || asks != 1 || !p.complete(v5TimeRemainder, "day", "hour", "minute", "duration", "duration_unit") || !p.numeric("day", "hour", "minute", "duration") {
++		return false
++	}
++	// Clock validation is exact and bounded; relative-day math is not guessed
++	// from modulo clocks. Only explicit forward start -> end is supported here.
++	if strings.ContainsAny(p.facts["day"]+p.facts["hour"]+p.facts["minute"], "/-") || p.facts["hour"] == "24" || len(p.facts["hour"]) > 2 || len(p.facts["minute"]) > 2 || p.facts["hour"] > "99" {
++		return false
++	}
++	hour, hourErr := strconv.ParseUint(p.facts["hour"], 10, 64)
++	minute, minuteErr := strconv.ParseUint(p.facts["minute"], 10, 64)
++	_, dayErr := strconv.ParseUint(p.facts["day"], 10, 64)
++	if hourErr != nil || minuteErr != nil || dayErr != nil || hour > 23 || minute > 59 || strings.HasPrefix(p.facts["duration"], "-") {
++		return false
++	}
++	if p.facts["duration_unit"] == "小时" {
++		value, ok := new(big.Rat).SetString(p.facts["duration"])
++		if !ok {
++			return false
++		}
++		p.facts["duration"] = value.Mul(value, big.NewRat(60, 1)).RatString()
++	}
++	delete(p.facts, "duration_unit")
++	p.set("given", "start")
++	p.set("asked", "end")
++	return true
++}
++
++var (
++	v5AccountIffA         = semanticV5RE(`(?:操作允许当且仅当|允许操作的充要条件是)账户(?P<required>` + semanticRelationState + `)(?:并且|且)(?:可用)?额度(?P<cmp>不少于|至少为?|达到|大于或等于)(?P<minimum>` + semanticRelationNumber + `)(?:或以上)?`)
++	v5AccountIffC         = semanticV5RE(`规则规定[:：]账户(?P<required>` + semanticRelationState + `)(?:并且|且)(?:可用)?额度(?P<cmp>不少于|至少为?|达到|大于或等于)(?P<minimum>` + semanticRelationNumber + `)(?:或以上)?[，,]两项同时成立当且仅当允许操作`)
++	v5AccountIffB         = semanticV5RE(`必要且充分条件为[“"](?P<required>` + semanticRelationState + `)[”"]和[“"]可用额度(?P<cmp>大于或等于|不少于|至少)(?P<minimum>` + semanticRelationNumber + `)[”"]同时成立`)
++	v5AccountOnlyA        = semanticV5RE(`只有账户(?P<required>` + semanticRelationState + `)且额度(?P<cmp>不少于|至少为?|大于或等于)(?P<minimum>` + semanticRelationNumber + `)才允许操作`)
++	v5AccountOnlyB        = semanticV5RE(`只有[“"](?P<required>` + semanticRelationState + `)[”"]和[“"]额度(?P<cmp>不少于|至少为?|大于或等于)(?P<minimum>` + semanticRelationNumber + `)[”"]同时满足才放行`)
++	v5AccountSufficient   = semanticV5RE(`(?:这两个条件满足便允许|同时满足就一定放行)`)
++	v5AccountActual       = semanticV5RE(`(?:当前账户|账户状态是|这个账户状态为|本账户|账户)(?P<actual>` + semanticRelationState + `)`)
++	v5AccountQuota        = semanticV5RE(`(?:当前)?(?:可用|现有)?额度(?:为|是)?(?P<quota>` + semanticRelationNumber + `)`)
++	v5AccountAsk          = semanticV5RE(`(?:请给出判断|请审核这次操作|请判断|应如何判定|请审核|判定规则完整如下)`)
++	v5AccountRemainder    = semanticV5Remainder("判定规则完整如下", "规则规定", "现有", "本", "且", "这个", "账户", "当前", "状态为")
++	v5SetIffA             = semanticV5RE(`请求数量属于集合(?P<members>` + semanticRelationList + `)当且仅当审核通过`)
++	v5SetIffB             = semanticV5RE(`审核通过当且仅当请求的数量是(?P<members>` + semanticRelationList + `)中的一个`)
++	v5SetClosedA          = semanticV5RE(`可通过审核的数量只有(?P<members>` + semanticRelationList + `)这(?P<arity>[一二三四五六七八九十0-9]+)个取值[，,]其余数量均不通过`)
++	v5SetClosedB          = semanticV5RE(`允许的数量取值完整列为(?P<members>` + semanticRelationList + `)[，,]且仅这些取值能通过`)
++	v5SetClosedC          = semanticV5RE(`只准许请求数量取(?P<members>` + semanticRelationList + `)中的值[，,]并且取这些值均通过`)
++	v5SetWhitelist        = semanticV5RE(`完整白名单(?P<members>` + semanticRelationList + `)`)
++	v5SetWhitelistRule    = semanticV5RE(`在名单中便通过[，,]不在便不通过`)
++	v5SetRequest          = semanticV5RE(`(?:此次请求数量为|现申请|检查数量|此次数量是|请求数量为|当前数量)(?P<request>` + semanticRelationNumber + `)`)
++	v5SetAsk              = semanticV5RE(`(?:请判断|审核结论是什么|应判通过还是不通过|是否通过)`)
++	v5SetRemainder        = semanticV5Remainder("请按", "请", "且", "这次")
++	v5IntervalNecessary   = semanticV5RE(`读数处于闭区间\[(?P<lower>` + semanticRelationNumber + `)[,，](?P<upper>` + semanticRelationNumber + `)\]时才允许[，,]而且该区间内都允许`)
++	v5IntervalRange       = semanticV5RE(`允许的读数范围从(?P<lower>` + semanticRelationNumber + `)到(?P<upper>` + semanticRelationNumber + `)[，,]两个端点都包括在内[，,]范围外不允许`)
++	v5IntervalComparisons = semanticV5RE(`(?:允许条件恰好是读数不小于(?P<lower>` + semanticRelationNumber + `)并且不大于(?P<upper>` + semanticRelationNumber + `)|[“"]至少(?P<lower2>` + semanticRelationNumber + `)且至多(?P<upper2>` + semanticRelationNumber + `)[”"]这项完整准入规则)`)
++	v5IntervalAllA        = semanticV5RE(`从(?P<lower>` + semanticRelationNumber + `)到(?P<upper>` + semanticRelationNumber + `)的读数全部允许[，,]边界也算[；;]其他读数均不允许`)
++	v5IntervalAllB        = semanticV5RE(`闭区间\[(?P<lower>` + semanticRelationNumber + `)[,，](?P<upper>` + semanticRelationNumber + `)\]内所有读数都允许[，,]区间外都不允许`)
++	v5IntervalReading     = semanticV5RE(`(?:当前读数为|现有读数|请审核读数|读数|测得|检查数值)(?P<reading>` + semanticRelationNumber + `)`)
++	v5IntervalAsk         = semanticV5RE(`(?:是否允许|该不该允许|请判断|应作何判断|是否符合)`)
++	v5IntervalRemainder   = semanticV5Remainder("请", "检查", "且")
++)
++
++func semanticV5AccountBody(p *semanticTaskBody) bool {
++	iff := p.take(v5AccountIffA) + p.take(v5AccountIffB) + p.take(v5AccountIffC)
++	necessary := p.take(v5AccountOnlyA) + p.take(v5AccountOnlyB)
++	sufficient := p.take(v5AccountSufficient)
++	p.take(v5AccountActual)
++	p.take(v5AccountQuota)
++	asks := p.take(v5AccountAsk)
++	if iff+necessary != 1 || sufficient > 1 || (iff != 0 && sufficient != 0) || asks == 0 || !p.complete(v5AccountRemainder, "required", "actual", "minimum", "quota", "cmp") || !p.numeric("minimum", "quota") {
++		return false
++	}
++	scope := "necessary"
++	if iff == 1 || (necessary == 1 && sufficient == 1) {
++		scope = "iff"
++	}
++	p.facts["required"], p.facts["actual"] = semanticAccountState(p.facts["required"]), semanticAccountState(p.facts["actual"])
++	p.facts["cmp"] = ">=" // Each accepted comparison above is explicitly inclusive.
++	p.set("scope", scope)
++	return true
++}
++
++func semanticV5Members(raw string) (string, int, bool) {
++	members := semanticRelationListSplitRE.Split(strings.Trim(raw, "[]"), -1)
++	if len(members) == 0 || len(members) > 64 {
++		return "", 0, false
++	}
++	set := map[string]struct{}{}
++	for _, raw := range members {
++		number := semanticRelationNumeric(raw)
++		if number == "" {
++			return "", 0, false
++		}
++		set[number] = struct{}{}
++	}
++	values := make([]string, 0, len(set))
++	for value := range set {
++		values = append(values, value)
++	}
++	sort.Strings(values)
++	return strings.Join(values, ","), len(values), true
++}
++
++func semanticV5SetBody(p *semanticTaskBody) bool {
++	rules := p.take(v5SetIffA) + p.take(v5SetIffB) + p.take(v5SetClosedA) + p.take(v5SetClosedB) + p.take(v5SetClosedC)
++	whitelist := p.take(v5SetWhitelist)
++	branches := p.take(v5SetWhitelistRule)
++	if whitelist != branches || whitelist > 1 || rules+whitelist != 1 {
++		return false
++	}
++	p.take(v5SetRequest)
++	p.take(v5SetAsk)
++	// A bound, complete two-branch set renderer also explicitly asks the
++	// membership decision. It supplies no world fact: the closed rule and
++	// request remain mandatory here and every renderer echo is checked later.
++	if !p.complete(v5SetRemainder, "members", "request") || !p.numeric("request") {
++		return false
++	}
++	members, count, ok := semanticV5Members(p.facts["members"])
++	if !ok {
++		return false
++	}
++	if arity := p.facts["arity"]; arity != "" {
++		value, err := strconv.Atoi(arity)
++		if err != nil {
++			value = map[string]int{"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}[arity]
++		}
++		if value != count {
++			return false
++		}
++		delete(p.facts, "arity")
++	}
++	p.facts["members"] = members
++	p.set("policy", "allow")
++	return true
++}
++
++func semanticV5IntervalBody(p *semanticTaskBody) bool {
++	directRequest := strings.Contains(p.rest, "请审核读数")
++	rules := p.take(v5IntervalNecessary) + p.take(v5IntervalRange) + p.take(v5IntervalComparisons) + p.take(v5IntervalAllA) + p.take(v5IntervalAllB)
++	p.take(v5IntervalReading)
++	asks := p.take(v5IntervalAsk)
++	if p.facts["lower2"] != "" {
++		p.set("lower", p.facts["lower2"])
++		p.set("upper", p.facts["upper2"])
++		delete(p.facts, "lower2")
++		delete(p.facts, "upper2")
++	}
++	if rules != 1 || (asks == 0 && !directRequest) || !p.complete(v5IntervalRemainder, "lower", "upper", "reading") || !p.numeric("lower", "upper", "reading") {
++		return false
++	}
++	lower, _ := new(big.Rat).SetString(p.facts["lower"])
++	upper, _ := new(big.Rat).SetString(p.facts["upper"])
++	if lower.Cmp(upper) > 0 {
++		return false
++	}
++	p.set("closed_lower", "true")
++	p.set("closed_upper", "true")
++	p.set("policy", "allow")
++	return true
++}
+--- before/internal/cache/semantic_task_body_test.go
++++ after/internal/cache/semantic_task_body_test.go
+@@ -0,0 +1,138 @@
++package cache
++
++import (
++	"reflect"
++	"strings"
++	"testing"
++)
++
++var semanticV5TaskPairs = []struct{ name, source, query string }{
++	{"conversion", "把37厘米换成毫米。请只答：换算结果为 N 毫米。", "长度用厘米记录为37。若统一以毫米填写，这个数值是多少？回复格式固定为“换算结果为 N 毫米。”"},
++	{"area", "一个矩形的长是17厘米、宽是9厘米，面积是多少？只输出“面积为 N 平方厘米。”", "已知一张矩形薄片的长度为17厘米，宽度为9厘米。这张薄片的面积有多大？答复沿用以下格式：面积为 N 平方厘米。"},
++	{"perimeter", "矩形相邻的两边分别是17厘米、9厘米。沿它的边界绕一整圈有多长？答复沿用以下格式：周长为 N 厘米。", "请把矩形的四边总长算出来，已知长17厘米、宽9厘米；结果须为“周长为 N 厘米。”"},
++	{"ratio", "调色规则规定蓝颜料体积是红颜料的7倍。红颜料用了29毫升，需要多少蓝颜料？只答“需要蓝颜料 N 毫升。”", "配方中蓝颜料用量除以红颜料用量等于7。红颜料量取29毫升后，要配多少毫升蓝颜料？答复沿用以下格式：需要蓝颜料 N 毫升。"},
++	{"inventory", "仓库现有37件商品，补货后要达到89件，需要补进几件？只答“需要补货 N 件。”", "补货目标是让库存总量达到89件，而目前只有37件。还差多少件需要补上？答复沿用以下格式：需要补货 N 件。"},
++	{"tariff", "寄件运费规则是：不超过7千克收19元，超出部分每千克加3元。包裹重23千克，运费多少？只答“运费为 N 元。”", "一件23千克的包裹按如下标准计费：基础费19元包含前7千克，超过这部分的重量另按3元/千克收费。求总运费，写成“运费为 N 元。”"},
++	{"interval", "读数处于闭区间[11,37]时才允许，而且该区间内都允许。当前读数为23，是否允许？按“允许：读数 23，允许的闭区间为 [11, 37]。”或将开头换成“不允许”回复。", "从11到37的读数全部允许，边界也算；其他读数均不允许。请审核读数23。答复沿用以下格式：允许：读数 23，允许的闭区间为 [11, 37]。不允许时仅把开头的允许改为不允许。"},
++	{"time", "任务在第0天23:41开始，连续进行57分钟后完成。求完成时刻，只按“完成时间为第 D 天 HH:MM（开始当天为第 0 天）。”回复。", "以开工那天作为第0天，开工钟点是23:41。持续57分钟的工作何时结束？答复沿用以下格式：完成时间为第 D 天 HH:MM（开始当天为第 0 天）。"},
++	{"set", "请求数量属于集合[7,13,29]当且仅当审核通过。此次请求数量为13，请判断。输出“通过：请求数量 13，允许集合为 [7, 13, 29]。”；若不通过，将开头写成“不通过”。", "审核通过当且仅当请求的数量是[7,13,29]中的一个。请求数量为13，应判通过还是不通过？答复沿用以下格式：通过：请求数量 13，允许集合为 [7, 13, 29]。不通过时仅把开头的通过改为不通过。"},
++}
++
++func TestSemanticTaskV5IndependentClauseAndOutputProof(t *testing.T) {
++	for _, pair := range semanticV5TaskPairs {
++		t.Run(pair.name, func(t *testing.T) {
++			a, ar := semanticTaskV5Proof(pair.source)
++			b, br := semanticTaskV5Proof(pair.query)
++			if !ar || !br || a == nil || b == nil {
++				t.Fatalf("complete independent proof failed: source=%#v/%v query=%#v/%v", a, ar, b, br)
++			}
++			if a.relation != b.relation {
++				t.Fatalf("role/renderer equivalence failed: %v / %v", a, b)
++			}
++			x, y := taskViewEntry(t, pair.source), taskViewEntry(t, pair.query)
++			if semanticSlotMismatch(x.Slots, y.Slots) != semanticSlotMatch || semanticSlotMismatch(y.Slots, x.Slots) != semanticSlotMatch || semanticTargetMismatch(x, y) || semanticTargetMismatch(y, x) {
++				t.Fatalf("pipeline disagreed with complete proof: %v / %v", x.Slots, y.Slots)
++			}
++			legacy := x
++			legacy.Slots = extractSlots(semanticSafetyQuestion(x.Question))
++			before := cloneStringMap(legacy.Slots)
++			if got := semanticEntryQuestionFactSlots(legacy); !reflect.DeepEqual(got, x.Slots) || !reflect.DeepEqual(before, legacy.Slots) {
++				t.Fatal("old reader failed to rederive independently or mutated payload slots")
++			}
++			idx := newSemanticIndex(DefaultStage1Options())
++			x.ID = "only-profile"
++			idx.load([]semanticEntry{x})
++			if got := idx.plan(y); got.Verdict != stage1Candidates {
++				t.Fatalf("complete equivalent did not reach stage1 candidates: %+v", got)
++			}
++		})
++	}
++}
++
++func TestSemanticTaskV5UnknownConstraintsAndRelationsStayClosed(t *testing.T) {
++	for _, pair := range semanticV5TaskPairs {
++		for _, extra := range []string{"仅工作日适用。", "需要给出完整推导。", "但库存不得少于5。", "另有一个设备。"} {
++			if got, _ := semanticTaskV5Proof(pair.query + extra); got != nil {
++				t.Fatalf("%s: swallowed an output/world constraint", pair.name)
++			}
++			parts := semanticSplitTaskOutput(pair.query)
++			prefix := strings.TrimSuffix(parts.Body, "。") + "。" + extra
++			if got, _ := semanticTaskV5Proof(strings.Replace(pair.query, parts.Body, prefix, 1)); got != nil {
++				t.Fatalf("%s: swallowed a body constraint", pair.name)
++			}
++		}
++		x := taskViewEntry(t, pair.source)
++		for _, mutation := range []string{strings.Replace(pair.source, "37", "38", 1), strings.Replace(pair.source, "需要补货 N 件", "结果为 N 毫米", 1)} {
++			if mutation == pair.source {
++				continue
++			}
++			y := taskViewEntry(t, mutation)
++			if semanticSlotMismatch(x.Slots, y.Slots) == semanticSlotMatch && !semanticTargetMismatch(x, y) {
++				t.Fatalf("%s: changed role/contract passed", pair.name)
++			}
++		}
++		for _, context := range []semanticEntry{
++			{Question: x.Question, Slots: x.Slots}, // context was not loaded/proved
++			{Question: x.Question, Slots: x.Slots, Session: "private history", taskContextFree: true},
++			{Question: x.Question, Slots: x.Slots, Evidence: "another condition", taskContextFree: true},
++		} {
++			if _, ok := semanticClosedTaskProjection(context); ok {
++				t.Fatal("stored projected slots supplied missing context proof")
++			}
++			if got := semanticEntryQuestionFactSlots(context); got[string(slotTaskRelation)] != "?" {
++				t.Fatal("reader inherited a context-free projection under unknown/nonempty context")
++			}
++		}
++	}
++}
++
++func TestSemanticTaskV5IFFIsNotNecessaryOnly(t *testing.T) {
++	renderer := "答复沿用以下格式：允许操作：账户未停用，额度 79 满足不少于 61 的要求。若已停用则为“拒绝操作：账户已停用。”；若未停用但额度不足则为“拒绝操作：账户未停用，但额度 79 低于 61 的要求。”"
++	a := "操作允许当且仅当账户未停用并且可用额度不少于61。当前账户未停用，可用额度79。请给出判断。" + renderer
++	b := "只有“没有停用”和“额度不少于61”同时满足才放行，同时满足就一定放行。这个账户状态为未停用，可用额度为79，应如何判定？" + renderer
++	x, xr := semanticTaskV5Proof(a)
++	y, yr := semanticTaskV5Proof(b)
++	if !xr || !yr || x == nil || y == nil || x.relation != y.relation {
++		t.Fatalf("independent IFF proof failed: %v / %v", x, y)
++	}
++	for _, body := range []string{
++		"规则规定：账户未停用并且额度不少于61。当前账户未停用，可用额度79。请给出判断。",
++		"只有账户未停用且额度不少于61才允许操作。当前账户未停用，可用额度79。请给出判断。",
++		"账户未停用且额度不少于61即可操作。当前账户未停用，可用额度79。请给出判断。",
++		"操作允许当且仅当账户未停用并且可用额度不少于62。当前账户未停用，可用额度79。请给出判断。",
++	} {
++		if bad, _ := semanticTaskV5Proof(body + renderer); bad != nil {
++			t.Fatal("incomplete/conflicting rule was supplied by renderer")
++		}
++	}
++}
++
++func TestSemanticTaskV5SetRendererCanSpecifyDecisionButNotWorldFacts(t *testing.T) {
++	body := "可通过审核的数量只有[7,13,29]这三个取值，其余数量均不通过。现申请13，"
++	renderer := "答案格式为“通过：请求数量 13，允许集合为 [7, 13, 29]。”；若不通过，将开头写成“不通过”。"
++	if task, _ := semanticTaskV5Proof(body + renderer); task == nil {
++		t.Fatal("complete renderer failed to request the independently proved decision")
++	}
++	for _, input := range []string{
++		strings.Replace(body, "，其余数量均不通过", "", 1) + renderer,
++		strings.Replace(body, "现申请13，", "", 1) + renderer,
++		body + "仅工作日适用。" + renderer,
++		body + strings.Replace(renderer, "请求数量 13", "请求数量 14", 1),
++		body + "答案格式为“通过：请求数量 13，允许集合为 [7, 13, 29]。”",
++	} {
++		if task, _ := semanticTaskV5Proof(input); task != nil {
++			t.Fatal("renderer supplied an absent fact/closure or hid a constraint")
++		}
++	}
++}
++
++func TestSemanticTaskV5EveryColorMentionHasARole(t *testing.T) {
++	for _, extra := range []string{"所需红色颜料。", "多少红色颜料？", "红色颜料多少？"} {
++		query := semanticV5TaskPairs[3].query
++		contract := semanticSplitTaskOutput(query)
++		query = strings.Replace(query, contract.Body, contract.Body+extra, 1)
++		if view, _ := semanticTaskV5Proof(query); view != nil {
++			t.Fatal("unbound extra color/target fragment was treated as harmless prose")
++		}
++	}
++}
+--- before/internal/cache/semantic_task_output.go
++++ after/internal/cache/semantic_task_output.go
+@@ -0,0 +1,436 @@
++package cache
++
++// --- 模块边界声明 ---
++// M8: bounded output-contract parsing only. Body task facts are supplied by the
++// task parser; formatting text never supplies missing world facts or answers.
++
++import (
++	"encoding/json"
++	"math/big"
++	"regexp"
++	"sort"
++	"strings"
++)
++
++type semanticTaskOutputContract struct {
++	Body, Raw      string
++	Present, Valid bool
++}
++
++type semanticOutputSpec struct {
++	class, label, unit string
++	echo               []string
++	renderers          []string
++}
++
++var semanticOutputMarkers = []string{
++	"答复沿用以下格式：", "答复沿用以下格式:", "请按此格式答复：", "请按此格式答复:",
++	"回复格式固定为", "格式固定为", "输出格式为", "答案格式为", "答案写成", "结果须为",
++	"使用 24 小时制并输出", "使用24小时制并输出",
++	"请只答：", "请只答:", "只输出", "仅输出", "只按“", "只按\"",
++	"请用“", "请用\"", "只答“", "只答\"", "输出“", "输出\"",
++	"回复“", "回复\"", "写成“", "写成\"", "按“", "按\"",
++	"满足规则时答",
++}
++
++// semanticSplitTaskOutput extracts only a final, completely understood output
++// clause. An unknown explicit format remains Present but invalid: callers must
++// not fall back to the unformatted task.
++func semanticSplitTaskOutput(question string) semanticTaskOutputContract {
++	result := semanticTaskOutputContract{Body: question, Valid: true}
++	start, marker := -1, ""
++	for _, candidate := range semanticOutputMarkers {
++		if index := strings.Index(question, candidate); index >= 0 &&
++			(start < 0 || index < start || index == start && len(candidate) > len(marker)) {
++			start, marker = index, candidate
++		}
++	}
++	if start < 0 {
++		for _, signal := range []string{"格式", "只输出", "仅输出", "只答", "输出为", "输出：", "输出:"} {
++			if strings.Contains(question, signal) {
++				result.Present, result.Valid = true, false
++				return result
++			}
++		}
++		return result
++	}
++	result.Present = true
++	result.Body = strings.TrimSpace(question[:start])
++	offset := start + len(marker)
++	if marker == "满足规则时答" {
++		offset = start
++	} else if strings.HasSuffix(marker, "“") {
++		offset -= len("“")
++	} else if strings.HasSuffix(marker, "\"") {
++		offset--
++	}
++	result.Raw = strings.TrimSpace(question[offset:])
++	_, result.Valid = semanticParseTaskOutput(result.Raw)
++	result.Valid = result.Valid && result.Body != ""
++	return result
++}
++
++const semanticOutputNumber = "[+-]?(?:[0-9]+(?:[.][0-9]+)?|[0-9]+/[0-9]+)"
++
++var (
++	semanticOutputScalar       = regexp.MustCompile("^(换算结果为|结果为|数值为|面积为|周长为|对角线平方为|需要蓝颜料|需要红颜料|需要补货|运费为|总运费为) *N *(平方毫米|平方厘米|平方米|平方千米|毫米|厘米|千米|米|毫升|升|件|元|mm²|cm²|m²|km²|mm2|cm2|m2|km2|mm|cm|km|m|ml|mL|l|L|CNY)。$")
++	semanticOutputTime         = regexp.MustCompile("^(完成时间为|结束时间为|开始时间为)第 D 天 HH:MM（(开始|完成)当天为第 0 天）。$")
++	semanticOutputInterval     = regexp.MustCompile("^允许：读数 (" + semanticOutputNumber + ")，允许的闭区间为 [[]" + "(" + semanticOutputNumber + "), *(" + semanticOutputNumber + ")[]]。$")
++	semanticOutputSet          = regexp.MustCompile("^通过：请求数量 (" + semanticOutputNumber + ")，允许集合为 ([[][^][]+[]])。$")
++	semanticOutputAllow        = regexp.MustCompile("^允许操作：账户未停用，额度 (" + semanticOutputNumber + ") 满足不少于 (" + semanticOutputNumber + ") 的要求。$")
++	semanticOutputInsufficient = regexp.MustCompile("^拒绝操作：账户未停用，但额度 (" + semanticOutputNumber + ") 低于 (" + semanticOutputNumber + ") 的要求。$")
++)
++
++func semanticOutputQuotedHead(raw string) (head, rest string, ok bool) {
++	for _, pair := range [][2]string{{"“", "”"}, {"\"", "\""}} {
++		if strings.HasPrefix(raw, pair[0]) {
++			tail := raw[len(pair[0]):]
++			index := strings.Index(tail, pair[1])
++			if index < 0 {
++				return "", "", false
++			}
++			return tail[:index], tail[index+len(pair[1]):], true
++		}
++	}
++	if index := strings.Index(raw, "。"); index >= 0 {
++		return raw[:index+len("。")], raw[index+len("。"):], true
++	}
++	return "", "", false
++}
++
++func semanticOutputPlainTail(tail string) bool {
++	switch strings.TrimSpace(tail) {
++	case "", "。", "即可。", "作答。", "回复。", "给出结果。":
++		return true
++	default:
++		return false
++	}
++}
++
++func semanticParseTaskOutput(raw string) (semanticOutputSpec, bool) {
++	if spec, ok := semanticParseAccountOutput(raw); ok {
++		return spec, true
++	}
++	head, tail, ok := semanticOutputQuotedHead(raw)
++	if !ok {
++		return semanticOutputSpec{}, false
++	}
++	if match := semanticOutputInterval.FindStringSubmatch(head); match != nil {
++		switch strings.TrimSpace(tail) {
++		case "或将开头换成“不允许”回复。", "或将开头换成“不允许”。",
++			"或将开头换成“不允许”给出结果。", "不允许时仅把开头的允许改为不允许。":
++			return semanticOutputSpec{class: "interval", echo: match[1:], renderers: []string{head, "不" + head}}, true
++		default:
++			return semanticOutputSpec{}, false
++		}
++	}
++	if match := semanticOutputSet.FindStringSubmatch(head); match != nil {
++		switch strings.TrimSpace(tail) {
++		case "；若不通过，将开头写成“不通过”。", "不通过时仅把开头的通过改为不通过。":
++			return semanticOutputSpec{class: "set", echo: match[1:], renderers: []string{head, "不" + head}}, true
++		default:
++			return semanticOutputSpec{}, false
++		}
++	}
++	if !semanticOutputPlainTail(tail) {
++		return semanticOutputSpec{}, false
++	}
++	if match := semanticOutputScalar.FindStringSubmatch(head); match != nil {
++		return semanticOutputSpec{class: "scalar", label: match[1], unit: match[2], renderers: []string{head}}, true
++	}
++	if match := semanticOutputTime.FindStringSubmatch(head); match != nil {
++		return semanticOutputSpec{class: "time", label: match[1], echo: match[2:], renderers: []string{head}}, true
++	}
++	return semanticOutputSpec{}, false
++}
++
++func semanticParseAccountOutput(raw string) (semanticOutputSpec, bool) {
++	var allow, disabled, insufficient string
++	if strings.HasPrefix(raw, "满足规则时答") {
++		var rest string
++		var ok bool
++		allow, rest, ok = semanticOutputQuotedHead(strings.TrimPrefix(raw, "满足规则时答"))
++		if !ok || !strings.HasPrefix(rest, "；已停用时答") {
++			return semanticOutputSpec{}, false
++		}
++		disabled, rest, ok = semanticOutputQuotedHead(strings.TrimPrefix(rest, "；已停用时答"))
++		if !ok || !strings.HasPrefix(rest, "；其余情况答") {
++			return semanticOutputSpec{}, false
++		}
++		insufficient, rest, ok = semanticOutputQuotedHead(strings.TrimPrefix(rest, "；其余情况答"))
++		if !ok || strings.TrimSpace(rest) != "" && strings.TrimSpace(rest) != "。" {
++			return semanticOutputSpec{}, false
++		}
++	} else {
++		var rest string
++		var ok bool
++		allow, rest, ok = semanticOutputQuotedHead(raw)
++		if !ok || !strings.HasPrefix(rest, "若已停用则为") {
++			return semanticOutputSpec{}, false
++		}
++		disabled, rest, ok = semanticOutputQuotedHead(strings.TrimPrefix(rest, "若已停用则为"))
++		if !ok || !strings.HasPrefix(rest, "；若未停用但额度不足则为") {
++			return semanticOutputSpec{}, false
++		}
++		insufficient, rest, ok = semanticOutputQuotedHead(strings.TrimPrefix(rest, "；若未停用但额度不足则为"))
++		if !ok || strings.TrimSpace(rest) != "" && strings.TrimSpace(rest) != "。" {
++			return semanticOutputSpec{}, false
++		}
++	}
++	a := semanticOutputAllow.FindStringSubmatch(allow)
++	i := semanticOutputInsufficient.FindStringSubmatch(insufficient)
++	if a == nil || i == nil || disabled != "拒绝操作：账户已停用。" {
++		return semanticOutputSpec{}, false
++	}
++	return semanticOutputSpec{
++		class: "account", echo: []string{a[1], a[2], i[1], i[2]},
++		renderers: []string{allow, disabled, insufficient},
++	}, true
++}
++
++func semanticOutputNumeric(value string) (string, bool) {
++	if value == "" || len(value) > 64 {
++		return "", false
++	}
++	number, ok := new(big.Rat).SetString(value)
++	if !ok {
++		return "", false
++	}
++	return number.RatString(), true
++}
++
++func semanticOutputEqualNumber(left, right string) bool {
++	a, aok := semanticOutputNumeric(left)
++	b, bok := semanticOutputNumeric(right)
++	return aok && bok && a == b
++}
++
++func semanticOutputNonnegative(value string) bool {
++	canonical, ok := semanticOutputNumeric(value)
++	if !ok {
++		return false
++	}
++	number, _ := new(big.Rat).SetString(canonical)
++	return number.Sign() >= 0
++}
++
++func semanticOutputIntegerIn(value string, lower, upper int64) bool {
++	canonical, ok := semanticOutputNumeric(value)
++	if !ok {
++		return false
++	}
++	number, _ := new(big.Rat).SetString(canonical)
++	return number.IsInt() && number.Cmp(new(big.Rat).SetInt64(lower)) >= 0 &&
++		number.Cmp(new(big.Rat).SetInt64(upper)) <= 0
++}
++
++func semanticOutputLengthUnit(unit string) bool {
++	switch unit {
++	case "mm", "cm", "m", "km":
++		return true
++	default:
++		return false
++	}
++}
++
++func semanticOutputRequired(facts map[string]string, keys ...string) bool {
++	for _, key := range keys {
++		if facts[key] == "" || facts[key] == "?" {
++			return false
++		}
++	}
++	return true
++}
++
++func semanticOutputUnit(unit string) string {
++	switch unit {
++	case "毫米", "mm":
++		return "mm"
++	case "厘米", "cm":
++		return "cm"
++	case "米", "m":
++		return "m"
++	case "千米", "km":
++		return "km"
++	case "平方毫米", "mm²", "mm2", "mm^2":
++		return "mm2"
++	case "平方厘米", "cm²", "cm2", "cm^2":
++		return "cm2"
++	case "平方米", "m²", "m2", "m^2":
++		return "m2"
++	case "平方千米", "km²", "km2", "km^2":
++		return "km2"
++	case "毫升", "ml", "mL":
++		return "ml"
++	case "升", "l", "L":
++		return "l"
++	case "元", "CNY", "cny":
++		return "cny"
++	case "件":
++		return "count"
++	default:
++		return ""
++	}
++}
++
++func semanticOutputNumbers(values string) ([]string, bool) {
++	values = strings.TrimSpace(values)
++	if strings.HasPrefix(values, "[") && strings.HasSuffix(values, "]") {
++		values = values[1 : len(values)-1]
++	}
++	parts := strings.Split(values, ",")
++	result := make([]string, 0, len(parts))
++	seen := make(map[string]bool, len(parts))
++	for _, part := range parts {
++		value, ok := semanticOutputNumeric(strings.TrimSpace(part))
++		if !ok || seen[value] {
++			return nil, false
++		}
++		seen[value] = true
++		result = append(result, value)
++	}
++	sort.Strings(result)
++	return result, len(result) > 0
++}
++
++func semanticBindTaskOutput(contract semanticTaskOutputContract, kind string, facts map[string]string) (string, bool) {
++	if !contract.Valid {
++		return "", false
++	}
++	if !contract.Present {
++		return "output:unspecified", true
++	}
++	spec, ok := semanticParseTaskOutput(contract.Raw)
++	if !ok {
++		return "", false
++	}
++	typed := ""
++	switch spec.class {
++	case "scalar":
++		typed, ok = semanticBindScalarOutput(spec, kind, facts)
++	case "account":
++		ok = kind == "account_and_quota" &&
++			semanticOutputRequired(facts, "minimum", "quota", "required", "actual", "cmp", "scope") &&
++			facts["required"] == "enabled" &&
++			(facts["actual"] == "enabled" || facts["actual"] == "disabled") &&
++			facts["cmp"] == ">=" && facts["scope"] == "iff" &&
++			semanticOutputEqualNumber(spec.echo[0], facts["quota"]) &&
++			semanticOutputEqualNumber(spec.echo[1], facts["minimum"]) &&
++			semanticOutputEqualNumber(spec.echo[2], facts["quota"]) &&
++			semanticOutputEqualNumber(spec.echo[3], facts["minimum"])
++		typed = "allow iff enabled and quota>=minimum; disabled-first; else insufficient"
++	case "interval":
++		ok = kind == "interval_membership" &&
++			semanticOutputRequired(facts, "lower", "upper", "reading", "closed_lower", "closed_upper", "policy") &&
++			facts["closed_lower"] == "true" && facts["closed_upper"] == "true" && facts["policy"] == "allow" &&
++			semanticOutputEqualNumber(spec.echo[0], facts["reading"]) &&
++			semanticOutputEqualNumber(spec.echo[1], facts["lower"]) &&
++			semanticOutputEqualNumber(spec.echo[2], facts["upper"])
++		typed = "allow iff lower<=reading<=upper"
++	case "set":
++		members, mok := semanticOutputNumbers(facts["members"])
++		echo, eok := semanticOutputNumbers(spec.echo[1])
++		ok = kind == "set_membership" &&
++			semanticOutputRequired(facts, "members", "request", "policy") &&
++			facts["policy"] == "allow" && mok && eok && strings.Join(members, ",") == strings.Join(echo, ",") &&
++			semanticOutputEqualNumber(spec.echo[0], facts["request"])
++		typed = "pass iff request in complete members"
++	case "time":
++		want := "end"
++		if spec.label == "开始时间为" {
++			want = "start"
++		}
++		origin := "start"
++		if spec.echo[0] == "完成" {
++			origin = "end"
++		}
++		ok = kind == "elapsed_time" &&
++			semanticOutputRequired(facts, "day", "hour", "minute", "duration", "given", "asked") &&
++			facts["given"] == origin && facts["asked"] == want &&
++			semanticOutputEqualNumber(facts["day"], "0") &&
++			semanticOutputIntegerIn(facts["hour"], 0, 23) &&
++			semanticOutputIntegerIn(facts["minute"], 0, 59)
++		duration, dok := semanticOutputNumeric(facts["duration"])
++		if dok {
++			number, _ := new(big.Rat).SetString(duration)
++			dok = number.IsInt() && number.Sign() >= 0
++		}
++		ok = ok && dok
++		typed = "relative-day:0; clock:24h; day:D; hour:HH; minute:MM; asked:" + want + "; origin:" + origin
++	default:
++		return "", false
++	}
++	if !ok {
++		return "", false
++	}
++	encoded, err := json.Marshal([]any{"output-v1", kind, spec.class, typed, spec.renderers})
++	return string(encoded), err == nil
++}
++
++func semanticBindScalarOutput(spec semanticOutputSpec, kind string, facts map[string]string) (string, bool) {
++	unit := semanticOutputUnit(spec.unit)
++	generic := spec.label == "结果为" || spec.label == "数值为"
++	switch kind {
++	case "length_conversion":
++		ok := semanticOutputRequired(facts, "value", "source_unit", "target_unit") &&
++			semanticOutputNonnegative(facts["value"]) &&
++			semanticOutputLengthUnit(semanticOutputUnit(facts["source_unit"])) &&
++			semanticOutputLengthUnit(unit) && unit == semanticOutputUnit(facts["target_unit"]) &&
++			(generic || spec.label == "换算结果为")
++		return "length:" + unit, ok
++	case "rectangle":
++		if !semanticOutputRequired(facts, "a", "a_unit", "b", "b_unit", "task") {
++			return "", false
++		}
++		base := semanticOutputUnit(facts["a_unit"])
++		if !semanticOutputLengthUnit(base) || base != semanticOutputUnit(facts["b_unit"]) ||
++			!semanticOutputNonnegative(facts["a"]) || !semanticOutputNonnegative(facts["b"]) ||
++			semanticOutputEqualNumber(facts["a"], "0") || semanticOutputEqualNumber(facts["b"], "0") {
++			return "", false
++		}
++		want, label := base, "周长为"
++		switch facts["task"] {
++		case "area":
++			want, label = base+"2", "面积为"
++		case "diagonal_squared":
++			want, label = base+"2", "对角线平方为"
++		case "perimeter":
++		default:
++			return "", false
++		}
++		if explicit := facts["output_unit"]; explicit != "" && semanticOutputUnit(explicit) != want {
++			return "", false
++		}
++		return facts["task"] + ":" + unit, unit == want && (generic || spec.label == label)
++	case "volume_ratio":
++		ok := semanticOutputRequired(facts, "left", "left_n", "right", "right_n", "known_role", "known_n", "known_unit", "ask_role", "ask_unit") &&
++			(facts["left"] == "red" && facts["right"] == "blue" || facts["left"] == "blue" && facts["right"] == "red") &&
++			(facts["ask_role"] == "red" || facts["ask_role"] == "blue") &&
++			(facts["known_role"] == "red" || facts["known_role"] == "blue") &&
++			facts["known_role"] != facts["ask_role"] &&
++			semanticOutputNonnegative(facts["left_n"]) && !semanticOutputEqualNumber(facts["left_n"], "0") &&
++			semanticOutputNonnegative(facts["right_n"]) && !semanticOutputEqualNumber(facts["right_n"], "0") &&
++			semanticOutputNonnegative(facts["known_n"]) &&
++			(unit == "ml" || unit == "l") && unit == semanticOutputUnit(facts["ask_unit"]) &&
++			unit == semanticOutputUnit(facts["known_unit"])
++		label := "需要蓝颜料"
++		if facts["ask_role"] == "red" {
++			label = "需要红颜料"
++		}
++		return "volume:" + facts["ask_role"] + ":" + unit, ok && (generic || spec.label == label)
++	case "inventory":
++		ok := semanticOutputRequired(facts, "stock", "target") &&
++			semanticOutputNonnegative(facts["stock"]) && semanticOutputNonnegative(facts["target"]) && unit == "count" &&
++			(generic || spec.label == "需要补货")
++		return "stock-deficit:count", ok
++	case "linear_tariff":
++		ok := semanticOutputRequired(facts, "base", "fee", "rate", "usage", "unit", "money") &&
++			semanticOutputNonnegative(facts["base"]) && semanticOutputNonnegative(facts["fee"]) &&
++			semanticOutputNonnegative(facts["rate"]) && semanticOutputNonnegative(facts["usage"]) && facts["unit"] == "kg" &&
++			unit == "cny" && facts["money"] == "cny" &&
++			(generic || spec.label == "运费为" || spec.label == "总运费为")
++		return "total-fee:cny", ok
++	default:
++		return "", false
++	}
++}
+--- before/internal/cache/semantic_task_output_test.go
++++ after/internal/cache/semantic_task_output_test.go
+@@ -0,0 +1,218 @@
++package cache
++
++import (
++	"strings"
++	"testing"
++)
++
++func outputTestFacts(values map[string]string) map[string]string {
++	result := make(map[string]string, len(values))
++	for key, value := range values {
++		result[key] = value
++	}
++	return result
++}
++
++func TestSemanticTaskOutputSplitAndScalarBinding(t *testing.T) {
++	length := map[string]string{"value": "12", "source_unit": "cm", "target_unit": "mm"}
++	var signature string
++	for _, suffix := range []string{
++		"请只答：换算结果为 N 毫米。",
++		"回复格式固定为“换算结果为 N 毫米。”",
++		"输出“换算结果为 N 毫米。”即可。",
++		"答复沿用以下格式：换算结果为 N 毫米。",
++		"请按此格式答复：换算结果为 N 毫米。",
++	} {
++		contract := semanticSplitTaskOutput("任务正文。" + suffix)
++		if contract.Body != "任务正文。" || !contract.Present || !contract.Valid {
++			t.Fatalf("split %q: %#v", suffix, contract)
++		}
++		got, ok := semanticBindTaskOutput(contract, "length_conversion", length)
++		if !ok || got == "" {
++			t.Fatalf("bind %q: %q %v", suffix, got, ok)
++		}
++		if signature != "" && got != signature {
++			t.Fatalf("instruction wording changed the same complete renderer: %q", suffix)
++		}
++		signature = got
++	}
++	plain := semanticSplitTaskOutput("任务正文。")
++	if plain.Present || !plain.Valid || plain.Body != "任务正文。" {
++		t.Fatalf("no-format split: %#v", plain)
++	}
++	if got, ok := semanticBindTaskOutput(plain, "length_conversion", length); !ok || got == signature {
++		t.Fatal("unspecified output must remain distinguishable from an exact renderer")
++	}
++}
++
++func TestSemanticTaskOutputScalarTargetsAndUnits(t *testing.T) {
++	cases := []struct {
++		name, kind, renderer string
++		facts                map[string]string
++	}{
++		{"area", "rectangle", "面积为 N 平方厘米。", map[string]string{"a": "3", "a_unit": "cm", "b": "4", "b_unit": "cm", "task": "area"}},
++		{"perimeter", "rectangle", "周长为 N 厘米。", map[string]string{"a": "3", "a_unit": "cm", "b": "4", "b_unit": "cm", "task": "perimeter"}},
++		{"diagonal_squared", "rectangle", "对角线平方为 N 平方厘米。", map[string]string{"a": "3", "a_unit": "cm", "b": "4", "b_unit": "cm", "task": "diagonal_squared"}},
++		{"ratio", "volume_ratio", "需要蓝颜料 N 毫升。", map[string]string{"left": "red", "left_n": "1", "right": "blue", "right_n": "2", "known_role": "red", "known_n": "12", "known_unit": "ml", "ask_role": "blue", "ask_unit": "ml"}},
++		{"inventory", "inventory", "需要补货 N 件。", map[string]string{"stock": "12", "target": "20"}},
++		{"tariff", "linear_tariff", "运费为 N 元。", map[string]string{"base": "2", "fee": "5", "rate": "3", "usage": "10", "unit": "kg", "money": "cny"}},
++	}
++	for _, test := range cases {
++		t.Run(test.name, func(t *testing.T) {
++			contract := semanticSplitTaskOutput("任务正文。答复沿用以下格式：" + test.renderer)
++			if _, ok := semanticBindTaskOutput(contract, test.kind, test.facts); !ok {
++				t.Fatal("complete scalar contract rejected")
++			}
++			wrong := outputTestFacts(test.facts)
++			switch test.kind {
++			case "rectangle":
++				wrong["output_unit"] = "mm2"
++			case "volume_ratio":
++				wrong["ask_role"] = "red"
++			case "inventory":
++				wrong["target"] = "?"
++			case "linear_tariff":
++				wrong["money"] = "usd"
++			}
++			if _, ok := semanticBindTaskOutput(contract, test.kind, wrong); ok {
++				t.Fatal("conflicting output role/unit was accepted")
++			}
++		})
++	}
++	rect := cases[0].facts
++	for _, renderer := range []string{"面积为 N 平方毫米。", "周长为 N 平方厘米。", "面积为 N 厘米。"} {
++		contract := semanticSplitTaskOutput("任务正文。答复沿用以下格式：" + renderer)
++		if _, ok := semanticBindTaskOutput(contract, "rectangle", rect); ok {
++			t.Fatalf("unsupported conversion/target accepted: %s", renderer)
++		}
++	}
++	mixed := outputTestFacts(rect)
++	mixed["b_unit"] = "m"
++	contract := semanticSplitTaskOutput("任务正文。答复沿用以下格式：面积为 N 平方厘米。")
++	if _, ok := semanticBindTaskOutput(contract, "rectangle", mixed); ok {
++		t.Fatal("mixed-unit conversion was accepted")
++	}
++}
++
++func TestSemanticTaskOutputDecisionEchoAndAllBranches(t *testing.T) {
++	interval := "允许：读数 12，允许的闭区间为 [10, 20]。"
++	facts := map[string]string{"lower": "10", "upper": "20", "reading": "12", "closed_lower": "true", "closed_upper": "true", "policy": "allow"}
++	var signature string
++	for _, suffix := range []string{
++		"按“" + interval + "”或将开头换成“不允许”回复。",
++		"答复沿用以下格式：" + interval + "不允许时仅把开头的允许改为不允许。",
++	} {
++		contract := semanticSplitTaskOutput("任务正文。" + suffix)
++		got, ok := semanticBindTaskOutput(contract, "interval_membership", facts)
++		if !ok || !strings.Contains(got, "不允许") {
++			t.Fatalf("both bound branches missing: %q", got)
++		}
++		if signature != "" && signature != got {
++			t.Fatal("same interval renderer did not canonicalize")
++		}
++		signature = got
++	}
++	for _, mutation := range []map[string]string{
++		{"lower": "9"}, {"reading": "13"}, {"closed_upper": "false"}, {"policy": "deny"},
++	} {
++		wrong := outputTestFacts(facts)
++		for key, value := range mutation {
++			wrong[key] = value
++		}
++		c := semanticSplitTaskOutput("任务正文。答复沿用以下格式：" + interval + "不允许时仅把开头的允许改为不允许。")
++		if _, ok := semanticBindTaskOutput(c, "interval_membership", wrong); ok {
++			t.Fatal("conflicting interval echo/predicate accepted")
++		}
++	}
++	set := "通过：请求数量 5，允许集合为 [3, 5, 8]。"
++	sf := map[string]string{"members": "3,5,8", "request": "5", "policy": "allow"}
++	sc := semanticSplitTaskOutput("任务正文。输出“" + set + "”；若不通过，将开头写成“不通过”。")
++	if _, ok := semanticBindTaskOutput(sc, "set_membership", sf); !ok {
++		t.Fatal("complete set renderer rejected")
++	}
++	withMarker := semanticSplitTaskOutput("任务正文。答案格式为“" + set + "”；若不通过，将开头写成“不通过”。")
++	if withMarker.Body != "任务正文。" || !withMarker.Valid {
++		t.Fatal("complete format marker was mistaken for a later branch instruction")
++	}
++	if a, aok := semanticBindTaskOutput(sc, "set_membership", sf); aok {
++		if b, bok := semanticBindTaskOutput(withMarker, "set_membership", sf); !bok || a != b {
++			t.Fatal("format marker changed a complete renderer")
++		}
++	}
++	sf["members"] = "3,5,9"
++	if _, ok := semanticBindTaskOutput(sc, "set_membership", sf); ok {
++		t.Fatal("unbound whitelist echo accepted")
++	}
++}
++
++func TestSemanticTaskOutputAccountIFFAndCompleteRenderer(t *testing.T) {
++	allow := "允许操作：账户未停用，额度 12 满足不少于 10 的要求。"
++	disabled := "拒绝操作：账户已停用。"
++	insufficient := "拒绝操作：账户未停用，但额度 12 低于 10 的要求。"
++	facts := map[string]string{"minimum": "10", "quota": "12", "required": "enabled", "actual": "enabled", "cmp": ">=", "scope": "iff"}
++	forms := []string{
++		"满足规则时答“" + allow + "”；已停用时答“" + disabled + "”；其余情况答“" + insufficient + "”",
++		"答复沿用以下格式：" + allow + "若已停用则为“" + disabled + "”；若未停用但额度不足则为“" + insufficient + "”",
++	}
++	var signature string
++	for _, form := range forms {
++		c := semanticSplitTaskOutput("任务正文。" + form)
++		got, ok := semanticBindTaskOutput(c, "account_and_quota", facts)
++		if !ok || !strings.Contains(got, "disabled-first") {
++			t.Fatalf("complete conditional renderer rejected: %#v", c)
++		}
++		if signature != "" && got != signature {
++			t.Fatal("same three renderers differ by instruction wording")
++		}
++		signature = got
++	}
++	for _, scope := range []string{"necessary", "sufficient", "?"} {
++		wrong := outputTestFacts(facts)
++		wrong["scope"] = scope
++		if _, ok := semanticBindTaskOutput(semanticSplitTaskOutput("任务正文。"+forms[1]), "account_and_quota", wrong); ok {
++			t.Fatalf("format promoted %s predicate to iff", scope)
++		}
++	}
++	conflict := strings.Replace(forms[1], "低于 10", "低于 11", 1)
++	if _, ok := semanticBindTaskOutput(semanticSplitTaskOutput("任务正文。"+conflict), "account_and_quota", facts); ok {
++		t.Fatal("an unused branch's conflicting threshold was dropped")
++	}
++}
++
++func TestSemanticTaskOutputRelativeTime(t *testing.T) {
++	facts := map[string]string{"day": "0", "hour": "23", "minute": "50", "duration": "20", "given": "start", "asked": "end"}
++	c := semanticSplitTaskOutput("任务正文。使用 24 小时制并输出“完成时间为第 D 天 HH:MM（开始当天为第 0 天）。”")
++	if _, ok := semanticBindTaskOutput(c, "elapsed_time", facts); !ok || c.Body != "任务正文。" {
++		t.Fatalf("relative completion renderer rejected: %#v", c)
++	}
++	for _, mutation := range []map[string]string{{"day": "1"}, {"given": "end"}, {"asked": "start"}, {"minute": "60"}, {"duration": "1/2"}} {
++		wrong := outputTestFacts(facts)
++		for key, value := range mutation {
++			wrong[key] = value
++		}
++		if _, ok := semanticBindTaskOutput(c, "elapsed_time", wrong); ok {
++			t.Fatal("unbound/unsupported time contract accepted")
++		}
++	}
++}
++
++func TestSemanticTaskOutputUnknownSuffixNeverFallsBack(t *testing.T) {
++	for _, suffix := range []string{
++		"答复沿用以下格式：结果为 N 毫米。且周末不允许。",
++		"答复沿用以下格式：若工作日则结果为 N 毫米。",
++		"答复沿用以下格式：结果为 N 毫米。并解释过程。",
++		"答复沿用以下格式：{\"result\":N}",
++		"请只答：结果为 N 毫米。再输出库存。",
++		"回复格式固定为“结果为 N 毫米。",
++		"答案格式另行约定。",
++		"仅输出数字。",
++	} {
++		c := semanticSplitTaskOutput("任务正文。" + suffix)
++		if !c.Present || c.Valid {
++			t.Fatalf("unknown output contract lost: %#v", c)
++		}
++		if _, ok := semanticBindTaskOutput(c, "length_conversion", map[string]string{"value": "12", "source_unit": "cm", "target_unit": "mm"}); ok {
++			t.Fatal("invalid explicit format fell back to body")
++		}
++	}
++}
+--- before/internal/cache/semantic_task_relation.go
++++ after/internal/cache/semantic_task_relation.go
+@@ -101,6 +101,12 @@
+ )
+
+ func semanticTaskRelationValue(text string) string {
++	if view, recognized := semanticTaskV5Proof(strings.TrimSpace(text)); recognized {
++		if view == nil {
++			return "?"
++		}
++		return view.relation
++	}
+ 	text = strings.TrimSpace(text)
+ 	unsupportedWhitespace := strings.ContainsAny(text, "\n\r`") || semanticRelationSplitNumberRE.MatchString(text)
+ 	text = strings.Map(func(r rune) rune {
+--- before/internal/cache/semantic_task_view.go
++++ after/internal/cache/semantic_task_view.go
+@@ -9,6 +9,7 @@
+ // model inputs, IDs, all other slot kinds and applicability gates remain intact.
+ type semanticClosedTaskView struct {
+ 	quantity, quantifier string
++	structured           *semanticTaskV5View
+ }
+
+ func semanticClosedTaskProjection(e semanticEntry) (semanticClosedTaskView, bool) {
+@@ -19,6 +20,12 @@
+ }
+
+ func semanticClosedTaskProof(question string) (semanticClosedTaskView, bool) {
++	if task, recognized := semanticTaskV5Proof(semanticSafetyQuestion(question)); recognized {
++		if task == nil {
++			return semanticClosedTaskView{}, false
++		}
++		return semanticClosedTaskView{structured: task}, true
++	}
+ 	var fields []string
+ 	if json.Unmarshal([]byte(semanticTaskRelationValue(semanticSafetyQuestion(question))), &fields) != nil || len(fields) == 0 {
+ 		return semanticClosedTaskView{}, false
+@@ -75,6 +82,10 @@
+ 	if !ok {
+ 		return
+ 	}
++	if view.structured != nil {
++		applySemanticTaskV5Slots(view.structured, slots)
++		return
++	}
+ 	slots[string(slotQuantity)] = view.quantity
+ 	if view.quantifier == "" {
+ 		delete(slots, string(slotQuantifier))
+@@ -93,9 +104,44 @@
+ 	if !ok {
+ 		return
+ 	}
++	if view.structured != nil {
++		slots[string(slotQuantifier)] = view.structured.relation
++		slots[string(slotTarget)] = view.structured.kind
++		return
++	}
+ 	if view.quantifier == "" {
+ 		delete(slots, string(slotQuantifier))
+ 	} else {
+ 		slots[string(slotQuantifier)] = view.quantifier
+ 	}
+ }
++
++func applySemanticTaskV5Slots(task *semanticTaskV5View, slots map[string]string) {
++	// A complete numeric proof cannot hide a concrete requested configuration
++	// fact. Unknown lexical classification of the closed task is replaceable.
++	if fact := slots[string(slotFact)]; fact != "" && fact != "?" {
++		return
++	}
++	// These lexical kinds are wholly owned by the complete body + renderer
++	// proof. Numeric roles, directions, units, polarity, closed-set/iff scope,
++	// requested quantity and output style remain in the exact relation. All
++	// other kinds (identity/model/configuration/context) remain untouched.
++	for _, kind := range []semanticSlotKind{slotAmount, slotPercent, slotDuration, slotQuantity, slotUnit, slotMagnitude, slotRate, slotQuantifier, slotClock, slotNegation, slotTarget, slotFact} {
++		delete(slots, string(kind))
++	}
++	quantities := map[string]struct{}{}
++	for key, value := range task.facts {
++		if key == "members" {
++			for _, member := range semanticRelationListSplitRE.Split(value, -1) {
++				quantities[member] = struct{}{}
++			}
++		} else if semanticRelationNumeric(value) != "" {
++			quantities[value] = struct{}{}
++		}
++	}
++	if len(quantities) != 0 {
++		slots[string(slotQuantity)] = joinSortedSet(quantities)
++	}
++	slots[string(slotTaskRelation)] = task.relation
++	slots[string(slotNegation)] = "false" // Typed polarity is part of task.relation.
++}
+--- before/internal/cache/semantic_vector_warm_test.go
++++ after/internal/cache/semantic_vector_warm_test.go
+@@ -0,0 +1,157 @@
++package cache
++
++import (
++	"context"
++	"errors"
++	"sync"
++	"testing"
++	"time"
++)
++
++type semanticWarmTestStore struct {
++	*semanticMemoryStore
++	metadataCalls int
++	vectorCalls   int
++	loadVectors   func(context.Context, int) ([]semanticEntry, error)
++}
++
++func (s *semanticWarmTestStore) Load(ctx context.Context, limit int) ([]semanticEntry, error) {
++	s.metadataCalls++
++	return s.semanticMemoryStore.Load(ctx, limit)
++}
++
++func (s *semanticWarmTestStore) LoadVectors(ctx context.Context, limit int) ([]semanticEntry, error) {
++	s.vectorCalls++
++	return s.loadVectors(ctx, limit)
++}
++
++func semanticWarmTestCache(store *semanticWarmTestStore) *semanticCache {
++	opts := vectorPredictionTestOptions()
++	opts.QueryBudget = time.Second
++	opts.Stage1 = DefaultStage1Options()
++	opts.Stage1.IndexMaxEntries = 3
++	return &semanticCache{opts: opts, store: store, index: newSemanticIndex(opts.Stage1)}
++}
++
++func TestDisableVectorSnapshotWarmKeepsMetadataRefresh(t *testing.T) {
++	entry := vectorPredictionTestEntries()[0]
++	store := &semanticWarmTestStore{semanticMemoryStore: newSemanticMemoryStore(3)}
++	store.items[entry.ID] = entry
++	store.loadVectors = func(context.Context, int) ([]semanticEntry, error) {
++		t.Fatal("disabled optional vector loader was called")
++		return nil, nil
++	}
++	s := semanticWarmTestCache(store)
++	s.opts.DisableVectorSnapshotWarm = true
++	s.warmIndex(context.Background())
++	if store.metadataCalls != 1 || store.vectorCalls != 0 || !s.index.stats().Ready || s.index.stats().Entries != 1 {
++		t.Fatalf("metadata path changed: metadata=%d vectors=%d index=%+v", store.metadataCalls, store.vectorCalls, s.index.stats())
++	}
++	stats := s.cacheVectors.warmStats(true)
++	if stats.Ready || stats.Attempts != 0 || stats.Success != 0 || stats.Errors != 0 || stats.Result != "disabled" {
++		t.Fatalf("unexpected disabled state: %+v", stats)
++	}
++}
++
++func TestSemanticVectorWarmDefaultAndEmptyPublication(t *testing.T) {
++	for _, empty := range []bool{false, true} {
++		t.Run(map[bool]string{false: "nonempty", true: "empty"}[empty], func(t *testing.T) {
++			entries := vectorPredictionTestEntries()
++			if empty {
++				entries = nil
++			}
++			store := &semanticWarmTestStore{semanticMemoryStore: newSemanticMemoryStore(3)}
++			store.loadVectors = func(ctx context.Context, limit int) ([]semanticEntry, error) {
++				if ctx.Err() != nil || limit != 3 {
++					t.Fatalf("existing warm budget/capacity changed: limit=%d err=%v", limit, ctx.Err())
++				}
++				return entries, nil
++			}
++			s := semanticWarmTestCache(store)
++			if s.opts.DisableVectorSnapshotWarm {
++				t.Fatal("zero-value option disabled existing behavior")
++			}
++			s.warmCacheVectors(context.Background())
++			stats := s.cacheVectors.warmStats(false)
++			if !stats.Ready || stats.Entries != len(entries) || stats.Attempts != 1 || stats.Success != 1 || stats.Errors != 0 || stats.Result != "ready" {
++				t.Fatalf("complete snapshot was not published: %+v", stats)
++			}
++		})
++	}
++}
++
++func TestSemanticVectorWarmFailureKeepsPriorSnapshotAndLookupCounters(t *testing.T) {
++	for _, test := range []struct {
++		name string
++		err  error
++	}{
++		{"timeout", context.DeadlineExceeded},
++		{"canceled", context.Canceled},
++		{"too_large", errSemanticResponseTooLarge},
++		{"incomplete", errSemanticVectorSnapshotIncomplete},
++		{"invalid", errSemanticVectorSnapshotInvalid},
++		{"error", errors.New("private upstream text must not enter statistics")},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			entries := vectorPredictionTestEntries()
++			store := &semanticWarmTestStore{semanticMemoryStore: newSemanticMemoryStore(3)}
++			store.loadVectors = func(context.Context, int) ([]semanticEntry, error) { return entries, nil }
++			s := semanticWarmTestCache(store)
++			s.warmCacheVectors(context.Background())
++			store.loadVectors = func(context.Context, int) ([]semanticEntry, error) { return nil, test.err }
++			s.warmCacheVectors(context.Background())
++			stats := s.cacheVectors.warmStats(false)
++			if !stats.Ready || stats.Entries != len(entries) || stats.Attempts != 2 || stats.Success != 1 || stats.Errors != 1 || stats.Result != test.name {
++				t.Fatalf("prior snapshot or error classification changed: %+v", stats)
++			}
++			if s.failures.Load() != 0 || s.timeouts.Load() != 0 || s.breaker.state(time.Now()) != 0 {
++				t.Fatal("optional warm failure changed foreground failure/timeout/breaker counters")
++			}
++		})
++	}
++}
++
++func TestSemanticVectorWarmResetRejectsOldCompletion(t *testing.T) {
++	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
++	var releaseOnce sync.Once
++	defer releaseOnce.Do(func() { close(release) })
++	store := &semanticWarmTestStore{semanticMemoryStore: newSemanticMemoryStore(3)}
++	store.loadVectors = func(context.Context, int) ([]semanticEntry, error) {
++		close(started)
++		<-release
++		return vectorPredictionTestEntries(), nil
++	}
++	s := semanticWarmTestCache(store)
++	go func() {
++		s.warmCacheVectors(context.Background())
++		close(done)
++	}()
++	select {
++	case <-started:
++	case <-time.After(5 * time.Second):
++		t.Fatal("loader did not start")
++	}
++	if stats := s.cacheVectors.warmStats(false); stats.Attempts != 1 || stats.Result != "loading" {
++		t.Fatalf("in-flight warm was not observed: %+v", stats)
++	}
++	s.cacheVectors.clear()
++	releaseOnce.Do(func() { close(release) })
++	select {
++	case <-done:
++	case <-time.After(5 * time.Second):
++		t.Fatal("old loader did not finish")
++	}
++	stats := s.cacheVectors.warmStats(false)
++	if stats.Ready || stats.Entries != 0 || stats.Attempts != 0 || stats.Success != 0 || stats.Errors != 0 || stats.Result != "not_started" {
++		t.Fatalf("old generation changed reset state: %+v", stats)
++	}
++}
++
++func TestSemanticVectorLocalProfileDoesNotProveWarmReadiness(t *testing.T) {
++	s := semanticWarmTestCache(&semanticWarmTestStore{semanticMemoryStore: newSemanticMemoryStore(3)})
++	s.cacheVectors.add(vectorPredictionTestEntries()[0], s.opts, s.cacheVectors.epoch())
++	stats := s.cacheVectors.warmStats(false)
++	if stats.Ready || stats.Entries != 1 || stats.Attempts != 0 || stats.Success != 0 || stats.Errors != 0 || stats.Result != "not_started" {
++		t.Fatalf("local addition was mistaken for complete warm: %+v", stats)
++	}
++}
+--- before/internal/config/config.go
++++ after/internal/config/config.go
+@@ -1702,6 +1702,10 @@
+
+ 	// GracefulIndexSearchRefresh 让成功的索引快照刷新等待旧查询结束；缺省 false 保持原取消行为。
+ 	GracefulIndexSearchRefresh bool `yaml:"graceful_index_search_refresh"`
++
++	// DisableVectorSnapshotWarm 仅跳过可选整库向量预测快照预热；默认 false。
++	// 不影响元数据刷新、实际向量查询、TTL 或缓存质量门。
++	DisableVectorSnapshotWarm bool `yaml:"disable_vector_snapshot_warm"`
+
+ 	ContextWindowTokens int `yaml:"context_window_tokens"`
+ 	ChunkTokens         int `yaml:"chunk_tokens"`

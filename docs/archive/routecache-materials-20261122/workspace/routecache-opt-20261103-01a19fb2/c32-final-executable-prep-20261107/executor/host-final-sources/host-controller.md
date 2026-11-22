@@ -1,0 +1,55 @@
+# 普通单控制入口（仅离线准备）
+
+`host_controller.py`默认只读四份精确文件及SHA，不创建token、pipe、卷、服务或库存。当前包的PREP/NO_GO不能执行。未来正式入口为：
+
+```powershell
+<ordinary-python.exe> -B executor/host_controller.py --session <session-template.json> --approved-session-sha256 <sha> --manifest <protected-provision-manifest.json> --approved-manifest-sha256 <sha> --approval <approval.json> --approved-approval-sha256 <sha> --seal <package-seal.json> --approved-seal-sha256 <sha>
+```
+
+只有批准及真实前提全部齐备后才可加`--execute`。四个文件任一漂移、PREP/NO_GO、错phase/nonce、错固定目录均先拒绝；本轮没有执行此参数。host不写账本，不提权，不运行任意shell命令。
+
+## 接口及人工管理员边界
+
+session采用现有`routecache-admin-coordinator-v1`，max_session_seconds=9635，phase_order固定diag01、D/G/G/D/D/G六个C32、C64 D/G，allow_exact_detach=true。另含`host_plan={path,sha256}`；plan为`routecache-host-plan-v1`，含runtime_admission、control_root和恰9个phase_inputs，单项为：
+
+```json
+{"phase_id":"diag01","template":{"path":"...","sha256":"..."},"proof_inputs":{"mode":"DEFERRED_EXACT_PATH","path":"<该phase report>/host-resource/precharge-input.json","sha256":null},"worker_python":{"path":"...python.exe","sha256":"..."}}
+```
+
+也支持已有精确path/SHA的proof_inputs。未来项不要求提前付款或提前出现。当前phase预算起点前只读其精确deferred文件一次（256KiB以内），无轮询或人工无限等待；缺失立即NO_GO，其后NOT_RUN。该输入须由外部已授权的普通账本步骤/代理在触发前提供；host本身不预扣九臂。对应snapshot实际bytes/SHA必须与证据根**当前**load-ledger.jsonl完全一致，且唯一真实LOAD_CHARGED_BEFORE_ACTIVATION事件的phase/nonce/605、1300或500秒吻合；转拨2787、保护11853也须真实匹配。自报snapshot不能替代实际账本。snapshot/input位于该phase report，不能复用失败输出。
+
+host复用admit.validate_financial_inputs：proof.transfer_event_ledger_line_sha256须指实际账本唯一PROTECTED_BUDGET_TRANSFER行（不含换行）；该行含同nonce、transfer2787、from_bucket protected、protected14640→11853、unreserved5848→8635、ceiling86400，且在当前phase真实charge之前。同nonce重复转拨或任意phase重复收费均拒；保留旧scalar但没有真实转拨行也不能激活。
+
+execute首次只读查询真实ordinary PID/GetProcessTimes原始creation FILETIME/SID，拒elevated/restricted源token；原session只有controller的这三个字段可据实替换。actual-session是普通控制文件，明确不是authority文件，保存其SHA后打印`WAIT_MANUAL_SINGLE_ADMIN`。管理员以这个真实SHA手动启动唯一已批准admin_coordinator；host不调用UAC。等待计入同一9635秒组截止。coordinator再以kernel pipe client PID、creation及SID核同一host。host在进程内调用restricted_launcher.launch，不以子进程代发pipe。
+
+## 时间与取样
+
+每phase开始先读真实财务输入，再固定budget_started_unix_ns。共享45秒内首次ordinary负向probe baseline先创建一次，随后的原完整库存single-call45cap与RAM>=14495514624字节/至少30秒采样并行；RAM持续至库存已完成且可准入，最长仍45。baseline retained目录在库存之前形成并在完整scope中。库存/RAM任一失败、未完成或超期均NO_GO，无重试。若同步库存OS调用未返回，保留scanner_inflight=UNKNOWN_NOT_INTERRUPTED；不声称45秒必能打断OS调用。
+
+native8臂的phase_started=budget_started，因此45包含在原startup180内；diag额外45后phase_started=prearm_completed，旧10/200/180/120/40截止不变。diag605、C32每臂1300、C64每臂500、provision230，总9635； proposed累计74547、保护11853，实际账本未由本文件改变。所有时钟、helper首样本、token/probe/物化和模型启动消耗原截止，不能重给启动时间。
+
+phase_start返回两个真实helper PID/FILETIME/header路径。host核same-file header、nonce、phase、manifest、工具链、GUID及几何，在原diag10/native180内等待**既有producer**两个首个完整sample，然后才启动worker；没有新FSCTL或扫描重试。原资源绑定只将两个helper文件放paths；专项另设fullscope_path，避免等首库存又等首HTTP的死锁。
+
+diag唯一host扫描线程等卷内http-meta/q-e0-upsert-0-a01.json的真实完成记录，随后串行执行恰两次原完整库存，每次原scope/排除/物理去重不变、最多45秒、不重试，完整原stock及JSONL位于report/host-resource。worker独立核两份均与实际mutation区间重叠；窗口不够就FAIL，不延长epoch或用停库库存补齐。scanner失败写一次host-abort.json，原worker StopControl锁存首错并清理；其后phase全部NOT_RUN。
+
+## 停止与证据
+
+host保留launcher真实worker退出、Job active count、精确FILETIME及stdio释放证明。coverage从closed中真实work_started_unix_ns起算，不能从含prearm的native预算原点起算；末sample的call_before须覆盖真实最后API、worker退出、stdio释放的最晚时刻。phase_stop继承第一次close的原40秒截止；不因等待、helper停止、卸载、校验或新RPC续期。成功需要两个helper实际0退出、无forced/首错/丢流以及精确卸载；失败只发一次end_session，最多领取既有provision unused40，不重试当前phase。所有backing保留。
+
+业务/内部流全关闭后且detach前，host逐项真实hash核native-final原source_receipts，保存每phase一个witness bundle（每项index保持完整顺序）；不是重新计算历史成绩。native-final原字节复制到controlmetadata。卸载后以同一WindowsBackend.file_identity读取backing的完整FileID/EOF/allocation/fixed footer，与detach前完全相等，生成container回执；**此身份不是整个VHD内容哈希**。原内层path/SHA、真实witness、容器回执和实际closing链一同保留。外层source_receipts只放卸载后仍可读的plain path/SHA；reports可以直接校验，不能以自报integrity布尔替代闭合。
+
+普通host只给自己新建/明确owned的control及host-resource设置ACL，通过同一deny-delete句柄修改DACL并读回精确owner/protected ACL；普通SID可写、phase SID只读、OWNER RIGHTS仅ReadControl。先验证目录无reparse，外部当前precharge文件也逐项核同一owner/DACL。真正restricted拒写、实际volume身份、pipe、token、helper stop及卸载仍须未来实机验证，当前没有此类PASS。
+
+接口依据：[Microsoft SetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo)、[GetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo)；源码只请求DACL修改及READ_CONTROL，不借此请求WRITE_OWNER。
+
+## 空间和有限离线证据
+
+每phase stock/proof/binding/launcher均在该phase report固定容器。ordinary外部控制总门为3.5MiB-16KiB，单文件256KiB，64KiB保守allocation取整，整组同一BoundedReceipts不重置；authority journal4MiB+static512KiB以及probe16KiB合计仍为原8MiB子包络，不追加门。正常静态最少文件为8native×5（原native字节、witnessbundle、两container、closing）+diag3+session/bootstrap/baseline/end/result5=48。
+
+9phase完整fake fixture实际48文件、logical195137字节、保守allocated3145728字节，对ordinary门3653632字节；见host-assembly-fixtures-run01/sizing/offline-sizing.json。这是离线fixture测量，不证明真实session/长测输出可装下。任何实际record/file/group/container容量不足均FAIL并保留，不裁剪证据。
+
+fresh prearm remaining_growth固定184549376字节（完整audit112+finish64保守余量）。fresh库存已含本轮prep仍再全额预留会更严；旧规划缺口1118221233字节不是未来实际准入必然足额的保证。真实空间、业务输出需求、OS/API退出时延与性能全部未验证。
+
+新增离线记录：host-controller-run01.log 8/8；host-assembly-run01.log 3/3；host-coverage-run01.log 1/1；host-financial-prearm-run01.log 4/4；host-deferred-financial-run01.log 6/6（其中两个prearm与财务组因相关输入协议变化定向回归）。旧13/5/1/4及已验收生产源构建、历史benchmark未重跑。本轮服务、HTTP、volume/token/pipe API、真实库存、账本写入均0。
+
+最终新增host-module-deps-run01.log 1/1（真正加载固定volume源码但任何WinDLL调用即失败，修复两个跨目录依赖）；host-finance-shared-run01.log 7/7（新增共享转拨证明1项及受影响财务/deferred/prearm6项定向回归）。合并覆盖18个不同host用例，不把各日志重复执行项相加冒充独立重复证据。

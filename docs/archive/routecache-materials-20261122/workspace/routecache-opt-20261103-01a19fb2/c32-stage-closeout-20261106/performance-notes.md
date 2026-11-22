@@ -1,0 +1,9 @@
+# 性能与身份只读复核
+
+单次固定Mock C32 D→G，D不经过网关，G为DG22＋P完整缓存；默认基线保持B24。D/G请求分母11807/20028，错误、超时、取消均0。TTFT P99降低49.59%、全请求平均TPOT降低38.93%、成功RPS提高69.75%；TTFT P50退化30.41%、TPOT P50退化10.33%。TPOT为ms/Mock工作单位，全部请求的均值包含HIT单帧回放零值，不是真实token生成时延。原生RPS分母D601.900545024/G601.457988352秒保留。
+
+受测网关gateway-P.exe SHA256为2721b8a0a4cd51402139a3f15e0ee435af7f9513516ce1689dece36abadebe9d；Mock为9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7。实际G配置SHA为c9ba4be5b003da28375b29cb8bfd49e543c19764feaadb3fb17ff4e166e7c129，规范化配置a89bdf950543b85c0f7e954acda2fbf4dbabe0506b3c94acbbbc28381becd92a；配置含任务凭据，只交付脱敏副本与身份，不公开私有配置内容。
+
+构建源是历史base 2c4bdebb1a6efdbe46070e05ae35f86b4d6475ac、133项生产Go/module文件和P两文件overlay，不能只按该Git提交认为等价。当前133项源码、4项overlay文件及source seal、P overlay清单逐SHA通过，原before/after与build-inputs完全一致。C30可移植交付中的source-identities.json及两份实验补丁说明B24→DG22→P路径；其parser-P历史二进制SHA与此次实际网关吻合。C32交付包是工具链及成绩证据，不应误称另含完整DG22源码。
+
+选定原成绩、原生汇总/逐请求文件、运行/配置回执、二进制均按原索引当前SHA与长度复核；精确列表及本地路径见performance-audit.json。本轮不运行reporter、验证脚本、构建或压测。原逐请求材料仍在本地l32fx，不能声称已公开上传；公共仓库可访问C30来源身份和C32相对链接。不能据单次不同长度输入前缀建立相同请求配对因果结论。第3—10分钟guard实际改派为0，不能声称长期预测持续生效。

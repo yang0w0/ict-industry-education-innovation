@@ -1,0 +1,14 @@
+--- a/tests/l3-acceptance/perf_day.py
++++ b/tests/l3-acceptance/perf_day.py
+@@ -170,9 +170,8 @@
+     window=master.get("current_service_window") or {}
+     if window.get("status")!="authorized" or window.get("owner")!="C" or window.get("plan_sha256")!=sha(path):
+         raise ValueError("main immutable measurement window does not match")
+-    if formal_mode:
+-        from perf_day_calendar import check_calendar_admission
+-        check_calendar_admission(plan, master)
++    if formal_mode and time.time()+plan["wall_limit_seconds"]+120>=1793462399:
++        raise ValueError("insufficient remaining deadline for drain and evidence closure")
+     for name,expected in plan["source_hashes"].items():
+         if sha(name)!=expected: raise ValueError("producer source drift: "+name)
+     for asset in plan["assets"].values():

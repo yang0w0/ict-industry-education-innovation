@@ -1,0 +1,33 @@
+N1/N3 首阶段离线走查（独立于冻结05；未运行Go/native/新测试，未修改任何产品代码）
+
+来源：同888封存cee94168…、网关d055…、Mock28ea…。13个实际源码文件SHA见BASELINE.json，调用位置见CALL-EVIDENCE.json。05请求875023fb…及runner303acc44…实查未变。当前路由仍R0，新增方案无实测收益。
+
+1. 学习与时钟
+OnRequestEnd(registry.go:782)同时减在途、更新错误率和成功请求TTFT EWMA，时间戳为完成时time.Now。M11在server.go:3129-3135收到DONE、CloseWithReader后releaseSchedulerSlot，再flushCache和recordStreamMetrics；后者:2921调用OnRequestDecodeUnit，再委托OnRequestDecode。后者TPOT更新:892和长度样本:911都写LastSampleAt，只有TPOT另写LastDecodeSampleAt。所以LastSampleAt是综合样本的提交时刻，既不是TTFT物理观察时刻，也不能独立代表其最近一次更新。M7衰减:4616、TTFT年龄诊断:4323、信号表:4402、freshMedian:4712都读取该共享字段。
+
+现有首可见正文在server.go:2973-2989，先解析SSE再Write，时间基准是请求start；不等于客户端收到的原生TTFT。stream Adapter在:366只交回Body、未预读。staged headers返回后:1446-1449可能先完成lookup，pipeStream:2387随后才读正文。故当前visible可含仲裁延迟，不是纯节点速度。Provider生成首内容（只有同ID Mock日志可事后查）、网关独立读到origin首内容（当前缺接口）、网关准备交付正文、客户端收到正文四个时刻必须分别命名。不得直接减整段lookup，因为两者重叠。
+
+已复用取消线FIRST-CONTENT-INTERFACE-NOTE.md，但它基于旧v7；本次逐字节重核显示registry/scalar_observation/adapter相同，server/request_execution不同，因此当前定位以888为准，不沿用旧行号/版本证明。旧909d WC08同ID坏例native首正文1251.3321ms、结束3276.1035ms，差2024.7714ms。它只是同请求正文后尾长，未记录M4精确更新时间，不能冒充精确反馈迟滞，更不能倒推派发时可见状态。
+
+最小候选N1a：新增独立TTFT提交时刻（仅TTFT实际更新时写）及可选物理observedAt，保留综合LastSampleAt和旧R0消费者，先提供同开销的对照观测。缺物理observedAt就是unknown，不用decode提交时间填补。N1b才考虑独立origin-first-content回馈：需要取消成员的单reader、有界字节归属接口。M4新入口只记样本，不释放在途、不结算健康/错误、不得提前调用OnRequestEnd；每request/attempt/backend+eventID去重。即时样本尚未知最终成功，必须标provisional，和既有成功终态EWMA分池；晚失败/取消仅影响当时之后的资格，不用未来终态筛选后伪称线上已知。被HIT丢弃、遮蔽、没有有效内容的样本不能混成成功节点速度。该资格合同尚需组长协调确认，当前不交半成品可执行补丁。
+
+2. 健康/负载屏障
+collector.Run:261先probeAll再scrapeAll，之后一个select串行执行两类轮次，每类内部按节点fanout并wg.Wait。快节点结果是各自完成即发布，不能说整轮原子发布；慢节点主要推迟下一类/下一轮的启动。冻结配置health2s/metrics3s，main只覆盖周期，保留DefaultConfig两个timeout各2s；任务过载时ticker会合并，实际间隔不是固定3s。MetricsScrapedAt只在至少一字段有效时刷新。过去坏例scrape年龄2415ms也可能仅是正常3s周期，现有日志没有当轮probe起止，不能归因为健康屏障确已造成该样本迟滞。
+
+候选N1c：仅在后续新分支评审两个独立串行循环（每种最多一轮，不叠加同种采集），共同ctx退出后join；保留每操作deadline、每节点发布与错误/陈旧语义。开关默认旧循环以便同构建R0；需要量化额外并行HTTP/CPU成本。没有健康阻塞实证，不预称它能改善C32 P99，不与N1b或05参数收益相加。
+
+3. 上下文硬准入和工作量不能混写
+Estimator.compute:115-145估messages/tools/response_format及模板输入，不包含输出。Pick的hardfilter输入为needTokens+margin(:1726/1793)，workTokens为need+expected+margin并在:2409/2430原子预留，Explain约:3497也按输入计算ContextRatio。当前硬过滤漏掉显式输出上限，但不能简单把expectedOutput加进全局requiredTokens：它会同时改评分尺度，并把缺省/扫描失败的软估计当成客户端硬上限，造成无端拒绝。
+
+parseExpectedOutputTokens(eta.go:689)优先max_completion_tokens，再max_tokens，缺省256；请求体超过256KiB、解析失败、非正值回退默认。API chatRequest只读model/messages/stream，其他字段原字节透传；HTTPAdapter不规范化输出字段。新发现：Mock chatRequest(main.go:305)只认max_tokens，:688只据此截断，完全没有max_completion_tokens字段。因此两个名称同时出现时，M7预测和实际Mock上限可以不同；不能把M7解释的别名直接升级为硬上下文契约。冻结请求池只带max_tokens=128，此发现不改变05，不把它追认为既有C32恶化原因。
+
+最小候选N3a（待合同）：保留parseExpectedOutputTokens原兼容入口；另返回OutputBound{value,source,explicit,recognized,scanStatus}，区分客户端有效显式值、合法缺省、过大未扫描、无效值。只对已与转发后端协议一致的显式上限计算contextNeed=input+margin+bound；其余按已声明缺省策略维持旧硬过滤并暴露bound_unknown，不能静默用256作硬上限。工作量workNeed继续输入+软预计输出+margin、只预留一次；上下文检查不再把工作量加第二遍。所有加法用checked int64，溢出必须明确拒绝/报错，不能沿旧workTokens<0置0而绕过预算。评分ContextRatio先保持原输入口径，另记hard_context_required，以免顺手改变weighted_cost。别名优先级/规范化由组长协调M11/后端合同统一，不能写Mock节点特例。
+
+离线边界例（数学推导，不是已运行Go测试）：MaxCtx1000、hardRatio.9、输入700、margin128，旧硬need828放行；已认可显式输出180时need1008应拒绝。省略输出时默认软256，不能据此把旧828放行无端改为1084硬拒。两别名同时为completion16/tokens180时，当前M7算16、Mock实际180，需先统一协议。极大显式值与输入相加可溢出，有效工作量不能变0。MaxCtx未知、估算输入与真实tokenizer差异也须保留unknown；本方案不证明真实模型容量或40%收益。
+
+4. 下一阶段验证与依赖
+先等05真实8臂，收到有效票立即中断本离线工作，不改05。后续所有实现必须新编号/新源/新构建/原策略开关，cache/Mock/GT/pool固定，只有总协调新票可运行。
+N1：decode-only不刷新TTFT时钟；首内容一次/重复回调/重试attempt；首角色/心跳/坏JSON/截断不成正文；慢lookup遮蔽；HIT取消及失败/非流式上界标签；首回调不减槽、结束恰一次释放；速度/身份互换、饱和、故障回退；新旧观察开销相同。
+N1c：一节点健康超时仍能观察其他节点metrics开始/完成；同类不重叠、总并行有界、ctx退出join、超时陈旧字段、CPU额外成本。禁止以3s周期本身证明健康阻塞。
+N3：显式两字段及并存优先级、缺省/null/0/负数/非整数/重复键、256KiB边界、输入接近容量、unknownMaxCtx、checked溢出、工作预算只计一次、lease Commit/Cancel和并发原子回退、Pick/Explain同口径。协议别名未统一不能宣传通用硬上限支持。
+依赖只交组长：取消成员提供独立首内容有界读取合同；M11/后端声明统一输出字段语义；组长决定provisional资格和新的默认准入合同。当前交付为可评审方案与真实调用证据，无已应用补丁、无新测试/原生收益。

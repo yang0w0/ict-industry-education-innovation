@@ -1,0 +1,14 @@
+--- perf_day_native.py
++++ perf_day_native.py
+@@ -181,11 +181,4 @@
+     if plan.get("qdrant_wal_open_tmp_rescan") and not plan.get("resource_supplement"):
+         raise ValueError("WAL observation requires its separately frozen resource supplement")
+-    if type(plan.get("gzip_closed_gateway_logs", False)) is not bool:
+-        raise ValueError("closed log representation policy must be an explicit bool")
+-    if plan.get("gzip_closed_gateway_logs") and (
+-            not plan.get("log_representation_supplement")
+-            or type(plan.get("closed_gateway_log_gzip_limit_bytes")) is not int
+-            or plan["closed_gateway_log_gzip_limit_bytes"] != 25165824):
+-        raise ValueError("closed logs require the frozen supplement and24MiB encoded bound")
+     if (not .25 <= plan.get("sample_interval_seconds", .25) <= 1
+             or plan.get("cleanup_reserve_seconds", 0) < 180

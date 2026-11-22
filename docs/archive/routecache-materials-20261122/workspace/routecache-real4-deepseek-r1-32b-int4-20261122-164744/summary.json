@@ -1,0 +1,130 @@
+{
+  "status": "preflight_rejected",
+  "sealed_build": {
+    "gateway_sha256": "6ec8b3881c4b85ace02f6a71855894e6fe42c76b1d8e93dac5d8a5672078d1e0",
+    "profile_sha256": "840b656eb1d2e5a5b376dfd72bfc40bad046e9182562de08c86219ba5fa9ce38",
+    "embedding_sha256": "985a5f09aa614204089ae688d0417c69dfd503c40f753a56147c5b0522824877",
+    "git_head": "c4858c06f9aac3a03acd4326d6a4a4798a96408f",
+    "source": "routecache-prefill-burst-20261122/ch15-main working tree",
+    "target": "linux/amd64; CGO_ENABLED=0; -trimpath",
+    "dataset_archive_sha256": "7cdb1a7453c6c730a261374455f2eb0cb34d13d13686446efb2d9be0b1a69ba6",
+    "workload_sha256": {
+      "requests.jsonl": "01e33ef982a00d8fc6dcc81576fcfeb923bbea81f184f3049c7db8b4e09c7383",
+      "labels.jsonl": "e7d4790316b90c0773fb1d8b02265e6a3f859420862332a82e6d37f1e2e063ec",
+      "warmup.jsonl": "ee5f17dc5fdbf606fe48d635abc7f001ecd275bc64d1ee91ee1dca09240eaa67"
+    },
+    "timeout_settings": {
+      "first_chunk_timeout_ms": 15000,
+      "queue_max_wait_ms": 10000,
+      "rerank_min_rpc_budget_ms": 80
+    },
+    "routing_admission": {
+      "gateway_concurrency_limit": 512,
+      "max_concurrency_per_instance": 32,
+      "origin_max_num_seqs": 32,
+      "origin_replicas": 4,
+      "origin_model_context_tokens": 8192
+    }
+  },
+  "preflight": {
+    "stage_passed": false,
+    "passed": 8,
+    "failed": 1,
+    "executed": 9,
+    "unchecked": 9,
+    "total": 18,
+    "checks": {
+      "four_prefix_resets": true,
+      "four_real_models": true,
+      "onnx_dimension": true,
+      "l1": true,
+      "l2_redis": true,
+      "singleflight": true,
+      "fast_accept": true,
+      "rerank": true,
+      "hard_entity": false
+    },
+    "failed_checks": [
+      "hard_entity"
+    ],
+    "error": "RuntimeError: Mandatory preflight check failed: hard_entity",
+    "seed_01_correct": 4,
+    "seed_01_replicas": 4,
+    "prefix_resets": 4,
+    "hard_negatives": {
+      "executed": 1,
+      "total": 5,
+      "vector_completed": 0,
+      "observed_false_cache_hits": 0,
+      "all_classes_verified": false,
+      "entity_same_scope": true,
+      "entity_embedding_cosine": 0.9838541698194061
+    }
+  },
+  "stages": {
+    "0": "failed",
+    "1": "not_run",
+    "2A": "not_run",
+    "2B": "not_run",
+    "2C": "not_run"
+  },
+  "formal_requests": 0,
+  "model": {
+    "name": "DeepSeek-R1-Distill-Qwen-32B",
+    "quantization": "AWQ INT4",
+    "kernel": "awq_marlin",
+    "kv_capacity_tokens": [
+      33216,
+      33216,
+      33216,
+      33216
+    ],
+    "weight_bytes": 19328994000
+  },
+  "aiperf_version": "0.13.0",
+  "runs": {},
+  "direct_rate_trials": [],
+  "sweep": [],
+  "r_sla_max_rps": null,
+  "r_break_rps": null,
+  "cleanup": {
+    "unix": 1795338856.3546221,
+    "gpus_after": [
+      {
+        "index": 0,
+        "name": "NVIDIA GeForce RTX 4080 SUPER",
+        "total_mib": 32760,
+        "used_mib": 1,
+        "utilization": 0
+      },
+      {
+        "index": 1,
+        "name": "NVIDIA GeForce RTX 4080 SUPER",
+        "total_mib": 32760,
+        "used_mib": 1,
+        "utilization": 0
+      },
+      {
+        "index": 2,
+        "name": "NVIDIA GeForce RTX 4080 SUPER",
+        "total_mib": 32760,
+        "used_mib": 1,
+        "utilization": 0
+      },
+      {
+        "index": 3,
+        "name": "NVIDIA GeForce RTX 4080 SUPER",
+        "total_mib": 32760,
+        "used_mib": 1,
+        "utilization": 0
+      }
+    ],
+    "gpu_compute_processes": [],
+    "campaign_processes_remaining": [],
+    "all_gpus_at_1_mib": true
+  },
+  "common_origin_client_tpot": {
+    "closed": null,
+    "open": null
+  }
+}

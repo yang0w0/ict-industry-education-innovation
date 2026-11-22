@@ -1,0 +1,268 @@
+{
+  "mock-qdrant-diagnostic": {
+    "steady-on-1": {
+      "configured_open_ms": 3000,
+      "gateway_log_sha256": "3bbcce7139bfb753705752a35d3f56fba7261e7c4c210b7769867559b9669c9a",
+      "stage2_gate": {},
+      "errors": []
+    }
+  },
+  "mock-qdrant-dedup-c64": {
+    "steady-on-1": {
+      "configured_open_ms": 3000,
+      "gateway_log_sha256": "8136a0ed9a7a3a21cd85a8a125a66ce8d93d12e84e4babef2495df5c60ef1211",
+      "stage2_gate": {},
+      "errors": []
+    }
+  },
+  "mock-qdrant-fault": {
+    "control": {
+      "configured_open_ms": 3000,
+      "gateway_log_sha256": "5c0f8373289fc08bbe3c21731ab7ef14ea2e2513059176fbaad3453565073f9e",
+      "stage2_gate": {},
+      "errors": []
+    },
+    "fault": {
+      "configured_open_ms": 3000,
+      "gateway_log_sha256": "a8726f7e8c565536287d68d451878c19eb04a1a2a85606592282abac0b7e8b8c",
+      "stage2_gate": {
+        "breaker_open": 235
+      },
+      "errors": [
+        {
+          "stage": "before_response",
+          "kind": "eof",
+          "errno": null,
+          "status_code": null,
+          "n": 1
+        },
+        {
+          "stage": "http_status",
+          "kind": "non_2xx",
+          "errno": null,
+          "status_code": 503,
+          "n": 12
+        },
+        {
+          "stage": "response_decode",
+          "kind": "invalid_json",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        },
+        {
+          "stage": "response_read",
+          "kind": "unexpected_eof",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        }
+      ]
+    }
+  },
+  "mock-qdrant-fault-short-cooldown": {
+    "open-1000": {
+      "configured_open_ms": 1000,
+      "gateway_log_sha256": "189646080cd5ccc0773e7acaa06b4a6bfd31160a6c1080953b81eb3c0e7e83ca",
+      "stage2_gate": {
+        "breaker_open": 77
+      },
+      "errors": [
+        {
+          "stage": "before_response",
+          "kind": "eof",
+          "errno": null,
+          "status_code": null,
+          "n": 1
+        },
+        {
+          "stage": "http_status",
+          "kind": "non_2xx",
+          "errno": null,
+          "status_code": 503,
+          "n": 11
+        },
+        {
+          "stage": "response_decode",
+          "kind": "invalid_json",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        },
+        {
+          "stage": "response_read",
+          "kind": "unexpected_eof",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        }
+      ]
+    }
+  },
+  "mock-qdrant-fault-persistent": {
+    "open-1000": {
+      "configured_open_ms": 1000,
+      "gateway_log_sha256": "02187de95623e6bfaf5d92ffad5708e105e26369401bdcd202dd84efbdbb0544",
+      "stage2_gate": {
+        "breaker_open": 476
+      },
+      "errors": [
+        {
+          "stage": "before_response",
+          "kind": "eof",
+          "errno": null,
+          "status_code": null,
+          "n": 1
+        },
+        {
+          "stage": "connect",
+          "kind": "os_error",
+          "errno": 10061,
+          "status_code": null,
+          "n": 1
+        },
+        {
+          "stage": "http_status",
+          "kind": "non_2xx",
+          "errno": null,
+          "status_code": 503,
+          "n": 35
+        },
+        {
+          "stage": "response_decode",
+          "kind": "invalid_json",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        },
+        {
+          "stage": "response_read",
+          "kind": "unexpected_eof",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        }
+      ]
+    },
+    "open-3000": {
+      "configured_open_ms": 3000,
+      "gateway_log_sha256": "6ec44f295f95fa4f4b4b23954740d3b475721b4819d1025198ad949b41183b04",
+      "stage2_gate": {
+        "breaker_open": 470
+      },
+      "errors": [
+        {
+          "stage": "before_response",
+          "kind": "eof",
+          "errno": null,
+          "status_code": null,
+          "n": 1
+        },
+        {
+          "stage": "connect",
+          "kind": "os_error",
+          "errno": 10061,
+          "status_code": null,
+          "n": 2
+        },
+        {
+          "stage": "http_status",
+          "kind": "non_2xx",
+          "errno": null,
+          "status_code": 503,
+          "n": 15
+        },
+        {
+          "stage": "response_decode",
+          "kind": "invalid_json",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        },
+        {
+          "stage": "response_read",
+          "kind": "unexpected_eof",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        }
+      ]
+    }
+  },
+  "mock-qdrant-fault-persistent-v2": {
+    "open-1000": {
+      "configured_open_ms": 1000,
+      "gateway_log_sha256": "5e0d19f0178df1cdfb98f98e35251a7e3d6633de56912a7aedd53c25e77623c4",
+      "stage2_gate": {
+        "breaker_open": 472
+      },
+      "errors": [
+        {
+          "stage": "before_response",
+          "kind": "eof",
+          "errno": null,
+          "status_code": null,
+          "n": 1
+        },
+        {
+          "stage": "http_status",
+          "kind": "non_2xx",
+          "errno": null,
+          "status_code": 503,
+          "n": 35
+        },
+        {
+          "stage": "response_decode",
+          "kind": "invalid_json",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        },
+        {
+          "stage": "response_read",
+          "kind": "unexpected_eof",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        }
+      ]
+    },
+    "open-3000": {
+      "configured_open_ms": 3000,
+      "gateway_log_sha256": "13e81378ebf4389afbf7faabbe58981cf65321b21cfae635ad73069a7f98a0a9",
+      "stage2_gate": {
+        "breaker_open": 473
+      },
+      "errors": [
+        {
+          "stage": "before_response",
+          "kind": "eof",
+          "errno": null,
+          "status_code": null,
+          "n": 1
+        },
+        {
+          "stage": "http_status",
+          "kind": "non_2xx",
+          "errno": null,
+          "status_code": 503,
+          "n": 18
+        },
+        {
+          "stage": "response_decode",
+          "kind": "invalid_json",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        },
+        {
+          "stage": "response_read",
+          "kind": "unexpected_eof",
+          "errno": null,
+          "status_code": 200,
+          "n": 1
+        }
+      ]
+    }
+  }
+}

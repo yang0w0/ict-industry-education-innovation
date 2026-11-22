@@ -1,0 +1,180 @@
+{
+  "status": "CONFIRMED_WIRE_DIAGNOSTIC_ABSENT",
+  "execution": "OFFLINE_ONLY",
+  "evidence_root": "workspace/routecache-scheduler-only-c32-20261114-02",
+  "arms": [
+    {
+      "arm": "S1",
+      "raw_sha256": "940e11b6495581d47a9b7068fa2bb9c8ac7b94cbd288ab67fbc5c7963426220d",
+      "gateway_log_sha256": "eba45672dd20cf9a5d52c1f5713a0bb5a3ff72261bc44afc1483c705a7c6e391",
+      "joined_sha256": "26529567e8e3d45327f06a540aa191f5ca14bbe56af3918fbfcce48d25d0b89d",
+      "response_facts": {
+        "business_requests": 480,
+        "mock_diagnostic_present_requests": 0,
+        "timings_present_requests": 0,
+        "usage_present_requests": 480,
+        "mock_simulation_present_requests": 480,
+        "done_requests": 480
+      },
+      "usage_event_keys": {
+        "choices": 480,
+        "created": 480,
+        "id": 480,
+        "mock_simulation": 480,
+        "model": 480,
+        "object": 480,
+        "usage": 480
+      },
+      "metadata_output_unit_event_counts": {
+        "mock_output_work_unit": 62880
+      },
+      "business_logs_matched_by_joined_request_id": 480,
+      "log_facts": {
+        "service_curve_tpot_valid": {
+          "False": 480
+        },
+        "service_curve_tpot_reason": {
+          "backend_timing_unavailable": 480
+        },
+        "service_curve_tpot_source": {
+          "none": 480
+        },
+        "service_curve_tpot_unit": {
+          "ms/backend_output_token": 480
+        },
+        "decode_anchor": {
+          "usage": 480
+        },
+        "backend_generation_complete": {
+          "True": 480
+        },
+        "decode_guard_observation_exclusion": {
+          "backend_timing_unavailable_or_unit_mismatch": 480
+        },
+        "completion_tokens": {
+          "128": 480
+        },
+        "cache_status": {
+          "DISABLED": 480
+        },
+        "status": {
+          "200": 480
+        }
+      },
+      "initialization_logs_excluded": 4
+    },
+    {
+      "arm": "S2",
+      "raw_sha256": "fa34dbaa8c3628cab6867849d41b67d35ece182bfbea24f14ba0b511d029fcd9",
+      "gateway_log_sha256": "f01830d6b11d2efedab7089de4beb53c885dd856aad83a6357e374b5d087c0f6",
+      "joined_sha256": "1a1f820176960ce98df69e0259246bfad711b52d6782af0ef06fa5f197055cad",
+      "response_facts": {
+        "business_requests": 480,
+        "mock_diagnostic_present_requests": 0,
+        "timings_present_requests": 0,
+        "usage_present_requests": 480,
+        "mock_simulation_present_requests": 480,
+        "done_requests": 480
+      },
+      "usage_event_keys": {
+        "choices": 480,
+        "created": 480,
+        "id": 480,
+        "mock_simulation": 480,
+        "model": 480,
+        "object": 480,
+        "usage": 480
+      },
+      "metadata_output_unit_event_counts": {
+        "mock_output_work_unit": 62880
+      },
+      "business_logs_matched_by_joined_request_id": 480,
+      "log_facts": {
+        "service_curve_tpot_valid": {
+          "False": 480
+        },
+        "service_curve_tpot_reason": {
+          "backend_timing_unavailable": 480
+        },
+        "service_curve_tpot_source": {
+          "none": 480
+        },
+        "service_curve_tpot_unit": {
+          "ms/backend_output_token": 480
+        },
+        "decode_anchor": {
+          "usage": 480
+        },
+        "backend_generation_complete": {
+          "True": 480
+        },
+        "decode_guard_observation_exclusion": {
+          "backend_timing_unavailable_or_unit_mismatch": 480
+        },
+        "completion_tokens": {
+          "128": 480
+        },
+        "cache_status": {
+          "DISABLED": 480
+        },
+        "status": {
+          "200": 480
+        }
+      },
+      "initialization_logs_excluded": 4
+    }
+  ],
+  "conclusion": "All 960 completed business responses contain usage and mock_simulation.output_unit but no mock_diagnostic or timings. The completed_generation_v2 adapter therefore has no backend decode measurement; the generic unit-mismatch exclusion is not evidence of a conflicting unit.",
+  "not_claimed": [
+    "No new native/HTTP/Go run",
+    "No M13 implementation inspected",
+    "No real GPU measurement",
+    "No completed-generation timing reconstructed from client timing, config, or stage logs"
+  ],
+  "consumer_chain": [
+    {
+      "file": "internal/api/cache_handler.go",
+      "role": "Existing bounded streamCollector assembles complete SSE event data, extracts usage and keeps last mock_diagnostic separately from real timings.",
+      "baseline_symbol_lines": {
+        "func (c *streamCollector) Write": 887,
+        "func (c *streamCollector) scanEventData": 923
+      }
+    },
+    {
+      "file": "internal/api/server.go",
+      "role": "recordStreamMetrics chooses explicit Mock contract when present; absent Mock and timings returns Source=none/Reason=backend_timing_unavailable.",
+      "baseline_symbol_lines": {
+        "var trainingTPOT serviceCurveTPOTSample": 2754,
+        "trainingTPOT = newMockDiagnosticTPOTSample": 2758,
+        "trainingTPOT = newServiceCurveTPOTSample": 2760
+      }
+    },
+    {
+      "file": "internal/api/decode_observation.go",
+      "role": "Existing mock_decode_v1 conversion uses measured decode_wall_ms/N; missing usage previously allowed unverified count.",
+      "baseline_symbol_lines": {
+        "func newMockDiagnosticTPOTSample": 290
+      }
+    },
+    {
+      "file": "internal/api/server.go",
+      "role": "Existing complete-response path calls service-curve observation and DG22 exactly once; no second Do/reader required.",
+      "baseline_symbol_lines": {
+        "s.reportDecodeObservation(inst, decision": 2979,
+        "s.reportDecodeGuardObservation(decision, firstTokenAt": 2980
+      }
+    },
+    {
+      "file": "internal/api/decode_guard.go",
+      "role": "Generic timing/unit exclusion collapses source absence and unit failures.",
+      "baseline_symbol_lines": {
+        "if !sample.Valid": 36
+      }
+    }
+  ],
+  "baseline_consumer_sha256": {
+    "internal/api/decode_observation.go": "2cf6e2960dab001fa9f49c170cce7b2511e08b4baa213998ea9cf359db754d62",
+    "internal/api/decode_guard.go": "5d4f34bb25bc75ebe2110d56a3e4e963f4dec6075a513f4de5f608b790559246",
+    "internal/api/server.go": "3483749bde4e026157bebcbf5a15d0f0d2c137e45fdfbfbb277decd0ba7e9242"
+  }
+}

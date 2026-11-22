@@ -1,0 +1,70 @@
+{
+  "schema": "declared-offline-counter-correction-v2",
+  "status": "READY_NOT_EXECUTED_ON_REAL_DATA",
+  "created_unix": 1794722818.9204738,
+  "parent_analyzer": "analyze.py",
+  "parent_analyzer_sha256": "9c6a5f2d3a789a82625218cdbfb9a1074f93a50f8157ad5aecaf374a184f856f",
+  "corrected_analyzer": "analyze_offline_v2.py",
+  "corrected_analyzer_sha256": "12d5f422dca2871bf60b5e6554c99258b7b8b3195f1d60fe9a3f5af6f731b2aa",
+  "original_verifier_sha256": "172951139276acec23efac3b5d382cb613056d82e4c956e62694683414e47d0c",
+  "corrected_verifier_sha256": "5a6d62687899cf03f6a1048b6f67fa8584e24babbf73e183b8c8a0a77280d881",
+  "analyzer_unified_diff": "--- analyze.py (frozen)\n+++ analyze_offline_v2.py\n@@ -109,7 +109,7 @@\n         audit['raw_native_ttft_mismatch']+=finite(wire['ttft']) and finite(val(n,'time_to_first_token')) and abs(wire['ttft']-val(n,'time_to_first_token'))>.05\r\n         if not cached and is_success:\r\n             echoed=expected['messages'][-1]['content'][:40]\r\n-            audit['mock_echo_mismatch','duplicate_do_calls_observed']+=f'针对「{echoed}」的回答：' not in wire['text']\r\n+            audit['mock_echo_mismatch']+=f'针对「{echoed}」的回答：' not in wire['text']\r\n         item=dict(arm=arm['name'],session_id=sid,sequence=label['sequence'],cohort=label['cohort'],intent_id=label.get('intent_id'),\r\n             success=is_success,http_status=raw.get('status'),cancelled=bool(meta.get('was_cancelled')),output_units=wire['units'],content_events=wire['events'],\r\n             cache_status=status,cache_layer=layer,cached=cached,origin=not cached and (len(s)==1 or arm['mode']=='direct'),\r\n",
+  "verifier_unified_diff": "--- verify.py (preserved)\n+++ verify_offline_v2.py\n@@ -52,6 +52,7 @@\n     forced_closures = 0\n     for arm in summary['arms']:\n         name, audit = arm['name'], arm['audit']\n+        check(arm['name'] + ':declared_offline_analyzer_v2', arm.get('analyzer_sha256') == '12d5f422dca2871bf60b5e6554c99258b7b8b3195f1d60fe9a3f5af6f731b2aa' and sha(R / 'analyze_offline_v2.py') == '12d5f422dca2871bf60b5e6554c99258b7b8b3195f1d60fe9a3f5af6f731b2aa')\n         folder = R / 'runs' / name\n         receipt, config = read(folder / 'receipt.json'), read(R / 'configs' / (name + '.json'))\n         rows = read(folder / 'requests-audited.json')\n",
+  "exact_behavior_change": "restore only mock_echo_mismatch scalar counter key at line112; duplicate_do_calls_observed remains independently counted at135; no data/metrics/load/statistics-rule change",
+  "original_verifier_analyzer_binding": "none; v2 adds strict acceptance of this declared analyzer SHA only",
+  "frozen_harness_retained": true,
+  "manifest_sha256": "00e8b20ff88108049757ff0c1dcd67dec758a60b52650714596bd88f0b886a8d",
+  "original_failure_metadata_preserved": "analysis-failure-01.json",
+  "synthetic_regression": {
+    "original_TypeError_reproduced": true,
+    "cases": [
+      {
+        "echo_ok": true,
+        "do_calls": 0,
+        "counters": {
+          "duplicate_do_calls_observed": 0,
+          "mock_echo_mismatch": 0
+        },
+        "json_serializable": true
+      },
+      {
+        "echo_ok": false,
+        "do_calls": 0,
+        "counters": {
+          "duplicate_do_calls_observed": 0,
+          "mock_echo_mismatch": 1
+        },
+        "json_serializable": true
+      },
+      {
+        "echo_ok": true,
+        "do_calls": 2,
+        "counters": {
+          "duplicate_do_calls_observed": 1,
+          "mock_echo_mismatch": 0
+        },
+        "json_serializable": true
+      },
+      {
+        "echo_ok": false,
+        "do_calls": 2,
+        "counters": {
+          "duplicate_do_calls_observed": 1,
+          "mock_echo_mismatch": 1
+        },
+        "json_serializable": true
+      }
+    ]
+  },
+  "validation": [
+    "AST both v2 files PASS",
+    "frozen analyze SHA still matches manifest",
+    "one-line scalar-counter correction only",
+    "4 synthetic counter combinations serializable and independent"
+  ],
+  "execution": [
+    "python analyze_offline_v2.py",
+    "python verify_offline_v2.py"
+  ],
+  "real_analysis_executed_by_preparation_agent": false
+}

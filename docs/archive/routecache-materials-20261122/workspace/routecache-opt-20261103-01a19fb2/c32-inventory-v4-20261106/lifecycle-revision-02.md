@@ -1,0 +1,7 @@
+# 生命周期规则补充02（本轮封存之前）
+
+从已经固定且已下载的Qdrant commit af7ab5b192f01c9d9cd7fff119eab2ae73755cc0之lib/collection/src/wal.rs确认：first-index没有.json扩展名，flush_first_index仍使用atomic_save_json。结合已核验checksum的atomicwrites0.4.4，同父.atomicwrite随机目录/tmpfile.tmp和first-index同路径文件身份替换均属于有源码依据的WAL生命周期。
+
+本次只补规则文档与WAL表行；原source-evidence.json及source-evidence-wal-supplement.json不覆盖，不改生产源码，不启动服务或计费。
+
+这些依据不消除当前NONINTERFERENCE_BLOCKED：根控制器已观察到UUID目录rename的Windows错误5。空间方案即便条件计算有余量，也不能据此批准真实专项、归档或ABBA；本轮实际申请条件仍为False。

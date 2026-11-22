@@ -1,0 +1,110 @@
+{
+  "status": "CAPTURED_W1024_TERMINAL_STATE_NOT_HISTORICAL_PROOF",
+  "arms": {
+    "RR": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s07-runs\\S07-20261115-01\\RR\\post-run-model-state.json",
+      "sha256": "4fa78f43119711d969ab5c765117fa4e42f2809aefb17bcc3dbc16a73554a126",
+      "capture_status": "CAPTURED_API_RESPONSE",
+      "auth": "business",
+      "request_path": "/debug/instances?explain=Qwen3.8-27B",
+      "phase": "AFTER_CLIENT_EXIT0_COMPLETE_EXPORT_AND_ORIGIN_DRAIN_BEFORE_CLEANUP",
+      "model_state": "NOT_APPLICABLE_SCHEDULER_DISABLED",
+      "response": {
+        "enabled": false,
+        "note": "调度器未启用"
+      }
+    },
+    "service_curve": {
+      "path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s07-runs\\S07-20261115-01\\service_curve\\post-run-model-state.json",
+      "sha256": "ea7725e2e41e75601aa3e3712b0e20b3e36eeabc14eea9e0c69474c925543ecb",
+      "capture_status": "CAPTURED_API_RESPONSE",
+      "auth": "business",
+      "request_path": "/debug/instances?explain=Qwen3.8-27B",
+      "phase": "AFTER_CLIENT_EXIT0_COMPLETE_EXPORT_AND_ORIGIN_DRAIN_BEFORE_CLEANUP",
+      "model_state": "TERMINAL_SNAPSHOT_ONLY",
+      "actual_description_window": 1024,
+      "description": "on(window=1024, ttl=60000ms, min_samples=8, knee_tol=0.10, slope=0.080, knee_fallback=6.00, max_amp=4.00, ttft_budget=0.70*p99, tpot_budget=0.80*p99, dispatch_overhead=0.0ms, tie_epsilon=0.02, tie_saving=gated)",
+      "cells": {
+        "mock-1|medium": {
+          "backend": "mock-1",
+          "class": "medium",
+          "samples": 470,
+          "tpot_samples": 470,
+          "queue_model_samples": 470,
+          "queue_hinge_valid": false,
+          "queue_knee_pressure": 0,
+          "queue_slope_ms_per_pressure": 0,
+          "confidence": "high",
+          "signal_at": "2026-11-15T06:40:12.6255721+08:00"
+        },
+        "mock-2|medium": {
+          "backend": "mock-2",
+          "class": "medium",
+          "samples": 473,
+          "tpot_samples": 473,
+          "queue_model_samples": 473,
+          "queue_hinge_valid": false,
+          "queue_knee_pressure": 0,
+          "queue_slope_ms_per_pressure": 0,
+          "confidence": "high",
+          "signal_at": "2026-11-15T06:40:12.8947572+08:00"
+        },
+        "mock-3|medium": {
+          "backend": "mock-3",
+          "class": "medium",
+          "samples": 308,
+          "tpot_samples": 308,
+          "queue_model_samples": 308,
+          "queue_hinge_valid": true,
+          "queue_knee_pressure": 16,
+          "queue_slope_ms_per_pressure": 41.221181497846636,
+          "confidence": "high",
+          "signal_at": "2026-11-15T06:40:13.5646749+08:00"
+        },
+        "mock-4|medium": {
+          "backend": "mock-4",
+          "class": "medium",
+          "samples": 305,
+          "tpot_samples": 305,
+          "queue_model_samples": 305,
+          "queue_hinge_valid": true,
+          "queue_knee_pressure": 18,
+          "queue_slope_ms_per_pressure": 48.286393300614115,
+          "confidence": "high",
+          "signal_at": "2026-11-15T06:40:12.98789+08:00"
+        }
+      }
+    }
+  },
+  "actual_GET_events": [
+    {
+      "perf_ns": 432275636955500,
+      "kind": "administrative_HTTP",
+      "arm": "RR",
+      "port": 19490,
+      "path": "/debug/instances?explain=Qwen3.8-27B",
+      "status": 200
+    },
+    {
+      "perf_ns": 432367616008700,
+      "kind": "administrative_HTTP",
+      "arm": "service_curve",
+      "port": 19490,
+      "path": "/debug/instances?explain=Qwen3.8-27B",
+      "status": 200
+    }
+  ],
+  "control_path": "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\D-audit\\s07-runs\\S07-20261115-01\\control.jsonl",
+  "control_sha256": "323168f77b36b3e8f96f65ac4f5a2bcbd5e7c918d4f08369850b2ebd00ab74c5",
+  "actual_one_GET_per_arm": true,
+  "known": "SC actualdescriptionW1024; terminal fast1/2 hingeinvalid and slow3/4valid; samples470/473/308/305 respectively",
+  "unknown": [
+    "Exact retained/admitted training members and actual zero/positive side counts",
+    "Historical selected observed_hinge USE/independent prediction x with original logging OFF",
+    "Whether/when invalidity occurred or lawful TTL expiry removed zero evidence",
+    "Cause of P50 regression or isolated window-only effect"
+  ],
+  "candidate_costs_for_actual128": "NOT_USED_NIL_BODY_DEFAULT256",
+  "TTL": "Original60000ms unchanged; expiry must still invalidate/fallback; terminalstate cannot fill decisions",
+  "quality_gate_effect": "NONE_DIAGNOSTIC_ONLY"
+}

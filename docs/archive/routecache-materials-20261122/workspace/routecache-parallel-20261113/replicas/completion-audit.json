@@ -1,0 +1,89 @@
+{
+  "goal_complete": true,
+  "scope": "Independent old-v8 safe partitioned dual-instance delivery; shared collection explicitly unsupported as allowed fallback",
+  "requirements": [
+    {
+      "requirement": "independent portable module and unmodified product sources",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "module.patch / BASELINE.json / NATIVE-BASELINE.json",
+      "finding": "Module adds only deploy files; original829 source unchanged"
+    },
+    {
+      "requirement": "inherit existing experiments without duplicate dispatch",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "INHERITED-v8-native.json / INHERITED-v8-checks.json",
+      "finding": "11 single-instance native files and493 Go inputs verified; not labeled dual"
+    },
+    {
+      "requirement": "native dual-instance concurrency and HTTP/SSE correctness",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "runs/native-supplement-v8-yaml-02/RESULT.json / observations.json",
+      "finding": "27 correct responses including16 concurrent;11HTTP/16SSE"
+    },
+    {
+      "requirement": "native clean restart with persisted L3 entries",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "runs/native-supplement-v8-yaml-02/restart0/CLOSED.json / observations.json",
+      "finding": "Both processes restarted and L3 hit after startup"
+    },
+    {
+      "requirement": "heat/delete/pin/Reset races and foreign-owner lifecycle protection",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "inherited/v8-checks/race_check.json / INHERITED-v8-native.json / STORAGE-PROTOCOL-v8.json",
+      "finding": "Exact sealed local race and real single-instance deletion/foreign protection; not distributed support"
+    },
+    {
+      "requirement": "unique cooperating maintainer and stale token rejection",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "PYTHON-CHECKS.json / runs/native-supplement-v8-yaml-02/RESULT.json",
+      "finding": "6-processSQLite competition, stale token rejected, actual duplicate deployment denied before spawn"
+    },
+    {
+      "requirement": "old maintainer isolation and crash takeover",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "runs/native-supplement-v8-yaml-02/FINAL-VERIFIED.json / RESULT.json",
+      "finding": "A QUARANTINED; fresh collectionA CLEAN; old deletion cannot touch new/B"
+    },
+    {
+      "requirement": "B availability during A failure and takeover",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "runs/native-supplement-v8-yaml-02/observations.json / USED-native_probe.py",
+      "finding": "B requests asserted during A crash and fresh takeover"
+    },
+    {
+      "requirement": "shared mode evaluated with storage-level counterexamples and gate retained",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "SHARED-BOUNDARY.md / runs/native-supplement-v8-yaml-02/RESULT.json",
+      "finding": "Stale heat overwrite/epoch-unchecked DELETE/foreign Reset reproduced; fallback safe partitions, no shared support"
+    },
+    {
+      "requirement": "all actual process exits strict drain and port cleanup",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "runs/native-supplement-v8-yaml-02/CLOSED.json / FINAL-VERIFIED.json",
+      "finding": "6 healthyexit0strictdrains;1intentionalAcrash;16trackedPIDs+driverabsent;9portsfree"
+    },
+    {
+      "requirement": "single-use window actual source/config binding and failure retention",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "WINDOW-RETURN-01.md / WINDOW-RETURN-02.md / claims / FINAL-VERIFIED.json",
+      "finding": "32.6716s<=480;7configSHAs;grant runner/source/binary bindings;firstfailure kept"
+    },
+    {
+      "requirement": "deploy rollback reproduction and integration handoff",
+      "status": "PROVEN_WITH_STATED_SCOPE",
+      "evidence": "DEPLOYMENT.md / HANDOFF.md / NEXT-PROMPT.txt",
+      "finding": "CLI deployment, stop-file, CLEAN restart/new collection takeover, rollback and new-ticket reproduction documented"
+    }
+  ],
+  "missing_required_items": [],
+  "unsupported_and_unmeasured": [
+    "shared collection and multi-host fencing",
+    "same-collection hot takeover",
+    "v12/new drain candidate validation",
+    "production-model generalization, long-run capacity/disk reclaim and formal D/G performance"
+  ],
+  "native_result_sha256": "8f384a181bb27ab685ab679feb91e13b7182d4dc92d4c20ba12b4f18a20c4c82",
+  "final_verification_sha256": "399dad919d9328c077f1285208bdfa9ed483e1e7fd3d438807e4675fc14420bb",
+  "inherited_single_instance_only": true,
+  "updated_unix": 1794565180.8600702
+}

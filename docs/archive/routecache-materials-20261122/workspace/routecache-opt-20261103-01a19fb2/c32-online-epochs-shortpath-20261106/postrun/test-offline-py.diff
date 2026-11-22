@@ -1,0 +1,51 @@
+--- old-execution/runner/test_offline.py
++++ shortpath/runner/test_offline.py
+@@ -3,6 +3,7 @@
+ import copy,gzip,json,tempfile,uuid
+ from unittest.mock import patch
+ import run
++import test_paths
+
+ class FakeProcess:
+     pid=None
+@@ -56,6 +57,8 @@
+                 return {'configuration_tamper_rejected_before_gateway_spawn':True,'actual_services_started':0}
+             if tamper:raise AssertionError('Tampered cache threshold was accepted')
+             assert [r['name'] for r in calls]==['qdrant','embedding','reranker','mock','mock-slow','gateway'],[r['name'] for r in calls]
++            qb=run.read(stack.base/'dependencies/shared-qdrant-config-binding.json')
++            assert qb['passed'] and qb['pre_qdrant_spawn'] and qb['config']==run.paths.qdrant_config(root,41004,41005)
+             selected=run.runtime_records()[configuration]
+             assert calls[-1]['argv'][0]==selected['path']
+             for name,base,decode in [('mock',120,8),('mock-slow',240,16)]:
+@@ -81,7 +84,7 @@
+             return {'arm_index':index,'arm_label':run.ORDER[index-1],'configuration':configuration,'mocked_spawn_names':[r['name'] for r in calls],
+                 'expected_binary_sha256':selected['sha256'],'actual_config_normalized_sha256':binding['normalized_sha256'],
+                 'pre_gateway_spawn_full_config_verified':True,'initialization_requests':4,'initialization_bodies_identical_to_frozen_sources':True,
+-                'native':resolved,'services_started':0,'actual_http_calls':0,'actual_ports_opened':0}
++                'native':resolved,'shared_qdrant_config_binding':qb,'services_started':0,'actual_http_calls':0,'actual_ports_opened':0}
+
+ def main():
+     if not (run.SUITE/'observer').exists():run.prepare_observer()
+@@ -89,6 +92,12 @@
+     cases=[]
+     for index,configuration in enumerate(run.CONFIGS,1):cases.append(case(index,configuration))
+     bad=case(2,'B',tamper=True)
++    qconfig=run.paths.qdrant_config(run.paths.formal_arm(1),41004,41005)
++    for section,key,value in [('storage','storage_path','wrong-owned-root'),('service','http_port',41008)]:
++        changed=copy.deepcopy(qconfig);changed[section][key]=value
++        try:run.paths.verify_qdrant_config(changed,run.paths.formal_arm(1),41004,41005)
++        except RuntimeError:pass
++        else:raise AssertionError('Shared Qdrant binding accepted config drift')
+     assert run.expected_config('A')['routing']['decode_guard'].get('mode') is None
+     left=copy.deepcopy(run.expected_config('B'));right=run.expected_config('A')
+     for key in ('mode','maximum_cells','samples_per_cell'):left['routing']['decode_guard'].pop(key)
+@@ -140,6 +149,9 @@
+         'runner_sha256':run.sha(run.HERE/'run.py'),'observer_only_root_change':run.read(run.SUITE/'observer/manifest.json')}
+     result.update(accounting_gate_failure_releases_unspent_without_undo_charge=True,own_archive_roundtrip_and_historical_root_rejection=True,
+                   archive_larger_than_single_target_envelope_retained=True)
++    result.update(path_regression=test_paths.check(),shared_factory_used_by_actual_formal_pre_spawn=True,
++                  physical_campaign_root=str(run.CAMPAIGN),shared_paths_sha256=run.sha(run.SUITE/'paths.py'),
++                  shared_qdrant_path_and_parameter_tamper_rejected=True)
+     run.save(run.HERE/'offline-readiness.json',result)
+     print(json.dumps({'passed':True,'cases':len(cases),'configurations':['A','B'],'services_started':0}))
+ if __name__=='__main__':

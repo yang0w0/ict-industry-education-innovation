@@ -1,0 +1,146 @@
+23: _logger = logging.getLogger(__name__)
+24:
+25: BUILTIN_TOKENIZER_NAME = "builtin"
+26: _BUILTIN_ENCODING = "o200k_base"
+27: # tiktoken encoding names that should be routed through tiktoken, not HF.
+28: # "gpt2" is excluded because it's also a valid HF model name.
+29: TIKTOKEN_ENCODING_NAMES = frozenset(
+30:     {
+31:         "cl100k_base",
+32:         "o200k_base",
+33:         "o200k_harmony",
+34:         "p50k_base",
+35:         "p50k_edit",
+36:         "r50k_base",
+37:     }
+38: )
+39:
+40:
+24:
+25: BUILTIN_TOKENIZER_NAME = "builtin"
+26: _BUILTIN_ENCODING = "o200k_base"
+27: # tiktoken encoding names that should be routed through tiktoken, not HF.
+28: # "gpt2" is excluded because it's also a valid HF model name.
+29: TIKTOKEN_ENCODING_NAMES = frozenset(
+30:     {
+31:         "cl100k_base",
+32:         "o200k_base",
+33:         "o200k_harmony",
+34:         "p50k_base",
+35:         "p50k_edit",
+36:         "r50k_base",
+37:     }
+38: )
+39:
+40:
+41: def _tiktoken_internal(encoding: "tiktoken.Encoding", attr: str) -> object:
+274:     import tempfile
+275:
+276:     encoding = _BUILTIN_ENCODING if name == BUILTIN_TOKENIZER_NAME else name
+277:     url = _TIKTOKEN_ENCODING_URLS.get(encoding)
+278:     if url is None:
+279:         return False
+280:
+281:     cache_dir = os.environ.get("TIKTOKEN_CACHE_DIR")
+282:     if cache_dir is None:
+283:         cache_dir = os.environ.get("DATA_GYM_CACHE_DIR")
+284:     if cache_dir is None:
+285:         cache_dir = os.path.join(tempfile.gettempdir(), "data-gym-cache")
+286:     if cache_dir == "":
+287:         # tiktoken treats empty TIKTOKEN_CACHE_DIR as "disable caching"
+288:         return False
+289:
+290:     cache_key = hashlib.sha1(url.encode(), usedforsecurity=False).hexdigest()
+291:     return Path(cache_dir, cache_key).is_file()
+493:
+494:     @classmethod
+495:     def from_pretrained(
+496:         cls,
+497:         name: str,
+498:         trust_remote_code: bool = False,
+499:         revision: str = "main",
+500:         resolve_alias: bool = True,
+501:     ) -> "Tokenizer":
+502:         """Load a tokenizer for the given pretrained model name.
+503:
+504:         Uses HF_TOKEN environment variable for authentication.
+505:         Pass ``"builtin"`` as *name* for a zero-network-access tokenizer
+506:         backed by tiktoken's ``o200k_base`` encoding.
+507:
+508:         Args:
+509:             name: The name or path of the pretrained tokenizer model.
+510:             trust_remote_code: Whether to trust remote code when loading.
+503:
+504:         Uses HF_TOKEN environment variable for authentication.
+505:         Pass ``"builtin"`` as *name* for a zero-network-access tokenizer
+506:         backed by tiktoken's ``o200k_base`` encoding.
+507:
+508:         Args:
+509:             name: The name or path of the pretrained tokenizer model.
+510:             trust_remote_code: Whether to trust remote code when loading.
+511:             revision: The specific model version to use.
+512:             resolve_alias: Whether to resolve model aliases to canonical names.
+513:
+514:         Raises:
+515:             AmbiguousTokenizerNameError: If the name is ambiguous.
+516:             TokenizerError: If the tokenizer cannot be loaded.
+517:         """
+518:         if name == BUILTIN_TOKENIZER_NAME or name in TIKTOKEN_ENCODING_NAMES:
+519:             return cls._from_tiktoken(
+520:                 _BUILTIN_ENCODING if name == BUILTIN_TOKENIZER_NAME else name
+516:             TokenizerError: If the tokenizer cannot be loaded.
+517:         """
+518:         if name == BUILTIN_TOKENIZER_NAME or name in TIKTOKEN_ENCODING_NAMES:
+519:             return cls._from_tiktoken(
+520:                 _BUILTIN_ENCODING if name == BUILTIN_TOKENIZER_NAME else name
+521:             )
+522:
+523:         try:
+524:             with (
+525:                 contextlib.redirect_stdout(io.StringIO()),
+526:                 contextlib.redirect_stderr(io.StringIO()),
+527:             ):
+528:                 return cls._load_from_hub(
+529:                     name,
+530:                     trust_remote_code=trust_remote_code,
+531:                     revision=revision,
+532:                     resolve_alias=resolve_alias,
+533:                 )
+518:         if name == BUILTIN_TOKENIZER_NAME or name in TIKTOKEN_ENCODING_NAMES:
+519:             return cls._from_tiktoken(
+520:                 _BUILTIN_ENCODING if name == BUILTIN_TOKENIZER_NAME else name
+521:             )
+522:
+523:         try:
+524:             with (
+525:                 contextlib.redirect_stdout(io.StringIO()),
+526:                 contextlib.redirect_stderr(io.StringIO()),
+527:             ):
+528:                 return cls._load_from_hub(
+529:                     name,
+530:                     trust_remote_code=trust_remote_code,
+531:                     revision=revision,
+532:                     resolve_alias=resolve_alias,
+533:                 )
+534:         except AmbiguousTokenizerNameError:
+535:             raise
+698:
+699:     @classmethod
+700:     def _from_tiktoken(cls, encoding_name: str = _BUILTIN_ENCODING) -> "Tokenizer":
+701:         """Load a tokenizer backed by tiktoken (no HuggingFace, no network after first cache)."""
+702:         try:
+703:             import tiktoken
+704:         except ImportError as e:
+705:             raise TokenizerError(
+706:                 f"tiktoken is required for --tokenizer {encoding_name}",
+707:                 tokenizer_name=encoding_name,
+708:             ) from e
+709:
+710:         tokenizer_cls = cls()
+711:         tokenizer_cls._tokenizer = _TiktokenAdapter(
+712:             tiktoken.get_encoding(encoding_name)
+713:         )
+714:         tokenizer_cls._resolved_name = encoding_name
+715:         tokenizer_cls._call_args = {}
+EXISTING_TOKENIZER_CACHE=True
+['fb374d419588a4632f3f557e76b4b70aebbca790']

@@ -1,0 +1,202 @@
+{
+  "status": "OFFLINE_REVIEW_COMPLETE_NO_PRODUCT_OR_RUNTIME_CHANGE",
+  "attempt": "../member-validation/attempt-02",
+  "conclusions": [
+    "主要瓶颈是慢节点首正文服务时间，不是已经发生的排队：387/410超线请求来自慢节点；四Mock本轮全部阶段日志queue_wall_ms均为0。",
+    "固定n=1653、参考线269.9240142ms时，至少393条跨线才可能达标，394条跨线足以按计数保证。只搬387条慢节点仍不够，余23条中至少还需改善6条；7条可满足计数充分条件。",
+    "快节点当前有空余并不等于能无代价接管全量。快节点候选projected_inflight均值约8.8、最大10；全部导向两快节点可将占用推向16/节点，并进入既有batch降速区。必须同时测回源TPOT、ITL与吞吐。",
+    "建议先用一个已有配置字段做强、可反证的延迟优先对照：routing.weights.ewma_ttft从0.2改20.0。保留其余G0、decode guard和所有正确性守卫。不是建议永久采用该值；本轮一次预注册，禁止参数扫。",
+    "first_token是现有更直接的排序开关，但不能直接单字段套在当前G0：decode_guard.enabled=true的契约只允许weighted_cost。须共同关闭guard再另做策略配对，成本高于本次单字段筛选；它也不自动解决物理容量或alias。"
+  ],
+  "evidence": [
+    {
+      "path": "../integration/independent-diagnosis.json",
+      "fields": [
+        "arms",
+        "engineering_comparison",
+        "observed_gap"
+      ],
+      "finding": "D968/G1653；G正确L3=571，传输及复用错误0；P99降4.3356%，全均TPOT降43.9619%。仅本四Mock工程诊断，不是正式三对。"
+    },
+    {
+      "path": "../member-validation/attempt-02/plan.json",
+      "fields": [
+        "timer",
+        "physical_mock_processes",
+        "logical_G0_endpoints",
+        "prime_excluded_per_arm",
+        "workload"
+      ],
+      "finding": "实际四Mock/八逻辑端点；HTTP发送到首个非空delta.content；四prime排除；65536工程池；不替代正式48K。"
+    },
+    {
+      "path": "../member-validation/attempt-02/raw/G.jsonl",
+      "fields": [
+        "prime",
+        "ttft_ms",
+        "headers",
+        "tpot_ms"
+      ],
+      "finding": "本轮逐请求离线复算n1653，P99两支点429.9626/430.8081ms。"
+    },
+    {
+      "path": "attempt02-offline-counts.json",
+      "fields": [
+        "linear_P99_crossing_bound",
+        "stages",
+        "selected_projected_inflight",
+        "guard_reasons",
+        "guard_redirected",
+        "one_do_counts"
+      ],
+      "finding": "本审查复算；stages含四prime；1657条网关request记录均一个Do、guard改派0；不能把Do计数当作远端已经释放。"
+    },
+    {
+      "path": "../member-validation/attempt-02/G0.json",
+      "fields": [
+        "routing.weights",
+        "routing.strategy",
+        "routing.decode_guard",
+        "models[].endpoints[]"
+      ],
+      "finding": "weighted_cost；ewma_ttft0.2/normalize3000；concurrency0.25/gpu0.25；guard开启；两逻辑模型映射相同四个物理URL。"
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\docs\\interfaces\\routing.md",
+      "lines": "130-142,152,160,204",
+      "finding": "first_token按观测TTFT排序，仅平局带内比较在途，复用现有硬过滤与租约；不预测等待快节点一个槽位的真实收益、不扩大容量；weighted_cost并发项按全模型快照最大有效在途归一化。"
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\docs\\interfaces\\config.md",
+      "lines": "82,88",
+      "finding": "decode_guard只接受weighted_cost；first_token已有显式策略配置。"
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\docs\\interfaces\\registry.md",
+      "lines": "30-68",
+      "finding": "容量sample.Valid不是远端当前空闲；A累计成功准入含cancel/noDo且不回减，D为实际callback次数；逻辑身份ledger不构成物理URL容量合并。"
+    }
+  ],
+  "ranked_bottlenecks": [
+    {
+      "rank": 1,
+      "name": "慢节点首正文服务",
+      "above_line_n": 387,
+      "all_above_line_n": 410,
+      "share": 0.9439024390243902,
+      "causal_evidence": "mock3/4已完成请求prefill均值260.368/260.362ms，first-content均值393.015/393.204ms，queue均为0；不能靠缩短本来为0的排队回收该时间。"
+    },
+    {
+      "rank": 2,
+      "name": "快节点及L3剩余尾部",
+      "above_line_n": 23,
+      "by_source": {
+        "mock1": 5,
+        "mock2": 12,
+        "HIT": 6
+      },
+      "causal_evidence": "剩余23条也超过可留下的16/17条；须逐请求核lookup/交付，不能假定全是同一种原因。"
+    },
+    {
+      "rank": 3,
+      "name": "潜在解码容量代价",
+      "above_line_n": null,
+      "causal_evidence": "当前快节点decode均值约1256ms，慢节点约2112ms。把慢流迁入快流会改变batch占用；当前零队列不是该反事实的证据。"
+    }
+  ],
+  "quantile_requirement": {
+    "n": 1653,
+    "target_ms": 269.9240142,
+    "zero_based_linear_rank": 1635.48,
+    "above_line_n": 410,
+    "minimum_crossings_for_possibility": 393,
+    "sufficient_crossings_by_count": 394,
+    "proof": "若仍有>=18条超线，索引1635和1636均超线，P99必失败。保留17条时可由插值过线：现有最大线内268.5159和最小超线270.0039按0.52/0.48插值得269.23014ms。保留<=16条则两支点均在线内。",
+    "restriction": "固定原n、仅改超线值且其他值不恶化的秩反事实；新臂样本数、流量和hit率均会变，必须重新计算，不能声称393条实际改派足够。"
+  },
+  "capacity_counterargument": {
+    "observed_fast_nodes": {
+      "mean_projected_inflight": [
+        8.835847917923958,
+        8.771876885938443
+      ],
+      "max_projected_inflight": [
+        10,
+        10
+      ],
+      "projected_le1_opportunities_each": [
+        5,
+        7
+      ],
+      "all_snapshot_count_including_primes": 1657
+    },
+    "idle_gate_warning": "这些是每个候选含本请求的projected_inflight，不是实际空闲计数。若要求raw_inflight=0，仅projected<=1才可能符合；两个快候选的并集至多12个快照，远小于所需393条，且部分是prime。不能用严格零在途门求覆盖，也不能反过来把queue0当作容量保证。",
+    "sensitivity": {
+      "current_replay_share": 0.3454325468844525,
+      "current_origin_TPOT_ms": 11.513056917781302,
+      "nominal_all_fast_16_per_node_TPOT_ms": 14.4,
+      "nominal_first_content_ms_at16": 235.2,
+      "nominal_all_request_TPOT_same_hitshare_ms": 9.425771324863884,
+      "nominal_reduction_vs_D": 0.29910118060943347,
+      "max_origin_TPOT_for30pct_goal_same_hitshare_ms": 14.381533712333239,
+      "max_origin_TPOT_for2pct_engineering_guardrail_same_hitshare_ms": 11.743318056136928
+    },
+    "sensitivity_assumptions": "仅敏感性算例，非预测或硬下界：冻结fast tpot8ms、batch threshold6/slope0.08；若每节点16条均处相应decode占用，名义tpot=8*(1+0.08*10)=14.4；首正文120+8*14.4=235.2。实际decode轨迹、取消、调度及固定并发反馈不同，不能把该算例当测量。它显示TTFT可能改善时TPOT目标仍可能冲突。",
+    "alias": "八逻辑端点只有四物理URL，不是八份容量。当前两个模型的逻辑计数可能分别记账；按物理地址复核所有实际Do与取消残留，不以一个模型的空闲快照保证物理空闲。禁止在策略里硬编码当前bench/mock ID。",
+    "cancellation": "阶段日志含571次cancelled_or_incomplete（fast366/slow205）；fast取消generation_done最大818.348ms，slow最大822.92ms。取消工作并非瞬时归零；样本含prime，必须保留同一次Do的实际远端终态。",
+    "throughput": "当前G26.6701RPS含35%左右零值回放。全部改快会使尚未取消的投机也集中快节点；不能只按1082条最终回源或首正文235ms估容量，必须看完整生成存活时间、所有Do和ITL。"
+  },
+  "one_minimal_falsifiable_change": {
+    "kind": "existing_configuration_single_field",
+    "field": "/routing/weights/ewma_ttft",
+    "control": 0.2,
+    "candidate": 20.0,
+    "why": "冻结归一化3000ms把约140ms的后端延迟差在原权重下压到约0.0093成本，容易被gpu/concurrency各0.25与平局带抵消。单字段100倍提升使该差约0.933，直接反证明显首字差异被其他成本抵消是否主因，同时暴露快速集中后的容量代价。只在私有配置里比较，不改源码、不重命名节点。",
+    "limits": "不保证选择全快；weighted归一化和tie带也会随权重改变；回退/探索/陈旧/guard仍保留。20.0为本轮一次预注册压力方向，不以测后结果扫不同权重。",
+    "existing_switch_assessment": "first_token排序语义更直接，但不是容量安全证明。当前guard只允许weighted_cost；若后续选first_token，先以guardOFF为两臂共同配置再切strategy，并单独绑定共同变化；不得偷算单字段G0对照。本轮不建议为此新增代码。",
+    "new_code_needed": false
+  },
+  "cheapest_paired_validation": {
+    "state": "PROPOSAL_ONLY_NOT_RUN",
+    "design": "同一90002已测binary、同一attempt02工程输入/银行初态/四Mock参数/首正文计时；C32、60s派发、原grace；四个独立重启G臂按A/B/B/A串行，每臂仅四prime不计。A原G0，B只改ewma_ttft；不增加新的D臂来回答本因素是否有效。正式目标仍需后续同期D/G，当前D仅工程参考。",
+    "cost": "240s派发，外加既有启动/排空；第一方向失败可停止第二方向。现有request+Mock日志足够，不为本轮加capacity observer或新观测开关。",
+    "report": [
+      "全部请求P99、TPOT、ITL、RPS及样本数；首批32/稳态另列但不从总体删掉",
+      "每臂实际阈值上方计数及线性支点；慢/快/HIT来源；所有Do包含最终被回放取消者",
+      "物理URL合并后的负载/终态、queue_wall与decode/first-content分布；缺少入站时间则真实瞬时物理峰值UNKNOWN",
+      "错误复用、NEW reuse、协议/身份/截断、取消及排空；缓存hit率变化"
+    ]
+  },
+  "stop_or_promote": {
+    "stop_immediately": [
+      "任何错复用、NEW reuse、身份/协议/截断或排空回归",
+      "任一方向回源或全请求TPOT、平均ITL恶化>2%，或吞吐下降>2%"
+    ],
+    "reject_this_factor": "两方向不能都使全请求P99改善超过2%，或慢节点超线下降却被快节点queue/decode尾部等量补回；不继续扫权重。",
+    "promote_to_next_diagnosis": "两方向均过2%收益和全部护栏，保留完整原始证据再处理剩余快/HIT尾部；若仍不达40/30，不宣称达标，也不据细小改进直接扩正式。",
+    "promote_to_formal": "候选正确性及工程配对通过，冻结实际构建/配置，再按正式同拓扑同期D/G三对合同验收；本四Mock工程D不能替代两Mock正式绑定。"
+  },
+  "unknowns": [
+    "本轮没有actual admission/arrival timestamp，未重建真实物理瞬时峰值；候选projected_inflight不是物理总负载。",
+    "所有17快节点及6HIT超线的细因未在本5分钟审查逐条归因；不能预判400ms能覆盖多少。",
+    "first_token真实配置准入/性能未运行；严格guard约束按当前接口文档判断。",
+    "强TTFT权重下新稳态hit率、取消成本、batch占用及吞吐反馈未知。",
+    "工程与正式池/拓扑不同，未证明正式可达性；没有真实PPU/Qwen结果。"
+  ],
+  "changed_files": [
+    "diagnosis-review.json",
+    "attempt02-offline-counts.json"
+  ],
+  "validation": {
+    "performed": "只读指定attempt02计划/原始JSONL/阶段日志与相关模块接口；Python离线秩/计数/敏感性算术复算。",
+    "not_run": [
+      "Go",
+      "build",
+      "tests",
+      "HTTP",
+      "services",
+      "load",
+      "product changes"
+    ]
+  }
+}

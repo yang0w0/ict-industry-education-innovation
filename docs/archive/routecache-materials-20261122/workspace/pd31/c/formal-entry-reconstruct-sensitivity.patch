@@ -1,0 +1,190 @@
+--- perf_day.py formal current
++++ perf_day.py executed D16/D24
+@@ -58,59 +58,6 @@
+     return required
+
+
+-def load_frozen_direct(plan):
+-    """Use exact frozen phase prefixes, including all original difficult cases."""
+-    mode = plan.get("mode")
+-    count = 14400 if mode == "direct_formal" else plan.get("formal_count")
+-    if mode not in ("direct_formal", "direct_screen") or (mode == "direct_screen" and count not in (240,480)):
+-        raise ValueError("explicit frozen direct formal/screen scope required")
+-    required = dict(arm="D", rps=24, concurrency=128, max_tokens=512,
+-                    request_timeout_seconds=30, drain_seconds=30, native_fixture_cap=0,
+-                    source_count=4, warmup_count=64, formal_count=count,
+-                    business_chat_cap=count+68, raw_SSE_capture=True, sample_interval_seconds=1,
+-                    wall_limit_seconds=1200 if mode=="direct_formal" else 420,
+-                    cleanup_reserve_seconds=180,audit_timeout_seconds=120,evidence_reserve_seconds=30)
+-    if any(type(plan.get(k)) is not type(v) or plan[k]!=v for k,v in required.items()):
+-        raise ValueError("frozen direct request/resource scope differs")
+-    if plan["rng_seed"] not in (2026103103,2026103104,2026103105):
+-        raise ValueError("unregistered round seed")
+-    if plan["targets"] != [f"http://127.0.0.1:{plan['mock_port']}"]:
+-        raise ValueError("formal D must target its owned Mock directly")
+-    if (plan["hard_limit_bytes"],plan["early_stop_bytes"],plan["finish_reserve_bytes"]) != (1073741824,805306368,67108864):
+-        raise ValueError("formal whole-root guard differs")
+-    protocol_path,manifest_path=Path(plan["formal_protocol_path"]),Path(plan["data_manifest_path"])
+-    if sha(protocol_path)!=plan["formal_protocol_sha256"] or sha(manifest_path)!=plan["data_manifest_sha256"]:
+-        raise ValueError("formal protocol/data identity differs")
+-    protocol=json.loads(protocol_path.read_bytes());manifest=json.loads(manifest_path.read_bytes())
+-    if (protocol["data_manifest_sha256"]!=plan["data_manifest_sha256"]
+-            or manifest["schema"]!="performance_day_formal_data_v2"):
+-        raise ValueError("formal executable prompt schema required")
+-    phases=[];seen=set()
+-    if [p["name"] for p in plan["phases"]] != ["source","warmup","formal"]:
+-        raise ValueError("frozen source/warm/formal order differs")
+-    for phase,expected_count in zip(plan["phases"],(4,64,count)):
+-        name=phase["name"]
+-        raw=Path(phase["trace_path"]).read_bytes()
+-        frozen=manifest["files"][name+"-trace.jsonl"]
+-        frozen_raw=Path(frozen["path"]).read_bytes()
+-        if sha(frozen["path"])!=frozen["sha256"] or hashlib.sha256(raw).hexdigest()!=phase["trace_sha256"]:
+-            raise ValueError("formal phase trace identity differs")
+-        frozen_lines=frozen_raw.splitlines(keepends=True)
+-        if raw!=b"".join(frozen_lines[:expected_count]) or phase["count"]!=expected_count:
+-            raise ValueError("direct phase must be the exact frozen prefix")
+-        rows=[json.loads(line) for line in raw.splitlines() if line]
+-        if len(rows)!=expected_count or phase.get("concurrency",128)!=(1 if name=="source" else 128):
+-            raise ValueError("formal phase count/concurrency differs")
+-        for row in rows:
+-            if (row["i"] in seen or not isinstance(row.get("prompt"),str) or not row["prompt"]
+-                    or "question" in row or row["max_tokens"]!=512 or row["stream"] is not True
+-                    or row["expected_answer_id"]!=""):
+-                raise ValueError("formal prompt/identity/output mapping differs")
+-            seen.add(row["i"])
+-        phases.append((name,name!="formal",rows,phase))
+-    return phases
+-
+-
+ def failed_terminal(row):
+     if row.get("terminal_class")=="not_dispatched":return False
+     return (row.get("terminal_class")!="success"
+@@ -153,25 +100,15 @@
+     from perf_day_audit import calibration_csv
+     started=time.monotonic()
+     path=Path(path).absolute(); plan=json.loads(path.read_bytes())
+-    formal_mode=plan.get("mode") in ("direct_formal","direct_screen")
+-    if formal_mode:
+-        phase_specs=load_frozen_direct(plan)
+-        trace=[row for _,_,rows,_ in phase_specs for row in rows]
+-        raw=b"".join(canonical(row)+b"\n" for row in trace)
+-    else:
+-        raw=Path(plan["trace_path"]).read_bytes()
+-        if hashlib.sha256(raw).hexdigest()!=plan["trace_sha256"]:
+-            raise ValueError("trace changed")
+-        trace=[json.loads(line) for line in raw.splitlines() if line]
+-        validate_calibration(plan,trace)
+-        phase_specs=[(name,warm,[dict(r) for r in trace if r["warmup"] is warm],{})
+-                     for name,warm in (("warmup",True),("formal",False))]
++    raw=Path(plan["trace_path"]).read_bytes()
++    if hashlib.sha256(raw).hexdigest()!=plan["trace_sha256"]:
++        raise ValueError("trace changed")
++    trace=[json.loads(line) for line in raw.splitlines() if line]
++    validate_calibration(plan,trace)
+     master=json.loads((Path(plan["master_root"])/"protocol.json").read_bytes())
+     window=master.get("current_service_window") or {}
+     if window.get("status")!="authorized" or window.get("owner")!="C" or window.get("plan_sha256")!=sha(path):
+         raise ValueError("main immutable measurement window does not match")
+-    if formal_mode and time.time()+plan["wall_limit_seconds"]+120>=1793462399:
+-        raise ValueError("insufficient remaining deadline for drain and evidence closure")
+     for name,expected in plan["source_hashes"].items():
+         if sha(name)!=expected: raise ValueError("producer source drift: "+name)
+     for asset in plan["assets"].values():
+@@ -184,21 +121,15 @@
+     old_env=dict(os.environ); os.environ.update(env)
+     (out/"trace.jsonl").open("xb").write(raw)
+     save_new(out/"frozen-plan.json",plan)
+-    save_new(out/"execution-identity.json",dict(plan_sha256=sha(path),trace_sha256=hashlib.sha256(raw).hexdigest(),
++    save_new(out/"execution-identity.json",dict(plan_sha256=sha(path),trace_sha256=plan["trace_sha256"],
+              source_hashes=plan["source_hashes"],assets=plan["assets"],environment={k:env[k] for k in ("TEMP","TMP","TMPDIR")},
+              capture_scope=("raw capture requested; availability requires closed raw/index audit; exploratory only"
+                  if plan["raw_SSE_capture"] else "CSV/live/control/diagnostic only; raw SSE unavailable; exploratory only")))
+-    diag=D.Diagnostic(P,root,out,dict(plan,group=plan["mode"],sample_interval_seconds=plan.get("sample_interval_seconds",.25),
++    diag=D.Diagnostic(P,root,out,dict(plan,group="direct-calibration",sample_interval_seconds=.25,
+                                    compact_inventory=True,inventory_deltas=True))
+     diag.collection="unused_direct_calibration"
+     mock=client=result=log=None
+     clients=[]
+-    work_timer=None
+-    if formal_mode:
+-        work_seconds=plan["wall_limit_seconds"]-plan["cleanup_reserve_seconds"]-plan["audit_timeout_seconds"]-plan["evidence_reserve_seconds"]
+-        work_timer=threading.Timer(max(0,work_seconds-(time.monotonic()-started)),
+-            lambda:diag.fail("batch_work_deadline",dict(work_seconds=work_seconds)))
+-        work_timer.daemon=True
+     summary=dict(exploration_complete=False,formal_performance_admission=False,
+                  raw_SSE_capture_requested=plan["raw_SSE_capture"],raw_SSE_independently_verified=False,phases=[])
+     def floor(stage):
+@@ -208,7 +139,6 @@
+         if available is None or available<6442450944 or free<2147483648:
+             diag.fail("host_resource_floor",dict(stage=stage,available=available,free=free)); diag.check()
+     try:
+-        if work_timer:work_timer.start()
+         with socket.socket() as probe:
+             if os.name=="nt":probe.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+             probe.bind(("127.0.0.1",plan["mock_port"]))
+@@ -243,7 +173,7 @@
+             diag.event("ADMIN_STATUS_HTTP_ERROR",error=dict(type=type(exc).__name__,error=str(exc)))
+             raise
+         save_new(out/"mock-status-before.json",status.json());session.close()
+-        if plan["mode"]=="direct_sensitivity" or formal_mode:
++        if plan["mode"]=="direct_sensitivity":
+             actual=status.json()
+             if actual.get("rng_seed")!=plan["rng_seed"] or actual.get("tokens_range")!=[20,80]:
+                 raise ValueError("effective seeded output policy differs")
+@@ -253,8 +183,8 @@
+             if any(actual.get(k)!=v for k,v in expected.items()):
+                 raise ValueError("effective Mock physical curve changed")
+         statistics={}
+-        for phase,warmup,phase_rows,phase_config in phase_specs:
+-            selected=[dict(r) for r in phase_rows]
++        for phase,warmup in (("warmup",True),("formal",False)):
++            selected=[dict(r) for r in trace if r["warmup"] is warmup]
+             base=selected[0]["at_ms"]
+             for row in selected:row["at_ms"]-=base
+             phase_trace=out/(phase+"-trace.jsonl")
+@@ -263,8 +193,8 @@
+             folder=out/phase;folder.mkdir()
+             command=[plan["assets"]["loadgen"]["path"],"-url",plan["targets"][0],"-model",plan["model"],
+                  "-tenant","loadtest","-system-prompt-repeats","40","-trace",str(out/"trace.jsonl"),
+-                 "-concurrency",str(phase_config.get("concurrency",plan["concurrency"])),"-max-tokens","512","-stream=true","-request-timeout","30s",
+-                 "-trace-timeout",str(plan["wall_limit_seconds"]-20)+"s","-drain",str(plan["drain_seconds"])+"s","-connection-warm","0","-dial-concurrency",str(phase_config.get("concurrency",plan["concurrency"])),
++                 "-concurrency",str(plan["concurrency"]),"-max-tokens","512","-stream=true","-request-timeout","30s",
++                 "-trace-timeout",str(plan["wall_limit_seconds"]-20)+"s","-drain",str(plan["drain_seconds"])+"s","-connection-warm","0","-dial-concurrency",str(plan["concurrency"]),
+                  "-out-dir",str(folder),"-csv",str(folder/"requests.csv"),"-label",plan["run_id"],
+                  "-control-stdin","-live-jsonl","samples.jsonl","-diagnostic-events","diagnostics.jsonl"]
+             command[command.index("-trace")+1]=str(phase_trace)
+@@ -280,23 +210,16 @@
+                 done=threading.Event()
+                 watched=folder/("responses.jsonl.gz.index.jsonl" if plan["raw_SSE_capture"] else "samples.jsonl")
+                 watcher=threading.Thread(target=watch_terminals,args=(watched,diag,done),name="terminal-gate-"+phase)
+-                guard=None
+-                if formal_mode:
+-                    from perf_day_native import RawGuard
+-                    guard=RawGuard(folder/"responses.jsonl.gz",selected,"D",diag).start()
+                 watcher.start()
+-                wait_seconds=(work_seconds if formal_mode else plan["wall_limit_seconds"])-(time.monotonic()-started)
+-                try:result=client.wait(diag.abort,timeout=max(1,wait_seconds-5))
++                try:result=client.wait(diag.abort,timeout=max(1,plan["wall_limit_seconds"]-(time.monotonic()-started)-5))
+                 finally:
+                     done.set();watcher.join(timeout=2)
+                     if watcher.is_alive():diag.fail("terminal_reader_exit_unconfirmed",{})
+-                    if guard is not None:
+-                        save_new(folder/"raw-guard-result.json",guard.finish())
+                 if result.get("forced"):diag.refuse_process_cleanup(client.proc,"forced_client",result)
+                 if (result.get("outcome")!="completed" or not result.get("control_accepted")
+                     or not result.get("performance_valid")):
+                     raise RuntimeError("controlled calibration aborted or incomplete")
+-            diag.action("direct_"+phase,phase_config.get("estimated_increment_bytes",33554432),measure,full=False)
++            diag.action("direct_"+phase,33554432,measure,full=False)
+             stats=calibration_csv(folder/"requests.csv",len(selected),plan["targets"][0],selected)
+             if not stats["all_success"]:
+                 diag.fail("request_or_output_failure",stats)
+@@ -309,7 +232,6 @@
+         diag.fail("direct_calibration_failed",dict(type=type(exc).__name__,error=str(exc)))
+         summary["error"]=dict(type=type(exc).__name__,error=str(exc))
+     finally:
+-        if work_timer:work_timer.cancel()
+         if client is not None and client.proc.poll() is None:
+             diag.abort.request("finalize_client_pending",{})
+             try:result=client.wait(diag.abort,timeout=15)

@@ -1,0 +1,145 @@
+{
+  "decision": "ACCEPT_FOR_BUILD_TEST",
+  "reviewed_patch_sha256": "d4ddf264f9dfe2cab24113a227dd09f7cc292f8f47a71ac6418b1c950c165952",
+  "scope": "修正后R07纯静态ACCEPT_FOR_BUILD_TEST；当前不授予任何构建/服务/样本权限。等待用户当前C32独占窗口RETURNED，再由总管另票授权唯一执行成员串行构建。",
+  "other_actual_checks": [
+    "当前新patch SHA实际匹配更新handoff/STATIC-CHECKS，8文件SHA逐一匹配；semantic_reuse_shadow.go仍为round05父本1febea3a9a747684e93822d6d8dc4a83178aaace956c27eb78025149bc1d2d4f，未带入queryfacts。",
+    "默认OFF构造及RPC取时前均以原Observer/worker门返回；无新增诊断对象、worker ID或观测时间。原通道/结构增加可空字段会增加有限元数据，不能把OFF解释为所有对象字节绝对不变。",
+    "spec worker仍沿原容量1 buffered result发送，原elapsed在附加快照前采样；仅原apply实际接收后保存worker结果。mismatch/预先取消/未接收时不peek、不二次接收、不等待补齐；原apply选择/错误/得分更新分支未变。",
+    "shared路径只在原call.done分支之后semanticCopyWork；深拷贝私有RPC facts，不把正在写的worker指针交给请求。原cancel分支不为诊断等done，无新锁/队列/goroutine或RPC。",
+    "实际HTTP记录仅包围原RPC-owner同goroutine的构建、Do、成功headers返回、原read、原decode及结束；原输入/score/error返回条件、Body.Close与RPC-finish顺序保持。worker ID是观察调用身份，build_error时亦可存在，不证明Do或真实出站。",
+    "只输出固定枚举、时点及进程内scalar token；不含payload、query、候选/答案/向量、输入hash、URL/Key或原始错误文本。request_write/service enqueue/eval没有见证则null，不能用Do-enter或headers冒充服务计算。",
+    "同一进程time.Time按本handler起点投影；shared worker早于当前请求时负elapsed合法。caller、worker、RPC有嵌套/重叠，不能相加成CPU或服务队列归因。",
+    "512→544B是根诊断元数据界限调整：3个依赖私有指针及根可选指针；不调整业务容量或性能门槛。被指对象、复制和日志另计。原1536B测试保留，worker<=128B和固定两槽JSON<=8192B仍待Go执行，未报PASS。"
+  ],
+  "test_review": {
+    "present": [
+      "HTTP成功/build/Do/status/read/decode/no_scores/cancel/deadline与原输入/score/close/RPC计数检查",
+      "真实spec owner结果及深拷贝不可变",
+      "mismatch/cancel/unfinished不增接收且未知null",
+      "busy后保留spec/fallback两个槽",
+      "shared原观测/未观测copy边界",
+      "默认OFF/固定缺失shape/分配断言",
+      "固定最大JSON/根及worker结构界限",
+      "新增TestRound07CallerBoundariesExcludeFallbackAndCopy，修正后共八个新测试roots。"
+    ],
+    "not_proven_by_static_projection": "八roots及业务投影仍是静态证据，不替代Go编译、race/定向测试、实际分配/大小检查和同handler导出验证。",
+    "resolved_timing_coverage": "旧busy双槽身份/次数测试未覆盖窗口问题；新固定时点测试能阻止helper晚取time.Now，主调用点推导另由实际源码静态确认。尚未运行，不能声称集成路径已实测。"
+  },
+  "later_gate": "按总管最新安排：01a1d907 chat正在复用已验收R05/M13 trace执行用户新C32需求，不使用R07且不重复跑R07样本。R07只有静态构建测试准入；任何Go/gofmt/build/test均等该窗口RETURNED并由总管另票串行授权。若格式化改字节再封存及绑定binary/buildinfo。此前functional5/C32短诊断建议不构成当前授权，不自动追加。",
+  "validation": {
+    "patch_SHA": "MATCH_NEW_REVIEWED_SEAL",
+    "source_files_SHA": "8/8_MATCH_NEW_HANDOFF",
+    "timing_fix_static": "PASS",
+    "Go_gofmt_tests_race": "NOT_RUN",
+    "root_544B_worker_128B_JSON_8192B_runtime": "NOT_RUN",
+    "HTTP_native_services": "NOT_RUN",
+    "reviewer_source_edits": 0,
+    "new_agents_or_external_messages": 0,
+    "current_runtime_authorization": "REDACTED"
+  },
+  "changed_files": [
+    "round07-actual-patch-review.json"
+  ],
+  "superseded_patch_sha256": "64a55191fcd6a2dbe92b83d5f2b306f1812f82975dd901c978c290adb673df2c",
+  "source_sha256": [
+    {
+      "path": "docs/interfaces/cache.md",
+      "sha256": "10c1f6b64776828a9f665ac39955234574c608b5a426e2764a5e692d9a82559e"
+    },
+    {
+      "path": "internal/cache/semantic.go",
+      "sha256": "31a007e86d5dc91b87b27094daf1091ffbf5fb0b427efc8db11f538baa8a142a"
+    },
+    {
+      "path": "internal/cache/semantic_observation.go",
+      "sha256": "ecd26f4bfab3c2f25a3bcb73b9d67cf4d49ec8c44dd349a8e8301717b2d17432"
+    },
+    {
+      "path": "internal/cache/semantic_observation_test.go",
+      "sha256": "981439a144f36cb69554d637c513120e468060f60dea7aec7a3cdf68f246375c"
+    },
+    {
+      "path": "internal/cache/semantic_rerank_memo.go",
+      "sha256": "09068a9beb811b17b405a0f65c9a798767344203d0da9d8bca729ff972f0df81"
+    },
+    {
+      "path": "internal/cache/semantic_rerank_observation.go",
+      "sha256": "66b438b62e86d506a350a8480ba30764699923902415663b899fe7299135ead1"
+    },
+    {
+      "path": "internal/cache/semantic_rerank_observation_test.go",
+      "sha256": "dbd1e7ee94f6c2a8f65399aff838d42373748797d9d38fdf21421f7c28ddbd56"
+    },
+    {
+      "path": "internal/cache/semantic_speculation.go",
+      "sha256": "cac7b3287afd1ddf96a4f4375bd4eb1ac717455f6e6421e99cd1447de78cf1bb"
+    }
+  ],
+  "resolved_issue": {
+    "title": "新caller结束时点包含后续fallback或诊断复制",
+    "evidence": [
+      {
+        "path": "../member-cache/round07-rerank-observation-v1/source/internal/cache/semantic.go",
+        "lines": "1725-1744",
+        "finding": "apply返回false后先完成timedRerankPoolObserved，随后才记录speculation；不能在记录helper中取当前时间充作apply结束。"
+      },
+      {
+        "path": "../member-cache/round07-rerank-observation-v1/source/internal/cache/semantic_rerank_observation.go",
+        "lines": "126-149",
+        "finding": "speculation CallerEnd=time.Now位于fallback之后；fallback CallerEnd亦在completed_dependency深拷贝及spec记录之后取样。"
+      }
+    ],
+    "impact": "错误扩大/重叠两个caller窗口，可能把fallback解释为speculation apply等待，违背本观测要解决的因果边界；这不是已证明的业务选择/得分回归。",
+    "minimum_fix": "传入在原调用边界已采样/可由原elapsed推得的结束时点（如原ranking.Caller、fallbackStarted、rerankStarted+原rerankElapsed），helpers仅投影，不自造较晚的CallerEnd。不新增等待或改变原调用选择。补busy/mismatch后fallback窗口不混入speculation的测试，再封存。",
+    "status": "RESOLVED_IN_NEW_SEAL",
+    "resolution": "semantic.go1743-1753复用原ranking.Caller推得apply结束；false-spec使用已存在fallbackStarted，fallback结束由原rerankStarted+rerankElapsed推得。两个Record helper126-149均仅投影callerEnd形参，不在深拷贝前后另取当前时间。",
+    "new_test": "TestRound07CallerBoundariesExcludeFallbackAndCopy：实际busy/mismatch选择后，用固定过去的调用时点验证两个窗口边界，并核对未新增result接收；静态已审，NOT_RUN。"
+  },
+  "blocking_issues": [],
+  "evidence": [
+    {
+      "path": "../member-cache/round07-rerank-observation-v1/handoff.json",
+      "fields": [
+        "patch",
+        "changed_files",
+        "semantics",
+        "tests_added",
+        "pending_checks"
+      ]
+    },
+    {
+      "path": "../member-cache/round07-rerank-observation-v1/rerank-observation.patch",
+      "sha256": "d4ddf264f9dfe2cab24113a227dd09f7cc292f8f47a71ac6418b1c950c165952"
+    },
+    {
+      "path": "../member-cache/round07-rerank-observation-v1/STATIC-CHECKS.json",
+      "fields": [
+        "changed_files",
+        "query_facts_included",
+        "production_projections",
+        "patch_sha256"
+      ]
+    },
+    {
+      "path": "../member-cache/round07-rerank-observation-v1/source/internal/cache/semantic.go",
+      "lines": "1467-1472,1721-1753,2577-2675"
+    },
+    {
+      "path": "../member-cache/round07-rerank-observation-v1/source/internal/cache/semantic_rerank_observation.go",
+      "lines": "126-149"
+    },
+    {
+      "path": "../member-cache/round07-rerank-observation-v1/source/internal/cache/semantic_rerank_observation_test.go",
+      "lines": "145-173"
+    },
+    {
+      "path": "../member-cache/round07-rerank-observation-v1/source/internal/cache/semantic_speculation.go",
+      "lines": "64-81,118-144"
+    },
+    {
+      "path": "../member-cache/round07-rerank-observation-v1/source/internal/cache/semantic_rerank_memo.go",
+      "lines": "153-173"
+    }
+  ]
+}

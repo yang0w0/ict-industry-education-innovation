@@ -1,0 +1,55 @@
+{
+  "decision": "ACCEPT_OBSERVATION_BOUNDARY_ONLY_PENDING_ACTUAL_HANDOFF",
+  "conclusions": [
+    "接受唯一owner在私有目录准备仅观测patch；已知输入必要门和候选硬守卫均在原位置早退，没有证据支持新增早拒绝策略。本轮不追加预算、lookupPriority或其他行为候选。",
+    "允许把reuse-enforce实际执行的embedding/search/local-filter/rerank及首次已证拒绝接入现有可选Observer，并随既有同handler事件导出；不允许重新执行阶段、为记录补走拒绝后的分支，或把未执行补成0。",
+    "observation-handoff.json检查时尚未落盘，故这里只给边界许可，不宣称实现、编译、运行或装配已通过。handoff必须明确真实开关和原tenant下可用的导出路径；不能为了得到trace改tenant或扩大Diagnostic门。",
+    "继续禁止SSE预读器、第二个Read、额外缓冲/Flush、body-ready推测、Do或取消顺序变化；当前首正文ready缺证保持UNKNOWN。计划中的first_write不得把既有first-visible-content时点改称socket写入或客户端接收。"
+  ],
+  "reviewed_inputs": {
+    "plan": "../member-cache/round04-cache-execution-plan.json",
+    "handoff": "../member-cache/round05-observation-v1/observation-handoff.json",
+    "handoff_state": "NOT_PRESENT_WHEN_CHECKED_NO_POLLING",
+    "plan_materialization_state": "OBSERVATION_ONLY_PRIVATE_PATCH_SPEC_NOT_IMPLEMENTED",
+    "source_review_limit": "只读此计划，未通读源码；既有早退结论采用owner给出的具名调用链和总管静态确认，不提升为本审查独立代码验证。"
+  },
+  "minimal_interface": {
+    "scope": "M8既有SemanticInput.Observer/SemanticLookupResult.Observation与受限Diagnostic；M11仅既有handler记录搬运，若已有字段足够则不加M11代码。无新M0字段、HTTP路由/响应头/错误码或公共业务接口。",
+    "allowed_data": [
+      "固定枚举path=reuse_enforce及阶段名、是否实际进入、实际完成/取消/失败状态、同次调用持续时间；local-filter实际处理/通过数量和first-reject子门仅在已有决策得出时记录。",
+      "首次已证拒绝的固定subgate与发生时点，和最终返回Reason分别保留；first-reject不可由最终reuse_unproved或聚合no_candidates逆推。",
+      "同request实际lookup开始/完成、现有Do开始/返回、原first_visible_ttft_ns及cache既有首正文时点；严格标明producer、时间原点与毫秒/纳秒单位。"
+    ],
+    "null_and_clock": "没有进入、还未完成或无观测为null/Observed=false；0仅表示真实测零。M8 lookup相对时钟与M11 handler相对时钟若不同，必须显式给原点绑定，不相加/相减冒充同钟绝对时刻；M13远端持续时间不能当本地ready时间。",
+    "ownership": "单请求marker/不可变返回快照；异步worker只发布已有完成事实，不回写已导出快照。取消立即按原路径返回，不等待补齐观测；不新增goroutine、队列、RPC、候选召回或后台持有。",
+    "bounds_and_privacy": "字段固定、有界；明确版本和快照字节上限，若既有<=512B契约不再满足须在同私有补丁中明确同步接口文档，不能默默超限。Diagnostic仍保留128事件/128候选截断及whole_scope_universe_complete=false。只导固定枚举/数值/既有摘要，无正文、答案、原始租户/候选ID或GT。",
+    "gate": "Observer nil保持原路径且不增加timer/map/log；normal与shadow不误标reuse_enforce。Diagnostic原loopback/test-tenant/test-model/env门保留；若实际tenant不合门，用已合法装配的标量access导出或报告缺口，禁止修改身份和放开门。Memo保持OFF，不能依靠观测旁路制造不同缓存机会。"
+  },
+  "handoff_required": [
+    "私有source/patch相对路径、原始源及实际修改文件SHA、唯一writer、逐文件职责；改接口时同步M8/M11对应文档，不触碰旧工作区。",
+    "最终精确diff与事件字段schema、真实装配开关、诊断导出在原tenant/model下的可达证据；先明确要启用Observer还是完整Diagnostic，不能将两者混同。",
+    "每个新字段的实际赋值点、执行分支、时钟原点、Observed/null语义、大小上限；最早拒绝的真实采样位置和最终Reason映射。",
+    "明确无业务决策、排序、proof/fence、预算1000、写入画像、lookupPriority、reader、Do次数、取消/join或SSE时序的主动改动。对不可观测body-ready继续列UNKNOWN。",
+    "验证命令及实际状态；本轮未获机器执行则全部明确NOT_RUN，不能拿计划勾选代替结果。"
+  ],
+  "validation_gates_after_coordinator_grant": {
+    "static": "最小diff审阅先过；nil路径不得新计时/分配，绝无Read/ReadAhead/decoder/buffer/Flush/额外Do变化；不新增必须等待的锁/通道/worker。只新增观测输出的接口变更和文档一致。",
+    "targeted_tests": [
+      "M8 nil/ON的业务Lookup结果、Reason、候选/排序/守卫、正常写回一致；各实际阶段次数与观测匹配，未进入rerank的零候选路径保持零调用。",
+      "首个拒绝只记录一次且早于最终返回；成功HIT、输入拒绝、admission、embedding/search失败、filter/no_candidate、rerank/guard/verifier及final fence等实际可达路径覆盖，未实测路径明确缺口。",
+      "Reset/代际/超时/取消下返回及快照不可变、无后台泄漏；M11仍单Do、单reader、原lookupPriority与取消join，协议/身份/完整正文/错误码不变。",
+      "必要的模块编译/相关定向测试与同源门控功能检查；不在本轮擅自扩成全仓重跑或性能负载。"
+    ],
+    "diagnostic_sample": "正确性及装配门通过后才由总管串行授权短样本；原B、1000预算、profile/GT/输入/prime/写入原样。逐请求报告observed/eligible/total和截断/缺失，不把有记录子集当全49/57分母。",
+    "performance_claim": "短观察仅定位阶段，不能认定开销合格、收益或机会率。需要引用ON性能或常开才另验OFF/ON及ON/OFF的原2%开销护栏；后续真正优化在OFF同源原完整反序配对，40/30与质量门不变。"
+  },
+  "minimal_plan_corrections": [
+    "最终handoff须提供可读UTF-8和可解析真实路径；本次工具显示的乱码未在源字节中检出替换字符，不能判定文件损坏。",
+    "更新跨线口径：G2的99为分位秩必要条件，落盘固定轨迹最乐观精确值为100；不再将49/57完全改善后的42缺口写成已证充分条件。",
+    "将first_write改为实际已存在字段的准确名称/语义；既有正文可见时点不证明socket写入、客户端接收或上游提前ready。"
+  ],
+  "changed_files": [
+    "round05-observation-review.json"
+  ],
+  "validation": "只读现有计划并检查handoff是否存在一次；无native/服务/HTTP/负载、无产品改动、无新代理或策略候选。"
+}

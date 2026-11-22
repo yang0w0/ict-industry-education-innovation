@@ -1,0 +1,507 @@
+{
+  "state": "CURRENT_INT4_CACHE_TAIL_ATTRIBUTION_COMPLETE_NO_NEW_RUNTIME",
+  "scope": "只分析本批新estimated INT4 D480/G681/C32/60s，排除4prime后的客户端分母；缓存/后端累计计数另注明含4prime。不重新审计旧场景，不改代码/配置/GT/proof/readonly。",
+  "conclusions": [
+    "39条超188.1051516ms中13条正确HIT、26条回源；G自身P99最差7条全首32/gpu-1回源，engine首content491.045–639.833ms，lookup仅2.069–11.082ms。完整lookup完成到网关正文仍490.477–639.833ms，不能归为等1000ms。",
+    "13条HIT全部accepted，lookup195.951–488.202ms，TTFT208.648–494.367ms；同网关时钟下lookup完成→缓存首写0–1.5032ms、取消→工作释放0–1.5032ms。支持残余完整lookup门控，取消/回放收口不是这组数百ms尾的主要项；内部具体阻塞阶段仍未逐请求分解。",
+    "after32 G649条P99=263.55316ms，D448条=147.853766ms；7条稳态超线HIT lookup195.951–268.960ms。固定分母把13个超线HIT全部置0，总G P99仍518.00112ms；稳态降到210.163844ms仍有8条超线回源。该秩敏感性不是改动收益预测。",
+    "233个HIT对应的实际sharedGPU尝试全部取消，完成但被丢弃0，实际生成87个工作单位；33次已产首content、200次尚未产首content。所有后端452完成/233取消、57943单位包含4prime；少量输出不代表prefill/同卡batch成本可以忽略。",
+    "原逻辑alias/opt-r1/opt-corpus-v1与cache.read_only=false保持；233次HIT均精确原GT、NEW/wrong复用0。确有完整写入：L2 stores685、semantic stores452、background vector_put452，私有collection33000→33452；写入未被readonly绕过。新点逐条正文/后续召回来源未暴露，不能由零错复用推断未来画像污染已排除。",
+    "首要候选仍是M7启动期两物理GPU派发/资格；缓存次要候选应先查同证明链的rerank/依赖排队及画像争用，现有聚合rerankP95=168ms不够归因到13条。1000→400不会截断7个稳态超线HIT的实际查询，且会暴露4个启动期正确HIT机会，不应把它当当前首改。"
+  ],
+  "evidence": [
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-cache\\int4-cache-tail-measurements.json",
+      "fields": [
+        "groups",
+        "tail7_details",
+        "hit13_details",
+        "fixed_denominator_sensitivity",
+        "backend_deltas_including4prime",
+        "rpc_deltas_including4prime",
+        "inputs_sha256"
+      ],
+      "method": "本批raw/header request_id→gateway request_id→sharedGPU stage逐条唯一连接；只比较同进程elapsed差；原始D/G SHA与parent独立复算一致。"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\raw\\requests.jsonl",
+      "tail7_lines": [
+        36,
+        38,
+        39,
+        40,
+        42,
+        43,
+        45
+      ],
+      "hit13_lines": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        96,
+        97,
+        100,
+        101,
+        334,
+        335,
+        336
+      ],
+      "fields": [
+        "sequence",
+        "headers.X-Request-Id",
+        "TTFT_ms",
+        "reused",
+        "answer",
+        "expected_answer",
+        "correct_reuse",
+        "wrong_reuse",
+        "NEW_reuse"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\logs\\gateway.log",
+      "tail7_lines": [
+        53,
+        55,
+        56,
+        57,
+        59,
+        60,
+        62
+      ],
+      "hit13_lines": [
+        18,
+        19,
+        21,
+        20,
+        22,
+        23,
+        113,
+        114,
+        117,
+        118,
+        353,
+        352,
+        354
+      ],
+      "fields": [
+        "semantic_reason",
+        "semantic_query_ms",
+        "semantic_sync_budget_ms",
+        "semantic_overlap_lookup_start_elapsed_ns",
+        "semantic_overlap_lookup_done_elapsed_ns",
+        "semantic_overlap_do_return_elapsed_ns",
+        "first_visible_ttft_ns",
+        "ttft_ns",
+        "cache_first_write_unix_ns",
+        "semantic_overlap_cancel_requested_elapsed_ns",
+        "semantic_overlap_response_close_elapsed_ns",
+        "semantic_overlap_work_released_elapsed_ns"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\logs\\shared-gpu.log",
+      "tail7_lines": [
+        41,
+        43,
+        44,
+        45,
+        47,
+        48,
+        50
+      ],
+      "hit13_lines": [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        101,
+        102,
+        106,
+        105,
+        340,
+        339,
+        341
+      ],
+      "fields": [
+        "request_id",
+        "backend_id",
+        "gpu_id",
+        "first_content_elapsed_ms",
+        "status",
+        "output_work_units",
+        "output_unit",
+        "timing_basis"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\cache-after.json",
+      "fields": [
+        "lookups",
+        "stores",
+        "store_errors",
+        "l2.Entries",
+        "semantic_l3.stores",
+        "semantic_l3.hits",
+        "semantic_l3.stage",
+        "semantic_l3.rpc",
+        "semantic_l3.reuse_shadow"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\collection-after-drain.json",
+      "fields": [
+        "result.points_count",
+        "result.indexed_vectors_count",
+        "result.payload_schema"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\bank-binding.json",
+      "fields": [
+        "source",
+        "receipt_sha256",
+        "files",
+        "all_hashes_match",
+        "no_hardlinks"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\bank-after.json",
+      "fields": [
+        "files",
+        "added",
+        "changed",
+        "deleted",
+        "source_bank_not_started"
+      ]
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\drain.json",
+      "fields": [
+        "http_drained",
+        "worker_joined",
+        "active_work_after_join",
+        "pending_semantic_tasks",
+        "forced_cancel",
+        "profile_failures_during_drain"
+      ]
+    }
+  ],
+  "tail_partition": {
+    "reference_ms": 188.10515159999974,
+    "overline_total": 39,
+    "HIT": 13,
+    "origin": 26,
+    "first32_overline": 24,
+    "steady_overline": 15,
+    "steady_HIT_overline": 7,
+    "steady_origin_overline": 8,
+    "overall_G_P99_ms": 518.0011200000012,
+    "overall_own_tail_n": 7,
+    "own_tail_sequences": [
+      24,
+      27,
+      25,
+      28,
+      26,
+      23,
+      29
+    ],
+    "own_tail_source": "all gpu-1 origin",
+    "own_tail_lookup_ms_range": [
+      2.0687,
+      11.0822
+    ],
+    "own_tail_engine_first_content_ms_range": [
+      491.0445,
+      639.8331
+    ],
+    "own_tail_same_gateway_lookup_done_to_body_ms_range": [
+      490.4769,
+      639.8331
+    ],
+    "interpretation": "M8 lookup并非7条当前P99尾的直接大头。same-engine首content已很长；精确是哪种GPU仲裁等待/派发资格或host阶段需其归口。不能把clientTTFT-engine duration差全塞给M8。"
+  },
+  "residual_lookup_gate": {
+    "all_HIT": 233,
+    "HIT_overline": 13,
+    "initial32_HIT_overline": 6,
+    "steady_HIT_overline": 7,
+    "HIT13_lookup_ms_range": [
+      195.9506,
+      488.202
+    ],
+    "HIT13_clientTTFT_ms_range": [
+      208.6483,
+      494.3669
+    ],
+    "HIT13_lookup_finish_after_Do_headers_ms_range": [
+      195.9506,
+      481.648
+    ],
+    "HIT13_lookup_done_to_cache_first_write_ms_range": [
+      0,
+      1.5032
+    ],
+    "HIT13_cancel_to_work_release_ms_range": [
+      0,
+      1.5032
+    ],
+    "same_clock_cache_first_write": "gateway.ttft_ns与semantic_overlap_lookup_done_elapsed_ns均相对handler起点；cache_first_write_unix_ns仅保存实际事件，不跨进程投影。",
+    "first_content_logging": "HIT缺first_visible_ttft_ns，但有专用缓存ttft_ns/cache_first_write_unix_ns；使用后者同钟首写，不填0冒充缺事件，也不将旧cached usage.prompt_tokens视为当前origin输入证据。",
+    "steady_lookup_ms_range": [
+      195.9506,
+      268.9604
+    ],
+    "no_timeout": "本681条访问日志没有timeout终态，cache-after timeouts=0；最大lookup488.202ms<1000，不能说在等满预算。",
+    "fixed_denominator_rank_sensitivity": {
+      "all_hit13_TTFT_set0_overall_P99_ms": 518.0011200000012,
+      "all_hit13_TTFT_set0_steady_P99_ms": 210.1638439999996,
+      "unchanged_denominators": "overall681 / steady649",
+      "limits": "只改变13个已观测值做分位秩归因；不包含loss-of-hit/queue/CPU/throughput反馈，不是真实优化收益或正式上界。"
+    }
+  },
+  "sharedGPU_actual_work": {
+    "business_G_requests": 681,
+    "business_origins_completed": 448,
+    "cache_winner_attempts": 233,
+    "cache_winner_backend_status": {
+      "completed": 0,
+      "cancelled_or_incomplete": 233
+    },
+    "cache_winner_actual_counter_classification": "后端cancelled增量233、failed0，与逐请求stage吻合；并非仅凭cancelled_or_incomplete枚举推断。",
+    "cache_winner_generated_work_units": 87,
+    "cache_winner_with_first_content": 33,
+    "cache_winner_before_first_content": 200,
+    "HIT13_generated_work_units": 63,
+    "steady_HIT7_generated_work_units": 31,
+    "per_replica": [
+      {
+        "replica": "mock-1",
+        "gpu": "gpu-0",
+        "completed_including_prime": 108,
+        "cancelled": 69,
+        "total_generated_units": 13851,
+        "cache_winner_units": 27
+      },
+      {
+        "replica": "mock-2",
+        "gpu": "gpu-0",
+        "completed_including_prime": 106,
+        "cancelled": 59,
+        "total_generated_units": 13596,
+        "cache_winner_units": 28
+      },
+      {
+        "replica": "mock-3",
+        "gpu": "gpu-1",
+        "completed_including_prime": 119,
+        "cancelled": 51,
+        "total_generated_units": 15244,
+        "cache_winner_units": 12
+      },
+      {
+        "replica": "mock-4",
+        "gpu": "gpu-1",
+        "completed_including_prime": 119,
+        "cancelled": 54,
+        "total_generated_units": 15252,
+        "cache_winner_units": 20
+      }
+    ],
+    "all_backend_including4prime": {
+      "completed": 452,
+      "cancelled": 233,
+      "failed": 0,
+      "total_output_work_units": 57943,
+      "completed_output_units": 57856,
+      "cancelled_output_units": 87,
+      "preemptions": 0,
+      "dropped_stage_logs": 0
+    },
+    "business_only_output_units": 57431,
+    "per_GPU_cache_winner": {
+      "gpu0": {
+        "requests": 128,
+        "units": 55
+      },
+      "gpu1": {
+        "requests": 105,
+        "units": 32
+      }
+    },
+    "cost_limit": "输出87单位不计未产生token的prefill/读取权重、已开始的共享batch和互相等待成本；无独占GPU kernel时间/取消远端ACK字段，不能按单位比例宣称投机开销仅0.15%或零。",
+    "release_proof": "最终四副本running/waiting/inflight/cache_used/kv_used/recurrent_used均0，所有查询join；真正远端是否停止以本sharedGPU阶段终态和计数为证，不以semantic_overlap_remote_end_elapsed_ns(null)补值。"
+  },
+  "read_write_profile_evidence": {
+    "runtime_read_only": false,
+    "query_memo": false,
+    "eviction": false,
+    "answer_guard": false,
+    "counter_denominator": "685=681业务+4prime；主exact lookup hits0与L3 hits233是不同口径。",
+    "before": {
+      "main_lookups": 0,
+      "main_stores": 0,
+      "L2_entries": 0,
+      "semantic_stores": 0,
+      "points": 33000
+    },
+    "after_pre_shutdown": {
+      "main_lookups": 685,
+      "main_stores": 685,
+      "store_errors": 0,
+      "L1_admissions": 0,
+      "L1_rejected": 685,
+      "L2_entries": 685,
+      "exact_hits": 0,
+      "semantic_hits": 233,
+      "semantic_stores": 452,
+      "dropped_profiles": 0,
+      "semantic_failures": 0,
+      "semantic_timeouts": 0,
+      "in_flight": 0
+    },
+    "rpc_delta": {
+      "lookup": {
+        "embedding": 330,
+        "rerank": 233,
+        "vector_search": 330
+      },
+      "background": {
+        "embedding": 452,
+        "vector_put": 452,
+        "vector_scroll": 9,
+        "vector_other": 5
+      }
+    },
+    "aggregate_stage_samples": {
+      "stage1_p95_us": 10794,
+      "stage1_samples": 685,
+      "embed_p95_ms": 31,
+      "embed_samples": 238,
+      "vector_p95_ms": 2,
+      "vector_samples": 233,
+      "rerank_p95_ms": 168,
+      "rerank_samples": 234
+    },
+    "stage_count_limit": "各分位采样分母不同且不是13条同请求stage分解；不得把rerank168ms直接加/减总体P99。M8 stage.speculation_started221/reused220/discarded1是内部依赖投机计数，不是233次实际sharedGPU上游尝试。",
+    "reuse_enforce": {
+      "evaluated": 97,
+      "incompatible": 1940,
+      "no_candidates": 97,
+      "busy_skipped": 5,
+      "configured_external_judge_received": 0
+    },
+    "private_bank_after_drain": {
+      "points_before": 33000,
+      "points_after": 33452,
+      "new_points": 452,
+      "indexed_vectors_after": 33388,
+      "files_before": 1327,
+      "files_after": 1338,
+      "files_added": 182,
+      "files_changed": 23,
+      "files_deleted": 171,
+      "source_bank_not_started": true
+    },
+    "point_provenance_limit": "452个semantic stores、452次vector_put尝试和最终+452点相互支持完整写入确有发生，但不足以逐点证明body/owner/首次召回或特定拒绝原因。文件churn可能来自WAL/优化器，不是业务删除数；indexed_vectors33388不是丢64点，points_count为33452。",
+    "drain": {
+      "elapsed_ms": 0.6302,
+      "http_drained": true,
+      "worker_joined": true,
+      "active_work_after_join": 0,
+      "pending_semantic_tasks": 0,
+      "forced_cancel": false,
+      "profile_failures_during_drain": 0
+    },
+    "causal_limit": "后台452 embedding/put和前台lookup可能竞争本机资源，但没有本批per-request依赖入队/worker/服务CPU因果连接。不能把全部outside_engine_window或13HIT等待归为写画像造成，不能建议通过readonly少做工作来绕过。"
+  },
+  "safe_reuse_namespace": {
+    "config_and_observed": {
+      "public_model": "test-retrieval-opt",
+      "secondary_config_model": "test-retrieval-other",
+      "actual_backend_model": "RedHatAI/Qwen3.8-27B-INT4",
+      "cache_revision": "opt-r1",
+      "knowledge_revision": "opt-corpus-v1",
+      "cache_read_only": false,
+      "mock_input_units_absent_both": true,
+      "output_units": 128,
+      "C": 32
+    },
+    "response_source_models": {
+      "HIT_233": "test-retrieval-opt (old synthetic fixture envelope)",
+      "origin_448": "RedHatAI/Qwen3.8-27B-INT4 (actual estimated resource profile ID)"
+    },
+    "GT_result": "对全部233个HIT重新核answer==expected_answer且correct_reuse=true，全部REPEAT；NEW_reuse/wrong_reuse=0。原有GT只用于复用的独立可信合成答案，不认证x数学语义。",
+    "new_data_effect": "全部448业务origin及4prime为x单位链，原完整写入/画像开启。当前测量期没有观察到新数据导致错HIT/NEW reuse；但没有逐点召回溯源，后续新请求/长时反控污染风险UNKNOWN。",
+    "reuse_rejection_limit": "incompatible1940/no_candidates97并不能标出哪些候选来自这452个新点，不能宣称它们已逐条被proof安全拒绝。answer_guard仍false，不能把其未启用说成新guard能力已验证。",
+    "unchanged_failure_rule": "一例wrong或NEW复用即停并保留失败；禁止readonly、换GT、清坏候选、改score/margin/proof来隐藏污染。",
+    "source_bank_binding": {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-dg-diagnostic01\\G\\bank-binding.json",
+      "source": "workspace/routecache-origin-routing-goal-20261113-01\\banks\\initial",
+      "receipt_sha256": "9f3eeda76d6f20329e6565c840233e68ef6d34354c583b9e09aa2a320ceeb152",
+      "files": 1327,
+      "all_hashes_match": true,
+      "no_hardlinks": true
+    },
+    "limits": "本681业务均为test-retrieval-opt；第二alias虽配置保留，不能据此声称其运行期跨model隔离也已覆盖。源bank未启动与私有copy绑定已留证，本轮不重读全部point或未来答案。"
+  },
+  "missing_signals": [
+    "13HIT的请求级embedding/vector/rerank/worker queue分解、具体proof阶段及dependency task关联；只有聚合stage分位和最终reason。",
+    "新452点逐点payload/body/owner和后续召回/首拒绝对应；现有计数不足以将incompatible1940归因于x画像。",
+    "网关实际Do-start标量在日志中存在但首批7值为0；不是独立网络WroteRequest/引擎接收时间见证。缺完整decision scores/实际发送/engine入队的同请求绝对桥接，不能由0构造跨钟时序。",
+    "GPU batch中投机prefill/权重流量与其对其他请求等待的独占成本；output_work_units只是输出步计数。",
+    "稳态D448/G649是不同完成数量/负载反馈的描述性切片，不是独立同期间formal稳态配对；不得剔除首32去追认正式达标。",
+    "旧GT namespace连续性仅合成fixture范围；没有真实Qwen权重执行、真实GPU服务曲线或数学正确性证明。"
+  ],
+  "ranked_next_factors": [
+    {
+      "rank": 1,
+      "owner": "M7/物理共享GPU归口",
+      "factor": "启动期实际派发分布/资格的单因素",
+      "basis": "整体P99最差7的lookup小，engine-first长且首32实际attempt gpu1:28/gpu0:4；必须先核资格，不能从空闲另一卡反推可接每个请求。",
+      "cache_controls": "保持写入/画像/GT/proof/1000ms不变。"
+    },
+    {
+      "rank": 2,
+      "owner": "M8依赖执行/执行环境归口",
+      "factor": "同一完整证明链下的lookup依赖排队机制；优先对照rerank阶段和后台embedding竞争的可观测证据",
+      "basis": "13HIT门控已证、7稳态HIT查196–269ms；聚合rerankP95最高，但单请求具体根因未证。",
+      "readiness": "待两研讨先选择；当前不擅定并发或阈值，不跑新观察轮。若需选参数必须先证该参数实际控制的队列/服务，不把聚合168ms当因果。"
+    },
+    {
+      "rank": 3,
+      "owner": "暂不实施",
+      "factor": "1000→400同步预算",
+      "basis": "当前0timeout；4条启动期正确HIT lookup>400，7条稳态超线HIT全<269，400对这7条不会截断。不能解决稳态lookup尾或7个engine主导尾，反而损失潜在正确复用机会。"
+    }
+  ],
+  "validation": {
+    "offline_script": "workspace/routecache-supervisor-20261114-01\\member-cache\\analyze_int4_cache_tail.py",
+    "status": "PASS",
+    "checks": [
+      "D/G raw SHA匹配parent独立复算",
+      "681业务gateway request id及sharedGPU终态唯一连接",
+      "233 HIT原GT精确对比、NEW/wrong0",
+      "本批counter、原始stage、4prime分母与工作单位对齐",
+      "JSON解析"
+    ],
+    "Go_runs": 0,
+    "HTTP_calls": 0,
+    "services_started": 0,
+    "source_changes": 0,
+    "config_changes": 0,
+    "bank_writes": 0
+  },
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\int4-cache-tail-diagnosis.json",
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\int4-cache-tail-measurements.json",
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\analyze_int4_cache_tail.py"
+  ]
+}

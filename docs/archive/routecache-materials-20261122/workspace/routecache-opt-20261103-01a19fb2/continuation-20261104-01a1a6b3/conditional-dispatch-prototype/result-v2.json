@@ -1,0 +1,168 @@
+{
+  "schema": "bounded_one_plan_conditional_dispatch_state_v2",
+  "status": "Pure bounded decision-state prototype validated; no production admission, native performance qualification, runtime wait, service, or load.",
+  "preserved_v1": "dispatch.go, dispatch_test.go, go-test-v1.log, RESULT-v1.json retained without edits. V2 reuses the frozen pure formula and forecast filters from dispatch.go.",
+  "frozen_rule": {
+    "population": "Each ready NEW/MISS immediately before its one actual adapter Do.",
+    "selected_rule_count": 1,
+    "parameter_search": false,
+    "profile": {
+      "QueueThreshold": 16,
+      "QueueSlopeMS": 30,
+      "QueueCapMS": 800,
+      "QueueOffsetUpperMS": 30,
+      "PrefillMS": 120,
+      "BaseUnitMS": 8,
+      "BatchThreshold": 6,
+      "BatchSlope": 0.08,
+      "BatchCap": 4,
+      "FirstContentUnits": 8,
+      "MaxOutputUnits": 80,
+      "TTFTTargetMS": 593.523334,
+      "NEWTargetMS": 20.765071026,
+      "MaxWaitMS": 25,
+      "MinNetGainMS": 1,
+      "MaxPredictionAgeMS": 10,
+      "MaxIntervalWidthMS": 25
+    },
+    "queue_offset": "Frozen request-dependent offset is explicitly modeled by conservative upper 30ms; v1 zero-offset arithmetic control is not the v2 evaluated rule.",
+    "plan_once": "NewRequest copies the Profile. Plan is consumed exactly once. Repeated Plan returns none, including after dispatch.",
+    "absolute_deadline": "min(PlanNowMS+MaxWaitMS, PlanNowMS+the selected conditional prediction WaitMS); it is frozen once and never extended.",
+    "live_ownership": "LiveSnapshot contains fresh actual gateway Inflight excluding this incoming request and a unique complete ActiveIDs set whose length equals Inflight. Foreign forecast IDs are excluded before conditional evaluation.",
+    "prediction_role": "Initial conditional forecast only decides whether a bounded wait can be considered. Forecast upper times are never completion events or acknowledgments of remote release.",
+    "early_actual_finish": "Before the fixed deadline, OnFinished requires an ID that was in the previous actual active set and is absent from the refreshed complete actual set. It uses refreshed actual.Inflight+1, never old-I-minus-finish-count. It evaluates constant-I TTFT/NEW proxies including initial gateway elapsed plus total now-start wait, and net gain relative to the original Plan immediate baseline.",
+    "timer": "OnTimer takes a refreshed actual snapshot. Before the fixed deadline it returns wait without treating a prediction as completion. At/after the fixed deadline it emits one Do; actual-state target proxies determine actual-targets-met versus fallback classification, never a new wait.",
+    "dispatch_once": "After one do action, every Plan/OnFinished/OnTimer returns none. A do action authorizes one actual adapter call in an embedding runtime; the prototype does not call it.",
+    "no_work_release": "No action modifies caller snapshots, real counters, Finish, or cancellation. State contains only copied ownership snapshots and one-request decision bookkeeping."
+  },
+  "constructed_checks": [
+    {
+      "case": "conservative-offset conditional plan",
+      "actual_initial_inflight": 32,
+      "forecasts": "9 independent current IDs with 20ms empirical upper",
+      "gateway_elapsed_ms": 0,
+      "initial_action": "wait",
+      "selected_conditional_total_ttft_ms": 566.16,
+      "deadline_delta_ms": 20,
+      "total_wait_cap_ms": 25
+    },
+    {
+      "case": "real actual completions before deadline",
+      "events": "9 known actual owners finish by 19ms; fresh Inflight=23",
+      "action": "do",
+      "actual_state_ttft_proxy_ms": 565.16,
+      "forecast_decrement_of_work": false
+    },
+    {
+      "case": "false forecast",
+      "actual_inflight_at_20ms": 32,
+      "action_at_19ms": "wait",
+      "action_at_20ms": "do",
+      "reason": "fixed-deadline-fallback",
+      "extra_wait_ms": 20,
+      "further_timer_action": "none"
+    },
+    {
+      "case": "actual state meets proxies at fixed deadline",
+      "actual_inflight_at_20ms": 23,
+      "action": "do",
+      "reason": "deadline-actual-state-targets-met",
+      "actual_state_ttft_proxy_ms": 566.16
+    },
+    {
+      "case": "real finish plus replacement arrival",
+      "actual_fresh_inflight": 32,
+      "action": "wait before fixed deadline",
+      "reason": "actual count is not decremented by event arithmetic"
+    },
+    {
+      "case": "existing elapsed and cumulative wait",
+      "gateway_elapsed_ms": 5,
+      "actual_finishes_by_19ms": 8,
+      "actual_inflight": 24,
+      "action_before_deadline": "wait",
+      "action_at_20ms": "do fallback",
+      "extra_budget_reused": false
+    },
+    {
+      "case": "existing gateway elapsed 50ms",
+      "action": "do immediately",
+      "reason": "conditional total fails TTFT target"
+    },
+    {
+      "case": "foreign forecast ID, duplicate active snapshot IDs, unknown/replayed finish IDs, backward snapshot clock, repeated Plan/timer",
+      "result": "No manufactured early dispatch, no deadline extension, no duplicate Do."
+    }
+  ],
+  "validation": {
+    "tool": "workspace/tools\\go127\\bin\\go.exe",
+    "go_version": "go1.27.1 windows/amd64",
+    "command": "workspace/tools\\go127\\bin\\go.exe test -count=1 -v \"workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch.go\" \"workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch-v2.go\" \"workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch-v2_test.go\"",
+    "exit_code": 0,
+    "tests_passed": 6,
+    "log": "go-test-v2.log",
+    "first_log_preserved": true,
+    "stdout": "=== RUN   TestBoundedPlanAndRealFinish\r\n--- PASS: TestBoundedPlanAndRealFinish (0.00s)\r\n=== RUN   TestFalseForecastAndRepeatedPlanCannotExtendBudget\r\n--- PASS: TestFalseForecastAndRepeatedPlanCannotExtendBudget (0.00s)\r\n=== RUN   TestActualSnapshotsAndEventIDsControlRecheck\r\n--- PASS: TestActualSnapshotsAndEventIDsControlRecheck (0.00s)\r\n=== RUN   TestCumulativeWaitAndExistingGatewayTime\r\n--- PASS: TestCumulativeWaitAndExistingGatewayTime (0.00s)\r\n=== RUN   TestActiveMembershipAndImmediateDispatchAreSingleUse\r\n--- PASS: TestActiveMembershipAndImmediateDispatchAreSingleUse (0.00s)\r\n=== RUN   TestDeadlineReadsActualStateWithoutForecastRelease\r\n--- PASS: TestDeadlineReadsActualStateWithoutForecastRelease (0.00s)\r\nPASS\r\nok  \tcommand-line-arguments\t0.026s\r\nEXIT_CODE=0\r\n"
+  },
+  "boundaries": [
+    "Actual means observed gateway ownership provided by the integration, not independently verified remote physical handler release. Event origin and snapshots require real integration before deployment.",
+    "Constant-I TTFT/NEW values remain ideal conditional proxies. They are not measured client TTFT or NEW P99 and do not represent coupled dynamic Mock performance.",
+    "No actual current B24 cohort was inspected here. Constructed 9-retirement events do not establish that such a decision-time population exists.",
+    "State enforces one Plan, one fixed deadline, internally accumulated wait and one Do across its inputs. A real runtime timer and serialized event connection are not implemented or launched here; scheduling lateness is not bounded by this pure prototype.",
+    "The empirical forecast interval is not a statistical guarantee, and client SSE terminal is not acknowledged remote release.",
+    "The prototype is not a performance candidate or production integration; no native run or MC evaluation is authorized by passing these unit tests."
+  ],
+  "identities": [
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch.go",
+      "sha256": "9c0ca8ac02c7728942cdd381fd4944de40d3e896e095bc89cd1814d719af39cc"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch-v2.go",
+      "sha256": "e913690942b9a6fdd6531c00e4936d7141979a54cc10fa7e712dd54760636704"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch-v2_test.go",
+      "sha256": "02fcb07008cf2a369435770f4ab4cd03626ab0e09504f3b87bb45e169e8489f4"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\go-test-v2.log",
+      "sha256": "4b00547c0b051979eb80c356c93eca92b908ee5797a489be35224c0faecc9e5d"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\RESULT-v1.json",
+      "sha256": "6f2274b22304ff117c9899603a4024d81fc4e63e12ba5bcd2a92a21355b4e3e6"
+    }
+  ],
+  "v1_preservation": [
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch.go",
+      "preserved": true
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\dispatch_test.go",
+      "preserved": true
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\conditional-dispatch-prototype\\go-test-v1.log",
+      "preserved": true
+    }
+  ],
+  "actions": {
+    "production_source_modified": false,
+    "production_config_modified": false,
+    "mock_curve_modified": false,
+    "old_evidence_or_ledger_modified": false,
+    "services_started": false,
+    "loads_started": false,
+    "runtime_http_called": false,
+    "mc_touched": false,
+    "new_dependencies": false,
+    "new_v2_outputs": [
+      "dispatch-v2.go",
+      "dispatch-v2_test.go",
+      "go-test-v2.log",
+      "RESULT-v2.json"
+    ]
+  }
+}

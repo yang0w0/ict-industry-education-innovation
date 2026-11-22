@@ -1,0 +1,703 @@
+{
+  "schema": "diagnostic_acquire002_immutable_failure_audit_v1",
+  "at_utc": "2026-11-03T11:52:56.164333+00:00",
+  "scope": "Read-only closure/failure preservation. No rerun, no process start, no HTTP, no Go build, no original overwrite or checkpoint promotion.",
+  "capture_root": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002",
+  "original_state": {
+    "checkpoint": {
+      "scope": "nonscore_acquire_timeout_diagnostic",
+      "state": "incomplete",
+      "completed_windows": 0,
+      "expected_windows": 2,
+      "started_at_utc": "2026-11-03T11:46:35.903311+00:00",
+      "score_eligible": false,
+      "role_wall": {
+        "control-2ms": {
+          "dependency_startup_seconds": 2.937999999994645,
+          "owned_close_seconds": 0.9060000000026776
+        }
+      },
+      "case": "acquire-control-2ms",
+      "failure": "RuntimeError('client/setup/export failure in acquire-control-2ms; stop dispatch')",
+      "traceback": "Traceback (most recent call last):\n  File \"workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_v2.py\", line 637, in _execute\n    runner.run_arm(stack, root, role, root / 'requests.jsonl', state, pilot=True)\n  File \"workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_runner_v2.py\", line 174, in run_arm\n    raise RuntimeError(f'client/setup/export failure in {case}; stop dispatch')\nRuntimeError: client/setup/export failure in acquire-control-2ms; stop dispatch\n",
+      "finished_at_utc": "2026-11-03T11:46:52.288157+00:00"
+    },
+    "window": {
+      "case": "acquire-control-2ms",
+      "arm": "l3",
+      "capacity": 1024,
+      "concurrency": 1024,
+      "planned_requests": 8192,
+      "state": "failed",
+      "started_at_utc": "2026-11-03T11:46:50.490025+00:00",
+      "pilot": true,
+      "scope": "nonscore_acquire_timeout_diagnostic",
+      "role": "control-2ms",
+      "acquire_timeout_ms": 2,
+      "failure": "BoundedHTTPFailure('HTTP 500; HTTP error; bounded original body retained')",
+      "exit_code": null,
+      "limitations": [],
+      "traceback": "Traceback (most recent call last):\n  File \"workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_runner_v2.py\", line 71, in run_arm\n    info = stack.start_arm(arm, out, case)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_v2.py\", line 329, in start_arm\n    result = super().start_arm(arm, outdir, case_id)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\native_stack.py\", line 367, in start_arm\n    self._json(self._collection_url(), {\"vectors\": {\"size\": 512, \"distance\": \"Cosine\"},\n  File \"workspace/routecache-opt-20261103-01a19fb2\\native_stack.py\", line 268, in _json\n    return json.loads(self._request(url, body, **kwargs)[2])\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_v2.py\", line 324, in _request\n    raise BoundedHTTPFailure(status, headers, raw) from None\nBoundedHTTPFailure: HTTP 500; HTTP error; bounded original body retained\n",
+      "owned_children_still_alive": [],
+      "snapshot_failure": "RuntimeError('snapshot requires active arm and safe tag')",
+      "finished_at_utc": "2026-11-03T11:46:51.375998+00:00"
+    },
+    "owned_dependency_closure": {
+      "role": "control-2ms",
+      "closed": true,
+      "processes": [
+        {
+          "name": "qdrant",
+          "pid": 69432,
+          "create_time": 1793706401.8780525,
+          "stopped": true
+        },
+        {
+          "name": "embedding",
+          "pid": 32132,
+          "create_time": 1793706402.414722,
+          "stopped": true
+        },
+        {
+          "name": "reranker",
+          "pid": 64588,
+          "create_time": 1793706402.9307685,
+          "stopped": true
+        },
+        {
+          "name": "mock",
+          "pid": 47452,
+          "create_time": 1793706410.5004075,
+          "stopped": true
+        }
+      ],
+      "surviving_owned_pids": [],
+      "error": null,
+      "close_elapsed_seconds": 0.9060000000026776,
+      "semantic_drained": "unverified",
+      "at_utc": "2026-11-03T11:46:52.286641+00:00"
+    }
+  },
+  "outcome": {
+    "state": "incomplete",
+    "completed_windows": 0,
+    "expected_windows": 2,
+    "AIPerf_Popen_observed": false,
+    "failure_boundary": "start_arm -> NativeStack._json(_collection_url) -> Qdrant collection PUT HTTP500",
+    "Qdrant_last_ERROR_lines": [
+      {
+        "line": 15,
+        "text": "2026-11-03T11:46:51.081757Z ERROR qdrant::actix::helpers: Error processing request: Service internal error: 系统找不到指定的路径。 (os error 3)    "
+      }
+    ],
+    "source_error_log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant.stdout.log.gz",
+      "bytes": 613,
+      "sha256": "834f464c924a4214f2805fd01369fb1f77409c83e3b8510e4de852c1645dc71f",
+      "mtime_ns": 1793706412116036700
+    },
+    "MAX_PATH_cause_proven": false,
+    "path_length_hypothesis": "Unverified. The log says os error3; source does not identify a failing absolute path. Owner functional probe must distinguish causes.",
+    "configured_storage_paths": {
+      "storage_path": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-storage",
+        "characters": 111
+      },
+      "snapshots_path": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-snapshots",
+        "characters": 113
+      },
+      "temp_path": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-temp",
+        "characters": 108
+      }
+    },
+    "collection_retained_identifier": "jm_acquire_control_2ms_07c511433a11",
+    "collection_identifier_characters": 35
+  },
+  "generic_aux_response_body_gap": {
+    "persisted_original_collection_HTTP500_body_found": false,
+    "raw_or_partial_related_entries": [],
+    "facts": "BoundedHTTPFailure retained the HTTP body in memory only on this _json collection path. Only cache/timing capture paths wrote raw partials in V2; those were not reached here. The exception text bounded original body retained is not a persisted-body claim.",
+    "body_not_reconstructed_from_error_message": true
+  },
+  "pure_load_ledger": {
+    "before": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl",
+      "bytes": 8359,
+      "sha256": "639489ecbc87b22e720df71aa440b51c64c0f1df563cfdc7f50d3512de794eca",
+      "mtime_ns": 1793706412289676900
+    },
+    "after": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl",
+      "bytes": 8359,
+      "sha256": "639489ecbc87b22e720df71aa440b51c64c0f1df563cfdc7f50d3512de794eca",
+      "mtime_ns": 1793706412289676900
+    },
+    "unchanged": true,
+    "last_LOAD_CHARGED_BEFORE_ACTIVATION": {
+      "at_utc": "2026-11-03T11:46:35.903842+00:00",
+      "event": "LOAD_CHARGED_BEFORE_ACTIVATION",
+      "phase": "nonscore_acquire_timeout_diagnostic",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002",
+      "charged_seconds": 500,
+      "charged_total_seconds": 31112,
+      "rule": "Pure native load: two240s outer+10s arms precharged500; no refunds. Auxiliary setup/prime/cleanup wall forecast4000 recorded separately; formal hold14640 unchanged"
+    },
+    "charged_seconds": 31112,
+    "failed_pair_500_not_refunded": true,
+    "formal_hold_seconds": 14640
+  },
+  "small_original_copies": {
+    "acquire_timeout_diagnostic_v2.py": {
+      "original": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_v2.py",
+        "bytes": 52548,
+        "sha256": "d6bc242eb69081f88ba583307eaf2f49f0514f646d9eb09c1ffe9af1202c1b5d",
+        "mtime_ns": 1793705890762393800
+      },
+      "copy": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\failure-audit-preserved\\acquire_timeout_diagnostic_v2.py",
+        "bytes": 52548,
+        "sha256": "d6bc242eb69081f88ba583307eaf2f49f0514f646d9eb09c1ffe9af1202c1b5d",
+        "mtime_ns": 1793706776043852700
+      }
+    },
+    "acquire_timeout_diagnostic_runner_v2.py": {
+      "original": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_runner_v2.py",
+        "bytes": 13008,
+        "sha256": "6f2aa244935e9b12ced3c59e047c1a78f78ba7b01f3c584513685cda253eb198",
+        "mtime_ns": 1793705606460871900
+      },
+      "copy": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\failure-audit-preserved\\acquire_timeout_diagnostic_runner_v2.py",
+        "bytes": 13008,
+        "sha256": "6f2aa244935e9b12ced3c59e047c1a78f78ba7b01f3c584513685cda253eb198",
+        "mtime_ns": 1793706776049869500
+      }
+    },
+    "acquire_timeout_diag_verify_v2.py": {
+      "original": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diag_verify_v2.py",
+        "bytes": 48337,
+        "sha256": "c241aa82a2a451f2e7df3a1e6c175b87d9b713b06d4013c0872ac0a179befc82",
+        "mtime_ns": 1793705667147091100
+      },
+      "copy": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\failure-audit-preserved\\acquire_timeout_diag_verify_v2.py",
+        "bytes": 48337,
+        "sha256": "c241aa82a2a451f2e7df3a1e6c175b87d9b713b06d4013c0872ac0a179befc82",
+        "mtime_ns": 1793706776054889900
+      }
+    },
+    "test_acquire_timeout_diagnostic_v2.py": {
+      "original": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\test_acquire_timeout_diagnostic_v2.py",
+        "bytes": 47877,
+        "sha256": "d4c8d886597181a51bed7e5ea34ba9e7b592d23479fb13cb621613a54498d75e",
+        "mtime_ns": 1793705785342649000
+      },
+      "copy": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\failure-audit-preserved\\test_acquire_timeout_diagnostic_v2.py",
+        "bytes": 47877,
+        "sha256": "d4c8d886597181a51bed7e5ea34ba9e7b592d23479fb13cb621613a54498d75e",
+        "mtime_ns": 1793706776059911800
+      }
+    },
+    "acquire-timeout-diagnostic-v2-plan.json": {
+      "original": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\acquire-timeout-diagnostic-v2-plan.json",
+        "bytes": 9627,
+        "sha256": "a20359abcd6df899452a27b8138fe31361d30de162e97228f7c330cfaecfc9bc",
+        "mtime_ns": 1793706020117184600
+      },
+      "copy": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\failure-audit-preserved\\acquire-timeout-diagnostic-v2-plan.json",
+        "bytes": 9627,
+        "sha256": "a20359abcd6df899452a27b8138fe31361d30de162e97228f7c330cfaecfc9bc",
+        "mtime_ns": 1793706776064433300
+      }
+    },
+    "protocol.json": {
+      "original": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\protocol.json",
+        "bytes": 23664,
+        "sha256": "05b65e0509820db112c90ed63a4795aa2374e86945730422adedca1980f5bfd1",
+        "mtime_ns": 1793706395901803900
+      },
+      "copy": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\failure-audit-preserved\\protocol.json",
+        "bytes": 23664,
+        "sha256": "05b65e0509820db112c90ed63a4795aa2374e86945730422adedca1980f5bfd1",
+        "mtime_ns": 1793706776069969100
+      }
+    },
+    "controller-review.json": {
+      "original": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\controller-review.json",
+        "bytes": 20448,
+        "sha256": "1fa9fbe3767b81ad9fa8622d18447c3d1060d00430242e3809ffcb73e0c81992",
+        "mtime_ns": 1793706300819450400
+      },
+      "copy": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\failure-audit-preserved\\controller-review.json",
+        "bytes": 20448,
+        "sha256": "1fa9fbe3767b81ad9fa8622d18447c3d1060d00430242e3809ffcb73e0c81992",
+        "mtime_ns": 1793706776074999400
+      }
+    },
+    "checkpoint.json": {
+      "original": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\checkpoint.json",
+        "bytes": 1104,
+        "sha256": "106e8473001b2d000d48da4bc66daebb20a8e1406bbc23dae06af9d1fa2a5fd4",
+        "mtime_ns": 1793706412288157600
+      },
+      "copy": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\failure-audit-preserved\\checkpoint.json",
+        "bytes": 1104,
+        "sha256": "106e8473001b2d000d48da4bc66daebb20a8e1406bbc23dae06af9d1fa2a5fd4",
+        "mtime_ns": 1793706776080107700
+      }
+    }
+  },
+  "frozen_protocol_external_pins": {
+    "candidate": {
+      "candidate": {
+        "candidate_receipt_sha256": "0bfdd2dc27e4d8cee6d16f939c0adcd2e26fa06afcf6f0a695ae45eff7646dcb",
+        "independent_review_sha256": "2f680f907cca0329f823aa255d2f9e47d9a75734a80a2466a2469da2385251df",
+        "binary": {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\round-004\\gateway-cgo0-v16.exe",
+          "sha256": "c69242dd757d9b34fec30930e96110441c6a071e93e88f5036e65d9f8a58c16e",
+          "bytes": 31625728
+        },
+        "source_commit": "2c4bdebb1a6efdbe46070e05ae35f86b4d6475ac",
+        "configuration_difference": {
+          "runtime": "No Go/runtime change; API contract documents actual business-key GET/cache and admin-only reset",
+          "planned_nonscore_comparison": "same runtime, acquire_timeout_ms control2/treatment8; no dispatch admission"
+        }
+      },
+      "revision": 16,
+      "candidate_folder": "workspace/routecache-opt-20261103-01a19fb2\\round-004",
+      "diagnostic_binary": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\round-004\\gateway-cgo0-v16.exe",
+        "sha256": "c69242dd757d9b34fec30930e96110441c6a071e93e88f5036e65d9f8a58c16e",
+        "bytes": 31625728
+      },
+      "build_receipt_sha256": "2a09328497555c144a77fe3cfe75df00188b36f3dbe74a1812b16cbae536bc10",
+      "source_files": {
+        "docs/interfaces/api.md": "af0d138d642d5e976caad577da483f95891ccb2007605c5efc6dacadda2b0b1c",
+        "docs/interfaces/cache.md": "e53ca406eea6d278c890a2a1b5a42df84a10694a79dd9dd498b07cdcefc838f8",
+        "internal/api/cache_handler.go": "c651765f7180e06f7a98be977f1cdb1fe4a723af3002a02d59e7a48e4f4fd69a",
+        "internal/api/scalar_observation.go": "44fa669b516648d79878c5fa9ae7b2005287d2b4210a3306dcd0c8731111c8a8",
+        "internal/api/scalar_observation_integration_test.go": "849c9da08467c7161a0fc31b3c2d3466cdc087874e044fae938aba872dab45ed",
+        "internal/api/scalar_observation_test.go": "212ffa0412b0e1b7586e3615de2c3989a709acdfc3bbba8615e4d011e3e8845f",
+        "internal/api/server.go": "07f502a63bb8f58bf36e7cb5dd6255461156445f1da0147c1cc419e47fa19358",
+        "internal/cache/orchestrator.go": "d08384bdc21e7bdc20ab506329206da38fd3988ba6acbf86d343c3c50b547c84",
+        "internal/cache/semantic.go": "be4992b00bddc9ceb07dd7e19cf39d7e7b2a51ad1d8e8e0202ded86a8ccd7655",
+        "internal/cache/semantic_cache_layer_test.go": "b46c446dc1d1a8235ad28008de4bedfdd88a8373f1fd17cf69f7c6a4e4c69e47",
+        "internal/cache/semantic_dependency_admission.go": "13d278be86ebb30eaad4d97fee527398e71fe7af6d9bb22226c4b87f36c7ec9c",
+        "internal/cache/semantic_embedding_flight.go": "cda123d887a128825bf480094fa85540554a227163aa72e700febaaa2341af06",
+        "internal/cache/semantic_embedding_question.go": "548d747fffbf3231551138a469d35e5ca5f98d3d585191a592c590cb768eaa77",
+        "internal/cache/semantic_embedding_question_test.go": "669bf1dd8d6b449697c864e3ccbe32de763a797e396e23fa5ad44ded3a247525",
+        "internal/cache/semantic_observation.go": "dd8b000aefc8f9d68fb7f8c06896f9a7060a88b61ad6c22731f5f81b3243848c",
+        "internal/cache/semantic_observation_test.go": "cd9506f7651adb8498a83072d54e1e188445166df91ef871b978140ba366751f",
+        "internal/cache/semantic_profile_priority.go": "c4a241d02144e5e77a62cd26c56fb3c8384cdfc4b9fcfb1eef3890d1d99a1cf8",
+        "internal/cache/semantic_quantifier_context.go": "de32599ef7d7abcef58457977ee722144dd57d01dd036bd6b35405e5f94ed4d8",
+        "internal/cache/semantic_quantifier_context_test.go": "99950b4d12752c8533748d7c27dd0b23e516d4eee4747b0b5b28f73cfdc46209",
+        "internal/cache/semantic_quantifier_coverage_test.go": "64b9fd1c43077e3a65f9d563a9d72435cf4f0d6f65316afd51c2d75cd3fc89b3",
+        "internal/cache/semantic_question_fact.go": "e3cd438fedc3221d2bfbbfd4b163d4d501becd9efa2af7bae787b1ac84361a9c",
+        "internal/cache/semantic_rerank_memo.go": "7d17788de7a950cedb0372fa852f64033424002a45360e084e01889b1a4b9689",
+        "internal/cache/semantic_runtime_regression_test.go": "81be9ec94d1f98f17187e6121eb12e44c13afa957a80eb2f524c716467af8887",
+        "internal/cache/semantic_search_flight.go": "62cb51c97e9e34e373cd056b4c3d9e4b614ab4ca40a7663753f9815f151981e8",
+        "internal/cache/semantic_speculation.go": "e511ee4992cce400d1db0418bab59f9d364f59046fd2d03594642333db88b223",
+        "internal/cache/semantic_strict5050_diagnostic_test.go": "81dc2aa78042d7c77b376b3e37f71f5653988773d41e1ec1022414c0a103eb5f",
+        "internal/cache/semantic_workflow_admission.go": "20e7310f96df0edf237eaba5c47944bf4367a4cbde6058706d3eb9573ddffa33",
+        "tools/loadgen/acceptance_capacity_test.go": "22399aab94cdf216e0c5f1a3d380aa474c75862105289edc15c36679f2435ae3",
+        "tools/loadgen/token_observation.go": "9cf6d628326081e23d6f940a484304cfab58d893ee073b67313e6ea283a2da1e",
+        "tools/loadgen/token_observation_test.go": "b72cc6c3122f4c91df56870a402e671897577cb2e692b44aae538f9aebb774ac"
+      },
+      "source_commit": "2c4bdebb1a6efdbe46070e05ae35f86b4d6475ac",
+      "source_root": "workspace/routecache-main-integration-20261102-5c07abf"
+    },
+    "assets": {
+      "qdrant": {
+        "path": "workspace/tools\\l3\\qdrant\\qdrant.exe",
+        "sha256": "2a19ab4fa3d127a320f5231e86228174c793d193e0d2ff1507079e3b50a65979"
+      },
+      "llama": {
+        "path": "workspace/tools\\l3\\llamacpp-cuda\\llama-server.exe",
+        "sha256": "997a4cd6e70d517f51e3200ee39ece05a66b6c3b4e5aee10516ee6c5bf4ea425"
+      },
+      "embedding_model": {
+        "path": "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+        "sha256": "ab9b81d9cd329c712eee379cf0068eabe6a5e2a01d0def61535eba9384085e2c"
+      },
+      "reranker_model": {
+        "path": "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+        "sha256": "81d6607342e05c28f2f80019bd889d90e2145918b9766f1146f4785c961b401a"
+      },
+      "gateway": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\round-004\\gateway-cgo0-v16.exe",
+        "sha256": "c69242dd757d9b34fec30930e96110441c6a071e93e88f5036e65d9f8a58c16e"
+      },
+      "mock": {
+        "path": "local-input/mock-backend.exe",
+        "sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7"
+      },
+      "business_template": {
+        "path": "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\business.yaml",
+        "sha256": "709887e61bf248202cf981c6d49b420c8f5cc88b6459f654985edd34a7688a04"
+      },
+      "prepared": {
+        "path": "workspace/cl10-20261102-7e42\\batches\\c020-o\\run\\native-stack\\prepared.json",
+        "sha256": "7d825bdf0efb13257fa3e8b0c504da1ec2e4cc167c490f8bc03c7caf9634d5a3"
+      },
+      "source_trace": {
+        "path": "workspace/cl10-20261102-7e42\\main\\inputs\\c020\\source-trace.jsonl",
+        "sha256": "fbf15681c383b570bc90cce55a67d09cd624265112d55ee7be4ed1e311c70df5"
+      }
+    },
+    "source_scripts": {
+      "strict_runner.py": "ab93226d22190320822ade35db7c047a76b1a5a2e8378f66158e51f9285f6f5c",
+      "native_stack.py": "0b0ef5677ec2e399f1fefcf495834f58733dc1ed215d1bdd8929f0298842d807",
+      "log_capture.py": "8c5a81762d0674d38cecb83b325c580a042abab03f317f837c1591f3c8862159",
+      "admission.py": "2fbc7704f420bd16a9ce904c01c589254d912d0f0cfacdb8cf64a9d596ff12c1",
+      "storage_inventory.py": "29f28ddbf9b9d7a0503acdd904aa90ca55e481f468f1d9323489139dbec68105",
+      "artifact_storage.py": "8c569b355c7472a2e97b89eba635f902f18213d483298192d816b379af7aa144",
+      "io_shim/artifact_gzip_io.py": "d48c0682aff0a0b79ecb3758cbc7b0db9183c02c06a90bdae98bab140cb82bfe",
+      "io_shim/sitecustomize.py": "6fb2a1568d712e33de6578f0da4102c6c5187c8d31a631350bbf5d6a94626c63",
+      "helpers.py": "1d5bc2cf90ca72322d8e7ad9517c867ec7d2dd49ebd2cdbc919dc9eabc4d6a7b",
+      "scheduler_audit.py": "addb25615c5bc381faffaf99c572fb5b4c4dd027eb58bd4f153b451403aafc8f",
+      "evidence_io.py": "d8a9a2ce9bd3c5b4a8bcede3f834aee17a1d9e0e930b8a1261c210b56380123b",
+      "independent_verify.py": "9b0eff297b556e3b697f982768d4842f9e309ddaa7ff1db7465045a6498f021b",
+      "bench.py": "6d5b550fe7a2cf1050f899797a36c38c1515112bfd9b4498adf6e8402717d8d7",
+      "acquire_timeout_diagnostic_v2.py": "d6bc242eb69081f88ba583307eaf2f49f0514f646d9eb09c1ffe9af1202c1b5d",
+      "acquire_timeout_diagnostic_runner_v2.py": "6f2aa244935e9b12ced3c59e047c1a78f78ba7b01f3c584513685cda253eb198",
+      "acquire_timeout_diag_verify_v2.py": "c241aa82a2a451f2e7df3a1e6c175b87d9b713b06d4013c0872ac0a179befc82",
+      "test_acquire_timeout_diagnostic_v2.py": "d4c8d886597181a51bed7e5ea34ba9e7b592d23479fb13cb621613a54498d75e",
+      "connection_diagnostic.py": "c23fb5539edbd34f60add57c2ef08931ded43bc4288a189c9174e1a95102eed3",
+      "diagnostic_runner.py": "7c2c2dc9b67bf6399f5d8619c5c04dd2aecb7440e0c744c3e8dbe9379859e163"
+    },
+    "native_export_sources": {
+      "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\post_processors\\raw_record_writer_processor.py": "672b8e78114cc69cc40f5e43945d57b1da2f4f60461439e58e5131f10c92324a",
+      "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\post_processors\\record_export_jsonl_writer.py": "2b60b24882511990837fce450b435d6b562cdcc62b42158ef2bd2937a4efc1ea",
+      "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\mixins\\buffered_jsonl_writer_mixin.py": "aeba49cb748edf7c548e68f4bd863ab65570dd02762d918d599ef02866697a16",
+      "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\config\\artifacts.py": "5f39b3a2652f0cea5b62d61ce1fbf961913183fa58a5b2ca6d5aed9c9a809e82"
+    },
+    "scalar_schema_bindings": {
+      "owner_receipts": {
+        "m11-v16-auth-contract-review.json": {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\m11-v16-auth-contract-review.json",
+          "sha256": "de608f5771ad57ce23902852949fb19602f5bb8884171ac11338f4476cf61ef6"
+        },
+        "round-004/m8-observer-freeze-v15.json": {
+          "path": "workspace/routecache-opt-20261103-01a19fb2\\round-004\\m8-observer-freeze-v15.json",
+          "sha256": "bb7467045418fef6f16fe84ef3a4016c6565c538c99817acfa75b9c03636bd24"
+        }
+      },
+      "contracts": {
+        "docs/interfaces/api.md": {
+          "path": "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\api.md",
+          "sha256": "af0d138d642d5e976caad577da483f95891ccb2007605c5efc6dacadda2b0b1c"
+        },
+        "docs/interfaces/cache.md": {
+          "path": "workspace/routecache-main-integration-20261102-5c07abf\\docs\\interfaces\\cache.md",
+          "sha256": "e53ca406eea6d278c890a2a1b5a42df84a10694a79dd9dd498b07cdcefc838f8"
+        }
+      }
+    },
+    "model_state_audit": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\model-service-fairness-readonly.json",
+      "sha256": "78384fbe489f37dda0da00f76f231b0fa512b50b50cf3aa3da43a903ca4f7615"
+    }
+  },
+  "all_original_files": [
+    {
+      "relative_path": "admission-acquire-control-2ms-setup.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\admission-acquire-control-2ms-setup.json",
+      "bytes": 5033,
+      "sha256": "7ec8b29d2b9f053d1047ca57c4f1332d12b956430ef5805eef7f645752eb4fd9",
+      "mtime_ns": 1793706401493236100
+    },
+    {
+      "relative_path": "admission-acquire-control-2ms.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\admission-acquire-control-2ms.json",
+      "bytes": 5033,
+      "sha256": "533c7dcae1209074781da31b6400012e8f6406baf8a05b7e83e8e6bacdccec93",
+      "mtime_ns": 1793706410489515100
+    },
+    {
+      "relative_path": "admission.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\admission.json",
+      "bytes": 11170,
+      "sha256": "040e3715260a698c37f4e8dd60f941383ced72591b5b3c3d27311a7c886880ef",
+      "mtime_ns": 1793706394183354500
+    },
+    {
+      "relative_path": "auxiliary-wall.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\auxiliary-wall.json",
+      "bytes": 695,
+      "sha256": "17e5748674bd746355f0f4ad59b235f62fac38963defd2cb67631d26b9f4aca4",
+      "mtime_ns": 1793706412288157600
+    },
+    {
+      "relative_path": "batches\\acquire-control-2ms\\native\\closed.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\batches\\acquire-control-2ms\\native\\closed.json",
+      "bytes": 1457,
+      "sha256": "30ea846d158263e14bb4185243c0b1cb4430a0a4d64cc2f5902458aa8bb53923",
+      "mtime_ns": 1793706411374998500
+    },
+    {
+      "relative_path": "batches\\acquire-control-2ms\\native\\mock.stderr.log.gz",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\batches\\acquire-control-2ms\\native\\mock.stderr.log.gz",
+      "bytes": 230,
+      "sha256": "c00cdb4f81d0d9fae32caf861415d1932798a41e077bf318c9576bc34a4c8102",
+      "mtime_ns": 1793706411216303900
+    },
+    {
+      "relative_path": "batches\\acquire-control-2ms\\native\\mock.stdout.log.gz",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\batches\\acquire-control-2ms\\native\\mock.stdout.log.gz",
+      "bytes": 20,
+      "sha256": "ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83",
+      "mtime_ns": 1793706411216303900
+    },
+    {
+      "relative_path": "batches\\acquire-control-2ms\\window.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\batches\\acquire-control-2ms\\window.json",
+      "bytes": 1791,
+      "sha256": "6e2dbcbe94e60f784c827c892aa18a4af95e32ddcc5c0baa1ee461c5689b3ab2",
+      "mtime_ns": 1793706411376997300
+    },
+    {
+      "relative_path": "checkpoint.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\checkpoint.json",
+      "bytes": 1104,
+      "sha256": "106e8473001b2d000d48da4bc66daebb20a8e1406bbc23dae06af9d1fa2a5fd4",
+      "mtime_ns": 1793706412288157600
+    },
+    {
+      "relative_path": "controller-review.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\controller-review.json",
+      "bytes": 20448,
+      "sha256": "1fa9fbe3767b81ad9fa8622d18447c3d1060d00430242e3809ffcb73e0c81992",
+      "mtime_ns": 1793706300819450400
+    },
+    {
+      "relative_path": "dispatch-lock.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\dispatch-lock.json",
+      "bytes": 4752,
+      "sha256": "1fd4fe1c931b04370060de136a044c8fa139120d65818894d1190e811ea18a11",
+      "mtime_ns": 1793706394184361900
+    },
+    {
+      "relative_path": "labels.jsonl",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\labels.jsonl",
+      "bytes": 3759018,
+      "sha256": "dea46327738c57fdd5688720911a86d479a60f846d4c75453dee9e7461f71ded",
+      "mtime_ns": 1793706394252069600
+    },
+    {
+      "relative_path": "native-stack-control2\\asset-verification.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\asset-verification.json",
+      "bytes": 3208,
+      "sha256": "f750739be182cb228ea320d37cbe14eb033da17194b27a814e7f08fa5bae481b",
+      "mtime_ns": 1793706401808195300
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\.qdrant-initialized",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\.qdrant-initialized",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "mtime_ns": 1793706401948455000
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\embedding-probe.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\embedding-probe.json",
+      "bytes": 168,
+      "sha256": "73424e68fdc23cd5047de1e07a7010806c2571ff6d50d09f4e95d5e4faa64616",
+      "mtime_ns": 1793706404744992200
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\embedding.stderr.log.gz",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\embedding.stderr.log.gz",
+      "bytes": 854,
+      "sha256": "5f5b40b88aba7237901a7e936009f2fa872af233dc745f94142feb08b522cd47",
+      "mtime_ns": 1793706411831052500
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\embedding.stdout.log.gz",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\embedding.stdout.log.gz",
+      "bytes": 20,
+      "sha256": "ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83",
+      "mtime_ns": 1793706411831052500
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant-storage\\aliases\\data.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-storage\\aliases\\data.json",
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "mtime_ns": 1793706401943373000
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\bitmask.dat",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\bitmask.dat",
+      "bytes": 32768,
+      "sha256": "c35020473aed1b4642cd726cad727b63fff2824ad68cedd7ffb73c7cbd890479",
+      "mtime_ns": 1793706411044697600
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\config.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\config.json",
+      "bytes": 97,
+      "sha256": "5d2d4a5dfbc77dec05decfae8b5228e1928bfce75b15e3be3922c392d603cfe8",
+      "mtime_ns": 1793706411047698300
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\gaps.dat",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\gaps.dat",
+      "bytes": 192,
+      "sha256": "c331d188a736f3924ee229392dead310ba901ac7d5df3551745b241818456b25",
+      "mtime_ns": 1793706411045691600
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\page_0.dat",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\page_0.dat",
+      "bytes": 33554432,
+      "sha256": "83ee47245398adee79bd9c0a8bc57b821e92aba10f5f9ade8a5d1fae4d8c4302",
+      "mtime_ns": 1793706411045691600
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\tracker.dat",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\tracker.dat",
+      "bytes": 1048576,
+      "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58",
+      "mtime_ns": 1793706411043687900
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\vector_storage\\vectors\\status.dat",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\vector_storage\\vectors\\status.dat",
+      "bytes": 8,
+      "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+      "mtime_ns": 1793706411052917100
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\shard_key_mapping.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\shard_key_mapping.json",
+      "bytes": 2,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "mtime_ns": 1793706411034477100
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant-storage\\raft_state.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant-storage\\raft_state.json",
+      "bytes": 355,
+      "sha256": "e850c44d1c379942bf4c1b1af6c4df57e658d12dab737678b9b444dcb5d5bfe9",
+      "mtime_ns": 1793706401933762500
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant.stderr.log.gz",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant.stderr.log.gz",
+      "bytes": 20,
+      "sha256": "ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83",
+      "mtime_ns": 1793706412116036700
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant.stdout.log.gz",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant.stdout.log.gz",
+      "bytes": 613,
+      "sha256": "834f464c924a4214f2805fd01369fb1f77409c83e3b8510e4de852c1645dc71f",
+      "mtime_ns": 1793706412116036700
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\qdrant.yaml",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant.yaml",
+      "bytes": 676,
+      "sha256": "cc84ec3293f6c52d109766de89ec4eaee15301eb25359c57fcf15bd7f9570d88",
+      "mtime_ns": 1793706401814792000
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\ready.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\ready.json",
+      "bytes": 245,
+      "sha256": "5de708b600125f35e97f462962e353f1d74c235f3685e77d71daa405167c38ce",
+      "mtime_ns": 1793706404746494200
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\reranker.stderr.log.gz",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\reranker.stderr.log.gz",
+      "bytes": 772,
+      "sha256": "fb1c9b82bb2e4b1a71948eee2da5d3d5f85d3c701577604511e7e82bc434627a",
+      "mtime_ns": 1793706411538479900
+    },
+    {
+      "relative_path": "native-stack-control2\\dependencies\\reranker.stdout.log.gz",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\reranker.stdout.log.gz",
+      "bytes": 20,
+      "sha256": "ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83",
+      "mtime_ns": 1793706411538479900
+    },
+    {
+      "relative_path": "native-stack-control2\\lifecycle.jsonl",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\lifecycle.jsonl",
+      "bytes": 8021,
+      "sha256": "23827ce8c000b42f7b3232071b7cca97d3b37f9cf65ff992de2b6f68b43df356",
+      "mtime_ns": 1793706412284356300
+    },
+    {
+      "relative_path": "native-stack-control2\\role-close-attempt-01.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\role-close-attempt-01.json",
+      "bytes": 762,
+      "sha256": "4d13adca19622059394f10f872eee130c910aa299fa70471bb9d00d7e10b51d8",
+      "mtime_ns": 1793706412286641000
+    },
+    {
+      "relative_path": "native-stack-control2\\role-closed.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\role-closed.json",
+      "bytes": 568,
+      "sha256": "4edf55b2845a647f63dbf6e6abb13ba3fbaed1d7f78b1fdcc479ae2c2aff8b09",
+      "mtime_ns": 1793706412288157600
+    },
+    {
+      "relative_path": "native-stack-control2\\source-trace.jsonl",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\source-trace.jsonl",
+      "bytes": 890,
+      "sha256": "fbf15681c383b570bc90cce55a67d09cd624265112d55ee7be4ed1e311c70df5",
+      "mtime_ns": 1793706401811227400
+    },
+    {
+      "relative_path": "native-stack-control2\\user-steering.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\user-steering.json",
+      "bytes": 1317,
+      "sha256": "b33a474f6b0076b45f4fd270c03ca22cc0618900b5005d19b7db5eb33feadf4b",
+      "mtime_ns": 1793706401515477400
+    },
+    {
+      "relative_path": "protocol.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\protocol.json",
+      "bytes": 23664,
+      "sha256": "05b65e0509820db112c90ed63a4795aa2374e86945730422adedca1980f5bfd1",
+      "mtime_ns": 1793706395901803900
+    },
+    {
+      "relative_path": "requests.jsonl",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\requests.jsonl",
+      "bytes": 2136374,
+      "sha256": "fc0ccf5cf58a861489249da1ffc1bf039845b0974cdbc2661fb42c76dc4d857d",
+      "mtime_ns": 1793706394246538600
+    },
+    {
+      "relative_path": "workload-audit.json",
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\workload-audit.json",
+      "bytes": 427,
+      "sha256": "48de2d27df09923782ea455a31fe4ba470bb1973c879dd21c35e15afc610ddf1",
+      "mtime_ns": 1793706395903311800
+    }
+  ],
+  "original_file_count": 40,
+  "original_logical_bytes": 40625802,
+  "raw_bulk_copied": false,
+  "all_original_file_bytes_reverified_unchanged": true,
+  "archive_self_and_preserved_directory_excluded_from_original_inventory": true
+}

@@ -1,0 +1,96 @@
+{
+  "schema": "routecache-zero-business-probe-finance-readonly-audit-v1",
+  "at_utc": "2026-11-07T03:13:37.847224+00:00",
+  "status": "PASS_STATIC_FINANCE_SCOPE_REAL_TESTS_NOT_RUN_BY_THIS_AUDITOR",
+  "reviewed_sources": {
+    "probe_finance.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\probe_finance.py",
+      "bytes": 14949,
+      "sha256": "60373d2458b78ed88a3d27fefbbd0d13a953831c72da82760586bbdea45bf50c"
+    },
+    "record_probe_approval.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\runs\\launch-diagnosis-20261107\\record_probe_approval.py",
+      "bytes": 2931,
+      "sha256": "bbf6720076e6a76b5e057537cf58a1e299db2f8b2701159f8c50a5214e867ef7"
+    }
+  },
+  "nonce": "a49b7c4725854e72826d7763258b1829",
+  "base": {
+    "bytes": 122044,
+    "sha256": "ba9f5afcb7621d1223147071efaba55c1b82d9580470993e802dbfbdd19923c0"
+  },
+  "initial_balances": {
+    "charged": 65372,
+    "unreserved": 8405,
+    "protected": 11623,
+    "C64_reserved": 1000,
+    "active_reserved": 0
+  },
+  "only_event_types": [
+    "PROBE_RESERVED",
+    "DIAGNOSTIC_CHARGED_BEFORE_ACTIVATION",
+    "PROBE_CLOSED"
+  ],
+  "fee_seconds": 60,
+  "source_bucket": "unreserved",
+  "protected_transfer": 0,
+  "charged_if_activated": {
+    "charged": 65432,
+    "unreserved": 8345,
+    "protected": 11623,
+    "C64_reserved": 1000,
+    "active_reserved": 0
+  },
+  "findings": [
+    {
+      "id": "authorization",
+      "judgment": "PASS_STATIC",
+      "evidence": "Only new probe approval schema, a49 nonce, exact plan, six source hashes, original trusted Python hash and actual reply for plan are accepted. Historical grants cannot satisfy schema/nonce/scope."
+    },
+    {
+      "id": "one_prepare",
+      "judgment": "PASS_STATIC",
+      "evidence": "Actual dispatch lock required; prepare rejects reserved/closed state or existing finance root; permanent root/ACTIVATION survives interruptions. Global _live rejects same-process repeated prepare."
+    },
+    {
+      "id": "no_transfer",
+      "judgment": "PASS_STATIC",
+      "evidence": "No transfer event accepted; reserve subtracts60 only from unreserved, charge adds60 to charged, protected and C64 remain unchanged."
+    },
+    {
+      "id": "failure_money",
+      "judgment": "PASS_STATIC",
+      "evidence": "Uncharged reserve closure releases60. Charged closure releases0, never refunds; closed state is terminal and cannot prepare again."
+    },
+    {
+      "id": "canonical_isolation",
+      "judgment": "PASS_STATIC",
+      "evidence": "Temporary mode refuses canonical ledger; live mode pins canonical ledger and RUN/finance. Default main prints dry; no lock/ledger mutation on import/default."
+    },
+    {
+      "id": "conservation",
+      "judgment": "PASS_STATIC",
+      "evidence": "Every accepted event keeps five balances summed86400; fixed base permits exactly one60 fee; intent+shadow+prefix chain preserve history."
+    },
+    {
+      "id": "remaining_validation",
+      "judgment": "PENDING_OTHER_OWNER_TEMPORARY_TESTS",
+      "evidence": "This auditor did not execute tests or a plan. Root is adding temporary prepare/recovery/cap tests before freezing plan."
+    }
+  ],
+  "separate_trace_notes": [
+    "A durable ENTER is a before-call boundary, not proof that the OS function instruction began. NATIVE_CALL_PENDING means logging fsync returned and fn is next/in progress; causal claims must keep this qualification.",
+    "RETURN journal persistence failure can occur after native success before outer ownership flags/hProcess assignment. Trace owner was asked to preserve ownership and avoid claiming cleanup happened without evidence.",
+    "Helper watchdog and parent monitor used wall only in reviewed snapshot; root was asked to bind or qualify monotonic40/50/60 against clock rollback. These are startup/trace findings, not finance scope expansion."
+  ],
+  "actual_operations": {
+    "RunAs": 0,
+    "WinDLL": 0,
+    "token_or_volume_API": 0,
+    "real_mutex_or_dispatch_lock": 0,
+    "canonical_writes": 0,
+    "source_edits": 0,
+    "tests_rerun": 0
+  },
+  "ledger_sha256_after": "ba9f5afcb7621d1223147071efaba55c1b82d9580470993e802dbfbdd19923c0"
+}

@@ -1,0 +1,11 @@
+请L3唯一主表作者在原v13-891 G0/候选准备中采用以下更正/缺口；这是只读复核，没有运行或改代码授权，也没有平行主表。
+
+1. 161请求原行基数81+80保留。158 reuse_unproved、3 stage2_admission_rejected是可核final reason；71/70事实、跨臂103/38仍由你按public positives→source_fact_intent_id→registry anchor→pointsethash复算，本回执不重算或覆盖这些事实ID。
+2. 历史两臂gateway.log/config哈希和161唯一request_id对应已核。candidate_trace_present=0/161；实际七scope/filter/rank逐请求证据缺失。model输入记录161条且在启动配置内，但这不是model_scope匹配。lookup_joined/abandoned/discarded_hit、exact_cache_stored均不能补成L3 eligible source已存在/实际召回。CSV answer_guard为空也不能补成guard通过/关闭。
+3. 按scope分列 startup binding / request input observed / emitted scope-filter observed / candidate match；缺失填UNKNOWN而非false或not_recalled。revision_scope来自有效CacheRevision/BackendModel/Name，不能用backend_identity_generation替代；constraint_scope涵盖完整GenerationParams；Extra.max_ctx不是完整session，PromptScope仅system/developer，history/tool与NoContext证明另列。不要输出原文或敏感scope值。
+4. 明确normal与reuse_enforce两条路径。891 semantic.go1507–1532提前进入evaluateReuse；常规1563/1624/1641不能解释所有reuse_unproved。evaluateReuse多处共用该返回值，没有逐候选链就只能“reuse路径失败层UNKNOWN”。普通stage2_admission_rejected与reuse_admission_rejected分开；既有有界observer的site/subgate/null如有实际记录才采用，不能用891源码代填历史旧build。
+5. 即使有qdrant trace，1641候选已经过payload/expiry/seven-fence客户端过滤，raw rank/过滤掉的ID仍可能未知；fenceRejected还包含解码失败。hybrid/slot/shortlist/rerank/margin/target/answer guard分别记录可证层级。same answer identity可用于margin竞争分组，不能合并source_fact_intent或绕过事实/关系守卫。schema_only不是一般语义答案正确证明。
+6. 历史PROTOCOL source.archive SHA ce9ddd8a1c0dd6ea33e81d8b6d7ccb04ae1680686a6d1846c4f2ee7188617121不同于canonical891/2ad；03/888历史归因与891静态映射、未来891 G0结果分栏。全库fingerprint仅已知d79991d6前缀，需你给完整64位+来源文件SHA/JSON pointer，禁止补造；还需每请求eligible pointset，不能用全库指纹代替。
+7. 公开反控见PUBLIC-SYNTHETIC-CONTROLS.json：12项只有离线输入hash/算术结构核对，全部NOT_RUN。tenant、model/revision、生成/上下文限制、同答案不同事实、expiry的预期oracle与代码/fixture引用已列。过期可在guard前拒绝；跨rerank/交付的期满竞态尚无运行证据，另绑反控再判断。匿名/不可信tenant header变化不是可靠的跨tenant反控。
+
+继续保持原守卫、分数/margin、scope与预算，不因UNKNOWN放宽。没有读取792/私有GT，没有新Go/HTTP/native/压测，没有修改SSE892或资格控制器；当前只给cache/correctness lead，由其协调原主线。

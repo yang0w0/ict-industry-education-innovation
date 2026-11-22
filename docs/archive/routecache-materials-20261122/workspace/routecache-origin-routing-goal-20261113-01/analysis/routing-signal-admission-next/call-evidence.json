@@ -1,0 +1,68 @@
+[
+  [
+    "registry.go:782-825",
+    "OnRequestEnd",
+    "finishRequest afterstreamrelease",
+    "decrementconcurrency,success-onlyTTFTEWMA,LastSampleAt=updateNow"
+  ],
+  [
+    "registry.go:870-915,948",
+    "OnRequestDecode/Unit",
+    "recordStreamMetrics afterstreamrelease",
+    "decodeTPOT orlength refreshesLastSampleAt, independentLastDecodeSampleAtonlyTPOT"
+  ],
+  [
+    "server.go:2973-2989",
+    "observeVisibleLine",
+    "pipeStream consumingSSE afterlookup arbitration",
+    "firstvisible beforeWrite, requeststart->observe; not clientreceive or purebackend TTFT"
+  ],
+  [
+    "server.go:3129-3135",
+    "releaseSchedulerSlot",
+    "afterDONE/CloseWithReader",
+    "finishRequest/OnEnd beforecache flush+streammetrics; cannot move this lifecycle call to firstcontent"
+  ],
+  [
+    "server.go:1446-1449,2387; adapter.go:366",
+    "headersreturn->lookup->bodyread",
+    "staged lookupPriority",
+    "headersavailable doesnotprove firstbody; no independentprearbitration reader"
+  ],
+  [
+    "collector.go:261-278,285-320,396-411",
+    "Run/probeAll/scrapeAll",
+    "main.go:196/1102-1112",
+    "one outerselect;fanoutperkind waits;fastnodepublishes individually,slowrounddelays nextkind/round"
+  ],
+  [
+    "registry.go:1221-1227",
+    "UpdateMetrics",
+    "scrapeOne",
+    "MetricsScrapedAtonlyifvalidfields>0; not TTFT sampleage"
+  ],
+  [
+    "eta.go:689-750;json_top.go:7",
+    "parseExpectedOutputTokens",
+    "scheduler.go:1703/3477",
+    "max_completion_tokens precedence,thenmax_tokens;default256;body>256KiB skipsparse"
+  ],
+  [
+    "estimate/estimator.go:115-145",
+    "compute",
+    "schedulerEstimateContextTokens",
+    "inputmessages/tools/format+template estimate, nooutputcap"
+  ],
+  [
+    "scheduler.go:1726/1793/2409/2430",
+    "hardfiltervsworkreservation",
+    "PickExcluding",
+    "hardneed=input+margin;work=input+expected+margin; atomicreservedonce; Explain3480+sameinputratio"
+  ],
+  [
+    "server.go:440;adapter.go:317;mockmain.go:305/688",
+    "actualoutputlimitprotocol",
+    "requestforwarding",
+    "APIonlyparsesmodel/messages/stream;rawlimitstransparent. Mockrecognizesmax_tokensONLY, not max_completion_tokens"
+  ]
+]

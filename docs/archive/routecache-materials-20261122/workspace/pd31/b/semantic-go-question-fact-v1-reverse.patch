@@ -1,0 +1,116 @@
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -1825,7 +1825,6 @@
+ // pure latency on the request path and changes no result.
+ func hybridCandidates(q semanticEntry, vector []float64, items []semanticEntry, opts SemanticOptions) ([]semanticCandidate, [semanticReasonCount]int) {
+ 	var tally [semanticReasonCount]int
+-	q.Slots = semanticEntryQuestionFactSlots(q)
+ 	if len(items) == 0 {
+ 		return nil, tally
+ 	}
+@@ -1892,7 +1891,6 @@
+ 	out := make([]semanticCandidate, 0, len(idx))
+ 	for _, i := range idx {
+ 		entry := items[i]
+-		entry.Slots = semanticEntryQuestionFactSlots(entry)
+ 		switch semanticSlotMismatch(q.Slots, entry.Slots) {
+ 		case semanticSlotValueConflict:
+ 			tally[semanticReasonSlotConflict]++
+@@ -2194,9 +2192,7 @@
+ 		dialogue.Evidence = clipSemanticText(dialogue.Evidence, contextTokens)
+ 		dialogue.Session = clipSemanticText(dialogue.Session, contextTokens)
+ 	}
+-	slots := extractSlots(semanticSafetyQuestion(dialogue.Question) + "\n" + dialogue.Evidence)
+-	setSemanticQuestionFactSlot(slots, dialogue.Question)
+-	return semanticEntry{TenantScope: semanticScope(in.TenantID), ModelScope: semanticScope(in.Model), RevisionScope: semanticScope(in.ModelRevision), KnowledgeScope: semanticScope(knowledge), ConstraintScope: generationScope(in.Parameters), ExtraScope: semanticMapScope(in.Extra), PromptScope: semanticScope(dialogue.Prompt), Question: dialogue.Question, Evidence: dialogue.Evidence, Session: dialogue.Session, Slots: slots}
++	return semanticEntry{TenantScope: semanticScope(in.TenantID), ModelScope: semanticScope(in.Model), RevisionScope: semanticScope(in.ModelRevision), KnowledgeScope: semanticScope(knowledge), ConstraintScope: generationScope(in.Parameters), ExtraScope: semanticMapScope(in.Extra), PromptScope: semanticScope(dialogue.Prompt), Question: dialogue.Question, Evidence: dialogue.Evidence, Session: dialogue.Session, Slots: extractSlots(semanticSafetyQuestion(dialogue.Question) + "\n" + dialogue.Evidence)}
+ }
+ func sameSemanticFence(a, b semanticEntry) bool {
+ 	return a.TenantScope == b.TenantScope && a.ModelScope == b.ModelScope && a.RevisionScope == b.RevisionScope && a.KnowledgeScope == b.KnowledgeScope && a.ConstraintScope == b.ConstraintScope && a.ExtraScope == b.ExtraScope && a.PromptScope == b.PromptScope
+@@ -2287,7 +2283,6 @@
+ 		e := base
+ 		e.Evidence = evidence
+ 		e.Slots = extractSlots(semanticSafetyQuestion(e.Question) + "\n" + evidence)
+-		setSemanticQuestionFactSlot(e.Slots, e.Question)
+ 		out = append(out, e)
+ 	}
+ 	return out
+@@ -2457,26 +2452,25 @@
+ type semanticSlotKind string
+
+ const (
+-	slotAmount     semanticSlotKind = "amount"        // 100 元 / 200 美元 / $30
+-	slotPercent    semanticSlotKind = "percent"       // 50% / 99.99%
+-	slotDuration   semanticSlotKind = "duration"      // 30 秒 / 5 分钟 / 200ms（统一折算成秒）
+-	slotQuantity   semanticSlotKind = "quantity"      // 1000
+-	slotUnit       semanticSlotKind = "unit"          // token / 字符 / 字节 / 请求
+-	slotMagnitude  semanticSlotKind = "magnitude"     // 百万 / 千 / 十亿（数量级）
+-	slotRate       semanticSlotKind = "rate"          // 每秒 / 每分钟 / 每小时
+-	slotQuantifier semanticSlotKind = "quantifier"    // 只/少量/一次（限制） vs 全部/完整/任何（不限制）
+-	slotCacheLayer semanticSlotKind = "cache_layer"   // L1 / L2 / 第二级 / 进程内 / 跨副本
+-	slotFact       semanticSlotKind = "question_fact" // requested subject/layer/property, or ambiguous
+-	slotLayerOrder semanticSlotKind = "layer_order"   // 先 L1 再 L2
+-	slotVersion    semanticSlotKind = "version"       // v2 / version 2 / 2.1.4 / 1.27
+-	slotDate       semanticSlotKind = "date"          // 2025-01-01 / 2025年1月1日
+-	slotClock      semanticSlotKind = "clock"         // 10:30 / 上午 9 点
+-	slotEndpoint   semanticSlotKind = "endpoint"      // /admin/models / X-Cache-Layer
+-	slotModel      semanticSlotKind = "model"         // qwen2.5-14b-instruct / NVMe / A100 / 10Gbps / x86_64
+-	slotProduct    semanticSlotKind = "product"       // routecache_ / MAAS_GATEWAY_ / gateway
+-	slotTier       semanticSlotKind = "tier"          // P0 / info / 二级 / 金牌
+-	slotEntity     semanticSlotKind = "entity"        // Qdrant / 华东 / 英伟达 / 张伟
+-	slotNegation   semanticSlotKind = "negation"      // true / false
++	slotAmount     semanticSlotKind = "amount"      // 100 元 / 200 美元 / $30
++	slotPercent    semanticSlotKind = "percent"     // 50% / 99.99%
++	slotDuration   semanticSlotKind = "duration"    // 30 秒 / 5 分钟 / 200ms（统一折算成秒）
++	slotQuantity   semanticSlotKind = "quantity"    // 1000
++	slotUnit       semanticSlotKind = "unit"        // token / 字符 / 字节 / 请求
++	slotMagnitude  semanticSlotKind = "magnitude"   // 百万 / 千 / 十亿（数量级）
++	slotRate       semanticSlotKind = "rate"        // 每秒 / 每分钟 / 每小时
++	slotQuantifier semanticSlotKind = "quantifier"  // 只/少量/一次（限制） vs 全部/完整/任何（不限制）
++	slotCacheLayer semanticSlotKind = "cache_layer" // L1 / L2 / 第二级 / 进程内 / 跨副本
++	slotLayerOrder semanticSlotKind = "layer_order" // 先 L1 再 L2
++	slotVersion    semanticSlotKind = "version"     // v2 / version 2 / 2.1.4 / 1.27
++	slotDate       semanticSlotKind = "date"        // 2025-01-01 / 2025年1月1日
++	slotClock      semanticSlotKind = "clock"       // 10:30 / 上午 9 点
++	slotEndpoint   semanticSlotKind = "endpoint"    // /admin/models / X-Cache-Layer
++	slotModel      semanticSlotKind = "model"       // qwen2.5-14b-instruct / NVMe / A100 / 10Gbps / x86_64
++	slotProduct    semanticSlotKind = "product"     // routecache_ / MAAS_GATEWAY_ / gateway
++	slotTier       semanticSlotKind = "tier"        // P0 / info / 二级 / 金牌
++	slotEntity     semanticSlotKind = "entity"      // Qdrant / 华东 / 英伟达 / 张伟
++	slotNegation   semanticSlotKind = "negation"    // true / false
+ 	// slotTarget 是**名词性目标词**：一句话问的是对象的哪一面（要点 / 风险 /
+ 	// 步骤 / 前提 …）。它**不参与命中前的硬门**，只参与命中后的目标一致性复核，
+ 	// 原因见 semanticTargetConsistencyRules：普通名词在同义改写里经常只出现在
+@@ -2795,12 +2789,6 @@
+ // extractSlots 返回类型化的关键槽位。同一类型出现多个值时按排序去重后以 "|" 连接，
+ // 从而让「值集合不同」可被直接比较。negation 永远存在。
+ func extractSlots(text string) map[string]string {
+-	slots := extractSemanticBaseSlots(text)
+-	setSemanticQuestionFactSlot(slots, text)
+-	return slots
+-}
+-
+-func extractSemanticBaseSlots(text string) map[string]string {
+ 	lower := strings.ToLower(text)
+ 	sets := map[semanticSlotKind]map[string]struct{}{}
+ 	add := func(kind semanticSlotKind, value string) {
+@@ -3528,9 +3516,6 @@
+ 	if a[string(slotNegation)] != b[string(slotNegation)] {
+ 		return semanticSlotNegationConflict
+ 	}
+-	if mismatch := semanticQuestionFactSlotMismatch(a[string(slotFact)], b[string(slotFact)]); mismatch != semanticSlotMatch {
+-		return mismatch
+-	}
+ 	for _, rule := range semanticSlotRules {
+ 		av, aok := a[string(rule.kind)]
+ 		bv, bok := b[string(rule.kind)]
+@@ -3584,9 +3569,6 @@
+ // （存储里的 `Slots` 不做这个截断——它同时服务命中前的硬门，改它会改变候选集合并
+ // 需要重建索引；本校验是命中后独立算的一次更窄的复核。）
+ func semanticTargetMismatch(q, entry semanticEntry) bool {
+-	if semanticQuestionFactMismatch(q.Question, entry.Question) != semanticSlotMatch {
+-		return true
+-	}
+ 	querySummary, queryIsSummary := semanticSummaryRequest(q.Question)
+ 	entrySummary, entryIsSummary := semanticSummaryRequest(entry.Question)
+ 	if queryIsSummary != entryIsSummary {

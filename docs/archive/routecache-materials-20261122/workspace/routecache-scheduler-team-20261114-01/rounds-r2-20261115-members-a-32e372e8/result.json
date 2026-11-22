@@ -1,0 +1,1360 @@
+{
+  "status": "C32_PAIR_COMPLETE_AUDIT_PASS",
+  "ticket": "R2-PROOF-ONLY-STAGE1-C32-PAIR-01",
+  "binding_sha256": "7e9ceb6357107da8115889061c2339beb9fdf90b8047913887a564671f0731f4",
+  "started_utc": "2026-11-15T06:24:31.281831+00:00",
+  "condition": "fresh_common_authenticated_Qdrant_not_original_C32_same_conditions",
+  "only_treatment": "stage1_enabled_mode_exclusive_writer",
+  "same_binary_both_arms": true,
+  "auth_negative_probes": 0,
+  "point_writer_after_cache_constructor": "gateway_only",
+  "semantic_GT": "NOT_PROVEN",
+  "stable_performance_acceptance": "NOT_RUN",
+  "real_GPU": "NOT_RUN",
+  "completed_arms": [
+    "P0",
+    "P1"
+  ],
+  "P1_vs_P0": {
+    "ttft_p99_ms": {
+      "absolute": 62.81709999999998,
+      "percent": 10.529369110480339
+    },
+    "ttft_p95_ms": {
+      "absolute": 19.020899999999983,
+      "percent": 3.7014117824256614
+    },
+    "ttft_p50_ms": {
+      "absolute": 58.303,
+      "percent": 15.653102148284434
+    },
+    "ttft_p55_ms": {
+      "absolute": 8.975599999999986,
+      "percent": 2.1272375087364925
+    },
+    "ttft_mean_ms": {
+      "absolute": 15.383194726463216,
+      "percent": 4.5302298323102725
+    },
+    "tpot_mean_ms": {
+      "absolute": -0.04586306178072519,
+      "percent": -0.3605485823458344
+    },
+    "origin_tpot_mean_ms": {
+      "absolute": -0.16975197758992522,
+      "percent": -1.2782171096155648
+    },
+    "latency_p99_ms": {
+      "absolute": 4.391899999999623,
+      "percent": 0.14792209851538415
+    },
+    "latency_mean_ms": {
+      "absolute": 9.55858588031083,
+      "percent": 0.4889170181901625
+    },
+    "success_rps": {
+      "absolute": 0.06587507558894146,
+      "percent": 0.41073981614641303
+    },
+    "output_work_units_per_second": {
+      "absolute": 8.359106519921625,
+      "percent": 0.407134516319177
+    }
+  },
+  "cleanup": {
+    "job_forced": false,
+    "before_close": {
+      "total_processes": 96,
+      "active_processes": 0,
+      "terminated_processes": 0
+    },
+    "processes": [
+      {
+        "name": "qdrant",
+        "pid": 76072,
+        "creation_filetime": 134391974721670282,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/tools\\l3\\qdrant\\qdrant.exe",
+          "--config-path",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\A-routing\\proof-only-c32-preflight-01\\native-runs\\PROOF-ONLY-C32-20261115-01\\runs\\P0\\qdrant.yaml",
+          "--disable-telemetry"
+        ]
+      },
+      {
+        "name": "embedding",
+        "pid": 77856,
+        "creation_filetime": 134391974727673608,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/tools\\l3\\llamacpp\\llama-server.exe",
+          "-m",
+          "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "55281",
+          "--no-webui",
+          "-t",
+          "4",
+          "-ngl",
+          "0",
+          "--embedding",
+          "-c",
+          "2048",
+          "-np",
+          "8"
+        ]
+      },
+      {
+        "name": "reranker",
+        "pid": 27936,
+        "creation_filetime": 134391974732949147,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/tools\\l3\\llamacpp\\llama-server.exe",
+          "-m",
+          "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "55282",
+          "--no-webui",
+          "-t",
+          "4",
+          "-ngl",
+          "0",
+          "--reranking",
+          "-c",
+          "1024",
+          "-np",
+          "4",
+          "--threads-batch",
+          "4"
+        ]
+      },
+      {
+        "name": "mock-1",
+        "pid": 39932,
+        "creation_filetime": 134391974750463328,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-module-ablation-c32-20261115-01\\bin\\mock-backend.exe",
+          "-addr",
+          "127.0.0.1:55201",
+          "-node-id",
+          "mock-1",
+          "-model-name",
+          "Qwen3.8-27B",
+          "-base-latency-ms",
+          "120",
+          "-tpot-ms",
+          "8",
+          "-tokens-min",
+          "128",
+          "-tokens-max",
+          "128",
+          "-queue-threshold",
+          "16",
+          "-queue-slope-ms",
+          "40",
+          "-max-queue-delay-ms",
+          "1500",
+          "-max-inflight",
+          "200",
+          "-prefix-cache-capacity",
+          "0",
+          "-rng-seed",
+          "20261114",
+          "-deterministic-request-seed"
+        ]
+      },
+      {
+        "name": "mock-2",
+        "pid": 50996,
+        "creation_filetime": 134391974755770712,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-module-ablation-c32-20261115-01\\bin\\mock-backend.exe",
+          "-addr",
+          "127.0.0.1:55202",
+          "-node-id",
+          "mock-2",
+          "-model-name",
+          "Qwen3.8-27B",
+          "-base-latency-ms",
+          "120",
+          "-tpot-ms",
+          "8",
+          "-tokens-min",
+          "128",
+          "-tokens-max",
+          "128",
+          "-queue-threshold",
+          "16",
+          "-queue-slope-ms",
+          "40",
+          "-max-queue-delay-ms",
+          "1500",
+          "-max-inflight",
+          "200",
+          "-prefix-cache-capacity",
+          "0",
+          "-rng-seed",
+          "20261115",
+          "-deterministic-request-seed"
+        ]
+      },
+      {
+        "name": "mock-3",
+        "pid": 13136,
+        "creation_filetime": 134391974761173540,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-module-ablation-c32-20261115-01\\bin\\mock-backend.exe",
+          "-addr",
+          "127.0.0.1:55203",
+          "-node-id",
+          "mock-3",
+          "-model-name",
+          "Qwen3.8-27B",
+          "-base-latency-ms",
+          "260",
+          "-tpot-ms",
+          "14",
+          "-tokens-min",
+          "128",
+          "-tokens-max",
+          "128",
+          "-queue-threshold",
+          "16",
+          "-queue-slope-ms",
+          "40",
+          "-max-queue-delay-ms",
+          "1500",
+          "-max-inflight",
+          "200",
+          "-prefix-cache-capacity",
+          "0",
+          "-rng-seed",
+          "20261116",
+          "-deterministic-request-seed"
+        ]
+      },
+      {
+        "name": "mock-4",
+        "pid": 50012,
+        "creation_filetime": 134391974766577724,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-module-ablation-c32-20261115-01\\bin\\mock-backend.exe",
+          "-addr",
+          "127.0.0.1:55204",
+          "-node-id",
+          "mock-4",
+          "-model-name",
+          "Qwen3.8-27B",
+          "-base-latency-ms",
+          "260",
+          "-tpot-ms",
+          "14",
+          "-tokens-min",
+          "128",
+          "-tokens-max",
+          "128",
+          "-queue-threshold",
+          "16",
+          "-queue-slope-ms",
+          "40",
+          "-max-queue-delay-ms",
+          "1500",
+          "-max-inflight",
+          "200",
+          "-prefix-cache-capacity",
+          "0",
+          "-rng-seed",
+          "20261117",
+          "-deterministic-request-seed"
+        ]
+      },
+      {
+        "name": "check-config",
+        "pid": 7000,
+        "creation_filetime": 134391974772306493,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\proof-only-01\\run01\\gateway.exe",
+          "-config",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\A-routing\\proof-only-c32-preflight-01\\native-runs\\PROOF-ONLY-C32-20261115-01\\configs\\P0.json",
+          "-check-config"
+        ]
+      },
+      {
+        "name": "gateway",
+        "pid": 72468,
+        "creation_filetime": 134391974773827998,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\proof-only-01\\run01\\gateway.exe",
+          "-config",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\A-routing\\proof-only-c32-preflight-01\\native-runs\\PROOF-ONLY-C32-20261115-01\\configs\\P0.json",
+          "-routing",
+          "round_robin",
+          "-semantic-shutdown-drain",
+          "8s"
+        ]
+      },
+      {
+        "name": "aiperf",
+        "pid": 21288,
+        "creation_filetime": 134391974871193110,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\aiperf.exe",
+          "profile",
+          "--model",
+          "Qwen3.8-27B",
+          "--url",
+          "http://127.0.0.1:55290",
+          "--endpoint-type",
+          "chat",
+          "--api-key",
+          "sk-bench-local",
+          "--streaming",
+          "--input-file",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\inputs\\inputs.jsonl",
+          "--custom-dataset-type",
+          "mooncake_trace",
+          "--no-fixed-schedule",
+          "--dataset-sampling-strategy",
+          "sequential",
+          "--concurrency",
+          "32",
+          "--request-count",
+          "65536",
+          "--benchmark-duration",
+          "60",
+          "--benchmark-grace-period",
+          "120",
+          "--request-timeout-seconds",
+          "120",
+          "--wait-for-model-timeout",
+          "0",
+          "--tokenizer",
+          "builtin",
+          "--use-server-token-count",
+          "--use-legacy-max-tokens",
+          "--random-seed",
+          "20261114",
+          "--workers-max",
+          "4",
+          "--record-processors",
+          "2",
+          "--ui",
+          "none",
+          "--no-gpu-telemetry",
+          "--no-server-metrics",
+          "--export-level",
+          "raw",
+          "--export-http-trace",
+          "--artifact-dir",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\A-routing\\proof-only-c32-preflight-01\\native-runs\\PROOF-ONLY-C32-20261115-01\\runs\\P0\\aiperf"
+        ]
+      },
+      {
+        "name": "signal-72468",
+        "pid": 55148,
+        "creation_filetime": 134391975680057803,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "-c",
+          "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+          "756",
+          "134391974773827998"
+        ]
+      },
+      {
+        "name": "signal-50012",
+        "pid": 27404,
+        "creation_filetime": 134391975682838063,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "-c",
+          "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+          "664",
+          "134391974766577724"
+        ]
+      },
+      {
+        "name": "signal-13136",
+        "pid": 73636,
+        "creation_filetime": 134391975685587540,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "-c",
+          "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+          "712",
+          "134391974761173540"
+        ]
+      },
+      {
+        "name": "signal-50996",
+        "pid": 28492,
+        "creation_filetime": 134391975688337446,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "-c",
+          "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+          "640",
+          "134391974755770712"
+        ]
+      },
+      {
+        "name": "signal-39932",
+        "pid": 63108,
+        "creation_filetime": 134391975691100181,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "-c",
+          "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+          "748",
+          "134391974750463328"
+        ]
+      },
+      {
+        "name": "signal-27936",
+        "pid": 77744,
+        "creation_filetime": 134391975693849379,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+          "592",
+          "134391974732949147"
+        ]
+      },
+      {
+        "name": "signal-77856",
+        "pid": 78752,
+        "creation_filetime": 134391975697119724,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+          "688",
+          "134391974727673608"
+        ]
+      },
+      {
+        "name": "signal-76072",
+        "pid": 74960,
+        "creation_filetime": 134391975699887747,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+          "684",
+          "134391974721670282"
+        ]
+      },
+      {
+        "name": "qdrant",
+        "pid": 77332,
+        "creation_filetime": 134391975710678097,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/tools\\l3\\qdrant\\qdrant.exe",
+          "--config-path",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\A-routing\\proof-only-c32-preflight-01\\native-runs\\PROOF-ONLY-C32-20261115-01\\runs\\P1\\qdrant.yaml",
+          "--disable-telemetry"
+        ]
+      },
+      {
+        "name": "embedding",
+        "pid": 78652,
+        "creation_filetime": 134391975715996687,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/tools\\l3\\llamacpp\\llama-server.exe",
+          "-m",
+          "workspace/tools\\l3\\models\\bge-small-zh-v1.5-f16.gguf",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "55281",
+          "--no-webui",
+          "-t",
+          "4",
+          "-ngl",
+          "0",
+          "--embedding",
+          "-c",
+          "2048",
+          "-np",
+          "8"
+        ]
+      },
+      {
+        "name": "reranker",
+        "pid": 73560,
+        "creation_filetime": 134391975721251141,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/tools\\l3\\llamacpp\\llama-server.exe",
+          "-m",
+          "workspace/tools\\l3\\models\\bge-reranker-base-q4_k_m.gguf",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "55282",
+          "--no-webui",
+          "-t",
+          "4",
+          "-ngl",
+          "0",
+          "--reranking",
+          "-c",
+          "1024",
+          "-np",
+          "4",
+          "--threads-batch",
+          "4"
+        ]
+      },
+      {
+        "name": "mock-1",
+        "pid": 76708,
+        "creation_filetime": 134391975738746858,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-module-ablation-c32-20261115-01\\bin\\mock-backend.exe",
+          "-addr",
+          "127.0.0.1:55201",
+          "-node-id",
+          "mock-1",
+          "-model-name",
+          "Qwen3.8-27B",
+          "-base-latency-ms",
+          "120",
+          "-tpot-ms",
+          "8",
+          "-tokens-min",
+          "128",
+          "-tokens-max",
+          "128",
+          "-queue-threshold",
+          "16",
+          "-queue-slope-ms",
+          "40",
+          "-max-queue-delay-ms",
+          "1500",
+          "-max-inflight",
+          "200",
+          "-prefix-cache-capacity",
+          "0",
+          "-rng-seed",
+          "20261114",
+          "-deterministic-request-seed"
+        ]
+      },
+      {
+        "name": "mock-2",
+        "pid": 74388,
+        "creation_filetime": 134391975744095893,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-module-ablation-c32-20261115-01\\bin\\mock-backend.exe",
+          "-addr",
+          "127.0.0.1:55202",
+          "-node-id",
+          "mock-2",
+          "-model-name",
+          "Qwen3.8-27B",
+          "-base-latency-ms",
+          "120",
+          "-tpot-ms",
+          "8",
+          "-tokens-min",
+          "128",
+          "-tokens-max",
+          "128",
+          "-queue-threshold",
+          "16",
+          "-queue-slope-ms",
+          "40",
+          "-max-queue-delay-ms",
+          "1500",
+          "-max-inflight",
+          "200",
+          "-prefix-cache-capacity",
+          "0",
+          "-rng-seed",
+          "20261115",
+          "-deterministic-request-seed"
+        ]
+      },
+      {
+        "name": "mock-3",
+        "pid": 24420,
+        "creation_filetime": 134391975749362542,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-module-ablation-c32-20261115-01\\bin\\mock-backend.exe",
+          "-addr",
+          "127.0.0.1:55203",
+          "-node-id",
+          "mock-3",
+          "-model-name",
+          "Qwen3.8-27B",
+          "-base-latency-ms",
+          "260",
+          "-tpot-ms",
+          "14",
+          "-tokens-min",
+          "128",
+          "-tokens-max",
+          "128",
+          "-queue-threshold",
+          "16",
+          "-queue-slope-ms",
+          "40",
+          "-max-queue-delay-ms",
+          "1500",
+          "-max-inflight",
+          "200",
+          "-prefix-cache-capacity",
+          "0",
+          "-rng-seed",
+          "20261116",
+          "-deterministic-request-seed"
+        ]
+      },
+      {
+        "name": "mock-4",
+        "pid": 42616,
+        "creation_filetime": 134391975754653975,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-module-ablation-c32-20261115-01\\bin\\mock-backend.exe",
+          "-addr",
+          "127.0.0.1:55204",
+          "-node-id",
+          "mock-4",
+          "-model-name",
+          "Qwen3.8-27B",
+          "-base-latency-ms",
+          "260",
+          "-tpot-ms",
+          "14",
+          "-tokens-min",
+          "128",
+          "-tokens-max",
+          "128",
+          "-queue-threshold",
+          "16",
+          "-queue-slope-ms",
+          "40",
+          "-max-queue-delay-ms",
+          "1500",
+          "-max-inflight",
+          "200",
+          "-prefix-cache-capacity",
+          "0",
+          "-rng-seed",
+          "20261117",
+          "-deterministic-request-seed"
+        ]
+      },
+      {
+        "name": "check-config",
+        "pid": 42260,
+        "creation_filetime": 134391975759944796,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\proof-only-01\\run01\\gateway.exe",
+          "-config",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\A-routing\\proof-only-c32-preflight-01\\native-runs\\PROOF-ONLY-C32-20261115-01\\configs\\P1.json",
+          "-check-config"
+        ]
+      },
+      {
+        "name": "gateway",
+        "pid": 77652,
+        "creation_filetime": 134391975760707534,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\controller-integration\\proof-only-01\\run01\\gateway.exe",
+          "-config",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\A-routing\\proof-only-c32-preflight-01\\native-runs\\PROOF-ONLY-C32-20261115-01\\configs\\P1.json",
+          "-routing",
+          "round_robin",
+          "-semantic-shutdown-drain",
+          "8s"
+        ]
+      },
+      {
+        "name": "aiperf",
+        "pid": 65736,
+        "creation_filetime": 134391975857848131,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\aiperf.exe",
+          "profile",
+          "--model",
+          "Qwen3.8-27B",
+          "--url",
+          "http://127.0.0.1:55290",
+          "--endpoint-type",
+          "chat",
+          "--api-key",
+          "sk-bench-local",
+          "--streaming",
+          "--input-file",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\inputs\\inputs.jsonl",
+          "--custom-dataset-type",
+          "mooncake_trace",
+          "--no-fixed-schedule",
+          "--dataset-sampling-strategy",
+          "sequential",
+          "--concurrency",
+          "32",
+          "--request-count",
+          "65536",
+          "--benchmark-duration",
+          "60",
+          "--benchmark-grace-period",
+          "120",
+          "--request-timeout-seconds",
+          "120",
+          "--wait-for-model-timeout",
+          "0",
+          "--tokenizer",
+          "builtin",
+          "--use-server-token-count",
+          "--use-legacy-max-tokens",
+          "--random-seed",
+          "20261114",
+          "--workers-max",
+          "4",
+          "--record-processors",
+          "2",
+          "--ui",
+          "none",
+          "--no-gpu-telemetry",
+          "--no-server-metrics",
+          "--export-level",
+          "raw",
+          "--export-http-trace",
+          "--artifact-dir",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\A-routing\\proof-only-c32-preflight-01\\native-runs\\PROOF-ONLY-C32-20261115-01\\runs\\P1\\aiperf"
+        ]
+      },
+      {
+        "name": "signal-77652",
+        "pid": 34016,
+        "creation_filetime": 134391976659212859,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "-c",
+          "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+          "736",
+          "134391975760707534"
+        ]
+      },
+      {
+        "name": "signal-42616",
+        "pid": 13884,
+        "creation_filetime": 134391976661645710,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "-c",
+          "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+          "1076",
+          "134391975754653975"
+        ]
+      },
+      {
+        "name": "signal-24420",
+        "pid": 34252,
+        "creation_filetime": 134391976664720322,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "-c",
+          "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+          "1060",
+          "134391975749362542"
+        ]
+      },
+      {
+        "name": "signal-74388",
+        "pid": 55116,
+        "creation_filetime": 134391976667487102,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "-c",
+          "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+          "972",
+          "134391975744095893"
+        ]
+      },
+      {
+        "name": "signal-76708",
+        "pid": 52700,
+        "creation_filetime": 134391976669942972,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "-c",
+          "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+          "720",
+          "134391975738746858"
+        ]
+      },
+      {
+        "name": "signal-73560",
+        "pid": 40912,
+        "creation_filetime": 134391976672732074,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+          "648",
+          "134391975721251141"
+        ]
+      },
+      {
+        "name": "signal-78652",
+        "pid": 65244,
+        "creation_filetime": 134391976675616772,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+          "768",
+          "134391975715996687"
+        ]
+      },
+      {
+        "name": "signal-77332",
+        "pid": 2692,
+        "creation_filetime": 134391976678399336,
+        "assigned_before_resume": true,
+        "resumed": true,
+        "exit_code": 0,
+        "forced": false,
+        "argv": [
+          "local-input/python.exe",
+          "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+          "312",
+          "134391975710678097"
+        ]
+      }
+    ],
+    "job_handle_closed": true,
+    "watchdog_fired": false,
+    "graceful_attempts": [
+      {
+        "name": "gateway",
+        "target_pid": 72468,
+        "target_creation_filetime": 134391974773827998,
+        "graceful": true,
+        "process_kind": "gateway",
+        "event_code": 1,
+        "signal_helper": {
+          "name": "signal-72468",
+          "pid": 55148,
+          "creation_filetime": 134391975680057803,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "-c",
+            "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+            "756",
+            "134391974773827998"
+          ]
+        }
+      },
+      {
+        "name": "mock-4",
+        "target_pid": 50012,
+        "target_creation_filetime": 134391974766577724,
+        "graceful": true,
+        "process_kind": "mock",
+        "event_code": 1,
+        "signal_helper": {
+          "name": "signal-50012",
+          "pid": 27404,
+          "creation_filetime": 134391975682838063,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "-c",
+            "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+            "664",
+            "134391974766577724"
+          ]
+        }
+      },
+      {
+        "name": "mock-3",
+        "target_pid": 13136,
+        "target_creation_filetime": 134391974761173540,
+        "graceful": true,
+        "process_kind": "mock",
+        "event_code": 1,
+        "signal_helper": {
+          "name": "signal-13136",
+          "pid": 73636,
+          "creation_filetime": 134391975685587540,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "-c",
+            "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+            "712",
+            "134391974761173540"
+          ]
+        }
+      },
+      {
+        "name": "mock-2",
+        "target_pid": 50996,
+        "target_creation_filetime": 134391974755770712,
+        "graceful": true,
+        "process_kind": "mock",
+        "event_code": 1,
+        "signal_helper": {
+          "name": "signal-50996",
+          "pid": 28492,
+          "creation_filetime": 134391975688337446,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "-c",
+            "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+            "640",
+            "134391974755770712"
+          ]
+        }
+      },
+      {
+        "name": "mock-1",
+        "target_pid": 39932,
+        "target_creation_filetime": 134391974750463328,
+        "graceful": true,
+        "process_kind": "mock",
+        "event_code": 1,
+        "signal_helper": {
+          "name": "signal-39932",
+          "pid": 63108,
+          "creation_filetime": 134391975691100181,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "-c",
+            "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+            "748",
+            "134391974750463328"
+          ]
+        }
+      },
+      {
+        "name": "reranker",
+        "target_pid": 27936,
+        "target_creation_filetime": 134391974732949147,
+        "graceful": true,
+        "process_kind": "reranker",
+        "event_code": 0,
+        "signal_helper": {
+          "name": "signal-27936",
+          "pid": 77744,
+          "creation_filetime": 134391975693849379,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+            "592",
+            "134391974732949147"
+          ]
+        }
+      },
+      {
+        "name": "embedding",
+        "target_pid": 77856,
+        "target_creation_filetime": 134391974727673608,
+        "graceful": true,
+        "process_kind": "embedding",
+        "event_code": 0,
+        "signal_helper": {
+          "name": "signal-77856",
+          "pid": 78752,
+          "creation_filetime": 134391975697119724,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+            "688",
+            "134391974727673608"
+          ]
+        }
+      },
+      {
+        "name": "qdrant",
+        "target_pid": 76072,
+        "target_creation_filetime": 134391974721670282,
+        "graceful": true,
+        "process_kind": "qdrant",
+        "event_code": 0,
+        "signal_helper": {
+          "name": "signal-76072",
+          "pid": 74960,
+          "creation_filetime": 134391975699887747,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+            "684",
+            "134391974721670282"
+          ]
+        }
+      },
+      {
+        "name": "gateway",
+        "target_pid": 77652,
+        "target_creation_filetime": 134391975760707534,
+        "graceful": true,
+        "process_kind": "gateway",
+        "event_code": 1,
+        "signal_helper": {
+          "name": "signal-77652",
+          "pid": 34016,
+          "creation_filetime": 134391976659212859,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "-c",
+            "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+            "736",
+            "134391975760707534"
+          ]
+        }
+      },
+      {
+        "name": "mock-4",
+        "target_pid": 42616,
+        "target_creation_filetime": 134391975754653975,
+        "graceful": true,
+        "process_kind": "mock",
+        "event_code": 1,
+        "signal_helper": {
+          "name": "signal-42616",
+          "pid": 13884,
+          "creation_filetime": 134391976661645710,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "-c",
+            "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+            "1076",
+            "134391975754653975"
+          ]
+        }
+      },
+      {
+        "name": "mock-3",
+        "target_pid": 24420,
+        "target_creation_filetime": 134391975749362542,
+        "graceful": true,
+        "process_kind": "mock",
+        "event_code": 1,
+        "signal_helper": {
+          "name": "signal-24420",
+          "pid": 34252,
+          "creation_filetime": 134391976664720322,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "-c",
+            "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+            "1060",
+            "134391975749362542"
+          ]
+        }
+      },
+      {
+        "name": "mock-2",
+        "target_pid": 74388,
+        "target_creation_filetime": 134391975744095893,
+        "graceful": true,
+        "process_kind": "mock",
+        "event_code": 1,
+        "signal_helper": {
+          "name": "signal-74388",
+          "pid": 55116,
+          "creation_filetime": 134391976667487102,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "-c",
+            "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+            "972",
+            "134391975744095893"
+          ]
+        }
+      },
+      {
+        "name": "mock-1",
+        "target_pid": 76708,
+        "target_creation_filetime": 134391975738746858,
+        "graceful": true,
+        "process_kind": "mock",
+        "event_code": 1,
+        "signal_helper": {
+          "name": "signal-76708",
+          "pid": 52700,
+          "creation_filetime": 134391976669942972,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "-c",
+            "\nimport ctypes as C, json, sys, time\nfrom ctypes import wintypes as W\n\ndef emit(stage, ok, winerror=0, **fields):\n    print(json.dumps(dict(event='owned_console_signal_v2',stage=stage,ok=bool(ok),winerror=int(winerror),**fields)),flush=True)\n\ndef main():\n    k=C.WinDLL('kernel32',use_last_error=True)\n    HANDLER=C.WINFUNCTYPE(W.BOOL,W.DWORD)\n    specs={\n      'GetProcessId':(W.DWORD,[W.HANDLE]),\n      'GetProcessTimes':(W.BOOL,[W.HANDLE]+[C.POINTER(W.FILETIME)]*4),\n      'WaitForSingleObject':(W.DWORD,[W.HANDLE,W.DWORD]),\n      'FreeConsole':(W.BOOL,[]),\n      'AttachConsole':(W.BOOL,[W.DWORD]),\n      'SetConsoleCtrlHandler':(W.BOOL,[HANDLER,W.BOOL]),\n      'GenerateConsoleCtrlEvent':(W.BOOL,[W.DWORD,W.DWORD])}\n    for name,(result,args) in specs.items():\n        fn=getattr(k,name); fn.restype=result; fn.argtypes=args\n    handle=int(sys.argv[1]); h=W.HANDLE(handle); expected=int(sys.argv[2])\n    ts=[W.FILETIME() for _ in range(4)]\n    C.set_last_error(0)\n    ok=k.GetProcessTimes(h,*[C.byref(x) for x in ts]); err=C.get_last_error() if not ok else 0\n    created=(ts[0].dwHighDateTime<<32)|ts[0].dwLowDateTime\n    emit('GetProcessTimes',ok,err,original_handle=handle,expected_creation=expected,actual_creation=created)\n    if not ok:return 2\n    C.set_last_error(0)\n    wait=k.WaitForSingleObject(h,0); err=C.get_last_error() if wait==0xffffffff else 0\n    emit('original_handle_identity',created==expected and wait==258,err,original_handle=handle,expected_creation=expected,actual_creation=created,wait_result=int(wait))\n    if created!=expected or wait!=258:return 3\n    C.set_last_error(0)\n    pid=k.GetProcessId(h); err=C.get_last_error() if not pid else 0\n    emit('GetProcessId',bool(pid),err,original_handle=handle,target_pid=int(pid))\n    if not pid:return 4\n    # Detach this helper only. Never detach or alter the target's console.\n    C.set_last_error(0)\n    ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n    emit('FreeConsole_before_attach',ok,err)\n    if not ok:return 7\n    C.set_last_error(0)\n    attached=k.AttachConsole(pid); err=C.get_last_error() if not attached else 0\n    emit('AttachConsole',attached,err,target_pid=int(pid),original_handle=handle)\n    if not attached:return 4\n    code=0\n    try:\n        handler=HANDLER(lambda event: True)\n        C.set_last_error(0)\n        ok=k.SetConsoleCtrlHandler(handler,True); err=C.get_last_error() if not ok else 0\n        emit('SetConsoleCtrlHandler',ok,err)\n        if not ok:code=5\n        else:\n            C.set_last_error(0)\n            ok=k.GenerateConsoleCtrlEvent(1,0); err=C.get_last_error() if not ok else 0\n            emit('GenerateConsoleCtrlEvent',ok,err,target_pid=int(pid),event_code=1,group_id=0)\n            if not ok:code=6\n            else:time.sleep(.1)\n    finally:\n        C.set_last_error(0)\n        ok=k.FreeConsole(); err=C.get_last_error() if not ok else 0\n        emit('FreeConsole_after_signal',ok,err)\n        if not ok and code==0:code=7\n    return code\n\nif __name__=='__main__':\n    sys.exit(main())\n",
+            "720",
+            "134391975738746858"
+          ]
+        }
+      },
+      {
+        "name": "reranker",
+        "target_pid": 73560,
+        "target_creation_filetime": 134391975721251141,
+        "graceful": true,
+        "process_kind": "reranker",
+        "event_code": 0,
+        "signal_helper": {
+          "name": "signal-73560",
+          "pid": 40912,
+          "creation_filetime": 134391976672732074,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+            "648",
+            "134391975721251141"
+          ]
+        }
+      },
+      {
+        "name": "embedding",
+        "target_pid": 78652,
+        "target_creation_filetime": 134391975715996687,
+        "graceful": true,
+        "process_kind": "embedding",
+        "event_code": 0,
+        "signal_helper": {
+          "name": "signal-78652",
+          "pid": 65244,
+          "creation_filetime": 134391976675616772,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+            "768",
+            "134391975715996687"
+          ]
+        }
+      },
+      {
+        "name": "qdrant",
+        "target_pid": 77332,
+        "target_creation_filetime": 134391975710678097,
+        "graceful": true,
+        "process_kind": "qdrant",
+        "event_code": 0,
+        "signal_helper": {
+          "name": "signal-77332",
+          "pid": 2692,
+          "creation_filetime": 134391976678399336,
+          "assigned_before_resume": true,
+          "resumed": true,
+          "exit_code": 0,
+          "forced": false,
+          "argv": [
+            "local-input/python.exe",
+            "workspace/routecache-scheduler-team-20261114-01\\rounds\\R2-20261115\\members\\B-L3-cache\\rerank-runner-04\\native_ctrl_c_signal.py",
+            "312",
+            "134391975710678097"
+          ]
+        }
+      }
+    ],
+    "clean": true
+  },
+  "ports_released": true,
+  "secrets": {
+    "files_scanned": 1466,
+    "raw_secret_matches_redacted": 0,
+    "post_scan_raw_keys_absent": true,
+    "qualified": true
+  },
+  "native_scope_elapsed_seconds": 205.26668000000063,
+  "finished_utc": "2026-11-15T06:27:56.543215+00:00"
+}

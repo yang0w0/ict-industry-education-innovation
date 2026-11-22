@@ -1,0 +1,1 @@
+离线探索单次 lookup：内存 fake store 用真实查询向量和远端向量计算 dense score；自定义 RoundTripper 不监听、不拨号，以 barrier 对齐投机与真实检索，记录同次 query/model/完整文档与顺序。客户端全局表使用唯一key并在 Cleanup 删除。未运行。相同顺序只证明相同参数被复用，并不证明非确定性模型独立两次调用结果相等；真实 Qdrant、外部或多副本同步、热配置、性能与运行准入均未验证。

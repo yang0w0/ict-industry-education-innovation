@@ -1,0 +1,119 @@
+{
+  "schema": "inventory_binding_v3_independent_design_audit_v1",
+  "passed": true,
+  "at_beijing": "2026-11-06T15:36:49.888330+08:00",
+  "reviewed_source": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\inventory_binding_v3.py",
+    "bytes": 5481,
+    "sha256": "8811d4120138f4b56e5163df1bec10bb27716e7c652a687e7d084045e66f504e"
+  },
+  "targeted_tests": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-repair-20261106\\binding-tests-01.json",
+    "bytes": 3013,
+    "sha256": "09e1a5fd990cc816bdf3c86d18d51fa4e45017d15699459833af94cbb913201f"
+  },
+  "test_source": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-inventory-repair-20261106\\test_inventory_binding_v3.py",
+    "bytes": 9989,
+    "sha256": "c811cd210910a3d395918e7877bfa52ecfcbfc6d852090ddabed2a25b7c23c69"
+  },
+  "six_bound_artifacts": [
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\storage_inventory.py",
+      "bytes": 6839,
+      "sha256": "29f28ddbf9b9d7a0503acdd904aa90ca55e481f468f1d9323489139dbec68105"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\live_inventory_retry_v2.py",
+      "bytes": 12247,
+      "sha256": "22658666d8c2c64168ec6edcf7fc3c4f7851e2bea2c63c7cd1e8a584828a4b1a"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\storage_inventory_v3.py",
+      "bytes": 14702,
+      "sha256": "4a11059ef0c78c73864bef2b91bf2c426b75a3ba377b5ba0b12a0cc0d0902ebc"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\live_inventory_retry_v3.py",
+      "bytes": 15077,
+      "sha256": "f914ae5c4ad885d2d0f2154f32bb4770490104b708c9fa0ec1f4213017b76953"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\inventory_binding_v3.py",
+      "bytes": 5481,
+      "sha256": "8811d4120138f4b56e5163df1bec10bb27716e7c652a687e7d084045e66f504e"
+    },
+    {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\admission.py",
+      "bytes": 2852,
+      "sha256": "2fbc7704f420bd16a9ce904c01c589254d912d0f0cfacdb8cf64a9d596ff12c1"
+    }
+  ],
+  "supervisor": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\c32-toolchain-fixed-20261106\\runner-src\\reference-parent-supervisor.txt",
+    "bytes": 15227,
+    "sha256": "627ffd0121879c5d5cd356c9fb3c2165e74b2af362f58d362f705e320fc06507"
+  },
+  "review_findings": [],
+  "resolved_review_findings": [
+    "guard_view now requires complete=true and integrity_passed=true as well as no errors and valid nonnegative integer counts",
+    "repaired_modules now verifies actual retry/scanner module origins match bound source paths",
+    "future static admission namespace has an explicit inventory-only binding entrypoint"
+  ],
+  "supervisor_gate_reads": {
+    "owned_gate": "owned[gate_bytes]",
+    "aggregate_gate": "global_inventory[gate_bytes]",
+    "inventory_error_chain": "owned[errors]+global_inventory[errors]",
+    "lines": [
+      139,
+      140,
+      141,
+      142,
+      165,
+      167,
+      173
+    ]
+  },
+  "exception_compatibility": {
+    "new_exception_is_rebound_into_original_run_arm_globals": true,
+    "fields": [
+      "reason",
+      "attempts",
+      "high_water",
+      "last_snapshot"
+    ],
+    "original_catch_line": 194,
+    "original_failure_receipt_lines": [
+      195,
+      196
+    ],
+    "original_finally_stop_line": 199,
+    "actual_run_arm_code_unchanged_by_binding": true
+  },
+  "conservative_gate": {
+    "requires_fresh_complete_scan": true,
+    "fresh_counts_and_gate_unchanged": true,
+    "guard_view_gate": "conservative_guard_bytes >= max(fresh logical, fresh allocated)",
+    "observed_maximum_is_not_true_peak_bound": true
+  },
+  "bounded_real_fixture_evidence": [
+    "private namespace uses two actual repaired collectors and preserves original supervisor code object",
+    "actual threaded eligible SST deletion causes retry; fresh counts decrease but separate observed-max guard remains conservative",
+    "actual directory junction failure is caught through rebound original supervisor exception name; high_water and null last_snapshot preserved",
+    "real static scanner call after inventory-only namespace binding; original check function and LIMITS dictionary remain the same objects"
+  ],
+  "future_binding_use_points": {
+    "runner": "Apply bind_runner to the freshly owned private native supervisor module before live_collectors creates either collector.",
+    "static_admission": "Apply bind_static_namespace to each freshly owned private namespace whose inventory symbol is used by root or per-arm admission, e.g. retained.run/parent.run; direct diagnostic v3 calls do not need legacy namespace adaptation.",
+    "source_freeze": "Create source binding only after final source writes; canonical future launch must verify its binding SHA and all six artifact identities.",
+    "not_activated": true
+  },
+  "limitations": [
+    "Tests do not launch the full benchmark/service lifecycle. Original stop-chain code is preserved and exception/global compatibility tested offline.",
+    "No full original-root scan, service startup, future group activation or ledger action performed in this audit."
+  ],
+  "full_original_roots_scanned": false,
+  "services_started": 0,
+  "new_reserved_seconds": 0,
+  "new_charged_seconds": 0
+}

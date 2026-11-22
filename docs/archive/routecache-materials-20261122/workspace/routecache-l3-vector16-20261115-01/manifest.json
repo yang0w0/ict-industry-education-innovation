@@ -1,0 +1,60 @@
+{
+  "scope": "Qdrant pool 16; L3 model admission 16; reranker 16 slots and 16 CPU/batch threads with unchanged 256-token per-slot context; no benchmark run",
+  "changes": [
+    {
+      "concurrency": 32,
+      "source": "workspace/routecache-cache-stability-20261115-01\\configs\\C32_FULL_ABBA_W3_B.json",
+      "source_sha256": "efab642c418675fdc9518e588cb631a6a7c980fbdea3f602c9c4ba9808b5b596",
+      "candidate": "gateway-c32-vector16.json",
+      "max_concurrent_queries": 16,
+      "changes": [
+        {
+          "key": "cache.l3.vector_store.search_concurrency",
+          "before": 32,
+          "after": 16
+        },
+        {
+          "key": "cache.l3.max_concurrent_queries",
+          "before": 4,
+          "after": 16
+        }
+      ]
+    },
+    {
+      "concurrency": 128,
+      "source": "workspace/routecache-cache-stability-20261115-01\\configs\\C128_FULL_ABBA_W3_B.json",
+      "source_sha256": "efab642c418675fdc9518e588cb631a6a7c980fbdea3f602c9c4ba9808b5b596",
+      "candidate": "gateway-c128-vector16.json",
+      "max_concurrent_queries": 16,
+      "changes": [
+        {
+          "key": "cache.l3.vector_store.search_concurrency",
+          "before": 32,
+          "after": 16
+        },
+        {
+          "key": "cache.l3.max_concurrent_queries",
+          "before": 4,
+          "after": 16
+        }
+      ]
+    }
+  ],
+  "benchmarks_run": 0,
+  "service_restarts": 0,
+  "reranker": {
+    "runtime_file": "reranker-runtime16.json",
+    "source_sha256": "c8d61f424f716b143d2f9711273b6c3bbf2b717645910e2ea9532af0467a093e",
+    "parallel_slots": {
+      "before": 4,
+      "after": 16
+    },
+    "total_context_tokens": {
+      "before": 1024,
+      "after": 4096
+    },
+    "context_tokens_per_slot": 256,
+    "cpu_threads": 16,
+    "cpu_batch_threads": 16
+  }
+}

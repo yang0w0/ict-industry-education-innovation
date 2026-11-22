@@ -1,0 +1,108 @@
+{
+  "policies": [
+    "G-R0",
+    "G-R1",
+    "G-R1",
+    "G-R0",
+    "G-R0",
+    "G-WC08C16",
+    "G-WC08C16",
+    "G-R0"
+  ],
+  "concurrency": 32,
+  "dispatch_seconds": 60,
+  "grace_seconds": 120,
+  "same_binary_sha256": "d05564b1e59aecfb18ee092b2a735d7c5897767816e6ca5d6efeb563a885e996",
+  "binary_by_policy": {
+    "G-R0": "d05564b1e59aecfb18ee092b2a735d7c5897767816e6ca5d6efeb563a885e996",
+    "G-R1": "d05564b1e59aecfb18ee092b2a735d7c5897767816e6ca5d6efeb563a885e996",
+    "G-WC08C16": "d05564b1e59aecfb18ee092b2a735d7c5897767816e6ca5d6efeb563a885e996"
+  },
+  "mock_sha256": "28ea7e8989df5a69216199d68466ab87065b913eb5fc9ffb084a9d7ed676681a",
+  "mock_binary_path": "workspace/routecache-origin-routing-goal-20261113-01\\build-minimal-v12\\mock-backend.exe",
+  "strict_mock_delta_role_gate": true,
+  "grant_sha256": "eab15dbac56f26b1d8f7c8edbf982860297deb6b23bbb39cff758db118c9ff40",
+  "request_sha256": "875023fbe313148959b52a21cf6fb7d3281f707988d6fe547b8997809a276330",
+  "boundary_limits": {
+    "first_arm_min_free_GiB": 30,
+    "reserve_GiB": 10,
+    "next_arm_max_growth_GiB": 2.5,
+    "next_arm_budget_seconds": 900,
+    "return_margin_seconds": 120
+  },
+  "instrumentation": "routing.log_decisions=True in all arms; same existing instrumentation mode",
+  "inputs": {
+    "profile_sha256": "99e678278777885614efff9c8c44ca184c635ecdf1fdfea98de1fd69ff202fd1",
+    "workload_sha256": "62af4a2b35902adcaa381db9625706380421c1c4853c93ed8140a1d5b440bb98",
+    "labels_sha256": "8db1ce143a8fc705391ab09e6e3176306775b02cd32433103c690eddbcbf89c0"
+  },
+  "source": {
+    "archive": "workspace/l3-tail-fix-20261113-01\\tested-source-49bb5caf.zip",
+    "sha256": "ce9ddd8a1c0dd6ea33e81d8b6d7ccb04ae1680686a6d1846c4f2ee7188617121",
+    "expected": "ce9ddd8a1c0dd6ea33e81d8b6d7ccb04ae1680686a6d1846c4f2ee7188617121",
+    "root": "workspace/routecache-origin-routing-goal-20261113-01",
+    "source": "sealed tested source only"
+  },
+  "candidate_freeze": {
+    "frozen_unix": 1794542319.1472118,
+    "name": "C500 independent confirmation",
+    "routing_patch": {
+      "ttft_normalize_ms": 500
+    },
+    "speculation_patch": {
+      "cache.l3.speculative_start_delay_ms": 100
+    },
+    "selection_evidence": "screen-02 C500 paired 5.3726% / 2.2570%, pooled 3.0381%; small positive only, not adopted",
+    "rejected": [
+      "M20T",
+      "FT25"
+    ],
+    "confirmation": "fresh original workload judge phase per arm; reverse R1,R0,R0,R1; lean equal observation; source and binary frozen per batch",
+    "limits": "speculation100 is separate candidate; no performance evidence yet; all NEW/REPEAT and GT strictly offline"
+  },
+  "wc08_freeze": null,
+  "wc08c16_freeze": {
+    "name": "WC08C16 existing-parameter candidate NOT_ADOPTED_NOT_RUN",
+    "frozen_unix": 1794556343.0497928,
+    "routing_patch": {
+      "ttft_normalize_ms": 500,
+      "max_concurrency_per_instance": 16,
+      "output_pools.weights": {
+        "medium": {
+          "gpu": 0.22,
+          "concurrency": 0.22,
+          "ewma_ttft": 0.8,
+          "queue": 0.13,
+          "context_mismatch": 0.13,
+          "prefix_affinity": 0.2,
+          "tpot": 0.05,
+          "decode_queue": 0.05
+        }
+      }
+    },
+    "basis": "Only added uniform existing atomic admission cap16 to rejected WC08. Bad WC08 selected local31 against fixed Mock knee16; cap is a prospective guard, not inferred remote capacity. No M7 production change.",
+    "screen": "After future explicit grant: same frozen source/build, G-R0,G-WC08C16,G-WC08C16,G-R0, C32 each60s, same private initial bank and log_decisions=true; early failure retained, no retry/parameter change within batch.",
+    "confirmation": "If screen direction stable and strict health/correctness pass, freeze unchanged then independent reverse order and same-build fresh cache-off round_robin B. Never reuse history258ms as fresh acceptance target.",
+    "directed_cases": "fixtures/cap16_parameter_test.go via Go overlay; NOT_RUN; identity/speed swap, cap exhaustion, health fallback, reserved leases/cancel. Cache/E2E frozen882 source unchanged.",
+    "risks": [
+      "local cap excludes pending reservations but canceled remote work may persist; does not bound backend actual inflight",
+      "all capacity unavailable returns existing admission error; preserve existing fallback/health/stream cancel",
+      "completion-path TTFT feedback and queue scrape remain delayed",
+      "prefill/decode times, C32, cache/GT/pool/fences frozen; no future hit or NEW label used online"
+    ],
+    "rollback": {
+      "routing.max_concurrency_per_instance": 0,
+      "routing.ttft_normalize_ms": 3000,
+      "routing.output_pools.weights.medium.ewma_ttft": 0.2
+    }
+  },
+  "integration_receipt_sha256": "3f94ca1306dfd6469b1afab89602ecfdc1253b95b711b9b6e89f823475259b99",
+  "cache_stage": "G- uses separately sealed integration build with guard-only; routing comparisons remain within each cache/build stage",
+  "integrated_health_gate": "G- requires complete vectorwarm ready/entries>=initial/zero warm errors and final pending_semantic_tasks=0; no waiver for native gain",
+  "all_L3_health_gate": "Every enabled L3 policy requires unique same-arm post-shutdown ACK/pending0 within8000ms; includes nonG and exceptionfinally",
+  "writeback_expectation": "observed separately; readonly/conservative zero stores does not establish backlog drain coverage",
+  "helper_sha256": "34d18aeadfc67ef12e69a22e82dfb5d8bac7a3534e0e5a9c8e31a5f16ccc18a1",
+  "runner_sha256": "303acc44ff820d939f5216987c28421971f15fc7123d530fd6e57490634b2985",
+  "judge_phase": "fresh original EDU phase per arm",
+  "conditions": "Serial arms; fresh Mock/gateway and ordinary clone of same 33000-vector bank each arm; shared own BGE, judge phase as declared"
+}

@@ -1,0 +1,1 @@
+v2 与 v1 测试逻辑一致；cleanup 无论成功或 Fatal 均先释放 fake Put barrier、最多等待12秒 profile goroutine 退出，再按 LIFO 清除全局 client。超时记录测试错误，不宣称 goroutine 已退出。直接 profile 模拟在途 worker，内存fake不等同真实Qdrant；不监听或拨号。未运行，C 审阅后由主 agent 串行执行。

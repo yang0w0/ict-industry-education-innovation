@@ -1,0 +1,21 @@
+# Joint control and storage admission ownership
+
+- Repository: current checkout; branch `noooow`; initial HEAD `e4d7e9a14489e6d0dadc7f586cf5d9f11727bf21`.
+- Batch: `artifacts/control-31/`; preserve pre-existing staged, unstaged and untracked work.
+- A: `tools/loadgen/`, `docs/interfaces/tooling.md`, `artifacts/control-31/client/`.
+- B: control implementation/tests/README and required storage-preflight fixes in `tests/l3-acceptance/`, `docs/interfaces/tests.md`, `artifacts/control-31/runner/`.
+- C: read-only storage investigation; writes only `artifacts/control-31/storage/`; requests M16 fixes through B.
+- Main: ownership, source manifests, unified checks, final report `docs/experiments/l3-control-storage-admission-20261031.md`, necessary top-level changelog.
+- Existing active chat `01a18d8c-aad8-7110-9c1b-80b37d4d5b39` has been asked to hand off A/B paths. A/B are read-only until main confirms the handoff.
+- Handoff: the existing chat froze source and created its separately authorized commit `ad596493cc9cd3300fc58230fc8cf911d55eb20c`. Main confirmed the committed snapshot and notified it that A/B now own subsequent unstaged work. This batch never stages, commits, pushes or includes its changes in that release.
+- Process window 1: A owns targeted M14 tests and the exclusive binary build. B may edit M16 but waits for main clearance before running process tests. C remains entirely read-only and starts no Qdrant process.
+- Window 1 closed: M14 targeted tests, package regression and exclusive build exited; no owned child remains. Binary SHA-256 `9edfdc0552cd85fe8de684d8de9d7a97f2a49e71588de0a34f64ef8431f40654` (11130368 B), identity in `client/binary-identity.json`.
+- Process window 2: B may run the bounded A-F suite with that exact binary plus no-HTTP failure fixtures. Main runs no service/load validation in this window; C starts no service.
+- Window 2 closed: the first real suite completed with 10 tests and zero skips, 54 planned HTTP identities including default mode; B has frozen M16 source and is only auditing its own evidence.
+- Process window 3: main owns unified Go build/test/vet, pure L3 Python regressions and structural checks. No experiment services, performance load or Qdrant process are started.
+- Window 3 closed: build/test/vet, 31 pure L3 Python tests, structure and diff checks exited 0; the final document checks also exited 0. Main independently checked 346 source/contract hashes, six raw scenarios, the default CSV/exit and seven rejected results. Eleven B-owned PIDs and A's recorded test PID were absent; all nine recorded A/B ports refused connections. No owned service remains. Storage admission stays insufficient; no performance workload ran.
+- No child delegation. No gateway/cache/routing/Mock implementation changes. No performance workload, collection creation, seed writes or budget increase.
+- Process work is serialized by main. A may compile/run targeted Go checks when granted; B owns its ephemeral loopback HTTP backends and clients; C requires main clearance before any process preflight.
+- Binary target: `artifacts/control-31/client/loadgen.exe`; never overwrite shared `bin/`.
+- Each agent records its own process IDs, ephemeral ports, paths, lifecycle and actual result in its artifact subdirectory. No shared service shutdown.
+- New retained text budget: 16 MiB. No archives, clones, worktrees, commits or pushes.

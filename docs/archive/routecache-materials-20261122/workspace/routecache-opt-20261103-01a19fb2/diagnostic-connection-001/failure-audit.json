@@ -1,0 +1,48 @@
+{
+  "schema": "connection_diagnostic_failure_audit_v1",
+  "at_utc": "2026-11-03T06:56:32.970253+00:00",
+  "scope": "non_score_connection_diagnostic",
+  "diagnostic": "001",
+  "status": "failed_retained_not_retryable",
+  "prechange_script_sha256": {
+    "connection_diagnostic.py": "38e3fc60e01a7acc26af4d78f0a702e2091634a73fd1e1b84cb10118ac3b070f",
+    "connection_diag_verify.py": "fad7f1546ad52e38ffd1f73a63a3337bc249a3ed86f69d15469e06932a27a2d2",
+    "diagnostic_runner.py": "7c2c2dc9b67bf6399f5d8619c5c04dd2aecb7440e0c744c3e8dbe9379859e163",
+    "test_connection_diagnostic.py": "8e6ec7c11329e3f1ea90eed2201b09c0cfb352d7a232e9d92cdbd720a622e203"
+  },
+  "protocol": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001\\protocol.json",
+    "sha256": "65cbf0b9616d97604957a171cf60b8d98834f38da4a6fd115988ba6e01b100bc"
+  },
+  "preserved_artifact_sha256": {
+    "checkpoint.json": "cb2f2c44f56b0b5fd31e8c9622df647ea038cbb617a459fd457516c811a5fc63",
+    "batches/connection-l3/window.json": "97e2612f114717fca5231a822652affcb40849776469392985e76ba32d99250c",
+    "batches/connection-l3/native/debug-capture-after.json": "71f8fc715da0260bc86f52395af4f58bca65577080131bc4ad6885d7a6c273de",
+    "batches/connection-baseline/independent-verification.json": "9d4561d2025ce51db86bbfc8f4ab5d4980d4632b482d2f7b371885b732d41095"
+  },
+  "failed_window_state": "failed",
+  "checkpoint_state": "incomplete",
+  "debug_errors": {
+    "accept-timing": "HTTP Error 401: Unauthorized",
+    "latency-phases": "HTTP Error 401: Unauthorized"
+  },
+  "charge": {
+    "at_utc": "2026-11-03T06:52:59.904959+00:00",
+    "event": "LOAD_CHARGED_BEFORE_ACTIVATION",
+    "phase": "non_score_connection_diagnostic",
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001",
+    "charged_seconds": 500,
+    "charged_total_seconds": 27042,
+    "rule": "(240s outer +10s) *2 arms, conservative charge before activation; no refunds, formal hold unchanged"
+  },
+  "charged_total_seconds_observed": 27042,
+  "ledger_sha256": "f8b9423536d58ebb42d67390b07fd9ce1efadecb7ee48046f72a4ee53158cee4",
+  "failure": "Both after-window debug endpoints returned401; admin key class was used for business-authenticated observation routes. Bearer header itself matches NativeStack protocol.",
+  "repair_scope": "New harness revision for diagnostic002 only; no001 window/log/protocol/ledger changes or score promotion",
+  "source_evidence": [
+    "docs/interfaces/api.md:228",
+    "native_stack.py:254-257",
+    "tests/tail-opt/run_gateway_diagnosis.py:337",
+    "tests/tail-opt/run_baseline_ledger.py:214"
+  ]
+}

@@ -1,0 +1,9 @@
+# 执行前修订02：固定exact count与bootstrap口径
+
+原100HTTP prereg草稿、控制器及单测逐字节保存于diagnostic-prereg-draft01，尚无canonical语义测试或真实诊断数据。
+
+collection-info的points_count可能近似。按根控制器执行前审查，固定增加唯一POST /points/count {exact:true}，结果必须1024，并保留全部1024预期ID/payload及32vector读回。总数改为101HTTP＝100business+1health，final由10改11；mutation80、8epochs、6秒节奏、200+40秒、250计费及caps不变。capture固定预创建303文件。未增加mutation、等待、重试或第二probe，所有source/plan/test计数在冻结前统一。
+
+bootstrap自有collector在Runtime.prepare完成且owner/OUT/report三个实际根存在之后建立；scope尚未有collection anchors时allowed_retry_roots为空，并不关闭扫描或忽略错误。每次仍完整扫描这三个自有根，要求errors=[]/完整logical/allocated/gate及同一cap/host门；根缺失、权限、共享、reparse、类型或其它失败直接终止。startup/createcollection均处于这套fail-closed监测下，不能以“尚未初始化”归因豁免。
+
+只有实际segments与wal已存在时才调用bind_scope；该方法交由冻结v5 collector严格核验当前collection/shard/segments/wal和预注册可选temp namespace状态，再开启同一唯一自有根的有界动态重采集。初始化后的scope不得回退为无scope、变更owner或隐藏失败；两个fullroots collector也只在setup9请求完成并严格绑定以后创建。bootstrap阶段资源费用/观察成本同样计入整个流程。

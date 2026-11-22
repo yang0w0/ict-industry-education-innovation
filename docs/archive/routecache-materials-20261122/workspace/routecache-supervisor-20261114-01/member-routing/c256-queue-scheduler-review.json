@@ -1,0 +1,276 @@
+{
+  "status": "READ_ONLY_M13_SCHEDULER_REVIEW_SEALED_NO_RUNTIME",
+  "largest_impact_conclusion": "C256当前最大已测瓶颈是冻结estimated两GPU独立副本服务率下的backend admission queue；并非C32lookup热点。代码确认prefill每iteration只处理一个请求块，decode才多请求合批；这是现估算器显式限制，不能据此直接宣判vLLM不公平或删除break制造成绩。下一步只需有界iteration实际轨迹判定是否存在可证明空耗。",
+  "one_screen_summary": [
+    "G1/G2超线1360/1354条的engine首正文自身均超线；queue均值5841/5812ms占engine首正文约98.6%，semquery仅35/37ms；源完成率只比D高约2.4%/1.7%。",
+    "同GPU两独立replica轮流执行各自iteration，不共batch/KV/权重；一iteration可推进全部ready decode，但只加入一个prefill请求块（break）。512不是多请求prefill合批的实测证明。",
+    "取消decode仅28/7units，不能解释主队列；取消prefill/CPU及逐iteration空闲/公平性仍UNKNOWN。当前无preemption、末态清零，不等于无时序不公平。",
+    "唯一下一动作：冻结全部实验因素后，待总管授权一个有界per-GPU iteration记录，验证有无ready工作却空闲、token预算空置、两副本时间份额/批组成与宿主唤醒偏差。无新运行/代码授权。"
+  ],
+  "measured_C256": [
+    {
+      "arm": "G1",
+      "all_request_n": 2144,
+      "over_target_n": 1360,
+      "all_over_have_engine_firstcontent_over_target": true,
+      "over_mean_queue_ms": 5841.287453308823,
+      "over_mean_engine_firstcontent_ms": 5922.32659132353,
+      "queue_share_of_span": 0.9863163341695083,
+      "same_request_semantic_query_mean_ms": 34.77205882352941,
+      "origin_RPS": 20.934434452883767,
+      "direct_RPS": 20.44496032109004,
+      "origin_completion_rate_ratio": 1.0239410653826904,
+      "cancelled_decode_units": 28,
+      "all_decode_units": 190492,
+      "cancelled_decode_fraction": 0.00014698780001259895,
+      "all_Do_GPU": {
+        "gpu-0": 1040,
+        "gpu-1": 1104
+      },
+      "all_Do_replica": {
+        "mock-1": 527,
+        "mock-4": 549,
+        "mock-3": 555,
+        "mock-2": 513
+      },
+      "final_preemptions": 0,
+      "final_dropped_stage_logs": 0,
+      "final_resources_zero": true
+    },
+    {
+      "arm": "G2",
+      "all_request_n": 2144,
+      "over_target_n": 1354,
+      "all_over_have_engine_firstcontent_over_target": true,
+      "over_mean_queue_ms": 5811.6787581979315,
+      "over_mean_engine_firstcontent_ms": 5892.889346676514,
+      "queue_share_of_span": 0.9862188845401647,
+      "same_request_semantic_query_mean_ms": 36.960118168389954,
+      "origin_RPS": 20.834638222048902,
+      "direct_RPS": 20.477160709500637,
+      "origin_completion_rate_ratio": 1.0174573769097983,
+      "cancelled_decode_units": 7,
+      "all_decode_units": 189703,
+      "cancelled_decode_fraction": 3.6899785454104576e-05,
+      "all_Do_GPU": {
+        "gpu-0": 1053,
+        "gpu-1": 1091
+      },
+      "all_Do_replica": {
+        "mock-1": 527,
+        "mock-3": 532,
+        "mock-4": 559,
+        "mock-2": 526
+      },
+      "final_preemptions": 0,
+      "final_dropped_stage_logs": 0,
+      "final_resources_zero": true
+    }
+  ],
+  "actual_implementation": {
+    "topology": {
+      "gpu_count": 2,
+      "replicas": [
+        {
+          "id": "mock-1",
+          "gpu_id": "gpu-0",
+          "max_sequences": 32,
+          "cache_bytes": 15032385536,
+          "max_context_units": 16384,
+          "prefill_chunk_units": 512,
+          "max_batched_prefill_units": 512
+        },
+        {
+          "id": "mock-2",
+          "gpu_id": "gpu-0",
+          "max_sequences": 32,
+          "cache_bytes": 15032385536,
+          "max_context_units": 16384,
+          "prefill_chunk_units": 512,
+          "max_batched_prefill_units": 512
+        },
+        {
+          "id": "mock-3",
+          "gpu_id": "gpu-1",
+          "max_sequences": 32,
+          "cache_bytes": 15032385536,
+          "max_context_units": 16384,
+          "prefill_chunk_units": 512,
+          "max_batched_prefill_units": 512
+        },
+        {
+          "id": "mock-4",
+          "gpu_id": "gpu-1",
+          "max_sequences": 32,
+          "cache_bytes": 15032385536,
+          "max_context_units": 16384,
+          "prefill_chunk_units": 512,
+          "max_batched_prefill_units": 512
+        }
+      ]
+    },
+    "queues": "Eachreplica owns pendingFIFO+active list and nonborrowablecache;admitFIFOuntilmax_sequences32andminrecurrent+oneKVunitfit. Subsequentcontextgrowthischargedseparately;cachefailuremaypreemptlargestcontext.",
+    "per_gpu": "OneworkerloopperphysicalGPU;scanreplicasfromgpu.next,selectfirstwithaction,advancenexttothefollowingreplica,Waitsinglechosencellthencommit. SameGPUonlyoneactioninflight,differentGPUloopsmayoverlap. Work-conservinginthesenseemptyreplicaskipped;nodocumentedwall-timefairnessguarantee.",
+    "decode": "Everyactiveprefill-complete request withoneKVunitreservablejoinsdecodebatch,oneunitpersuchrequestperiteration. Weighttrafficsharedwithinthislogicalbatch,notacrossreplicas. Newlyprefill-completedrequestnotdecodeduntilalateriteration.",
+    "prefill": "Loopoveractiveinorder;firstincompleterequestgetsmin(remaining,prefill_chunk_units512,budget512,KVavailable). Afterfirstsuccessfulappend/reservebreak,evenwithunusedbudget. Hence0or1prefillsequence,possiblyalongsideexistingdecodebatch. max_batched_prefill_unitscurrentlyasingleprefillchunkceiling;raisingname/valuealoneisnotmulti-requestbatching.",
+    "timing": "Selectprofilecellcovering(actualU,decodeN,totalparticipatingallocatedcontextC),minimumvolume(Umax+1)*(Dmax+1)*(Cmax+1),tieslowestduration;failoutsidethetable. UseexactselectedDurationNS,thenactualhostclockWait. Actualselectedcell/iterationshapeisnotterminalstageexported.",
+    "memory": "NoobservedpreemptionsinbothGfinalcounters;MaxSequences32 likelyadmissionconstraintatC256butnotisolatedfromcachecapbyterminalevents alone. Cannotassumeincreasing32hasvalidthroughputgain."
+  },
+  "deployment_consistency": {
+    "matches_declared_estimate": [
+      "Independent2TP1enginesperGPU withseparateweight/KV/runtimebudgets andserializedRRbatchesexplicitlydocumented.",
+      "MODEL.md formula recurrenttrafficcountsD+int(U>0),oneprefillsequence/iteration. Thebreakpreventschargingmultipleprefillstatesasone.",
+      "Profileengine=vLLM target withversionUNMEASURED;calibrationestimated,notclaimrealCUDA/vLLMschedulingparity."
+    ],
+    "not_established": [
+      "TruevLLMmulti-requestprefill/chunkedprefill/continuousbatchschedulingparity",
+      "CUDAkerneloverlap,cachepersistence,dequantkernelthroughputandhostdispatchjitter",
+      "ActualCPUvsplannedwaitcontributionto6squeue",
+      "PerGPUperreplicaiterationfairnessandrequestwaitdistribution"
+    ],
+    "cannot_shortcut": "Removingprefillbreakorcross-replicabatchingwhilekeepingunchangedcellswouldchangeassumedbatchshape/memorytrafficandneednewprofilecontract/calibration;notagatewayoptimizationunderfrozenprotocol. AlsooneengineperGPU/TP2/MIG/extraGPU/differentmodelmustbeaseparatedeploymentexperiment,notclaimsamecapacitygain."
+  },
+  "scope_partition": {
+    "gateway_modifiable_under_frozen_backend": [
+      "Acrosssameeligiblephysicalmappingreduceprovenloadimbalance/head-of-lineblockingifactualtraceprovesit;cannotcreatemoreaggregatecompute.",
+      "Stoprealunnecessaryspeculativeworkonlywithproof/correctcancellation;currentdecodewasteuppercounttinyandprefill/CPUworkunknown.",
+      "Increaseonlyindependentlyprovedsafe reuseopportunitiesunderfrozenGT/proof—notlowerthreshold;morehitsreduceoriginadmissiononlyiforiginworkactuallyavoided.",
+      "Eliminatecurrentgatewayoverheadwheremeasured;C256overlineengineflooralreadyabovetargetsofrontend-onlysavingdoesnotcrossmostrequests."
+    ],
+    "provable_implementation_limits_not_proven_bugs": [
+      "0/1prefillsequenceperiterationprovenbysource,unspentprefillbudgetpossibleonshortinput. NotproofGPUidleorrealavailableFLOPs;chosenrooflinebucketcanalreadybebandwidthbound.",
+      "Roundrobinisperiterationnotwalltime/serviceworkfairness;variablecellsallowunequaltimebutnoprovenstarvationfromsourcealone.",
+      "Independentcache/queuemayfragmentcapacityandhead-of-lineblock;terminalstatuscannotproveusablefreecapacitywhileotherreplicapending."
+    ],
+    "deployment_or_model_changes_only": [
+      "FusephysicalGPUtwoindependentenginesintooneenginewithsharedcontinuousbatch/KV",
+      "ChangeGPUcount,type,precision,checkpoint,enginekernel/MPS/MIG/TP topology",
+      "Newmulti-prefilltimingaxis/formula/calibratedprofile orborrowableKVresources"
+    ],
+    "forbidden_metric_shortcuts": [
+      "Changeprofilecapacity/timingcells/efficiency/delays",
+      "MovequeueintogatewayasifclientTTFTshrinks",
+      "LowerC256/rejectrequests/deletefirstburst/samples/changegoal",
+      "Inferallstrategiesimpossiblewithoutsametimetableandwork/capacityproof"
+    ]
+  },
+  "one_minimum_observation": {
+    "record": "OneboundedperphysicalGPUiterationevent:monotonicplan/start/end,chosenreplicaID,eligiblepending/activecountsperreplica,readydecodecount,prefillrequestcount+U,D,C,selectedcellindex/axis/duration_ns,remainingprefillbudget/cachefitreason,gpu.next,requestIDsforwork,andactualWait-start/end.",
+    "answers": "Provesorrefutesidlewhilefeasibleworkexists,visiblebudgetunderfill,unequalreplicaiteration/timeallocation,missingdecode/prefillcomposition,andplannedcellvsactualwakegap. ACPUready-timeattributionwouldstillremainUNKNOWNwithoutOSscheduleevidence.",
+    "constraints": "Diagnostic-onlyscopeforlatercoordinator,notauthorizednow;noextraloadorpolicy/profilefactorchangeandnoperformancequalificationfromlogONvsOFF.",
+    "next_action": "AwaittotalcoordinatorchoiceaftercurrentC32M8window;doNOTstealwindow orinsertGo/service/modelscan."
+  },
+  "evidence": {
+    "engine": {
+      "admit": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 248,
+        "symbol": "func (c *Cluster) admitLocked"
+      },
+      "admit_fifo": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 250,
+        "symbol": "request := r.pending[0]"
+      },
+      "maxseq": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 249,
+        "symbol": "len(r.active) < r.profile.MaxSequences"
+      },
+      "cache_charge": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 253,
+        "symbol": "needed := r.profile.RecurrentBytesPerSequence"
+      },
+      "decode_batch": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 321,
+        "symbol": "a.decode = append(a.decode, request)"
+      },
+      "prefill_budget": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 328,
+        "symbol": "budget := r.profile.MaxBatchedPrefillUnits"
+      },
+      "prefill_chunk": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 334,
+        "symbol": "units := min(remaining, r.profile.PrefillChunkUnits, budget)"
+      },
+      "one_prefill_comment": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 350,
+        "symbol": "sequence per iteration, including a short final chunk."
+      },
+      "one_prefill_break": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 351,
+        "symbol": "break after first successful prefill reserve"
+      },
+      "roundrobin": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 379,
+        "symbol": "func (c *Cluster) planGPULocked"
+      },
+      "RRadvance": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 388,
+        "symbol": "gpu.next = (index + 1)"
+      },
+      "run": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 424,
+        "symbol": "func (c *Cluster) runGPU"
+      },
+      "wait": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 446,
+        "symbol": "err := c.clock.Wait(c.ctx, a.duration)"
+      },
+      "commit": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 395,
+        "symbol": "func (c *Cluster) commitLocked"
+      },
+      "preempt": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\engine.go",
+        "line": 288,
+        "symbol": "func (c *Cluster) preemptLocked"
+      },
+      "timing_lookup": {
+        "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\profile.go",
+        "line": 295,
+        "symbol": "func (p *Profile) timing"
+      }
+    },
+    "source_engine_sha256": "5b22b80f14c5e5edd44c6630a1cf093c283341ab94993bc2786cda1edb019365",
+    "matches_tested_source_pins": true,
+    "tested_pins": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source-pins.json",
+    "intake_binary_profile_pin": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-c256-user01-E02\\intake.json",
+    "runtime_profile": "workspace/routecache-supervisor-20261114-01\\member-validation\\int4-c256-user01-E02\\profile\\qwen38-27b-2xa100-int4.json",
+    "runtime_profile_SHA256": "8326c5b72d8ab421acbe3034144022b0b5a25e53b90b60a3a66e5eeef2eb8f45",
+    "model_identity_unchanged": {
+      "id": "RedHatAI/Qwen3.8-27B-INT4",
+      "revision": "e45c27e8f463817db788d141a73a3c235a0a7c0c",
+      "quantization": "compressed-tensors GPTQ W4A16 group128",
+      "attention_backend": "FlashAttention-2 planning target",
+      "engine": "vLLM",
+      "engine_version": "UNMEASURED; no GPU engine executed"
+    },
+    "cell_count": 770,
+    "profile_estimated": "estimated",
+    "summary_sources": [
+      "workspace/routecache-supervisor-20261114-01\\integration\\c256-userchat-bottleneck-analysis.json",
+      "workspace/routecache-supervisor-20261114-01\\integration\\c256-userchat-E02-independent.json"
+    ],
+    "module_contract": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\docs\\interfaces\\mock-backend.md",
+    "README": "workspace/routecache-supervisor-20261114-01\\member-validation\\realism-int4-validation\\source\\services\\mock-backend\\shared-gpu\\README.md",
+    "formula": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\services\\mock-backend\\profiles\\MODEL.md"
+  },
+  "validation": {
+    "ran": "ScopedM13source/interface/profileandcompletedC256stage/statussummaryreads,sourceSHA/evidenceJSONchecks",
+    "Go_HTTP_native_services_load": "NOT_RUN",
+    "code_profile_config_changes": 0,
+    "C32_query_facts": "Separatevalidscene;notrejected,butnotclaimedtofixC256dominantenginequeue"
+  }
+}

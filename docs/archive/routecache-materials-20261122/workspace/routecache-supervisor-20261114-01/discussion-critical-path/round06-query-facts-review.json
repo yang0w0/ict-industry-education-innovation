@@ -1,0 +1,80 @@
+{
+  "decision": "ACCEPT_PROPOSED_SINGLE_FACTOR_BOUNDARY_PENDING_ACTUAL_PATCH",
+  "blocking_findings_at_proposal_stage": [],
+  "conclusions": [
+    "观测方向成立：139业务均有scalar，21次reuse中16次no_compatible_candidate，首候选hard_slots；这16次本地过滤均值83.573ms，高于embedding30.411/search4.237ms，rerank未执行。另5次begin未分类，不能混作hard-slot过滤。",
+    "接受同一次lookup内惰性复用纯请求侧派生的单因素方案，且预计算仍计入原local_filter span；这只是有根据的优化方向，不证明83.573ms全为重复解析或能全部省掉。",
+    "必须等价于原semanticReuseOriginalSlots(q)及body量词重写：原始Question+Evidence重新提取、事实槽补充、输出binder/正文量词区分和task relation处理，不能偷换成信任现成q.Slots，也不能把首次候选hard_slots当整体拒绝。",
+    "不缓存候选事实、TTL/时钟、fence/epoch或最终proof；不跨lookup/租户复用。16/139或固定轨迹人数不是round04的49/57覆盖率，更不是全请求P99达标证据。真实body-ready、CPU归因及闭环收益仍UNKNOWN。"
+  ],
+  "acceptance_conditions": [
+    {
+      "id": "pure_request_only",
+      "requirement": "列明所缓存每字段只依赖本lookup固定的原始q值；若helper读取候选、当前时间、ctx/Reset、generation、store或共享可变状态，则不得纳入query facts。新map/slice必须lookup私有，后续比较不写入它；不得别名复用q.Slots/候选Slots或共享profile map。"
+    },
+    {
+      "id": "lazy_order_and_span",
+      "requirement": "首次真正到达原hard_slots分支才准备；先前TTL/fence/context/body过滤及候选顺序保持。0候选或均被更早门拒绝时不新增请求派生。准备成本计入真实local_filter span，不挪出计时美化。"
+    },
+    {
+      "id": "candidate_live_checks",
+      "requirement": "逐候选继续重算原候选侧事实及当前TTL/fence，保留逐项比较、unknown/one-sided冲突、稳定排序和截断。原epoch/Reset/cancel/最终proof检查及其位置保留；不复用首候选判定或上一次lookup结论。"
+    },
+    {
+      "id": "independent_oracle",
+      "requirement": "测试oracle须保留带父版本来源/hash的原函数独立实现，不能旧入口与新入口都调用新helper自证。对相同q、多候选序列逐项比较布尔/拒绝枚举、候选序列及最终Hit/Reason/Score/Margin/来源/正文，核对q和候选输入未被改写。"
+    },
+    {
+      "id": "fixtures",
+      "requirement": "具名覆盖：空/单/多候选，首个拒绝但后续可用及顺序置换；原始题面与序列化Slots冲突；单边/未知hard slot、正文量词与仅输出only、task relation及target一致性；不同lookup交错和复用同输入map；候选临近TTL、准备后Reset/取消、最终epoch改变。不能因这些边界将判定前移或跳过。"
+    },
+    {
+      "id": "unchanged_effects",
+      "requirement": "同一Do、reader/client/预算1000/B路由/proof阈值、写入画像、取消/Join/资源归属不变；无全局memo/新锁/额外扫描/外部读取。实际patch及source绑定后再由唯一验证成员执行规定检查，本审查不运行。"
+    }
+  ],
+  "actual_handoff_review": {
+    "status": "PENDING_NOT_YET_PRESENT_WHEN_CHECKED",
+    "directory": "../member-cache/round06-query-facts-v1",
+    "next": "实际handoff/patch落盘后有限复核一次以上条件；未声称已接受未见实现。"
+  },
+  "validation": {
+    "performed": "只读E02实际观测与独立复算、原M8 hard-slot函数及调用点；未读全历史",
+    "Go_native_HTTP_services_product_changes": 0,
+    "performance_score": "NOT_APPLICABLE_OBSERVATION_ONLY"
+  },
+  "evidence": [
+    {
+      "path": "../member-validation/round05-observation-E02/observation-result.json",
+      "fields": [
+        "analysis.coverage",
+        "analysis.named_paths",
+        "analysis.timing_limits",
+        "body_ready"
+      ]
+    },
+    {
+      "path": "../integration/round05-observation-independent.json",
+      "fields": [
+        "business_requests",
+        "reuse_entered",
+        "whole_stop_counts",
+        "stage_mean_ms",
+        "rerank_not_entered"
+      ]
+    },
+    {
+      "path": "../member-cache/round05-observation-v1/source/internal/cache/semantic_reuse_shadow.go",
+      "lines": "261-265,371-398,561,635-638,694-696",
+      "purpose": "原始槽位派生、hard-slot比较和最终复核边界"
+    }
+  ],
+  "unknowns": [
+    "实际新实现、独立oracle与边界fixture尚未见；编译及等价检查NOT_RUN。",
+    "本地同步span包含调度等待，不能据83.573ms断言CPU耗时或可省时量。",
+    "加速会改变并发、取消与缓存竞态；最终需原loggingOFF完整反序配对，40/30目标及2%护栏不变。"
+  ],
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-critical-path\\round06-query-facts-review.json"
+  ]
+}

@@ -1,0 +1,207 @@
+{
+  "at_utc": "2026-11-12T23:55:32.298356+00:00",
+  "requested_fix_and_retest_completed": true,
+  "required_checks_pass": true,
+  "all_optional_optimizations_ready": false,
+  "binary": "workspace/l3-tail-fix-20261113-01\\checks-02\\gateway.exe",
+  "binary_sha256": "49bb5caf3d7fe4afe635c0b5bcc23d6123014581c1d77333057a9f2b9d49c16f",
+  "source_file_count": 803,
+  "changed_existing": [
+    "docs/interfaces/api.md",
+    "docs/interfaces/cache.md",
+    "internal/api/request_execution.go",
+    "internal/api/server.go",
+    "internal/cache/semantic.go",
+    "internal/cache/semantic_cache_vectors.go",
+    "internal/cache/semantic_payload_indexes.go",
+    "internal/cache/semantic_profile_priority.go",
+    "internal/cache/semantic_stage1.go"
+  ],
+  "new_source_files": [
+    "internal/api/request_execution_staged_overlap_test.go",
+    "internal/cache/semantic_tail_lifecycle_test.go"
+  ],
+  "tested_source_archive": "workspace/l3-tail-fix-20261113-01\\tested-source-49bb5caf.zip",
+  "tested_source_archive_sha256": "ce9ddd8a1c0dd6ea33e81d8b6d7ccb04ae1680686a6d1846c4f2ee7188617121",
+  "workspace_changes_after_test": [
+    {
+      "path": "config/config.example.yaml",
+      "tested_sha256": "741e57c619c8ad87449e9faacd4ecd2d93d3a5def9001f40010c81f99c289d1c",
+      "current_sha256": "8ab275f723c7b6d3a2bf03af9f5538da86c171fb4f3deb3c1ed0db14861cbd4b",
+      "modified_utc": "2026-11-12T23:51:17.252465+00:00"
+    },
+    {
+      "path": "docs/interfaces/config.md",
+      "tested_sha256": "de4670248384904c28dc5881bb2fc5a565564cdaf5cf2231c45e64c8b258549c",
+      "current_sha256": "6056d476e3e601b619c297118d7084c2c902378ae1fd78405b07824b06e540c1",
+      "modified_utc": "2026-11-12T23:51:17.253465+00:00"
+    },
+    {
+      "path": "internal/config/config.go",
+      "tested_sha256": "2f6eb9313448a0095d3ad4c106ef68700f58ca82c097833f91adaf38d199f943",
+      "current_sha256": "65b7227237b4f0f9f9fc80fa1ea0a163ad27da55dfbe2469aa087b4b0d00d695",
+      "modified_utc": "2026-11-12T23:51:19.835346+00:00"
+    }
+  ],
+  "current_workspace_revalidated": false,
+  "qualification": "workspace/l3-tail-fix-20261113-01\\checks-02",
+  "rejected_first_qualification_retained": "workspace/l3-tail-fix-20261113-01\\checks-01",
+  "benchmark": "workspace/l3-retrieval-opt-20261111-01\\aiperf-full-c32-2round-20261113-03",
+  "benchmark_independent_review_sha256": "358b388bba60881add79b968f56076d368315cd24d51ff788f45d86d3ed92cc5",
+  "configuration_unchanged_sha256": "99e678278777885614efff9c8c44ca184c635ecdf1fdfea98de1fd69ff202fd1",
+  "total_requests": 5252,
+  "main_HTTP_errors": 0,
+  "wrong_reuse": 0,
+  "NEW_reuse": 0,
+  "correct_L3_hits": 1150,
+  "gateway_requests": 3312,
+  "gateway_REPEAT": 1655,
+  "correct_L3_ALL_rate": 0.3472222222222222,
+  "correct_L3_REPEAT_rate": 0.6948640483383686,
+  "background": {
+    "gateway_r1": {
+      "stores": 1080,
+      "dropped_profiles": 0,
+      "query_failures": 0,
+      "query_timeouts": 0,
+      "queued_at_shutdown": 0,
+      "active_at_shutdown": 0,
+      "worker_joined": true,
+      "forced_cancel": false,
+      "optional_vectorwarm_ready": false,
+      "optional_vectorwarm_timeouts": 12
+    },
+    "gateway_r2": {
+      "stores": 1082,
+      "dropped_profiles": 0,
+      "query_failures": 0,
+      "query_timeouts": 0,
+      "queued_at_shutdown": 0,
+      "active_at_shutdown": 0,
+      "worker_joined": true,
+      "forced_cancel": false,
+      "optional_vectorwarm_ready": false,
+      "optional_vectorwarm_timeouts": 12
+    }
+  },
+  "comparison": {
+    "round1": {
+      "TTFT_p50_ms": {
+        "baseline": 211.71095,
+        "gateway": 199.8845,
+        "improvement_pct": 5.586130523716415
+      },
+      "TTFT_p95_ms": {
+        "baseline": 428.39297,
+        "gateway": 401.74688,
+        "improvement_pct": 6.220011033327655
+      },
+      "TTFT_p99_ms": {
+        "baseline": 430.583784,
+        "gateway": 443.585988,
+        "improvement_pct": -3.019668757428162
+      },
+      "AIPerf_ITL_mean_ms": {
+        "baseline": 13.443426296777336,
+        "gateway": 7.536913669729577,
+        "improvement_pct": 43.936065826192475
+      },
+      "all_request_Mock_TPOT_mean_ms_HIT_zero": {
+        "baseline": 14.230523969072165,
+        "gateway": 8.003999943284937,
+        "improvement_pct": 43.75470670875936
+      },
+      "origin_only_Mock_TPOT_mean_ms": {
+        "baseline": 14.230523969072165,
+        "gateway": 12.250566579861111,
+        "improvement_pct": 13.913453879240034
+      },
+      "rps": {
+        "baseline": 15.613703178908597,
+        "gateway": 26.63685929597311,
+        "improvement_pct": 70.59924215771491
+      }
+    },
+    "round2": {
+      "TTFT_p50_ms": {
+        "baseline": 209.00629999999998,
+        "gateway": 199.7902,
+        "improvement_pct": 4.4094843074108265
+      },
+      "TTFT_p95_ms": {
+        "baseline": 427.76820999999995,
+        "gateway": 400.30454,
+        "improvement_pct": 6.42022229749143
+      },
+      "TTFT_p99_ms": {
+        "baseline": 429.90840399999996,
+        "gateway": 415.35830599999997,
+        "improvement_pct": 3.384464659127717
+      },
+      "AIPerf_ITL_mean_ms": {
+        "baseline": 13.441020940011365,
+        "gateway": 7.51583484263834,
+        "improvement_pct": 44.082857424430244
+      },
+      "all_request_Mock_TPOT_mean_ms_HIT_zero": {
+        "baseline": 14.226991897551546,
+        "gateway": 7.9821269025015065,
+        "improvement_pct": 43.89448619932633
+      },
+      "origin_only_Mock_TPOT_mean_ms": {
+        "baseline": 14.226991897551546,
+        "gateway": 12.238769437384473,
+        "improvement_pct": 13.97500240728502
+      },
+      "rps": {
+        "baseline": 15.620763169937895,
+        "gateway": 26.742814253766532,
+        "improvement_pct": 71.20043344126097
+      }
+    },
+    "pooled": {
+      "TTFT_p50_ms": {
+        "baseline": 209.8711,
+        "gateway": 199.8437,
+        "improvement_pct": 4.777885092325718
+      },
+      "TTFT_p95_ms": {
+        "baseline": 428.18073999999996,
+        "gateway": 401.04285999999996,
+        "improvement_pct": 6.337949717215208
+      },
+      "TTFT_p99_ms": {
+        "baseline": 430.09991199999996,
+        "gateway": 420.1570319999999,
+        "improvement_pct": 2.31176052879547
+      },
+      "AIPerf_ITL_mean_ms": {
+        "baseline": 13.442223618394351,
+        "gateway": 7.526355163043478,
+        "improvement_pct": 44.009597097132
+      },
+      "all_request_Mock_TPOT_mean_ms_HIT_zero": {
+        "baseline": 14.228757933311856,
+        "gateway": 7.99304361035628,
+        "improvement_pct": 43.824727022425094
+      },
+      "origin_only_Mock_TPOT_mean_ms": {
+        "baseline": 14.228757933311856,
+        "gateway": 12.244662552035154,
+        "improvement_pct": 13.94426267265121
+      },
+      "rps": {
+        "baseline": 15.617232376531058,
+        "gateway": 26.689827591901214,
+        "improvement_pct": 70.89985567487362
+      }
+    }
+  },
+  "limitations": [
+    "TTFT P99 changed in opposite directions in the two rounds; pooled improvement is small and does not establish the 40% target.",
+    "Optional vector snapshot warming still timed out and was not ready; it is enabled and its failures are retained.",
+    "Mock measurements and cache replay ITL zero values are not real model generation speed, semantic-judge accuracy or long-run acceptance.",
+    "Original source storage and the prior run sealed metadata/raw files were checked; old mutable DB files had no post-run byte manifest and are not claimed byte-verified.",
+    "Three configuration files changed after the measured run; those edits were preserved. Qualification and measurements cover the exact archived source, not the subsequently modified active workspace."
+  ]
+}

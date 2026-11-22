@@ -1,0 +1,677 @@
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -338,6 +338,8 @@
+ 业务请求访问日志保留同一个 `request_id`，并可附带 `gateway_decision_started_elapsed_ms`、`gateway_decision_completed_elapsed_ms`、`gateway_dispatch_started_elapsed_ms` 与 `gateway_dispatch_attempts_elapsed_ms`。服务曲线候选诊断还可记录每个候选的 `predicted_queue_wait_ms`、`predicted_prefill_ms`、`ttft_budget_ms`、`tpot_budget_ms`、`ttft_slack_ms`、`tpot_slack_ms`、`max_slack_ratio`、`violation_reason`、`service_curve_base_tpot_ms`、`service_curve_amplification`；queue 曲线字段 `queue_prediction_source`、`queue_model_confidence`、`queue_model_samples`、`queue_model_knee_pressure`、`queue_model_slope_ms_per_pressure`、`queue_model_valid` 与可选 `shadow_predicted_queue_wait_ms` 只读复制自 M7。同一响应阶段样本只进入后续决策的窗口，不回写当前请求。`observed_shadow` 的 `predicted_queue_wait_ms` 仍是控制选路的 legacy 预测，`shadow_predicted_queue_wait_ms` 只供对照。其他候选预测值也只读复制自 M7，预测 TPOT = 基准 TPOT × amplification。候选也可包含 `decode_load_comparison`：同一观测快照中的 `backlog_source`、有效模式下的 `backlog_output_units` / `tokens_per_stream`，历史与修正口径各自的 backlog、tokens-per-stream、load、amplification 与 `*_tpot_ms`，以及当前 prompt、预计输出、安全余量、knee 与 slope。默认/`legacy` 的选点仍使用冻结历史占比；`shadow` 只读计算两套值；仅 `output_only` 选择修正口径。它们均为网关本地从请求接收起算的单调 elapsed 毫秒或无单位比率；既有 `first_visible_content_ttft_ms` 也属于网关本地计时。字段只用于访问日志诊断，不加入业务 HTTP 响应。后端阶段由 M13 使用同一 request ID 写入 Mock 日志，客户端阶段由 loadgen 自己计时；报告须分别呈现三套计时，不能跨进程直接相减。
+
+ ### 有界请求标量观测（2026-11-03）
++
++2026-11-14 私有 reuse 阶段观测候选：只在既有 `metrics.latency_phases.enabled` 门为非 nil `SemanticInput.Observer` 设置 `Origin: start`，start 为本 handler 的原单调起点。原返回后/取消 join 后的 `semantic_observation` 导出完整保留 M8 新增可选 `reuse` 对象。无新配置 schema、环境开关、路由或响应头；不改变 tenant/model/fence、请求体、lookupPriority、选择、读流和写入。`reuse.clock_basis=handler` 的阶段起止可与既有 lookup/Do/首写 elapsed 比较；普通 M8 调用未提供起点时标 `lookup`，不得混算。独立 body-ready 未增加观测，不能将 headers 或转发后才解析的正文时刻当作提前就绪。原不含 reuse 的1536B JSON目标保持；含 reuse 时目标3072B，须由M8新增测试与实际日志资源核验，当前未运行。无背景来源保持 UNKNOWN。
+
+ scalar 的生效条件为 `metrics.latency_phases.enabled OR routing.capacity_observer.enabled`。
+ 两者均 OFF 时不创建 scalar、不挂其 httptrace、不输出 gateway_observation。
+@@ -1254,6 +1256,8 @@
+ 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
+ ## 变更记录
++
++2026-11-14（私有 round05 观测候选，NOT_RUN）：沿既有 latency phases/Observer 门仅传 handler 原始单调起点，已有返回/join后访问日志导出 M8 可选 reuse 标量，包括独立的首候选拒绝和 lookup 确定停止时点。未发生为 null，不能以最终 End/Reason 推算。无新开关/路由/头/错误码，不改选择或读流，不声称独立 body-ready 可见。
+
+ 2026-11-14 D01：同步 phases OR capacity 启用条件、独立 entry/trace 生命周期、WroteRequest/两类 elapsed/分母/有效位和成本归因边界；仅文档收口，API runtime 待新定向票。
+
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -48,6 +48,22 @@
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++### reuse-enforce 有限阶段标量（2026-11-14，私有观测候选，未运行）
++
++沿用可选 `SemanticInput.Observer`，不增加开关或配置字段。`SemanticObserver.Origin time.Time` 可由调用方提供同进程 handler 单调起点；不参与键、指纹、围栏、模型输入或序列化。零值保持原调用方式，使用 lookup 局部起点并显式标为 `clock_basis=lookup`，不得与 handler elapsed 混算。M11 仅沿既有 latency phases 门设置 `Origin=start`。
++
++`SemanticObservation.Reuse *SemanticReuseObservation` 为可选 `reuse` 对象；仅本次 Observer 非 nil、已构造原 Observation 且实际进入 enforce reuse 分支时创建。关闭时不取新增时间、不分配 recorder、不输出此字段；shadow 与普通路径维持原义。只读 trace 自身不开启本标量，原 loopback/test tenant/test model 诊断门不变。原 Observation 基础版本仍为 v1，新增对象为可选字段。
++
++JSON：`reuse:{lane:"lookup",clock_basis:"handler"|"lookup",start_elapsed_ns,end_elapsed_ns,stop,stop_elapsed_ns,result_reason,first_candidate_reject?,first_candidate_reject_elapsed_ns,embedding,search,local_filter,rerank}`。每阶段为 `{start_elapsed_ns,end_elapsed_ns,status}`，未实际进入的整个阶段为 null；实测零保持 0。status 沿用 completed/canceled/deadline/failed，表示原同步 helper 调用返回，不表示 HTTP 已出站、远端成功或独占 GPU/CPU 时间。local_filter 包含原候选检查、排序和裁剪；没有候选时 rerank 为 null。全局/helper起止均为同进程单调时间减调用方起点，不作 wall-clock 投影。
++
++`first_candidate_reject_elapsed_ns` 仅在本次扫描第一个候选实际不可作为 reuse 候选时取样，不能表示 lookup 整体已被拒绝。`stop_elapsed_ns` 仅在原返回路径实际首次调用 stop 时取样（也包括已完整验证 HIT 的返回点），表示 lookup 已确定该终结；后续 stop/candidateReject 不覆盖首个事件。二者未发生时为 null；函数 defer 只记录 end/result_reason，绝不由 End 或最终 Reason 推算判拒时间。全部取时均在非 nil recorder 开门时执行。
++
++stop 为实际返回处的固定枚举：missing_reuse_or_question、known_closed_task、known_task_relation、context_or_NoContext_proof、output_contract、reuse_begin_unclassified、reset_in_progress、stage2_admission_rejected、embedding_failed、search_failed、no_compatible_candidate、rerank_failed、score_or_margin、answer_contract、answer_guard、verifier_reserve_unclassified、verifier_error、final_fence、verifier_not_equivalent、verified_hit、no_verified_candidate。begin/reserve 未独立细分处保留 unclassified，不伪造 busy/budget 原因。result_reason 只复制既有代码生成的 Reason，不含 error 文本。first_candidate_reject 仅为本次扫描实际最早不可作为 reuse 候选的固定 subgate，无候选 ID，不代表整个库或唯一最终拒绝。
++
++快照在原 lookup 返回后发布，迟到 worker 不持有接收器；不增加网络/重试/任务/reader，不更改判断、锁顺序、预算、Reset/version/最终围栏、写入及取消/join。外层 request_id 沿用 M11；无背景任务来源则不导出 background 计时、保持 UNKNOWN。独立上游 body-ready 仍为 UNKNOWN；现有 Do 返回只证明 headers。
++
++原不含 reuse 的 JSON 上界1536B保持；含本固定增量的目标上界3072B由新增最大宽度测试核验，当前 Go 测试 NOT_RUN。基础快照新增可选指针，512B结构上限仍由既有测试约束；指向的有限对象另算，不将结构大小当完整堆/JSON开销。运行方须核验既有日志/资源限额，不将观测开销视作性能改善。
+
+ ### 请求级不透明候选诊断 v13（默认关闭，2026-11-14）
+
+@@ -1054,6 +1070,8 @@
+ `stack_close.gateway_log_gzip` 记录 original/encoded 两组 bytes/SHA、独立 decoded bytes/SHA/CRC、原 writer 与父 actor 身份、写句柄关闭/文件稳定/明文删除证明、aggregate cap 与 CPU/wall。成功 `gateway_access_logs` 指向 `.log.gz`；source audit 必须按完整解码的原字节读取并核 SHA，不能过滤未知行、诊断、向量或失败。它不是性能优化或放宽来源规则。
+
+ ## 变更记录
++
++2026-11-14（私有 round05 观测候选，NOT_RUN）：`SemanticObserver.Origin` 与可选 `SemanticObservation.Reuse` 接通 enforce reuse 的实际 helper 起止、固定终结/最早候选拒绝枚举；未执行阶段 null。原判断、证明、围栏、预算、写入与取消不变；关闭路径不取新增观测时间。详见对外接口「reuse-enforce 有限阶段标量」。
+
+ 2026-11-13 完整回放候选：Join/JoinLive 新增可选 KeyInput 请求绑定；封闭旧存储、并发回填、本地完成态及远端轮询的守卫/版本绕行。兼容旧合法条目与关闭守卫的旧调用；新增 M8/M11 定向回归。候选静态准备不等于已编译或运行验收。
+
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -813,7 +813,7 @@
+ 				// Pass the exact-miss result so L3 reuses its key instead of hashing
+ 				// the body again. exactGate still rechecks L1/L2 for a backfill.
+ 				if s.phaseStats != nil {
+-					semanticIn.Observer = &cache.SemanticObserver{}
++					semanticIn.Observer = &cache.SemanticObserver{Origin: start}
+ 				}
+ 				if overlapEligible && joinHandle != nil {
+ 					if staged {
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -1540,7 +1540,7 @@
+ 	if reuseEnforce { q.diagnosticPath = "reuse_enforce" }
+ 	if trace != nil { trace.Add("lookup_branch", map[string]any{"path": q.diagnosticPath, "observed": true}) }
+ 	if reuseEnforce {
+-		result = s.evaluateReuse(parent, q, true, trace, in.reuseFinalFence)
++		result = s.evaluateReuseObserved(parent, q, true, trace, in.reuseFinalFence, in.Observer, observation)
+ 		result.Stage1 = plan.Reason
+ 		outcome := "MISS"
+ 		if result.Hit {
+--- a/internal/cache/semantic_observation.go
++++ b/internal/cache/semantic_observation.go
+@@ -11,7 +11,11 @@
+
+ // SemanticObserver opts one lookup into bounded scalar observations. It holds no
+ // shared state; the returned snapshot belongs only to that lookup.
+-type SemanticObserver struct{}
++type SemanticObserver struct {
++	// Origin is the caller's monotonic request start. Zero uses a lookup-local
++	// origin and explicitly reports that different clock basis.
++	Origin time.Time
++}
+
+ type SemanticObservedDuration struct {
+ 	NS       int64
+@@ -61,6 +65,7 @@
+
+ type SemanticObservation struct {
+ 	Version      int                           `json:"v"`
++	Reuse        *SemanticReuseObservation      `json:"reuse,omitempty"`
+ 	Admission    SemanticAdmissionObservation  `json:"admission"`
+ 	Embedding    SemanticDependencyObservation `json:"embedding"`
+ 	Vector       SemanticDependencyObservation `json:"vector"`
+--- /dev/null
++++ b/internal/cache/semantic_reuse_observation.go
+@@ -0,0 +1,121 @@
++package cache
++
++import (
++	"context"
++	"encoding/json"
++	"time"
++)
++
++// SemanticReuseStageObservation describes a synchronous helper invocation,
++// not proof that an HTTP request was sent or accepted by a remote service.
++type SemanticReuseStageObservation struct {
++	Start  SemanticObservedDuration `json:"start_elapsed_ns"`
++	End    SemanticObservedDuration `json:"end_elapsed_ns"`
++	Status string                   `json:"status"`
++}
++
++func (s SemanticReuseStageObservation) MarshalJSON() ([]byte, error) {
++	if !s.Start.Observed {
++		return []byte("null"), nil
++	}
++	type wire SemanticReuseStageObservation
++	return json.Marshal(wire(s))
++}
++
++// SemanticReuseObservation is owned by one lookup, published only on return.
++// It contains fixed enums and scalar times; no request or candidate contents.
++type SemanticReuseObservation struct {
++	Lane                 string                        `json:"lane"`
++	ClockBasis           string                        `json:"clock_basis"`
++	Start                SemanticObservedDuration      `json:"start_elapsed_ns"`
++	End                  SemanticObservedDuration      `json:"end_elapsed_ns"`
++	Stop                 string                        `json:"stop"`
++	StopAt               SemanticObservedDuration      `json:"stop_elapsed_ns"`
++	ResultReason         string                        `json:"result_reason"`
++	FirstCandidateReject string                        `json:"first_candidate_reject,omitempty"`
++	FirstCandidateRejectAt SemanticObservedDuration    `json:"first_candidate_reject_elapsed_ns"`
++	Embedding            SemanticReuseStageObservation `json:"embedding"`
++	Search               SemanticReuseStageObservation `json:"search"`
++	LocalFilter          SemanticReuseStageObservation `json:"local_filter"`
++	Rerank               SemanticReuseStageObservation `json:"rerank"`
++}
++
++type semanticReuseRecorder struct {
++	origin time.Time
++	value  *SemanticReuseObservation
++}
++
++func newSemanticReuseRecorder(observer *SemanticObserver, observation *SemanticObservation, enforce bool) *semanticReuseRecorder {
++	if observer == nil || observation == nil || !enforce {
++		return nil
++	}
++	now := time.Now()
++	origin, basis := observer.Origin, "handler"
++	if origin.IsZero() {
++		origin, basis = now, "lookup"
++	}
++	value := &SemanticReuseObservation{
++		Lane: "lookup", ClockBasis: basis,
++		Start: SemanticObservedDuration{NS: now.Sub(origin).Nanoseconds(), Observed: true},
++	}
++	observation.Reuse = value
++	return &semanticReuseRecorder{origin: origin, value: value}
++}
++
++func (r *semanticReuseRecorder) stage(name string) *SemanticReuseStageObservation {
++	switch name {
++	case "embedding":
++		return &r.value.Embedding
++	case "search":
++		return &r.value.Search
++	case "local_filter":
++		return &r.value.LocalFilter
++	case "rerank":
++		return &r.value.Rerank
++	}
++	return nil
++}
++
++func (r *semanticReuseRecorder) begin(name string) {
++	if r == nil {
++		return
++	}
++	if s := r.stage(name); s != nil {
++		s.Start = SemanticObservedDuration{NS: time.Since(r.origin).Nanoseconds(), Observed: true}
++		s.Status = "entered"
++	}
++}
++
++func (r *semanticReuseRecorder) end(name string, ctx context.Context, err error) {
++	if r == nil {
++		return
++	}
++	if s := r.stage(name); s != nil {
++		s.End = SemanticObservedDuration{NS: time.Since(r.origin).Nanoseconds(), Observed: true}
++		if err == nil {
++			err = ctx.Err()
++		}
++		status := SemanticDependencyObservation{}
++		semanticObserveStatus(&status, err)
++		s.Status = status.Status
++	}
++}
++
++func (r *semanticReuseRecorder) stop(reason string) {
++	if r != nil && r.value.Stop == "" {
++		r.value.Stop = reason
++		r.value.StopAt = SemanticObservedDuration{NS: time.Since(r.origin).Nanoseconds(), Observed: true}
++	}
++}
++
++func (r *semanticReuseRecorder) candidateReject(reason string) {
++	if r != nil && r.value.FirstCandidateReject == "" {
++		r.value.FirstCandidateReject = reason
++		r.value.FirstCandidateRejectAt = SemanticObservedDuration{NS: time.Since(r.origin).Nanoseconds(), Observed: true}
++	}
++}
++
++func (r *semanticReuseRecorder) finish(result SemanticLookupResult) {
++	r.value.End = SemanticObservedDuration{NS: time.Since(r.origin).Nanoseconds(), Observed: true}
++	r.value.ResultReason = result.Reason
++}
+--- /dev/null
++++ b/internal/cache/semantic_reuse_observation_test.go
+@@ -0,0 +1,235 @@
++package cache
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"net/http"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++type reuseObservationTransport struct {
++	base http.RoundTripper
++	embedding, rerank atomic.Int64
++}
++
++func (tr *reuseObservationTransport) RoundTrip(r *http.Request) (*http.Response, error) {
++	switch r.URL.Path {
++	case "/embed":
++		tr.embedding.Add(1)
++	case "/rerank":
++		tr.rerank.Add(1)
++	}
++	return tr.base.RoundTrip(r)
++}
++
++func (tr *reuseObservationTransport) CloseIdleConnections() {
++	if closer, ok := tr.base.(interface{ CloseIdleConnections() }); ok {
++		closer.CloseIdleConnections()
++	}
++}
++
++func TestSemanticReuseObservationNilBypass(t *testing.T) {
++	observation := &SemanticObservation{}
++	if allocations := testing.AllocsPerRun(100, func() {
++		r := newSemanticReuseRecorder(nil, observation, true)
++		if r != nil {
++			t.Fatal("nil observer enabled reuse measurements")
++		}
++		r.begin("embedding")
++		r.end("embedding", context.Background(), nil)
++		r.stop("missing_reuse_or_question")
++	}); allocations != 0 || observation.Reuse != nil {
++		t.Fatalf("disabled observer allocated or published: %v %+v", allocations, observation)
++	}
++	if newSemanticReuseRecorder(&SemanticObserver{}, observation, false) != nil {
++		t.Fatal("shadow path acquired a lookup reuse observation")
++	}
++}
++
++func TestSemanticReuseObservationHitOffOnEquivalent(t *testing.T) {
++	o, in, calls := reuseEnforceFixture(t, nil)
++	off := o.LookupSemantic(context.Background(), in)
++	origin := time.Now().Add(-time.Millisecond)
++	in.Observer = &SemanticObserver{Origin: origin}
++	on := o.LookupSemantic(context.Background(), in)
++	if !off.Hit || !on.Hit || calls.Load() != 2 || off.Reason != on.Reason ||
++		off.Score != on.Score || off.Margin != on.Margin || !bytes.Equal(off.Entry.Value, on.Entry.Value) ||
++		off.Observation != nil || on.Observation == nil || on.Observation.Reuse == nil {
++		t.Fatalf("observation changed actual independently verified replay: off=%+v on=%+v calls=%d", off, on, calls.Load())
++	}
++	r := on.Observation.Reuse
++	if r.ClockBasis != "handler" || r.Lane != "lookup" || r.Stop != "verified_hit" || r.ResultReason != "reuse_verified" {
++		t.Fatalf("incorrect observation identity/terminal: %+v", r)
++	}
++	previous := r.Start.NS
++	for _, stage := range []SemanticReuseStageObservation{r.Embedding, r.Search, r.LocalFilter, r.Rerank} {
++		if !stage.Start.Observed || !stage.End.Observed || stage.Status != "completed" || stage.Start.NS < previous || stage.End.NS < stage.Start.NS {
++			t.Fatalf("not an ordered actual helper invocation: %+v", stage)
++		}
++		previous = stage.End.NS
++	}
++	if !r.End.Observed || !r.StopAt.Observed || r.StopAt.NS < previous || r.StopAt.NS > r.End.NS || r.FirstCandidateRejectAt.Observed || r.Start.NS < int64(time.Millisecond) || r.End.NS < previous || o.Stats().Stores != 0 || o.Stats().Semantic.Stores != 0 {
++		t.Fatal("clock origin or cache write semantics changed")
++	}
++}
++
++func TestSemanticReuseObservationRejectsBeforeRerank(t *testing.T) {
++	for _, enabled := range []bool{false, true} {
++		o, in, calls := reuseEnforceFixture(t, nil)
++		client := o.semantic.reuseShadow.verifier.client
++		base := client.Transport
++		if base == nil {
++			base = http.DefaultTransport
++		}
++		transport := &reuseObservationTransport{base: base}
++		client.Transport = transport
++		store := o.semantic.store.(*stage1FakeStore)
++		store.mu.Lock()
++		entry := store.items["candidate-1"]
++		entry.taskContextFree = false // Keep its fence and force the existing independent filter.
++		store.items["candidate-1"] = entry
++		store.mu.Unlock()
++		if enabled {
++			in.Observer = &SemanticObserver{Origin: time.Now()}
++		}
++		result := o.LookupSemantic(context.Background(), in)
++		if result.Hit || result.Reason != "reuse_unproved" || calls.Load() != 0 || transport.embedding.Load() != 1 || transport.rerank.Load() != 0 {
++			t.Fatalf("early rejection changed or paid for rerank (observer=%v): %+v", enabled, result)
++		}
++		if !enabled {
++			if result.Observation != nil {
++				t.Fatal("disabled lookup published observation")
++			}
++			continue
++		}
++		if result.Observation == nil || result.Observation.Reuse == nil {
++			t.Fatal("missing bounded reuse observation")
++		}
++		r := result.Observation.Reuse
++		encoded, err := json.Marshal(r)
++		if err != nil || r.Stop != "no_compatible_candidate" || r.FirstCandidateReject != "profile_NoContext_unproved" ||
++			!r.Embedding.End.Observed || !r.Search.End.Observed || !r.LocalFilter.End.Observed || r.Rerank.Start.Observed || !bytes.Contains(encoded, []byte(`"rerank":null`)) ||
++			!r.FirstCandidateRejectAt.Observed || !r.StopAt.Observed || r.FirstCandidateRejectAt.NS < r.LocalFilter.Start.NS || r.FirstCandidateRejectAt.NS > r.LocalFilter.End.NS || r.StopAt.NS < r.LocalFilter.End.NS || r.StopAt.NS > r.End.NS {
++			t.Fatalf("actual early rejection/null stages lost: %+v JSON=%s err=%v", r, encoded, err)
++		}
++	}
++}
++
++func TestSemanticReuseObservationCancelResetPreserveFence(t *testing.T) {
++	for _, name := range []string{"cancel", "reset"} {
++		for _, enabled := range []bool{false, true} {
++			t.Run(name+map[bool]string{false: "-off", true: "-on"}[enabled], func(t *testing.T) {
++				entered, release := make(chan struct{}), make(chan struct{})
++				o, in, calls := reuseEnforceFixture(t, func(w http.ResponseWriter, r *http.Request) {
++					close(entered)
++					select {
++					case <-release:
++					case <-r.Context().Done():
++						return
++					}
++					_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"decision\":\"equivalent\"}"},"finish_reason":"stop"}]}`))
++				})
++				if enabled {
++					in.Observer = &SemanticObserver{Origin: time.Now()}
++				}
++				ctx, cancel := context.WithCancel(context.Background())
++				defer cancel()
++				done := make(chan SemanticLookupResult, 1)
++				go func() { done <- o.LookupSemantic(ctx, in) }()
++				select {
++				case <-entered:
++				case <-time.After(time.Second):
++					close(release)
++					t.Fatal("full independent verifier was not entered")
++				}
++				if name == "cancel" {
++					cancel()
++				} else {
++					o.Reset()
++				}
++				close(release)
++				select {
++				case result := <-done:
++					if result.Hit || result.Entry != nil || calls.Load() != 1 || o.Stats().Semantic.Hits != 0 || o.Stats().Stores != 0 {
++						t.Fatalf("observer bypassed cancel/reset or wrote an answer: %+v", result)
++					}
++					if result.Observation != nil {
++						before, _ := json.Marshal(result.Observation)
++						o.Reset()
++						after, _ := json.Marshal(result.Observation)
++						if !bytes.Equal(before, after) {
++							t.Fatal("Reset rewrote an already returned snapshot")
++						}
++					}
++				case <-time.After(time.Second):
++					t.Fatal("observer delayed cancel/reset completion")
++				}
++			})
++		}
++	}
++}
++
++func TestSemanticReuseObservationBoundedJSONAndLocalClock(t *testing.T) {
++	value := &SemanticObservation{Version: 1}
++	r := newSemanticReuseRecorder(&SemanticObserver{}, value, true)
++	if r.value.ClockBasis != "lookup" {
++		t.Fatal("zero origin masqueraded as handler clock")
++	}
++	observed := SemanticObservedDuration{NS: -9223372036854775808, Observed: true}
++	phase := SemanticDependencyObservation{Mode: "refresh_retry", Status: "completed", Gate: "continuation_waiting", Caller: observed, GateWait: observed, SharedWait: observed, Work: observed, Remaining: observed, RPCObserved: true, RPCStarted: true, RPCCompleted: true}
++	value.Admission = SemanticAdmissionObservation{Site: "embedding", Subgate: "continuation_waiting", Wait: observed, Remaining: observed}
++	value.Embedding, value.Vector, value.Rerank = phase, phase, phase
++	value.Workflow = SemanticWorkflowObservation{Limit: 65535, ActiveKeys: 65535, Observed: true, MemoChecked: true, MemoHit: true}
++	value.WorkflowPool = SemanticPoolObservation{Used: 32767, Limit: 32767, Continuations: -32768, Observed: true}
++	value.RerankPool = value.WorkflowPool
++	full := SemanticReuseStageObservation{Start: observed, End: observed, Status: "completed"}
++	r.value.Start, r.value.End = observed, observed
++	r.value.StopAt, r.value.FirstCandidateRejectAt = observed, observed
++	r.value.Embedding, r.value.Search, r.value.LocalFilter, r.value.Rerank = full, full, full, full
++	r.value.Stop = "missing_reuse_or_question"
++	r.value.ResultReason = "reuse_admission_rejected"
++	r.value.FirstCandidateReject = "known_compatible_not_reuse_candidate"
++	encoded, err := json.Marshal(value)
++	if err != nil || len(encoded) > 3072 {
++		t.Fatalf("bounded lookup extension exceeded cap: bytes=%d err=%v", len(encoded), err)
++	}
++	for _, secret := range []string{"tenant-a", "candidate-1", reuseShadowQuestion, reuseShadowCachedQuestion} {
++		if bytes.Contains(encoded, []byte(secret)) {
++			t.Fatal("observation leaked request/candidate content")
++		}
++	}
++	t.Logf("max-width reuse observation JSON=%dB", len(encoded))
++}
++
++func TestSemanticReuseObservationFirstRejectAndStopAreActualEvents(t *testing.T) {
++	value := &SemanticObservation{Version: 1}
++	r := newSemanticReuseRecorder(&SemanticObserver{Origin: time.Now()}, value, true)
++	empty, _ := json.Marshal(r.value)
++	if !bytes.Contains(empty, []byte(`"stop_elapsed_ns":null`)) || !bytes.Contains(empty, []byte(`"first_candidate_reject_elapsed_ns":null`)) {
++		t.Fatal("unobserved rejection/stop timestamps were fabricated")
++	}
++	r.begin("local_filter")
++	r.candidateReject("profile_NoContext_unproved")
++	first := r.value.FirstCandidateRejectAt
++	r.candidateReject("task_relation_incompatible")
++	if r.value.FirstCandidateReject != "profile_NoContext_unproved" || r.value.FirstCandidateRejectAt != first || r.value.StopAt.Observed {
++		t.Fatal("a candidate rejection became a lookup stop or first event was overwritten")
++	}
++	r.end("local_filter", context.Background(), nil)
++	r.stop("no_compatible_candidate")
++	stop := r.value.StopAt
++	r.stop("verifier_error")
++	r.finish(SemanticLookupResult{Reason: "reuse_unproved"})
++	if !first.Observed || !stop.Observed || first.NS > stop.NS || stop.NS > r.value.End.NS || r.value.Stop != "no_compatible_candidate" || r.value.StopAt != stop {
++		t.Fatal("stop was inferred from final Reason, delayed to finish, or overwritten")
++	}
++	other := &SemanticObservation{Version: 1}
++	withoutStop := newSemanticReuseRecorder(&SemanticObserver{}, other, true)
++	withoutStop.finish(SemanticLookupResult{Reason: "reuse_unproved"})
++	if other.Reuse.StopAt.Observed || other.Reuse.FirstCandidateRejectAt.Observed || other.Reuse.Stop != "" {
++		t.Fatal("finish synthesized rejection or lookup-stop evidence")
++	}
++}
+--- a/internal/cache/semantic_reuse_shadow.go
++++ b/internal/cache/semantic_reuse_shadow.go
+@@ -423,28 +423,41 @@
+ }
+
+ func (s *semanticCache) evaluateReuse(parent context.Context, q semanticEntry, enforce bool, trace *SemanticTrace, finalFence func() bool) SemanticLookupResult {
++	return s.evaluateReuseObserved(parent, q, enforce, trace, finalFence, nil, nil)
++}
++
++func (s *semanticCache) evaluateReuseObserved(parent context.Context, q semanticEntry, enforce bool, trace *SemanticTrace, finalFence func() bool, observer *SemanticObserver, observation *SemanticObservation) (result SemanticLookupResult) {
++	recorder := newSemanticReuseRecorder(observer, observation, enforce)
++	if recorder != nil {
++		defer func() { recorder.finish(result) }()
++	}
+ 	miss := SemanticLookupResult{Reason: "reuse_unproved"}
+ 	if trace != nil { q.diagnostic = trace }; if q.diagnostic != nil { trace = q.diagnostic; if enforce { q.diagnosticPath = "reuse_enforce" } else { q.diagnosticPath = "reuse_shadow" } }
+ 	r := s.reuseShadow
+ 	if r == nil || q.Question == "" {
++		recorder.stop("missing_reuse_or_question")
+ 		semanticDiagnosticReject(trace, q.diagnosticPath, "missing_reuse_or_question")
+ 		return miss
+ 	}
+ 	// Known complete tasks keep their existing path; no extra model call.
+ 	if _, proved := semanticClosedTaskProjection(q); proved {
++		recorder.stop("known_closed_task")
+ 		semanticDiagnosticReject(trace, q.diagnosticPath, "known_closed_task")
+ 		return miss
+ 	}
+ 	if q.Slots[string(slotTaskRelation)] != "?" {
++		recorder.stop("known_task_relation")
+ 		semanticDiagnosticReject(trace, q.diagnosticPath, "known_task_relation")
+ 		return miss
+ 	}
+ 	if !q.taskContextFree || q.Evidence != "" || q.Session != "" {
++		recorder.stop("context_or_NoContext_proof")
+ 		semanticDiagnosticReject(trace, q.diagnosticPath, "context_or_NoContext_proof")
+ 		r.update(func(st *SemanticReuseShadowStats) { st.ContextRejected++ })
+ 		return miss
+ 	}
+ 	if !semanticSplitTaskOutput(q.Question).Valid {
++		recorder.stop("output_contract")
+ 		semanticDiagnosticReject(trace, q.diagnosticPath, "output_contract")
+ 		r.update(func(st *SemanticReuseShadowStats) { st.Incompatible++ })
+ 		return miss
+@@ -457,6 +470,7 @@
+ 	}
+ 	ctx, finish, ok := r.begin(queryParent)
+ 	if !ok {
++		recorder.stop("reuse_begin_unclassified")
+ 		semanticDiagnosticReject(trace, q.diagnosticPath, "reuse_begin_subgate_UNKNOWN")
+ 		return miss
+ 	}
+@@ -464,6 +478,7 @@
+ 	if trace != nil { trace.Add("reuse_gate", map[string]any{"path": q.diagnosticPath, "outcome": "PASS", "subgate": "preconditions_and_begin"}) }
+ 	generation := s.reuseGeneration.Load()
+ 	if enforce && generation%2 != 0 {
++		recorder.stop("reset_in_progress")
+ 		miss.Reason = "reuse_reset_in_progress"
+ 		return miss
+ 	}
+@@ -473,6 +488,7 @@
+ 		release, ok := s.admitStage2Observed(ctx, diagnosticAdmission)
+ 		if trace != nil { trace.Add("reuse_admission", map[string]any{"site": "admitStage2", "accepted": ok, "observation": diagnosticAdmission}) }
+ 		if !ok {
++			recorder.stop("stage2_admission_rejected")
+ 			miss.Reason = "reuse_admission_rejected"
+ 			return miss
+ 		}
+@@ -491,10 +507,13 @@
+ 	// Explicit private HTTP client has no environment proxy or redirects.
+ 	embedCtx, cancelEmbed := context.WithTimeout(ctx, s.opts.Embedding.Timeout)
+ 	if trace != nil { trace.Add("reuse_embedding", map[string]any{"status": "entered"}) }
++	recorder.begin("embedding")
+ 	vector, err := embedWithClient(embedCtx, s.opts.Embedding, semanticEmbeddingModelQuestion(q), r.verifier.client)
++	recorder.end("embedding", embedCtx, err)
+ 	cancelEmbed()
+ 	if trace != nil { trace.Add("reuse_embedding", map[string]any{"status": "returned", "failed": err != nil, "canceled": ctx.Err() != nil}) }
+ 	if err != nil || ctx.Err() != nil {
++		recorder.stop("embedding_failed")
+ 		fail()
+ 		if enforce {
+ 			miss = s.lookupFailure(ctx, err, "reuse")
+@@ -509,9 +528,12 @@
+ 	}
+ 	limit := maxInt(s.opts.DenseCandidates, s.opts.SparseCandidates)
+ 	if trace != nil { trace.Add("reuse_search", map[string]any{"status": "entered", "limit": limit}) }
++	recorder.begin("search")
+ 	found, err := store.Search(ctx, q, vector, limit)
++	recorder.end("search", ctx, err)
+ 	if trace != nil { trace.Add("reuse_search", map[string]any{"status": "returned", "failed": err != nil, "canceled": ctx.Err() != nil, "returned_count": len(found.Items), "rejected_expired": found.ExpiredRejected, "legacy_fence_or_decode_rejected": found.FenceRejected}) }
+ 	if err != nil || ctx.Err() != nil {
++		recorder.stop("search_failed")
+ 		fail()
+ 		if enforce {
+ 			miss = s.lookupFailure(ctx, err, "reuse")
+@@ -519,6 +541,7 @@
+ 		return miss
+ 	}
+ 	// Both the store and this independent path check every isolation fence.
++	recorder.begin("local_filter")
+ 	items := found.Items
+ 	if len(items) > limit {
+ 		items = items[:limit]
+@@ -538,16 +561,19 @@
+ 		case enforce && !semanticReuseEnforceSlots(q, e): subgate = "hard_slots"
+ 		}
+ 		if subgate != "" {
++			recorder.candidateReject(subgate)
+ 			if trace != nil { trace.Add("reuse_candidate_filter", map[string]any{"outcome": "REJECT", "subgate": subgate, "point_id_sha256": semanticDiagnosticDigest(e.ID)}) }
+ 			r.update(func(st *SemanticReuseShadowStats) { st.Incompatible++ })
+ 			continue
+ 		}
+ 		switch semanticReuseTaskRelation(q, e) {
+ 		case semanticReuseIncompatible:
++			recorder.candidateReject("task_relation_incompatible")
+ 			if trace != nil { trace.Add("reuse_candidate_filter", map[string]any{"outcome": "REJECT", "subgate": "task_relation_incompatible", "point_id_sha256": semanticDiagnosticDigest(e.ID)}) }
+ 			r.update(func(st *SemanticReuseShadowStats) { st.Incompatible++ })
+ 			continue
+ 		case semanticReuseCompatible:
++			recorder.candidateReject("known_compatible_not_reuse_candidate")
+ 			if trace != nil { trace.Add("reuse_candidate_filter", map[string]any{"status": "known_compatible_not_reuse_candidate", "point_id_sha256": semanticDiagnosticDigest(e.ID)}) }
+ 			r.update(func(st *SemanticReuseShadowStats) { st.Compatible++ })
+ 			continue
+@@ -573,17 +599,22 @@
+ 		candidates = candidates[:maxCandidates]
+ 	}
+ 	if trace != nil { trace.Add("reuse_candidate_validation", map[string]any{"returned": len(items), "accepted": len(candidates), "unranked": len(unranked)}) }
++	recorder.end("local_filter", ctx, nil)
+ 	if len(candidates) == 0 {
++		recorder.stop("no_compatible_candidate")
+ 		semanticDiagnosticReject(trace, q.diagnosticPath, "no_compatible_candidate")
+ 		r.update(func(st *SemanticReuseShadowStats) { st.NoCandidates++ })
+ 		return miss
+ 	}
+ 	rerankCtx, cancelRerank := context.WithTimeout(ctx, s.opts.Reranker.Timeout)
+ 	if trace != nil { trace.Add("reuse_rerank", map[string]any{"status": "entered", "candidate_count": len(candidates)}) }
++	recorder.begin("rerank")
+ 	err = rerankWithClient(rerankCtx, s.opts.Reranker, q.Question, candidates, r.verifier.client)
++	recorder.end("rerank", rerankCtx, err)
+ 	cancelRerank()
+ 	if trace != nil { trace.Add("reuse_rerank", map[string]any{"status": "returned", "failed": err != nil, "canceled": ctx.Err() != nil}) }
+ 	if err != nil || ctx.Err() != nil {
++		recorder.stop("rerank_failed")
+ 		fail()
+ 		if enforce {
+ 			miss = s.lookupFailure(ctx, err, "reuse")
+@@ -597,6 +628,7 @@
+ 	margin := semanticReuseMargin(candidates, unranked)
+ 	if trace != nil { trace.Add("reuse_scoring", map[string]any{"semantic": candidates[0].semantic, "rerank": candidates[0].rerank, "margin": margin, "point_id_sha256": semanticDiagnosticDigest(candidates[0].entry.ID)}) }
+ 	if enforce && (!semanticReuseFinite(candidates[0].semantic) || !semanticReuseFinite(candidates[0].rerank) || candidates[0].semantic < s.opts.Score.Threshold || candidates[0].rerank < s.opts.Score.Threshold || margin < s.opts.Score.Margin) {
++		recorder.stop("score_or_margin")
+ 		miss.Reason = "reuse_score_or_margin"
+ 		return miss
+ 	}
+@@ -610,25 +642,29 @@
+ 		e := candidate.entry
+ 		// TTL is checked again after network work; no stale candidate is reviewed.
+ 		if !e.ExpiresAt.After(time.Now()) {
++			recorder.candidateReject("expired_after_rerank")
+ 			r.update(func(st *SemanticReuseShadowStats) { st.Incompatible++ })
+ 			continue
+ 		}
+ 		answer, complete := semanticReuseAnswerText(e)
+ 		if !complete {
++			recorder.candidateReject("unsupported_answer")
+ 			r.update(func(st *SemanticReuseShadowStats) { st.UnsupportedAnswer++ })
+ 			continue
+ 		}
+ 		if enforce && (!semanticReuseAnswerContract(q.Question, answer) || !semanticReuseAnswerContract(e.Question, answer)) {
++			recorder.stop("answer_contract")
+ 			miss.Reason = "reuse_answer_contract"
+ 			return miss
+ 		}
+ 		if enforce {
+ 			guardDecision := s.guardAnswer(q, e, false)
+ 			if trace != nil { trace.Add("reuse_answer_guard", map[string]any{"allowed": guardDecision.Allowed, "math_verified": guardDecision.MathVerified, "reason": guardDecision.Reason, "point_id_sha256": semanticDiagnosticDigest(e.ID)}) }
+-			if !guardDecision.Allowed { miss.Reason = "answer_unproved"; return miss }
++			if !guardDecision.Allowed { recorder.stop("answer_guard"); miss.Reason = "answer_unproved"; return miss }
+ 		}
+ 		r.update(func(st *SemanticReuseShadowStats) { st.Candidates++ })
+ 		if !r.reserve(ctx) {
++			recorder.stop("verifier_reserve_unclassified")
+ 			semanticDiagnosticReject(trace, q.diagnosticPath, "verifier_reserve_subgate_UNKNOWN")
+ 			return miss
+ 		}
+@@ -636,6 +672,7 @@
+ 		decision, err := r.verifier.Review(ctx, semanticReuseReview{CurrentQuestion: q.Question, CachedQuestion: e.Question, CachedAnswer: answer})
+ 		if trace != nil { trace.Add("reuse_verifier", map[string]any{"status": decision.String(), "failed": err != nil, "canceled": ctx.Err() != nil}) }
+ 		if err != nil || ctx.Err() != nil {
++			recorder.stop("verifier_error")
+ 			fail()
+ 			if enforce {
+ 				miss.Failed = true
+@@ -660,6 +697,7 @@
+ 			if trace != nil { trace.Add("reuse_final_fence", map[string]any{"valid_at_check": valid, "point_id_sha256": semanticDiagnosticDigest(e.ID), "expires_unix_ns": e.ExpiresAt.UnixNano()}) }
+ 			if !valid {
+ 				r.mu.Unlock()
++				recorder.stop("final_fence")
+ 				miss.Reason = "reuse_final_fence"
+ 				return miss
+ 			}
+@@ -668,11 +706,14 @@
+ 			entry := &Entry{Value: append([]byte(nil), e.Value...), ContentType: e.ContentType, StoredAt: e.StoredAt, ExpiresAt: e.ExpiresAt}
+ 			r.mu.Unlock()
+ 			recordSemanticSourceSelected(trace, q, e)
++			recorder.stop("verified_hit")
+ 			return SemanticLookupResult{sourceID: e.ID, Hit: true, Entry: entry, Layer: "L3", Score: candidate.score, Margin: margin, Reason: "reuse_verified"}
+ 		}
+ 		if enforce {
++			recorder.stop("verifier_not_equivalent")
+ 			miss.Reason = "reuse_" + decision.String()
+ 		}
+ 	}
++	recorder.stop("no_verified_candidate")
+ 	return miss
+ }

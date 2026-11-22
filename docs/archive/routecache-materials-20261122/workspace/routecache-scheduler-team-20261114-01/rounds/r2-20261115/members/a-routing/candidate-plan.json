@@ -1,0 +1,54 @@
+{
+  "status": "OFFLINE_PROPOSALS_NOT_FROZEN_FOR_EXECUTION",
+  "original_config_sha256": "5ad35daef576757d4c4c39cdb974036c6dc93c2866dd338bbaa45bb7e08d412a",
+  "source_commit": "85b2e336eadc37357fab9badd4b4b2b4d658287c",
+  "candidates": [
+    {
+      "id": "a01-first-token",
+      "status": "READY_FOR_CONTROLLER_CONFIG_VALIDATION_ONLY",
+      "single_changed_pointer": "/routing/strategy",
+      "before": "weighted_cost",
+      "after": "first_token",
+      "source_control": "configs/m7-control.json",
+      "control_sha256": "5ad35daef576757d4c4c39cdb974036c6dc93c2866dd338bbaa45bb7e08d412a",
+      "config": "configs/a01-first-token.json",
+      "config_sha256": "af14032c5c2a92b1e0426ac95707555c52ea4a66d934ff67a6dd352fe2b29524",
+      "direction": "Use existing observed first-content objective; it does not reward absolute low decode speed. Same hard filters, atomic reserve, lease and cancellation.",
+      "counterexample_or_risk": "Completed-response feedback remains delayed and low-latency candidates can still be overfilled; may equalize first-content latency while leaving P50 above RR.",
+      "performance": "NOT_RUN",
+      "dual_goal": "UNKNOWN"
+    },
+    {
+      "id": "a02-ttft-weight",
+      "status": "READY_FOR_CONTROLLER_CONFIG_VALIDATION_ONLY",
+      "single_changed_pointer": "/routing/weights/ewma_ttft",
+      "before": 0.2,
+      "after": 0.8,
+      "source_control": "configs/m7-control.json",
+      "control_sha256": "5ad35daef576757d4c4c39cdb974036c6dc93c2866dd338bbaa45bb7e08d412a",
+      "config": "configs/a02-ttft-weight.json",
+      "config_sha256": "c13f7d01b4ef30e736500a43345739361aac0922ecf291c6382e2f0c5dd54378",
+      "direction": "Single increase in actual first-content latency weight: normalized weight rises from .2/1 to .8/1.6=.5; retain GPU/concurrency/queue evidence and all other settings.",
+      "counterexample_or_risk": "It may push more work to currently fast nodes and recreate the batch/queue feedback loop. No unit-safe TPOT signal is added and no improvement is assumed.",
+      "performance": "NOT_RUN",
+      "dual_goal": "UNKNOWN"
+    },
+    {
+      "id": "a03-service-curve",
+      "status": "BLOCKED_PENDING_UNIT_STAGE_AND_COMMON_INSTRUMENTATION_FREEZE",
+      "single_changed_pointer": "/routing/strategy",
+      "before": "weighted_cost",
+      "after": "service_curve",
+      "source_control": "configs/m7-control.json",
+      "control_sha256": "5ad35daef576757d4c4c39cdb974036c6dc93c2866dd338bbaa45bb7e08d412a",
+      "config": "configs/a03-service-curve.json",
+      "config_sha256": "84b209543c600600896d8322f6c10954f8dfb853ae9b9f7006f11c623fceba48",
+      "direction": "Reuse existing per-node service projection and first-content budget. Only strategy differs in candidate config; prior completed backend timing/stages must be qualified first.",
+      "counterexample_or_risk": "Original timing signals are absent; default legacy queue is not the observed queue model, knee identifiability and 60s readiness are unknown. Must not count a fallback or candidate-relative budget as meeting system P99.",
+      "performance": "NOT_RUN",
+      "dual_goal": "UNKNOWN"
+    }
+  ],
+  "screening": "Controller selects/freeze at most these three finite candidates; no parameter sweep. a03 is not execution-ready. Each comparison keeps frozen C128/60s, four primes/seeds, all original business samples and 128 output work units.",
+  "acceptance": "Both scheduler-only and final composition require unrounded P99 improvement >=30% and P50<=fresh paired RR; at least 3 independent pairs/both orders before stable acceptance. Never add separate component percentages."
+}

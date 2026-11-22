@@ -1,0 +1,63 @@
+{
+  "status": "OFFLINE_MEASURED_BOTTLENECK_ANALYSIS",
+  "source": "member-validation/int4-c256-user01-E02/c256-result.json",
+  "arms": [
+    {
+      "arm": "G1",
+      "n": 2144,
+      "correct_replays": 656,
+      "reuse_fraction": 0.30597014925373134,
+      "origin_completed": 1488,
+      "origin_RPS": 20.934434452883767,
+      "direct_RPS": 20.44496032109004,
+      "over_target": 1360,
+      "all_over_target_have_engine_first_content_over_target": true,
+      "over_target_mean_engine_queue_ms": 5841.287453308823,
+      "over_target_mean_engine_first_content_ms": 5922.32659132353,
+      "ratio_of_queue_to_engine_first_content_spans": 0.9863163341695083,
+      "over_target_mean_semantic_query_ms": 34.77205882352941,
+      "origin_mean_decode_wall_ms": 5789.457947311828,
+      "cancelled_decode_units": 28,
+      "total_decode_units": 190492,
+      "cancelled_decode_fraction": 0.00014698780001259895,
+      "P99_target_ms": 4542.43512,
+      "current_P99_ms": 7173.6898120000005,
+      "remaining_P99_gap_ms": 2631.2546920000004,
+      "fixed_trace_optimistic_min_crossings": 1338,
+      "all_request_P99_maps_to_origin_percentile": 98.55913978494624
+    },
+    {
+      "arm": "G2",
+      "n": 2144,
+      "correct_replays": 662,
+      "reuse_fraction": 0.3087686567164179,
+      "origin_completed": 1482,
+      "origin_RPS": 20.834638222048902,
+      "direct_RPS": 20.477160709500637,
+      "over_target": 1354,
+      "all_over_target_have_engine_first_content_over_target": true,
+      "over_target_mean_engine_queue_ms": 5811.6787581979315,
+      "over_target_mean_engine_first_content_ms": 5892.889346676514,
+      "ratio_of_queue_to_engine_first_content_spans": 0.9862188845401647,
+      "over_target_mean_semantic_query_ms": 36.960118168389954,
+      "origin_mean_decode_wall_ms": 5774.024166599191,
+      "cancelled_decode_units": 7,
+      "total_decode_units": 189703,
+      "cancelled_decode_fraction": 3.6899785454104576e-05,
+      "P99_target_ms": 4519.094160000001,
+      "current_P99_ms": 7144.010261000004,
+      "remaining_P99_gap_ms": 2624.9161010000034,
+      "fixed_trace_optimistic_min_crossings": 1332,
+      "all_request_P99_maps_to_origin_percentile": 98.55330634278002
+    }
+  ],
+  "mechanism": "Closed-loop256 workers issue the next request on completion. Fast cache replay improves total completions but origin completed rate remains at approximately20.8-20.9RPS and GPU queues remain full.",
+  "largest_measured_component": "Backend admission queue. Investigate per-physical-GPU dispatch/batch scheduling and effective origin service occupancy before attributing C256 tail to cache lookup.",
+  "scope_limits": [
+    "No counterfactual gain measured; duration ratios are within simulator timing, not physicalGPU timing.",
+    "Moving a wait from backend into gateway does not shorten client TTFT.",
+    "Cancelled decode units are tiny; this does not measure all canceled prefill/CPU/queue work.",
+    "Do not change frozen Mock capacity/timing/profile to manufacture product gains.",
+    "OldC32 local-filter83.57ms observation is a separate diagnostic and is not a C256 universal estimate."
+  ]
+}

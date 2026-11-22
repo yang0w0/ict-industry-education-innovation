@@ -1,0 +1,2381 @@
+{
+  "schema": "jmeter_mock_l3_c64_capacity_failure_independent_audit_v1",
+  "audited_at_utc": "2026-11-03T00:44:18.251002+00:00",
+  "scope": "Finite read-only audit of sealed C64-l3 JTL, sampler final, native gateway logs and snapshots. Only this new independent audit file written; no service requests or tests.",
+  "case": "c0064-l3",
+  "errors": [],
+  "client_accounting_and_failure_evidence_valid": true,
+  "capacity_all_success": false,
+  "formal_qualification": false,
+  "population": {
+    "started": 2351,
+    "terminal": 2351,
+    "success": 1998,
+    "failed": 353,
+    "unique_request_ids": 2351,
+    "unique_worker_seq": 2351,
+    "workers": 64,
+    "terminal_states": {
+      "('200', '200', 'success', 'true')": 1998,
+      "('503', '503', 'http_error', 'false')": 353
+    },
+    "client_errors": 0,
+    "client_timeouts": 0
+  },
+  "window": {
+    "full_60_second_dispatch": true,
+    "deadline_minus_start_ns": 60000000000,
+    "first_start_elapsed_ms": 229.4156,
+    "last_start_elapsed_ms": 59952.1147,
+    "last_terminal_elapsed_ms": 62666.9152,
+    "sampler_finalized_elapsed_ms": 62717.3739,
+    "actual_client_attempt_peak": 64,
+    "final_client_attempts": 0,
+    "accounting_closed": true,
+    "pending_count": 0,
+    "control_reason": "",
+    "jmeter_exit_code": 0
+  },
+  "failure_classification": {
+    "http503": 353,
+    "http429": 0,
+    "matched_native_gateway_failure_records": 353,
+    "reasons": [
+      {
+        "queue_lane": "long",
+        "queue_reject": "wait_timeout",
+        "queue_wait_ms": 2000,
+        "route_reject": "mock-a:已达并发上限",
+        "count": 351
+      },
+      {
+        "queue_lane": "long",
+        "queue_reject": "wait_timeout",
+        "queue_wait_ms": 2001,
+        "route_reject": "mock-a:已达并发上限",
+        "count": 1
+      },
+      {
+        "queue_lane": "long",
+        "queue_reject": "wait_timeout",
+        "queue_wait_ms": 2000,
+        "route_reject": "mock-a:已达并发上限(reserve)",
+        "count": 1
+      }
+    ],
+    "http_error_code": "backend_overloaded",
+    "original_error_detail": "模型 DeepSeek33BV3 的后端实例在 2.0 秒的网关排队等待内仍未腾出容量，请退避后重试。",
+    "raw_error_response_reservoir": {
+      "max_samples": 64,
+      "max_excerpt_chars": 2048,
+      "retained": 1,
+      "samples": {
+        "c7d48876541b98f2851ae7e5b6b00201d7f929a23c906050a72d426dde072d69": {
+          "request_id": "c0064-l3-w26-s1",
+          "http_status": 503,
+          "terminal_kind": "http_error",
+          "error_code": "backend_overloaded",
+          "excerpt": "{\"error\":{\"message\":\"模型 DeepSeek33BV3 的后端实例在 2.0 秒的网关排队等待内仍未腾出容量，请退避后重试。\",\"type\":\"overloaded_error\",\"code\":\"backend_overloaded\"}}\n",
+          "excerpt_truncated": false
+        }
+      },
+      "note": "bounded diagnostic reservoir; ALL failures remain in JTL and counts, not just these excerpts"
+    },
+    "failure_fingerprints": {
+      "c7d48876541b98f2851ae7e5b6b00201d7f929a23c906050a72d426dde072d69": 353
+    },
+    "interpretation": "Real Gateway long-lane queue wait_timeout at 2000 ms after its instance concurrency limit was reached. No queue_full/429 was observed. This is not a Mock max-inflight=200 rejection.",
+    "examples": [
+      {
+        "jtl_line": 54,
+        "gateway_log_line": 72,
+        "request_id": "c0064-l3-w22-s1",
+        "gateway_request_id": "req_1793666435436_54_b7ebdec3",
+        "http_status": "503",
+        "error_code": "backend_overloaded",
+        "error_detail": "模型 DeepSeek33BV3 的后端实例在 2.0 秒的网关排队等待内仍未腾出容量，请退避后重试。",
+        "queue_lane": "long",
+        "queue_reject": "wait_timeout",
+        "queue_wait_ms": 2000,
+        "route_reject": "mock-a:已达并发上限"
+      },
+      {
+        "jtl_line": 55,
+        "gateway_log_line": 85,
+        "request_id": "c0064-l3-w37-s1",
+        "gateway_request_id": "req_1793666435435_50_60dba03b",
+        "http_status": "503",
+        "error_code": "backend_overloaded",
+        "error_detail": "模型 DeepSeek33BV3 的后端实例在 2.0 秒的网关排队等待内仍未腾出容量，请退避后重试。",
+        "queue_lane": "long",
+        "queue_reject": "wait_timeout",
+        "queue_wait_ms": 2000,
+        "route_reject": "mock-a:已达并发上限"
+      },
+      {
+        "jtl_line": 56,
+        "gateway_log_line": 73,
+        "request_id": "c0064-l3-w54-s1",
+        "gateway_request_id": "req_1793666435437_59_bd3b13bf",
+        "http_status": "503",
+        "error_code": "backend_overloaded",
+        "error_detail": "模型 DeepSeek33BV3 的后端实例在 2.0 秒的网关排队等待内仍未腾出容量，请退避后重试。",
+        "queue_lane": "long",
+        "queue_reject": "wait_timeout",
+        "queue_wait_ms": 2000,
+        "route_reject": "mock-a:已达并发上限"
+      }
+    ],
+    "all_failure_identity_log_lineage": [
+      {
+        "request_id": "c0064-l3-w22-s1",
+        "gateway_request_id": "req_1793666435436_54_b7ebdec3",
+        "jtl_line": 54,
+        "gateway_log_line": 72
+      },
+      {
+        "request_id": "c0064-l3-w37-s1",
+        "gateway_request_id": "req_1793666435435_50_60dba03b",
+        "jtl_line": 55,
+        "gateway_log_line": 85
+      },
+      {
+        "request_id": "c0064-l3-w54-s1",
+        "gateway_request_id": "req_1793666435437_59_bd3b13bf",
+        "jtl_line": 56,
+        "gateway_log_line": 73
+      },
+      {
+        "request_id": "c0064-l3-w51-s1",
+        "gateway_request_id": "req_1793666435436_53_13677790",
+        "jtl_line": 57,
+        "gateway_log_line": 69
+      },
+      {
+        "request_id": "c0064-l3-w8-s1",
+        "gateway_request_id": "req_1793666435436_57_c9ddcb6b",
+        "jtl_line": 58,
+        "gateway_log_line": 74
+      },
+      {
+        "request_id": "c0064-l3-w25-s1",
+        "gateway_request_id": "req_1793666435437_65_8299569f",
+        "jtl_line": 59,
+        "gateway_log_line": 83
+      },
+      {
+        "request_id": "c0064-l3-w18-s1",
+        "gateway_request_id": "req_1793666435438_68_df770e6b",
+        "jtl_line": 60,
+        "gateway_log_line": 86
+      },
+      {
+        "request_id": "c0064-l3-w48-s1",
+        "gateway_request_id": "req_1793666435437_64_7288f743",
+        "jtl_line": 61,
+        "gateway_log_line": 80
+      },
+      {
+        "request_id": "c0064-l3-w19-s1",
+        "gateway_request_id": "req_1793666435437_62_1bbcdb2c",
+        "jtl_line": 62,
+        "gateway_log_line": 78
+      },
+      {
+        "request_id": "c0064-l3-w26-s1",
+        "gateway_request_id": "req_1793666435437_66_dd769efe",
+        "jtl_line": 63,
+        "gateway_log_line": 82
+      },
+      {
+        "request_id": "c0064-l3-w1-s1",
+        "gateway_request_id": "req_1793666435436_56_928e6125",
+        "jtl_line": 64,
+        "gateway_log_line": 75
+      },
+      {
+        "request_id": "c0064-l3-w17-s1",
+        "gateway_request_id": "req_1793666435436_58_d9dfb8e4",
+        "jtl_line": 66,
+        "gateway_log_line": 76
+      },
+      {
+        "request_id": "c0064-l3-w61-s1",
+        "gateway_request_id": "req_1793666435437_63_108a9a0c",
+        "jtl_line": 67,
+        "gateway_log_line": 81
+      },
+      {
+        "request_id": "c0064-l3-w21-s1",
+        "gateway_request_id": "req_1793666435436_52_7f129a97",
+        "jtl_line": 68,
+        "gateway_log_line": 70
+      },
+      {
+        "request_id": "c0064-l3-w57-s1",
+        "gateway_request_id": "req_1793666435437_60_8c936ab2",
+        "jtl_line": 69,
+        "gateway_log_line": 79
+      },
+      {
+        "request_id": "c0064-l3-w40-s1",
+        "gateway_request_id": "req_1793666435436_55_b54fa093",
+        "jtl_line": 70,
+        "gateway_log_line": 71
+      },
+      {
+        "request_id": "c0064-l3-w47-s1",
+        "gateway_request_id": "req_1793666435433_45_243b5a6d",
+        "jtl_line": 71,
+        "gateway_log_line": 84
+      },
+      {
+        "request_id": "c0064-l3-w36-s1",
+        "gateway_request_id": "req_1793666435435_49_80785277",
+        "jtl_line": 72,
+        "gateway_log_line": 68
+      },
+      {
+        "request_id": "c0064-l3-w1-s2",
+        "gateway_request_id": "req_1793666437453_132_d01a96f5",
+        "jtl_line": 127,
+        "gateway_log_line": 142
+      },
+      {
+        "request_id": "c0064-l3-w40-s2",
+        "gateway_request_id": "req_1793666437452_128_6592e5d0",
+        "jtl_line": 128,
+        "gateway_log_line": 144
+      },
+      {
+        "request_id": "c0064-l3-w17-s2",
+        "gateway_request_id": "req_1793666437453_130_fb841326",
+        "jtl_line": 129,
+        "gateway_log_line": 145
+      },
+      {
+        "request_id": "c0064-l3-w25-s2",
+        "gateway_request_id": "req_1793666437453_131_77a6b209",
+        "jtl_line": 130,
+        "gateway_log_line": 143
+      },
+      {
+        "request_id": "c0064-l3-w21-s2",
+        "gateway_request_id": "req_1793666437453_134_a85e9792",
+        "jtl_line": 131,
+        "gateway_log_line": 146
+      },
+      {
+        "request_id": "c0064-l3-w47-s2",
+        "gateway_request_id": "req_1793666437454_137_e80d940e",
+        "jtl_line": 132,
+        "gateway_log_line": 148
+      },
+      {
+        "request_id": "c0064-l3-w54-s2",
+        "gateway_request_id": "req_1793666437453_133_790ddd06",
+        "jtl_line": 133,
+        "gateway_log_line": 150
+      },
+      {
+        "request_id": "c0064-l3-w57-s2",
+        "gateway_request_id": "req_1793666437453_135_7555d2aa",
+        "jtl_line": 134,
+        "gateway_log_line": 149
+      },
+      {
+        "request_id": "c0064-l3-w61-s2",
+        "gateway_request_id": "req_1793666437454_136_b94ca19e",
+        "jtl_line": 135,
+        "gateway_log_line": 151
+      },
+      {
+        "request_id": "c0064-l3-w36-s2",
+        "gateway_request_id": "req_1793666437454_139_ad24f7d6",
+        "jtl_line": 136,
+        "gateway_log_line": 147
+      },
+      {
+        "request_id": "c0064-l3-w26-s2",
+        "gateway_request_id": "req_1793666437454_138_d7647522",
+        "jtl_line": 137,
+        "gateway_log_line": 152
+      },
+      {
+        "request_id": "c0064-l3-w51-s3",
+        "gateway_request_id": "req_1793666437529_141_74a12f95",
+        "jtl_line": 142,
+        "gateway_log_line": 157
+      },
+      {
+        "request_id": "c0064-l3-w53-s2",
+        "gateway_request_id": "req_1793666437563_143_af91440a",
+        "jtl_line": 145,
+        "gateway_log_line": 160
+      },
+      {
+        "request_id": "c0064-l3-w39-s3",
+        "gateway_request_id": "req_1793666438091_160_d295d1b2",
+        "jtl_line": 159,
+        "gateway_log_line": 174
+      },
+      {
+        "request_id": "c0064-l3-w49-s3",
+        "gateway_request_id": "req_1793666438266_163_84eb700f",
+        "jtl_line": 164,
+        "gateway_log_line": 178
+      },
+      {
+        "request_id": "c0064-l3-w36-s3",
+        "gateway_request_id": "req_1793666439459_203_b628a266",
+        "jtl_line": 200,
+        "gateway_log_line": 217
+      },
+      {
+        "request_id": "c0064-l3-w21-s3",
+        "gateway_request_id": "req_1793666439459_201_7fa7b5d6",
+        "jtl_line": 201,
+        "gateway_log_line": 220
+      },
+      {
+        "request_id": "c0064-l3-w26-s3",
+        "gateway_request_id": "req_1793666439459_200_489f8ec2",
+        "jtl_line": 202,
+        "gateway_log_line": 218
+      },
+      {
+        "request_id": "c0064-l3-w40-s3",
+        "gateway_request_id": "req_1793666439459_204_17508f02",
+        "jtl_line": 203,
+        "gateway_log_line": 219
+      },
+      {
+        "request_id": "c0064-l3-w1-s3",
+        "gateway_request_id": "req_1793666439459_199_e56eec0f",
+        "jtl_line": 204,
+        "gateway_log_line": 216
+      },
+      {
+        "request_id": "c0064-l3-w47-s3",
+        "gateway_request_id": "req_1793666439459_202_972c2f0e",
+        "jtl_line": 205,
+        "gateway_log_line": 221
+      },
+      {
+        "request_id": "c0064-l3-w2-s5",
+        "gateway_request_id": "req_1793666439518_208_65b69743",
+        "jtl_line": 208,
+        "gateway_log_line": 224
+      },
+      {
+        "request_id": "c0064-l3-w51-s4",
+        "gateway_request_id": "req_1793666439532_209_bf045ce6",
+        "jtl_line": 210,
+        "gateway_log_line": 226
+      },
+      {
+        "request_id": "c0064-l3-w35-s5",
+        "gateway_request_id": "req_1793666439669_215_b59e4fe9",
+        "jtl_line": 216,
+        "gateway_log_line": 232
+      },
+      {
+        "request_id": "c0064-l3-w20-s5",
+        "gateway_request_id": "req_1793666441468_273_bc2ea07c",
+        "jtl_line": 279,
+        "gateway_log_line": 295
+      },
+      {
+        "request_id": "c0064-l3-w2-s6",
+        "gateway_request_id": "req_1793666441519_275_7cf78fa0",
+        "jtl_line": 282,
+        "gateway_log_line": 298
+      },
+      {
+        "request_id": "c0064-l3-w47-s5",
+        "gateway_request_id": "req_1793666441523_276_42f1ae37",
+        "jtl_line": 283,
+        "gateway_log_line": 299
+      },
+      {
+        "request_id": "c0064-l3-w51-s5",
+        "gateway_request_id": "req_1793666441534_277_4cdb0333",
+        "jtl_line": 284,
+        "gateway_log_line": 300
+      },
+      {
+        "request_id": "c0064-l3-w62-s6",
+        "gateway_request_id": "req_1793666441541_278_53d5343d",
+        "jtl_line": 286,
+        "gateway_log_line": 302
+      },
+      {
+        "request_id": "c0064-l3-w21-s5",
+        "gateway_request_id": "req_1793666441546_279_e758eb14",
+        "jtl_line": 287,
+        "gateway_log_line": 303
+      },
+      {
+        "request_id": "c0064-l3-w10-s5",
+        "gateway_request_id": "req_1793666441554_280_d359fc61",
+        "jtl_line": 288,
+        "gateway_log_line": 304
+      },
+      {
+        "request_id": "c0064-l3-w58-s5",
+        "gateway_request_id": "req_1793666441567_281_7f3cd8fb",
+        "jtl_line": 289,
+        "gateway_log_line": 305
+      },
+      {
+        "request_id": "c0064-l3-w17-s4",
+        "gateway_request_id": "req_1793666441702_285_85d5a796",
+        "jtl_line": 298,
+        "gateway_log_line": 314
+      },
+      {
+        "request_id": "c0064-l3-w56-s5",
+        "gateway_request_id": "req_1793666441709_287_1531f450",
+        "jtl_line": 299,
+        "gateway_log_line": 316
+      },
+      {
+        "request_id": "c0064-l3-w13-s7",
+        "gateway_request_id": "req_1793666442471_313_bc5a0888",
+        "jtl_line": 318,
+        "gateway_log_line": 334
+      },
+      {
+        "request_id": "c0064-l3-w54-s5",
+        "gateway_request_id": "req_1793666442472_314_c3eaa590",
+        "jtl_line": 319,
+        "gateway_log_line": 335
+      },
+      {
+        "request_id": "c0064-l3-w7-s6",
+        "gateway_request_id": "req_1793666442475_315_7106d79e",
+        "jtl_line": 320,
+        "gateway_log_line": 336
+      },
+      {
+        "request_id": "c0064-l3-w16-s6",
+        "gateway_request_id": "req_1793666442476_316_74b68c92",
+        "jtl_line": 321,
+        "gateway_log_line": 337
+      },
+      {
+        "request_id": "c0064-l3-w41-s5",
+        "gateway_request_id": "req_1793666442487_317_86c5278e",
+        "jtl_line": 322,
+        "gateway_log_line": 338
+      },
+      {
+        "request_id": "c0064-l3-w22-s4",
+        "gateway_request_id": "req_1793666442695_322_9b718d70",
+        "jtl_line": 329,
+        "gateway_log_line": 345
+      },
+      {
+        "request_id": "c0064-l3-w38-s5",
+        "gateway_request_id": "req_1793666442953_335_6d0c838e",
+        "jtl_line": 339,
+        "gateway_log_line": 355
+      },
+      {
+        "request_id": "c0064-l3-w6-s6",
+        "gateway_request_id": "req_1793666443628_360_75fd27b9",
+        "jtl_line": 365,
+        "gateway_log_line": 381
+      },
+      {
+        "request_id": "c0064-l3-w58-s7",
+        "gateway_request_id": "req_1793666443636_361_b118a89d",
+        "jtl_line": 366,
+        "gateway_log_line": 382
+      },
+      {
+        "request_id": "c0064-l3-w52-s7",
+        "gateway_request_id": "req_1793666443655_362_428d5cf5",
+        "jtl_line": 367,
+        "gateway_log_line": 383
+      },
+      {
+        "request_id": "c0064-l3-w37-s5",
+        "gateway_request_id": "req_1793666443712_367_9aeb1f24",
+        "jtl_line": 372,
+        "gateway_log_line": 388
+      },
+      {
+        "request_id": "c0064-l3-w18-s5",
+        "gateway_request_id": "req_1793666443742_369_d2b2a854",
+        "jtl_line": 374,
+        "gateway_log_line": 390
+      },
+      {
+        "request_id": "c0064-l3-w56-s7",
+        "gateway_request_id": "req_1793666443760_370_95dce830",
+        "jtl_line": 376,
+        "gateway_log_line": 392
+      },
+      {
+        "request_id": "c0064-l3-w54-s7",
+        "gateway_request_id": "req_1793666444555_394_f21bc4c6",
+        "jtl_line": 401,
+        "gateway_log_line": 417
+      },
+      {
+        "request_id": "c0064-l3-w30-s7",
+        "gateway_request_id": "req_1793666444579_395_73717552",
+        "jtl_line": 402,
+        "gateway_log_line": 418
+      },
+      {
+        "request_id": "c0064-l3-w22-s5",
+        "gateway_request_id": "req_1793666444698_396_bca117ee",
+        "jtl_line": 404,
+        "gateway_log_line": 420
+      },
+      {
+        "request_id": "c0064-l3-w33-s7",
+        "gateway_request_id": "req_1793666444913_405_e5401b76",
+        "jtl_line": 416,
+        "gateway_log_line": 432
+      },
+      {
+        "request_id": "c0064-l3-w38-s6",
+        "gateway_request_id": "req_1793666444955_406_1f9386dc",
+        "jtl_line": 417,
+        "gateway_log_line": 433
+      },
+      {
+        "request_id": "c0064-l3-w24-s9",
+        "gateway_request_id": "req_1793666444999_408_f6b5b864",
+        "jtl_line": 418,
+        "gateway_log_line": 434
+      },
+      {
+        "request_id": "c0064-l3-w45-s9",
+        "gateway_request_id": "req_1793666445063_410_b1c4864d",
+        "jtl_line": 420,
+        "gateway_log_line": 436
+      },
+      {
+        "request_id": "c0064-l3-w39-s7",
+        "gateway_request_id": "req_1793666445075_411_d3f07f70",
+        "jtl_line": 421,
+        "gateway_log_line": 437
+      },
+      {
+        "request_id": "c0064-l3-w25-s7",
+        "gateway_request_id": "req_1793666445199_416_eb863c60",
+        "jtl_line": 428,
+        "gateway_log_line": 444
+      },
+      {
+        "request_id": "c0064-l3-w12-s9",
+        "gateway_request_id": "req_1793666445746_442_88b69819",
+        "jtl_line": 452,
+        "gateway_log_line": 469
+      },
+      {
+        "request_id": "c0064-l3-w43-s9",
+        "gateway_request_id": "req_1793666445811_445_58969c95",
+        "jtl_line": 455,
+        "gateway_log_line": 472
+      },
+      {
+        "request_id": "c0064-l3-w64-s10",
+        "gateway_request_id": "req_1793666445817_446_49a66e07",
+        "jtl_line": 456,
+        "gateway_log_line": 473
+      },
+      {
+        "request_id": "c0064-l3-w56-s9",
+        "gateway_request_id": "req_1793666445834_447_abe73000",
+        "jtl_line": 457,
+        "gateway_log_line": 474
+      },
+      {
+        "request_id": "c0064-l3-w46-s7",
+        "gateway_request_id": "req_1793666447175_493_97e9f8e9",
+        "jtl_line": 503,
+        "gateway_log_line": 520
+      },
+      {
+        "request_id": "c0064-l3-w7-s9",
+        "gateway_request_id": "req_1793666447175_494_609654d4",
+        "jtl_line": 504,
+        "gateway_log_line": 521
+      },
+      {
+        "request_id": "c0064-l3-w25-s8",
+        "gateway_request_id": "req_1793666447201_495_c37f126b",
+        "jtl_line": 505,
+        "gateway_log_line": 522
+      },
+      {
+        "request_id": "c0064-l3-w26-s7",
+        "gateway_request_id": "req_1793666447509_508_fc067a02",
+        "jtl_line": 516,
+        "gateway_log_line": 534
+      },
+      {
+        "request_id": "c0064-l3-w36-s7",
+        "gateway_request_id": "req_1793666447509_509_4659cdc7",
+        "jtl_line": 517,
+        "gateway_log_line": 533
+      },
+      {
+        "request_id": "c0064-l3-w61-s7",
+        "gateway_request_id": "req_1793666447581_513_929d320d",
+        "jtl_line": 522,
+        "gateway_log_line": 539
+      },
+      {
+        "request_id": "c0064-l3-w35-s9",
+        "gateway_request_id": "req_1793666447581_515_c4b2c2a5",
+        "jtl_line": 523,
+        "gateway_log_line": 540
+      },
+      {
+        "request_id": "c0064-l3-w59-s9",
+        "gateway_request_id": "req_1793666447607_516_1e59aec2",
+        "jtl_line": 524,
+        "gateway_log_line": 541
+      },
+      {
+        "request_id": "c0064-l3-w64-s11",
+        "gateway_request_id": "req_1793666447819_523_8428ae29",
+        "jtl_line": 533,
+        "gateway_log_line": 550
+      },
+      {
+        "request_id": "c0064-l3-w43-s11",
+        "gateway_request_id": "req_1793666447866_526_ba1d0540",
+        "jtl_line": 535,
+        "gateway_log_line": 552
+      },
+      {
+        "request_id": "c0064-l3-w15-s10",
+        "gateway_request_id": "req_1793666447957_529_04477db0",
+        "jtl_line": 540,
+        "gateway_log_line": 557
+      },
+      {
+        "request_id": "c0064-l3-w29-s11",
+        "gateway_request_id": "req_1793666448148_538_9ee53da6",
+        "jtl_line": 549,
+        "gateway_log_line": 566
+      },
+      {
+        "request_id": "c0064-l3-w11-s7",
+        "gateway_request_id": "req_1793666448171_540_926cad20",
+        "jtl_line": 550,
+        "gateway_log_line": 567
+      },
+      {
+        "request_id": "c0064-l3-w6-s9",
+        "gateway_request_id": "req_1793666448173_541_3e66b883",
+        "jtl_line": 551,
+        "gateway_log_line": 568
+      },
+      {
+        "request_id": "c0064-l3-w58-s11",
+        "gateway_request_id": "req_1793666448212_543_d48048f3",
+        "jtl_line": 553,
+        "gateway_log_line": 570
+      },
+      {
+        "request_id": "c0064-l3-w63-s8",
+        "gateway_request_id": "req_1793666449582_588_8dd6be6a",
+        "jtl_line": 600,
+        "gateway_log_line": 617
+      },
+      {
+        "request_id": "c0064-l3-w64-s13",
+        "gateway_request_id": "req_1793666449877_603_d6abeb9e",
+        "jtl_line": 614,
+        "gateway_log_line": 631
+      },
+      {
+        "request_id": "c0064-l3-w15-s11",
+        "gateway_request_id": "req_1793666449961_607_e6ba9377",
+        "jtl_line": 617,
+        "gateway_log_line": 634
+      },
+      {
+        "request_id": "c0064-l3-w4-s11",
+        "gateway_request_id": "req_1793666449986_608_36a2e2d7",
+        "jtl_line": 619,
+        "gateway_log_line": 636
+      },
+      {
+        "request_id": "c0064-l3-w33-s9",
+        "gateway_request_id": "req_1793666450096_614_d37de62c",
+        "jtl_line": 624,
+        "gateway_log_line": 641
+      },
+      {
+        "request_id": "c0064-l3-w24-s13",
+        "gateway_request_id": "req_1793666450116_615_ce992fd1",
+        "jtl_line": 625,
+        "gateway_log_line": 642
+      },
+      {
+        "request_id": "c0064-l3-w58-s13",
+        "gateway_request_id": "req_1793666450283_626_74932d25",
+        "jtl_line": 637,
+        "gateway_log_line": 654
+      },
+      {
+        "request_id": "c0064-l3-w41-s11",
+        "gateway_request_id": "req_1793666450311_627_16ea2eff",
+        "jtl_line": 638,
+        "gateway_log_line": 655
+      },
+      {
+        "request_id": "c0064-l3-w53-s9",
+        "gateway_request_id": "req_1793666450342_628_93875a93",
+        "jtl_line": 640,
+        "gateway_log_line": 656
+      },
+      {
+        "request_id": "c0064-l3-w3-s11",
+        "gateway_request_id": "req_1793666450661_640_253d4465",
+        "jtl_line": 651,
+        "gateway_log_line": 668
+      },
+      {
+        "request_id": "c0064-l3-w12-s13",
+        "gateway_request_id": "req_1793666450676_641_543bd4b0",
+        "jtl_line": 652,
+        "gateway_log_line": 669
+      },
+      {
+        "request_id": "c0064-l3-w57-s11",
+        "gateway_request_id": "req_1793666451221_655_a3bf2390",
+        "jtl_line": 667,
+        "gateway_log_line": 684
+      },
+      {
+        "request_id": "c0064-l3-w51-s11",
+        "gateway_request_id": "req_1793666451700_674_b13d5b7f",
+        "jtl_line": 681,
+        "gateway_log_line": 698
+      },
+      {
+        "request_id": "c0064-l3-w20-s11",
+        "gateway_request_id": "req_1793666451733_676_7d53cdd0",
+        "jtl_line": 682,
+        "gateway_log_line": 700
+      },
+      {
+        "request_id": "c0064-l3-w28-s11",
+        "gateway_request_id": "req_1793666451733_677_62670adc",
+        "jtl_line": 683,
+        "gateway_log_line": 699
+      },
+      {
+        "request_id": "c0064-l3-w49-s13",
+        "gateway_request_id": "req_1793666451818_680_44fa36cd",
+        "jtl_line": 687,
+        "gateway_log_line": 704
+      },
+      {
+        "request_id": "c0064-l3-w55-s9",
+        "gateway_request_id": "req_1793666452031_689_d1cfaa10",
+        "jtl_line": 697,
+        "gateway_log_line": 714
+      },
+      {
+        "request_id": "c0064-l3-w23-s13",
+        "gateway_request_id": "req_1793666452043_690_c566390c",
+        "jtl_line": 698,
+        "gateway_log_line": 715
+      },
+      {
+        "request_id": "c0064-l3-w24-s15",
+        "gateway_request_id": "req_1793666452180_697_7b7eda55",
+        "jtl_line": 701,
+        "gateway_log_line": 718
+      },
+      {
+        "request_id": "c0064-l3-w1-s11",
+        "gateway_request_id": "req_1793666452212_699_4504fc98",
+        "jtl_line": 702,
+        "gateway_log_line": 720
+      },
+      {
+        "request_id": "c0064-l3-w50-s9",
+        "gateway_request_id": "req_1793666452213_700_0861918e",
+        "jtl_line": 703,
+        "gateway_log_line": 719
+      },
+      {
+        "request_id": "c0064-l3-w35-s13",
+        "gateway_request_id": "req_1793666452478_714_2d393770",
+        "jtl_line": 719,
+        "gateway_log_line": 736
+      },
+      {
+        "request_id": "c0064-l3-w34-s13",
+        "gateway_request_id": "req_1793666453052_729_8f7c70f3",
+        "jtl_line": 734,
+        "gateway_log_line": 751
+      },
+      {
+        "request_id": "c0064-l3-w27-s13",
+        "gateway_request_id": "req_1793666453409_744_db628e4d",
+        "jtl_line": 749,
+        "gateway_log_line": 766
+      },
+      {
+        "request_id": "c0064-l3-w29-s14",
+        "gateway_request_id": "req_1793666453409_745_34d81000",
+        "jtl_line": 750,
+        "gateway_log_line": 767
+      },
+      {
+        "request_id": "c0064-l3-w47-s11",
+        "gateway_request_id": "req_1793666453897_759_00bcbc39",
+        "jtl_line": 764,
+        "gateway_log_line": 781
+      },
+      {
+        "request_id": "c0064-l3-w14-s13",
+        "gateway_request_id": "req_1793666453907_761_a667664a",
+        "jtl_line": 765,
+        "gateway_log_line": 782
+      },
+      {
+        "request_id": "c0064-l3-w31-s13",
+        "gateway_request_id": "req_1793666453942_762_ea2d34cf",
+        "jtl_line": 766,
+        "gateway_log_line": 783
+      },
+      {
+        "request_id": "c0064-l3-w52-s15",
+        "gateway_request_id": "req_1793666453965_763_62fc7aec",
+        "jtl_line": 768,
+        "gateway_log_line": 785
+      },
+      {
+        "request_id": "c0064-l3-w54-s14",
+        "gateway_request_id": "req_1793666454243_773_90afd25b",
+        "jtl_line": 775,
+        "gateway_log_line": 792
+      },
+      {
+        "request_id": "c0064-l3-w46-s13",
+        "gateway_request_id": "req_1793666454316_777_4f58625a",
+        "jtl_line": 778,
+        "gateway_log_line": 795
+      },
+      {
+        "request_id": "c0064-l3-w1-s13",
+        "gateway_request_id": "req_1793666454316_778_7d92d0a3",
+        "jtl_line": 779,
+        "gateway_log_line": 796
+      },
+      {
+        "request_id": "c0064-l3-w21-s13",
+        "gateway_request_id": "req_1793666454323_779_42603a87",
+        "jtl_line": 780,
+        "gateway_log_line": 797
+      },
+      {
+        "request_id": "c0064-l3-w62-s11",
+        "gateway_request_id": "req_1793666454336_780_3f19eb7c",
+        "jtl_line": 781,
+        "gateway_log_line": 798
+      },
+      {
+        "request_id": "c0064-l3-w8-s11",
+        "gateway_request_id": "req_1793666454342_781_ce6b627a",
+        "jtl_line": 782,
+        "gateway_log_line": 799
+      },
+      {
+        "request_id": "c0064-l3-w63-s11",
+        "gateway_request_id": "req_1793666454343_782_55ca3ad3",
+        "jtl_line": 783,
+        "gateway_log_line": 800
+      },
+      {
+        "request_id": "c0064-l3-w19-s11",
+        "gateway_request_id": "req_1793666454343_783_b9f1e161",
+        "jtl_line": 784,
+        "gateway_log_line": 801
+      },
+      {
+        "request_id": "c0064-l3-w59-s14",
+        "gateway_request_id": "req_1793666455534_823_de3327be",
+        "jtl_line": 824,
+        "gateway_log_line": 841
+      },
+      {
+        "request_id": "c0064-l3-w53-s13",
+        "gateway_request_id": "req_1793666455670_826_c87e2fd7",
+        "jtl_line": 827,
+        "gateway_log_line": 844
+      },
+      {
+        "request_id": "c0064-l3-w40-s12",
+        "gateway_request_id": "req_1793666455972_836_7fc72eca",
+        "jtl_line": 840,
+        "gateway_log_line": 857
+      },
+      {
+        "request_id": "c0064-l3-w36-s12",
+        "gateway_request_id": "req_1793666455981_837_704da489",
+        "jtl_line": 842,
+        "gateway_log_line": 859
+      },
+      {
+        "request_id": "c0064-l3-w13-s15",
+        "gateway_request_id": "req_1793666456012_839_f8ebef09",
+        "jtl_line": 844,
+        "gateway_log_line": 861
+      },
+      {
+        "request_id": "c0064-l3-w20-s13",
+        "gateway_request_id": "req_1793666456066_840_3a31a8e5",
+        "jtl_line": 846,
+        "gateway_log_line": 863
+      },
+      {
+        "request_id": "c0064-l3-w43-s17",
+        "gateway_request_id": "req_1793666456266_844_8dff1403",
+        "jtl_line": 853,
+        "gateway_log_line": 870
+      },
+      {
+        "request_id": "c0064-l3-w46-s14",
+        "gateway_request_id": "req_1793666456317_845_c3cfd8ea",
+        "jtl_line": 855,
+        "gateway_log_line": 872
+      },
+      {
+        "request_id": "c0064-l3-w48-s13",
+        "gateway_request_id": "req_1793666456375_853_dddc3e12",
+        "jtl_line": 860,
+        "gateway_log_line": 877
+      },
+      {
+        "request_id": "c0064-l3-w1-s15",
+        "gateway_request_id": "req_1793666456379_854_72c77002",
+        "jtl_line": 861,
+        "gateway_log_line": 878
+      },
+      {
+        "request_id": "c0064-l3-w39-s13",
+        "gateway_request_id": "req_1793666456397_856_9328c4f1",
+        "jtl_line": 862,
+        "gateway_log_line": 879
+      },
+      {
+        "request_id": "c0064-l3-w62-s13",
+        "gateway_request_id": "req_1793666456419_858_3e9d6712",
+        "jtl_line": 865,
+        "gateway_log_line": 882
+      },
+      {
+        "request_id": "c0064-l3-w8-s13",
+        "gateway_request_id": "req_1793666456443_859_eae25744",
+        "jtl_line": 866,
+        "gateway_log_line": 883
+      },
+      {
+        "request_id": "c0064-l3-w10-s15",
+        "gateway_request_id": "req_1793666456468_860_2d22fbfb",
+        "jtl_line": 869,
+        "gateway_log_line": 886
+      },
+      {
+        "request_id": "c0064-l3-w23-s15",
+        "gateway_request_id": "req_1793666456707_869_a4a908fc",
+        "jtl_line": 881,
+        "gateway_log_line": 898
+      },
+      {
+        "request_id": "c0064-l3-w50-s12",
+        "gateway_request_id": "req_1793666456889_874_413b857c",
+        "jtl_line": 885,
+        "gateway_log_line": 902
+      },
+      {
+        "request_id": "c0064-l3-w48-s15",
+        "gateway_request_id": "req_1793666458453_934_50a2f69f",
+        "jtl_line": 936,
+        "gateway_log_line": 953
+      },
+      {
+        "request_id": "c0064-l3-w10-s16",
+        "gateway_request_id": "req_1793666458470_936_b4c88a4c",
+        "jtl_line": 937,
+        "gateway_log_line": 954
+      },
+      {
+        "request_id": "c0064-l3-w56-s17",
+        "gateway_request_id": "req_1793666458473_937_f2cd4819",
+        "jtl_line": 938,
+        "gateway_log_line": 955
+      },
+      {
+        "request_id": "c0064-l3-w44-s12",
+        "gateway_request_id": "req_1793666458481_938_8480f2fa",
+        "jtl_line": 939,
+        "gateway_log_line": 956
+      },
+      {
+        "request_id": "c0064-l3-w14-s17",
+        "gateway_request_id": "req_1793666458500_939_80c4cbfe",
+        "jtl_line": 940,
+        "gateway_log_line": 957
+      },
+      {
+        "request_id": "c0064-l3-w62-s15",
+        "gateway_request_id": "req_1793666458500_940_8d38788c",
+        "jtl_line": 941,
+        "gateway_log_line": 958
+      },
+      {
+        "request_id": "c0064-l3-w6-s17",
+        "gateway_request_id": "req_1793666458516_942_1dd5212a",
+        "jtl_line": 943,
+        "gateway_log_line": 960
+      },
+      {
+        "request_id": "c0064-l3-w8-s15",
+        "gateway_request_id": "req_1793666458516_941_955c1f85",
+        "jtl_line": 944,
+        "gateway_log_line": 961
+      },
+      {
+        "request_id": "c0064-l3-w27-s15",
+        "gateway_request_id": "req_1793666458526_943_0c562860",
+        "jtl_line": 945,
+        "gateway_log_line": 962
+      },
+      {
+        "request_id": "c0064-l3-w63-s13",
+        "gateway_request_id": "req_1793666459113_959_fe6e3fb2",
+        "jtl_line": 967,
+        "gateway_log_line": 984
+      },
+      {
+        "request_id": "c0064-l3-w45-s15",
+        "gateway_request_id": "req_1793666459141_960_62f632fa",
+        "jtl_line": 968,
+        "gateway_log_line": 985
+      },
+      {
+        "request_id": "c0064-l3-w32-s16",
+        "gateway_request_id": "req_1793666459193_962_da5127e8",
+        "jtl_line": 972,
+        "gateway_log_line": 989
+      },
+      {
+        "request_id": "c0064-l3-w26-s14",
+        "gateway_request_id": "req_1793666460006_985_aa318afe",
+        "jtl_line": 995,
+        "gateway_log_line": 1012
+      },
+      {
+        "request_id": "c0064-l3-w61-s17",
+        "gateway_request_id": "req_1793666460188_991_3350a0e3",
+        "jtl_line": 1000,
+        "gateway_log_line": 1017
+      },
+      {
+        "request_id": "c0064-l3-w4-s15",
+        "gateway_request_id": "req_1793666460215_992_55e09983",
+        "jtl_line": 1001,
+        "gateway_log_line": 1018
+      },
+      {
+        "request_id": "c0064-l3-w6-s18",
+        "gateway_request_id": "req_1793666460518_1010_bc253e15",
+        "jtl_line": 1015,
+        "gateway_log_line": 1032
+      },
+      {
+        "request_id": "c0064-l3-w27-s16",
+        "gateway_request_id": "req_1793666460528_1012_9f73ec1e",
+        "jtl_line": 1016,
+        "gateway_log_line": 1033
+      },
+      {
+        "request_id": "c0064-l3-w56-s19",
+        "gateway_request_id": "req_1793666460564_1013_b65122b3",
+        "jtl_line": 1017,
+        "gateway_log_line": 1034
+      },
+      {
+        "request_id": "c0064-l3-w8-s17",
+        "gateway_request_id": "req_1793666460582_1015_4cce525a",
+        "jtl_line": 1018,
+        "gateway_log_line": 1035
+      },
+      {
+        "request_id": "c0064-l3-w14-s19",
+        "gateway_request_id": "req_1793666460582_1016_6924d5bf",
+        "jtl_line": 1019,
+        "gateway_log_line": 1036
+      },
+      {
+        "request_id": "c0064-l3-w62-s17",
+        "gateway_request_id": "req_1793666460582_1014_07f49006",
+        "jtl_line": 1020,
+        "gateway_log_line": 1037
+      },
+      {
+        "request_id": "c0064-l3-w3-s18",
+        "gateway_request_id": "req_1793666460688_1021_3b5ad414",
+        "jtl_line": 1025,
+        "gateway_log_line": 1042
+      },
+      {
+        "request_id": "c0064-l3-w32-s17",
+        "gateway_request_id": "req_1793666461196_1039_d9a1cd21",
+        "jtl_line": 1044,
+        "gateway_log_line": 1061
+      },
+      {
+        "request_id": "c0064-l3-w39-s15",
+        "gateway_request_id": "req_1793666461539_1052_c817d9dc",
+        "jtl_line": 1059,
+        "gateway_log_line": 1076
+      },
+      {
+        "request_id": "c0064-l3-w4-s17",
+        "gateway_request_id": "req_1793666462267_1072_fc670346",
+        "jtl_line": 1081,
+        "gateway_log_line": 1098
+      },
+      {
+        "request_id": "c0064-l3-w57-s15",
+        "gateway_request_id": "req_1793666462281_1073_8cf6e0c6",
+        "jtl_line": 1082,
+        "gateway_log_line": 1099
+      },
+      {
+        "request_id": "c0064-l3-w33-s19",
+        "gateway_request_id": "req_1793666462361_1079_03f607c3",
+        "jtl_line": 1088,
+        "gateway_log_line": 1105
+      },
+      {
+        "request_id": "c0064-l3-w60-s17",
+        "gateway_request_id": "req_1793666462407_1081_928e6530",
+        "jtl_line": 1092,
+        "gateway_log_line": 1109
+      },
+      {
+        "request_id": "c0064-l3-w2-s21",
+        "gateway_request_id": "req_1793666462677_1091_7149e2b1",
+        "jtl_line": 1104,
+        "gateway_log_line": 1121
+      },
+      {
+        "request_id": "c0064-l3-w3-s19",
+        "gateway_request_id": "req_1793666462691_1092_95b32104",
+        "jtl_line": 1105,
+        "gateway_log_line": 1122
+      },
+      {
+        "request_id": "c0064-l3-w25-s15",
+        "gateway_request_id": "req_1793666462692_1093_8a4a05db",
+        "jtl_line": 1106,
+        "gateway_log_line": 1123
+      },
+      {
+        "request_id": "c0064-l3-w51-s19",
+        "gateway_request_id": "req_1793666462780_1098_1844afd6",
+        "jtl_line": 1113,
+        "gateway_log_line": 1130
+      },
+      {
+        "request_id": "c0064-l3-w64-s21",
+        "gateway_request_id": "req_1793666462819_1100_2e760dac",
+        "jtl_line": 1114,
+        "gateway_log_line": 1131
+      },
+      {
+        "request_id": "c0064-l3-w15-s21",
+        "gateway_request_id": "req_1793666463862_1140_9a100c89",
+        "jtl_line": 1151,
+        "gateway_log_line": 1169
+      },
+      {
+        "request_id": "c0064-l3-w45-s19",
+        "gateway_request_id": "req_1793666463862_1141_0512fabd",
+        "jtl_line": 1152,
+        "gateway_log_line": 1168
+      },
+      {
+        "request_id": "c0064-l3-w41-s21",
+        "gateway_request_id": "req_1793666464401_1158_73ffeb01",
+        "jtl_line": 1170,
+        "gateway_log_line": 1187
+      },
+      {
+        "request_id": "c0064-l3-w33-s21",
+        "gateway_request_id": "req_1793666464437_1160_47fa4154",
+        "jtl_line": 1172,
+        "gateway_log_line": 1189
+      },
+      {
+        "request_id": "c0064-l3-w19-s15",
+        "gateway_request_id": "req_1793666464446_1161_41df218a",
+        "jtl_line": 1173,
+        "gateway_log_line": 1190
+      },
+      {
+        "request_id": "c0064-l3-w60-s19",
+        "gateway_request_id": "req_1793666464462_1162_8be33bf6",
+        "jtl_line": 1174,
+        "gateway_log_line": 1191
+      },
+      {
+        "request_id": "c0064-l3-w1-s19",
+        "gateway_request_id": "req_1793666464596_1167_63d4dc89",
+        "jtl_line": 1180,
+        "gateway_log_line": 1197
+      },
+      {
+        "request_id": "c0064-l3-w3-s20",
+        "gateway_request_id": "req_1793666464693_1172_46a63aa3",
+        "jtl_line": 1184,
+        "gateway_log_line": 1201
+      },
+      {
+        "request_id": "c0064-l3-w61-s21",
+        "gateway_request_id": "req_1793666464719_1175_bc18ecac",
+        "jtl_line": 1185,
+        "gateway_log_line": 1202
+      },
+      {
+        "request_id": "c0064-l3-w27-s19",
+        "gateway_request_id": "req_1793666465331_1199_c3cac085",
+        "jtl_line": 1211,
+        "gateway_log_line": 1228
+      },
+      {
+        "request_id": "c0064-l3-w21-s18",
+        "gateway_request_id": "req_1793666465571_1208_41878a60",
+        "jtl_line": 1217,
+        "gateway_log_line": 1234
+      },
+      {
+        "request_id": "c0064-l3-w6-s21",
+        "gateway_request_id": "req_1793666465582_1209_7df105ae",
+        "jtl_line": 1218,
+        "gateway_log_line": 1235
+      },
+      {
+        "request_id": "c0064-l3-w42-s23",
+        "gateway_request_id": "req_1793666465613_1210_87fcd5a2",
+        "jtl_line": 1219,
+        "gateway_log_line": 1236
+      },
+      {
+        "request_id": "c0064-l3-w17-s18",
+        "gateway_request_id": "req_1793666466243_1234_bff84e2d",
+        "jtl_line": 1242,
+        "gateway_log_line": 1259
+      },
+      {
+        "request_id": "c0064-l3-w34-s23",
+        "gateway_request_id": "req_1793666466285_1236_40326085",
+        "jtl_line": 1244,
+        "gateway_log_line": 1261
+      },
+      {
+        "request_id": "c0064-l3-w61-s23",
+        "gateway_request_id": "req_1793666466773_1258_c0e65927",
+        "jtl_line": 1266,
+        "gateway_log_line": 1283
+      },
+      {
+        "request_id": "c0064-l3-w63-s17",
+        "gateway_request_id": "req_1793666466777_1259_dc102bec",
+        "jtl_line": 1267,
+        "gateway_log_line": 1284
+      },
+      {
+        "request_id": "c0064-l3-w47-s17",
+        "gateway_request_id": "req_1793666466784_1260_10b327aa",
+        "jtl_line": 1268,
+        "gateway_log_line": 1285
+      },
+      {
+        "request_id": "c0064-l3-w5-s18",
+        "gateway_request_id": "req_1793666466791_1261_a28152c1",
+        "jtl_line": 1269,
+        "gateway_log_line": 1286
+      },
+      {
+        "request_id": "c0064-l3-w29-s23",
+        "gateway_request_id": "req_1793666466803_1262_ff501291",
+        "jtl_line": 1270,
+        "gateway_log_line": 1287
+      },
+      {
+        "request_id": "c0064-l3-w13-s23",
+        "gateway_request_id": "req_1793666466804_1263_838c5f27",
+        "jtl_line": 1271,
+        "gateway_log_line": 1288
+      },
+      {
+        "request_id": "c0064-l3-w57-s19",
+        "gateway_request_id": "req_1793666466816_1264_1ca2e24a",
+        "jtl_line": 1273,
+        "gateway_log_line": 1290
+      },
+      {
+        "request_id": "c0064-l3-w31-s18",
+        "gateway_request_id": "req_1793666466833_1265_927a84ac",
+        "jtl_line": 1274,
+        "gateway_log_line": 1291
+      },
+      {
+        "request_id": "c0064-l3-w56-s22",
+        "gateway_request_id": "req_1793666467341_1279_e39a3596",
+        "jtl_line": 1290,
+        "gateway_log_line": 1307
+      },
+      {
+        "request_id": "c0064-l3-w25-s19",
+        "gateway_request_id": "req_1793666467405_1281_0e0116a5",
+        "jtl_line": 1291,
+        "gateway_log_line": 1308
+      },
+      {
+        "request_id": "c0064-l3-w59-s19",
+        "gateway_request_id": "req_1793666467759_1297_c8597f64",
+        "jtl_line": 1306,
+        "gateway_log_line": 1323
+      },
+      {
+        "request_id": "c0064-l3-w28-s19",
+        "gateway_request_id": "req_1793666467782_1299_2903f2a7",
+        "jtl_line": 1307,
+        "gateway_log_line": 1325
+      },
+      {
+        "request_id": "c0064-l3-w55-s17",
+        "gateway_request_id": "req_1793666467782_1300_65936936",
+        "jtl_line": 1308,
+        "gateway_log_line": 1324
+      },
+      {
+        "request_id": "c0064-l3-w52-s23",
+        "gateway_request_id": "req_1793666467810_1301_2a637e2b",
+        "jtl_line": 1310,
+        "gateway_log_line": 1327
+      },
+      {
+        "request_id": "c0064-l3-w15-s25",
+        "gateway_request_id": "req_1793666468432_1321_4604a37f",
+        "jtl_line": 1328,
+        "gateway_log_line": 1345
+      },
+      {
+        "request_id": "c0064-l3-w63-s18",
+        "gateway_request_id": "req_1793666468780_1334_f04b76de",
+        "jtl_line": 1340,
+        "gateway_log_line": 1357
+      },
+      {
+        "request_id": "c0064-l3-w47-s18",
+        "gateway_request_id": "req_1793666468785_1335_6aeb0fb3",
+        "jtl_line": 1341,
+        "gateway_log_line": 1358
+      },
+      {
+        "request_id": "c0064-l3-w31-s19",
+        "gateway_request_id": "req_1793666468835_1341_33d22807",
+        "jtl_line": 1345,
+        "gateway_log_line": 1362
+      },
+      {
+        "request_id": "c0064-l3-w29-s25",
+        "gateway_request_id": "req_1793666468852_1342_bf7ec022",
+        "jtl_line": 1347,
+        "gateway_log_line": 1364
+      },
+      {
+        "request_id": "c0064-l3-w57-s21",
+        "gateway_request_id": "req_1793666468885_1344_f0ffcdfa",
+        "jtl_line": 1350,
+        "gateway_log_line": 1367
+      },
+      {
+        "request_id": "c0064-l3-w41-s24",
+        "gateway_request_id": "req_1793666468911_1346_8522e08b",
+        "jtl_line": 1352,
+        "gateway_log_line": 1369
+      },
+      {
+        "request_id": "c0064-l3-w48-s23",
+        "gateway_request_id": "req_1793666469039_1352_e3bec9ba",
+        "jtl_line": 1358,
+        "gateway_log_line": 1375
+      },
+      {
+        "request_id": "c0064-l3-w60-s23",
+        "gateway_request_id": "req_1793666469061_1353_6096c65f",
+        "jtl_line": 1359,
+        "gateway_log_line": 1377
+      },
+      {
+        "request_id": "c0064-l3-w39-s21",
+        "gateway_request_id": "req_1793666469061_1354_4d66faea",
+        "jtl_line": 1360,
+        "gateway_log_line": 1376
+      },
+      {
+        "request_id": "c0064-l3-w3-s23",
+        "gateway_request_id": "req_1793666469612_1370_5e30f72b",
+        "jtl_line": 1377,
+        "gateway_log_line": 1394
+      },
+      {
+        "request_id": "c0064-l3-w38-s19",
+        "gateway_request_id": "req_1793666469633_1371_b2edcce8",
+        "jtl_line": 1378,
+        "gateway_log_line": 1395
+      },
+      {
+        "request_id": "c0064-l3-w46-s19",
+        "gateway_request_id": "req_1793666469930_1382_4377f57c",
+        "jtl_line": 1392,
+        "gateway_log_line": 1409
+      },
+      {
+        "request_id": "c0064-l3-w30-s20",
+        "gateway_request_id": "req_1793666469975_1383_05b17552",
+        "jtl_line": 1394,
+        "gateway_log_line": 1411
+      },
+      {
+        "request_id": "c0064-l3-w29-s26",
+        "gateway_request_id": "req_1793666470855_1414_d900edc9",
+        "jtl_line": 1422,
+        "gateway_log_line": 1439
+      },
+      {
+        "request_id": "c0064-l3-w17-s21",
+        "gateway_request_id": "req_1793666470873_1416_92f2056c",
+        "jtl_line": 1425,
+        "gateway_log_line": 1442
+      },
+      {
+        "request_id": "c0064-l3-w41-s25",
+        "gateway_request_id": "req_1793666470913_1419_e5685b36",
+        "jtl_line": 1427,
+        "gateway_log_line": 1444
+      },
+      {
+        "request_id": "c0064-l3-w54-s21",
+        "gateway_request_id": "req_1793666470936_1422_f7dfdb47",
+        "jtl_line": 1429,
+        "gateway_log_line": 1446
+      },
+      {
+        "request_id": "c0064-l3-w51-s25",
+        "gateway_request_id": "req_1793666470981_1424_d766217e",
+        "jtl_line": 1432,
+        "gateway_log_line": 1449
+      },
+      {
+        "request_id": "c0064-l3-w60-s25",
+        "gateway_request_id": "req_1793666471109_1429_91fba043",
+        "jtl_line": 1439,
+        "gateway_log_line": 1456
+      },
+      {
+        "request_id": "c0064-l3-w32-s21",
+        "gateway_request_id": "req_1793666471649_1446_4b0ae5fb",
+        "jtl_line": 1454,
+        "gateway_log_line": 1471
+      },
+      {
+        "request_id": "c0064-l3-w3-s25",
+        "gateway_request_id": "req_1793666471667_1447_61d53c3a",
+        "jtl_line": 1455,
+        "gateway_log_line": 1472
+      },
+      {
+        "request_id": "c0064-l3-w10-s23",
+        "gateway_request_id": "req_1793666471828_1456_ee235d0f",
+        "jtl_line": 1463,
+        "gateway_log_line": 1480
+      },
+      {
+        "request_id": "c0064-l3-w45-s25",
+        "gateway_request_id": "req_1793666471877_1458_3e7e35fb",
+        "jtl_line": 1466,
+        "gateway_log_line": 1483
+      },
+      {
+        "request_id": "c0064-l3-w33-s24",
+        "gateway_request_id": "req_1793666472025_1463_58cc1481",
+        "jtl_line": 1474,
+        "gateway_log_line": 1491
+      },
+      {
+        "request_id": "c0064-l3-w43-s26",
+        "gateway_request_id": "req_1793666472075_1465_687c0dfc",
+        "jtl_line": 1475,
+        "gateway_log_line": 1492
+      },
+      {
+        "request_id": "c0064-l3-w8-s23",
+        "gateway_request_id": "req_1793666472077_1466_d6eb0f8d",
+        "jtl_line": 1476,
+        "gateway_log_line": 1493
+      },
+      {
+        "request_id": "c0064-l3-w28-s21",
+        "gateway_request_id": "req_1793666472111_1467_89e8e95d",
+        "jtl_line": 1478,
+        "gateway_log_line": 1495
+      },
+      {
+        "request_id": "c0064-l3-w22-s25",
+        "gateway_request_id": "req_1793666472905_1493_0200b58f",
+        "jtl_line": 1501,
+        "gateway_log_line": 1518
+      },
+      {
+        "request_id": "c0064-l3-w41-s26",
+        "gateway_request_id": "req_1793666472916_1494_632a1355",
+        "jtl_line": 1502,
+        "gateway_log_line": 1519
+      },
+      {
+        "request_id": "c0064-l3-w51-s26",
+        "gateway_request_id": "req_1793666472983_1499_2771aa61",
+        "jtl_line": 1505,
+        "gateway_log_line": 1522
+      },
+      {
+        "request_id": "c0064-l3-w21-s23",
+        "gateway_request_id": "req_1793666472984_1500_d9ce813b",
+        "jtl_line": 1506,
+        "gateway_log_line": 1523
+      },
+      {
+        "request_id": "c0064-l3-w54-s23",
+        "gateway_request_id": "req_1793666473004_1501_f8542937",
+        "jtl_line": 1507,
+        "gateway_log_line": 1524
+      },
+      {
+        "request_id": "c0064-l3-w52-s27",
+        "gateway_request_id": "req_1793666473039_1503_b8b0e6d6",
+        "jtl_line": 1509,
+        "gateway_log_line": 1526
+      },
+      {
+        "request_id": "c0064-l3-w23-s27",
+        "gateway_request_id": "req_1793666473052_1504_c8d59f89",
+        "jtl_line": 1511,
+        "gateway_log_line": 1528
+      },
+      {
+        "request_id": "c0064-l3-w49-s24",
+        "gateway_request_id": "req_1793666473116_1507_e5ea9cc3",
+        "jtl_line": 1514,
+        "gateway_log_line": 1532
+      },
+      {
+        "request_id": "c0064-l3-w45-s27",
+        "gateway_request_id": "req_1793666473951_1538_d58e0abf",
+        "jtl_line": 1547,
+        "gateway_log_line": 1564
+      },
+      {
+        "request_id": "c0064-l3-w37-s24",
+        "gateway_request_id": "req_1793666473958_1539_15db2d1a",
+        "jtl_line": 1548,
+        "gateway_log_line": 1565
+      },
+      {
+        "request_id": "c0064-l3-w33-s25",
+        "gateway_request_id": "req_1793666474027_1541_bfe0467e",
+        "jtl_line": 1552,
+        "gateway_log_line": 1569
+      },
+      {
+        "request_id": "c0064-l3-w7-s25",
+        "gateway_request_id": "req_1793666474179_1552_8cc9b683",
+        "jtl_line": 1561,
+        "gateway_log_line": 1578
+      },
+      {
+        "request_id": "c0064-l3-w62-s23",
+        "gateway_request_id": "req_1793666474397_1556_1bb2a84d",
+        "jtl_line": 1569,
+        "gateway_log_line": 1586
+      },
+      {
+        "request_id": "c0064-l3-w53-s24",
+        "gateway_request_id": "req_1793666474400_1557_540a5858",
+        "jtl_line": 1570,
+        "gateway_log_line": 1587
+      },
+      {
+        "request_id": "c0064-l3-w19-s23",
+        "gateway_request_id": "req_1793666475211_1586_c0a49689",
+        "jtl_line": 1600,
+        "gateway_log_line": 1617
+      },
+      {
+        "request_id": "c0064-l3-w4-s27",
+        "gateway_request_id": "req_1793666475394_1598_0f3f541e",
+        "jtl_line": 1611,
+        "gateway_log_line": 1628
+      },
+      {
+        "request_id": "c0064-l3-w16-s21",
+        "gateway_request_id": "req_1793666475435_1600_1438e18d",
+        "jtl_line": 1613,
+        "gateway_log_line": 1630
+      },
+      {
+        "request_id": "c0064-l3-w15-s31",
+        "gateway_request_id": "req_1793666476019_1618_fd7e7ca4",
+        "jtl_line": 1629,
+        "gateway_log_line": 1646
+      },
+      {
+        "request_id": "c0064-l3-w11-s24",
+        "gateway_request_id": "req_1793666476045_1620_412898be",
+        "jtl_line": 1630,
+        "gateway_log_line": 1647
+      },
+      {
+        "request_id": "c0064-l3-w33-s27",
+        "gateway_request_id": "req_1793666476063_1621_646f558c",
+        "jtl_line": 1632,
+        "gateway_log_line": 1649
+      },
+      {
+        "request_id": "c0064-l3-w32-s23",
+        "gateway_request_id": "req_1793666476080_1622_e29f2599",
+        "jtl_line": 1633,
+        "gateway_log_line": 1650
+      },
+      {
+        "request_id": "c0064-l3-w40-s26",
+        "gateway_request_id": "req_1793666476715_1652_84e62262",
+        "jtl_line": 1667,
+        "gateway_log_line": 1684
+      },
+      {
+        "request_id": "c0064-l3-w64-s28",
+        "gateway_request_id": "req_1793666476724_1653_85b2ed32",
+        "jtl_line": 1668,
+        "gateway_log_line": 1685
+      },
+      {
+        "request_id": "c0064-l3-w14-s29",
+        "gateway_request_id": "req_1793666476765_1655_b215680c",
+        "jtl_line": 1669,
+        "gateway_log_line": 1686
+      },
+      {
+        "request_id": "c0064-l3-w51-s28",
+        "gateway_request_id": "req_1793666477243_1670_8168091a",
+        "jtl_line": 1680,
+        "gateway_log_line": 1697
+      },
+      {
+        "request_id": "c0064-l3-w19-s25",
+        "gateway_request_id": "req_1793666477263_1671_ad6df061",
+        "jtl_line": 1681,
+        "gateway_log_line": 1698
+      },
+      {
+        "request_id": "c0064-l3-w58-s29",
+        "gateway_request_id": "req_1793666477279_1672_0620ba66",
+        "jtl_line": 1682,
+        "gateway_log_line": 1700
+      },
+      {
+        "request_id": "c0064-l3-w5-s25",
+        "gateway_request_id": "req_1793666477279_1673_0441aed6",
+        "jtl_line": 1683,
+        "gateway_log_line": 1699
+      },
+      {
+        "request_id": "c0064-l3-w15-s33",
+        "gateway_request_id": "req_1793666478051_1698_1bdccd60",
+        "jtl_line": 1713,
+        "gateway_log_line": 1730
+      },
+      {
+        "request_id": "c0064-l3-w33-s29",
+        "gateway_request_id": "req_1793666478112_1702_3f774fee",
+        "jtl_line": 1714,
+        "gateway_log_line": 1731
+      },
+      {
+        "request_id": "c0064-l3-w49-s27",
+        "gateway_request_id": "req_1793666478213_1709_27e1926b",
+        "jtl_line": 1721,
+        "gateway_log_line": 1738
+      },
+      {
+        "request_id": "c0064-l3-w6-s31",
+        "gateway_request_id": "req_1793666478477_1724_7f18b8cf",
+        "jtl_line": 1732,
+        "gateway_log_line": 1750
+      },
+      {
+        "request_id": "c0064-l3-w27-s25",
+        "gateway_request_id": "req_1793666478565_1728_7172c6dd",
+        "jtl_line": 1735,
+        "gateway_log_line": 1753
+      },
+      {
+        "request_id": "c0064-l3-w17-s27",
+        "gateway_request_id": "req_1793666478629_1731_1b821ffa",
+        "jtl_line": 1738,
+        "gateway_log_line": 1756
+      },
+      {
+        "request_id": "c0064-l3-w3-s31",
+        "gateway_request_id": "req_1793666478917_1740_84d41c75",
+        "jtl_line": 1747,
+        "gateway_log_line": 1765
+      },
+      {
+        "request_id": "c0064-l3-w63-s24",
+        "gateway_request_id": "req_1793666478948_1741_1b0642b3",
+        "jtl_line": 1748,
+        "gateway_log_line": 1766
+      },
+      {
+        "request_id": "c0064-l3-w24-s29",
+        "gateway_request_id": "req_1793666478991_1742_28c1b12b",
+        "jtl_line": 1750,
+        "gateway_log_line": 1768
+      },
+      {
+        "request_id": "c0064-l3-w44-s25",
+        "gateway_request_id": "req_1793666479589_1773_5ee7b156",
+        "jtl_line": 1775,
+        "gateway_log_line": 1793
+      },
+      {
+        "request_id": "c0064-l3-w62-s27",
+        "gateway_request_id": "req_1793666479616_1776_4ca7f0d5",
+        "jtl_line": 1777,
+        "gateway_log_line": 1796
+      },
+      {
+        "request_id": "c0064-l3-w10-s29",
+        "gateway_request_id": "req_1793666479615_1775_1b3834be",
+        "jtl_line": 1778,
+        "gateway_log_line": 1795
+      },
+      {
+        "request_id": "c0064-l3-w2-s33",
+        "gateway_request_id": "req_1793666479638_1777_78ade959",
+        "jtl_line": 1780,
+        "gateway_log_line": 1798
+      },
+      {
+        "request_id": "c0064-l3-w55-s27",
+        "gateway_request_id": "req_1793666480886_1813_2235ab8c",
+        "jtl_line": 1822,
+        "gateway_log_line": 1840
+      },
+      {
+        "request_id": "c0064-l3-w3-s33",
+        "gateway_request_id": "req_1793666480952_1816_d70e7f69",
+        "jtl_line": 1825,
+        "gateway_log_line": 1843
+      },
+      {
+        "request_id": "c0064-l3-w29-s32",
+        "gateway_request_id": "req_1793666481018_1819_2105274f",
+        "jtl_line": 1827,
+        "gateway_log_line": 1845
+      },
+      {
+        "request_id": "c0064-l3-w50-s27",
+        "gateway_request_id": "req_1793666481376_1834_6501f0e8",
+        "jtl_line": 1840,
+        "gateway_log_line": 1858
+      },
+      {
+        "request_id": "c0064-l3-w7-s31",
+        "gateway_request_id": "req_1793666481417_1837_20bddb8f",
+        "jtl_line": 1841,
+        "gateway_log_line": 1859
+      },
+      {
+        "request_id": "c0064-l3-w36-s27",
+        "gateway_request_id": "req_1793666481445_1838_57e8a280",
+        "jtl_line": 1842,
+        "gateway_log_line": 1860
+      },
+      {
+        "request_id": "c0064-l3-w44-s27",
+        "gateway_request_id": "req_1793666481628_1846_c800c4e3",
+        "jtl_line": 1849,
+        "gateway_log_line": 1867
+      },
+      {
+        "request_id": "c0064-l3-w10-s31",
+        "gateway_request_id": "req_1793666481663_1848_97832e3c",
+        "jtl_line": 1851,
+        "gateway_log_line": 1869
+      },
+      {
+        "request_id": "c0064-l3-w62-s29",
+        "gateway_request_id": "req_1793666481663_1849_5f628604",
+        "jtl_line": 1852,
+        "gateway_log_line": 1870
+      },
+      {
+        "request_id": "c0064-l3-w58-s33",
+        "gateway_request_id": "req_1793666481775_1857_8c417cfa",
+        "jtl_line": 1861,
+        "gateway_log_line": 1879
+      },
+      {
+        "request_id": "c0064-l3-w20-s33",
+        "gateway_request_id": "req_1793666481841_1860_e0b890c4",
+        "jtl_line": 1864,
+        "gateway_log_line": 1882
+      },
+      {
+        "request_id": "c0064-l3-w7-s33",
+        "gateway_request_id": "req_1793666483453_1910_e27ebb41",
+        "jtl_line": 1919,
+        "gateway_log_line": 1937
+      },
+      {
+        "request_id": "c0064-l3-w46-s29",
+        "gateway_request_id": "req_1793666483545_1915_ae2664ff",
+        "jtl_line": 1923,
+        "gateway_log_line": 1941
+      },
+      {
+        "request_id": "c0064-l3-w24-s32",
+        "gateway_request_id": "req_1793666483704_1922_138393db",
+        "jtl_line": 1928,
+        "gateway_log_line": 1946
+      },
+      {
+        "request_id": "c0064-l3-w45-s33",
+        "gateway_request_id": "req_1793666483709_1923_69753897",
+        "jtl_line": 1929,
+        "gateway_log_line": 1947
+      },
+      {
+        "request_id": "c0064-l3-w37-s30",
+        "gateway_request_id": "req_1793666483715_1924_e6424976",
+        "jtl_line": 1930,
+        "gateway_log_line": 1948
+      },
+      {
+        "request_id": "c0064-l3-w62-s31",
+        "gateway_request_id": "req_1793666483733_1926_ddfb0b14",
+        "jtl_line": 1931,
+        "gateway_log_line": 1950
+      },
+      {
+        "request_id": "c0064-l3-w10-s33",
+        "gateway_request_id": "req_1793666483733_1925_ab3a4fda",
+        "jtl_line": 1932,
+        "gateway_log_line": 1949
+      },
+      {
+        "request_id": "c0064-l3-w12-s29",
+        "gateway_request_id": "req_1793666483931_1936_f34ab0cb",
+        "jtl_line": 1942,
+        "gateway_log_line": 1960
+      },
+      {
+        "request_id": "c0064-l3-w11-s29",
+        "gateway_request_id": "req_1793666483942_1937_5438de65",
+        "jtl_line": 1943,
+        "gateway_log_line": 1961
+      },
+      {
+        "request_id": "c0064-l3-w24-s33",
+        "gateway_request_id": "req_1793666485707_1995_44a1d70d",
+        "jtl_line": 2003,
+        "gateway_log_line": 2021
+      },
+      {
+        "request_id": "c0064-l3-w45-s34",
+        "gateway_request_id": "req_1793666485711_1996_17b7beb3",
+        "jtl_line": 2004,
+        "gateway_log_line": 2022
+      },
+      {
+        "request_id": "c0064-l3-w37-s31",
+        "gateway_request_id": "req_1793666485717_1997_5e326399",
+        "jtl_line": 2005,
+        "gateway_log_line": 2023
+      },
+      {
+        "request_id": "c0064-l3-w33-s33",
+        "gateway_request_id": "req_1793666485745_2000_20a19dbe",
+        "jtl_line": 2007,
+        "gateway_log_line": 2025
+      },
+      {
+        "request_id": "c0064-l3-w10-s35",
+        "gateway_request_id": "req_1793666485771_2001_e5e76c82",
+        "jtl_line": 2008,
+        "gateway_log_line": 2026
+      },
+      {
+        "request_id": "c0064-l3-w43-s35",
+        "gateway_request_id": "req_1793666485839_2006_1d62d493",
+        "jtl_line": 2013,
+        "gateway_log_line": 2031
+      },
+      {
+        "request_id": "c0064-l3-w3-s35",
+        "gateway_request_id": "req_1793666485845_2007_ad6f6751",
+        "jtl_line": 2014,
+        "gateway_log_line": 2032
+      },
+      {
+        "request_id": "c0064-l3-w36-s29",
+        "gateway_request_id": "req_1793666486125_2018_4cd8e5ef",
+        "jtl_line": 2028,
+        "gateway_log_line": 2046
+      },
+      {
+        "request_id": "c0064-l3-w42-s35",
+        "gateway_request_id": "req_1793666486439_2035_5520b905",
+        "jtl_line": 2040,
+        "gateway_log_line": 2058
+      },
+      {
+        "request_id": "c0064-l3-w17-s32",
+        "gateway_request_id": "req_1793666486587_2037_73d44959",
+        "jtl_line": 2043,
+        "gateway_log_line": 2061
+      },
+      {
+        "request_id": "c0064-l3-w59-s31",
+        "gateway_request_id": "req_1793666486820_2042_d7ae6777",
+        "jtl_line": 2048,
+        "gateway_log_line": 2066
+      },
+      {
+        "request_id": "c0064-l3-w41-s34",
+        "gateway_request_id": "req_1793666486942_2046_60ce7800",
+        "jtl_line": 2053,
+        "gateway_log_line": 2071
+      },
+      {
+        "request_id": "c0064-l3-w5-s31",
+        "gateway_request_id": "req_1793666487239_2059_0889c63a",
+        "jtl_line": 2066,
+        "gateway_log_line": 2084
+      },
+      {
+        "request_id": "c0064-l3-w64-s32",
+        "gateway_request_id": "req_1793666487240_2060_e45db242",
+        "jtl_line": 2067,
+        "gateway_log_line": 2085
+      },
+      {
+        "request_id": "c0064-l3-w3-s37",
+        "gateway_request_id": "req_1793666487916_2086_e22c6013",
+        "jtl_line": 2092,
+        "gateway_log_line": 2111
+      },
+      {
+        "request_id": "c0064-l3-w61-s35",
+        "gateway_request_id": "req_1793666487917_2087_cabdb10b",
+        "jtl_line": 2093,
+        "gateway_log_line": 2110
+      },
+      {
+        "request_id": "c0064-l3-w19-s31",
+        "gateway_request_id": "req_1793666488196_2098_6be96a22",
+        "jtl_line": 2106,
+        "gateway_log_line": 2124
+      },
+      {
+        "request_id": "c0064-l3-w13-s36",
+        "gateway_request_id": "req_1793666488197_2099_b1c74c1b",
+        "jtl_line": 2107,
+        "gateway_log_line": 2125
+      },
+      {
+        "request_id": "c0064-l3-w7-s35",
+        "gateway_request_id": "req_1793666488292_2103_501bc6d1",
+        "jtl_line": 2113,
+        "gateway_log_line": 2131
+      },
+      {
+        "request_id": "c0064-l3-w46-s32",
+        "gateway_request_id": "req_1793666488299_2104_41d36e8a",
+        "jtl_line": 2114,
+        "gateway_log_line": 2132
+      },
+      {
+        "request_id": "c0064-l3-w8-s31",
+        "gateway_request_id": "req_1793666488334_2105_c86d9aca",
+        "jtl_line": 2117,
+        "gateway_log_line": 2135
+      },
+      {
+        "request_id": "c0064-l3-w40-s35",
+        "gateway_request_id": "req_1793666489102_2131_8e5347ed",
+        "jtl_line": 2142,
+        "gateway_log_line": 2160
+      },
+      {
+        "request_id": "c0064-l3-w56-s35",
+        "gateway_request_id": "req_1793666489317_2140_bc9216bd",
+        "jtl_line": 2149,
+        "gateway_log_line": 2167
+      },
+      {
+        "request_id": "c0064-l3-w28-s35",
+        "gateway_request_id": "req_1793666489399_2145_f5cd1da3",
+        "jtl_line": 2156,
+        "gateway_log_line": 2174
+      },
+      {
+        "request_id": "c0064-l3-w3-s39",
+        "gateway_request_id": "req_1793666490014_2166_9425c60c",
+        "jtl_line": 2175,
+        "gateway_log_line": 2193
+      },
+      {
+        "request_id": "c0064-l3-w58-s37",
+        "gateway_request_id": "req_1793666490014_2167_0fc2073e",
+        "jtl_line": 2176,
+        "gateway_log_line": 2194
+      },
+      {
+        "request_id": "c0064-l3-w31-s33",
+        "gateway_request_id": "req_1793666490038_2168_a3885879",
+        "jtl_line": 2177,
+        "gateway_log_line": 2195
+      },
+      {
+        "request_id": "c0064-l3-w43-s39",
+        "gateway_request_id": "req_1793666490153_2171_63130034",
+        "jtl_line": 2182,
+        "gateway_log_line": 2200
+      },
+      {
+        "request_id": "c0064-l3-w13-s37",
+        "gateway_request_id": "req_1793666490200_2174_1070903f",
+        "jtl_line": 2184,
+        "gateway_log_line": 2202
+      },
+      {
+        "request_id": "c0064-l3-w54-s35",
+        "gateway_request_id": "req_1793666490204_2175_ca96354e",
+        "jtl_line": 2185,
+        "gateway_log_line": 2203
+      },
+      {
+        "request_id": "c0064-l3-w19-s33",
+        "gateway_request_id": "req_1793666490243_2178_467c1230",
+        "jtl_line": 2187,
+        "gateway_log_line": 2205
+      },
+      {
+        "request_id": "c0064-l3-w10-s37",
+        "gateway_request_id": "req_1793666490344_2185_28a3e4a0",
+        "jtl_line": 2195,
+        "gateway_log_line": 2213
+      },
+      {
+        "request_id": "c0064-l3-w18-s27",
+        "gateway_request_id": "req_1793666490819_2202_8b89cc84",
+        "jtl_line": 2214,
+        "gateway_log_line": 2232
+      },
+      {
+        "request_id": "c0064-l3-w38-s35",
+        "gateway_request_id": "req_1793666490832_2203_7b1fb1c3",
+        "jtl_line": 2215,
+        "gateway_log_line": 2233
+      },
+      {
+        "request_id": "c0064-l3-w9-s29",
+        "gateway_request_id": "req_1793666490833_2205_3b2d7709",
+        "jtl_line": 2216,
+        "gateway_log_line": 2234
+      },
+      {
+        "request_id": "c0064-l3-w25-s30",
+        "gateway_request_id": "req_1793666490847_2206_2eed634f",
+        "jtl_line": 2217,
+        "gateway_log_line": 2235
+      },
+      {
+        "request_id": "c0064-l3-w24-s37",
+        "gateway_request_id": "req_1793666490877_2207_34c705b8",
+        "jtl_line": 2219,
+        "gateway_log_line": 2237
+      },
+      {
+        "request_id": "c0064-l3-w52-s35",
+        "gateway_request_id": "req_1793666491617_2236_5ff6fd4c",
+        "jtl_line": 2248,
+        "gateway_log_line": 2267
+      },
+      {
+        "request_id": "c0064-l3-w35-s37",
+        "gateway_request_id": "req_1793666491710_2239_86747236",
+        "jtl_line": 2252,
+        "gateway_log_line": 2271
+      },
+      {
+        "request_id": "c0064-l3-w5-s34",
+        "gateway_request_id": "req_1793666492371_2265_f98615dc",
+        "jtl_line": 2274,
+        "gateway_log_line": 2293
+      },
+      {
+        "request_id": "c0064-l3-w55-s37",
+        "gateway_request_id": "req_1793666492377_2266_9213f1da",
+        "jtl_line": 2275,
+        "gateway_log_line": 2294
+      },
+      {
+        "request_id": "c0064-l3-w10-s39",
+        "gateway_request_id": "req_1793666492436_2269_fedb3e1f",
+        "jtl_line": 2278,
+        "gateway_log_line": 2298
+      },
+      {
+        "request_id": "c0064-l3-w39-s35",
+        "gateway_request_id": "req_1793666492436_2270_f86f8a46",
+        "jtl_line": 2279,
+        "gateway_log_line": 2297
+      },
+      {
+        "request_id": "c0064-l3-w6-s39",
+        "gateway_request_id": "req_1793666492925_2290_bf3b0ace",
+        "jtl_line": 2295,
+        "gateway_log_line": 2314
+      },
+      {
+        "request_id": "c0064-l3-w32-s35",
+        "gateway_request_id": "req_1793666492978_2292_6a8b8043",
+        "jtl_line": 2297,
+        "gateway_log_line": 2316
+      },
+      {
+        "request_id": "c0064-l3-w61-s38",
+        "gateway_request_id": "req_1793666492981_2293_e2a6e616",
+        "jtl_line": 2298,
+        "gateway_log_line": 2317
+      },
+      {
+        "request_id": "c0064-l3-w37-s35",
+        "gateway_request_id": "req_1793666493037_2295_c74f8771",
+        "jtl_line": 2300,
+        "gateway_log_line": 2318
+      },
+      {
+        "request_id": "c0064-l3-w8-s33",
+        "gateway_request_id": "req_1793666493393_2307_01d184d0",
+        "jtl_line": 2305,
+        "gateway_log_line": 2324
+      },
+      {
+        "request_id": "c0064-l3-w16-s33",
+        "gateway_request_id": "req_1793666493403_2308_2c3e5b0c",
+        "jtl_line": 2306,
+        "gateway_log_line": 2325
+      },
+      {
+        "request_id": "c0064-l3-w33-s39",
+        "gateway_request_id": "req_1793666493443_2309_22db3dc4",
+        "jtl_line": 2307,
+        "gateway_log_line": 2326
+      },
+      {
+        "request_id": "c0064-l3-w14-s39",
+        "gateway_request_id": "req_1793666493467_2310_4e890001",
+        "jtl_line": 2308,
+        "gateway_log_line": 2327
+      },
+      {
+        "request_id": "c0064-l3-w34-s41",
+        "gateway_request_id": "req_1793666493510_2313_f328fe1c",
+        "jtl_line": 2309,
+        "gateway_log_line": 2328
+      },
+      {
+        "request_id": "c0064-l3-w47-s33",
+        "gateway_request_id": "req_1793666493535_2314_ec28e564",
+        "jtl_line": 2310,
+        "gateway_log_line": 2329
+      },
+      {
+        "request_id": "c0064-l3-w3-s41",
+        "gateway_request_id": "req_1793666494403_2343_1e235612",
+        "jtl_line": 2329,
+        "gateway_log_line": 2348
+      },
+      {
+        "request_id": "c0064-l3-w58-s41",
+        "gateway_request_id": "req_1793666494559_2354_640d0ae1",
+        "jtl_line": 2335,
+        "gateway_log_line": 2354
+      },
+      {
+        "request_id": "c0064-l3-w31-s37",
+        "gateway_request_id": "req_1793666494576_2355_9d16b322",
+        "jtl_line": 2336,
+        "gateway_log_line": 2355
+      }
+    ],
+    "verifier_note": "Accepted the observed native route_reject reserve variant: 352 instance-cap rejections and 1 instance-cap reservation rejection; all 353 are long-lane wait_timeout. Native queue_wait_ms is 2000 for 352 records and 2001 for 1 record. Exact-string equality to the non-reserve variant was too strict in the initial offline verifier and was corrected only in this new audit file."
+  },
+  "mock_crosscheck": {
+    "snapshots": {
+      "before": {
+        "completed": 4.0,
+        "failed": 0.0,
+        "rejected": 0.0,
+        "running": 0.0,
+        "waiting": 0.0
+      },
+      "after": {
+        "completed": 1160.0,
+        "failed": 0.0,
+        "rejected": 0.0,
+        "running": 0.0,
+        "waiting": 0.0
+      }
+    },
+    "successful_miss_forwarded_rows": 1156,
+    "completed_delta": 1156.0
+  },
+  "native_shutdown": {
+    "closed_receipt": {
+      "arm": "l3",
+      "case_id": "c0064-l3",
+      "process_exits": [
+        {
+          "name": "gateway",
+          "pid": 46164,
+          "create_time": 1793666420.2186282,
+          "forced": false,
+          "semantic_drained": "unverified",
+          "unix_ns": 1793666499822064800,
+          "ctrl_break_helper_exit": 0,
+          "exit_code": 0,
+          "surviving_owned_pids": [],
+          "unknown_owned_pids": []
+        },
+        {
+          "name": "mock",
+          "pid": 52092,
+          "create_time": 1793666419.027535,
+          "forced": false,
+          "semantic_drained": "unverified",
+          "unix_ns": 1793666500207463700,
+          "ctrl_break_helper_exit": 0,
+          "exit_code": 0,
+          "surviving_owned_pids": [],
+          "unknown_owned_pids": []
+        }
+      ],
+      "semantic_drained": "unverified",
+      "collection_retained": "jm_c0064_l3_52176e1a1136"
+    },
+    "gateway_semantic_shutdown_records": [
+      {
+        "line": 2373,
+        "record": {
+          "active_work_after_join": 0,
+          "active_work_at_request": 1,
+          "drain_budget_ms": 8000,
+          "elapsed_ms": 4.8545,
+          "fanout_cleanup_after_http": true,
+          "forced_cancel": false,
+          "http_drained": true,
+          "level": "info",
+          "msg": "semantic_shutdown_drained",
+          "pending_semantic_tasks": 647,
+          "queued_tasks_at_request": 647,
+          "ts": "2026-11-03T08:41:40.0380409+08:00",
+          "worker_joined": true
+        }
+      }
+    ],
+    "note": "closed.json keeps generic semantic_drained=unverified; gateway native shutdown log separately states http_drained/worker_joined true, active_work_after_join=0, forced_cancel=false. pending_semantic_tasks is an at-request queued-work observation, not proof of final surviving work."
+  },
+  "limits": [
+    "This audit establishes the full failure denominator and capacity refusal for this diagnostic window; it does not independently recertify every L3 native payload/source lineage or all resource samples.",
+    "Success-subset TTFT/Mock decode P99 must remain diagnostic because 353 HTTP failures are in the denominator.",
+    "A single C64 capacity failure does not establish monotonic failure at every larger concurrency or a precise maximum successful concurrency."
+  ],
+  "artifact_bindings": {
+    "batches\\c0064-l3\\requests.jtl": {
+      "bytes": 1206153,
+      "sha256": "1e15660eed1ae35048b4eb214adeee6704afe6f2a61d42b0e52185b007bb310e"
+    },
+    "batches\\c0064-l3\\result.json": {
+      "bytes": 2279,
+      "sha256": "58dcb4878beaf9bdc2034ddd557fa4f7af10861fc5043e5169e4e3b4aed22696"
+    },
+    "batches\\c0064-l3\\sampler-final.json": {
+      "bytes": 2062,
+      "sha256": "a960a5034589dbd85150e5f6454f40bbd030d2e1688f6fbf9c27766a2b2e6340"
+    },
+    "batches\\c0064-l3\\error-samples.json": {
+      "bytes": 829,
+      "sha256": "72f6f979715cc34d1e227c0a2b1edd82218b37215255fcf2ad8f612b7a6cd410"
+    },
+    "batches\\c0064-l3\\jmeter.log": {
+      "bytes": 28543,
+      "sha256": "85e2a5c14707929ea7ee6678cd2490f6629d5442f345cc740dc37eb7fd9f1d75"
+    },
+    "batches\\c0064-l3\\native\\gateway.stdout.log": {
+      "bytes": 5863715,
+      "sha256": "e7f60647379bd6ab473cd3dbad3ee4990f30d74e1c517224d2e45c08e2c368bc"
+    },
+    "batches\\c0064-l3\\native\\mock.stderr.log": {
+      "bytes": 857350,
+      "sha256": "d591640582e46e20814da4a0f7b5a64a512a59c1557617f3d6c48b8833760957"
+    },
+    "batches\\c0064-l3\\native\\closed.json": {
+      "bytes": 829,
+      "sha256": "790d47b7cd2fae928fb06db9c3fd77e46efe80ea54c1cba9be5f0425c35e1e87"
+    },
+    "batches\\c0064-l3\\native-snapshots\\before\\snapshot.json": {
+      "bytes": 1608,
+      "sha256": "c5ab5a09ab0bcd1f47357bad590bc93d21f59c8939b1111240ee600cc41efcb7"
+    },
+    "batches\\c0064-l3\\native-snapshots\\before\\mock-metrics.txt": {
+      "bytes": 1505,
+      "sha256": "81b43b2c1437de574f7f68e98efe74bca2d70972fd7d2b2890058922337d41dd"
+    },
+    "batches\\c0064-l3\\native-snapshots\\after\\snapshot.json": {
+      "bytes": 1603,
+      "sha256": "70e33d07f8a7a8a47222801685037f2fe4844c6044c63b0767a8b43d9df783ae"
+    },
+    "batches\\c0064-l3\\native-snapshots\\after\\mock-metrics.txt": {
+      "bytes": 1508,
+      "sha256": "5befe4c14e295943c54a2afe11252f0d5f6670ac5c3410eba13fb0e07d959221"
+    }
+  }
+}

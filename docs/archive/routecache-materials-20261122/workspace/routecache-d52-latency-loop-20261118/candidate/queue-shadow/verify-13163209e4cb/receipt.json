@@ -1,0 +1,83 @@
+{
+  "status": "PASS_OFFLINE",
+  "activation": "job-local binary",
+  "live_run": false,
+  "baseline_tree_sha256": "a65aa41d0667fe76e351dc8381761dc2f44846bd9f6b88fbf7635c171eb8f6f3",
+  "joint_receipt_sha256": "b5a8f2452877ebf970d90a9d7f3611de5854314cf78bff7977d423edd0d815f3",
+  "joint_archive_binary_sha256": "37903c395f152c423d6cb34dcbd9af2ab8129849620b60fbcc9915563a925ed9",
+  "joint_rebuild_sha256": "37903c395f152c423d6cb34dcbd9af2ab8129849620b60fbcc9915563a925ed9",
+  "joint_config_overlay_sha256": "25e42eea440703828902c9318f61f9390de210f981c7f5a9f68a8a6dbef3c817",
+  "joint_overlay_sources_sha256": {
+    "internal/cache/semantic_stage1.go": "387207c1eb7deefefb61fd9c500167ed0d25422383b601a9b1625b5f0c6aba32",
+    "internal/cache/semantic.go": "7966f9c0222be61ed7bb24f96bcd8c9c325730f5199edce9f6129ae1bdc5666a",
+    "internal/cache/semantic_search_flight.go": "37ba2c0f001ca7a5a623e89fc7c716de546df26242472f414a30590e55924900",
+    "internal/cache/semantic_vector_immediate_ab_test.go": "b5deb137d400e989a3bbffb8ece733ca4a68ffd2bc89cf3357bc5718f0e0e74b",
+    "internal/cache/semantic_vector_immediate_test.go": "c585e1f8760265cb648c075e29c38fc3cf9e9fa7a88fa2d69053d0c5dad619c5",
+    "internal/api/prefill_cohort_test.go": "ddfc5b7d252f2895bc832f03df0d3c8d2357a594df06bef12d0cde99e309e892",
+    "internal/api/server.go": "6a4b0fe2763ba44aef3eca16920f300450c00a170db93a0cb30e15c9447e0578",
+    "internal/config/config.go": "34e1003bf071bb4e93d7acd9a83f0533722ad6038e91d63be9451eeb66767b9b",
+    "internal/config/first_token_joint.go": "0e99fb5315298ad395dd1a58aea02234a35731bacb45f30e32d182a3b579036f",
+    "internal/registry/registry.go": "d03c1a42bcaa86d87f3cec90c67696c6cdf87e604742df1d25d788092d6b12f1",
+    "internal/registry/workload.go": "2cf4b7219f357ae6865b7083cbb0dad72932ede01a18ad7ed7e98a9737513a6b",
+    "internal/routing/prefill_cohort.go": "ed908e120cf5c2c33cedb011fcb7c2172de005e66ef90adeb2af207c5832ee73",
+    "internal/routing/prefill_cohort_test.go": "d8e1bef4579ab7d743bb4794e82065973686a47c4dfb8ef5919449cc2b03d026",
+    "internal/routing/scheduler.go": "0bd12dfe5ecafcdbd5cf967d487e7928293868b239445e7ab207fa8d665374e6",
+    "internal/cache/semantic_vector_rebind_test.go": "9a2ddd2e312319fb67e995bb5c8a18731fcd6cd0346f9bfa1984f5066f555478"
+  },
+  "candidate_sources_sha256": {
+    "internal/api/queue_shadow.go": "597e4060cb54bf072989b17cbff752de959575efb2142c76b3363a167b998188",
+    "internal/api/queue_shadow_test.go": "782e30e465f3f9f1f8732a8a5b15a33eb616f3ebb4398722d4bf4c6506bb5316",
+    "internal/api/server.go": "34ec8774d1768f16eb6e96dc7ed630428e6b386dee69a84ae915b55ac1823e7c",
+    "internal/cache/queue_shadow.go": "85a61b1eff1c12b5b8e09af9b44ab514ea66deb78a5e966c53ed07141278701e",
+    "internal/cache/queue_shadow_test.go": "4ecf7fa524f784285f475b48bff4a24bd70054c3a30a7b5ba1c01673a869239b",
+    "internal/cache/semantic.go": "3b9d6d0794688994ba2cd5be78b62520137ed5ee83242fdba686b395dd660c89",
+    "internal/routing/queue.go": "dfdf226d08b2a345cdeded437177d34ac5f88d49662c19127f47d886c9f97b72",
+    "internal/routing/queue_shadow_test.go": "9f4435a04e39032fbd59be3523512c8818bc5c7f5313cb4f2175663e6985524a"
+  },
+  "candidate": "gateway-queue-shadow",
+  "candidate_sha256": "164d2177fba4beafc100d727f0809f5b2404fd47dc7045b49375534e3989fc4f",
+  "candidate_rebuild_sha256": "164d2177fba4beafc100d727f0809f5b2404fd47dc7045b49375534e3989fc4f",
+  "candidate_bytes": 33166393,
+  "tool_executables_sha256": {
+    "go.exe": "8328d44e29aafb5779e4424c639fa18cbd0a437cf71faa0b0f1ccc7b2c6fb98c",
+    "gcc.exe": "7e7ed95e0333c76afa593cbb732a4f22c37a9420b091a66b0ebb27077bf3a9b4"
+  },
+  "linux_build": [
+    "build",
+    "-mod=readonly",
+    "-trimpath",
+    "-overlay",
+    "shadow-overlay.json",
+    "-o",
+    "gateway-queue-shadow",
+    "./cmd/gateway"
+  ],
+  "linux_environment": {
+    "GOOS": "linux",
+    "GOARCH": "amd64",
+    "GOAMD64": "v1",
+    "CGO_ENABLED": "0"
+  },
+  "race": [
+    "test",
+    "-race",
+    "-mod=readonly",
+    "-overlay",
+    "shadow-overlay.json",
+    "-ldflags=-extldflags=-Wl,--disable-high-entropy-va,--disable-dynamicbase,--image-base,0x400000",
+    "-run",
+    "^TestQueueShadow",
+    "-v",
+    "-count=3",
+    "./internal/api",
+    "./internal/cache",
+    "./internal/routing"
+  ],
+  "race_transport": "no endpoints",
+  "verification_files_sha256": {
+    "race.log": "aca8561018d4aff62b407a9b98be6705e4b15c2d10fe8edd273ae1f5754e6565",
+    "build-info.log": "2ec86e762771ef5d76e1ef84b964ad6c2c7d5fde6a176ffeca9b3db2bd23ac66",
+    "shadow-overlay.json": "789102ea57c979affd8cec00f09783d4b6cacf28de1ab5ccae1e3f52226258d9",
+    "rebuild-overlay.json": "556033ec520292d67991f25074309295a68ebaf582df750d5c5d2ad98925bb4c"
+  }
+}

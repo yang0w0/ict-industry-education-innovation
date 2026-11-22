@@ -1,0 +1,312 @@
+{
+  "schema": "routecache_controller_independent_review_v1",
+  "at_utc": "2026-11-03T05:12:51.808983+00:00",
+  "accepted": true,
+  "status": "passed preparation review; actual live preflight and per-arm runtime gates remain authoritative",
+  "scope": "M16 source inspection and tiny pure filesystem fixtures; no inventory/full raw/service/pressure execution",
+  "source_sha256_after": {
+    "bench.py": "9b33c57e1ee54b6e494c2e115269f2f2e239da834fd02fa574f639a5a66c5fd5",
+    "strict_runner.py": "ab93226d22190320822ade35db7c047a76b1a5a2e8378f66158e51f9285f6f5c",
+    "native_stack.py": "0b0ef5677ec2e399f1fefcf495834f58733dc1ed215d1bdd8929f0298842d807",
+    "admission.py": "2fbc7704f420bd16a9ce904c01c589254d912d0f0cfacdb8cf64a9d596ff12c1",
+    "artifact_storage.py": "8c569b355c7472a2e97b89eba635f902f18213d483298192d816b379af7aa144",
+    "io_shim/artifact_gzip_io.py": "d48c0682aff0a0b79ecb3758cbc7b0db9183c02c06a90bdae98bab140cb82bfe",
+    "io_shim/sitecustomize.py": "6fb2a1568d712e33de6578f0da4102c6c5187c8d31a631350bbf5d6a94626c63",
+    "independent_verify.py": "f5f518ef1f0d42b29d467528862f9b77b8b046ce79c05f813c4970d5bdf6ac91",
+    "test_artifact_gzip.py": "a0b96ed29b557cd5e3df8459b5abbe4912c6de562faf066c530768965fd35b15",
+    "collector-resource-model-v2.json": "d3402fce3f4d976e31f1ae8f19d0f1f114fa435f7bc17350e7db6fe7d2346048",
+    "budget-reservations-audit.json": "2e02db2cadf64dc99d3f03821d527aa3535b7262f319c3e5bebe8796fa9b86c7"
+  },
+  "source_unchanged_during_review": true,
+  "initial_findings": [
+    {
+      "id": "C1",
+      "priority": "P1",
+      "issue": "verify_candidate does not bind accepted review to current candidate receipt/source/binary/patch",
+      "status": "resolved in frozen controller and independently checked by static inspection/pure fixtures"
+    },
+    {
+      "id": "C2",
+      "priority": "P1",
+      "issue": "native_complete omits completeness/cancellation/error_summary/completed count/error rate",
+      "status": "resolved in frozen controller and independently checked by static inspection/pure fixtures"
+    },
+    {
+      "id": "C3",
+      "priority": "P1",
+      "issue": "controller/runner/shim and resource-model hashes not checked before every arm",
+      "status": "resolved in frozen controller and independently checked by static inspection/pure fixtures"
+    },
+    {
+      "id": "C4",
+      "priority": "P1",
+      "issue": "phase directory lock is not global active-dispatch exclusion",
+      "status": "resolved in frozen controller and independently checked by static inspection/pure fixtures"
+    },
+    {
+      "id": "C5",
+      "priority": "P1",
+      "issue": "fresh memory/disk/protected budget not rechecked after dependencies and before every arm",
+      "status": "resolved in frozen controller and independently checked by static inspection/pure fixtures"
+    },
+    {
+      "id": "C6",
+      "priority": "P1",
+      "issue": "final closed-window resource/finish tail not checked before next arm",
+      "status": "resolved in frozen controller and independently checked by static inspection/pure fixtures"
+    },
+    {
+      "id": "C7",
+      "priority": "P2",
+      "issue": "native count is not exact request ID/SSE integrity before next arm",
+      "status": "resolved in frozen controller and independently checked by static inspection/pure fixtures"
+    }
+  ],
+  "validator_storage_compatibility": {
+    "gzip_magic_original_jsonl": true,
+    "final_jsonl_gz_fallback": true,
+    "current_tests": "13/13 passed0.299s",
+    "current_sha256": "f5f518ef1f0d42b29d467528862f9b77b8b046ce79c05f813c4970d5bdf6ac91",
+    "prior_receipt": {
+      "sha256": "ad352d5bc9191378fac094d6e7f04ac93160f7c0fe9f6523a507cd6c49db9fef",
+      "tests": "12/12 passed0.274s"
+    },
+    "change": "Existing fallback confirmed; one dedicated final-extension fixture added"
+  },
+  "io_shim": {
+    "whitelist": [
+      "profile_export.jsonl",
+      "profile_export_raw.jsonl",
+      "raw_records/raw_records_*.jsonl"
+    ],
+    "scope": "Only aiofiles.threadpool.sync_open under one owned artifact root",
+    "patches_serializer_or_metrics": false,
+    "small_fixture_tests": "2/2 independently passed1.584s",
+    "install_failure": "sitecustomize exits93",
+    "sealing": "two final JSONL atomically renamed individually, artifact-storage mapping written after complete client closes"
+  },
+  "budget": {
+    "inherited_charge_seconds": 22402,
+    "protected_formal_hold_seconds": 14640,
+    "pilot_precharge_seconds": 250,
+    "screen_pair_precharge_seconds": 1820,
+    "charged_before_activation": true,
+    "automatic_failed_refund": false,
+    "old_ledger_write_targets": false
+  },
+  "source_commit_difference": "136f31b to2c4bdebb has no changes in cmd/internal/services/mock-backend/go.mod/go.sum; deleted separate acceptance-manager module is outside Gateway build",
+  "limitations": [
+    "Pure source/fixture review is not performance or execution admission",
+    "Prior ledger receipts consulted; no full historical mutation audit rerun",
+    "Formal600s windows/3 independent pairs/long stability remain unimplemented in this pilot/screen entrypoint"
+  ],
+  "fixture_environment_note": "Initial global Python import lacked ruamel; rerun under existing AIPerf venv with dependencies; no controller source changed",
+  "initial_review_source_sha256": {
+    "bench.py": "58844d8038c50062ada19185ad9ec2943e2821a7058fcaef1f96b8f5aed88e29",
+    "strict_runner.py": "ab93226d22190320822ade35db7c047a76b1a5a2e8378f66158e51f9285f6f5c",
+    "native_stack.py": "0b0ef5677ec2e399f1fefcf495834f58733dc1ed215d1bdd8929f0298842d807",
+    "admission.py": "2fbc7704f420bd16a9ce904c01c589254d912d0f0cfacdb8cf64a9d596ff12c1",
+    "artifact_storage.py": "8c569b355c7472a2e97b89eba635f902f18213d483298192d816b379af7aa144",
+    "io_shim/artifact_gzip_io.py": "d48c0682aff0a0b79ecb3758cbc7b0db9183c02c06a90bdae98bab140cb82bfe",
+    "io_shim/sitecustomize.py": "6fb2a1568d712e33de6578f0da4102c6c5187c8d31a631350bbf5d6a94626c63",
+    "independent_verify.py": "f5f518ef1f0d42b29d467528862f9b77b8b046ce79c05f813c4970d5bdf6ac91",
+    "test_artifact_gzip.py": "a0b96ed29b557cd5e3df8459b5abbe4912c6de562faf066c530768965fd35b15"
+  },
+  "initial_review_fixture_results": [
+    {
+      "name": "incomplete_native_must_be_rejected",
+      "passed": true,
+      "controller_accepted": false,
+      "detail": "RuntimeError: Native window incomplete/errors: successful=4, completed=3, error_rate=25"
+    },
+    {
+      "name": "unbound_review_must_be_rejected",
+      "passed": true,
+      "controller_accepted": false,
+      "detail": "RuntimeError: Independent review is not bound to the current candidate"
+    }
+  ],
+  "source_sha256_before": {
+    "bench.py": "9b33c57e1ee54b6e494c2e115269f2f2e239da834fd02fa574f639a5a66c5fd5",
+    "strict_runner.py": "ab93226d22190320822ade35db7c047a76b1a5a2e8378f66158e51f9285f6f5c",
+    "native_stack.py": "0b0ef5677ec2e399f1fefcf495834f58733dc1ed215d1bdd8929f0298842d807",
+    "admission.py": "2fbc7704f420bd16a9ce904c01c589254d912d0f0cfacdb8cf64a9d596ff12c1",
+    "artifact_storage.py": "8c569b355c7472a2e97b89eba635f902f18213d483298192d816b379af7aa144",
+    "io_shim/artifact_gzip_io.py": "d48c0682aff0a0b79ecb3758cbc7b0db9183c02c06a90bdae98bab140cb82bfe",
+    "io_shim/sitecustomize.py": "6fb2a1568d712e33de6578f0da4102c6c5187c8d31a631350bbf5d6a94626c63",
+    "independent_verify.py": "f5f518ef1f0d42b29d467528862f9b77b8b046ce79c05f813c4970d5bdf6ac91",
+    "test_artifact_gzip.py": "a0b96ed29b557cd5e3df8459b5abbe4912c6de562faf066c530768965fd35b15",
+    "collector-resource-model-v2.json": "d3402fce3f4d976e31f1ae8f19d0f1f114fa435f7bc17350e7db6fe7d2346048",
+    "budget-reservations-audit.json": "2e02db2cadf64dc99d3f03821d527aa3535b7262f319c3e5bebe8796fa9b86c7"
+  },
+  "checks": {
+    "source_unchanged_during_review": true,
+    "matches_root_final_freeze": true,
+    "all_pure_fixtures_pass": true,
+    "gzip_adapter_whitelist_only": true,
+    "no_serializer_metric_patch_observed": true,
+    "new_v4_binary_runtime_binding": true,
+    "sequential_arms_and_independent_between_arm_gate_present": true,
+    "global_exclusive_lock_present": true,
+    "preactivation_charge_and_no_old_ledger_writes": true,
+    "per_arm_loaded_resources_and_final_reserves_fail_closed": true
+  },
+  "entrypoint_fixture_results": [
+    {
+      "name": "native_complete_positive",
+      "passed": true,
+      "detail": "returned normally"
+    },
+    {
+      "name": "native_incomplete",
+      "passed": true,
+      "detail": "RuntimeError: Native window incomplete/errors: successful=4, completed=4, error_rate=0"
+    },
+    {
+      "name": "native_cancelled",
+      "passed": true,
+      "detail": "RuntimeError: Native window incomplete/errors: successful=4, completed=4, error_rate=0"
+    },
+    {
+      "name": "native_missing_completed_count",
+      "passed": true,
+      "detail": "RuntimeError: Native window incomplete/errors: successful=4, completed=None, error_rate=0"
+    },
+    {
+      "name": "native_error_rate",
+      "passed": true,
+      "detail": "RuntimeError: Native window incomplete/errors: successful=4, completed=4, error_rate=25"
+    },
+    {
+      "name": "native_nonempty_error_summary",
+      "passed": true,
+      "detail": "RuntimeError: Native window incomplete/errors: successful=4, completed=4, error_rate=0"
+    },
+    {
+      "name": "native_error_count_nonzero",
+      "passed": true,
+      "detail": "RuntimeError: Native window incomplete/errors: successful=4, completed=4, error_rate=0"
+    },
+    {
+      "name": "real_v4_candidate_and_review_binding",
+      "passed": true,
+      "detail": "returned normally"
+    },
+    {
+      "name": "unbound_accepted_review_rejected",
+      "passed": true,
+      "detail": "RuntimeError: Independent review is not bound to the current candidate"
+    },
+    {
+      "name": "frozen_script_positive",
+      "passed": true,
+      "detail": "returned normally"
+    },
+    {
+      "name": "collection_script_drift_rejected",
+      "passed": true,
+      "detail": "RuntimeError: Frozen collection script changed: script.py"
+    },
+    {
+      "name": "native_writer_drift_rejected",
+      "passed": true,
+      "detail": "RuntimeError: Native AIPerf export source changed: workspace/routecache-controller-final-tpampkrj\\writer.py"
+    },
+    {
+      "name": "global_dispatch_reentry_rejected",
+      "passed": true,
+      "detail": "RuntimeError: Another owned dispatch/preflight is active"
+    },
+    {
+      "name": "global_dispatch_owner_closed",
+      "passed": true,
+      "detail": "returned normally"
+    },
+    {
+      "name": "activated_failure_charge_not_refunded",
+      "passed": true,
+      "detail": "returned normally"
+    },
+    {
+      "name": "loaded_dependencies_admission_positive",
+      "passed": true,
+      "detail": "returned normally"
+    },
+    {
+      "name": "loaded_dependencies_memory_drop_rejected",
+      "passed": true,
+      "detail": "RuntimeError: Loaded-dependencies arm admission denied: ['prestart_memory_gate']"
+    },
+    {
+      "name": "before_arm_disk_floor_rejected",
+      "passed": true,
+      "detail": "RuntimeError: Loaded-dependencies arm admission denied: ['disk_reserve_gate']"
+    },
+    {
+      "name": "before_arm_aggregate_early_rejected",
+      "passed": true,
+      "detail": "RuntimeError: Loaded-dependencies arm admission denied: ['aggregate_early_gate']"
+    },
+    {
+      "name": "before_arm_total_budget_rejected",
+      "passed": true,
+      "detail": "RuntimeError: Loaded-dependencies arm admission denied: ['total_load_budget']"
+    },
+    {
+      "name": "final_resources_positive",
+      "passed": true,
+      "detail": "returned normally"
+    },
+    {
+      "name": "final_window_audit_finish_boundary_rejected",
+      "passed": true,
+      "detail": "RuntimeError: Final resource check failed: ['final_window_and_full_audit_finish_early_line']"
+    },
+    {
+      "name": "resource_failure_not_complete",
+      "passed": true,
+      "detail": "returned normally"
+    },
+    {
+      "name": "io_whitelist_profile_export.jsonl",
+      "passed": true,
+      "selected": true
+    },
+    {
+      "name": "io_whitelist_profile_export_raw.jsonl",
+      "passed": true,
+      "selected": true
+    },
+    {
+      "name": "io_whitelist_raw_records/raw_records_0.jsonl",
+      "passed": true,
+      "selected": true
+    },
+    {
+      "name": "io_whitelist_other.jsonl",
+      "passed": true,
+      "selected": false
+    },
+    {
+      "name": "io_whitelist_raw_records/other.jsonl",
+      "passed": true,
+      "selected": false
+    },
+    {
+      "name": "io_whitelist_raw_records/raw_records_0.csv",
+      "passed": true,
+      "selected": false
+    },
+    {
+      "name": "final_artifact_rename_and_mapping_roundtrip",
+      "passed": true,
+      "detail": "returned normally"
+    }
+  ],
+  "acceptance_scope": "offline_controller_and_lossless_storage_preparation_review_only",
+  "controller_fixture_count": 30,
+  "no_full_raw_read": true,
+  "services_started": false,
+  "measured_performance_pairs": 0,
+  "recommendation": "Use only the reviewed controlled bench CLI with current source hashes. Pilot must preserve failures and pass the full independent closed-window audit before any screen; these tests do not claim actual performance or formal acceptance."
+}

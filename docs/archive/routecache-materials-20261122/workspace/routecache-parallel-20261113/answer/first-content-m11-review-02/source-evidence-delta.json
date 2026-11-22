@@ -1,0 +1,140 @@
+{
+  "kind": "READ_ONLY_CANONICAL891_ACCOUNT_AND_REACHABILITY_SUPPLEMENT",
+  "source_zip_sha256": "2ad1e77f4defb4d18b8f7365885acf3c5ae457fb45b1d826d0bbbdfef17709d0",
+  "source_map_sha256": "22b43cc257cc39c14a9785208b31b004f1df2e03e2ab2f6a5cab4bde2a222528",
+  "reused_source_refs": "baseline-review01/SOURCE-EVIDENCE.json (S01-S26)",
+  "new_refs": [
+    {
+      "id": "S27",
+      "owning_source_path": "workspace/routecache-parallel-20261113\\answer\\replay-guard-v12-02\\source\\internal\\api\\server.go",
+      "path": "internal/api/server.go",
+      "sha256": "5c9c71fa19cee452e41cddb6066ee10fe690f6a2bb573c54b48e3533a0d1576b",
+      "source_zip_member": "internal/api/server.go",
+      "zip_member_bytes_verified": true,
+      "ranges": [
+        {
+          "first": 1318,
+          "last": 1357,
+          "text": "1318: \n1319: \t\t\t// 登记预计剩余 Token 工作量。\n1320: \t\t\t//\n1321: \t\t\t// 取值来自 Decision.RequiredTokens —— 与 M7 在准入时做 Token 预算\n1322: \t\t\t// 预占用的是**同一个数**。两边各算一遍会让\"预占了 1200、\n1323: \t\t\t// 实际登记 1000\"这类偏移悄悄积累，Token 预算随之失真。\n1324: \t\t\t//\n1325: \t\t\t// 顺序：OnRequestStart → BeginWork → lease.Commit。\n1326: \t\t\t// 与\"先真实计数、再释放预留\"是同一条规则：两步之间宁可多算一份\n1327: \t\t\t// （保守方向），也不能出现\"预留已释放、真实值还没加上\"的空窗。\n1328: \t\t\trequired := int64(0)\n1329: \t\t\tif decision != nil {\n1330: \t\t\t\trequired = decision.RequiredTokens\n1331: \t\t\t}\n1332: \t\t\twork = inst.BeginWork(required)\n1333: \t\t}\n1334: \t\t// 预留移交：真实在途计数已经加上，预留的使命到此结束。\n1335: \t\t//\n1336: \t\t// 这里修的是一个\"双计数\"缺陷。原实现让预留一直持有到请求结束\n1337: \t\t// （defer s.sched.Release），于是整个请求期间\n1338: \t\t// effectiveInflight = 真实在途 + 预留 = 2：\n1339: \t\t// 并发上限为 N 的实例实际只能容纳 N/2 个请求。\n1340: \t\t//\n1341: \t\t// 顺序不可颠倒：必须先 OnRequestStart 再 Commit。\n1342: \t\t// 反过来会留下一个空窗——预留已释放而真实计数还没加上，\n1343: \t\t// 同批次的并发决策看到\"这个实例很空\"后会一起涌进来。\n1344: \t\tif lease != nil && decision != nil && decision.DecodeGuard != nil {\n1345: \t\t\tif !lease.CommitRegistered(registerWork) {\n1346: \t\t\t\tfields[\"status\"] = http.StatusInternalServerError\n1347: \t\t\t\tfields[\"error\"] = \"调度租约已结算，无法登记请求工作量\"\n1348: \t\t\t\ts.writeErr(w, requestID, ErrGatewayInternal(\"调度租约已结算\"))\n1349: \t\t\t\ts.logAccess(fields, start)\n1350: \t\t\t\treturn\n1351: \t\t\t}\n1352: \t\t} else {\n1353: \t\t\tregisterWork()\n1354: \t\t\tif lease != nil {\n1355: \t\t\t\tlease.Commit()\n1356: \t\t\t}\n1357: \t\t}"
+        },
+        {
+          "first": 1784,
+          "last": 1808,
+          "text": "1784: func (s *Server) finishRequest(inst *registry.Instance, ttftMS float64, failed bool) {\n1785: \tif inst == nil {\n1786: \t\treturn\n1787: \t}\n1788: \talpha := 0.2\n1789: \tif s.reg != nil {\n1790: \t\talpha = s.reg.EWMAAlpha()\n1791: \t}\n1792: \n1793: \tif failed {\n1794: \t\t// 只记失败，不喂延迟样本。\n1795: \t\t// 传入 ttftMS=0 会被 OnRequestEnd 理解为\"没有有效延迟样本\"，\n1796: \t\t// 但仍会更新错误率与在途计数。\n1797: \t\tinst.OnRequestEnd(alpha, 0, true)\n1798: \t\tinst.MarkRequestFailure(s.breakers)\n1799: \t\tif s.metrics != nil {\n1800: \t\t\tview := inst.Snapshot()\n1801: \t\t\ts.metrics.RecordInstanceError(view.ID, view.Model)\n1802: \t\t}\n1803: \t\treturn\n1804: \t}\n1805: \n1806: \tinst.OnRequestEnd(alpha, ttftMS, false)\n1807: \tinst.MarkRequestSuccess(s.breakers)\n1808: }"
+        },
+        {
+          "first": 2053,
+          "last": 2067,
+          "text": "2053: func (s *Server) releaseWork(work *registry.WorkTicket, endpointID string, decision *routing.Decision) {\n2054: \tclass := routing.OutputClassShort\n2055: \tif decision != nil && decision.OutputClass != \"\" {\n2056: \t\tif c, ok := routing.ParseOutputClass(decision.OutputClass); ok {\n2057: \t\t\tclass = c\n2058: \t\t}\n2059: \t}\n2060: \tif s.sched == nil || endpointID == \"\" {\n2061: \t\tif work != nil {\n2062: \t\t\twork.Finish()\n2063: \t\t}\n2064: \t\treturn\n2065: \t}\n2066: \ts.sched.FinishWork(work, endpointID, class)\n2067: }"
+        },
+        {
+          "first": 2253,
+          "last": 2288,
+          "text": "2253: type inflightTicket struct {\n2254: \tinst *registry.Instance\n2255: \tdone bool\n2256: }\n2257: \n2258: // start 在实例上登记一次在途请求（幂等：同一次请求只登记一次）。\n2259: func (t *inflightTicket) start(inst *registry.Instance) {\n2260: \tif t == nil || inst == nil {\n2261: \t\treturn\n2262: \t}\n2263: \tinst.OnRequestStart()\n2264: \tt.inst = inst\n2265: \tt.done = false\n2266: }\n2267: \n2268: // done 标记\"这次登记已被正常路径释放\"。\n2269: func (t *inflightTicket) doneMark() {\n2270: \tif t == nil {\n2271: \t\treturn\n2272: \t}\n2273: \tt.done = true\n2274: }\n2275: \n2276: // release 是 panic 兜底：还没正常收尾时把槽位还回去（幂等）。\n2277: //\n2278: // 用 OnRequestEndCanceled 而不是 OnRequestEnd：panic 不是后端的错，\n2279: // 不能投熔断票、也不能污染错误率——与\"客户端取消记 499\"是同一条理由。\n2280: func (t *inflightTicket) release() {\n2281: \tif t == nil || t.done || t.inst == nil {\n2282: \t\treturn\n2283: \t}\n2284: \tt.inst.OnRequestEndCanceled()\n2285: \tt.done = true\n2286: }\n2287: \n2288: // progressSettings 返回流式实时进度上报的口径（块间隔与时间间隔）。"
+        },
+        {
+          "first": 2520,
+          "last": 2540,
+          "text": "2520: \treleaseSchedulerSlot := func(ttft float64, failed bool) {\n2521: \t\tif slotReleased {\n2522: \t\t\treturn\n2523: \t\t}\n2524: \t\tslotReleased = true\n2525: \t\tstreamCache.guard.doneMark()\n2526: \t\ts.finishRequest(inst, ttft, failed)\n2527: \t\tif streamCache.releaseWork != nil {\n2528: \t\t\tstreamCache.releaseWork()\n2529: \t\t} else {\n2530: \t\t\ts.releaseWork(work, endpointID, decision)\n2531: \t\t}\n2532: \t}\n2533: \n2534: \t// finish 统一收尾，保证每条返回路径都更新实例信号。\n2535: \t// 漏掉任何一条都会让 EWMA 与在途计数永久漂移，属于最难排查的一类 bug。\n2536: \tfinish := func(ttft float64, failed bool) {\n2537: \t\treleaseSchedulerSlot(ttft, failed)\n2538: \t\tif liveWriterDone != nil {\n2539: \t\t\t<-liveWriterDone\n2540: \t\t\tfor key, value := range liveDeliveryFields {"
+        },
+        {
+          "first": 2960,
+          "last": 2970,
+          "text": "2960: \thandleClientGone := func() {\n2961: \t\tfields[\"status\"] = statusClientClosedRequest\n2962: \t\tfields[\"terminal\"] = \"client_canceled\"\n2963: \t\treleaseJoin(errors.New(\"leader 的客户端已断开\"))\n2964: \t\tif s.metrics != nil {\n2965: \t\t\tmodel, _ := fields[\"model\"].(string)\n2966: \t\t\ts.metrics.RecordClientCancelled(model, metrics.CancelStageStreaming)\n2967: \t\t}\n2968: \t\tfinish(firstTokenMS, false)\n2969: \t}\n2970: \tvisibleEvents := sseVisibilityObserver{limit: collector.limit}"
+        },
+        {
+          "first": 2993,
+          "last": 3024,
+          "text": "2993: \tfor {\n2994: \t\tline, err := reader.ReadBytes('\\n')\n2995: \t\tif len(line) > 0 {\n2996: \t\t\tobserveAt := observeVisibleLine(line)\n2997: \t\t\tif firstSSEFrameMS < 0 {\n2998: \t\t\t\tfirstSSEFrameMS = float64(time.Since(start).Milliseconds())\n2999: \t\t\t\tfields[\"ttft_ms\"] = int64(firstSSEFrameMS)\n3000: \t\t\t}\n3001: \t\t\tcollector.Write(line)\n3002: \t\t\t// 统计输出增量块并按其驱动进度上报。\n3003: \t\t\t// 只认真正的数据行：`[DONE]` 与空行不算进度。\n3004: \t\t\tisData := isSSEDataLine(line)\n3005: \t\t\tif isData {\n3006: \t\t\t\tprogressChunks++\n3007: \t\t\t\treportProgress()\n3008: \t\t\t}\n3009: \t\t\tobservePending := func() {\n3010: \t\t\t\tif observeAt.IsZero() {\n3011: \t\t\t\t\treturn\n3012: \t\t\t\t}\n3013: \t\t\t\tdecodeExposure.Observe(inst, observeAt)\n3014: \t\t\t\tobserveAt = time.Time{}\n3015: \t\t\t}\n3016: \t\t\tif _, werr := w.Write(line); werr != nil {\n3017: \t\t\t\tobservePending()\n3018: \t\t\t\tif streamCache.liveMode {\n3019: \t\t\t\t\tfields[\"status\"] = http.StatusBadGateway\n3020: \t\t\t\t\tfields[\"error\"] = werr.Error()\n3021: \t\t\t\t\treleaseJoin(werr)\n3022: \t\t\t\t\tfinish(firstTokenMS, true)\n3023: \t\t\t\t\treturn\n3024: \t\t\t\t}"
+        }
+      ]
+    },
+    {
+      "id": "S28",
+      "owning_source_path": "workspace/routecache-parallel-20261113\\answer\\replay-guard-v12-02\\source\\internal\\registry\\registry.go",
+      "path": "internal/registry/registry.go",
+      "sha256": "3e639424cdba1e24f350ca86dc86d06b4fc62c6d02e74e37f9cd430c2712b1dd",
+      "source_zip_member": "internal/registry/registry.go",
+      "zip_member_bytes_verified": true,
+      "ranges": [
+        {
+          "first": 782,
+          "last": 788,
+          "text": "782: func (in *Instance) OnRequestEnd(alpha float64, ttftMS float64, failed bool) {\n783: \tin.mu.Lock()\n784: \tdefer in.mu.Unlock()\n785: \n786: \tif in.signals.Concurrency > 0 {\n787: \t\tin.signals.Concurrency--\n788: \t}"
+        },
+        {
+          "first": 1403,
+          "last": 1409,
+          "text": "1403: func (in *Instance) OnRequestEndCanceled() {\n1404: \tin.mu.Lock()\n1405: \tdefer in.mu.Unlock()\n1406: \n1407: \tif in.signals.Concurrency > 0 {\n1408: \t\tin.signals.Concurrency--\n1409: \t}"
+        }
+      ]
+    },
+    {
+      "id": "S29",
+      "owning_source_path": "workspace/routecache-parallel-20261113\\answer\\replay-guard-v12-02\\source\\internal\\registry\\workload.go",
+      "path": "internal/registry/workload.go",
+      "sha256": "01ab93ce1e189e3ab6a2d0e438c93d736a58a00716930eb2bb2cc91eb65ba6de",
+      "source_zip_member": "internal/registry/workload.go",
+      "zip_member_bytes_verified": true,
+      "ranges": [
+        {
+          "first": 90,
+          "last": 105,
+          "text": "90: type WorkTicket struct {\n91: \tinst *Instance\n92: \n93: \tmu sync.Mutex\n94: \n95: \t// expected 是本次请求的预计总 Token 工作量（prompt 估算 + 预计输出）。\n96: \texpected int64\n97: \t// outstanding 是当前仍计入实例 tokens_inflight 的量。\n98: \toutstanding int64\n99: \t// generated 是最近一次上报的「已生成输出块（chunk）数」。\n100: \t//\n101: \t// 单位是**输出增量块**而不是精确 token：OpenAI 兼容实现（含本仓库的\n102: \t// Mock）每个 chunk 携带一个 token 的增量文本，但网关不对它做分词，\n103: \t// 因此这里如实按\"块\"计数。它用于表达进度，不用于对外宣称 token 数。\n104: \tgenerated int64\n105: "
+        },
+        {
+          "first": 124,
+          "last": 136,
+          "text": "124: func (in *Instance) BeginWork(expectedTokens int64) *WorkTicket {\n125: \tif in == nil {\n126: \t\treturn nil\n127: \t}\n128: \tif expectedTokens < 0 {\n129: \t\texpectedTokens = 0\n130: \t}\n131: \tt := &WorkTicket{inst: in, expected: expectedTokens, outstanding: expectedTokens}\n132: \tin.mu.Lock()\n133: \tin.signals.TokensInflight += expectedTokens\n134: \tin.signals.UpdatedAt = time.Now()\n135: \tin.mu.Unlock()\n136: \treturn t"
+        },
+        {
+          "first": 243,
+          "last": 268,
+          "text": "243: func (t *WorkTicket) Finish() {\n244: \tif t == nil || t.inst == nil {\n245: \t\treturn\n246: \t}\n247: \tt.mu.Lock()\n248: \tif t.done {\n249: \t\tt.mu.Unlock()\n250: \t\treturn\n251: \t}\n252: \tt.done = true\n253: \toutstanding := t.outstanding\n254: \tstarted := t.started\n255: \tt.outstanding = 0\n256: \tt.mu.Unlock()\n257: \n258: \tt.inst.mu.Lock()\n259: \tt.inst.signals.TokensInflight -= outstanding\n260: \tif t.inst.signals.TokensInflight < 0 {\n261: \t\tt.inst.signals.TokensInflight = 0\n262: \t}\n263: \tif started && t.inst.signals.ActiveDecode > 0 {\n264: \t\tt.inst.signals.ActiveDecode--\n265: \t}\n266: \tt.inst.signals.UpdatedAt = time.Now()\n267: \tt.inst.mu.Unlock()\n268: }"
+        }
+      ]
+    },
+    {
+      "id": "S30",
+      "owning_source_path": "workspace/routecache-parallel-20261113\\answer\\replay-guard-v12-02\\source\\internal\\routing\\scheduler.go",
+      "path": "internal/routing/scheduler.go",
+      "sha256": "ac8902eb775c7b1cb85454e85a5a95848b026dac7f01c1ab6c9f6ee8d7934e41",
+      "source_zip_member": "internal/routing/scheduler.go",
+      "zip_member_bytes_verified": true,
+      "ranges": [
+        {
+          "first": 2909,
+          "last": 2941,
+          "text": "2909: type Lease struct {\n2910: \ts          *Scheduler\n2911: \tinstanceID string\n2912: \t// requiredTokens 是本次决策预占的 Token 工作量。\n2913: \t// 它与 Decision.RequiredTokens 是同一个数，M11 在移交时会用同一个值\n2914: \t// 调 inst.BeginWork，因此两份计数能无缝接续。\n2915: \trequiredTokens int64\n2916: \t// lane 是本次请求所属的等待队列档位（第 6 步新增）。\n2917: \t//\n2918: \t// 它存在的唯一目的是让**容量释放事件**能精准唤醒对应档位的等待者：\n2919: \t// 释放发生在 Commit / Cancel 上，而那两个方法本身不知道请求是长是短。\n2920: \t// 由构造方（Pick）把档位带进来，事件才不需要在释放点重新推断——\n2921: \t// 那种推断必然要读决策或不完整的配置，两处各推一遍迟早分叉。\n2922: \tlane QueryLane\n2923: \t// longInput marks a lease that holds one long-input reservation.\n2924: \tlongInput bool\n2925: \t// poolHeld marks a lease that occupies its instance's owning-pool\n2926: \t// reserved capacity. Released together with the long-input hold.\n2927: \tpoolHeld bool\n2928: \n2929: \tmu        sync.Mutex\n2930: \tdone      bool\n2931: \tcommitted bool\n2932: }\n2933: \n2934: // newLease 构造一个已持有预留的租约。\n2935: func (s *Scheduler) newLease(instanceID string, requiredTokens int64) *Lease {\n2936: \treturn &Lease{s: s, instanceID: instanceID, requiredTokens: requiredTokens, lane: LaneUnspecified}\n2937: }\n2938: \n2939: // newLeaseForClass 构造租约并带上请求的档位（供容量释放事件定向唤醒）。\n2940: func (s *Scheduler) newLeaseForClass(instanceID string, requiredTokens int64, class OutputClass) *Lease {\n2941: \treturn &Lease{"
+        },
+        {
+          "first": 2973,
+          "last": 3028,
+          "text": "2973: func (l *Lease) Commit() {\n2974: \tif l == nil || l.s == nil {\n2975: \t\treturn\n2976: \t}\n2977: \tl.mu.Lock()\n2978: \tif l.done {\n2979: \t\tl.mu.Unlock()\n2980: \t\treturn\n2981: \t}\n2982: \tl.done, l.committed = true, true\n2983: \tlongInput := l.longInput\n2984: \tpoolHeld := l.poolHeld\n2985: \tl.mu.Unlock()\n2986: \tif longInput {\n2987: \t\tl.s.releaseLongInput(l.instanceID)\n2988: \t}\n2989: \tif poolHeld {\n2990: \t\tl.s.releasePoolHold(l.instanceID)\n2991: \t}\n2992: \tl.s.releaseReservation(l.instanceID, l.requiredTokens, l.lane)\n2993: }\n2994: \n2995: // Cancel 释放预留而不提交。\n2996: //\n2997: // 用于所有\"选点之后、发出请求之前\"的提前返回路径（选点失败、请求体改写失败等）。\n2998: // 没有它，这些路径上的预留只能等 30 秒 TTL 自愈——\n2999: // 期间该实例会被持续低估，属于\"一个错误分支导致的长期调度偏差\"。\n3000: func (l *Lease) Cancel() {\n3001: \tif l == nil || l.s == nil {\n3002: \t\treturn\n3003: \t}\n3004: \tl.mu.Lock()\n3005: \tif l.done {\n3006: \t\tl.mu.Unlock()\n3007: \t\treturn\n3008: \t}\n3009: \tl.done = true\n3010: \tlongInput := l.longInput\n3011: \tpoolHeld := l.poolHeld\n3012: \tl.mu.Unlock()\n3013: \tif longInput {\n3014: \t\tl.s.releaseLongInput(l.instanceID)\n3015: \t}\n3016: \tif poolHeld {\n3017: \t\tl.s.releasePoolHold(l.instanceID)\n3018: \t}\n3019: \tl.s.releaseReservation(l.instanceID, l.requiredTokens, l.lane)\n3020: }\n3021: \n3022: // Committed 报告租约是否已提交，供测试与诊断使用。\n3023: func (l *Lease) Committed() bool {\n3024: \tif l == nil {\n3025: \t\treturn false\n3026: \t}\n3027: \tl.mu.Lock()\n3028: \tdefer l.mu.Unlock()"
+        },
+        {
+          "first": 3171,
+          "last": 3192,
+          "text": "3171: func (s *Scheduler) FinishWork(work WorkFinisher, instanceID string, class OutputClass) {\n3172: \tif s == nil || instanceID == \"\" {\n3173: \t\treturn\n3174: \t}\n3175: \t// ① 先减计数（M4 的 WorkTicket.Finish；幂等、nil 安全）。\n3176: \tif work != nil {\n3177: \t\twork.Finish()\n3178: \t}\n3179: \t// ② 再发布。两步之间没有分支：这是\"调用方拿不到半个动作\"的含义。\n3180: \ts.publishCapacityRelease(instanceID, LaneOf(class))\n3181: }\n3182: \n3183: // publishCapacityRelease 发布一次容量释放事件（不触及 M7 的预留账本）。\n3184: //\n3185: // 与 `releaseReservation` 的区别只有一个：后者同时归还并发名额与 Token\n3186: // 预留，本函数只发事件。两条路径都满足\"发布晚于计数变化\"：\n3187: //\n3188: //\treleaseReservation: 锁内 r.count-- / r.tokens -=  → 出锁 → publishRelease\n3189: //\tFinishWork:         work.Finish()（减少 M4 计数） →      publishRelease\n3190: //\n3191: // 之所以保留两个入口而不是合并：它们分别对应\"预留的归还\"与\"在途的归还\"，\n3192: // 是**两个不同时点**的释放（开始 / 结束），合并会让其中一个时点失去唤醒。"
+        }
+      ]
+    },
+    {
+      "id": "S31",
+      "owning_source_path": "workspace/routecache-parallel-20261113\\answer\\replay-guard-v12-02\\source\\internal\\routing\\decode_guard.go",
+      "path": "internal/routing/decode_guard.go",
+      "sha256": "7ed7dc0b5241d3c8ab12b70c5e3a2473039b6327acc3591aedc02891d6d425b3",
+      "source_zip_member": "internal/routing/decode_guard.go",
+      "zip_member_bytes_verified": true,
+      "ranges": [
+        {
+          "first": 419,
+          "last": 443,
+          "text": "419: func (l *Lease) CommitRegistered(register func()) bool {\n420: \tif l == nil || l.s == nil || register == nil {\n421: \t\treturn false\n422: \t}\n423: \ts := l.s\n424: \ts.guardPickMu.Lock()\n425: \tdefer s.guardPickMu.Unlock()\n426: \tl.mu.Lock()\n427: \tif l.done {\n428: \t\tl.mu.Unlock()\n429: \t\treturn false\n430: \t}\n431: \t// Keep the lease unset until registration succeeds. If register panics,\n432: \t// unlock and let the caller's existing deferred Cancel settle the reserve.\n433: \tfunc() { defer l.mu.Unlock(); register(); l.done = true; l.committed = true }()\n434: \tlongInput, poolHeld := l.longInput, l.poolHeld\n435: \tif longInput {\n436: \t\ts.releaseLongInput(l.instanceID)\n437: \t}\n438: \tif poolHeld {\n439: \t\ts.releasePoolHold(l.instanceID)\n440: \t}\n441: \ts.releaseReservation(l.instanceID, l.requiredTokens, l.lane)\n442: \treturn true\n443: }"
+        }
+      ]
+    }
+  ],
+  "execution": 0,
+  "production_mutation": false
+}

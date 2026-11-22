@@ -1,0 +1,1724 @@
+diff --git a/README.md b/README.md
+index 675add7..4fb2686 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,14 @@
+ # AI智能语义缓存网关（RouteCache Gateway）
+
+-## 最新验收：C32 双节点长测（2026-11-06）
++## 本阶段交付收尾（2026-11-06）
++
++默认基线继续 **B24**。已验证性能为单次固定 Mock C32 中 **DG22＋P全缓存相对不经过网关的直连D**：TTFT P99降低49.59%、全请求平均TPOT降低38.93%、成功RPS提高69.75%；同时TTFT P50退化30.41%、TPOT P50退化10.33%。这些数值不是相对B24或online_epochs的提升；TPOT单位为ms/Mock工作单位，全请求均值包含HIT回放零值。
++
++**online_epochs保持UNVERIFIED，不合入默认版。** 真实Qdrant专项FAIL，ABBA未运行；停止控制补丁仅独立离线13/13通过，未部署，真实停止时延未验证，下一阶段NO_GO。跨轮稳定性、真实模型、C64及大量节点验证尚未完成。本次为本阶段交付收尾，不代表所有目标完成。
++
++[阶段总结与复现入口](docs/experiments/routecache-stage-closeout-20261106.md) · [阶段证据索引](docs/experiments/routecache-stage-closeout-20261106/evidence-index.json) · [本地原始材料路径与SHA索引](docs/experiments/routecache-stage-closeout-20261106/local-materials.json)。本地原始数据、23份归档及恢复映射未随本次文档提交公开。
++
++## 已验证性能：C32 双节点长测（2026-11-06）
+
+ **一次固定 Mock 对照通过完整性验收：TTFT P99 降低 49.59%，全请求平均 TPOT 降低 38.93%，成功 RPS 提高 69.75%。** 本次达到相对直连的 P99 降 40% / 平均 TPOT 降 30% 数值目标。
+
+diff --git a/docs/experiments/routecache-stage-closeout-20261106.md b/docs/experiments/routecache-stage-closeout-20261106.md
+new file mode 100644
+index 0000000..e8317c9
+--- /dev/null
++++ b/docs/experiments/routecache-stage-closeout-20261106.md
+@@ -0,0 +1,65 @@
++# RouteCache 本阶段交付收尾
++
++日期：2026-11-06（Asia/Shanghai）。版本：阶段收尾文档v1。作者角色：交付证据整理。状态：用户授权文档发布；复用既有验收证据，本次无新实验或性能验收。默认基线继续B24。
++
++## 已验证成果与已知退化
++
++性能来自一次固定Mock、原生C32的直连D→DG22＋P全缓存G对照。D不经过网关，G连接同配置的快慢两台Mock；这些改善不是相对B24，也不是online_epochs的性能数据。
++
++| 指标 | 直连D | DG22＋P全缓存G | G相对本次D |
++|---|---:|---:|---|
++| TTFT P99，ms | 990.860688 | 499.496855 | 降低49.59% |
++| 全请求平均TPOT，ms/Mock工作单位 | 21.378967 | 13.056022 | 降低38.93% |
++| 成功RPS，请求/s | 19.615442 | 33.298011 | 提高69.75% |
++| TTFT P50，ms | 245.786000 | 320.528350 | **退化30.41%** |
++| 全请求TPOT P50，ms/Mock工作单位 | 12.333480 | 13.607784 | **退化10.33%** |
++
++原生AIPerf0.13.0，C32、4workers、2结果处理进程，每臂发压600秒。快节点基础prefill/TPOT为120ms/8ms，慢节点240ms/16ms。D完成11807/11807、G完成20028/20028；原组错误/超时/取消/观测器失败均为0。整体成功RPS沿用原生benchmark_duration分母D601.900545024秒、G601.457988352秒，不以600秒替换。
++
++TPOT按每请求首末非空正文接收间隔除以服务端声明Mock工作单位数N−1，再对全部请求取算术均值；包含HIT单帧回放零值。工作单位不是模型tokenizer词元，零值不表示真实模型生成耗时为零。G有3746次正确HIT且实际零回源、16282次MISS。两臂消费同序输入的不同长度前缀，整臂差值不是相同请求配对的因果效果，也不能全归因于某一个模块。
++
++guard实际改派逐分钟为711、22、之后全0，第3—10分钟MISS因预测支持条件不足回退；不能声称预测规则全程有效。跨轮及顺序稳定性、真实模型、C64和大量节点验证尚未完成。此处保留原D→G结果的适用范围，不重新认证更广目标。
++
++公开证据：[C32结果](../../deliverables/routecache-c32-toolchain-fixed-20261106/RESULT.md)、[完整指标CSV](../../deliverables/routecache-c32-toolchain-fixed-20261106/reporting/results/all-native-metrics.csv)、[分组及逐分钟报告](../../deliverables/routecache-c32-toolchain-fixed-20261106/reporting/results/REPORT.md)、[原验收回执](../../deliverables/routecache-c32-toolchain-fixed-20261106/reporting/results/acceptance-result.json)。
++
++## 源码、二进制与配置对应
++
++| 身份 | 对应关系 |
++|---|---|
++| B24 | 现有默认源码基线，本轮仅改文档，未替换默认实现 |
++| C32受测G | 历史DG22源码快照＋P两文件overlay；不是当前默认B24构建，也不是online_epochs |
++| 源码基础提交 | `2c4bdebb1a6efdbe46070e05ae35f86b4d6475ac`，还须核对冻结133项源码及未提交diff、P overlay；单个Git提交号不足以还原受测身份 |
++| 受测gateway-P.exe | 31807488字节，SHA256 `2721b8a0a4cd51402139a3f15e0ee435af7f9513516ce1689dece36abadebe9d`，二进制未随本次文档提交上传 |
++| 现场G配置 | SHA256 `c9ba4be5b003da28375b29cb8bfd49e543c19764feaadb3fb17ff4e166e7c129`，私有配置内容不发布 |
++| 脱敏规范化配置 | SHA256 `a89bdf950543b85c0f7e954acda2fbf4dbabe0506b3c94acbbbc28381becd92a`，与现场原始配置的字节SHA分开保留 |
++
++[C30源码身份](../../deliverables/routecache-c30-20261106/source-identities.json)及[B24→DG22](../../deliverables/routecache-c30-20261106/variants/B24-to-DG22.patch)、[DG22→P](../../deliverables/routecache-c30-20261106/variants/DG22-to-parser-P.patch)是既有候选源码复核入口；C30指标仍属于原C30协议，不能代替C32成绩。[C32冻结计划](../../deliverables/routecache-c32-toolchain-fixed-20261106/runner-src/plan.json)及[报告来源绑定](../../deliverables/routecache-c32-toolchain-fixed-20261106/reporting/source-bindings.json)对应C32工具链、配置和成绩。公开C32包不是完整网关源码树，也不是可直接派发的现场身份清单。
++
++## 未验证候选与停止原因
++
++| 对象 | 保留状态 | 证据边界 |
++|---|---|---|
++| online_epochs | **UNVERIFIED，不合入默认版** | 真实专项失败，未形成候选相对当前网关的有效ABBA配对；性能结论INCONCLUSIVE |
++| 唯一真实Qdrant专项 | **FAIL** | 固定101次HTTP中实际30次均200；只完成2/8epoch，最终11次读回未执行。own-inventory poll8三次完整字段均null，约1.125秒时次数耗尽，非45秒耗尽 |
++| 活跃期容量 | **UNKNOWN / 未建立合规** | partial allocated为254537608、278765616、269529416字节，后两项数值超过256MiB；非原子部分贡献不能重建同时刻完整库存或连续峰值，不可拿较早完整样本抵消 |
++| 原停止链 | **旧缺陷保留** | 后台两份全范围扫描缺取消信号，原关闭延后。原时间线及失败证据不改写 |
++| 独立停止控制修订 | **仅离线13/13 PASS，未部署** | 三轮开发回执分别11/12、12/12、13/13，首轮夹具超时FAIL保留。共享取消/首错/先关闭后等待/共同40秒清理仅经假Runtime、假collector及受控事件验证；同步OS调用不承诺立即中断，真实停止时延NOT_RUN |
++| 后续执行 | **NO_GO** | 停止控制修复未解决连续变化下完整取样与容量验收；当前没有同时处理两者的已验证方案 |
++
++状态摘录与原回执SHA见[阶段证据索引](routecache-stage-closeout-20261106/evidence-index.json)。这些是来源明确的整理摘要，不伪装成新真实验收；详细原专项、原快照、控制补丁和完整测试材料仍为本地材料，未随本次提交公开。旧失败A1不与新臂拼接，旧失败费用不退还。
++
++## 复核与复现入口
++
++1. 从[C32交付入口](../../deliverables/routecache-c32-toolchain-fixed-20261106/README.md)、[发布manifest](../../deliverables/routecache-c32-toolchain-fixed-20261106/manifest.json)及[原指标索引](../../deliverables/routecache-c32-toolchain-fixed-20261106/reporting/results/native-metric-index.json)读取已公开报告、指标和发布SHA；原始SHA与发布视图SHA有明确区分。
++2. 从[C30复现入口](../../deliverables/routecache-c30-20261106/README.md)核对B24→DG22→P的历史源码身份及补丁。该入口保留原协议，不代表本轮重新构建、测试或启动服务。
++3. [本地材料索引](routecache-stage-closeout-20261106/local-materials.json)列出逻辑路径、字节数、SHA及LOCAL_ONLY状态。`EVIDENCE_ROOT`指受控原实验根；实际本机根路径与完整绝对定位另保存在本地收尾回执，`WORKSPACE_PARENT`及`EXTERNAL_ASSET`需持有对应原始材料。仓内可访问的报告和指标不能代替未公开的原始日志、输入、环境、可执行文件及现场配置；仅克隆仓库不足以重跑原实验。
++
++本次不执行上述重建或复现实验。23份已有gzip及恢复映射继续保留；被移除的旧源路径需显式恢复才能读取，恢复禁止覆盖已有文件。索引中的SHA复核不等于本轮解压、恢复或新增归档。
++
++## 账本与本次交付范围
++
++累计64912/86400秒，未预留5848秒，保护14640秒、C64预留1000秒不变。本轮新增计费0秒、预留0秒，旧专项失败250秒保留。该账本是当前阶段口径；旧C32报告中61562秒属于当时历史快照，未覆盖或改写。
++
++本次只提交README、阶段总结和小型证据索引；没有提交online_epochs源码、停止控制补丁或原始大日志。没有运行新测试/压测或启动Qdrant、Mock、网关、AIPerf，没有操作MC、其他任务或部署。仅做文档静态结构、相对链接、差分、身份和远端提交核验。
++
++结论：**本阶段交付收尾**。保留已有验证版本及B24；所有目标并未全部完成，到此停止，不追加实验。
+diff --git a/docs/experiments/routecache-stage-closeout-20261106/evidence-index.json b/docs/experiments/routecache-stage-closeout-20261106/evidence-index.json
+new file mode 100644
+index 0000000..0fc1590
+--- /dev/null
++++ b/docs/experiments/routecache-stage-closeout-20261106/evidence-index.json
+@@ -0,0 +1,225 @@
++{
++  "schema": "routecache_stage_closeout_evidence_v1",
++  "claim": "本阶段交付收尾",
++  "default_baseline": "B24",
++  "performance_scope": "Single fixed-Mock native C32 D(no gateway) -> G(DG22+P full cache), not B24 or online_epochs comparison",
++  "metrics": [
++    {
++      "metric": "TTFT P99",
++      "D": 990.8606880000002,
++      "G": 499.496855,
++      "unit": "ms",
++      "improvement_percent": 49.58959810907345
++    },
++    {
++      "metric": "all-request mean TPOT",
++      "D": 21.37896737168799,
++      "G": 13.05602193888288,
++      "unit": "ms/Mock work unit",
++      "improvement_percent": 38.930530591609056
++    },
++    {
++      "metric": "successful RPS",
++      "D": 19.6154418329579,
++      "G": 33.29801127802212,
++      "unit": "requests/s",
++      "improvement_percent": 69.75407213145078
++    },
++    {
++      "metric": "TTFT P50",
++      "D": 245.786,
++      "G": 320.52835,
++      "unit": "ms",
++      "improvement_percent": -30.409522918311044
++    },
++    {
++      "metric": "all-request TPOT P50",
++      "D": 12.333480392156863,
++      "G": 13.60778434371524,
++      "unit": "ms/Mock work unit",
++      "improvement_percent": -10.33207100542954
++    }
++  ],
++  "issued": {
++    "D": 11807,
++    "G": 20028
++  },
++  "TPOT_semantics": "All-request arithmetic mean includes single-frame HIT replay zeros; denominator service-declared Mock work units minus one, not tokenizer tokens.",
++  "source_build_identity": {
++    "historical_base_commit": "2c4bdebb1a6efdbe46070e05ae35f86b4d6475ac",
++    "tracked_diff_sha256": "4cd9bfd2c6441f74fa45e64b661c7ee36f202e697bb95a91f2b98509e31a07d1",
++    "production_sources_count": 133,
++    "P_source_inputs_sha256": "a13c3b79c2a7eb3ba77e535560d5f68b6fa9ac1cc47e7fb2659df083b9dd2108",
++    "binary_sha256": "2721b8a0a4cd51402139a3f15e0ee435af7f9513516ce1689dece36abadebe9d",
++    "actual_gateway_config_sha256": "c9ba4be5b003da28375b29cb8bfd49e543c19764feaadb3fb17ff4e166e7c129",
++    "normalized_gateway_config_sha256": "a89bdf950543b85c0f7e954acda2fbf4dbabe0506b3c94acbbbc28381becd92a"
++  },
++  "online_epochs": "UNVERIFIED_NOT_DEFAULT",
++  "real_diagnostic": "FAIL",
++  "ABBA": "NOT_RUN",
++  "online_epochs_performance_verdict": "INCONCLUSIVE",
++  "diagnostic_failure": {
++    "reason": "live_inventory_attempt_budget",
++    "attempts": 3,
++    "recorded_third_scan_elapsed_seconds": 1.125,
++    "exact_raise_time": "UNKNOWN",
++    "partial_allocated_bytes": [
++      254537608,
++      278765616,
++      269529416
++    ],
++    "full_logical_bytes": null,
++    "full_allocated_bytes": null,
++    "full_gate_bytes": null,
++    "active_simultaneous_capacity": "UNKNOWN",
++    "active_capacity_compliance": "NOT_ESTABLISHED"
++  },
++  "stop_control": {
++    "final_targeted_tests": "13/13_PASS",
++    "test_runs": [
++      {
++        "planned": 12,
++        "executed": 12,
++        "passed": 11,
++        "failed": 1,
++        "not_run": 0,
++        "successful": false,
++        "wall_seconds": 7.725439900008496,
++        "receipt": {
++          "bytes": 6045,
++          "sha256": "bfefcef2fb1d3dd644b2dbfbeb64d6bed6782e1f517b248334ae2bf474b79d10"
++        }
++      },
++      {
++        "planned": 12,
++        "executed": 12,
++        "passed": 12,
++        "failed": 0,
++        "not_run": 0,
++        "successful": true,
++        "wall_seconds": 0.2540930000250228,
++        "receipt": {
++          "bytes": 4170,
++          "sha256": "8c8b54aa1d99959c4c42799a907c2dbba766e55562c50b34698ee166307e9901"
++        }
++      },
++      {
++        "planned": 13,
++        "executed": 13,
++        "passed": 13,
++        "failed": 0,
++        "not_run": 0,
++        "successful": true,
++        "wall_seconds": 0.2578481999807991,
++        "receipt": {
++          "bytes": 4397,
++          "sha256": "95d714e37a045f04a64d0785ec5e745477ac060a10ae97cf6d20ec4e48947d48"
++        }
++      }
++    ],
++    "scope": "INDEPENDENT_OFFLINE_REVISION",
++    "deployed": false,
++    "live_binding_activated": false,
++    "real_stop_latency": "NOT_RUN",
++    "execution_decision": "NO_GO"
++  },
++  "execution_decision": "NO_GO",
++  "frozen_limits": {
++    "max_attempts": 3,
++    "common_seconds": 45,
++    "history_bytes": 8388608,
++    "diagnostic_data_bytes": 268435456
++  },
++  "budget": {
++    "total_seconds": 86400,
++    "charged_seconds": 64912,
++    "unreserved_seconds": 5848,
++    "protected_seconds": 14640,
++    "C64_reserved_seconds": 1000,
++    "new_charge_seconds": 0,
++    "new_reserved_seconds": 0,
++    "ledger_sha256": "f35d5cee7f360e89887fcd2d9473e3bd2d2c35de448073cf66b36a706da60f83"
++  },
++  "public_repository_evidence": [
++    {
++      "repository_path": "deliverables/routecache-c30-20261106/README.md",
++      "bytes": 2747,
++      "sha256": "f5b75ea38808f27a6430009b572e3d9707f08937070cbeac7d79d08b6e8648cc"
++    },
++    {
++      "repository_path": "deliverables/routecache-c30-20261106/source-identities.json",
++      "bytes": 51110,
++      "sha256": "0767c07d46807453533dba2e3a520c67c7c5073c0e3c2efa05b2f422a0dec8bc"
++    },
++    {
++      "repository_path": "deliverables/routecache-c30-20261106/variants/B24-to-DG22.patch",
++      "bytes": 77405,
++      "sha256": "3ebe31d1c55d3482b6cf094bc8f4203294e64c89d1e9c48f82270973a4bcb31d"
++    },
++    {
++      "repository_path": "deliverables/routecache-c30-20261106/variants/DG22-to-parser-P.patch",
++      "bytes": 7128,
++      "sha256": "a93c9492b89c1af92256c28a45837e89c351c8fee6266b3da39ff8dc68aa9f9f"
++    },
++    {
++      "repository_path": "deliverables/routecache-c32-toolchain-fixed-20261106/README.md",
++      "bytes": 3256,
++      "sha256": "cca8527ec0d495a4e95531f4bf631ae74fe7eeee0a2b45da054ea9328951f7b4"
++    },
++    {
++      "repository_path": "deliverables/routecache-c32-toolchain-fixed-20261106/RESULT.md",
++      "bytes": 12725,
++      "sha256": "7f02d3c502e16873c089450b4c3702a8cfaf1c7f9ce1e109a9d7980255ef46aa"
++    },
++    {
++      "repository_path": "deliverables/routecache-c32-toolchain-fixed-20261106/manifest.json",
++      "bytes": 28513,
++      "sha256": "08054f47f386746988b82227c85081cc37a38ccd45221b46c45c8e400f2d809e"
++    },
++    {
++      "repository_path": "deliverables/routecache-c32-toolchain-fixed-20261106/runner-src/plan.json",
++      "bytes": 6856,
++      "sha256": "563b2d45cafd4582c17b6774628aefb8d08b05de6c891249f7ad0ff61a5c799f"
++    },
++    {
++      "repository_path": "deliverables/routecache-c32-toolchain-fixed-20261106/reporting/source-bindings.json",
++      "bytes": 1569,
++      "sha256": "35a07aadf749d7dd50fddbb86657ab6aa956b8b2fed691f444bb4c386e931f90"
++    },
++    {
++      "repository_path": "deliverables/routecache-c32-toolchain-fixed-20261106/reporting/results/all-native-metrics.csv",
++      "bytes": 63963,
++      "sha256": "fe262df1d17a3ee4f8747d47f365034f2f8fa87a23d122f19b5907f0d8f649f0"
++    },
++    {
++      "repository_path": "deliverables/routecache-c32-toolchain-fixed-20261106/reporting/results/native-metric-index.json",
++      "bytes": 30758,
++      "sha256": "d1b3e200546ede57031fcc24d8b3c9b50503751c8392748eda5918e5ac87b372"
++    },
++    {
++      "repository_path": "deliverables/routecache-c32-toolchain-fixed-20261106/reporting/results/acceptance-result.json",
++      "bytes": 1603,
++      "sha256": "27a34fcb82e3b0910cbdf67425db398068e3815ae686465b3aac9a6e95f1a631"
++    },
++    {
++      "repository_path": "deliverables/routecache-c32-toolchain-fixed-20261106/reporting/results/REPORT.md",
++      "bytes": 5229,
++      "sha256": "0803b247cbcc531e1f209c7f3ceb02cef96f07705bf47f5d42c090c7971f4457"
++    }
++  ],
++  "local_materials_index": {
++    "repository_path": "docs/experiments/routecache-stage-closeout-20261106/local-materials.json",
++    "sha256": "111403046ceb75942482a24f8bc12abf703cae9eab6bf03ada7a9e57519a74df"
++  },
++  "publication_boundary": "This is an explicitly derived status/index document, not a renamed original acceptance receipt. No raw HTTP/database/log archives, candidate source or stop-control patch is uploaded by this commit.",
++  "limitations": [
++    "TTFT P50 and TPOT P50 regressions",
++    "No cross-round or order-stability proof",
++    "No real-model, C64 or large-node-count proof",
++    "Gateway binary SHA used for this result is different from B24; no baseline replacement claim"
++  ],
++  "new_experiments": 0,
++  "new_services": 0,
++  "archived_files_retained": 23,
++  "restore_overwrite_allowed": false
++}
+diff --git a/docs/experiments/routecache-stage-closeout-20261106/local-materials.json b/docs/experiments/routecache-stage-closeout-20261106/local-materials.json
+new file mode 100644
+index 0000000..83a90b7
+--- /dev/null
++++ b/docs/experiments/routecache-stage-closeout-20261106/local-materials.json
+@@ -0,0 +1,1396 @@
++{
++  "schema": "routecache_stage_local_materials_locator_v1",
++  "raw_data_uploaded": false,
++  "locator_semantics": "Resolve EVIDENCE_ROOT against the separately retained original experiment root; WORKSPACE_PARENT is its parent. Absolute machine paths are retained only in the local closeout receipt. EXTERNAL_ASSET requires the separately held named asset and matching SHA. LOCAL_ONLY_NOT_UPLOADED describes the original local locator; some summaries may already have byte-identical published views. Public availability is defined by public_repository_evidence, not this local locator list.",
++  "materials": [
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-toolchain-fixed-20261106/RESULT.md"
++      },
++      "bytes": 12725,
++      "sha256": "7f02d3c502e16873c089450b4c3702a8cfaf1c7f9ce1e109a9d7980255ef46aa",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-toolchain-fixed-20261106/runner-src/plan.json"
++      },
++      "bytes": 9320,
++      "sha256": "4170a4218754f688d120988374dcf856e51cb21e8d3a17f4a99e0042be3621db",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-toolchain-fixed-20261106/reporting/source-bindings.json"
++      },
++      "bytes": 1610,
++      "sha256": "6305cddd5e41a78088c095e749e35ede2471bf17b4f7c3a5f2b134db36f08955",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-toolchain-fixed-20261106/reporting/results/acceptance-result.json"
++      },
++      "bytes": 1660,
++      "sha256": "3aa15d81a85597a6b6bfc97a1482cb4a7f071fdc736472bb43f3baa2346612e8",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-toolchain-fixed-20261106/reporting/results/SUMMARY.json"
++      },
++      "bytes": 80411,
++      "sha256": "a5da9718adc91791149b39602f899b22bbb17010dc8ccde14f2f0992c903e67f",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-toolchain-fixed-20261106/reporting/results/arm-01.json"
++      },
++      "bytes": 34628,
++      "sha256": "994e9b415899d5de61fb911cd737f4632d244c9da325c16e05e5cf679d87278a",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-toolchain-fixed-20261106/reporting/results/arm-02.json"
++      },
++      "bytes": 37324,
++      "sha256": "75cf4f2b4265e305e175d87f0a465d3950aecda8c93b3ce165770fac08791c48",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-toolchain-fixed-20261106/reporting/results/all-native-metrics.json"
++      },
++      "bytes": 46152,
++      "sha256": "f46938e404067cffe48b321927e791d8792bad93714735e4673cc8b6b73758e3",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a01/batches/c032-direct/artifacts/profile_export_aiperf.json"
++      },
++      "bytes": 21300,
++      "sha256": "a5704f88c09bc4d063e371a4e28fce40bb657a62ed03836bdb8823af26acde53",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a01/batches/c032-direct/artifacts/profile_export_raw.jsonl"
++      },
++      "bytes": 5109413,
++      "sha256": "c0e376bf5b2726bd06af2d061f0a46c384953232544867486b08b4d6ef6adfbe",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a01/batches/c032-direct/artifacts/profile_export.jsonl"
++      },
++      "bytes": 7580443,
++      "sha256": "820aa001e912e49ea9a5653d615f5667c67f5688df2bb63f4cdc2d711e664db3",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a01/batches/c032-direct/launch.json"
++      },
++      "bytes": 1600,
++      "sha256": "8dab0e53e7b7f7d5c05116695e28ccecec0893973a16c7fec728e587e2fe0424",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a01/batches/c032-direct/window.json"
++      },
++      "bytes": 2283,
++      "sha256": "7c2376681c8efef17d1c1b1688bcaec2bb421bc2e3b96ca7ad59425e3f4731c9",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a02/batches/c032-gateway/artifacts/profile_export_aiperf.json"
++      },
++      "bytes": 21207,
++      "sha256": "0d4f21cf0053dee1b0340a12d54f35e02310ba2e5fdaea1543ecffd7f688fb0b",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a02/batches/c032-gateway/artifacts/profile_export_raw.jsonl"
++      },
++      "bytes": 8178358,
++      "sha256": "b2b530d61ed74e8f1351dfd5facdffca10dafb3a4e2c5a65abe2c69d80ab2ad7",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a02/batches/c032-gateway/artifacts/profile_export.jsonl"
++      },
++      "bytes": 12846346,
++      "sha256": "bbc9b781682c18f23fc1afa73589c1141a93503a7864c539b3adac82d98f623a",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a02/batches/c032-gateway/launch.json"
++      },
++      "bytes": 1556,
++      "sha256": "00c23a4fbac9c2e5bbffdeee733abfb91b73fd53cda5ec229502dcf884473dd3",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a02/batches/c032-gateway/window.json"
++      },
++      "bytes": 2270,
++      "sha256": "1330afe59c8484ebd87c2b7a858363d9a1377a3f445c9bd75cd296efc08b5f53",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a02/batches/c032-gateway/configuration-verification.json"
++      },
++      "bytes": 8289,
++      "sha256": "f96dce114521bc2330ddc844d04d7d85ccb2a955d20b4f646aa1101fb5c0e7d5",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a02/batches/c032-gateway/parser-pair-config-binding-verification.json"
++      },
++      "bytes": 416,
++      "sha256": "e2c62777dde6c56acaa80a408b42bc8dedb044189d09ecad7ebc50467dc0809c",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a02/batches/c032-gateway/native/gateway-config-binding.json"
++      },
++      "bytes": 1747,
++      "sha256": "1b55862288841682736c17dd3a91cef1af565db462787baa1e3a674e0e94892d",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "l32fx/a02/batches/c032-gateway/native/gateway-config-redacted.json"
++      },
++      "bytes": 7336,
++      "sha256": "8e87ee7d556fe34d49355e944c0efa70a148b566442ed79706f45fd5c0ad6811",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "dg22-parser-pair-20261105/prepare/builds/gateway-P.exe"
++      },
++      "bytes": 31807488,
++      "sha256": "2721b8a0a4cd51402139a3f15e0ee435af7f9513516ce1689dece36abadebe9d",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EXTERNAL_ASSET",
++        "name": "mock-backend.exe"
++      },
++      "bytes": 6953472,
++      "sha256": "9ae942ffad5c35d32fde7824b6c379d620fa81cbf55a8da7135c5845134ce1b7",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/RESULT.md"
++      },
++      "bytes": 5686,
++      "sha256": "ffa6297da1b5d7f642461dae73d4ec686b4843e261059617ed91dbfc2bc07654",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/final/FINAL-AUDIT.json"
++      },
++      "bytes": 8798,
++      "sha256": "06ec96166f141542b754f76c41f937ecc5cbcad97b7fc0a1a201c2c9dabf7a3d",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/EXECUTION-FREEZE.json"
++      },
++      "bytes": 12857,
++      "sha256": "6c4424e3e63c7e6856281348a4f03daef37fcfdc8b127203467e1e4b6986721c",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/diagnostic.py"
++      },
++      "bytes": 38032,
++      "sha256": "57e8231b1483f8a75b3af745f077b57f926f4eaf81fa7b5149ec124c4e67d05f",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/final/own-retry-exhaustion.json"
++      },
++      "bytes": 140148,
++      "sha256": "3d5c4fab17a2bf59817fed7f16243a94bbcffe42de920938431c52d3a02f9408",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/qdrant-check/own-inventory.jsonl"
++      },
++      "bytes": 235038,
++      "sha256": "ecd651e193c97f8624624891bd64e1226356f9b18272f16ff4d7769b1ef37b0c",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/qdrant-check/result.json"
++      },
++      "bytes": 4118,
++      "sha256": "f73a4ae3a3735fdb64e863ed10db3b51156a02143cebb29d017fa1b5d3cc801a",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/final/budget-final.json"
++      },
++      "bytes": 2927,
++      "sha256": "30de0b129472e6ffa605d66d56202e7ffc84d7dce1d91f0aaaf04a328509e361",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/final/recovery-index.json"
++      },
++      "bytes": 2040,
++      "sha256": "55cdd24c133f1ae8eacdae02bbb4b2e85d01843c4ad4b7b43309d4e8dea00a1e",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/final/metrics.json"
++      },
++      "bytes": 4756,
++      "sha256": "262242502c8733c4022c6f415e1eb1b60bdde3f28c151878927fb6fc25cb3f35",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/archive6/completion.json"
++      },
++      "bytes": 16471,
++      "sha256": "165047f81fcb5b8f9a2078abed7ae6c17c81533e8326aa0c5736384481e07402",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/archive6/preserved-after.json"
++      },
++      "bytes": 25566,
++      "sha256": "81cc997bd7297be8b577744adcfe27552b9b219e89d76a3442d1bb5a036d7a77",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/RESULT.md"
++      },
++      "bytes": 7384,
++      "sha256": "2bf41c4f82a4a9398d2646f23e2f3f325f16e857dd66b6e5ef8a0cc8b22c8671",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/FINAL-AUDIT.json"
++      },
++      "bytes": 3193,
++      "sha256": "fb15e1824f0eadcac060d03441d05f4fc298f68de77642682317c1c0b791c4f1",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/SOURCE-FREEZE.json"
++      },
++      "bytes": 4149,
++      "sha256": "e6604bd0f84e2df3c011ae5f65edbc4ef545053633d1d50318b230ade48e0311",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/analysis/retry-capacity-audit.json"
++      },
++      "bytes": 10742,
++      "sha256": "66ba6fb08de0b9146aef0e7bd6f58907c2a89f58a9b327452bd079b8a3952ec9",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/diagnostic.py"
++      },
++      "bytes": 42121,
++      "sha256": "0e32eedd10e9bf3d84e4cb0d5ee058627ab3539aa3a2a03df03a4896ad25aa14",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/coverage_watch.py"
++      },
++      "bytes": 10037,
++      "sha256": "850269d04461d94f749f8fa1fedaa1ea2a581ca9a89ea40f6fc3f12107f19c10",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/stop_control.py"
++      },
++      "bytes": 6004,
++      "sha256": "7e60e49c78893ac92b17115352bbcfd33521986d9a56330c98404c5d1181eb8a",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/test_stop_control.py"
++      },
++      "bytes": 22601,
++      "sha256": "337332da73ea386d5bb902c699a69c389f32c76b073567c1bc4ebfd0e98353ae",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/run_stop_tests.py"
++      },
++      "bytes": 3214,
++      "sha256": "49ae3a5dd8d7a6039f90be336ce4af649da20d41f27a09a9ade7627cd0556182",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/audit_preservation.py"
++      },
++      "bytes": 2876,
++      "sha256": "d4391fc4282efdb1b7da050dd36f02975d47a5ef02b67c6695e88b1341e03916",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/seal_revision.py"
++      },
++      "bytes": 4025,
++      "sha256": "44bd81717f5c906820cb07bf8315d07c8bd4b16331b1c3c840d3bafedb6dedaa",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/analysis/analyze_failure.py"
++      },
++      "bytes": 11837,
++      "sha256": "86e7290decea9e206e7c494e9f81a65c5e1740bb6cf7a20b031fbfab728a921a",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/coverage_watch.py"
++      },
++      "bytes": 9544,
++      "sha256": "90e0fda2473be6e949171f6ce3bd8abdacbd9b0ad6cb68a0b61face6a94fbb3d",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/tests/run01/result.json"
++      },
++      "bytes": 6045,
++      "sha256": "bfefcef2fb1d3dd644b2dbfbeb64d6bed6782e1f517b248334ae2bf474b79d10",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/tests/run02/result.json"
++      },
++      "bytes": 4170,
++      "sha256": "8c8b54aa1d99959c4c42799a907c2dbba766e55562c50b34698ee166307e9901",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stop-control-repair-20261106/tests/run03/result.json"
++      },
++      "bytes": 4397,
++      "sha256": "95d714e37a045f04a64d0785ec5e745477ac060a10ae97cf6d20ec4e48947d48",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "load-ledger.jsonl"
++      },
++      "bytes": 113304,
++      "sha256": "f35d5cee7f360e89887fcd2d9473e3bd2d2c35de448073cf66b36a706da60f83",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/01/restore-map.json"
++      },
++      "bytes": 2327,
++      "sha256": "a5fe92093e29cb7add59e67161a40795adeaabd838980d0242c190cd9c1340dd",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/01-baseline-2595c963ca76-gateway.stdout.log.gz"
++      },
++      "bytes": 7213956,
++      "sha256": "64a1127a3a1c21478c1682445a45143de910e5904f05df9de0b2ebfc0aaba45a",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/02/restore-map.json"
++      },
++      "bytes": 2386,
++      "sha256": "78ff3b7885a41764374f91333b8ee3d27949518d0be669f6079b2b3c763d6a52",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/02-baseline-338a53614252-profile_export_raw.jsonl.gz"
++      },
++      "bytes": 19857225,
++      "sha256": "ba66459090e7c8c867b262207b5314a1ac05c2d1ec5ac8ad6ffcfc3ef17f2adc",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/03/restore-map.json"
++      },
++      "bytes": 2334,
++      "sha256": "4a7bebfe3eae2cc62c4f6ab837c46257e5d267bc222f9f42e481427a2b63ef23",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/03-baseline-0b075907762b-gateway.stdout.log.gz"
++      },
++      "bytes": 7207601,
++      "sha256": "ca92247baf802c7b634cc9bd6820fef5d59e8b39e426385f66a5918269a31b81",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/04/restore-map.json"
++      },
++      "bytes": 2376,
++      "sha256": "56c08b51ac763d80afbf87db43c2f4b52b5d9c6d8dbc890895fc1b1af86914fc",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/04-baseline-9bc3cb2bfc0c-profile_export_raw.jsonl.gz"
++      },
++      "bytes": 14530967,
++      "sha256": "a4d8c1b41286e6fceda8f435b9b4f7d12e1c55ab9b24f077765a5a903c69ca82",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/05/restore-map.json"
++      },
++      "bytes": 2215,
++      "sha256": "cdb7f2e5f721e85b9879fa46f0312606bd2b9e44f32bc9399a29d80cecca4736",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/05-openloop-5eefdb86368c-profile_export_raw.jsonl.gz"
++      },
++      "bytes": 16512167,
++      "sha256": "32315b87b5e66bff88228e848f49548813893323bf4458920c7931e4573fa677",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/06/restore-map.json"
++      },
++      "bytes": 2365,
++      "sha256": "2d938d8a1cdb6198b4dca8a819a03ecadd39e07659064948a99e9087dd256595",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/06-baseline-d135023fb3e2-profile_export_raw.jsonl.gz"
++      },
++      "bytes": 17965883,
++      "sha256": "eeda960ae36e21da4cc784ab7cea06bb7c585043ebf773b49dc6cb52de6601f9",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/07/restore-map.json"
++      },
++      "bytes": 2226,
++      "sha256": "79cb2257ecc4ec706d0fe959f842a4958b98642a9d3cf070a3e1101442bf5942",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/07-openloop-d8ca3df2a5ad-profile_export_raw.jsonl.gz"
++      },
++      "bytes": 13240877,
++      "sha256": "45ea30125de69bef90894f45366e9dd0a2f858304e96dceef8b20010d7913fdf",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/08/restore-map.json"
++      },
++      "bytes": 2365,
++      "sha256": "736fc21a39ecb23cd431fb9c8f7ceaa44370330d5857cdf8d8cc9cce3e11b450",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/08-baseline-0b71d03612bb-profile_export.jsonl.gz"
++      },
++      "bytes": 21403175,
++      "sha256": "73db2c63fd78fe8b0d8d4bf13129b81d1a09c7cef2241fcfcac8aff673b75702",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/09/restore-map.json"
++      },
++      "bytes": 2215,
++      "sha256": "b9a173974d077f89a7b9f68ecaf4a1a92f72693af7d330d80bdbe2eaa8209032",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/09-openloop-5f8406bb1c6f-profile_export.jsonl.gz"
++      },
++      "bytes": 25819248,
++      "sha256": "a68ed5a7e7970ed6e8e4ea0b8cf524a606205c927e66ff652d46cfa90e392ddd",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/10/restore-map.json"
++      },
++      "bytes": 2377,
++      "sha256": "59b1a1e9a6b296b8b257b6bc13e9d38349e18877a2545d0f6c9f056e4f6708e5",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/10-baseline-9430c1450001-profile_export.jsonl.gz"
++      },
++      "bytes": 27618706,
++      "sha256": "d44c4c4a0d0bdc493c81436ed811f46c35eb2e6692ed76ec14e20d2ce4fff467",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/11/restore-map.json"
++      },
++      "bytes": 2356,
++      "sha256": "3a0a94d7083e861d21f2314bd5cb24e3d1efe1166b04f4ff094a091aae714d87",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/11-baseline-f3dc51c8ddd9-profile_export.jsonl.gz"
++      },
++      "bytes": 27556778,
++      "sha256": "23ab17dd1c3a59bfd04576326f7b305c6a5776e5cb57ab3c37d7ed40c37d4a42",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/12/restore-map.json"
++      },
++      "bytes": 2344,
++      "sha256": "c56971692d98aa9983627f7e94381b42d27c094825ee80d9dcc4418a41f66315",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/12-baseline-f02e4f72b47b-profile_export.jsonl.gz"
++      },
++      "bytes": 19286463,
++      "sha256": "95da0ff2af1963bb1b80e22bafec54cbe8d48adb5fb7d03e64c79cec608b3996",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/13/restore-map.json"
++      },
++      "bytes": 2195,
++      "sha256": "30e68c87bdce3ac849f632eb09d1ab7cc105965137ab7e3474c9d7e638c50b30",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/13-openloop-e504b464ef89-gateway.stdout.log.gz"
++      },
++      "bytes": 5740106,
++      "sha256": "33943040c1849b82898d3764bb669ec8df1cb5218b977a9346605f29a0b8973a",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/14/restore-map.json"
++      },
++      "bytes": 2357,
++      "sha256": "26a1f402a3164d7ac77f75095e0d3dd5dc4243906262d953a98ccb4e813e47c9",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/14-baseline-c8b2ae8d435c-gateway.stdout.log.gz"
++      },
++      "bytes": 4750714,
++      "sha256": "ddebcf955269c5ff9bae9103fd0bbce6595b644c8311a61e33c9978d49ad4c32",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/15/restore-map.json"
++      },
++      "bytes": 2214,
++      "sha256": "5432b1383a4bf1e15d29df51d2a3c6c01b527d641d5bd58d8b099e3f9ee5b319",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/15-openloop-b0e42e056e36-profile_export_raw.jsonl.gz"
++      },
++      "bytes": 9235487,
++      "sha256": "3f56ad9738793919b21b7d777eb48baa58b11926447003ccf5fa251571060fb6",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/16/restore-map.json"
++      },
++      "bytes": 2335,
++      "sha256": "5dea71b2a18d3a0eeddfc2bbecf57dfb67c5129c50309856621784300ce28451",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v1/16-baseline-d62c987bbd4f-gateway.stdout.log.gz"
++      },
++      "bytes": 4397923,
++      "sha256": "05168ff67c5a24f9f6a84f8a9e3659712ed54fe09c8b02ae8dcf90d7ce9bf0a8",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-epochs-resume17-20261106/archive17/state/17/restore-map.json"
++      },
++      "bytes": 943,
++      "sha256": "b649521849be14d2cb2b9ef3031c5689f89c3b8320bcc20acf6ab77ccc79eaf0",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v2/17-baseline-4524353fa589-profile_export_raw.jsonl.gz"
++      },
++      "bytes": 7309708,
++      "sha256": "7b2d383280acac95ad6e8bb90b19fb6ae4d665ee71600c90855a79a453299d2a",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/archive6/state/18/restore-map.json"
++      },
++      "bytes": 983,
++      "sha256": "9e1012c0b39bdc613edfa0dcff1242c760167a4b917d02b89205d3631d81224d",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v4-route/18-baseline-9eb90ed33064-profile_export.jsonl.gz"
++      },
++      "bytes": 9368434,
++      "sha256": "f7dbfaadf699a6d6144093a5e0baff60c61534a1daf32ce3d3b53cbd5cf23d0e",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/archive6/state/19/restore-map.json"
++      },
++      "bytes": 984,
++      "sha256": "28c26383b1f473d216b5963403e14890d2cbe825db6e70c858cf62dc3860a72d",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v4-route/19-baseline-26485b39fc36-profile_export.jsonl.gz"
++      },
++      "bytes": 13811045,
++      "sha256": "2e4cc3df4164ae765e1fb225e8dc4c69f10bb1b188f78f15496b80fdcd41045e",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/archive6/state/20/restore-map.json"
++      },
++      "bytes": 991,
++      "sha256": "cd2e0bc692f2c685aa316507950f0c55331aedf08e7303e8979ace7a6b505e4c",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v4-route/20-openloop-50da1ef6f44b-profile_export_raw.jsonl.gz"
++      },
++      "bytes": 6615687,
++      "sha256": "7fa6b16f99cf85be126aaf0557396e0ef5ce3c58a875fe0436c8d74eb5bcce9c",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/archive6/state/21/restore-map.json"
++      },
++      "bytes": 983,
++      "sha256": "1762a2bc3a91fbde75ef81c3999984eb6d1c3c1ff69d3be8c40905b10a60bda2",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v4-route/21-openloop-ea4bce27a371-profile_export.jsonl.gz"
++      },
++      "bytes": 12839780,
++      "sha256": "5773bdfdfd5a820a9f931fdae177a99f75cbfef23c8ecc0c70e0c16cdbcde808",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/archive6/state/22/restore-map.json"
++      },
++      "bytes": 976,
++      "sha256": "231ce53bce8229db5d69d066db09ac5296aa31747ccf5b030ff2ab118da57129",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v4-route/22-openloop-92d80fff1bea-profile_export.jsonl.gz"
++      },
++      "bytes": 9714692,
++      "sha256": "e651341bec58ae5b35cc5bc6a7854d817901d8367b3c6d0960df0b3b95311695",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-online-execution-v5-20261106/archive6/state/23/restore-map.json"
++      },
++      "bytes": 967,
++      "sha256": "15e96d4dcd03413ec6c47849761049f05bb6e09e340a6aa841721c4bb8362d31",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "evidence-archives/online-epochs-space-v4-route/23-openloop-0e357b8689de-gateway.stdout.log.gz"
++      },
++      "bytes": 4013327,
++      "sha256": "b80218fa0e4e6e5d9fce9b6938102352ee6144bc5e81ee2d507305d1e3e9efb6",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stage-closeout-20261106/performance-audit.json"
++      },
++      "bytes": 70946,
++      "sha256": "1347984adba50540e9ab2cfd25174ae9c1fede571efdd39be9da96fd353ccc5a",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "c32-stage-closeout-20261106/status-audit.json"
++      },
++      "bytes": 50419,
++      "sha256": "ce15bb07db19c6afbdefd396ecd4b7127066cdfa7af418f8333778e09a5372fd",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "dg22-parser-pair-20261105/prepare/build-inputs-v2.json"
++      },
++      "bytes": 1040120,
++      "sha256": "cabc3044269eb639b9fad5de538915284c9dc5810e10a1975ec9a49287147800",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "locator": {
++        "root": "EVIDENCE_ROOT",
++        "relative_path": "dg22-parser-pair-20261105/prepare/build-receipt.json"
++      },
++      "bytes": 80016,
++      "sha256": "4a2635ff4c91971c6362e7602cbcb7d98dd65720fd63d554fb5e4c618c3399d4",
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    }
++  ],
++  "archives": [
++    {
++      "rank": 1,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/01-baseline-2595c963ca76-gateway.stdout.log.gz"
++        },
++        "bytes": 7213956,
++        "sha256": "64a1127a3a1c21478c1682445a45143de910e5904f05df9de0b2ebfc0aaba45a"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/01/restore-map.json"
++        },
++        "bytes": 2327,
++        "sha256": "a5fe92093e29cb7add59e67161a40795adeaabd838980d0242c190cd9c1340dd"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 2,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/02-baseline-338a53614252-profile_export_raw.jsonl.gz"
++        },
++        "bytes": 19857225,
++        "sha256": "ba66459090e7c8c867b262207b5314a1ac05c2d1ec5ac8ad6ffcfc3ef17f2adc"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/02/restore-map.json"
++        },
++        "bytes": 2386,
++        "sha256": "78ff3b7885a41764374f91333b8ee3d27949518d0be669f6079b2b3c763d6a52"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 3,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/03-baseline-0b075907762b-gateway.stdout.log.gz"
++        },
++        "bytes": 7207601,
++        "sha256": "ca92247baf802c7b634cc9bd6820fef5d59e8b39e426385f66a5918269a31b81"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/03/restore-map.json"
++        },
++        "bytes": 2334,
++        "sha256": "4a7bebfe3eae2cc62c4f6ab837c46257e5d267bc222f9f42e481427a2b63ef23"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 4,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/04-baseline-9bc3cb2bfc0c-profile_export_raw.jsonl.gz"
++        },
++        "bytes": 14530967,
++        "sha256": "a4d8c1b41286e6fceda8f435b9b4f7d12e1c55ab9b24f077765a5a903c69ca82"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/04/restore-map.json"
++        },
++        "bytes": 2376,
++        "sha256": "56c08b51ac763d80afbf87db43c2f4b52b5d9c6d8dbc890895fc1b1af86914fc"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 5,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/05-openloop-5eefdb86368c-profile_export_raw.jsonl.gz"
++        },
++        "bytes": 16512167,
++        "sha256": "32315b87b5e66bff88228e848f49548813893323bf4458920c7931e4573fa677"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/05/restore-map.json"
++        },
++        "bytes": 2215,
++        "sha256": "cdb7f2e5f721e85b9879fa46f0312606bd2b9e44f32bc9399a29d80cecca4736"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 6,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/06-baseline-d135023fb3e2-profile_export_raw.jsonl.gz"
++        },
++        "bytes": 17965883,
++        "sha256": "eeda960ae36e21da4cc784ab7cea06bb7c585043ebf773b49dc6cb52de6601f9"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/06/restore-map.json"
++        },
++        "bytes": 2365,
++        "sha256": "2d938d8a1cdb6198b4dca8a819a03ecadd39e07659064948a99e9087dd256595"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 7,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/07-openloop-d8ca3df2a5ad-profile_export_raw.jsonl.gz"
++        },
++        "bytes": 13240877,
++        "sha256": "45ea30125de69bef90894f45366e9dd0a2f858304e96dceef8b20010d7913fdf"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/07/restore-map.json"
++        },
++        "bytes": 2226,
++        "sha256": "79cb2257ecc4ec706d0fe959f842a4958b98642a9d3cf070a3e1101442bf5942"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 8,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/08-baseline-0b71d03612bb-profile_export.jsonl.gz"
++        },
++        "bytes": 21403175,
++        "sha256": "73db2c63fd78fe8b0d8d4bf13129b81d1a09c7cef2241fcfcac8aff673b75702"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/08/restore-map.json"
++        },
++        "bytes": 2365,
++        "sha256": "736fc21a39ecb23cd431fb9c8f7ceaa44370330d5857cdf8d8cc9cce3e11b450"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 9,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/09-openloop-5f8406bb1c6f-profile_export.jsonl.gz"
++        },
++        "bytes": 25819248,
++        "sha256": "a68ed5a7e7970ed6e8e4ea0b8cf524a606205c927e66ff652d46cfa90e392ddd"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/09/restore-map.json"
++        },
++        "bytes": 2215,
++        "sha256": "b9a173974d077f89a7b9f68ecaf4a1a92f72693af7d330d80bdbe2eaa8209032"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 10,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/10-baseline-9430c1450001-profile_export.jsonl.gz"
++        },
++        "bytes": 27618706,
++        "sha256": "d44c4c4a0d0bdc493c81436ed811f46c35eb2e6692ed76ec14e20d2ce4fff467"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/10/restore-map.json"
++        },
++        "bytes": 2377,
++        "sha256": "59b1a1e9a6b296b8b257b6bc13e9d38349e18877a2545d0f6c9f056e4f6708e5"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 11,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/11-baseline-f3dc51c8ddd9-profile_export.jsonl.gz"
++        },
++        "bytes": 27556778,
++        "sha256": "23ab17dd1c3a59bfd04576326f7b305c6a5776e5cb57ab3c37d7ed40c37d4a42"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/11/restore-map.json"
++        },
++        "bytes": 2356,
++        "sha256": "3a0a94d7083e861d21f2314bd5cb24e3d1efe1166b04f4ff094a091aae714d87"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 12,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/12-baseline-f02e4f72b47b-profile_export.jsonl.gz"
++        },
++        "bytes": 19286463,
++        "sha256": "95da0ff2af1963bb1b80e22bafec54cbe8d48adb5fb7d03e64c79cec608b3996"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/12/restore-map.json"
++        },
++        "bytes": 2344,
++        "sha256": "c56971692d98aa9983627f7e94381b42d27c094825ee80d9dcc4418a41f66315"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 13,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/13-openloop-e504b464ef89-gateway.stdout.log.gz"
++        },
++        "bytes": 5740106,
++        "sha256": "33943040c1849b82898d3764bb669ec8df1cb5218b977a9346605f29a0b8973a"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/13/restore-map.json"
++        },
++        "bytes": 2195,
++        "sha256": "30e68c87bdce3ac849f632eb09d1ab7cc105965137ab7e3474c9d7e638c50b30"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 14,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/14-baseline-c8b2ae8d435c-gateway.stdout.log.gz"
++        },
++        "bytes": 4750714,
++        "sha256": "ddebcf955269c5ff9bae9103fd0bbce6595b644c8311a61e33c9978d49ad4c32"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/14/restore-map.json"
++        },
++        "bytes": 2357,
++        "sha256": "26a1f402a3164d7ac77f75095e0d3dd5dc4243906262d953a98ccb4e813e47c9"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 15,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/15-openloop-b0e42e056e36-profile_export_raw.jsonl.gz"
++        },
++        "bytes": 9235487,
++        "sha256": "3f56ad9738793919b21b7d777eb48baa58b11926447003ccf5fa251571060fb6"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/15/restore-map.json"
++        },
++        "bytes": 2214,
++        "sha256": "5432b1383a4bf1e15d29df51d2a3c6c01b527d641d5bd58d8b099e3f9ee5b319"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 16,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v1/16-baseline-d62c987bbd4f-gateway.stdout.log.gz"
++        },
++        "bytes": 4397923,
++        "sha256": "05168ff67c5a24f9f6a84f8a9e3659712ed54fe09c8b02ae8dcf90d7ce9bf0a8"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-execution-20261106/archive-tool/state/16/restore-map.json"
++        },
++        "bytes": 2335,
++        "sha256": "5dea71b2a18d3a0eeddfc2bbecf57dfb67c5129c50309856621784300ce28451"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 17,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v2/17-baseline-4524353fa589-profile_export_raw.jsonl.gz"
++        },
++        "bytes": 7309708,
++        "sha256": "7b2d383280acac95ad6e8bb90b19fb6ae4d665ee71600c90855a79a453299d2a"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-epochs-resume17-20261106/archive17/state/17/restore-map.json"
++        },
++        "bytes": 943,
++        "sha256": "b649521849be14d2cb2b9ef3031c5689f89c3b8320bcc20acf6ab77ccc79eaf0"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 18,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v4-route/18-baseline-9eb90ed33064-profile_export.jsonl.gz"
++        },
++        "bytes": 9368434,
++        "sha256": "f7dbfaadf699a6d6144093a5e0baff60c61534a1daf32ce3d3b53cbd5cf23d0e"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-execution-v5-20261106/archive6/state/18/restore-map.json"
++        },
++        "bytes": 983,
++        "sha256": "9e1012c0b39bdc613edfa0dcff1242c760167a4b917d02b89205d3631d81224d"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 19,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v4-route/19-baseline-26485b39fc36-profile_export.jsonl.gz"
++        },
++        "bytes": 13811045,
++        "sha256": "2e4cc3df4164ae765e1fb225e8dc4c69f10bb1b188f78f15496b80fdcd41045e"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-execution-v5-20261106/archive6/state/19/restore-map.json"
++        },
++        "bytes": 984,
++        "sha256": "28c26383b1f473d216b5963403e14890d2cbe825db6e70c858cf62dc3860a72d"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 20,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v4-route/20-openloop-50da1ef6f44b-profile_export_raw.jsonl.gz"
++        },
++        "bytes": 6615687,
++        "sha256": "7fa6b16f99cf85be126aaf0557396e0ef5ce3c58a875fe0436c8d74eb5bcce9c"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-execution-v5-20261106/archive6/state/20/restore-map.json"
++        },
++        "bytes": 991,
++        "sha256": "cd2e0bc692f2c685aa316507950f0c55331aedf08e7303e8979ace7a6b505e4c"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 21,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v4-route/21-openloop-ea4bce27a371-profile_export.jsonl.gz"
++        },
++        "bytes": 12839780,
++        "sha256": "5773bdfdfd5a820a9f931fdae177a99f75cbfef23c8ecc0c70e0c16cdbcde808"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-execution-v5-20261106/archive6/state/21/restore-map.json"
++        },
++        "bytes": 983,
++        "sha256": "1762a2bc3a91fbde75ef81c3999984eb6d1c3c1ff69d3be8c40905b10a60bda2"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 22,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v4-route/22-openloop-92d80fff1bea-profile_export.jsonl.gz"
++        },
++        "bytes": 9714692,
++        "sha256": "e651341bec58ae5b35cc5bc6a7854d817901d8367b3c6d0960df0b3b95311695"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-execution-v5-20261106/archive6/state/22/restore-map.json"
++        },
++        "bytes": 976,
++        "sha256": "231ce53bce8229db5d69d066db09ac5296aa31747ccf5b030ff2ab118da57129"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    },
++    {
++      "rank": 23,
++      "archive": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "evidence-archives/online-epochs-space-v4-route/23-openloop-0e357b8689de-gateway.stdout.log.gz"
++        },
++        "bytes": 4013327,
++        "sha256": "b80218fa0e4e6e5d9fce9b6938102352ee6144bc5e81ee2d507305d1e3e9efb6"
++      },
++      "restore_map": {
++        "locator": {
++          "root": "EVIDENCE_ROOT",
++          "relative_path": "c32-online-execution-v5-20261106/archive6/state/23/restore-map.json"
++        },
++        "bytes": 967,
++        "sha256": "15e96d4dcd03413ec6c47849761049f05bb6e09e340a6aa841721c4bb8362d31"
++      },
++      "availability": "LOCAL_ONLY_NOT_UPLOADED"
++    }
++  ]
++}

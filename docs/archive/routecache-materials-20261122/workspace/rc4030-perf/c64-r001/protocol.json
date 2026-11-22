@@ -1,0 +1,160 @@
+{
+  "schema": "routecache-c64-r001-v1",
+  "stage": "c64-initial",
+  "cells": [
+    [
+      64,
+      "OVERALL"
+    ]
+  ],
+  "windows": 16,
+  "window_seconds": 60,
+  "grace_seconds": 120,
+  "prime_per_window": 4,
+  "order": [
+    "P01_A",
+    "P01_B",
+    "P02_B",
+    "P02_A",
+    "P03_B",
+    "P03_A",
+    "P04_A",
+    "P04_B",
+    "P05_A",
+    "P05_B",
+    "P06_B",
+    "P06_A",
+    "P07_B",
+    "P07_A",
+    "P08_A",
+    "P08_B"
+  ],
+  "cache_pairs_per_cell": 0,
+  "screen_order": [
+    [
+      16,
+      16
+    ]
+  ],
+  "mock": {
+    "fast_nodes": 2,
+    "slow_nodes": 2,
+    "fast_base_ms": 120,
+    "slow_base_ms": 260,
+    "fast_tpot_ms": 8,
+    "slow_tpot_ms": 14,
+    "queue_threshold": 16,
+    "queue_slope_ms": 40,
+    "max_queue_delay_ms": 1500,
+    "max_inflight": 200,
+    "prefix_cache_capacity": 0,
+    "deterministic_request_seed": true,
+    "model_name": "Qwen3.8-27B",
+    "tokens_min": 128,
+    "tokens_max": 128,
+    "rng_seeds": [
+      20261114,
+      20261115,
+      20261116,
+      20261117
+    ],
+    "ports": [
+      19401,
+      19402,
+      19403,
+      19404
+    ],
+    "stage_timing_header": false
+  },
+  "input_contract": "original frozen 50% semantic REPEAT/50% NEW; full payloads and output-unit contract unchanged",
+  "safety": {
+    "threshold": 0.92,
+    "margin": 0.08,
+    "query_concurrency": 16,
+    "vector_concurrency": 16,
+    "sync_budget_ms": 100
+  },
+  "measurement": "same raw-wire nearest-rank P99/P95/P55, mean per-request TPOT including replay zeros; origin TPOT separate; native RPS",
+  "inference": {
+    "unit": "whole adjacent A/B window pair",
+    "method": "two-sided Student t 95% CI on paired percent improvement",
+    "df": 7,
+    "t_critical": 2.3646242515927844,
+    "pooled": "exact rational nearest rank from all successful raw request TTFT; request mean TPOT",
+    "request_level_pseudoreplication": false,
+    "average_window_p99_as_pooled": false,
+    "multiplicity": "one predeclared joint primary endpoint; both must pass; secondary exploratory"
+  },
+  "quality": {
+    "request_integrity": "all payload, 128 units, completion, peak C64, NEW reuse and origin audits mandatory",
+    "config_factual_answer": "known FAIL; independently recheck C64 returned text against frozen config, never infer from tags",
+    "cache_source_match": "UNKNOWN unless independently bound to stored answer; NEW=0 alone insufficient",
+    "real_generation_model": "NOT_RUN"
+  },
+  "scope": "fixed generation Mock; no real generation-model performance claim; no CPU isolation or route-policy experiment",
+  "activation": "no stage auto-start or automatic winner; flags default OFF; features enable only one flag in B with both cache arms ON",
+  "failure": "stop at first failure, preserve all attempts; no --only/resume/overwrite; explicit new campaign for recovery",
+  "round_id": "C64-R001",
+  "kind": "initial",
+  "feature": null,
+  "pairs": 8,
+  "window_pairs": [
+    [
+      "P01_A",
+      "P01_B"
+    ],
+    [
+      "P02_A",
+      "P02_B"
+    ],
+    [
+      "P03_A",
+      "P03_B"
+    ],
+    [
+      "P04_A",
+      "P04_B"
+    ],
+    [
+      "P05_A",
+      "P05_B"
+    ],
+    [
+      "P06_A",
+      "P06_B"
+    ],
+    [
+      "P07_A",
+      "P07_B"
+    ],
+    [
+      "P08_A",
+      "P08_B"
+    ]
+  ],
+  "window_order_rule": "AB BA BA AB repeated; fixed before first request",
+  "owner_chat": "01a1df73-c8d1-7340-b37e-53333dfb33e1",
+  "original_authorization_message_id": "01a1df47-7920-7df3-895b-82badbd02ea0",
+  "authorization_text_sha256": "3337d3b860bc61ec69b68eec00757ca0123654de96f4a4e21ca5bdc624e4fa89",
+  "targets": {
+    "ttft_p99_gain_percent": 40,
+    "tpot_all_gain_percent": 30
+  },
+  "pass_rule": "Same complete version; pooled gains and paired CI lower bounds >=40/30; at least 8 pairs; all separate quality gates PASS.",
+  "stop_rule": "Run every declared window unless runtime/integrity safety failure or user stop; retain all failed windows; no optional stopping or favourable-window selection.",
+  "final_acceptance_eligible": true,
+  "feature_adoption_rule": "Exploratory OFF/ON: both P99 and TPOT paired CI lower >0, no P95/origin TPOT regression, independent correctness checks pass. Otherwise retain anchor.",
+  "affinity": {
+    "policy": "inherited OS scheduling; no affinity mutation",
+    "exclusive_host_cpu_claim": false
+  },
+  "environment": {
+    "GOMAXPROCS": "4",
+    "local_cpu_only_semantic_models": true,
+    "threads": 16,
+    "slots": 16,
+    "context_per_slot": 256
+  },
+  "cumulative_rule": "Recompute from fixed same-batch direct baseline; no percent addition; external q64-01 excluded",
+  "frozen_input_prefix_note": "Timed closed loop consumes different prefix lengths of identical input; whole-system comparison, not request-matched causal effect."
+}

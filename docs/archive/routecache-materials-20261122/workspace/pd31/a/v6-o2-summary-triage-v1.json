@@ -1,0 +1,56 @@
+{
+  "schema": "pd31_A_v6_O2_summary_triage_v1",
+  "scope": "Existing small adjudication/independent/actual summaries, frozen plans, CSV headers, first Mock stage schema and filename indexes only. No full CSV/log analysis, archive decompression, tests or traffic executed by A.",
+  "protocol_denominator_check": {
+    "v6_D1_O1_D2_O2_formal_population": 14400,
+    "v6_D1_O1_D2_O2_NEW_population": 7200,
+    "all_phase_population_each": 14468,
+    "v6_O1_O2_all_success_and_independent_valid": true,
+    "v6_O1_O2_gateway_binary_sha256": "47545277ff755e8a7289cbfa117b112665c315240d1e17e5de3d2b7e934e3c3f",
+    "v6_O1_O2_Mock_binary_sha256": "4665941adc7aa39a231c5ef811478e031f583be48d3b4bd8057e7791206026de",
+    "formal_trace_sha256": "4691cc2ea0974828fb0d98fdf1e38de58bd8a2c146fb9cac160b3d0e1cae9ded",
+    "formal_protocol_sha256": "00d08e10400eab489cd0114473ec506a2b2d4c4bc75dc720f323e19bf41f1fdf",
+    "O1_seed": 2026103103,
+    "O2_seed": 2026103104,
+    "finding": "No denominator, trace, binary or metric-definition mismatch is visible in these summaries. The round2 reduction formula uses its own D2 denominator correctly. Seeds differ by preregistered round; O1/O2 are not identical stochastic realizations. Row-level recomputation remains delegated to main's next serialized diagnostic."
+  },
+  "observed": {
+    "v6_O1": {"TTFT_P99_ms": 477.0682, "NEW_P99_ms_per_workunit": 16.015552112676055, "formal_HIT": 4533, "formal_MISS": 9867, "actual_completed_generations_all_phases": 9911, "dispatch_lag_P99_ms": 0.912},
+    "v6_O2": {"TTFT_P99_ms": 1214.4911, "NEW_P99_ms_per_workunit": 29.281027777777776, "formal_HIT": 4174, "formal_MISS": 10226, "actual_completed_generations_all_phases": 10270, "dispatch_lag_P99_ms": 0.8878},
+    "v5_O2_conditional_only": {"seed": 2026103104, "TTFT_P99_ms": 1217.3279, "NEW_P99_ms_per_workunit": 29.337442105263154, "formal_HIT": 4171, "formal_MISS": 10229, "actual_completed_generations_all_phases": 10273, "dispatch_lag_P99_ms": 1.1638, "source_evidence_valid": false},
+    "hit_loss_v6_O2_vs_O1": 359,
+    "additional_average_formal_generation_requests_per_second": 0.5983333333333334,
+    "interpretation": "v6 O2 resembles historical seed04 v5 O2 conditional performance, while old v5 O2 remains definitively source-invalid. This weakens a claim that the slowdown is unique to the new fact gate, but does not identify a cause. Improved dispatch-lag P99 gives no evidence for a larger client scheduling tail as the explanation."
+  },
+  "actual_Mock_schema": {
+    "event": "mock_request_stages",
+    "confirmed_fields": ["request_id", "status", "queue_rule_ms", "queue_wall_ms", "prefill_rule_ms", "prefill_wall_ms", "first_content_elapsed_ms", "decode_wall_ms", "decode_sleep_sum_ms", "output_work_units", "queue_threshold", "queue_slope_ms", "max_queue_delay_ms", "batch_threshold", "batch_slope", "batch_max_multiple"],
+    "active_inflight_in_event": null,
+    "schema_distinction": "pd31_C_physical_completed_generation_v2 is the C physical-audit report schema; it is not an event named completed_generation_v2 in the Mock log. No active/inflight field was found in the inspected Mock event schema. Do not invent one or call a queue-derived inference observed concurrency."
+  },
+  "pending_diagnostic": {
+    "helper": "analyze-v6-degradation-v1.py",
+    "run_only_by_main": true,
+    "cases": ["pdy1/v6-O1", "pdy2/v6-O2", "pdx2/v5-O2-conditional"],
+    "per_file_cap_bytes": 16777216,
+    "total_input_cap_bytes": 100663296,
+    "output_cap_bytes": 4194304,
+    "output_policy": "new absolute file O_EXCL; failures retained as a new error report",
+    "questions": [
+      "Do independent-summary P99 and full14400/NEW7200 identities match direct CSV recomputation?",
+      "Which frozen20s buckets and S1-S4/NEW/REPEAT cohorts lose hits or gain first-content/generation-window latency?",
+      "Do request-ID-joined Mock queue-rule/wall and decode-sleep diagnostics rise in the same windows, and how often does the configured800ms queue cap occur?",
+      "Does seed04's additional0.5983 average generated requests/s coincide with a queue/decode transition? This feedback mechanism remains a hypothesis until the time-resolved observations exist."
+    ],
+    "not_read": ["native archives", "source-ledger archives", "Gateway gzip", "raw response archives"]
+  },
+  "series_status": {
+    "v6_round1_qualified": true,
+    "v6_round2_evidence_valid_but_performance_failed": true,
+    "D3_O3_paused_by_main": true,
+    "objective_achieved": false,
+    "no_splicing_first_round_into_new_candidate": true,
+    "targets_unchanged": {"TTFT_P99_reduction": 0.5, "NEW_generation_window_P99_reduction": 0.3},
+    "no_concurrency_or_curve_decision_from_this_triage": true
+  }
+}

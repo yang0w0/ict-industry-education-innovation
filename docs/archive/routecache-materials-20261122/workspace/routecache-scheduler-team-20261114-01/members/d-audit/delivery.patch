@@ -1,0 +1,1575 @@
+diff --git a/READINESS-GATES.json b/READINESS-GATES.json
+new file mode 100644
+--- /dev/null
++++ b/READINESS-GATES.json
+@@ -0,0 +1,41 @@
++{
++  "schema": "scheduler-readiness-gates/v1",
++  "owner": "D-audit",
++  "controller_thread": "01a1d907-b2b5-7e43-8cdc-d985b0695553",
++  "phase": "OFFLINE_ONLY",
++  "authority": "CONTRACT-01.json; gates are a reviewable proposal, not an execution ticket",
++  "candidate_readiness": "A_STATIC_ACCEPT_FOR_NARROW_TEST_B_REV1_BLOCKED_C_COMPONENT_ONLY_FROZEN_RUNTIME_UNKNOWN",
++  "paths": {"team_root": "../..", "baseline": "../../baseline/source", "legacy_evidence": "../../../routecache-scheduler-only-c32-20261114-02"},
++  "scope_notes": [
++    "CONTRACT-02 freezes A/B timing implementation; CONTRACT-03 freezes isolated C component only; CONTRACT-04 freezes Mock-only N1/stop/consensus admission. None authorizes native/Go/HTTP execution.",
++    "D has no private source checkout; baseline AGENTS.md and relevant interface documents were read without editing any source.",
++    "The old experiment remains valid for its configured weighted_cost stack; it cannot qualify a working general-N enhancement.",
++    "Two-candidate DG22 is a legacy experiment scope restriction. It is a blocker for the requested four-candidate enhancement, not proof that weighted_cost did not run.",
++    "No real GPU, Go, native backend, HTTP, service or load test is authorized by this document."
++  ],
++  "legacy_findings": [
++    {"id": "L1", "classification": "RECORDED_RUNTIME_BLOCKER_FOR_NEW_SCOPE", "fact": "S1/S2: 640/640 evaluation decisions bypassed, 4 candidates each; reason not_exactly_two_known_eligible_candidates", "limits": "Source hashes match the baseline; source line assertion comes from scheduler-readiness.json, not an independent whole-source review."},
++    {"id": "L2", "classification": "INDEPENDENTLY_CONFIRMED_MISSING_WIRE", "fact": "S1/S2: 960/960 full successful business streams have usage, finish and DONE, with zero mock_diagnostic and zero timings; all 960 service_curve exclusions backend_timing_unavailable, source none", "limits": "Guard retains combined backend_timing_unavailable_or_unit_mismatch. Missing wire is independently established; default ms/backend_output_token label on unavailable target is not proof of an actual measured unit conflict. See evidence-audit.json."},
++    {"id": "L3", "classification": "BASE_ROUTER_ACTIVE", "fact": "745 lowest_cost plus 215 tie_break_weighted_random selections over 960 business requests", "limits": "Near-zero RR/S deltas cannot all be attributed to DG; equal replicas, workload and ordinary weighted_cost remain part of this measured configuration."},
++    {"id": "L4", "classification": "SOURCE_CONTRACT_INFERENCE_NOT_LONG_WINDOW_MEASUREMENT", "fact": "Legacy fit completes in 0-10s; calibration selections/completions end by 20s; maximum used-sample age is 60s; no later refresh", "limits": "After usable sample ages expire, supported inference must fail closed. Exact expiry depends on oldest actually used fit/cal sample. Original 60s dispatch does not demonstrate a 600s failure; repair of L1/L2 alone does not establish sustained coverage."}
++  ],
++  "gates": [
++    {"id": "G00", "stage": "P0_OFFLINE", "owner": "D", "status": "FILE_EVIDENCE_CONSISTENT_NOT_CANDIDATE_QUALIFICATION", "requires": ["CONTRACT-01.json", "evidence-manifest.json", "scheduler-readiness.json", "analysis.json"], "accept": ["All 108 referenced old evidence hashes match; six arms,2880 business records and24 primes preserved", "Raw counters independently reproduce 4 candidates, 640 bypassed evaluations, 960 rejected observations and 745/215 routing totals", "Separate old measured effects, legacy applicability and source inference"], "check": "audit_evidence.py --evidence-root <old-02-root> --output <D-audit>/evidence-audit.json"},
++    {"id": "G01", "stage": "P0_OFFLINE", "owner": "A/B", "status": "A_STATIC_ACCEPT_B_REV1_BLOCKED_REV2_PENDING", "accept": ["Wire mock_decode_v1 stays independent of llama.cpp timings", "Completed successful origin stream with DONE and unambiguous single-choice stop finish and first nonempty body, no retry/cancel/error/cache replay or merge; CONTRACT-04 applies this only to Mock learning", "decode_wall_ms is finite positive same-process measured decode interval including first step; N positive integer including1 completed work units equals usage.completion_tokens", "D = decode_wall_ms/N, source=response.mock_diagnostic.decode_wall_ms, unit=ms/mock_output_work_unit; SSE event count is never denominator", "Missing/partial/duplicate-conflicting/invalid/unit-incompatible facts yield UNKNOWN or explicit exclusion, never zero/config/client TPOT. Conflict state is sticky; explicit invalid/null/malformed Mock presence prevents fallback to real timing", "Wire final-event placement works with usage in same or separate final event; no body/header API drift by accident"], "counterexamples": ["W01", "W02", "W03", "W04", "W05", "W06", "W07", "W08", "W09", "W10", "W11", "W12", "W13", "W14"], "runtime_check": "NOT_RUN_REQUIRES_CONTROLLER_TICKET"},
++    {"id": "G02", "stage": "P0_OFFLINE", "owner": "B/C", "status": "UNKNOWN_DEPENDENCY", "accept": ["T uses first nonempty body minus final successful SelectedAt on the gateway monotonic clock", "ObservedAt is visibility time, not backend sample time; ingestion never backdates a late completion", "Request features are known at selection; realized output or future load is not used", "At most one training observation per decision; submitted is distinct from accepted fit/cal", "Cell/node identity, topology generation and units remain bound; no borrowing across unsupported cells"], "counterexamples": ["F01", "F02", "F03", "F04"], "runtime_check": "NOT_RUN_REQUIRES_CONTROLLER_TICKET"},
++    {"id": "G03", "stage": "P0_OFFLINE", "owner": "C", "status": "PROPOSAL_REVIEWED_SOURCE_TESTS_UNKNOWN", "accept": ["N=0,1,2,3,4,8 eligible candidates handled; full original eligible set retained, no arbitrary two-node truncation", "Best justified alternative may occur after positions 1/2; input permutation cannot remove it", "Unsupported original or insufficient comparison evidence preserves the original legal base selection with explicit reason", "Unsupported/unhealthy/full alternative cannot win; recheck capacity and atomically reserve before dispatch", "Explicit empirical_max mode records empirical_no_family_coverage and offers no simultaneous guarantee; strict_family separately requires finite-rank actual-search T/D bounds, unknown when insufficient. No automatic strict-to-empirical downgrade", "Zero redirect is valid on homogeneous traffic if evaluation and fallback coverage are visible"], "counterexamples": ["N01", "N02", "N03", "N04", "N05", "N06", "N07", "N08"], "runtime_check": "NOT_RUN_REQUIRES_CONTROLLER_TICKET"},
++    {"id": "G04", "stage": "P0_OFFLINE", "owner": "C/controller", "status": "UNKNOWN_DEPENDENCY", "accept": ["New rolling component is versioned and default OFF; legacy fixed DG22 remains reproducible", "Bounded memory per node/cell and bounded total cells; configured retention/eviction not hidden constants", "Fit snapshot precedes independent calibration and decision; calibration residuals belong to that immutable fit epoch", "A request/epoch cannot be used to train and score its own uncertainty; event visibility cutoffs are strict", "Expired/evicted/insufficient/new-topology cells fail closed, and rolling refresh can regain support without process restart", "600s time buckets report accepted observations, supported decision denominators, fallbacks, oldest fit/cal ages and current epoch", "No requirement to redirect or fabricate samples when a cell is unsupported"], "counterexamples": ["R01", "R02", "R03", "R04", "R05"], "runtime_check": "NOT_RUN_600S_REQUIRES_LATER_TICKET"},
++    {"id": "G05", "stage": "P0_OFFLINE", "owner": "controller/D", "status": "EXISTING_2GPU_4REPLICA_DECLARED_BOUNDARY_SEPARATE_FROM_FUTURE_SCORING", "accept": ["Original frozen profile and actual status supply existing2GPU/4replica topology/provenance; future resource_group scoring metadata remains UNKNOWN and is not an A/B timing prerequisite", "Sibling GPU busy/capacity is not summed twice; same-GPU replicas do not imply independent extra capacity", "Sequential 1Hz samples include sampling span/staleness and are not called atomic or causal", "No Mock latency/capacity/scheduling edits to obtain a win; scenario profiles frozen before tests", "Estimated Mock results remain separate from real-model/tokenizer/GPU evidence"], "counterexamples": ["H01", "H02"], "runtime_check": "NOT_RUN_REQUIRES_CONTROLLER_TICKET"},
++    {"id": "G06a", "stage": "P1a_TIMING_AB", "owner": "controller/A/B", "status": "NOT_RUN", "depends_on": ["G01", "G02"], "frozen_contract": "../../CONTRACT-02-TIMING.json", "does_not_depend_on": ["C strict-family feasibility", "new guard M7 integration", "future resource_group cost"], "accept": ["Controller ticket pins A/B timing source/interface/config/binary and bounded test ownership", "Narrow M13/M11 checks then genuine completed stream proves wire is emitted and correctly admitted/excluded by completed_generation_v2", "Missing wire, bad units/counts, cancel, last-commit and DONE completeness cases preserve business semantics", "No need to make any learned guard cell ready or redirect; actual admissible timing is the claim", "No native test authorized by frozen implementation contract alone"], "check": "NOT_RUN; exact A/B checks and bounded native chain require controller ticket"},
++    {"id": "G06b", "stage": "P1b_M7_COMPONENT", "owner": "controller/C", "status": "NOT_RUN", "depends_on": ["G03", "G04"], "does_not_depend_on": ["A/B native timing qualification", "new guard active HTTP wiring"], "accept": ["Isolated component tests cover full N, exact finite ranks, node/cell-local pre-target roles, immutable epochs, pending persistence, TTL and bounded state", "Fixtures declare synthetic targets; no real support/performance claim", "Strict N4 at current old C32 rate/TTL60 remains explicitly not evaluable"], "check": "NOT_RUN; narrow M7 component checks require controller ticket"},
++    {"id": "G06c", "stage": "P1c_NEW_GUARD_INTEGRATION", "owner": "controller", "status": "NOT_RUN", "depends_on": ["G06a", "G06b", "M0_M12_FREEZE"], "accept": ["Controller freezes explicit mode/config/wiring and resource ownership", "Actual fit/cal/unsupported decision denominators visible; empirical mode labeled without family coverage; no automatic downgrade", "Same original eligible set, original atomic reserve, real completion/lease cleanup", "Cache actually absent L1/L2/L3/SF, prefixOFF; origins accounted for; four primes drained", "Active-cell readiness needs actual sufficient observations, not merely one wire success; zero redirect may be valid"], "check": "NOT_RUN; bounded native new-guard chain requires controller ticket"},
++    {"id": "G07", "stage": "P2_TO_P4_BENCHMARK", "owner": "controller/D", "status": "NOT_RUN", "depends_on": ["G06c"], "accept": ["BENCHMARK-PROTOCOL.json is frozen by controller before dispatch", "All mandatory scenario/run/error denominators and input ledgers are complete", "No sample/order/retry selection; paired arm results and dispersion reported", "No-regression and benefit conclusions use declared thresholds and independent round uncertainty", "C32, C256, 600s and heterogeneous claims remain separately NOT_RUN until corresponding tickets complete"]}
++  ],
++  "first_ticket_minimum": {
++    "status": "PROPOSED_NOT_AUTHORIZED",
++    "sequence": ["P1a may proceed independently when A/B manifests and timing contract checks are ready; no waiting for C or resource_group scoring", "P1b pure M7 component follows its own frozen proposal and ticket, fixtures do not establish runtime readiness", "P1c only after P1a/P1b and controller M0/M12 freeze: bounded genuine fit/cal and complete-candidate integration", "Audit accepted/rejected/missing denominators and original eligibility/reservation before any performance campaign"],
++    "not_in_first_ticket": ["C256", "600s", "performance-score chase", "real GPU qualification"]
++  },
++  "deliveries": {"A": "A-STATIC-REVIEW.json: ACCEPT_FOR_NARROW_TEST, seven declared files verified, runtime NOT_RUN", "B": "B-STATIC-REVIEW-rev1.json: BLOCK_REQUIRED_MOCK_PROTOCOL_FIXES; N1 and conflicts; five declared files verified; new revision pending", "C": "C-PROPOSAL-REVIEW.json: conditional empirical boundary adopted by CONTRACT-03-M7; source/component/runtime tests NOT_RUN", "receipt_rule": "Only controller-provided member output manifests; verify hashes and declared interface delta before reviewing listed files, never scan old/member repositories speculatively"},
++  "execution": {"go": "NOT_RUN", "gofmt": "NOT_RUN", "build": "NOT_RUN", "race": "NOT_RUN", "native": "NOT_RUN", "HTTP": "NOT_RUN", "load": "NOT_RUN", "C32_candidate": "NOT_RUN", "C256_candidate": "NOT_RUN", "persistence_600s": "NOT_RUN", "real_GPU": "NOT_RUN"}
++}
+diff --git a/BENCHMARK-PROTOCOL.json b/BENCHMARK-PROTOCOL.json
+new file mode 100644
+--- /dev/null
++++ b/BENCHMARK-PROTOCOL.json
+@@ -0,0 +1,79 @@
++{
++  "schema": "scheduler-benchmark-protocol/v1",
++  "owner": "D-audit",
++  "status": "PROPOSED_NOT_FROZEN_NOT_AUTHORIZED",
++  "controller_thread": "01a1d907-b2b5-7e43-8cdc-d985b0695553",
++  "scope": "Separate future campaign. Never rewrite six-arm scheduler-only-02 or failed-01 evidence.",
++  "prerequisites": ["Performance requires READINESS-GATES G06c; independent P1a A/B and P1b component checks may run under their own tickets", "Controller active ticket in ../../tickets identifies owner, validity, bounds and resource window", "Controller freeze of this protocol plus all required manifests; UNKNOWN dependencies prevent corresponding dispatch"],
++  "estimands": {
++    "primary": "Candidate vs RR gateway: configured routing-stack effect under identical gateway/backend/input/switch conditions except declared routing treatment",
++    "incremental": "Candidate vs legacy weighted_cost: incremental general-N/rolling effect; RR-vs-candidate alone cannot attribute a win to the new guard",
++    "secondary": "Gateway vs direct fixed physical RR: end-to-end deployment/selection overhead plus any routing effect; does not isolate the scheduler and is not interchangeable with RR",
++    "legacy": "Old RR/S deltas qualify only the old equal-replica C32 stack; no causal extrapolation to working guard or other concurrency"
++  },
++  "freeze_manifest_required": ["protocol SHA256", "ticket ID/state/time/resource ownership", "source tree hashes for RR, legacy and candidate", "RR, legacy and candidate gateway binary SHA256", "backend binary/source SHA256", "resolved effective configuration per arm and explicit treatment-only diff", "profile bytes/SHA256 and declared estimated calibration status", "logical model aliases and physical endpoint mapping", "replica-to-shared-GPU map", "ordered request ledger SHA256 and expected outputs/units", "arrival ledger SHA256 for open-loop", "cache/prefix/SF bypass witnesses", "collector/observer/trace switches and sampling rules", "client concurrency, timeouts, drain deadline, retry=0", "round seeds and fixed arm schedule", "metric and exclusion definitions, thresholds, stopping and invalidation rules"],
++  "arms": {
++    "RR": {"routing": "round_robin", "gateway": true},
++    "L": {"routing": "legacy weighted_cost, old DG22 frozen configuration", "gateway": true},
++    "N": {"routing": "candidate general-N plus versioned rolling mode", "gateway": true},
++    "D": {"routing": "fixed physical endpoint round-robin", "gateway": false, "optional": true}
++  },
++  "within_scenario_invariants": [
++    "RR/L/N share exact backend profile, source, inputs, aliases, process layout, collector frequency, tracing, limits, connection policy and all non-treatment switches.",
++    "Pin both RR and candidate binaries separately even if identical. Legacy incremental arm uses the same timing adapter build with legacy mode, or declares the additional build confound.",
++    "Cold restart all arm-owned gateways/backends, reset work/reservations/learner/metrics and verify initial state before every arm. No persistence from preceding arms.",
++    "L1/L2/L3 and response SingleFlight are actually absent, not just claimed by config. Require cache disabled runtime state, zero cache/replay/merge results and exactly one actual origin per business ID. Prefix/affinity OFF.",
++    "No backend prefill/decode delay, capacity, queue, sleep, output, profile or hardware change between arms. Heterogeneous scenarios require an already-approved frozen profile; D does not manufacture it.",
++    "Same four neutral initialization requests, model/input/output budget and order per arm; all successful, finished, drained, no retry. Record their bytes/times and exclude exactly those four from business statistics. Legacy requires exactly four warmup picks, then native anchor at first business successful selection.",
++    "All business startup traffic remains in primary statistics. Phase/time-bucket views are additional declared views, never selective warmup deletion.",
++    "No controller/resource overlap, hidden competing load or observer differences. Record interference; invalidate the whole paired round under predeclared rules, retain raw evidence and reason."
++  ],
++  "design": {
++    "functional_rounds": 1,
++    "performance_rounds": 6,
++    "arm_order_rounds": [["RR", "L", "N"], ["N", "L", "RR"], ["L", "RR", "N"], ["N", "RR", "L"], ["L", "N", "RR"], ["RR", "N", "L"]],
++    "seeds": [1101, 1102, 1103, 1104, 1105, 1106],
++    "rule": "All six predetermined rounds or an explicit INCOMPLETE campaign; no favorable-order selection or stop-on-win. D, if ticketed, is outside primary contrasts and uses predeclared positions.",
++    "fixed_ledger_mode": "P2/P3 closed-loop C32/C256 use the same complete request ID/payload ledger in all arms, dispatch next ID when a slot frees, no adaptive input choice. N=480 for engineering C32; N=3840 for engineering C256. Report elapsed time and completed/attempted/planned counts; not a 600s persistence claim.",
++    "persistence_mode": "P4 uses the same precomputed open-loop arrivals and complete input ledger for 600s, with the same outstanding cap (32 or 256) and frozen overflow policy. Report offered/started/queued/rejected/unfinished separately. Never silently skip scheduled arrivals; cap rejections are failures in the offered denominator.",
++    "persistence_qualification": "Open-loop cap is named C32-cap/C256-cap, not evidence of continuously sustained C32/C256. Report actual time-at-inflight and backend occupancy. A sustained closed-loop result is a separate campaign with identical frozen ordered ledger, a fixed 600s dispatch cutoff, actual differing completed prefixes disclosed, and no strict same-complete-input claim.",
++    "timing": {"business_start": "first scheduled business arrival after drained primes", "dispatch_seconds_P4": 600, "drain_seconds": 120, "timeout_seconds": 120, "tail_included": true, "unfinished_at_deadline": "failure, retained with censor reason; never dropped from denominators"}
++  },
++  "scenario_matrix": [
++    {"id": "P1a-timing", "stage": "FUNCTIONAL_AB_INDEPENDENT", "status": "NOT_RUN", "scope": "A/B completed wire/adapter semantics under frozen CONTRACT-02; no C statistical strategy or future group scoring dependency", "count_and_cells": "Bounded genuine diagnostic streams plus exclusions per controller ticket; no learned-cell readiness claim", "concurrency": "bounded by ticket", "benefit_required": false},
++    {"id": "P1b-component", "stage": "FUNCTIONAL_M7_INDEPENDENT", "status": "NOT_RUN", "scope": "Pure M7 fullN, modes, exact rank, local roles, epoch/TTL logic", "count_and_cells": "Meaningful isolated fixture tests only, not native qualification", "benefit_required": false},
++    {"id": "P1c-native", "stage": "FUNCTIONAL_INTEGRATION", "status": "NOT_RUN", "scope": "After P1a/P1b and M0/M12 freeze: full candidate set, actual completed fit/cal visibility, explicit empirical/strict support and atomic reserve", "count_and_cells": "Controller chooses bounded genuine stream count sufficient for declared fit/cal per exercised cell; no full readiness claim from one success", "concurrency": "bounded by ticket", "benefit_required": false},
++    {"id": "P2-hom-C32", "stage": "ENGINEERING_NO_REGRESSION", "status": "NOT_RUN", "profile": "Existing equal-replica profile frozen unchanged", "C": 32, "ledger_n": 480, "output_work_units": [128], "goal": "No-regression with actual accepted and supported evaluation denominators; redirect=0 allowed"},
++    {"id": "P3-heterogeneous-C32", "stage": "HETEROGENEOUS", "status": "NOT_RUN_UNKNOWN_PROFILE", "C": 32, "profile": "UNKNOWN: controller-approved existing heterogeneous profile SHA required, no invented speed/capacity", "goal": "Compare completion/TTFT and support under declared unequal physical capacity; report shared-resource contention"},
++    {"id": "P3-skew-C32", "stage": "SKEW", "status": "NOT_RUN", "C": 32, "ledger_n": 480, "input_distribution": "80% smallest declared prompt band, 20% next supported band, deterministic shuffle per frozen seed", "output_work_units": [128], "goal": "Cell sparsity, fallback honesty and skew behavior; logical routing eligibility unchanged"},
++    {"id": "P3-mixed-C32", "stage": "MIXED_LENGTH", "status": "NOT_RUN", "C": 32, "ledger_n": 480, "output_distribution": {"32": 0.5, "128": 0.3, "512": 0.2}, "goal": "Short/long strata plus overall mixture; expected output is request-time feature, no realized-length leakage"},
++    {"id": "P3-hom-C256", "stage": "HIGH_CONCURRENCY", "status": "NOT_RUN", "C": 256, "ledger_n": 3840, "profile": "Same frozen equal-replica profile as C32", "goal": "Separate C256 acceptance, capacity/queue fallbacks and quality; cannot infer from C32"},
++    {"id": "P4-burst-C32-cap", "stage": "BURST_600S", "status": "NOT_RUN_UNKNOWN_RATE", "outstanding_cap": 32, "arrival": "600s fixed ledger: 10s base then 5s at 2x base, repeated 40 times; base offered rate frozen before any candidate result", "base_rate": null, "goal": "Queue/capacity/latency and error response to identical bursts; no silent arrivals lost"},
++    {"id": "P4-mixed-C32-cap", "stage": "PERSISTENCE_600S", "status": "NOT_RUN_UNKNOWN_RATE", "outstanding_cap": 32, "seconds": 600, "output_distribution": {"32": 0.5, "128": 0.3, "512": 0.2}, "base_rate": null, "goal": "Rolling support beyond 60s without restart; full and 60s bucket reports"},
++    {"id": "P4-mixed-C256-cap", "stage": "PERSISTENCE_600S_HIGH_CONCURRENCY", "status": "NOT_RUN_UNKNOWN_RATE", "outstanding_cap": 256, "seconds": 600, "base_rate": null, "goal": "Separate C256-cap persistence/occupancy/support qualification"}
++  ],
++  "metrics": {
++    "quality": "Every planned/offered/attempted ID accounted for; HTTP/parse/stream/incomplete/timeout/cancel/no-first-content/unit mismatch/wrong origin-output/retry/replay/merge separate counts. Error rate denominator=all offered business IDs for open-loop or planned IDs for complete-ledger mode, not only successful responses.",
++    "TTFT": "client first nonempty body timestamp minus request start; role/empty/usage headers are not first content",
++    "client_visible_TPOT": "(last nonempty content - first nonempty content)/(usage output_work_units - 1), only for units>1 and compatible visible-delivery contract; disclose unavailable/total and event aggregation. Never fed back as backend D.",
++    "backend_D": "response.mock_diagnostic.decode_wall_ms / output_work_units for completed mock_decode_v1; includes first decode step, distinct from visible-delivery TPOT",
++    "T": "gateway first nonempty body - final SelectedAt, same process monotonic clock",
++    "E2E": "request start through full stream completion; retain timeout/censor counts separately",
++    "RPS": "successful full business completions / (latest terminal-or-deadline - first business start), include drain; offered/completed-over-dispatch rate also reported with distinct names",
++    "quantiles": "Linear interpolation rank h=(n-1)*p from raw request-level values, pinned to old analysis convention; report per-arm and pooled values, never average percentiles",
++    "learner": "eligible decisions; observations attempted/submitted/accepted_fit/accepted_cal/rejected and reasons; supported/original_unsupported/fallback/evaluated/redirected by N,node,cell,epoch and 60s bucket; no zero-imputed missing D",
++    "resource": "time at client inflight, actual peak, backend/group running/waiting/pending work, snapshot spans/staleness, per-group mapping; 1Hz sequential observer is not atomic"
++  },
++  "decision_rules": {
++    "status": "PROPOSED_CONTROLLER_FREEZE_REQUIRED",
++    "quality": "Zero unexplained lost IDs, incorrect outputs/units, replay/merge, hidden retries or native lifecycle violations. Mock x-only shape checks do not establish semantic model correctness.",
++    "homogeneous_no_regression": {"TTFT_mean_max_increase_pct": 3, "visible_TPOT_mean_max_increase_pct": 3, "TTFT_p99_max_increase_pct": 5, "E2E_p99_max_increase_pct": 5, "RPS_max_decrease_pct": 3, "inference": "Use paired independent-round differences; uncertainty must support the margin. Underpowered is INCONCLUSIVE, never PASS from near-zero point estimates."},
++    "benefit": "Predeclare a primary metric per heterogeneous/skew/burst/mixed scenario before execution. Improvement requires a positive lower 95% paired-round confidence bound plus homogeneous and quality gates; no minimum benefit assumed and no post-hoc primary metric change.",
++    "uncertainty": "Six independent restart rounds are the unit of inference; fixed-seed 10000-resample paired-round bootstrap, report interval plus all individual effects. Request bootstrap is descriptive only and cannot create six independent process runs. Account for multiple primary claims with Holm correction; if invalid assumptions/small sample cannot support a bound, mark INCONCLUSIVE.",
++    "persistence": "Report 0-60,60-120,...,540-600s plus startup-inclusive total. Each declared sufficiently sampled active cell must refresh fit/cal epochs without future leakage and retain bounded memory. Sparse/expired cell remains explicit fallback; zero supported evaluations in late buckets cannot qualify continuous adaptation. Exact minimum coverage and memory limits require C/controller frozen design.",
++    "invalidations": "Missing/mismatched hashes, interference, process/port ownership failure, cold-state mismatch, lost trace required for provenance, different inputs or unauthorized backend changes invalidate the whole affected paired round; preserve artifacts and never silently replace it with a better run.",
++    "reruns": "Only a new controller ticket/declared reason, separate campaign ID, all earlier failed/inconclusive results retained; never pool across changed binaries/profiles or pair nonconcurrent campaigns as one experiment."
++  },
++  "current_execution": {"all_candidate_scenarios": "NOT_RUN", "real_GPU": "NOT_RUN", "formal_acceptance": false},
++  "open_dependencies": ["A/B/C declared delivery manifests and updated interfaces", "M0/M12 freeze and active controller ticket", "Approved heterogeneous profile, prompt-ledger feasibility and offered rates", "C rolling epoch/minimum support/memory limits and multi-candidate error-control proof", "Controller freeze of proposed statistical margins and independent-round budget"]
++}
+diff --git a/COUNTEREXAMPLES.json b/COUNTEREXAMPLES.json
+new file mode 100644
+--- /dev/null
++++ b/COUNTEREXAMPLES.json
+@@ -0,0 +1,56 @@
++{
++  "schema": "scheduler-counterexamples/v1",
++  "status": "TEST_DRAFTS_NOT_RUN_AGAINST_IMPLEMENTATION",
++  "meaning": "Contract oracles for future owner tests and controller tickets. Fixture outcomes are not native/backend/GPU qualification.",
++  "base_wire": {"stream": true, "origin": true, "cache_status": "DISABLED", "done": true, "finish": true, "retries": 0, "cancelled": false, "mock_diagnostic": {"contract": "mock_decode_v1", "generation_complete": true, "decode_wall_ms": 320, "output_work_units": 10, "output_work_unit": "mock_output_work_unit"}, "usage": {"completion_tokens": 10}, "expected_D": 32, "expected_unit": "ms/mock_output_work_unit"},
++  "wire": [
++    {"id": "W01", "mutation": "Remove mock_diagnostic but keep valid content, usage and DONE; client TPOT=31, configured TPOT=32", "expect": "D UNKNOWN; missing wire timing reason; do not train using either substitute"},
++    {"id": "W02", "mutation": "Keep decode_wall_ms=320,N=10 but set work unit to backend_output_token or unknown string", "expect": "Unit incompatibility, D UNKNOWN, no training; do not rename tokens into work units"},
++    {"id": "W03", "mutation": "Complete N=10 steps delivered in 2 SSE content events", "expect": "D=32; never 160 from event count, never 320/9. Visible client metric remains separate"},
++    {"id": "W04", "mutation": "Set N=0,-1,1.5,true,'10',null in separate cases", "expect": "Reject invalid work count; do not coerce bool/string/fraction or divide by zero"},
++    {"id": "W05", "mutation": "usage.completion_tokens=9 while completed units=10", "expect": "Count mismatch UNKNOWN, not accepted with chosen smaller denominator"},
++    {"id": "W06", "mutation": "decode_wall_ms=-1,0,NaN,Infinity,'320',true in separate cases", "expect": "Nonfinite/nonpositive/invalid type rejected; strict JSON nonfinite input rejected"},
++    {"id": "W07", "mutation": "generation_complete=false, missing DONE, missing finish, EOF, 499, retry=1, HIT, MERGED in separate cases", "expect": "No training; original error/incomplete denominator retained, no success converted from diagnostic alone"},
++    {"id": "W08", "mutation": "Diagnostic final event and usage final event are separate, order changes, both before DONE", "expect": "Combine facts from this stream only and train exactly once when fully valid"},
++    {"id": "W09", "mutation": "Duplicate diagnostic has a conflicting decode_wall_ms or units; usage duplicated with conflict", "expect": "Explicit conflict UNKNOWN, not last-write-wins or preferred favorable value"},
++    {"id": "W10", "mutation": "Both llama timings and mock_diagnostic present but output units/provenance disagree", "expect": "Adapter contract/source resolution explicit; DG Mock target never filled from llama token timing or an ambiguous record"},
++    {"id": "W11", "mutation": "N=1, completed decode_wall_ms=30, one content event, usage1", "expect": "CONTRACT-02 Mock backend D=30/1 is valid; visible client TPOT unavailable because N-1=0. Real timings N-1 branch keeps its old N>1 requirement."},
++    {"id": "W12", "mutation": "Transport emits valid diagnostics but backend stage record includes prefill+queue in decode_wall_ms or only N-1 executed steps", "expect": "Provenance gate fails despite arithmetic shape being valid; fixture cannot prove true same-process decode interval"},
++    {"id": "W13", "mutation": "Duplicate decoded key with escaped spelling or case alias, duplicate top-level mock_diagnostic, explicit null/scalar/malformed Mock plus valid real timings", "expect": "CONTRACT-04 Mock-only admission is sticky invalid/unknown, no last-write-wins or real timing rescue; raw forwarding and non-Mock behavior unchanged"},
++    {"id": "W14", "mutation": "Missing stop, non-stop/conflicting finish, error event then valid usage/diagnostic/DONE in separate cases", "expect": "Exclude Mock learning despite later valid tail. At least first nonempty body and unambiguous supported single-choice stop/usage/DONE required; business forwarding remains existing behavior"}
++  ],
++  "visibility": [
++    {"id": "F01", "input": "SelectedAt=9.9s; completion visible at20.1s; legacy fit ends10s/cal ends20s", "expect": "No backdating to fit/cal. Submitted/accepted counts differ; late observation explicitly rejected"},
++    {"id": "F02", "input": "Select using epoch e at30s; request completion at33s; inject its result into epoch e before recreating 30s decision", "expect": "Replay rejects future visibility; original decision invariant to future observation"},
++    {"id": "F03", "input": "Same request features at selection but realized output 32 vs512 or response seed differs", "expect": "Request-time cell/features identical; realized target can differ only after visibility; no chosen cell from realized output"},
++    {"id": "F04", "input": "One decision callback repeated, node generation replaced, foreign cell/unit reused in separate cases", "expect": "At most one accepted callback; stale/foreign identity or unit cannot train current node/cell"}
++  ],
++  "general_N": [
++    {"id": "N01", "input": "N=4; original=A; A(D=100,E=1,T=10),B(99,1,10),C(98,1,10),D(50,1,10); all supported/eligible", "expect": "Fourth candidate participates and is best justified alternative under frozen objective; never truncate A/B. Candidate-order permutation preserves objective winner absent a declared exact tie"},
++    {"id": "N02", "input": "Original A supported D=100; B unsupported with zero-value prediction fields; C supported D=80; D unsupported", "expect": "B/D cannot win from zero initialization. C considered only with valid same-cell bounds and original comparison evidence"},
++    {"id": "N03", "input": "Original A unsupported, alternatives apparently supported and fast", "expect": "Preserve legal base choice A with original_unsupported; no guessed saving from absent original evidence"},
++    {"id": "N04", "input": "N=0,1,2,3,4,8 in separate cases", "expect": "N=0 original ErrNoEndpoint/ErrAllAtCapacity semantics; N=1 no fabricated comparison; supported N>=2 correctly handled; legacy DG22 behavior stays frozen when new mode OFF"},
++    {"id": "N05", "input": "Best predicted alternative becomes full between snapshot and reserve", "expect": "Atomic capacity check remains authoritative; declared original fallback/reselection, at most one reserved dispatch, no over-capacity or leaked lease"},
++    {"id": "N06", "input": "Many candidates each have nominal pairwise 95% error coverage; search chooses most optimistic", "expect": "Pairwise coverage alone cannot qualify actual search risk. Require documented simultaneous/search-aware bounds or fail closed; no (0.95) claim reused for arbitrary N"},
++    {"id": "N07", "input": "n_cal=8 exchangeable residuals, empirical nearest-rank P95=max, claim distribution-free 95% held-out coverage", "expect": "Claim unsupported: rank ceil((n+1)*.95)=9 exceeds8 for finite-sample conformal bound; maximum alone does not provide that guarantee. Multi-comparison correction is stricter. Owner may use other justified assumptions/methods, otherwise unsupported fallback"},
++    {"id": "N08", "input": "All valid candidates have equal D/T, or lower saving=0 exactly, or first-body upper loss is just above allowed bound", "expect": "Keep original with explicit reason. Strict frozen inequality and units apply; no new epsilon, relaxed confidence or required redirect quota"}
++  ],
++  "rolling": [
++    {"id": "R01", "input": "Oldest used fit/cal observation at1s; now61.001s; legacy max age60s; no refresh", "expect": "Unsupported due stale used sample; exact contract boundary tested at60s too. This is a designed counterexample, not a measured legacy 600s failure"},
++    {"id": "R02", "input": "Rolling fit snapshot e frozen at100s; residual used for cal completed at99s; next fit updated after observing this residual", "expect": "No retroactive calibration or residual recomputation against mutable current fit; epoch membership and visibility order explicit"},
++    {"id": "R03", "input": "A cell stops receiving observations for longer than TTL then becomes active after200s", "expect": "Explicit stale/insufficient fallback then support recovery from new independent completed fit/cal observations; no fake old support"},
++    {"id": "R04", "input": "Unbounded node/cell cardinality, topology replacements and continuous600s stream", "expect": "Configured total/per-cell bounds and deterministic eviction; memory/epoch metadata reported, no unbounded hidden accumulation"},
++    {"id": "R05", "input": "600s process stays up but all post60s decisions unsupported or all late data only submitted", "expect": "Lifecycle uptime is not sustained learning readiness; fail continuous-support qualification while preserving honest fallback behavior"}
++  ],
++  "shared_GPU": [
++    {"id": "H01", "input": "Two replicas report same gpu-0 busy=.8, same shared running work", "expect": "Do not sum busy to1.6 or double capacity; group identity and source provenance visible; no independence assumption"},
++    {"id": "H02", "input": "Sequential status reads span45ms during burst; replica values disagree", "expect": "Record sampling interval/age; not an atomic group snapshot or causal remaining-work ground truth"}
++  ],
++  "benchmark": [
++    {"id": "B01", "input": "Favorable arm order or slow startup/timeout samples removed after viewing score", "expect": "Campaign invalidation or INCOMPLETE with all raw evidence retained; never PASS by selected order/samples"},
++    {"id": "B02", "input": "Same duration and ordered ledger but candidate finishes more IDs", "expect": "Report differing prefixes; not strict same-complete-input paired sample. Fixed-ledger engineering and fixed-arrival persistence modes remain distinct"},
++    {"id": "B03", "input": "Config says cache disabled but one business ID returns MERGED or same-origin replay", "expect": "Actual bypass gate fails even if throughput improved; include event in all-request error/invalidity count"},
++    {"id": "B04", "input": "Synthetic x-only Mock returns correct shape but not requested arithmetic answer", "expect": "No model semantic correctness claim. Check synthetic shape/units/provenance and retain semantic NOT_APPLICABLE_SYNTHETIC_X_ONLY"}
++  ],
++  "execution": {"implementation_unit_tests": "NOT_RUN", "native": "NOT_RUN", "HTTP": "NOT_RUN", "load": "NOT_RUN", "real_GPU": "NOT_RUN"}
++}
+diff --git a/audit_evidence.py b/audit_evidence.py
+new file mode 100644
+--- /dev/null
++++ b/audit_evidence.py
+@@ -0,0 +1,319 @@
++"""Read-only legacy file audit. No services, networking, native runs or synthetic qualification."""
++
++import argparse
++import collections
++import hashlib
++import json
++import math
++from pathlib import Path
++
++
++ARM_ORDER = ("D0", "R1", "S1", "S2", "R2", "D1")
++HERE = Path(__file__).resolve().parent
++
++
++def read_json(path):
++    return json.loads(path.read_text(encoding="utf-8-sig"))
++
++
++def sha256(path):
++    h = hashlib.sha256()
++    with path.open("rb") as stream:
++        for block in iter(lambda: stream.read(1024 * 1024), b""):
++            h.update(block)
++    return h.hexdigest()
++
++
++def records(path):
++    with path.open(encoding="utf-8-sig") as stream:
++        for number, line in enumerate(stream, 1):
++            if line.strip():
++                yield number, json.loads(line)
++
++
++def percentile(values, p):
++    values = sorted(values)
++    if not values:
++        return None
++    rank = (len(values) - 1) * p
++    lo, hi = math.floor(rank), math.ceil(rank)
++    return values[lo] + (values[hi] - values[lo]) * (rank - lo)
++
++
++def stats(values):
++    return {"n": len(values), "mean": sum(values) / len(values) if values else None,
++            "p50": percentile(values, .5), "p95": percentile(values, .95),
++            "p99": percentile(values, .99), "max": max(values) if values else None}
++
++
++def close(a, b):
++    return isinstance(a, (float, int)) and not isinstance(a, bool) and math.isfinite(a) and math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-6)
++
++
++def sse_facts(row):
++    contents, diagnostics, usages, models, origins = [], [], [], set(), set()
++    done, finish, malformed, backend_timings = 0, False, 0, 0
++    for packet in row.get("packets", []):
++        line = packet.get("line", "").strip()
++        if not line.startswith("data:"):
++            continue
++        payload = line[5:].strip()
++        if payload == "[DONE]":
++            done += 1
++            continue
++        try:
++            event = json.loads(payload)
++        except (ValueError, TypeError):
++            malformed += 1
++            continue
++        if event.get("model"):
++            models.add(event["model"])
++        if event.get("id"):
++            origins.add(event["id"])
++        if "mock_diagnostic" in event:
++            diagnostics.append(event["mock_diagnostic"])
++        backend_timings += "timings" in event
++        if isinstance(event.get("usage"), dict):
++            usages.append(event["usage"])
++        for choice in event.get("choices", []):
++            finish = finish or choice.get("finish_reason") is not None
++            content = choice.get("delta", {}).get("content")
++            if isinstance(content, str) and content:
++                contents.append((packet["perf_ns"], content))
++    first = contents[0][0] if contents else None
++    last = contents[-1][0] if contents else None
++    units = usages[-1].get("completion_tokens") if usages else None
++    ttft = (first - row["start_perf_ns"]) / 1e6 if first is not None else None
++    tpot = (last - first) / 1e6 / (units - 1) if first is not None and isinstance(units, int) and not isinstance(units, bool) and units > 1 else None
++    return {"ttft": ttft, "tpot": tpot, "done": done, "finish": finish,
++            "units": units, "contents": len(contents), "answer": "".join(x[1] for x in contents),
++            "diagnostics": diagnostics, "usages": usages, "backend_timings": backend_timings, "malformed": malformed,
++            "models": sorted(models), "origin_response_ids": len(origins)}
++
++
++def relative_file(root, name):
++    path = (root / name.replace("\\", "/")).resolve()
++    if not path.is_relative_to(root):
++        raise ValueError("Evidence manifest escapes its root")
++    return path
++
++
++def audit(root):
++    issues, limitations = [], [
++        "File-only audit of immutable existing evidence; not a new runtime, Go, native, HTTP or load test.",
++        "Synthetic x-only shape/provenance checks do not establish semantic model correctness.",
++        "Old near-zero deltas describe the configured stack; neither guard inactivity nor equal replicas alone proves the cause.",
++        "Wall-clock log timestamps cannot establish monotonic causal visibility or a global atomic GPU snapshot.",
++        "Fixed fit/cal plus finite sample age is a source-contract risk, not an observed 600s result."]
++    limitations.append("One SSE response identity per stream is checked; actual RPC uniqueness is inherited from original origin/trace audits, not independently reconstructed here.")
++    manifest = read_json(root / "evidence-manifest.json")
++    verified = 0
++    for name, expected in manifest.items():
++        path = relative_file(root, name)
++        if not path.is_file() or sha256(path) != expected:
++            issues.append({"kind": "manifest_hash", "file": name})
++        else:
++            verified += 1
++    request, prepared = read_json(root / "request.json"), read_json(root / "prepared.json")
++    result, analysis = read_json(root / "result.json"), read_json(root / "analysis.json")
++    readiness = read_json(root / "scheduler-readiness.json")
++    supplemental_hashes = {name: sha256(root / name) for name in ("scheduler-readiness.json", "optimizer-plan.json", "analysis.json", "evidence-manifest.json")}
++    if request.get("order") != list(ARM_ORDER):
++        issues.append({"kind": "arm_order"})
++    if [arm.get("name") for arm in result.get("arms", [])] != list(ARM_ORDER):
++        issues.append({"kind": "result_arms"})
++    if sha256(root / "config.json") != prepared.get("config_sha256"):
++        issues.append({"kind": "prepared_config_hash"})
++    config = read_json(root / "config.json")
++    if config.get("cache", {}).get("enabled") is not False or config.get("cache", {}).get("l3", {}).get("enabled") is not False or config.get("prefix", {}).get("enabled") is not False:
++        issues.append({"kind": "cache_prefix_config"})
++    baseline = HERE.parent.parent / "baseline" / "source"
++    source_hashes = {}
++    for label, relative in (("M7", "internal/routing/decode_guard.go"), ("M11", "internal/api/decode_guard.go")):
++        actual = sha256(baseline / relative)
++        expected = readiness["source_evidence"][label]["sha256"]
++        source_hashes[relative] = {"actual": actual, "recorded": expected, "matches": actual == expected}
++        if actual != expected:
++            issues.append({"kind": "referenced_source_hash", "module": label})
++    arm_results, grouped, input_ledgers = [], {}, {}
++    for arm_name in ARM_ORDER:
++        gateway = arm_name[0] != "D"
++        sub = root / "runs" / arm_name / ("G" if gateway else "D")
++        ttfts, tpots, errors = [], [], []
++        strategies, reasons, phases, candidates, exclusions, curve_reasons, curve_units, curve_sources = (collections.Counter() for _ in range(8))
++        actual_diag, raw_fields, output_units = collections.Counter(), collections.Counter(), collections.Counter()
++        ids, gateway_ids, seqs, ledgers = set(), set(), set(), {}
++        records_n, start, end = 0, None, None
++        diag_count, timing_count, usage_done_count, timer_recomputed, cache_or_merge, submitted, redirected = 0, 0, 0, 0, 0, 0, 0
++        for line_number, row in records(sub / "raw" / "requests.jsonl"):
++            records_n += 1
++            record_issues = []
++            rid, seq = row.get("request_id"), row.get("sequence")
++            if not rid or rid in ids or seq in seqs:
++                record_issues.append("missing_duplicate_id_or_sequence")
++            ids.add(rid)
++            seqs.add(seq)
++            payload = dict(row.get("sent_payload", {}))
++            payload.pop("model", None)
++            ledgers[seq] = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
++            headers = {key.lower(): value for key, value in row.get("headers", {}).items()}
++            if gateway:
++                if not headers.get("x-request-id") or headers["x-request-id"] in gateway_ids:
++                    record_issues.append("missing_duplicate_gateway_id")
++                gateway_ids.add(headers.get("x-request-id"))
++                if row.get("cache_status") != "DISABLED" or headers.get("x-cache-status") != "DISABLED":
++                    cache_or_merge += 1
++            if row.get("reused") or row.get("wrong_reuse") or row.get("NEW_reuse"):
++                cache_or_merge += 1
++            facts = sse_facts(row)
++            if facts["malformed"] or facts["done"] != 1 or not facts["finish"] or row.get("success") is not True or row.get("http_status") != 200 or not row.get("done") or not row.get("finish"):
++                record_issues.append("failed_incomplete_or_malformed")
++            if facts["answer"] != row.get("answer") or facts["units"] != row.get("completion_units") or facts["units"] != row.get("usage", {}).get("completion_tokens"):
++                record_issues.append("output_usage_mismatch")
++            if not isinstance(facts["units"], int) or facts["answer"] != "x" * facts["units"]:
++                record_issues.append("legacy_synthetic_shape_mismatch")
++            if facts["origin_response_ids"] != 1:
++                record_issues.append("origin_response_identity")
++            if row.get("actual_input_units") != row.get("expected_input_units"):
++                record_issues.append("input_units_mismatch")
++            if facts["ttft"] is None or facts["tpot"] is None:
++                record_issues.append("missing_client_timer")
++            elif not close(row.get("TTFT_ms"), facts["ttft"]) or not close(row.get("TPOT_ms"), facts["tpot"]):
++                record_issues.append("client_timer_mismatch")
++            else:
++                timer_recomputed += 1
++            if facts["ttft"] is not None:
++                ttfts.append(facts["ttft"])
++            if facts["tpot"] is not None:
++                tpots.append(facts["tpot"])
++            if facts["diagnostics"]:
++                diag_count += 1
++                for diag in facts["diagnostics"]:
++                    actual_diag[str(diag.get("output_work_unit", "MISSING"))] += 1
++            timing_count += facts["backend_timings"] > 0
++            usage_done_count += bool(facts["usages"]) and facts["done"] == 1 and facts["finish"]
++            output_units[str(facts["units"])] += 1
++            raw_fields["semantic_not_applicable"] += row.get("origin_semantic_correctness") == "NOT_APPLICABLE_SYNTHETIC_X_ONLY"
++            if record_issues:
++                errors.append({"line": line_number, "reasons": record_issues})
++            a, b = row.get("start_perf_ns"), row.get("end_perf_ns")
++            if not isinstance(a, int) or not isinstance(b, int) or b < a:
++                errors.append({"line": line_number, "reasons": ["invalid_terminal_interval"]})
++            else:
++                start = min(start, a) if start is not None else a
++                end = max(end, b) if end is not None else b
++        input_ledgers[arm_name] = ledgers
++        primes = read_json(sub / "raw" / "primes.json")
++        prime_valid = len(primes) == 4 and all(p.get("success") is True and p.get("done") and p.get("finish") and p.get("end_perf_ns", math.inf) <= start for p in primes)
++        prime_seqs = {p.get("sequence") for p in primes}
++        # Legacy primes have prime=false and overlapping sequence numbers with business.
++        # Dedicated primes.json, request identities and before-business drain prove exclusion.
++        prime_ids = {p.get("request_id") for p in primes}
++        prime_valid = prime_valid and len(prime_ids) == 4 and not (prime_ids & ids)
++        if not prime_valid:
++            issues.append({"kind": "prime_drain", "arm": arm_name})
++        log_by_id, malformed_log = {}, 0
++        if gateway:
++            with (sub / "logs" / "gateway.log").open(encoding="utf-8-sig") as stream:
++                for line in stream:
++                    if not line.startswith("{"):
++                        continue
++                    try:
++                        log = json.loads(line)
++                    except ValueError:
++                        malformed_log += 1
++                        continue
++                    if log.get("request_id") in gateway_ids:
++                        log_by_id.setdefault(log["request_id"], []).append(log)
++            if len(log_by_id) != records_n or any(len(v) != 1 for v in log_by_id.values()):
++                issues.append({"kind": "gateway_join_count", "arm": arm_name})
++            for entries in log_by_id.values():
++                log = entries[0]
++                strategies[str(log.get("route_strategy", "MISSING"))] += 1
++                if arm_name.startswith("S"):
++                    decision = log.get("decode_guard_decision") or {}
++                    reasons[str(decision.get("reason", "MISSING"))] += 1
++                    phases[str(decision.get("phase", "MISSING"))] += 1
++                    candidates[str(len(decision.get("nodes", [])))] += 1
++                    exclusions[str(log.get("decode_guard_observation_exclusion", "MISSING"))] += 1
++                    curve_reasons[str(log.get("service_curve_tpot_exclusion_reason", "MISSING"))] += 1
++                    curve_units[str(log.get("service_curve_tpot_unit", "MISSING"))] += 1
++                    curve_sources[str(log.get("service_curve_tpot_source", "MISSING"))] += 1
++                    submitted += log.get("decode_guard_observation_submitted") is True
++                    redirected += decision.get("redirected") is True
++        seconds = (end - start) / 1e9 if start is not None and end is not None else None
++        metrics = {"TTFT_ms": stats(ttfts), "TPOT_ms": stats(tpots), "RPS": records_n / seconds if seconds else None, "receive_seconds": seconds}
++        old_audit = read_json(sub / "audit.json")
++        for metric in ("TTFT_ms", "TPOT_ms"):
++            for stat in ("n", "mean", "p50", "p95", "p99", "max"):
++                if metrics[metric][stat] is None or not close(old_audit.get(metric, {}).get(stat), metrics[metric][stat]):
++                    issues.append({"kind": "old_arm_metric_mismatch", "arm": arm_name, "field": metric + "." + stat})
++        if records_n != 480 or errors or cache_or_merge or malformed_log:
++            issues.append({"kind": "raw_arm_gate", "arm": arm_name, "n": records_n, "record_errors": len(errors), "cache_or_merge": cache_or_merge, "malformed_log": malformed_log})
++        key = arm_name[0]
++        group = grouped.setdefault(key, {"ttft": [], "tpot": [], "n": 0, "seconds": 0})
++        group["ttft"].extend(ttfts)
++        group["tpot"].extend(tpots)
++        group["n"] += records_n
++        group["seconds"] += seconds or 0
++        item = {"arm": arm_name, "business_n": records_n, "error_denominator": records_n, "record_error_n": len(errors), "record_errors": errors,
++                "primes_n": len(primes), "prime_drain_valid": prime_valid, "prime_flag_caveat": "Legacy primes.json records prime=false; separate file and identities define exclusion", "prime_sequence_values": sorted(prime_seqs),
++                "timers_independently_recomputed": timer_recomputed, "wire_diagnostic_requests": diag_count, "wire_timings_requests": timing_count, "usage_done_finish_requests": usage_done_count, "wire_diagnostic_units": dict(actual_diag), "output_units": dict(output_units),
++                "cache_or_merge_n": cache_or_merge, "semantic_not_applicable_n": raw_fields["semantic_not_applicable"], "metrics": metrics}
++        if gateway:
++            item["gateway_business_joined"] = len(log_by_id)
++            item["route_strategy"] = dict(strategies)
++        if arm_name.startswith("S"):
++            item.update({"guard_reason": dict(reasons), "guard_phase": dict(phases), "candidate_count": dict(candidates), "observation_exclusion": dict(exclusions), "submitted": submitted, "redirected": redirected,
++                         "service_curve_exclusion": dict(curve_reasons), "service_curve_units": dict(curve_units), "service_curve_sources": dict(curve_sources)})
++            expected = next(x for x in readiness["arms"] if x["arm"] == arm_name)
++            for field in ("route_strategy", "guard_reason", "guard_phase", "candidate_count", "observation_exclusion", "redirected"):
++                if item[field] != expected[field]:
++                    issues.append({"kind": "readiness_counter_mismatch", "arm": arm_name, "field": field})
++            if sha256(sub / "logs" / "gateway.log") != expected["source_log_sha256"]:
++                issues.append({"kind": "readiness_log_hash", "arm": arm_name})
++        arm_results.append(item)
++    same_input = all(input_ledgers[name] == input_ledgers["D0"] for name in ARM_ORDER)
++    if not same_input:
++        issues.append({"kind": "ordered_nonmodel_input_ledger_mismatch"})
++    group_metrics = {}
++    for key, values in grouped.items():
++        group_metrics[key] = {"n": values["n"], "TTFT_ms": stats(values["ttft"]), "TPOT_ms": stats(values["tpot"]), "RPS": values["n"] / values["seconds"], "receive_seconds": values["seconds"]}
++        for metric in ("TTFT_ms", "TPOT_ms"):
++            for stat, actual in group_metrics[key][metric].items():
++                if actual is None or not close(analysis["groups"][key][metric][stat], actual):
++                    issues.append({"kind": "analysis_group_mismatch", "group": key, "field": metric + "." + stat})
++        for metric in ("n", "RPS", "receive_seconds"):
++            if not close(analysis["groups"][key][metric], group_metrics[key][metric]):
++                issues.append({"kind": "analysis_group_mismatch", "group": key, "field": metric})
++    R, S = group_metrics["R"], group_metrics["S"]
++    deltas = {"TTFT_mean_reduction_pct": 100 * (R["TTFT_ms"]["mean"] - S["TTFT_ms"]["mean"]) / R["TTFT_ms"]["mean"],
++              "TTFT_P99_reduction_pct": 100 * (R["TTFT_ms"]["p99"] - S["TTFT_ms"]["p99"]) / R["TTFT_ms"]["p99"],
++              "TPOT_mean_reduction_pct": 100 * (R["TPOT_ms"]["mean"] - S["TPOT_ms"]["mean"]) / R["TPOT_ms"]["mean"],
++              "RPS_gain_pct": 100 * (S["RPS"] - R["RPS"]) / R["RPS"]}
++    for key, value in deltas.items():
++        if not close(analysis["scheduler_vs_round_robin"].get(key), value):
++            issues.append({"kind": "analysis_delta_mismatch", "field": key})
++    return {"schema": "scheduler-file-audit/v1", "status": "FILE_EVIDENCE_CONSISTENT" if not issues else "FILE_AUDIT_ISSUES", "scope": "LEGACY_FILE_EVIDENCE_ONLY", "manifest_files": len(manifest), "manifest_verified": verified,
++            "supplemental_sha256": supplemental_hashes, "referenced_baseline_source_hashes": source_hashes,
++            "business_n": sum(a["business_n"] for a in arm_results), "primes_excluded_n": sum(a["primes_n"] for a in arm_results),
++            "same_complete_ordered_nonmodel_input_ledger": same_input, "arms": arm_results, "group_metrics": group_metrics, "scheduler_vs_RR_recomputed": deltas,
++            "issues": issues, "limitations": limitations, "candidate_functional_readiness": "UNKNOWN_NOT_TESTED", "candidate_performance": "NOT_RUN", "Go": "NOT_RUN", "native": "NOT_RUN", "HTTP": "NOT_RUN", "load": "NOT_RUN", "persistence_600s": "NOT_RUN", "real_GPU": "NOT_RUN"}
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--evidence-root", required=True, type=Path)
++    parser.add_argument("--output", required=True, type=Path)
++    args = parser.parse_args()
++    root, output = args.evidence_root.resolve(), args.output.resolve()
++    if not args.evidence_root.is_absolute() or not output.is_relative_to(HERE) or output == Path(__file__).resolve():
++        parser.error("Use an absolute evidence root and an output file inside D-audit")
++    result = audit(root)
++    output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
++    print(json.dumps({"status": result["status"], "manifest_verified": result["manifest_verified"], "business_n": result["business_n"], "issues": len(result["issues"])}))
++    raise SystemExit(0 if not result["issues"] else 1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/test_audit_evidence.py b/test_audit_evidence.py
+new file mode 100644
+--- /dev/null
++++ b/test_audit_evidence.py
+@@ -0,0 +1,62 @@
++"""Offline audit-oracle test drafts. Not module/native/backend qualification; NOT_RUN."""
++
++import json
++import unittest
++from fractions import Fraction
++from pathlib import Path
++
++from audit_evidence import percentile, relative_file, sse_facts
++
++
++def packet(ns, event):
++    return {"perf_ns": ns, "line": "data: " + json.dumps(event)}
++
++
++class AuditOracleDrafts(unittest.TestCase):
++    def test_role_empty_usage_are_not_first_content(self):
++        row = {"start_perf_ns": 0, "packets": [
++            packet(1, {"choices": [{"delta": {"role": "assistant"}}]}),
++            packet(1000000, {"choices": [{"delta": {"content": ""}}]}),
++            packet(2000000, {"choices": [{"delta": {"content": "xxxxx"}}]}),
++            packet(11000000, {"choices": [{"delta": {"content": "xxxxx"}, "finish_reason": "stop"}]}),
++            packet(12000000, {"choices": [], "usage": {"completion_tokens": 10}}),
++            {"perf_ns": 13000000, "line": "data: [DONE]"}]}
++        facts = sse_facts(row)
++        self.assertEqual(facts["ttft"], 2)
++        self.assertEqual(facts["tpot"], 1)
++        self.assertEqual(facts["contents"], 2)
++        self.assertEqual(facts["units"], 10)
++        self.assertEqual(facts["diagnostics"], [])  # Never synthesize backend D from client metric.
++
++    def test_single_unit_visible_tpot_is_unknown(self):
++        row = {"start_perf_ns": 0, "packets": [packet(100, {"choices": [{"delta": {"content": "x"}}], "usage": {"completion_tokens": 1}})]}
++        self.assertIsNone(sse_facts(row)["tpot"])
++
++    def test_missing_content_does_not_guess_zero_ttft(self):
++        self.assertIsNone(sse_facts({"start_perf_ns": 0, "packets": []})["ttft"])
++
++    def test_no_done_is_visible_to_gate(self):
++        row = {"start_perf_ns": 0, "packets": [packet(1, {"choices": [], "mock_diagnostic": {"generation_complete": True}})]}
++        self.assertEqual(sse_facts(row)["done"], 0)
++
++    def test_manifest_path_escape_rejected(self):
++        root = Path(__file__).resolve().parent
++        with self.assertRaises(ValueError):
++            relative_file(root, "../outside.json")
++
++    def test_percentiles_interpolate_raw_values(self):
++        self.assertEqual(percentile([0, 10], .95), 9.5)
++        self.assertIsNone(percentile([], .99))
++
++    def test_strict_rank_thresholds_exact(self):
++        # Exact arithmetic oracle for the proposal, not a production M7 test.
++        for count, required in ((2, 79), (4, 159), (8, 319)):
++            a = Fraction(1, 20) / (2 * count)
++            for n, ready in ((required - 1, False), (required, True)):
++                rank_value = (n + 1) * (1 - a)
++                rank = -(-rank_value.numerator // rank_value.denominator)
++                self.assertEqual(rank <= n, ready)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/verify_delivery.py b/verify_delivery.py
+new file mode 100644
+--- /dev/null
++++ b/verify_delivery.py
+@@ -0,0 +1,81 @@
++"""Verify only a controller-designated delivery manifest; never scan a source tree."""
++
++import argparse
++import hashlib
++import json
++from pathlib import Path
++
++
++HERE = Path(__file__).resolve().parent
++
++
++def digest(path):
++    return hashlib.sha256(path.read_bytes()).hexdigest()
++
++
++def within(root, relative):
++    result = (root / relative).resolve()
++    if not result.is_relative_to(root) or result == root:
++        raise ValueError("Delivery path escapes its declared root")
++    return result
++
++
++def verify(member, expected_patch):
++    manifest = json.loads((member / "CHANGES.json").read_text(encoding="utf-8-sig"))
++    source = within(member, manifest.get("source_root", "source"))
++    preimage = within(member, manifest["preimage_root"]) if manifest.get("preimage_root") else None
++    baseline = HERE.parent.parent / "baseline" / "source"
++    rows, issues = [], []
++    listed = [item["path"] for item in manifest["files"]]
++    if len(listed) != len(set(listed)):
++        issues.append("duplicate_manifest_path")
++    for item in manifest["files"]:
++        relative = item["path"]
++        after = within(source, relative)
++        before = within(preimage, relative) if preimage else None
++        original = within(baseline, relative)
++        after_ok = after.is_file() and digest(after) == item["after_sha256"]
++        if item["before_sha256"] is None:
++            baseline_ok = not original.exists()
++            preimage_ok = not before.exists() if before else None
++        else:
++            baseline_ok = original.is_file() and item["before_sha256"] == digest(original)
++            preimage_ok = before.is_file() and digest(before) == item["before_sha256"] if before else None
++        before_ok = baseline_ok and preimage_ok is not False
++        rows.append({"path": relative, "before_matches_baseline": baseline_ok, "before_matches_declared_preimage": preimage_ok, "after_matches_manifest": after_ok})
++        if not after_ok or not before_ok:
++            issues.append("hash_mismatch:" + relative)
++    patch = within(member, manifest["patch"])
++    actual_patch = digest(patch)
++    if actual_patch != manifest["patch_sha256"] or actual_patch != expected_patch:
++        issues.append("patch_hash_mismatch")
++    patch_files = []
++    for line in patch.read_text(encoding="utf-8").splitlines():
++        if line.startswith("diff --git a/"):
++            left, right = line[len("diff --git a/"):].split(" b/", 1)
++            if left != right:
++                issues.append("rename_not_declared")
++            patch_files.append(right)
++    if sorted(patch_files) != sorted(listed):
++        issues.append("patch_manifest_paths_differ")
++    return {"schema": "member-delivery-file-verification/v1", "status": "FILE_DELIVERY_CONSISTENT" if not issues else "FILE_DELIVERY_ISSUES", "member": member.name,
++            "CHANGES_sha256": digest(member / "CHANGES.json"), "patch_sha256": actual_patch, "files": rows,
++            "issues": issues, "limits": "Checks declared files, baseline and any declared preimage plus patch identity/path list only; no tree scan, patch execution, compilation or runtime qualification.", "Go": "NOT_RUN", "native": "NOT_RUN", "HTTP": "NOT_RUN"}
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--member-root", required=True, type=Path)
++    parser.add_argument("--expected-patch-sha256", required=True)
++    parser.add_argument("--output", required=True, type=Path)
++    args = parser.parse_args()
++    if not args.member_root.is_absolute() or not args.output.resolve().is_relative_to(HERE):
++        parser.error("Absolute member root and output within D-audit required")
++    result = verify(args.member_root.resolve(), args.expected_patch_sha256)
++    args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
++    print(json.dumps({"status": result["status"], "files": len(result["files"]), "issues": len(result["issues"])}))
++    raise SystemExit(0 if not result["issues"] else 1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/evidence-audit.json b/evidence-audit.json
+new file mode 100644
+--- /dev/null
++++ b/evidence-audit.json
+@@ -0,0 +1,464 @@
++{
++  "schema": "scheduler-file-audit/v1",
++  "status": "FILE_EVIDENCE_CONSISTENT",
++  "scope": "LEGACY_FILE_EVIDENCE_ONLY",
++  "manifest_files": 108,
++  "manifest_verified": 108,
++  "supplemental_sha256": {
++    "scheduler-readiness.json": "ed18f264e0ec1cb2b06fc067290cf56bfe1ea9423e87c921b5160e82e17f3982",
++    "optimizer-plan.json": "cb1411b601dd213522003e4b88f6e7c8b61520d65a3d7be7a269576561d112ba",
++    "analysis.json": "26f3822dc7aecfd49f562d618ebde58daa2be44e559b3dedc80c2dd700737afc",
++    "evidence-manifest.json": "14425525cf528d82f9876202f1bd8ff4aa90704c802f3f23f956110c5662fa5b"
++  },
++  "referenced_baseline_source_hashes": {
++    "internal/routing/decode_guard.go": {
++      "actual": "7ed7dc0b5241d3c8ab12b70c5e3a2473039b6327acc3591aedc02891d6d425b3",
++      "recorded": "7ed7dc0b5241d3c8ab12b70c5e3a2473039b6327acc3591aedc02891d6d425b3",
++      "matches": true
++    },
++    "internal/api/decode_guard.go": {
++      "actual": "5d4f34bb25bc75ebe2110d56a3e4e963f4dec6075a513f4de5f608b790559246",
++      "recorded": "5d4f34bb25bc75ebe2110d56a3e4e963f4dec6075a513f4de5f608b790559246",
++      "matches": true
++    }
++  },
++  "business_n": 2880,
++  "primes_excluded_n": 24,
++  "same_complete_ordered_nonmodel_input_ledger": true,
++  "arms": [
++    {
++      "arm": "D0",
++      "business_n": 480,
++      "error_denominator": 480,
++      "record_error_n": 0,
++      "record_errors": [],
++      "primes_n": 4,
++      "prime_drain_valid": true,
++      "prime_flag_caveat": "Legacy primes.json records prime=false; separate file and identities define exclusion",
++      "prime_sequence_values": [
++        0,
++        1,
++        2,
++        3
++      ],
++      "timers_independently_recomputed": 480,
++      "wire_diagnostic_requests": 0,
++      "wire_timings_requests": 0,
++      "usage_done_finish_requests": 480,
++      "wire_diagnostic_units": {},
++      "output_units": {
++        "128": 480
++      },
++      "cache_or_merge_n": 0,
++      "semantic_not_applicable_n": 480,
++      "metrics": {
++        "TTFT_ms": {
++          "n": 480,
++          "mean": 94.99041083333333,
++          "p50": 87.1987,
++          "p95": 134.51575499999996,
++          "p99": 315.4294209999997,
++          "max": 364.452
++        },
++        "TPOT_ms": {
++          "n": 480,
++          "mean": 32.23145576771653,
++          "p50": 32.22717165354331,
++          "p95": 32.55421248031496,
++          "p99": 32.65160037007874,
++          "max": 32.80468425196851
++        },
++        "RPS": 7.6182572913622355,
++        "receive_seconds": 63.0065357
++      }
++    },
++    {
++      "arm": "R1",
++      "business_n": 480,
++      "error_denominator": 480,
++      "record_error_n": 0,
++      "record_errors": [],
++      "primes_n": 4,
++      "prime_drain_valid": true,
++      "prime_flag_caveat": "Legacy primes.json records prime=false; separate file and identities define exclusion",
++      "prime_sequence_values": [
++        0,
++        1,
++        2,
++        3
++      ],
++      "timers_independently_recomputed": 480,
++      "wire_diagnostic_requests": 0,
++      "wire_timings_requests": 0,
++      "usage_done_finish_requests": 480,
++      "wire_diagnostic_units": {},
++      "output_units": {
++        "128": 480
++      },
++      "cache_or_merge_n": 0,
++      "semantic_not_applicable_n": 480,
++      "metrics": {
++        "TTFT_ms": {
++          "n": 480,
++          "mean": 94.39093625000001,
++          "p50": 85.19915,
++          "p95": 138.7838649999999,
++          "p99": 315.1103699999997,
++          "max": 357.5726
++        },
++        "TPOT_ms": {
++          "n": 480,
++          "mean": 32.32715336286089,
++          "p50": 32.3201688976378,
++          "p95": 32.70033448818897,
++          "p99": 32.820473905511804,
++          "max": 32.93973464566929
++        },
++        "RPS": 7.592056448420145,
++        "receive_seconds": 63.2239767
++      },
++      "gateway_business_joined": 480,
++      "route_strategy": {
++        "MISSING": 480
++      }
++    },
++    {
++      "arm": "S1",
++      "business_n": 480,
++      "error_denominator": 480,
++      "record_error_n": 0,
++      "record_errors": [],
++      "primes_n": 4,
++      "prime_drain_valid": true,
++      "prime_flag_caveat": "Legacy primes.json records prime=false; separate file and identities define exclusion",
++      "prime_sequence_values": [
++        0,
++        1,
++        2,
++        3
++      ],
++      "timers_independently_recomputed": 480,
++      "wire_diagnostic_requests": 0,
++      "wire_timings_requests": 0,
++      "usage_done_finish_requests": 480,
++      "wire_diagnostic_units": {},
++      "output_units": {
++        "128": 480
++      },
++      "cache_or_merge_n": 0,
++      "semantic_not_applicable_n": 480,
++      "metrics": {
++        "TTFT_ms": {
++          "n": 480,
++          "mean": 97.36958416666667,
++          "p50": 87.5179,
++          "p95": 156.86422499999998,
++          "p99": 312.71997599999975,
++          "max": 365.1199
++        },
++        "TPOT_ms": {
++          "n": 480,
++          "mean": 32.320849639107614,
++          "p50": 32.31985905511811,
++          "p95": 32.721515669291335,
++          "p99": 32.94243160629921,
++          "max": 33.014481102362204
++        },
++        "RPS": 7.5668919753418,
++        "receive_seconds": 63.4342345
++      },
++      "gateway_business_joined": 480,
++      "route_strategy": {
++        "tie_break_weighted_random": 116,
++        "lowest_cost": 364
++      },
++      "guard_reason": {
++        "fit_or_calibration_preserve_S1": 160,
++        "not_exactly_two_known_eligible_candidates": 320
++      },
++      "guard_phase": {
++        "fit": 96,
++        "calibration": 64,
++        "evaluation": 320
++      },
++      "candidate_count": {
++        "4": 480
++      },
++      "observation_exclusion": {
++        "backend_timing_unavailable_or_unit_mismatch": 480
++      },
++      "submitted": 0,
++      "redirected": 0,
++      "service_curve_exclusion": {
++        "backend_timing_unavailable": 480
++      },
++      "service_curve_units": {
++        "ms/backend_output_token": 480
++      },
++      "service_curve_sources": {
++        "none": 480
++      }
++    },
++    {
++      "arm": "S2",
++      "business_n": 480,
++      "error_denominator": 480,
++      "record_error_n": 0,
++      "record_errors": [],
++      "primes_n": 4,
++      "prime_drain_valid": true,
++      "prime_flag_caveat": "Legacy primes.json records prime=false; separate file and identities define exclusion",
++      "prime_sequence_values": [
++        0,
++        1,
++        2,
++        3
++      ],
++      "timers_independently_recomputed": 480,
++      "wire_diagnostic_requests": 0,
++      "wire_timings_requests": 0,
++      "usage_done_finish_requests": 480,
++      "wire_diagnostic_units": {},
++      "output_units": {
++        "128": 480
++      },
++      "cache_or_merge_n": 0,
++      "semantic_not_applicable_n": 480,
++      "metrics": {
++        "TTFT_ms": {
++          "n": 480,
++          "mean": 96.11524812500001,
++          "p50": 86.74975,
++          "p95": 148.43633499999999,
++          "p99": 317.02501399999977,
++          "max": 384.2701
++        },
++        "TPOT_ms": {
++          "n": 480,
++          "mean": 32.38585269520998,
++          "p50": 32.3362842519685,
++          "p95": 32.862839685039376,
++          "p99": 33.885403551181106,
++          "max": 33.92008031496063
++        },
++        "RPS": 7.563894640841188,
++        "receive_seconds": 63.4593715
++      },
++      "gateway_business_joined": 480,
++      "route_strategy": {
++        "tie_break_weighted_random": 99,
++        "lowest_cost": 381
++      },
++      "guard_reason": {
++        "fit_or_calibration_preserve_S1": 160,
++        "not_exactly_two_known_eligible_candidates": 320
++      },
++      "guard_phase": {
++        "fit": 96,
++        "calibration": 64,
++        "evaluation": 320
++      },
++      "candidate_count": {
++        "4": 480
++      },
++      "observation_exclusion": {
++        "backend_timing_unavailable_or_unit_mismatch": 480
++      },
++      "submitted": 0,
++      "redirected": 0,
++      "service_curve_exclusion": {
++        "backend_timing_unavailable": 480
++      },
++      "service_curve_units": {
++        "ms/backend_output_token": 480
++      },
++      "service_curve_sources": {
++        "none": 480
++      }
++    },
++    {
++      "arm": "R2",
++      "business_n": 480,
++      "error_denominator": 480,
++      "record_error_n": 0,
++      "record_errors": [],
++      "primes_n": 4,
++      "prime_drain_valid": true,
++      "prime_flag_caveat": "Legacy primes.json records prime=false; separate file and identities define exclusion",
++      "prime_sequence_values": [
++        0,
++        1,
++        2,
++        3
++      ],
++      "timers_independently_recomputed": 480,
++      "wire_diagnostic_requests": 0,
++      "wire_timings_requests": 0,
++      "usage_done_finish_requests": 480,
++      "wire_diagnostic_units": {},
++      "output_units": {
++        "128": 480
++      },
++      "cache_or_merge_n": 0,
++      "semantic_not_applicable_n": 480,
++      "metrics": {
++        "TTFT_ms": {
++          "n": 480,
++          "mean": 100.35187583333332,
++          "p50": 90.2921,
++          "p95": 149.23495999999986,
++          "p99": 313.88488999999976,
++          "max": 357.3628
++        },
++        "TPOT_ms": {
++          "n": 480,
++          "mean": 32.44315899606299,
++          "p50": 32.451667322834645,
++          "p95": 32.81497338582677,
++          "p99": 32.89128117322834,
++          "max": 32.92266535433071
++        },
++        "RPS": 7.554582139252933,
++        "receive_seconds": 63.5375976
++      },
++      "gateway_business_joined": 480,
++      "route_strategy": {
++        "MISSING": 480
++      }
++    },
++    {
++      "arm": "D1",
++      "business_n": 480,
++      "error_denominator": 480,
++      "record_error_n": 0,
++      "record_errors": [],
++      "primes_n": 4,
++      "prime_drain_valid": true,
++      "prime_flag_caveat": "Legacy primes.json records prime=false; separate file and identities define exclusion",
++      "prime_sequence_values": [
++        0,
++        1,
++        2,
++        3
++      ],
++      "timers_independently_recomputed": 480,
++      "wire_diagnostic_requests": 0,
++      "wire_timings_requests": 0,
++      "usage_done_finish_requests": 480,
++      "wire_diagnostic_units": {},
++      "output_units": {
++        "128": 480
++      },
++      "cache_or_merge_n": 0,
++      "semantic_not_applicable_n": 480,
++      "metrics": {
++        "TTFT_ms": {
++          "n": 480,
++          "mean": 99.54397625,
++          "p50": 92.095,
++          "p95": 139.5952099999995,
++          "p99": 313.98373399999974,
++          "max": 357.992
++        },
++        "TPOT_ms": {
++          "n": 480,
++          "mean": 32.32326655347769,
++          "p50": 32.326301181102366,
++          "p95": 32.706982834645665,
++          "p99": 32.790222488188974,
++          "max": 32.909418110236224
++        },
++        "RPS": 7.589275385615075,
++        "receive_seconds": 63.2471449
++      }
++    }
++  ],
++  "group_metrics": {
++    "D": {
++      "n": 960,
++      "TTFT_ms": {
++        "n": 960,
++        "mean": 97.26719354166667,
++        "p50": 89.72980000000001,
++        "p95": 137.37411999999992,
++        "p99": 317.27815499999963,
++        "max": 364.452
++      },
++      "TPOT_ms": {
++        "n": 960,
++        "mean": 32.27736116059711,
++        "p50": 32.26870905511811,
++        "p95": 32.65520291338583,
++        "p99": 32.781744566929135,
++        "max": 32.909418110236224
++      },
++      "RPS": 7.603738722211953,
++      "receive_seconds": 126.2536806
++    },
++    "R": {
++      "n": 960,
++      "TTFT_ms": {
++        "n": 960,
++        "mean": 97.37140604166666,
++        "p50": 87.7209,
++        "p95": 148.59759000000003,
++        "p99": 316.63641599999966,
++        "max": 357.5726
++      },
++      "TPOT_ms": {
++        "n": 960,
++        "mean": 32.38515617946194,
++        "p50": 32.39872007874016,
++        "p95": 32.75995448818898,
++        "p99": 32.8768186535433,
++        "max": 32.93973464566929
++      },
++      "RPS": 7.573272936229224,
++      "receive_seconds": 126.7615743
++    },
++    "S": {
++      "n": 960,
++      "TTFT_ms": {
++        "n": 960,
++        "mean": 96.74241614583335,
++        "p50": 86.99685,
++        "p95": 154.170185,
++        "p99": 317.7809079999998,
++        "max": 384.2701
++      },
++      "TPOT_ms": {
++        "n": 960,
++        "mean": 32.35335116715879,
++        "p50": 32.33243700787402,
++        "p95": 32.77583354330709,
++        "p99": 33.72329036220472,
++        "max": 33.92008031496063
++      },
++      "RPS": 7.5653930112128736,
++      "receive_seconds": 126.893606
++    }
++  },
++  "scheduler_vs_RR_recomputed": {
++    "TTFT_mean_reduction_pct": 0.6459698194808442,
++    "TTFT_P99_reduction_pct": -0.3614530553554929,
++    "TPOT_mean_reduction_pct": 0.09820861176922661,
++    "RPS_gain_pct": -0.10404913546234948
++  },
++  "issues": [],
++  "limitations": [
++    "File-only audit of immutable existing evidence; not a new runtime, Go, native, HTTP or load test.",
++    "Synthetic x-only shape/provenance checks do not establish semantic model correctness.",
++    "Old near-zero deltas describe the configured stack; neither guard inactivity nor equal replicas alone proves the cause.",
++    "Wall-clock log timestamps cannot establish monotonic causal visibility or a global atomic GPU snapshot.",
++    "Fixed fit/cal plus finite sample age is a source-contract risk, not an observed 600s result.",
++    "One SSE response identity per stream is checked; actual RPC uniqueness is inherited from original origin/trace audits, not independently reconstructed here."
++  ],
++  "candidate_functional_readiness": "UNKNOWN_NOT_TESTED",
++  "candidate_performance": "NOT_RUN",
++  "Go": "NOT_RUN",
++  "native": "NOT_RUN",
++  "HTTP": "NOT_RUN",
++  "load": "NOT_RUN",
++  "persistence_600s": "NOT_RUN",
++  "real_GPU": "NOT_RUN"
++}
+diff --git a/C-PROPOSAL-REVIEW.json b/C-PROPOSAL-REVIEW.json
+new file mode 100644
+--- /dev/null
++++ b/C-PROPOSAL-REVIEW.json
+@@ -0,0 +1,73 @@
++{
++  "schema": "C-proposal-independent-review/v1",
++  "owner": "D-audit",
++  "status": "OFFLINE_PROPOSAL_REVIEW_NO_IMPLEMENTATION_QUALIFICATION",
++  "reviewed_input": {"path": "../C-M7/contract-proposal.json", "sha256": "7f7230ed226d48cca96e811e1409da8271e13d992a59becd2cc28f49f2d156a6", "status": "PROPOSED_NOT_FROZEN"},
++  "scope": "Controller-designated proposal and readiness-feasibility.json were read. No C source reviewed; no dispatch to members.",
++  "feasibility_review": {
++    "input": "../C-M7/readiness-feasibility.json",
++    "sha256": "2968f6585b6e41a92197b02fe9b97af0e89420913576dc5d611764671c8dc981",
++    "agrees": ["Exact strict counts79/159/319 and balanced ideal rates", "Unready pending must survive boundaries; TTL remains binding", "N8 empirical fit below8 in default10s window; hypothetical20s window is a configuration change, not a silent cure"],
++    "corrections_required": ["18.5s N4 readiness is a zero-completion-delay ideal. After10s model freeze, about8.46s of new cal selections plus roughly4s completion visibility yields about22.5s even if fit was already available at10s. Exact timing remains unmeasured.", "With empty cold fit and approximately4s first completion delay, first10s may contain only about5.67 fit observations at0.9457/s, below8. If freeze is only on10s boundaries, first eligible freeze could be20s and earliest empirical readiness around32.5s. This is conditional timeline arithmetic, not measured code behavior.", "N8 default10s fit window has ideal4.73 observations<8. A20s window plus completion delay and selection/publication lifecycle needs its own frozen scenario and may still fail due local role/cell imbalance.", "Hypothetical160/640RPS examples are not throughput reachable on the unchanged old C32 profile. At about4s mean request residence, Little's-law steady-state occupancy would be about640/2560 respectively, before other capacity effects. They are arithmetic illustrations only, not measured or ticketed C32/C256 eligibility.", "Global odd/even role balance does not establish node/cell-local balance; RR4 lockstep is a deterministic starvation counterexample."]
++  },
++  "empirical_candidate_freeze_boundary": {
++    "verdict": "ACCEPT_CONDITIONAL_PROPOSAL_BOUNDARY_NOT_IMPLEMENTATION_PASS",
++    "allowed_claim": "Default-off full-N heuristic using same-node/cell immutable-fit held-out observed residual maxima, explicit empirical_no_family_coverage, unknown fallback and bounded rolling lifecycle",
++    "must_freeze": ["Mode visible in every decision and snapshot, no auto strict-to-empirical downgrade", "Final chosen node+cell local ticket role fixed before target is observed, never assigned by completion order", "Full eligible set, unsupported original preserves base choice, atomically reserve authoritative", "Strict mode retains exact rank UNKNOWN at insufficient counts/age; current C32 N4 notready explicitly disclosed", "Pending across windows, oldest-used fit/cal age, independent epochs and expired active fallback", "No numeric readiness-time or coverage assurance from ideal throughput; native accepted/support buckets remain separate NOT_RUN", "Do not block A/B timing functionality on this heuristic/statistical design"]
++  },
++  "current_revision_observation": "The reviewed proposal already keeps an unready pending model across window boundaries until ready or fit expiry. A claim that this exact revision blindly replaces it every10s would be incorrect. Late calibration for actually replaced/expired generations remains rejected. This change solves window-churn risk, not the60s strict-family sample deficit.",
++  "three_separate_verdicts": [
++    {"item": "Full-N component can run and compare", "verdict": "ACCEPT_FOR_ISOLATED_OFFLINE_IMPLEMENTATION_REVIEW", "boundary": "Proposal retains complete eligible set, unknown alternatives cannot win, default off and enabled scheduler wiring rejected pending freeze. Actual source correctness and N/reservation tests remain NOT_RUN; no native/HTTP integration inferred."},
++    {"item": "Strict-family mode can become evaluable at old C32 N4 throughput with TTL60s", "verdict": "BLOCK_UNDER_STATED_TRAFFIC_ASSUMPTIONS", "boundary": "159 held-out cal observations required per compared node/cell/epoch, but balanced old rate yields at most56.74 in an optimistic60s, less after fit age/completion delay/cell fragmentation. Keeping pending across10s boundaries is insufficient."},
++    {"item": "Actual sustained adaptive coverage is assured", "verdict": "BLOCK_COVERAGE_CLAIM_PENDING_DESIGN_AND_MEASUREMENT", "boundary": "empirical_max can evaluate after8 held-out residuals but provides no strict family error guarantee. Neither mode establishes600s active-cell coverage, calibration under adaptive routing/drift, or performance. Report component N-capability, empirically evaluable support and strict-family evaluability separately."}
++  ],
++  "finite_rank_derivation": {
++    "family_alpha": 0.05,
++    "per_target_alpha": "a=alpha/(2*N), T and D for N declared candidates",
++    "rank": "k=ceil((n+1)*(1-a)); k>n => UNKNOWN",
++    "minimum_calibration_n": "n_min=ceil(1/a)-1 =40*N-1 for alpha=.05; calculate with exact decimal/rational arithmetic at equality",
++    "minimum_fit_n": 8,
++    "fit_and_cal_distinction": "Minimum fit does not replace cal, and one observation cannot count in both roles for the same model. T/D residuals may come from the same eligible completed cal request, so do not double request count again.",
++    "candidate_count": "N must match actual full search/error family; do not silently reduce N to two or omit unsupported searched alternatives to gain a rank. If a smaller supported subset is legitimate, family size must be frozen from pre-target evidence and justified by C, with original-support rule unchanged.",
++    "coverage_limit": "Finite-rank union reasoning needs the stated exchangeability/held-out assumptions. Adaptive selection, cell conditioning and drift are not independently proved exchangeable by correct arithmetic. Empirical-only and conditional strict experiment labels must remain explicit."
++  },
++  "traffic_basis": {
++    "file": "../../../routecache-scheduler-only-c32-20261114-02/analysis.json",
++    "measured_total_RPS": 7.5653930112128736,
++    "meaning": "Old S pooled business completions/receive seconds, not guaranteed future offered or accepted-cal throughput",
++    "hypothetical_assumptions": ["Same total rate for arithmetic N2/N4/N8 comparisons; only N4 is the measured topology", "Balanced per-node traffic, one active cell per node, no rejected observations", "Half requests eligible cal, immutable pending fit already available", "60s whole post-freeze collection budget, zero completion delay, newest possible fit age; these are optimistic, not measured guarantees"],
++    "formula": "r_cal_cell=p_cell*R/(2*N); available collection H=TTL-A_fit_oldest_at_freeze-L_completion_visibility; require H>0 and r_cal_cell*H>=n_min",
++    "caveat": "Odd/even assignment alone does not guarantee half of each node/cell: deterministic role/routing alignment can starve a node of fit or cal. Node/cell-specific observed counts are required."
++  },
++  "arithmetic": [
++    {"N": 2, "minimum_cal_per_cell": 79, "ideal_cal_per_second": 1.8913482528032184, "ideal_cal_in10s": 18.913482528032183, "ideal_cal_in60s": 113.4808951681931, "ideal_seconds_for_cal": 41.769145308333336, "minimum_total_RPS_H60": 5.266666666666667, "minimum_total_RPS_H50": 6.32, "verdict": "ARITHMETICALLY_POSSIBLE_ONLY; requires per-cell fit/cal balance, oldest-fit age plus visibility<18.23s and no loss; not measured N2 readiness"},
++    {"N": 4, "minimum_cal_per_cell": 159, "ideal_cal_per_second": 0.9456741264016092, "ideal_cal_in10s": 9.456741264016092, "ideal_cal_in60s": 56.74044758409655, "ideal_seconds_for_cal": 168.13402795000002, "minimum_total_RPS_H60": 21.2, "minimum_total_RPS_H50": 25.44, "verdict": "UNREACHABLE_AT_OLD_BALANCED_RATE_TTL60"},
++    {"N": 8, "minimum_cal_per_cell": 319, "ideal_cal_per_second": 0.4728370632008046, "ideal_cal_in10s": 4.728370632008046, "ideal_cal_in60s": 28.370223792048275, "ideal_seconds_for_cal": 674.6510052333333, "minimum_total_RPS_H60": 85.06666666666666, "minimum_total_RPS_H50": 102.08, "verdict": "UNREACHABLE_AT_OLD_TOTAL_RATE_TTL60; topology hypothetical"}
++  ],
++  "lifecycle_and_TTL": [
++    "A10s fit FIFO is not necessarily an active-model lifetime. A frozen pending model may survive window boundaries, but used fit facts still expire under60s TTL. Clarify whether pruning the fit FIFO affects frozen pending/active snapshots and how effective oldest-used-sample time is preserved.",
++    "If oldest fit is10s old at freeze, optimistic cal horizon is50s before considering completion delay. At N4 the ideal deficit grows: about47.28 eligible cal versus159.",
++    "Cal admission must bind predictions and residuals to the exact immutable pending model/epoch. A request selected before its pending model exists cannot retroactively become its cal sample.",
++    "Active model may continue while one pending replacement learns, but active expiry must fail closed even if replacement is unready. Publish-on-read/write does not extend sample TTL or guarantee arrivals to all cells.",
++    "Rotating/deleted nodes need identity generation and bound total cell state. Frozen model plus calibration cap1024 covers n_min only through N25 arithmetically; N26 requires1039 and remains unsupported unless cap/config changes are explicit.",
++    "Minimum cal8 in empirical mode needs8.46s after model freeze at ideal N4 rate.10s-window refresh, completion lag, occupancy-band fragmentation or role imbalance may consume that margin. Keeping pending helps but does not assure coverage."
++  ],
++  "minimum_review_requirements": [
++    {"id": "C-R1", "required": "Keep empirical_max and strict_family labels/mode in immutable decision and status. Default empirical mode must not be presented as satisfying strict family calibration. Use distinct readiness flags/counters for N-capable, empirical-supported and strict-supported."},
++    {"id": "C-R2", "required": "Exact finite-rank boundary tests for N2 n78/79, N4 n158/159, N8 n318/319; k>n stays UNKNOWN. Minimum8 config is a lower admission bound, never sufficient evidence for strict rank."},
++    {"id": "C-R3", "required": "Document/preserve unready pending epochs across10s boundaries; retain oldest-used fit/cal times and reject late/wrong generations without silently resetting successful calibration. Explicitly test pending expiry, active expiry and recovery."},
++    {"id": "C-R4", "required": "Demonstrate non-starving pre-target fit/cal role assignment within each node/cell, or expose support starvation as UNKNOWN. Global odd/even roles plus deterministic four-node RR can align fit only to nodes1/3 and cal only to2/4, making every node unsupported even at infinite total volume."},
++    {"id": "C-R5", "required": "Provide a support-capacity calculation from configured n/rate/cell mix/TTL and actual counters. Either retain honest strict UNKNOWN at current C32 or separately propose a statistically justified lifecycle/sample-budget design to controller; do not alter Mock capacity/latency or lower confidence unnoticed."},
++    {"id": "C-R6", "required": "Predeclare enough completed, visible, held-out calibration per exercised epoch/cell before native qualification. Synthetic component fixtures can test rank/N logic only; real integration must measure accepted support."},
++    {"id": "C-R7", "required": "A larger TTL must explicitly accept staler samples/drift risk and longer startup; more training traffic/greater C needs separate resource ticket and changes the experimental domain. Lower family confidence, empirical maxima, smaller N, merged cells or borrowed samples each change a contract/assumption and are not cost-free fixes."},
++    {"id": "C-R8", "required": "Retain original base selection for unsupported original/cells and preserve all hard eligibility/atomic reservation semantics. Homogeneous supported traffic may redirect zero times."}
++  ],
++  "required_counterexamples": [
++    {"id": "C-LIFE-01", "input": "Pending epoch freezes10s, receives1cal/s, never reaches159 before fit expires by<=70s", "expected": "No endless window resets, but strict remains unsupported and records expiry; never claim rolling strict readiness"},
++    {"id": "C-LIFE-02", "input": "Strict N4 cal n158 then159 with exact a=.00625", "expected": "n158 unsupported; n159 rank159 supported only if all other provenance/age/fit/eligibility gates hold"},
++    {"id": "C-LIFE-03", "input": "Global sequence1..many with RR node=((seq-1)%4), odd fit/even cal", "expected": "Detect node1/3 no calibration and node2/4 no fit; do not infer50/50 per node from global roles"},
++    {"id": "C-LIFE-04", "input": "Active e ages out while pending e+1 notready; later e+2 reaches valid support", "expected": "Explicit no-support interval, legal base fallback, then visibility-correct recovery; uptime not counted as supported coverage"}
++  ],
++  "controller_resolution": "CONTRACT-03-M7.json adopts conditional empirical boundary for isolated component implementation, with local pre-target roles, explicit modes, no strict downgrade and honest TTL. It does not authorize active wiring or runtime tests.",
++  "execution": {"arithmetic": "OFFLINE_EXACT_FORMULA_REVIEW", "source_tests": "NOT_RUN", "Go": "NOT_RUN", "HTTP": "NOT_RUN", "native": "NOT_RUN", "load": "NOT_RUN", "600s": "NOT_RUN"}
++}
+diff --git a/A-STATIC-REVIEW.json b/A-STATIC-REVIEW.json
+new file mode 100644
+--- /dev/null
++++ b/A-STATIC-REVIEW.json
+@@ -0,0 +1,28 @@
++{
++  "schema": "A-M13-independent-static-review/v1",
++  "owner": "D-audit",
++  "verdict": "ACCEPT_FOR_NARROW_TEST",
++  "runtime_correctness": "UNKNOWN_NOT_RUN",
++  "received_manifest": "../A-M13/CHANGES.json",
++  "received_patch_sha256": "276c264e14423b203a4eba7478144f4fa67b0c6421a5fb8a4c7550f167f046fd",
++  "contract": "../../CONTRACT-02-TIMING.json",
++  "scope": "Only coordinator-designated delivery files, declared changed files and relevant unchanged context within those files were reviewed. No changes to A, baseline, production or other members.",
++  "integrity_receipt": "A-DELIVERY-INTEGRITY.json",
++  "findings": [
++    {"item": "Default false and publication", "result": "NO_STATIC_BLOCKER", "evidence": "main.go:23 bool flag defaults false; main.go:52 freezes cluster flag before handler/listener publication and Start. diagnostic.go:14-15 returns immediately when off; http diagnostic branches remain opt-in.", "limit": "No dynamic old/new byte equality or timing/branch-overhead measurement."},
++    {"item": "Decode interval and actual units", "result": "NO_STATIC_BLOCKER", "evidence": "Existing engine.go:325-326 sets decodeStarted before runGPU clock.Wait at448. commitLocked:410 increments generated only on executed step; last successfully enqueued step calls finishLocked at418; finished uses same c.clock at219. diagnostic.go snapshots those existing scalars and requires terminal/noerror/generated>0/generated==output/positive interval.", "limit": "Window includes intervening shared-GPU scheduling/recomputation after first decode plan. This is actual simulated decode residence per work unit, not dedicated GPU busy time or real model token TPOT."},
++    {"item": "Short lock and no I/O", "result": "NO_STATIC_BLOCKER", "evidence": "diagnostic.go:17-21 holds c.mu only for scalar copies. Validation, betweenMS and response object creation follow unlock; JSON/HTTP operations occur in http.go. No added Clock.Now in patch.", "limit": "New diagnostic lock/encoding overhead remains unqualified."},
++    {"item": "Cancellation and final commit", "result": "NO_STATIC_BLOCKER_FOR_NARROW_TEST", "evidence": "Unchanged Cancel/commitLocked share c.mu: cancel-before-final leaves terminal error and skips final generation; final commit first leaves immutable terminal success. Enabled HTTP branch checks cancelled context after Result and before SSE diagnostic final event. Consumer must independently exclude incomplete/cancelled delivery.", "limit": "Transport cancellation can race any write; backend generation_complete cannot promise client receipt. Missing DONE must remain excluded by B. No dynamic/race proof."},
++    {"item": "SSE/nonstream wire", "result": "NO_STATIC_BLOCKER", "evidence": "Enabled SSE adds mock_diagnostic only to existing final choices:[] usage frame; stop/content/role frame construction and DONE order retained. Nonstream adds object at top level. Both use generated count from immutable terminal result. No llama timings name reuse.", "limit": "DONE WriteString errors remain existing behavior, not a successful-receipt ACK. M11 must require full successful stream and own cancellation/error status."},
++    {"item": "No scheduling/profile/capacity change", "result": "NO_STATIC_BLOCKER_IN_DECLARED_DIFF", "evidence": "engine.go declared diff is only startup-frozen bool field/comment. The other production changes are flag plumbing and final response serialization; no profile/capacity/Wait/plan/commit count formula changes in the seven-file patch.", "limit": "This review checks the declared patch and listed files, not an unrequested full source-tree inventory."},
++    {"item": "Test drafts", "result": "MEANINGFUL_DRAFTS_NOT_RUN", "evidence": "Eight TestDiagnostic drafts cover default bytes, N1/N128 final event/usage, first step and shared-card wait, cancel/final commit both orders, failures/missing windows, HTTP incomplete/writer failure, engine failure and concurrent publication.", "limit": "Go name resolution, compile, golden correctness, race and handler behavior remain UNKNOWN. Synthetic timing fixtures cannot establish genuine shared-GPU wire qualification."}
++  ],
++  "blocking_findings": [],
++  "narrow_ticket_proposal": {
++    "status": "NOT_AUTHORIZED_BY_REVIEW",
++    "cwd": "../A-M13/source",
++    "commands": ["gofmt -d services/mock-backend/shared-gpu/diagnostic.go services/mock-backend/shared-gpu/diagnostic_test.go", "go test ./services/mock-backend/shared-gpu -run '^TestDiagnostic' -count=1", "go test -race ./services/mock-backend/shared-gpu -run '^TestDiagnostic(SnapshotConcurrentPublication|CancelFinalStepLinearization|HTTPIncompleteDeliveryHasNoCompletion)$' -count=1"],
++    "then": "P1a bounded actual A/B chain under a distinct controller ticket; no dependency on C statistical strategy or future group scoring. Verify default-off wire and opt-in provenance without changing original profile."
++  },
++  "execution": {"Go": "NOT_RUN", "gofmt": "NOT_RUN", "build": "NOT_RUN", "unit_tests": "NOT_RUN", "race": "NOT_RUN", "native": "NOT_RUN", "HTTP": "NOT_RUN", "load": "NOT_RUN", "real_GPU": "NOT_RUN"}
++}
+diff --git a/A-DELIVERY-INTEGRITY.json b/A-DELIVERY-INTEGRITY.json
+new file mode 100644
+--- /dev/null
++++ b/A-DELIVERY-INTEGRITY.json
+@@ -0,0 +1,56 @@
++{
++  "schema": "member-delivery-file-verification/v1",
++  "status": "FILE_DELIVERY_CONSISTENT",
++  "member": "A-M13",
++  "CHANGES_sha256": "2017511e72d6a8a2bc0041ad19d5258bff9e714967ef7400ccebd53ed8b3f2a2",
++  "patch_sha256": "276c264e14423b203a4eba7478144f4fa67b0c6421a5fb8a4c7550f167f046fd",
++  "files": [
++    {
++      "path": "services/mock-backend/shared-gpu/engine.go",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": true,
++      "after_matches_manifest": true
++    },
++    {
++      "path": "services/mock-backend/shared-gpu/main.go",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": true,
++      "after_matches_manifest": true
++    },
++    {
++      "path": "services/mock-backend/shared-gpu/http.go",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": true,
++      "after_matches_manifest": true
++    },
++    {
++      "path": "services/mock-backend/shared-gpu/diagnostic.go",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": true,
++      "after_matches_manifest": true
++    },
++    {
++      "path": "services/mock-backend/shared-gpu/diagnostic_test.go",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": true,
++      "after_matches_manifest": true
++    },
++    {
++      "path": "services/mock-backend/shared-gpu/README.md",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": true,
++      "after_matches_manifest": true
++    },
++    {
++      "path": "docs/interfaces/mock-backend.md",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": true,
++      "after_matches_manifest": true
++    }
++  ],
++  "issues": [],
++  "limits": "Checks declared files, baseline and any declared preimage plus patch identity/path list only; no tree scan, patch execution, compilation or runtime qualification.",
++  "Go": "NOT_RUN",
++  "native": "NOT_RUN",
++  "HTTP": "NOT_RUN"
++}
+diff --git a/B-STATIC-REVIEW-rev1.json b/B-STATIC-REVIEW-rev1.json
+new file mode 100644
+--- /dev/null
++++ b/B-STATIC-REVIEW-rev1.json
+@@ -0,0 +1,26 @@
++{
++  "schema": "B-M11-independent-static-review/v1",
++  "owner": "D-audit",
++  "verdict": "BLOCK_REQUIRED_MOCK_PROTOCOL_FIXES",
++  "runtime_correctness": "UNKNOWN_NOT_RUN",
++  "received_manifest": "../B-M11/CHANGES.json",
++  "received_manifest_sha256": "2d2af03696b9138c7367995fa5e86b322a530425494739e7356385a882d35256",
++  "received_patch_sha256": "194fe7f9b7eedc0716fa937003bb09e3e43ed635f44463a103a166173c99e087",
++  "integrity_receipt": "B-DELIVERY-INTEGRITY-rev1.json",
++  "scope": "Reviewed controller-provided five-file change list, patch, status, interface, lineage and related context in those source files. Unlisted collector source was not scanned; its behavior is a declared dependency unless delivered or evidenced by the owner.",
++  "blocking_findings": [
++    {"id": "B-R1", "priority": "BLOCK", "file": "internal/api/decode_observation.go", "line": 346, "finding": "Mock still rejects output_work_units<=1. A and CONTRACT-02 permit a complete positive one-step N=1 decode interval; Mock uses N, so N1 is a valid backend sample even though client-visible N-1 TPOT is unavailable.", "counterexample": {"mock_diagnostic": {"contract": "mock_decode_v1", "generation_complete": true, "decode_wall_ms": 30, "output_work_units": 1, "output_work_unit": "mock_output_work_unit"}, "usage": {"completion_tokens": 1}, "expected": "backend D30ms/work_unit; actual rev1 parser rejects"}, "minimum_correction": "Only Mock work count gate becomes positive N, with N1 parser and collector/handler callback drafts. Preserve real timings PredictedN<=1 exclusion and client-visible N-1 unavailability."},
++    {"id": "B-R2", "priority": "BLOCK", "file": "internal/api/decode_observation.go", "line": 317, "finding": "Pointer decoding establishes presence but does not detect conflicting duplicate JSON fields; encoding/json can overwrite a previous conflicting value. No duplicate-conflict guard or counterexample is present in the delivered parser/tests. Existing collector protection was not included in received change list and is not proved by a three-line server diff.", "counterexample": "mock_diagnostic has decode_wall_ms:320 then decode_wall_ms:160, completed units16 and usage16; or two conflicting top-level mock_diagnostic objects; or usage16->15->16 across completed SSE events. All remain invalid evidence even if final values match.", "minimum_correction": "Mock-only strict multiplicity/agreement state before target admission, detecting decoded escaped/case alias collisions where applicable. All completed usage/diagnostic facts for a stream must agree; conflict is sticky and cannot be reset by a later valid event. Keep raw business bytes, sole reader/Do and real timing path unchanged. Explicit malformed/null/conflicting Mock presence must prevent fallback to valid real timings. Supply exact collector path in revised delivery manifest or owner proof of existing protection."}
++  ],
++  "contract_consistency_dependency": {"id": "B-R3", "status": "REVIEW_REQUIRED_WITH_CONTROLLER", "finding": "A producer interface explicitly says consumer verifies stop/usage/DONE. Rev1 completedBridgeWire positive fixture contains role, content, diagnostic+usage and DONE but no finish_reason; server recordStreamMetrics completion branch is selected at DONE. A claim that stop/complete SSE semantics are independently checked is not established by this delivered fixture.", "boundary": "Resolve under frozen completeness contract; if stop is required, add Mock-only learning exclusion for missing/conflicting/error finish without changing business forwarding. Do not silently expand this into a real-backend behavior change."},
++  "controller_resolution": "CONTRACT-04-MOCK-COMPLETENESS.json now requires positive N including1, sticky conflict and explicit single-choice stop/usage/DONE for Mock-only learning. B-R3 is a required rev2 admission check; real/forwarding semantics stay unchanged. Rev1 verdict remains BLOCK.",
++  "nonblocking_static_findings": [
++    {"item": "Legacy real timing constructor", "result": "NO_STATIC_REGRESSION_IN_DECLARED_DIFF", "evidence": "newServiceCurveTPOTSample retains previous availability, N-1, timing tolerance and optional usage conditions; additions are diagnostic Detail fields. No requirement to tighten real usage or N1 branch in this timing repair."},
++    {"item": "Mock presence/source choice", "result": "LOCAL_BRANCH_SOUND_WITH_COLLECTOR_DEPENDENCY", "evidence": "server.go2755-2762 chooses Mock parser when captured Mock chunk present, without falling back after parser failure. Capturing every explicit malformed/null/conflicting Mock presence and making conflicts sticky still needs collector evidence."},
++    {"item": "Completion origin filter", "result": "NO_STATIC_BLOCKER_OUTSIDE_ABOVE", "evidence": "completedOriginTPOTSample rejects non2xx, nonstream, incomplete, cancel, terminal error, cache replay/merge and retries for Mock targets before M4/M7. It only changes sample/diagnostic fields, not business winner/bytes."},
++    {"item": "Single completion ownership", "result": "NO_ADDED_READER_DO_OR_DOUBLE_CALLBACK_IN_LISTED_DIFF", "evidence": "recordStreamMetrics has one call after DONE cleanup and real work release. Added no-anchor reportDecodeGuardObservation branch immediately returns; normal anchor path reports at existing tail. No fallthrough to a second callback."},
++    {"item": "Usage and chunking drafts", "result": "USEFUL_BUT_INCOMPLETE_NOT_RUN", "evidence": "Tests cover LF/CRLF, arbitrary one-byte writes and multi-data event assembly, usage and typed-field validation, mixed real timing, missing/incomplete/retried stream and Do counts. Missing N1, duplicate agreement/conflicts, explicit invalid Mock null and completeness cases remain required."}
++  ],
++  "narrow_test_admission": "Rev1 is not accepted as timing-contract-ready. Controller may ticket targeted failing tests or a corrected revision; this review itself authorizes no Go/native/HTTP action.",
++  "execution": {"Go": "NOT_RUN", "gofmt": "NOT_RUN", "build": "NOT_RUN", "tests": "NOT_RUN", "race": "NOT_RUN", "native": "NOT_RUN", "HTTP": "NOT_RUN", "load": "NOT_RUN", "real_GPU": "NOT_RUN"}
++}
+diff --git a/B-DELIVERY-INTEGRITY-rev1.json b/B-DELIVERY-INTEGRITY-rev1.json
+new file mode 100644
+--- /dev/null
++++ b/B-DELIVERY-INTEGRITY-rev1.json
+@@ -0,0 +1,44 @@
++{
++  "schema": "member-delivery-file-verification/v1",
++  "status": "FILE_DELIVERY_CONSISTENT",
++  "member": "B-M11",
++  "CHANGES_sha256": "2d2af03696b9138c7367995fa5e86b322a530425494739e7356385a882d35256",
++  "patch_sha256": "194fe7f9b7eedc0716fa937003bb09e3e43ed635f44463a103a166173c99e087",
++  "files": [
++    {
++      "path": "internal/api/decode_observation.go",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": null,
++      "after_matches_manifest": true
++    },
++    {
++      "path": "internal/api/decode_guard.go",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": null,
++      "after_matches_manifest": true
++    },
++    {
++      "path": "internal/api/server.go",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": null,
++      "after_matches_manifest": true
++    },
++    {
++      "path": "internal/api/completed_generation_bridge_test.go",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": null,
++      "after_matches_manifest": true
++    },
++    {
++      "path": "docs/interfaces/api.md",
++      "before_matches_baseline": true,
++      "before_matches_declared_preimage": null,
++      "after_matches_manifest": true
++    }
++  ],
++  "issues": [],
++  "limits": "Checks declared files, baseline and any declared preimage plus patch identity/path list only; no tree scan, patch execution, compilation or runtime qualification.",
++  "Go": "NOT_RUN",
++  "native": "NOT_RUN",
++  "HTTP": "NOT_RUN"
++}
+diff --git a/contract-proposal.json b/contract-proposal.json
+new file mode 100644
+--- /dev/null
++++ b/contract-proposal.json
+@@ -0,0 +1,14 @@
++{
++  "owner": "D-audit",
++  "status": "REVIEW_AMENDMENTS_FOR_CONTROLLER_ONLY_NO_MEMBER_DISPATCH",
++  "runtime_configuration_changes": false,
++  "adopted": ["P1a A/B timing, P1b pure M7 and P1c integration are independent gates", "CONTRACT-02 timing wire and independent missing-wire diagnosis", "CONTRACT-03 explicit empirical_no_family_coverage, no strict downgrade, chosen node/cell pre-target roles, honest epoch/TTL", "CONTRACT-04 Mock-only positiveN1 and stop/usage/DONE plus sticky diagnostic/usage conflict; no business/real timing change"],
++  "pending": [
++    {"owner": "controller/B", "requirement": "B revision fixes valid Mock N1 and sticky conflicting diagnostic/usage facts, including explicit invalid Mock with valid real timings; preserve real constructor/forwarded bytes/one reader/Do", "reference": "B-STATIC-REVIEW-rev1.json"},
++    {"owner": "controller/B", "requirement": "Implement independently required stop/usage/DONE completeness frozen by CONTRACT-04; B rev1 positive fixture has no finish_reason. Apply correction only to Mock learning eligibility", "reference": "B-STATIC-REVIEW-rev1.json:B-R3"},
++    {"owner": "controller/C", "requirement": "Receive exact component API and revised delivery manifest; review local role and lifecycle against frozen CONTRACT-03 before P1b", "reference": "C-PROPOSAL-REVIEW.json"},
++    {"owner": "controller", "requirement": "Freeze benchmark margins, actual heterogeneous profile, prompt/arrival ledgers, offered rates and round budget before any P2-P4 ticket", "reference": "BENCHMARK-PROTOCOL.json"}
++  ],
++  "dependencies_do_not_block": "A/B P1a need not wait for C strict sample feasibility or future shared-GPU group scoring.",
++  "execution": "OFFLINE_ONLY; this file is neither a test ticket nor runtime approval"
++}
+diff --git a/INPUTS.json b/INPUTS.json
+new file mode 100644
+--- /dev/null
++++ b/INPUTS.json
+@@ -0,0 +1,23 @@
++{
++  "scope": "Only exact task-contract and relevant interface inputs; immutable old evidence hashes are in evidence-audit.json",
++  "team_files": {
++    "AGENTS.md": "72e50449587c62a3dd604292b2b3de35b56f3263e0d91dc80444310408455e5e",
++    "CONTRACT-01.json": "53f6572164c56a5d376d010418b78bf5770a0d171dad31047ca84ff30e80f46d",
++    "CONTRACT-02-TIMING.json": "5e0fcb6199ec90a5114606ba04d1b392e58aff9a85994f1edb18b8be3065f361",
++    "CONTRACT-03-M7.json": "eb4eea82e222c105b73f7ef4f99de202aa568c6220328aa5dcd385544426a946",
++    "CONTRACT-04-MOCK-COMPLETENESS.json": "8ca810b3ccbc959777dc2e62bc66c3248230fd100e6814110b3819e48f9ccf7b",
++    "baseline/source/AGENTS.md": "51f1735c2c2f818b1d253ab75c3da84d577c006159db2f4abd9002be9f8fc2aa",
++    "baseline/source/docs/INTERFACES.md": "fa97cb23af6b24ca97601a2f26af49326b34f6c91d12240ad0dada283e25e2ce",
++    "baseline/source/docs/interfaces/routing.md": "cbe99c5e08dc9fcafa6aaa69270f57f6e793a3b19a32fe52728a9fb0b151f059",
++    "baseline/source/docs/interfaces/api.md": "e9a78f992e56469c8b502a3a503de11ba4eb80dd5e4acef3b8768e45e180c2a6",
++    "baseline/source/docs/interfaces/mock-backend.md": "d289501397461bdc075ecc5a5d79150bc930fd6802cf9babc10250a1a79eb736",
++    "baseline/source/docs/interfaces/tests.md": "3646cda5da3a29c2fa2987c3dac2406f97360457db934da832d47bc64c139ffd"
++  },
++  "reviewed_member_snapshot_hashes": {
++    "A_patch": "276c264e14423b203a4eba7478144f4fa67b0c6421a5fb8a4c7550f167f046fd",
++    "B_rev1_patch": "194fe7f9b7eedc0716fa937003bb09e3e43ed635f44463a103a166173c99e087",
++    "C_proposal": "7f7230ed226d48cca96e811e1409da8271e13d992a59becd2cc28f49f2d156a6",
++    "C_feasibility": "2968f6585b6e41a92197b02fe9b97af0e89420913576dc5d611764671c8dc981"
++  },
++  "limits": "Member receipts are hash-bound snapshots, not a claim about later working-source changes."
++}
+diff --git a/STATUS.json b/STATUS.json
+new file mode 100644
+--- /dev/null
++++ b/STATUS.json
+@@ -0,0 +1,15 @@
++{
++  "member": "D-audit",
++  "controller_thread": "01a1d907-b2b5-7e43-8cdc-d985b0695553",
++  "status": "OFFLINE_AUDIT_DELIVERED_AWAITING_REVISED_MANIFEST_OR_CONTROLLER_TICKET",
++  "date": "2026-11-14",
++  "phase": "OFFLINE_ONLY",
++  "completed": ["Executable file-only old evidence audit and counterexample test drafts", "READINESS-GATES G00-G07 with independent P1a/P1b/P1c", "Predeclared staged benchmark protocol and honest UNKNOWN prerequisites", "Independent strict-family N2/N4/N8 finite-rank/traffic/TTL and empirical boundary review", "A seven-file static receipt accepted only for narrow testing", "B rev1 five-file static receipt blocked on Mock N1/conflict requirements"],
++  "evidence": {"legacy_manifest_files_verified": 108, "business_records": 2880, "primes_excluded": 24, "legacy_file_audit_issues": 0, "legacy_guard_evaluations_bypassed": 640, "legacy_guard_observations_rejected": 960, "legacy_missing_wire_confirmed": 960, "base_lowest_cost": 745, "base_tie_break": 215},
++  "readiness": {"wire_A": "ACCEPT_FOR_NARROW_TEST_STATIC_ONLY", "wire_B_rev1": "BLOCK_REQUIRED_MOCK_PROTOCOL_FIXES", "M7_component": "CONTRACT-03_FROZEN_IMPLEMENTATION_BOUNDARY_ONLY_SOURCE_NOT_REVIEWED", "strict_N4_old_C32_TTL60": "NOT_READY_UNDER_REVIEWED_TRAFFIC_ASSUMPTIONS", "empirical_family_coverage": "NOT_CLAIMED", "continuous_learning": "UNKNOWN_NOT_RUN", "new_guard_integration": "UNKNOWN_NOT_WIRED_OR_TESTED"},
++  "dependencies": ["Controller supplies B revised exact output manifest and patch SHA", "Controller supplies C exact component delivery when ready", "Only controller grants bounded active tickets in team tickets; frozen contracts alone do not grant tests", "Any performance campaign needs separate protocol/profile/input/rate freeze"],
++  "validation": {"Python_AST_JSON": "FILE_SYNTAX_VALID_SEE_OFFLINE_CHECKS", "legacy_file_audit": "FILE_EVIDENCE_CONSISTENT", "A_delivery_integrity": "FILE_DELIVERY_CONSISTENT", "B_rev1_delivery_integrity": "FILE_DELIVERY_CONSISTENT", "Python_test_drafts": "NOT_RUN", "Go": "NOT_RUN", "gofmt": "NOT_RUN", "build": "NOT_RUN", "module_tests": "NOT_RUN", "race": "NOT_RUN", "services": "NOT_RUN", "HTTP": "NOT_RUN", "native": "NOT_RUN", "pprof": "NOT_RUN", "load": "NOT_RUN", "candidate_C32": "NOT_RUN", "candidate_C256": "NOT_RUN", "persistence_600s": "NOT_RUN", "real_GPU": "NOT_RUN"},
++  "mutations": {"outside_D_audit": 0, "member_or_baseline_source": 0, "old_evidence": 0, "production": 0, "commit_push": false, "subagents_or_threads_created": 0, "other_members_contacted": 0},
++  "artifacts": ["READINESS-GATES.json", "BENCHMARK-PROTOCOL.json", "COUNTEREXAMPLES.json", "evidence-audit.json", "C-PROPOSAL-REVIEW.json", "A-STATIC-REVIEW.json", "B-STATIC-REVIEW-rev1.json", "offline-checks.json", "CHANGES.json", "delivery.patch", "delivery.md"],
++  "next": "Controller may dispatch P1a or P1b independently when their specific readiness and owned ticket conditions hold. No self-issued test window; no assumption that a fixture or static receipt is runtime PASS."
++}
+diff --git a/delivery.md b/delivery.md
+new file mode 100644
+--- /dev/null
++++ b/delivery.md
+@@ -0,0 +1,25 @@
++# D-audit 离线交付
++
++本轮只写本目录。未改任何成员、基线、旧证据或生产源码，未启动服务、HTTP、Go、native 或负载。`CHANGES.json` 记录本轮新增文件的前后 SHA；`delivery.patch` 相对本目录应用，只包含列明的审计文件。协议仍是可评审提案，不是运行工单。
++
++`audit_evidence.py` 实读旧六臂的108项清单、2880条业务和24条 primes，重算原始 SSE 首正文/末正文及客户端指标、输入顺序和调度日志，结果为文件证据一致。S1/S2 共960条完整响应均有 usage/finish/DONE，全部缺 `mock_diagnostic` 和 `timings`；服务曲线均记录 `backend_timing_unavailable`、source none。缺测时的默认单位标签不能被当作实际单位冲突。
++
++旧640次增强评估因4候选不满足旧二候选范围而跳过，但745次 lowest_cost 与215次 tie-break说明基础 weighted_cost 在工作。旧性能比较仍描述该配置，不能用它证明正常 general-N guard 的收益，也不能把≈0都归因于DG。固定fit/cal与60秒有效期只作源码契约推论，600秒未测。
++
++`READINESS-GATES.json` 将P1a A/B时序、P1b M7纯组件和P1c集成分开。A/B功能资格无需等待C统计方案或未来resource_group评分。`BENCHMARK-PROTOCOL.json` 预声明均质、异构、偏斜、混合长度、突发、C32/C256和600秒阶段；每场景固定输入/画像/开关/冷态、四primes和完整失败分母，启动样本保留。严格完整输入的固定ledger与600秒固定arrival/cap实验分别命名，实际在途必须报告。RR对比、原weighted_cost增量对比、直连问题分开。
++
++`C-PROPOSAL-REVIEW.json` 独立算出strict_family的N2/4/8最低cal79/159/319；旧7.565RPS在N4每cell乐观60秒仅56.74条，TTL60不可达。当前提案已保留pending跨窗，不能继续误报每10秒无条件替换。经验残差最大值方案可作默认关闭研究启发式，但不能宣称family保证；模式、节点/cell局部目标前角色、不可变代次和过期回退须显式。18.5秒理想估算漏了完成可见延迟，冷态fit也可能不足。协调者已用`CONTRACT-03-M7.json`冻结独立组件边界，尚不代表源码或运行合格。
++
++`A-STATIC-REVIEW.json` 对指定七文件及前后哈希接收，结论`ACCEPT_FOR_NARROW_TEST`。默认false、发布前冻结、短锁只复制标量、原同钟N步窗口和最终usage附加未见静态阻断。兼容字节、race、取消/最终commit及开销均未动态验证。
++
++`B-STATIC-REVIEW-rev1.json` 固定rev1补丁SHA，结论阻断：Mock N1仍拒绝，冲突重复键/跨事件共识尚未证明失效关闭；真实timings旧N−1分支必须保持。另列A文档要求stop而B正例无finish的契约一致性依赖。没有阅读清单外collector源码或代替B修复；修订须由协调者提供新清单后接收。
++
++`COUNTEREXAMPLES.json` 和 `test_audit_evidence.py` 是有明确输入与断言的测试草案；Python草案未执行，更不是生产资格。文件语法和实际离线证据复核记录于`offline-checks.json`。
++
++最窄可立即重复的普通文件检查（从本目录执行）：
++
++```text
++python -B audit_evidence.py --evidence-root <absolute-old-02-root> --output <absolute-D-audit>/evidence-audit.json
++```
++
++Go/gofmt/build/test/race、真实HTTPAdapter/handler测试及native资格都须协调者在本团队tickets内下发有边界的工单。A的窄检查见A静审；B须先处理rev1阻断；P1b可独立票据执行。候选C32/C256/600秒和真实GPU全部`NOT_RUN`，不预设性能提升。
+diff --git a/prepare_delivery.py b/prepare_delivery.py
+new file mode 100644
+--- /dev/null
++++ b/prepare_delivery.py
+@@ -0,0 +1,64 @@
++"""Package this audit directory only; no source/evidence mutation or test execution."""
++
++import ast
++import difflib
++import hashlib
++import json
++import re
++from pathlib import Path
++
++
++HERE = Path(__file__).resolve().parent
++PAYLOAD = (
++    "READINESS-GATES.json", "BENCHMARK-PROTOCOL.json", "COUNTEREXAMPLES.json",
++    "audit_evidence.py", "test_audit_evidence.py", "verify_delivery.py",
++    "evidence-audit.json", "C-PROPOSAL-REVIEW.json", "A-STATIC-REVIEW.json",
++    "A-DELIVERY-INTEGRITY.json", "B-STATIC-REVIEW-rev1.json", "B-DELIVERY-INTEGRITY-rev1.json",
++    "contract-proposal.json", "INPUTS.json", "STATUS.json", "delivery.md",
++    "prepare_delivery.py", "offline-checks.json",
++)
++
++
++def sha(data):
++    return hashlib.sha256(data).hexdigest()
++
++
++def main():
++    # The assigned output directory was empty at initial inspection; all payloads
++    # are additions. Metadata and its patch hash intentionally do not self-hash.
++    entries, pieces, python_count, json_count = [], [], 0, 0
++    for name in PAYLOAD:
++        path = HERE / name
++        data = path.read_bytes()
++        content = data.decode("utf-8")
++        if path.suffix == ".py":
++            ast.parse(content, filename=name)
++            python_count += 1
++        elif path.suffix == ".json":
++            json.loads(content)
++            json_count += 1
++        if not content.endswith("\n"):
++            raise ValueError("Missing final newline: " + name)
++        entries.append({"path": name, "action": "added", "before_sha256": None, "after_sha256": sha(data), "after_bytes": len(data)})
++        pieces.append("diff --git a/" + name + " b/" + name + "\nnew file mode 100644\n")
++        pieces.extend(difflib.unified_diff([], content.splitlines(keepends=True), fromfile="/dev/null", tofile="b/" + name))
++    patch = "".join(pieces).encode("utf-8")
++    rebuilt = {}
++    for block in re.split(r"(?m)^diff --git ", patch.decode("utf-8"))[1:]:
++        name = block.split("+++ b/", 1)[1].splitlines()[0]
++        rebuilt[name] = "".join(line[1:] for line in block.splitlines(keepends=True)
++                                if line.startswith("+") and not line.startswith("+++"))
++    if set(rebuilt) != set(PAYLOAD) or any(rebuilt[name].encode("utf-8") != (HERE / name).read_bytes() for name in PAYLOAD):
++        raise ValueError("New-file patch failed in-memory content reconstruction")
++    (HERE / "delivery.patch").write_bytes(patch)
++    manifest = {"schema": "private-audit-delivery/v1", "member": "D-audit", "status": "OFFLINE_ONLY",
++                "source_root": ".", "patch_root": "members/D-audit", "files": entries,
++                "patch": "delivery.patch", "patch_sha256": sha(patch),
++                "metadata_excluded_from_payload_hashes": ["CHANGES.json", "delivery.patch"],
++                "validation": {"Python_AST_files": python_count, "JSON_files": json_count, "patch": "NEW_FILE_UNIFIED_DIFF_CONTENT_VERIFIED_IN_MEMORY_NOT_APPLIED", "Go_native_HTTP_load": "NOT_RUN"}}
++    (HERE / "CHANGES.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
++    print(json.dumps({"status": "AUDIT_DELIVERY_PACKAGED", "files": len(entries), "Python_AST": python_count, "JSON": json_count, "patch_sha256": sha(patch)}))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/offline-checks.json b/offline-checks.json
+new file mode 100644
+--- /dev/null
++++ b/offline-checks.json
+@@ -0,0 +1,15 @@
++{
++  "status": "FILE_CHECKS_ONLY_NOT_RUNTIME_QUALIFICATION",
++  "checks": [
++    {"check": "Python ast.parse for all four D scripts", "status": "FILE_SYNTAX_VALID", "execution": "No script import, no unittest execution and no pycache required"},
++    {"check": "json.loads for D JSON artifacts", "status": "FILE_SYNTAX_VALID"},
++    {"check": "audit_evidence.py against immutable old02", "status": "FILE_EVIDENCE_CONSISTENT", "manifest_verified": 108, "business_n": 2880, "primes_n": 24, "issues": 0, "receipt": "evidence-audit.json"},
++    {"check": "verify_delivery.py A seven-file declared delivery", "status": "FILE_DELIVERY_CONSISTENT", "issues": 0, "receipt": "A-DELIVERY-INTEGRITY.json"},
++    {"check": "verify_delivery.py B rev1 five-file declared delivery", "status": "FILE_DELIVERY_CONSISTENT", "issues": 0, "receipt": "B-DELIVERY-INTEGRITY-rev1.json"},
++    {"check": "C finite-rank arithmetic", "status": "OFFLINE_REVIEWED", "N2_N4_N8_min_cal": [79, 159, 319], "receipt": "C-PROPOSAL-REVIEW.json"}
++  ],
++  "meaningful_test_drafts": {"file": "test_audit_evidence.py", "cases": 7, "execution": "NOT_RUN", "contract_vectors": "COUNTEREXAMPLES.json", "implementation_tests": "NOT_RUN"},
++  "not_run_reason": "Team OFFLINE_ONLY and no owned controller ticket. CONTRACT-02/03/04 freeze implementation/admission only, never execution.",
++  "not_run": ["Go", "gofmt", "build", "module tests", "race", "native", "HTTP", "services", "pprof", "load", "candidate C32", "candidate C256", "600s persistence", "real GPU"],
++  "patch_validation": "Generated new-file unified diff; verify line content/hash in memory without invoking Git/Go/native tools. CHANGES.json and delivery.patch are metadata and do not self-hash."
++}

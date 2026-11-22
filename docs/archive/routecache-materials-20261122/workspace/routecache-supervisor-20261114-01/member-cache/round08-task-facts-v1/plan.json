@@ -1,0 +1,104 @@
+{
+  "status": "IMPLEMENTED_PRIVATE_SINGLE_FACTOR_NOT_RUNTIME_VALIDATED",
+  "factor": "Reuse already-derived immutable closed-task projection only within one semanticEntryQuestionFactSlots call; skip a proof initializer whose value is discarded when projected=true.",
+  "parent": {
+    "source": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\source",
+    "patch": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\rerank-observation.patch",
+      "sha256": "498462ba1398083f5cd96424d958cb7f26ec4b154c664edb1ecdd6cb71c37b11"
+    },
+    "handoff": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\handoff.json",
+      "sha256": "f92bbbc2105785d1f7a4c6262d8a23a14b28ff4ac99b0445a13ece5034a54591"
+    },
+    "source_manifest": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\SOURCE-PINS.json",
+      "sha256": "27fdf074f583779ea9436371453e66df7ce543581a892f958a60ab6167f3bc24"
+    },
+    "frozen_source_manifest": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round08-task-facts-v1\\PARENT-SOURCE-PINS.json",
+      "sha256": "27fdf074f583779ea9436371453e66df7ce543581a892f958a60ab6167f3bc24"
+    },
+    "qualified_binary": {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-validation\\round07-worker-duration\\bin\\gateway-observe-rerank-fixed.exe",
+      "sha256": "cdf05facca15d8df634968b99d2ee762fcb3f3ad48c821b6e74eee58a1dc7a50"
+    }
+  },
+  "evidence": {
+    "independent": {
+      "path": "workspace/routecache-supervisor-20261114-01\\integration\\round07-rpc-cpu-probe-independent.json",
+      "sha256": "a243edb67193bc506f495e3a863e9d205c32927ce9c11558dc2a00caa90cce54"
+    },
+    "CPU_cumulative": {
+      "path": "local-input/pprof-cumulative.log",
+      "sha256": "195afa11c34bca138fca2964d01963ffd3cf2eb6ee312a27c92e0a53dfb0b4ea"
+    },
+    "CPU": {
+      "raw_profile_SHA256": "50f3a1ff6fdc192d47cba17844a7362e3e47387854536a2be1ec01cba2172953",
+      "gzip_decoded_nonempty": true,
+      "sample_period_seconds": 10,
+      "sampled_cpu_ms": 7460,
+      "cumulative_semanticTaskV5Proof_ms": 2420,
+      "cumulative_entry_question_fact_slots_ms": 2180,
+      "cumulative_warmIndex_ms": 1360,
+      "not_additive": "Cumulativeframes overlap. WholegatewayCPUwithstartupandprofiling; notperrequestCPU/wall/physicalGPU. Small0RPCphases notproofzerocost."
+    }
+  },
+  "source_observations": [
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\source\\internal\\cache\\semantic_question_fact.go",
+      "lines": [
+        257,
+        261,
+        281
+      ],
+      "finding": "Same entry projected first, raw-question proof initializer runs even when result cannot affect branch; applySemanticClosedTaskSlots repeats same projection."
+    },
+    {
+      "path": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\source\\internal\\cache\\semantic_task_view.go",
+      "lines": [
+        15,
+        28,
+        85,
+        105
+      ],
+      "finding": "Projection reads Question/taskContextFree/Evidence/Session/guardedIntegerProof only; apply reads view and writes caller slots."
+    }
+  ],
+  "input_audit": {
+    "projection": [
+      "Question immutable string",
+      "taskContextFree bool",
+      "Evidence immutable string",
+      "Session immutable string",
+      "guardedIntegerProof bool"
+    ],
+    "slot_derivation": [
+      "Slots original map and fact/relation entries",
+      "Question raw vs semanticSafetyQuestion retained separately",
+      "Evidence in relation/raw-slot text"
+    ],
+    "unchanged_within_call": "entry passed by value; function does not modify Question/context/evidence/session/guard flag. Only separate output slots are written. Returned view is private, not exposed before applying; structured facts are read-only.",
+    "safety": "semanticClosedTaskProjection still applies context/evidence/session gates first; guarded integer path and semanticSafetyQuestion remain in original unchanged proof functions. Unprojected raw proof uses original Question without normalization substitution."
+  },
+  "mutation_audit": [
+    "Projected branch always makes new slots map as parent; no view.facts/input Slots map is returned or shared by the new helper.",
+    "Original unprojected early-return alias/nil/empty behavior retained; no new aliases. Hard-slot caller obtains fresh original-side maps exactly as before.",
+    "Every separate query/candidate/final call recreates local projection; no state survives. Stored slot mutation or later Question/context/Evidence/Session/guard change invokes fresh proof.",
+    "No changes to parser/binder/AST rules or globally cached grammar data; no proof/candidate/snapshot/TTL/version decision cached."
+  ],
+  "control_flow": "projected=true: raw structured initializer is irrelevant because old condition structured && !projected was false; subsequent projection identical under unchanged pure inputs. projected=false: original raw proof/structured guard and all slot logic retained; old final apply would reproject false and do nothing.",
+  "distinction_from_round06": "No semanticReuseQuerySlotFacts or hardSlots query-only preparation; semantic_reuse_shadow.go stays parent-identical. No cross-candidate/query fact map cached.",
+  "expected_mechanism": "For a regular successful typed projection in this function, relation V5 parse remains; projection happens once rather than twice and discarded raw-proof parse is skipped. This is a static call-count mechanism, not measured CPU/P99 saving.",
+  "CPU_limits": "Cumulative2420/2180/2150ms frames overlap and include startup/warmIndex; do not add them or predict percentage speedup. All startup/business requests and warmIndex calls remain.",
+  "invariants": "Fresh candidate/final proof/fence/epoch/version/TTL and original output/GT/score/margin/lookupPriority/read_only/writeON/MemoOFF/evictionOFF/Mock/model/arrival unchanged; M7/M11/M13 and inherited11format hunks untouched.",
+  "go_tests_draft": [
+    "TestRound08EntryProjectionLegacyEquivalence",
+    "TestRound08EntryProjectionFreshInputAndContextGates",
+    "TestRound08EntryProjectionRecognizedAndSafetyDistinctions",
+    "TestRound08EntryProjectionOwnsOutputAndReadsViewOnly"
+  ],
+  "native": "NOT_RUN",
+  "performance": "NOT_RUN_UNKNOWN_NO_BENEFIT_CLAIM",
+  "next": "Root review then separate qualification ticket; no dispatch/delegation to scheduler team."
+}

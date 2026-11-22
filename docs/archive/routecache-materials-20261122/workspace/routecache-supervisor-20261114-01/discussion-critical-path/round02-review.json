@@ -1,0 +1,138 @@
+{
+  "status": "REJECT_NORMALIZE300_RECOMMEND_OBSERVER_ONLY_NEXT",
+  "perspective": "causal identification",
+  "conclusions": [
+    "接受REJECTED_REVERSE_PAIR：P99正反向改善3.0313%/1.5349%，反向未过预注册>2%；全部正确性、全/回源TPOT、ITL、RPS及排空检查通过不能覆盖该失败。保留3000，不合池、不补跑、不扫normalize或weight20。",
+    "300ms仅使首对慢可见回源392→367，反对390→368；数量仍是数百条，无法解释为已消除主瓶颈。该实测否定300这个配置的晋级，不足以区分clamp、medium有效权重、并发成本或tie集合哪项阻挡。",
+    "下一轮唯一因素应为routing.log_decisions:false→true，在原3000/G0下串行OFF/ON、ON/OFF测观察开销并取得同请求完整评分；目前没有证据足够且成本更低的下一策略参数。已有汇总不能重建缺失EWMA或候选集合；继续盲调会多耗窗口。",
+    "本轮先离线确认现有序列化确实输出所需字段，避免跑完仍只见选中总分。观察收益不计优化收益，观察合格也不证明未选快节点容量；V04本批仅1次满足必要本地空闲门，仍不列首测。"
+  ],
+  "round02_summary_only": {
+    "arms": [
+      "A1",
+      "B1",
+      "B2",
+      "A2"
+    ],
+    "n": [
+      1676,
+      1684,
+      1689,
+      1672
+    ],
+    "p99_ms": [
+      428.673725,
+      415.67941400000007,
+      416.826504,
+      423.323989
+    ],
+    "slow_visible_origin_n": [
+      392,
+      367,
+      368,
+      390
+    ],
+    "p99_reductions": [
+      0.030312823581617798,
+      0.015348728559769764
+    ],
+    "all_other_registered_guardrails_pass": true,
+    "additional_raw_recomputation": false
+  },
+  "next_action": {
+    "only_field": "routing.log_decisions",
+    "OFF": false,
+    "ON": true,
+    "keep": "normalize3000、原G0其余配置、同90002构建、四物理Mock/八逻辑映射、冻结工程输入/银行初态/计时/guard与取消全部相同",
+    "order": [
+      "OFF1",
+      "ON1",
+      "ON2",
+      "OFF2"
+    ],
+    "per_arm": "原C32、60s派发及原grace，四prime另记并排除；每臂独立重启/恢复同初态。",
+    "run_this_turn": false,
+    "offline_preflight": "确认现有日志schema与实际配置能够提供以下字段；缺项不得用推测补齐，应先交对应owner界定最小缺口，避免无效开销四臂。"
+  },
+  "required_fields": [
+    {
+      "purpose": "同请求同尝试关联与完整分母",
+      "fields": [
+        "request_id/attempt_id/decision sequence",
+        "非prime NEW/REPEAT、cache HIT/MISS",
+        "model/output_class=medium",
+        "逻辑endpoint ID与物理URL映射",
+        "评分preferred、guard后Chosen、实际Do backend及generation",
+        "重试/取消/回放赢者/Do终态"
+      ],
+      "gate": "所有实际Do（含被HIT取消的投机）必须可关联决策；prime、缺失、重复单列，不能仅统计最终回源。"
+    },
+    {
+      "purpose": "识别最大评分阻力",
+      "fields": [
+        "全部候选的cost/contributions及候选/拒绝阶段",
+        "实际medium有效权重及正向权重和，来源或配置fallback",
+        "实际normalize、tie epsilon/cutoff、best/best-fast与选中分差、tie集合",
+        "RawTTFTMS、有效TTFTNorm及clamp结果、EWMA样本数/年龄/陈旧衰减或中位数fallback",
+        "GPU/concurrency/queue/context/affinity各原值、归一值、有效性与贡献",
+        "effective_inflight/reserved、共享并发归一化分母"
+      ],
+      "gate": "只记选中cost不满足因果证据；当前字段名以现有serializer为准，缺字段显式UNKNOWN。"
+    },
+    {
+      "purpose": "验证观察扰动和实际结果",
+      "fields": [
+        "native首非空正文TTFT/完整SSE、输出单位、全/回源TPOT与原口径ITL",
+        "所有实际所选Mock queue/prefill/first_content/decode及终态",
+        "进程CPU/峰值RSS/日志条数与字节、计时覆盖",
+        "派发/完成/失败/无效样本、排空/端口释放"
+      ],
+      "gate": "候选snapshot不是物理闲余容量；未选快节点反事实queue仍UNKNOWN。"
+    }
+  ],
+  "observation_pair_gates": {
+    "both_orders": "每个方向分别ON/OFF：全请求TTFT线性P99、全/回源等请求平均TPOT、原口径平均ITL比值均≤1.02，RPS比值≥0.98；ON不要求P99改善>2%，这是观察开销审计。",
+    "correctness": "任一错复用、NEW复用、身份/隔离/截断/HTTP/SSE错误、同Do关联/取消/排空/释放异常即停。",
+    "completeness": "全候选证据、真实medium有效参数及所有实际Do关联覆盖满足上述门禁才可用于定因；无记录不能被当作无机会或零队列。",
+    "resources": "逐臂报告CPU、RSS、日志量与记录完整性；不虚构新的资源上限，不因平均性能过关忽略日志/内存异常。",
+    "reject": "任一方向开销超原2%护栏或核心证据仍缺失，不进入带观察的策略配对；不扩大值、不追加重复凑PASS。",
+    "after_pass": "按超线样本数排序真实评分阻力：tie吞没快优势、并发项压过TTFT、clamp/有效权重覆盖或fallback/陈旧各自单列。只选覆盖最多且可合法配置改变的一项再预注册；不预先指定weight20。"
+  },
+  "targets": "后续仍同时报告工程护栏与对同期D的40/30；本观察四G臂无同期D，不拿旧D冒充正式验收。正式两Mock600s三对及原质量目标不变。",
+  "evidence": [
+    {
+      "path": "../member-validation/routing-normalize-round02/round02-result.json",
+      "fields": [
+        "status",
+        "pairs",
+        "conclusions",
+        "next_action",
+        "comparability_all_pass"
+      ]
+    },
+    {
+      "path": "../member-validation/routing-normalize-round02/{A1,B1,B2,A2}/summary.json",
+      "fields": [
+        "n",
+        "all_request_TTFT_ms.p99",
+        "origins",
+        "checks",
+        "origin_TPOT_ms",
+        "origin_request_mean_ITL_ms",
+        "rps"
+      ]
+    }
+  ],
+  "unknowns": [
+    "失败是否来自clamp、medium有效权重、负载成本或tie，缺同请求全候选证据。",
+    "既有log_decisions实际serializer对effective weights/clamp的字段覆盖须先离线确认。",
+    "观察开销与策略改变后的物理容量代价均未实测。"
+  ],
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-critical-path\\round02-review.json"
+  ],
+  "validation": {
+    "performed": "仅读指定round02结果和四臂summary的选定字段；没有重新扫描raw或复算四臂",
+    "new_tests_services_load_product_changes": 0
+  }
+}

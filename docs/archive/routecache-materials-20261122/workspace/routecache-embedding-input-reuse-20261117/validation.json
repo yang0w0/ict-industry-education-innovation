@@ -1,0 +1,48 @@
+{
+  "source_unchanged": true,
+  "full_go_test_passed": true,
+  "go_vet_passed": true,
+  "structure_passed": true,
+  "all_package_build_passed": true,
+  "linux_and_windows_build_passed": true,
+  "targeted_tests": 120,
+  "race_check": "Standard harness found -race unavailable and ran plain Go tests; no race-detector pass claimed",
+  "standard_suite": {
+    "status": {
+      "state": "failed",
+      "gateway_port": 61792,
+      "mock_ports": [
+        9001,
+        9002,
+        9003
+      ],
+      "exit_code": 1
+    },
+    "checks": [
+      "[PASS] structure-gate.ps1",
+      "[PASS] go vet",
+      "[PASS] go test��������֧�� -race��",
+      "[PASS] smoke-p0.ps1",
+      "[FAIL] p1-routing.ps1",
+      "[PASS] p2-cache.ps1",
+      "[PASS] p3-prefix.ps1",
+      "[PASS] p2_singleflight.py",
+      "[PASS] p4-reliability.ps1",
+      "[PASS] contract_openai_sdk.py"
+    ],
+    "exception": "P1 reuses the same 20 prompts between phases. Its later 40 cache hits have no backend ID, so this fixture cannot measure routing."
+  },
+  "isolated_p1": {
+    "scope": "Unmodified p1-routing.ps1; dedicated fresh Mock services, equal initial node latency, cache disabled only in this fixture",
+    "exit_code": 0,
+    "owned_processes_exited": true
+  },
+  "minute_simulation": "Both final arms passed protocol, dependency-health and resource checks",
+  "performance_scope": "Sequential local C32 60-second simulations; fixed dependency capacity, cold initial embedding, all MISS; not real-model acceptance",
+  "real_server_tested": false,
+  "environment": {
+    "os": "Windows-11-10.0.26200-SP0",
+    "python": "3.14.4"
+  },
+  "base_commit": "89594e77068d8f1a3480d8ffe5c8dc80a85b4e2b"
+}

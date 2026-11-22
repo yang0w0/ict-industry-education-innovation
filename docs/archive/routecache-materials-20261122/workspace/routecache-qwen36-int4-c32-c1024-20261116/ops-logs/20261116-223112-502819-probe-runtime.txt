@@ -1,0 +1,39 @@
+STATE {
+  "repository": "GotoAI-Inc/Qwen3.6-27B-W4A16",
+  "revision": "60e136a88dd52cb1a47958d91e5f4ae3624def24",
+  "directory": "local-input/qwen36-27b-int4",
+  "status": "DOWNLOADING",
+  "started_unix": 1794839270.3989973,
+  "expected_bytes": 19440937331,
+  "completed_ranges": 1017,
+  "downloaded_bytes": 16810848656,
+  "verified_files": [],
+  "total_ranges": 1179,
+  "updated_unix": 1794839456.6204333,
+  "parallel_workers": 256,
+  "network_retries": 57,
+  "last_network_error": "HTTPError: HTTP Error 403: Forbidden"
+}
+LOG_TAIL RETRY tokenizer_config.json 0 offset 0 HTTPError HTTP Error 403: Forbidden
+RETRY model.safetensors.index.json 0 offset 0 HTTPError HTTP Error 403: Forbidden
+RANGES 992 1179 GiB 15.266
+RETRY video_preprocessor_config.json 0 offset 0 HTTPError HTTP Error 403: Forbidden
+RETRY vocab.json 0 offset 0 HTTPError HTTP Error 403: Forbidden
+RETRY preprocessor_config.json 0 offset 0 HTTPError HTTP Error 403: Forbidden
+RETRY tokenizer_config.json 0 offset 0 HTTPError HTTP Error 403: Forbidden
+RETRY model.safetensors.index.json 0 offset 0 HTTPError HTTP Error 403: Forbidden
+RETRY video_preprocessor_config.json 0 offset 0 HTTPError HTTP Error 403: Forbidden
+RETRY vocab.json 0 offset 0 HTTPError HTTP Error 403: Forbidden
+RETRY preprocessor_config.json 0 offset 0 HTTPError HTTP Error 403: Forbidden
+RETRY video_preprocessor_config.json 0 offset 0 HTTPError HTTP Error 403: Forbidden
+PROBE {"query": "", "status": 206, "bytes": 262144, "seconds": 11.8, "content_range": "bytes 2815950848-2816212991/3067919360", "cdn": "cas-bridge.xethub.hf.co"}
+PROBE {"query": "?download=true", "status": 206, "bytes": 262144, "seconds": 4.08, "content_range": "bytes 2815950848-2816212991/3067919360", "cdn": "cas-bridge.xethub.hf.co"}
+PROBE {"query": "?download=true&fresh=1794839457", "status": 206, "bytes": 262144, "seconds": 15.05, "content_range": "bytes 2815950848-2816212991/3067919360", "cdn": "cas-bridge.xethub.hf.co"}
+CAMPAIGN_BINDING
+GATEWAY = pathlib.Path("local-input/gateway")
+EXPECTED_GATEWAY = "0d9c71a37585ba42807ee2963f3f08948ef1847563fb03ba94b21d7885ed3c62"
+ORIGINAL_CONFIG = pathlib.Path("local-input/gateway-l3.json")
+    original = json.loads(ORIGINAL_CONFIG.read_text())
+            if str(ORIGINAL_CONFIG).encode() not in (p / "cmdline").read_bytes():
+    save(folder / "manifest.json", {"role": role, "concurrency": concurrency, "issue_seconds": seconds, "grace_seconds": 180, "request_timeout_seconds": 180, "gateway_sha256": EXPECTED_GATEWAY, "gateway_main_commit": "89594e77068d8f1a3480d8ffe5c8dc80a85b4e2b", "engine_identities": engines, "input_sha256": hashlib.sha256((ROOT / "inputs/main.jsonl").read_bytes()).hexdigest(), "baseline": "AIPerf native direct round-robin over same four engines", "gateway_full": "dynamic routing, L1/L2/L3 enforce + complete lookup, prefix affinity, queue, decode guard, output pools; original safety thresholds retained", "native": cfg["native"]})
+    (ROOT / "gateway-original.json").write_bytes(ORIGINAL_CONFIG.read_bytes())

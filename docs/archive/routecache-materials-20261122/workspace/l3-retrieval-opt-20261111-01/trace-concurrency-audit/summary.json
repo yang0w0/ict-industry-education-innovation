@@ -1,0 +1,201 @@
+{
+  "state": "OFFLINE_CONCURRENCY_REANALYSIS_COMPLETE",
+  "clock": {
+    "implementation": "QueryPerformanceCounter()",
+    "monotonic": true,
+    "adjustable": false,
+    "resolution": 1e-07
+  },
+  "python": "3.12.14 (main, Sep  1 2026, 14:17:39) [MSC v.1944 64 bit (AMD64)]",
+  "strict_application_limit": 64,
+  "arms": {
+    "baseline": {
+      "records": 1208,
+      "workers": {
+        "worker_50c7260a": 303,
+        "worker_57022748": 300,
+        "worker_992de03e": 303,
+        "worker_a9be3461": 302
+      },
+      "trace_headers_to_last_body_chunk": {
+        "peak": 65,
+        "terminal_active": 0,
+        "invalid_intervals": 0,
+        "basis": "diagnostic only: independently wall-anchored request-header callback to last body-chunk trace intervals",
+        "over64_segments": [
+          {
+            "start_ns": 1794437080385420400,
+            "end_ns": 1794437080385421800,
+            "active": 65
+          }
+        ],
+        "over64_duration_ns": 1400
+      },
+      "trace_predispatch_to_last_body_chunk": {
+        "peak": 65,
+        "terminal_active": 0,
+        "invalid_intervals": 0,
+        "basis": "diagnostic only: independently wall-anchored request-header callback to last body-chunk trace intervals",
+        "over64_segments": [
+          {
+            "start_ns": 1794437080385347800,
+            "end_ns": 1794437080385421800,
+            "active": 65
+          }
+        ],
+        "over64_duration_ns": 74000
+      },
+      "raw_application_interval": {
+        "peak": 64,
+        "terminal_active": 0,
+        "invalid_intervals": 0,
+        "basis": "all-worker same-host monotonic application request/output interval: raw pre-dispatch start to final SSE [DONE] receive; not packet/EOF instrumentation",
+        "over64_segments": [],
+        "over64_duration_ns": 0
+      },
+      "metadata_interval": {
+        "peak": 64,
+        "terminal_active": 0,
+        "invalid_intervals": 0,
+        "basis": "metadata per-record wall anchor; corroboration only",
+        "over64_segments": [],
+        "over64_duration_ns": 0
+      },
+      "all_raw_intervals_have_final_done_and_ordered_perf": true,
+      "metadata_end_conversion_exact_for_all": true,
+      "metadata_end_minus_trace_end_ns": {
+        "min": -84400,
+        "max": 1108500,
+        "negative_count": 1132
+      },
+      "original_failed_checks": [
+        "actual_http_peak_at_most64"
+      ],
+      "reanalyzed_failed_checks": [],
+      "reanalyzed_all_checks_pass": true
+    },
+    "gateway": {
+      "records": 2009,
+      "workers": {
+        "worker_092c002c": 494,
+        "worker_f308e099": 486,
+        "worker_8ea89c79": 525,
+        "worker_305d54f1": 504
+      },
+      "trace_headers_to_last_body_chunk": {
+        "peak": 64,
+        "terminal_active": 0,
+        "invalid_intervals": 0,
+        "basis": "diagnostic only: independently wall-anchored request-header callback to last body-chunk trace intervals",
+        "over64_segments": [],
+        "over64_duration_ns": 0
+      },
+      "trace_predispatch_to_last_body_chunk": {
+        "peak": 64,
+        "terminal_active": 0,
+        "invalid_intervals": 0,
+        "basis": "diagnostic only: independently wall-anchored request-header callback to last body-chunk trace intervals",
+        "over64_segments": [],
+        "over64_duration_ns": 0
+      },
+      "raw_application_interval": {
+        "peak": 64,
+        "terminal_active": 0,
+        "invalid_intervals": 0,
+        "basis": "all-worker same-host monotonic application request/output interval: raw pre-dispatch start to final SSE [DONE] receive; not packet/EOF instrumentation",
+        "over64_segments": [],
+        "over64_duration_ns": 0
+      },
+      "metadata_interval": {
+        "peak": 64,
+        "terminal_active": 0,
+        "invalid_intervals": 0,
+        "basis": "metadata per-record wall anchor; corroboration only",
+        "over64_segments": [],
+        "over64_duration_ns": 0
+      },
+      "all_raw_intervals_have_final_done_and_ordered_perf": true,
+      "metadata_end_conversion_exact_for_all": true,
+      "metadata_end_minus_trace_end_ns": {
+        "min": -358100,
+        "max": 1479200,
+        "negative_count": 1839
+      },
+      "original_failed_checks": [],
+      "reanalyzed_failed_checks": [],
+      "reanalyzed_all_checks_pass": true
+    }
+  },
+  "regression_tests": [
+    {
+      "name": "independent_wall_anchors_can_show65_while_raw64_passes",
+      "passed": true
+    },
+    {
+      "name": "real_raw65_is_rejected_without_tolerance",
+      "passed": true
+    },
+    {
+      "name": "half_open_end_start_tie_has_no_transient65",
+      "passed": true
+    },
+    {
+      "name": "missing_done_invalidates_interval",
+      "passed": true
+    },
+    {
+      "name": "missing_responses_invalidates_interval",
+      "passed": true
+    },
+    {
+      "name": "boolean_or_missing_perf_invalidates_interval",
+      "passed": true
+    },
+    {
+      "name": "end_before_start_invalidates_interval",
+      "passed": true
+    },
+    {
+      "name": "unordered_responses_invalidates_interval",
+      "passed": true
+    },
+    {
+      "name": "empty_inputs_do_not_pass_limit",
+      "passed": true
+    }
+  ],
+  "original_evidence_sha256": {
+    "workspace/l3-retrieval-opt-20261111-01\\aiperf-final-v3-01\\summary.json": "e90803c9700ff2b17be910d616e77b2ea6e119463735edd653680fa36c55b68e",
+    "workspace/l3-retrieval-opt-20261111-01\\aiperf-final-v3-01\\baseline\\analysis.json": "0747d3565997d58eed77bc7355dbe1eef8accd27125b8732aa17195b09d7d6ca",
+    "workspace/l3-retrieval-opt-20261111-01\\aiperf-final-v3-01\\baseline\\receipt.json": "c3cd920b25d2678f5935ec0df74ba11e02a72d9d26bf2586d3decba0c5b17cfe",
+    "workspace/l3-retrieval-opt-20261111-01\\aiperf-final-v3-01\\baseline\\aiperf\\profile_export.jsonl": "d0555db134679875f38c3984b049e67286ecbaf0308a89653064131aa0b74452",
+    "workspace/l3-retrieval-opt-20261111-01\\aiperf-final-v3-01\\baseline\\aiperf\\profile_export_raw.jsonl": "0fb9e20fe4a3c4aee4f384cc4b4aa42d13454a58772e98d6f0774e30dd9c910a",
+    "workspace/l3-retrieval-opt-20261111-01\\aiperf-final-v3-01\\baseline\\aiperf\\profile_export_aiperf.json": "331d81b781deeb225795e72a472c23371ef9718560ad79d61363e62a31f15573",
+    "workspace/l3-retrieval-opt-20261111-01\\aiperf-final-v3-01\\gateway\\analysis.json": "6de954ffbb32293093b4601f97ea10011d67e78006db33bfcdbb4d7bea096a2e",
+    "workspace/l3-retrieval-opt-20261111-01\\aiperf-final-v3-01\\gateway\\receipt.json": "afdd5269e001a022b1359a7ad7fe5de02bde368431d7a280e842ceb2e5b31789",
+    "workspace/l3-retrieval-opt-20261111-01\\aiperf-final-v3-01\\gateway\\aiperf\\profile_export.jsonl": "ca9d73bf71f5ffa88de754808ee5865db176312b5cb7e152b71f586fc7e0101e",
+    "workspace/l3-retrieval-opt-20261111-01\\aiperf-final-v3-01\\gateway\\aiperf\\profile_export_raw.jsonl": "6e33d972881572e4e7bf9353eafae3c4e7565bcccc0663074816a266e2953f25",
+    "workspace/l3-retrieval-opt-20261111-01\\aiperf-final-v3-01\\gateway\\aiperf\\profile_export_aiperf.json": "f01e3786686bcabb6807160c23fe8d85e07ec483ee76735f77c9a7dd7b6b3f7d"
+  },
+  "original_evidence_hashes_unchanged": true,
+  "source_sha256": {
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\transports\\aiohttp_client.py": "26a40b95c8cf83eb88381e0d9a676c02aba91abe2624f43367d2143c4270a271",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\transports\\aiohttp_trace.py": "4bacf972b07ef4ee717760abb018fbb6576b358f7c69afea548272022c058e02",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\transports\\sse_utils.py": "2456ace78b355513c3fc77a58e3dba11a9b3b58aae29521ca409fc6180c12329",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\models\\trace_models.py": "5bb16616a8543eb2b651e2f311778eecf58f9d7b825e306bb8956ce85b69b0d4",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\common\\models\\record_models.py": "a33cff0072dd3e3d8af2419891c64a8cd440f0cbe5ba41429a8ec248a8fb14e1",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiperf\\records\\record_processor_service.py": "fbcf266650c0b3604d0f605f2f3c105f07bc59519943a882257a1b71a58c399d",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiohttp\\http_writer.py": "c465f010d23c01f118494f1c25d27fcd6ad991635ecb47c149797b5c1bed9e1f",
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Lib\\site-packages\\aiohttp\\client_reqrep.py": "75153bcadc900440fad5607bae0b1852a736c17370505f52c9050cbdd39904ca"
+  },
+  "executed_v3_script_sha256": "f41b09a32f80840b6d7e6b3b630b33684f2710200de40e105ebff100903c51a9",
+  "corrected_script_sha256": "fc9a616f86071ebe5380b35e08f3a781b7fa47af3dda402b9ee94dd0e36ae168",
+  "http_requests_started": 0,
+  "benchmark_processes_started": 0,
+  "all_reanalyzed_checks_pass": true,
+  "limitations": [
+    "Only application request/output concurrency is established; packet send, TCP connections, and HTTP EOF are not exported.",
+    "Exact per-trace wall/perf reference pairs are omitted from exports; the original wire-event timeline cannot be reconstructed exactly.",
+    "No new quality, workload, throughput or latency measurement; non-concurrency checks are carried forward from original artifacts."
+  ]
+}

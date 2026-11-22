@@ -1,0 +1,137 @@
+{
+  "state": "OFFLINE_ANALYSIS_COMPLETE_BASELINE_DIAGNOSIS_INPUT_READY",
+  "conclusions": [
+    "Exact frozen denominator5012; correctL3=1725, REPEAT/MISS=780, NEW/MISS=2507. REPEAT/MISS final reasons: reuse_unproved750, stage2_admission_rejected14, timeout16. Final reason is not a full internal rejection trace.",
+    "P99 tail51 = startup timeout16 + NEW/MISS19 + non-timeout REPEAT/MISS14 + correctHIT2. The16 timeouts are all original sequence<32, not steady-state.",
+    "Zeroing only those16 TTFTs with all other values/denominators frozen lowers three P99s by0.8701%,2.0438%,0%. This is attribution, not a measured400ms outcome, formal D/G ceiling or prediction.",
+    "Two correctHITs at422/427ms (sequences39/37) are both steady-state opportunity risks; body-ready-at400 and actual lost-hit/TPOT/queue effects remain UNKNOWN.",
+    "Eviction is disabled in all3 frozen configs; TTL2592000s is not evidence that every historical-bank anchor is unexpired. Expiry/per-anchor retrieval/first rejection causality remain UNKNOWN. No evidence supports expiry/eviction tuning first.",
+    "Per newest coordinator instruction, deliver baseline observation inputs and wait for actual900-02 tests. No product optimization proposed or implemented;400ms remains an unadopted existing functional fixture."
+  ],
+  "evidence": [
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-cache\\recomputed.json",
+      "fields": [
+        "arms.*.all",
+        "arms.*.initial32",
+        "arms.*.steady",
+        "arms.*.reason_by_cohort",
+        "arms.*.tail_reasons",
+        "arms.*.fixed_denominator_target_zero_p99_ms",
+        "inputs"
+      ],
+      "method": "Independent readonly Python projection/recompute of requests-audited plus same-request gateway logs; no prompts/gold/answer contents used"
+    },
+    {
+      "file": "workspace/l3-lifecycle-goal-20261113-01\\sync-budget-candidate-20261114-01\\evidence\\TARGET16.jsonl",
+      "lines": "1-16",
+      "fields": [
+        "sequence",
+        "reason",
+        "L3_ms",
+        "headers_return_relative_semantic_start_ms",
+        "body_ready_at400"
+      ]
+    },
+    {
+      "file": "workspace/l3-lifecycle-goal-20261113-01\\sync-budget-candidate-20261114-01\\evidence\\CORRECT-HIT-RISK2.jsonl",
+      "lines": "1-2",
+      "fields": [
+        "sequence",
+        "L3_ms",
+        "TTFT_ms",
+        "gateway_log_line"
+      ]
+    },
+    {
+      "file": "workspace/l3-lifecycle-goal-20261113-01\\sync-budget-candidate-20261114-01\\evidence\\HISTORICAL-ATTRIBUTION-BOUNDARY.json",
+      "fields": [
+        "arms[].hypothetical_target_TTFT_zero_P99_ms",
+        "causal_limits"
+      ],
+      "comparison": "Independently recomputed values match"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-cache\\diagnosis-input.json",
+      "fields": [
+        "baseline",
+        "critical_observations",
+        "existing_fixture",
+        "interface_references"
+      ]
+    }
+  ],
+  "ranked_bottlenecks": [
+    {
+      "rank": 1,
+      "observed_group": "All-request tail not explained by startup timeout16",
+      "tail_requests": 35,
+      "components": {
+        "NEW_MISS": 19,
+        "REPEAT_MISS_without_timeout": 14,
+        "correct_HIT": 2
+      },
+      "interpretation": "Largest remaining tail population. Locate actual node/dispatch/upstream/body costs on new baseline; cross-module implementation remains outside M8. Counts are observed associations, not causal routing proof.",
+      "next_measurement": "Native same-request contentTTFT join to cohort/reason/actual origin and handler/backend phases"
+    },
+    {
+      "rank": 2,
+      "observed_group": "Startup full synchronous budget exhaustion",
+      "tail_requests": 16,
+      "total_requests": 5012,
+      "all_in_initial32": true,
+      "interpretation": "Proven local lookup wait exposure; historical headers125.7801..311.3837ms, body readiness unknown. Insufficient alone to explain steady tail or40/30.",
+      "next_measurement": "New900-02 baseline sequence<32 versus steady; retain same-request lookup/Do/content timestamps"
+    },
+    {
+      "rank": 3,
+      "observed_group": "Safe REPEAT misses and TPOT contribution",
+      "total_requests": 780,
+      "reuse_unproved": 750,
+      "admission_rejected": 14,
+      "timeout": 16,
+      "interpretation": "Larger population than timeouts but safe rejection must stay. Internal absence/guard/verifier/ranking cause UNKNOWN; no threshold changes.",
+      "next_measurement": "Native h,r and per-reason complete origin/replay distributions; separate functional traces only if coordinator later selects"
+    },
+    {
+      "rank": 4,
+      "observed_group": "Expiry and eviction",
+      "proven_eviction_enabled": false,
+      "attributable_tail_requests": "UNKNOWN",
+      "interpretation": "No causal tuning case. Preserve TTL, pool and full guard thresholds; do not infer no expired anchor from no expiry final reason."
+    }
+  ],
+  "next_action": "Validation member reads diagnosis-input.json and measures frozen900-02 baseline under coordinator's sole runtime slot. Await its evidence before discussion or product changes.",
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\recompute.py",
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\recomputed.json",
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\diagnosis-input.json",
+    "workspace/routecache-supervisor-20261114-01\\member-cache\\result.json"
+  ],
+  "validation": {
+    "offline_command": "local-input/python.exe -X utf8 -I -B workspace/routecache-supervisor-20261114-01\\member-cache\\recompute.py",
+    "result": "PASS after correcting offline-only assumptions: correct complete cache replays use0 TPOT, origin missing TPOT cannot become0; one timeout elapsed1001ms rather than exact1000ms.",
+    "checks": [
+      "result/diagnosis JSON parse PASS; current CONTROL/EXPERIMENT config and W1R2 gateway SHA256 match declared bindings",
+      "All5012 audited requests successful and uncancelled",
+      "All16 targeted request IDs and sequences matched; all<32, reason timeout and observed L3 elapsed1000..1001ms",
+      "Both late correct hits match actual audited indices, request IDs, L3 time and independent correct_l3 flag",
+      "Fixed denominator linear P99 independently matches historical attribution"
+    ],
+    "new_Go": 0,
+    "new_services": 0,
+    "new_HTTP": 0,
+    "new_native_load": 0,
+    "product_diff": 0
+  },
+  "unknowns": [
+    "Formal native C32 D/G pairs remain0/3",
+    "Actual900-02 baseline TTFT/TPOT/throughput/ITL and resource effects",
+    "Contemporaneous D targets and actual first-nonempty-content timer qualification",
+    "Full-bank retrieved anchor and first proven rejection for each reuse_unproved miss",
+    "Historical bank anchor expiry provenance and runtime lifecycle causal deltas",
+    "Actual body readiness at400 and lateHIT loss/opportunity net cost",
+    "New runner/grant/binding integration and baseline frozen physical bank readiness",
+    "Functional16-leaf new runtime status remainsNOT_RUN; no result transferred from prior public package pass"
+  ]
+}

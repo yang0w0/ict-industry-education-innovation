@@ -1,0 +1,33 @@
+--- draft-v01/source/internal/cache/semantic_diagnostic_v13.go
++++ draft-v05/source/internal/cache/semantic_diagnostic_v13.go
+@@ -36,6 +36,19 @@
+
+ func semanticDiagnosticOpaque(value any, key string, private bool) any {
+ 	switch key {
++	case "top1_id", "top2_id", "profile_id", "id", "actual_point_id":
++		if value == nil { return nil }
++		if text, ok := value.(string); ok && text == "" { return "" }
++		return semanticDiagnosticDigest(value)
++	case "stage1_has_id":
++		if value == nil { return nil }
++		ids, ok := value.([]string)
++		if !ok { return map[string]any{"status": "UNKNOWN_ID_LIST", "observed": false} }
++		n := min(len(ids), semanticDiagnosticWireLimit)
++		out := make([]string, n)
++		for i := range out { if ids[i] != "" { out[i] = semanticDiagnosticDigest(ids[i]) } }
++		if n < len(ids) { return map[string]any{"items": out, "truncated": true, "omitted": len(ids)-n} }
++		return out
+ 	case "tenant", "model", "model_revision", "knowledge_revision", "collection", "embedding_model", "slots", "question", "answer", "evidence", "session", "context":
+ 		private = true
+ 	}
+@@ -173,9 +186,9 @@
+ 		"whole_scope_universe_complete": false, "fence_rejected_counter_includes_payload_decode": true})
+ }
+
+-func semanticDiagnosticReject(trace *SemanticTrace, subgate string) {
++func semanticDiagnosticReject(trace *SemanticTrace, path, subgate string) {
+ 	if trace != nil {
+-		trace.Add("reuse_gate", map[string]any{"path": "reuse_enforce", "outcome": "REJECT", "site": "evaluateReuse", "subgate": subgate})
++		trace.Add("reuse_gate", map[string]any{"path": path, "outcome": "REJECT", "site": "evaluateReuse", "subgate": subgate})
+ 	}
+ }

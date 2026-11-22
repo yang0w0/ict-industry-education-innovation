@@ -1,0 +1,406 @@
+diff --git a/docs/interfaces/cache.md b/docs/interfaces/cache.md
+index ca9aa25..823e06e 100644
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -35,6 +35,8 @@
+
+ ## 对外接口
+
++2026-11-03：中文一至四级紧邻 `缓存`、`共享缓存`、`本地缓存`、`内存缓存` 或 `语义缓存` 时，整体识别完整层号，作为对应 `L1` 至 `L4` 的别名提取，不再同时作为审批等级。完整数词链中的多位、财务、传统或不支持写法，以及不定、比较、相对层级，使用内部 `cache_layer` 不确定标记 `?` 并保守拒绝语义复用；不得截取数词末位，或回退到可被同句审批等级吸收的 `tier`。这一级、那一级等指示表达不表示 L1，仅可由同一子句内紧邻的明确层级语境绑定，例如进程内那一级绑定 L1、跨副本那一级绑定 L2；另一子句不能供给层级，相对的前一级、后一级不由绝对语境直接转换。不确定层号即使与自身比较也不能证明兼容；最终复核还从原问题重新检查，防止旧序列化槽位绕过。无“第”的“一层缓存”等数量描述不映射为 L1。其他位置的中文等级仍按原审批等级比较；缓存层缺失、异层、顺序和数字冲突的拒绝语义保持。此项改变槽位提取，升级须重建旧 L3 数据或清空缓存；旧数据的 `tier` 不会自动迁移。未改变分数阈值、margin、查询预算或并发边界。
++
+ 2026-10-29 修正：同步预算取父deadline与当前预算的较早值，不能因父deadline较长而失效；MissCorpusRecord新增tenant_id、parameters（OpenAI生成参数对象）、extra，预热使用ExtractParams并保留隔离围栏；共享任务仍按既有等待者生命周期取消。
+
+ 命中后的主张校验只提取现有规则使用的 quantifier/target，复用完整槽位提取的同一实现；不再重复计算日期、数值、单位、实体等未使用维度。硬门仍完整提取所有槽位，其他类别的 `claimScopeValue` 保持完整提取。随机及固定样本对照两种路径的量词/目标结果。
+@@ -870,6 +872,8 @@ L3 调试 stage 字段 speculation_started 记录在第二阶段发起的预测
+
+ ## 变更记录
+
++2026-11-03：修正中文非序数缓存层被误作审批等级的问题；补充邻接名词、审批混合、异层、顺序、完整数词与不定层级测试。v1 独立复核发现多位数词后缀误作 L1–L4；v2 左边界补丁仍遗漏传统数词，且未知层号回退审批等级可被混合句吸收；v3 完整数词围栏仍错误解析部分相对、指示层级，三版均不准入并保留失败证据。v4 增加相对层级拒绝与有界指示语境绑定，保留预置句的明确进程内语境。自然改写的离线槽位兼容率属于诊断结果，不是性能或语义正确性验收。
++
+ 2026-11-01（pd31 请求事实硬门）：根据每向量维数误取缓存容量、及缓存存活时长误取容量的独立来源证据，新增单事实主体/属性/层级提取与硬拒绝；计量问题关系无法可靠绑定时保守回源。新 profile 使用同一提取，检索候选及最终回放均从实际原问题复核，旧槽位与缓存/预执行重排结果不能替代事实证据。未使用 trace 序号、intent 标签或整句生产例外，未改分数、margin、TTL、输入、Mock 曲线或资源门。验证须由新的独立窗口完成，所有历史失败保留。
+
+ 2026-10-31（pd31 中文缓存层序数）：`第X层`（一至四）与既有 `第X级` / `L1`–`L4` 使用相同 `cache_layer` 取值，并复用层级跨度排除中文数量误提取。修复「第二层共享缓存」漏识别而允许复用进程内缓存答案的问题；保留缓存层的方向性缺失口径、层顺序与非序数审批等级。新增四层别名、不同层拒绝、未知层方向、审批等级及实际 Lookup 决策回归。阈值、margin、TTL、容量、输入与 Mock 曲线不变；未增加一般 TTL/容量属性判定。原失败组不由此追认，验证以新的独立窗口为准。
+diff --git a/internal/cache/semantic.go b/internal/cache/semantic.go
+index fb791f8..f2feb58 100644
+--- a/internal/cache/semantic.go
++++ b/internal/cache/semantic.go
+@@ -2798,17 +2798,25 @@ var (
+ 	cnNumeralSections   = map[rune]int64{'万': 10000, '亿': 100000000}
+ )
+
+-// 中文层级写法：第 X 级 / 第 X 层 → 缓存层；X 级 / 两道 → 审批等级。
++// Recognize whole numeral chains before binding a named cache layer. Unknown
++// numerals and indefinite/comparative levels cannot prove a replay's scope.
++const semanticCacheLevelNumerals = "零〇○一二两兩三四五六七八九十拾百佰千仟万萬亿億兆廿卅卌壹贰貳叁參肆伍陆陸柒捌玖"
++
++// 中文层级写法：第 X 级 / 第 X 层 → 缓存层；其他 X 级 / 两道 → 审批等级。
+ var (
+-	slotLevelRE        = regexp.MustCompile(`第[一二三四][级层]|[一二三四]级|两道`)
+-	slotLayerLevelTerm = map[string]string{"第一级": "l1", "第一层": "l1", "第二级": "l2", "第二层": "l2", "第三级": "l3", "第三层": "l3", "第四级": "l4", "第四层": "l4"}
+-	slotTierLevelTerm  = map[string]string{"一级": "一级", "二级": "二级", "三级": "三级", "四级": "四级", "两道": "二级"}
+-	slotLayerWordRE    = regexp.MustCompile(`进程内|本地内存|跨副本|跨实例|分布式`)
+-	slotLayerWordTerm  = map[string]string{"进程内": "l1", "本地内存": "l1", "跨副本": "l2", "跨实例": "l2", "分布式": "l2"}
+-	slotMagnitudeRE    = regexp.MustCompile(`千万|百万|十亿|百亿|万亿|亿|万|千|兆|吉`)
+-	slotMagnitudeTerm  = map[string]string{"千万": "10000000", "百万": "1000000", "十亿": "1000000000", "百亿": "10000000000", "万亿": "1000000000000", "亿": "100000000", "万": "10000", "千": "1000", "兆": "1000000", "吉": "1000000000"}
+-	slotRateRE         = regexp.MustCompile(`每秒|每分钟|每小时|每天|每周|每月`)
+-	slotRateTerm       = map[string]string{"每秒": "秒", "每分钟": "分", "每小时": "时", "每天": "天", "每周": "周", "每月": "月"}
++	slotLevelRE               = regexp.MustCompile(`第[一二三四][级层]|[一二三四]级|两道`)
++	slotNamedCacheLevelRE     = regexp.MustCompile(`(?:第)?([0-9` + semanticCacheLevelNumerals + `]+)\s*[级层]\s*(?:共享|本地|内存|语义)?缓存`)
++	slotCacheLevelQualifierRE = regexp.MustCompile(`(?:每|各|任|任意|任何|某|随便|高|低|多|少|上|下)(?:了)?$`)
++	slotCacheLevelRelativeRE  = regexp.MustCompile(`(?:前|后|次|另|另外|前面|后面|上面|下面|上方|下方|相邻|附近)(?:的)?$`)
++	slotCacheLevelDeicticRE   = regexp.MustCompile(`(?:这|那|此|该|本|同|上述|前述|下述|所述)$`)
++	slotLayerLevelTerm        = map[string]string{"第一级": "l1", "第一层": "l1", "第二级": "l2", "第二层": "l2", "第三级": "l3", "第三层": "l3", "第四级": "l4", "第四层": "l4"}
++	slotTierLevelTerm         = map[string]string{"一级": "一级", "二级": "二级", "三级": "三级", "四级": "四级", "两道": "二级"}
++	slotLayerWordRE           = regexp.MustCompile(`进程内|本地内存|跨副本|跨实例|分布式`)
++	slotLayerWordTerm         = map[string]string{"进程内": "l1", "本地内存": "l1", "跨副本": "l2", "跨实例": "l2", "分布式": "l2"}
++	slotMagnitudeRE           = regexp.MustCompile(`千万|百万|十亿|百亿|万亿|亿|万|千|兆|吉`)
++	slotMagnitudeTerm         = map[string]string{"千万": "10000000", "百万": "1000000", "十亿": "1000000000", "百亿": "10000000000", "万亿": "1000000000000", "亿": "100000000", "万": "10000", "千": "1000", "兆": "1000000", "吉": "1000000000"}
++	slotRateRE                = regexp.MustCompile(`每秒|每分钟|每小时|每天|每周|每月`)
++	slotRateTerm              = map[string]string{"每秒": "秒", "每分钟": "分", "每小时": "时", "每天": "天", "每周": "周", "每月": "月"}
+ 	// 量词强度：长词在前，避免「第一个」被拆成「第一」+「个」之类。
+ 	slotQuantifierRE   = regexp.MustCompile(`第一个|首块|首个|唯一|单一|单独|少量|少数|部分|个别|小批|大批|一次|一遍|全部|所有|全量|全都|一律|任何|任意|完整|总是|始终|从不|绝不|只|仅`)
+ 	slotQuantifierTerm = map[string]string{
+@@ -2951,13 +2959,23 @@ func extractSemanticBaseSlots(text string) map[string]string {
+ 			fn(loc[0], lower[loc[0]:loc[1]])
+ 		}
+ 	}
++	var namedCacheLevels [][]int
++	if strings.Contains(lower, "缓存") {
++		namedCacheLevels = slotNamedCacheLevelRE.FindAllStringSubmatchIndex(lower, -1)
++	}
+ 	scan(slotLevelRE, func(at int, match string) {
++		if positionCovered(at, namedCacheLevels) {
++			return
++		}
+ 		if strings.HasPrefix(match, "第") {
+ 			addLayer(at, slotLayerLevelTerm[match])
+ 			return
+ 		}
+ 		add(slotTier, slotTierLevelTerm[match])
+ 	})
++	for _, match := range namedCacheLevels {
++		addLayer(match[0], semanticNamedCacheLevel(lower, match))
++	}
+ 	scan(slotLayerWordRE, func(at int, match string) { addLayer(at, slotLayerWordTerm[match]) })
+
+ 	// 中文数词：与阿拉伯数字共用同一套归一口径（quantity / unit / duration /
+@@ -2966,6 +2984,7 @@ func extractSemanticBaseSlots(text string) map[string]string {
+ 	// 分支负责，这里必须跳过——否则「二级审批」会多出 quantity=2 + unit=级，
+ 	// 把「两道审批」与「二级审批」这类等价写法判成冲突。
+ 	levelSpans := slotLevelRE.FindAllStringIndex(lower, -1)
++	levelSpans = append(levelSpans, namedCacheLevels...)
+ 	for _, loc := range slotCNNumeralRE.FindAllStringIndex(lower, -1) {
+ 		if spanOverlapsAny(loc[0], loc[1], levelSpans) {
+ 			continue
+@@ -3068,6 +3087,51 @@ func extractSemanticBaseSlots(text string) map[string]string {
+ 	return out
+ }
+
++func semanticNamedCacheLevel(text string, match []int) string {
++	prefix := strings.TrimSpace(text[:match[0]])
++	if slotCacheLevelRelativeRE.MatchString(prefix) {
++		return "?"
++	}
++	if deictic := slotCacheLevelDeicticRE.FindStringIndex(prefix); deictic != nil {
++		// A demonstrative is a reference, not the ordinal first layer. Resolve
++		// it only from the adjacent explicit scope in the same clause.
++		if text[match[2]:match[3]] != "一" {
++			return "?"
++		}
++		context := strings.TrimSpace(strings.TrimSuffix(prefix[:deictic[0]], "的"))
++		for word, layer := range slotLayerWordTerm {
++			if strings.HasSuffix(context, word) {
++				if strings.HasPrefix(text[match[0]:], "第") && layer != "l1" {
++					return "?"
++				}
++				return layer
++			}
++		}
++		return "?"
++	}
++	if !strings.HasPrefix(text[match[0]:], "第") && !strings.HasPrefix(strings.TrimSpace(text[match[3]:]), "级") {
++		return "?"
++	}
++	if !slotCacheLevelQualifierRE.MatchString(strings.TrimSpace(text[:match[0]])) {
++		if layer := slotLayerLevelTerm["第"+text[match[2]:match[3]]+"级"]; layer != "" {
++			return layer
++		}
++	}
++	return "?"
++}
++
++func semanticUnsupportedCacheLevel(text string) bool {
++	if !strings.Contains(text, "缓存") {
++		return false
++	}
++	for _, match := range slotNamedCacheLevelRE.FindAllStringSubmatchIndex(text, -1) {
++		if semanticNamedCacheLevel(text, match) == "?" {
++			return true
++		}
++	}
++	return false
++}
++
+ // Both the full slot gate and the post-hit claim check use identical extraction.
+ // The latter needs only these two kinds, not dates, numbers, units or entities.
+ func extractSemanticClaimSlots(lower string, add func(semanticSlotKind, string)) {
+@@ -3590,6 +3654,9 @@ func semanticSlotMismatch(a, b map[string]string) int {
+ 	if a[string(slotNegation)] != b[string(slotNegation)] {
+ 		return semanticSlotNegationConflict
+ 	}
++	if strings.ContainsRune(a[string(slotCacheLayer)], '?') || strings.ContainsRune(b[string(slotCacheLayer)], '?') {
++		return semanticSlotMissing
++	}
+ 	if mismatch := semanticQuestionFactSlotMismatch(a[string(slotFact)], b[string(slotFact)]); mismatch != semanticSlotMatch {
+ 		return mismatch
+ 	}
+@@ -3646,6 +3713,9 @@ var semanticTargetConsistencyRules = []semanticSlotKind{slotQuantifier, slotTarg
+ // （存储里的 `Slots` 不做这个截断——它同时服务命中前的硬门，改它会改变候选集合并
+ // 需要重建索引；本校验是命中后独立算的一次更窄的复核。）
+ func semanticTargetMismatch(q, entry semanticEntry) bool {
++	if semanticUnsupportedCacheLevel(q.Question) || semanticUnsupportedCacheLevel(entry.Question) {
++		return true
++	}
+ 	if semanticQuestionFactMismatch(q.Question, entry.Question) != semanticSlotMatch {
+ 		return true
+ 	}
+diff --git a/internal/cache/semantic_cache_layer_test.go b/internal/cache/semantic_cache_layer_test.go
+index e4dc509..b8de3fc 100644
+--- a/internal/cache/semantic_cache_layer_test.go
++++ b/internal/cache/semantic_cache_layer_test.go
+@@ -20,6 +20,112 @@ func TestSemanticCacheLayerOrdinalAliases(t *testing.T) {
+ 	}
+ }
+
++func TestSemanticCacheLayerCardinalAliases(t *testing.T) {
++	for i, numeral := range []string{"一", "二", "三", "四"} {
++		for _, modifier := range []string{"", "共享", "本地", "内存", "语义"} {
++			text := numeral + "级" + modifier + "缓存"
++			want := map[string]string{"cache_layer": fmt.Sprintf("l%d", i+1), "negation": "false"}
++			if got := extractSlots(text); !reflect.DeepEqual(got, want) {
++				t.Errorf("%q: got %+v, want %+v", text, got, want)
++			}
++		}
++	}
++	for _, text := range []string{"二级审批缓存", "缓存需要二级审批", "二级审批后访问缓存", "二级", "两道缓存审批"} {
++		got := extractSlots(text)
++		if got["tier"] != "二级" || got["cache_layer"] != "" {
++			t.Errorf("an unrelated cache mention must not rebind approval tier: %q -> %+v", text, got)
++		}
++	}
++	got := extractSlots("一级缓存需要二级审批")
++	if got["cache_layer"] != "l1" || got["tier"] != "二级" {
++		t.Fatalf("each level must bind to its adjacent noun: %+v", got)
++	}
++	for _, tc := range []struct {
++		query, source string
++		want          int
++	}{
++		{"一级缓存", "L1缓存", semanticSlotMatch},
++		{"二级共享缓存", "跨副本缓存", semanticSlotMatch},
++		{"一级缓存", "L2缓存", semanticSlotValueConflict},
++		{"二级共享缓存", "缓存", semanticSlotMissing},
++		{"先一级缓存再二级缓存", "先L2缓存再L1缓存", semanticSlotValueConflict},
++		{"二级审批", "三级审批", semanticSlotValueConflict},
++	} {
++		if got := semanticSlotMismatch(extractSlots(tc.query), extractSlots(tc.source)); got != tc.want {
++			t.Errorf("query=%q source=%q got %d want %d", tc.query, tc.source, got, tc.want)
++		}
++	}
++}
++
++func TestSemanticCacheLayerCardinalDoesNotTruncateNumerals(t *testing.T) {
++	for _, tc := range []struct{ level, suffix string }{
++		{"十一级", "L1"}, {"二十一级", "L1"}, {"第十一级", "L1"},
++		{"十二级", "L2"}, {"十三级", "L3"}, {"二十四级", "L4"},
++		{"〇一级", "L1"},
++	} {
++		for _, noun := range []string{"缓存", "共享缓存", "本地缓存"} {
++			query, source := tc.level+noun+"的有效期是多少？", tc.suffix+"缓存的有效期是多少？"
++			q, s := extractSlots(query), extractSlots(source)
++			if q["cache_layer"] == s["cache_layer"] {
++				t.Errorf("compound numeral was truncated: %q -> %+v", query, q)
++			}
++			if semanticSlotMismatch(q, s) == semanticSlotMatch && !semanticTargetMismatch(semanticEntry{Question: query}, semanticEntry{Question: source}) {
++				t.Errorf("unsupported level must not reuse a one-digit layer: %q / %q", query, source)
++			}
++		}
++	}
++}
++
++func TestSemanticCacheLayerUnknownLevelFailsClosed(t *testing.T) {
++	for _, level := range []string{"十一级", "二十一级", "第十一级", "廿一级", "卅二级", "卌三级", "壹拾一级", "貳拾肆级", "两级", "1级", "11级", "某一级", "任意一级", "每一级", "高一级", "一层", "十一层"} {
++		for _, noun := range []string{"缓存", "共享缓存", "内存缓存"} {
++			for _, tail := range []string{"通过一级审批。", "通过一级审批，默认有效期是多少？"} {
++				query, source := level+noun+tail, "L1缓存"+tail
++				q, s := extractSlots(query), extractSlots(source)
++				if semanticSlotMismatch(q, s) == semanticSlotMatch {
++					t.Errorf("unknown cache level must fail closed despite matching approval tier: %q -> %+v", query, q)
++				}
++				if semanticSlotMismatch(q, q) == semanticSlotMatch {
++					t.Errorf("an unsupported level cannot establish semantic compatibility even with itself: %q", query)
++				}
++				if !semanticTargetMismatch(semanticEntry{Question: query}, semanticEntry{Question: source}) {
++					t.Errorf("fresh-question check must reject unknown layers even with stale serialized slots: %q", query)
++				}
++			}
++		}
++	}
++	first, second := extractSlots("十一级缓存有效期是多少？"), extractSlots("二十一级缓存有效期是多少？")
++	if semanticSlotMismatch(first, second) == semanticSlotMatch || semanticSlotMismatch(second, first) == semanticSlotMatch {
++		t.Fatal("different compound levels must not collapse to a common suffix tier")
++	}
++}
++
++func TestSemanticCacheLayerRelativeAndDeicticContext(t *testing.T) {
++	for _, level := range []string{"前一级", "后一级", "次一级", "另一级", "这一级", "那一级", "本一级", "前面一级", "后面一级", "另外一级", "上述一级"} {
++		for _, noun := range []string{"缓存", "共享缓存"} {
++			query, source := level+noun+"默认有效期是多少？", "L1缓存默认有效期是多少？"
++			if semanticSlotMismatch(extractSlots(query), extractSlots(source)) == semanticSlotMatch || !semanticTargetMismatch(semanticEntry{Question: query}, semanticEntry{Question: source}) {
++				t.Errorf("unresolved relative/deictic level reused an absolute source: %q", query)
++			}
++		}
++	}
++	for _, query := range []string{"进程内前一级缓存默认有效期是多少？", "前一级缓存，与进程内缓存无关，默认有效期是多少？", "这一级缓存。进程内缓存已配置完成。"} {
++		if semanticSlotMismatch(extractSlots(query), extractSlots("L1缓存默认有效期是多少？")) == semanticSlotMatch {
++			t.Errorf("an unrelated absolute scope must not resolve a relative/deictic level: %q", query)
++		}
++	}
++	for _, tc := range []struct{ question, layer string }{
++		{"进程内那一级缓存默认有效期是多少？", "l1"},
++		{"本地内存的这一级缓存默认有效期是多少？", "l1"},
++		{"跨副本那一级缓存默认有效期是多少？", "l2"},
++		{"跨实例的那一层共享缓存默认有效期是多少？", "l2"},
++	} {
++		if got := extractSlots(tc.question); got["cache_layer"] != tc.layer {
++			t.Errorf("an adjacent explicit context must resolve its deictic reference: %q -> %+v", tc.question, got)
++		}
++	}
++}
++
+ func TestSemanticCacheLayerOrdinalConflicts(t *testing.T) {
+ 	for _, query := range []string{"第一层缓存", "第二层缓存", "第三层缓存", "第四层缓存"} {
+ 		for _, profile := range []string{"第一级缓存", "第二级缓存", "第三级缓存", "第四级缓存"} {
+diff --git a/internal/cache/semantic_question_fact.go b/internal/cache/semantic_question_fact.go
+index dac44ae..f60a234 100644
+--- a/internal/cache/semantic_question_fact.go
++++ b/internal/cache/semantic_question_fact.go
+@@ -178,7 +178,7 @@ func semanticQuestionFactFrom(text string) semanticQuestionFact {
+ 				layerText = context
+ 			}
+ 			fact.Layer = extractSemanticBaseSlots(layerText)[string(slotCacheLayer)]
+-			if strings.Contains(fact.Layer, "|") {
++			if strings.ContainsAny(fact.Layer, "|?") {
+ 				return semanticQuestionFact{Ambiguous: true}
+ 			}
+ 		}
+diff --git a/internal/cache/semantic_strict5050_diagnostic_test.go b/internal/cache/semantic_strict5050_diagnostic_test.go
+new file mode 100644
+index 0000000..0965be4
+--- /dev/null
++++ b/internal/cache/semantic_strict5050_diagnostic_test.go
+@@ -0,0 +1,104 @@
++package cache
++
++import (
++	"bufio"
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++// Opt-in offline inspection. External fixture labels select comparisons only;
++// production parsing never reads the corpus, labels or expected identities.
++func TestSemanticStrict5050Diagnostic(t *testing.T) {
++	labels, sources, output := os.Getenv("MAAS_GATEWAY_DIAGNOSTIC_LABELS"), os.Getenv("MAAS_GATEWAY_DIAGNOSTIC_SOURCES"), os.Getenv("MAAS_GATEWAY_DIAGNOSTIC_OUTPUT")
++	if labels == "" || sources == "" || output == "" {
++		t.Skip("external absolute diagnostic paths are required")
++	}
++	for _, path := range []string{labels, sources, output} {
++		if !filepath.IsAbs(path) {
++			t.Fatal("diagnostic paths must be absolute")
++		}
++	}
++	read := func(path string, visit func([]byte)) {
++		f, err := os.Open(path)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer f.Close()
++		s := bufio.NewScanner(f)
++		for s.Scan() {
++			visit(s.Bytes())
++		}
++		if err := s.Err(); err != nil {
++			t.Fatal(err)
++		}
++	}
++	primes := map[string]string{}
++	read(sources, func(line []byte) {
++		var row struct {
++			Intent string `json:"intent_id"`
++			Prompt string `json:"prompt"`
++		}
++		if err := json.Unmarshal(line, &row); err != nil {
++			t.Fatal(err)
++		}
++		primes[row.Intent] = row.Prompt
++	})
++	counts := map[string]int{}
++	samples := map[string][]map[string]any{}
++	read(labels, func(line []byte) {
++		var row struct {
++			ID     string `json:"session_id"`
++			Cohort string `json:"cohort"`
++			Intent string `json:"intent_id"`
++			Prompt string `json:"prompt"`
++		}
++		if err := json.Unmarshal(line, &row); err != nil {
++			t.Fatal(err)
++		}
++		if row.Cohort != "REPEAT" {
++			return
++		}
++		source, ok := primes[row.Intent]
++		if !ok {
++			t.Fatal("missing source")
++		}
++		querySlots, sourceSlots := extractSlots(row.Prompt), extractSlots(source)
++		mismatch := semanticSlotMismatch(querySlots, sourceSlots)
++		keys := []string{}
++		if querySlots[string(slotNegation)] != sourceSlots[string(slotNegation)] {
++			keys = append(keys, "negation")
++		}
++		if semanticQuestionFactSlotMismatch(querySlots[string(slotFact)], sourceSlots[string(slotFact)]) != semanticSlotMatch {
++			keys = append(keys, "question_fact")
++		}
++		for _, rule := range semanticSlotRules {
++			a, aok := querySlots[string(rule.kind)]
++			b, bok := sourceSlots[string(rule.kind)]
++			if (aok != bok && (rule.oneSided || rule.oneSidedQuery && aok)) || (aok && bok && a != b) {
++				keys = append(keys, string(rule.kind))
++			}
++		}
++		target := semanticTargetMismatch(semanticEntry{Question: row.Prompt}, semanticEntry{Question: source})
++		keyBytes, _ := json.Marshal(struct {
++			Intent string
++			Slot   int
++			Keys   []string
++			Target bool
++		}{row.Intent, mismatch, keys, target})
++		key := string(keyBytes)
++		counts[key]++
++		if len(samples[key]) < 2 {
++			samples[key] = append(samples[key], map[string]any{"id": row.ID, "prompt": row.Prompt, "source": source, "query_slots": querySlots, "source_slots": sourceSlots, "query_fact": semanticQuestionFactFrom(row.Prompt), "source_fact": semanticQuestionFactFrom(source), "query_claim": claimScopeSlots(semanticEntry{Question: row.Prompt}), "source_claim": claimScopeSlots(semanticEntry{Question: source})})
++		}
++	})
++	encoded, err := json.MarshalIndent(map[string]any{"counts": counts, "samples": samples, "scope": "offline parsing only; no performance or model retrieval evidence"}, "", "  ")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(output, encoded, 0600); err != nil {
++		t.Fatal(err)
++	}
++	t.Logf("diagnostic groups=%d output=%s", len(counts), output)
++}

@@ -1,0 +1,104 @@
+{
+  "status": "V12_OFFLINE_PREPARED_FINAL_GATE_BOUND_WAITING_COORDINATOR_NATIVE_TICKET",
+  "source_archive_sha256": "cee94168d49b1dbe9afa262c215d87419668d36e92fde8a52116f36513cbef51",
+  "binary_sha256": "d05564b1e59aecfb18ee092b2a735d7c5897767816e6ca5d6efeb563a885e996",
+  "owner": "lifecycle-goal-20261113-exclusive",
+  "query_memo": {
+    "enabled": true,
+    "capacity": 1024,
+    "max_bytes": 16777216,
+    "hit_ttl_ms": 500,
+    "miss_ttl_ms": 100
+  },
+  "frozen_controls": {
+    "guard-only": {
+      "path": "native-plan-v12-02/controls/guard-only-base.json",
+      "sha256": "91a5d4773356583b3afd25de3d278fe2c536875df388dbbcb40c5e6c4c3d300c"
+    },
+    "Gref": {
+      "path": "native-plan-v12-02/controls/Gref-base.json",
+      "sha256": "29a0d0f7caed5ec9b3686707636201de698e5d751b87aee78092a57b79a0c52e"
+    }
+  },
+  "effective_configs": {
+    "guard-only": {
+      "path": "native-plan-v12-02/controls/guard-only.json",
+      "sha256": "91a5d4773356583b3afd25de3d278fe2c536875df388dbbcb40c5e6c4c3d300c"
+    },
+    "memo-only": {
+      "path": "native-plan-v12-02/controls/memo-only.json",
+      "sha256": "53dc1ed25e7e9dd303c51d3f28444ec249e87817c483dbe6bf9038a0ec27b2c7"
+    },
+    "Gref": {
+      "path": "native-plan-v12-02/controls/Gref.json",
+      "sha256": "29a0d0f7caed5ec9b3686707636201de698e5d751b87aee78092a57b79a0c52e"
+    },
+    "Gref-memo": {
+      "path": "native-plan-v12-02/controls/Gref-memo.json",
+      "sha256": "0800a9182ddb5ed60dc9b308a6f72e475aba822a28f390703f3d6a55ad45fddc"
+    }
+  },
+  "parent_control_manifest_sha256": "e75533890916765089b6010a151641fad37eab75bf42f5b1d18f362406b9db25",
+  "phases": {
+    "pilot4": {
+      "order": [
+        "guard-only",
+        "memo-only",
+        "Gref",
+        "Gref-memo"
+      ],
+      "purpose": "One pair per comparison, opportunity/health diagnosis only, not repeated acceptance",
+      "dispatch_seconds_per_arm": 60,
+      "concurrency": 32
+    },
+    "confirm8": {
+      "order": [
+        "Gref-memo",
+        "Gref",
+        "memo-only",
+        "guard-only",
+        "guard-only",
+        "memo-only",
+        "Gref",
+        "Gref-memo"
+      ],
+      "purpose": "Only after independent additional grant; completes 3 reversed pairs per comparison together with unchanged pilot4",
+      "dispatch_seconds_per_arm": 60,
+      "concurrency": 32
+    }
+  },
+  "runtime_ports": [
+    28090,
+    28181,
+    28182,
+    28333,
+    28334,
+    29111,
+    29112,
+    29113,
+    29114,
+    29115
+  ],
+  "original_pool_unchanged": true,
+  "resource_scope": "RPC lookup/background actual client attempts; service CPU by role and load-window bounds per successful business request; remote lane CPU UNKNOWN; zero replay TPOT preserved",
+  "expected_time_minutes": {
+    "pilot4": 20,
+    "confirm8": 35,
+    "hard_ETAs_are_not_grants": true
+  },
+  "identifiability": "Full-pool duplicate excess46.948%, but minimum exact revisit4000 rows and first4000 unique. Actual timestamps/exact-cache/memo probe/invalidations decide opportunity.",
+  "pilot_claim_limits": {
+    "may_reject_enablement": true,
+    "may_observe_local_reuse_or_cost": true,
+    "may_confirm_repeatable_CPU_P99_gain": false,
+    "may_confirm_formal_40_30": false,
+    "confirmation": "Three independent reversed pairs per comparison, exact source/config, correctness/health/resource evidence. No opportunities does not refute all workloads."
+  },
+  "success_denominators": {
+    "CPU": "successful complete business HTTP/SSE requests in the measured load window; retrieval-service set gateway/Qdrant/embedding/reranker/judge explicitly named; not LookupSemantic probes or successful RPCs",
+    "RPC": "actual lookup/background client-attempt deltas / same successful business-request count; failed/canceled attempts included; warm excluded by before snapshot, tail separately UNKNOWN if absent",
+    "memo": "positive+negative successful probes / (hits+misses); later cancellation may still count, so not delivered business-hit rate",
+    "remote_CPU_by_lane": "UNKNOWN; no RPC-proportional attribution",
+    "error_rate": "all dispatched requests, separately from success denominator"
+  }
+}

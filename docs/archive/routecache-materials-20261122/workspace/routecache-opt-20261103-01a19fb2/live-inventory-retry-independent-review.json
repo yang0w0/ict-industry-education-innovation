@@ -1,0 +1,92 @@
+{
+  "schema": "live_inventory_retry_independent_review_v1",
+  "reviewed_freeze": "freeze3",
+  "review_date_local": "2026-11-03",
+  "reviewer": "local-input/live_inventory_review",
+  "accepted": false,
+  "status": "rejected_retry_scope_too_broad_requires_new_freeze",
+  "maximum_possible_acceptance_scope": "offline_wrapper_correctness_not_integrated",
+  "performance_or_003_acceptance": false,
+  "reviewed_files": {
+    "live_inventory_retry.py": "04cc808abb3b3b2fe2efa86a2dcb4c32a8f5655eb3658e65db3236a76fd9f834",
+    "test_live_inventory_retry.py": "ea5ec81fca3a0acb1101c0adfd98fad4f7f9b8ddc03b9d977827f83bfd09d8e4",
+    "live-inventory-retry-plan.json": "11709ac44dcd62d1c0213bf4ae4d9cb94c1c34a16ccfa00647b2bee5f43cf931"
+  },
+  "findings": [
+    {
+      "id": "LIR-SCOPE-001",
+      "severity": "blocking",
+      "file": "live_inventory_retry.py",
+      "line": 48,
+      "finding": "The retry predicate accepts any missing child under any inventory root. It has no explicit active producer root, filename pattern, default-deny authorization or parent-directory stability check.",
+      "real_windows_counterexamples": [
+        {
+          "test": "test_negative_current_wrapper_retries_disallowed_nested_parent_disappearance",
+          "trigger": "After actual os.walk enumerates root, rename and remove the entire nested parent directory before descent.",
+          "observed": "Original FileNotFoundError for parent directory is durably logged; attempt 2 completes and collect returns success.",
+          "required": "Reject immediately. An entire directory disappearing is not an authorized atomic temporary-file rotation."
+        },
+        {
+          "test": "test_negative_current_wrapper_retries_unscoped_immutable_evidence_file",
+          "trigger": "Delete frozen-request-evidence.json after actual stat and before actual FILE_STANDARD_INFO open.",
+          "observed": "Original FileNotFoundError is logged; attempt 2 completes and collect returns success.",
+          "required": "Reject immediately. Historical evidence, requests, protocol, source and closed-tree children must not qualify for automatic retry."
+        }
+      ],
+      "minimum_requested_fix": "Caller must explicitly authorize the currently active Qdrant storage root plus wal/.atomicwrite* temporary-file pattern; default is no retry. Require the allowed parent directory to remain present. Root, whole subdirectory, permission, unknown and other producer failures reject immediately. Preserve original durable error, full fresh re-inventory, conservative high-water and every original resource gate."
+    }
+  ],
+  "validation": {
+    "python": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c/venv/Scripts/python.exe",
+    "command": "PYTHONUTF8=1 <fixed-venv-python> -B test_live_inventory_retry_independent.py",
+    "cwd": "workspace/routecache-opt-20261103-01a19fb2",
+    "tests": 15,
+    "owner_tests": 6,
+    "independent_tests": 9,
+    "failures": 0,
+    "errors": 0,
+    "duration_seconds": 0.332,
+    "interpretation": "Behavioral tests passed. The two negative tests deliberately prove current unacceptable success paths; green unittest output does not mean freeze3 acceptance.",
+    "independent_test_file": "test_live_inventory_retry_independent.py",
+    "independent_test_sha256": "1061d7f5c65503273aa97b6c44828d4fda982575f3a5b17d1db47c135f6d6018",
+    "authoritative_fixture_root": "workspace/routecache-opt-20261103-01a19fb2/live-inventory-independent-fixtures-20261103",
+    "authoritative_cleanup": "tempfile.tempdir explicitly set to owned fixture root. Every shutil.rmtree resolves the absolute target, requires it be a strict descendant of that root, and refuses deletion of the root itself. All cases cleaned; owned root retained empty.",
+    "initial_run_execution_deviation": "An earlier 14-test run invoked the owner suite without overriding tempfile.tempdir, so its existing TemporaryDirectory fixtures used the system temporary directory. It passed and auto-cleaned tiny owned cases. This was an execution-boundary deviation; the authoritative 15-test run above corrected it with the owned-root tempfile setting and recursive-delete guard. No global caches, services or other evidence were touched."
+  },
+  "verified_positive_or_fail_closed_behavior": [
+    "Real Windows rename/delete thread with Chinese, accented and supplementary-Unicode paths: original error append plus real fsync completes before fresh second scan; complete fresh inventory returned.",
+    "Continual real atomic disappearance rejects at attempt 3 via original owner fixture.",
+    "Mixed missing-plus-permission errors, unknown error, missing error field, root-path error and relative path reject on attempt 1.",
+    "None, boolean, negative and textual partial byte fields reject without being substituted with zero; original values remain recorded.",
+    "Conservative failed-partial high-water survives fresh completion and another poll of the same collector.",
+    "Actual root move makes history append fail and cannot return success or retry. That append failure itself must remain a capture error in future integration; original scan history is not claimed durable when its directory is unavailable.",
+    "Unexpected scan exception and unencodable lone-surrogate path both fail closed on attempt 1; no retry or fabricated measurement.",
+    "A complete inventory that reaches the 45-second boundary is recorded then rejected. The synchronous OS scan is not interrupted.",
+    "Original aggregate, RAM and disk admission failures remain failures in the owner fixtures."
+  ],
+  "frozen_source_integrity": {
+    "reviewed_three_and_storage_hashes_verified_before_and_after": true,
+    "other_old_sources_after_match_existing_frozen_plan": true,
+    "storage_inventory.py": "29f28ddbf9b9d7a0503acdd904aa90ca55e481f468f1d9323489139dbec68105",
+    "admission.py": "2fbc7704f420bd16a9ce904c01c589254d912d0f0cfacdb8cf64a9d596ff12c1",
+    "bench.py": "6d5b550fe7a2cf1050f899797a36c38c1515112bfd9b4498adf6e8402717d8d7",
+    "acquire_timeout_diagnostic_v3.py": "999bfb915469ab4e9af16e13a81f812cf435943a55759b43e763054cec1b74d8",
+    "acquire_timeout_diagnostic_runner_v3.py": "6f2aa244935e9b12ced3c59e047c1a78f78ba7b01f3c584513685cda253eb198",
+    "reviewer_changes": [
+      "test_live_inventory_retry_independent.py",
+      "live-inventory-retry-independent-review.json"
+    ]
+  },
+  "unchanged_constraints": {
+    "collector_or_protocol_integration": false,
+    "service_start_or_pressure": false,
+    "old_003_comparable_pair": false,
+    "old_003_pair_state": "1/2 permanently invalid; control must not be reused as a new pair",
+    "load_charged_seconds": 32012,
+    "formal_pairs": 0,
+    "resource_limits_or_gates_changed": false,
+    "budget_refund": false,
+    "closed_inventory_or_archive_applied": false
+  },
+  "required_next_action": "Owner makes the minimum explicit active-Qdrant temporary-file retry allowlist change, freezes new wrapper/test/plan hashes, and resubmits for independent offline review. Do not integrate, start load, reuse old control, or weaken stop-if gates. After future collection, independently refresh RAM/disk/elapsed and apply original gates."
+}

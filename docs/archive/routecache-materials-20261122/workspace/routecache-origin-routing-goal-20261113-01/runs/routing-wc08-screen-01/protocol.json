@@ -1,0 +1,60 @@
+{
+  "policies": [
+    "G-R0",
+    "G-WC08",
+    "G-WC08",
+    "G-R0"
+  ],
+  "concurrency": 32,
+  "dispatch_seconds": 60,
+  "grace_seconds": 120,
+  "same_binary_sha256": "909d475b76a16017fd8ac45b65b715c80f8d78bb05a721f6c307bcd93fd2f3d0",
+  "binary_by_policy": {
+    "G-R0": "909d475b76a16017fd8ac45b65b715c80f8d78bb05a721f6c307bcd93fd2f3d0",
+    "G-WC08": "909d475b76a16017fd8ac45b65b715c80f8d78bb05a721f6c307bcd93fd2f3d0"
+  },
+  "mock_sha256": "0d31b83b006b2830c8631bc0b60654cec58813d03de655ce23cbaacc59309490",
+  "instrumentation": "routing.log_decisions=True in all arms; same existing instrumentation mode",
+  "inputs": {
+    "profile_sha256": "99e678278777885614efff9c8c44ca184c635ecdf1fdfea98de1fd69ff202fd1",
+    "workload_sha256": "62af4a2b35902adcaa381db9625706380421c1c4853c93ed8140a1d5b440bb98",
+    "labels_sha256": "8db1ce143a8fc705391ab09e6e3176306775b02cd32433103c690eddbcbf89c0"
+  },
+  "source": {
+    "archive": "workspace/l3-tail-fix-20261113-01\\tested-source-49bb5caf.zip",
+    "sha256": "ce9ddd8a1c0dd6ea33e81d8b6d7ccb04ae1680686a6d1846c4f2ee7188617121",
+    "expected": "ce9ddd8a1c0dd6ea33e81d8b6d7ccb04ae1680686a6d1846c4f2ee7188617121",
+    "root": "workspace/routecache-origin-routing-goal-20261113-01",
+    "source": "sealed tested source only"
+  },
+  "candidate_freeze": null,
+  "wc08_freeze": {
+    "name": "WC08 existing-parameter screening; NOT_ADOPTED",
+    "frozen_unix": 1794547478.9631982,
+    "routing_patch": {
+      "ttft_normalize_ms": 500,
+      "output_pools.weights": {
+        "medium": {
+          "gpu": 0.22,
+          "concurrency": 0.22,
+          "ewma_ttft": 0.8,
+          "queue": 0.13,
+          "context_mismatch": 0.13,
+          "prefix_affinity": 0.2,
+          "tpot": 0.05,
+          "decode_queue": 0.05
+        }
+      }
+    },
+    "effective_changes": "medium TTFT weight .20→.80 and normalizer3000→500; other supplied medium weights exactly existing defaults",
+    "basis": "R0-decision-scale-example: fast9 mapsconcurrency1, slow7 maps.778, norm3000 TTFT penaltygap .013; maxConcurrency configured0 is a hardadmission setting and is NOT changed. Moderate .8 vs rejected20 keeps positive concurrency/GPU/queue balancing; prospective online decisions still only existing prior signals.",
+    "screen": "After peer window return, G-R0,G-WC08,G-WC08,G-R0 on same integrated v7 guard-only build; original routing candidate C500 remains separately frozen; no route/source algorithm changes",
+    "limits": "Offline cost rationale is only screening; may queue/oscillate. Require live native paired+independent confirmation and contemporaneousB if promising; preserve original baseline and allhealth/GT gates"
+  },
+  "integration_receipt_sha256": "45d8a04d1c474e8de4dd2ef26902cda3ae2a98f30a1ad86a74b9949faf4f5279",
+  "cache_stage": "G- uses separately sealed integration build with guard-only; routing comparisons remain within each cache/build stage",
+  "helper_sha256": "fb969d897509003890530de58bfa25b3505f1caca28dbbe230f6c693b3da13a3",
+  "runner_sha256": "fd7931f2c3bb62bbb14163c9af82b10aea73bf6bbbb3691cccf84a80e04cac25",
+  "judge_phase": "fresh original EDU phase per arm",
+  "conditions": "Serial arms; fresh Mock/gateway and ordinary clone of same 33000-vector bank each arm; shared own BGE, judge phase as declared"
+}

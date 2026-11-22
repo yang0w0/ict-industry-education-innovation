@@ -1,0 +1,1 @@
+原失败根因已证：NOTICE仅存在原生artifacts/logs/aiperf.log，旧读取器读取stdout/stderr。新增v2仅改读真实原生日志并绑定读取前后SHA，不改原生统计/发压或旧v1源。四项定向验证含真实108条完整raw/trace/SSE正例通过；重复、缺最终事件、源变化负例均拒绝。原D108/54:54、零错、unused492，原失败checkpoint/dispatch/预扣不改。59.982秒日志墙时差保留；精确sent_end_perf未导出，native60源码时钟/正常durationstop作source-bound证据，60.57完整elapsed含排空。新恢复回执仅承接原D，尚非配对/正式成绩，O未激活；独审后由父级新resume身份启动O，禁止重打D或删除旧锁。

@@ -1,0 +1,54 @@
+{
+  "status": "FROZEN_IMPLEMENTATION_PLAN_ONLY_NO_NATIVE_GRANT",
+  "controller_thread": "01a1d907-b2b5-7e43-8cdc-d985b0695553",
+  "round": "R2-20261115",
+  "goal": "Preliminary finite C128 scheduler qualification of a02 and a01, not stable acceptance",
+  "executor": "D prepares bounded runner offline; sole executor named in subsequent ticket",
+  "sequence": [
+    {
+      "arm": "RR1",
+      "pair": "a02_pair1",
+      "mode": "rr",
+      "config_reference": "original C128 configs/B0.json"
+    },
+    {
+      "arm": "a02",
+      "pair": "a02_pair1",
+      "mode": "dynamic",
+      "config_reference": "members/A-routing/configs/a02-ttft-weight.json",
+      "sha256": "c13f7d01b4ef30e736500a43345739361aac0922ecf291c6382e2f0c5dd54378"
+    },
+    {
+      "arm": "a01",
+      "pair": "a01_pair1",
+      "mode": "dynamic",
+      "config_reference": "members/A-routing/configs/a01-first-token.json",
+      "sha256": "af14032c5c2a92b1e0426ac95707555c52ea4a66d934ff67a6dd352fe2b29524"
+    },
+    {
+      "arm": "RR2",
+      "pair": "a01_pair1",
+      "mode": "rr",
+      "config_reference": "original C128 configs/B0.json"
+    }
+  ],
+  "flags": "Existing historical primary flags OFF for diagnostic-timings and stage-timing-header in every arm; a01/a02 use existing TTFT, no dependency on a03 readiness",
+  "workload": "Original legacy fast2/slow2 Mock all argv/CPU policy, original gateway/Mock binary hashes, C128/60s dispatch/120s grace,128units,full frozen input/labels,original four primes each cold arm with same settling2s; all raw startup/tail retained; same AIPerf0.13.0 command and workers as C128 run.py",
+  "source_policy": "No Go/source overlays; existing compiled gateway -check-config owned qualification. Config a02 weight only, a01 strategy only. No added service load/logging diagnostics; no L3/model service. Source tests-only patch is not a runtime candidate dependency.",
+  "runner_policy": "Reuse verified v2 OwnedJob/hidden original-handle cleanup and original benchmark semantics; never import original report files that mutate original directories. New private output root only. Root reviews exact scripts/plan/bindings before separate ticket.",
+  "bounds": {
+    "max_wall_seconds": 1200,
+    "arms_max": 4,
+    "business_prime_per_arm": 4,
+    "aiperf_business_request_count_max_per_arm": 65536,
+    "C": 128,
+    "dispatch_seconds": 60,
+    "grace_seconds": 120,
+    "per_aiperf_process_cap_seconds": 260,
+    "cleanup_reserved_seconds": 30
+  },
+  "failure_policy": "First failed business/provenance/client export/owned cleanup stops new arms; retain all planned/notrun/failed raw records; any force disqualifies. No retry, parameter scan or cherry-pick.",
+  "audit": "Per-pair unrounded nearest-rank P99/P50, all errors/output128/actualC/payload/one-origin,noL123/SF/prefix, nativeRPS andN60 separate, TPOT work-unit versusblock separate, backend assignment/queue/decode. Fresh paired RR only.",
+  "primary_gates": "P99 improvement>=30% and P50<=RR jointly. Two initial pairs of different candidates do not meet at-least3pairs/both-orders stable acceptance. FINAL is separately untested.",
+  "old_rounds": "R1 and Q01 failures remain parked/preserved; no Mock adjustment or thresholds lowered"
+}

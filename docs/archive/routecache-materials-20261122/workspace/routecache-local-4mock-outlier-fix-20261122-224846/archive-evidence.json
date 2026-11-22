@@ -1,0 +1,275 @@
+{
+  "method": "Per-replica access rows in the configured whole-second buckets, through the transition timestamp. Breaker votes reconstructed from complete origin generations and live context-canceled reads; historical transitions omit the actual numerator and denominator.",
+  "cases": [
+    {
+      "scenario": "Qwen C128",
+      "evidence": "workspace/routecache-real4-closed-concurrency-20261122-180217\\qwen\\1B-C128-scout-gateway\\c64-live-evidence.json",
+      "archive": "workspace/routecache-real4-closed-concurrency-20261122-180217\\qwen\\1B-C128-scout-gateway\\raw-aiperf.tar.gz",
+      "archive_sha256": "8a4a3e4ecbb1c45ffb3cf37c0c1abb1a6c5c1a03653d1381436bfaeede41aa8c",
+      "evidence_statuses": {
+        "200": 1137,
+        "503": 6,
+        "499": 165
+      },
+      "archive_statuses": {
+        "200": 1209,
+        "503": 6,
+        "499": 168
+      },
+      "threshold": 0.15,
+      "minimum_requests": 20,
+      "window_seconds": 30,
+      "delivery_mode": "live_fanout",
+      "post_header_timeouts": [
+        {
+          "ts": "2026-11-22T19:00:47.06322649+08:00",
+          "backend_id": "origin-3"
+        },
+        {
+          "ts": "2026-11-22T19:00:47.066603118+08:00",
+          "backend_id": "origin-3"
+        },
+        {
+          "ts": "2026-11-22T19:00:47.066955927+08:00",
+          "backend_id": "origin-3"
+        },
+        {
+          "ts": "2026-11-22T19:00:47.067280928+08:00",
+          "backend_id": "origin-3"
+        },
+        {
+          "ts": "2026-11-22T19:00:47.067536962+08:00",
+          "backend_id": "origin-3"
+        }
+      ],
+      "other_gateway_503": 1,
+      "windows": [
+        {
+          "event": {
+            "breaker": "open",
+            "healthy": true,
+            "instance": "origin-0",
+            "level": "warn",
+            "live_instances": 4,
+            "model": "routecache-bench",
+            "msg": "breaker_transition",
+            "previous": "closed",
+            "reason": "error_rate_outlier",
+            "serving_instances": 3,
+            "ts": "2026-11-22T19:02:31.64584212+08:00"
+          },
+          "access_rows": 36,
+          "completed_origin": 28,
+          "misclassified_live_499": 5,
+          "reconstructed_error_rate": 0.15151515151515152,
+          "non_200": [
+            {
+              "status": 499,
+              "terminal": "client_canceled",
+              "error": "context canceled",
+              "delivery_mode": "live_fanout",
+              "count": 5
+            },
+            {
+              "status": 499,
+              "terminal": "client_canceled",
+              "error": null,
+              "delivery_mode": "fanout_bypassed",
+              "count": 3
+            }
+          ],
+          "stream_warnings": {}
+        },
+        {
+          "event": {
+            "breaker": "open",
+            "healthy": true,
+            "instance": "origin-1",
+            "level": "warn",
+            "live_instances": 4,
+            "model": "routecache-bench",
+            "msg": "breaker_transition",
+            "previous": "closed",
+            "reason": "error_rate_outlier",
+            "serving_instances": 2,
+            "ts": "2026-11-22T19:02:32.034109659+08:00"
+          },
+          "access_rows": 65,
+          "completed_origin": 39,
+          "misclassified_live_499": 11,
+          "reconstructed_error_rate": 0.22,
+          "non_200": [
+            {
+              "status": 499,
+              "terminal": "client_canceled",
+              "error": "context canceled",
+              "delivery_mode": "live_fanout",
+              "count": 11
+            },
+            {
+              "status": 499,
+              "terminal": "client_canceled",
+              "error": null,
+              "delivery_mode": "fanout_bypassed",
+              "count": 15
+            }
+          ],
+          "stream_warnings": {}
+        },
+        {
+          "event": {
+            "breaker": "open",
+            "healthy": true,
+            "instance": "origin-2",
+            "level": "warn",
+            "live_instances": 4,
+            "model": "routecache-bench",
+            "msg": "breaker_transition",
+            "previous": "closed",
+            "reason": "error_rate_outlier",
+            "serving_instances": 1,
+            "ts": "2026-11-22T19:02:32.034148327+08:00"
+          },
+          "access_rows": 61,
+          "completed_origin": 27,
+          "misclassified_live_499": 17,
+          "reconstructed_error_rate": 0.38636363636363635,
+          "non_200": [
+            {
+              "status": 499,
+              "terminal": "client_canceled",
+              "error": null,
+              "delivery_mode": "fanout_bypassed",
+              "count": 17
+            },
+            {
+              "status": 499,
+              "terminal": "client_canceled",
+              "error": "context canceled",
+              "delivery_mode": "live_fanout",
+              "count": 17
+            }
+          ],
+          "stream_warnings": {}
+        }
+      ]
+    },
+    {
+      "scenario": "12.914 RPS",
+      "evidence": "workspace/routecache-real4-c64-recovery-20261122-133927\\break-evidence.json",
+      "archive": "workspace/routecache-real4-c64-recovery-20261122-133927\\2B-step-06\\raw-aiperf.tar.gz",
+      "archive_sha256": "d3955c6862be6aa5ab302681902743ff0ddb5deb8d3dd11dfdcc63390f4526ee",
+      "evidence_statuses": {
+        "200": 1803,
+        "503": 237,
+        "499": 72
+      },
+      "archive_statuses": {
+        "200": 1803,
+        "503": 237,
+        "499": 72
+      },
+      "threshold": 0.15,
+      "minimum_requests": 20,
+      "window_seconds": 30,
+      "delivery_mode": "live_fanout",
+      "post_header_timeouts": [
+        {
+          "ts": "2026-11-22T15:37:10.996142614+08:00",
+          "backend_id": "origin-3"
+        },
+        {
+          "ts": "2026-11-22T15:37:10.998054329+08:00",
+          "backend_id": "origin-3"
+        },
+        {
+          "ts": "2026-11-22T15:37:10.999493704+08:00",
+          "backend_id": "origin-3"
+        },
+        {
+          "ts": "2026-11-22T15:37:11.076889268+08:00",
+          "backend_id": "origin-3"
+        },
+        {
+          "ts": "2026-11-22T15:37:11.128048935+08:00",
+          "backend_id": "origin-3"
+        }
+      ],
+      "other_gateway_503": 232,
+      "windows": [
+        {
+          "event": {
+            "breaker": "open",
+            "healthy": true,
+            "instance": "origin-3",
+            "level": "warn",
+            "live_instances": 4,
+            "model": "routecache-bench",
+            "msg": "breaker_transition",
+            "previous": "closed",
+            "reason": "error_rate_outlier",
+            "serving_instances": 3,
+            "ts": "2026-11-22T15:36:29.051990093+08:00"
+          },
+          "access_rows": 35,
+          "completed_origin": 28,
+          "misclassified_live_499": 5,
+          "reconstructed_error_rate": 0.15151515151515152,
+          "non_200": [
+            {
+              "status": 499,
+              "terminal": "client_canceled",
+              "error": null,
+              "delivery_mode": "fanout_bypassed",
+              "count": 2
+            },
+            {
+              "status": 499,
+              "terminal": "client_canceled",
+              "error": "context canceled",
+              "delivery_mode": "live_fanout",
+              "count": 5
+            }
+          ],
+          "stream_warnings": {}
+        },
+        {
+          "event": {
+            "breaker": "open",
+            "healthy": true,
+            "instance": "origin-2",
+            "level": "warn",
+            "live_instances": 4,
+            "model": "routecache-bench",
+            "msg": "breaker_transition",
+            "previous": "closed",
+            "reason": "error_rate_outlier",
+            "serving_instances": 2,
+            "ts": "2026-11-22T15:36:36.651696041+08:00"
+          },
+          "access_rows": 38,
+          "completed_origin": 28,
+          "misclassified_live_499": 5,
+          "reconstructed_error_rate": 0.15151515151515152,
+          "non_200": [
+            {
+              "status": 499,
+              "terminal": "client_canceled",
+              "error": null,
+              "delivery_mode": "fanout_bypassed",
+              "count": 5
+            },
+            {
+              "status": 499,
+              "terminal": "client_canceled",
+              "error": "context canceled",
+              "delivery_mode": "live_fanout",
+              "count": 5
+            }
+          ],
+          "stream_warnings": {}
+        }
+      ]
+    }
+  ]
+}

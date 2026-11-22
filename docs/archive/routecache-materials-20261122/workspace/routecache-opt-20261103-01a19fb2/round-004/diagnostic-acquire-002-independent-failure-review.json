@@ -1,0 +1,410 @@
+{
+  "schema": "independent_acquire002_closed_failure_review",
+  "at_utc": "2026-11-03T11:54:22.512421+00:00",
+  "capture_outcome": "failed_setup_no_AIPerf_start",
+  "original_checkpoint_state": "incomplete",
+  "completed_native_windows": 0,
+  "planned_native_windows": 2,
+  "original_accepted_controller_sha256": "1fa9fbe3767b81ad9fa8622d18447c3d1060d00430242e3809ffcb73e0c81992",
+  "classification": {
+    "phase": "NativeStack.start_arm before prime/snapshot/launch/Popen",
+    "failed_operation": "Qdrant PUT collection create through NativeStack._json -> bounded auxiliary _request",
+    "exception_http_status": 500,
+    "qdrant_native_error": "os error3/path not found",
+    "snapshot_failure": "Secondary after-snapshot failure because start_arm already stopped/cleared the active arm",
+    "not_cache_stats_auth_failure": true,
+    "native_client_Popen": 0,
+    "gateway_process_started": false,
+    "gateway_business_primes_reached": false,
+    "second_role_started": false
+  },
+  "evidence": {
+    "checkpoint": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\checkpoint.json",
+      "sha256": "106e8473001b2d000d48da4bc66daebb20a8e1406bbc23dae06af9d1fa2a5fd4"
+    },
+    "window": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\batches\\acquire-control-2ms\\window.json",
+      "sha256": "6e2dbcbe94e60f784c827c892aa18a4af95e32ddcc5c0baa1ee461c5689b3ab2",
+      "traceback": "Traceback (most recent call last):\n  File \"workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_runner_v2.py\", line 71, in run_arm\n    info = stack.start_arm(arm, out, case)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_v2.py\", line 329, in start_arm\n    result = super().start_arm(arm, outdir, case_id)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\native_stack.py\", line 367, in start_arm\n    self._json(self._collection_url(), {\"vectors\": {\"size\": 512, \"distance\": \"Cosine\"},\n  File \"workspace/routecache-opt-20261103-01a19fb2\\native_stack.py\", line 268, in _json\n    return json.loads(self._request(url, body, **kwargs)[2])\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_v2.py\", line 324, in _request\n    raise BoundedHTTPFailure(status, headers, raw) from None\nBoundedHTTPFailure: HTTP 500; HTTP error; bounded original body retained\n"
+    },
+    "qdrant_log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\native-stack-control2\\dependencies\\qdrant.stdout.log.gz",
+      "sha256": "834f464c924a4214f2805fd01369fb1f77409c83e3b8510e4de852c1645dc71f",
+      "errors": [
+        {
+          "line": 15,
+          "text": "2026-11-03T11:46:51.081757Z ERROR qdrant::actix::helpers: Error processing request: Service internal error: 系统找不到指定的路径。 (os error 3)"
+        }
+      ]
+    },
+    "native_artifact_presence": {
+      "launch.json": false,
+      "aiperf.stdout.log": false,
+      "aiperf.stderr.log": false,
+      "artifacts/profile_export_aiperf.json": false,
+      "artifacts/profile_export.jsonl.gz": false,
+      "artifacts/profile_export_raw.jsonl.gz": false
+    },
+    "role_closure": {
+      "role": "control-2ms",
+      "closed": true,
+      "processes": [
+        {
+          "name": "qdrant",
+          "pid": 69432,
+          "create_time": 1793706401.8780525,
+          "stopped": true
+        },
+        {
+          "name": "embedding",
+          "pid": 32132,
+          "create_time": 1793706402.414722,
+          "stopped": true
+        },
+        {
+          "name": "reranker",
+          "pid": 64588,
+          "create_time": 1793706402.9307685,
+          "stopped": true
+        },
+        {
+          "name": "mock",
+          "pid": 47452,
+          "create_time": 1793706410.5004075,
+          "stopped": true
+        }
+      ],
+      "surviving_owned_pids": [],
+      "error": null,
+      "close_elapsed_seconds": 0.9060000000026776,
+      "semantic_drained": "unverified",
+      "at_utc": "2026-11-03T11:46:52.286641+00:00"
+    },
+    "actual_owned_identity_recheck": [
+      {
+        "name": "qdrant",
+        "pid": 69432,
+        "create_time": 1793706401.8780525,
+        "stopped": true,
+        "pid_exists": false,
+        "same_creation_identity_alive": false
+      },
+      {
+        "name": "embedding",
+        "pid": 32132,
+        "create_time": 1793706402.414722,
+        "stopped": true,
+        "pid_exists": false,
+        "same_creation_identity_alive": false
+      },
+      {
+        "name": "reranker",
+        "pid": 64588,
+        "create_time": 1793706402.9307685,
+        "stopped": true,
+        "pid_exists": false,
+        "same_creation_identity_alive": false
+      },
+      {
+        "name": "mock",
+        "pid": 47452,
+        "create_time": 1793706410.5004075,
+        "stopped": true,
+        "pid_exists": false,
+        "same_creation_identity_alive": false
+      }
+    ],
+    "arm_closure": {
+      "arm": "l3",
+      "case_id": "acquire-control-2ms",
+      "process_exits": [
+        {
+          "name": "mock",
+          "pid": 47452,
+          "create_time": 1793706410.5004075,
+          "forced": false,
+          "semantic_drained": "unverified",
+          "unix_ns": 1793706411081839300,
+          "ctrl_break_helper_exit": 0,
+          "exit_code": 0,
+          "surviving_owned_pids": [],
+          "unknown_owned_pids": [],
+          "log_capture": [
+            {
+              "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\batches\\acquire-control-2ms\\native\\mock.stdout.log.gz",
+              "decoded_bytes": 0,
+              "decoded_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "alive": false,
+              "error": null,
+              "encoding": "gzip",
+              "compression_level": 6,
+              "buffer_bytes": 65536
+            },
+            {
+              "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002\\batches\\acquire-control-2ms\\native\\mock.stderr.log.gz",
+              "decoded_bytes": 296,
+              "decoded_sha256": "34804385b0e4f27cb8fbcbfb22925368e46148524fda98b60e79854d14e6fecb",
+              "alive": false,
+              "error": null,
+              "encoding": "gzip",
+              "compression_level": 6,
+              "buffer_bytes": 65536
+            }
+          ]
+        }
+      ],
+      "semantic_drained": "unverified",
+      "collection_retained": "jm_acquire_control_2ms_07c511433a11"
+    },
+    "stack_closed_lifecycle_sha256": "23827ce8c000b42f7b3232071b7cca97d3b37f9cf65ff992de2b6f68b43df356"
+  },
+  "metrics": {
+    "native_request_count": null,
+    "TTFT": null,
+    "TPOT": null,
+    "throughput": null,
+    "note": "No native metrics exist; zero completed windows is not a measured zero latency/error/throughput sample"
+  },
+  "raw_auxiliary_error_body": {
+    "persisted_file_observed": false,
+    "scope": "V2 BoundedHTTPFailure held raw in memory, but only _capture_json persisted it. Collection-create uses NativeStack._json and never entered that persistence path. Its traceback message is not an original response-body file.",
+    "reconstructed_or_fabricated": false
+  },
+  "controller_v2_coverage_limit": {
+    "old_receipt_unchanged": true,
+    "independent_actual_coverage": "29 synthetic fixtures plus independent hard cases, actual local HTTP cache/timing collector requests and M11 real Router auth evidence",
+    "not_validated": "No candidate executable startup, real Qdrant collection-create/storage roundtrip or original long Windows dependency path was functionally exercised by the v2 independent review",
+    "meaning": "The historical accepted controller receipt remains unchanged and cannot be treated as evidence that real dependency setup or this capture passed"
+  },
+  "causality": {
+    "Windows_path_length_hypothesis": "unresolved",
+    "observed": "Qdrant logged path-not-found and collection-create returned500",
+    "not_proven": "Path length as cause, exact boundary, or short-name fix effectiveness; do not infer causality from exception name or elapsed time"
+  },
+  "original_files_before_after_unchanged": true,
+  "original_files": {
+    "admission-acquire-control-2ms-setup.json": {
+      "sha256": "7ec8b29d2b9f053d1047ca57c4f1332d12b956430ef5805eef7f645752eb4fd9",
+      "bytes": 5033
+    },
+    "admission-acquire-control-2ms.json": {
+      "sha256": "533c7dcae1209074781da31b6400012e8f6406baf8a05b7e83e8e6bacdccec93",
+      "bytes": 5033
+    },
+    "admission.json": {
+      "sha256": "040e3715260a698c37f4e8dd60f941383ced72591b5b3c3d27311a7c886880ef",
+      "bytes": 11170
+    },
+    "auxiliary-wall.json": {
+      "sha256": "17e5748674bd746355f0f4ad59b235f62fac38963defd2cb67631d26b9f4aca4",
+      "bytes": 695
+    },
+    "checkpoint.json": {
+      "sha256": "106e8473001b2d000d48da4bc66daebb20a8e1406bbc23dae06af9d1fa2a5fd4",
+      "bytes": 1104
+    },
+    "controller-review.json": {
+      "sha256": "1fa9fbe3767b81ad9fa8622d18447c3d1060d00430242e3809ffcb73e0c81992",
+      "bytes": 20448
+    },
+    "dispatch-lock.json": {
+      "sha256": "1fd4fe1c931b04370060de136a044c8fa139120d65818894d1190e811ea18a11",
+      "bytes": 4752
+    },
+    "failure-audit.json": {
+      "sha256": "d815ed2f209767e5b8f58e9322aa17f7242886a06b7986043e56a9bc9891ed54",
+      "bytes": 41049
+    },
+    "labels.jsonl": {
+      "sha256": "dea46327738c57fdd5688720911a86d479a60f846d4c75453dee9e7461f71ded",
+      "bytes": 3759018
+    },
+    "protocol.json": {
+      "sha256": "05b65e0509820db112c90ed63a4795aa2374e86945730422adedca1980f5bfd1",
+      "bytes": 23664
+    },
+    "requests.jsonl": {
+      "sha256": "fc0ccf5cf58a861489249da1ffc1bf039845b0974cdbc2661fb42c76dc4d857d",
+      "bytes": 2136374
+    },
+    "workload-audit.json": {
+      "sha256": "48de2d27df09923782ea455a31fe4ba470bb1973c879dd21c35e15afc610ddf1",
+      "bytes": 427
+    },
+    "failure-audit-preserved\\acquire-timeout-diagnostic-v2-plan.json": {
+      "sha256": "a20359abcd6df899452a27b8138fe31361d30de162e97228f7c330cfaecfc9bc",
+      "bytes": 9627
+    },
+    "failure-audit-preserved\\acquire_timeout_diagnostic_runner_v2.py": {
+      "sha256": "6f2aa244935e9b12ced3c59e047c1a78f78ba7b01f3c584513685cda253eb198",
+      "bytes": 13008
+    },
+    "failure-audit-preserved\\acquire_timeout_diagnostic_v2.py": {
+      "sha256": "d6bc242eb69081f88ba583307eaf2f49f0514f646d9eb09c1ffe9af1202c1b5d",
+      "bytes": 52548
+    },
+    "failure-audit-preserved\\acquire_timeout_diag_verify_v2.py": {
+      "sha256": "c241aa82a2a451f2e7df3a1e6c175b87d9b713b06d4013c0872ac0a179befc82",
+      "bytes": 48337
+    },
+    "failure-audit-preserved\\checkpoint.json": {
+      "sha256": "106e8473001b2d000d48da4bc66daebb20a8e1406bbc23dae06af9d1fa2a5fd4",
+      "bytes": 1104
+    },
+    "failure-audit-preserved\\controller-review.json": {
+      "sha256": "1fa9fbe3767b81ad9fa8622d18447c3d1060d00430242e3809ffcb73e0c81992",
+      "bytes": 20448
+    },
+    "failure-audit-preserved\\protocol.json": {
+      "sha256": "05b65e0509820db112c90ed63a4795aa2374e86945730422adedca1980f5bfd1",
+      "bytes": 23664
+    },
+    "failure-audit-preserved\\test_acquire_timeout_diagnostic_v2.py": {
+      "sha256": "d4c8d886597181a51bed7e5ea34ba9e7b592d23479fb13cb621613a54498d75e",
+      "bytes": 47877
+    },
+    "native-stack-control2\\asset-verification.json": {
+      "sha256": "f750739be182cb228ea320d37cbe14eb033da17194b27a814e7f08fa5bae481b",
+      "bytes": 3208
+    },
+    "native-stack-control2\\lifecycle.jsonl": {
+      "sha256": "23827ce8c000b42f7b3232071b7cca97d3b37f9cf65ff992de2b6f68b43df356",
+      "bytes": 8021
+    },
+    "native-stack-control2\\role-close-attempt-01.json": {
+      "sha256": "4d13adca19622059394f10f872eee130c910aa299fa70471bb9d00d7e10b51d8",
+      "bytes": 762
+    },
+    "native-stack-control2\\role-closed.json": {
+      "sha256": "4edf55b2845a647f63dbf6e6abb13ba3fbaed1d7f78b1fdcc479ae2c2aff8b09",
+      "bytes": 568
+    },
+    "native-stack-control2\\source-trace.jsonl": {
+      "sha256": "fbf15681c383b570bc90cce55a67d09cd624265112d55ee7be4ed1e311c70df5",
+      "bytes": 890
+    },
+    "native-stack-control2\\user-steering.json": {
+      "sha256": "b33a474f6b0076b45f4fd270c03ca22cc0618900b5005d19b7db5eb33feadf4b",
+      "bytes": 1317
+    },
+    "batches\\acquire-control-2ms\\window.json": {
+      "sha256": "6e2dbcbe94e60f784c827c892aa18a4af95e32ddcc5c0baa1ee461c5689b3ab2",
+      "bytes": 1791
+    },
+    "batches\\acquire-control-2ms\\native\\closed.json": {
+      "sha256": "30ea846d158263e14bb4185243c0b1cb4430a0a4d64cc2f5902458aa8bb53923",
+      "bytes": 1457
+    },
+    "batches\\acquire-control-2ms\\native\\mock.stderr.log.gz": {
+      "sha256": "c00cdb4f81d0d9fae32caf861415d1932798a41e077bf318c9576bc34a4c8102",
+      "bytes": 230
+    },
+    "batches\\acquire-control-2ms\\native\\mock.stdout.log.gz": {
+      "sha256": "ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83",
+      "bytes": 20
+    },
+    "native-stack-control2\\dependencies\\.qdrant-initialized": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "native-stack-control2\\dependencies\\embedding-probe.json": {
+      "sha256": "73424e68fdc23cd5047de1e07a7010806c2571ff6d50d09f4e95d5e4faa64616",
+      "bytes": 168
+    },
+    "native-stack-control2\\dependencies\\embedding.stderr.log.gz": {
+      "sha256": "5f5b40b88aba7237901a7e936009f2fa872af233dc745f94142feb08b522cd47",
+      "bytes": 854
+    },
+    "native-stack-control2\\dependencies\\embedding.stdout.log.gz": {
+      "sha256": "ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83",
+      "bytes": 20
+    },
+    "native-stack-control2\\dependencies\\qdrant.stderr.log.gz": {
+      "sha256": "ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83",
+      "bytes": 20
+    },
+    "native-stack-control2\\dependencies\\qdrant.stdout.log.gz": {
+      "sha256": "834f464c924a4214f2805fd01369fb1f77409c83e3b8510e4de852c1645dc71f",
+      "bytes": 613
+    },
+    "native-stack-control2\\dependencies\\qdrant.yaml": {
+      "sha256": "cc84ec3293f6c52d109766de89ec4eaee15301eb25359c57fcf15bd7f9570d88",
+      "bytes": 676
+    },
+    "native-stack-control2\\dependencies\\ready.json": {
+      "sha256": "5de708b600125f35e97f462962e353f1d74c235f3685e77d71daa405167c38ce",
+      "bytes": 245
+    },
+    "native-stack-control2\\dependencies\\reranker.stderr.log.gz": {
+      "sha256": "fb1c9b82bb2e4b1a71948eee2da5d3d5f85d3c701577604511e7e82bc434627a",
+      "bytes": 772
+    },
+    "native-stack-control2\\dependencies\\reranker.stdout.log.gz": {
+      "sha256": "ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83",
+      "bytes": 20
+    },
+    "native-stack-control2\\dependencies\\qdrant-storage\\raft_state.json": {
+      "sha256": "e850c44d1c379942bf4c1b1af6c4df57e658d12dab737678b9b444dcb5d5bfe9",
+      "bytes": 355
+    },
+    "native-stack-control2\\dependencies\\qdrant-storage\\aliases\\data.json": {
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "bytes": 2
+    },
+    "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\shard_key_mapping.json": {
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "bytes": 2
+    },
+    "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\bitmask.dat": {
+      "sha256": "c35020473aed1b4642cd726cad727b63fff2824ad68cedd7ffb73c7cbd890479",
+      "bytes": 32768
+    },
+    "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\config.json": {
+      "sha256": "5d2d4a5dfbc77dec05decfae8b5228e1928bfce75b15e3be3922c392d603cfe8",
+      "bytes": 97
+    },
+    "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\gaps.dat": {
+      "sha256": "c331d188a736f3924ee229392dead310ba901ac7d5df3551745b241818456b25",
+      "bytes": 192
+    },
+    "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\page_0.dat": {
+      "sha256": "83ee47245398adee79bd9c0a8bc57b821e92aba10f5f9ade8a5d1fae4d8c4302",
+      "bytes": 33554432
+    },
+    "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\payload_storage\\tracker.dat": {
+      "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58",
+      "bytes": 1048576
+    },
+    "native-stack-control2\\dependencies\\qdrant-storage\\collections\\jm_acquire_control_2ms_07c511433a11\\0\\segments\\058a0356-64f1-47d4-ba62-5113a2845351\\vector_storage\\vectors\\status.dat": {
+      "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+      "bytes": 8
+    }
+  },
+  "ledger": {
+    "charged_before_this_attempt": 30612,
+    "retained_charge": 500,
+    "charged_now": 31112,
+    "events_for_this_root": [
+      {
+        "at_utc": "2026-11-03T11:46:35.903842+00:00",
+        "event": "LOAD_CHARGED_BEFORE_ACTIVATION",
+        "phase": "nonscore_acquire_timeout_diagnostic",
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-002",
+        "charged_seconds": 500,
+        "charged_total_seconds": 31112,
+        "rule": "Pure native load: two240s outer+10s arms precharged500; no refunds. Auxiliary setup/prime/cleanup wall forecast4000 recorded separately; formal hold14640 unchanged"
+      }
+    ],
+    "refund": false,
+    "formal_hold": 14640,
+    "formal_completed": 0
+  },
+  "next_probe_review_boundary": [
+    "Only frozen Qdrant executable and management APIs; no ML/Gateway/Mock/AIPerf or new500 load charge",
+    "Compare fresh owned same-length original structure with BASE-contained short nc/nt paths under identical Qdrant config/create payload and collection-name length",
+    "Use shared dispatch guard, complete process ownership/close barrier and bounded original HTTP response/log persistence; do not edit original002",
+    "Require actual functional create/readiness roundtrip and new generic non-cache500 HTTP fixture before another8192 launch; preserve both successes and failures"
+  ],
+  "review_actions": "Read/hash closed owned artifacts and inspect recorded PID identities only; no HTTP/service/test/build/load execution"
+}

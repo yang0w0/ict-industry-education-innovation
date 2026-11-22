@@ -1,0 +1,869 @@
+{
+  "frozen_archived_real_model_reconciliation": {
+    "counts": {
+      "D": {
+        "failed": 0,
+        "new_reuse": 0,
+        "requests": 4761,
+        "wrong": 0
+      },
+      "G": {
+        "failed": 0,
+        "new_reuse": 0,
+        "requests": 8181,
+        "wrong": 0
+      }
+    },
+    "formal_acceptance": false,
+    "matched_origin_output_token_differences": 0,
+    "numerical_gate_pass": false,
+    "origin_mean_tpot_ms_per_token": {
+      "D": 68.3244589336989,
+      "G": 45.20018850899018,
+      "max_gateway_ratio": "0.80",
+      "ratio_pass": true
+    },
+    "pair_sha256": "5a429c70dab4d9e5e169375150c0e3627617356505b145f59872eb2ca639affc",
+    "plan_sha256": "6386855aa33a0695c9c23bba895d34265551816004a8a297b35d308efa21ec5b",
+    "protocol": "real-model-dg-30-20-v1",
+    "quality_pass": true,
+    "scope": "single_pair_numeric_validation",
+    "shared_first_pass": 4761,
+    "shared_origins": 2628,
+    "shared_origins_with_native_tpot": 2628,
+    "shared_successful_ttft": 4761,
+    "source_archives": {
+      "D": "84642a17336220605e4ea74c6a307c33049b227886fc49eae2e4d00ea0fe3123",
+      "G": "9cf99c2afcf2d85a6dfd1f354a359aa7dbf0d8ab34b1ed28a720f9de26cf2a93"
+    },
+    "ttft_p99_ms": {
+      "D": 680.759256,
+      "G": 727.244996,
+      "max_gateway_ratio": "0.70",
+      "ratio_pass": false
+    }
+  },
+  "live_four_gpu_ab": {
+    "frozen_plan_sha256": "7589f4c192b454d72fb7589bc4c989ccac7b26c9456556e1b770e0d29ac6d510",
+    "plan": {
+      "controls": {
+        "aiperf_record_processors": 2,
+        "aiperf_seed": 20261119,
+        "aiperf_workers_max": 4,
+        "concurrency": 64,
+        "embedding_micro_batch": false,
+        "gateway_listen": "loopback trial port",
+        "issue_seconds": 60,
+        "l2_driver": "memory",
+        "l3_candidates": 2,
+        "l3_complete_workflows": 64,
+        "l3_margin": 0.08,
+        "l3_query_concurrency": 16,
+        "l3_threshold": 0.92,
+        "max_requests": 20000,
+        "native_engine_batch_tokens": 2048,
+        "prefix_enabled": false,
+        "reranker_batch": 256,
+        "reranker_physical_gpu_index": 2,
+        "reranker_slot_context": 256,
+        "reranker_slots": 16,
+        "reranker_ubatch": 256,
+        "routing_strategy": "weighted_cost",
+        "routing_tpot_weight": 0,
+        "staged_lookup_mode": "complete",
+        "workload_seed_examples_sha256": "feb2ae3a914ddc55cf87373abf30ea46d481270e8204c20b92c2361aed8d255c"
+      },
+      "gateway_arms": {
+        "candidate": {
+          "binary_sha256": "ff4e813e88e87fb229c9d2e9d790b09088e27dbb775a8c67e0317bbec09de06b",
+          "check_exit": 0,
+          "effective_cli_routing": "dynamic"
+        },
+        "control": {
+          "binary_sha256": "763c0e6ed7a25d9a09438582c2a819fc7eec1e5b7269d69ca4fc7dca1622bac8",
+          "check_exit": 0,
+          "effective_cli_routing": "dynamic"
+        }
+      },
+      "gateway_config_sha256": "fb5bba447c6d47463d06df1722ec60274f62f17730ee05a40bf1cc9c003ca1e3",
+      "labels_sha256": "f5a09cfa5285ba985f403346dd634516cb66d5464da0a93f4f6fb18cc6b4514e",
+      "measurements": [
+        "D",
+        "G-control",
+        "G-candidate"
+      ],
+      "metrics": {
+        "origin_mean_tpot": {
+          "max_gateway_ratio": "0.80",
+          "method": "mean",
+          "population": "shared_origins_with_native_usage"
+        },
+        "ttft_p99": {
+          "max_gateway_ratio": "0.70",
+          "method": "nearest_rank",
+          "population": "shared_first_pass"
+        }
+      },
+      "package_sha256": "4529214b3ee917ed8e67de3f9660715cd5cc0a22d858a581692c679f79246a17",
+      "protocol": "real-model-dg-30-20-v1",
+      "purpose": "single same-host diagnostic pair per gateway build; preserve the engine process and profile",
+      "schema": "routecache.real-model-dg-plan.v1",
+      "source_config_sha256": "6a5d1021e7a0885faf6025bc9946d8d8dfdaecf4dbf24cdd112d6ccb1137f5ee",
+      "source_patch_sha256": "f8ec198df0fda9b2c5f2fa767e0b151abe2cb073a0dd9a4fc11d91b6227122f3",
+      "workload_sha256": "88ecaf37247f4e47078c91ee5fbd81bfef786a4ccad2eae051023419bbec00f1"
+    },
+    "status": "pending_upload_confirmation"
+  },
+  "local_redis_after_remote_wait_fix": {
+    "arms": {
+      "candidate": {
+        "json-good": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 5.5,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": null,
+            "elapsed_ms": 1.2,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "json-length": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 45.17,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 1.77,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "json-unfinished": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 46.22,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 1.58,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-bad-json": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 45.82,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 2.09,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-c64-bad-json": {
+          "cache_terminals": {
+            "MISS": 64
+          },
+          "max_ms": 461.55,
+          "origin_calls": 64,
+          "requests": 64,
+          "requests_by_replica": {
+            "1": {
+              "200": 32
+            },
+            "2": {
+              "200": 32
+            }
+          },
+          "statuses": {
+            "200": 64
+          },
+          "visible_text_matches": 64
+        },
+        "sse-c64-good": {
+          "cache_terminals": {
+            "HIT": 31,
+            "MERGED": 32,
+            "MISS": 1
+          },
+          "max_ms": 170.68,
+          "origin_calls": 1,
+          "requests": 64,
+          "requests_by_replica": {
+            "1": {
+              "200": 32
+            },
+            "2": {
+              "200": 32
+            }
+          },
+          "statuses": {
+            "200": 64
+          },
+          "visible_text_matches": 64
+        },
+        "sse-good": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 42.98,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": true,
+            "elapsed_ms": 0.73,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-length": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 46.74,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 1.94,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-no-done": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 46.02,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 1.92,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        }
+      },
+      "control": {
+        "json-good": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 5.18,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": null,
+            "elapsed_ms": 0.92,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "json-length": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 42.14,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": null,
+            "elapsed_ms": 0.57,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "json-unfinished": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 43.21,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": null,
+            "elapsed_ms": 0.89,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-bad-json": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 41.83,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": true,
+            "elapsed_ms": 0.59,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-c64-bad-json": {
+          "cache_terminals": {
+            "HIT": 31,
+            "MERGED": 32,
+            "MISS": 1
+          },
+          "max_ms": 165.14,
+          "origin_calls": 1,
+          "requests": 64,
+          "requests_by_replica": {
+            "1": {
+              "200": 32
+            },
+            "2": {
+              "200": 32
+            }
+          },
+          "statuses": {
+            "200": 64
+          },
+          "visible_text_matches": 64
+        },
+        "sse-c64-good": {
+          "cache_terminals": {
+            "HIT": 31,
+            "MERGED": 32,
+            "MISS": 1
+          },
+          "max_ms": 164.51,
+          "origin_calls": 1,
+          "requests": 64,
+          "requests_by_replica": {
+            "1": {
+              "200": 32
+            },
+            "2": {
+              "200": 32
+            }
+          },
+          "statuses": {
+            "200": 64
+          },
+          "visible_text_matches": 64
+        },
+        "sse-good": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 43.12,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": true,
+            "elapsed_ms": 0.59,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-length": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 43.55,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": true,
+            "elapsed_ms": 0.65,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-no-done": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 42.9,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 2.03,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        }
+      }
+    },
+    "binaries": {
+      "base_git": "c4858c06f9aac3a03acd4326d6a4a4798a96408f",
+      "candidate_sha256": "ff4e813e88e87fb229c9d2e9d790b09088e27dbb775a8c67e0317bbec09de06b",
+      "cgo": false,
+      "control_sha256": "763c0e6ed7a25d9a09438582c2a819fc7eec1e5b7269d69ca4fc7dca1622bac8",
+      "go_version": "go1.27.4",
+      "source_patch_sha256": "57a903dd6630db754f87310a5d2488e3557ae9067f0567a97b6869b3dcbfeba9",
+      "target": "linux/amd64"
+    },
+    "fixture": {
+      "member": "D/aiperf/profile_export_raw.jsonl",
+      "packet_sha256": "d4e9cb0048a4f900931199de0ad22eaefa97079f454e580982b7725eb295052e",
+      "session": "NEW-00000"
+    },
+    "optional_first_visible_budget": {
+      "configured_ms": 110,
+      "disabled": {
+        "cache": "MISS",
+        "done_frame": true,
+        "elapsed_ms": 353.45,
+        "layer": null,
+        "status": 200,
+        "text_matches": true
+      },
+      "enabled": {
+        "cache": "MISS",
+        "done_frame": true,
+        "elapsed_ms": 121.22,
+        "layer": null,
+        "status": 200,
+        "text_matches": false
+      },
+      "simulated_first_visible_delay_ms": 350
+    },
+    "owned_ports_released": true,
+    "scope": "isolated Linux binaries, real Redis 7.4.12, replayed native SSE; transport and cache regression"
+  },
+  "local_redis_before_remote_wait_fix": {
+    "arms": {
+      "candidate": {
+        "json-good": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 15.8,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": null,
+            "elapsed_ms": 1.35,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "json-length": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 43.62,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 1.88,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "json-unfinished": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 41.98,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 1.68,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-bad-json": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 46.1,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 2.21,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-c64-bad-json": {
+          "cache_terminals": {
+            "MISS": 33,
+            "unavailable": 31
+          },
+          "max_ms": 25166.14,
+          "origin_calls": 33,
+          "requests": 64,
+          "requests_by_replica": {
+            "1": {
+              "0": 31,
+              "200": 1
+            },
+            "2": {
+              "200": 32
+            }
+          },
+          "statuses": {
+            "0": 31,
+            "200": 33
+          },
+          "visible_text_matches": 33
+        },
+        "sse-good": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 47.23,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": true,
+            "elapsed_ms": 1.12,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-length": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 45.89,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 2.33,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-no-done": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 45.17,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 2.06,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        }
+      },
+      "control": {
+        "json-good": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 6.57,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": null,
+            "elapsed_ms": 1.09,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "json-length": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 43.63,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": null,
+            "elapsed_ms": 0.82,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "json-unfinished": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": null,
+            "elapsed_ms": 42.99,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": null,
+            "elapsed_ms": 0.66,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-bad-json": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 42.08,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": true,
+            "elapsed_ms": 0.74,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-c64-bad-json": {
+          "cache_terminals": {
+            "HIT": 31,
+            "MERGED": 32,
+            "MISS": 1
+          },
+          "max_ms": 166.17,
+          "origin_calls": 1,
+          "requests": 64,
+          "requests_by_replica": {
+            "1": {
+              "200": 32
+            },
+            "2": {
+              "200": 32
+            }
+          },
+          "statuses": {
+            "200": 64
+          },
+          "visible_text_matches": 64
+        },
+        "sse-good": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 43.21,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": true,
+            "elapsed_ms": 0.71,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-length": {
+          "origin_calls": 1,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 43.09,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "HIT",
+            "done_frame": true,
+            "elapsed_ms": 0.63,
+            "layer": "L2",
+            "status": 200,
+            "text_matches": true
+          }
+        },
+        "sse-no-done": {
+          "origin_calls": 2,
+          "replica1": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 43.2,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          },
+          "replica2": {
+            "cache": "MISS",
+            "done_frame": true,
+            "elapsed_ms": 2.02,
+            "layer": null,
+            "status": 200,
+            "text_matches": true
+          }
+        }
+      }
+    },
+    "binaries": {
+      "base_git": "c4858c06f9aac3a03acd4326d6a4a4798a96408f",
+      "candidate_sha256": "06f4530db5999a50cf8eda232388e03c6a131ddca3e8d2b06215c74896158b7a",
+      "cgo": false,
+      "control_sha256": "763c0e6ed7a25d9a09438582c2a819fc7eec1e5b7269d69ca4fc7dca1622bac8",
+      "go_version": "go1.27.4",
+      "source_patch_sha256": "0da968806b0f6b9c6e212dbc47100b7440a371f4e112acb5a74f5ebe59a9efa9",
+      "target": "linux/amd64"
+    },
+    "fixture": {
+      "member": "D/aiperf/profile_export_raw.jsonl",
+      "packet_sha256": "d4e9cb0048a4f900931199de0ad22eaefa97079f454e580982b7725eb295052e",
+      "session": "NEW-00000"
+    },
+    "optional_first_visible_budget": {
+      "configured_ms": 110,
+      "disabled": {
+        "cache": "MISS",
+        "done_frame": true,
+        "elapsed_ms": 353.85,
+        "layer": null,
+        "status": 200,
+        "text_matches": true
+      },
+      "enabled": {
+        "cache": "MISS",
+        "done_frame": true,
+        "elapsed_ms": 118.01,
+        "layer": null,
+        "status": 200,
+        "text_matches": false
+      },
+      "simulated_first_visible_delay_ms": 350
+    },
+    "owned_ports_released": true,
+    "scope": "isolated Linux binaries, real Redis 7.4.12, replayed native SSE; transport and cache regression"
+  },
+  "schema": "routecache.audit-fixes-evidence.v1"
+}

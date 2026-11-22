@@ -1,0 +1,145 @@
+{
+  "status": "FAIL_METADATA",
+  "actor": {
+    "pid": 38260,
+    "create_time": 1794586885.111519,
+    "exe": "local-input/python.exe"
+  },
+  "identity": {
+    "simulation_only": true
+  },
+  "ticket_sha256": "c1dc0f9307a8114734925bd7f476def235c086662d5d8bd85c5b3a45362701bc",
+  "commands": [
+    [
+      "local-input/go.exe",
+      "test",
+      "-race",
+      "-json",
+      "-count=1",
+      "-p=1",
+      "-parallel=1",
+      "-vet=off",
+      "-timeout=180s",
+      "./internal/cache",
+      "-run",
+      "^(TestCompleteReplay.*|TestSemanticAnswerGuardExactReadAndVersionFence|TestVersionFence.*|TestRetiredModelRejectsLookupAndStore|TestJoinHandleCompleteFailAreMutuallyExclusive|TestJoinWaiter.*|TestJoinLiveUsesOneGenerationAndCommitRecheck|TestConcurrentJoinDuringCommitNeverCreatesSecondLeader|TestLiveSubscriberLimitFallsBackToCompleteReplayAndIsObservable|TestCompleteUncacheableFinishesLiveSubscribersWithoutStoring|TestLeaderDisconnectDoesNotCancelWaiterGeneration|TestSemanticProfileIdentityResetAndCancellation)$",
+      "-ldflags=-extldflags=-Wl,--disable-dynamicbase,--disable-high-entropy-va,--image-base,0x140000000"
+    ],
+    [
+      "local-input/go.exe",
+      "test",
+      "-race",
+      "-json",
+      "-count=1",
+      "-p=1",
+      "-parallel=1",
+      "-vet=off",
+      "-timeout=180s",
+      "./internal/api",
+      "-run",
+      "^(TestCompleteReplay.*|TestAnswerClosure.*)$",
+      "-ldflags=-extldflags=-Wl,--disable-dynamicbase,--disable-high-entropy-va,--image-base,0x140000000"
+    ]
+  ],
+  "environment": {
+    "CC": "local-input/gcc.exe -BE:/routecache-audit-gcc16-20261111/lib/gcc/x86_64-w64-mingw32/16.2.0/ -BE:/routecache-audit-gcc16-20261111/x86_64-w64-mingw32/lib/",
+    "CGO_ENABLED": "1",
+    "GOCACHE": "workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\race600\\audits\\json-chain-02\\SYNTHETIC-RACE-UNKNOWN-TYPE\\race\\runtime\\gocache",
+    "GOENV": "off",
+    "GOFLAGS": "-mod=readonly",
+    "GOMAXPROCS": "2",
+    "GOMODCACHE": "workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\race600\\audits\\json-chain-02\\SYNTHETIC-RACE-UNKNOWN-TYPE\\race\\runtime\\modcache",
+    "GOPATH": "workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\race600\\audits\\json-chain-02\\SYNTHETIC-RACE-UNKNOWN-TYPE\\race\\runtime\\gopath",
+    "GOPROXY": "off",
+    "GOROOT": "local-input/contact@example.invalid-amd64",
+    "GOSUMDB": "off",
+    "GOTELEMETRY": "off",
+    "GOTMPDIR": "workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\race600\\audits\\json-chain-02\\SYNTHETIC-RACE-UNKNOWN-TYPE\\race\\runtime\\gotmp",
+    "GOTOOLCHAIN": "local",
+    "GOWORK": "off",
+    "TEMP": "workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\race600\\audits\\json-chain-02\\SYNTHETIC-RACE-UNKNOWN-TYPE\\race\\runtime\\temp",
+    "TMP": "workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\race600\\audits\\json-chain-02\\SYNTHETIC-RACE-UNKNOWN-TYPE\\race\\runtime\\temp"
+  },
+  "summaries": [],
+  "first_error": "Traceback (most recent call last):\n  File \"workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\race600\\race_controller.py\", line 70, in run\n    engine.run('module-discovery',[str(go),*DISCOVERY_ARGS],BASE/'source')\n    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\race600\\test_race_json_persistence.py\", line 38, in run\n    self.steps.append(row);self.progress()\n                           ~~~~~~~~~~~~~^^\n  File \"workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\race600\\test_race_json_persistence.py\", line 33, in progress\n    def progress(self):ENGINE.progress(self)\n                       ~~~~~~~~~~~~~~~^^^^^^\n  File \"workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\owned_job.py\", line 176, in progress\n    def progress(self):save(self.out/'COMMAND-PROGRESS.json',{'steps':self.steps,'first_failure':self.failure})\n                       ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\json_persistence.py\", line 24, in save\n    raw=json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False,default=encode_datetime)+'\\n'\n        ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"local-input/__init__.py\", line 242, in dumps\n    **kw).encode(obj)\n          ~~~~~~^^^^^\n  File \"local-input/encoder.py\", line 202, in encode\n    chunks = self.iterencode(o, _one_shot=True)\n  File \"local-input/encoder.py\", line 263, in iterencode\n    return _iterencode(o, 0)\n  File \"workspace/routecache-parallel-20261113\\e2e\\versions\\final-replay-guard-v12-891-04\\json_persistence.py\", line 14, in encode_datetime\n    raise TypeError('unsupported JSON value type: '+type_name(value))\nTypeError: unsupported JSON value type: builtins.object\nwhen serializing dict item 'unsupported'\nwhen serializing list item 0\nwhen serializing dict item 'steps'\n",
+  "actual_race_test_binaries": [],
+  "binary_watch_errors": [],
+  "runtime": {
+    "simulation_only": true,
+    "steps": [
+      {
+        "simulation_only": true,
+        "argv": [
+          "local-input/go.exe",
+          "list",
+          "-deps",
+          "-test",
+          "-json",
+          "-race",
+          "./internal/cache",
+          "./internal/api"
+        ],
+        "kernel_times_before_resume": {
+          "CreationTime": {
+            "$type": "datetime",
+            "utc_iso": "2026-11-13T16:21:25.111000Z",
+            "source_iso": "2026-11-13T16:21:25.111000+00:00",
+            "python_type": "pywintypes.datetime"
+          },
+          "ExitTime": {
+            "$type": "datetime",
+            "utc_iso": "1601-01-01T00:00:00.000000Z",
+            "source_iso": "1601-01-01T00:00:00.000000+00:00",
+            "python_type": "pywintypes.datetime"
+          },
+          "KernelTime": 6718750,
+          "UserTime": 1093750
+        },
+        "kernel_times_after_exit": {
+          "CreationTime": {
+            "$type": "datetime",
+            "utc_iso": "2026-11-13T16:21:25.111000Z",
+            "source_iso": "2026-11-13T16:21:25.111000+00:00",
+            "python_type": "pywintypes.datetime"
+          },
+          "ExitTime": {
+            "$type": "datetime",
+            "utc_iso": "1601-01-01T00:00:00.000000Z",
+            "source_iso": "1601-01-01T00:00:00.000000+00:00",
+            "python_type": "pywintypes.datetime"
+          },
+          "KernelTime": 6718750,
+          "UserTime": 1093750
+        },
+        "unsupported": {
+          "$type": "unsupported",
+          "python_type": "builtins.object",
+          "path": "$.runtime.steps[0].unsupported",
+          "value": "UNKNOWN_UNENCODABLE"
+        }
+      }
+    ],
+    "all_job_processes_terminal": true,
+    "job_forced_at_any_time": false
+  },
+  "source_unchanged": true,
+  "qualified": false,
+  "Redis": "NOT_VALIDATED; historical localhost6379 skip retained; no native Redis scope",
+  "historical_race": {
+    "original_exit_code": 1,
+    "original_receipt_sha256": "4ab3b9581510403174b7fe826fcd92614f4219bf048bae8930c41645d2a9025d",
+    "only_failed_test": "TestSemanticProfileIdentityResetAndCancellation",
+    "fixture_only_fix_receipt_sha256": "521f352232ea10cee17d13e6fe9e334d677acd3ce17ed9565e5e2b1d5d6fabe9",
+    "fixture_only_fix_exit_code": 0,
+    "redis": "SKIP:127.0.0.1:6379 unavailable; optional Redis not validated",
+    "production_identical_between_runs": true
+  },
+  "full_program_race": "NOT_CLAIMED",
+  "finished_unix": 1794586886.2071173,
+  "functional_gate_passed": false,
+  "metadata_encoding": "FAILED_DIAGNOSTIC_ONLY",
+  "metadata_persistence_error": {
+    "exception_type": "builtins.TypeError",
+    "message": "unsupported JSON value type: builtins.object"
+  }
+}

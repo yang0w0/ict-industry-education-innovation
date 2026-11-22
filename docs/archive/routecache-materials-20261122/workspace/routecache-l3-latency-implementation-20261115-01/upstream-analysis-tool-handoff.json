@@ -1,0 +1,33 @@
+{
+  "status": "READY_NOT_RUN_ON_BENCHMARKS",
+  "script": "workspace/routecache-l3-latency-implementation-20261115-01\\analyze_upstream_samples.py",
+  "public_contract": "docs/interfaces/api.md lines 40-42",
+  "fields": [
+    "upstream_attempt_dispatch_elapsed_ns",
+    "upstream_first_visible_ttft_ns",
+    "upstream_first_visible_ttft_ms",
+    "upstream_ttft_unobserved_reason",
+    "first_visible_ttft_ns",
+    "first_visible_ttft_ms"
+  ],
+  "validation": [
+    "AST parse PASS",
+    "--self-test PASS missing/invalid/unknown/cache/cancel/clock identity"
+  ],
+  "execution": "after bench/analyze.py: python analyze_upstream_samples.py",
+  "output": [
+    "upstream-feedback-analysis.json",
+    "upstream-feedback-analysis.html"
+  ],
+  "limits": [
+    "access sample eligibility is contract-based, not independent count of internal M4/M7 updates",
+    "logging-disabled isolated groups and legacy binaries may have no upstream feedback fields",
+    "no native AIPerf metric recomputation; no absent measurement becomes zero",
+    "adapter anchor counts requests with callback evidence, not total retries",
+    "remote release remains UNKNOWN"
+  ],
+  "frozen_bench_modified": false,
+  "services_started": false,
+  "http_used": false,
+  "benchmark_started": false
+}

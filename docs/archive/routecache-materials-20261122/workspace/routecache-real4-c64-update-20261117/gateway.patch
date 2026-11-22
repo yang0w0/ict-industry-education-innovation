@@ -1,0 +1,61 @@
+diff --git a/cmd/gateway/main.go b/cmd/gateway/main.go
+index 139d11e..4d69ea2 100644
+--- a/cmd/gateway/main.go
++++ b/cmd/gateway/main.go
+@@ -916,6 +916,11 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
+ 		adm.Fallback = cfg.Routing.Admission.Fallback
+ 	}
+ 	sc.Admission = adm
++	// Complete node budgets are authoritative when no shared cap is requested.
++	// Otherwise retain the legacy default for endpoints without a known limit.
++	if cfg.Routing.MaxConcurrencyPerInstance == 0 && allEndpointsHaveRequestBudgets(cfg.Models, adm) {
++		sc.MaxConcurrencyPerInstance = 0
++	}
+ 	sc.InputIsolation = routing.InputIsolationConfig{
+ 		Enabled:             cfg.Routing.InputIsolation.Enabled,
+ 		InputTokenThreshold: cfg.Routing.InputIsolation.InputTokenThreshold,
+@@ -1246,6 +1251,22 @@ func l3AdmissionDescription(s1 cache.Stage1Options, t cache.SemanticTuningOption
+ 		t.Breaker.FailureThreshold, t.Breaker.Open)
+ }
+
++func allEndpointsHaveRequestBudgets(models []config.ModelConfig, adm routing.AdmissionConfig) bool {
++	if !adm.Enabled {
++		return false
++	}
++	count := 0
++	for _, model := range models {
++		for _, endpoint := range model.Endpoints {
++			if adm.BudgetFor(endpoint.ID).MaxInflightRequests <= 0 {
++				return false
++			}
++			count++
++		}
++	}
++	return count > 0
++}
++
+ // gatewayQueueConfig maps queue options through the M0 effective-value contract.
+ func gatewayQueueConfig(cfg *config.Config) routing.QueueConfig {
+ 	qc := routing.DefaultQueueConfig()
+diff --git a/docs/interfaces/gateway.md b/docs/interfaces/gateway.md
+index 27e9a7d..9f347ce 100644
+--- a/docs/interfaces/gateway.md
++++ b/docs/interfaces/gateway.md
+@@ -165,6 +165,8 @@ CPU profile 可在受控采样期间从管理密钥保护的 `/debug/pprof/profi
+
+ ### 关键装配细节
+
++节点并发上限：当 `routing.max_concurrency_per_instance=0`、`routing.admission.enabled=true`，且每个已登记 endpoint 的有效 `max_inflight_requests` 都为正数时，M12 将 M7 的共享并发上限设为 0，仅由逐节点预算限制请求数，避免默认 64 再次截断较大节点。有效预算通过 M7 `AdmissionConfig.BudgetFor` 读取，包含 default 与 overrides 的合并。节点预算应来自对应节点的部署并发上限；当前采集器不会自动发现或刷新此上限。显式正数共享上限仍生效；未启用准入、预算覆盖不完整或无 endpoint 时保留原有默认行为。队列、原子租约和错误码保持不变。
++
+ | 位置 | 细节 |
+ | --- | --- |
+ | 上游超时 | `cfg.Upstream.ResponseHeaderTimeoutMS > 0` 时用配置值，否则用 `config.DefaultUpstreamResponseHeaderTimeout`（60s） |
+@@ -273,6 +275,8 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
+
+ ## 变更记录
+
++2026-11-17：完整逐节点请求预算接管零值共享上限，修复已声明 96 并发的节点仍被默认 64 截断的问题。装配行为测试覆盖 16/96 异构节点、显式共享上限、缺失节点预算及旧准入关闭配置。
++
+ 2026-11-16 v2：装配独立完整workflow容量，默认64，仅在完整模式生效。
+
+ 2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。

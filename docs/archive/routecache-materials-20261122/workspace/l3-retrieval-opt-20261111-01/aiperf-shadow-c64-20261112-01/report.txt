@@ -1,0 +1,97 @@
+RouteCache 4 Mock / C64 三臂影子接入压测（2026-11-12）
+baseline：同一当前二进制、缓存关闭、round_robin；gateway_off/on：相同路由与只读L3，仅影子enabled不同。
+三臂均固定legacy、各发压60秒、grace120秒；4 Mock两快两慢，回源每请求128个Mock输出工作单位。
+判定模型为本机脚本Mock：按实际POST序号循环 Equivalent/Different/Unknown，并分别模拟20/35/50ms。
+Mock判定与题意、题号、GT无关；意见数不能当作缓存HIT或真实语义准确率。
+
+指标 | baseline | gateway_off | gateway_on
+--- | --- | --- | ---
+请求总数 | 1210 | 1512 | 1506
+REPEAT | 605 | 756 | 753
+NEW | 605 | 756 | 753
+请求错误 | 0 | 0 | 0
+误复用 | 0 | 0 | 0
+实际应用请求/输出区间峰值 | 64 | 64 | 64
+真实正确L3命中/REPEAT | 0/605 (0.000%) | 0/756 (0.000%) | 0/753 (0.000%)
+整体正确L3命中率 | 0.000% | 0.000% | 0.000%
+AIPerf吞吐 请求/秒 | 19.098 | 24.350 | 24.192
+AIPerf TTFT avg ms | 573.984 | 342.857 | 359.040
+AIPerf TTFT p50 ms | 252.422 | 264.346 | 310.945
+AIPerf TTFT p95 ms | 1034.319 | 485.745 | 545.059
+AIPerf TTFT p99 ms | 1063.706 | 602.228 | 630.989
+首正文TTFT avg ms | 573.984 | 342.857 | 359.040
+首正文TTFT p50 ms | 252.422 | 264.346 | 310.945
+首正文TTFT p95 ms | 1034.319 | 485.745 | 545.059
+首正文TTFT p99 ms | 1063.706 | 602.228 | 630.989
+E2E avg ms | 3264.345 | 2572.058 | 2584.601
+E2E p50 ms | 2025.212 | 2085.269 | 2100.830
+E2E p95 ms | 5499.925 | 3581.378 | 3596.851
+E2E p99 ms | 5541.761 | 3690.553 | 3703.910
+ALL L3查询头 avg ms | UNKNOWN（无样本） | 8.764 | 26.522
+ALL L3查询头 p50 ms | UNKNOWN（无样本） | 10.000 | 11.000
+ALL L3查询头 p95 ms | UNKNOWN（无样本） | 12.000 | 90.000
+ALL L3查询头 p99 ms | UNKNOWN（无样本） | 13.000 | 180.000
+REPEAT L3查询头样本数 | 0 | 756 | 753
+REPEAT L3查询头 avg ms | UNKNOWN（无样本） | 7.311 | 42.582
+REPEAT L3查询头 p50 ms | UNKNOWN（无样本） | 4.000 | 24.000
+REPEAT L3查询头 p95 ms | UNKNOWN（无样本） | 12.000 | 135.000
+REPEAT L3查询头 p99 ms | UNKNOWN（无样本） | 27.000 | 197.000
+成功L3 HIT查询头样本数 | 0 | 0 | 0
+成功L3 HIT查询头 avg ms | UNKNOWN（无样本） | UNKNOWN（无样本） | UNKNOWN（无样本）
+成功L3 HIT查询头 p50 ms | UNKNOWN（无样本） | UNKNOWN（无样本） | UNKNOWN（无样本）
+成功L3 HIT查询头 p95 ms | UNKNOWN（无样本） | UNKNOWN（无样本） | UNKNOWN（无样本）
+成功L3 HIT查询头 p99 ms | UNKNOWN（无样本） | UNKNOWN（无样本） | UNKNOWN（无样本）
+
+对照变化（正吞吐变化表示提升；正延时变化表示退化，负数原样保留）：
+on_vs_off：吞吐变化 -0.652%。
+  AIPerf TTFT avg/P50/P95/P99差值(ms)：16.183 / 46.599 / 59.314 / 28.762
+  AIPerf TTFT avg/P50/P95/P99变化(%)：4.720 / 17.628 / 12.211 / 4.776
+  首正文TTFT avg/P50/P95/P99差值(ms)：16.183 / 46.599 / 59.314 / 28.762
+  首正文TTFT avg/P50/P95/P99变化(%)：4.720 / 17.628 / 12.211 / 4.776
+  E2E avg/P50/P95/P99差值(ms)：12.543 / 15.561 / 15.473 / 13.357
+  E2E avg/P50/P95/P99变化(%)：0.488 / 0.746 / 0.432 / 0.362
+off_vs_baseline：吞吐变化 27.505%。
+  AIPerf TTFT avg/P50/P95/P99差值(ms)：-231.127 / 11.924 / -548.574 / -461.478
+  AIPerf TTFT avg/P50/P95/P99变化(%)：-40.267 / 4.724 / -53.037 / -43.384
+  首正文TTFT avg/P50/P95/P99差值(ms)：-231.127 / 11.924 / -548.574 / -461.478
+  首正文TTFT avg/P50/P95/P99变化(%)：-40.267 / 4.724 / -53.037 / -43.384
+  E2E avg/P50/P95/P99差值(ms)：-692.287 / 60.057 / -1918.547 / -1851.207
+  E2E avg/P50/P95/P99变化(%)：-21.208 / 2.965 / -34.883 / -33.405
+on_vs_baseline：吞吐变化 26.673%。
+  AIPerf TTFT avg/P50/P95/P99差值(ms)：-214.944 / 58.523 / -489.260 / -432.717
+  AIPerf TTFT avg/P50/P95/P99变化(%)：-37.448 / 23.185 / -47.303 / -40.680
+  首正文TTFT avg/P50/P95/P99差值(ms)：-214.944 / 58.523 / -489.260 / -432.717
+  首正文TTFT avg/P50/P95/P99变化(%)：-37.448 / 23.185 / -47.303 / -40.680
+  E2E avg/P50/P95/P99差值(ms)：-679.744 / 75.618 / -1903.074 / -1837.851
+  E2E avg/P50/P95/P99变化(%)：-20.823 / 3.734 / -34.602 / -33.164
+
+影子计数与Mock实际收件对账：
+baseline：{"actual_mock_requests": 0, "calls_reserved": 0, "reserved_without_observed_request": 0, "mock_decisions": {"equivalent": 0, "different": 0, "unknown": 0}, "mock_sent_decisions": {"equivalent": 0, "different": 0, "unknown": 0}, "mock_write_errors": 0}
+  完整reuse_shadow结束快照：null
+  原L3拒绝计数增量：{}
+gateway_off：{"actual_mock_requests": 0, "calls_reserved": 0, "reserved_without_observed_request": 0, "mock_decisions": {"equivalent": 0, "different": 0, "unknown": 0}, "mock_sent_decisions": {"equivalent": 0, "different": 0, "unknown": 0}, "mock_write_errors": 0}
+  完整reuse_shadow结束快照：null
+  原L3拒绝计数增量：{"dependency_error": 0, "fence_conflict": 0, "low_margin": 0, "low_score": 0, "missing_slot": 756, "negation_conflict": 0, "no_candidates": 0, "slot_conflict": 756, "stage1_no_fence_entries": 0, "stage1_no_key_overlap": 0, "target_mismatch": 0, "timeout": 0}
+gateway_on：{"actual_mock_requests": 99, "calls_reserved": 99, "reserved_without_observed_request": 0, "mock_decisions": {"equivalent": 33, "different": 33, "unknown": 33}, "mock_sent_decisions": {"equivalent": 33, "different": 33, "unknown": 33}, "mock_write_errors": 0}
+  完整reuse_shadow结束快照：{"enabled": true, "closed": false, "active": 0, "evaluated": 512, "compatible": 0, "incompatible": 9873, "unproved": 367, "candidates": 99, "calls_reserved": 99, "equivalent": 33, "different": 33, "unknown": 33, "busy_skipped": 241, "budget_skipped": 0, "canceled": 0, "context_rejected": 0, "no_candidates": 442, "unsupported_answer": 0, "errors": 0, "latency_samples": 64, "latency_p95_ms": 126}
+  原L3拒绝计数增量：{"dependency_error": 0, "fence_conflict": 0, "low_margin": 0, "low_score": 0, "missing_slot": 753, "negation_conflict": 0, "no_candidates": 0, "slot_conflict": 753, "stage1_no_fence_entries": 0, "stage1_no_key_overlap": 0, "target_mismatch": 0, "timeout": 0}
+Judge最终账本：{"received": 99, "completed": 99, "inflight": 0, "invalid": 0, "audit_errors": 0, "write_errors": 0, "decision_counts": {"equivalent": 33, "different": 33, "unknown": 33}, "sent_decision_counts": {"equivalent": 33, "different": 33, "unknown": 33}, "handler_elapsed_ms": {"n": 99, "avg": 35.585838383838386, "max": 50.887, "p50": 35.6179, "p95": 50.7295, "p99": 50.887}, "no_plaintext_audit_fields": true}
+保留名额可能在取消前消耗而未实际出站；server发送成功不证明客户端完成读取、采纳意见或复用缓存。
+Judge write_errors=0。非零时可涉及客户端取消或传输失败；未逐条证实，不强归因，也不将其隐藏或改写为主请求错误。
+
+核验：18份客户端/网关/4Mock臂进程关闭收据均退出0、无强杀；4个依赖均已回收、无强杀。
+依赖退出码保留原值：{"judge": 0, "reranker": 3221225786, "embedding": 3221225786, "qdrant": 3221225786}
+Judge invalid/audit_errors=0，received=completed、inflight=0，序号/固定循环/审计SHA均对账。
+源码所列796文件、旧输入所列10文件前后SHA快照一致；二进制与33,000向量ID/载荷/float32指纹未变。
+
+解释边界：
+1. 这是单轮顺序运行，依赖共享暖态；on/off差值是本轮观测，不构成稳定额外开销或严格因果分解。
+2. 各臂因闭环吞吐而消费不同长度的同一冻结输入前缀；分别保持50/50（奇数尾差至多1）和族别轮转，不能称相同已发请求全集。
+3. 本轮固定legacy；不能与此前staged结果直接拼接为同版本重复实验。V7已暴露正例只作回归，不是新独立留出。
+4. GT仅检查缓存HIT答案。原生Mock回源内容不是LLM数学正确性样本；主请求零错误/误复用不证明语义模型零错误。
+5. L3查询头是响应头x-semantic-query-ms口径；影子任务计时另见reuse_shadow快照，不把两者直接等同或相加。
+6. Equivalent/Different/Unknown均是受控脚本意见，不允许实际缓存放行；真实正确L3命中率仍以HIT/L3、成功完整响应及GT精确匹配为准。
+7. 成功HIT无样本时延时为UNKNOWN；没有把MISS查询耗时当成功HIT延时。Mock工作单位、缓存回放和真实模型token吞吐不可混同。
+8. 聚合拒绝与shadow计数无法逐请求归因；实际收件、发送、客户端意见与最终主请求必须区分。
+9. 本轮不证明真实LLM/PPU性能、任意问法泛化、正式B24验收或真实模型准确率。
+详细数值与检查见focus.json、summary.json、execution.json；原始AIPerf导出、Mock日志、Judge审计与关闭收据全部保留。

@@ -1,0 +1,39 @@
+{
+  "schema": "pd31_C_v4_O1_source_failure_contract_review_v1",
+  "created_unix_ns": 1793456867909000000,
+  "summary": {
+    "path": "workspace/pd31/c/v4-O1-independent-v1-summary.json",
+    "bytes": 7164,
+    "sha256": "59f68b6e77068360edf7d35863ea4a95ede32fc478a738a6d9bb6b0a3e15a86c"
+  },
+  "run_id": "pdw1",
+  "raw_passed": true,
+  "actual_raw": 14468,
+  "physical_completed": 10016,
+  "physical_actual_ID_units_passed": true,
+  "source_unchanged": true,
+  "native_passed": false,
+  "exception": "selected source intent/current response invalid",
+  "frozen_predicate": "origin.intent_id == client.intent_id AND origin.global_i != client.global_i",
+  "static_implication": {
+    "raw_global_i_unique": "Successful unchanged audit_formal_raw enforces global_i disjoint across all phases and no duplicate actual request",
+    "origin_MISS_only": "audit_native_sources.py249 requires unique real enqueue and origin.status==MISS",
+    "checked_client_HIT_only": "audit_native_sources.py325 checks source predicate only for client.status==HIT",
+    "self_origin_branch_excluded": "Distinct unique global_i cannot describe both original MISS and current HIT",
+    "supported_conclusion": "Under these already-passed invariants, failed line338 implies origin.intent_id != client.intent_id; concrete source/client IDs still require primary failure-row extraction"
+  },
+  "before_failure_checks_already_passed": [
+    "unique actual selected native version/read before snapshot",
+    "actual original enqueue/full value and seven scopes",
+    "submitted512-dimensional native vector",
+    "selected stored/expiry and actual snapshot TTL"
+  ],
+  "no_raw_reparse_or_native_audit_rerun": true,
+  "unique_failed_request_identity_pending_B_window68": true,
+  "independent_native_total_hits_after_first_exception": null,
+  "primary_one_failure_not_reinterpreted_as_full_C_native_completion": true,
+  "formal_O1_status": "failed_entire_face_source_invalid",
+  "formal_valid_rounds": 0,
+  "performance_improvement_computed": false,
+  "no_later_new_result_can_reclassify_this_face": true
+}

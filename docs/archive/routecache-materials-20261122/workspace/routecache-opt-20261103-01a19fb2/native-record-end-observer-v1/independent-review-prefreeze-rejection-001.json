@@ -1,0 +1,45 @@
+{
+  "schema": "native_end_observer_prefreeze_rejection_v1",
+  "at_utc": "2026-11-03T13:49:08.670689+00:00",
+  "accepted": false,
+  "reviewer": "local-input/inventory_fix",
+  "scope": "Pre-freeze actual official registry loading; no native profile/services",
+  "observed_before_sha256": {
+    "rc_native_end_observer/observer.py": "05692a8e648ba5901c67256be33346cf3a80f75418769fc9b933a81d97d4ec28",
+    "rc_native_end_observer/plugins.yaml": "5201dd88f5cf4d35376e5d33c8d9cdb8d9a4bbc90b55041d7185a12c207f0e82",
+    "rc_native_end_observer-0.1.dist-info/entry_points.txt": "24a8b500bb9fe8b9331b2f4953d7dd444fa7eb78e4e0a12eace76347d817b29c"
+  },
+  "observed_after_sha256": {
+    "rc_native_end_observer/observer.py": "05692a8e648ba5901c67256be33346cf3a80f75418769fc9b933a81d97d4ec28",
+    "rc_native_end_observer/plugins.yaml": "5201dd88f5cf4d35376e5d33c8d9cdb8d9a4bbc90b55041d7185a12c207f0e82",
+    "rc_native_end_observer-0.1.dist-info/entry_points.txt": "24a8b500bb9fe8b9331b2f4953d7dd444fa7eb78e4e0a12eace76347d817b29c"
+  },
+  "finding": "@provides_hooks without parentheses replaces the declared class with decorator function; actual official registry construction raises TypeError unexpected keyword service_id",
+  "initial_full_suite_summary": {
+    "tests": 13,
+    "failures": 2,
+    "errors_including_subtests": 14,
+    "root_cause": "same decorator construction error; no source/library edits or profile activation"
+  },
+  "isolated_command": [
+    "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\python.exe",
+    "-B",
+    "test_native_record_end_observer_independent_v1.py",
+    "IndependentObserverChecks.test_real_official_entrypoint_discovery_without_installing_or_patching_registry",
+    "-v"
+  ],
+  "exit_code": 0,
+  "stdout": "",
+  "stderr": "test_real_official_entrypoint_discovery_without_installing_or_patching_registry (__main__.IndependentObserverChecks.test_real_official_entrypoint_discovery_without_installing_or_patching_registry) ... Executing <Task finished name='Task-2' coro=<IndependentObserverChecks.test_real_official_entrypoint_discovery_without_installing_or_patching_registry() done, defined at workspace/routecache-opt-20261103-01a19fb2\\test_native_record_end_observer_independent_v1.py:203> result=None created at local-input/runners.py:100> took 1.984 seconds\nok\n\n----------------------------------------------------------------------\nRan 1 test in 2.069s\n\nOK\n",
+  "owner_notified": true,
+  "script_review_only": true,
+  "historical_finding_scope": {
+    "snapshot": "workspace/routecache-opt-20261103-01a19fb2\\native-record-end-observer-v1\\pre-freeze-failure-001-observer.py",
+    "sha256": "b3a5cb2a503fe03762d5c0d96df3a1f7d05c04736a65a73c500e4290f58f8834",
+    "reproduced_error": "TypeError(\"provides_hooks.<locals>.decorator() got an unexpected keyword argument 'service_id'\")",
+    "original_source_not_modified": true
+  },
+  "isolated_retest_interpretation": "Owner corrected package concurrently before isolated retest. exit0/log/new observer05692 hash apply to corrected package, not historical rejected snapshot. No claim current05692 is rejected for decorator issue.",
+  "historical_accepted": false,
+  "current_final_acceptance": "pending fresh frozen complete independent suite"
+}

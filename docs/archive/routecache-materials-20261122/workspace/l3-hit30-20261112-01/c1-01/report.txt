@@ -1,0 +1,11 @@
+C1固定前40输入诊断（旧已验收二进制d2b3...，不是当前工作区新parser）
+请求40，REPEAT20（10族各2），NEW20；原顺序、原GT、原阈值、EDU、4Mock参数、只读33k库均保留。
+正确L3 HIT 1/20=5%；主请求错误0、误复用0，busy_skipped0。
+20个正例均得到20个原生Qdrant候选，共400；19条no_candidates都没有后续rerank，每条incompatible增20。
+唯一库存例有1个unproved候选进入rerank/EDU E并正确HIT；合计399 incompatible、1 rerank、1 judge。
+这排除了本小前缀中ANN空返回与并发busy作为主要直接原因；具体硬槽、角色误提、输出binder、打分或margin尚需匹配旧版本M8 overlay，不靠聚合值猜测。
+不能把这20条的分解外推为历史全部513 no_candidates；也不能把C1观测当30%目标已达成。
+透明HTTP tap带观测开销；本轮不是性能成绩。完整向量仅记维度与SHA，候选Question/ID/payload为已授权合成池诊断数据。
+数据：candidate-inputs.jsonl、diagnostic-summary.json、traces.json、逐请求文件和三类tap原始审计。
+9个自有子进程无强杀（gateway、4Mock、judge退出0；Qdrant/BGE正常控制台中断）；13个端口与全部PID均已回收。
+33k库前后ID/payload/FP32指纹一致；旧依赖收据和封存数据未覆盖。所有实际已发REPEAT仍在分母。

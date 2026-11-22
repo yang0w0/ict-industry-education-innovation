@@ -1,0 +1,596 @@
+{
+  "schema": "li31_failed8192_static_diagnosis_v1",
+  "outcome": "failed permanently; recovery/delete/recreate not run",
+  "first_failure": {
+    "reason": "monitor_exception",
+    "detail": "RuntimeError('incomplete whole-root logical scan: [\"[WinError 3] 系统找不到指定的路径。: \\'workspace/li31\\\\\\\\\\\\\\\\runs\\\\\\\\\\\\\\\\native8192\\\\\\\\\\\\\\\\runtime\\\\\\\\\\\\\\\\qdrant-storage\\\\\\\\\\\\\\\\collections\\\\\\\\\\\\\\\\lin8k\\\\\\\\\\\\\\\\0\\\\\\\\\\\\\\\\temp_segments\\'\"]')",
+    "unix_ns": 1793420786872502800
+  },
+  "verified_before_failure": {
+    "actual_count": 8192,
+    "unique_id_count": 8192,
+    "payloads_equal": true,
+    "max_vector_absolute_error": 0.0,
+    "tolerance": 2e-06,
+    "scroll_pages": 32,
+    "index_state": {
+      "segments_count": 2,
+      "indexed_vectors_count": 5120,
+      "payload_schema": {
+        "tenant_scope": {
+          "data_type": "keyword",
+          "points": 8192
+        },
+        "extra_scope": {
+          "data_type": "keyword",
+          "points": 8192
+        },
+        "prompt_scope": {
+          "data_type": "keyword",
+          "points": 8192
+        },
+        "constraint_scope": {
+          "data_type": "keyword",
+          "points": 8192
+        },
+        "entry_kind": {
+          "data_type": "keyword",
+          "points": 8192
+        },
+        "knowledge_scope": {
+          "data_type": "keyword",
+          "points": 8192
+        },
+        "revision_scope": {
+          "data_type": "keyword",
+          "points": 8192
+        },
+        "model_scope": {
+          "data_type": "keyword",
+          "points": 8192
+        }
+      }
+    }
+  },
+  "native8_filter_count": 12,
+  "fatal_sample": {
+    "sequence_id": 431,
+    "scan_start_unix_ns": 1793420786511431400,
+    "scan_end_unix_ns": 1793420786868612800,
+    "scan_attempt": 1,
+    "transition_kind": null,
+    "logical_bytes": null,
+    "allocated_bytes": null,
+    "partial_logical_bytes": 230671318,
+    "scan_error_details": [
+      {
+        "path": "workspace/li31\\runs\\native8192\\runtime\\qdrant-storage\\collections\\lin8k\\0\\temp_segments",
+        "operation": "directory_walk",
+        "errno": 2,
+        "winerror": 3,
+        "kind": "disappeared",
+        "error": "[WinError 3] 系统找不到指定的路径。: 'workspace/li31\\\\runs\\\\native8192\\\\runtime\\\\qdrant-storage\\\\collections\\\\lin8k\\\\0\\\\temp_segments'",
+        "entry_classification": "walk_directory",
+        "observed_type": null,
+        "note": "Missing lstat cannot establish type; enumeration may race."
+      }
+    ]
+  },
+  "lifecycle_events": [
+    {
+      "sequence_id": 446,
+      "event": "STAGE_END",
+      "unix_ns": 1793420782989356200,
+      "monotonic_ns": 101927768490500,
+      "stage": "verified_8192",
+      "state": "complete"
+    },
+    {
+      "sequence_id": 487,
+      "event": "PROCESS_STOP_REQUESTED",
+      "unix_ns": 1793420784807078100,
+      "monotonic_ns": 101929586212400,
+      "pid": 75044,
+      "label": "qdrant-1"
+    },
+    {
+      "sequence_id": 488,
+      "event": "PROCESS_EXIT_OBSERVED",
+      "unix_ns": 1793420784827555000,
+      "monotonic_ns": 101929606689600,
+      "label": "qdrant-1",
+      "pid": 75044,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793420784827529700,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": false,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378942352358618
+    },
+    {
+      "sequence_id": 489,
+      "event": "INVENTORY",
+      "unix_ns": 1793420785172372800,
+      "monotonic_ns": 101929951507500,
+      "stage": "stopped",
+      "path": "inventory/15-stopped.json",
+      "sha256": "b71a47b4e70906712859e68d3d7b13713a2393667c368e61a3dc6e536c3d9098"
+    },
+    {
+      "sequence_id": 490,
+      "event": "BUDGET_ESTIMATE",
+      "unix_ns": 1793420786396958800,
+      "monotonic_ns": 101931176093400,
+      "stage": "restart_ready",
+      "observed_bytes": 230670515,
+      "needed_bytes": 268435456,
+      "reserve_bytes": 67108864,
+      "projected_with_reserve_bytes": 566214835,
+      "estimate_source": "Measured native4096 whole-root max142523222B/Allocation159223864B, one segment and HNSW0; full4096 recovery4096 IDs/payload/vector and8keyword counts passed. Target8192 adds4096*512*4=8388608 vector B and about6.4MB full payload (exact input distribution frozen). Possible32MiB page growth, HNSW first activation under unchanged10000KB threshold, payload/index pages and old/newsegment optimizer overlap. Keep256MiB write/settle/restart delta (about96MiB pages/segment copies+64MiB payload/index+64MiB HNSW/optimizer plus32MiB rounding), nativebootstrap160MiB/create96MiB, separate64MiB finish. Actual whole tree checked before each128 batch and action; early768MiB and hard1GiB immutable; not strict upper bound. No forced threshold change. New native8 group, not historical schema={}8192."
+    },
+    {
+      "sequence_id": 491,
+      "event": "STAGE_START",
+      "unix_ns": 1793420786397369100,
+      "monotonic_ns": 101931176503400,
+      "stage": "restart_ready"
+    },
+    {
+      "sequence_id": 492,
+      "event": "PROCESS_REGISTERED",
+      "unix_ns": 1793420786408836800,
+      "monotonic_ns": 101931187971200,
+      "label": "qdrant-2",
+      "pid": 40012,
+      "creation_filetime": 134378943863988055,
+      "identity_error": null,
+      "registered_unix_ns": 1793420786408832200
+    },
+    {
+      "sequence_id": 493,
+      "event": "PROCESS_STARTED",
+      "unix_ns": 1793420786474447500,
+      "monotonic_ns": 101931253582700,
+      "label": "qdrant-2",
+      "pid": 40012,
+      "binary_sha256": "2a19ab4fa3d127a320f5231e86228174c793d193e0d2ff1507079e3b50a65979"
+    },
+    {
+      "sequence_id": 494,
+      "event": "INVENTORY",
+      "unix_ns": 1793420786872080200,
+      "monotonic_ns": 101931651214600,
+      "stage": "monitor",
+      "path": "inventory/16-monitor.json",
+      "sha256": "f8cb845922a9a3fbd12f7057ba436d618f19866838135d7651b1335c66db7c7b"
+    },
+    {
+      "sequence_id": 495,
+      "event": "MONITOR_FAILED",
+      "unix_ns": 1793420786872516300,
+      "monotonic_ns": 101931651650500,
+      "error": "RuntimeError('incomplete whole-root logical scan: [\"[WinError 3] 系统找不到指定的路径。: \\'workspace/li31\\\\\\\\\\\\\\\\runs\\\\\\\\\\\\\\\\native8192\\\\\\\\\\\\\\\\runtime\\\\\\\\\\\\\\\\qdrant-storage\\\\\\\\\\\\\\\\collections\\\\\\\\\\\\\\\\lin8k\\\\\\\\\\\\\\\\0\\\\\\\\\\\\\\\\temp_segments\\'\"]')"
+    },
+    {
+      "sequence_id": 496,
+      "event": "PROCESS_READY",
+      "unix_ns": 1793420787508670200,
+      "monotonic_ns": 101932287804300,
+      "label": "qdrant-2",
+      "pid": 40012,
+      "elapsed_ms": 1110.9051
+    },
+    {
+      "sequence_id": 497,
+      "event": "INVENTORY",
+      "unix_ns": 1793420787897569500,
+      "monotonic_ns": 101932676703900,
+      "stage": "restart_ready",
+      "path": "inventory/17-restart_ready.json",
+      "sha256": "b9816c103c7b61fdabf1a53c8926091ac6c5bdbf132b10725946e9f2ed2fc18d"
+    },
+    {
+      "sequence_id": 498,
+      "event": "STAGE_FAILED",
+      "unix_ns": 1793420787897932600,
+      "monotonic_ns": 101932677066900,
+      "stage": "restart_ready",
+      "error": "RuntimeError('diagnostic stopped: monitor_exception')",
+      "first_failure": {
+        "reason": "monitor_exception",
+        "detail": "RuntimeError('incomplete whole-root logical scan: [\"[WinError 3] 系统找不到指定的路径。: \\'workspace/li31\\\\\\\\\\\\\\\\runs\\\\\\\\\\\\\\\\native8192\\\\\\\\\\\\\\\\runtime\\\\\\\\\\\\\\\\qdrant-storage\\\\\\\\\\\\\\\\collections\\\\\\\\\\\\\\\\lin8k\\\\\\\\\\\\\\\\0\\\\\\\\\\\\\\\\temp_segments\\'\"]')",
+        "unix_ns": 1793420786872502800
+      }
+    },
+    {
+      "sequence_id": 499,
+      "event": "PROCESS_STOP_REQUESTED",
+      "unix_ns": 1793420787898292800,
+      "monotonic_ns": 101932677427200,
+      "pid": 40012,
+      "label": "qdrant-2"
+    },
+    {
+      "sequence_id": 500,
+      "event": "PROCESS_EXIT_OBSERVED",
+      "unix_ns": 1793420787913603600,
+      "monotonic_ns": 101932692738400,
+      "label": "qdrant-2",
+      "pid": 40012,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793420787913586400,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": false,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378943863988055
+    },
+    {
+      "sequence_id": 501,
+      "event": "INVENTORY",
+      "unix_ns": 1793420788272246000,
+      "monotonic_ns": 101933051380400,
+      "stage": "final_stopped",
+      "path": "inventory/18-final_stopped.json",
+      "sha256": "5bb530f90e560b62c0d89b1957aed30a5530bc87adcf2c1ef35ec9df85a09dea"
+    },
+    {
+      "sequence_id": 502,
+      "event": "CLEANUP_REQUESTED",
+      "unix_ns": 1793420788272726600,
+      "monotonic_ns": 101933051861000
+    },
+    {
+      "sequence_id": 503,
+      "event": "CLEANUP_COMPLETED",
+      "unix_ns": 1793420788416792200,
+      "monotonic_ns": 101933195926900,
+      "removed": [
+        "qdrant-storage",
+        "qdrant-temp"
+      ],
+      "remaining": [
+        ".qdrant-initialized",
+        ".storage-diagnostic-owner.json",
+        "logs",
+        "qdrant.yaml"
+      ]
+    },
+    {
+      "sequence_id": 504,
+      "event": "INVENTORY",
+      "unix_ns": 1793420788661071900,
+      "monotonic_ns": 101933440206400,
+      "stage": "after_cleanup",
+      "path": "inventory/19-after_cleanup.json",
+      "sha256": "65433ea0e2239bcf52c268d5d7a139e7ad092dffca78af8ddba6e01541a6a487"
+    },
+    {
+      "sequence_id": 505,
+      "event": "DIAGNOSTIC_FINAL",
+      "unix_ns": 1793420788661554700,
+      "monotonic_ns": 101933440689000,
+      "admitted": false,
+      "first_failure": {
+        "reason": "monitor_exception",
+        "detail": "RuntimeError('incomplete whole-root logical scan: [\"[WinError 3] 系统找不到指定的路径。: \\'workspace/li31\\\\\\\\\\\\\\\\runs\\\\\\\\\\\\\\\\native8192\\\\\\\\\\\\\\\\runtime\\\\\\\\\\\\\\\\qdrant-storage\\\\\\\\\\\\\\\\collections\\\\\\\\\\\\\\\\lin8k\\\\\\\\\\\\\\\\0\\\\\\\\\\\\\\\\temp_segments\\'\"]')",
+        "unix_ns": 1793420786872502800
+      }
+    }
+  ],
+  "retry_events": [
+    {
+      "sequence_id": 111,
+      "event": "NONATOMIC_SCAN_RETRY",
+      "unix_ns": 1793420672474471900,
+      "monotonic_ns": 101817253606100,
+      "stage": "points_4096_batch_13",
+      "attempt": 1,
+      "scan_errors": [
+        {
+          "path": "workspace/li31\\runs\\native8192\\runtime\\qdrant-storage\\collections\\lin8k\\0\\segments\\fd8b3aa9-0a30-4708-b3fe-fa538520449e\\payload_index\\000030.sst",
+          "operation": "file_lstat",
+          "errno": 2,
+          "winerror": 2,
+          "kind": "disappeared",
+          "error": "[WinError 2] 系统找不到指定的文件。: 'workspace/li31\\\\runs\\\\native8192\\\\runtime\\\\qdrant-storage\\\\collections\\\\lin8k\\\\0\\\\segments\\\\fd8b3aa9-0a30-4708-b3fe-fa538520449e\\\\payload_index\\\\000030.sst'",
+          "entry_classification": "walk_file_or_disappeared",
+          "observed_type": null,
+          "note": "Missing lstat cannot establish type; enumeration may race."
+        },
+        {
+          "path": "workspace/li31\\runs\\native8192\\runtime\\qdrant-storage\\collections\\lin8k\\0\\segments\\fd8b3aa9-0a30-4708-b3fe-fa538520449e\\payload_index\\000039.sst",
+          "operation": "file_lstat",
+          "errno": 2,
+          "winerror": 2,
+          "kind": "disappeared",
+          "error": "[WinError 2] 系统找不到指定的文件。: 'workspace/li31\\\\runs\\\\native8192\\\\runtime\\\\qdrant-storage\\\\collections\\\\lin8k\\\\0\\\\segments\\\\fd8b3aa9-0a30-4708-b3fe-fa538520449e\\\\payload_index\\\\000039.sst'",
+          "entry_classification": "walk_file_or_disappeared",
+          "observed_type": null,
+          "note": "Missing lstat cannot establish type; enumeration may race."
+        },
+        {
+          "path": "workspace/li31\\runs\\native8192\\runtime\\qdrant-storage\\collections\\lin8k\\0\\segments\\fd8b3aa9-0a30-4708-b3fe-fa538520449e\\payload_index\\000048.sst",
+          "operation": "file_lstat",
+          "errno": 2,
+          "winerror": 2,
+          "kind": "disappeared",
+          "error": "[WinError 2] 系统找不到指定的文件。: 'workspace/li31\\\\runs\\\\native8192\\\\runtime\\\\qdrant-storage\\\\collections\\\\lin8k\\\\0\\\\segments\\\\fd8b3aa9-0a30-4708-b3fe-fa538520449e\\\\payload_index\\\\000048.sst'",
+          "entry_classification": "walk_file_or_disappeared",
+          "observed_type": null,
+          "note": "Missing lstat cannot establish type; enumeration may race."
+        },
+        {
+          "path": "workspace/li31\\runs\\native8192\\runtime\\qdrant-storage\\collections\\lin8k\\0\\segments\\fd8b3aa9-0a30-4708-b3fe-fa538520449e\\payload_index\\000062.sst",
+          "operation": "file_lstat",
+          "errno": 2,
+          "winerror": 2,
+          "kind": "disappeared",
+          "error": "[WinError 2] 系统找不到指定的文件。: 'workspace/li31\\\\runs\\\\native8192\\\\runtime\\\\qdrant-storage\\\\collections\\\\lin8k\\\\0\\\\segments\\\\fd8b3aa9-0a30-4708-b3fe-fa538520449e\\\\payload_index\\\\000062.sst'",
+          "entry_classification": "walk_file_or_disappeared",
+          "observed_type": null,
+          "note": "Missing lstat cannot establish type; enumeration may race."
+        }
+      ],
+      "new_allocations_blocked": true,
+      "retry_kind": "owned_rocksdb_table_retirement",
+      "matched_disappearance_kinds": [
+        "owned_rocksdb_table_retirement"
+      ],
+      "rocksdb_retired_file_kinds": [
+        "table"
+      ],
+      "build_observation_label": null,
+      "retry_scan_limit": 8,
+      "retry_wait_limit_seconds": 1.75,
+      "scan_io_excluded_from_wait_budget": false,
+      "expected_layout": "matched fixed-version owned transient layout; missing lstat type remains unknown",
+      "already_dispatched_server_action_may_continue": true
+    },
+    {
+      "sequence_id": 287,
+      "event": "NONATOMIC_SCAN_RETRY",
+      "unix_ns": 1793420726075129300,
+      "monotonic_ns": 101870854263500,
+      "stage": "points_8192_batch_8",
+      "attempt": 1,
+      "scan_errors": [
+        {
+          "path": "workspace/li31\\runs\\native8192\\runtime\\qdrant-storage\\collections\\lin8k\\0\\segments\\3afb71ca-72f5-4e26-83a1-19785fe8fad4\\payload_index\\.atomicwritep2wLr2",
+          "operation": "directory_walk",
+          "errno": 2,
+          "winerror": 3,
+          "kind": "disappeared",
+          "error": "[WinError 3] 系统找不到指定的路径。: 'workspace/li31\\\\runs\\\\native8192\\\\runtime\\\\qdrant-storage\\\\collections\\\\lin8k\\\\0\\\\segments\\\\3afb71ca-72f5-4e26-83a1-19785fe8fad4\\\\payload_index\\\\.atomicwritep2wLr2'",
+          "entry_classification": "walk_directory",
+          "observed_type": null,
+          "note": "Missing lstat cannot establish type; enumeration may race."
+        },
+        {
+          "path": "workspace/li31\\runs\\native8192\\runtime\\qdrant-storage\\collections\\lin8k\\0\\temp_segments\\segment_builder_9TmgDn\\vector_storage\\deleted\\STATUS.TMP.tmp",
+          "operation": "file_allocation",
+          "errno": 2,
+          "winerror": 2,
+          "kind": "disappeared",
+          "error": "[Errno 2] Win32 allocation open reported a missing path: open_failed_2: 'workspace/li31\\\\runs\\\\native8192\\\\runtime\\\\qdrant-storage\\\\collections\\\\lin8k\\\\0\\\\temp_segments\\\\segment_builder_9TmgDn\\\\vector_storage\\\\deleted\\\\STATUS.TMP.tmp'",
+          "entry_classification": "walk_file_or_disappeared",
+          "observed_type": null,
+          "note": "Missing lstat cannot establish type; enumeration may race.",
+          "allocation_error": "open_failed_2",
+          "lstat_started_unix_ns": 1793420726013202900,
+          "lstat_finished_unix_ns": 1793420726013422400,
+          "lstat_observed_type": "regular_file",
+          "lstat_nlink": 1
+        }
+      ],
+      "new_allocations_blocked": true,
+      "retry_kind": "optimizer",
+      "matched_disappearance_kinds": [
+        "owned_qdrant_atomicwrite"
+      ],
+      "rocksdb_retired_file_kinds": [],
+      "build_observation_label": null,
+      "retry_scan_limit": 8,
+      "retry_wait_limit_seconds": 1.75,
+      "scan_io_excluded_from_wait_budget": false,
+      "expected_layout": null,
+      "already_dispatched_server_action_may_continue": true
+    }
+  ],
+  "fatal_retry_count": 0,
+  "temp_file_observations": [
+    {
+      "stage": "points_8192_batch_8",
+      "inventory": {
+        "stage": "points_8192_batch_8",
+        "path": "inventory/09-points_8192_batch_8.json",
+        "sha256": "f46e7e189ed32cd31064e50c30cf9b5caef22dbcb6d7d951d691bd34dad4a5d6"
+      },
+      "temp_child_names": [
+        "segment_builder_9TmgDn"
+      ],
+      "temp_file_count": 11,
+      "temp_file_sum": 69239193,
+      "parent_empty_directory_presence": "not established by files-only inventory"
+    },
+    {
+      "stage": "points_8192_batch_8",
+      "inventory": {
+        "stage": "points_8192_batch_8",
+        "path": "inventory/10-points_8192_batch_8.json",
+        "sha256": "241da0a5144caa4c2f30e15d7969bc580212fa619da29f5af0f418ae67af89bf"
+      },
+      "temp_child_names": [
+        "segment_builder_9TmgDn"
+      ],
+      "temp_file_count": 78,
+      "temp_file_sum": 88425413,
+      "parent_empty_directory_presence": "not established by files-only inventory"
+    },
+    {
+      "stage": "stable_8192",
+      "inventory": {
+        "stage": "stable_8192",
+        "path": "inventory/14-stable_8192.json",
+        "sha256": "84a663bf53b7b9db546ae52f136b66540d0b6608c23dd623adb4cfaa1b486a27"
+      },
+      "temp_child_names": [],
+      "temp_file_count": 0,
+      "temp_file_sum": 0,
+      "parent_empty_directory_presence": "not established by files-only inventory"
+    },
+    {
+      "stage": "stopped",
+      "inventory": {
+        "stage": "stopped",
+        "path": "inventory/15-stopped.json",
+        "sha256": "b71a47b4e70906712859e68d3d7b13713a2393667c368e61a3dc6e536c3d9098"
+      },
+      "temp_child_names": [],
+      "temp_file_count": 0,
+      "temp_file_sum": 0,
+      "parent_empty_directory_presence": "not established by files-only inventory"
+    },
+    {
+      "stage": "restart_ready",
+      "inventory": {
+        "stage": "restart_ready",
+        "path": "inventory/17-restart_ready.json",
+        "sha256": "b9816c103c7b61fdabf1a53c8926091ac6c5bdbf132b10725946e9f2ed2fc18d"
+      },
+      "temp_child_names": [],
+      "temp_file_count": 0,
+      "temp_file_sum": 0,
+      "parent_empty_directory_presence": "not established by files-only inventory"
+    },
+    {
+      "stage": "final_stopped",
+      "inventory": {
+        "stage": "final_stopped",
+        "path": "inventory/18-final_stopped.json",
+        "sha256": "5bb530f90e560b62c0d89b1957aed30a5530bc87adcf2c1ef35ec9df85a09dea"
+      },
+      "temp_child_names": [],
+      "temp_file_count": 0,
+      "temp_file_sum": 0,
+      "parent_empty_directory_presence": "not established by files-only inventory"
+    },
+    {
+      "stage": "after_cleanup",
+      "inventory": {
+        "stage": "after_cleanup",
+        "path": "inventory/19-after_cleanup.json",
+        "sha256": "65433ea0e2239bcf52c268d5d7a139e7ad092dffca78af8ddba6e01541a6a487"
+      },
+      "temp_child_names": [],
+      "temp_file_count": 0,
+      "temp_file_sum": 0,
+      "parent_empty_directory_presence": "not established by files-only inventory"
+    }
+  ],
+  "processes": [
+    {
+      "label": "gateway-native-index-initial-1",
+      "pid": 67116,
+      "exit_code": 0,
+      "exit_observed_unix_ns": 1793420652087757100,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": true,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378942491190732
+    },
+    {
+      "label": "mock",
+      "pid": 77732,
+      "exit_code": 0,
+      "exit_observed_unix_ns": 1793420652092848800,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": true,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378942462891134
+    },
+    {
+      "label": "reranker",
+      "pid": 60560,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793420652152985400,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": false,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378942428132618
+    },
+    {
+      "label": "embedding",
+      "pid": 76964,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793420652220579100,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": false,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378942399192816
+    },
+    {
+      "label": "qdrant-1",
+      "pid": 75044,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793420784827529700,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": false,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378942352358618
+    },
+    {
+      "label": "qdrant-2",
+      "pid": 40012,
+      "exit_code": 3221225786,
+      "exit_observed_unix_ns": 1793420787913586400,
+      "forced": false,
+      "method": "CTRL_BREAK_EVENT",
+      "graceful_exit_confirmed": false,
+      "descendants_unconfirmed": false,
+      "creation_filetime": 134378943863988055
+    }
+  ],
+  "all_registered_instances_exit_observed": true,
+  "forced_count": 0,
+  "data_dirs_absent": {
+    "qdrant-storage": true,
+    "qdrant-temp": true,
+    "qdrant-snapshots": true
+  },
+  "port_probe_unix_ns": 1793421171157898100,
+  "port_bind_results": {
+    "49710": "OSError(10048, '通常每个套接字地址(协议/网络地址/端口)只允许使用一次。', None, 10048, None)",
+    "49711": "OSError(10048, '通常每个套接字地址(协议/网络地址/端口)只允许使用一次。', None, 10048, None)",
+    "49712": "OSError(10048, '通常每个套接字地址(协议/网络地址/端口)只允许使用一次。', None, 10048, None)",
+    "49713": "OSError(10048, '通常每个套接字地址(协议/网络地址/端口)只允许使用一次。', None, 10048, None)",
+    "49714": "OSError(10048, '通常每个套接字地址(协议/网络地址/端口)只允许使用一次。', None, 10048, None)",
+    "49715": "OSError(10048, '通常每个套接字地址(协议/网络地址/端口)只允许使用一次。', None, 10048, None)",
+    "49716": "exclusive bind then close succeeded",
+    "49719": "exclusive bind then close succeeded"
+  },
+  "source_snapshot": "b/source-versions/d22/manifest.json",
+  "source_sha256": "d22f84bf79c396ff7ccba3e2b0cd90941f3e5df89e481f56d7a80976afa541d6",
+  "next_patch_proposal": "Explicit owned Qdrant startup/load observation, exact current collection/registered shard/temp_segments directory ENOENT only, null first and bounded same-sampler rescan; source proof and unit negatives required; no generic unknown-directory exemption",
+  "producer_frozen_unchanged": true,
+  "port_probe_context": {
+    "announced_window": "C legacy window12 already active",
+    "protocol_process_window_at_annotation": {
+      "number": 12,
+      "owner": "C",
+      "scope": "old opaque IDs strict7 fences/TTL/native v2 coexistence/recovery; no B services or dependency edits",
+      "plan": "main/legacy-plan.json",
+      "plan_sha256": "5023d5f70c3a2af5e6196b860feb68c4207be6285eb29083749e4e02bc5cf0b6",
+      "combined_before": 17,
+      "combined_cap": 19,
+      "charged_to": "identity_and_compatibility"
+    },
+    "note": "Busy49710..15 observations occurred after C service takeover. They are not evidence of surviving B instances; no numeric-PID ownership inference or process termination was performed."
+  }
+}

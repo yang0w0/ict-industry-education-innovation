@@ -1,0 +1,39 @@
+{
+  "schema": "owned_build_exact7_independent_review_reject_v1",
+  "at_utc": "2026-11-03T08:13:31.938368+00:00",
+  "accepted": false,
+  "scope": "exact3_hardlinks4_archives_only",
+  "plan_sha256": "16db829c94fb0fac352e8989df6abbc1c7c5630cd1b781ea4d4a585585fa7d6b",
+  "script_sha256": "5664c0af3d5bfe575117f3a05093158b39058187a4cdd6403c1128349e71a0d7",
+  "restore_map_sha256": "574aff8ab76b9a65529f9ee96477ccefdc1ad46c275d645d4234968f334db249",
+  "findings": [
+    {
+      "priority": "P2",
+      "file": "owned_build_storage.py",
+      "lines": "135-140,294-297,316-319",
+      "problem": "Windows READ+DELETE share0 does not block hardlink namespace creation. Source link count is checked only before full hashing and before the durable pending/journal callback; a late alias can retain the original FileId after claimed physical reclamation.",
+      "reproduction": {
+        "path": "workspace/routecache-opt-20261103-01a19fb2\\owned-build-storage-independent-late-alias-failure.json",
+        "sha256": "9767b2eb48c02dc3f7893ae433d454e75ffa7c4e727f9da6d30eeb71a5320f9e"
+      },
+      "observed": "Exact apply returned complete_exact3_hardlinks4_archives while source FileId remained allocated through a newly added alias outside the counted root.",
+      "impact": "No byte loss was observed, but physical savings are not proved by the current transaction gate; inventory-only disappearance can understate retained physical bytes.",
+      "minimum_correction": "Revalidate source stat/identity/one-link after checksum and immediately after before_delete checkpoint before both deletion sites; reject late alias and add actual Windows regression. Preserve this rejection and rebind new script/plan before accepted review."
+    }
+  ],
+  "positive_validation": {
+    "owner11_actual_Windows_fixtures_rerun_passed": true,
+    "owner_fixture_log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\owned-build-storage-independent-fixtures.log",
+      "sha256": "67fcf4c662bc7dbf92a1701a43c68f7aa8129a19d45462bf41413686e5a13ae7"
+    },
+    "independent_whole_root_inventory_and_roundtrip_plus4_resource_cases": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\owned-build-storage-independent-extra-fixtures.json",
+      "sha256": "619e3538e200c2968535bd643da7eca8bcee6f5f9a1bfccec483e6b5426eb7ec"
+    },
+    "exact_receipt_owned7_and_canonical2_initial_hash_and_single_link_proved": true,
+    "real_goal_replacement_or_deletion_performed": false
+  },
+  "source_scope": "R4 integration edits are authorized and not a v10 no-drift failure. Archive review targets only archived source-v10/immutable receipts and exact7 build artifacts; current integration is outside this review.",
+  "recommendation": "Do not apply this bound script revision. Small closed-transaction source-link recheck fix and fresh reviewed plan are required. No new load/source optimization is authorized by this review."
+}

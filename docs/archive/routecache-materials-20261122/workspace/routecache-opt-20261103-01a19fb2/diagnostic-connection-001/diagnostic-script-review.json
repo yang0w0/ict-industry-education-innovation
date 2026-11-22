@@ -1,0 +1,51 @@
+{
+  "schema": "connection_diagnostic_script_review_v1",
+  "at_utc": "2026-11-03T06:52:45.670622+00:00",
+  "accepted": true,
+  "acceptance_scope": "offline_diagnostic_scripts_only; not execution, performance or formal acceptance",
+  "reviewer": "diag_review",
+  "ownership": "connection_diag_verify.py and test_connection_diagnostic.py only; root handoff",
+  "prechange_record": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001\\review-prechange.json",
+    "sha256": "7c3d0c527510bd9f3b9c1700f88d0c9e717b0fa11120c3a1abcd53a471fa8eb7"
+  },
+  "source_sha256_before": {
+    "connection_diag_verify.py": "5d746e020661e56b39795a5e2eff2b37662c2af90a1bd590f7c6f36f62b62609",
+    "test_connection_diagnostic.py": "b739dfc92960efeab2e017ad3f32238c8e260c29012a30149a3a79f96b47bb73"
+  },
+  "source_sha256_after": {
+    "connection_diag_verify.py": "fad7f1546ad52e38ffd1f73a63a3337bc249a3ed86f69d15469e06932a27a2d2",
+    "test_connection_diagnostic.py": "8e6ec7c11329e3f1ea90eed2201b09c0cfb352d7a232e9d92cdbd720a622e203"
+  },
+  "fix": {
+    "file": "connection_diag_verify.py",
+    "line": 251,
+    "behavior": "Observed full or partial native connection creation requires gateway Accept epoch; partial native missing timestamp remains null."
+  },
+  "validation": {
+    "prechange_reproduction": {
+      "command": "python -B -m unittest test_connection_diagnostic.ConnectionEvidence.test_partial_new_connections_without_accept_fail_closed_pair -v",
+      "exit_code": 1,
+      "expected": true,
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001\\review-prechange-fixture.log",
+      "sha256": "05fa3cab815d34f19982a836fbaca959a424a53e3ee0a206a5b9df3115d9e970",
+      "failure": "Old verifier incorrectly returned passed=True for start-only and end-only new connections missing gateway Accept."
+    },
+    "postchange_fixtures": {
+      "command": "python -B -m unittest test_connection_diagnostic -v",
+      "exit_code": 0,
+      "tests": 16,
+      "failures": 0,
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-connection-001\\review-fixtures.log",
+      "sha256": "3f34ffa98afdc81a0ad78ef45dbc3dc23036832092b60544bc7dac333f2cdf19"
+    },
+    "inherited_frozen_script_and_native_export_hashes_unchanged": true,
+    "original_full_workload_and_labels_hashes_unchanged": true
+  },
+  "load_services_started": false,
+  "remaining_start_blockers_found": [],
+  "limitations": [
+    "Fixtures and static review only; no actual native client/server diagnostic evidence yet.",
+    "Missing observations remain null; timing proxies do not establish kernel or scheduling causes."
+  ]
+}

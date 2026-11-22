@@ -1,0 +1,19 @@
+--- quiesce/orchestrator.go
++++ pre-quiesce/orchestrator.go
+@@ -707,16 +707,6 @@
+ 	}
+ }
+
+-// RequestSemanticQuiesce stops new background units without canceling the
+-// admitted unit. The RunSemantic caller owns the original goroutine's join and
+-// must retain its context/dependencies until return, or force-cancel on timeout.
+-func (o *Orchestrator) RequestSemanticQuiesce() SemanticQuiesceSnapshot {
+-	if o == nil || o.semantic == nil {
+-		return SemanticQuiesceSnapshot{}
+-	}
+-	return o.semantic.requestSemanticQuiesce()
+-}
+-
+ // ProbeSemantic verifies that the configured L3 embedding, vector-store and
+ // reranker contracts are reachable before this gateway starts serving traffic.
+ // It performs no cache write and does not include tenant data or user prompts.

@@ -1,0 +1,73 @@
+{
+  "scope": "Private local patch for one C32 or C64 D/G diagnostic pair. No D52 connection or job.",
+  "apply_from": "Workspace root, after checking the base file SHA-256 values",
+  "apply_check": "git apply --check candidate/opening-profiler/opening-profiler.patch",
+  "apply_command_for_reviewer": "git apply candidate/opening-profiler/opening-profiler.patch",
+  "artifacts_sha256": {
+    "opening-profiler.patch": "6b2d9a907ea5a475d6f395640fc236b4e0dcfb614d4960fc13aa37b3c35f8b87",
+    "opening_capture.py": "86d3958319f21415de5838674a65fe7f60543fcdc3d110c4a91d0934587105c4",
+    "test_opening_capture.py": "bf0d27d1e2624fce7522ec4bca952af1a09f896d668f988f9e35383249fa82e0"
+  },
+  "installed_opening_capture_sha256": "6be1f904c7c6388029bf679bf1494c31d12f1514b40cf3b49186208a659beaaa",
+  "installed_measurement": "Keeps controller send and acknowledgement bounds, Kineto markers when present, and the ten largest clipped kernel symbol sums. Cross-clock error remains unverified.",
+  "patch_changes": {
+    "runner/pair.py": "Add explicit opening scope, keep closed profile validation, reject opening archives as references, upload and fetch the separate receipt.",
+    "runner/run_pair.py": "Use opening-only setup and hook under the existing private D52 lock, keep both arms on the same four owned MTP2 engines, mark the pair nonqualifying.",
+    "runner/opening_capture.py": "Bind native entry, start and stop owned endpoints, reconcile complete native records, classify opening clients, verify trace isolation and produce per-port clipped timings.",
+    "acceptance/accept.py": "Treat any opening marker or uploaded capture module as a failed unprofiled-latency gate."
+  },
+  "base_sha256": {
+    "runner/pair.py": "77d1faae581c4b39a61917f77a98b350006d0a98ab02e345baa8cf66fbab9150",
+    "runner/run_pair.py": "25bbc97ace568461f6c3f60d28bbd0f9c6866018954814d51e724e8e7dc62774",
+    "acceptance/accept.py": "4ae5b9dd39cc6f57df6eac6e50cc4b21ef43c12e50961568c673a0e556d8987f",
+    "runner/kernel_capture.py": "f094ffa46523ddb00cec7f108addc65a3ff48c5408a1028b716f7e5e08159f5e",
+    "analysis/engine_kernel_time.py": "d19fec3543bb9c0420b2c0a228226c8024285705f1fb0f37023fb9d5526311d8",
+    "analysis/kernel_families.py": "6a8fc1a4b1d00fd803574686196899d54f140c02458346fa77c9829042916029"
+  },
+  "local_evidence_sha256": {
+    "engine-decode/low-opening-native-launch.json": "c6bf9cb6d07b6670f79199a2868442f474573157d7002be82348f8a95be89673",
+    "engine-decode/profiler-branches.json": "a1cb10041c4a7fc242b1b8f0ee79ef233ed905244b227a9524cfb954ef5d7b70",
+    "engine-decode/profiler-runtime.json": "ebd52566e246738a3be7b4c0838fc5aa30fc20b3637244159e56e326cb3aca43",
+    "analysis/round0-fence.json": "2886a75a7f51ef66d19027c17923c55d2ee1e32413aabdfb62ca8d7411af6f97",
+    "analysis/kernel-steady-c256-families.json": "a66ef62c4375ee1ca7fa4369c5f600ae4ff2c73b3ef54a4c34eebf2d1f3dd7ed",
+    "results/kernel-steady-c256-20261118-a/C256-kernel-steady-c256-20261118-a-r1-D/kernel-profile.json": "9529e41e6e3a971d9128e3a1b8aad9879847eab95b59e869749bfd437cff05ff",
+    "results/kernel-steady-c256-20261118-a/C256-kernel-steady-c256-20261118-a-r1-G/kernel-profile.json": "3f59b1525470154b413c83df6e86f48e05f15b5a5d199a4eb9dc5f53afc57fda"
+  },
+  "frozen_sources": {
+    "campaign.py": "4654efccd01ead51ace96f73b957e8cd64fd8c0c3839e4dace1dee28a1b8e7c0",
+    "helpers/native.py": "efbac1a771e405697f0d494b22770b52c657f02ff7f68ca2477611cad500e661",
+    "order": "G line 117 prime/drained/reset_prefix, line 120 MEASURING, line 121 native.run; D uses the same native.run line.",
+    "native_peers": {
+      "D": [
+        19011,
+        19012,
+        19013,
+        19014
+      ],
+      "G_client": 28093,
+      "G_backend_to_port": {
+        "qwen-gpu0-a": 19011,
+        "qwen-gpu0-b": 19012,
+        "qwen-gpu1-a": 19013,
+        "qwen-gpu1-b": 19014
+      }
+    },
+    "worker_steps": "Pinned vLLM wrapper stops on count > max_iterations. Opening sets max_iterations=7 with zero delay, warmup and wait. Original steady setting remains unchanged."
+  },
+  "receipt": {
+    "path": "C{32|64}-{job}-r1-{D|G}/opening-profile.json",
+    "opening_denominator": "All raw/metric-joined profiling requests started before the first client terminal, including cache hits and merges. Cohort size is measured.",
+    "backend": "D joins HTTP trace remote_ip and remote_port. G joins the request log, backend response and frozen endpoint ID/URL. Unresolved origin or retry fails the diagnostic.",
+    "stop": "Four verified HTTP start acknowledgements precede the unmodified measured native call. Stop after observed ports export or demand settles, with a bounded startup/first-demand watch and cleanup on failure. Idle ports never gate that early stop. Complete native evidence decides which ports required a trace.",
+    "intersection": "Report first-issued request per active port and union across all its opening requests. Clip CUDA kernel durations by family separately from the sampled wall-clock span. Expose partial coverage.",
+    "clock": "Client metadata wall start plus native SSE perf delta, and trace baseTimeNanoseconds plus event ts in microseconds. Cross-clock error bound is unknown. Host monotonic comparison is a drift witness only.",
+    "attribution": "Intervals may include prefix-cache work, decode and other requests. CUDA kernel sums may overlap. Opening receipts carry no formal acceptance."
+  },
+  "validation": {
+    "git_apply_check": "PASS",
+    "python -B candidate/opening-profiler/test_opening_capture.py": "PASS, 11 tests. Includes late start, wrong owner, missing native and active samples, cross-window traces, idle stop, two gateway origin ports with a cache request, eight-step settings, original steady behavior and hashes, and formal acceptance denial.",
+    "read_only_real_native_archive": "Adjacent routecache-real4-aiperf-20261117-20160 C128-D archive matched 1789/1789 raw/metric records and 128 opening requests, 32 per observed native peer. The C128-G HTTP peer was 28093. Used the local raw parser to verify D wall start plus SSE perf delta.",
+    "windows_fixture": "Existing test uses restrictive Windows 0700 when unwrapped. The private regression harness inherits the test parent ACL on Windows. Seven empty inaccessible fixture trees from the initial run are quarantined under .windows-test-residue.",
+    "unverified": "D52 installed runtime/socket acknowledgements, actual opening iteration capture and open-window GPU clock calibration require real evidence. Archived C256 steady family aggregates and profiler source excerpts were read locally. No local D52 C32 or C64 opening GPU trace was available."
+  }
+}

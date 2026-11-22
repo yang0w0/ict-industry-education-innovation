@@ -1,0 +1,95 @@
+--- actual-V03/internal/routing/trusted_fast_capacity_test.go
++++ V04/internal/routing/trusted_fast_capacity_test.go
+@@ -2,6 +2,7 @@
+
+ import (
+ 	"context"
++	"math"
+ 	"math/rand"
+ 	"testing"
+ 	"time"
+@@ -110,10 +111,14 @@
+ }
+
+ func TestTrustedFastCapacitySpeedSwapAndFallback(t *testing.T) {
+-	for _, scenario := range []string{"busy", "missing_sample", "stale_decode", "cancelled", "old_API_no_context", "identity_change", "speed_swap", "tpot_worse"} {
++	for _, scenario := range []string{"busy", "missing_sample", "stale_decode", "cancelled", "old_API_no_context", "identity_change", "speed_swap_after_4_samples", "tpot_worse_after_4_samples", "speed_swap_one_sample_no_cross", "tpot_worse_one_sample_still_better"} {
+ 		t.Run(scenario, func(t *testing.T) {
+ 			s, r, slow := trustedIdleTestScheduler(t, "enforce", "left")
+ 			ctx := context.Background()
++			want, wantApplied := slow, false
++			beforeLeft, beforeRight := r.Get("left").Snapshot().Signals, r.Get("right").Snapshot().Signals
++			feedbacks, feedbackRight := 0, false
++			wantLeftTPOT, wantRightTPOT := beforeLeft.EWMATPOTMS, beforeRight.EWMATPOTMS
+ 			switch scenario {
+ 			case "busy":
+ 				r.Get("left").OnRequestStart()
+@@ -129,7 +134,13 @@
+ 			case "identity_change":
+ 				r.ApplyTopology([]config.ModelConfig{{Name: "model", BackendModel: "backend", MaxContext: 32768, Endpoints: []config.EndpointConfig{{ID: "left", URL: "http://changed", Weight: 1}, {ID: "right", URL: "http://right", Weight: 1}}}})
+ 				trustedIdleTestScrape(r.Get("left"))
+-			case "speed_swap":
++			case "speed_swap_after_4_samples", "speed_swap_one_sample_no_cross":
++				feedbacks, feedbackRight = 1, true
++				want, wantLeftTPOT, wantRightTPOT = "left", 9.2, 12.8
++				if scenario == "speed_swap_after_4_samples" {
++					feedbacks, want, wantApplied = 4, "right", true
++					wantLeftTPOT, wantRightTPOT = 11.5424, 10.4576
++				}
+ 				for id, ttft := range map[string]float64{"left": 260, "right": 120} {
+ 					in := r.Get(id)
+ 					in.OnRequestStart()
+@@ -138,11 +149,35 @@
+ 					if id == "right" {
+ 						tpot = 8
+ 					}
+-					in.OnRequestDecode(1, tpot, 128)
++					// Unlike OnRequestEnd, OnRequestDecode rejects alpha1 and
++					// falls back to .2. Drive the public producer with valid .2.
++					for i := 0; i < feedbacks; i++ {
++						in.OnRequestDecode(.2, tpot, 128)
++					}
+ 					trustedIdleTestScrape(in)
+ 				}
+-			case "tpot_worse":
+-				r.Get("left").OnRequestDecode(1, 20, 128)
++			case "tpot_worse_after_4_samples", "tpot_worse_one_sample_still_better":
++				feedbacks, want, wantApplied, wantLeftTPOT = 1, "left", true, 10.4
++				if scenario == "tpot_worse_after_4_samples" {
++					feedbacks, want, wantApplied, wantLeftTPOT = 4, slow, false, 15.0848
++				}
++				for i := 0; i < feedbacks; i++ {
++					r.Get("left").OnRequestDecode(.2, 20, 128)
++				}
++			}
++			if feedbacks > 0 {
++				left, right := r.Get("left").Snapshot().Signals, r.Get("right").Snapshot().Signals
++				rightFeedbacks := int64(0)
++				if feedbackRight {
++					rightFeedbacks = int64(feedbacks)
++				}
++				if math.Abs(left.EWMATPOTMS-wantLeftTPOT) > 1e-9 || math.Abs(right.EWMATPOTMS-wantRightTPOT) > 1e-9 || left.EWMATPOTSamples != beforeLeft.EWMATPOTSamples+int64(feedbacks) || right.EWMATPOTSamples != beforeRight.EWMATPOTSamples+rightFeedbacks {
++					t.Fatalf("actual producer EWMA/sample precondition missing: left=%v/%d right=%v/%d", left.EWMATPOTMS, left.EWMATPOTSamples, right.EWMATPOTMS, right.EWMATPOTSamples)
++				}
++				if (scenario == "speed_swap_after_4_samples" && right.EWMATPOTMS >= left.EWMATPOTMS) || (scenario == "speed_swap_one_sample_no_cross" && right.EWMATPOTMS <= left.EWMATPOTMS) || (scenario == "tpot_worse_after_4_samples" && left.EWMATPOTMS <= right.EWMATPOTMS) || (scenario == "tpot_worse_one_sample_still_better" && left.EWMATPOTMS >= right.EWMATPOTMS) {
++					t.Fatal("intended crossed/noncrossed EWMA relation not present")
++				}
++				t.Logf("actual pre-Pick TPOT left=%.6f/%d right=%.6f/%d; raw feedbacks=%d", left.EWMATPOTMS, left.EWMATPOTSamples, right.EWMATPOTMS, right.EWMATPOTSamples, feedbacks)
+ 			}
+ 			var view registry.InstanceView
+ 			var dec *Decision
+@@ -157,11 +192,11 @@
+ 				t.Fatal(err)
+ 			}
+ 			lease.Cancel()
+-			if view.ID != slow || (scenario != "speed_swap" && dec.TrustedFastCapacity.PreferenceApplied) {
++			if view.ID != want || dec.TrustedFastCapacity.PreferenceApplied != wantApplied {
+ 				t.Fatalf("%s: got %s %+v", scenario, view.ID, dec.TrustedFastCapacity)
+ 			}
+-			if scenario == "speed_swap" && (!dec.TrustedFastCapacity.PreferenceApplied || dec.TrustedFastCapacity.Proposed != "right") {
+-				t.Fatal("did not follow refreshed speed rather than node name")
++			if wantApplied && dec.TrustedFastCapacity.Proposed != want {
++				t.Fatal("actual observed EWMA dominance did not drive preference")
+ 			}
+ 			if s.reservedFor("left") != 0 || s.reservedFor("right") != 0 {
+ 				t.Fatal("fallback leaked lease")

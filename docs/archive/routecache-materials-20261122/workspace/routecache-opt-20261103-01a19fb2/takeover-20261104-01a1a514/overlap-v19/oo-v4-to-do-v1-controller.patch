@@ -1,0 +1,222 @@
+--- overlap_oo_controller_v4.py
++++ overlap_do_controller_v1.py
+@@ -1,4 +1,4 @@
+-"""Frozen C64/w8/RP4 native60 false/true Gateway O/O; root alone dispatches."""
++"""Fair C64/w8/RP4 native60 direct/Gateway-overlap D/O; root alone dispatches."""
+ from pathlib import Path
+ import argparse
+ import copy
+@@ -17,17 +17,17 @@
+     if str(p) not in sys.path:sys.path.insert(0,str(p))
+ import matrix_timed_controller_v4 as parent
+ import matrix_timed_controller_v5 as sealed
+-import overlap_cost_gate_v2 as cost
+-import overlap_oo_verifier_v2 as gate
+-
+-ROOT=BASE/'t-01a1a514/o4'
+-PLAN=HERE/'oo-plan-v19-r2-v4.json'
+-SCOPE='nonscore_c064_native60_semantic_overlap_OO_v19_r2_v4'
++import overlap_do_cost_v1 as cost
++import overlap_do_verifier_v1 as gate
++
++ROOT=BASE/'t-01a1a514/d1'
++PLAN=HERE/'do-plan-v19-r2-v1.json'
++SCOPE='nonscore_c064_native60_semantic_overlap_DO_v19_r2_v1'
+ HEADROOM=12*1024**3
+-OWN=('overlap_oo_controller_v4.py','overlap_oo_verifier_v2.py','overlap_cost_gate_v2.py','test_overlap_oo_v3.py','oo-independent-regression-fixtures.py','oo-freshness-execution-fixture.py','oo-freshness-execution-fixture-v4.py')
+-AUX=(HERE.parent/'wrapper_verifier.py',HERE.parent/'veto_scalar_gate.py',HERE/'OO-COST-RED-v1.json',HERE/'OO-INDEPENDENT-ADVERSARIAL-001.json',HERE/'OO-V2-DEPLOYMENT-DIAGNOSIS-v3.json',HERE/'oo-freshness-v2-001.json',HERE/'oo-freshness-v4-freeze-001.json',HERE/'oo-v3-offline-fixtures-002.log',HERE/'oo-v3-independent-regression-green-001.log')
++OWN=('overlap_do_controller_v1.py','overlap_do_verifier_v1.py','overlap_do_cost_v1.py','overlap_cost_gate_v2.py','overlap_oo_verifier_v2.py','test_overlap_do_v1.py','oo-freshness-execution-fixture.py','do-freshness-execution-fixture-v1.py','do-legacy-direct-golden-v1.py')
++AUX=(HERE.parent/'wrapper_verifier.py',HERE.parent/'veto_scalar_gate.py',HERE/'do-freshness-v1-freeze-001.json',HERE/'do-offline-boundary-fixtures-002.log',HERE/'DO-LEGACY-DIRECT-GOLDEN-v1.json')
+ CONTRACT=HERE/'frozen-mock-cost-contract-v1.json'
+-INHERITED=38262
++INHERITED=38762
+ QUIET={'seconds':10,'poll_seconds':.1,'arm_outer_seconds':240}
+
+
+@@ -35,45 +35,35 @@
+
+
+ def short_root_binding():
+-    expected=BASE/'t-01a1a514/o4'
++    expected=BASE/'t-01a1a514/d1'
+     if ROOT!=expected:raise ValueError('Only explicitly owned short chat namespace')
+     ROOT.resolve().relative_to(BASE.resolve(strict=True))
+     for p in (ROOT.parent,ROOT):
+         if p.exists() and (p.is_symlink() or getattr(p.stat(),'st_file_attributes',0)&1024):raise ValueError('Reparse short namespace rejected')
+     if len(str(ROOT))>len(str(BASE/'matrix-w8-001')):raise ValueError('New runtime namespace exceeds successful C64 namespace length')
+     return {'campaign_relative_ROOT':relative(ROOT),'ROOT_characters':len(str(ROOT)),
+-            'prior_success_ROOT_characters':len(str(BASE/'matrix-w8-001')),'roles_to_fresh_bases':{'control':'nc','treatment':'nt'}}
+-
+-
+-def failed_v2_binding():
+-    path=HERE/'OO-V2-DEPLOYMENT-DIAGNOSIS-v3.json';value=parent.read(path)
+-    for name,digest in value['old_source_and_failure_sha256'].items():
+-        if parent.sha(BASE/name)!=digest:raise RuntimeError('Old failed v2 source/evidence drift:'+name)
+-    return {'path':str(path),'sha256':parent.sha(path),'retained_activated_failure_charge_seconds':250,'refunded_seconds':0}
+-
+-
+-def failed_v3_binding():
+-    old=BASE/'t-01a1a514/o3';batch=old/'batches/c064-control'
+-    receipt=HERE/'OO-V3-NATIVE-HEADROOM-FAILURE-INDEPENDENT.json';value=parent.read(receipt)
+-    if value['budget']['charged_total_after_failure_seconds']!=38262 or value['complete_native_windows']!=0 or value['startup_and_initialization']['four_prime_requests_actually_occurred'] is not True:raise RuntimeError('Original v3 failure boundary drift')
+-    paths=[HERE/'overlap_oo_controller_v3.py',HERE/'oo-plan-v19-r2-v3.json',old/'protocol-c064-overlap-oo-v19-r2-v3.json',old/'checkpoint-c064-overlap-oo-v19-r2-v3.json',receipt]
+-    paths += [batch/name for name in ('native-start-headroom.json','window.json','aiperf.stdout.log','aiperf.stderr.log','resources.jsonl')]
+-    paths += [batch/'native/prime'/name for name in ('result.json','profile-convergence.json',*(f'source-{i:02d}.json' for i in range(1,5)),*(f'source-{i:02d}-response.sse.gz' for i in range(1,5)))]
+-    return {'evidence_sha256':{relative(p):parent.sha(p) for p in paths},'retained_activated_failure_charge_seconds':250,'refunded_seconds':0,'native_windows':0,'actual_prime_requests':4,'semantic_drained':'unverified','complete_backend_cost_claimed':False}
++            'prior_success_ROOT_characters':len(str(BASE/'matrix-w8-001')),'roles_to_fresh_bases':{'direct':'nc','gateway':'nt'}}
++
++
++def oo_prerequisite_binding():
++    old=BASE/'t-01a1a514/o4';decision=old/'OO-value-and-cost-decision.json';value=parent.read(decision)
++    checkpoint=old/'checkpoint-c064-overlap-oo-v19-r2-v4.json';state=parent.read(checkpoint)
++    if value['value_gate']['A_screen_passed'] is not True or state.get('state')!='complete' or state.get('completed_windows')!=2 or state.get('capture_integrity') is not True:raise RuntimeError('Full original O/O screen prerequisite missing')
++    if any(v.get('passed') is not True or v.get('count_complete') is not True for v in value['all_backend_costs'].values()):raise RuntimeError('Original O/O backend cost gate missing')
++    paths=[decision,checkpoint,HERE/'oo-plan-v19-r2-v4.json',old/'protocol-c064-overlap-oo-v19-r2-v4.json',HERE/'OO-V4-SOURCE-FREEZE-001.json']
++    return {'source_sha256':{relative(p):parent.sha(p) for p in paths},'O_O_not_reused_as_direct_or_fair_gain':True}
+
+
+ def adapted_source():
+     source=sealed.adapted_source()
+     changes={"ROOT=BASE/'matrix-w8-001'":"ROOT=BASE/"+repr(relative(ROOT)),
+         "PLAN=BASE/'matrix-timed-v5-plan.json'":"PLAN=BASE/"+repr(relative(PLAN)),
+-        "ROLES=('direct','gateway')":"ROLES=('control','treatment')",
+-        "return f'c{c:03d}-workers8-v5'":"return f'c{c:03d}-overlap-oo-v19-r2-v4'",
+-        'HOLD,CHARGE,INHERITED=14640,250,36262':'HOLD,CHARGE,INHERITED=14640,250,38262',
+-        'from matrix_timed_verify_v5 import verify':'from overlap_oo_verifier_v2 import verify',
+-        'matrix_native_timed_tier_v5':'semantic_overlap_native_OO_v19_r2_v4',
+-        "base_name='nc' if role=='direct' else 'nt'":"base_name='nc' if role=='control' else 'nt'",
++        "return f'c{c:03d}-workers8-v5'":"return f'c{c:03d}-overlap-do-v19-r2-v1'",
++        'HOLD,CHARGE,INHERITED=14640,250,36262':'HOLD,CHARGE,INHERITED=14640,250,38762',
++        'from matrix_timed_verify_v5 import verify':'from overlap_do_verifier_v1 import verify',
++        'matrix_native_timed_tier_v5':'semantic_overlap_native_DO_v19_r2_v1',
+         "'score_eligible':False,'formal_acceptance':False,'candidate':identity":"'score_eligible':False,'formal_acceptance':False,'performance_valid':False,'formal_pairs_added':0,'candidate':identity",
+-        "if role=='gateway':save(batch/'configuration-verification.json',g.acquire.verify_actual_config(batch,'control-2ms'))":"save(batch/'configuration-verification.json',_VERIFY_CONFIG(g.acquire,batch,role))"}
++        "if role=='gateway':save(batch/'configuration-verification.json',g.acquire.verify_actual_config(batch,'control-2ms'))":"if role=='gateway':save(batch/'configuration-verification.json',_VERIFY_CONFIG(g.acquire,batch,role))"}
+     for before,after in changes.items():source=parent.once(source,before,after)
+     anchor="                verify_frozen(c,root);g.bench.final_resources(batch);g.acquire.final_role_resources(batch,base)\n                state.update(state='arm_closed'"
+     addition="                verify_frozen(c,root);g.bench.final_resources(batch);g.acquire.final_role_resources(batch,base)\n                physical_cost=_COST_GATE(batch,result,role)\n                write_new(batch/'overlap-cost-verification.json',physical_cost)\n                if physical_cost.get('passed') is not True or physical_cost.get('count_complete') is not True:raise RuntimeError('Complete backend cost gate failed; retain capture and stop next arm')\n                state.update(state='arm_closed'"
+@@ -82,7 +72,7 @@
+     return source.replace(sealed.SCOPE,SCOPE)
+
+
+-c=types.ModuleType('_overlap_native_OO_v19_r2')
++c=types.ModuleType('_overlap_native_DO_v19_r2')
+ c.__file__=str(BASE/'matrix_timed_controller_v4.py')
+ exec(compile(adapted_source(),__file__+'::pinned-v5-OOnly','exec'),c.__dict__)
+ c._COST_GATE=cost.verify
+@@ -99,16 +89,16 @@
+
+ def verify_plan():
+     old=sealed.verify_plan();plan=parent.read(PLAN)
+-    expected={'schema':'semantic_overlap_OO_plan_v19_r2_v4','scope':SCOPE,'root':str(ROOT),'tier':c.tier(64),
+-        'roles':['control','treatment'],'new_native_arms':['control','treatment'],'expected_windows':2,
+-        'overlap_upstream_by_role':{'control':False,'treatment':True},'arm_prediction_bytes':450*1024**2,
++    expected={'schema':'semantic_overlap_DO_plan_v19_r2_v1','scope':SCOPE,'root':str(ROOT),'tier':c.tier(64),
++        'roles':['direct','gateway'],'new_native_arms':['direct','gateway'],'expected_windows':2,
++        'overlap_upstream_by_role':{'direct':None,'gateway':True},'arm_prediction_bytes':450*1024**2,
+         'pair_prediction_bytes':900*1024**2,'arm_charge_seconds':250,'pair_charge_seconds':500,
+         'outer_seconds':240,'protected_hold_seconds':14640,'backend_capacity':1024,
+         'inherited_charge_floor_seconds':INHERITED,'native_start_headroom_bytes':HEADROOM,
+-        'formal_pairs_added':0,'performance_valid':False,'fair_D_O':False,
++        'formal_pairs_added':0,'performance_valid':False,'fair_D_O':True,
+         'parent_plan_sha256':parent.sha(sealed.PLAN),'value_gates':gate.VALUE_GATES,'quiescence':QUIET,
+         'Mock_cost_contract':contract_binding(),'adapted_prime_metadata_sha256':hashlib.sha256(prime_source().encode()).hexdigest(),
+-        'short_namespace':short_root_binding(),'retained_v2_failure':failed_v2_binding(),'retained_v3_failure':failed_v3_binding()}
++        'short_namespace':short_root_binding(),'OO_prerequisite':oo_prerequisite_binding()}
+     if any(plan.get(k)!=v for k,v in expected.items()):raise RuntimeError('O/O frozen scope/resource identity drift')
+     for name in ('native_source_sha256','common_source_plan','real_functional_probe'):
+         if plan.get(name)!=old[name]:raise RuntimeError('Original capture qualification changed')
+@@ -144,7 +134,7 @@
+     class Stack(prior):
+         def set_role(self,role):
+             super().set_role(role)
+-            self.template['cache']['l3']['overlap_upstream']=role=='treatment'
++            self.template['cache']['l3']['overlap_upstream']=role=='gateway'
+         def snapshot(self,outdir,tag):
+             if tag=='after' and hasattr(self,'_overlap_load_start'):
+                 quiescence(self,Path(outdir))
+@@ -172,7 +162,7 @@
+     binding=parent.read(Path(batch)/'native/gateway-config-binding.json')
+     with Path(binding['path']).open(encoding='utf-8') as handle:actual=acquire.YAML(typ='safe').load(handle)
+     enabled=actual['cache']['l3'].get('overlap_upstream')
+-    if type(enabled) is not bool or enabled!=(role=='treatment'):raise RuntimeError('Actual per-role overlap flag mismatch')
++    if type(enabled) is not bool or enabled!=(role=='gateway'):raise RuntimeError('Actual per-role overlap flag mismatch')
+     normalized=acquire.normalized_config(actual,parent.read(Path(batch)/'native/ready.json')['ports'])
+     normalized['cache']['l3'].pop('overlap_upstream')
+     value.update(role=role,overlap_upstream=enabled,normalized_except_overlap_sha256=hashlib.sha256(json.dumps(normalized,sort_keys=True,separators=(',',':')).encode()).hexdigest())
+@@ -191,10 +181,7 @@
+ _runner_source=c.runner_source
+ def runner_source(concurrency=64):
+     source=_runner_source(concurrency)
+-    for before,after in {"if role not in ('direct', 'gateway'):":"if role not in ('control', 'treatment'):",
+-        "arm = 'baseline' if role == 'direct' else 'l3'":"arm = 'l3'",
+-        "'acquire_timeout_ms': 2 if role == 'gateway' else None":"'acquire_timeout_ms': 2",
+-        "            window['snapshot_failure'] = repr(error)":"            window['snapshot_failure'] = repr(error)\n            window.update(state='failed', cost_incomplete=True, forced_or_unverified_terminal_cost=True)"}.items():source=parent.once(source,before,after)
++    source=parent.once(source,"            window['snapshot_failure'] = repr(error)","            window['snapshot_failure'] = repr(error)\n            window.update(state='failed', cost_incomplete=True, forced_or_unverified_terminal_cost=True)")
+     anchor='            proc = subprocess.Popen(argv, cwd=out, env=environment(out), stdout=stdout, stderr=stderr,'
+     return parent.once(source,anchor,'            _NATIVE_START_HEADROOM(root, out / "native-start-headroom.json")\n            stack._overlap_load_start=time.monotonic()\n'+anchor)
+ c.runner_source=runner_source
+@@ -252,13 +239,13 @@
+
+ def prepare():
+     old=sealed.verify_plan()
+-    short_root_binding();failed_v2_binding();failed_v3_binding()
++    short_root_binding();oo_prerequisite_binding()
+     if ROOT.exists() or PLAN.exists():raise FileExistsError('Never overwrite/retry frozen O/O namespace')
+     ledger=parent.sha(BASE/'load-ledger.jsonl');candidate=parent.read(HERE/'candidate-v19.json')
+     b={'candidate_sha256':parent.sha(HERE/'candidate-v19.json'),'binary_sha256':candidate['binary']['sha256'],
+        'build_receipt_sha256':parent.sha(HERE/'build-receipt-v19.json'),'independent_review_sha256':parent.sha(HERE/'independent-review-v19.json')}
+     g=configure_graph(_graph(),b)
+-    if g.bench.charged()!=INHERITED:raise RuntimeError('Expected inherited38262 before prospective freeze')
++    if g.bench.charged()!=INHERITED:raise RuntimeError('Expected inherited38762 before prospective freeze')
+     g.acquire.verify_identity(HERE,HERE)
+     if not g.acquire.build_temp_state(HERE)['empty_or_cleaned']:raise RuntimeError('Canonical build staging not empty')
+     for path in [*(HERE/n for n in OWN),*AUX,CONTRACT]:
+@@ -268,9 +255,9 @@
+         source=sealed.ROOT/'data/c064'/name;target=data/name
+         with target.open('xb') as f:f.write(source.read_bytes())
+         if parent.sha(source)!=parent.sha(target):raise RuntimeError('Frozen finite input copy changed')
+-    plan={'schema':'semantic_overlap_OO_plan_v19_r2_v4','state':'prospective_source_frozen_no_execution_admission',
+-        'scope':SCOPE,'root':str(ROOT),'tier':c.tier(64),'roles':['control','treatment'],
+-        'new_native_arms':['control','treatment'],'expected_windows':2,'overlap_upstream_by_role':{'control':False,'treatment':True},
++    plan={'schema':'semantic_overlap_DO_plan_v19_r2_v1','state':'prospective_source_frozen_no_execution_admission',
++        'scope':SCOPE,'root':str(ROOT),'tier':c.tier(64),'roles':['direct','gateway'],
++        'new_native_arms':['direct','gateway'],'expected_windows':2,'overlap_upstream_by_role':{'direct':None,'gateway':True},
+         'parent_plan_sha256':parent.sha(sealed.PLAN),'candidate_binding':b,
+         'script_sha256':{**old['script_sha256'],'matrix-timed-v5-plan.json':parent.sha(sealed.PLAN),
+             **{relative(p):parent.sha(p) for p in [*(HERE/n for n in OWN),*AUX,CONTRACT]}},
+@@ -281,10 +268,10 @@
+         'arm_prediction_bytes':450*1024**2,'pair_prediction_bytes':900*1024**2,'arm_charge_seconds':250,'pair_charge_seconds':500,
+         'outer_seconds':240,'protected_hold_seconds':14640,'backend_capacity':1024,'inherited_charge_floor_seconds':INHERITED,
+         'native_start_headroom_bytes':HEADROOM,'value_gates':gate.VALUE_GATES,'quiescence':QUIET,'Mock_cost_contract':contract_binding(),
+-        'short_namespace':short_root_binding(),'retained_v2_failure':failed_v2_binding(),'retained_v3_failure':failed_v3_binding(),
+-        'formal_pairs_added':0,'performance_valid':False,'fair_D_O':False,'prepare_runs_load_or_live_admission':False,
+-        'cost_scope':'Separate all-backend attempt/unit accounting, not old delivery-selected diagnostic count. Unknown Do-only work stays null and fails count completeness; exact remote lifetime remains independently unknown.',
+-        'limits':'Original per-arm/global/RAM/disk/live/source/cleanup gates unchanged. No archival refund or new candidate slot. Pair must obtain fresh full900MiB admission.'}
++        'short_namespace':short_root_binding(),'OO_prerequisite':oo_prerequisite_binding(),
++        'formal_pairs_added':0,'performance_valid':False,'fair_D_O':True,'prepare_runs_load_or_live_admission':False,
++        'cost_scope':'Gateway all-attempt per-ID accounting unchanged. Direct native sent-header IDs join stages; four original anonymous primes close aggregate count/units only, with per-prime mapping unknown. Precise remote lifetimes remain unknown.',
++        'limits':'Original per-arm/global/RAM/disk/live/source/cleanup gates unchanged. Same fresh original direct/Gateway topology; no archival refund or new candidate slot. Pair requires fresh full900MiB admission.'}
+     parent.write_new(PLAN,plan);protocol=c.prepare(64,ROOT)
+     if parent.sha(BASE/'load-ledger.jsonl')!=ledger:raise RuntimeError('Preparation changed load ledger')
+     return protocol
+@@ -292,17 +279,15 @@
+
+ def execute():
+     state=c.execute(64,ROOT)
+-    data=ROOT/'data/c064/labels.jsonl';metrics={};configs=[];costs={}
++    data=ROOT/'data/c064/labels.jsonl';metrics={};costs={}
+     for role in c.ROLES:
+         batch=ROOT/'batches'/f'c064-{role}'
+         result=parent.read(batch/'matrix-integrity-verification.json')
+         metrics[role]=gate.metrics(batch,result,data)
+-        configs.append(parent.read(batch/'configuration-verification.json')['normalized_except_overlap_sha256'])
+         costs[role]=parent.read(batch/'overlap-cost-verification.json')
+-    if len(set(configs))!=1:raise RuntimeError('Role configuration differs beyond declared overlap flag')
+-    value={'scope':SCOPE,'metrics':metrics,'value_gate':gate.value_gate(metrics['control'],metrics['treatment']),
+-        'all_backend_costs':costs,'capture_integrity':state.get('capture_integrity'),'formal_pairs_added':0,'performance_valid':False,'fair_D_O':False}
+-    parent.write_new(ROOT/'OO-value-and-cost-decision.json',value)
++    value={'scope':SCOPE,'metrics':metrics,'value_gate':gate.value_gate(metrics['direct'],metrics['gateway']),
++        'all_backend_costs':costs,'capture_integrity':state.get('capture_integrity'),'formal_pairs_added':0,'performance_valid':False,'fair_D_O':True}
++    parent.write_new(ROOT/'DO-value-and-cost-decision.json',value)
+     return value

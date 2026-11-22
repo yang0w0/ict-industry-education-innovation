@@ -1,0 +1,589 @@
+{
+  "scope": "Same actual attempt-02 four-Mock C32/60s engineering D/G only; offline review, no formal two-Mock score and no optimization implemented",
+  "conclusions": [
+    "387条慢节点可见回源占410条超线的94.39%，全部超过269.924ms；同请求Mock首正文与queue/prefill另列，慢节点物理服务时延是直接超线来源。",
+    "慢回源275次标tie_break_weighted_random、112次lowest_cost；但本批关闭完整评分日志，不能确定tie带包含快节点，更不能沿用历史92%结论声称本批由并发项主导。",
+    "本批非prime 1653条guard无改派；评估期1098条因4候选不等于2而保留原选择。guard nodes提供在途，不提供可信物理剩余容量。",
+    "387次慢回源中386次两台快节点均有在途，只有1次满足至少一台本地零在途的必要条件，且为冷启动期。V04严格可信空闲门几乎没有可证明机会；不能把387条称为已有可安全改派机会。",
+    "只消除慢节点尾仍留23条超线；完整达标还需处理快17/HIT6，但它们不足以解释主要超线量。"
+  ],
+  "inputs": {
+    "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\raw\\D.jsonl": "4b9f7f6fdec802d217b8ad17bfc162f45669553db821b47335dff1528666a2cc",
+    "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\raw\\G.jsonl": "36710efddfdac7e303366ab1ef6e57755d01d8824908b419d5272830505aebb7",
+    "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\logs\\G-gateway.log": "d11339697fde1251b72290cb2a24e604bbd340f1137e3f2fe0a139276d39e19a",
+    "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\G-requests-audited.json": "63973031110f43c9e0bafe29795c9d749eefc1160adde71a58e6d8a4c39dafae",
+    "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\G0.json": "443804fec26dfd62945da9f448b56d4c3d5c4b77054bf21147ebe0255c24af28"
+  },
+  "baseline_source_check": {
+    "internal/routing/scheduler.go": {
+      "actual_sha256": "7bf308deef657604c33610682f6d16cbf2e4ef38a4a3202c8a417c7e500acc2d",
+      "same_as_90002": true
+    },
+    "internal/routing/decode_guard.go": {
+      "actual_sha256": "7ed7dc0b5241d3c8ab12b70c5e3a2473039b6327acc3591aedc02891d6d425b3",
+      "same_as_90002": true
+    },
+    "internal/routing/first_token.go": {
+      "actual_sha256": "735f5a46a69ecd38dbf8824f6b4b3f5f93de8722f1b6ca88631b7915114d3568",
+      "same_as_90002": true
+    }
+  },
+  "target_ms": 269.92401420000004,
+  "denominators": {
+    "D_nonprime": 968,
+    "G_nonprime": 1653,
+    "gateway_request_lines_including4prime": 1657,
+    "G_to_gateway_joined": 1653
+  },
+  "cohorts": {
+    "slow_visible_origin": {
+      "n": 387,
+      "above_target_n": 387,
+      "native_ttft_ms": {
+        "n": 387,
+        "min": 382.9012,
+        "p50": 398.7662,
+        "p95": 426.37176,
+        "p99": 447.12815399999994,
+        "max": 1009.7705,
+        "mean": 404.7175294573644
+      },
+      "mock_first_content_elapsed_ms": {
+        "n": 387,
+        "min": 380.57,
+        "p50": 393.208,
+        "p95": 401.6121,
+        "p99": 407.18374,
+        "max": 409.418,
+        "mean": 393.1999457364341
+      },
+      "mock_queue_wall_ms": {
+        "n": 387,
+        "min": 0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0,
+        "mean": 0.0
+      },
+      "mock_prefill_wall_ms": {
+        "n": 387,
+        "min": 260.011,
+        "p50": 260.361,
+        "p95": 260.6119,
+        "p99": 260.85956,
+        "max": 261.799,
+        "mean": 260.3631472868217
+      },
+      "guard_reasons": {
+        "fit_or_calibration_preserve_S1": 133,
+        "not_exactly_two_known_eligible_candidates": 254
+      },
+      "guard_node_count": {
+        "4": 387
+      },
+      "guard_redirected_n": 0,
+      "route_strategy": {
+        "tie_break_weighted_random": 275,
+        "lowest_cost": 112
+      },
+      "decision_elapsed_ms": {
+        "n": 387,
+        "min": 0,
+        "p50": 0.0,
+        "p95": 0.6957,
+        "p99": 1.009,
+        "max": 1.519,
+        "mean": 0.1287596899224806
+      }
+    },
+    "fast_visible_origin": {
+      "n": 695,
+      "above_target_n": 17,
+      "native_ttft_ms": {
+        "n": 695,
+        "min": 193.3947,
+        "p50": 204.5817,
+        "p95": 246.38868999999994,
+        "p99": 295.46687799999967,
+        "max": 401.6133,
+        "mean": 212.2169743884892
+      },
+      "mock_first_content_elapsed_ms": {
+        "n": 695,
+        "min": 189.561,
+        "p50": 198.241,
+        "p95": 203.44189999999998,
+        "p99": 205.18449999999999,
+        "max": 207.686,
+        "mean": 199.06887338129496
+      },
+      "mock_queue_wall_ms": {
+        "n": 695,
+        "min": 0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0,
+        "mean": 0.0
+      },
+      "mock_prefill_wall_ms": {
+        "n": 695,
+        "min": 120.004,
+        "p50": 120.344,
+        "p95": 120.617,
+        "p99": 120.86424,
+        "max": 129.462,
+        "mean": 120.36196402877698
+      },
+      "guard_reasons": {
+        "fit_or_calibration_preserve_S1": 235,
+        "not_exactly_two_known_eligible_candidates": 460
+      },
+      "guard_node_count": {
+        "4": 695
+      },
+      "guard_redirected_n": 0,
+      "route_strategy": {
+        "tie_break_weighted_random": 365,
+        "lowest_cost": 330
+      },
+      "decision_elapsed_ms": {
+        "n": 695,
+        "min": 0.0,
+        "p50": 0.0,
+        "p95": 0.6698999999999999,
+        "p99": 1.0073599999999996,
+        "max": 11.575,
+        "mean": 0.1482158273381295
+      }
+    },
+    "replay_HIT": {
+      "n": 571,
+      "above_target_n": 6,
+      "native_ttft_ms": {
+        "n": 571,
+        "min": 38.3061,
+        "p50": 87.7109,
+        "p95": 171.52425,
+        "p99": 302.78962999999345,
+        "max": 850.3175,
+        "mean": 101.67141103327495
+      },
+      "mock_first_content_elapsed_ms": {
+        "n": 11,
+        "min": 196.841,
+        "p50": 197.569,
+        "p95": 297.90999999999997,
+        "p99": 374.0108000000001,
+        "max": 393.036,
+        "mean": 215.9319090909091
+      },
+      "mock_queue_wall_ms": {
+        "n": 571,
+        "min": 0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0,
+        "mean": 0.0
+      },
+      "mock_prefill_wall_ms": {
+        "n": 571,
+        "min": 120.006,
+        "p50": 120.496,
+        "p95": 260.5685,
+        "p99": 260.6572,
+        "max": 260.984,
+        "mean": 170.62251313485115
+      },
+      "guard_reasons": {
+        "fit_or_calibration_preserve_S1": 187,
+        "not_exactly_two_known_eligible_candidates": 384
+      },
+      "guard_node_count": {
+        "4": 571
+      },
+      "guard_redirected_n": 0,
+      "route_strategy": {
+        "null": 571
+      },
+      "decision_elapsed_ms": {
+        "n": 571,
+        "min": 0.0,
+        "p50": 0.0,
+        "p95": 0.69,
+        "p99": 1.0075999999999998,
+        "max": 2.039,
+        "mean": 0.14678108581436078
+      }
+    }
+  },
+  "guard": {
+    "nonprime_reasons": {
+      "fit_or_calibration_preserve_S1": 555,
+      "not_exactly_two_known_eligible_candidates": 1098
+    },
+    "nonprime_redirected": 0,
+    "scope": "nodes count is guard snapshot, not documented full scored/rejected list; do not infer all scoring eligibility from it"
+  },
+  "physical_capacity": {
+    "slow_visible_origin_guard_snapshots_with_both_fast": 387,
+    "min_fast_local_inflight_plus_reserved": {
+      "n": 387,
+      "min": 0,
+      "p50": 8.0,
+      "p95": 8.0,
+      "p99": 9.0,
+      "max": 9,
+      "mean": 7.8242894056847545
+    },
+    "max_fast_local_inflight_plus_reserved": {
+      "n": 387,
+      "min": 1,
+      "p50": 8.0,
+      "p95": 9.0,
+      "p99": 9.0,
+      "max": 9,
+      "mean": 8.338501291989663
+    },
+    "slow_visible_origin_with_any_fast_local_zero": 1,
+    "meaning": "local-zero is necessary, insufficient for V04 trusted idle. No capacity-observer A/D/scrape clock/alias proof in this baseline; no instantaneous physical spare capacity claim. Mock terminal queue is completed factual stage, not unselected counterfactual.",
+    "physical_backend_terminals": {
+      "mock-1": {
+        "terminal_stages_including_primes_and_speculation": 531,
+        "status_counts": {
+          "completed": 351,
+          "cancelled_or_incomplete": 180
+        },
+        "queue_wall_ms": {
+          "n": 531,
+          "min": 0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0,
+          "mean": 0.0
+        },
+        "output_work_units": {
+          "n": 531,
+          "min": 0,
+          "p50": 128.0,
+          "p95": 128.0,
+          "p99": 128.0,
+          "max": 128,
+          "mean": 84.95668549905838
+        }
+      },
+      "mock-2": {
+        "terminal_stages_including_primes_and_speculation": 532,
+        "status_counts": {
+          "cancelled_or_incomplete": 186,
+          "completed": 346
+        },
+        "queue_wall_ms": {
+          "n": 532,
+          "min": 0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0,
+          "mean": 0.0
+        },
+        "output_work_units": {
+          "n": 532,
+          "min": 0,
+          "p50": 128.0,
+          "p95": 128.0,
+          "p99": 128.0,
+          "max": 128,
+          "mean": 83.66917293233082
+        }
+      },
+      "mock-3": {
+        "terminal_stages_including_primes_and_speculation": 296,
+        "status_counts": {
+          "completed": 195,
+          "cancelled_or_incomplete": 101
+        },
+        "queue_wall_ms": {
+          "n": 296,
+          "min": 0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0,
+          "mean": 0.0
+        },
+        "output_work_units": {
+          "n": 296,
+          "min": 0,
+          "p50": 128.0,
+          "p95": 128.0,
+          "p99": 128.0,
+          "max": 128,
+          "mean": 84.32432432432432
+        }
+      },
+      "mock-4": {
+        "terminal_stages_including_primes_and_speculation": 298,
+        "status_counts": {
+          "completed": 194,
+          "cancelled_or_incomplete": 104
+        },
+        "queue_wall_ms": {
+          "n": 298,
+          "min": 0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0,
+          "mean": 0.0
+        },
+        "output_work_units": {
+          "n": 298,
+          "min": 0,
+          "p50": 128.0,
+          "p95": 128.0,
+          "p99": 128.0,
+          "max": 128,
+          "mean": 83.44295302013423
+        }
+      }
+    }
+  },
+  "scoring_evidence": {
+    "complete_route_decision_evidence_present_n": 0,
+    "selected_route_explain_present_n": 1082,
+    "G_config_log_decisions": false,
+    "output_class_counts": {
+      "medium": 1653
+    },
+    "contribution_causality": "UNKNOWN in this batch; selected scalar total cost does not identify component weights or best-fast difference."
+  },
+  "fixed_trace_slow_zero_sensitivity": {
+    "p99_ms": 283.15196800000007,
+    "remaining_over_target_n": 23,
+    "meaning": "Set slow-origin TTFT to impossible0, every other timing fixed. Sensitivity only, not achievable/physical queue bound; even this leaves23 above target."
+  },
+  "actual_request_examples": [
+    {
+      "request_id": "rcdiag-G-000002",
+      "upstream_attempt_id": "req_1794618194406_6_471404f7",
+      "raw_G_line": 31,
+      "gateway_log_line": 48,
+      "cohort": "NEW",
+      "backend": "bench-0-3",
+      "native_ttft_ms": 393.5611,
+      "route_strategy": "tie_break_weighted_random",
+      "route_explain": "选中 bench-0-3 (cost=0.1300, 策略=tie_break_weighted_random)",
+      "decode_guard_reason": "fit_or_calibration_preserve_S1",
+      "guard_original": "bench-0-3",
+      "guard_chosen": "bench-0-3",
+      "guard_nodes": [
+        {
+          "id": "bench-0-1",
+          "raw_inflight": 1,
+          "reserved": 0,
+          "projected_inflight": 2
+        },
+        {
+          "id": "bench-0-2",
+          "raw_inflight": 0,
+          "reserved": 0,
+          "projected_inflight": 1
+        },
+        {
+          "id": "bench-0-3",
+          "raw_inflight": 0,
+          "reserved": 0,
+          "projected_inflight": 1
+        },
+        {
+          "id": "bench-0-4",
+          "raw_inflight": 0,
+          "reserved": 0,
+          "projected_inflight": 1
+        }
+      ],
+      "mock_log_line": 3,
+      "mock_queue_wall_ms": 0,
+      "mock_prefill_wall_ms": 260.074,
+      "mock_first_content_elapsed_ms": 392.434
+    },
+    {
+      "request_id": "rcdiag-G-000004",
+      "upstream_attempt_id": "req_1794618194413_8_5d331d33",
+      "raw_G_line": 32,
+      "gateway_log_line": 49,
+      "cohort": "NEW",
+      "backend": "bench-0-4",
+      "native_ttft_ms": 403.1428,
+      "route_strategy": "lowest_cost",
+      "route_explain": "选中 bench-0-4 (cost=0.1299, 策略=lowest_cost)",
+      "decode_guard_reason": "fit_or_calibration_preserve_S1",
+      "guard_original": "bench-0-4",
+      "guard_chosen": "bench-0-4",
+      "guard_nodes": [
+        {
+          "id": "bench-0-1",
+          "raw_inflight": 1,
+          "reserved": 0,
+          "projected_inflight": 2
+        },
+        {
+          "id": "bench-0-2",
+          "raw_inflight": 1,
+          "reserved": 0,
+          "projected_inflight": 2
+        },
+        {
+          "id": "bench-0-3",
+          "raw_inflight": 1,
+          "reserved": 0,
+          "projected_inflight": 2
+        },
+        {
+          "id": "bench-0-4",
+          "raw_inflight": 0,
+          "reserved": 0,
+          "projected_inflight": 1
+        }
+      ],
+      "mock_log_line": 4,
+      "mock_queue_wall_ms": 0,
+      "mock_prefill_wall_ms": 260.493,
+      "mock_first_content_elapsed_ms": 393.284
+    },
+    {
+      "request_id": "rcdiag-G-000005",
+      "upstream_attempt_id": "req_1794618194416_9_8bd3dbd7",
+      "raw_G_line": 33,
+      "gateway_log_line": 50,
+      "cohort": "REPEAT",
+      "backend": "bench-0-4",
+      "native_ttft_ms": 1009.7705,
+      "route_strategy": "tie_break_weighted_random",
+      "route_explain": "选中 bench-0-4 (cost=0.3499, 策略=tie_break_weighted_random)",
+      "decode_guard_reason": "fit_or_calibration_preserve_S1",
+      "guard_original": "bench-0-4",
+      "guard_chosen": "bench-0-4",
+      "guard_nodes": [
+        {
+          "id": "bench-0-1",
+          "raw_inflight": 1,
+          "reserved": 0,
+          "projected_inflight": 2
+        },
+        {
+          "id": "bench-0-2",
+          "raw_inflight": 1,
+          "reserved": 0,
+          "projected_inflight": 2
+        },
+        {
+          "id": "bench-0-3",
+          "raw_inflight": 1,
+          "reserved": 0,
+          "projected_inflight": 2
+        },
+        {
+          "id": "bench-0-4",
+          "raw_inflight": 1,
+          "reserved": 0,
+          "projected_inflight": 2
+        }
+      ],
+      "mock_log_line": 5,
+      "mock_queue_wall_ms": 0,
+      "mock_prefill_wall_ms": 260.37,
+      "mock_first_content_elapsed_ms": 392.648
+    }
+  ],
+  "accurate_observation_fields": {
+    "existing": [
+      "raw.G.headers.X-Request-Id",
+      "G-requests-audited.upstream_attempt_id",
+      "content_ttft_ms",
+      "backend",
+      "origin_stage.first_content_elapsed_ms/queue_wall_ms/prefill_wall_ms/decode_wall_ms/output_work_units",
+      "gateway.route_strategy/route_explain",
+      "gateway.decode_guard_decision.reason/Original/Chosen/redirected/nodes.raw_inflight/reserved/projected_inflight",
+      "gateway.gateway_decision_started_elapsed_ms/gateway_decision_completed_elapsed_ms/gateway_dispatch_started_elapsed_ms",
+      "gateway.first_visible_ttft_ns",
+      "gateway.semantic_query_ms",
+      "gateway.request_execution_selected_outcome",
+      "gateway.semantic_overlap_do_calls"
+    ],
+    "missing": [
+      "route_decision_evidence.candidate_scores.cost/contributions/output_class",
+      "route_decision_evidence.fields ewma_ttft_ms/effective_inflight/queue_depth + validity/sample timestamps",
+      "original rejected_candidates + rejection stage",
+      "capacity observer same-generation A/D and per-alias scrapeStart/receive/publish/captured evidence",
+      "exact physical backend request arrival/departure timeline for alternate routing counterfactual"
+    ]
+  },
+  "next_round_single_factor_recommendation": {
+    "first": "单独增加完整路由决策观察(log_decisions false→true)，保持90002二进制、策略/权重/容量/缓存预算和输入全部固定；这是补齐本批因果证据，不计作优化收益。若总管已有新的同批完整候选日志则直接离线复核，避免重跑。",
+    "reason": "现证据已证明慢服务导致超线，但没有证明下一次把哪条请求移到哪台快节点可改善且不使快节点排队/TPOT恶化；V04 idle门缺实机会。",
+    "optimization_after_cause_bound": "若同批完整分数证明快节点是最优但慢节点落入tie带，则下一优化轮只变tie_epsilon；若慢节点本身综合分更优，则tie修改无主因收益，必须先定影响TTFT的单一权重/归一化因素。当前不选数值、不参数搜索。不要直接切first_token：decode_guard配置只接受weighted_cost，需要同时关guard，已是第二因素。当前不建议扩大容量、删除慢节点或改变guard二候选约束。",
+    "module_boundary": {
+      "M7_owner": [
+        "internal/routing/first_token.go",
+        "internal/routing/scheduler.go",
+        "internal/routing/*_test.go"
+      ],
+      "M0_owner": [
+        "routing.strategy",
+        "routing.log_decisions",
+        "routing.weights/TTFT normalize/capacity thresholds"
+      ],
+      "cross_module": "M4/M5/M11仅读接口；不修改注册采集、实际Do/结束计数、缓存门、Mock延迟/容量/输出单位。"
+    },
+    "risk": "改首选会集中快节点并改变并发/解码批处理，当前零queue不能证明额外387条不会排队或拖慢解码。需反序同条件工程配对及TPOT/ITL/吞吐2%筛线；本轮不改配置/代码、不执行。"
+  },
+  "source_references": [
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\decode_guard.go",
+      "line": 277,
+      "field": "if len(ctx.Nodes) != 2"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\decode_guard.go",
+      "line": 61,
+      "field": "if strategy != StrategyWeightedCost"
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4008,
+      "field": "b.ConcurrencyNorm ="
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\scheduler.go",
+      "line": 4028,
+      "field": "b.TTFTNorm ="
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\internal\\routing\\first_token.go",
+      "line": 19,
+      "field": "func "
+    },
+    {
+      "file": "workspace/routecache-supervisor-20261114-01\\member-validation\\attempt-02\\source\\docs\\interfaces\\api.md",
+      "line": 336,
+      "field": "routing.log_decisions: false"
+    }
+  ],
+  "validation": {
+    "ran": "Python read-only log/CSV/JSON joining and SHA256; no historical recomputation repeated",
+    "Go_HTTP_services_load": "NOT_RUN",
+    "product_or_config_changes": false
+  },
+  "unknowns": [
+    "full same-batch weighted scoring contribution",
+    "trusted nonidle capacity and safe redirect count",
+    "full actual arrival/departure counterfactual under fast-only concentration",
+    "independent reverse-order result",
+    "formal two-Mock600s+120s pairs"
+  ]
+}

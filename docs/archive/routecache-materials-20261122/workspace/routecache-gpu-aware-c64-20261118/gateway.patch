@@ -1,0 +1,610 @@
+diff --git a/cmd/gateway/main.go b/cmd/gateway/main.go
+index 139d11e..4ebbb75 100644
+--- a/cmd/gateway/main.go
++++ b/cmd/gateway/main.go
+@@ -642,6 +642,8 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
+ 	if cfg.Routing.TTFTNormalizeMS > 0 {
+ 		sc.TTFTNormalizeMS = cfg.Routing.TTFTNormalizeMS
+ 	}
++	sc.FirstTokenGPUGroups = cfg.Routing.FirstTokenGPUGroups
++	sc.FirstTokenReplicaPenaltyMS = cfg.Routing.FirstTokenReplicaPenaltyMS
+ 	if cfg.Routing.QueueNormalize > 0 {
+ 		sc.QueueNormalize = cfg.Routing.QueueNormalize
+ 	}
+@@ -916,6 +918,11 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
+ 		adm.Fallback = cfg.Routing.Admission.Fallback
+ 	}
+ 	sc.Admission = adm
++	// Complete node budgets are authoritative when no shared cap is requested.
++	// Otherwise retain the legacy default for endpoints without a known limit.
++	if cfg.Routing.MaxConcurrencyPerInstance == 0 && allEndpointsHaveRequestBudgets(cfg.Models, adm) {
++		sc.MaxConcurrencyPerInstance = 0
++	}
+ 	sc.InputIsolation = routing.InputIsolationConfig{
+ 		Enabled:             cfg.Routing.InputIsolation.Enabled,
+ 		InputTokenThreshold: cfg.Routing.InputIsolation.InputTokenThreshold,
+@@ -1246,6 +1253,22 @@ func l3AdmissionDescription(s1 cache.Stage1Options, t cache.SemanticTuningOption
+ 		t.Breaker.FailureThreshold, t.Breaker.Open)
+ }
+
++func allEndpointsHaveRequestBudgets(models []config.ModelConfig, adm routing.AdmissionConfig) bool {
++	if !adm.Enabled {
++		return false
++	}
++	count := 0
++	for _, model := range models {
++		for _, endpoint := range model.Endpoints {
++			if adm.BudgetFor(endpoint.ID).MaxInflightRequests <= 0 {
++				return false
++			}
++			count++
++		}
++	}
++	return count > 0
++}
++
+ // gatewayQueueConfig maps queue options through the M0 effective-value contract.
+ func gatewayQueueConfig(cfg *config.Config) routing.QueueConfig {
+ 	qc := routing.DefaultQueueConfig()
+diff --git a/config/config.first-token.example.yaml b/config/config.first-token.example.yaml
+index 3d19419..a5f33d3 100644
+--- a/config/config.first-token.example.yaml
++++ b/config/config.first-token.example.yaml
+@@ -7,6 +7,9 @@ upstream:
+   max_conns_per_host: 512
+   max_idle_conns_per_host: 512
+ routing:
++  # Optional physical GPU map, verified by deployment; empty keeps node scoring.
++  first_token_gpu_groups: {}
++  first_token_replica_penalty_ms: 0
+   strategy: first_token
+   max_concurrency_per_instance: 512
+   ttft_normalize_ms: 3000
+diff --git a/docs/interfaces/api.md b/docs/interfaces/api.md
+index fc23c10..a1e7288 100644
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -37,6 +37,11 @@
+
+ ## 对外接口
+
++2026-11-17 首字反馈：真实流式回源在完整 SSE 事件首次含有效可见内容时，
++调用 M4 `WorkTicket.StartDecodeObserved`，传配置 EWMA alpha 和既有
++`upstream_first_visible_ttft` 上游派发时钟。role-only、注释、无效事件、缓存回放
++不提供该样本；网关缓存/排队耗时不混入。完成成功、错误、取消及槽位释放语义不变。
++
+ ### L3 完整判定（2026-11-16）
+
+ v2：M8的独立完整workflow容量默认64，每调用计数；满额仍按现有failure-open路径回源并记录 `semantic_decision_complete=false`，不伪装已完成MISS、不新增HTTP枚举。已接纳工作等待真实模型槽，父取消/Reset/关闭可取消；M11的原请求体上限（缺省8MiB）不变。该界限约束新增L3等待，不替代HTTP/租户/上游及exact-singleflight各自的并发边界。
+@@ -1273,6 +1278,8 @@ tpot_crosscheck_consistent=true
+
+ ## 变更记录
+
++2026-11-17：首次有效可见 SSE 内容即时上报独立 TTFT 反馈；完整成功与错误统计仍在结束时更新。
++
+ 2026-11-16 v2：明确有限workflow满额未完成、已接纳查询等待模型槽与字节界限的API语义。
+
+ 2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。
+diff --git a/docs/interfaces/config.md b/docs/interfaces/config.md
+index 79a627a..54f4d7c 100644
+--- a/docs/interfaces/config.md
++++ b/docs/interfaces/config.md
+@@ -22,6 +22,12 @@
+
+ ## 对外接口
+
++2026-11-18 变更：新增可选 `routing.first_token_gpu_groups`（endpoint ID → 物理 GPU 标识）
++与 `first_token_replica_penalty_ms`（非负有限毫秒，默认 0）。映射为空时保持原策略；
++非空必须使用 first_token，覆盖全部已配置 endpoint，拒绝未知 ID、空 GPU 标识及前后空白。
++正惩罚要求映射非空。映射来自部署核实的物理设备身份，不能从节点名称推断。
++这两个字段只影响软排序，不增设节点或 GPU 的并发上限。
++
+ ### L3 完整判定（2026-11-16）
+
+ v2 冻结：`cache.l3.complete_lookup_max_workflows` 为非负整数，0/缺省由 M8 采用默认64，正值为完整模式全部已接纳调用（包括同key共享等待者）的独立有限上限；不扩充 `max_concurrent_queries` 或向量槽，也不复用后台画像队列。入口满保留未完成 overload，票据内模型等待不因2ms准入预算退出。仅完整模式把共享模型服务故障计时放在实际RPC开始后，父取消、最后等待者、Reset及关闭仍可退出等待。旧模式行为不变。
+diff --git a/docs/interfaces/gateway.md b/docs/interfaces/gateway.md
+index 27e9a7d..7f5b985 100644
+--- a/docs/interfaces/gateway.md
++++ b/docs/interfaces/gateway.md
+@@ -30,6 +30,9 @@
+
+ ## 对外接口
+
++2026-11-18 变更：M12 将 `first_token_gpu_groups` 与 `first_token_replica_penalty_ms`
++传给 M7；M7 构造时复制映射。部署按实际 GPU 身份填表，不推断节点名称，不修改节点容量。
++
+ ### L3 完整判定（2026-11-16）
+
+ v2装配 `CompleteLookupMaxWorkflows`：原样把M0非负值传给M8，0采用M8默认64；不改变实际模型/向量并发、后台队列、M3超时及原HTTP请求体上限。
+@@ -165,6 +168,8 @@ CPU profile 可在受控采样期间从管理密钥保护的 `/debug/pprof/profi
+
+ ### 关键装配细节
+
++节点并发上限：当 `routing.max_concurrency_per_instance=0`、`routing.admission.enabled=true`，且每个已登记 endpoint 的有效 `max_inflight_requests` 都为正数时，M12 将 M7 的共享并发上限设为 0，仅由逐节点预算限制请求数，避免默认 64 再次截断较大节点。有效预算通过 M7 `AdmissionConfig.BudgetFor` 读取，包含 default 与 overrides 的合并。节点预算应来自对应节点的部署并发上限；当前采集器不会自动发现或刷新此上限。显式正数共享上限仍生效；未启用准入、预算覆盖不完整或无 endpoint 时保留原有默认行为。队列、原子租约和错误码保持不变。
++
+ | 位置 | 细节 |
+ | --- | --- |
+ | 上游超时 | `cfg.Upstream.ResponseHeaderTimeoutMS > 0` 时用配置值，否则用 `config.DefaultUpstreamResponseHeaderTimeout`（60s） |
+@@ -273,6 +278,8 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
+
+ ## 变更记录
+
++2026-11-17：完整逐节点请求预算接管零值共享上限，修复已声明 96 并发的节点仍被默认 64 截断的问题。装配行为测试覆盖 16/96 异构节点、显式共享上限、缺失节点预算及旧准入关闭配置。
++
+ 2026-11-16 v2：装配独立完整workflow容量，默认64，仅在完整模式生效。
+
+ 2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。
+diff --git a/docs/interfaces/registry.md b/docs/interfaces/registry.md
+index 414a27a..67ad1e6 100644
+--- a/docs/interfaces/registry.md
++++ b/docs/interfaces/registry.md
+@@ -20,6 +20,16 @@
+
+ ## 对外接口
+
++### 首字实时反馈（2026-11-17）
++
++`WorkTicket.StartDecodeObserved(alpha, ttftMS)` 在首个有效可见内容到达时调用，
++与 `StartDecode()` 共用幂等状态和 ActiveDecode 交接。ttftMS 仅为上游派发到
++首个可见内容的实测时长；有效正有限值及 (0,1] alpha 更新独立的
++`Signals.LiveTTFTMS/LiveTTFTSamples/LiveTTFTAt`。已 Finish 或重复通知不计样。
++该信号表示首字已经到达，不证明整条请求成功；后续错误或取消不撤销已发生的
++首字事实。完成成功 EWMA、错误率和熔断仍仅由原有结束路径更新。
++旧 `StartDecode()` 不产生实时 TTFT 样本，缺失测量保持未知。
++
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
+
+ `Options.CapacityObserverEnabled` 默认 false；`Registry.CapacityObserverEnabled()`
+@@ -491,6 +501,8 @@ func PureDecodeTPOTMS(pureTPOTMS float64, valid bool) (float64, bool)
+
+ ## 变更记录
+
++2026-11-17：新增上述按 WorkTicket 幂等的独立首字实时反馈；不改变完成成功统计。
++
+ 2026-11-15：decode/长度反馈不再刷新 TTFT 的 `LastSampleAt`；修复 `StartDecode` 与并发 `Finish` 间活跃解码增量晚到而残留的计数竞态。新鲜度各阶段独立，取消只保证本地闭合，远端结束无证据仍为 UNKNOWN；不增加配置或改变熔断投票。
+
+ 2026-11-15：澄清 M11 的后端 TTFT 反馈起点与不可观测排除规则；M4 接口和统计有效性不变。
+diff --git a/docs/interfaces/routing.md b/docs/interfaces/routing.md
+index e7c9df6..040fae2 100644
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -131,7 +131,24 @@ CommitRegistered桥接；保留S1旧评分、原过滤/容量门、实际完成
+
+ ### 首字优先策略 `first_token`（2026-10-29）
+
+-显式配置 `routing.strategy: first_token` 才启用；缺省 `weighted_cost` 逐位保持原行为。候选仍先经健康、熔断、上下文和容量硬过滤，随后以近期观测TTFT（沿用陈旧回退）作为毫秒成本，不再用并发/TPOT权重抵消明显的首字差异。无有效观测时回退集群中位数，再回退 `ttft_normalize_ms`，缺失值不视为零。`tie_epsilon × 最佳TTFT` 定义固定平局带，仅在该带内优先较少的有效在途量；fair-share不改写主排序。Pick与Explain使用同一成本；Decision.CostUnit为`ms`，PredictedTTFTMS是历史观测估计，不是未观测未来排队的精确预测。
++2026-11-18 变更：可选 `FirstTokenGPUGroups` / `FirstTokenReplicaPenaltyMS` 与 M0
++同名配置装配。每张卡聚合全部模型、全部成员（包括本请求已排除成员）的有效剩余
++Token 工作量；这是网关预计输入输出工作量与未提交预留，不是实测纯 prefill Token。
++成本增加 `weights.concurrency × ttft_normalize_ms × 共享卡工作量 / decode_tokens_normalize`。
++卡内优先较低首字基础成本的成员，近似相同时倾向已有负载；其余成员增加配置的
++副本争用惩罚。所有项均为软排序估值，原节点准入、容量回退、取消释放不变。
++Pick/Explain 使用同一处理；候选保留基础成本、GPU 标识、共享工作成本与副本惩罚。
++无映射或其他策略不进入该路径；这些估值不能作为后端排队或算力容量的实测证据。
++
++2026-11-17 变更：排序成本在历史 TTFT 基础上加入首字待处理压力：
++`weights.concurrency × ttft_normalize_ms × max(0, effective_inflight - ActiveDecode) / max(1, queue_normalize)`。
++该项包括尚未提交的预留，已进入 decode 的请求不算首字待处理；它是排序启发值，
++不是后端排队的实测耗时。固定平局带应用于加压后的成本，`PredictedTTFTMS`
++相应为启发式估值。first_token 的快照至预留串行交接，防止并发选点使用同一空闲
++快照。容量准入上限不变，不新增限流。仅该策略使用比完成样本更新、未超过既有
++陈旧窗口的 M4 `LiveTTFT*` 独立反馈；它不代表请求完整成功。其他策略不变。
++
++显式配置 `routing.strategy: first_token` 才启用；缺省 `weighted_cost` 保持原行为。候选仍先经健康、熔断、上下文和容量硬过滤。近期观测 TTFT（沿用陈旧回退）与上述待首字压力组成毫秒成本。无有效观测时使用集群中位数和 `ttft_normalize_ms` 中较大的值，缺失值不视为零，避免压力项让未经验证的中位数吸走突发。`tie_epsilon × 最佳成本` 定义固定平局带，带内优先较少有效在途；fair-share不改写主排序。Pick与Explain使用同一成本；Decision.CostUnit为`ms`，PredictedTTFTMS不是后端排队实测值。
+
+ `routing.input_isolation` 缺省关闭。打开后按 M6 估算输入长度把长请求放进 `members`，`reserved_slots` 留给长请求；`overflow=supplemental` 仅在池内节点排队后的预计首字慢于补充节点立即处理时才使用补充节点。不迁移已经发出的请求。新增忙原因 `长输入保留容量`，仍走 503/队列，不并入故障原因。`routing.admission.default.max_conns` 为 0 时不新增连接门；正数按在途请求计连接，维度 `connections`，与空闲连接池分开。满载仍返回 `ErrAllAtCapacity`，由既有队列映射 429/503，客户端取消仍为 499。
+
+diff --git a/internal/api/server.go b/internal/api/server.go
+index 93404f3..69a86b7 100644
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -3088,7 +3088,13 @@ func (s *Server) pipeStream(w http.ResponseWriter, r *http.Request, resp *backen
+ 			recordUpstreamFirstVisible(fields, start, at)
+ 			observation.visible(at)
+ 			if work != nil {
+-				work.StartDecode()
++				alpha := 0.0
++				if s.reg != nil {
++					alpha = s.reg.EWMAAlpha()
++				} else if cfg := s.cfg.Load(); cfg != nil {
++					alpha = cfg.Routing.EWMAAlpha
++				}
++				work.StartDecodeObserved(alpha, upstreamFirstVisibleTTFTMS(fields))
+ 			}
+ 		}
+ 		// 可见内容事件：首条给出 TTFT 的终点，末条给出解码窗口的终点，
+diff --git a/internal/config/config.go b/internal/config/config.go
+index 61d356e..bd14e44 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -334,6 +334,9 @@ type PrefixConf struct {
+ // 全部外置的理由：权重必须能在压测中现场调整以观察效果，
+ // 若写死在代码里，"调整算法权重"这一演示动作就需要重新编译，无法现场演示。
+ type RoutingConfig struct {
++	// Optional physical GPU identities; absent preserves per-instance scoring.
++	FirstTokenGPUGroups        map[string]string `yaml:"first_token_gpu_groups"`
++	FirstTokenReplicaPenaltyMS float64           `yaml:"first_token_replica_penalty_ms"`
+ 	// CapacityObserver is passive evidence only; absent/false preserves R0.
+ 	CapacityObserver RoutingCapacityObserverConfig `yaml:"capacity_observer"`
+ 	// Weights 是成本函数各项权重。
+@@ -1735,7 +1738,7 @@ type SemanticCacheConfig struct {
+ 	// CompleteLookup waits for the complete semantic decision before origin.
+ 	// It disables foreground query/sync performance deadlines, not caller
+ 	// cancellation, bounded admission, dependency timeouts or background budgets.
+-	CompleteLookup      bool `yaml:"complete_lookup"`
++	CompleteLookup bool `yaml:"complete_lookup"`
+ 	// CompleteLookupMaxWorkflows bounds all admitted complete lookups, including
+ 	// shared waiters. Zero uses M8's documented default of 64; model slots do not change.
+ 	CompleteLookupMaxWorkflows CompleteWorkflowLimit `yaml:"complete_lookup_max_workflows"`
+@@ -1944,6 +1947,7 @@ func expandEnv(s string) (string, error) {
+ // Validate 校验配置的完整性。
+ func (c *Config) Validate() error {
+ 	var errs []error
++	errs = append(errs, c.validateFirstTokenGPU()...)
+ 	if c.Upstream.MaxIdleConns < 0 {
+ 		errs = append(errs, errors.New("upstream.max_idle_conns 不能为负数"))
+ 	}
+diff --git a/internal/registry/registry.go b/internal/registry/registry.go
+index 6f61227..5ef578a 100644
+--- a/internal/registry/registry.go
++++ b/internal/registry/registry.go
+@@ -422,6 +422,11 @@ type Signals struct {
+ 	// EWMAAvg are 指数加权移动平均，用于平滑瞬时抖动。
+ 	// EWMATTFTMS 为平均首 Token 延迟（毫秒）。
+ 	EWMATTFTMS float64
++	// LiveTTFT is first-visible feedback from streams that may still be running.
++	// It is separate from completed-success EWMA and never counts as success.
++	LiveTTFTMS      float64
++	LiveTTFTSamples int64
++	LiveTTFTAt      time.Time
+ 	// EWMAErrorRate 为错误率（0~1）。
+ 	EWMAErrorRate float64
+ 	// EWMASamples 为已积累的样本数，为 0 时上层应使用集群中位数而非 0。
+diff --git a/internal/registry/workload.go b/internal/registry/workload.go
+index 345f8c0..18da201 100644
+--- a/internal/registry/workload.go
++++ b/internal/registry/workload.go
+@@ -12,6 +12,7 @@
+ package registry
+
+ import (
++	"math"
+ 	"sync"
+ 	"time"
+ )
+@@ -141,6 +142,12 @@ func (in *Instance) BeginWork(expectedTokens int64) *WorkTicket {
+ // 幂等：重复调用只会计一次活跃解码数。首 Token 之前调用它没有意义
+ // （那时请求还在 prefill / 排队），因此调用点必须放在"确实收到首 Token"处。
+ func (t *WorkTicket) StartDecode() {
++	t.StartDecodeObserved(0, 0)
++}
++
++// StartDecodeObserved also publishes dispatch-to-first-visible latency once.
++// This live observation does not update completed-request or error counters.
++func (t *WorkTicket) StartDecodeObserved(alpha, ttftMS float64) {
+ 	if t == nil || t.inst == nil {
+ 		return
+ 	}
+@@ -157,6 +164,16 @@ func (t *WorkTicket) StartDecode() {
+ 	// leaving the subsequent increment permanently unbalanced.
+ 	t.inst.mu.Lock()
+ 	t.inst.signals.ActiveDecode++
++	if ttftMS > 0 && !math.IsNaN(ttftMS) && !math.IsInf(ttftMS, 0) && alpha > 0 && alpha <= 1 {
++		sig := &t.inst.signals
++		if sig.LiveTTFTSamples == 0 {
++			sig.LiveTTFTMS = ttftMS
++		} else {
++			sig.LiveTTFTMS = alpha*ttftMS + (1-alpha)*sig.LiveTTFTMS
++		}
++		sig.LiveTTFTSamples++
++		sig.LiveTTFTAt = t.lastAt
++	}
+ 	t.inst.signals.UpdatedAt = time.Now()
+ 	t.inst.mu.Unlock()
+ 	t.mu.Unlock()
+diff --git a/internal/routing/first_token.go b/internal/routing/first_token.go
+index c885341..d829095 100644
+--- a/internal/routing/first_token.go
++++ b/internal/routing/first_token.go
+@@ -44,12 +44,18 @@ func applyInputFirstTokenCost(b *ScoreBreakdown, v registry.InstanceView, tokens
+ 	if cfg.Strategy != StrategyFirstToken || !cfg.InputIsolation.Enabled {
+ 		return
+ 	}
+-	b.Cost = inputFirstTokenCost(v, b.Cost, tokens)
++	base := b.FirstTokenBaseMS
++	if base <= 0 {
++		base = b.Cost
++	}
++	pressure := b.Cost - base
++	b.FirstTokenBaseMS = inputFirstTokenCost(v, base, tokens)
++	b.Cost = b.FirstTokenBaseMS + pressure
+ 	b.PredictedTTFTMS = b.Cost
+ }
+
+-// firstTokenPreferred only balances load inside the best latency band. A lower
+-// concurrency cannot promote a materially slower candidate above that band.
++// firstTokenPreferred breaks ties after pending-first-token pressure has already
++// entered each candidate's cost. It keeps that adjusted band fixed.
+ // Pick still rechecks all budgets atomically and tries the remaining candidates
+ // if the preferred node filled after the scoring snapshot.
+ func firstTokenPreferred(sorted []ScoreBreakdown, epsilon float64) ScoreBreakdown {
+@@ -94,3 +100,50 @@ func firstTokenProbe(sorted []ScoreBreakdown, epsilon float64) (ScoreBreakdown,
+ 	}
+ 	return oldest, found
+ }
++
++// Shared GPU work is counted across all configured models, including work on
++// siblings excluded from the current request. This is a soft cost, never a cap.
++func (s *Scheduler) applyFirstTokenGPUCost(scored []ScoreBreakdown, load *schedLoad, cfg Config, weights Weights) {
++	if cfg.Strategy != StrategyFirstToken || len(cfg.FirstTokenGPUGroups) == 0 {
++		return
++	}
++	work := map[string]float64{}
++	for _, view := range s.reg.AllInstances() {
++		if group := cfg.FirstTokenGPUGroups[view.ID]; group != "" {
++			work[group] += float64(s.effectiveTokensInflightFrom(view, load))
++		}
++	}
++	preferred := map[string]int{}
++	for i := range scored {
++		row := &scored[i]
++		group := cfg.FirstTokenGPUGroups[row.InstanceID]
++		if group == "" {
++			continue
++		}
++		j, exists := preferred[group]
++		if !exists {
++			preferred[group] = i
++			continue
++		}
++		best := scored[j]
++		band := cfg.TieEpsilon * math.Min(best.FirstTokenBaseMS, row.FirstTokenBaseMS)
++		if row.TTFTSignalValid && !best.TTFTSignalValid || row.TTFTSignalValid == best.TTFTSignalValid &&
++			(row.FirstTokenBaseMS < best.FirstTokenBaseMS-band || math.Abs(row.FirstTokenBaseMS-best.FirstTokenBaseMS) <= band && row.EffectiveInflight > best.EffectiveInflight) {
++			preferred[group] = i
++		}
++	}
++	for i := range scored {
++		row := &scored[i]
++		group := cfg.FirstTokenGPUGroups[row.InstanceID]
++		if group == "" {
++			continue
++		}
++		row.FirstTokenGPUGroup = group
++		row.FirstTokenGPUWorkMS = weights.Concurrency * cfg.TTFTNormalizeMS * work[group] / math.Max(1, cfg.DecodeTokensNormalize)
++		if preferred[group] != i {
++			row.FirstTokenReplicaPenaltyMS = cfg.FirstTokenReplicaPenaltyMS
++		}
++		row.Cost += row.FirstTokenGPUWorkMS + row.FirstTokenReplicaPenaltyMS
++		row.PredictedTTFTMS = row.Cost
++	}
++}
+diff --git a/internal/routing/first_token_test.go b/internal/routing/first_token_test.go
+index 3f46194..d9a760b 100644
+--- a/internal/routing/first_token_test.go
++++ b/internal/routing/first_token_test.go
+@@ -51,6 +51,95 @@ func TestFirstTokenPrefersLatencyThenFallsBackAtCapacity(t *testing.T) {
+ 	}
+ }
+
++func TestFirstTokenBurstUsesPendingReservationsBeforeResponses(t *testing.T) {
++	reg := buildRegistry(t, 32768, "a", "b", "c", "d")
++	for id, latency := range map[string]float64{"a": 185, "b": 101, "c": 109, "d": 78} {
++		inst := reg.Get(id)
++		inst.ForceHealthy()
++		inst.OnRequestStart()
++		inst.OnRequestEnd(.2, latency, false)
++	}
++	cfg := DefaultConfig()
++	cfg.Strategy = StrategyFirstToken
++	cfg.MaxConcurrencyPerInstance = 32
++	s, err := NewScheduler(cfg, reg, fakeEstimator{tokens: 10})
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(s.Close)
++	var wg sync.WaitGroup
++	var mu sync.Mutex
++	counts := map[string]int{}
++	var leases []*Lease
++	for i := 0; i < 64; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			v, _, lease, err := s.Pick("m1", nil)
++			if err != nil {
++				t.Error(err)
++				return
++			}
++			mu.Lock()
++			counts[v.ID]++
++			leases = append(leases, lease)
++			mu.Unlock()
++		}()
++	}
++	wg.Wait()
++	defer func() {
++		for _, lease := range leases {
++			lease.Cancel()
++		}
++	}()
++	for _, id := range []string{"a", "b", "c", "d"} {
++		if counts[id] < 10 || counts[id] > 22 {
++			t.Fatalf("burst concentrated before any first-token feedback: %v", counts)
++		}
++	}
++	// These are ranking preferences, not a new admission ceiling.
++	for i := 64; i < 128; i++ {
++		_, _, lease, err := s.Pick("m1", nil)
++		if err != nil {
++			t.Fatalf("node capacity was reduced at request %d: %v", i+1, err)
++		}
++		leases = append(leases, lease)
++	}
++	if _, _, _, err := s.Pick("m1", nil); !errors.Is(err, ErrAllAtCapacity) {
++		t.Fatalf("actual four-node capacity must remain 128: %v", err)
++	}
++}
++
++func TestFirstTokenUsesLiveFeedbackAndDistinguishesDecode(t *testing.T) {
++	s := firstTokenScheduler(t, 32, false)
++	inst := s.reg.Get("fast")
++	inst.OnRequestStart()
++	work := inst.BeginWork(10)
++	defer work.Finish()
++	before, _, _, _ := s.Explain("m1", nil)
++	work.StartDecodeObserved(.2, 5000)
++	after, _, _, _ := s.Explain("m1", nil)
++	for _, row := range before {
++		if row.InstanceID == "fast" && row.Cost <= 2000 {
++			t.Fatal("pending request did not affect ranking")
++		}
++	}
++	for _, row := range after {
++		if row.InstanceID == "fast" && row.Cost != 5000 {
++			t.Fatalf("live feedback or decode pressure incorrect: %+v", row)
++		}
++	}
++	view, _, lease, err := s.Pick("m1", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer lease.Cancel()
++	if view.ID != "slow" {
++		t.Fatal("selection waited for the slow stream to finish")
++	}
++	inst.OnRequestEndCanceled()
++}
++
+ func TestFirstTokenExplainAndUnknownValues(t *testing.T) {
+ 	s := firstTokenScheduler(t, 2, false)
+ 	scores, _, _, err := s.Explain("m1", nil)
+diff --git a/internal/routing/origin_first_token_test.go b/internal/routing/origin_first_token_test.go
+index 03963d7..e973f0c 100644
+--- a/internal/routing/origin_first_token_test.go
++++ b/internal/routing/origin_first_token_test.go
+@@ -14,7 +14,7 @@ func TestOriginFirstTokenBandAndFallback(t *testing.T) {
+ 		cap        int64
+ 		down, want string
+ 	}{
+-		{"latency_jitter_with_spare_fast_peer", [3]float64{200, 230, 400}, [3]int{16, 8, 0}, 0, "", "b"},
++		{"pending_first_tokens_outweigh_idle_latency_difference", [3]float64{200, 230, 400}, [3]int{16, 8, 0}, 0, "", "c"},
+ 		{"identity_a", [3]float64{200, 400, 400}, [3]int{}, 0, "", "a"},
+ 		{"identity_b", [3]float64{400, 200, 400}, [3]int{}, 0, "", "b"},
+ 		{"fast_capacity_exhausted", [3]float64{200, 400, 500}, [3]int{16, 0, 0}, 16, "", "b"},
+diff --git a/internal/routing/scheduler.go b/internal/routing/scheduler.go
+index 90331fe..0941b8c 100644
+--- a/internal/routing/scheduler.go
++++ b/internal/routing/scheduler.go
+@@ -157,6 +157,9 @@ func (w Weights) Sum() float64 {
+
+ // Config 是调度器配置。
+ type Config struct {
++	FirstTokenGPUGroups        map[string]string
++	FirstTokenReplicaPenaltyMS float64
++
+ 	DecodeGuard DecodeGuardConfig
+ 	Weights     Weights
+ 	// EWMAAlpha 传递给注册中心用于更新平滑值。
+@@ -615,7 +618,11 @@ type ScoreBreakdown struct {
+ 	// EffectiveInflight 是"真实在途 + 未提交预留"，即硬过滤与并发归一化
+ 	// 实际使用的口径。RawInflight 是注册中心侧的真实在途计数。
+ 	// 两者分开暴露，是为了让"为什么这个实例被判定为繁忙"可直接核对。
+-	EffectiveInflight int64
++	EffectiveInflight          int64
++	FirstTokenBaseMS           float64
++	FirstTokenGPUGroup         string
++	FirstTokenGPUWorkMS        float64
++	FirstTokenReplicaPenaltyMS float64
+
+ 	// AffinityRaw 是未经过负载门控的原始亲和度。
+ 	AffinityRaw float64
+@@ -1238,6 +1245,8 @@ type AffinityFromKey interface {
+
+ // Scheduler 实现两阶段调度。
+ type Scheduler struct {
++	firstTokenPickMu sync.Mutex // pending-work snapshot through reservation
++
+ 	guardPickMu  sync.Mutex // guard snapshot -> selection -> successful reservation, and registration handoff
+ 	guardStateMu sync.Mutex
+ 	decodeGuard  *decodeGuardState
+@@ -1362,6 +1371,14 @@ type Scheduler struct {
+
+ // NewScheduler 创建调度器。
+ func NewScheduler(cfg Config, reg *registry.Registry, est Estimator) (*Scheduler, error) {
++	if cfg.FirstTokenReplicaPenaltyMS < 0 || math.IsNaN(cfg.FirstTokenReplicaPenaltyMS) || math.IsInf(cfg.FirstTokenReplicaPenaltyMS, 0) {
++		return nil, fmt.Errorf("first-token replica penalty must be finite and nonnegative")
++	}
++	groups := make(map[string]string, len(cfg.FirstTokenGPUGroups))
++	for id, group := range cfg.FirstTokenGPUGroups {
++		groups[id] = group
++	}
++	cfg.FirstTokenGPUGroups = groups
+ 	if err := cfg.Weights.Validate(); err != nil {
+ 		return nil, err
+ 	}
+@@ -1674,6 +1691,10 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
+ 	cfg := s.cfg
+ 	logDecisions := s.logDecisions
+ 	s.mu.Unlock()
++	if cfg.Strategy == StrategyFirstToken {
++		s.firstTokenPickMu.Lock()
++		defer s.firstTokenPickMu.Unlock()
++	}
+ 	s.pressureOffered.Add(1)
+ 	// One consistent read of reservation and dispatch share for every candidate.
+ 	// scoreWith used to lock s.mu again for each of the 32 instances; at 5000 RPS
+@@ -2178,6 +2199,7 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
+ 		}
+ 		scored = append(scored, b)
+ 	}
++	s.applyFirstTokenGPUCost(scored, load, cfg, weights)
+ 	if serviceMode && cfg.PredictionGuard.Enabled {
+ 		markPredictionGuardNearBest(scored, cfg.PredictionGuard.UncertaintyMS)
+ 	}
+@@ -2271,6 +2293,11 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
+ 	if etaMode || firstTokenMode {
+ 		epsilon = cfg.TieEpsilon * best.Cost
+ 	}
++	if firstTokenMode && len(cfg.FirstTokenGPUGroups) > 0 {
++		// Shared work is common to siblings; it must not widen their latency tie
++		// until the replica contention preference is accidentally erased.
++		epsilon = cfg.TieEpsilon * best.FirstTokenBaseMS
++	}
+ 	if capacityMode && cfg.Capacity.TieEpsilon > 0 {
+ 		epsilon = cfg.Capacity.TieEpsilon
+ 	}
+@@ -3664,6 +3691,7 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
+ 		out = append(out, b)
+ 	}
+
++	s.applyFirstTokenGPUCost(out, load, cfg, weights)
+ 	reserved := make(map[string]int, len(views))
+ 	for _, v := range views {
+ 		reserved[v.ID] = s.reservedFor(v.ID)
+@@ -4383,6 +4411,25 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
+ 			}
+ 		}
+ 		b.CostUnit = "ms"
++		// A first-visible sample can arrive well before the stream finishes.
++		// Completed-success EWMA and failure accounting remain independent.
++		if sig := v.Signals; sig.LiveTTFTSamples > 0 && !sig.LiveTTFTAt.Before(sig.LastSampleAt) &&
++			time.Since(sig.LiveTTFTAt) < stalenessFull {
++			b.Cost = firstTokenCost(sig.LiveTTFTMS, b.Cost, scfg.TTFTNormalizeMS)
++			b.RawTTFTMS = b.Cost
++			b.TTFTSignalValid = true
++			b.TTFTSignalAgeMS = math.Max(0, float64(time.Since(sig.LiveTTFTAt))/float64(time.Millisecond))
++		}
++		if !b.TTFTSignalValid {
++			// A median is not proof that an unobserved node can absorb a burst.
++			// Keep the existing single cold probe; normal fallback stays conservative.
++			b.Cost = math.Max(b.Cost, ttftNorm)
++		}
++		// Reservations have not started decoding either. Count them immediately
++		// so simultaneous selectors cannot all consume the same idle estimate.
++		pending := max(int64(0), inflight-v.Signals.ActiveDecode)
++		b.FirstTokenBaseMS = b.Cost
++		b.Cost += w.Concurrency * ttftNorm * float64(pending) / math.Max(1, scfg.QueueNormalize)
+ 		b.PredictedTTFTMS = b.Cost
+ 	}
+ 	return b

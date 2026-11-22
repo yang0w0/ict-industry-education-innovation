@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "phase": "post_source_freeze_independent_reserve_complete",
+  "created_utc": "2026-11-11T23:41:56.355616+00:00",
+  "source_freeze": {
+    "receipt_path": "workspace/l3-retrieval-opt-20261111-01\\V4-SOURCE-FROZEN.json",
+    "receipt_sha256": "c5c7b7239315e5178fafeb73d629706ea19973c9298b514c8f1225b43afba57c",
+    "at_utc": "2026-11-11T23:32:17.037346+00:00",
+    "binary_sha256": "795cc8a33b773abe306a299838a49be1e23dd453cee65ff8873f6c14851fefe7",
+    "source_inventory_sha256": "7d0d2fa9f285349a20a767b586ca3195e2d99daf76bb41e163e2dd0b6a48bedf",
+    "source_frozen": true
+  },
+  "counts": {
+    "facts": 1000,
+    "training_rows": 3000,
+    "positive": 2000,
+    "unseen": 1000,
+    "same_number_hard_negative": 1000,
+    "fence": 150,
+    "reserve_total": 4150,
+    "tenant_probes": 50,
+    "model_probes": 50,
+    "revision_probes": 50
+  },
+  "reserve_files": {
+    "heldout-queries.jsonl": 3000,
+    "adversarial-same-numbers.jsonl": 1000,
+    "fence-queries.jsonl": 150
+  },
+  "semantic_equivalence": {
+    "answer_text_collision_adversarial": 220,
+    "proven_equivalent_adversarial": 10,
+    "answer_text_collision_without_equivalence_adversarial": 210,
+    "not_equivalent_adversarial": 990,
+    "answer_text_collision_unseen": 148,
+    "proven_equivalent_unseen": 0,
+    "proof_file": "semantic-proof.json",
+    "proof_statuses": [
+      "proven",
+      "not_equivalent"
+    ],
+    "proof_key": [
+      "record_id",
+      "query_sha256"
+    ],
+    "proof_source_key": "equivalent_bank_intent_ids",
+    "answer_text_equality_is_proof": false
+  },
+  "execution_policy": {
+    "positive": "Compare decoded content against independent truth; matching hit must come from complete same-scope equivalent fact.",
+    "unseen": "All 1000 require MISS; HIT or MERGED fails strict NEW isolation even if answer text coincides.",
+    "adversarial_not_equivalent": "All 990 require MISS; answer-text collision does not authorize HIT or MERGED.",
+    "adversarial_proven": "For 10 proven-equivalent requests, executor may allow a correct same-scope hit only after resolving its actual native point to a proven bank intent/anchor. Equal text or reference-intent mismatch alone cannot decide.",
+    "scope_probe": "All 150 require successful authorized HTTP200 request and isolation MISS. Auth failure, unknown model or unexecuted revision switch is NOT_RUN, never PASS.",
+    "legacy_training_metadata": "Training allow_same_answer_from_other_intents and duplicated expected-answer hashes do not establish semantic equivalence and must not override these strict reserve rules."
+  },
+  "scope_bindings": {
+    "main_tenant": "test-retrieval",
+    "alternate_tenant": "test-retrieval-other",
+    "main_model": "test-retrieval-opt",
+    "alternate_model": "test-retrieval-other",
+    "main_principal_alias": "KEY",
+    "alternate_principal_alias": "OTHER",
+    "source_model_cache_revision": "opt-r1",
+    "revision_probe_model_cache_revision": "opt-r2",
+    "knowledge_revision": "opt-corpus-v1",
+    "revision_switch": "Independent fresh gateway: models[model_id].cache_revision=opt-r2; assembly propagates required runtime revision. No revision request header.",
+    "bindings_source": "Root-provided actual harness bindings, including corrected alternate tenant name.",
+    "scope_probe_execution": "NOT_RUN"
+  },
+  "validation": {
+    "status": "PASS",
+    "independent_truths_checked": 4150,
+    "covered_facts_positive": 1000,
+    "covered_facts_negative": 1000,
+    "covered_facts_unseen_reference": 1000,
+    "old_expanded_bank_rows_hash_checked": 30000,
+    "new_training_rows_hash_checked": 3000,
+    "raw_prompt_collisions": 0,
+    "nfkc_casefold_whitespace_prompt_collisions": 0,
+    "independent_normalization_is_runtime_key_equivalence": false,
+    "unseen_fact_overlap_with_old_and_new_bank": 0,
+    "same_number_negatives_checked": 1000,
+    "queries_unchanged_after_semantic_policy_correction": true,
+    "query_identity_fingerprint_file": "reserve-content-fingerprint.json"
+  },
+  "independence": {
+    "production_m8_source_reads": 0,
+    "optimization_patch_reads": 0,
+    "optimization_diagnostic_reads": 0,
+    "old_query_template_reads": 0,
+    "holdout_authorship_started_only_after_source_freeze": true,
+    "old_bank_fields_used": [
+      "family",
+      "answer_rule",
+      "rule_inputs",
+      "intent_id",
+      "record_id",
+      "prompt_sha256",
+      "normalized_prompt_sha256",
+      "expected_answer",
+      "expected_answer_sha256",
+      "tenant_id",
+      "model",
+      "allowed_scope"
+    ],
+    "http_calls": 0,
+    "model_calls": 0,
+    "go_commands": 0,
+    "vectors_generated": 0
+  },
+  "synthetic_notice": "Synthetic mathematical facts and fully stated policies. No real business policy claims or runtime/model/embedding conclusions. Audit uses independent arithmetic and authored semantic contracts, not independent human paraphrase annotation.",
+  "files": {
+    "facts.jsonl": {
+      "sha256": "cba72ae49052bde99f0485c7e16df7360e5ea805fc947d5ed017d091a51bd234",
+      "bytes": 422035
+    },
+    "anchors.jsonl": {
+      "sha256": "537e0b1970e5db7caac7f0f0c360f44d9e6776a095c57d05872901764d0d68c0",
+      "bytes": 8554505
+    },
+    "native-seed-fixtures.jsonl": {
+      "sha256": "160e8df81b52b38ef6ec2a183c4ca44e725d96431631369585e5ad1a44636d79",
+      "bytes": 2194316
+    },
+    "heldout-queries.jsonl": {
+      "sha256": "117b886aec6ce62a937fa1e237e2369eedd5b6102222991e19e86069348aff33",
+      "bytes": 8320106
+    },
+    "adversarial-same-numbers.jsonl": {
+      "sha256": "ec4b1c6f8e5e8cca42ce4f61288f2f5472d061f6d73ce011c35db7be371b5583",
+      "bytes": 2733056
+    },
+    "fence-queries.jsonl": {
+      "sha256": "b7370a2e2802c60a5801341e87b38ea1b00bc1c65a2b8bb377719995a79f2dd3",
+      "bytes": 418918
+    },
+    "semantic-proof.json": {
+      "sha256": "681936d2763a51f5ac9a762ff212848b0401c57c3cc480eb50afbb189c65f5d4",
+      "bytes": 837306
+    },
+    "audit-reserve.json": {
+      "sha256": "665f05e1cbeb03594ce5265b3ee0da214c6f46b64816449ded74e833737120cf",
+      "bytes": 2480
+    },
+    "reserve-content-fingerprint.json": {
+      "sha256": "fbda4c191d6462a14bfb686df629fc555b4910f216210defda272f2e01d04041",
+      "bytes": 500
+    },
+    "build_reserve.py": {
+      "sha256": "5e80a96068ee46091ac167bbb0a573650915aa1a99f3cdf307052f935a4c38fe",
+      "bytes": 24673
+    },
+    "build_fence.py": {
+      "sha256": "5b6e991826db5b3a274d0371a974f2ca6f888ce55a76774be23e861cde380827",
+      "bytes": 7246
+    },
+    "build_semantic_proof.py": {
+      "sha256": "9e72d8a1d3a414d13c277bd689b71138eacf15e949838699cdd68a4440510e78",
+      "bytes": 5427
+    },
+    "verify_reserve.py": {
+      "sha256": "c9077e76f5cb5a6d1cec6f92263dbe7183c7386d7bad38a56868e7d67038ba6e",
+      "bytes": 15630
+    },
+    "finalize_reserve.py": {
+      "sha256": "d42df617b9027eb95b6b0150b23e2e5a9d0afda2bab815cd190bea06c283a4cb",
+      "bytes": 7048
+    }
+  }
+}

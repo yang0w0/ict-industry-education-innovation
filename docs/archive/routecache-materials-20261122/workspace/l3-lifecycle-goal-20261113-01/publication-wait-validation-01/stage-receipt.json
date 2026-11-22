@@ -1,0 +1,110 @@
+{
+  "version": "v6-publication-wait",
+  "binary_sha256": "534fa31ff75323ee9143863e8572dae464a090a6f3979f7fdb9d0b2b1ea3531a",
+  "source_zip_sha256": "dde713a4cfbee00f3fa7884b2cf64ab85d6d0efbfd59dcf7bac97c37dca9f20b",
+  "files": 828,
+  "validation": [
+    {
+      "name": "directed",
+      "command": [
+        "local-input/go.exe",
+        "test",
+        "./internal/cache",
+        "./internal/config",
+        "./cmd/gateway",
+        "-run",
+        "^TestSemantic(AnswerGuard|Lifecycle)",
+        "-count=1",
+        "-v"
+      ],
+      "exit_code": 0,
+      "seconds": 4.866327200026717
+    },
+    {
+      "name": "api",
+      "command": [
+        "local-input/go.exe",
+        "test",
+        "./internal/api",
+        "-run",
+        "^TestAnswerGuardHTTPAndSSEAdmission$",
+        "-count=1",
+        "-v"
+      ],
+      "exit_code": 0,
+      "seconds": 2.622568199993111
+    },
+    {
+      "name": "full",
+      "command": [
+        "local-input/python.exe",
+        "workspace/l3-lifecycle-goal-20261113-01\\run_checks.py",
+        "checks-11"
+      ],
+      "exit_code": 0,
+      "seconds": 47.089079199999105
+    },
+    {
+      "name": "race",
+      "command": [
+        "local-input/python.exe",
+        "workspace/l3-lifecycle-goal-20261113-01\\run_race.py",
+        "race-lifecycle-06"
+      ],
+      "exit_code": 0,
+      "seconds": 15.082039500004612
+    },
+    {
+      "name": "build",
+      "command": [
+        "local-input/go.exe",
+        "build",
+        "-trimpath",
+        "-ldflags",
+        "-X main.version=l3-lifecycle-goal-20261113-publication-wait",
+        "-o",
+        "workspace/l3-lifecycle-goal-20261113-01\\gateway.exe",
+        "./cmd/gateway"
+      ],
+      "exit_code": 0,
+      "seconds": 2.917613599973265
+    },
+    {
+      "name": "qualify",
+      "command": [
+        "local-input/python.exe",
+        "workspace/l3-lifecycle-goal-20261113-01\\qualify.py",
+        "v6-publication-wait",
+        "checks-11",
+        "race-lifecycle-06.json"
+      ],
+      "exit_code": 0,
+      "seconds": 1.3480817000381649
+    },
+    {
+      "name": "export",
+      "command": [
+        "local-input/python.exe",
+        "workspace/l3-lifecycle-goal-20261113-01\\export_handoff.py",
+        "v6-publication-wait"
+      ],
+      "exit_code": 0,
+      "seconds": 9.444328500016127
+    }
+  ],
+  "correctness_scope": [
+    "original poisoned learning/replay chain rejected; valid origin can learn and hit",
+    "normal retrieval grammar unchanged by private answer guard grammar",
+    "HTTP/SSE origin bytes preserved; invalid cache admission/complete replay rejected",
+    "publication waiting bounded by query concurrency and original request budget; cancellation releases slot",
+    "unready ownership metadata cannot publish an unpinned lifecycle hit"
+  ],
+  "defaults": "answer_guard, eviction, query_memo, publication_wait remain off",
+  "real_C32_status": "NOT_RUN",
+  "adopted": false,
+  "limits": [
+    "Guard numerical proof currently covers complete context-free rectangle tasks only; schema_only is not generic factual proof.",
+    "Local publication gate is not a distributed lock. Shared Qdrant collection remains unsupported.",
+    "No claim of optimum, throughput/latency improvement, or completed real generalization acceptance."
+  ]
+}

@@ -1,0 +1,9 @@
+Root v12真实signal与race收据离线接收
+
+native-signal-candidate-01：exit0，四真实signal场景PASS。正常12unique/12points；embedding503和Put503各实到12次、子exit1；总预算场景原8秒耗尽，子exit1、真实部分写8点，未join计数null。四PID/helper已reap，forced_cleanup=false，依赖active0。
+final-race-signal-01：真实-race父测试内四signal亦PASS；全批仍exit1，测试事件110PASS/1FAIL/1SKIP（含父/子动作，不作独立用例分母）。唯一FAIL为TestSemanticProfileIdentityResetAndCancellation；Redis Reset集成因127.0.0.1:6379不可连SKIP。不能改写为全批通过。
+fixture-reset-race-02：exit0，仅补TestSemanticProfileIdentityResetAndCancellation真实race，不重复四signal。与失败批次全887源图恰一test文件不同：两个私有semanticTask补当前generation；生产Go/module不变，预期断言未降级。旧失败保留，单测补验单独记新源/退出收据。
+两批新signal均为503 Go/module全图且逐文件后验一致；三测试与本线v02在去除注释/空白/分号的词法比较下相同（同时比较build tag）。正常运行子binary d05564b1…；父race运行子binary ba2589b7…，实际文件SHA均核。子gateway均明确child_gateway_race=false，不冒称子服务带race；不同binary身份不混用。
+legacy-signal-baseline-01：冻结旧0f355、生产源匹配原19aa，真实worker_joined后pending9仍发drained；其独立legacy夹具因pending断言FAIL，不是新事件缺失造成的假复现。旧夹具在已检查Wait成功后到达该断言；无单独child PID/exit结构收据，此证据强度如实保留。
+
+全部RESULT/FROZEN/runner/native.jsonl、各config/log/receipt/source-map及关键测试源已按SHA快照；binary只读核SHA/尺寸，原件保留Root。当前仅接收工程定向证据，Root01+Route03新最小组合与精确最终binary/构建绑定仍待另收口。旧公共E2E及角色覆盖补遗不变；未新开Go或服务。

@@ -1,0 +1,126 @@
+--- a/docs/interfaces/tests.md
++++ b/docs/interfaces/tests.md
+@@ -430,6 +430,8 @@
+ ```
+
+ **前提**：`deploy/start.ps1` 已在另一个终端启动服务（或手动启动 mock + gateway）。
++
++`p3-prefix.ps1` 与 `p4-reliability.ps1` 使用 `GATEWAY_KEY` 调用业务接口，管理 GET `/debug/affinity`、`/debug/ratelimit` 必须显式提供独立的 `GATEWAY_ADMIN_KEY`；缺失、空白或与业务密钥相同立即失败，不回落业务密钥。`tests/tail-opt/run_all_isolated.py` 仅在自有测试配置中注入独立的 `admin_api_keys` 并传递该环境变量，保留 `allow_admin_with_api_key=false` 的生产默认及全部原判据。
+
+ **为什么压测资产默认不跑**：它们会重启网关、改后端参数、清空缓存，属于「有副作用的实验」而不是「功能回归」。混在一起会让「跑一遍确认没坏」变得又慢又不可预期。
+
+@@ -655,6 +657,8 @@
+
+ ## 变更记录
+
++2026-11-16：修复 P3/P4 管理只读 GET 错用业务凭据；增加显式独立的 `GATEWAY_ADMIN_KEY`，自有 run-all fixture 配置单独测试管理密钥。M0/M11 实现、生产鉴权默认、run-all 退出码与原断言保持不变；仅属功能回归修复，不构成 C64 性能或事实答案质量验收。
++
+ 2026-11-12：三个独立候选验收工作流（L3、本地模型、桌面）的 Go 固定版本统一为 1.27.4，与 go.mod 的最低补丁版本一致；保留 GOTOOLCHAIN=local 及原触发、权限、验收、超时和产物逻辑。repository-hygiene 继续从 go.mod 读取版本。本次静态核对不代表 hosted CI 已运行通过。
+
+ 2026-11-02（0.2.0）：登记原生桌面验收候选的首功能分支 push/PR 构建入口、只读 hosted runner 边界、完整源码包 v2 谱系与无 `.git` 重建校验、针对性测试源码及大包/小回执分离。实际候选 `5c07abf` 已取得三条隔离 CI 回执；本次 main 集成另记验证，不改正式压测协议，不把 Mock 功能或 UI 场景通过写成正式性能验收。
+--- a/tests/p3-prefix.ps1
++++ b/tests/p3-prefix.ps1
+@@ -20,6 +20,10 @@
+ $ErrorActionPreference = 'Stop'
+ $Base = if ($env:GATEWAY_BASE) { $env:GATEWAY_BASE } else { 'http://127.0.0.1:8080' }
+ $Key = if ($env:GATEWAY_KEY) { $env:GATEWAY_KEY } else { 'sk-dev-local-only' }
++$AdminKey = $env:GATEWAY_ADMIN_KEY
++if ([string]::IsNullOrWhiteSpace($AdminKey) -or $AdminKey -eq $Key) {
++    throw 'GATEWAY_ADMIN_KEY must be set to a separate management key.'
++}
+ $Model = 'qwen2.5-14b-instruct'
+
+ $pass = 0
+@@ -96,7 +100,7 @@
+ # --- 前置：确认亲和目录已启用 ---
+ Write-Host "`n[0] 前置检查：亲和目录是否启用" -ForegroundColor Yellow
+ try {
+-    $aff = Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10
++    $aff = Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10
+     if ($aff.enabled) {
+         Check "前缀亲和已启用" $true ""
+         Write-Host ("       TTL={0}s  单前缀实例上限={1}" -f $aff.stats.ttl_seconds, $aff.stats.max_instances_per_prefix)
+@@ -123,7 +127,7 @@
+ # test. Verify successful requests here; directory reuse below proves affinity.
+ $baselineTotal = ($baseline.Values | Measure-Object -Sum).Sum
+ Check "基线阶段请求全部成功" ($baselineTotal -eq 20) "成功 $baselineTotal / 20"
+-$affinityHitsBefore = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10).stats.hits
++$affinityHitsBefore = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10).stats.hits
+
+ # --- 阶段 2：固定一个长 System Prompt，反复请求不同问题 ---
+ Write-Host "`n[阶段 2] 固定长 System Prompt，发送 30 个不同问题" -ForegroundColor Yellow
+@@ -141,7 +145,7 @@
+ }
+ Write-Host ("       分布: " + (($dist.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', '))
+ Write-Host ("       前 6 次选点: " + ($firstFew -join ' -> '))
+-$affinityHitsAfter = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10).stats.hits
++$affinityHitsAfter = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10).stats.hits
+ Check "共享前缀实际触发亲和目录命中" ($affinityHitsAfter -gt $affinityHitsBefore) "hits: $affinityHitsBefore -> $affinityHitsAfter"
+
+ # --- 阶段 3：判定 ---
+@@ -173,7 +177,7 @@
+ }
+ Start-Sleep -Seconds 3
+ $multi = @{}
+-$multiBefore = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10).stats
++$multiBefore = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10).stats
+ for ($p = 0; $p -lt 4; $p++) {
+     $sysP = "多前缀均衡验证之第 $p 组系统提示词。" +
+         ("这是用于构造足够长前缀的填充内容，确保超过短提示词阈值。" * 10)
+@@ -187,7 +191,7 @@
+ $mShare = if ($mTotal -gt 0) { $mTop / $mTotal } else { 0 }
+ Write-Host ("       整体分布: " + (($multi.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', '))
+ Write-Host ("       最大份额 = {0:P0}" -f $mShare)
+-$multiAfter = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10).stats
++$multiAfter = (Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10).stats
+ Check "不同前缀的32次请求均成功" ($mTotal -eq 32) "成功 $mTotal / 32"
+ Check "四个不同前缀有独立目录记录" ($multiAfter.prefixes -ge 4) "prefixes=$($multiAfter.prefixes)"
+ Check "多个前缀实际产生目录复用" ($multiAfter.hits -gt $multiBefore.hits) "hits: $($multiBefore.hits) -> $($multiAfter.hits)"
+@@ -195,7 +199,7 @@
+ # --- 阶段 4：目录统计 ---
+ Write-Host "`n[阶段 4] 亲和目录统计" -ForegroundColor Yellow
+ try {
+-    $aff = Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10
++    $aff = Invoke-RestMethod -Uri "$Base/debug/affinity" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10
+     $s = $aff.stats
+     Write-Host ("       前缀数={0} 实例数={1} 记录数={2}" -f $s.prefixes, $s.instances, $s.records)
+     Write-Host ("       查询={0} 命中={1} 命中率={2:P1} 已清理={3}" -f $s.lookups, $s.hits, $s.hit_rate, $s.pruned)
+--- a/tests/p4-reliability.ps1
++++ b/tests/p4-reliability.ps1
+@@ -13,6 +13,10 @@
+ $ErrorActionPreference = 'Stop'
+ $Base = if ($env:GATEWAY_BASE) { $env:GATEWAY_BASE } else { 'http://127.0.0.1:8080' }
+ $Key = if ($env:GATEWAY_KEY) { $env:GATEWAY_KEY } else { 'sk-dev-local-only' }
++$AdminKey = $env:GATEWAY_ADMIN_KEY
++if ([string]::IsNullOrWhiteSpace($AdminKey) -or $AdminKey -eq $Key) {
++    throw 'GATEWAY_ADMIN_KEY must be set to a separate management key.'
++}
+ $Model = 'qwen2.5-14b-instruct'
+
+ $pass = 0
+@@ -273,7 +277,7 @@
+ # --- 8. 限流统计接口 ---
+ Write-Host "`n[8] /debug/ratelimit 接口" -ForegroundColor Yellow
+ try {
+-    $rl = Invoke-RestMethod -Uri "$Base/debug/ratelimit" -Headers @{ Authorization = "Bearer $Key" } -TimeoutSec 10
++    $rl = Invoke-RestMethod -Uri "$Base/debug/ratelimit" -Headers @{ Authorization = "Bearer $AdminKey" } -TimeoutSec 10
+     Write-Host ("       启用={0} 放行={1} 拒绝={2} 活跃租户={3} 全局在途={4}" -f `
+         $rl.enabled, $rl.allowed, $rl.rejected, $rl.active_tenants, $rl.global_inflight)
+     Check "限流已启用" ($rl.enabled -eq $true) "enabled=$($rl.enabled)"
+--- a/tests/tail-opt/run_all_isolated.py
++++ b/tests/tail-opt/run_all_isolated.py
+@@ -28,11 +28,12 @@
+     while gp in [9001, 9002, 9003]:
+         gp = base.free_port()
+     cfg = (base.ROOT / "config/config.nogate.yaml").read_text(encoding="utf-8")
+-    cfg = cfg.replace("  allow_anonymous: false", "  trusted_proxies: [127.0.0.1/32]\n  allow_anonymous: false", 1)
++    cfg = cfg.replace("  allow_anonymous: false", "  admin_api_keys: [sk-test-admin-local-only]\n  trusted_proxies: [127.0.0.1/32]\n  allow_anonymous: false", 1)
+     config = out / "gateway.yaml"
+     config.write_text(cfg, encoding="utf-8")
+     env = dict(MAAS_GATEWAY_PROJECT_ROOT=str(base.ROOT), MAAS_GATEWAY_ARTIFACTS_ROOT=str(out / "checks"),
+-        GATEWAY_BASE=f"http://127.0.0.1:{gp}", GATEWAY_KEY="sk-dev-local-only", GATEWAY_MODEL="qwen2.5-14b-instruct")
++        GATEWAY_BASE=f"http://127.0.0.1:{gp}", GATEWAY_KEY="sk-dev-local-only", GATEWAY_ADMIN_KEY="sk-test-admin-local-only",
++        GATEWAY_MODEL="qwen2.5-14b-instruct")
+     owned = []
+     result = dict(state="starting", gateway_port=gp, mock_ports=[9001,9002,9003])
+     try:

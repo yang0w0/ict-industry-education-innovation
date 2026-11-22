@@ -1,0 +1,38 @@
+operating_calibration_v5.py: PREPARED ONLY. No source/helper/current-calibration modifications or business load have been executed by its author.
+
+Run only after the original calibration process has completely exited and its three final artifacts exist:
+  python awake_run.py python operating_calibration_v5.py --run
+
+For a new prepare receipt only (no HTTP/services/Go):
+  python operating_calibration_v5.py --prefix v5-operating-review
+Use a fresh prefix when a PLAN already exists; raw plans/arms are never overwritten. The actual primary run uses the default v5-operating prefix and separate -OPERATING final filenames.
+
+Required existing inputs:
+- epoch-v5/SOURCE-FROZEN.json, source-after.json and bin/candidate-v5-gateway.exe must match.
+- epoch-v5/CALIBRATION-GATE.json, selected-profile.json and best-config.json are complete and preserved byte-for-byte.
+- Original gate safety_qualified=true and strict target_reached=false. Every old evidence SHA, quality/matrix SHA and frozen source file is rechecked.
+- epoch-v5/OPERATING-CALIBRATION-AMENDMENT.json is the pre-registered additional operating workload.
+- final-v4-exec2-positive-queries.jsonl contains all 2000 exposed V4 positives; never select an input subset by observed HIT.
+- epoch-v5/v5-cal-pool-queries.jsonl is the 400-row exposed C1 smoke pool.
+- CPU4 embedding/reranker/Qdrant and tiny origin stay in the same owned dependency processes; the script does not restart or reconfigure these services.
+
+Execution:
+1. Resolve and guard all OUT evidence paths, refusing fresh-v5 and epoch reserve subtrees (including resolved aliases); only two fixed previously audited executables live outside OUT.
+2. Create new candidate profiles changing only pool/wait: 8/25, 16/50, 32/100. Warm flag, core, score .7, margin .06, rerank>=2, EF256 and all other options are inherited unchanged.
+3. Before any service helper/imported load, x-write v5-operating-PROTOCOL.json with source/binary/old gate+evidence/full2000 pool/wrapper hashes; candidate workload locks follow prepare.
+4. Invoke aiperf_v5.prepare -> run_arm(...,'gateway') -> analyze_arm for each candidate. Each has fresh same-parameter/seed fourMock and a 60s C64 strict50:50 dispatch; no baseline arm is run. Final independent baseline/gateway is a separate later experiment.
+5. Require all native count/GT/NEW/readonly/scope/application-concurrency/close checks. For every REPEAT join the actual native response header x-semantic-query-ms, require finite nonnegative value and equality with requests-audited l3_ms; compare derived group metrics too. Missing timing is UNKNOWN, never zero. Correct-HIT-only latency is reported separately and never substitutes for all-REPEAT input/latency.
+6. Choose target-qualified rate>=.9/P95<=100/P99<=200 at highest RPS (then lower P95/pool). If no such candidate, prefer rate>=.9 at lowest P95 then RPS; otherwise highest hit rate then P95. All candidates must have complete timing; no unknown metric can win.
+7. Run selected options on the original exposed 400-row C1 probe: HTTP/SSE/wrong cache/NEW reuse/dependency failure/timeout/shedding/stores all zero, no exact promotions, actual source/config/started/closed/index-ready/vector-warm-settled evidence preserved.
+
+New artifacts only:
+- epoch-v5/v5-operating-MATRIX.json
+- epoch-v5/CALIBRATION-GATE-OPERATING.json
+- epoch-v5/selected-profile-operating.json
+- epoch-v5/best-config-operating.json (the actual winning fourMock gateway configuration)
+- v5-operating-pool{8,16,32}/ full native raw exports, manifests, cache/raw audits and REPEAT timing audits.
+- v5-operating-selected-c1-smoke/ actual h.evaluate-compatible runtime evidence.
+
+The new gate retains original quality and all original evidence. Old selected smoke is demoted to matrix only in the new gate; the new selected smoke exactly matches the new options. AIPerf raw arms remain separate evidence, not falsely recast as h.evaluate runtime rows. prior_gate_file/prior_gate_sha256 plus prior_selected_options bind the untouched old gate and recursively validate its original selected smoke. target_reached remains the original strict instantaneous-stress status false; operating_target_reached is an independent continuous-workload result. No source/scoring policy or thresholds are changed, no future query contents parsed, no real Qwen/A100 performance inferred.
+
+Validation before any real load: AST syntax and 38 pure synthetic checks passed, including actual header versus recorded/group metric checks, missing/NaN/negative timing, measured zero, strict selection hierarchy, old-smoke immutability and future path/resolved-alias rejection. Default prepare exited0 with zero HTTP/Go. Actual operating arms and smoke remain NOT_RUN until root explicitly invokes --run.

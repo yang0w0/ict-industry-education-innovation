@@ -1,0 +1,117 @@
+{
+  "schema": "live_inventory_retry_plan_v1",
+  "at_utc": "2026-11-03T12:49:41.894991+00:00",
+  "status": "code_frozen_offline_only_waiting_independent_review_no_collector_integration",
+  "scope": "Live resource-sampler inventory only. Frozen storage_inventory.py, closed inventories, old001/002/003 protocols, archive helpers and Go source untouched.",
+  "scripts": {
+    "live_inventory_retry.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\live_inventory_retry.py",
+      "sha256": "04cc808abb3b3b2fe2efa86a2dcb4c32a8f5655eb3658e65db3236a76fd9f834",
+      "bytes": 6624
+    },
+    "test_live_inventory_retry.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\test_live_inventory_retry.py",
+      "sha256": "ea5ec81fca3a0acb1101c0adfd98fad4f7f9b8ddc03b9d977827f83bfd09d8e4",
+      "bytes": 8760
+    }
+  },
+  "old_sources": {
+    "storage_inventory.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\storage_inventory.py",
+      "sha256": "29f28ddbf9b9d7a0503acdd904aa90ca55e481f468f1d9323489139dbec68105",
+      "bytes": 6839
+    },
+    "admission.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\admission.py",
+      "sha256": "2fbc7704f420bd16a9ce904c01c589254d912d0f0cfacdb8cf64a9d596ff12c1",
+      "bytes": 2852
+    },
+    "bench.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\bench.py",
+      "sha256": "6d5b550fe7a2cf1050f899797a36c38c1515112bfd9b4498adf6e8402717d8d7",
+      "bytes": 18042
+    },
+    "acquire_timeout_diagnostic_v3.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_v3.py",
+      "sha256": "999bfb915469ab4e9af16e13a81f812cf435943a55759b43e763054cec1b74d8",
+      "bytes": 58356
+    },
+    "acquire_timeout_diagnostic_runner_v3.py": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\acquire_timeout_diagnostic_runner_v3.py",
+      "sha256": "6f2aa244935e9b12ced3c59e047c1a78f78ba7b01f3c584513685cda253eb198",
+      "bytes": 13008
+    }
+  },
+  "failed003": {
+    "audit": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\diagnostic-acquire-003\\failure-audit.json",
+      "sha256": "f782e6dec0c67a5a2f60581930959e98669c6a284be74dd3b9d5fb51bd20172d",
+      "bytes": 181871
+    },
+    "state": "control complete/treatment partial;1of2 not a comparable pair",
+    "original_error": "Only recorded FileNotFoundError on listed Qdrant WAL .atomicwritexy6kKb disappearing before stat/open; original row remains resources.jsonl line12, no broader cause claim.",
+    "all_previous_load_charges_retained": true,
+    "same_load_ledger_current_seconds": 32012,
+    "checkpoint_or_window_promotion": false
+  },
+  "policy": {
+    "maximum_attempts_per_poll": 3,
+    "maximum_retry_elapsed_seconds": 45,
+    "retry_scope": "Only every error is an exact FileNotFoundError repr with absolute child path under still-existing explicit roots, and lstat still proves that child absent. Reappearance, root error, permissions, reparse or other error rejects immediately.",
+    "durability": "Complete original inventory including errors and null fields is appended UTF-8, flushed and fsync before a retry. Failed partial byte counts remain lower bounds; missing byte fields fail instead of filling0.",
+    "success": "Only a new fully complete inventory(errors empty; logical/allocated exact nonnegative ints; gate=max) returned before elapsed budget can supply evidence. Raw fresh values retained; byte gate uses max per logical/allocated across prior complete + failed partial + new complete samples.",
+    "failure": "Other error, exception, malformed fields, exhausted attempts or elapsed budget always raises with original history/last snapshot; no success by ignoring an entry.",
+    "state": "One long-lived aggregate collector across the whole action, one owned-roots collector per arm. Persist high-water across polls; never reset by retrying a fresh object/new log.",
+    "deadline_boundary": "45s checked before/after each synchronous frozen inventory and durable append; no thread/subprocess watchdog and no interruption of in-flight OS scan. Late complete sample is rejected. This is a retry admission budget, not a hard OS-I/O wall-time guarantee."
+  },
+  "future_integration_required_before_any_load": [
+    "New independently reviewed controller/protocol only; do not monkeypatch old inventory or old accepted protocols.",
+    "After owned+aggregate collection, refresh current RAM, disk free and elapsed from current clock. Apply every original failure/memory/disk/arm/global/outer timeout/capture error gate unchanged.",
+    "Use conservative gate_bytes and preserve original scan history paths in resource sample; never clear original errors without durable history plus fresh complete replacement.",
+    "Any failed wrapper result remains inventory incomplete and follows original stop/partial/cleanup path.",
+    "Native timeout and pure-load forecast must account for synchronous scan/retry latency before dispatch; no automatic reuse of500s or automatic pair rerun is authorized by this plan."
+  ],
+  "limits_unchanged": {
+    "memory_floor_bytes": 7516192768,
+    "next_action_memory_reserve_bytes": 536870912,
+    "prestart_memory_floor_bytes": 8589934592,
+    "disk_floor_bytes": 34359738368,
+    "arm_early_bytes": 805306368,
+    "arm_hard_bytes": 1073741824,
+    "aggregate_early_bytes": 25769803776,
+    "aggregate_hard_bytes": 34359738368,
+    "audit_reserve_bytes": 117440512,
+    "finish_reserve_bytes": 67108864,
+    "load_limit_seconds": 86400,
+    "outer_timeout_seconds": 900,
+    "request_timeout_seconds": 120,
+    "complete_candidates_max": 3
+  },
+  "resources": {
+    "future_additional_history_allowance_bytes_per_arm": 8388608,
+    "from_existing_headroom_mib": 12,
+    "remaining_headroom_mib": 4,
+    "per_arm_prediction_mib_unchanged": 384,
+    "pair_prediction_mib_unchanged": 768,
+    "note": "Both logs included in original disjoint/global inventories and existing384 forecast; full176MiB audit/finish remains. Future actual controller must bound audit growth and reforecast fresh actual stock; this preparation does not grant collection admission."
+  },
+  "validation": {
+    "command": "venv python -B -m unittest test_live_inventory_retry -v",
+    "tests": 6,
+    "failures": 0,
+    "errors": 0,
+    "observed_output": "Ran6tests in0.380s; OK",
+    "real_Windows_filesystem": [
+      "atomic rename/delete thread synchronized after actual stat before CreateFileW; fresh retry succeeds and durable firsterror precedes retry",
+      "same real race continuously3times rejects",
+      "actual1MiB file counted then original admission gates reject near24GiB cap/RAM/disk fixtures"
+    ],
+    "injected_negative_inputs": [
+      "PermissionError and reparse RuntimeError on actual allocated_file_bytes entry reject at1",
+      "late complete scan via controlled clock rejects",
+      "missing byte fields remain null and fail; nonexistent root rejects"
+    ],
+    "not_claimed": "No real Windows ACL denial test, no hard OS-I/O deadline, no actual24GiB fixture or native benchmark; no service or HTTP started."
+  },
+  "review_entry": "venv python -B -m unittest test_live_inventory_retry -v; inspect two new files/plan against frozen storage SHA and003 failure-audit; no live collector or load allowed."
+}

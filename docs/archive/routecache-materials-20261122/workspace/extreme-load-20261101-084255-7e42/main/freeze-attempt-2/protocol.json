@@ -1,0 +1,248 @@
+{
+  "arms": [
+    "D",
+    "G",
+    "O"
+  ],
+  "boundary": {
+    "arms": [
+      "G",
+      "O"
+    ],
+    "fallback": "next lower short-stable point after any unstable confirmation; at most once",
+    "reuse": "only identical scenario/rps/seed/600s/qualification; never count a reused face twice",
+    "rounds": 3,
+    "seconds": 600
+  },
+  "capacity": {
+    "arrival_lag_max_ms": 250,
+    "arrival_lag_p99_ms": 50,
+    "backlog": {
+      "exclude_first_seconds": 10,
+      "mean_last20_minus_first20_max": "max(2,0.1*RPS)",
+      "ols_slope_max": "max(0.5,0.02*RPS)"
+    },
+    "bucket_tolerance": "max(2 requests,0.05*RPS)",
+    "consecutive_failures_to_stop": 2,
+    "extension_once_if_256_stable": [
+      384,
+      512,
+      768,
+      1024
+    ],
+    "internal_experiment_criteria_not_product_SLA": true,
+    "new_window_p99_ms_per_workunit": 35,
+    "per_second_bucket_pass_fraction": 0.95,
+    "probe_seconds": 60,
+    "refinement": "even midpoint between last stable and first failure; no repeated cell",
+    "refinements_max_per_arm": 3,
+    "stable": "all planned business complete successful; no failed or undispatched",
+    "steps": [
+      12,
+      18,
+      24,
+      36,
+      48,
+      72,
+      96,
+      144,
+      192,
+      256
+    ],
+    "ttft_p99_ms": 1500
+  },
+  "common_load": {
+    "fallback": "one next lower previously G/O-stable point, fresh all3rounds; retain original failure and unexecuted faces",
+    "order": [
+      [
+        "D",
+        "G",
+        "O"
+      ],
+      [
+        "O",
+        "G",
+        "D"
+      ],
+      [
+        "G",
+        "D",
+        "O"
+      ]
+    ],
+    "qualification_seconds": 60,
+    "rounds": 3,
+    "seconds": 600,
+    "seeds": [
+      2026110101,
+      2026110102,
+      2026110103
+    ],
+    "selection": "largest tested stable G/O point <=0.9*min(last_stable_G,last_stable_O); if none use minimum common stable",
+    "targets": {
+      "new_window_p99_reduction": 0.3,
+      "ttft_p99_reduction": 0.5
+    }
+  },
+  "configuration_differences": [
+    {
+      "G": false,
+      "G_absent": false,
+      "O": true,
+      "O_absent": false,
+      "path": "cache.enabled"
+    },
+    {
+      "G": false,
+      "G_absent": false,
+      "O": true,
+      "O_absent": false,
+      "path": "cache.l3.enabled"
+    },
+    {
+      "G": 32,
+      "G_absent": false,
+      "O": 16,
+      "O_absent": false,
+      "path": "routing.max_concurrency_per_instance"
+    },
+    {
+      "G": false,
+      "G_absent": false,
+      "O": true,
+      "O_absent": false,
+      "path": "routing.queue.enabled"
+    }
+  ],
+  "created_unix_ns": 1793493511087677400,
+  "diagnostics": {
+    "cap_bytes": 16777216,
+    "enabled": true,
+    "endpoints": [
+      "Mock /metrics",
+      "G/O admin /debug/queue",
+      "G/O admin /debug/instances"
+    ],
+    "extra_O_cost": "full native semantic service/capture; CPU/memory/storage retained, no subtraction",
+    "interval_seconds": 1
+  },
+  "metrics": {
+    "NEW": "pre-registered novel only; (last-first)/(actual units-1)",
+    "actual_concurrency": "HTTP start/end event sweep; time-weighted distribution and peak",
+    "effective_throughput": "complete success; planned TTFT<=1500ms; NEWwindow<=35 when applicable; within30s deadline",
+    "failures": "all planned retained; reject429/503,504,status0,transport,cancel,incomplete200,undispatched separate",
+    "planned_ttft": "dispatch_lag_ns + first_content_elapsed_ns",
+    "quantiles": "nearest-rank using actual registered N",
+    "ttft": "first nonempty body minus original StartedAt; original nanoseconds"
+  },
+  "optimization_pack": [
+    "L1/L2/L3 and request coalescing",
+    "v9 semantic policy",
+    "routing concurrency 32 to 16 and queue enabled"
+  ],
+  "ordinary_performance_entry_enabled": false,
+  "overload": {
+    "arms": [
+      "G",
+      "O"
+    ],
+    "burst_seconds": 30,
+    "multipliers": [
+      1.5,
+      2
+    ],
+    "recovery_rps": "half confirmed capacity, rounded down to even minimum2",
+    "recovery_seconds": 120,
+    "success": "120s recovery zero failures, capacity criteria, original service unforced exit, memory recorded"
+  },
+  "ports": {
+    "embedding": 48102,
+    "gateway": 48105,
+    "mock": 48104,
+    "native_proxy": 48106,
+    "qdrant_grpc": 48101,
+    "qdrant_http": 48100,
+    "reranker": 48103
+  },
+  "primary_comparison": "G/O",
+  "qualification": {
+    "arms": [
+      "D",
+      "G",
+      "O"
+    ],
+    "rejection": {
+      "arm": "G",
+      "rps": 192,
+      "scenario": "miss",
+      "seconds": 8
+    },
+    "rps": 2,
+    "seconds": 4,
+    "stop": {
+      "after_seconds": 2,
+      "arm": "G",
+      "rps": 192,
+      "scenario": "miss",
+      "seconds": 8
+    }
+  },
+  "reference_rule": "No old v9/short-screen observations count as new formal rounds",
+  "schema": "extreme_load_protocol_v1",
+  "secondary_comparison": "D/O",
+  "source_manifest_sha256": "d2336bdf3eef2b77566b51b14f1021c0a1cf6b543d8869f83935d5fcbd2478d2",
+  "status": "frozen_before_business",
+  "stops": [
+    "source/correctness invalid",
+    "source or asset hash drift",
+    "resource gate",
+    "control/lifecycle unconfirmed",
+    "generator arrival invalid stops that arm capacity search",
+    "unexpected observation failure"
+  ],
+  "supplemental": {
+    "arms": [
+      "D",
+      "G",
+      "O"
+    ],
+    "rps": "minimum of confirmed G/O mixed stable capacity",
+    "scenarios": [
+      "miss",
+      "hot"
+    ],
+    "seconds": 60
+  },
+  "unchanged": [
+    "gateway/backend transport and connection reuse",
+    "error handling",
+    "request deadline30s",
+    "native transport10s/noRetry",
+    "Mock curve and20-80units",
+    "GOMAXPROCS4",
+    "CPU semantic model threads4",
+    "raw response capture on all arms"
+  ],
+  "v9_plan_sha256": "2040feccdce940ea558edc2a018acd908e791058cd0619fdae81a3257a4467f1",
+  "v9_root": "workspace/pd31",
+  "workload": {
+    "construction": "immutable v9 prefix; only original unused grammar/arithmetic slots when expanded",
+    "data_root": "workspace/pd31\\c\\formal-data-v2",
+    "formal_concurrency_limit": 4096,
+    "generator": "workspace/pd31\\c\\build_formal_data.py",
+    "main": "mixed",
+    "mixed_NEW_fraction": 0.5,
+    "output_units": "Mock work units, not real tokens",
+    "per_request_equal_output_units_not_guaranteed": true,
+    "scenarios": [
+      "mixed",
+      "miss",
+      "hot"
+    ],
+    "source_requests": 4,
+    "source_rps": 1,
+    "warmup_concurrency_limit": 128,
+    "warmup_requests": 64,
+    "warmup_rps": 12
+  }
+}

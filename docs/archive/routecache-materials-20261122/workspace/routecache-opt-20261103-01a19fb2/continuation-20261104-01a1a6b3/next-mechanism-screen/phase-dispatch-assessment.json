@@ -1,0 +1,125 @@
+{
+  "schema": "phase_aware_dispatch_bounded_assessment_v1",
+  "at_utc": "2026-11-04T14:10:03.315466+00:00",
+  "decision": "HYPOTHESIS_SCREENED_NOT_SELECTED_NO_NEW_NATIVE_PRESSURE",
+  "hypothesis": {
+    "name": "event_driven_decode_tail_and_prefill_overlap",
+    "rule": "At a real MISS, compare immediate dispatch with dispatch at the next observed generation/Close completion event using only current actual inflight, waiting, received headers and observed stream progress. Defer only if an end-to-end first-content benefit can be bounded after adding all gateway wait; otherwise preserve B24 immediate dispatch. No fixed whole-work cap or timed grace.",
+    "intended_effect": "Change admission timing and the actual whole-inflight trajectory so queued/prefilling requests do not add unnecessary decode penalties; do not pause/restart any already-dispatched request.",
+    "difference_from_failed_fixed_cap": "The proposed decision is tied to observed phase transitions and a per-decision end-to-end cost comparison; it does not choose a constant K or sweep K. A renamed occupancy threshold alone would not qualify as this hypothesis.",
+    "current_disposition": "No trustworthy tail-completion predictor or demonstrated joint benefit exists for this frozen workload; do not implement or load-test this hypothesis now."
+  },
+  "interface_findings": [
+    {
+      "signal": "M13 running/waiting",
+      "available": "running includes every admitted queue/prefill/decode/write request; waiting counts queue sleep only",
+      "limit": "waiting is a subset of running, not additive; changing phase labels alone changes no delay input."
+    },
+    {
+      "signal": "M13 decoding_tokens",
+      "available": "Frozen owner confirmed whole completionTokens is added once after prefill and removed once at handler return",
+      "limit": "This is latched total N, not decreasing remaining work or active decoder count. Do not use it as a tail-completion forecast. Older public wording saying not-yet-produced is inaccurate for this binary."
+    },
+    {
+      "signal": "M3 headers/stream/Close",
+      "available": "Do/Health; cloned response headers; readable/cancellable stream; synchronous CloseWithReader cleanup",
+      "limit": "Headers report completed queue/prefill for that request, not another request remaining N or remote release ACK. First content contains min(8,N) work units; chunk progress is not a future-length oracle."
+    },
+    {
+      "signal": "M8 Progress",
+      "available": "Actual local candidates/definite_miss/escalate before stage2; B24 already consumes it",
+      "limit": "Semantic candidates do not reveal backend generation stages or future length."
+    },
+    {
+      "signal": "M13 controls",
+      "available": "Inference, metrics and admin controls",
+      "limit": "No per-request pause/resume or separate prefill/decode dispatch API; admin down/up affects entrance, not in-flight stage scheduling. This only excludes mechanisms needing those missing controls."
+    }
+  ],
+  "frozen_model_timing_from_M13_owner": {
+    "source_implementation_read_by_this_agent": false,
+    "provenance": "Parent relayed separate M13 owner frozen-source/binary verification; see mock-timing-contract.json when delivered.",
+    "queue": "Delay is captured once from the inflight Add result; later decrease does not recompute it.",
+    "decode": "Each executed unit resamples all-request inflight; queued requests also penalize decoders.",
+    "lifetime": "Whole inflight is decremented by handler defer, after queue/prefill/decode/write; local headers or partial output do not authorize early release."
+  },
+  "B24_evidence": {
+    "TTFT_P99_ms_D": 1187.046668,
+    "TTFT_P99_ms_O": 1221.032448,
+    "target_ms": 593.523334,
+    "remaining_TTFT_ms": 627.509114,
+    "remaining_client_NEW_window_ms_per_Mock_unit_approx": 8.734,
+    "NEW_queue_rule800_D": "750/767",
+    "NEW_queue_rule800_O": "972/995",
+    "NEW_prefill_rule_ms": 120,
+    "NEW_decode_wall_per_N_mean_D": 32.33280076681654,
+    "NEW_decode_wall_per_N_mean_O": 32.23393794634327,
+    "native_backend_calls_D": 1534,
+    "native_backend_calls_O": 1530,
+    "O_zero_Do_hits": 460,
+    "extra_O_client_requests": 456,
+    "interpretation": "B24 safely avoided HIT dispatch, but closed-loop replenishment left almost the same backend workload and saturated NEW queue/decode conditions. These are different complete populations, not exact arrival rates."
+  },
+  "conditional_projection_gate": {
+    "not_executed_here": true,
+    "per_request": "T_first = gateway_wait + backend_queue + prefill + first_content_decode_and_delivery. Compare policies using full per-request totals and recomputed P99, never differences of aggregate P99.",
+    "generation": "Resample whole inflight for every simulated unit; preserve fixed first-content grouping and full N. Keep future N hidden from the scheduler; current shared PRNG does not bind N to input ID.",
+    "closed_loop": "Keep64 native clients and cache-triggered replenishment, the frozen50/50 finite sequence, full output, and all cancellations/learning/duplicate work. A lower backend queue alone fails if gateway wait replaces the same delay or throughput falls.",
+    "falsification": "Reject if any target remains uncovered after gateway waiting, full output and closed-loop throughput are included; reject predictions using latched decoding_tokens as remaining work.",
+    "current_bound": "Existing data does not supply an identified phase-aware policy whose feasible causal projection covers both gaps. Parent already reports optimistic per-request removal of all B24 gate wait still gives TTFT P99 1191.787035ms, remaining gap598.263701ms, and unchanged NEW generation window; that is not a new baseline or a causal candidate score."
+  },
+  "scope": "No new code, load, ledger writes, parameter scan or observation platform; no claim that all gateway strategies are impossible.",
+  "evidence": {
+    "M3": {
+      "path": "local-input/backend.md",
+      "sha256": "7c4c7977e4d26e347288892bee598834ac930e0191ae5ffc56124b600f8deebb",
+      "relevant_lines": [
+        29,
+        87,
+        116,
+        121
+      ]
+    },
+    "M8": {
+      "path": "local-input/cache.md",
+      "sha256": "1dd3a86ed0b63ab1834e52bff2e779d0ba1606cabbc8613e5c685f8356a6ee64",
+      "relevant_lines": [
+        378
+      ]
+    },
+    "M11": {
+      "path": "local-input/api.md",
+      "sha256": "6893cc5fd1c15848d6304335ea3079ee282a5ca4dd9ad9b678a2b030e2f70acf",
+      "relevant_lines": [
+        33,
+        43,
+        288
+      ]
+    },
+    "M13": {
+      "path": "local-input/mock-backend.md",
+      "sha256": "d26ed5c86f2f905efd6eaf20c7cd4123e7096e7f71d4afb87599d08d426383e9",
+      "relevant_lines": [
+        76,
+        97,
+        124,
+        159,
+        197,
+        210
+      ]
+    },
+    "b24-backend-analysis/SUMMARY.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\b24-backend-analysis\\SUMMARY.json",
+      "sha256": "21cc8015ae8309d17bcfb828330eaf116a73042a53fb82459c24632e68ce287a"
+    },
+    "b24-backend-analysis/VALIDATION.json": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\b24-backend-analysis\\VALIDATION.json",
+      "sha256": "7c95f8efa49160ae939e47edcd773f96c3e9369fd27a36ed228088de4855586c"
+    }
+  },
+  "M13_owner_artifact_at_write": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\next-mechanism-screen\\mock-timing-contract.json",
+    "present": true,
+    "sha256": "d493c0022e2c7af3c6bbbc7d04c87a8ea499aacf9904e1193ad800b88214e3e9"
+  }
+}

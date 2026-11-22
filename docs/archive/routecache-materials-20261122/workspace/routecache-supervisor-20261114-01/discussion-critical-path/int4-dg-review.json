@@ -1,0 +1,214 @@
+{
+  "status": "NEW_INT4_SCENE_OFFLINE_REVIEW_COMPLETE",
+  "scope": "仅INT4/2×A10080GB规划、每卡两副本的estimated共享GPU场景；真实GPU未运行；不转移旧固定延时证据。",
+  "conclusions": [
+    "首批32次实际Do为gpu-1:28/gpu-0:4，D为16/16；28次含23完成回源与5取消投机，不能按最终回源漏算。七条自身P99尾全部来自拥挤gpu-1，M13首正文491–640ms、语义仅2–11ms，1000ms缓存预算不是这些尾的主因。",
+    "G四prime按mock4→1→2→3各一次，均completed/128单位；最后prime客户端完成后5.229ms主测开始，首32派发跨度9.841ms。没有仍在生成的prime证据，但最近忙碌采样/旧EWMA可残留；首个主测已标lowest_cost，不能把全部偏斜都归为冷启动随机tie。",
+    "仲裁放大与选路偏斜可同时成立：尾样本first-content−queue−prefill尚余446–593ms，原始阶段没有再拆这段；每请求输入最多95<512，不支持单请求因输入超块而多分块，但同GPU跨请求批次与首decode仲裁仍可能贡献。不能凭残差直接命名某段为纯GPU等待。",
+    "缺完整候选GPU忙碌历史/有效medium权重/EWMA/贡献，现证据不能在GPU项、旧EWMA、并发项与tie中选唯一产品参数。唯一下一动作应为原G0/normalize3000、log_decisionsON的C32/10秒取样；仅诊断，不做四臂观察、不扫参数、不改硬件/模型/alias/GT/输入/画像写入。",
+    "本次681样本有39条超188.105ms，固定n至少32条跨线才可能、33条为计数充分界；仅改七条启动尾或全部26回源仍不够，另有13条HIT。after32的P99亦为D147.854/G263.553ms，不能用长窗稀释启动尾声称目标解决。"
+  ],
+  "first32_all_Do": {
+    "D": {
+      "gpu-0": {
+        "attempts": 16,
+        "completed": 16,
+        "cancelled": 0,
+        "expected_input_units_sum": 659,
+        "output_work_units": 2048
+      },
+      "gpu-1": {
+        "attempts": 16,
+        "completed": 16,
+        "cancelled": 0,
+        "expected_input_units_sum": 576,
+        "output_work_units": 2048
+      },
+      "dispatch_span_ms": 10.6959
+    },
+    "G": {
+      "gpu-0": {
+        "attempts": 4,
+        "completed": 3,
+        "cancelled": 1,
+        "expected_input_units_sum": 116,
+        "output_work_units": 398
+      },
+      "gpu-1": {
+        "attempts": 28,
+        "completed": 23,
+        "cancelled": 5,
+        "expected_input_units_sum": 1119,
+        "output_work_units": 2962
+      },
+      "dispatch_span_ms": 9.8408,
+      "visible_origin_strategies": {
+        "gpu-1/lowest_cost": 9,
+        "gpu-1/tie_break_weighted_random": 14,
+        "gpu-0/tie_break_weighted_random": 3
+      },
+      "cancelled_attempt_strategy": "HIT交付记录缺route_strategy，不能按null推断未路由。"
+    },
+    "units_limit": "expected输入来自冻结messages的估算；HIT历史usage不是当前取消Do的输入实测。输出单位为所有已关联M13终态的实测总和，含取消已完成工作。计数不是瞬时物理GPU峰值。"
+  },
+  "prime_tail_state": {
+    "D_order": [
+      "gpu-0/mock-1",
+      "gpu-0/mock-2",
+      "gpu-1/mock-3",
+      "gpu-1/mock-4"
+    ],
+    "G_order": [
+      "gpu-1/mock-4",
+      "gpu-0/mock-1",
+      "gpu-0/mock-2",
+      "gpu-1/mock-3"
+    ],
+    "completed_each": 4,
+    "output_work_units_each": 128,
+    "last_prime_end_to_main_start_ms": {
+      "D": 12.6569,
+      "G": 5.2289
+    },
+    "G_prime_gateway_logged_ttft_ms_by_order": [
+      11,
+      10,
+      1,
+      0
+    ],
+    "warning": "以上网关ttft_ms为原日志字段，不等于客户端首正文或已证明的路由EWMA。没有post-prime四端点完整Signals快照，不能确认哪张卡被历史忙碌值惩罚。"
+  },
+  "same_request_examples": [
+    {
+      "sequence": 0,
+      "gateway_line": 30,
+      "selected": "bench-0-3",
+      "selected_cost": 0.1174,
+      "route_strategy": "lowest_cost",
+      "local_inflight_nodes_order_1_to_4": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "finding": "偏斜最早已含最低成本选择；缺未选成本，不能断言GPU或EWMA项主导。"
+    },
+    {
+      "sequence": 24,
+      "gateway_line": 53,
+      "selected": "bench-0-4",
+      "selected_cost": 0.3167,
+      "route_strategy": "lowest_cost",
+      "local_inflight_nodes_order_1_to_4": [
+        1,
+        1,
+        11,
+        10
+      ],
+      "engine_first_content_ms": 491.0445,
+      "finding": "本地在途显著偏向gpu-1仍选其副本；必须取得其他贡献才能解释，快照不证明gpu-0真实剩余容量。"
+    },
+    {
+      "sequence": 29,
+      "gateway_line": 62,
+      "selected": "bench-0-4",
+      "selected_cost": 0.3209,
+      "route_strategy": "tie_break_weighted_random",
+      "local_inflight_nodes_order_1_to_4": [
+        1,
+        1,
+        14,
+        13
+      ],
+      "engine_first_content_ms": 639.8331,
+      "finding": "选中标tie不证明tie集合包含gpu-0。"
+    }
+  ],
+  "single_next_action": {
+    "type": "observation_only_short_diagnostic",
+    "only_field": "routing.log_decisions:false→true",
+    "sampling": "C32/10s，原四prime排除统计但保留完整记录，原G0/normalize3000、同estimated profile/模型alias/独立GT银行/请求池、cache.read_only=false全部不变；按原grace排空。",
+    "execute_now": false,
+    "minimal_exact_evidence": [
+      "每次prime和首32决策的request_id/attempt序号/选择时间；全部候选endpoint身份generation与物理gpu_id映射；实际Do开始、结束、取消终态，缺少远端入站时间显式UNKNOWN。",
+      "同一评分快照GPU忙碌raw/norm/valid/采样时间与年龄/贡献；注明gpu_busy_ratio_last_second一类后端指标到Signals的真实来源，不能混用瞬时在途。",
+      "候选RawTTFTMS、样本数/时间、旧值与fallback/衰减、TTFTNorm/clamp；实际medium有效权重和正向权重和。",
+      "effective_inflight/reserved及共享归一化分母、GPU/concurrency/TTFT/queue/context/affinity各贡献、总cost、best-fast与best/选中分差、实际tie cutoff/集合、guard后的选择。",
+      "同请求M13 gpu/replica、queue/prefill/first_content/decode/output终态；仅能对实际所选Do核因，不伪造未选队列。"
+    ],
+    "offline_gate": "先核对已有log_decisions schema与当前M12实际装配足以输出上述核心评分；有效权重/历史信号缺失先列缺口交owner，不跑无用四臂、不要求新增产品代码。",
+    "falsification": "若GPU最近忙碌项真实压过本地并发且造成跨GPU选优倒置，再预注册只改该现有权重；若GPU贡献相同则否定该归因，改按真实最大贡献差裁定。不要从当前selected cost预先指定GPU权重0或weight20。",
+    "limits": "10秒覆盖启动机制，不外推稳态机会率/容量/开销资格；没有足够有效全候选样本就报UNKNOWN。后续优化只在同构建loggingOFF做原完整反序配对，目标40/30和2%护栏、正确性与写入行为保持。"
+  },
+  "validation": {
+    "performed": "只读本新场景结果、逐请求复算表、M13终态、四prime与指定首32 raw时间及网关日志；重算同GPU所有Do计数和分位秩界。",
+    "new_load_tests_product_changes": 0,
+    "formal_pairs": 0,
+    "real_GPU": "NOT_RUN"
+  },
+  "evidence": [
+    {
+      "path": "../member-validation/int4-dg-diagnostic01/diagnosis.json",
+      "fields": [
+        "arms",
+        "G_tail",
+        "G_tail_semantic_query_ms",
+        "same_pair_40percent_reference_line_ms",
+        "G_over_reference_line_sources",
+        "limitations"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-dg-diagnostic01/{D,G}/requests-recomputed.json",
+      "fields": [
+        "sequence",
+        "actual_request_id",
+        "actual_stages",
+        "expected_input_units"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-dg-diagnostic01/{D,G}/raw/primes.json",
+      "fields": [
+        "start_perf_ns",
+        "end_perf_ns",
+        "completion_units",
+        "headers.X-Request-Id"
+      ]
+    },
+    {
+      "path": "../member-validation/int4-dg-diagnostic01/G/logs/gateway.log",
+      "lines": [
+        14,
+        15,
+        16,
+        17,
+        30,
+        53,
+        62
+      ],
+      "fields": [
+        "route_explain",
+        "decode_guard_decision.nodes",
+        "ttft_ms"
+      ]
+    },
+    {
+      "path": "../integration/int4-dg-independent.json",
+      "fields": [
+        "arms",
+        "reductions",
+        "same_messages_and_nonmodel_body_common_requests"
+      ]
+    }
+  ],
+  "unknowns": [
+    "GPU历史忙碌、EWMA或medium有效权重是否实际造成28/4偏斜，缺同请求未选分数。",
+    "仲裁残差未被拆成prefill批次、GPU核排队和首decode等待，不能由现有阶段完成因果细分。",
+    "prime之后的物理实时状态与Signals采样年龄未保存；完成状态不能证明忙碌历史清零。",
+    "下一策略的新GPU负载与原生收益尚未测；仅estimated，无真实GPU结论。"
+  ],
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-critical-path\\int4-dg-review.json"
+  ]
+}

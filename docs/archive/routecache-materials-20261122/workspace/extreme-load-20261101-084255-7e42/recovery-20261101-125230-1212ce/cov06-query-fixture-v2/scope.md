@@ -1,0 +1,1 @@
+离线未运行、无网络。沿用v1 164真实profile与合成完整80单位Mock正文；按Mock newID格式生成确定性不同的base36 Unix纳秒ID，created/stored/expiry、usage和score按确定性参数变化。三组固定组合加16个固定seed无放回20项组合，仅报告19组JSON/gzip大小min/max/mean及最大值哈希。模拟值和组合非真实Qdrant、非最坏界；Go序列化/gzip、完整completion包装非Rust/Qdrant或实际collector字节的证明，不构成准入。无prompt/value/ID输出，主agent待C审后执行。

@@ -1,0 +1,787 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -14,6 +14,8 @@
+ - M8：分前台/后台的 HTTP client 调用计数及恢复保护、首次合格周期/删除时间戳，便于核对清理是否进入有效负载窗口。
+
+ ### Fixed
++
++- M8/M11：答案守卫启用时，流式缓存提取先验证原始 SSE 的单文本 choice、明确 stop 与 DONE，拒绝错误/非法/歧义帧和结束后正文，不再用合成 stop 补完成依据；非 2xx 或已取消响应不写缓存/完整合并回放。合法多行 data、CRLF、注释与 usage 尾帧保留。
+
+ - M8：可选向量预热使用有界分页和已有后台刷新窗口；元数据已被当前快照覆盖时避免重复整库传输，保留逐页超时、取消/Reset/quiesce 与失败计数。
+ - M8：热度批量持久化不再占用查询发布 gate；同一维护预算先尝试删除，避免热度失败持续饿死容量清理。
+diff --git a/docs/interfaces/api.md b/docs/interfaces/api.md
+--- a/docs/interfaces/api.md
++++ b/docs/interfaces/api.md
+@@ -233,7 +233,7 @@
+
+ `cache.read_only` 默认 false；true 时由 M8 全局禁止缓存写入与命中晋升，查读、缓存键与七项 scope 不变。此时 fixture seed 即使返回201也不能证明发生写入。质量评估应先通过独立可写 gateway 导入并完成 count/readback 核验，再停止导入进程，让只读评估 gateway 读取同一向量集合；held-out 改写、MISS 及缓存晋升不得改变冻结知识库。该模式不新增 M11 路由、请求头或错误码。
+
+-流式成功响应在完整 `[DONE]` 后重建一个 `chat.completion`：拼接可解析的 `choices[].delta.content` / `message.content` 字符串，保存为单个 assistant message；保留最后非空 id/model、最后非零 created、最后非 null usage JSON 和最后非 null finish_reason（空时默认 stop）。没有正文或收集溢出时不写此响应。该格式用于单 choice 普通文本夹具，不承诺保留原始多 choice、工具调用或扩展诊断字段。
++流式成功响应在完整 `[DONE]` 后重建一个 `chat.completion`。2026-11-13 答案闭环补正：重建前校验有界原始 SSE 事件，按 SSE 换行合并 data，支持无空格 data、CRLF 和注释；必须是 index=0 的单 choice 普通 assistant 文本，且明确以唯一 `finish_reason=stop` 结束后才收到 `[DONE]`。错误/非法 JSON、重复或歧义字段、不支持的回答字段、其他角色/choice、工具调用、缺失/截断终止或结束后的正文均放弃写缓存和 complete-replay；不再跳过坏帧或合成 stop 作为完成依据。源流仍原样转发当前请求，等待者自行回源。usage-only 尾帧允许；id/model 若重复出现须一致。通过后拼接 `delta.content` / `message.content`，保存单个 assistant message，保留最后非空 id/model、最后非零 created、最后非 null usage JSON；没有正文或收集溢出不写。原始 SSE 严格校验仅在 M8 AnswerGuardEnabled() 为 true 时启用；守卫关闭时保留既有提取兼容语义。非 2xx 响应在所有模式均不写缓存；complete_replay 的请求取消亦不写，live_fanout 仍按独立 producer 生命周期收口。原答案守卫继续独立核对输出合同和可证明数值，不证明任意事实正确性。
+
+ 缓存流式回放生成一个完整正文的 `chat.completion.chunk` data 事件，再生成带完整空行分隔的 `data: [DONE]`。保留 id/model、usage、正文及首 choice 的 finish_reason；delta.role 固定 assistant，created 使用回放时 Unix 秒。原始 role-only、注释/keepalive、SSE event/id 控制、分片边界和 `[DONE]` 原始字节不进入缓存值，回放时不会逐帧还原；非流式回放仍返回裸完整 JSON。真实 tokenizer 用量不得由合成夹具的 usage 数字推定。
+
+diff --git a/docs/interfaces/cache.md b/docs/interfaces/cache.md
+--- a/docs/interfaces/cache.md
++++ b/docs/interfaces/cache.md
+@@ -69,6 +69,8 @@
+ `SemanticOptions.Eviction SemanticEvictionOptions` 与 `QueryMemo SemanticQueryMemoOptions` 对应 M0 同名配置段，默认关闭。时间字段在 M8 使用 `time.Duration`。M12 仅做单位转换。独占 collection 和 owner 为显式部署前提；owner 为管理标签，不是认证或分布式锁。本轮不支持其他副本或外部程序并发修改所管理的 collection，不能据此宣称多副本热度已聚合。旧数据未带 lifecycle_owner/lifecycle_group 时保持可读，不自动迁移或纳入物理删除。
+
+ `SemanticOptions.AnswerGuard SemanticAnswerGuardOptions{Enabled,MaxAnswerBytes}` 为独立默认关闭实验，不改变检索/重排阈值、候选集合或 margin。启用时 `ValidateCacheAnswer(in SemanticInput,value []byte,contentType string) AnswerCacheDecision{Allowed,MathVerified,Reason}` 校验完整、受字节上限约束的单 assistant 响应和原问题的显式输出合同；受完整原题 AST 支持且无历史/证据依赖的矩形面积/周长/对角线平方还以有理数、维度及所需单位核对数值。原题解析不完整、合同不支持或此范围内上下文未证实则保守拒绝，不从部分句子借用事实。其它主题仅为完整响应/输出合同校验，MathVerified=false，不声称通用模型事实准确性。Reason 仅为固定类别，不包含正文。
++
++2026-11-13 答案闭环变更：`(Orchestrator) AnswerGuardEnabled() bool` 只读返回构造时固定的守卫开关，nil/未启用为 false。M11 据此在 SSE 有损重建之前校验原始事件完成依据，防止错误帧、非法/歧义数据、工具/多 choice 或缺失 stop 被转换成可通过守卫的单文本完整响应。此接口不改变开关、阈值或任何事实证明范围。
+
+ M11 在任意 Store/JoinHandle.Complete 之前调用 ValidateCacheAnswer；不合格结果仍原样返回当前回源请求，但不写 L1/L2/L3、不向 complete-replay 等待者作为缓存结果发布，等待者自行回源。Store 是原始字节持久化接口，调用者负责准入；M8 的 L1/L2 读取、精确回填和 L3 最终候选另做读端复核，防止旧不合格条目直接回放。StoreSemantic 的非 M11 调用也在入队前校验。合法来源仍走完整读写与真实评分；不删除或过滤坏竞争项以抬高 margin。`SemanticStats.answer_guard` 提供 checked/math_verified/schema_only/admission_rejected/replay_rejected 固定计数，计数按校验调用而非业务请求，默认关闭时省略。此模式要求 complete_replay，不支持未经完整校验便交付订阅者的 live_fanout。
+
+diff --git a/internal/api/answer_guard_closure_test.go b/internal/api/answer_guard_closure_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/api/answer_guard_closure_test.go
+@@ -0,0 +1,429 @@
++package api
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/backend"
++	"maas-smart-gateway/internal/cache"
++)
++
++// Development fixture only: the ordinary HTTP adapter still performs all
++// protocol parsing; this wrapper directs both registered endpoints to it.
++type closureHTTPAdapter struct {
++	backend.Adapter
++	url string
++}
++
++func (a closureHTTPAdapter) Do(ctx context.Context, id, _ string, body []byte, stream bool) (*backend.Response, error) {
++	return a.Adapter.Do(ctx, id, a.url, body, stream)
++}
++
++const closureQuestion = "矩形长51厘米、宽57厘米，求面积，单位用平方厘米。只输出“面积为 N 平方厘米。”"
++const closureAnswer = "面积为 2907 平方厘米。"
++
++func closureJSON(answer, finish string) string {
++	value, _ := json.Marshal(map[string]any{"id": "development-origin", "object": "chat.completion", "model": "m1", "choices": []any{map[string]any{"index": 0, "finish_reason": finish, "message": map[string]any{"role": "assistant", "content": answer}}}})
++	return string(value)
++}
++
++func closureContent(answer string) string {
++	return fmt.Sprintf("data: {\"id\":\"development-origin\",\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":%q},\"finish_reason\":null}]}\n\n", answer)
++}
++
++func closureFinish(reason string) string {
++	return fmt.Sprintf("data: {\"id\":\"development-origin\",\"model\":\"m1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":%q}]}\n\n", reason)
++}
++
++const closureDone = "data: [DONE]\n\n"
++
++func closureServer(t *testing.T, origin http.Handler, semanticHit bool) (*Server, *httptest.Server) {
++	t.Helper()
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		// net/http starts its disconnect watcher after the request body is
++		// consumed. Match a real inference endpoint before awaiting cancellation.
++		io.Copy(io.Discard, r.Body)
++		r.Body.Close()
++		origin.ServeHTTP(w, r)
++	}))
++	t.Cleanup(upstream.Close)
++	s, _, release, _ := overlapFixture(t, closureHTTPAdapter{backend.NewHTTPAdapterWithTimeout(time.Second), upstream.URL}, false, semanticHit, func(opts *cache.Options) {
++		opts.Semantic.AnswerGuard = cache.SemanticAnswerGuardOptions{Enabled: true, MaxAnswerBytes: 4096}
++		opts.Semantic.ContextWindowTokens, opts.Semantic.ChunkTokens = 32768, 2048
++		opts.Semantic.Score.Threshold, opts.Semantic.Score.Margin = .7, .06
++	})
++	close(release)
++	gateway := httptest.NewServer(http.HandlerFunc(s.handleChatCompletions))
++	t.Cleanup(gateway.Close)
++	return s, gateway
++}
++
++func closureInvoke(t *testing.T, gateway *httptest.Server, question string, stream bool) (int, http.Header, string) {
++	t.Helper()
++	body, _ := json.Marshal(map[string]any{"model": "m1", "messages": []map[string]string{{"role": "user", "content": question}}, "temperature": 0, "max_tokens": 128, "stream": stream})
++	req, _ := http.NewRequest(http.MethodPost, gateway.URL+"/v1/chat/completions", strings.NewReader(string(body)))
++	req.Header.Set("Authorization", "Bearer sk-test")
++	resp, err := gateway.Client().Do(req)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer resp.Body.Close()
++	value, err := io.ReadAll(resp.Body)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return resp.StatusCode, resp.Header, string(value)
++}
++
++func TestAnswerClosureSSEUnprovedEnvelope(t *testing.T) {
++	content, finish := closureContent(closureAnswer), closureFinish("stop")
++	for _, test := range []struct {
++		name, wire string
++		status     int
++	}{
++		{"missing_finish", content + closureDone, 200},
++		{"error_then_done", content + "data: {\"error\":{\"message\":\"generation failed\"}}\n\n" + closureDone, 200},
++		{"error_after_stop", content + finish + "data: {\"error\":{\"message\":\"generation failed\"}}\n\n" + closureDone, 200},
++		{"malformed_event", content + "data: {broken-json\n\n" + finish + closureDone, 200},
++		{"length_finish", content + closureFinish("length") + closureDone, 200},
++		{"length_then_stop", content + closureFinish("length") + finish + closureDone, 200},
++		{"tool_then_stop", strings.Replace(content, "\"role\":\"assistant\"", "\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"call\"}]", 1) + finish + closureDone, 200},
++		{"wrong_role", strings.Replace(content, "\"role\":\"assistant\"", "\"role\":\"user\"", 1) + finish + closureDone, 200},
++		{"wrong_index", strings.Replace(content+finish, "\"index\":0", "\"index\":1", -1) + closureDone, 200},
++		{"content_after_finish", finish + content + closureDone, 200},
++		{"extra_choice", strings.Replace(content, "\"choices\":[", "\"choices\":[{\"index\":1,\"delta\":{},\"finish_reason\":null},", 1) + finish + closureDone, 200},
++		{"duplicate_content", strings.Replace(content, "\"role\":\"assistant\"", "\"role\":\"assistant\",\"content\":\"contradictory\"", 1) + finish + closureDone, 200},
++		{"missing_done", content + finish, 200},
++		{"http_500", content + finish + closureDone, 500},
++		{"http_403", content + finish + closureDone, 403},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			var calls atomic.Int64
++			s, gateway := closureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				calls.Add(1)
++				w.Header().Set("Content-Type", "text/event-stream")
++				w.WriteHeader(test.status)
++				fmt.Fprint(w, test.wire)
++			}), false)
++			for i := 0; i < 2; i++ {
++				_, h, value := closureInvoke(t, gateway, closureQuestion, true)
++				if h.Get("X-Cache-Status") == "HIT" || h.Get("X-Cache-Status") == "MERGED" {
++					t.Errorf("unproved origin replayed: %v", h)
++				}
++				if !strings.Contains(value, closureAnswer) {
++					t.Error("origin content was changed")
++				}
++			}
++			if calls.Load() != 2 || s.cache.Stats().Stores != 0 {
++				t.Fatalf("unproved SSE entered cache: calls=%d stats=%+v", calls.Load(), s.cache.Stats())
++			}
++		})
++	}
++}
++
++func TestAnswerClosureHTTPUnprovedEnvelope(t *testing.T) {
++	good := closureJSON(closureAnswer, "stop")
++	for _, test := range []struct {
++		name, wire string
++		status     int
++	}{
++		{"wrong_math", closureJSON("面积为 2908 平方厘米。", "stop"), 200},
++		{"wrong_unit", closureJSON("面积为 2907 平方米。", "stop"), 200},
++		{"wrong_contract", closureJSON("答案是2907平方厘米", "stop"), 200},
++		{"length", closureJSON(closureAnswer, "length"), 200},
++		{"empty_finish", closureJSON(closureAnswer, ""), 200},
++		{"http_error", good, 500},
++		{"error_envelope", "{\"error\":{\"message\":\"failure\"}}", 200},
++		{"malformed_json", good[:len(good)-1], 200},
++		{"duplicate_field", strings.Replace(good, "\"object\":", "\"object\":\"contradictory\",\"object\":", 1), 200},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			var calls atomic.Int64
++			s, gateway := closureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				calls.Add(1)
++				w.Header().Set("Content-Type", "application/json")
++				w.WriteHeader(test.status)
++				fmt.Fprint(w, test.wire)
++			}), false)
++			for i := 0; i < 2; i++ {
++				_, h, value := closureInvoke(t, gateway, closureQuestion, false)
++				if h.Get("X-Cache-Status") == "HIT" || h.Get("X-Cache-Status") == "MERGED" {
++					t.Error("unproved HTTP origin replayed")
++				}
++				if test.status == 200 && value != test.wire {
++					t.Error("origin response was changed")
++				}
++			}
++			if calls.Load() != 2 || s.cache.Stats().Stores != 0 {
++				t.Fatalf("unproved HTTP entered cache: calls=%d stores=%d", calls.Load(), s.cache.Stats().Stores)
++			}
++		})
++	}
++}
++
++func TestAnswerClosureOriginalLearningChain(t *testing.T) {
++	raw, err := os.ReadFile("../cache/testdata/answer_guard_counterexample.json")
++	if err != nil {
++		t.Fatal(err)
++	}
++	var sample struct{ SourceQuestion, TargetQuestion, BadAnswer, GoldAnswer string }
++	if err = json.Unmarshal(raw, &sample); err != nil {
++		t.Fatal(err)
++	}
++	for _, stream := range []bool{false, true} {
++		t.Run(fmt.Sprint(stream), func(t *testing.T) {
++			var valid atomic.Bool
++			var calls atomic.Int64
++			s, gateway := closureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				calls.Add(1)
++				answer := sample.BadAnswer
++				if valid.Load() {
++					answer = sample.GoldAnswer
++				}
++				if stream {
++					w.Header().Set("Content-Type", "text/event-stream")
++					fmt.Fprint(w, closureContent(answer)+closureFinish("stop")+closureDone)
++				} else {
++					w.Header().Set("Content-Type", "application/json")
++					fmt.Fprint(w, closureJSON(answer, "stop"))
++				}
++			}), true)
++			ctx, cancel := context.WithCancel(context.Background())
++			done := make(chan struct{})
++			go func() { defer close(done); s.cache.RunSemantic(ctx) }()
++			t.Cleanup(func() {
++				cancel()
++				select {
++				case <-done:
++				case <-time.After(3 * time.Second):
++					t.Error("semantic worker did not join")
++				}
++			})
++			for _, q := range []string{sample.SourceQuestion, sample.TargetQuestion} {
++				_, h, value := closureInvoke(t, gateway, q, stream)
++				if h.Get("X-Cache-Status") == "HIT" || !strings.Contains(value, "这是用于压测") {
++					t.Fatal("original bad origin changed or reused")
++				}
++			}
++			if calls.Load() != 2 || s.cache.Stats().Stores != 0 {
++				t.Fatal("historical bad answer learned")
++			}
++			valid.Store(true)
++			_, _, value := closureInvoke(t, gateway, sample.SourceQuestion, stream)
++			if !strings.Contains(value, sample.GoldAnswer) {
++				t.Fatal("legitimate origin changed")
++			}
++			deadline := time.Now().Add(3 * time.Second)
++			for s.cache.Stats().Semantic.Stores == 0 && time.Now().Before(deadline) {
++				time.Sleep(time.Millisecond)
++			}
++			if s.cache.Stats().Semantic.Stores == 0 {
++				t.Fatal("valid source not profiled")
++			}
++			_, h, value := closureInvoke(t, gateway, sample.TargetQuestion, stream)
++			if h.Get("X-Cache-Status") != "HIT" || h.Get("X-Cache-Layer") != "L3" || calls.Load() != 3 || !strings.Contains(value, sample.GoldAnswer) {
++				t.Fatalf("rewritten request did not hit learned L3: calls=%d headers=%v body=%s", calls.Load(), h, value)
++			}
++			_, h, _ = closureInvoke(t, gateway, strings.Replace(sample.TargetQuestion, "长 57", "长 58", 1), stream)
++			if h.Get("X-Cache-Status") == "HIT" || calls.Load() != 4 {
++				t.Fatal("different numeric task reused answer")
++			}
++		})
++	}
++}
++
++func TestAnswerClosureLegitimateSSE(t *testing.T) {
++	content, finish := closureContent(closureAnswer), closureFinish("stop")
++	for _, test := range []struct{ name, wire string }{
++		{"ordinary", content + finish + closureDone},
++		{"finish_only", content + strings.Replace(finish, "\"delta\":{},", "", 1) + closureDone},
++		{"no_space", strings.ReplaceAll(content+finish+closureDone, "data: ", "data:")},
++		{"crlf", strings.ReplaceAll(content+finish+closureDone, "\n", "\r\n")},
++		{"multiline", strings.Replace(content, "\"choices\":", "\ndata: \"choices\":", 1) + finish + closureDone},
++		{"keepalive_usage", ": keepalive\n\nevent: message\nid: transport-id\n" + content + finish + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":64,\"completion_tokens\":16,\"total_tokens\":80}}\n\n" + closureDone},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			var calls atomic.Int64
++			s, gateway := closureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				calls.Add(1)
++				w.Header().Set("Content-Type", "text/event-stream")
++				fmt.Fprint(w, test.wire)
++			}), false)
++			for i := 0; i < 3; i++ {
++				status, h, value := closureInvoke(t, gateway, closureQuestion, true)
++				if status != 200 || !strings.Contains(value, closureAnswer) || !strings.Contains(value, "[DONE]") {
++					t.Fatalf("valid SSE changed: status=%d body=%s", status, value)
++				}
++				if i > 0 && h.Get("X-Cache-Status") != "HIT" {
++					t.Fatalf("valid SSE not repeatedly cached: %v", h)
++				}
++			}
++			if calls.Load() != 1 || s.cache.Stats().Stores == 0 {
++				t.Fatal("legitimate SSE lost admission")
++			}
++		})
++	}
++}
++
++func TestAnswerClosureCancellation(t *testing.T) {
++	for _, stream := range []bool{false, true} {
++		t.Run(fmt.Sprint(stream), func(t *testing.T) {
++			entered, released := make(chan struct{}), make(chan struct{})
++			var calls atomic.Int64
++			s, gateway := closureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				if calls.Add(1) == 1 {
++					if stream {
++						w.Header().Set("Content-Type", "text/event-stream")
++						fmt.Fprint(w, closureContent(closureAnswer))
++						w.(http.Flusher).Flush()
++					}
++					close(entered)
++					<-r.Context().Done()
++					close(released)
++					return
++				}
++				if stream {
++					w.Header().Set("Content-Type", "text/event-stream")
++					fmt.Fprint(w, closureContent(closureAnswer)+closureFinish("stop")+closureDone)
++				} else {
++					w.Header().Set("Content-Type", "application/json")
++					fmt.Fprint(w, closureJSON(closureAnswer, "stop"))
++				}
++			}), false)
++			body, _ := json.Marshal(map[string]any{"model": "m1", "messages": []map[string]string{{"role": "user", "content": closureQuestion}}, "temperature": 0, "max_tokens": 128, "stream": stream})
++			ctx, cancel := context.WithCancel(context.Background())
++			defer cancel()
++			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, gateway.URL+"/v1/chat/completions", strings.NewReader(string(body)))
++			req.Header.Set("Authorization", "Bearer sk-test")
++			clientDone := make(chan struct{})
++			go func() {
++				defer close(clientDone)
++				if resp, err := gateway.Client().Do(req); err == nil {
++					io.Copy(io.Discard, resp.Body)
++					resp.Body.Close()
++				}
++			}()
++			select {
++			case <-entered:
++			case <-time.After(2 * time.Second):
++				t.Fatal("origin not entered")
++			}
++			cancel()
++			select {
++			case <-released:
++			case <-time.After(2 * time.Second):
++				t.Fatal("origin cancellation not propagated")
++			}
++			select {
++			case <-clientDone:
++			case <-time.After(2 * time.Second):
++				t.Fatal("client not joined")
++			}
++			if s.cache.Stats().Stores != 0 {
++				t.Fatal("cancelled response entered cache")
++			}
++			_, h, _ := closureInvoke(t, gateway, closureQuestion, stream)
++			if h.Get("X-Cache-Status") == "HIT" || calls.Load() != 2 {
++				t.Fatal("cancelled result replayed")
++			}
++			_, h, _ = closureInvoke(t, gateway, closureQuestion, stream)
++			if h.Get("X-Cache-Status") != "HIT" || calls.Load() != 2 {
++				t.Fatal("valid recovery did not hit")
++			}
++		})
++	}
++}
++
++func TestAnswerClosureCompleteReplayWaiter(t *testing.T) {
++	for _, stream := range []bool{false, true} {
++		for _, valid := range []bool{false, true} {
++			t.Run(fmt.Sprintf("stream=%v/valid=%v", stream, valid), func(t *testing.T) {
++				entered, release := make(chan struct{}), make(chan struct{})
++				var releaseOnce sync.Once
++				releaseOrigin := func() { releaseOnce.Do(func() { close(release) }) }
++				s, gateway := closureServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++					close(entered)
++					select {
++					case <-release:
++					case <-r.Context().Done():
++						return
++					}
++					if stream {
++						w.Header().Set("Content-Type", "text/event-stream")
++						fmt.Fprint(w, closureContent(closureAnswer))
++						if valid {
++							fmt.Fprint(w, closureFinish("stop"))
++						}
++						fmt.Fprint(w, closureDone)
++					} else {
++						w.Header().Set("Content-Type", "application/json")
++						answer := closureAnswer
++						if !valid {
++							answer = "面积为 2908 平方厘米。"
++						}
++						fmt.Fprint(w, closureJSON(answer, "stop"))
++					}
++				}), false)
++				t.Cleanup(releaseOrigin)
++				body, _ := json.Marshal(map[string]any{"model": "m1", "messages": []map[string]string{{"role": "user", "content": closureQuestion}}, "temperature": 0, "max_tokens": 128, "stream": stream})
++				var parsed chatRequest
++				if err := json.Unmarshal(body, &parsed); err != nil {
++					t.Fatal(err)
++				}
++				r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(string(body)))
++				r.Header.Set("Authorization", "Bearer sk-test")
++				exact, err := s.buildLookup("m1", &s.cfg.Load().Models[0], body, parsed, r)
++				if err != nil || !exact.Cacheable {
++					t.Fatalf("fixture lookup: %+v %v", exact, err)
++				}
++				t.Cleanup(func() { forgetNormalizedMessages(body) })
++				leaderDone := make(chan struct{})
++				go func() { defer close(leaderDone); closureInvoke(t, gateway, closureQuestion, stream) }()
++				select {
++				case <-entered:
++				case <-time.After(2 * time.Second):
++					t.Fatal("leader not entered")
++				}
++				waiterDone := make(chan cache.JoinResult, 1)
++				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
++				defer cancel()
++				go func() { result, _ := s.cache.Join(ctx, exact.Key, true); waiterDone <- result }()
++				select {
++				case result := <-waiterDone:
++					t.Fatalf("waiter not blocked on leader: %+v", result)
++				case <-time.After(10 * time.Millisecond):
++				}
++				releaseOrigin()
++				select {
++				case result := <-waiterDone:
++					if valid && (result.Entry == nil || !strings.Contains(string(result.Entry.Value), closureAnswer)) {
++						t.Fatalf("valid complete replay lost: %+v", result)
++					}
++					if !valid && result.Entry != nil {
++						t.Fatal("unproved origin published to complete-replay waiter")
++					}
++				case <-ctx.Done():
++					t.Fatal("waiter not released")
++				}
++				select {
++				case <-leaderDone:
++				case <-ctx.Done():
++					t.Fatal("leader not joined")
++				}
++				if !valid && s.cache.Stats().Stores != 0 {
++					t.Fatal("failed leader stored")
++				}
++			})
++		}
++	}
++}
+diff --git a/internal/api/cache_handler.go b/internal/api/cache_handler.go
+--- a/internal/api/cache_handler.go
++++ b/internal/api/cache_handler.go
+@@ -955,9 +955,29 @@
+
+ // ExtractChatCompletion 从收集到的 SSE 文本中还原完整响应体。
+ // 若无法还原（例如没有 content），返回 nil。
+-func (c *streamCollector) ExtractChatCompletion() []byte {
++func (c *streamCollector) ExtractChatCompletion(guarded bool) []byte {
+ 	if c.overflow {
+ 		return nil
++	}
++	var payloads [][]byte
++	if guarded {
++		payloads = cacheStreamEnvelope(c.buf.Bytes())
++		if payloads == nil {
++			return nil
++		}
++	} else {
++		// Preserve the default-off transport contract. Guarded admission must
++		// inspect the original events before this legacy normalization.
++		for _, line := range strings.Split(c.buf.String(), "\n") {
++			line = strings.TrimSpace(line)
++			if !strings.HasPrefix(line, "data: ") {
++				continue
++			}
++			payload := strings.TrimPrefix(line, "data: ")
++			if payload != "[DONE]" && payload != "" {
++				payloads = append(payloads, []byte(payload))
++			}
++		}
+ 	}
+
+ 	var (
+@@ -969,16 +989,7 @@
+ 		created int64
+ 	)
+
+-	for _, line := range strings.Split(c.buf.String(), "\n") {
+-		line = strings.TrimSpace(line)
+-		if !strings.HasPrefix(line, "data: ") {
+-			continue
+-		}
+-		payload := strings.TrimPrefix(line, "data: ")
+-		if payload == "[DONE]" || payload == "" {
+-			continue
+-		}
+-
++	for _, payload := range payloads {
+ 		var chunk struct {
+ 			ID      string          `json:"id"`
+ 			Model   string          `json:"model"`
+@@ -994,7 +1005,10 @@
+ 				FinishReason *string `json:"finish_reason"`
+ 			} `json:"choices"`
+ 		}
+-		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
++		if err := json.Unmarshal(payload, &chunk); err != nil {
++			if guarded {
++				return nil
++			}
+ 			continue
+ 		}
+
+@@ -1024,7 +1038,7 @@
+ 		return nil
+ 	}
+ 	if finish == "" {
+-		finish = "stop"
++		finish = "stop" // Reachable only in the legacy, guard-disabled path.
+ 	}
+ 	if created == 0 {
+ 		created = time.Now().Unix()
+diff --git a/internal/api/cache_stream_envelope.go b/internal/api/cache_stream_envelope.go
+new file mode 100644
+--- /dev/null
++++ b/internal/api/cache_stream_envelope.go
+@@ -0,0 +1,163 @@
++package api
++
++import (
++	"bytes"
++	"encoding/json"
++	"strings"
++)
++
++func isSSEDoneLine(line []byte) bool {
++	line = bytes.TrimSpace(line)
++	return bytes.HasPrefix(line, []byte("data:")) && bytes.Equal(bytes.TrimSpace(line[len("data:"):]), []byte("[DONE]"))
++}
++
++// cacheStreamObject rejects ambiguity before normalization can erase it.
++// sseJSONField also rejects duplicate, escaped and case-aliased field names.
++func cacheStreamObject(raw []byte, allowed ...string) (map[string]json.RawMessage, bool) {
++	var object map[string]json.RawMessage
++	if json.Unmarshal(raw, &object) != nil || object == nil {
++		return nil, false
++	}
++	for key := range object {
++		known := false
++		for _, name := range allowed {
++			if key == name {
++				known = true
++				break
++			}
++		}
++		if !known {
++			return nil, false
++		}
++		if _, ok := sseJSONField(raw, []byte(key)); !ok {
++			return nil, false
++		}
++	}
++	return object, true
++}
++
++// cacheStreamEnvelope proves the original SSE is one completed ordinary text
++// choice. A synthesized finish_reason must never serve as completion evidence.
++// It runs only during bounded cache extraction, after forwarding the source.
++func cacheStreamEnvelope(raw []byte) [][]byte {
++	var data []string
++	var payloads [][]byte
++	finished, done, content := false, false, false
++	id, model := "", ""
++	consume := func() bool {
++		if len(data) == 0 {
++			return true
++		}
++		payload := []byte(strings.Join(data, "\n"))
++		data = nil
++		if bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
++			if done || !finished {
++				return false
++			}
++			done = true
++			return true
++		}
++		if done {
++			return false
++		}
++		chunk, ok := cacheStreamObject(payload, "id", "object", "created", "model", "choices", "usage", "system_fingerprint", "service_tier", "timings", "mock_diagnostic")
++		if !ok {
++			return false
++		}
++		payloads = append(payloads, payload)
++		for key, prior := range map[string]*string{"id": &id, "model": &model} {
++			if value, exists := chunk[key]; exists {
++				var next string
++				if json.Unmarshal(value, &next) != nil || *prior != "" && next != *prior {
++					return false
++				}
++				*prior = next
++			}
++		}
++		if value, exists := chunk["object"]; exists {
++			var object string
++			if json.Unmarshal(value, &object) != nil || object != "chat.completion.chunk" && object != "chat.completion" {
++				return false
++			}
++		}
++		var choices []json.RawMessage
++		if json.Unmarshal(chunk["choices"], &choices) != nil || choices == nil || len(choices) > 1 {
++			return false
++		}
++		if len(choices) == 0 {
++			return true
++		} // usage-only terminal metadata
++		if finished {
++			return false
++		}
++		choice, ok := cacheStreamObject(choices[0], "index", "delta", "message", "finish_reason", "logprobs")
++		if !ok || string(bytes.TrimSpace(choice["index"])) != "0" {
++			return false
++		}
++		messages := 0
++		for _, key := range []string{"delta", "message"} {
++			value, exists := choice[key]
++			if !exists {
++				continue
++			}
++			message, ok := cacheStreamObject(value, "role", "content")
++			if !ok {
++				return false
++			}
++			messages++
++			if role, exists := message["role"]; exists {
++				var text string
++				if json.Unmarshal(role, &text) != nil || text != "assistant" {
++					return false
++				}
++			}
++			if value, exists := message["content"]; exists && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
++				var text string
++				if json.Unmarshal(value, &text) != nil {
++					return false
++				}
++				content = content || text != ""
++			}
++		}
++		if messages > 1 {
++			return false
++		}
++		if value, exists := choice["finish_reason"]; exists && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
++			var reason string
++			if json.Unmarshal(value, &reason) != nil || reason != "stop" {
++				return false
++			}
++			finished = true
++		}
++		return messages == 1 || finished
++	}
++	for _, line := range strings.Split(string(raw), "\n") {
++		line = strings.TrimSuffix(line, "\r")
++		if line == "" {
++			if !consume() {
++				return nil
++			}
++			continue
++		}
++		if strings.HasPrefix(line, ":") {
++			continue
++		}
++		field, value, _ := strings.Cut(line, ":")
++		value = strings.TrimPrefix(value, " ")
++		switch field {
++		case "data":
++			data = append(data, value)
++		case "event":
++			if value != "" && value != "message" {
++				return nil
++			}
++		case "id", "retry":
++		default:
++			return nil
++		}
++	}
++	if len(data) != 0 || !finished || !done || !content {
++		return nil
++	}
++	return payloads
++}
+diff --git a/internal/api/server.go b/internal/api/server.go
+--- a/internal/api/server.go
++++ b/internal/api/server.go
+@@ -2589,7 +2589,13 @@
+ 		if !needCache || s.cache == nil {
+ 			return
+ 		}
+-		payload := collector.ExtractChatCompletion()
++		if resp.StatusCode < 200 || resp.StatusCode >= 300 || !streamCache.liveMode && r.Context().Err() != nil {
++			if streamCache.joinHandle != nil {
++				streamCache.joinHandle.Fail(errors.New("上游错误或请求取消，不写缓存"))
++			}
++			return
++		}
++		payload := collector.ExtractChatCompletion(s.cache.AnswerGuardEnabled())
+ 		if payload == nil {
+ 			if streamCache.joinHandle != nil {
+ 				// Upstream SSE has already ended with a valid [DONE], so live
+@@ -3023,10 +3029,10 @@
+ 			// line is recognized below and ends this handler, so complete its SSE
+ 			// event here before returning. Keep the live-fanout path unchanged: it
+ 			// already forwards complete frames through its subscriber journal.
+-			if backend.IsSSEDone(line) {
++			if isSSEDoneLine(line) {
+ 				resp.MarkStreamComplete()
+ 			}
+-			if backend.IsSSEDone(line) && !streamCache.liveMode {
++			if isSSEDoneLine(line) && !streamCache.liveMode {
+ 				separator := terminalSSEBlankLine(line)
+ 				if at := observeVisibleLine(separator); !at.IsZero() {
+ 					observeAt = at
+@@ -3056,7 +3062,7 @@
+ 			// 只合并"紧跟的空行"：缓冲里若是下一行数据（例如上游少发了一个空行），
+ 			// 一律留给下一轮走**原本的处理路径**——那里有 `[DONE]` 判定、
+ 			// 块计数与首 Token 判定，吞掉它们会改变对外语义。
+-			if (isData || (streamCache.liveMode && backend.IsSSEDone(line))) && reader.Buffered() > 0 {
++			if (isData || (streamCache.liveMode && isSSEDoneLine(line))) && reader.Buffered() > 0 {
+ 				// ⚠️ `Peek` 的 n **必须**限制在已缓冲的字节数以内：`bufio.Peek(n)`
+ 				// 在缓冲里少于 n 个字节时会调用 `fill()`，也就是**阻塞式读一次
+ 				// 上游**。用 `Peek(2)` 会在这里制造一个"等下一个 chunk 到达"的
+@@ -3086,9 +3092,9 @@
+ 					}
+ 				}
+ 			}
+-			if streamCache.liveMode || bodyFlushMS < 0 || backend.IsSSEDone(line) || !bufferedSSELineReady(reader) {
++			if streamCache.liveMode || bodyFlushMS < 0 || isSSEDoneLine(line) || !bufferedSSELineReady(reader) {
+ 				flusher.Flush()
+-				if !streamCache.liveMode && observation != nil && backend.IsSSEDone(line) {
++				if !streamCache.liveMode && observation != nil && isSSEDoneLine(line) {
+ 					observation.responseTerminal(time.Now(), "sse_done_flush_return")
+ 				}
+ 				if bodyFlushMS < 0 && firstTokenMS >= 0 {
+@@ -3101,7 +3107,7 @@
+ 			// First visible output is flushed before observation. Later bytes
+ 			// already in the read buffer share writes without waiting on input.
+ 			observePending()
+-			if backend.IsSSEDone(line) {
++			if isSSEDoneLine(line) {
+ 				if streamCache.liveMode {
+ 					if sink, ok := w.(*liveFanoutResponseWriter); ok {
+ 						if frameErr := sink.Finish(); frameErr != nil {
+diff --git a/internal/cache/semantic_answer_guard.go b/internal/cache/semantic_answer_guard.go
+--- a/internal/cache/semantic_answer_guard.go
++++ b/internal/cache/semantic_answer_guard.go
+@@ -74,6 +74,11 @@
+ 		}
+ 	}
+ 	return result
++}
++
++// AnswerGuardEnabled reports the immutable admission mode; nil is disabled.
++func (o *Orchestrator) AnswerGuardEnabled() bool {
++	return o != nil && o.semantic != nil && o.semantic.opts.AnswerGuard.Enabled
+ }
+
+ // ValidateCacheAnswer must precede Store/JoinHandle.Complete on an untrusted

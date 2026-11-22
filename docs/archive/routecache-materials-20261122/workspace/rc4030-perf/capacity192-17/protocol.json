@@ -1,0 +1,50 @@
+{
+  "order": [
+    "C1024B",
+    "C4096B"
+  ],
+  "seconds_per_arm": 60,
+  "baseline": "No new direct baseline; C1024 predecessor capacity64 is retained separately as sequential configuration exploration",
+  "gateway": "Current M7 queue fixes; first_token; per-node execution cap192 within unchanged Mock max_inflight200; bounded waiting4096 short/1024 long; max wait60s; global/tenant burst8192; adaptive controller remains disabled",
+  "scaling": "C1024 and C4096 gateway capacity tests; predecessor cap64 C1024 is not a same-round baseline; no real-model acceptance",
+  "input": "Frozen 50% semantic REPEAT / 50% NEW alternating trace, sequential, no cycling; four primes per fresh cache; initial burst retained",
+  "inference": "Real local CUDA BGE embedding/reranker and Qdrant; independently specified truth Mock generation",
+  "correctness": "Full output SHA against independent oracle; wrong reuse, NEW reuse and protocol errors separate; cache gates/thresholds unchanged",
+  "quality_controls": "36 frozen neighboring-task controls per paired arm outside timed window",
+  "limits": "Single 60-second windows; local Mock capacity only, not a claim for arbitrary real generation models or real server",
+  "mock": {
+    "fast_nodes": 2,
+    "slow_nodes": 2,
+    "fast_base_ms": 120,
+    "slow_base_ms": 260,
+    "fast_tpot_ms": 8,
+    "slow_tpot_ms": 14,
+    "queue_threshold": 16,
+    "queue_slope_ms": 40,
+    "max_queue_delay_ms": 1500,
+    "max_inflight": 200,
+    "prefix_cache_capacity": 0,
+    "deterministic_request_seed": true,
+    "model_name": "Qwen3.8-27B",
+    "tokens_min": 128,
+    "tokens_max": 128,
+    "rng_seeds": [
+      20261114,
+      20261115,
+      20261116,
+      20261117
+    ],
+    "ports": [
+      19401,
+      19402,
+      19403,
+      19404
+    ],
+    "stage_timing_header": false,
+    "binary": "workspace/routecache-l3-fast-design-20261116-01\\candidate\\bin\\mock-truth-v1.exe",
+    "answer_fixture": "workspace/routecache-l3-fast-design-20261116-01\\long-round-06\\answers.json",
+    "answer_fixture_miss": "reject"
+  },
+  "source_build_receipt": "workspace/routecache-capacity-20261117\\build-receipt.json",
+  "authorization": "REDACTED"
+}

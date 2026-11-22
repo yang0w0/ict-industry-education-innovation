@@ -1,0 +1,318 @@
+--- v04/docs/interfaces/api.md
++++ v05/docs/interfaces/api.md
+@@ -37,6 +37,24 @@
+ ## 对外接口
+
+ ### 被动容量观察闭环（2026-11-14，待窗口验证）
++
++D01：每次 prepareAttempt/trace 对应一个工厂 CapacityDoEntry，实际 callback 提交，
++同 entry 重复 record 幂等且标 duplicate_entry_notification；真实第二个 Do 要重新
++prepare，拥有独立 trace/序号，不能复用第一次 WroteRequest 记录。handle 不值复制，
++必须由 M4 工厂取得，非 nil 零值不在支持契约内。父 trace 回调不在新增 observer 锁内调用。
++WroteRequest 可能在一个逻辑 Do 中多次回调，既不是 Do 计数、首字节或首正文，
++没有回调表示未观测，不表示未写字节。普通 scalar 没有新增 GotFirstResponseByte 或
++通用独立 Do-return，不能拿 visible/Flush/finalize 代填这些端点。
++scalar elapsed_ns 减本请求 handler start；capacity elapsed_ns 减所属 Registry 的
++epoch 起点，两种 elapsed 不能直接相减。A!=inflight，D!=远端物理执行；point/sample/
++choice/Do 的 Valid 独立，不能相互替代；计数、匹配覆盖和 UNKNOWN 分母分别呈现。
++maxRetries+1 项的上界不证明没有 dropped；精确 drop 数及同时发生的全部原因未证明，
++capacity_unknown 单一字段可能后因覆盖前因，不能声称完整保留多故障原因或全局内存上限。
++
++成本归因：phasesOff/capacityOff 到 phasesOff/capacityOn 是既有 scalar+capacity 整包
++新增成本。纯 capacity 增量比较必须两臂已启用相同 legacy scalar/phases、保持同一
++log_decisions 与完整其余配置/源码/输入。现组件 benchmark 两臂已有 scalar，只能说明
++组件成本，不外推 native。完整日志 JSON/global RSS 与原生端到端开销仍 UNKNOWN。
+
+ 正常 M12 入口启用 capacity observer 后，M11 复用现有
+ `scalar_observation`（即使 latency_phases 未启用），不增第二 reader/observer。
+@@ -318,17 +336,21 @@
+
+ ### 有界请求标量观测（2026-11-03）
+
+-复用 `metrics.latency_phases.enabled`。关闭时不创建 scalar observer、不挂新增 `httptrace`、不输出以下字段。开启时普通已鉴权 tenant/model 可观察无正文数值；原 `MAAS_GATEWAY_ENABLE_L3_DIAGNOSTICS` 的 loopback/test-* 完整 `SemanticTrace` 限制不变。
+-
+-每个既有 request access log 增加 `handler_enter_unix_ns`，直接取 handler 原有 `start := time.Now()` 的 UnixNano，不从日志时间或 Accept 字段推算。`gateway_observation` 是不可变快照：
+-
+-- `v:1`；`attempts` 最多 `maxRetries+1` 项，每项含 `adapter_dispatch`、`wrote_request_first`、`wrote_request_last`、`wrote_request_count`、`write_errors`。dispatch 表示调用 Adapter.Do 前取样，绝不表示已写上游；WroteRequest 表示 HTTP transport 请求写出回调（可能有错误/内部重试），公有 HTTPAdapter 黑盒测试验证 context trace 传播。未回调时端点为 null，count=0 不证明没有实际写出。
++scalar 的生效条件为 `metrics.latency_phases.enabled OR routing.capacity_observer.enabled`。
++两者均 OFF 时不创建 scalar、不挂其 httptrace、不输出 gateway_observation。
++capacity-only 会启用整个既有有界 scalar 及 capacity 扩展，不自动开启 phaseStats、
++handler_enter_unix_ns、M8 SemanticInput.Observer 或完整 log_decisions。
++普通已鉴权 tenant/model 可观察无正文数值；完整 SemanticTrace 的原 loopback/test-* 限制不变。
++
++仅 latency_phases 开启时，既有 request access log 增加 `handler_enter_unix_ns`，直接取 handler 原有 `start := time.Now()` 的 UnixNano，不从日志时间或 Accept 字段推算。`gateway_observation` 是不可变快照：
++
++- `v:1`；`attempts` 最多 `maxRetries+1` 项，每项含 `adapter_dispatch`、`wrote_request_first`、`wrote_request_last`、`wrote_request_count`、`write_errors`。dispatch 表示调用 Adapter.Do 前取样，绝不表示已写上游；WroteRequest 表示 HTTP transport 一次写请求尝试完成回调（可能有错误/内部重试），公有 HTTPAdapter 黑盒测试验证 context trace 传播。未回调时端点为 null，count=0 不证明没有实际写出。
+ - `upstream_first_visible` 复用已有完整 SSE 可见 content 事件的实际时刻，排除 role-only/usage/[DONE]，不是原始首 body 字节；`downstream_first_visible_flush_return` 表示对应 Flush 已返回，不能证明客户端接收。live subscriber 以自身真实写出后的时刻记录，producer 向 journal 的 Flush 不冒充客户端 Flush。
+ - `response_terminal` 是已测终结写出/Flush 返回，`response_terminal_kind` 为 `nonstream_write_return` / `cache_response_write_return` / `sse_done_flush_return` / `live_sse_done_flush_return`；表示调用返回而非成功交付。缺少该见证时为 null/空枚举，不能用错误响应已记录推断终结写出时刻。`handler_finalize` 在公共 logAccess 入口另行取样，包含此前 drain/缓存等工作，既非网络 EOF 也非 handler 返回时刻。
+
+ 所有事件对象为 `{unix_ns,elapsed_ns}`：epoch 直接取该事件实际 `time.Time`，duration 使用同进程单调时钟减 handler start，真测零保留 0、缺事件为 null。非流式不伪造可见首内容；cache replay 只提供已见证的返回事件、不伪造 upstream/可见 Flush。两进程 epoch 差只能作有符号、受墙钟误差影响的辅助观测；不使用总体 P99 相减或 epoch 投影。
+
+-M11 在同一开关开启时为 `SemanticInput.Observer` 提供请求独立的 `cache.SemanticObserver`，在 `LookupSemantic` 返回后将不可变 `SemanticLookupResult.Observation` 写入 `semantic_observation`，字段、固定枚举、各段 wait/work 与共享任务来源详见 M8 `cache.md`。nil 快照缺席；不启用完整 trace、不新增 HTTP 头、不改 payload、缓存/路由判定或取消预算。共享依赖与请求等待可重叠，不能相加冒充独占阶段。
++M11 仅在 `metrics.latency_phases.enabled` 开启时为 `SemanticInput.Observer` 提供请求独立的 `cache.SemanticObserver`，在 `LookupSemantic` 返回后将不可变 `SemanticLookupResult.Observation` 写入 `semantic_observation`，字段、固定枚举、各段 wait/work 与共享任务来源详见 M8 `cache.md`。nil 快照缺席；不启用完整 trace、不新增 HTTP 头、不改 payload、缓存/路由判定或取消预算。共享依赖与请求等待可重叠，不能相加冒充独占阶段。
+
+ candidate14 仅扩展 M8 所有的有界 workflow/pool 标量及实际 slot hold 统计，具体 JSON 字段和单位以 M8 `cache.md` 为准。M11 不筛除新公开字段，也不重建或归零查询结果：非流式直接将完整 `semanticLookup` 传给 `StoreSemantic`，流式将同一结果随 `streamCacheCtx` 传入完整响应收尾。因此原不可变 `Observation` marker 可用于 M8 在请求所属的 speculative/profile 任务上显式继承 observer bool，无需新增 M11/M12 开关；无 marker 的 profile 不计时，不得变为实例 sticky 开关或在日志快照后回写。新增 request 字段仍只在非 nil `semantic_observation` 内可见；M8 Stats 经既有业务密钥鉴权的 `GET /debug/cache` 原样序列化，其覆盖面必须标明 `observer_workers_only`，不能冒充所有请求/后台任务或完整池生命周期。固定有界字段仍会增加单条 access JSON 与 debug Stats 字节数；M8 当前报告 Go snapshot struct 实测 504 B（不等于 JSON 大小），本轮单个 `semantic_observation` JSON 设计上界为 1536 B，须由 M8 freeze 实测证明，M11 此处不宣称大小验收已通过。该设计上界不改变既有窗口、日志总量或准入额度保护；不把缺测填零或把计数差推成完整生命周期。
+
+@@ -1223,6 +1245,8 @@
+ 常规 SSE JSON 的可见内容检查先以 `json.Valid` 校验完整事件，再借用原始字节读取 `choices[].delta.content`，不为每个事件反射分配对象。重复键、转义键或匹配字段的大小写变体回退既有 `encoding/json` 解码，以保留字段合并及类型校验语义；无效 JSON、choice/delta 类型错误仍不能计入可见内容。事件边界、原始字节、计量时刻和 Flush 判据均不改变。
+
+ ## 变更记录
++
++2026-11-14 D01：同步 phases OR capacity 启用条件、独立 entry/trace 生命周期、WroteRequest/两类 elapsed/分母/有效位和成本归因边界；仅文档收口，API runtime 待新定向票。
+
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+
+--- v04/docs/interfaces/registry.md
++++ v05/docs/interfaces/registry.md
+@@ -36,8 +36,23 @@
+
+ `InstanceView.PrepareCapacityAdmission()` 冻结该 view；`CapacityAdmission.Admit()`
+ 仅由 M7 成功原子预留调用，累计准入包括之后取消/noDo 的选择，绝不回减。
+-`StartDo()` 仅在 M11 实际 adapter callback 进入调用，逐次累计实际调用；同一选择
+-第二次调用仍计数，但唯一关联为 UNKNOWN。`Snapshot()` 返回值复制，noDo 单独 UNKNOWN。
++`CapacityAdmission.PrepareDoEntry()` 为每个实际调用/独立 trace 创建一个 entry，
++`CapacityDoEntry.StartDo()` 只在实际 adapter callback 进入时提交；同 entry 重复通知
++经 sync.Once 幂等，不增加共享 D，不改原 DTO。第二个真实 Do 必须创建新 entry/trace，
++各自计数且 WroteRequest 记录分离；同 choice 多 Do 的唯一关联为 UNKNOWN。
++`Snapshot()` 返回值复制，noDo 单独 UNKNOWN。
++
++CapacityAdmission、CapacityDoEntry、CapacityScrape 是工厂创建的 opaque handle，
++仅传递原指针，禁止值复制其中的锁/Once、禁止 struct literal/new 伪造非 nil 零值。
++前提是来自 PrepareCapacityAdmission/PrepareDoEntry/BeginCapacityScrape 的返回值；
++关闭时返回 nil。Snapshot 要求非 nil 的有效工厂 handle；其他 nil 安全方法以实现为准。
++非 nil 零值 handle 故障不在已支持调用契约内，不能据此宣称任意外部构造均安全。
++
++A 是同代成功原子准入累计值，取消/noDo 不回减，绝不是实时 inflight；D 是独立 entry
++的实际 callback 进入累计值，含错误/取消，不能证明远端接收或物理执行次数。
++point.Valid 只针对身份/计数/时钟，sample.Valid 另需完整同代采集区间及指标，
++choice.Valid/Do.Valid 不替代 sample.Valid 或整个请求记录完整性。离线 join 必须同时
++核对 identity、choice、样本、各点时序和 unknown/overflow；缺失、空数组不补为零。
+ 旧代实际调用继续计在旧 ledger 并标 retired_generation，不影响原账户/业务调用。
+
+ `InstanceView.BeginCapacityScrape()`、`CapacityScrape.Received()` 和
+@@ -46,7 +61,11 @@
+ 只给观察字段判缺失/过代/乱序/溢出 UNKNOWN，不阻止、不改写原 metrics 更新。
+ 原 `UpdateMetrics` 无采集 metadata 时只让容量证据 UNKNOWN；原 stale 逻辑照常执行。
+ 重复 publish 不再次发布；迟到的旧序号使已发布容量证据 UNKNOWN，保留更新序号。
+-Counter 溢出饱和且观察失效，禁止回绕；随机 epoch 失败或代号溢出也只使观察失效。
++Counter 溢出饱和且观察失效，禁止回绕；代号溢出只使观察失效。
++系统熵故障必须按实际工具链限定：Go 1.27.4 的 crypto/rand.Read 在底层失败时 fatal，
++并不返回可恢复 error；newCapacityClock 的 err 分支不能证明此类故障只成为 UNKNOWN。
++本契约不保证系统熵失效时继续服务，未做该故障注入；禁止用固定或复用 epoch 掩盖。
++默认 OFF 不构造 capacity clock。
+ 只保存当前 sample/计数器，无额外 HTTP、队列、定时器、worker、正文或 API key。
+ 退役 ledger 的寿命由已有快照/请求/采集引用约束，不保留历史表。
+
+@@ -465,6 +484,8 @@
+
+ ## 变更记录
+
++2026-11-14 D01/C04：公开 entry 工厂/幂等与 opaque 前提，分开有效位和累计分母，限定实际 Go 1.27.4 熵失败为 fatal 的范围；不改变产品路径。v4 仅 config/registry 子集已测，M11/路由/采集/性能仍待独立票验证。
++
+ 2026-11-14：增加独立默认关闭的被动容量观察契约；源码及定向测试已准备，Go/原生验证 NOT_RUN，详见上节。
+
+
+--- v04/internal/api/capacity_observer_test.go
++++ v05/internal/api/capacity_observer_test.go
+@@ -4,6 +4,7 @@
+ 	"bytes"
+ 	"context"
+ 	"encoding/json"
++	"errors"
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"net/http/httptrace"
+@@ -18,9 +19,13 @@
+ 	"maas-smart-gateway/internal/routing"
+ )
+
++func capacityAPIRegistry() *registry.Registry {
++	return registry.New(&config.Config{Models: []config.ModelConfig{{Name: "model", BackendModel: "backend", MaxContext: 32768,
++		Endpoints: []config.EndpointConfig{{ID: "node", URL: "http://node", Weight: 1}}}}}, registry.Options{CapacityObserverEnabled: true})
++}
++
+ func capacityAPIChoice() *registry.CapacityAdmission {
+-	r := registry.New(&config.Config{Models: []config.ModelConfig{{Name: "model", BackendModel: "backend", MaxContext: 32768,
+-		Endpoints: []config.EndpointConfig{{ID: "node", URL: "http://node", Weight: 1}}}}}, registry.Options{CapacityObserverEnabled: true})
++	r := capacityAPIRegistry()
+ 	a := r.Get("node").Snapshot().PrepareCapacityAdmission()
+ 	a.Admit()
+ 	return a
+@@ -69,58 +74,96 @@
+ 	}
+ 	o := &scalarObservation{origin: time.Now(), capacityEnabled: true}
+ 	a := capacityAPIChoice()
++	adapter := &capacityHandlerAdapter{}
+ 	for i := 0; i < maxRetries+3; i++ {
+ 		o.capacityChoice(a)
+-		_, call := o.prepareAttempt(context.Background(), a)
++		ctx, call := o.prepareAttempt(context.Background(), a)
+ 		call(time.Now())
++		_, _ = adapter.Do(ctx, "node", "http://node", nil, false)
+ 	}
+ 	s := o.snapshot(time.Now())
+-	if len(s.Attempts) != maxRetries+1 || len(s.CapacityChoices) != maxRetries+1 || s.CapacityUnknown != "attempt_record_overflow" || a.Snapshot().DoCount != uint64(maxRetries+3) {
++	if len(s.Attempts) != maxRetries+1 || len(s.CapacityChoices) != maxRetries+1 || s.CapacityUnknown != "attempt_record_overflow" || a.Snapshot().DoCount != uint64(maxRetries+3) || adapter.calls != maxRetries+3 {
+ 		t.Fatal("bounded logger lost actual Do counts")
+ 	}
+ }
+
+ func TestCapacityObserverDuplicateNotificationAndIndependentRealEntries(t *testing.T) {
++	r := capacityAPIRegistry()
++	in := r.Get("node")
+ 	o := &scalarObservation{origin: time.Now(), capacityEnabled: true}
+-	a := capacityAPIChoice()
++	a := in.Snapshot().PrepareCapacityAdmission()
++	a.Admit()
+ 	o.capacityChoice(a)
+ 	ctx, callback := o.prepareAttempt(context.Background(), a)
+-	adapter := &capacityHandlerAdapter{}
++	adapter := &capacityHandlerAdapter{writeEvents: 1}
+ 	callback(time.Now())
+ 	_, _ = adapter.Do(ctx, "node", "http://node", nil, false)
+-	httptrace.ContextClientTrace(ctx).WroteRequest(httptrace.WroteRequestInfo{})
+ 	first := o.snapshot(time.Now())
+ 	callback(time.Now())
+ 	duplicate := o.snapshot(time.Now())
+ 	if len(duplicate.Attempts) != 1 || duplicate.CapacityUnknown != "duplicate_entry_notification" || a.Snapshot().DoCount != 1 {
+ 		t.Fatal("duplicate notification polluted actual Do denominator")
+ 	}
++	probe := in.Snapshot().BeginCapacityScrape()
++	probe.Received()
++	in.UpdateMetricsObserved(registry.BackendMetrics{Running: registry.Some(int64(0)), Waiting: registry.Some(int64(0))}, probe)
++	if sample := in.Snapshot().Capacity.Sample; sample.Start.DoStarted != 1 || sample.Publish.DoStarted != 1 {
++		t.Fatal("duplicate notification polluted the next shared sample")
++	}
+ 	secondCtx, secondCall := o.prepareAttempt(context.Background(), a)
+ 	secondCall(time.Now())
+ 	_, _ = adapter.Do(secondCtx, "node", "http://node", nil, false)
+-	httptrace.ContextClientTrace(secondCtx).WroteRequest(httptrace.WroteRequestInfo{})
+ 	second := o.snapshot(time.Now())
+-	if adapter.calls != 2 || len(second.Attempts) != 2 || second.Attempts[0].Capacity.ChoiceDoOrdinal != 1 || second.Attempts[1].Capacity.ChoiceDoOrdinal != 2 || second.Attempts[0].Writes != 1 || second.Attempts[1].Writes != 1 || a.Snapshot().DoCount != 2 {
++	if adapter.calls != 2 || len(second.Attempts) != 2 || second.Attempts[0].Capacity.ChoiceDoOrdinal != 1 || second.Attempts[1].Capacity.ChoiceDoOrdinal != 2 || second.Attempts[0].Writes != 1 || second.Attempts[1].Writes != 1 || a.Snapshot().DoCount != 2 || second.Attempts[1].Capacity.Valid || second.Attempts[1].Capacity.Unknown != "multiple_do_same_choice" {
+ 		t.Fatal("independent actual entries/transport traces conflated")
+ 	}
+ 	if first.Attempts[0].Capacity.ActualDo.DoStarted != 1 {
+ 		t.Fatal("late duplicate mutated copied first attempt")
++	}
++	probe = in.Snapshot().BeginCapacityScrape()
++	probe.Received()
++	in.UpdateMetricsObserved(registry.BackendMetrics{Running: registry.Some(int64(0)), Waiting: registry.Some(int64(0))}, probe)
++	view := in.Snapshot()
++	nextChoice := view.PrepareCapacityAdmission()
++	nextChoice.Admit()
++	next := &scalarObservation{origin: time.Now(), capacityEnabled: true}
++	next.capacityChoice(nextChoice)
++	_, notCalled := next.prepareAttempt(context.Background(), nextChoice)
++	_ = notCalled
++	nextSnapshot := next.snapshot(time.Now())
++	if view.Capacity.Sample.Publish.DoStarted != 2 || nextChoice.Snapshot().Selected.DoStarted != 2 || in.Snapshot().Capacity.Captured.DoStarted != 2 || len(nextSnapshot.Attempts) != 0 || nextSnapshot.CapacityChoices[0].Unknown != "no_do" || adapter.calls != 2 {
++		t.Fatal("next request/prepare changed shared actual Do baseline")
+ 	}
+ }
+
+ type capacityHandlerAdapter struct {
+ 	scalarStaticAdapter
+ 	calls int
++	writeEvents int
++	writeError bool
++	doError error
+ }
+
+ func (a *capacityHandlerAdapter) Do(ctx context.Context, id, url string, body []byte, stream bool) (*backend.Response, error) {
+ 	a.calls++
++	trace := httptrace.ContextClientTrace(ctx)
++	if trace != nil && trace.WroteRequest != nil {
++		for i := 0; i < a.writeEvents; i++ {
++			info := httptrace.WroteRequestInfo{}
++			if a.writeError && i == a.writeEvents-1 { info.Err = errors.New("fixture write failure") }
++			trace.WroteRequest(info)
++		}
++	}
++	if a.doError != nil { return nil, a.doError }
+ 	return a.scalarStaticAdapter.Do(ctx, id, url, body, stream)
+ }
+
+ func TestCapacityObserverRealHandlerOffOnWithoutLegacyObservation(t *testing.T) {
+ 	var response string
+ 	for _, enabled := range []bool{false, true} {
++		name := "OFF"
++		if enabled { name = "ON" }
++		t.Run(name, func(t *testing.T) {
+ 		cfg := &config.Config{Models: []config.ModelConfig{{Name: "m1", BackendModel: "backend", MaxContext: 32768,
+ 			Endpoints: []config.EndpointConfig{{ID: "node", URL: "http://node", Weight: 1}}}}}
+ 		cfg.Auth.APIKeys = []string{"sk-test"}
+@@ -180,7 +223,7 @@
+ 			if record.Observation != nil || bytes.Contains(log.Bytes(), []byte("\"capacity_choices\"")) {
+ 				t.Fatal("OFF emitted observer data")
+ 			}
+-			continue
++			return
+ 		}
+ 		o := record.Observation
+ 		if o == nil || len(o.CapacityChoices) != 1 || len(o.Attempts) != 1 || o.Attempts[0].Capacity == nil {
+@@ -190,7 +233,63 @@
+ 		if !choice.Valid || !choice.Observation.Sample.Valid || !actual.Valid || actual.Identity != choice.Observation.Identity || actual.Identity != choice.Observation.Sample.Identity || actual.Selected != choice.Selected || choice.Selected.Admitted != 1 || actual.ActualDo.DoStarted != 1 || choice.Observation.Sample.Publish.DoStarted != 0 {
+ 			t.Fatalf("handler binding incomplete: choice=%+v actual=%+v", choice, actual)
+ 		}
+-	}
++		if record.HandlerEnter != 0 || bytes.Contains(log.Bytes(), []byte("\"route_decision_evidence\"")) || bytes.Contains(log.Bytes(), []byte("\"semantic_observation\"")) {
++			t.Fatal("capacity-only enabled phase/log fields in this no-cache fixture")
++		}
++		})
++	}
++}
++
++func TestCapacityObserverTraceNotificationsDoNotCountDo(t *testing.T) {
++	for _, fail := range []bool{false, true} {
++		name := "Success"
++		if fail { name = "AdapterError" }
++		t.Run(name, func(t *testing.T) {
++			r := capacityAPIRegistry()
++			in := r.Get("node")
++			a := in.Snapshot().PrepareCapacityAdmission()
++			a.Admit()
++			o := &scalarObservation{origin: time.Now(), capacityEnabled: true}
++			o.capacityChoice(a)
++			ctx, record := o.prepareAttempt(context.Background(), a)
++			trace := httptrace.ContextClientTrace(ctx)
++			trace.WroteRequest(httptrace.WroteRequestInfo{}) // deliberate pre-commit fault notification
++			if a.Snapshot().DoCount != 0 || in.Snapshot().Capacity.Captured.DoStarted != 0 || len(o.snapshot(time.Now()).Attempts) != 0 { t.Fatal("trace/prepare manufactured Do") }
++			adapter := &capacityHandlerAdapter{writeEvents: 2, writeError: true}
++			if fail { adapter.doError = errors.New("fixture adapter failure") }
++			record(time.Now())
++			_, err := adapter.Do(ctx, "node", "http://node", nil, false)
++			if (err != nil) != fail { t.Fatal("adapter oracle did not exercise expected result") }
++			frozen := o.snapshot(time.Now())
++			if adapter.calls != 1 || a.Snapshot().DoCount != 1 || in.Snapshot().Capacity.Captured.DoStarted != 1 || len(frozen.Attempts) != 1 || frozen.Attempts[0].Writes != 3 || frozen.Attempts[0].WriteErrors != 1 { t.Fatal("write attempts/error confused with logical Do") }
++			before, _ := json.Marshal(frozen)
++			trace.WroteRequest(httptrace.WroteRequestInfo{})
++			after, _ := json.Marshal(frozen)
++			if !bytes.Equal(before, after) || o.snapshot(time.Now()).Attempts[0].Writes != 4 || in.Snapshot().Capacity.Captured.DoStarted != 1 { t.Fatal("late trace changed frozen snapshot or shared Do") }
++		})
++	}
++}
++
++func TestCapacityObserverParentTraceCanReenterSnapshot(t *testing.T) {
++	r := capacityAPIRegistry()
++	a := r.Get("node").Snapshot().PrepareCapacityAdmission()
++	a.Admit()
++	o := &scalarObservation{origin: time.Now(), capacityEnabled: true}
++	o.capacityChoice(a)
++	parentCalls := 0
++	parent := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) {
++		parentCalls++
++		_ = o.snapshot(time.Now())
++	}})
++	ctx, record := o.prepareAttempt(parent, a)
++	adapter := &capacityHandlerAdapter{writeEvents: 1}
++	finished := make(chan struct{})
++	go func() { defer close(finished); record(time.Now()); _, _ = adapter.Do(ctx, "node", "http://node", nil, false) }()
++	select {
++	case <-finished:
++	case <-time.After(2*time.Second): t.Fatal("fixture watchdog: parent trace reentry blocked")
++	}
++	if parentCalls != 1 || adapter.calls != 1 || a.Snapshot().DoCount != 1 || o.snapshot(time.Now()).Attempts[0].Writes != 1 { t.Fatal("parent trace or actual-entry oracle missing") }
+ }
+
+ func BenchmarkCapacityObserverScalar(b *testing.B) {

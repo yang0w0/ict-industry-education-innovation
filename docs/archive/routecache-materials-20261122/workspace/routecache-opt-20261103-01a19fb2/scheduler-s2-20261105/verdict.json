@@ -1,0 +1,68 @@
+{
+  "schema": "s2_no_admission_closeout_v1",
+  "at_utc": "2026-11-05T04:15:50.613843+00:00",
+  "retain": "B24",
+  "candidate_retained": false,
+  "decision": "DO_NOT_ADMIT_CURRENT_S2_CORE",
+  "performance_verdict": "UNKNOWN_NOT_MEASURED",
+  "first_failed_gate": "R observation identifiability and offline evaluability",
+  "offline_failures": [
+    "insufficient_fully_evaluable_decisions",
+    "almost_all_busy_risk_unknown"
+  ],
+  "evaluable_fraction": 0.0,
+  "busy_R_unknown_fraction": 1.0,
+  "native_arms_activated": 0,
+  "native_metrics": {
+    "pair_1": {
+      "TTFT P99 gain": "UNKNOWN",
+      "TTFT P50 regression": "UNKNOWN",
+      "TTFT P95 regression": "UNKNOWN",
+      "all-request mean TPOT regression": "UNKNOWN",
+      "native success RPS": "UNKNOWN",
+      "Mock work throughput": "UNKNOWN",
+      "CPU/success": "UNKNOWN",
+      "peak RSS": "UNKNOWN",
+      "errors/timeouts/cancels/missing/leaks": "UNKNOWN",
+      "actual C64 concurrency": "UNKNOWN"
+    },
+    "pair_2": {
+      "TTFT P99 gain": "UNKNOWN",
+      "TTFT P50 regression": "UNKNOWN",
+      "TTFT P95 regression": "UNKNOWN",
+      "all-request mean TPOT regression": "UNKNOWN",
+      "native success RPS": "UNKNOWN",
+      "Mock work throughput": "UNKNOWN",
+      "CPU/success": "UNKNOWN",
+      "peak RSS": "UNKNOWN",
+      "errors/timeouts/cancels/missing/leaks": "UNKNOWN",
+      "actual C64 concurrency": "UNKNOWN"
+    }
+  },
+  "S1_historical_P99_gain_preserved_by_S2": "UNKNOWN; no S2 C64 samples, cross-round comparison forbidden",
+  "budget": {
+    "handoff_charged_seconds": 49512,
+    "total_seconds": 86400,
+    "protected_seconds": 14640,
+    "available_seconds": 22248,
+    "conditional_ABBA_precharge_seconds": 1000,
+    "per_activated_arm_seconds": 250,
+    "actual_reservation_seconds": 0,
+    "actual_new_load_charge_seconds": 0,
+    "reason": "not native admitted; do not reserve or activate arms before offline gates"
+  },
+  "not_validated": [
+    "online adapter/atomic choose-reserve+M11 release wiring",
+    "native C64 ABBA",
+    "independent holdout ABBA",
+    "full-cache integration/HIT zero backend regression",
+    "homogeneous and 5/10/20% speed gaps",
+    "role-swap recovery performance",
+    "short congestion recovery",
+    "2/8/32/128 cost and real physical multinode",
+    "formal real-model competition targets"
+  ],
+  "falsifiable_explanation": "Request-average D is not an instantaneous per-load response; clipped or variable decode exposure leaves no supported adjacent-load marginal estimate. Exact non-overflow phase intervals with valid per-unit duration, held out in time, could refute this for a future implementation; do not sweep weights.",
+  "source_seal_sha256": "f3adfc1f180681536dadd4ce8d6fee601c695d037a9ac3194a63a2a47b4e6f2a",
+  "ledger_unchanged": true
+}

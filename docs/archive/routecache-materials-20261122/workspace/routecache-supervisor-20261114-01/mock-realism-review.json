@@ -1,0 +1,77 @@
+{
+  "status": "HARDWARE_AND_INT4_TARGET_CONFIRMED_INTEGRATION_PREPARATION",
+  "user_steering": "Consider configuring Mock for realistic deployment; question whether present latency is too fast",
+  "target_constraints_from_prior_user_context": {
+    "model_family": "Qwen27B",
+    "version": "unspecified; do not force3.8",
+    "logical_backends": 4,
+    "gpu_topology": "USER_SELECTED_SIMULATION_TARGET:2xA10080GB,twoTP1logicalbackendsPerGPU",
+    "quantization": "INT4_USER_CONFIRMED"
+  },
+  "current_actual_legacy_parameters": {
+    "prefill_base_ms": [
+      120,
+      120,
+      260,
+      260
+    ],
+    "base_decode_ms_per_mock_output_unit": [
+      8,
+      8,
+      14,
+      14
+    ],
+    "output_units": 128,
+    "queue_threshold": 16,
+    "queue_slope_ms": 40,
+    "queue_delay_cap_ms": 1500,
+    "max_inflight": 200,
+    "batch_threshold": 6,
+    "batch_slope": 0.08,
+    "batch_max_multiplier": 4,
+    "prefix_cache_capacity": 0
+  },
+  "current_measurements": "member-validation/attempt-02 and routing-normalize-round02; roughly0.2/0.4second first-content origins atC32. Mock units are not real tokenizer tokens.",
+  "limits": [
+    "Legacy prefill uses a synthetic base+length approximation and inflight-based batch/queue factors; these are not measured Qwen service curves.",
+    "Legacy KV pool parameters affect exposed metric readings, not physical memory admission or latency.",
+    "Present settings are not calibrated; whether they are too fast depends on checkpoint,quantization,GPU,engine,input/output lengths and load. Do not declare a universal real latency.",
+    "Increasing latency alone can inflate gateway percentage benefit without validating realism. Keep old baseline and run identical frozen D/G within each new profile."
+  ],
+  "existing_resource_model": {
+    "entry": "services/mock-backend/shared-gpu",
+    "features": [
+      "physical GPU arbitration for colocated replicas",
+      "chunked prefill and per-iteration decode",
+      "KV/recurrent resource accounting",
+      "cancellation releases",
+      "context/batch timing cells"
+    ],
+    "existing_profile": "services/mock-backend/profiles/qwen38-27b-2xa100-int4.json",
+    "existing_status": "estimated, not measured",
+    "existing_assumptions": "specificQwen3.8-27B INT4 candidate,twoA10080GB,two logical replicas per GPU,vLLM build not measured",
+    "decision": "Do not silently apply this version/hardware to an unspecifiedQwen27B target"
+  },
+  "needed_for_calibration": [
+    "checkpoint revision and quantization",
+    "GPU model/count,VRAM,per-GPU replica placement and tensor parallelism",
+    "engine/build and attention/KV settings",
+    "tokenizer-defined input/output length distributions and C32/C64 traffic",
+    "same-topology measured prefill/decode/context/batch samples,queue and cold/warm tails"
+  ],
+  "without_hardware_measurements": "Only separately named estimated scenarios with explicit assumptions/ranges; never mark measured or real-model acceptance",
+  "test_state": "score-probe03 NOT_RUN, no active owned services; previous baselines/negative result retained",
+  "sources": [
+    "current90002 docs/interfaces/mock-backend.md",
+    "current90002 services/mock-backend/profiles/MODEL.md",
+    "https://docs.nvidia.com/nim/benchmarking/llm/parameters",
+    "https://qwen.readthedocs.io/en/latest/getting_started/speed_benchmark.html"
+  ],
+  "provisional_simulation_assumptions": {
+    "gpu": "2xA10080GB",
+    "logical_replicas": 4,
+    "placement": "2 replicas per GPU",
+    "source": "User selected this topology for estimation; physical hardware/latency remain unmeasured",
+    "model_version": "source-verified representative checkpoint only, not a user version requirement"
+  }
+}

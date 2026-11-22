@@ -1,0 +1,53 @@
+回源路由诊断（证据部分；最终采用和同期目标以 REPORT.zh-CN.txt 为准）
+
+一、历史数字已经复算
+原归档 tested-source-49bb5caf.zip 的 SHA256 为 ce9ddd8a1c0dd6ea33e81d8b6d7ccb04ae1680686a6d1846c4f2ee7188617121，与封存收据一致。
+历史复测03的两轮 B 原生 P99 为430.583784、429.908404 ms，对应0.60目标为258.3502704、257.9450424 ms。网关1653+1659=3312请求，其中慢节点NEW派发至首正文超过本轮目标的304+299=603人，占全部请求18.2065%。全请求原生超过目标440+444=884人，占26.6908%。两轮原生样本合并P99为420.157032 ms。
+客户端请求ID→HTTP响应X-Request-ID→网关request_id→会话标签完成逐一连接；原生、raw、网关、标签及连接均未发现缺失/重复。raw首个非空content事件perf_ns差除1e6与原生TTFT相差不超过0.001 ms。派发字段来自Microseconds()/1000，截断误差小于0.001 ms，first_visible_ttft_ns除1e6后才相减。
+同一网关请求的“首正文－派发”包含上游等待和网关交付，不能称为纯模型prefill。不同请求的分位数不能相减作阶段耗时。
+历史正确L3为573+577=1150，错复用、NEW复用、HTTP/SSE错误均为0；该结论仅覆盖已测前缀。交叉G0两臂n=1669/1646，P99=421.562748/418.329830 ms，方向相符。
+复算入口：python -B tools/recompute.py；详见 analysis/historical/summary.json 和 requests.csv。所有历史约258ms目标只用于历史诊断。
+
+二、为什么慢节点仍接流
+实际策略是weighted_cost。它先做健康/上下文/容量等资格过滤，再将GPU、并发、TTFT、队列、上下文、亲和与decode项归一化加权，并在平局带内选择。它的cost不是毫秒，也不是仅最小化TTFT。
+原配置routing.ttft_normalize_ms=3000、tie_epsilon=0.02；TTFT项为权重×clip(TTFT/3000)，随后参与总权重归一化。快慢节点约数百毫秒差异在这个尺度下被压缩，空闲慢节点常因其它负载项较低而胜出。输出池已启用，base weights并非本负载实际生效权重；screen-02中的C20只改base，属于无效参数对照，不能据此判断提高生效权重无效。
+进一步核对发现，封存R0已包含S1相对并发归一化：分母是本次完整模型快照最大有效在途，下限1，不是实际剩余容量。analysis/R0-decision-scale-example.json中四节点全部合格，快节点有效在途8/9、慢节点7，共享分母9；快节点9的并发贡献0.22，慢节点7为0.171111，差0.048889；约201/397ms的TTFT贡献差仅约0.0131，GPU项还偏向较空闲慢节点。此时慢节点cost0.361251小于最佳快节点0.386358。这个同请求、派发前例子直接解释选择，不用请求结束后的信息。路由max_concurrency_per_instance=0为不限制硬准入；weighted_cost不使用它调整此分母，不能为调评分而改变容量约束。
+历史没有开启完整decision evidence，无法事后补齐每次cost、过滤详情和信号年龄。历史guard/采样不支持“快节点一直拥塞”，但也不能用后来的完整cost代替历史缺失状态。
+随后独立同构建R0开启了原有完整观测（screen-02两臂，对照和候选承担相同开销）。3330个请求均有决策，亲和贡献全为0。1235次慢节点选择均有快节点仍合格、effective_inflight低于16且所见队列为0；其中1187次在派发前TTFT历史已将所选节点列为较慢，48次缺样本/回退。1127次慢节点cost不高于最佳快节点，108次处于快节点平局带。这里显示的是多目标cost/尺度选择，不是这些请求必须借助慢节点才能满足硬容量。
+快节点采样在途最大约9–10、采样waiting为0；这是离散采样，不等于连续最大值。effective_inflight包含本地预留/在途，不能与较旧的Mock scrape运行数混作一个实时量。字段来源、时间戳和缺失情况保存在recomputed/decisions.csv及原route_decision_evidence中。
+源码核对点：internal/routing/scheduler.go的scoreWith、TTFT归一化、加权求和和平局选择；完整受测源码和构建SHA映射随各批reproduction/构建收据保留。
+
+三、最小参数与失败边界
+C500仅将routing.ttft_normalize_ms从3000改为500，其余路由/容量/排队/缓存/证明阈值/围栏/请求池/Mock/并发不变。它没有硬编码节点身份，也没有将NEW/REPEAT、GT或未来命中结果用于线上选择。
+初筛两对P99降低5.3726%/2.2570%，合并降低3.0381%；冻结后独立反序、fresh judge、所有臂关闭完整decision日志，两对仍降低1.8110%/1.8466%，合并降低1.9189%。观察开销模式不同的批次分别报告，不混合其样本。同期B及联合缓存验证结果另见最终报告。
+原缓存同期B反序已完成：B合并P99=430.565081ms，完整C500网关两臂P99=407.05105ms，仅降低5.4612%；全请求平均原生TPOT从13.440007降至7.496686ms，降低44.2211%。TTFT目标为258.339049ms，仍有741/3376=21.9491%超标，其中570个慢NEW仅派发至首正文就已超标。原缓存两臂pending分别0/116，不能认定最终严格健康采用。此B是四Mock网关round_robin缓存关闭代理，不是正式直连D。
+为分开检验“原TTFT尺度过小”和“20权重过大”，另冻结WC08：归一化500、medium TTFT权重0.2→0.8，其余默认权重/硬容量/队列不变；拟在同构建guard-only缓存上反序验证。此处仅是未运行候选，不声称收益或达标。原C500冻结件不覆盖。
+已有参数的激进变体M20T（生效medium TTFT权重20，tie=.0001）反序两臂P99约1484/1449 ms，RPS约12.95/14.30，对照约416/419 ms和27 RPS，拒绝。已有first_token、tie=.25也退化到1328/1162 ms、RPS14.88/16.22，对照约414/416 ms、26.87/26.94 RPS，拒绝。FT50尚未实测，不声称已覆盖它。
+FT25同请求反例 req_1794539777419_924_f90ee4f6：原生TTFT1488.3679 ms；派发前选择慢节点时本地在途30、所见scrape已旧约2940 ms；两个快节点本地在途0、仍合格，但其高TTFT历史已旧约17.46/11.08秒。候选用这些派发前旧预测避开了快节点。该请求Mock实际记录queue_wall约840.827 ms，L3查询约145 ms，支持“实际排队形成”，不能把1.49秒尾部归咎于145ms查询。完整字段在analysis/FT25-worst-request.json。
+这也说明离线平局带筛选不能证明改策略后的排队和吞吐。定向单测覆盖容量饱和、速度/身份互换、未知信号和故障回退；单测通过不替代上述原生运行，M20T/FT25正是反例。
+
+四、推测开销单独评估
+历史1150个正确L3 HIT均发起一次真实Do，并有对应Mock终结记录，全部取消或不完整，合计额外564个Mock输出工作单位。取消到本地释放P99约1.99/1.80 ms；跨进程没有共同单调时钟起点，远端停止确认时延为UNKNOWN。
+Mock prefill墙钟合计约199758 ms主要是并发睡眠代理，不能换算为GPU算力。1029个取消记录没有decode_start却有raw decode_wall，已排除这些无效decode-wall值；不能把包含prefill的值当纯decode。
+新增可选speculative_start_delay_ms默认0保留旧派发路径。100ms候选仅使用真实Stage1进度，在选点/预留/Do之前有界等待，不使用离线标签；取消、唯一Do、完整lookup仲裁和释放顺序保留。P100独立反序两对P99恶化19.1703%/19.0532%，合并恶化19.0979%，不采用。
+同请求例 req_1794543048791_442_34d751c5：100.447ms派发，502.5101ms首正文，原生502.6766ms；它离线归类为REPEAT MISS。日志最终stage1为unknown，不能倒推该状态在计时器到界前已可见。analysis/P100-tail-cases.json保留其它尾部实例。组合和真实工作量变化另按实际完成批次报告。
+组合反序也已完成：C500+P100相对C500的P99恶化18.8413%/20.0952%，合并恶化19.3669%。独立P100的1167个正确L3 HIT中1041次确实Do0；有126次Do进入、123条Mock终态，3次远端到达/工作未知。对照1156次HIT均Do1且有1156条终态。省去了大量启动，但MISS尾部和全请求P99更差，默认仍保留0。
+独立投机审计另给出保守因果下界：Do开始早于Mock收到请求，故max(0, Mock从收到至generation_done持续时间－网关Do至cancel持续时间)是cancel至generation_done的下界；不相减跨进程相对时刻。历史1150个HIT的下界P99约209.038ms，累计93987.099ms（可重叠的Mock占用）。精确远端停止、取消生效时刻及取消后产生的工作单位仍未知；cancelled_or_incomplete本身也包含写失败等不完整终态。详见speculation专线HANDOFF与独立逐ID复算，不将此下界解释为GPU时间。
+
+五、健康、适用范围与回退
+早期收据的worker_joined/active_after_join=0/no_force不等于语义队列已经持久化。当前严格门还要求pending_semantic_tasks=0、8秒内结束。analysis/local-arm-ledger.json同时保留旧门和当前门，不删失败臂。独立C500有一臂pending=23，另一臂0；因此不能仅凭正向P99宣布最终健康采用，需看联合缓存验证。
+本诊断只支持冻结C32、4 Mock、60秒、本机和给定私有初始库/请求池的工程结论。原策略本身允许多目标折衷；没有证明对任意真实模型或容量条件最优。新增淘汰/query_memo默认关闭，未测联合优化不相加。
+最小覆盖项在candidates/C500-overlay.json；它必须合入对应完整冻结配置。回退routing.ttft_normalize_ms=3000、strategy=weighted_cost、speculative_start_delay_ms=0；保留其它原配置。R0和候选的完整配置、原始样本及二进制在各臂manifest/instance/config.json和reproduction收据中。
+
+六、最新联合源码与WC08实测（覆盖前文未运行状态）
+当前联合881文件603362b/909d源码上的G-R0/G-WC08/G-WC08/G-R0全部原生完成、真实warm_ready33000、查询错误0、正确性/HTTP/SSE错误0、严格语义pending0。R0两轮P99为415.193/415.689ms；WC08为1095.948/395.140ms；配对收益-163.96%/+4.94%，候选吞吐和平均TPOT两轮均变差，故拒绝WC08，当前联合默认保留R0。合并P99不能代替每轮方向。最坏请求派发前选中fast1在途31、TTFT样本年龄12ms、queue=0但采样旧2415ms；同请求实际排队934ms、lookup仅10ms，证明在该次出现反馈滞后与拥塞。不能把实际排队倒灌为当时信号。
+M4的TTFT EWMA在OnRequestEnd写入；LastSampleAt还被OnRequestDecode的TPOT/输出长度分支刷新，M11首可见正文只记日志。LastSampleAt年龄衡量最近相关更新，不能单独表示TTFT首正文事件新鲜度。较强TTFT权重会放大反馈落后，故后续优先审查已有统一原子准入cap16，避免局部31越过Mock膝点16；该新候选尚未实施/运行，不能预报收益。
+七、同期目标差距复算
+analysis/slow-new-gap/summary.json和requests.csv由tools/slow_new_gap.py生成。原缓存C500的同期B合并P99=430.565081ms，目标258.3390486ms；3376请求741超标(21.949%)，其中570慢节点NEW(16.884%)。570个同ID的Mockqueue全0、prefill约260ms均已超目标，首正文均约386ms；lookup570/570早于响应头。S1后快节点候选均2个，预计在途最大11；这是本地准入代理，远端实际剩余容量未记录，不能说改分流后队列/吞吐保持不变。旧LEAN臂无完整cost/队列采样年龄，均标缺失。其余171超标=慢节点REPEAT MISS161、快节点MISS5、L3 HIT5。固定n3376、线性P99定义下，最多33个超标可保证目标，34取决插值，35及以上必失败；至少707个现有超标须改变（708可保守保证），仅清除570仍不足，且该计数不是反事实吞吐证明。
+八、整数最小修复仅离线合入
+新882文件源b26502c45fd5047eff4b4766c9ed922af31d4fe963581f0bd301163a0d3d8f83仅合入缓存v9三文件及已封存M16两文件，M7无改动。该新组合尚未编译/运行；等待独占短窗build/structure/窄race和唯一公共run-all。整数准入、实际HTTP缓存、L3直接受控检索、真实异步写入、泛化与原生性能分别验证，不以单一测试相互替代。
+
+九、161个慢节点REPEAT MISS（历史工程臂）
+复算入口tools/slow_new_gap.py现直接从两个同期B原生逐请求样本重新计算P99和0.60目标，而不是硬编码258ms；附slow-repeat-miss.csv。历史06/07各81/80条、全局请求ID无重缺；158个最终reason为reuse_unproved、3个为stage2_admission_rejected，161个lookup均joined、未abandon、未丢弃lookup HIT。候选数/score/margin/trace链均缺失，安全可救回L3命中数未知。161个cache_stored=True只证明精确响应Store/Complete，不等于异步L3成功Put/ready；旧两臂answer_guard未启用，reuse_shadow=enforce，不能归咎v7/v9 answer guard，也不能移植holdout的missing_slot原因。
+十、最新门禁与窗口
+新883/f368源唯一构建/结构/窄真实Windows race已通过：gateway2af71c8e520cd682669afcd3a1b7fa4811276ec64920f2e52856a894b6a15c07，完整source/map499Go/module+497Go race映射与输入一致；M8整数/memo及M11 AnswerClosure实际两包race均exit0，未跑fullGo。handoff/qualified-memo-v10-combination-01保存源、binary及原收据。analysis/window-return-build-v10-01记录编译/测试driver终态、无heavyjobs、alias删除、10端口空闲，已明确归还缓存。整数HTTP专项与唯一公共原始run-all由后续独占窗完成；未以旧909d或缓存单线binary代替。新binary原生性能仍未运行。

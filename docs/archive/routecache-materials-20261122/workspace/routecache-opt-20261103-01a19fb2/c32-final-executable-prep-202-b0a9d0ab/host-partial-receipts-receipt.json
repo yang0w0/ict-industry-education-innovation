@@ -1,0 +1,50 @@
+{
+  "schema": "host-retained-receipt-partial-allowlist-r2-v1",
+  "status": "PASS_ONE_NEW_DIRECTORY_BOUNDARY_CHECK",
+  "prior": "prior-partial-receipts",
+  "source_snapshot": "host-partial-final-sources",
+  "artifacts": [
+    {
+      "path": "executor/host_controller.py",
+      "sha256": "b18b404ef7c800464f9f230234f74fbe199852815f3da678687a91b7fc090fe7",
+      "bytes": 48124
+    },
+    {
+      "path": "executor/test_host_partial_receipts.py",
+      "sha256": "03bdad4a35602f6654d8629c1a2b16690431103e8b7a846a7807b775e1992a83",
+      "bytes": 2969
+    }
+  ],
+  "test_command": "python -B -m unittest -v test_host_partial_receipts",
+  "test_log": "host-partial-receipts-run01.log",
+  "passed": 1,
+  "failed": 0,
+  "allowed_retained_names": [
+    "ledger-snapshot.jsonl.pending.interrupted-<64lowerhex>",
+    "precharge-input.json.pending.interrupted-<64lowerhex>"
+  ],
+  "constraints": [
+    "plain file",
+    "not reparse/symlink",
+    "at most256KiB",
+    "actual SHA256 equals suffix"
+  ],
+  "negative_checks": [
+    "changed bytes",
+    "unknown old output",
+    "unknown prefix",
+    "wrong SHA suffix length",
+    "directory",
+    "oversized",
+    "reparse flag"
+  ],
+  "old_groups_rerun": 0,
+  "real_ledger_writes": 0,
+  "services_started": 0,
+  "volume_API_calls": 0,
+  "token_API_calls": 0,
+  "pipe_API_calls": 0,
+  "full_inventory_calls": 0,
+  "formal_acceptance": "NOT_EVALUATED",
+  "project_complete": false
+}

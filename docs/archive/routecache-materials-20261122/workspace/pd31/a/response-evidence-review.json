@@ -1,0 +1,325 @@
+{
+  "schema": "pd31_A_independent_response_evidence_review_v1",
+  "time_ns": 1793434605687936900,
+  "decision": "no blocking defect found for current frozen synthetic loopback Mock controlled-trace scope",
+  "blocking_findings": [],
+  "fix_required_for_current_plan": false,
+  "sources": {
+    "tools/loadgen/response_evidence.go": {
+      "path": "workspace/ict-industry-education-innovation-develop\\tools\\loadgen\\response_evidence.go",
+      "bytes": 11454,
+      "sha256": "7ceba515ab22aec18736bcbfe15a8e42d3c69e5f04ea3fc6499964a861fa8fee"
+    },
+    "tools/loadgen/response_evidence_test.go": {
+      "path": "workspace/ict-industry-education-innovation-develop\\tools\\loadgen\\response_evidence_test.go",
+      "bytes": 10144,
+      "sha256": "b516c79cfbbe982e5c7c5568b6c1c217a124e46be022a394e31fe0e4c91f9518"
+    },
+    "tools/loadgen/main.go": {
+      "path": "workspace/ict-industry-education-innovation-develop\\tools\\loadgen\\main.go",
+      "bytes": 171071,
+      "sha256": "ccb574d7b23a990d1bd2febf356687ddcaf059a54a3fcc768af08df37e2845db"
+    },
+    "tools/loadgen/trace.go": {
+      "path": "workspace/ict-industry-education-innovation-develop\\tools\\loadgen\\trace.go",
+      "bytes": 37965,
+      "sha256": "3e495776bb15e641548860baa4ce691851543cdfa073cc3417c3d875080ab3cb"
+    },
+    "tools/loadgen/control.go": {
+      "path": "workspace/ict-industry-education-innovation-develop\\tools\\loadgen\\control.go",
+      "bytes": 14089,
+      "sha256": "db12f60f45db579588909b27f8ee72b51b0be2564710b3eadc97d2ce0d44eb0f"
+    },
+    "docs/interfaces/tooling.md": {
+      "path": "workspace/ict-industry-education-innovation-develop\\docs\\interfaces\\tooling.md",
+      "bytes": 177732,
+      "sha256": "37ed3cf23cfc5164d4201e794e10345d515fdd5c82063b2447d5b52eba5d74cb"
+    }
+  },
+  "source_binding": {
+    "loadgen_manifest": {
+      "path": "workspace/pd31\\main\\loadgen-evidence-identity.json",
+      "bytes": 36493,
+      "sha256": "d220d879740d1b01b282b32901fd08280ace4b1c2e6dd516be0dfb3585469d0a"
+    },
+    "binary_sha256": "1b0f25927f865d649df9c8ab8c26fe41e034f23da49187d093361d303187cc09",
+    "current_M14_Go_equal_build_manifest": true
+  },
+  "static_checks": [
+    {
+      "area": "default_off",
+      "finding": "Empty flag leaves sink nil; no capture construction/TeeReader/output files. Nil publish/failure/close are safe; existing HTTP parser/classification remain. No claim of bit-identical CPU cost.",
+      "refs": [
+        "main.go:726-730",
+        "main.go:939-959",
+        "main.go:2333-2346",
+        "main.go:2420-2423",
+        "main.go:2482-2489",
+        "response_evidence.go:237-241"
+      ]
+    },
+    {
+      "area": "failure_stop_and_raw_class",
+      "finding": "Recorder.Write consumes original bytes and returns nil. Capture/overflow/close errors are evidenceError, not HTTP Error/status. Deferred body close then audit precede capture; capture/index failure invokes original controlFailure/stop.",
+      "refs": [
+        "response_evidence.go:159-169",
+        "response_evidence.go:178-228",
+        "main.go:2333-2346",
+        "main.go:2461-2465",
+        "control.go:220-224",
+        "trace.go:852-856"
+      ]
+    },
+    {
+      "area": "close_acceptance",
+      "finding": "Finalize closes/checks gzip/raw/index/summary before OutputsFlushed/ControlAccepted; all remaining outputs still attempted. Close idempotent, first error retained; failed output yields code4.",
+      "refs": [
+        "response_evidence.go:281-331",
+        "control.go:374-417"
+      ]
+    },
+    {
+      "area": "headers_and_scope",
+      "finding": "Controlled loopback HTTP only; new evidence path lexically inside out-dir, O_EXCL. x-mock stage timing remains visible; sensitive-name denial overrides whitelist. Authorized synthetic full body is not generic private production logging. Existing runner owns service/path/resource identities.",
+      "refs": [
+        "response_evidence.go:79-145",
+        "main.go:726-730",
+        "tooling.md:74-82"
+      ]
+    },
+    {
+      "area": "bounded_memory_and_join",
+      "finding": "Per active request retained lengths <=2MiB response+64KiB request, plus buffer/serialization memory. Not a2MiB global bound: memory scales with concurrency. One mutex serializes continuous gzip/index writes; compound IDs+sequence join independent of completion order.",
+      "refs": [
+        "response_evidence.go:22-23",
+        "response_evidence.go:148-169",
+        "response_evidence.go:178-228",
+        "response_evidence.go:237-269"
+      ]
+    },
+    {
+      "area": "clock_and_cost",
+      "finding": "Hash/copy/Tee/gzip/index are actual observer work. Original sample clocks remain. capture_write_elapsed_ns includes raw lock wait+encode+flush. Raw capture precedes Control terminal; index follows terminal before live/worker reuse. Index cost is not separately timed in that field but remains CPU/wall/dispatch footprint; no cross-clock subtraction.",
+      "refs": [
+        "main.go:2413-2431",
+        "response_evidence.go:182-186",
+        "trace.go:852-866",
+        "response_evidence.go:259-260"
+      ]
+    }
+  ],
+  "real_evidence": {
+    "streams": [
+      {
+        "group": "pdc1",
+        "phase": "warmup",
+        "complete_HTTP_records": 8,
+        "source_files": [
+          {
+            "path": "workspace/pdc1\\run\\warmup\\responses.jsonl.gz",
+            "bytes": 5649,
+            "sha256": "7eae2eda8c8bd6dcb99345a6905a670339f6c4cdd36222a589fdfd6054b5f645"
+          },
+          {
+            "path": "workspace/pdc1\\run\\warmup\\responses.jsonl.gz.index.jsonl",
+            "bytes": 6587,
+            "sha256": "16bcbb0554a4878046c30c83419413bfe765737a02b7a5e90eb09a94df3b3bf1"
+          },
+          {
+            "path": "workspace/pdc1\\run\\warmup\\responses.jsonl.gz.summary.json",
+            "bytes": 737,
+            "sha256": "34ddcc529157605b1da4886dda364e04600451732b5915c40b86f6331a61ca3f"
+          },
+          {
+            "path": "workspace/pdc1\\run\\warmup\\requests.csv",
+            "bytes": 6539,
+            "sha256": "da0d9786aa398b0ffe31c43beba009fdbca6d0996c4d6ed8abe5cd853d9a5042"
+          },
+          {
+            "path": "workspace/pdc1\\run\\warmup\\requests_control.json",
+            "bytes": 1453,
+            "sha256": "70bfad5fd3bfde6a51fd7cd6f2766420b6bc99e7a264ba9ce7ea87c8e1737d6f"
+          }
+        ],
+        "raw_sequence_terminal_CSV_join": true,
+        "stream_entity_SHA_and_size_match": true,
+        "usage_DONE_complete": true,
+        "original_HTTP_success_preserved": true,
+        "capture_write_cost": {
+          "n": 8,
+          "min": 0,
+          "median": 0.0,
+          "mean": 64875,
+          "p99": 519000,
+          "max": 519000,
+          "unit": "ns",
+          "scope": "descriptive raw capture writer clock, not formal latency acceptance"
+        },
+        "max_entity_bytes": 3283,
+        "raw_URL_full_endpoint_index_URL_base": true
+      },
+      {
+        "group": "pdc2",
+        "phase": "warmup",
+        "complete_HTTP_records": 8,
+        "source_files": [
+          {
+            "path": "workspace/pdc2\\run\\warmup\\responses.jsonl.gz",
+            "bytes": 5754,
+            "sha256": "2ecfaee9e8e94f8f6420dd86d1c884ae753adbba3740cd50df21d2f65f8269c5"
+          },
+          {
+            "path": "workspace/pdc2\\run\\warmup\\responses.jsonl.gz.index.jsonl",
+            "bytes": 6587,
+            "sha256": "499db9b4ca1367051088e412759dd021a58889b5ef493c98ffd1332709efb65d"
+          },
+          {
+            "path": "workspace/pdc2\\run\\warmup\\responses.jsonl.gz.summary.json",
+            "bytes": 739,
+            "sha256": "e1739b9a64956d1b24804b0b3aa314f9a69b691015f97b68bc57c3e63cbf25cb"
+          },
+          {
+            "path": "workspace/pdc2\\run\\warmup\\requests.csv",
+            "bytes": 6529,
+            "sha256": "a90465b33b5642078fc3b99fe046d52fcb414f4014084f47101ce06dd5a060d1"
+          },
+          {
+            "path": "workspace/pdc2\\run\\warmup\\requests_control.json",
+            "bytes": 1453,
+            "sha256": "fa199a27a5164377ec6f18914cb194e9e4fd45a44a67bc7fa77cf32aede6adbf"
+          }
+        ],
+        "raw_sequence_terminal_CSV_join": true,
+        "stream_entity_SHA_and_size_match": true,
+        "usage_DONE_complete": true,
+        "original_HTTP_success_preserved": true,
+        "capture_write_cost": {
+          "n": 8,
+          "min": 0,
+          "median": 0.0,
+          "mean": 85425,
+          "p99": 683400,
+          "max": 683400,
+          "unit": "ns",
+          "scope": "descriptive raw capture writer clock, not formal latency acceptance"
+        },
+        "max_entity_bytes": 3026,
+        "raw_URL_full_endpoint_index_URL_base": true
+      },
+      {
+        "group": "pdc2",
+        "phase": "formal",
+        "complete_HTTP_records": 24,
+        "source_files": [
+          {
+            "path": "workspace/pdc2\\run\\formal\\responses.jsonl.gz",
+            "bytes": 13452,
+            "sha256": "82fa8145599431a9f03214b7e1a1df5b135cf8a10e9a5f3f4fc3978f5947a3c9"
+          },
+          {
+            "path": "workspace/pdc2\\run\\formal\\responses.jsonl.gz.index.jsonl",
+            "bytes": 19863,
+            "sha256": "be15c7bc4540c49c8126e4cff493cf550e8e9beadba773b3fd699feb03e07302"
+          },
+          {
+            "path": "workspace/pdc2\\run\\formal\\responses.jsonl.gz.summary.json",
+            "bytes": 745,
+            "sha256": "f48ff031c632cddb27ded26c29733fd636468ac2e9e58092e8847747cf927b38"
+          },
+          {
+            "path": "workspace/pdc2\\run\\formal\\requests.csv",
+            "bytes": 16605,
+            "sha256": "661f203eee64c149e9ad342250f00a3d45729da23b00239698404947cecc0ab3"
+          },
+          {
+            "path": "workspace/pdc2\\run\\formal\\requests_control.json",
+            "bytes": 1459,
+            "sha256": "4f36b1c281b778139b1c2a318ecf216ee171096044ed57e89fefa0dad8e445d9"
+          }
+        ],
+        "raw_sequence_terminal_CSV_join": true,
+        "stream_entity_SHA_and_size_match": true,
+        "usage_DONE_complete": true,
+        "original_HTTP_success_preserved": true,
+        "capture_write_cost": {
+          "n": 24,
+          "min": 0,
+          "median": 0.0,
+          "mean": 90804.16666666667,
+          "p99": 611800,
+          "max": 611800,
+          "unit": "ns",
+          "scope": "descriptive raw capture writer clock, not formal latency acceptance"
+        },
+        "max_entity_bytes": 3320,
+        "raw_URL_full_endpoint_index_URL_base": true
+      }
+    ],
+    "total_complete_HTTP": 40,
+    "redacted_header_entries": 80,
+    "actual_max_response_bytes": 3320,
+    "actual_max_request_bytes": 318,
+    "capture_write_cost_overall": {
+      "n": 40,
+      "min": 0,
+      "median": 0.0,
+      "mean": 84542.5,
+      "p99": 683400,
+      "max": 683400,
+      "unit": "ns",
+      "scope": "descriptive raw capture writer clock, not formal latency acceptance"
+    },
+    "scope": "pdc1warm8+pdc2warm8/formal24 direct success only; original pdc1 failure/formal24undispatched unchanged. Not formal tails, Gateway-hit coverage or a throughput-overhead benchmark."
+  },
+  "existing_negative_unit_evidence": {
+    "log": {
+      "path": "workspace/pd31\\validation\\loadgen-evidence-tests-1\\command.log",
+      "bytes": 45,
+      "sha256": "f568a5b7ea553545090cd5423c908acb12671f660ba1205d19d7d2d240dac687"
+    },
+    "result": {
+      "path": "workspace/pd31\\validation\\loadgen-evidence-tests-1\\result.json",
+      "bytes": 38008,
+      "sha256": "e439dc753441c8df98fd456c92aa9985e004043ffd3f657496cc39c3ed19e442"
+    },
+    "execution": {
+      "path": "workspace/pd31\\validation\\loadgen-evidence-tests-1\\execution-identity.json",
+      "bytes": 37264,
+      "sha256": "92f0ee48f756b0d6567f4a6a4cc816377aacb1f7df4492dc79f6707486dd3019"
+    },
+    "package_command": [
+      "workspace/tools\\go127\\bin\\go.EXE",
+      "test",
+      "./tools/loadgen",
+      "-timeout",
+      "180s"
+    ],
+    "package_passed": true,
+    "six_source_tests_in_full_package": [
+      "TestResponseEvidenceFullBytesRedactionAndClosedHashes",
+      "TestResponseEvidenceConcurrentSequenceAndTerminalJoin",
+      "TestResponseEvidenceCaptureFailureStopsWithoutChangingHTTP",
+      "TestResponseEvidenceOverflowKeepsFullHashAndBoundedPrefix",
+      "TestResponseEvidenceCloseFailureInvalidatesControlOutputs",
+      "TestResponseEvidenceRejectsOverwriteOutsideRootAndNonLoopback"
+    ],
+    "individual_events_retained": false,
+    "scope": "Main executed full package without -run filter; nonverbose log retains package ok only. Source tests include write-failure HTTP200 preservation, overflow hash/prefix, close/control invalidation, concurrent sequence and path/target/redaction. A did not rerun Go or HTTP."
+  },
+  "interpretation_limits": [
+    "Hashes cover bytes consumed through net/http, not TCP wire. Full-entity success additionally needs response_complete and raw/index/CSV/control/exit receipts; truncated/error paths are not full output.",
+    "Raw target_url is endpoint URL; index/CSV target_url is base target. Join by compound identity/sequence, not literal URL equality.",
+    "Summary valid alone is insufficient; all40closed hashes/counts/joins were independently checked.",
+    "Small actual outputs do not measure worst-case concurrent2MiB memory or high-rate writer contention; retain all observer costs in later D/G/O plans, do not claim zero cost.",
+    "Recorded zero capture durations are observed values within timer granularity, not proof of physically zero recorder CPU or I/O time."
+  ],
+  "review_attempt1": "A incorrectly expected six verbose individual PASS rows from a nonverbose package log; assertion failed before any receipt write. Correct proof uses actual full-package command, matching test-result hash, package exit0/ok and unchanged source test names; no HTTP/Go rerun.",
+  "A_execution": {
+    "new_Go_tests": 0,
+    "new_native_or_HTTP": 0,
+    "production_edits": 0,
+    "TEMP": "workspace/pd31\\a\\temp",
+    "TMP": "workspace/pd31\\a\\temp",
+    "TMPDIR": "workspace/pd31\\a\\temp"
+  }
+}

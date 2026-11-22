@@ -1,0 +1,38 @@
+{
+  "reason": "The staged coordinator can start and cancel origin work even with overlap_upstream=false; explicit serialized control is necessary.",
+  "observed_staged_cached_origin_requests": 20,
+  "changed_field": "cache.l3.execution_core: staged -> legacy",
+  "unchanged": [
+    "workload",
+    "four Mock curves",
+    "C128",
+    "60s",
+    "score .92/margin .08",
+    "query budget",
+    "dependencies",
+    "seed"
+  ],
+  "arms": [
+    {
+      "name": "M8_serial",
+      "title": "M8 语义缓存显式串行（legacy）",
+      "mode": "round_robin",
+      "enabled": [
+        "cache",
+        "cache.l3"
+      ],
+      "reference": "B0",
+      "semantic": true,
+      "supplement": true
+    },
+    {
+      "name": "B2",
+      "title": "串行补测后的结束基线",
+      "mode": "round_robin",
+      "enabled": [],
+      "reference": "B0",
+      "supplement": true
+    }
+  ],
+  "prepared_unix": 1794670448.5591776
+}

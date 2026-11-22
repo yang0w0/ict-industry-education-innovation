@@ -1,0 +1,231 @@
+{
+  "schema": "decoding_token_consumption_and_causal_prototype_delivery_v1",
+  "at_utc": "2026-11-04T14:50:28.331255+00:00",
+  "goal_status": "active",
+  "goal_complete": false,
+  "decision": {
+    "reproduced_defect": "M13/M5/M4/M7 documentation and capability descriptions incorrectly described the Mock latched whole-output gauge as remaining output, with some obsolete comments claiming Mock did not expose it.",
+    "algorithm_misuse_found_in_checked_chain": false,
+    "B24_performance_cause": false,
+    "performance_candidate_created": false,
+    "stop_expanding_backend_gauge_direction": true
+  },
+  "actual_consumption": {
+    "M13": "After prefill add full completionTokens once; release at handler return. It is not decremented as output is emitted. Frozen implementation and HELP remain unchanged.",
+    "M5": "Parse vllm:num_decoding_tokens with effective model_name=mock filter, pass Some(value) without remaining-work transformation.",
+    "M4": "Store raw DecodingTokens and validity; absent field/stale invalidates without replacing unknown by0. Gateway work progress/history is separate.",
+    "M7": "Weighted cost uses clamp01(value/2048) with weight0.05 as a generic load proxy. ETA uses gateway TokensInflight/WorkTicket, not this gauge.",
+    "actual_B24": "weighted_cost startup confirmed, one endpoint for the business model, output pools and dynamic admission/overload/adaptive/capacity guards off. The gauge can change score but does not change ranking, atomic reservation, dispatch or queue waiting in this setup.",
+    "runtime_observation_limits": "Before/after exported gauges confirm observed valid values, not every per-request score or continuous sample freshness."
+  },
+  "engineering_repair": {
+    "source_root": "local-input/routecache-main-integration-20261102-5c07abf",
+    "files": {
+      "docs/interfaces/collector.md": "05f0c12f0f2b7bae3e2d3080a600ac9295cd12bfce2b289438d6de251402b5ed",
+      "docs/interfaces/mock-backend.md": "10cd6c92d9cc744555bc80abe7daf9a1a473b3ccf9ae0e5444cf71ade0eb65f1",
+      "docs/interfaces/registry.md": "e76fbd3838d1b1eaa06a37c82770120c22a7256567e50b8c79d8cc21c710b0c5",
+      "docs/interfaces/routing.md": "3dd722da46b61620c2c8e13dfd2d55fa3b5ddb2d6cd2e863e447b0527ba8d3e7",
+      "internal/collector/adapter.go": "ff4cc07df428a02851afc5484771738348768e0665d2dd814601ce81aeaf21bf",
+      "internal/registry/registry.go": "9ef9252d05e73eab8423525da6eb397a93aade572a2322cc31a40ab3545570e0",
+      "internal/routing/capability.go": "ebb0d505ee2b6c4f2018acbbbf2dfab8b631b66ba41a76db2be536920a09c735"
+    },
+    "scope": "Only comments and the single documented signal-description string changed; no executable scheduling/collector/registry logic changed.",
+    "patch": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\decoding-token-consumption\\description-repair.diff",
+      "sha256": "bdedc26ea8ab62432fcb6c9d1468d073dc2ef4ccc362e6b3f5899212807e35cf"
+    },
+    "configuration_changed": false,
+    "frozen_Mock_changed": false,
+    "B24_bound46_and_binary_unchanged": true,
+    "structure_validation": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\decoding-token-consumption\\structure-final.log",
+      "sha256": "362b165bf15c04a51352d69cebdd6d5de2398c4c259eeaf69b4c03bde6b22d5c"
+    },
+    "diff_check": true,
+    "chain_validation": [
+      {
+        "command": "go test ./internal/collector ./internal/registry -run 'Test(VLLMAdapterParsesDecodeSignals|AdapterAbsentDecodeSignalsStayInvalid|ModelNameFilterStillAppliedToDecodeSignals|UpdateMetricsDecodeSignalsAreOptional|MarkMetricsStaleKeepsDecodeSignalsAndRequestPathSignals|DecodeFieldStatsDoNotAffectCoreFieldCount)$' -count=1",
+        "exit_code": 0,
+        "result": "8 passed in 2 packages; run before comment/doc correction"
+      },
+      {
+        "command": "go test ./internal/collector -run 'Test(VLLMAdapterDefaultLabelFilterKeepsStrictEquality|VLLMAdapterConfiguredLabelFiltersOverrideDefault|CollectorInjectsLabelFiltersIntoAdapters)$' -count=1",
+        "exit_code": 0,
+        "result": "3 passed in 1 package; existing positive DecodingTokens=640 assertions cover correct model label and explicit override"
+      },
+      {
+        "command": "git diff --check -- internal/collector/adapter.go internal/registry/registry.go docs/interfaces/collector.md docs/interfaces/registry.md",
+        "exit_code": 0,
+        "result": "passed before changelog-only append; final combined structure/diff gate delegated to root"
+      }
+    ],
+    "routing_validation": [
+      {
+        "command": "go test ./internal/routing -run '^(TestDecodeWeightsZeroContributionIsExactZero|TestDecodeSignalsDoNotAffectCostWhenWeightsZero|TestDecodeWeightsZeroKeepsChosenInstance)$' -count=1",
+        "result": "3 passed before the description-only edit; generic zero-weight invariants, not a claim that actual B24 weight is zero."
+      },
+      {
+        "command": "go test ./internal/routing -run '^(TestMockAdapterPublishesOnlyMeasuredSignals|TestProjectRegistrySignalsMatchesM4Fields|TestSignalSpecsCoverAllTwelve|TestCapabilitySetDescriptorListsAllTwelve)$' -count=1",
+        "result": "4 passed after edit."
+      },
+      {
+        "command": "go run ./tools/structurecheck",
+        "result": "Usage failure: root argument missing; no validation or source change occurred."
+      },
+      {
+        "command": "go run ./tools/structurecheck -root <absolute-B-worktree>",
+        "result": "Passed:17 modules,6 agent entry files,8 interface-map sections."
+      },
+      {
+        "command": "git diff --check -- internal/routing/capability.go docs/interfaces/routing.md",
+        "result": "Passed."
+      }
+    ]
+  },
+  "selected_prototype": {
+    "kind": "conditional history of completed visible-chunk streams plus current observed progress, with explicit freshness and insufficient-sample fallback",
+    "implementation": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\forecast.go",
+      "sha256": "d1f6e54d13eceb32830b3c7cba572de241ab5233b69516eb92f69f83856c185c"
+    },
+    "unit_tests": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\forecast_test.go",
+      "sha256": "9bc32eced38e701895b0855ee13291a4d2d8298467e3b7063a99d701bee05f65"
+    },
+    "unit_test_result": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\RESULT-v2.json",
+      "sha256": "56e687ebbbe55aa9a42c403a2993688363b8a537824e43fe1f27dd89e24293bb"
+    },
+    "top_tests_passed": 9,
+    "fallback_subcases_passed": 11,
+    "future_exact_N_required": false,
+    "backend_DecodingTokens_used": false,
+    "production_dispatch_hooked": false,
+    "new_gateway_wait_introduced_ms": 0,
+    "release_real_work_on_prediction": false
+  },
+  "causal_calibration": {
+    "result": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\RESULT-replay-v1.json",
+      "sha256": "81b484882dc244a93683d184fc2092a81cb29ca9b1a5db6a91a02725890bf4cd"
+    },
+    "test": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\replay_test.go",
+      "sha256": "bdf354d1e98953c5e662f5e7410c69dfb6a867b7509382a1964b6a8e5f5a1f1d"
+    },
+    "log": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\causal-forecast-prototype\\go-replay-v1.log",
+      "sha256": "2cabe9fc63b116704a173145f0be0fa9f6e74a72fd31d02c68055c7e24447c20"
+    },
+    "scope": "Existing B24 raw SSE only, partitioned by worker perf clock; current prefix and previously completed streams are prediction inputs. Future terminal is an isolated scoring label. Forecast target is client-observed SSE terminal, not exact remote release.",
+    "first_usable": {
+      "Attempts": 1530,
+      "Usable": 1455,
+      "Fallback": 75,
+      "Scored": 1455,
+      "FallbackReasons": {
+        "historical-length-envelope-exhausted": 2,
+        "insufficient-fresh-history": 64,
+        "insufficient-surviving-history": 9
+      },
+      "AbsoluteErrorMS": {
+        "mean": 514.3267808508589,
+        "median": 506.3966,
+        "p90": 930.6968,
+        "p99": 1151.23332
+      },
+      "SignedErrorMS": {
+        "mean": 0.5748134776633307,
+        "median": 0.233764,
+        "p90": 815.161898,
+        "p99": 1065.5866
+      },
+      "Early": 727,
+      "Late": 728,
+      "Exact": 0,
+      "UpperCovered": 1392,
+      "UpperCoverage": 0.9567010309278351
+    },
+    "all_progress": {
+      "Attempts": 10288,
+      "Usable": 9264,
+      "Fallback": 1024,
+      "Scored": 9264,
+      "FallbackReasons": {
+        "historical-length-envelope-exhausted": 210,
+        "insufficient-fresh-history": 495,
+        "insufficient-surviving-history": 319
+      },
+      "AbsoluteErrorMS": {
+        "mean": 437.98365053227593,
+        "median": 418.0826,
+        "p90": 855.82372,
+        "p99": 1131.7121
+      },
+      "SignedErrorMS": {
+        "mean": 159.0886966520941,
+        "median": 193.78186,
+        "p90": 778.6686,
+        "p99": 1100.8699
+      },
+      "Early": 3393,
+      "Late": 5871,
+      "Exact": 0,
+      "UpperCovered": 9032,
+      "UpperCoverage": 0.9749568221070811
+    },
+    "prefix_invariance": {
+      "cutoffs_perf_ns": {
+        "worker_1b410b17": 163622728676500,
+        "worker_2177fd55": 163622694250800,
+        "worker_5c1ae26e": 163622678759900,
+        "worker_5dba0666": 163622495596700,
+        "worker_8daa23f8": 163622513471400,
+        "worker_ae20819b": 163622668951800,
+        "worker_b60df4c6": 163622507348500,
+        "worker_e52e61c6": 163622529560900
+      },
+      "full_prefix_sha256": "04db68a29d8e4cfa6028cec63081775a7a7ea91ef61bff6077c70be3e80e0edf",
+      "passed": true,
+      "predictions_compared": 5157,
+      "rule": "truncate each worker after complete median perf_ns tick; compare all prior prediction signatures without scoring labels",
+      "truncated_sha256": "04db68a29d8e4cfa6028cec63081775a7a7ea91ef61bff6077c70be3e80e0edf"
+    },
+    "no_new_data_or_native_load": true
+  },
+  "next_disposition": {
+    "mechanism": "Use causal progress/history completion estimates as one possible input to event-driven dispatch coordination for future NEW/MISS requests; do not delay HIT/DONE or use forecast to release real work.",
+    "current_native_admission": false,
+    "reason": "The simple estimator has about514ms first-usable mean absolute error and1151ms P99 error; no end-to-end queue/prefill/decode saving has been shown after counting added gateway wait. It cannot yet justify another native C64 window.",
+    "minimum_next_validation": "Before runtime integration, define a bounded dispatch decision using only available progress/history, test early/late prediction and fallback, and quantify the joint backend-stage benefit versus added gateway waiting and closed-loop replenishment. Exact future length is not required. If this benefit does not cover the remaining gaps, reject this particular mechanism without repeating B24.",
+    "unchanged_wait_projection_boundary": "1191.787035ms applies only to algebraic wait removal on a fixed observed trajectory; it is not a physical lower bound for changed dispatch or all strategies.",
+    "no_scope_change": true
+  },
+  "evidence": {
+    "actual_config": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\decoding-token-consumption\\actual-config-consumers.json",
+      "sha256": "ac46b532764b2875fa787db880009b2374482ddb1788acb971739c5c525da759"
+    },
+    "M5_M4": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\decoding-token-consumption\\collector-registry-chain.json",
+      "sha256": "a2b1a6a5d76f677271789dc2be5df596b5acce6b3929b24902b6f5bfc55a21de"
+    },
+    "M7": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\decoding-token-consumption\\route-consumers.json",
+      "sha256": "f09e51dfa01d505523a72ca415771d086c4e55587d35698eef1f6cd38958cbc0"
+    },
+    "frozen_M13": {
+      "path": "workspace/routecache-opt-20261103-01a19fb2\\continuation-20261104-01a1a6b3\\next-mechanism-screen\\mock-timing-contract.json",
+      "sha256": "d493c0022e2c7af3c6bbbc7d04c87a8ea499aacf9904e1193ad800b88214e3e9"
+    }
+  },
+  "budget": {
+    "new_native_load_seconds": 0,
+    "charged_seconds": 41262,
+    "total_seconds": 86400,
+    "protected_hold_seconds": 14640,
+    "ledger_sha256": "8329468db1bb531892742a3eb0924950dbc76ee08087c2541e8bf75f7d453074"
+  },
+  "Minecraft": "untouched; no close/pause/working-set trim",
+  "formal_or_qualified_pairs_added": 0
+}

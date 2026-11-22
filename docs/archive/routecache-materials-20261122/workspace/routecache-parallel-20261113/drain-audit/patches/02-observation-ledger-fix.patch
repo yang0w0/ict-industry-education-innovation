@@ -1,0 +1,313 @@
+--- a/tools/local_compare.py
++++ b/tools/local_compare.py
+@@ -45,7 +45,15 @@
+ def rows(path):
+     with path.open(encoding='utf-8-sig') as stream:
+         for line in stream:
+-            if line.strip():yield json.loads(line)
++            text = line.strip()
++            if not text:
++                continue
++            try:
++                value = json.loads(text)
++            except json.JSONDecodeError:
++                continue
++            if isinstance(value, dict):
++                yield value
+
+
+ def sha(path):
+@@ -256,6 +264,8 @@
+         receipt['aiperf_exit_code']=client.returncode
+         export=read(folder/'aiperf/profile_export_aiperf.json');receipt['export_complete']=export.get('is_complete') is True
+         receipt['final_status']=cluster.status();receipt['finished_unix']=time.time();receipt['state']='finished'
++        receipt['cache_after_captured_unix']=time.time()
++        receipt['cache_after_snapshot_timing']='pre_shutdown_before_gateway_close'
+         cache=gateway.stats();save(folder/'cache-after.json',cache)
+         response=gateway.client.get(h.BASE+'/metrics');response.raise_for_status();(folder/'metrics-after.txt').write_text(response.text,encoding='utf-8')
+         save(folder/'receipt.json',receipt)
+--- a/tools/bench.py
++++ b/tools/bench.py
+@@ -40,13 +40,26 @@
+     return not d['forced'] and d['exit_code'] in (0,3221225786)
+
+
++def _try_extract_ack(folder):
++    log_path = folder / 'instance/gateway.log'
++    if not log_path.exists():
++        return None
++    acknowledgements = [
++        x for x in json_lines(log_path)
++        if isinstance(x, dict) and x.get('msg') == 'semantic_shutdown_drained'
++    ]
++    if len(acknowledgements) != 1:
++        return None
++    return acknowledgements[0]
++
++
+ def shutdown_ack(folder):
+-    acknowledgements=[x for x in json_lines(folder/'instance/gateway.log') if x.get('msg')=='semantic_shutdown_drained']
+-    if len(acknowledgements)!=1:raise RuntimeError('missing or duplicate semantic drain acknowledgement')
+-    d=acknowledgements[0]
+-    assert all(d.get(k) is True for k in ['http_drained','fanout_cleanup_after_http','worker_joined'])
+-    assert d.get('forced_cancel') is False and d.get('active_work_after_join')==0 and d.get('drain_budget_ms')==8000
+-    assert 0<=d['elapsed_ms']<=8000
++    d = _try_extract_ack(folder)
++    if d is None:
++        raise RuntimeError('missing or duplicate semantic drain acknowledgement')
++    assert all(d.get(k) is True for k in ['http_drained', 'fanout_cleanup_after_http', 'worker_joined'])
++    assert d.get('forced_cancel') is False and d.get('active_work_after_join') == 0 and d.get('drain_budget_ms') == 8000
++    assert 0 <= d['elapsed_ms'] <= 8000
+     return d
+
+
+@@ -199,18 +212,34 @@
+         labels={x['session_id']:x for x in a.rows(arm/'labels.jsonl')}
+         summary=a.analyze_arm(arm,face,labels)
+         if not summary['all_checks_pass']:raise RuntimeError('raw/correctness gates failed: '+str(summary['checks']))
++        ack=None
++        trivial_zero_stores=False
+         if face=='gateway':
+             ack=shutdown_ack(arm/face)
+             save(arm/'semantic-shutdown-ack.json',ack)
++            cache_after_path=arm/face/'cache-after.json'
++            if cache_after_path.exists():
++                ca=a.read(cache_after_path)
++                sl3=ca.get('semantic_l3') or {}
++                l3_misses=max((sl3.get('lookups') or 0)-(sl3.get('hits') or 0),ca.get('misses') or 0)
++                if sl3.get('enabled') is True and l3_misses>0 and (sl3.get('stores') or 0)==0:
++                    trivial_zero_stores=True
+             if cache_stage and ack.get('pending_semantic_tasks')!=0:
+                 raise RuntimeError('integrated stage failed strict zero-queue stop gate')
++            if cache_stage and trivial_zero_stores:
++                raise RuntimeError('integrated stage had semantic_l3.stores == 0 under misses (writeback blocked/unexercised)')
+         save(arm/'RESULT.json',dict(policy=policy,all_checks_pass=True,
++             trivial_zero_stores=trivial_zero_stores,
+              ttft=summary['native']['time_to_first_token'],rps=summary['native']['request_throughput'],
+              correct_l3=summary['correct_l3_hits']))
+         print(json.dumps(dict(arm=arm.name,p99=summary['native']['time_to_first_token']['p99'],
+                               rps=summary['native']['request_throughput']['avg'],n=summary['groups']['ALL']['dispatched'])),flush=True)
+     finally:
+         cleanup_errors=[]
++        if face=='gateway' and not (arm/'semantic-shutdown-ack.json').exists():
++            raw_ack=_try_extract_ack(arm/face)
++            if raw_ack is not None:
++                save(arm/'semantic-shutdown-ack.json',raw_ack)
+         if q:
+             try:
+                 a.close_owned(*q,arm/'qdrant-closed.json')
+--- a/tools/health_ledger.py
++++ b/tools/health_ledger.py
+@@ -1,59 +1,165 @@
+ """Reclassify retained local arms without changing original test receipts."""
++import argparse
+ import hashlib
+ import json
+ from pathlib import Path
+
+ ROOT = Path(__file__).resolve().parents[1]
+
++
+ def read(p):
+     return json.loads(p.read_text('utf-8-sig'))
+
+-rows = []
+-for batch in sorted((ROOT / 'runs').iterdir()):
+-    if not batch.is_dir():
+-        continue
+-    for arm in sorted(batch.iterdir()):
+-        if not arm.is_dir():
++
++def extract_drain_event_from_log(log_path):
++    if not log_path.exists():
++        return None
++    events = []
++    for line in log_path.read_text(encoding='utf-8-sig', errors='ignore').splitlines():
++        text = line.strip()
++        if not text:
+             continue
+-        for face in ('gateway', 'baseline'):
+-            path = arm / face / 'receipt.json'
+-            if not path.exists():
++        try:
++            obj = json.loads(text)
++        except json.JSONDecodeError:
++            continue
++        if isinstance(obj, dict) and obj.get('msg') == 'semantic_shutdown_drained':
++            events.append(obj)
++    if len(events) != 1:
++        return None
++    return events[0]
++
++
++def is_valid_strict_stop(stop):
++    if not stop:
++        return None
++    return bool(
++        stop.get('worker_joined') is True
++        and stop.get('http_drained') is True
++        and stop.get('active_work_after_join') == 0
++        and stop.get('pending_semantic_tasks') == 0
++        and stop.get('forced_cancel') is False
++        and 0 <= stop.get('elapsed_ms', -1) <= 8000
++    )
++
++
++def build_ledger(root: Path, output_path: Path):
++    rows = []
++    for batch in sorted((root / 'runs').iterdir()):
++        if not batch.is_dir():
++            continue
++        for arm in sorted(batch.iterdir()):
++            if not arm.is_dir():
+                 continue
+-            d = read(path)
+-            analysis = arm / face / 'analysis.json'
+-            ack = arm / 'semantic-shutdown-ack.json'
+-            stop = read(ack) if ack.exists() else None
+-            native_started=bool(d.get('aiperf_pid'))
+-            native_complete=bool(d.get('export_complete') and d.get('aiperf_exit_code')==0 and
+-                                 (arm/face/'aiperf/profile_export.jsonl').exists())
+-            strict = None if face == 'baseline' or not stop else bool(
+-                stop.get('worker_joined') is True and stop.get('http_drained') is True and
+-                stop.get('active_work_after_join') == 0 and
+-                stop.get('pending_semantic_tasks') == 0 and
+-                stop.get('forced_cancel') is False and 0 <= stop.get('elapsed_ms', -1) <= 8000)
+-            rows.append(dict(arm=arm.relative_to(ROOT).as_posix(), face=face,
+-                receipt_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+-                gateway_sha256=d['gateway_sha256'], concurrency=d.get('concurrency'),
+-                dispatch_seconds=d.get('dispatch_seconds'), started_unix=d.get('started_unix'),
+-                finished_unix=d.get('finished_unix'),
+-                native_started=native_started,native_export_complete=native_complete,
+-                original_checks_pass=read(analysis)['all_checks_pass'] if analysis.exists() else None,
+-                current_zero_queue_stop_pass=strict,
+-                pending_semantic_tasks=stop.get('pending_semantic_tasks') if stop else None,
+-                queued_tasks_at_request=stop.get('queued_tasks_at_request') if stop else None,
+-                stop_elapsed_ms=stop.get('elapsed_ms') if stop else None,
+-                all_arm_processes_closed_normally=d.get('all_arm_processes_closed_normally')))
+-out = ROOT / 'analysis/local-arm-ledger.json'
+-out.write_text(json.dumps(dict(scope='Local C32 issued-time inventory; NOT a modification or settlement of global owner budget',
+-    native_started_attempts=sum(x['native_started'] for x in rows),
+-    native_complete_attempts=sum(x['native_export_complete'] for x in rows),
+-    nominal_completed_dispatch_seconds=sum(x['dispatch_seconds'] or 0 for x in rows if x['native_export_complete']),
+-    strict_gateway_pass=sum(x['native_export_complete'] and x['face']=='gateway' and x['current_zero_queue_stop_pass'] is True for x in rows),
+-    strict_gateway_fail=sum(x['native_export_complete'] and x['face']=='gateway' and x['current_zero_queue_stop_pass'] is False for x in rows),
+-    strict_gateway_unknown_missing_ack=sum(x['native_export_complete'] and x['face']=='gateway' and x['current_zero_queue_stop_pass'] is None for x in rows),
+-    baseline_stop_not_applicable=sum(x['native_export_complete'] and x['face']=='baseline' for x in rows),
+-    arms=rows), indent=2), encoding='utf-8')
+-print(json.dumps(dict(attempts=len(rows),native_started=sum(x['native_started'] for x in rows),
+-    native_complete=sum(x['native_export_complete'] for x in rows),strict_pass=sum(x['current_zero_queue_stop_pass'] is True for x in rows),
+-    strict_fail=sum(x['current_zero_queue_stop_pass'] is False for x in rows),
+-    strict_unknown=sum(x['native_export_complete'] and x['face']=='gateway' and x['current_zero_queue_stop_pass'] is None for x in rows),output=str(out))))
++            for face in ('gateway', 'baseline'):
++                path = arm / face / 'receipt.json'
++                if not path.exists():
++                    continue
++                d = read(path)
++                analysis = arm / face / 'analysis.json'
++                ack = arm / 'semantic-shutdown-ack.json'
++                stop = None
++                ack_source = 'none'
++                if face == 'gateway':
++                    if ack.exists():
++                        stop = read(ack)
++                        ack_source = 'semantic-shutdown-ack.json'
++                    else:
++                        stop = extract_drain_event_from_log(arm / face / 'instance/gateway.log')
++                        ack_source = 'gateway_log_fallback' if stop is not None else 'missing_no_post_shutdown_ack'
++
++                # Never promote exit_code == 0 without post-shutdown semantic_shutdown_drained evidence.
++                strict = None if face == 'baseline' or not stop else is_valid_strict_stop(stop)
++
++                cache_after_path = arm / face / 'cache-after.json'
++                trivial_zero_stores = False
++                l3_stores = None
++                if face == 'gateway' and cache_after_path.exists():
++                    ca = read(cache_after_path)
++                    sl3 = ca.get('semantic_l3') or {}
++                    l3_misses = max((sl3.get('lookups') or 0) - (sl3.get('hits') or 0), ca.get('misses') or 0)
++                    l3_stores = sl3.get('stores')
++                    if sl3.get('enabled') is True and l3_misses > 0 and (l3_stores or 0) == 0:
++                        trivial_zero_stores = True
++
++                native_started = bool(d.get('aiperf_pid'))
++                native_complete = bool(
++                    d.get('export_complete')
++                    and d.get('aiperf_exit_code') == 0
++                    and (arm / face / 'aiperf/profile_export.jsonl').exists()
++                )
++                rows.append(dict(
++                    arm=arm.relative_to(root).as_posix(),
++                    face=face,
++                    receipt_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
++                    gateway_sha256=d['gateway_sha256'],
++                    concurrency=d.get('concurrency'),
++                    dispatch_seconds=d.get('dispatch_seconds'),
++                    started_unix=d.get('started_unix'),
++                    finished_unix=d.get('finished_unix'),
++                    native_started=native_started,
++                    native_export_complete=native_complete,
++                    original_checks_pass=read(analysis)['all_checks_pass'] if analysis.exists() else None,
++                    ack_source=ack_source,
++                    current_zero_queue_stop_pass=strict,
++                    trivial_zero_stores=trivial_zero_stores,
++                    l3_stores_before_stop=l3_stores,
++                    effective_drain_with_writeback_pass=(False if trivial_zero_stores else strict),
++                    pending_semantic_tasks=stop.get('pending_semantic_tasks') if stop else None,
++                    queued_tasks_at_request=stop.get('queued_tasks_at_request') if stop else None,
++                    stop_elapsed_ms=stop.get('elapsed_ms') if stop else None,
++                    all_arm_processes_closed_normally=d.get('all_arm_processes_closed_normally'),
++                ))
++
++    payload = dict(
++        scope='Local C32 issued-time inventory; NOT a modification or settlement of global owner budget',
++        native_started_attempts=sum(x['native_started'] for x in rows),
++        native_complete_attempts=sum(x['native_export_complete'] for x in rows),
++        nominal_completed_dispatch_seconds=sum(x['dispatch_seconds'] or 0 for x in rows if x['native_export_complete']),
++        strict_gateway_pass=sum(
++            x['native_export_complete'] and x['face'] == 'gateway' and x['current_zero_queue_stop_pass'] is True
++            for x in rows
++        ),
++        effective_drain_with_writeback_pass=sum(
++            x['native_export_complete'] and x['face'] == 'gateway' and x['effective_drain_with_writeback_pass'] is True
++            for x in rows
++        ),
++        masked_zero_stores_pass=sum(
++            x['native_export_complete'] and x['face'] == 'gateway' and x['current_zero_queue_stop_pass'] is True and x['trivial_zero_stores']
++            for x in rows
++        ),
++        strict_gateway_fail=sum(
++            x['native_export_complete'] and x['face'] == 'gateway' and x['current_zero_queue_stop_pass'] is False
++            for x in rows
++        ),
++        strict_gateway_unknown_missing_ack=sum(
++            x['native_export_complete'] and x['face'] == 'gateway' and x['current_zero_queue_stop_pass'] is None
++            for x in rows
++        ),
++        raw_log_fallback_resolved=sum(
++            x['native_export_complete'] and x['face'] == 'gateway' and x['ack_source'] == 'gateway_log_fallback'
++            for x in rows
++        ),
++        baseline_stop_not_applicable=sum(x['native_export_complete'] and x['face'] == 'baseline' for x in rows),
++        arms=rows,
++    )
++    output_path.parent.mkdir(parents=True, exist_ok=True)
++    output_path.write_text(json.dumps(payload, indent=2), encoding='utf-8')
++    summary = {k: v for k, v in payload.items() if k not in ('scope', 'arms')}
++    summary['attempts'] = len(rows)
++    summary['output'] = str(output_path)
++    return payload, summary
++
++
++def main():
++    parser = argparse.ArgumentParser()
++    parser.add_argument('--root', type=Path, default=ROOT)
++    parser.add_argument('--output', type=Path, default=None)
++    args = parser.parse_args()
++    out = args.output or (args.root / 'analysis/local-arm-ledger.json')
++    _, summary = build_ledger(args.root, out)
++    print(json.dumps(summary))
++
++
++if __name__ == '__main__':
++    main()

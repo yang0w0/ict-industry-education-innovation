@@ -1,0 +1,148 @@
+{
+  "status": "PASS",
+  "completed_utc": "2026-11-11T13:52:45.038327+00:00",
+  "changed_files": 84,
+  "captured_before_files": 734,
+  "captured_after_files": 757,
+  "regression_summary": [
+    "structure-gate.ps1",
+    "go vet",
+    "go test（本机不支持 -race）",
+    "smoke-p0.ps1",
+    "p1-routing.ps1",
+    "p2-cache.ps1",
+    "p3-prefix.ps1",
+    "p2_singleflight.py",
+    "p4-reliability.ps1",
+    "contract_openai_sdk.py"
+  ],
+  "verification": [
+    {
+      "name": "go-vet",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "vet",
+        "-p",
+        "1",
+        "-mod=readonly",
+        "./..."
+      ],
+      "started_utc": "2026-11-11T13:31:29.305530+00:00",
+      "exit_code": 0,
+      "elapsed_s": 6.821,
+      "goos": "windows"
+    },
+    {
+      "name": "go-build",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "build",
+        "-p",
+        "1",
+        "-mod=readonly",
+        "./..."
+      ],
+      "started_utc": "2026-11-11T13:31:36.127295+00:00",
+      "exit_code": 0,
+      "elapsed_s": 5.873,
+      "goos": "windows"
+    },
+    {
+      "name": "deploy-tests",
+      "command": [
+        "local-input/python.exe",
+        "-X",
+        "utf8",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "deploy/final",
+        "-p",
+        "test_*.py"
+      ],
+      "started_utc": "2026-11-11T13:31:46.019155+00:00",
+      "exit_code": 0,
+      "elapsed_s": 0.728,
+      "goos": "windows"
+    },
+    {
+      "name": "structure-final",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "run",
+        "-mod=readonly",
+        "./tools/structurecheck",
+        "-root",
+        "workspace/routecache-final-engineering-20261106"
+      ],
+      "started_utc": "2026-11-11T13:32:35.266145+00:00",
+      "exit_code": 0,
+      "elapsed_s": 0.613,
+      "goos": "windows"
+    },
+    {
+      "name": "build-receipt",
+      "command": [
+        "local-input/python.exe",
+        "-X",
+        "utf8",
+        "deploy/final/build.py",
+        "--go",
+        "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+        "--output",
+        "workspace/routecache-audit-opt-20261111-01\\build"
+      ],
+      "started_utc": "2026-11-11T13:32:35.879151+00:00",
+      "exit_code": 0,
+      "elapsed_s": 33.436,
+      "goos": "windows"
+    },
+    {
+      "name": "vuln-windows",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\tools\\govulncheck.exe",
+        "./..."
+      ],
+      "started_utc": "2026-11-11T13:31:58.191335+00:00",
+      "exit_code": 0,
+      "elapsed_s": 21.591,
+      "goos": "windows"
+    },
+    {
+      "name": "vuln-linux-final",
+      "command": [
+        "workspace/routecache-audit-opt-20261111-01\\tools\\govulncheck.exe",
+        "./..."
+      ],
+      "started_utc": "2026-11-11T13:35:52.958435+00:00",
+      "exit_code": 0,
+      "elapsed_s": 13.652,
+      "goos": "linux"
+    }
+  ],
+  "race": {
+    "exit_code": 0,
+    "finished_utc": "2026-11-11T13:46:34.4263038Z",
+    "gcc": "16.2.0",
+    "temp": "local-input/tmp",
+    "scope": "./...",
+    "test_image_layout_only": true,
+    "go": "1.27.4",
+    "source_root": "real directory, not junction",
+    "started_utc": "2026-11-11T13:43:51.8939555Z"
+  },
+  "binary_scan": {
+    "exit_code": 0,
+    "finished_utc": "2026-11-11T13:45:13.2206420Z",
+    "target": "build/gateway.exe",
+    "started_utc": "2026-11-11T13:45:03.6273229Z",
+    "mode": "binary"
+  },
+  "source_archive": "source-after.zip",
+  "real_gpu": false,
+  "real_redis": false,
+  "docker_runtime": false,
+  "historical_artifacts_rewritten": false,
+  "published": false
+}

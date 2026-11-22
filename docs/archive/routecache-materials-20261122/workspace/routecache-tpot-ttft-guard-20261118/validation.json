@@ -1,0 +1,54 @@
+{
+  "status": "IMPLEMENTED_LOCAL_REAL_AB_PENDING",
+  "candidate_root": "local-input/ch15-main",
+  "configuration": "routing.first_token_tpot_guard: true",
+  "default_enabled": false,
+  "scope": "TTFT estimate and pending-pressure constrained TPOT selection; integrated pinned-chat shared-GPU snapshot",
+  "checks": {
+    "go_test_all": {
+      "passed": true,
+      "tests": 3624,
+      "packages": 19
+    },
+    "go_build_all": {
+      "passed": true
+    },
+    "go_vet_changed_modules": {
+      "passed": true
+    },
+    "structurecheck": {
+      "passed": true
+    },
+    "config_check_guard_off": {
+      "passed": true
+    },
+    "config_check_guard_on": {
+      "passed": true
+    },
+    "git_diff_check": {
+      "passed": true
+    },
+    "patch_apply_check_on_source": {
+      "passed": true,
+      "applied": false
+    },
+    "race": {
+      "passed": false,
+      "exit": "0xc0000139",
+      "reason": "test process failed to start on local race runtime"
+    },
+    "run_all_ps1": {
+      "run": false,
+      "reason": "requires dedicated gateway/backend fixture; existing port 8080 belongs to another process"
+    },
+    "real_model_ab": {
+      "run": false,
+      "reason": "pinned owner is editing and testing the shared server; this candidate is isolated and not deployed"
+    }
+  },
+  "limits": [
+    "TTFT cost is heuristic, not a statistical latency upper bound",
+    "No measured TPOT improvement or TTFT non-regression claim",
+    "Server state and source worktree untouched"
+  ]
+}

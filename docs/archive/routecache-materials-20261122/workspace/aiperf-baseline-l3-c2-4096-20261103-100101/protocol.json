@@ -1,0 +1,63 @@
+{
+  "schema": "aiperf_matched_capacity_sweep_v1",
+  "at_utc": "2026-11-03T02:02:25.141764+00:00",
+  "concurrencies": [
+    2,
+    4,
+    8,
+    16,
+    32,
+    64,
+    128,
+    256,
+    512,
+    1024,
+    2048,
+    4096
+  ],
+  "arms": [
+    "baseline",
+    "l3"
+  ],
+  "seconds_each": 60,
+  "baseline": "direct Mock",
+  "l3": "complete Gateway L1/L2/L3; real CPU embedding/reranker and Qdrant",
+  "capacity_policy": "Mock max-inflight and Gateway instance/short/long capacity equal current C",
+  "latency_model": {
+    "base_latency_ms": 120,
+    "tpot_ms": 8,
+    "queue_threshold": 16,
+    "queue_slope_ms": 30,
+    "queue_max_ms": 800,
+    "batch_threshold": 6,
+    "batch_slope": 0.08,
+    "batch_max_multiple": 4,
+    "seed": 2026110101
+  },
+  "workload": "fixed-seed random_pool of 7200 arithmetic and 7200 semantic-repeat public synthetic prompts; pool reused, not a strict NEW window; same dataset/seed for every arm",
+  "input_pool_size": 14400,
+  "input_sources": {
+    "source": "workspace/jmeter-mock-l3-cap2048-20261103-092532-v3\\workload.json",
+    "source_sha256": "b198dfbefd448404265584f212703a906900efdbb41eb2aaf191a6bd27d422b7",
+    "input_sha256": "9458f8d29f3833a8068a598f2dd2d68a1e64d8ed5f456469eff648e83ee71bee"
+  },
+  "priming_requests_each": 4,
+  "priming_excluded_from_measurement": true,
+  "l3_query_concurrency": 4,
+  "gateway_queue_wait_ms": 120000,
+  "aiperf_version": "0.13.0",
+  "aiperf_workers_max": 16,
+  "record_processors": 4,
+  "http_connection_limit_each_worker": 384,
+  "request_cap": 500000,
+  "request_timeout_s": 120,
+  "grace_period_s": 150,
+  "outer_timeout_s": 420,
+  "unit": "Mock output work units reported by server usage; not real model tokens",
+  "percentiles": "AIPerf native linear interpolation; independent checks nearest rank",
+  "historical_finite_campaign": "unchanged; this standalone user request does not resume historical performance goal",
+  "script_sha256": {
+    "runner.py": "a9ab8563cd78502a42d652078091c0abc3a28e84a0eaf091910fe8e5b910465c",
+    "native_stack.py": "f72d9f8ba8ad72f23de8fc6a127e1d685b0550d885d65b3b7b6cd159881b871b"
+  }
+}

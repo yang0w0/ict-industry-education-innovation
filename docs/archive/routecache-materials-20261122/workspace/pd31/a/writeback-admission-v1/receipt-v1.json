@@ -1,0 +1,56 @@
+{
+  "status": "source_ready_unvalidated",
+  "scope": "A owned M0/M12 config contract only",
+  "config": "cache.l3.suppress_ambiguous_writeback",
+  "go_field": "SemanticCacheConfig.SuppressAmbiguousWriteback",
+  "type": "bool",
+  "default": false,
+  "extra_validation": "none; existing YAML boolean type validation",
+  "files": [
+    {
+      "path": "internal/config/config.go",
+      "before_sha256": "fd11bfff2b1056218e51d26cad8b21fd8a21ba9e862cd1fce022e3b073310674",
+      "after_sha256": "9191c8ec4ad319e23bcb42ba91078b28b09dcca0f7771012ea3655f50732a94c",
+      "bytes": 146161
+    },
+    {
+      "path": "internal/config/semantic_writeback_admission_config_test.go",
+      "before_sha256": null,
+      "after_sha256": "7ee462bc0c30f3901994573857685896d3950bb38b2488a3ba5250d25d8038d6",
+      "bytes": 2349
+    },
+    {
+      "path": "cmd/gateway/main.go",
+      "before_sha256": "68509667b1676a3c8246ee07e0fcfe07afa657ce40148cd7e585689e23f77ced",
+      "after_sha256": "2f31b7aa3840d0782c10b669592103840d99bcf7b07350a245d266561b8cdba3",
+      "bytes": 63773
+    },
+    {
+      "path": "docs/interfaces/config.md",
+      "before_sha256": "f30b0c5f7f302063fd284a245a615bf2a2bbf9df7f1bd71a673a266cf18030a3",
+      "after_sha256": "2b7b9c9352b944a1bc565f53a5901dedfe94514c461cf85c20e42c24c2f32d29",
+      "bytes": 108358
+    },
+    {
+      "path": "config/config.example.yaml",
+      "before_sha256": "c15b5da1382120bb31d3daf10a39b76479b83c6ab28661ccb97caf63344d8035",
+      "after_sha256": "4a1e08a56ec1d9c66f5bb2a214b7a40ea593931e66f2fbf7f6ae5013783c0ffd",
+      "bytes": 30856
+    },
+    {
+      "path": "docs/interfaces/gateway.md",
+      "before_sha256": "ab69c01706fcc4f74921f258dd8d1787bdbe685e19db729cc7d338259cae3a26",
+      "after_sha256": "795ea3c27146f83e232347863eca245107e3d0e5d931e641dece16f1352e34bc",
+      "bytes": 41780
+    }
+  ],
+  "baseline": "before-sources.json",
+  "forward_diff": "forward.patch",
+  "reverse_diff": "reverse.patch",
+  "validation": "not run; parent owns serialized Go checks/build/service/performance",
+  "suggested_narrow_check": "go test ./internal/config -run TestSuppressAmbiguousWritebackConfig -count=1",
+  "limitations": [
+    "M8 behavior belongs to B and M11 result propagation to main",
+    "candidate implementation is not evidence of performance qualification"
+  ]
+}

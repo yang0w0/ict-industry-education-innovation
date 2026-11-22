@@ -1,0 +1,90 @@
+{
+  "decision": "ACCEPT_FOR_TARGETED_TEST",
+  "scope": "Static review of the four-file worker-duration repair delta only; no approval of full R07 runtime or performance.",
+  "patch_sha256": "498462ba1398083f5cd96424d958cb7f26ec4b154c664edb1ecdd6cb71c37b11",
+  "prior_patch_sha256": "0671162c3ec95c80496cdcd782c8c92419878a9de59d075052da963bbe84439c",
+  "prior_archive": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\reviewed-0671162c",
+  "reviewed_utc": "2026-11-14T14:41:10.530225+00:00",
+  "binding": {
+    "repair_checks": "workspace/routecache-supervisor-20261114-01\\member-cache\\round07-rerank-observation-v1\\REPAIR-CHECKS.json",
+    "repair_checks_sha256": "eb714cf6e1fedbddf0fc53b017b473e83c5a89a474086fc0e82695d3240b1518",
+    "root_review": "workspace/routecache-supervisor-20261114-01\\integration\\round07-worker-duration-fix-review.json",
+    "source_pin_entries_each": 904,
+    "changed_files": [
+      {
+        "path": "internal/cache/semantic_speculation.go",
+        "before_sha256": "81e9be9e542edc7e50505d66895d560030cf14e6d887a612e9f26467a3d2d01a",
+        "after_sha256": "729952b15ae1397003944fe3daae53815da1a1793250f72ba1c8496c34da0214"
+      },
+      {
+        "path": "internal/cache/semantic_rerank_observation.go",
+        "before_sha256": "d4c4ae81bddbc8c09826adce997d2ccafaea616f3feecdc3d436b1f9b3dc1de4",
+        "after_sha256": "77c88c45ac463ee5fcfa609502de22c47dee5c288ab47023674aa9af63f50649"
+      },
+      {
+        "path": "internal/cache/semantic_rerank_observation_test.go",
+        "before_sha256": "d7bdcfbcfddf46cf50815c19b2833d33473c76fcb4d69a61a2362b3fd8e26f64",
+        "after_sha256": "b498fc867178208cca1df27b277315c5a8e1234b77f1903b14995ffcc8612a26"
+      },
+      {
+        "path": "docs/interfaces/cache.md",
+        "before_sha256": "10c1f6b64776828a9f665ac39955234574c608b5a426e2764a5e692d9a82559e",
+        "after_sha256": "226d2f2f7037c9bed18731c1a19d85952202cf6fb7c706fed3ca5b4d89169a32"
+      }
+    ]
+  },
+  "checks": [
+    {
+      "check": "Delta identity",
+      "result": "PASS",
+      "evidence": "Both total-patch seals and all four before/after file hashes verified; exactly four changed source-pin entries and four of eight total-patch sections. Repair edits replay against archived source after universal-newline decoding; three Go files also byte-replayed. Documentation byte identity is bound by its before/after hashes."
+    },
+    {
+      "check": "Published elapsed authority",
+      "result": "PASS",
+      "evidence": "semantic_speculation.go:77-81 copies original published.elapsed into private observation.Elapsed before the original buffered send. Begin/End and WorkerRun share that published sample. semantic_rerank_observation.go:133-135 reads result.Elapsed, including zero, only after existing apply receive publishes the observation pointer."
+    },
+    {
+      "check": "Business behavior and timers",
+      "result": "PASS",
+      "evidence": "Original apply function and following text are byte-identical; semantic.go is byte-identical. No changed clock call, input, score, selection, admission, cancellation, receive, channel capacity, wait, or legacy trace/apply fallback. Added private duration field is observation-gated; public/root shape unchanged."
+    },
+    {
+      "check": "Original assertion preserved",
+      "result": "PASS",
+      "evidence": "semantic_rerank_observation_test.go:193-194 retains exact WorkerEnd-WorkerBegin == WorkerRun condition; only failure diagnostics change. No tolerance, rounding, deletion, skip or retry added."
+    },
+    {
+      "check": "Independent deterministic oracle",
+      "result": "PASS_STATIC_NOT_EXECUTED",
+      "evidence": "New root at test line198 uses independent 0/1/1000001ns fixtures, begin one ns before a second boundary, and distinct legacy123ms. It also consumes a ready elapsed0 result through unchanged apply, checks positive legacy fallback and score/result consumption, then requires observed WorkerRun0 and span0. No sleep, RPC, timer-resolution assumption or helper-derived expected value."
+    },
+    {
+      "check": "Historical failure accounting",
+      "result": "PASS",
+      "evidence": "Raw Go JSON log and receipt hashes verified. Independently counted 39 top-level roots:38PASS/1FAIL, original owner-copy assertion; zero DATA RACE warning outputs. This is a failed race invocation, not a race pass. Original numeric operands were not logged."
+    }
+  ],
+  "findings": [],
+  "causality": {
+    "proven_static_defect": "Old WorkerRun read post-apply legacy elapsed; valid published0 is replaced by the existing zero-sentinel fallback while Begin/End retain published0. New immutable sample removes this structural inconsistency.",
+    "historical_failure_was_zero": "UNKNOWN_NOT_LOGGED",
+    "historical_failure_resolved": "UNKNOWN_UNTIL_TARGETED_RUNTIME"
+  },
+  "runtime": {
+    "this_review": "NOT_RUN_STATIC_ONLY",
+    "patched_tests": "NOT_RUN",
+    "data_race_free_claim": "NOT_ESTABLISHED",
+    "size_and_defaultOFF_runtime_checks": "NOT_RUN_BY_REVIEWER"
+  },
+  "next_gate": {
+    "tests": [
+      "TestRound07ActualSpeculativeOwnerPublishesCopy",
+      "TestRound07PublishedWorkerElapsedIndependentOfApplyFallback"
+    ],
+    "count": 1,
+    "executor": "Sole existing compatible-CC validator after current scheduler-only six-arm native window RETURNED and a new coordinator grant.",
+    "native_grant_from_this_review": false,
+    "performance_or_C32_admission": false
+  }
+}

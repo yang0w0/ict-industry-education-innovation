@@ -1,0 +1,128 @@
+{
+  "schema": "rigorous-vector16-v1",
+  "groups": 72,
+  "concurrency": [
+    32,
+    128
+  ],
+  "dispatch_seconds": 60,
+  "grace_seconds": 120,
+  "screen": "24 serial module windows; descriptive single-window estimates only; no stability claim",
+  "confirmation": "ISO_CACHE, FULL_CACHE, OVERALL x C32/C128 x ABBA/BAAB; 4 adjacent pairs per cell",
+  "mock": {
+    "fast_nodes": 2,
+    "slow_nodes": 2,
+    "fast_base_ms": 120,
+    "slow_base_ms": 260,
+    "fast_tpot_ms": 8,
+    "slow_tpot_ms": 14,
+    "queue_threshold": 16,
+    "queue_slope_ms": 40,
+    "max_queue_delay_ms": 1500,
+    "max_inflight": 200,
+    "prefix_cache_capacity": 0,
+    "deterministic_request_seed": true
+  },
+  "inputs": "frozen 50% NEW / 50% semantic REPEAT; no exact duplicates; no eligible shared prefix",
+  "l3": {
+    "max_concurrent_queries": 16,
+    "vector_search_concurrency": 16,
+    "reranker_slots": 16,
+    "cpu_threads": 16,
+    "cpu_batch_threads": 16,
+    "sync_budget_ms": 100,
+    "threshold": 0.92,
+    "margin": 0.08
+  },
+  "metric_basis": "successful raw-wire TTFT exact rational nearest-rank P99/P95/P55; native AIPerf separate; mean per-request TPOT includes cached zeros; origin-only TPOT separate; RPS native",
+  "inference": "window is experimental unit; 4 paired percentage improvements; t95 df3 interval; stable gain only all 4 positive and lower bound>0; small-n/model assumptions limited; descriptive Mock evidence, not formal certification",
+  "quality": "HTTP/SSE/payload/source bookkeeping and NEW-reuse checked; business semantic correctness UNKNOWN without independent truth oracle",
+  "isolation": "mandatory API/adapter/registry/collector retained; M9 depends on M7 and is compared with M7; exact/prefix/retry are negative controls for this workload",
+  "process_policy": "one runtime owner; no concurrent load; only terminate processes started in this root; preserve failures, no overwrite or silent retry",
+  "failure_policy": "stop campaign on runtime/closure/quality failure; retain all raw artifacts and require explicit new attempt mapping for recovery",
+  "frozen_unix": 1794727389.8432078,
+  "configuration_proofs": [
+    {
+      "concurrency": 32,
+      "scenario": "ISO_CACHE",
+      "config_diff": [
+        "cache.enabled",
+        "cache.l3.enabled"
+      ],
+      "A": "cache off",
+      "B": "cache on"
+    },
+    {
+      "concurrency": 128,
+      "scenario": "ISO_CACHE",
+      "config_diff": [
+        "cache.enabled",
+        "cache.l3.enabled"
+      ],
+      "A": "cache off",
+      "B": "cache on"
+    },
+    {
+      "concurrency": 32,
+      "scenario": "FULL_CACHE",
+      "config_diff": [
+        "cache.enabled",
+        "cache.l3.enabled"
+      ],
+      "A": "cache off",
+      "B": "cache on"
+    },
+    {
+      "concurrency": 128,
+      "scenario": "FULL_CACHE",
+      "config_diff": [
+        "cache.enabled",
+        "cache.l3.enabled"
+      ],
+      "A": "cache off",
+      "B": "cache on"
+    },
+    {
+      "concurrency": 32,
+      "scenario": "OVERALL",
+      "config_diff": [
+        "cache.enabled",
+        "cache.l3.enabled",
+        "logging.access_log",
+        "logging.level",
+        "metrics.enabled",
+        "prefix.enabled",
+        "rate_limit.default_burst",
+        "rate_limit.default_qps",
+        "rate_limit.enabled",
+        "rate_limit.global_burst",
+        "rate_limit.global_qps",
+        "retry.enabled",
+        "routing.weights.prefix_affinity"
+      ],
+      "A": "direct round-robin baseline",
+      "B": "full gateway"
+    },
+    {
+      "concurrency": 128,
+      "scenario": "OVERALL",
+      "config_diff": [
+        "cache.enabled",
+        "cache.l3.enabled",
+        "logging.access_log",
+        "logging.level",
+        "metrics.enabled",
+        "prefix.enabled",
+        "rate_limit.default_burst",
+        "rate_limit.default_qps",
+        "rate_limit.enabled",
+        "rate_limit.global_burst",
+        "rate_limit.global_qps",
+        "retry.enabled",
+        "routing.weights.prefix_affinity"
+      ],
+      "A": "direct round-robin baseline",
+      "B": "full gateway"
+    }
+  ]
+}

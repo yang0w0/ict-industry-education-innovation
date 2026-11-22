@@ -1,0 +1,160 @@
+{
+  "schema": "routecache-zero-business-probe-r2-package-v3",
+  "status": "READY_FOR_ONE_ZERO_BUSINESS_PROBE_DECISION_NOT_EXECUTED",
+  "nonce": "e6b2c9d4a71f5803c4e9b6d2a7f1c085",
+  "preserved_failed_package": {
+    "path": "../probe-package-r2-8a4b4143e68e039a7c4edbb4f684b8ca",
+    "status": "FAIL_UNKNOWN_NO_RUNAS_FEE_CHARGED",
+    "one_shot_marker_preserved": true,
+    "ledger_after_failure": {
+      "bytes": 128648,
+      "sha256": "4690099ac716aa54501e735163010b2457f5619101ded642563f2418a20bab02"
+    }
+  },
+  "plan": {
+    "path": "PROBE-PLAN.json",
+    "bytes": 7965,
+    "sha256": "cb1b2d513d25fb24fc24d0a2b212039adce22c42422e8358c7c75716a952298a"
+  },
+  "files": {
+    "probe_parent.py": {
+      "sha256": "9849849363e4b9babf37b027d5665c9bcff4ef1c5dff6300735a96c60747dccd"
+    },
+    "probe_helper.py": {
+      "sha256": "13a7c08411da2aaf33a77e52927b46bdd5059ac8f1cb5556bac08617b85d9767"
+    },
+    "boundary_journal.py": {
+      "sha256": "13aa5f8326ce9b0fd95cb5e581f0b43b806201b8d8cc945d8bff3a7852ab8a2b"
+    },
+    "traced_native.py": {
+      "sha256": "5b819e24043022c1f23dc6b15cd4bc76e01e99acc3baa1f764f8be24adca778f"
+    },
+    "probe_chain.py": {
+      "sha256": "ddab47731b5eb84d2e518c42f3efca554763a81d3ce2c833f25824e2bb6fcc7f"
+    },
+    "probe_chain_live.py": {
+      "sha256": "9f890576560a10e38c8f621e2d68ac73966f7cab02988bfd2c015f194ceec594"
+    },
+    "probe_finance.py": {
+      "sha256": "11f91f2a40cb36f7c1ec823826419b0c4cf5319159e21cbdde5a2aa600f96b7f"
+    },
+    "record_probe_approval.py": {
+      "sha256": "a56b98b8e83f2a5c9b6fe9bf8c9a38f8ccb90c20fb8569f60196d1b5ee3271c4"
+    }
+  },
+  "working_directory": "workspace/routecache-opt-20261103-01a19fb2\\c32-final-restart-prep-20261107\\volume",
+  "trusted_python": {
+    "path": "workspace/aiperf-mock-c200-60s-20261103-002925-0bb14c\\venv\\Scripts\\python.exe",
+    "sha256": "a1c74ce956ecc412b5a33a94bcca3fb295d0b7526718ed15348830aa4938174c"
+  },
+  "entry": "probe_parent.py",
+  "default_launcher_binding": {
+    "location": "probe_parent.execute before finance.prepare_once",
+    "binding": "traced_native.runas",
+    "preflight": "WindowsBackend import_types/construct_dll/bind_signatures only; no COM/ShellExecute/process",
+    "failure_behavior": "exit before run-root marker and before finance.prepare_once; zero charge",
+    "observer": "existing default probe_chain_live.observe_helper_once; one snapshot after valid receipt"
+  },
+  "offline_tests": {
+    "total": "46/46 OK",
+    "retained_original_44": "44/44 OK",
+    "new_formal_main_tests": "2/2 OK",
+    "old_package_same_regression": "2/2 FAIL",
+    "logs": [
+      "ALL-OFFLINE-TESTS-FIXED.log",
+      "FORMAL-MAIN-OLD.log",
+      "FORMAL-MAIN-LEGAL-TEST.log",
+      "FORMAL-ADAPTER-FAIL-TEST.log"
+    ],
+    "new_regression": "test_live_entry_default.py",
+    "formal_path": "main --execute with no launcher/observer injection",
+    "external_boundary_substitutes": [
+      "traced_native.WindowsBackend",
+      "probe_chain.WindowsProcessApi"
+    ],
+    "asserted": [
+      "default adapter Native.runas/ShellExecuteExW",
+      "worker",
+      "default observer",
+      "one snapshot",
+      "helper exit 0 attested",
+      "legacy strict gate FAIL",
+      "one finance close",
+      "temp ledger 65552/8225"
+    ],
+    "assembly_failure": "FailingAssemblyBackend fails before run-root/finance; temp ledger unchanged"
+  },
+  "snapshot_policy": {
+    "max_snapshots": 1,
+    "after": "VALID_HELPER_RECEIPT_CONTRACT",
+    "deadline": "original_work",
+    "second_snapshot": false
+  },
+  "child_read_mask": {
+    "hex": "0x00101400",
+    "previous_hex": "0x00101000",
+    "added_hex": "0x00000400"
+  },
+  "verdict_policy": {
+    "independent_axes": [
+      "parent_child_chain",
+      "helper_exit",
+      "legacy_terminal"
+    ],
+    "legal_pair_may_be": "CHAIN_VERIFIED + helper exit 0 + legacy FAIL"
+  },
+  "dry_command": "python -X utf8 -B probe_parent.py --plan PROBE-PLAN.json --approved-plan-sha256 cb1b2d513d25fb24fc24d0a2b212039adce22c42422e8358c7c75716a952298a",
+  "dry_result": {
+    "status": "DRY_PREPARED_NOT_APPROVED",
+    "RunAs_calls": 0,
+    "WinDLL_calls": 0,
+    "ledger_writes": 0
+  },
+  "approval_dry_result": {
+    "status": "DRY_NO_PROBE_APPROVAL_CREATED",
+    "RunAs_calls": 0,
+    "ledger_writes": 0
+  },
+  "execute_command_template": "python -X utf8 -B probe_parent.py --plan PROBE-PLAN.json --approved-plan-sha256 cb1b2d513d25fb24fc24d0a2b212039adce22c42422e8358c7c75716a952298a --approval actual-probe-approval-e6b2c9d4a71f5803c4e9b6d2a7f1c085/actual-user-decision.json --approved-approval-sha256 <approval-sha> --approved-script-sha256 9849849363e4b9babf37b027d5665c9bcff4ef1c5dff6300735a96c60747dccd --execute",
+  "time_and_fee": {
+    "fee_seconds": 60,
+    "work_seconds": 40,
+    "observe_seconds": 50,
+    "account_seconds": 60,
+    "additional_transfer_seconds": 0,
+    "volume_calls": 0,
+    "business_calls": 0,
+    "AIPerf": false
+  },
+  "balances": {
+    "current": {
+      "charged": 65492,
+      "unreserved": 8285,
+      "protected": 11623,
+      "C64_reserved": 1000,
+      "active_reserved": 0
+    },
+    "proposed_after_charge": {
+      "charged": 65552,
+      "unreserved": 8225,
+      "protected": 11623,
+      "C64_reserved": 1000,
+      "active_reserved": 0
+    }
+  },
+  "ledger": {
+    "path": "workspace/routecache-opt-20261103-01a19fb2\\load-ledger.jsonl",
+    "bytes": 128648,
+    "sha256": "4690099ac716aa54501e735163010b2457f5619101ded642563f2418a20bab02",
+    "events_after_base": 0
+  },
+  "current_state": {
+    "actual_RunAs": 0,
+    "actual_ledger_writes": 0,
+    "output_root_exists": false,
+    "actual_approval": false,
+    "real_probe_executed": false
+  },
+  "pending_decision": "执行一次该零业务探针",
+  "decision_note": "Only offline preparation is authorized by the preceding message. A future 60-second zero-business probe needs a separate explicit approval; current balances would become 65552/8225."
+}

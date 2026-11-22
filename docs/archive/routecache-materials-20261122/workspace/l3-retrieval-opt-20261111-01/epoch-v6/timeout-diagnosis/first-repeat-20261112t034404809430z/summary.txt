@@ -1,0 +1,10 @@
+Fixed same-body C1 probe; 3 requests once, no retries.
+seq | L3 ms | e2e ms | stage1 | embedding ms | vector ms | rerank ms | speculative_reuse | terminal
+1 | 31.0 | 33.0922 | candidates/3/0ms | 7.246 | 1.506 | 20.22 | False | HIT accepted
+2 | 2.0 | 4.0275 | candidates/3/0ms | 0 | 1.061 | 0 | False | HIT accepted
+3 | 2.0 | 3.3701 | candidates/3/0ms | 0 | 0.884 | 0 | False | HIT accepted
+
+All HTTP200, L3 HIT, expected GT equal. No 1000ms timeout reproduced.
+embedding.mode and caller/shared/work/gate/RPC, terminal.dependency: NOT_EXPORTED by this frozen success trace.
+Provider first delta includes startup probes; subsequent two deltas have no embedding/reranker log bytes.
+Original long-sequence timeout cause remains UNKNOWN. No additional run performed.

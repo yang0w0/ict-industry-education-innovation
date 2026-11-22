@@ -1,0 +1,43 @@
+--- a/reranker_launch_trial.py
++++ b/reranker_launch_trial.py
+@@ -18,17 +18,17 @@
+
+
+ ROOT = Path(__file__).resolve().parent
+-JOB = "latency-loop-cl1"
++JOB = "latency-loop-cl2"
+ LIBRARY = "reranker-cupti-cpu.so"
+ ARMS = {label: {defer.FLAG: "1", TIMING_ENV: "1", NO_SPEC_ENV: "0"} for label in ("a", "b")}
+-TRACES = {label: f"cl1-{label}.jsonl" for label in ARMS}
++TRACES = {label: f"cl2-{label}.jsonl" for label in ARMS}
+ ALL_CPUS = list(range(208))
+ WARM_REFERENCE_SHA = "285d0e761639ecaaf3764a3e17d59a288556f7b03d975d7be9e3b3cd4c931218"
+ SERVER_ARTIFACTS = tuple("extra-reranker-gpu1-512" + suffix
+                          for suffix in (".log", "-attempt.json", "-cache"))
+ TRACE_ENV = {"CUDA_INJECTION64_PATH", "ROUTECACHE_CUPTI_FILE", "ROUTECACHE_CUPTI_TOKEN",
+              "ROUTECACHE_CUPTI_LATENCY", "ROUTECACHE_CUPTI_LAUNCH_API", "ROUTECACHE_CUPTI_LLAMA_CPU",
+-             "ROUTECACHE_CUPTI_LLAMA_PROVIDER", "LD_PRELOAD"}
++             "ROUTECACHE_CUPTI_LLAMA_PROVIDER", "ROUTECACHE_CUPTI_MAX_BYTES", "LD_PRELOAD"}
+
+
+ def verify_ipc_path(root, case, save):
+@@ -65,7 +65,8 @@
+ def window(comparison):
+     from psutil import Process
+
+-    from extra_reranker import CUPTI_EXECUTABLE_SHA, CUPTI_MODEL_SHA, CuptiTrace, temporary_reranker
++    from extra_reranker import (CUPTI_EXECUTABLE_SHA, CUPTI_EXPANDED_MAX_BYTES, CUPTI_MODEL_SHA,
++                                CuptiTrace, temporary_reranker)
+     from resident_reranker_position_trial import _reranker
+     from reranker_position_evidence import compare_scores, monitor_class, probe_payloads, probe_scores
+     from scope import capture_scope
+@@ -85,7 +86,8 @@
+         planning.require(len(payloads) == 8, "Expected eight frozen rerank score groups")
+         expanded = label == "b"
+         trace = CuptiTrace(root / LIBRARY, root / TRACES[label], secrets.token_hex(16),
+-                           latency=False, launch_api=expanded, llama_cpu=expanded)
++                           latency=False, launch_api=expanded, llama_cpu=expanded,
++                           max_bytes=CUPTI_EXPANDED_MAX_BYTES if expanded else None)
+         capacity_guard()
+         with temporary_reranker(campaign, job_root=root, expected_root=source, gpu=1, ubatch=512,
+                                 cupti=trace) as extra:

@@ -1,0 +1,239 @@
+--- D22/storage_diagnostic.py
++++ current/storage_diagnostic.py
+@@ -448,6 +448,7 @@
+         self.http_counts = {}
+         self.build_observation_label = None
+         self.registered_build_dirs = ()
++        self.qdrant_startup_actor = None
+         self.guard = int(plan.get("early_stop_bytes", EARLY_STOP))
+         if not 0 < self.guard <= EARLY_STOP:
+             raise ValueError("diagnostic early stop may only tighten the authorized threshold")
+@@ -520,6 +521,56 @@
+         if self.cleanup_blocked or any(getattr(proc,"_l3_cleanup_blocked",None)for _,proc in self.procs):
+             raise RuntimeError("process/descendant proof incomplete; cleanup permanently refused")
+         if any(proc.poll()is None for _,proc in self.procs):raise RuntimeError("owned process exit not confirmed")
++
++    def prepare_qdrant_startup(self):
++        """Validate the immutable owner/parents before spawning a clearing loader."""
++        runtime=owned_target(self.root,self.out/"runtime")
++        marker=owned_target(self.root,runtime/MARKER)
++        if json.loads(marker.read_text(encoding="utf-8"))!=self.owner:raise RuntimeError("startup runtime owner differs")
++        collection=getattr(self,"collection",None)
++        if not isinstance(collection,str)or not collection or collection in(".","..")or len(pathlib.Path(collection).parts)!=1 or pathlib.Path(collection).drive or pathlib.Path(collection).root:
++            raise ValueError("plain registered startup collection required")
++        if "0"not in self.registered_shards:raise ValueError("startup cleanup observer requires registered shard0")
++        target=owned_target(self.root,runtime/"qdrant-storage"/"collections"/collection/"0"/"temp_segments")
++        if target.exists()and not target.is_dir():raise RuntimeError("startup temp_segments root is not a directory")
++        return target
++
++    def arm_qdrant_startup(self,label,proc,target):
++        with self.lock:
++            if self.qdrant_startup_actor is not None:raise RuntimeError("Qdrant startup observation already active")
++            registered=self.process_instances.get(id(proc));created,error=popen_creation_time(proc)
++            if registered is None or registered["label"]!=label or not label.startswith("qdrant")or registered["creation_filetime"]is None or created!=registered["creation_filetime"]or proc.poll()is not None:
++                self.refuse_process_cleanup(proc,"startup_process_identity_unconfirmed",dict(pid=proc.pid,creation_filetime=created,error=error))
++                raise RuntimeError("startup original process instance cannot be confirmed")
++            self.qdrant_startup_actor=dict(proc=proc,label=label,pid=proc.pid,creation_filetime=created,target=target)
++            self.event("QDRANT_STARTUP_OBSERVATION_ARMED",**self.qdrant_startup_metadata())
++
++    def qdrant_startup_metadata(self):
++        actor=self.qdrant_startup_actor
++        return None if actor is None else{key:str(actor[key])if key=="target"else actor[key]for key in("label","pid","creation_filetime","target")}
++
++    def disarm_qdrant_startup(self,proc):
++        with self.lock:
++            if self.qdrant_startup_actor is not None and self.qdrant_startup_actor["proc"]is proc:
++                try:self.event("QDRANT_STARTUP_OBSERVATION_CLOSED",**self.qdrant_startup_metadata())
++                finally:self.qdrant_startup_actor=None
++
++    def owned_qdrant_startup_disappearance(self,item):
++        actor=self.qdrant_startup_actor
++        if actor is None or actor["proc"].poll()is not None:return False
++        if item.get("operation")!="directory_walk"or item.get("kind")!="disappeared"or item.get("errno")!=2 or item.get("winerror")!=3:return False
++        if item.get("observed_type")not in(None,"directory")or item.get("lstat_observed_type")not in(None,"directory"):return False
++        if not isinstance(item.get("path"),str)or ".."in pathlib.Path(item["path"]).parts:return False
++        registered=self.process_instances.get(id(actor["proc"]))
++        if registered is None or registered["creation_filetime"]!=actor["creation_filetime"]or "0"not in self.registered_shards:return False
++        expected=self.out/"runtime/qdrant-storage/collections"/self.collection/"0/temp_segments"
++        if pathlib.Path(item["path"]).absolute()!=expected or actor["target"]!=expected:return False
++        # Do not stat the disappearing root. Recheck its stable owned parents.
++        try:
++            owned_target(self.root,expected.parent)
++            marker=owned_target(self.root,self.out/"runtime"/MARKER)
++            return expected.parent.is_dir()and json.loads(marker.read_text(encoding="utf-8"))==self.owner
++        except (OSError,RuntimeError,ValueError):return False
+
+     def save_inventory(self,path,data):
+         if not self.plan.get("inventory_deltas") or self.inventory_base is None:
+@@ -740,7 +791,7 @@
+                 logical, allocated = data["logical_bytes"], data["allocated_bytes"]
+                 data.update(scan_attempt=attempt,nonallocating_delete_transition=self.transition.is_set()and self.transition_kind=="delete",
+                             nonallocating_transition=self.transition.is_set()and self.transition_kind=="delete",transition_kind=self.transition_kind,
+-                            new_allocations_blocked_on_missing_sample=True,resources=self.resources())
++                            new_allocations_blocked_on_missing_sample=True,resources=self.resources(),qdrant_startup_observation=self.qdrant_startup_metadata())
+                 layout=set()
+                 for f in data["files"]:
+                     parts=f["path"].split("/")
+@@ -795,6 +846,7 @@
+                     for item in details:
+                         if self.owned_atomicwrite_disappearance([item]):kinds.append("owned_qdrant_atomicwrite")
+                         elif self.owned_build_disappearance(item):kinds.append("owned_go_build_temp_churn")
++                        elif self.owned_qdrant_startup_disappearance(item):kinds.append("owned_qdrant_startup_temp_cleanup")
+                         else:
+                             role=self.owned_rocksdb_retired_file_kind(item)
+                             if role:
+@@ -804,6 +856,7 @@
+                     known=bool(kinds)and all(kinds)
+                     roles=set(retired)
+                     retry_kind=("owned_rocksdb_wal_rotation"if roles=={"wal"}else"owned_rocksdb_table_retirement"if roles=={"table"}else"owned_rocksdb_retired_file_lifecycle")if known and roles else"owned_go_build_temp_churn"if known and "owned_go_build_temp_churn"in kinds else"owned_qdrant_atomicwrite"if known else self.transition_kind
++                    if known and "owned_qdrant_startup_temp_cleanup"in kinds:retry_kind="owned_qdrant_startup_temp_cleanup"
+                     build_only=known and set(kinds)=={"owned_go_build_temp_churn"}
+                     if (transition or known)and attempt<8 and (build_only or time.monotonic()-retry_started<1.75):
+                         self.event("NONATOMIC_SCAN_RETRY",stage=stage,attempt=attempt,scan_errors=details,new_allocations_blocked=True,
+@@ -1144,12 +1197,21 @@
+             self.start_monitor()
+             def start(label):
+                 started = time.monotonic_ns()
+-                child = group.spawn(label, [str(binary), "--config-path", str(config_path)], cwd=runtime, env=env)
+-                self.register_process(label, child)
+-                self.event("PROCESS_STARTED", label=label, pid=child.pid, binary_sha256=sha(binary))
+-                self.api.H.wait_http(self.url + "/readyz", timeout=30)
+-                self.event("PROCESS_READY", label=label, pid=child.pid, elapsed_ms=(time.monotonic_ns()-started)/1e6)
+-                return child
++                child=None
++                try:
++                    with self.lock:
++                        target=self.prepare_qdrant_startup()
++                        child=group.spawn(label,[str(binary),"--config-path",str(config_path)],cwd=runtime,env=env)
++                        self.register_process(label,child)
++                        self.arm_qdrant_startup(label,child,target)
++                        self.event("PROCESS_STARTED",label=label,pid=child.pid,binary_sha256=sha(binary))
++                    self.api.H.wait_http(self.url+"/readyz",timeout=30)
++                    with self.lock:
++                        self.event("PROCESS_READY",label=label,pid=child.pid,elapsed_ms=(time.monotonic_ns()-started)/1e6)
++                        self.disarm_qdrant_startup(child)
++                    return child
++                finally:
++                    if child is not None:self.disarm_qdrant_startup(child)
+             proc = self.action("ready_no_collection", self.plan["estimates"]["startup"], lambda: start("qdrant-1"))
+             self.save(self.out / "telemetry.json", self.request("GET", "/telemetry?details_level=3"))
+             route = "/collections/" + self.collection
+--- D22/test_storage_diagnostic.py
++++ current/test_storage_diagnostic.py
+@@ -16,6 +16,100 @@
+
+
+ class StorageDiagnostic(unittest.TestCase):
++    def startup_fixture(self,root):
++        d,storage=self.wal_fixture(root);d.save(d.out/"runtime"/D.MARKER,d.owner)
++        target=d.out/"runtime/qdrant-storage/collections/unit/0/temp_segments";target.mkdir()
++        state={"exit":None};proc=SimpleNamespace(pid=os.getpid(),poll=lambda:state["exit"])
++        with d.lock,patch.object(D,"popen_creation_time",return_value=(111,None)):
++            prepared=d.prepare_qdrant_startup();d.register_process("qdrant-unit",proc);d.arm_qdrant_startup("qdrant-unit",proc,prepared)
++        return d,target,proc,state
++
++    def test_real_startup_parent_rmdir_persists_null_then_complete_only_inside_bound_window(self):
++        with tempfile.TemporaryDirectory()as tmp:
++            root=Path(tmp);d,target,proc,state=self.startup_fixture(root)
++            trigger=target.parent/"!.trigger";trigger.write_bytes(b"trigger")
++            original=P.allocated_file_bytes
++            def allocation(path):
++                if path==trigger and target.exists():target.rmdir()
++                return original(path)
++            with patch.object(P,"allocated_file_bytes",side_effect=allocation):self.assertIsNotNone(d.sample("monitor")["logical_bytes"])
++            first=json.loads((d.out/"samples.jsonl").read_text(encoding="utf-8").splitlines()[0])
++            self.assertIsNone(first["logical_bytes"]);self.assertIsNone(first["allocated_bytes"])
++            detail=first["scan_error_details"][0];self.assertEqual(detail["operation"],"directory_walk");self.assertIsNone(detail["observed_type"])
++            self.assertEqual(first["qdrant_startup_observation"]["creation_filetime"],111)
++            event=next(json.loads(line)for line in(d.out/"events.jsonl").read_text(encoding="utf-8").splitlines()if json.loads(line)["event"]=="NONATOMIC_SCAN_RETRY")
++            self.assertEqual(event["retry_kind"],"owned_qdrant_startup_temp_cleanup")
++            self.assertTrue(d.owned_qdrant_startup_disappearance(detail));d.disarm_qdrant_startup(proc)
++            self.assertFalse(d.owned_qdrant_startup_disappearance(detail))
++
++    def test_startup_parent_matcher_rejects_other_paths_operations_identity_and_owner(self):
++        with tempfile.TemporaryDirectory()as tmp:
++            root=Path(tmp);d,target,proc,state=self.startup_fixture(root)
++            valid=dict(path=str(target),operation="directory_walk",kind="disappeared",errno=2,winerror=3,observed_type=None)
++            self.assertTrue(d.owned_qdrant_startup_disappearance(valid))
++            for change in(dict(path=str(target/"child")),dict(path=str(target.parent.parent/"1/temp_segments")),dict(path=str(root/"temp_segments")),
++                          dict(path=str(target.parents[2]/"other/0/temp_segments")),dict(path=str(target/"../temp_segments")),
++                          dict(operation="directory_lstat"),dict(operation="file_lstat"),dict(operation="file_allocation"),dict(errno=13),dict(winerror=2),dict(winerror=5),
++                          dict(kind="other"),dict(observed_type="regular_file"),dict(lstat_observed_type="symlink")):
++                with self.subTest(change=change):self.assertFalse(d.owned_qdrant_startup_disappearance({**valid,**change}))
++            state["exit"]=0;self.assertFalse(d.owned_qdrant_startup_disappearance(valid));state["exit"]=None
++            d.process_instances[id(proc)]["creation_filetime"]=222;self.assertFalse(d.owned_qdrant_startup_disappearance(valid))
++            d.process_instances[id(proc)]["creation_filetime"]=111;d.save(d.out/"runtime"/D.MARKER,{"unknown":"owner"})
++            self.assertFalse(d.owned_qdrant_startup_disappearance(valid));d.disarm_qdrant_startup(proc)
++
++    def test_startup_persistent_missing_and_mixed_unknown_remain_bounded_failures(self):
++        for mixed in(False,True):
++            with self.subTest(mixed=mixed),tempfile.TemporaryDirectory()as tmp:
++                root=Path(tmp);d,target,proc,state=self.startup_fixture(root)
++                details=[dict(path=str(target),operation="directory_walk",kind="disappeared",errno=2,winerror=3)]
++                if mixed:details.append({**details[0],"path":str(target/"unknown-child")})
++                data=dict(files=[],logical_bytes=None,allocated_bytes=None,partial_logical_bytes=12,scan_start_unix_ns=1,scan_end_unix_ns=2,scan_errors=["missing startup root"],scan_error_details=details)
++                with patch.object(P,"storage_inventory",side_effect=lambda *args:copy.deepcopy(data))as scans,patch.object(d.finished,"wait"),patch.object(D.time,"monotonic",return_value=100):
++                    with self.assertRaisesRegex(RuntimeError,"incomplete whole-root"):d.sample("monitor")
++                self.assertEqual(scans.call_count,1 if mixed else 8);self.assertIsNone(d.maximum)
++                d.fail("monitor_exception");first=copy.deepcopy(d.first_failure);d.fail("later");self.assertEqual(d.first_failure,first)
++                d.disarm_qdrant_startup(proc)
++
++    def test_startup_scope_clear_waits_for_inflight_scan_and_retry(self):
++        with tempfile.TemporaryDirectory()as tmp:
++            root=Path(tmp);d,target,proc,state=self.startup_fixture(root);entered=threading.Event();release=threading.Event();closed=threading.Event();errors=[];calls=[];original=P.storage_inventory
++            missing=dict(files=[],logical_bytes=None,allocated_bytes=None,partial_logical_bytes=0,scan_start_unix_ns=1,scan_end_unix_ns=2,scan_errors=["missing"],
++                         scan_error_details=[dict(path=str(target),operation="directory_walk",kind="disappeared",errno=2,winerror=3)])
++            def inventory(*args):
++                calls.append(1)
++                if len(calls)==1:entered.set();release.wait(2);return copy.deepcopy(missing)
++                return original(*args)
++            def scan():
++                try:d.sample("monitor")
++                except Exception as exc:errors.append(exc)
++            def clear():d.disarm_qdrant_startup(proc);closed.set()
++            with patch.object(P,"storage_inventory",side_effect=inventory),patch.object(d.finished,"wait"):
++                worker=threading.Thread(target=scan);worker.start();self.assertTrue(entered.wait(2));closer=threading.Thread(target=clear);closer.start()
++                self.assertFalse(closed.wait(.05));self.assertIsNotNone(d.qdrant_startup_actor);release.set();worker.join(2);closer.join(2)
++            self.assertFalse(worker.is_alive());self.assertFalse(closer.is_alive());self.assertEqual(errors,[]);self.assertEqual(len(calls),2);self.assertIsNone(d.qdrant_startup_actor)
++
++    def test_startup_registration_and_linked_temp_root_are_refused(self):
++        with tempfile.TemporaryDirectory()as tmp:
++            root=Path(tmp);d,target,proc,state=self.startup_fixture(root);d.disarm_qdrant_startup(proc)
++            with patch.object(D,"popen_creation_time",return_value=(222,None)),self.assertRaisesRegex(RuntimeError,"original process"):
++                d.arm_qdrant_startup("qdrant-unit",proc,target)
++            self.assertIsNone(d.qdrant_startup_actor);self.assertEqual(d.first_failure["reason"],"startup_process_identity_unconfirmed")
++        for link in("junction","hardlink"):
++            with self.subTest(link=link),tempfile.TemporaryDirectory()as tmp:
++                root=Path(tmp);d,storage=self.wal_fixture(root);d.save(d.out/"runtime"/D.MARKER,d.owner)
++                target=d.out/"runtime/qdrant-storage/collections/unit/0/temp_segments";shared=root/"shared";junction=False
++                if link=="hardlink":shared.write_bytes(b"shared");os.link(shared,target)
++                else:
++                    shared.mkdir()
++                    try:os.symlink(shared,target,target_is_directory=True)
++                    except OSError:
++                        if os.name!="nt":raise
++                        subprocess.run(["cmd","/c","mklink","/J",str(target),str(shared)],check=True,capture_output=True);junction=True
++                try:
++                    with self.assertRaisesRegex(RuntimeError,"reparse|symlink|hardlink"):d.prepare_qdrant_startup()
++                finally:
++                    if junction:os.rmdir(target)
++
+     def test_incomplete_partial_limit_observation_keeps_null_and_cannot_be_washed_by_retry(self):
+         for partial in(D.EARLY_STOP,D.HARD_LIMIT):
+             with self.subTest(partial=partial),tempfile.TemporaryDirectory()as tmp:
+@@ -651,6 +745,7 @@
+                 return original(name,**fields)
+             with patch.object(P.H,"qdrant_binary",return_value=root/"binary"),patch.object(P.H,"ProcessGroup",return_value=group),\
+                     patch.object(P.H.PortMap,"check_free"),patch.object(P.H,"wait_http"),patch.object(d,"start_monitor"),\
++                    patch.object(D,"popen_creation_time",return_value=(111,None)),\
+                     patch.object(d,"request",return_value={}),patch.object(d,"get_info"),patch.object(d,"settle"),patch.object(d,"recover"),patch.object(d,"event",side_effect=event):
+                 with self.assertRaisesRegex(RuntimeError,"event_write_failed"):d.run()
+             summary=json.loads((out/"summary.json").read_text())
+@@ -671,6 +766,7 @@
+                 return {}
+             with patch.object(P.H,"qdrant_binary",return_value=root/"binary"),patch.object(P.H,"ProcessGroup",return_value=group),\
+                     patch.object(P.H.PortMap,"check_free"),patch.object(P.H,"wait_http"),patch.object(d,"start_monitor"),\
++                    patch.object(D,"popen_creation_time",return_value=(111,None)),\
+                     patch.object(d,"request",side_effect=request),patch.object(d,"get_info"),patch.object(d,"settle"),patch.object(d,"recover"):
+                 result=d.run()
+             self.assertTrue(result["admitted"]);self.assertEqual([batch[0]["id"]for batch in written],list(range(1,17)))

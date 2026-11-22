@@ -1,0 +1,11 @@
+--- perf_day_native.py
++++ perf_day_native.py
+@@ -177,8 +177,4 @@
+     if any(type(plan.get(key)) is not type(value) or plan[key] != value for key, value in frozen.items()):
+         raise ValueError("native correctness/resource bounds differ")
+-    if type(plan.get("qdrant_wal_open_tmp_rescan", False)) is not bool:
+-        raise ValueError("WAL observation policy must be an explicit bool")
+-    if plan.get("qdrant_wal_open_tmp_rescan") and not plan.get("resource_supplement"):
+-        raise ValueError("WAL observation requires its separately frozen resource supplement")
+     if (not .25 <= plan.get("sample_interval_seconds", .25) <= 1
+             or plan.get("cleanup_reserve_seconds", 0) < 180

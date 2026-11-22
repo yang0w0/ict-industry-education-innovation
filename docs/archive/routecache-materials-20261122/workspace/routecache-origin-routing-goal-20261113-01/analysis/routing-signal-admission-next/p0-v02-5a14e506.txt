@@ -1,0 +1,44 @@
+P0 离线合并结论：保留 R0；本轮没有可宣称通过的新增性能候选
+
+范围是最终888源码 cee94168…、网关 d05564b1…、Mock 28ea7e89…、native06已完成的6臂9949请求。沿用既有实际原生结果，不新运行Go/服务/负载，不改已发布源、配置、runner、原始数据、归还或旧派生版本。
+
+一、生效规则和信号范围
+
+9949条请求的raw payload均max_tokens=128，没有max_completion_tokens；实际request和39633条合格candidate score均为medium。源码Classify使用严格小于：128不属于short，实际阈值short<128、medium<256。cmd/gateway/main.go从DefaultOutputPoolConfig起步，再用配置覆盖medium。因此原R0和C500生效的medium权重为GPU .22、并发 .22、TTFT .20、queue .13、context .13、TPOT .05、decode_queue .05。C16仅将该档TTFT提高至.80，其余不变。
+
+Sum()始终排除prefix奖励，并非“配置禁用了prefix才排除”；本批39633条实际affinity贡献恰为0。R0/C500归一分母1.0，C16分母1.6；.80/1.6=.50是TTFT归一项的有效系数，不是80%的最终成本。分数先按Sum归一，再乘错误惩罚；贡献表的error_penalty已经是惩罚增量，复算时只加一次。实际hysteresis=0。默认探索奖励.02在LastSampleAt年龄超过5秒后按(age-5s)/15s线性增加，上限.02；这个年龄是共享更新年龄，不能冒充独立首正文观察年龄。规则源码、行号、SHA及六个实际config指针见SOURCE-RULES.json。
+
+按已记录贡献重构成本，前五臂最大误差约1.1e-16，C16最大1.34e-6（独立计时的探索项），P99误差约1.1e-16；新鲜TTFT贡献反推出的权重分别为.20/.80。因此“medium覆盖没有生效”被排除。此复算只检查已记录分数，不重放改变路由后的排队或P99。
+
+冷段改以每臂全部profiled决策的最小时间戳为锚。原先按完成顺序首遇的锚偏移2.01–25.33ms；旧版保留，v02解析失败、v03准备缩进错误均留档，v04实际退出0。0–2秒有效TTFT数分别48/224、38/220、37/244、47/224、42/260、48/224；5秒后合格candidate的TTFT均有效。它们仍是完成后提交、可能含lookup交付等待的共享EWMA。39633条effective_tpot均无有效源，服务曲线预测均不参与；零值是未填充/回退，绝不能解释成真实0ms。6528条回源训练排除原因为backend_timing_unavailable，3421条为cache_replay。不能用提高TPOT权重来补一个没有合格数据的信号。
+
+六臂决策时queue均记录0，采样年龄最大约3秒，与冻结metrics=3秒周期相容；不证明物理队列实时为0，也不证明health屏障导致陈旧。collector按kind串行等各自Wait，单个快节点可先发布；没有历史round边界，不能从2415ms年龄推断慢节点阻塞全部发布。C16全臂有48条后来实际可见排队，但不属于本轮101条P99尾集合；它们和快节点TPOT恶化一起解释吞吐代价，不应被塞进尾部61条MISS的队列归因。
+
+二、101条臂内P99尾：33超时 + 68其他
+
+直接复用总协调的33-ID复核，SHA3dac77811a408756f9b33850e459accf3d437aa3a69052cd20025f6b08cf2988；不把timeout和failure同批事件重复相加。33/9949=0.33169%，33/101=32.6733%；各臂8/8/1/8/0/8，均REPEAT/MISS/HTTP200、成功回源，native TTFT1002.26–1032.09ms。按修正锚，其决策都发生于最早决策后0.513–52.951ms。Do返回先于lookup结束，只证明上游响应头到达；未知真实正文读就绪时刻，不能把689–875ms头到lookup间隔当可节省TTFT。首个“可见正文”时间在仲裁之后，不能充当仲裁前O。
+
+另68条全部保留同ID的预派发字段和事后阶段，二者分区：
+1) 60条慢节点MISS：mock-3 29、mock-4 31；同请求Mock queue均0，prefill260.04–262.15ms，Mock首正文相对其自身请求392.52–428.94ms。快节点在60次决策都合格，但这不证明有远端物理余量。45次TTFT先验未知，且这45次都在最早决策后45.562ms内；13次已有先验确认慢节点更慢，另2次先验未将其排为更慢。所有60次选中节点的记录总成本均不高于最优快节点；44次走weighted tie分支。13次已知更慢中12次并发成本偏向慢节点：实例req_1794573068293_275_29cdcf32里，并发贡献减少.0275，抵消TTFT贡献增加.01355279，最终成本低.01394721。是综合成本和冷启动回退的真实选择，不能归为“快节点资格被拒”或隐藏亲和性。13条逐项差见KNOWN-SLOWER-13-CONTRIBUTIONS.json。
+2) 7条正确L3 HIT：均accepted，其中5条>900ms，另2条约429ms；没有可见origin，不能填origin首正文0。
+3) 1条快节点MISS：mock-2、reuse_unproved，native1019.75ms；Mock queue0、prefill120.542ms、首正文相对Mock198.6ms。lookup等待与本地交付参与结果，不能称为快节点预填充1秒。
+
+“7条>900ms非超时”只是68中的一个子集，实际为5 HIT+2 reuse_unproved MISS，并非7条全是HIT。68的reason合计accepted7/slot_conflict35/stage2_admission_rejected10/reuse_unproved16。完整101ID、68分组、60慢节点决策、冷段和缺失字段均已保存。
+
+全批另有24条最终正确HIT在lookup完成前已收到上游响应头。它们是“headers先到即取消lookup”的直接反例；不声称24条都能在真实首正文竞争中赢，因为O仍缺失。保留正确HIT对照是后续仲裁设计的必要验证。
+
+三、最小结论及可证伪范围
+
+排除本阶段直接启用以下动作：仅按headers或事后Mock timings让回源胜出、压低全局语义超时、将无效TPOT当0训练、继续同参数C500/C16复测。它们分别缺首正文资格或已被实测成本门否决。本批C500两对P99改善+0.3771%/-2.8355%，方向翻转；C16单对P99恶化3.6936%、RPS下降6.7793%、全流量TPOT恶化9.7348%，未做反序不等于反序通过。合并样本不能掩盖方向翻转。继续保留R0。
+
+独立O观测现在是测量/接口需求，不是性能候选PASS。最窄后续问题为：在任何仲裁变化之前，能否从唯一reader得到同attempt、同单调时钟、完整首正文事件的O，并记录observedAt、published/committedAt、首次前背压与marker完整性，而不提前释放work/lease、不重复Do、不改变取消和缓存正确性。当前M11有界reader协议尚待实现与live接口验收，本侧不实施第二份reader，也不拿headers替代。
+
+若将来条件满足，才可单独提出新路由假设：R0继续旧完成式EWMA，R1只替换为有独立来源/年龄的origin首正文信号；权重、归一化、容量仍R0，双方承担完全相同observer开销，取消/失败样本资格需先固定，不以事后HIT或GT筛选线上输入。可证伪标准必须是独立反序原生P99收益复现且RPS、回源TPOT、真实排队、正确复用与排空不退化；仅预测误差下降不够。当前45条冷启动慢尾派发时没有可用观测，不能用以后出现的O追认它们本可被该信号修复。此假设尚未实现、未获得窗口、没有性能结论。
+
+最窄后续请求：先由组长协调M11/计量合同的离线接口评审，明确O资格、取消后的physical provisional与final-success口径、身份generation、单位和unknown回退。接口固定后再提只含定向正确性/取消Close+join与背压观测的独立新副本/新票，不请求C32或基线窗口；这些门通过、候选真正冻结后另行提交成对性能请求。N3输入/输出ctx准入问题低优先级，不能混入当前候选。
+
+四、边界与复算
+
+fit_sixarm_v04.py：六臂全量候选、min decision锚、有效权重/贡献与信号年龄；tail_phase_review.py：复用33ID并覆盖完整101/68、24正确HIT反例；tail_routing_cost.py：仅60慢尾的派发前资格/成本。以上都只读取既有日志。输出在phase02-sixarm-v04和tail-phase-01；旧版和失败版本不覆盖。
+
+当前无Go/native窗口，本侧RELEASED。归还analysis/window-return-routing-cap16-06.json SHA882bda3bcffa276845500b56309d00d354652ec1cef3e6dd3eb80545128c9e99不变。当前888没有同期缓存关闭RR基线，40%结论UNKNOWN；约258ms只可历史诊断。旧同构建B比较未达40%的结论不能迁移成888新构建实测。所有Mock结论仅本地工程范围。

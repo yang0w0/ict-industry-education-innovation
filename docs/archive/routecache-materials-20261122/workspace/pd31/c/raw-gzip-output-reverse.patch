@@ -1,0 +1,15 @@
+--- audit_formal_raw.py.gzip-output
++++ audit_formal_raw.py.67c70-original
+@@ -173,12 +173,7 @@
+     p.add_argument("--out", type=Path, required=True)
+     args = p.parse_args()
+     result = audit(args.batch)
+-    encoded = canon(result) + b"\n"
+-    if args.out.suffix == ".gz":
+-        with args.out.open("xb") as rawout, gzip.GzipFile(filename="", fileobj=rawout, mode="wb", mtime=0) as output:
+-            output.write(encoded)
+-    else:
+-        args.out.open("xb").write(encoded)
++    args.out.open("xb").write(canon(result) + b"\n")
+     print(json.dumps({key: result[key] for key in ("run_id", "arm", "planned", "actual_raw", "raw_evidence_valid", "formal_performance_admission")}))
+     return 0 if result["raw_evidence_valid"] else 1

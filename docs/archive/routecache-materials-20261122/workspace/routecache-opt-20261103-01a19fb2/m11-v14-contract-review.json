@@ -1,0 +1,93 @@
+{
+  "schema": "routecache_m11_candidate14_contract_review_v1",
+  "at_utc": "2026-11-03T10:37:21.1810615Z",
+  "owner": "m11_accept",
+  "changed_source": [
+    "docs/interfaces/api.md"
+  ],
+  "before_copy": "workspace/routecache-opt-20261103-01a19fb2\\round004\\m11-v14-contract-before.md",
+  "before_sha256": "e40f236d23b25b487b72418f0ffebe4fb18468272be51198356d2558f1336a5e",
+  "after_sha256": "83ba1b74fb0e718f1f8651981306efe255ca209917211146704262b52da36a7b",
+  "frozen_runtime_and_tests": [
+    {
+      "path": "internal/api/cache_handler.go",
+      "sha256": "c651765f7180e06f7a98be977f1cdb1fe4a723af3002a02d59e7a48e4f4fd69a",
+      "matches_candidate13": true
+    },
+    {
+      "path": "internal/api/scalar_observation_integration_test.go",
+      "sha256": "849c9da08467c7161a0fc31b3c2d3466cdc087874e044fae938aba872dab45ed",
+      "matches_candidate13": true
+    },
+    {
+      "path": "internal/api/scalar_observation_test.go",
+      "sha256": "212ffa0412b0e1b7586e3615de2c3989a709acdfc3bbba8615e4d011e3e8845f",
+      "matches_candidate13": true
+    },
+    {
+      "path": "internal/api/scalar_observation.go",
+      "sha256": "44fa669b516648d79878c5fa9ae7b2005287d2b4210a3306dcd0c8731111c8a8",
+      "matches_candidate13": true
+    },
+    {
+      "path": "internal/api/server.go",
+      "sha256": "07f502a63bb8f58bf36e7cb5dd6255461156445f1da0147c1cc419e47fa19358",
+      "matches_candidate13": true
+    }
+  ],
+  "lookup_to_store_proof": {
+    "lookup_and_complete_value_copy": "server.go:761-762",
+    "immutable_pointer_to_access": "server.go:763-764",
+    "request_observer_gate": "server.go:758-759",
+    "stream_value_transport": "server.go:1437-1438; streamCacheCtx:1999-2007",
+    "nonstream_store": "server.go:1495",
+    "stream_store": "server.go:2394",
+    "full_result_not_reconstructed": true,
+    "input_observer_preserved": true,
+    "writeback_requires_original_success_miss_nonbypass_conditions": true
+  },
+  "public_visibility": {
+    "request": "Existing semantic_observation immutable pointer auto-marshals new M8 workflow/workflow_pool/rerank_pool public JSON; nil field omitted",
+    "stats": "server.go:387-431 existing authenticated /debug/cache directly serializes cache.Stats(); M8 semantic_l3.slot_observation coverage observer_workers_only, fixed 5 classes",
+    "http_payload_or_headers_changed": false,
+    "additional_m11_switch": false,
+    "full_trace_scope_changed": false,
+    "instance_sticky_observer": false,
+    "request_snapshot_late_writes_allowed": false
+  },
+  "size_status": {
+    "snapshot_struct_bytes": 504,
+    "snapshot_struct_provenance": "M8 owner reported measurement, not independently measured by M11",
+    "semantic_json_design_limit_bytes": 1536,
+    "design_limit_approved_by_root": true,
+    "json_maximum_validated_by_m11": false,
+    "final_size_acceptance_requires_m8_freeze": true,
+    "prior_limit_bytes": 1024,
+    "prior_limit_failure": "M8 reported 3 null additions alone produce 1066 bytes; old bound not passed",
+    "global_window_storage_admission_limits_increased": false
+  },
+  "validation": [
+    {
+      "command": "go test ./internal/api -run '^TestScalarSemanticSnapshotOrdinaryScopeAndDefaultOff$' -count=1",
+      "exit_code": 0,
+      "evidence": "m11-v14-contract-scalar.log"
+    },
+    {
+      "command": "go run ./tools/structurecheck -root <checkout>",
+      "exit_code": 0,
+      "evidence": "m11-v14-contract-structure.log"
+    },
+    {
+      "command": "git diff --check -- docs/interfaces/api.md",
+      "exit_code": 0
+    },
+    {
+      "command": "SHA256 candidate13 frozen M11 runtime/test files",
+      "status": "all five unchanged"
+    }
+  ],
+  "m11_failures_this_review": [],
+  "m8_failures_retained_by_owner": true,
+  "gateway_build": false,
+  "pressure_started": false
+}

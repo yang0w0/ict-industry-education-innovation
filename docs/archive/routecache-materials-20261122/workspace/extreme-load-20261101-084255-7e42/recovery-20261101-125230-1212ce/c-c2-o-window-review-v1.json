@@ -1,0 +1,65 @@
+{
+  "schema": "c_c2_o_window_review_v1",
+  "created_unix_ns": 1793539672750338100,
+  "created_utc": "2026-11-01T13:27:52.750338+00:00",
+  "created_local_asia_shanghai": "2026-11-01T21:27:52.750338+08:00",
+  "reviewer": "C independent review role",
+  "candidate": "candidate-2-pagination-scroll-v1",
+  "package_sha256": "016dafd327c7b81eca3ac15ffe71d48eb7387e0d9a2943cf3e14013d2010ad69",
+  "binary_sha256": "816dce665843ff093fa2420c58bb00ce6c5c42d6392ded84c5686eb3fbce3ebb",
+  "audit_module_sha256": "c4277d7b3ef7927aefe8102eff44def7040bae7f609aa15df58bc06ab7fa2a26",
+  "D_valid": true,
+  "D_capacity": true,
+  "O_experiment_valid": false,
+  "O_capacity_pass": false,
+  "O_errors": [
+    {
+      "gate": "source",
+      "reason": "closed log representation not complete"
+    },
+    {
+      "gate": "runtime",
+      "reason": "runtime gates not proven: ['resources_valid']"
+    }
+  ],
+  "O_failures": 285,
+  "O_ttft_p99_success_ms": 2238.3008,
+  "O_new_p99_success_ms_per_workunit": 13.504883116883118,
+  "pagination_factor": {
+    "scroll_responses": 222,
+    "vector_pages": 111,
+    "metadata_pages": 111,
+    "max_decoded_scroll_bytes": 3581467,
+    "oversized_count": 0,
+    "all_pages_below_gate": true,
+    "native_capture_first_failure": null,
+    "verdict": "pagination factor worked natively; no decoded entity exceeded 8 MiB"
+  },
+  "window_failure": {
+    "first_failure": {
+      "detail": "RuntimeError('incomplete whole-root logical scan: [\"[WinError 2] 系统找不到指定的文件。: \\'workspace/extreme-load-20261101-084255-7e42\\\\\\\\\\\\\\\\candidate2-pagination-v1\\\\\\\\\\\\\\\\batches\\\\\\\\\\\\\\\\c2-l1-cov-05-r1-o\\\\\\\\\\\\\\\\run\\\\\\\\\\\\\\\\runtime\\\\\\\\\\\\\\\\qdrant-storage\\\\\\\\\\\\\\\\collections\\\\\\\\\\\\\\\\extreme_c2_l1_cov_05_r1_o\\\\\\\\\\\\\\\\0\\\\\\\\\\\\\\\\segments\\\\\\\\\\\\\\\\1c12c6a0-cf37-4a5f-942d-f3b71cdaaec9\\\\\\\\\\\\\\\\payload_index\\\\\\\\\\\\\\\\000199.log\\'\", \"[WinError 2] 系统找不到指定的文件。: \\'workspace/extreme-load-20261101-084255-7e42\\\\\\\\\\\\\\\\candidate2-pagination-v1\\\\\\\\\\\\\\\\batches\\\\\\\\\\\\\\\\c2-l1-cov-05-r1-o\\\\\\\\\\\\\\\\run\\\\\\\\\\\\\\\\runtime\\\\\\\\\\\\\\\\qdrant-storage\\\\\\\\\\\\\\\\collections\\\\\\\\\\\\\\\\extreme_c2_l1_cov_05_r1_o\\\\\\\\\\\\\\\\0\\\\\\\\\\\\\\\\segments\\\\\\\\\\\\\\\\1c12c6a0-cf37-4a5f-942d-f3b71cdaaec9\\\\\\\\\\\\\\\\payload_index\\\\\\\\\\\\\\\\000200.sst\\'\", \"[WinError 2] 系统找不到指定的文件。: \\'workspace/extreme-load-20261101-084255-7e42\\\\\\\\\\\\\\\\candidate2-pagination-v1\\\\\\\\\\\\\\\\batches\\\\\\\\\\\\\\\\c2-l1-cov-05-r1-o\\\\\\\\\\\\\\\\run\\\\\\\\\\\\\\\\runtime\\\\\\\\\\\\\\\\qdrant-storage\\\\\\\\\\\\\\\\collections\\\\\\\\\\\\\\\\extreme_c2_l1_cov_05_r1_o\\\\\\\\\\\\\\\\0\\\\\\\\\\\\\\\\segments\\\\\\\\\\\\\\\\1c12c6a0-cf37-4a5f-942d-f3b71cdaaec9\\\\\\\\\\\\\\\\payload_index\\\\\\\\\\\\\\\\000201.sst\\'\", \"[WinError 2] 系统找不到指定的文件。: \\'workspace/extreme-load-20261101-084255-7e42\\\\\\\\\\\\\\\\candidate2-pagination-v1\\\\\\\\\\\\\\\\batches\\\\\\\\\\\\\\\\c2-l1-cov-05-r1-o\\\\\\\\\\\\\\\\run\\\\\\\\\\\\\\\\runtime\\\\\\\\\\\\\\\\qdrant-storage\\\\\\\\\\\\\\\\collections\\\\\\\\\\\\\\\\extreme_c2_l1_cov_05_r1_o\\\\\\\\\\\\\\\\0\\\\\\\\\\\\\\\\segments\\\\\\\\\\\\\\\\1c12c6a0-cf37-4a5f-942d-f3b71cdaaec9\\\\\\\\\\\\\\\\payload_index\\\\\\\\\\\\\\\\000202.log\\'\", \"[Errno 2] Win32 allocation open reported a missing path: open_failed_2: \\'workspace/extreme-load-20261101-084255-7e42\\\\\\\\\\\\\\\\candidate2-pagination-v1\\\\\\\\\\\\\\\\batches\\\\\\\\\\\\\\\\c2-l1-cov-05-r1-o\\\\\\\\\\\\\\\\run\\\\\\\\\\\\\\\\runtime\\\\\\\\\\\\\\\\qdrant-storage\\\\\\\\\\\\\\\\collections\\\\\\\\\\\\\\\\extreme_c2_l1_cov_05_r1_o\\\\\\\\\\\\\\\\0\\\\\\\\\\\\\\\\segments\\\\\\\\\\\\\\\\1c12c6a0-cf37-4a5f-942d-f3b71cdaaec9\\\\\\\\\\\\\\\\payload_index\\\\\\\\\\\\\\\\000203.sst\\'\"]')",
+      "reason": "monitor_exception",
+      "unix_ns": 1793539429935651100
+    },
+    "gateway_log_gzip_state": "failed",
+    "source_ledger_exists": true,
+    "source_audit_exists": true,
+    "runtime_resources_valid": false,
+    "cause": "storage monitor whole-root logical scan raced transient Qdrant payload files; gateway log gzip and runtime receipt closed incomplete"
+  },
+  "verdicts": {
+    "window_executed": true,
+    "evidence_valid": false,
+    "capacity_pass": false,
+    "performance_pass": false,
+    "overall_goal_pass": false,
+    "pagination_factor_native_pass": true,
+    "candidate2_closed_as_accepted": false
+  },
+  "next": "do not retry this consumed window; fix the monitor scan race as a new tool version and create a new exact window/approval before any further candidate-2 validation. Queue optimization is not started because the evidence window is invalid.",
+  "non_claims": [
+    "does not accept the invalid O window",
+    "does not promote success-subset metrics",
+    "does not authorize a retry"
+  ]
+}

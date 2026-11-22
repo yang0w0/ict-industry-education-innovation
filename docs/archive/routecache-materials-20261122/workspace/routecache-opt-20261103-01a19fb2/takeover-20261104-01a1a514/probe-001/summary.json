@@ -1,0 +1,153 @@
+{
+  "schema": "standalone_v18_closed_probe_summary_v1",
+  "at_utc": "2026-11-04T06:50:20.447977+00:00",
+  "classification": "progress: actual native60 coverage falsification; mechanism stopped",
+  "scope": "C64 single Gateway arm, same frozen v16 input rules/topology; not a D/O pair",
+  "candidate": "../candidate-v18.json",
+  "capture_integrity_passed": true,
+  "native_counters": {
+    "issued": 1940,
+    "completed_including_errors": 1940,
+    "cancelled": 0,
+    "errors": 0,
+    "issued_snapshot_completed": 1876,
+    "issued_snapshot_in_flight": 64,
+    "elapsed_seconds_including_drain": 61.63,
+    "duration_seconds": 60.0,
+    "request_safety_cap": 6000,
+    "source_scope": "Registered native issued credits, before router.send_credit; completed includes noncancel errors. Not independent HTTPstart witness."
+  },
+  "cohorts": {
+    "REPEAT": 970,
+    "NEW": 970
+  },
+  "paths": {
+    "L3_HIT": 415,
+    "MISS": 1525
+  },
+  "semantic_reasons": {
+    "accepted": 415,
+    "stage2_admission_rejected": 18,
+    "missing_slot": 1138,
+    "slot_conflict": 147,
+    "target_mismatch": 48,
+    "low_margin": 167,
+    "low_score": 7
+  },
+  "repeat_real_L3_hit_rate": {
+    "hits": 415,
+    "denominator": 970,
+    "percent": 42.78350515463917
+  },
+  "mechanism_coverage": {
+    "veto_mode_counts": {
+      "mixed_veto": 0,
+      "shortlist_veto": 0
+    },
+    "foreground_veto_count": 0,
+    "selected_scalar_requests": 1940,
+    "coverage_established": false,
+    "causal_latency_benefit_established": false,
+    "background_RPC_started_or_completed": null,
+    "speculative_worker_internal_duration_ns": null,
+    "interpretation": "Foreground local refusal before waiting for rerank; an optional speculative worker/RPC may already have started. Mode is not evidence of zero backend work or immediate slot release.",
+    "speculation_before_after": {
+      "before": {
+        "stage_counters": {
+          "speculation_started": 0,
+          "speculation_reused": 0,
+          "speculation_discarded": 0
+        },
+        "observer_owned_slots": [
+          {
+            "class": "speculation",
+            "pool": "model",
+            "acquire_calls": 0,
+            "hold_started": 0,
+            "hold_finished": 0,
+            "active": 0,
+            "hold_ns": 0,
+            "first_acquire_call_elapsed_ns": null,
+            "last_acquire_call_elapsed_ns": null
+          }
+        ]
+      },
+      "after": {
+        "stage_counters": {
+          "speculation_started": 599,
+          "speculation_reused": 599,
+          "speculation_discarded": 0
+        },
+        "observer_owned_slots": [
+          {
+            "class": "speculation",
+            "pool": "model",
+            "acquire_calls": 599,
+            "hold_started": 599,
+            "hold_finished": 599,
+            "active": 0,
+            "hold_ns": 15716813000,
+            "first_acquire_call_elapsed_ns": 24988144701,
+            "last_acquire_call_elapsed_ns": 84928575401
+          }
+        ]
+      }
+    },
+    "speculation_scope": "started/reused/discarded count branch lifecycle, not actual RPCs. Observer-owned slot lifetimes are a separate measurement; absent/internal worker detail remains unknown."
+  },
+  "decision": "STOP this early-rejection performance route: zero observed new mixed/shortlist vetoes",
+  "single_arm_metrics_not_a_reduction": {
+    "native_TTFT_P99_ms": 1223.890465,
+    "all_request_TPOT_arithmetic_mean_ms_per_Mock_unit": 21.181569882336248,
+    "native_throughput_requests_per_second": 31.478301400805993,
+    "observed_HTTP_peak": 64
+  },
+  "comparison_reduction": null,
+  "causal_benefit_proven": false,
+  "formal_pairs_added": 0,
+  "goal_complete": false,
+  "real_PPU_official600s_qualification": false,
+  "scalar_schema_extension": {
+    "allowed_rerank_only_modes": [
+      "mixed_veto",
+      "shortlist_veto"
+    ],
+    "source": "veto_scalar_gate.py runtime MODES; inherited static SCALAR_SCHEMA metadata remains historical",
+    "status_and_gate": "empty strings",
+    "all_duration_and_RPC_fields": "null",
+    "rerank_pool": "null",
+    "does_not_prove_zero_background_work": true
+  },
+  "resource": {
+    "final_window_with_dependencies_bytes": 101278392,
+    "aggregate_inventory_bytes": 25146051536,
+    "aggregate_early_bytes": 25769803776,
+    "unchanged_D_O_pair_forecast_bytes": 943718400,
+    "pair_forecast_shortage_bytes": 319966160,
+    "paired_load_admitted": false,
+    "source": "closed final-role-resource-check; later report bytes add occupancy"
+  },
+  "budget": {
+    "charged_seconds": 37762,
+    "total_seconds": 86400,
+    "formal_hold_seconds": 14640,
+    "arithmetic_unreserved_seconds": 33998,
+    "not_admission": true
+  },
+  "limitations": [
+    "No direct D in this probe; no historical control splicing or claimed improvement.",
+    "Read marker is post SSE-reader loop, not full HTTP resource release.",
+    "Started/reused/discarded are branch counters; worker RPC details remain unknown.",
+    "The tested mechanism has zero workload coverage; this does not prove every Gateway optimization impossible."
+  ],
+  "source_sha256": {
+    "checkpoint-c064-standalone-v18.json": "9591a4def7eb35530ee47b2bd041f83a7f23cd23131209912a4e588992e50767",
+    "controller-review-c064-standalone-v18.json": "f77619a5c40a86518414e06e8ef3d5bdbb8c692e5114b61e801f41080460a914",
+    "protocol-c064-standalone-v18.json": "20c3a48c7a32e9843a6ac3608c63528290da30013dac48f7f5d99f696d4f28b8",
+    "c064/nt/role-closed.json": "dc20000813e1e276f16fb756eaeb29f4b559f2ed795652c04986085abe24036a",
+    "batches/c064-gateway/matrix-integrity-verification.json": "293da7eb27d01cce29c98758804d4d4495a1d080397d51be7d5a8a981daa52b7",
+    "batches/c064-gateway/record-end-observation-verification.json": "f193ef3fb6309ade977d536d6745d690d0bd863ef106ffda48637b584c369d16",
+    "batches/c064-gateway/native-processor-ownership-verification.json": "83ce5711e1b2592f4353974384d6f69a65970c9b4eab31dbe657eceba382ef55",
+    "batches/c064-gateway/final-role-resource-check.json": "3b98000a12ab55d5fed805a2980e43f11ce982a2d7fa6e76b7eda95521b9e5ff"
+  }
+}

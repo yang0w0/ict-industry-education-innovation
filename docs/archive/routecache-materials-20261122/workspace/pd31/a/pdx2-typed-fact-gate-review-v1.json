@@ -1,0 +1,160 @@
+{
+  "schema": "pd31_A_pdx2_general_typed_fact_gate_review_v1",
+  "input": {
+    "path": "workspace/pd31/c/pdx2-failed-HIT-origin-diagnostic-v2.json",
+    "sha256": "f98986bffff4e14b11f6a0f63fab4aaa01243c50c94e73e079e3952226f7b3c0",
+    "read_scope": "Only the existing small diagnostic was read; no raw/native/ledger rescan, scripts, tests or source edits."
+  },
+  "observed_pair": {
+    "origin": {
+      "global_i": 216,
+      "frozen_intent_label_for_audit_only": "S4",
+      "prompt": "想请教一下，就这个配置问题，进程内的本地缓存最多能装下多少条记录？请提供解释。多谢解释。",
+      "requested_subject": "process-local cache",
+      "requested_property": "maximum stored-entry capacity"
+    },
+    "query": {
+      "global_i": 13183,
+      "frozen_intent_label_for_audit_only": "S2",
+      "prompt": "想请教一下，就配置本身而言，集合里保存的嵌入向量，每个是多少个坐标分量？请予以解释。感谢说明。",
+      "requested_subject": "each embedding vector stored in the collection",
+      "requested_property": "coordinate-component count/dimension per vector"
+    },
+    "query_slots": {
+      "negation": "false"
+    },
+    "both_candidate_profile_slots": {
+      "cache_layer": "l1",
+      "negation": "false"
+    },
+    "both_candidate_validation": "match",
+    "accepted": true,
+    "top1_semantic": 0.6771132,
+    "top1_rerank": 0.5510255199114484,
+    "top1_fused": 0.37310665306890456,
+    "score_threshold": 0.55,
+    "margin": 0.08108980211328637,
+    "margin_threshold": 0.05,
+    "target_mismatch": false,
+    "seven_actual_scopes_match": true,
+    "unexpired_at_snapshot": true,
+    "score_interpretation": "These are separately observed fields. Do not compare the fused0.3731 directly to the0.55 threshold or invent a score-definition change.",
+    "conclusion": "The layer-alias repair cannot resolve an embedding-dimension question that correctly has no cache-layer claim. The missing hard distinction is the requested subject and requested property."
+  },
+  "recommended_general_mechanism": {
+    "owner": "B_only_M8_writer_after_main_assignment",
+    "representation": "Normalize an explicitly requested fact into a subject plus property, with existing qualifiers such as cache layer retained. Equivalent words may share a type; unrelated properties must not share a generic how-many/count type.",
+    "examples_not_benchmark_identifiers": [
+      {
+        "subject": "embedding_vector",
+        "property": "dimension"
+      },
+      {
+        "subject": "cache",
+        "property": "entry_capacity"
+      },
+      {
+        "subject": "cache",
+        "property": "lifetime"
+      },
+      {
+        "subject": "reranker_call",
+        "property": "maximum_candidate_count"
+      }
+    ],
+    "relation_binding": "Bind the property to the noun being asked about. Each embedding vector having coordinate components asks for dimension; a container holding records asks for capacity. A vector collection holding how many vectors asks for collection capacity, not dimension merely because vector occurs in the sentence.",
+    "hard_compatibility": "Known requested-subject or requested-property disagreement must reject independently of model similarity, score, margin or memoized rerank results. An explicit query fact requires candidate evidence covering that fact; missing candidate evidence cannot be inferred from the query.",
+    "positive_normalization": "Map legitimate aliases such as embedding dimension, coordinate-component count and configured per-vector length to the same requested fact when the full phrase establishes that meaning. Preserve lifetime versus capacity even when both use 最多 or 保留.",
+    "unknown_and_multiple_facts": "Do not invent a type from generic configuration/polite wording. Preserve unknown/missing evidence. If a query explicitly requests multiple facts, do not silently retain only the fact that happens to match a candidate.",
+    "source_of_facts": "Use the actual original query and candidate question through the existing M8 typed-slot path. Do not derive a candidate fact from a random Mock answer, a label/intent ID, a UUID, the failing row number, or a source selected after the decision.",
+    "validation_path": "Reuse the current compatibility and final reuse validation paths; early candidate filtering alone must not allow cached/speculative rerank paths to bypass the hard check. Existing slot_conflict versus missing_slot reasons should retain their meanings.",
+    "no_case_patch": "Recognize the relation and property family; do not special-case these two full sentences or add an alias only for 坐标分量.",
+    "unchanged": [
+      "score0.55",
+      "margin0.05",
+      "original scores and soft weights",
+      "numeric/unit/negation semantics",
+      "seven fences",
+      "TTL",
+      "caller/refresh budgets",
+      "input and labels",
+      "Mock curve and20..80 workunits",
+      "successful and failed denominators"
+    ]
+  },
+  "precise_positive_slot_compatibility_pairs": [
+    {
+      "query": "想请教一下，就配置本身而言，集合里保存的嵌入向量，每个是多少个坐标分量？请予以解释。感谢说明。",
+      "candidate": "存放嵌入向量的集合，每条记录的向量长度配置成了多少？",
+      "expected": "embedding_vector.dimension compatible"
+    },
+    {
+      "query": "想请教一下，就这个配置问题，进程内的本地缓存最多能装下多少条记录？请提供解释。多谢解释。",
+      "candidate": "进程内那一级缓存最多允许保留多少个条目？",
+      "expected": "cache.entry_capacity plus l1 compatible"
+    },
+    {
+      "query": "每个嵌入向量包含多少个坐标分量？",
+      "candidate": "单条嵌入向量的维数是多少？",
+      "expected": "dimension synonym compatibility without benchmark labels"
+    },
+    {
+      "query": "第二层共享缓存默认多久过期？",
+      "candidate": "跨副本共享缓存的默认存活时长是多少？",
+      "expected": "cache.lifetime plus l2 compatible"
+    },
+    {
+      "query": "进程内缓存最多会保留多长时间？",
+      "candidate": "L1缓存条目的最长存活时间是多少？",
+      "expected": "lifetime, not entry_capacity merely because 最多 occurs"
+    },
+    {
+      "query": "每次重排最多送入多少篇候选文档？",
+      "candidate": "调用重排接口时，一次最多会带上多少条候选？",
+      "expected": "reranker_call.maximum_candidate_count compatible"
+    }
+  ],
+  "precise_negative_pairs": [
+    {
+      "query_ref": "observed_pair.query.prompt",
+      "candidate_ref": "observed_pair.origin.prompt",
+      "expected": "block both directions: embedding_vector.dimension versus cache.entry_capacity, even with actual favorable score/margin"
+    },
+    {
+      "query": "第二层共享缓存中的键值对默认多久过期？",
+      "candidate": "第二层共享缓存最多能保存多少条键值记录？",
+      "expected": "same subject/layer but lifetime versus entry_capacity conflict"
+    },
+    {
+      "query": "每条嵌入向量的维数是多少？",
+      "candidate": "向量集合最多能保存多少条向量记录？",
+      "expected": "dimension-per-item differs from container record capacity; vector keyword overlap must not hide the relation"
+    },
+    {
+      "query": "进程内缓存最多容纳多少条记录？",
+      "candidate": "向量存储集合最多容纳多少条记录？",
+      "expected": "similar capacity wording but different requested subjects"
+    },
+    {
+      "query": "每条嵌入向量有多少个坐标分量？",
+      "candidate": "每次重排最多接收多少条候选文档？",
+      "expected": "dimension differs from per-call candidate count despite both asking how many"
+    },
+    {
+      "query": "集合里的嵌入向量每条有多少维？",
+      "candidate": "该集合保存嵌入向量。",
+      "expected": "missing requested-property coverage, not a positive match based on subject alone"
+    },
+    {
+      "query": "嵌入向量的维数和进程内缓存的条目上限分别是多少？",
+      "candidate": "单条嵌入向量的维度配置是多少？",
+      "expected": "candidate covers only one explicitly requested fact; no silent dropping of cache capacity"
+    }
+  ],
+  "validation_limits": "Proposed pairs specify extraction/compatibility and forced-high-score rejection tests, not executed tests or promises of final HIT. Main must authorize serial validation and new source/performance groups. Hard-gate cost, hit-rate change and600s performance require measurement; no improvement is inferred here.",
+  "formal_evidence_policy": "pdx2 remains failed. The old v5 round1 remains historical valid candidate evidence. Any new code identity requires a fresh complete three-round series; old and new rounds cannot be combined.",
+  "formal_targets_unchanged": {
+    "TTFT_P99_reduction": 0.5,
+    "preregistered_NEW_generation_window_P99_reduction": 0.3
+  }
+}

@@ -1,0 +1,13 @@
+--- sealed/internal/cache/semantic_entry_projection_test.go
++++ readonly-gofmt/internal/cache/semantic_entry_projection_test.go
+@@ -64,7 +64,9 @@
+ 		{"evidence", func(e *semanticEntry) { e.Evidence = "额外约束：只能按另一规则处理。" }},
+ 		{"session", func(e *semanticEntry) { e.Session = "prior-history" }},
+ 		{"guardedInteger", func(e *semanticEntry) { e.guardedIntegerProof = true }},
+-		{"storedSlots", func(e *semanticEntry) { e.Slots = map[string]string{string(slotTaskRelation): "borrowed", string(slotFact): "?"} }},
++		{"storedSlots", func(e *semanticEntry) {
++			e.Slots = map[string]string{string(slotTaskRelation): "borrowed", string(slotFact): "?"}
++		}},
+ 	}
+ 	for _, mutation := range mutations {
+ 		t.Run(mutation.name, func(t *testing.T) {

@@ -1,0 +1,86 @@
+{
+  "schema": "takeover_tail_independent_review_v1",
+  "at_utc": "2026-11-04T05:48:36.3772787Z",
+  "scope": "Read-only recomputation of closed single-Mock C64 candidate v16; no new performance result",
+  "accepted": true,
+  "selection": {
+    "count": 20,
+    "field": "native_TTFT_ms",
+    "threshold_ms": 1215.26244,
+    "operator": ">="
+  },
+  "identities": {
+    "target_mismatch": 1,
+    "all_cohort": "REPEAT",
+    "scalar_records_matched": 20,
+    "all_path": "MISS",
+    "csv_records": 20,
+    "low_margin": 19
+  },
+  "gateway_pre_dispatch_ms": {
+    "mean": 50.72294,
+    "min": 34.4391,
+    "max": 110.2677
+  },
+  "written_to_upstream_body_ms": {
+    "mean": 1179.813435
+  },
+  "workflow_admission_wait_ns": {
+    "zero": 20,
+    "nonzero": 0
+  },
+  "rerank": {
+    "speculative_count": 18,
+    "caller_mean_ms": 36.497125,
+    "new_caller_ms": [
+      97.6253,
+      62.2644
+    ],
+    "new_count": 2,
+    "speculative_internal_work_gate_rpc_fields": "unknown/null; caller time is not pure RPC execution"
+  },
+  "hit_risk": {
+    "new": 9,
+    "accepted_count": 451,
+    "historical_accepted_above_caller_limits": [
+      {
+        "limit_ms": 8,
+        "count": 393
+      },
+      {
+        "limit_ms": 20,
+        "count": 71
+      },
+      {
+        "limit_ms": 34.4391,
+        "count": 11
+      },
+      {
+        "limit_ms": 50,
+        "count": 7
+      }
+    ],
+    "caller_mean_ms": 16.581769401330376,
+    "interpretation": "Conditional historical counts only, not a causal timeout simulation; simple cutoff may lose valid HITs",
+    "speculative": 442,
+    "caller_max_ms": 80.4612
+  },
+  "limitations": [
+    "Terminal low_margin/target_mismatch labels do not prove pre-rerank rejectability; candidate scores are absent from these observations",
+    "Workflow entry wait zero does not imply no later waits",
+    "Only the observed P99 tail cohort is selected; not all requests above the performance target"
+  ],
+  "sources": {
+    "scalar": "matrix-w8-001/batches/c064-gateway/matrix-integrity-verification.json#gateway_scalar_observations.scalar_records",
+    "csv": "c64-first-body-attribution-001.csv",
+    "pair_review": "matrix-w8-001/c064-pair-independent-review-v1.json"
+  },
+  "source_sha256": {
+    "matrix-w8-001/batches/c064-gateway/matrix-integrity-verification.json": "8d422da0312a70ceb20041b43c101bf82209d9208c71d698fdab42fdcdbac243",
+    "c64-first-body-attribution-001.csv": "6e504ace4c06c516ba552a756590eff90efd05ed9425f638bafb8b835f75cfd2",
+    "matrix-w8-001/c064-pair-independent-review-v1.json": "05ab23a1acdf8545eb68a8e8ae40cd64c228c17ac8dd044bca4b49681da4d2f3"
+  },
+  "new_load_started": false,
+  "source_changed": false,
+  "preparation_error": "Initial own unsealed file was null due to PowerShell true literal; corrected and parsed before delivery"
+}

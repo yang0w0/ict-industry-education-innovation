@@ -1,0 +1,17 @@
+# Exact six execution adapter
+
+No archive action has been executed while preparing this directory. The old engine and allocation-cap components are retained; all new guards bind the actual latest offline evidence through `evidence_binding.verify_offline()`.
+
+Global compression runtime only: `local-input/python.exe` (Python3.14.4, zlib1.3.1.zlib-ng, level6,mtime0,empty filename).
+
+1. `archive6.py prepare`: verifies the current root AUTH SHA, original contract and exact proposal/map pins, latest accepted offline evidence, runtime and current per-entry metadata. It opens no six source-data streams. Creates source-plan.json and authorization.json exclusively.
+2. Root collects a fresh complete original16-row/14-root inventory with the accepted v5 collector, then calls `forecast(stock)` without a scan. It checks host/budget/ownership gates using the unchanged resource rules.
+3. Root writes `NEW/archive-admission.json` with exact fields: `stage="PRE_ARCHIVE_ADMITTED"`, `admitted=true`, `source_plan_sha256`, `archive_auth_sha256`, `charged_before=64662`, `assembly_receipt` (identity of actual passing NEW/assembly-result.json), `offline_evidence` equal to verify_offline's actual output, `stock` identity {path,bytes,sha256}, and `forecast` equal to `forecast(stock)`. This is a stage receipt backed by actual stock and accepted source identities, not an offline acceptance boolean.
+4. `archive6.py archive --plan-sha256 ... --authorization-sha256 ... --admission-receipt ... --admission-sha256 ... --execute`: revalidates all bindings, complete stock and full forecasts; original source exclusive occupancy/FileID/mtime/single-link/size/SHA are measured by the immutable engine immediately before compression. Every compressed SHA/length and streamed decompressed SHA/length, mapping and durable deletion-ready receipt pass before source-handle disposition. Original mtime is in each map. Prior17 archives/maps/manifests remain protected and hashed before/after.
+5. Completion records actual source geometry from immutable Batch.files.source_identity_actual and actual closed archive handle geometry. New full inventory is mandatory before any following service/admission; expected savings are never promoted to current free space.
+
+Creation-phase planning keeps every target at an enforced64MiB handle allocation cap until Batch closes. It credits no old allocated source bytes in that phase, and adds18MiB tool/map growth. The phase formula is conservative planning subject to enforced write/FSYNC checks, not a claim about a continuously observed physical peak.
+
+Full future growth is 3,249,489,646 bytes: original ABBA2,924,431,086 + diagnostic data268,435,456 + diagnostic reports33,554,432 + streaming seal4,194,304 + remaining tools16,777,216 + restore maps/receipts2,097,152. No original ABBA reserve is removed or reduced. Conditional closed-stock values use approved per-file geometry predictions; postarchive actual inventory replaces that prediction. No historical margin is reused.
+
+A consumed/committed state, unexpected existing target or missing source is rejected before writes. Existing completed exact-six receipts must be independently verified read-only and reused; never call compression again. Current metadata audit found all six pending, old state/completion absent and all targets absent. Partial failures retain remaining originals, all targets and durable journals; no automatic retry. Restore uses the immutable CREATE_NEW no-overwrite implementation and is never invoked automatically.

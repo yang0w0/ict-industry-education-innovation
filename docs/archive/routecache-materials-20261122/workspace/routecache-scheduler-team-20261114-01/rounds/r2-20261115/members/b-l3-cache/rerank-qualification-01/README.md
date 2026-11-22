@@ -1,0 +1,11 @@
+# Bounded P0/P1 qualification plan (not executed)
+
+plan.json is ready for controller port/runtime/ticket freeze. Total hard wall cap180s. G0 proves pinned binary support and actual P0/P1 batch-thread settings. G1 captures real original M8 model bodies with the existing baseline stack: original4 primes, first64 original business inputs at C32/output128, max40s; freeze all first N<=24 model batches without changing original1/2-document width/order. Bank minimum16 with at least one real2-document batch; shortfall is NOT_READY, not fabricated coverage. Existing scalar evidence does not contain those bodies today.
+
+G2/G3 restart the same pinned model cleanly and replay exactly those captured bytes. Each arm has <=28 calls (4 retained warmups+N<=24), C2,20s replay cap,1s overall RPC timeout, zero retries/redirects. Only --threads-batch4 versus8 differs; -t4/np4/c1024/slot256 and model/input/quality gates stay unchanged. Proposed ports55180-55189 are unreserved until the controller freezes them. No service, HTTP call, native help or process launch has occurred.
+
+If the original no-tb effective default cannot be observed, it remains UNKNOWN. The proposed qualification control uses explicit tb4, requires controller approval and records the actual resolved runtime. It must not be relabeled as historical evidence. Score comparison is exact complete decimal numeric vectors by original index; no conversion, rounding or epsilon. Missing token/truncation evidence cannot become PASS. All raw lengths/statuses/failures/warmups are retained.
+
+Capture proxy/harness must preserve body bytes and forward exactly once; original request IDs/point IDs not exposed by model HTTP remain UNKNOWN. Only private captured fixtures contain body text; console/summary data use hashes/counts. Cleanup uses registered owned process handles only and preserves all evidence. Source/config/M11/M12 changes are not authorized here; the controller assembles the finite capture stack from existing fields/binaries.
+
+This plan is a computational service qualification, not semantic GT or application speed acceptance. The full C128/60s/all-input paired campaign and30%P99/P50 gates remain unchanged. B2 observer is separately sealed; B1 safety remains parked.

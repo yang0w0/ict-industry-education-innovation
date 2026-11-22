@@ -1,0 +1,40 @@
+--- v01/internal/api/scalar_observation.go
++++ v02/internal/api/scalar_observation.go
+@@ -86,25 +86,32 @@
+ 	if o == nil {
+ 		return ctx, func(time.Time) {}
+ 	}
+ 	a := &scalarAttemptObservation{}
++	committed := false
+ 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: a.wroteRequest}), func(at time.Time) {
+ 		o.mu.Lock()
+ 		defer o.mu.Unlock()
++		current := a
++		if o.capacityEnabled && committed {
++			current = &scalarAttemptObservation{}
++			o.capacityUnknown = "reused_prepare_callback"
++		}
++		committed = true
+ 		if o.capacityEnabled {
+ 			var admission *registry.CapacityAdmission
+ 			if len(choice) != 0 { admission = choice[0] }
+-			a.capacity = admission.StartDo()
+-			if a.capacity == nil { a.capacity = &registry.CapacityDoSnapshot{Unknown: "missing_admission"} }
+-			a.capacity.AttemptInRequest = o.count + 1
+-			if o.count > 0 && a.capacity.Valid { a.capacity.Valid, a.capacity.Unknown = false, "retry_attempt" }
++			current.capacity = admission.StartDo()
++			if current.capacity == nil { current.capacity = &registry.CapacityDoSnapshot{Unknown: "missing_admission"} }
++			current.capacity.AttemptInRequest = o.count + 1
++			if o.count > 0 && current.capacity.Valid { current.capacity.Valid, current.capacity.Unknown = false, "retry_attempt" }
+ 		}
+ 		if o.count == len(o.attempts) {
+ 			if o.capacityEnabled { o.capacityUnknown = "attempt_record_overflow" }
+ 			return
+ 		}
+-		a.dispatch = at
+-		o.attempts[o.count] = a
++		current.dispatch = at
++		o.attempts[o.count] = current
+ 		o.count++
+ 	}
+ }

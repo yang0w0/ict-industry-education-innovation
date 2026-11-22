@@ -1,0 +1,427 @@
+--- a/tests/l3-acceptance/perf_day_sources.py
++++ b/tests/l3-acceptance/perf_day_sources.py
+@@ -18,6 +18,7 @@
+ from pathlib import Path
+ import queue
+ import re
++import select
+ import socket
+ import stat
+ import threading
+@@ -631,12 +632,22 @@
+     timeout_seconds: int
+     upstream_keepalive: bool = True
+     observe_upstream_phases: bool = False
++    upstream_pool_policy: str = "legacy"
++    upstream_pool_max_idle_ms: int = 0
+
+     def __post_init__(self):
+         require(type(self.upstream_keepalive) is bool, "upstream_keepalive must be a frozen bool")
+         require(type(self.observe_upstream_phases) is bool, "observe_upstream_phases must be a frozen bool")
++        require(type(self.upstream_pool_policy) is str and self.upstream_pool_policy in ("legacy", "guarded_idle"),
++                "upstream_pool_policy must be legacy or guarded_idle")
++        require(type(self.upstream_pool_max_idle_ms) is int, "upstream_pool_max_idle_ms must be a frozen integer")
++        if self.upstream_pool_policy == "guarded_idle":
++            require(self.upstream_keepalive and self.observe_upstream_phases and self.upstream_pool_max_idle_ms > 0,
++                    "guarded_idle requires keepalive, phase observation and positive idle milliseconds")
++        else:
++            require(self.upstream_pool_max_idle_ms == 0, "legacy pool requires zero guarded idle milliseconds")
+         for field in fields(self):
+-            if field.name in ("upstream_keepalive", "observe_upstream_phases"):
++            if field.name in ("upstream_keepalive", "observe_upstream_phases", "upstream_pool_policy", "upstream_pool_max_idle_ms"):
+                 continue
+             require(type(getattr(self, field.name)) is int and getattr(self, field.name) > 0,
+                     "capture limits must be frozen positive integers")
+@@ -746,6 +757,9 @@
+         self.inflight_gate = threading.BoundedSemaphore(limits.max_inflight)
+         self.upstream_pool = queue.LifoQueue(limits.max_inflight)
+         self.upstream_new = self.upstream_reuse = self.upstream_closed = self.upstream_attempts = 0
++        if limits.upstream_pool_policy == "guarded_idle":
++            self.upstream_pool_stats = dict(checkouts=0, inspected=0, retired=0, retired_closed=0,
++                inspection_errors=0, retire_close_errors=0, retirement_reasons={})
+         self.downstream_sockets, self.handler_threads = set(), set()
+         self.handler_cpu_ns = self.writer_cpu_ns = 0
+         self.inflight = self.sequence = self.queued_bytes = self.raw_bytes = self.written = 0
+@@ -887,10 +901,20 @@
+             phase = "upstream_connect_write"
+             upstream_attempt = dict(attempt=1, connection_id=uuid.uuid4().hex, from_pool=False, idle_ns=None,
+                 forwarded_connection_policy="no_connection_header" if self.limits.upstream_keepalive else "close")
+-            with self.lock:
+-                self.upstream_attempts += 1
++            guarded = self.limits.upstream_pool_policy == "guarded_idle"
++            if not guarded:
++                with self.lock:
++                    self.upstream_attempts += 1
+             pooled = None
+-            if self.limits.upstream_keepalive:
++            if guarded:
++                phase = "upstream_pool_checkout"
++                upstream_attempt["attempt"] = 0
++                pooled = self._checkout_guarded_upstream(upstream_attempt)
++                if pooled is not None:
++                    connection = pooled["connection"]
++                require(not self.sealed, "native capture sealed during guarded checkout")
++                phase = "upstream_connect_write"
++            elif self.limits.upstream_keepalive:
+                 try:
+                     pooled = self.upstream_pool.get_nowait()
+                 except queue.Empty:
+@@ -912,6 +936,10 @@
+             if not self.limits.upstream_keepalive:
+                 headers["Connection"] = "close"
+             timing["upstream_start_monotonic_ns"] = time.monotonic_ns()
++            if guarded:
++                upstream_attempt["attempt"] = 1
++                with self.lock:
++                    self.upstream_attempts += 1
+             connection.request(handler.command, handler.path, body=body, headers=headers)
+             phase = "upstream_read_headers"
+             response = connection.getresponse()
+@@ -975,11 +1003,81 @@
+                 self.inflight -= 1
+                 self.changed.notify_all()
+
+-    def _close_upstream(self, connection):
++    def _checkout_guarded_upstream(self, attempt):
++        """Passive idle retirement before the sole request; never retry an RPC."""
++        attempt.update(pool_policy="guarded_idle", pool_max_idle_ms=self.limits.upstream_pool_max_idle_ms,
++            pool_checkout_start_monotonic_ns=time.monotonic_ns(), pool_inspected=0, pool_retired=0,
++            pool_checks=[])
++        with self.lock:
++            self.upstream_pool_stats["checkouts"] += 1
++        try:
++            for _ in range(self.limits.max_inflight):
++                try:
++                    pooled = self.upstream_pool.get_nowait()
++                except queue.Empty:
++                    break
++                connection = pooled["connection"]
++                now = time.monotonic_ns()
++                check = dict(connection_id=pooled["connection_id"],
++                    idle_ns=max(0, now - pooled["idle_since_monotonic_ns"]), check_start_monotonic_ns=now)
++                attempt["pool_checks"].append(check)
++                attempt["pool_inspected"] += 1
++                with self.lock:
++                    self.upstream_pool_stats["inspected"] += 1
++                inspection_error = None
++                try:
++                    if check["idle_ns"] >= self.limits.upstream_pool_max_idle_ms * 1000000:
++                        check["reason"] = "expired"
++                    elif connection.sock is None or connection.sock.fileno() < 0:
++                        check["reason"] = "local_closed"
++                    else:
++                        readable, _, exceptional = select.select([connection.sock], [], [connection.sock], 0)
++                        # Readability is not asserted to be EOF. Never consume data.
++                        check["reason"] = "exceptional" if exceptional else "readable" if readable else "eligible"
++                except Exception as exc:
++                    inspection_error = exc
++                    check.update(reason="inspection_error", error_type=type(exc).__name__,
++                        errno=getattr(exc, "errno", None), winerror=getattr(exc, "winerror", None))
++                    self._fail("upstream_pool_inspection", exc)
++                    with self.lock:
++                        self.upstream_pool_stats["inspection_errors"] += 1
++                finally:
++                    check["check_done_monotonic_ns"] = time.monotonic_ns()
++                if check["reason"] == "eligible":
++                    return pooled
++                attempt["pool_retired"] += 1
++                with self.lock:
++                    self.upstream_pool_stats["retired"] += 1
++                    reasons = self.upstream_pool_stats["retirement_reasons"]
++                    reasons[check["reason"]] = reasons.get(check["reason"], 0) + 1
++                try:
++                    self._close_upstream(connection, raise_errors=True)
++                except Exception as close_exc:
++                    check.update(retire_close_succeeded=False, retire_close_error=dict(type=type(close_exc).__name__,
++                        detail=str(close_exc), errno=getattr(close_exc, "errno", None), winerror=getattr(close_exc, "winerror", None)))
++                    with self.lock:
++                        self.upstream_pool_stats["retire_close_errors"] += 1
++                    if inspection_error is not None:
++                        raise inspection_error
++                    raise
++                else:
++                    check["retire_close_succeeded"] = True
++                    with self.lock:
++                        self.upstream_pool_stats["retired_closed"] += 1
++                if inspection_error is not None:
++                    raise inspection_error
++                require(not self.sealed, "native capture sealed while retiring idle upstream")
++            return None
++        finally:
++            attempt["pool_checkout_done_monotonic_ns"] = time.monotonic_ns()
++
++    def _close_upstream(self, connection, *, raise_errors=False):
+         try:
+             connection.close()
+         except Exception as exc:
+             self._fail("upstream_close", exc)
++            if raise_errors:
++                raise
+         else:
+             with self.lock:
+                 self.upstream_closed += 1
+@@ -1052,6 +1150,9 @@
+             events_path=str(self.paths["events"]), event_file_sha256=None, event_file_bytes=None,
+             queue_items_remaining=self.write_queue.qsize(), limits={f.name: getattr(self.limits, f.name) for f in fields(self.limits)},
+             observer_cost="one extra Qdrant-only TCP hop, body buffering/hash/base64 and asynchronous gzip writer; no extra query or Diagnostic lock")
++        if self.limits.upstream_pool_policy == "guarded_idle":
++            summary["upstream_pool_guard"] = dict(self.upstream_pool_stats,
++                policy=self.limits.upstream_pool_policy, max_idle_ms=self.limits.upstream_pool_max_idle_ms)
+         if self.paths["events"].exists() and summary["writer_thread_exited"]:
+             digest = hashlib.sha256()
+             with self.paths["events"].open("rb") as source:
+--- /dev/null
++++ b/tests/l3-acceptance/test_perf_day_guarded_pool.py
+@@ -0,0 +1,252 @@
++"""Registered-window tests only: at most one HTTP server and two real RPCs."""
++from http.client import HTTPConnection
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from pathlib import Path
++import threading
++import time
++from types import SimpleNamespace
++import unittest
++from unittest import mock
++
++import perf_day_sources as S
++from test_perf_day_upstream_phases import handler
++
++
++def limits(**changes):
++    options = dict(upstream_keepalive=True, observe_upstream_phases=True,
++                   upstream_pool_policy="guarded_idle", upstream_pool_max_idle_ms=250)
++    options.update(changes)
++    return S.CaptureLimits(128, 2097152, 8388608, 64, 4194304, 4, 10, **options)
++
++
++def proxy(**changes):
++    folder = mock.MagicMock()
++    folder.__truediv__.side_effect = lambda _: SimpleNamespace(exists=lambda: False)
++    with mock.patch.object(S, "_checked_directory", return_value=(Path("owned"), folder)):
++        return S.NativeCaptureProxy(root="owned", directory="owned/capture", upstream_url="http://127.0.0.1:1",
++                                    collection="owned", limits=limits(**changes))
++
++
++class Socket:
++    def fileno(self): return 123
++
++
++class Connection:
++    def __init__(self, *args, **kwargs):
++        self.sock = Socket()
++        self.calls, self.closes = [], 0
++    def begin_rpc(self, timing, attempt):
++        self.timing, self.attempt = timing, attempt
++    def request(self, method, path, *, body, headers):
++        self.calls.append((method, path, body, dict(headers)))
++    def getresponse(self):
++        return SimpleNamespace(status=200, reason="OK", will_close=False, length=0,
++                               getheaders=lambda: [("Content-Length", "2")], read=lambda _: b"{}")
++    def close(self): self.closes += 1
++
++
++def pool_entry(p, connection, name="idle", idle_ns=0):
++    p.upstream_pool.put_nowait(dict(connection=connection, connection_id=name,
++        idle_since_monotonic_ns=time.monotonic_ns()-idle_ns))
++    p.upstream_new += 1  # Represents one earlier-created connection, not an RPC.
++
++
++class GuardedPoolTests(unittest.TestCase):
++    def test_strict_policy_types_and_no_half_enabled_configuration(self):
++        default = S.CaptureLimits(128, 2097152, 8388608, 64, 4194304, 4, 10)
++        self.assertEqual((default.upstream_pool_policy, default.upstream_pool_max_idle_ms), ("legacy", 0))
++        self.assertEqual(limits().upstream_pool_max_idle_ms, 250)
++        bad = [dict(upstream_pool_policy=v) for v in (None, False, 1, [], "guarded", "")]
++        bad += [dict(upstream_pool_max_idle_ms=v) for v in (True, False, "250", 1.5, None, 0, -1)]
++        bad += [dict(upstream_keepalive=False), dict(observe_upstream_phases=False),
++                dict(upstream_pool_policy="legacy", upstream_pool_max_idle_ms=250)]
++        for options in bad:
++            with self.subTest(options=options), self.assertRaises(S.SourceError):
++                limits(**options)
++
++    def test_legacy_fresh_and_pool_skip_guard_without_new_fields(self):
++        for keepalive in (False, True):
++            with self.subTest(keepalive=keepalive):
++                p = proxy(upstream_pool_policy="legacy", upstream_pool_max_idle_ms=0,
++                          observe_upstream_phases=False, upstream_keepalive=keepalive)
++                old = Connection()
++                if keepalive: pool_entry(p, old)
++                with mock.patch.object(S, "HTTPConnection", Connection), mock.patch.object(S.select, "select", side_effect=AssertionError("legacy inspected socket")), mock.patch.object(p, "_checkout_guarded_upstream", side_effect=AssertionError("legacy entered guard")):
++                    p._handle(handler())
++                self.assertIsNone(p.first_failure)
++                for event in p.poll(128):
++                    self.assertFalse(any(k.startswith("pool_") for k in (event.get("upstream_attempt") or {})))
++                if keepalive:
++                    self.assertEqual(len(old.calls), 1)
++                    p._close_upstream(p.upstream_pool.get_nowait()["connection"])
++
++    def test_real_healthy_reuse_preserves_original_bytes_and_phase_reset(self):
++        received = []
++        class Backend(BaseHTTPRequestHandler):
++            protocol_version = "HTTP/1.1"
++            def log_message(self, *_): pass
++            def do_POST(self):
++                received.append((self.rfile.read(int(self.headers["Content-Length"])), self.headers.get("X-Preserved")))
++                self.send_response(200)
++                self.send_header("Content-Length", "2")
++                self.end_headers()
++                self.wfile.write(b"{}")
++        server = ThreadingHTTPServer(("127.0.0.1", 0), Backend)
++        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
++        thread.start()
++        p = proxy()
++        p.upstream = SimpleNamespace(hostname="127.0.0.1", port=server.server_address[1])
++        try:
++            bodies = [b'{"first": 1}', b'{"second": 2}']
++            p._handle(handler(bodies[0]))
++            first = p.poll(128)
++            self.assertIsNone(p.first_failure)
++            # Freeze only the measured idle age for determinism; no delay/sleep.
++            entry = p.upstream_pool.get_nowait()
++            entry["idle_since_monotonic_ns"] = time.monotonic_ns()
++            p.upstream_pool.put_nowait(entry)
++            p._handle(handler(bodies[1]))
++            second = p.poll(128)
++            self.assertIsNone(p.first_failure)
++            self.assertEqual([x[0] for x in received], bodies)
++            self.assertTrue(all(x[1] == "unchanged" for x in received))
++            self.assertEqual(len(first), 3)
++            self.assertEqual(len(second), 3)
++            a, b = first[-1]["upstream_attempt"], second[-1]["upstream_attempt"]
++            self.assertEqual((a["attempt"], b["attempt"]), (1, 1))
++            self.assertEqual((a["connect_attempt_calls"], b["connect_attempt_calls"]), (1, 0))
++            self.assertEqual(b["pool_checks"][0]["reason"], "eligible")
++            self.assertEqual(b["pool_retired"], 0)
++            self.assertEqual(a["connection_id"], b["connection_id"])
++            self.assertNotIn("upstream_connect_start_monotonic_ns", second[-1]["timing"])
++            self.assertEqual((p.upstream_new, p.upstream_reuse, p.upstream_attempts), (1, 1, 2))
++        finally:
++            while not p.upstream_pool.empty():
++                p._close_upstream(p.upstream_pool.get_nowait()["connection"])
++            server.shutdown()
++            server.server_close()
++            thread.join(2)
++        self.assertFalse(thread.is_alive())
++        self.assertEqual(p.upstream_closed, p.upstream_new)
++
++    def test_retire_idle_entries_before_the_only_first_request(self):
++        for reason in ("expired", "local_closed", "readable", "exceptional"):
++            with self.subTest(reason=reason):
++                p, old, fresh = proxy(), Connection(), Connection()
++                if reason == "local_closed": old.sock = None
++                pool_entry(p, old, idle_ns=1000000000 if reason == "expired" else 0)
++                ready = ([old.sock], [], []) if reason == "readable" else ([], [], [old.sock]) if reason == "exceptional" else ([], [], [])
++                with mock.patch.object(S.select, "select", return_value=ready) as inspect, mock.patch.object(S, "_ObservedHTTPConnection", return_value=fresh) as create:
++                    p._handle(handler(b'{"unchanged": true}'))
++                rows = p.poll(128)
++                self.assertIsNone(p.first_failure)
++                self.assertEqual(len(rows), 3)
++                self.assertEqual(old.calls, [])
++                self.assertEqual(old.closes, 1)
++                self.assertEqual(len(fresh.calls), 1)
++                self.assertEqual(fresh.calls[0][2], b'{"unchanged": true}')
++                self.assertNotIn("Connection", fresh.calls[0][3])
++                create.assert_called_once_with("127.0.0.1", 1, timeout=10)
++                attempt = rows[-1]["upstream_attempt"]
++                self.assertEqual((attempt["attempt"], attempt["pool_inspected"], attempt["pool_retired"]), (1, 1, 1))
++                self.assertEqual(attempt["pool_checks"][0]["reason"], reason)
++                self.assertTrue(attempt["pool_checks"][0]["retire_close_succeeded"])
++                if inspect.called: self.assertEqual(inspect.call_args.args[-1], 0)
++                self.assertEqual(p.upstream_pool_stats["retirement_reasons"], {reason: 1})
++                p.paths["summary"] = mock.MagicMock()
++                summary = p.close()
++                self.assertEqual((p.upstream_new, p.upstream_reuse, p.upstream_closed, p.upstream_attempts), (2, 0, 2, 1))
++                self.assertEqual(summary["upstream_pool_guard"]["retired_closed"], 1)
++                self.assertEqual(summary["upstream_pool_guard"]["retire_close_errors"], 0)
++                self.assertEqual(summary["upstream_retry_count"], 0)
++
++    def test_inspection_or_retire_close_error_invalidates_without_request(self):
++        for mode in ("inspect", "close", "both"):
++            with self.subTest(mode=mode):
++                p, old = proxy(), Connection()
++                inspect_error = OSError("synthetic inspection failure")
++                close_error = OSError("synthetic close failure")
++                old.close = mock.Mock(side_effect=close_error if mode in ("close", "both") else None)
++                pool_entry(p, old)
++                with mock.patch.object(S.select, "select", side_effect=inspect_error if mode in ("inspect", "both") else None,
++                                       return_value=([old.sock], [], [])), mock.patch.object(S, "_ObservedHTTPConnection", side_effect=AssertionError("replacement after failure")):
++                    p._handle(handler())
++                rows = p.poll(128)
++                self.assertTrue(p.sealed and p.failure_event.is_set())
++                self.assertEqual(old.calls, [])
++                old.close.assert_called_once()
++                self.assertEqual([r["kind"] for r in rows], ["native_request", "native_transport_closed"])
++                self.assertEqual(rows[-1]["upstream_attempt"]["attempt"], 0)
++                self.assertEqual(p.upstream_attempts, 0)
++                self.assertIsNone(rows[-1]["response_event_id"])
++                self.assertEqual(p.first_failure["phase"], "upstream_close" if mode == "close" else "upstream_pool_inspection")
++                if mode == "both":
++                    check = rows[-1]["upstream_attempt"]["pool_checks"][0]
++                    self.assertEqual(check["error_type"], "OSError")
++                    self.assertEqual(check["retire_close_error"]["detail"], str(close_error))
++
++    def test_checkout_scan_is_bounded_even_if_pool_keeps_returning_entries(self):
++        p = proxy()
++        connection = Connection()
++        entry = dict(connection=connection, connection_id="synthetic", idle_since_monotonic_ns=0)
++        with mock.patch.object(p.upstream_pool, "get_nowait", return_value=entry) as get:
++            attempt = {}
++            self.assertIsNone(p._checkout_guarded_upstream(attempt))
++        self.assertEqual(get.call_count, p.limits.max_inflight)
++        self.assertEqual(len(attempt["pool_checks"]), p.limits.max_inflight)
++        self.assertEqual(attempt["pool_retired"], p.limits.max_inflight)
++
++    def test_concurrent_checkouts_exclusively_lease_different_connections(self):
++        p = proxy()
++        barrier = threading.Barrier(2, timeout=2)
++        entries = [Connection(), Connection()]
++        for i, connection in enumerate(entries):
++            request = connection.request
++            def held_request(*args, original=request, **kwargs):
++                barrier.wait()
++                original(*args, **kwargs)
++            connection.request = held_request
++            pool_entry(p, connection, name="owned-"+str(i))
++        threads = [threading.Thread(target=p._handle, args=(handler(),), daemon=True) for _ in entries]
++        with mock.patch.object(S.select, "select", return_value=([], [], [])), mock.patch.object(S, "_ObservedHTTPConnection", side_effect=AssertionError("healthy exclusive leases should not reconnect")):
++            for thread in threads: thread.start()
++            for thread in threads: thread.join(3)
++        self.assertTrue(all(not thread.is_alive() for thread in threads))
++        self.assertIsNone(p.first_failure)
++        self.assertEqual([len(connection.calls) for connection in entries], [1, 1])
++        self.assertEqual((p.upstream_new, p.upstream_reuse, p.upstream_attempts), (2, 2, 2))
++        closed = [row for row in p.poll(128) if row["kind"] == "native_transport_closed"]
++        self.assertEqual({row["upstream_attempt"]["connection_id"] for row in closed}, {"owned-0", "owned-1"})
++        while not p.upstream_pool.empty(): p._close_upstream(p.upstream_pool.get_nowait()["connection"])
++        self.assertEqual(p.upstream_closed, 2)
++
++    def test_dispatched_connect_write_read_errors_still_invalidate_no_retry(self):
++        for phase in ("connect", "write", "read"):
++            with self.subTest(phase=phase):
++                p = proxy()
++                original = TimeoutError("synthetic " + phase)
++                sock = mock.Mock()
++                sock.sendall.side_effect = original if phase == "write" else None
++                sock.makefile.side_effect = AssertionError("unexpected socket read")
++                def connect(c):
++                    if phase == "connect": raise original
++                    c.sock = sock
++                with mock.patch.object(HTTPConnection, "connect", connect), mock.patch.object(HTTPConnection, "getresponse", side_effect=original if phase == "read" else AssertionError("getresponse after connect/write error")) as response, mock.patch.object(p, "_fail", wraps=p._fail) as fail:
++                    p._handle(handler())
++                rows = p.poll(128)
++                self.assertIs(fail.call_args_list[0].args[1], original)
++                self.assertTrue(p.sealed and p.failure_event.is_set())
++                self.assertEqual(p.upstream_attempts, 1)
++                self.assertEqual((p.upstream_new, p.upstream_closed), (1, 1))
++                self.assertEqual(rows[-1]["upstream_attempt"]["attempt"], 1)
++                self.assertIsNone(rows[-1]["response_event_id"])
++                self.assertEqual(len(rows), 2)
++                self.assertEqual(response.call_count, 1 if phase == "read" else 0)
++                refused = handler()
++                p._handle(refused)
++                refused.send_error.assert_called_once_with(503, "native capture sealed")
++                self.assertEqual(p.upstream_attempts, 1)
++
++
++if __name__ == "__main__":
++    unittest.main()

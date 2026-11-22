@@ -1,0 +1,689 @@
+diff --git a/internal/config/config.go b/internal/config/config.go
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -334,6 +334,9 @@
+ // 全部外置的理由：权重必须能在压测中现场调整以观察效果，
+ // 若写死在代码里，"调整算法权重"这一演示动作就需要重新编译，无法现场演示。
+ type RoutingConfig struct {
++	// FirstTokenTPOTGuard permits decode-aware choices only within first-token safeguards.
++	FirstTokenTPOTGuard bool `yaml:"first_token_tpot_guard"`
++
+ 	// Optional physical GPU identities; absent preserves per-instance scoring.
+ 	FirstTokenGPUGroups        map[string]string `yaml:"first_token_gpu_groups"`
+ 	FirstTokenReplicaPenaltyMS float64           `yaml:"first_token_replica_penalty_ms"`
+@@ -2736,6 +2739,9 @@
+ 	}
+
+ 	// ---- 完成请求校准的 TTFT shadow 保护 ----
++	if c.Routing.FirstTokenTPOTGuard && c.RoutingStrategy() != RoutingStrategyFirstToken {
++		errs = append(errs, errors.New("routing.first_token_tpot_guard requires routing.strategy=first_token"))
++	}
+ 	pg := c.Routing.PredictionGuard
+ 	if err := c.validateDecodeGuard(); err != nil {
+ 		errs = append(errs, err)
+diff --git a/internal/config/first_token_test.go b/internal/config/first_token_test.go
+--- a/internal/config/first_token_test.go
++++ b/internal/config/first_token_test.go
+@@ -1,6 +1,26 @@
+ package config
+
+-import "testing"
++import (
++	"strings"
++	"testing"
++)
++
++func TestFirstTokenTPOTGuardConfig(t *testing.T) {
++	for _, strategy := range []string{"first_token", "weighted_cost", "service_curve", "estimated_completion", "capacity_aware", ""} {
++		cfg, err := Load(writeTemp(t, validConfig+"\nrouting:\n  strategy: "+strategy+"\n  first_token_tpot_guard: true\n"))
++		if strategy == "first_token" {
++			if err != nil || !cfg.Routing.FirstTokenTPOTGuard {
++				t.Fatalf("guard not loaded: %v", err)
++			}
++		} else if err == nil || !strings.Contains(err.Error(), "first_token_tpot_guard") {
++			t.Fatalf("guard accepted incompatible strategy %q: %v", strategy, err)
++		}
++	}
++	cfg, err := Load(writeTemp(t, validConfig+"\nrouting:\n  strategy: first_token\n"))
++	if err != nil || cfg.Routing.FirstTokenTPOTGuard {
++		t.Fatalf("guard must default off: %v", err)
++	}
++}
+
+ func TestFirstTokenStrategyLoadsWithoutChangingDefault(t *testing.T) {
+ 	cfg, err := Load(writeTemp(t, validConfig+"\nrouting:\n  strategy: first_token\n"))
+diff --git a/config/config.first-token.example.yaml b/config/config.first-token.example.yaml
+--- a/config/config.first-token.example.yaml
++++ b/config/config.first-token.example.yaml
+@@ -11,6 +11,8 @@
+   first_token_gpu_groups: {}
+   first_token_replica_penalty_ms: 0
+   strategy: first_token
++  # Enable only for an isolated A/B test; TTFT non-regression needs real validation.
++  first_token_tpot_guard: false
+   max_concurrency_per_instance: 512
+   ttft_normalize_ms: 3000
+   tie_epsilon: 0.002
+diff --git a/docs/interfaces/config.md b/docs/interfaces/config.md
+--- a/docs/interfaces/config.md
++++ b/docs/interfaces/config.md
+@@ -21,6 +21,15 @@
+ | 其他一切路径 | ❌ 越界 |
+
+ ## 对外接口
++
++### 首字约束 TPOT 改选（2026-11-18）
++
++`routing.first_token_tpot_guard` / `RoutingConfig.FirstTokenTPOTGuard` 为 bool，默认 false。
++true 仅允许 `routing.strategy: first_token`；其他策略在 Load/Validate 阶段拒绝。
++M12 原样传给 M7 同名字段。不开启时沿用现有首字选择；开启时不修改 TTFT 成本、
++并发容量或推理批次，仅在原首选的 TTFT 与负载约束内比较有效同源 TPOT。
++示例见 `config/config.first-token.example.yaml`；隔离实验显式设 true，A 臂设 false。
++该开关不代表已通过真实 TTFT 不退化验收。
+
+ 2026-11-18 变更：新增可选 `routing.first_token_gpu_groups`（endpoint ID → 物理 GPU 标识）
+ 与 `first_token_replica_penalty_ms`（非负有限毫秒，默认 0）。映射为空时保持原策略；
+@@ -760,6 +769,8 @@
+
+ ## 变更记录
+
++2026-11-18：新增默认关闭、仅 first_token 可启用的 first_token_tpot_guard；同步加载校验与实验样例。
++
+ 2026-11-16 v2：冻结完整查询容量字段及默认64；此前只读诊断中的“默认随MaxConcurrentQueries”是未采用的建议。
+
+ 2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。
+diff --git a/docs/interfaces/gateway.md b/docs/interfaces/gateway.md
+--- a/docs/interfaces/gateway.md
++++ b/docs/interfaces/gateway.md
+@@ -1,4 +1,7 @@
+ # 接口文档 · M12 进程装配
++
++2026-11-18：M0 `routing.first_token_tpot_guard` 原样装配到 M7
++`Config.FirstTokenTPOTGuard`，不隐式开启，不修改节点并发、GPU 分组或推理批次。
+
+ 2026-11-15 成本开关装配：M12 将 M0 `cache.l3.coalesce_profiles` 与
+ `cache.l3.canonical_rerank_order` 原样传至 M8 `SemanticOptions.CoalesceProfiles`
+@@ -278,6 +281,8 @@
+
+ ## 变更记录
+
++2026-11-18：原样装配 first_token_tpot_guard，保持关闭默认与既有推理配置。
++
+ 2026-11-17：完整逐节点请求预算接管零值共享上限，修复已声明 96 并发的节点仍被默认 64 截断的问题。装配行为测试覆盖 16/96 异构节点、显式共享上限、缺失节点预算及旧准入关闭配置。
+
+ 2026-11-16 v2：装配独立完整workflow容量，默认64，仅在完整模式生效。
+diff --git a/docs/interfaces/routing.md b/docs/interfaces/routing.md
+--- a/docs/interfaces/routing.md
++++ b/docs/interfaces/routing.md
+@@ -24,6 +24,7 @@
+ | `internal/routing/adaptive_queue.go` | ✅ 本模块（2026-11-17：有界排队下按新完成请求探测执行槽位） |
+ | `internal/routing/capability.go`、`internal/routing/capability_adapters.go`、`internal/routing/capability_timings.go` | ✅ 本模块（登记于 **2026-09-27**：**后端能力适配层**——12 个通用能力信号的三态语义（`available` / `invalid` / `unavailable`）、把"某一种引擎自报了什么"翻译成通用信号的后端适配器缝、以及**逐请求**计时（响应体 `timings` / `usage.prompt_tokens_details`）与 prefill 单价可估计性策略） |
+ | `internal/routing/first_token.go`、`internal/routing/first_token_test.go` | ✅ 可选首字优先排序、陈旧节点探测与队列唤醒回归 |
++| `internal/routing/first_token_tpot.go`、`internal/routing/first_token_tpot_test.go` | ✅ 首字成本及负载约束内的可选 TPOT 改选与证据 |
+ | `internal/routing/pools.go`、`internal/routing/pools_test.go`、`internal/routing/pools_scheduler_test.go` | ✅ 本模块（登记于 2026-10-29：TTFT/TPOT 双池切分——请求分池、候选过滤、跨池保留容量账本与新增忙原因 `跨池溢出` / `跨池保留容量`） |
+ | `internal/registry/` | ❌ 消费方（只读快照，只在 `Lease` 里改并发计数） |
+ | `internal/config/` | ❌ 只读 `RoutingConfig` 取值 |
+@@ -130,6 +131,30 @@
+ 2026-10-29 修正：短请求保留槽检查扣除已持有长请求租约，避免重复扣减；已有可用预留槽不再虚构一整个prefill等待。池成员满时仍由既有容量过滤/补充池和队列处理，不迁移在途。
+
+ ### 首字优先策略 `first_token`（2026-10-29）
++
++2026-11-18：新增默认关闭的 `Config.FirstTokenTPOTGuard`，由 M0
++`routing.first_token_tpot_guard` 装配，NewScheduler 同样拒绝与其他策略混用。
++开启时先完成原固定平局带/最少在途选择；冷启动与陈旧探测不被 TPOT 改写。
++只在候选的调整后 `Cost`、`RawTTFTMS`、待首字数均不高于原首选时比较 TPOT；
++后端 QueueDepth 有效性须一致，有效时也不得增加。总在途及活跃解码数保留诊断，
++不另作硬门：原 tie 已偏好最少在途，再加同一硬门会使严格非同分的 TPOT 改选失效。
++已有 decode 的干扰由有效同源 TPOT 及可选共享 GPU 成本表达，仍需真实 A/B 验证。
++两端 TTFT 均需真实、正且有限的样本，以及非零、非未来、20 秒内的独立首字时间戳。
++TPOT 依次使用新鲜后端计时 EWMA、真实 usage 换算的 token 信号、有效后端区间指标；
++前两项各检查自身时间戳，后端指标使用 M4/M5 有效位（不以请求也会刷新的 UpdatedAt
++冒充 TPOT 样本时间）。不使用输出块值、配置换算、集群中位数；两端来源必须相同。
++无可靠基线或无同时满足约束且 TPOT 严格更低的候选时，保持原选点。
++
++`ScoreBreakdown.FirstTokenTPOT *FirstTokenTPOTSignal` 为只读证据：MS/Source/Valid、
++TTFTFresh、Pending/ActiveDecode、Queue/QueueValid。`Decision.FirstTokenTPOTGuard`
++记录 Original/Proposed、Redirected、Applied、Reason；Applied 仅在最终原子准入
++接受 Proposed 且确实改选时为 true，容量回退记录 capacity_fallback，不能冒充已应用。
++关闭时两个指针均为 nil。Pick/Explain 使用同一评分证据；原 TTFT 数值、队列、
++容量上限、过滤原因、其他策略保持原义。不迁移已执行请求，不新增探测流量。
++
++以上是**估值与当前负载的约束**，没有把启发式成本声称为延迟置信上界；
++也不保证未来 TTFT。真实模型 C64 交替 A/B、分层 TTFT/回源 TPOT、吞吐和质量门禁
++通过前，保持实验开关关闭。GPU 共享评分与后端批次应分别消融，不能归因于本开关。
+
+ 2026-11-18 变更：可选 `FirstTokenGPUGroups` / `FirstTokenReplicaPenaltyMS` 与 M0
+ 同名配置装配。每张卡聚合全部模型、全部成员（包括本请求已排除成员）的有效剩余
+@@ -2266,6 +2291,8 @@
+
+ ## 变更记录
+
++2026-11-18：新增可关闭的首字估值/待首字压力约束 TPOT 改选；提供信号来源与最终准入证据，保留原探测、共享 GPU 成本、容量和失败回退。真实性能待独立 A/B。
++
+ - 2026-11-17：新增 `internal/routing/adaptive_queue.go` 有界排队反馈控制器和回归测试；启用条件、既有配置复用、硬上限、预填充准入及只读诊断语义见「动态并发控制」。专用 tail/amplification guard 与关闭面维持旧策略。
+
+ 2026-11-17：提高大队列下的有效容量利用率：合并事件与定时兜底都可在成功后连续补槽，首次失败即停，批次受开始时队列深度约束；不再每个空槽等一个重试间隔。新入队通知不会消耗老请求的复检额度或推迟兜底。取消后失败的复检不再把请求重新放回队列；取消已交付租约在队列锁外归还，避免容量释放自锁；取消摘除复用原数组并清空尾引用。开关、容量默认值、错误码、事件合并与复用正确性门槛均不变。
+diff --git a/internal/routing/scheduler.go b/internal/routing/scheduler.go
+--- a/internal/routing/scheduler.go
++++ b/internal/routing/scheduler.go
+@@ -157,6 +157,7 @@
+
+ // Config 是调度器配置。
+ type Config struct {
++	FirstTokenTPOTGuard        bool
+ 	FirstTokenGPUGroups        map[string]string
+ 	FirstTokenReplicaPenaltyMS float64
+
+@@ -559,8 +560,9 @@
+
+ // ScoreBreakdown 是一次打分的完整明细，用于决策日志与消融实验。
+ type ScoreBreakdown struct {
+-	InstanceID string
+-	Capacity   *registry.CapacityObservation `json:"capacity_observation,omitempty"`
++	FirstTokenTPOT *FirstTokenTPOTSignal `json:"first_token_tpot,omitempty"`
++	InstanceID     string
++	Capacity       *registry.CapacityObservation `json:"capacity_observation,omitempty"`
+ 	// BackendIdentityGeneration is assigned by M4 and changes when a backend
+ 	// endpoint, backend model/revision, or registration incarnation changes.
+ 	// M7 uses it to keep completed-request residuals isolated across reloads.
+@@ -968,13 +970,14 @@
+
+ // Decision 是一次调度决策的完整记录。
+ type Decision struct {
+-	Capacity    *registry.CapacityAdmission `json:"-"`
+-	DecodeGuard *DecodeGuardDecision        `json:"decode_guard,omitempty"`
+-	Model       string
+-	Chosen      string
+-	Cost        float64
+-	Strategy    string
+-	DecidedAt   time.Time `json:"decision_timestamp"`
++	FirstTokenTPOTGuard *FirstTokenTPOTDecision     `json:"first_token_tpot_guard,omitempty"`
++	Capacity            *registry.CapacityAdmission `json:"-"`
++	DecodeGuard         *DecodeGuardDecision        `json:"decode_guard,omitempty"`
++	Model               string
++	Chosen              string
++	Cost                float64
++	Strategy            string
++	DecidedAt           time.Time `json:"decision_timestamp"`
+
+ 	// 关键：记录为什么没选别人。这是"决策日志可解释"的核心证据，
+ 	// 也是消融实验（逐个关闭特征看收益变化）的数据基础。
+@@ -1371,6 +1374,10 @@
+
+ // NewScheduler 创建调度器。
+ func NewScheduler(cfg Config, reg *registry.Registry, est Estimator) (*Scheduler, error) {
++	if cfg.FirstTokenTPOTGuard && cfg.Strategy != StrategyFirstToken {
++		return nil, fmt.Errorf("first_token_tpot_guard requires strategy=first_token")
++	}
++
+ 	if cfg.FirstTokenReplicaPenaltyMS < 0 || math.IsNaN(cfg.FirstTokenReplicaPenaltyMS) || math.IsInf(cfg.FirstTokenReplicaPenaltyMS, 0) {
+ 		return nil, fmt.Errorf("first-token replica penalty must be finite and nonnegative")
+ 	}
+@@ -2324,6 +2331,11 @@
+ 			if !probe.TTFTSignalValid {
+ 				strategy = "first_token_cold_probe"
+ 			}
++		} else if cfg.FirstTokenTPOTGuard {
++			preferred, decision.FirstTokenTPOTGuard = firstTokenTPOTPreferred(scored, preferred)
++			if decision.FirstTokenTPOTGuard.Redirected {
++				strategy = "first_token_tpot_guard"
++			}
+ 		}
+ 	} else if serviceMode {
+ 		// ---- 服务曲线模式的选择顺序（冻结，不得颠倒）----
+@@ -2500,6 +2512,13 @@
+ 			decision.Chosen = c.InstanceID
+ 			decision.Cost = c.Cost
+ 			decision.Strategy = strategy
++			if guard := decision.FirstTokenTPOTGuard; guard != nil {
++				guard.Applied = guard.Redirected && c.InstanceID == guard.Proposed
++				if c.InstanceID != guard.Proposed {
++					guard.Reason = "capacity_fallback"
++					decision.Strategy = "first_token_capacity_fallback"
++				}
++			}
+ 			if firstTokenMode {
+ 				if firstTokenProbeID != "" && c.InstanceID != firstTokenProbeID {
+ 					decision.Strategy = "first_token_capacity_fallback"
+@@ -3923,6 +3942,7 @@
+ // 打包之后两个问题一起消失：加锁次数从 4 次降到 1 次，且**没有任何路径
+ // 在锁外读 `s.cfg`**。
+ type scoreConfig struct {
++	FirstTokenTPOTGuard       bool
+ 	Strategy                  string
+ 	TPOTSignalEvidence        bool
+ 	MaxConcurrencyPerInstance int64
+@@ -3952,6 +3972,7 @@
+
+ func scoreConfigFrom(c Config) scoreConfig {
+ 	return scoreConfig{
++		FirstTokenTPOTGuard:       c.FirstTokenTPOTGuard,
+ 		Strategy:                  c.Strategy,
+ 		TPOTSignalEvidence:        c.PredictionGuard.Enabled && c.PredictionGuard.WeightedTPOTMaxRatio >= 1,
+ 		MaxConcurrencyPerInstance: c.MaxConcurrencyPerInstance,
+@@ -4431,6 +4452,9 @@
+ 		b.FirstTokenBaseMS = b.Cost
+ 		b.Cost += w.Concurrency * ttftNorm * float64(pending) / math.Max(1, scfg.QueueNormalize)
+ 		b.PredictedTTFTMS = b.Cost
++		if scfg.FirstTokenTPOTGuard {
++			b.FirstTokenTPOT = firstTokenTPOTSignal(v.Signals, inflight, time.Now())
++		}
+ 	}
+ 	return b
+ }
+diff --git a/internal/routing/first_token_tpot.go b/internal/routing/first_token_tpot.go
+new file mode 100644
+--- /dev/null
++++ b/internal/routing/first_token_tpot.go
+@@ -0,0 +1,100 @@
++// --- 模块边界声明 ---
++// 模块: M7 调度 (internal/routing/)
++// 职责: 首字排序约束内的可选 TPOT 改选及只读证据。
++// 允许修改: internal/routing/。
++// 禁止修改: 不提高准入上限，不以输出块或集群填充值冒充 token 观测。
++// 接口文档: docs/interfaces/routing.md
++// ---
++
++package routing
++
++import (
++	"math"
++	"time"
++
++	"maas-smart-gateway/internal/registry"
++)
++
++// FirstTokenTPOTSignal is evidence, not a promise about future request latency.
++type FirstTokenTPOTSignal struct {
++	MS           float64 `json:"ms"`
++	Source       string  `json:"source"`
++	Valid        bool    `json:"valid"`
++	TTFTFresh    bool    `json:"ttft_fresh"`
++	Pending      int64   `json:"pending"`
++	ActiveDecode int64   `json:"active_decode"`
++	Queue        int64   `json:"queue"`
++	QueueValid   bool    `json:"queue_valid"`
++}
++
++type FirstTokenTPOTDecision struct {
++	Original   string `json:"original"`
++	Proposed   string `json:"proposed"`
++	Redirected bool   `json:"redirected"`
++	Applied    bool   `json:"applied"`
++	Reason     string `json:"reason"`
++}
++
++func firstTokenPositiveFinite(v float64) bool {
++	return v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0)
++}
++
++func firstTokenFresh(at, now time.Time) bool {
++	age := now.Sub(at)
++	return !at.IsZero() && age >= 0 && age <= stalenessFull
++}
++
++func firstTokenTPOTSignal(sig registry.Signals, inflight int64, now time.Time) *FirstTokenTPOTSignal {
++	out := &FirstTokenTPOTSignal{
++		Source: "none", Pending: max(int64(0), inflight-sig.ActiveDecode),
++		ActiveDecode: sig.ActiveDecode, Queue: sig.QueueDepth, QueueValid: sig.QueueDepthVal,
++	}
++	out.TTFTFresh = sig.EWMASamples > 0 && firstTokenPositiveFinite(sig.EWMATTFTMS) && firstTokenFresh(sig.LastSampleAt, now)
++	if sig.LiveTTFTSamples > 0 && !sig.LiveTTFTAt.Before(sig.LastSampleAt) {
++		out.TTFTFresh = firstTokenPositiveFinite(sig.LiveTTFTMS) && firstTokenFresh(sig.LiveTTFTAt, now)
++	}
++	switch {
++	case sig.EWMATPOTSamples > 0 && firstTokenPositiveFinite(sig.EWMATPOTMS) && firstTokenFresh(sig.LastDecodeSampleAt, now):
++		out.MS, out.Source, out.Valid = sig.EWMATPOTMS, "ewma", true
++	case sig.InstantTPOTTokenSamples > 0 && !sig.InstantTPOTTokenDerived &&
++		firstTokenPositiveFinite(sig.InstantTPOTTokenMS) && firstTokenFresh(sig.InstantTPOTTokenAt, now):
++		out.MS, out.Source, out.Valid = sig.InstantTPOTTokenMS, "instant_token", true
++	case sig.BackendTPOTMSVal && firstTokenPositiveFinite(sig.BackendTPOTMS):
++		// M5/M4 invalidate failed, missing, reset and zero-delta scrapes. UpdatedAt
++		// is also refreshed by request traffic, so it is not a TPOT sample clock.
++		out.MS, out.Source, out.Valid = sig.BackendTPOTMS, "backend", true
++	}
++	return out
++}
++
++func firstTokenTPOTPreferred(sorted []ScoreBreakdown, original ScoreBreakdown) (ScoreBreakdown, *FirstTokenTPOTDecision) {
++	decision := &FirstTokenTPOTDecision{Original: original.InstanceID, Proposed: original.InstanceID, Reason: "no_safe_tpot_gain"}
++	base := original.FirstTokenTPOT
++	if base == nil || !base.Valid || !base.TTFTFresh || !firstTokenPositiveFinite(base.MS) || !firstTokenPositiveFinite(original.Cost) || !firstTokenPositiveFinite(original.RawTTFTMS) {
++		decision.Reason = "baseline_signal_unavailable"
++		return original, decision
++	}
++	best := original
++	for _, candidate := range sorted {
++		signal := candidate.FirstTokenTPOT
++		if signal == nil || !signal.Valid || !signal.TTFTFresh || signal.Source != base.Source ||
++			!firstTokenPositiveFinite(signal.MS) ||
++			!firstTokenPositiveFinite(candidate.Cost) || !firstTokenPositiveFinite(candidate.RawTTFTMS) ||
++			candidate.Cost > original.Cost || candidate.RawTTFTMS > original.RawTTFTMS ||
++			signal.Pending > base.Pending || signal.QueueValid != base.QueueValid ||
++			(signal.QueueValid && signal.Queue > base.Queue) {
++			continue
++		}
++		// The baseline's cost bounds this search; the original tie band never grows.
++		// Compare matching source populations, never chunk intervals or imputed peers.
++		if signal.MS < best.FirstTokenTPOT.MS {
++			best = candidate
++		}
++	}
++	decision.Proposed = best.InstanceID
++	decision.Redirected = best.InstanceID != original.InstanceID
++	if decision.Redirected {
++		decision.Reason = "lower_tpot_within_ttft_and_pending_bounds"
++	}
++	return best, decision
++}
+diff --git a/internal/routing/first_token_tpot_test.go b/internal/routing/first_token_tpot_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/routing/first_token_tpot_test.go
+@@ -0,0 +1,193 @@
++package routing
++
++import (
++	"math"
++	"testing"
++	"time"
++
++	"maas-smart-gateway/internal/registry"
++)
++
++func TestFirstTokenTPOTGuardRejectsTTFTAndLoadTrades(t *testing.T) {
++	base := ScoreBreakdown{InstanceID: "base", Cost: 201, RawTTFTMS: 200, EffectiveInflight: 4,
++		FirstTokenTPOT: &FirstTokenTPOTSignal{MS: 50, Source: "ewma", Valid: true, TTFTFresh: true, Pending: 2, ActiveDecode: 2, QueueValid: true, Queue: 1}}
++	for _, tc := range []struct {
++		name     string
++		change   func(*ScoreBreakdown)
++		redirect bool
++	}{
++		{"safe_gain", func(*ScoreBreakdown) {}, true},
++		{"higher_cost_inside_old_tie", func(c *ScoreBreakdown) { c.Cost = 202 }, false},
++		{"slower_observed_ttft", func(c *ScoreBreakdown) { c.RawTTFTMS = 201 }, false},
++		{"more_inflight_with_same_pending_and_faster_decode", func(c *ScoreBreakdown) { c.EffectiveInflight++ }, true},
++		{"more_pending", func(c *ScoreBreakdown) { c.FirstTokenTPOT.Pending++ }, false},
++		{"more_decode_with_same_pending_and_lower_tpot", func(c *ScoreBreakdown) { c.FirstTokenTPOT.ActiveDecode++ }, true},
++		{"more_queue", func(c *ScoreBreakdown) { c.FirstTokenTPOT.Queue++ }, false},
++		{"unknown_queue", func(c *ScoreBreakdown) { c.FirstTokenTPOT.QueueValid = false }, false},
++		{"different_source", func(c *ScoreBreakdown) { c.FirstTokenTPOT.Source = "backend" }, false},
++		{"invalid_tpot", func(c *ScoreBreakdown) { c.FirstTokenTPOT.Valid = false }, false},
++		{"stale_ttft", func(c *ScoreBreakdown) { c.FirstTokenTPOT.TTFTFresh = false }, false},
++		{"no_gain", func(c *ScoreBreakdown) { c.FirstTokenTPOT.MS = 50 }, false},
++		{"nan_tpot", func(c *ScoreBreakdown) { c.FirstTokenTPOT.MS = math.NaN() }, false},
++		{"nan_cost", func(c *ScoreBreakdown) { c.Cost = math.NaN() }, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			candidate := base
++			signal := *base.FirstTokenTPOT
++			candidate.InstanceID, candidate.FirstTokenTPOT = "candidate", &signal
++			candidate.Cost, signal.MS = 200, 30
++			tc.change(&candidate)
++			got, evidence := firstTokenTPOTPreferred([]ScoreBreakdown{candidate, base}, base)
++			if (got.InstanceID != base.InstanceID) != tc.redirect || evidence.Redirected != tc.redirect || evidence.Applied {
++				t.Fatalf("unexpected guarded choice: %+v, %+v", got, evidence)
++			}
++		})
++	}
++	base.FirstTokenTPOT.Valid = false
++	got, evidence := firstTokenTPOTPreferred(nil, base)
++	if got.InstanceID != base.InstanceID || evidence.Reason != "baseline_signal_unavailable" {
++		t.Fatal("unknown baseline must not be replaced")
++	}
++}
++
++func TestFirstTokenTPOTSignalRejectsUnknownUnitsAndStaleSamples(t *testing.T) {
++	now := time.Now()
++	for _, tc := range []struct {
++		name string
++		sig  registry.Signals
++		want string
++	}{
++		{"missing", registry.Signals{}, "none"},
++		{"chunks", registry.Signals{InstantTPOTSamples: 10, InstantTPOTMS: 1, InstantTPOTAt: now}, "none"},
++		{"derived", registry.Signals{InstantTPOTTokenSamples: 10, InstantTPOTTokenMS: 1, InstantTPOTTokenAt: now, InstantTPOTTokenDerived: true}, "none"},
++		{"usage_calibrated", registry.Signals{InstantTPOTTokenSamples: 10, InstantTPOTTokenMS: 40, InstantTPOTTokenAt: now}, "instant_token"},
++		{"no_timestamp", registry.Signals{EWMATPOTSamples: 10, EWMATPOTMS: 40}, "none"},
++		{"stale", registry.Signals{EWMATPOTSamples: 10, EWMATPOTMS: 40, LastDecodeSampleAt: now.Add(-stalenessFull - time.Second)}, "none"},
++		{"future", registry.Signals{EWMATPOTSamples: 10, EWMATPOTMS: 40, LastDecodeSampleAt: now.Add(time.Second)}, "none"},
++		{"ewma", registry.Signals{EWMATPOTSamples: 10, EWMATPOTMS: 40, LastDecodeSampleAt: now}, "ewma"},
++		{"backend", registry.Signals{BackendTPOTMS: 40, BackendTPOTMSVal: true}, "backend"},
++		{"invalid_backend", registry.Signals{BackendTPOTMS: 1}, "none"},
++		{"nan", registry.Signals{BackendTPOTMS: math.NaN(), BackendTPOTMSVal: true}, "none"},
++		{"inf", registry.Signals{BackendTPOTMS: math.Inf(1), BackendTPOTMSVal: true}, "none"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			sig := tc.sig
++			sig.EWMASamples, sig.EWMATTFTMS, sig.LastSampleAt = 1, 200, now
++			got := firstTokenTPOTSignal(sig, 3, now)
++			if got.Source != tc.want || got.Valid != (tc.want != "none") || !got.TTFTFresh || got.Pending != 3 {
++				t.Fatalf("wrong signal: %+v", got)
++			}
++			sig.LastSampleAt = now.Add(-stalenessFull - time.Second)
++			if firstTokenTPOTSignal(sig, 0, now).TTFTFresh {
++				t.Fatal("TPOT must not refresh TTFT")
++			}
++		})
++	}
++}
++
++func TestFirstTokenTPOTGuardPickAndExplain(t *testing.T) {
++	for _, enabled := range []bool{false, true} {
++		reg := buildRegistry(t, 32768, "a", "b")
++		for id, tpot := range map[string]float64{"a": 50, "b": 30} {
++			inst := reg.Get(id)
++			inst.ForceHealthy()
++			inst.OnRequestStart()
++			inst.OnRequestEnd(.2, 200, false)
++			inst.OnRequestDecode(.2, tpot, 32)
++		}
++		cfg := DefaultConfig()
++		cfg.Strategy, cfg.FirstTokenTPOTGuard, cfg.MaxConcurrencyPerInstance = StrategyFirstToken, enabled, 1
++		s, err := NewScheduler(cfg, reg, fakeEstimator{tokens: 10})
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(s.Close)
++		scores, _, _, err := s.Explain("m1", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		for _, score := range scores {
++			if score.Cost != 200 || score.PredictedTTFTMS != 200 || (score.FirstTokenTPOT != nil) != enabled {
++				t.Fatalf("guard changed TTFT cost or off evidence: %+v", score)
++			}
++		}
++		view, decision, lease, err := s.Pick("m1", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		want := "a"
++		if enabled {
++			want = "b"
++		}
++		if view.ID != want {
++			t.Fatalf("enabled=%v: got %s, want %s", enabled, view.ID, want)
++		}
++		if enabled && (decision.FirstTokenTPOTGuard == nil || !decision.FirstTokenTPOTGuard.Applied || decision.Strategy != "first_token_tpot_guard") {
++			t.Fatalf("missing applied evidence: %+v", decision)
++		}
++		if !enabled && decision.FirstTokenTPOTGuard != nil {
++			t.Fatal("OFF must not create evidence")
++		}
++		other, _, second, err := s.Pick("m1", nil)
++		if err != nil || other.ID == view.ID {
++			t.Fatalf("capacity must remain enforced: %s %v", other.ID, err)
++		}
++		second.Cancel()
++		lease.Cancel()
++		if s.TotalReserved() != 0 {
++			t.Fatal("reservation leaked")
++		}
++	}
++	cfg := DefaultConfig()
++	cfg.FirstTokenTPOTGuard = true
++	if _, err := NewScheduler(cfg, nil, nil); err == nil {
++		t.Fatal("direct constructor accepted incompatible strategy")
++	}
++}
++
++func TestFirstTokenTPOTGuardCanImproveNonTiedBaseline(t *testing.T) {
++	// The old tie breaker picks idle b at 201 ms instead of a at 200 ms.
++	// a is already decoding, but has no pending first tokens and faster TPOT.
++	for _, enabled := range []bool{false, true} {
++		reg := buildRegistry(t, 32768, "a", "b")
++		for id, latency := range map[string]float64{"a": 200, "b": 201} {
++			inst := reg.Get(id)
++			inst.ForceHealthy()
++			inst.OnRequestStart()
++			inst.OnRequestEnd(.2, latency, false)
++			tpot := 50.0
++			if id == "a" {
++				tpot = 30
++			}
++			inst.OnRequestDecode(.2, tpot, 32)
++		}
++		inst := reg.Get("a")
++		inst.OnRequestStart()
++		work := inst.BeginWork(32)
++		work.StartDecode()
++		cfg := DefaultConfig()
++		cfg.Strategy, cfg.FirstTokenTPOTGuard = StrategyFirstToken, enabled
++		s, err := NewScheduler(cfg, reg, fakeEstimator{tokens: 10})
++		if err != nil {
++			t.Fatal(err)
++		}
++		view, decision, lease, err := s.Pick("m1", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		want := "b"
++		if enabled {
++			want = "a"
++		}
++		if view.ID != want {
++			t.Fatalf("enabled=%v: chose %s, want %s", enabled, view.ID, want)
++		}
++		if enabled && (decision.PredictedTTFTMS != 200 || !decision.FirstTokenTPOTGuard.Applied) {
++			t.Fatalf("real non-tied choice did not honor TTFT bound: %+v", decision)
++		}
++		lease.Cancel()
++		work.Finish()
++		inst.OnRequestEndCanceled()
++		s.Close()
++	}
++}
+diff --git a/cmd/gateway/main.go b/cmd/gateway/main.go
+--- a/cmd/gateway/main.go
++++ b/cmd/gateway/main.go
+@@ -394,27 +394,27 @@
+ 			l3AdmissionSummary = l3AdmissionDescription(l3Stage1Opts, l3TuningOpts)
+ 			evictionOpts, queryMemoOpts := semanticLifecycleOptions(l3)
+ 			cacheOpts.Semantic = &cache.SemanticOptions{
+-				Eviction:             evictionOpts,
+-				QueryMemo:            queryMemoOpts,
+-				AnswerGuard:          cache.SemanticAnswerGuardOptions{Enabled: l3.AnswerGuard.Enabled, MaxAnswerBytes: l3.AnswerGuard.MaxAnswerBytes},
+-				Enabled:              true,
+-				Mode:                 l3.Mode,
+-				KnowledgeRevision:    l3.KnowledgeRevision,
+-				ContextWindowTokens:  l3.ContextWindowTokens,
+-				ChunkTokens:          l3.ChunkTokens,
+-				ChunkOverlapTokens:   l3.ChunkOverlapTokens,
+-				DenseCandidates:      l3.DenseCandidates,
+-				SparseCandidates:     l3.SparseCandidates,
+-				FusedCandidates:      l3.FusedCandidates,
+-				RerankCandidates:     l3.RerankCandidates,
+-				QueryBudget:          time.Duration(l3.QueryBudgetMS) * time.Millisecond,
+-				CompleteLookup:       l3.CompleteLookup,
++				Eviction:                   evictionOpts,
++				QueryMemo:                  queryMemoOpts,
++				AnswerGuard:                cache.SemanticAnswerGuardOptions{Enabled: l3.AnswerGuard.Enabled, MaxAnswerBytes: l3.AnswerGuard.MaxAnswerBytes},
++				Enabled:                    true,
++				Mode:                       l3.Mode,
++				KnowledgeRevision:          l3.KnowledgeRevision,
++				ContextWindowTokens:        l3.ContextWindowTokens,
++				ChunkTokens:                l3.ChunkTokens,
++				ChunkOverlapTokens:         l3.ChunkOverlapTokens,
++				DenseCandidates:            l3.DenseCandidates,
++				SparseCandidates:           l3.SparseCandidates,
++				FusedCandidates:            l3.FusedCandidates,
++				RerankCandidates:           l3.RerankCandidates,
++				QueryBudget:                time.Duration(l3.QueryBudgetMS) * time.Millisecond,
++				CompleteLookup:             l3.CompleteLookup,
+ 				CompleteLookupMaxWorkflows: int(l3.CompleteLookupMaxWorkflows),
+-				SyncBudget:           time.Duration(l3.SyncBudgetMS) * time.Millisecond,
+-				ProfileQueueCapacity: l3.ProfileQueueCapacity,
+-				MaxEntries:           l3.MaxEntries,
+-				TTL:                  time.Duration(l3.TTLSeconds) * time.Second,
+-				ShadowSampleRatio:    l3.ShadowSampleRatio,
++				SyncBudget:                 time.Duration(l3.SyncBudgetMS) * time.Millisecond,
++				ProfileQueueCapacity:       l3.ProfileQueueCapacity,
++				MaxEntries:                 l3.MaxEntries,
++				TTL:                        time.Duration(l3.TTLSeconds) * time.Second,
++				ShadowSampleRatio:          l3.ShadowSampleRatio,
+ 				Score: cache.SemanticScoreOptions{
+ 					Question: l3.Score.Question, Evidence: l3.Score.Evidence, Session: l3.Score.Session, Slots: l3.Score.Slots,
+ 					Threshold: l3.Score.Threshold, Margin: l3.Score.Margin,
+@@ -680,6 +680,7 @@
+ 	// 只有显式给出正数才覆盖。策略名走 M0 的收敛方法，
+ 	// 因此"配置里没写"等价于 weighted_cost（既有的加权评分）。
+ 	sc.Strategy = cfg.RoutingStrategy()
++	sc.FirstTokenTPOTGuard = cfg.Routing.FirstTokenTPOTGuard
+ 	if cfg.Routing.Estimate.DecodeCapacity > 0 {
+ 		sc.DecodeCapacity = cfg.Routing.Estimate.DecodeCapacity
+ 	}
+diff --git a/cmd/gateway/first_token_tpot_test.go b/cmd/gateway/first_token_tpot_test.go
+new file mode 100644
+--- /dev/null
++++ b/cmd/gateway/first_token_tpot_test.go
+@@ -0,0 +1,49 @@
++package main
++
++import (
++	"context"
++	"io"
++	"testing"
++
++	"maas-smart-gateway/internal/accesslog"
++	"maas-smart-gateway/internal/config"
++)
++
++func TestFirstTokenTPOTGuardAssemblyWithSharedGPU(t *testing.T) {
++	for _, enabled := range []bool{false, true} {
++		cfg := &config.Config{Models: []config.ModelConfig{{
++			Name: "m1", BackendModel: "m1", MaxContext: 32768,
++			Endpoints: []config.EndpointConfig{
++				{ID: "a", URL: "http://127.0.0.1:19011", Weight: 1},
++				{ID: "b", URL: "http://127.0.0.1:19012", Weight: 1},
++			},
++		}}}
++		cfg.Routing.Strategy = config.RoutingStrategyFirstToken
++		cfg.Routing.FirstTokenTPOTGuard = enabled
++		cfg.Routing.FirstTokenGPUGroups = map[string]string{"a": "gpu0", "b": "gpu0"}
++		reg, sched, _, err := buildDynamicRouting(context.Background(), cfg, accesslog.New(io.Discard, accesslog.LevelError))
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(sched.Close)
++		for id, tpot := range map[string]float64{"a": 50, "b": 30} {
++			inst := reg.Get(id)
++			inst.ForceHealthy()
++			inst.OnRequestStart()
++			inst.OnRequestEnd(.2, 200, false)
++			inst.OnRequestDecode(.2, tpot, 32)
++		}
++		view, decision, lease, err := sched.Pick("m1", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		lease.Cancel()
++		want := "a"
++		if enabled {
++			want = "b"
++		}
++		if view.ID != want || (decision.FirstTokenTPOTGuard != nil) != enabled {
++			t.Fatalf("enabled=%v: assembly chose %s, expected %s; guard=%+v", enabled, view.ID, want, decision.FirstTokenTPOTGuard)
++		}
++	}
++}

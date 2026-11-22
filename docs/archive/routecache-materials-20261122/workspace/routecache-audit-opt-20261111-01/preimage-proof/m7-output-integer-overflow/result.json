@@ -1,0 +1,44 @@
+{
+  "group": "m7-output-integer-overflow",
+  "toolchain": "go version go1.27.4 windows/amd64",
+  "command": [
+    "workspace/routecache-audit-opt-20261111-01\\toolchain\\go\\bin\\go.exe",
+    "test",
+    "-v",
+    "-overlay",
+    "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\m7-output-integer-overflow\\overlay.json",
+    "./internal/routing",
+    "-run",
+    "^(?:TestOutputTokenScannerCannotWrapOverflowIntoSmallPositive)$",
+    "-count=1"
+  ],
+  "cwd": "workspace/routecache-final-engineering-20261106",
+  "environment": {
+    "GOCACHE": "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\gocache",
+    "GOTMPDIR": "workspace/routecache-audit-opt-20261111-01\\preimage-proof\\tmp",
+    "GOTOOLCHAIN": "local",
+    "GOENV": "off"
+  },
+  "exit_code": 1,
+  "duration_seconds": 3.013,
+  "expected_failing_tests": [
+    "TestOutputTokenScannerCannotWrapOverflowIntoSmallPositive"
+  ],
+  "observed_failing_tests": [
+    "TestOutputTokenScannerCannotWrapOverflowIntoSmallPositive"
+  ],
+  "missing_assertion_messages": [],
+  "original_defect_assertion_failure_verified": true,
+  "originals": [
+    {
+      "path": "internal/routing/json_top.go",
+      "snapshot_sha256": "3a3f3b89dfa600db701da32f84f6f4c73b8836a044d85b869af7d78c8f2a98aa"
+    }
+  ],
+  "test_file": "internal/routing/json_overflow_test.go",
+  "test_sha256_before": "22c1fe10f2c25ae936b39ed5c2cc244e01be1b9157597785ec4e3a6066988031",
+  "test_sha256_after": "22c1fe10f2c25ae936b39ed5c2cc244e01be1b9157597785ec4e3a6066988031",
+  "stdout_sha256": "bca514985c1aba8966845fdecda472867eb4bd436c94ffd3797b76c273caf2fa",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "scope": "Snapshot originals overlaid on frozen working tree; only named regression tests executed. No working source modified."
+}

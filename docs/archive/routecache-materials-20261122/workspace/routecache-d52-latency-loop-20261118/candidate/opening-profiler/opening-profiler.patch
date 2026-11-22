@@ -1,0 +1,596 @@
+--- a/runner/pair.py
++++ b/runner/pair.py
+@@ -55,6 +55,7 @@
+     p.add_argument("--engine-value")
+     p.add_argument("--reference-run", help="Completed local results ID for a same-gateway engine comparison")
+     p.add_argument("--engine-profile-from", help="Closed original-gateway MTP2 archive for a gateway comparison")
++    p.add_argument("--profile-opening", action="store_true", help="Diagnostic Torch opening capture on one C32 or C64 pair")
+     p.add_argument("--profile-kernels", action="store_true", help="Diagnostic steady native kernel capture on one high-concurrency matched pair")
+     p.add_argument("--reranker-cpu", action="store_true", help="Measure the same private reranker on CPU against a closed gateway run")
+     p.add_argument("--reranker-ubatch", type=int, choices=(1024,), help="Measure the frozen GPU reranker with -ub 1024")
+@@ -69,6 +70,9 @@
+     a = p.parse_args()
+     if not re.fullmatch(RUN_ID, a.id) or len(set(a.levels)) != len(a.levels):
+         p.error("invalid job ID or duplicate concurrency")
++    if a.profile_opening and (a.action not in ("plan", "start") or a.levels not in ([32], [64])
++                              or a.repeats != 1 or not a.engine_profile_from or a.profile_kernels):
++        p.error("opening profiling requires one C32 or C64 pair, a verified engine profile and no steady capture")
+     if a.profile_kernels and (a.action not in ("plan", "start") or a.levels not in ([128], [256])
+                               or a.repeats != 1 or not a.engine_profile_from):
+         p.error("kernel profiling requires a verified engine profile and one C128 or C256 pair")
+@@ -171,6 +175,8 @@
+     campaign = read("campaign-plan.json")
+     matrix = read("matrix-result.json")
+     upload = read("upload-sha256.json")
++    require("profile_opening" not in parent and "opening_capture.py" not in upload,
++            "Opening diagnostics cannot serve as a reference archive")
+     status = read("status.json")
+     require(status["stage"] == "COMPLETE", "run is incomplete")
+     sha, input_sha = plan["candidate_sha"], INPUT_HASHES["main.jsonl"]
+@@ -540,6 +546,11 @@
+         plan["engine_profile_from"] = reference_scope(HERE.parent / "results" / ident, ident, plan, engine_profile=True)
+     if getattr(a, "profile_kernels", False):
+         plan["profile_kernels"] = True
++    if getattr(a, "profile_opening", False):
++        if (HERE.parent / "results" / a.id).exists():
++            raise ValueError("Opening profiling requires a new private job ID")
++        plan["profile_opening"] = True
++        plan["diagnostic_only"] = True
+     return plan
+
+ def launch(c, sftp, a, root, plan):
+@@ -549,7 +560,9 @@
+            "spec.json":json.dumps(plan).encode()}
+     if a.candidate:
+         files["candidate.bin"]=a.candidate.read_bytes()
+-    if plan.get("profile_kernels"):
++    if plan.get("profile_opening"):
++        files["opening_capture.py"] = (HERE / "opening_capture.py").read_bytes()
++    if plan.get("profile_kernels") or plan.get("profile_opening"):
+         files["kernel_capture.py"] = (HERE / "kernel_capture.py").read_bytes()
+         files["engine_kernel_time.py"] = (HERE.parent / "analysis/engine_kernel_time.py").read_bytes()
+     if a.mps_mode:
+@@ -690,6 +703,8 @@
+                     names.append(folder+"reranker-ubatch.json")
+                 if plan.get("linear_fallback"):
+                     names.append(folder+"linear-fallback.json")
++                if plan.get("profile_opening"):
++                    names.append(folder+"opening-profile.json")
+                 if plan.get("profile_kernels"):
+                     names.extend(folder+p for p in ("kernel-profile.json", "kernel-profile-error.json"))
+                 if plan.get("mps_mode")=="mps":
+--- a/runner/run_pair.py
++++ b/runner/run_pair.py
+@@ -486,6 +486,13 @@
+             if plan.get("profile_kernels"):
+                 from kernel_capture import sample
+                 arms[role] = sample(ROOT, tag, lambda: campaign.run_window(concurrency, role, tag, 60), save)
++            elif plan.get("profile_opening"):
++                from opening_capture import sample
++
++                def check_opening_engines():
++                    return engine_guard(campaign, runtime, uuids, check_default_keepalive=True)
++
++                arms[role] = sample(ROOT, campaign, tag, role, concurrency, engines, check_opening_engines, save)
+             else:
+                 arms[role] = campaign.run_window(concurrency, role, tag, 60)
+             if reranker_guard:
+@@ -551,7 +558,7 @@
+             assert keepalive_before == keepalive_after == expected
+             result["verified_http_keepalive_seconds_by_port"] = keepalive_after
+         result["checks"]["all_reuse_measured"] = quality["oracle_correct"] == quality["reused"]
+-        if plan.get("profile_kernels"):
++        if plan.get("profile_kernels") or plan.get("profile_opening"):
+             result["checks"]["unprofiled_latency_measurement"] = False
+         for role, a in arms.items():
+             result[role] = dict(requests=a["counts"]["requests"], failed=a["counts"]["failed"],
+@@ -614,6 +621,16 @@
+         return
+     os.umask(0o077)
+     assert all(hashfile(ROOT / n) == h for n,h in load(ROOT/"upload-sha256.json").items())
++    if "profile_opening" in plan:
++        if (plan["profile_opening"] is not True or plan.get("diagnostic_only") is not True or
++                not plan.get("engine_profile_from") or "profile_kernels" in plan or
++                plan["levels"] not in ([32], [64]) or type(plan["repeats"]) is not int or plan["repeats"] != 1 or
++                plan["seconds"] != 60 or plan["seed_protocol"] != "historical" or
++                plan.get("reranker_cpu") or plan.get("linear_fallback") or "reranker_ubatch" in plan or
++                ROOT.name != "latency-loop-" + plan["id"] or
++                not {"opening_capture.py", "kernel_capture.py", "engine_kernel_time.py"} <=
++                load(ROOT/"upload-sha256.json").keys()):
++            raise ValueError("Invalid private diagnostic opening profile scope")
+     status("PREFLIGHT")
+     before = snapshot()
+     inventory_guard(before)
+@@ -692,6 +709,9 @@
+                 raise ValueError("Invalid native profiling scope")
+             from kernel_capture import configure
+             configure(runtime, ROOT)
++        if plan.get("profile_opening"):
++            from opening_capture import setup
++            setup(ROOT, BENCH, runtime)
+         mps_guard = None
+         if plan.get("mps_mode"):
+             from private_mps import lifecycle, require, runtime_for_job
+--- a/acceptance/accept.py
++++ b/acceptance/accept.py
+@@ -753,7 +753,8 @@
+     }
+     if not diagnostic:
+         global_checks["formal_seed_protocol"] = seed_protocol == "historical" and not legacy
+-    if plan.get("profile_kernels"):
++    if (plan.get("profile_kernels") or "profile_opening" in plan or "profile_opening" in frozen or
++            "opening_capture.py" in upload):
+         global_checks["unprofiled_latency_measurement"] = False
+     try:
+         global_checks["real_d52_and_clean_release"] = all((before, after, cleanup)) and d52_inventory(before, after, cleanup)
+--- /dev/null
++++ b/runner/opening_capture.py
+@@ -0,0 +1,468 @@
++"""One diagnostic native opening capture per arm of a private D52 pair."""
++from collections import Counter, defaultdict
++from concurrent.futures import ThreadPoolExecutor, wait
++import gzip
++import hashlib
++import json
++import math
++from pathlib import Path
++import threading
++import time
++from types import SimpleNamespace
++
++from engine_kernel_time import read_trace
++from kernel_capture import PORTS, configure, endpoint, files
++
++CAMPAIGN_SHA = "4654efccd01ead51ace96f73b957e8cd64fd8c0c3839e4dace1dee28a1b8e7c0"
++NATIVE_SHA = "efbac1a771e405697f0d494b22770b52c657f02ff7f68ca2477611cad500e661"
++PROFILER_SOURCES = {
++    "profiler/wrapper.py": "31f8a33afd23e67a2ade5a95d0d837a03b0a9164d5b18acf561d948c9ae6c06c",
++    "v1/worker/gpu_worker.py": "61eb2c62031337ca131d5610b5d5b2998630e159b48e1066b8d80bb68b4594ef",
++    "entrypoints/serve/profile/api_router.py": "b943c3a2201134e2d0b38bfa86d00e8b5685f5be6a54f6c7178dee784c1b78e5",
++    "config/profiler.py": "981161215276d72564567d368d05d086621c831b2d1da79c8a8cff6963b5a305",
++}
++BACKENDS = dict(zip(("qwen-gpu0-a", "qwen-gpu0-b", "qwen-gpu1-a", "qwen-gpu1-b"), PORTS))
++LOOPBACK = "127.0.0.1"
++GATEWAY_PORT = 28093
++OPENING_STOP_SECONDS = 8
++QUIET_SECONDS = .75
++
++
++def require(condition, reason):
++    if not condition:
++        raise ValueError(reason)
++
++
++def sha(path):
++    with path.open("rb") as stream:
++        return hashlib.file_digest(stream, "sha256").hexdigest()
++
++
++def read(path):
++    return json.loads(path.read_bytes())
++
++
++def url(port):
++    return f"http://{LOOPBACK}:{port}"
++
++
++def setup(root, bench, runtime):
++    require(sha(bench / "campaign.py") == CAMPAIGN_SHA and
++            sha(bench / "helpers/native.py") == NATIVE_SHA, "Frozen D52 opening source differs")
++    services = [s for s in runtime["services"] if s.get("port") in PORTS]
++    require(sorted(s["port"] for s in services) == list(PORTS), "Expected four native services")
++    for service in services:
++        port, args = service["port"], service["args"]
++        for flag, value in (("--host", LOOPBACK), ("--port", str(port)),
++                            ("--tensor-parallel-size", "1"), ("--max-num-seqs", "32")):
++            require(args.count(flag) == 1 and args[args.index(flag) + 1] == value,
++                    "Opening engine binding or 128-slot capacity differs")
++        require(args.count("--speculative-config") == 1, "Missing or duplicate MTP configuration")
++        spec = json.loads(args[args.index("--speculative-config") + 1])
++        require(spec == {"method": "mtp", "num_speculative_tokens": 2}, "Expected two MTP draft tokens")
++    python, = {s["args"][0] for s in services}
++    package, = Path(python).parent.parent.glob("lib/python*/site-packages/vllm")
++    require(all(sha(package / name) == digest for name, digest in PROFILER_SOURCES.items()),
++            "Installed vLLM profiler source differs")
++    configure(runtime, root)
++    for service in services:
++        cfg = json.loads(service["args"][-1])
++        # This pinned wrapper stops after count > max_iterations, hence at step eight.
++        cfg.update(max_iterations=7, delay_iterations=0, warmup_iterations=0, wait_iterations=0)
++        service["args"][-1] = json.dumps(cfg, separators=(",", ":"))
++
++
++def verify_listeners(engines, ports):
++    import psutil
++
++    listeners = defaultdict(list)
++    for connection in psutil.net_connections(kind="tcp"):
++        if connection.status == psutil.CONN_LISTEN and connection.laddr.port in ports:
++            listeners[connection.laddr.port].append((connection.laddr.ip, connection.pid))
++    for engine in engines:
++        port, pid = engine["port"], engine["pid"]
++        if port in ports:
++            require(listeners[port] == [(LOOPBACK, pid)] and
++                    psutil.Process(pid).create_time() == engine["create_time"],
++                    f"Wrong profiler listener owner on {port}")
++
++
++def snapshot(root):
++    return {str(port): {name: sha(root / "kernel-traces" / str(port) / name)
++                        for name in files(root, port)} for port in PORTS}
++
++
++def anchor():
++    before = time.monotonic_ns()
++    wall = time.time_ns()
++    after = time.monotonic_ns()
++    return {"wall_ns": wall, "mono_before_ns": before, "mono_after_ns": after}
++
++
++def capture(root, engines, prior, native, startup, proof):
++    cancel = threading.Event()
++    attempted = set()
++    proof.update(start_ack_ns={}, start_errors={}, stop_ack_ns={}, stop_errors={}, demand_seen_ns={})
++
++    def control(port, action):
++        before = time.time_ns()
++        acknowledgement = endpoint(port, action)
++        after = time.time_ns()
++        require(before - 1024 <= acknowledgement * 1e9 <= after + 1024,
++                f"Out-of-order {action} acknowledgement on {port}")
++        return after
++
++    def stop(port):
++        try:
++            # A timeout from start can still leave that worker armed.
++            verify_listeners(engines, {port})
++            proof["stop_ack_ns"][port] = control(port, "stop_profile")
++        except Exception as exc:
++            proof["stop_errors"][port] = f"{type(exc).__name__}: {exc}"
++
++    def watch(pool):
++        first_demand = None
++        last_demand = None
++        try:
++            deadline = time.monotonic() + startup
++            while not cancel.is_set():
++                running = list(pool.map(lambda p: endpoint(p, "metrics"), PORTS))
++                now = time.monotonic()
++                for port, count in zip(PORTS, running):
++                    if count > 0:
++                        proof["demand_seen_ns"].setdefault(port, time.time_ns())
++                exported = {p for p in PORTS if files(root, p).keys() - prior[str(p)].keys()}
++                if any(running) or exported:
++                    if first_demand is None:
++                        first_demand = last_demand = now
++                        deadline = now + OPENING_STOP_SECONDS
++                    if any(running):
++                        last_demand = now
++                    # Unused ports never gate stopping. This witness is provisional
++                    # until the complete native opening cohort identifies every active port.
++                    if set(proof["demand_seen_ns"]) <= exported and now - first_demand >= QUIET_SECONDS:
++                        return "observed_ports_exported"
++                    if now - last_demand >= QUIET_SECONDS:
++                        return "observed_demand_quiet"
++                if now >= deadline:
++                    return "startup_deadline" if first_demand is None else "opening_deadline"
++                cancel.wait(.15)
++            return "native_returned"
++        finally:
++            list(pool.map(stop, sorted(attempted)))
++            proof["clock_stop"] = anchor()
++
++    with ThreadPoolExecutor(max_workers=len(PORTS)) as pool:
++        verify_listeners(engines, set(PORTS))
++        require(not any(pool.map(lambda p: endpoint(p, "metrics"), PORTS)), "Native engines are busy before opening")
++        proof["clock_begin"] = anchor()
++        attempted.update(PORTS)
++        starts = {p: pool.submit(control, p, "start_profile") for p in PORTS}
++        try:
++            for port, future in starts.items():
++                try:
++                    proof["start_ack_ns"][port] = future.result()
++                except Exception as exc:
++                    proof["start_errors"][port] = f"{type(exc).__name__}: {exc}"
++            require(not proof["start_errors"], "Start acknowledgement failed: " + str(proof["start_errors"]))
++            verify_listeners(engines, set(PORTS))
++            proof["native_entry_ns"] = time.time_ns()
++            require(max(proof["start_ack_ns"].values()) <= proof["native_entry_ns"], "Late start acknowledgement")
++        except BaseException:
++            wait(starts.values())
++            list(pool.map(stop, sorted(attempted)))
++            proof["clock_stop"] = anchor()
++            raise
++        with ThreadPoolExecutor(max_workers=1) as supervisor:
++            watcher = supervisor.submit(watch, pool)
++            try:
++                return native()
++            finally:
++                proof["native_return_ns"] = time.time_ns()
++                cancel.set()
++                proof["stop_reason"] = watcher.result()
++
++
++def records(paths):
++    for path in paths:
++        with path.open(encoding="utf8") as stream:
++            for line in stream:
++                if line.strip():
++                    yield json.loads(line)
++
++
++def inventory(paths):
++    result = {}
++    for row in records(paths):
++        meta = row["metadata"]
++        key = (meta["session_num"], meta["x_request_id"])
++        require(isinstance(key[1], str) and key[1] and key not in result, "Missing or duplicate native identity")
++        result[key] = row
++    return result
++
++
++def opening_rows(folder, analysis, role, proof):
++    from analyze import parse_raw
++
++    art = folder / "native/artifacts"
++    metrics = inventory(sorted(art.glob("**/profile_export.jsonl")))
++    raw = inventory(sorted(art.glob("**/profile_export_raw.jsonl")) or sorted(art.glob("**/raw_records_*.jsonl")))
++    end = proof["native_return_ns"]
++    begin = proof["native_entry_ns"]
++    require(raw and raw.keys() == metrics.keys(), "Missing native opening or incomplete raw/metric join")
++    clocks = ("request_start_ns", "request_end_ns", "benchmark_phase")
++    rows = []
++    for key, source in raw.items():
++        metric = metrics[key]
++        meta = source["metadata"]
++        start, terminal, phase = (meta[n] for n in clocks)
++        require(tuple(metric["metadata"][n] for n in clocks) == (start, terminal, phase) and
++                type(start) is int and type(terminal) is int and begin <= start < terminal <= end,
++                "Late start acknowledgement or cross-window native request clock")
++        require(phase == "profiling", "Native warmup or non-profiling traffic can consume opening steps")
++        rows.append((start, terminal, source, metric))
++    counts = analysis["counts"]
++    require(len(rows) == counts["requests"] == counts["native_raw_records"] == counts["native_metric_records"],
++            "Native opening denominator does not reconcile with campaign audit")
++    first_terminal = min(row[1] for row in rows)
++    selected = sorted((row for row in rows if row[0] < first_terminal), key=lambda row: (row[0], row[1]))
++    require(selected, "No native opening requests")
++    result = []
++    for start, terminal, source, metric in selected:
++        parsed = parse_raw(source, metric, {}, None)
++        trace = metric["trace_data"]
++        port = trace.get("remote_port")
++        peer_verified = (trace.get("remote_ip") == LOOPBACK and type(port) is int and
++                         port in (PORTS if role == "D" else (GATEWAY_PORT,)))
++        ttft = parsed["ttft_ms"]
++        first = start + round(ttft * 1e6) if type(ttft) in (int, float) and math.isfinite(ttft) else start
++        first_verified = bool(parsed["content_chunks"] and start < first <= terminal)
++        if role == "D":
++            backend = next((node for node, actual_port in BACKENDS.items() if port == actual_port), None)
++        else:
++            backend = parsed["backend"]
++        result.append(dict(start_ns=start, first_content_ns=first if first_verified else None, terminal_ns=terminal,
++                           request_id=parsed["request_id"], session_num=parsed["session_num"],
++                           cache_status=parsed["cache_status"], backend=backend, ok=parsed["ok"],
++                           native_http_peer_port=port if peer_verified else None,
++                           client_ttft_ms=ttft if first_verified else None,
++                           port=port if role == "D" and peer_verified else None))
++    return len(rows), first_terminal, result
++
++
++def assign_gateway(folder, rows):
++    expected = {r["request_id"] for r in rows}
++    require(None not in expected and "" not in expected and len(expected) == len(rows),
++            "Missing or duplicate opening gateway request ID")
++    events = {}
++    with (folder / "gateway.log").open(encoding="utf8") as stream:
++        for line in stream:
++            try:
++                event = json.loads(line)
++            except json.JSONDecodeError:
++                continue
++            rid = event.get("request_id")
++            if rid in expected and event.get("msg") == "request":
++                require(rid not in events, "Duplicate opening gateway request log")
++                events[rid] = event
++    require(events.keys() == expected, "Missing opening gateway request log")
++    for row in rows:
++        event = events[row["request_id"]]
++        require(event.get("retries", 0) == 0, "Opening gateway retries require separate attribution")
++        if row["cache_status"] in ("HIT", "MERGED"):
++            require(event.get("backend_id") in (None, "", "cache"),
++                    "Opening cache response also reports a native backend")
++            continue
++        node = event.get("backend_id")
++        handler, elapsed = event.get("handler_enter_unix_ns"), event.get("upstream_attempt_dispatch_elapsed_ns")
++        require(row["cache_status"] in ("MISS", "BYPASS") and node in BACKENDS and node == row["backend"] and
++                type(handler) is int and type(elapsed) is int and elapsed >= 0 and
++                row["start_ns"] <= handler <= handler + elapsed <= row["first_content_ns"],
++                "Unverified opening gateway backend or dispatch clock")
++        row.update(port=BACKENDS[node], gateway_dispatch_ns=handler + elapsed)
++
++
++def merge(spans):
++    merged = []
++    for left, right in sorted(spans):
++        if merged and left <= merged[-1][1]:
++            merged[-1][1] = max(right, merged[-1][1])
++        else:
++            merged.append([left, right])
++    return merged
++
++
++def family(name):
++    for needle, label in (("marlin::marlin", "marlin"),
++                          ("fused_sigmoid_gating_delta_rule_update_kernel", "fused_sigmoid_gating_delta_rule_update"),
++                          ("humming", "humming_named"), ("cutlass::", "cutlass_named")):
++        if needle in name.lower():
++            return label
++    return "other"
++
++
++def overlap(left, right, spans):
++    return [(max(left, start), min(right, end)) for start, end in spans if start < right and end > left]
++
++
++def duration(spans):
++    return sum(right - left for left, right in spans)
++
++
++def trace_report(path, expected_sha, port, rows, proof):
++    try:
++        with gzip.open(path, "rt", encoding="utf8") as stream:
++            trace = json.load(stream)
++        events = [e for e in trace["traceEvents"] if e.get("ph") == "X" and str(e.get("cat", "")).lower() == "kernel"]
++    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as exc:
++        if not rows:
++            return dict(status="NO_OPENING_REQUESTS", trace_sha256=expected_sha,
++                        unusable_trace=type(exc).__name__)
++        raise
++    if not events and not rows:
++        return {"status": "NO_OPENING_REQUESTS", "trace_sha256": expected_sha, "kernel_calls": 0}
++    base = trace.get("baseTimeNanoseconds")
++    require(type(base) is int and base > 0 and len(trace.get("deviceProperties", [])) == 1,
++            f"Missing trace epoch or ambiguous device on {port}")
++    receipt = read_trace(path)
++    require(receipt["trace_sha256"] == expected_sha and len(receipt["summary"]["by_device"]) == 1,
++            f"Trace hash or device mismatch on {port}")
++    kernels = [(base + round(e["ts"] * 1000), round(e["dur"] * 1000), family(e["name"])) for e in events]
++    first = min(left for left, _, _ in kernels)
++    last = max(left + width for left, width, _ in kernels)
++    require(proof["clock_begin"]["wall_ns"] <= first < last <= proof["stop_ack_ns"][port],
++            f"GPU trace outside this capture window on {port}")
++    if not rows:
++        return {"status": "NO_OPENING_REQUESTS", "trace_sha256": expected_sha, "kernel_calls": len(kernels)}
++
++    def clip(spans):
++        wall = overlap(first, last, spans)
++        totals, calls, intervals = Counter(), Counter(), []
++        for left, width, label in kernels:
++            pieces = overlap(left, left + width, spans) if width else []
++            if pieces:
++                totals[label] += duration(pieces)
++                calls[label] += 1
++                intervals.extend(pieces)
++        return dict(client_wall_ms=duration(spans) / 1e6, nominal_wall_intervals_ns=wall,
++                    nominal_wall_overlap_ms=duration(wall) / 1e6,
++                    partial_opening=duration(wall) < duration(spans),
++                    nominal_kernel_union_ms=duration(merge(intervals)) / 1e6,
++                    nominal_kernel_sum_ms_by_family={k: v / 1e6 for k, v in totals.items()},
++                    overlapping_kernel_calls_by_family=dict(calls))
++
++    earliest = min(rows, key=lambda r: r["start_ns"])
++    all_opening = clip(merge((r["start_ns"], r["first_content_ns"]) for r in rows))
++    require(all_opening["nominal_kernel_union_ms"] > 0, f"No overlapping opening CUDA sample on active port {port}")
++    return dict(status="SAMPLED", trace_file=path.name, base_time_ns=base, trace_kernel_span_ns=[first, last],
++                first_issued_session=earliest["session_num"],
++                first_issued_request=clip([(earliest["start_ns"], earliest["first_content_ns"])]),
++                opening_request_union=all_opening, **receipt)
++
++
++def summarize(root, folder, role, analysis, prior, proof, receipt):
++    total, first_terminal, rows = opening_rows(folder, analysis, role, proof)
++    receipt.update(native_requests=total, opening_requests=len(rows), first_terminal_ns=first_terminal,
++                   first_issue_ns=rows[0]["start_ns"], opening=rows,
++                   opening_cache_outcomes=dict(Counter(r["cache_status"] or "DIRECT" for r in rows)))
++    require(all(r["native_http_peer_port"] is not None and r["first_content_ns"] is not None for r in rows),
++            "Opening HTTP peer or client first content is unverified")
++    if role == "G":
++        assign_gateway(folder, rows)
++    require(not proof["stop_errors"] and set(proof["stop_ack_ns"]) == set(PORTS) and
++            max(proof["start_ack_ns"].values()) <= proof["native_entry_ns"] <= rows[0]["start_ns"],
++            "Late start or incomplete profiler shutdown")
++    receipt["trace_files"] = current = snapshot(root)
++    receipt["ports"] = reports = {}
++    errors = []
++    for port in PORTS:
++        label = str(port)
++        previous = prior[label]
++        require(all(current[label].get(k) == v for k, v in previous.items()), "Earlier window trace changed")
++        added = current[label].keys() - previous.keys()
++        active = [r for r in rows if r["port"] == port]
++        reports[port] = {"opening_requests": len(active), "status": "MISSING" if active else "NO_OPENING_REQUESTS"}
++        require(len(added) <= 1, f"Multiple new traces on {port}")
++        if added:
++            name, = added
++            try:
++                reports[port].update(trace_report(root / "kernel-traces" / label / name, current[label][name],
++                                                  port, active, proof))
++            except (ValueError, OSError, EOFError, KeyError, TypeError) as exc:
++                reports[port].update(status="UNUSABLE", error=str(exc)[:240])
++                errors.append(port)
++    require(not errors, f"Unusable opening trace on ports {errors}")
++    missing = [port for port, report in reports.items() if report["status"] == "MISSING"]
++    require(not missing, f"Active port missing opening trace: {missing}")
++    require(any(r["port"] is not None for r in rows), "No native backend opening requests")
++    low, high = proof["clock_begin"], proof["clock_stop"]
++    # Host wall/monotonic comparison does not calibrate Kineto against AIPerf.
++    receipt["clock"]["host_wall_minus_monotonic_change_ns"] = [
++            high["wall_ns"] - low["wall_ns"] -
++            (high["mono_after_ns"] - low["mono_before_ns"]), high["wall_ns"] - low["wall_ns"] -
++            (high["mono_before_ns"] - low["mono_after_ns"])]
++
++
++def sample(root, campaign, tag, role, level, engines, check_engines, save):
++    folder = root / tag
++    proof = {}
++    receipt = dict(status="FAILED", qualifying=False, formal_acceptance=False, window=tag, role=role,
++                   concurrency=level, engine_identities=engines, capture=proof, worker_step_bound=8,
++                   campaign_sha256=CAMPAIGN_SHA, native_sha256=NATIVE_SHA,
++                   clock=dict(status="UNVERIFIED_CROSS_CLOCK_ERROR", error_bound_ns=None,
++                              mapping="Trace epoch + kernel timestamp and client wall start + raw SSE perf delta"),
++                   scope="Nominal temporal intersection with sampled process kernels. Prefill, engine prefix cache "
++                         "work, decode and other requests can share these intervals. Family sums can overlap.")
++    module = campaign.native
++
++    def native_entry(cfg, actual_role, inputs, out, concurrency, seconds, count):
++        urls = [url(GATEWAY_PORT)] if role == "G" else [url(p) for p in PORTS]
++        state = read(root / "campaign-status.json")
++        require(not proof and (actual_role, concurrency, seconds, count) == (role, level, 60, 20000) and
++                inputs == root / "inputs/main.jsonl" and out == folder / "native" and
++                cfg["topology"][role]["urls"] == urls and
++                (state["stage"], state["folder"], state["role"], state["concurrency"]) ==
++                ("MEASURING", tag, role, level), "Unexpected D52 native opening entry")
++        require(read(folder / "manifest.json")["engine_identities"] == engines == check_engines(),
++                "Opening engine identities changed")
++        proof["entry_state"] = state
++        proof["trace_files_before"] = prior = snapshot(root)
++        if role == "D":
++            require(not any(prior.values()), "D opening contains earlier traces")
++        else:
++            previous = read(root / (tag[:-1] + "D") / "opening-profile.json")
++            require(previous["status"] == "COMPLETE" and previous["trace_files"] == prior,
++                    "Trace files changed between D and G openings")
++        return capture(root, engines, prior, lambda: module.run(cfg, role, inputs, out, level, seconds, count),
++                       cfg["native"]["startup_allowance_seconds"], proof)
++
++    try:
++        require(Path(campaign.__file__).resolve() == root / "campaign.py" and
++                Path(module.__file__).resolve() == (root / "helpers/native.py").resolve() and
++                sha(root / "campaign.py") == CAMPAIGN_SHA and sha(root / "helpers/native.py") == NATIVE_SHA,
++                "Unexpected loaded campaign or native helper")
++        if role == "G":
++            import yaml
++
++            models = yaml.safe_load((root / "active.yaml").read_bytes())["models"]
++            endpoints = models[0]["endpoints"]
++            require(len(models) == 1 and len(endpoints) == len(PORTS) and
++                    {e["id"]: e["url"] for e in endpoints} == {k: url(p) for k, p in BACKENDS.items()},
++                    "Gateway endpoint or backend ID differs from D52")
++        campaign.native = SimpleNamespace(run=native_entry)
++        result = campaign.run_window(level, role, tag, 60)
++        require("native_return_ns" in proof, "Campaign did not invoke its native opening")
++        require(check_engines() == engines, "Native engine owner changed during opening")
++        summarize(root, folder, role, result, proof["trace_files_before"], proof, receipt)
++        receipt["status"] = "COMPLETE"
++        return result
++    except BaseException as exc:
++        receipt["error"] = {"type": type(exc).__name__, "message": str(exc)[:240]}
++        raise
++    finally:
++        campaign.native = module
++        for row in receipt.get("opening", ()):
++            rid = row.pop("request_id")
++            row["request_id_sha256"] = hashlib.sha256(rid.encode()).hexdigest() if isinstance(rid, str) and rid else None
++        folder.mkdir(exist_ok=True)
++        save(tag + "/opening-profile.json", receipt)

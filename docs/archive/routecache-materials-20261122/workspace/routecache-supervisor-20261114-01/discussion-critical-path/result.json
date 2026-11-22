@@ -1,0 +1,165 @@
+{
+  "status": "PAUSED_BY_COORDINATOR_AFTER_PARTIAL_READ_ONLY_DIAGNOSIS",
+  "scope": "首轮离线证据核对；接到暂停后不继续推演，不启动测试、服务、HTTP、Go/native或负载。",
+  "conclusions": [
+    "正式C32三对当前0/3；旧工程G/G对照不是正式同期D/G，不能宣称900-02达标或不达标。",
+    "旧R0三臂共5012请求，51条各臂P99尾部中16条为1000ms语义超时且全在首批32条；400ms预算只针对该已观测子集，另35条尾部不能由此解释。",
+    "另一旧C500工程样本中，258.339ms历史线以上741条包含731条慢节点MISS，实际排队为0、prefill至少260.005ms；该样本既定样本量下至少707条须跨回线内。此线与数量不可转作900-02或正式D/G门槛。",
+    "冻结48K的完整Memo键全异；Memo没有已证重复键机会。正式首正文止点尚未独立核准，184/368ms只可作为合同条件下的Mock服务下界。"
+  ],
+  "evidence": [
+    {
+      "path": "workspace/routecache-parallel-20261113\\TTFT-P99-首轮三方裁定.md",
+      "lines": "7-9",
+      "fields": [
+        "旧C500 1940条工程对照B P99=430.565ms",
+        "0.60*P99=258.339ms",
+        "超线741=570慢NEW MISS+161慢REPEAT MISS+5快MISS+5回放HIT",
+        "至少707条跨线",
+        "161请求涉及103不同来源事实，安全可新增命中数UNKNOWN"
+      ],
+      "basis": "合同内已有独立复核记录；本轮尚未重算原始CSV"
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\TTFT-P99-第二轮三方裁定.md",
+      "lines": "17-19",
+      "fields": [
+        "D/G、G/D、D/G",
+        "C32,600s+120s,exclude4prime",
+        "TTFT线性P99>=40%,等请求TPOT>=30%",
+        "first-nonempty-content条件",
+        "fast184ms/slow368ms",
+        "(1-h)r<=0.70/0.60"
+      ]
+    },
+    {
+      "path": "workspace/l3-lifecycle-goal-20261113-01\\sync-budget-candidate-20261114-01\\evidence\\SUMMARY.json",
+      "fields": [
+        "all_requests=5012",
+        "all_P99_tail_requests=51",
+        "target_timeouts=16",
+        "target_all_in_initial_dispatch32=true",
+        "correct_L3_hits=1725",
+        "historical_correct_hit_opportunities_after400=2",
+        "arms[01-G-R0].target_requests=8",
+        "arms[04-G-R0].target_requests=8",
+        "arms[05-G-R0].target_requests=0",
+        "upstream_headers_return_ms_relative_semantic_start_range=[125.7801,311.3837]"
+      ],
+      "limits": "头部已到不等于正文400ms时就绪；无400ms反事实TTFT/TPOT"
+    },
+    {
+      "path": "workspace/routecache-origin-routing-goal-20261113-01\\analysis\\routing06-results\\ARMS.json",
+      "fields": [
+        "01-G-R0: n1668,P99=416.446543,equalTPOT=7.602991,originTPOT=11.570975,L3=572",
+        "04-G-R0: n1665,P99=426.245516,equalTPOT=7.620865,originTPOT=11.587891,L3=570",
+        "05-G-R0: n1679,P99=416.796188,equalTPOT=7.575920,originTPOT=11.605812,L3=583",
+        "06-G-WC08C16: n1562,P99=432.190919,equalTPOT=8.313424,originTPOT=12.631876,L3=534"
+      ]
+    },
+    {
+      "path": "workspace/routecache-origin-routing-goal-20261113-01\\analysis\\routing06-results\\PAIRED-NATIVE.json",
+      "fields": [
+        "C500.pairs[0].reduction_pct=0.3771017016222178",
+        "C500.pairs[1].reduction_pct=-2.835508069016246",
+        "WC08C16_SINGLE_PAIR_ONLY.pairs[0].reduction_pct=-3.6935872839604533",
+        "WC08C16_SINGLE_PAIR_ONLY.pairs[0].mean_tpot_reduction_pct=-9.734842205371885",
+        "incomplete: C16 reverse/independent/B absent"
+      ],
+      "limits": "全部为历史工程G/G，非正式D/G；旧二进制收益与资格不转移"
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\memo\\native-plan-v14-joint900-querymemo-01\\48K-KEY-OPPORTUNITY.json",
+      "fields": [
+        "multiplicity_histogram.1=48000",
+        "input_model_counts.DeepSeek33BV3=48000",
+        "parameter_profiles.(0,512,True)=48000",
+        "message_schemas=(role,content)",
+        "actual_memo_hits=null",
+        "decision=Memo OFF on exact48K"
+      ],
+      "limits": "静态键机会不是实测命中；当前命名空间未绑定"
+    },
+    {
+      "path": "workspace/routecache-parallel-20261113\\answer\\joint-candidate-891-893-892-c07-02\\source\\docs\\interfaces\\mock-backend.md",
+      "lines": "68-89",
+      "fields": [
+        "TTFT=首个非空正文",
+        "Mock输出工作单位、SSE内容事件、真实模型token不可混用",
+        "回放交付与生成decode分别报告"
+      ]
+    }
+  ],
+  "ranked_bottlenecks": [
+    {
+      "rank": 1,
+      "factor": "慢节点MISS与不足以将其跨线的路由改善",
+      "historical_observed_over_threshold_requests": 731,
+      "historical_total_over_threshold_requests": 741,
+      "historical_minimum_crossbacks_needed": 707,
+      "safe_improvable_requests_proven": null,
+      "evidence_index": 0,
+      "qualification": "最大已观测超线原因群；未证明731条均可安全改派，也无未选快节点的反事实排队"
+    },
+    {
+      "rank": 2,
+      "factor": "1000ms同步语义等待",
+      "historical_observed_target_requests": 16,
+      "historical_tail_denominator": 51,
+      "historical_all_request_denominator": 5012,
+      "safe_improvable_requests_proven": null,
+      "evidence_index": 2,
+      "qualification": "400ms候选覆盖16条历史目标；2条历史正确命中在400ms后，正文可交付与实际收益UNKNOWN"
+    },
+    {
+      "rank": 3,
+      "factor": "L3慢REPEAT MISS",
+      "historical_requests": 161,
+      "historical_distinct_facts": 103,
+      "safe_improvable_requests_proven": null,
+      "evidence_index": 0,
+      "qualification": "与第一项重叠，不可相加；粗拒绝原因不等于可安全新增命中"
+    },
+    {
+      "rank": 4,
+      "factor": "Memo/前缀",
+      "memo_static_repeat_key_opportunities": 0,
+      "prefix_effect_on_formal_P99": null,
+      "evidence_index": 5,
+      "qualification": "Memo无静态重复机会；前缀提取和正式请求首正文未继续检查"
+    }
+  ],
+  "next_action": {
+    "status": "DEFERRED_UNTIL_COORDINATOR_RESUMES",
+    "unique_change_factor": null,
+    "reason": "用户纠正为先定位后讨论，暂停发生在逐请求重算与正式D适配器核准前；现有证据不足以选择唯一实现因素。",
+    "resume_diagnostics": [
+      "核准正式D适配器止点为首个非空正文，绑定实际源码/二进制/参数",
+      "读取已定位requests.csv逐臂重算固定目标超线群与线性分位秩；不把历史258.339ms移作正式门槛",
+      "分开报告慢节点零排队服务下界、缓存等待与快节点排队；然后才选择单因素最省配对实测"
+    ]
+  },
+  "changed_files": [
+    "workspace/routecache-supervisor-20261114-01\\discussion-critical-path\\result.json"
+  ],
+  "validation": {
+    "performed": [
+      "只读统一protocol.json、RTK.md、基线AGENTS.md、模块路由表与相关接口片段",
+      "只读合同与具名JSON证据；定位CSV表头和目录文件名",
+      "使用Python标准库JSON序列化写入本结果"
+    ],
+    "raw_request_recomputation": "NOT_COMPLETED_PAUSED",
+    "new_tests_services_http_load_go_native": 0,
+    "formal_pairs_completed": 0
+  },
+  "unknowns": [
+    "900-02实际逐请求性能与同期D分布",
+    "正式D native适配器计时止点尚未独立核准",
+    "184/368ms冻结参数和首八输出单位实现尚未独立核准",
+    "达到正式0.60*D_P99所需跨线数尚无同期D与G可算",
+    "安全可改善慢节点请求数、未选快节点队列和容量反事实",
+    "400ms时正文是否就绪、取消清理、实际收益和2条延后命中损失",
+    "当前前缀机会、L1/L2键重复机会及其P99影响",
+    "正式等请求TPOT未达标原因不能从历史G/G缺少D的证据断言"
+  ]
+}

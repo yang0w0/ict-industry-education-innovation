@@ -131,6 +131,8 @@ func ParseOutputClass(name string) (OutputClass, bool) {
 // **Enabled 默认 false**：关闭时不构造队列、不改变任何请求路径行为——
 // 过载请求仍然立刻返回 503，与引入本机制之前完全一致。
 type QueueConfig struct {
+	InputBuckets [2]int
+	InputWeights [3]int
 	// Enabled 是总开关。
 	Enabled bool
 
@@ -444,8 +446,9 @@ type pendingRelease struct {
 // 关闭 channel 传达，这样"调用方已超时离开"与"队列正在放行它"同时发生时
 // 不会 panic，也不需要读一个会被并发写的标志位。
 type queueWaiter struct {
-	lane QueryLane
-	ch   chan error
+	lane      QueryLane
+	inputTier int
+	ch        chan error
 	// enqueuedAt 用于诊断"等了多久"与 aging 判定。
 	enqueuedAt time.Time
 
@@ -630,7 +633,9 @@ type Queue struct {
 	// 当它达到 1 且长队列非空时，下一次放行必须给长请求。长期看长请求的
 	// 出队份额收敛到 LongReservedShare；上限 1 保证长队列为空时额度不会
 	// 无限累积（否则长请求一到就会被连续优先，反过来饿死短请求）。
-	longCredit float64
+	longCredit   float64
+	inputCursor  int
+	inputCredits [3]int
 
 	// pending 是尚未消费的容量释放事件，**已按 (instance, lane) 合并**。
 	//
@@ -788,6 +793,11 @@ func (q *Queue) Wait(ctx context.Context, class OutputClass) error {
 //
 // 返回 `EnqueueOutcome`，其中 `Reentries` 恒为 0 或 1。
 func (q *Queue) Enqueue(ctx context.Context, class OutputClass, dispatch DispatchFunc) EnqueueOutcome {
+	return q.EnqueueInput(ctx, class, 0, dispatch)
+}
+
+// EnqueueInput uses input-token tiers only when a WDRR policy is configured.
+func (q *Queue) EnqueueInput(ctx context.Context, class OutputClass, inputTokens int, dispatch DispatchFunc) EnqueueOutcome {
 	start := time.Now()
 	if q == nil || !q.cfg.Enabled || dispatch == nil {
 		return EnqueueOutcome{Err: ErrQueueDisabled, Waited: time.Since(start)}
@@ -796,9 +806,10 @@ func (q *Queue) Enqueue(ctx context.Context, class OutputClass, dispatch Dispatc
 		return EnqueueOutcome{Err: err, Waited: time.Since(start)}
 	}
 
-	lane := LaneOf(class)
+	lane := q.InputLane(class, inputTokens)
 	w := &queueWaiter{
 		lane:       lane,
+		inputTier:  q.inputTier(inputTokens),
 		ch:         make(chan error, 1),
 		enqueuedAt: start,
 		deadline:   start.Add(time.Duration(q.cfg.MaxWaitMS) * time.Millisecond),
@@ -1194,6 +1205,9 @@ func (q *Queue) publishRelease(ev CapacityRelease) {
 func (q *Queue) popNext(target QueryLane, blindGate bool) (*queueWaiter, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.cfg.InputWeights[0] > 0 {
+		return q.popWeighted(blindGate), false
+	}
 
 	q.longCredit += q.cfg.LongReservedShare
 	if q.longCredit > 1 {
@@ -1464,7 +1478,7 @@ func removeWaiter(list []*queueWaiter, w *queueWaiter) []*queueWaiter {
 
 // dominantCapacityReason 从一次失败的决策里取出**主要容量原因**。
 //
-// 挑第一个属于"忙"族（`allAtCapacity`）的剔除项：它才是"为什么现在派不出去"
+// 挑第一个属于"忙"族（`blockedByCapacity`）的剔除项：它才是"为什么现在派不出去"
 // 的答案。一个候选都没有被剔除（例如全部候选都在原子预留阶段失败）时，
 // `Rejected` 里同样是预留失败项，同样属于忙族，因此这条规则覆盖两种形态。
 //
@@ -1487,12 +1501,12 @@ func dominantCapacityReason(dec *Decision) (FilterReason, string) {
 
 // isBusyReason 判断单个原因是否属于"忙"族。
 //
-// 它必须与 `allAtCapacity` 共用同一份取值集合：两处各写一份，
+// 它必须与 `blockedByCapacity` 共用同一份取值集合：两处各写一份，
 // 一次新增取值就会让"某个原因算忙还是算坏"在两处给出不同答案——
 // 症状正是本仓库反复强调的那条红线（把过载报成故障，或反过来）。
-// 因此这里直接复用 `allAtCapacity` 的判定，而不是复制一份 switch。
+// 因此这里直接复用 `blockedByCapacity` 的判定，而不是复制一份 switch。
 func isBusyReason(reason FilterReason) bool {
-	return allAtCapacity([]Rejected{{Reason: reason}})
+	return blockedByCapacity([]Rejected{{Reason: reason}})
 }
 
 // Depth 返回某一档当前等待中的请求数。

@@ -97,6 +97,7 @@ type Metrics struct {
 	InstanceDecodingTokens *prometheus.GaugeVec
 	InstanceLongRequest    *prometheus.GaugeVec
 	InstanceKVCacheUsage   *prometheus.GaugeVec
+	InstancePrefixHitRatio *prometheus.GaugeVec
 
 	// ---- 剩余 Token 工作量与三级过载门 ----
 	//
@@ -539,6 +540,12 @@ func New() *Metrics {
 				"与 instance_gpu_usage_ratio 量纲相同但语义不同：它回答'KV 还能装多少上下文'。",
 		}, []string{"instance", "model"}),
 
+		InstancePrefixHitRatio: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: Namespace,
+			Name:      "instance_prefix_cache_hit_ratio",
+			Help:      "Observed backend prefix-cache hit ratio over the last valid counter interval.",
+		}, []string{"instance", "model"}),
+
 		InstanceTokensInflight: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: Namespace,
 			Name:      "instance_tokens_inflight",
@@ -960,7 +967,7 @@ func New() *Metrics {
 		m.BackendRejected, m.InstanceHealth, m.BreakerState, m.InstanceInflight,
 		m.InstanceTTFT, m.InstanceGPU, m.InstanceErrors,
 		m.InstanceEWMATPOT, m.InstanceDecodeQueue, m.InstanceDecodingTokens,
-		m.InstanceLongRequest, m.InstanceKVCacheUsage,
+		m.InstanceLongRequest, m.InstanceKVCacheUsage, m.InstancePrefixHitRatio,
 		m.InstanceTokensInflight, m.InstanceActiveDecode, m.InstanceInstantTPOT,
 		m.InstanceDecodePressure, m.InstanceOverloadState,
 		m.RateLimited, m.Retries, m.UpstreamFailures,
@@ -1314,8 +1321,10 @@ type InstanceSnapshot struct {
 	LongRequestRatioValid bool
 
 	// KVCacheUsage 是 KV Cache 使用率（0~1）。
-	KVCacheUsage      float64
-	KVCacheUsageValid bool
+	KVCacheUsage        float64
+	KVCacheUsageValid   bool
+	PrefixHitRatio      float64
+	PrefixHitRatioValid bool
 
 	// ---- 剩余 Token 工作量与三级过载门 ----
 
@@ -1372,6 +1381,11 @@ func (m *Metrics) UpdateInstances(items []InstanceSnapshot) {
 		}
 		if it.KVCacheUsageValid {
 			m.InstanceKVCacheUsage.WithLabelValues(it.ID, it.Model).Set(it.KVCacheUsage)
+		}
+		if it.PrefixHitRatioValid {
+			m.InstancePrefixHitRatio.WithLabelValues(it.ID, it.Model).Set(it.PrefixHitRatio)
+		} else {
+			m.InstancePrefixHitRatio.DeleteLabelValues(it.ID, it.Model)
 		}
 
 		// 剩余 Token 工作量与三级过载门。

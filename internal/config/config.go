@@ -35,6 +35,7 @@ var envRefPattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*)
 
 // Config 是网关的完整配置树。
 type Config struct {
+	Gateway   GatewayConfig `yaml:"gateway"`
 	Server    ServerConfig  `yaml:"server"`
 	Auth      AuthConfig    `yaml:"auth"`
 	Models    []ModelConfig `yaml:"models"`
@@ -50,12 +51,33 @@ type Config struct {
 	Retry     RetryConf     `yaml:"retry"`
 }
 
+type GatewayMode string
+
+const (
+	GatewayBaseline   GatewayMode = "baseline"
+	GatewayRouterOnly GatewayMode = "router_only"
+	GatewayFull       GatewayMode = "full"
+)
+
+func (m GatewayMode) Valid() bool {
+	return m == GatewayBaseline || m == GatewayRouterOnly || m == GatewayFull
+}
+
+type GatewayConfig struct {
+	Mode           GatewayMode `yaml:"mode"`
+	ModeReloadMS   int         `yaml:"mode_reload_ms"`
+	MaxConcurrency int         `yaml:"max_concurrency"`
+}
+
 // RetryConf 控制跨节点重试。
 //
 // 重试是**放大器**：它能救回偶发失败，也能把局部故障放大成全局故障。
 // 因此默认只开一次、只覆盖"后端明确表示自己不可用"的失败，
 // 并且整体受预算约束。
 type RetryConf struct {
+	// FirstChunkTimeoutMS bounds streaming startup from dispatch to the first complete SSE event. Zero disables it.
+	FirstChunkTimeoutMS int  `yaml:"first_chunk_timeout_ms"`
+	RetryUpstream5xx    bool `yaml:"retry_upstream_5xx"`
 	// Enabled 关闭后所有失败直接返回，不做跨节点重试。
 	Enabled *bool `yaml:"enabled"`
 
@@ -313,6 +335,8 @@ type TenantQuotaConf struct {
 // 推理层的 KV 复用由 vLLM 等引擎完成；网关这一侧负责**把请求送回已经
 // 缓存了该前缀的实例**，让引擎的缓存真正被命中。
 type PrefixConf struct {
+	BlockRunes  int  `yaml:"block_runes"`
+	AdaptiveTTL bool `yaml:"adaptive_ttl"`
 	// Enabled 控制是否启用前缀亲和。
 	Enabled bool `yaml:"enabled"`
 	// TTLSeconds 是亲和记录的有效期。
@@ -334,6 +358,12 @@ type PrefixConf struct {
 // 全部外置的理由：权重必须能在压测中现场调整以观察效果，
 // 若写死在代码里，"调整算法权重"这一演示动作就需要重新编译，无法现场演示。
 type RoutingConfig struct {
+	KVClusterLimit   float64 `yaml:"kv_cluster_limit"`
+	KVSoftLimit      float64 `yaml:"kv_soft_limit"`
+	KVHardLimit      float64 `yaml:"kv_hard_limit"`
+	KVCapacityTokens int64   `yaml:"kv_capacity_tokens"`
+	// PrefillBurstCost adds a weighted_cost penalty for pending inputs in 512-token blocks, at least the pending request count.
+	PrefillBurstCost float64 `yaml:"prefill_burst_cost"`
 	// CapacityObserver is passive evidence only; absent/false preserves R0.
 	CapacityObserver RoutingCapacityObserverConfig `yaml:"capacity_observer"`
 	// Weights 是成本函数各项权重。
@@ -1056,6 +1086,8 @@ type RoutingTimingConf struct {
 // **enabled 缺省 false**：不配置时网关在过载时立刻返回 503，行为与引入
 // 本项之前完全一致。
 type RoutingQueueConf struct {
+	InputBuckets []int `yaml:"input_buckets"`
+	InputWeights []int `yaml:"input_weights"`
 	// Enabled 是总开关。缺省 false。
 	Enabled bool `yaml:"enabled"`
 
@@ -1384,9 +1416,21 @@ type RoutingWeights struct {
 
 // BreakerConf 是熔断器阈值。
 type BreakerConf struct {
-	FailureThreshold int `yaml:"failure_threshold"`
-	SuccessThreshold int `yaml:"success_threshold"`
-	CooldownMS       int `yaml:"cooldown_ms"`
+	FailureThreshold int                `yaml:"failure_threshold"`
+	SuccessThreshold int                `yaml:"success_threshold"`
+	CooldownMS       int                `yaml:"cooldown_ms"`
+	Outlier          BreakerOutlierConf `yaml:"outlier"`
+}
+
+type BreakerOutlierConf struct {
+	WindowSeconds    int     `yaml:"window_seconds"`
+	MinRequests      int     `yaml:"min_requests"`
+	ErrorRate        float64 `yaml:"error_rate"`
+	SlowRatio        float64 `yaml:"slow_ratio"`
+	MinSlowTTFTMS    int     `yaml:"min_slow_ttft_ms"`
+	SlowConfirmTicks int     `yaml:"slow_confirm_ticks"`
+	MaxCooldownMS    int     `yaml:"max_cooldown_ms"`
+	KeepOne          bool    `yaml:"keep_one"`
 }
 
 // CollectorConf 是健康探测与指标采集周期。
@@ -1549,11 +1593,15 @@ type LoggingConfig struct {
 
 // CacheConfig 是多级缓存配置。
 type CacheConfig struct {
-	Enabled      bool               `yaml:"enabled"`
-	ReadOnly     bool               `yaml:"read_only"`
-	Singleflight SingleflightConfig `yaml:"singleflight"`
-	L1           L1Config           `yaml:"l1"`
-	L2           L2Config           `yaml:"l2"`
+	Enabled  bool   `yaml:"enabled"`
+	ReadOnly bool   `yaml:"read_only"`
+	Epoch    uint64 `yaml:"epoch"`
+	// StrictCompletion validates the OpenAI completion envelope independently of L3 answer verification.
+	StrictCompletion bool               `yaml:"strict_completion"`
+	Writeback        CacheWritebackConf `yaml:"writeback"`
+	Singleflight     SingleflightConfig `yaml:"singleflight"`
+	L1               L1Config           `yaml:"l1"`
+	L2               L2Config           `yaml:"l2"`
 	// L3 是 ECHO-32 长上下文语义缓存的配置。nil 表示本轮不装配 L3；
 	// 即使填了完整块，Enabled=false 也只冻结参数，不允许产生影子记录或命中。
 	L3 *SemanticCacheConfig `yaml:"l3"`
@@ -1564,8 +1612,15 @@ type CacheConfig struct {
 	MissConversion *MissConversionConfig `yaml:"miss_conversion"`
 }
 
+type CacheWritebackConf struct {
+	Capacity int   `yaml:"capacity"`
+	MaxBytes int64 `yaml:"max_bytes"`
+	Workers  int   `yaml:"workers"`
+}
+
 // SingleflightConfig freezes delivery mode and bounded live-fanout resources.
 type SingleflightConfig struct {
+	Shards                   int    `yaml:"shards"`
 	DeliveryMode             string `yaml:"delivery_mode"`
 	MaxJournalBytes          int    `yaml:"max_journal_bytes"`
 	MaxSubscribers           int    `yaml:"max_subscribers"`
@@ -1607,6 +1662,7 @@ func (c *CacheConfig) SingleflightSettings() SingleflightConfig {
 
 // CachePolicyConfig 是可缓存性门控的可调项。
 type CachePolicyConfig struct {
+	RequireExplicitTemperature bool `yaml:"require_explicit_temperature"`
 	// AllowNonZeroTemperature 允许缓存 temperature>0 的请求。
 	// 默认 false：temperature>0 意味着调用方期望随机性，
 	// 返回缓存结果是语义错误，不只是性能取舍。
@@ -1626,9 +1682,13 @@ type CachePolicyConfig struct {
 
 // L1Config 是进程内热缓存配置。
 type L1Config struct {
-	MaxEntries int                `yaml:"max_entries"`
-	TTLSeconds int                `yaml:"ttl_seconds"`
-	Admission  *L1AdmissionConfig `yaml:"admission"`
+	Compression   string             `yaml:"compression"`
+	Shards        int                `yaml:"shards"`
+	MaxBytes      int64              `yaml:"max_bytes"`
+	MaxEntryBytes int64              `yaml:"max_entry_bytes"`
+	MaxEntries    int                `yaml:"max_entries"`
+	TTLSeconds    int                `yaml:"ttl_seconds"`
+	Admission     *L1AdmissionConfig `yaml:"admission"`
 }
 
 // L1AdmissionConfig controls conditional L2 → L1 promotion. A nil block
@@ -1644,9 +1704,11 @@ type L1AdmissionConfig struct {
 
 // L2Config 是分布式缓存配置。
 type L2Config struct {
-	Driver     string `yaml:"driver"`
-	TTLSeconds int    `yaml:"ttl_seconds"`
-	RedisAddr  string `yaml:"redis_addr"`
+	Driver      string `yaml:"driver"`
+	TTLSeconds  int    `yaml:"ttl_seconds"`
+	RedisAddr   string `yaml:"redis_addr"`
+	SlidingTTL  bool   `yaml:"sliding_ttl"`
+	Compression string `yaml:"compression"`
 	// RedisPassword 是 Redis 认证密码。生产实例通常开启 requirepass，
 	// 因此必须有这个字段；建议通过环境变量注入而不是写在文件里。
 	RedisPassword string `yaml:"redis_password"`
@@ -1686,10 +1748,21 @@ type L2Config struct {
 // M12 负责装配；M0 不进行网络访问。enabled 缺省为 false，避免未完成的
 // 语义检索在升级配置后意外进入请求路径。
 type SemanticCacheConfig struct {
-	Enabled     bool                      `yaml:"enabled"`
-	Eviction    SemanticEvictionConfig    `yaml:"eviction"`
-	QueryMemo   SemanticQueryMemoConfig   `yaml:"query_memo"`
-	AnswerGuard SemanticAnswerGuardConfig `yaml:"answer_guard"`
+	ProfileEmbeddingBatchSize int                       `yaml:"profile_embedding_batch_size"`
+	ProfileEmbeddingTimeoutMS int                       `yaml:"profile_embedding_timeout_ms"`
+	StartupProbeMS            int                       `yaml:"startup_probe_ms"`
+	Enabled                   bool                      `yaml:"enabled"`
+	Eviction                  SemanticEvictionConfig    `yaml:"eviction"`
+	QueryMemo                 SemanticQueryMemoConfig   `yaml:"query_memo"`
+	AnswerGuard               SemanticAnswerGuardConfig `yaml:"answer_guard"`
+	// SingleTurnOnly restricts both semantic lookup and learning to one user message.
+	SingleTurnOnly   bool     `yaml:"single_turn_only"`
+	SkipTemporal     bool     `yaml:"skip_temporal"`
+	MinCosine        float64  `yaml:"min_cosine"`
+	FastAcceptCosine float64  `yaml:"fast_accept_cosine"`
+	MinLengthRatio   float64  `yaml:"min_length_ratio"`
+	MaxLengthRatio   float64  `yaml:"max_length_ratio"`
+	MaxTemperature   *float64 `yaml:"max_temperature"`
 	// ReuseShadow defaults to observation; explicit enforce selects reviewed reuse.
 	ReuseShadow SemanticReuseShadowConfig `yaml:"reuse_shadow"`
 	// MaxResponseBytes bounds one HTTP response from embedding, reranking or vectors.
@@ -1735,7 +1808,7 @@ type SemanticCacheConfig struct {
 	// CompleteLookup waits for the complete semantic decision before origin.
 	// It disables foreground query/sync performance deadlines, not caller
 	// cancellation, bounded admission, dependency timeouts or background budgets.
-	CompleteLookup      bool `yaml:"complete_lookup"`
+	CompleteLookup bool `yaml:"complete_lookup"`
 	// CompleteLookupMaxWorkflows bounds all admitted complete lookups, including
 	// shared waiters. Zero uses M8's documented default of 64; model slots do not change.
 	CompleteLookupMaxWorkflows CompleteWorkflowLimit `yaml:"complete_lookup_max_workflows"`
@@ -1807,7 +1880,8 @@ type SemanticStage1Config struct {
 	//
 	// 用普通 bool 会让"配置里没写"与"显式关闭消融基线"都变成 false，
 	// 第一阶段静默失效——而这两者的正确行为恰好相反。
-	Enabled *bool `yaml:"enabled"`
+	Enabled   *bool `yaml:"enabled"`
+	FenceOnly bool  `yaml:"fence_only"`
 	// LocalBudgetUS 是本地计算预算（微秒）。0 → M8 默认 2000（2ms）。
 	// 超预算即升级到第二阶段，**绝不让本地阶段变成新的瓶颈**。
 	LocalBudgetUS int `yaml:"local_budget_us"`
@@ -1872,16 +1946,20 @@ type SemanticVectorStoreConfig struct {
 	APIKey         string `yaml:"api_key"`
 	// Zero preserves the shared dependency gate; positive isolates dense reads.
 	SearchConcurrency int `yaml:"search_concurrency"`
-	// HNSWEF 为 Qdrant 每次检索的搜索宽度；0 保留原生默认值。
-	HNSWEF int `yaml:"hnsw_ef"`
+	// HNSWEF 为远端向量索引的搜索宽度；0 保留驱动默认值。
+	HNSWEF    int `yaml:"hnsw_ef"`
+	TimeoutMS int `yaml:"timeout_ms"` // Redis Stack FT.SEARCH only.
 }
 
 // SemanticRerankerConfig 描述 Top-N 候选的交叉重排服务。
 type SemanticRerankerConfig struct {
-	Endpoint  string `yaml:"endpoint"`
-	Model     string `yaml:"model"`
-	APIKey    string `yaml:"api_key"`
-	TimeoutMS int    `yaml:"timeout_ms"`
+	Endpoint                     string `yaml:"endpoint"`
+	Model                        string `yaml:"model"`
+	APIKey                       string `yaml:"api_key"`
+	TimeoutMS                    int    `yaml:"timeout_ms"`
+	MaxConcurrentDocuments       int    `yaml:"max_concurrent_documents"`
+	MinRPCBudgetMS               int    `yaml:"min_rpc_budget_ms"`
+	DeduplicateEquivalentAnswers bool   `yaml:"deduplicate_equivalent_answers"`
 }
 
 // Load 读取配置文件，展开环境变量占位符，并完成校验。
@@ -1944,6 +2022,30 @@ func expandEnv(s string) (string, error) {
 // Validate 校验配置的完整性。
 func (c *Config) Validate() error {
 	var errs []error
+	routing := c.Routing
+	kvLimitsEnabled := routing.KVSoftLimit != 0 || routing.KVHardLimit != 0
+	if (kvLimitsEnabled || routing.KVCapacityTokens != 0) &&
+		!(routing.KVSoftLimit > 0.40 && routing.KVSoftLimit < routing.KVHardLimit && routing.KVHardLimit <= 1) {
+		errs = append(errs, errors.New("routing KV pressure requires 0.40 < kv_soft_limit < kv_hard_limit <= 1"))
+	}
+	if kvLimitsEnabled && routing.KVCapacityTokens <= 0 {
+		errs = append(errs, errors.New("routing.kv_capacity_tokens must be positive when kv_soft_limit or kv_hard_limit is enabled"))
+	}
+	if limit := routing.KVClusterLimit; limit != 0 && !(limit > routing.KVSoftLimit && limit <= routing.KVHardLimit) {
+		errs = append(errs, errors.New("routing.kv_cluster_limit must exceed kv_soft_limit and be at most kv_hard_limit"))
+	}
+	if c.Gateway.Mode != "" && !c.Gateway.Mode.Valid() {
+		errs = append(errs, errors.New("gateway.mode must be baseline, router_only or full"))
+	}
+	if ms := c.Gateway.ModeReloadMS; ms != 0 && (!c.Gateway.Mode.Valid() || ms < 100 || ms > 60000) {
+		errs = append(errs, errors.New("gateway.mode_reload_ms requires an explicit mode and a 100–60000 ms interval"))
+	}
+	if c.Gateway.MaxConcurrency < 0 || c.Gateway.MaxConcurrency > 65536 {
+		errs = append(errs, errors.New("gateway.max_concurrency must be in [0,65536]"))
+	}
+	if c.Retry.FirstChunkTimeoutMS < 0 || c.Retry.FirstChunkTimeoutMS > 60000 {
+		errs = append(errs, errors.New("retry.first_chunk_timeout_ms must be in [0,60000]"))
+	}
 	if c.Upstream.MaxIdleConns < 0 {
 		errs = append(errs, errors.New("upstream.max_idle_conns 不能为负数"))
 	}
@@ -1990,7 +2092,22 @@ func (c *Config) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("cache.l2.driver 取值非法: %q（可选 memory / redis）", c.Cache.L2.Driver))
 	}
+	l1 := c.Cache.L1
+	if l1.Shards < 0 || l1.Shards > 256 || l1.Shards&(l1.Shards-1) != 0 {
+		errs = append(errs, errors.New("cache.l1.shards must be 0 or a power of two from 1 to 256"))
+	} else if l1.Shards > 0 && (l1.MaxBytes <= 0 || l1.MaxEntryBytes <= 0 ||
+		l1.MaxEntryBytes > l1.MaxBytes/int64(l1.Shards) || (l1.MaxEntries > 0 && l1.MaxEntries < l1.Shards)) {
+		errs = append(errs, errors.New("sharded cache.l1 requires a byte budget and entry size that fit each shard"))
+	} else if l1.Shards == 0 && (l1.MaxBytes != 0 || l1.MaxEntryBytes != 0) {
+		errs = append(errs, errors.New("cache.l1 byte limits require cache.l1.shards"))
+	}
+	if l1.Compression != "" && (l1.Compression != "zstd" || l1.Shards == 0) {
+		errs = append(errs, errors.New("cache.l1.compression supports zstd with sharding enabled"))
+	}
 	if s := c.Cache.Singleflight; true {
+		if s.Shards < 0 || s.Shards > 256 || s.Shards&(s.Shards-1) != 0 {
+			errs = append(errs, errors.New("cache.singleflight.shards must be 0 or a power of two from 1 to 256"))
+		}
 		if s.DeliveryMode != "" && s.DeliveryMode != "complete_replay" && s.DeliveryMode != "live_fanout" {
 			errs = append(errs, fmt.Errorf("cache.singleflight.delivery_mode 取值非法: %q（可选 complete_replay / live_fanout）", s.DeliveryMode))
 		}
@@ -2012,6 +2129,16 @@ func (c *Config) Validate() error {
 	}
 	if c.Cache.L2.Driver == "redis" && strings.TrimSpace(c.Cache.L2.RedisAddr) == "" {
 		errs = append(errs, errors.New("cache.l2.driver=redis 时必须配置 cache.l2.redis_addr"))
+	}
+	if l2 := c.Cache.L2; l2.Compression != "" && (l2.Compression != "zstd" || l2.Driver != "redis" || c.Cache.Epoch == 0) {
+		errs = append(errs, errors.New("cache.l2.compression requires zstd, Redis, and a nonzero cache.epoch"))
+	}
+	if c.Cache.L2.SlidingTTL && (c.Cache.L2.Driver != "redis" || c.Cache.ReadOnly) {
+		errs = append(errs, errors.New("cache.l2.sliding_ttl requires a writable Redis cache"))
+	}
+	if wb := c.Cache.Writeback; wb != (CacheWritebackConf{}) &&
+		(wb.Capacity < 1 || wb.Capacity > 65536 || wb.MaxBytes < 1 || wb.Workers < 1 || wb.Workers > 32 || wb.Workers > wb.Capacity) {
+		errs = append(errs, errors.New("cache.writeback requires capacity, max_bytes and up to 32 workers"))
 	}
 	// L2 的 Redis 连接池与超时：0 = 未配置（由 M8 的兜底默认值接管），
 	// 负数是非法值——允许负数只会把「配错了」变成「静默按默认值跑」。
@@ -2040,6 +2167,43 @@ func (c *Config) Validate() error {
 		}
 	}
 	if l3 := c.Cache.L3; l3 != nil {
+		if ms := l3.StartupProbeMS; ms < 0 || ms > 30000 {
+			errs = append(errs, errors.New("cache.l3.startup_probe_ms must be in [0,30000]"))
+		}
+		if ms := l3.Reranker.MinRPCBudgetMS; ms < 0 || ms > 0 && (ms > l3.Reranker.TimeoutMS || ms >= l3.QueryBudgetMS) {
+			errs = append(errs, errors.New("cache.l3.reranker.min_rpc_budget_ms must be zero or <= timeout_ms and < query_budget_ms"))
+		}
+		if n := l3.Reranker.MaxConcurrentDocuments; n < 0 || n > 32767 || n > 0 && n < l3.RerankCandidates {
+			errs = append(errs, errors.New("cache.l3.reranker.max_concurrent_documents must be zero or between rerank_candidates and 32767"))
+		}
+		if n := l3.ProfileEmbeddingBatchSize; n < 0 || n > 4 ||
+			n > 1 && (l3.VectorStore.Driver != "redis_stack" || !l3.Stage1.FenceOnly) {
+			errs = append(errs, errors.New("cache.l3.profile_embedding_batch_size must be in [0,4]; batching requires Redis Stack fence_only"))
+		}
+		if ms := l3.ProfileEmbeddingTimeoutMS; ms < 0 || ms > 5000 {
+			errs = append(errs, errors.New("cache.l3.profile_embedding_timeout_ms must be in [0,5000]"))
+		}
+		if t := l3.MaxTemperature; t != nil && !(*t >= 0 && *t <= 1) {
+			errs = append(errs, errors.New("cache.l3.max_temperature must be in [0,1]"))
+		}
+		if !(l3.MinCosine >= 0 && l3.MinCosine <= 1) ||
+			(l3.MinLengthRatio != 0 || l3.MaxLengthRatio != 0) &&
+				!(l3.MinLengthRatio > 0 && l3.MinLengthRatio <= 1 && l3.MaxLengthRatio >= 1 && !math.IsInf(l3.MaxLengthRatio, 0)) {
+			errs = append(errs, errors.New("cache.l3 cosine and length ratio gates are invalid"))
+		}
+		if f := l3.FastAcceptCosine; f != 0 {
+			if !(l3.MinCosine > 0 && f >= 0.95 && f <= 1 && f >= l3.MinCosine) {
+				errs = append(errs, errors.New("cache.l3.fast_accept_cosine requires positive min_cosine and must be in [0.95,1] and at least min_cosine"))
+			}
+			if l3.VectorStore.Driver != "redis_stack" || !c.Cache.StrictCompletion ||
+				!l3.SingleTurnOnly || !l3.SkipTemporal || l3.MaxTemperature == nil || *l3.MaxTemperature > 0.30 ||
+				l3.MinLengthRatio < 0.80 || l3.MaxLengthRatio < 1 || l3.MaxLengthRatio > 1.25 {
+				errs = append(errs, errors.New("cache.l3.fast_accept_cosine requires redis_stack, strict single-turn non-temporal queries, temperature <= 0.30 and length bounds within [0.8,1.25]"))
+			}
+		}
+		if l3.ReuseShadow.Mode == "enforce" && (l3.MinCosine > 0 || l3.MinLengthRatio > 0 || c.Cache.StrictCompletion) {
+			errs = append(errs, errors.New("cache.l3 reuse verifier enforce must use the existing completion and similarity rules"))
+		}
 		if l3.AnswerGuard.Enabled && !c.Cache.Enabled {
 			errs = append(errs, errors.New("cache.l3.answer_guard requires cache.enabled=true"))
 		}
@@ -2102,6 +2266,7 @@ func (c *Config) Validate() error {
 			{"cache.l3.complete_lookup_max_workflows", int(l3.CompleteLookupMaxWorkflows)},
 			{"cache.l3.vector_store.search_concurrency", l3.VectorStore.SearchConcurrency},
 			{"cache.l3.vector_store.hnsw_ef", l3.VectorStore.HNSWEF},
+			{"cache.l3.vector_store.timeout_ms", l3.VectorStore.TimeoutMS},
 			{"cache.l3.vector_store.scroll_page_size", l3.VectorStore.ScrollPageSize},
 			{"cache.l3.acquire_timeout_ms", l3.AcquireTimeoutMS},
 			{"cache.l3.fp_sample_capacity", l3.FPSampleCapacity},
@@ -2112,11 +2277,19 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Errorf("%s 不能为负数", item.name))
 			}
 		}
-		if l3.VectorStore.SearchConcurrency > 0 && l3.VectorStore.Driver != "qdrant" {
-			errs = append(errs, errors.New("cache.l3.vector_store.search_concurrency 仅支持 qdrant"))
+		if l3.Stage1.FenceOnly && (l3.VectorStore.Driver != "redis_stack" ||
+			(l3.Stage1.Enabled != nil && !*l3.Stage1.Enabled)) {
+			errs = append(errs, errors.New("cache.l3.stage1.fence_only requires enabled stage1 and redis_stack"))
 		}
-		if l3.VectorStore.HNSWEF > 0 && l3.VectorStore.Driver != "qdrant" {
-			errs = append(errs, errors.New("cache.l3.vector_store.hnsw_ef 仅支持 qdrant"))
+		if l3.VectorStore.SearchConcurrency > 0 && l3.VectorStore.Driver != "qdrant" && l3.VectorStore.Driver != "redis_stack" {
+			errs = append(errs, errors.New("cache.l3.vector_store.search_concurrency requires a remote vector store"))
+		}
+		if l3.VectorStore.HNSWEF > 0 && l3.VectorStore.Driver != "qdrant" && l3.VectorStore.Driver != "redis_stack" {
+			errs = append(errs, errors.New("cache.l3.vector_store.hnsw_ef requires a remote vector store"))
+		}
+		if l3.VectorStore.TimeoutMS > 0 && (l3.VectorStore.Driver != "redis_stack" ||
+			l3.QueryBudgetMS > 0 && l3.VectorStore.TimeoutMS >= l3.QueryBudgetMS) {
+			errs = append(errs, errors.New("cache.l3.vector_store.timeout_ms requires Redis Stack and must be shorter than query_budget_ms"))
 		}
 		if l3.VectorStore.ScrollPageSize > 0 && l3.VectorStore.Driver != "qdrant" {
 			errs = append(errs, errors.New("cache.l3.vector_store.scroll_page_size only supports qdrant"))
@@ -2220,8 +2393,16 @@ func (c *Config) Validate() error {
 				if strings.TrimSpace(l3.VectorStore.Address) == "" || strings.TrimSpace(l3.VectorStore.Collection) == "" {
 					errs = append(errs, errors.New("cache.l3.vector_store.driver=qdrant 时必须配置 address 和 collection"))
 				}
+			case "redis_stack":
+				store := l3.VectorStore
+				if strings.TrimSpace(store.Address) == "" || !validCacheCollection(store.Collection) || c.Cache.Epoch == 0 {
+					errs = append(errs, errors.New("cache.l3 redis_stack requires address, collection and a nonzero cache.epoch"))
+				}
+				if l3.Eviction.Enabled {
+					errs = append(errs, errors.New("cache.l3 eviction policy is Qdrant-only; Redis Stack uses native TTL and a collection limit"))
+				}
 			default:
-				errs = append(errs, fmt.Errorf("cache.l3.vector_store.driver 取值非法: %q（可选 memory / qdrant）", l3.VectorStore.Driver))
+				errs = append(errs, fmt.Errorf("cache.l3.vector_store.driver 取值非法: %q（可选 memory / qdrant / redis_stack）", l3.VectorStore.Driver))
 			}
 		}
 	}
@@ -2272,6 +2453,10 @@ func (c *Config) Validate() error {
 			RoutingStrategyFirstToken,
 			RoutingStrategyEstimatedCompletion, RoutingStrategyCapacityAware,
 			RoutingStrategyServiceCurve))
+	}
+	errs = append(errs, validateNonNegative("routing.prefill_burst_cost", routing.PrefillBurstCost)...)
+	if routing.PrefillBurstCost > 0 && routing.Strategy != "" && routing.Strategy != RoutingStrategyWeightedCost {
+		errs = append(errs, errors.New("routing.prefill_burst_cost requires weighted_cost"))
 	}
 	if c.Routing.Estimate.DefaultOutputTokens < 0 {
 		errs = append(errs, errors.New("routing.estimate.default_output_tokens 不能为负数"))
@@ -2385,6 +2570,13 @@ func (c *Config) Validate() error {
 	}
 	if q.MaxWaitMS < 0 || q.RetryIntervalMS < 0 {
 		errs = append(errs, errors.New("routing.queue 的等待上限与放行间隔不能为负数"))
+	}
+	if len(q.InputBuckets) != 0 || len(q.InputWeights) != 0 {
+		if len(q.InputBuckets) != 2 || len(q.InputWeights) != 3 || q.InputBuckets[0] <= 0 ||
+			q.InputBuckets[1] <= q.InputBuckets[0] || q.InputWeights[0] < 1 || q.InputWeights[0] > 100 ||
+			q.InputWeights[1] < 1 || q.InputWeights[1] > 100 || q.InputWeights[2] < 1 || q.InputWeights[2] > 100 {
+			errs = append(errs, errors.New("routing.queue input scheduling requires two increasing buckets and three weights in [1,100]"))
+		}
 	}
 	if q.AgingMS < 0 {
 		errs = append(errs, errors.New("routing.queue.aging_ms 不能为负数"))
@@ -2799,6 +2991,17 @@ func (c *Config) Validate() error {
 	if c.Breaker.CooldownMS < 0 {
 		errs = append(errs, errors.New("breaker.cooldown_ms 不能为负数"))
 	}
+	if outlier := c.Breaker.Outlier; outlier != (BreakerOutlierConf{}) {
+		_, _, cooldown := c.BreakerSettings()
+		if outlier.WindowSeconds < 1 || outlier.WindowSeconds > 60 || outlier.MinRequests < 1 ||
+			!(outlier.ErrorRate > 0 && outlier.ErrorRate < 1) ||
+			!(outlier.SlowRatio > 1 && !math.IsInf(outlier.SlowRatio, 0)) ||
+			outlier.MinSlowTTFTMS < 0 || outlier.MinSlowTTFTMS > 60000 ||
+			(outlier.SlowConfirmTicks != 0 && (outlier.SlowConfirmTicks < 2 || outlier.SlowConfirmTicks > 3)) ||
+			outlier.MaxCooldownMS < int(cooldown.Milliseconds()) || outlier.MaxCooldownMS > 600000 {
+			errs = append(errs, errors.New("breaker.outlier requires a 1–60 second window, valid thresholds and bounded maximum cooldown"))
+		}
+	}
 	if c.Collector.HealthIntervalMS < 0 || c.Collector.MetricsIntervalMS < 0 {
 		errs = append(errs, errors.New("collector 的采集周期不能为负数"))
 	}
@@ -2833,6 +3036,9 @@ func (c *Config) Validate() error {
 	if c.Prefix.MaxEntries < 0 {
 		errs = append(errs, errors.New("prefix.max_entries 不能为负数"))
 	}
+	if c.Prefix.BlockRunes < 0 || c.Prefix.BlockRunes > 32768 || c.Prefix.AdaptiveTTL && c.Prefix.BlockRunes == 0 {
+		errs = append(errs, errors.New("prefix.block_runes must be in [0,32768] and positive with adaptive_ttl"))
+	}
 	if c.Prefix.MaxSharedPublishes < 0 {
 		errs = append(errs, errors.New("prefix.max_shared_publishes 不能为负数"))
 	}
@@ -2847,6 +3053,18 @@ func (c *Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+func validCacheCollection(value string) bool {
+	if len(value) == 0 || len(value) > 64 {
+		return false
+	}
+	for _, ch := range value {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // validateOutputPoolWeights 校验一档权重覆盖的取值合法性。
@@ -2933,10 +3151,25 @@ func (c *Config) BreakerSettings() (failure, success int, cooldown time.Duration
 	}
 	if success <= 0 {
 		success = 2
+		if c.Breaker.Outlier.WindowSeconds > 0 {
+			success = 3
+		}
 	}
 	cooldown = time.Duration(c.Breaker.CooldownMS) * time.Millisecond
 	if cooldown <= 0 {
 		cooldown = 10 * time.Second
+	}
+	return
+}
+
+// OutlierSlowSettings returns the absolute TTFT floor and required collection votes.
+func (c *Config) OutlierSlowSettings() (floorMS, confirmTicks int) {
+	floorMS, confirmTicks = c.Breaker.Outlier.MinSlowTTFTMS, c.Breaker.Outlier.SlowConfirmTicks
+	if floorMS == 0 {
+		floorMS = 800
+	}
+	if confirmTicks == 0 {
+		confirmTicks = 2
 	}
 	return
 }

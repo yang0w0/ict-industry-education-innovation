@@ -483,7 +483,7 @@ func (s *semanticCache) evaluateReuse(parent context.Context, q semanticEntry, e
 	// Explicit private HTTP client has no environment proxy or redirects.
 	embedCtx, cancelEmbed := context.WithTimeout(ctx, s.opts.Embedding.Timeout)
 	if trace != nil { trace.Add("reuse_embedding", map[string]any{"status": "entered"}) }
-	vector, err := embedWithClient(embedCtx, s.opts.Embedding, semanticEmbeddingModelQuestion(q), r.verifier.client)
+	vector, err := embedWithClient(embedCtx, s.opts.Embedding, s.opts.embeddingQuestion(q), r.verifier.client)
 	cancelEmbed()
 	if trace != nil { trace.Add("reuse_embedding", map[string]any{"status": "returned", "failed": err != nil, "canceled": ctx.Err() != nil}) }
 	if err != nil || ctx.Err() != nil {

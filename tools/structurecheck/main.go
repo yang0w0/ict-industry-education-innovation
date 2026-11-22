@@ -78,6 +78,7 @@ var modules = []module{
 	{"M16", "测试与验证", "docs/interfaces/tests.md", "tests/README.md"},
 	{"M17", "独立验收管理", "docs/interfaces/acceptance-manager.md", "services/acceptance-manager/main.go"},
 	{"M18", "原生桌面验收客户端", "docs/interfaces/desktop-client.md", "desktop/RouteCache.Desktop/README.md"},
+	{"M19", "ONNX 嵌入侧车", "docs/interfaces/embedding-onnx.md", "services/embedding-onnx/server.py"},
 }
 
 // agentShells 是各 agent 工具的入口文件。它们必须存在，且必须提到 AGENTS.md。

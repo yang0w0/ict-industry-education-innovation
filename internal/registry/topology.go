@@ -87,6 +87,7 @@ func (r *Registry) UpsertModel(mc config.ModelConfig) (added, updated int) {
 		}
 		r.byModel[mc.Name] = append(r.byModel[mc.Name], in)
 		r.byID[e.ID] = in
+		r.breakerTracker.attach(in)
 		added++
 	}
 
@@ -100,6 +101,7 @@ func (r *Registry) UpsertModel(mc config.ModelConfig) (added, updated int) {
 		for _, in := range r.byModel[mc.Name] {
 			if _, gone := existing[in.ID]; gone {
 				in.retireCapacity()
+				r.breakerTracker.detach(in)
 				delete(r.byID, in.ID)
 				continue
 			}
@@ -125,6 +127,7 @@ func (r *Registry) newInstance(e config.EndpointConfig, mc config.ModelConfig) *
 	}
 	r.identityGeneration++
 	return &Instance{
+		breakerTracker:     r.breakerTracker,
 		capacityLedger:     r.capacityClock.newLedger(mc.Name, e.ID, mc.BackendModel, effectiveBackendRevision(mc), r.identityGeneration),
 		ID:                 e.ID,
 		Model:              mc.Name,
@@ -170,6 +173,7 @@ func (r *Registry) RemoveModel(name string) int {
 	insts := r.byModel[name]
 	for _, in := range insts {
 		in.retireCapacity()
+		r.breakerTracker.detach(in)
 		delete(r.byID, in.ID)
 	}
 	delete(r.byModel, name)
@@ -187,6 +191,7 @@ func (r *Registry) RemoveEndpoint(id string) bool {
 		return false
 	}
 	in.retireCapacity()
+	r.breakerTracker.detach(in)
 	delete(r.byID, id)
 
 	list := r.byModel[in.Model]

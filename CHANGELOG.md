@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased] — 2026-11-22 Blueprint 工程化收口
+
+- 重排启动执行合成文档批，在线按文档数排队并安全合并等价答案。Redis 围栏画像支持低优先级 Embedding 合批，缩短 Prefill 预留锁并精简 Blueprint 路由访问日志。
+- Outlier 使用上游首字计时、绝对慢阈值、连续确认和在途短流停滞检测。
+- 拆分 L3 检索与可选重排的超时处理。分片 L1 分开统计准入、拒绝与淘汰。全局并发满额返回 HTTP 429。
+- ONNX 侧车独立限制 HTTP 连接和推理队列，支持镜像下载源和只读模型挂载校验。
+
+## [Unreleased] — 2026-11-22 vLLM 流式缓存兼容
+
+- 严格 SSE 校验识别 vLLM 输出的空元数据，完整的普通文本流可以写回三级缓存。
+
+## [Unreleased] — 2026-11-21 engineering blueprint
+
+- 接入严格流式完整性、分片实时扇出、有界精确写回、分片 W-TinyLFU、Redis epoch、Zstd 与滑动过期。
+- 增加 Redis Stack HNSW、ONNX INT8 嵌入微批及 L3 的单轮、时效、温度、余弦和长度保护。
+- 增加 UTF-8 前缀块、KV 硬软水位、三档队列、首包前重试、异常节点滑窗熔断、故障注入和模式热切。
+- 提供独立工程化配置、Compose 及 Grafana 看板。
+
 ## [Unreleased] — 2026-11-16 sealed L3 and truth benchmark publication
 
 - 发布显式完整 L3 检索、有界工作流、评分完整性、共享检索/重排和有限答案等价；保留默认开关及复用安全门。

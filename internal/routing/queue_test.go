@@ -416,8 +416,8 @@ func TestTokenRateLimitsDispatch(t *testing.T) {
 		t.Fatalf("剔除原因必须是 %q，实际 %+v", ReasonTokenRate, dec.Rejected)
 	}
 	// 速率限制属于"忙"族：全部候选都被它剔除时必须是 503 而不是 502。
-	if !allAtCapacity(dec.Rejected) {
-		t.Fatalf("ReasonTokenRate 必须计入 allAtCapacity（否则会误报成 502 故障）")
+	if !blockedByCapacity(dec.Rejected) {
+		t.Fatalf("ReasonTokenRate 必须计入 blockedByCapacity（否则会误报成 502 故障）")
 	}
 }
 

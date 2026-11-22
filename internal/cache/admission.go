@@ -83,7 +83,7 @@ func (s *tinyLFU) Increment(key string) int {
 	h := fnv1a64(key)
 	min := int(^uint16(0))
 	for row := 0; row < tinyLFURows; row++ {
-		idx := row*s.width + int(mix64(h+uint64(row)*0x9e3779b97f4a7c15)%uint64(s.width))
+		idx := tinyLFUIndex(h, row, s.width)
 		if s.counters[idx] < ^uint16(0) {
 			s.counters[idx]++
 		}
@@ -118,7 +118,7 @@ func (s *tinyLFU) estimateLocked(key string) int {
 	h := fnv1a64(key)
 	min := int(^uint16(0))
 	for row := 0; row < tinyLFURows; row++ {
-		idx := row*s.width + int(mix64(h+uint64(row)*0x9e3779b97f4a7c15)%uint64(s.width))
+		idx := tinyLFUIndex(h, row, s.width)
 		if n := int(s.counters[idx]); n < min {
 			min = n
 		}
@@ -147,6 +147,10 @@ func fnv1a64(v string) uint64 {
 		h *= prime
 	}
 	return h
+}
+
+func tinyLFUIndex(hash uint64, row, width int) int {
+	return row*width + int(mix64(hash+uint64(row)*0x9e3779b97f4a7c15)%uint64(width))
 }
 
 func mix64(v uint64) uint64 {

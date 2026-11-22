@@ -47,8 +47,10 @@ type call struct {
 	live *liveFanout
 
 	// 以下字段在 done 关闭前由 leader 写入，关闭后只读。
-	result *Entry
-	err    error
+	result          *Entry
+	err             error
+	queued          bool
+	writeGeneration uint64
 
 	// waiters 是当前等待者数量（不含 leader）。
 	waiters int
@@ -167,6 +169,17 @@ func (g *singleflight) inFlight() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return len(g.calls)
+}
+
+func (g *singleflight) cancelLive() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, c := range g.calls {
+		if c.live != nil {
+			c.live.finish(context.Canceled)
+			c.live.cancel()
+		}
+	}
 }
 
 // waiterCount 返回某个 key 当前的等待者数量，仅用于测试。

@@ -3,10 +3,13 @@ package cache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/cespare/xxhash/v2"
 )
 
 // Orchestrator 编排多级缓存的查询、合并与回写。
@@ -23,7 +26,11 @@ type Orchestrator struct {
 	store            *MultiStore
 	policy           Policy
 	readOnly         bool
+	strictCompletion bool
+	exactWrites      *exactWriteback
 	flight           *singleflight
+	flightShards     []*singleflight
+	activeFanouts    atomic.Int64
 	fanoutBudgetOnce sync.Once
 	fanoutBudget     *fanoutBudget
 
@@ -105,12 +112,23 @@ type Options struct {
 	// ReadOnly keeps stored answers immutable during queries. It does not
 	// disable lookups, local in-flight delivery or explicit invalidation.
 	ReadOnly bool
+	// Epoch partitions distributed exact keys and semantic knowledge scopes.
+	Epoch uint64
+	// StrictCompletion admits only completed stop responses to shared reuse.
+	StrictCompletion bool
+	Writeback        ExactWritebackOptions
+	FlightShards     int
 	// L1Capacity 是 L1 条目上限。
 	L1Capacity int
 	// L1TTL 是 L1 生存时间。
 	L1TTL time.Duration
 	// L1Admission controls bounded TinyLFU-style L2 → L1 admission.
 	L1Admission L1AdmissionOptions
+	// A positive shard count selects byte-bounded W-TinyLFU for L1.
+	L1Shards        int
+	L1MaxBytes      int64
+	L1MaxEntryBytes int64
+	L1Compress      bool
 	// L2Driver 取值 memory 或 redis。
 	L2Driver string
 	// L2Addr 是 Redis 地址（driver=redis 时必填）。
@@ -122,7 +140,9 @@ type Options struct {
 	// L2Capacity 是 L2 条目上限。
 	L2Capacity int
 	// L2TTL 是 L2 生存时间。
-	L2TTL time.Duration
+	L2TTL        time.Duration
+	L2SlidingTTL bool
+	L2Compress   bool
 	// L2PoolSize / L2MinIdleConns 是 Redis 连接池规模（仅 L2=redis 时生效）。
 	//
 	// 0 表示未配置，由 M8（store_redis.go）的兜底默认值接管。
@@ -168,6 +188,9 @@ func DefaultOptions() Options {
 
 // New 创建缓存编排器。
 func New(opts Options) (*Orchestrator, error) {
+	if opts.FlightShards < 0 || opts.FlightShards > 256 || opts.FlightShards&(opts.FlightShards-1) != 0 {
+		return nil, errors.New("flight shards must be 0 or a power of two from 1 to 256")
+	}
 	if opts.Semantic != nil && opts.Semantic.AnswerGuard.Enabled && !opts.Policy.Enabled {
 		return nil, errors.New("answer guard requires enabled cache policy")
 	}
@@ -183,7 +206,22 @@ func New(opts Options) (*Orchestrator, error) {
 	if opts.Semantic != nil && !opts.Semantic.Enabled && opts.Semantic.ReuseShadow.Enabled {
 		return nil, errors.New("semantic reuse shadow requires enabled L3")
 	}
-	l1 := NewLRUStore(opts.L1Capacity, opts.L1TTL)
+	admissionOpts := normalizeL1AdmissionOptions(opts.L1Admission)
+	admission := newTinyLFU(admissionOpts)
+	var l1 Store
+	if opts.L1Shards > 0 {
+		sharded, err := newShardedL1(opts, admissionOpts)
+		if err != nil {
+			return nil, err
+		}
+		l1, admission = sharded, nil
+	} else {
+		l1 = NewLRUStore(opts.L1Capacity, opts.L1TTL)
+	}
+	redisPrefix := DefaultRedisKeyPrefix
+	if opts.Epoch > 0 {
+		redisPrefix = fmt.Sprintf("routecache:l2-v%d:", opts.Epoch)
+	}
 
 	// L2 的构造分两条路：Redis 需要密码/库号等完整参数，
 	// 而 NewL2Store 是给"简单工厂"场景（测试、内存驱动）用的便捷入口。
@@ -196,6 +234,9 @@ func New(opts Options) (*Orchestrator, error) {
 			Addr:         opts.L2Addr,
 			Password:     opts.L2Password,
 			DB:           opts.L2DB,
+			KeyPrefix:    redisPrefix,
+			SlidingTTL:   opts.L2SlidingTTL,
+			Compress:     opts.L2Compress,
 			TTL:          opts.L2TTL,
 			DialTimeout:  opts.L2DialTimeout,
 			ReadTimeout:  opts.L2ReadTimeout,
@@ -209,19 +250,34 @@ func New(opts Options) (*Orchestrator, error) {
 		return nil, err
 	}
 
-	admissionOpts := normalizeL1AdmissionOptions(opts.L1Admission)
 	o := &Orchestrator{
-		store:         NewMultiStore(l1, l2),
-		policy:        opts.Policy,
-		readOnly:      opts.ReadOnly,
-		flight:        newSingleflight(),
-		l1:            l1,
-		l2:            l2,
-		admission:     newTinyLFU(admissionOpts),
-		admissionOpts: admissionOpts,
+		store:            NewMultiStore(l1, l2),
+		policy:           opts.Policy,
+		readOnly:         opts.ReadOnly,
+		strictCompletion: opts.StrictCompletion,
+		exactWrites:      newExactWriteback(opts.Writeback),
+		flight:           newSingleflight(),
+		l1:               l1,
+		l2:               l2,
+		admission:        admission,
+		admissionOpts:    admissionOpts,
+	}
+	if opts.FlightShards > 1 {
+		o.flightShards = make([]*singleflight, opts.FlightShards)
+		o.flightShards[0] = o.flight
+		for i := 1; i < len(o.flightShards); i++ {
+			o.flightShards[i] = newSingleflight()
+		}
 	}
 	if opts.Semantic != nil && opts.Semantic.Enabled {
-		semantic, serr := newSemanticCache(*opts.Semantic)
+		semanticOpts := *opts.Semantic
+		semanticOpts.strictCompletion = opts.StrictCompletion
+		semanticOpts.vectorEpoch = opts.Epoch
+		semanticOpts.vectorReadOnly = opts.ReadOnly
+		if opts.Epoch > 0 {
+			semanticOpts.KnowledgeRevision = fmt.Sprintf("epoch:%d:%s", opts.Epoch, semanticOpts.KnowledgeRevision)
+		}
+		semantic, serr := newSemanticCache(semanticOpts)
 		if serr != nil {
 			return nil, serr
 		}
@@ -235,7 +291,7 @@ func New(opts Options) (*Orchestrator, error) {
 	// 不额外暴露一个"要不要跨副本"的开关——多一个开关就多一种配错的方式。
 	if rs, ok := l2.(*redisStore); ok && !opts.ReadOnly {
 		o.crossReplica = true
-		o.lock = newRedisLock(rs.Client(), DefaultRedisKeyPrefix, opts.LockTTL)
+		o.lock = newRedisLock(rs.Client(), redisPrefix, opts.LockTTL)
 	}
 
 	return o, nil
@@ -438,6 +494,13 @@ func (o *Orchestrator) Stats() Stats {
 			s.skips.breakerOpen.Load() + s.skips.shadowUnsampled.Load() +
 			s.skips.repeatMiss.Load()
 	}
+	var l1 StoreStats
+	admissions, rejected := o.l1Admissions.Load(), o.l1Rejected.Load()
+	if sharded, ok := o.l1.(*shardedL1); ok {
+		l1, admissions, rejected = sharded.statsSnapshot()
+	} else {
+		l1 = o.l1.Stats()
+	}
 	return Stats{
 		Enabled:        o.policy.Enabled,
 		Lookups:        lookups,
@@ -447,17 +510,17 @@ func (o *Orchestrator) Stats() Stats {
 		Stores:         o.stores.Load(),
 		StoreErrors:    o.storeErrors.Load(),
 		SingleflightOK: o.singleflightOK.Load(),
-		L1Admissions:   o.l1Admissions.Load(),
-		L1Rejected:     o.l1Rejected.Load(),
+		L1Admissions:   admissions,
+		L1Rejected:     rejected,
 		HitRate:        rate,
 		LayerHits: map[string]int64{
 			"L1":     o.layerHits[0].Load(),
 			"L2":     o.layerHits[1].Load(),
 			"MERGED": o.layerHits[2].Load(),
 		},
-		L1:            o.l1.Stats(),
+		L1:            l1,
 		L2:            o.l2.Stats(),
-		InFlight:      o.flight.inFlight(),
+		InFlight:      o.InFlight(),
 		Invalidations: o.invalidations.Load(),
 		StaleStores:   o.staleStores.Load(),
 		Semantic:      o.semanticStats(),
@@ -563,6 +626,8 @@ type LookupResult struct {
 	Key Key
 	// Cacheable 表示策略允许缓存复用；ReadOnly 仍可进一步阻止写回。
 	Cacheable bool
+	// SemanticOnly permits L3 lookup and learning while skipping L1/L2 and exact merging.
+	SemanticOnly bool
 	// Decision 是门控判定详情，写入日志用。
 	Decision Decision
 	// Input is retained for the optional L3 lookup/profile path. It is not
@@ -601,6 +666,17 @@ func (o *Orchestrator) Lookup(in KeyInput, check CheckInput) (LookupResult, erro
 	}
 
 	if !decision.Allowed {
+		if o.semantic != nil && o.semantic.opts.MaxTemperature != nil && !check.ForceBypass &&
+			o.semantic.semanticRequestAllowed(SemanticInputFromKeyInput(in)) {
+			policy := o.policy
+			policy.AllowNonZeroTemperature = true
+			policy.TemperatureThreshold = *o.semantic.opts.MaxTemperature
+			if semantic := policy.Check(check); semantic.Allowed {
+				semantic.BypassOnly = semantic.BypassOnly || o.readOnly
+				o.misses.Add(1)
+				return LookupResult{Key: key, SemanticOnly: true, Decision: semantic, Input: in}, nil
+			}
+		}
 		o.bypassed.Add(1)
 		return LookupResult{
 			Hit:       false,
@@ -685,6 +761,13 @@ func (o *Orchestrator) LookupSemantic(ctx context.Context, in SemanticInput, exa
 	if len(exact) > 0 {
 		prior = exact[0]
 	}
+	if prior.SemanticOnly && !o.isCurrentVersion(prior.Key) {
+		return SemanticLookupResult{Stage1: "version_fence"}
+	}
+	if !o.semantic.semanticRequestAllowed(in) {
+		in.Diagnostic.Add("entry", map[string]any{"l3_executed": false, "reason": "request_ineligible"})
+		return SemanticLookupResult{Stage1: "request_ineligible", Reason: "request_ineligible"}
+	}
 	if promoted, ok := o.exactGate(in, prior); ok {
 		if promoted.Hit {
 			in.Diagnostic.Add("entry", map[string]any{"l3_executed": false, "reason": "exact_backfill", "exact_layer": promoted.Layer})
@@ -705,6 +788,9 @@ func (o *Orchestrator) LookupSemantic(ctx context.Context, in SemanticInput, exa
 // exactGate 复检精确层。返回 ok=true 表示本次调用已经在精确层得到结论，
 // **不得**再进入 L3。
 func (o *Orchestrator) exactGate(in SemanticInput, exact LookupResult) (SemanticLookupResult, bool) {
+	if exact.SemanticOnly {
+		return SemanticLookupResult{}, false
+	}
 	key := exact.Key
 	if key.Hash == "" {
 		// 调用方没带键（例如离线验收直接构造 SemanticInput）：由 in 重建。
@@ -825,6 +911,9 @@ func (o *Orchestrator) Store(key Key, value []byte, contentType string, bypassOn
 		o.staleStores.Add(1)
 		return nil
 	}
+	if o.strictCompletion && !completeStopAnswer(value) {
+		return errors.New("cache write requires a complete stop response")
+	}
 
 	now := time.Now()
 	entry := &Entry{
@@ -938,6 +1027,7 @@ type JoinResult struct {
 // JoinHandle 是 leader 用于通知等待者的句柄。
 type JoinHandle struct {
 	orchestrator *Orchestrator
+	flight       *singleflight
 	key          Key
 	storeKey     string
 	done         chan struct{}
@@ -975,14 +1065,14 @@ func (h *JoinHandle) Context() context.Context {
 	if h == nil || h.orchestrator == nil {
 		return context.Background()
 	}
-	h.orchestrator.flight.mu.Lock()
-	c := h.orchestrator.flight.calls[h.storeKey]
+	h.flight.mu.Lock()
+	c := h.flight.calls[h.storeKey]
 	if c != nil && c.live != nil {
 		ctx := c.live.ctx
-		h.orchestrator.flight.mu.Unlock()
+		h.flight.mu.Unlock()
 		return ctx
 	}
-	h.orchestrator.flight.mu.Unlock()
+	h.flight.mu.Unlock()
 	return context.Background()
 }
 
@@ -991,14 +1081,21 @@ func (h *JoinHandle) PublishSSE(frame []byte) bool {
 	if h == nil || h.orchestrator == nil {
 		return false
 	}
-	h.orchestrator.flight.mu.Lock()
-	c := h.orchestrator.flight.calls[h.storeKey]
+	h.flight.mu.Lock()
+	c := h.flight.calls[h.storeKey]
 	var live *liveFanout
 	if c != nil {
 		live = c.live
 	}
-	h.orchestrator.flight.mu.Unlock()
+	h.flight.mu.Unlock()
 	return live != nil && live.publish(frame)
+}
+
+func (o *Orchestrator) flightFor(key string) *singleflight {
+	if len(o.flightShards) == 0 {
+		return o.flight
+	}
+	return o.flightShards[xxhash.Sum64String(key)&uint64(len(o.flightShards)-1)]
 }
 
 // Join 尝试把一个缓存未命中的请求并入已有调用。
@@ -1048,22 +1145,23 @@ func (o *Orchestrator) join(
 	}
 
 	storeKey := key.String()
+	flight := o.flightFor(storeKey)
 
-	o.flight.mu.Lock()
-	c := o.flight.calls[storeKey]
-	o.flight.mu.Unlock()
+	flight.mu.Lock()
+	c := flight.calls[storeKey]
+	flight.mu.Unlock()
 	if c != nil {
 		return o.followCall(ctx, key, replay, c, liveOpts), nil
 	}
 
 	// Serialize only the same key while rechecking storage and installing a
-	// leader. This closes Lookup→Join without holding the global flight mutex
+	// leader. This closes Lookup→Join without holding the shard mutex
 	// across Redis or cache I/O.
-	unlockKey := o.flight.lockKey(storeKey)
+	unlockKey := flight.lockKey(storeKey)
 	defer unlockKey()
-	o.flight.mu.Lock()
-	c = o.flight.calls[storeKey]
-	o.flight.mu.Unlock()
+	flight.mu.Lock()
+	c = flight.calls[storeKey]
+	flight.mu.Unlock()
 	if c != nil {
 		unlockKey()
 		return o.followCall(ctx, key, replay, c, liveOpts), nil
@@ -1074,7 +1172,7 @@ func (o *Orchestrator) join(
 	// **必须先解锁再去做跨副本操作。**
 	//
 	// 这里踩过一个严重的坑：跨副等待最长 30 秒，而它一度是在持有
-	// o.flight.mu 的情况下执行的——于是任何一个键的等待都会把整个
+	// flight.mu 的情况下执行的——于是任何一个键的等待都会把整个
 	// flight 表锁住，所有其它请求的 Join 全部阻塞。测试里表现为
 	// 整个测试挂死，生产上则是网关整体停摆。
 	// 锁的粒度必须只覆盖"读写 flight 表"这一小段。
@@ -1122,24 +1220,25 @@ func (o *Orchestrator) join(
 			_ = o.lock.Release(context.Background(), storeKey, token)
 			return JoinResult{Status: JoinNotApplicable}, nil
 		}
-		o.flight.mu.Lock()
-		if _, exists := o.flight.calls[storeKey]; exists {
+		flight.mu.Lock()
+		if _, exists := flight.calls[storeKey]; exists {
 			// 极小概率的本地竞态：等待期间本副本已有同 key 的 leader。
-			o.flight.mu.Unlock()
+			flight.mu.Unlock()
 			_ = o.lock.Release(context.Background(), storeKey, token)
 			return JoinResult{Status: JoinNotApplicable}, nil
 		}
 		c := &call{done: make(chan struct{}), startedAt: time.Now()}
 		var sub *LiveSubscription
-		c.live, sub = o.newLiveFanoutLocked(liveOpts)
-		o.flight.calls[storeKey] = c
-		o.flight.mu.Unlock()
+		c.live, sub = o.newLiveFanout(liveOpts)
+		flight.calls[storeKey] = c
+		flight.mu.Unlock()
 
 		return JoinResult{
 			Status:       JoinLeader,
 			DeliveryMode: deliveryMode(liveOpts, sub),
 			Handle: &JoinHandle{
 				orchestrator: o,
+				flight:       flight,
 				key:          key,
 				storeKey:     storeKey,
 				done:         c.done,
@@ -1161,18 +1260,19 @@ func (o *Orchestrator) join(
 	if !o.isCurrentVersion(key) {
 		return JoinResult{Status: JoinNotApplicable}, nil
 	}
-	o.flight.mu.Lock()
+	flight.mu.Lock()
 	c = &call{done: make(chan struct{}), startedAt: time.Now()}
 	var sub *LiveSubscription
-	c.live, sub = o.newLiveFanoutLocked(liveOpts)
-	o.flight.calls[storeKey] = c
-	o.flight.mu.Unlock()
+	c.live, sub = o.newLiveFanout(liveOpts)
+	flight.calls[storeKey] = c
+	flight.mu.Unlock()
 
 	return JoinResult{
 		Status:       JoinLeader,
 		DeliveryMode: deliveryMode(liveOpts, sub),
 		Handle: &JoinHandle{
 			orchestrator: o,
+			flight:       flight,
 			key:          key,
 			storeKey:     storeKey,
 			done:         c.done,
@@ -1181,27 +1281,34 @@ func (o *Orchestrator) join(
 	}, nil
 }
 
-func (o *Orchestrator) newLiveFanoutLocked(opts *FanoutOptions) (*liveFanout, *LiveSubscription) {
+func (o *Orchestrator) newLiveFanout(opts *FanoutOptions) (*liveFanout, *LiveSubscription) {
 	if opts == nil {
 		return nil, nil
 	}
-	if opts.MaxActiveFlights > 0 {
-		active := 0
-		for _, c := range o.flight.calls {
-			if c.live != nil {
-				active++
-			}
-		}
-		if active >= opts.MaxActiveFlights {
+	for {
+		active := o.activeFanouts.Load()
+		if opts.MaxActiveFlights > 0 && active >= int64(opts.MaxActiveFlights) {
 			return nil, nil
+		}
+		if o.activeFanouts.CompareAndSwap(active, active+1) {
+			break
 		}
 	}
 	f := newLiveFanout(*opts)
 	sub, err := f.subscribe()
 	if err != nil {
+		f.cancel()
+		o.activeFanouts.Add(-1)
 		return nil, nil
 	}
 	return f, sub
+}
+
+func (o *Orchestrator) removeFlightLocked(flight *singleflight, key string, c *call) {
+	delete(flight.calls, key)
+	if c != nil && c.live != nil {
+		o.activeFanouts.Add(-1)
+	}
 }
 
 func deliveryMode(opts *FanoutOptions, sub *LiveSubscription) string {
@@ -1232,22 +1339,27 @@ func (o *Orchestrator) followCall(ctx context.Context, key Key, in *SemanticInpu
 	if !o.isCurrentVersion(key) {
 		return JoinResult{Status: JoinNotApplicable}
 	}
-	o.flight.mu.Lock()
+	flight := o.flightFor(key.String())
+	flight.mu.Lock()
+	if c.queued && c.writeGeneration != o.exactWrites.generation.Load() {
+		flight.mu.Unlock()
+		return JoinResult{Status: JoinNotApplicable}
+	}
 	c.waiters++
 	if liveOpts != nil && c.live != nil {
 		if sub, err := c.live.subscribe(); err == nil {
-			o.flight.mu.Unlock()
+			flight.mu.Unlock()
 			o.hits.Add(1)
 			o.layerHits[2].Add(1)
 			o.singleflightOK.Add(1)
 			return JoinResult{Status: JoinWaiter, Subscription: sub, DeliveryMode: "live_fanout"}
 		} else {
-			o.flight.mu.Unlock()
+			flight.mu.Unlock()
 			return o.followComplete(ctx, key, in, c, "fanout_bypassed")
 		}
 	}
 	mode := deliveryMode(liveOpts, nil)
-	o.flight.mu.Unlock()
+	flight.mu.Unlock()
 	return o.followComplete(ctx, key, in, c, mode)
 }
 
@@ -1257,7 +1369,8 @@ func (o *Orchestrator) followComplete(ctx context.Context, key Key, in *Semantic
 		if c.err != nil {
 			return JoinResult{Status: JoinNotApplicable, Err: c.err, DeliveryMode: mode}
 		}
-		if ctx.Err() == nil && o.completeReplayAllowed(key, in, c.result) {
+		if ctx.Err() == nil && (!c.queued || c.writeGeneration == o.exactWrites.generation.Load()) &&
+			o.completeReplayAllowed(key, in, c.result) {
 			o.hits.Add(1)
 			o.layerHits[2].Add(1)
 			o.singleflightOK.Add(1)
@@ -1265,9 +1378,10 @@ func (o *Orchestrator) followComplete(ctx context.Context, key Key, in *Semantic
 		}
 		return JoinResult{Status: JoinNotApplicable, DeliveryMode: mode}
 	case <-ctx.Done():
-		o.flight.mu.Lock()
+		flight := o.flightFor(key.String())
+		flight.mu.Lock()
 		c.waiters--
-		o.flight.mu.Unlock()
+		flight.mu.Unlock()
 		return JoinResult{Status: JoinNotApplicable, Err: ctx.Err(), DeliveryMode: mode}
 	}
 }
@@ -1321,43 +1435,70 @@ func (o *Orchestrator) waitForRemote(ctx context.Context, key Key, in *SemanticI
 //
 // 与 Fail 幂等互斥：两者只有一个生效（见 claimFinish）。这一点是必需的——
 // 请求路径上会同时存在"正常完成"与"提前返回兜底"两条收尾路径。
-func (h *JoinHandle) Complete(value []byte, contentType string, bypassOnly bool) {
+func (h *JoinHandle) Complete(value []byte, contentType string, bypassOnly bool) WritebackStatus {
+	if h != nil && h.orchestrator.StrictCompletionEnabled() && !completeStopAnswer(value) {
+		h.CompleteUncacheable(errors.New("shared cache requires a complete stop response"))
+		return WriteSkipped
+	}
 	if h == nil || !h.claimFinish() {
-		return
+		return WriteSkipped
 	}
 
-	o := h.orchestrator
+	o, flight := h.orchestrator, h.flight
 
 	// Per-key serialization protects exact Store + call removal while unrelated
 	// keys remain able to join. The active call stays visible during Store.
-	unlockKey := o.flight.lockKey(h.storeKey)
+	unlockKey := flight.lockKey(h.storeKey)
 	defer unlockKey()
-	// 写入缓存。写失败不影响等待者拿到结果。
-	if !bypassOnly && len(value) > 0 {
-		if err := o.Store(h.key, value, contentType, false); err != nil {
-			o.storeErrors.Add(1)
-		}
-	}
-
-	now := time.Now()
 	entry := &Entry{
 		Value:       value,
 		ContentType: contentType,
-		StoredAt:    now,
+		StoredAt:    time.Now(),
 	}
-
-	o.flight.mu.Lock()
-	if c, ok := o.flight.calls[h.storeKey]; ok {
+	status := WriteSkipped
+	var generation uint64
+	if !bypassOnly && !o.readOnly && len(value) > 0 {
+		if pending := o.exactWrites; pending != nil {
+			generation = pending.generation.Load()
+			flight.mu.Lock()
+			completed := flight.calls[h.storeKey]
+			flight.mu.Unlock()
+			status = pending.submit(h.storeKey, int64(cap(value)), generation, func(write bool) {
+				if write {
+					_ = o.Store(h.key, value, contentType, false)
+				}
+				unlock := flight.lockKey(h.storeKey)
+				flight.mu.Lock()
+				if flight.calls[h.storeKey] == completed {
+					o.removeFlightLocked(flight, h.storeKey, completed)
+				}
+				flight.mu.Unlock()
+				unlock()
+				h.releaseLock()
+			})
+		} else {
+			status, _ = o.StoreDeferred(h.key, value, contentType, false)
+		}
+	}
+	flight.mu.Lock()
+	if c, ok := flight.calls[h.storeKey]; ok {
 		c.result = entry
+		c.queued = status == WriteQueued
+		c.writeGeneration = generation
 		if c.live != nil {
 			c.live.finish(nil)
 		}
-		delete(o.flight.calls, h.storeKey)
+		if status != WriteQueued {
+			o.removeFlightLocked(flight, h.storeKey, c)
+		}
 		close(c.done)
 	}
-	o.flight.mu.Unlock()
+	flight.mu.Unlock()
 
-	h.releaseLock()
+	if status != WriteQueued {
+		h.releaseLock()
+	}
+	return status
 }
 
 // CompleteUncacheable ends a fully delivered live stream without creating a
@@ -1369,19 +1510,19 @@ func (h *JoinHandle) CompleteUncacheable(err error) {
 	if h == nil || !h.claimFinish() {
 		return
 	}
-	o := h.orchestrator
-	unlockKey := o.flight.lockKey(h.storeKey)
+	o, flight := h.orchestrator, h.flight
+	unlockKey := flight.lockKey(h.storeKey)
 	defer unlockKey()
-	o.flight.mu.Lock()
-	if c, ok := o.flight.calls[h.storeKey]; ok {
+	flight.mu.Lock()
+	if c, ok := flight.calls[h.storeKey]; ok {
 		c.err = err
 		if c.live != nil {
 			c.live.finish(nil)
 		}
-		delete(o.flight.calls, h.storeKey)
+		o.removeFlightLocked(flight, h.storeKey, c)
 		close(c.done)
 	}
-	o.flight.mu.Unlock()
+	flight.mu.Unlock()
 	h.releaseLock()
 }
 
@@ -1395,17 +1536,17 @@ func (h *JoinHandle) Fail(err error) {
 		return
 	}
 
-	o := h.orchestrator
-	o.flight.mu.Lock()
-	if c, ok := o.flight.calls[h.storeKey]; ok {
+	o, flight := h.orchestrator, h.flight
+	flight.mu.Lock()
+	if c, ok := flight.calls[h.storeKey]; ok {
 		c.err = err
 		if c.live != nil {
 			c.live.finish(err)
 		}
-		delete(o.flight.calls, h.storeKey)
+		o.removeFlightLocked(flight, h.storeKey, c)
 		close(c.done)
 	}
-	o.flight.mu.Unlock()
+	flight.mu.Unlock()
 
 	if err != nil {
 		tracef("join: leader 失败 key=%s err=%v", h.storeKey, err)
@@ -1419,14 +1560,13 @@ func (o *Orchestrator) CancelFlights() {
 	if o == nil || o.flight == nil {
 		return
 	}
-	o.flight.mu.Lock()
-	for _, c := range o.flight.calls {
-		if c.live != nil {
-			c.live.finish(context.Canceled)
-			c.live.cancel()
-		}
+	if len(o.flightShards) == 0 {
+		o.flight.cancelLive()
+		return
 	}
-	o.flight.mu.Unlock()
+	for _, flight := range o.flightShards {
+		flight.cancelLive()
+	}
 }
 
 // releaseLock 释放跨副本领导权。
@@ -1449,7 +1589,14 @@ func (o *Orchestrator) InFlight() int {
 	if o == nil {
 		return 0
 	}
-	return o.flight.inFlight()
+	if len(o.flightShards) == 0 {
+		return o.flight.inFlight()
+	}
+	total := 0
+	for _, flight := range o.flightShards {
+		total += flight.inFlight()
+	}
+	return total
 }
 
 // GetOrCompute 是缓存查询 + 合并计算的组合入口。
@@ -1537,6 +1684,11 @@ func (o *Orchestrator) Reset() {
 	if o == nil {
 		return
 	}
+	if p := o.exactWrites; p != nil {
+		p.resetGate.Lock()
+		defer p.resetGate.Unlock()
+		p.generation.Add(1)
+	}
 	o.store.PurgeAll()
 	o.lookups.Store(0)
 	o.hits.Store(0)
@@ -1589,26 +1741,14 @@ func (o *Orchestrator) RunJanitor(ctx context.Context, interval time.Duration) {
 //
 // 实现放在 L1 上：L1 是本进程的热点视图，预热也应当针对本进程。
 func (o *Orchestrator) WarmupKeys(limit int) []string {
-	if o == nil {
+	if o == nil || limit <= 0 {
 		return nil
 	}
-	lru, ok := o.l1.(*lruStore)
+	store, ok := o.l1.(interface{ hotKeys() []hotKey })
 	if !ok {
 		return nil
 	}
-
-	lru.mu.Lock()
-	type pair struct {
-		key  string
-		hits int64
-	}
-	all := make([]pair, 0, len(lru.items))
-	for _, el := range lru.items {
-		item := el.Value.(*listItem)
-		all = append(all, pair{key: item.key, hits: item.entry.Hits})
-	}
-	lru.mu.Unlock()
-
+	all := store.hotKeys()
 	sort.Slice(all, func(i, j int) bool { return all[i].hits > all[j].hits })
 	if limit > len(all) {
 		limit = len(all)

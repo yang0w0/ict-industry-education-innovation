@@ -3,10 +3,14 @@ package cache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
-var errSemanticDependencyBusy = errors.New("semantic dependency admission busy")
+var (
+	errSemanticDependencyBusy = errors.New("semantic dependency admission busy")
+	errSemanticRerankBudget   = fmt.Errorf("insufficient query budget for rerank: %w", errSemanticSharedBudget)
+)
 
 type semanticDependencyAdmission func(context.Context) (func(), error)
 
@@ -64,6 +68,66 @@ func (s *semanticCache) admitSemanticLookupWorkflowObserved(ctx context.Context,
 
 func (s *semanticCache) dependencyAdmission() semanticDependencyAdmission {
 	return s.foregroundDependencyAdmission(true)
+}
+
+// Reranker slots count documents, corresponding to the native sequence slots.
+// A single admitting batch prevents partial reservations from deadlocking.
+func (s *semanticCache) rerankAdmission(documents int) semanticDependencyAdmission {
+	next := s.dependencyAdmission()
+	if s.rerankSlots == nil {
+		return next
+	}
+	return func(ctx context.Context) (func(), error) {
+		if err := ctx.Err(); err != nil {
+			semanticObserveGate(ctx, semanticObservedContext(ctx))
+			return nil, err
+		}
+		s.rerankWaiters.Add(1)
+		defer func() {
+			semanticObservePool(ctx, s.rerankSlots, s.rerankWaiters.Load())
+			s.rerankWaiters.Add(-1)
+		}()
+		if documents > cap(s.rerankSlots) {
+			return nil, errSemanticDependencyBusy
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case s.rerankQueue <- struct{}{}:
+		}
+
+		held := 0
+		release := func() {
+			for i := 0; i < held; i++ {
+				<-s.rerankSlots
+			}
+		}
+		for held < documents && ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+			case s.rerankSlots <- struct{}{}:
+				held++
+			}
+		}
+		<-s.rerankQueue
+		if err := ctx.Err(); err != nil {
+			release()
+			semanticObserveGate(ctx, semanticObservedContext(ctx))
+			return nil, err
+		}
+		if next == nil {
+			return release, nil
+		}
+		downstream, err := next(ctx)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		return func() {
+			downstream()
+			release()
+		}, nil
+	}
 }
 
 // Dense reads use their own bounded pool only when explicitly configured.
@@ -238,17 +302,46 @@ func admittedSemanticRerank(ctx context.Context, opts SemanticOptions, query str
 	if len(candidates) == 0 {
 		return nil
 	}
-	release, err := acquireSemanticDependency(ctx, admission)
+	minimum := opts.Reranker.MinRPCBudget
+	queueCtx := ctx
+	if deadline, ok := ctx.Deadline(); ok && minimum > 0 {
+		if err := semanticRerankBudgetError(ctx, minimum); err != nil {
+			return err
+		}
+		var cancel context.CancelFunc
+		queueCtx, cancel = context.WithDeadline(ctx, deadline.Add(-minimum))
+		defer cancel()
+	}
+	release, err := acquireSemanticDependency(queueCtx, admission)
 	if err != nil {
+		if budgetErr := semanticRerankBudgetError(ctx, minimum); budgetErr != nil {
+			return budgetErr
+		}
 		return err
 	}
 	defer release()
+	if err := semanticRerankBudgetError(ctx, minimum); err != nil {
+		return err
+	}
 	if w := semanticWorkObserver(ctx); w != nil {
 		started := time.Now()
 		defer func() { w.phase.Work = semanticObservedSince(started) }()
 	}
 	return rerank(ctx, opts.Reranker, query, candidates)
 }
+
+func semanticRerankBudgetError(ctx context.Context, minimum time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		semanticObserveGate(ctx, semanticObservedContext(ctx))
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && minimum > 0 && time.Until(deadline) <= minimum {
+		semanticObserveGate(ctx, "insufficient_rpc_budget")
+		return errSemanticRerankBudget
+	}
+	return nil
+}
+
 func admittedSemanticSearch(ctx context.Context, store *qdrantSemanticStore, q semanticEntry, vector []float64, limit int, ids []string, admission ...semanticDependencyAdmission) (semanticSearchOutcome, error) {
 	release, err := acquireSemanticDependency(ctx, admission)
 	if err != nil {

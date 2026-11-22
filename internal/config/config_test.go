@@ -597,3 +597,101 @@ func TestPredictionGuardEnforceSupportsWeightedCostAndServiceCurve(t *testing.T)
 		t.Fatal("enforce must require a supported TTFT predictor")
 	}
 }
+
+func TestOutlierSlowSettingsDefaultsAndValidation(t *testing.T) {
+	base := validConfig + "breaker:\n  outlier:\n    window_seconds: 30\n    min_requests: 20\n" +
+		"    error_rate: 0.15\n    slow_ratio: 2.5\n    max_cooldown_ms: 60000\n"
+	for _, tc := range []struct {
+		yaml         string
+		floor, ticks int
+	}{
+		{floor: 800, ticks: 2},
+		{yaml: "    min_slow_ttft_ms: 900\n    slow_confirm_ticks: 3\n", floor: 900, ticks: 3},
+		{yaml: "    min_slow_ttft_ms: -1\n"},
+		{yaml: "    slow_confirm_ticks: 1\n"},
+	} {
+		cfg, err := Load(writeTemp(t, base+tc.yaml))
+		if tc.floor == 0 {
+			if err == nil || !strings.Contains(err.Error(), "breaker.outlier") {
+				t.Fatalf("invalid outlier configuration accepted: %q (%v)", tc.yaml, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if floor, ticks := cfg.OutlierSlowSettings(); floor != tc.floor || ticks != tc.ticks {
+			t.Fatalf("slow settings = %d/%d, want %d/%d", floor, ticks, tc.floor, tc.ticks)
+		}
+	}
+}
+
+func TestBlueprintKVLimitsRequireTokenCapacity(t *testing.T) {
+	for _, capacity := range []string{"", "    kv_capacity_tokens: 0\n", "    kv_capacity_tokens: -1\n"} {
+		p := writeTemp(t, validConfig+"routing:\n    kv_soft_limit: 0.75\n    kv_hard_limit: 0.92\n"+capacity)
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "routing.kv_capacity_tokens") {
+			t.Fatalf("capacity %q was not rejected: %v", capacity, err)
+		}
+	}
+	path, err := filepath.Abs(filepath.Join("..", "..", "config", "config.blueprint.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Routing.KVCapacityTokens != 131072 || cfg.Routing.KVSoftLimit != 0.75 || cfg.Routing.KVHardLimit != 0.92 {
+		t.Fatalf("unexpected blueprint KV configuration: %+v", cfg.Routing)
+	}
+}
+
+func TestBlueprintSemanticCPUControls(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "config", "config.blueprint.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(writeTemp(t, string(source)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l3 := cfg.Cache.L3
+	if l3.Reranker.MaxConcurrentDocuments != 8 || !l3.Reranker.DeduplicateEquivalentAnswers ||
+		l3.ProfileEmbeddingBatchSize != 4 || l3.FastAcceptCosine != .95 ||
+		cfg.Routing.LogDecisions == nil || *cfg.Routing.LogDecisions {
+		t.Fatal("unexpected blueprint semantic CPU controls")
+	}
+	for _, tt := range []struct{ from, to, field string }{
+		{"max_concurrent_documents: 8", "max_concurrent_documents: 2", "max_concurrent_documents"},
+		{"profile_embedding_batch_size: 4", "profile_embedding_batch_size: 5", "profile_embedding_batch_size"},
+		{"fence_only: true", "fence_only: false", "profile_embedding_batch_size"},
+	} {
+		path := writeTemp(t, strings.Replace(string(source), tt.from, tt.to, 1))
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), tt.field) {
+			t.Fatalf("setting %q should fail validation: %v", tt.to, err)
+		}
+	}
+}
+
+func TestPrefillBurstCostConfig(t *testing.T) {
+	for _, tc := range []struct {
+		yaml string
+		want float64
+	}{
+		{"", 0},
+		{"routing:\n  prefill_burst_cost: 0.16\n", .16},
+		{"routing:\n  prefill_burst_cost: -0.16\n", -1},
+		{"routing:\n  prefill_burst_cost: .inf\n", -1},
+		{"routing:\n  prefill_burst_cost: .nan\n", -1},
+		{"routing:\n  strategy: first_token\n  prefill_burst_cost: 0.16\n", -1},
+	} {
+		cfg, err := Load(writeTemp(t, validConfig+tc.yaml))
+		if tc.want < 0 {
+			if err == nil || !strings.Contains(err.Error(), "routing.prefill_burst_cost") {
+				t.Fatalf("invalid setting accepted: %q (%v)", tc.yaml, err)
+			}
+		} else if err != nil || cfg.Routing.PrefillBurstCost != tc.want {
+			t.Fatalf("setting %q: got %+v, error %v", tc.yaml, cfg, err)
+		}
+	}
+}

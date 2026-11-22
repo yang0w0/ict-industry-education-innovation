@@ -36,6 +36,15 @@ func cacheStreamObject(raw []byte, allowed ...string) (map[string]json.RawMessag
 	return object, true
 }
 
+func cacheStreamMetadataIsNull(object map[string]json.RawMessage, fields ...string) bool {
+	for _, field := range fields {
+		if value, exists := object[field]; exists && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return false
+		}
+	}
+	return true
+}
+
 // cacheStreamEnvelope proves the original SSE is one completed ordinary text
 // choice. A synthesized finish_reason must never serve as completion evidence.
 // It runs only during bounded cache extraction, after forwarding the source.
@@ -60,8 +69,8 @@ func cacheStreamEnvelope(raw []byte) [][]byte {
 		if done {
 			return false
 		}
-		chunk, ok := cacheStreamObject(payload, "id", "object", "created", "model", "choices", "usage", "system_fingerprint", "service_tier", "timings", "mock_diagnostic")
-		if !ok {
+		chunk, ok := cacheStreamObject(payload, "id", "object", "created", "model", "choices", "usage", "system_fingerprint", "service_tier", "timings", "mock_diagnostic", "prompt_text", "prompt_token_ids")
+		if !ok || !cacheStreamMetadataIsNull(chunk, "prompt_text", "prompt_token_ids") {
 			return false
 		}
 		payloads = append(payloads, payload)
@@ -90,8 +99,9 @@ func cacheStreamEnvelope(raw []byte) [][]byte {
 		if finished {
 			return false
 		}
-		choice, ok := cacheStreamObject(choices[0], "index", "delta", "message", "finish_reason", "logprobs")
-		if !ok || string(bytes.TrimSpace(choice["index"])) != "0" {
+		choice, ok := cacheStreamObject(choices[0], "index", "delta", "message", "finish_reason", "logprobs", "stop_reason", "token_ids")
+		if !ok || !cacheStreamMetadataIsNull(choice, "stop_reason", "token_ids") ||
+			string(bytes.TrimSpace(choice["index"])) != "0" {
 			return false
 		}
 		messages := 0

@@ -1,5 +1,7 @@
 # 接口文档 · M13 仿真后端
 
+`POST /admin/fault` 复用现有配置更新和参数校验。例如 `POST /admin/fault?baseLatencyMs=4000` 注入 4 秒基础时延。恢复可将同一参数设回该场景的冻结值。
+
 2026-11-02 main 集成兼容：保留原 -rng-seed 的校验和默认播种逻辑；显式提供 -seed 时，在 -rng-seed 校验通过后使用 -seed（包括 0/负值），与两个参数的出现顺序无关，并同步 PRNG 与状态中的 seed/rng_seed。省略 -seed 时旧行为不变，所有原容量及延迟参数默认值保持。
 
 ## 职责与边界

@@ -152,6 +152,15 @@ func ErrBackendOverloaded(model string) *APIError {
 	}
 }
 
+// ErrGatewayConcurrency reports saturation of the global gateway slots.
+func ErrGatewayConcurrency() *APIError {
+	return &APIError{
+		Message: "网关并发已达上限，请稍后重试。",
+		Type:    ErrTypeRateLimit,
+		Code:    "rate_limit_exceeded",
+	}
+}
+
 // ErrGatewayQueueFull 表示网关的等待队列已满，请求连排队的位置都没有。
 //
 // 语义是**限流**（429）：不是后端坏了、也不是后端满了，而是"来得太快，

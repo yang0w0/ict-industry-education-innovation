@@ -386,7 +386,7 @@ func (s *semanticCache) lookupLifecycleDecision(ctx context.Context, in Semantic
 		s.lookups.Add(1)
 		if result.Hit {
 			s.hits.Add(1)
-			s.rememberReplay(semanticEntryFrom(in, s.opts.KnowledgeRevision, s.opts.ContextWindowTokens), result.Entry.Value)
+			s.rememberReplay(s.entryFrom(in, false), result.Entry.Value)
 		}
 	}
 	if ctx.Err() != nil || (in.reuseFinalFence != nil && !in.reuseFinalFence()) {

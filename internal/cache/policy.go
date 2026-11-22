@@ -25,6 +25,7 @@ type Decision struct {
 // 不可挽回的（客户端已经拿到错误内容）。因此必须有一处集中的、可审计的
 // 规则来决定"什么能缓存"，而不是散落在各处的 if 判断。
 type Policy struct {
+	RequireExplicitTemperature bool
 	// Enabled 总开关。
 	Enabled bool
 	// AllowNonZeroTemperature 允许缓存 temperature>0 的请求。
@@ -103,6 +104,9 @@ func (p Policy) Check(in CheckInput) Decision {
 
 	// --- 1. 参数层面的确定性 ---
 	// An omitted value delegates to the backend's possibly random default.
+	if p.RequireExplicitTemperature && in.Temperature == nil {
+		return Decision{Reason: "temperature must be explicit for caching"}
+	}
 	if in.Temperature == nil || *in.Temperature > 0 {
 		if !p.AllowNonZeroTemperature {
 			return Decision{

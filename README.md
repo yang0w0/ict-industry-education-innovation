@@ -409,6 +409,20 @@ docker compose -f deploy/docker-compose.review.yml down -v
 **L3 语义缓存默认关闭**：默认入口命中的是 L1（进程内）+ L2（Redis）**精确**缓存，
 不是语义命中。需要 L3 时走 `deploy/README.md` 的显式 L3 入口（需联网下载两个模型）。
 
+## 工程化演示（三级缓存）
+
+从仓库根目录启动网关、两个 Mock、Redis Stack、ONNX 嵌入、重排和监控。
+
+```powershell
+docker compose -f deploy/docker-compose.blueprint.yml up -d --build --wait
+```
+
+网关监听本机 18080，Grafana 监听 13000。配置和切换方式见[部署接口](docs/interfaces/deploy.md)。
+
+Blueprint 的 L3 查询和同步等待预算分别为 300 ms 和 310 ms。Embedding、Redis HNSW 和可选 Reranker 的单阶段上限分别为 160 ms、75 ms 和 130 ms。检索余弦下限为 0.85，快速通道余弦下限为 0.95，重排接受阈值为 0.92，不同答案的分差下限为 0.08。
+
+默认 `weighted_cost` 权重为 GPU 0.35、并发 0、队列 0.25、首字 EWMA 0.20、上下文不匹配 0.20，前缀亲和从成本中扣减（权重 0.40）。其中 w4 表示上下文不匹配。真机的每副本 KV 容量按 vLLM 实际报告值填写。
+
 ## 本地快速验证（无需 Docker、无需 Redis）
 
 这是本项目刻意的设计取舍：**网关默认零外部依赖即可完整运行**。

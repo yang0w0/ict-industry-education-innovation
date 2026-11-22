@@ -84,10 +84,13 @@ func (o *Orchestrator) AnswerGuardEnabled() bool {
 // ValidateCacheAnswer must precede Store/JoinHandle.Complete on an untrusted
 // origin response. The HTTP caller still returns that original response.
 func (o *Orchestrator) ValidateCacheAnswer(in SemanticInput, value []byte, contentType string) AnswerCacheDecision {
+	if o.StrictCompletionEnabled() && !completeStopAnswer(value) {
+		return AnswerCacheDecision{Reason: "incomplete_response"}
+	}
 	if o == nil || o.semantic == nil || !o.semantic.opts.AnswerGuard.Enabled {
 		return AnswerCacheDecision{Allowed: true, Reason: "disabled"}
 	}
-	q := semanticEntryFrom(in, o.semantic.opts.KnowledgeRevision, o.semantic.opts.ContextWindowTokens)
+	q := o.semantic.entryFrom(in, false)
 	e := q
 	e.Value, e.ContentType = value, contentType
 	return o.semantic.guardAnswer(q, e, true)
@@ -100,7 +103,7 @@ func (o *Orchestrator) cachedAnswerAllowed(in SemanticInput, entry *Entry) bool 
 	if entry == nil {
 		return false
 	}
-	q := semanticEntryFrom(in, o.semantic.opts.KnowledgeRevision, o.semantic.opts.ContextWindowTokens)
+	q := o.semantic.entryFrom(in, false)
 	e := q
 	e.Value, e.ContentType = entry.Value, entry.ContentType
 	return o.semantic.guardAnswer(q, e, false).Allowed

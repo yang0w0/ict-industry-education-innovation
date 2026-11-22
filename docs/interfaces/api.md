@@ -1,5 +1,11 @@
 # 接口文档 · M11 接入层
 
+### 工程化配置
+
+- 入口一次读取当前模式。 `baseline` 走加权轮询，`router_only` 走动态路由，`full` 打开已装配的缓存。模式切换立即作用于新请求。
+- `strict_completion` 校验原始 SSE 终止帧，实时订阅者仍能接收源流。截断响应不参与合并后的完整回放或缓存写入。
+- 已配置首包超时时，网关收到首个完整 SSE 数据事件后解除该期限，原字节继续交付。期限内失败可按预算换节点一次。 `cache_writeback` 记录排队或放弃。
+
 2026-11-13 语义交付热度确认：向 M8 SemanticInput.DeliveryContext 传入 HTTP r.Context，保持原查询预算 context 独立。在 recordCacheHit 的完整回放写入返回后调用 Entry.CompleteSemanticDelivery，写成功传 true、错误及兜底传 false。M8 私有回执负责幂等和未选择结果的 context 结束回收。HTTP 协议和既有成功/错误统计口径保持，确认仅表示服务端写入成功。
 
 2026-11-13：仅 `execution_core=staged` 且显式 `overlap_upstream=true` 时，本地规划通知改为非阻塞消费后启动唯一上游；已完成查询直接消费，未收到真实通知则记 `unknown`，不伪造候选或 MISS。新增无正文标量 `request_execution_staged_overlap=true` 标明该路径。上游响应头先到不取消仍在原预算内的完整 M8 查询；未决期间不输出正文或启动重试。完整合法 HIT 仍可胜出，沿原生成取消、同步 Response.Close、真实工作释放及 Join 回放顺序收口；完整 MISS/失败/原预算超时复用同一次 Do。Score/margin、完整证明与最终围栏、查询预算和真实故障归因均不变。未开启 overlap 的 staged、modular、legacy 语义不变；此修复不声称未复验的延迟收益。
@@ -36,6 +42,14 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+流式启动截止覆盖上游派发至第一个完整 SSE data 事件。未取得响应头的超时计入上游实例故障，可按现有重试预算换节点。HTTP 200 响应头之后等待首事件超时释放连接和在途工作，返回 HTTP 503、`backend_overloaded` 与 `Retry-After`，访问日志记录 `upstream_failure_scope=upstream_prefill`。
+
+Outlier 成功样本与半开探活都使用实际适配器调用至上游首个可见内容的 TTFT。非流式响应、未观测到首字和等待 L3 结果后才读取的上游流仅结算可确认的结果。低于队列第一输入边界的非重叠流式请求登记首字等待，首字到达、重试、上游失败和取消时释放登记。
+
+全局 `gateway.max_concurrency` 满额时返回 HTTP 429，响应码为 `rate_limit_exceeded`，并设置 `Retry-After: 1`。访问日志记录 `rate_limit_dimension=gateway_concurrency`。实例并发过载与网关排队超时仍按 HTTP 503 处理。
+
+严格 SSE 入库允许 vLLM 的 `prompt_text`、`prompt_token_ids`、`stop_reason` 和 `token_ids` 以 JSON `null` 出现。带实际值的这些元数据随源流交付，跳过普通文本缓存重建。
 
 ### L3 完整判定（2026-11-16）
 
@@ -351,7 +365,7 @@ Prometheus 的 `cache_status` 标签值与 HTTP 响应头、访问日志保持�
 
 M3 精确识别的本机 dial 端口/缓冲/句柄耗尽仍返回既有 HTTP 502 并进入请求与尝试失败统计；`upstream_failure_scope=gateway_local` 标明归属。只中立释放在途与租约，不给后端错误率、延迟或熔断投票，也不消耗重试预算跨节点重复 dial。超时、连接拒绝、DNS 和上游 5xx 仍沿用原失败路径。
 
-`routing.log_decisions: false` 不构造完整 `route_decision_evidence` 候选明细；未配置或 true 保留。选中节点的 identity、输出档位与完成校准所需预测标量始终保留，调度、指标及完成观测照常执行。
+`routing.log_decisions: false` 不构造完整 `route_decision_evidence` 候选明细；未配置或 true 保留。选中节点的 identity、输出档位与完成校准所需预测标量始终保留，调度、指标及完成观测照常执行。 Blueprint 默认使用此精简模式。AIPerf C64 的请求关联、缓存层、语义观测和回源派发核对使用独立字段。
 
 业务请求访问日志保留同一个 `request_id`，并可附带 `gateway_decision_started_elapsed_ms`、`gateway_decision_completed_elapsed_ms`、`gateway_dispatch_started_elapsed_ms` 与 `gateway_dispatch_attempts_elapsed_ms`。服务曲线候选诊断还可记录每个候选的 `predicted_queue_wait_ms`、`predicted_prefill_ms`、`ttft_budget_ms`、`tpot_budget_ms`、`ttft_slack_ms`、`tpot_slack_ms`、`max_slack_ratio`、`violation_reason`、`service_curve_base_tpot_ms`、`service_curve_amplification`；queue 曲线字段 `queue_prediction_source`、`queue_model_confidence`、`queue_model_samples`、`queue_model_knee_pressure`、`queue_model_slope_ms_per_pressure`、`queue_model_valid` 与可选 `shadow_predicted_queue_wait_ms` 只读复制自 M7。同一响应阶段样本只进入后续决策的窗口，不回写当前请求。`observed_shadow` 的 `predicted_queue_wait_ms` 仍是控制选路的 legacy 预测，`shadow_predicted_queue_wait_ms` 只供对照。其他候选预测值也只读复制自 M7，预测 TPOT = 基准 TPOT × amplification。候选也可包含 `decode_load_comparison`：同一观测快照中的 `backlog_source`、有效模式下的 `backlog_output_units` / `tokens_per_stream`，历史与修正口径各自的 backlog、tokens-per-stream、load、amplification 与 `*_tpot_ms`，以及当前 prompt、预计输出、安全余量、knee 与 slope。默认/`legacy` 的选点仍使用冻结历史占比；`shadow` 只读计算两套值；仅 `output_only` 选择修正口径。它们均为网关本地从请求接收起算的单调 elapsed 毫秒或无单位比率；既有 `first_visible_content_ttft_ms` 也属于网关本地计时。字段只用于访问日志诊断，不加入业务 HTTP 响应。后端阶段由 M13 使用同一 request ID 写入 Mock 日志，客户端阶段由 loadgen 自己计时；报告须分别呈现三套计时，不能跨进程直接相减。
 
@@ -1273,6 +1287,14 @@ tpot_crosscheck_consistent=true
 
 ## 变更记录
 
+- 2026-11-22：Blueprint 默认省略完整的路由候选日志。
+
+2026-11-22 全局并发满额改为 HTTP 429，Outlier 首字等待与实际推理尝试绑定。
+
+2026-11-22：在上游尝试生命周期中报告真实首字、完成及失败，并归还半开探测配额。
+
+2026-11-22：根据真实 vLLM SSE 样本兼容四个空元数据字段，并回归完整终止帧和非空字段的入库边界。
+
 2026-11-16 v2：明确有限workflow满额未完成、已接纳查询等待模型槽与字节界限的API语义。
 
 2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。
@@ -1334,6 +1356,7 @@ tpot_crosscheck_consistent=true
 
 | 日期 | 变更 |
 |---|---|
+| 2026-11-22 | 区分响应头前的可达性故障与已接单后的首个 SSE 事件超时，统一处理重试、工作释放和熔断记账。 |
 | 2026-10-09 | DONE 后以同步 CloseWithReader 清理相同 SSE reader，复用 M3 收尾超时后才还池，避免无 EOF 永久占槽。逐块解码暴露观测改用一次锁阶段快照，保留未知有效位、新鲜度和同一观测时刻，不复制完整窗口。 |
 | 2026-10-09 | 修复 SSE 可见正文判定：校验完整 JSON，仅接受 `choices[].delta.content` 的非空字符串/数组，遍历所有 choice；支持多行 data，不修改原始帧。保留逐块立即 Flush，不以元数据或不完整 JSON 计入可见 TTFT。 |
 | 2026-10-09 | 常规 SSE 可见正文判定增加完整 JSON 校验后的零拷贝快速路径，复杂键回退原解码器；以原解码器对照随机结构、重复/转义/大小写键与错误类型，保证可见性和输出契约不变。 |

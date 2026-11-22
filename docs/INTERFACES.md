@@ -57,6 +57,7 @@
 | M16 | 测试与验证 | `tests/` | [tests.md](./interfaces/tests.md) | 冒烟、专项、压测、契约测试脚本 |
 | M17 | 独立验收管理 | `services/acceptance-manager/` | [acceptance-manager.md](./interfaces/acceptance-manager.md) | 鉴权、持久化、专属资源租约、调用已有 Go loadgen |
 | M18 | 原生桌面验收客户端 | `desktop/RouteCache.Desktop/` | [desktop-client.md](./interfaces/desktop-client.md) | WPF/MVVM，只调用 M17，不直接发送负载 |
+| M19 | ONNX 嵌入侧车 | `services/embedding-onnx/` | [embedding-onnx.md](./interfaces/embedding-onnx.md) | 有界 CPU 微批，提供 OpenAI 兼容嵌入 |
 
 ### 非模块资源目录
 
@@ -333,6 +334,7 @@ M0 冻结后，M1–M10、M13–M16 可以并行实现，但协作边界固定�
 | M16 | 测试与验证 | [./interfaces/tests.md](./interfaces/tests.md) |
 | M17 | 独立验收管理 | [./interfaces/acceptance-manager.md](./interfaces/acceptance-manager.md) |
 | M18 | 原生桌面验收客户端 | [./interfaces/desktop-client.md](./interfaces/desktop-client.md) |
+| M19 | ONNX 嵌入侧车 | [./interfaces/embedding-onnx.md](./interfaces/embedding-onnx.md) |
 
 ---
 

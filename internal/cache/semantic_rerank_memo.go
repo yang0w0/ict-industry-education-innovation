@@ -120,7 +120,9 @@ func (m *semanticRerankMemo) runPoolObserved(ctx context.Context, opts SemanticO
 	}
 	m.stats.misses.Add(1)
 	budget := opts.lookupQueryBudget()
-	if opts.Reranker.Timeout > 0 && (budget <= 0 || opts.Reranker.Timeout < budget) {
+	// The bounded document queue waits within the query budget. The HTTP
+	// client starts the service timeout only once the worker has its slots.
+	if opts.Reranker.MaxConcurrentDocuments == 0 && opts.Reranker.Timeout > 0 && (budget <= 0 || opts.Reranker.Timeout < budget) {
 		budget = opts.Reranker.Timeout
 	}
 	call := m.flights[key]
@@ -142,6 +144,13 @@ func (m *semanticRerankMemo) runPoolObserved(ctx context.Context, opts SemanticO
 	var work []semanticCandidate
 	if call == nil {
 		var cancel context.CancelFunc
+		if opts.Reranker.MinRPCBudget > 0 && !opts.CompleteLookup {
+			// The new flight must fit the caller that starts it. Joining an
+			// existing flight or reading already-proven scores needs no new slot.
+			if deadline, ok := ctx.Deadline(); ok {
+				budget = min(budget, time.Until(deadline))
+			}
+		}
 		workCtx, cancel = opts.modelWorkContext(ctx, budget)
 		call = &semanticRerankFlight{done: make(chan struct{}), cancel: cancel, waiters: make(map[*semanticRerankWaiter]struct{})}
 		workCtx, call.observation = semanticObserveWork(workCtx, observation != nil)

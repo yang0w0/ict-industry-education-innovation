@@ -112,6 +112,11 @@ func retryableStatus(code int) bool {
 	return false
 }
 
+func (s *Server) retryableStatus(code int) bool {
+	cfg := s.cfg.Load()
+	return retryableStatus(code) || cfg != nil && cfg.Retry.RetryUpstream5xx && code >= 500 && code < 600
+}
+
 // shouldRetry 判定一次失败是否应当重试。
 //
 // 参数说明：
@@ -147,6 +152,9 @@ func (s *Server) shouldRetry(
 	if r.Context().Err() != nil {
 		return errors.New("客户端已取消")
 	}
+	if errors.Is(err, errFirstChunkAfterHeadersTimeout) {
+		return errFirstChunkAfterHeadersTimeout
+	}
 	if backend.IsLocalResourceError(err) {
 		return errors.New("网关本机连接资源耗尽")
 	}
@@ -157,7 +165,7 @@ func (s *Server) shouldRetry(
 	// 先判定"这次失败在语义上是否可重放"，再判定预算——
 	// 顺序不能反：预算判定会**消耗**令牌，若先扣令牌再发现这次失败
 	// 本来就不可重试，令牌就被白白吃掉了。
-	if err == nil && !retryableStatus(status) {
+	if err == nil && !s.retryableStatus(status) {
 		// 4xx 与 500 之类的"确定性失败"：换节点结果一样，
 		// 或者请求可能已经产生了副作用。
 		return errors.New("状态码不可重试: " + http.StatusText(status))
@@ -185,7 +193,16 @@ const maxRetries = 1
 // 用于判断重试是否有意义：全部实例都试过了还重试，
 // 只会把同一个失败再经历一遍。这里只统计**健康**实例——
 // 熔断打开或已被摘除的实例不该被算作"还可以试"。
-func (s *Server) instancesRemaining(model string, attempted map[string]bool) int {
+func (s *Server) instancesRemaining(model string, attempted map[string]bool, baseline bool) int {
+	if baseline {
+		n := 0
+		for _, candidate := range s.candidatesFor(model) {
+			if !attempted[candidate.ID] {
+				n++
+			}
+		}
+		return n
+	}
 	if s.reg == nil {
 		return 0
 	}
@@ -211,8 +228,9 @@ func (s *Server) pickForRetry(
 	model string,
 	body []byte,
 	attempted map[string]bool,
+	dynamic bool,
 ) (endpointID, endpointURL string, inst *registry.Instance, decision *routing.Decision, lease *routing.Lease, err error) {
-	if s.sched != nil && s.reg != nil {
+	if dynamic {
 		view, dec, l, perr := s.sched.PickExcluding(model, body, attempted)
 		if perr != nil {
 			// 重试路径的剔除同样要计量（计量缺陷修复）：这条路径此前
@@ -240,5 +258,5 @@ func (s *Server) pickForRetry(
 	if perr != nil {
 		return "", "", nil, nil, nil, perr
 	}
-	return picked.ID, picked.URL, s.reg.Get(picked.ID), nil, nil, nil
+	return picked.ID, picked.URL, nil, nil, nil, nil
 }

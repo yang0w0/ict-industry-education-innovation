@@ -38,6 +38,8 @@ type Stage1Options struct {
 	// 显式 &false = 关闭。用普通 bool 的话，「没配」与「显式关闭」无法区分，
 	// 而这两者的正确行为恰好相反。
 	Enabled *bool
+	// FenceOnly uses an authoritative Redis Stack fence check in the lookup.
+	FenceOnly bool
 	// IndexRefresh 是本地索引的新鲜度窗口。超过它未刷新即不再允许「确定无候选」
 	// 的判定，改为升级到第二阶段（保守方向）。它同时是**多副本写入可见性**的上界。
 	IndexRefresh time.Duration
@@ -816,6 +818,51 @@ type semanticBreaker struct {
 	mu          sync.Mutex
 	consecutive int
 	openedUntil time.Time
+	retrieval   [2]semanticRetrievalTimeouts
+}
+
+type semanticRetrievalStage int
+
+const (
+	semanticEmbeddingStage semanticRetrievalStage = iota
+	semanticVectorStage
+)
+
+type semanticRetrievalTimeouts struct {
+	consecutive  int
+	firstTimeout time.Time
+	lastSuccess  time.Time
+}
+
+func (b *semanticBreaker) retrievalSucceeded(stage semanticRetrievalStage) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.retrieval[stage] = semanticRetrievalTimeouts{lastSuccess: time.Now()}
+}
+
+func (b *semanticBreaker) retrievalTimedOut(stage semanticRetrievalStage, started, now time.Time, opts SemanticBreakerOptions) {
+	if opts.FailureThreshold <= 0 || opts.Open <= 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if now.Before(b.openedUntil) {
+		return
+	}
+	evidence := &b.retrieval[stage]
+	// Success from this dependency invalidates pending votes from older work.
+	// After the first timeout, only newly started work can confirm a stall.
+	if started.Before(evidence.lastSuccess) || started.Before(evidence.firstTimeout) {
+		return
+	}
+	if evidence.consecutive == 0 {
+		evidence.firstTimeout = now
+	}
+	evidence.consecutive++
+	if evidence.consecutive >= opts.FailureThreshold {
+		b.openedUntil = now.Add(opts.Open)
+		*evidence = semanticRetrievalTimeouts{lastSuccess: now}
+	}
 }
 
 func (b *semanticBreaker) allow(now time.Time, opts SemanticBreakerOptions) bool {
@@ -869,6 +916,7 @@ func (b *semanticBreaker) reset() {
 	b.mu.Lock()
 	b.consecutive = 0
 	b.openedUntil = time.Time{}
+	clear(b.retrieval[:])
 	b.mu.Unlock()
 }
 

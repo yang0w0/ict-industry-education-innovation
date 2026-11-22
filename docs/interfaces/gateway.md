@@ -1,5 +1,7 @@
 # 接口文档 · M12 进程装配
 
+工程化配置装配 L2 延后写回线程和模式文件监听。模式热切只应用新 YAML 的合法模式值，依赖、拓扑和预算等其余配置下次启动时生效。
+
 2026-11-15 成本开关装配：M12 将 M0 `cache.l3.coalesce_profiles` 与
 `cache.l3.canonical_rerank_order` 原样传至 M8 `SemanticOptions.CoalesceProfiles`
 与 `CanonicalRerankOrder`。缺省 false 不变；组合根不合并任务、不重排文档，
@@ -29,6 +31,12 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+M12 传递 `reranker.max_concurrent_documents`、`reranker.deduplicate_equivalent_answers` 和 `profile_embedding_batch_size`。启用文档槽时，M8 在监听前的既有依赖探活中用真实重排端点校验合成文档批。
+
+M12 将 `routing.prefill_burst_cost` 和 `cache.l3.stage1.fence_only` 分别传入 M7 的 `Config.PrefillBurstCost` 和 M8 的 `Stage1Options.FenceOnly`。
+
+装配 Outlier 半开恢复时，把已配置的上游首包超时传给 Registry 作为推理 TTFT 上限。
 
 ### L3 完整判定（2026-11-16）
 
@@ -272,6 +280,12 @@ go func() { <-ctx.Done(); close(stopJanitor) }()
 越界时应怎么办：需要一个新的启动开关或新的可选组件 → 这是 M12 单模块改动（外加 M0 加配置字段、新组件自己的模块）。**但如果新组件需要访问其他模块的内部状态，那就是依赖方向被破坏了**，停下来按铁律 5 报告。
 
 ## 变更记录
+
+- 2026-11-22：装配重排文档槽、等价答案合并和画像 Embedding 合批配置。
+
+- 2026-11-22：装配可选的 Prefill 成本及 Redis 七围栏空桶检查。
+
+2026-11-22：将首包上限接入半开真实推理的恢复判据。
 
 2026-11-16 v2：装配独立完整workflow容量，默认64，仅在完整模式生效。
 

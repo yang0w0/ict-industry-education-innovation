@@ -108,6 +108,22 @@ type listItem struct {
 	entry *Entry
 }
 
+type hotKey struct {
+	key  string
+	hits int64
+}
+
+func (s *lruStore) hotKeys() []hotKey {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys := make([]hotKey, 0, len(s.items))
+	for _, el := range s.items {
+		item := el.Value.(*listItem)
+		keys = append(keys, hotKey{item.key, item.entry.Hits})
+	}
+	return keys
+}
+
 // NewLRUStore 创建进程内 LRU 缓存。
 // capacity <= 0 时使用默认容量 10000；ttl <= 0 表示不过期。
 func NewLRUStore(capacity int, ttl time.Duration) Store {

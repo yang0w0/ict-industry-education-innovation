@@ -26,11 +26,29 @@ func (p *affinityProvider) Affinity(model, instanceID string, body []byte) float
 	if p == nil || p.dir == nil {
 		return 0
 	}
+	if lookup := p.PrepareAffinity(model, body); lookup != nil {
+		return lookup(instanceID, 0)
+	}
 	hash := p.prefixHash(body)
 	if hash == "" {
 		return 0
 	}
 	return p.dir.Weight(hash, instanceID)
+}
+
+// PrepareAffinity builds the immutable request chain once for all candidates.
+func (p *affinityProvider) PrepareAffinity(model string, body []byte) func(string, float64) float64 {
+	if p == nil || !p.dir.BlockMode() || len(body) == 0 {
+		return nil
+	}
+	normalized, err := normalizeMessages(body)
+	if err != nil {
+		return nil
+	}
+	chain := p.dir.Blocks(normalized, model)
+	return func(instanceID string, kvUsage float64) float64 {
+		return p.dir.BlockWeight(chain, instanceID, kvUsage)
+	}
 }
 
 // prefixHash 计算本次请求体的前缀哈希。
@@ -109,6 +127,17 @@ func (p *affinityProvider) Observe(body []byte, instanceID string) {
 		return
 	}
 	p.dir.Observe(hash, instanceID)
+}
+
+func (p *affinityProvider) observeModel(body []byte, model, instanceID string) {
+	if !p.dir.BlockMode() {
+		p.Observe(body, instanceID)
+		return
+	}
+	normalized, err := normalizeMessages(body)
+	if err == nil {
+		p.dir.ObserveBlocks(p.dir.Blocks(normalized, model), instanceID)
+	}
 }
 
 // Forget 清除某实例的亲和记录。

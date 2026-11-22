@@ -1,0 +1,84 @@
+name: routecache-blueprint
+
+x-mock: &mock
+  image: routecache-blueprint:local
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+  entrypoint: ["/app/mock-backend"]
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9001/health"]
+    interval: 2s
+    timeout: 2s
+    retries: 15
+
+services:
+  mock-a:
+    <<: *mock
+    command: ["-addr", "0.0.0.0:9001", "-node-id", "mock-a"]
+  mock-b:
+    <<: *mock
+    command: ["-addr", "0.0.0.0:9001", "-node-id", "mock-b"]
+  redis:
+    image: redis/redis-stack-server:7.4.0-v8
+    environment:
+      REDISEARCH_ARGS: "ON_TIMEOUT FAIL"
+      REDIS_ARGS: '--maxmemory 768mb --maxmemory-policy volatile-lru --save ""'
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+  l3-embedding:
+    build:
+      context: ../services/embedding-onnx
+      args:
+        HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+  l3-reranker:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
+    command: ["--model-id", "BAAI/bge-reranker-base"]
+    volumes: ["reranker:/data"]
+  semantic-ready:
+    image: curlimages/curl:8.12.1
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for endpoint in http://l3-embedding:8080/health http://l3-reranker/health; do
+          remaining=180
+          until curl -fsS --max-time 2 "$$endpoint" >/dev/null; do
+            remaining=$$((remaining - 1))
+            test "$$remaining" -gt 0
+            sleep 2
+          done
+        done
+    depends_on: [l3-embedding, l3-reranker]
+  gateway:
+    image: routecache-blueprint:local
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["-config", "/app/blueprint-config/config.blueprint.yaml"]
+    volumes: ["../config:/app/blueprint-config:ro"]
+    ports: ["127.0.0.1:18080:8080"]
+    depends_on:
+      redis: {condition: service_healthy}
+      mock-a: {condition: service_healthy}
+      mock-b: {condition: service_healthy}
+      semantic-ready: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  prometheus:
+    image: prom/prometheus:latest
+    volumes: ["./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+  grafana:
+    image: grafana/grafana:latest
+    ports: ["127.0.0.1:13000:3000"]
+    volumes:
+      - "./grafana/provisioning:/etc/grafana/provisioning:ro"
+      - "./grafana/dashboards:/var/lib/grafana/dashboards:ro"
+    depends_on: [prometheus]
+volumes:
+  reranker:

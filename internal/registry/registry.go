@@ -324,7 +324,8 @@ type Signals struct {
 	// 0 表示此刻确实没有在途的 Token 工作量，而不是"不知道"。
 	// 预计剩余量随流式进度下降（见 WorkTicket.Advance），请求结束或断开时
 	// 立即扣除——断开也必须扣，否则会永久高估。
-	TokensInflight int64
+	TokensInflight        int64
+	PrefillInflightTokens int64
 
 	// ActiveDecode 是当前处于 decode 阶段（已收到首 Token）的活跃请求数。
 	//
@@ -486,9 +487,16 @@ type Instance struct {
 	consecutiveSuccesses int
 
 	// 熔断器
-	breaker BreakerState
+	breaker        BreakerState
+	breakerTracker *breakerStateTracker
 	// openedAt 是熔断打开的时刻，用于计算冷却时间。
-	openedAt time.Time
+	openedAt         time.Time
+	breakerOpens     int
+	probeOnly        bool
+	outlier          *outlierHistory
+	outlierSlowTicks int
+	outlierTTFTLimit float64
+	inferenceProbe   *InferenceProbe
 
 	// 负载信号
 	signals Signals
@@ -516,6 +524,8 @@ type InstanceView struct {
 	MaxCtx             int
 	Healthy            bool
 	Breaker            BreakerState
+	ProbeOnly          bool
+	ProbeInFlight      bool
 	Signals            Signals
 	LastErr            string
 	Total              int64
@@ -568,6 +578,8 @@ func (in *Instance) snapshotWithHistory(history *[]float64, instances int) Insta
 		MaxCtx:             in.MaxCtx,
 		Healthy:            in.healthy,
 		Breaker:            in.breaker,
+		ProbeOnly:          in.probeOnly,
+		ProbeInFlight:      in.inferenceProbe != nil,
 		Signals:            sig,
 		LastErr:            in.lastProbeErr,
 		Total:              in.totalRequests,
@@ -578,6 +590,7 @@ func (in *Instance) snapshotWithHistory(history *[]float64, instances int) Insta
 
 // Registry 是全部实例的注册中心。
 type Registry struct {
+	breakerTracker     *breakerStateTracker
 	capacityClock      *capacityClock
 	mu                 sync.RWMutex
 	byModel            map[string][]*Instance
@@ -626,7 +639,9 @@ const DefaultTPOTWindow = 8
 
 // Options 是注册中心的构造参数。
 type Options struct {
-	CapacityObserverEnabled bool
+	// ObserveBreakerTransition must not call back into the registry or scheduler.
+	ObserveBreakerTransition func(BreakerTransition)
+	CapacityObserverEnabled  bool
 	// EWMAAlpha 是 EWMA 平滑系数，取值范围 (0,1)。越大越贴近瞬时值。
 	// 默认 0.2 表示新样本占 20% 权重，能在"反应快"与"不抖动"之间取得平衡。
 	EWMAAlpha float64
@@ -678,6 +693,7 @@ func New(cfg *config.Config, opts Options) *Registry {
 	}
 
 	r := &Registry{
+		breakerTracker:      &breakerStateTracker{models: make(map[string]map[*Instance]servingState), observe: opts.ObserveBreakerTransition},
 		capacityClock:       newCapacityClock(opts.CapacityObserverEnabled),
 		byModel:             make(map[string][]*Instance),
 		byID:                make(map[string]*Instance),
@@ -702,6 +718,7 @@ func New(cfg *config.Config, opts Options) *Registry {
 			inst := r.newInstance(e, m)
 			r.byModel[m.Name] = append(r.byModel[m.Name], inst)
 			r.byID[e.ID] = inst
+			r.breakerTracker.attach(inst)
 		}
 	}
 	return r
@@ -1021,11 +1038,17 @@ func (in *Instance) ResetForTest() {
 	defer in.mu.Unlock()
 
 	in.signals = Signals{UpdatedAt: time.Now()}
-	in.healthy = true
-	in.breaker = BreakerClosed
+	in.lastProbeErr = ""
+	in.setServingStateLocked(servingState{healthy: true, breaker: BreakerClosed}, "reset", false)
 	in.consecutiveFailures = 0
 	in.consecutiveSuccesses = 0
 	in.openedAt = time.Time{}
+	in.breakerOpens = 0
+	in.probeOnly = false
+	in.inferenceProbe = nil
+	in.outlierTTFTLimit = 0
+	in.outlier = nil
+	in.outlierSlowTicks = 0
 	in.lastProbeErr = ""
 	in.totalRequests = 0
 	in.totalFailures = 0
@@ -1296,12 +1319,14 @@ func (in *Instance) MarkMetricsStale(reason ...string) {
 
 // BreakerConfig 是熔断器的阈值配置。
 type BreakerConfig struct {
+	ProbeTTFTLimit time.Duration // Optional absolute cap for real half-open inference.
 	// FailureThreshold 是连续失败多少次后打开熔断。
 	FailureThreshold int
 	// SuccessThreshold 是半开状态下连续成功多少次后完全关闭熔断。
 	SuccessThreshold int
 	// Cooldown 是熔断打开后保持多久才允许进入半开探测。
 	Cooldown time.Duration
+	Outlier  OutlierConfig
 }
 
 // DefaultBreakerConfig 返回一组保守的默认阈值。
@@ -1322,22 +1347,20 @@ func (in *Instance) MarkProbeSuccess(cfg BreakerConfig) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 
-	in.healthy = true
 	in.lastProbeErr = ""
 	in.consecutiveFailures = 0
-
-	switch in.breaker {
-	case BreakerHalfOpen:
+	if in.breaker == BreakerHalfOpen && !in.probeOnly {
 		in.consecutiveSuccesses++
 		if in.consecutiveSuccesses >= cfg.SuccessThreshold {
-			in.breaker = BreakerClosed
+			in.setServingStateLocked(servingState{healthy: true, breaker: BreakerClosed}, "probe_success", false)
 			in.consecutiveSuccesses = 0
+			in.breakerOpens = 0
+			return
 		}
-	case BreakerOpen:
-		// 冷却期内的成功探测不影响状态，等待 cooldown 到期。
-	default:
+	} else if in.breaker == BreakerClosed {
 		in.consecutiveSuccesses = 0
 	}
+	in.setServingStateLocked(servingState{true, in.breaker, in.probeOnly}, "probe_success", false)
 }
 
 // MarkProbeFailure 记录一次主动探测失败。
@@ -1345,14 +1368,15 @@ func (in *Instance) MarkProbeFailure(cfg BreakerConfig, reason string) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 
-	in.healthy = false
 	in.lastProbeErr = reason
 	in.consecutiveFailures++
 	in.consecutiveSuccesses = 0
 
-	if in.breaker != BreakerOpen && in.consecutiveFailures >= cfg.FailureThreshold {
-		in.breaker = BreakerOpen
-		in.openedAt = time.Now()
+	if in.breaker == BreakerHalfOpen && in.probeOnly ||
+		in.breaker != BreakerOpen && in.consecutiveFailures >= cfg.FailureThreshold {
+		in.openBreakerLocked(cfg, time.Now(), "probe_failure", false)
+	} else {
+		in.setServingStateLocked(servingState{false, in.breaker, in.probeOnly}, "probe_failure", false)
 	}
 }
 
@@ -1364,11 +1388,13 @@ func (in *Instance) MarkRequestFailure(cfg BreakerConfig) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 
+	if in.breaker == BreakerHalfOpen && in.probeOnly {
+		return // Only the current inference trial can vote here.
+	}
 	in.consecutiveFailures++
 	in.consecutiveSuccesses = 0
-	if in.breaker != BreakerOpen && in.consecutiveFailures >= cfg.FailureThreshold {
-		in.breaker = BreakerOpen
-		in.openedAt = time.Now()
+	if cfg.Outlier.WindowSeconds <= 0 && in.breaker != BreakerOpen && in.consecutiveFailures >= cfg.FailureThreshold {
+		in.openBreakerLocked(cfg, time.Now(), "consecutive_failures", in.healthy)
 	}
 }
 
@@ -1380,16 +1406,19 @@ func (in *Instance) MarkRequestSuccess(cfg BreakerConfig) {
 	in.consecutiveFailures = 0
 	switch in.breaker {
 	case BreakerHalfOpen:
+		if in.probeOnly {
+			return
+		}
 		in.consecutiveSuccesses++
 		if in.consecutiveSuccesses >= cfg.SuccessThreshold {
-			in.breaker = BreakerClosed
+			in.setServingStateLocked(servingState{healthy: true, breaker: BreakerClosed}, "inference_success", false)
 			in.consecutiveSuccesses = 0
-			in.healthy = true
+			in.breakerOpens = 0
 		}
 	case BreakerOpen:
 		// 已打开状态下不放行请求，不会走到这里。
 	default:
-		in.healthy = true
+		in.setServingStateLocked(servingState{true, in.breaker, in.probeOnly}, "inference_success", false)
 	}
 }
 
@@ -1436,10 +1465,10 @@ func (in *Instance) TryHalfOpen(cfg BreakerConfig) bool {
 	if in.breaker != BreakerOpen {
 		return false
 	}
-	if time.Since(in.openedAt) < cfg.Cooldown {
+	if time.Since(in.openedAt) < in.breakerCooldown(cfg) {
 		return false
 	}
-	in.breaker = BreakerHalfOpen
+	in.setServingStateLocked(servingState{in.healthy, BreakerHalfOpen, cfg.Outlier.WindowSeconds > 0}, "cooldown_elapsed", false)
 	in.consecutiveSuccesses = 0
 	return true
 }
@@ -1448,18 +1477,23 @@ func (in *Instance) TryHalfOpen(cfg BreakerConfig) bool {
 func (in *Instance) ForceOpen() {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	in.breaker = BreakerOpen
-	in.openedAt = time.Now()
-	in.healthy = false
 	in.lastProbeErr = "被管理接口手动摘除"
+	in.setServingStateLocked(servingState{breaker: BreakerOpen, probeOnly: in.probeOnly}, "manual_open", false)
+	in.openedAt = time.Now()
+	in.invalidateInferenceProbeLocked()
 }
 
 // ForceHealthy 手动恢复实例。
 func (in *Instance) ForceHealthy() {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	in.breaker = BreakerClosed
-	in.healthy = true
+	in.lastProbeErr = ""
+	in.setServingStateLocked(servingState{healthy: true, breaker: BreakerClosed}, "manual_recovery", false)
+	in.breakerOpens = 0
+	in.inferenceProbe = nil
+	in.outlierTTFTLimit = 0
+	in.outlier = nil
+	in.outlierSlowTicks = 0
 	in.consecutiveFailures = 0
 	in.consecutiveSuccesses = 0
 	in.lastProbeErr = ""

@@ -42,9 +42,11 @@ const DefaultRedisKeyPrefix = "routecache:l2:"
 //  4. **失败不致命**：Redis 抖动时 Get 返回未命中、Set 记录错误计数，
 //     请求继续走后端而不是直接失败。缓存是加速手段，不是依赖项。
 type redisStore struct {
-	client *redis.Client
-	prefix string
-	ttl    time.Duration
+	client     *redis.Client
+	prefix     string
+	ttl        time.Duration
+	slidingTTL bool
+	compress   bool
 
 	// 本地统计
 	hits    atomic.Int64
@@ -66,7 +68,9 @@ type RedisStoreOptions struct {
 	Password string
 	DB       int
 	// KeyPrefix 是所有键的公共前缀；为空时使用 DefaultRedisKeyPrefix。
-	KeyPrefix string
+	KeyPrefix  string
+	SlidingTTL bool
+	Compress   bool
 	// TTL 是条目默认生存时间。
 	TTL time.Duration
 	// DialTimeout / ReadTimeout 控制单次操作的上限。
@@ -124,7 +128,7 @@ func NewRedisStore(opts RedisStoreOptions) (Store, error) {
 			opts.Addr, err)
 	}
 
-	return &redisStore{client: client, prefix: prefix, ttl: ttl}, nil
+	return &redisStore{client: client, prefix: prefix, ttl: ttl, slidingTTL: opts.SlidingTTL, compress: opts.Compress}, nil
 }
 
 // Redis 连接池规模的兜底默认值。
@@ -201,7 +205,7 @@ type storedEntry struct {
 //
 // 任何 Redis 错误都按"未命中"处理并计入错误统计：缓存查询失败不应让请求失败。
 func (s *redisStore) Get(key string) (*Entry, bool) {
-	e, ok, failed := s.get(key)
+	e, ok, failed := s.get(key, s.slidingTTL)
 	if ok {
 		s.hits.Add(1)
 	} else {
@@ -218,16 +222,23 @@ func (s *redisStore) Get(key string) (*Entry, bool) {
 // 供跨副本等待者轮询使用：轮询产生的未命中不是"缓存没命中"这个业务事实，
 // 而是"结果还没算出来"，把它计入 miss 会系统性拉低缓存命中率指标。
 func (s *redisStore) getQuiet(key string) (*Entry, bool) {
-	e, ok, _ := s.get(key)
+	e, ok, _ := s.get(key, false)
 	return e, ok
 }
 
 // get 是底层读取，返回 (条目, 是否命中, 是否发生了错误)。
-func (s *redisStore) get(key string) (*Entry, bool, bool) {
+func (s *redisStore) get(key string, renew bool) (*Entry, bool, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 	defer cancel()
 
-	raw, err := s.client.Get(ctx, s.redisKey(key)).Bytes()
+	redisKey := s.redisKey(key)
+	var raw []byte
+	var err error
+	if renew {
+		raw, err = s.client.GetEx(ctx, redisKey, s.ttl).Bytes()
+	} else {
+		raw, err = s.client.Get(ctx, redisKey).Bytes()
+	}
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return nil, false, false
@@ -236,10 +247,14 @@ func (s *redisStore) get(key string) (*Entry, bool, bool) {
 	}
 
 	var se storedEntry
-	if err := json.Unmarshal(raw, &se); err != nil {
-		// 线格式损坏：删掉这条脏数据，否则每次都会重复解析失败。
-		s.client.Del(ctx, s.redisKey(key))
+	if err := decodeRedisEntry(raw, &se); err != nil {
+		// A concurrent writer may already have replaced the corrupted record.
+		deleteCorruptRedisEntry.Run(ctx, s.client, []string{redisKey}, raw)
 		return nil, false, true
+	}
+	expiresAt := time.UnixMilli(se.StoredAt).Add(s.ttl)
+	if renew {
+		expiresAt = time.Now().Add(s.ttl)
 	}
 
 	return &Entry{
@@ -247,7 +262,7 @@ func (s *redisStore) get(key string) (*Entry, bool, bool) {
 		ContentType: se.ContentType,
 		StoredAt:    time.UnixMilli(se.StoredAt),
 		// 过期时间由 Redis 掌握，这里回填一个近似值仅用于上层日志展示。
-		ExpiresAt: time.UnixMilli(se.StoredAt).Add(s.ttl),
+		ExpiresAt: expiresAt,
 	}, true, false
 }
 
@@ -281,6 +296,9 @@ func (s *redisStore) Set(key string, entry *Entry) error {
 	if err != nil {
 		s.errs.Add(1)
 		return fmt.Errorf("序列化缓存条目失败: %w", err)
+	}
+	if s.compress {
+		raw = compressRedisEntry(raw)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)

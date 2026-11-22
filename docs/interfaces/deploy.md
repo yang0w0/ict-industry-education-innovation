@@ -1,5 +1,17 @@
 # 接口文档 · M15 部署与运行
 
+### 工程化 Compose 入口
+
+```powershell
+docker compose -f deploy/docker-compose.blueprint.yml up -d --build --wait
+```
+
+网关通过本机 18080 端口访问，Grafana 用 13000。Redis Stack、嵌入和重排服务留在 Compose 私网。构建嵌入侧车时校验 ONNX INT8 资产哈希。重排服务首次启动时拉取模型，网关等待两个侧车就绪。
+
+可在 Compose 环境设置 `HF_ENDPOINT` 切换 ONNX 资产下载源，默认使用 `https://huggingface.co`。使用已有资产时，可在 Compose 覆盖文件为 `l3-embedding.build` 设置 `target: runtime`，并为该服务将包含 `model_int8.onnx` 和 `tokenizer.json` 的目录只读挂载到 `/opt/bge`。源目录及文件须能被容器 UID 65532 读取。容器启动前核验两个文件的 SHA-256。
+
+编辑 `config/config.blueprint.yaml` 的 `gateway.mode` 可按约一秒的检测周期切换模式。应用模型、容量或 epoch 更改时需重启。真实后端的 vLLM APC、chunked prefill 及实际 KV 容量由站点配置。
+
 ## 职责与边界
 
 负责把可执行程序变成**可复现的运行环境**：镜像、编排、监控模板、一键启动脚本。
@@ -8,7 +20,7 @@
 
 | 路径 | 允许读写 |
 | --- | --- |
-| `deploy/Dockerfile`、`docker-compose.yml`、`docker-compose.review.yml`、`start.ps1`、`start.sh`、`README.md` | ✅ 本模块 |
+| `deploy/Dockerfile`、`docker-compose.yml`、`docker-compose.review.yml`、`docker-compose.blueprint.yml`、`start.ps1`、`start.sh`、`README.md` | ✅ 本模块 |
 | `deploy/prometheus/`、`deploy/grafana/` | ✅ 本模块（但看板引用的指标名属 M2，改名必须两边同步） |
 | `deploy/final/`（构建、装配、便携控制器及入口单测） | ✅ 本模块；不修改网关、模型或压测算法 |
 | `cmd/`、`services/`、`tools/` | ❌ 被构建的对象 |
@@ -245,6 +257,8 @@ docker compose -f deploy/docker-compose.review.yml up -d --build --wait
 越界时应怎么办：需要新增一个服务（例如向量库）→ 这是 M15 单模块改动，在本文档「变更记录」登记并更新服务/端口表。**若新增服务需要新的配置项**，那是 M0 的改动，走铁律 4。
 
 ## 变更记录
+
+2026-11-22 Blueprint 编排向 ONNX 构建传递 `HF_ENDPOINT`，并支持使用已校验的本地权重目录。
 
 | 日期 | 变更 |
 | --- | --- |

@@ -1232,7 +1232,12 @@ func (e *Engine) handleAdmin(w http.ResponseWriter, r *http.Request) {
 			"node_id": e.nodeID,
 			"note":    "统计与并发计数已复位",
 		})
-	case "config":
+	case "config", "fault":
+		if action == "fault" && r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		var err error
 		cfg, err = e.updateRuntimeConfig(q)
 		if err != nil {

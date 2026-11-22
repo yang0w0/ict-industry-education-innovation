@@ -1,5 +1,22 @@
 # 接口文档 · M0 配置契约
 
+### 工程化配置
+
+`config/config.blueprint.yaml` 集中启用新增能力。旧 YAML 省略新增键时沿用其原有配置行为。
+
+| 字段 | 有效值 |
+|---|---|
+| `gateway` | `mode` 取 `baseline`、`router_only` 或 `full`。配置 `mode_reload_ms` 后周期校验 YAML 并原子应用模式。正值 `max_concurrency` 限制同时处理的请求数，满额返回 HTTP 429，并附带 `Retry-After: 1`。 |
+| `cache.epoch` | 非零值隔离 Redis 精确数据、锁、失效通知及 L3 知识域。切换 epoch 需要同一集群统一更新配置。 |
+| `cache.strict_completion`、`cache.writeback` | 前者启用独立响应完整性校验。后者设置队列项数、字节数和工作线程数，三个值需一同提供。 |
+| `cache.singleflight.shards` | 0 或 1 使用单分片。可显式设置最大为 256 的二次幂。 |
+| `cache.l1`、`cache.l2` | L1 设定二次幂分片数后启用 W-TinyLFU，须同时设置字节和单条限制，可启用 Zstd。Redis 可启用 `sliding_ttl` 和 `compression: zstd`。Redis 压缩要求非零 epoch。 |
+| `cache.l3` | 可分别配置单轮、时效、温度、相似度、字符长度比和在线预算。Redis Stack 使用 `vector_store.driver: redis_stack`，要求非零 epoch、独立集合名及服务端 `ON_TIMEOUT FAIL`。启动探活及后台建库的嵌入预算均独立于在线查询。Redis Stack 的 `fast_accept_cosine` 省略或置 0 时禁用。启用阈值至少 0.95 且不低于 `min_cosine`，同时要求严格响应、单轮、时效过滤、最高温度 0.30 和 0.80–1.25 内的长度比。灰区用 `min_cosine` 约束向量相似度，用现有 `score.threshold` 约束重排。 |
+| `prefix`、`routing` | 正值 `block_runes` 启用链式块。可结合 `adaptive_ttl` 与 KV 水位。启用软或硬水位时必须配置正数 `kv_capacity_tokens`，Blueprint 使用每节点 131072 tokens，真机按 vLLM 每副本的总 KV token 容量填写。`kv_cluster_limit` 启用模型级 KV 平均压力准入。队列同时指定两个输入边界与三个正权重。 |
+| `breaker.outlier`、`retry` | 可启用有界滑窗、真实推理探测恢复和最长冷却。`min_slow_ttft_ms` 取 1–60000，省略或置 0 时取 800 ms。`slow_confirm_ticks` 接受 2 或 3，省略或置 0 时取 2。启用 Outlier 且省略 `success_threshold` 时取 3，其他配置沿用默认值 2。首包超时最大 60 秒，5xx 重试须显式启用并继续受单次与全局预算约束。 |
+
+Blueprint 的 `query_budget_ms` 和 `sync_budget_ms` 分别为 340 和 350。Embedding、Redis Stack `vector_store.timeout_ms`、Reranker 分别为 160、75、185 ms，阶段仍受总查询期限约束。Redis FT.SEARCH 单阶段超时省略时取查询预算的三分之一，显式配置须小于查询预算。向量候选余弦下限 0.85，快速接受余弦下限 0.95，重排阈值 0.92，不同答案分差下限 0.08。
+
 ## 职责与边界
 
 负责把 YAML 配置文件加载成强类型结构，做严格校验与环境变量展开，并把「配置项 → 运行参数」的默认值语义收敛在这里。**M0 只描述数据，不实现任何运行时行为**——它不知道自己被谁用、用来做什么。
@@ -21,6 +38,14 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+Blueprint 设置 `retry.first_chunk_timeout_ms: 15000`、`routing.queue.max_wait_ms: 10000`、`cache.l3.reranker.min_rpc_budget_ms: 80`。最小 RPC 预算默认为 0，正值须小于 `query_budget_ms` 且不大于服务 `timeout_ms`。显式较短的首块截止按配置生效。
+
+Blueprint 设置 `cache.l3.reranker.max_concurrent_documents: 8`。0 使用旧准入，正数须介于 `rerank_candidates` 与 32767 之间，并匹配重排服务的实际槽位数。槽位等待受 query budget 约束，HTTP 使用单独的 `timeout_ms`，Blueprint 为 185 ms。`deduplicate_equivalent_answers` 缺省 false，Blueprint 显式启用，候选合并遵循 M8 的答案等价、目标及 margin 契约。
+
+`cache.l3.profile_embedding_batch_size` 接受 0–4。0 和 1 使用单条画像 RPC。2–4 需要 Redis Stack 的 `stage1.fence_only` 和支持数组输入的后台 Embedding 端点。Blueprint 设 4，L3 `max_entries` 设 12,000。侧车前台优先，后台请求须在画像 Embedding 预算内完成。
+
+Blueprint 设置 `routing.log_decisions: false`，排查时可启用完整候选证据。
 
 ### L3 完整判定（2026-11-16）
 
@@ -323,6 +348,8 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 > 2. 或者把 M8 的 `normalizeSemanticTuning` 改成 `<= 0`（一行）。**这会改变默认行为**（门默认从「开」变成……准确地说从「关」变成「开」），意味着客户端剩余 deadline < 20ms 的查询会被跳过、**可能少一次命中**，属可测量的策略变更 ⇒ **不由本轮擅自决定**。
 > 3. 本轮已把 `config.md` 与 `cache.md` 的措辞改成与实现一致，**不让文档继续声称一个实现做不到的默认值**。
 
+`stage1.fence_only` 默认为 false。启用需使用 `redis_stack`，且 `stage1.enabled` 为 true 或缺省。在此模式下 `local_budget_us`（默认 2000）限制同一 Redis HNSW 索引的七围栏等值计数查询。仅确证零条目时跳过 Embedding 和 KNN，围栏命中及查询不可用时继续完整检索。Blueprint 启用此模式并使用 6 ms 探测预算，原有单阶段对照仍可显式配置 `stage1: {enabled: false}`。
+
 `stage1.enabled` 是**指针**（`*bool`），与 `cache.l1_admission.enabled` 同一约定：缺失表示「采用 M8 的默认策略」，显式 `false` 表示「关闭第一阶段、退化成单阶段消融基线」。用普通 `bool` 会让这两种正确行为相反的情况无法区分。
 
 **`cache.l3` 新增的跨字段校验（`Load` 阶段拒绝，绝不静默回落）**——三条都只在「显式配置了该键（> 0）」时生效，因此既有配置（`config.capacity*.yaml` 等）一律不受影响：
@@ -389,6 +416,7 @@ L3 由 M8 实现并由 M12 装配。**L3 缺失或 `enabled: false` 时不得创
 | 字段 | 取值与默认 | 说明 |
 | --- | --- | --- |
 | `strategy` | `"weighted_cost"` / `"first_token"` / `"estimated_completion"` / `"capacity_aware"` / `"service_curve"`；**缺省或空串等价于 `weighted_cost`** | 调度策略。缺省是既有的加权成本评分；`estimated_completion` 是"预计完成时间最短优先"；`capacity_aware` 是"容量感知评分"（`work / capacity × kv_pressure_penalty`，参数见下文 `routing.capacity`）。**拼错的策略名在 `Load` 阶段被拒绝**，不会静默回落默认值——一个被静默忽略的策略名会让"这轮压测到底用了哪种调度"无法回答 |
+| `prefill_burst_cost` | 非负有限数，默认 0 | 仅供 `weighted_cost`。按等待首字的在途请求与 Token 工作量增计成本。Blueprint 设 0.16。 |
 | `estimate.decode_capacity` | 非负有限数；**0 → M7 默认 4** | 单实例可并行高效 decode 的流数。预计排队时间公式 `tokens_inflight × TPOT / decode_capacity` 的分母 |
 | `estimate.default_output_tokens` | 非负整数；**0 → M7 默认 256** | 请求未给出 `max_tokens` 时的保守输出长度估计 |
 | `estimate.max_tokens_scan_bytes` | 非负整数；**0 → M7 默认 262144** | 解析请求体 `max_tokens` 的体积上限（字节）。超过则不再解析，直接用默认输出长度 |
@@ -754,6 +782,14 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
 
 ## 变更记录
 
+- 2026-11-22：增加重排在途文档上限、等价答案合并和画像 Embedding 批大小。Blueprint 使用轻量访问日志，并将画像容量设为 12,000，在线/同步/重排预算设为 340/350/185 ms。
+
+- 2026-11-22：新增零值兼容的 `routing.prefill_burst_cost` 和 `cache.l3.stage1.fence_only`，Blueprint 显式启用。Blueprint 重排阶段预算设为 160 ms，总查询与同步预算沿用 300/310 ms。
+
+2026-11-22 新增 Redis Stack 快速通道阈值。Blueprint 更新语义知识版本、KV 总容量和在线并发预算。
+
+2026-11-22 工程化收口。启用 KV 水位须填写有效容量。Outlier 半开默认需要 3 次达标推理，慢节点新增绝对阈值和连续采集确认。Blueprint 在线 L3 查询和同步预算分别为 300 和 310 ms。
+
 2026-11-16 v2：冻结完整查询容量字段及默认64；此前只读诊断中的“默认随MaxConcurrentQueries”是未采用的建议。
 
 2026-11-16：新增缺省关闭的 L3 完整判定契约，细节见本页「L3 完整判定」；保留取消、依赖故障与有界资源保护。
@@ -796,6 +832,7 @@ enforce 不新增拒绝门，也不替换准入租约。若同一服务曲线 ti
 | 2026-10-08 | 冻结 `upstream.max_idle_conns` / `max_idle_conns_per_host`（整数）：0/缺省沿用 M3 的 512/64，正数指定全局/单主机空闲连接预算，负数加载失败。不限制活动连接；M12 传给 `NewHTTPAdapterWithPool`。不改变响应头超时和流式总时长。 |
 
 | 2026-10-01 | `routing.service_curve.decode_load_mode` 新增独立解码负载实验开关：空 / `legacy` 使用冻结历史占比与评分；`shadow` 单次写入观测并只读对照历史与修正口径；`output_only` 由 M7 在显式启用后选择修正占比与输出负载公式。`shadow` / `output_only` 要求 service_curve 策略。默认未配置即关闭。 |
+| 2026-11-22 | 增加 Reranker 最小 RPC 剩余预算。Blueprint 延长流式启动和路由容量等待窗口。 |
 | 2026-10-02 | 新增 `routing.service_curve.ttft_queue_mode`（缺省 `legacy`，可选 `observed`）。Observed 以完成请求阶段头训练独立 queue/Prefill 模型；要求 `strategy=service_curve`；不改解码预测公式和生产默认。 |
 | 2026-10-01 | 保持 `legacy` 兼容冻结源码：新增窗口样本同时存储历史与修正输出占比；通过 `decode_load_mode` 决定有效 `InflightOutputTokens` 与 tokens-per-stream。配置样例默认值不变。 |
 

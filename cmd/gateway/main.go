@@ -162,18 +162,17 @@ func run() error {
 	var semanticWorker *semanticShutdownWorker
 
 	strategyName := strings.ToLower(strings.TrimSpace(*strategy))
+	if cfg.Gateway.Mode.Valid() && strategyName != "dynamic" {
+		return errors.New("gateway.mode requires the dynamic scheduler to be assembled")
+	}
+	go watchGatewayMode(ctx, *configPath, cfg.Gateway, handler, logger)
 	switch strategyName {
 	case "dynamic":
 		reg, sched, col, err := buildDynamicRouting(ctx, cfg, logger)
 		if err != nil {
 			return err
 		}
-		failure, success, cooldown := cfg.BreakerSettings()
-		handler.EnableScheduler(reg, sched, registry.BreakerConfig{
-			FailureThreshold: failure,
-			SuccessThreshold: success,
-			Cooldown:         cooldown,
-		})
+		handler.EnableScheduler(reg, sched, gatewayBreakerConfig(cfg))
 
 		// 注册后端模型名，供指标采集按 model_name 标签过滤；
 		// 同时登记每个实例的指标 adapter 与 NVML sidecar 地址。
@@ -227,6 +226,8 @@ func run() error {
 			}
 			dir := prefix.NewDirectory(prefix.Options{
 				TTL:                   ttl,
+				BlockRunes:            cfg.Prefix.BlockRunes,
+				AdaptiveTTL:           cfg.Prefix.AdaptiveTTL,
 				MaxInstancesPerPrefix: maxInst,
 				MaxEntries:            cfg.Prefix.MaxEntries,
 				MaxSharedPublishes:    cfg.Prefix.MaxSharedPublishes,
@@ -329,6 +330,18 @@ func run() error {
 	if cfg.Cache.Enabled {
 		cacheOpts := cache.DefaultOptions()
 		cacheOpts.ReadOnly = cfg.Cache.ReadOnly
+		cacheOpts.Epoch = cfg.Cache.Epoch
+		cacheOpts.StrictCompletion = cfg.Cache.StrictCompletion
+		cacheOpts.Writeback = cache.ExactWritebackOptions{
+			Capacity: cfg.Cache.Writeback.Capacity,
+			MaxBytes: cfg.Cache.Writeback.MaxBytes,
+			Workers:  cfg.Cache.Writeback.Workers,
+		}
+		cacheOpts.L1Shards = cfg.Cache.L1.Shards
+		cacheOpts.FlightShards = cfg.Cache.Singleflight.Shards
+		cacheOpts.L1MaxBytes = cfg.Cache.L1.MaxBytes
+		cacheOpts.L1MaxEntryBytes = cfg.Cache.L1.MaxEntryBytes
+		cacheOpts.L1Compress = cfg.Cache.L1.Compression == "zstd"
 		// L3 准入参数的装配结果，仅用于启动日志；L3 未启用时保持"没装配"这一事实。
 		l3AdmissionSummary := "off(l3_disabled)"
 		if cfg.Cache.L1.MaxEntries > 0 {
@@ -355,6 +368,8 @@ func run() error {
 		cacheOpts.L2Addr = cfg.Cache.L2.RedisAddr
 		cacheOpts.L2Password = cfg.Cache.L2.RedisPassword
 		cacheOpts.L2DB = cfg.Cache.L2.RedisDB
+		cacheOpts.L2SlidingTTL = cfg.Cache.L2.SlidingTTL
+		cacheOpts.L2Compress = cfg.Cache.L2.Compression == "zstd"
 		// 连接池与超时：0 原样传下去，由 M8 的兜底默认值接管
 		// （这样"不写新键的旧配置"与改动前的行为完全一致）。
 		cacheOpts.L2PoolSize = cfg.Cache.L2.RedisPoolSize
@@ -375,6 +390,7 @@ func run() error {
 		if cfg.Cache.Policy != nil {
 			p := cacheOpts.Policy
 			p.AllowNonZeroTemperature = cfg.Cache.Policy.AllowNonZeroTemperature
+			p.RequireExplicitTemperature = cfg.Cache.Policy.RequireExplicitTemperature
 			p.TemperatureThreshold = cfg.Cache.Policy.TemperatureThreshold
 			p.DenyTools = cfg.Cache.Policy.DenyTools
 			p.DenyStream = cfg.Cache.Policy.DenyStream
@@ -394,27 +410,37 @@ func run() error {
 			l3AdmissionSummary = l3AdmissionDescription(l3Stage1Opts, l3TuningOpts)
 			evictionOpts, queryMemoOpts := semanticLifecycleOptions(l3)
 			cacheOpts.Semantic = &cache.SemanticOptions{
-				Eviction:             evictionOpts,
-				QueryMemo:            queryMemoOpts,
-				AnswerGuard:          cache.SemanticAnswerGuardOptions{Enabled: l3.AnswerGuard.Enabled, MaxAnswerBytes: l3.AnswerGuard.MaxAnswerBytes},
-				Enabled:              true,
-				Mode:                 l3.Mode,
-				KnowledgeRevision:    l3.KnowledgeRevision,
-				ContextWindowTokens:  l3.ContextWindowTokens,
-				ChunkTokens:          l3.ChunkTokens,
-				ChunkOverlapTokens:   l3.ChunkOverlapTokens,
-				DenseCandidates:      l3.DenseCandidates,
-				SparseCandidates:     l3.SparseCandidates,
-				FusedCandidates:      l3.FusedCandidates,
-				RerankCandidates:     l3.RerankCandidates,
-				QueryBudget:          time.Duration(l3.QueryBudgetMS) * time.Millisecond,
-				CompleteLookup:       l3.CompleteLookup,
+				StartupProbe:               time.Duration(l3.StartupProbeMS) * time.Millisecond,
+				ProfileEmbeddingTimeout:    time.Duration(l3.ProfileEmbeddingTimeoutMS) * time.Millisecond,
+				ProfileEmbeddingBatchSize:  l3.ProfileEmbeddingBatchSize,
+				Eviction:                   evictionOpts,
+				QueryMemo:                  queryMemoOpts,
+				AnswerGuard:                cache.SemanticAnswerGuardOptions{Enabled: l3.AnswerGuard.Enabled, MaxAnswerBytes: l3.AnswerGuard.MaxAnswerBytes},
+				SingleTurnOnly:             l3.SingleTurnOnly,
+				SkipTemporal:               l3.SkipTemporal,
+				MinCosine:                  l3.MinCosine,
+				FastAcceptCosine:           l3.FastAcceptCosine,
+				MinLengthRatio:             l3.MinLengthRatio,
+				MaxLengthRatio:             l3.MaxLengthRatio,
+				MaxTemperature:             l3.MaxTemperature,
+				Enabled:                    true,
+				Mode:                       l3.Mode,
+				KnowledgeRevision:          l3.KnowledgeRevision,
+				ContextWindowTokens:        l3.ContextWindowTokens,
+				ChunkTokens:                l3.ChunkTokens,
+				ChunkOverlapTokens:         l3.ChunkOverlapTokens,
+				DenseCandidates:            l3.DenseCandidates,
+				SparseCandidates:           l3.SparseCandidates,
+				FusedCandidates:            l3.FusedCandidates,
+				RerankCandidates:           l3.RerankCandidates,
+				QueryBudget:                time.Duration(l3.QueryBudgetMS) * time.Millisecond,
+				CompleteLookup:             l3.CompleteLookup,
 				CompleteLookupMaxWorkflows: int(l3.CompleteLookupMaxWorkflows),
-				SyncBudget:           time.Duration(l3.SyncBudgetMS) * time.Millisecond,
-				ProfileQueueCapacity: l3.ProfileQueueCapacity,
-				MaxEntries:           l3.MaxEntries,
-				TTL:                  time.Duration(l3.TTLSeconds) * time.Second,
-				ShadowSampleRatio:    l3.ShadowSampleRatio,
+				SyncBudget:                 time.Duration(l3.SyncBudgetMS) * time.Millisecond,
+				ProfileQueueCapacity:       l3.ProfileQueueCapacity,
+				MaxEntries:                 l3.MaxEntries,
+				TTL:                        time.Duration(l3.TTLSeconds) * time.Second,
+				ShadowSampleRatio:          l3.ShadowSampleRatio,
 				Score: cache.SemanticScoreOptions{
 					Question: l3.Score.Question, Evidence: l3.Score.Evidence, Session: l3.Score.Session, Slots: l3.Score.Slots,
 					Threshold: l3.Score.Threshold, Margin: l3.Score.Margin,
@@ -451,6 +477,7 @@ func run() error {
 			orch.ActivateModelVersion(m.Name, m.CacheRevision)
 		}
 		go orch.RunInvalidationSubscriber(ctx)
+		go orch.RunExactWriteback(ctx)
 		if *semanticShutdownDrain > 0 {
 			semanticWorker = startSemanticShutdownWorker(ctx, orch.RunSemantic, orch.RequestSemanticDrain)
 			defer semanticWorker.cancel()
@@ -590,12 +617,7 @@ func run() error {
 
 // buildDynamicRouting 装配 P1 的治理层与调度层。
 func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *accesslog.Logger) (*registry.Registry, *routing.Scheduler, *collector.Collector, error) {
-	failureThreshold, successThreshold, cooldown := cfg.BreakerSettings()
-	breakerCfg := registry.BreakerConfig{
-		FailureThreshold: failureThreshold,
-		SuccessThreshold: successThreshold,
-		Cooldown:         cooldown,
-	}
+	breakerCfg := gatewayBreakerConfig(cfg)
 
 	alpha := cfg.Routing.EWMAAlpha
 	if alpha <= 0 || alpha >= 1 {
@@ -603,6 +625,24 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 	}
 
 	reg := registry.New(cfg, registry.Options{
+		ObserveBreakerTransition: func(change registry.BreakerTransition) {
+			if logger == nil {
+				return
+			}
+			fields := map[string]any{
+				"instance": change.InstanceID, "model": change.Model, "reason": change.Reason,
+				"previous": change.Previous.String(), "breaker": change.Next.String(), "healthy": change.Healthy,
+				"live_instances": change.LiveInstances, "serving_instances": change.ServingInstances,
+			}
+			if change.Reason == "probe_failure" && change.Detail != "" {
+				fields["probe_error"] = change.Detail
+			}
+			if change.Next == registry.BreakerOpen || !change.Healthy {
+				logger.Warn("breaker_transition", fields)
+			} else {
+				logger.Info("breaker_transition", fields)
+			}
+		},
 		CapacityObserverEnabled: cfg.Routing.CapacityObserver.Enabled,
 		EWMAAlpha:               alpha,
 		// 长输出请求的判定阈值：与熔断阈值一样由调用方从 M0 读出后传入，
@@ -621,6 +661,11 @@ func buildDynamicRouting(ctx context.Context, cfg *config.Config, logger *access
 	// 调度配置：未在 YAML 中出现的项一律回落到经过斟酌的默认值，
 	// 使得最小配置也能得到合理行为。
 	sc := routing.DefaultConfig()
+	sc.KVSoftLimit = cfg.Routing.KVSoftLimit
+	sc.KVHardLimit = cfg.Routing.KVHardLimit
+	sc.KVClusterLimit = cfg.Routing.KVClusterLimit
+	sc.KVCapacityTokens = cfg.Routing.KVCapacityTokens
+	sc.PrefillBurstCost = cfg.Routing.PrefillBurstCost
 	sc.EWMAAlpha = alpha
 	sc.Weights = routing.Weights{
 		GPU:             cfg.Routing.Weights.GPU,
@@ -1156,7 +1201,8 @@ func l3Stage1AndTuning(l3 *config.SemanticCacheConfig) (cache.Stage1Options, cac
 	var s1 cache.Stage1Options
 	var tuning cache.SemanticTuningOptions
 
-	// —— 第一阶段：本地候选规划（7 个键）——
+	// —— 第一阶段：候选规划 ——
+	s1.FenceOnly = l3.Stage1.FenceOnly
 	if v := l3.Stage1.Enabled; v != nil {
 		s1.Enabled = v
 	}
@@ -1247,9 +1293,33 @@ func l3AdmissionDescription(s1 cache.Stage1Options, t cache.SemanticTuningOption
 }
 
 // gatewayQueueConfig maps queue options through the M0 effective-value contract.
+func gatewayBreakerConfig(cfg *config.Config) registry.BreakerConfig {
+	failure, success, cooldown := cfg.BreakerSettings()
+	outlier := cfg.Breaker.Outlier
+	slowFloor, slowConfirm := cfg.OutlierSlowSettings()
+	return registry.BreakerConfig{
+		FailureThreshold: failure,
+		SuccessThreshold: success,
+		ProbeTTFTLimit:   time.Duration(cfg.Retry.FirstChunkTimeoutMS) * time.Millisecond,
+		Cooldown:         cooldown,
+		Outlier: registry.OutlierConfig{
+			WindowSeconds:    outlier.WindowSeconds,
+			MinRequests:      outlier.MinRequests,
+			ErrorRate:        outlier.ErrorRate,
+			SlowRatio:        outlier.SlowRatio,
+			MinSlowTTFTMS:    float64(slowFloor),
+			SlowConfirmTicks: slowConfirm,
+			MaxCooldown:      time.Duration(outlier.MaxCooldownMS) * time.Millisecond,
+			KeepOne:          outlier.KeepOne,
+		},
+	}
+}
+
 func gatewayQueueConfig(cfg *config.Config) routing.QueueConfig {
 	qc := routing.DefaultQueueConfig()
 	qc.Enabled = cfg.Routing.Queue.Enabled
+	copy(qc.InputBuckets[:], cfg.Routing.Queue.InputBuckets)
+	copy(qc.InputWeights[:], cfg.Routing.Queue.InputWeights)
 	if v := cfg.Routing.Queue.ShortCapacity; v > 0 {
 		qc.ShortCapacity = v
 	}

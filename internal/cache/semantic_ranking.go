@@ -12,11 +12,18 @@ func semanticUnitScore(value float64) bool {
 	return value >= 0 && value <= 1
 }
 
+func (o SemanticScoreOptions) denseThreshold() float64 {
+	if o.minDense > 0 {
+		return o.minDense
+	}
+	return o.Threshold
+}
+
 func semanticAbsoluteScoreAccepted(best semanticCandidate, opts SemanticScoreOptions) bool {
 	return semanticUnitScore(best.semantic) && semanticUnitScore(best.rerank) &&
 		!math.IsNaN(best.logit) && !math.IsInf(best.logit, 0) &&
 		semanticUnitScore(opts.Threshold) &&
-		best.semantic >= opts.Threshold && best.rerank >= opts.Threshold
+		best.semantic >= opts.denseThreshold() && best.rerank >= opts.Threshold
 }
 
 func semanticDecisionReason(best semanticCandidate, margin float64, opts SemanticScoreOptions, targetMismatch bool) string {
@@ -97,4 +104,71 @@ func semanticMargin(candidates []semanticCandidate, query ...semanticEntry) floa
 		return candidates[0].score - candidates[index].score
 	}
 	return candidates[0].score
+}
+
+// Select the strongest dense representative only for mutually equivalent
+// answers with the same target-gate verdict. Keep each distinct answer.
+func deduplicateSemanticRerank(q semanticEntry, candidates []semanticCandidate, mismatch func(semanticEntry) bool) (representatives, omitted []semanticCandidate) {
+	if len(candidates) < 2 {
+		return candidates, nil
+	}
+	groups := make([][]semanticCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		matched := false
+		matcher := newSemanticAnswerMatcher(candidate.entry, q)
+		for i, group := range groups {
+			equivalent := true
+			for _, member := range group {
+				same, _ := matcher.equivalent(member.entry)
+				if !same || mismatch(candidate.entry) != mismatch(member.entry) {
+					equivalent = false
+					break
+				}
+			}
+			if equivalent {
+				groups[i] = append(group, candidate)
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			groups = append(groups, []semanticCandidate{candidate})
+		}
+	}
+	if len(groups) == len(candidates) {
+		return candidates, nil
+	}
+	representatives = make([]semanticCandidate, 0, len(groups))
+	omitted = make([]semanticCandidate, 0, len(candidates)-len(groups))
+	for _, group := range groups {
+		best := 0
+		for index := 1; index < len(group); index++ {
+			if group[index].denseScore > group[best].denseScore {
+				best = index
+			}
+		}
+		representatives = append(representatives, group[best])
+		omitted = append(omitted, group[:best]...)
+		omitted = append(omitted, group[best+1:]...)
+	}
+	return representatives, omitted
+}
+
+// In a mixed set an omitted paraphrase may have scored higher than its
+// representative. Its semantic score bounds its product with rerank in [0,1].
+// If that bound cannot prove the same winner and margin decision, score the
+// original shortlist before accepting or rejecting the candidate.
+func semanticRerankNeedsOriginal(q semanticEntry, ranked, omitted []semanticCandidate, score SemanticScoreOptions) bool {
+	best := ranked[0]
+	matcher := newSemanticAnswerMatcher(best.entry, q)
+	canPass := semanticAbsoluteScoreAccepted(best, score) && semanticMargin(ranked, q) >= score.Margin
+	for _, candidate := range omitted {
+		if candidate.semantic >= best.score {
+			return true
+		}
+		if equivalent, _ := matcher.equivalent(candidate.entry); !equivalent && canPass && best.score-candidate.semantic < score.Margin {
+			return true
+		}
+	}
+	return false
 }

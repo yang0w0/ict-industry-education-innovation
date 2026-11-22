@@ -499,6 +499,8 @@ func (c *StatsCollector) syncInstances(m *metrics.Metrics) {
 			LongRequestRatioValid: v.Signals.LongRequestSamples > 0,
 			KVCacheUsage:          v.Signals.KVCacheUsage,
 			KVCacheUsageValid:     v.Signals.KVCacheUsageVal,
+			PrefixHitRatio:        v.Signals.BackendPrefixCacheHitRate,
+			PrefixHitRatioValid:   v.Signals.BackendPrefixCacheHitRateVal,
 
 			// ---- 剩余 Token 工作量与三级过载门 ----
 			//

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"sync"
+	"sync/atomic"
 )
 
 var ErrFanoutLimit = errors.New("live fanout resource limit reached")
@@ -20,33 +21,31 @@ type FanoutOptions struct {
 }
 
 type fanoutBudget struct {
-	mu        sync.Mutex
-	max, used int
+	max  int64
+	used atomic.Int64
 }
 
-func newFanoutBudget(max int) *fanoutBudget { return &fanoutBudget{max: max} }
+func newFanoutBudget(max int) *fanoutBudget { return &fanoutBudget{max: int64(max)} }
+
 func (b *fanoutBudget) reserve(n int) bool {
 	if b == nil || n <= 0 {
 		return true
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.max > 0 && b.used+n > b.max {
-		return false
+	for {
+		used := b.used.Load()
+		if b.max > 0 && int64(n) > b.max-used {
+			return false
+		}
+		if b.used.CompareAndSwap(used, used+int64(n)) {
+			return true
+		}
 	}
-	b.used += n
-	return true
 }
+
 func (b *fanoutBudget) release(n int) {
-	if b == nil || n <= 0 {
-		return
+	if b != nil && n > 0 {
+		b.used.Add(-int64(n))
 	}
-	b.mu.Lock()
-	b.used -= n
-	if b.used < 0 {
-		b.used = 0
-	}
-	b.mu.Unlock()
 }
 
 type streamEvent struct {

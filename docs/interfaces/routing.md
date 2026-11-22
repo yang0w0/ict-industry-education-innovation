@@ -1,5 +1,10 @@
 # 接口文档 · M7 调度
 
+### 工程化配置
+
+- KV 软水位逐步削减 Prefix 奖励，硬水位拒绝新派发并返回容量错误。全部可服务实例都有数据时，模型平均压力达到集群水位也进入容量队列。配置实测 KV Token 容量后，有效压力还叠加本地 prefill 和未提交的预留。
+- `Queue.EnqueueInput` 采用三个输入长度档位。配置 `[2048,8192]` 和 `[5,3,2]` 时，高压下按权重派发。每等满一个老化周期提升一档，同一档内优先处理最早入队者。释放唤醒、取消和重选继续复用原队列生命周期。
+
 ## 职责与边界
 
 负责**为每个请求挑选一个后端实例**，并给出可解释的决策依据。
@@ -32,6 +37,15 @@
 | 其他一切路径 | ❌ 越界 |
 
 ## 对外接口
+
+任一符合请求条件的健康副本因容量限制无法派发时返回 `ErrAllAtCapacity`，即使同模型的其他副本处于隔离或不适用。无健康且适用的副本时返回 `ErrNoEndpoint`。
+
+启用 `prefill_burst_cost` 后，同模型临界区从读取实时负载持续到完成原子预留与租约记账。请求解析与亲和输入准备先执行。完整候选日志的输入快照在释放临界区后构造。
+
+- Outlier 半开候选只接收输入低于 `routing.queue.input_buckets[0]`、且预计输出处于短档的流式请求。未配置输入边界时使用短输出档的 token 上限作为保守输入上限。通过常规准入后，`Lease.InferenceProbe` 返回单节点独占的探测凭据。
+- Blueprint 的 `weighted_cost` 成本权重依次为 GPU 0.35、并发 0、队列 0.25、首字 EWMA 0.20、上下文不匹配 0.20。前缀亲和以 0.40 权重从成本中扣减。w4 对应上下文不匹配，同构副本拥有相同上下文容量时该项相同。每 token 的预填充估算由 `estimated_completion` 消费。
+- `weighted_cost` 可用 `routing.prefill_burst_cost` 单独计入等待首字的工作量。成本在原有归一化及错误惩罚后加上 `prefill_burst_cost × max(prefillInflight, prefillTokens / 512)`。请求数是 `max(0, 有效在途 - ActiveDecode)`，待处理 Token 是 `PrefillInflightTokens + reservedTokens`，固定单位为 512 token，待处理请求数提供下限。启用后，同模型的打分与预留按派发顺序进行，下一次决策立即看到前一次预留。该成本参与正常低分选点及平局规则。诊断记录 `prefill_inflight`、`prefill_pending_tokens` 和贡献项 `prefill_burst`。
+- Blueprint 的 `weights.context_mismatch` 对应上下文用量成本，以请求和节点的上下文上限计算。同构节点上的值相同。独立的 `estimated_completion` 策略使用预填充耗时估算。
 
 ### 被动容量观察闭环（2026-11-14，待窗口验证）
 
@@ -2249,6 +2263,12 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
 
 ## 变更记录
 
+- 2026-11-22：缩短同模型 Prefill 打分与预留的临界区。
+
+- 2026-11-22：加权路由增加可选的在途 Prefill 成本，使用实时请求阶段与预留账本。
+
+2026-11-22：调度租约支持 Outlier 半开的独占短流试探。Blueprint 启用 KV 在途记账并标注上下文权重口径。
+
 - 2026-11-17：新增 `internal/routing/adaptive_queue.go` 有界排队反馈控制器和回归测试；启用条件、既有配置复用、硬上限、预填充准入及只读诊断语义见「动态并发控制」。专用 tail/amplification guard 与关闭面维持旧策略。
 
 2026-11-17：提高大队列下的有效容量利用率：合并事件与定时兜底都可在成功后连续补槽，首次失败即停，批次受开始时队列深度约束；不再每个空槽等一个重试间隔。新入队通知不会消耗老请求的复检额度或推迟兜底。取消后失败的复检不再把请求重新放回队列；取消已交付租约在队列锁外归还，避免容量释放自锁；取消摘除复用原数组并清空尾引用。开关、容量默认值、错误码、事件合并与复用正确性门槛均不变。
@@ -2295,6 +2315,7 @@ M7 为显式启用的 `PredictionGuardConfig` 维护 backend identity × `Output
 | 2026-10-03 | TPOT 曲线新增可选 `decode_exposure_training`；训练使用解码期在途暴露 P95，窗口样本缺少可信暴露时排除，不回退到请求完成快照。新增固定容量的阶段分布记录。 |
 
 | 日期 | 变更 |
+| 2026-11-22 | 容量拒绝与同组其他副本熔断并存时进入容量队列。在途 Prefill 成本以固定 512 token 的工作单位计量。 |
 | --- | --- |
 | 2026-10-02 | 登记独立 TTFT queue/prefill 预测需求：按输出档分组校准实测 queue wall 与等待压力关系；prefill 使用纯阶段持续时间/输入 token；阶段信息只能在请求完成后校准后续请求；未知/陈旧/样本不足保持低置信度与原回退，不影响 Decode 预测与排序规则。 |
 | 2026-10-02 | M7 TTFT 首字排队估算改为 `active_decode + pending + 当前请求`，pending 取 gateway ledger 与新鲜 backend queue 的较大值，避免重复计数。只改变首字槽位压力预测；legacy decode backlog、解码投影流数、TPOT 放大、预算和排序不变。仍使用 decode knee/TPOT 单步估算，未声称 TTFT queue 已独立校准；独立 Mock seed 复验见 `experiments/MOCK-ROUTING-DIAGNOSTIC-20261002-v8/` 与扩样三重复复验 `experiments/MOCK-ROUTING-DIAGNOSTIC-20261002-v9/`；v9 未通过 knee 稳定性门槛，故不宣称已消除退化。 |

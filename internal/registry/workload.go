@@ -96,6 +96,7 @@ type WorkTicket struct {
 	expected int64
 	// outstanding 是当前仍计入实例 tokens_inflight 的量。
 	outstanding int64
+	prefill     int64
 	// generated 是最近一次上报的「已生成输出块（chunk）数」。
 	//
 	// 单位是**输出增量块**而不是精确 token：OpenAI 兼容实现（含本仓库的
@@ -122,15 +123,22 @@ type WorkTicket struct {
 // 负值按 0 处理：一个负数的工作量会把 tokens_inflight 拉低，
 // 让本该被判定为过载的实例看起来更空闲，方向是危险的。
 func (in *Instance) BeginWork(expectedTokens int64) *WorkTicket {
+	return in.BeginPrefillWork(expectedTokens, 0)
+}
+
+// BeginPrefillWork separates pending prompt work from the output token budget.
+func (in *Instance) BeginPrefillWork(expectedTokens, promptTokens int64) *WorkTicket {
 	if in == nil {
 		return nil
 	}
 	if expectedTokens < 0 {
 		expectedTokens = 0
 	}
-	t := &WorkTicket{inst: in, expected: expectedTokens, outstanding: expectedTokens}
+	promptTokens = max(0, min(promptTokens, expectedTokens))
+	t := &WorkTicket{inst: in, expected: expectedTokens, outstanding: expectedTokens, prefill: promptTokens}
 	in.mu.Lock()
 	in.signals.TokensInflight += expectedTokens
+	in.signals.PrefillInflightTokens += promptTokens
 	in.signals.UpdatedAt = time.Now()
 	in.mu.Unlock()
 	return t
@@ -156,6 +164,8 @@ func (t *WorkTicket) StartDecode() {
 	// Otherwise Finish can settle started=true before ActiveDecode is added,
 	// leaving the subsequent increment permanently unbalanced.
 	t.inst.mu.Lock()
+	t.inst.signals.PrefillInflightTokens -= t.prefill
+	t.prefill = 0
 	t.inst.signals.ActiveDecode++
 	t.inst.signals.UpdatedAt = time.Now()
 	t.inst.mu.Unlock()
@@ -209,8 +219,8 @@ func (t *WorkTicket) Advance(generatedTokens int64) {
 		t.lastAt = now
 	}
 	alpha := t.inst.instantTPOTAlpha
-	t.mu.Unlock()
 
+	// Settle the counter adjustment before Finish can release the remainder.
 	t.inst.mu.Lock()
 	t.inst.signals.TokensInflight += deltaOutstanding
 	if t.inst.signals.TokensInflight < 0 {
@@ -235,6 +245,7 @@ func (t *WorkTicket) Advance(generatedTokens int64) {
 	s := &t.inst.signals
 	s.UpdatedAt = now
 	t.inst.mu.Unlock()
+	t.mu.Unlock()
 }
 
 // Finish 释放该请求占用的 Token 工作量，幂等。
@@ -255,11 +266,14 @@ func (t *WorkTicket) Finish() {
 	t.done = true
 	outstanding := t.outstanding
 	started := t.started
+	prefill := t.prefill
+	t.prefill = 0
 	t.outstanding = 0
 	t.mu.Unlock()
 
 	t.inst.mu.Lock()
 	t.inst.signals.TokensInflight -= outstanding
+	t.inst.signals.PrefillInflightTokens -= prefill
 	if t.inst.signals.TokensInflight < 0 {
 		t.inst.signals.TokensInflight = 0
 	}
@@ -387,9 +401,10 @@ func (in *Instance) ActiveDecode() int64 {
 
 // LiveWorkCounters is a coherent read of the counters used for admission.
 type LiveWorkCounters struct {
-	Concurrency    int64
-	TokensInflight int64
-	ActiveDecode   int64
+	Concurrency           int64
+	TokensInflight        int64
+	ActiveDecode          int64
+	PrefillInflightTokens int64
 }
 
 // LiveWorkSnapshot reads live admission counters under one lock. It does not
@@ -398,9 +413,10 @@ func (in *Instance) LiveWorkSnapshot() LiveWorkCounters {
 	in.mu.RLock()
 	defer in.mu.RUnlock()
 	return LiveWorkCounters{
-		Concurrency:    in.signals.Concurrency,
-		TokensInflight: in.signals.TokensInflight,
-		ActiveDecode:   in.signals.ActiveDecode,
+		Concurrency:           in.signals.Concurrency,
+		TokensInflight:        in.signals.TokensInflight,
+		ActiveDecode:          in.signals.ActiveDecode,
+		PrefillInflightTokens: in.signals.PrefillInflightTokens,
 	}
 }
 

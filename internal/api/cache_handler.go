@@ -572,12 +572,18 @@ func (s *Server) storeCacheEntry(
 	if s.cache == nil || len(value) == 0 {
 		return
 	}
-	if err := s.cache.Store(key, value, contentType, bypassOnly); err != nil {
+	status, err := s.cache.StoreDeferred(key, value, contentType, bypassOnly)
+	if err != nil {
 		fields["cache_store_error"] = err.Error()
 		return
 	}
-	if !bypassOnly {
-		fields["cache_stored"] = true
+	recordCacheWriteback(fields, status)
+}
+
+func recordCacheWriteback(fields map[string]any, status cache.WritebackStatus) {
+	fields["cache_stored"] = status == cache.WriteStored
+	if status == cache.WriteQueued || status == cache.WriteDropped || status == cache.WriteFailed {
+		fields["cache_writeback"] = string(status)
 	}
 }
 

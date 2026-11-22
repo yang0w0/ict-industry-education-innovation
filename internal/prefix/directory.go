@@ -80,7 +80,9 @@ type Directory struct {
 	// 把流量持续引向一个已经不存在的节点。
 	byInstance map[string]map[string]struct{}
 
-	ttl time.Duration
+	ttl         time.Duration
+	blockRunes  int
+	adaptiveTTL bool
 	// Distinct prefix keys and per-prefix instance records have separate bounds.
 	maxEntries            int
 	maxInstancesPerPrefix int
@@ -108,6 +110,8 @@ type Directory struct {
 
 // Options 是目录构造参数。
 type Options struct {
+	BlockRunes            int
+	AdaptiveTTL           bool
 	TTL                   time.Duration
 	MaxInstancesPerPrefix int
 	// Nonpositive values use the exported defaults; configuration validation
@@ -140,6 +144,8 @@ func NewDirectory(opts Options) *Directory {
 		entries:               make(map[string]map[string]time.Time),
 		byInstance:            make(map[string]map[string]struct{}),
 		ttl:                   ttl,
+		blockRunes:            opts.BlockRunes,
+		adaptiveTTL:           opts.AdaptiveTTL,
 		maxEntries:            maxEntries,
 		maxInstancesPerPrefix: maxInst,
 		shared:                opts.Shared,

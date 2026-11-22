@@ -24,6 +24,7 @@
 package routing
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/rand"
@@ -157,8 +158,13 @@ func (w Weights) Sum() float64 {
 
 // Config 是调度器配置。
 type Config struct {
-	DecodeGuard DecodeGuardConfig
-	Weights     Weights
+	KVClusterLimit   float64
+	KVSoftLimit      float64
+	KVHardLimit      float64
+	KVCapacityTokens int64
+	PrefillBurstCost float64
+	DecodeGuard      DecodeGuardConfig
+	Weights          Weights
 	// EWMAAlpha 传递给注册中心用于更新平滑值。
 	EWMAAlpha float64
 	// MaxConcurrencyPerInstance 是单实例并发上限，超过则从候选中剔除。
@@ -573,6 +579,8 @@ type ScoreBreakdown struct {
 	QueueNorm        float64
 	ContextNorm      float64
 	AffinityNorm     float64
+	PrefillInflight  int64 `json:"prefill_inflight,omitempty"`
+	PrefillTokens    int64 `json:"prefill_pending_tokens,omitempty"`
 
 	// ContextRatio 是"请求需要的上下文 / 实例上限"，用于解释 ContextNorm
 	// 为什么高：是"容量浪费"（ratio 很小）还是"逼近上限"（ratio 接近 0.9）。
@@ -1236,8 +1244,20 @@ type AffinityFromKey interface {
 	AffinityFromKey(model, instanceID, prefixKey string) float64
 }
 
+type PressureAffinityProvider interface {
+	PrepareAffinity(model string, body []byte) func(instanceID string, kvUsage float64) float64
+}
+
+func (s *Scheduler) prepareAffinity(model string, body []byte) func(string, float64) float64 {
+	if provider, ok := s.affinity.(PressureAffinityProvider); ok {
+		return provider.PrepareAffinity(model, body)
+	}
+	return nil
+}
+
 // Scheduler 实现两阶段调度。
 type Scheduler struct {
+	prefillPicks sync.Map   // Per-model score-to-reservation serialization for opt-in Prefill scoring.
 	guardPickMu  sync.Mutex // guard snapshot -> selection -> successful reservation, and registration handoff
 	guardStateMu sync.Mutex
 	decodeGuard  *decodeGuardState
@@ -1613,6 +1633,13 @@ func normalizeOverloadConfig(oc OverloadConfig) OverloadConfig {
 // SetAffinityProvider 注入前缀亲和度提供者（P3 阶段调用）。
 func (s *Scheduler) SetAffinityProvider(p AffinityProvider) { s.affinity = p }
 
+func (s *Scheduler) EstimateQueuedInput(model string, body []byte) int {
+	if s.est == nil || s.queue == nil || s.queue.cfg.InputWeights[0] <= 0 {
+		return 0
+	}
+	return s.est.EstimateContextTokens(model, body)
+}
+
 // SetWeights 热更新权重，返回是否成功。
 func (s *Scheduler) SetWeights(w Weights) error {
 	if err := w.Validate(); err != nil {
@@ -1675,29 +1702,6 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	logDecisions := s.logDecisions
 	s.mu.Unlock()
 	s.pressureOffered.Add(1)
-	// One consistent read of reservation and dispatch share for every candidate.
-	// scoreWith used to lock s.mu again for each of the 32 instances; at 5000 RPS
-	// those critical sections queue behind each other and the wait shows up as TTFT.
-	load := s.captureSchedLoad()
-
-	views := s.reg.Instances(model)
-	if cfg.Strategy == StrategyWeightedCost {
-		load.setConcurrencyScale(views)
-	}
-	clusterViews := views
-	if len(exclude) > 0 {
-		kept := make([]registry.InstanceView, 0, len(views))
-		for _, v := range views {
-			if exclude[v.ID] {
-				continue
-			}
-			kept = append(kept, v)
-		}
-		views = kept
-	}
-	if len(views) == 0 {
-		return registry.InstanceView{}, nil, nil, ErrNoEndpoint
-	}
 
 	needTokens := 0
 	if s.est != nil {
@@ -1747,6 +1751,70 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 		RequiredTokens:       int64(workTokens),
 		CostUnit:             "cost",
 		OutputClass:          class.String(),
+	}
+
+	// Parse the request and prepare its affinity inputs before serializing the
+	// live load read, decision, and reservation for this model.
+	affinityKey := ""
+	if s.affinity != nil || cfg.AffinityOverride.Enabled {
+		affinityKey = s.prefixKeyOf(body)
+	}
+	pressureAffinity := s.prepareAffinity(model, body)
+	var pickMu *sync.Mutex
+	unlockPick := func() {
+		if pickMu != nil {
+			pickMu.Unlock()
+			pickMu = nil
+		}
+	}
+	if cfg.Strategy == StrategyWeightedCost && cfg.PrefillBurstCost > 0 {
+		if _, known := s.reg.ModelConfig(model); known {
+			lock, _ := s.prefillPicks.LoadOrStore(model, &sync.Mutex{})
+			pickMu = lock.(*sync.Mutex)
+			pickMu.Lock()
+			defer unlockPick()
+		}
+	}
+	// One consistent read of reservation and dispatch share for every candidate.
+	// scoreWith used to lock s.mu again for each of the 32 instances; at 5000 RPS
+	// those critical sections queue behind each other and the wait shows up as TTFT.
+	load := s.captureSchedLoad()
+
+	views := s.reg.Instances(model)
+	if cfg.Strategy == StrategyWeightedCost {
+		load.setConcurrencyScale(views)
+	}
+	clusterViews := views
+	if len(exclude) > 0 {
+		kept := make([]registry.InstanceView, 0, len(views))
+		for _, v := range views {
+			if exclude[v.ID] {
+				continue
+			}
+			kept = append(kept, v)
+		}
+		views = kept
+	}
+	if len(views) == 0 {
+		return registry.InstanceView{}, nil, nil, ErrNoEndpoint
+	}
+
+	load.inferenceProbeEligible = shortInferenceProbeRequest(views, body, needTokens, class, cfg)
+	if cfg.KVClusterLimit > 0 {
+		if pressure, measured := s.clusterKVPressure(clusterViews, load, cfg.KVCapacityTokens); measured && pressure >= cfg.KVClusterLimit {
+			detail := fmt.Sprintf("集群有效 KV 压力 %.2f 达到 %.2f", pressure, cfg.KVClusterLimit)
+			for _, view := range views {
+				if view.Healthy && view.Breaker == registry.BreakerClosed {
+					decision.Rejected = append(decision.Rejected, Rejected{InstanceID: view.ID, Reason: ReasonCapacityGate, Detail: detail})
+				}
+			}
+			if len(decision.Rejected) > 0 {
+				s.mu.Lock()
+				s.filteredOut++
+				s.mu.Unlock()
+				return registry.InstanceView{}, decision, nil, ErrAllAtCapacity
+			}
+		}
 	}
 
 	// 集群统计在硬过滤**之前**算：过载门要拿 TPOT 中位数做基准，
@@ -1933,14 +2001,13 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 				req := reserveRequest{
 					Capacity:       view.PrepareCapacityAdmission(),
 					InstanceID:     view.ID,
+					CheckBreaker:   true,
 					MaxConc:        s.maxConcPerInstance(),
 					RequiredTokens: int64(workTokens),
 					TokenBudget:    tokenBudgetFor(cfg, class),
 					Admission:      cfg.Admission.BudgetFor(view.ID),
 					Class:          class,
-					// 回退路径在 `ovrCtx` 构造**之前**返回（它属于硬过滤阶段），
-					// 因此这里直接取前缀标识，而不是复用打分上下文。
-					PrefixKey: s.prefixKeyOf(body),
+					PrefixKey:      affinityKey,
 					// 放行时**不**再用准入门判定：回退的全部意义就是超预算放行。
 					AdmissionOn: false,
 				}
@@ -1962,9 +2029,6 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 						}
 						decision.Candidates = append(decision.Candidates, ScoreBreakdown{InstanceID: candidateView.ID, BackendIdentityGeneration: candidateView.IdentityGeneration, Cost: candidateCost, CostUnit: "capacity"})
 					}
-					if logDecisions {
-						attachDecisionInputs(decision, gateOnly)
-					}
 					s.mu.Lock()
 					s.totalDecisions++
 					s.mu.Unlock()
@@ -1973,7 +2037,12 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 					}
 					decision.DecidedAt = time.Now()
 					decision.Capacity = req.Capacity
-					return s.finishPick(view, decision, req.RequiredTokens, class)
+					picked, decided, lease, err := s.finishPick(view, decision, req.RequiredTokens, class, out.Probe)
+					unlockPick()
+					if logDecisions {
+						attachDecisionInputs(decision, gateOnly)
+					}
+					return picked, decided, lease, err
 				}
 				decision.Rejected = append(decision.Rejected, Rejected{
 					InstanceID: view.ID, Reason: out.Reason, Detail: out.Detail,
@@ -1986,10 +2055,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 		s.mu.Unlock()
 		// 区分"后端坏了"与"后端只是忙"。
 		//
-		// 若全部实例都仅因并发上限被剔除，说明系统是健康的、只是过载，
-		// 应当返回可重试的错误（503 + Retry-After）而不是 502。
+		// 只要有可承载本请求的副本因容量被挡住，就允许等候容量释放。
 		// 详见 ErrAllAtCapacity 的说明。
-		if allAtCapacity(decision.Rejected) {
+		if blockedByCapacity(decision.Rejected) {
 			return registry.InstanceView{}, decision, nil, ErrAllAtCapacity
 		}
 		return registry.InstanceView{}, decision, nil, ErrNoEndpoint
@@ -2028,12 +2096,11 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 		// 第 8 项方案：热点前缀的份额上限需要"本次决策的候选实例数"作分母，
 		// 以及"本次请求的前缀标识"作键。两者都只在开关开启时取——
 		// 关闭时连前缀哈希都不算（prefixKeyOf 不被调用）。
-		ovrCtx.PrefixKey = s.prefixKeyOf(body)
+		ovrCtx.PrefixKey = affinityKey
 		ovrCtx.ClusterSize = len(candidates)
-		ovrCtx.AffinityKey = ovrCtx.PrefixKey
-	} else if s.affinity != nil {
-		ovrCtx.AffinityKey = s.prefixKeyOf(body)
 	}
+	ovrCtx.AffinityKey = affinityKey
+	ovrCtx.pressureAffinity = pressureAffinity
 	capacityMode := cfg.Strategy == StrategyCapacityAware
 	// 服务曲线 + 双预算 slack（第 11 项）。与 capacityMode 一样是**开关即
 	// strategy**：其余三条路径一次都不读 ServiceCurveConfig，因此 OFF 面的
@@ -2423,6 +2490,22 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 	// **同一个原子步骤**里判定。只在硬过滤里读一遍是不够的：读检查与
 	// 预留之间隔着打分与排序，一批并发决策会同时读到"还没到预算"，
 	// 然后一起把工作量灌进去——这正是禁止事项 12 在准入维度上的形态。
+	// A slow node must get a trial even while its pre-ejection cost is high.
+	// The trial still passes the normal policy filters and final reservation.
+	if load.inferenceProbeEligible {
+		for _, v := range candidates {
+			if v.Breaker != registry.BreakerHalfOpen || !v.ProbeOnly || v.ProbeInFlight {
+				continue
+			}
+			for _, row := range scored {
+				if row.InstanceID == v.ID {
+					preferred = row
+					break
+				}
+			}
+			break
+		}
+	}
 	admissionBudget := cfg.Admission.BudgetFor(preferred.InstanceID)
 	// Try the preference once, then the existing sorted rows. Copying another
 	// full diagnostic table here cost tens of KB for every 32-node decision.
@@ -2436,6 +2519,8 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 		}
 		req := reserveRequest{
 			InstanceID:     c.InstanceID,
+			CheckBreaker:   true,
+			AllowProbe:     load.inferenceProbeEligible,
 			MaxConc:        maxConc,
 			RequiredTokens: requiredWork,
 			TokenBudget:    tokenBudget,
@@ -2478,6 +2563,9 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 					decision.Strategy = "first_token_capacity_fallback"
 				}
 				decision.PredictedTTFTMS = c.PredictedTTFTMS
+			}
+			if out.Probe != nil {
+				decision.Strategy = "outlier_inference_probe"
 			}
 			// 服务曲线：把**实际派发对象**的预测/预算/松弛读数写到决策层。
 			//
@@ -2524,12 +2612,16 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 				if v.ID == c.InstanceID {
 					decision.DecidedAt = time.Now()
 					s.finishDecodeGuardDecision(decision, c.InstanceID, decision.DecidedAt)
+					picked, decided, lease, err := s.finishPick(v, decision, requiredWork, class, out.Probe)
+					unlockPick()
 					if logDecisions {
 						attachDecisionInputs(decision, candidates)
 					}
-					return s.finishPick(v, decision, requiredWork, class)
+					return picked, decided, lease, err
 				}
 			}
+			out.Probe.Cancel()
+			s.releaseReservation(c.InstanceID, requiredWork, LaneOf(class))
 			break
 		}
 		// 预留失败的原因可能是并发上限、Token 预算、Token 速率，
@@ -2548,11 +2640,13 @@ func (s *Scheduler) PickExcluding(model string, body []byte, exclude map[string]
 		})
 	}
 
-	// 全部候选都在准入这一步被拒：系统健康但过载，调用方应收到 503 + Retry-After。
 	s.mu.Lock()
 	s.filteredOut++
 	s.mu.Unlock()
-	return registry.InstanceView{}, decision, nil, ErrAllAtCapacity
+	if blockedByCapacity(decision.Rejected) {
+		return registry.InstanceView{}, decision, nil, ErrAllAtCapacity
+	}
+	return registry.InstanceView{}, decision, nil, ErrNoEndpoint
 }
 
 // maxConcPerInstance 读取单实例并发上限。
@@ -2582,8 +2676,10 @@ func tokenBudgetFor(cfg Config, class OutputClass) int64 {
 // 六个同类型的参数按位置传递时，一次笔误就是"用等待队列预算去判解码流"，
 // 而它不会报错、只会静默地按错的预算放行。
 type reserveRequest struct {
-	InstanceID string
-	Capacity   *registry.CapacityAdmission
+	InstanceID   string
+	Capacity     *registry.CapacityAdmission
+	CheckBreaker bool
+	AllowProbe   bool
 	// MaxConc 是单实例请求并发上限（0 = 不限制）。
 	MaxConc int64
 	// RequiredTokens 是本次要预留的 Token 工作量。
@@ -2627,6 +2723,7 @@ type reserveRequest struct {
 // 让调用方从 Detail 字符串里反推门名是"用字符串当接口"，必然漂移。
 type reserveOutcome struct {
 	OK        bool
+	Probe     *registry.InferenceProbe
 	Reason    FilterReason
 	Detail    string
 	Gate      string
@@ -2691,11 +2788,15 @@ func (s *Scheduler) tryReserve(req reserveRequest) reserveOutcome {
 	if requiredTokens < 0 {
 		requiredTokens = 0
 	}
-	out := s.tryReserveLocked(req, requiredTokens).outcome()
+	var probe *registry.InferenceProbe
+	out := s.tryReserveLocked(req, requiredTokens, &probe).outcome()
 	if out.OK {
+		out.Probe = probe
 		// 派发成功之后才记录（且**必须在 s.mu 之外**：tryReserveLocked
 		// 整个临界区都持有它，在里面再取一次会自锁）。
 		s.commitPrefixDispatch(req.PrefixKey, instanceID)
+	} else {
+		probe.Cancel()
 	}
 	return out
 }
@@ -2750,7 +2851,7 @@ func (s *Scheduler) prefixKeyOf(body []byte) string {
 }
 
 // tryReserveLocked 是 tryReserve 的临界区部分，返回仍未格式化的失败描述。
-func (s *Scheduler) tryReserveLocked(req reserveRequest, requiredTokens int64) *reserveFailure {
+func (s *Scheduler) tryReserveLocked(req reserveRequest, requiredTokens int64, probe **registry.InferenceProbe) *reserveFailure {
 	instanceID := req.InstanceID
 	maxConc := req.MaxConc
 	tokenBudget := req.TokenBudget
@@ -2761,8 +2862,10 @@ func (s *Scheduler) tryReserveLocked(req reserveRequest, requiredTokens int64) *
 	var live int64
 	var liveTokens int64
 	var liveActiveDecode int64
+	var inst *registry.Instance
 	if s.reg != nil {
-		if inst := s.reg.Get(instanceID); inst != nil {
+		inst = s.reg.Get(instanceID)
+		if inst != nil {
 			counters := inst.LiveWorkSnapshot()
 			live = counters.Concurrency
 			// 实时值而不是快照：一批并发决策若都基于同一份过期快照，
@@ -2871,6 +2974,13 @@ func (s *Scheduler) tryReserveLocked(req reserveRequest, requiredTokens int64) *
 		rate = s.cfg.Queue.TokenRatePerInstance
 		burst = s.cfg.Queue.TokenBurstPerInstance
 	}
+	if req.CheckBreaker && inst != nil {
+		var allowed bool
+		*probe, allowed = inst.AdmitInference(req.AllowProbe)
+		if !allowed {
+			return &reserveFailure{Reason: ReasonBreakerOpen, Format: "熔断探测不可用"}
+		}
+	}
 	if rate > 0 && burst > 0 && !s.allowTokenRate(instanceID, requiredTokens, rate, burst, time.Now()) {
 		return &reserveFailure{Reason: ReasonTokenRate,
 			Format: "Token 速率已达上限（%g Token/s，突发 %d），本次需要 %d Token",
@@ -2948,6 +3058,7 @@ type Lease struct {
 	// poolHeld marks a lease that occupies its instance's owning-pool
 	// reserved capacity. Released together with the long-input hold.
 	poolHeld bool
+	probe    *registry.InferenceProbe
 
 	mu        sync.Mutex
 	done      bool
@@ -2986,6 +3097,14 @@ func (l *Lease) InstanceID() string {
 		return ""
 	}
 	return l.instanceID
+}
+
+// InferenceProbe returns the trial the caller settles after Commit.
+func (l *Lease) InferenceProbe() *registry.InferenceProbe {
+	if l == nil {
+		return nil
+	}
+	return l.probe
 }
 
 // Commit 把预留移交给真实在途计数。
@@ -3033,6 +3152,7 @@ func (l *Lease) Cancel() {
 	longInput := l.longInput
 	poolHeld := l.poolHeld
 	l.mu.Unlock()
+	l.probe.Cancel()
 	if longInput {
 		l.s.releaseLongInput(l.instanceID)
 	}
@@ -3378,14 +3498,17 @@ func (s *Scheduler) effectiveInflightFrom(v registry.InstanceView, load *schedLo
 // Pick 会在这把锁上排成队。这里在决策开始时读一次，本轮候选共用。
 // tryReserve 与租约释放仍读实时表，快照不参与准入提交。
 type schedLoad struct {
-	maxConc          int64
-	concurrencyScale int64
-	reserved         map[string]int
-	reservedTokens   map[string]int64
-	totalReserved    int
-	dispatches       map[string]float64
-	dispatchTotal    float64
-	margin           float64
+	inferenceProbeEligible bool
+	kvHardLimit            float64
+	kvCapacityTokens       int64
+	maxConc                int64
+	concurrencyScale       int64
+	reserved               map[string]int
+	reservedTokens         map[string]int64
+	totalReserved          int
+	dispatches             map[string]float64
+	dispatchTotal          float64
+	margin                 float64
 }
 
 // setConcurrencyScale uses one common pre-selection snapshot for all nodes.
@@ -3419,12 +3542,14 @@ func (s *Scheduler) captureSchedLoad() *schedLoad {
 
 	now := time.Now()
 	load := &schedLoad{
-		maxConc:        s.cfg.MaxConcurrencyPerInstance,
-		margin:         s.cfg.CumulativeShareMargin,
-		reserved:       make(map[string]int, len(s.reserved)),
-		reservedTokens: make(map[string]int64, len(s.reserved)),
-		dispatches:     make(map[string]float64, len(s.dispatches)),
-		dispatchTotal:  s.dispatchTotal,
+		kvHardLimit:      s.cfg.KVHardLimit,
+		kvCapacityTokens: s.cfg.KVCapacityTokens,
+		maxConc:          s.cfg.MaxConcurrencyPerInstance,
+		margin:           s.cfg.CumulativeShareMargin,
+		reserved:         make(map[string]int, len(s.reserved)),
+		reservedTokens:   make(map[string]int64, len(s.reserved)),
+		dispatches:       make(map[string]float64, len(s.dispatches)),
+		dispatchTotal:    s.dispatchTotal,
 	}
 	for id, r := range s.reserved {
 		if r == nil || r.count <= 0 {
@@ -3547,6 +3672,7 @@ func (s *Scheduler) Explain(model string, body []byte) ([]ScoreBreakdown, regist
 	} else if s.affinity != nil {
 		ovrCtx.AffinityKey = s.prefixKeyOf(body)
 	}
+	ovrCtx.pressureAffinity = s.prepareAffinity(model, body)
 	for _, v := range views {
 		b := s.scoreWith(v, requiredTokens, stats, weights, body, ovrCtx)
 		b.PromptTokens = needTokens
@@ -3734,45 +3860,39 @@ func (s *Scheduler) ResetDispatchForTest() {
 	s.overload = nil
 }
 
-// allAtCapacity 判断"全部剔除原因都是忙而不是坏"。
-//
-// 必须要求**每一个**剔除原因都属于"忙"这一族：只要有一个实例是因为
-// 不健康或熔断被剔除，就说明集群里确实有坏节点，此时返回 ErrNoEndpoint
-// （后端故障语义）比返回"过载"更准确——不能用一个实例的"忙"
-// 去掩盖另一个实例的"坏"。
-//
-// "忙"包含六个原因：
-//
-//	ReasonConcurrency           并发请求数达到上限
-//	ReasonOverloaded            三级过载门判定为过载（按 Token 工作量与 decode 压力）
-//	ReasonCongested             三级过载门判定为拥塞（只接短请求）
-//	ReasonOutputPoolExcluded    长短请求分池把本实例排除在该档位的实例池之外
-//	ReasonXLongQuota            超长档在该实例上的严格 Token 配额已满
-//	ReasonTokenRate             每实例 Token 速率限制已达上限
-//
-// 后三者是本次新增的。它们描述的都是"系统没坏，是策略或额度限制"，
-// 因此必须映射到 503（可重试）而不是 502（故障）。
-//
-// 特别是 ReasonOutputPoolExcluded：若把它算成"坏"，那么"超长档池里唯一
-// 的实例正忙、池外实例都健康"这种完全正常的背压会被报成网关故障。
-// ReasonTokenRate 同理：它表达的是"以这个速度往这个实例灌 Token 太快了"，
-// 而不是"这个实例坏了"。
-func allAtCapacity(rejected []Rejected) bool {
-	if len(rejected) == 0 {
-		return false
-	}
+// blockedByCapacity reports a viable replica held back by capacity. Other
+// replicas being isolated cannot turn that replica's backpressure into a 502.
+func blockedByCapacity(rejected []Rejected) bool {
+	poolsExcluded := 0
 	for _, r := range rejected {
 		switch r.Reason {
-		case ReasonConcurrency, ReasonOverloaded, ReasonCongested,
-			ReasonOutputPoolExcluded, ReasonXLongQuota, ReasonTokenRate,
-			// 第 8 项的两道准入门的剔除同样属于"忙"族：
-			// 把它们算成"坏"会让一次正常的背压被报成 502 网关故障。
+		case ReasonConcurrency, ReasonOverloaded, ReasonCongested, ReasonXLongQuota, ReasonTokenRate,
 			ReasonQueueGate, ReasonCapacityGate, ReasonInputReserved:
-		default:
-			return false
+			return true
+		case ReasonOutputPoolExcluded:
+			poolsExcluded++
 		}
 	}
-	return true
+	return poolsExcluded > 0 && poolsExcluded == len(rejected)
+}
+
+func shortInferenceProbeRequest(views []registry.InstanceView, body []byte, inputTokens int, class OutputClass, cfg Config) bool {
+	limit := cfg.Queue.InputBuckets[0]
+	if limit <= 0 {
+		limit = cfg.OutputPools.ShortMaxTokens
+	}
+	if class != OutputClassShort || inputTokens <= 0 || inputTokens >= limit {
+		return false
+	}
+	for _, v := range views {
+		if v.Breaker == registry.BreakerHalfOpen && v.ProbeOnly && !v.ProbeInFlight {
+			var req struct {
+				Stream bool
+			}
+			return json.Unmarshal(body, &req) == nil && req.Stream
+		}
+	}
+	return false
 }
 
 // hardFilter 判定一个实例是否应被剔除。
@@ -3788,6 +3908,15 @@ func (s *Scheduler) hardFilterLoaded(v registry.InstanceView, requiredTokens int
 	}
 	if v.Breaker == registry.BreakerOpen {
 		return ReasonBreakerOpen, "熔断冷却中", true
+	}
+	if v.Breaker == registry.BreakerHalfOpen && v.ProbeOnly &&
+		(load == nil || !load.inferenceProbeEligible || v.ProbeInFlight) {
+		return ReasonBreakerOpen, "熔断半开探测中", true
+	}
+	if load != nil && load.kvHardLimit > 0 {
+		if pressure, measured := s.effectiveKVPressure(v, load, load.kvCapacityTokens); measured && pressure >= load.kvHardLimit {
+			return ReasonCapacityGate, fmt.Sprintf("有效 KV 压力 %.2f 达到 %.2f", pressure, load.kvHardLimit), true
+		}
 	}
 
 	// 上下文容量：按比例留余量，而不是"刚好放得下就放行"。
@@ -3871,7 +4000,8 @@ type scoreContext struct {
 	// AffinityKey 是同一份前缀哈希，专供亲和权重查询。
 	// 热点份额关闭时 PrefixKey 保持为空（那一层仍不参与），但打分仍然
 	// 需要这一次哈希，否则每个候选都会重新规范化请求体。
-	AffinityKey string
+	AffinityKey      string
+	pressureAffinity func(string, float64) float64
 	// ClusterSize 是本次决策的**候选实例数**，用于把热点份额上限表达成
 	// "公平份额的 (1 + cumulative_share_margin) 倍"。
 	//
@@ -3895,6 +4025,9 @@ type scoreContext struct {
 // 打包之后两个问题一起消失：加锁次数从 4 次降到 1 次，且**没有任何路径
 // 在锁外读 `s.cfg`**。
 type scoreConfig struct {
+	PrefillBurstCost          float64
+	KVSoftLimit               float64
+	KVCapacityTokens          int64
 	Strategy                  string
 	TPOTSignalEvidence        bool
 	MaxConcurrencyPerInstance int64
@@ -3924,6 +4057,9 @@ func (s *Scheduler) scoreConfigSnapshot() scoreConfig {
 
 func scoreConfigFrom(c Config) scoreConfig {
 	return scoreConfig{
+		PrefillBurstCost:          c.PrefillBurstCost,
+		KVSoftLimit:               c.KVSoftLimit,
+		KVCapacityTokens:          c.KVCapacityTokens,
 		Strategy:                  c.Strategy,
 		TPOTSignalEvidence:        c.PredictionGuard.Enabled && c.PredictionGuard.WeightedTPOTMaxRatio >= 1,
 		MaxConcurrencyPerInstance: c.MaxConcurrencyPerInstance,
@@ -3975,7 +4111,13 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 	// 有效的在途负载：真实在途 + 尚未提交的预留。
 	// 评分必须看到与硬过滤同一份口径，否则会出现
 	// "过滤时说它满了、评分时又说它很空"的自相矛盾。
-	inflight := s.effectiveInflightFrom(v, sc.Load)
+	prefillEnabled := scfg.Strategy == StrategyWeightedCost && scfg.PrefillBurstCost > 0
+	var inflight, prefillInflight, prefillTokens int64
+	if prefillEnabled {
+		inflight, prefillInflight, prefillTokens = s.prefillBurstLoad(v, sc.Load)
+	} else {
+		inflight = s.effectiveInflightFrom(v, sc.Load)
+	}
 
 	b := ScoreBreakdown{
 		InstanceID:                v.ID,
@@ -3983,6 +4125,8 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 		BackendIdentityGeneration: v.IdentityGeneration,
 		RawInflight:               v.Signals.Concurrency,
 		EffectiveInflight:         inflight,
+		PrefillInflight:           prefillInflight,
+		PrefillTokens:             prefillTokens,
 		RawQueue:                  v.Signals.QueueDepth,
 		RawGPU:                    v.Signals.GPUUsage,
 		GPUDataValid:              v.Signals.GPUValid,
@@ -3995,6 +4139,13 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 		b.GPUNorm = clamp01(v.Signals.GPUUsage)
 	} else {
 		b.GPUNorm = 0.5
+	}
+	kvPressure, kvMeasured := 0.0, false
+	if scfg.KVSoftLimit > 0 {
+		kvPressure, kvMeasured = s.effectiveKVPressure(v, sc.Load, scfg.KVCapacityTokens)
+		if kvMeasured {
+			b.GPUNorm = kvPressure
+		}
 	}
 
 	// --- 并发占比 ---
@@ -4044,6 +4195,10 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 		b.QueueNorm = clamp01(float64(v.Signals.QueueDepth) / qNorm)
 	} else {
 		b.QueueNorm = 0.5
+	}
+	if scfg.KVSoftLimit > 0 && scfg.MaxConcurrencyPerInstance > 0 {
+		pending := max(inflight, v.Signals.BackendRunning) + v.Signals.QueueDepth
+		b.QueueNorm = clamp01(float64(pending) / float64(scfg.MaxConcurrencyPerInstance))
 	}
 
 	// --- decode 负载（TPOT 感知路由）---
@@ -4221,9 +4376,21 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 	// 门控方式：用"剩余容量"作为缩放系数。实例越空闲，亲和奖励越接近满额；
 	// 越接近饱和，奖励越趋近 0，负载保护自然接管决策。
 	if s.affinity != nil {
-		raw := s.affinityWeight(v.Model, v.ID, body, sc.AffinityKey)
+		var raw float64
+		if sc.pressureAffinity != nil {
+			usage := v.Signals.KVCacheUsage
+			if kvMeasured {
+				usage = kvPressure
+			}
+			raw = sc.pressureAffinity(v.ID, usage)
+		} else {
+			raw = s.affinityWeight(v.Model, v.ID, body, sc.AffinityKey)
+		}
 		raw = clamp01(raw)
 		gd := s.gateDetailAt(v, stats, sc.Load)
+		if kvMeasured {
+			gd.Final *= clamp01((scfg.KVSoftLimit - kvPressure) / (scfg.KVSoftLimit - 0.40))
+		}
 		b.AffinityRaw = raw
 		b.AffinityGate = gd.Final
 		b.InstantGate = gd.Instant
@@ -4336,6 +4503,15 @@ func (s *Scheduler) scoreWith(v registry.InstanceView, requiredTokens int, stats
 		"ewma_tpot": tpot, "decode_queue": decodeQueue,
 		"decode_tokens": decodeTokens, "long_request": longRequest,
 		"error_penalty": cost - base,
+	}
+	if prefillEnabled {
+		// Fixed-size input blocks give the same cost to a pending long request
+		// regardless of the length of the request currently being routed.
+		const prefillBlockTokens = 512
+		pending := max(float64(prefillInflight), float64(prefillTokens)/prefillBlockTokens)
+		penalty := scfg.PrefillBurstCost * pending
+		cost += penalty
+		b.Contribution["prefill_burst"] = penalty
 	}
 
 	// 迟滞：给当前已承载流量的节点一点优势，减少决策抖动。

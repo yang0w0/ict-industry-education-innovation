@@ -91,6 +91,8 @@ func applySemanticClosedTaskSlots(e semanticEntry, slots map[string]string) {
 		applySemanticTaskV5Slots(view.structured, slots)
 		return
 	}
+	// The complete relation already binds the unit when the task requests one.
+	delete(slots, string(slotRequestedUnit))
 	slots[string(slotQuantity)] = view.quantity
 	if view.quantifier == "" {
 		delete(slots, string(slotQuantifier))
@@ -131,7 +133,7 @@ func applySemanticTaskV5Slots(task *semanticTaskV5View, slots map[string]string)
 	// proof. Numeric roles, directions, units, polarity, closed-set/iff scope,
 	// requested quantity and output style remain in the exact relation. All
 	// other kinds (identity/model/configuration/context) remain untouched.
-	for _, kind := range []semanticSlotKind{slotAmount, slotPercent, slotDuration, slotQuantity, slotUnit, slotMagnitude, slotRate, slotQuantifier, slotClock, slotNegation, slotTarget, slotFact} {
+	for _, kind := range []semanticSlotKind{slotAmount, slotPercent, slotDuration, slotQuantity, slotUnit, slotRequestedUnit, slotMagnitude, slotRate, slotQuantifier, slotClock, slotNegation, slotTarget, slotFact} {
 		delete(slots, string(kind))
 	}
 	quantities := map[string]struct{}{}

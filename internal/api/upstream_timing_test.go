@@ -38,14 +38,15 @@ func TestUpstreamTimingExcludesSerialSemanticWait(t *testing.T) {
 	if a.calls.Load() != 0 {
 		t.Fatal("candidate crossed serial dispatch barrier")
 	}
-	time.Sleep(5 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 	close(release)
 	overlapSignal(t, done)
 	row := stagedRow(t, output)
 	dispatch := row["upstream_attempt_dispatch_elapsed_ns"].(float64)
 	visible := row["first_visible_ttft_ns"].(float64)
 	upstream := row["upstream_first_visible_ttft_ns"].(float64)
-	if w.Code != 200 || dispatch <= 0 || visible-dispatch != upstream || a.calls.Load() != 1 {
+	if w.Code != 200 || dispatch < float64(200*time.Millisecond) ||
+		visible-dispatch != upstream || upstream >= dispatch || a.calls.Load() != 1 {
 		t.Fatalf("client/backend clocks are mixed: %v", row)
 	}
 	id := row["backend_id"].(string)

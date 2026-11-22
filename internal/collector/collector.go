@@ -259,23 +259,39 @@ func (c *Collector) LabelFilters() (filters map[string]string, configured bool) 
 
 // Run 启动采集循环，直到 ctx 结束。
 func (c *Collector) Run(ctx context.Context) {
-	healthTicker := time.NewTicker(c.cfg.HealthInterval)
+	probesDone := make(chan struct{})
+	go func() {
+		defer close(probesDone)
+		c.runHealthChecks(ctx)
+	}()
+	defer func() { <-probesDone }()
+
 	metricsTicker := time.NewTicker(c.cfg.MetricsInterval)
-	defer healthTicker.Stop()
 	defer metricsTicker.Stop()
 
-	// 立即先跑一轮，避免网关刚启动时所有实例都处于"未知"状态。
-	c.probeAll(ctx)
 	c.scrapeAll(ctx)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-healthTicker.C:
-			c.probeAll(ctx)
 		case <-metricsTicker.C:
+			c.reg.EvaluateOutliers(c.breakers)
 			c.scrapeAll(ctx)
+		}
+	}
+}
+
+func (c *Collector) runHealthChecks(ctx context.Context) {
+	ticker := time.NewTicker(c.cfg.HealthInterval)
+	defer ticker.Stop()
+	c.probeAll(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			c.probeAll(ctx)
 		}
 	}
 }
@@ -288,12 +304,7 @@ func (c *Collector) probeAll(ctx context.Context) {
 		if inst == nil {
 			continue
 		}
-		if inst.TryHalfOpen(c.breakers) && c.log != nil {
-			c.log.Info("breaker_half_open", map[string]any{
-				"instance": in.ID,
-				"model":    in.Model,
-			})
-		}
+		inst.TryHalfOpen(c.breakers)
 	}
 
 	views := c.reg.AllInstances()
@@ -322,15 +333,15 @@ func (c *Collector) probeOne(ctx context.Context, v registry.InstanceView, inst 
 	if err != nil {
 		c.countProbe(false)
 		inst.MarkProbeFailure(c.breakers, err.Error())
-		c.reportTransition(v, inst, err.Error())
 		return
 	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		c.countProbe(false)
-		inst.MarkProbeFailure(c.breakers, err.Error())
-		c.reportTransition(v, inst, err.Error())
+		if ctx.Err() == nil {
+			c.countProbe(false)
+			inst.MarkProbeFailure(c.breakers, err.Error())
+		}
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -339,13 +350,11 @@ func (c *Collector) probeOne(ctx context.Context, v registry.InstanceView, inst 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		c.countProbe(true)
 		inst.MarkProbeSuccess(c.breakers)
-		c.reportTransition(v, inst, "")
 		return
 	}
 	reason := "健康检查返回 HTTP " + strconv.Itoa(resp.StatusCode)
 	c.countProbe(false)
 	inst.MarkProbeFailure(c.breakers, reason)
-	c.reportTransition(v, inst, reason)
 }
 
 // countProbe 累加探测统计。
@@ -356,40 +365,6 @@ func (c *Collector) countProbe(ok bool) {
 		c.failures++
 	}
 	c.mu.Unlock()
-}
-
-// reportTransition 比较探测前后的状态，仅在状态发生变化时输出日志。
-//
-// 只在状态**变化**时打日志，而不是每次探测都打。否则 3 秒一次 × N 个实例
-// 会在日志里产生大量噪声，把真正的故障信号淹没。
-func (c *Collector) reportTransition(before registry.InstanceView, inst *registry.Instance, reason string) {
-	after := inst.Snapshot()
-	if before.Healthy == after.Healthy && before.Breaker == after.Breaker {
-		return
-	}
-	if c.log == nil {
-		return
-	}
-
-	fields := map[string]any{
-		"instance": after.ID,
-		"model":    after.Model,
-		"healthy":  after.Healthy,
-		"breaker":  after.Breaker.String(),
-		"previous": before.Breaker.String(),
-	}
-	if reason != "" {
-		fields["reason"] = reason
-	}
-
-	switch {
-	case !after.Healthy && after.Breaker == registry.BreakerOpen:
-		c.log.Warn("instance_circuit_opened", fields)
-	case !after.Healthy:
-		c.log.Warn("instance_unhealthy", fields)
-	default:
-		c.log.Info("instance_recovered", fields)
-	}
 }
 
 // scrapeAll 对所有实例执行一轮指标采集。

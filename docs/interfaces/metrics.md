@@ -1,5 +1,7 @@
 # 接口文档 · M2 指标口径
 
+`routecache_instance_prefix_cache_hit_ratio` 按实例和模型导出最近有效区间的后端 Prefix 计数差分比值。缺测时删除该实例的样本。Grafana 同时显示 L1、L2、L3 的请求命中率与 Prefix 的后端比值。
+
 ## 职责与边界
 
 负责定义并维护**对外暴露的 Prometheus 指标名、标签集合与类型**，以及提供一个只读的 `http.Handler` 供抓取。

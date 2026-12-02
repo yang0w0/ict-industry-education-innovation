@@ -4,7 +4,40 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"time"
 )
+
+func (s *semanticCache) beginProfileLookup() {
+	s.profileEmbedMu.Lock()
+	defer s.profileEmbedMu.Unlock()
+	s.profileLookups.Add(1)
+	s.cancelBackgroundEmbedding()
+}
+
+// Caller holds profileEmbedMu. Canceling an in-flight profile lets a
+// cancellation-aware GPU server stop its background work.
+func (s *semanticCache) cancelBackgroundEmbedding() {
+	if s.cancelProfileEmbed != nil {
+		s.cancelProfileEmbed(errSemanticProfileEmbeddingDeferred)
+	}
+}
+
+func (s *semanticCache) beginBackgroundEmbedding(parent context.Context) (context.Context, func(), bool) {
+	s.profileEmbedMu.Lock()
+	defer s.profileEmbedMu.Unlock()
+	if parent.Err() != nil || s.profileLookups.Load() > 0 || s.lookupEmbeddings.Load() > 0 ||
+		s.cancelProfileEmbed != nil {
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithCancelCause(parent)
+	s.cancelProfileEmbed = cancel
+	return ctx, func() {
+		s.profileEmbedMu.Lock()
+		defer s.profileEmbedMu.Unlock()
+		cancel(nil)
+		s.cancelProfileEmbed = nil
+	}, true
+}
 
 func (s *semanticCache) endProfileLookup() {
 	if s.profileLookups.Add(-1) == 0 {
@@ -80,21 +113,13 @@ collect:
 
 	var batchErr error
 	if len(missing) > 0 {
-		service := s.profileEmbeddingService()
-		ctx, cancel := context.WithTimeout(parent, service.Timeout)
-		defer cancel()
-		if !s.waitProfileLookupIdle(ctx) {
-			batchErr = errSemanticProfileEmbeddingDeferred
-		} else {
-			data, err := embedProfileBatch(ctx, service, texts)
-			batchErr = err
-			if err == nil {
-				for i, key := range missing {
-					vectors[key] = data[i]
-				}
+		var data [][]float64
+		data, batchErr = s.embedDeferredProfileBatch(parent, texts)
+		if batchErr == nil {
+			for i, key := range missing {
+				vectors[key] = data[i]
 			}
 		}
-		cancel()
 	}
 	for _, item := range items {
 		if parent.Err() != nil {
@@ -116,22 +141,66 @@ collect:
 	}
 }
 
+func (s *semanticCache) embedDeferredProfileBatch(parent context.Context, texts []string) ([][]float64, error) {
+	service := s.profileEmbeddingService()
+	// Keep the batch at the head of the worker's FIFO when foreground
+	// lookups take priority. Each attempt has the usual embedding timeout.
+	const attempts = 4
+	for attempt := 0; attempt < attempts; attempt++ {
+		if err := parent.Err(); err != nil {
+			return nil, err
+		}
+		data, err := s.tryProfileBatchEmbedding(parent, service, texts)
+		if !errors.Is(err, errSemanticProfileEmbeddingDeferred) {
+			return data, err
+		}
+		if attempt+1 < attempts {
+			select {
+			case <-parent.Done():
+				return nil, parent.Err()
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}
+	return nil, errSemanticProfileEmbeddingDeferred
+}
+
+func (s *semanticCache) tryProfileBatchEmbedding(parent context.Context, service SemanticServiceOptions, texts []string) ([][]float64, error) {
+	ctx, cancel := context.WithTimeout(parent, service.Timeout)
+	defer cancel()
+	if !s.waitProfileLookupIdle(ctx) {
+		return nil, errSemanticProfileEmbeddingDeferred
+	}
+	workCtx, release, ok := s.beginBackgroundEmbedding(ctx)
+	if !ok {
+		return nil, errSemanticProfileEmbeddingDeferred
+	}
+	defer release()
+	data, err := embedProfileBatch(workCtx, service, texts)
+	if err != nil && context.Cause(workCtx) == errSemanticProfileEmbeddingDeferred {
+		return nil, errSemanticProfileEmbeddingDeferred
+	}
+	return data, err
+}
+
 func embedProfileBatch(ctx context.Context, service SemanticServiceOptions, texts []string) ([][]float64, error) {
 	ctx = context.WithValue(ctx, semanticProfileEmbeddingKey{}, true)
-	data, err := embedInputWithClient(ctx, service, texts, semanticHTTPClient(service))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) != len(texts) {
-		return nil, errors.New("embedding batch response count mismatch")
-	}
-	vectors := make([][]float64, len(texts))
-	for _, item := range data {
-		if item.Index == nil || *item.Index < 0 || *item.Index >= len(vectors) ||
-			vectors[*item.Index] != nil || len(item.Embedding) == 0 {
-			return nil, errors.New("invalid embedding batch response")
+	return runSemanticPool(ctx, service, func(ctx context.Context, endpoint SemanticServiceOptions) ([][]float64, error) {
+		data, err := embedInputWithClient(ctx, endpoint, texts, nil)
+		if err != nil {
+			return nil, err
 		}
-		vectors[*item.Index] = item.Embedding
-	}
-	return vectors, nil
+		if len(data) != len(texts) {
+			return nil, errors.New("embedding batch response count mismatch")
+		}
+		vectors := make([][]float64, len(texts))
+		for _, item := range data {
+			if item.Index == nil || *item.Index < 0 || *item.Index >= len(vectors) ||
+				vectors[*item.Index] != nil || len(item.Embedding) == 0 {
+				return nil, errors.New("invalid embedding batch response")
+			}
+			vectors[*item.Index] = item.Embedding
+		}
+		return vectors, nil
+	})
 }

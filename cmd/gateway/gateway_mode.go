@@ -12,7 +12,7 @@ import (
 
 // watchGatewayMode applies only the validated mode to the assembled server.
 // Reinitializing storage or topology requires a new process.
-func watchGatewayMode(ctx context.Context, path string, initial config.GatewayConfig, handler *api.Server, logger *accesslog.Logger) {
+func watchGatewayMode(ctx context.Context, path string, initial config.GatewayConfig, handler *api.Server, logger *accesslog.Logger, forbidBaseline bool) {
 	if initial.ModeReloadMS == 0 {
 		return
 	}
@@ -31,7 +31,7 @@ func watchGatewayMode(ctx context.Context, path string, initial config.GatewayCo
 			}
 			seen = info
 			next, err := config.Load(path)
-			if err != nil || !next.Gateway.Mode.Valid() {
+			if err != nil || !next.Gateway.Mode.Valid() || forbidBaseline && next.Gateway.Mode == config.GatewayBaseline {
 				logger.Warn("gateway_mode_reload_rejected", nil)
 				continue
 			}

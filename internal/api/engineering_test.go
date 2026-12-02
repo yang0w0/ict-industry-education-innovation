@@ -34,8 +34,10 @@ func TestEngineeringStrictCacheVLLMNullMetadata(t *testing.T) {
 	}{
 		{"nullable vLLM metadata", stream, true},
 		{"non-null prompt metadata", strings.Replace(stream, `"prompt_text":null`, `"prompt_text":"prompt"`, 1), false},
-		{"non-null token metadata", strings.Replace(stream, `"token_ids":null`, `"token_ids":[7]`, 1), false},
-		{"non-null stop metadata", strings.Replace(stream, `"stop_reason":null`, `"stop_reason":7`, 1), false},
+		{"token metadata array", strings.Replace(stream, `"token_ids":null`, `"token_ids":[7]`, 1), true},
+		{"token metadata scalar", strings.Replace(stream, `"token_ids":null`, `"token_ids":7`, 1), false},
+		{"stop metadata number", strings.Replace(stream, `"stop_reason":null`, `"stop_reason":7`, 1), true},
+		{"stop metadata object", strings.Replace(stream, `"stop_reason":null`, `"stop_reason":{}`, 1), false},
 		{"missing terminal event", strings.TrimSuffix(stream, "data: [DONE]\n\n"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -64,6 +66,7 @@ const engineeringStreamRequest = `{"model":"m1","messages":[{"role":"user","cont
 
 func serveEngineeringStream(ctx context.Context, s *Server) *deadlineResponseWriter {
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", strings.NewReader(engineeringStreamRequest))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer sk-test")
 	rec := &deadlineResponseWriter{}
 	s.handleChatCompletions(rec, req)

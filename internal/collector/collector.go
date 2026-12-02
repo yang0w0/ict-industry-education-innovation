@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"maas-smart-gateway/internal/accesslog"
+	"maas-smart-gateway/internal/backend"
 	"maas-smart-gateway/internal/registry"
 )
 
@@ -336,6 +337,7 @@ func (c *Collector) probeOne(ctx context.Context, v registry.InstanceView, inst 
 		return
 	}
 
+	backend.SetBearerToken(req, v.APIKey())
 	resp, err := c.client.Do(req)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -399,6 +401,7 @@ func (c *Collector) scrapeOne(ctx context.Context, v registry.InstanceView, inst
 
 	capacityScrape := v.BeginCapacityScrape()
 	defer capacityScrape.Fail()
+	backend.SetBearerToken(req, v.APIKey())
 	resp, err := c.client.Do(req)
 	if err != nil {
 		inst.MarkMetricsStale("指标采集失败: " + err.Error())
@@ -460,23 +463,8 @@ func (c *Collector) clearScrapeError(instanceID string) {
 	c.mu.Unlock()
 }
 
-// applyMetrics 用适配的 adapter 解析指标文本并写入实例信号。
-//
-// 返回 true 表示"至少解析出一个字段并写入了信号"；false 表示这次采集
-// 只留下了 stale 标记（调用方据此决定是否重置告警去重状态）。
-//
-// 与旧实现的差别：解析逻辑按后端类型分派（见 adapter.go），
-// 且**只覆盖真的采到的字段**。旧实现把没解析到的运行数/队列深度
-// 当成 0 并标记为有效，等于把"未知"伪造成"空闲"。
-func (c *Collector) applyMetrics(v registry.InstanceView, inst *registry.Instance, body string) bool {
-	return c.applyMetricsObserved(v, inst, body, nil)
-}
-
 func (c *Collector) applyMetricsObserved(v registry.InstanceView, inst *registry.Instance, body string, capacityScrape *registry.CapacityScrape) bool {
-	name := c.adapterNameFor(v.ID)
-	if name == "" || name == AdapterAuto {
-		name = DetectAdapterName(body)
-	}
+	name := c.metricsAdapterName(v.ID, body)
 	if name == "" {
 		// 指标端点返回了 200 但内容不认识：典型原因是端点被反向代理到了
 		// 别的服务，或者后端换引擎但没改配置。必须显式告警——
@@ -557,6 +545,14 @@ func (c *Collector) adapterNameFor(instanceID string) string {
 		return n
 	}
 	return c.cfg.MetricsAdapter
+}
+
+func (c *Collector) metricsAdapterName(instanceID, body string) string {
+	name := c.adapterNameFor(instanceID)
+	if name == "" || name == AdapterAuto {
+		return DetectAdapterName(body)
+	}
+	return name
 }
 
 // sidecarFor 返回实例配置的 sidecar 地址。

@@ -47,6 +47,7 @@ type redisStore struct {
 	ttl        time.Duration
 	slidingTTL bool
 	compress   bool
+	tags       *redisTagIndex
 
 	// 本地统计
 	hits    atomic.Int64
@@ -78,8 +79,9 @@ type RedisStoreOptions struct {
 	// 必须有超时：Redis 卡住时不能把网关的请求一起拖死。
 	// 取 500ms 量级——缓存查询位于请求关键路径上，
 	// 慢一点的缓存还不如没有缓存（后端推理是几百毫秒，缓存查询不能占到这个量级）。
-	DialTimeout time.Duration
-	ReadTimeout time.Duration
+	DialTimeout           time.Duration
+	ReadTimeout           time.Duration
+	ContextTimeoutEnabled bool
 	// PoolSize / MinIdleConns 控制连接池规模。
 	//
 	// 0 表示未配置，取下面的兜底默认值（64 / 2）。
@@ -107,12 +109,13 @@ func NewRedisStore(opts RedisStoreOptions) (Store, error) {
 	dialTimeout, readTimeout, ttl, poolSize, minIdleConns := resolveRedisOptions(opts)
 
 	client := redis.NewClient(&redis.Options{
-		Addr:         opts.Addr,
-		Password:     opts.Password,
-		DB:           opts.DB,
-		DialTimeout:  dialTimeout,
-		ReadTimeout:  readTimeout,
-		WriteTimeout: readTimeout,
+		Addr:                  opts.Addr,
+		Password:              opts.Password,
+		DB:                    opts.DB,
+		DialTimeout:           dialTimeout,
+		ReadTimeout:           readTimeout,
+		WriteTimeout:          readTimeout,
+		ContextTimeoutEnabled: opts.ContextTimeoutEnabled,
 		// 连接池：与网关自身的并发量匹配即可，开太大只是浪费 Redis 的 fd。
 		PoolSize:     poolSize,
 		MinIdleConns: minIdleConns,
@@ -196,16 +199,21 @@ func (s *redisStore) namespaceKeys(keys []string) []string {
 // 而且 Hits 这类"本地统计"字段不该跨副本共享（另一个副本的命中次数
 // 与本副本的命中率无关）。因此定义独立的线格式。
 type storedEntry struct {
-	Value       []byte `json:"v"`
-	ContentType string `json:"ct"`
-	StoredAt    int64  `json:"st"` // Unix 毫秒
+	Value       []byte       `json:"v"`
+	ContentType string       `json:"ct"`
+	Origin      AnswerOrigin `json:"origin,omitzero"`
+	StoredAt    int64        `json:"st"` // Unix 毫秒
 }
 
 // Get 读取条目。
 //
 // 任何 Redis 错误都按"未命中"处理并计入错误统计：缓存查询失败不应让请求失败。
 func (s *redisStore) Get(key string) (*Entry, bool) {
-	e, ok, failed := s.get(key, s.slidingTTL)
+	return s.getExact(key, nil)
+}
+
+func (s *redisStore) getExact(key string, tags *tagBinding) (*Entry, bool) {
+	e, ok, failed := s.get(key, s.slidingTTL, tags)
 	if ok {
 		s.hits.Add(1)
 	} else {
@@ -222,19 +230,24 @@ func (s *redisStore) Get(key string) (*Entry, bool) {
 // 供跨副本等待者轮询使用：轮询产生的未命中不是"缓存没命中"这个业务事实，
 // 而是"结果还没算出来"，把它计入 miss 会系统性拉低缓存命中率指标。
 func (s *redisStore) getQuiet(key string) (*Entry, bool) {
-	e, ok, _ := s.get(key, false)
+	e, ok, _ := s.get(key, false, nil)
 	return e, ok
 }
 
 // get 是底层读取，返回 (条目, 是否命中, 是否发生了错误)。
-func (s *redisStore) get(key string, renew bool) (*Entry, bool, bool) {
+func (s *redisStore) get(key string, renew bool, tags *tagBinding) (*Entry, bool, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 	defer cancel()
+	return s.getContext(ctx, key, renew, tags)
+}
 
+func (s *redisStore) getContext(ctx context.Context, key string, renew bool, tags *tagBinding) (*Entry, bool, bool) {
 	redisKey := s.redisKey(key)
 	var raw []byte
 	var err error
-	if renew {
+	if renew && tags != nil {
+		raw, err = s.tags.renewExact(ctx, redisKey, s.ttl, tags)
+	} else if renew {
 		raw, err = s.client.GetEx(ctx, redisKey, s.ttl).Bytes()
 	} else {
 		raw, err = s.client.Get(ctx, redisKey).Bytes()
@@ -260,7 +273,9 @@ func (s *redisStore) get(key string, renew bool) (*Entry, bool, bool) {
 	return &Entry{
 		Value:       se.Value,
 		ContentType: se.ContentType,
+		Origin:      se.Origin,
 		StoredAt:    time.UnixMilli(se.StoredAt),
+		tags:        tags,
 		// 过期时间由 Redis 掌握，这里回填一个近似值仅用于上层日志展示。
 		ExpiresAt: expiresAt,
 	}, true, false
@@ -291,6 +306,7 @@ func (s *redisStore) Set(key string, entry *Entry) error {
 	raw, err := json.Marshal(storedEntry{
 		Value:       entry.Value,
 		ContentType: entry.ContentType,
+		Origin:      entry.Origin,
 		StoredAt:    stored.UnixMilli(),
 	})
 	if err != nil {
@@ -303,7 +319,16 @@ func (s *redisStore) Set(key string, entry *Entry) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
 	defer cancel()
-	if err := s.client.Set(ctx, s.redisKey(key), raw, ttl).Err(); err != nil {
+	redisKey := s.redisKey(key)
+	if entry.tags != nil {
+		err = s.tags.setExact(ctx, redisKey, ttl, raw, entry.tags)
+	} else {
+		err = s.client.Set(ctx, redisKey, raw, ttl).Err()
+	}
+	if err != nil {
+		if errors.Is(err, errTagStale) {
+			return err
+		}
 		s.errs.Add(1)
 		return fmt.Errorf("写入 Redis 失败: %w", err)
 	}

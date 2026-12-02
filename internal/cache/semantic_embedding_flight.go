@@ -108,7 +108,7 @@ func (f *semanticEmbeddingFlights) runObserved(ctx context.Context, opts Semanti
 		return nil, err
 	}
 	input := opts.embeddingQuestion(query)
-	budget := opts.lookupQueryBudget()
+	budget := opts.lookupQueryBudgetFor(ctx)
 	if opts.Embedding.Timeout > 0 && (budget <= 0 || opts.Embedding.Timeout < budget) {
 		budget = opts.Embedding.Timeout
 	}
@@ -200,7 +200,7 @@ func (f *semanticEmbeddingFlights) work(ctx context.Context, opts SemanticOption
 	defer call.cancel()
 	vector, err := directSemanticEmbedding(ctx, opts.Embedding, question, admission...)
 	f.mu.Lock()
-	err = semanticSharedBudgetError(ctx, err, opts.lookupQueryBudget(), opts.Embedding.Timeout)
+	err = semanticSharedBudgetError(ctx, err, opts.lookupQueryBudgetFor(ctx), opts.Embedding.Timeout)
 	if generation != f.generation {
 		err = context.Canceled
 	}
@@ -329,7 +329,7 @@ func semanticEmbeddingFlightKey(service SemanticServiceOptions, query semanticEn
 
 func semanticEmbeddingInputKey(service SemanticServiceOptions, query semanticEntry, input string) [sha256.Size]byte {
 	digest := sha256.New()
-	writeSemanticRerankKey(digest, service.Endpoint)
+	service.writeEndpointIdentity(digest)
 	writeSemanticRerankKey(digest, service.Model)
 	identity := sha256.Sum256([]byte(service.APIKey))
 	_, _ = digest.Write(identity[:])

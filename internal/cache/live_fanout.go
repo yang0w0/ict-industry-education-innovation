@@ -55,6 +55,7 @@ type streamEvent struct {
 
 type liveFanout struct {
 	mu             sync.Mutex
+	origin         AnswerOrigin
 	prefix         []*streamEvent
 	prefixBytes    int
 	accepting      bool
@@ -85,6 +86,12 @@ type LiveSubscription struct {
 	tailBytes int
 	err       error
 	once      sync.Once
+}
+
+func (s *LiveSubscription) AnswerOrigin() AnswerOrigin {
+	s.flight.mu.Lock()
+	defer s.flight.mu.Unlock()
+	return s.flight.origin
 }
 
 func newLiveFanout(opts FanoutOptions) *liveFanout {

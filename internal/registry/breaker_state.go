@@ -8,6 +8,7 @@ type BreakerTransition struct {
 	Previous, Next                    BreakerState
 	Healthy                           bool
 	LiveInstances, ServingInstances   int
+	OutlierWindow                     *OutlierWindow
 }
 
 type servingState struct {
@@ -50,13 +51,17 @@ func (t *breakerStateTracker) detach(in *Instance) {
 // setServingStateLocked requires in.mu. A rejected passive transition leaves
 // both the instance and its model's serving set untouched.
 func (in *Instance) setServingStateLocked(next servingState, reason string, keepOne bool) bool {
+	return in.setServingStateWithWindowLocked(next, reason, keepOne, nil)
+}
+
+func (in *Instance) setServingStateWithWindowLocked(next servingState, reason string, keepOne bool, window *OutlierWindow) bool {
 	before := servingState{in.healthy, in.breaker, in.probeOnly}
 	if next == before {
 		return true
 	}
 	t := in.breakerTracker
 	if t == nil {
-		in.healthy, in.breaker, in.probeOnly = next.healthy, next.breaker, next.probeOnly
+		in.applyServingStateLocked(before, next)
 		return true
 	}
 
@@ -88,7 +93,7 @@ func (in *Instance) setServingStateLocked(next servingState, reason string, keep
 			serving++
 		}
 	}
-	in.healthy, in.breaker, in.probeOnly = next.healthy, next.breaker, next.probeOnly
+	in.applyServingStateLocked(before, next)
 	t.mu.Unlock()
 
 	if attached && t.observe != nil && (next.breaker != before.breaker || next.healthy != before.healthy) {
@@ -96,7 +101,16 @@ func (in *Instance) setServingStateLocked(next servingState, reason string, keep
 			InstanceID: in.ID, Model: in.Model, Reason: reason, Detail: in.lastProbeErr,
 			Previous: before.breaker, Next: next.breaker, Healthy: next.healthy,
 			LiveInstances: live, ServingInstances: serving,
+			OutlierWindow: window,
 		})
 	}
 	return true
+}
+
+func (in *Instance) applyServingStateLocked(before, next servingState) {
+	if before.serving() && !next.serving() {
+		in.healthyEjections++
+	}
+	in.healthy, in.breaker, in.probeOnly = next.healthy, next.breaker, next.probeOnly
+	in.publishRoutingLocked()
 }

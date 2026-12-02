@@ -14,7 +14,7 @@ var (
 
 type semanticDependencyAdmission func(context.Context) (func(), error)
 
-// Qdrant lookups share external workers, not decisions. Charge the semaphore
+// Remote lookups share external workers, not decisions. Charge the semaphore
 // only to actual embedding/search/rerank work, never to its waiting callers.
 func (s *semanticCache) admitSemanticLookup(ctx context.Context, query ...semanticEntry) (func(), bool) {
 	return s.admitSemanticLookupObserved(ctx, nil, query...)
@@ -25,7 +25,9 @@ func (s *semanticCache) admitSemanticLookupObserved(ctx context.Context, observa
 }
 
 func (s *semanticCache) admitSemanticLookupWorkflowObserved(ctx context.Context, observation *SemanticAdmissionObservation, workflow *SemanticWorkflowObservation, pool *SemanticPoolObservation, query ...semanticEntry) (func(), bool) {
-	if _, ok := s.store.(*qdrantSemanticStore); !ok {
+	_, qdrant := s.store.(*qdrantSemanticStore)
+	_, redis := s.store.(*redisSemanticStore)
+	if !qdrant && !redis {
 		return s.admitStage2Observed(ctx, observation)
 	}
 	if !s.stage2AllowedObserved(ctx, observation) {
@@ -37,10 +39,10 @@ func (s *semanticCache) admitSemanticLookupWorkflowObserved(ctx context.Context,
 		if workflow != nil {
 			workflow.MemoChecked, workflow.MemoHit = true, memo
 		}
-		if memo {
+		if memo || redis {
 			// Completed model work needs no embedding slot. Keep hot retrieval
-			// bookkeeping bounded by the existing model memo capacity; actual
-			// search/reranker workers still use the unchanged dependency gate.
+			// and independently gated Redis workflows bounded separately from
+			// the actual dependency workers.
 			capacity = max(capacity, s.opts.ProfileQueueCapacity)
 		}
 		if s.opts.CompleteLookup {
@@ -74,6 +76,12 @@ func (s *semanticCache) dependencyAdmission() semanticDependencyAdmission {
 // A single admitting batch prevents partial reservations from deadlocking.
 func (s *semanticCache) rerankAdmission(documents int) semanticDependencyAdmission {
 	next := s.dependencyAdmission()
+	if _, redis := s.store.(*redisSemanticStore); redis {
+		next = nil
+		if s.rerankSem != nil {
+			next = s.separateDependencyAdmission(s.rerankSem, semanticSlotContinuation)
+		}
+	}
 	if s.rerankSlots == nil {
 		return next
 	}
@@ -136,9 +144,13 @@ func (s *semanticCache) vectorSearchAdmission() semanticDependencyAdmission {
 	if s.vectorSem == nil {
 		return s.dependencyAdmission()
 	}
+	return s.separateDependencyAdmission(s.vectorSem, semanticSlotVector)
+}
+
+func (s *semanticCache) separateDependencyAdmission(slots chan struct{}, class int) semanticDependencyAdmission {
 	return func(ctx context.Context) (func(), error) {
-		s.observeSlotCall(ctx, semanticSlotVector)
-		release, ok := s.acquireStage2SlotObserved(ctx, false, s.vectorSem, s.opts.QueryBudget, nil, s.opts.CompleteLookup)
+		s.observeSlotCall(ctx, class)
+		release, ok := s.acquireStage2SlotObserved(ctx, false, slots, s.opts.lookupQueryBudgetFor(ctx), nil, s.opts.CompleteLookup)
 		if ok {
 			return release, nil
 		}
@@ -163,7 +175,9 @@ func (s *semanticCache) foregroundDependencyAdmission(continuation bool) semanti
 	if s.sem == nil {
 		return nil
 	}
-	if _, ok := s.store.(*qdrantSemanticStore); !ok {
+	_, qdrant := s.store.(*qdrantSemanticStore)
+	_, redis := s.store.(*redisSemanticStore)
+	if !qdrant && !redis {
 		return nil
 	}
 	return func(ctx context.Context) (func(), error) {
@@ -193,7 +207,7 @@ func (s *semanticCache) foregroundDependencyAdmission(continuation bool) semanti
 			semanticObserveGate(ctx, "shutdown")
 			return nil, context.Canceled
 		}
-		if !continuation {
+		if !continuation && !redis {
 			// Never enqueue new embedding ahead of a retrieval continuation.
 			// Shared waiters reuse the existing worker without entering here.
 			if s.dependencyContinuations.Load() > 0 {
@@ -236,22 +250,27 @@ func (s *semanticCache) foregroundDependencyAdmission(continuation bool) semanti
 // Optional prediction never queues ahead of real retrieval. At least half of
 // the configured dependency capacity stays available to foreground work.
 func (s *semanticCache) speculativeDependencyAdmission() semanticDependencyAdmission {
-	if s.sem == nil {
+	slots := s.sem
+	switch s.store.(type) {
+	case *qdrantSemanticStore:
+	case *redisSemanticStore:
+		slots = s.rerankSem
+	default:
 		return nil
 	}
-	if _, ok := s.store.(*qdrantSemanticStore); !ok {
+	if slots == nil {
 		return nil
 	}
 	return func(ctx context.Context) (func(), error) {
 		s.observeSlotCall(ctx, semanticSlotSpeculation)
-		defer func() { semanticObservePool(ctx, s.sem, s.dependencyContinuations.Load()) }()
+		defer func() { semanticObservePool(ctx, slots, s.dependencyContinuations.Load()) }()
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		select {
-		case s.sem <- struct{}{}:
-			release := semanticObservedContextSlotRelease(ctx, func() { s.recordStage2Activity(); <-s.sem })
-			if len(s.sem) > cap(s.sem)/2 {
+		case slots <- struct{}{}:
+			release := semanticObservedContextSlotRelease(ctx, func() { s.recordStage2Activity(); <-slots })
+			if len(slots) > cap(slots)/2 {
 				release()
 				return nil, errSemanticDependencyBusy
 			}
@@ -302,20 +321,45 @@ func admittedSemanticRerank(ctx context.Context, opts SemanticOptions, query str
 	if len(candidates) == 0 {
 		return nil
 	}
+	if cache, _ := ctx.Value(semanticRerankBreakerKey{}).(*semanticCache); cache != nil && cache.rerankerBlocked() {
+		semanticObserveGate(ctx, "reranker_breaker_open")
+		return errSemanticRerankBreakerOpen
+	}
+	now := time.Now()
+	if pool, limiter := opts.Reranker.pool, opts.Reranker.adaptive; (pool != nil && pool.saturated(now)) || (limiter != nil && limiter.saturated(now)) {
+		semanticObserveGate(ctx, "reranker_adaptive_busy")
+		return errSemanticDependencyBusy
+	}
 	minimum := opts.Reranker.MinRPCBudget
 	queueCtx := ctx
-	if deadline, ok := ctx.Deadline(); ok && minimum > 0 {
+	deadline, hasDeadline := ctx.Deadline()
+	var queueDeadline time.Time
+	if hasDeadline && minimum > 0 {
 		if err := semanticRerankBudgetError(ctx, minimum); err != nil {
 			return err
 		}
+		queueDeadline = deadline.Add(-minimum)
+	}
+	waitLimited := false
+	if wait := opts.Reranker.MaxQueueWait; wait > 0 {
+		waitDeadline := time.Now().Add(wait)
+		if !hasDeadline || waitDeadline.Before(deadline.Add(-minimum)) {
+			queueDeadline, waitLimited = waitDeadline, true
+		}
+	}
+	if !queueDeadline.IsZero() {
 		var cancel context.CancelFunc
-		queueCtx, cancel = context.WithDeadline(ctx, deadline.Add(-minimum))
+		queueCtx, cancel = context.WithDeadline(ctx, queueDeadline)
 		defer cancel()
 	}
 	release, err := acquireSemanticDependency(queueCtx, admission)
 	if err != nil {
 		if budgetErr := semanticRerankBudgetError(ctx, minimum); budgetErr != nil {
 			return budgetErr
+		}
+		if waitLimited && errors.Is(err, context.DeadlineExceeded) && queueCtx.Err() == context.DeadlineExceeded {
+			semanticObserveGate(ctx, "rerank_queue_wait")
+			return errSemanticDependencyBusy
 		}
 		return err
 	}

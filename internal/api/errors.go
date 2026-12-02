@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"maas-smart-gateway/internal/budget"
 )
 
 // OpenAI 兼容错误类型常量。
@@ -49,6 +51,14 @@ type ErrorResponse struct {
 
 // HTTPStatus 把错误类型映射为 HTTP 状态码。
 func (e *APIError) HTTPStatus() int {
+	switch e.Code {
+	case "request_too_large":
+		return http.StatusRequestEntityTooLarge
+	case "unsupported_media_type":
+		return http.StatusUnsupportedMediaType
+	case "read_body_timeout":
+		return http.StatusRequestTimeout
+	}
 	switch e.Type {
 	case ErrTypeInvalidRequest:
 		return http.StatusBadRequest
@@ -58,7 +68,7 @@ func (e *APIError) HTTPStatus() int {
 		return http.StatusForbidden
 	case ErrTypeNotFound:
 		return http.StatusNotFound
-	case ErrTypeRateLimit:
+	case ErrTypeRateLimit, budget.DailyExceeded, budget.TPMExceeded:
 		return http.StatusTooManyRequests
 	case ErrTypeOverloaded:
 		// 503 而不是 429：429 表达"你请求太多了"，503 表达"我这个服务现在撑不住"。
@@ -120,6 +130,15 @@ func ErrModelNotFound(model string) *APIError {
 		Type:    ErrTypeNotFound,
 		Param:   "model",
 		Code:    "model_not_found",
+	}
+}
+
+func ErrContextLengthExceeded(model string) *APIError {
+	return &APIError{
+		Message: "请求超过模型 " + model + " 的上下文长度硬上限。",
+		Type:    ErrTypeInvalidRequest,
+		Param:   "messages",
+		Code:    "context_length_exceeded",
 	}
 }
 
@@ -288,27 +307,4 @@ func ErrGatewayInternal(detail string) *APIError {
 		Type:    ErrTypeAPI,
 		Code:    "internal_error",
 	}
-}
-
-// itoa 是 strconv.Itoa 的本地封装，避免为此引入额外 import。
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
 }

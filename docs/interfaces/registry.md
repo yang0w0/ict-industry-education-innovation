@@ -3,7 +3,7 @@
 ### 工程化配置
 
 `BeginPrefillWork` 同时登记待计算的输入和总工作量。首包移除 prefill 账并进入 decode。结束、取消和异常共用幂等收尾。
-配置 `breaker.outlier` 后，后台在指标采集周期检查滑窗失败率与首字延迟。慢阈值取绝对阈值和集群 P95 中位数乘以 `slow_ratio` 的较大值。偶数样本的中位数取中间两项的平均。慢节点需在连续周期收到新的超标样本，或观察到持续停滞的在途短请求群。被动摘除可保留一个探针健康的实例。半开保留健康探针，发放单个短流式推理凭据。健康探针成功只更新可达状态，冷却后由实际推理完成恢复。
+配置 `breaker.outlier` 后，后台在指标采集周期检查滑窗失败率与首字延迟。慢阈值取绝对阈值和集群 P95 中位数乘以 `slow_ratio` 的较大值。偶数样本的中位数取中间两项的平均。慢节点需在连续周期收到新的超标样本，或观察到持续等待响应头的在途短请求群。被动摘除可保留一个探针健康的实例。半开保留健康探针，发放单个短流式推理凭据。健康探针成功只更新可达状态，冷却后由实际推理完成恢复。
 
 ## 职责与边界
 
@@ -28,7 +28,8 @@
 `registry.Options.ObserveBreakerTransition` 可接收 `BreakerTransition`。健康或熔断状态变化时事件提供前后状态、原因、模型当前健康实例数和可接收普通请求的实例数。回调不得重入注册表或调度器。`keep_one` 在被动摘除时原子保留最后一个可接收普通请求的健康实例，确认失败的主动探活仍可将实例标为不可用。
 
 - `Instance.AdmitInference` 在预留阶段原子复核健康与熔断状态。Outlier 半开时只接受符合短流条件的一次推理，凭据贯穿当前尝试。
-- `Instance.BeginOutlierFirstToken` 记录短流尝试的上游派发时刻，`OutlierFirstToken.Finish` 幂等释放。持续阻塞的短流数须达到 `max(2, min_requests / 4)`、超过当前等待的一半，且已等待超过慢阈值和两倍绝对阈值中的较大值。
+- `Instance.BeginOutlierFirstToken` 记录短流尝试的上游派发时刻，调用方收到成功的流式响应头或尝试结束时调用 `OutlierFirstToken.Finish` 幂等释放。持续阻塞的短流数须达到 `max(2, min_requests / 4)`、超过当前等待的一半，且已等待超过慢阈值和两倍绝对阈值中的较大值。
+- `Instance.ObserveOutlierResult` 记录已归因的成功或故障。取消与容量拒绝仅释放资源，不加入窗口样本数。`ObserveOutlierSample` 接受原布尔参数，未附故障类别的失败归为 `unclassified`。仅 `error_rate_outlier` 迁移携带 `BreakerTransition.OutlierWindow`，其中包含触发迁移的窗口长度、样本数、失败数、失败率和各原因计数。
 - `InferenceProbe.ObserveTTFT` 可立即重新打开慢节点。`Finish` 在响应完整结束后记录具有实际首字时延的成功。比较阈值采用健康节点的滑窗 P95 中位数乘 `slow_ratio`，并受显式配置的首包超时上限约束。滑窗无新样本时沿用隔离时的参考值。
 - 健康探测失败或当前凭据推理失败会重新打开并提高退避计数。取消只归还凭据，先前隔离周期的完成事件不会改变当前状态。连续达标才关闭并清零退避。
 
@@ -502,6 +503,8 @@ func PureDecodeTPOTMS(pureTPOTMS float64, valid bool) (float64, bool)
 越界时应怎么办：需要一个新的负载信号（例如「KV cache 使用率」）→ 在本文档「变更记录」登记 → 由 M4 加字段（同步改 M5 的采集、M11 的快照转换、可能的 M7 打分），这是天然跨模块改动，按铁律 5 先报告。
 
 ## 变更记录
+
+- 2026-11-22：错误率摘除事件携带按原因汇总的滑窗快照。成功流式响应头到达后结束短流停滞登记。
 
 - 2026-11-22：`LiveWorkSnapshot` 同步返回在途 Prefill Token，供 M7 同源计分。
 

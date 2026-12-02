@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/sha256"
+	"time"
 
 	"maas-smart-gateway/internal/prefix"
 	"maas-smart-gateway/internal/routing"
@@ -21,6 +22,10 @@ func newAffinityProvider(dir *prefix.Directory) *affinityProvider {
 	return &affinityProvider{dir: dir}
 }
 
+func (p *affinityProvider) KVEvictionPressure(model, instance string, now time.Time) float64 {
+	return p.dir.KVEvents().ChurnPressure(model, instance, now)
+}
+
 // Affinity 实现 routing.AffinityProvider，返回该实例对当前请求前缀的亲和度。
 func (p *affinityProvider) Affinity(model, instanceID string, body []byte) float64 {
 	if p == nil || p.dir == nil {
@@ -38,17 +43,22 @@ func (p *affinityProvider) Affinity(model, instanceID string, body []byte) float
 
 // PrepareAffinity builds the immutable request chain once for all candidates.
 func (p *affinityProvider) PrepareAffinity(model string, body []byte) func(string, float64) float64 {
+	lookup, _ := p.PrepareContinuationAffinity(model, body)
+	return lookup
+}
+
+func (p *affinityProvider) PrepareContinuationAffinity(model string, body []byte) (func(string, float64) float64, string) {
 	if p == nil || !p.dir.BlockMode() || len(body) == 0 {
-		return nil
+		return nil, ""
 	}
 	normalized, err := normalizeMessages(body)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
-	chain := p.dir.Blocks(normalized, model)
+	chain := p.dir.RequestBlocks(normalized, model, body)
 	return func(instanceID string, kvUsage float64) float64 {
 		return p.dir.BlockWeight(chain, instanceID, kvUsage)
-	}
+	}, p.dir.ContinuationInstance(chain)
 }
 
 // prefixHash 计算本次请求体的前缀哈希。
@@ -111,6 +121,15 @@ func (p *affinityProvider) PrefixKey(body []byte) string {
 		return ""
 	}
 	return p.prefixHash(body)
+}
+
+// LegacyPrefixTokens returns the amount covered by a whole-prefix hit.
+func (p *affinityProvider) LegacyPrefixTokens(body []byte) int {
+	normalized, err := normalizeMessages(body)
+	if err != nil {
+		return 0
+	}
+	return prefix.ShareablePrefixTokens(normalized)
 }
 
 // Observe 在推理成功后记录亲和。

@@ -32,6 +32,7 @@ var semanticMeasurementUnits = map[string]string{
 	"月": "month", "个月": "month", "months": "month", "month": "month",
 	"年": "year", "years": "year", "year": "year",
 	"kb": "kb", "mb": "mb", "gb": "gb", "tb": "tb",
+	"千字节": "kb", "兆字节": "mb", "吉字节": "gb", "太字节": "tb",
 	"字节": "byte", "bytes": "byte", "byte": "byte",
 	"tokens": "token", "token": "token", "qps": "qps", "rps": "rps",
 	"次": "次", "条": "条", "个": "个",

@@ -21,6 +21,7 @@ type shardedL1 struct {
 	maxEntryBytes int64
 	ttl           time.Duration
 	compress      bool
+	tags          *tagIndex
 }
 
 type l1Shard struct {
@@ -33,6 +34,7 @@ type l1Shard struct {
 	maxBytes, usedBytes  int64
 	stats                StoreStats
 	admissions, rejected int64
+	tags                 *tagIndex
 }
 
 type l1Resident struct {
@@ -168,7 +170,7 @@ func (s *shardedL1) Set(key string, entry *Entry) error {
 		return errors.New("entry is required")
 	}
 	// Account for the retained backing buffer and the index/list metadata.
-	overhead := int64(len(key)+len(entry.ContentType)) + 192
+	overhead := int64(len(key)+len(entry.ContentType)) + 192 + entry.tags.residentBytes()
 	if int64(len(entry.Value))+overhead > s.maxEntryBytes {
 		return s.Delete(key)
 	}
@@ -192,7 +194,9 @@ func (s *shardedL1) Set(key string, entry *Entry) error {
 	if old := shard.items[key]; old != nil {
 		shard.remove(old)
 	}
-	shard.insert(item)
+	if !shard.insert(item) {
+		return errTagCapacity
+	}
 	window := &shard.lists[windowSegment]
 	for window.Len() > shard.windowSize || shard.usedBytes > shard.maxBytes || len(shard.items) > shard.capacity {
 		el := window.Back()
@@ -232,18 +236,24 @@ func (s *l1Shard) admit(candidate *l1Resident) {
 		}
 		s.remove(victim)
 	}
-	s.admissions++
 	candidate.segment = probationSegment
-	s.insert(candidate)
+	if s.insert(candidate) {
+		s.admissions++
+	}
 }
 
-func (s *l1Shard) insert(item *l1Resident) {
+func (s *l1Shard) insert(item *l1Resident) bool {
+	if !s.tags.add(item.key, item.entry.tags.set()) {
+		return false
+	}
 	s.items[item.key] = s.lists[item.segment].PushFront(item)
 	s.usedBytes += item.weight
+	return true
 }
 
 func (s *l1Shard) remove(el *list.Element) {
 	item := el.Value.(*l1Resident)
+	s.tags.remove(item.key, item.entry.tags.set())
 	s.lists[item.segment].Remove(el)
 	delete(s.items, item.key)
 	s.usedBytes -= item.weight
@@ -257,13 +267,29 @@ func (s *l1Shard) move(el *list.Element, segment int) {
 }
 
 func (s *shardedL1) Delete(key string) error {
+	s.deleteKey(key)
+	return nil
+}
+
+func (s *shardedL1) deleteKey(key string) bool {
 	shard := s.shard(key)
 	shard.mu.Lock()
 	defer shard.mu.Unlock()
 	if el := shard.items[key]; el != nil {
 		shard.remove(el)
+		return true
 	}
-	return nil
+	return false
+}
+
+func (s *shardedL1) deleteTags(tags tagSet) int {
+	deleted := 0
+	for key := range s.tags.members(tags) {
+		if s.deleteKey(key) {
+			deleted++
+		}
+	}
+	return deleted
 }
 
 func (s *shardedL1) Stats() StoreStats {
@@ -293,6 +319,11 @@ func (s *shardedL1) PurgeAll() int {
 		shard := &s.shards[i]
 		shard.mu.Lock()
 		count += len(shard.items)
+		if shard.tags != nil {
+			for key, el := range shard.items {
+				shard.tags.remove(key, el.Value.(*l1Resident).entry.tags.set())
+			}
+		}
 		shard.items = make(map[string]*list.Element)
 		for j := range shard.lists {
 			shard.lists[j].Init()

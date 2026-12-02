@@ -1,12 +1,16 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -80,6 +84,104 @@ func TestSemanticRerankDedupRetainsCompetitionAndMargin(t *testing.T) {
 	representatives, _ = deduplicateSemanticRerank(q, candidates, func(e semanticEntry) bool { return e.ID == "b1" })
 	if len(representatives) != 3 {
 		t.Fatal("a candidate with a different target verdict must be preserved")
+	}
+}
+
+func TestSemanticEquivalenceSameAnswerVeto(t *testing.T) {
+	const nearest = "What are the public opening hours of the gallery?"
+	const weaker = "When can the public visit the gallery?"
+	const rival = "When do the gallery doors open?"
+	choice := func(answer string) []byte {
+		return semanticIdentityTestResponse(fmt.Sprintf(`[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}]`, answer))
+	}
+	for _, tt := range []struct {
+		name          string
+		nearestCosine float64
+		deduplicate   bool
+		distinct      bool
+		batches       [][]string
+	}{
+		{"representative", .927, true, false, [][]string{{nearest}}},
+		{"shortlist_counts_unique_answers", .927, true, true, [][]string{{nearest, rival}}},
+		{"conflicting_same_batch", .91, false, false, [][]string{{nearest, weaker}}},
+		{"conflicting_after_retry", .927, false, false, [][]string{{nearest}, {nearest, weaker}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := make(chan []string, 8)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.URL.Path == "/embed" {
+					_, _ = w.Write([]byte(`{"data":[{"embedding":[1,0,0]}]}`))
+					return
+				}
+				var payload struct{ Documents []string }
+				if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+					t.Error(err)
+					http.Error(w, "bad request", http.StatusBadRequest)
+					return
+				}
+				scores := make([]map[string]any, len(payload.Documents))
+				for i, document := range payload.Documents {
+					payload.Documents[i] = strings.TrimSpace(document)
+					logit := -1.7
+					switch payload.Documents[i] {
+					case weaker:
+						logit = 2.5
+					case nearest:
+						// A later batch can even reverse the representative's own verdict.
+						if tt.name == "conflicting_after_retry" && len(payload.Documents) > 1 {
+							logit = 2
+						}
+					}
+					scores[i] = map[string]any{"index": i, "relevance_score": logit}
+				}
+				calls <- payload.Documents
+				_ = json.NewEncoder(w).Encode(map[string]any{"score_kind": "equivalence_log_odds", "results": scores})
+			}))
+			defer server.Close()
+			store := newStage1FakeStore()
+			o := newStage1TestCache(t, &stage1CountingService{Server: server}, store, func(opts *SemanticOptions) {
+				opts.Stage1.FenceOnly = true
+				opts.Reranker.Equivalence = true
+				opts.Reranker.DeduplicateEquivalentAnswers = tt.deduplicate
+				opts.Reranker.MaxConcurrentDocuments = 4
+				opts.MinCosine = .66
+				opts.Score.Threshold = .657
+			})
+			in := stage1TestInput("tenant-a", "How do I check the gallery opening hours?")
+			for i, doc := range []string{nearest, weaker, rival} {
+				if i == 2 && !tt.distinct {
+					break
+				}
+				entry := semanticEntryFrom(stage1TestInput("tenant-a", doc), "kb-r1", 128)
+				cosine := []float64{tt.nearestCosine, .845, .80}[i]
+				entry.ID = fmt.Sprint(i)
+				entry.Vector = []float64{cosine, math.Sqrt(1 - cosine*cosine), 0}
+				entry.Value = choice("The gallery opens at dawn.")
+				if i == 1 {
+					entry.Value = bytes.Replace(entry.Value, []byte(`"id":"a"`), []byte(`"id":"b"`), 1)
+				}
+				if i == 2 {
+					entry.Value = choice("The gallery opens at noon.")
+				}
+				entry.ContentType = "application/json"
+				entry.ExpiresAt = time.Now().Add(time.Hour)
+				store.put(entry)
+			}
+			entries, _ := store.Load(context.Background(), 4)
+			o.semantic.index.load(entries)
+			got := o.LookupSemantic(context.Background(), in)
+			if got.Hit || got.Entry != nil || got.Failed {
+				t.Fatalf("expected a model-declined miss, got %+v", got)
+			}
+			if len(calls) != len(tt.batches) {
+				t.Fatalf("reranker calls = %d, want %d", len(calls), len(tt.batches))
+			}
+			for _, want := range tt.batches {
+				if batch := <-calls; !slices.Equal(batch, want) {
+					t.Fatalf("reranker evaluated %q, want %q", batch, want)
+				}
+			}
+		})
 	}
 }
 
@@ -262,5 +364,53 @@ func TestSemanticProfileBatchYieldsAndReusesIdenticalWork(t *testing.T) {
 	}
 	if len(calls) != 0 || s.stores.Load() != 3 {
 		t.Fatalf("batch did not share model work or preserve publication: calls=%d writes=%d", len(calls)+1, s.stores.Load())
+	}
+}
+
+func TestSemanticProfileBatchKeepsAnchorAfterLookupPreemptsEmbedding(t *testing.T) {
+	s, _, _ := profilePriorityTestCache(t)
+	dispatched := make(chan int, 4)
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Input []string }
+		if json.NewDecoder(r.Body).Decode(&request) != nil {
+			http.Error(w, "invalid batch", http.StatusBadRequest)
+			return
+		}
+		dispatched <- len(request.Input)
+		if calls.Add(1) == 1 {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,0,0]}]}`))
+	}))
+	defer server.Close()
+	s.opts.Embedding.Endpoint = server.URL
+	s.opts.ProfileEmbeddingTimeout = time.Second
+	s.opts.ProfileEmbeddingBatchSize = 4
+	s.profileLookupIdle = make(chan struct{}, 1)
+	in := stage1TestInput("tenant-a", "解释L3缓存")
+	s.enqueue(in, []byte("anchor"), "application/json")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	first := <-s.queue
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.runProfileBatch(ctx, first, false)
+	}()
+	select {
+	case n := <-dispatched:
+		if n != 1 {
+			t.Fatalf("first request included %d texts", n)
+		}
+	case <-ctx.Done():
+		t.Fatal("background embedding did not start")
+	}
+	s.beginProfileLookup()
+	s.endProfileLookup()
+	awaitSemanticFlightDone(t, done)
+	if calls.Load() != 2 || s.stores.Load() != 1 || s.dropped.Load() != 0 {
+		t.Fatalf("calls=%d stores=%d drops=%d", calls.Load(), s.stores.Load(), s.dropped.Load())
 	}
 }

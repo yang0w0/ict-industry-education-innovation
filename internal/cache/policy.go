@@ -16,7 +16,8 @@ type Decision struct {
 	Sensitive bool
 	// BypassOnly 表示"只读不写"：允许用已有缓存，但不写入新条目。
 	// 用于时效性内容——命中旧缓存总比完全不缓存好，但不能把旧答案固化下来。
-	BypassOnly bool
+	BypassOnly  bool
+	ToolOutcome ToolPolicyOutcome
 }
 
 // Policy 是可缓存性门控规则。
@@ -37,7 +38,9 @@ type Policy struct {
 	TemperatureThreshold float64
 	// DenyTools 禁止缓存带工具调用的请求。默认 true：
 	// 工具调用结果依赖外部状态，复用会导致调用方拿到过期的工具结果。
-	DenyTools bool
+	DenyTools                     bool
+	ReadOnlyTools                 []string
+	AutoDetectReadonlyAnnotations bool
 	// DenyResponseFormat 禁止缓存要求结构化输出的请求。
 	// 默认 false：JSON 输出同样是确定性的，缓存是安全的。
 	DenyResponseFormat bool
@@ -101,7 +104,13 @@ func (p Policy) Check(in CheckInput) Decision {
 	if !p.Enabled {
 		return Decision{Allowed: false, Reason: "缓存总开关已关闭"}
 	}
+	tool := p.checkToolPolicy(in)
+	decision := p.check(in, tool)
+	decision.ToolOutcome = tool
+	return decision
+}
 
+func (p Policy) check(in CheckInput, tool ToolPolicyOutcome) Decision {
 	// --- 1. 参数层面的确定性 ---
 	// An omitted value delegates to the backend's possibly random default.
 	if p.RequireExplicitTemperature && in.Temperature == nil {
@@ -123,7 +132,7 @@ func (p Policy) Check(in CheckInput) Decision {
 	}
 
 	// --- 2. 工具调用 ---
-	if p.DenyTools && len(in.Tools) > 0 {
+	if tool != "" && tool != ToolAllowedReadOnly {
 		return Decision{
 			Allowed: false,
 			Reason:  "请求包含工具调用，结果依赖外部状态，不可跨请求复用",
@@ -190,10 +199,23 @@ func (p Policy) Check(in CheckInput) Decision {
 	return Decision{Allowed: true, Reason: "可缓存"}
 }
 
+func hasTools(tools []byte) bool {
+	switch strings.TrimSpace(string(tools)) {
+	case "", "[]", "null":
+		return false
+	default:
+		return true
+	}
+}
+
 // CheckInput 是可缓存性判定所需的输入。
 type CheckInput struct {
 	Temperature     *float64
 	Tools           []byte
+	HasToolChoice   bool
+	ToolChoice      []byte
+	Messages        []byte
+	legacyTools     bool
 	ResponseFormat  []byte
 	Stream          bool
 	EstimatedTokens int

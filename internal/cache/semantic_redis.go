@@ -15,6 +15,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/redis/go-redis/v9"
+
+	"maas-smart-gateway/internal/cache/bilingual"
 )
 
 var semanticRedisCollection = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -24,10 +26,14 @@ type redisSemanticStore struct {
 	client               *redis.Client
 	index, prefix, quota string
 	maxEntries, ef       int
+	sparseLimit          int
+	lexicon              *bilingual.Lexicon
 	searchTimeout        time.Duration
 	readOnly             bool
+	multilingual         bool
 	minLength, maxLength float64
 	lengthIndexed        atomic.Bool
+	tags                 *redisTagIndex
 }
 
 func newRedisSemanticStore(opts SemanticOptions) (*redisSemanticStore, error) {
@@ -50,6 +56,13 @@ func newRedisSemanticStore(opts SemanticOptions) (*redisSemanticStore, error) {
 	conf.MaxRetries = -1
 	conf.ContextTimeoutEnabled = true
 	prefix := fmt.Sprintf("routecache:sem-v%d:%s:", opts.vectorEpoch, v.Collection)
+	sparseLimit := semanticRedisSparseLimit(opts)
+	lexicon := opts.retrieval().Lexicon
+	if sparseLimit > 0 {
+		// Version the hash prefix as well as the index and expiry quota.
+		// A rolling deployment stays isolated from dense-only profiles.
+		prefix += "hybrid2:" + lexicon.Fingerprint() + ":"
+	}
 	ef := v.HNSWEF
 	if ef == 0 {
 		ef = 40
@@ -60,13 +73,13 @@ func newRedisSemanticStore(opts SemanticOptions) (*redisSemanticStore, error) {
 	}
 	return &redisSemanticStore{
 		client: redis.NewClient(conf), index: prefix + "idx", prefix: prefix + "doc:", quota: prefix + "expiry",
-		maxEntries: opts.MaxEntries, ef: ef, searchTimeout: timeout, readOnly: opts.vectorReadOnly,
-		minLength: opts.MinLengthRatio, maxLength: opts.MaxLengthRatio,
+		maxEntries: opts.MaxEntries, ef: ef, sparseLimit: sparseLimit, lexicon: lexicon, searchTimeout: timeout, readOnly: opts.vectorReadOnly,
+		minLength: opts.MinLengthRatio, maxLength: opts.MaxLengthRatio, multilingual: opts.retrieval().Multilingual,
 	}, nil
 }
 
 // A single server-side operation enforces the shared entry cap and the TTL.
-var putSemanticRedis = redis.NewScript(`
+const putSemanticRedisBody = `
 	local ts = redis.call('TIME')
 	local now = ts[1]*1000 + math.floor(ts[2]/1000)
 	redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
@@ -74,9 +87,19 @@ var putSemanticRedis = redis.NewScript(`
 		local old = redis.call('ZPOPMIN', KEYS[1], 1)
 		if old[1] and string.match(old[1], '^[0-9a-f]+$') then redis.call('UNLINK', ARGV[4]..old[1]) end
 	end
-	redis.call('HSET', KEYS[2], unpack(ARGV, 5))
+	redis.call('HSET', KEYS[2], unpack(ARGV, fieldStart))
 	redis.call('PEXPIRE', KEYS[2], ARGV[2])
 	redis.call('ZADD', KEYS[1], now+tonumber(ARGV[2]), ARGV[1])
+`
+
+var putSemanticRedis = redis.NewScript("local fieldStart = 5\n" + putSemanticRedisBody + "\nreturn 1")
+
+var putTaggedSemanticRedis = redis.NewScript(redisTagWriteHelpers + `
+	local admitted = tagCanWrite(3, 6, KEYS[2], tonumber(ARGV[5]))
+	if admitted ~= 1 then return admitted end
+	local fieldStart = 6 + (#KEYS-2)/2
+` + putSemanticRedisBody + `
+	tagRemember(3, KEYS[2], tonumber(ARGV[2]))
 	return 1
 `)
 
@@ -112,6 +135,12 @@ func (s *redisSemanticStore) Probe(ctx context.Context, vector []float64) error 
 		for _, field := range redisScopeFields {
 			args = append(args, field, "TAG")
 		}
+		if s.tags != nil {
+			args = append(args, "cache_tags", "TAG", "CASESENSITIVE")
+		}
+		if s.sparseLimit > 0 {
+			args = append(args, redisSemanticLexicalField, "TEXT", "NOSTEM")
+		}
 		args = append(args, "vector", "VECTOR", "HNSW", 12, "TYPE", "FLOAT32", "DIM", len(vector),
 			"DISTANCE_METRIC", "COSINE", "M", 16, "EF_CONSTRUCTION", 200, "EF_RUNTIME", s.ef)
 		err := s.client.Do(ctx, args...).Err()
@@ -126,12 +155,24 @@ func (s *redisSemanticStore) Probe(ctx context.Context, vector []float64) error 
 			}
 			s.lengthIndexed.Store(true)
 		}
+		if err != nil && s.tags != nil {
+			if err := s.client.Do(ctx, "FT.ALTER", s.index, "SCHEMA", "ADD", "cache_tags", "TAG", "CASESENSITIVE").Err(); err != nil &&
+				!strings.EqualFold(err.Error(), "Duplicate field in schema - cache_tags") {
+				return err
+			}
+		}
 	} else if s.minLength != 0 || s.maxLength != 0 {
 		reply, err := s.client.Do(ctx, "FT.INFO", s.index).Slice()
 		if err != nil {
 			return err
 		}
 		s.lengthIndexed.Store(redisSemanticLengthSchema(reply))
+	}
+	if s.sparseLimit > 0 {
+		info, err := s.client.Do(ctx, "FT.INFO", s.index).Slice()
+		if err != nil || !redisSemanticSchemaField(info, redisSemanticLexicalField, "TEXT") {
+			return errors.New("Redis Stack hybrid index is missing its lexical schema")
+		}
 	}
 	filter := "*"
 	if s.lengthIndexed.Load() {
@@ -150,6 +191,10 @@ func (s *redisSemanticStore) addLengthSchema(ctx context.Context) error {
 }
 
 func redisSemanticLengthSchema(info []any) bool {
+	return redisSemanticSchemaField(info, "q_len", "NUMERIC")
+}
+
+func redisSemanticSchemaField(info []any, field, fieldType string) bool {
 	for i := 0; i+1 < len(info); i += 2 {
 		if info[i] != "attributes" {
 			continue
@@ -170,7 +215,7 @@ func redisSemanticLengthSchema(info []any) bool {
 					}
 				}
 			}
-			if name == "q_len" && kind == "NUMERIC" {
+			if name == field && kind == fieldType {
 				return true
 			}
 		}
@@ -193,6 +238,10 @@ func redisSearchFailsOnTimeout(config []any) bool {
 }
 
 func (s *redisSemanticStore) Put(ctx context.Context, e semanticEntry) error {
+	return s.put(ctx, e, nil)
+}
+
+func (s *redisSemanticStore) put(ctx context.Context, e semanticEntry, binding *tagBinding) error {
 	id := strings.ReplaceAll(e.ID, "-", "")
 	if s.readOnly || !semanticRedisTag.MatchString(id) {
 		return errors.New("semantic record cannot be stored in Redis Stack")
@@ -209,17 +258,30 @@ func (s *redisSemanticStore) Put(ctx context.Context, e semanticEntry) error {
 	if err != nil {
 		return err
 	}
-	args := []any{id, ttl, s.maxEntries, s.prefix, "idtag", id, "q_len", utf8.RuneCountInString(e.Question), "vector", vector, "payload", payload}
+	args := []any{id, ttl, s.maxEntries, s.prefix}
+	key := s.prefix + id
+	keys := []string{s.quota, key}
+	script := putSemanticRedis
+	if binding != nil {
+		script = putTaggedSemanticRedis
+		args = s.tags.argsWithVersions(append(args, s.tags.limit), binding)
+		keys = s.tags.keys(binding.tagSet, keys...)
+		args = append(args, "cache_tags", strings.Join(e.tagRefs.Names, ","))
+	}
+	args = append(args, "idtag", id, "q_len", utf8.RuneCountInString(e.Question), "vector", vector, "payload", payload)
 	for i, scope := range redisSemanticScopes(e) {
 		if !semanticRedisTag.MatchString(scope) {
 			return errors.New("invalid semantic cache scope")
 		}
 		args = append(args, redisScopeFields[i], scope)
 	}
+	if s.sparseLimit > 0 {
+		args = append(args, redisSemanticLexicalField, strings.Join(semanticSparseTerms(e, s.lexicon), " "))
+	}
 	finish := semanticObserveRPC(ctx)
 	defer finish()
 	semanticRecordRPC(ctx, semanticRPCPut)
-	return putSemanticRedis.Run(ctx, s.client, []string{s.quota, s.prefix + id}, args...).Err()
+	return tagWriteResult(script.Run(ctx, s.client, keys, args...).Int())
 }
 
 func redisSemanticFenceFilter(q semanticEntry) ([]string, error) {
@@ -235,7 +297,7 @@ func redisSemanticFenceFilter(q semanticEntry) ([]string, error) {
 
 func (s *semanticCache) planSemanticLookup(ctx context.Context, q semanticEntry) stage1Plan {
 	if !s.opts.Stage1.FenceOnly || !s.opts.Stage1.stage1Enabled() {
-		return s.index.plan(q)
+		return s.index.plan(q, s.opts.Reranker.Equivalence)
 	}
 	started := time.Now()
 	store, ok := s.store.(*redisSemanticStore)
@@ -292,7 +354,9 @@ func (s *redisSemanticStore) SearchWithin(ctx context.Context, q semanticEntry, 
 		}
 		filter = append(filter, "@idtag:{"+strings.Join(tags, "|")+"}")
 	}
-	if s.lengthIndexed.Load() && (s.minLength != 0 || s.maxLength != 0) {
+	// Legacy q_len stores raw rune counts. Translated candidates are checked
+	// after retrieval using the same pairwise length rule as in-memory candidates.
+	if !s.multilingual && s.lengthIndexed.Load() && (s.minLength != 0 || s.maxLength != 0) {
 		length := utf8.RuneCountInString(q.Question)
 		if length == 0 {
 			return semanticSearchOutcome{}, nil
@@ -309,21 +373,39 @@ func (s *redisSemanticStore) SearchWithin(ctx context.Context, q semanticEntry, 
 		// below applies to their decoded question as well.
 		filter = append(filter, "(@q_len:["+minimum+" "+maximum+"] | -@q_len:[-inf +inf])")
 	}
-	hits, err := s.search(ctx, strings.Join(filter, " "), vector, limit)
+	query := strings.Join(filter, " ")
+	if s.sparseLimit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.searchTimeout)
+		defer cancel()
+	}
+	hits, err := s.search(ctx, query, vector, limit)
 	if err != nil {
 		return semanticSearchOutcome{}, err
 	}
-	now := time.Now()
-	out := semanticSearchOutcome{Items: hits[:0]}
-	for _, e := range hits {
-		if !sameSemanticFence(q, e) {
-			out.FenceRejected++
-		} else if !e.ExpiresAt.After(now) {
-			out.ExpiredRejected++
-		} else if semanticLengthAllowed(q.Question, e.Question, s.minLength, s.maxLength) {
-			out.Items = append(out.Items, e)
+	out := semanticSearchOutcome{IndependentSparse: s.sparseLimit > 0}
+	var lexical []semanticEntry
+	if out.IndependentSparse {
+		lexical, err = s.searchSparse(ctx, query, q, vector)
+		if err != nil {
+			return semanticSearchOutcome{}, err
 		}
 	}
+	now := time.Now()
+	retain := func(rows []semanticEntry) []semanticEntry {
+		valid := rows[:0]
+		for _, e := range rows {
+			if !sameSemanticFence(q, e) {
+				out.FenceRejected++
+			} else if !e.ExpiresAt.After(now) {
+				out.ExpiredRejected++
+			} else if semanticLengthAllowedForMode(q.Question, e.Question, s.minLength, s.maxLength, s.multilingual) {
+				valid = append(valid, e)
+			}
+		}
+		return valid
+	}
+	out.Items, out.SparseItems = retain(hits), retain(lexical)
 	return out, nil
 }
 
@@ -387,6 +469,14 @@ func (s *redisSemanticStore) decode(key, payload string) (semanticEntry, bool) {
 		return semanticEntry{}, false
 	}
 	e, ok := qdrantEntry(fields)
+	if raw, _ := fields["cache_tags"].([]any); len(raw) > 0 {
+		e.tagRefs.Scope = e.TenantScope
+		for _, item := range raw {
+			if name, good := item.(string); good {
+				e.tagRefs.Names = append(e.tagRefs.Names, name)
+			}
+		}
+	}
 	e.ID = id[:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:]
 	return e, ok
 }

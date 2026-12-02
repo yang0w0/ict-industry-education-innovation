@@ -35,6 +35,7 @@ func TestLiveWorkSnapshotCoherentRead(t *testing.T) {
 			in.signals.Concurrency = n
 			in.signals.TokensInflight = n * 100
 			in.signals.ActiveDecode = n
+			in.publishWorkLocked()
 			in.mu.Unlock()
 		}
 	}()

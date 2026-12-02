@@ -22,22 +22,65 @@ var outlierLatencyBounds = [...]float64{
 	1360, 1920, 2700, 3800, 5400, 7600, 10800, 15200, 21600, 30000, 60000,
 }
 
+// OutlierFailure identifies the outcome of a request's vote in the window.
+type OutlierFailure uint8
+
+const (
+	OutlierNoFailure OutlierFailure = iota
+	OutlierTransport
+	OutlierStatus5xx
+	OutlierResponseHeaderTimeout
+	OutlierStreamRead
+	OutlierUnclassified
+	outlierFailureKinds
+)
+
+var outlierFailureNames = [...]string{
+	OutlierTransport:             "transport",
+	OutlierStatus5xx:             "status_5xx",
+	OutlierResponseHeaderTimeout: "response_header_timeout",
+	OutlierStreamRead:            "stream_read",
+	OutlierUnclassified:          "unclassified",
+}
+
+// OutlierWindow is the snapshot that triggered an error-rate transition.
+type OutlierWindow struct {
+	WindowSeconds  int            `json:"window_seconds"`
+	Requests       int            `json:"requests"`
+	Failures       int            `json:"failures"`
+	ErrorRate      float64        `json:"error_rate"`
+	FailureReasons map[string]int `json:"failure_reasons"`
+}
+
 type outlierBucket struct {
 	second   int64
 	requests int
-	failures int
-	latency  [len(outlierLatencyBounds) + 1]int
+	failures [outlierFailureKinds]int
+	latency  [outlierInputBands]outlierHistogram
+}
+
+const (
+	outlierShortPrompt = iota
+	outlierMediumPrompt
+	outlierInputBands
+)
+
+type outlierHistogram = [len(outlierLatencyBounds) + 1]int
+
+type outlierSlowVote struct {
+	ticks int
+	last  time.Time
 }
 
 type outlierHistory struct {
 	buckets [60]outlierBucket
-	fresh   [len(outlierLatencyBounds) + 1]int
-	maxTTFT float64
+	fresh   [outlierInputBands]outlierHistogram
+	maxTTFT [outlierInputBands]float64
 	pending map[*OutlierFirstToken]struct{}
 }
 
-// OutlierFirstToken tracks a dispatched short stream until first visible
-// content or attempt cleanup. A cohort can reveal a stall before completion.
+// OutlierFirstToken tracks a dispatched short stream awaiting response headers.
+// A cohort can reveal a stall before completion.
 type OutlierFirstToken struct {
 	instance *Instance
 	dispatch time.Time
@@ -76,10 +119,27 @@ func (t *OutlierFirstToken) Finish() {
 }
 
 func (in *Instance) ObserveOutlierSample(cfg BreakerConfig, ttftMS float64, failed bool) {
-	in.observeOutlierSample(cfg, time.Now(), ttftMS, failed)
+	failure := OutlierNoFailure
+	if failed {
+		failure = OutlierUnclassified
+	}
+	in.ObserveOutlierResult(cfg, ttftMS, failure)
 }
 
-func (in *Instance) observeOutlierSample(cfg BreakerConfig, now time.Time, ttftMS float64, failed bool) {
+func (in *Instance) ObserveOutlierResult(cfg BreakerConfig, ttftMS float64, failure OutlierFailure) {
+	in.observeOutlierSample(cfg, time.Now(), ttftMS, failure)
+}
+
+func (in *Instance) observeOutlierSample(cfg BreakerConfig, now time.Time, ttftMS float64, failure OutlierFailure) {
+	in.observeOutlierSampleInBand(cfg, now, ttftMS, failure, outlierShortPrompt)
+}
+
+// ObserveMediumPromptOutlierResult records a completed stream from the second input bucket.
+func (in *Instance) ObserveMediumPromptOutlierResult(cfg BreakerConfig, ttftMS float64, failure OutlierFailure) {
+	in.observeOutlierSampleInBand(cfg, time.Now(), ttftMS, failure, outlierMediumPrompt)
+}
+
+func (in *Instance) observeOutlierSampleInBand(cfg BreakerConfig, now time.Time, ttftMS float64, failure OutlierFailure, band int) {
 	if cfg.Outlier.WindowSeconds <= 0 {
 		return
 	}
@@ -98,63 +158,90 @@ func (in *Instance) observeOutlierSample(cfg BreakerConfig, now time.Time, ttftM
 		*bucket = outlierBucket{second: second}
 	}
 	bucket.requests++
-	if failed {
-		bucket.failures++
+	if failure != OutlierNoFailure {
+		if failure >= outlierFailureKinds {
+			failure = OutlierUnclassified
+		}
+		bucket.failures[failure]++
 	} else if ttftMS > 0 && !math.IsInf(ttftMS, 0) && !in.hasObservedQueueLocked() {
 		i := sort.SearchFloat64s(outlierLatencyBounds[:], ttftMS)
-		bucket.latency[i]++
-		in.outlier.fresh[i]++
-		in.outlier.maxTTFT = max(in.outlier.maxTTFT, ttftMS)
+		bucket.latency[band][i]++
+		in.outlier.fresh[band][i]++
+		in.outlier.maxTTFT[band] = max(in.outlier.maxTTFT[band], ttftMS)
 	}
 }
 
 type outlierSample struct {
-	instance           *Instance
-	requests, timed    int
-	rate, p95, ewma    float64
-	freshP95, freshMax float64
+	instance               *Instance
+	requests, failureCount int
+	failures               [outlierFailureKinds]int
+	rate, ewma             float64
+	bands                  [outlierInputBands]outlierLatencySample
+}
+
+type outlierLatencySample struct {
+	timed                   int
+	p95, freshP95, freshMax float64
 }
 
 func (in *Instance) outlierSample(now time.Time, cfg OutlierConfig) (outlierSample, bool) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if !in.healthy || in.breaker != BreakerClosed {
-		in.outlierSlowTicks = 0
+		clear(in.outlierSlowVotes[:])
 		return outlierSample{}, false
 	}
 	s := outlierSample{instance: in, ewma: in.signals.EWMATTFTMS}
 	if in.outlier == nil {
 		return s, true
 	}
-	var counts [len(outlierLatencyBounds) + 1]int
-	failures := 0
+	var counts [outlierInputBands]outlierHistogram
 	for _, b := range in.outlier.buckets {
 		if b.second <= now.Unix()-int64(cfg.WindowSeconds) || b.second > now.Unix() {
 			continue
 		}
 		s.requests += b.requests
-		failures += b.failures
-		for i, count := range b.latency {
-			s.timed += count
-			counts[i] += count
+		for reason, count := range b.failures {
+			s.failures[reason] += count
+			s.failureCount += count
+		}
+		for band, histogram := range b.latency {
+			for i, count := range histogram {
+				s.bands[band].timed += count
+				counts[band][i] += count
+			}
 		}
 	}
 	if s.requests > 0 {
-		s.rate = float64(failures) / float64(s.requests)
+		s.rate = float64(s.failureCount) / float64(s.requests)
 	}
-	s.p95 = outlierP95(counts, s.timed)
-	freshCount := 0
-	for _, n := range in.outlier.fresh {
-		freshCount += n
+	for band, histogram := range in.outlier.fresh {
+		sample := &s.bands[band]
+		sample.p95 = outlierP95(counts[band], sample.timed)
+		freshCount := 0
+		for _, n := range histogram {
+			freshCount += n
+		}
+		sample.freshP95 = outlierP95(histogram, freshCount)
+		sample.freshMax = in.outlier.maxTTFT[band]
 	}
-	s.freshP95 = outlierP95(in.outlier.fresh, freshCount)
-	s.freshMax = in.outlier.maxTTFT
 	clear(in.outlier.fresh[:])
-	in.outlier.maxTTFT = 0
+	clear(in.outlier.maxTTFT[:])
 	return s, true
 }
 
-func outlierP95(counts [len(outlierLatencyBounds) + 1]int, samples int) float64 {
+func (s outlierSample) failureWindow(windowSeconds int) *OutlierWindow {
+	reasons := make(map[string]int)
+	for reason, count := range s.failures {
+		if count > 0 {
+			reasons[outlierFailureNames[reason]] = count
+		}
+	}
+	return &OutlierWindow{WindowSeconds: windowSeconds, Requests: s.requests,
+		Failures: s.failureCount, ErrorRate: s.rate, FailureReasons: reasons}
+}
+
+func outlierP95(counts outlierHistogram, samples int) float64 {
 	if samples > 0 {
 		rank := samples - samples/20
 		for i, count := range counts {
@@ -209,7 +296,7 @@ func (r *Registry) evaluateOutliers(cfg BreakerConfig, now time.Time) {
 	for _, model := range r.Models() {
 		var nodes []outlierSample
 		var isolated []*Instance
-		var latencies []float64
+		var latencies [outlierInputBands][]float64
 		for _, view := range r.Instances(model) {
 			inst := r.Get(view.ID)
 			if inst == nil {
@@ -221,18 +308,25 @@ func (r *Registry) evaluateOutliers(cfg BreakerConfig, now time.Time) {
 			}
 			if sample, ok := inst.outlierSample(now, cfg.Outlier); ok {
 				nodes = append(nodes, sample)
-				if sample.timed >= cfg.Outlier.MinRequests {
-					latencies = append(latencies, sample.p95)
+				for band, observed := range sample.bands {
+					if observed.timed >= cfg.Outlier.MinRequests {
+						latencies[band] = append(latencies[band], observed.p95)
+					}
 				}
 			}
 		}
-		sort.Float64s(latencies)
-		limit := max(cfg.Outlier.MinSlowTTFTMS, cfg.Outlier.SlowRatio*outlierMedian(latencies))
-		if len(latencies) > 0 && limit > 0 {
+		var limits [outlierInputBands]float64
+		for band, values := range latencies {
+			sort.Float64s(values)
+			limits[band] = max(cfg.Outlier.MinSlowTTFTMS, cfg.Outlier.SlowRatio*outlierMedian(values))
+		}
+		// Half-open inference trials always use the short input bucket.
+		probeLimit := limits[outlierShortPrompt]
+		if len(latencies[outlierShortPrompt]) > 0 && probeLimit > 0 {
 			for _, inst := range isolated {
 				inst.mu.Lock()
 				if inst.probeOnly && inst.breaker != BreakerClosed {
-					inst.outlierTTFTLimit = limit
+					inst.outlierTTFTLimit = probeLimit
 				}
 				inst.mu.Unlock()
 			}
@@ -242,24 +336,34 @@ func (r *Registry) evaluateOutliers(cfg BreakerConfig, now time.Time) {
 			inst := node.instance
 			inst.mu.Lock()
 			if inst.breaker == BreakerClosed && inst.healthy {
-				freshSlow := node.timed >= cfg.Outlier.MinRequests && node.p95 > limit &&
-					node.freshP95 > limit && node.freshMax > cfg.Outlier.MinSlowTTFTMS
-				slow := len(latencies) > 1 && limit > 0 && !inst.hasObservedQueueLocked() &&
-					(freshSlow || inst.outlierStalledLocked(now, cfg, limit))
-				if slow {
-					inst.outlierSlowTicks++
-				} else {
-					inst.outlierSlowTicks = 0
+				queued := inst.hasObservedQueueLocked()
+				confirmedSlow := false
+				for band, sample := range node.bands {
+					limit := limits[band]
+					eligible := len(latencies[band]) > 1 && limit > 0 && !queued
+					freshSlow := sample.timed >= cfg.Outlier.MinRequests && sample.p95 > limit &&
+						sample.freshP95 > limit && sample.freshMax > cfg.Outlier.MinSlowTTFTMS
+					vote := &inst.outlierSlowVotes[band]
+					if eligible && (freshSlow || band == outlierShortPrompt && inst.outlierStalledLocked(now, cfg, limit)) {
+						vote.ticks++
+						vote.last = now
+					} else if !eligible || sample.freshMax > 0 || now.Sub(vote.last) > 2*time.Second {
+						// An empty scrape neither confirms nor immediately clears a vote.
+						*vote = outlierSlowVote{}
+					}
+					confirmedSlow = confirmedSlow || vote.ticks >= max(2, cfg.Outlier.SlowConfirmTicks)
 				}
 				errorOutlier := node.requests >= cfg.Outlier.MinRequests && node.rate > cfg.Outlier.ErrorRate
 				reason := ""
+				var window *OutlierWindow
 				if errorOutlier {
 					reason = "error_rate_outlier"
-				} else if inst.outlierSlowTicks >= max(2, cfg.Outlier.SlowConfirmTicks) {
+					window = node.failureWindow(cfg.Outlier.WindowSeconds)
+				} else if confirmedSlow {
 					reason = "slow_outlier"
 				}
-				if reason != "" && inst.openBreakerLocked(cfg, now, reason, true) {
-					inst.outlierTTFTLimit = limit
+				if reason != "" && inst.openBreakerLocked(cfg, now, reason, true, window) {
+					inst.outlierTTFTLimit = probeLimit
 				}
 			}
 			inst.mu.Unlock()
@@ -267,9 +371,9 @@ func (r *Registry) evaluateOutliers(cfg BreakerConfig, now time.Time) {
 	}
 }
 
-func (in *Instance) openBreakerLocked(cfg BreakerConfig, now time.Time, reason string, healthy bool) bool {
-	if !in.setServingStateLocked(servingState{healthy, BreakerOpen, cfg.Outlier.WindowSeconds > 0},
-		reason, healthy && cfg.Outlier.KeepOne) {
+func (in *Instance) openBreakerLocked(cfg BreakerConfig, now time.Time, reason string, healthy bool, window *OutlierWindow) bool {
+	if !in.setServingStateWithWindowLocked(servingState{healthy, BreakerOpen, cfg.Outlier.WindowSeconds > 0},
+		reason, healthy && cfg.Outlier.KeepOne, window) {
 		return false
 	}
 	in.openedAt = now
@@ -277,7 +381,7 @@ func (in *Instance) openBreakerLocked(cfg BreakerConfig, now time.Time, reason s
 	in.consecutiveSuccesses = 0
 	in.invalidateInferenceProbeLocked()
 	in.outlier = nil
-	in.outlierSlowTicks = 0
+	clear(in.outlierSlowVotes[:])
 	return true
 }
 
@@ -312,6 +416,9 @@ func (in *Instance) invalidateInferenceProbeLocked() {
 // AdmitInference rechecks health and breaker state at scheduler reservation.
 // An ordinary dispatch has no trial. Only a qualifying request can own a trial.
 func (in *Instance) AdmitInference(shortStream bool) (*InferenceProbe, bool) {
+	if view := in.routingView.Load(); view != nil && view.Healthy && view.Breaker == BreakerClosed {
+		return nil, true
+	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if !in.healthy || in.breaker == BreakerOpen {
@@ -325,6 +432,7 @@ func (in *Instance) AdmitInference(shortStream bool) (*InferenceProbe, bool) {
 	}
 	probe := &InferenceProbe{instance: in}
 	in.inferenceProbe = probe
+	in.publishRoutingLocked()
 	return probe, true
 }
 
@@ -337,7 +445,7 @@ func (p *InferenceProbe) ObserveTTFT(cfg BreakerConfig, ttftMS float64) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if in.inferenceProbe == p && !p.invalidated && !in.hasObservedQueueLocked() && in.slowProbeLocked(cfg, ttftMS) {
-		in.openBreakerLocked(cfg, time.Now(), "slow_outlier", in.healthy)
+		in.openBreakerLocked(cfg, time.Now(), "slow_outlier", in.healthy, nil)
 	}
 }
 
@@ -353,16 +461,17 @@ func (p *InferenceProbe) Finish(cfg BreakerConfig, ttftMS float64, failed bool) 
 		return
 	}
 	in.inferenceProbe = nil
+	in.publishRoutingLocked()
 	if p.invalidated {
 		return
 	}
 	if failed {
-		in.openBreakerLocked(cfg, time.Now(), "consecutive_failures", in.healthy)
+		in.openBreakerLocked(cfg, time.Now(), "consecutive_failures", in.healthy, nil)
 		return
 	}
 	if in.slowProbeLocked(cfg, ttftMS) {
 		if !in.hasObservedQueueLocked() {
-			in.openBreakerLocked(cfg, time.Now(), "slow_outlier", in.healthy)
+			in.openBreakerLocked(cfg, time.Now(), "slow_outlier", in.healthy, nil)
 		}
 		return
 	}
@@ -397,5 +506,6 @@ func (p *InferenceProbe) Cancel() {
 	defer in.mu.Unlock()
 	if in.inferenceProbe == p {
 		in.inferenceProbe = nil
+		in.publishRoutingLocked()
 	}
 }

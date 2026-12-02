@@ -21,6 +21,19 @@ var (
 
 const maxFirstSSEPrelude = 256 << 10
 
+var firstSSEReaderPool = sync.Pool{
+	New: func() any { return bufio.NewReaderSize(nil, 8192) },
+}
+
+func releaseFirstSSEReader(reader *bufio.Reader) {
+	reader.Reset(nil)
+	firstSSEReaderPool.Put(reader)
+}
+
+type firstSSEReadError struct{ error }
+
+func (e firstSSEReadError) Unwrap() error { return e.error }
+
 // boundFirstChunk owns the deadline until a full data event is buffered. The
 // attempt context is still alive after that event, and replay preserves bytes.
 func boundFirstChunk(parent context.Context, budget time.Duration, do func(context.Context) (*backend.Response, error)) (*backend.Response, error) {
@@ -57,21 +70,30 @@ func boundFirstChunk(parent context.Context, budget time.Duration, do func(conte
 		return resp, err
 	}
 	origin := resp.Stream
-	stopClose := context.AfterFunc(ctx, func() { _ = origin.Close() })
-	reader := bufio.NewReaderSize(origin, 8192)
+	stopClose := context.AfterFunc(ctx, resp.Abort)
+	reader := firstSSEReaderPool.Get().(*bufio.Reader)
+	reader.Reset(origin)
 	prelude, err := readFirstSSEEvent(reader)
 	stopClose()
 	if cause := stop(); cause != nil {
+		// Join the cancellation path through the response's single body close
+		// before returning the prelude reader to the pool.
+		resp.Abort()
 		err = cause
+	} else if err != nil {
+		err = firstSSEReadError{err}
 	}
 	if err != nil {
 		cancel(err)
 		resp.CloseWithReader(reader)
+		<-resp.CleanupDone()
+		releaseFirstSSEReader(reader)
 		return nil, err
 	}
 	resp.Stream = &bufferedSSEStream{
 		ReadCloser: origin,
 		reader:     io.MultiReader(bytes.NewReader(prelude), reader),
+		buffer:     reader,
 		cancel:     cancel,
 		done:       make(chan struct{}),
 	}
@@ -112,20 +134,34 @@ func readFirstSSEEvent(reader *bufio.Reader) ([]byte, error) {
 
 type bufferedSSEStream struct {
 	io.ReadCloser
+	readMu sync.Mutex
 	reader io.Reader
+	buffer *bufio.Reader
 	cancel context.CancelCauseFunc
 	done   chan struct{}
 	once   sync.Once
 	err    error
 }
 
-func (s *bufferedSSEStream) Read(b []byte) (int, error) { return s.reader.Read(b) }
+func (s *bufferedSSEStream) Read(b []byte) (int, error) {
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
+	if s.reader == nil {
+		return 0, io.ErrClosedPipe
+	}
+	return s.reader.Read(b)
+}
 
 func (s *bufferedSSEStream) Close() error {
 	s.once.Do(func() {
 		defer close(s.done)
 		defer s.cancel(nil)
 		s.err = s.ReadCloser.Close()
+		s.readMu.Lock()
+		s.reader = nil
+		releaseFirstSSEReader(s.buffer)
+		s.buffer = nil
+		s.readMu.Unlock()
 	})
 	return s.err
 }

@@ -18,7 +18,7 @@ func TestEngineeringInputQueueWeightAndAging(t *testing.T) {
 	}
 	var granted [3]int
 	for range 10 {
-		w, _ := q.popNext(LaneUnspecified, false)
+		w, _ := q.popNext(pendingRelease{lane: LaneUnspecified}, false)
 		if w == nil {
 			t.Fatal("pending input tiers stalled")
 		}
@@ -28,8 +28,85 @@ func TestEngineeringInputQueueWeightAndAging(t *testing.T) {
 		t.Fatalf("expected 5:3:2, got %v", granted)
 	}
 	q.long[0].enqueuedAt = now.Add(-time.Second)
-	if w, _ := q.popNext(LaneUnspecified, false); w == nil || w.inputTier != 2 {
+	if w, _ := q.popNext(pendingRelease{lane: LaneUnspecified}, false); w == nil || w.inputTier != 2 {
 		t.Fatal("oldest long request was not served")
+	}
+}
+
+func TestQueueReleaseAffinityUsesInstanceWithinEffectiveTier(t *testing.T) {
+	q := &Queue{cfg: QueueConfig{
+		Enabled: true, InputWeights: [3]int{5, 3, 2}, AgingMS: 10000, ReleaseAffinityScan: 3,
+	}}
+	now := time.Now()
+	head := &queueWaiter{lane: LaneShort, inputTier: 1, enqueuedAt: now.Add(-20 * time.Second)}
+	matchesB := func(id string) float64 {
+		if id == "b" {
+			return 1
+		}
+		return 0
+	}
+	fresh := &queueWaiter{lane: LaneShort, inputTier: 1, enqueuedAt: now.Add(-5 * time.Second), releaseAffinity: matchesB}
+	warm := &queueWaiter{
+		lane: LaneShort, inputTier: 0, enqueuedAt: now.Add(-time.Second),
+		releaseAffinity: matchesB, ch: make(chan error, 1),
+		dispatch: func() (registry.InstanceView, *Decision, *Lease, error) {
+			return registry.InstanceView{}, nil, nil, ErrAllAtCapacity
+		},
+	}
+	q.cfg.MaxRedispatchAttempts = 2
+	q.short = []*queueWaiter{head, fresh, warm}
+
+	q.publishRelease(CapacityRelease{InstanceID: "b", Lane: LaneLong})
+	if !q.step(true) || warm.attempts != 1 || fresh.attempts != 0 {
+		t.Fatal("release did not select the matching waiter in the promoted tier")
+	}
+	if q.short[0] != head || q.short[2] != warm {
+		t.Fatal("failed affinity dispatch should return behind the older waiter")
+	}
+	if w, _ := q.popNext(pendingRelease{lane: LaneUnspecified}, false); w != head {
+		t.Fatal("dispatch without an instance hint should select the older waiter")
+	}
+}
+
+func TestQueueReleaseAffinityBoundsWindowAndOvertaking(t *testing.T) {
+	q := &Queue{cfg: QueueConfig{InputWeights: [3]int{5, 3, 2}, ReleaseAffinityScan: 2}}
+	now := time.Now()
+	head := &queueWaiter{lane: LaneShort, enqueuedAt: now}
+	next := &queueWaiter{lane: LaneShort, enqueuedAt: now.Add(time.Millisecond)}
+	matches := func(id string) float64 {
+		if id == "b" {
+			return 1
+		}
+		return 0
+	}
+	warm := &queueWaiter{lane: LaneShort, enqueuedAt: now.Add(2 * time.Millisecond), releaseAffinity: matches}
+	q.short = []*queueWaiter{head, next, warm}
+	release := pendingRelease{instance: "b", lane: LaneShort}
+	if w, _ := q.popNext(release, false); w != head {
+		t.Fatal("affinity selection exceeded the configured window")
+	}
+	if w, _ := q.popNext(release, false); w != warm {
+		t.Fatal("matching waiter inside the window was not selected")
+	}
+	q.short = append(q.short, &queueWaiter{lane: LaneShort, enqueuedAt: now.Add(3 * time.Millisecond), releaseAffinity: matches})
+	if w, _ := q.popNext(release, false); w != next {
+		t.Fatal("the same head was bypassed more than the configured limit")
+	}
+}
+
+func TestQueueReleaseAffinityRanksWaitersWithoutOvertakingWarmHead(t *testing.T) {
+	q := &Queue{cfg: QueueConfig{ReleaseAffinityScan: 4}}
+	now := time.Now()
+	head := &queueWaiter{}
+	weak := &queueWaiter{releaseAffinity: func(string) float64 { return .25 }}
+	strong := &queueWaiter{releaseAffinity: func(string) float64 { return .75 }}
+	peers := []*queueWaiter{head, weak, strong, strong}
+	if index := q.affinityIndex(peers, 0, "node", now, nil); index != 2 || head.affinityBypasses != 1 {
+		t.Fatalf("expected earliest highest score, index=%d bypasses=%d", index, head.affinityBypasses)
+	}
+	head.releaseAffinity = weak.releaseAffinity
+	if index := q.affinityIndex(peers, 0, "node", now, nil); index != 0 || head.affinityBypasses != 1 {
+		t.Fatalf("warm head overtaken, index=%d bypasses=%d", index, head.affinityBypasses)
 	}
 }
 

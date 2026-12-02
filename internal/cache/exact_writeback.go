@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 
@@ -72,18 +73,21 @@ func (p *exactWriteback) submit(key string, size int64, generation uint64, run f
 }
 
 // StoreDeferred queues an exact answer when enabled, otherwise storing inline.
-func (o *Orchestrator) StoreDeferred(key Key, value []byte, contentType string, bypassOnly bool) (WritebackStatus, error) {
+func (o *Orchestrator) StoreDeferred(key Key, value []byte, contentType string, bypassOnly bool, origin ...AnswerOrigin) (WritebackStatus, error) {
 	if o == nil || bypassOnly || o.readOnly || !o.policy.Enabled || len(value) == 0 {
 		return WriteSkipped, nil
 	}
 	if p := o.exactWrites; p != nil {
 		return p.submit(key.String(), int64(cap(value)), p.generation.Load(), func(write bool) {
 			if write {
-				_ = o.Store(key, value, contentType, false)
+				_ = o.Store(key, value, contentType, false, origin...)
 			}
 		}), nil
 	}
-	if err := o.Store(key, value, contentType, false); err != nil {
+	if err := o.Store(key, value, contentType, false, origin...); err != nil {
+		if errors.Is(err, errTagStale) {
+			return WriteSkipped, nil
+		}
 		return WriteFailed, err
 	}
 	return WriteStored, nil
